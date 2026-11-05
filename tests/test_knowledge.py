@@ -106,3 +106,25 @@ class KnowledgeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class KnowledgeSearchTests(unittest.TestCase):
+    def test_search_returns_current_confirmed_in_explicit_scope_only(self):
+        from super_agent.knowledge import KnowledgeStore,Scope,AccessContext,AccessDenied
+        db=KnowledgeStore(); a=Scope('client','a'); b=Scope('client','b')
+        ctx=AccessContext('tenant','owner',frozenset({a})); other=AccessContext('tenant','owner',frozenset({b}))
+        try:
+            db.add(ctx,a,kind='decision',title='询问范围',content='普通小问题自行决定',source='user:1',status='confirmed')
+            db.add(ctx,a,kind='knowledge',title='待确认',content='普通事项',source='source:2',status='draft')
+            db.add(other,b,kind='decision',title='客户 B',content='普通内容',source='user:3',status='confirmed')
+            result=db.search(ctx,a,'普通');self.assertEqual(len(result),1);self.assertEqual(result[0]['source'],'user:1')
+            with self.assertRaises(AccessDenied):db.search(ctx,b,'普通')
+            self.assertEqual(len(db.search(ctx,a,'普通',confirmed_only=False)),2)
+        finally:db.close()
+    def test_draft_cannot_silently_displace_confirmed_decision(self):
+        from super_agent.knowledge import KnowledgeStore,Scope,AccessContext
+        db=KnowledgeStore(); scope=Scope('global'); ctx=AccessContext('tenant','owner',frozenset({scope}))
+        try:
+            e=db.add(ctx,scope,kind='decision',title='批准规则',content='保持既有决定',source='user:1',status='confirmed')
+            with self.assertRaises(ValueError):db.supersede(ctx,scope,e['id'],content='草案',source='draft:1',status='draft')
+            self.assertEqual(db.search(ctx,scope,'既有')[0]['id'],e['id'])
+        finally:db.close()

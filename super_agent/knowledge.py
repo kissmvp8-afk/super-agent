@@ -171,6 +171,23 @@ class KnowledgeStore:
         query += " ORDER BY created_at, id"
         return [self.get(context, scope, row["id"]) for row in self._db.execute(query, params)]
 
+    def search(self, context, scope, phrase, *, kind=None, confirmed_only=True, limit=25):
+        """Literal casefolded substring search in an exact authorized scope.
+
+        Returned matches are evidence, not automatically applicable decisions.
+        No semantic inference, cross-scope search, or authorization is implied.
+        """
+        _required(phrase, "phrase")
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("limit must be an integer between 1 and 100")
+        if type(confirmed_only) is not bool:
+            raise ValueError("confirmed_only must be boolean")
+        needle = phrase.casefold()
+        entries = self.list_entries(context, scope, kind=kind)
+        return [entry for entry in entries
+                if (not confirmed_only or entry["status"] == "confirmed")
+                and (needle in entry["title"].casefold() or needle in entry["content"].casefold())][:limit]
+
     def supersede(self, context, scope, entry_id, *, content, source, title=None, status="confirmed"):
         """Append a version; never overwrite the original. Only the tip can be replaced."""
         self._scope(context, scope)
@@ -180,6 +197,8 @@ class KnowledgeStore:
             previous = self.get(context, scope, entry_id)
             if previous["is_superseded"]:
                 raise ValueError("Entry already superseded; replace the latest version")
+            if previous["status"] == "confirmed" and status == "draft":
+                raise ValueError("A draft cannot supersede a confirmed entry; add a separate proposal")
             return self._insert(context, scope, kind=previous["kind"],
                                 title=previous["title"] if title is None else title,
                                 content=content, source=source, status=status, previous=previous)
