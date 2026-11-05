@@ -12,6 +12,7 @@
 - GitHub 私有仓库创建接口与持久化登记：默认关闭，提供模拟测试与可选 REST 客户端；明确拒绝接管同名仓库、重复创建和不确定结果下盲目重试；尚未在真实账户中联调，也未自动初始化、克隆工作区或提供认证配置。
 - 模块化计划与成熟模块目录：可先登记无代码版本的候选模块，完成后附固定版本和证据再登记为已验证；可以按明确授权范围搜索和独立审批推广元数据。证据、依赖版本目前是调用方的声明，未自动核实。
 - 本地工作目录初始化：已验证仓库绑定后可在受保护根目录建立离线 Git 目录，拒绝部分路径重定向和不匹配已有目录；目前仅 Linux `/proc` 环境测试，不 clone/push，不能视为沙箱或身份认证。
+- 本地因果链账本：持久化事件父子与 0–8 跳，阻断第 9 跳；仅可信调用方负责校验真实因果与证据，尚未接入上游 dispatch，不是身份或权限系统。
 - 本地 Git 版本检查：观察完整 commit、HEAD 与已跟踪文件状态，但不提供原子快照或真实审核隔离。
 - 规则匹配：精确事件类型到开发、审核或视觉角色的预设配置引用；缺失或重复匹配拒绝派发，不启动模型。
 - agent-autoloop 接口：默认关闭的本地模拟边界，以及对照官方 POST /v1/events 协议编写的回环 HTTP 客户端；令牌由调用方仅在内存提供。已在隔离临时目录与固定版本上游真实中台验证事件 HTTP、模拟任务领取与回执；未连接真实 Agent、飞书或客户账号，跨进程跳数和去重需另行实现。
@@ -42,7 +43,7 @@ CLI 示例（模拟哈希，不代表实际 Git 提交或真实审核）：
 
 ## 架构
 
-详见 [docs/architecture.md](docs/architecture.md) 和 [docs/upstream-validation.md](docs/upstream-validation.md)。原项目与借鉴：
+详见 [docs/architecture.md](docs/architecture.md) 、[docs/upstream-validation.md](docs/upstream-validation.md) 和 [docs/feishu-validation.md](docs/feishu-validation.md)。原项目与借鉴：
 - [agent-autoloop](https://github.com/KKKKhazix/agent-autoloop)，MIT。实际对接待验证，本仓库未复制源码。
 - [DeepSeek dsh-superagent-prototype](https://github.com/deepseek-ai/dsh-superagent-prototype)，MIT，研究原型。仅参考任务、授权、执行分离；未作为运行依赖。
 
