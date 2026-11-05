@@ -1,0 +1,133 @@
+--- a/plugins/feishu/channel.ts
++++ b/plugins/feishu/channel.ts
+@@ -1,3 +1,6 @@
++// Derived from agent-autoloop 22312e16419fc9f542a58044cfbb76f4aec80623.
++// Copyright (c) 2026 数字生命卡兹克. MIT; see LICENSE.
++// Local change: optional ask text reply; no transport or listener replacement.
+ // Feishu (Lark), through the official lark-cli: it holds the app's credentials and the long connection that brings
+ // clicks back, so this machine needs no public address. Only one listener can hold an app's card clicks, so run this in
+ // one place.
+@@ -73,6 +76,20 @@
+           },
+         ]
+       : [];
++  const replyForm = card.kind === "ask" ? [{
++    tag: "form",
++    name: "ask_reply",
++    elements: [
++      { tag: "input", name: "reply", input_type: "multiline_text",
++        rows: 3, auto_resize: true, max_length: 4000,
++        label: { tag: "plain_text", content: "其他意见或具体细节" },
++        label_position: "top",
++        placeholder: { tag: "plain_text", content: "原文提交给中台，不自动作为批准执行" } },
++      { tag: "button", name: `ask_reply_submit_${card.id}`,
++        form_action_type: "submit", type: "primary",
++        text: { tag: "plain_text", content: "提交文字回复" } },
++    ],
++  }] : [];
+   return {
+     schema: "2.0",
+     config: { update_multi: true, enable_forward: false },
+@@ -83,7 +100,7 @@
+     body: {
+       elements: [
+         ...(card.text ? [{ tag: "markdown", content: card.text }] : []),
+-        ...(card.state === "open" ? [...noteForm, ...card.options.map(option)] : [...afterwards, ...noteSaid]),
++        ...(card.state === "open" ? [...noteForm, ...card.options.map(option), ...replyForm] : [...afterwards, ...noteSaid]),
+       ],
+     },
+   };
+@@ -143,28 +160,10 @@
+     }
+   }
+ 
+-  /** Only the owner's click on the card that was sent counts; the hub checks both. */
++  /** Hub authentication, answerer whitelist and delivered ref checks remain mandatory. */
+   async function clicked(line: string) {
+-    const event = JSON.parse(line);
+-    const form = safeJson(event.form_value);
+-    const value = safeJson(event.action_value);
+-    // A form's submit button can't carry a value, so its name holds the card's number.
+-    const named = /^handling_note_submit_(\d+)$/.exec(String(event.action_name ?? ""));
+-    const cardId = Number.isInteger(value?.card) ? value.card : named ? Number(named[1]) : null;
+-    if (!Number.isInteger(cardId)) return;
+-    // A notice's only option is that it's been handled, so submitting the form picks it.
+-    const choice = Number.isInteger(value?.choice) ? value.choice : form ? 0 : null;
+-    if (choice === null) return;
+-    const note = typeof form?.note === "string" ? form.note : undefined;
+-    const given: { choice: number; by?: string; ref?: string; text?: string } = {
+-      choice,
+-      by: event.operator_id,
+-      ref: event.message_id,
+-    };
+-    if (note !== undefined) given.text = note;
+-    const answer = await hub.answer(cardId, given);
+-    const how = form ? "note submitted" : "answered";
+-    log(`card ${cardId}: ${how} by ${event.operator_id}, ${answer.changed ? "counted" : "already settled"}`);
++    const sent = await submitClick(line, hub);
++    if (sent) log(`card ${sent.card}: ${sent.changed ? "counted" : "already settled"}`);
+   }
+ 
+   async function listen() {
+@@ -192,3 +191,61 @@
+ 
+   await Promise.all([deliver(), listen()]);
+ }
++
++
++type AnswerBody = { choice?: number; by: string; ref: string; text?: string };
++
++/** Parse CLI callback data only. This is not authentication or authorization. */
++export function parseClick(line: string): { card: number; body: AnswerBody } | null {
++  const event = safeJson(line);
++  if (!event || typeof event !== "object" || Array.isArray(event)) return null;
++  // CLI may omit these fields or emit null/empty string. Anything else must
++  // be a JSON object string, never silently treated as a missing value.
++  const decodeObject = (raw: unknown): { valid: boolean; value: any } => {
++    if (raw === undefined || raw === null || raw === "") return { valid: true, value: null };
++    if (typeof raw !== "string") return { valid: false, value: null };
++    const value = safeJson(raw);
++    return { valid: !!value && typeof value === "object" && !Array.isArray(value), value };
++  };
++  const formField = decodeObject(event.form_value);
++  const actionField = decodeObject(event.action_value);
++  if (!formField.valid || !actionField.valid) return null;
++  const form = formField.value;
++  const value = actionField.value;
++  const named = /^(handling_note|ask_reply)_submit_([1-9][0-9]*)$/.exec(String(event.action_name ?? ""));
++  const valueCard = value?.card;
++  const card = named ? Number(named[2]) : valueCard;
++  if (!Number.isSafeInteger(card) || card < 1) return null;
++  if (named && valueCard !== undefined && valueCard !== card) return null;
++  const validIdentity = (v: unknown): v is string =>
++    typeof v === "string" && !!v.trim() && [...v].length <= 500;
++  if (!validIdentity(event.operator_id) || !validIdentity(event.message_id)) return null;
++  const body: AnswerBody = { by: event.operator_id, ref: event.message_id };
++  if (named) {
++    if (!form || typeof form !== "object" || Array.isArray(form)) return null;
++    // Form names define separate semantics: never infer approval from text.
++    if (named[1] === "ask_reply") {
++      if (typeof form.reply !== "string" || !form.reply.trim() || [...form.reply].length > 4000) return null;
++      if (value?.choice !== undefined) return null;
++      body.text = form.reply; // exact original text, no trimming or interpretation
++    } else {
++      if (value?.choice !== undefined && value.choice !== 0) return null;
++      if (form.note !== undefined && (typeof form.note !== "string" || [...form.note].length > 1000)) return null;
++      body.choice = 0;
++      if (form.note !== undefined) body.text = form.note;
++    }
++  } else {
++    if (!Number.isSafeInteger(value?.choice) || value.choice < 0) return null;
++    body.choice = value.choice; // original option buttons remain unchanged
++  }
++  return { card, body };
++}
++
++/** No optimistic card state, local dedupe, or retries on timeout/unknown outcome.
++ * Hub checks the sent message ref/card and owns first-answer-wins semantics. */
++export async function submitClick(line: string, hub: Pick<ChannelContext["hub"], "answer">) {
++  const parsed = parseClick(line);
++  if (!parsed) return null;
++  const answer = await hub.answer(parsed.card, parsed.body);
++  return { card: parsed.card, changed: answer.changed };
++}
