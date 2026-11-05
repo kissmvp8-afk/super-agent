@@ -5,7 +5,8 @@ trusted caller assertions, not authentication. Protect the files externally and
 supply non-sensitive requirements only. No AI, checkout, code copying or credential
 discovery occurs. Repository operations use the explicitly configured provider.
 `ready` means the plan and workflow were registered, never that code was built or
-reviewed. Remote verification is a point-in-time check, not a checkout guarantee.
+reviewed. An explicitly supplied workspace manager may initialize an empty local
+Git directory; it does not clone remote code or build anything. Remote verification is a point-in-time check, not a checkout guarantee.
 """
 from contextlib import contextmanager
 import hashlib
@@ -54,7 +55,7 @@ class ProjectBootstrap:
     deterministic failure tests and receives only a phase name.
     """
 
-    def __init__(self, path, *, repositories, modules, workflow, checkpoint=None):
+    def __init__(self, path, *, repositories, modules, workflow, checkpoint=None, workspace_manager=None):
         if str(path) == ':memory:':
             raise BootstrapError('persistent bootstrap database required')
         self.path = str(Path(path).resolve())
@@ -66,6 +67,7 @@ class ProjectBootstrap:
         if len(set(store_paths)) != len(store_paths):
             raise BootstrapError('bootstrap stores require separate databases')
         self.repositories, self.modules, self.workflow = repositories, modules, workflow
+        self.workspace_manager = workspace_manager
         self.checkpoint = checkpoint or (lambda phase: None)
         with self._db() as db:
             db.execute('BEGIN IMMEDIATE')
@@ -75,7 +77,7 @@ class ProjectBootstrap:
                 'task_id', 'owner', 'repository_name', 'project_id', 'raw_request',
                 'plan_id', 'plan', 'phase', 'status', 'blocked_reason',
                 'repository_id', 'provenance_id')
-            if (columns and (version != 1 or columns != expected_columns)) or (not columns and version != 0):
+            if (columns and (version not in (1, 2) or columns != expected_columns)) or (not columns and version != 0):
                 raise BootstrapError('unsupported bootstrap schema; preserve this database for explicit migration; provenance cannot be inferred')
             self._execute_schema(db, '''CREATE TABLE IF NOT EXISTS bootstraps (
                 request_id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL,
@@ -96,7 +98,16 @@ class ProjectBootstrap:
                 CREATE TRIGGER IF NOT EXISTS bootstrap_remote_immutable
                 BEFORE UPDATE OF repository_id ON bootstraps WHEN OLD.repository_id IS NOT NULL
                 BEGIN SELECT RAISE(ABORT, 'immutable remote identity'); END;
-                PRAGMA user_version=1;''')
+                CREATE TABLE IF NOT EXISTS bootstrap_workspaces (
+                    request_id TEXT PRIMARY KEY REFERENCES bootstraps(request_id),
+                    base TEXT NOT NULL, record TEXT);
+                CREATE TRIGGER IF NOT EXISTS bootstrap_workspace_base_immutable
+                BEFORE UPDATE OF request_id,base ON bootstrap_workspaces
+                BEGIN SELECT RAISE(ABORT, 'immutable workspace binding'); END;
+                CREATE TRIGGER IF NOT EXISTS bootstrap_workspace_record_immutable
+                BEFORE UPDATE OF record ON bootstrap_workspaces WHEN OLD.record IS NOT NULL
+                BEGIN SELECT RAISE(ABORT, 'immutable workspace result'); END;
+                PRAGMA user_version=2;''')
             self.checkpoint('schema')
 
         # A local provenance record, not an authentication credential. The claim
@@ -159,6 +170,10 @@ class ProjectBootstrap:
             raise EntryNotFound('Bootstrap not found in requested scope')
         result = dict(row)
         result['plan'] = json.loads(result['plan']) if result['plan'] is not None else None
+        workspace = db.execute('SELECT base,record FROM bootstrap_workspaces WHERE request_id=?',
+                               (request_id,)).fetchone()
+        result['workspace_base'] = workspace['base'] if workspace is not None else None
+        result['workspace'] = json.loads(workspace['record']) if workspace is not None and workspace['record'] else None
         return result
 
     def get(self, context, scope, request_id):
@@ -225,6 +240,17 @@ class ProjectBootstrap:
         return self.resume(context, scope, request_id)
 
     def resume(self, context, scope, request_id):
+        # Persist the explicit target before any filesystem effect, independently
+        # of progress checkpoints. This is not a filesystem/database transaction.
+        with self._db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            state = self._get(db, context, scope, request_id)
+            if self.workspace_manager is not None:
+                base = str(self.workspace_manager.base)
+                if state['workspace_base'] is not None and state['workspace_base'] != base:
+                    return self._finish(db, context, scope, request_id, 'workspace', 'blocked', 'workspace_target_changed')
+                if state['workspace_base'] is None:
+                    db.execute('INSERT INTO bootstrap_workspaces VALUES (?,?,NULL)', (request_id, base))
         # This lock serializes this ledger only. Other databases commit independently.
         with self._db() as db:
             db.execute('BEGIN IMMEDIATE')
@@ -275,7 +301,29 @@ class ProjectBootstrap:
                 self._ensure_workflow(state)
                 self.checkpoint('workflow')
                 # Recheck after downstream work as well, including on a replay.
-                self.repositories.verify_for_workspace(request_id)
+                phase = 'workspace' if state['workspace_base'] is not None else 'workflow'
+                verified = self.repositories.verify_for_workspace(request_id)
+                if state['workspace_base'] is not None:
+                    # Import platform-specific workspace support only when explicitly used.
+                    from .workspaces import Workspace
+                    phase = 'workspace'
+                    if self.workspace_manager is None:
+                        return self._finish(db, context, scope, request_id, phase, 'blocked', 'workspace_manager_required')
+                    workspace = self.workspace_manager.prepare(verified, task_id=state['task_id'])
+                    if (not isinstance(workspace, Workspace)
+                            or workspace.repository_id != verified.repository_id
+                            or workspace.task_id != state['task_id']
+                            or not workspace.path.is_absolute()
+                            or workspace.path.parent != Path(state['workspace_base'])):
+                        raise BootstrapError('workspace result identity mismatch')
+                    record = dict(path=str(workspace.path), repository_id=workspace.repository_id,
+                                  task_id=workspace.task_id, status='prepared', kind='local_git')
+                    if state['workspace'] is not None and state['workspace'] != record:
+                        raise BootstrapError('workspace result changed')
+                    self.checkpoint('workspace')
+                    if state['workspace'] is None:
+                        db.execute('UPDATE bootstrap_workspaces SET record=? WHERE request_id=?',
+                                   (_encoded(record), request_id))
                 return self._finish(db, context, scope, request_id, 'ready', 'ready', None)
             except Exception:
                 return self._finish(db, context, scope, request_id, phase, 'blocked', phase + '_failed')

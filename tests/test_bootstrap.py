@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 import sqlite3
+import hashlib
 import tempfile
 import unittest
 
@@ -11,6 +12,7 @@ from super_agent.knowledge import AccessContext, AccessDenied, EntryNotFound, Sc
 from super_agent.modules import ModuleCatalog
 from super_agent.repositories import CreationReceipt, RemoteRepository, RepositoryRegistry
 from super_agent.workflow import Workflow, WorkflowError
+from super_agent.workspaces import WorkspaceManager
 
 
 class SimulatedProvider:
@@ -247,7 +249,7 @@ class BootstrapTests(unittest.TestCase):
         recovered = ProjectBootstrap(path, repositories=self.registry, modules=self.catalog,
                                      workflow=self.workflow)
         with sqlite3.connect(recovered.path) as db:
-            self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0], 1)
+            self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0], 2)
             self.assertEqual(len(db.execute('PRAGMA table_info(bootstraps)').fetchall()), 16)
 
     def test_concurrent_initializers_observe_complete_schema(self):
@@ -267,7 +269,7 @@ class BootstrapTests(unittest.TestCase):
                         len(db.execute('PRAGMA table_info(bootstraps)').fetchall()))
         with ThreadPoolExecutor(max_workers=4) as pool:
             results = list(pool.map(initialize, range(8)))
-        self.assertEqual(results, [(1, 16)] * 8)
+        self.assertEqual(results, [(2, 16)] * 8)
         self.assertEqual(self.provider.calls, 0)
 
     def test_legacy_schema_fails_before_any_migration_or_remote_operation(self):
@@ -297,6 +299,95 @@ class BootstrapTests(unittest.TestCase):
             self.reopen()
         with sqlite3.connect(self.path / 'bootstrap.db') as db:
             self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0], 99)
+
+    def workspace_manager(self, name='workspaces'):
+        base = self.path / name
+        base.mkdir(exist_ok=True)
+        return WorkspaceManager(base)
+
+    def test_workspace_is_opt_in_and_never_means_build_complete(self):
+        result = self.start()
+        self.assertIsNone(result['workspace'])
+        self.assertIsNone(result['workspace_base'])
+        manager = self.workspace_manager()
+        self.bootstrap = self.reopen(workspace_manager=manager)
+        result = self.bootstrap.resume(self.context, self.scope, 'req-a')
+        self.assertEqual(result['status'], 'ready')
+        self.assertEqual(result['workspace']['kind'], 'local_git')
+        path = Path(result['workspace']['path'])
+        self.assertTrue((path / '.git').is_dir())
+        self.assertEqual(self.workflow.task('task-a')['state'], 'building')
+        (path / 'development.txt').write_text('preserve developer changes')
+        self.bootstrap = self.reopen(workspace_manager=manager)
+        self.assertEqual(self.bootstrap.resume(self.context, self.scope, 'req-a'), result)
+        self.assertEqual((path / 'development.txt').read_text(), 'preserve developer changes')
+        self.assertEqual(self.provider.calls, 1)
+
+    def test_workspace_crash_replays_same_directory_and_durable_target(self):
+        manager = self.workspace_manager()
+        def crash(phase):
+            if phase == 'workspace':
+                raise KeyboardInterrupt('after filesystem success, before checkpoint')
+        self.bootstrap = self.reopen(workspace_manager=manager, checkpoint=crash)
+        with self.assertRaises(KeyboardInterrupt):
+            self.start()
+        recorded = self.bootstrap.get(self.context, self.scope, 'req-a')
+        self.assertEqual(recorded['workspace_base'], str(manager.base))
+        self.assertIsNone(recorded['workspace'])
+        children = list(manager.base.iterdir())
+        self.assertEqual(len(children), 1)
+        (children[0] / 'keep.txt').write_text('keep')
+        self.bootstrap = self.reopen(workspace_manager=self.workspace_manager('different'))
+        self.assertEqual(self.bootstrap.resume(self.context, self.scope, 'req-a')['blocked_reason'], 'workspace_target_changed')
+        self.bootstrap = self.reopen(workspace_manager=manager)
+        result = self.bootstrap.resume(self.context, self.scope, 'req-a')
+        self.assertEqual(result['status'], 'ready')
+        self.assertEqual(result['workspace']['path'], str(children[0]))
+        self.assertEqual((children[0] / 'keep.txt').read_text(), 'keep')
+        self.assertEqual(len(list(manager.base.iterdir())), 1)
+
+    def test_workspace_path_collision_blocks_without_overwriting(self):
+        manager = self.workspace_manager()
+        child = manager.base / ('repo-41-task-' + hashlib.sha256(b'task-a').hexdigest())
+        child.mkdir()
+        (child / 'keep.txt').write_text('unrelated')
+        self.bootstrap = self.reopen(workspace_manager=manager)
+        result = self.start()
+        self.assertEqual(result['blocked_reason'], 'workspace_failed')
+        self.assertIsNone(result['workspace'])
+        self.assertEqual((child / 'keep.txt').read_text(), 'unrelated')
+        self.assertFalse((child / '.git').exists())
+
+    def test_workspace_requires_fresh_remote_verification(self):
+        manager = self.workspace_manager()
+        def replace_remote(phase):
+            if phase == 'workflow':
+                self.provider.remote = replace(self.provider.remote, private=False)
+        self.bootstrap = self.reopen(workspace_manager=manager, checkpoint=replace_remote)
+        result = self.start()
+        self.assertEqual(result['blocked_reason'], 'workspace_failed')
+        self.assertIsNone(result['workspace'])
+        self.assertEqual(list(manager.base.iterdir()), [])
+
+    def test_workspace_replay_without_manager_is_blocked(self):
+        self.bootstrap = self.reopen(workspace_manager=self.workspace_manager())
+        result = self.start()
+        self.bootstrap = self.reopen()
+        replay = self.bootstrap.resume(self.context, self.scope, 'req-a')
+        self.assertEqual(replay['blocked_reason'], 'workspace_manager_required')
+        # Historical record remains available, but current state is not ready.
+        self.assertEqual(replay['workspace'], result['workspace'])
+
+    def test_v1_additive_migration_preserves_provenance_without_claiming_workspace(self):
+        original = self.start()
+        with sqlite3.connect(self.path / 'bootstrap.db') as db:
+            db.execute('DROP TABLE bootstrap_workspaces')
+            db.execute('PRAGMA user_version=1')
+        self.bootstrap = self.reopen()
+        current = self.bootstrap.get(self.context, self.scope, 'req-a')
+        self.assertEqual(current, original)
+        self.assertIsNone(current['workspace'])
+        self.assertEqual(current['provenance_id'], original['provenance_id'])
 
     def test_shared_database_paths_are_rejected_before_work(self):
         with ModuleCatalog(self.path / 'shared.db') as modules:

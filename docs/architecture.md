@@ -23,7 +23,7 @@
 
 ## 新需求：仓库与模块化计划
 
-每个新需求在用户授权范围内绑定一个私有仓库。RepositoryRegistry 先持久化 request_id/目标/operation_id，再调用默认关闭的 provider；重复请求不盲建，超时结果为 unknown、需外部核实，不能仅凭同名仓库认定创建成功。GitHubRepositoryProvider 按官方 REST 协议设计，仅 mock 测试，不生成或存储密钥；真实权限与服务联调未验证。现阶段不支持自动初始化分支、克隆或开发。
+每个新需求在用户授权范围内绑定一个私有仓库。RepositoryRegistry 先持久化 request_id/目标/operation_id，再调用默认关闭的 provider；重复请求不盲建，超时结果为 unknown、需外部核实，不能仅凭同名仓库认定创建成功。GitHubRepositoryProvider 按官方 REST 协议设计，仅 mock 测试，不生成或存储密钥；真实权限与服务联调未验证。可显式启用仅限 Linux 的本地空 Git 工作区初始化；现阶段不支持远程分支初始化、克隆或开发。
 
 ModuleCatalog 是知识组件之一：先建立有序开发计划与 candidate 模块（允许尚无代码版本），有固定版本和调用者提交的证据时可登记 verified；项目、客户和全局范围显式区分，客户内容不会自动推广。依赖和验证证据属于调用者声明，系统没有自动证明它们正确；账户认证、检索权限、安全隔离及模块源码复用仍未实现。
 
@@ -34,3 +34,9 @@ ProjectBootstrap 使用稳定 request_id，先绑定私有仓库，再登记模�
 ## 原生跳数与额度
 
 按用户最新决定，保留上游原生 8 hops；不通过外部事件重置或在单个工作任务中隐藏多次往返来规避。业务审核上限与 hops 不相同，可能更早触发停止；该任务独立结束/待处理不停止其他任务。用户不要求额外预留或限制模型调用次数，采用预设配置，实际模型选择及用量报告接入待验证。
+
+## 本地项目工作区
+
+WorkspaceManager 针对受信任调用方提供的仓库绑定创建本地 Git 工作区，固定身份与配置并拒绝路径碰撞和部分 Git 重定向，尚未作为完整认证隔离或网络仓库克隆。当前实现使用 Linux /proc 和 /usr/bin/git，Windows/macOS 未实现或验收。
+
+Bootstrap 在未启用本地工作区时不会导入依赖 fcntl 的 Linux 工作区实现；这只是避免导入阶段的平台耦合，未进行 Windows/macOS 功能验收。
