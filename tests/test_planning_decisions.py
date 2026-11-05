@@ -16,15 +16,15 @@ class DecisionGateTests(unittest.TestCase):
         self.scope = Scope('project', 'project-1')
         self.context = AccessContext('tenant', 'owner', frozenset([self.scope]))
         self.source = Source('tenant', 'app', 'chat', 'owner')
-        self.intake = PlanningIntake(self.root/'intake.db', allowed_sources=[self.source])
+        self.intake = PlanningIntake(self.root/'shared.db', allowed_sources=[self.source])
         self.intake.accept_intent(Intent('cmd', self.source, 'msg', '开发订单助手'))
         self.intake.claim_for_planning('cmd', claim_id='worker')
-        self.knowledge = KnowledgeStore(self.root/'knowledge.db')
+        self.knowledge = KnowledgeStore(self.root/'shared.db')
         self.spec = DecisionRequirement('deployment.os', self.scope, '目标系统是什么？', ('Windows', 'Linux', '另行说明'))
         self.gate = self.open()
 
     def open(self, *, askable=('deployment.os',)):
-        return PlanningDecisionGate(self.root/'questions.db', intake=self.intake, knowledge=self.knowledge,
+        return PlanningDecisionGate(self.root/'shared.db', intake=self.intake, knowledge=self.knowledge,
                                     requirements=[self.spec], askable_keys=askable)
 
     def tearDown(self):
@@ -169,9 +169,9 @@ class DecisionGateTests(unittest.TestCase):
         from concurrent.futures import ThreadPoolExecutor
         self.inspect()
         def claim(_):
-            intake = PlanningIntake(self.root/'intake.db', allowed_sources=[self.source])
-            knowledge = KnowledgeStore(self.root/'knowledge.db')
-            gate = PlanningDecisionGate(self.root/'questions.db', intake=intake, knowledge=knowledge,
+            intake = PlanningIntake(self.root/'shared.db', allowed_sources=[self.source])
+            knowledge = KnowledgeStore(self.root/'shared.db')
+            gate = PlanningDecisionGate(self.root/'shared.db', intake=intake, knowledge=knowledge,
                                         requirements=[self.spec], askable_keys=[self.spec.key])
             try:
                 return gate.claim_hub_ask('cmd',self.spec.key,context=self.context)
@@ -227,3 +227,151 @@ class DecisionGateTests(unittest.TestCase):
             with self.subTest(update=update), self.assertRaises(PlanningError):
                 self.claim()
             self.assertEqual(self.gate.db.execute('SELECT state FROM planning_questions').fetchone()[0],'pending')
+
+    def test_separate_database_can_inspect_but_cannot_claim(self):
+        gate = PlanningDecisionGate(self.root/'separate.db',intake=self.intake,knowledge=self.knowledge,
+                                    requirements=[self.spec],askable_keys=[self.spec.key])
+        try:
+            result = gate.inspect('cmd',self.spec.key,context=self.context)
+            self.assertEqual(result['question_state'],'pending')
+            with self.assertRaisesRegex(PlanningError,'shared file database'):
+                gate.claim_hub_ask('cmd',self.spec.key,context=self.context)
+            self.assertEqual(gate.db.execute('SELECT state FROM planning_questions').fetchone()[0],'pending')
+        finally:
+            gate.close()
+
+    def test_active_external_transaction_is_refused_without_rollback(self):
+        self.knowledge._db.execute('BEGIN')
+        try:
+            with self.assertRaisesRegex(PlanningError,'no active transaction'):
+                self.claim()
+            self.assertTrue(self.knowledge._db.in_transaction)
+        finally:
+            self.knowledge._db.rollback()
+
+    def test_decision_committed_before_claim_suppresses_without_intermediate_inspect(self):
+        self.inspect()
+        self.add()
+        with self.assertRaisesRegex(PlanningError,'no permitted unresolved'):
+            self.claim()
+        self.assertEqual(self.gate.db.execute('SELECT state FROM planning_questions').fetchone()[0],'suppressed')
+
+    def test_shared_write_lock_prevents_update_between_read_and_claim(self):
+        import sqlite3
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+        ready, start, attempted, release = (Event() for _ in range(4))
+        def update_decision():
+            store = KnowledgeStore(self.root/'shared.db')
+            store._db.execute('PRAGMA busy_timeout=100')
+            try:
+                ready.set()
+                if not start.wait(5):
+                    raise AssertionError('snapshot never reached')
+                try:
+                    store._db.execute('BEGIN IMMEDIATE')
+                except sqlite3.OperationalError as exc:
+                    if 'locked' not in str(exc):
+                        raise
+                else:
+                    store._db.rollback()
+                    raise AssertionError('writer acquired lock during claim snapshot')
+                finally:
+                    attempted.set()
+                if not release.wait(5):
+                    raise AssertionError('claim did not release writer')
+                return store.add(self.context,self.scope,kind='decision',title=self.spec.key,
+                                 content='Windows',source='message:after-claim',status='confirmed')
+            finally:
+                store.close()
+        original = self.gate._evidence
+        def observe_snapshot(*args,**kwargs):
+            result = original(*args,**kwargs)
+            start.set()
+            if not attempted.wait(5):
+                raise AssertionError('concurrent write was not attempted')
+            return result
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(update_decision)
+            self.assertTrue(ready.wait(5))
+            self.gate._evidence = observe_snapshot
+            try:
+                ask = self.claim()
+            finally:
+                self.gate._evidence = original
+                release.set()
+            future.result(timeout=5)
+        self.assertIn('无已确认决定',ask['text'])
+        # A later update is valid and demonstrates the exact guarantee boundary:
+        # claim commit was consistent, eventual delivery is not locked forever.
+        result = self.inspect()
+        self.assertEqual(result['status'],'resolved')
+        self.assertTrue(result['previous_question_claimed'])
+        with self.assertRaises(PlanningError):
+            self.claim()
+
+    def _claim_child(self, *, mid_transaction):
+        import subprocess
+        import sys
+        code = '''
+import os, sys
+from super_agent.command_inbox import Source
+from super_agent.first_module import PlanningIntake
+from super_agent.knowledge import AccessContext, KnowledgeStore, Scope
+from super_agent.planning_decisions import DecisionRequirement, PlanningDecisionGate
+path = sys.argv[1]
+source = Source('tenant','app','chat','owner')
+scope = Scope('project','project-1')
+context = AccessContext('tenant','owner',frozenset([scope]))
+intake = PlanningIntake(path,allowed_sources=[source])
+knowledge = KnowledgeStore(path)
+spec = DecisionRequirement('deployment.os',scope,'目标系统是什么？',('Windows','Linux','另行说明'))
+gate = PlanningDecisionGate(path,intake=intake,knowledge=knowledge,requirements=[spec],askable_keys=[spec.key])
+if sys.argv[2] == 'mid':
+    gate.db.create_function('exit_now',0,lambda: os._exit(81))
+    gate.db.execute("CREATE TEMP TRIGGER exit_at_claim BEFORE UPDATE ON planning_questions WHEN NEW.state='claimed' BEGIN SELECT exit_now(); END")
+gate.claim_hub_ask('cmd',spec.key,context=context)
+os._exit(82)
+'''
+        return subprocess.run([sys.executable,'-c',code,str(self.root/'shared.db'),
+                               'mid' if mid_transaction else 'after'],
+                              cwd=Path(__file__).resolve().parents[1],capture_output=True,text=True,timeout=20)
+
+    def test_process_exit_during_claim_rolls_back_and_allows_first_handoff(self):
+        self.inspect()
+        child = self._claim_child(mid_transaction=True)
+        self.assertEqual(child.returncode,81,child.stderr)
+        self.gate.close()
+        self.gate = self.open()
+        self.assertEqual(self.inspect()['question_state'],'pending')
+        self.assertTrue(self.claim()['key'].startswith('sa-planning-'))
+        with self.assertRaises(PlanningError):
+            self.claim()
+
+    def test_process_exit_after_claim_commit_never_resends(self):
+        child = self._claim_child(mid_transaction=False)
+        self.assertEqual(child.returncode,82,child.stderr)
+        self.gate.close()
+        self.gate = self.open()
+        self.assertEqual(self.inspect()['question_state'],'claimed')
+        with self.assertRaises(PlanningError):
+            self.claim()
+
+    def test_shared_transaction_ignores_other_connection_stale_wal_cursor(self):
+        self.gate.db.execute('PRAGMA journal_mode=WAL').fetchone()
+        for number in range(3):
+            self.add(title='unrelated-' + str(number))
+        self.inspect()
+        cursor = self.knowledge._db.execute('SELECT * FROM knowledge_entries ORDER BY id')
+        self.assertIsNotNone(cursor.fetchone())
+        self.assertFalse(self.knowledge._db.in_transaction)
+        writer = KnowledgeStore(self.root/'shared.db')
+        try:
+            writer.add(self.context,self.scope,kind='decision',title=self.spec.key,
+                       content='Windows',source='message:committed-after-cursor',status='confirmed')
+            with self.assertRaisesRegex(PlanningError,'no permitted unresolved'):
+                self.claim()
+            self.assertEqual(self.gate.db.execute('SELECT state FROM planning_questions').fetchone()[0],'suppressed')
+        finally:
+            cursor.close()
+            writer.close()
