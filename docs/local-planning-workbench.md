@@ -4,6 +4,7 @@
 
 - `receive_and_start`：经过注入 verifier 核验的命令 → CommandInbox → PlanningIntake → 持久规划领取。
 - `prepare_question`：复用 PlanningDecisionGate 查询已有决定。已有决定直接返回；确实必须问且策略允许时，一次性返回原中台协议 ask 数据。已领取问题只返回等待状态，不反复提问。
+- `resume_batch_from_hub`：读取全部受信引用后，以同一事务记录整批答案并领取全部恢复。重复 key、任一非法/陈旧答案、任一恢复失败均不留下半批决定。
 - `resume_from_hub`：通过注入的认证 hub answer source 读取一个真实 Job.context.answers，再在同一 SQLite 事务内完成 PlanningAnswers 记决定/草稿和规划恢复领取。不会返回“已执行”。
 
 这是本地 Python 模块接线，不是在线飞书完成部署。它没有 listener、Lark CLI fork、模型调用、凭据或发消息功能。ask 要由原 worker 使用既有 run/token 提交，原插件收发保持不变，旧按钮可直接使用，自由文字补丁不是前置。

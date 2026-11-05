@@ -101,9 +101,31 @@ class LocalPlanningWorkbench:
         be reconciled, never automatically reclaimed/re-executed. Source failure
         occurs before the local transaction and cannot partly write decisions.
         """
-        answer = self.hub_answers.read_answer(reference)
+        return self.resume_batch_from_hub(command_id, [(key, reference)])[0]
+
+    def resume_batch_from_hub(self, command_id: str, references):
+        """Consume every answer and claim every handoff in one transaction.
+
+        Reject duplicate keys and authenticate all references before writing.
+        Any invalid/stale/replayed member rolls back the entire batch. This is
+        local atomicity only; a remote receipt is not part of this transaction.
+        """
+        if not isinstance(references, (list, tuple)) or not references:
+            raise PlanningError('nonempty answer batch required')
+        answers = []
+        keys = set()
+        for item in references:
+            if not isinstance(item, (list, tuple)) or len(item) != 2:
+                raise PlanningError('answer batch requires key/reference pairs')
+            key, reference = item
+            if not isinstance(key, str) or key in keys:
+                raise PlanningError('answer batch requires distinct decision keys')
+            keys.add(key)
+            answers.append((key, self.hub_answers.read_answer(reference)))
         self.gate._check_connections(require_shared=True)
         with self.gate.db:
             self.gate.db.execute('BEGIN IMMEDIATE')
-            self.answers._accept_answer_locked(command_id,key,answer,context=self.context)
-            return self.answers._claim_resume_locked(command_id,key,context=self.context)
+            for key, answer in answers:
+                self.answers._accept_answer_locked(command_id,key,answer,context=self.context)
+            return [self.answers._claim_resume_locked(command_id,key,context=self.context)
+                    for key, _ in answers]
