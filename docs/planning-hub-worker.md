@@ -28,7 +28,7 @@
 
 这不是运行原 hub/plugin 的全链验证，更不是实际 Lark 验证。本轮仅只读核对固定上游源码与协议，没有运行第三方原件。原源码运行缺少本次逐次批准，因此未执行，不影响上述自有代码开发测试。
 
-后续真实原件离线验证的前置：获得运行固定 `22312e16419fc9f542a58044cfbb76f4aec80623` 上游代码的本次许可；获取并校验固定源码；隔离临时 HOME 和合成凭据，只监听 loopback；不启动模型和真实 CLI，用假 lark-cli；通过原 hub HTTP 验证 worker 领取、提交、原插件送卡、模拟回调、可信 context 和本地恢复。当前尚未提供生产 HTTP worker client，也没有把同格式 JSON 当作已认证 hub。验证完成后再判定上线适用性。
+后续真实原件离线验证的前置：获得运行固定 `22312e16419fc9f542a58044cfbb76f4aec80623` 上游代码的本次许可；获取并校验固定源码；隔离临时 HOME 和合成凭据，只监听 loopback；不启动模型和真实 CLI，用假 lark-cli；通过原 hub HTTP 验证 worker 领取、提交、原插件送卡、模拟回调、可信 context 和本地恢复。已有默认禁用的 loopback HTTP worker client，但只有自有合成协议测试，未验证真实生产接线；同格式 JSON 不等于已认证 hub。验证完成后再判定上线适用性。
 
 无筛选 claim 的不确定性处理：只要先前 lease 处于 claiming/working/submitting/uncertain，不能靠新 claim 再领任务；先对账。正常 acknowledged/idle 不阻碍领取下一任务。公开 step 已删除 command_id/key/phase 参数，调用方不能预选上游下一份任务。同一 task 的多答案批次已支持，不会任意挑一个执行。单答案保留 resume/decision_key；批次返回完整 resumes/decision_keys，单项字段为 None，避免调用方误用第一个结果。批次仍不是开发执行许可。
 
@@ -45,12 +45,12 @@
 
 ## 显式终态对账（默认无核验器）
 
-`reconcile(claim_id=..., reference=...)` 处理新格式中已有 run、已验证 task 路由、rule/source 绑定的 uncertain 行，以及经过排他锁证明当前无活跃 worker 的中断行。安装方须注入 `reconciliation_verifier`，它独立认证固定 hub 和操作者/证据来源，再返回 `VerifiedHubTerminal`。类型、字典、`verified=True`、模型文字或用户提供的 JSON 都不是认证；本原型未提供生产 verifier，不自动取得 owner key，也不直接查询或更改远端。
+`reconcile(claim_id=..., reference=...)` 处理新格式中已有 run、已验证 task 路由、rule/source 绑定的 uncertain 行，以及经过排他锁证明当前无活跃 worker 的中断行。安装方须注入 `reconciliation_verifier`，它独立认证固定 hub 和操作者/证据来源，再返回 `VerifiedHubTerminal`。类型、字典、`verified=True`、模型文字或用户提供的 JSON 都不是认证；默认不配置 verifier；新增可选本人只读验证器见 [hub-owner-evidence.md](hub-owner-evidence.md)。它仅本地合成验证，未接真实 owner/hub，不自动取得 owner key，也不更改远端。
 
 - 逐项核对 claim、run、command、rule、source。只接受不可再次领取的终态 `done` 或 `cancelled`，不能以 `cancel_at` 取消申请代替取消完成。
 - `done` 还必须证明精确本地持久结果已被接受，且没有任何拒绝项。比较的是完整解析后结果，不把本地 JSON 哈希冒充上游 JavaScript `last_result` 哈希。
 - 核验前后重新比较账本快照；审计记录与改为 `reconciled_done` / `reconciled_cancelled` 在同一事务完成。失败保持隔离，传输/核验异常不透出原文。
-- 对账不发 HTTP、不续租、不重领、不重发、不返回恢复 handoff、不重置问题/答案状态。终态不表示开发已完成或获准执行。
+- bridge 对账自身不发送/续租/重领/重发，不返回恢复 handoff，不重置问题/答案状态；可注入的 owner verifier 会执行明确只读的 HTTP 查询，默认未启用，尚未真实联调。终态不表示开发已完成或获准执行。
 - step/reconcile 在整个操作期间持有数据库对应持久文件的 POSIX 排他 flock。活跃进程持锁时，另一 step 或 reconcile 立即拒绝，不读取终态核验证据；进程退出由 OS 释放锁，不以 PID、超时或心跳推测死亡。取得锁后，带 operation_lock=1 标记的 claiming/working/submitting 中断行可以凭独立终态证明归档，不重发。
 - 未知 run、缺少已验证 task 路由或 rule/source 绑定的行、锁协议引入前的活动行、仍 claimed/queued/unknown 的远端状态、无持久结果的 done 继续隔离。旧行不猜测绑定、不自动迁移为可信，也不凭空认为旧进程已退出。
 - 合法 run 在 token/route/event 校验前保存；已验证 task 映射在后续 event type 校验前保存。后续拒绝仍保留已知身份，支持严格终态归档，但不会拿未路由任务冒充本地 task。
@@ -68,7 +68,7 @@
 - `decide.ts:390–419`：结果接受会存 last_result/last_answer；原 token 的相同结果可返回 duplicate，但本接线不保存 token，也不自动重放。终态证明须核实接受结果，不能把摘要或状态单独当作成功。
 - `decide.ts:571–577`：cancel 对 claimed run 只是写 cancel_at，不是终态；不能用取消请求回复解除隔离。
 
-真正的生产核验器需要在获准的 owner 查询/日志证据上完成绑定和完整性验证；缺乏可证证据时应拒绝，不编造查询参数或网络确定性。
+后续已按固定 why 实现补上可选只读核验器，详见 [hub-owner-evidence.md](hub-owner-evidence.md)；目前仍只有本地合成验证，缺乏可证证据时拒绝，不编造查询参数或网络确定性。
 
 
 文件锁使用边界：当前只在提供 fcntl/O_NOFOLLOW 的 POSIX 环境验证，不支持时整个 worker 的 step 和 reconcile 都安全拒绝操作（不是仅恢复不可用）；Windows 当前不可用。所有本地 worker 都须通过同一数据库路径和本入口操作；数据库及锁文件目录须受保护，运行期间不得移动、替换或删除锁文件。锁文件保持存在，不能用删锁文件来解封。它是本地合作进程互斥，不是对恶意文件系统修改的沙箱，也不证明远端结果；释放锁之后仍必须提供独立终态证据。
