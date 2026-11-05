@@ -1,0 +1,16 @@
+{
+  "key": "synthetic-lark-encrypt-key-not-a-credential",
+  "token": "synthetic-verification-token-not-a-credential",
+  "vectors": [
+    {
+      "kind": "challenge",
+      "plaintext": "{\"type\":\"url_verification\",\"token\":\"synthetic-verification-token-not-a-credential\",\"challenge\":\"synthetic-challenge\"}",
+      "ciphertext": "AAECAwQFBgcICQoLDA0OD0lCJVxzGtY4ORBwfFPQvOsEC8dVCe60k6jXgnzbS4Yr4ApnVQWoVhQV6zwsp7x1DjKZ152oEOdatbkXwr2VV7twcxh3bNlRoNVD/ZPFRhoKfpyzEInefRVyWFgb0wesvTGctfLbt5uUEqh8exXnu118BnPzfjzvZ1/pDn8N2xwm"
+    },
+    {
+      "kind": "message",
+      "plaintext": "{\"schema\":\"2.0\",\"header\":{\"app_id\":\"cli_fixture\",\"tenant_key\":\"fixture-tenant\",\"event_id\":\"fixture-event\",\"event_type\":\"im.message.receive_v1\",\"token\":\"synthetic-verification-token-not-a-credential\"},\"event\":{\"sender\":{\"sender_type\":\"user\",\"tenant_key\":\"fixture-tenant\",\"sender_id\":{\"open_id\":\"ou_fixture_owner\"}},\"message\":{\"message_id\":\"om_fixture_message\",\"chat_id\":\"oc_fixture_chat\",\"chat_type\":\"p2p\",\"message_type\":\"text\",\"content\":\"{\\\"text\\\": \\\"  本地加密测试\\\\n保留原文 🚀  \\\"}\"}}}",
+      "ciphertext": "EBESExQVFhcYGRobHB0eHyCL3vECHFG/h4IHQr3dhIw1PQ1fb76Eo4JQZsopbL0LtdmYbm9DXPhzWJWM/0ABEbZcS3SugwC/mHTMgOenj47IJtpZvYuJyTUisCLMvhMCixWIE/uZMNuHEFxxKmJsgYVSmryRz5ELSHmiaTKhJGlNapHmZg+QffHHqZVbgs8RIVZEAS/M3odmqIAvrkpl0AAlmVz9FcBPyFSqvWtGtVwysOmMAD1ojmIpzb7lsNprkfT3/lmX1ODW0BsmAQ6ta3Qe6/lsDDnIJ9HIpWL8WeohH2ScVnd3C1j2knUeduQSgpsGTU63uDqaIP29kyTw5QG8Mvp+xXnHK22bosVfHfy76rEROSWnnKqkAF4O6+c/aiyzjob5IEd50N0g8X+KC+TSljjO7Yvp3w7itxsi8j9gQ8yWXDcUQ1ExdVQ5yeZGNkwmyVL4ZAYy4nCluCje/w7EUZY4UJSY+uMqDHrzKCxJzTm0/7NZF6xHGypmCTaKQwwccq+/BNYr4R6dMi6S4Q+QRxr5NwR3N7ZxmcbIKpnjJsD/4pwvIm+4RaYXB6r79BG5DOuFrcV8jzEt/yhN2ve7XwWk/gM8P2Fu0BxKFkIW1Q7xZGrOhaoMuSNgiKefXutLfg87mH77a0+qanFzUYrwx5/t0Rhj6CV5pcFQU35ql/x5gMUy/1wmnJF8iFri"
+    }
+  ]
+}
