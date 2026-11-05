@@ -1,0 +1,340 @@
+--- /dev/null
++++ b/kernel/answer-provenance.ts
+@@ -0,0 +1,52 @@
++// Optional provenance reported by a trusted channel process. Not platform authentication.
++import { InputError } from "./errors.ts";
++import type { Row } from "./evolve.ts";
++
++export type PlatformEvidence = {
++  platform: "lark";
++  eventId: string;
++  appId: string;
++  tenantKey: string;
++  operatorTenantKey: string;
++};
++export type AnswerProvenance = {
++  version: 1;
++  kind: "channel_reported" | "channel_legacy" | "owner_credential" | "bearer_link" | "internal_unattributed";
++  card: number;
++  cardVersion: number;
++  about: string;
++  actor: string | null;
++  channel: string | null;
++  ref: string | null;
++  acceptedAt: string;
++  platformEvidence?: PlatformEvidence;
++};
++const bounded = (value: unknown, limit: number) =>
++  typeof value === "string" && value.trim() !== "" && [...value].length <= limit;
++
++export function answerProvenance(card: Row, given: Row, at: string, answerers?: string[]): AnswerProvenance {
++  const channel = given.channel !== undefined;
++  const evidence = given.platformEvidence;
++  if (evidence !== undefined) {
++    if (!channel || !Array.isArray(answerers) || !answerers.length || !answerers.includes(given.by)) {
++      throw new InputError("platform evidence requires an explicitly allowed channel answerer");
++    }
++    if (!evidence || typeof evidence !== "object" || Array.isArray(evidence) ||
++        Object.keys(evidence).sort().join() !== "appId,eventId,operatorTenantKey,platform,tenantKey" ||
++        evidence.platform !== "lark" ||
++        ![evidence.eventId, evidence.appId, evidence.tenantKey, evidence.operatorTenantKey].every(v => bounded(v, 256)) ||
++        evidence.operatorTenantKey !== evidence.tenantKey || !/^ou_[A-Za-z0-9_-]+$/.test(given.by)) {
++      throw new InputError("invalid channel-reported platform evidence");
++    }
++  }
++  return {
++    version: 1,
++    kind: channel ? (evidence === undefined ? "channel_legacy" : "channel_reported") :
++      given.answerOrigin === "owner_api" ? "owner_credential" :
++      given.answerOrigin === "card_link" ? "bearer_link" : "internal_unattributed",
++    card: card.id, cardVersion: card.version, about: card.about ?? "",
++    actor: given.by ?? null, channel: channel ? given.channel : null,
++    ref: channel ? given.ref : null, acceptedAt: at,
++    ...(evidence === undefined ? {} : { platformEvidence: { ...evidence } }),
++  };
++}
+--- a/kernel/decide.ts
++++ b/kernel/decide.ts
+@@ -1,3 +1,4 @@
++import { answerProvenance } from "./answer-provenance.ts";
+ // Everything that can change the hub is decided here: given the view and one input, the facts to record and the answer
+ // to give. Time and secrets come in as arguments, so the same input on the same view always decides the same.
+ import { credential, digest, type Environment } from "./credentials.ts";
+@@ -433,6 +434,7 @@
+     throw new InputError(`消息编号最多 ${ANSWER_REF} 字`);
+   }
+   if (card.kind === "notice") {
++    if (given.platformEvidence !== undefined) throw new InputError("platform evidence is only supported for ask answers");
+     if (given.text !== undefined && typeof given.text !== "string") throw new InputError("处理说明要是文字");
+     const note = given.text?.trim() || null;
+     if (note !== null && [...note].length > ANSWER_TEXT) throw new InputError(`处理说明最多 ${ANSWER_TEXT} 字`);
+@@ -445,12 +447,23 @@
+   const optionCount = JSON.parse(card.options).length;
+   const inRange = Number.isInteger(given.choice) && given.choice >= 0 && given.choice < optionCount;
+   if (given.choice === undefined ? !text : !inRange) throw new InputError("没有这个选项");
++  const provenance = answerProvenance(card, given, draft.at,
++    given.channel === undefined ? undefined : draft.rules.channels[given.channel]?.answerers);
++  if (provenance.platformEvidence) {
++    const evidence = provenance.platformEvidence;
++    const name = digest(JSON.stringify([provenance.channel, evidence.appId, evidence.eventId]));
++    const key = `answer-provenance:${name}`;
++    // Only an actually accepted first answer records an event association.
++    if (draft.view.get("seen", key)) throw new Conflict("platform event already belongs to an accepted answer");
++    put(draft, "seen", key, { kind: "answer-provenance", name, card_id: id,
++      answer_digest: digest(JSON.stringify([provenance, given.choice ?? null, text])) });
++  }
+   const rule = card.rule ? ruleNamed(draft, card.rule) : undefined;
+   const { lane: subject, title: summary, hops = 0 } = card;
+   const event = { id: `card:${id}`, type: "card.answered", subject, summary, hops };
+   const eventId = recordEvent(draft, card.source ?? SCHEDULE, event, rule ? [rule.name] : []);
+   const decision = { choice: given.choice ?? null, answer: text, by: given.by ?? null, decided_at: draft.at };
+-  put(draft, "cards", id, { state: "decided", ...decision, answer_event: eventId, version: card.version + 1 });
++  put(draft, "cards", id, { state: "decided", ...decision, answer_provenance: provenance, answer_event: eventId, version: card.version + 1 });
+   if (rule) enqueue(draft, rule, eventId, card.lane, card.agent === rule.to ? card.session : null);
+   return { changed: true, state: "decided" };
+ }
+--- a/kernel/http.ts
++++ b/kernel/http.ts
+@@ -108,7 +108,7 @@
+   if (request.method === "GET") return new Response(cardPage(cardView(card, environment)), { headers: PAGE_HEADERS });
+   const form = new URLSearchParams(await readText(request));
+   const choice = form.has("choice") && { choice: Number(form.get("choice")) };
+-  act(call, "answer", card.id, { ...choice, text: form.get("text") ?? undefined, by: "链接" });
++  act(call, "answer", card.id, { ...choice, text: form.get("text") ?? undefined, by: "链接", answerOrigin: "card_link" });
+   return new Response(null, { status: 303, headers: { location: call.url.pathname, ...NO_STORE } });
+ }
+ 
+@@ -182,7 +182,11 @@
+     return json({ changed: act(call, "resolve", id, reason.trim(), "本人") });
+   }
+   if (action === "answer") {
+-    const who = channel ? { by: given?.by, ref: given?.ref, channel } : { by: "本人" };
++    // Channel identity comes from the authenticated key, never the request body.
++    // Owner/link roles remain distinct from a Lark human identity.
++    const who = channel
++      ? { by: given?.by, ref: given?.ref, channel, platformEvidence: given?.platformEvidence }
++      : { by: "本人", answerOrigin: "owner_api" };
+     return json(act(call, "answer", id, { choice: given?.choice, text: given?.text, ...who }));
+   }
+   if (!Number.isInteger(given?.version)) throw new InputError("要说明是哪个版本");
+--- a/kernel/query.ts
++++ b/kernel/query.ts
+@@ -97,8 +97,9 @@
+         const sourceName = rules.sources[source]?.name ?? source;
+         return { id, source, sourceName, type, subject, summary, detail, link, receivedAt, hops: hops ?? 0 };
+       }),
+-      answers: answers.map(({ id: card, title, options, choice, answer: text, about, by, decided_at: at }) => {
+-        return { card, title, options: JSON.parse(options), choice, text, about, by, at };
++      answers: answers.map(({ id: card, title, options, choice, answer: text, about, by, decided_at: at, answer_provenance }) => {
++        return { card, title, options: JSON.parse(options), choice, text, about, by, at,
++          ...(answer_provenance === undefined ? {} : { provenance: answer_provenance }) };
+       }),
+       timers: timers.filter((timer) => eventIds.includes(timer.event_id)).map(timerView),
+       waiting: waiting.sort((a, b) => a.at.localeCompare(b.at)).map(timerView),
+--- a/protocol/client.ts
++++ b/protocol/client.ts
+@@ -1,3 +1,4 @@
++import type { PlatformEvidence } from "../kernel/answer-provenance.ts";
+ // A hub, from the outside: how a worker, a channel or the command line reaches it. Nothing here is more than an HTTP
+ // request, which is the whole of what it takes to plug into the hub.
+ export class HubError extends Error {
+@@ -44,7 +45,7 @@
+       call("POST", `/v1/cards/${card}/delivered`, { body: { version, ref } }),
+     failed: (card: number, version: number, error: string) =>
+       call("POST", `/v1/cards/${card}/failed`, { body: { version, error } }),
+-    answer: (card: number, body: { choice?: number; text?: string; by?: string; ref?: string }) =>
++    answer: (card: number, body: { choice?: number; text?: string; by?: string; ref?: string; platformEvidence?: PlatformEvidence }) =>
+       call("POST", `/v1/cards/${card}/answer`, { body }),
+     // Sources, the owner and tasks elsewhere.
+     event: (body: unknown) => call("POST", "/v1/events", { body }),
+--- a/protocol/job.ts
++++ b/protocol/job.ts
+@@ -1,3 +1,4 @@
++import type { AnswerProvenance } from "../kernel/answer-provenance.ts";
+ import type { Rule } from "../kernel/rules.ts";
+ export type Job = {
+   run: number;
+@@ -38,6 +39,7 @@
+       about: string;
+       by: string | null;
+       at: string;
++      provenance?: AnswerProvenance;
+     }[];
+     timers: { key: string; about: string; at: string }[];
+     waiting: { key: string; about: string; at: string }[];
+--- a/protocol/schema.json
++++ b/protocol/schema.json
+@@ -836,6 +836,173 @@
+         },
+         "at": {
+           "type": "string"
++        },
++        "provenance": {
++          "type": "object",
++          "description": "Optional first-answer provenance reported by a trusted channel or role; not independent platform authentication.",
++          "properties": {
++            "version": {
++              "const": 1
++            },
++            "kind": {
++              "enum": [
++                "channel_reported",
++                "channel_legacy",
++                "owner_credential",
++                "bearer_link",
++                "internal_unattributed"
++              ]
++            },
++            "card": {
++              "type": "integer"
++            },
++            "cardVersion": {
++              "type": "integer"
++            },
++            "about": {
++              "type": "string"
++            },
++            "actor": {
++              "type": [
++                "string",
++                "null"
++              ]
++            },
++            "channel": {
++              "type": [
++                "string",
++                "null"
++              ]
++            },
++            "ref": {
++              "type": [
++                "string",
++                "null"
++              ]
++            },
++            "acceptedAt": {
++              "type": "string"
++            },
++            "platformEvidence": {
++              "type": "object",
++              "properties": {
++                "platform": {
++                  "const": "lark"
++                },
++                "eventId": {
++                  "type": "string",
++                  "minLength": 1,
++                  "maxLength": 256,
++                  "pattern": "[^\\u0009-\\u000D\\u0020\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000\\uFEFF]"
++                },
++                "appId": {
++                  "type": "string",
++                  "minLength": 1,
++                  "maxLength": 256,
++                  "pattern": "[^\\u0009-\\u000D\\u0020\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000\\uFEFF]"
++                },
++                "tenantKey": {
++                  "type": "string",
++                  "minLength": 1,
++                  "maxLength": 256,
++                  "pattern": "[^\\u0009-\\u000D\\u0020\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000\\uFEFF]"
++                },
++                "operatorTenantKey": {
++                  "type": "string",
++                  "minLength": 1,
++                  "maxLength": 256,
++                  "pattern": "[^\\u0009-\\u000D\\u0020\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000\\uFEFF]"
++                }
++              },
++              "required": [
++                "platform",
++                "eventId",
++                "appId",
++                "tenantKey",
++                "operatorTenantKey"
++              ],
++              "additionalProperties": false
++            }
++          },
++          "required": [
++            "version",
++            "kind",
++            "card",
++            "cardVersion",
++            "about",
++            "actor",
++            "channel",
++            "ref",
++            "acceptedAt"
++          ],
++          "additionalProperties": false,
++          "allOf": [
++            {
++              "if": {
++                "properties": {
++                  "kind": {
++                    "const": "channel_reported"
++                  }
++                }
++              },
++              "then": {
++                "required": [
++                  "platformEvidence"
++                ],
++                "properties": {
++                  "channel": {
++                    "type": "string"
++                  },
++                  "ref": {
++                    "type": "string"
++                  },
++                  "actor": {
++                    "type": "string",
++                    "pattern": "^ou_[A-Za-z0-9_-]+$"
++                  }
++                }
++              },
++              "else": {
++                "not": {
++                  "required": [
++                    "platformEvidence"
++                  ]
++                }
++              }
++            },
++            {
++              "if": {
++                "properties": {
++                  "kind": {
++                    "enum": [
++                      "channel_reported",
++                      "channel_legacy"
++                    ]
++                  }
++                }
++              },
++              "then": {
++                "properties": {
++                  "channel": {
++                    "type": "string"
++                  },
++                  "ref": {
++                    "type": "string"
++                  }
++                }
++              },
++              "else": {
++                "properties": {
++                  "channel": {
++                    "type": "null"
++                  },
++                  "ref": {
++                    "type": "null"
++                  }
++                }
++              }
++            }
++          ]
+         }
+       },
+       "required": ["card", "title", "options", "choice", "text", "about", "by", "at"],

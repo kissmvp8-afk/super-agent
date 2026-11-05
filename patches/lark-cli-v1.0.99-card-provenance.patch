@@ -1,0 +1,31 @@
+--- a/events/im/card_action.go
++++ b/events/im/card_action.go
+@@ -14,6 +14,10 @@
+ 
+ // CardActionTriggerOutput is the flattened shape for card.action.trigger.
+ type CardActionTriggerOutput struct {
++	// Raw metadata (possibly legacy-restored); these fields do not authenticate stdout.
++	AppID             string `json:"app_id,omitempty" desc:"Application ID from raw metadata, possibly legacy-restored"`
++	TenantKey         string `json:"tenant_key,omitempty" desc:"Tenant key from raw metadata, possibly legacy-restored"`
++	OperatorTenantKey string `json:"operator_tenant_key,omitempty" desc:"Operator tenant key from callback payload"`
+ 	Type        string `json:"type"                    desc:"Event type; always card.action.trigger"`
+ 	EventID     string `json:"event_id,omitempty"      desc:"Globally unique event ID"`
+ 	Timestamp   string `json:"timestamp,omitempty"     desc:"Event delivery time (ms timestamp string)" kind:"timestamp_ms"`
+@@ -39,6 +43,7 @@
+ 		Event struct {
+ 			Operator struct {
+ 				OpenID string `json:"open_id"`
++				TenantKey string `json:"tenant_key"`
+ 			} `json:"operator"`
+ 			Token  string `json:"token"`
+ 			Host   string `json:"host"`
+@@ -68,6 +73,9 @@
+ 	options := strings.Join(envelope.Event.Action.Options, ",")
+ 
+ 	out := &CardActionTriggerOutput{
++		AppID:             raw.AppID,
++		TenantKey:         raw.TenantKey,
++		OperatorTenantKey: envelope.Event.Operator.TenantKey,
+ 		Type:        raw.EventType,
+ 		EventID:     raw.EventID,
+ 		Timestamp:   raw.SourceTime,

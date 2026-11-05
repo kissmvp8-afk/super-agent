@@ -1,0 +1,41 @@
+{
+  "repository": "https://github.com/KKKKhazix/agent-autoloop",
+  "commit": "22312e16419fc9f542a58044cfbb76f4aec80623",
+  "license": "MIT",
+  "sha256": {
+    "LICENSE": "b7f53d07ea4ae2eef26a4f8b28cb7d4df95586e2aa713df408f1ffde9f5a0fea",
+    "protocol/validate.ts": "f0efca2f18917b608ba163bd9694cc6f8e41486ba4ea7ed071f2817b1fe62ed1",
+    "protocol/schema.json": "023881719ccbaa73e88bbcaad1a01fa6b8119e42165278f17c3395c95ea93147",
+    "protocol/client.ts": "f9a4579f1a46299fdf04396cf5235236dc1b7ff7fad531517610ea367564b9a8",
+    "protocol/job.ts": "5398dfd8d4b8e6b7344bd8f9d44e8bb75940a85cd491eb36f774313acf6f93b8",
+    "kernel/rules.ts": "e54a2076377d69e25bbc00c29f3f54eea40f4c0b84334a7d85d801006a17c660",
+    "kernel/evolve.ts": "adb0779ce5efaf536eab6cbaef4162256c1e30c961fa18e307148bb2e3710129",
+    "kernel/credentials.ts": "1b2343615341e60937f9a2bf73948caf10d99d251988b94350bbe99ce0660e48",
+    "kernel/errors.ts": "0804b397d8e21c9747ec2e6b5938580cc0405aac6f642e6e43b1ad658a7c4745",
+    "kernel/store.ts": "7bdf4e32db38564e03ef15d4feae1b843e7608e6eb13989296a6addb870a2218",
+    "kernel/http.ts": "a5a777cb453d21efb268783f28e52b2101b258d5405ca307b93fad3706ddaf1b",
+    "kernel/due.ts": "7dccd541baa350b4645dec3215dab7f40886a6acc1d1399a5f6b43baa5a01dd7",
+    "kernel/decide.ts": "96731b343ebf1b4f4ef2c5e58b653e763f7aaa5535fdcf514daa75934f70960c",
+    "kernel/query.ts": "080cedf09c9776647c46128eb676d398b7c8f34d60d5c2e073b6fa6a60be85bf",
+    "kernel/card-page.ts": "000337272f3bed21c995ab31ec93e214ced7e42e2f12b4c6a42d989c4d17cf0d",
+    "kernel/cron.ts": "66013eec4b2eab7749f033e3a62c26a0d5a0e6bd5f35e626837fc5eb1d61dda2"
+  },
+  "git_blob_sha1": {
+    "LICENSE": "2d848c9f3fed5317d59e0b88cafa289b42a29d2d",
+    "protocol/validate.ts": "fc5afeb6f8e1be25c203db50a9ab45c865fe3187",
+    "protocol/schema.json": "1e228d02499aa9ecd38baff17dc2134a46f9259b",
+    "protocol/client.ts": "7ac4406d79fb5e7d16545637bbe622ac5dc8d1c8",
+    "protocol/job.ts": "7d1e8252f4a49f6217292a6d1c4e6c75131af9cd",
+    "kernel/rules.ts": "b117693219b9a4a3bb77a6ec775c1fbbe93103f5",
+    "kernel/evolve.ts": "5a942872d80d0d01addd4687368d767c952a4bac",
+    "kernel/credentials.ts": "d1d1a5b81bbbf17790f9321b00a0afd430ac2c8a",
+    "kernel/errors.ts": "ac06445d037e82409d3318a9f5b6b747e6c5965b",
+    "kernel/store.ts": "4c30556866edfc098f9ada7ae83d51b1d955a5f3",
+    "kernel/http.ts": "20946d13139e5149ce273fee8bbd6f6615b57f47",
+    "kernel/due.ts": "0d86089a04dde3d7c95f84128855b02436ec629b",
+    "kernel/decide.ts": "431a9806d450f672d385f48b6bf3bfe3aeae3b24",
+    "kernel/query.ts": "13fa356d9b2a6d8983d331e75b12ed704df1632e",
+    "kernel/card-page.ts": "c8179f5df9cb95a0ac64607531fcdc8dd7269f9a",
+    "kernel/cron.ts": "f05def71539c87ef9de809b3a2f679bf58b8a8d4"
+  }
+}
