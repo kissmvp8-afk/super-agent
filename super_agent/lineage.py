@@ -254,7 +254,8 @@ class LineageLedger:
     def reconcile(self, event_id: str, *, status: str, evidence: str) -> LineageEvent:
         """Trusted evidence review only. Never reopens delivery or refunds a hop.
 
-        Also records later execution evidence for accepted/queued/running events.
+        Also records later execution evidence for accepted/queued/running/duplicate events.
+        Duplicate ingestion is not a terminal execution outcome.
         Terminal states cannot be overwritten. The integration must verify evidence
         for this exact identity; a nonempty string alone is not authentication.
         """
@@ -264,6 +265,6 @@ class LineageLedger:
             raise LineageError("reconciliation must establish a known outcome")
         with self._transaction() as db:
             row = self._row(db, _text(event_id, "event_id"))
-            if row["status"] not in {"claimed", "uncertain", "accepted", "queued", "running"}:
+            if row["status"] not in {"claimed", "uncertain", "accepted", "queued", "running", "duplicate"}:
                 raise LineageError("event is not awaiting reconciliation")
             return self._transition(db, row, status, evidence)
