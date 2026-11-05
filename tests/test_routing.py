@@ -9,3 +9,21 @@ class RoutingTests(unittest.TestCase):
         with self.assertRaises(RoutingError):r.resolve('code.simple')
     def test_bad_role(self):
         with self.assertRaises(RoutingError):Route('x','auto-publish','p')
+    def test_load_strict_config(self):
+        import json,tempfile
+        from pathlib import Path
+        from super_agent.routing import load_routes
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/'routes.json'; p.write_text(json.dumps({'routes':[{'event_type':'develop.simple','role':'developer','profile':'dev-standard'}]}))
+            self.assertEqual(load_routes(p).resolve('develop.simple').profile,'dev-standard')
+            p.write_text(json.dumps({'routes':[{'event_type':'x','role':'developer','profile':'a'},{'event_type':'x','role':'developer','profile':'b'}]}))
+            with self.assertRaises(RoutingError):load_routes(p)
+            p.write_text(json.dumps({'routes':[],'extra':'secret'}))
+            with self.assertRaises(RoutingError):load_routes(p)
+    def test_duplicate_json_keys_rejected(self):
+        import tempfile
+        from pathlib import Path
+        from super_agent.routing import load_routes
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/'r.json';p.write_text('{"routes":[{"event_type":"x","role":"developer","profile":"a","profile":"b"}]}')
+            with self.assertRaises(RoutingError):load_routes(p)

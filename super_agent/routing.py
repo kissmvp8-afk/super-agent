@@ -23,3 +23,29 @@ class Router:
         candidates=[r for r in self.routes if r.event_type==event_type]
         if len(candidates)!=1:raise RoutingError('route missing or ambiguous; no dispatch')
         return candidates[0]
+
+
+def load_routes(path):
+    """Load explicitly declared event-to-profile mappings; never infer a route."""
+    import json
+    from pathlib import Path
+    def unique_pairs(pairs):
+        obj={}
+        for key,value in pairs:
+            if key in obj: raise RoutingError("duplicate configuration key")
+            obj[key]=value
+        return obj
+    try:
+        raw=json.loads(Path(path).read_text(encoding="utf-8"),object_pairs_hook=unique_pairs)
+    except (OSError,UnicodeError,json.JSONDecodeError) as exc:
+        raise RoutingError("cannot read valid route configuration") from exc
+    if not isinstance(raw,dict) or set(raw)!={"routes"} or not isinstance(raw["routes"],list):
+        raise RoutingError("configuration must contain only a routes array")
+    routes=[]
+    for item in raw["routes"]:
+        if not isinstance(item,dict) or set(item)!={"event_type","role","profile"}:
+            raise RoutingError("route requires only event_type, role and profile")
+        routes.append(Route(**item))
+    result=Router(routes)
+    for event in {r.event_type for r in routes}: result.resolve(event)
+    return result

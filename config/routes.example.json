@@ -1,0 +1,7 @@
+{
+  "routes": [
+    {"event_type": "development.requested", "role": "developer", "profile": "developer-example"},
+    {"event_type": "review.requested", "role": "reviewer", "profile": "reviewer-example"},
+    {"event_type": "visual.requested", "role": "visual", "profile": "visual-example"}
+  ]
+}
