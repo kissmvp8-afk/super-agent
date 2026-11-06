@@ -244,3 +244,36 @@ class OwnerHTTPTests(unittest.TestCase):
         finally:
             release.set();self.assertTrue(reader._flight.wait(2))
         self.assertEqual(len(calls),1)
+
+    def test_health_expiry_checked_before_why_even_if_caller_has_not_observed_timeout(self):
+        """The worker must enforce the deadline, not rely on caller scheduling."""
+        import threading
+        from unittest.mock import patch
+        now = [100.0]
+        calls = []
+        def opened(req, timeout):
+            calls.append(req.full_url)
+            if req.full_url.endswith('/healthz'):
+                now[0] = 101.0
+                return Response(json.dumps({'ok': True, 'commit': PINNED_COMMIT}).encode(), req.full_url)
+            return Response(b'[]', req.full_url)
+        reader = HubOwnerHTTP('http://127.0.0.1:12345', owner_token='synthetic', enabled=True,
+                              opener=Mock(open=opened), deadline=.5)
+        # Simulate the caller not yet running to set its abandoned flag.
+        class InlineThread:
+            def __init__(self, *, target, **kwargs): self.target = target
+            def start(self): self.target()
+        with patch('super_agent.hub_owner_evidence.time.monotonic', side_effect=lambda: now[0]), \
+                patch('super_agent.hub_owner_evidence.threading.Thread', InlineThread):
+            with self.assertRaises(PlanningError):
+                reader.read_why(1)
+        self.assertEqual(len(calls), 1)
+
+    def test_expired_worker_does_not_start_health_request(self):
+        import threading
+        from unittest.mock import patch
+        reader = self.reader()
+        with patch('super_agent.hub_owner_evidence.time.monotonic', return_value=100.5):
+            with self.assertRaises(PlanningError):
+                reader._read_why(1, threading.Event(), 100.5)
+        self.assertEqual(self.calls, [])

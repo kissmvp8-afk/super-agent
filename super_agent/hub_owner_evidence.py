@@ -76,6 +76,7 @@ class HubOwnerHTTP:
             raise PlanningError('owner evidence reader disabled')
         _run(run)
         started = time.monotonic()
+        expires_at = started + self._deadline
         ready, abandoned, outcome = threading.Event(), threading.Event(), {}
         with self._flight_lock:
             if self._flight is not None and not self._flight.is_set():
@@ -83,7 +84,7 @@ class HubOwnerHTTP:
             self._flight = ready
             def read_only():
                 try:
-                    outcome['facts'] = self._read_why(run,abandoned)
+                    outcome['facts'] = self._read_why(run,abandoned,expires_at)
                 except BaseException:
                     outcome['failed'] = True
                 finally:
@@ -93,21 +94,21 @@ class HubOwnerHTTP:
             except Exception:
                 ready.set()
                 raise PlanningError('owner read could not start; keep isolated') from None
-        remaining = max(0,self._deadline - (time.monotonic() - started))
-        if not ready.wait(remaining) or time.monotonic() - started > self._deadline:
+        remaining = max(0,expires_at - time.monotonic())
+        if not ready.wait(remaining) or time.monotonic() >= expires_at:
             abandoned.set()
             raise PlanningError('owner evidence deadline exceeded; read may still be pending, keep isolated')
         if 'facts' not in outcome:
             raise PlanningError('owner evidence unavailable; keep isolated')
         return outcome['facts']
 
-    def _read_why(self, run, abandoned):
-        if abandoned.is_set():
+    def _read_why(self, run, abandoned, expires_at):
+        if abandoned.is_set() or time.monotonic() >= expires_at:
             raise PlanningError('owner read abandoned')
         health = self._get('/healthz')
         if type(health) is not dict or health.get('ok') is not True or health.get('commit') != PINNED_COMMIT:
             raise PlanningError('unverified hub protocol revision; keep isolated')
-        if abandoned.is_set():
+        if abandoned.is_set() or time.monotonic() >= expires_at:
             raise PlanningError('owner read abandoned')
         facts = self._get(f'/v1/runs/{run}/why')
         if type(facts) is not list:
