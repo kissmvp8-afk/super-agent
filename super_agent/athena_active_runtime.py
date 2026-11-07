@@ -19,11 +19,16 @@ class NoRawCommandAPI:
 
 class ProductionActiveRuntime:
     def __init__(self,path,*,pairing,policy,roles,api,inbox_path,intake_path,rule_name,hub_url,
-                 connection_ready,enabled=False,allow_send=False,excluded_cards=(),excluded_messages=(),reuse_binding=None):
+                 connection_ready,enabled=False,allow_send=False,excluded_cards=(),excluded_messages=(),reuse_binding=None,exact_card_reader=None):
         if enabled is not True:raise PlanningError('active runtime disabled')
         if (pairing.get('kind')!='user_confirmed_installation' or pairing.get('platform_cross_app_user_id_verified') is not False
             or roles['channel']['name']!='athena' or roles['worker']['name']!='planning'):
             raise PlanningError('existing installation pairing and bounded roles required')
+        from .planning_exact_card import ExactTaskCardReader
+        if exact_card_reader is not None and type(exact_card_reader) is not ExactTaskCardReader:
+            raise PlanningError('installer-owned exact card reader required')
+        if allow_send and (exact_card_reader is None or exact_card_reader.enabled is not True):
+            raise PlanningError('sending requires enabled exact task card reads before activation')
         owner=Source(**pairing['owner']);endpoint=DecisionEndpoint(**pairing['endpoint'])
         if reuse_binding is not None:
             from .preflight_bindings import ReuseCheckBinding
@@ -41,7 +46,12 @@ class ProductionActiveRuntime:
             excluded_cards=excluded_cards,excluded_messages=excluded_messages,enabled=True)
         try:
             handoff=HermesPlanningHandoff(inbox_path,intake_path,owner=owner,target=self.assembly.workbench.intake,enabled=True)
-            self.active=ScopedActiveTask(self.assembly,handoff,policy=policy,emit_event=self.transports.emit,next_card=self.transports.next_card,enabled=True,allow_send=allow_send,reuse_binding=reuse_binding)
+            def select_card():
+                if exact_card_reader is None:
+                    raise PlanningError('exact task card reads not configured; global queue selection forbidden')
+                return exact_card_reader.select(self.assembly, command_id=policy['command_id'],
+                    question_key=policy['question_key'], rule_name=rule_name)
+            self.active=ScopedActiveTask(self.assembly,handoff,policy=policy,emit_event=self.transports.emit,next_card=select_card,enabled=True,allow_send=allow_send,reuse_binding=reuse_binding)
         except Exception:self.assembly.close();raise
     def attach_to_existing_sdk_builder(self,builder):
         return self.assembly.consumer.attach_to_builder(builder)

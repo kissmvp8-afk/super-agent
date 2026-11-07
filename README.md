@@ -44,6 +44,8 @@ CLI 示例（模拟哈希，不代表实际 Git 提交或真实审核）：
 
 ## 架构
 
+通用 Athena 入口按任务精确取卡的接口、回归与部署边界，见 [docs/exact-task-card-selection.md](docs/exact-task-card-selection.md)。
+
 详见 [docs/architecture.md](docs/architecture.md) 、[docs/upstream-validation.md](docs/upstream-validation.md) 和 [docs/feishu-validation.md](docs/feishu-validation.md)。原项目与借鉴：
 - [agent-autoloop](https://github.com/KKKKhazix/agent-autoloop)，MIT。实际对接待验证，本仓库未复制源码。
 - [DeepSeek dsh-superagent-prototype](https://github.com/deepseek-ai/dsh-superagent-prototype)，MIT，研究原型。仅参考任务、授权、执行分离；未作为运行依赖。

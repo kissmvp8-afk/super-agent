@@ -8,7 +8,7 @@ sys.path.insert(0, str(ROOT))
 # Historical fixtures import sibling test modules without a package prefix.
 sys.path.insert(1, str(ROOT / 'tests'))
 FOCUSED = """tests.test_action_preflight tests.test_preflight_entrypoints
- tests.test_github_search tests.test_athena_preflight_entry
+ tests.test_github_search tests.test_athena_preflight_entry tests.test_planning_exact_card
  tests.test_knowledge tests.test_modules""".split()
 
 
