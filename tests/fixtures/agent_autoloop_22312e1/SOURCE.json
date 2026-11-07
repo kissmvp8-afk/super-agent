@@ -18,7 +18,9 @@
     "kernel/decide.ts": "96731b343ebf1b4f4ef2c5e58b653e763f7aaa5535fdcf514daa75934f70960c",
     "kernel/query.ts": "080cedf09c9776647c46128eb676d398b7c8f34d60d5c2e073b6fa6a60be85bf",
     "kernel/card-page.ts": "000337272f3bed21c995ab31ec93e214ced7e42e2f12b4c6a42d989c4d17cf0d",
-    "kernel/cron.ts": "66013eec4b2eab7749f033e3a62c26a0d5a0e6bd5f35e626837fc5eb1d61dda2"
+    "kernel/cron.ts": "66013eec4b2eab7749f033e3a62c26a0d5a0e6bd5f35e626837fc5eb1d61dda2",
+    "kernel/state.ts": "f92274a1f1b0d649d2da0241b616391f055359580f6de43e022abbdf34d2f561",
+    "kernel/schema.sql": "9d573c89d072da24449158f455fe26ced157da2702569bc98a691504cab4ce79"
   },
   "git_blob_sha1": {
     "LICENSE": "2d848c9f3fed5317d59e0b88cafa289b42a29d2d",
@@ -36,6 +38,8 @@
     "kernel/decide.ts": "431a9806d450f672d385f48b6bf3bfe3aeae3b24",
     "kernel/query.ts": "13fa356d9b2a6d8983d331e75b12ed704df1632e",
     "kernel/card-page.ts": "c8179f5df9cb95a0ac64607531fcdc8dd7269f9a",
-    "kernel/cron.ts": "f05def71539c87ef9de809b3a2f679bf58b8a8d4"
+    "kernel/cron.ts": "f05def71539c87ef9de809b3a2f679bf58b8a8d4",
+    "kernel/state.ts": "1f1d9641edc3147776bad2aca19cbf53faa423e3",
+    "kernel/schema.sql": "1475c2d80a0f1e31f4bbd32cd579e0bb080eef75"
   }
 }

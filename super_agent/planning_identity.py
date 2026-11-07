@@ -194,46 +194,58 @@ class PlanningIdentityBridge:
 
     def accept(self, envelope, *, context):
         proof = self._verified('verify_answer',envelope,VerifiedAnswerEvidence)
+        self.gate._check_connections(require_shared=True)
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            return self._accept_verified_locked(proof, context=context)
+
+    def _accept_verified_locked(self, proof, *, context):
+        """Internal transaction join; proof must come from this bridge's verifier."""
+        if not self.db.in_transaction or type(proof) is not VerifiedAnswerEvidence:
+            raise PlanningError('verified answer requires an active transaction')
         if type(proof.endpoint) is not DecisionEndpoint or proof.endpoint != self.endpoint:
             raise PlanningError('answer came from wrong decision robot')
         _operator(proof.operator_open_id)
         _text(proof.binding_id,256,'binding identity')
         _text(proof.event_id,256,'platform event')
         digest = _digest(asdict(proof))
-        self.gate._check_connections(require_shared=True)
-        with self.db:
-            self.db.execute('BEGIN IMMEDIATE')
-            row = self.db.execute('SELECT * FROM planning_identity_bindings WHERE id=?',(proof.binding_id,)).fetchone()
-            if row is None or row['state']!='active' or type(proof.binding_version) is not int or proof.binding_version != row['version']:
-                raise PlanningError('identity binding missing, revoked or stale')
-            grant = json.loads(row['payload_json'])
-            if (grant['endpoint'] != asdict(proof.endpoint) or grant['task_id'] != proof.task_id or
-                    grant['revision'] != proof.revision or grant['message_ref'] != proof.message_ref or
-                    grant['operator_open_id'] != proof.operator_open_id or type(proof.answer) is not dict or
-                    proof.answer.get('card') != grant['card'] or proof.answer.get('by') != proof.operator_open_id):
-                raise PlanningError('answer evidence does not match exact bound identity/card/ref/revision')
-            event = self.db.execute('SELECT * FROM planning_identity_events WHERE hub_id=? AND app_id=? AND event_id=?',
-                                    (self.endpoint.hub_id,self.endpoint.app_id,proof.event_id)).fetchone()
-            if event and (event['binding_id'] != row['id'] or event['digest'] != digest):
-                raise PlanningError('conflicting authenticated event replay')
-            receipt = self.answers._accept_answer_locked(grant['command_id'],grant['decision_key'],proof.answer,
-                                                        context=context,expected_actor=proof.operator_open_id,identity_binding_id=row['id'])
-            if event is None:
-                self.db.execute('INSERT INTO planning_identity_events VALUES (?,?,?,?,?)',
-                                (self.endpoint.hub_id,self.endpoint.app_id,proof.event_id,row['id'],digest))
-                self._audit(row['id'],'answer_consumed',proof)
-            return receipt
+        row = self.db.execute('SELECT * FROM planning_identity_bindings WHERE id=?',(proof.binding_id,)).fetchone()
+        if row is None or row['state']!='active' or type(proof.binding_version) is not int or proof.binding_version != row['version']:
+            raise PlanningError('identity binding missing, revoked or stale')
+        grant = json.loads(row['payload_json'])
+        if (grant['endpoint'] != asdict(proof.endpoint) or grant['task_id'] != proof.task_id or
+                grant['revision'] != proof.revision or grant['message_ref'] != proof.message_ref or
+                grant['operator_open_id'] != proof.operator_open_id or type(proof.answer) is not dict or
+                proof.answer.get('card') != grant['card'] or proof.answer.get('by') != proof.operator_open_id):
+            raise PlanningError('answer evidence does not match exact bound identity/card/ref/revision')
+        event = self.db.execute('SELECT * FROM planning_identity_events WHERE hub_id=? AND app_id=? AND event_id=?',
+                                (self.endpoint.hub_id,self.endpoint.app_id,proof.event_id)).fetchone()
+        if event and (event['binding_id'] != row['id'] or event['digest'] != digest):
+            raise PlanningError('conflicting authenticated event replay')
+        receipt = self.answers._accept_answer_locked(grant['command_id'],grant['decision_key'],proof.answer,
+                                                    context=context,expected_actor=proof.operator_open_id,identity_binding_id=row['id'])
+        if event is None:
+            self.db.execute('INSERT INTO planning_identity_events VALUES (?,?,?,?,?)',
+                            (self.endpoint.hub_id,self.endpoint.app_id,proof.event_id,row['id'],digest))
+            self._audit(row['id'],'answer_consumed',proof)
+        return receipt
+
 
     def claim_resume(self, binding_id, binding_version, *, context):
-        _text(binding_id,256,'binding identity')
         self.gate._check_connections(require_shared=True)
         with self.db:
             self.db.execute('BEGIN IMMEDIATE')
-            row = self.db.execute('SELECT * FROM planning_identity_bindings WHERE id=?',(binding_id,)).fetchone()
-            if row is None or row['state']!='active' or type(binding_version) is not int or row['version']!=binding_version:
-                raise PlanningError('identity binding missing, revoked or stale')
-            grant = json.loads(row['payload_json'])
-            if grant['endpoint'] != asdict(self.endpoint):
-                raise PlanningError('binding belongs to another decision robot')
-            return self.answers._claim_resume_locked(grant['command_id'],grant['decision_key'],context=context,
-                                                       identity_binding_id=binding_id)
+            return self._claim_resume_locked(binding_id, binding_version, context=context)
+
+    def _claim_resume_locked(self, binding_id, binding_version, *, context):
+        if not self.db.in_transaction:
+            raise PlanningError('identity resume requires an active transaction')
+        _text(binding_id,256,'binding identity')
+        row = self.db.execute('SELECT * FROM planning_identity_bindings WHERE id=?',(binding_id,)).fetchone()
+        if row is None or row['state']!='active' or type(binding_version) is not int or row['version']!=binding_version:
+            raise PlanningError('identity binding missing, revoked or stale')
+        grant = json.loads(row['payload_json'])
+        if grant['endpoint'] != asdict(self.endpoint):
+            raise PlanningError('binding belongs to another decision robot')
+        return self.answers._claim_resume_locked(grant['command_id'],grant['decision_key'],context=context,
+                                                   identity_binding_id=binding_id)

@@ -53,7 +53,7 @@ class LocalPlanningWorkbench:
         self.inbox.close()
         self.intake.close()
 
-    def receive_and_start(self, envelope: object, *, claim_id: str):
+    def receive_and_start(self, envelope: object, *, claim_id: str, reuse_binding=None):
         """Authenticate, durably accept, forward locally once and claim planning.
 
         Already accepted inbox records are read, not resent. Claimed/uncertain
@@ -66,7 +66,12 @@ class LocalPlanningWorkbench:
             self.inbox.dispatch(intent.command_id,self.intake,enabled=True)
         elif state != 'accepted':
             raise PlanningError('intake dispatch needs reconciliation; no resend')
-        return self.intake.claim_for_planning(intent.command_id,claim_id=claim_id)
+        run = None
+        if reuse_binding is not None and self.intake.get(intent.command_id).state == 'awaiting_planning':
+            # Explicitly selected waiting task only. No global/default rollout.
+            run = self.intake.check_reuse(intent.command_id,claim_id=claim_id,binding=reuse_binding)
+        return self.intake.claim_for_planning(intent.command_id,claim_id=claim_id,
+            reuse_binding=reuse_binding,preflight_run_id=run['id'] if run else None)
 
     def prepare_question(self, command_id: str, key: str):
         """Return local Result.ask data once, or a known decision/waiting status.

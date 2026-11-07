@@ -1,0 +1,383 @@
+{
+  "date": "2026-11-07",
+  "base_commit": "063b9d0fd0ff482e5b196ede48a0ca74a87c4321",
+  "base_tree": "7f1df1241adb55803ed0cb1a35d0222e5eb5bd93",
+  "branch": "feat/rules-preflight-20261107",
+  "source_changes": [
+    {
+      "path": "super_agent/action_preflight.py",
+      "base_blob_sha": null,
+      "git_blob_sha": "193e4f2bbd915b0be957e421ab8ef68dd26d15a5",
+      "sha256": "db07149c53823c71c8e9b4298bad44c43f6d29d2c67630f2cfeb6330a3756a17"
+    },
+    {
+      "path": "super_agent/athena_active_runtime.py",
+      "base_blob_sha": null,
+      "git_blob_sha": "9d0c1e6bfbac1324e5ae3a82003dbea7e4620ca9",
+      "sha256": "fba0e0d0a71279e3d73fc0f5b04babe95d99aa599a8ac2a11f2ca4b0b5ce26e1"
+    },
+    {
+      "path": "super_agent/athena_active_task.py",
+      "base_blob_sha": null,
+      "git_blob_sha": "3adb07f25105a127556c185d3e85954aa15ee2a4",
+      "sha256": "a3b93c0515b676a81cff27eb005222c80808287bfece7ec4b1b85964a5f93df5"
+    },
+    {
+      "path": "super_agent/athena_planning_assembly.py",
+      "base_blob_sha": null,
+      "git_blob_sha": "2aed211e0f9e53a9768665f5a2a2eff979e7653a",
+      "sha256": "0b5125ee27d33fd8e5b9e183fced19d4c007cbf327c88b07c45bed9ba9aa9c2f"
+    },
+    {
+      "path": "super_agent/athena_production_transport.py",
+      "base_blob_sha": null,
+      "git_blob_sha": "3cb91e9ea2c54908337ffaff21c360bcd4b2c655",
+      "sha256": "2e7c59376f0287fa55bd7fe4876d789b22d88b3df83a74bc6331ec9af6d269ea"
+    },
+    {
+      "path": "super_agent/first_module.py",
+      "base_blob_sha": "97829411d720fe0cfe4f3e055052b37aab6a470d",
+      "git_blob_sha": "024017caa804bf9b3649a1a245405ec2ff94874b",
+      "sha256": "0bbc7b67630ac6e2c526f90b6610e843417462a4cd9f70d01bf50e34b688cc9f"
+    },
+    {
+      "path": "super_agent/github_search.py",
+      "base_blob_sha": null,
+      "git_blob_sha": "b4d6e74d065b5807c234e5758be337e69e0a67e7",
+      "sha256": "d14fc3b83a19b595b7e03e0007d8ba076d85280ae668ac4150a82685d1f61bcf"
+    },
+    {
+      "path": "super_agent/hermes_planning_handoff.py",
+      "base_blob_sha": null,
+      "git_blob_sha": "571efdf6c110f348b89ac0bc3e52cadcd26d1d50",
+      "sha256": "2acc2a80013cdee1b63c616a5a1ae56d6168fd656eeead43e0507e1173ac2667"
+    },
+    {
+      "path": "super_agent/hub_channel_http.py",
+      "base_blob_sha": null,
+      "git_blob_sha": "03ab447906a8ec0bcc9421b546bab6de34f87e64",
+      "sha256": "703a568ac8d1ad7593cd42c20c2894339a77652be455f34cf322c6548f9a4859"
+    },
+    {
+      "path": "super_agent/installation_binding_evidence.py",
+      "base_blob_sha": null,
+      "git_blob_sha": "20b193cbf43444644f7c99f44acf6dbc133d0d3b",
+      "sha256": "10ae6467789e9f0a5e22d97b0139909ae89f5f001dbf098d1956d30d4230ebdc"
+    },
+    {
+      "path": "super_agent/knowledge.py",
+      "base_blob_sha": "ca850ab2c2a844b75937684f2e46b21a5c4af9c4",
+      "git_blob_sha": "41a0935187d198e047570506be23cc799cfd5631",
+      "sha256": "948af6912e69775f59975b83af9bbf660b40b1247f1dcddc9f38910bccd70870"
+    },
+    {
+      "path": "super_agent/lark_binding_evidence.py",
+      "base_blob_sha": null,
+      "git_blob_sha": "aa205cc2610c643bf1856985f5acb938ed14f453",
+      "sha256": "38c9fd7708fd8afa53eadd1e24a6b96fb39bf8fa8a38636d6b571598ceb56d96"
+    },
+    {
+      "path": "super_agent/lark_choice_consumer.py",
+      "base_blob_sha": null,
+      "git_blob_sha": "9fc165f0577c8e49892f34a1e435aecc66040ed4",
+      "sha256": "da2a8aa29fc9a9b05d746bd794dd021261410f6411e87bb7bf39a4f1a2021e05"
+    },
+    {
+      "path": "super_agent/lark_choice_evidence.py",
+      "base_blob_sha": null,
+      "git_blob_sha": "453d47fc3ff295aa1a95d88f6f972773e63ed231",
+      "sha256": "4de027b9ec242fe0c466c95cf6cacbf5e77878f1f3c634564c17fd4230782599"
+    },
+    {
+      "path": "super_agent/lark_ws_commands.py",
+      "base_blob_sha": null,
+      "git_blob_sha": "35b94b352f58e6a47e5cf0090cd3330e09b6e385",
+      "sha256": "35f3f36f316b578118b3a0133bf20fb6051bb874a945a5eb3e5846e3895564e7"
+    },
+    {
+      "path": "super_agent/offline_execution_queue.py",
+      "base_blob_sha": null,
+      "git_blob_sha": "bd473ecf57fbe17cbe706d59e81388ea22988155",
+      "sha256": "a3895f5e8b636a074be6c74645435df991d59c8056a91ccf3f0e39e2a505aa28"
+    },
+    {
+      "path": "super_agent/planning_card_delivery.py",
+      "base_blob_sha": null,
+      "git_blob_sha": "867fb4880d5e44b7a64324b6c1b2b73a31a68768",
+      "sha256": "4ffd466242312f621663ef6bc475c844cb9a3c154bbdea94a032e020930c3664"
+    },
+    {
+      "path": "super_agent/planning_card_sender.py",
+      "base_blob_sha": null,
+      "git_blob_sha": "c14bdba9b43a455c0233520e20921bb222e615c4",
+      "sha256": "9ac36d2e1c7c2036e850ad6651a6409075880acccaa83dd980ca3ee05b534133"
+    },
+    {
+      "path": "super_agent/planning_identity.py",
+      "base_blob_sha": "f6c9afd4bbc15e835f30824535b27887f1b717ed",
+      "git_blob_sha": "a3eca19c457946a5778a495d45b1f60ccef51a09",
+      "sha256": "0b63cb1aec6f2d3f7c2b2943ded3cc8a839438db280607ae5ae4c23d539ed1c4"
+    },
+    {
+      "path": "super_agent/planning_identity_workbench.py",
+      "base_blob_sha": null,
+      "git_blob_sha": "373b01bc929cd348e719b766286daa748be27555",
+      "sha256": "ab70084e845c8bda741430f4ec7d0e61f6570b78d4ce739eb1b46a94a468d873"
+    },
+    {
+      "path": "super_agent/planning_workbench.py",
+      "base_blob_sha": "6d3bb96c58775269924a2cb1c475348861bd9e02",
+      "git_blob_sha": "f93dc69743c8f6fa2fb0dc4ced4c2a567f6532ec",
+      "sha256": "474105b21fe9f5224acdf68dcd706bf1547b6b657098068455dcb34d21f6298c"
+    },
+    {
+      "path": "super_agent/preflight_bindings.py",
+      "base_blob_sha": null,
+      "git_blob_sha": "804fbc997e8f64105a3522f108c5a057b3f281a2",
+      "sha256": "e97d4ad3e1e13f8b533945d43bcdcf98a587120a9d8e2333f1a8edee004511ca"
+    },
+    {
+      "path": "tests/test_action_preflight.py",
+      "base_blob_sha": null,
+      "git_blob_sha": "6e83b6145328ed3db808d81369e8e6d5da088d0a",
+      "sha256": "d3b754da94b64eba7195dd1772dc9b2cb3a91e42038e793a4fb860720543028d"
+    },
+    {
+      "path": "tests/test_athena_active_task.py",
+      "base_blob_sha": null,
+      "git_blob_sha": "8b0c5beb226a1b613ed989ec766b7c6a6a26db14",
+      "sha256": "7a4ef840458f2dff32fad62ef1da4d236a1a239bc5ee704c377af8c60dcdc0ee"
+    },
+    {
+      "path": "tests/test_athena_planning_assembly.py",
+      "base_blob_sha": null,
+      "git_blob_sha": "a88b9df3e2cc205f51d1ca1f2b6174cc6bc4ed85",
+      "sha256": "21cffabd32f601f67c6661410372cf93090dbd0df427eb343f3b39aa40de79b2"
+    },
+    {
+      "path": "tests/test_athena_preflight_entry.py",
+      "base_blob_sha": null,
+      "git_blob_sha": "d59449ef4238ed858cef7cd612a913f2ab2010e5",
+      "sha256": "6ca94a969dad1cc412e9db45a12ee530b48faf5beffef81f0308be29fdcff9dd"
+    },
+    {
+      "path": "tests/test_athena_production_transport.py",
+      "base_blob_sha": null,
+      "git_blob_sha": "3b0aabb2ba85de49ca876dd588f0c11ca0247998",
+      "sha256": "665e06d345086da8ce1f03f65994273c83f983cfee2ca73c7833c6c8bddfdfc8"
+    },
+    {
+      "path": "tests/test_github_search.py",
+      "base_blob_sha": null,
+      "git_blob_sha": "58db557eb6416d74fd15f7eee167fd046f946887",
+      "sha256": "cea13056236b897bbaf8690ea780e2a3c516e4531895ef2f6e9d356118f8723a"
+    },
+    {
+      "path": "tests/test_hermes_planning_handoff.py",
+      "base_blob_sha": null,
+      "git_blob_sha": "1189313c860e042b88bbdbaa006bf61c3db4cef1",
+      "sha256": "7afdef8d6e3e7a6debc45b67b896be5286c3caf2508d42ed7a44bfe1923e260b"
+    },
+    {
+      "path": "tests/test_hub_channel_http.py",
+      "base_blob_sha": null,
+      "git_blob_sha": "8730f753bc3a596194fc57e801f186328b979ecf",
+      "sha256": "c01da9a661e23387f5185af52f75ed4542e6cadca87b4cc9427441daa198454d"
+    },
+    {
+      "path": "tests/test_installation_binding_evidence.py",
+      "base_blob_sha": null,
+      "git_blob_sha": "13138c2b3452224336d359495daae0243d97cc22",
+      "sha256": "f572f214ad5dd3e6615720f46ec40499428b1e077dfa937ebb813f394ca1350b"
+    },
+    {
+      "path": "tests/test_lark_binding_evidence.py",
+      "base_blob_sha": null,
+      "git_blob_sha": "a4649777b083abddf9526fe21140563a5871941f",
+      "sha256": "8894f74e46407a7f3e5e028d9b3d32b210c8c41f2e9fbfe1a6d436dd66715fa7"
+    },
+    {
+      "path": "tests/test_lark_choice_consumer.py",
+      "base_blob_sha": null,
+      "git_blob_sha": "0f5aaba0b8685cb1bf00d0a4cb075051da6f8fb1",
+      "sha256": "4ad050d905654ca70aed32af57a2bb07200b78cf694eab38dc804cfde17984de"
+    },
+    {
+      "path": "tests/test_lark_choice_evidence.py",
+      "base_blob_sha": null,
+      "git_blob_sha": "9ae20973974f8deb862a0a58cc9e42590c3c5533",
+      "sha256": "820401c07d583d077cdc37b68fafd59d680ce0fcf311630e83a9ef7bc89f56cf"
+    },
+    {
+      "path": "tests/test_lark_ws_commands.py",
+      "base_blob_sha": null,
+      "git_blob_sha": "63c6a6421e64ad155aeea4a96b5934fa424ee19a",
+      "sha256": "0e64846ec357a3ecd99f7d9e0b2013a11507eda7e90aff5ea0d9beaaef389613"
+    },
+    {
+      "path": "tests/test_offline_execution_queue.py",
+      "base_blob_sha": null,
+      "git_blob_sha": "ee5c4e63b371597d75964da704211dc95635b6dd",
+      "sha256": "2d50f3b69eb7d776ad88762b685cc08e70641f872a4067491b0bbbadc6788404"
+    },
+    {
+      "path": "tests/test_planning_card_delivery.py",
+      "base_blob_sha": null,
+      "git_blob_sha": "692dcc7c614d2b4dbc07b18b1e6e3407c8ff8359",
+      "sha256": "dfba5afcde0e0313b7db034342452714fac48bf5c40826fc929ba0d472d8329f"
+    },
+    {
+      "path": "tests/test_planning_card_sender.py",
+      "base_blob_sha": null,
+      "git_blob_sha": "97d10afb65258effa4fdbc5c9b1d00114e7c7cf6",
+      "sha256": "7967c822baf1495792f388d740b16cb649b38ebb974646da59e468f09208a76c"
+    },
+    {
+      "path": "tests/test_planning_identity_workbench.py",
+      "base_blob_sha": null,
+      "git_blob_sha": "de90e1a2ff3325b15f13270bfd23c969683f6bfd",
+      "sha256": "e94b1f4e16c7edb4529752d9f26cf182f4df76a76f565bca8fcf2848db13839f"
+    },
+    {
+      "path": "tests/test_preflight_entrypoints.py",
+      "base_blob_sha": null,
+      "git_blob_sha": "8f6c60477ee8cb80b731231fe39b8ab9440b22e4",
+      "sha256": "23c68c213e6c83a5a4e6b8976fa45a5be98ac53e6d2ead70d72cc48b1c081bbd"
+    }
+  ],
+  "local_regressions": {
+    "unique_tests": 709,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "optional_sdk_version": "lark-oapi 1.7.5",
+    "external_service_responses": "simulated",
+    "models_called": 0
+  },
+  "server_candidate": {
+    "release": "planning-20261107-preflight-v1",
+    "archive_sha256": "7134cfb4e8b6d31d573fa214d6a73354e1f5c4161d048cf48325894a76db39e4",
+    "verified_installed_files": 49,
+    "unit_tests_passed": 89,
+    "payload_modules": [
+      {
+        "path": "super_agent/knowledge.py",
+        "sha256": "948af6912e69775f59975b83af9bbf660b40b1247f1dcddc9f38910bccd70870",
+        "base_sha256": "245d042d589c660089de8fddc7158e2ef9470c3b0a64c6fa522b4410d4493efc",
+        "allow_identical_existing": false
+      },
+      {
+        "path": "super_agent/first_module.py",
+        "sha256": "0bbc7b67630ac6e2c526f90b6610e843417462a4cd9f70d01bf50e34b688cc9f",
+        "base_sha256": "c837f72637eff71e396d6ab7ac2da21a288ec925eb294dcc0788bac18a9ba258",
+        "allow_identical_existing": false
+      },
+      {
+        "path": "super_agent/planning_workbench.py",
+        "sha256": "474105b21fe9f5224acdf68dcd706bf1547b6b657098068455dcb34d21f6298c",
+        "base_sha256": "8963a1f2e7ece28599869a96aaea75d6d7836107ad46cb5efcb4a247697791eb",
+        "allow_identical_existing": false
+      },
+      {
+        "path": "super_agent/athena_active_task.py",
+        "sha256": "a3b93c0515b676a81cff27eb005222c80808287bfece7ec4b1b85964a5f93df5",
+        "base_sha256": "730f966e12fdf23f8d8ec17b7f0849c6a6ccbf79abec7b78a36e4aa9c3e57929",
+        "allow_identical_existing": false
+      },
+      {
+        "path": "super_agent/athena_active_runtime.py",
+        "sha256": "fba0e0d0a71279e3d73fc0f5b04babe95d99aa599a8ac2a11f2ca4b0b5ce26e1",
+        "base_sha256": "abbab7276b9413f9abefcfc48c459fa79860cc2fc416de588d078f493ed0d14e",
+        "allow_identical_existing": false
+      },
+      {
+        "path": "super_agent/action_preflight.py",
+        "sha256": "db07149c53823c71c8e9b4298bad44c43f6d29d2c67630f2cfeb6330a3756a17",
+        "base_sha256": null,
+        "allow_identical_existing": false
+      },
+      {
+        "path": "super_agent/preflight_bindings.py",
+        "sha256": "e97d4ad3e1e13f8b533945d43bcdcf98a587120a9d8e2333f1a8edee004511ca",
+        "base_sha256": null,
+        "allow_identical_existing": false
+      },
+      {
+        "path": "super_agent/github_search.py",
+        "sha256": "d14fc3b83a19b595b7e03e0007d8ba076d85280ae668ac4150a82685d1f61bcf",
+        "base_sha256": null,
+        "allow_identical_existing": false
+      },
+      {
+        "path": "super_agent/offline_execution_queue.py",
+        "sha256": "a3895f5e8b636a074be6c74645435df991d59c8056a91ccf3f0e39e2a505aa28",
+        "base_sha256": null,
+        "allow_identical_existing": false
+      },
+      {
+        "path": "super_agent/modules.py",
+        "sha256": "39759571769f73adc60c3c0d1f027fb19777c20ec0f17230861c43ccee2c4b6c",
+        "base_sha256": null,
+        "allow_identical_existing": true
+      },
+      {
+        "path": "super_agent/executors.py",
+        "sha256": "c91b7f2fa707f4cb1bc5de1aa9cf557daebf998826758cb7a72ebe1f3ab42a68",
+        "base_sha256": null,
+        "allow_identical_existing": true
+      },
+      {
+        "path": "super_agent/workflow.py",
+        "sha256": "3a0b6c5e47de3f443b59a22fb25063878a57f8f86be6640b293c018b73f79f6b",
+        "base_sha256": null,
+        "allow_identical_existing": true
+      }
+    ],
+    "all_payload_module_bytes_match_branch": true,
+    "activation": "staged_not_activated",
+    "production_planning": "existing v4 HOLD unchanged"
+  },
+  "server_http_validation": {
+    "verification_report_sha256": "154a27bec8c32fee37d65bfe8b9dfbd09f81d4d5d7bf59df9be20bbb15d5fe39",
+    "real": [
+      "temporary hub HTTP",
+      "SQLite state",
+      "new-process recovery",
+      "anonymous public GitHub repository search"
+    ],
+    "simulated": [
+      "Lark SDK transport",
+      "card actor",
+      "resource download"
+    ],
+    "preflight_results": [
+      [
+        "modules",
+        "no_match"
+      ],
+      [
+        "resources",
+        "no_match"
+      ],
+      [
+        "github",
+        "matched"
+      ]
+    ],
+    "github_simulated": false,
+    "recovery_no_resend": true,
+    "recovery_no_refetch": true,
+    "recovery_no_new_preflight": true
+  },
+  "not_verified": [
+    "real Lark end-to-end loop",
+    "real Agent execution",
+    "production-wide reuse enforcement"
+  ],
+  "not_in_this_branch": [
+    "bounded live Lark launcher",
+    "server-specific service configuration",
+    "credentials or pairing data",
+    "unrelated desktop and SSH build candidates"
+  ]
+}
