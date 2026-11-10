@@ -22,6 +22,7 @@ import sys
 
 from super_agent.knowledge import AccessContext, Scope
 from resource_review_commit import RETIREMENT, ReviewCommitError, publish_marker
+import resource_review_runtime as rt
 import resource_review_supervisor as supervisor
 
 
@@ -90,16 +91,18 @@ def main(arguments=None):
     parser.add_argument('--candidate', required=True)
     parser.add_argument('--operator', required=True, help='who checked the attempt')
     parser.add_argument('--evidence', required=True, help='what was checked and found')
+    rt.add_arguments(parser)
     options = parser.parse_args(arguments)
     scope = Scope('project', 'super-agent')
     context = AccessContext('owner-local', 'installation-owner', frozenset([scope]))
     try:
-        catalog = supervisor.ReadCatalog(supervisor.CATALOG)
+        runtime = rt.from_arguments(options)
+        catalog = supervisor.ReadCatalog(runtime.catalog)
     except Exception:
         print('RESOURCE_REVIEW_RETIRE_REFUSED', file=sys.stderr)
         return 1
     try:
-        retire(catalog, context, scope, supervisor.ROOT, options.candidate,
+        retire(catalog, context, scope, runtime.reviews, options.candidate,
                operator=options.operator, evidence=options.evidence)
     except Exception:
         print('RESOURCE_REVIEW_RETIRE_REFUSED', file=sys.stderr)

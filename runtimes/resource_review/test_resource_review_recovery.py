@@ -24,6 +24,7 @@ import resource_review_commit as commit
 from resource_review_commit import ReviewCommitError
 from resource_review_queue import pending_reviews
 from resource_review_retire import retire
+import resource_review_runtime as rt
 import resource_review_supervisor as supervisor
 
 OPERATOR = 'ou_owner'
@@ -332,7 +333,7 @@ class QueueOrderTests(Fixture):
         first, second = sorted([self.propose('owner/one'), self.propose('owner/two')])
         self.attempt(first, phase='completed', choice=2)
         self.assertEqual(self.action(), ('commit', first))
-        self.assertEqual(self.action(failed_commits={first}), ('blocked', first))
+        self.assertEqual(self.action(failures={('commit', first): 1}), ('blocked', first))
         self.recover(first)
         self.assertEqual(self.action(), ('send', second))
 
@@ -358,15 +359,32 @@ class QueueOrderTests(Fixture):
 
     def test_driver_commands_have_no_resend_mode(self):
         driver, candidate = Path('/srv/driver.py'), 'a' * 64
-        self.assertEqual(supervisor.child_command(driver, 'send', candidate, '/srv/hub.db')[1:],
-                         [str(driver), '--candidate', candidate, '--hub-db', '/srv/hub.db'])
-        with self.assertRaises(ValueError):
-            supervisor.child_command(driver, 'send', candidate)
-        self.assertEqual(supervisor.child_command(driver, 'resume', candidate)[-1], '--resume-sent')
-        self.assertEqual(supervisor.child_command(driver, 'commit', candidate)[-1], '--recover-commit')
+        production = rt.Runtime(rt.PRODUCTION_ROOT, rt.PRODUCTION_CATALOG, rt.PRODUCTION_HUB_URL,
+                                Path('/root/workspace/athena-runtime/hub/hub.db'), False)
+        flags = {'send': [], 'resume': ['--resume-sent'], 'commit': ['--recover-commit'], 'unsent': ['--send-unsent']}
+        for action, expected in flags.items():
+            command = supervisor.child_command(driver, action, candidate, production)
+            self.assertEqual(command[1:4], [str(driver), '--candidate', candidate])
+            self.assertEqual(command[4:4 + len(expected)], expected)
+            self.assertEqual('--hub-db' in command, action in ('send', 'unsent'), action)
+            self.assertNotIn('--rehearsal', command)
+        for action in ('send', 'unsent'):
+            with self.assertRaises(ValueError):
+                supervisor.child_command(driver, action, candidate, rt.Runtime(
+                    production.root, production.catalog, production.hub_url, None, False))
         for action in ('blocked', 'idle', 'retired', 'done', 'resend'):
             with self.assertRaises(ValueError):
-                supervisor.child_command(driver, action, candidate)
+                supervisor.child_command(driver, action, candidate, production)
+
+    def test_children_get_the_same_rehearsal_layout(self):
+        rehearsal = rt.Runtime(Path('/tmp/r/run'), Path('/tmp/r/catalog.sqlite'), 'http://127.0.0.1:4555',
+                               Path('/tmp/r/hub/hub.db'), True, 5, 'before-marker')
+        command = supervisor.child_command(Path('/srv/driver.py'), 'unsent', 'a' * 64, rehearsal)
+        self.assertEqual(command[command.index('--runtime-root') + 1], '/tmp/r/run')
+        self.assertEqual(command[command.index('--hub-url') + 1], 'http://127.0.0.1:4555')
+        self.assertEqual(command[command.index('--rehearsal-fault') + 1], 'before-marker')
+        self.assertEqual(command[command.index('--listen-seconds') + 1], '5')
+        self.assertIn('--rehearsal', command)
 
 
 class SettledRepositoryTests(Fixture):

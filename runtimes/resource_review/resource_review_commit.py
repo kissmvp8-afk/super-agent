@@ -119,7 +119,7 @@ def read_marker(directory, name):
     return value
 
 
-def commit_decision(planning_db, catalog, context, scope, candidate_id, directory):
+def commit_decision(planning_db, catalog, context, scope, candidate_id, directory, *, after_catalog=None):
     """Record the answered choice in the catalog, then publish the completion.
 
     catalog must carry the trusted ResourceDecisionVerifier for planning_db.
@@ -136,6 +136,8 @@ def commit_decision(planning_db, catalog, context, scope, candidate_id, director
         raise ReviewCommitError('catalog did not accept the recorded answer') from None
     if decided.get('state') != decision:
         raise ReviewCommitError('catalog state differs from the recorded answer')
+    if after_catalog is not None:
+        after_catalog()   # rehearsal fault injection point; never set in production
     publish_marker(directory, COMPLETION, {
         'status': 'decision_recorded', 'resource_state': decided['state'],
         'candidate_id': candidate_id, 'execution_verified': False, 'question_sent_once': True})

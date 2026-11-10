@@ -3,10 +3,11 @@ import hashlib,json
 from super_agent.first_module import PlanningError
 
 class ResourceLarkSender:
-    def __init__(self,api,*,endpoint,operator,chat,question,connection_ready,display_info=None):
+    def __init__(self,api,*,endpoint,operator,chat,question,connection_ready,display_info=None,request_types=None):
         self.api,self.endpoint,self.operator,self.chat=api,endpoint,operator,chat
         self.question,self.ready=question,connection_ready
         self.display_info=display_info
+        self.request_types=request_types
     def __call__(self,body):
         if self.ready() is not True:raise PlanningError('sole SDK connection required')
         try:
@@ -26,7 +27,10 @@ class ResourceLarkSender:
             payload={'header':{'title':{'tag':'plain_text','content':'资源库候选审核'}},
                      'elements':[{'tag':'div','text':{'tag':'plain_text','content':visible}},
                                  {'tag':'action','actions':actions}]}
-            from lark_oapi.api.im.v1 import CreateMessageRequest,CreateMessageRequestBody
+            if self.request_types is None:
+                from lark_oapi.api.im.v1 import CreateMessageRequest,CreateMessageRequestBody
+            else:
+                CreateMessageRequest,CreateMessageRequestBody=self.request_types
             uuid=hashlib.sha256((self.endpoint.hub_id+':'+str(card)).encode()).hexdigest()[:32]
             request=CreateMessageRequest.builder().receive_id_type('open_id').request_body(CreateMessageRequestBody.builder()
                 .receive_id(self.operator).msg_type('interactive').content(json.dumps(payload,ensure_ascii=False)).uuid(uuid).build()).build()

@@ -326,13 +326,17 @@
    "resource_one_card_review.py"
   ],
   "added_here": [
+   "rehearsal_support.py",
    "resource_card_selection.py",
+   "resource_fake_sdk.py",
    "resource_review_commit.py",
    "resource_review_retire.py",
+   "resource_review_runtime.py",
    "test_resource_card_selection.py",
-   "test_resource_driver_modes.py",
+   "test_resource_rehearsal.py",
    "test_resource_review_card.py",
-   "test_resource_review_recovery.py"
+   "test_resource_review_recovery.py",
+   "test_resource_review_runtime.py"
   ]
  }
 }

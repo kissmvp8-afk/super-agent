@@ -9,6 +9,9 @@ awaiting the owner. Each directory is classified from durable ledgers only:
 - done      decision recorded in the catalog and completion published
 - retired   an operator closed an unresolved attempt; it is never sent again
 - resume    card delivered, no answer yet: listen again for that same card
+- unsent    question published, card selection failed, and the ledger proves the
+            send was never started (no attempt, binding or answer): select and
+            send again, a bounded number of times per run; after that, blocked
 - commit    answer recorded locally but the catalog/completion step did not
             finish: repeat that local step, with no listener and no send
 - blocked   anything else, including an unknown send or forwarding outcome
@@ -30,9 +33,11 @@ from pathlib import Path
 from super_agent.knowledge import AccessContext, Scope
 from resource_review_commit import COMPLETION, RETIREMENT, ReviewCommitError, read_marker
 from resource_review_queue import pending_reviews
+import resource_review_runtime as rt
 
-ROOT = Path('/root/workspace/athena-runtime/resource-reviews')
-CATALOG = Path('/root/workspace/super-agent-runtime/resource-catalog/state/catalog.sqlite')
+# Failed child runs this process tolerates per action before it stops asking.
+# A commit is idempotent and sends nothing, but a repeated failure needs a person.
+RETRY_LIMIT = {'commit': 1, 'unsent': 3}
 DECIDED = ('selected', 'rejected', 'deferred')
 RESOLVED = ('done', 'retired')
 
@@ -50,7 +55,7 @@ def _forwarding_uncertain(db):
 
 
 def classify(directory, catalog_state):
-    """Return done/retired/resume/commit/blocked. Uncertainty never authorizes a send."""
+    """Return done/retired/resume/commit/unsent/blocked. Uncertainty never authorizes a send."""
     try:
         st = directory.lstat()
         if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid() or stat.S_IMODE(st.st_mode) != 0o700:
@@ -76,6 +81,13 @@ def classify(directory, catalog_state):
             phases = db.execute('SELECT phase FROM athena_active_task').fetchall()
             sends = db.execute('SELECT state FROM planning_card_send_attempts').fetchall()
             answers = db.execute('SELECT count(*) FROM planning_answers').fetchone()[0]
+            if (len(phases)==1 and phases[0]['phase']=='question_acknowledged' and not sends and answers==0
+                    and db.execute('SELECT count(*) FROM planning_identity_bindings').fetchone()[0]==0
+                    and catalog_state=='pending'):
+                # Published, but the send phase never started: no attempt row, no
+                # binding, no answer. Selecting a card only reads, so trying again
+                # cannot duplicate anything.
+                return 'unsent'
             if len(phases)!=1 or len(sends)!=1 or sends[0]['state']!='delivered':
                 return 'blocked'
             # A choice whose hub write was not confirmed can be neither replayed
@@ -111,7 +123,7 @@ class ReadCatalog:
         return [self.get(context,scope,r['id']) for r in rows]
 
 
-def next_action(catalog,context,scope,root,*,failed_commits=frozenset()):
+def next_action(catalog,context,scope,root,*,failures=None):
     unresolved=[]
     for directory in sorted(root.iterdir()):
         if not re.fullmatch('[0-9a-f]{64}',directory.name):continue
@@ -122,58 +134,71 @@ def next_action(catalog,context,scope,root,*,failed_commits=frozenset()):
     if len(unresolved)>1:return ('blocked',None)
     if unresolved:
         status,candidate=unresolved[0]
-        # A commit that already failed in this process needs a person; repeating
-        # it every cycle would hide the fault behind a busy loop.
-        if status=='commit' and candidate in failed_commits:return ('blocked',candidate)
+        # A step that keeps failing needs a person; repeating it every cycle
+        # would hide the fault behind a busy loop.
+        if status in RETRY_LIMIT and (failures or {}).get((status,candidate),0)>=RETRY_LIMIT[status]:
+            return ('blocked',candidate)
         return (status,candidate)
     try:ready=pending_reviews(catalog,context,scope,root,limit=1)
     except (ValueError,sqlite3.Error):return ('blocked',None)
     return ('send',ready[0]['candidate_id']) if ready else ('idle',None)
 
 
-def child_command(driver,action,candidate,hub_db=None):
-    """Exact driver invocation for one action. There is no resend mode."""
+def child_command(driver,action,candidate,runtime):
+    """Exact driver invocation for one action. There is no resend mode.
+
+    The child gets the same runtime (production, or the same rehearsal layout).
+    Only the actions that send need the hub database.
+    """
     command=[sys.executable,str(driver),'--candidate',candidate]
     if action=='resume':command.append('--resume-sent')
     elif action=='commit':command.append('--recover-commit')
-    elif action=='send':
-        if hub_db is None:raise ValueError('verified hub database required to send')
-        command+=['--hub-db',str(hub_db)]
-    else:raise ValueError('no driver for this action')
-    return command
+    elif action=='unsent':command.append('--send-unsent')
+    elif action!='send':raise ValueError('no driver for this action')
+    if action in ('send','unsent') and runtime.hub_db is None:raise ValueError('verified hub database required to send')
+    return command+rt.forwarded(runtime,hub_db=action in ('send','unsent'))
 
 
-def main():
+def main(argv=None):
     parser=argparse.ArgumentParser()
     parser.add_argument('--enabled',action='store_true')
-    parser.add_argument('--hub-db',type=Path,required=True,help='verified local hub database used to prove which card is ours')
-    args=parser.parse_args()
+    parser.add_argument('--cycles',type=int,help='rehearsal only: stop after this many cycles')
+    parser.add_argument('--interval',type=float,help='rehearsal only: seconds between cycles')
+    rt.add_arguments(parser)
+    args=parser.parse_args(argv)
     if not args.enabled:raise SystemExit('explicit enable required')
+    runtime=rt.from_arguments(args)
+    if not runtime.rehearsal and (args.cycles is not None or args.interval is not None):
+        raise SystemExit('--cycles and --interval need --rehearsal')
+    if runtime.hub_db is None:raise SystemExit('--hub-db required: the verified hub database that proves which card is ours')
+    interval=30 if args.interval is None else args.interval
     os.umask(0o077)
-    ROOT.mkdir(mode=0o700,exist_ok=True)
-    st=ROOT.lstat()
+    root=runtime.reviews
+    root.mkdir(mode=0o700,exist_ok=True)
+    st=root.lstat()
     assert stat.S_ISDIR(st.st_mode) and st.st_uid==os.getuid() and stat.S_IMODE(st.st_mode)==0o700
-    fd=os.open(ROOT/'supervisor.lock',os.O_WRONLY|os.O_CREAT|os.O_NOFOLLOW,0o600)
+    fd=os.open(root/'supervisor.lock',os.O_WRONLY|os.O_CREAT|os.O_NOFOLLOW,0o600)
     fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
     scope=Scope('project','super-agent')
     context=AccessContext('owner-local','installation-owner',frozenset([scope]))
     driver=Path(__file__).with_name('resource_queue_card_review.py')
-    last=None;failed_commits=set()
-    while True:
+    last=None;failures={};cycle=0
+    while args.cycles is None or cycle<args.cycles:
+        cycle+=1
         # An unreadable catalog is a blocked queue, not a reason to exit and be
         # restarted in a loop; nothing is sent while it cannot be read.
-        try:catalog=ReadCatalog(CATALOG)
+        try:catalog=ReadCatalog(runtime.catalog)
         except sqlite3.Error:action,candidate=('blocked',None)
         else:
-            try:action,candidate=next_action(catalog,context,scope,ROOT,failed_commits=failed_commits)
+            try:action,candidate=next_action(catalog,context,scope,root,failures=failures)
             except sqlite3.Error:action,candidate=('blocked',None)
             finally:catalog.db.close()
         if action!=last:print('RESOURCE_QUEUE_'+action.upper(),flush=True);last=action
-        if action in ('send','resume','commit'):
-            # Child's own 960-second alarm bounds it. No overlapping child or
+        if action in ('send','resume','commit','unsent'):
+            # Child's own listening window bounds it. No overlapping child or
             # send retry; next loop must reread the authoritative ledgers.
-            done=subprocess.run(child_command(driver,action,candidate,args.hub_db),check=False)
-            if action=='commit' and done.returncode!=0:failed_commits.add(candidate)
-        time.sleep(30)
+            done=subprocess.run(child_command(driver,action,candidate,runtime),check=False)
+            if action in RETRY_LIMIT and done.returncode!=0:failures[(action,candidate)]=failures.get((action,candidate),0)+1
+        time.sleep(interval)
 
 if __name__=='__main__':main()
