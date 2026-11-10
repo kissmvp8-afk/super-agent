@@ -1,0 +1,10 @@
+ATHENA_PLANNING_HOLD_READY
+ATHENA_PLANNING_HOLD_READY
+/workspace/review-venv/lib/python3.12/site-packages/lark_oapi/ws/pb/google/protobuf/internal/well_known_types.py:91: DeprecationWarning: datetime.datetime.utcfromtimestamp() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.fromtimestamp(timestamp, datetime.UTC).
+  _EPOCH_DATETIME_NAIVE = datetime.datetime.utcfromtimestamp(0)
+/workspace/review-venv/lib/python3.12/site-packages/lark_oapi/ws/client.py:35: DeprecationWarning: There is no current event loop
+  loop = asyncio.get_event_loop()
+----------------------------------------------------------------------
+Ran 834 tests in 38.422s
+
+OK (skipped=2)

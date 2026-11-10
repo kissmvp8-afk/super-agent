@@ -1,0 +1,97 @@
+{
+  "review_date_utc": "2026-11-10",
+  "repository": "kissmvp8-afk/super-agent",
+  "reviewed_branch": "claude/kind-mayer-3ruiks",
+  "reviewed_commit": "c5c8234ec25fa4367bb188731a5ab94ac2631b68",
+  "main_baseline": "4b08870211ebeec2a8897d4c00aa476b71c23689",
+  "handoff_commit": "cb427ef5f375fd8a9b7f025ce115118517ff5b8e",
+  "review_outcome": "修复后复审",
+  "findings": {
+    "P1": [
+      "F1",
+      "F2",
+      "F3",
+      "F4"
+    ],
+    "P2": [
+      "F5",
+      "F6",
+      "F7"
+    ]
+  },
+  "original_review_results": {
+    "standard_suite": {
+      "run": 834,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 2
+    },
+    "unique_suite": {
+      "run": 828,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 2
+    },
+    "resource_review": {
+      "run": 63,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "heracles": {
+      "run": 61,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "minimal_sandbox_attempt": {
+      "run": 828,
+      "failures": 2,
+      "errors": 29,
+      "skipped": 3,
+      "classification": "local socket permission denied; full loopback rerun passed"
+    }
+  },
+  "publication_validation": {
+    "audit_probes": {
+      "run": 7,
+      "failures": 7,
+      "errors": 0,
+      "expected_exit_code": 1,
+      "meaning": "Reproduced F1-F7; these are unresolved assertions, not passing fixes."
+    },
+    "snapshot": {
+      "manifest_total": 133,
+      "missing_or_extra": [],
+      "mismatches": []
+    },
+    "full_business_suites_rerun_for_publication": false,
+    "probe_packaging_changes": "Only explicit --repository path support and CLI help; assertions unchanged."
+  },
+  "not_verified": [
+    "live server state",
+    "Hermes process/source",
+    "planning-v4 and hub-only.mjs",
+    "production database migrations/rollback",
+    "live SDK authentication or message delivery",
+    "complete driver/supervisor main loop",
+    "real model execution or tool isolation",
+    "malware scanning",
+    "end-to-end delivery"
+  ],
+  "side_effect_boundaries": "Only isolated checkout reads and synthetic temporary files; no production data, real messages, models, deployments or permission changes.",
+  "evidence_sha256": {
+    "README.md": "4343e90acf5486c249c0121b3d4dcb34c751d0d674ec995002772b61b1ea3b2e",
+    "audit_probes.py": "7058af1bce2cb9d43625bfac522e4c3ecff72fbf57df196d3c9951951f4a3c3e",
+    "evidence/audit-probes.log": "0afc482a592df36abfdf96ddffc072b55f5f161157b88e030e18eaa01eb901ce",
+    "evidence/dependencies.txt": "8a1ace93482e8f09f551a8490802095fd78326241a6abca0596d1e1f3fea2cb1",
+    "evidence/full-suite-loopback.log": "70b3f1accf49e11ff1c44ac6bc0e84445f5b55db939361b5e3e6311a761e8174",
+    "evidence/heracles-suite.log": "d1ff33d20d120c1a8c35ecbbd428f7779f51580582413beb60e04ad5ff687882",
+    "evidence/resource-review-suite.log": "f315c87c5782978b6b81ab1aabf4ad4b750591365d519e33d0fd13e58bdeea05",
+    "evidence/scope-files.txt": "a0d907333ddf1bf42b430abf605f495da1a1c794bd3ca2211dee54a08088254b",
+    "evidence/skipped-tests.log": "c6d4e97ebdf61a240a5c9ee08a2af31d7c21b9e35285e75b8b748683ecdfef75",
+    "evidence/snapshot-verification.json": "7d2bf8c1bf74eef13cd1b9d6442f2ef3358e0635ecc21d8bff031185fbefc5a7",
+    "evidence/standard-suite.log": "ce5ef4763bb54e3460df9926990fb32dffc1e60e9aca848c3ec79bd8866522d3",
+    "verify_snapshot.py": "c09d67abf1b61f0a4fac8f258b1f45f590ee43315cfdaa64187ce5a8c7e5f2b8"
+  }
+}

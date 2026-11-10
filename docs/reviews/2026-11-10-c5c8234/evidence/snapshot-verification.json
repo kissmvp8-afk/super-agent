@@ -1,0 +1,42 @@
+{
+  "handoff_commit": "cb427ef5f375fd8a9b7f025ce115118517ff5b8e",
+  "manifest_counts": {
+    "preflight": 46,
+    "review": 50,
+    "heracles": 19,
+    "catalog": 18
+  },
+  "manifest_total": 133,
+  "missing_or_extra": [],
+  "mismatches": [],
+  "integrated_comparison": {
+    "preflight": {
+      "identical": 45,
+      "differs": 1,
+      "absent": 0
+    },
+    "review": {
+      "identical": 37,
+      "differs": 8,
+      "absent": 5
+    },
+    "heracles": {
+      "identical": 17,
+      "differs": 2,
+      "absent": 0
+    },
+    "catalog": {
+      "identical": 17,
+      "differs": 1,
+      "absent": 0
+    }
+  },
+  "undeployed_candidate_files": 11,
+  "narrow_credential_pattern_locations_only": [
+    {
+      "file": "tests/test_knowledge.py",
+      "line": 81
+    }
+  ],
+  "credential_check_limit": "Pattern-only check, not a secret-scanner certification; no secret values emitted."
+}

@@ -1,0 +1,82 @@
+test_ledger_recovery_does_not_read_role_credentials (__main__.DriverContractProbe.test_ledger_recovery_does_not_read_role_credentials) ... /workspace/review-venv/lib/python3.12/site-packages/lark_oapi/ws/pb/google/protobuf/internal/well_known_types.py:91: DeprecationWarning: datetime.datetime.utcfromtimestamp() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.fromtimestamp(timestamp, datetime.UTC).
+  _EPOCH_DATETIME_NAIVE = datetime.datetime.utcfromtimestamp(0)
+/workspace/review-venv/lib/python3.12/site-packages/lark_oapi/ws/client.py:35: DeprecationWarning: There is no current event loop
+  loop = asyncio.get_event_loop()
+FAIL
+test_queue_selector_accepts_actual_upstream_canonical_card (__main__.DriverContractProbe.test_queue_selector_accepts_actual_upstream_canonical_card) ... FAIL
+test_inventory_does_not_execute_git_fsmonitor (__main__.InventoryProbes.test_inventory_does_not_execute_git_fsmonitor) ... FAIL
+test_sensitive_option_value_is_redacted_even_if_path_shaped (__main__.InventoryProbes.test_sensitive_option_value_is_redacted_even_if_path_shaped) ... FAIL
+test_sensitive_parent_directory_is_not_hashed (__main__.InventoryProbes.test_sensitive_parent_directory_is_not_hashed) ... FAIL
+test_ready_candidate_beyond_first_page_is_not_lost (__main__.PaginationProbe.test_ready_candidate_beyond_first_page_is_not_lost) ... FAIL
+test_retire_refuses_while_supervisor_and_sender_hold_locks (__main__.RetireRaceProbe.test_retire_refuses_while_supervisor_and_sender_hold_locks) ... FAIL
+
+======================================================================
+FAIL: test_ledger_recovery_does_not_read_role_credentials (__main__.DriverContractProbe.test_ledger_recovery_does_not_read_role_credentials)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/super-agent-audit-pr/docs/reviews/2026-11-10-c5c8234/audit_probes.py", line 88, in test_ledger_recovery_does_not_read_role_credentials
+    self.assertNotIn('role-credentials.json', calls)
+AssertionError: 'role-credentials.json' unexpectedly found in ['owner-pairing.json', 'role-credentials.json']
+
+======================================================================
+FAIL: test_queue_selector_accepts_actual_upstream_canonical_card (__main__.DriverContractProbe.test_queue_selector_accepts_actual_upstream_canonical_card)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/super-agent-audit-pr/docs/reviews/2026-11-10-c5c8234/audit_probes.py", line 109, in test_queue_selector_accepts_actual_upstream_canonical_card
+    self.assertEqual(namespace['exact_card']()['id'], canonical['id'])
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<exact_card from reviewed source>", line 142, in exact_card
+AssertionError
+
+======================================================================
+FAIL: test_inventory_does_not_execute_git_fsmonitor (__main__.InventoryProbes.test_inventory_does_not_execute_git_fsmonitor)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/super-agent-audit-pr/docs/reviews/2026-11-10-c5c8234/audit_probes.py", line 53, in test_inventory_does_not_execute_git_fsmonitor
+    self.assertFalse(sentinel.exists(), 'git status executed the repository fsmonitor')
+AssertionError: True is not false : git status executed the repository fsmonitor
+
+======================================================================
+FAIL: test_sensitive_option_value_is_redacted_even_if_path_shaped (__main__.InventoryProbes.test_sensitive_option_value_is_redacted_even_if_path_shaped)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/super-agent-audit-pr/docs/reviews/2026-11-10-c5c8234/audit_probes.py", line 32, in test_sensitive_option_value_is_redacted_even_if_path_shaped
+    self.assertNotIn('/FAKEabc123', inventory.redact_arguments(
+AssertionError: '/FAKEabc123' unexpectedly found in ['/usr/bin/worker', '--token', '/FAKEabc123']
+
+======================================================================
+FAIL: test_sensitive_parent_directory_is_not_hashed (__main__.InventoryProbes.test_sensitive_parent_directory_is_not_hashed)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/super-agent-audit-pr/docs/reviews/2026-11-10-c5c8234/audit_probes.py", line 41, in test_sensitive_parent_directory_is_not_hashed
+    self.assertNotIn('sha256', entry)
+AssertionError: 'sha256' unexpectedly found in {'path': 'credentials/session.py', 'size': 24, 'mode': '0o600', 'modified': '2026-11-10T03:36:18Z', 'kind': 'file', 'sha256': '5e497f7e3bcff5d9b1072935f349b7293f9c91b96c89cdfd0eecc51df9797a71'}
+
+======================================================================
+FAIL: test_ready_candidate_beyond_first_page_is_not_lost (__main__.PaginationProbe.test_ready_candidate_beyond_first_page_is_not_lost)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/super-agent-audit-pr/docs/reviews/2026-11-10-c5c8234/audit_probes.py", line 142, in test_ready_candidate_beyond_first_page_is_not_lost
+    self.assertEqual(self.action(), ('send', last))
+AssertionError: Tuples differ: ('idle', None) != ('send', 'fd1ffd785af1b20929efcf08ed4ef9873a1a547cc03d7fbe4d7f7fbcf2d1dde0')
+
+First differing element 0:
+'idle'
+'send'
+
+- ('idle', None)
++ ('send', 'fd1ffd785af1b20929efcf08ed4ef9873a1a547cc03d7fbe4d7f7fbcf2d1dde0')
+
+======================================================================
+FAIL: test_retire_refuses_while_supervisor_and_sender_hold_locks (__main__.RetireRaceProbe.test_retire_refuses_while_supervisor_and_sender_hold_locks)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/super-agent-audit-pr/docs/reviews/2026-11-10-c5c8234/audit_probes.py", line 122, in test_retire_refuses_while_supervisor_and_sender_hold_locks
+    with self.assertRaises((ValueError, BlockingIOError)):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: (<class 'ValueError'>, <class 'BlockingIOError'>) not raised
+
+----------------------------------------------------------------------
+Ran 7 tests in 2.616s
+
+FAILED (failures=7)

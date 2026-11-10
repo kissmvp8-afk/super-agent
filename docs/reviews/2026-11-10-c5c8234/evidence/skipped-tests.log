@@ -1,0 +1,7 @@
+test_fixture_decrypts_with_existing_cryptography (tests.test_lark_sdk_decryptor.IndependentVectorTests.test_fixture_decrypts_with_existing_cryptography) ... skipped 'independent cryptography verifier not installed; no auto-install'
+test_schema_defines_provenance_contract (tests.test_upstream_hub_provenance_patch.HubProvenancePatchTests.test_schema_defines_provenance_contract) ... skipped 'jsonschema is optional for schema contract regression'
+
+----------------------------------------------------------------------
+Ran 2 tests in 0.000s
+
+OK (skipped=2)
