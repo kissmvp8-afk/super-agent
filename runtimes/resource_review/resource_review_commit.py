@@ -1,0 +1,184 @@
+"""Idempotent local commit of one answered resource review.
+
+    recorded planning answer -> catalog decision -> completion marker
+
+No sends, listeners, platform calls or credentials. Every step may be repeated
+after a crash at any point: the catalog deduplicates by the authenticated event
+identity and re-checks the trusted planning evidence through its verifier, and
+markers are published atomically without ever replacing an existing file.
+
+Nothing here infers a decision. A missing, ambiguous or conflicting ledger
+raises ReviewCommitError and leaves the review for explicit reconciliation.
+"""
+import json
+import os
+from pathlib import Path
+import secrets
+import sqlite3
+
+from resource_decision_bridge import DECISIONS
+
+COMPLETION = 'completion.json'
+RETIREMENT = 'retired.json'
+
+
+class ReviewCommitError(ValueError):
+    pass
+
+
+def recorded_answer(planning_db):
+    """The single recorded answer of a one-question review ledger.
+
+    Returns (question_id, choice, event_id). The values are lookups for the
+    catalog verifier, which authenticates them; they are not trusted here.
+    """
+    try:
+        answers = planning_db.execute(
+            'SELECT question_id,answer_json FROM planning_answers').fetchall()
+        events = planning_db.execute('SELECT event_id FROM planning_identity_events').fetchall()
+        if len(answers) != 1 or len(events) != 1:
+            raise ValueError()
+        choice = json.loads(answers[0]['answer_json'])['choice']
+        question_id, event_id = answers[0]['question_id'], events[0]['event_id']
+        if (type(choice) is not int or not 0 <= choice < len(DECISIONS)
+                or not isinstance(question_id, str) or not isinstance(event_id, str)):
+            raise ValueError()
+    except (sqlite3.Error, ValueError, KeyError, TypeError):
+        raise ReviewCommitError('exactly one recorded answer and event required') from None
+    return question_id, choice, event_id
+
+
+def choice_already_accepted(planning_db):
+    """True when the hub already accepted a choice for the one delivered card.
+
+    A restarted listener must then continue from the ledger instead of waiting
+    for a click that has already happened and will not be delivered again.
+    """
+    try:
+        sent = planning_db.execute(
+            "SELECT card FROM planning_card_send_attempts WHERE state='delivered'").fetchall()
+        if len(sent) != 1:
+            return False
+        if not planning_db.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
+                                   "AND name='lark_choice_forwarding'").fetchone():
+            return False
+        accepted = planning_db.execute(
+            '''SELECT e.payload FROM lark_choice_evidence e JOIN lark_choice_forwarding f
+               ON e.hub=f.hub AND e.app=f.app AND e.tenant=f.tenant AND e.event=f.event
+               WHERE f.state='accepted' ''').fetchall()
+        return any(json.loads(row['payload'])['card'] == sent[0]['card'] for row in accepted)
+    except (sqlite3.Error, ValueError, KeyError, TypeError):
+        return False
+
+
+def publish_marker(directory, name, value):
+    """Durably create directory/name with exactly this JSON value.
+
+    The complete file appears atomically or not at all. An existing marker is
+    accepted only when it already holds the same value and is never replaced.
+    """
+    directory = Path(directory)
+    text = json.dumps(value, ensure_ascii=False, sort_keys=True)
+    target = directory / name
+    temporary = directory / ('.%s.%s.tmp' % (name, secrets.token_hex(8)))
+    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        with os.fdopen(descriptor, 'w', encoding='utf-8') as stream:
+            stream.write(text)
+            stream.flush()
+            os.fsync(stream.fileno())
+        try:
+            os.link(temporary, target, follow_symlinks=False)
+        except FileExistsError:
+            if read_marker(directory, name) != value:
+                raise ReviewCommitError('conflicting marker already present') from None
+        handle = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(handle)
+        finally:
+            os.close(handle)
+    finally:
+        os.unlink(temporary)
+
+
+def read_marker(directory, name):
+    """Return a marker's JSON object, None when absent; raise when unreadable."""
+    try:
+        descriptor = os.open(Path(directory) / name, os.O_RDONLY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        raise ReviewCommitError('unreadable marker') from None
+    try:
+        with os.fdopen(descriptor, 'r', encoding='utf-8') as stream:
+            value = json.loads(stream.read(65537))
+    except (OSError, ValueError):
+        raise ReviewCommitError('unreadable marker') from None
+    if type(value) is not dict:
+        raise ReviewCommitError('unreadable marker')
+    return value
+
+
+def commit_decision(planning_db, catalog, context, scope, candidate_id, directory):
+    """Record the answered choice in the catalog, then publish the completion.
+
+    catalog must carry the trusted ResourceDecisionVerifier for planning_db.
+    Returns the decided catalog item. Selection is an index entry only: it does
+    not approve running the code and is not a safety or license review.
+    """
+    question_id, choice, event_id = recorded_answer(planning_db)
+    decision = DECISIONS[choice]
+    try:
+        decided = catalog.decide(context, scope, candidate_id, decision=decision,
+                                 event_id=event_id, evidence={'question_id': question_id})
+    except (PermissionError, LookupError, ValueError, sqlite3.Error):
+        # Unverified evidence, another event's decision or an unreadable ledger.
+        raise ReviewCommitError('catalog did not accept the recorded answer') from None
+    if decided.get('state') != decision:
+        raise ReviewCommitError('catalog state differs from the recorded answer')
+    publish_marker(directory, COMPLETION, {
+        'status': 'decision_recorded', 'resource_state': decided['state'],
+        'candidate_id': candidate_id, 'execution_verified': False, 'question_sent_once': True})
+    return decided
+
+
+def recover_commit(directory, catalog_path, *, owner, endpoint, operator, context, scope,
+                   candidate_id, catalog_actor_id='installation-owner'):
+    """Finish an answered review from its ledgers after an interrupted commit.
+
+    Opens the review's planning ledger read-only and requires the terminal
+    local state: one delivered card and a completed answer step. Trusted
+    installation values (owner, endpoint, operator) come from the caller's
+    protected pairing, never from the ledgers being checked.
+    """
+    from dataclasses import asdict
+    from super_agent.resource_catalog import ResourceCatalog
+    from resource_decision_bridge import ResourceDecisionVerifier
+    directory = Path(directory)
+    if directory.name != candidate_id:
+        raise ReviewCommitError('review directory does not belong to the candidate')
+    try:
+        planning = sqlite3.connect((directory / 'planning.db').resolve().as_uri() + '?mode=ro', uri=True)
+    except sqlite3.Error:
+        raise ReviewCommitError('planning ledger unavailable') from None
+    planning.row_factory = sqlite3.Row
+    try:
+        try:
+            phases = planning.execute('SELECT phase FROM athena_active_task').fetchall()
+            sends = planning.execute('SELECT state FROM planning_card_send_attempts').fetchall()
+        except sqlite3.Error:
+            raise ReviewCommitError('planning ledger unavailable') from None
+        if (len(phases) != 1 or phases[0]['phase'] != 'completed'
+                or len(sends) != 1 or sends[0]['state'] != 'delivered'):
+            raise ReviewCommitError('review is not in the answered, delivered state')
+        verifier = ResourceDecisionVerifier(
+            planning, owner_source=owner, endpoint=asdict(endpoint), operator_open_id=operator,
+            catalog_actor_id=catalog_actor_id, catalog_tenant_id=context.tenant_id)
+        catalog = ResourceCatalog(catalog_path, decision_verifier=verifier)
+        try:
+            verifier.attach_catalog(catalog)
+            return commit_decision(planning, catalog, context, scope, candidate_id, directory)
+        finally:
+            catalog.close()
+    finally:
+        planning.close()

@@ -1,0 +1,174 @@
+"""Serial resource reviews. Restart delivered listeners, never retry a send.
+
+Run only from the trusted deployment with the existing installation binding.
+No credentials, model calls or platform API calls in this controller.
+
+One candidate directory may be unresolved at a time, so at most one card is
+awaiting the owner. Each directory is classified from durable ledgers only:
+
+- done      decision recorded in the catalog and completion published
+- retired   an operator closed an unresolved attempt; it is never sent again
+- resume    card delivered, no answer yet: listen again for that same card
+- commit    answer recorded locally but the catalog/completion step did not
+            finish: repeat that local step, with no listener and no send
+- blocked   anything else, including an unknown send or forwarding outcome
+
+A timeout, a crash or a missing receipt never becomes "send". Only a pending
+candidate that has no directory at all is ever sent.
+"""
+import argparse
+import fcntl
+import json
+import os
+import re
+import sqlite3
+import stat
+import subprocess
+import sys
+import time
+from pathlib import Path
+from super_agent.knowledge import AccessContext, Scope
+from resource_review_commit import COMPLETION, RETIREMENT, ReviewCommitError, read_marker
+from resource_review_queue import pending_reviews
+
+ROOT = Path('/root/workspace/athena-runtime/resource-reviews')
+CATALOG = Path('/root/workspace/super-agent-runtime/resource-catalog/state/catalog.sqlite')
+DECIDED = ('selected', 'rejected', 'deferred')
+RESOLVED = ('done', 'retired')
+
+
+def readonly(path):
+    db = sqlite3.connect(path.resolve().as_uri()+'?mode=ro', uri=True)
+    db.row_factory = sqlite3.Row
+    return db
+
+
+def _forwarding_uncertain(db):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='lark_choice_forwarding'").fetchone():
+        return False
+    return db.execute("SELECT 1 FROM lark_choice_forwarding WHERE state!='accepted'").fetchone() is not None
+
+
+def classify(directory, catalog_state):
+    """Return done/retired/resume/commit/blocked. Uncertainty never authorizes a send."""
+    try:
+        st = directory.lstat()
+        if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid() or stat.S_IMODE(st.st_mode) != 0o700:
+            return 'blocked'
+        completion = read_marker(directory, COMPLETION)
+        retirement = read_marker(directory, RETIREMENT)
+        if completion is not None and retirement is not None:
+            return 'blocked'
+        if retirement is not None:
+            if (retirement.get('candidate_id') == directory.name and
+                retirement.get('status') == 'retired_no_resend'):
+                return 'retired'
+            return 'blocked'
+        if completion is not None:
+            if (completion.get('candidate_id') == directory.name and
+                completion.get('status') == 'decision_recorded' and
+                completion.get('resource_state') == catalog_state and
+                catalog_state in DECIDED):
+                return 'done'
+            return 'blocked'
+        db = readonly(directory/'planning.db')
+        try:
+            phases = db.execute('SELECT phase FROM athena_active_task').fetchall()
+            sends = db.execute('SELECT state FROM planning_card_send_attempts').fetchall()
+            answers = db.execute('SELECT count(*) FROM planning_answers').fetchone()[0]
+            if len(phases)!=1 or len(sends)!=1 or sends[0]['state']!='delivered':
+                return 'blocked'
+            # A choice whose hub write was not confirmed can be neither replayed
+            # nor ignored; listening again would only reject the owner's clicks.
+            if _forwarding_uncertain(db):
+                return 'blocked'
+            phase = phases[0]['phase']
+            if phase=='sent' and answers==0 and catalog_state=='pending':
+                return 'resume'
+            # The answer step finished locally. Whether the catalog write or the
+            # completion marker is missing, the driver repeats the same verified,
+            # idempotent commit; it sends nothing and opens no connection.
+            if phase=='completed' and answers==1 and (catalog_state=='pending' or catalog_state in DECIDED):
+                return 'commit'
+        finally:
+            db.close()
+    except (OSError,ValueError,sqlite3.Error):
+        pass
+    return 'blocked'
+
+
+class ReadCatalog:
+    """Read-only facade used by the shared selection/contract builder."""
+    def __init__(self,path): self.db=readonly(path)
+    def get(self,context,scope,candidate_id):
+        row=self.db.execute('SELECT payload,state FROM resource_candidates WHERE id=? AND tenant=? AND scope_kind=? AND scope_id=?',(candidate_id,context.tenant_id,scope.kind,scope.identifier)).fetchone()
+        if row is None:raise LookupError('candidate not visible')
+        return dict(id=candidate_id,state=row['state'],**json.loads(row['payload']))
+    def search(self,context,scope,*,state='pending',limit=100,**kwargs):
+        if state not in ('pending',)+DECIDED or type(limit) is not int or not 1<=limit<=100:raise ValueError('bounded catalog search required')
+        rows=self.db.execute("SELECT id FROM resource_candidates WHERE tenant=? AND scope_kind=? AND scope_id=? AND state=? ORDER BY id LIMIT ?",(context.tenant_id,scope.kind,scope.identifier,state,limit)).fetchall()
+        return [self.get(context,scope,r['id']) for r in rows]
+
+
+def next_action(catalog,context,scope,root,*,failed_commits=frozenset()):
+    unresolved=[]
+    for directory in sorted(root.iterdir()):
+        if not re.fullmatch('[0-9a-f]{64}',directory.name):continue
+        try:state=catalog.get(context,scope,directory.name)['state']
+        except (LookupError,ValueError):return ('blocked',None)
+        status=classify(directory,state)
+        if status not in RESOLVED:unresolved.append((status,directory.name))
+    if len(unresolved)>1:return ('blocked',None)
+    if unresolved:
+        status,candidate=unresolved[0]
+        # A commit that already failed in this process needs a person; repeating
+        # it every cycle would hide the fault behind a busy loop.
+        if status=='commit' and candidate in failed_commits:return ('blocked',candidate)
+        return (status,candidate)
+    try:ready=pending_reviews(catalog,context,scope,root,limit=1)
+    except (ValueError,sqlite3.Error):return ('blocked',None)
+    return ('send',ready[0]['candidate_id']) if ready else ('idle',None)
+
+
+def child_command(driver,action,candidate):
+    """Exact driver invocation for one action. There is no resend mode."""
+    command=[sys.executable,str(driver),'--candidate',candidate]
+    if action=='resume':command.append('--resume-sent')
+    elif action=='commit':command.append('--recover-commit')
+    elif action!='send':raise ValueError('no driver for this action')
+    return command
+
+
+def main():
+    parser=argparse.ArgumentParser()
+    parser.add_argument('--enabled',action='store_true')
+    args=parser.parse_args()
+    if not args.enabled:raise SystemExit('explicit enable required')
+    os.umask(0o077)
+    ROOT.mkdir(mode=0o700,exist_ok=True)
+    st=ROOT.lstat()
+    assert stat.S_ISDIR(st.st_mode) and st.st_uid==os.getuid() and stat.S_IMODE(st.st_mode)==0o700
+    fd=os.open(ROOT/'supervisor.lock',os.O_WRONLY|os.O_CREAT|os.O_NOFOLLOW,0o600)
+    fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    scope=Scope('project','super-agent')
+    context=AccessContext('owner-local','installation-owner',frozenset([scope]))
+    driver=Path(__file__).with_name('resource_queue_card_review.py')
+    last=None;failed_commits=set()
+    while True:
+        # An unreadable catalog is a blocked queue, not a reason to exit and be
+        # restarted in a loop; nothing is sent while it cannot be read.
+        try:catalog=ReadCatalog(CATALOG)
+        except sqlite3.Error:action,candidate=('blocked',None)
+        else:
+            try:action,candidate=next_action(catalog,context,scope,ROOT,failed_commits=failed_commits)
+            except sqlite3.Error:action,candidate=('blocked',None)
+            finally:catalog.db.close()
+        if action!=last:print('RESOURCE_QUEUE_'+action.upper(),flush=True);last=action
+        if action in ('send','resume','commit'):
+            # Child's own 960-second alarm bounds it. No overlapping child or
+            # send retry; next loop must reread the authoritative ledgers.
+            done=subprocess.run(child_command(driver,action,candidate),check=False)
+            if action=='commit' and done.returncode!=0:failed_commits.add(candidate)
+        time.sleep(30)
+
+if __name__=='__main__':main()

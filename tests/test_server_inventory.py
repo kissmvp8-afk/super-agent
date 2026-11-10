@@ -19,13 +19,14 @@ def _entries(manifest):
 
 
 class RedactionTests(unittest.TestCase):
-    def test_secret_like_names_are_withheld_but_source_is_not(self):
+    def test_secret_and_configuration_names_are_withheld_even_for_source(self):
         for name in ('.env', 'prod.env', 'roles.json', 'pairing.json', 'app_secret.txt',
                      'api-key.txt', 'hermes.token', 'server.pem', 'id_ed25519', '.netrc',
-                     'ROLES.JSON'):
+                     'ROLES.JSON', 'credentials.ts', 'config.json', 'athena_config.py',
+                     'role-credentials.json', 'settings.py'):
             self.assertTrue(server_inventory.is_secret_name(name), name)
-        for name in ('credentials.ts', 'planning_identity.py', 'rules.json', 'README.md',
-                     'approved.json', 'environment.txt', 'monkey.txt', 'keyboard.json'):
+        for name in ('planning_identity.py', 'rules.json', 'README.md', 'approved.json',
+                     'environment.txt', 'monkey.txt', 'keyboard.json', 'reconfigure.py'):
             self.assertFalse(server_inventory.is_secret_name(name), name)
 
     def test_database_names_include_companion_files(self):
@@ -33,77 +34,89 @@ class RedactionTests(unittest.TestCase):
             self.assertTrue(server_inventory.is_database_name(name), name)
         self.assertFalse(server_inventory.is_database_name('dbtools.py'))
 
-    def test_arguments_keep_program_identity_and_drop_values(self):
+    def test_arguments_keep_program_identity_and_drop_every_value(self):
         redacted = server_inventory.redact_arguments([
-            '/usr/bin/python3', '-m', 'super_agent.lark_ws_runtime', 'LARK_APP_SECRET=' + SECRET,
-            '--token', 'abcdefghijklmnopqrstuvwxyz0123456789', 'has space', '/srv/app/run.py'])
+            '/usr/bin/python3', '-m', 'super_agent.athena_planning_entry', '--control-dir',
+            '/srv/athena/control', '--serve', 'LARK_APP_SECRET=' + SECRET, '--token', 'abc123',
+            'shortpw', 'has space', '--key=' + SECRET, '/srv/app/run.py', '/srv/app/app-secret',
+            'relative/path.py'])
         self.assertEqual(redacted, [
-            '/usr/bin/python3', '-m', 'super_agent.lark_ws_runtime', 'LARK_APP_SECRET=<redacted>',
-            '--token', '<redacted>', '<redacted>', '/srv/app/run.py'])
+            '/usr/bin/python3', '-m', 'super_agent.athena_planning_entry', '--control-dir',
+            '/srv/athena/control', '--serve', '<redacted>=<redacted>', '--token', '<redacted>',
+            '<redacted>', '<redacted>', '--key=<redacted>', '/srv/app/run.py', '<redacted>',
+            '<redacted>'])
         self.assertNotIn(SECRET, json.dumps(redacted))
+
+    def test_module_name_is_kept_only_directly_after_dash_m(self):
+        self.assertEqual(server_inventory.redact_arguments(['python3', 'positional.word', '-m', 'pkg.mod', 'pkg.mod']),
+                         ['python3', '<redacted>', '-m', 'pkg.mod', '<redacted>'])
 
     def test_remote_url_user_information_is_removed(self):
         self.assertEqual(server_inventory.redact_url('https://user:' + SECRET + '@github.com/a/b.git?x=1'),
                          'https://<redacted>@github.com/a/b.git')
         self.assertEqual(server_inventory.redact_url('https://github.com/a/b'), 'https://github.com/a/b')
 
-    def test_crontab_keeps_schedule_and_drops_values_and_comments(self):
-        lines = server_inventory.redact_crontab(
-            '# note ' + SECRET + '\nAPI_TOKEN=' + SECRET + '\n'
-            '17 3 * * 1 /srv/bin/weekly --key=' + SECRET + ' run\n@reboot /srv/bin/start\n')
-        self.assertEqual(lines, ['API_TOKEN=<redacted>',
-                                 '17 3 * * 1 /srv/bin/weekly --key=<redacted> run',
-                                 '@reboot /srv/bin/start'])
 
-
-class ServiceTests(unittest.TestCase):
-    SHOW = ('Id=hermes-ws.service\nLoadState=loaded\nActiveState=active\nSubState=running\n'
-            'UnitFileState=enabled\nMainPID=4242\nNRestarts=3\nRestart=on-failure\n'
-            'FragmentPath=/etc/systemd/system/hermes-ws.service\nWorkingDirectory=/srv/hermes/current\n'
+class UnitTests(unittest.TestCase):
+    SHOW = ('Id=athena-planning.service\nLoadState=loaded\nActiveState=active\nSubState=running\n'
+            'UnitFileState=enabled\nMainPID=4242\nNRestarts=0\nRestart=on-failure\n'
+            'FragmentPath=/etc/systemd/system/athena-planning.service\nWorkingDirectory=/srv/athena/current\n'
             'User=agent\n'
-            'ExecStart={ path=/usr/bin/python3 ; argv[]=/usr/bin/python3 -m super_agent.lark_ws_runtime '
-            '--secret=' + SECRET + ' ; ignore_errors=no ; start_time=[n/a] ; pid=4242 }\n'
-            'EnvironmentFiles=/etc/hermes/hermes.env (ignore_errors=no)\n'
+            'ExecStart={ path=/srv/venv/bin/python ; argv[]=/srv/venv/bin/python -m super_agent.athena_planning_entry '
+            '--control-dir /srv/athena/control --serve hunter2 --secret=' + SECRET + ' ; ignore_errors=no ; pid=4242 }\n'
+            'EnvironmentFiles=/etc/athena/athena.env (ignore_errors=no)\n'
             'Environment=LARK_APP_SECRET=' + SECRET + '\n')
 
     def _fake_run(self, arguments, timeout=15):
         self.calls.append(arguments)
         if '--user' in arguments:
             return None
-        if 'list-units' in arguments:
-            return ('hermes-ws.service loaded active running Hermes ingress\n'
-                    'cron.service loaded active running Regular jobs\n')
-        if 'list-unit-files' in arguments:
-            return 'athena-planning.service disabled enabled\nssh.service enabled enabled\n'
+        if 'show' in arguments and arguments[arguments.index('show') + 1] == 'athena-planning.service':
+            return self.SHOW
+        if 'show' in arguments:
+            return 'Id=%s\nLoadState=not-found\nActiveState=inactive\n' % arguments[arguments.index('show') + 1]
         if 'list-timers' in arguments:
             return 'Mon 2026-11-16 03:00:00 UTC  6 days  -  -  resource-weekly.timer  resource-weekly.service\n'
-        if 'show' in arguments:
-            return self.SHOW.replace('hermes-ws', arguments[arguments.index('show') + 1][:-8])
         return None
 
-    def test_units_are_selected_by_pattern_with_values_removed(self):
-        import re
+    def _collect(self, function, *arguments):
         from unittest import mock
         self.calls = []
         with mock.patch.object(server_inventory, '_run', self._fake_run):
-            services = server_inventory.collect_services(re.compile(server_inventory.DEFAULT_PATTERN, re.I))
-        self.assertEqual(services['user'], {'error': 'systemd_unavailable'})
-        units = {unit['Id']: unit for unit in services['system']['matching_units']}
-        self.assertEqual(sorted(units), ['athena-planning.service', 'hermes-ws.service'])
-        hermes = units['hermes-ws.service']
-        self.assertEqual(hermes['ExecStart'], ['/usr/bin/python3', '-m', 'super_agent.lark_ws_runtime',
-                                               '--secret=<redacted>'])
-        self.assertEqual(hermes['EnvironmentFiles'], ['/etc/hermes/hermes.env'])
-        self.assertEqual((hermes['ActiveState'], hermes['NRestarts']), ('active', '3'))
-        self.assertNotIn('Environment', hermes)
-        self.assertEqual(len(services['system']['timers']), 1)
-        self.assertNotIn(SECRET, json.dumps(services))
-        # Only query verbs are ever issued, and Environment= is never requested.
+            return function(*arguments)
+
+    def test_only_named_units_are_described_with_values_removed(self):
+        units = self._collect(server_inventory.collect_units,
+                              ['athena-planning.service', 'absent.service', 'bad name; rm -rf'])
+        planning, absent, invalid = units
+        self.assertEqual(planning['ExecStart'], [
+            '/srv/venv/bin/python', '-m', 'super_agent.athena_planning_entry', '--control-dir',
+            '/srv/athena/control', '--serve', '<redacted>', '--secret=<redacted>'])
+        self.assertEqual(planning['EnvironmentFiles'], ['/etc/athena/athena.env'])
+        self.assertEqual((planning['ActiveState'], planning['NRestarts']), ('active', '0'))
+        self.assertNotIn('Environment', planning)
+        self.assertEqual(absent['LoadState'], 'not-found')
+        self.assertEqual(invalid, {'Id': '<redacted>', 'error': 'invalid_unit_name'})
+        self.assertNotIn(SECRET, json.dumps(units))
+        self.assertNotIn('hunter2', json.dumps(units))
+        # Only "show" for the named units is issued, and Environment= is never requested.
         for call in self.calls:
             self.assertEqual(call[0], 'systemctl')
-            self.assertTrue({'list-units', 'list-unit-files', 'list-timers', 'show'} & set(call), call)
+            self.assertIn('show', call)
+            self.assertIn(call[call.index('show') + 1], ('athena-planning.service', 'absent.service'))
             self.assertFalse(any(part == 'Environment' or ',Environment,' in part
                                  or part.endswith(',Environment') for part in call), call)
+
+    def test_timers_are_schedule_lines_only(self):
+        timers = self._collect(server_inventory.collect_timers)
+        self.assertEqual(len(timers['system']), 1)
+        self.assertIsNone(timers['user'])
+
+    def test_nothing_about_the_system_is_collected_unless_named(self):
+        inventory = self._collect(server_inventory.build_inventory, [])
+        self.assertEqual(self.calls, [])
+        for section in ('units', 'timers', 'listeners', 'processes', 'schedules', 'services'):
+            self.assertNotIn(section, inventory)
 
 
 class ManifestTests(unittest.TestCase):
@@ -112,11 +125,15 @@ class ManifestTests(unittest.TestCase):
         self.root = Path(self.directory.name) / 'release'
         (self.root / 'pkg').mkdir(parents=True)
         (self.root / 'pkg' / 'module.py').write_bytes(b'print(1)\n')
+        (self.root / 'pkg' / 'credentials.py').write_text('TOKEN = "' + SECRET + '"')
         (self.root / '.env').write_text('APP_SECRET=' + SECRET)
         (self.root / 'roles.json').write_text(json.dumps({'token': SECRET}))
-        (self.root / 'big.bin').write_bytes(b'x' * 2048)
-        (self.root / '__pycache__').mkdir()
-        (self.root / '__pycache__' / 'module.pyc').write_bytes(b'cache')
+        (self.root / 'service.log').write_text('started with ' + SECRET)
+        (self.root / 'manifest.json').write_text(json.dumps({'runtime': SECRET}))
+        (self.root / 'big.py').write_bytes(b'#' * 4096)
+        for name in ('__pycache__', 'state', 'quarantine', 'hub'):
+            (self.root / name).mkdir()
+            (self.root / name / 'inside.py').write_text('x = "' + SECRET + '"')
         os.symlink('pkg', self.root / 'current')
         os.symlink('/etc/hostname', self.root / 'pkg' / 'outside')
         database = sqlite3.connect(self.root / 'ledger.sqlite3')
@@ -132,36 +149,39 @@ class ManifestTests(unittest.TestCase):
         return {path.relative_to(self.root).as_posix(): (path.lstat().st_mtime_ns, path.lstat().st_size)
                 for path in self.root.rglob('*')}
 
-    def test_manifest_hashes_ordinary_files_only(self):
+    def test_only_allowlisted_source_files_are_hashed(self):
         entries = _entries(server_inventory.collect_root(self.root, max_hash_bytes=1024))
         self.assertEqual(entries['pkg/module.py']['sha256'], hashlib.sha256(b'print(1)\n').hexdigest())
-        self.assertEqual(entries['.env']['sha256_withheld'], 'secret_like_name')
-        self.assertEqual(entries['roles.json']['sha256_withheld'], 'secret_like_name')
-        self.assertEqual(entries['ledger.sqlite3']['sha256_withheld'], 'database')
-        self.assertEqual(entries['big.bin']['sha256_withheld'], 'too_large')
-        for name in ('.env', 'roles.json', 'ledger.sqlite3', 'big.bin'):
+        expected = {'.env': 'secret_like_name', 'roles.json': 'secret_like_name',
+                    'pkg/credentials.py': 'secret_like_name', 'ledger.sqlite3': 'database',
+                    'service.log': 'suffix_not_allowlisted', 'manifest.json': 'suffix_not_allowlisted',
+                    'big.py': 'too_large'}
+        for name, reason in expected.items():
+            self.assertEqual(entries[name]['sha256_withheld'], reason, name)
             self.assertNotIn('sha256', entries[name])
-        self.assertNotIn('schema', entries['ledger.sqlite3'])
+        self.assertEqual([name for name, entry in entries.items() if 'sha256' in entry], ['pkg/module.py'])
 
-    def test_symlinks_are_reported_and_never_followed(self):
+    def test_hash_suffix_list_can_be_replaced(self):
+        entries = _entries(server_inventory.collect_root(self.root, hash_suffixes=('.json',)))
+        self.assertIn('sha256', entries['manifest.json'])
+        self.assertEqual(entries['roles.json']['sha256_withheld'], 'secret_like_name')
+        self.assertEqual(entries['pkg/module.py']['sha256_withheld'], 'suffix_not_allowlisted')
+
+    def test_runtime_directories_and_symlinks_are_never_entered(self):
         manifest = server_inventory.collect_root(self.root)
         entries = _entries(manifest)
         self.assertEqual(entries['current'], {**entries['current'], 'kind': 'symlink', 'target': 'pkg'})
         self.assertEqual(entries['pkg/outside']['kind'], 'symlink')
         self.assertNotIn('sha256', entries['pkg/outside'])
         self.assertNotIn('current/module.py', entries)
-        self.assertEqual(manifest['skipped_directories'], ['__pycache__'])
+        self.assertEqual(manifest['skipped_directories'], ['__pycache__', 'hub', 'quarantine', 'state'])
+        self.assertFalse([name for name in entries if name.endswith('inside.py')])
 
     def test_collection_changes_nothing_and_leaks_no_secret(self):
         before = self._snapshot()
-        document = json.dumps(server_inventory.build_inventory(
-            [self.root], system=False, db_schema=True))
+        document = json.dumps(server_inventory.build_inventory([self.root], hash_suffixes=('.py', '.json', '.log')))
         self.assertEqual(before, self._snapshot())
         self.assertNotIn(SECRET, document)
-
-    def test_database_schema_is_opt_in_and_has_counts_only(self):
-        entries = _entries(server_inventory.collect_root(self.root, db_schema=True))
-        self.assertEqual(entries['ledger.sqlite3']['schema'], {'tables': {'decisions': 1}})
 
     def test_missing_root_is_reported_not_raised(self):
         manifest = server_inventory.collect_root(self.root / 'absent')
@@ -171,33 +191,26 @@ class ManifestTests(unittest.TestCase):
     def test_command_line_writes_json_and_never_overwrites(self):
         output = Path(self.directory.name) / 'inventory.json'
         command = [sys.executable, str(REPOSITORY / 'tools' / 'server_inventory.py'),
-                   '--root', str(self.root), '--skip-system', '--output', str(output)]
+                   '--root', str(self.root), '--output', str(output)]
         first = subprocess.run(command, capture_output=True, text=True)
         self.assertEqual(first.returncode, 0, first.stderr)
         self.assertEqual(output.stat().st_mode & 0o777, 0o600)
         text = output.read_text(encoding='utf-8')
         self.assertNotIn(SECRET, text)
-        self.assertEqual(json.loads(text)['schema_version'], 1)
-        self.assertNotIn('services', json.loads(text))
+        document = json.loads(text)
+        self.assertEqual(document['schema_version'], 1)
+        self.assertEqual(sorted(set(document) & {'units', 'timers', 'listeners'}), [])
         second = subprocess.run(command, capture_output=True, text=True)
         self.assertEqual(second.returncode, 2)
         self.assertEqual(output.read_text(encoding='utf-8'), text)
 
-    def test_system_sections_tolerate_missing_tools_and_stay_redacted(self):
-        # Whatever this machine offers, collection must not raise or leak values.
-        child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)',
-                                  'inventory-probe', 'PASSWORD=' + SECRET])
-        try:
-            inventory = server_inventory.build_inventory([], pattern='inventory-probe')
-        finally:
-            child.kill()
-            child.wait()
-        self.assertNotIn(SECRET, json.dumps(inventory))
-        for section in ('services', 'processes', 'schedules', 'listeners'):
-            self.assertIn(section, inventory)
-        matched = [item for item in inventory['processes'] if item['pid'] == child.pid]
-        self.assertEqual(len(matched), 1)
-        self.assertIn('PASSWORD=<redacted>', matched[0]['arguments'])
+    def test_command_line_requires_something_named(self):
+        done = subprocess.run([sys.executable, str(REPOSITORY / 'tools' / 'server_inventory.py')],
+                              capture_output=True, text=True)
+        self.assertEqual(done.returncode, 2)
+        bad = subprocess.run([sys.executable, str(REPOSITORY / 'tools' / 'server_inventory.py'),
+                              '--root', str(self.root), '--hash-suffix', 'env'], capture_output=True, text=True)
+        self.assertEqual(bad.returncode, 2)
 
 
 class CompareTests(unittest.TestCase):
@@ -236,7 +249,7 @@ class CompareTests(unittest.TestCase):
         return self._git('rev-parse', 'HEAD')
 
     def _report(self, *refs):
-        inventory = server_inventory.build_inventory([self.server], system=False)
+        inventory = server_inventory.build_inventory([self.server], hash_suffixes=('.py', '.md'))
         return compare_inventory.compare(inventory, self.repository, refs)['roots'][0]
 
     def test_package_directory_is_aligned_and_classified(self):
@@ -276,7 +289,7 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(item['counts']['identical'], 2)
 
     def test_unrelated_directory_has_no_closest_ref(self):
-        self._write({'notes.txt': b'unrelated\n'}, self.server)
+        self._write({'notes.py': b'unrelated\n'}, self.server)
         root = self._report('main')
         self.assertIsNone(root['closest_ref'])
         self.assertEqual(root['refs'][0]['counts']['server_only'], 1)
@@ -291,7 +304,7 @@ class CompareTests(unittest.TestCase):
     def test_command_line_renders_text_report(self):
         self._write({'a.py': b'a = 1\n', 'b.py': b'changed\n'}, self.server)
         inventory = Path(self.directory.name) / 'inventory.json'
-        inventory.write_text(json.dumps(server_inventory.build_inventory([self.server], system=False)))
+        inventory.write_text(json.dumps(server_inventory.build_inventory([self.server], hash_suffixes=('.py', '.md'))))
         done = subprocess.run(
             [sys.executable, str(REPOSITORY / 'tools' / 'compare_inventory.py'), str(inventory),
              '--repository', str(self.repository), '--ref', self.first], capture_output=True, text=True)

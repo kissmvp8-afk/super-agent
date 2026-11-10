@@ -1,0 +1,452 @@
+"""Queue recovery and no-resend behaviour, on real catalog and ledger files.
+
+The planning ledger uses the minimal columns the queue reads, like the other
+tests in this directory. No SDK, hub, network or model is involved.
+"""
+import json
+import os
+import sqlite3
+import subprocess
+import tempfile
+import unittest
+from dataclasses import asdict
+from pathlib import Path
+from unittest import mock
+
+from super_agent.command_inbox import Source
+from super_agent.knowledge import AccessContext, Scope
+from super_agent.planning_identity import DecisionEndpoint
+from super_agent.resource_analysis import analyze
+from super_agent.resource_catalog import ResourceCatalog
+from resource_decision_bridge import catalog_question
+import resource_review_commit as commit
+from resource_review_commit import ReviewCommitError
+from resource_review_queue import pending_reviews
+from resource_review_retire import retire
+import resource_review_supervisor as supervisor
+
+OPERATOR = 'ou_owner'
+SCHEMA = '''
+CREATE TABLE athena_active_task(phase);
+CREATE TABLE planning_card_send_attempts(state,card);
+CREATE TABLE planning_questions(id,task_id,ask_json,fingerprint);
+CREATE TABLE planning_answers(question_id,task_id,status,answer_json,card);
+CREATE TABLE planning_identity_bindings(id,question_id,state,payload_json);
+CREATE TABLE planning_identity_events(binding_id,app_id,hub_id,event_id);
+CREATE TABLE planning_identity_audit(binding_id,action);
+'''
+FORWARDING = '''
+CREATE TABLE lark_choice_evidence(hub,app,tenant,event,digest,payload);
+CREATE TABLE lark_choice_forwarding(hub,app,tenant,event,state);
+'''
+
+
+def _analysis(command, **_):
+    result = {'response': '完整分析与待核实事项', 'can_do': '在终端协助写代码', 'advantages': '开源，便于定制'}
+    return subprocess.CompletedProcess(command, 0, json.dumps(
+        {'status': 'SUCCESS', 'structured_output': result}), '')
+
+
+class Fixture(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        base = Path(self.temporary.name)
+        self.root = base / 'resource-reviews'
+        self.root.mkdir(mode=0o700)
+        self.catalog_path = base / 'catalog.sqlite'
+        self.scope = Scope('project', 'super-agent')
+        self.context = AccessContext('owner-local', 'installation-owner', frozenset([self.scope]))
+        self.owner = Source('tenant', 'hermes', 'chat', 'owner')
+        self.endpoint = DecisionEndpoint(hub_id='hub', channel_id='lark', tenant_id='tenant', app_id='athena')
+        self.revision = 0
+        ResourceCatalog(self.catalog_path).close()
+
+    # -- catalog -----------------------------------------------------------
+    def propose(self, repository, *, analyzed=True, decided=None):
+        self.revision += 1
+        catalog = ResourceCatalog(self.catalog_path, decision_verifier=lambda *_: True)
+        try:
+            item = catalog.propose(self.context, self.scope, repository=repository,
+                                   revision='%040x' % self.revision, summary='公开元数据', category='tool',
+                                   license_id='Apache-2.0')
+            if analyzed:
+                analyze(catalog, self.context, self.scope, item['id'], binary='agy',
+                        cwd=self.temporary.name, execute=_analysis)
+            if decided:
+                catalog.decide(self.context, self.scope, item['id'], decision=decided,
+                               event_id='historical-' + item['id'], evidence={})
+        finally:
+            catalog.close()
+        return item['id']
+
+    def state(self, candidate):
+        return self.read(lambda catalog: catalog.get(self.context, self.scope, candidate)['state'])
+
+    def decisions(self, candidate):
+        database = sqlite3.connect(self.catalog_path)
+        try:
+            return database.execute('SELECT event_id,decision FROM resource_decisions WHERE candidate_id=?',
+                                    (candidate,)).fetchall()
+        finally:
+            database.close()
+
+    def read(self, function, **arguments):
+        catalog = supervisor.ReadCatalog(self.catalog_path)
+        try:
+            return function(catalog, **arguments)
+        finally:
+            catalog.db.close()
+
+    def action(self, **arguments):
+        return self.read(lambda catalog: supervisor.next_action(
+            catalog, self.context, self.scope, self.root, **arguments))
+
+    def status(self, candidate):
+        return supervisor.classify(self.root / candidate, self.state(candidate))
+
+    # -- one review directory ---------------------------------------------
+    def attempt(self, candidate, *, phase='sent', send='delivered', choice=None,
+                forwarding=None, card=8, operator=OPERATOR, binding='active'):
+        """Create the ledger a driver would leave behind at one point in time."""
+        directory = self.root / candidate
+        directory.mkdir(mode=0o700)
+        ask = self.read(lambda catalog: catalog_question(catalog, self.context, self.scope, candidate))
+        database = sqlite3.connect(directory / 'planning.db')
+        database.executescript(SCHEMA)
+        database.execute('INSERT INTO athena_active_task VALUES (?)', (phase,))
+        if send:
+            database.execute('INSERT INTO planning_card_send_attempts VALUES (?,?)', (send, card))
+        database.execute('INSERT INTO planning_questions VALUES (?,?,?,?)', ('q', 'task', json.dumps(ask), 'rev'))
+        grant = dict(owner=asdict(self.owner), endpoint=asdict(self.endpoint), operator_open_id=OPERATOR,
+                     question_id='q', task_id='task', card=card, revision='rev')
+        database.execute('INSERT INTO planning_identity_bindings VALUES (?,?,?,?)',
+                         ('b', 'q', binding, json.dumps(grant)))
+        if choice is not None:
+            answer = {'choice': choice, 'text': None, 'options': ask['options'], 'by': operator, 'card': card}
+            database.execute('INSERT INTO planning_answers VALUES (?,?,?,?,?)',
+                             ('q', 'task', 'decision_recorded', json.dumps(answer), card))
+            database.execute('INSERT INTO planning_identity_events VALUES (?,?,?,?)', ('b', 'athena', 'hub', 'event-' + candidate[:12]))
+            database.execute('INSERT INTO planning_identity_audit VALUES (?,?)', ('b', 'answer_consumed'))
+        if forwarding:
+            database.executescript(FORWARDING)
+            database.execute('INSERT INTO lark_choice_evidence VALUES (?,?,?,?,?,?)',
+                             ('hub', 'athena', 'tenant', 'event-' + candidate[:12], 'd', json.dumps({'card': card, 'choice': 0})))
+            database.execute('INSERT INTO lark_choice_forwarding VALUES (?,?,?,?,?)',
+                             ('hub', 'athena', 'tenant', 'event-' + candidate[:12], forwarding))
+        database.commit()
+        database.close()
+        return directory
+
+    def recover(self, candidate):
+        return commit.recover_commit(self.root / candidate, self.catalog_path, owner=self.owner,
+                                     endpoint=self.endpoint, operator=OPERATOR, context=self.context,
+                                     scope=self.scope, candidate_id=candidate)
+
+
+class CommitRecoveryTests(Fixture):
+    def test_each_choice_is_recorded_with_completion(self):
+        for choice, expected in enumerate(('selected', 'rejected', 'deferred')):
+            candidate = self.propose('owner/repo-%d' % choice)
+            self.attempt(candidate, phase='completed', choice=choice)
+            self.assertEqual(self.status(candidate), 'commit')
+            self.assertEqual(self.recover(candidate)['state'], expected)
+            self.assertEqual(self.state(candidate), expected)
+            self.assertEqual(self.status(candidate), 'done')
+            marker = commit.read_marker(self.root / candidate, commit.COMPLETION)
+            self.assertEqual((marker['resource_state'], marker['execution_verified']), (expected, False))
+
+    def test_repeating_the_commit_changes_nothing(self):
+        candidate = self.propose('owner/repo')
+        directory = self.attempt(candidate, phase='completed', choice=0)
+        first = self.recover(candidate)
+        marker = (directory / commit.COMPLETION).read_bytes()
+        self.assertEqual(self.recover(candidate), first)
+        self.assertEqual(self.decisions(candidate), [('event-' + candidate[:12], 'selected')])
+        self.assertEqual((directory / commit.COMPLETION).read_bytes(), marker)
+        self.assertEqual(sorted(path.name for path in directory.iterdir()), ['completion.json', 'planning.db'])
+
+    def test_crash_between_catalog_write_and_completion_is_finished_later(self):
+        candidate = self.propose('owner/repo')
+        self.attempt(candidate, phase='completed', choice=0)
+        with mock.patch.object(commit, 'publish_marker', side_effect=OSError('power loss')):
+            with self.assertRaises(OSError):
+                self.recover(candidate)
+        # The catalog holds the decision, the marker is missing: not done, not lost.
+        self.assertEqual(self.state(candidate), 'selected')
+        self.assertEqual(self.status(candidate), 'commit')
+        self.assertEqual(self.action(), ('commit', candidate))
+        self.recover(candidate)
+        self.assertEqual(self.status(candidate), 'done')
+        self.assertEqual(self.decisions(candidate), [('event-' + candidate[:12], 'selected')])
+
+    def test_recovery_never_writes_the_planning_ledger(self):
+        candidate = self.propose('owner/repo')
+        directory = self.attempt(candidate, phase='completed', choice=1)
+        before = (directory / 'planning.db').read_bytes()
+        self.recover(candidate)
+        self.assertEqual((directory / 'planning.db').read_bytes(), before)
+
+    def test_unanswered_or_unsent_review_is_refused(self):
+        for index, arguments in enumerate((dict(phase='sent'), dict(phase='completed', send='attempted', choice=0),
+                                           dict(phase='answer_attempted', choice=0), dict(phase='completed'))):
+            candidate = self.propose('owner/repo-%d' % index)
+            directory = self.attempt(candidate, **arguments)
+            with self.assertRaises(ReviewCommitError):
+                self.recover(candidate)
+            self.assertEqual(self.state(candidate), 'pending')
+            self.assertFalse((directory / commit.COMPLETION).exists())
+
+    def test_answer_without_trusted_evidence_is_refused(self):
+        for index, arguments in enumerate((dict(binding='revoked'), dict(operator='ou_stranger'))):
+            candidate = self.propose('owner/repo-%d' % index)
+            directory = self.attempt(candidate, phase='completed', choice=0, **arguments)
+            with self.assertRaises(ReviewCommitError):
+                self.recover(candidate)
+            self.assertEqual((self.state(candidate), self.decisions(candidate)), ('pending', []))
+            self.assertFalse((directory / commit.COMPLETION).exists())
+
+    def test_decision_from_another_event_is_not_overwritten(self):
+        candidate = self.propose('owner/repo')
+        directory = self.attempt(candidate, phase='completed', choice=0)
+        catalog = ResourceCatalog(self.catalog_path, decision_verifier=lambda *_: True)
+        catalog.decide(self.context, self.scope, candidate, decision='rejected', event_id='other', evidence={})
+        catalog.close()
+        with self.assertRaises(ReviewCommitError):
+            self.recover(candidate)
+        self.assertEqual(self.decisions(candidate), [('other', 'rejected')])
+        self.assertFalse((directory / commit.COMPLETION).exists())
+
+    def test_directory_of_another_candidate_is_refused(self):
+        candidate, other = self.propose('owner/one'), self.propose('owner/two')
+        self.attempt(candidate, phase='completed', choice=0)
+        with self.assertRaises(ReviewCommitError):
+            commit.recover_commit(self.root / candidate, self.catalog_path, owner=self.owner,
+                                  endpoint=self.endpoint, operator=OPERATOR, context=self.context,
+                                  scope=self.scope, candidate_id=other)
+        self.assertEqual(self.state(other), 'pending')
+
+
+class MarkerTests(Fixture):
+    def test_marker_is_complete_never_replaced_and_leaves_no_temporary_file(self):
+        directory = self.root / ('a' * 64)
+        directory.mkdir(mode=0o700)
+        commit.publish_marker(directory, commit.COMPLETION, {'status': 'x', 'n': 1})
+        commit.publish_marker(directory, commit.COMPLETION, {'n': 1, 'status': 'x'})
+        with self.assertRaises(ReviewCommitError):
+            commit.publish_marker(directory, commit.COMPLETION, {'status': 'y', 'n': 1})
+        self.assertEqual(commit.read_marker(directory, commit.COMPLETION), {'status': 'x', 'n': 1})
+        self.assertEqual([path.name for path in directory.iterdir()], [commit.COMPLETION])
+        self.assertEqual((directory / commit.COMPLETION).stat().st_mode & 0o777, 0o600)
+
+    def test_interrupted_write_leaves_no_marker(self):
+        directory = self.root / ('a' * 64)
+        directory.mkdir(mode=0o700)
+        with mock.patch.object(commit.os, 'link', side_effect=OSError('interrupted')):
+            with self.assertRaises(OSError):
+                commit.publish_marker(directory, commit.COMPLETION, {'status': 'x'})
+        self.assertIsNone(commit.read_marker(directory, commit.COMPLETION))
+        self.assertEqual(list(directory.iterdir()), [])
+
+    def test_damaged_or_linked_marker_blocks(self):
+        candidate = self.propose('owner/repo')
+        directory = self.attempt(candidate, phase='completed', choice=0)
+        (directory / commit.COMPLETION).write_text('{"status": "decision_rec')
+        self.assertEqual(self.status(candidate), 'blocked')
+        (directory / commit.COMPLETION).unlink()
+        outside = Path(self.temporary.name) / 'outside.json'
+        outside.write_text(json.dumps({'candidate_id': candidate, 'status': 'decision_recorded',
+                                       'resource_state': 'pending'}))
+        os.symlink(outside, directory / commit.COMPLETION)
+        self.assertEqual(self.status(candidate), 'blocked')
+
+
+class AcceptedChoiceTests(Fixture):
+    def _database(self, candidate):
+        database = sqlite3.connect(self.root / candidate / 'planning.db')
+        database.row_factory = sqlite3.Row
+        self.addCleanup(database.close)
+        return database
+
+    def test_only_an_accepted_choice_on_the_delivered_card_counts(self):
+        cases = [(dict(forwarding='accepted'), True), (dict(forwarding='attempted'), False),
+                 (dict(), False), (dict(forwarding='accepted', send='attempted'), False)]
+        for index, (arguments, expected) in enumerate(cases):
+            candidate = self.propose('owner/repo-%d' % index)
+            self.attempt(candidate, **arguments)
+            self.assertIs(commit.choice_already_accepted(self._database(candidate)), expected, arguments)
+
+    def test_choice_on_another_card_does_not_count(self):
+        candidate = self.propose('owner/repo')
+        self.attempt(candidate, forwarding='accepted')
+        database = self._database(candidate)
+        database.execute('UPDATE planning_card_send_attempts SET card=9')
+        self.assertIs(commit.choice_already_accepted(database), False)
+
+
+class QueueOrderTests(Fixture):
+    def test_idle_then_exactly_one_send(self):
+        self.assertEqual(self.action(), ('idle', None))
+        self.propose('owner/unanalyzed', analyzed=False)
+        self.assertEqual(self.action(), ('idle', None))
+        first, second = sorted([self.propose('owner/one'), self.propose('owner/two')])
+        self.assertEqual(self.action(), ('send', first))
+        self.assertEqual(len(self.read(pending_reviews, context=self.context, scope=self.scope,
+                                       state_root=self.root, limit=1)), 1)
+
+    def test_delivered_card_is_listened_for_again_and_nothing_else_is_sent(self):
+        first, second = sorted([self.propose('owner/one'), self.propose('owner/two')])
+        self.attempt(first)
+        # Listener timeout and restart leave the ledger as it was: every cycle
+        # resumes the same card. The waiting candidate is not sent meanwhile.
+        for _ in range(3):
+            self.assertEqual(self.action(), ('resume', first))
+
+    def test_click_accepted_before_restart_still_resumes_without_send(self):
+        candidate = self.propose('owner/one')
+        self.attempt(candidate, forwarding='accepted')
+        self.assertEqual(self.action(), ('resume', candidate))
+
+    def test_unknown_outcomes_block_the_whole_queue(self):
+        cases = [dict(send='attempted'), dict(send=None), dict(phase='send_attempted'),
+                 dict(forwarding='attempted'), dict(phase='answer_attempted', choice=0),
+                 dict(phase='sent', choice=0)]
+        for index, arguments in enumerate(cases):
+            with self.subTest(arguments):
+                self.setUp()
+                first, second = sorted([self.propose('owner/one'), self.propose('owner/two')])
+                self.attempt(first, **arguments)
+                self.assertEqual(self.status(first), 'blocked')
+                self.assertEqual(self.action(), ('blocked', first))
+                self.temporary.cleanup()
+
+    def test_directory_without_ledger_blocks_and_is_never_requeued(self):
+        first, second = sorted([self.propose('owner/one'), self.propose('owner/two')])
+        (self.root / first).mkdir(mode=0o700)
+        self.assertEqual(self.action(), ('blocked', first))
+        ready = self.read(pending_reviews, context=self.context, scope=self.scope, state_root=self.root)
+        self.assertEqual([item['candidate_id'] for item in ready], [second])
+
+    def test_answered_review_is_committed_then_the_next_card_goes_out(self):
+        first, second = sorted([self.propose('owner/one'), self.propose('owner/two')])
+        self.attempt(first, phase='completed', choice=2)
+        self.assertEqual(self.action(), ('commit', first))
+        self.assertEqual(self.action(failed_commits={first}), ('blocked', first))
+        self.recover(first)
+        self.assertEqual(self.action(), ('send', second))
+
+    def test_two_unresolved_attempts_block(self):
+        first, second = self.propose('owner/one'), self.propose('owner/two')
+        self.attempt(first)
+        self.attempt(second)
+        self.assertEqual(self.action(), ('blocked', None))
+
+    def test_unknown_directory_and_loose_permissions_block(self):
+        candidate = self.propose('owner/one')
+        (self.root / ('f' * 64)).mkdir(mode=0o700)
+        self.assertEqual(self.action(), ('blocked', None))
+        (self.root / ('f' * 64)).rmdir()
+        directory = self.attempt(candidate)
+        directory.chmod(0o755)
+        self.assertEqual(self.status(candidate), 'blocked')
+
+    def test_non_candidate_entries_are_ignored(self):
+        candidate = self.propose('owner/one')
+        (self.root / 'supervisor.lock').write_text('')
+        self.assertEqual(self.action(), ('send', candidate))
+
+    def test_driver_commands_have_no_resend_mode(self):
+        driver, candidate = Path('/srv/driver.py'), 'a' * 64
+        self.assertEqual(supervisor.child_command(driver, 'send', candidate)[1:], [str(driver), '--candidate', candidate])
+        self.assertEqual(supervisor.child_command(driver, 'resume', candidate)[-1], '--resume-sent')
+        self.assertEqual(supervisor.child_command(driver, 'commit', candidate)[-1], '--recover-commit')
+        for action in ('blocked', 'idle', 'retired', 'done', 'resend'):
+            with self.assertRaises(ValueError):
+                supervisor.child_command(driver, action, candidate)
+
+
+class SettledRepositoryTests(Fixture):
+    def test_decided_candidate_is_never_queued_again(self):
+        # The historical one-card review left no queue directory behind.
+        old = self.propose('google-gemini/gemini-cli', decided='selected')
+        self.assertEqual(self.action(), ('idle', None))
+        self.assertFalse((self.root / old).exists())
+
+    def test_new_revision_of_accepted_or_refused_repository_is_not_queued(self):
+        self.propose('google-gemini/gemini-cli', decided='selected')
+        self.propose('owner/refused', decided='rejected')
+        self.propose('Google-Gemini/Gemini-CLI')
+        self.propose('owner/refused')
+        self.assertEqual(self.action(), ('idle', None))
+
+    def test_new_revision_of_deferred_repository_may_be_asked_later(self):
+        self.propose('owner/later', decided='deferred')
+        newer = self.propose('owner/later')
+        self.assertEqual(self.action(), ('send', newer))
+
+    def test_oversized_decided_set_fails_closed(self):
+        candidate = self.propose('owner/one')
+        many = [{'repository': 'owner/r%d' % index, 'state': 'selected'} for index in range(100)]
+        catalog = supervisor.ReadCatalog(self.catalog_path)
+        self.addCleanup(catalog.db.close)
+        with mock.patch.object(catalog, 'search', return_value=many):
+            with self.assertRaises(ValueError):
+                pending_reviews(catalog, self.context, self.scope, self.root)
+            self.assertEqual(supervisor.next_action(catalog, self.context, self.scope, self.root), ('blocked', None))
+        self.assertEqual(self.action(), ('send', candidate))
+
+
+class RetireTests(Fixture):
+    def _retire(self, candidate, **arguments):
+        arguments = {'operator': 'owner', 'evidence': '飞书会话中没有这张卡片', **arguments}
+        return self.read(lambda catalog: retire(catalog, self.context, self.scope, self.root,
+                                                candidate, **arguments))
+
+    def test_blocked_attempt_is_closed_and_the_queue_moves_on_without_resend(self):
+        first, second = sorted([self.propose('owner/one'), self.propose('owner/two')])
+        directory = self.attempt(first, send='attempted')
+        ledger = (directory / 'planning.db').read_bytes()
+        self.assertEqual(self.action(), ('blocked', first))
+        marker = self._retire(first)
+        self.assertEqual((marker['status'], marker['resource_state_at_retirement']), ('retired_no_resend', 'pending'))
+        self.assertEqual(self.status(first), 'retired')
+        self.assertEqual(self.action(), ('send', second))
+        # Evidence is kept, the catalog is untouched, the candidate is not requeued.
+        self.assertEqual((directory / 'planning.db').read_bytes(), ledger)
+        self.assertEqual(self.state(first), 'pending')
+        ready = self.read(pending_reviews, context=self.context, scope=self.scope, state_root=self.root)
+        self.assertNotIn(first, [item['candidate_id'] for item in ready])
+
+    def test_only_blocked_attempts_may_be_retired(self):
+        waiting, answered, absent = self.propose('owner/one'), self.propose('owner/two'), self.propose('owner/three')
+        self.attempt(waiting)
+        self.attempt(answered, phase='completed', choice=0)
+        for candidate in (waiting, answered, absent, '../escape'):
+            with self.assertRaises(ReviewCommitError):
+                self._retire(candidate)
+        self.recover(answered)
+        with self.assertRaises(ReviewCommitError):
+            self._retire(answered)
+        self.assertEqual(sorted(path.name for path in (self.root / waiting).iterdir()), ['planning.db'])
+
+    def test_retirement_needs_operator_and_evidence_and_happens_once(self):
+        candidate = self.propose('owner/one')
+        self.attempt(candidate, send='attempted')
+        for arguments in (dict(operator=''), dict(evidence='   '), dict(evidence='x' * 2001), dict(operator='a\x00b')):
+            with self.assertRaises(ReviewCommitError):
+                self._retire(candidate, **arguments)
+        self.assertEqual(self.status(candidate), 'blocked')
+        self._retire(candidate)
+        with self.assertRaises(ReviewCommitError):
+            self._retire(candidate, evidence='second opinion')
+
+    def test_completion_and_retirement_together_block(self):
+        candidate = self.propose('owner/one')
+        directory = self.attempt(candidate, send='attempted')
+        self._retire(candidate)
+        commit.publish_marker(directory, commit.COMPLETION, {'candidate_id': candidate})
+        self.assertEqual(self.status(candidate), 'blocked')
+
+
+if __name__ == '__main__':
+    unittest.main()

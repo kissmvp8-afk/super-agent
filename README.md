@@ -54,3 +54,5 @@ CLI 示例（模拟哈希，不代表实际 Git 提交或真实审核）：
 用户选择保留上游原生 8 hops，不通过重置事件链或隐藏循环绕过；不另设模型调用次数上限，按预设配置选择模型与强度。8 次审核是最高上限且不保证达到，精确口径仍待确认。当前不自动执行任何真实模型。
 
 手机确认的原插件复用适配：见 [docs/phone-approval-adapter.md](docs/phone-approval-adapter.md)。当前完成离线 ask/answer 与任务版本绑定测试，未接通真实 worker 或上线飞书通道。
+
+服务器现状核实、源码对账和资源审核队列的恢复逻辑见 [docs/handoff-verification-20261110.md](docs/handoff-verification-20261110.md) 与 [docs/server-reconciliation-20261110.md](docs/server-reconciliation-20261110.md)。这些是仓库内的代码与本地测试记录，不是部署或真实验收记录。

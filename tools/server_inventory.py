@@ -1,29 +1,35 @@
 """Read-only deployment inventory, for comparing a server with repository refs.
 
 Run by an operator ON the server, as the service's own user. It answers "what
-is installed and running here" without changing anything and without reading
-secrets, so the result can be handed to someone who has no server access.
+code is installed here, and how are these named services started" without
+changing anything, so the result can be handed to someone with no server access.
 
-What it does:
-- hashes regular files under each explicitly named --root (SHA-256);
-- reports systemd services/timers, matching processes, cron schedules and
-  listening sockets, using query-only commands with fixed arguments;
-- writes one JSON document to stdout, or to a NEW 0600 file given by --output.
+Everything is an allowlist; nothing is collected unless it was named:
+
+- --root DIRECTORY   SHA-256 of regular files with an allowlisted source suffix
+                     (default .py .mjs .ts .js), up to --max-hash-bytes. Every
+                     other file is listed by name, size and time only.
+- --unit NAME        state and start command of that exact systemd service.
+- --timers           systemd timer schedule lines.
+- --listeners        listening TCP sockets.
 
 What it never does:
-- read or hash files whose names look like credentials, pairing data or role
-  tokens, or any database file (names, sizes and timestamps only);
+- read or hash configuration, logs, databases, or any file whose name suggests
+  credentials, pairing data, tokens or configuration, even if it is source code;
+- enter directories named state, hub, quarantine, logs, .git or environments;
 - read service environment values or environment files;
-- print command-line values that look like assignments or opaque tokens;
+- scan processes or crontabs;
+- print a start-command argument unless it is the program, an option name, a
+  module name after -m, or an absolute path. Everything else, including short
+  positional values, is replaced;
 - start, stop, reload or enable anything, send a message, or touch the network.
 
---db-schema is an explicit opt-in that opens SQLite files read-only and reports
-table names and row counts only, never row contents. Leave it off for a live
-database unless the service owner agrees.
+It writes one JSON document to stdout, or to a NEW 0600 file given by --output.
 
 An inventory is an observation at one moment. It is not proof that a service
-works, that a deployment is authorized, or that a real user accepted anything.
-Review the output before sharing it: host names, paths and unit names are in it.
+works, that a deployment is authorized, or that a real user accepted anything,
+and equal file bytes do not prove what a running process loaded. Review the
+output before sharing it: host names, paths and unit names are in it.
 """
 import argparse
 from datetime import datetime, timezone
@@ -33,29 +39,30 @@ import os
 from pathlib import Path
 import platform
 import re
-import sqlite3
 import stat
 import subprocess
 import sys
-from urllib.parse import quote
 
 SCHEMA_VERSION = 1
-DEFAULT_PATTERN = (r'hermes|athena|heracles|super[-_]?agent|planning|receiver|'
-                   r'lark|feishu|autoloop|agent[-_]?hub|resource')
 MAX_FILES_PER_ROOT = 20000
-SKIPPED_DIRECTORIES = frozenset({'.git', '__pycache__', 'node_modules', '.venv', 'venv'})
+SKIPPED_DIRECTORIES = frozenset({'.git', '__pycache__', 'node_modules', '.venv', 'venv',
+                                 'state', 'hub', 'quarantine', 'logs', 'log'})
+DEFAULT_HASH_SUFFIXES = ('.py', '.mjs', '.ts', '.js')
 DATABASE_SUFFIXES = ('.sqlite3', '.sqlite', '.db')
 DATABASE_COMPANIONS = ('-wal', '-shm', '-journal')
-# Source files are hashed even when their name mentions a credential concept
-# (for example credentials.ts): a digest of code discloses nothing.
-SOURCE_SUFFIXES = frozenset({'.py', '.ts', '.js', '.mjs', '.go', '.md', '.sql', '.patch'})
+# Applies to every file, source code included: a module named after credentials
+# or configuration is listed, never opened.
 _SECRET_NAME = re.compile(
     r'(^|[^a-z0-9])(env|secrets?|tokens?|credentials?|passwords?|passwd|api[_-]?keys?|'
-    r'private|pairings?|roles?|keys?|auth|netrc|npmrc|pypirc)([^a-z0-9]|$)', re.I)
+    r'private|pairings?|roles?|keys?|auth|netrc|npmrc|pypirc|config|configs|configuration|'
+    r'conf|settings)([^a-z0-9]|$)', re.I)
 _SECRET_SUFFIXES = frozenset({'.pem', '.key', '.p12', '.pfx', '.jks', '.kdbx', '.env'})
 _SECRET_EXACT = frozenset({'id_rsa', 'id_dsa', 'id_ecdsa', 'id_ed25519', 'authorized_keys'})
 _SAFE_TOKEN = re.compile(r'[A-Za-z0-9_./@:+,%-]{1,200}\Z')
-_OPAQUE_TOKEN = re.compile(r'[A-Za-z0-9_+-]{24,}\Z')
+_OPTION_NAME = re.compile(r'--?[A-Za-z][A-Za-z0-9_-]{0,63}\Z')
+_MODULE_NAME = re.compile(r'[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*\Z')
+_ABSOLUTE_PATH = re.compile(r'/[A-Za-z0-9_./@+,-]{1,300}\Z')
+_UNIT_NAME = re.compile(r'[A-Za-z0-9@_.:-]{1,200}\.service\Z')
 REDACTED = '<redacted>'
 
 
@@ -75,30 +82,36 @@ def is_database_name(name):
 def is_secret_name(name):
     """True when a file must be listed by name only: no content, no digest."""
     path = Path(name.lower())
-    if path.suffix in SOURCE_SUFFIXES:
-        return False
     return (path.name in _SECRET_EXACT or path.suffix in _SECRET_SUFFIXES
             or _SECRET_NAME.search(path.name) is not None)
 
 
 def redact_arguments(arguments):
-    """Keep what identifies a program; drop anything that could carry a value.
+    """Keep only what identifies a program; replace every possible value.
 
-    The first argument is kept. Later ones survive only when they are plain
-    path/module-like words; KEY=VALUE keeps the key; long opaque words and
-    anything with unusual characters are replaced.
+    Kept: the program, option names, the module after -m, absolute paths.
+    Replaced: values after "=", positional words of any length, anything else.
+    A path whose last component looks like a credential keeps its place but
+    not its name.
     """
     result = []
+    previous = None
     for index, argument in enumerate(arguments):
         if index == 0:
-            result.append(argument if _SAFE_TOKEN.match(argument) else REDACTED)
+            kept = argument if _SAFE_TOKEN.match(argument) else REDACTED
         elif '=' in argument:
             key = argument.split('=', 1)[0]
-            result.append((key if _SAFE_TOKEN.match(key) else REDACTED) + '=' + REDACTED)
-        elif not _SAFE_TOKEN.match(argument) or _OPAQUE_TOKEN.match(argument):
-            result.append(REDACTED)
+            kept = (key if _OPTION_NAME.match(key) else REDACTED) + '=' + REDACTED
+        elif _OPTION_NAME.match(argument):
+            kept = argument
+        elif previous == '-m' and _MODULE_NAME.match(argument):
+            kept = argument
+        elif _ABSOLUTE_PATH.match(argument) and not is_secret_name(argument.rsplit('/', 1)[-1]):
+            kept = argument
         else:
-            result.append(argument)
+            kept = REDACTED
+        result.append(kept)
+        previous = argument
     return result
 
 
@@ -137,29 +150,6 @@ def _sha256(path, expected_size):
     return digest.hexdigest() if total == expected_size else None
 
 
-def _database_schema(path):
-    """Table names and row counts through a read-only connection. No row data."""
-    uri = 'file:' + quote(str(path), safe='/') + '?mode=ro'
-    try:
-        connection = sqlite3.connect(uri, uri=True, timeout=2)
-    except sqlite3.Error:
-        return {'error': 'unreadable'}
-    try:
-        connection.execute('PRAGMA query_only=ON')
-        tables = {}
-        for (name,) in connection.execute(
-                "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").fetchall():
-            if re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]{0,127}', name) is None:
-                tables[REDACTED] = None
-                continue
-            tables[name] = connection.execute('SELECT COUNT(*) FROM "%s"' % name).fetchone()[0]
-        return {'tables': tables}
-    except sqlite3.Error:
-        return {'error': 'unreadable'}
-    finally:
-        connection.close()
-
-
 def _git_state(root):
     if not (root / '.git').exists():
         return None
@@ -184,7 +174,7 @@ def _git_state(root):
             'remotes': urls}
 
 
-def collect_root(root, *, max_hash_bytes=16 * 1024 * 1024, db_schema=False):
+def collect_root(root, *, max_hash_bytes=2 * 1024 * 1024, hash_suffixes=DEFAULT_HASH_SUFFIXES):
     """Manifest one directory tree without following symbolic links."""
     given = Path(root)
     result = {'given_path': str(given), 'resolved_path': None, 'files': [],
@@ -214,11 +204,11 @@ def collect_root(root, *, max_hash_bytes=16 * 1024 * 1024, db_schema=False):
                 return result
             result['files'].append(_describe(Path(directory) / name,
                                              (relative_directory / name).as_posix(),
-                                             max_hash_bytes, db_schema))
+                                             max_hash_bytes, hash_suffixes))
     return result
 
 
-def _describe(path, relative, max_hash_bytes, db_schema):
+def _describe(path, relative, max_hash_bytes, hash_suffixes):
     entry = {'path': relative}
     try:
         info = path.lstat()
@@ -237,10 +227,10 @@ def _describe(path, relative, max_hash_bytes, db_schema):
     entry['kind'] = 'file'
     if is_database_name(path.name):
         entry['sha256_withheld'] = 'database'
-        if db_schema and path.name.lower().endswith(DATABASE_SUFFIXES):
-            entry['schema'] = _database_schema(path)
     elif is_secret_name(path.name):
         entry['sha256_withheld'] = 'secret_like_name'
+    elif path.suffix.lower() not in hash_suffixes:
+        entry['sha256_withheld'] = 'suffix_not_allowlisted'
     elif info.st_size > max_hash_bytes:
         entry['sha256_withheld'] = 'too_large'
     else:
@@ -280,80 +270,29 @@ def _unit_details(scope, unit):
     return details
 
 
-def collect_services(pattern):
-    result = {}
-    for label, scope in (('system', []), ('user', ['--user'])):
-        listing = _run(['systemctl', *scope, 'list-units', '--type=service', '--all',
-                        '--plain', '--no-legend', '--no-pager'])
-        installed = _run(['systemctl', *scope, 'list-unit-files', '--type=service',
-                          '--plain', '--no-legend', '--no-pager'])
-        timers = _run(['systemctl', *scope, 'list-timers', '--all', '--no-legend', '--no-pager'])
-        if listing is None and installed is None:
-            result[label] = {'error': 'systemd_unavailable'}
+def collect_units(units):
+    """State and start command of exactly the named services, system then user."""
+    result = []
+    for unit in units:
+        if not _UNIT_NAME.match(unit):
+            result.append({'Id': REDACTED, 'error': 'invalid_unit_name'})
             continue
-        names = set()
-        for text in (listing, installed):
-            for line in (text or '').splitlines():
-                name = line.split()[0] if line.split() else ''
-                if name.endswith('.service') and pattern.search(name):
-                    names.add(name)
-        result[label] = {
-            'matching_units': [_unit_details(scope, name) for name in sorted(names)],
-            'timers': [' '.join(line.split()) for line in (timers or '').splitlines()
-                       if line.strip()] if timers is not None else None}
+        details = _unit_details([], unit)
+        if details.get('error') or details.get('LoadState') == 'not-found':
+            user = _unit_details(['--user'], unit)
+            if not user.get('error') and user.get('LoadState') != 'not-found':
+                details = {**user, 'scope': 'user'}
+        result.append(details)
     return result
 
 
-def collect_processes(pattern):
-    """Processes whose command line matches. Values are redacted before output."""
-    processes = []
-    for entry in sorted(Path('/proc').glob('[0-9]*'), key=lambda item: int(item.name)):
-        try:
-            raw = (entry / 'cmdline').read_bytes()
-        except OSError:
-            continue
-        arguments = [part.decode('utf-8', errors='replace')
-                     for part in raw.split(b'\0') if part]
-        if not arguments or int(entry.name) == os.getpid() or not pattern.search(' '.join(arguments)):
-            continue
-        record = {'pid': int(entry.name), 'arguments': redact_arguments(arguments)}
-        for name in ('cwd', 'exe'):
-            try:
-                record[name] = os.readlink(entry / name)
-            except OSError:
-                record[name] = None
-        elapsed = _run(['ps', '-o', 'etimes=,user=', '-p', entry.name])
-        if elapsed and len(elapsed.split()) >= 2:
-            record['running_seconds'], record['user'] = int(elapsed.split()[0]), elapsed.split()[1]
-        processes.append(record)
-    return processes
-
-
-def redact_crontab(text):
-    """Keep schedules and program identity; drop assignment values and comments."""
-    lines = []
-    for line in text.splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith('#'):
-            continue
-        if re.match(r'[A-Za-z_][A-Za-z0-9_]*\s*=', stripped):
-            lines.append(stripped.split('=', 1)[0].strip() + '=' + REDACTED)
-            continue
-        parts = stripped.split()
-        fields = 1 if parts[0].startswith('@') else 5
-        lines.append(' '.join(parts[:fields] + redact_arguments(parts[fields:])))
-    return lines
-
-
-def collect_schedules():
-    crontab = _run(['crontab', '-l'])
-    cron_directory = Path('/etc/cron.d')
-    try:
-        system_files = sorted(item.name for item in cron_directory.iterdir())
-    except OSError:
-        system_files = None
-    return {'user_crontab': redact_crontab(crontab) if crontab is not None else None,
-            'etc_cron_d_names': system_files}
+def collect_timers():
+    result = {}
+    for label, scope in (('system', []), ('user', ['--user'])):
+        text = _run(['systemctl', *scope, 'list-timers', '--all', '--no-legend', '--no-pager'])
+        result[label] = ([' '.join(line.split()) for line in text.splitlines() if line.strip()]
+                         if text is not None else None)
+    return result
 
 
 def collect_listeners():
@@ -369,27 +308,29 @@ def collect_listeners():
     return listeners
 
 
-def build_inventory(roots, *, pattern=DEFAULT_PATTERN, system=True, db_schema=False,
-                    max_hash_bytes=16 * 1024 * 1024):
-    compiled = re.compile(pattern, re.I)
+def build_inventory(roots, *, units=(), timers=False, listeners=False,
+                    max_hash_bytes=2 * 1024 * 1024, hash_suffixes=DEFAULT_HASH_SUFFIXES):
+    suffixes = tuple(suffix.lower() for suffix in hash_suffixes)
     inventory = {
         'schema_version': SCHEMA_VERSION,
         'collected_at': _utc(datetime.now(timezone.utc).timestamp()),
         'host': {'name': platform.node(), 'system': platform.system(),
                  'release': platform.release(), 'python': platform.python_version(),
                  'user_id': os.geteuid() if hasattr(os, 'geteuid') else None},
-        'pattern': pattern,
-        'notice': ('Point-in-time read-only observation. Secret-like files and databases '
-                   'are listed without content or digest. Not proof of service health, '
-                   'authorization or real-user acceptance.'),
-        'roots': [collect_root(root, max_hash_bytes=max_hash_bytes, db_schema=db_schema)
+        'hash_suffixes': list(suffixes),
+        'notice': ('Point-in-time read-only observation of allowlisted items only. '
+                   'Configuration, logs, databases and secret-like files are listed without '
+                   'content or digest. Not proof of service health, authorization, loaded '
+                   'process bytes or real-user acceptance.'),
+        'roots': [collect_root(root, max_hash_bytes=max_hash_bytes, hash_suffixes=suffixes)
                   for root in roots],
     }
-    if system:
-        inventory.update(services=collect_services(compiled),
-                         processes=collect_processes(compiled),
-                         schedules=collect_schedules(),
-                         listeners=collect_listeners())
+    if units:
+        inventory['units'] = collect_units(units)
+    if timers:
+        inventory['timers'] = collect_timers()
+    if listeners:
+        inventory['listeners'] = collect_listeners()
     return inventory
 
 
@@ -397,24 +338,23 @@ def main(arguments=None):
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     parser.add_argument('--root', action='append', default=[], metavar='DIRECTORY',
                         help='release or candidate directory to manifest; repeatable')
-    parser.add_argument('--pattern', default=DEFAULT_PATTERN,
-                        help='case-insensitive regex selecting units and processes')
-    parser.add_argument('--skip-system', action='store_true',
-                        help='manifest files only; no services, processes, cron or sockets')
-    parser.add_argument('--db-schema', action='store_true',
-                        help='opt in: SQLite table names and row counts, read-only')
-    parser.add_argument('--max-hash-bytes', type=int, default=16 * 1024 * 1024)
+    parser.add_argument('--unit', action='append', default=[], metavar='NAME.service',
+                        help='exact systemd service to describe; repeatable')
+    parser.add_argument('--timers', action='store_true', help='include systemd timer schedules')
+    parser.add_argument('--listeners', action='store_true', help='include listening TCP sockets')
+    parser.add_argument('--hash-suffix', action='append', metavar='.EXT',
+                        help='source suffix to hash; replaces the default list; repeatable')
+    parser.add_argument('--max-hash-bytes', type=int, default=2 * 1024 * 1024)
     parser.add_argument('--output', metavar='NEW_FILE',
                         help='write to a new 0600 file instead of stdout; never overwrites')
     options = parser.parse_args(arguments)
-    if not options.root and options.skip_system:
-        parser.error('nothing to do: give --root or drop --skip-system')
-    try:
-        re.compile(options.pattern)
-    except re.error:
-        parser.error('--pattern is not a valid regular expression')
-    inventory = build_inventory(options.root, pattern=options.pattern,
-                                system=not options.skip_system, db_schema=options.db_schema,
+    if not (options.root or options.unit or options.timers or options.listeners):
+        parser.error('nothing to do: name at least one --root or --unit')
+    suffixes = tuple(options.hash_suffix or DEFAULT_HASH_SUFFIXES)
+    if any(re.fullmatch(r'\.[A-Za-z0-9]{1,10}', suffix) is None for suffix in suffixes):
+        parser.error('--hash-suffix must look like .py')
+    inventory = build_inventory(options.root, units=options.unit, timers=options.timers,
+                                listeners=options.listeners, hash_suffixes=suffixes,
                                 max_hash_bytes=options.max_hash_bytes)
     text = json.dumps(inventory, ensure_ascii=False, indent=1, sort_keys=True) + '\n'
     if options.output:

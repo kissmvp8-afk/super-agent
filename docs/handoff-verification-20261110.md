@@ -41,38 +41,33 @@ GitHub 两个仓库可读，服务器不可达。因此服务器一侧全部列�
 在看到服务器候选之前，不在仓库里另写一套资源审核队列或文件接收器：交接要求复用既有候选，
 盲写会造成两套实现和两种数据库结构，之后还要对账。
 
-## 服务器只读盘点
+## 后续
 
-`tools/server_inventory.py` 由有权限的人在服务器上以服务自身的用户运行，仅依赖 Python 3 标准库：
+服务器一侧随后由有权限的一方盘点并交接了源码，见 [服务器源码对账与队列恢复](server-reconciliation-20261110.md)。
+上面“尚未验证”的各项以那份记录为准。
 
-    python3 server_inventory.py --root <release 或候选目录> [--root ...] --output inventory-20261110.json
+## 服务器只读盘点工具
 
-每个需要比对的目录给一个 `--root`（当前 release、各候选目录、隔离区上级目录等）。它会：
+第一版 `tools/server_inventory.py` 经服务器一侧审阅后**没有被执行**：它会保留较短的位置参数、
+对源码后缀放行敏感文件名、会读取普通日志和配置来算摘要，并且采集范围过宽。现已改为全白名单：
 
-- 对普通文件计算 SHA-256；数据库文件和名字像凭据、配对资料或角色令牌的文件只列名称、大小和时间，
-  不读内容、不出摘要；不跟随符号链接。
-- 用固定参数的查询命令列出匹配的 systemd 服务与定时器、匹配的进程、cron 时间表和监听端口。
-  不请求服务的环境变量，不打开环境文件；命令行里的赋值和长串不透明参数一律替换为 `<redacted>`。
-- 只写标准输出，或写入一个新建的 0600 文件，已存在则拒绝；不启动、停止或重载任何东西，不联网。
+    python3 server_inventory.py --root <release 目录> [--root ...] \
+        [--unit athena-planning.service ...] [--timers] [--listeners] --output inventory.json
 
-`--db-schema` 是显式可选项：只读打开 SQLite，输出表名和行数，不输出任何行内容。对正在使用的生产库，
-先确认可以再加。`--pattern` 可替换默认的服务/进程匹配正则。输出里有主机名、路径和服务名，外发前先看一遍。
+- `--root`：只对白名单后缀（默认 `.py .mjs .ts .js`，可用 `--hash-suffix` 替换）且不超过 2 MB 的普通文件算 SHA-256；
+  其余文件只列名称、大小和时间。名字涉及凭据、配对、令牌或配置的文件即使是源码也不读；
+  不进入 `state`、`hub`、`quarantine`、`logs`、`.git` 和虚拟环境目录，不跟随符号链接。
+- `--unit`：只描述点名的 systemd 服务。启动命令里只保留程序、选项名、`-m` 后的模块名和绝对路径，
+  其余一律替换为 `<redacted>`；不请求环境变量，不打开环境文件。
+- 不扫描进程和 crontab，不读数据库。只写标准输出或一个新建的 0600 文件，不联网，不改任何东西。
 
-拿到 JSON 后在仓库里比对（只读 Git 对象，不检出、不联网）：
+拿到 JSON 后在仓库里比对（只读 Git 对象）：
 
-    git fetch origin
-    python3 tools/compare_inventory.py inventory-20261110.json \
-        --ref origin/main --ref origin/feat/protected-runtime-integration-20261107
+    python3 tools/compare_inventory.py inventory.json --ref origin/main --ref <其他版本>
 
-对每个目录、每个版本给出 identical / modified / server_only / ref_only / unhashed 清单和最接近的版本。
-目录只是仓库子目录或外面多包一层时会自动对齐。“identical”只说明所列文件字节相同，
-不代表运行中的进程加载的就是这些文件，也不代表服务健康或已获授权。
-
-## 验证
+给出 identical / modified / server_only / ref_only / unhashed 清单。“最接近的版本”只是按相同文件数排序的提示，
+不是运行版本的证明；字节相同也不代表进程加载的就是这些文件。
 
     python3 -m unittest tests.test_server_inventory -v
 
-19 项，覆盖：敏感文件名与数据库文件不出摘要、内容不泄漏、符号链接不跟随、采集前后目录无变化、
-命令行与 crontab 取值脱敏、只发出查询类 systemctl 命令且不请求 Environment、输出文件不覆盖，
-以及比对工具的四种分类、三种目录对齐、未知版本与损坏输入。
-systemd 相关用例使用仿真的命令输出；本容器没有 systemd，**没有在真实服务器上跑过**。
+21 项。systemd 用例使用仿真命令输出，**改版后的工具仍未在真实服务器上跑过**。
