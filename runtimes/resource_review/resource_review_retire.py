@@ -12,7 +12,11 @@ does not change the catalog and does not decide anything for the owner. To put
 the same project in front of the owner again, propose it anew.
 """
 import argparse
+from contextlib import contextmanager
 from datetime import datetime, timezone
+import fcntl
+import os
+from pathlib import Path
 import re
 import sys
 
@@ -21,17 +25,50 @@ from resource_review_commit import RETIREMENT, ReviewCommitError, publish_marker
 import resource_review_supervisor as supervisor
 
 
+@contextmanager
+def _exclusive(path):
+    """Hold a lock file exclusively or fail at once; never wait and never create directories."""
+    path = Path(path)
+    if not path.parent.is_dir():
+        raise ReviewCommitError('lock directory missing: runtime layout not as expected')
+    try:
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    except OSError:
+        raise ReviewCommitError('lock file unavailable') from None
+    try:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ReviewCommitError('queue is running: stop the supervisor and any sender first') from None
+        yield
+    finally:
+        os.close(descriptor)
+
+
 def retire(catalog, context, scope, root, candidate_id, *, operator, evidence, now=None):
-    """Mark one blocked attempt as closed. Only a blocked attempt qualifies."""
+    """Mark one blocked attempt as closed. Only a blocked attempt qualifies.
+
+    The supervisor lock (root/supervisor.lock) and the sender lock
+    (root/../state/listener.lock) must both be free for the whole check and
+    write. A send that is still in flight holds the sender lock, so it cannot
+    be skipped by closing its attempt; and no child can start while the marker
+    is being written, because the driver re-checks for it after taking the lock.
+    """
     if not isinstance(candidate_id, str) or not re.fullmatch('[0-9a-f]{64}', candidate_id):
         raise ReviewCommitError('exact candidate required')
     for value, limit in ((operator, 100), (evidence, 2000)):
         if (not isinstance(value, str) or not value.strip() or len(value) > limit
                 or any(ord(character) < 32 and character != '\n' for character in value)):
             raise ReviewCommitError('operator and evidence text required')
+    root = Path(root)
     directory = root / candidate_id
     if directory.is_symlink() or not directory.is_dir():
         raise ReviewCommitError('no attempt directory for this candidate')
+    with _exclusive(root / 'supervisor.lock'), _exclusive(root.parent / 'state' / 'listener.lock'):
+        return _retire_locked(catalog, context, scope, directory, candidate_id, operator, evidence, now)
+
+
+def _retire_locked(catalog, context, scope, directory, candidate_id, operator, evidence, now):
     try:
         state = catalog.get(context, scope, candidate_id)['state']
     except LookupError:

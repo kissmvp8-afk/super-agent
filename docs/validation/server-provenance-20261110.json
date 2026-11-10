@@ -326,8 +326,11 @@
    "resource_one_card_review.py"
   ],
   "added_here": [
+   "resource_card_selection.py",
    "resource_review_commit.py",
    "resource_review_retire.py",
+   "test_resource_card_selection.py",
+   "test_resource_driver_modes.py",
    "test_resource_review_card.py",
    "test_resource_review_recovery.py"
   ]

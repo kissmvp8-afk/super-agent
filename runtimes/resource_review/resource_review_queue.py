@@ -7,6 +7,29 @@ from resource_decision_bridge import catalog_question, digest
 # same repository is a new catalog candidate, but it must not put another card
 # for an already accepted or refused project in front of the owner by itself.
 SETTLED = ('selected', 'rejected')
+PAGE = 100
+MAX_PAGES = 50   # 5000 candidates; beyond that the queue stops and says so
+
+
+def all_candidates(catalog, context, scope, state):
+    """Every candidate in one state, read page by page in a stable order.
+
+    Raises ValueError when the catalog cannot page or the bound is exceeded: a
+    partial list must never be mistaken for the whole queue.
+    """
+    items = []
+    for page in range(MAX_PAGES):
+        arguments = {'state': state, 'limit': PAGE}
+        if page:
+            arguments['offset'] = page * PAGE
+        try:
+            chunk = catalog.search(context, scope, **arguments)
+        except TypeError:
+            raise ValueError('catalog cannot page through all candidates') from None
+        items.extend(chunk)
+        if len(chunk) < PAGE:
+            return items
+    raise ValueError('candidate set exceeds the bounded queue size')
 
 
 def review_target(catalog, context, scope, candidate_id, state_root):
@@ -27,14 +50,12 @@ def review_target(catalog, context, scope, candidate_id, state_root):
 def settled_repositories(catalog, context, scope):
     """Repositories with an accept/refuse decision at any revision.
 
-    Fails closed when the bounded read cannot cover every decided item.
+    Fails closed when the read cannot cover every decided item.
     """
     names = set()
     for state in SETTLED:
-        items = catalog.search(context, scope, state=state, limit=100)
-        if len(items) >= 100:
-            raise ValueError('decided set exceeds one bounded page')
-        names.update(item['repository'] for item in items if item.get('state') == state)
+        names.update(item['repository'] for item in all_candidates(catalog, context, scope, state)
+                     if item.get('state') == state)
     return names
 
 
@@ -43,7 +64,7 @@ def pending_reviews(catalog, context, scope, state_root, *, limit=10):
         raise ValueError('at most ten items')
     settled = settled_repositories(catalog, context, scope)
     ready = []
-    for candidate in catalog.search(context, scope, state='pending', limit=100):
+    for candidate in all_candidates(catalog, context, scope, 'pending'):
         if candidate.get('state') != 'pending' or candidate.get('repository') in settled:
             continue
         try:

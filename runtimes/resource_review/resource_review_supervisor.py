@@ -104,9 +104,10 @@ class ReadCatalog:
         row=self.db.execute('SELECT payload,state FROM resource_candidates WHERE id=? AND tenant=? AND scope_kind=? AND scope_id=?',(candidate_id,context.tenant_id,scope.kind,scope.identifier)).fetchone()
         if row is None:raise LookupError('candidate not visible')
         return dict(id=candidate_id,state=row['state'],**json.loads(row['payload']))
-    def search(self,context,scope,*,state='pending',limit=100,**kwargs):
-        if state not in ('pending',)+DECIDED or type(limit) is not int or not 1<=limit<=100:raise ValueError('bounded catalog search required')
-        rows=self.db.execute("SELECT id FROM resource_candidates WHERE tenant=? AND scope_kind=? AND scope_id=? AND state=? ORDER BY id LIMIT ?",(context.tenant_id,scope.kind,scope.identifier,state,limit)).fetchall()
+    def search(self,context,scope,*,state='pending',limit=100,offset=0,**kwargs):
+        if (state not in ('pending',)+DECIDED or type(limit) is not int or not 1<=limit<=100
+            or type(offset) is not int or offset<0):raise ValueError('bounded catalog search required')
+        rows=self.db.execute("SELECT id FROM resource_candidates WHERE tenant=? AND scope_kind=? AND scope_id=? AND state=? ORDER BY id LIMIT ? OFFSET ?",(context.tenant_id,scope.kind,scope.identifier,state,limit,offset)).fetchall()
         return [self.get(context,scope,r['id']) for r in rows]
 
 
@@ -130,18 +131,22 @@ def next_action(catalog,context,scope,root,*,failed_commits=frozenset()):
     return ('send',ready[0]['candidate_id']) if ready else ('idle',None)
 
 
-def child_command(driver,action,candidate):
+def child_command(driver,action,candidate,hub_db=None):
     """Exact driver invocation for one action. There is no resend mode."""
     command=[sys.executable,str(driver),'--candidate',candidate]
     if action=='resume':command.append('--resume-sent')
     elif action=='commit':command.append('--recover-commit')
-    elif action!='send':raise ValueError('no driver for this action')
+    elif action=='send':
+        if hub_db is None:raise ValueError('verified hub database required to send')
+        command+=['--hub-db',str(hub_db)]
+    else:raise ValueError('no driver for this action')
     return command
 
 
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--enabled',action='store_true')
+    parser.add_argument('--hub-db',type=Path,required=True,help='verified local hub database used to prove which card is ours')
     args=parser.parse_args()
     if not args.enabled:raise SystemExit('explicit enable required')
     os.umask(0o077)
@@ -167,7 +172,7 @@ def main():
         if action in ('send','resume','commit'):
             # Child's own 960-second alarm bounds it. No overlapping child or
             # send retry; next loop must reread the authoritative ledgers.
-            done=subprocess.run(child_command(driver,action,candidate),check=False)
+            done=subprocess.run(child_command(driver,action,candidate,args.hub_db),check=False)
             if action=='commit' and done.returncode!=0:failed_commits.add(candidate)
         time.sleep(30)
 

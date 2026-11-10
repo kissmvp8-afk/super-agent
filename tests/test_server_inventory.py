@@ -43,9 +43,23 @@ class RedactionTests(unittest.TestCase):
         self.assertEqual(redacted, [
             '/usr/bin/python3', '-m', 'super_agent.athena_planning_entry', '--control-dir',
             '/srv/athena/control', '--serve', '<redacted>=<redacted>', '--token', '<redacted>',
-            '<redacted>', '<redacted>', '--key=<redacted>', '/srv/app/run.py', '<redacted>',
+            '<redacted>', '<redacted>', '--key=<redacted>', '<redacted>', '<redacted>',
             '<redacted>'])
         self.assertNotIn(SECRET, json.dumps(redacted))
+
+    def test_value_of_a_credential_option_is_hidden_whatever_it_looks_like(self):
+        for value in ('/FAKEabc123', '--looks-like-an-option', '-x', 'short', '/srv/app/real-path'):
+            for option in ('--token', '--api-key', '--password', '--secret'):
+                with self.subTest(option=option, value=value):
+                    self.assertEqual(server_inventory.redact_arguments(['/usr/bin/worker', option, value]),
+                                     ['/usr/bin/worker', option, '<redacted>'])
+
+    def test_paths_are_kept_only_where_their_meaning_is_known(self):
+        self.assertEqual(server_inventory.redact_arguments(
+            ['/srv/venv/bin/python', '/srv/heracles/service.py', '--control-dir', '/srv/athena/control',
+             '--unknown', '/srv/maybe/secret-looking']),
+            ['/srv/venv/bin/python', '/srv/heracles/service.py', '--control-dir', '/srv/athena/control',
+             '--unknown', '<redacted>'])
 
     def test_module_name_is_kept_only_directly_after_dash_m(self):
         self.assertEqual(server_inventory.redact_arguments(['python3', 'positional.word', '-m', 'pkg.mod', 'pkg.mod']),
@@ -129,6 +143,9 @@ class ManifestTests(unittest.TestCase):
         (self.root / '.env').write_text('APP_SECRET=' + SECRET)
         (self.root / 'roles.json').write_text(json.dumps({'token': SECRET}))
         (self.root / 'service.log').write_text('started with ' + SECRET)
+        for name in ('credentials', 'secrets', 'config'):
+            (self.root / name).mkdir()
+            (self.root / name / 'session.py').write_text('value = "' + SECRET + '"')
         (self.root / 'manifest.json').write_text(json.dumps({'runtime': SECRET}))
         (self.root / 'big.py').write_bytes(b'#' * 4096)
         for name in ('__pycache__', 'state', 'quarantine', 'hub'):
@@ -161,6 +178,28 @@ class ManifestTests(unittest.TestCase):
             self.assertNotIn('sha256', entries[name])
         self.assertEqual([name for name, entry in entries.items() if 'sha256' in entry], ['pkg/module.py'])
 
+    def test_files_inside_a_sensitive_directory_are_neither_listed_nor_hashed(self):
+        entries = _entries(server_inventory.collect_root(self.root))
+        self.assertEqual([name for name in entries if name.split('/')[0] in ('credentials', 'secrets', 'config')], [])
+
+    def test_git_probe_never_runs_a_repository_configured_command(self):
+        marker = Path(self.directory.name) / 'EXECUTED'
+        hook = Path(self.directory.name) / 'fake-fsmonitor'
+        hook.write_text('#!/bin/sh\ntouch "' + str(marker) + '"\nprintf "v1\\000"\n')
+        hook.chmod(0o700)
+        repository = self.root / 'checkout'
+        repository.mkdir()
+        (repository / 'a.py').write_text('a = 1\n')
+        subprocess.run(['git', 'init', '-q', str(repository)], check=True)
+        subprocess.run(['git', '-C', str(repository), 'config', 'core.fsmonitor', str(hook)], check=True)
+        subprocess.run(['git', '-C', str(repository), 'remote', 'add', 'origin',
+                        'https://user:' + SECRET + '@example.invalid/x.git'], check=True)
+        manifest = server_inventory.collect_root(repository)
+        self.assertFalse(marker.exists(), 'inventory ran the repository fsmonitor command')
+        self.assertEqual(manifest['git']['remotes'], {'origin': 'https://<redacted>@example.invalid/x.git'})
+        self.assertNotIn(SECRET, json.dumps(manifest))
+        self.assertNotIn('changed_or_untracked', manifest['git'])
+
     def test_hash_suffix_list_can_be_replaced(self):
         entries = _entries(server_inventory.collect_root(self.root, hash_suffixes=('.json',)))
         self.assertIn('sha256', entries['manifest.json'])
@@ -174,7 +213,8 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(entries['pkg/outside']['kind'], 'symlink')
         self.assertNotIn('sha256', entries['pkg/outside'])
         self.assertNotIn('current/module.py', entries)
-        self.assertEqual(manifest['skipped_directories'], ['__pycache__', 'hub', 'quarantine', 'state'])
+        self.assertEqual(manifest['skipped_directories'],
+                         ['__pycache__', 'config', 'credentials', 'hub', 'quarantine', 'secrets', 'state'])
         self.assertFalse([name for name in entries if name.endswith('inside.py')])
 
     def test_collection_changes_nothing_and_leaks_no_secret(self):

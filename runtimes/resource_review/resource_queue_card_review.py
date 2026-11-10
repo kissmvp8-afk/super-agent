@@ -3,7 +3,11 @@
 Modes: default sends the one card for a candidate that has no directory yet;
 --resume-sent listens again for an already delivered card and never sends;
 --recover-commit repeats the local catalog/completion step of an answered
-review from the ledgers alone, with no SDK client, listener or card.
+review from the ledgers alone, with no SDK, hub role credential, listener or card.
+
+Sending and resuming need --hub-db: the verified local hub database whose
+projection proves which card belongs to this question (see
+resource_card_selection). It is never guessed.
 """
 import os,sys,json,time,threading,signal,fcntl,logging,argparse
 from pathlib import Path
@@ -28,14 +32,21 @@ ROOT=Path('/root/workspace/athena-runtime');STATE=ROOT/'state';TEST=ROOT/'resour
 CATALOG=Path('/root/workspace/super-agent-runtime/resource-catalog/state/catalog.sqlite')
 CANDIDATE=None
 from resource_review_queue import review_target
-from resource_review_commit import commit_decision,choice_already_accepted,recover_commit
+from resource_review_commit import commit_decision,choice_already_accepted,recover_commit,RETIREMENT
+from resource_card_selection import exact_card_selector
 os.umask(0o077)
-assert version('lark-oapi')=='1.7.5'
-import lark_oapi as lark
-from lark_oapi.core.log import logger
-from lark_oapi.event.callback.model.p2_card_action_trigger import P2CardActionTriggerResponse
-logger.disabled=True
-logging.disable(logging.CRITICAL)
+lark=P2CardActionTriggerResponse=None
+
+def load_sdk():
+ """Import the pinned SDK. Only sending and listening need it, never recovery."""
+ global lark,P2CardActionTriggerResponse
+ assert version('lark-oapi')=='1.7.5'
+ import lark_oapi as sdk
+ from lark_oapi.core.log import logger
+ from lark_oapi.event.callback.model.p2_card_action_trigger import P2CardActionTriggerResponse as response
+ logger.disabled=True
+ logging.disable(logging.CRITICAL)
+ lark,P2CardActionTriggerResponse=sdk,response
 
 def save(name,data):
  fd=os.open(TEST/name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
@@ -47,6 +58,7 @@ def main():
  parser.add_argument('--candidate',required=True)
  parser.add_argument('--resume-sent',action='store_true')
  parser.add_argument('--recover-commit',action='store_true')
+ parser.add_argument('--hub-db',type=Path)
  args=parser.parse_args()
  CANDIDATE=args.candidate
  # No arbitrary paths, no automatic unsent retry, no queue-wide send loop.
@@ -59,11 +71,9 @@ def main():
  assert stat.S_ISDIR(st.st_mode) and st.st_uid==os.getuid() and stat.S_IMODE(st.st_mode)==0o700
  TEST=parent/CANDIDATE
  config=load_config(STATE);pair=json.loads(protected(STATE/'owner-pairing.json',contents=True))
- roles=json.loads(protected(ROOT/'hub/role-credentials.json',contents=True))
  assert pair['kind']=='user_confirmed_installation' and pair['platform_cross_app_user_id_verified'] is False
  owner=Source(**pair['owner']);endpoint=DecisionEndpoint(**pair['endpoint'])
  assert endpoint.app_id==APP and endpoint.tenant_id==config['tenant_key'] and pair['operator']==config['owner_open_id'] and pair['chat']==config['chat_id']
- assert roles['worker']['name']=='planning' and roles['channel']['name']=='athena' and roles['source']['name']=='local'
  resume_unsent = "--resume-unsent" in sys.argv
  resume_sent = "--resume-sent" in sys.argv
  assert not (resume_unsent and resume_sent) and not (args.recover_commit and (resume_unsent or resume_sent))
@@ -71,6 +81,8 @@ def main():
  if existing:
   assert TEST.is_dir() and (TEST/"authorization.json").is_file()
  lock=os.open(STATE/'listener.lock',os.O_WRONLY|os.O_CREAT|os.O_NOFOLLOW,0o600);fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+ # Checked under the lock: an operator closes an attempt only while holding it.
+ if (TEST/RETIREMENT).exists() or (TEST/RETIREMENT).is_symlink():raise ValueError('attempt retired')
  catalog_context=AccessContext('owner-local','installation-owner',frozenset([Scope('project','super-agent')]))
  if args.recover_commit:
   # Ledgers only. The catalog verifier re-authenticates the recorded answer;
@@ -78,6 +90,10 @@ def main():
   recover_commit(TEST,CATALOG,owner=owner,endpoint=endpoint,operator=pair['operator'],context=catalog_context,scope=Scope('project','super-agent'),candidate_id=CANDIDATE)
   print('ATHENA_RESOURCE_REVIEW_COMMIT_RECOVERED_NO_SEND',flush=True)
   return
+ if args.hub_db is None and not resume_sent:raise ValueError('hub database required to send')
+ roles=json.loads(protected(ROOT/'hub/role-credentials.json',contents=True))
+ assert roles['worker']['name']=='planning' and roles['channel']['name']=='athena' and roles['source']['name']=='local'
+ load_sdk()
  catalog=ResourceCatalog(CATALOG)
  question=review_target(catalog,catalog_context,Scope('project','super-agent'),CANDIDATE,ROOT/'resource-reviews')['question']
  assert catalog.get(catalog_context,Scope('project','super-agent'),CANDIDATE)['state']=='pending'
@@ -133,14 +149,8 @@ def main():
      self.target.accept_intent(intent)
      return {'hops':1}
    policy=dict(activation_id='resource-review-'+CANDIDATE,command_id=intent.command_id,intent_digest=_digest(asdict(intent)),question_key=spec.key,question=spec.question,options=list(spec.options),scope=asdict(spec.scope),max_hops=8)
-   def exact_card():
-    rows=assembly.workbench.gate.db.execute('SELECT ask_json FROM planning_questions').fetchall()
-    assert len(rows)==1
-    ask=json.loads(rows[0]['ask_json'])
-    state=transports.worker._call('GET','/v1/state',roles['owner']['key'])
-    cards=[c for c in state['cards'] if c.get('kind')=='ask' and c.get('state')=='open' and all(c.get(k)==ask[k] for k in ('title','text','options','about'))]
-    assert len(cards)==1
-    return cards[0]
+   exact_card=exact_card_selector(assembly,command_id=intent.command_id,question_key=spec.key,rule_name='resource-catalog-review',
+    hub_db=args.hub_db,read_state=lambda:transports.worker._call('GET','/v1/state',roles['owner']['key']))
    active=ScopedActiveTask(assembly,DirectTestHandoff(),policy=policy,emit_event=transports.emit,next_card=exact_card,enabled=True,allow_send=True)
    shared['consumer']=assembly.consumer
    if resume_sent:

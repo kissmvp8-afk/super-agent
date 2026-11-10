@@ -3,6 +3,7 @@
 The planning ledger uses the minimal columns the queue reads, like the other
 tests in this directory. No SDK, hub, network or model is involved.
 """
+import fcntl
 import json
 import os
 import sqlite3
@@ -357,7 +358,10 @@ class QueueOrderTests(Fixture):
 
     def test_driver_commands_have_no_resend_mode(self):
         driver, candidate = Path('/srv/driver.py'), 'a' * 64
-        self.assertEqual(supervisor.child_command(driver, 'send', candidate)[1:], [str(driver), '--candidate', candidate])
+        self.assertEqual(supervisor.child_command(driver, 'send', candidate, '/srv/hub.db')[1:],
+                         [str(driver), '--candidate', candidate, '--hub-db', '/srv/hub.db'])
+        with self.assertRaises(ValueError):
+            supervisor.child_command(driver, 'send', candidate)
         self.assertEqual(supervisor.child_command(driver, 'resume', candidate)[-1], '--resume-sent')
         self.assertEqual(supervisor.child_command(driver, 'commit', candidate)[-1], '--recover-commit')
         for action in ('blocked', 'idle', 'retired', 'done', 'resend'):
@@ -384,19 +388,50 @@ class SettledRepositoryTests(Fixture):
         newer = self.propose('owner/later')
         self.assertEqual(self.action(), ('send', newer))
 
-    def test_oversized_decided_set_fails_closed(self):
+    def test_candidate_set_that_never_ends_fails_closed(self):
         candidate = self.propose('owner/one')
-        many = [{'repository': 'owner/r%d' % index, 'state': 'selected'} for index in range(100)]
+        full_page = [{'repository': 'owner/r%d' % index, 'state': 'selected'} for index in range(100)]
         catalog = supervisor.ReadCatalog(self.catalog_path)
         self.addCleanup(catalog.db.close)
-        with mock.patch.object(catalog, 'search', return_value=many):
+        with mock.patch.object(catalog, 'search', return_value=full_page):
             with self.assertRaises(ValueError):
                 pending_reviews(catalog, self.context, self.scope, self.root)
             self.assertEqual(supervisor.next_action(catalog, self.context, self.scope, self.root), ('blocked', None))
         self.assertEqual(self.action(), ('send', candidate))
 
+    def test_catalog_that_cannot_page_fails_closed(self):
+        class NoPaging:
+            def search(self, context, scope, *, state, limit):
+                return [{'id': 'x', 'state': state, 'repository': 'owner/r%d' % index} for index in range(limit)]
+        with self.assertRaises(ValueError):
+            pending_reviews(NoPaging(), self.context, self.scope, self.root)
+
+    def test_ready_candidate_beyond_the_first_page_is_found(self):
+        candidates = [self.propose('owner/r%d' % index, analyzed=False) for index in range(101)]
+        last = sorted(candidates)[-1]
+        catalog = ResourceCatalog(self.catalog_path)
+        try:
+            analyze(catalog, self.context, self.scope, last, binary='agy', cwd=self.temporary.name, execute=_analysis)
+        finally:
+            catalog.close()
+        self.assertEqual(self.action(), ('send', last))
+        # Once its directory exists the same pending set is no longer ready, and not "idle by accident".
+        self.attempt(last)
+        self.assertEqual(self.action(), ('resume', last))
+
+    def test_settled_repository_beyond_the_first_page_still_blocks_a_new_revision(self):
+        settled = [self.propose('owner/r%d' % index, decided='selected') for index in range(101)]
+        newest = self.propose('owner/r%d' % 100)   # new revision of the repository that sorts anywhere
+        fresh = self.propose('owner/fresh')
+        self.assertEqual(self.action(), ('send', fresh))
+        self.assertEqual(self.state(newest), 'pending')
+
 
 class RetireTests(Fixture):
+    def setUp(self):
+        super().setUp()
+        (Path(self.temporary.name) / 'state').mkdir(mode=0o700)
+
     def _retire(self, candidate, **arguments):
         arguments = {'operator': 'owner', 'evidence': '飞书会话中没有这张卡片', **arguments}
         return self.read(lambda catalog: retire(catalog, self.context, self.scope, self.root,
@@ -439,6 +474,34 @@ class RetireTests(Fixture):
         self._retire(candidate)
         with self.assertRaises(ReviewCommitError):
             self._retire(candidate, evidence='second opinion')
+
+    def _hold(self, path):
+        stream = open(path, 'w')
+        self.addCleanup(stream.close)
+        fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return stream
+
+    def test_retire_needs_both_the_supervisor_and_the_sender_to_be_idle(self):
+        candidate = self.propose('owner/one')
+        directory = self.attempt(candidate, phase='send_attempted', send='attempted')
+        for held in (self.root / 'supervisor.lock', Path(self.temporary.name) / 'state' / 'listener.lock'):
+            with self.subTest(held=held.name):
+                stream = self._hold(held)
+                with self.assertRaises(ReviewCommitError) as raised:
+                    self._retire(candidate)
+                self.assertIn('running', str(raised.exception))
+                self.assertFalse((directory / commit.RETIREMENT).exists())
+                fcntl.flock(stream, fcntl.LOCK_UN)
+        self._retire(candidate)
+        self.assertEqual(self.status(candidate), 'retired')
+
+    def test_retire_does_not_invent_the_runtime_layout(self):
+        candidate = self.propose('owner/one')
+        self.attempt(candidate, send='attempted')
+        (Path(self.temporary.name) / 'state').rmdir()
+        with self.assertRaises(ReviewCommitError):
+            self._retire(candidate)
+        self.assertFalse((self.root / candidate / commit.RETIREMENT).exists())
 
     def test_completion_and_retirement_together_block(self):
         candidate = self.propose('owner/one')

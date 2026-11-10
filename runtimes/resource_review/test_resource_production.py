@@ -9,6 +9,12 @@ from super_agent.planning_workbench import LocalPlanningWorkbench
 from super_agent.planning_identity import DecisionEndpoint
 from resource_decision_bridge import candidate_question,production_ask
 from resource_lark_sender import ResourceLarkSender
+try:
+ import lark_oapi  # noqa: F401
+ SDK=True
+except ImportError:
+ SDK=False
+
 class ProductionTests(unittest.TestCase):
  def setUp(self):
   self.scope=Scope('project','super-agent');self.ctx=AccessContext('owner-local','installation-owner',frozenset([self.scope]))
@@ -37,6 +43,7 @@ class ProductionTests(unittest.TestCase):
     req=w.receive_and_start(object(),claim_id='review');packet=w.prepare_question(req.intent.command_id,key)
     self.assertEqual(packet['ask'],production_ask(packet['question_id'],packet['task_id'],self.c['id'],self.ask))
    finally:w.close()
+ @unittest.skipUnless(SDK,'official SDK request classes required')
  def test_sender_plain_text_and_receipt(self):
   api=Mock();api.im.v1.message.create.return_value=N(success=lambda:True,data=N(chat_id='chat',msg_type='interactive',deleted=False,sender=N(tenant_key='tenant')))
   sender=ResourceLarkSender(api,endpoint=DecisionEndpoint('hub','athena','tenant','app'),operator='ou_owner',chat='chat',question=self.ask,connection_ready=lambda:True,display_info=self.info)

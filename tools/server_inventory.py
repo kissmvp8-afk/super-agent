@@ -86,27 +86,39 @@ def is_secret_name(name):
             or _SECRET_NAME.search(path.name) is not None)
 
 
+# Options whose value is a directory or file the operator needs to see.
+PATH_OPTIONS = frozenset({'--control-dir', '--runtime-dir', '--state-dir', '--root', '--cwd', '--chdir',
+                          '--directory', '--workdir', '--working-directory', '--output-dir', '--config-dir'})
+
+
 def redact_arguments(arguments):
     """Keep only what identifies a program; replace every possible value.
 
-    Kept: the program, option names, the module after -m, absolute paths.
-    Replaced: values after "=", positional words of any length, anything else.
-    A path whose last component looks like a credential keeps its place but
-    not its name.
+    Kept: the program, option names, the module after -m, a script path right
+    after the interpreter, and absolute paths that are the value of an option
+    listed in PATH_OPTIONS. Everything else is replaced, whatever it looks like:
+    a value that follows a credential-like option, any other positional word,
+    any path of unknown meaning, anything after "=".
     """
     result = []
     previous = None
     for index, argument in enumerate(arguments):
+        sensitive_before = (previous is not None and _OPTION_NAME.match(previous) is not None
+                            and is_secret_name(previous.lstrip('-')))
         if index == 0:
             kept = argument if _SAFE_TOKEN.match(argument) else REDACTED
         elif '=' in argument:
             key = argument.split('=', 1)[0]
             kept = (key if _OPTION_NAME.match(key) else REDACTED) + '=' + REDACTED
+        elif sensitive_before:
+            kept = REDACTED
         elif _OPTION_NAME.match(argument):
             kept = argument
         elif previous == '-m' and _MODULE_NAME.match(argument):
             kept = argument
-        elif _ABSOLUTE_PATH.match(argument) and not is_secret_name(argument.rsplit('/', 1)[-1]):
+        elif (_ABSOLUTE_PATH.match(argument) and not is_secret_name(argument.rsplit('/', 1)[-1])
+              and (previous in PATH_OPTIONS
+                   or (index == 1 and argument.lower().endswith(('.py', '.mjs', '.js', '.ts'))))):
             kept = argument
         else:
             kept = REDACTED
@@ -155,13 +167,14 @@ def _git_state(root):
         return None
 
     def git(*arguments):
-        return _run(['git', '--no-optional-locks', '-C', str(root), *arguments])
+        return _run(['git', '--no-optional-locks', '-c', 'core.fsmonitor=false', '-C', str(root), *arguments])
 
+    # Only reads of refs and remote names. `git status` is deliberately absent:
+    # it can execute a core.fsmonitor command taken from the repository's own
+    # configuration. Local edits show up in the file digests instead.
     head = git('rev-parse', 'HEAD')
     branch = git('symbolic-ref', '-q', '--short', 'HEAD')
-    status = git('status', '--porcelain')
     remotes = git('remote', '-v')
-    changed = [line[3:] for line in status.splitlines()] if status is not None else None
     urls = {}
     for line in (remotes or '').splitlines():
         parts = line.split()
@@ -169,8 +182,6 @@ def _git_state(root):
             urls[parts[0]] = redact_url(parts[1])
     return {'head': head.strip() if head else None,
             'branch': branch.strip() if branch else None,
-            'changed_or_untracked_count': len(changed) if changed is not None else None,
-            'changed_or_untracked': changed[:200] if changed is not None else None,
             'remotes': urls}
 
 
@@ -193,7 +204,7 @@ def collect_root(root, *, max_hash_bytes=2 * 1024 * 1024, hash_suffixes=DEFAULT_
         names.sort()
         relative_directory = Path(directory).relative_to(resolved)
         for name in list(names):
-            if name in SKIPPED_DIRECTORIES:
+            if name in SKIPPED_DIRECTORIES or is_secret_name(name):
                 names.remove(name)
                 result['skipped_directories'].append((relative_directory / name).as_posix())
         # Directory symlinks appear in names; report them as links, never enter.
