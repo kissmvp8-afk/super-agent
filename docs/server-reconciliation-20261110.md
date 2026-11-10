@@ -140,9 +140,17 @@
 1. 以本分支某个固定提交建独立 release 目录，按文件清单校验后先跑全部离线测试；不覆盖任何现有 release。
 2. 备份目录库（`backup_catalog` 已提供一致性快照且不覆盖旧备份）。队列只新增
    `athena-runtime/resource-reviews/` 目录，不改动现有表结构和历史账本。
-   监督器与驱动需要 `--hub-db`：与发送共用的那个中台数据库，权限 0600、属服务用户。路径由安装者确认，代码不猜。
+   监督器与驱动需要 `--hub-db`：与发送共用的那个中台数据库，权限 0600、属服务用户。路径代码里不设默认值。
+   现场已确认（2026-11-10，只核对了路径、权限和进程，没有读取数据库内容）：
+   `/root/workspace/athena-runtime/hub/hub.db`，0600、root 所有，运行中的 athena-hub 进程实际打开的就是它。
 3. 用隔离中台走通驱动的三种模式：发送、`--resume-sent`、`--recover-commit`，并人为在两处提交点中断各一次。
-4. 确认 `state/listener.lock` 只有一个持有者，再以 `--enabled --hub-db <路径>` 启动监督器。它目前没有 systemd 单元。
+4. 确认 `state/listener.lock` 只有一个持有者，再启动监督器（它目前没有 systemd 单元）：
+
+       python resource_review_supervisor.py --enabled --hub-db /root/workspace/athena-runtime/hub/hub.db
+
+   选卡读取器要求该文件为 0600、属运行用户、同级没有权限异常的 `-wal`/`-shm` 文件，并且读取期间投影序号不能变化；
+   任一条件不满足都只会“不选卡”，不会发送。中台写入频繁时可能偶发拒绝，等下一轮重读即可，不要为此放宽检查。
+   这些条件在真实库上是否成立，本机无法确认，要在第 3 步的隔离演练里先看到一次成功的选卡。
    关闭卡死的尝试（`resource_review_retire.py`）需要先停掉监督器和任何发送者。
 5. 第一张真实卡片由用户本人点击后，核对目录库状态、完成标记和批准索引导出，才算真实验收。
 
