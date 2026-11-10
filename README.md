@@ -56,3 +56,8 @@ CLI 示例（模拟哈希，不代表实际 Git 提交或真实审核）：
 手机确认的原插件复用适配：见 [docs/phone-approval-adapter.md](docs/phone-approval-adapter.md)。当前完成离线 ask/answer 与任务版本绑定测试，未接通真实 worker 或上线飞书通道。
 
 服务器现状核实、源码对账和资源审核队列的恢复逻辑见 [docs/handoff-verification-20261110.md](docs/handoff-verification-20261110.md) 与 [docs/server-reconciliation-20261110.md](docs/server-reconciliation-20261110.md)。这些是仓库内的代码与本地测试记录，不是部署或真实验收记录。
+
+## 接手与模块职责
+
+目标流程、当前候选验证与剩余接入项见 [接手验收记录](docs/handoff-readiness-20261110.md)。
+各窗口的职责和读写范围见 [模块入口](docs/model-modules/README.md)，资料分区见 [六类逻辑库](knowledge/README.md)。

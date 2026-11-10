@@ -11,7 +11,7 @@ awaiting the owner. Each directory is classified from durable ledgers only:
 - resume    card delivered, no answer yet: listen again for that same card
 - unsent    question published, card selection failed, and the ledger proves the
             send was never started (no attempt, binding or answer): select and
-            send again, a bounded number of times per run; after that, blocked
+            send, with a durable recovery budget across restarts; after that, blocked
 - commit    answer recorded locally but the catalog/completion step did not
             finish: repeat that local step, with no listener and no send
 - blocked   anything else, including an unknown send or forwarding outcome
@@ -35,7 +35,8 @@ from resource_review_commit import COMPLETION, RETIREMENT, ReviewCommitError, re
 from resource_review_queue import pending_reviews
 import resource_review_runtime as rt
 
-# Failed child runs this process tolerates per action before it stops asking.
+# Recovery attempts allowed across all supervisor restarts. Reserved before
+# launching a child: a crash between reservation and launch consumes the slot.
 # A commit is idempotent and sends nothing, but a repeated failure needs a person.
 RETRY_LIMIT = {'commit': 1, 'unsent': 3}
 DECIDED = ('selected', 'rejected', 'deferred')
@@ -52,6 +53,38 @@ def _forwarding_uncertain(db):
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='lark_choice_forwarding'").fetchone():
         return False
     return db.execute("SELECT 1 FROM lark_choice_forwarding WHERE state!='accepted'").fetchone() is not None
+
+
+def retry_count(db, action):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='resource_review_retries'").fetchone():
+        return 0
+    row = db.execute('SELECT attempts FROM resource_review_retries WHERE action=?', (action,)).fetchone()
+    if row is None:
+        return 0
+    if type(row[0]) is not int or row[0] < 0:
+        raise ValueError('invalid recovery budget')
+    return row[0]
+
+
+def reserve_retry(directory, action):
+    """Durably consume a bounded recovery slot; caller holds supervisor.lock."""
+    if action not in RETRY_LIMIT:
+        raise ReviewCommitError('not a recovery action')
+    path = Path(directory) / 'planning.db'
+    rt.check_local_path(path)
+    db = sqlite3.connect(path.as_uri() + '?mode=rw', uri=True)
+    try:
+        with db:
+            db.execute('BEGIN IMMEDIATE')
+            db.execute('CREATE TABLE IF NOT EXISTS resource_review_retries '
+                       '(action TEXT PRIMARY KEY, attempts INTEGER NOT NULL CHECK(attempts>=0))')
+            count = retry_count(db, action)
+            if count >= RETRY_LIMIT[action]:
+                raise ReviewCommitError('recovery budget exhausted; reconcile the attempt')
+            db.execute('INSERT INTO resource_review_retries VALUES (?,?) '
+                       'ON CONFLICT(action) DO UPDATE SET attempts=excluded.attempts', (action, count + 1))
+    finally:
+        db.close()
 
 
 def classify(directory, catalog_state):
@@ -87,7 +120,7 @@ def classify(directory, catalog_state):
                 # Published, but the send phase never started: no attempt row, no
                 # binding, no answer. Selecting a card only reads, so trying again
                 # cannot duplicate anything.
-                return 'unsent'
+                return 'blocked' if retry_count(db, 'unsent') >= RETRY_LIMIT['unsent'] else 'unsent'
             if len(phases)!=1 or len(sends)!=1 or sends[0]['state']!='delivered':
                 return 'blocked'
             # A choice whose hub write was not confirmed can be neither replayed
@@ -101,7 +134,7 @@ def classify(directory, catalog_state):
             # completion marker is missing, the driver repeats the same verified,
             # idempotent commit; it sends nothing and opens no connection.
             if phase=='completed' and answers==1 and (catalog_state=='pending' or catalog_state in DECIDED):
-                return 'commit'
+                return 'blocked' if retry_count(db, 'commit') >= RETRY_LIMIT['commit'] else 'commit'
         finally:
             db.close()
     except (OSError,ValueError,sqlite3.Error):
@@ -182,7 +215,7 @@ def main(argv=None):
     scope=Scope('project','super-agent')
     context=AccessContext('owner-local','installation-owner',frozenset([scope]))
     driver=Path(__file__).with_name('resource_queue_card_review.py')
-    last=None;failures={};cycle=0
+    last=None;cycle=0
     while args.cycles is None or cycle<args.cycles:
         cycle+=1
         # An unreadable catalog is a blocked queue, not a reason to exit and be
@@ -190,15 +223,20 @@ def main(argv=None):
         try:catalog=ReadCatalog(runtime.catalog)
         except sqlite3.Error:action,candidate=('blocked',None)
         else:
-            try:action,candidate=next_action(catalog,context,scope,root,failures=failures)
+            try:action,candidate=next_action(catalog,context,scope,root)
             except sqlite3.Error:action,candidate=('blocked',None)
             finally:catalog.db.close()
         if action!=last:print('RESOURCE_QUEUE_'+action.upper(),flush=True);last=action
         if action in ('send','resume','commit','unsent'):
+            if action in RETRY_LIMIT:
+                try:reserve_retry(root/candidate,action)
+                except (OSError,ValueError,sqlite3.Error,ReviewCommitError):
+                    print('RESOURCE_QUEUE_BLOCKED',flush=True)
+                    time.sleep(interval)
+                    continue
             # Child's own listening window bounds it. No overlapping child or
             # send retry; next loop must reread the authoritative ledgers.
-            done=subprocess.run(child_command(driver,action,candidate,runtime),check=False)
-            if action in RETRY_LIMIT and done.returncode!=0:failures[(action,candidate)]=failures.get((action,candidate),0)+1
+            subprocess.run(child_command(driver,action,candidate,runtime),check=False)
         time.sleep(interval)
 
 if __name__=='__main__':main()

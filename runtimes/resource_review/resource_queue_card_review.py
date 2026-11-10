@@ -124,6 +124,14 @@ def main(argv=None):
  catalog=ResourceCatalog(runtime.catalog)
  question=review_target(catalog,catalog_context,SCOPE,candidate,parent)['question']
  assert catalog.get(catalog_context,SCOPE,candidate)['state']=='pending'
+ if not existing:
+  # listener.lock covers this read and directory creation. An expired listener
+  # does not settle its already delivered card, including for direct CLI runs.
+  from resource_review_supervisor import classify,RESOLVED
+  for directory in parent.iterdir():
+   if re.fullmatch('[0-9a-f]{64}',directory.name) and directory.name!=candidate:
+    prior_state=catalog.get(catalog_context,SCOPE,directory.name)['state']
+    if classify(directory,prior_state) not in RESOLVED:raise ValueError('another review is unresolved')
  catalog.close()
  # Create the lifetime directory only after the listener lock and the candidate
  # checks passed: a failed precondition must not consume the candidate's one

@@ -80,6 +80,38 @@ class PreflightTests(unittest.TestCase):
         self.assertTrue(run['checks'][2]['evidence_json']['simulated'])
         self.assertEqual(self.github.calls, ['sqlite'])
         self.claim(run)
+    def test_suitable_local_module_avoids_external_discovery_and_survives_restart(self):
+        module, _ = self.seed_catalogs()
+        selection = dict(source='modules', id=module['id'], reason='Existing sqlite interface meets this task')
+        run = self.check(local_reuse=selection)
+        self.assertEqual(self.github.calls, [])
+        self.assertEqual(run['checks'][2]['status'], 'not_needed')
+        self.assertTrue(run['checks_complete'])
+        self.gate.close()
+        self.gate = self.open()
+        self.claim(run)
+
+    def test_local_choice_must_be_visible_and_current(self):
+        module, _ = self.seed_catalogs()
+        run = self.check(local_reuse=dict(source='modules', id='not-visible', reason='not a valid choice'))
+        self.assertFalse(run['checks_complete'])
+        self.assertEqual(self.github.calls, [])
+        with self.assertRaises(PreflightError):
+            self.claim(run)
+        run = self.check(local_reuse=dict(source='modules', id=module['id'], reason='Suitable for sqlite'))
+        self.gate.modules.retire_module(self.context, self.scope, module['id'], reason='retired after check')
+        with self.assertRaisesRegex(PreflightError, 'catalog changed'):
+            self.claim(run)
+
+    def test_binding_records_exact_local_selection(self):
+        from super_agent.preflight_bindings import ReuseCheckBinding
+        _, resource = self.seed_catalogs()
+        selection = ('resources', resource['id'], 'Use the approved sqlite reference')
+        binding = ReuseCheckBinding(self.gate, self.context, self.scope, 'sqlite', local_reuse=selection)
+        run = binding.check(self.request)
+        self.assertEqual(run['checks'][2]['evidence_json']['local_reuse'], binding.identity()['local_reuse'])
+        self.assertEqual(self.github.calls, [])
+        self.claim(run)
     def test_query_only_no_private_rule_or_resource_sent_to_github(self):
         self.rule(content='Private project plan, never send to third parties')
         self.rule(kind='resource', title='sqlite', content='Internal note not sent')

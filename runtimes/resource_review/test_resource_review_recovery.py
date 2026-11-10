@@ -455,6 +455,32 @@ class RetireTests(Fixture):
         return self.read(lambda catalog: retire(catalog, self.context, self.scope, self.root,
                                                 candidate, **arguments))
 
+    def test_exhausted_unsent_attempt_can_be_retired_after_restart(self):
+        first, second = sorted([self.propose('owner/one'), self.propose('owner/two')])
+        directory = self.attempt(first, phase='question_acknowledged', send=None)
+        with sqlite3.connect(directory / 'planning.db') as db:
+            db.execute('DELETE FROM planning_identity_bindings')
+        self.assertEqual(self.action(), ('unsent', first))
+        for _ in range(3):
+            supervisor.reserve_retry(directory, 'unsent')
+        # Every classification reopens disk state; no per-process failure map.
+        self.assertEqual(self.action(), ('blocked', first))
+        with self.assertRaises(ReviewCommitError):
+            supervisor.reserve_retry(directory, 'unsent')
+        ledger = (directory / 'planning.db').read_bytes()
+        self._retire(first)
+        self.assertEqual(self.action(), ('send', second))
+        self.assertEqual((directory / 'planning.db').read_bytes(), ledger)
+        self.assertEqual(self.decisions(first), [])
+
+    def test_reserved_retry_survives_failure_before_launch(self):
+        candidate = self.propose('owner/one')
+        directory = self.attempt(candidate, phase='completed', choice=0)
+        supervisor.reserve_retry(directory, 'commit')
+        self.assertEqual(self.action(), ('blocked', candidate))
+        self._retire(candidate)
+        self.assertEqual(self.state(candidate), 'pending')
+
     def test_blocked_attempt_is_closed_and_the_queue_moves_on_without_resend(self):
         first, second = sorted([self.propose('owner/one'), self.propose('owner/two')])
         directory = self.attempt(first, send='attempted')

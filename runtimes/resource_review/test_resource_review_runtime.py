@@ -109,6 +109,7 @@ class RehearsalConfigTests(unittest.TestCase):
         if path.exists():
             path.unlink()
         descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
+        os.fchmod(descriptor, mode)  # The driver sets umask 077 when imported.
         with os.fdopen(descriptor, 'w') as stream:
             stream.write(text)
 
@@ -142,6 +143,43 @@ class RehearsalConfigTests(unittest.TestCase):
         self.write('config.json', json.dumps(self.config), mode=0o644)
         with self.assertRaises(rt.RuntimeConfigError):
             rt.load_config(self.runtime)
+
+
+class NestedLayoutTests(unittest.TestCase):
+    setUp = RuntimeLayoutTests.setUp
+    refused = RuntimeLayoutTests.refused
+    def test_nested_links_are_rejected_before_any_runtime_write(self):
+        root = self.base / 'runtime'
+        root.mkdir(mode=0o700)
+        outside = self.base / 'outside'
+        outside.mkdir()
+        for relative in ('state', 'hub', 'fake-sdk', 'resource-reviews',
+                         'fake-sdk/sent.jsonl', 'fake-sdk/clicks',
+                         'resource-reviews/' + 'a' * 64 + '/planning.db'):
+            with self.subTest(path=relative):
+                link = root / relative
+                link.parent.mkdir(parents=True, exist_ok=True)
+                link.symlink_to(outside / 'sentinel')
+                try:
+                    self.refused(*self.args)
+                    self.assertEqual(list(outside.iterdir()), [])
+                finally:
+                    link.unlink()
+
+    def test_hardlinked_database_and_sidecars_are_rejected(self):
+        outside = self.base / 'outside.sqlite'
+        outside.write_bytes(b'unchanged')
+        for relative in ('catalog.sqlite', 'catalog.sqlite-wal', 'catalog.sqlite-shm',
+                         'catalog.sqlite-journal', 'runtime/resource-reviews/x/planning.db'):
+            with self.subTest(path=relative):
+                link = self.base / relative
+                link.parent.mkdir(parents=True, exist_ok=True)
+                os.link(outside, link)
+                try:
+                    self.refused(*self.args)
+                    self.assertEqual(outside.read_bytes(), b'unchanged')
+                finally:
+                    link.unlink()
 
 
 if __name__ == '__main__':

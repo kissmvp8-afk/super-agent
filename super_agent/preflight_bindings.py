@@ -24,6 +24,7 @@ class ReuseCheckBinding:
     scope: Scope
     query: str
     lookup_scopes: tuple = ()
+    local_reuse: tuple = ()  # (source, record id, suitability reason), trusted per-task choice
 
     def __post_init__(self):
         if type(self.gate) is not ActionPreflight or type(self.context) is not AccessContext:
@@ -33,15 +34,24 @@ class ReuseCheckBinding:
             raise PreflightError('query is too long')
         scopes = self.gate._scopes(self.context, self.scope, self.lookup_scopes or None)
         object.__setattr__(self, 'lookup_scopes', scopes)
+        if self.local_reuse:
+            if (type(self.local_reuse) is not tuple or len(self.local_reuse) != 3
+                    or self.local_reuse[0] not in ('modules', 'resources')):
+                raise PreflightError('exact local reuse selection required')
+            for value in self.local_reuse:
+                _safe_text(value, 'local reuse')
 
     def identity(self):
-        return {'tenant': self.context.tenant_id, 'actor': self.context.actor_id,
+        identity = {'tenant': self.context.tenant_id, 'actor': self.context.actor_id,
                 'scope': asdict(self.scope), 'query': self.query, 'mode': self.gate.mode,
                 'lookup_scopes': [asdict(scope) for scope in self.lookup_scopes]}
+        if self.local_reuse:
+            identity['local_reuse'] = dict(zip(('source', 'id', 'reason'), self.local_reuse))
+        return identity
 
     def check(self, request):
         return self.gate.check(self.context, self.scope, request, query=self.query,
-                               lookup_scopes=self.lookup_scopes)
+                               lookup_scopes=self.lookup_scopes, local_reuse=self.identity().get('local_reuse'))
 
 
 def initialize_guards(db):
@@ -89,6 +99,9 @@ def claim_locked(db, kind, entry_id, binding, run_id, request):
     identity = binding.identity()
     if run['query'] != identity['query'] or run['lookup_scopes'] != identity['lookup_scopes']:
         raise PreflightError('preflight query or lookup scopes differ from task policy')
+    recorded_reuse = run['checks'][-1]['evidence_json'].get('local_reuse') if run['checks'] else None
+    if recorded_reuse != identity.get('local_reuse'):
+        raise PreflightError('local reuse selection differs from task policy')
     return gate._claim_locked(binding.context, binding.scope, run_id, request, mode=identity['mode'])
 
 

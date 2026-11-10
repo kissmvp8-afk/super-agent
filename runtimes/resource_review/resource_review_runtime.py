@@ -79,6 +79,40 @@ def _resolved(path):
     return Path(os.path.realpath(path))
 
 
+def check_local_path(path, *, tree=False):
+    """Reject existing aliases/special files before using a rehearsal path.
+
+    Private, trusted rehearsal directories are required. This checks static
+    layouts; it is not a sandbox against a process with the same uid replacing
+    directories concurrently.
+    """
+    path = Path(path)
+    for part in (*reversed(path.parents), path):
+        try:
+            info = part.lstat()
+        except FileNotFoundError:
+            continue
+        if stat.S_ISLNK(info.st_mode):
+            raise RuntimeConfigError('rehearsal paths may not contain symbolic links')
+        if not (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode)):
+            raise RuntimeConfigError('regular rehearsal files and directories required')
+        if stat.S_ISREG(info.st_mode) and info.st_nlink != 1:
+            raise RuntimeConfigError('rehearsal files may not have hard links')
+    if tree and path.is_dir():
+        # scandir surfaces permission/I/O errors; never silently skip a subtree.
+        with os.scandir(path) as children:
+            for child in children:
+                check_local_path(Path(child.path), tree=True)
+
+
+def check_rehearsal_layout(root, catalog, hub_db):
+    check_local_path(root, tree=True)
+    for database in (catalog, hub_db):
+        if database is not None:
+            for suffix in ('', '-journal', '-wal', '-shm'):
+                check_local_path(str(database) + suffix)
+
+
 def from_arguments(arguments):
     custom = (arguments.runtime_root, arguments.catalog, arguments.hub_url)
     only_rehearsal = (arguments.listen_seconds, arguments.rehearsal_fault)
@@ -97,6 +131,7 @@ def from_arguments(arguments):
             raise RuntimeConfigError('rehearsal path is a production path')
     if _inside(_resolved(PRODUCTION_ROOT), _resolved(root)) or _inside(_resolved(PRODUCTION_CATALOG), _resolved(root)):
         raise RuntimeConfigError('rehearsal root contains production data')
+    check_rehearsal_layout(root, catalog, hub_db)
     parts = urlsplit(arguments.hub_url)
     if (parts.scheme != 'http' or parts.hostname != '127.0.0.1' or parts.port is None or parts.path not in ('', '/')
             or parts.username or parts.password or parts.query or parts.fragment):
@@ -142,6 +177,7 @@ def load_config(runtime):
     if not runtime.rehearsal:
         from super_agent.athena_service import load_config as production_config
         return production_config(runtime.state)
+    check_rehearsal_layout(runtime.root, runtime.catalog, runtime.hub_db)
     state = runtime.state
     info = state.lstat()
     if state.is_symlink() or not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) & 0o077:

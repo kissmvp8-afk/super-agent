@@ -1,6 +1,8 @@
 """Durable, scoped reuse checks before a planning/development handoff.
 
-Order is fixed: mature modules, resource metadata, GitHub. Searches never copy
+Order is fixed: mature modules, resource metadata, then GitHub for an unresolved
+gap. A trusted suitability choice may select one visible local record instead
+of external discovery; a keyword match alone never makes that choice. Searches never copy
 code, execute rules, run models, release attachments, or grant action permission.
 The installed GitHub adapter is trusted code, not authentication; it must enforce
 its own read authorization and return real evidence or label fixtures simulated.
@@ -188,8 +190,8 @@ class ActionPreflight:
             self.db.execute('INSERT INTO action_preflight_checks VALUES (?,?,?,?,?,?)',
                             (run_id, position, source, status, _json(evidence), _time(self.clock())))
 
-    def check(self, context, scope, request, *, query, lookup_scopes=None):
-        """Run all three searches in order and persist success, empty, or failure.
+    def check(self, context, scope, request, *, query, lookup_scopes=None, local_reuse=None):
+        """Record ordered reuse checks, including explicitly unnecessary discovery.
 
         A search failure is recorded, later sources are not run, and the returned
         run cannot be claimed. Retrying needs a new run; no outcome is fabricated.
@@ -200,6 +202,12 @@ class ActionPreflight:
         if type(request) is not ActionRequest:
             raise PreflightError('ActionRequest required')
         _text(query, 'query')
+        if local_reuse is not None:
+            if (type(local_reuse) is not dict or set(local_reuse) != {'source', 'id', 'reason'}
+                    or local_reuse['source'] not in ('modules', 'resources')):
+                raise PreflightError('exact local reuse selection required')
+            _text(local_reuse['id'], 'local reuse id')
+            _text(local_reuse['reason'], 'local reuse reason')
         now = _time(self.clock())
         run_id = str(uuid4())
         with self.db:
@@ -214,6 +222,15 @@ class ActionPreflight:
                     evidence = self._local(context, scopes, query, source)
                     found = any(item['matches'] for item in evidence['scopes'])
                 else:
+                    if local_reuse is not None:
+                        prior = self.get(context, scope, run_id)['checks']
+                        chosen = next(item for item in prior if item['source'] == local_reuse['source'])
+                        matches = [entry for group in chosen['evidence_json']['scopes'] for entry in group['matches']
+                                   if entry['id'] == local_reuse['id']]
+                        if len(matches) != 1:
+                            raise PreflightError('local choice must match one visible verified resource')
+                        self._record(run_id, position, source, 'not_needed', {'local_reuse': local_reuse})
+                        continue
                     report = self.github_search.search(query)
                     if type(report) is not GitHubSearchEvidence or report.query != query:
                         raise PreflightError('GitHub search evidence does not match query')
@@ -246,7 +263,9 @@ class ActionPreflight:
         result['checks'] = [dict(item, evidence_json=json.loads(item['evidence_json'])) for item in checks]
         result['claimed'] = self.db.execute('SELECT 1 FROM action_preflight_claims WHERE run_id=?',
                                             (run_id,)).fetchone() is not None
-        result['checks_complete'] = (len(checks) == 3 and all(item['status'] in ('matched', 'no_match') for item in checks))
+        result['checks_complete'] = (len(checks) == 3
+            and all(item['status'] in ('matched', 'no_match') for item in checks[:2])
+            and checks[2]['status'] in ('matched', 'no_match', 'not_needed'))
         result['execution_verified'] = False
         return result
 
@@ -312,11 +331,11 @@ class ActionPreflight:
         if not run['created_at'] <= now < run['expires_at']:
             raise PreflightError('preflight expired or clock moved backwards')
         if not run['checks_complete']:
-            raise PreflightError('all three ordered searches must complete successfully')
+            raise PreflightError('all ordered reuse checks must complete successfully')
         if [item['source'] for item in run['checks']] != ['modules', 'resources', 'github']:
             raise PreflightError('reuse checks must be ordered')
         github = run['checks'][2]['evidence_json']
-        if not now - self.max_age <= github['observed_at'] <= now:
+        if run['checks'][2]['status'] != 'not_needed' and not now - self.max_age <= github['observed_at'] <= now:
             raise PreflightError('GitHub evidence expired')
         scopes = self._scopes(context, scope, [Scope(**item) for item in run['lookup_scopes']])
         if self._rules(context, scopes) != run['rules_json']:

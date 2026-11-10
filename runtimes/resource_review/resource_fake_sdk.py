@@ -18,8 +18,25 @@ the runtime is a rehearsal.
 import json
 import os
 from pathlib import Path
+import stat
 import time
 from types import SimpleNamespace
+from resource_review_runtime import check_local_path, RuntimeConfigError
+
+
+def _open(path, flags):
+    check_local_path(path)
+    descriptor = os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    info = os.fstat(descriptor)
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        os.close(descriptor)
+        raise RuntimeConfigError('regular unlinked rehearsal file required')
+    return descriptor
+
+
+def _text(path):
+    with os.fdopen(_open(path, os.O_RDONLY), 'r', encoding='utf-8') as stream:
+        return stream.read()
 
 
 class _Builder:
@@ -69,6 +86,7 @@ class FakeSDK:
     request_types = REQUEST_TYPES
 
     def __init__(self, root, *, app_id, tenant, chat, operator):
+        check_local_path(root, tree=True)
         self.directory = Path(root) / 'fake-sdk'
         self.directory.mkdir(mode=0o700, exist_ok=True)
         (self.directory / 'clicks').mkdir(mode=0o700, exist_ok=True)
@@ -91,18 +109,20 @@ class FakeSDK:
     # -- scripted outcomes ---------------------------------------------------
     def mode(self):
         path = self.directory / 'send-mode.json'
-        return json.loads(path.read_text())['mode'] if path.exists() else 'ok'
+        check_local_path(path)
+        return json.loads(_text(path))['mode'] if path.exists() else 'ok'
 
     def sent(self):
         path = self.directory / 'sent.jsonl'
-        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+        check_local_path(path)
+        return [json.loads(line) for line in _text(path).splitlines()] if path.exists() else []
 
     def create(self, request):
         body = request.request_body
         number = len(self.sent()) + 1
         record = {'n': number, 'receive_id': body.receive_id, 'msg_type': body.msg_type,
                   'uuid': body.uuid, 'content': json.loads(body.content), 'message_id': 'om_rehearsal_%d' % number}
-        with open(self.directory / 'sent.jsonl', 'a', encoding='utf-8') as stream:
+        with os.fdopen(_open(self.directory / 'sent.jsonl', os.O_WRONLY | os.O_APPEND | os.O_CREAT), 'a', encoding='utf-8') as stream:
             stream.write(json.dumps(record, ensure_ascii=False) + '\n')
             stream.flush()
             os.fsync(stream.fileno())
@@ -164,7 +184,7 @@ class _Socket:
         clicks = self._sdk.directory / 'clicks'
         while True:
             for path in sorted(clicks.glob('*.json')) if self._sdk.listening and self._sdk.sent() else ():
-                click = json.loads(path.read_text())
+                click = json.loads(_text(path))
                 path.rename(path.with_suffix('.delivered'))
                 self._handler.callback(self._sdk.click_event(click))
             time.sleep(0.05)

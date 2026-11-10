@@ -60,6 +60,23 @@ class SendAndAnswerTests(unittest.TestCase):
 
 @needs_node
 class ListeningTests(unittest.TestCase):
+    def test_direct_sender_cannot_send_a_second_card_after_listener_expires(self):
+        r = Rehearsal(self, candidates=2)
+        first, second = r.candidates
+        sent = r.driver(first, listen=1)
+        self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
+        refused = r.driver(second, listen=1)
+        self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
+        self.assertEqual(len(r.sent()), 1)
+        self.assertFalse(r.attempt(second).exists())
+        r.click(0)
+        completed = r.driver(first, '--resume-sent', listen=10)
+        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+        self.assertEqual(r.catalog_state(first), 'selected')
+        next_card = r.driver(second, listen=1)
+        self.assertEqual(next_card.returncode, 0, next_card.stdout + next_card.stderr)
+        self.assertEqual(len(r.sent()), 2)
+
     def test_timeout_then_resume_never_sends_again(self):
         r = Rehearsal(self)
         first = r.candidates[0]
@@ -276,12 +293,19 @@ class ProjectionChangeTests(unittest.TestCase):
         self.assertEqual(run.stdout.count('CARD_NOT_SELECTED_UNSENT'), 4)   # one send, three bounded retries
         self.assertIn('RESOURCE_QUEUE_UNSENT', run.stdout)
         self.assertIn('RESOURCE_QUEUE_BLOCKED', run.stdout)
-        self.assertEqual((r.sent(), r.read_classification(first)), ([], 'unsent'))
-        # A fresh supervisor run (the fault is gone) completes the same attempt: no directory was removed.
+        self.assertEqual((r.sent(), r.read_classification(first)), ([], 'blocked'))
+        # A new process cannot silently reset an exhausted recovery budget.
         r.click(0)
-        later = r.supervisor(cycles=3, listen=20)
+        later = r.supervisor(cycles=3, listen=1)
         self.assertEqual(later.returncode, 0, later.stdout + later.stderr)
-        self.assertEqual((r.catalog_state(first), len(r.sent())), ('selected', 1))
+        self.assertNotIn('CARD_NOT_SELECTED_UNSENT', later.stdout)
+        self.assertEqual((r.catalog_state(first), len(r.sent())), ('pending', 0))
+        closed = r.retire(first)
+        self.assertEqual(closed.returncode, 0, closed.stdout + closed.stderr)
+        self.assertEqual(r.read_classification(first), 'retired')
+        final = r.supervisor(cycles=1, listen=1)
+        self.assertIn('RESOURCE_QUEUE_IDLE', final.stdout)
+        self.assertEqual(r.sent(), [])
 
     def test_the_state_the_old_driver_left_behind_is_blocked_and_refused(self):
         # c5c8234 moved the ledger phase BEFORE selecting the card, so a failed
@@ -301,6 +325,16 @@ class ProjectionChangeTests(unittest.TestCase):
 
 
 class LayoutTests(unittest.TestCase):
+    def test_nested_sdk_link_refuses_cli_before_any_write(self):
+        r = Rehearsal(self, hub=False)
+        outside = r.base / 'outside'
+        outside.mkdir()
+        r.sdk.symlink_to(outside, target_is_directory=True)
+        result = r.driver(r.candidates[0], hub_db=False)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(list(outside.iterdir()), [])
+        self.assertFalse(r.reviews.exists())
+
     """Files only: no hub, no Node needed."""
 
     def test_sending_needs_the_hub_database_and_does_not_consume_the_candidate(self):

@@ -50,6 +50,30 @@ class EntryPreflightTests(unittest.TestCase):
         self.assertEqual(self.claims(),1)
         self.assertEqual(self.intake.claim_for_planning('cmd',claim_id='claim'),request)
         self.assertEqual(len(self.github.calls),1) # readback is not another action/search
+    def test_local_choice_is_bound_to_task_and_cannot_replace_old_policy(self):
+        resource = self.gate.knowledge.add(self.ctx, self.scope, kind='resource', title='sqlite reference',
+            content='Approved reference', source='owner:selection', status='confirmed')
+        original = self.binding
+        self.binding = replace(original, local_reuse=('resources', resource['id'], 'Meets storage task'))
+        run = self.prepare()
+        self.assertEqual(self.github.calls, [])
+        with self.assertRaises(PreflightError):
+            self.intake.claim_for_planning('cmd', claim_id='claim', reuse_binding=original, preflight_run_id=run['id'])
+        self.assertEqual(self.claims(), 0)
+        self.claim(run)
+        self.assertEqual(self.claims(), 1)
+
+    def test_local_run_cannot_satisfy_an_enrolled_external_search_policy(self):
+        resource = self.gate.knowledge.add(self.ctx, self.scope, kind='resource', title='sqlite reference',
+            content='Approved reference', source='owner:selection', status='confirmed')
+        run = self.prepare()
+        from super_agent.action_preflight import ActionRequest
+        selected = self.gate.check(self.ctx, self.scope, ActionRequest(**run['request_json']), query='sqlite',
+            local_reuse=dict(source='resources', id=resource['id'], reason='Suitable but not enrolled'))
+        with self.assertRaisesRegex(PreflightError, 'selection differs'):
+            self.claim(selected)
+        self.assertEqual(self.claims(), 0)
+        self.claim(run)
     def test_guard_survives_reopen_and_cannot_be_removed_by_omitting_configuration(self):
         self.prepare()
         other = PlanningIntake(self.path,allowed_sources=[self.owner])
