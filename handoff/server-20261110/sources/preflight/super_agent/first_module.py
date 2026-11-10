@@ -1,0 +1,176 @@
+"""Durable planning intake boundary, not a planner or an execution authorization.
+
+Only trusted in-process callers may use this API. It authenticates no platform
+request; CommandInbox's verifier must do that before forwarding an Intent.
+"""
+from dataclasses import dataclass
+import sqlite3
+from uuid import uuid4
+
+from .command_inbox import Intent, ModuleReceipt, Source
+
+
+class PlanningError(ValueError):
+    pass
+
+
+def _text(value, limit, label):
+    if not isinstance(value, str) or not value.strip() or len(value) > limit:
+        raise PlanningError('invalid ' + label)
+    try:
+        value.encode('utf-8', errors='strict')
+    except UnicodeEncodeError:
+        raise PlanningError('invalid Unicode in ' + label) from None
+
+
+@dataclass(frozen=True)
+class PlanningRequest:
+    task_id: str
+    intent: Intent
+    state: str
+    claim_id: str | None
+
+
+class PlanningIntake:
+    """One connection per thread; SQLite transactions serialize competing workers.
+
+    Claiming only returns a durable handoff record. It never launches a worker,
+    calls a model, publishes a question or creates a repository. A claimed task
+    is deliberately not requeued automatically after a crash.
+    """
+    def __init__(self, path, *, allowed_sources):
+        self.allowed = frozenset(allowed_sources)
+        if not self.allowed or any(type(s) is not Source for s in self.allowed):
+            raise PlanningError('explicit trusted source allowlist required')
+        self.db = sqlite3.connect(path, timeout=10)
+        self.db.row_factory = sqlite3.Row
+        self.db.executescript('''
+          CREATE TABLE IF NOT EXISTS planning_intake (
+            task_id TEXT PRIMARY KEY, command_id TEXT NOT NULL UNIQUE,
+            tenant_id TEXT NOT NULL, app_id TEXT NOT NULL,
+            conversation_id TEXT NOT NULL, actor_id TEXT NOT NULL,
+            message_id TEXT NOT NULL, text TEXT NOT NULL,
+            state TEXT NOT NULL CHECK(state IN ('awaiting_planning','planning_claimed')),
+            claim_id TEXT,
+            UNIQUE(tenant_id, app_id, message_id),
+            CHECK((state='awaiting_planning' AND claim_id IS NULL) OR
+                  (state='planning_claimed' AND claim_id IS NOT NULL)));
+          CREATE TABLE IF NOT EXISTS planning_intake_audit (
+            sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+            task_id TEXT NOT NULL, event TEXT NOT NULL,
+            occurred_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')));
+        ''')
+        from .preflight_bindings import initialize_guards
+        initialize_guards(self.db)
+
+    def close(self):
+        self.db.close()
+
+    def _validate(self, intent):
+        if type(intent) is not Intent or type(intent.source) is not Source:
+            raise PlanningError('a trusted inbox intent is required')
+        if intent.source not in self.allowed:
+            raise PlanningError('source is not authorized')
+        if intent.destination != 'first_module':
+            raise PlanningError('wrong intent destination')
+        _text(intent.command_id, 256, 'command identity')
+        _text(intent.message_id, 256, 'message identity')
+        _text(intent.text, 20000, 'intent text')
+
+    @staticmethod
+    def _request(row):
+        return PlanningRequest(row['task_id'], Intent(row['command_id'],
+            Source(row['tenant_id'], row['app_id'], row['conversation_id'], row['actor_id']),
+            row['message_id'], row['text']), row['state'], row['claim_id'])
+
+    def _row(self, command_id):
+        _text(command_id, 256, 'command identity')
+        row = self.db.execute('SELECT * FROM planning_intake WHERE command_id=?',
+                              (command_id,)).fetchone()
+        if row is None:
+            raise PlanningError('unknown command')
+        self._validate(self._request(row).intent)
+        return row
+
+    def accept_intent(self, intent):
+        self._validate(intent)
+        s = intent.source
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            row = self.db.execute('SELECT * FROM planning_intake WHERE command_id=?',
+                                  (intent.command_id,)).fetchone()
+            if row is not None:
+                if self._request(row).intent != intent:
+                    raise PlanningError('command identity reused with changed intent')
+                return ModuleReceipt(intent.command_id, True)
+            # A second command ID must not duplicate a platform message, even if
+            # a caller bypassed the upstream inbox's stable ID generation.
+            if self.db.execute('SELECT 1 FROM planning_intake WHERE tenant_id=? AND app_id=? AND message_id=?',
+                               (s.tenant_id, s.app_id, intent.message_id)).fetchone():
+                raise PlanningError('platform message already belongs to another command')
+            task_id = 'plan-' + uuid4().hex
+            self.db.execute('INSERT INTO planning_intake VALUES (?,?,?,?,?,?,?,?,?,?)',
+                (task_id, intent.command_id, s.tenant_id, s.app_id, s.conversation_id,
+                 s.actor_id, intent.message_id, intent.text, 'awaiting_planning', None))
+            self.db.execute('INSERT INTO planning_intake_audit(task_id,event) VALUES (?,?)',
+                            (task_id, 'intent_accepted'))
+        return ModuleReceipt(intent.command_id, True)
+
+    def get(self, command_id):
+        """Independent local evidence of acceptance, not an inbox reset API."""
+        return self._request(self._row(command_id))
+
+    def check_reuse(self, command_id, *, claim_id, binding):
+        """Enroll exactly one waiting task, then run its three reuse checks.
+
+        Does not claim planning, emit an event or start a worker. A failed search
+        leaves the selected task waiting and its durable requirement intact.
+        """
+        from .preflight_bindings import ReuseCheckBinding, enroll_locked, planning_request
+        _text(claim_id, 256, 'planning claim identity')
+        if type(binding) is not ReuseCheckBinding or self.db.in_transaction:
+            raise PlanningError('trusted reuse binding and idle intake required')
+        binding.gate.require_shared(self.db)
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            row = self._row(command_id)
+            task = self._request(row)
+            if task.state != 'awaiting_planning':
+                raise PlanningError('cannot add a reuse requirement to planning already started')
+            if (binding.context.tenant_id, binding.context.actor_id) != (task.intent.source.tenant_id, task.intent.source.actor_id):
+                raise PlanningError('reuse context differs from authenticated task owner')
+            request = planning_request(task, claim_id)
+            enroll_locked(self.db, 'planning', command_id, binding, request)
+        return binding.check(request)
+
+    def claim_for_planning(self, command_id, *, claim_id, reuse_binding=None, preflight_run_id=None):
+        """Claim once using a trusted worker's durable key; same-key reads are safe.
+
+        Retrying this local claim does NOT authorize replaying downstream actions.
+        Another key cannot take over a task whose earlier worker may still run.
+        """
+        _text(claim_id, 256, 'planning claim identity')
+        if self.db.in_transaction:
+            raise PlanningError('intake owns its claim transaction')
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            row = self._row(command_id)
+            if row['state'] == 'planning_claimed':
+                if row['claim_id'] != claim_id:
+                    raise PlanningError('task already claimed; reconcile independently')
+            else:
+                from .preflight_bindings import claim_locked, planning_request
+                claim_locked(self.db, 'planning', command_id, reuse_binding, preflight_run_id,
+                             planning_request(self._request(row), claim_id))
+                self.db.execute("UPDATE planning_intake SET state='planning_claimed',claim_id=? WHERE command_id=?",
+                                (claim_id, command_id))
+                self.db.execute('INSERT INTO planning_intake_audit(task_id,event) VALUES (?,?)',
+                                (row['task_id'], 'planning_claimed'))
+            result = self._request(self._row(command_id))
+        return result
+
+    def audit(self, command_id):
+        row = self._row(command_id)
+        return tuple(dict(event) for event in self.db.execute(
+            'SELECT sequence,event,occurred_at FROM planning_intake_audit WHERE task_id=? ORDER BY sequence',
+            (row['task_id'],)))

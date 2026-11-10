@@ -1,0 +1,43 @@
+"""Bind a single active task to actual HTTP/SDK boundaries, without starting it.
+
+Installer supplies protected pairing, existing role credentials, the exact
+reviewed task policy and an already configured sole SDK client. Constructor
+performs no external request. No extra source consumption, model or queue scan.
+"""
+from .command_inbox import Source
+from .knowledge import Scope
+from .planning_identity import DecisionEndpoint
+from .planning_decisions import DecisionRequirement
+from .athena_planning_assembly import AthenaPlanningAssembly
+from .hermes_planning_handoff import HermesPlanningHandoff
+from .athena_active_task import ScopedActiveTask
+from .athena_production_transport import HubBindings,BoundLarkSender
+from .first_module import PlanningError
+
+class NoRawCommandAPI:
+    def verify(self,_):raise PlanningError('only the authenticated Hermes ledger handoff is permitted')
+
+class ProductionActiveRuntime:
+    def __init__(self,path,*,pairing,policy,roles,api,inbox_path,intake_path,rule_name,hub_url,
+                 connection_ready,enabled=False,allow_send=False,excluded_cards=(),excluded_messages=()):
+        if enabled is not True:raise PlanningError('active runtime disabled')
+        if (pairing.get('kind')!='user_confirmed_installation' or pairing.get('platform_cross_app_user_id_verified') is not False
+            or roles['channel']['name']!='athena' or roles['worker']['name']!='planning'):
+            raise PlanningError('existing installation pairing and bounded roles required')
+        owner=Source(**pairing['owner']);endpoint=DecisionEndpoint(**pairing['endpoint'])
+        self.transports=HubBindings(hub_url,roles=roles,endpoint=endpoint,operator=pairing['operator'],chat=pairing['chat'],rule=rule_name,enabled=True)
+        self.sdk_sender=BoundLarkSender(api,endpoint=endpoint,operator=pairing['operator'],chat=pairing['chat'],enabled=allow_send,connection_ready=connection_ready)
+        spec=DecisionRequirement(policy['question_key'],Scope(**policy['scope']),policy['question'],tuple(policy['options']))
+        self.assembly=AthenaPlanningAssembly(path,owner=owner,endpoint=endpoint,operator=pairing['operator'],chat=pairing['chat'],
+            command_bot=pairing['command_bot_open_id'],confirmation_reference=pairing['confirmation_reference'],authority=pairing['authority'],
+            command_verifier=NoRawCommandAPI(),requirements=[spec],askable_keys=[spec.key],decision_options={spec.key:set(range(len(spec.options)))},
+            worker_client=self.transports.worker,channel_client=self.transports.channel,send_sdk=self.sdk_sender,
+            rule_name=rule_name,source_name=roles['source']['name'],initial_event_types=['planning.start'],
+            excluded_cards=excluded_cards,excluded_messages=excluded_messages,enabled=True)
+        try:
+            handoff=HermesPlanningHandoff(inbox_path,intake_path,owner=owner,target=self.assembly.workbench.intake,enabled=True)
+            self.active=ScopedActiveTask(self.assembly,handoff,policy=policy,emit_event=self.transports.emit,next_card=self.transports.next_card,enabled=True,allow_send=allow_send)
+        except Exception:self.assembly.close();raise
+    def attach_to_existing_sdk_builder(self,builder):
+        return self.assembly.consumer.attach_to_builder(builder)
+    def close(self):self.assembly.close()

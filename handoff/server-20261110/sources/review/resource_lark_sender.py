@@ -1,0 +1,31 @@
+"""Exact one-resource plain-text card sender, behind durable attempt ledger."""
+import hashlib,json
+from super_agent.first_module import PlanningError
+
+class ResourceLarkSender:
+    def __init__(self,api,*,endpoint,operator,chat,question,connection_ready):
+        self.api,self.endpoint,self.operator,self.chat=api,endpoint,operator,chat
+        self.question,self.ready=question,connection_ready
+    def __call__(self,body):
+        if self.ready() is not True:raise PlanningError('sole SDK connection required')
+        try:
+            card=body['elements'][0]['actions'][0]['value']['card']
+            if type(card) is not int or not 1<=card<=9007199254740991:raise ValueError()
+            actions=[{'tag':'button','text':{'tag':'plain_text','content':label},
+                      'value':{'card':card,'choice':i}} for i,label in enumerate(self.question['options'])]
+            expected={'header':{'title':{'tag':'plain_text','content':self.question['text']}},
+                      'elements':[{'tag':'action','actions':actions}]}
+            if body!=expected:raise ValueError()
+            payload={'header':{'title':{'tag':'plain_text','content':'资源库候选审核'}},
+                     'elements':[{'tag':'div','text':{'tag':'plain_text','content':self.question['text']}},
+                                 {'tag':'action','actions':actions}]}
+            from lark_oapi.api.im.v1 import CreateMessageRequest,CreateMessageRequestBody
+            uuid=hashlib.sha256((self.endpoint.hub_id+':'+str(card)).encode()).hexdigest()[:32]
+            request=CreateMessageRequest.builder().receive_id_type('open_id').request_body(CreateMessageRequestBody.builder()
+                .receive_id(self.operator).msg_type('interactive').content(json.dumps(payload,ensure_ascii=False)).uuid(uuid).build()).build()
+            response=self.api.im.v1.message.create(request)
+            if response.success() is not True:raise ValueError()
+            d=response.data
+            if d.chat_id!=self.chat or d.msg_type!='interactive' or d.deleted is not False or d.sender.tenant_key!=self.endpoint.tenant_id:raise ValueError()
+            return response
+        except Exception:raise PlanningError('SDK resource delivery unknown or rejected; no retry') from None
