@@ -1,0 +1,387 @@
+{
+ "handoff_commit": "cb427ef5f375fd8a9b7f025ce115118517ff5b8e",
+ "generated": "2026-11-11",
+ "note": "Comparison against historical handoff Git bytes only, recomputed for the 4505 review fixes; not a live server observation. identical = same bytes; differs/changed = local fixes; absent = not carried into this tree.",
+ "releases": {
+  "preflight": {
+   "server_release": "planning-20261107-preflight-v1",
+   "counts": {
+    "identical": 38,
+    "differs": 8,
+    "absent": 0
+   },
+   "identical": [
+    {
+     "server": "preflight_validation/tests/__init__.py",
+     "here": "tests/__init__.py"
+    },
+    {
+     "server": "preflight_validation/tests/test_action_preflight.py",
+     "here": "tests/test_action_preflight.py"
+    },
+    {
+     "server": "preflight_validation/tests/test_github_search.py",
+     "here": "tests/test_github_search.py"
+    },
+    {
+     "server": "preflight_validation/tests/test_knowledge.py",
+     "here": "tests/test_knowledge.py"
+    },
+    {
+     "server": "preflight_validation/tests/test_modules.py",
+     "here": "tests/test_modules.py"
+    },
+    {
+     "server": "preflight_validation/tests/test_planning_workbench.py",
+     "here": "tests/test_planning_workbench.py"
+    },
+    {
+     "server": "preflight_validation/tests/test_preflight_entrypoints.py",
+     "here": "tests/test_preflight_entrypoints.py"
+    },
+    "super_agent/__init__.py",
+    "super_agent/action_preflight.py",
+    "super_agent/athena_active_task.py",
+    "super_agent/athena_planning_entry.py",
+    "super_agent/athena_production_transport.py",
+    "super_agent/athena_service.py",
+    "super_agent/autoloop.py",
+    "super_agent/autoloop_http.py",
+    "super_agent/executors.py",
+    "super_agent/github_search.py",
+    "super_agent/hermes_planning_handoff.py",
+    "super_agent/hub_channel_http.py",
+    "super_agent/hub_owner_evidence.py",
+    "super_agent/hub_worker_http.py",
+    "super_agent/installation_binding_evidence.py",
+    "super_agent/lark_choice_consumer.py",
+    "super_agent/lark_command_events.py",
+    "super_agent/lark_sdk_decryptor.py",
+    "super_agent/lark_ws_commands.py",
+    "super_agent/modules.py",
+    "super_agent/offline_execution_queue.py",
+    "super_agent/planning_answers.py",
+    "super_agent/planning_card_delivery.py",
+    "super_agent/planning_card_sender.py",
+    "super_agent/planning_hub_reconciliation.py",
+    "super_agent/planning_hub_worker.py",
+    "super_agent/planning_identity.py",
+    "super_agent/planning_identity_workbench.py",
+    "super_agent/planning_workbench.py",
+    "super_agent/preflight_bindings.py",
+    "super_agent/workflow.py"
+   ],
+   "differs": [
+    {
+     "server": "super_agent/athena_planning_assembly.py",
+     "here": "super_agent/athena_planning_assembly.py"
+    },
+    {
+     "server": "super_agent/command_inbox.py",
+     "here": "super_agent/command_inbox.py"
+    },
+    {
+     "server": "super_agent/first_module.py",
+     "here": "super_agent/first_module.py"
+    },
+    {
+     "server": "super_agent/knowledge.py",
+     "here": "super_agent/knowledge.py"
+    },
+    {
+     "server": "super_agent/lark_binding_evidence.py",
+     "here": "super_agent/lark_binding_evidence.py"
+    },
+    {
+     "server": "super_agent/lark_choice_evidence.py",
+     "here": "super_agent/lark_choice_evidence.py"
+    },
+    {
+     "server": "super_agent/planning_decisions.py",
+     "here": "super_agent/planning_decisions.py"
+    },
+    {
+     "server": "super_agent/athena_active_runtime.py",
+     "here": "super_agent/athena_active_runtime.py"
+    }
+   ],
+   "absent": []
+  },
+  "review": {
+   "server_release": "resource-review-20261109-v1",
+   "counts": {
+    "identical": 31,
+    "differs": 14,
+    "absent": 5
+   },
+   "identical": [
+    "super_agent/__init__.py",
+    "super_agent/athena_planning_entry.py",
+    "super_agent/athena_production_transport.py",
+    "super_agent/athena_service.py",
+    "super_agent/autoloop.py",
+    "super_agent/autoloop_http.py",
+    "super_agent/hermes_planning_handoff.py",
+    "super_agent/hub_channel_http.py",
+    "super_agent/hub_owner_evidence.py",
+    "super_agent/hub_worker_http.py",
+    "super_agent/installation_binding_evidence.py",
+    "super_agent/lark_choice_consumer.py",
+    "super_agent/lark_command_events.py",
+    "super_agent/lark_sdk_decryptor.py",
+    "super_agent/lark_ws_commands.py",
+    "super_agent/planning_answers.py",
+    "super_agent/planning_card_delivery.py",
+    "super_agent/planning_card_sender.py",
+    "super_agent/planning_hub_reconciliation.py",
+    "super_agent/planning_hub_worker.py",
+    "super_agent/planning_identity.py",
+    "super_agent/planning_identity_workbench.py",
+    {
+     "server": "test_resource_decision_bridge.py",
+     "here": "runtimes/resource_review/test_resource_decision_bridge.py"
+    },
+    "tests/__init__.py",
+    "tests/test_athena_active_task.py",
+    "tests/test_athena_planning_assembly.py",
+    "tests/test_athena_planning_entry.py",
+    "tests/test_athena_production_transport.py",
+    "tests/test_hermes_planning_handoff.py",
+    "tests/test_planning_card_delivery.py",
+    "tests/test_planning_hub_worker.py"
+   ],
+   "differs": [
+    {
+     "server": "super_agent/athena_planning_assembly.py",
+     "here": "super_agent/athena_planning_assembly.py"
+    },
+    {
+     "server": "super_agent/command_inbox.py",
+     "here": "super_agent/command_inbox.py"
+    },
+    {
+     "server": "super_agent/lark_binding_evidence.py",
+     "here": "super_agent/lark_binding_evidence.py"
+    },
+    {
+     "server": "super_agent/lark_choice_evidence.py",
+     "here": "super_agent/lark_choice_evidence.py"
+    },
+    {
+     "server": "super_agent/planning_decisions.py",
+     "here": "super_agent/planning_decisions.py"
+    },
+    {
+     "server": "super_agent/resource_catalog.py",
+     "here": "super_agent/resource_catalog.py"
+    },
+    {
+     "server": "resource_decision_bridge.py",
+     "here": "runtimes/resource_review/resource_decision_bridge.py"
+    },
+    {
+     "server": "resource_lark_sender.py",
+     "here": "runtimes/resource_review/resource_lark_sender.py"
+    },
+    {
+     "server": "super_agent/athena_active_runtime.py",
+     "here": "super_agent/athena_active_runtime.py"
+    },
+    {
+     "server": "super_agent/athena_active_task.py",
+     "here": "super_agent/athena_active_task.py"
+    },
+    {
+     "server": "super_agent/first_module.py",
+     "here": "super_agent/first_module.py"
+    },
+    {
+     "server": "super_agent/knowledge.py",
+     "here": "super_agent/knowledge.py"
+    },
+    {
+     "server": "super_agent/planning_workbench.py",
+     "here": "super_agent/planning_workbench.py"
+    },
+    {
+     "server": "test_resource_production.py",
+     "here": "runtimes/resource_review/test_resource_production.py"
+    }
+   ],
+   "absent": [
+    "deploy/isolated-hub-contract.mjs",
+    "deploy/isolated_hub_driver.py",
+    "deploy/production_binding_driver.py",
+    "deploy/real_one_card_test.py",
+    "resource_one_card_review.py"
+   ]
+  },
+  "heracles": {
+   "server_release": "receiver-v4-receipts (running)",
+   "counts": {
+    "identical": 16,
+    "differs": 3,
+    "absent": 0
+   },
+   "identical": [
+    {
+     "server": "attachment_event.py",
+     "here": "runtimes/heracles/attachment_event.py"
+    },
+    {
+     "server": "planning_assets.py",
+     "here": "runtimes/heracles/planning_assets.py"
+    },
+    {
+     "server": "receipt_audit.py",
+     "here": "runtimes/heracles/receipt_audit.py"
+    },
+    {
+     "server": "receipt_ingress.py",
+     "here": "runtimes/heracles/receipt_ingress.py"
+    },
+    {
+     "server": "resource_stream.py",
+     "here": "runtimes/heracles/resource_stream.py"
+    },
+    {
+     "server": "service.py",
+     "here": "runtimes/heracles/service.py"
+    },
+    {
+     "server": "task_assets_controller.py",
+     "here": "runtimes/heracles/task_assets_controller.py"
+    },
+    {
+     "server": "task_receiver.py",
+     "here": "runtimes/heracles/task_receiver.py"
+    },
+    {
+     "server": "test_attachment_event.py",
+     "here": "runtimes/heracles/test_attachment_event.py"
+    },
+    {
+     "server": "test_planning_assets.py",
+     "here": "runtimes/heracles/test_planning_assets.py"
+    },
+    {
+     "server": "test_receipt_audit.py",
+     "here": "runtimes/heracles/test_receipt_audit.py"
+    },
+    {
+     "server": "test_resource_stream.py",
+     "here": "runtimes/heracles/test_resource_stream.py"
+    },
+    {
+     "server": "test_task_receiver.py",
+     "here": "runtimes/heracles/test_task_receiver.py"
+    },
+    {
+     "server": "vendor/super_agent/asset_quarantine.py",
+     "here": "super_agent/asset_quarantine.py"
+    },
+    {
+     "server": "vendor/super_agent/task_asset_requests.py",
+     "here": "super_agent/task_asset_requests.py"
+    },
+    {
+     "server": "verify_receiver_baseline.py",
+     "here": "runtimes/heracles/verify_receiver_baseline.py"
+    }
+   ],
+   "differs": [
+    {
+     "server": "vendor/super_agent/command_inbox.py",
+     "here": "super_agent/command_inbox.py"
+    },
+    {
+     "server": "vendor/super_agent/__init__.py",
+     "here": "super_agent/__init__.py"
+    },
+    {
+     "server": "vendor/super_agent/first_module.py",
+     "here": "super_agent/first_module.py"
+    }
+   ],
+   "absent": []
+  },
+  "catalog": {
+   "server_release": "resource-catalog/releases/20261109-v2",
+   "counts": {
+    "identical": 16,
+    "differs": 2,
+    "absent": 0
+   },
+   "identical": [
+    "super_agent/__init__.py",
+    "super_agent/resource_analysis.py",
+    "super_agent/resource_card_presentation.py",
+    "super_agent/resource_collector.py",
+    "super_agent/resource_discovery.py",
+    "super_agent/resource_export.py",
+    "tests/test_resource_analysis.py",
+    "tests/test_resource_catalog.py",
+    "tests/test_resource_collector.py",
+    "tests/test_resource_discovery.py",
+    "tests/test_resource_export.py",
+    "tests/test_resource_weekly.py",
+    "tools/collect_resource_candidates.py",
+    "tools/export_resource_index.py",
+    "tools/resource_catalog.py",
+    "tools/resource_weekly.py"
+   ],
+   "differs": [
+    {
+     "server": "super_agent/resource_catalog.py",
+     "here": "super_agent/resource_catalog.py"
+    },
+    {
+     "server": "super_agent/knowledge.py",
+     "here": "super_agent/knowledge.py"
+    }
+   ],
+   "absent": []
+  }
+ },
+ "queue_candidate": {
+  "source": "handoff/server-20261110/candidates/resource-review-queue (never deployed)",
+  "counts": {
+   "identical": 3,
+   "changed": 6,
+   "absent": 2
+  },
+  "identical": [
+   "test_resource_decision_bridge.py",
+   "test_resource_review_queue.py",
+   "test_resource_review_supervisor.py"
+  ],
+  "changed": [
+   "resource_decision_bridge.py",
+   "resource_lark_sender.py",
+   "resource_queue_card_review.py",
+   "resource_review_queue.py",
+   "resource_review_supervisor.py",
+   "test_resource_production.py"
+  ],
+  "absent": [
+   "resource_card_presentation.py",
+   "resource_one_card_review.py"
+  ],
+  "added_here": [
+   "rehearsal_support.py",
+   "resource_card_selection.py",
+   "resource_fake_sdk.py",
+   "resource_review_commit.py",
+   "resource_review_retire.py",
+   "resource_review_runtime.py",
+   "test_resource_card_selection.py",
+   "test_resource_rehearsal.py",
+   "test_resource_rehearsal_confinement.py",
+   "test_resource_review_card.py",
+   "test_resource_review_recovery.py",
+   "test_resource_review_runtime.py",
+   "test_resource_unsent_exhaustion.py",
+   "test_review_regressions.py"
+  ]
+ }
+}

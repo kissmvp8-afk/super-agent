@@ -24,6 +24,10 @@
 
 需要 Python 3.10+。在仓库目录执行：
 
+资源审核的隔离演练及完整测试还需要 Linux `/proc/self/fd`、动态链接 SQLite 3.31+ 的 Python、Node 24+ 和 git。
+静态内置且未导出 SQLite VFS 的 Python 会明确拒绝演练；可用系统 Python 建立独立虚拟环境。
+这项能力检查只用于演练，生产普通数据库连接保持原接口。详见 [隔离演练说明](docs/server-reconciliation-20261110.md#六隔离演练)。
+
     python3 -m unittest discover -s tests -v
     python3 -m super_agent --help
     python3 -c "import tempfile; from super_agent.demo import run_demo; d=tempfile.mkdtemp(); print(run_demo(d))"
@@ -44,6 +48,9 @@ CLI 示例（模拟哈希，不代表实际 Git 提交或真实审核）：
 
 ## 架构
 
+通用 Athena 入口按任务精确取卡的接口、回归与部署边界，见 [docs/exact-task-card-selection.md](docs/exact-task-card-selection.md)。
+完整受保护证据读取与规则门禁接线，见 [docs/protected-runtime-installation.md](docs/protected-runtime-installation.md)。
+
 详见 [docs/architecture.md](docs/architecture.md) 、[docs/upstream-validation.md](docs/upstream-validation.md) 和 [docs/feishu-validation.md](docs/feishu-validation.md)。原项目与借鉴：
 - [agent-autoloop](https://github.com/KKKKhazix/agent-autoloop)，MIT。实际对接待验证，本仓库未复制源码。
 - [DeepSeek dsh-superagent-prototype](https://github.com/deepseek-ai/dsh-superagent-prototype)，MIT，研究原型。仅参考任务、授权、执行分离；未作为运行依赖。
@@ -51,3 +58,5 @@ CLI 示例（模拟哈希，不代表实际 Git 提交或真实审核）：
 用户选择保留上游原生 8 hops，不通过重置事件链或隐藏循环绕过；不另设模型调用次数上限，按预设配置选择模型与强度。8 次审核是最高上限且不保证达到，精确口径仍待确认。当前不自动执行任何真实模型。
 
 手机确认的原插件复用适配：见 [docs/phone-approval-adapter.md](docs/phone-approval-adapter.md)。当前完成离线 ask/answer 与任务版本绑定测试，未接通真实 worker 或上线飞书通道。
+
+服务器现状核实、源码对账和资源审核队列的恢复逻辑见 [docs/handoff-verification-20261110.md](docs/handoff-verification-20261110.md) 与 [docs/server-reconciliation-20261110.md](docs/server-reconciliation-20261110.md)。这些是仓库内的代码与本地测试记录，不是部署或真实验收记录。

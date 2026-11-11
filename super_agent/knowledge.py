@@ -6,6 +6,7 @@ users. Global means tenant-global, not public. There is no implicit scope inheri
 Do not put credentials in knowledge: the conservative detector catches common labeled
 secrets, not every possible secret. No network calls or AI inference are performed.
 """
+from .confined_sqlite import connect as connect_database
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import re
@@ -77,7 +78,7 @@ class KnowledgeStore:
     """SQLite repository. Use one instance per thread; call close() when finished."""
 
     def __init__(self, path=":memory:"):
-        self._db = sqlite3.connect(path)
+        self._db = connect_database(path)
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA foreign_keys = ON")
         self._db.executescript("""
@@ -100,6 +101,14 @@ class KnowledgeStore:
                 source TEXT NOT NULL
             );
         """)
+        # Additive protection for existing databases. This prevents accidental
+        # SQL mutation, not a database owner from dropping these triggers.
+        for table in ("knowledge_entries", "knowledge_audit"):
+            for operation in ("UPDATE", "DELETE"):
+                self._db.execute(f"""CREATE TRIGGER IF NOT EXISTS {table}_no_{operation}
+                    BEFORE {operation} ON {table} BEGIN
+                    SELECT RAISE(ABORT, 'knowledge records are immutable'); END""")
+        self._db.commit()
 
     def close(self):
         self._db.close()
@@ -119,15 +128,19 @@ class KnowledgeStore:
         return context.tenant_id, scope.kind, scope.identifier
 
     def add(self, context, scope, *, kind, title, content, source, status="draft"):
-        """Add knowledge or a decision. source identifies the evidence or instruction."""
+        """Append knowledge, a decision, rule, or resource metadata with a source.
+
+        Rule text is evidence, not executable policy or authorization. Resource
+        entries are metadata only; this does not upload, approve or release files.
+        """
         self._scope(context, scope)
         with self._db:
             return self._insert(context, scope, kind=kind, title=title, content=content,
                                 source=source, status=status)
 
     def _insert(self, context, scope, *, kind, title, content, source, status, previous=None):
-        if kind not in {"knowledge", "decision"}:
-            raise ValueError("kind must be knowledge or decision")
+        if kind not in {"knowledge", "decision", "rule", "resource"}:
+            raise ValueError("kind must be knowledge, decision, rule, or resource")
         if status not in {"draft", "confirmed", "rejected"}:
             raise ValueError("status must be draft, confirmed, or rejected")
         for name, value in (("title", title), ("content", content), ("source", source)):
@@ -162,7 +175,7 @@ class KnowledgeStore:
         params = list(self._scope(context, scope))
         query = "SELECT id FROM knowledge_entries e WHERE tenant_id=? AND scope_kind=? AND scope_id=?"
         if kind is not None:
-            if kind not in {"knowledge", "decision"}:
+            if kind not in {"knowledge", "decision", "rule", "resource"}:
                 raise ValueError("Invalid kind")
             query += " AND kind=?"
             params.append(kind)

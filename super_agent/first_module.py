@@ -3,6 +3,7 @@
 Only trusted in-process callers may use this API. It authenticates no platform
 request; CommandInbox's verifier must do that before forwarding an Intent.
 """
+from .confined_sqlite import connect as connect_database
 from dataclasses import dataclass
 import sqlite3
 from uuid import uuid4
@@ -42,7 +43,7 @@ class PlanningIntake:
         self.allowed = frozenset(allowed_sources)
         if not self.allowed or any(type(s) is not Source for s in self.allowed):
             raise PlanningError('explicit trusted source allowlist required')
-        self.db = sqlite3.connect(path, timeout=10)
+        self.db = connect_database(path, timeout=10)
         self.db.row_factory = sqlite3.Row
         self.db.executescript('''
           CREATE TABLE IF NOT EXISTS planning_intake (
@@ -60,6 +61,8 @@ class PlanningIntake:
             task_id TEXT NOT NULL, event TEXT NOT NULL,
             occurred_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')));
         ''')
+        from .preflight_bindings import initialize_guards
+        initialize_guards(self.db)
 
     def close(self):
         self.db.close()
@@ -118,13 +121,38 @@ class PlanningIntake:
         """Independent local evidence of acceptance, not an inbox reset API."""
         return self._request(self._row(command_id))
 
-    def claim_for_planning(self, command_id, *, claim_id):
+    def check_reuse(self, command_id, *, claim_id, binding):
+        """Enroll exactly one waiting task, then run its three reuse checks.
+
+        Does not claim planning, emit an event or start a worker. A failed search
+        leaves the selected task waiting and its durable requirement intact.
+        """
+        from .preflight_bindings import ReuseCheckBinding, enroll_locked, planning_request
+        _text(claim_id, 256, 'planning claim identity')
+        if type(binding) is not ReuseCheckBinding or self.db.in_transaction:
+            raise PlanningError('trusted reuse binding and idle intake required')
+        binding.gate.require_shared(self.db)
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            row = self._row(command_id)
+            task = self._request(row)
+            if task.state != 'awaiting_planning':
+                raise PlanningError('cannot add a reuse requirement to planning already started')
+            if (binding.context.tenant_id, binding.context.actor_id) != (task.intent.source.tenant_id, task.intent.source.actor_id):
+                raise PlanningError('reuse context differs from authenticated task owner')
+            request = planning_request(task, claim_id)
+            enroll_locked(self.db, 'planning', command_id, binding, request)
+        return binding.check(request)
+
+    def claim_for_planning(self, command_id, *, claim_id, reuse_binding=None, preflight_run_id=None):
         """Claim once using a trusted worker's durable key; same-key reads are safe.
 
         Retrying this local claim does NOT authorize replaying downstream actions.
         Another key cannot take over a task whose earlier worker may still run.
         """
         _text(claim_id, 256, 'planning claim identity')
+        if self.db.in_transaction:
+            raise PlanningError('intake owns its claim transaction')
         with self.db:
             self.db.execute('BEGIN IMMEDIATE')
             row = self._row(command_id)
@@ -132,6 +160,9 @@ class PlanningIntake:
                 if row['claim_id'] != claim_id:
                     raise PlanningError('task already claimed; reconcile independently')
             else:
+                from .preflight_bindings import claim_locked, planning_request
+                claim_locked(self.db, 'planning', command_id, reuse_binding, preflight_run_id,
+                             planning_request(self._request(row), claim_id))
                 self.db.execute("UPDATE planning_intake SET state='planning_claimed',claim_id=? WHERE command_id=?",
                                 (claim_id, command_id))
                 self.db.execute('INSERT INTO planning_intake_audit(task_id,event) VALUES (?,?)',
