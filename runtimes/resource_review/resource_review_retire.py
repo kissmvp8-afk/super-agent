@@ -97,12 +97,12 @@ def _retire_locked(catalog, context, scope, runtime, candidate_id, operator, evi
     try:
         # Validated again under the locks: this is the directory that will be written.
         with runtime.directory('resource-reviews', candidate_id) as handle:
-            directory = runtime.path('resource-reviews', candidate_id)
-            status = supervisor.classify(directory, state)
+            directory = runtime.reviews / candidate_id
+            status = supervisor.classify(directory, state, runtime=runtime, directory_fd=handle)
             if status not in ('blocked', 'unsent'):
                 # done/retired need nothing; resume/commit recover by themselves.
                 raise ReviewCommitError('only a blocked or unsent attempt may be retired (currently %s)' % status)
-            if status == 'unsent' and not supervisor.provably_unsent(directory):
+            if status == 'unsent' and not supervisor.provably_unsent(directory, runtime=runtime, directory_fd=handle):
                 raise ReviewCommitError('the ledger does not prove that nothing was sent')
             value = {'status': 'retired_no_resend', 'candidate_id': candidate_id,
                      'resource_state_at_retirement': state, 'operator': operator.strip(),
@@ -126,7 +126,8 @@ def main(arguments=None):
     context = AccessContext('owner-local', 'installation-owner', frozenset([scope]))
     try:
         runtime = rt.from_arguments(options)
-        catalog = supervisor.ReadCatalog(runtime.catalog)
+        runtime.validate_layout()
+        catalog = supervisor.ReadCatalog(runtime.catalog, runtime=runtime)
     except Exception:
         print('RESOURCE_REVIEW_RETIRE_REFUSED', file=sys.stderr)
         return 1
@@ -137,7 +138,7 @@ def main(arguments=None):
         print('RESOURCE_REVIEW_RETIRE_REFUSED', file=sys.stderr)
         return 1
     finally:
-        catalog.db.close()
+        catalog.close()
     print('RESOURCE_REVIEW_RETIRED_NO_RESEND', flush=True)
     return 0
 

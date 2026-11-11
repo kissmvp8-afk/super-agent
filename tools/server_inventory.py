@@ -107,11 +107,11 @@ def redact_arguments(arguments):
                             and is_secret_name(previous.lstrip('-')))
         if index == 0:
             kept = argument if _SAFE_TOKEN.match(argument) else REDACTED
+        elif sensitive_before:
+            kept = REDACTED
         elif '=' in argument:
             key = argument.split('=', 1)[0]
             kept = (key if _OPTION_NAME.match(key) else REDACTED) + '=' + REDACTED
-        elif sensitive_before:
-            kept = REDACTED
         elif _OPTION_NAME.match(argument):
             kept = argument
         elif previous == '-m' and _MODULE_NAME.match(argument):
@@ -152,7 +152,8 @@ def _sha256(path, expected_size):
     flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0)
     descriptor = os.open(path, flags)
     with os.fdopen(descriptor, 'rb') as stream:
-        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
             return None
         total = 0
         for block in iter(lambda: stream.read(1024 * 1024), b''):
@@ -199,6 +200,10 @@ def collect_root(root, *, max_hash_bytes=2 * 1024 * 1024, hash_suffixes=DEFAULT_
         result['error'] = 'not_a_directory'
         return result
     result['resolved_path'] = str(resolved)
+    if any(part in SKIPPED_DIRECTORIES or is_secret_name(part)
+           for part in given.absolute().parts + resolved.parts):
+        result['error'] = 'sensitive_root'
+        return result
     result['git'] = _git_state(resolved)
     for directory, names, files in os.walk(resolved, followlinks=False):
         names.sort()
@@ -236,7 +241,9 @@ def _describe(path, relative, max_hash_bytes, hash_suffixes):
     if not stat.S_ISREG(info.st_mode):
         return {**entry, 'kind': 'other'}
     entry['kind'] = 'file'
-    if is_database_name(path.name):
+    if info.st_nlink != 1:
+        entry['sha256_withheld'] = 'multiple_links'
+    elif is_database_name(path.name):
         entry['sha256_withheld'] = 'database'
     elif is_secret_name(path.name):
         entry['sha256_withheld'] = 'secret_like_name'

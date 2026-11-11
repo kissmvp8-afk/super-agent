@@ -3,6 +3,7 @@
 Trusted configuration defines exact titles/scopes and permitted question topics.
 Knowledge evidence is never itself execution authorization. No transport is used.
 """
+from .confined_sqlite import connect as connect_database
 from dataclasses import dataclass
 import hashlib
 import json
@@ -75,7 +76,7 @@ class PlanningDecisionGate:
         self.askable = frozenset(askable_keys)
         if not self.askable <= self.requirements.keys():
             raise PlanningError('unknown permitted question key')
-        self.db = sqlite3.connect(path, timeout=10)
+        self.db = connect_database(path, timeout=10)
         self.db.row_factory = sqlite3.Row
         self.db.execute('''CREATE TABLE IF NOT EXISTS planning_questions (
             id TEXT PRIMARY KEY, task_id TEXT NOT NULL, decision_key TEXT NOT NULL,

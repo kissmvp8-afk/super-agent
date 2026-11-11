@@ -11,10 +11,13 @@ Nothing here infers a decision. A missing, ambiguous or conflicting ledger
 raises ReviewCommitError and leaves the review for explicit reconciliation.
 """
 import json
+from contextlib import ExitStack
+from super_agent.confined_sqlite import connect as connect_database
 import os
 from pathlib import Path
 import secrets
 import sqlite3
+import stat
 
 from resource_decision_bridge import DECISIONS
 
@@ -72,13 +75,14 @@ def choice_already_accepted(planning_db):
 
 
 def _open_directory(directory):
+    from resource_review_runtime import open_directory
     try:
-        return os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        return open_directory(directory)
     except OSError:
         raise ReviewCommitError('attempt directory unavailable') from None
 
 
-def publish_marker(directory, name, value, *, directory_fd=None):
+def publish_marker(directory, name, value, *, directory_fd=None, exclusive=False):
     """Durably create directory/name with exactly this JSON value.
 
     The complete file appears atomically or not at all. An existing marker is
@@ -102,7 +106,7 @@ def publish_marker(directory, name, value, *, directory_fd=None):
             try:
                 os.link(temporary, name, src_dir_fd=handle, dst_dir_fd=handle, follow_symlinks=False)
             except FileExistsError:
-                if read_marker(directory, name, directory_fd=handle) != value:
+                if exclusive or read_marker(directory, name, directory_fd=handle) != value:
                     raise ReviewCommitError('conflicting marker already present') from None
             os.fsync(handle)
         finally:
@@ -118,13 +122,17 @@ def read_marker(directory, name, *, directory_fd=None):
     handle = _open_directory(directory) if own else directory_fd
     try:
         try:
-            descriptor = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=handle)
+            descriptor = os.open(name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=handle)
         except FileNotFoundError:
             return None
         except OSError:
             raise ReviewCommitError('unreadable marker') from None
         try:
             with os.fdopen(descriptor, 'r', encoding='utf-8') as stream:
+                info = os.fstat(stream.fileno())
+                if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.geteuid()
+                        or not 0 < info.st_size <= 65536):
+                    raise ReviewCommitError('a bounded regular marker with one link is required')
                 value = json.loads(stream.read(65537))
         except (OSError, ValueError):
             raise ReviewCommitError('unreadable marker') from None
@@ -162,7 +170,7 @@ def commit_decision(planning_db, catalog, context, scope, candidate_id, director
 
 
 def recover_commit(directory, catalog_path, *, owner, endpoint, operator, context, scope,
-                   candidate_id, catalog_actor_id='installation-owner'):
+                   candidate_id, catalog_actor_id='installation-owner', directory_fd=None, runtime=None):
     """Finish an answered review from its ledgers after an interrupted commit.
 
     Opens the review's planning ledger read-only and requires the terminal
@@ -176,30 +184,41 @@ def recover_commit(directory, catalog_path, *, owner, endpoint, operator, contex
     directory = Path(directory)
     if directory.name != candidate_id:
         raise ReviewCommitError('review directory does not belong to the candidate')
-    if (directory / 'planning.db').is_symlink():
-        raise ReviewCommitError('planning ledger must not be a link')
-    try:
-        planning = sqlite3.connect((directory / 'planning.db').resolve().as_uri() + '?mode=ro', uri=True)
-    except sqlite3.Error:
-        raise ReviewCommitError('planning ledger unavailable') from None
-    planning.row_factory = sqlite3.Row
-    try:
+    with ExitStack() as stack:
+        handle = directory_fd
+        if handle is None:
+            handle = _open_directory(directory)
+            stack.callback(os.close, handle)
+        info = os.stat('planning.db', dir_fd=handle, follow_symlinks=False)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise ReviewCommitError('planning ledger must be a regular file with one link')
         try:
-            phases = planning.execute('SELECT phase FROM athena_active_task').fetchall()
-            sends = planning.execute('SELECT state FROM planning_card_send_attempts').fetchall()
-        except sqlite3.Error:
+            if runtime is not None and runtime.rehearsal:
+                location = runtime.sqlite_path(handle, 'planning.db', directory / 'planning.db', readonly=True)
+                planning = connect_database(location)
+                catalog_path = stack.enter_context(runtime.sqlite_location(catalog_path))
+            else:
+                planning = sqlite3.connect((directory / 'planning.db').absolute().as_uri() + '?mode=ro', uri=True)
+        except (sqlite3.Error, OSError, ValueError):
             raise ReviewCommitError('planning ledger unavailable') from None
-        if (len(phases) != 1 or phases[0]['phase'] != 'completed'
-                or len(sends) != 1 or sends[0]['state'] != 'delivered'):
-            raise ReviewCommitError('review is not in the answered, delivered state')
-        verifier = ResourceDecisionVerifier(
-            planning, owner_source=owner, endpoint=asdict(endpoint), operator_open_id=operator,
-            catalog_actor_id=catalog_actor_id, catalog_tenant_id=context.tenant_id)
-        catalog = ResourceCatalog(catalog_path, decision_verifier=verifier)
+        planning.row_factory = sqlite3.Row
         try:
-            verifier.attach_catalog(catalog)
-            return commit_decision(planning, catalog, context, scope, candidate_id, directory)
+            try:
+                phases = planning.execute('SELECT phase FROM athena_active_task').fetchall()
+                sends = planning.execute('SELECT state FROM planning_card_send_attempts').fetchall()
+            except sqlite3.Error:
+                raise ReviewCommitError('planning ledger unavailable') from None
+            if (len(phases) != 1 or phases[0]['phase'] != 'completed'
+                    or len(sends) != 1 or sends[0]['state'] != 'delivered'):
+                raise ReviewCommitError('review is not in the answered, delivered state')
+            verifier = ResourceDecisionVerifier(
+                planning, owner_source=owner, endpoint=asdict(endpoint), operator_open_id=operator,
+                catalog_actor_id=catalog_actor_id, catalog_tenant_id=context.tenant_id)
+            catalog = ResourceCatalog(catalog_path, decision_verifier=verifier)
+            try:
+                verifier.attach_catalog(catalog)
+                return commit_decision(planning, catalog, context, scope, candidate_id, directory, directory_fd=handle)
+            finally:
+                catalog.close()
         finally:
-            catalog.close()
-    finally:
-        planning.close()
+            planning.close()

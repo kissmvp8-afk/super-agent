@@ -3,6 +3,7 @@
 Only trusted in-process callers may use this API. It authenticates no platform
 request; CommandInbox's verifier must do that before forwarding an Intent.
 """
+from .confined_sqlite import connect as connect_database
 from dataclasses import dataclass
 import sqlite3
 from uuid import uuid4
@@ -42,7 +43,7 @@ class PlanningIntake:
         self.allowed = frozenset(allowed_sources)
         if not self.allowed or any(type(s) is not Source for s in self.allowed):
             raise PlanningError('explicit trusted source allowlist required')
-        self.db = sqlite3.connect(path, timeout=10)
+        self.db = connect_database(path, timeout=10)
         self.db.row_factory = sqlite3.Row
         self.db.executescript('''
           CREATE TABLE IF NOT EXISTS planning_intake (

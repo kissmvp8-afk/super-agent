@@ -15,6 +15,7 @@ guessed. Production takes no other location. --rehearsal runs the same code in a
 isolated layout with a fake SDK (see resource_review_runtime).
 """
 import os,sys,json,time,threading,signal,fcntl,logging,argparse,re,stat
+from contextlib import ExitStack
 from pathlib import Path
 from dataclasses import asdict
 from types import SimpleNamespace
@@ -35,9 +36,10 @@ from super_agent.athena_active_task import ScopedActiveTask
 from super_agent.lark_command_events import _json
 from resource_review_queue import review_target
 from resource_review_commit import commit_decision,choice_already_accepted,recover_commit,RETIREMENT
+from resource_review_commit import read_marker
+import resource_review_supervisor as supervisor
 from resource_card_selection import exact_card_selector
 import resource_review_runtime as rt
-os.umask(0o077)
 
 SELECT_ATTEMPTS=5;SELECT_DELAY=1.0
 SCOPE=Scope('project','super-agent')
@@ -83,6 +85,11 @@ def bump_hub(url):
  with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request,timeout=10) as response:response.read()
 
 def main(argv=None):
+ with ExitStack() as resources:
+  return _main(argv,resources)
+
+def _main(argv,resources):
+ os.umask(0o077)
  parser=argparse.ArgumentParser()
  parser.add_argument('--candidate',required=True)
  parser.add_argument('--resume-sent',action='store_true')
@@ -101,30 +108,49 @@ def main(argv=None):
  st=parent.lstat()
  assert stat.S_ISDIR(st.st_mode) and st.st_uid==os.getuid() and stat.S_IMODE(st.st_mode)==0o700
  attempt=runtime.path('resource-reviews',candidate) if existing else parent/candidate
- config=rt.load_config(runtime);pair=json.loads(runtime.read_protected(('state',),'owner-pairing.json'))
+ pair=json.loads(runtime.read_protected(('state',),'owner-pairing.json'))
  assert pair['kind']=='user_confirmed_installation' and pair['platform_cross_app_user_id_verified'] is False
  owner=Source(**pair['owner']);endpoint=DecisionEndpoint(**pair['endpoint'])
- assert endpoint.app_id==config['app_id'] and endpoint.tenant_id==config['tenant_key'] and pair['operator']==config['owner_open_id'] and pair['chat']==config['chat_id']
- if existing:
-  assert attempt.is_dir() and (attempt/"authorization.json").is_file()
  lock=runtime.open_lock(('state',),'listener.lock');fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+ resources.callback(os.close,lock)
  # Checked under the lock: an operator closes an attempt only while holding it.
- if (attempt/RETIREMENT).exists() or (attempt/RETIREMENT).is_symlink():raise ValueError('attempt retired')
+ if existing:
+  with runtime.directory('resource-reviews',candidate) as handle:
+   if read_marker(attempt,RETIREMENT,directory_fd=handle) is not None:raise ValueError('attempt retired')
  catalog_context=AccessContext('owner-local','installation-owner',frozenset([SCOPE]))
+ catalog=supervisor.ReadCatalog(runtime.catalog,runtime=runtime)
+ try:
+  # Direct CLI invocations obey the same durable one-outstanding-card rule.
+  with runtime.directory('resource-reviews') as parent_fd:
+   names=os.listdir(parent_fd)
+  for name in names:
+   if name==candidate or not re.fullmatch('[0-9a-f]{64}',name):continue
+   state=catalog.get(catalog_context,SCOPE,name)['state']
+   if supervisor.classify(parent/name,state,runtime=runtime) not in supervisor.RESOLVED:
+    raise ValueError('another unresolved review requires reconciliation')
+  state=catalog.get(catalog_context,SCOPE,candidate)['state']
+  if args.recover_commit or args.send_unsent:
+   status=supervisor.classify(attempt,state,runtime=runtime)
+   wanted='commit' if args.recover_commit else 'unsent'
+   if args.recover_commit and status=='done':pass   # idempotent verification only
+   elif status!=wanted:raise ValueError('attempt does not authorize this recovery')
+   else:supervisor.reserve_retry(runtime,candidate,wanted)
+  if not args.recover_commit:
+   question=review_target(catalog,catalog_context,SCOPE,candidate,parent)['question']
+ finally:catalog.close()
  if args.recover_commit:
   # Ledgers only. The catalog verifier re-authenticates the recorded answer;
   # nothing is sent, no secret is read and no connection is opened.
-  recover_commit(runtime.path('resource-reviews',candidate),runtime.catalog,owner=owner,endpoint=endpoint,operator=pair['operator'],context=catalog_context,scope=SCOPE,candidate_id=candidate)
+  with runtime.directory('resource-reviews',candidate) as handle:
+   recover_commit(attempt,runtime.catalog,owner=owner,endpoint=endpoint,operator=pair['operator'],context=catalog_context,scope=SCOPE,candidate_id=candidate,directory_fd=handle,runtime=runtime)
   print('ATHENA_RESOURCE_REVIEW_COMMIT_RECOVERED_NO_SEND',flush=True)
   return
+ config=rt.load_config(runtime)
+ assert endpoint.app_id==config['app_id'] and endpoint.tenant_id==config['tenant_key'] and pair['operator']==config['owner_open_id'] and pair['chat']==config['chat_id']
  if runtime.hub_db is None and not args.resume_sent:raise ValueError('hub database required to send')
  roles=json.loads(runtime.read_protected(('hub',),'role-credentials.json'))
  assert roles['worker']['name']=='planning' and roles['channel']['name']=='athena' and roles['source']['name']=='local'
  sdk=load_sdk(runtime,config,pair);lark=sdk.lark
- catalog=ResourceCatalog(runtime.catalog)
- question=review_target(catalog,catalog_context,SCOPE,candidate,parent)['question']
- assert catalog.get(catalog_context,SCOPE,candidate)['state']=='pending'
- catalog.close()
  # Create the lifetime directory only after the listener lock and the candidate
  # checks passed: a failed precondition must not consume the candidate's one
  # send. An existing directory makes this fail, so nothing is ever sent twice.
@@ -135,8 +161,8 @@ def main(argv=None):
  else:save(runtime,candidate,'authorization.json',{'origin':'user_authorized_resource_review_queue','candidate_id':candidate,'question':question,'no_development':True,'single_send':True})
  # The ledger is reopened by path for every callback: pin the attempt directory so a
  # swap of its name for a link after this point cannot redirect those writes.
- attempt_handle=runtime.directory_fd('resource-reviews',candidate)
- ledger=runtime.pinned(attempt_handle,attempt)/'planning.db'
+ attempt_handle=resources.enter_context(runtime.directory('resource-reviews',candidate))
+ ledger=runtime.sqlite_path(attempt_handle,'planning.db',attempt/'planning.db')
  secret=runtime.read_secret(config['secret_path'])
  api=lark.Client.builder().app_id(config['app_id']).app_secret(secret).domain(lark.LARK_DOMAIN).log_level(lark.LogLevel.ERROR).build()
  ready=threading.Event();shared={};outcome={'code':0}
@@ -188,7 +214,7 @@ def main(argv=None):
     if runtime.fault=='projection-change-always' or (runtime.fault=='projection-change-once' and not changed):
      changed.append(1);bump_hub(runtime.hub_url)   # the hub moves on between our two reads
     return state_view
-   selector=exact_card_selector(assembly,command_id=intent.command_id,question_key=spec.key,rule_name='resource-catalog-review',hub_db=runtime.hub_db,read_state=read_state)
+   selector=exact_card_selector(assembly,command_id=intent.command_id,question_key=spec.key,rule_name='resource-catalog-review',hub_db=runtime.hub_db,read_state=read_state,runtime=runtime)
    chosen={}
    # The card is chosen before send_one moves the ledger phase, so a failed
    # selection leaves the attempt exactly where it was: published, never sent.
@@ -225,13 +251,12 @@ def main(argv=None):
     if result.get('resume',{}).get('status')!='decision_recorded' or result['execution_verified'] is not False:raise ValueError()
     fault_exit('before-catalog')
     verifier=ResourceDecisionVerifier(db,owner_source=owner,endpoint=asdict(endpoint),operator_open_id=pair['operator'],catalog_actor_id='installation-owner',catalog_tenant_id='owner-local')
-    decided=ResourceCatalog(runtime.catalog,decision_verifier=verifier);verifier.attach_catalog(decided)
     # Same idempotent step that --recover-commit repeats after a crash here.
     # The attempt directory is validated again now: the click may have taken minutes.
-    try:
-     with runtime.directory('resource-reviews',candidate) as attempt_fd:
-      commit_decision(db,decided,catalog_context,SCOPE,candidate,runtime.path('resource-reviews',candidate),after_catalog=lambda:fault_exit('before-marker'),directory_fd=attempt_fd)
-    finally:decided.close()
+    with runtime.directory('resource-reviews',candidate) as attempt_fd, runtime.sqlite_location(runtime.catalog) as catalog_path:
+     decided=ResourceCatalog(catalog_path,decision_verifier=verifier);verifier.attach_catalog(decided)
+     try:commit_decision(db,decided,catalog_context,SCOPE,candidate,attempt,after_catalog=lambda:fault_exit('before-marker'),directory_fd=attempt_fd)
+     finally:decided.close()
     print('ATHENA_RESOURCE_REVIEW_PLANNING_RESUMED_NO_EXECUTION',flush=True)
     # Let SDK return its callback ACK before process cleanup.
     time.sleep(0.2 if runtime.rehearsal else 3)

@@ -7,6 +7,7 @@ All projection reads are read-only snapshots; malformed, truncated or changing
 evidence fails closed. No channel /next call or delivery mutation occurs.
 """
 from copy import deepcopy
+from contextlib import closing
 import json
 from pathlib import Path
 
@@ -23,7 +24,7 @@ def _invalid_constant(_):
 class ProtectedHubCardReads:
     LIMIT = 10000
 
-    def __init__(self, hub_db, *, read_authenticated_state, enabled=False):
+    def __init__(self, hub_db, *, read_authenticated_state, enabled=False, open_snapshot=None):
         if type(enabled) is not bool or not callable(read_authenticated_state):
             raise PlanningError('explicit protected hub read dependencies required')
         self.path = Path(hub_db).absolute()
@@ -31,6 +32,7 @@ class ProtectedHubCardReads:
         self.enabled = enabled
         self._identity = _private(self.path)
         self._sequence = None
+        self.open_snapshot = open_snapshot or (lambda: closing(_read(self.path)))
 
     def exact_reader(self):
         return ExactTaskCardReader(read_state=self.read_state,
@@ -40,8 +42,7 @@ class ProtectedHubCardReads:
     def _snapshot(self):
         if self.enabled is not True or _private(self.path) != self._identity:
             raise PlanningError('protected hub identity changed or reads disabled')
-        db = _read(self.path)
-        try:
+        with self.open_snapshot() as db:
             meta = db.execute('SELECT seq FROM projection_meta WHERE id=1').fetchone()
             latest = db.execute('SELECT COALESCE(MAX(seq),0) FROM facts').fetchone()[0]
             if meta is None or type(meta['seq']) is not int or meta['seq'] != latest:
@@ -74,8 +75,6 @@ class ProtectedHubCardReads:
             if _private(self.path) != self._identity:
                 raise ValueError()
             return meta['seq'], tables
-        finally:
-            db.close()
 
     def read_state(self):
         self._sequence = None

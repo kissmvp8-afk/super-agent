@@ -6,6 +6,7 @@ SDK authenticated callback, before forwarding that callback to the hub. Calling
 it on arbitrary JSON does not authenticate the JSON. Do not expose it as a tool.
 One existing callback consumer is reused, never a competing second connection.
 """
+from .confined_sqlite import connect as connect_database
 from copy import deepcopy
 from dataclasses import asdict
 import json
@@ -45,7 +46,7 @@ class LarkChoiceEvidence:
         self.endpoint, self.owner, self.chat = endpoint, owner_open_id, chat_id
         self.authority, self.admin_verifier, self.enabled = authority, admin_verifier, enabled
         self._references = {}
-        self.db = sqlite3.connect(path, timeout=10)
+        self.db = connect_database(path, timeout=10)
         self.db.row_factory = sqlite3.Row
         self.db.execute('''CREATE TABLE IF NOT EXISTS lark_choice_evidence (
             hub TEXT NOT NULL, app TEXT NOT NULL, tenant TEXT NOT NULL,

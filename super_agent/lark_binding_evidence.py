@@ -5,6 +5,7 @@ existing SDK sessions and the sole authenticated card sender. Equal tenant-local
 user_id (not names/open_id/union_id) must be supplied by both official events.
 Missing user_id fails closed and does not authorize requesting another scope.
 """
+from .confined_sqlite import connect as connect_database
 from copy import deepcopy
 from dataclasses import asdict, replace
 import json
@@ -28,7 +29,7 @@ class LarkBindingEvidence:
         self.authority,self.enabled=authority,enabled
         self.command_verifier=_CallbackVerifier(owner.app_id,owner.tenant_id,command_bot_open_id)
         self.refs={}
-        self.db=sqlite3.connect(path,timeout=10)
+        self.db=connect_database(path,timeout=10)
         self.db.execute('''CREATE TABLE IF NOT EXISTS lark_binding_facts (
             kind TEXT NOT NULL, key TEXT NOT NULL, payload TEXT NOT NULL,
             PRIMARY KEY(kind,key))''')

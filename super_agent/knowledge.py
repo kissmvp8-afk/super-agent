@@ -6,6 +6,7 @@ users. Global means tenant-global, not public. There is no implicit scope inheri
 Do not put credentials in knowledge: the conservative detector catches common labeled
 secrets, not every possible secret. No network calls or AI inference are performed.
 """
+from .confined_sqlite import connect as connect_database
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import re
@@ -77,7 +78,7 @@ class KnowledgeStore:
     """SQLite repository. Use one instance per thread; call close() when finished."""
 
     def __init__(self, path=":memory:"):
-        self._db = sqlite3.connect(path)
+        self._db = connect_database(path)
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA foreign_keys = ON")
         self._db.executescript("""

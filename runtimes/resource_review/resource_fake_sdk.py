@@ -176,7 +176,7 @@ class _Socket:
             for name in sorted(os.listdir(folder)):
                 if not name.endswith('.json'):
                     continue
-                descriptor = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=folder)
+                descriptor = self._sdk.runtime.open_file(('fake-sdk', 'clicks'), name, os.O_RDONLY)
                 with os.fdopen(descriptor, 'r', encoding='utf-8') as stream:
                     click = json.loads(stream.read())
                 os.rename(name, name[:-len('.json')] + '.delivered', src_dir_fd=folder, dst_dir_fd=folder)

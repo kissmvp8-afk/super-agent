@@ -15,7 +15,7 @@ from super_agent.first_module import PlanningError
 from super_agent.hub_card_evidence import ProtectedHubCardReads
 
 
-def exact_card_selector(assembly, *, command_id, question_key, rule_name, hub_db, read_state):
+def exact_card_selector(assembly, *, command_id, question_key, rule_name, hub_db, read_state, runtime=None):
     """Return a no-argument callable for ScopedActiveTask(next_card=...).
 
     The hub database is opened only when a card is actually selected, so a
@@ -23,7 +23,8 @@ def exact_card_selector(assembly, *, command_id, question_key, rule_name, hub_db
     """
     def select():
         try:
-            reads = ProtectedHubCardReads(hub_db, read_authenticated_state=read_state, enabled=True)
+            reads = ProtectedHubCardReads(hub_db, read_authenticated_state=read_state, enabled=True,
+                open_snapshot=(lambda: runtime.readonly_database(hub_db)) if runtime and runtime.rehearsal else None)
         except PlanningError:
             raise
         except Exception:

@@ -4,13 +4,14 @@ Gemini/other discovery outputs are untrusted proposals. Selection requires a
 trusted host verifier for the exact candidate and decision event. This catalog
 records selection, never certifies license compatibility or code safety.
 """
+from .confined_sqlite import connect as connect_database
 import hashlib,json,re,sqlite3
 from datetime import datetime,timezone
 from .knowledge import AccessContext,Scope,KnowledgeStore,_safe_text
 
 class ResourceCatalog:
     def __init__(self,path,*,decision_verifier=None):
-        self.db=sqlite3.connect(path);self.db.row_factory=sqlite3.Row
+        self.db=connect_database(path);self.db.row_factory=sqlite3.Row
         self.verifier=decision_verifier
         self.db.executescript('''
         CREATE TABLE IF NOT EXISTS resource_candidates (

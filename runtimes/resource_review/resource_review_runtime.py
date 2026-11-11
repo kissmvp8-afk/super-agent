@@ -10,12 +10,14 @@ never leaves the process. The two never mix:
 - a rehearsal path that is, or sits inside, a production path is refused, after
   resolving symbolic links;
 - everything below the rehearsal root is reached through Runtime.directory(),
-  .path(), .open_file(), .read_protected(), .open_lock() and .validate_layout():
+  .open_file(), .sqlite_path(), .read_protected(), .open_lock() and .validate_layout():
   every level from the root down is opened relative to its parent with
   O_DIRECTORY|O_NOFOLLOW and must be a real directory owned by this user with no
   access for group or others. A link anywhere on the way (resource-reviews,
   state, hub, fake-sdk, an attempt directory, the root itself) is refused at the
-  moment of each use, not only at startup. Production keeps its plain paths;
+  moment of each use, not only at startup. path() returns a label, never an I/O
+  capability. SQLite uses the optional descriptor-preserving VFS; unsupported
+  /proc or SQLite builds refuse rehearsal. Production keeps its plain paths;
 - the rehearsal application id may not be the production one, and the hub port
   may not be the production port.
 
@@ -83,7 +85,7 @@ class Runtime:
         for name in names:
             _component(name)
         try:
-            descriptor = os.open(self.root, _OPEN_DIRECTORY)
+            descriptor = open_directory(self.root)
         except OSError:
             raise RuntimeConfigError('the rehearsal root must be a real directory') from None
         try:
@@ -116,21 +118,18 @@ class Runtime:
             os.close(descriptor)
 
     def path(self, *names, create=False, exclusive=False):
-        """The location of root/names... as a path with no link in it right now.
+        """Validate/create directories and return a display label, NOT an I/O capability.
 
-        Validated at this call; use it immediately and ask again before the next
-        write, rather than keeping it. Production: the plain path.
+        Use directory/open_file or sqlite_path for subsequent I/O. A returned
+        ordinary pathname cannot retain the identity of a validated directory.
         """
         if not self.rehearsal:
             location = self.root.joinpath(*names)
             if create:
                 location.mkdir(mode=0o700, exist_ok=not exclusive)
             return location
-        with self.directory(*names, create=create, exclusive=exclusive) as descriptor:
-            try:
-                return Path(os.readlink('/proc/self/fd/%d' % descriptor))
-            except OSError:
-                return Path(os.path.realpath(self.root.joinpath(*names)))
+        with self.directory(*names, create=create, exclusive=exclusive):
+            return self.root.joinpath(*names)
 
     def pinned(self, descriptor, fallback):
         """A path that keeps meaning this open directory even if its name is swapped later.
@@ -138,9 +137,60 @@ class Runtime:
         Rehearsal: /proc/self/fd/<descriptor>, for code that reopens a file by path
         (a SQLite ledger opened again for every callback). Production: fallback.
         """
-        if not self.rehearsal or not os.path.isdir('/proc/self/fd'):
+        if not self.rehearsal:
             return fallback
-        return Path('/proc/self/fd/%d' % descriptor)
+        location = Path('/proc/self/fd/%d' % descriptor)
+        if (not os.path.isdir('/proc/self/fd') or
+                (os.stat(location).st_dev, os.stat(location).st_ino) !=
+                (os.fstat(descriptor).st_dev, os.fstat(descriptor).st_ino)):
+            raise RuntimeConfigError('rehearsal requires working /proc/self/fd; no path fallback')
+        return location
+
+    def sqlite_path(self, descriptor, filename, fallback, *, readonly=False):
+        if not self.rehearsal:
+            return fallback
+        self.pinned(descriptor, fallback)
+        from super_agent.confined_sqlite import database_uri
+        return database_uri(descriptor, filename, readonly=readonly)
+
+    @contextmanager
+    def sqlite_location(self, path, *, readonly=False):
+        """Pin a configured DB's parent for the full lifetime of its connections."""
+        path = Path(path)
+        if not self.rehearsal:
+            yield path
+            return
+        try:
+            names = path.parent.relative_to(self.root).parts
+        except ValueError:
+            descriptor = open_directory(path.parent)   # explicitly configured catalog/hub location
+            try:
+                _require_private(descriptor)
+            except BaseException:
+                os.close(descriptor)
+                raise
+        else:
+            descriptor = self.directory_fd(*names)
+        try:
+            yield self.sqlite_path(descriptor, path.name, path, readonly=readonly)
+        finally:
+            os.close(descriptor)
+
+    @contextmanager
+    def readonly_database(self, path):
+        from super_agent.confined_sqlite import connect
+        import sqlite3
+        with self.sqlite_location(path, readonly=True) as location:
+            if not self.rehearsal:
+                location = Path(location).absolute().as_uri() + '?mode=ro'
+                database = sqlite3.connect(location, uri=True)
+            else:
+                database = connect(location)
+            database.row_factory = sqlite3.Row
+            try:
+                yield database
+            finally:
+                database.close()
 
     def open_file(self, names, filename, flags, mode=0o600):
         """Open names.../filename; the directories as in directory_fd, the file never followed."""
@@ -149,7 +199,12 @@ class Runtime:
         if not self.rehearsal:
             return os.open(self.root.joinpath(*names, filename), flags, mode)
         with self.directory(*names) as descriptor:
-            return os.open(filename, flags, mode, dir_fd=descriptor)
+            handle = os.open(filename, flags | os.O_NONBLOCK, mode, dir_fd=descriptor)
+            info = os.fstat(handle)
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.geteuid():
+                os.close(handle)
+                raise RuntimeConfigError('a regular file of ours with one link is required')
+            return handle
 
     def read_protected(self, names, filename):
         """Contents of a small regular file of ours with mode 0600, through confined access."""
@@ -182,6 +237,13 @@ class Runtime:
             return
         with self.directory():
             pass
+        from super_agent.confined_sqlite import require_vfs
+        try:
+            require_vfs()   # no insecure fallback on unsupported SQLite builds
+        except ValueError as error:
+            raise RuntimeConfigError(str(error)) from None
+        with self.directory() as descriptor:
+            self.pinned(descriptor, self.root)
         for name in ('state', 'hub', 'resource-reviews', 'fake-sdk'):
             if os.path.lexists(self.root / name):
                 with self.directory(name):
@@ -189,6 +251,21 @@ class Runtime:
 
 
 _OPEN_DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+
+
+def open_directory(path):
+    """Walk an absolute directory from / without following any named component."""
+    path = Path(os.path.abspath(path))
+    descriptor = os.open('/', _OPEN_DIRECTORY)
+    try:
+        for name in path.parts[1:]:
+            child = os.open(name, _OPEN_DIRECTORY, dir_fd=descriptor)
+            os.close(descriptor)
+            descriptor = child
+        return descriptor
+    except BaseException:
+        os.close(descriptor)
+        raise
 
 
 def _component(name):

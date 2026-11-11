@@ -48,7 +48,7 @@ class RedactionTests(unittest.TestCase):
         self.assertNotIn(SECRET, json.dumps(redacted))
 
     def test_value_of_a_credential_option_is_hidden_whatever_it_looks_like(self):
-        for value in ('/FAKEabc123', '--looks-like-an-option', '-x', 'short', '/srv/app/real-path'):
+        for value in ('/FAKEabc123', '--looks-like-an-option', '--FAKEabc123=tail', '-x', 'short', '/srv/app/real-path'):
             for option in ('--token', '--api-key', '--password', '--secret'):
                 with self.subTest(option=option, value=value):
                     self.assertEqual(server_inventory.redact_arguments(['/usr/bin/worker', option, value]),
@@ -181,6 +181,21 @@ class ManifestTests(unittest.TestCase):
     def test_files_inside_a_sensitive_directory_are_neither_listed_nor_hashed(self):
         entries = _entries(server_inventory.collect_root(self.root))
         self.assertEqual([name for name in entries if name.split('/')[0] in ('credentials', 'secrets', 'config')], [])
+
+    def test_sensitive_roots_and_their_aliases_are_not_opened(self):
+        from unittest.mock import patch
+        alias = self.root / 'alias'
+        alias.symlink_to(self.root / 'credentials')
+        for root in (self.root / 'credentials', self.root / 'state', alias):
+            with patch.object(server_inventory, '_sha256', side_effect=AssertionError('must not hash')):
+                result = server_inventory.collect_root(root)
+            self.assertEqual(result['files'], [])
+            self.assertEqual(result['error'], 'sensitive_root')
+
+    def test_hard_link_with_an_innocent_name_is_never_hashed(self):
+        os.link(self.root / 'credentials' / 'session.py', self.root / 'ordinary.py')
+        entries = _entries(server_inventory.collect_root(self.root))
+        self.assertEqual(entries['ordinary.py']['sha256_withheld'], 'multiple_links')
 
     def test_git_probe_never_runs_a_repository_configured_command(self):
         marker = Path(self.directory.name) / 'EXECUTED'

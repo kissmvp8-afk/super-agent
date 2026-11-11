@@ -401,7 +401,8 @@ class UnsentExhaustionTests(Fixture):
         database.commit()
         database.close()
         for number in range(1, failures + 1):
-            (directory / ('unsent-failure-%d.json' % number)).write_text('{}')
+            commit.publish_marker(directory, 'unsent-failure-%d.json' % number,
+                                  {'candidate_id': candidate, 'failure': number, 'exit_code': 3})
         return directory
 
     def test_retries_are_available_until_three_failures_are_on_record(self):
@@ -413,14 +414,14 @@ class UnsentExhaustionTests(Fixture):
                 self.assertEqual(self.status(candidate), expected)
                 self.assertEqual(self.action(), (expected, candidate))
 
-    def test_only_regular_files_with_the_exact_name_count(self):
+    def test_malformed_names_and_nonregular_files_block_instead_of_resetting_count(self):
         candidate = self.propose('owner/one')
         directory = self.unsent_attempt(candidate, 2)
         (directory / 'unsent-failure-x.json').write_text('{}')
         (directory / 'unsent-failure-3.json.bak').write_text('{}')
         (directory / 'unsent-failure-9.json').symlink_to(directory / 'planning.db')
         (directory / 'unsent-failure-5.json').mkdir()
-        self.assertEqual(self.status(candidate), 'unsent')
+        self.assertEqual(self.status(candidate), 'blocked')
 
     def test_an_exhausted_attempt_stays_blocked_in_a_fresh_supervisor_process(self):
         candidate = self.propose('owner/one')

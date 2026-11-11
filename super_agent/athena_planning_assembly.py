@@ -4,6 +4,7 @@ One installation supplies protected owner pairing, verified command intake and
 fixed authenticated transports. Callback threads open their own evidence/SQLite
 connections. Only SDK callback attachment authenticates incoming platform data.
 """
+from .confined_sqlite import connect as connect_database
 from dataclasses import asdict
 import json
 import sqlite3
@@ -20,7 +21,7 @@ class BoundChoiceForwarder:
     def __init__(self,path,*,endpoint,operator,chat,channel):
         self.path,self.endpoint,self.operator,self.chat,self.channel=path,endpoint,operator,chat,channel
     def __call__(self,evidence):
-        db=sqlite3.connect(self.path,timeout=10);db.row_factory=sqlite3.Row
+        db=connect_database(self.path,timeout=10);db.row_factory=sqlite3.Row
         try:
             if (evidence['endpoint']!=asdict(self.endpoint) or evidence['operator']!=self.operator
                 or evidence['chat_id']!=self.chat):raise ValueError()

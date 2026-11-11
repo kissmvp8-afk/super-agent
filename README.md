@@ -24,6 +24,10 @@
 
 需要 Python 3.10+。在仓库目录执行：
 
+资源审核的隔离演练及完整测试还需要 Linux `/proc/self/fd`、动态链接 SQLite 3.31+ 的 Python、Node 24+ 和 git。
+静态内置且未导出 SQLite VFS 的 Python 会明确拒绝演练；可用系统 Python 建立独立虚拟环境。
+这项能力检查只用于演练，生产普通数据库连接保持原接口。详见 [隔离演练说明](docs/server-reconciliation-20261110.md#六隔离演练)。
+
     python3 -m unittest discover -s tests -v
     python3 -m super_agent --help
     python3 -c "import tempfile; from super_agent.demo import run_demo; d=tempfile.mkdtemp(); print(run_demo(d))"

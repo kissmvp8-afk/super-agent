@@ -109,6 +109,7 @@ class RehearsalConfigTests(unittest.TestCase):
         if path.exists():
             path.unlink()
         descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
+        os.fchmod(descriptor, mode)   # test the requested permissions regardless of the test runner's umask
         with os.fdopen(descriptor, 'w') as stream:
             stream.write(text)
 

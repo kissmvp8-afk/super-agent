@@ -11,7 +11,7 @@ awaiting the owner. Each directory is classified from durable ledgers only:
 - resume    card delivered, no answer yet: listen again for that same card
 - unsent    question published, card selection failed, and the ledger proves the
             send was never started (no attempt, binding or answer): select and
-            send again. Each failed retry is recorded in the attempt directory
+            send again. Each retry is reserved before work in the attempt directory
             (unsent-failure-N.json); with UNSENT_RETRY_LIMIT on record the attempt
             is blocked, in this process and in every later one. An operator can
             close it with resource_review_retire.py; nothing is deleted to resend.
@@ -23,6 +23,8 @@ A timeout, a crash or a missing receipt never becomes "send". Only a pending
 candidate that has no directory at all is ever sent.
 """
 import argparse
+from contextlib import ExitStack
+from super_agent.confined_sqlite import connect as connect_database
 import fcntl
 import json
 import os
@@ -38,20 +40,21 @@ from resource_review_commit import COMPLETION, RETIREMENT, ReviewCommitError, re
 from resource_review_queue import pending_reviews
 import resource_review_runtime as rt
 
-# Failed retries of an unsent attempt are counted by files in its own directory,
-# so no restart gives it fresh retries.
+# Reserve recovery attempts durably under listener.lock BEFORE any work. An
+# interrupted/unknown result consumes its slot; restarting never resets it.
 UNSENT_RETRY_LIMIT = 3
-FAILURE_FILE = re.compile(r'unsent-failure-([1-9][0-9]*)\.json\Z')
-# Failed child runs this process tolerates per action before it stops asking. A
-# commit is idempotent and sends nothing, but a repeated failure needs a person.
-# For 'unsent' this is only a backstop for a failure that could not be recorded.
 RETRY_LIMIT = {'commit': 1, 'unsent': UNSENT_RETRY_LIMIT}
 DECIDED = ('selected', 'rejected', 'deferred')
 RESOLVED = ('done', 'retired')
 
 
-def readonly(path):
-    db = sqlite3.connect(path.resolve().as_uri()+'?mode=ro', uri=True)
+def readonly(path, *, directory_fd=None, runtime=None):
+    path = Path(path)
+    if runtime is not None and runtime.rehearsal:
+        location = runtime.sqlite_path(directory_fd, path.name, path, readonly=True)
+        db = connect_database(location)
+    else:
+        db = sqlite3.connect(path.absolute().as_uri()+'?mode=ro', uri=True)
     db.row_factory = sqlite3.Row
     return db
 
@@ -62,38 +65,70 @@ def _forwarding_uncertain(db):
     return db.execute("SELECT 1 FROM lark_choice_forwarding WHERE state!='accepted'").fetchone() is not None
 
 
-def unsent_failures(directory):
-    """How many failed retries are on record in this attempt: regular files of the exact name."""
+def retry_count(directory, action, *, directory_fd=None):
+    """Validate the whole contiguous journal, including legacy failure records.
+
+    The directory is installation-owned evidence, not an authentication boundary
+    against its owner. Malformed, missing-in-the-middle or aliased records block
+    rather than granting a new budget. Reserved (exit_code=None) counts too.
+    """
+    from resource_review_commit import _open_directory
+    own = directory_fd is None
+    handle = _open_directory(directory) if own else directory_fd
     try:
-        names = os.listdir(directory)
-    except OSError:
-        return 0
-    count = 0
-    for name in names:
-        if FAILURE_FILE.match(name):
-            try:
-                if stat.S_ISREG(os.lstat(os.path.join(directory, name)).st_mode):
-                    count += 1
-            except OSError:
-                pass
-    return count
+        prefix = action + '-failure-'
+        names = [name for name in os.listdir(handle) if name.startswith(prefix)]
+        if len(names) > RETRY_LIMIT[action]:
+            raise ReviewCommitError('invalid recovery journal')
+        expected = {prefix + str(n) + '.json' for n in range(1, len(names) + 1)}
+        if set(names) != expected:
+            raise ReviewCommitError('non-contiguous recovery journal')
+        for number in range(1, len(names) + 1):
+            name = prefix + str(number) + '.json'
+            value = read_marker(directory, name, directory_fd=handle)
+            info = os.stat(name, dir_fd=handle, follow_symlinks=False)
+            if (type(value) is not dict or set(value) != {'candidate_id', 'failure', 'exit_code'}
+                    or value['candidate_id'] != directory.name
+                    or type(value['failure']) is not int or value['failure'] != number
+                    or (value['exit_code'] is not None and
+                        (type(value['exit_code']) is not int or value['exit_code'] == 0))
+                    or stat.S_IMODE(info.st_mode) != 0o600):
+                raise ReviewCommitError('invalid recovery record')
+        return len(names)
+    finally:
+        if own:
+            os.close(handle)
 
 
-def record_unsent_failure(runtime, candidate, *, exit_code):
-    """Add one failure record to the attempt, never replacing or removing an earlier one."""
+def unsent_failures(directory):
+    return retry_count(Path(directory), 'unsent')
+
+
+def reserve_retry(runtime, candidate, action, *, exit_code=None):
+    """Exclusive, fsynced reservation; caller holds listener.lock until work ends."""
     from resource_review_commit import publish_marker
+    if action not in RETRY_LIMIT:
+        raise ReviewCommitError('not a recovery action')
     with runtime.directory('resource-reviews', candidate) as handle:
-        path = runtime.path('resource-reviews', candidate)
-        number = unsent_failures(path) + 1
-        publish_marker(path, 'unsent-failure-%d.json' % number, {
-            'candidate_id': candidate, 'failure': number, 'exit_code': exit_code}, directory_fd=handle)
+        path = runtime.reviews / candidate
+        number = retry_count(path, action, directory_fd=handle) + 1
+        if number > RETRY_LIMIT[action]:
+            raise ReviewCommitError('recovery budget exhausted')
+        publish_marker(path, action + '-failure-%d.json' % number, {
+            'candidate_id': candidate, 'failure': number, 'exit_code': exit_code},
+            directory_fd=handle, exclusive=True)
     return number
 
 
-def provably_unsent(directory):
+def record_unsent_failure(runtime, candidate, *, exit_code):
+    """Compatibility helper for recording a known failure, never reusing a name."""
+    return reserve_retry(runtime, candidate, 'unsent', exit_code=exit_code)
+
+
+def provably_unsent(directory, *, directory_fd=None, runtime=None):
     """True only when the ledger shows a published question and no send record, binding or answer."""
     try:
-        db = readonly(Path(directory)/'planning.db')
+        db = readonly(Path(directory)/'planning.db', directory_fd=directory_fd, runtime=runtime)
         try:
             phases = db.execute('SELECT phase FROM athena_active_task').fetchall()
             return (len(phases) == 1 and phases[0]['phase'] == 'question_acknowledged'
@@ -106,14 +141,29 @@ def provably_unsent(directory):
         return False
 
 
-def classify(directory, catalog_state):
+def classify(directory, catalog_state, *, runtime=None, directory_fd=None):
+    from resource_review_commit import _open_directory
+    try:
+        with ExitStack() as stack:
+            handle = directory_fd
+            if handle is None:
+                handle = (stack.enter_context(runtime.directory('resource-reviews', directory.name))
+                          if runtime is not None else _open_directory(directory))
+                if runtime is None:
+                    stack.callback(os.close, handle)
+            return _classify(directory, catalog_state, handle, runtime)
+    except (OSError, ValueError, sqlite3.Error):
+        return 'blocked'
+
+
+def _classify(directory, catalog_state, handle, runtime):
     """Return done/retired/resume/commit/unsent/blocked. Uncertainty never authorizes a send."""
     try:
-        st = directory.lstat()
+        st = os.fstat(handle)
         if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid() or stat.S_IMODE(st.st_mode) != 0o700:
             return 'blocked'
-        completion = read_marker(directory, COMPLETION)
-        retirement = read_marker(directory, RETIREMENT)
+        completion = read_marker(directory, COMPLETION, directory_fd=handle)
+        retirement = read_marker(directory, RETIREMENT, directory_fd=handle)
         if completion is not None and retirement is not None:
             return 'blocked'
         if retirement is not None:
@@ -128,7 +178,7 @@ def classify(directory, catalog_state):
                 catalog_state in DECIDED):
                 return 'done'
             return 'blocked'
-        db = readonly(directory/'planning.db')
+        db = readonly(directory/'planning.db', directory_fd=handle, runtime=runtime)
         try:
             phases = db.execute('SELECT phase FROM athena_active_task').fetchall()
             sends = db.execute('SELECT state FROM planning_card_send_attempts').fetchall()
@@ -141,7 +191,7 @@ def classify(directory, catalog_state):
                 # cannot duplicate anything. With the retries spent the attempt is
                 # blocked, so that it stays stopped across restarts and an operator
                 # can close it.
-                return 'unsent' if unsent_failures(directory) < UNSENT_RETRY_LIMIT else 'blocked'
+                return 'unsent' if retry_count(directory, 'unsent', directory_fd=handle) < UNSENT_RETRY_LIMIT else 'blocked'
             if len(phases)!=1 or len(sends)!=1 or sends[0]['state']!='delivered':
                 return 'blocked'
             # A choice whose hub write was not confirmed can be neither replayed
@@ -155,7 +205,7 @@ def classify(directory, catalog_state):
             # completion marker is missing, the driver repeats the same verified,
             # idempotent commit; it sends nothing and opens no connection.
             if phase=='completed' and answers==1 and (catalog_state=='pending' or catalog_state in DECIDED):
-                return 'commit'
+                return 'commit' if retry_count(directory, 'commit', directory_fd=handle) < RETRY_LIMIT['commit'] else 'blocked'
         finally:
             db.close()
     except (OSError,ValueError,sqlite3.Error):
@@ -165,7 +215,16 @@ def classify(directory, catalog_state):
 
 class ReadCatalog:
     """Read-only facade used by the shared selection/contract builder."""
-    def __init__(self,path): self.db=readonly(path)
+    def __init__(self,path,*,runtime=None):
+        self.resources=ExitStack()
+        try:
+            self.db=(self.resources.enter_context(runtime.readonly_database(path))
+                     if runtime is not None and runtime.rehearsal else readonly(path))
+            if runtime is None or not runtime.rehearsal:self.resources.callback(self.db.close)
+        except BaseException:
+            self.resources.close()
+            raise
+    def close(self):self.resources.close()
     def get(self,context,scope,candidate_id):
         row=self.db.execute('SELECT payload,state FROM resource_candidates WHERE id=? AND tenant=? AND scope_kind=? AND scope_id=?',(candidate_id,context.tenant_id,scope.kind,scope.identifier)).fetchone()
         if row is None:raise LookupError('candidate not visible')
@@ -177,13 +236,18 @@ class ReadCatalog:
         return [self.get(context,scope,r['id']) for r in rows]
 
 
-def next_action(catalog,context,scope,root,*,failures=None):
+def next_action(catalog,context,scope,root,*,failures=None,runtime=None):
     unresolved=[]
-    for directory in sorted(root.iterdir()):
+    if runtime is not None:
+        with runtime.directory('resource-reviews') as handle:
+            directories = [root / name for name in os.listdir(handle)]
+    else:
+        directories = list(root.iterdir())
+    for directory in sorted(directories):
         if not re.fullmatch('[0-9a-f]{64}',directory.name):continue
         try:state=catalog.get(context,scope,directory.name)['state']
         except (LookupError,ValueError):return ('blocked',None)
-        status=classify(directory,state)
+        status=classify(directory,state,runtime=runtime)
         if status not in RESOLVED:unresolved.append((status,directory.name))
     if len(unresolved)>1:return ('blocked',None)
     if unresolved:
@@ -250,22 +314,23 @@ def main(argv=None):
             raise SystemExit('the runtime layout is not safe to use') from None
         # An unreadable catalog is a blocked queue, not a reason to exit and be
         # restarted in a loop; nothing is sent while it cannot be read.
-        try:catalog=ReadCatalog(runtime.catalog)
-        except sqlite3.Error:action,candidate=('blocked',None)
+        try:catalog=ReadCatalog(runtime.catalog,runtime=runtime)
+        except (OSError,ValueError,sqlite3.Error):action,candidate=('blocked',None)
         else:
-            try:action,candidate=next_action(catalog,context,scope,root,failures=failures)
-            except sqlite3.Error:action,candidate=('blocked',None)
-            finally:catalog.db.close()
+            try:action,candidate=next_action(catalog,context,scope,root,failures=failures,runtime=runtime)
+            except (OSError,ValueError,sqlite3.Error):action,candidate=('blocked',None)
+            finally:catalog.close()
         if action!=last:print('RESOURCE_QUEUE_'+action.upper(),flush=True);last=action
         if action in ('send','resume','commit','unsent'):
             # Child's own listening window bounds it. No overlapping child or
             # send retry; next loop must reread the authoritative ledgers.
             done=subprocess.run(child_command(driver,action,candidate,runtime),check=False)
+            # The child reserves its recovery budget under its sender lock.
+            # No post-child gap and no swallowed journal-write error can renew it.
+            # Also bound failures before a child can reserve (e.g. missing pairing).
+            # Such a child cannot send; the durable budget still governs all work.
             if done.returncode!=0 and action in RETRY_LIMIT:
                 failures[(action,candidate)]=failures.get((action,candidate),0)+1
-                if action=='unsent':
-                    try:record_unsent_failure(runtime,candidate,exit_code=done.returncode)
-                    except (rt.RuntimeConfigError,OSError,ValueError):pass   # the in-process count still stops it
         time.sleep(interval)
 
 if __name__=='__main__':main()
