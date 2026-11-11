@@ -6,8 +6,20 @@
 #   PYTHONPATH=runtimes/resource_review:. python -m unittest test_resource_rehearsal -v
 # has passed on the server from this same release, and only with the owner's go-ahead.
 #
-# Before use, replace RELEASE (twice below) by a NEW release directory that holds a
-# checkout of a fixed commit. Never point it at an existing release.
+# Before use, replace RELEASE (three times below) by a NEW release directory that holds
+# a checkout of a fixed commit. Never point it at an existing release.
+#
+# PYTHONPATH needs both entries: the release root for the super_agent package, and
+# runtimes/resource_review for the queue's own flat modules (resource_review_runtime,
+# resource_review_commit, ...), which import one another by bare name.
+#
+# HOME: this supervisor does not call the Antigravity CLI (agy). The weekly analysis
+# does (tools/resource_weekly.py --analyze), and agy keeps its login and settings
+# under HOME. Whatever starts that process (a unit, a timer, cron or a shell) must
+# give it the home directory of the user it runs as; with no HOME the analysis
+# refuses to run agy and records "home_missing". HOME=/root below is right only
+# because this example runs as User=root: for another user, use that user's home.
+# See deploy/README.md.
 #
 # What the supervisor needs to write, and why ReadWritePaths lists exactly this:
 #   resource-reviews/               one directory per candidate, supervisor.lock
@@ -30,7 +42,8 @@ After=athena-hub.service
 Type=simple
 User=root
 WorkingDirectory=/root/workspace/athena-runtime/releases/RELEASE
-Environment=PYTHONPATH=/root/workspace/athena-runtime/releases/RELEASE
+Environment=PYTHONPATH=/root/workspace/athena-runtime/releases/RELEASE:/root/workspace/athena-runtime/releases/RELEASE/runtimes/resource_review
+Environment=HOME=/root
 Environment=PYTHONDONTWRITEBYTECODE=1
 ExecStart=/root/workspace/super-agent-runtime/venv/bin/python runtimes/resource_review/resource_review_supervisor.py --enabled --hub-db /root/workspace/athena-runtime/hub/hub.db
 Restart=on-failure
