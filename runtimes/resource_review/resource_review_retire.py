@@ -10,6 +10,10 @@ directory and ledgers stay untouched as evidence; a marker is added beside
 them. The candidate is never queued again by itself: its lifetime directory
 remains, so the supervisor moves on to the next candidate.
 
+An existing completion marker, even damaged, is terminal evidence and cannot be
+overridden by retirement. Reconcile that evidence first; this tool refuses and
+does not create a conflicting marker or report a closure that did not happen.
+
 This records an operator's assertion. It does not authenticate the operator,
 does not change the catalog and does not decide anything for the owner. To put
 the same project in front of the owner again, propose it anew.
@@ -24,7 +28,7 @@ import re
 import sys
 
 from super_agent.knowledge import AccessContext, Scope
-from resource_review_commit import RETIREMENT, ReviewCommitError, publish_marker
+from resource_review_commit import COMPLETION, RETIREMENT, ReviewCommitError, publish_marker
 import resource_review_runtime as rt
 import resource_review_supervisor as supervisor
 
@@ -98,6 +102,12 @@ def _retire_locked(catalog, context, scope, runtime, candidate_id, operator, evi
         # Validated again under the locks: this is the directory that will be written.
         with runtime.directory('resource-reviews', candidate_id) as handle:
             directory = runtime.reviews / candidate_id
+            try:
+                os.stat(COMPLETION, dir_fd=handle, follow_symlinks=False)
+            except FileNotFoundError:
+                pass
+            else:
+                raise ReviewCommitError('completion evidence exists; reconcile it before retirement')
             status = supervisor.classify(directory, state, runtime=runtime, directory_fd=handle)
             if status not in ('blocked', 'unsent'):
                 # done/retired need nothing; resume/commit recover by themselves.
@@ -142,6 +152,9 @@ def main(arguments=None):
     try:
         retire(catalog, context, scope, runtime.reviews, options.candidate,
                operator=options.operator, evidence=options.evidence, runtime=runtime)
+    except ReviewCommitError as error:
+        print('RESOURCE_REVIEW_RETIRE_REFUSED: ' + str(error), file=sys.stderr)
+        return 1
     except Exception:
         print('RESOURCE_REVIEW_RETIRE_REFUSED', file=sys.stderr)
         return 1

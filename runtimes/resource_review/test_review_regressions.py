@@ -120,6 +120,22 @@ class RetryJournalTests(Fixture):
 
 @unittest.skipUnless(support.node_ready(), 'Node 24+ and git required')
 class CLIRegressionTests(unittest.TestCase):
+    def test_damaged_completion_is_not_reported_as_successfully_retired(self):
+        r = Rehearsal(self)
+        candidate = r.candidates[0]
+        self.assertEqual(r.driver(candidate, fault='projection-change-always').returncode, 3)
+        completion = r.attempt(candidate) / 'completion.json'
+        completion.write_text('incomplete terminal evidence')
+        ledger = (r.attempt(candidate) / 'planning.db').read_bytes()
+        done = r.retire(candidate)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn('completion evidence exists', done.stderr)
+        self.assertNotIn('RESOURCE_REVIEW_RETIRED_NO_RESEND', done.stdout)
+        self.assertFalse((r.attempt(candidate) / 'retired.json').exists())
+        self.assertEqual(completion.read_text(), 'incomplete terminal evidence')
+        self.assertEqual((r.attempt(candidate) / 'planning.db').read_bytes(), ledger)
+        self.assertEqual(r.read_classification(candidate), 'blocked')
+
     def test_two_sequential_direct_drivers_cannot_leave_two_cards_waiting(self):
         r = Rehearsal(self, candidates=2)
         first = r.driver(r.candidates[0], listen=1)
