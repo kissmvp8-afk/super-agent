@@ -49,6 +49,11 @@ def _analysis(command, **_):
         {'status': 'SUCCESS', 'structured_output': result}), '')
 
 
+def _public(repository, revision):
+    """Stands in for GitHub: confirms the synthetic repository is public. No network."""
+    return {'repository': {'private': False, 'visibility': 'public', 'full_name': repository}, 'readme': None, 'errors': []}
+
+
 class Fixture(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
@@ -74,7 +79,7 @@ class Fixture(unittest.TestCase):
                                    license_id='Apache-2.0')
             if analyzed:
                 analyze(catalog, self.context, self.scope, item['id'], binary='agy',
-                        cwd=self.temporary.name, execute=_analysis)
+                        cwd=self.temporary.name, execute=_analysis, fetch_metadata=_public)
             if decided:
                 catalog.decide(self.context, self.scope, item['id'], decision=decided,
                                event_id='historical-' + item['id'], evidence={})
@@ -473,7 +478,8 @@ class SettledRepositoryTests(Fixture):
         last = sorted(candidates)[-1]
         catalog = ResourceCatalog(self.catalog_path)
         try:
-            analyze(catalog, self.context, self.scope, last, binary='agy', cwd=self.temporary.name, execute=_analysis)
+            analyze(catalog, self.context, self.scope, last, binary='agy', cwd=self.temporary.name, execute=_analysis,
+                    fetch_metadata=_public)
         finally:
             catalog.close()
         self.assertEqual(self.action(), ('send', last))

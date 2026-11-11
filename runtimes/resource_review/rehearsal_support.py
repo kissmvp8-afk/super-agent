@@ -47,6 +47,11 @@ def _analysis(command, **_):
     return subprocess.CompletedProcess(command, 0, json.dumps({'status': 'SUCCESS', 'structured_output': result}), '')
 
 
+def public_metadata(repository, revision):
+    """Stands in for GitHub: confirms a synthetic repository is public. No network."""
+    return {'repository': {'private': False, 'visibility': 'public', 'full_name': repository}, 'readme': None, 'errors': []}
+
+
 def write_private(path, text):
     descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(descriptor, 'w', encoding='utf-8') as stream:
@@ -100,7 +105,8 @@ class Rehearsal:
                 item = catalog.propose(CONTEXT, SCOPE, repository='rehearsal/project-%d' % index,
                                        revision='%040x' % (index + 1), summary='合成候选', category='tool',
                                        license_id='Apache-2.0')
-                analyze(catalog, CONTEXT, SCOPE, item['id'], binary='agy', cwd=str(self.base), execute=_analysis)
+                analyze(catalog, CONTEXT, SCOPE, item['id'], binary='agy', cwd=str(self.base), execute=_analysis,
+                        fetch_metadata=public_metadata)
                 identifiers.append(item['id'])
         finally:
             catalog.close()
