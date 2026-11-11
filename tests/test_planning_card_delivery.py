@@ -19,9 +19,24 @@ class PlanningCardDeliveryTests(unittest.TestCase):
         self.delivery=PlanningCardDelivery(w,evidence=self.evidence,operator_open_id='ou_decision_owner',
             authority='trusted-verifier',excluded_cards=[10],excluded_messages=['om_smoke'],enabled=True)
         self.response=SimpleNamespace(data=SimpleNamespace(message_id='om_planning'))
+    def test_card_title_is_the_ask_title_as_the_live_release_shows_it(self):
+        # The live planning release shows ask['title'] (always the same fixed title) as the card
+        # header, and planning_answers binds answers to ask['title']. The question text is NOT the title.
+        ref,body=self.delivery.prepare('cmd','os',20)
+        title=body['header']['title']['content']
+        self.assertEqual(title,self.ask['title'])
+        self.assertEqual(title,'开发规划确认')
+        question=self.delivery.w.gate.requirements['os'].question
+        self.assertNotEqual(question,self.ask['title'])   # otherwise this test could not tell them apart
+        self.assertNotEqual(title,question)
+        self.assertEqual(body['header'],{'title':{'tag':'plain_text','content':'开发规划确认'}})
+    def test_the_question_text_never_appears_in_the_card_header(self):
+        ref,body=self.delivery.prepare('cmd','os',20)
+        self.assertNotIn(self.delivery.w.gate.requirements['os'].question,body['header']['title']['content'])
+        result=self.delivery.accept_successful_send(ref,sent_card=body,sdk_response=self.response)
+        self.assertEqual(result['version'],1)   # and the exact-body check still binds the delivery
     def test_new_question_card_has_exact_choices_and_binds(self):
         ref,body=self.delivery.prepare('cmd','os',20)
-        self.assertEqual(body['header']['title']['content'],self.delivery.w.gate.requirements['os'].question)
         self.assertEqual([b['text']['content'] for b in body['elements'][0]['actions']],self.ask['options'])
         result=self.delivery.accept_successful_send(ref,sent_card=body,sdk_response=self.response)
         self.assertEqual(result['version'],1)

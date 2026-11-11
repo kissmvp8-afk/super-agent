@@ -1,0 +1,45 @@
+# EXAMPLE ONLY. Not installed by anything in this repository, and nothing here starts it.
+#
+# A unit for the resource review queue supervisor (runtimes/resource_review). It is
+# deliberately NOT the planning unit: athena-planning.service stays as it is, in
+# standby, and this file never touches it. Install it only after the rehearsal
+#   PYTHONPATH=runtimes/resource_review:. python -m unittest test_resource_rehearsal -v
+# has passed on the server from this same release, and only with the owner's go-ahead.
+#
+# Before use, replace RELEASE (twice below) by a NEW release directory that holds a
+# checkout of a fixed commit. Never point it at an existing release.
+#
+# What the supervisor needs to write, and why ReadWritePaths lists exactly this:
+#   resource-reviews/               one directory per candidate, supervisor.lock
+#   state/listener.lock             the single-sender lock shared with every other
+#                                   Athena sender (a file: it must already exist)
+#   resource-catalog/state/         the catalog database; SQLite also writes its
+#                                   journal beside it, so the directory is needed
+# Everything else is read-only: the pairing, configuration and role credentials are
+# only read, and the hub database is opened read-only. If the hub database turns out
+# to use WAL mode, a read-only reader may also need access to its -shm file; check
+# that in the rehearsal before widening anything here.
+#
+# Exactly one sender may exist at a time. This unit must never run together with any
+# other process that takes state/listener.lock.
+[Unit]
+Description=Athena resource review queue supervisor (one card at a time)
+After=athena-hub.service
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/root/workspace/athena-runtime/releases/RELEASE
+Environment=PYTHONPATH=/root/workspace/athena-runtime/releases/RELEASE
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/root/workspace/super-agent-runtime/venv/bin/python runtimes/resource_review/resource_review_supervisor.py --enabled --hub-db /root/workspace/athena-runtime/hub/hub.db
+Restart=on-failure
+RestartSec=30
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/root/workspace/athena-runtime/resource-reviews /root/workspace/athena-runtime/state/listener.lock /root/workspace/super-agent-runtime/resource-catalog/state
+
+[Install]
+WantedBy=multi-user.target

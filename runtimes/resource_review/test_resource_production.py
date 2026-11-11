@@ -7,7 +7,7 @@ from super_agent.knowledge import AccessContext,Scope
 from super_agent.planning_decisions import DecisionRequirement
 from super_agent.planning_workbench import LocalPlanningWorkbench
 from super_agent.planning_identity import DecisionEndpoint
-from resource_decision_bridge import candidate_question,production_ask
+from resource_decision_bridge import candidate_question,production_ask,ASK_TITLE
 from resource_lark_sender import ResourceLarkSender
 try:
  import lark_oapi  # noqa: F401
@@ -47,7 +47,7 @@ class ProductionTests(unittest.TestCase):
  def test_sender_plain_text_and_receipt(self):
   api=Mock();api.im.v1.message.create.return_value=N(success=lambda:True,data=N(chat_id='chat',msg_type='interactive',deleted=False,sender=N(tenant_key='tenant')))
   sender=ResourceLarkSender(api,endpoint=DecisionEndpoint('hub','athena','tenant','app'),operator='ou_owner',chat='chat',question=self.ask,connection_ready=lambda:True,display_info=self.info)
-  body={'header':{'title':{'tag':'plain_text','content':self.ask['text']}},'elements':[{'tag':'action','actions':[{'tag':'button','text':{'tag':'plain_text','content':x},'value':{'card':9,'choice':i}} for i,x in enumerate(self.ask['options'])]}]}
+  body={'header':{'title':{'tag':'plain_text','content':ASK_TITLE}},'elements':[{'tag':'action','actions':[{'tag':'button','text':{'tag':'plain_text','content':x},'value':{'card':9,'choice':i}} for i,x in enumerate(self.ask['options'])]}]}
   sender(body)
   request=api.im.v1.message.create.call_args.args[0]
   payload=json.loads(request.request_body.content)

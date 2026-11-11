@@ -7,7 +7,7 @@ from unittest.mock import Mock
 from super_agent.first_module import PlanningError
 from super_agent.knowledge import AccessContext, Scope
 from super_agent.planning_identity import DecisionEndpoint
-from resource_decision_bridge import candidate_question
+from resource_decision_bridge import candidate_question, ASK_TITLE
 from resource_lark_sender import ResourceLarkSender
 
 try:
@@ -40,7 +40,7 @@ class CardTests(unittest.TestCase):
         return ResourceLarkSender(self.api, **arguments)
 
     def body(self, card=9):
-        return {'header': {'title': {'tag': 'plain_text', 'content': self.question['text']}},
+        return {'header': {'title': {'tag': 'plain_text', 'content': ASK_TITLE}},
                 'elements': [{'tag': 'action', 'actions': [
                     {'tag': 'button', 'text': {'tag': 'plain_text', 'content': label},
                      'value': {'card': card, 'choice': index}}
@@ -68,6 +68,14 @@ class CardTests(unittest.TestCase):
                           dict(display_info={'can_do': '在终端协助写代码'}), dict(connection_ready=lambda: False)):
             with self.assertRaises(PlanningError):
                 self.sender(**overrides)(self.body())
+        self.api.im.v1.message.create.assert_not_called()
+
+    def test_a_card_titled_with_the_question_text_is_not_sent(self):
+        # The planning delivery titles the card with the fixed ask title; anything else is not our card.
+        body = self.body()
+        body['header']['title']['content'] = self.question['text']
+        with self.assertRaises(PlanningError):
+            self.sender()(body)
         self.api.im.v1.message.create.assert_not_called()
 
     def test_altered_body_is_not_sent(self):

@@ -1,6 +1,7 @@
 """Exact one-resource plain-text card sender, behind durable attempt ledger."""
 import hashlib,json
 from super_agent.first_module import PlanningError
+from resource_decision_bridge import ASK_TITLE
 
 class ResourceLarkSender:
     def __init__(self,api,*,endpoint,operator,chat,question,connection_ready,display_info=None,request_types=None):
@@ -15,7 +16,8 @@ class ResourceLarkSender:
             if type(card) is not int or not 1<=card<=9007199254740991:raise ValueError()
             actions=[{'tag':'button','text':{'tag':'plain_text','content':label},
                       'value':{'card':card,'choice':i}} for i,label in enumerate(self.question['options'])]
-            expected={'header':{'title':{'tag':'plain_text','content':self.question['text']}},
+            # The planning delivery names the card with the fixed ask title, as the live release does.
+            expected={'header':{'title':{'tag':'plain_text','content':ASK_TITLE}},
                       'elements':[{'tag':'action','actions':actions}]}
             if body!=expected:raise ValueError()
             from super_agent.resource_card_presentation import concise_resource_text

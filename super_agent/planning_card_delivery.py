@@ -53,7 +53,7 @@ class PlanningCardDelivery:
                 request.task_id,request.claim_id,question['id'],fingerprint,request.intent.source,
                 self.w.identity.endpoint,self.actor,card,'')
             # Exact local ask snapshot binds displayed choices to the question.
-            body={'header':{'title':{'tag':'plain_text','content':spec.question}},
+            body={'header':{'title':{'tag':'plain_text','content':ask['title']}},
                   'elements':[{'tag':'action','actions':[{'tag':'button',
                       'text':{'tag':'plain_text','content':label},
                       'value':{'card':card,'choice':i}} for i,label in enumerate(ask['options'])]}]}

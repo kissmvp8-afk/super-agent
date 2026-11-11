@@ -1,3 +1,4 @@
+from dataclasses import asdict
 import os
 from pathlib import Path
 import tempfile
@@ -5,6 +6,7 @@ import unittest
 from super_agent.command_inbox import CommandInbox,Source,VerifiedIntent
 from super_agent.first_module import PlanningIntake,PlanningError
 from super_agent.hermes_planning_handoff import HermesPlanningHandoff
+from super_agent.planning_identity import _digest
 
 class HandoffTests(unittest.TestCase):
     def setUp(self):
@@ -56,3 +58,39 @@ class HandoffTests(unittest.TestCase):
         with self.assertRaises(PlanningError):self.h.transfer_one(self.intent.command_id)
         self.h.enabled=True;self.h.excluded={self.intent.command_id}
         with self.assertRaises(PlanningError):self.h.transfer_one(self.intent.command_id)
+
+    # -- expected_digest: main's addition over the live planning-v4 transfer_one(command_id) ----------
+    def counts(self):
+        handoffs=self.target.db.execute("SELECT COUNT(*) FROM sqlite_master WHERE name='hermes_planning_handoffs'").fetchone()[0]
+        rows=self.target.db.execute('SELECT COUNT(*) FROM hermes_planning_handoffs').fetchone()[0] if handoffs else 0
+        return self.target.db.execute('SELECT COUNT(*) FROM planning_intake').fetchone()[0],rows
+    def test_a_wrong_expected_digest_fails_and_imports_nothing(self):
+        for wrong in ('0'*64,_digest({'another':'command'}),'not-a-digest','',_digest(asdict(self.intent))[:-1]+'0'):
+            with self.subTest(expected=wrong[:12]):
+                with self.assertRaises(PlanningError) as raised:self.h.transfer_one(self.intent.command_id,expected_digest=wrong)
+                self.assertIn('differs from explicitly selected policy',str(raised.exception))
+        self.assertEqual(self.counts(),(0,0))   # nothing reached the planning intake or the handoff ledger
+    def test_the_matching_expected_digest_imports_exactly_like_no_digest(self):
+        right=_digest(asdict(self.intent))
+        result=self.h.transfer_one(self.intent.command_id,expected_digest=right)
+        self.assertEqual(self.h.transfer_one(self.intent.command_id),result)   # same task, same answer on repeat
+        self.assertEqual(self.target.get(self.intent.command_id).intent.text,self.text)
+        self.assertEqual(self.counts(),(1,1))
+    def test_without_a_digest_it_behaves_exactly_like_the_live_transfer_one_command_id(self):
+        # What planning-v4 (live) returns and records for transfer_one(command_id): no digest argument at all.
+        result=self.h.transfer_one(self.intent.command_id)
+        request=self.target.get(self.intent.command_id)
+        self.assertEqual(result,{'task_id':request.task_id,'command_id':self.intent.command_id,'state':'awaiting_planning',
+            'hops':1,'max_hops':8,'original_preserved':True,'question_sent':False,'execution_verified':False})
+        row=self.target.db.execute('SELECT * FROM hermes_planning_handoffs').fetchone()
+        source_task=self.source.db.execute('SELECT task_id FROM planning_intake').fetchone()[0]
+        self.assertEqual(tuple(row),(self.intent.command_id,source_task,_digest(asdict(self.intent)),0,1,8,'authenticated_root_command'))
+        self.assertEqual(request.intent,self.intent)
+        # Passing None is the same as not passing it; both repeat idempotently.
+        self.assertEqual(self.h.transfer_one(self.intent.command_id,expected_digest=None),result)
+        self.assertEqual(self.counts(),(1,1))
+    def test_a_digest_is_checked_before_anything_is_written_even_for_a_repeat(self):
+        self.h.transfer_one(self.intent.command_id)
+        before=self.counts()
+        with self.assertRaises(PlanningError):self.h.transfer_one(self.intent.command_id,expected_digest='1'*64)
+        self.assertEqual(self.counts(),before)
