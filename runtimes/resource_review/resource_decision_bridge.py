@@ -55,9 +55,14 @@ def catalog_question(catalog, context, scope, candidate_id):
     return candidate_question(context, scope, candidate, analysis)
 
 
+# The fixed title of every planning ask, and therefore the header of the planning card body that
+# PlanningCardDelivery builds (ask['title']). It is not the question text.
+ASK_TITLE = '开发规划确认'
+
+
 def production_ask(question_id, task_id, candidate_id, question):
     key = 'resource-review:' + candidate_id
-    return {'title':'开发规划确认',
+    return {'title':ASK_TITLE,
         'text':f'任务：{task_id}\n事项：{key}\n原因：missing\n{question["text"]}\n已有依据：\n无已确认决定\n此处仅澄清规划，不批准执行。',
         'options':question['options'], 'key':'sa-planning-'+question_id,
         'about':'super-agent:planning:'+question_id}

@@ -27,7 +27,7 @@ from super_agent.planning_identity import DecisionEndpoint,_digest
 from super_agent.knowledge import Scope,AccessContext
 from super_agent.resource_catalog import ResourceCatalog
 from resource_lark_sender import ResourceLarkSender
-from resource_decision_bridge import ResourceDecisionVerifier
+from resource_decision_bridge import ResourceDecisionVerifier,ASK_TITLE
 from super_agent.planning_decisions import DecisionRequirement
 from super_agent.athena_production_transport import HubBindings
 from super_agent.athena_planning_assembly import AthenaPlanningAssembly
@@ -194,7 +194,7 @@ def _main(argv,resources):
    transports=HubBindings(runtime.hub_url,roles=roles,endpoint=endpoint,operator=pair['operator'],chat=pair['chat'],rule='resource-catalog-review',enabled=True)
    sender=ResourceLarkSender(api,endpoint=endpoint,operator=pair['operator'],chat=pair['chat'],question=question,connection_ready=lambda:ws._conn is not None,display_info=question.get('display_info'),request_types=sdk.request_types)
    def checked_send(body):
-    assert body['header']['title']['content']==question['text']
+    assert body['header']['title']['content']==ASK_TITLE
     assert [b['text']['content'] for b in body['elements'][0]['actions']]==question['options']
     return sender(body)
    spec=DecisionRequirement('resource-review:'+candidate,SCOPE,question['text'],tuple(question['options']))
