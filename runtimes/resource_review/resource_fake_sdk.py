@@ -12,12 +12,15 @@ rehearsal root, so a test or an operator decides every outcome:
   <root>/fake-sdk/clicks/*.json    {"choice": 0, "event_id": "..."}: the owner
                                    pressing a button on the last card sent
 
+Every access goes through the runtime's confined directory access, validated again
+at each use: a link or an open directory anywhere between the rehearsal root and
+these files ends the rehearsal instead of writing somewhere else.
+
 Never import this from production code paths: the driver chooses it only when
 the runtime is a rehearsal.
 """
 import json
 import os
-from pathlib import Path
 import time
 from types import SimpleNamespace
 
@@ -68,10 +71,9 @@ class FakeSDK:
     P2CardActionTriggerResponse = P2CardActionTriggerResponse
     request_types = REQUEST_TYPES
 
-    def __init__(self, root, *, app_id, tenant, chat, operator):
-        self.directory = Path(root) / 'fake-sdk'
-        self.directory.mkdir(mode=0o700, exist_ok=True)
-        (self.directory / 'clicks').mkdir(mode=0o700, exist_ok=True)
+    def __init__(self, runtime, *, app_id, tenant, chat, operator):
+        self.runtime = runtime
+        runtime.path('fake-sdk', 'clicks', create=True)   # validated; makes the folders if absent
         self.app_id, self.tenant, self.chat, self.operator = app_id, tenant, chat, operator
         self.listening = False
         sdk = self
@@ -89,20 +91,29 @@ class FakeSDK:
         self.listening = True
 
     # -- scripted outcomes ---------------------------------------------------
+    def _read(self, filename):
+        try:
+            descriptor = self.runtime.open_file(('fake-sdk',), filename, os.O_RDONLY)
+        except FileNotFoundError:
+            return None
+        with os.fdopen(descriptor, 'r', encoding='utf-8') as stream:
+            return stream.read()
+
     def mode(self):
-        path = self.directory / 'send-mode.json'
-        return json.loads(path.read_text())['mode'] if path.exists() else 'ok'
+        text = self._read('send-mode.json')
+        return json.loads(text)['mode'] if text is not None else 'ok'
 
     def sent(self):
-        path = self.directory / 'sent.jsonl'
-        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+        text = self._read('sent.jsonl')
+        return [json.loads(line) for line in text.splitlines()] if text else []
 
     def create(self, request):
         body = request.request_body
         number = len(self.sent()) + 1
         record = {'n': number, 'receive_id': body.receive_id, 'msg_type': body.msg_type,
                   'uuid': body.uuid, 'content': json.loads(body.content), 'message_id': 'om_rehearsal_%d' % number}
-        with open(self.directory / 'sent.jsonl', 'a', encoding='utf-8') as stream:
+        descriptor = self.runtime.open_file(('fake-sdk',), 'sent.jsonl', os.O_WRONLY | os.O_CREAT | os.O_APPEND)
+        with os.fdopen(descriptor, 'a', encoding='utf-8') as stream:
             stream.write(json.dumps(record, ensure_ascii=False) + '\n')
             stream.flush()
             os.fsync(stream.fileno())
@@ -159,12 +170,25 @@ class _Socket:
     def __init__(self, sdk, handler):
         self._sdk, self._handler, self._conn = sdk, handler, None
 
+    def _next_click(self):
+        """Take the next waiting click out of the folder, or None. Validated at every call."""
+        with self._sdk.runtime.directory('fake-sdk', 'clicks') as folder:
+            for name in sorted(os.listdir(folder)):
+                if not name.endswith('.json'):
+                    continue
+                descriptor = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=folder)
+                with os.fdopen(descriptor, 'r', encoding='utf-8') as stream:
+                    click = json.loads(stream.read())
+                os.rename(name, name[:-len('.json')] + '.delivered', src_dir_fd=folder, dst_dir_fd=folder)
+                return click
+        return None
+
     def start(self):
         self._conn = object()
-        clicks = self._sdk.directory / 'clicks'
         while True:
-            for path in sorted(clicks.glob('*.json')) if self._sdk.listening and self._sdk.sent() else ():
-                click = json.loads(path.read_text())
-                path.rename(path.with_suffix('.delivered'))
-                self._handler.callback(self._sdk.click_event(click))
+            if self._sdk.listening and self._sdk.sent():
+                click = self._next_click()
+                if click is not None:
+                    self._handler.callback(self._sdk.click_event(click))
+                    continue
             time.sleep(0.05)

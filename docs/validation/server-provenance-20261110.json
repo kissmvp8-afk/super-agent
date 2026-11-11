@@ -334,9 +334,11 @@
    "resource_review_runtime.py",
    "test_resource_card_selection.py",
    "test_resource_rehearsal.py",
+   "test_resource_rehearsal_confinement.py",
    "test_resource_review_card.py",
    "test_resource_review_recovery.py",
-   "test_resource_review_runtime.py"
+   "test_resource_review_runtime.py",
+   "test_resource_unsent_exhaustion.py"
   ]
  }
 }

@@ -62,7 +62,7 @@ def load_sdk(runtime,config,pair):
  """Production: the pinned SDK. Rehearsal: the in-process fake. Recovery needs neither."""
  if runtime.rehearsal:
   from resource_fake_sdk import FakeSDK
-  fake=FakeSDK(runtime.root,app_id=config['app_id'],tenant=config['tenant_key'],chat=pair['chat'],operator=pair['operator'])
+  fake=FakeSDK(runtime,app_id=config['app_id'],tenant=config['tenant_key'],chat=pair['chat'],operator=pair['operator'])
   return SimpleNamespace(lark=fake,response=fake.P2CardActionTriggerResponse,request_types=fake.request_types)
  assert version('lark-oapi')=='1.7.5'
  import lark_oapi as lark
@@ -72,8 +72,9 @@ def load_sdk(runtime,config,pair):
  logging.disable(logging.CRITICAL)
  return SimpleNamespace(lark=lark,response=P2CardActionTriggerResponse,request_types=None)
 
-def save(directory,name,data):
- fd=os.open(directory/name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+def save(runtime,candidate,name,data):
+ """Create a new file in the attempt directory, which is validated again right now."""
+ fd=runtime.open_file(('resource-reviews',candidate),name,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
  with os.fdopen(fd,'w') as f:json.dump(data,f);f.flush();os.fsync(f.fileno())
 
 def bump_hub(url):
@@ -90,35 +91,34 @@ def main(argv=None):
  rt.add_arguments(parser)
  args=parser.parse_args(argv)
  runtime=rt.from_arguments(args)
+ runtime.validate_layout()   # a link or an open directory anywhere in a rehearsal ends it here
  candidate=args.candidate
  # No arbitrary paths, no automatic retry of a send, no queue-wide send loop.
  if not re.fullmatch('[0-9a-f]{64}',candidate):raise ValueError('candidate')
  if sum((args.resume_sent,args.send_unsent,args.recover_commit))>1:raise ValueError('one mode only')
  existing=args.resume_sent or args.send_unsent or args.recover_commit
- parent=runtime.reviews
- parent.mkdir(mode=0o700,exist_ok=True)
+ parent=runtime.path('resource-reviews',create=True)
  st=parent.lstat()
  assert stat.S_ISDIR(st.st_mode) and st.st_uid==os.getuid() and stat.S_IMODE(st.st_mode)==0o700
- attempt=parent/candidate
- state=runtime.state
- config=rt.load_config(runtime);pair=json.loads(rt.protected_text(state/'owner-pairing.json'))
+ attempt=runtime.path('resource-reviews',candidate) if existing else parent/candidate
+ config=rt.load_config(runtime);pair=json.loads(runtime.read_protected(('state',),'owner-pairing.json'))
  assert pair['kind']=='user_confirmed_installation' and pair['platform_cross_app_user_id_verified'] is False
  owner=Source(**pair['owner']);endpoint=DecisionEndpoint(**pair['endpoint'])
  assert endpoint.app_id==config['app_id'] and endpoint.tenant_id==config['tenant_key'] and pair['operator']==config['owner_open_id'] and pair['chat']==config['chat_id']
  if existing:
   assert attempt.is_dir() and (attempt/"authorization.json").is_file()
- lock=os.open(state/'listener.lock',os.O_WRONLY|os.O_CREAT|os.O_NOFOLLOW,0o600);fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+ lock=runtime.open_lock(('state',),'listener.lock');fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
  # Checked under the lock: an operator closes an attempt only while holding it.
  if (attempt/RETIREMENT).exists() or (attempt/RETIREMENT).is_symlink():raise ValueError('attempt retired')
  catalog_context=AccessContext('owner-local','installation-owner',frozenset([SCOPE]))
  if args.recover_commit:
   # Ledgers only. The catalog verifier re-authenticates the recorded answer;
   # nothing is sent, no secret is read and no connection is opened.
-  recover_commit(attempt,runtime.catalog,owner=owner,endpoint=endpoint,operator=pair['operator'],context=catalog_context,scope=SCOPE,candidate_id=candidate)
+  recover_commit(runtime.path('resource-reviews',candidate),runtime.catalog,owner=owner,endpoint=endpoint,operator=pair['operator'],context=catalog_context,scope=SCOPE,candidate_id=candidate)
   print('ATHENA_RESOURCE_REVIEW_COMMIT_RECOVERED_NO_SEND',flush=True)
   return
  if runtime.hub_db is None and not args.resume_sent:raise ValueError('hub database required to send')
- roles=json.loads(rt.protected_text(runtime.role_credentials))
+ roles=json.loads(runtime.read_protected(('hub',),'role-credentials.json'))
  assert roles['worker']['name']=='planning' and roles['channel']['name']=='athena' and roles['source']['name']=='local'
  sdk=load_sdk(runtime,config,pair);lark=sdk.lark
  catalog=ResourceCatalog(runtime.catalog)
@@ -128,12 +128,16 @@ def main(argv=None):
  # Create the lifetime directory only after the listener lock and the candidate
  # checks passed: a failed precondition must not consume the candidate's one
  # send. An existing directory makes this fail, so nothing is ever sent twice.
- if not existing:attempt.mkdir(mode=0o700)
+ if not existing:attempt=runtime.path('resource-reviews',candidate,create=True,exclusive=True)
  if existing:
-  prior=json.loads(rt.protected_text(attempt/'authorization.json'))
+  prior=json.loads(runtime.read_protected(('resource-reviews',candidate),'authorization.json'))
   assert prior['candidate_id']==candidate and prior['question']==question
- else:save(attempt,'authorization.json',{'origin':'user_authorized_resource_review_queue','candidate_id':candidate,'question':question,'no_development':True,'single_send':True})
- secret=rt.protected_text(config['secret_path'])
+ else:save(runtime,candidate,'authorization.json',{'origin':'user_authorized_resource_review_queue','candidate_id':candidate,'question':question,'no_development':True,'single_send':True})
+ # The ledger is reopened by path for every callback: pin the attempt directory so a
+ # swap of its name for a link after this point cannot redirect those writes.
+ attempt_handle=runtime.directory_fd('resource-reviews',candidate)
+ ledger=runtime.pinned(attempt_handle,attempt)/'planning.db'
+ secret=runtime.read_secret(config['secret_path'])
  api=lark.Client.builder().app_id(config['app_id']).app_secret(secret).domain(lark.LARK_DOMAIN).log_level(lark.LogLevel.ERROR).build()
  ready=threading.Event();shared={};outcome={'code':0}
  def callback(event):
@@ -168,7 +172,7 @@ def main(argv=None):
     assert [b['text']['content'] for b in body['elements'][0]['actions']]==question['options']
     return sender(body)
    spec=DecisionRequirement('resource-review:'+candidate,SCOPE,question['text'],tuple(question['options']))
-   assembly=AthenaPlanningAssembly(attempt/'planning.db',owner=owner,endpoint=endpoint,operator=pair['operator'],chat=pair['chat'],command_bot=pair['command_bot_open_id'],confirmation_reference=pair['confirmation_reference'],authority=pair['authority'],command_verifier=NoRawCommandAPI(),requirements=[spec],askable_keys=[spec.key],decision_options={spec.key:{0,1,2}},worker_client=transports.worker,channel_client=transports.channel,send_sdk=checked_send,rule_name='resource-catalog-review',source_name='local',initial_event_types=['planning.start'],excluded_cards=config['excluded_cards'],enabled=True)
+   assembly=AthenaPlanningAssembly(ledger,owner=owner,endpoint=endpoint,operator=pair['operator'],chat=pair['chat'],command_bot=pair['command_bot_open_id'],confirmation_reference=pair['confirmation_reference'],authority=pair['authority'],command_verifier=NoRawCommandAPI(),requirements=[spec],askable_keys=[spec.key],decision_options={spec.key:{0,1,2}},worker_client=transports.worker,channel_client=transports.channel,send_sdk=checked_send,rule_name='resource-catalog-review',source_name='local',initial_event_types=['planning.start'],excluded_cards=config['excluded_cards'],enabled=True)
    intent=Intent('resource-review-'+candidate,owner,'user-authorized-resource-review-'+candidate,'用户要求本人审核资源候选并选择入库、拒绝或稍后看；仅记录资源选择，不触发开发或模型。')
    class DirectTestHandoff:
     target=assembly.workbench.intake
@@ -213,7 +217,7 @@ def main(argv=None):
      active.prepare();active.publish_question()
     chosen['card']=select_card(selector,delay=0.05 if runtime.rehearsal else SELECT_DELAY)
     result=active.send_one()
-    save(attempt,'delivery-status.json',{'status':result['status'],'card':result['card'],'question':spec.question,'options':list(spec.options),'business_execution':False})
+    save(runtime,candidate,'delivery-status.json',{'status':result['status'],'card':result['card'],'question':spec.question,'options':list(spec.options),'business_execution':False})
     print('ATHENA_RESOURCE_REVIEW_ONE_CARD_SENT_AND_BOUND',flush=True)
     if runtime.rehearsal:lark.mark_listening()
    if ready.wait(runtime.listen_seconds):
@@ -223,7 +227,10 @@ def main(argv=None):
     verifier=ResourceDecisionVerifier(db,owner_source=owner,endpoint=asdict(endpoint),operator_open_id=pair['operator'],catalog_actor_id='installation-owner',catalog_tenant_id='owner-local')
     decided=ResourceCatalog(runtime.catalog,decision_verifier=verifier);verifier.attach_catalog(decided)
     # Same idempotent step that --recover-commit repeats after a crash here.
-    try:commit_decision(db,decided,catalog_context,SCOPE,candidate,attempt,after_catalog=lambda:fault_exit('before-marker'))
+    # The attempt directory is validated again now: the click may have taken minutes.
+    try:
+     with runtime.directory('resource-reviews',candidate) as attempt_fd:
+      commit_decision(db,decided,catalog_context,SCOPE,candidate,runtime.path('resource-reviews',candidate),after_catalog=lambda:fault_exit('before-marker'),directory_fd=attempt_fd)
     finally:decided.close()
     print('ATHENA_RESOURCE_REVIEW_PLANNING_RESUMED_NO_EXECUTION',flush=True)
     # Let SDK return its callback ACK before process cleanup.

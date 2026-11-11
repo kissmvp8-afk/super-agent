@@ -1,8 +1,11 @@
-"""Operator closure of one blocked review attempt. Never sends or resends.
+"""Operator closure of one blocked or unsent review attempt. Never sends or resends.
 
-A blocked attempt (unknown send, unconfirmed forwarding, damaged ledger) stops
-the whole queue, because only one card may be outstanding. After checking what
-actually happened, an operator records that conclusion here. The attempt's
+A blocked attempt (unknown send, unconfirmed forwarding, damaged ledger, or an
+unsent attempt whose retries are spent) stops the whole queue, because only one
+card may be outstanding. An unsent attempt (question published, nothing ever sent)
+may also be closed before its retries run out, but only while the ledger still
+proves that nothing was sent. After checking what actually happened, an operator
+records that conclusion here. The attempt's
 directory and ledgers stay untouched as evidence; a marker is added beside
 them. The candidate is never queued again by itself: its lifetime directory
 remains, so the supervisor moves on to the next candidate.
@@ -27,15 +30,12 @@ import resource_review_supervisor as supervisor
 
 
 @contextmanager
-def _exclusive(path):
+def _exclusive(open_lock):
     """Hold a lock file exclusively or fail at once; never wait and never create directories."""
-    path = Path(path)
-    if not path.parent.is_dir():
-        raise ReviewCommitError('lock directory missing: runtime layout not as expected')
     try:
-        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-    except OSError:
-        raise ReviewCommitError('lock file unavailable') from None
+        descriptor = open_lock()
+    except rt.RuntimeConfigError:
+        raise ReviewCommitError('lock file unavailable: runtime layout not as expected') from None
     try:
         try:
             fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -46,14 +46,30 @@ def _exclusive(path):
         os.close(descriptor)
 
 
-def retire(catalog, context, scope, root, candidate_id, *, operator, evidence, now=None):
-    """Mark one blocked attempt as closed. Only a blocked attempt qualifies.
+def _layout(runtime, root):
+    """The runtime to use: the caller's, or the strict rehearsal layout implied by root."""
+    if runtime is not None:
+        return runtime
+    root = Path(root)
+    if root.name != 'resource-reviews':
+        raise ReviewCommitError('the attempts directory must be called resource-reviews')
+    return rt.Runtime(root.parent, Path('/nonexistent/catalog'), 'http://127.0.0.1:1', None, True)
 
-    The supervisor lock (root/supervisor.lock) and the sender lock
-    (root/../state/listener.lock) must both be free for the whole check and
-    write. A send that is still in flight holds the sender lock, so it cannot
-    be skipped by closing its attempt; and no child can start while the marker
-    is being written, because the driver re-checks for it after taking the lock.
+
+def retire(catalog, context, scope, root, candidate_id, *, operator, evidence, now=None, runtime=None):
+    """Mark one attempt as closed. Only a blocked, or provably unsent, attempt qualifies.
+
+    The supervisor lock (resource-reviews/supervisor.lock) and the sender lock
+    (state/listener.lock) must both be free for the whole check and write. A send
+    that is still in flight holds the sender lock, so it cannot be skipped by
+    closing its attempt; and no child can start while the marker is being written,
+    because the driver re-checks for it after taking the lock.
+
+    Every directory is reached through the runtime's confined access, validated at
+    this call: in a rehearsal a link anywhere on the way (resource-reviews, state,
+    hub, the attempt itself) refuses the closure and writes nothing. Without a
+    runtime, root is taken to be <rehearsal root>/resource-reviews and is held to
+    the same rules.
     """
     if not isinstance(candidate_id, str) or not re.fullmatch('[0-9a-f]{64}', candidate_id):
         raise ReviewCommitError('exact candidate required')
@@ -61,29 +77,42 @@ def retire(catalog, context, scope, root, candidate_id, *, operator, evidence, n
         if (not isinstance(value, str) or not value.strip() or len(value) > limit
                 or any(ord(character) < 32 and character != '\n' for character in value)):
             raise ReviewCommitError('operator and evidence text required')
-    root = Path(root)
-    directory = root / candidate_id
-    if directory.is_symlink() or not directory.is_dir():
-        raise ReviewCommitError('no attempt directory for this candidate')
-    with _exclusive(root / 'supervisor.lock'), _exclusive(root.parent / 'state' / 'listener.lock'):
-        return _retire_locked(catalog, context, scope, directory, candidate_id, operator, evidence, now)
+    runtime = _layout(runtime, root)
+    try:
+        runtime.validate_layout()
+        with runtime.directory('resource-reviews', candidate_id):
+            pass   # a real, private attempt directory of ours
+    except rt.RuntimeConfigError:
+        raise ReviewCommitError('no attempt directory for this candidate, or the layout is not safe') from None
+    with _exclusive(lambda: runtime.open_lock(('resource-reviews',), 'supervisor.lock')), \
+            _exclusive(lambda: runtime.open_lock(('state',), 'listener.lock')):
+        return _retire_locked(catalog, context, scope, runtime, candidate_id, operator, evidence, now)
 
 
-def _retire_locked(catalog, context, scope, directory, candidate_id, operator, evidence, now):
+def _retire_locked(catalog, context, scope, runtime, candidate_id, operator, evidence, now):
     try:
         state = catalog.get(context, scope, candidate_id)['state']
     except LookupError:
         raise ReviewCommitError('candidate not visible') from None
-    status = supervisor.classify(directory, state)
-    if status != 'blocked':
-        # done/retired need nothing; resume/commit recover by themselves.
-        raise ReviewCommitError('only a blocked attempt may be retired (currently %s)' % status)
-    value = {'status': 'retired_no_resend', 'candidate_id': candidate_id,
-             'resource_state_at_retirement': state, 'operator': operator.strip(),
-             'evidence': evidence.strip(),
-             'retired_at': (now or datetime.now(timezone.utc)).isoformat()}
-    publish_marker(directory, RETIREMENT, value)
-    return value
+    try:
+        # Validated again under the locks: this is the directory that will be written.
+        with runtime.directory('resource-reviews', candidate_id) as handle:
+            directory = runtime.path('resource-reviews', candidate_id)
+            status = supervisor.classify(directory, state)
+            if status not in ('blocked', 'unsent'):
+                # done/retired need nothing; resume/commit recover by themselves.
+                raise ReviewCommitError('only a blocked or unsent attempt may be retired (currently %s)' % status)
+            if status == 'unsent' and not supervisor.provably_unsent(directory):
+                raise ReviewCommitError('the ledger does not prove that nothing was sent')
+            value = {'status': 'retired_no_resend', 'candidate_id': candidate_id,
+                     'resource_state_at_retirement': state, 'operator': operator.strip(),
+                     'evidence': evidence.strip(), 'closed_from': status,
+                     'unsent_failures': supervisor.unsent_failures(directory),
+                     'retired_at': (now or datetime.now(timezone.utc)).isoformat()}
+            publish_marker(directory, RETIREMENT, value, directory_fd=handle)
+            return value
+    except rt.RuntimeConfigError:
+        raise ReviewCommitError('the attempt directory is not safe to use') from None
 
 
 def main(arguments=None):
@@ -103,7 +132,7 @@ def main(arguments=None):
         return 1
     try:
         retire(catalog, context, scope, runtime.reviews, options.candidate,
-               operator=options.operator, evidence=options.evidence)
+               operator=options.operator, evidence=options.evidence, runtime=runtime)
     except Exception:
         print('RESOURCE_REVIEW_RETIRE_REFUSED', file=sys.stderr)
         return 1

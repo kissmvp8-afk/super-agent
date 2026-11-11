@@ -71,55 +71,72 @@ def choice_already_accepted(planning_db):
         return False
 
 
-def publish_marker(directory, name, value):
+def _open_directory(directory):
+    try:
+        return os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except OSError:
+        raise ReviewCommitError('attempt directory unavailable') from None
+
+
+def publish_marker(directory, name, value, *, directory_fd=None):
     """Durably create directory/name with exactly this JSON value.
 
     The complete file appears atomically or not at all. An existing marker is
     accepted only when it already holds the same value and is never replaced.
+    Everything is done relative to one open directory descriptor, so the
+    directory cannot be swapped for a link between the steps. Pass directory_fd
+    when the caller already holds a validated descriptor.
     """
-    directory = Path(directory)
     text = json.dumps(value, ensure_ascii=False, sort_keys=True)
-    target = directory / name
-    temporary = directory / ('.%s.%s.tmp' % (name, secrets.token_hex(8)))
-    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    own = directory_fd is None
+    handle = _open_directory(directory) if own else directory_fd
+    temporary = '.%s.%s.tmp' % (name, secrets.token_hex(8))
     try:
-        with os.fdopen(descriptor, 'w', encoding='utf-8') as stream:
-            stream.write(text)
-            stream.flush()
-            os.fsync(stream.fileno())
+        descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600,
+                             dir_fd=handle)
         try:
-            os.link(temporary, target, follow_symlinks=False)
-        except FileExistsError:
-            if read_marker(directory, name) != value:
-                raise ReviewCommitError('conflicting marker already present') from None
-        handle = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
-        try:
+            with os.fdopen(descriptor, 'w', encoding='utf-8') as stream:
+                stream.write(text)
+                stream.flush()
+                os.fsync(stream.fileno())
+            try:
+                os.link(temporary, name, src_dir_fd=handle, dst_dir_fd=handle, follow_symlinks=False)
+            except FileExistsError:
+                if read_marker(directory, name, directory_fd=handle) != value:
+                    raise ReviewCommitError('conflicting marker already present') from None
             os.fsync(handle)
         finally:
-            os.close(handle)
+            os.unlink(temporary, dir_fd=handle)
     finally:
-        os.unlink(temporary)
+        if own:
+            os.close(handle)
 
 
-def read_marker(directory, name):
+def read_marker(directory, name, *, directory_fd=None):
     """Return a marker's JSON object, None when absent; raise when unreadable."""
+    own = directory_fd is None
+    handle = _open_directory(directory) if own else directory_fd
     try:
-        descriptor = os.open(Path(directory) / name, os.O_RDONLY | os.O_NOFOLLOW)
-    except FileNotFoundError:
-        return None
-    except OSError:
-        raise ReviewCommitError('unreadable marker') from None
-    try:
-        with os.fdopen(descriptor, 'r', encoding='utf-8') as stream:
-            value = json.loads(stream.read(65537))
-    except (OSError, ValueError):
-        raise ReviewCommitError('unreadable marker') from None
+        try:
+            descriptor = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=handle)
+        except FileNotFoundError:
+            return None
+        except OSError:
+            raise ReviewCommitError('unreadable marker') from None
+        try:
+            with os.fdopen(descriptor, 'r', encoding='utf-8') as stream:
+                value = json.loads(stream.read(65537))
+        except (OSError, ValueError):
+            raise ReviewCommitError('unreadable marker') from None
+    finally:
+        if own:
+            os.close(handle)
     if type(value) is not dict:
         raise ReviewCommitError('unreadable marker')
     return value
 
 
-def commit_decision(planning_db, catalog, context, scope, candidate_id, directory, *, after_catalog=None):
+def commit_decision(planning_db, catalog, context, scope, candidate_id, directory, *, after_catalog=None, directory_fd=None):
     """Record the answered choice in the catalog, then publish the completion.
 
     catalog must carry the trusted ResourceDecisionVerifier for planning_db.
@@ -138,7 +155,7 @@ def commit_decision(planning_db, catalog, context, scope, candidate_id, director
         raise ReviewCommitError('catalog state differs from the recorded answer')
     if after_catalog is not None:
         after_catalog()   # rehearsal fault injection point; never set in production
-    publish_marker(directory, COMPLETION, {
+    publish_marker(directory, COMPLETION, directory_fd=directory_fd, value={
         'status': 'decision_recorded', 'resource_state': decided['state'],
         'candidate_id': candidate_id, 'execution_verified': False, 'question_sent_once': True})
     return decided
@@ -159,6 +176,8 @@ def recover_commit(directory, catalog_path, *, owner, endpoint, operator, contex
     directory = Path(directory)
     if directory.name != candidate_id:
         raise ReviewCommitError('review directory does not belong to the candidate')
+    if (directory / 'planning.db').is_symlink():
+        raise ReviewCommitError('planning ledger must not be a link')
     try:
         planning = sqlite3.connect((directory / 'planning.db').resolve().as_uri() + '?mode=ro', uri=True)
     except sqlite3.Error:

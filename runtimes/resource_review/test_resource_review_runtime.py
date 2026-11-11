@@ -144,5 +144,133 @@ class RehearsalConfigTests(unittest.TestCase):
             rt.load_config(self.runtime)
 
 
+class ConfinedAccessTests(unittest.TestCase):
+    """Runtime.directory / path / open_file / read_protected / open_lock / validate_layout."""
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.base = Path(self.temporary.name)
+        self.root = self.base / 'root'
+        self.root.mkdir(mode=0o700)
+        for name in ('state', 'hub', 'resource-reviews'):
+            (self.root / name).mkdir(mode=0o700)
+        self.outside = self.base / 'outside'
+        self.outside.mkdir(mode=0o700)
+        self.runtime = rt.Runtime(self.root, self.base / 'c.sqlite', 'http://127.0.0.1:4555', None, True)
+
+    def refused(self, *names, **options):
+        with self.assertRaises(rt.RuntimeConfigError):
+            self.runtime.directory_fd(*names, **options)
+
+    def test_real_private_directories_are_opened_at_every_depth(self):
+        (self.root / 'resource-reviews' / 'a').mkdir(mode=0o700)
+        for names in ((), ('state',), ('resource-reviews', 'a')):
+            with self.runtime.directory(*names) as descriptor:
+                self.assertTrue(os.fstat(descriptor).st_mode)
+        self.assertEqual(self.runtime.path('resource-reviews', 'a'), (self.root / 'resource-reviews' / 'a').resolve())
+
+    def test_a_link_at_any_level_is_refused(self):
+        (self.root / 'resource-reviews' / 'real').mkdir(mode=0o700)
+        (self.root / 'state' / 'via').symlink_to(self.outside)
+        (self.root / 'resource-reviews' / 'attempt').symlink_to(self.outside)
+        (self.root / 'hub').rmdir()
+        (self.root / 'hub').symlink_to(self.outside)
+        for names in (('hub',), ('state', 'via'), ('resource-reviews', 'attempt'), ('hub', 'deeper')):
+            with self.subTest(names=names):
+                self.refused(*names)
+                with self.assertRaises(rt.RuntimeConfigError):
+                    self.runtime.path(*names)
+
+    def test_the_root_itself_may_not_be_a_link(self):
+        alias = self.base / 'alias'
+        alias.symlink_to(self.root)
+        linked = rt.Runtime(alias, self.runtime.catalog, self.runtime.hub_url, None, True)
+        with self.assertRaises(rt.RuntimeConfigError):
+            linked.directory_fd('state')
+        with self.assertRaises(rt.RuntimeConfigError):
+            linked.validate_layout()
+
+    def test_directories_open_to_group_or_others_or_missing_are_refused(self):
+        os.chmod(self.root / 'hub', 0o750)
+        self.refused('hub')
+        os.chmod(self.root / 'hub', 0o700)
+        os.chmod(self.root, 0o755)
+        self.refused('state')
+        os.chmod(self.root, 0o700)
+        self.refused('absent')
+        self.refused('state', '..')
+        self.refused('a/b')
+        self.refused('')
+
+    def test_create_makes_private_levels_and_exclusive_refuses_an_existing_one(self):
+        created = self.runtime.path('resource-reviews', 'new', create=True, exclusive=True)
+        self.assertEqual(os.stat(created).st_mode & 0o777, 0o700)
+        self.refused('resource-reviews', 'new', create=True, exclusive=True)
+        self.runtime.path('resource-reviews', 'new', create=True)   # not exclusive: fine
+        (self.root / 'resource-reviews' / 'planted').symlink_to(self.outside)
+        self.refused('resource-reviews', 'planted', create=True, exclusive=True)
+        self.assertEqual(list(self.outside.iterdir()), [])
+
+    def test_files_are_never_followed_and_protected_reads_check_mode_and_owner(self):
+        good = self.root / 'state' / 'good'
+        good.write_text('value')
+        os.chmod(good, 0o600)
+        self.assertEqual(self.runtime.read_protected(('state',), 'good'), 'value')
+        os.chmod(good, 0o644)
+        with self.assertRaises(rt.RuntimeConfigError):
+            self.runtime.read_protected(('state',), 'good')
+        (self.outside / 'secret').write_text('outside')
+        os.chmod(self.outside / 'secret', 0o600)
+        (self.root / 'state' / 'link').symlink_to(self.outside / 'secret')
+        with self.assertRaises(rt.RuntimeConfigError):
+            self.runtime.read_protected(('state',), 'link')
+        with self.assertRaises(rt.RuntimeConfigError):
+            self.runtime.read_protected(('state',), '../hub/x')
+
+    def test_open_lock_creates_inside_and_refuses_outside(self):
+        descriptor = self.runtime.open_lock(('state',), 'listener.lock')
+        os.close(descriptor)
+        self.assertTrue((self.root / 'state' / 'listener.lock').exists())
+        (self.root / 'hub').rmdir()
+        (self.root / 'hub').symlink_to(self.outside)
+        with self.assertRaises(rt.RuntimeConfigError):
+            self.runtime.open_lock(('hub',), 'x.lock')
+        self.assertEqual(list(self.outside.iterdir()), [])
+
+    def test_validate_layout_checks_every_standing_directory(self):
+        self.runtime.validate_layout()
+        for name in ('state', 'hub', 'resource-reviews', 'fake-sdk'):
+            with self.subTest(name=name):
+                link = self.root / name
+                saved = None
+                if link.exists():
+                    saved = self.base / (name + '.saved')
+                    link.rename(saved)
+                link.symlink_to(self.outside)
+                with self.assertRaises(rt.RuntimeConfigError):
+                    self.runtime.validate_layout()
+                link.unlink()
+                if saved:
+                    saved.rename(link)
+        self.runtime.validate_layout()
+
+    def test_a_held_descriptor_keeps_pointing_at_the_validated_directory(self):
+        # Once validated and opened, replacing the name by a link cannot redirect the writes.
+        import resource_review_commit as commit
+        (self.root / 'resource-reviews' / 'a').mkdir(mode=0o700)
+        with self.runtime.directory('resource-reviews', 'a') as handle:
+            (self.root / 'resource-reviews' / 'a').rename(self.root / 'resource-reviews' / 'moved')
+            (self.root / 'resource-reviews' / 'a').symlink_to(self.outside)
+            commit.publish_marker(self.root / 'resource-reviews' / 'a', 'marker.json', {'x': 1}, directory_fd=handle)
+        self.assertEqual(list(self.outside.iterdir()), [])
+        self.assertEqual((self.root / 'resource-reviews' / 'moved' / 'marker.json').exists(), True)
+
+    def test_production_keeps_plain_paths_and_runs_no_confinement(self):
+        production = rt.Runtime(rt.PRODUCTION_ROOT, rt.PRODUCTION_CATALOG, rt.PRODUCTION_HUB_URL, None, False)
+        production.validate_layout()   # nothing to validate, and nothing touched
+        self.assertEqual(production.path('resource-reviews', 'a'), rt.PRODUCTION_ROOT / 'resource-reviews' / 'a')
+
+
 if __name__ == '__main__':
     unittest.main()

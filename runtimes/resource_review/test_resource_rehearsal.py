@@ -48,8 +48,7 @@ class SendAndAnswerTests(unittest.TestCase):
     def test_a_click_from_someone_else_decides_nothing(self):
         r = Rehearsal(self)
         first = r.candidates[0]
-        (r.sdk).mkdir(parents=True, exist_ok=True)
-        (r.sdk / 'clicks').mkdir(exist_ok=True)
+        r._private_directories('fake-sdk', 'clicks')
         (r.sdk / 'clicks' / 'stranger.json').write_text('{"choice": 0, "event_id": "stranger", "operator": "ou_stranger"}')
         done = r.driver(first, listen=2)
         self.assertIn('CALLBACK_REJECTED', done.stdout)
@@ -268,7 +267,7 @@ class ProjectionChangeTests(unittest.TestCase):
         self.assertEqual(recovered.returncode, 0, recovered.stdout + recovered.stderr)
         self.assertEqual((r.catalog_state(first), len(r.sent())), ('selected', 1))
 
-    def test_supervisor_retries_a_bounded_number_of_times_then_blocks(self):
+    def test_supervisor_retries_a_bounded_number_of_times_then_blocks(self):   # see test_resource_unsent_exhaustion for what follows
         r = Rehearsal(self)
         first = r.candidates[0]
         run = r.supervisor(cycles=7, interval=0.05, listen=1, fault='projection-change-always')
@@ -276,12 +275,9 @@ class ProjectionChangeTests(unittest.TestCase):
         self.assertEqual(run.stdout.count('CARD_NOT_SELECTED_UNSENT'), 4)   # one send, three bounded retries
         self.assertIn('RESOURCE_QUEUE_UNSENT', run.stdout)
         self.assertIn('RESOURCE_QUEUE_BLOCKED', run.stdout)
-        self.assertEqual((r.sent(), r.read_classification(first)), ([], 'unsent'))
-        # A fresh supervisor run (the fault is gone) completes the same attempt: no directory was removed.
-        r.click(0)
-        later = r.supervisor(cycles=3, listen=20)
-        self.assertEqual(later.returncode, 0, later.stdout + later.stderr)
-        self.assertEqual((r.catalog_state(first), len(r.sent())), ('selected', 1))
+        # The retries are spent and on record in the attempt: it is blocked, not unsent, from now on.
+        self.assertEqual((r.sent(), r.read_classification(first)), ([], 'blocked'))
+        self.assertTrue(r.attempt(first).is_dir())   # nothing was removed
 
     def test_the_state_the_old_driver_left_behind_is_blocked_and_refused(self):
         # c5c8234 moved the ledger phase BEFORE selecting the card, so a failed

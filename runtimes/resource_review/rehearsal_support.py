@@ -179,13 +179,20 @@ class Rehearsal:
         return subprocess.run(command, capture_output=True, text=True, timeout=60, env=self.environment(), cwd=REPOSITORY)
 
     # -- scripted owner and platform ----------------------------------------
+    def _private_directories(self, *names):
+        """The rehearsal's own folders, private like the ones the programs create."""
+        directory = self.root
+        for name in names:
+            directory = directory / name
+            directory.mkdir(mode=0o700, exist_ok=True)
+        return directory
+
     def click(self, choice, name='click'):
-        directory = self.sdk / 'clicks'
-        directory.mkdir(parents=True, exist_ok=True)
+        directory = self._private_directories('fake-sdk', 'clicks')
         (directory / (name + '.json')).write_text(json.dumps({'choice': choice, 'event_id': 'rehearsal-event-' + name}))
 
     def send_mode(self, mode):
-        self.sdk.mkdir(parents=True, exist_ok=True)
+        self._private_directories('fake-sdk')
         (self.sdk / 'send-mode.json').write_text(json.dumps({'mode': mode}))
 
     def sent(self):

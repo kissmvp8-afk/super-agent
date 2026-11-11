@@ -387,6 +387,49 @@ class QueueOrderTests(Fixture):
         self.assertIn('--rehearsal', command)
 
 
+class UnsentExhaustionTests(Fixture):
+    """The retry count lives in the attempt directory, so no restart can reset it."""
+
+    def unsent_attempt(self, candidate, failures=0):
+        directory = self.root / candidate
+        directory.mkdir(mode=0o700)
+        database = sqlite3.connect(directory / 'planning.db')
+        database.executescript(
+            'CREATE TABLE athena_active_task(phase);CREATE TABLE planning_card_send_attempts(state);'
+            'CREATE TABLE planning_answers(value);CREATE TABLE planning_identity_bindings(id);')
+        database.execute("INSERT INTO athena_active_task VALUES ('question_acknowledged')")
+        database.commit()
+        database.close()
+        for number in range(1, failures + 1):
+            (directory / ('unsent-failure-%d.json' % number)).write_text('{}')
+        return directory
+
+    def test_retries_are_available_until_three_failures_are_on_record(self):
+        for failures, expected in ((0, 'unsent'), (1, 'unsent'), (2, 'unsent'), (3, 'blocked'), (4, 'blocked')):
+            with self.subTest(failures=failures):
+                self.setUp()
+                candidate = self.propose('owner/one')
+                self.unsent_attempt(candidate, failures)
+                self.assertEqual(self.status(candidate), expected)
+                self.assertEqual(self.action(), (expected, candidate))
+
+    def test_only_regular_files_with_the_exact_name_count(self):
+        candidate = self.propose('owner/one')
+        directory = self.unsent_attempt(candidate, 2)
+        (directory / 'unsent-failure-x.json').write_text('{}')
+        (directory / 'unsent-failure-3.json.bak').write_text('{}')
+        (directory / 'unsent-failure-9.json').symlink_to(directory / 'planning.db')
+        (directory / 'unsent-failure-5.json').mkdir()
+        self.assertEqual(self.status(candidate), 'unsent')
+
+    def test_an_exhausted_attempt_stays_blocked_in_a_fresh_supervisor_process(self):
+        candidate = self.propose('owner/one')
+        self.unsent_attempt(candidate, 3)
+        # No in-memory failure counts at all: a new process knows only the directory.
+        self.assertEqual(self.action(failures={}), ('blocked', candidate))
+        self.assertEqual(self.action(failures=None), ('blocked', candidate))
+
+
 class SettledRepositoryTests(Fixture):
     def test_decided_candidate_is_never_queued_again(self):
         # The historical one-card review left no queue directory behind.

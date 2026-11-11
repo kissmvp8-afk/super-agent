@@ -11,7 +11,10 @@ awaiting the owner. Each directory is classified from durable ledgers only:
 - resume    card delivered, no answer yet: listen again for that same card
 - unsent    question published, card selection failed, and the ledger proves the
             send was never started (no attempt, binding or answer): select and
-            send again, a bounded number of times per run; after that, blocked
+            send again. Each failed retry is recorded in the attempt directory
+            (unsent-failure-N.json); with UNSENT_RETRY_LIMIT on record the attempt
+            is blocked, in this process and in every later one. An operator can
+            close it with resource_review_retire.py; nothing is deleted to resend.
 - commit    answer recorded locally but the catalog/completion step did not
             finish: repeat that local step, with no listener and no send
 - blocked   anything else, including an unknown send or forwarding outcome
@@ -35,9 +38,14 @@ from resource_review_commit import COMPLETION, RETIREMENT, ReviewCommitError, re
 from resource_review_queue import pending_reviews
 import resource_review_runtime as rt
 
-# Failed child runs this process tolerates per action before it stops asking.
-# A commit is idempotent and sends nothing, but a repeated failure needs a person.
-RETRY_LIMIT = {'commit': 1, 'unsent': 3}
+# Failed retries of an unsent attempt are counted by files in its own directory,
+# so no restart gives it fresh retries.
+UNSENT_RETRY_LIMIT = 3
+FAILURE_FILE = re.compile(r'unsent-failure-([1-9][0-9]*)\.json\Z')
+# Failed child runs this process tolerates per action before it stops asking. A
+# commit is idempotent and sends nothing, but a repeated failure needs a person.
+# For 'unsent' this is only a backstop for a failure that could not be recorded.
+RETRY_LIMIT = {'commit': 1, 'unsent': UNSENT_RETRY_LIMIT}
 DECIDED = ('selected', 'rejected', 'deferred')
 RESOLVED = ('done', 'retired')
 
@@ -52,6 +60,50 @@ def _forwarding_uncertain(db):
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='lark_choice_forwarding'").fetchone():
         return False
     return db.execute("SELECT 1 FROM lark_choice_forwarding WHERE state!='accepted'").fetchone() is not None
+
+
+def unsent_failures(directory):
+    """How many failed retries are on record in this attempt: regular files of the exact name."""
+    try:
+        names = os.listdir(directory)
+    except OSError:
+        return 0
+    count = 0
+    for name in names:
+        if FAILURE_FILE.match(name):
+            try:
+                if stat.S_ISREG(os.lstat(os.path.join(directory, name)).st_mode):
+                    count += 1
+            except OSError:
+                pass
+    return count
+
+
+def record_unsent_failure(runtime, candidate, *, exit_code):
+    """Add one failure record to the attempt, never replacing or removing an earlier one."""
+    from resource_review_commit import publish_marker
+    with runtime.directory('resource-reviews', candidate) as handle:
+        path = runtime.path('resource-reviews', candidate)
+        number = unsent_failures(path) + 1
+        publish_marker(path, 'unsent-failure-%d.json' % number, {
+            'candidate_id': candidate, 'failure': number, 'exit_code': exit_code}, directory_fd=handle)
+    return number
+
+
+def provably_unsent(directory):
+    """True only when the ledger shows a published question and no send record, binding or answer."""
+    try:
+        db = readonly(Path(directory)/'planning.db')
+        try:
+            phases = db.execute('SELECT phase FROM athena_active_task').fetchall()
+            return (len(phases) == 1 and phases[0]['phase'] == 'question_acknowledged'
+                    and db.execute('SELECT count(*) FROM planning_card_send_attempts').fetchone()[0] == 0
+                    and db.execute('SELECT count(*) FROM planning_identity_bindings').fetchone()[0] == 0
+                    and db.execute('SELECT count(*) FROM planning_answers').fetchone()[0] == 0)
+        finally:
+            db.close()
+    except (OSError, ValueError, sqlite3.Error):
+        return False
 
 
 def classify(directory, catalog_state):
@@ -86,8 +138,10 @@ def classify(directory, catalog_state):
                     and catalog_state=='pending'):
                 # Published, but the send phase never started: no attempt row, no
                 # binding, no answer. Selecting a card only reads, so trying again
-                # cannot duplicate anything.
-                return 'unsent'
+                # cannot duplicate anything. With the retries spent the attempt is
+                # blocked, so that it stays stopped across restarts and an operator
+                # can close it.
+                return 'unsent' if unsent_failures(directory) < UNSENT_RETRY_LIMIT else 'blocked'
             if len(phases)!=1 or len(sends)!=1 or sends[0]['state']!='delivered':
                 return 'blocked'
             # A choice whose hub write was not confirmed can be neither replayed
@@ -171,13 +225,16 @@ def main(argv=None):
     if not runtime.rehearsal and (args.cycles is not None or args.interval is not None):
         raise SystemExit('--cycles and --interval need --rehearsal')
     if runtime.hub_db is None:raise SystemExit('--hub-db required: the verified hub database that proves which card is ours')
+    try:
+        runtime.validate_layout()
+        root=runtime.path('resource-reviews',create=True)
+        fd=runtime.open_lock(('resource-reviews',),'supervisor.lock')
+    except rt.RuntimeConfigError:
+        raise SystemExit('the runtime layout is not safe to use') from None
     interval=30 if args.interval is None else args.interval
     os.umask(0o077)
-    root=runtime.reviews
-    root.mkdir(mode=0o700,exist_ok=True)
     st=root.lstat()
     assert stat.S_ISDIR(st.st_mode) and st.st_uid==os.getuid() and stat.S_IMODE(st.st_mode)==0o700
-    fd=os.open(root/'supervisor.lock',os.O_WRONLY|os.O_CREAT|os.O_NOFOLLOW,0o600)
     fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
     scope=Scope('project','super-agent')
     context=AccessContext('owner-local','installation-owner',frozenset([scope]))
@@ -185,6 +242,12 @@ def main(argv=None):
     last=None;failures={};cycle=0
     while args.cycles is None or cycle<args.cycles:
         cycle+=1
+        try:
+            # Checked again every cycle: nothing may have been swapped for a link meanwhile.
+            runtime.validate_layout()
+            root=runtime.path('resource-reviews')
+        except rt.RuntimeConfigError:
+            raise SystemExit('the runtime layout is not safe to use') from None
         # An unreadable catalog is a blocked queue, not a reason to exit and be
         # restarted in a loop; nothing is sent while it cannot be read.
         try:catalog=ReadCatalog(runtime.catalog)
@@ -198,7 +261,11 @@ def main(argv=None):
             # Child's own listening window bounds it. No overlapping child or
             # send retry; next loop must reread the authoritative ledgers.
             done=subprocess.run(child_command(driver,action,candidate,runtime),check=False)
-            if action in RETRY_LIMIT and done.returncode!=0:failures[(action,candidate)]=failures.get((action,candidate),0)+1
+            if done.returncode!=0 and action in RETRY_LIMIT:
+                failures[(action,candidate)]=failures.get((action,candidate),0)+1
+                if action=='unsent':
+                    try:record_unsent_failure(runtime,candidate,exit_code=done.returncode)
+                    except (rt.RuntimeConfigError,OSError,ValueError):pass   # the in-process count still stops it
         time.sleep(interval)
 
 if __name__=='__main__':main()

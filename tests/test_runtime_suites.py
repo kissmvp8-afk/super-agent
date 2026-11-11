@@ -38,7 +38,7 @@ class RuntimeSuiteTests(unittest.TestCase):
         self.check('heracles', 61)
 
     def test_resource_review_queue(self):
-        self.check('resource_review', 110)
+        self.check('resource_review', 139)
 
 
 if __name__ == '__main__':

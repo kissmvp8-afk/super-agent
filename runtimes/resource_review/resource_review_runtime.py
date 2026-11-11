@@ -9,12 +9,20 @@ never leaves the process. The two never mix:
 - --rehearsal without a complete custom location is refused;
 - a rehearsal path that is, or sits inside, a production path is refused, after
   resolving symbolic links;
+- everything below the rehearsal root is reached through Runtime.directory(),
+  .path(), .open_file(), .read_protected(), .open_lock() and .validate_layout():
+  every level from the root down is opened relative to its parent with
+  O_DIRECTORY|O_NOFOLLOW and must be a real directory owned by this user with no
+  access for group or others. A link anywhere on the way (resource-reviews,
+  state, hub, fake-sdk, an attempt directory, the root itself) is refused at the
+  moment of each use, not only at startup. Production keeps its plain paths;
 - the rehearsal application id may not be the production one, and the hub port
   may not be the production port.
 
 Rehearsal-only switches (shortened listening window, fault injection, a fixed
 number of supervisor cycles) are refused outside a rehearsal.
 """
+from contextlib import contextmanager
 from dataclasses import dataclass
 import json
 import os
@@ -57,6 +65,163 @@ class Runtime:
     @property
     def role_credentials(self):
         return self.root / 'hub' / 'role-credentials.json'
+
+    # -- confined access -----------------------------------------------------
+    def directory_fd(self, *names, create=False, exclusive=False):
+        """An open descriptor for root/names..., or RuntimeConfigError.
+
+        Rehearsal: the root and every level below it are opened relative to their
+        parent without following links, and each must be ours and private. With
+        create, missing levels are made (0700); with exclusive the last level must
+        be new. Production: the plain path, exactly as before.
+        """
+        if not self.rehearsal:
+            path = self.root.joinpath(*names)
+            if create:
+                path.mkdir(mode=0o700, exist_ok=not exclusive)
+            return os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+        for name in names:
+            _component(name)
+        try:
+            descriptor = os.open(self.root, _OPEN_DIRECTORY)
+        except OSError:
+            raise RuntimeConfigError('the rehearsal root must be a real directory') from None
+        try:
+            _require_private(descriptor)
+            for index, name in enumerate(names):
+                if create:
+                    try:
+                        os.mkdir(name, 0o700, dir_fd=descriptor)
+                    except FileExistsError:
+                        if exclusive and index == len(names) - 1:
+                            raise RuntimeConfigError('directory already exists') from None
+                child = os.open(name, _OPEN_DIRECTORY, dir_fd=descriptor)
+                os.close(descriptor)
+                descriptor = child
+                _require_private(descriptor)
+            return descriptor
+        except RuntimeConfigError:
+            os.close(descriptor)
+            raise
+        except OSError:
+            os.close(descriptor)
+            raise RuntimeConfigError('a directory of the rehearsal is missing or is not a real private directory') from None
+
+    @contextmanager
+    def directory(self, *names, create=False, exclusive=False):
+        descriptor = self.directory_fd(*names, create=create, exclusive=exclusive)
+        try:
+            yield descriptor
+        finally:
+            os.close(descriptor)
+
+    def path(self, *names, create=False, exclusive=False):
+        """The location of root/names... as a path with no link in it right now.
+
+        Validated at this call; use it immediately and ask again before the next
+        write, rather than keeping it. Production: the plain path.
+        """
+        if not self.rehearsal:
+            location = self.root.joinpath(*names)
+            if create:
+                location.mkdir(mode=0o700, exist_ok=not exclusive)
+            return location
+        with self.directory(*names, create=create, exclusive=exclusive) as descriptor:
+            try:
+                return Path(os.readlink('/proc/self/fd/%d' % descriptor))
+            except OSError:
+                return Path(os.path.realpath(self.root.joinpath(*names)))
+
+    def pinned(self, descriptor, fallback):
+        """A path that keeps meaning this open directory even if its name is swapped later.
+
+        Rehearsal: /proc/self/fd/<descriptor>, for code that reopens a file by path
+        (a SQLite ledger opened again for every callback). Production: fallback.
+        """
+        if not self.rehearsal or not os.path.isdir('/proc/self/fd'):
+            return fallback
+        return Path('/proc/self/fd/%d' % descriptor)
+
+    def open_file(self, names, filename, flags, mode=0o600):
+        """Open names.../filename; the directories as in directory_fd, the file never followed."""
+        _component(filename)
+        flags |= os.O_NOFOLLOW | os.O_CLOEXEC
+        if not self.rehearsal:
+            return os.open(self.root.joinpath(*names, filename), flags, mode)
+        with self.directory(*names) as descriptor:
+            return os.open(filename, flags, mode, dir_fd=descriptor)
+
+    def read_protected(self, names, filename):
+        """Contents of a small regular file of ours with mode 0600, through confined access."""
+        try:
+            descriptor = self.open_file(names, filename, os.O_RDONLY)
+        except OSError:
+            raise RuntimeConfigError('protected file unavailable') from None
+        return _read_protected(descriptor)
+
+    def read_secret(self, secret_path):
+        """The application secret. In a rehearsal it must lie inside the root and be reached without a link."""
+        if not self.rehearsal:
+            return protected_text(secret_path)
+        names = _relative_names(self.root, secret_path)
+        return self.read_protected(names[:-1], names[-1])
+
+    def open_lock(self, names, filename):
+        """An open lock file (created 0600 if absent); the caller takes the flock."""
+        try:
+            return self.open_file(names, filename, os.O_WRONLY | os.O_CREAT)
+        except OSError:
+            raise RuntimeConfigError('lock file unavailable') from None
+
+    def validate_layout(self):
+        """Refuse a rehearsal whose root or any standing subdirectory is a link or not private.
+
+        Cheap; called before work and again before each cycle. Production: nothing to check.
+        """
+        if not self.rehearsal:
+            return
+        with self.directory():
+            pass
+        for name in ('state', 'hub', 'resource-reviews', 'fake-sdk'):
+            if os.path.lexists(self.root / name):
+                with self.directory(name):
+                    pass
+
+
+_OPEN_DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+
+
+def _component(name):
+    if (type(name) is not str or not name or name in ('.', '..') or '/' in name or '\0' in name):
+        raise RuntimeConfigError('one plain path component required')
+
+
+def _require_private(descriptor):
+    info = os.fstat(descriptor)
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) & 0o077:
+        raise RuntimeConfigError('a real directory of ours with no access for others is required')
+
+
+def _relative_names(root, location):
+    """The components of location below root, judged textually: no resolving, no links."""
+    try:
+        relative = Path(os.path.abspath(location)).relative_to(Path(os.path.abspath(root)))
+    except ValueError:
+        raise RuntimeConfigError('the path must lie inside the rehearsal root') from None
+    if not relative.parts:
+        raise RuntimeConfigError('a file inside the rehearsal root is required')
+    return relative.parts
+
+
+def _read_protected(descriptor):
+    try:
+        info = os.fstat(descriptor)
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o600
+                or not 0 < info.st_size < 65536):
+            raise RuntimeConfigError('protected file required')
+        return os.read(descriptor, 65536).decode()
+    finally:
+        os.close(descriptor)
 
 
 def add_arguments(parser):
@@ -125,16 +290,8 @@ def forwarded(runtime, *, hub_db=True, rehearsal_only=True):
 
 
 def protected_text(path):
-    """Read a small regular file owned by this user with mode 0600."""
-    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
-    try:
-        info = os.fstat(descriptor)
-        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o600
-                or not 0 < info.st_size < 65536):
-            raise RuntimeConfigError('protected file required')
-        return os.read(descriptor, 65536).decode()
-    finally:
-        os.close(descriptor)
+    """Read a small regular file owned by this user with mode 0600 (plain path; a final link is refused)."""
+    return _read_protected(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC))
 
 
 def load_config(runtime):
@@ -142,11 +299,8 @@ def load_config(runtime):
     if not runtime.rehearsal:
         from super_agent.athena_service import load_config as production_config
         return production_config(runtime.state)
-    state = runtime.state
-    info = state.lstat()
-    if state.is_symlink() or not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) & 0o077:
-        raise RuntimeConfigError('private rehearsal state directory required')
-    data = json.loads(protected_text(state / 'config.json'))
+    runtime.validate_layout()
+    data = json.loads(runtime.read_protected(('state',), 'config.json'))
     if type(data) is not dict or set(data) != CONFIG_KEYS:
         raise RuntimeConfigError('invalid rehearsal configuration')
     if (type(data['app_id']) is not str or not data['app_id'] or data['app_id'] == PRODUCTION_APP
@@ -158,8 +312,5 @@ def load_config(runtime):
     if (type(data['excluded_cards']) is not list or not data['excluded_cards']
             or any(type(card) is not int or not 1 <= card <= 9007199254740991 for card in data['excluded_cards'])):
         raise RuntimeConfigError('test cards must be explicitly excluded')
-    secret = _resolved(data['secret_path'])
-    if not _inside(secret, _resolved(runtime.root)):
-        raise RuntimeConfigError('rehearsal secret must live inside the rehearsal root')
-    protected_text(data['secret_path'])
+    runtime.read_secret(data['secret_path'])   # inside the root, no link on the way, mode 0600
     return data
