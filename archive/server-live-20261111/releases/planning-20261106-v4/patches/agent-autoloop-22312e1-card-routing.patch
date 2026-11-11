@@ -1,0 +1,10 @@
+--- a/kernel/query.ts
++++ b/kernel/query.ts
+@@ -61,6 +61,7 @@
+     options,
+     recommend,
+     choice,
++    about: card.about ?? "",
+     answer,
+     by,
+     result,

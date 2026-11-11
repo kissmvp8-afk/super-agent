@@ -1,0 +1,17 @@
+[Unit]
+Description=Athena planning supervisor (hold, no task consumption or questions)
+After=athena-hub.service
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/root/workspace/athena-runtime/releases/planning-20261106-v4
+ExecStart=/root/workspace/super-agent-runtime/venv/bin/python -m super_agent.athena_planning_entry --control-dir /root/workspace/athena-runtime/control --serve
+Restart=on-failure
+RestartSec=10
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/root/workspace/athena-runtime/control
+[Install]
+WantedBy=multi-user.target
