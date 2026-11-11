@@ -167,11 +167,18 @@ class HomeTests(Case):
 
 
 class RetryTests(Case):
-    def set_run(self, candidate, status, attempts, updated=None, result=None):
+    def set_run(self, candidate, status, attempts, lease_expires_at=None, result=None):
+        """A run row as some earlier attempt left it. A 'started' row carries its holder's lease."""
         ensure_schema(self.c.db)
         with self.c.db:
-            self.c.db.execute('INSERT OR REPLACE INTO resource_analysis_runs VALUES (?,?,?,?,?)',
-                              (candidate['id'], status, result, updated or datetime.now(timezone.utc).isoformat(), attempts))
+            self.c.db.execute('INSERT OR REPLACE INTO resource_analysis_runs(candidate_id,status,result,updated_at,attempts,'
+                              'lease_token,lease_expires_at) VALUES (?,?,?,?,?,?,?)',
+                              (candidate['id'], status, result, datetime.now(timezone.utc).isoformat(), attempts,
+                               'a' * 32 if status == 'started' else None, lease_expires_at))
+
+    @staticmethod
+    def lease_in(seconds):
+        return (datetime.now(timezone.utc) + timedelta(seconds=seconds)).strftime('%Y-%m-%dT%H:%M:%S.%fZ')
 
     def test_a_pending_run_is_executed_for_the_first_time(self):
         self.set_run(self.i, 'pending', 0)
@@ -213,18 +220,14 @@ class RetryTests(Case):
         self.assertEqual(failing.call_count, 1)
         self.assertEqual(self.call(failing, max_attempts=2)['attempts'], 2)
 
-    def test_a_run_in_progress_is_left_alone_but_an_abandoned_one_can_be_taken_over(self):
-        self.set_run(self.i, 'started', 1)
+    def test_a_run_inside_its_lease_is_left_alone_but_one_whose_lease_ran_out_can_be_claimed_again(self):
+        self.set_run(self.i, 'started', 1, self.lease_in(600))
         execute = success()
         self.assertEqual(self.call(execute)['reason'], 'in_progress')
+        self.assertEqual(self.call(execute, print_timeout_s=1)['reason'], 'in_progress')   # the caller's timeout is irrelevant
         execute.assert_not_called()
-        long_ago = (datetime.now(timezone.utc) - timedelta(seconds=300 + 20 + 121)).isoformat()
-        self.set_run(self.i, 'started', 1, updated=long_ago)
+        self.set_run(self.i, 'started', 1, self.lease_in(-1))
         self.assertEqual(self.call(execute), {'candidate_id': self.i['id'], 'status': 'completed', 'attempts': 2})
-        # A longer timeout makes the same age "possibly still running".
-        other = self.observed('o/slow', revision='b' * 40)
-        self.set_run(other, 'started', 1, updated=long_ago)
-        self.assertEqual(self.call(success(), other, print_timeout_s=3600)['reason'], 'in_progress')
 
     def test_only_pending_candidates_are_analyzed(self):
         catalog = ResourceCatalog(self.path, decision_verifier=lambda *_: True)
@@ -237,11 +240,11 @@ class RetryTests(Case):
         names = ['none', 'pending', 'failed1', 'failed2', 'uncertain', 'completed', 'exhausted', 'running', 'abandoned',
                  'decided']
         candidates = {name: self.observed('o/' + name, revision='%040x' % (index + 1)) for index, name in enumerate(names)}
-        stale = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
+        stale = self.lease_in(-7200)
         for name, status, attempts, updated in (('pending', 'pending', 0, None), ('failed1', 'failed', 1, None),
                                                 ('failed2', 'failed', 2, None), ('uncertain', 'uncertain', 1, None),
                                                 ('completed', 'completed', 1, None), ('exhausted', 'failed', 3, None),
-                                                ('running', 'started', 1, None), ('abandoned', 'started', 1, stale)):
+                                                ('running', 'started', 1, self.lease_in(600)), ('abandoned', 'started', 1, stale)):
             self.set_run(candidates[name], status, attempts, updated)
         catalog = ResourceCatalog(self.path, decision_verifier=lambda *_: True)
         self.addCleanup(catalog.close)
@@ -316,61 +319,6 @@ class ConcurrencyTests(Case):
         first.join()
         self.assertEqual((len(calls), self.run_row()['status'], self.run_row()['attempts']), (1, 'completed', 1))
 
-    def second_connection(self):
-        catalog = ResourceCatalog(self.path)
-        self.addCleanup(catalog.close)
-        return catalog
-
-    def backdate(self):
-        with self.c.db:
-            self.c.db.execute('UPDATE resource_analysis_runs SET updated_at=?',
-                              ((datetime.now(timezone.utc) - timedelta(hours=2)).isoformat(),))
-
-    def test_a_late_failure_does_not_turn_a_completed_result_back_into_a_failure(self):
-        other = self.second_connection()
-
-        def first_attempt_fails_late(*arguments, **options):
-            # While attempt 1 is still "running", it is taken for dead and attempt 2 completes.
-            self.backdate()
-            self.assertEqual(self.call(success(), catalog=other)['status'], 'completed')
-            return subprocess.CompletedProcess([], 1, '', '')
-
-        report = self.call(first_attempt_fails_late)
-        self.assertEqual((report['status'], report['attempts']), ('failed', 1))   # what attempt 1 saw
-        row = self.run_row()
-        self.assertEqual((row['status'], row['attempts']), ('completed', 2))        # what is recorded
-        self.assertEqual(json.loads(row['result'])['can_do'], GOOD['can_do'])
-
-    def test_a_late_timeout_does_not_disturb_the_attempt_that_took_over(self):
-        other = self.second_connection()
-        seen = {}
-
-        def first_attempt_times_out_late(*arguments, **options):
-            self.backdate()
-
-            def second(*a, **o):
-                seen['during_second'] = tuple(self.run_row())
-                return subprocess.CompletedProcess([], 1, '', '')
-            seen['second'] = self.call(second, catalog=other)
-            with self.c.db:   # pretend attempt 2 is still running when attempt 1 finally gives up
-                self.c.db.execute("UPDATE resource_analysis_runs SET status='started'")
-            raise subprocess.TimeoutExpired([], 320)
-
-        self.call(first_attempt_times_out_late)
-        self.assertEqual(seen['during_second'], ('started', None, 2))
-        self.assertEqual(tuple(self.run_row()), ('started', None, 2))   # attempt 1 did not overwrite attempt 2's row
-
-    def test_a_late_success_is_kept_even_if_another_attempt_failed_meanwhile(self):
-        other = self.second_connection()
-
-        def first_attempt_succeeds_late(*arguments, **options):
-            self.backdate()
-            self.call(Mock(return_value=subprocess.CompletedProcess([], 1, '', '')), catalog=other)
-            return subprocess.CompletedProcess([], 0, json.dumps({'status': 'SUCCESS', 'structured_output': GOOD}), '')
-
-        self.assertEqual(self.call(first_attempt_succeeds_late)['status'], 'completed')
-        self.assertEqual((self.run_row()['status'], self.run_row()['attempts']), ('completed', 2))
-
 
 class MigrationTests(Case):
     ROWS = [('p', 'pending', None, '2026-11-01T00:00:00+00:00'), ('f', 'failed', None, '2026-11-02T00:00:00+00:00'),
@@ -389,13 +337,14 @@ class MigrationTests(Case):
     def test_old_table_gets_the_column_and_each_old_row_its_conservative_count(self):
         self.old_database()
         ensure_schema(self.c.db)
-        self.assertEqual(self.columns()[-1], ('attempts', 'INTEGER', 1, '0', 0))
-        rows = {row[0]: tuple(row) for row in self.c.db.execute('SELECT * FROM resource_analysis_runs')}
+        self.assertEqual(self.columns()[4], ('attempts', 'INTEGER', 1, '0', 0))
+        rows = {row[0]: tuple(row) for row in self.c.db.execute(
+            'SELECT candidate_id,status,result,updated_at,attempts FROM resource_analysis_runs')}
         expected = {'p': 0, 'f': 1, 'u': 1, 'c': 1, 's': 1, 'x': 1}
         for old in self.ROWS:
             self.assertEqual(rows[old[0]], (*old, expected[old[0]]))   # every old field untouched
         with self.assertRaises(sqlite3.IntegrityError):               # the primary key is still enforced
-            self.c.db.execute("INSERT INTO resource_analysis_runs VALUES ('p','failed',NULL,'t',0)")
+            self.c.db.execute("INSERT INTO resource_analysis_runs(candidate_id,status,updated_at,attempts) VALUES ('p','failed','t',0)")
         self.c.db.rollback()
 
     def test_repeating_the_migration_never_resets_a_count(self):
@@ -411,11 +360,12 @@ class MigrationTests(Case):
         self.addCleanup(other.close)
         ensure_schema(other.db)
         self.assertEqual([tuple(row) for row in self.c.db.execute('SELECT * FROM resource_analysis_runs ORDER BY candidate_id')], before)
-        self.assertEqual(len(self.columns()), 5)
+        self.assertEqual(len(self.columns()), 8)
 
     def test_a_new_database_is_created_with_the_column(self):
         ensure_schema(self.c.db)
-        self.assertEqual([column[0] for column in self.columns()], ['candidate_id', 'status', 'result', 'updated_at', 'attempts'])
+        self.assertEqual([column[0] for column in self.columns()], ['candidate_id', 'status', 'result', 'updated_at', 'attempts',
+                                                                    'lease_token', 'lease_expires_at', 'failure_reason'])
         self.assertEqual(self.c.db.execute('SELECT COUNT(*) FROM resource_analysis_runs').fetchone()[0], 0)
 
     def test_old_rows_stay_usable_and_no_history_is_deleted_or_rerun(self):

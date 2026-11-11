@@ -96,7 +96,7 @@ def run(root, runtime, repositories, *, analyze_pending=False, agy_binary=None, 
                 # Chosen once, before any attempt: completed runs and runs out of attempts are
                 # skipped, and a candidate that fails now is not picked again in this run.
                 chosen = select_for_analysis(catalog, context, scope, limit=ANALYSIS_BATCH,
-                                             max_attempts=max_attempts, print_timeout_s=agy_timeout_s)
+                                             max_attempts=max_attempts)
                 record['analysis'] = [analyze(catalog, context, scope, candidate, binary=agy_binary, cwd=empty,
                                               print_timeout_s=agy_timeout_s, max_attempts=max_attempts,
                                               fetch_metadata=fetch_metadata) for candidate in chosen]
