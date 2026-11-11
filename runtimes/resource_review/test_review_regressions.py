@@ -56,6 +56,29 @@ class RetryJournalTests(Fixture):
             supervisor.reserve_retry(runtime, candidate, 'unsent')
         self.assertEqual(len(list(directory.glob('unsent-failure-*.json'))), 3)
 
+    def test_operator_can_close_corrupt_journal_without_changing_its_evidence(self):
+        from resource_review_retire import retire
+        for kind in ('directory', 'fifo', 'invalid-json'):
+            with self.subTest(kind=kind):
+                self.setUp()
+                candidate, directory, runtime = self.unsent()
+                runtime.path('state', create=True)
+                bad = directory / 'unsent-failure-1.json'
+                if kind == 'directory': bad.mkdir()
+                elif kind == 'fifo': os.mkfifo(bad, 0o600)
+                else: bad.write_text('not json')
+                before, ledger = bad.lstat(), (directory / 'planning.db').read_bytes()
+                self.assertEqual(self.status(candidate), 'blocked')
+                value = self.read(lambda catalog: retire(catalog, self.context, self.scope, self.root, candidate,
+                    operator='local operator', evidence='manually checked and closing corrupt attempt', runtime=runtime))
+                self.assertIsNone(value['unsent_failures'])
+                self.assertEqual(value['unsent_journal'], 'unreadable_or_invalid')
+                after = bad.lstat()
+                self.assertEqual((after.st_ino, after.st_mode, after.st_size, after.st_mtime_ns),
+                                 (before.st_ino, before.st_mode, before.st_size, before.st_mtime_ns))
+                self.assertEqual((directory / 'planning.db').read_bytes(), ledger)
+                self.assertEqual(self.status(candidate), 'retired')
+
     def test_retry_publication_is_exclusive_even_with_identical_json(self):
         candidate, directory, runtime = self.unsent()
         supervisor.reserve_retry(runtime, candidate, 'unsent')

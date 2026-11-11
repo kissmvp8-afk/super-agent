@@ -104,10 +104,18 @@ def _retire_locked(catalog, context, scope, runtime, candidate_id, operator, evi
                 raise ReviewCommitError('only a blocked or unsent attempt may be retired (currently %s)' % status)
             if status == 'unsent' and not supervisor.provably_unsent(directory, runtime=runtime, directory_fd=handle):
                 raise ReviewCommitError('the ledger does not prove that nothing was sent')
+            try:
+                failures = supervisor.retry_count(directory, 'unsent', directory_fd=handle)
+                journal = 'validated'
+            except (OSError, ValueError):
+                # The operator is explicitly closing an already blocked attempt.
+                # Preserve the bad journal; diagnostic counting must not make
+                # that reconciliation exit impossible or follow a renamed path.
+                failures, journal = None, 'unreadable_or_invalid'
             value = {'status': 'retired_no_resend', 'candidate_id': candidate_id,
                      'resource_state_at_retirement': state, 'operator': operator.strip(),
                      'evidence': evidence.strip(), 'closed_from': status,
-                     'unsent_failures': supervisor.unsent_failures(directory),
+                     'unsent_failures': failures, 'unsent_journal': journal,
                      'retired_at': (now or datetime.now(timezone.utc)).isoformat()}
             publish_marker(directory, RETIREMENT, value, directory_fd=handle)
             return value
