@@ -49,6 +49,7 @@ Each row is a test that runs in CI; the CI result is linked in the pull request.
 | `hermes_service check` / `listen` | validates configuration; the listener writes only the command inbox | no |
 | `hermes_service deliver-once`, `recover-delivery` | `command_delivery` builds `PlanningIntake(...)` **without** `control_dir` or `run_protocol` (pinned by a test) and hands intents off (`accept_intent`, INSERT only) | no; and if it did, a missing control directory refuses |
 | `athena_planning_entry` | `load_control` (HOLD only), writes `status.json`, opens no database | no |
+| `delivery_diagnostics` | read-only diagnosis of pending commands (SQLite `mode=ro`, SELECT only, never constructs `CommandInbox`/`PlanningIntake`) | no |
 | `lark_ws_runtime` | Lark WebSocket receive into the inbox | no |
 | `python -m super_agent` | task and review ledger CLI | no (no planning import) |
 | `tools/upstream_smoke.py` | smoke test against a local synthetic hub (its `claim=` is the hub's own lease) | no |
