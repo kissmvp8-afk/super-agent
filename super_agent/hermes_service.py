@@ -7,7 +7,7 @@ import stat
 import sys
 
 from .command_inbox import CommandError, CommandSelectionError
-from .command_delivery import deliver_pending
+from .command_delivery import deliver_pending, recover_pending
 from .lark_ws_runtime import RuntimeConfig, run_from_environment
 
 
@@ -59,15 +59,17 @@ def load_config(directory, *, enabled=False):
 
 def main(argv=None):
     parser = argparse.ArgumentParser()
-    parser.add_argument('mode', choices=('check', 'listen', 'deliver-once'))
+    parser.add_argument('mode', choices=('check', 'listen', 'deliver-once', 'recover-delivery'))
     parser.add_argument('--runtime-dir', required=True)
     parser.add_argument('--enable-listener', action='store_true')
     parser.add_argument('--enable-delivery', action='store_true')
     parser.add_argument('--command-id', action='append', default=None,
                         help='deliver only these stable command IDs; repeatable')
     args = parser.parse_args(argv)
-    if args.command_id is not None and args.mode != 'deliver-once':
-        parser.error('--command-id is only valid with deliver-once')
+    if args.command_id is not None and args.mode not in ('deliver-once', 'recover-delivery'):
+        parser.error('--command-id is only valid with deliver-once or recover-delivery')
+    if args.mode == 'recover-delivery' and not args.command_id:
+        parser.error('recover-delivery needs at least one explicit --command-id')
     try:
         os.umask(0o077)
         data = load_config(args.runtime_dir, enabled=args.enable_listener)
@@ -79,6 +81,15 @@ def main(argv=None):
                                      allowed_sources=config.allowed_sources, enabled=args.enable_delivery,
                                      command_ids=args.command_id)
             print('delivery_completed=' + str(len(result)))
+        elif args.mode == 'recover-delivery':
+            config = RuntimeConfig.from_environment(data)
+            result = recover_pending(config.inbox_path, str(Path(args.runtime_dir) / 'planning-intake.sqlite'),
+                                     allowed_sources=config.allowed_sources, enabled=args.enable_delivery,
+                                     command_ids=args.command_id)
+            outcomes = [outcome for _, outcome in result]
+            print('recovery_accepted=%d recovery_conflict=%d recovery_retry_later=%d' % (
+                outcomes.count('accepted'), outcomes.count('conflict'), outcomes.count('retry_later')))
+            return 0 if outcomes.count('accepted') == len(outcomes) else 1
         else:
             print('configuration_valid; no_connection_started')
         return 0
