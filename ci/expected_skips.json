@@ -1,0 +1,14 @@
+[
+  {
+    "test": "tests.test_first_module.PlanningIntakeTests.test_claim_persists_is_idempotent_and_no_takeover",
+    "reason": "Blocked: no legal consuming control state exists; cannot test successful claim protocol"
+  },
+  {
+    "test": "tests.test_first_module.PlanningIntakeTests.test_claim_audit_failure_rolls_back_state_and_claim",
+    "reason": "Blocked: no legal consuming control state exists; cannot test successful claim protocol"
+  },
+  {
+    "test": "tests.test_first_module.PlanningIntakeTests.test_process_exit_after_claim_commit_does_not_requeue",
+    "reason": "Blocked: no legal consuming control state exists; cannot test successful claim protocol"
+  }
+]
