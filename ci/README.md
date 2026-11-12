@@ -14,3 +14,13 @@ has read-only repository permission.
 - `ci/expected_skips.json` is the list of skips that are known and accepted. Removing a skip means removing its entry.
 
 CI shows only what ran on GitHub's runners. It says nothing about a deployed system.
+
+## Pinned actions
+
+Every `uses:` line names a full commit SHA with the version in a comment, so a moved tag cannot change what runs.
+The SHAs were resolved with `git ls-remote --tags` on the public repositories and match these release tags:
+`actions/checkout` v4.4.0, `actions/setup-python` v5.6.0, `actions/setup-node` v4.4.0.
+`tests/test_run_ci_tests.py` fails if a workflow step uses an action that is not pinned to a 40-character SHA.
+To update one: resolve the new release tag to its commit, change SHA and comment together, and let CI run.
+GitHub reports these three majors as running on Node 20 and being forced onto Node 24; moving to the newer majors
+(checkout v5/v6, setup-python v6, setup-node v5/v6) removes that warning and is a separate, reviewable change.
