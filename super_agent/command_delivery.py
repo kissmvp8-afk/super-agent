@@ -53,3 +53,25 @@ def deliver_pending(inbox_path, intake_path, *, allowed_sources, enabled=False, 
     finally:
         inbox.close()
 
+
+
+def recover_pending(inbox_path, intake_path, *, allowed_sources, enabled=False, command_ids, limit=20):
+    """Finish claimed-but-unfinished hand-offs for exactly these command IDs (docs/delivery-outbox.md).
+
+    Explicit and opt-in like delivery itself: nothing runs automatically. Uses the intake's idempotent
+    accept_intent, so a command that already reached the intake is confirmed, not duplicated.
+    """
+    if enabled is not True:
+        raise CommandError('first module delivery disabled')
+    sources = frozenset(allowed_sources)
+    if not sources or any(type(s) is not Source for s in sources):
+        raise CommandError('explicit trusted source allowlist required')
+    inbox = CommandInbox(inbox_path, verifier=_NoReceive(), allowed_sources=sources)
+    try:
+        intake = PlanningIntake(intake_path, allowed_sources=sources)
+        try:
+            return inbox.recover_selected(command_ids, intake, enabled=True, limit=limit)
+        finally:
+            intake.close()
+    finally:
+        inbox.close()
