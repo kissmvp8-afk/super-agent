@@ -60,7 +60,7 @@ class _SuppressSDKLogs(logging.Filter):
         return False
 
 
-def run_from_environment(environ=None):
+def run_from_environment(environ=None, *, log=None):
     """Explicit blocking start. Caller must authorize credentials and connection.
 
     No server code invokes this automatically. Dedicated process only: the SDK
@@ -70,7 +70,7 @@ def run_from_environment(environ=None):
     config = RuntimeConfig.from_environment(os.environ if environ is None else environ)
     bridge = LarkWSCommandBridge(config.inbox_path, app_id=config.app_id,
                                 tenant_key=config.tenant_key, bot_open_id=config.bot_open_id,
-                                allowed_sources=config.allowed_sources)
+                                allowed_sources=config.allowed_sources, log=log)
     handler = bridge.build_handler()  # Verifies pinned SDK before client creation.
     import lark_oapi as lark
     from lark_oapi.core.log import logger
@@ -82,7 +82,10 @@ def run_from_environment(environ=None):
                                 event_handler=handler, domain=lark.LARK_DOMAIN,
                                 log_level=lark.LogLevel.ERROR, auto_reconnect=True)
         client.start()
-    except Exception:
+    except Exception as error:
+        if log is not None:
+            from .structured_log import error_fields
+            log.emit('listener_failed', level='error', **error_fields(error))
         raise CommandError('Lark command listener failed') from None
     finally:
         logger.removeFilter(quiet)
