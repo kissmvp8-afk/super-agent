@@ -72,5 +72,24 @@ class RunnerTests(unittest.TestCase):
             self.assertTrue((ROOT / (module.rsplit('.', 1)[0].replace('.', '/') + '.py')).is_file(), entry)
 
 
+class WorkflowPinTests(unittest.TestCase):
+    def test_every_action_in_every_workflow_is_pinned_to_a_full_commit_sha_with_a_version_comment(self):
+        import re
+        found = 0
+        for workflow in sorted((ROOT / '.github/workflows').glob('*.y*ml')):
+            for number, line in enumerate(workflow.read_text(encoding='utf-8').splitlines(), 1):
+                match = re.match(r'\s*-?\s*uses:\s*(\S+)(.*)$', line)
+                if not match:
+                    continue
+                found += 1
+                reference, rest = match.groups()
+                where = '%s:%d' % (workflow.name, number)
+                if reference.startswith('./'):
+                    continue
+                self.assertRegex(reference, r'^[\w.-]+/[\w./-]+@[0-9a-f]{40}$', where)
+                self.assertRegex(rest, r'^\s+#\s*v\d+(\.\d+){0,2}\s*$', where)
+        self.assertGreaterEqual(found, 3)
+
+
 if __name__ == '__main__':
     unittest.main()
