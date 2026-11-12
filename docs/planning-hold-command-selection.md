@@ -55,7 +55,9 @@ a trusted caller and must be exactly Athena's `--control-dir`; there is no infer
 DB-relative location, environment flag or default. Each claim checks it inside
 BEGIN IMMEDIATE, even same-key reentry. Missing, invalid or HOLD control raises
 PlanningClaimPaused with reason control_unavailable or hold, before business or
-audit changes. Only HOLD exists, so **all real claims are currently refused**.
+audit changes. Only HOLD exists in the deployed configuration, so **all real claims are currently refused**.
+A RUN v1 authorization is designed and implemented behind a default-off code gate in
+[planning-run-protocol.md](planning-run-protocol.md); nothing deployed can turn it on.
 
 The workbench forwards the exact constructor parameter and says the command is
 already in intake but planning is paused, not that no task exists. There is no
