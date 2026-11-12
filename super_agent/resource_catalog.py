@@ -9,6 +9,21 @@ import hashlib,json,re,sqlite3
 from datetime import datetime,timezone
 from .knowledge import AccessContext,Scope,KnowledgeStore,_safe_text
 
+_REPOSITORY=re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9_.-]{1,100}')
+_ALIAS=re.compile(r'(?:https?://(?:www\.)?github\.com/|ssh://git@github\.com/|git@github\.com:|(?:www\.)?github\.com/)'
+                  r'([^/\s]+/[^/\s]+?)(?:\.git)?/?',re.IGNORECASE)
+# A new revision of a repository in one of these states is not a new candidate: it is waiting for,
+# or already has, the owner's answer. A deferred one may be asked about again.
+HELD_STATES=('pending','selected','rejected')
+
+def normalize_repository(value):
+    """The one lowercase owner/repository identity for a name or a GitHub URL alias of it."""
+    if not isinstance(value,str):raise ValueError('owner/repository required')
+    alias=_ALIAS.fullmatch(value)
+    name=alias[1] if alias else value
+    if not _REPOSITORY.fullmatch(name):raise ValueError('owner/repository required')
+    return name.lower()
+
 class ResourceCatalog:
     def __init__(self,path,*,decision_verifier=None):
         self.db=connect_database(path);self.db.row_factory=sqlite3.Row
@@ -25,16 +40,38 @@ class ResourceCatalog:
     def close(self):self.db.close()
     def propose(self,context,scope,*,repository,revision,summary,category,license_id='UNKNOWN',analysis_source='manual'):
         identity=KnowledgeStore._scope(context,scope)
-        if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9_.-]{1,100}',repository):raise ValueError('owner/repository required')
+        repository=normalize_repository(repository)
         if not re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}',revision):raise ValueError('fixed full commit required')
         for name,value in [('summary',summary),('category',category),('license',license_id),('analysis_source',analysis_source)]:
             _safe_text(value,name)
             if len(value)>8000:raise ValueError('bounded resource metadata required')
-        payload=dict(repository=repository.lower(),revision=revision,summary=summary,category=category,license_id=license_id,analysis_source=analysis_source)
+        payload=dict(repository=repository,revision=revision,summary=summary,category=category,license_id=license_id,analysis_source=analysis_source)
         raw=json.dumps(payload,ensure_ascii=False,sort_keys=True)
         cid=hashlib.sha256(json.dumps([identity,payload],sort_keys=True).encode()).hexdigest()
-        with self.db:self.db.execute('INSERT OR IGNORE INTO resource_candidates VALUES (?,?,?,?,?,?)',(cid,*identity,raw,'pending'))
+        # Look and insert under one write lock: two collectors cannot both find nothing and both insert.
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            existing=self._existing(identity,cid,repository)
+            if existing is not None:return self.get(context,scope,existing)
+            self.db.execute('INSERT INTO resource_candidates VALUES (?,?,?,?,?,?)',(cid,*identity,raw,'pending'))
         return self.get(context,scope,cid)
+    def _existing(self,identity,cid,repository):
+        """The candidate a proposal collapses into, or None: the same proposal, else this repository's held one."""
+        if self.db.execute('SELECT 1 FROM resource_candidates WHERE id=?',(cid,)).fetchone():return cid
+        rows=self.db.execute('SELECT id,payload FROM resource_candidates WHERE tenant=? AND scope_kind=? AND scope_id=? '
+                             'AND state IN (?,?,?) AND instr(lower(payload),?)>0 ORDER BY state=\'pending\',id',
+                             (*identity,*HELD_STATES,repository)).fetchall()
+        for row in rows:
+            if str(json.loads(row['payload']).get('repository','')).lower()==repository:return row['id']
+        return None
+    def duplicate_repositories(self,context,scope):
+        """Read-only report: repositories with more than one candidate, e.g. from before duplicates were refused."""
+        identity=KnowledgeStore._scope(context,scope)
+        groups={}
+        for row in self.db.execute('SELECT id,state,payload FROM resource_candidates WHERE tenant=? AND scope_kind=? AND scope_id=? ORDER BY id',identity):
+            payload=json.loads(row['payload'])
+            groups.setdefault(str(payload.get('repository','')).lower(),[]).append(dict(id=row['id'],state=row['state'],revision=payload.get('revision')))
+        return {name:items for name,items in sorted(groups.items()) if len(items)>1}
     def get(self,context,scope,candidate_id):
         identity=KnowledgeStore._scope(context,scope)
         row=self.db.execute('SELECT * FROM resource_candidates WHERE id=? AND tenant=? AND scope_kind=? AND scope_id=?',(candidate_id,*identity)).fetchone()

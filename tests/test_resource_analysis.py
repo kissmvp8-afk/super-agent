@@ -453,14 +453,17 @@ class PublicFactsTests(Case):
         self.assertEqual(execute.call_count, 1)
 
     def test_a_repository_that_cannot_be_confirmed_public_is_never_described_to_the_model(self):
-        records = [public_record('typed/by-hand', private=True), public_record('typed/by-hand', visibility='private'),
-                   public_record('typed/by-hand', visibility='internal'), {'full_name': 'typed/by-hand'},
-                   public_record('someone/else'), public_record('typed/by-hand', private=None), None]
-        for index, record in enumerate(records):
+        # One repository per case: a second revision of the same repository is not a second candidate.
+        records = [lambda name: public_record(name, private=True), lambda name: public_record(name, visibility='private'),
+                   lambda name: public_record(name, visibility='internal'), lambda name: {'full_name': name},
+                   lambda name: public_record('someone/else'), lambda name: public_record(name, private=None),
+                   lambda name: None]
+        for index, make_record in enumerate(records):
             with self.subTest(index=index):
-                candidate = self.proposed('typed/by-hand')
+                name = 'typed/by-hand-%d' % index
+                candidate = self.proposed(name)
                 execute = success()
-                report = self.call(execute, candidate, fetch_metadata=self.fetch(record, 'secret plans ' + self.INJECTION))
+                report = self.call(execute, candidate, fetch_metadata=self.fetch(make_record(name), 'secret plans ' + self.INJECTION))
                 self.assertEqual((report['status'], report['reason']), ('uncertain', 'public_unconfirmed'))
                 execute.assert_not_called()
                 self.assertEqual(tuple(self.run_row(candidate)), ('uncertain', None, 1))

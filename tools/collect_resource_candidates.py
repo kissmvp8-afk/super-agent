@@ -30,7 +30,7 @@ def main():
                 if not isinstance(branch,str) or not re.fullmatch(r'[A-Za-z0-9_./-]+',branch):raise ValueError('invalid branch')
                 commit=fetch(name+'/git/ref/heads/'+branch)
                 item=collector.ingest(context,scope,metadata=metadata,commit=commit,category='unclassified',summary='Public repository metadata collected. Awaiting analysis and individual owner decision.')
-                results.append({'repository':name,'candidate_id':item['id'],'status':'pending'})
+                results.append({'repository':name,'candidate_id':item['id'],'status':item['state']})
             except (HTTPError,URLError,ValueError,KeyError,TypeError):results.append({'repository':name,'status':'collection_failed'})
         print(json.dumps(results,ensure_ascii=False));return int(any(x['status']=='collection_failed' for x in results))
     finally:catalog.close()
