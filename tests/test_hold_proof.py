@@ -62,6 +62,7 @@ DYNAMIC = Counter({
 DYNAMIC_SQL = Counter({
     ('super_agent/bootstrap.py', 'ProjectBootstrap.__init__', 'executescript'): 1,
     ('super_agent/bootstrap.py', 'ProjectBootstrap._execute_schema', 'execute'): 1,
+    ('super_agent/delivery_diagnostics.py', 'diagnose', 'execute'): 1,           # SELECT only, read-only connection
     ('super_agent/demo.py', 'run_demo', 'execute'): 2,                       # adapter.execute, not SQL
     ('super_agent/executors.py', 'ExecutionAdapter.execute', 'execute'): 1,  # executor.execute, not SQL
     ('super_agent/first_module.py', 'PlanningIntake.__init__', 'executescript'): 1,   # constant CREATE TABLE text
@@ -77,6 +78,7 @@ DYNAMIC_SQL = Counter({
 RAW_CONNECTIONS = Counter({
     ('super_agent/bootstrap.py', 'ProjectBootstrap._db', 'connect'): 1,
     ('super_agent/command_inbox.py', 'CommandInbox.__init__', 'connect'): 1,
+    ('super_agent/delivery_diagnostics.py', '_open_readonly', 'connect'): 1,     # mode=ro plus PRAGMA query_only
     ('super_agent/first_module.py', 'PlanningIntake.__init__', 'connect'): 1,
     ('super_agent/handoffs.py', 'HandoffQueue._transaction', 'connect'): 1,
     ('super_agent/knowledge.py', 'KnowledgeStore.__init__', 'connect'): 1,
@@ -106,7 +108,8 @@ NAME_REFS = Counter({
 })
 # Present only once the delivery-outbox change is merged: its recovery builds the intake like the pump does.
 OPTIONAL_NAME_REFS = Counter({('super_agent/command_delivery.py', 'recover_pending', 'PlanningIntake'): 1})
-ENTRY_POINTS = {'super_agent/__main__.py', 'super_agent/athena_planning_entry.py', 'super_agent/hermes_service.py',
+ENTRY_POINTS = {'super_agent/__main__.py', 'super_agent/athena_planning_entry.py', 'super_agent/delivery_diagnostics.py',
+                'super_agent/hermes_service.py',
                 'super_agent/lark_ws_runtime.py', 'super_agent/planning_hold.py', 'tools/run_ci_tests.py',
                 'tools/upstream_smoke.py'}
 # Modules from which a claim of an already claimed task can proceed. No entry point may import them, directly or not.
@@ -191,7 +194,7 @@ class StaticInventoryTests(unittest.TestCase):
                         if alias.name.startswith('super_agent.'):
                             imports.add(alias.name.split('.')[1])
             graph[path.stem] = imports
-        for entry in ('__main__', 'athena_planning_entry', 'hermes_service', 'lark_ws_runtime', 'planning_hold'):
+        for entry in ('__main__', 'athena_planning_entry', 'delivery_diagnostics', 'hermes_service', 'lark_ws_runtime', 'planning_hold'):
             reachable, pending = set(), [entry]
             while pending:
                 module = pending.pop()
