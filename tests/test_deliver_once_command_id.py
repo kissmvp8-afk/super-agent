@@ -1,0 +1,238 @@
+import contextlib
+from concurrent.futures import ThreadPoolExecutor
+import io
+import json
+import os
+from pathlib import Path
+import sqlite3
+import tempfile
+import threading
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+from super_agent import hermes_service
+from super_agent.command_delivery import deliver_pending
+from super_agent.command_inbox import (
+    CommandError, CommandInbox, CommandSelectionError, Source, VerifiedIntent)
+from super_agent.first_module import PlanningClaimPaused, PlanningIntake
+
+
+class SyntheticVerifier:
+    def verify(self, envelope):
+        return envelope
+
+
+class DeliverOnceCommandIdTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(os.umask, os.umask(0o077))
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.root.chmod(0o700)
+        self.inbox_path = self.root / 'inbox.sqlite'
+        self.intake_path = self.root / 'planning-intake.sqlite'
+        self.source = Source('tenant', 'app', 'chat', 'actor')
+        self.other = Source('tenant', 'app', 'other-chat', 'actor')
+        self.ids = [self.receive(str(i)) for i in range(3)]
+
+    def receive(self, message, source=None):
+        inbox = CommandInbox(self.inbox_path, verifier=SyntheticVerifier(),
+                             allowed_sources=[self.source, self.other])
+        try:
+            return inbox.receive(VerifiedIntent(source or self.source, message,
+                                                'synthetic ' + message)).command_id
+        finally:
+            inbox.close()
+
+    def states(self):
+        with contextlib.closing(sqlite3.connect(self.inbox_path)) as db:
+            return dict(db.execute('SELECT command_id,state FROM command_intents'))
+
+    def intake_rows(self):
+        with contextlib.closing(sqlite3.connect(self.intake_path)) as db:
+            return db.execute('SELECT command_id,state,claim_id FROM planning_intake').fetchall()
+
+    def deliver(self, ids=None, **kwargs):
+        return deliver_pending(self.inbox_path, self.intake_path,
+                               allowed_sources=[self.source], enabled=True,
+                               command_ids=ids, **kwargs)
+
+    def cli(self, ids, *, enabled=True):
+        config = SimpleNamespace(inbox_path=self.inbox_path, allowed_sources=[self.source])
+        args = ['deliver-once', '--runtime-dir', str(self.root), '--enable-listener']
+        if enabled:
+            args.append('--enable-delivery')
+        for command_id in ids:
+            args.extend(['--command-id', command_id])
+        err = io.StringIO()
+        with patch.object(hermes_service, 'load_config', return_value={}), \
+                patch.object(hermes_service.RuntimeConfig, 'from_environment', return_value=config), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            result = hermes_service.main(args)
+        return result, err.getvalue()
+
+    def test_single_multiple_and_duplicates(self):
+        result = self.deliver([self.ids[1], self.ids[1]])
+        self.assertEqual(result, ((self.ids[1], 'accepted'),))
+        self.assertEqual(self.states()[self.ids[0]], 'pending')
+        self.assertEqual(self.states()[self.ids[2]], 'pending')
+        self.assertEqual(self.deliver([self.ids[2], self.ids[0]]),
+                         ((self.ids[2], 'accepted'), (self.ids[0], 'accepted')))
+        self.assertEqual(len(self.intake_rows()), 3)
+
+    def test_invalid_selection_is_atomic_and_cli_nonzero(self):
+        outsider = self.receive('outsider', self.other)
+        with contextlib.closing(sqlite3.connect(self.inbox_path)) as db, db:
+            db.execute("UPDATE command_intents SET state='claimed' WHERE command_id=?", (self.ids[2],))
+        for invalid, reason in [('missing', 'unknown command'), (outsider, 'not authorized'),
+                                (self.ids[2], 'not pending')]:
+            with self.subTest(invalid=invalid):
+                before = self.states()
+                code, error = self.cli([self.ids[0], invalid])
+                self.assertEqual(code, 1)
+                self.assertIn(invalid, error)
+                self.assertIn(reason, error)
+                self.assertEqual(self.states(), before)
+                self.assertEqual(self.intake_rows(), [])
+
+    def test_cli_repeated_option_and_enablement(self):
+        before = self.states()
+        code, _ = self.cli([self.ids[0]], enabled=False)
+        self.assertEqual(code, 1)
+        self.assertEqual(self.states(), before)
+        code, _ = self.cli([self.ids[0], self.ids[0], self.ids[1]])
+        self.assertEqual(code, 0)
+        self.assertEqual(len(self.intake_rows()), 2)
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(hermes_service.main([
+                'deliver-once', '--runtime-dir', str(self.root),
+                '--enable-delivery', '--command-id', self.ids[2]]), 1)
+        self.assertEqual(self.states()[self.ids[2]], 'pending')
+
+    def test_limit_after_dedup_and_no_fallback(self):
+        self.ids.extend(self.receive('extra-' + str(i)) for i in range(18))
+        before = self.states()
+        with self.assertRaises(CommandSelectionError):
+            self.deliver(self.ids)
+        self.assertEqual(self.states(), before)
+        with self.assertRaises(CommandSelectionError):
+            self.deliver([])
+        self.assertEqual(self.states(), before)
+        self.assertEqual(self.deliver([self.ids[0]] * 21), ((self.ids[0], 'accepted'),))
+        for limit in (0, -1, True, 101):
+            with self.subTest(limit=limit), self.assertRaises(CommandError):
+                self.deliver([self.ids[1]], limit=limit)
+
+    def test_default_scan_preserves_order_allowlist_and_limit(self):
+        self.receive('outsider', self.other)
+        self.ids.extend(self.receive('extra-' + str(i)) for i in range(21))
+        result = self.deliver()
+        self.assertEqual([command_id for command_id, _ in result], self.ids[:20])
+        self.assertEqual(sum(s == 'pending' for s in self.states().values()), 5)
+
+    def test_unrelated_concurrent_insert_does_not_expand_batch(self):
+        accept = PlanningIntake.accept_intent
+        inserted = []
+
+        def insert_then_accept(intake, intent):
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                inserted.append(pool.submit(self.receive, 'concurrent').result(timeout=10))
+            return accept(intake, intent)
+
+        with patch.object(PlanningIntake, 'accept_intent', insert_then_accept):
+            self.assertEqual(self.deliver([self.ids[0]]), ((self.ids[0], 'accepted'),))
+        self.assertEqual(self.states()[inserted[0]], 'pending')
+        self.assertEqual(len(self.intake_rows()), 1)
+
+    def test_competing_workers_cannot_double_handoff(self):
+        barrier = threading.Barrier(2)
+
+        def worker():
+            barrier.wait(timeout=10)
+            try:
+                return self.deliver([self.ids[0]])
+            except CommandSelectionError:
+                return 'rejected'
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [pool.submit(worker) for _ in range(2)]
+            results = [f.result(timeout=20) for f in futures]
+        self.assertEqual(results.count('rejected'), 1)
+        self.assertIn(((self.ids[0], 'accepted'),), results)
+        self.assertEqual(len(self.intake_rows()), 1)
+
+    def test_uncertain_is_not_reset_or_resent(self):
+        accept = PlanningIntake.accept_intent
+        calls = []
+
+        def lose_receipt(intake, intent):
+            calls.append(intent.command_id)
+            receipt = accept(intake, intent)
+            if intent.command_id == self.ids[0]:
+                raise TimeoutError('synthetic receipt loss')
+            return receipt
+
+        with patch.object(PlanningIntake, 'accept_intent', lose_receipt):
+            self.assertEqual(self.deliver(self.ids[:2]),
+                             ((self.ids[0], 'not_retried'), (self.ids[1], 'accepted')))
+            with self.assertRaises(CommandSelectionError):
+                self.deliver([self.ids[0]])
+        self.assertEqual(calls, self.ids[:2])
+        self.assertEqual(self.states()[self.ids[0]], 'uncertain')
+        self.assertEqual(len(self.intake_rows()), 2)
+        self.assertEqual(self.receive('0'), self.ids[0])
+
+    def test_hold_allows_handoff_but_not_planning_claim(self):
+        control = self.root / 'control.json'
+        control.write_text(json.dumps({
+            'mode': 'hold', 'consume_real_tasks': False, 'send_questions': False,
+            'listen_lark': False, 'hub_url': 'http://127.0.0.1:3350'}), encoding='utf-8')
+        control.chmod(0o600)
+        self.deliver([self.ids[0]])
+        self.assertEqual(self.intake_rows(), [(self.ids[0], 'awaiting_planning', None)])
+        intake = PlanningIntake(self.intake_path, allowed_sources=[self.source],
+                                control_dir=self.root)
+        self.addCleanup(intake.close)
+        with self.assertRaises(PlanningClaimPaused):
+            intake.claim_for_planning(self.ids[0], claim_id='worker')
+        self.assertEqual(self.intake_rows(), [(self.ids[0], 'awaiting_planning', None)])
+
+    def test_all_nonpending_states_and_invalid_ids_roll_back(self):
+        for state in ('claimed', 'accepted', 'uncertain'):
+            with contextlib.closing(sqlite3.connect(self.inbox_path)) as db, db:
+                db.execute('UPDATE command_intents SET state=? WHERE command_id=?',(state,self.ids[2]))
+            before=self.states()
+            with self.assertRaises(CommandSelectionError):self.deliver([self.ids[0],self.ids[2]])
+            self.assertEqual(self.states(),before)
+        for invalid in ('', ' ', 'x'*257, '\ud800', 1, None):
+            before=self.states()
+            with self.assertRaises(CommandSelectionError):self.deliver([self.ids[0],invalid])
+            self.assertEqual(self.states(),before)
+
+    def test_command_id_is_not_a_listener_or_check_option(self):
+        for mode in ('check','listen'):
+            with patch.object(hermes_service,'load_config') as load, contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as error:
+                    hermes_service.main([mode,'--runtime-dir',str(self.root),'--command-id',self.ids[0]])
+                self.assertEqual(error.exception.code,2)
+                load.assert_not_called()
+
+    def test_default_scan_is_source_then_rowid_not_global_rowid(self):
+        earlier_source=Source('aaa','app','chat','actor')
+        inbox=CommandInbox(self.inbox_path,verifier=SyntheticVerifier(),allowed_sources=[earlier_source])
+        try:earlier=inbox.receive(VerifiedIntent(earlier_source,'later','synthetic')).command_id
+        finally:inbox.close()
+        result=deliver_pending(self.inbox_path,self.intake_path,
+            allowed_sources=[self.source,earlier_source],enabled=True,limit=2)
+        self.assertEqual([cid for cid,_ in result],[earlier,self.ids[0]])
+
+    def test_crash_after_batch_claim_does_not_reset_remaining(self):
+        with patch.object(PlanningIntake,'accept_intent',side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):self.deliver(self.ids[:2])
+        self.assertEqual([self.states()[cid] for cid in self.ids[:2]],['claimed','claimed'])
+        with self.assertRaises(CommandSelectionError):self.deliver(self.ids[:2])
+
+
+if __name__ == '__main__':
+    unittest.main()

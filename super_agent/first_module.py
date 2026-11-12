@@ -9,10 +9,17 @@ import sqlite3
 from uuid import uuid4
 
 from .command_inbox import Intent, ModuleReceipt, Source
+from .planning_hold import PlanningHoldDenied, require_planning_consumption
 
 
 class PlanningError(ValueError):
     pass
+
+
+class PlanningClaimPaused(PlanningError):
+    def __init__(self, message, *, reason):
+        super().__init__(message)
+        self.reason = reason
 
 
 def _text(value, limit, label):
@@ -39,10 +46,11 @@ class PlanningIntake:
     calls a model, publishes a question or creates a repository. A claimed task
     is deliberately not requeued automatically after a crash.
     """
-    def __init__(self, path, *, allowed_sources):
+    def __init__(self, path, *, allowed_sources, control_dir=None):
         self.allowed = frozenset(allowed_sources)
         if not self.allowed or any(type(s) is not Source for s in self.allowed):
             raise PlanningError('explicit trusted source allowlist required')
+        self.control_dir = control_dir
         self.db = connect_database(path, timeout=10)
         self.db.row_factory = sqlite3.Row
         self.db.executescript('''
@@ -155,6 +163,12 @@ class PlanningIntake:
             raise PlanningError('intake owns its claim transaction')
         with self.db:
             self.db.execute('BEGIN IMMEDIATE')
+            # Recheck inside each claim transaction, including same-key retries.
+            # Control writers do not share this lock: no global atomic barrier.
+            try:
+                require_planning_consumption(self.control_dir)
+            except PlanningHoldDenied as exc:
+                raise PlanningClaimPaused(str(exc), reason=exc.reason) from None
             row = self._row(command_id)
             if row['state'] == 'planning_claimed':
                 if row['claim_id'] != claim_id:

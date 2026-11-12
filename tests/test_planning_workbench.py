@@ -1,3 +1,4 @@
+from tests.historical_planning_fixture import historical_workbench
 import tempfile
 import unittest
 from pathlib import Path
@@ -39,7 +40,7 @@ class PlanningWorkbenchTests(unittest.TestCase):
     def tearDown(self):
         self.w.close(); self.tmp.cleanup()
     def start(self):
-        return self.w.receive_and_start(self.boundary.command,claim_id='planner')
+        return historical_workbench(self.w,self.boundary.command,claim_id='planner')
     def prepare(self):
         self.request = self.start()
         packet = self.w.prepare_question(self.request.intent.command_id,'os')

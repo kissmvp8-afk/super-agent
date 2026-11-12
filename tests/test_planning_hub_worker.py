@@ -1,3 +1,4 @@
+from tests.historical_planning_fixture import historical_claim, historical_workbench
 import tempfile
 import unittest
 from pathlib import Path
@@ -37,7 +38,7 @@ class HubWorkerTests(unittest.TestCase):
         spec=DecisionRequirement('os',Scope('project','p'),'目标系统？',('Windows','Linux'))
         self.w=LocalPlanningWorkbench(self.path,owner=owner,command_verifier=Verifier(),hub_answers=self.source,
                    requirements=[spec],askable_keys=['os'],decision_options={'os':{0,1}})
-        self.task=self.w.receive_and_start(envelope,claim_id='local-planner')
+        self.task=historical_workbench(self.w,envelope,claim_id='local-planner')
         self.client=FakeProtocolClient()
         self.bridge=PlanningHubWorker(self.w,self.client,self.source,rule_name='planner',source_name='lab',initial_event_types=('planning.start',),enabled=True)
     def tearDown(self):
@@ -112,7 +113,7 @@ class HubWorkerTests(unittest.TestCase):
         from super_agent.command_inbox import Intent
         other_intent=Intent('other-command',self.task.intent.source,'other-message','另一个开发任务')
         self.w.intake.accept_intent(other_intent)
-        other=self.w.intake.claim_for_planning('other-command',claim_id='other-local-claim')
+        other=historical_claim(self.w.intake,'other-command',claim_id='other-local-claim')
         otherjob=self.job(2); otherjob['context']['events'][0]['subject']=other.task_id
         self.client.jobs.extend([otherjob,self.job(1)])
         first=self.bridge.step(claim_id='order-b')

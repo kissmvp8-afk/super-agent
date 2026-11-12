@@ -1,3 +1,4 @@
+from tests.historical_planning_fixture import historical_claim
 import tempfile
 import unittest
 from dataclasses import replace
@@ -28,7 +29,7 @@ class PlanningIdentityTests(unittest.TestCase):
         self.context=AccessContext('tenant',self.source.actor_id,frozenset([self.scope]))
         self.intake=PlanningIntake(self.path,allowed_sources=[self.source])
         self.intake.accept_intent(Intent('cmd',self.source,'msg','原文需求'))
-        request=self.intake.claim_for_planning('cmd',claim_id='planner')
+        request=historical_claim(self.intake,'cmd',claim_id='planner')
         self.knowledge=KnowledgeStore(self.path)
         self.spec=DecisionRequirement('os',self.scope,'选择系统',('Windows','Linux'))
         self.gate=PlanningDecisionGate(self.path,intake=self.intake,knowledge=self.knowledge,
