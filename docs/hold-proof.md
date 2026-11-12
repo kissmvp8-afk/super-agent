@@ -91,7 +91,7 @@ document does not prove that. Merging the lines needs a fresh scan and the pins 
    `dynamic_sql` lists, which I reviewed by hand (below). A `getattr` with a computed name or an `exec` added later fails the pin.
 5. **Test-only claim writers exist on purpose**: `tests/historical_planning_fixture.py` and one test write `planning_claimed` by direct
    SQL to seed historical rows. They are not shipped and are listed by the scanner.
-6. **Manual review of dynamic constructs** (all in shipped code): `re.compile` of constant patterns (9 sites); `getattr(record, name)` over
+6. **Manual review of dynamic constructs** (all in shipped code): `re.compile` of constant patterns (9 sites, plus 4 in `structured_log` once that change is merged); `getattr(record, name)` over
    dataclass field names in `handoffs.ingest`; `import_module('lark_oapi.core.utils')` with a fixed name; `getattr(self.verifier, method)`
    in `planning_identity._verified` with three fixed method names. Dynamic SQL: constant `CREATE TABLE` scripts executed with
    `executescript` (bootstrap, first_module, knowledge, modules, phone_approvals, planning_identity, workflow); a query built from

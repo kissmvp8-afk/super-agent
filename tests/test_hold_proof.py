@@ -105,6 +105,8 @@ NAME_REFS = Counter({
     ('super_agent/planning_workbench.py', 'LocalPlanningWorkbench.resume_from_hub', 'resume_batch_from_hub'): 1,
 })
 # Present only once the delivery-outbox change is merged: its recovery builds the intake like the pump does.
+# Present only once the structured-logging change is merged: four re.compile calls of constant patterns.
+OPTIONAL_DYNAMIC = Counter({('super_agent/structured_log.py', '<module>', 'compile'): 4})
 OPTIONAL_NAME_REFS = Counter({('super_agent/command_delivery.py', 'recover_pending', 'PlanningIntake'): 1})
 ENTRY_POINTS = {'super_agent/__main__.py', 'super_agent/athena_planning_entry.py', 'super_agent/hermes_service.py',
                 'super_agent/lark_ws_runtime.py', 'super_agent/planning_hold.py', 'tools/run_ci_tests.py',
@@ -150,7 +152,11 @@ class StaticInventoryTests(unittest.TestCase):
                                          for parent in ast.walk(tree) if node in ast.iter_child_nodes(parent)), relative)
 
     def test_the_reviewed_dynamic_constructs_are_the_only_ones(self):
-        self.assertEqual(counted(self.report['dynamic'], 'file', 'function', 'call'), DYNAMIC)
+        actual = counted(self.report['dynamic'], 'file', 'function', 'call')
+        for key in OPTIONAL_DYNAMIC:
+            if key in actual:
+                actual[key] -= OPTIONAL_DYNAMIC[key]
+        self.assertEqual(+actual, DYNAMIC)
 
     def test_the_reviewed_dynamic_sql_is_the_only_dynamic_sql(self):
         self.assertEqual(counted(self.report['dynamic_sql'], 'file', 'function', 'call'), DYNAMIC_SQL)
