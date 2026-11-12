@@ -54,28 +54,40 @@ def settled_repositories(catalog, context, scope):
     """
     names = set()
     for state in SETTLED:
-        names.update(item['repository'] for item in all_candidates(catalog, context, scope, state)
+        names.update(str(item['repository']).lower() for item in all_candidates(catalog, context, scope, state)
                      if item.get('state') == state)
     return names
+
+
+def _carded(state_root, candidate_id):
+    """True when this candidate has a review directory: a card was, or may have been, sent for it."""
+    if not re.fullmatch('[0-9a-f]{64}', str(candidate_id)):
+        return False
+    directory = Path(state_root) / candidate_id
+    return directory.exists() or directory.is_symlink()
 
 
 def pending_reviews(catalog, context, scope, state_root, *, limit=10):
     if type(limit) is not int or not 1 <= limit <= 10:
         raise ValueError('at most ten items')
     settled = settled_repositories(catalog, context, scope)
+    candidates = [candidate for candidate in all_candidates(catalog, context, scope, 'pending')
+                  if candidate.get('state') == 'pending']
+    # One card per repository, whatever its revisions: a repository whose card is out (or whose
+    # attempt needs reconciliation) is not asked about again through a duplicate candidate.
+    asked = {str(candidate.get('repository')).lower() for candidate in candidates
+             if _carded(state_root, candidate.get('id'))}
     ready = []
-    for candidate in all_candidates(catalog, context, scope, 'pending'):
-        if candidate.get('state') != 'pending' or candidate.get('repository') in settled:
+    for candidate in candidates:
+        repository = str(candidate.get('repository')).lower()
+        if repository in settled or repository in asked:
             continue
         try:
             item = review_target(catalog, context, scope, candidate['id'], state_root)
         except (ValueError, KeyError, TypeError):
             continue
-        # Any prior directory, including an incomplete/uncertain attempt, needs
-        # reconciliation. Never silently delete or retry it.
-        if Path(item['directory']).exists() or Path(item['directory']).is_symlink():
-            continue
         ready.append(item)
+        asked.add(repository)
         if len(ready) == limit:
             break
     return ready

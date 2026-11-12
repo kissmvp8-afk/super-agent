@@ -4,6 +4,7 @@ The planning ledger uses the minimal columns the queue reads, like the other
 tests in this directory. No SDK, hub, network or model is involved.
 """
 import fcntl
+import hashlib
 import json
 import os
 import sqlite3
@@ -86,6 +87,29 @@ class Fixture(unittest.TestCase):
         finally:
             catalog.close()
         return item['id']
+
+    def legacy_duplicate(self, repository, *, analyzed=True):
+        """A second candidate for a repository, as the catalog wrote them before duplicates were refused."""
+        self.revision += 1
+        revision = '%040x' % self.revision
+        payload = json.dumps(dict(repository=repository.lower(), revision=revision, summary='公开元数据', category='tool',
+                                  license_id='Apache-2.0', analysis_source='manual'), sort_keys=True)
+        candidate = hashlib.sha256(('legacy' + repository + revision).encode()).hexdigest()
+        database = sqlite3.connect(self.catalog_path)
+        try:
+            with database:
+                database.execute('INSERT INTO resource_candidates VALUES (?,?,?,?,?,?)',
+                                 (candidate, 'owner-local', 'project', 'super-agent', payload, 'pending'))
+        finally:
+            database.close()
+        if analyzed:
+            catalog = ResourceCatalog(self.catalog_path)
+            try:
+                analyze(catalog, self.context, self.scope, candidate, binary='agy', cwd=self.temporary.name,
+                        execute=_analysis, fetch_metadata=_public)
+            finally:
+                catalog.close()
+        return candidate
 
     def state(self, candidate):
         return self.read(lambda catalog: catalog.get(self.context, self.scope, candidate)['state'])
@@ -446,9 +470,36 @@ class SettledRepositoryTests(Fixture):
     def test_new_revision_of_accepted_or_refused_repository_is_not_queued(self):
         self.propose('google-gemini/gemini-cli', decided='selected')
         self.propose('owner/refused', decided='rejected')
-        self.propose('Google-Gemini/Gemini-CLI')
-        self.propose('owner/refused')
+        # The catalog no longer creates these; rows written before that are still never carded.
+        self.legacy_duplicate('Google-Gemini/Gemini-CLI')
+        self.legacy_duplicate('owner/refused')
         self.assertEqual(self.action(), ('idle', None))
+
+    def test_new_revisions_through_the_catalog_add_no_candidate_and_no_card(self):
+        self.propose('google-gemini/gemini-cli', decided='selected')
+        self.propose('owner/refused', decided='rejected')
+        self.assertEqual(self.propose('Google-Gemini/Gemini-CLI', analyzed=False),
+                         self.propose('https://github.com/google-gemini/gemini-cli.git', analyzed=False))
+        self.propose('owner/refused', analyzed=False)
+        self.assertEqual(self.action(), ('idle', None))
+
+    def test_duplicate_pending_candidates_of_one_repository_get_one_card(self):
+        first = self.propose('owner/twice')
+        second = self.legacy_duplicate('owner/twice')
+        action, candidate = self.action()
+        self.assertEqual(action, 'send')
+        self.assertIn(candidate, (first, second))
+        self.assertEqual(len(self.read(pending_reviews, context=self.context, scope=self.scope,
+                                       state_root=self.root, limit=10)), 1)
+
+    def test_a_duplicate_is_not_carded_while_its_twin_has_a_card_out(self):
+        first = self.propose('owner/twice')
+        self.attempt(first, send='delivered')
+        self.legacy_duplicate('owner/twice')
+        other = self.propose('owner/other')
+        queued = self.read(pending_reviews, context=self.context, scope=self.scope, state_root=self.root)
+        self.assertEqual([item['candidate_id'] for item in queued], [other])
+        self.assertEqual(self.action(), ('resume', first))   # the card that is out comes first; no second card for the twin
 
     def test_new_revision_of_deferred_repository_may_be_asked_later(self):
         self.propose('owner/later', decided='deferred')
@@ -489,7 +540,7 @@ class SettledRepositoryTests(Fixture):
 
     def test_settled_repository_beyond_the_first_page_still_blocks_a_new_revision(self):
         settled = [self.propose('owner/r%d' % index, decided='selected') for index in range(101)]
-        newest = self.propose('owner/r%d' % 100)   # new revision of the repository that sorts anywhere
+        newest = self.legacy_duplicate('owner/r%d' % 100)   # a duplicate of the repository that sorts anywhere
         fresh = self.propose('owner/fresh')
         self.assertEqual(self.action(), ('send', fresh))
         self.assertEqual(self.state(newest), 'pending')
