@@ -1,0 +1,6 @@
+# Direct dependencies of the CI test run. requirements/ci.txt is generated from this file; do not edit it by hand.
+# lark-oapi is pinned to the version the Lark tests are written against (they skip any other version).
+lark-oapi==1.7.5
+# Optional verifiers that tests use when present; without them those tests skip.
+cryptography
+jsonschema
