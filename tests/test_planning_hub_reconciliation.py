@@ -1,3 +1,4 @@
+from tests.historical_planning_fixture import historical_claim
 """Only own code, synthetic proofs and an injected in-process verifier."""
 import json
 import unittest
@@ -150,7 +151,7 @@ class ReconciliationTests(unittest.TestCase):
         self.uncertain()
         intent=Intent('independent',self.task.intent.source,'independent-message','独立开发任务')
         self.w.intake.accept_intent(intent)
-        task=self.w.intake.claim_for_planning('independent',claim_id='independent-local')
+        task=historical_claim(self.w.intake,'independent',claim_id='independent-local')
         job=self.job(2); job['context']['events'][0]['subject']=task.task_id
         self.client.jobs.append(job)
         with self.assertRaises(PlanningError):self.step(claim='before-evidence')

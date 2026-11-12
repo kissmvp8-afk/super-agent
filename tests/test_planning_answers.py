@@ -1,3 +1,4 @@
+from tests.historical_planning_fixture import historical_claim
 import tempfile
 import unittest
 from copy import deepcopy
@@ -20,7 +21,7 @@ class PlanningAnswersTests(unittest.TestCase):
         self.context = AccessContext('tenant','owner',frozenset([self.scope]))
         self.intake = PlanningIntake(self.path,allowed_sources=[self.source])
         self.intake.accept_intent(Intent('cmd',self.source,'msg','  开发原文\n'))
-        self.intake.claim_for_planning('cmd',claim_id='planner')
+        historical_claim(self.intake,'cmd',claim_id='planner')
         self.knowledge = KnowledgeStore(self.path)
         self.spec = DecisionRequirement('deployment.os',self.scope,'目标系统？',('Windows','Linux','另行说明'))
         self.gate = PlanningDecisionGate(self.path,intake=self.intake,knowledge=self.knowledge,
@@ -87,7 +88,7 @@ class PlanningAnswersTests(unittest.TestCase):
                 # Separate tasks preserve the one-answer-per-question rule.
                 cmd = 'cmd-' + str(choice)
                 self.intake.accept_intent(Intent(cmd,self.source,'msg-' + str(choice),'意向'))
-                self.intake.claim_for_planning(cmd,claim_id='planner-' + str(choice))
+                historical_claim(self.intake,cmd,claim_id='planner-' + str(choice))
                 ask = self.gate.claim_hub_ask(cmd,self.spec.key,context=self.context)
                 answer = dict(self.answer,card=20+choice,about=ask['about'],choice=choice,text=text)
                 result = self.answers.accept_answer(cmd,self.spec.key,answer,context=self.context)
@@ -143,7 +144,7 @@ class PlanningAnswersTests(unittest.TestCase):
         originals = [self.knowledge.add(self.context,self.scope,kind='decision',title=self.spec.key,
                     content=value,source='message:'+value,status='confirmed') for value in ('Windows','Linux')]
         self.intake.accept_intent(Intent('conflict',self.source,'msg-conflict','冲突确认'))
-        self.intake.claim_for_planning('conflict',claim_id='conflict-planner')
+        historical_claim(self.intake,'conflict',claim_id='conflict-planner')
         ask = self.gate.claim_hub_ask('conflict',self.spec.key,context=self.context)
         answer = dict(self.answer,card=30,about=ask['about'],choice=1)
         receipt = self.answers.accept_answer('conflict',self.spec.key,answer,context=self.context)
@@ -158,7 +159,7 @@ class PlanningAnswersTests(unittest.TestCase):
     def test_card_cannot_be_rebound_to_another_question(self):
         self.accept(dict(self.answer,choice=2))
         self.intake.accept_intent(Intent('other',self.source,'msg-other','意向'))
-        self.intake.claim_for_planning('other',claim_id='other-planner')
+        historical_claim(self.intake,'other',claim_id='other-planner')
         ask = self.gate.claim_hub_ask('other',self.spec.key,context=self.context)
         with self.assertRaisesRegex(PlanningError,'card already bound'):
             self.answers.accept_answer('other',self.spec.key,dict(self.answer,about=ask['about'],choice=2),context=self.context)

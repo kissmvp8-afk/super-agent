@@ -6,7 +6,7 @@ from pathlib import Path
 import stat
 import sys
 
-from .command_inbox import CommandError
+from .command_inbox import CommandError, CommandSelectionError
 from .command_delivery import deliver_pending
 from .lark_ws_runtime import RuntimeConfig, run_from_environment
 
@@ -63,7 +63,11 @@ def main(argv=None):
     parser.add_argument('--runtime-dir', required=True)
     parser.add_argument('--enable-listener', action='store_true')
     parser.add_argument('--enable-delivery', action='store_true')
+    parser.add_argument('--command-id', action='append', default=None,
+                        help='deliver only these stable command IDs; repeatable')
     args = parser.parse_args(argv)
+    if args.command_id is not None and args.mode != 'deliver-once':
+        parser.error('--command-id is only valid with deliver-once')
     try:
         os.umask(0o077)
         data = load_config(args.runtime_dir, enabled=args.enable_listener)
@@ -72,13 +76,17 @@ def main(argv=None):
         elif args.mode == 'deliver-once':
             config = RuntimeConfig.from_environment(data)
             result = deliver_pending(config.inbox_path, str(Path(args.runtime_dir) / 'planning-intake.sqlite'),
-                                     allowed_sources=config.allowed_sources, enabled=args.enable_delivery)
+                                     allowed_sources=config.allowed_sources, enabled=args.enable_delivery,
+                                     command_ids=args.command_id)
             print('delivery_completed=' + str(len(result)))
         else:
             print('configuration_valid; no_connection_started')
         return 0
     except KeyboardInterrupt:
         return 130
+    except CommandSelectionError as exc:
+        print('Command selection rejected: ' + str(exc), file=sys.stderr)
+        return 1
     except Exception:
         print('Hermes operation unavailable; check protected configuration and explicit enablement.', file=sys.stderr)
         return 1
@@ -86,3 +94,4 @@ def main(argv=None):
 
 if __name__ == '__main__':
     raise SystemExit(main())
+

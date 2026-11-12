@@ -14,6 +14,10 @@ class CommandError(ValueError):
     pass
 
 
+class CommandSelectionError(CommandError):
+    """Explicit selection rejected before any command in this request is claimed."""
+
+
 def _utf8(value):
     """Reject unpaired surrogates before strings reach SQLite or adapters."""
     try:
@@ -143,6 +147,52 @@ class CommandInbox:
     def state(self, command_id):
         return self._row(command_id)['state']
 
+    def dispatch_selected(self, command_ids, module: FirstModule, *, enabled=False, limit=20):
+        """Validate and claim the entire explicit set before any external handoff."""
+        if enabled is not True:
+            raise CommandError('first module dispatch is disabled')
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise CommandError('delivery limit must be 1 to 100')
+        if not isinstance(command_ids, (list, tuple)) or not command_ids:
+            raise CommandSelectionError('nonempty command ID list required')
+        ids = []
+        for command_id in command_ids:
+            if not isinstance(command_id, str):
+                raise CommandSelectionError(f'{command_id!a}: invalid command identity')
+            if command_id not in ids:
+                ids.append(command_id)
+        if len(ids) > limit:
+            raise CommandSelectionError(f'{len(ids)} distinct command IDs exceed limit {limit}')
+        intents = []
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            # No scan or batch top-up: the writer lock covers ALL eligibility
+            # checks and claims. Any failure rolls the entire selection back.
+            for command_id in ids:
+                try:
+                    row = self._row(command_id)
+                    if row['state'] != 'pending':
+                        raise CommandError('not pending (state=' + row['state'] + ')')
+                except CommandError as exc:
+                    raise CommandSelectionError(f'{command_id!a}: {exc}') from None
+                intents.append(self._intent(row))
+            for intent in intents:
+                changed = self.db.execute(
+                    "UPDATE command_intents SET state='claimed' WHERE command_id=? AND state='pending'",
+                    (intent.command_id,)).rowcount
+                if changed != 1:
+                    raise CommandSelectionError(f'{intent.command_id!a}: no longer pending')
+        # Cross-database acceptance is NOT batch atomic. Once committed, a
+        # crash may leave claimed records; never reset them or retry blindly.
+        results = []
+        for intent in intents:
+            try:
+                self._dispatch_claimed(intent, module)
+                results.append((intent.command_id, 'accepted'))
+            except CommandError:
+                results.append((intent.command_id, 'not_retried'))
+        return tuple(results)
+
     def dispatch(self, command_id, module: FirstModule, *, enabled=False):
         if enabled is not True:
             raise CommandError('first module dispatch is disabled')
@@ -152,6 +202,11 @@ class CommandInbox:
                                       (command_id,)).rowcount
             if changed != 1:
                 raise CommandError('command already claimed; no automatic resend')
+        return self._dispatch_claimed(intent, module)
+
+    def _dispatch_claimed(self, intent, module):
+        """Internal continuation, only for intents claimed by this call."""
+        command_id = intent.command_id
         try:
             receipt = module.accept_intent(intent)
             if type(receipt) is not ModuleReceipt or receipt.command_id != command_id or receipt.accepted is not True:

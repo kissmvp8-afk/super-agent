@@ -17,21 +17,10 @@ import threading
 import tempfile
 from urllib.request import Request,build_opener,ProxyHandler,HTTPRedirectHandler
 
+from .planning_hold import load_control
+
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs):return None
-
-def load_control(root):
-    root=Path(root);s=root.lstat()
-    if not stat.S_ISDIR(s.st_mode) or s.st_uid!=os.geteuid() or stat.S_IMODE(s.st_mode)!=0o700:raise ValueError()
-    fd=os.open(root/'control.json',os.O_RDONLY|os.O_NOFOLLOW)
-    try:
-        s=os.fstat(fd)
-        if not stat.S_ISREG(s.st_mode) or s.st_uid!=os.geteuid() or stat.S_IMODE(s.st_mode)!=0o600 or not 0<s.st_size<4096:raise ValueError()
-        value=json.loads(os.read(fd,4096))
-    finally:os.close(fd)
-    expected={'mode':'hold','consume_real_tasks':False,'send_questions':False,'listen_lark':False,'hub_url':'http://127.0.0.1:3350'}
-    if value!=expected or any(type(value[k]) is not bool for k in ('consume_real_tasks','send_questions','listen_lark')):raise ValueError()
-    return value
 
 def acquire(root):
     fd=os.open(Path(root)/'supervisor.lock',os.O_WRONLY|os.O_CREAT|os.O_NOFOLLOW,0o600)
@@ -77,3 +66,4 @@ def main():
         run(a.control_dir,stop);return 0
     except Exception:print('ATHENA_PLANNING_ENTRY_UNAVAILABLE',file=sys.stderr);return 1
 if __name__=='__main__':raise SystemExit(main())
+

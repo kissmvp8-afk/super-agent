@@ -1,3 +1,4 @@
+from tests.historical_planning_fixture import historical_workbench
 """Synthetic integration only: own modules + stdlib loopback HTTP.
 
 No third-party source is imported or executed. Signing keys and hub identities
@@ -136,7 +137,7 @@ class LocalPlanningE2ETests(unittest.TestCase):
         return WebhookRequest(raw, {'X-Lark-Request-Timestamp':'1700000000',
             'X-Lark-Request-Nonce':'nonce','X-Lark-Signature':signature})
     def start(self, message='om_command'):
-        return self.w.receive_and_start(self.request(message),claim_id='plan-'+message)
+        return historical_workbench(self.w,self.request(message),claim_id='plan-'+message)
     def seed_os(self):
         return self.w.knowledge.add(self.w.context,self.scope,kind='decision',title='os',content='Windows',
                                     source='synthetic owner decision #1',status='confirmed')

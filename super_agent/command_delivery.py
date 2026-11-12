@@ -12,7 +12,8 @@ class _NoReceive:
         raise CommandError('delivery pump cannot authenticate new events')
 
 
-def deliver_pending(inbox_path, intake_path, *, allowed_sources, enabled=False, limit=20):
+def deliver_pending(inbox_path, intake_path, *, allowed_sources, enabled=False, limit=20,
+                    command_ids=None):
     if enabled is not True:
         raise CommandError('first module delivery disabled')
     if type(limit) is not int or not 1 <= limit <= 100:
@@ -24,6 +25,8 @@ def deliver_pending(inbox_path, intake_path, *, allowed_sources, enabled=False, 
     try:
         intake = PlanningIntake(intake_path, allowed_sources=sources)
         try:
+            if command_ids is not None:
+                return inbox.dispatch_selected(command_ids, intake, enabled=True, limit=limit)
             # Snapshot is bounded per source. Source authorization is checked
             # again by both inbox.dispatch and intake.accept_intent.
             ids = []
@@ -49,3 +52,4 @@ def deliver_pending(inbox_path, intake_path, *, allowed_sources, enabled=False, 
             intake.close()
     finally:
         inbox.close()
+
