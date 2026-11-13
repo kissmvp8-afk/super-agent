@@ -65,6 +65,14 @@ class ParsingTests(unittest.TestCase):
             with self.subTest(label=label), self.assertRaises(rt.RuntimeConfigError):
                 parse(*self.rehearsal, '--control-dir', str(value))
 
+    def test_a_path_that_cannot_even_be_examined_is_refused_not_raised(self):
+        # CI runs as a user that may not look inside the production tree; this must not depend on who runs the test.
+        from unittest import mock
+        with mock.patch('pathlib.Path.lstat', side_effect=PermissionError('denied')), \
+                mock.patch('os.lstat', side_effect=PermissionError('denied')), \
+                self.assertRaises(rt.RuntimeConfigError):
+            parse(*self.rehearsal, '--control-dir', str(rt.PRODUCTION_ROOT / 'control'))
+
     def test_children_are_given_the_option_only_in_a_rehearsal(self):
         rehearsal = parse(*self.rehearsal, '--control-dir', str(self.root / 'control'))
         self.assertEqual(rt.forwarded(rehearsal)[rt.forwarded(rehearsal).index('--control-dir') + 1], str(self.root / 'control'))

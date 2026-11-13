@@ -355,7 +355,9 @@ def from_arguments(arguments):
     control = None
     if arguments.control_dir is not None:
         control = Path(arguments.control_dir)
-        if not control.is_absolute() or control.is_symlink() or not _inside(_resolved(control), _resolved(root)) or _resolved(control) == _resolved(root):
+        # Resolve first (never raises), so a path we may not even stat is refused as 'outside', not as a PermissionError.
+        if (not control.is_absolute() or not _inside(_resolved(control), _resolved(root)) or _resolved(control) == _resolved(root)
+                or os.path.islink(control)):
             raise RuntimeConfigError('the control directory must be a real directory inside the rehearsal root')
     listen = 840 if arguments.listen_seconds is None else arguments.listen_seconds
     if type(listen) is not int or not 1 <= listen <= 840:
