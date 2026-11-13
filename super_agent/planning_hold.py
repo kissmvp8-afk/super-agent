@@ -2,7 +2,9 @@
 
 HOLD is the default and the only state the Athena entry accepts. RUN v1 (docs/planning-run-protocol.md)
 is an operator-written authorization naming exact commands for at most 24 hours; it counts only when the
-caller turns the code gate on (run_protocol=True), which no deployed entry does.
+caller turns the code gate on (run_protocol=True), which no deployed entry does. RUN v2
+(docs/planning-run-protocol-v2.md) adds the authorization of the send of named cards and is read only
+when a second code gate is on (send_protocol=True); with it off a v2 document is invalid, like any other.
 Callers must supply the same trusted directory as Athena's --control-dir.
 """
 from dataclasses import dataclass
@@ -26,21 +28,38 @@ HOLD_DOCUMENT = {'mode': 'hold', 'consume_real_tasks': False, 'send_questions': 
                  'hub_url': 'http://127.0.0.1:3350'}
 RUN_KEYS = {'mode', 'protocol', 'consume_real_tasks', 'send_questions', 'listen_lark', 'hub_url', 'authorization'}
 AUTHORIZATION_KEYS = {'id', 'granted_by', 'granted_at', 'expires_at', 'sources', 'command_ids'}
+SEND_GRANT_KEYS = {'command_id', 'decision_key', 'card_sha256', 'recipient'}
+RECIPIENT_KEYS = ('tenant_id', 'chat_id', 'actor_id')
+MAX_SEND_WINDOW_SECONDS = 2 * 3600
+MAX_SEND_GRANTS = 5
 SOURCE_KEYS = ('tenant_id', 'app_id', 'conversation_id', 'actor_id')
 MAX_WINDOW_SECONDS = 24 * 3600
 _NAME = re.compile(r'[A-Za-z0-9._-]{1,64}\Z')
 _TIME = re.compile(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\Z')
+_SHA256 = re.compile(r'[0-9a-f]{64}\Z')
+
+
+@dataclass(frozen=True)
+class SendGrant:
+    """RUN v2: permission to send ONE named card (identified by the digest of its content) to one recipient."""
+    command_id: str
+    decision_key: str
+    card_sha256: str
+    recipient: tuple
 
 
 @dataclass(frozen=True)
 class RunAuthorization:
-    """One operator-written authorization: exact commands from exact sources, for a bounded window."""
+    """One operator-written authorization: exact commands from exact sources, for a bounded window.
+    protocol 2 adds `sends`: the exact cards that may be sent (empty for protocol 1, which never names a card)."""
     id: str
     granted_by: str
     granted_at: float
     expires_at: float
     sources: frozenset
     command_ids: frozenset
+    protocol: int = 1
+    sends: frozenset = frozenset()
 
 
 def _read_document(root):
@@ -73,18 +92,39 @@ def _bounded_strings(value, low, high, pattern=None):
     return value
 
 
-def parse_run_document(value):
-    """RUN v1 -> RunAuthorization. Every key required, nothing extra, no wildcard, at most 24 hours."""
+def _send_grants(value, sources, commands):
+    if type(value) is not list or not 1 <= len(value) <= MAX_SEND_GRANTS:raise ValueError()
+    grants, pairs = [], set()
+    for item in value:
+        if type(item) is not dict or set(item) != SEND_GRANT_KEYS:raise ValueError()
+        command, key, digest, recipient = item['command_id'], item['decision_key'], item['card_sha256'], item['recipient']
+        if any(type(x) is not str or not 1 <= len(x) <= 256 for x in (command, key)) or command not in commands:raise ValueError()
+        if type(digest) is not str or not _SHA256.match(digest):raise ValueError()
+        if type(recipient) is not dict or set(recipient) != set(RECIPIENT_KEYS) or any(type(recipient[k]) is not str or not 1 <= len(recipient[k]) <= 256 for k in RECIPIENT_KEYS):raise ValueError()
+        who = tuple(recipient[k] for k in RECIPIENT_KEYS)
+        # The card goes only to a conversation that is one of the authorized sources: (tenant, chat, actor) == (tenant, conversation, actor).
+        if not any((source[0], source[2], source[3]) == who for source in sources):raise ValueError()
+        if (command, key) in pairs:raise ValueError()
+        pairs.add((command, key))
+        grants.append(SendGrant(command, key, digest, who))
+    return frozenset(grants)
+
+
+def parse_run_document(value, *, accept_v2=False):
+    """RUN v1 (and, only with accept_v2, v2) -> RunAuthorization. Every key required, nothing extra, no wildcard.
+    v1: at most 24 hours, send_questions false. v2: at most 2 hours, send_questions true and 1 to 5 named cards."""
     if type(value) is not dict or set(value)!=RUN_KEYS:raise ValueError()
-    if (value['mode']!='run' or type(value['protocol']) is not int or value['protocol']!=1
-            or value['consume_real_tasks'] is not True or value['send_questions'] is not False
+    protocol=value['protocol']
+    if type(protocol) is not int or protocol not in ((1,2) if accept_v2 else (1,)):raise ValueError()
+    v2=protocol==2
+    if (value['mode']!='run' or value['consume_real_tasks'] is not True or value['send_questions'] is not v2
             or value['listen_lark'] is not False or value['hub_url']!=HOLD_DOCUMENT['hub_url']):raise ValueError()
     grant=value['authorization']
-    if type(grant) is not dict or set(grant)!=AUTHORIZATION_KEYS:raise ValueError()
+    if type(grant) is not dict or set(grant)!=(AUTHORIZATION_KEYS|({'sends'} if v2 else set())):raise ValueError()
     for key in ('id','granted_by'):
         if type(grant[key]) is not str or not _NAME.match(grant[key]):raise ValueError()
     granted,expires=_timestamp(grant['granted_at']),_timestamp(grant['expires_at'])
-    if not 0<expires-granted<=MAX_WINDOW_SECONDS:raise ValueError()
+    if not 0<expires-granted<=(MAX_SEND_WINDOW_SECONDS if v2 else MAX_WINDOW_SECONDS):raise ValueError()
     sources=grant['sources']
     if type(sources) is not list or not 1<=len(sources)<=5:raise ValueError()
     keys=[]
@@ -93,24 +133,25 @@ def parse_run_document(value):
         keys.append(tuple(source[k] for k in SOURCE_KEYS))
     if len(set(keys))!=len(keys):raise ValueError()
     commands=_bounded_strings(grant['command_ids'],1,20)
-    return RunAuthorization(grant['id'],grant['granted_by'],granted,expires,frozenset(keys),frozenset(commands))
+    sends=_send_grants(grant['sends'],keys,commands) if v2 else frozenset()
+    return RunAuthorization(grant['id'],grant['granted_by'],granted,expires,frozenset(keys),frozenset(commands),protocol,sends)
 
 
-def read_control(root):
+def read_control(root, *, accept_v2=False):
     """('hold', None) or ('run', RunAuthorization). ValueError/OSError for anything else."""
     value=_read_document(root)
     if value==HOLD_DOCUMENT and all(type(value[k]) is bool for k in ('consume_real_tasks','send_questions','listen_lark')):
         return 'hold',None
-    return 'run',parse_run_document(value)
+    return 'run',parse_run_document(value,accept_v2=accept_v2)
 
 
-def require_run_authorization(root, *, run_protocol=False, now=None):
+def require_run_authorization(root, *, run_protocol=False, accept_v2=False, now=None):
     """The RunAuthorization in force right now, or PlanningHoldDenied. HOLD, anything invalid, the code gate off and an
     expired or not yet valid window all refuse. Used before anything that takes work (a claim, a hub lease)."""
     if root is None:
         raise PlanningHoldDenied('规划领取已暂停：未配置 Athena control 目录', reason='control_unavailable')
     try:
-        kind, authorization = read_control(root)
+        kind, authorization = read_control(root, accept_v2=accept_v2)
     except (OSError, ValueError, TypeError, RecursionError):
         raise PlanningHoldDenied('规划领取已暂停：control 不可读取或校验不合法', reason='control_unavailable') from None
     if kind == 'hold':
@@ -123,13 +164,13 @@ def require_run_authorization(root, *, run_protocol=False, now=None):
     return authorization
 
 
-def require_planning_consumption(root, *, command_id=None, run_protocol=False, now=None):
+def require_planning_consumption(root, *, command_id=None, run_protocol=False, accept_v2=False, now=None):
     """Read on EVERY claim. Returns the RunAuthorization that permits it, or raises PlanningHoldDenied.
 
     HOLD, and any RUN document while run_protocol is off, always refuse. With run_protocol on, a claim
     needs a valid RUN document, inside its window, that names this command. Source is checked by the caller.
     """
-    authorization = require_run_authorization(root, run_protocol=run_protocol, now=now)
+    authorization = require_run_authorization(root, run_protocol=run_protocol, accept_v2=accept_v2, now=now)
     if command_id not in authorization.command_ids:
         raise PlanningHoldDenied('规划领取已暂停：命令不在授权范围内', reason='not_authorized')
     return authorization
@@ -162,3 +203,24 @@ def main(arguments=None):
 
 if __name__ == '__main__':
     sys.exit(main())
+
+
+def require_send_grant(root, *, command_id, decision_key, run_protocol=False, send_protocol=False,
+                       card_sha256=None, recipient=None, now=None):
+    """RUN v2: the (authorization, SendGrant) that permits sending the card of this command and decision key, or PlanningHoldDenied.
+
+    Both gates must be on. HOLD, an invalid or expired document, a v1 document (it names no card) and a document with no entry for
+    this pair all refuse. With card_sha256 given, the digest must equal the authorized one ('card_changed' otherwise); with
+    recipient given, it must equal the authorized recipient. Called early without them (is any send of this pair authorized?) and
+    again, with them, just before the network call."""
+    if send_protocol is not True:
+        raise PlanningHoldDenied('规划发送已暂停：发送协议未启用', reason='control_unavailable')
+    authorization = require_run_authorization(root, run_protocol=run_protocol, accept_v2=True, now=now)
+    grant = next((g for g in authorization.sends if g.command_id == command_id and g.decision_key == decision_key), None)
+    if authorization.protocol != 2 or grant is None:
+        raise PlanningHoldDenied('规划发送已暂停：授权未列出这张卡片', reason='send_not_authorized')
+    if recipient is not None and tuple(recipient) != grant.recipient:
+        raise PlanningHoldDenied('规划发送已暂停：收件人不在授权范围内', reason='send_not_authorized')
+    if card_sha256 is not None and card_sha256 != grant.card_sha256:
+        raise PlanningHoldDenied('规划发送已暂停：卡片内容与授权的不一致', reason='card_changed')
+    return authorization, grant
