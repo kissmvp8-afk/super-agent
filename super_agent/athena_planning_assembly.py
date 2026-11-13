@@ -45,7 +45,7 @@ class BoundChoiceForwarder:
 class AthenaPlanningAssembly:
     def __init__(self,path,*,owner,endpoint,operator,chat,command_bot,confirmation_reference,authority,
                  command_verifier,requirements,askable_keys,decision_options,worker_client,channel_client,send_sdk,
-                 rule_name,source_name,initial_event_types,excluded_cards=(),excluded_messages=(),enabled=False,control_dir=None,run_protocol=False):
+                 rule_name,source_name,initial_event_types,excluded_cards=(),excluded_messages=(),enabled=False,control_dir=None,run_protocol=False,send_protocol=False):
         if type(enabled) is not bool or not enabled:raise PlanningError('assembly requires explicit enablement')
         self.path=str(path)
         self.binding=ConfirmedInstallationBindingEvidence(self.path,owner=owner,endpoint=endpoint,
@@ -57,12 +57,13 @@ class AthenaPlanningAssembly:
         self.workbench=IdentityBoundPlanningWorkbench(self.path,proof_source=self.evidence,identity_verifier=self.evidence,
             decision_endpoint=endpoint,authorities=[authority],owner=owner,command_verifier=command_verifier,
             hub_answers=self.answers,requirements=requirements,askable_keys=askable_keys,decision_options=decision_options,
-            control_dir=control_dir,run_protocol=run_protocol)
+            control_dir=control_dir,run_protocol=run_protocol,send_protocol=send_protocol)
         self.worker=PlanningHubWorker(self.workbench,worker_client,self.answers,rule_name=rule_name,
             source_name=source_name,initial_event_types=initial_event_types,enabled=True)
         self.delivery=PlanningCardDelivery(self.workbench,evidence=self.binding,operator_open_id=operator,authority=authority,
             excluded_cards=excluded_cards,excluded_messages=excluded_messages,enabled=True)
-        self.sender=PlanningCardSender(self.delivery,send_sdk=send_sdk,acknowledge_delivery=channel_client.delivered,enabled=True)
+        self.sender=PlanningCardSender(self.delivery,send_sdk=send_sdk,acknowledge_delivery=channel_client.delivered,enabled=True,
+            recipient=(endpoint.tenant_id,chat,operator))   # the fixed decision chat and operator the injected SDK sender delivers to
         self.forwarder=BoundChoiceForwarder(self.path,endpoint=endpoint,operator=operator,chat=chat,channel=channel_client)
         self.consumer=LarkChoiceConsumer(self.path,endpoint=endpoint,owner_open_id=operator,chat_id=chat,
             authority=authority,hub_sink=self.forwarder,enabled=True)

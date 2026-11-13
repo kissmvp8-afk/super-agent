@@ -47,6 +47,20 @@ SCOPE=Scope('project','super-agent')
 class CardNotSelected(Exception):
  """No complete, consistent hub evidence for our card. Nothing was claimed or sent."""
 
+def wait_for_card_authorization(assembly,command_id,key,*,timeout=30,sleep=time.sleep,clock=time.monotonic):
+   """Rehearsal only. Poll, read only, until a RUN v2 document in the control directory names this card (command, key, the digest
+   of the stored question, the sender's recipient). The driver never writes a control document; whoever plays the operator previews
+   the question (planning_card_preview) and writes it. Gives up silently after `timeout`: send_one then refuses, nothing is sent."""
+   from super_agent.first_module import PlanningClaimPaused
+   from super_agent.planning_card_digest import card_digest,stored_ask
+   deadline=clock()+timeout
+   while clock()<deadline:
+    ask=stored_ask(assembly.workbench.gate.db,command_id,key)
+    if ask is not None:
+     try:
+      assembly.workbench.intake.require_send_grant(command_id,key,card_sha256=card_digest(command_id,key,ask),recipient=assembly.sender.recipient);return
+     except PlanningClaimPaused:pass
+    sleep(0.05)
 def select_card(selector,*,attempts=SELECT_ATTEMPTS,delay=SELECT_DELAY,sleep=time.sleep):
  """Read-only selection with bounded re-reads, always BEFORE any ledger phase moves.
 
@@ -198,7 +212,7 @@ def _main(argv,resources):
     assert [b['text']['content'] for b in body['elements'][0]['actions']]==question['options']
     return sender(body)
    spec=DecisionRequirement('resource-review:'+candidate,SCOPE,question['text'],tuple(question['options']))
-   assembly=AthenaPlanningAssembly(ledger,owner=owner,endpoint=endpoint,operator=pair['operator'],chat=pair['chat'],command_bot=pair['command_bot_open_id'],confirmation_reference=pair['confirmation_reference'],authority=pair['authority'],command_verifier=NoRawCommandAPI(),requirements=[spec],askable_keys=[spec.key],decision_options={spec.key:{0,1,2}},worker_client=transports.worker,channel_client=transports.channel,send_sdk=checked_send,rule_name='resource-catalog-review',source_name='local',initial_event_types=['planning.start'],excluded_cards=config['excluded_cards'],enabled=True,control_dir=runtime.control_dir,run_protocol=runtime.run_protocol)
+   assembly=AthenaPlanningAssembly(ledger,owner=owner,endpoint=endpoint,operator=pair['operator'],chat=pair['chat'],command_bot=pair['command_bot_open_id'],confirmation_reference=pair['confirmation_reference'],authority=pair['authority'],command_verifier=NoRawCommandAPI(),requirements=[spec],askable_keys=[spec.key],decision_options={spec.key:{0,1,2}},worker_client=transports.worker,channel_client=transports.channel,send_sdk=checked_send,rule_name='resource-catalog-review',source_name='local',initial_event_types=['planning.start'],excluded_cards=config['excluded_cards'],enabled=True,control_dir=runtime.control_dir,run_protocol=runtime.run_protocol,send_protocol=runtime.send_protocol)
    intent=Intent('resource-review-'+candidate,owner,'user-authorized-resource-review-'+candidate,'用户要求本人审核资源候选并选择入库、拒绝或稍后看；仅记录资源选择，不触发开发或模型。')
    class DirectTestHandoff:
     target=assembly.workbench.intake
@@ -242,6 +256,7 @@ def _main(argv,resources):
     else:
      active.prepare();active.publish_question()
     chosen['card']=select_card(selector,delay=0.05 if runtime.rehearsal else SELECT_DELAY)
+    if runtime.send_protocol:wait_for_card_authorization(assembly,intent.command_id,spec.key,timeout=min(30,max(10,runtime.listen_seconds)))   # rehearsal: someone else writes it
     result=active.send_one()
     save(runtime,candidate,'delivery-status.json',{'status':result['status'],'card':result['card'],'question':spec.question,'options':list(spec.options),'business_execution':False})
     print('ATHENA_RESOURCE_REVIEW_ONE_CARD_SENT_AND_BOUND',flush=True)

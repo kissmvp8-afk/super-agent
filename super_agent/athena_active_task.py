@@ -90,16 +90,14 @@ class ScopedActiveTask:
     def send_one(self):
         if not self.enabled or not self.allow_send:raise PlanningError('specific one-card send not enabled')
         # A card is only sent while a RUN authorization is in force: HOLD or a revocation stops it before any phase change.
+        # RUN v2 (docs/planning-run-protocol-v2.md), always: a document must name this command, question key, the digest of the stored
+        # question and the recipient before the card is even claimed from the hub. A v1 document never does, and with the send gate
+        # off (every deployed entry) this refuses. The sender checks again before the network call when the gate is on.
         intake=self.a.workbench.intake
-        if intake.send_protocol:
-            # RUN v2 (docs/planning-run-protocol-v2.md): a document must name this command, question key, the digest of the stored
-            # question and the recipient before the card is even claimed from the hub; the sender checks again before the network call.
-            ask=stored_ask(self.db,self.policy['command_id'],self.policy['question_key'])
-            if ask is None:raise PlanningError('no stored question to send')
-            intake.require_send_grant(self.policy['command_id'],self.policy['question_key'],
-                card_sha256=card_digest(self.policy['command_id'],self.policy['question_key'],ask),recipient=self.a.sender.recipient)
-        else:
-            intake.require_run_authorization()
+        ask=stored_ask(self.db,self.policy['command_id'],self.policy['question_key'])
+        if ask is None:raise PlanningError('no stored question to send')
+        intake.require_send_grant(self.policy['command_id'],self.policy['question_key'],
+            card_sha256=card_digest(self.policy['command_id'],self.policy['question_key'],ask),recipient=self.a.sender.recipient)
         self._only_selected();self._phase('question_acknowledged','card_claim_attempted')
         card=self.next_card()
         if type(card) is not dict:raise PlanningError('card claim outcome requires reconciliation')

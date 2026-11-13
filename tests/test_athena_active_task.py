@@ -28,6 +28,10 @@ class ActiveTaskTests(unittest.TestCase):
             return True
         def next_card():return dict(self.worker.receipts[0][1]['ask'][0],id=20,version=1,kind='ask')
         self.controller=ScopedActiveTask(self.a,self.h,policy=self.policy,emit_event=emit,next_card=next_card,enabled=True)
+    def allow_card(self):
+        # Sending is authorized per card (RUN v2): gate on, preview the stored question, write a document naming its digest.
+        from tests.run_control import allow_card_send
+        allow_card_send(self.a,self.control,self.original.command_id,'os',[self.original.source])
     def test_prepare_and_publish_without_sending(self):
         result=self.controller.prepare();self.assertEqual(result['max_hops'],8)
         self.assertEqual(self.a.workbench.intake.get(self.original.command_id).intent,self.original)
@@ -35,7 +39,7 @@ class ActiveTaskTests(unittest.TestCase):
         with self.assertRaises(PlanningError):self.controller.send_one()
         self.assertFalse(self.sent)
     def test_explicit_single_send_and_no_repeat(self):
-        self.controller.prepare();self.controller.publish_question();self.controller.allow_send=True
+        self.controller.prepare();self.controller.publish_question();self.controller.allow_send=True;self.allow_card()
         self.controller.send_one();self.assertEqual(len(self.sent),1)
         with self.assertRaises(PlanningError):self.controller.send_one()
         self.assertEqual(len(self.sent),1)
@@ -64,7 +68,7 @@ class ActiveTaskTests(unittest.TestCase):
         self.assertEqual(len(self.events),1);self.assertEqual(len(self.worker.receipts),1);self.assertFalse(self.sent)
         self.assertEqual(self.controller.recover_confirmed_local_phase()['status'],'already_consistent')
     def test_recover_sent_phase_without_resending(self):
-        self.controller.prepare();self.controller.publish_question();self.controller.allow_send=True;self.controller.send_one()
+        self.controller.prepare();self.controller.publish_question();self.controller.allow_send=True;self.allow_card();self.controller.send_one()
         self.controller.db.execute("UPDATE athena_active_task SET phase='send_attempted'");self.controller.db.commit()
         self.assertEqual(self.controller.recover_confirmed_local_phase()['phase'],'sent')
         self.assertEqual(len(self.sent),1)
@@ -74,7 +78,7 @@ class ActiveTaskTests(unittest.TestCase):
         self.controller.db.execute("UPDATE athena_active_task SET phase='event_attempted'");self.controller.db.commit()
         with self.assertRaises(PlanningError):self.controller.recover_confirmed_local_phase()
         self.controller.db.execute("UPDATE athena_active_task SET phase='prepared'");self.controller.db.commit()
-        self.controller.publish_question();self.controller.allow_send=True;self.controller.send_one()
+        self.controller.publish_question();self.controller.allow_send=True;self.allow_card();self.controller.send_one()
         self.controller.db.execute("UPDATE planning_card_send_attempts SET state='bound'")
         self.controller.db.execute("UPDATE athena_active_task SET phase='send_attempted'");self.controller.db.commit()
         with self.assertRaises(PlanningError):self.controller.recover_confirmed_local_phase()

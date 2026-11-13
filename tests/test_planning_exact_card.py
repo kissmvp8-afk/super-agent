@@ -32,6 +32,8 @@ class ExactCardTests(unittest.TestCase):
         self.reader = ExactTaskCardReader(read_state=state, read_card_proof=proof, enabled=True)
         self.controller.next_card = self.select
         self.controller.allow_send = True
+        from tests.run_control import allow_card_send   # sending is authorized per card (RUN v2): the question exists now
+        allow_card_send(self.a, self.control, self.original.command_id, 'os', [self.original.source])
     def select(self):
         return self.reader.select(self.a, command_id=self.original.command_id, question_key='os', rule_name='planner')
     def rejected(self):

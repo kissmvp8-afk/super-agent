@@ -74,6 +74,8 @@ class UpstreamSelectionTests(unittest.TestCase):
         self.hub()
         self.controller.next_card = self.selector()
         self.controller.allow_send = True
+        from tests.run_control import allow_card_send   # sending is authorized per card (RUN v2)
+        allow_card_send(self.a, self.control, self.original.command_id, 'os', [self.original.source])
         self.assertEqual(self.controller.send_one()['status'], 'delivered_and_bound')
         self.assertEqual(len(self.sent), 1)
         with self.assertRaises(PlanningError):

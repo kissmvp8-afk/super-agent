@@ -92,7 +92,7 @@ def _bounded_strings(value, low, high, pattern=None):
     return value
 
 
-def _send_grants(value, sources, commands):
+def _send_grants(value, commands):
     if type(value) is not list or not 1 <= len(value) <= MAX_SEND_GRANTS:raise ValueError()
     grants, pairs = [], set()
     for item in value:
@@ -102,8 +102,8 @@ def _send_grants(value, sources, commands):
         if type(digest) is not str or not _SHA256.match(digest):raise ValueError()
         if type(recipient) is not dict or set(recipient) != set(RECIPIENT_KEYS) or any(type(recipient[k]) is not str or not 1 <= len(recipient[k]) <= 256 for k in RECIPIENT_KEYS):raise ValueError()
         who = tuple(recipient[k] for k in RECIPIENT_KEYS)
-        # The card goes only to a conversation that is one of the authorized sources: (tenant, chat, actor) == (tenant, conversation, actor).
-        if not any((source[0], source[2], source[3]) == who for source in sources):raise ValueError()
+        # The recipient is the installation's fixed decision chat and operator; it is not the command's source conversation. The sender
+        # compares it with the recipient it is configured with (require_send_grant), so the control names who may receive the card.
         if (command, key) in pairs:raise ValueError()
         pairs.add((command, key))
         grants.append(SendGrant(command, key, digest, who))
@@ -133,7 +133,7 @@ def parse_run_document(value, *, accept_v2=False):
         keys.append(tuple(source[k] for k in SOURCE_KEYS))
     if len(set(keys))!=len(keys):raise ValueError()
     commands=_bounded_strings(grant['command_ids'],1,20)
-    sends=_send_grants(grant['sends'],keys,commands) if v2 else frozenset()
+    sends=_send_grants(grant['sends'],commands) if v2 else frozenset()
     return RunAuthorization(grant['id'],grant['granted_by'],granted,expires,frozenset(keys),frozenset(commands),protocol,sends)
 
 

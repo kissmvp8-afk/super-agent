@@ -44,20 +44,21 @@ class ParsingTests(unittest.TestCase):
         with self.assertRaises(rt.RuntimeConfigError):
             parse('--control-dir', str(self.root / 'control'))
         production = parse()
-        self.assertEqual((production.control_dir, production.run_protocol), (None, False))
+        self.assertEqual((production.control_dir, production.run_protocol, production.send_protocol), (None, False, False))
 
     def test_a_production_runtime_can_never_report_the_gate_on(self):
         for control in (None, self.root / 'control', Path('/etc')):
             runtime = rt.Runtime(rt.PRODUCTION_ROOT, rt.PRODUCTION_CATALOG, rt.PRODUCTION_HUB_URL, None, False, 840, None, control)
             self.assertIs(runtime.run_protocol, False)
+            self.assertIs(runtime.send_protocol, False)
 
     def test_a_rehearsal_without_the_option_has_the_gate_off(self):
         runtime = parse(*self.rehearsal)
-        self.assertEqual((runtime.control_dir, runtime.run_protocol), (None, False))
+        self.assertEqual((runtime.control_dir, runtime.run_protocol, runtime.send_protocol), (None, False, False))
 
     def test_a_rehearsal_with_a_directory_inside_its_root_has_the_gate_on(self):
         runtime = parse(*self.rehearsal, '--control-dir', str(self.root / 'control'))
-        self.assertEqual((runtime.control_dir, runtime.run_protocol), (self.root / 'control', True))
+        self.assertEqual((runtime.control_dir, runtime.run_protocol, runtime.send_protocol), (self.root / 'control', True, True))
 
     def test_directories_that_are_not_a_real_directory_inside_the_root_are_refused(self):
         for label, value in (('outside', self.base / 'elsewhere'), ('the root itself', self.root), ('a link', self.root / 'link'),
@@ -133,16 +134,32 @@ class DriverTests(unittest.TestCase):
         r = Rehearsal(self)
         first = r.candidates[0]
 
-        def snapshot():
-            return {p.name: (hashlib.sha256(p.read_bytes()).hexdigest(), p.stat().st_mtime_ns, oct(p.stat().st_mode & 0o777))
-                    for p in sorted(r.control.iterdir())}
-        before = snapshot()
+        # The harness plays the operator: it alone writes control documents (the v1 claim authorization at the start, then one RUN v2
+        # document naming the previewed card). The driver only waits for and reads them. So after the run the directory must hold
+        # exactly the last document the harness wrote, with its private mode and nothing else; a write by the driver would change it.
+        from tests.run_control import control_bytes
+        initial = control_bytes(r.control)
+        self.assertEqual(json.loads(initial)['protocol'], 1)
         r.click(0)
         done = r.driver(first, listen=20)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertEqual(len(r.sent()), 1)
-        self.assertEqual(snapshot(), before)
-        self.assertEqual(sorted(before), ['control.json'])
+        self.assertEqual(len(r.written), 1)   # one v2 document: this candidate's card
+        self.assertEqual(sorted(p.name for p in r.control.iterdir()), ['control.json'])
+        self.assertEqual(control_bytes(r.control), r.written[-1])
+        self.assertEqual(oct((r.control / 'control.json').stat().st_mode & 0o777), '0o600')
+        self.assertEqual(json.loads(r.written[-1])['protocol'], 2)
+
+
+    def test_without_a_document_naming_the_card_the_question_is_published_but_nothing_is_sent(self):
+        """A v1 claim authorization lets the task be claimed and its question published; it never lets the card go out."""
+        r = Rehearsal(self, authorize_sends=False)
+        first = r.candidates[0]
+        r.click(0)
+        done = r.driver(first, listen=2, timeout=120)
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertEqual(r.sent(), [])
+        self.assertEqual((r.phase(first), r.send_states(first)), ('question_acknowledged', []))
 
 
 if __name__ == '__main__':

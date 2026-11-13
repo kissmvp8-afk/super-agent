@@ -39,12 +39,14 @@ with tempfile.TemporaryDirectory() as temp:
  policy={'activation_id':'synthetic-active','command_id':intent.command_id,'intent_digest':_digest(asdict(intent)),'question_key':'os','question':'Synthetic target?','options':['Windows','Linux'],'scope':asdict(Scope('project','synthetic')),'max_hops':8}
  gate=ActionPreflight(root/'athena.db',github_search=FixtureGitHub(time.time,simulated=False),mode='observed')
  binding=ReuseCheckBinding(gate,AccessContext(owner.tenant_id,owner.actor_id,{Scope(**policy['scope'])}),Scope(**policy['scope']),'sqlite')
- runtime=ProductionActiveRuntime.from_protected_hub(root/'athena.db',pairing=pairing,policy=policy,roles=roles,api=api,inbox_path=root/'hermes-inbox.db',intake_path=root/'hermes-intake.db',rule_name='planner',hub_url=url,hub_db=hub_db,read_authenticated_state=lambda:runtime.transports.worker._call('GET','/v1/state',roles['owner']['key']),connection_ready=lambda:True,enabled=True,allow_send=True,reuse_binding=binding,control_dir=root/'control',run_protocol=True)
+ runtime=ProductionActiveRuntime.from_protected_hub(root/'athena.db',pairing=pairing,policy=policy,roles=roles,api=api,inbox_path=root/'hermes-inbox.db',intake_path=root/'hermes-intake.db',rule_name='planner',hub_url=url,hub_db=hub_db,read_authenticated_state=lambda:runtime.transports.worker._call('GET','/v1/state',roles['owner']['key']),connection_ready=lambda:True,enabled=True,allow_send=True,reuse_binding=binding,control_dir=root/'control',run_protocol=True,send_protocol=True)
  try:
   active=runtime.active;active.prepare();active.publish_question()
   runtime.transports.next_card=lambda:(_ for _ in ()).throw(AssertionError('global next forbidden'))
   active.db.execute("UPDATE athena_active_task SET phase='event_confirmed'");active.db.commit()
   assert active.recover_confirmed_local_phase()['phase']=='question_acknowledged'
+  from tests.run_control import allow_card_send  # synthetic RUN v2 authorization of this one card, temporary directory only
+  allow_card_send(runtime.assembly,root/'control',intent.command_id,'os',[owner])
   active.send_one()
   active.db.execute("UPDATE athena_active_task SET phase='send_attempted'");active.db.commit()
   assert active.recover_confirmed_local_phase()['phase']=='sent'
