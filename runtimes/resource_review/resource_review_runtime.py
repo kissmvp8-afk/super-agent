@@ -69,6 +69,11 @@ class Runtime:
         return self.rehearsal and self.control_dir is not None
 
     @property
+    def listen_protocol(self):
+        """The RUN v3 answer gate (docs/planning-run-protocol-v3.md): same rule as run_protocol, so false in production."""
+        return self.rehearsal and self.control_dir is not None
+
+    @property
     def state(self):
         return self.root / 'state'
 

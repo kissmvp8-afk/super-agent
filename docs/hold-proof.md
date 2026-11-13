@@ -106,7 +106,9 @@ Consequences of the guard on this tree, all pinned by tests:
    not tied to the command they act on, because RUN v1 names commands only for the claim of the task itself; and `send_one` is not
    tied to a named card by v1. Since RUN v2 (`docs/planning-run-protocol-v2.md`) it always is: `send_one` needs a v2 document naming the
    command, the question key, the digest of the stored question and the recipient, and refuses everywhere the send gate
-   (`send_protocol`, default off in every deployed entry) is off, so a deployed entry cannot send a card.
+   (`send_protocol`, default off in every deployed entry) is off, so a deployed entry cannot send a card. The answer is tied the same way (RUN v3, `docs/planning-run-protocol-v3.md`): a click is
+   accepted, and `resume_once` consumes the answer, only for a card a v3 document names for the decision operator, and with the answer
+   gate (`listen_protocol`, default off) off nothing is accepted or consumed.
    Trade-off to know: `recover_confirmed_local_phase` is a local repair with no network call, but it changes an activation, so it is
    refused under HOLD too; a crash gap found while HOLD is in force is repaired after the next authorization, not before. Not guarded:
    `accept_answer` and the identity bridge's `accept_*` writes (they record evidence, they do not claim anything) and construction-time
