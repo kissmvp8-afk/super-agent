@@ -104,7 +104,8 @@ Consequences of the guard on this tree, all pinned by tests:
    claim reads the control inside its transaction, so a revocation between reading the answer and claiming it rolls everything back.
    What this means: HOLD, a revocation, an expiry or the code gate off stops each of these steps. What it does not mean: these steps are
    not tied to the command they act on, because RUN v1 names commands only for the claim of the task itself; and `send_one` is not
-   tied to a named card (RUN v1 has `send_questions=false`, so a per-card send authorization needs a new protocol version).
+   tied to a named card unless the RUN v2 gate (`send_protocol`, default off, `docs/planning-run-protocol-v2.md`) is on; then the
+   send needs a document naming the command, the question key, the digest of the stored question and the recipient.
    Trade-off to know: `recover_confirmed_local_phase` is a local repair with no network call, but it changes an activation, so it is
    refused under HOLD too; a crash gap found while HOLD is in force is repaired after the next authorization, not before. Not guarded:
    `accept_answer` and the identity bridge's `accept_*` writes (they record evidence, they do not claim anything) and construction-time

@@ -40,3 +40,20 @@ def authorize(root, commands, sources, *, ttl=3600, authorization_id='auth-test'
     import time
     os.makedirs(root, exist_ok=True)
     write_control(root, run_document(commands, sources, granted_at=time.time() - 60, ttl=ttl, authorization_id=authorization_id))
+
+
+def run_v2_document(commands, sources, sends, *, granted_at, ttl=1800, authorization_id='auth-v2'):
+    """A RUN v2 document (docs/planning-run-protocol-v2.md): the v1 authorization plus the named cards that may be sent.
+    `sends` is a list of dicts with command_id, decision_key, card_sha256 and recipient (tenant_id, chat_id, actor_id)."""
+    document = run_document(commands, sources, granted_at=granted_at, ttl=ttl, authorization_id=authorization_id)
+    document['protocol'] = 2
+    document['send_questions'] = True
+    document['authorization']['sends'] = list(sends)
+    return document
+
+
+def authorize_v2(root, commands, sources, sends, *, ttl=1800, authorization_id='auth-v2'):
+    import time
+    os.makedirs(root, exist_ok=True)
+    write_control(root, run_v2_document(commands, sources, sends, granted_at=time.time() - 60, ttl=ttl,
+                                        authorization_id=authorization_id))

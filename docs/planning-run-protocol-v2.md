@@ -1,8 +1,8 @@
 # RUN protocol v2: authorizing the send of one named card (design for review)
 
-**Status: proposal, design only. This branch changes no code.** Approving it enables nothing, and a later implementation would
-be off by default behind its own code gate. Production stays HOLD. Nothing here was run against a server, Feishu or a
-real database.
+**Status: approved as a design; implemented behind a default-off code gate (`send_protocol`), not activated anywhere.** Production stays
+HOLD, no deployed entry point can turn the gate on, and nothing here was run against a server, Feishu or a real database.
+Section 11 lists what the implementation changed relative to the first draft of this design.
 
 ## 1. The gap this closes
 
@@ -115,3 +115,29 @@ documents still refuse sends; mutation checks for every check in section 4.
 3. Is a 2-hour cap for a `sends` document right, and is 5 sends per authorization right?
 4. Should v1 documents stop permitting `send_one` once v2 exists (recommended), or stay accepted during a transition?
 5. Whether `listen_lark` (accepting the owner's answer) gets its own protocol version next, or is out of scope for now.
+
+## 11. As implemented (corrections to the first draft)
+
+- **What the digest binds.** The card body that is sent contains a card id that the hub assigns when the question is published, so a
+  digest of the body cannot be known when an operator writes the authorization. `card_sha256` is therefore the sha256 of the canonical
+  JSON of `command_id`, `decision_key` and the four displayed fields of the **stored local question** (`title`, `text`, `options`,
+  `about`), computed from `planning_questions.ask_json` and never from the hub's copy (`super_agent/planning_card_digest.py`). The
+  sender still refuses a hub card whose fields differ from the stored question (existing check in `PlanningCardDelivery.prepare`).
+- **When the digest exists.** The question row is created when the task publishes it (`publish_question`), so the preview is run after
+  that step and before `send_one`. A preview of a question that does not exist yet prints an error and exits 1.
+- **The recipient.** The body does not name the recipient; the injected SDK sender delivers to a fixed conversation. With the gate on,
+  `PlanningCardSender` must be constructed with `recipient=(tenant_id, chat_id, actor_id)` (the installation's fixed value) and the
+  authorization must name exactly that.
+- **The early check.** `ScopedActiveTask.send_one`, with the gate on, requires a v2 grant for its command, question key, the digest of
+  the stored question and the sender's recipient *before* any phase change or card claim; a changed question is refused as `card_changed`
+  with the phase untouched. The sender checks the same again before the attempt row and once more between the attempt row and the
+  network call (a refusal there leaves `attempted` for reconciliation and sends nothing).
+- **Where the tightening applies.** With `send_protocol` off (the default in every deployed entry and in the resource-review rehearsal),
+  `send_one` still needs *some* RUN authorization in force, as before. v1 documents stop being enough to send only once the gate is on.
+  Making it unconditional would break the resource-review rehearsal, which writes its fixture authorization before the run and cannot
+  know the question digest, and the rehearsal driver must never write a control document. Turning the gate on is a code change that
+  goes through review.
+- **Gate coupling.** With `send_protocol` on, every control read (claims, hub lease, the later stages) accepts a v2 document as a
+  superset of v1 (it names commands too); with it off a v2 document is invalid like any other malformed document.
+- **Not implemented.** `listen_lark` stays false (a later version); the ledger table `planning_send_authorizations` is created only when
+  the gate is on.
