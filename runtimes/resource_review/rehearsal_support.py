@@ -73,6 +73,7 @@ class Rehearsal:
         self.sdk = self.root / 'fake-sdk'
         self._installation()
         self.candidates = self._candidates(candidates)
+        self._control(self.candidates)
         if hub:
             self._start_hub()
         else:   # layout only: nothing listens, so any attempt to reach the hub fails
@@ -96,6 +97,15 @@ class Rehearsal:
         write_private(self.roles, json.dumps({
             'source': {'name': 'local', 'key': KEYS['source']}, 'worker': {'name': 'planning', 'key': KEYS['worker']},
             'channel': {'name': 'athena', 'key': KEYS['channel']}, 'owner': {'name': 'owner', 'key': KEYS['owner']}}))
+
+    def _control(self, candidates):
+        """The isolated control environment: a RUN authorization written here by the test helper, one command per candidate."""
+        from super_agent.command_inbox import Source
+        from tests.run_control import authorize
+        self.control = self.root / 'control'
+        owner = json.loads((self.root / 'state' / 'owner-pairing.json').read_text())['owner']
+        authorize(self.control, ['resource-review-' + candidate for candidate in candidates], [Source(**owner)],
+                  authorization_id='rehearsal-test')
 
     def _candidates(self, count):
         catalog = ResourceCatalog(self.catalog, decision_verifier=lambda *_: True)
@@ -143,7 +153,8 @@ class Rehearsal:
     # -- running -------------------------------------------------------------
     def arguments(self, *, listen=2, fault=None, hub_db=True):
         arguments = ['--rehearsal', '--runtime-root', str(self.root), '--catalog', str(self.catalog),
-                     '--hub-url', 'http://127.0.0.1:%d' % self.port, '--listen-seconds', str(listen)]
+                     '--hub-url', 'http://127.0.0.1:%d' % self.port, '--listen-seconds', str(listen),
+                     '--control-dir', str(self.control)]
         if hub_db:
             arguments += ['--hub-db', str(self.hub_db)]
         if fault:

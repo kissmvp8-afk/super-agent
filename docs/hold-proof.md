@@ -83,20 +83,25 @@ Consequences of the guard on this tree, all pinned by tests:
 
 - With no `control_dir` (the default everywhere), every claim is refused. The claim callers above therefore stop working unless an
   operator provides a RUN authorization naming the exact command and the code gate is on.
-- **The production resource-review driver claims.** Its 34 real-driver tests (they need Node, so they skip without it) fail on this
-  tree because the driver is built without a control directory: the review would be refused. This is the decision recorded in the pull
-  request, not something the integration decides.
+- **The production resource-review driver claims, and stays refused (HOLD) in production.** It has an optional `--control-dir`,
+  accepted only in an isolated `--rehearsal`; the directory must be a real directory inside the rehearsal root and is only read. The
+  driver never writes a control document, and `Runtime.run_protocol` is true only for a rehearsal that was given the directory (never
+  in production, pinned by `runtimes/resource_review/test_control_dir_option.py`). Its tests authorize their candidates with a
+  synthetic document written by the test helper in the rehearsal's own control directory. Production review therefore stays refused
+  until a separately approved change turns the gate on there.
 - `docs/planning-hold-command-selection.md` already noted that main's reuse and preflight checks are not a control protocol; that is
   still true. The claim now needs both: the control authorization and, where configured, the preflight claim.
 
 ## 6. Residual limits (stated, not hidden)
 
-1. **Later stages are only partly control-gated.** The hub `work` lease (`PlanningHubWorker.step`), `ScopedActiveTask.publish_question`
-   and `resume_once`, the reuse check and `ScopedActiveTask.prepare` check the control before any side effect (the claim-entry patch,
-   `tests/test_claim_entry_guard.py`). Still not gated: `ScopedActiveTask.send_one` (the real card send, which RUN v1 does not
-   authorize; it relies on its own `enabled`/`allow_send` flags), the question claim (`claim_hub_ask`, `prepare_question`) and the
-   resume claim (`_claim_resume_locked`). Those act only on tasks that are already `planning_claimed`; a read-only count of such rows in
-   the real intake database would show whether historical rows exist, and I could not run it.
+1. **Later stages are only partly control-gated.** The hub `work` lease (`PlanningHubWorker.step`, now checked before its lock file
+   is created), `ScopedActiveTask.publish_question`, `resume_once` and `send_one`, the reuse check and `ScopedActiveTask.prepare`
+   check the control before any side effect (`tests/test_claim_entry_guard.py`). `send_one` only needs *some* RUN authorization in force
+   (HOLD or a revocation stops it); RUN v1 still has no separate send authorization (`send_questions` must be false), so a send is not
+   tied to a named card. Still not gated: the question claim (`claim_hub_ask`, `prepare_question`), the resume claim
+   (`_claim_resume_locked`) and `recover_confirmed_local_phase` (local repair, no network). The first two act only on tasks that are
+   already `planning_claimed`; a read-only count of such rows in the real intake database would show whether historical rows exist,
+   and I could not run it. Construction-time schema writes are not guarded.
 2. **Writers outside this code.** Another process, or a person with the SQLite file, can write any row. The guard protects the code path,
    not the file; file permissions and the owner-only directory checks are the protection there.
 3. **The control file and the database are not one transaction.** Section 6 of `docs/planning-run-protocol.md` states the window (final
