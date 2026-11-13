@@ -80,3 +80,41 @@ def allow_card_send(assembly, control_dir, command_id, key, sources, *, ttl=1800
                  [send_grant(command_id, key, shown['card_sha256'], assembly.sender.recipient)],
                  ttl=ttl, authorization_id=authorization_id)
     return shown['card_sha256']
+
+
+def run_v3_document(commands, sources, sends, answers, *, granted_at, ttl=1800, authorization_id='auth-v3'):
+    """A RUN v3 document (docs/planning-run-protocol-v3.md): v2's `sends` plus the cards whose answer may be accepted.
+    `answers` is a list of dicts with command_id, decision_key, card_sha256 and operator (tenant_id, chat_id, actor_id)."""
+    document = run_v2_document(commands, sources, sends, granted_at=granted_at, ttl=ttl, authorization_id=authorization_id)
+    document['protocol'] = 3
+    document['listen_lark'] = True
+    document['authorization']['answers'] = list(answers)
+    return document
+
+
+def authorize_v3(root, commands, sources, sends, answers, *, ttl=1800, authorization_id='auth-v3'):
+    import time
+    os.makedirs(root, exist_ok=True)
+    write_control(root, run_v3_document(commands, sources, sends, answers, granted_at=time.time() - 60, ttl=ttl,
+                                        authorization_id=authorization_id))
+
+
+def answer_grant(command_id, decision_key, card_sha256, operator):
+    """One `answers` entry of a RUN v3 document; operator is (tenant_id, chat_id, actor_id)."""
+    return {'command_id': command_id, 'decision_key': decision_key, 'card_sha256': card_sha256,
+            'operator': dict(zip(('tenant_id', 'chat_id', 'actor_id'), operator))}
+
+
+def allow_card_answer(assembly, control_dir, command_id, key, sources, *, with_send=True, ttl=1800,
+                      authorization_id='auth-answer-test'):
+    """What an operator does before a card goes out and its click is accepted, for a test: all gates on, the stored question
+    previewed (read only), and a RUN v3 document that names its digest for the send (unless with_send is false) and for the answer
+    of the decision operator. Never used by shipped code."""
+    from super_agent.planning_card_preview import preview
+    intake = assembly.workbench.intake
+    intake.send_protocol = intake.listen_protocol = True
+    digest = preview(str(assembly.path), command_id, key)['card_sha256']
+    who = assembly.sender.recipient
+    authorize_v3(control_dir, [command_id], sources, [send_grant(command_id, key, digest, who)] if with_send else [],
+                 [answer_grant(command_id, key, digest, who)], ttl=ttl, authorization_id=authorization_id)
+    return digest

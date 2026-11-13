@@ -141,6 +141,32 @@ class ActiveTaskGuardTests(active_fixture.ActiveTaskTests):
         self.assertEqual(self.controller.recover_confirmed_local_phase()['phase'], 'question_acknowledged')
         self.assertEqual((phase(), audit()), ('question_acknowledged', 1))
 
+    def test_resume_once_needs_the_answer_entry_not_just_a_send_grant(self):
+        """RUN v3: consuming the answer is tied to the card; a v1 or v2 authorization (even one that sent it) is not enough."""
+        self.controller.prepare()
+        self.controller.publish_question()
+        self.controller.allow_send = True
+        from tests.run_control import allow_card_answer, allow_card_send
+        allow_card_send(self.a, self.control, self.command, 'os', [self.owner_source])
+        self.controller.send_one()
+        phase = lambda: self.a.workbench.gate.db.execute('SELECT phase FROM athena_active_task').fetchone()[0]
+        with self.assertRaises(PlanningClaimPaused) as caught:
+            self.controller.resume_once()   # the v2 document names the send, not the answer (and the third gate is off)
+        self.assertEqual((caught.exception.reason, phase()), ('control_unavailable', 'sent'))
+        allow_card_answer(self.a, self.control, self.command, 'os', [self.owner_source], with_send=False)
+        with self.assertRaises(PlanningClaimPaused) as caught:
+            self.a.workbench.intake.listen_protocol = False
+            self.controller.resume_once()
+        self.assertEqual(caught.exception.reason, 'control_unavailable')   # a valid v3 document with the gate off
+        self.a.workbench.intake.listen_protocol = True
+        self.assertEqual(self.controller.resume_once()['status'], 'waiting_for_choice')   # entry present: the step proceeds (no click yet)
+        authorize_v3_other = __import__('tests.run_control', fromlist=['x'])
+        authorize_v3_other.authorize_v3(self.control, [self.command], [self.owner_source], [],
+                                        [authorize_v3_other.answer_grant(self.command, 'other-key', 'a' * 64, ('tenant', 'oc_owner', 'ou_decision_owner'))])
+        with self.assertRaises(PlanningClaimPaused) as caught:
+            self.controller.resume_once()
+        self.assertEqual((caught.exception.reason, phase()), ('answer_not_authorized', 'sent'))
+
 
 class HubLeaseGuardTests(assembly_fixture.AssemblyTests):
     def hold(self):

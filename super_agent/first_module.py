@@ -10,7 +10,8 @@ import time
 from uuid import uuid4
 
 from .command_inbox import Intent, ModuleReceipt, Source
-from .planning_hold import PlanningHoldDenied, read_control, require_planning_consumption, require_run_authorization, require_send_grant
+from .planning_hold import (PlanningHoldDenied, read_control, require_answer_grant, require_planning_consumption,
+                            require_run_authorization, require_send_grant)
 
 
 class PlanningError(ValueError):
@@ -47,7 +48,7 @@ class PlanningIntake:
     calls a model, publishes a question or creates a repository. A claimed task
     is deliberately not requeued automatically after a crash.
     """
-    def __init__(self, path, *, allowed_sources, control_dir=None, run_protocol=False, send_protocol=False, clock=time.time):
+    def __init__(self, path, *, allowed_sources, control_dir=None, run_protocol=False, send_protocol=False, listen_protocol=False, clock=time.time):
         self.allowed = frozenset(allowed_sources)
         if not self.allowed or any(type(s) is not Source for s in self.allowed):
             raise PlanningError('explicit trusted source allowlist required')
@@ -58,6 +59,9 @@ class PlanningIntake:
         if type(send_protocol) is not bool:
             raise PlanningError('send_protocol must be boolean')
         self.send_protocol = send_protocol   # second code gate (RUN v2, docs/planning-run-protocol-v2.md); off unless reviewed code turns it on
+        if type(listen_protocol) is not bool or (listen_protocol and not send_protocol):
+            raise PlanningError('listen_protocol must be boolean and needs send_protocol')
+        self.listen_protocol = listen_protocol   # third code gate (RUN v3, docs/planning-run-protocol-v3.md); off unless reviewed code turns it on
         self.clock = clock
         self.db = connect_database(path, timeout=10)
         self.db.row_factory = sqlite3.Row
@@ -146,14 +150,15 @@ class PlanningIntake:
         authorize this command now. Reads only and changes nothing; the claim transaction checks again, atomically."""
         try:
             return require_planning_consumption(self.control_dir, command_id=command_id,
-                                                run_protocol=self.run_protocol, accept_v2=self.send_protocol, now=self.clock())
+                                                run_protocol=self.run_protocol, accept_v2=self.send_protocol, accept_v3=self.listen_protocol, now=self.clock())
         except PlanningHoldDenied as exc:
             raise PlanningClaimPaused(str(exc), reason=exc.reason) from None
 
     def require_run_authorization(self):
         """Pre-check before taking work that is not tied to one command yet (a hub lease): some RUN authorization must be in force."""
         try:
-            return require_run_authorization(self.control_dir, run_protocol=self.run_protocol, accept_v2=self.send_protocol, now=self.clock())
+            return require_run_authorization(self.control_dir, run_protocol=self.run_protocol, accept_v2=self.send_protocol,
+                                             accept_v3=self.listen_protocol, now=self.clock())
         except PlanningHoldDenied as exc:
             raise PlanningClaimPaused(str(exc), reason=exc.reason) from None
 
@@ -163,7 +168,19 @@ class PlanningIntake:
         try:
             return require_send_grant(self.control_dir, command_id=command_id, decision_key=decision_key,
                                       run_protocol=self.run_protocol, send_protocol=self.send_protocol,
-                                      card_sha256=card_sha256, recipient=recipient, now=self.clock())
+                                      listen_protocol=self.listen_protocol, card_sha256=card_sha256, recipient=recipient,
+                                      now=self.clock())
+        except PlanningHoldDenied as exc:
+            raise PlanningClaimPaused(str(exc), reason=exc.reason) from None
+
+    def require_answer_grant(self, command_id, decision_key, *, card_sha256=None, operator=None):
+        """RUN v3 pre-check before accepting or consuming the answer to a card: a v3 authorization in force must name this command and
+        decision key (and, when given, this card digest and operator). Needs all three gates; refuses without writing anything."""
+        try:
+            return require_answer_grant(self.control_dir, command_id=command_id, decision_key=decision_key,
+                                       run_protocol=self.run_protocol, send_protocol=self.send_protocol,
+                                       listen_protocol=self.listen_protocol, card_sha256=card_sha256, operator=operator,
+                                       now=self.clock())
         except PlanningHoldDenied as exc:
             raise PlanningClaimPaused(str(exc), reason=exc.reason) from None
 
@@ -194,7 +211,7 @@ class PlanningIntake:
     def _recheck_authorization(self, authorization, command_id):
         """Step 6 of the claim: the control file must still grant exactly this authorization for this command."""
         try:
-            kind, current = read_control(self.control_dir, accept_v2=self.send_protocol)
+            kind, current = read_control(self.control_dir, accept_v2=self.send_protocol, accept_v3=self.listen_protocol)
         except (OSError, ValueError, TypeError, RecursionError):
             raise PlanningClaimPaused('规划领取已撤销：control 在领取过程中变得不可用', reason='revoked') from None
         if (kind != 'run' or current.id != authorization.id or command_id not in current.command_ids
@@ -218,7 +235,8 @@ class PlanningIntake:
             # checked once more just before commit (_recheck_authorization).
             try:
                 authorization = require_planning_consumption(self.control_dir, command_id=command_id,
-                                                             run_protocol=self.run_protocol, accept_v2=self.send_protocol, now=self.clock())
+                                                             run_protocol=self.run_protocol, accept_v2=self.send_protocol,
+                                                             accept_v3=self.listen_protocol, now=self.clock())
             except PlanningHoldDenied as exc:
                 raise PlanningClaimPaused(str(exc), reason=exc.reason) from None
             row = self._row(command_id)

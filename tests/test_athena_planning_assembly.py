@@ -52,6 +52,8 @@ class AssemblyTests(unittest.TestCase):
             'event':{'host':'im_message','operator':{'tenant_key':'tenant','open_id':'ou_decision_owner'},'context':{'open_message_id':'om_planning','open_chat_id':'oc_owner'},'action':{'value':{'card':card,'choice':1}}}}
     def test_complete_bound_choice_to_planning_resume(self):
         self.deliver();self.assertEqual(len(self.sent),1)
+        from tests.run_control import allow_card_answer   # accepting the click is authorized per card (RUN v3)
+        allow_card_answer(self.a,self.control,self.task.intent.command_id,'os',[self.owner],with_send=False)
         self.assertEqual(self.a.consumer.receive_sdk_callback(self.event())['status'],'accepted_by_hub')
         at='2026-11-06T00:00:00Z'
         answer=dict(card=20,title=self.ask['title'],options=self.ask['options'],about=self.ask['about'],choice=1,text=None,by='ou_decision_owner',at=at,

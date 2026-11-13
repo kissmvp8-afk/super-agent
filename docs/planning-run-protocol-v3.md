@@ -1,7 +1,8 @@
 # RUN protocol v3: authorizing the answer to one named card (design for review)
 
-**Status: proposal, design only. This branch changes no code.** Approving it enables nothing; an implementation would be off by default
-behind a third code gate, like v1 and v2. Production stays HOLD. Nothing here was run against a server, Feishu or a real database.
+**Status: approved as a design, with all five recommendations in section 9; implemented behind a default-off third gate
+(`listen_protocol`), not activated anywhere.** Production stays HOLD and no deployed entry can turn the gate on. Nothing here was run
+against a server, Feishu or a real database. Section 10 lists what the implementation changed relative to the first draft.
 
 ## 1. What "listening" means in this code base, and what v3 covers
 
@@ -97,12 +98,31 @@ question is dropped with no marker and no forward; a revocation between marker a
 nothing; `resume_once` refused without an entry and phase untouched; the rehearsal runs end to end with the harness writing the v3
 document and the driver only reading it; v1 and v2 documents still refuse listening; mutation checks for every check in section 4.
 
-## 9. Decisions for the owner
+## 9. Decisions (made by the owner: all recommendations accepted)
 
-1. **Scope.** Authorize only the card-choice listener for one named card (recommended), and keep the command listener out of every
-   RUN version until separately reviewed? (yes/no)
-2. **Windows.** 2 hours with a send, 24 hours for a listen-only document, at most 5 answers per document? (yes/no)
-3. **Dropped clicks.** Drop a click that no authorization covers and write nothing durable (recommended), or write a minimal `refused`
-   evidence row for audit at the cost of unauthorized database growth? (drop / record)
-4. **Binding.** Bind an answer to the digest of the stored question as for sends (recommended), or only to `(command, key)`? (digest / key)
-5. **`resume_once`.** Tie it to an `answers` entry as in the table (recommended), or leave it at "some RUN authorization in force"? (tie / leave)
+1. Scope: only the card-choice listener for one named card; the command listener stays out of every RUN version until separately reviewed.
+2. Windows: 2 hours with a send, 24 hours listen-only, at most 5 answers per document.
+3. A click that no authorization covers is dropped and writes nothing durable (no `refused` evidence row).
+4. An answer is bound to the digest of the stored question (not only to command and key).
+5. `resume_once` is tied to an `answers` entry.
+
+## 10. As implemented (differences from the first draft)
+
+- **The check at the connection is not implemented.** The first draft listed "opening the SDK connection needs an entry". In the
+  resource-review driver the connection is opened *before* the card is sent (the sender requires it to be ready), so no entry can name
+  the card yet. Enforcement is at the callbacks (below) and at `resume_once`, which is where an answer has any effect.
+- **First callback check** (`LarkChoiceConsumer.receive_sdk_callback`, before `LarkChoiceEvidence` writes anything): the click is read
+  only to find the card (card id, message reference, operator, chat), `AnswerAuthorizer` (in `athena_planning_assembly`, read only) maps
+  it to the unique active binding, recomputes the digest of the stored question and asks `PlanningIntake.require_answer_grant`. A
+  refusal raises `PlanningClaimPaused` with a fixed reason; nothing is written. An unreadable callback is dropped.
+- **Second check** after the forwarding marker is written and before the hub is called: the same check, and the authorization id must
+  equal the first one; otherwise the marker stays `attempted` (reconcile, never resend) and nothing is forwarded.
+- **Always required.** Like the send, the answer is required in every configuration: with the gates off (every deployed entry) every
+  click is dropped and `resume_once` refuses. Production sends no card and accepts no answer until a reviewed change turns the gates on.
+- **Gates.** `PlanningIntake(listen_protocol=True)` needs `send_protocol=True` (a constructor error otherwise); a v3 document is read
+  only with `listen_protocol`; v1 and v2 documents never name an answer. A v3 document also carries `sends` (possibly empty), so it
+  authorizes the send exactly like v2 does.
+- **Rehearsal.** `Runtime.listen_protocol` is derived like the other two (rehearsal with a control directory, never production). The
+  harness plays the operator and writes one v3 document naming the card's send and its answer for the fixed operator; the driver only
+  reads. `verify_protected_runtime.py` does the same in its own temporary directory.
+- **Not implemented:** the command listener, and a refusal record for dropped clicks (decision 3).

@@ -33,14 +33,14 @@ class LocalPlanningWorkbench:
     """
     def __init__(self, path, *, owner: Source, command_verifier: EventVerifier,
                  hub_answers: AuthenticatedHubAnswers, requirements,
-                 askable_keys, decision_options, control_dir=None, run_protocol=False, send_protocol=False):
+                 askable_keys, decision_options, control_dir=None, run_protocol=False, send_protocol=False, listen_protocol=False):
         if type(owner) is not Source:
             raise PlanningError('one explicit owner source required')
         specs = tuple(requirements)
         self.context = AccessContext(owner.tenant_id,owner.actor_id,
                                      frozenset(spec.scope for spec in specs))
         self.hub_answers = hub_answers
-        self.intake = PlanningIntake(path,allowed_sources=[owner],control_dir=control_dir,run_protocol=run_protocol,send_protocol=send_protocol)
+        self.intake = PlanningIntake(path,allowed_sources=[owner],control_dir=control_dir,run_protocol=run_protocol,send_protocol=send_protocol,listen_protocol=listen_protocol)
         self.inbox = CommandInbox(path,verifier=command_verifier,allowed_sources=[owner])
         self.knowledge = KnowledgeStore(path)
         self.gate = PlanningDecisionGate(path,intake=self.intake,knowledge=self.knowledge,

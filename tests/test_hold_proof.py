@@ -113,6 +113,7 @@ RAW_CONNECTIONS = Counter({
     ('super_agent/athena_planning_assembly.py', 'BoundChoiceForwarder.__call__', 'connect_database'): 1,
     ('super_agent/bootstrap.py', 'ProjectBootstrap._db', 'connect'): 1,
     ('super_agent/command_inbox.py', 'CommandInbox.__init__', 'connect_database'): 1,
+    ('super_agent/athena_planning_assembly.py', 'AnswerAuthorizer.__call__', 'connect_database'): 1,   # read only: finds the card of a click
     ('super_agent/planning_card_digest.py', 'read_only_connection', 'connect'): 1,   # mode=ro, used by the read-only card preview
     ('super_agent/confined_sqlite.py', 'connect', 'connect'): 2,
     ('super_agent/delivery_diagnostics.py', '_open_readonly', 'connect'): 1,

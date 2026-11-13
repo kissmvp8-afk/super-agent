@@ -42,10 +42,33 @@ class BoundChoiceForwarder:
         finally:db.close()
         return self.channel.answer_verified_choice(evidence)
 
+class AnswerAuthorizer:
+    """RUN v3 check of one card-action callback: which card (command, key, digest of the stored question) does the click belong to, and
+    does a v3 document in force name it for this operator and chat? Read only. Returns the authorization id or raises PlanningClaimPaused."""
+    def __init__(self,path,intake,*,tenant):
+        self.path,self.intake,self.tenant=path,intake,tenant
+    def __call__(self,card,message_ref,operator,chat):
+        from .first_module import PlanningClaimPaused
+        from .planning_card_digest import card_digest
+        db=connect_database(self.path,timeout=10);db.row_factory=sqlite3.Row
+        try:
+            grants=[json.loads(r['payload_json']) for r in db.execute("SELECT payload_json FROM planning_identity_bindings WHERE state='active'")]
+            matches=[g for g in grants if g['card']==card and g['message_ref']==message_ref]
+            if len(matches)!=1:raise PlanningClaimPaused('答复已拒绝：这张卡片没有唯一的有效绑定',reason='answer_not_authorized')
+            g=matches[0]
+            q=db.execute('SELECT ask_json FROM planning_questions WHERE id=?',(g['question_id'],)).fetchone()
+            ask=json.loads(q['ask_json']) if q else None
+        except PlanningClaimPaused:raise
+        except Exception:raise PlanningClaimPaused('答复已拒绝：无法读取这张卡片的绑定',reason='control_unavailable') from None
+        finally:db.close()
+        authorization,_=self.intake.require_answer_grant(g['command_id'],g['decision_key'],
+            card_sha256=card_digest(g['command_id'],g['decision_key'],ask),operator=(self.tenant,chat,operator))
+        return authorization.id
+
 class AthenaPlanningAssembly:
     def __init__(self,path,*,owner,endpoint,operator,chat,command_bot,confirmation_reference,authority,
                  command_verifier,requirements,askable_keys,decision_options,worker_client,channel_client,send_sdk,
-                 rule_name,source_name,initial_event_types,excluded_cards=(),excluded_messages=(),enabled=False,control_dir=None,run_protocol=False,send_protocol=False):
+                 rule_name,source_name,initial_event_types,excluded_cards=(),excluded_messages=(),enabled=False,control_dir=None,run_protocol=False,send_protocol=False,listen_protocol=False):
         if type(enabled) is not bool or not enabled:raise PlanningError('assembly requires explicit enablement')
         self.path=str(path)
         self.binding=ConfirmedInstallationBindingEvidence(self.path,owner=owner,endpoint=endpoint,
@@ -57,7 +80,7 @@ class AthenaPlanningAssembly:
         self.workbench=IdentityBoundPlanningWorkbench(self.path,proof_source=self.evidence,identity_verifier=self.evidence,
             decision_endpoint=endpoint,authorities=[authority],owner=owner,command_verifier=command_verifier,
             hub_answers=self.answers,requirements=requirements,askable_keys=askable_keys,decision_options=decision_options,
-            control_dir=control_dir,run_protocol=run_protocol,send_protocol=send_protocol)
+            control_dir=control_dir,run_protocol=run_protocol,send_protocol=send_protocol,listen_protocol=listen_protocol)
         self.worker=PlanningHubWorker(self.workbench,worker_client,self.answers,rule_name=rule_name,
             source_name=source_name,initial_event_types=initial_event_types,enabled=True)
         self.delivery=PlanningCardDelivery(self.workbench,evidence=self.binding,operator_open_id=operator,authority=authority,
@@ -66,6 +89,7 @@ class AthenaPlanningAssembly:
             recipient=(endpoint.tenant_id,chat,operator))   # the fixed decision chat and operator the injected SDK sender delivers to
         self.forwarder=BoundChoiceForwarder(self.path,endpoint=endpoint,operator=operator,chat=chat,channel=channel_client)
         self.consumer=LarkChoiceConsumer(self.path,endpoint=endpoint,owner_open_id=operator,chat_id=chat,
-            authority=authority,hub_sink=self.forwarder,enabled=True)
+            authority=authority,hub_sink=self.forwarder,enabled=True,
+            authorize=AnswerAuthorizer(self.path,self.workbench.intake,tenant=endpoint.tenant_id))
     def close(self):
         self.workbench.close();self.evidence.close();self.binding.close()

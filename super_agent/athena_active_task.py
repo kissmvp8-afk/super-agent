@@ -107,7 +107,12 @@ class ScopedActiveTask:
         return result
     def resume_once(self):
         if not self.enabled:raise PlanningError('active task disabled')
-        self.a.workbench.intake.require_run_authorization()   # the answer step below takes a hub lease
+        # RUN v3 (docs/planning-run-protocol-v3.md): the answer is consumed only for a card a v3 document names for the decision operator;
+        # always required, so with the gate off (every deployed entry) nothing is consumed. The answer step below also takes a hub lease.
+        ask=stored_ask(self.db,self.policy['command_id'],self.policy['question_key'])
+        if ask is None:raise PlanningError('no stored question to resume')
+        self.a.workbench.intake.require_answer_grant(self.policy['command_id'],self.policy['question_key'],
+            card_sha256=card_digest(self.policy['command_id'],self.policy['question_key'],ask),operator=self.a.sender.recipient)
         self._only_selected()
         row=self.db.execute('SELECT * FROM athena_active_task WHERE id=1').fetchone()
         if not row or row['policy_digest']!=self.digest or row['phase']!='sent':raise PlanningError('task not awaiting its sent card')

@@ -112,14 +112,14 @@ class Rehearsal:
 
     def _start_operator(self):
         """Plays the operator of docs/planning-run-protocol-v2.md: once a candidate's question is stored it previews it (read only,
-        planning_card_preview) and replaces the control document with a RUN v2 document that names that card and the fixed recipient. The
+        planning_card_preview) and replaces the control document with a RUN v3 document that names that card for the send and for the answer of the fixed operator. The
         drivers only wait for it and read it; they never write a control document."""
         from super_agent.command_inbox import Source
         from super_agent.planning_card_preview import preview
-        from tests.run_control import authorize_v2, control_bytes, send_grant
+        from tests.run_control import answer_grant, authorize_v3, control_bytes, send_grant
         owner = Source(**json.loads((self.root / 'state' / 'owner-pairing.json').read_text())['owner'])
         commands = ['resource-review-' + candidate for candidate in self.candidates]
-        grants = {}
+        grants, answers = {}, {}
         stop = threading.Event()
 
         def watch():
@@ -136,9 +136,11 @@ class Rehearsal:
                     if shown is not None:
                         grants[candidate] = send_grant('resource-review-' + candidate, 'resource-review:' + candidate,
                                                        shown['card_sha256'], ('tenant', 'oc_owner', OPERATOR))
+                        answers[candidate] = answer_grant('resource-review-' + candidate, 'resource-review:' + candidate,
+                                                          shown['card_sha256'], ('tenant', 'oc_owner', OPERATOR))
                         changed = True
                 if changed:
-                    authorize_v2(self.control, commands, [owner], list(grants.values())[:5], ttl=3600,
+                    authorize_v3(self.control, commands, [owner], list(grants.values())[:5], list(answers.values())[:5], ttl=3600,
                                  authorization_id='rehearsal-test')
                     self.written.append(control_bytes(self.control))
                 stop.wait(0.05)

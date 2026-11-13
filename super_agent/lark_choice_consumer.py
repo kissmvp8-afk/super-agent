@@ -16,10 +16,14 @@ from .lark_sdk_decryptor import SDK_VERSION
 
 class LarkChoiceConsumer:
     def __init__(self, path, *, endpoint, owner_open_id, chat_id, authority,
-                 hub_sink, enabled=False):
+                 hub_sink, enabled=False, authorize=None):
         if not callable(hub_sink) or type(enabled) is not bool:
             raise PlanningError('explicit choice sink and enablement required')
         self.path, self.sink = path, hub_sink
+        # RUN v3 (docs/planning-run-protocol-v3.md): authorize(card, message_ref, operator, chat) -> authorization id, or raises. None: unchecked.
+        if authorize is not None and not callable(authorize):
+            raise PlanningError('authorize must be callable')
+        self.authorize = authorize
         self.config = dict(endpoint=endpoint, owner_open_id=owner_open_id,
                            chat_id=chat_id, authority=authority, enabled=enabled)
         self.enabled = enabled
@@ -33,6 +37,16 @@ class LarkChoiceConsumer:
         """
         if not self.enabled:
             raise PlanningError('choice consumer disabled')
+        authorized = None
+        if self.authorize is not None:
+            # Before any durable write: a click that no authorization covers is dropped and leaves nothing behind (the owner may click again).
+            try:
+                event = data['event']   # already the parsed callback (see attach_to_builder); not trusted, only used to find the card
+                referenced = (event['action']['value']['card'], event['context']['open_message_id'],
+                              event['operator']['open_id'], event['context']['open_chat_id'])
+            except Exception:
+                raise PlanningError('callback not readable; no answer is accepted') from None
+            authorized = self.authorize(*referenced)
         store = LarkChoiceEvidence(self.path, **self.config)
         try:
             result = store.record_sdk_callback(data)
@@ -73,6 +87,11 @@ class LarkChoiceConsumer:
                 if prior is None:
                     store.db.execute('INSERT INTO lark_choice_card_claims VALUES (?,?,?,?,?,?)',(*card_key,key[3]))
                 store.db.execute('INSERT INTO lark_choice_forwarding VALUES (?,?,?,?,?)',(*key,'attempted'))
+            if self.authorize is not None:
+                # Again after the marker and before the hub is written: a revocation here leaves the marker 'attempted' (reconcile, never
+                # resend) and nothing is forwarded.
+                if self.authorize(*referenced) != authorized:
+                    raise PlanningError('authorization changed during the answer; reconcile without forwarding')
             # The sink must synchronously confirm acceptance, not queue-and-guess.
             if self.sink(json.loads(evidence['payload'])) is not True:
                 raise PlanningError('choice forwarding outcome uncertain; reconciliation required')
