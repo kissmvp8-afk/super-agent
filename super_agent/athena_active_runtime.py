@@ -41,7 +41,8 @@ class ProductionActiveRuntime:
         return cls(path,exact_card_reader=reads.exact_reader(),**configuration)
 
     def __init__(self,path,*,pairing,policy,roles,api,inbox_path,intake_path,rule_name,hub_url,
-                 connection_ready,enabled=False,allow_send=False,excluded_cards=(),excluded_messages=(),reuse_binding=None,exact_card_reader=None):
+                 connection_ready,enabled=False,allow_send=False,excluded_cards=(),excluded_messages=(),reuse_binding=None,exact_card_reader=None,control_dir=None,run_protocol=False):
+        # control_dir/run_protocol: docs/planning-run-protocol.md. Without them every claim is refused (HOLD).
         if enabled is not True:raise PlanningError('active runtime disabled')
         if (pairing.get('kind')!='user_confirmed_installation' or pairing.get('platform_cross_app_user_id_verified') is not False
             or roles['channel']['name']!='athena' or roles['worker']['name']!='planning'):
@@ -65,7 +66,7 @@ class ProductionActiveRuntime:
             command_verifier=NoRawCommandAPI(),requirements=[spec],askable_keys=[spec.key],decision_options={spec.key:set(range(len(spec.options)))},
             worker_client=self.transports.worker,channel_client=self.transports.channel,send_sdk=self.sdk_sender,
             rule_name=rule_name,source_name=roles['source']['name'],initial_event_types=['planning.start'],
-            excluded_cards=excluded_cards,excluded_messages=excluded_messages,enabled=True)
+            excluded_cards=excluded_cards,excluded_messages=excluded_messages,enabled=True,control_dir=control_dir,run_protocol=run_protocol)
         try:
             handoff=HermesPlanningHandoff(inbox_path,intake_path,owner=owner,target=self.assembly.workbench.intake,enabled=True)
             def select_card():

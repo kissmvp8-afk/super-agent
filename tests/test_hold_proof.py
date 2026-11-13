@@ -41,62 +41,115 @@ SQL_WRITES = Counter({
     ('super_agent/first_module.py', 'PlanningIntake.accept_intent', 'INSERT'): 1,
     ('super_agent/first_module.py', 'PlanningIntake.claim_for_planning', 'UPDATE'): 1,
 })
-CLAIM_REFS = Counter({('super_agent/planning_workbench.py', 'LocalPlanningWorkbench.receive_and_start', 'attribute'): 1})
+CLAIM_REFS = Counter({
+    ('super_agent/athena_active_task.py', 'ScopedActiveTask.prepare', 'attribute'): 1,
+    ('super_agent/planning_workbench.py', 'LocalPlanningWorkbench.receive_and_start', 'attribute'): 1,
+})
 STATE_LITERALS = Counter({
-    ('super_agent/first_module.py', 'PlanningIntake.__init__'): 1,            # the CHECK constraint
-    ('super_agent/first_module.py', 'PlanningIntake.claim_for_planning'): 3,  # compare, the guarded UPDATE, audit event
-    ('super_agent/planning_decisions.py', 'PlanningDecisionGate._evidence'): 1,       # read: requires claimed
-    ('super_agent/planning_hub_worker.py', 'PlanningHubWorker._step_locked'): 1,      # read: requires claimed
+    ('super_agent/first_module.py', 'PlanningIntake.__init__'): 1,
+    ('super_agent/first_module.py', 'PlanningIntake.claim_for_planning'): 3,
+    ('super_agent/hermes_planning_handoff.py', 'HermesPlanningHandoff.transfer_one'): 1,
+    ('super_agent/planning_decisions.py', 'PlanningDecisionGate._evidence'): 1,
+    ('super_agent/planning_hub_worker.py', 'PlanningHubWorker._step_locked'): 1,
+    ('super_agent/task_asset_requests.py', 'TaskAssetRequests.register'): 1,
 })
 DYNAMIC = Counter({
-    ('super_agent/artifacts.py', '<module>', 'compile'): 2,                  # re.compile of a constant pattern
-    ('super_agent/handoffs.py', 'HandoffQueue.ingest', 'getattr'): 1,        # reads dataclass fields of a record
+    ('runtimes/heracles/attachment_event.py', '<module>', 'compile'): 1,
+    ('super_agent/action_preflight.py', 'ActionPreflight.__init__', 'getattr'): 1,
+    ('super_agent/artifacts.py', '<module>', 'compile'): 2,
+    ('super_agent/confined_sqlite.py', '<module>', 'compile'): 1,
+    ('super_agent/handoffs.py', 'HandoffQueue.ingest', 'getattr'): 1,
     ('super_agent/knowledge.py', '<module>', 'compile'): 1,
-    ('super_agent/lark_sdk_decryptor.py', 'OfficialSDKDecryptor.__init__', 'import_module'): 1,   # one fixed module name
+    ('super_agent/lark_sdk_decryptor.py', 'OfficialSDKDecryptor.__init__', 'import_module'): 1,
     ('super_agent/modules.py', '<module>', 'compile'): 1,
     ('super_agent/planning_hold.py', '<module>', 'compile'): 2,
-    ('super_agent/planning_identity.py', 'PlanningIdentityBridge._verified', 'getattr'): 1,   # three fixed verifier method names
+    ('super_agent/planning_identity.py', 'PlanningIdentityBridge._verified', 'getattr'): 1,
+    ('super_agent/resource_catalog.py', '<module>', 'compile'): 2,
+    ('super_agent/resource_metadata.py', '<module>', 'compile'): 4,
     ('super_agent/revisions.py', '<module>', 'compile'): 1,
+    ('super_agent/structured_log.py', '<module>', 'compile'): 4,
     ('super_agent/workflow.py', '<module>', 'compile'): 1,
+    ('tools/server_inventory.py', '<module>', 'compile'): 6,
+    ('tools/server_inventory.py', '_sha256', 'getattr'): 2,
 })
 DYNAMIC_SQL = Counter({
+    ('runtimes/heracles/planning_assets.py', 'PlanningAssets.__init__', 'executescript'): 1,
+    ('runtimes/heracles/receipt_audit.py', 'ReceiptAudit.__init__', 'executescript'): 1,
+    ('runtimes/heracles/task_receiver.py', 'TaskReceiver.__init__', 'executescript'): 1,
+    ('super_agent/action_preflight.py', 'ActionPreflight.__init__', 'execute'): 1,
+    ('super_agent/action_preflight.py', 'ActionPreflight.__init__', 'executescript'): 1,
+    ('super_agent/asset_quarantine.py', 'AssetQuarantine.__init__', 'executescript'): 1,
     ('super_agent/bootstrap.py', 'ProjectBootstrap.__init__', 'executescript'): 1,
     ('super_agent/bootstrap.py', 'ProjectBootstrap._execute_schema', 'execute'): 1,
-    ('super_agent/delivery_diagnostics.py', 'diagnose', 'execute'): 1,           # SELECT only, read-only connection
-    ('super_agent/demo.py', 'run_demo', 'execute'): 2,                       # adapter.execute, not SQL
-    ('super_agent/executors.py', 'ExecutionAdapter.execute', 'execute'): 1,  # executor.execute, not SQL
-    ('super_agent/first_module.py', 'PlanningIntake.__init__', 'executescript'): 1,   # constant CREATE TABLE text
+    ('super_agent/delivery_diagnostics.py', 'diagnose', 'execute'): 1,
+    ('super_agent/demo.py', 'run_demo', 'execute'): 2,
+    ('super_agent/executors.py', 'ExecutionAdapter.execute', 'execute'): 1,
+    ('super_agent/first_module.py', 'PlanningIntake.__init__', 'executescript'): 1,
+    ('super_agent/knowledge.py', 'KnowledgeStore.__init__', 'execute'): 1,
     ('super_agent/knowledge.py', 'KnowledgeStore.__init__', 'executescript'): 1,
     ('super_agent/knowledge.py', 'KnowledgeStore.list_entries', 'execute'): 1,
     ('super_agent/modules.py', 'ModuleCatalog.__init__', 'execute'): 1,
     ('super_agent/modules.py', 'ModuleCatalog.__init__', 'executescript'): 1,
+    ('super_agent/offline_execution_queue.py', 'OfflineExecutionQueue.simulate', 'execute'): 1,
     ('super_agent/phone_approvals.py', 'PhoneApprovals.__init__', 'executescript'): 1,
-    ('super_agent/planning_hub_worker.py', 'PlanningHubWorker.__init__', 'execute'): 1,   # ALTER planning_hub_runs, fixed columns
+    ('super_agent/planning_hub_worker.py', 'PlanningHubWorker.__init__', 'execute'): 1,
     ('super_agent/planning_identity.py', 'PlanningIdentityBridge.__init__', 'executescript'): 1,
+    ('super_agent/preflight_bindings.py', 'initialize_guards', 'execute'): 1,
+    ('super_agent/resource_analysis.py', 'analyze', 'execute'): 1,
+    ('super_agent/resource_analysis.py', 'ensure_schema', 'execute'): 2,
+    ('super_agent/resource_catalog.py', 'ResourceCatalog.__init__', 'executescript'): 1,
     ('super_agent/workflow.py', 'Workflow.__init__', 'executescript'): 1,
 })
 RAW_CONNECTIONS = Counter({
+    ('runtimes/resource_review/rehearsal_support.py', 'Rehearsal.catalog_state', 'connect'): 1,
+    ('runtimes/resource_review/rehearsal_support.py', 'Rehearsal.decisions', 'connect'): 1,
+    ('runtimes/resource_review/rehearsal_support.py', 'Rehearsal.planning', 'connect'): 1,
+    ('runtimes/resource_review/resource_review_commit.py', 'recover_commit', 'connect'): 1,
+    ('runtimes/resource_review/resource_review_commit.py', 'recover_commit', 'connect_database'): 1,
+    ('runtimes/resource_review/resource_review_runtime.py', 'Runtime.readonly_database', 'connect'): 1,
+    ('runtimes/resource_review/resource_review_supervisor.py', 'readonly', 'connect'): 1,
+    ('runtimes/resource_review/resource_review_supervisor.py', 'readonly', 'connect_database'): 1,
+    ('super_agent/asset_quarantine.py', 'AssetQuarantine.__init__', 'connect'): 1,
+    ('super_agent/athena_planning_assembly.py', 'BoundChoiceForwarder.__call__', 'connect_database'): 1,
     ('super_agent/bootstrap.py', 'ProjectBootstrap._db', 'connect'): 1,
-    ('super_agent/command_inbox.py', 'CommandInbox.__init__', 'connect'): 1,
-    ('super_agent/delivery_diagnostics.py', '_open_readonly', 'connect'): 1,     # mode=ro plus PRAGMA query_only
-    ('super_agent/first_module.py', 'PlanningIntake.__init__', 'connect'): 1,
+    ('super_agent/command_inbox.py', 'CommandInbox.__init__', 'connect_database'): 1,
+    ('super_agent/confined_sqlite.py', 'connect', 'connect'): 2,
+    ('super_agent/delivery_diagnostics.py', '_open_readonly', 'connect'): 1,
+    ('super_agent/first_module.py', 'PlanningIntake.__init__', 'connect_database'): 1,
     ('super_agent/handoffs.py', 'HandoffQueue._transaction', 'connect'): 1,
-    ('super_agent/knowledge.py', 'KnowledgeStore.__init__', 'connect'): 1,
+    ('super_agent/hermes_planning_handoff.py', '_read', 'connect'): 1,
+    ('super_agent/knowledge.py', 'KnowledgeStore.__init__', 'connect_database'): 1,
+    ('super_agent/lark_binding_evidence.py', 'LarkBindingEvidence.__init__', 'connect_database'): 1,
+    ('super_agent/lark_choice_evidence.py', 'LarkChoiceEvidence.__init__', 'connect_database'): 1,
     ('super_agent/lineage.py', 'LineageLedger._transaction', 'connect'): 1,
     ('super_agent/modules.py', 'ModuleCatalog.__init__', 'connect'): 1,
-    ('super_agent/planning_decisions.py', 'PlanningDecisionGate.__init__', 'connect'): 1,
+    ('super_agent/offline_execution_queue.py', 'OfflineExecutionQueue.__init__', 'connect'): 1,
+    ('super_agent/planning_decisions.py', 'PlanningDecisionGate.__init__', 'connect_database'): 1,
     ('super_agent/repositories.py', 'RepositoryRegistry._transaction', 'connect'): 1,
+    ('super_agent/resource_catalog.py', 'ResourceCatalog.__init__', 'connect_database'): 1,
+    ('super_agent/resource_collector.py', 'backup_catalog', 'connect'): 1,
     ('super_agent/workflow.py', 'Workflow.__init__', 'connect'): 1,
 })
 NAME_REFS = Counter({
+    ('super_agent/athena_active_task.py', 'ScopedActiveTask.publish_question', 'step'): 1,
+    ('super_agent/athena_active_task.py', 'ScopedActiveTask.resume_once', 'step'): 1,
+    ('super_agent/athena_planning_assembly.py', '<import>', 'PlanningHubWorker'): 1,
+    ('super_agent/athena_planning_assembly.py', 'AthenaPlanningAssembly.__init__', 'PlanningHubWorker'): 1,
     ('super_agent/command_delivery.py', '<import>', 'PlanningIntake'): 1,
     ('super_agent/command_delivery.py', 'deliver_pending', 'PlanningIntake'): 1,
+    ('super_agent/command_delivery.py', 'recover_pending', 'PlanningIntake'): 1,
     ('super_agent/planning_answers.py', 'PlanningAnswers.claim_resume', '_claim_resume_locked'): 1,
     ('super_agent/planning_decisions.py', '<import>', 'PlanningIntake'): 1,
     ('super_agent/planning_decisions.py', 'PlanningDecisionGate._evidence', 'PlanningIntake'): 1,
     ('super_agent/planning_hub_worker.py', 'PlanningHubWorker._step_locked', 'prepare_question'): 1,
     ('super_agent/planning_hub_worker.py', 'PlanningHubWorker._step_locked', 'resume_batch_from_hub'): 1,
+    ('super_agent/planning_identity.py', 'PlanningIdentityBridge._claim_resume_locked', '_claim_resume_locked'): 1,
     ('super_agent/planning_identity.py', 'PlanningIdentityBridge.claim_resume', '_claim_resume_locked'): 1,
+    ('super_agent/planning_identity_workbench.py', '<import>', 'LocalPlanningWorkbench'): 1,
+    ('super_agent/planning_identity_workbench.py', '<import>', 'PlanningIdentityBridge'): 1,
+    ('super_agent/planning_identity_workbench.py', 'IdentityBoundPlanningWorkbench', 'LocalPlanningWorkbench'): 1,
+    ('super_agent/planning_identity_workbench.py', 'IdentityBoundPlanningWorkbench.__init__', 'PlanningIdentityBridge'): 1,
+    ('super_agent/planning_identity_workbench.py', 'IdentityBoundPlanningWorkbench.resume_batch_from_hub', '_claim_resume_locked'): 1,
     ('super_agent/planning_workbench.py', '<import>', 'PlanningAnswers'): 1,
     ('super_agent/planning_workbench.py', '<import>', 'PlanningDecisionGate'): 1,
     ('super_agent/planning_workbench.py', '<import>', 'PlanningIntake'): 1,
@@ -105,25 +158,29 @@ NAME_REFS = Counter({
     ('super_agent/planning_workbench.py', 'LocalPlanningWorkbench.__init__', 'PlanningIntake'): 1,
     ('super_agent/planning_workbench.py', 'LocalPlanningWorkbench.resume_batch_from_hub', '_claim_resume_locked'): 1,
     ('super_agent/planning_workbench.py', 'LocalPlanningWorkbench.resume_from_hub', 'resume_batch_from_hub'): 1,
+    ('tools/verify_protected_runtime.py', '<import>', 'PlanningIntake'): 1,
+    ('tools/verify_protected_runtime.py', '<module>', 'PlanningIntake'): 1,
 })
 # Present only once the delivery-outbox change is merged: its recovery builds the intake like the pump does.
 # Present only once the structured-logging change is merged: four re.compile calls of constant patterns.
-OPTIONAL_DYNAMIC = Counter({('super_agent/structured_log.py', '<module>', 'compile'): 4})
-OPTIONAL_NAME_REFS = Counter({('super_agent/command_delivery.py', 'recover_pending', 'PlanningIntake'): 1})
-ENTRY_POINTS = {'super_agent/__main__.py', 'super_agent/athena_planning_entry.py', 'super_agent/delivery_diagnostics.py',
-                'super_agent/hermes_service.py',
-                'super_agent/lark_ws_runtime.py', 'super_agent/planning_hold.py', 'tools/run_ci_tests.py',
-                'tools/upstream_smoke.py'}
-# Modules from which a claim of an already claimed task can proceed. No entry point may import them, directly or not.
+OPTIONAL_DYNAMIC = Counter()   # everything is pinned directly on the integrated tree
+OPTIONAL_NAME_REFS = Counter()
+ENTRY_POINTS = {'runtimes/heracles/service.py', 'runtimes/heracles/verify_receiver_baseline.py', 'runtimes/resource_review/resource_queue_card_review.py', 'runtimes/resource_review/resource_review_retire.py', 'runtimes/resource_review/resource_review_supervisor.py', 'super_agent/__main__.py', 'super_agent/athena_planning_entry.py', 'super_agent/athena_service.py', 'super_agent/delivery_diagnostics.py', 'super_agent/hermes_service.py', 'super_agent/lark_ws_runtime.py', 'super_agent/planning_hold.py', 'tools/collect_resource_candidates.py', 'tools/compare_inventory.py', 'tools/export_resource_index.py', 'tools/resource_catalog.py', 'tools/resource_weekly.py', 'tools/run_ci_tests.py', 'tools/run_preflight_regressions.py', 'tools/server_inventory.py', 'tools/upstream_smoke.py'}
+# Modules from which a claim, or the steps after a claim, can proceed. Which entry points can import them is pinned below.
 LATER_STAGE_MODULES = {'planning_workbench', 'planning_hub_worker', 'planning_identity_workbench'}
+# Shipped files outside the package that import the assembly, the active task or the workbench.
+# resource_queue_card_review.py is the one that claims (ScopedActiveTask.prepare) in production.
+RUNTIME_WIRING = {'runtimes/resource_review/rehearsal_support.py', 'runtimes/resource_review/resource_card_selection.py',
+                  'runtimes/resource_review/resource_queue_card_review.py', 'runtimes/resource_review/resource_review_commit.py',
+                  'runtimes/resource_review/resource_review_supervisor.py', 'tools/verify_protected_runtime.py'}
 DOC_FILES_MENTIONING_CLAIMS = {'docs/first-module-intake.md', 'docs/planning-hold-command-selection.md',
-                               'docs/planning-run-protocol.md', 'docs/hold-proof.md'}
+                               'docs/planning-run-protocol.md', 'docs/hold-proof.md', 'docs/preflight-entrypoint-integration.md'}
 
 
 def shipped(items):
-    """Shipped code: the package and the tools, not the tests and not the scanner itself."""
-    return [item for item in items if item['file'].startswith(('super_agent/', 'tools/'))
-            and item['file'] != 'tools/audit_planning_claims.py']
+    """Shipped code: the package, the tools and the runtimes, not the tests and not the scanner itself."""
+    return [item for item in items if item['file'].startswith(('super_agent/', 'tools/', 'runtimes/'))
+            and item['file'] != 'tools/audit_planning_claims.py' and not item['file'].split('/')[-1].startswith('test_')]
 
 
 def counted(items, *fields):
@@ -147,7 +204,7 @@ class StaticInventoryTests(unittest.TestCase):
 
     def test_the_claimed_state_is_written_in_one_place_and_only_read_elsewhere(self):
         self.assertEqual(counted(self.report['state_literals'], 'file', 'function'), STATE_LITERALS)
-        for relative in ('super_agent/planning_decisions.py', 'super_agent/planning_hub_worker.py'):
+        for relative in sorted({file for file, _ in STATE_LITERALS if file != 'super_agent/first_module.py'}):
             tree = ast.parse((ROOT / relative).read_text(encoding='utf-8'))
             for node in ast.walk(tree):
                 if isinstance(node, ast.Constant) and node.value == 'planning_claimed':
@@ -175,13 +232,14 @@ class StaticInventoryTests(unittest.TestCase):
         self.assertEqual(+actual, NAME_REFS)
 
     def test_the_entry_points_are_the_reviewed_ones(self):
-        entries = {path for path in self.report['entry_points'] if path.startswith(('super_agent/', 'tools/'))}
+        entries = {path for path in self.report['entry_points'] if path.startswith(('super_agent/', 'tools/', 'runtimes/'))
+                   and not path.split('/')[-1].startswith('test_')}
         self.assertEqual(entries - {'tools/audit_planning_claims.py'}, ENTRY_POINTS)
 
     def test_other_files_mentioning_the_claim_names_are_documents(self):
         self.assertEqual({item['file'] for item in self.report['other_files']}, DOC_FILES_MENTIONING_CLAIMS)
 
-    def test_no_entry_point_can_import_a_later_stage_module(self):
+    def test_no_package_entry_point_can_import_a_later_stage_module(self):
         package = ROOT / 'super_agent'
         graph = {}
         for path in package.glob('*.py'):
@@ -200,7 +258,8 @@ class StaticInventoryTests(unittest.TestCase):
                         if alias.name.startswith('super_agent.'):
                             imports.add(alias.name.split('.')[1])
             graph[path.stem] = imports
-        for entry in ('__main__', 'athena_planning_entry', 'delivery_diagnostics', 'hermes_service', 'lark_ws_runtime', 'planning_hold'):
+        reaching = {}
+        for entry in ('__main__', 'athena_planning_entry', 'athena_service', 'delivery_diagnostics', 'hermes_service', 'lark_ws_runtime', 'planning_hold'):
             reachable, pending = set(), [entry]
             while pending:
                 module = pending.pop()
@@ -208,8 +267,22 @@ class StaticInventoryTests(unittest.TestCase):
                     continue
                 reachable.add(module)
                 pending.extend(graph.get(module, ()))
-            with self.subTest(entry=entry):
-                self.assertEqual(reachable & LATER_STAGE_MODULES, set())
+            reaching[entry] = reachable & LATER_STAGE_MODULES
+        self.assertEqual({entry: modules for entry, modules in reaching.items() if modules}, {})
+
+    def test_the_only_shipped_files_outside_the_package_that_wire_the_workbench_are_the_resource_review_runtime_and_one_harness(self):
+        """On this tree the claim path is reached from the resource-review runtime (its driver claims) and a synthetic harness."""
+        wiring = ('athena_planning_assembly', 'athena_active_task', 'athena_active_runtime', 'planning_workbench',
+                  'AthenaPlanningAssembly', 'ScopedActiveTask', 'ProductionActiveRuntime')
+        found = set()
+        for directory in ('runtimes', 'tools'):
+            for path in (ROOT / directory).rglob('*.py'):
+                if path.name.startswith('test_'):
+                    continue
+                text = path.read_text(encoding='utf-8')
+                if any(name in text for name in wiring):
+                    found.add(str(path.relative_to(ROOT)))
+        self.assertEqual(found, RUNTIME_WIRING)
 
     def test_the_planning_intake_is_built_without_a_control_directory_by_the_hermes_pump(self):
         tree = ast.parse((ROOT / 'super_agent/command_delivery.py').read_text(encoding='utf-8'))
@@ -276,8 +349,11 @@ class ClaimStructureTests(unittest.TestCase):
 
     def test_nothing_in_the_claim_commits_or_changes_the_transaction_mode_itself(self):
         text = self.source_of(self.claim)
-        for forbidden in ('.commit(', 'executescript', 'isolation_level', 'PRAGMA', 'in_transaction'):
+        for forbidden in ('.commit(', 'executescript', 'isolation_level', 'PRAGMA'):
             self.assertNotIn(forbidden, text)
+        # An ambient-transaction precondition may refuse before the claim starts; it may not appear inside the with-block.
+        block = next(node for node in self.claim.body if isinstance(node, ast.With))
+        self.assertNotIn('in_transaction', self.source_of(block))
 
     def test_a_final_check_follows_the_write_before_the_block_ends(self):
         block = next(node for node in self.claim.body if isinstance(node, ast.With))

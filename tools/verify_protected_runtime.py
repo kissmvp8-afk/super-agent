@@ -33,11 +33,13 @@ pairing={'kind':'user_confirmed_installation','platform_cross_app_user_id_verifi
 with tempfile.TemporaryDirectory() as temp:
  root=Path(temp);inbox=CommandInbox(root/'hermes-inbox.db',verifier=Verifier(),allowed_sources=[owner]);intake=PlanningIntake(root/'hermes-intake.db',allowed_sources=[owner])
  intent=inbox.receive(envelope);inbox.dispatch(intent.command_id,intake,enabled=True);inbox.close();intake.close()
+ from tests.run_control import authorize  # synthetic RUN authorization in this temporary directory only
+ authorize(root/'control',[intent.command_id],[owner])
  for path in root.glob('*.db'):os.chmod(path,0o600)
  policy={'activation_id':'synthetic-active','command_id':intent.command_id,'intent_digest':_digest(asdict(intent)),'question_key':'os','question':'Synthetic target?','options':['Windows','Linux'],'scope':asdict(Scope('project','synthetic')),'max_hops':8}
  gate=ActionPreflight(root/'athena.db',github_search=FixtureGitHub(time.time,simulated=False),mode='observed')
  binding=ReuseCheckBinding(gate,AccessContext(owner.tenant_id,owner.actor_id,{Scope(**policy['scope'])}),Scope(**policy['scope']),'sqlite')
- runtime=ProductionActiveRuntime.from_protected_hub(root/'athena.db',pairing=pairing,policy=policy,roles=roles,api=api,inbox_path=root/'hermes-inbox.db',intake_path=root/'hermes-intake.db',rule_name='planner',hub_url=url,hub_db=hub_db,read_authenticated_state=lambda:runtime.transports.worker._call('GET','/v1/state',roles['owner']['key']),connection_ready=lambda:True,enabled=True,allow_send=True,reuse_binding=binding)
+ runtime=ProductionActiveRuntime.from_protected_hub(root/'athena.db',pairing=pairing,policy=policy,roles=roles,api=api,inbox_path=root/'hermes-inbox.db',intake_path=root/'hermes-intake.db',rule_name='planner',hub_url=url,hub_db=hub_db,read_authenticated_state=lambda:runtime.transports.worker._call('GET','/v1/state',roles['owner']['key']),connection_ready=lambda:True,enabled=True,allow_send=True,reuse_binding=binding,control_dir=root/'control',run_protocol=True)
  try:
   active=runtime.active;active.prepare();active.publish_question()
   runtime.transports.next_card=lambda:(_ for _ in ()).throw(AssertionError('global next forbidden'))

@@ -1,8 +1,8 @@
 # HOLD proof: every planning claim is guarded, in its own transaction
 
-Status: **proven for this code line (the `feat/lark-ws-command-runtime` lineage with the HOLD guard), within the limits in
-section 6; not proven for `main`, `deploy/planning-live-compat` or the server-source snapshots**, where other claim callers
-exist (section 5). Nothing here touched a server, Feishu or a real database.
+Status: **proven for the `feat/lark-ws-command-runtime` lineage and, with the pins updated, for the integrated tree
+(section 5), within the limits in section 6**. The claim guard itself is the same; the integrated tree has more callers and one
+production runtime (the resource-review driver) that the guard blocks until it is given an authorization. Nothing here touched a server, Feishu or a real database.
 
 ## 1. The property
 
@@ -60,20 +60,34 @@ Each row is a test that runs in CI; the CI result is linked in the pull request.
 Background tasks: this tree starts no thread, timer or scheduler that calls the planning modules; the only long-running loops are the
 Athena entry (status only) and the Lark listener.
 
-## 5. Other lineages (not covered by this proof)
+## 5. The integrated tree (main + PR #8 + the CI/RUN/outbox/HOLD/diagnostics/logging changes)
 
-The same scanner on the other trees in this repository shows that the guard in this lineage is not what protects them:
+Section 4 is about the `feat/lark-ws-command-runtime` lineage. `main` has more code that claims, so the integration branch
+`integration/main-hold-guard` was scanned and audited separately (same scanner, pins updated in `tests/test_hold_proof.py`).
 
-- `main`, `deploy/planning-live-compat`: `athena_active_task.ScopedActiveTask.prepare` also calls `claim_for_planning`
-  (with a reuse binding and a preflight run, not the control file); `hermes_planning_handoff.transfer_one` and
-  `task_asset_requests.register` read the `planning_claimed` state; `athena_active_runtime` constructs `ScopedActiveTask(enabled=True)`;
-  `first_module.py` there has no `control_dir` guard (the reuse and preflight checks are its guard, see
-  `docs/planning-hold-command-selection.md`: they are not a control protocol). There is also `athena_service.py` as an entry point.
-- `handoff/server-sources-20261110` holds vendored copies of the same code under `sources/{heracles/vendor,preflight,review}`.
-- `archive/server-live-20261111`: one `claim_for_planning` caller (`planning_workbench`), same as here.
+Claim callers on the integrated tree (all of them go through `PlanningIntake.claim_for_planning`, whose guard is in the same
+transaction; the only SQL that writes `planning_intake` is still `accept_intent` and that claim):
 
-So: whether production `athena-planning` can claim depends on which of these lines it runs and on its own policy and flags. This
-document does not prove that. Merging the lines needs a fresh scan and the pins updated.
+| Caller | Reached from | Note |
+| --- | --- | --- |
+| `LocalPlanningWorkbench.receive_and_start` | no shipped entry | library; also runs `check_reuse` (enrolls the task and searches) **before** the claim, so under HOLD that part still runs |
+| `ScopedActiveTask.prepare` (`athena_active_task.py`) | `runtimes/resource_review/resource_queue_card_review.py` (the production review driver) and `tools/verify_protected_runtime.py` (synthetic harness) | writes its own `athena_active_task` row (`preparing`) and calls `check_reuse` **before** the claim, so a refused claim leaves an activation that later needs reconciliation |
+| `PlanningHubWorker.step` | `ScopedActiveTask.publish_question` / `resume_once` | takes a hub `work` lease before looking at the local claim; no control check |
+| `athena_service.py` | entry point | the Lark card-callback listener; it does not import the workbench, assembly or active task |
+
+No `super_agent` entry point can import the workbench, the hub worker or the identity workbench (pinned). Outside the package, the
+files that wire the assembly or the active task are the resource-review runtime and one synthetic harness (`RUNTIME_WIRING` in the
+test).
+
+Consequences of the guard on this tree, all pinned by tests:
+
+- With no `control_dir` (the default everywhere), every claim is refused. The claim callers above therefore stop working unless an
+  operator provides a RUN authorization naming the exact command and the code gate is on.
+- **The production resource-review driver claims.** Its 34 real-driver tests (they need Node, so they skip without it) fail on this
+  tree because the driver is built without a control directory: the review would be refused. This is the decision recorded in the pull
+  request, not something the integration decides.
+- `docs/planning-hold-command-selection.md` already noted that main's reuse and preflight checks are not a control protocol; that is
+  still true. The claim now needs both: the control authorization and, where configured, the preflight claim.
 
 ## 6. Residual limits (stated, not hidden)
 

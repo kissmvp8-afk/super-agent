@@ -33,3 +33,10 @@ def write_control(root, document):
     temporary.write_text(json.dumps(document), encoding='utf-8')
     temporary.chmod(0o600)
     os.replace(temporary, root / 'control.json')
+
+
+def authorize(root, commands, sources, *, ttl=3600, authorization_id='auth-test'):
+    """A RUN authorization around the real clock, for tests whose claims use the default clock."""
+    import time
+    os.makedirs(root, exist_ok=True)
+    write_control(root, run_document(commands, sources, granted_at=time.time() - 60, ttl=ttl, authorization_id=authorization_id))

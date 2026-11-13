@@ -38,8 +38,11 @@ class ProductionTests(unittest.TestCase):
    owner=Source('tenant','hermes','chat','owner');key='resource-review:'+self.c['id']
    spec=DecisionRequirement(key,self.scope,self.ask['text'],tuple(self.ask['options']))
    verifier=Mock(verify=Mock(return_value=VerifiedIntent(owner,'m','用户要求资源审核')))
-   w=LocalPlanningWorkbench(Path(t)/'p.db',owner=owner,command_verifier=verifier,hub_answers=Mock(),requirements=[spec],askable_keys=[key],decision_options={key:{0,1,2}})
+   w=LocalPlanningWorkbench(Path(t)/'p.db',owner=owner,command_verifier=verifier,hub_answers=Mock(),requirements=[spec],askable_keys=[key],decision_options={key:{0,1,2}},
+                            control_dir=Path(t)/'control',run_protocol=True)
    try:
+    from tests.run_control import authorize
+    authorize(Path(t)/'control',[w.inbox.receive(object()).command_id],[owner])
     req=w.receive_and_start(object(),claim_id='review');packet=w.prepare_question(req.intent.command_id,key)
     self.assertEqual(packet['ask'],production_ask(packet['question_id'],packet['task_id'],self.c['id'],self.ask))
    finally:w.close()

@@ -1,6 +1,7 @@
 """Structured logging (docs/structured-logging.md): parseable lines, fixed vocabulary, no text or credentials, off by default."""
 import ast
 import contextlib
+import re
 from datetime import datetime, timezone
 import io
 import json
@@ -183,6 +184,8 @@ class CallSiteTests(unittest.TestCase):
             for node in ast.walk(ast.parse(path.read_text(encoding='utf-8'))):
                 if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == 'emit'):
                     continue
+                if not re.match(r'^(log|self\.log|log\.bind\(.*\))$', ast.unparse(node.func.value)):
+                    continue   # some other object's emit (for example an event transport), not the logger
                 found += 1
                 where = '%s:%d' % (path.name, node.lineno)
                 self.assertTrue(node.args and isinstance(node.args[0], ast.Constant) and node.args[0].value in slog.EVENTS, where)
