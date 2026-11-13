@@ -88,6 +88,8 @@ class ScopedActiveTask:
         return {'status':'question_recorded_in_hub','sent':False}
     def send_one(self):
         if not self.enabled or not self.allow_send:raise PlanningError('specific one-card send not enabled')
+        # A card is only sent while a RUN authorization is in force: HOLD or a revocation stops it before any phase change.
+        self.a.workbench.intake.require_run_authorization()
         self._only_selected();self._phase('question_acknowledged','card_claim_attempted')
         card=self.next_card()
         if type(card) is not dict:raise PlanningError('card claim outcome requires reconciliation')

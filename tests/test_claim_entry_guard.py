@@ -72,6 +72,24 @@ class ActiveTaskGuardTests(active_fixture.ActiveTaskTests):
         self.assertEqual(self.controller.prepare()['status'], 'prepared')   # no stuck 'preparing' activation to reconcile
         self.assertEqual(self.a.workbench.intake.get(self.command).state, 'planning_claimed')
 
+    def test_send_one_is_refused_without_an_authorization_before_any_phase_change_or_card(self):
+        self.controller.prepare()
+        self.controller.publish_question()
+        self.controller.allow_send = True
+        phase = lambda: self.a.workbench.gate.db.execute('SELECT phase FROM athena_active_task').fetchone()[0]
+        self.assertEqual(phase(), 'question_acknowledged')
+        for label, make in (('hold', lambda: write_control(self.control, HOLD)),
+                            ('missing', lambda: (self.control / 'control.json').unlink()),
+                            ('expired', lambda: authorize(self.control, [self.command], [self.owner_source], ttl=1))):
+            with self.subTest(label=label):
+                make()
+                with self.assertRaises(PlanningClaimPaused):
+                    self.controller.send_one()
+                self.assertEqual((phase(), self.sent), ('question_acknowledged', []))
+        authorize(self.control, [self.command], [self.owner_source])
+        self.assertEqual(self.controller.send_one()['status'], 'delivered_and_bound')   # nothing was burned by the refusals
+        self.assertEqual(len(self.sent), 1)
+
     def test_the_code_gate_off_also_refuses_the_steps_after_the_claim(self):
         self.controller.prepare()
         self.a.workbench.intake.run_protocol = False   # a valid authorization alone is not enough
@@ -115,6 +133,18 @@ class HubLeaseGuardTests(assembly_fixture.AssemblyTests):
                     self.a.worker.step(claim_id='claim-' + label)
                 self.assertEqual(self.lease_state(), (0, 0))
                 self.assertEqual(len(self.worker.jobs), 1)   # the job was never taken from the hub
+
+    def test_a_refused_step_does_not_even_create_the_lock_file(self):
+        lock = Path(str(self.path) + '.planning-hub.lock')
+        self.assertFalse(lock.exists())
+        self.hold()
+        with self.assertRaises(PlanningClaimPaused):
+            self.a.worker.step(claim_id='no-lock')
+        self.assertFalse(lock.exists())
+        authorize(self.control, [self.task.intent.command_id], [self.owner])
+        self.worker.jobs.append(self.job(1))
+        self.a.worker.step(claim_id='with-lock')
+        self.assertTrue(lock.exists())   # it is created once the check has passed
 
     def test_the_code_gate_off_refuses_the_lease_even_with_a_valid_authorization(self):
         self.worker.jobs.append(self.job(1))

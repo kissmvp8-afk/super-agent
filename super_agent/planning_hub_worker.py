@@ -215,6 +215,8 @@ class PlanningHubWorker:
     def step(self, *, claim_id):
         if not self.enabled:
             raise PlanningError('hub worker bridge is disabled')
+        # Before the lock file is even created; the same check runs again inside the lock, before the ledger row.
+        self.w.intake.require_run_authorization()
         with self._exclusive_operation():
             return self._step_locked(claim_id=claim_id)
 
