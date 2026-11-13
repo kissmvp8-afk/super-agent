@@ -174,6 +174,8 @@ class PlanningAnswers:
     def _claim_resume_locked(self, command_id, key, *, context, identity_binding_id=None):
         if not self.db.in_transaction:
             raise PlanningError('resume requires active transaction')
+        # Every resume claim passes here (answers, identity bridge, workbench): the control is read inside the transaction.
+        self.gate.intake.require_run_authorization()
         request,spec,refs,fingerprint,question,ask = self._question(command_id,key,context)
         self._require_identity_bridge(question['id'],identity_binding_id)
         row = self.db.execute('SELECT * FROM planning_answers WHERE question_id=?',(question['id'],)).fetchone()

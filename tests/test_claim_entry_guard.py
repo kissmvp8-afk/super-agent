@@ -115,6 +115,27 @@ class ActiveTaskGuardTests(active_fixture.ActiveTaskTests):
             self.controller.resume_once()
         self.assertEqual(self.a.workbench.gate.db.execute('SELECT phase FROM athena_active_task').fetchone()[0], 'sent')
 
+    def test_a_phase_repair_is_refused_under_hold_and_works_once_authorized(self):
+        """recover_confirmed_local_phase changes an activation, so it needs a RUN authorization in force too."""
+        self.controller.prepare()
+        self.controller.publish_question()
+        db = self.a.workbench.gate.db
+        phase = lambda: db.execute('SELECT phase FROM athena_active_task').fetchone()[0]
+        with db:   # the crash gap: the worker acknowledged the question but the outer phase was not advanced
+            db.execute("UPDATE athena_active_task SET phase='event_confirmed'")
+        audit = lambda: db.execute("SELECT count(*) FROM sqlite_master WHERE name='athena_phase_recovery_audit'").fetchone()[0]
+        for reason, stop in {'hold': self.hold,
+                             'control_unavailable': lambda: (self.control / 'control.json').unlink()}.items():
+            with self.subTest(reason=reason):
+                stop()
+                with self.assertRaises(PlanningClaimPaused) as caught:
+                    self.controller.recover_confirmed_local_phase()
+                self.assertEqual(caught.exception.reason, reason)
+                self.assertEqual((phase(), audit()), ('event_confirmed', 0))
+        authorize(self.control, [self.command], [self.owner_source])
+        self.assertEqual(self.controller.recover_confirmed_local_phase()['phase'], 'question_acknowledged')
+        self.assertEqual((phase(), audit()), ('question_acknowledged', 1))
+
 
 class HubLeaseGuardTests(assembly_fixture.AssemblyTests):
     def hold(self):

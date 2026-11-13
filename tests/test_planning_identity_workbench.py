@@ -22,6 +22,7 @@ class ChoiceWorkbenchTests(unittest.TestCase):
         self.hub_ref, self.proof_ref = object(), object()
         w = object.__new__(IdentityBoundPlanningWorkbench)
         w.identity, w.answers, w.gate, w.context = self.bridge, self.answers, self.gate, self.context
+        w.intake = self.intake
         w.hub_answers, w.proof_source = self, self
         self.w = w
         self.bridge.verifier = self

@@ -185,7 +185,10 @@ class PlanningDecisionGate:
         This guarantees consistency at that commit, NOT at eventual delivery.
         A later knowledge update can still invalidate an already claimed ask.
         Crash/lost result requires independent reconciliation, never a resend.
+
+        Refused before any read or write unless a RUN authorization is in force (HOLD, a revocation or an expiry stop it).
         """
+        self.intake.require_run_authorization()
         self._check_connections(require_shared=True)
         ask = None
         with self.db:

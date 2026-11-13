@@ -108,6 +108,7 @@ class ChoiceEvidenceTests(unittest.TestCase):
         self.store.record_sdk_callback(self.event)
         w=object.__new__(IdentityBoundPlanningWorkbench)
         w.identity,w.answers,w.gate,w.context=self.bridge,self.answers,self.gate,self.context
+        w.intake=self.intake
         w.proof_source=self.store;self.bridge.verifier=self.store
         source=HubJobAnswers();w.hub_answers=source
         ref=source._stage(self.answer)
