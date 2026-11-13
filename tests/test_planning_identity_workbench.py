@@ -125,6 +125,14 @@ class ChoiceWorkbenchTests(unittest.TestCase):
         client.jobs.append({'run':1,'token':'synthetic-only','rule':{'name':'planner'},
             'context':{'events':[{'subject':task.task_id,'source':'lab','type':'card.answered'}],
                        'answers':[deepcopy(self.answer)]}})
+        # The hub lease needs a RUN authorization in force; the task itself is seeded.
+        import tempfile
+        from pathlib import Path
+        from tests.run_control import authorize
+        control = tempfile.TemporaryDirectory()
+        self.addCleanup(control.cleanup)
+        authorize(Path(control.name)/'control',['cmd'],[task.intent.source])
+        self.intake.control_dir, self.intake.run_protocol = Path(control.name)/'control', True
         worker = PlanningHubWorker(self.w,client,source,rule_name='planner',source_name='lab',
                                    initial_event_types=('planning.start',),enabled=True)
         result = worker.step(claim_id='bound-worker-claim')

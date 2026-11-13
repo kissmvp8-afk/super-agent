@@ -47,7 +47,8 @@ class LarkWSCommandBridge:
     Retries deduplicate by platform message ID, not delivery event ID. Rejected
     events raise a constant error with no payload/secret included.
     """
-    def __init__(self, path, *, app_id, tenant_key, bot_open_id, allowed_sources):
+    def __init__(self, path, *, app_id, tenant_key, bot_open_id, allowed_sources, log=None):
+        self.log = log   # optional StructuredLog (docs/structured-logging.md); None logs nothing
         if not isinstance(path, str) or not path or path == ':memory:':
             raise CommandError('persistent inbox path required')
         self.path = path
@@ -79,9 +80,13 @@ class LarkWSCommandBridge:
                 raw = lark.JSON.marshal(event)
                 if type(raw) is not str or len(raw.encode('utf-8')) > 131072:
                     raise ValueError()
-                self.receive_sdk_event(_json(raw))
+                intent = self.receive_sdk_event(_json(raw))
             except Exception:
+                if self.log is not None:
+                    self.log.emit('event_rejected', level='warning', code='event_rejected')
                 raise CommandError('SDK command event rejected') from None
+            if self.log is not None:
+                self.log.bind(intent.command_id).emit('event_accepted')
 
         return (lark.EventDispatcherHandler.builder('', '')
                 .register_p2_im_message_receive_v1(callback).build())

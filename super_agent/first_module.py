@@ -6,13 +6,21 @@ request; CommandInbox's verifier must do that before forwarding an Intent.
 from .confined_sqlite import connect as connect_database
 from dataclasses import dataclass
 import sqlite3
+import time
 from uuid import uuid4
 
 from .command_inbox import Intent, ModuleReceipt, Source
+from .planning_hold import PlanningHoldDenied, read_control, require_planning_consumption, require_run_authorization
 
 
 class PlanningError(ValueError):
     pass
+
+
+class PlanningClaimPaused(PlanningError):
+    def __init__(self, message, *, reason):
+        super().__init__(message)
+        self.reason = reason
 
 
 def _text(value, limit, label):
@@ -39,10 +47,15 @@ class PlanningIntake:
     calls a model, publishes a question or creates a repository. A claimed task
     is deliberately not requeued automatically after a crash.
     """
-    def __init__(self, path, *, allowed_sources):
+    def __init__(self, path, *, allowed_sources, control_dir=None, run_protocol=False, clock=time.time):
         self.allowed = frozenset(allowed_sources)
         if not self.allowed or any(type(s) is not Source for s in self.allowed):
             raise PlanningError('explicit trusted source allowlist required')
+        self.control_dir = control_dir
+        if type(run_protocol) is not bool:
+            raise PlanningError('run_protocol must be boolean')
+        self.run_protocol = run_protocol   # code gate of docs/planning-run-protocol.md; off unless reviewed code turns it on
+        self.clock = clock
         self.db = connect_database(path, timeout=10)
         self.db.row_factory = sqlite3.Row
         self.db.executescript('''
@@ -60,6 +73,10 @@ class PlanningIntake:
             sequence INTEGER PRIMARY KEY AUTOINCREMENT,
             task_id TEXT NOT NULL, event TEXT NOT NULL,
             occurred_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')));
+          CREATE TABLE IF NOT EXISTS planning_claim_authorizations (
+            task_id TEXT PRIMARY KEY, command_id TEXT NOT NULL,
+            authorization_id TEXT NOT NULL,
+            claimed_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')));
         ''')
         from .preflight_bindings import initialize_guards
         initialize_guards(self.db)
@@ -121,6 +138,22 @@ class PlanningIntake:
         """Independent local evidence of acceptance, not an inbox reset API."""
         return self._request(self._row(command_id))
 
+    def require_claim_allowed(self, command_id):
+        """Pre-check before anything is done for a claim (enrolling, searching, writing an activation): the control must
+        authorize this command now. Reads only and changes nothing; the claim transaction checks again, atomically."""
+        try:
+            return require_planning_consumption(self.control_dir, command_id=command_id,
+                                                run_protocol=self.run_protocol, now=self.clock())
+        except PlanningHoldDenied as exc:
+            raise PlanningClaimPaused(str(exc), reason=exc.reason) from None
+
+    def require_run_authorization(self):
+        """Pre-check before taking work that is not tied to one command yet (a hub lease): some RUN authorization must be in force."""
+        try:
+            return require_run_authorization(self.control_dir, run_protocol=self.run_protocol, now=self.clock())
+        except PlanningHoldDenied as exc:
+            raise PlanningClaimPaused(str(exc), reason=exc.reason) from None
+
     def check_reuse(self, command_id, *, claim_id, binding):
         """Enroll exactly one waiting task, then run its three reuse checks.
 
@@ -129,6 +162,7 @@ class PlanningIntake:
         """
         from .preflight_bindings import ReuseCheckBinding, enroll_locked, planning_request
         _text(claim_id, 256, 'planning claim identity')
+        self.require_claim_allowed(command_id)   # enrolling and searching are part of consuming the task
         if type(binding) is not ReuseCheckBinding or self.db.in_transaction:
             raise PlanningError('trusted reuse binding and idle intake required')
         binding.gate.require_shared(self.db)
@@ -144,18 +178,40 @@ class PlanningIntake:
             enroll_locked(self.db, 'planning', command_id, binding, request)
         return binding.check(request)
 
+    def _recheck_authorization(self, authorization, command_id):
+        """Step 6 of the claim: the control file must still grant exactly this authorization for this command."""
+        try:
+            kind, current = read_control(self.control_dir)
+        except (OSError, ValueError, TypeError, RecursionError):
+            raise PlanningClaimPaused('规划领取已撤销：control 在领取过程中变得不可用', reason='revoked') from None
+        if (kind != 'run' or current.id != authorization.id or command_id not in current.command_ids
+                or not current.granted_at <= self.clock() < current.expires_at):
+            raise PlanningClaimPaused('规划领取已撤销：授权在领取过程中被撤销', reason='revoked')
+
     def claim_for_planning(self, command_id, *, claim_id, reuse_binding=None, preflight_run_id=None):
         """Claim once using a trusted worker's durable key; same-key reads are safe.
 
-        Retrying this local claim does NOT authorize replaying downstream actions.
-        Another key cannot take over a task whose earlier worker may still run.
+        Refused under HOLD, and under RUN unless the code gate is on and the control file authorizes this
+        command (docs/planning-run-protocol.md). Retrying this local claim does NOT authorize replaying
+        downstream actions. Another key cannot take over a task whose earlier worker may still run.
         """
         _text(claim_id, 256, 'planning claim identity')
         if self.db.in_transaction:
             raise PlanningError('intake owns its claim transaction')
         with self.db:
             self.db.execute('BEGIN IMMEDIATE')
+            # Recheck inside each claim transaction, including same-key retries.
+            # Control writers do not share this lock: no global atomic barrier, so a write is
+            # checked once more just before commit (_recheck_authorization).
+            try:
+                authorization = require_planning_consumption(self.control_dir, command_id=command_id,
+                                                             run_protocol=self.run_protocol, now=self.clock())
+            except PlanningHoldDenied as exc:
+                raise PlanningClaimPaused(str(exc), reason=exc.reason) from None
             row = self._row(command_id)
+            source = (row['tenant_id'], row['app_id'], row['conversation_id'], row['actor_id'])
+            if source not in authorization.sources:
+                raise PlanningClaimPaused('规划领取已暂停：来源不在授权范围内', reason='not_authorized')
             if row['state'] == 'planning_claimed':
                 if row['claim_id'] != claim_id:
                     raise PlanningError('task already claimed; reconcile independently')
@@ -167,6 +223,9 @@ class PlanningIntake:
                                 (claim_id, command_id))
                 self.db.execute('INSERT INTO planning_intake_audit(task_id,event) VALUES (?,?)',
                                 (row['task_id'], 'planning_claimed'))
+                self.db.execute('INSERT INTO planning_claim_authorizations(task_id,command_id,authorization_id) VALUES (?,?,?)',
+                                (row['task_id'], command_id, authorization.id))
+                self._recheck_authorization(authorization, command_id)
             result = self._request(self._row(command_id))
         return result
 

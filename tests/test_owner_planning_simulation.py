@@ -1,3 +1,4 @@
+from tests.historical_planning_fixture import historical_claim
 import tempfile
 import unittest
 from pathlib import Path
@@ -19,7 +20,7 @@ class OwnerPlanningSimulationTests(unittest.TestCase):
         self.context = AccessContext('tenant','ou_command_owner',frozenset([self.scope]))
         self.intake = PlanningIntake(path,allowed_sources=[self.source])
         self.intake.accept_intent(Intent('cmd',self.source,'message','开发一个本地 Agent'))
-        self.intake.claim_for_planning('cmd',claim_id='plan-claim')
+        historical_claim(self.intake,'cmd',claim_id='plan-claim')
         self.knowledge = KnowledgeStore(path)
         self.spec = DecisionRequirement('deployment.os',self.scope,'目标系统？',('Windows','Linux','另行说明'))
         self.gate = PlanningDecisionGate(path,intake=self.intake,knowledge=self.knowledge,

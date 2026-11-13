@@ -1,3 +1,4 @@
+from tests.historical_planning_fixture import historical_claim
 import tempfile
 import unittest
 from dataclasses import replace
@@ -18,7 +19,7 @@ class DecisionGateTests(unittest.TestCase):
         self.source = Source('tenant', 'app', 'chat', 'owner')
         self.intake = PlanningIntake(self.root/'shared.db', allowed_sources=[self.source])
         self.intake.accept_intent(Intent('cmd', self.source, 'msg', '开发订单助手'))
-        self.intake.claim_for_planning('cmd', claim_id='worker')
+        historical_claim(self.intake,'cmd', claim_id='worker')
         self.knowledge = KnowledgeStore(self.root/'shared.db')
         self.spec = DecisionRequirement('deployment.os', self.scope, '目标系统是什么？', ('Windows', 'Linux', '另行说明'))
         self.gate = self.open()
@@ -203,12 +204,12 @@ class DecisionGateTests(unittest.TestCase):
         # and single-digit versions have fixed lengths; use the same source.
         updated = self.knowledge.supersede(self.context,self.scope,first['id'],content='x'*(padding+1),source='message:decision-1')
         self.intake.accept_intent(Intent('boundary',self.source,'msg-boundary','边界'))
-        self.intake.claim_for_planning('boundary',claim_id='boundary-worker')
+        historical_claim(self.intake,'boundary',claim_id='boundary-worker')
         ask = self.gate.claim_hub_ask('boundary',self.spec.key,context=self.context)
         self.assertEqual(len(ask['text']),4000)
         self.knowledge.supersede(self.context,self.scope,updated['id'],content='x'*(padding+2),source='message:decision-1')
         self.intake.accept_intent(Intent('oversized',self.source,'msg-oversized','超界'))
-        self.intake.claim_for_planning('oversized',claim_id='oversized-worker')
+        historical_claim(self.intake,'oversized',claim_id='oversized-worker')
         task_id = self.intake.get('oversized').task_id
         with self.assertRaisesRegex(PlanningError,'hub ask text'):
             self.gate.claim_hub_ask('oversized',self.spec.key,context=self.context)

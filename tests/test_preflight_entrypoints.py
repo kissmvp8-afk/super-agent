@@ -31,7 +31,11 @@ class EntryPreflightTests(unittest.TestCase):
         self.owner = Source('tenant','app','chat','owner')
         self.ctx = AccessContext('tenant','owner',{self.scope})
         self.binding = ReuseCheckBinding(self.gate,self.ctx,self.scope,'sqlite')
-        self.intake = PlanningIntake(self.path,allowed_sources=[self.owner])
+        # Claims need a RUN authorization naming the exact commands (docs/planning-run-protocol.md).
+        from tests.run_control import authorize
+        self.control = Path(self.temp.name)/'control'
+        authorize(self.control,['cmd','other'],[self.owner])
+        self.intake = PlanningIntake(self.path,allowed_sources=[self.owner],control_dir=self.control,run_protocol=True)
         self.addCleanup(self.intake.close)
         self.intake.accept_intent(Intent('cmd',self.owner,'message','Build SQLite storage'))
     def prepare(self):
@@ -52,7 +56,7 @@ class EntryPreflightTests(unittest.TestCase):
         self.assertEqual(len(self.github.calls),1) # readback is not another action/search
     def test_guard_survives_reopen_and_cannot_be_removed_by_omitting_configuration(self):
         self.prepare()
-        other = PlanningIntake(self.path,allowed_sources=[self.owner])
+        other = PlanningIntake(self.path,allowed_sources=[self.owner],control_dir=self.control,run_protocol=True)
         try:
             with self.assertRaises(PreflightError): other.claim_for_planning('cmd',claim_id='claim')
             self.assertEqual(other.get('cmd').state,'awaiting_planning')
@@ -115,11 +119,14 @@ class EntryPreflightTests(unittest.TestCase):
         boundary=FixtureBoundaries(self.owner)
         spec=DecisionRequirement('os',self.scope,'Target?',('Linux','Windows'))
         w=LocalPlanningWorkbench(self.path,owner=self.owner,command_verifier=boundary,hub_answers=boundary,
-            requirements=[spec],askable_keys=['os'],decision_options={'os':{0,1}})
+            requirements=[spec],askable_keys=['os'],decision_options={'os':{0,1}},
+            control_dir=Path(self.temp.name)/'control',run_protocol=True)
         try:
             # FixtureBoundaries uses message='message'; keep distinct from setup intent.
             from super_agent.command_inbox import VerifiedIntent
+            from tests.run_control import authorize
             boundary.verify=lambda envelope: VerifiedIntent(self.owner,'workbench-message','Build SQLite')
+            authorize(Path(self.temp.name)/'control',[w.inbox.receive(boundary.command).command_id],[self.owner])
             result=w.receive_and_start(boundary.command,claim_id='workbench-claim',reuse_binding=self.binding)
             self.assertEqual(result.state,'planning_claimed')
             duplicate=w.receive_and_start(boundary.command,claim_id='workbench-claim',reuse_binding=self.binding)

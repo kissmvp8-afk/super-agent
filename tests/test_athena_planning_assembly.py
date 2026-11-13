@@ -12,10 +12,12 @@ from super_agent.planning_decisions import DecisionRequirement
 from super_agent.knowledge import Scope
 from super_agent.first_module import PlanningError
 from tests.test_planning_hub_worker import FakeProtocolClient
+from tests.run_control import authorize
 
 class AssemblyTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory();self.path=Path(self.tmp.name)/'work.db'
+        self.control=Path(self.tmp.name)/'control'
         self.owner=Source('tenant','command-app','command-chat','ou_command_owner')
         self.endpoint=DecisionEndpoint('hub','athena','tenant','decision-app')
         self.envelope=object();outer=self
@@ -33,7 +35,10 @@ class AssemblyTests(unittest.TestCase):
         self.a=AthenaPlanningAssembly(self.path,owner=self.owner,endpoint=self.endpoint,operator='ou_decision_owner',chat='oc_owner',command_bot='ou_bot',
             confirmation_reference='synthetic-confirmed-installation',authority='test-authority',command_verifier=Verifier(),
             requirements=[DecisionRequirement('os',Scope('project','synthetic'),'目标系统？',('Windows','Linux'))],askable_keys=['os'],decision_options={'os':{0,1}},
-            worker_client=self.worker,channel_client=Channel(),send_sdk=send,rule_name='planner',source_name='lab',initial_event_types=['planning.start'],excluded_cards=[10],enabled=True)
+            worker_client=self.worker,channel_client=Channel(),send_sdk=send,rule_name='planner',source_name='lab',initial_event_types=['planning.start'],excluded_cards=[10],enabled=True,
+            control_dir=self.control,run_protocol=True)
+        # Claims need a RUN authorization naming the exact command; its id is only known once the inbox has it.
+        authorize(self.control,[self.a.workbench.inbox.receive(self.envelope).command_id],[self.owner])
         self.task=self.a.workbench.receive_and_start(self.envelope,claim_id='local')
     def tearDown(self):self.a.close();self.tmp.cleanup()
     def job(self,run,answers=None):

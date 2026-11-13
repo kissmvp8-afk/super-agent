@@ -1,4 +1,5 @@
 import tempfile
+import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -6,6 +7,7 @@ from pathlib import Path
 
 from super_agent.command_inbox import CommandInbox, Intent, Source, VerifiedIntent
 from super_agent.first_module import PlanningError, PlanningIntake
+from run_control import run_document, write_control
 
 
 class Verifier:
@@ -23,6 +25,13 @@ class PlanningIntakeTests(unittest.TestCase):
 
     def open(self):
         return PlanningIntake(self.path, allowed_sources=[self.source])
+
+    def open_run(self):
+        """The same module with the RUN code gate on and a control file that authorizes command-1 now."""
+        control = Path(self.tmp.name) / 'control'
+        control.mkdir(mode=0o700, exist_ok=True)
+        write_control(control, run_document(['command-1'], [self.source], granted_at=time.time() - 60))
+        return PlanningIntake(self.path, allowed_sources=[self.source], control_dir=control, run_protocol=True)
 
     def tearDown(self):
         self.module.close()
@@ -83,11 +92,13 @@ class PlanningIntakeTests(unittest.TestCase):
                 action()
 
     def test_claim_persists_is_idempotent_and_no_takeover(self):
+        self.module.close()
+        self.module = self.open_run()
         self.module.accept_intent(self.intent)
         request = self.module.claim_for_planning('command-1', claim_id='claim-1')
         self.assertEqual(request.state, 'planning_claimed')
         self.module.close()
-        self.module = self.open()
+        self.module = self.open_run()
         self.assertEqual(self.module.claim_for_planning('command-1', claim_id='claim-1'), request)
         self.module.accept_intent(self.intent)
         self.assertEqual(self.module.get('command-1'), request)
@@ -120,7 +131,7 @@ class PlanningIntakeTests(unittest.TestCase):
         self.assertEqual(len(set(ids)), 1)
         self.assertEqual(len(self.module.audit('command-1')), 1)
 
-    def test_competing_claims_have_one_winner(self):
+    def test_competing_claims_without_control_all_refused(self):
         self.module.accept_intent(self.intent)
         def claim(n):
             module = self.open()
@@ -132,8 +143,8 @@ class PlanningIntakeTests(unittest.TestCase):
                 module.close()
         with ThreadPoolExecutor(max_workers=8) as pool:
             claims = list(pool.map(claim, range(20)))
-        self.assertEqual(sum(claim is not None for claim in claims), 1)
-        self.assertEqual(len(self.module.audit('command-1')), 2)
+        self.assertEqual(sum(claim is not None for claim in claims), 0)
+        self.assertEqual(len(self.module.audit('command-1')), 1)
 
     def test_transaction_failure_rolls_back_task_and_audit(self):
         self.module.db.execute("CREATE TRIGGER fail_audit BEFORE INSERT ON planning_intake_audit BEGIN SELECT RAISE(ABORT, 'test failure'); END")
@@ -177,10 +188,10 @@ class PlanningIntakeTests(unittest.TestCase):
         finally:
             inbox.close()
 
-    def _run_child(self, code):
+    def _run_child(self, code, *arguments):
         import subprocess
         import sys
-        return subprocess.run([sys.executable, '-c', code, str(self.path)],
+        return subprocess.run([sys.executable, '-c', code, str(self.path), *arguments],
                               cwd=Path(__file__).resolve().parents[1],
                               capture_output=True, text=True, timeout=20)
 
@@ -210,6 +221,8 @@ raise AssertionError('crash trigger was not reached')
 
     def test_claim_audit_failure_rolls_back_state_and_claim(self):
         import sqlite3
+        self.module.close()
+        self.module = self.open_run()
         self.module.accept_intent(self.intent)
         before = self.module.get('command-1')
         self.module.db.execute("CREATE TEMP TRIGGER fail_claim_audit BEFORE INSERT ON planning_intake_audit WHEN NEW.event='planning_claimed' BEGIN SELECT RAISE(ABORT, 'test claim failure'); END")
@@ -223,6 +236,8 @@ raise AssertionError('crash trigger was not reached')
         self.assertEqual(len(self.module.audit('command-1')), 2)
 
     def test_process_exit_after_claim_commit_does_not_requeue(self):
+        self.module.close()
+        self.module = self.open_run()
         self.module.accept_intent(self.intent)
         task_id = self.module.get('command-1').task_id
         child = self._run_child('''
@@ -231,13 +246,13 @@ import sys
 from super_agent.command_inbox import Source
 from super_agent.first_module import PlanningIntake
 source = Source('tenant', 'app', 'chat', 'owner')
-module = PlanningIntake(sys.argv[1], allowed_sources=[source])
+module = PlanningIntake(sys.argv[1], allowed_sources=[source], control_dir=sys.argv[2], run_protocol=True)
 module.claim_for_planning('command-1', claim_id='crashed-worker')
 os._exit(72)
-''')
+''', str(Path(self.tmp.name) / 'control'))
         self.assertEqual(child.returncode, 72, child.stderr)
         self.module.close()
-        self.module = self.open()
+        self.module = self.open_run()
         request = self.module.get('command-1')
         self.assertEqual(request.task_id, task_id)
         self.assertEqual(request.intent, self.intent)

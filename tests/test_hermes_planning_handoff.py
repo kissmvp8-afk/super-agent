@@ -65,7 +65,11 @@ class HandoffTests(unittest.TestCase):
         rows=self.target.db.execute('SELECT COUNT(*) FROM hermes_planning_handoffs').fetchone()[0] if handoffs else 0
         return self.target.db.execute('SELECT COUNT(*) FROM planning_intake').fetchone()[0],rows
     def test_a_wrong_expected_digest_fails_and_imports_nothing(self):
-        for wrong in ('0'*64,_digest({'another':'command'}),'not-a-digest','',_digest(asdict(self.intent))[:-1]+'0'):
+        right=_digest(asdict(self.intent))
+        # The last character is replaced by one that differs from it; a fixed '0' equals the real digest 1 time in 16
+        # (the command id is random), which made this test fail intermittently on main.
+        off_by_one=right[:-1]+('1' if right[-1]=='0' else '0')
+        for wrong in ('0'*64,_digest({'another':'command'}),'not-a-digest','',off_by_one):
             with self.subTest(expected=wrong[:12]):
                 with self.assertRaises(PlanningError) as raised:self.h.transfer_one(self.intent.command_id,expected_digest=wrong)
                 self.assertIn('differs from explicitly selected policy',str(raised.exception))

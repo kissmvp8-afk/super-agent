@@ -7,7 +7,7 @@ It intentionally does not map distinct cross-app open_ids or bypass bindings.
 from typing import Protocol
 
 from .command_inbox import CommandInbox, EventVerifier, Source
-from .first_module import PlanningIntake, PlanningError
+from .first_module import PlanningIntake, PlanningError, PlanningClaimPaused
 from .knowledge import AccessContext, KnowledgeStore
 from .planning_decisions import PlanningDecisionGate
 from .planning_answers import PlanningAnswers
@@ -33,14 +33,14 @@ class LocalPlanningWorkbench:
     """
     def __init__(self, path, *, owner: Source, command_verifier: EventVerifier,
                  hub_answers: AuthenticatedHubAnswers, requirements,
-                 askable_keys, decision_options):
+                 askable_keys, decision_options, control_dir=None, run_protocol=False):
         if type(owner) is not Source:
             raise PlanningError('one explicit owner source required')
         specs = tuple(requirements)
         self.context = AccessContext(owner.tenant_id,owner.actor_id,
                                      frozenset(spec.scope for spec in specs))
         self.hub_answers = hub_answers
-        self.intake = PlanningIntake(path,allowed_sources=[owner])
+        self.intake = PlanningIntake(path,allowed_sources=[owner],control_dir=control_dir,run_protocol=run_protocol)
         self.inbox = CommandInbox(path,verifier=command_verifier,allowed_sources=[owner])
         self.knowledge = KnowledgeStore(path)
         self.gate = PlanningDecisionGate(path,intake=self.intake,knowledge=self.knowledge,
@@ -70,8 +70,12 @@ class LocalPlanningWorkbench:
         if reuse_binding is not None and self.intake.get(intent.command_id).state == 'awaiting_planning':
             # Explicitly selected waiting task only. No global/default rollout.
             run = self.intake.check_reuse(intent.command_id,claim_id=claim_id,binding=reuse_binding)
-        return self.intake.claim_for_planning(intent.command_id,claim_id=claim_id,
-            reuse_binding=reuse_binding,preflight_run_id=run['id'] if run else None)
+        try:
+            return self.intake.claim_for_planning(intent.command_id,claim_id=claim_id,
+                reuse_binding=reuse_binding,preflight_run_id=run['id'] if run else None)
+        except PlanningClaimPaused as exc:
+            raise PlanningClaimPaused(str(exc) + '；命令已入库，但未领取规划任务，不代表没有任务',
+                                      reason=exc.reason) from None
 
     def prepare_question(self, command_id: str, key: str):
         """Return local Result.ask data once, or a known decision/waiting status.
