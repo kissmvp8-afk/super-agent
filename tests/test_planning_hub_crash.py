@@ -20,11 +20,11 @@ from super_agent.knowledge import Scope
 from super_agent.planning_decisions import DecisionRequirement
 from super_agent.planning_workbench import LocalPlanningWorkbench
 from super_agent.planning_hub_worker import HubJobAnswers,PlanningHubWorker
-path,mode,marker,job_json=sys.argv[1:]
+path,mode,marker,job_json,control=sys.argv[1:]
 source=HubJobAnswers()
 w=LocalPlanningWorkbench(path,owner=Source('tenant','app','chat','owner'),command_verifier=None,
  hub_answers=source,requirements=[DecisionRequirement('os',Scope('project','p'),'目标系统？',('Windows','Linux'))],
- askable_keys=['os'],decision_options={'os':{0,1}})
+ askable_keys=['os'],decision_options={'os':{0,1}},control_dir=control,run_protocol=True)
 class Client:
  def work(self,**kwargs):return {'job':json.loads(job_json),'cancel':[]}
  def result(self,*args):
@@ -46,7 +46,7 @@ class CrashTests(unittest.TestCase):
 
     def start_child(self,mode):
         marker=Path(self.tmp.name)/'result-entered'
-        process=subprocess.Popen([sys.executable,'-c',CHILD,str(self.path),mode,str(marker),json.dumps(self.job())],
+        process=subprocess.Popen([sys.executable,'-c',CHILD,str(self.path),mode,str(marker),json.dumps(self.job()),str(self.control)],
             cwd=Path(__file__).resolve().parents[1],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
         deadline=time.monotonic()+10
         while not marker.exists() and process.poll() is None and time.monotonic()<deadline:
@@ -96,7 +96,7 @@ class CrashTests(unittest.TestCase):
         try:
             os.link(self.path,alias)
             marker=Path(self.tmp.name)/'alias-result-entered'
-            other=subprocess.run([sys.executable,'-c',CHILD,str(alias),'crash',str(marker),json.dumps(self.job())],
+            other=subprocess.run([sys.executable,'-c',CHILD,str(alias),'crash',str(marker),json.dumps(self.job()),str(self.control)],
                 cwd=Path(__file__).resolve().parents[1],capture_output=True,text=True,timeout=10)
             self.assertNotEqual(other.returncode,0)
             self.assertIn('database identity changed or has hard links',other.stderr)

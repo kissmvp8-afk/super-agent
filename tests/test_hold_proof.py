@@ -519,8 +519,8 @@ class HoldEntryTests(Entries):
         self.assertEqual(bench.gate.db.execute('SELECT count(*) FROM planning_questions').fetchone()[0], 0)
         self.assert_no_claim()
 
-    def test_the_hub_worker_under_hold_cannot_claim_locally_but_does_take_a_hub_lease(self):
-        """Documented residual: the hub `work` lease is gated by the constructor flag only, not by the control file."""
+    def test_the_hub_worker_under_hold_takes_no_hub_lease_and_claims_nothing_locally(self):
+        """The hub `work` lease needs a RUN authorization in force, so under HOLD no lease, no ledger row, no network call."""
         verifier = Verifier()
         spec = DecisionRequirement('os', Scope('project', 'p'), 'which system?', ('Windows', 'Linux'))
         source = HubJobAnswers()
@@ -547,7 +547,8 @@ class HoldEntryTests(Entries):
                                    initial_event_types=('planning.start',), enabled=True)
         with self.assertRaises(PlanningError):
             worker.step(claim_id='hub-claim-1')
-        self.assertEqual(Client.calls, 1)   # the residual, stated plainly
+        self.assertEqual(Client.calls, 0)   # no lease was taken
+        self.assertEqual(bench.gate.db.execute('SELECT count(*) FROM planning_hub_runs').fetchone()[0], 0)
         self.assertEqual(bench.intake.get(intent.command_id).state, 'awaiting_planning')
         self.assert_no_claim()
 

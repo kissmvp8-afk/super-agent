@@ -55,6 +55,12 @@ class Runtime:
     rehearsal: bool
     listen_seconds: int = 840
     fault: str | None = None
+    control_dir: Path | None = None   # rehearsal only: a directory a person wrote control.json into; the driver only reads it
+
+    @property
+    def run_protocol(self):
+        """The RUN code gate: only in an isolated rehearsal that was given a control directory. Never in production."""
+        return self.rehearsal and self.control_dir is not None
 
     @property
     def state(self):
@@ -244,7 +250,7 @@ class Runtime:
             raise RuntimeConfigError(str(error)) from None
         with self.directory() as descriptor:
             self.pinned(descriptor, self.root)
-        for name in ('state', 'hub', 'resource-reviews', 'fake-sdk'):
+        for name in ('state', 'hub', 'resource-reviews', 'fake-sdk', 'control'):
             if os.path.lexists(self.root / name):
                 with self.directory(name):
                     pass
@@ -311,6 +317,7 @@ def add_arguments(parser):
     parser.add_argument('--hub-url', help='rehearsal only: loopback hub URL on a non-production port')
     parser.add_argument('--listen-seconds', type=int, help='rehearsal only: how long to wait for the click')
     parser.add_argument('--rehearsal-fault', choices=FAULTS, help='rehearsal only: inject one failure')
+    parser.add_argument('--control-dir', type=Path, help='rehearsal only: directory holding a control.json written by a person; the driver never writes it')
 
 
 def _inside(path, parent):
@@ -323,7 +330,7 @@ def _resolved(path):
 
 def from_arguments(arguments):
     custom = (arguments.runtime_root, arguments.catalog, arguments.hub_url)
-    only_rehearsal = (arguments.listen_seconds, arguments.rehearsal_fault)
+    only_rehearsal = (arguments.listen_seconds, arguments.rehearsal_fault, arguments.control_dir)
     if not arguments.rehearsal:
         if any(value is not None for value in custom + only_rehearsal):
             raise RuntimeConfigError('custom locations and rehearsal switches need --rehearsal')
@@ -345,10 +352,17 @@ def from_arguments(arguments):
         raise RuntimeConfigError('rehearsal hub must be http://127.0.0.1:<port>')
     if parts.port == urlsplit(PRODUCTION_HUB_URL).port:
         raise RuntimeConfigError('rehearsal hub may not use the production port')
+    control = None
+    if arguments.control_dir is not None:
+        control = Path(arguments.control_dir)
+        # Resolve first (never raises), so a path we may not even stat is refused as 'outside', not as a PermissionError.
+        if (not control.is_absolute() or not _inside(_resolved(control), _resolved(root)) or _resolved(control) == _resolved(root)
+                or os.path.islink(control)):
+            raise RuntimeConfigError('the control directory must be a real directory inside the rehearsal root')
     listen = 840 if arguments.listen_seconds is None else arguments.listen_seconds
     if type(listen) is not int or not 1 <= listen <= 840:
         raise RuntimeConfigError('listening window must be 1..840 seconds')
-    return Runtime(root, catalog, 'http://127.0.0.1:%d' % parts.port, hub_db, True, listen, arguments.rehearsal_fault)
+    return Runtime(root, catalog, 'http://127.0.0.1:%d' % parts.port, hub_db, True, listen, arguments.rehearsal_fault, control)
 
 
 def forwarded(runtime, *, hub_db=True, rehearsal_only=True):
@@ -363,6 +377,8 @@ def forwarded(runtime, *, hub_db=True, rehearsal_only=True):
             arguments += ['--listen-seconds', str(runtime.listen_seconds)]
             if runtime.fault:
                 arguments += ['--rehearsal-fault', runtime.fault]
+            if runtime.control_dir is not None:
+                arguments += ['--control-dir', str(runtime.control_dir)]
     return arguments
 
 

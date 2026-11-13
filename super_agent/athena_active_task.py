@@ -51,6 +51,8 @@ class ScopedActiveTask:
             self.db.execute('UPDATE athena_active_task SET phase=? WHERE id=1',(new,))
     def prepare(self):
         if not self.enabled:raise PlanningError('active task disabled')
+        # Before any side effect: a refused claim must not leave a 'preparing' activation or a reuse enrollment behind.
+        self.a.workbench.intake.require_claim_allowed(self.policy['command_id'])
         self._only_selected()
         row=self.db.execute('SELECT * FROM athena_active_task WHERE id=1').fetchone()
         if row:raise PlanningError('activation already started; reconcile instead of replay')
@@ -73,6 +75,8 @@ class ScopedActiveTask:
         return {'status':'prepared','task_id':request.task_id,'hops':receipt['hops'],'max_hops':8,'sent':False}
     def publish_question(self):
         if not self.enabled:raise PlanningError('active task disabled')
+        # The hub event and the worker lease below consume work: refuse before any phase change or event.
+        self.a.workbench.intake.require_run_authorization()
         self._only_selected();self._phase('prepared','event_attempted')
         row=self.db.execute('SELECT task_id FROM athena_active_task WHERE id=1').fetchone()
         event={'id':'athena:'+self.policy['activation_id'],'type':'planning.start','subject':row['task_id'],'summary':'Explicitly selected planning task','hops':1}
@@ -84,6 +88,8 @@ class ScopedActiveTask:
         return {'status':'question_recorded_in_hub','sent':False}
     def send_one(self):
         if not self.enabled or not self.allow_send:raise PlanningError('specific one-card send not enabled')
+        # A card is only sent while a RUN authorization is in force: HOLD or a revocation stops it before any phase change.
+        self.a.workbench.intake.require_run_authorization()
         self._only_selected();self._phase('question_acknowledged','card_claim_attempted')
         card=self.next_card()
         if type(card) is not dict:raise PlanningError('card claim outcome requires reconciliation')
@@ -93,6 +99,7 @@ class ScopedActiveTask:
         return result
     def resume_once(self):
         if not self.enabled:raise PlanningError('active task disabled')
+        self.a.workbench.intake.require_run_authorization()   # the answer step below takes a hub lease
         self._only_selected()
         row=self.db.execute('SELECT * FROM athena_active_task WHERE id=1').fetchone()
         if not row or row['policy_digest']!=self.digest or row['phase']!='sent':raise PlanningError('task not awaiting its sent card')
