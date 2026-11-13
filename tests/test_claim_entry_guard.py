@@ -78,15 +78,18 @@ class ActiveTaskGuardTests(active_fixture.ActiveTaskTests):
         self.controller.allow_send = True
         phase = lambda: self.a.workbench.gate.db.execute('SELECT phase FROM athena_active_task').fetchone()[0]
         self.assertEqual(phase(), 'question_acknowledged')
+        # A v1 authorization never permits a send, whatever its state; the send gate (code) is off here as in every deployed entry.
         for label, make in (('hold', lambda: write_control(self.control, HOLD)),
                             ('missing', lambda: (self.control / 'control.json').unlink()),
-                            ('expired', lambda: authorize(self.control, [self.command], [self.owner_source], ttl=1))):
+                            ('expired', lambda: authorize(self.control, [self.command], [self.owner_source], ttl=1)),
+                            ('valid v1', lambda: authorize(self.control, [self.command], [self.owner_source]))):
             with self.subTest(label=label):
                 make()
                 with self.assertRaises(PlanningClaimPaused):
                     self.controller.send_one()
                 self.assertEqual((phase(), self.sent), ('question_acknowledged', []))
-        authorize(self.control, [self.command], [self.owner_source])
+        from tests.run_control import allow_card_send
+        allow_card_send(self.a, self.control, self.command, 'os', [self.owner_source])   # the gate on and the card named
         self.assertEqual(self.controller.send_one()['status'], 'delivered_and_bound')   # nothing was burned by the refusals
         self.assertEqual(len(self.sent), 1)
 
@@ -109,6 +112,8 @@ class ActiveTaskGuardTests(active_fixture.ActiveTaskTests):
         self.controller.publish_question()   # the refusal changed nothing, so the step can still be taken
         self.assertEqual(len(self.events), 1)
         self.controller.allow_send = True
+        from tests.run_control import allow_card_send
+        allow_card_send(self.a, self.control, self.command, 'os', [self.owner_source])
         self.controller.send_one()
         self.hold()
         with self.assertRaises(PlanningClaimPaused):

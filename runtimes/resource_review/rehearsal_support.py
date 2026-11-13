@@ -59,7 +59,7 @@ def write_private(path, text):
 
 
 class Rehearsal:
-    def __init__(self, test, *, candidates=1, hub=True):
+    def __init__(self, test, *, candidates=1, hub=True, authorize_sends=True):
         self.test = test
         self.temporary = tempfile.TemporaryDirectory()
         test.addCleanup(self.temporary.cleanup)
@@ -74,6 +74,9 @@ class Rehearsal:
         self._installation()
         self.candidates = self._candidates(candidates)
         self._control(self.candidates)
+        self.written = []   # every control document this harness wrote (the drivers write none)
+        if authorize_sends:
+            self._start_operator()
         if hub:
             self._start_hub()
         else:   # layout only: nothing listens, so any attempt to reach the hub fails
@@ -106,6 +109,42 @@ class Rehearsal:
         owner = json.loads((self.root / 'state' / 'owner-pairing.json').read_text())['owner']
         authorize(self.control, ['resource-review-' + candidate for candidate in candidates], [Source(**owner)],
                   authorization_id='rehearsal-test')
+
+    def _start_operator(self):
+        """Plays the operator of docs/planning-run-protocol-v2.md: once a candidate's question is stored it previews it (read only,
+        planning_card_preview) and replaces the control document with a RUN v2 document that names that card and the fixed recipient. The
+        drivers only wait for it and read it; they never write a control document."""
+        from super_agent.command_inbox import Source
+        from super_agent.planning_card_preview import preview
+        from tests.run_control import authorize_v2, control_bytes, send_grant
+        owner = Source(**json.loads((self.root / 'state' / 'owner-pairing.json').read_text())['owner'])
+        commands = ['resource-review-' + candidate for candidate in self.candidates]
+        grants = {}
+        stop = threading.Event()
+
+        def watch():
+            while not stop.is_set():
+                changed = False
+                for candidate in self.candidates:
+                    database = self.attempt(candidate) / 'planning.db'
+                    if candidate in grants or not database.exists():
+                        continue
+                    try:
+                        shown = preview(str(database), 'resource-review-' + candidate, 'resource-review:' + candidate)
+                    except Exception:
+                        continue   # the ledger is still being created
+                    if shown is not None:
+                        grants[candidate] = send_grant('resource-review-' + candidate, 'resource-review:' + candidate,
+                                                       shown['card_sha256'], ('tenant', 'oc_owner', OPERATOR))
+                        changed = True
+                if changed:
+                    authorize_v2(self.control, commands, [owner], list(grants.values())[:5], ttl=3600,
+                                 authorization_id='rehearsal-test')
+                    self.written.append(control_bytes(self.control))
+                stop.wait(0.05)
+        thread = threading.Thread(target=watch, daemon=True)
+        thread.start()
+        self.test.addCleanup(lambda: (stop.set(), thread.join(5)))
 
     def _candidates(self, count):
         catalog = ResourceCatalog(self.catalog, decision_verifier=lambda *_: True)

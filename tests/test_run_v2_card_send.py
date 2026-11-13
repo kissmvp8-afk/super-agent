@@ -53,6 +53,12 @@ class ParsingTests(unittest.TestCase):
         self.assertEqual((one.command_id, one.decision_key, one.card_sha256), ('cmd', 'os', DIGEST))
         self.assertEqual(one.recipient, ('tenant', 'command-chat', 'ou_command_owner'))
 
+    def test_the_recipient_is_the_decision_chat_not_necessarily_a_command_source(self):
+        # In the real installation the card goes to the decision chat and operator, a different conversation from the command's.
+        value = document()
+        value['authorization']['sends'] = [grant(recipient=('tenant', 'oc_owner', 'ou_decision_owner'))]
+        self.assertEqual(next(iter(parse_run_document(value, accept_v2=True).sends)).recipient, ('tenant', 'oc_owner', 'ou_decision_owner'))
+
     def test_the_window_may_be_exactly_two_hours(self):
         value = document()
         value['authorization']['expires_at'] = time_after(value, 2 * 3600)
@@ -82,7 +88,6 @@ class ParsingTests(unittest.TestCase):
             'no sends': sends(), 'six sends': sends(*[grant(key='k%d' % i) for i in range(6)]),
             'duplicate pair': sends(grant(), grant()),
             'command not authorized': sends(grant(command='other')),
-            'recipient is not a source': sends(grant(recipient=('tenant', 'elsewhere', 'ou_command_owner'))),
             'bad digest': sends(grant(digest='A' * 64)), 'short digest': sends(grant(digest='a' * 63)),
             'extra key in a send': sends(dict(grant(), extra=1)), 'missing key': sends({k: v for k, v in grant().items() if k != 'recipient'}),
             'window over two hours': lambda d: d['authorization'].__setitem__('expires_at', time_after(d, 3 * 3600)),
@@ -110,9 +115,10 @@ class SendFlowTests(unittest.TestCase):
         active_fixture.ActiveTaskTests.setUp(self)
         self.command = self.original.command_id
         self.intake = self.a.workbench.intake
-        self.recipient = ('tenant', 'command-chat', 'ou_command_owner')
+        self.recipient = ('tenant', 'oc_owner', 'ou_decision_owner')   # the decision chat and operator, not the command's conversation
         self.intake.send_protocol = True
         old = self.a.sender
+        self.assembly_recipient = old.recipient   # what the assembly itself configured, before this fixture replaces the sender
         self.a.sender = PlanningCardSender(self.a.delivery, send_sdk=old.send, acknowledge_delivery=old.ack, enabled=True,
                                            recipient=self.recipient)
         self.controller.allow_send = True
@@ -137,6 +143,9 @@ class SendFlowTests(unittest.TestCase):
     def nothing_happened(self, phase='question_acknowledged'):
         self.assertEqual((self.phase(), self.sent, self.count('planning_card_send_attempts'),
                           self.count('planning_send_authorizations')), (phase, [], 0, 0))
+
+    def test_the_assembly_configures_the_sender_with_the_decision_chat_and_operator(self):
+        self.assertEqual(self.assembly_recipient, self.recipient)
 
     # -- the gates ---------------------------------------------------------------------------------------
     def test_a_v1_authorization_is_no_longer_enough_to_send_when_the_gate_is_on(self):
@@ -206,17 +215,11 @@ class SendFlowTests(unittest.TestCase):
 
     def test_another_recipient_another_key_and_another_command_are_not_authorized(self):
         digest = self.ready()
-        other_chat = ('tenant', 'elsewhere', 'ou_command_owner')
-        for name, sends, sources in (
-                ('recipient', [grant(self.command, 'os', digest, other_chat)], [self.owner]),
-                ('key', [grant(self.command, 'other-key', digest)], [self.owner])):
+        other_chat = ('tenant', 'elsewhere', 'ou_decision_owner')
+        for name, sends in (('recipient', [grant(self.command, 'os', digest, other_chat)]),
+                            ('key', [grant(self.command, 'other-key', digest, self.recipient)])):
             with self.subTest(case=name):
-                if name == 'recipient':   # the document must itself be valid: the recipient is an authorized source, the sender's is not
-                    from dataclasses import replace
-                    wider = [self.owner, replace(self.owner, conversation_id='elsewhere')]
-                    authorize_v2(self.control, [self.command], wider, sends)
-                else:
-                    authorize_v2(self.control, [self.command], sources, sends)
+                authorize_v2(self.control, [self.command], [self.owner], sends)
                 with self.assertRaises(PlanningClaimPaused) as caught:
                     self.controller.send_one()
                 self.assertEqual(caught.exception.reason, 'send_not_authorized')

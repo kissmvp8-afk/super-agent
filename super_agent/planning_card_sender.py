@@ -36,10 +36,14 @@ class PlanningCardSender:
           state TEXT NOT NULL CHECK(state IN ('attempted','bound','delivered')),
           message_ref TEXT, PRIMARY KEY(command_id,decision_key))''')
         if self._strict_for(delivery):
-            self.db.execute('''CREATE TABLE IF NOT EXISTS planning_send_authorizations(
-              command_id TEXT NOT NULL, decision_key TEXT NOT NULL, authorization_id TEXT NOT NULL,
-              card_sha256 TEXT NOT NULL, used_at REAL NOT NULL, PRIMARY KEY(command_id,decision_key))''')
+            self._ledger()
         self.db.commit()
+
+    def _ledger(self):
+        # Additive, only with the RUN v2 gate on; HOLD/v1 code never reads it.
+        self.db.execute('''CREATE TABLE IF NOT EXISTS planning_send_authorizations(
+          command_id TEXT NOT NULL, decision_key TEXT NOT NULL, authorization_id TEXT NOT NULL,
+          card_sha256 TEXT NOT NULL, used_at REAL NOT NULL, PRIMARY KEY(command_id,decision_key))''')
 
     def _authorize(self, command_id, key, digest):
         """RUN v2 check of this exact card: returns the authorization or raises PlanningClaimPaused; writes nothing."""
@@ -55,6 +59,7 @@ class PlanningCardSender:
             if ask is None:raise PlanningError('no stored question for this card')
             digest=card_digest(command_id,key,ask)
             authorization=self._authorize(command_id,key,digest)
+            self._ledger()
         # An existing attempt (including an uncertain one) cannot be replaced by
         # another hub card or process restart. Reconciliation is a distinct flow.
         if self.db.execute('SELECT 1 FROM planning_card_send_attempts WHERE command_id=? AND decision_key=?',(command_id,key)).fetchone():

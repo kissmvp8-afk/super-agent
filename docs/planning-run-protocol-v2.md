@@ -46,8 +46,8 @@ only here:
 ```
 
 Validation, on top of v1's: `sends` has 1 to 5 entries, every entry's `command_id` is also in `command_ids`, `(command_id,
-decision_key)` pairs are distinct, `card_sha256` is 64 lowercase hex characters, `recipient` equals one of `sources` (the card goes
-only to the owner conversation that issued the command), and the window for a `sends` document is at most **2 hours** (v1 allows
+decision_key)` pairs are distinct, `card_sha256` is 64 lowercase hex characters, `recipient` is three non-empty strings (the installation's
+fixed decision chat and operator; see section 11 for why it is not tied to `sources`), and the window for a `sends` document is at most **2 hours** (v1 allows
 24; a send authorization should be short). `listen_lark` stays `false`: listening for the answer is a separate decision (v3).
 
 ## 4. What a send checks (before any phase change, ledger row or network call)
@@ -132,12 +132,22 @@ documents still refuse sends; mutation checks for every check in section 4.
   the stored question and the sender's recipient *before* any phase change or card claim; a changed question is refused as `card_changed`
   with the phase untouched. The sender checks the same again before the attempt row and once more between the attempt row and the
   network call (a refusal there leaves `attempted` for reconciliation and sends nothing).
-- **Where the tightening applies.** With `send_protocol` off (the default in every deployed entry and in the resource-review rehearsal),
-  `send_one` still needs *some* RUN authorization in force, as before. v1 documents stop being enough to send only once the gate is on.
-  Making it unconditional would break the resource-review rehearsal, which writes its fixture authorization before the run and cannot
-  know the question digest, and the rehearsal driver must never write a control document. Turning the gate on is a code change that
-  goes through review.
+- **Where the tightening applies: everywhere, since the follow-up that made it unconditional.** `ScopedActiveTask.send_one` always needs
+  a v2 grant for its command, question key, the digest of the stored question and the sender's recipient, before any phase change or
+  card claim. With `send_protocol` off (every deployed entry) it refuses with `control_unavailable`, so no card can be sent by a
+  deployed entry at all, and a v1 document never permits a send, with the gate on or off. The first implementation applied the rule only
+  with the gate on; the owner chose to make it unconditional.
+- **The resource-review rehearsal is two-step.** `Runtime.send_protocol` is derived like `run_protocol` (rehearsal with a control
+  directory; false in production). The driver publishes the question, then *waits, read only,* for a document that names the card
+  (`wait_for_card_authorization`, 10 to 30 seconds) and sends; it never writes a control document. The test harness (`Rehearsal`) plays
+  the operator: once a candidate's question is stored it previews it with `planning_card_preview` and replaces the control document with
+  a v2 document that names the digest and the fixed recipient. `test_a_full_run_leaves_the_control_directory_untouched` now asserts that
+  the directory holds exactly the last document the harness wrote.
+- **Recipient is not a command source (correction).** The first draft required the recipient to be one of `sources`. In the real
+  installation the card goes to the decision chat (`oc_owner`) and operator while commands come from another conversation, so such a
+  document could never have matched. The recipient is now free-form (three strings) in the document and must equal the recipient the
+  sender is configured with: `AthenaPlanningAssembly` passes `(endpoint.tenant_id, chat, operator)` to `PlanningCardSender`.
 - **Gate coupling.** With `send_protocol` on, every control read (claims, hub lease, the later stages) accepts a v2 document as a
   superset of v1 (it names commands too); with it off a v2 document is invalid like any other malformed document.
-- **Not implemented.** `listen_lark` stays false (a later version); the ledger table `planning_send_authorizations` is created only when
+- **Not implemented.** `listen_lark` stays false (a later version, `docs/planning-run-protocol-v3.md` if merged); the ledger table `planning_send_authorizations` is created only when
   the gate is on.

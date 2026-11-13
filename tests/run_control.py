@@ -8,6 +8,11 @@ HOLD = {'mode': 'hold', 'consume_real_tasks': False, 'send_questions': False,
         'listen_lark': False, 'hub_url': 'http://127.0.0.1:3350'}
 
 
+def control_bytes(root):
+    """The bytes of the control document in `root` (test support for comparing what a harness wrote)."""
+    return (Path(root) / 'control.json').read_bytes()
+
+
 def stamp(epoch):
     return datetime.fromtimestamp(epoch, timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
 
@@ -57,3 +62,21 @@ def authorize_v2(root, commands, sources, sends, *, ttl=1800, authorization_id='
     os.makedirs(root, exist_ok=True)
     write_control(root, run_v2_document(commands, sources, sends, granted_at=time.time() - 60, ttl=ttl,
                                         authorization_id=authorization_id))
+
+
+def send_grant(command_id, decision_key, card_sha256, recipient):
+    """One `sends` entry of a RUN v2 document; recipient is (tenant_id, chat_id, actor_id)."""
+    return {'command_id': command_id, 'decision_key': decision_key, 'card_sha256': card_sha256,
+            'recipient': dict(zip(('tenant_id', 'chat_id', 'actor_id'), recipient))}
+
+
+def allow_card_send(assembly, control_dir, command_id, key, sources, *, ttl=1800, authorization_id='auth-send-test'):
+    """What an operator does before a send, for a test: turn the send gate on, preview the stored question (read only) and write a
+    RUN v2 document that names its digest and the sender's fixed recipient. Never used by shipped code."""
+    from super_agent.planning_card_preview import preview
+    assembly.workbench.intake.send_protocol = True
+    shown = preview(str(assembly.path), command_id, key)
+    authorize_v2(control_dir, [command_id], sources,
+                 [send_grant(command_id, key, shown['card_sha256'], assembly.sender.recipient)],
+                 ttl=ttl, authorization_id=authorization_id)
+    return shown['card_sha256']

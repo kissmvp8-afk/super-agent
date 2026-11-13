@@ -63,6 +63,12 @@ class Runtime:
         return self.rehearsal and self.control_dir is not None
 
     @property
+    def send_protocol(self):
+        """The RUN v2 send gate (docs/planning-run-protocol-v2.md): same rule as run_protocol, so false in production. A card is
+        sent only when a document in the control directory names it; the driver waits for one in a rehearsal and never writes it."""
+        return self.rehearsal and self.control_dir is not None
+
+    @property
     def state(self):
         return self.root / 'state'
 
