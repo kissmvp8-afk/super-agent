@@ -227,6 +227,8 @@ class PlanningHubWorker:
         if not self.enabled:
             raise PlanningError('hub worker bridge is disabled')
         _text(claim_id,200,'hub claim')
+        # No hub lease, no ledger row and no network call unless a RUN authorization is in force.
+        self.w.intake.require_run_authorization()
         self._assert_operation_files()
         with self.db:
             self.db.execute('BEGIN IMMEDIATE')

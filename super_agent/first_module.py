@@ -10,7 +10,7 @@ import time
 from uuid import uuid4
 
 from .command_inbox import Intent, ModuleReceipt, Source
-from .planning_hold import PlanningHoldDenied, read_control, require_planning_consumption
+from .planning_hold import PlanningHoldDenied, read_control, require_planning_consumption, require_run_authorization
 
 
 class PlanningError(ValueError):
@@ -138,6 +138,22 @@ class PlanningIntake:
         """Independent local evidence of acceptance, not an inbox reset API."""
         return self._request(self._row(command_id))
 
+    def require_claim_allowed(self, command_id):
+        """Pre-check before anything is done for a claim (enrolling, searching, writing an activation): the control must
+        authorize this command now. Reads only and changes nothing; the claim transaction checks again, atomically."""
+        try:
+            return require_planning_consumption(self.control_dir, command_id=command_id,
+                                                run_protocol=self.run_protocol, now=self.clock())
+        except PlanningHoldDenied as exc:
+            raise PlanningClaimPaused(str(exc), reason=exc.reason) from None
+
+    def require_run_authorization(self):
+        """Pre-check before taking work that is not tied to one command yet (a hub lease): some RUN authorization must be in force."""
+        try:
+            return require_run_authorization(self.control_dir, run_protocol=self.run_protocol, now=self.clock())
+        except PlanningHoldDenied as exc:
+            raise PlanningClaimPaused(str(exc), reason=exc.reason) from None
+
     def check_reuse(self, command_id, *, claim_id, binding):
         """Enroll exactly one waiting task, then run its three reuse checks.
 
@@ -146,6 +162,7 @@ class PlanningIntake:
         """
         from .preflight_bindings import ReuseCheckBinding, enroll_locked, planning_request
         _text(claim_id, 256, 'planning claim identity')
+        self.require_claim_allowed(command_id)   # enrolling and searching are part of consuming the task
         if type(binding) is not ReuseCheckBinding or self.db.in_transaction:
             raise PlanningError('trusted reuse binding and idle intake required')
         binding.gate.require_shared(self.db)

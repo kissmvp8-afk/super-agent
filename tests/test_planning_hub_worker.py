@@ -36,8 +36,12 @@ class HubWorkerTests(unittest.TestCase):
                 return VerifiedIntent(owner,'msg','开发一个模块')
         self.source=HubJobAnswers()
         spec=DecisionRequirement('os',Scope('project','p'),'目标系统？',('Windows','Linux'))
+        # The hub lease needs a RUN authorization in force (docs/planning-run-protocol.md); the task itself is seeded as a historical claim.
+        from tests.run_control import authorize
+        self.control=Path(self.tmp.name)/'control'
+        authorize(self.control,['seeded-by-a-historical-claim'],[owner])
         self.w=LocalPlanningWorkbench(self.path,owner=owner,command_verifier=Verifier(),hub_answers=self.source,
-                   requirements=[spec],askable_keys=['os'],decision_options={'os':{0,1}})
+                   requirements=[spec],askable_keys=['os'],decision_options={'os':{0,1}},control_dir=self.control,run_protocol=True)
         self.task=historical_workbench(self.w,envelope,claim_id='local-planner')
         self.client=FakeProtocolClient()
         self.bridge=PlanningHubWorker(self.w,self.client,self.source,rule_name='planner',source_name='lab',initial_event_types=('planning.start',),enabled=True)

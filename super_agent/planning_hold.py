@@ -104,12 +104,9 @@ def read_control(root):
     return 'run',parse_run_document(value)
 
 
-def require_planning_consumption(root, *, command_id=None, run_protocol=False, now=None):
-    """Read on EVERY claim. Returns the RunAuthorization that permits it, or raises PlanningHoldDenied.
-
-    HOLD, and any RUN document while run_protocol is off, always refuse. With run_protocol on, a claim
-    needs a valid RUN document, inside its window, that names this command. Source is checked by the caller.
-    """
+def require_run_authorization(root, *, run_protocol=False, now=None):
+    """The RunAuthorization in force right now, or PlanningHoldDenied. HOLD, anything invalid, the code gate off and an
+    expired or not yet valid window all refuse. Used before anything that takes work (a claim, a hub lease)."""
     if root is None:
         raise PlanningHoldDenied('规划领取已暂停：未配置 Athena control 目录', reason='control_unavailable')
     try:
@@ -123,6 +120,16 @@ def require_planning_consumption(root, *, command_id=None, run_protocol=False, n
     moment = time.time() if now is None else now
     if not authorization.granted_at <= moment < authorization.expires_at:
         raise PlanningHoldDenied('规划领取已暂停：授权不在有效期内', reason='authorization_expired')
+    return authorization
+
+
+def require_planning_consumption(root, *, command_id=None, run_protocol=False, now=None):
+    """Read on EVERY claim. Returns the RunAuthorization that permits it, or raises PlanningHoldDenied.
+
+    HOLD, and any RUN document while run_protocol is off, always refuse. With run_protocol on, a claim
+    needs a valid RUN document, inside its window, that names this command. Source is checked by the caller.
+    """
+    authorization = require_run_authorization(root, run_protocol=run_protocol, now=now)
     if command_id not in authorization.command_ids:
         raise PlanningHoldDenied('规划领取已暂停：命令不在授权范围内', reason='not_authorized')
     return authorization

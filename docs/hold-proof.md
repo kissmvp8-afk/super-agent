@@ -70,9 +70,9 @@ transaction; the only SQL that writes `planning_intake` is still `accept_intent`
 
 | Caller | Reached from | Note |
 | --- | --- | --- |
-| `LocalPlanningWorkbench.receive_and_start` | no shipped entry | library; also runs `check_reuse` (enrolls the task and searches) **before** the claim, so under HOLD that part still runs |
-| `ScopedActiveTask.prepare` (`athena_active_task.py`) | `runtimes/resource_review/resource_queue_card_review.py` (the production review driver) and `tools/verify_protected_runtime.py` (synthetic harness) | writes its own `athena_active_task` row (`preparing`) and calls `check_reuse` **before** the claim, so a refused claim leaves an activation that later needs reconciliation |
-| `PlanningHubWorker.step` | `ScopedActiveTask.publish_question` / `resume_once` | takes a hub `work` lease before looking at the local claim; no control check |
+| `LocalPlanningWorkbench.receive_and_start` | no shipped entry | library; its `check_reuse` (enrolls the task and searches) now checks the control first (`require_claim_allowed`) |
+| `ScopedActiveTask.prepare` (`athena_active_task.py`) | `runtimes/resource_review/resource_queue_card_review.py` (the production review driver) and `tools/verify_protected_runtime.py` (synthetic harness) | checks the control first, before the `athena_active_task` row, the hand-off, the reuse check and the claim, so a refusal leaves nothing behind (`tests/test_claim_entry_guard.py`) |
+| `PlanningHubWorker.step` | `ScopedActiveTask.publish_question` / `resume_once` | needs a RUN authorization in force before the ledger row and the lease (`require_run_authorization`); `publish_question` and `resume_once` check it before any phase change or event |
 | `athena_service.py` | entry point | the Lark card-callback listener; it does not import the workbench, assembly or active task |
 
 No `super_agent` entry point can import the workbench, the hub worker or the identity workbench (pinned). Outside the package, the
@@ -91,12 +91,12 @@ Consequences of the guard on this tree, all pinned by tests:
 
 ## 6. Residual limits (stated, not hidden)
 
-1. **Later stages are not control-gated.** The question claim (`claim_hub_ask`, `prepare_question`), the resume claim
-   (`_claim_resume_locked`) and the hub lease (`client.work` in `PlanningHubWorker.step`) act only on tasks that are already
-   `planning_claimed`, which under HOLD can only be historical rows. `PlanningHubWorker.step` does take a hub lease before it finds
-   the task unclaimed (a test pins this, `test_the_hub_worker_under_hold_cannot_claim_locally_but_does_take_a_hub_lease`); it is gated by
-   the constructor flag `enabled=False` and no shipped entry builds it. A read-only count of `planning_claimed` rows in the real intake
-   database would show whether historical rows exist; I could not run it.
+1. **Later stages are only partly control-gated.** The hub `work` lease (`PlanningHubWorker.step`), `ScopedActiveTask.publish_question`
+   and `resume_once`, the reuse check and `ScopedActiveTask.prepare` check the control before any side effect (the claim-entry patch,
+   `tests/test_claim_entry_guard.py`). Still not gated: `ScopedActiveTask.send_one` (the real card send, which RUN v1 does not
+   authorize; it relies on its own `enabled`/`allow_send` flags), the question claim (`claim_hub_ask`, `prepare_question`) and the
+   resume claim (`_claim_resume_locked`). Those act only on tasks that are already `planning_claimed`; a read-only count of such rows in
+   the real intake database would show whether historical rows exist, and I could not run it.
 2. **Writers outside this code.** Another process, or a person with the SQLite file, can write any row. The guard protects the code path,
    not the file; file permissions and the owner-only directory checks are the protection there.
 3. **The control file and the database are not one transaction.** Section 6 of `docs/planning-run-protocol.md` states the window (final
