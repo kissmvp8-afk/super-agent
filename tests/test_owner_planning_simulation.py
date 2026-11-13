@@ -1,4 +1,4 @@
-from tests.historical_planning_fixture import historical_claim
+from tests.historical_planning_fixture import historical_claim, historical_intake
 import tempfile
 import unittest
 from pathlib import Path
@@ -18,7 +18,7 @@ class OwnerPlanningSimulationTests(unittest.TestCase):
         self.source = Source('tenant','command-app','private-chat','ou_command_owner')
         self.scope = Scope('project','owner-project')
         self.context = AccessContext('tenant','ou_command_owner',frozenset([self.scope]))
-        self.intake = PlanningIntake(path,allowed_sources=[self.source])
+        self.intake = historical_intake(path,allowed_sources=[self.source])
         self.intake.accept_intent(Intent('cmd',self.source,'message','开发一个本地 Agent'))
         historical_claim(self.intake,'cmd',claim_id='plan-claim')
         self.knowledge = KnowledgeStore(path)

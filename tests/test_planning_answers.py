@@ -1,4 +1,4 @@
-from tests.historical_planning_fixture import historical_claim
+from tests.historical_planning_fixture import historical_claim, historical_intake
 import tempfile
 import unittest
 from copy import deepcopy
@@ -19,7 +19,7 @@ class PlanningAnswersTests(unittest.TestCase):
         self.source = Source('tenant','app','chat','owner')
         self.scope = Scope('project','project-1')
         self.context = AccessContext('tenant','owner',frozenset([self.scope]))
-        self.intake = PlanningIntake(self.path,allowed_sources=[self.source])
+        self.intake = historical_intake(self.path,allowed_sources=[self.source])
         self.intake.accept_intent(Intent('cmd',self.source,'msg','  开发原文\n'))
         historical_claim(self.intake,'cmd',claim_id='planner')
         self.knowledge = KnowledgeStore(self.path)
@@ -174,7 +174,7 @@ class PlanningAnswersTests(unittest.TestCase):
     def test_concurrent_answer_delivery_writes_one_memory(self):
         from concurrent.futures import ThreadPoolExecutor
         def accept(_):
-            intake = PlanningIntake(self.path,allowed_sources=[self.source])
+            intake = historical_intake(self.path,allowed_sources=[self.source])
             knowledge = KnowledgeStore(self.path)
             gate = PlanningDecisionGate(self.path,intake=intake,knowledge=knowledge,
                                         requirements=[self.spec],askable_keys=[self.spec.key])
@@ -197,7 +197,7 @@ class PlanningAnswersTests(unittest.TestCase):
         code = '''
 import json, os, sys
 from super_agent.command_inbox import Source
-from super_agent.first_module import PlanningIntake
+from tests.historical_planning_fixture import historical_intake
 from super_agent.knowledge import AccessContext, KnowledgeStore, Scope
 from super_agent.planning_decisions import DecisionRequirement, PlanningDecisionGate
 from super_agent.planning_answers import PlanningAnswers
@@ -205,7 +205,7 @@ path,mode=sys.argv[1:]
 source=Source('tenant','app','chat','owner')
 scope=Scope('project','project-1')
 context=AccessContext('tenant','owner',frozenset([scope]))
-intake=PlanningIntake(path,allowed_sources=[source])
+intake=historical_intake(path,allowed_sources=[source])
 knowledge=KnowledgeStore(path)
 spec=DecisionRequirement('deployment.os',scope,'目标系统？',('Windows','Linux','另行说明'))
 gate=PlanningDecisionGate(path,intake=intake,knowledge=knowledge,requirements=[spec],askable_keys=[spec.key])

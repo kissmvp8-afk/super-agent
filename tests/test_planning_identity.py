@@ -1,4 +1,4 @@
-from tests.historical_planning_fixture import historical_claim
+from tests.historical_planning_fixture import historical_claim, historical_intake
 import tempfile
 import unittest
 from dataclasses import replace
@@ -27,7 +27,7 @@ class PlanningIdentityTests(unittest.TestCase):
         self.source=Source('tenant','command-app','command-chat','ou_command_owner')
         self.scope=Scope('project','project')
         self.context=AccessContext('tenant',self.source.actor_id,frozenset([self.scope]))
-        self.intake=PlanningIntake(self.path,allowed_sources=[self.source])
+        self.intake=historical_intake(self.path,allowed_sources=[self.source])
         self.intake.accept_intent(Intent('cmd',self.source,'msg','原文需求'))
         request=historical_claim(self.intake,'cmd',claim_id='planner')
         self.knowledge=KnowledgeStore(self.path)
@@ -177,7 +177,7 @@ class PlanningIdentityTests(unittest.TestCase):
         from concurrent.futures import ThreadPoolExecutor
         binding=self.bind();proof=self.proof(binding)
         def consume(_):
-            intake=PlanningIntake(self.path,allowed_sources=[self.source])
+            intake=historical_intake(self.path,allowed_sources=[self.source])
             knowledge=KnowledgeStore(self.path)
             gate=PlanningDecisionGate(self.path,intake=intake,knowledge=knowledge,requirements=[self.spec],askable_keys=['os'])
             answers=PlanningAnswers(gate,decision_options={'os':{0,1}})

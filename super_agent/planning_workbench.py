@@ -83,7 +83,9 @@ class LocalPlanningWorkbench:
         This does NOT send a message. Caller hands ask to the existing hub worker
         using its real run/token. Delivery uncertainty must be reconciled there.
         No workbench-owned message transport or listener is introduced.
+        Claiming the question needs a RUN authorization in force; HOLD stops it before any write.
         """
+        self.intake.require_run_authorization()
         self.gate._check_connections(require_shared=True)
         with self.gate.db:
             self.gate.db.execute('BEGIN IMMEDIATE')
@@ -118,7 +120,9 @@ class LocalPlanningWorkbench:
         Reject duplicate keys and authenticate all references before writing.
         Any invalid/stale/replayed member rolls back the entire batch. This is
         local atomicity only; a remote receipt is not part of this transaction.
+        Needs a RUN authorization in force before the hub is read or anything is written.
         """
+        self.intake.require_run_authorization()
         if not isinstance(references, (list, tuple)) or not references:
             raise PlanningError('nonempty answer batch required')
         answers = []
