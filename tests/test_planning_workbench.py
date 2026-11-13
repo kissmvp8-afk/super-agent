@@ -1,4 +1,4 @@
-from tests.historical_planning_fixture import historical_workbench
+from tests.historical_planning_fixture import historical_control, historical_workbench
 import tempfile
 import unittest
 from pathlib import Path
@@ -36,7 +36,8 @@ class PlanningWorkbenchTests(unittest.TestCase):
         self.w = self.open()
     def open(self):
         return LocalPlanningWorkbench(self.path,owner=self.owner,command_verifier=self.boundary,
-              hub_answers=self.boundary,requirements=[self.spec],askable_keys=['os'],decision_options={'os':{0,1}})
+              hub_answers=self.boundary,requirements=[self.spec],askable_keys=['os'],decision_options={'os':{0,1}},
+              **historical_control(self.tmp.name,[self.owner]))
     def tearDown(self):
         self.w.close(); self.tmp.cleanup()
     def start(self):

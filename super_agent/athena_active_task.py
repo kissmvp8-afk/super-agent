@@ -123,6 +123,8 @@ class ScopedActiveTask:
         execution handoff. Unknown event/send/result outcomes remain blocked.
         """
         if not self.enabled:raise PlanningError('active task disabled')
+        # A phase repair changes an activation: like every other step it needs a RUN authorization in force (fail-closed).
+        self.a.workbench.intake.require_run_authorization()
         self._only_selected()
         with self.db:
             self.db.execute('BEGIN IMMEDIATE')

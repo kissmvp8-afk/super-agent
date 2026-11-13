@@ -33,6 +33,7 @@ class IdentityBoundPlanningWorkbench(LocalPlanningWorkbench):
             raise
 
     def resume_batch_from_hub(self, command_id, references):
+        self.intake.require_run_authorization()   # before the hub or the proof source is read
         if not isinstance(references, (list, tuple)) or not references:
             raise PlanningError('nonempty answer batch required')
         prepared, keys = [], set()

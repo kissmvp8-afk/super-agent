@@ -12,7 +12,8 @@ production runtime (the resource-review driver) that the guard blocks until it i
 window, naming this command and source", the call raises `PlanningClaimPaused` and changes nothing.*
 
 "Claim" here means that state transition and the audit event that goes with it. Three later stages are also called claims in the
-code (the question claim, the resume claim, the hub `work` lease). They are not covered by the control guard; see section 6.
+code (the question claim, the resume claim, the hub `work` lease). They have their own, weaker guard (a RUN authorization must be
+in force, not one naming the command); see section 6.
 
 ## 2. Evidence
 
@@ -94,14 +95,21 @@ Consequences of the guard on this tree, all pinned by tests:
 
 ## 6. Residual limits (stated, not hidden)
 
-1. **Later stages are only partly control-gated.** The hub `work` lease (`PlanningHubWorker.step`, now checked before its lock file
-   is created), `ScopedActiveTask.publish_question`, `resume_once` and `send_one`, the reuse check and `ScopedActiveTask.prepare`
-   check the control before any side effect (`tests/test_claim_entry_guard.py`). `send_one` only needs *some* RUN authorization in force
-   (HOLD or a revocation stops it); RUN v1 still has no separate send authorization (`send_questions` must be false), so a send is not
-   tied to a named card. Still not gated: the question claim (`claim_hub_ask`, `prepare_question`), the resume claim
-   (`_claim_resume_locked`) and `recover_confirmed_local_phase` (local repair, no network). The first two act only on tasks that are
-   already `planning_claimed`; a read-only count of such rows in the real intake database would show whether historical rows exist,
-   and I could not run it. Construction-time schema writes are not guarded.
+1. **Later stages need *some* RUN authorization, not one for the command.** The hub `work` lease (`PlanningHubWorker.step`, checked
+   before its lock file is created), `ScopedActiveTask.publish_question`, `resume_once`, `send_one` and `recover_confirmed_local_phase`,
+   the reuse check and `ScopedActiveTask.prepare` check the control before any side effect (`tests/test_claim_entry_guard.py`). The
+   question claim (`PlanningDecisionGate.claim_hub_ask`, `LocalPlanningWorkbench.prepare_question`) and the resume claim
+   (`PlanningAnswers._claim_resume_locked`, reached by the answers, the identity bridge and both workbenches; and
+   `resume_batch_from_hub`, which also refuses before the hub is read) do the same (`tests/test_downstream_claim_guard.py`); the resume
+   claim reads the control inside its transaction, so a revocation between reading the answer and claiming it rolls everything back.
+   What this means: HOLD, a revocation, an expiry or the code gate off stops each of these steps. What it does not mean: these steps are
+   not tied to the command they act on, because RUN v1 names commands only for the claim of the task itself; and `send_one` is not
+   tied to a named card (RUN v1 has `send_questions=false`, so a per-card send authorization needs a new protocol version).
+   Trade-off to know: `recover_confirmed_local_phase` is a local repair with no network call, but it changes an activation, so it is
+   refused under HOLD too; a crash gap found while HOLD is in force is repaired after the next authorization, not before. Not guarded:
+   `accept_answer` and the identity bridge's `accept_*` writes (they record evidence, they do not claim anything) and construction-time
+   schema writes. Fixtures that exercise these later stages use `tests/historical_planning_fixture.py`, whose temporary authorization
+   names one command that no test uses, so it can never permit the claim of a task.
 2. **Writers outside this code.** Another process, or a person with the SQLite file, can write any row. The guard protects the code path,
    not the file; file permissions and the owner-only directory checks are the protection there.
 3. **The control file and the database are not one transaction.** Section 6 of `docs/planning-run-protocol.md` states the window (final
