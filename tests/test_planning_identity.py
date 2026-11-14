@@ -1,4 +1,4 @@
-from tests.historical_planning_fixture import historical_claim, historical_intake
+from tests.historical_planning_fixture import historical_answer_control, historical_claim, historical_intake
 import tempfile
 import unittest
 from dataclasses import replace
@@ -36,6 +36,8 @@ class PlanningIdentityTests(unittest.TestCase):
                                       requirements=[self.spec],askable_keys=['os'])
         self.answers=PlanningAnswers(self.gate,decision_options={'os':{0,1}})
         self.ask=self.gate.claim_hub_ask('cmd','os',context=self.context)
+        # Consuming the answer needs a RUN v3 entry naming this card for the decision operator (checked inside the transaction).
+        historical_answer_control(self.intake,'cmd','os',('tenant','decision-chat','ou_decision_owner'))
         question=self.gate.db.execute('SELECT * FROM planning_questions').fetchone()
         self.endpoint=DecisionEndpoint('hub','decision-channel','tenant','decision-app')
         self.bridge=PlanningIdentityBridge(self.answers,verifier=TestOnlyVerifier(),decision_endpoint=self.endpoint,
@@ -178,6 +180,7 @@ class PlanningIdentityTests(unittest.TestCase):
         binding=self.bind();proof=self.proof(binding)
         def consume(_):
             intake=historical_intake(self.path,allowed_sources=[self.source])
+            intake.send_protocol=intake.listen_protocol=True   # the v3 document written in setUp is shared; each intake needs the gates
             knowledge=KnowledgeStore(self.path)
             gate=PlanningDecisionGate(self.path,intake=intake,knowledge=knowledge,requirements=[self.spec],askable_keys=['os'])
             answers=PlanningAnswers(gate,decision_options={'os':{0,1}})

@@ -222,13 +222,33 @@ class PlanningIdentityBridge:
                                 (self.endpoint.hub_id,self.endpoint.app_id,proof.event_id)).fetchone()
         if event and (event['binding_id'] != row['id'] or event['digest'] != digest):
             raise PlanningError('conflicting authenticated event replay')
+        # RUN v3 (docs/planning-run-protocol-v3.md), inside this transaction: before any write, and again after the writes and before the
+        # caller commits, so a revocation that lands after the first read still rolls the whole answer back.
+        authorized = self._require_answer_grant(grant)
         receipt = self.answers._accept_answer_locked(grant['command_id'],grant['decision_key'],proof.answer,
                                                     context=context,expected_actor=proof.operator_open_id,identity_binding_id=row['id'])
         if event is None:
             self.db.execute('INSERT INTO planning_identity_events VALUES (?,?,?,?,?)',
                             (self.endpoint.hub_id,self.endpoint.app_id,proof.event_id,row['id'],digest))
             self._audit(row['id'],'answer_consumed',proof)
+        if self._require_answer_grant(grant) != authorized:
+            raise PlanningError('answer authorization changed during consumption; nothing is recorded')
         return receipt
+
+    def _require_answer_grant(self, grant):
+        """The id of the RUN v3 authorization that names this binding's card (command, key, digest of the stored question) for its
+        operator, or PlanningClaimPaused. Reads the control file and the stored question only. The chat is checked by the callback
+        consumer, which sees it; this layer checks the tenant and the operator recorded in the binding."""
+        from .first_module import PlanningClaimPaused
+        from .planning_card_digest import card_digest, stored_ask
+        ask = stored_ask(self.db, grant['command_id'], grant['decision_key'])
+        if ask is None:
+            raise PlanningError('no stored question for this binding')
+        authorization, entry = self.gate.intake.require_answer_grant(
+            grant['command_id'], grant['decision_key'], card_sha256=card_digest(grant['command_id'], grant['decision_key'], ask))
+        if (entry.operator[0], entry.operator[2]) != (self.endpoint.tenant_id, grant['operator_open_id']):
+            raise PlanningClaimPaused('规划答复已暂停：答复人不在授权范围内', reason='answer_not_authorized')
+        return authorization.id
 
 
     def claim_resume(self, binding_id, binding_version, *, context):
@@ -247,5 +267,9 @@ class PlanningIdentityBridge:
         grant = json.loads(row['payload_json'])
         if grant['endpoint'] != asdict(self.endpoint):
             raise PlanningError('binding belongs to another decision robot')
-        return self.answers._claim_resume_locked(grant['command_id'],grant['decision_key'],context=context,
+        authorized = self._require_answer_grant(grant)   # consuming the answer: same card, same operator, inside the transaction
+        result = self.answers._claim_resume_locked(grant['command_id'],grant['decision_key'],context=context,
                                                    identity_binding_id=binding_id)
+        if self._require_answer_grant(grant) != authorized:
+            raise PlanningError('answer authorization changed during the resume claim; nothing is claimed')
+        return result

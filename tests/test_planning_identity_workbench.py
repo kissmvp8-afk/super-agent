@@ -134,6 +134,8 @@ class ChoiceWorkbenchTests(unittest.TestCase):
         self.addCleanup(control.cleanup)
         authorize(Path(control.name)/'control',['cmd'],[task.intent.source])
         self.intake.control_dir, self.intake.run_protocol = Path(control.name)/'control', True
+        from tests.historical_planning_fixture import historical_answer_control   # and consuming the answer needs its v3 entry
+        historical_answer_control(self.intake,'cmd','os',('tenant','decision-chat','ou_decision_owner'))
         worker = PlanningHubWorker(self.w,client,source,rule_name='planner',source_name='lab',
                                    initial_event_types=('planning.start',),enabled=True)
         result = worker.step(claim_id='bound-worker-claim')
