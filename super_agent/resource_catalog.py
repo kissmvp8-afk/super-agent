@@ -13,7 +13,8 @@ _REPOSITORY=re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9_.-]{1,100}')
 _ALIAS=re.compile(r'(?:https?://(?:www\.)?github\.com/|ssh://git@github\.com/|git@github\.com:|(?:www\.)?github\.com/)'
                   r'([^/\s]+/[^/\s]+?)(?:\.git)?/?',re.IGNORECASE)
 # A new revision of a repository in one of these states is not a new candidate: it is waiting for,
-# or already has, the owner's answer. A deferred one may be asked about again.
+# or already has, the owner's answer, and proposing it again returns that candidate unchanged. A deferred one
+# may be asked about again (a new proposal becomes a new candidate). docs/resource-review-status.md, "Revisions".
 HELD_STATES=('pending','selected','rejected')
 # The review status of a candidate (docs/resource-review-status.md). The column is `state`; new catalogs enforce these four values with
 # a CHECK constraint, older ones get it from tools/migrate_resource_catalog.py.

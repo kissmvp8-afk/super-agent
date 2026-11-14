@@ -98,7 +98,7 @@ DYNAMIC_SQL = Counter({
     ('super_agent/resource_analysis.py', 'analyze', 'execute'): 1,
     ('super_agent/resource_analysis.py', 'ensure_schema', 'execute'): 2,
     ('super_agent/resource_catalog.py', 'ResourceCatalog.__init__', 'executescript'): 1,
-    ('super_agent/resource_catalog_migration.py', 'migrate', 'execute'): 3,   # built from constants: table definition and column list
+    ('super_agent/resource_catalog_migration.py', 'migrate', 'execute'): 4,   # constants (table definition, column list), and the table's own index/trigger SQL from sqlite_master, recreated and compared
     ('super_agent/workflow.py', 'Workflow.__init__', 'executescript'): 1,
 })
 RAW_CONNECTIONS = Counter({
@@ -130,6 +130,7 @@ RAW_CONNECTIONS = Counter({
     ('super_agent/planning_decisions.py', 'PlanningDecisionGate.__init__', 'connect_database'): 1,
     ('super_agent/repositories.py', 'RepositoryRegistry._transaction', 'connect'): 1,
     ('super_agent/resource_catalog.py', 'ResourceCatalog.__init__', 'connect_database'): 1,
+    ('super_agent/resource_catalog_migration.py', 'open_readonly', 'connect'): 1,   # the dry run: mode=ro (immutable without a writer)
     ('tools/migrate_resource_catalog.py', 'main', 'connect'): 1,   # the catalog named on the command line, for the review-status migration
     ('super_agent/resource_collector.py', 'backup_catalog', 'connect'): 1,
     ('super_agent/workflow.py', 'Workflow.__init__', 'connect'): 1,
