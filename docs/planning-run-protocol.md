@@ -82,7 +82,10 @@ The per-task state machine does not change: `awaiting_planning -> planning_claim
 requeue after a crash. Refusals change nothing (no row, no audit event, no half-open transaction).
 
 Transitions of the control document are made by an operator replacing `control.json` atomically (write a new file in the
-same directory, then rename). This repository ships no tool that writes a RUN document: the way to grant is deliberately
+same directory, then rename) **while holding the exclusive control lock**:
+`flock --exclusive --timeout 30 <dir>/control.lock mv <dir>/control.json.new <dir>/control.json`. Consumers that must be linearized
+with the change (answer consumption, RUN v3) hold the shared lock until their commit (`super_agent/control_lock.py`); the lock file
+(0600, owner) must exist for them. This repository ships no tool that writes a RUN document: the way to grant is deliberately
 manual and outside the code. A read-only `python -m super_agent.planning_hold --control-dir DIR [--run-protocol]` prints
 the classification above, for checking before and after a change.
 

@@ -30,14 +30,17 @@ def run_document(commands, sources, *, granted_at, ttl=3600, authorization_id='a
                               'command_ids': list(commands)}}
 
 
-def write_control(root, document):
-    """Atomic replace, owner-only, as the protocol asks an operator to do."""
+def write_control(root, document, *, timeout=30):
+    """Atomic replace, owner-only, under the exclusive control lock, as the protocol asks an operator to do
+    (super_agent/control_lock.py). A consumer holding the shared lock makes this wait until its commit is durable."""
+    from super_agent.control_lock import exclusive
     root = Path(root)
     os.chmod(root, 0o700)
-    temporary = root / 'control.json.new'
-    temporary.write_text(json.dumps(document), encoding='utf-8')
-    temporary.chmod(0o600)
-    os.replace(temporary, root / 'control.json')
+    with exclusive(root, timeout=timeout):
+        temporary = root / 'control.json.new'
+        temporary.write_text(json.dumps(document), encoding='utf-8')
+        temporary.chmod(0o600)
+        os.replace(temporary, root / 'control.json')
 
 
 def authorize(root, commands, sources, *, ttl=3600, authorization_id='auth-test'):

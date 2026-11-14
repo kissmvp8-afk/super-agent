@@ -41,7 +41,7 @@ class PlanningIdentityTests(unittest.TestCase):
         question=self.gate.db.execute('SELECT * FROM planning_questions').fetchone()
         self.endpoint=DecisionEndpoint('hub','decision-channel','tenant','decision-app')
         self.bridge=PlanningIdentityBridge(self.answers,verifier=TestOnlyVerifier(),decision_endpoint=self.endpoint,
-                                           authorities=['trusted-verifier'])
+                                           authorities=['trusted-verifier'],decision_chat='decision-chat')
         self.grant=VerifiedBinding('trusted-verifier','grant-1','evidence:identity-and-delivery',
                                   'cmd','os',request.task_id,request.claim_id,question['id'],question['fingerprint'],
                                   self.source,self.endpoint,'ou_decision_owner',10,'om_delivered')
@@ -169,7 +169,7 @@ class PlanningIdentityTests(unittest.TestCase):
                                       requirements=[self.spec],askable_keys=['os'])
         self.answers=PlanningAnswers(self.gate,decision_options={'os':{0,1}})
         self.bridge=PlanningIdentityBridge(self.answers,verifier=TestOnlyVerifier(),decision_endpoint=self.endpoint,
-                                           authorities=['trusted-verifier'])
+                                           authorities=['trusted-verifier'],decision_chat='decision-chat')
         self.assertTrue(self.bridge.accept(proof,context=self.context)['duplicate'])
         self.revoke(binding)
         self.assertEqual(self.gate.db.execute('SELECT state FROM planning_identity_bindings').fetchone()[0],'revoked')
@@ -184,7 +184,7 @@ class PlanningIdentityTests(unittest.TestCase):
             knowledge=KnowledgeStore(self.path)
             gate=PlanningDecisionGate(self.path,intake=intake,knowledge=knowledge,requirements=[self.spec],askable_keys=['os'])
             answers=PlanningAnswers(gate,decision_options={'os':{0,1}})
-            bridge=PlanningIdentityBridge(answers,verifier=TestOnlyVerifier(),decision_endpoint=self.endpoint,authorities=['trusted-verifier'])
+            bridge=PlanningIdentityBridge(answers,verifier=TestOnlyVerifier(),decision_endpoint=self.endpoint,authorities=['trusted-verifier'],decision_chat='decision-chat')
             try:return bridge.accept(proof,context=self.context)
             finally:gate.close();knowledge.close();intake.close()
         with ThreadPoolExecutor(max_workers=5) as pool:
@@ -205,7 +205,7 @@ class PlanningIdentityTests(unittest.TestCase):
         self.bridge.accept(self.proof(binding),context=self.context)
         for field in ('hub_id','channel_id','tenant_id','app_id'):
             other=PlanningIdentityBridge(self.answers,verifier=TestOnlyVerifier(),
-                    decision_endpoint=replace(self.endpoint,**{field:'different'}),authorities=['trusted-verifier'])
+                    decision_endpoint=replace(self.endpoint,**{field:'different'}),authorities=['trusted-verifier'],decision_chat='decision-chat')
             with self.subTest(field=field):
                 with self.assertRaisesRegex(PlanningError,'another decision robot'):
                     other.revoke(VerifiedRevocation('trusted-verifier','evidence:revoke',binding['binding_id'],binding['version']))

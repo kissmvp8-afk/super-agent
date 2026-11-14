@@ -146,7 +146,8 @@ class DriverTests(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertEqual(len(r.sent()), 1)
         self.assertEqual(len(r.written), 1)   # one v3 document: this candidate's card
-        self.assertEqual(sorted(p.name for p in r.control.iterdir()), ['control.json'])
+        # control.lock: the linearization lock the harness's writer holds (super_agent/control_lock.py); the driver only shares it.
+        self.assertEqual(sorted(p.name for p in r.control.iterdir()), ['control.json', 'control.lock'])
         self.assertEqual(control_bytes(r.control), r.written[-1])
         self.assertEqual(oct((r.control / 'control.json').stat().st_mode & 0o777), '0o600')
         self.assertEqual(json.loads(r.written[-1])['protocol'], 3)   # the card's send and its answer, for the fixed operator

@@ -117,12 +117,14 @@ document and the driver only reading it; v1 and v2 documents still refuse listen
   refusal raises `PlanningClaimPaused` with a fixed reason; nothing is written. An unreadable callback is dropped.
 - **Second check** after the forwarding marker is written and before the hub is called: the same check, and the authorization id must
   equal the first one; otherwise the marker stays `attempted` (reconcile, never resend) and nothing is forwarded.
-- **Inside the consuming transaction (review follow-up).** `PlanningIdentityBridge._accept_verified_locked` (recording the answer) and
-  `_claim_resume_locked` (claiming its resume) read the v3 control before any write and again after the writes, before the caller
-  commits, and the authorization id must not change. A revocation or a replaced document between the two reads rolls the whole answer
-  (or the resume claim) back. This layer checks the tenant and the operator recorded in the binding; the chat is checked by the
-  callback consumer, which sees it. The control file is still not part of the SQLite transaction: a revocation after the commit does not
-  undo a recorded answer, but it stops the resume claim (`tests/test_answer_grant_in_transaction.py`).
+- **Linearized with revocations (review follow-up).** Answer consumption (`PlanningIdentityBridge.accept`, `claim_resume`, and the
+  identity workbench's batch) holds the SHARED control lock (`super_agent/control_lock.py`, `<control dir>/control.lock`) from the RUN v3
+  read until its database COMMIT; whoever replaces the control document holds the EXCLUSIVE lock. A revocation is therefore ordered
+  entirely before the read (the consumption refuses, nothing is written) or after the commit (it waits; the consumption is ordered
+  before it). There is no window between a last read and a commit, and no second read is needed. The check names the card (digest),
+  the tenant, the operator **and the installation's decision chat** (`decision_chat`, passed by `AthenaPlanningAssembly`); a bridge
+  without it consumes nothing. Without the lock file, consumption refuses (`control_unavailable`). Tests:
+  `tests/test_answer_grant_in_transaction.py`.
 - **Always required.** Like the send, the answer is required in every configuration: with the gates off (every deployed entry) every
   click is dropped and `resume_once` refuses. Production sends no card and accepts no answer until a reviewed change turns the gates on.
 - **Gates.** `PlanningIntake(listen_protocol=True)` needs `send_protocol=True` (a constructor error otherwise); a v3 document is read
