@@ -28,7 +28,7 @@ the fixed event, code and field names; component and run id in the writer's form
 every field value one that `emit` would write unchanged (a boolean, an integer within ±2⁵³, an identifier-like string of at most 128
 characters with nothing credential-like, or `<redacted>`). A line with anything else (free text, spaces, non-ASCII, a value `emit`
 would have redacted, an unknown key, a duplicate key, `NaN`) is counted as malformed and **never printed**, so a log line can't be used
-to pass text through. Values of unexpected types (lists, objects, floats, `null`, deeply nested documents, binary journald messages)
+to pass text through. `error_type` must be text (the writer only ever logs a class name there); an integer, boolean or `null` in it makes the line malformed, and the summary sorts its groups by text so mixed types can never raise. Values of unexpected types (lists, objects, floats, `null`, deeply nested documents, binary journald messages)
 make a line malformed; they never stop the tool. Undecodable bytes on standard input are replaced, not an error.
 
 ## 3. Daily anomaly summary
@@ -72,6 +72,6 @@ credential-like, secret prefixes, non-ASCII, too long, float, huge integer, list
 component names and timestamps in any other format, and duplicate keys are refused and never printed; a line of every unexpected type
 (lists, objects, booleans or numbers where strings belong, `NaN`, 50 000-deep nesting, binary or broken journald messages) is counted
 as malformed without stopping the tool; everything `emit` writes, redactions included, is accepted; undecodable standard input is
-read. Heartbeats: judged per component (one stops while the other continues: only that one is stale; `hub_offline` per component);
+read. `error_type` as an integer, boolean, `null` or list is malformed (and never reaches the summary); mixed-type groups sort without a `TypeError`, by the library and by the command line. Heartbeats: judged per component (one stops while the other continues: only that one is stale; `hub_offline` per component);
 an expected component with no heartbeat is stale; without `--now` the newest line is the reference; the command-line options
 (default expectation, `--no-expected-heartbeat`, `--expect-heartbeat`, invalid names and `--max-restarts -1` are exit 2).

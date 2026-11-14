@@ -40,6 +40,7 @@ _SECRET = re.compile(r'(?i)(token|secret|passw|bearer|api[_-]?key|authorization|
 REDACTED = '<redacted>'
 _TS = re.compile(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z\Z')
 REQUIRED = ('ts', 'level', 'component', 'run_id', 'event')
+STRING_FIELDS = frozenset({'error_type'})   # fields whose value is always text, so readers may rely on it
 COMPONENT_NAME = _NAME   # for readers: what a component name looks like
 
 
@@ -156,6 +157,8 @@ def check_record(value):
         raise ValueError('code outside the vocabulary')
     for key in FIELD_KEYS & set(value):
         field = value[key]
+        if key in STRING_FIELDS and type(field) is not str:   # error_fields() only ever writes a class name here
+            raise ValueError('field must be text: %s' % key)
         if field == REDACTED and type(field) is str:
             continue
         kept = StructuredLog._value(field)

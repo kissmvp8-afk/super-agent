@@ -136,6 +136,37 @@ class ProducerRuleTests(unittest.TestCase):
         self.assertEqual(printed, [])
         self.assertEqual(log_query.summary(lines, expect_heartbeat=())['lines'], {'malformed': len(lines)})
 
+    def test_error_type_must_be_text_and_mixed_types_cannot_reach_the_summary(self):
+        mixed = [line(level='error', error_type=5), line(level='error', error_type=True), line(level='error', error_type=None),
+                 line(level='error', error_type='ValueError'), line(level='error', error_type='<redacted>'),
+                 line(level='error', error_type=['x'])]
+        result = log_query.summary(mixed, expect_heartbeat=())
+        self.assertEqual(result['lines'], {'structured': 2, 'malformed': 4})
+        self.assertEqual([a['error_type'] for a in result['anomalies'] if a['kind'] == 'error_event'], ['<redacted>', 'ValueError'])   # sorted, no TypeError
+        self.assertEqual([r['error_type'] for r in log_query.query(mixed)], ['ValueError', '<redacted>'])
+
+    def test_the_sort_does_not_depend_on_the_types_check_record_allows(self):
+        """Even if a reader were given a non-text error_type, the summary sorts by text and does not crash."""
+        from unittest import mock
+        records = [('structured', {'_time': START, 'ts': 'x', 'level': 'error', 'component': 'c', 'run_id': 'r', 'event': 'service_error',
+                                   'error_type': 5}),
+                   ('structured', {'_time': START, 'ts': 'x', 'level': 'error', 'component': 'c', 'run_id': 'r', 'event': 'service_error',
+                                   'error_type': 'ValueError'})]
+        with mock.patch.object(log_query, 'records', lambda lines: iter(records)):
+            result = log_query.summary([], expect_heartbeat=())
+        self.assertEqual(len(result['anomalies']), 2)
+
+    def test_the_command_line_survives_mixed_error_types(self):
+        with tempfile.NamedTemporaryFile('w', suffix='.jsonl', delete=False) as handle:
+            handle.write('\n'.join([line(level='error', error_type=5), line(level='error', error_type='ValueError')]) + '\n')
+        self.addCleanup(Path(handle.name).unlink)
+        stdout, sys.stdout = sys.stdout, io.StringIO()
+        try:
+            self.assertEqual(log_query.main(['summary', handle.name, '--no-expected-heartbeat']), 1)   # an anomaly, not a crash
+            self.assertEqual(log_query.main(['query', handle.name, '--count']), 0)
+        finally:
+            sys.stdout = stdout
+
     def test_values_of_any_type_never_crash(self):
         weird = [line(level=['info']), line(event={'x': 1}), line(code=['ok']), line(code={'a': 1}), line(component=5),
                  line(ts=5), line(run_id=[]), line(level=None), line(event=True), '[1, 2]', 'null', '{"a": NaN}',

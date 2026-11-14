@@ -140,7 +140,7 @@ def summary(lines, *, now=None, max_restarts=3, expect_heartbeat=DEFAULT_HEARTBE
             heartbeats[value['component']].append(value['_time'])
             hub_offline[value['component']] += value.get('hub_online') is False
     anomalies = []
-    for (component, event, code, error_type), count in sorted(problems.items()):
+    for (component, event, code, error_type), count in sorted(problems.items(), key=lambda item: tuple(map(str, item[0]))):
         anomalies.append({'kind': 'error_event', 'component': component, 'event': event, 'code': code,
                           'error_type': error_type, 'count': count})
     for component, item in sorted(by_component.items()):
