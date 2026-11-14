@@ -76,10 +76,33 @@ class RunAuthorization:
     answers: frozenset = frozenset()
 
 
+def _open_pinned_directory(root):
+    """A file descriptor of the control directory, reached from / one component at a time with O_DIRECTORY|O_NOFOLLOW.
+
+    A symlink at ANY level of the path (not only the last one) refuses, as do a relative path and '.' or '..' components. Everything
+    after this is read relative to the descriptor, so renaming or replacing a directory on the path afterwards cannot redirect the read."""
+    text=os.fspath(root)
+    if type(text) is not str or not text.startswith('/'):raise ValueError()
+    parts=[part for part in text.split('/') if part]
+    if any(part in ('.','..') for part in parts):raise ValueError()
+    flags=os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC
+    fd=os.open('/',flags)
+    try:
+        for part in parts:
+            child=os.open(part,flags,dir_fd=fd)
+            os.close(fd);fd=child
+    except BaseException:
+        os.close(fd);raise
+    return fd
+
+
 def _read_document(root):
-    root=Path(root);s=root.lstat()
-    if not stat.S_ISDIR(s.st_mode) or s.st_uid!=os.geteuid() or stat.S_IMODE(s.st_mode)!=0o700:raise ValueError()
-    fd=os.open(root/'control.json',os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+    directory=_open_pinned_directory(root)
+    try:
+        s=os.fstat(directory)
+        if not stat.S_ISDIR(s.st_mode) or s.st_uid!=os.geteuid() or stat.S_IMODE(s.st_mode)!=0o700:raise ValueError()
+        fd=os.open('control.json',os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC,dir_fd=directory)
+    finally:os.close(directory)
     try:
         s=os.fstat(fd)
         if not stat.S_ISREG(s.st_mode) or s.st_uid!=os.geteuid() or stat.S_IMODE(s.st_mode)!=0o600 or not 0<s.st_size<4096:raise ValueError()
