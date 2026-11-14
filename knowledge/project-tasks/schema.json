@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Project task",
+  "description": "A command received from an authenticated owner and the planning task made from it: command_intents (inbox), planning_intake (first module) and the delivery ledger. The text is the owner's request as received.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "command_id",
+    "task_id",
+    "source",
+    "message_id",
+    "text",
+    "inbox_state",
+    "intake_state"
+  ],
+  "properties": {
+    "command_id": {
+      "type": "string",
+      "maxLength": 256
+    },
+    "task_id": {
+      "type": "string",
+      "maxLength": 64
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tenant_id",
+        "app_id",
+        "conversation_id",
+        "actor_id"
+      ],
+      "properties": {
+        "tenant_id": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "app_id": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "conversation_id": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "actor_id": {
+          "type": "string",
+          "maxLength": 256
+        }
+      }
+    },
+    "message_id": {
+      "type": "string",
+      "maxLength": 256
+    },
+    "text": {
+      "type": "string",
+      "maxLength": 8000
+    },
+    "inbox_state": {
+      "enum": [
+        "pending",
+        "claimed",
+        "accepted",
+        "uncertain"
+      ]
+    },
+    "intake_state": {
+      "enum": [
+        "awaiting_planning",
+        "planning_claimed"
+      ]
+    },
+    "claim_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 256
+    }
+  }
+}

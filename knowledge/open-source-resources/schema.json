@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Open-source resource candidate",
+  "description": "A ResourceCatalog candidate: one GitHub repository at a fixed revision with its review status (pending/selected/rejected/deferred). Selection is not a license or safety approval.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "repository",
+    "revision",
+    "summary",
+    "category",
+    "license_id",
+    "analysis_source",
+    "state"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "repository": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_.-]*/[a-z0-9_.-]+$"
+    },
+    "revision": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$|^[0-9a-f]{64}$"
+    },
+    "summary": {
+      "type": "string",
+      "maxLength": 8000
+    },
+    "category": {
+      "type": "string",
+      "maxLength": 8000
+    },
+    "license_id": {
+      "type": "string",
+      "maxLength": 8000
+    },
+    "analysis_source": {
+      "type": "string",
+      "maxLength": 8000
+    },
+    "state": {
+      "enum": [
+        "pending",
+        "selected",
+        "rejected",
+        "deferred"
+      ]
+    }
+  }
+}
