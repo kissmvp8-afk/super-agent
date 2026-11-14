@@ -3,9 +3,12 @@ from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
+import hashlib
+import io
 import sqlite3
 import stat
 import sys
+import tarfile
 import tempfile
 import threading
 import unittest
@@ -59,7 +62,7 @@ class BackupTests(Base):
         copy = sqlite3.connect(made / 'hub.sqlite')
         self.assertEqual(copy.execute('SELECT count(*) FROM t').fetchone()[0], 500)
         copy.close()
-        self.assertEqual([p.name for p in self.dest.iterdir()], [made.name])   # no leftover .incomplete-* directory
+        self.assertEqual(sorted(p.name for p in self.dest.iterdir()), [made.name, br.MARKER])   # no leftover .incomplete-*
 
     def test_a_concurrent_writer_does_not_produce_a_torn_copy(self):
         stop = threading.Event()
@@ -106,7 +109,7 @@ class BackupTests(Base):
         os.chmod(open_dest, 0o755)
         with self.assertRaises(br.BackupError):
             br.backup({'files': {'pairing': str(self.pairing)}}, open_dest, now=NOW)
-        self.assertEqual(sorted(p.name for p in self.dest.iterdir()), [])   # failed attempts leave nothing behind
+        self.assertEqual(sorted(p.name for p in self.dest.iterdir()), [br.MARKER])   # failed attempts leave nothing behind
 
     def test_the_config_holds_only_names_and_absolute_paths(self):
         for bad in ({'secret': {'x': '/a'}}, {'files': {'X': '/a'}}, {'files': {'x': 'relative'}}, {}, {'files': {'x': 1}}):
@@ -125,13 +128,12 @@ class RetentionTests(Base):
                          ['20261005T120000Z', '20261015T120000Z'])
         removed = br.prune(self.dest, keep_days=14, keep_min=3, now=NOW)
         self.assertEqual(len(removed), 2)
-        remaining = sorted(p.name for p in self.dest.iterdir())
-        self.assertEqual(len(remaining), 3)
+        self.assertEqual(len(br.inventory(self.dest)[0]), 3)
         self.assertEqual(br.prune(self.dest, keep_days=1, keep_min=3, now=NOW + timedelta(days=365)), [])   # keep-min wins
 
     def test_unrelated_names_are_never_pruned(self):
-        (self.dest / 'notes').mkdir()
         self.make(now=NOW - timedelta(days=100))
+        (self.dest / 'notes').mkdir()
         br.prune(self.dest, keep_days=1, keep_min=1, now=NOW)
         self.assertIn('notes', [p.name for p in self.dest.iterdir()])
 
@@ -167,16 +169,246 @@ class RestoreTests(Base):
         self.assertFalse((self.base / 'restore-drill').exists())
 
 
+def reseal(set_dir, manifest):
+    """What an attacker who can write the set does: a new manifest with a matching MANIFEST.sha256."""
+    raw = json.dumps(manifest).encode()
+    (set_dir / 'MANIFEST.json').write_bytes(raw)
+    (set_dir / 'MANIFEST.sha256').write_text(hashlib.sha256(raw).hexdigest() + '\n')
+
+
+def item_for(path, kind, **extra):
+    data = path.read_bytes()
+    return dict({'kind': kind, 'source': '/x', 'file': path.name, 'size': len(data),
+                 'sha256': hashlib.sha256(data).hexdigest()}, **extra)
+
+
+class MaliciousManifestTests(Base):
+    def manifest(self, made):
+        return json.loads((made / 'MANIFEST.json').read_text())
+
+    def refused(self, made):
+        drill = self.base / 'drill'
+        with self.assertRaises(br.BackupError):
+            br.restore(made, drill)
+        self.assertFalse(drill.exists())
+        self.assertFalse((self.base / 'outside').exists())
+
+    def test_an_item_file_outside_the_set_is_refused(self):
+        made = self.make()
+        (self.base / 'secret').write_text('outside the set')
+        manifest = self.manifest(made)
+        manifest['items']['pairing'] = item_for(self.base / 'secret', 'file', mode='0o600')
+        manifest['items']['pairing']['file'] = '../secret'
+        (made / 'pairing.file').unlink()
+        reseal(made, manifest)
+        with self.assertRaises(br.BackupError):
+            br.verify(made)
+        self.refused(made)
+
+    def test_an_item_name_with_a_path_is_refused(self):
+        for bad in ('../outside', '/abs', 'a/b', '.hidden', 'UPPER'):
+            with self.subTest(name=bad):
+                made = self.make(now=NOW + timedelta(minutes=len(bad)))
+                manifest = self.manifest(made)
+                manifest['items'][bad] = manifest['items'].pop('pairing')
+                reseal(made, manifest)
+                self.refused(made)
+
+    def test_items_cannot_swap_their_stored_files(self):
+        made = self.make()
+        manifest = self.manifest(made)
+        hub, pairing = manifest['items']['hub'], manifest['items']['pairing']
+        for key in ('file', 'size', 'sha256'):
+            hub[key], pairing[key] = pairing[key], hub[key]
+        reseal(made, manifest)
+        self.refused(made)
+        with self.assertRaises(br.BackupError):
+            br.verify(made)
+
+    def test_an_item_name_outside_the_pattern_is_refused_even_with_a_matching_file(self):
+        for index, bad in enumerate(('UPPER', '.hidden', 'x' * 65)):
+            with self.subTest(name=bad):
+                made = self.make(now=NOW + timedelta(minutes=index))
+                manifest = self.manifest(made)
+                item = manifest['items'].pop('pairing')
+                os.rename(made / 'pairing.file', made / (bad + '.file'))
+                item['file'] = bad + '.file'
+                manifest['items'][bad] = item
+                reseal(made, manifest)
+                with self.assertRaises(br.BackupError):
+                    br.verify(made)
+
+    def test_schema_is_exact(self):
+        cases = {
+            'extra field': lambda m: m['items']['hub'].update(target='/etc'),
+            'missing field': lambda m: m['items']['hub'].pop('size'),
+            'unknown kind': lambda m: m['items']['hub'].update(kind='script'),
+            'other suffix': lambda m: m['items']['hub'].update(file='hub.file'),
+            'bool size': lambda m: m['items']['hub'].update(size=True),
+            'bad mode': lambda m: m['items']['pairing'].update(mode='0o4755x'),
+            'no format': lambda m: m.pop('format'),
+            'other format': lambda m: m.update(format='other/1'),
+            'top-level extra': lambda m: m.update(note='x'),
+            'no items': lambda m: m.update(items={}),
+        }
+        for index, (name, change) in enumerate(cases.items()):
+            with self.subTest(case=name):
+                made = self.make(now=NOW + timedelta(minutes=index + 1))
+                manifest = self.manifest(made)
+                change(manifest)
+                reseal(made, manifest)
+                with self.assertRaises(br.BackupError):
+                    br.verify(made)
+
+    def test_duplicate_keys_and_constants_are_refused(self):
+        made = self.make()
+        raw = (made / 'MANIFEST.json').read_text()
+        for bad in (raw.replace('"format":', '"created": "20261114T120000Z", "format":', 1),
+                    raw.replace('"created"', '"x": NaN, "created"', 1)):
+            with self.subTest(raw=bad[:30]):
+                (made / 'MANIFEST.json').write_text(bad)
+                (made / 'MANIFEST.sha256').write_text(hashlib.sha256(bad.encode()).hexdigest() + '\n')
+                with self.assertRaises(br.BackupError):
+                    br.verify(made)
+
+    def tar_case(self, add, now=NOW):
+        made = self.make(now=now)
+        buffer = io.BytesIO()
+        with tarfile.open(fileobj=buffer, mode='w', format=tarfile.PAX_FORMAT) as archive:
+            add(archive)
+        (made / 'release.tar').write_bytes(buffer.getvalue())
+        manifest = self.manifest(made)
+        manifest['items']['release'] = item_for(made / 'release.tar', 'directory')
+        reseal(made, manifest)
+        br.verify(made)   # the checksums match: only the content check can stop it
+        self.refused(made)
+
+    def regular(self, name):
+        def add(archive):
+            info = tarfile.TarInfo(name)
+            info.size = 3
+            archive.addfile(info, io.BytesIO(b'bad'))
+        return add
+
+    def test_archive_members_must_stay_under_their_item(self):
+        names = ('../outside', 'release/../../outside', '/outside', 'hub.sqlite', 'pairing', 'other/x', 'release/./x')
+        for index, name in enumerate(names):
+            with self.subTest(member=name):
+                self.tar_case(self.regular(name), now=NOW + timedelta(minutes=index))
+
+    def test_a_failed_restore_leaves_an_empty_target_as_it_was(self):
+        made = self.make()
+        busy = self.base / 'empty'
+        busy.mkdir(mode=0o700)
+        real = br._same
+        br._same = lambda path, item, name: (_ for _ in ()).throw(br.BackupError('changed'))
+        try:
+            with self.assertRaises(br.BackupError):
+                br.restore(made, busy)
+        finally:
+            br._same = real
+        self.assertEqual(list(busy.iterdir()), [])
+
+    def test_a_bad_archive_is_found_before_anything_is_written(self):
+        written = []
+        real = br._copy_exclusive
+        br._copy_exclusive = lambda source, target, mode=0o600: (written.append(target), real(source, target, mode))
+        try:
+            self.tar_case(self.regular('../outside'))
+        finally:
+            br._copy_exclusive = real
+        self.assertEqual(written, [])
+
+    def test_archive_links_are_refused(self):
+        def add(archive):
+            info = tarfile.TarInfo('release/link')
+            info.type = tarfile.SYMTYPE
+            info.linkname = '../../outside'
+            archive.addfile(info)
+        self.tar_case(add)
+
+    def test_the_target_may_not_be_inside_the_set_or_a_link(self):
+        made = self.make()
+        with self.assertRaises(br.BackupError):
+            br.restore(made, made / 'inner')
+        link = self.base / 'link'
+        link.symlink_to(self.base / 'elsewhere')
+        with self.assertRaises(br.BackupError):
+            br.restore(made, link)
+        self.assertFalse((self.base / 'elsewhere').exists())
+
+
+class PruneIdentityTests(Base):
+    def old_sets(self, count=2):
+        return [self.make(now=NOW - timedelta(days=100 + day)).name for day in range(count)]
+
+    def test_a_directory_that_is_not_a_backup_destination_is_refused(self):
+        wrong = self.base / 'releases'
+        wrong.mkdir(mode=0o700)
+        for name in ('20200101T000000Z', '20200102T000000Z', '20200103T000000Z', '20200104T000000Z'):
+            (wrong / name).mkdir()
+            (wrong / name / 'payload').write_text('live data')
+        for dry_run in (True, False):
+            with self.assertRaises(br.BackupError):
+                br.prune(wrong, keep_days=1, keep_min=1, now=NOW, dry_run=dry_run)
+        self.assertEqual(len(list(wrong.iterdir())), 4)
+        with self.assertRaises(br.BackupError):   # and backup will not adopt a non-empty directory either
+            br.backup(self.config, wrong, now=NOW)
+        self.assertFalse((wrong / br.MARKER).exists())
+
+    def test_unidentified_timestamp_directories_are_never_counted_or_deleted(self):
+        real = self.old_sets(2)
+        fakes = []
+        for minute in range(3):   # newer than the real sets: if they counted, keep-min would let the real ones go
+            name = (NOW - timedelta(minutes=minute)).strftime('%Y%m%dT%H%M%SZ')
+            (self.dest / name).mkdir(mode=0o700)
+            (self.dest / name / 'payload').write_text('not a backup')
+            fakes.append(name)
+        self.assertEqual(br.prune(self.dest, keep_days=1, keep_min=2, now=NOW), [])
+        sets, unrecognized = br.inventory(self.dest)
+        self.assertEqual(sorted(sets), sorted(real))
+        self.assertEqual(sorted(unrecognized), sorted(fakes))
+
+    def test_a_set_whose_manifest_belongs_to_another_time_is_kept(self):
+        first, second, third = self.old_sets(3)
+        os.rename(self.dest / first, self.dest / '20100101T000000Z')   # copied or renamed by hand
+        self.assertEqual(br.prune(self.dest, keep_days=1, keep_min=1, now=NOW), [third])
+        self.assertIn('20100101T000000Z', br.inventory(self.dest)[1])
+        self.assertTrue((self.dest / '20100101T000000Z').exists())
+
+    def test_a_set_with_extra_or_tampered_contents_is_kept(self):
+        first, second, third = self.old_sets(3)
+        (self.dest / first / 'operator-notes').write_text('keep me')
+        (self.dest / second / 'MANIFEST.sha256').write_text('0' * 64 + '\n')
+        self.assertEqual(br.prune(self.dest, keep_days=1, keep_min=1, now=NOW), [])   # only `third`: it is the newest
+        self.assertEqual((self.dest / first / 'operator-notes').read_text(), 'keep me')
+        self.assertTrue((self.dest / second).exists())
+
+    def test_a_set_is_deleted_file_by_file_not_as_a_tree(self):
+        first, second = self.old_sets(2)
+        real_rmtree = br.shutil.rmtree
+
+        def forbidden(*args, **kwargs):
+            raise AssertionError('prune must not remove a tree')
+        br.shutil.rmtree = forbidden
+        try:
+            self.assertEqual(br.prune(self.dest, keep_days=1, keep_min=1, now=NOW), [second])
+        finally:
+            br.shutil.rmtree = real_rmtree
+        self.assertFalse((self.dest / second).exists())
+
+
 class CommandLineTests(Base):
     def test_backup_verify_and_restore_from_the_command_line(self):
         config = self.base / 'backup.json'
         config.write_text(json.dumps(self.config))
         self.assertEqual(br.main(['backup', '--config', str(config), '--dest', str(self.dest)]), 0)
-        (made,) = list(self.dest.iterdir())
+        (made,) = [p for p in self.dest.iterdir() if p.name != br.MARKER]
         self.assertEqual(br.main(['verify', '--set', str(made)]), 0)
         self.assertEqual(br.main(['restore', '--set', str(made), '--target', str(self.base / 'drill')]), 0)
         (made / 'hub.sqlite').write_bytes(b'not a database')
         self.assertEqual(br.main(['verify', '--set', str(made)]), 1)
+        self.assertEqual(br.main(['prune', '--dest', str(self.base / 'drill')]), 1)   # not a backup destination
 
 
 if __name__ == '__main__':

@@ -56,7 +56,7 @@ STATE_LITERALS = Counter({
 DYNAMIC = Counter({
     ('runtimes/heracles/attachment_event.py', '<module>', 'compile'): 1,
     ('super_agent/action_preflight.py', 'ActionPreflight.__init__', 'getattr'): 1,
-    ('tools/backup_restore.py', '<module>', 'compile'): 2,   # two constant name patterns
+    ('tools/backup_restore.py', '<module>', 'compile'): 4,   # four constant patterns (names, set names, sha256, mode)
     ('super_agent/artifacts.py', '<module>', 'compile'): 2,
     ('super_agent/confined_sqlite.py', '<module>', 'compile'): 1,
     ('super_agent/handoffs.py', 'HandoffQueue.ingest', 'getattr'): 1,

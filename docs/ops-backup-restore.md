@@ -11,7 +11,9 @@ Example configuration: `deploy/backup.example.json` (every path there must be ch
 | Configuration (`files`) | byte copy of a regular file; symlinks refused; original mode recorded | sha256 |
 | Release (`directories`) | tar archive; symlinks, hard links and devices refused | sha256; extraction with Python's `data` filter |
 
-Each set is `<dest>/<UTC timestamp>/` with `MANIFEST.json` (source, size, sha256 per item) and `MANIFEST.sha256`. A set is built
+Each set is `<dest>/<UTC timestamp>/` with `MANIFEST.json` (format `super-agent-backup/1`; source, size, sha256 per item) and
+`MANIFEST.sha256`. The destination carries `BACKUP-DESTINATION`, written by the first backup into an **empty** directory; backup
+refuses a non-empty directory without it, and prune refuses any directory without it. A set is built
 in `.incomplete-<timestamp>`, verified, then renamed: it appears complete or not at all. Sets are private (directory 0700, files
 0600), because configuration can hold sensitive data.
 
@@ -19,18 +21,34 @@ in `.incomplete-<timestamp>`, verified, then renamed: it appears complete or not
 multiply across backup copies. If you decide to include them, keep the backup on the same machine or encrypt it with your own tool
 and key before it leaves (no key is in this repository or in the script).
 
+## Manifest schema (checked by verify, restore and prune)
+
+The manifest is untrusted input: whoever can write a set can also recompute `MANIFEST.sha256`. So it is parsed strictly (duplicate
+keys and `NaN`/`Infinity` refused) and must match exactly: top level `{format, created, items}`; item names `[a-z0-9][a-z0-9_-]{0,63}`;
+each item exactly `{kind, source, file, size, sha256}` (plus `mode` like `0o600` for `file`); `kind` one of `sqlite`, `file`,
+`directory`; `file` must be `<name>.sqlite`, `<name>.file` or `<name>.tar` (so no manifest value is ever used as a path); `size` a
+non-negative integer; `sha256` 64 lowercase hex. The set must hold exactly the files named, all regular files.
+
 ## Retention
 
 `backup` prunes after a successful set: sets older than `--keep-days` (default 14) are removed as a whole, but the `--keep-min`
-newest (default 3) always stay, however old. `prune --dry-run` lists what would go. Names that are not set timestamps are never
-touched.
+newest (default 3) always stay, however old. `prune --dry-run` lists what would go.
+
+Only **identified** sets count towards `--keep-min` and can be deleted: a directory whose name is a timestamp, whose manifest passes
+its checksum and the schema, whose `created` equals the directory name, and which holds exactly the files the manifest names (item
+checksums are recomputed by `verify`, not by prune). Anything else (another tool's directories, a hand-renamed or tampered set, a set
+with extra files) is reported as `unrecognized` and never touched. A set is deleted file by file (the named files, then `rmdir`),
+never as a tree; if anything else appeared in it the `rmdir` fails and the directory stays.
 
 Suggested schedule (a timer, not set up here): daily backup at a quiet hour, after `check_services.py` is OK.
 
 ## Restore
 
-`restore --set <set> --target <new empty directory>` verifies the whole set first, then writes the items into the target only. It
-never writes to a live path, and it refuses a non-empty target. Putting files back is a manual step:
+`restore --set <set> --target <new empty directory>` verifies the whole set first and checks every archive member (only regular
+files and directories under the item's own name; no absolute paths, `..`, links or devices) before writing anything. It then writes
+only `<target>/<item name>` (exclusive create, links not followed; copies checked against the manifest's sha256), with Python's `data`
+extraction filter as a second guard. It never writes to a live path, refuses a non-empty target, a link, or a target inside the set,
+and on any failure removes what it wrote. Putting files back is a manual step:
 
 1. Stop the services that use the file (`systemctl stop …`); check with `tools/check_services.py` that they are stopped.
 2. Keep the current file aside (rename, do not delete).
@@ -53,4 +71,10 @@ A complete private set verifies and the database copy has all rows; a concurrent
 a changed manifest, an extra or a missing file are detected; symlinks (file or inside a release) and a non-private destination are
 refused and leave nothing behind; the configuration accepts only names and absolute paths; retention removes old sets but keeps the
 newest and never touches unrelated names; restore reproduces the data into a new directory, never overwrites, and refuses a tampered
-set; the command line round trip.
+set; the command line round trip. Malicious manifests (rewritten with a matching checksum): an item file `../secret`, item names with
+paths or outside the pattern, swapped item files, extra/missing fields, unknown kind or format, boolean size, duplicate keys, `NaN`;
+archives with `../`, absolute, other-item or link members are refused before anything is written, and nothing appears outside the
+target; a failed restore leaves an existing empty target empty. Wrong directories: prune refuses a directory that is not a backup
+destination (even full of timestamp-named directories) and backup will not adopt it; unidentified timestamp directories, a set whose
+manifest belongs to another time, a set with extra files or a broken manifest are neither counted nor deleted; deletion never uses a
+tree removal.

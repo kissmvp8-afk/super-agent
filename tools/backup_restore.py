@@ -18,7 +18,13 @@ The configuration (JSON) names what to back up; nothing is built in, and no key,
   be encrypted by the operator's own tool and key (not in this repository).
 - restore writes only into a NEW, EMPTY target directory after verify passes; it never overwrites a live path. Putting restored files
   in place is a separate, manual step with the services stopped (docs/ops-backup-restore.md).
-- prune deletes whole sets older than --keep-days, but always keeps the --keep-min newest; --dry-run lists only.
+- The manifest is parsed strictly (exact keys per kind, no duplicate keys, item files named <name>.<kind suffix> only), so a crafted
+  manifest cannot point outside the set; restore writes only <target>/<item name> (exclusive create, no links followed), and an
+  archive may only contain regular files and directories under its own item name.
+- prune works only in a directory marked as a backup destination (BACKUP-DESTINATION, written by the first backup into an empty
+  directory). It deletes whole sets older than --keep-days, but always keeps the --keep-min newest; only directories identified as
+  sets (manifest checksum, schema, creation time equal to the directory name, exact file list) count and can be deleted, file by file;
+  anything else is reported as unrecognized and left alone. --dry-run lists only.
 """
 import argparse
 from datetime import datetime, timedelta, timezone
@@ -36,6 +42,12 @@ import tarfile
 NAME = re.compile(r'[a-z0-9][a-z0-9_-]{0,63}\Z')
 SET_NAME = re.compile(r'\d{8}T\d{6}Z\Z')
 KINDS = ('sqlite', 'files', 'directories')
+FORMAT = 'super-agent-backup/1'
+MARKER = 'BACKUP-DESTINATION'
+SUFFIX = {'sqlite': '.sqlite', 'file': '.file', 'directory': '.tar'}
+ITEM_KEYS = {'kind', 'source', 'file', 'size', 'sha256'}
+SHA256 = re.compile(r'[0-9a-f]{64}\Z')
+MODE = re.compile(r'0o[0-7]{1,4}\Z')
 
 
 class BackupError(ValueError):
@@ -60,8 +72,81 @@ def _private_directory(path, *, create=False):
     return path
 
 
+def _strict_object(pairs):
+    value = {}
+    for key, item in pairs:
+        if key in value:
+            raise BackupError('duplicate key in JSON: %s' % key)
+        value[key] = item
+    return value
+
+
+def _strict_json(raw):
+    def constant(name):
+        raise BackupError('non-standard JSON constant: %s' % name)
+    return json.loads(raw, object_pairs_hook=_strict_object, parse_constant=constant)
+
+
+def _check_manifest(manifest):
+    """Exact schema: nothing in a manifest may name a path; every item file name follows from the item name and kind."""
+    if type(manifest) is not dict or set(manifest) != {'format', 'created', 'items'} or manifest['format'] != FORMAT:
+        raise BackupError('manifest: unknown format')
+    if type(manifest['created']) is not str or not SET_NAME.match(manifest['created']):
+        raise BackupError('manifest: bad creation time')
+    items = manifest['items']
+    if type(items) is not dict or not items:
+        raise BackupError('manifest: items required')
+    for name, item in items.items():
+        if not NAME.match(name) or type(item) is not dict or item.get('kind') not in SUFFIX:
+            raise BackupError('manifest: bad item name or kind')
+        keys = ITEM_KEYS | ({'mode'} if item['kind'] == 'file' else set())
+        if set(item) != keys:
+            raise BackupError('manifest: unexpected or missing fields in %s' % name)
+        if item['file'] != name + SUFFIX[item['kind']]:
+            raise BackupError('manifest: item %s must be stored as %s' % (name, name + SUFFIX[item['kind']]))
+        if type(item['source']) is not str or not os.path.isabs(item['source']):
+            raise BackupError('manifest: bad source of %s' % name)
+        if type(item['size']) is not int or item['size'] < 0 or type(item['sha256']) is not str \
+                or not SHA256.match(item['sha256']):
+            raise BackupError('manifest: bad size or checksum of %s' % name)
+        if item['kind'] == 'file' and (type(item['mode']) is not str or not MODE.match(item['mode'])):
+            raise BackupError('manifest: bad mode of %s' % name)
+    return manifest
+
+
+def _read_manifest(set_dir):
+    raw = (set_dir / 'MANIFEST.json').read_bytes()
+    recorded = (set_dir / 'MANIFEST.sha256').read_text(encoding='ascii')
+    if recorded != hashlib.sha256(raw).hexdigest() + '\n':
+        raise BackupError('manifest checksum mismatch')
+    manifest = _check_manifest(_strict_json(raw))
+    expected = {'MANIFEST.json', 'MANIFEST.sha256'} | {item['file'] for item in manifest['items'].values()}
+    if set(os.listdir(set_dir)) != expected:
+        raise BackupError('the set holds files the manifest does not name, or misses some')
+    for name in expected:
+        if not stat.S_ISREG(os.lstat(set_dir / name).st_mode):
+            raise BackupError('only regular files belong in a set: %s' % name)
+    return manifest
+
+
+def _destination(dest, *, create_marker=False):
+    """A backup destination is a private directory carrying the marker; the first backup marks an empty directory."""
+    dest = _private_directory(dest)
+    marker = dest / MARKER
+    if not os.path.lexists(marker):
+        if not create_marker or os.listdir(dest):
+            raise BackupError('not a backup destination (no %s): %s' % (MARKER, dest))
+        fd = os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, 'w') as stream:
+            stream.write(FORMAT + '\n')
+    info = os.lstat(marker)
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or marker.read_text() != FORMAT + '\n':
+        raise BackupError('backup destination marker is not trusted: %s' % marker)
+    return dest
+
+
 def load_config(path):
-    value = json.loads(Path(path).read_text(encoding='utf-8'))
+    value = _strict_json(Path(path).read_text(encoding='utf-8'))
     if type(value) is not dict or not set(value) <= set(KINDS) or not value:
         raise BackupError('config: an object with sqlite, files and/or directories is required')
     names = set()
@@ -110,7 +195,7 @@ def _tar_filter(member):
 
 
 def backup(config, dest, *, now=None):
-    dest = _private_directory(dest)
+    dest = _destination(dest, create_marker=True)
     moment = (now or datetime.now(timezone.utc)).strftime('%Y%m%dT%H%M%SZ')
     work = _private_directory(dest / ('.incomplete-' + moment), create=True)
     old_umask = os.umask(0o077)
@@ -138,7 +223,7 @@ def backup(config, dest, *, now=None):
             path = work / item['file']
             os.chmod(path, 0o600)
             item.update(size=path.stat().st_size, sha256=_digest(path))
-        manifest = json.dumps({'created': moment, 'items': items}, indent=2, sort_keys=True).encode()
+        manifest = json.dumps({'format': FORMAT, 'created': moment, 'items': items}, indent=2, sort_keys=True).encode()
         (work / 'MANIFEST.json').write_bytes(manifest)
         (work / 'MANIFEST.sha256').write_text(hashlib.sha256(manifest).hexdigest() + '\n')
         for name in ('MANIFEST.json', 'MANIFEST.sha256'):
@@ -157,13 +242,7 @@ def backup(config, dest, *, now=None):
 def verify(set_dir):
     """Recompute every checksum and the manifest's own; SQLite copies must pass integrity_check. Returns the manifest."""
     set_dir = _private_directory(set_dir)
-    raw = (set_dir / 'MANIFEST.json').read_bytes()
-    if hashlib.sha256(raw).hexdigest() != (set_dir / 'MANIFEST.sha256').read_text().strip():
-        raise BackupError('manifest checksum mismatch')
-    manifest = json.loads(raw)
-    expected = {'MANIFEST.json', 'MANIFEST.sha256'} | {item['file'] for item in manifest['items'].values()}
-    if set(os.listdir(set_dir)) != expected:
-        raise BackupError('the set holds files the manifest does not name, or misses some')
+    manifest = _read_manifest(set_dir)
     for name, item in manifest['items'].items():
         path = set_dir / item['file']
         info = _no_links(path)
@@ -179,43 +258,132 @@ def verify(set_dir):
     return manifest
 
 
+def inventory(dest):
+    """(identified sets, unrecognized names) in a backup destination. A set is identified only by its own verified manifest:
+    checksum, exact schema, creation time equal to the directory name and exactly the files it names. Item checksums are not
+    recomputed here (verify does that); an unidentified directory is never counted or deleted."""
+    dest = _destination(dest)
+    sets, unrecognized = [], []
+    for name in sorted(os.listdir(dest)):
+        if name == MARKER or name.startswith('.incomplete-'):
+            continue
+        try:
+            if not SET_NAME.match(name):
+                raise BackupError('not a set name')
+            _private_directory(dest / name)
+            if _read_manifest(dest / name)['created'] != name:
+                raise BackupError('manifest belongs to another set')
+        except (BackupError, OSError, ValueError, UnicodeError):
+            unrecognized.append(name)
+        else:
+            sets.append(name)
+    return sets, unrecognized
+
+
+def _remove_set(dest, name):
+    set_dir = dest / name
+    manifest = _read_manifest(set_dir)   # identified again right before deletion
+    if manifest['created'] != name:
+        raise BackupError('manifest belongs to another set: %s' % name)
+    for item in manifest['items'].values():
+        os.unlink(set_dir / item['file'])
+    os.unlink(set_dir / 'MANIFEST.json')
+    os.unlink(set_dir / 'MANIFEST.sha256')
+    os.rmdir(set_dir)   # fails, keeping the directory, if anything else appeared in it
+
+
 def prune(dest, *, keep_days=14, keep_min=3, now=None, dry_run=False):
-    """Whole sets older than keep_days, never the keep_min newest. Returns the names removed (or that would be)."""
+    """Identified sets older than keep_days, never the keep_min newest identified ones. Returns the names removed (or that
+    would be). Unrecognized entries are neither counted nor removed (see inventory)."""
     if type(keep_days) is not int or keep_days < 1 or type(keep_min) is not int or keep_min < 1:
         raise BackupError('keep-days and keep-min must be at least 1')
-    dest = _private_directory(dest)
-    sets = sorted(name for name in os.listdir(dest) if SET_NAME.match(name))
+    dest = _destination(dest)
+    sets, _ = inventory(dest)
     cutoff = (now or datetime.now(timezone.utc)) - timedelta(days=keep_days)
     removable = [name for name in sets[:-keep_min]
                  if datetime.strptime(name, '%Y%m%dT%H%M%SZ').replace(tzinfo=timezone.utc) < cutoff]
     if not dry_run:
         for name in removable:
-            shutil.rmtree(dest / name)
+            _remove_set(dest, name)
     return removable
 
 
+def _within(path, root):
+    path, root = os.path.realpath(path), os.path.realpath(root)
+    return path == root or path.startswith(root + os.sep)
+
+
+def _copy_exclusive(source, target, mode=0o600):
+    """Create target (never overwrite, never follow a link) and copy source into it."""
+    fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, mode)
+    with os.fdopen(fd, 'wb') as out, open(source, 'rb') as stream:
+        shutil.copyfileobj(stream, out, 1 << 20)
+        out.flush()
+        os.fsync(out.fileno())
+
+
+def _same(path, item, name):
+    if _digest(path) != item['sha256']:   # the set changed between verify and copy
+        raise BackupError('restored copy of %s differs from the manifest' % name)
+
+
+def _archive_members(archive, name):
+    """Every member must be a regular file or a directory under this item's own name; checked before anything is written."""
+    members = archive.getmembers()
+    for member in members:
+        parts = member.name.split('/')
+        if parts[0] != name or any(part in ('', '.', '..') for part in parts) or not (member.isreg() or member.isdir()):
+            raise BackupError('archive of %s holds a member outside it or of another type: %r' % (name, member.name))
+    return members
+
+
 def restore(set_dir, target):
-    """Verify, then write every item into a NEW, EMPTY private target directory. Never touches the original paths."""
+    """Verify, then write every item into a NEW, EMPTY private target directory. Never touches the original paths.
+    Every archive is checked before anything is written; on any failure the target is left as it was (removed if created)."""
     manifest = verify(set_dir)
-    target = Path(target)
-    if target.exists():
-        if not target.is_dir() or target.is_symlink() or any(target.iterdir()):
+    set_dir, target = Path(set_dir), Path(target)
+    for name, item in manifest['items'].items():
+        if item['kind'] == 'directory':
+            with tarfile.open(set_dir / (name + '.tar')) as archive:
+                _archive_members(archive, name)
+    if _within(target, set_dir):
+        raise BackupError('restore target must not be inside the backup set')
+    if target.is_symlink():
+        raise BackupError('restore target must not be a link')
+    created = not target.exists()
+    if created:
+        _private_directory(target, create=True)
+    else:
+        if not target.is_dir() or any(target.iterdir()):
             raise BackupError('restore target must be a new or empty directory')
         _private_directory(target)
-    else:
-        _private_directory(target, create=True)
     old_umask = os.umask(0o077)
     try:
         for name, item in manifest['items'].items():
-            source = Path(set_dir) / item['file']
+            source = set_dir / (name + SUFFIX[item['kind']])   # the name the schema fixes, not a path from the manifest
             if item['kind'] == 'sqlite':
-                shutil.copyfile(source, target / (name + '.sqlite'))
+                _copy_exclusive(source, target / (name + '.sqlite'))
+                _same(target / (name + '.sqlite'), item, name)
             elif item['kind'] == 'file':
-                shutil.copyfile(source, target / name)
-                os.chmod(target / name, int(item['mode'], 8) & 0o700)
+                _copy_exclusive(source, target / name)
+                _same(target / name, item, name)
+                os.chmod(target / name, int(item['mode'], 8) & 0o700, follow_symlinks=False)
             else:
+                if os.path.lexists(target / name):
+                    raise BackupError('restore would overwrite %s' % name)
                 with tarfile.open(source) as archive:
-                    archive.extractall(target, filter='data')   # no absolute paths, no '..', no links out, no devices
+                    members = _archive_members(archive, name)   # again: the file is re-opened
+                    archive.extractall(target, members=members, filter='data')   # and Python's own guard as well
+    except BaseException:
+        for child in os.listdir(target):   # only what this call wrote: the target was new or empty
+            path = target / child
+            if path.is_dir() and not path.is_symlink():
+                shutil.rmtree(path)
+            else:
+                os.unlink(path)
+        if created:
+            os.rmdir(target)
+        raise
     finally:
         os.umask(old_umask)
     return {'restored': sorted(manifest['items']), 'target': str(target)}
@@ -244,13 +412,14 @@ def main(argv=None):
         if arguments.command == 'backup':
             made = backup(load_config(arguments.config), arguments.dest)
             removed = prune(arguments.dest, keep_days=arguments.keep_days, keep_min=arguments.keep_min)
-            print(json.dumps({'created': made.name, 'pruned': removed}))
+            print(json.dumps({'created': made.name, 'pruned': removed, 'unrecognized': inventory(arguments.dest)[1]}))
         elif arguments.command == 'verify':
             print(json.dumps({'verified': sorted(verify(arguments.set)['items'])}))
         elif arguments.command == 'prune':
-            print(json.dumps({'pruned' if not arguments.dry_run else 'would_prune':
-                              prune(arguments.dest, keep_days=arguments.keep_days, keep_min=arguments.keep_min,
-                                    dry_run=arguments.dry_run)}))
+            removed = prune(arguments.dest, keep_days=arguments.keep_days, keep_min=arguments.keep_min,
+                            dry_run=arguments.dry_run)
+            print(json.dumps({'pruned' if not arguments.dry_run else 'would_prune': removed,
+                              'unrecognized': inventory(arguments.dest)[1]}))
         else:
             print(json.dumps(restore(arguments.set, arguments.target)))
     except (BackupError, OSError, sqlite3.Error, tarfile.TarError, ValueError, KeyError) as error:
