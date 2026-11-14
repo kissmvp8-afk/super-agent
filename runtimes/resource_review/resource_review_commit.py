@@ -20,9 +20,32 @@ import sqlite3
 import stat
 
 from resource_decision_bridge import DECISIONS
+from super_agent.planning_hold import (
+    PlanningHoldDenied, SOURCE_KEYS, require_planning_consumption,
+)
 
 COMPLETION = 'completion.json'
 RETIREMENT = 'retired.json'
+COMMIT_PAUSED = 4
+
+
+def require_commit_authorization(candidate_id, *, owner, runtime=None):
+    """Current claim-level permission, including the trusted installation source.
+
+    No runtime means no control directory and therefore a closed gate.
+    Never cache the returned authorization across a write boundary.
+    """
+    authorization = require_planning_consumption(
+        getattr(runtime, 'control_dir', None),
+        command_id='resource-review-' + candidate_id,
+        run_protocol=getattr(runtime, 'run_protocol', False),
+        accept_v2=getattr(runtime, 'send_protocol', False),
+        accept_v3=getattr(runtime, 'listen_protocol', False))
+    source = tuple(getattr(owner, key, None) for key in SOURCE_KEYS)
+    if source not in authorization.sources:
+        raise PlanningHoldDenied(
+            '规划领取已暂停：来源不在授权范围内', reason='not_authorized')
+    return authorization
 
 
 class ReviewCommitError(ValueError):
@@ -144,15 +167,22 @@ def read_marker(directory, name, *, directory_fd=None):
     return value
 
 
-def commit_decision(planning_db, catalog, context, scope, candidate_id, directory, *, after_catalog=None, directory_fd=None):
+def commit_decision(planning_db, catalog, context, scope, candidate_id, directory, *,
+                    after_catalog=None, directory_fd=None, owner=None, runtime=None):
     """Record the answered choice in the catalog, then publish the completion.
 
     catalog must carry the trusted ResourceDecisionVerifier for planning_db.
     Returns the decided catalog item. Selection is an index entry only: it does
     not approve running the code and is not a safety or license review.
+
+    Each write requires fresh permission. A revocation after the catalog write
+    prevents completion publication; it does not undo that earlier decision.
     """
+    require_commit_authorization(candidate_id, owner=owner, runtime=runtime)
     question_id, choice, event_id = recorded_answer(planning_db)
     decision = DECISIONS[choice]
+    # Keep this outside the ValueError handler: preserve PlanningHoldDenied.
+    require_commit_authorization(candidate_id, owner=owner, runtime=runtime)
     try:
         decided = catalog.decide(context, scope, candidate_id, decision=decision,
                                  event_id=event_id, evidence={'question_id': question_id})
@@ -163,6 +193,7 @@ def commit_decision(planning_db, catalog, context, scope, candidate_id, director
         raise ReviewCommitError('catalog state differs from the recorded answer')
     if after_catalog is not None:
         after_catalog()   # rehearsal fault injection point; never set in production
+    require_commit_authorization(candidate_id, owner=owner, runtime=runtime)
     publish_marker(directory, COMPLETION, directory_fd=directory_fd, value={
         'status': 'decision_recorded', 'resource_state': decided['state'],
         'candidate_id': candidate_id, 'execution_verified': False, 'question_sent_once': True})
@@ -178,6 +209,7 @@ def recover_commit(directory, catalog_path, *, owner, endpoint, operator, contex
     installation values (owner, endpoint, operator) come from the caller's
     protected pairing, never from the ledgers being checked.
     """
+    require_commit_authorization(candidate_id, owner=owner, runtime=runtime)
     from dataclasses import asdict
     from super_agent.resource_catalog import ResourceCatalog
     from resource_decision_bridge import ResourceDecisionVerifier
@@ -211,13 +243,19 @@ def recover_commit(directory, catalog_path, *, owner, endpoint, operator, contex
             if (len(phases) != 1 or phases[0]['phase'] != 'completed'
                     or len(sends) != 1 or sends[0]['state'] != 'delivered'):
                 raise ReviewCommitError('review is not in the answered, delivered state')
+            # Validate the answer while still read-only. Recheck before even
+            # constructing ResourceCatalog, whose initialization may write.
+            recorded_answer(planning)
             verifier = ResourceDecisionVerifier(
                 planning, owner_source=owner, endpoint=asdict(endpoint), operator_open_id=operator,
                 catalog_actor_id=catalog_actor_id, catalog_tenant_id=context.tenant_id)
+            require_commit_authorization(candidate_id, owner=owner, runtime=runtime)
             catalog = ResourceCatalog(catalog_path, decision_verifier=verifier)
             try:
                 verifier.attach_catalog(catalog)
-                return commit_decision(planning, catalog, context, scope, candidate_id, directory, directory_fd=handle)
+                return commit_decision(
+                    planning, catalog, context, scope, candidate_id, directory,
+                    directory_fd=handle, owner=owner, runtime=runtime)
             finally:
                 catalog.close()
         finally:

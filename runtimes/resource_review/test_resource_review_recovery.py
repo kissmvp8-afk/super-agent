@@ -12,7 +12,9 @@ import subprocess
 import tempfile
 import unittest
 from dataclasses import asdict
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 from super_agent.command_inbox import Source
@@ -169,10 +171,37 @@ class Fixture(unittest.TestCase):
         database.close()
         return directory
 
+    def commit_runtime(self, candidate):
+        """Explicit claim permission for tests of the separate evidence verifier."""
+        control = Path(self.temporary.name) / 'control'
+        control.mkdir(mode=0o700, exist_ok=True)
+        now = datetime.now(timezone.utc).replace(microsecond=0)
+        timestamp = lambda value: value.strftime('%Y-%m-%dT%H:%M:%SZ')
+        document = {
+            'mode': 'run', 'protocol': 1, 'consume_real_tasks': True,
+            'send_questions': False, 'listen_lark': False,
+            'hub_url': 'http://127.0.0.1:3350',
+            'authorization': {
+                'id': 'recovery-test', 'granted_by': 'test-operator',
+                'granted_at': timestamp(now - timedelta(minutes=1)),
+                'expires_at': timestamp(now + timedelta(minutes=30)),
+                'sources': [asdict(self.owner)],
+                'command_ids': ['resource-review-' + candidate],
+            },
+        }
+        path = control / 'control.json'
+        path.write_text(json.dumps(document), encoding='utf-8')
+        path.chmod(0o600)
+        # Test-only gate values; plain temporary SQLite paths need no confined VFS.
+        return SimpleNamespace(
+            rehearsal=False, control_dir=control, run_protocol=True,
+            send_protocol=False, listen_protocol=False)
+
     def recover(self, candidate):
         return commit.recover_commit(self.root / candidate, self.catalog_path, owner=self.owner,
                                      endpoint=self.endpoint, operator=OPERATOR, context=self.context,
-                                     scope=self.scope, candidate_id=candidate)
+                                     scope=self.scope, candidate_id=candidate,
+                                     runtime=self.commit_runtime(candidate))
 
 
 class CommitRecoveryTests(Fixture):
