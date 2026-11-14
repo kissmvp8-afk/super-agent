@@ -108,5 +108,126 @@ class SummaryTests(unittest.TestCase):
         self.assertIn('\n1\n', out.getvalue())
 
 
+def line(**changes):
+    value = {'ts': '2026-11-14T12:00:00.000Z', 'level': 'info', 'component': 'hermes_service', 'run_id': 'run-1',
+             'event': 'delivery_item'}
+    value.update(changes)
+    return json.dumps(value)
+
+
+class ProducerRuleTests(unittest.TestCase):
+    """Only what StructuredLog.emit could have written is accepted; anything else is malformed, never printed, never a crash."""
+
+    def test_values_emit_would_redact_are_refused_and_never_printed(self):
+        bad = {
+            'spaces': line(outcome='hello world'), 'credential-like': line(outcome='token-abc123'),
+            'secret prefix': line(state='ghp_abcdef'), 'non-ascii': line(outcome='déjà'), 'long': line(outcome='a' * 129),
+            'float': line(count=1.5), 'huge int': line(count=2 ** 60), 'list value': line(outcome=['a']),
+            'object value': line(outcome={'a': 'b'}), 'null value': line(count=None),
+            'correlation secret': line(correlation_id='sk-12345'), 'correlation spaces': line(correlation_id='a b'),
+            'component': line(component='Hermes Service'), 'run id': line(run_id='run 1'),
+            'run id secret': line(run_id='bearer-x'), 'ts without millis': line(ts='2026-11-14T12:00:00Z'),
+            'ts not a date': line(ts='2026-13-40T12:00:00.000Z'),
+            'ts with microseconds': line(ts='2026-11-14T12:00:00.000000Z'), 'ts one digit': line(ts='2026-11-14T12:00:00.1Z'),
+            'duplicate level': line(level='error')[:-1] + ', "level": "info"}',
+        }
+        lines = list(bad.values()) + ['{"ts": 1}']
+        printed = [json.dumps(item) for item in log_query.query(lines)]
+        self.assertEqual(printed, [])
+        self.assertEqual(log_query.summary(lines, expect_heartbeat=())['lines'], {'malformed': len(lines)})
+
+    def test_values_of_any_type_never_crash(self):
+        weird = [line(level=['info']), line(event={'x': 1}), line(code=['ok']), line(code={'a': 1}), line(component=5),
+                 line(ts=5), line(run_id=[]), line(level=None), line(event=True), '[1, 2]', 'null', '{"a": NaN}',
+                 '{"a": 1, "a": 2}', '{' * 1 + '"x":' + '[' * 50000 + ']' * 50000 + '}', '{"x": ' + '[' * 100000,
+                 json.dumps({'__CURSOR': 'c', 'MESSAGE': [104, 105]}), json.dumps({'__CURSOR': 'c', 'MESSAGE': 5}),
+                 json.dumps({'__CURSOR': 'c', 'MESSAGE': line(level=['x']), '_SYSTEMD_UNIT': ['x']}),
+                 json.dumps({'__CURSOR': 'c', 'MESSAGE': '{broken', '_SYSTEMD_UNIT': 'x.service'})]
+        result = log_query.summary(weird, expect_heartbeat=())
+        self.assertEqual(sum(result['lines'].values()), len(weird))
+        self.assertNotIn('structured', result['lines'])
+        self.assertEqual(list(log_query.query(weird)), [])
+
+    def test_everything_emit_writes_is_accepted_including_redactions(self):
+        w = Writer()
+        log = w.log('hermes_service').bind('cmd-1')
+        log.emit('delivery_item', outcome='hello world', count=2 ** 60, state='token-x', accepted=True, conflict=3)
+        (record,) = log_query.query(w.lines())
+        self.assertEqual((record['outcome'], record['count'], record['state'], record['accepted'], record['conflict']),
+                         ('<redacted>', '<redacted>', '<redacted>', True, 3))
+
+    def test_undecodable_standard_input_is_not_an_error(self):
+        w = Writer()
+        w.log('athena_planning_entry').emit('status_written', hub_online=True)
+        data = ('\n'.join(w.lines()) + '\n').encode() + b'\xff\xfe broken bytes\n'
+        stdin, stdout = sys.stdin, sys.stdout
+        sys.stdin = io.TextIOWrapper(io.BytesIO(data))
+        sys.stdout = io.StringIO()
+        try:
+            self.assertEqual(log_query.main(['summary', '--now', '2026-11-14T12:00:30Z', '--json']), 0)
+            self.assertEqual(json.loads(sys.stdout.getvalue())['lines'], {'structured': 1, 'other': 1})
+        finally:
+            sys.stdin, sys.stdout = stdin, stdout
+
+
+class HeartbeatTests(unittest.TestCase):
+    def two(self, stop_after):
+        """Two components heartbeat every 30 s for 10 minutes; `stop_after` stops after 2 minutes."""
+        w = Writer()
+        logs = {name: w.log(name, run_id='run-' + name) for name in ('athena_planning_entry', 'other_entry')}
+        for tick in range(20):
+            for name, log in logs.items():
+                if not (name == stop_after and tick >= 4):
+                    log.emit('status_written', hub_online=name != 'other_entry' or tick != 0)
+            w.time += timedelta(seconds=30)
+        return w
+
+    def anomalies(self, lines, **kwargs):
+        return [(a['kind'], a['component']) for a in log_query.summary(lines, **kwargs)['anomalies']]
+
+    def test_heartbeats_are_judged_per_component(self):
+        w = self.two(stop_after='other_entry')
+        found = self.anomalies(w.lines(), expect_heartbeat=('athena_planning_entry', 'other_entry'))
+        self.assertIn(('status_stale', 'other_entry'), found)   # the newest line is planning's: other is 8 minutes behind
+        self.assertNotIn(('status_stale', 'athena_planning_entry'), found)
+        self.assertIn(('hub_offline', 'other_entry'), found)
+        self.assertNotIn(('hub_offline', 'athena_planning_entry'), found)
+        components = log_query.summary(w.lines())['components']
+        self.assertEqual((components['athena_planning_entry']['heartbeats'], components['other_entry']['heartbeats']), (20, 4))
+
+    def test_an_expected_component_with_no_heartbeat_is_stale(self):
+        w = Writer()
+        w.log('hermes_service').emit('service_start', mode='listen')
+        result = log_query.summary(w.lines())
+        self.assertEqual(result['anomalies'], [{'kind': 'status_stale', 'component': 'athena_planning_entry',
+                                                'seconds_since_last': None, 'reason': 'no_heartbeat'}])
+        self.assertEqual(log_query.summary(w.lines(), expect_heartbeat=())['anomalies'], [])
+        self.assertIn(('status_stale', 'custom_entry'), self.anomalies(w.lines(), expect_heartbeat=('custom_entry',)))
+
+    def test_without_now_the_newest_line_is_the_reference(self):
+        w = Writer()
+        planning, hermes = w.log('athena_planning_entry'), w.log('hermes_service')
+        planning.emit('status_written', hub_online=True)
+        w.time += timedelta(minutes=5)
+        hermes.emit('delivery_done', count=1)   # other components keep logging; the planning heartbeat stopped
+        self.assertIn(('status_stale', 'athena_planning_entry'), self.anomalies(w.lines()))
+
+    def test_command_line_heartbeat_options(self):
+        w = Writer()
+        w.log('hermes_service').emit('service_start', mode='listen')
+        with tempfile.NamedTemporaryFile('w', suffix='.jsonl', delete=False) as handle:
+            handle.write('\n'.join(w.lines()) + '\n')
+        self.addCleanup(Path(handle.name).unlink)
+        stdout, sys.stdout = sys.stdout, io.StringIO()
+        try:
+            self.assertEqual(log_query.main(['summary', handle.name]), 1)   # the planning entry is expected by default
+            self.assertEqual(log_query.main(['summary', handle.name, '--no-expected-heartbeat']), 0)
+            self.assertEqual(log_query.main(['summary', handle.name, '--expect-heartbeat', 'hermes_service']), 1)
+            self.assertEqual(log_query.main(['summary', handle.name, '--expect-heartbeat', 'Not A Name']), 2)
+            self.assertEqual(log_query.main(['summary', handle.name, '--max-restarts', '-1']), 2)
+        finally:
+            sys.stdout = stdout
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -23,8 +23,13 @@ journald already keeps stdout and stderr of every systemd unit. That is the cent
     journalctl -o json -u hermes-listener --since today | python tools/log_query.py query --event delivery_item --count
 
 Filters: `--component`, `--event`, `--level` (minimum), `--code`, `--correlation-id`, `--since`/`--until` (UTC, `…Z`). It prints only
-lines that match the fixed vocabulary of `super_agent/structured_log.py` (same event, code and field names). A line with any other key
-or value outside the vocabulary is counted as malformed and **never printed**, so a log line can't be used to pass text through.
+lines that `super_agent.structured_log.check_record` accepts. That is the **producer's own rule**, shared code rather than a copy:
+the fixed event, code and field names; component and run id in the writer's formats; the timestamp exactly as `emit` writes it; and
+every field value one that `emit` would write unchanged (a boolean, an integer within ±2⁵³, an identifier-like string of at most 128
+characters with nothing credential-like, or `<redacted>`). A line with anything else (free text, spaces, non-ASCII, a value `emit`
+would have redacted, an unknown key, a duplicate key, `NaN`) is counted as malformed and **never printed**, so a log line can't be used
+to pass text through. Values of unexpected types (lists, objects, floats, `null`, deeply nested documents, binary journald messages)
+make a line malformed; they never stop the tool. Undecodable bytes on standard input are replaced, not an error.
 
 ## 3. Daily anomaly summary
 
@@ -36,9 +41,12 @@ Exit 0 = nothing found, 1 = anomalies (a timer can report on exit 1). Anomalies:
 - `error_event`: any `error` line, and `config_invalid`, `listener_failed`, `entry_unavailable`, `service_error`; grouped by component,
   event, code and exception class (never a message).
 - `frequent_restarts`: more than 3 processes (distinct `run_id`) of one component in the input.
-- `status_gap` / `status_stale`: the planning entry writes `status_written` every 30 s; a gap over 120 s, or the last one more than
-  120 s before `--now`.
-- `hub_offline`: `status_written` with `hub_online=false`.
+- `status_gap` / `status_stale`, **per component**: heartbeats (`status_written`, every 30 s) are counted for each component
+  separately. A gap over 120 s, or a last heartbeat more than 120 s before `--now` (without `--now`: before the newest line of the
+  input, so a component that stopped while others keep logging is still caught). Every **expected** component (`--expect-heartbeat
+  NAME`, repeatable; default `athena_planning_entry`; `--no-expected-heartbeat` for a summary of other units) that wrote **no**
+  heartbeat at all is reported as `status_stale` with `reason: no_heartbeat`.
+- `hub_offline`: `status_written` with `hub_online=false`, per component.
 - `trouble_marker`: a marker containing STOPPED, FAILED, BLOCKED, PAUSED, UNAVAILABLE, EXHAUSTED or EXPIRED (for example
   `ATHENA_RESOURCE_REVIEW_COMMIT_PAUSED reason=hold`).
 - `malformed_structured_lines`: a `{…}` line that is not a valid structured line.
@@ -59,4 +67,11 @@ open point as in `docs/structured-logging.md`).
 
 Lines written by the real `StructuredLog` are read back; filters by component, level, correlation id, time and code; journald JSON
 export read from `MESSAGE`; free text, unknown keys and broken JSON are never printed and are counted; a quiet healthy hour has no
-anomaly; each anomaly kind is found; markers are counted; exit codes 0/1/2.
+anomaly; each anomaly kind is found; markers are counted; exit codes 0/1/2. Producer rule: values `emit` would redact (spaces,
+credential-like, secret prefixes, non-ASCII, too long, float, huge integer, list, object, null), bad correlation or run ids, bad
+component names and timestamps in any other format, and duplicate keys are refused and never printed; a line of every unexpected type
+(lists, objects, booleans or numbers where strings belong, `NaN`, 50 000-deep nesting, binary or broken journald messages) is counted
+as malformed without stopping the tool; everything `emit` writes, redactions included, is accepted; undecodable standard input is
+read. Heartbeats: judged per component (one stops while the other continues: only that one is stale; `hub_offline` per component);
+an expected component with no heartbeat is stale; without `--now` the newest line is the reference; the command-line options
+(default expectation, `--no-expected-heartbeat`, `--expect-heartbeat`, invalid names and `--max-restarts -1` are exit 2).

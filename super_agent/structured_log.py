@@ -38,6 +38,9 @@ _VALUE = re.compile(r'[A-Za-z0-9._:-]{1,128}\Z')
 _CORRELATION = re.compile(r'[A-Za-z0-9._:-]{1,128}\Z')
 _SECRET = re.compile(r'(?i)(token|secret|passw|bearer|api[_-]?key|authorization|ghp_|gho_|sk-|xox[bp]-|cli_)')
 REDACTED = '<redacted>'
+_TS = re.compile(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z\Z')
+REQUIRED = ('ts', 'level', 'component', 'run_id', 'event')
+COMPONENT_NAME = _NAME   # for readers: what a component name looks like
 
 
 class NullLog:
@@ -123,3 +126,39 @@ class StructuredLog:
         stream.write(line + '\n')
         stream.flush()
         return record
+
+
+def check_record(value):
+    """A parsed log line exactly as StructuredLog.emit can write it, or ValueError. For readers (tools/log_query.py): the same
+    vocabularies and the same value rule as emit, so a reader accepts nothing the writer could not have produced. Types are
+    checked before any lookup, so a value of an unexpected type is refused, never a crash."""
+    if type(value) is not dict:
+        raise ValueError('not an object')
+    allowed = set(REQUIRED) | {'correlation_id', 'code'} | FIELD_KEYS
+    if any(type(key) is not str or key not in allowed for key in value):
+        raise ValueError('key outside the vocabulary')
+    if any(type(value.get(key)) is not str for key in REQUIRED):
+        raise ValueError('required keys are strings')
+    if not _TS.match(value['ts']):
+        raise ValueError('timestamp format')
+    datetime.strptime(value['ts'], '%Y-%m-%dT%H:%M:%S.%fZ')   # a real date and time
+    if value['level'] not in LEVELS or value['event'] not in EVENTS:
+        raise ValueError('level or event outside the vocabulary')
+    if not _NAME.match(value['component']):
+        raise ValueError('component name')
+    if not _VALUE.match(value['run_id']) or _SECRET.search(value['run_id']):
+        raise ValueError('run id')
+    if 'correlation_id' in value:
+        correlation = value['correlation_id']
+        if type(correlation) is not str or not _CORRELATION.match(correlation) or _SECRET.search(correlation):
+            raise ValueError('correlation id')
+    if 'code' in value and (type(value['code']) is not str or value['code'] not in CODES):
+        raise ValueError('code outside the vocabulary')
+    for key in FIELD_KEYS & set(value):
+        field = value[key]
+        if field == REDACTED and type(field) is str:
+            continue
+        kept = StructuredLog._value(field)
+        if type(kept) is not type(field) or kept != field:
+            raise ValueError('field value emit would not write: %s' % key)
+    return value

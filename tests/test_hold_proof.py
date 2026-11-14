@@ -56,7 +56,7 @@ STATE_LITERALS = Counter({
 DYNAMIC = Counter({
     ('runtimes/heracles/attachment_event.py', '<module>', 'compile'): 1,
     ('super_agent/action_preflight.py', 'ActionPreflight.__init__', 'getattr'): 1,
-    ('tools/log_query.py', '<module>', 'compile'): 1,   # the constant marker pattern
+    ('tools/log_query.py', '<module>', 'compile'): 2,   # constant patterns: markers and journald unit names
     ('super_agent/artifacts.py', '<module>', 'compile'): 2,
     ('super_agent/confined_sqlite.py', '<module>', 'compile'): 1,
     ('super_agent/handoffs.py', 'HandoffQueue.ingest', 'getattr'): 1,
@@ -68,7 +68,7 @@ DYNAMIC = Counter({
     ('super_agent/resource_catalog.py', '<module>', 'compile'): 2,
     ('super_agent/resource_metadata.py', '<module>', 'compile'): 4,
     ('super_agent/revisions.py', '<module>', 'compile'): 1,
-    ('super_agent/structured_log.py', '<module>', 'compile'): 4,
+    ('super_agent/structured_log.py', '<module>', 'compile'): 5,   # + the emit timestamp format, for check_record
     ('super_agent/workflow.py', '<module>', 'compile'): 1,
     ('tools/server_inventory.py', '<module>', 'compile'): 6,
     ('tools/server_inventory.py', '_sha256', 'getattr'): 2,
