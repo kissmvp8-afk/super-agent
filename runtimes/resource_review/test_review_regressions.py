@@ -1,4 +1,5 @@
 """Regression witnesses from the independent 4505 review, using real ledgers/CLI."""
+from dataclasses import asdict
 import json
 import os
 from pathlib import Path
@@ -91,8 +92,20 @@ class RetryJournalTests(Fixture):
         directory = self.attempt(candidate, phase='completed', choice=0)
         runtime = rt.Runtime(self.root.parent, self.catalog_path, 'http://127.0.0.1:1', None, True)
         runtime.path('state', create=True)
+        permission = self.commit_runtime(candidate)
+        # Real protected pairing and confined I/O; only the gate values are test fixtures.
+        pairing = runtime.path('state') / 'owner-pairing.json'
+        pairing.write_text(json.dumps({
+            'kind': 'user_confirmed_installation',
+            'platform_cross_app_user_id_verified': False,
+            'owner': asdict(self.owner),
+        }), encoding='utf-8')
+        pairing.chmod(0o600)
+        permission.read_protected = runtime.read_protected
+        permission.directory = runtime.directory
+        permission.reviews = runtime.reviews
         before = (directory / 'planning.db').read_bytes()
-        supervisor.reserve_retry(runtime, candidate, 'commit')
+        supervisor.reserve_retry(permission, candidate, 'commit')
         self.assertEqual(self.action(failures={}), ('blocked', candidate))
         from resource_review_retire import retire
         self.read(lambda catalog: retire(catalog, self.context, self.scope, self.root, candidate,

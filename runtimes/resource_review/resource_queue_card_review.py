@@ -36,7 +36,8 @@ from super_agent.athena_active_task import ScopedActiveTask
 from super_agent.lark_command_events import _json
 from resource_review_queue import review_target
 from resource_review_commit import commit_decision,choice_already_accepted,recover_commit,RETIREMENT
-from resource_review_commit import read_marker
+from resource_review_commit import read_marker,require_commit_authorization,COMMIT_PAUSED
+from super_agent.planning_hold import PlanningHoldDenied
 import resource_review_supervisor as supervisor
 from resource_card_selection import exact_card_selector
 import resource_review_runtime as rt
@@ -117,6 +118,8 @@ def _main(argv,resources):
  # No arbitrary paths, no automatic retry of a send, no queue-wide send loop.
  if not re.fullmatch('[0-9a-f]{64}',candidate):raise ValueError('candidate')
  if sum((args.resume_sent,args.send_unsent,args.recover_commit))>1:raise ValueError('one mode only')
+ # Before path(create=True), open_lock(), or recovery-budget publication.
+ if args.recover_commit:supervisor.require_recovery_authorization(runtime,candidate)
  existing=args.resume_sent or args.send_unsent or args.recover_commit
  parent=runtime.path('resource-reviews',create=True)
  st=parent.lstat()
@@ -268,9 +271,10 @@ def _main(argv,resources):
     verifier=ResourceDecisionVerifier(db,owner_source=owner,endpoint=asdict(endpoint),operator_open_id=pair['operator'],catalog_actor_id='installation-owner',catalog_tenant_id='owner-local')
     # Same idempotent step that --recover-commit repeats after a crash here.
     # The attempt directory is validated again now: the click may have taken minutes.
+    require_commit_authorization(candidate,owner=owner,runtime=runtime)
     with runtime.directory('resource-reviews',candidate) as attempt_fd, runtime.sqlite_location(runtime.catalog) as catalog_path:
      decided=ResourceCatalog(catalog_path,decision_verifier=verifier);verifier.attach_catalog(decided)
-     try:commit_decision(db,decided,catalog_context,SCOPE,candidate,attempt,after_catalog=lambda:fault_exit('before-marker'),directory_fd=attempt_fd)
+     try:commit_decision(db,decided,catalog_context,SCOPE,candidate,attempt,after_catalog=lambda:fault_exit('before-marker'),directory_fd=attempt_fd,owner=owner,runtime=runtime)
      finally:decided.close()
     print('ATHENA_RESOURCE_REVIEW_PLANNING_RESUMED_NO_EXECUTION',flush=True)
     # Let SDK return its callback ACK before process cleanup.
@@ -279,6 +283,9 @@ def _main(argv,resources):
   except CardNotSelected:
    outcome['code']=3
    print('ATHENA_RESOURCE_REVIEW_CARD_NOT_SELECTED_UNSENT',flush=True)
+  except PlanningHoldDenied as error:
+   outcome['code']=COMMIT_PAUSED
+   print('ATHENA_RESOURCE_REVIEW_COMMIT_PAUSED reason='+error.reason,flush=True)
   except Exception as error:
    outcome['code']=1
    print('ATHENA_RESOURCE_REVIEW_STOPPED_RECONCILE_NO_RESEND',flush=True)
@@ -297,4 +304,7 @@ def _main(argv,resources):
 
 if __name__=='__main__':
  try:main()
+ except PlanningHoldDenied as error:
+  print('ATHENA_RESOURCE_REVIEW_COMMIT_PAUSED reason='+error.reason,flush=True)
+  sys.exit(COMMIT_PAUSED)
  except Exception:print('ATHENA_RESOURCE_REVIEW_START_FAILED_NO_RETRY',flush=True);sys.exit(1)

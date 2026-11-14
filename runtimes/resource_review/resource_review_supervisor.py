@@ -35,8 +35,11 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from super_agent.command_inbox import Source
 from super_agent.knowledge import AccessContext, Scope
+from super_agent.planning_hold import PlanningHoldDenied
 from resource_review_commit import COMPLETION, RETIREMENT, ReviewCommitError, read_marker
+from resource_review_commit import require_commit_authorization, COMMIT_PAUSED
 from resource_review_queue import pending_reviews
 import resource_review_runtime as rt
 
@@ -104,16 +107,30 @@ def unsent_failures(directory):
     return retry_count(Path(directory), 'unsent')
 
 
+def require_recovery_authorization(runtime, candidate):
+    """Read-only preflight using the same protected owner pairing as the driver."""
+    pair = json.loads(runtime.read_protected(('state',), 'owner-pairing.json'))
+    if (pair['kind'] != 'user_confirmed_installation'
+            or pair['platform_cross_app_user_id_verified'] is not False):
+        raise ValueError('invalid installation pairing')
+    return require_commit_authorization(
+        candidate, owner=Source(**pair['owner']), runtime=runtime)
+
+
 def reserve_retry(runtime, candidate, action, *, exit_code=None):
     """Exclusive, fsynced reservation; caller holds listener.lock until work ends."""
     from resource_review_commit import publish_marker
     if action not in RETRY_LIMIT:
         raise ReviewCommitError('not a recovery action')
+    if action == 'commit':
+        require_recovery_authorization(runtime, candidate)
     with runtime.directory('resource-reviews', candidate) as handle:
         path = runtime.reviews / candidate
         number = retry_count(path, action, directory_fd=handle) + 1
         if number > RETRY_LIMIT[action]:
             raise ReviewCommitError('recovery budget exhausted')
+        if action == 'commit':
+            require_recovery_authorization(runtime, candidate)
         publish_marker(path, action + '-failure-%d.json' % number, {
             'candidate_id': candidate, 'failure': number, 'exit_code': exit_code},
             directory_fd=handle, exclusive=True)
@@ -320,7 +337,20 @@ def main(argv=None):
             try:action,candidate=next_action(catalog,context,scope,root,failures=failures,runtime=runtime)
             except (OSError,ValueError,sqlite3.Error):action,candidate=('blocked',None)
             finally:catalog.close()
-        if action!=last:print('RESOURCE_QUEUE_'+action.upper(),flush=True);last=action
+        reason=None
+        if action=='commit':
+            try:
+                require_recovery_authorization(runtime,candidate)
+            except PlanningHoldDenied as error:
+                action='paused'
+                reason=error.reason
+            except (OSError,ValueError,KeyError,TypeError):
+                action='blocked'
+        status=(action,reason)
+        if status!=last:
+            print('RESOURCE_QUEUE_'+action.upper()+
+                  (' reason='+reason if reason else ''),flush=True)
+            last=status
         if action in ('send','resume','commit','unsent'):
             # Child's own listening window bounds it. No overlapping child or
             # send retry; next loop must reread the authoritative ledgers.
@@ -329,7 +359,8 @@ def main(argv=None):
             # No post-child gap and no swallowed journal-write error can renew it.
             # Also bound failures before a child can reserve (e.g. missing pairing).
             # Such a child cannot send; the durable budget still governs all work.
-            if done.returncode!=0 and action in RETRY_LIMIT:
+            paused=action=='commit' and done.returncode==COMMIT_PAUSED
+            if done.returncode!=0 and not paused and action in RETRY_LIMIT:
                 failures[(action,candidate)]=failures.get((action,candidate),0)+1
         time.sleep(interval)
 
