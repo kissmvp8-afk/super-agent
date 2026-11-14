@@ -17,7 +17,7 @@ def schema(name):
 
 def errors(value, rule, path='$'):
     """The subset of JSON Schema these files use: type, enum, required, properties, additionalProperties, items, pattern,
-    maxLength, minimum, maximum. Returns a list of problems (empty = valid)."""
+    maxLength, minLength, minimum, maximum, const and allOf/if/then/else. Returns a list of problems (empty = valid)."""
     found = []
     types = rule.get('type')
     if types is not None:
@@ -25,6 +25,14 @@ def errors(value, rule, path='$'):
         python = {'object': dict, 'array': list, 'string': str, 'integer': int, 'null': type(None), 'boolean': bool}
         if not any(isinstance(value, python[n]) and not (n == 'integer' and isinstance(value, bool)) for n in names):
             return ['%s: type %s expected' % (path, types)]
+    if 'const' in rule and value != rule['const']:
+        found.append('%s: %r is not %r' % (path, value, rule['const']))
+    for part in rule.get('allOf', ()):
+        found += errors(value, part, path)
+    if 'if' in rule:   # when the condition holds, `then` applies; otherwise `else`
+        branch = rule.get('then') if not errors(value, rule['if'], path) else rule.get('else')
+        if branch is not None:
+            found += errors(value, branch, path)
     if 'enum' in rule and value not in rule['enum']:
         found.append('%s: %r not in %s' % (path, value, rule['enum']))
     if isinstance(value, dict):
@@ -44,6 +52,8 @@ def errors(value, rule, path='$'):
             found.append('%s: does not match %s' % (path, rule['pattern']))
         if len(value) > rule.get('maxLength', len(value)):
             found.append('%s: too long' % path)
+        if len(value) < rule.get('minLength', 0):
+            found.append('%s: too short' % path)
     if isinstance(value, int) and not isinstance(value, bool):
         if value < rule.get('minimum', value) or value > rule.get('maximum', value):
             found.append('%s: out of range' % path)
@@ -120,6 +130,39 @@ class MatchesTheCodeTests(unittest.TestCase):
         tasks = schema('project-tasks')['properties']
         self.assertEqual(tasks['inbox_state']['enum'], self.check_values('super_agent/command_inbox.py', 'state'))
         self.assertEqual(tasks['intake_state']['enum'], self.check_values('super_agent/first_module.py', 'state'))
+
+    def test_claim_id_is_set_exactly_when_the_task_is_claimed(self):
+        rule = schema('project-tasks')
+        example = json.loads((KNOWLEDGE / 'project-tasks' / 'example.json').read_text(encoding='utf-8'))
+        self.assertEqual(errors(example, rule), [])
+        good = {
+            'awaiting, null': dict(example, intake_state='awaiting_planning', claim_id=None),
+            'awaiting, absent': {k: v for k, v in example.items() if k != 'claim_id'},
+            'claimed, with an id': dict(example, intake_state='planning_claimed', claim_id='claim-1'),
+        }
+        bad = {
+            'claimed, null': dict(example, intake_state='planning_claimed', claim_id=None),
+            'claimed, absent': {k: v for k, v in dict(example, intake_state='planning_claimed').items() if k != 'claim_id'},
+            'claimed, empty': dict(example, intake_state='planning_claimed', claim_id=''),
+            'claimed, not text': dict(example, intake_state='planning_claimed', claim_id=7),
+            'awaiting, with an id': dict(example, intake_state='awaiting_planning', claim_id='claim-1'),
+            'awaiting, empty id': dict(example, intake_state='awaiting_planning', claim_id=''),
+            'unknown state': dict(example, intake_state='planning_done', claim_id='claim-1'),
+        }
+        for name, value in good.items():
+            with self.subTest(good=name):
+                self.assertEqual(errors(value, rule), [])
+        for name, value in bad.items():
+            with self.subTest(bad=name):
+                self.assertTrue(errors(value, rule), name)
+
+    def test_the_schema_subset_checker_applies_conditionals(self):
+        rule = {'type': 'object', 'allOf': [{'if': {'properties': {'a': {'const': 1}}, 'required': ['a']},
+                                             'then': {'required': ['b']}, 'else': {'properties': {'b': {'type': 'null'}}}}]}
+        self.assertEqual(errors({'a': 1, 'b': 'x'}, rule), [])
+        self.assertTrue(errors({'a': 1}, rule))
+        self.assertTrue(errors({'a': 2, 'b': 'x'}, rule))
+        self.assertEqual(errors({'a': 2}, rule), [])
 
     def test_resource_review_statuses(self):
         text = self.source('super_agent/resource_catalog.py')

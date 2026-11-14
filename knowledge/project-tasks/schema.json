@@ -77,7 +77,40 @@
         "string",
         "null"
       ],
-      "maxLength": 256
+      "maxLength": 256,
+      "description": "Set exactly when intake_state is planning_claimed (a non-empty string); null or absent while awaiting_planning."
     }
-  }
+  },
+  "allOf": [
+    {
+      "if": {
+        "required": [
+          "intake_state"
+        ],
+        "properties": {
+          "intake_state": {
+            "const": "planning_claimed"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "claim_id"
+        ],
+        "properties": {
+          "claim_id": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "claim_id": {
+            "type": "null"
+          }
+        }
+      }
+    }
+  ]
 }
