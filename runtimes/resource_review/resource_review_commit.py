@@ -35,13 +35,23 @@ def require_commit_authorization(candidate_id, *, owner, runtime=None):
     No runtime means no control directory and therefore a closed gate.
     Never cache the returned authorization across a write boundary.
     """
+    from dataclasses import asdict
+    try:
+        control_dir = runtime.control_dir
+        run_protocol = runtime.run_protocol
+        accept_v2 = runtime.send_protocol
+        accept_v3 = runtime.listen_protocol
+    except AttributeError:
+        raise PlanningHoldDenied(
+            '规划领取已暂停：控制配置不可用', reason='control_unavailable') from None
     authorization = require_planning_consumption(
-        getattr(runtime, 'control_dir', None),
+        control_dir,
         command_id='resource-review-' + candidate_id,
-        run_protocol=getattr(runtime, 'run_protocol', False),
-        accept_v2=getattr(runtime, 'send_protocol', False),
-        accept_v3=getattr(runtime, 'listen_protocol', False))
-    source = tuple(getattr(owner, key, None) for key in SOURCE_KEYS)
+        run_protocol=run_protocol,
+        accept_v2=accept_v2,
+        accept_v3=accept_v3)
+    owner_fields = {} if owner is None else asdict(owner)
+    source = tuple(owner_fields.get(key) for key in SOURCE_KEYS)
     if source not in authorization.sources:
         raise PlanningHoldDenied(
             '规划领取已暂停：来源不在授权范围内', reason='not_authorized')
@@ -209,13 +219,13 @@ def recover_commit(directory, catalog_path, *, owner, endpoint, operator, contex
     installation values (owner, endpoint, operator) come from the caller's
     protected pairing, never from the ledgers being checked.
     """
-    require_commit_authorization(candidate_id, owner=owner, runtime=runtime)
     from dataclasses import asdict
     from super_agent.resource_catalog import ResourceCatalog
     from resource_decision_bridge import ResourceDecisionVerifier
     directory = Path(directory)
     if directory.name != candidate_id:
         raise ReviewCommitError('review directory does not belong to the candidate')
+    require_commit_authorization(candidate_id, owner=owner, runtime=runtime)
     with ExitStack() as stack:
         handle = directory_fd
         if handle is None:
