@@ -29,6 +29,10 @@ class RepositoryTests(unittest.TestCase):
     def test_dynamic_imports_are_listed_for_review(self):
         self.assertEqual(sorted(import_graph.report()['dynamic_imports']), ['super_agent/lark_sdk_decryptor.py'])
 
+    def test_the_check_passes_on_the_repository(self):
+        self.assertEqual(import_graph.unreviewed(import_graph.report()), [])
+        self.assertEqual(import_graph.main(['--check']), 0)
+
 
 class DetectsEveryKindOfPathTests(unittest.TestCase):
     """A synthetic repository: each way of reaching the harness is reported (the check is not vacuous)."""
@@ -68,9 +72,93 @@ class DetectsEveryKindOfPathTests(unittest.TestCase):
         self.assertEqual([(f['entry'], f['reaches'], f['reviewed']) for f in found],
                          [('super_agent/thing.py', 'tests/__init__.py', False), ('super_agent/thing.py', 'tests/run_control.py', False)])
 
+    def test_a_dotted_import_runs_every_parent_package_init(self):
+        root = self.repository(**{
+            'tools/helpers/__init__.py': 'from runtimes.resource_review import rehearsal_support\n',
+            'tools/helpers/deep/__init__.py': '',
+            'tools/helpers/deep/util.py': 'X = 1\n',
+            'tools/run_plain.py': 'import helpers.deep.util\n',
+            'tools/run_from.py': 'from helpers.deep.util import X\n',
+            'tools/run_package.py': 'from helpers.deep import util\n'})
+        reached = self.reached(root)
+        for program in ('tools/run_plain.py', 'tools/run_from.py', 'tools/run_package.py'):
+            self.assertIn(program, reached)
+        graph, _, _, _ = import_graph.build(root)
+        self.assertEqual(graph['tools/run_plain.py'], ['tools/helpers/__init__.py', 'tools/helpers/deep/__init__.py',
+                                                       'tools/helpers/deep/util.py'])
+
+    def test_a_dotted_import_of_a_test_module_reaches_its_package_init(self):
+        root = self.repository(**{'super_agent/thing.py': 'import tests.run_control\n'})
+        found = import_graph.report(root)['test_only_reached']
+        self.assertEqual(sorted(f['reaches'] for f in found), ['tests/__init__.py', 'tests/run_control.py'])
+
     def test_a_clean_tree_reaches_nothing(self):
         root = self.repository(**{'runtimes/resource_review/driver.py': 'import json\n'})
         self.assertEqual(import_graph.report(root)['test_only_reached'], [])
+
+
+class DynamicImportTests(unittest.TestCase):
+    """Every way of naming a loader is a site; --check fails unless the exact site (file, function, callee, target) is reviewed."""
+
+    def sites(self, text, name='tools/load.py'):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for path, content in {'super_agent/__init__.py': '', 'runtimes/resource_review/rehearsal_support.py': 'X = 1\n',
+                                  name: textwrap.dedent(text)}.items():
+                (root / path).parent.mkdir(parents=True, exist_ok=True)
+                (root / path).write_text(content)
+            result = import_graph.report(root)
+            return result, import_graph.unreviewed(result)
+
+    def test_every_alias_form_is_found_and_fails_the_check(self):
+        forms = {
+            'plain': "import importlib\nimportlib.import_module('x')\n",
+            'function alias': "from importlib import import_module as load\nload('x')\n",
+            'module alias': "import importlib as il\nil.import_module('x')\n",
+            'assigned': "import importlib\nloader = importlib.import_module\nother = loader\nother('x')\n",
+            'getattr constant': "import importlib\ngetattr(importlib, 'import_module')('x')\n",
+            'getattr computed': "import importlib\nname = 'import_module'\ngetattr(importlib, name)('x')\n",
+            'builtin': "__import__('x')\n",
+            'builtins alias': "from builtins import __import__ as imp\nimp('x')\n",
+            'runpy': "import runpy\nrunpy.run_path('somewhere.py')\n",
+            'runpy alias': "from runpy import run_module as rm\nrm('x')\n",
+            'spec': "import importlib.util\nimportlib.util.spec_from_file_location('x', '/tmp/x.py')\n",
+            'util alias': "from importlib import util as u\nu.spec_from_file_location('x', '/tmp/x.py')\n",
+            'inside a function': "def later():\n    from importlib import import_module\n    return import_module('x')\n",
+        }
+        for name, text in forms.items():
+            with self.subTest(form=name):
+                result, problems = self.sites(text)
+                self.assertEqual(len(result['dynamic_imports'].get('tools/load.py', [])), 1, result['dynamic_imports'])
+                self.assertEqual([p['problem'] for p in problems], ['dynamic_import_unreviewed'])
+
+    def test_an_unrelated_getattr_is_not_a_loader(self):
+        result, problems = self.sites("class A:\n    def go(self, method):\n        return getattr(self, method)()\n")
+        self.assertEqual((result['dynamic_imports'], problems), ({}, []))
+
+    def test_the_review_is_exact_to_function_callee_and_target(self):
+        reviewed = ('tools/load.py', 'Loader.cipher', 'import_module', "'vendor.cipher'")
+        original = import_graph.REVIEWED_DYNAMIC
+        import_graph.REVIEWED_DYNAMIC = {reviewed}
+        try:
+            base = "from importlib import import_module\nclass Loader:\n    def cipher(self):\n        return import_module(%s)\n"
+            self.assertEqual(self.sites(base % "'vendor.cipher'")[1], [])
+            for name, text in {
+                'other target': base % "'vendor.other'",
+                'computed target': base % "self.name",
+                'other function': base.replace('def cipher', 'def other') % "'vendor.cipher'",
+                'other callee': base.replace('import_module(', '__import__(') % "'vendor.cipher'",
+                'a second site': base % "'vendor.cipher'" + "import_module('vendor.cipher')\n",
+            }.items():
+                with self.subTest(case=name):
+                    self.assertEqual([p['problem'] for p in self.sites(text)[1]], ['dynamic_import_unreviewed'])
+        finally:
+            import_graph.REVIEWED_DYNAMIC = original
+
+    def test_a_constant_dynamic_target_in_the_repository_is_an_edge(self):
+        result, _ = self.sites("import importlib\nimportlib.import_module('rehearsal_support')\n",
+                               name='runtimes/resource_review/driver.py')
+        self.assertEqual(result['rehearsal_support_reachable_from'], ['runtimes/resource_review/driver.py'])
 
 
 if __name__ == '__main__':

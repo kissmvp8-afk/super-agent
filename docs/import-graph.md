@@ -3,23 +3,33 @@
 **Answer, for main at the time of this check: no.** `runtimes/resource_review/rehearsal_support.py` is reachable from no shipped file.
 The only shipped file that reaches test-only modules is `tools/verify_protected_runtime.py`, a verification tool that is not deployed
 and runs the protected runtime in its own temporary directory: it imports `tests/run_control.py` (to write a synthetic RUN document
-there) and `tests/test_action_preflight.py` (an offline search fixture). Both are on the reviewed list.
+there; importing it runs the empty package file `tests/__init__.py` first) and `tests/test_action_preflight.py` (an offline search
+fixture). All three are on the reviewed list.
 
 ## How it is checked
 
 `python tools/import_graph.py --check` builds a static graph of the shipped Python code (`super_agent/`, `runtimes/*/`, `tools/`,
 without `tests/` and without `test_*.py`) and fails if any shipped file reaches a test-only module (anything under `tests/`, any
-`test_*.py`, or the rehearsal harness) outside the reviewed list. `tests/test_import_graph.py` runs it in CI.
+`test_*.py`, or the rehearsal harness) outside the reviewed list, **or if any dynamic import site is not reviewed exactly**. `tests/test_import_graph.py` runs it in CI.
 
 - **Every shipped file is a starting point**, not only files with a `__main__` guard: a script without a guard is still a program, and
   any module can be imported by one. The report also lists which files are programs.
 - **Resolution follows how each program runs:** the script's own directory first (the runtimes and tools import siblings by bare name),
   then the repository root; relative imports inside `super_agent`.
 - **Every import counts**, including imports inside functions (a lazy import is still a path) and `from package import module`.
+- **Parent packages count:** `import a.b.c` (and `from a.b.c import x`) runs `a/__init__.py` and `a/b/__init__.py` before `a/b/c.py`,
+  so each existing parent `__init__.py` is an edge.
 - **Programs started by path count:** a string literal naming an existing `.py` file of the repository is an edge (the supervisor runs
   the driver script this way).
-- **Not resolvable statically:** imports built at run time. There is one, `super_agent/lark_sdk_decryptor.py` line 35,
-  `import_module('lark_oapi.core.utils')`, a fixed name of the installed SDK; it cannot load a repository file.
+- **Dynamic imports must be reviewed, site by site.** Every call of a loader (`importlib.import_module`, `__import__`,
+  `runpy.run_path`/`run_module`, `importlib.util.spec_from_file_location`) is a site, however it is named: an alias of the function
+  (`from importlib import import_module as load`), of its module (`import importlib as il`), a name assigned from it (`f =
+  importlib.import_module`, to any depth), any `.import_module` attribute, `getattr(x, 'import_module')`, or `getattr(importlib, name)`
+  with a computed name. A site is `(file, enclosing function, callee as written, target expression as written)`; `--check` fails
+  unless that exact tuple is in `REVIEWED_DYNAMIC`, so another target, another function, another callee or a second call is a new
+  site. A constant target that names a repository module is also an edge of the graph. Reviewed today: one site,
+  `super_agent/lark_sdk_decryptor.py` `OfficialSDKDecryptor.__init__`, `import_module('lark_oapi.core.utils')`, a fixed name of the
+  installed SDK; it cannot load a repository file.
 
 ## What this does not show
 
@@ -30,4 +40,8 @@ without `tests/` and without `test_*.py`) and fails if any shipped file reaches 
 - It says nothing about what is installed on a server; it checks this repository.
 
 The synthetic-repository tests in `tests/test_import_graph.py` show that a sibling import, a lazy import through another module, a
-program started by path and a package import of a test module are each reported, and that a clean tree reports nothing.
+program started by path, a package import of a test module, and a parent package `__init__.py` that imports the harness (reached by
+`import a.b.c`, `from a.b.c import X` and `from a.b import c`) are each reported, and that a clean tree reports nothing. Dynamic
+imports: thirteen ways of naming a loader are each found and fail the check; an unrelated `getattr(self, method)` is not a loader; a
+reviewed site passes, and changing its target (or making it computed), its function, its callee, or adding a second call fails; a
+constant dynamic target in the repository is an edge. The real repository passes `--check`.
