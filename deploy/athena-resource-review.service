@@ -1,4 +1,5 @@
 # EXAMPLE ONLY. Not installed by anything in this repository, and nothing here starts it.
+# Restart policy and health check: docs/ops-systemd-health.md (deploy/systemd/ holds the other four units).
 #
 # A unit for the resource review queue supervisor (runtimes/resource_review). It is
 # deliberately NOT the planning unit: athena-planning.service stays as it is, in
@@ -37,6 +38,8 @@
 [Unit]
 Description=Athena resource review queue supervisor (one card at a time)
 After=athena-hub.service
+StartLimitIntervalSec=600
+StartLimitBurst=5
 
 [Service]
 Type=simple
@@ -48,6 +51,7 @@ Environment=PYTHONDONTWRITEBYTECODE=1
 ExecStart=/root/workspace/super-agent-runtime/venv/bin/python runtimes/resource_review/resource_review_supervisor.py --enabled --hub-db /root/workspace/athena-runtime/hub/hub.db
 Restart=on-failure
 RestartSec=30
+TimeoutStopSec=30
 UMask=0077
 NoNewPrivileges=true
 PrivateTmp=true
