@@ -35,6 +35,19 @@ active/running, at most 3 restarts since start, last result. Then the probe from
 the file's device and inode, so the check never takes, tests or releases a lock. Exit 0 = all healthy, 1 = something unhealthy,
 2 = invalid configuration. It reads no credential, pairing, database or log, and makes no request except the one loopback `GET`.
 
+**Configuration is validated before anything runs** (the built-in defaults too); any error is exit 2, never a crash:
+
+| Key | Accepted |
+| --- | --- |
+| `unit` (required) | a systemd `.service` name: letters, digits, `@_.:-`, not starting with `-` (so it can never be read as a `systemctl` option) |
+| `http` | exactly `http://127.0.0.1:<port>/<path>` or `http://[::1]:<port>/<path>`: parsed with `urlsplit`; lowercase `http`; the host must be one of those two addresses written plainly (no `localhost`, `127.1`, `0x7f…`, decimal, other `127.x`, IPv4-mapped, zone ids); explicit port 1–65535; no userinfo (`user@`, `127.0.0.1:3350@evil`), query, fragment, `%`-escapes, spaces or backslashes |
+| `status` | an absolute path |
+| `max_status_age` | integer 1–86400 |
+| `max_restarts` | integer 0–1000 (not a string, boolean or float) |
+| `locks` | a list (≤ 20) of absolute paths |
+
+The JSON itself must be strict (no duplicate keys, no `NaN`), UTF-8, and not nested pathologically.
+
 Suggested use: run it from a timer every 5 minutes, and only report (mail, chat). It must not restart anything by itself:
 restarting is systemd's job, and a service that has hit its start limit needs a person.
 
@@ -63,4 +76,10 @@ Every unit file parses, has `[Unit]`, `[Service]`, `[Install]`, the restart poli
 absolute `ExecStart`, the "EXAMPLE ONLY" header, and no credential-like `Environment=`. The health checker: systemctl output parsing
 (running, failed, restart limit, missing unit, missing systemctl); a lock really held by the test process is seen in `/proc/locks`
 and a released one is not; the HTTP probe against a local server (200, 500, refused, non-loopback refused); status freshness (fresh
-hold, stale, not hold, unreadable); configuration validation; exit codes.
+hold, stale, not hold, unreadable); configuration validation; exit codes. URL validation: three good forms accepted, 28 bad ones
+refused and never probed (userinfo, `127.0.0.1:3350@evil`, look-alike hosts, other loopback spellings, missing/zero/huge/non-numeric
+ports, https, query, fragment, backslash, spaces, escapes); the parsed checks still refuse userinfo, query and fragment with the
+character filter removed. Type errors (`max_restarts` as string, boolean, negative, float or null; `locks` as string, `"/"`, object,
+numbers or relative paths; `http`/`status` of other types or relative; `max_status_age` as string or 0; option-like, shell-like,
+non-service or missing units; duplicate keys, NaN, invalid or deeply nested JSON) all exit 2 before any check runs; the built-in
+defaults are validated too.

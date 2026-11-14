@@ -54,6 +54,7 @@ STATE_LITERALS = Counter({
     ('super_agent/task_asset_requests.py', 'TaskAssetRequests.register'): 1,
 })
 DYNAMIC = Counter({
+    ('tools/check_services.py', '<module>', 'compile'): 2,   # constant patterns: unit names and loopback URL text
     ('runtimes/heracles/attachment_event.py', '<module>', 'compile'): 1,
     ('super_agent/action_preflight.py', 'ActionPreflight.__init__', 'getattr'): 1,
     ('super_agent/artifacts.py', '<module>', 'compile'): 2,

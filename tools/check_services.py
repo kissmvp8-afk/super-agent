@@ -12,14 +12,21 @@ Per service: systemd state (ActiveState, SubState, NRestarts, last exit status) 
 "Held" is read from /proc/locks by the lock file's inode: this tool never takes, tests or releases a lock. It never reads a
 credential, a pairing, a control document's authorization, a database or a log, sends nothing but the one loopback request, and
 writes nothing. Exit 0: all healthy; 1: at least one unhealthy; 2: the configuration is invalid.
+
+The configuration is checked strictly before anything runs: unit names are systemd unit names (never an option), the HTTP probe is
+http://127.0.0.1:<port>/path or http://[::1]:<port>/path exactly (parsed, no userinfo, query, fragment or other host), paths are
+absolute, numbers are integers in range. Any other value is a configuration error (exit 2), not a crash.
 """
 import argparse
+import ipaddress
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import time
+from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 # Production paths as documented in deploy/; verify them on the server (some are placeholders there too).
@@ -35,6 +42,72 @@ DEFAULTS = {
 MAX_RESTARTS = 3
 SHOW = ('ActiveState', 'SubState', 'NRestarts', 'ExecMainStatus', 'Result')
 KEYS = {'unit', 'http', 'status', 'max_status_age', 'locks', 'max_restarts'}
+UNIT = re.compile(r'[A-Za-z0-9][A-Za-z0-9@_.:-]{0,250}\.service\Z')
+LOOPBACK = {ipaddress.ip_address('127.0.0.1'), ipaddress.ip_address('::1')}
+URL_TEXT = re.compile(r'[A-Za-z0-9:/._~\[\]-]{1,200}\Z')   # no space, backslash, '@', '?', '#', '%' or control character
+
+
+class ConfigError(ValueError):
+    pass
+
+
+def loopback_url(url):
+    """The URL if it is exactly http://127.0.0.1:<port>/path or http://[::1]:<port>/path; ConfigError otherwise."""
+    if type(url) is not str or not URL_TEXT.match(url) or not url.startswith('http://'):
+        raise ConfigError('http: plain loopback URL text required')
+    parts = urlsplit(url)
+    try:
+        port = parts.port
+    except ValueError:
+        raise ConfigError('http: invalid port') from None
+    if parts.scheme != 'http' or parts.username is not None or parts.password is not None or parts.query or parts.fragment:
+        raise ConfigError('http: http scheme without userinfo, query or fragment required')
+    try:
+        host = ipaddress.ip_address(parts.hostname or '')
+    except ValueError:
+        raise ConfigError('http: the host must be 127.0.0.1 or ::1') from None
+    if host not in LOOPBACK or parts.netloc not in ('%s:%s' % (parts.hostname, port), '[%s]:%s' % (parts.hostname, port)):
+        raise ConfigError('http: the host must be 127.0.0.1 or ::1, written plainly')
+    if port is None or not 1 <= port <= 65535 or not parts.path.startswith('/'):
+        raise ConfigError('http: an explicit port and an absolute path are required')
+    return url
+
+
+def _integer(value, name, low, high):
+    if type(value) is not int or not low <= value <= high:
+        raise ConfigError('%s: an integer from %d to %d is required' % (name, low, high))
+    return value
+
+
+def _absolute(value, name):
+    if type(value) is not str or not value or not os.path.isabs(value) or '\x00' in value:
+        raise ConfigError('%s: an absolute path is required' % name)
+    return value
+
+
+def validate(config):
+    """Every field of every service, or ConfigError. Returns the configuration unchanged."""
+    if type(config) is not dict or not config:
+        raise ConfigError('a non-empty object of services is required')
+    for name, item in config.items():
+        if type(item) is not dict or not set(item) <= KEYS or 'unit' not in item:
+            raise ConfigError('service %r: unit required, only %s allowed' % (name, sorted(KEYS)))
+        if type(item['unit']) is not str or not UNIT.match(item['unit']):
+            raise ConfigError('service %r: unit must be a systemd .service name' % name)
+        if 'http' in item:
+            loopback_url(item['http'])
+        if 'status' in item:
+            _absolute(item['status'], 'status')
+        if 'max_status_age' in item:
+            _integer(item['max_status_age'], 'max_status_age', 1, 86400)
+        if 'max_restarts' in item:
+            _integer(item['max_restarts'], 'max_restarts', 0, 1000)
+        if 'locks' in item:
+            if type(item['locks']) is not list or len(item['locks']) > 20:
+                raise ConfigError('locks: a list of at most 20 absolute paths is required')
+            for lock in item['locks']:
+                _absolute(lock, 'locks')
+    return config
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -96,7 +169,9 @@ def lock_held(path, held):
 
 
 def http_ok(url, timeout=3):
-    if not url.startswith('http://127.0.0.1:'):
+    try:
+        loopback_url(url)
+    except ConfigError:
         return False, 'only loopback URLs are probed'
     try:
         with build_opener(ProxyHandler({}), NoRedirect()).open(Request(url), timeout=timeout) as response:
@@ -144,16 +219,22 @@ def check(config, *, run=subprocess.run, proc_locks='/proc/locks', now=None):
     return report
 
 
+def _unique(pairs):
+    keys = [key for key, _ in pairs]
+    if len(set(keys)) != len(keys):
+        raise ConfigError('duplicate key')
+    return dict(pairs)
+
+
 def load_config(path):
     if path is None:
-        return DEFAULTS
-    value = json.loads(Path(path).read_text(encoding='utf-8'))
-    if type(value) is not dict or not value:
-        raise ValueError('a non-empty object of services is required')
-    for name, item in value.items():
-        if type(item) is not dict or not set(item) <= KEYS or type(item.get('unit')) is not str:
-            raise ValueError('service %r: unit required, only %s allowed' % (name, sorted(KEYS)))
-    return value
+        return validate(DEFAULTS)
+    try:
+        value = json.loads(Path(path).read_text(encoding='utf-8'), object_pairs_hook=_unique,
+                           parse_constant=lambda name: (_ for _ in ()).throw(ConfigError('non-standard JSON constant')))
+    except UnicodeError:
+        raise ConfigError('configuration must be UTF-8') from None
+    return validate(value)
 
 
 def main(argv=None):
@@ -163,7 +244,7 @@ def main(argv=None):
     arguments = parser.parse_args(argv)
     try:
         config = load_config(arguments.config)
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, RecursionError) as error:   # ConfigError, JSON and decoding errors are ValueErrors
         print('invalid configuration: %s' % error, file=sys.stderr)
         return 2
     report = check(config)

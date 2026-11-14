@@ -114,6 +114,35 @@ class HttpAndStatusTests(unittest.TestCase):
         self.addCleanup(server.shutdown)
         return 'http://127.0.0.1:%d/healthz' % server.server_port
 
+    def test_only_plain_loopback_urls_with_a_port(self):
+        good = ('http://127.0.0.1:3350/healthz', 'http://[::1]:3350/healthz', 'http://127.0.0.1:1/')
+        for url in good:
+            with self.subTest(url=url):
+                self.assertEqual(health.loopback_url(url), url)
+        bad = ('http://127.0.0.1:3350@evil.example/healthz', 'http://user:pw@127.0.0.1:3350/', 'http://user@127.0.0.1:3350/',
+               'http://127.0.0.1.evil.example:3350/', 'http://127.0.0.1:99999/', 'http://127.0.0.1:0/', 'http://127.0.0.1/',
+               'http://127.0.0.1:/', 'https://127.0.0.1:3350/', 'http://localhost:3350/', 'http://127.0.0.2:3350/',
+               'http://0x7f.0.0.1:3350/', 'http://2130706433:3350/', 'http://127.1:3350/', 'http://127.0.0.1:3350abc/',
+               'http://127.0.0.1:3350/x?y=1', 'http://127.0.0.1:3350/x#f', 'http://127.0.0.1:3350\\@evil/', ' http://127.0.0.1:3350/',
+               'http://127.0.0.1:3350/a b', 'http://127.0.0.1:3350/%2e%2e', 'http://[::ffff:127.0.0.1]:3350/', 'http://[::1%lo]:1/',
+               'http://127.0.0.1:3350', 'HTTP://127.0.0.1:3350/', 'http://127.0.0.1:+80/', 'http://[::1]/', 'http://::1:3350/')
+        for url in bad:
+            with self.subTest(url=url):
+                with self.assertRaises(health.ConfigError):
+                    health.loopback_url(url)
+                self.assertEqual(health.http_ok(url), (False, 'only loopback URLs are probed'))
+
+    def test_the_parsed_checks_hold_without_the_text_filter(self):
+        real = health.URL_TEXT
+        health.URL_TEXT = __import__('re').compile(r'.*\Z', __import__('re').S)   # as if the character filter were gone
+        try:
+            for url in ('http://user@127.0.0.1:3350/', 'http://u:p@127.0.0.1:3350/', 'http://127.0.0.1:3350/x?y=1',
+                        'http://127.0.0.1:3350/x#f', 'http://127.0.0.1:3350@evil.example/'):
+                with self.subTest(url=url), self.assertRaises(health.ConfigError):
+                    health.loopback_url(url)
+        finally:
+            health.URL_TEXT = real
+
     def test_http_probe(self):
         self.assertEqual(health.http_ok(self.server(200)), (True, 'HTTP 200'))
         self.assertFalse(health.http_ok(self.server(500))[0])
@@ -144,6 +173,54 @@ class WholeTests(unittest.TestCase):
             json.dump({'svc': {'unit': 'svc.service', 'command': 'rm -rf /'}}, handle)
         self.addCleanup(os.unlink, handle.name)
         self.assertEqual(health.main(['--config', handle.name]), 2)   # unknown keys are refused, nothing runs
+
+    def config_exit(self, value):
+        with tempfile.NamedTemporaryFile('w', suffix='.json', delete=False) as handle:
+            handle.write(value if type(value) is str else json.dumps(value))
+        self.addCleanup(os.unlink, handle.name)
+        ran = []
+        real = health.check
+        health.check = lambda *a, **k: ran.append(1) or {}
+        try:
+            return health.main(['--config', handle.name]), ran
+        finally:
+            health.check = real
+
+    def test_every_type_error_is_exit_2_before_anything_runs(self):
+        good = {'unit': 'svc.service'}
+        bad = {
+            'max_restarts string': dict(good, max_restarts='3'), 'max_restarts bool': dict(good, max_restarts=True),
+            'max_restarts negative': dict(good, max_restarts=-1), 'max_restarts float': dict(good, max_restarts=1.5),
+            'max_restarts null': dict(good, max_restarts=None),
+            'locks string': dict(good, locks='/run/x.lock'), 'locks number': dict(good, locks=[1]),
+            'locks relative': dict(good, locks=['x.lock']), 'locks object': dict(good, locks={'/x': '/y'}),
+            'locks root string': dict(good, locks='/'),
+            'http number': dict(good, http=5), 'http list': dict(good, http=['http://127.0.0.1:1/']),
+            'status number': dict(good, status=5), 'status relative': dict(good, status='status.json'),
+            'max_status_age string': dict(good, max_status_age='120'), 'max_status_age zero': dict(good, max_status_age=0),
+            'unit option': {'unit': '--help.service'}, 'unit shell': {'unit': 'x; rm -rf /.service'},
+            'unit other type': {'unit': 'x.timer'}, 'unit number': {'unit': 5}, 'no unit': {'locks': []},
+            'service not object': 'svc.service',
+        }
+        for name, item in bad.items():
+            with self.subTest(case=name):
+                self.assertEqual(self.config_exit({'svc': item}), (2, []))
+        for name, raw in {'duplicate key': '{"svc": {"unit": "a.service", "unit": "b.service"}}', 'NaN': '{"svc": NaN}',
+                          'not JSON': '{', 'empty': '{}', 'list': '[]', 'deep': '[' * 100000}.items():
+            with self.subTest(case=name):
+                self.assertEqual(self.config_exit(raw), (2, []))
+        self.assertEqual(self.config_exit({'svc': dict(good, max_restarts=0, locks=['/run/x.lock'], max_status_age=60,
+                                                    status='/run/status.json', http='http://[::1]:3350/healthz')})[0], 0)
+
+    def test_the_built_in_defaults_are_validated_too(self):
+        self.assertIs(health.load_config(None), health.DEFAULTS)
+        real = health.DEFAULTS
+        health.DEFAULTS = dict(real, extra={'unit': '--now.service'})
+        try:
+            with self.assertRaises(health.ConfigError):
+                health.load_config(None)
+        finally:
+            health.DEFAULTS = real
 
     def test_the_defaults_name_the_five_units(self):
         self.assertEqual(sorted(item['unit'] for item in health.DEFAULTS.values()), sorted(p.name for p in UNITS))
