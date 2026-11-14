@@ -176,7 +176,8 @@ RUNTIME_WIRING = {'runtimes/resource_review/rehearsal_support.py', 'runtimes/res
                   'runtimes/resource_review/resource_queue_card_review.py', 'runtimes/resource_review/resource_review_commit.py',
                   'runtimes/resource_review/resource_review_supervisor.py', 'tools/verify_protected_runtime.py'}
 DOC_FILES_MENTIONING_CLAIMS = {'docs/first-module-intake.md', 'docs/planning-hold-command-selection.md',
-                               'docs/planning-run-protocol.md', 'docs/hold-proof.md', 'docs/preflight-entrypoint-integration.md'}
+                               'docs/planning-run-protocol.md', 'docs/hold-proof.md', 'docs/preflight-entrypoint-integration.md',
+                               'docs/preplanning-reuse-check.md'}
 
 
 def shipped(items):
