@@ -38,6 +38,7 @@ import sqlite3
 import stat
 import sys
 import tarfile
+import tempfile
 
 NAME = re.compile(r'[a-z0-9][a-z0-9_-]{0,63}\Z')
 SET_NAME = re.compile(r'\d{8}T\d{6}Z\Z')
@@ -84,7 +85,10 @@ def _strict_object(pairs):
 def _strict_json(raw):
     def constant(name):
         raise BackupError('non-standard JSON constant: %s' % name)
-    return json.loads(raw, object_pairs_hook=_strict_object, parse_constant=constant)
+    try:
+        return json.loads(raw, object_pairs_hook=_strict_object, parse_constant=constant)
+    except RecursionError:
+        raise BackupError('manifest: nested too deeply') from None
 
 
 def _check_manifest(manifest):
@@ -97,7 +101,8 @@ def _check_manifest(manifest):
     if type(items) is not dict or not items:
         raise BackupError('manifest: items required')
     for name, item in items.items():
-        if not NAME.match(name) or type(item) is not dict or item.get('kind') not in SUFFIX:
+        if (not NAME.match(name) or type(item) is not dict or type(item.get('kind')) is not str   # a list or dict is unhashable
+                or item['kind'] not in SUFFIX):
             raise BackupError('manifest: bad item name or kind')
         keys = ITEM_KEYS | ({'mode'} if item['kind'] == 'file' else set())
         if set(item) != keys:
@@ -119,7 +124,10 @@ def _read_manifest(set_dir):
     recorded = (set_dir / 'MANIFEST.sha256').read_text(encoding='ascii')
     if recorded != hashlib.sha256(raw).hexdigest() + '\n':
         raise BackupError('manifest checksum mismatch')
-    manifest = _check_manifest(_strict_json(raw))
+    try:
+        manifest = _check_manifest(_strict_json(raw))
+    except (TypeError, KeyError, AttributeError, UnicodeError):   # whatever shape the document has, it is a refusal, not a crash
+        raise BackupError('manifest: malformed') from None
     expected = {'MANIFEST.json', 'MANIFEST.sha256'} | {item['file'] for item in manifest['items'].values()}
     if set(os.listdir(set_dir)) != expected:
         raise BackupError('the set holds files the manifest does not name, or misses some')
@@ -337,19 +345,59 @@ def _archive_members(archive, name):
     return members
 
 
+def _snapshot(source, item, name, where):
+    """The archive's bytes as ONE read, bound to the manifest: copied into an anonymous private temporary file (in `where`, unlinked
+    at once) while the sha256 and size are computed, and refused unless both match. Everything after reads this copy, never the path
+    again, so the set cannot be swapped between the check and the extraction."""
+    fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    with os.fdopen(fd, 'rb') as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            raise BackupError('only regular files belong in a set: %s' % name)
+        snapshot = tempfile.TemporaryFile(dir=where)   # 0600
+        try:
+            digest, size = hashlib.sha256(), 0
+            while block := stream.read(1 << 20):
+                digest.update(block)
+                size += len(block)
+                snapshot.write(block)
+            if size != item['size'] or digest.hexdigest() != item['sha256']:
+                raise BackupError('the archive of %s changed since it was verified' % name)
+            snapshot.flush()
+            snapshot.seek(0)
+        except BaseException:
+            snapshot.close()
+            raise
+    return snapshot
+
+
 def restore(set_dir, target):
     """Verify, then write every item into a NEW, EMPTY private target directory. Never touches the original paths.
-    Every archive is checked before anything is written; on any failure the target is left as it was (removed if created)."""
+    Each archive is read once into a verified snapshot (see _snapshot) and every check and the extraction use that snapshot; every
+    member is checked before anything is written; on any failure the target is left as it was (removed if created)."""
     manifest = verify(set_dir)
     set_dir, target = Path(set_dir), Path(target)
-    for name, item in manifest['items'].items():
-        if item['kind'] == 'directory':
-            with tarfile.open(set_dir / (name + '.tar')) as archive:
-                _archive_members(archive, name)
     if _within(target, set_dir):
         raise BackupError('restore target must not be inside the backup set')
     if target.is_symlink():
         raise BackupError('restore target must not be a link')
+    where = Path(os.path.realpath(target.parent))
+    if not where.is_dir():
+        raise BackupError('the parent of the restore target must exist')
+    snapshots = {}
+    try:
+        for name, item in manifest['items'].items():
+            if item['kind'] == 'directory':
+                snapshots[name] = _snapshot(set_dir / (name + '.tar'), item, name, where)
+                with tarfile.open(fileobj=snapshots[name], mode='r:') as archive:
+                    _archive_members(archive, name)
+                snapshots[name].seek(0)
+        return _restore_into(manifest, set_dir, target, snapshots)
+    finally:
+        for snapshot in snapshots.values():
+            snapshot.close()
+
+
+def _restore_into(manifest, set_dir, target, snapshots):
     created = not target.exists()
     if created:
         _private_directory(target, create=True)
@@ -371,8 +419,9 @@ def restore(set_dir, target):
             else:
                 if os.path.lexists(target / name):
                     raise BackupError('restore would overwrite %s' % name)
-                with tarfile.open(source) as archive:
-                    members = _archive_members(archive, name)   # again: the file is re-opened
+                snapshots[name].seek(0)
+                with tarfile.open(fileobj=snapshots[name], mode='r:') as archive:
+                    members = _archive_members(archive, name)   # the same bytes that were verified and checked
                     archive.extractall(target, members=members, filter='data')   # and Python's own guard as well
     except BaseException:
         for child in os.listdir(target):   # only what this call wrote: the target was new or empty

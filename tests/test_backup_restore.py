@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import hashlib
 import io
+from unittest import mock
 import sqlite3
 import stat
 import sys
@@ -336,6 +337,120 @@ class MaliciousManifestTests(Base):
         with self.assertRaises(br.BackupError):
             br.restore(made, link)
         self.assertFalse((self.base / 'elsewhere').exists())
+
+
+def malicious_tar(member='../outside'):
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode='w', format=tarfile.PAX_FORMAT) as archive:
+        info = tarfile.TarInfo(member)
+        info.size = 3
+        archive.addfile(info, io.BytesIO(b'bad'))
+    return buffer.getvalue()
+
+
+class SwapAfterVerifyTests(Base):
+    """The set is replaced after verify has looked at it: whatever restore uses must be the bytes the manifest names."""
+
+    def swapping(self, made, name, content):
+        """Patch verify so that, right after it returns, `name` in the set is replaced by `content`."""
+        real = br.verify
+
+        def verify_then_swap(set_dir):
+            manifest = real(set_dir)
+            path = Path(set_dir) / name
+            path.unlink()
+            path.write_bytes(content)
+            path.chmod(0o600)
+            return manifest
+        return mock.patch.object(br, 'verify', verify_then_swap)
+
+    def test_an_archive_swapped_after_verify_is_refused_and_nothing_is_written(self):
+        made = self.make()
+        drill = self.base / 'drill'
+        with self.swapping(made, 'release.tar', malicious_tar()):
+            with self.assertRaisesRegex(br.BackupError, 'changed since it was verified'):
+                br.restore(made, drill)
+        self.assertFalse(drill.exists())
+        self.assertFalse((self.base / 'outside').exists())
+
+    def test_a_same_size_swap_is_found_by_the_digest(self):
+        made = self.make()
+        original = (made / 'release.tar').read_bytes()
+        flipped = bytearray(original)
+        flipped[len(flipped) // 2] ^= 0xFF
+        with self.swapping(made, 'release.tar', bytes(flipped)):
+            with self.assertRaises(br.BackupError):
+                br.restore(made, self.base / 'drill')
+
+    def test_a_file_swapped_after_verify_is_refused_too(self):
+        made = self.make()
+        drill = self.base / 'drill'
+        with self.swapping(made, 'pairing.file', b'{"kind": "attacker"}'):
+            with self.assertRaises(br.BackupError):
+                br.restore(made, drill)
+        self.assertFalse(drill.exists())
+
+    def test_a_swap_after_the_snapshot_cannot_change_what_is_extracted(self):
+        made = self.make()
+        real = br._snapshot
+
+        def snapshot_then_swap(source, item, name, where):
+            snapshot = real(source, item, name, where)
+            Path(source).write_bytes(malicious_tar('release/evil'))   # replaced after the verified read
+            return snapshot
+        with mock.patch.object(br, '_snapshot', snapshot_then_swap):
+            br.restore(made, self.base / 'drill')
+        self.assertEqual((self.base / 'drill' / 'release' / 'super_agent' / 'x.py').read_text(), 'X = 1\n')
+        self.assertFalse((self.base / 'drill' / 'release' / 'evil').exists())
+
+    def test_a_snapshot_leaves_no_file_behind(self):
+        made = self.make()
+        before = sorted(os.listdir(self.base))
+        br.restore(made, self.base / 'drill')
+        self.assertEqual(sorted(os.listdir(self.base)), sorted(before + ['drill']))   # the temporary copy was unlinked at once
+        with self.assertRaises(br.BackupError):
+            br.restore(made, self.base / 'missing-parent' / 'drill')
+
+
+class MalformedManifestShapeTests(Base):
+    """Any JSON shape is a refusal with a message, never a crash: verify, restore, the inventory and the command line."""
+
+    def shapes(self):
+        return {
+            'kind list': lambda m: m['items']['hub'].update(kind=[]), 'kind dict': lambda m: m['items']['hub'].update(kind={}),
+            'kind number': lambda m: m['items']['hub'].update(kind=5), 'kind null': lambda m: m['items']['hub'].update(kind=None),
+            'kind nested': lambda m: m['items']['hub'].update(kind=[[]]), 'item list': lambda m: m['items'].update(hub=[]),
+            'item null': lambda m: m['items'].update(hub=None), 'items list': lambda m: m.update(items=[]),
+            'created list': lambda m: m.update(created=[]), 'source list': lambda m: m['items']['hub'].update(source=[]),
+            'file dict': lambda m: m['items']['hub'].update(file={}), 'sha list': lambda m: m['items']['hub'].update(sha256=[]),
+            'mode list': lambda m: m['items']['pairing'].update(mode=[]), 'manifest list': lambda m: m.clear(),
+        }
+
+    def test_every_shape_is_refused_cleanly(self):
+        for index, (name, change) in enumerate(self.shapes().items()):
+            with self.subTest(shape=name):
+                made = self.make(now=NOW + timedelta(minutes=index))
+                manifest = json.loads((made / 'MANIFEST.json').read_text())
+                change(manifest)
+                reseal(made, manifest)
+                with self.assertRaises(br.BackupError):
+                    br.verify(made)
+                with self.assertRaises(br.BackupError):
+                    br.restore(made, self.base / ('drill%d' % index))
+                self.assertIn(made.name, br.inventory(self.dest)[1])   # unrecognized, never counted, never deleted
+                self.assertEqual(br.main(['verify', '--set', str(made)]), 1)
+        self.assertEqual(br.prune(self.dest, keep_days=1, keep_min=1, now=NOW + timedelta(days=400)), [])   # nothing was identified
+
+    def test_a_top_level_list_and_deep_nesting_are_refused_cleanly(self):
+        made = self.make()
+        for raw in (b'[]', b'null', b'5', b'[' * 100000 + b']' * 100000, b'{"format": ' + b'[' * 100000 + b']' * 100000 + b'}'):
+            with self.subTest(raw=raw[:20]):
+                (made / 'MANIFEST.json').write_bytes(raw)
+                (made / 'MANIFEST.sha256').write_text(hashlib.sha256(raw).hexdigest() + '\n')
+                with self.assertRaises(br.BackupError):
+                    br.verify(made)
+                self.assertEqual(br.main(['verify', '--set', str(made)]), 1)
+                self.assertEqual(br.inventory(self.dest)[0], [])
 
 
 class PruneIdentityTests(Base):

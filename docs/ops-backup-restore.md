@@ -27,7 +27,9 @@ The manifest is untrusted input: whoever can write a set can also recompute `MAN
 keys and `NaN`/`Infinity` refused) and must match exactly: top level `{format, created, items}`; item names `[a-z0-9][a-z0-9_-]{0,63}`;
 each item exactly `{kind, source, file, size, sha256}` (plus `mode` like `0o600` for `file`); `kind` one of `sqlite`, `file`,
 `directory`; `file` must be `<name>.sqlite`, `<name>.file` or `<name>.tar` (so no manifest value is ever used as a path); `size` a
-non-negative integer; `sha256` 64 lowercase hex. The set must hold exactly the files named, all regular files.
+non-negative integer; `sha256` 64 lowercase hex. The set must hold exactly the files named, all regular files. Whatever JSON shape a manifest has (a list or object where a string is
+expected, `null`, a top-level list, 100 000-deep nesting) is a refusal with a message, never a crash: `verify`, `restore`, `prune`
+and the inventory treat it as "not a backup set" (exit 1; the directory is reported as unrecognized and never deleted).
 
 ## Retention
 
@@ -44,7 +46,11 @@ Suggested schedule (a timer, not set up here): daily backup at a quiet hour, aft
 
 ## Restore
 
-`restore --set <set> --target <new empty directory>` verifies the whole set first and checks every archive member (only regular
+`restore --set <set> --target <new empty directory>` verifies the whole set first, then reads each archive **once** into a snapshot (an anonymous private temporary file next to the
+target, unlinked at once) while computing its sha256 and size, and refuses unless they match the manifest: the member check and the
+extraction both use that snapshot, never the path again, so replacing the set after `verify` (a different archive, or the same size
+with other bytes) cannot change what is written. Regular files and SQLite copies are checked the same way (the written copy's sha256
+must match). It checks every archive member (only regular
 files and directories under the item's own name; no absolute paths, `..`, links or devices) before writing anything. It then writes
 only `<target>/<item name>` (exclusive create, links not followed; copies checked against the manifest's sha256), with Python's `data`
 extraction filter as a second guard. It never writes to a live path, refuses a non-empty target, a link, or a target inside the set,
@@ -77,4 +83,8 @@ archives with `../`, absolute, other-item or link members are refused before any
 target; a failed restore leaves an existing empty target empty. Wrong directories: prune refuses a directory that is not a backup
 destination (even full of timestamp-named directories) and backup will not adopt it; unidentified timestamp directories, a set whose
 manifest belongs to another time, a set with extra files or a broken manifest are neither counted nor deleted; deletion never uses a
-tree removal.
+tree removal. Swaps after verify: an archive replaced by a path-traversal archive, a same-size archive with one flipped byte, and a
+config file replaced after `verify` are refused with nothing written; a set file replaced after the snapshot was taken does not change
+the extracted bytes; the snapshot leaves no file behind. Odd manifest shapes: fourteen shapes (`kind` as a list, object, number or
+null, items or the manifest itself as a list, wrong types for source, file, sha256 and mode) and five documents (top-level list,
+`null`, a number, two deeply nested ones) are refused by verify, restore and the command line and reported as unrecognized.
