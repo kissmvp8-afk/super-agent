@@ -8,16 +8,21 @@ GitHub project. The code for this already existed in pieces; this page puts them
 
 | Piece | File | What it does |
 | --- | --- | --- |
-| `ActionPreflight.check` | `super_agent/action_preflight.py` | Runs three searches **in this order** and records each one (immutable rows): `modules` (`ModuleCatalog.search`), `resources` (`KnowledgeStore.search(kind='resource')`), `github` (the installed `github_search` adapter). A failure is recorded as `error`, later sources are not run, and the run cannot be claimed. Only the query string is sent to the GitHub adapter. |
-| `ActionPreflight._claim_locked` | same | Consumes one complete, fresh run once: same actor and input, same mode, inside its window (`max_age`), GitHub evidence fresh, confirmed rules unchanged, local catalogs unchanged since the run. |
-| `ReuseCheckBinding` | `super_agent/preflight_bindings.py` | Trusted installation object: gate + access context + exact project scope + explicit query (+ optional global lookup). |
+| `ActionPreflight.check` | `super_agent/action_preflight.py` | Runs its sources **in this order** and records each one (immutable rows): `modules` (`ModuleCatalog.search`), `resources` (`KnowledgeStore.search(kind='resource')`), **`resource_library`** (when the gate has one: the open-source library's **selected** items, `ResourceCatalog.search(state='selected')`, read-only), `github` (the installed `github_search` adapter). A failure is recorded as `error`, later sources are not run, and the run cannot be claimed. Only the query string is sent to the GitHub adapter. |
+| `ResourceLibrarySource(path)` | same | The resource library file (`ResourceCatalog`, written by the resource review runtime) opened with `mode=ro`; searched with the catalog's own `search` on that connection. Nothing in the preflight can write it. Installer-owned. Queries ≤ 200 characters (the catalog's limit; a longer query is refused when the binding is built). |
+| `ActionPreflight._claim_locked` | same | Consumes one complete, fresh run once: same actor and input, same mode, **the same ordered sources as this gate**, inside its window (`max_age`), GitHub evidence fresh, confirmed rules unchanged, local catalogs (the resource library included) unchanged since the run. |
+| `ReuseCheckBinding` | `super_agent/preflight_bindings.py` | Trusted installation object: gate + access context + exact project scope + explicit query (+ optional global lookup). Its recorded identity names the resource library file when the gate has one (unchanged otherwise), so an enrollment made with the library cannot be satisfied by a gate without it. |
 | `enroll_locked` / `claim_locked` | same | Persists "this task requires its reuse checks" (`action_entry_guards`, immutable). Once enrolled, the task cannot be claimed without a matching complete run, even after a restart or with the binding omitted. |
 | `PlanningIntake.check_reuse` | `super_agent/first_module.py` | Enrolls one waiting task and runs the three checks (refused under HOLD before anything is enrolled or searched). |
 | `PlanningIntake.claim_for_planning(reuse_binding, preflight_run_id)` | same | Claims the reuse run in the same transaction as the task's claim. |
 
-**Gap to know:** the `resources` source searches knowledge entries of kind `resource` (metadata), **not** the open-source resource
-library (`ResourceCatalog`, `super_agent/resource_catalog.py`). Selected items of that library are therefore not part of the check
-today. Adding them is a separate change (a fourth ordered source, or indexing selected items as `resource` entries); it is not done here.
+**The open-source resource library.** `ActionPreflight(..., resource_library=ResourceLibrarySource(path))` adds it as the fourth
+ordered source (`modules → resources → resource_library → github`). Only **selected** items count (pending, rejected and deferred
+candidates are not reusable answers), in the same tenant and the run's scopes. The library is a separate SQLite file, so its re-read at
+claim time happens inside the claim transaction but on its own read-only connection: a decision committed to the library after that
+re-read and before the planning commit is not reflected, exactly as if it had been committed just after the claim. The re-read refuses
+the claim if anything matching changed since the run. A run made without the library cannot be claimed by a gate with it (and vice
+versa): the ordered sources must match.
 
 ## 2. The switch
 
@@ -32,15 +37,21 @@ today. Adding them is a separate change (a fourth ordered source, or indexing se
 
 Tests: `tests/test_preplanning_reuse_switch.py` (off by default; unenrolled refused with nothing written; enrolled without a run
 refused; a failed GitHub search cannot be claimed and a fresh complete run can, in the order modules → resources → GitHub; HOLD still
-decides first and nothing is searched under HOLD; an already-claimed task is not re-checked; the switch must be a boolean).
+decides first and nothing is searched under HOLD; an already-claimed task is not re-checked; the switch must be a boolean). Resource
+library: searched fourth, selected items only (not pending, rejected or another tenant's), claimable; a library decision after the run
+makes the claim stale; a library failure stops the run before GitHub; a run without the library (or with its sources reordered) is
+refused by a gate with it, and the binding identity names the library; the library file is byte-for-byte unchanged and its connection
+cannot write; a missing file, a non-library database, a non-source object and a query over 200 characters are refused. Production: the
+assembly passes the switch to the intake; `ProductionActiveRuntime` passes it on, refuses `reuse_required=True` without a binding or
+with a binding whose gate lacks the library, and refuses a non-boolean switch.
 
 ## 3. Where it plugs in
 
 | Entry | Today | With the switch on |
 | --- | --- | --- |
 | `LocalPlanningWorkbench.receive_and_start(..., reuse_binding=...)` | enrolls and checks when a binding is passed | pass `reuse_required=True` to the workbench; a call without a binding is refused |
-| `ScopedActiveTask.prepare` (Athena, via `ProductionActiveRuntime(reuse_binding=...)`) | checks before activation when a binding is given | the intake built by the assembly would need `reuse_required=True` (not plumbed through the assembly in this change) |
-| `ProductionActiveRuntime.from_protected_hub` | **already requires** an `observed` binding bound to the owner | no change needed: this entry is already strict |
+| `ScopedActiveTask.prepare` (Athena, via `ProductionActiveRuntime(reuse_binding=...)`) | checks before activation when a binding is given | `ProductionActiveRuntime(..., reuse_required=True)` passes the switch through `AthenaPlanningAssembly(reuse_required=...)` to the workbench's intake. When on, production **refuses to start** without a reuse binding whose gate has the resource library |
+| `ProductionActiveRuntime.from_protected_hub` | **already requires** an `observed` binding bound to the owner | `reuse_required` passes through its configuration unchanged |
 | Resource-review driver | does not use the reuse check (it records a choice about an existing candidate; it does not plan new work) | out of scope |
 | `OfflineExecutionQueue.simulate` (development) | per-request opt-in, `simulation` mode only | not affected by this switch |
 
@@ -52,5 +63,5 @@ decides first and nothing is searched under HOLD; an already-claimed task is not
    chooses it explicitly; nothing derives it from the task automatically.
 3. The intake, knowledge and module databases in one SQLite file (the claim is atomic across them; split files are refused).
 4. An exact project scope and the owner's access context from the existing identity layer.
-5. A reviewed code change that passes `reuse_required=True` (there is no environment variable, option or file for it), and a decision on
-   the gap in section 1 (whether the open-source library must be searched before enabling).
+5. The resource library file readable by the planning service (read-only is enough) and a `ResourceLibrarySource` on the gate.
+6. A reviewed code change that passes `reuse_required=True` (there is no environment variable, option or file for it).

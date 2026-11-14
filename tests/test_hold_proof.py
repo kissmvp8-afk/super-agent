@@ -101,6 +101,7 @@ DYNAMIC_SQL = Counter({
     ('super_agent/workflow.py', 'Workflow.__init__', 'executescript'): 1,
 })
 RAW_CONNECTIONS = Counter({
+    ('super_agent/action_preflight.py', 'ResourceLibrarySource.__init__', 'connect'): 1,   # read-only (mode=ro) resource library
     ('runtimes/resource_review/rehearsal_support.py', 'Rehearsal.catalog_state', 'connect'): 1,
     ('runtimes/resource_review/rehearsal_support.py', 'Rehearsal.decisions', 'connect'): 1,
     ('runtimes/resource_review/rehearsal_support.py', 'Rehearsal.planning', 'connect'): 1,
