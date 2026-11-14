@@ -43,17 +43,35 @@ candidate repository at a fixed revision. Its `state` column is the **review sta
    whole transaction back. Triggers do not fire during the copy (they are recreated after it). A second run reports `checked` and does
    nothing.
 
+**Only the exact legacy table is rebuilt.** The rebuild copies the six legacy columns, so a table with anything more would silently lose
+it. Before any change, `resource_candidates` must be (ignoring case and white space) exactly
+`id TEXT PRIMARY KEY, tenant, scope_kind, scope_id, payload, state` (the last five `TEXT NOT NULL`) and nothing else: no extra column,
+CHECK, foreign key, default, collation, UNIQUE or composite key, generated column, `WITHOUT ROWID` or `STRICT`. Anything else is
+reported as `schema_problem`, nothing is changed, and the exit code is 1 (apply and dry run alike); the table is then migrated by hand.
+The check is repeated inside the write transaction.
+
 **Objects that depend on the table.** The dry run lists them: `kept_objects` (the table's own indexes and triggers, carried over
 exactly) and `refused_objects` (anything else whose definition names the table: a view, a trigger on another table, a foreign key, a
 look-alike table). If `refused_objects` is not empty, `--apply` changes nothing and exits 1; decide about those objects first.
 
-**The dry run is read-only.** It opens the catalog with `mode=ro` and creates no file: for a WAL catalog without a `-wal` file (no
-writer) it opens it `immutable` (otherwise SQLite would create `-wal`/`-shm` next to it); with a `-wal` file present it reads the
-committed changes still in the WAL. It can only report; the apply step checks everything again inside its transaction.
-5. Start the processes again; `tools/check_services.py` must be OK.
+**The dry run: what is promised, and when it refuses.** It never writes the catalog and never creates a file. SQLite itself would
+create `-shm`/`-wal` files when a read-only connection meets some WAL file sets, so the dry run **looks only at file sets where that
+cannot happen** and refuses the rest with exit 2 and "stop the writers first":
 
-**Rollback:** stop the writers and restore the backup from step 1 (`docs/ops-backup-restore.md`). The migrated table differs only by
-its constraint, so the old code reads and writes it unchanged.
+| Catalog files | Dry run |
+| --- | --- |
+| rollback-journal catalog, no `-journal`/`-wal`/`-shm` | opened `mode=ro` |
+| WAL catalog, no `-wal` and no `-shm` (no writer) | opened `immutable` (ignores locks, creates nothing) |
+| WAL catalog with both `-wal` and `-shm` (a writer is or was active) | opened `mode=ro` through them: a consistent snapshot of what is committed, creates nothing |
+| WAL catalog with only `-wal`, or only `-shm` | **refused**: opening it would make SQLite create the other |
+| a `-journal` file (hot journal), or wal/shm files next to a rollback catalog | **refused** |
+| not a SQLite database | **refused** |
+
+After the look the dry run checks that no file appeared or vanished next to the catalog, and, for the immutable case (no lock held,
+so a writer could start meanwhile), that the database file's inode, size and mtime are unchanged; otherwise the report is discarded
+(exit 2, "stop the writers and repeat"). So the report is exact when the writers are stopped (the protocol for `--apply`, steps 3 and
+4, anyway); with a writer running it is either a valid SQLite snapshot (both files present) or refused. `--apply` is not restricted
+this way: it opens the catalog as a writer, with the writers stopped.
 
 ## Tests (`tests/test_resource_review_status.py`)
 
@@ -63,5 +81,12 @@ status (`approved`, `Selected`) refuses with no change; a file without the table
 the table's own indexes (one unique) and triggers (one append-only, one auditing) come back with their exact SQL, still work, and do
 not fire during the copy; a recreated trigger that differs rolls everything back; a view, another table's trigger, a foreign key or a
 look-alike table refuses with no byte changed (exit 1). A failing `integrity_check` or `foreign_key_check` rolls back (they run before
-`COMMIT`). Read-only dry run: only `mode=ro` connections; rollback-journal catalog, WAL catalog with an active writer (its unmerged
-rows are counted) and WAL catalog without one: no file appears and the catalog's bytes are unchanged; apply works on a WAL catalog.
+`COMMIT`). Exact legacy schema: the known table in four spellings migrates; fifteen others (extra column, with a default, generated
+column, table or column CHECK, UNIQUE, composite key, foreign key, nullable column, default, collation, `WITHOUT ROWID`, `STRICT`,
+another type, renamed column) are refused with no byte changed, by apply and dry run (exit 1); a table that gains a column just
+before the write lock is still refused inside the transaction; a refused schema never takes the write lock. Dry-run file sets:
+rollback-journal, WAL with an active writer (its unmerged rows are counted) and WAL without one: no file appears and the catalog's
+bytes are unchanged; **a WAL file without its `-shm`, a `-shm` without its `-wal`, a leftover `-journal`, stray wal files next to a
+rollback catalog and a non-database are refused (exit 2) with the directory and the file untouched**; a writer that starts during the
+look at an idle WAL catalog (creating `-wal`/`-shm`), or one that starts and finishes (checkpointing, leaving no file) voids the
+report, by the command line too; `--apply` still works on a file set the dry run refuses.

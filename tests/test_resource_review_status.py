@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import sqlite3
 import sys
 import tempfile
@@ -12,7 +13,7 @@ sys.path.insert(0, str(ROOT / 'tools'))
 import migrate_resource_catalog as tool   # noqa: E402
 from super_agent.knowledge import AccessContext, Scope   # noqa: E402
 from super_agent.resource_catalog import REVIEW_LABELS, REVIEW_STATUSES, ResourceCatalog   # noqa: E402
-from super_agent.resource_catalog_migration import migrate, open_readonly, schema_state   # noqa: E402
+from super_agent.resource_catalog_migration import UnsafeCatalog, dry_run, migrate, open_readonly, schema_state   # noqa: E402
 
 SCOPE = Scope('project', 'super-agent')
 CONTEXT = AccessContext('owner-local', 'installation-owner', frozenset([SCOPE]))
@@ -294,8 +295,9 @@ class ReadOnlyDryRunTests(Base):
         code, report = self.dry_run()
         self.assertEqual((code, report['counts']), (0, {'pending': 1, 'selected': 1}))
         self.assertEqual((self.listing(), self.path.read_bytes()), (listing, data))
-        db = open_readonly(self.path)
+        db, kind = open_readonly(self.path)
         try:
+            self.assertEqual(kind, 'readonly')
             with self.assertRaises(sqlite3.OperationalError):
                 db.execute("UPDATE resource_candidates SET state='pending'")
         finally:
@@ -322,6 +324,240 @@ class ReadOnlyDryRunTests(Base):
         self.assertEqual(tool.main(['--db', str(self.path), '--apply']), 0)
         self.assertEqual(schema_state(sqlite3.connect(self.path)), 'checked')
         self.assertEqual(len(self.rows()), 3)
+
+
+class ExactLegacySchemaTests(Base):
+    """The rebuild copies six columns; any other table would lose something silently, so it is refused before any change."""
+    BASE = ('id TEXT PRIMARY KEY, tenant TEXT NOT NULL, scope_kind TEXT NOT NULL, scope_id TEXT NOT NULL, '
+            'payload TEXT NOT NULL, state TEXT NOT NULL')
+
+    def table(self, definition, row='(?,?,?,?,?,?%s)', extra=''):
+        db = sqlite3.connect(self.path)
+        db.execute('CREATE TABLE resource_candidates (%s)' % definition)
+        db.execute('INSERT INTO resource_candidates VALUES ' + (row % extra), ('a' * 64, 'owner-local', 'project', 'super-agent', '{}', 'pending')
+                   + ((1,) if extra else ()))
+        db.commit()
+        db.close()
+
+    def test_the_known_legacy_table_is_accepted_in_any_spelling(self):
+        for number, definition in enumerate((
+                self.BASE, self.BASE.lower(), self.BASE.replace(', ', ',\n   '), '\n  ' + self.BASE.upper())):
+            with self.subTest(spelling=number):
+                if self.path.exists():
+                    self.path.unlink()
+                self.table(definition)
+                report = migrate(self.connection(), apply=True)
+                self.assertEqual((report['schema_problem'], report['applied']), (None, True))
+
+    def test_any_other_table_is_refused_with_no_change(self):
+        cases = {
+            'extra column': (self.BASE + ', notes TEXT', ',?'),
+            'extra column with default': (self.BASE + ", reviewed INTEGER DEFAULT 0", ',?'),
+            'generated column': (self.BASE + ', upper_state TEXT GENERATED ALWAYS AS (upper(state)) VIRTUAL', ''),
+            'table check': (self.BASE + ", CHECK(length(payload) < 100)", ''),
+            'column check': (self.BASE.replace('payload TEXT NOT NULL', "payload TEXT NOT NULL CHECK(payload != '')"), ''),
+            'unique': (self.BASE + ', UNIQUE(tenant, payload)', ''),
+            'composite key': (self.BASE.replace('id TEXT PRIMARY KEY', 'id TEXT').replace('state TEXT NOT NULL', 'state TEXT NOT NULL, '
+                                                                                  'PRIMARY KEY(id, tenant)'), ''),
+            'foreign key': (self.BASE + ', FOREIGN KEY(tenant) REFERENCES tenants(id)', ''),
+            'nullable column': (self.BASE.replace('payload TEXT NOT NULL', 'payload TEXT'), ''),
+            'column default': (self.BASE.replace("state TEXT NOT NULL", "state TEXT NOT NULL DEFAULT 'pending'"), ''),
+            'collation': (self.BASE.replace('tenant TEXT NOT NULL', 'tenant TEXT NOT NULL COLLATE NOCASE'), ''),
+            'without rowid': (self.BASE + ') WITHOUT ROWID', ''),
+            'strict': (self.BASE + ') STRICT', ''),
+            'another type': (self.BASE.replace('payload TEXT', 'payload BLOB'), ''),
+            'renamed column': (self.BASE.replace('scope_id', 'scope_identifier'), ''),
+        }
+        for name, (definition, extra) in cases.items():
+            with self.subTest(case=name):
+                if self.path.exists():
+                    self.path.unlink()
+                definition = definition[:-1] if definition.endswith(')') and 'WITHOUT' in definition or definition.endswith(') STRICT') \
+                    else definition
+                db = sqlite3.connect(self.path)
+                try:
+                    db.execute('CREATE TABLE resource_candidates (%s' % (definition if definition.rstrip().endswith(('ROWID', 'STRICT'))
+                                                                          else definition + ')'))
+                except sqlite3.Error:
+                    db.close()
+                    continue   # SQLite itself does not accept this spelling: nothing to refuse
+                db.close()
+                before = self.path.read_bytes()
+                report = migrate(self.connection(), apply=True)
+                self.assertFalse(report['applied'], name)
+                self.assertTrue(report['schema_problem'], name)
+                self.assertEqual(self.path.read_bytes(), before)
+                self.assertEqual(tool.main(['--db', str(self.path), '--apply']), 1)
+                self.assertEqual(tool.main(['--db', str(self.path)]), 1)   # the dry run says so too
+                self.assertEqual(self.path.read_bytes(), before)
+
+    def test_a_refused_schema_never_takes_the_write_lock(self):
+        db = sqlite3.connect(self.path)
+        db.execute('CREATE TABLE resource_candidates (%s, notes TEXT)' % self.BASE)
+        db.commit()
+        db.close()
+        real, statements = self.connection(), []
+
+        class Recording:
+            in_transaction = property(lambda self: real.in_transaction)
+
+            def execute(self, sql, *args):
+                statements.append(sql)
+                return real.execute(sql, *args)
+        report = migrate(Recording(), apply=True)
+        self.assertTrue(report['schema_problem'])
+        self.assertNotIn('BEGIN IMMEDIATE', statements)   # decided from reads alone
+
+    def test_the_refusal_happens_inside_the_transaction_too(self):
+        """If the table changes between the dry look and the write transaction, the rebuild still refuses."""
+        self.legacy(['pending'])
+        real = self.connection()
+        other = sqlite3.connect(self.path, isolation_level=None)
+        self.addCleanup(other.close)
+
+        class Racing:
+            in_transaction = property(lambda self: real.in_transaction)
+
+            def execute(self, sql, *args):
+                if sql == 'BEGIN IMMEDIATE':
+                    other.execute('ALTER TABLE resource_candidates ADD COLUMN notes TEXT')   # lands just before the write lock
+                return real.execute(sql, *args)
+        report = migrate(Racing(), apply=True)
+        self.assertFalse(report['applied'])
+        self.assertIn('notes', [row[1] for row in real.execute('PRAGMA table_info(resource_candidates)')])   # nothing was dropped
+
+
+class UnsafeFileSetTests(Base):
+    """A WAL catalog with only one of -wal and -shm, or a leftover journal, cannot be opened without SQLite creating or changing files:
+    the dry run refuses (exit 2) and leaves the directory exactly as it was."""
+
+    def wal_copy(self, keep):
+        """Copies of a WAL catalog made while its writer is active; `keep` is the subset of ('-wal', '-shm') copied along."""
+        source_dir = self.path.parent / 'live'
+        source_dir.mkdir()
+        live = source_dir / 'catalog.sqlite'
+        self.legacy([])
+        shutil.move(self.path, live)
+        writer = sqlite3.connect(live)
+        self.addCleanup(writer.close)
+        writer.execute('PRAGMA journal_mode=WAL')
+        writer.execute('PRAGMA wal_autocheckpoint=0')
+        for number, state in enumerate(['pending', 'selected']):
+            writer.execute('INSERT INTO resource_candidates VALUES (?,?,?,?,?,?)', ('%064x' % number, 'owner-local', 'project', 'x', '{}', state))
+        writer.commit()
+        target_dir = self.path.parent / 'copy'
+        target_dir.mkdir()
+        copy = target_dir / 'catalog.sqlite'
+        shutil.copy(live, copy)
+        for suffix in keep:
+            shutil.copy(str(live) + suffix, str(copy) + suffix)
+        return copy
+
+    def refused(self, copy):
+        listing, data = sorted(os.listdir(copy.parent)), copy.read_bytes()
+        from contextlib import redirect_stderr
+        import io
+        err = io.StringIO()
+        with redirect_stderr(err):
+            code = tool.main(['--db', str(copy)])
+        self.assertEqual(code, 2, err.getvalue())
+        self.assertIn('stop the writers', err.getvalue())
+        self.assertEqual((sorted(os.listdir(copy.parent)), copy.read_bytes()), (listing, data))   # nothing created, nothing changed
+        with self.assertRaises(UnsafeCatalog):
+            dry_run(copy)
+        with self.assertRaises(UnsafeCatalog):
+            open_readonly(copy)
+        self.assertEqual(sorted(os.listdir(copy.parent)), listing)
+
+    def test_a_wal_file_without_its_shm_is_refused(self):
+        copy = self.wal_copy(('-wal',))
+        self.assertEqual(sorted(os.listdir(copy.parent)), ['catalog.sqlite', 'catalog.sqlite-wal'])
+        self.refused(copy)
+
+    def test_a_shm_file_without_its_wal_is_refused(self):
+        copy = self.wal_copy(('-shm',))
+        self.assertEqual(sorted(os.listdir(copy.parent)), ['catalog.sqlite', 'catalog.sqlite-shm'])
+        self.refused(copy)
+
+    def test_both_files_are_read_without_creating_anything(self):
+        copy = self.wal_copy(('-wal', '-shm'))
+        listing = sorted(os.listdir(copy.parent))
+        self.assertEqual(dry_run(copy)['counts'], {'pending': 1, 'selected': 1})
+        self.assertEqual(sorted(os.listdir(copy.parent)), listing)
+
+    def test_a_leftover_journal_is_refused(self):
+        self.legacy(['pending'])
+        Path(str(self.path) + '-journal').write_bytes(b'hot journal of a writer that died')
+        self.refused(self.path)
+
+    def test_a_rollback_catalog_with_stray_wal_files_is_refused(self):
+        self.legacy(['pending'])
+        Path(str(self.path) + '-wal').write_bytes(b'')
+        self.refused(self.path)
+
+    def test_something_that_is_not_a_database_is_refused(self):
+        self.path.write_bytes(b'not a database' * 20)
+        with self.assertRaises(UnsafeCatalog):
+            open_readonly(self.path)
+        self.assertEqual(tool.main(['--db', str(self.path)]), 2)
+
+    def idle_wal_catalog_and_a_writer_that_starts_late(self):
+        """An idle WAL catalog (no -wal, no -shm: opened immutable, which ignores locks) and a patched look during which a service
+        starts, creates -wal/-shm and writes."""
+        from unittest import mock
+        self.legacy([])
+        writer = sqlite3.connect(self.path)
+        writer.execute('PRAGMA journal_mode=WAL')
+        writer.close()
+        self.assertEqual(os.listdir(self.path.parent), ['catalog.sqlite'])
+        real_migrate, late = migrate, []
+
+        def migrate_while_a_writer_starts(db, **kwargs):
+            late.append(sqlite3.connect(self.path))
+            late[-1].execute('PRAGMA journal_mode=WAL')
+            late[-1].execute("INSERT INTO resource_candidates VALUES (?,'t','project','s','{}','pending')", ('late%d' % len(late),))
+            late[-1].commit()
+            return real_migrate(db, **kwargs)
+        self.addCleanup(lambda: [c.close() for c in late])
+        return mock.patch('super_agent.resource_catalog_migration.migrate', migrate_while_a_writer_starts)
+
+    def test_a_writer_that_starts_during_the_look_at_an_idle_wal_catalog_voids_the_report(self):
+        with self.idle_wal_catalog_and_a_writer_that_starts_late():
+            with self.assertRaises(UnsafeCatalog):
+                dry_run(self.path)
+
+    def test_a_writer_that_finishes_during_the_look_leaves_no_new_file_but_still_voids_the_report(self):
+        """It started and stopped inside the look: its -wal/-shm are gone again, but the database file was checkpointed under us."""
+        from unittest import mock
+        self.legacy([])
+        writer = sqlite3.connect(self.path)
+        writer.execute('PRAGMA journal_mode=WAL')
+        writer.close()
+        real_migrate = migrate
+
+        def migrate_while_a_short_writer_runs(db, **kwargs):
+            quick = sqlite3.connect(self.path)
+            quick.execute("INSERT INTO resource_candidates VALUES ('quick','t','project','s','{}','pending')")
+            quick.commit()
+            quick.close()   # the last connection checkpoints into the main file and removes -wal and -shm
+            return real_migrate(db, **kwargs)
+        with mock.patch('super_agent.resource_catalog_migration.migrate', migrate_while_a_short_writer_runs):
+            with self.assertRaisesRegex(UnsafeCatalog, 'changed during the dry run'):
+                dry_run(self.path)
+        self.assertEqual(os.listdir(self.path.parent), ['catalog.sqlite'])
+
+    def test_the_command_line_refuses_such_a_report_too(self):
+        from contextlib import redirect_stderr
+        import io
+        err = io.StringIO()
+        with self.idle_wal_catalog_and_a_writer_that_starts_late(), redirect_stderr(err):
+            self.assertEqual(tool.main(['--db', str(self.path)]), 2)
+        self.assertIn('files appeared or vanished', err.getvalue())   # the refusal itself, not an unrelated error
+
+    def test_the_apply_step_is_not_affected_by_the_dry_run_rules(self):
+        copy = self.wal_copy(('-wal',))   # a file set the dry run refuses: --apply opens the catalog normally, as a writer
+        self.assertEqual(tool.main(['--db', str(copy), '--apply']), 0)
+        self.assertEqual(schema_state(sqlite3.connect(copy)), 'checked')
 
 
 if __name__ == '__main__':

@@ -4,6 +4,11 @@ Older catalogs created resource_candidates with a free-text `state`. This rebuil
 CHECK(state IN ('pending','selected','rejected','deferred')) inside one write transaction, copying every row unchanged. It refuses if
 any row has another value (nothing is guessed or rewritten), and it is idempotent. Dry run by default.
 
+Only the exact legacy table is rebuilt: its CREATE statement must be, ignoring case and white space, the one older catalogs created
+(six columns, `id` the primary key, the other five NOT NULL, nothing else: no extra column, CHECK, foreign key, default, UNIQUE,
+generated column, WITHOUT ROWID or STRICT). Any other table is refused before anything changes, because the rebuild copies exactly
+those six columns and would silently drop anything more.
+
 Objects that depend on the table: its own indexes and triggers are recreated from their original SQL after the rebuild and compared
 with it; anything else that names the table (a view, another table's trigger or foreign key, any other schema entry) makes the
 migration refuse before it changes anything. PRAGMA integrity_check and foreign_key_check run inside the transaction, before COMMIT.
@@ -17,6 +22,25 @@ from .resource_catalog import CANDIDATES_TABLE, REVIEW_STATUSES
 COLUMNS = 'id,tenant,scope_kind,scope_id,payload,state'
 TABLE = 'resource_candidates'
 AUTOINDEX = 'sqlite_autoindex_resource_candidates_1'   # the PRIMARY KEY's own index, rebuilt with the table
+LEGACY_SQL = ('CREATE TABLE resource_candidates (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, scope_kind TEXT NOT NULL, '
+              'scope_id TEXT NOT NULL, payload TEXT NOT NULL, state TEXT NOT NULL)')
+
+
+class UnsafeCatalog(ValueError):
+    """The catalog's files are in a state in which a read-only look could create or change files, or it changed during the look."""
+
+
+def _squash(sql):
+    return ''.join((sql or '').lower().split())
+
+
+def legacy_schema_problem(db):
+    """None when resource_candidates is exactly the legacy table the rebuild knows; else why it is not (nothing is guessed)."""
+    row = db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='resource_candidates'").fetchone()
+    sql = None if row is None else row[0]
+    if _squash(sql).replace('createtableifnotexists', 'createtable') != _squash(LEGACY_SQL):
+        return 'the table is not the exact legacy definition (an extra column, constraint or option would be lost by the rebuild)'
+    return None
 
 
 def schema_state(db):
@@ -44,19 +68,71 @@ def dependents(db):
     return kept, refused
 
 
-def open_readonly(path):
-    """A connection for the dry run that cannot write and creates no file next to the catalog.
+def _entries(path):
+    """The catalog's own files that exist next to it: -journal, -wal, -shm."""
+    return {suffix for suffix in ('-journal', '-wal', '-shm') if os.path.exists(str(path) + suffix)}
 
-    mode=ro alone still creates -wal/-shm for a WAL database whose writer is gone; such a database (WAL mode, no -wal file, so no
-    active writer and no unmerged changes) is opened immutable instead. With a -wal file present (a writer is or was active), mode=ro
-    reads its committed changes through the existing -shm."""
+
+def _fingerprint(path):
+    result = {}
+    for name in (str(path), str(path) + '-journal', str(path) + '-wal', str(path) + '-shm'):
+        try:
+            info = os.stat(name)
+            result[name] = (info.st_ino, info.st_size, info.st_mtime_ns)
+        except FileNotFoundError:
+            result[name] = None
+    return result
+
+
+def open_readonly(path):
+    """A connection for the dry run, or UnsafeCatalog. It can never write the catalog and it never creates a file.
+
+    Only these file sets are opened: (a) a rollback-journal catalog with no -journal file (a -journal file is a hot journal that a
+    reader cannot roll back); (b) a WAL catalog with neither -wal nor -shm (no writer; opened immutable, so SQLite creates nothing);
+    (c) a WAL catalog with both -wal and -shm (a writer is or was active; read-only through them, which creates nothing). A WAL
+    catalog with only one of -wal and -shm is refused: opening it read-only would make SQLite create the other. Stop the writers and
+    check the catalog with the backup tool first (docs/resource-review-status.md). Returns (connection, kind) where kind
+    'immutable' means the result is exact only if nothing changed during the look (check it with dry_run)."""
     path = Path(os.path.realpath(path))
     with open(path, 'rb') as stream:
         header = stream.read(100)
-    wal_mode = len(header) == 100 and header[:16] == b'SQLite format 3\x00' and header[18] == 2 and header[19] == 2
-    immutable = wal_mode and not os.path.exists(str(path) + '-wal')
-    return sqlite3.connect(path.as_uri() + ('?mode=ro&immutable=1' if immutable else '?mode=ro'), uri=True,
-                           isolation_level=None, timeout=30)
+    if len(header) != 100 or header[:16] != b'SQLite format 3\x00':
+        raise UnsafeCatalog('not a SQLite database')
+    present = _entries(path)
+    wal_mode = header[18] == 2 and header[19] == 2
+    if not wal_mode:
+        if '-journal' in present or '-wal' in present or '-shm' in present:
+            raise UnsafeCatalog('a rollback-journal catalog with leftover journal, wal or shm files: stop the writers first')
+        kind = 'readonly'
+        uri = path.as_uri() + '?mode=ro'
+    elif present == set():
+        kind = 'immutable'
+        uri = path.as_uri() + '?mode=ro&immutable=1'
+    elif present == {'-wal', '-shm'}:
+        kind = 'readonly'
+        uri = path.as_uri() + '?mode=ro'
+    else:
+        raise UnsafeCatalog('a WAL catalog with %s but not both -wal and -shm: opening it would create files; stop the writers first'
+                            % ' and '.join(sorted(present)) if present else 'unexpected file set')
+    return sqlite3.connect(uri, uri=True, isolation_level=None, timeout=30), kind
+
+
+def dry_run(path):
+    """The report of migrate(apply=False) on a catalog opened by open_readonly, verified: no file appeared or vanished, and (for an
+    immutable open, which ignores locking) the files did not change meanwhile. UnsafeCatalog otherwise."""
+    path = Path(os.path.realpath(path))
+    before_names = sorted(os.listdir(path.parent))
+    before = _fingerprint(path)
+    db, kind = open_readonly(path)
+    try:
+        report = migrate(db)
+    finally:
+        db.close()
+    if sorted(os.listdir(path.parent)) != before_names:
+        raise UnsafeCatalog('files appeared or vanished next to the catalog during the dry run; stop the writers and repeat')
+    if kind == 'immutable' and _fingerprint(path) != before:
+        raise UnsafeCatalog('the catalog changed during the dry run (a writer started); stop the writers and repeat')
+    return report
 
 
 def migrate(db, *, apply=False):
@@ -64,21 +140,25 @@ def migrate(db, *, apply=False):
     if db.in_transaction:
         raise ValueError('the migration owns its transaction')
     before = schema_state(db)
-    report = {'schema_before': before, 'counts': {}, 'invalid': {}, 'kept_objects': [], 'refused_objects': [], 'applied': False}
+    report = {'schema_before': before, 'counts': {}, 'invalid': {}, 'kept_objects': [], 'refused_objects': [], 'applied': False,
+              'schema_problem': None}
     if before == 'missing':
         return report
+    if before == 'unchecked':
+        report['schema_problem'] = legacy_schema_problem(db)
     rows = db.execute('SELECT state,count(*) FROM resource_candidates GROUP BY state').fetchall()
     report['counts'] = {state: count for state, count in rows if state in REVIEW_STATUSES}
     report['invalid'] = {repr(state): count for state, count in rows if state not in REVIEW_STATUSES}
     kept, refused = dependents(db)
     report['kept_objects'] = [{'type': kind, 'name': name} for kind, name, _ in kept]
     report['refused_objects'] = refused
-    if before == 'checked' or report['invalid'] or refused or not apply:
+    if before == 'checked' or report['invalid'] or refused or report['schema_problem'] or not apply:
         return report
     total = sum(count for _, count in rows)
     db.execute('BEGIN IMMEDIATE')
     try:
-        if schema_state(db) != 'unchecked' or dependents(db) != (kept, refused):   # someone else changed it in between
+        if (schema_state(db) != 'unchecked' or legacy_schema_problem(db) is not None
+                or dependents(db) != (kept, refused)):   # someone else changed it in between
             db.execute('ROLLBACK')
             return report
         db.execute('ALTER TABLE resource_candidates RENAME TO resource_candidates_legacy')   # its indexes and triggers move along
