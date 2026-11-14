@@ -62,7 +62,10 @@ Validation (all must hold, otherwise `control_unavailable`):
   (UTC, from an injectable clock; a `granted_at` in the future refuses).
 - `sources` has 1 to 5 entries, `command_ids` has 1 to 20 distinct strings (1 to 256 characters). Both lists are
   explicit: there is no wildcard and no "all".
-- The document is JSON of limited size and depth; a boolean is a boolean, not `0/1`.
+- The document is JSON of limited size and depth; a boolean is a boolean, not `0/1`. It is parsed strictly (`planning_hold.strict_json`):
+  valid UTF-8 without a byte order mark, no duplicate key at any level (the last one would otherwise silently win), no `NaN`/`Infinity`,
+  no number that overflows to infinity, nothing after the value, and the whole file as `fstat` saw it.
+- `command_ids` is validated before anything builds a set from it or checks a send or answer entry against it.
 
 Why exact command IDs: it matches the existing `deliver-once --command-id` rule (explicit, all-or-nothing selection),
 bounds the effect of one authorization by construction (at most 20 claims) and makes the audit unambiguous.
@@ -92,7 +95,7 @@ the classification above, for checking before and after a change.
 code gate, the window, the source and the command ID. 4. Load the row; same `claim_id` on an already claimed row
 returns it (no new write); a different key is refused as before. 5. Update the row, insert the audit event
 `planning_claimed` and one ledger row. 6. **Read the control file again.** If it no longer validates to an
-authorization with the same `id` that still names this command, roll back and refuse (`revoked`). 7. Commit.
+authorization with the same `id` that still names this command and this source, roll back and refuse (`revoked`). 7. Commit.
 
 Ledger: a new table `planning_claim_authorizations(task_id PRIMARY KEY, command_id, authorization_id, claimed_at)`,
 created with `CREATE TABLE IF NOT EXISTS`. It is additive; HOLD-only code ignores it.
