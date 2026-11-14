@@ -85,7 +85,14 @@ Transitions of the control document are made by an operator replacing `control.j
 same directory, then rename) **while holding the exclusive control lock**:
 `flock --exclusive --timeout 30 <dir>/control.lock mv <dir>/control.json.new <dir>/control.json`. Consumers that must be linearized
 with the change (answer consumption, RUN v3) hold the shared lock until their commit (`super_agent/control_lock.py`); the lock file
-(0600, owner) must exist for them. This repository ships no tool that writes a RUN document: the way to grant is deliberately
+(0600, owner) must exist for them. **One directory identity:** a consumer pins the control directory by descriptor (from `/`, no symlink
+at any level), opens `control.lock` relative to it, and reads `control.json` through the same descriptor while it holds the lock; if
+the path stops leading to that directory the read refuses (`control_unavailable`), so the old directory's lock is never combined with
+a new directory's document. A writer pins the same way and, once it holds the exclusive lock, writes nothing if the path no longer
+leads to the directory it locked. Replacing the *directory* is a change like any other: do it under the exclusive lock of the
+directory in force. Replacing it without that lock is outside the protocol; it is detected at the next read, but a consumption
+already past its read cannot be ordered against it. With no control directory configured a consumer refuses with the caller's own
+refusal type. This repository ships no tool that writes a RUN document: the way to grant is deliberately
 manual and outside the code. A read-only `python -m super_agent.planning_hold --control-dir DIR [--run-protocol]` prints
 the classification above, for checking before and after a change.
 

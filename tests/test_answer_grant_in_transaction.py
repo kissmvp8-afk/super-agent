@@ -5,14 +5,19 @@ until their COMMIT; a writer replaces the control document under the EXCLUSIVE l
 (the consumption refuses, nothing is written) or waits until the consumption's commit is durable (the consumption is ordered before
 it). The final check names the card, the tenant, the operator AND the installation's decision chat.
 """
+import os
+from pathlib import Path
+import tempfile
 import threading
 import time
 import unittest
 
 from tests import test_planning_identity as identity_fixture
 from tests.historical_planning_fixture import historical_answer_control
-from tests.run_control import HOLD, answer_grant, authorize_v3, write_control
+from tests.run_control import HOLD, answer_grant, authorize, authorize_v3, write_control
 from super_agent import control_lock
+from super_agent.command_inbox import Source
+from super_agent.planning_hold import PlanningHoldDenied, require_planning_consumption
 from super_agent.first_module import PlanningClaimPaused, PlanningError
 from super_agent.planning_identity import PlanningIdentityBridge
 
@@ -143,6 +148,116 @@ class AnswerGrantLinearizationTests(unittest.TestCase):
                     pass
         with control_lock.exclusive(self.intake.control_dir, timeout=1):   # and it can once the consumer is done
             pass
+
+
+class DirectoryIdentityTests(unittest.TestCase):
+    """The lock and the read are on one directory: replacing the directory behind a held lock can never pair the old directory's
+    lock with the new directory's document (super_agent/control_lock.py, "One directory identity")."""
+    OWNER = Source('tenant', 'app', 'chat', 'owner')
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.base = Path(temporary.name).resolve()
+        self.control = self.base / 'control'
+        authorize(self.control, ['cmd'], [self.OWNER])
+
+    def consume(self):
+        return require_planning_consumption(self.control, command_id='cmd', run_protocol=True)
+
+    def replace_directory(self, document=None):
+        """What an operator who skips the lock does: rename the directory away and put another one, with its own lock, in its place."""
+        os.rename(self.control, self.base / 'control.old')
+        if document is None:
+            authorize(self.control, ['cmd'], [self.OWNER])
+        else:
+            os.makedirs(self.control)
+            write_control(self.control, document)
+
+    def test_without_a_replacement_the_locked_read_works(self):
+        with control_lock.shared(self.control):
+            self.assertEqual(self.consume().id, 'auth-test')
+
+    def test_replacing_the_directory_behind_the_lock_refuses_the_read(self):
+        with control_lock.shared(self.control):
+            self.replace_directory()   # the new directory holds an authorization too: it must not be read under the old lock
+            with self.assertRaises(PlanningHoldDenied) as caught:
+                self.consume()
+        self.assertEqual(caught.exception.reason, 'control_unavailable')
+
+    def test_the_old_directory_is_not_read_through_the_new_path_either(self):
+        with control_lock.shared(self.control):
+            self.replace_directory(HOLD)   # a revocation written into the replacement directory
+            with self.assertRaises(PlanningHoldDenied):
+                self.consume()   # refused as unavailable: not the old document, not the new one
+
+    def test_a_replacement_before_the_lock_is_locked_and_read_consistently(self):
+        self.replace_directory()
+        with control_lock.shared(self.control):
+            self.assertEqual(self.consume().id, 'auth-test')   # both lock and read are on the new directory
+
+    def test_the_read_goes_through_the_pinned_descriptor(self):
+        """Even a rename-and-restore of the same directory is the same inode, so it reads; a different inode never does."""
+        with control_lock.shared(self.control):
+            os.rename(self.control, self.base / 'moved')
+            with self.assertRaises(PlanningHoldDenied):
+                self.consume()   # the path leads nowhere
+            os.rename(self.base / 'moved', self.control)
+            self.assertEqual(self.consume().id, 'auth-test')
+
+    def test_a_writer_that_waited_on_a_replaced_directory_writes_nothing(self):
+        outcome = {}
+
+        def writer():
+            try:
+                write_control(self.control, HOLD)
+                outcome['wrote'] = True
+            except PlanningHoldDenied as error:
+                outcome['refused'] = error.reason
+        with control_lock.shared(self.control):
+            thread = threading.Thread(target=writer)
+            thread.start()
+            time.sleep(0.3)
+            self.assertTrue(thread.is_alive())   # waiting on the old directory's lock
+            self.replace_directory()
+        thread.join(10)
+        self.assertEqual(outcome, {'refused': 'control_unavailable'})
+        self.assertEqual(self.consume().id, 'auth-test')   # the replacement's document is untouched (not HOLD)
+
+    def test_a_symlink_at_any_level_of_the_control_path_refuses(self):
+        link = self.base / 'link'
+        link.symlink_to(self.control)
+        parent = self.base / 'parent'
+        parent.symlink_to(self.base)
+        for path in (link, parent / 'control'):
+            with self.subTest(path=str(path)), self.assertRaises(PlanningHoldDenied) as caught:
+                with control_lock.shared(path):
+                    self.fail('the lock must not be taken through a link')
+            self.assertEqual(caught.exception.reason, 'control_unavailable')
+            with self.subTest(writer=str(path)), self.assertRaises(OSError):
+                with control_lock.exclusive(path, timeout=0.2):
+                    self.fail('the writer must not lock through a link')
+
+    def test_no_control_directory_raises_the_callers_refusal(self):
+        for refusal in (PlanningClaimPaused, PlanningHoldDenied):
+            with self.subTest(refusal=refusal.__name__), self.assertRaises(refusal) as caught:
+                with control_lock.shared(None, refusal=refusal):
+                    self.fail('no lock without a directory')
+            self.assertEqual(caught.exception.reason, 'control_unavailable')
+        with self.assertRaises(PlanningHoldDenied):
+            with control_lock.exclusive(None):
+                pass
+        self.assertFalse(control_lock.holding(None))
+
+    def test_the_anchor_is_released_with_the_lock(self):
+        from super_agent.planning_hold import _anchors
+        with control_lock.shared(self.control):
+            self.assertTrue(_anchors.pinned)
+            with control_lock.shared(self.control):   # nested: same anchor, no second lock
+                self.assertEqual(len(_anchors.pinned), 1)
+            self.assertTrue(_anchors.pinned)
+        self.assertEqual(_anchors.pinned, {})
+        self.assertEqual(self.consume().id, 'auth-test')   # outside the lock the path read still works
 
 
 if __name__ == '__main__':

@@ -16,6 +16,7 @@ from pathlib import Path
 import re
 import stat
 import sys
+import threading
 import time
 
 
@@ -76,10 +77,31 @@ class RunAuthorization:
     answers: frozenset = frozenset()
 
 
+class _Anchors(threading.local):
+    """Control directories this thread has pinned by descriptor while it holds their shared control lock (super_agent/control_lock.py).
+    key (the path as text) -> (directory fd, (st_dev, st_ino)). While an anchor exists, the control document is read THROUGH that
+    descriptor, so the lock and the read are on the same directory, not on whatever the path leads to by then."""
+    def __init__(self):
+        self.pinned={}
+
+
+_anchors=_Anchors()
+
+
 def _read_document(root):
-    root=Path(root);s=root.lstat()
-    if not stat.S_ISDIR(s.st_mode) or s.st_uid!=os.geteuid() or stat.S_IMODE(s.st_mode)!=0o700:raise ValueError()
-    fd=os.open(root/'control.json',os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+    anchor=_anchors.pinned.get(str(Path(root)))
+    if anchor is not None:
+        directory,identity=anchor
+        s=os.fstat(directory)
+        # The path must still lead to the directory that was locked; if it was replaced behind the lock, nothing is read.
+        now=os.lstat(root)
+        if (s.st_dev,s.st_ino)!=identity or (now.st_dev,now.st_ino)!=identity:raise ValueError()
+        if not stat.S_ISDIR(s.st_mode) or s.st_uid!=os.geteuid() or stat.S_IMODE(s.st_mode)!=0o700:raise ValueError()
+        fd=os.open('control.json',os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC,dir_fd=directory)
+    else:
+        root=Path(root);s=root.lstat()
+        if not stat.S_ISDIR(s.st_mode) or s.st_uid!=os.geteuid() or stat.S_IMODE(s.st_mode)!=0o700:raise ValueError()
+        fd=os.open(root/'control.json',os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
     try:
         s=os.fstat(fd)
         if not stat.S_ISREG(s.st_mode) or s.st_uid!=os.geteuid() or stat.S_IMODE(s.st_mode)!=0o600 or not 0<s.st_size<4096:raise ValueError()

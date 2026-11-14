@@ -123,8 +123,11 @@ document and the driver only reading it; v1 and v2 documents still refuse listen
   entirely before the read (the consumption refuses, nothing is written) or after the commit (it waits; the consumption is ordered
   before it). There is no window between a last read and a commit, and no second read is needed. The check names the card (digest),
   the tenant, the operator **and the installation's decision chat** (`decision_chat`, passed by `AthenaPlanningAssembly`); a bridge
-  without it consumes nothing. Without the lock file, consumption refuses (`control_unavailable`). Tests:
-  `tests/test_answer_grant_in_transaction.py`.
+  without it consumes nothing. Without the lock file, consumption refuses (`control_unavailable`). The lock and the read share one
+  directory identity (pinned descriptor; see `docs/planning-run-protocol.md`, section 4): replacing the directory behind a held lock
+  refuses the read, and a writer that waited on a replaced directory writes nothing. Tests: `tests/test_answer_grant_in_transaction.py`
+  (`DirectoryIdentityTests`: replacement behind the lock with an authorizing or a revoking replacement, replacement before the lock,
+  waiting writer, symlinks at any level, no control directory).
 - **Always required.** Like the send, the answer is required in every configuration: with the gates off (every deployed entry) every
   click is dropped and `resume_once` refuses. Production sends no card and accepts no answer until a reviewed change turns the gates on.
 - **Gates.** `PlanningIntake(listen_protocol=True)` needs `send_protocol=True` (a constructor error otherwise); a v3 document is read
