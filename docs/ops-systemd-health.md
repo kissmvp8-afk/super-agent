@@ -46,6 +46,10 @@ the file's device and inode, so the check never takes, tests or releases a lock.
 | `max_restarts` | integer 0–1000 (not a string, boolean or float) |
 | `locks` | a list (≤ 20) of absolute paths |
 
+**The status file** is opened once with `O_NOFOLLOW` (a symlink is refused, even to a good file) and `O_NONBLOCK` (a FIFO cannot hang
+the check), then checked on the descriptor (regular file, owned by this user or root, at most 4096 bytes) and read at most one byte
+past that limit; a directory, device, oversized, odd or non-UTF-8 file is "status unreadable/too large", never a crash or a hang.
+
 The JSON itself must be strict (no duplicate keys, no `NaN`), UTF-8, and not nested pathologically.
 
 Suggested use: run it from a timer every 5 minutes, and only report (mail, chat). It must not restart anything by itself:

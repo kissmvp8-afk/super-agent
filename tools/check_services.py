@@ -23,6 +23,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import sys
 import time
@@ -181,15 +182,28 @@ def http_ok(url, timeout=3):
 
 
 def status_fresh(path, max_age, now=None):
-    """The planning entry's status.json: fresh and HOLD. Reads only that small file (no authorization data is in it)."""
+    """The planning entry's status.json: fresh and HOLD. Reads only that small file (no authorization data is in it).
+    Opened once with O_NOFOLLOW (a link is refused) and O_NONBLOCK (a FIFO cannot hang the check); the descriptor is checked
+    (regular file, owned by this user or root, at most 4096 bytes) and read at most one byte past the limit."""
     now = time.time() if now is None else now
     try:
-        info = os.stat(path, follow_symlinks=False)
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError:
+        return False, 'status unreadable'
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid not in (0, os.geteuid()):
+            return False, 'status is not a regular file of this user'
         if info.st_size > 4096:
             return False, 'status file too large'
-        value = json.loads(Path(path).read_text(encoding='utf-8'))
-    except (OSError, ValueError):
+        raw = os.read(fd, 4097)
+        if len(raw) > 4096:
+            return False, 'status file too large'
+        value = json.loads(raw.decode('utf-8'))
+    except (OSError, ValueError, RecursionError):
         return False, 'status unreadable'
+    finally:
+        os.close(fd)
     age = now - info.st_mtime
     if not 0 <= age <= max_age:
         return False, 'status %d s old (limit %d)' % (age, max_age)

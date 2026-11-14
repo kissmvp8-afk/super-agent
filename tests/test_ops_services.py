@@ -10,6 +10,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
@@ -159,6 +160,53 @@ class HttpAndStatusTests(unittest.TestCase):
             path.write_text(json.dumps({'mode': 'run'}))
             self.assertEqual(health.status_fresh(path, 120, now=path.stat().st_mtime)[1], 'status not hold')
             self.assertEqual(health.status_fresh(Path(directory) / 'missing.json', 120)[1], 'status unreadable')
+
+
+class StatusFileOpenTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.dir = Path(temporary.name)
+        self.path = self.dir / 'status.json'
+
+    def test_a_symlink_is_refused_even_to_a_good_file(self):
+        good = self.dir / 'good.json'
+        good.write_text(json.dumps({'mode': 'hold'}))
+        self.path.symlink_to(good)
+        self.assertEqual(health.status_fresh(self.path, 120, now=good.stat().st_mtime), (False, 'status unreadable'))
+
+    def test_a_fifo_cannot_hang_the_check(self):
+        os.mkfifo(self.path)
+        self.assertEqual(health.status_fresh(self.path, 120)[0], False)   # returns at once: opened O_NONBLOCK, then not a regular file
+
+    def test_a_directory_and_a_device_are_refused(self):
+        self.path.mkdir()
+        self.assertFalse(health.status_fresh(self.path, 120)[0])
+        self.assertFalse(health.status_fresh('/dev/null', 120)[0])
+
+    def test_the_read_is_bounded_whatever_stat_said(self):
+        self.path.write_text(json.dumps({'mode': 'hold', 'pad': 'x' * 5000}))
+        self.assertEqual(health.status_fresh(self.path, 120, now=self.path.stat().st_mtime), (False, 'status file too large'))
+        # a file that grows after fstat: the size seen is small, the read is not
+        real = os.fstat
+
+        class Small:
+            def __init__(self, info):
+                self.__dict__.update({k: getattr(info, k) for k in dir(info) if k.startswith('st_')})
+                self.st_size = 10
+        with mock.patch.object(health.os, 'fstat', lambda fd: Small(real(fd))):
+            self.path.write_text(json.dumps({'mode': 'hold', 'pad': 'x' * 5000}))
+            self.assertEqual(health.status_fresh(self.path, 120, now=self.path.stat().st_mtime), (False, 'status file too large'))
+
+    def test_nested_or_odd_json_is_refused_not_a_crash(self):
+        for text in ('[' * 2000 + ']' * 2000, '[' * 4000, '{"mode": ' + '[' * 1500 + ']' * 1500 + '}', 'null', '\xff', ''):
+            with self.subTest(text=text[:12]):
+                self.path.write_bytes(text.encode('latin-1'))
+                self.assertFalse(health.status_fresh(self.path, 120, now=self.path.stat().st_mtime)[0])
+
+    def test_a_good_file_still_passes(self):
+        self.path.write_text(json.dumps({'mode': 'hold', 'hub_online': True}))
+        self.assertTrue(health.status_fresh(self.path, 120, now=self.path.stat().st_mtime + 5)[0])
 
 
 class WholeTests(unittest.TestCase):
