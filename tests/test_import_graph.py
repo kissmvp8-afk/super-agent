@@ -92,6 +92,28 @@ class DetectsEveryKindOfPathTests(unittest.TestCase):
         found = import_graph.report(root)['test_only_reached']
         self.assertEqual(sorted(f['reaches'] for f in found), ['tests/__init__.py', 'tests/run_control.py'])
 
+    def test_a_missing_last_module_still_runs_the_parent_packages(self):
+        root = self.repository(**{
+            'tools/helpers/__init__.py': 'from runtimes.resource_review import rehearsal_support\n',
+            'tools/run_missing.py': 'import helpers.missing\n',
+            'tools/run_missing_from.py': 'from helpers.missing import X\n',
+            'tools/run_deeper.py': 'import helpers.deeper.missing\n'})
+        reached = self.reached(root)
+        for program in ('tools/run_missing.py', 'tools/run_missing_from.py', 'tools/run_deeper.py'):
+            self.assertIn(program, reached)
+        graph, _, _, _ = import_graph.build(root)
+        self.assertEqual(graph['tools/run_missing.py'], ['tools/helpers/__init__.py'])
+
+    def test_a_missing_module_under_a_test_package_reaches_its_init(self):
+        root = self.repository(**{'super_agent/thing.py': 'import tests.missing\n'})
+        found = import_graph.report(root)['test_only_reached']
+        self.assertEqual([(f['entry'], f['reaches']) for f in found], [('super_agent/thing.py', 'tests/__init__.py')])
+
+    def test_a_name_that_is_not_in_the_repository_adds_no_edge(self):
+        root = self.repository(**{'tools/run_other.py': 'import notthere.sub\nimport json.decoder\n'})
+        graph, _, _, _ = import_graph.build(root)
+        self.assertEqual(graph['tools/run_other.py'], [])
+
     def test_a_clean_tree_reaches_nothing(self):
         root = self.repository(**{'runtimes/resource_review/driver.py': 'import json\n'})
         self.assertEqual(import_graph.report(root)['test_only_reached'], [])
@@ -125,12 +147,72 @@ class DynamicImportTests(unittest.TestCase):
             'spec': "import importlib.util\nimportlib.util.spec_from_file_location('x', '/tmp/x.py')\n",
             'util alias': "from importlib import util as u\nu.spec_from_file_location('x', '/tmp/x.py')\n",
             'inside a function': "def later():\n    from importlib import import_module\n    return import_module('x')\n",
+            'annotated assignment': "import importlib\nload: object = importlib.import_module\nload('x')\n",
+            'annotated assignment, chained': "import importlib\nload: object = importlib.import_module\nother: object = load\nother('x')\n",
+            'walrus': "import importlib\nif (load := importlib.import_module):\n    load('x')\n",
+            'tuple assignment': "import importlib\nload, other = importlib.import_module, 5\nload('x')\n",
+            'class attribute': "import importlib\nclass A:\n    load = importlib.import_module\n    def go(self):\n        return self.load('x')\n",
         }
         for name, text in forms.items():
             with self.subTest(form=name):
                 result, problems = self.sites(text)
                 self.assertEqual(len(result['dynamic_imports'].get('tools/load.py', [])), 1, result['dynamic_imports'])
+                # one site, and it is the CALL (an alias that is not understood would leave only a reference to the loader)
+                self.assertEqual([site['kind'] for site in result['dynamic_imports']['tools/load.py']], ['call'])
                 self.assertEqual([p['problem'] for p in problems], ['dynamic_import_unreviewed'])
+
+    def test_a_loader_used_as_a_value_is_a_site_too(self):
+        forms = {
+            'passed to map': "import importlib\nlist(map(importlib.import_module, ['x']))\n",
+            'stored in a list': "import importlib\nhandlers = [importlib.import_module]\n",
+            'stored in a dict': "from importlib import import_module\nhandlers = {'a': import_module}\n",
+            'returned': "import importlib\ndef pick():\n    return importlib.import_module\n",
+            'default argument': "import importlib\ndef go(load=importlib.import_module):\n    return load('x')\n",
+            'builtin as a value': "handlers = (__import__,)\n",
+        }
+        for name, text in forms.items():
+            with self.subTest(form=name):
+                result, problems = self.sites(text)
+                kinds = [site['kind'] for site in result['dynamic_imports'].get('tools/load.py', [])]
+                self.assertIn('reference', kinds, result['dynamic_imports'])
+                self.assertTrue(problems)
+        # binding a loader to a name is not a site by itself; the calls of that name are
+        result, _ = self.sites("import importlib\nload = importlib.import_module\nload('x')\n")
+        self.assertEqual([site['kind'] for site in result['dynamic_imports']['tools/load.py']], ['call'])
+
+    def test_the_target_of_spec_from_file_location_is_its_location(self):
+        cases = {
+            "import importlib.util\nimportlib.util.spec_from_file_location('name', '/tmp/where.py')\n": "'/tmp/where.py'",
+            "import importlib.util\nimportlib.util.spec_from_file_location('name', location=place)\n": 'place',
+            "import importlib.util\nimportlib.util.spec_from_file_location(name='n', location=place)\n": 'place',
+            "import importlib.util as u\nspec = u.spec_from_file_location\nspec('name', where)\n": 'where',
+            "import runpy\nrunpy.run_path('/tmp/a.py')\n": "'/tmp/a.py'",
+            "import runpy\nrunpy.run_module(mod_name='pkg.mod')\n": "'pkg.mod'",
+            "import importlib\nimportlib.import_module(name='pkg')\n": "'pkg'",
+        }
+        for text, target in cases.items():
+            with self.subTest(text=text.splitlines()[-1]):
+                result, _ = self.sites(text)
+                (site,) = result['dynamic_imports']['tools/load.py']
+                self.assertEqual(site['target'], target)
+
+    def test_the_same_reviewed_call_twice_in_one_function_is_not_reviewed_twice(self):
+        reviewed = ('tools/load.py', 'Loader.cipher', 'import_module', "'vendor.cipher'")
+        original = import_graph.REVIEWED_DYNAMIC
+        import_graph.REVIEWED_DYNAMIC = {reviewed: 1}
+        try:
+            base = ("from importlib import import_module\nclass Loader:\n    def cipher(self):\n"
+                    "        first = import_module('vendor.cipher')\n%s        return first\n")
+            self.assertEqual(self.sites(base % '')[1], [])
+            result, problems = self.sites(base % "        second = import_module('vendor.cipher')\n")
+            self.assertEqual([site['reviewed'] for site in result['dynamic_imports']['tools/load.py']], [True, False])
+            self.assertEqual(len(problems), 1)
+            import_graph.REVIEWED_DYNAMIC = {reviewed: 2}   # two reviewed calls are exactly two
+            self.assertEqual(self.sites(base % "        second = import_module('vendor.cipher')\n")[1], [])
+            self.assertEqual(len(self.sites(base % ("        second = import_module('vendor.cipher')\n"
+                                                    "        third = import_module('vendor.cipher')\n"))[1]), 1)
+        finally:
+            import_graph.REVIEWED_DYNAMIC = original
 
     def test_an_unrelated_getattr_is_not_a_loader(self):
         result, problems = self.sites("class A:\n    def go(self, method):\n        return getattr(self, method)()\n")
@@ -139,7 +221,7 @@ class DynamicImportTests(unittest.TestCase):
     def test_the_review_is_exact_to_function_callee_and_target(self):
         reviewed = ('tools/load.py', 'Loader.cipher', 'import_module', "'vendor.cipher'")
         original = import_graph.REVIEWED_DYNAMIC
-        import_graph.REVIEWED_DYNAMIC = {reviewed}
+        import_graph.REVIEWED_DYNAMIC = {reviewed: 1}
         try:
             base = "from importlib import import_module\nclass Loader:\n    def cipher(self):\n        return import_module(%s)\n"
             self.assertEqual(self.sites(base % "'vendor.cipher'")[1], [])

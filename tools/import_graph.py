@@ -36,10 +36,11 @@ REHEARSAL = 'runtimes/resource_review/rehearsal_support.py'
 REVIEWED = {('tools/verify_protected_runtime.py', 'tests/__init__.py'),
             ('tools/verify_protected_runtime.py', 'tests/run_control.py'),
             ('tools/verify_protected_runtime.py', 'tests/test_action_preflight.py')}
-# Reviewed dynamic import sites: (file, enclosing function, callee as written, target expression as written). A different callee,
-# target or function is a new site and fails --check until reviewed.
+# Reviewed dynamic import sites: (file, enclosing function, callee as written, target expression as written) -> how many such calls
+# are reviewed. A different callee, target or function, or one more call than reviewed, is a new site and fails --check.
 # - the optional Lark SDK's cipher: a fixed name of an installed package, never a repository file.
-REVIEWED_DYNAMIC = {('super_agent/lark_sdk_decryptor.py', 'OfficialSDKDecryptor.__init__', 'import_module', "'lark_oapi.core.utils'")}
+# Each key is reviewed for exactly the number of calls given here: a repeated identical call is a new, unreviewed site.
+REVIEWED_DYNAMIC = {('super_agent/lark_sdk_decryptor.py', 'OfficialSDKDecryptor.__init__', 'import_module', "'lark_oapi.core.utils'"): 1}
 LOADERS = {'import_module', '__import__', 'run_path', 'run_module', 'spec_from_file_location'}
 LOADER_MODULES = {'importlib', 'importlib.util', 'runpy', 'builtins'}
 
@@ -81,17 +82,22 @@ class Resolver:
         self.root = root
 
     def _module_files(self, base, dotted):
-        """[every parent package's __init__.py that exists, then the module file or package __init__] under base, or None when the
-        module itself is not there. `import a.b.c` runs a/__init__.py and a/b/__init__.py before a/b/c.py."""
+        """None when `base` does not provide the top-level name; else [every parent package's __init__.py that exists, then the module
+        file or package __init__ if it exists]. `import a.b.c` runs a/__init__.py and a/b/__init__.py before it looks for a/b/c.py, so
+        the parents count even when the last module is missing (the import then fails, after their code has run)."""
         parts = [part for part in dotted.split('.') if part]
         if not parts:
             return None
+        top = base / parts[0]
+        if not (top.with_suffix('.py').is_file() or top.is_dir()):
+            return None
+        parents = [init for index in range(1, len(parts))
+                   for init in [base.joinpath(*parts[:index]) / '__init__.py'] if init.is_file()]
         candidate = base.joinpath(*parts)
         for option in (candidate.with_suffix('.py'), candidate / '__init__.py'):
             if option.is_file():
-                parents = [base.joinpath(*parts[:index]) / '__init__.py' for index in range(1, len(parts))]
-                return [parent for parent in parents if parent.is_file()] + [option]
-        return None
+                return parents + [option]
+        return parents
 
     def resolve(self, importer, dotted, level=0):
         """The repository files `dotted` runs when imported from `importer` (parent packages first), or [] (outside the repository)."""
@@ -110,10 +116,10 @@ class Resolver:
 
 
 class _Loaders(ast.NodeVisitor):
-    """Every dynamic import site of one module, under any name."""
+    """Every dynamic import site of one module: a call of a loader, or any other use of one as a value, under any name."""
 
     def __init__(self, tree):
-        self.functions = set(LOADERS)   # local names bound to a loader
+        self.aliases = {name: name for name in LOADERS}   # local name -> the loader it is
         self.modules = set()   # local names bound to a loader's module
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
@@ -123,31 +129,55 @@ class _Loaders(ast.NodeVisitor):
             elif isinstance(node, ast.ImportFrom) and node.module in LOADER_MODULES:
                 for alias in node.names:
                     if alias.name in LOADERS:
-                        self.functions.add(alias.asname or alias.name)
+                        self.aliases[alias.asname or alias.name] = alias.name
                     elif alias.name == 'util':
                         self.modules.add(alias.asname or 'util')
+        self.assigned = set()   # id() of loader values that are only being bound to a name: later calls of the name are the sites
         changed = True
-        while changed:   # names assigned from a loader, to any depth (f = importlib.import_module; g = f)
+        while changed:   # names bound to a loader, to any depth: f = importlib.import_module; g = f; h: object = g; (k := h)
             changed = False
             for node in ast.walk(tree):
-                if isinstance(node, ast.Assign) and self.is_loader(node.value):
-                    for target in node.targets:
-                        if isinstance(target, ast.Name) and target.id not in self.functions:
-                            self.functions.add(target.id)
+                for name, value in self._bindings(node):
+                    loader = self.loader_name(value)
+                    if loader is not None:
+                        self.assigned.add(id(value))
+                        if self.aliases.get(name) != loader and name not in LOADERS:
+                            self.aliases[name] = loader
                             changed = True
-        self.scope, self.sites = [], []
+        self.scope, self.sites, self.calls = [], [], set()
 
-    def is_loader(self, node):
+    @staticmethod
+    def _bindings(node):
+        """(bound name, value) pairs of an assignment: plain (also chained and tuple-wise), annotated, and walrus. A name is a
+        variable, or the attribute of `self.x = ...`/a class body (any object's attribute of that name counts as the alias)."""
+        def name_of(target):
+            return target.id if isinstance(target, ast.Name) else target.attr if isinstance(target, ast.Attribute) else None
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if name_of(target):
+                    yield name_of(target), node.value
+                elif isinstance(target, (ast.Tuple, ast.List)) and isinstance(node.value, (ast.Tuple, ast.List)) \
+                        and len(target.elts) == len(node.value.elts):
+                    for one, value in zip(target.elts, node.value.elts):
+                        if name_of(one):
+                            yield name_of(one), value
+        elif isinstance(node, ast.AnnAssign) and node.value is not None and name_of(node.target):
+            yield name_of(node.target), node.value
+        elif isinstance(node, ast.NamedExpr) and name_of(node.target):
+            yield name_of(node.target), node.value
+
+    def loader_name(self, node):
+        """Which loader `node` evaluates to, or None."""
         if isinstance(node, ast.Name):
-            return node.id in self.functions
+            return self.aliases.get(node.id)
         if isinstance(node, ast.Attribute):
-            return node.attr in LOADERS   # on any object: a module alias, importlib.util, an imported object
+            return self.aliases.get(node.attr)   # on any object: a module alias, importlib.util, self.load, an imported object
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == 'getattr' and len(node.args) >= 2:
             owner, name = node.args[0], node.args[1]
             if isinstance(name, ast.Constant):
-                return name.value in LOADERS   # getattr(anything, 'import_module')
-            return isinstance(owner, ast.Name) and owner.id in self.modules   # getattr(importlib, computed): might be one
-        return False
+                return name.value if name.value in LOADERS else None   # getattr(anything, 'import_module')
+            return 'import_module' if isinstance(owner, ast.Name) and owner.id in self.modules else None   # a computed name
+        return None
 
     def _enter(self, node):
         self.scope.append(node.name)
@@ -156,13 +186,38 @@ class _Loaders(ast.NodeVisitor):
 
     visit_FunctionDef = visit_AsyncFunctionDef = visit_ClassDef = _enter
 
+    @staticmethod
+    def _target(loader, node):
+        """The expression that names what is loaded: spec_from_file_location(name, LOCATION) loads its second argument."""
+        index, names = (1, ('location',)) if loader == 'spec_from_file_location' else (0, ('name', 'path_name', 'mod_name'))
+        if len(node.args) > index:
+            return node.args[index]
+        return next((keyword.value for keyword in node.keywords if keyword.arg in names), None)
+
+    def _site(self, node, call, target, kind):
+        self.sites.append({'function': '.'.join(self.scope) or '<module>', 'call': call, 'target': target, 'line': node.lineno,
+                           'kind': kind, 'constant': None})
+
     def visit_Call(self, node):
-        if self.is_loader(node.func):
-            target = node.args[0] if node.args else next((k.value for k in node.keywords if k.arg in ('name', 'path_name',
-                                                                                                    'location', 'mod_name')), None)
-            self.sites.append({'function': '.'.join(self.scope) or '<module>', 'call': ast.unparse(node.func),
-                               'target': ast.unparse(target) if target is not None else '', 'line': node.lineno,
-                               'constant': target.value if isinstance(target, ast.Constant) and type(target.value) is str else None})
+        loader = self.loader_name(node.func)
+        if loader is not None:
+            target = self._target(loader, node)
+            self._site(node, ast.unparse(node.func), ast.unparse(target) if target is not None else '', 'call')
+            self.sites[-1]['constant'] = target.value if isinstance(target, ast.Constant) and type(target.value) is str else None
+            self.calls.add(id(node.func))
+        self.generic_visit(node)
+
+    def _reference(self, node):
+        """A loader used as a value (passed to map(), stored in a list, returned): it will be called somewhere this scan cannot see."""
+        if (isinstance(node.ctx, ast.Load) and id(node) not in self.calls and id(node) not in self.assigned
+                and self.loader_name(node) is not None):
+            self._site(node, ast.unparse(node), '', 'reference')
+
+    def visit_Name(self, node):
+        self._reference(node)
+
+    def visit_Attribute(self, node):
+        self._reference(node)
         self.generic_visit(node)
 
 
@@ -206,10 +261,13 @@ def build(root=REPOSITORY):
         seen.add(key)
         targets, sites = edges_of(path, resolver)
         graph[key] = sorted({relative(t) for t in targets} - {key})
+        used = {}
         for site in sites:
             entry = (key, site['function'], site['call'], site['target'])
+            used[entry] = used.get(entry, 0) + 1
             dynamic.setdefault(key, []).append({'line': site['line'], 'function': site['function'], 'call': site['call'],
-                                                'target': site['target'], 'reviewed': entry in REVIEWED_DYNAMIC})
+                                                'target': site['target'], 'kind': site['kind'],
+                                                'reviewed': used[entry] <= REVIEWED_DYNAMIC.get(entry, 0)})
         pending.extend(t for t in targets if relative(t) not in seen)   # test-only modules are followed too, to show full chains
     starts = sorted(relative(p) for p in shipped_files(root))
     programs = sorted(relative(p) for p in shipped_files(root) if is_program(p))
