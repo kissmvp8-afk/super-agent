@@ -20,6 +20,7 @@ import sqlite3
 import stat
 
 from resource_decision_bridge import DECISIONS
+from super_agent import control_lock
 from super_agent.planning_hold import (
     PlanningHoldDenied, SOURCE_KEYS, require_planning_consumption,
 )
@@ -27,6 +28,9 @@ from super_agent.planning_hold import (
 COMPLETION = 'completion.json'
 RETIREMENT = 'retired.json'
 COMMIT_PAUSED = 4
+INTENT = 'commit-intent.json'   # durable before the catalog write; see commit_decision
+ABORTED_PREFIX = 'commit-aborted-'
+MAX_ABORTS = 20   # each one needs a revocation inside the catalog transaction; bounded so the directory cannot grow without limit
 
 
 def require_commit_authorization(candidate_id, *, owner, runtime=None):
@@ -177,41 +181,100 @@ def read_marker(directory, name, *, directory_fd=None):
     return value
 
 
+def record_commit_aborted(directory, candidate_id, reason, *, directory_fd=None):
+    """Explicit, durable record that a commit attempt was stopped by the control after it started and that nothing was recorded."""
+    own = directory_fd is None
+    handle = _open_directory(directory) if own else directory_fd
+    try:
+        number = sum(1 for name in os.listdir(handle) if name.startswith(ABORTED_PREFIX)) + 1
+        if number > MAX_ABORTS:
+            raise ReviewCommitError('too many aborted commit attempts; reconcile')
+        publish_marker(directory, ABORTED_PREFIX + '%d.json' % number, {
+            'candidate_id': candidate_id, 'aborted': number, 'reason': reason, 'catalog_written': False},
+            directory_fd=handle, exclusive=True)
+    finally:
+        if own:
+            os.close(handle)
+    return number
+
+
+def _already_committed(catalog, context, scope, candidate_id, event_id, decision):
+    """True when the catalog already holds THIS event's decision for the candidate (an earlier commit whose completion is missing)."""
+    row = catalog.db.execute('SELECT candidate_id, decision FROM resource_decisions WHERE tenant=? AND event_id=?',
+                             (context.tenant_id, event_id)).fetchone()
+    return (row is not None and tuple(row) == (candidate_id, decision)
+            and catalog.get(context, scope, candidate_id)['state'] == decision)
+
+
+def _complete(directory, candidate_id, state, directory_fd):
+    publish_marker(directory, COMPLETION, directory_fd=directory_fd, value={
+        'status': 'decision_recorded', 'resource_state': state,
+        'candidate_id': candidate_id, 'execution_verified': False, 'question_sent_once': True})
+
+
 def commit_decision(planning_db, catalog, context, scope, candidate_id, directory, *,
-                    after_catalog=None, directory_fd=None, owner=None, runtime=None):
+                    after_catalog=None, directory_fd=None, owner=None, runtime=None, before_decision=None):
     """Record the answered choice in the catalog, then publish the completion.
 
     catalog must carry the trusted ResourceDecisionVerifier for planning_db.
     Returns the decided catalog item. Selection is an index entry only: it does
     not approve running the code and is not a safety or license review.
 
-    Each write requires fresh permission. A revocation after the catalog write
-    prevents completion publication; it does not undo that earlier decision.
+    Linearized with revocations (super_agent/control_lock.py): the shared control lock is held from the authorization read until the
+    catalog COMMIT is durable, so a revocation is ordered entirely before the read (nothing written) or after the commit (it waits).
+    Two persistences, made recoverable: commit-intent.json (the event and the decision) is written durably before the catalog
+    transaction; the completion marker after it. If the catalog already holds this event's decision but the completion is missing
+    (a crash between the two), this call only publishes the completion: idempotent, nothing new is decided, and `before_decision` is
+    not called.
+
+    before_decision (the recovery's budget reservation) runs INSIDE the lock, after the authorization read succeeded and before the
+    intent is written. A pause (HOLD, a revocation, an unavailable control) ends the call before it, so a pause reserves nothing.
     """
-    require_commit_authorization(candidate_id, owner=owner, runtime=runtime)
     question_id, choice, event_id = recorded_answer(planning_db)
     decision = DECISIONS[choice]
-    # Keep this outside the ValueError handler: preserve PlanningHoldDenied.
-    require_commit_authorization(candidate_id, owner=owner, runtime=runtime)
+    if _already_committed(catalog, context, scope, candidate_id, event_id, decision):
+        decided = catalog.get(context, scope, candidate_id)
+        _complete(directory, candidate_id, decided['state'], directory_fd)
+        return decided
     try:
-        decided = catalog.decide(context, scope, candidate_id, decision=decision,
-                                 event_id=event_id, evidence={'question_id': question_id})
-    except (PermissionError, LookupError, ValueError, sqlite3.Error):
-        # Unverified evidence, another event's decision or an unreadable ledger.
-        raise ReviewCommitError('catalog did not accept the recorded answer') from None
+        control_dir = runtime.control_dir
+    except AttributeError:
+        control_dir = None   # no runtime: no control directory, so the lock below refuses (closed gate)
+    with control_lock.shared(control_dir):   # held until after the catalog COMMIT below
+        try:
+            require_commit_authorization(candidate_id, owner=owner, runtime=runtime)
+        except PlanningHoldDenied as exc:
+            _record_abort_best_effort(directory, candidate_id, exc.reason, directory_fd)
+            raise   # always the control's own refusal, whatever happened to the marker
+        if before_decision is not None:
+            before_decision()
+        publish_marker(directory, INTENT, directory_fd=directory_fd, value={
+            'candidate_id': candidate_id, 'question_id': question_id, 'event_id': event_id, 'decision': decision})
+        try:
+            decided = catalog.decide(context, scope, candidate_id, decision=decision,
+                                     event_id=event_id, evidence={'question_id': question_id})
+        except (PermissionError, LookupError, ValueError, sqlite3.Error):
+            # Unverified evidence, another event's decision or an unreadable ledger.
+            raise ReviewCommitError('catalog did not accept the recorded answer') from None
     if decided.get('state') != decision:
         raise ReviewCommitError('catalog state differs from the recorded answer')
     if after_catalog is not None:
         after_catalog()   # rehearsal fault injection point; never set in production
-    require_commit_authorization(candidate_id, owner=owner, runtime=runtime)
-    publish_marker(directory, COMPLETION, directory_fd=directory_fd, value={
-        'status': 'decision_recorded', 'resource_state': decided['state'],
-        'candidate_id': candidate_id, 'execution_verified': False, 'question_sent_once': True})
+    _complete(directory, candidate_id, decided['state'], directory_fd)
     return decided
 
 
+def _record_abort_best_effort(directory, candidate_id, reason, directory_fd):
+    """Write commit-aborted-N.json; a failure or the cap must never replace the refusal it records."""
+    try:
+        record_commit_aborted(directory, candidate_id, reason, directory_fd=directory_fd)
+    except (OSError, ValueError):
+        pass
+
+
 def recover_commit(directory, catalog_path, *, owner, endpoint, operator, context, scope,
-                   candidate_id, catalog_actor_id='installation-owner', directory_fd=None, runtime=None):
+                   candidate_id, catalog_actor_id='installation-owner', directory_fd=None, runtime=None, before_decision=None,
+                   after_catalog=None):
     """Finish an answered review from its ledgers after an interrupted commit.
 
     Opens the review's planning ledger read-only and requires the terminal
@@ -263,9 +326,10 @@ def recover_commit(directory, catalog_path, *, owner, endpoint, operator, contex
             catalog = ResourceCatalog(catalog_path, decision_verifier=verifier)
             try:
                 verifier.attach_catalog(catalog)
+                extra = {} if after_catalog is None else {'after_catalog': after_catalog}   # rehearsal fault injection only
                 return commit_decision(
                     planning, catalog, context, scope, candidate_id, directory,
-                    directory_fd=handle, owner=owner, runtime=runtime)
+                    directory_fd=handle, owner=owner, runtime=runtime, before_decision=before_decision, **extra)
             finally:
                 catalog.close()
         finally:
