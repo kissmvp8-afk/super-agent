@@ -151,15 +151,24 @@ def _main(argv,resources):
    wanted='commit' if args.recover_commit else 'unsent'
    if args.recover_commit and status=='done':pass   # idempotent verification only
    elif status!=wanted:raise ValueError('attempt does not authorize this recovery')
-   else:supervisor.reserve_retry(runtime,candidate,wanted)
+   elif args.send_unsent:
+    supervisor.reserve_retry(runtime,candidate,wanted)
+   # A commit recovery reserves its decision budget later, inside the control lock and only once its authorization read has
+   # succeeded (before_decision below): a pause reserves nothing, and a completion-only recovery (the catalog already holds the
+   # decision) reserves nothing either.
   if not args.recover_commit:
    question=review_target(catalog,catalog_context,SCOPE,candidate,parent)['question']
  finally:catalog.close()
  if args.recover_commit:
   # Ledgers only. The catalog verifier re-authenticates the recorded answer;
   # nothing is sent, no secret is read and no connection is opened.
+  if runtime.rehearsal and runtime.fault=='pause-before-recovery':   # rehearsal only: let the harness revoke now
+   print('ATHENA_RESOURCE_REVIEW_RECOVERING',flush=True);time.sleep(3)
   with runtime.directory('resource-reviews',candidate) as handle:
-   recover_commit(attempt,runtime.catalog,owner=owner,endpoint=endpoint,operator=pair['operator'],context=catalog_context,scope=SCOPE,candidate_id=candidate,directory_fd=handle,runtime=runtime)
+   # A pause (the control's own refusal, exit code COMMIT_PAUSED) happens before the reservation: nothing to refund.
+   recover_commit(attempt,runtime.catalog,owner=owner,endpoint=endpoint,operator=pair['operator'],context=catalog_context,scope=SCOPE,candidate_id=candidate,directory_fd=handle,runtime=runtime,
+                  before_decision=lambda:supervisor.reserve_retry(runtime,candidate,'commit'),
+                  after_catalog=(lambda:os._exit(70)) if runtime.rehearsal and runtime.fault=='before-marker' else None)   # rehearsal fault: a crash
   print('ATHENA_RESOURCE_REVIEW_COMMIT_RECOVERED_NO_SEND',flush=True)
   return
  config=rt.load_config(runtime)

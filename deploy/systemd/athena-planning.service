@@ -1,0 +1,29 @@
+# EXAMPLE ONLY. Not installed, enabled or started by anything in this repository. See docs/ops-systemd-health.md.
+#
+# The planning HOLD entry (super_agent/athena_planning_entry.py --serve): validates the HOLD control document on every loop,
+# holds <control>/supervisor.lock, writes <control>/status.json every 30 seconds, consumes nothing and sends nothing.
+# Replace RELEASE (twice) with a new release directory holding a checkout of a fixed commit.
+[Unit]
+Description=Athena planning entry (HOLD)
+After=athena-hub.service
+StartLimitIntervalSec=600
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/root/workspace/athena-runtime/releases/RELEASE
+Environment=PYTHONPATH=/root/workspace/athena-runtime/releases/RELEASE
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/root/workspace/super-agent-runtime/venv/bin/python -m super_agent.athena_planning_entry --control-dir /root/workspace/athena-runtime/control --serve --structured-log
+Restart=on-failure
+RestartSec=30
+TimeoutStopSec=30
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/root/workspace/athena-runtime/control
+
+[Install]
+WantedBy=multi-user.target

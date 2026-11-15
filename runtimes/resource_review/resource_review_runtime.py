@@ -37,7 +37,7 @@ PRODUCTION_ROOT = Path('/root/workspace/athena-runtime')
 PRODUCTION_CATALOG = Path('/root/workspace/super-agent-runtime/resource-catalog/state/catalog.sqlite')
 PRODUCTION_HUB_URL = 'http://127.0.0.1:3350'
 PRODUCTION_APP = 'cli_aa614702e878de2f'
-FAULTS = ('before-catalog', 'before-marker', 'projection-change-once', 'projection-change-always')
+FAULTS = ('before-catalog', 'before-marker', 'projection-change-once', 'projection-change-always', 'pause-before-recovery')
 CONFIG_KEYS = {'app_id', 'tenant_key', 'owner_open_id', 'chat_id', 'excluded_cards', 'secret_path',
                'evidence_namespace'}
 
