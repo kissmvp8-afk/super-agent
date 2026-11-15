@@ -31,7 +31,10 @@ entry can never be mistaken for consuming work.
 ## 3. The control documents
 
 The control directory and file permissions are unchanged: directory owned by the process user, mode `0700`; regular file
-`control.json`, same owner, mode `0600`, 1 to 4095 bytes; opened with `O_NOFOLLOW|O_NONBLOCK`.
+`control.json`, same owner, mode `0600`, 1 to 4095 bytes; opened with `O_NOFOLLOW|O_NONBLOCK`. The directory path must be absolute;
+it is walked from `/` one component at a time with `O_DIRECTORY|O_NOFOLLOW`, so a symlink at any level (not only the last) refuses,
+and `control.json` is opened relative to that directory descriptor, so a directory swapped on the path afterwards cannot redirect the
+read (`tests/test_control_dir_pinning.py`).
 
 HOLD (exactly as today, unchanged, always valid):
 
