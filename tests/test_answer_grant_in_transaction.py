@@ -5,7 +5,9 @@ until their COMMIT; a writer replaces the control document under the EXCLUSIVE l
 (the consumption refuses, nothing is written) or waits until the consumption's commit is durable (the consumption is ordered before
 it). The final check names the card, the tenant, the operator AND the installation's decision chat.
 """
+import json
 import os
+import stat
 from pathlib import Path
 import tempfile
 import threading
@@ -14,6 +16,7 @@ import unittest
 
 from tests import test_planning_identity as identity_fixture
 from tests.historical_planning_fixture import historical_answer_control
+from tests import lock_probe
 from tests.run_control import HOLD, answer_grant, authorize, authorize_v3, write_control
 from super_agent import control_lock
 from super_agent.command_inbox import Source
@@ -39,17 +42,20 @@ class AnswerGrantLinearizationTests(unittest.TestCase):
         self.assertFalse(self.gate.db.in_transaction)
 
     def revoke_during(self, owner, name):
-        """Right after owner.name returns (writes done, COMMIT not yet), start a revocation in another thread and record whether it
-        is still waiting 0.3 s later. The consuming thread stays the database's own thread."""
+        """Right after owner.name returns (writes done, COMMIT not yet), start a revocation in ANOTHER PROCESS (tests/lock_probe.py)
+        and synchronize on what it reports: its non-blocking attempt must find the lock held ('blocked'), it then waits ('waiting'),
+        and it must not report 'written' within a bounded 1 s while the consumption is still open. The consuming thread stays the
+        database's own thread; the revoker is joined (bounded) after the commit."""
         seen = {}
         original = getattr(owner, name)
 
         def wrapped(*args, **kwargs):
             result = original(*args, **kwargs)
-            revoker = threading.Thread(target=lambda: write_control(self.intake.control_dir, HOLD))
-            revoker.start()
-            time.sleep(0.3)
-            seen['waiting_inside_the_consumption'] = revoker.is_alive()
+            revoker = lock_probe.Writer(self, self.intake.control_dir, HOLD)
+            revoker.expect('started')
+            seen['first_attempt'] = revoker.expect('blocked').split()[0]
+            revoker.expect('waiting')
+            seen['still_blocked_inside_the_consumption'] = revoker.silent_for(1.0)
             seen['revoker'] = revoker
             return result
         setattr(owner, name, wrapped)
@@ -61,9 +67,10 @@ class AnswerGrantLinearizationTests(unittest.TestCase):
         binding = self.bind()
         seen = self.revoke_during(self.answers, '_accept_answer_locked')
         receipt = self.bridge.accept(self.proof(binding), context=self.context)
-        seen['revoker'].join(10)
-        self.assertTrue(seen['waiting_inside_the_consumption'])   # the revocation could not take effect inside the consumption
-        self.assertFalse(seen['revoker'].is_alive())               # and took effect right after the commit
+        self.assertEqual(seen['first_attempt'], 'blocked')                 # the lock was held while the consumption was open
+        self.assertTrue(seen['still_blocked_inside_the_consumption'])      # nothing was written before the commit
+        seen['revoker'].expect('written')                                   # and the revocation made progress right after it
+        self.assertEqual(seen['revoker'].finish(), 0)
         self.assertEqual(receipt['status'], 'decision_recorded')   # ordered before the revocation: recorded
         self.assertEqual(self.count('planning_answers'), 1)
         with self.assertRaises(PlanningClaimPaused):                # everything after the revocation refuses
@@ -75,8 +82,10 @@ class AnswerGrantLinearizationTests(unittest.TestCase):
         self.bridge.accept(self.proof(binding), context=self.context)
         seen = self.revoke_during(self.answers, '_claim_resume_locked')
         result = self.bridge.claim_resume(binding['binding_id'], binding['version'], context=self.context)
-        seen['revoker'].join(10)
-        self.assertTrue(seen['waiting_inside_the_consumption'])
+        self.assertEqual(seen['first_attempt'], 'blocked')
+        self.assertTrue(seen['still_blocked_inside_the_consumption'])
+        seen['revoker'].expect('written')
+        self.assertEqual(seen['revoker'].finish(), 0)
         self.assertEqual(result['command_id'], 'cmd')
         self.assertEqual(self.gate.db.execute('SELECT resume_state FROM planning_answers').fetchone()[0], 'claimed')
 
@@ -100,7 +109,7 @@ class AnswerGrantLinearizationTests(unittest.TestCase):
 
     def test_a_missing_lock_file_refuses(self):
         binding = self.bind()
-        (self.intake.control_dir / control_lock.LOCK_NAME).unlink()
+        os.unlink(control_lock.lock_path(self.intake.control_dir))
         with self.assertRaises(PlanningClaimPaused) as caught:
             self.bridge.accept(self.proof(binding), context=self.context)
         self.assertEqual(caught.exception.reason, 'control_unavailable')
@@ -141,13 +150,14 @@ class AnswerGrantLinearizationTests(unittest.TestCase):
                 self.assertEqual(caught.exception.reason, reason)
                 self.nothing_consumed()
 
-    def test_a_writer_cannot_take_the_exclusive_lock_while_a_consumer_holds_the_shared_one(self):
+    def test_a_writer_in_another_process_is_excluded_while_a_consumer_holds_the_shared_lock_and_then_progresses(self):
         with control_lock.shared(self.intake.control_dir):
-            with self.assertRaises(BlockingIOError):
-                with control_lock.exclusive(self.intake.control_dir, timeout=0.2):
-                    pass
-        with control_lock.exclusive(self.intake.control_dir, timeout=1):   # and it can once the consumer is done
-            pass
+            writer = lock_probe.Writer(self, self.intake.control_dir, HOLD)
+            writer.expect('blocked')
+            writer.expect('waiting')
+            self.assertTrue(writer.silent_for(1.0))   # bounded: it did not get the lock while the shared one is held
+        writer.expect('written')                      # progress once the consumer is done
+        self.assertEqual(writer.finish(), 0)
 
 
 class DirectoryIdentityTests(unittest.TestCase):
@@ -166,13 +176,16 @@ class DirectoryIdentityTests(unittest.TestCase):
         return require_planning_consumption(self.control, command_id='cmd', run_protocol=True)
 
     def replace_directory(self, document=None):
-        """What an operator who skips the lock does: rename the directory away and put another one, with its own lock, in its place."""
+        """What an operator who skips the protocol does: rename the directory away and put another one in its place, writing its
+        document directly (no lock: the lock is held by the consumer under test)."""
+        from tests.run_control import run_document
         os.rename(self.control, self.base / 'control.old')
+        self.control.mkdir(mode=0o700)
         if document is None:
-            authorize(self.control, ['cmd'], [self.OWNER])
-        else:
-            os.makedirs(self.control)
-            write_control(self.control, document)
+            document = run_document(['cmd'], [self.OWNER], granted_at=time.time() - 60, authorization_id='auth-test')
+        path = self.control / 'control.json'
+        path.write_text(json.dumps(document))
+        path.chmod(0o600)
 
     def test_without_a_replacement_the_locked_read_works(self):
         with control_lock.shared(self.control):
@@ -205,24 +218,102 @@ class DirectoryIdentityTests(unittest.TestCase):
             os.rename(self.base / 'moved', self.control)
             self.assertEqual(self.consume().id, 'auth-test')
 
-    def test_a_writer_that_waited_on_a_replaced_directory_writes_nothing(self):
-        outcome = {}
-
-        def writer():
-            try:
-                write_control(self.control, HOLD)
-                outcome['wrote'] = True
-            except PlanningHoldDenied as error:
-                outcome['refused'] = error.reason
+    def test_the_lock_is_outside_the_directory_so_a_replacement_cannot_split_it(self):
+        """Regression (fails with a lock file inside the control directory): a consumer holds the shared lock; the directory is
+        replaced by one with its own files; a writer in another process must STILL be excluded, because both use one lock file in
+        the parent, and once it gets the lock it writes into the directory now in force."""
+        lock = control_lock.lock_path(self.control)
+        self.assertEqual(os.path.dirname(lock), str(self.base))
+        self.assertNotIn(self.control.name + '.control.lock', os.listdir(self.control))
+        before = os.stat(lock).st_ino
         with control_lock.shared(self.control):
-            thread = threading.Thread(target=writer)
+            self.replace_directory()   # a whole new generation of the directory
+            self.assertEqual(os.stat(lock).st_ino, before)   # the lock file did not move with it
+            writer = lock_probe.Writer(self, self.control, HOLD)
+            writer.expect('blocked')                          # excluded across the replacement
+            writer.expect('waiting')
+            self.assertTrue(writer.silent_for(1.0))
+        writer.expect('written')
+        self.assertEqual(writer.finish(), 0)
+        with self.assertRaises(PlanningHoldDenied):
+            self.consume()   # the directory in force now says HOLD
+        old = json.loads((self.base / 'control.old' / 'control.json').read_text())
+        self.assertEqual(old['mode'], 'run')   # the replaced generation was not written
+
+    def test_a_holder_that_waited_while_the_parent_was_replaced_refuses(self):
+        """The parent is the stable anchor; if it is replaced while a holder waits for the lock, the holder refuses."""
+        from unittest import mock
+        from super_agent import stable_lock
+        holder = lock_probe.Holder(self, self.control)
+        holder.expect('held')
+        waiting, outcome, real_wait = threading.Event(), {}, stable_lock._wait
+
+        def wait(*args, **kwargs):
+            waiting.set()   # the consumer has pinned the parent and opened the lock file: now it waits
+            return real_wait(*args, **kwargs)
+
+        def consumer():
+            try:
+                with stable_lock.held(self.control, purpose='control', exclusive=False, timeout=20):
+                    outcome['held'] = True
+            except stable_lock.LockUnavailable as error:
+                outcome['refused'] = str(error)
+        with mock.patch.object(stable_lock, '_wait', wait):
+            thread = threading.Thread(target=consumer)
             thread.start()
-            time.sleep(0.3)
-            self.assertTrue(thread.is_alive())   # waiting on the old directory's lock
-            self.replace_directory()
-        thread.join(10)
-        self.assertEqual(outcome, {'refused': 'control_unavailable'})
-        self.assertEqual(self.consume().id, 'auth-test')   # the replacement's document is untouched (not HOLD)
+            self.assertTrue(waiting.wait(10))
+            os.rename(self.base, str(self.base) + '-old')   # the whole parent is replaced while the consumer waits
+            self.addCleanup(lambda: os.path.exists(str(self.base) + '-old') and os.rename(str(self.base) + '-old', self.base)
+                            if not self.base.exists() else None)
+            self.base.mkdir(mode=0o700)
+            holder.release()
+            holder.expect('released')
+            thread.join(20)
+        self.assertFalse(thread.is_alive())
+        self.assertIn('parent directory was replaced', outcome.get('refused', ''))
+        os.rmdir(self.base)
+        os.rename(str(self.base) + '-old', self.base)
+
+    def test_a_lock_file_that_is_not_private_refuses_the_consumer(self):
+        lock = control_lock.lock_path(self.control)
+        for mode in (0o644, 0o640, 0o700):
+            with self.subTest(mode=oct(mode)):
+                os.chmod(lock, mode)
+                with self.assertRaises(PlanningHoldDenied):
+                    with control_lock.shared(self.control):
+                        self.fail('a consumer must not trust a shared-writable lock file')
+        os.chmod(lock, 0o600)
+        write_control(self.control, HOLD)   # the writer repairs the mode it creates (0600)
+        self.assertEqual(stat.S_IMODE(os.stat(lock).st_mode), 0o600)
+
+    def test_the_writer_writes_through_the_locked_descriptor(self):
+        """The document is replaced inside the directory the writer locked and opened, and atomically (temp + rename)."""
+        write_control(self.control, HOLD)
+        self.assertEqual(sorted(os.listdir(self.control)), ['control.json'])
+        self.assertEqual(stat.S_IMODE(os.stat(self.control / 'control.json').st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(os.stat(control_lock.lock_path(self.control)).st_mode), 0o600)
+
+    def test_one_normalized_key_for_every_spelling_of_the_path(self):
+        """Regression (the anchor used str(Path(...)) while the lock used abspath): whatever spelling the consumer locked with, a
+        read with another spelling goes through the same anchor, so a replacement behind the lock is refused for all of them."""
+        spellings = [str(self.control), str(self.control) + '/', str(self.control.parent) + '//' + self.control.name,
+                     str(self.control.parent / '.' / self.control.name), str(self.control.parent / 'x' / '..' / self.control.name)]
+        cwd = os.getcwd()
+        self.addCleanup(os.chdir, cwd)
+        os.chdir(self.base)
+        spellings.append(self.control.name)   # relative
+        for locked in spellings:
+            for read in spellings:
+                with self.subTest(locked=locked, read=read):
+                    with control_lock.shared(locked):
+                        self.assertTrue(control_lock.holding(read))
+                        os.rename(self.control, self.base / 'moved')
+                        try:
+                            with self.assertRaises(PlanningHoldDenied):   # read through the anchor: the path leads nowhere now
+                                require_planning_consumption(read, command_id='cmd', run_protocol=True)
+                        finally:
+                            os.rename(self.base / 'moved', self.control)
+                        self.assertEqual(require_planning_consumption(read, command_id='cmd', run_protocol=True).id, 'auth-test')
 
     def test_a_symlink_at_any_level_of_the_control_path_refuses(self):
         link = self.base / 'link'
@@ -234,7 +325,7 @@ class DirectoryIdentityTests(unittest.TestCase):
                 with control_lock.shared(path):
                     self.fail('the lock must not be taken through a link')
             self.assertEqual(caught.exception.reason, 'control_unavailable')
-            with self.subTest(writer=str(path)), self.assertRaises(OSError):
+            with self.subTest(writer=str(path)), self.assertRaises(PlanningHoldDenied):
                 with control_lock.exclusive(path, timeout=0.2):
                     self.fail('the writer must not lock through a link')
 

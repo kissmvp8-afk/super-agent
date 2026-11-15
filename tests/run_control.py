@@ -31,16 +31,22 @@ def run_document(commands, sources, *, granted_at, ttl=3600, authorization_id='a
 
 
 def write_control(root, document, *, timeout=30):
-    """Atomic replace, owner-only, under the exclusive control lock, as the protocol asks an operator to do
-    (super_agent/control_lock.py). A consumer holding the shared lock makes this wait until its commit is durable."""
+    """Atomic replace of the control document INSIDE the control directory, owner-only, under the exclusive control lock (which lives
+    in the parent, super_agent/control_lock.py), as the protocol asks an operator to do. Written through the directory descriptor the
+    lock yields. A consumer holding the shared lock makes this wait until its commit is durable."""
     from super_agent.control_lock import exclusive
     root = Path(root)
     os.chmod(root, 0o700)
-    with exclusive(root, timeout=timeout):
-        temporary = root / 'control.json.new'
-        temporary.write_text(json.dumps(document), encoding='utf-8')
-        temporary.chmod(0o600)
-        os.replace(temporary, root / 'control.json')
+    with exclusive(root, timeout=timeout) as directory:
+        data = json.dumps(document).encode('utf-8')
+        fd = os.open('control.json.new', os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600, dir_fd=directory)
+        try:
+            os.write(fd, data)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.chmod('control.json.new', 0o600, dir_fd=directory, follow_symlinks=False)
+        os.replace('control.json.new', 'control.json', src_dir_fd=directory, dst_dir_fd=directory)
 
 
 def authorize(root, commands, sources, *, ttl=3600, authorization_id='auth-test'):

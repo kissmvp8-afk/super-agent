@@ -118,16 +118,17 @@ document and the driver only reading it; v1 and v2 documents still refuse listen
 - **Second check** after the forwarding marker is written and before the hub is called: the same check, and the authorization id must
   equal the first one; otherwise the marker stays `attempted` (reconcile, never resend) and nothing is forwarded.
 - **Linearized with revocations (review follow-up).** Answer consumption (`PlanningIdentityBridge.accept`, `claim_resume`, and the
-  identity workbench's batch) holds the SHARED control lock (`super_agent/control_lock.py`, `<control dir>/control.lock`) from the RUN v3
+  identity workbench's batch) holds the SHARED control lock (`super_agent/control_lock.py`; the lock file is `<parent>/.<name>.control.lock`, outside the control directory) from the RUN v3
   read until its database COMMIT; whoever replaces the control document holds the EXCLUSIVE lock. A revocation is therefore ordered
   entirely before the read (the consumption refuses, nothing is written) or after the commit (it waits; the consumption is ordered
   before it). There is no window between a last read and a commit, and no second read is needed. The check names the card (digest),
   the tenant, the operator **and the installation's decision chat** (`decision_chat`, passed by `AthenaPlanningAssembly`); a bridge
-  without it consumes nothing. Without the lock file, consumption refuses (`control_unavailable`). The lock and the read share one
-  directory identity (pinned descriptor; see `docs/planning-run-protocol.md`, section 4): replacing the directory behind a held lock
-  refuses the read, and a writer that waited on a replaced directory writes nothing. Tests: `tests/test_answer_grant_in_transaction.py`
-  (`DirectoryIdentityTests`: replacement behind the lock with an authorizing or a revoking replacement, replacement before the lock,
-  waiting writer, symlinks at any level, no control directory).
+  without it consumes nothing. Without the lock file, consumption refuses (`control_unavailable`). The lock is outside the control directory and
+  the read goes through the descriptor opened under it (see `docs/planning-run-protocol.md`, section 4): replacing the directory
+  behind a held lock refuses the read, and a writer in another process stays excluded across such a replacement. Tests:
+  `tests/test_answer_grant_in_transaction.py` (revocation in a separate process, synchronized on what it reports, with bounded waits;
+  `DirectoryIdentityTests`: lock location and identity across a replacement, one key for every spelling of the path, replacement
+  behind or before the lock, symlinks at any level, no control directory).
 - **Always required.** Like the send, the answer is required in every configuration: with the gates off (every deployed entry) every
   click is dropped and `resume_once` refuses. Production sends no card and accepts no answer until a reviewed change turns the gates on.
 - **Gates.** `PlanningIntake(listen_protocol=True)` needs `send_protocol=True` (a constructor error otherwise); a v3 document is read

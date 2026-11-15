@@ -77,9 +77,15 @@ class RunAuthorization:
     answers: frozenset = frozenset()
 
 
+def control_key(root):
+    """The one normalized key of a control directory (super_agent/stable_lock.key): used for the lock, the anchor and the read."""
+    from .stable_lock import key
+    return key(root)
+
+
 class _Anchors(threading.local):
     """Control directories this thread has pinned by descriptor while it holds their shared control lock (super_agent/control_lock.py).
-    key (the path as text) -> (directory fd, (st_dev, st_ino)). While an anchor exists, the control document is read THROUGH that
+    control_key(path) -> (directory fd, (st_dev, st_ino)). While an anchor exists, the control document is read THROUGH that
     descriptor, so the lock and the read are on the same directory, not on whatever the path leads to by then."""
     def __init__(self):
         self.pinned={}
@@ -89,12 +95,12 @@ _anchors=_Anchors()
 
 
 def _read_document(root):
-    anchor=_anchors.pinned.get(str(Path(root)))
+    anchor=_anchors.pinned.get(control_key(root)) if _anchors.pinned else None
     if anchor is not None:
         directory,identity=anchor
         s=os.fstat(directory)
         # The path must still lead to the directory that was locked; if it was replaced behind the lock, nothing is read.
-        now=os.lstat(root)
+        now=os.lstat(control_key(root))
         if (s.st_dev,s.st_ino)!=identity or (now.st_dev,now.st_ino)!=identity:raise ValueError()
         if not stat.S_ISDIR(s.st_mode) or s.st_uid!=os.geteuid() or stat.S_IMODE(s.st_mode)!=0o700:raise ValueError()
         fd=os.open('control.json',os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC,dir_fd=directory)
