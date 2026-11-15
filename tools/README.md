@@ -27,6 +27,7 @@ deploys anything, and none starts a service.
 | `log_query.py` | query structured logs and summarize anomalies (`docs/ops-log-centralization.md`) | nothing |
 | `migrate_resource_catalog.py` | enforce the four review statuses on an existing catalog; dry run unless `--apply`, which also needs `--collection-lock` (the weekly's lock, taken without waiting) | the catalog, with `--apply` |
 | `intake_resource_batch.py` | put one collector batch into the review queue as pending candidates; off unless `--enable` | the catalog (pending only) |
+| `build_release.py` | builds a deterministic release archive of one commit (shipped files only; refuses data, state and secrets), verifies it, runs an offline smoke test, checks the hash-pinned dependency install (`docs/release/build.md`) | a NEW archive, file list and sidecar in `--output` |
 | `release_provenance.py` | finds which commits (and trees) of the repository contain a release's per-file sha256 manifest, exactly or closest (`docs/release/provenance.md`) | nothing |
 
 ## Entry points
