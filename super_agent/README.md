@@ -9,6 +9,8 @@ and fails closed. Production planning is HOLD (`docs/planning-run-protocol.md`, 
 ## Modules
 
 **Control and HOLD:** `planning_hold.py` (control documents: HOLD, RUN v1/v2/v3; every claim, send and answer check),
+`control_lock.py` (the linearization lock between changing the control document and consuming an authorization), `stable_lock.py`
+(the one lock protocol for a replaceable directory: the lock file lives in its parent),
 `structured_log.py` (opt-in JSON log lines, fixed vocabulary).
 
 **Hermes, commands:** `hermes_service.py` (the process: `check`, `listen`, `deliver-once`, `recover-delivery`), `lark_ws_runtime.py`
@@ -32,11 +34,14 @@ RUN v3 check).
 **Reuse before planning:** `action_preflight.py` (modules → resources → GitHub, in order), `preflight_bindings.py` (per-task
 requirement), `modules.py` (module catalog), `knowledge.py` (scoped knowledge and decisions), `github_search.py`, `github_provider.py`.
 
-**Resources:** `resource_catalog.py` (candidates and review status), `resource_collector.py`, `resource_discovery.py`,
+**Resources:** `resource_catalog.py` (candidates and review status), `resource_catalog_migration.py` (enforces the review statuses
+on an older catalog), `resource_intake.py` (collector batches into the review queue only), `sql_tokens.py` (token-by-token comparison
+of schema definitions), `resource_collector.py`, `resource_discovery.py`,
 `resource_metadata.py`, `resource_analysis.py` (agy analysis, never selects), `resource_card_presentation.py`, `resource_export.py`
 (public index of selected items).
 
-**Attachments (Heracles):** `asset_quarantine.py` (quarantine only), `task_asset_requests.py`.
+**Attachments (Heracles):** `asset_quarantine.py` (quarantine only), `asset_assessment.py` (scan, assessment and the human-approved
+release, default off), `task_asset_requests.py`.
 
 **Development scaffolding (offline, simulated):** `executors.py`, `offline_execution_queue.py`, `routing.py`, `workflow.py`,
 `bootstrap.py`, `workspaces.py`, `repositories.py`, `revisions.py`, `lineage.py`, `handoffs.py`, `dispatch.py`, `autoloop.py`,

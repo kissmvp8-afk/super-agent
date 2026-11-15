@@ -21,6 +21,12 @@ deploys anything, and none starts a service.
 | `simulate_owner_planning.py` | offline synthetic fixture for owner planning (not an adapter) | temporary data |
 | `upstream_smoke.py` | opt-in smoke test against an already obtained agent-autoloop tree | temporary data |
 | `verify_protected_runtime.py` | runs the protected runtime against a loopback hub with synthetic identities, in a temporary directory | temporary data |
+| `import_graph.py` | static import graph of shipped code; `--check` fails if a test-only module is reachable or a dynamic import site is unreviewed | nothing |
+| `check_services.py` | read-only health check of the five services (systemd state, loopback probe, status file, held locks) | nothing |
+| `backup_restore.py` | backup, verify, prune and restore of databases, configuration and releases (`docs/ops-backup-restore.md`) | backup sets; a NEW restore target |
+| `log_query.py` | query structured logs and summarize anomalies (`docs/ops-log-centralization.md`) | nothing |
+| `migrate_resource_catalog.py` | enforce the four review statuses on an existing catalog; dry run unless `--apply` | the catalog, with `--apply` |
+| `intake_resource_batch.py` | put one collector batch into the review queue as pending candidates; off unless `--enable` | the catalog (pending only) |
 
 ## Entry points
 
