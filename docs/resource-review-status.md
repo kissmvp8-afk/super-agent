@@ -43,6 +43,15 @@ candidate repository at a fixed revision. Its `state` column is the **review sta
    whole transaction back. Triggers do not fire during the copy (they are recreated after it). A second run reports `checked` and does
    nothing.
 
+**Definitions are compared token by token** (`super_agent/sql_tokens.py`): white space and comments separate tokens and are dropped,
+words compare case-insensitively, a string literal or a quoted identifier is one token kept exactly. So `TEXTNOTNULL` (a single
+word, which SQLite accepts as a type name) is not `TEXT NOT NULL`, and a `CHECK(...)` inside a comment or a string is not a
+constraint: `schema_state` looks for the CHECK among the definition's tokens.
+
+**The report is one snapshot.** Everything the dry run or the apply step reports (schema, counts, objects) is read inside one read
+transaction, so a write by another service between two of those reads cannot make the fields disagree. The apply step then reads
+everything again inside its write transaction and acts only on that.
+
 **Only the exact legacy table is rebuilt.** The rebuild copies the six legacy columns, so a table with anything more would silently lose
 it. Before any change, `resource_candidates` must be (ignoring case and white space) exactly
 `id TEXT PRIMARY KEY, tenant, scope_kind, scope_id, payload, state` (the last five `TEXT NOT NULL`) and nothing else: no extra column,
@@ -89,4 +98,9 @@ rollback-journal, WAL with an active writer (its unmerged rows are counted) and 
 bytes are unchanged; **a WAL file without its `-shm`, a `-shm` without its `-wal`, a leftover `-journal`, stray wal files next to a
 rollback catalog and a non-database are refused (exit 2) with the directory and the file untouched**; a writer that starts during the
 look at an idle WAL catalog (creating `-wal`/`-shm`), or one that starts and finishes (checkpointing, leaving no file) voids the
-report, by the command line too; `--apply` still works on a file set the dry run refuses.
+report, by the command line too; `--apply` still works on a file set the dry run refuses. Lexical: a run-together `TEXTNOTNULL` type is
+not the legacy table; a CHECK in a comment does not make the table checked (it is migrated); a CHECK text in a string default does
+not either (and the table is refused, its default would be lost); keywords in another case and layout are the legacy table;
+tokenizer cases for run-together words, case, layout, comments, string contents, quoted identifiers and unreadable text. Snapshot:
+a row with another status and a new index written between the report's reads are not half seen (both appear in the next report);
+a row written just before the write lock is seen by the apply step, which then refuses.

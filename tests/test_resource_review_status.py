@@ -560,5 +560,142 @@ class UnsafeFileSetTests(Base):
         self.assertEqual(schema_state(sqlite3.connect(copy)), 'checked')
 
 
+
+class SqlTokenTests(unittest.TestCase):
+    """super_agent/sql_tokens.py: definitions are compared token by token, never with white space squeezed out."""
+
+    def test_run_together_words_are_not_separate_keywords(self):
+        from super_agent import sql_tokens
+        self.assertFalse(sql_tokens.same_definition('CREATE TABLE t (a TEXTNOTNULL)', 'CREATE TABLE t (a TEXT NOT NULL)'))
+        self.assertFalse(sql_tokens.same_definition('CREATE TABLE t (a TEXT NOTNULL)', 'CREATE TABLE t (a TEXT NOT NULL)'))
+        self.assertFalse(sql_tokens.same_definition('CREATE TABLE t (aTEXT NOT NULL)', 'CREATE TABLE t (a TEXT NOT NULL)'))
+
+    def test_case_spacing_and_comments_do_not_matter_but_strings_and_quotes_do(self):
+        from super_agent import sql_tokens
+        base = "CREATE TABLE t (a TEXT NOT NULL, b TEXT DEFAULT 'x')"
+        same = ["create   table t(a text not null,b text default 'x')", "CREATE TABLE IF NOT EXISTS t (a TEXT NOT NULL, b TEXT DEFAULT 'x')",
+                "CREATE TABLE t (a TEXT /* note */ NOT NULL, -- line\n b TEXT DEFAULT 'x')"]
+        different = ["CREATE TABLE t (a TEXT NOT NULL, b TEXT DEFAULT 'X')", "CREATE TABLE t (\"a\" TEXT NOT NULL, b TEXT DEFAULT 'x')",
+                     "CREATE TABLE t (a TEXT NOT NULL, b TEXT DEFAULT 'x', c TEXT)", "CREATE TABLE t (a TEXT NOT NULL, b TEXT DEFAULT x)",
+                     "CREATE TABLE t (a TEXT NOT NULL, b TEXT DEFAULT 'x' /* unterminated"]
+        for text in same:
+            with self.subTest(same=text):
+                self.assertTrue(sql_tokens.same_definition(text, base))
+        for text in different:
+            with self.subTest(different=text):
+                self.assertFalse(sql_tokens.same_definition(text, base))
+
+    def test_a_constraint_inside_a_comment_or_a_string_is_not_a_constraint(self):
+        from super_agent import sql_tokens
+        fragment = "CHECK(state IN ('pending','selected'))"
+        self.assertTrue(sql_tokens.contains("CREATE TABLE t (state TEXT CHECK ( state in ('pending' , 'selected') ))", fragment))
+        for text in ("CREATE TABLE t (state TEXT /* CHECK(state IN ('pending','selected')) */)",
+                     "CREATE TABLE t (state TEXT -- CHECK(state IN ('pending','selected'))\n)",
+                     "CREATE TABLE t (state TEXT DEFAULT 'CHECK(state IN (''pending'',''selected''))')",
+                     "CREATE TABLE t (state TEXT CHECK(state IN ('PENDING','selected')))"):
+            with self.subTest(text=text):
+                self.assertFalse(sql_tokens.contains(text, fragment))
+
+    def test_quoting_rules(self):
+        from super_agent import sql_tokens
+        self.assertEqual(sql_tokens.tokens("'it''s' \"a\"\"b\" [c d] `e`"),
+                         [('string', "it's"), ('ident', 'a"b'), ('ident', 'c d'), ('ident', 'e')])
+        for bad in ("'open", '"open', '[open', '/* open', 'a @ b'):
+            with self.subTest(bad=bad), self.assertRaises(sql_tokens.SQLTokenError):
+                sql_tokens.tokens(bad)
+
+
+class LexicalSchemaTests(Base):
+    """Regression: the squeezed comparison accepted TEXTNOTNULL and a CHECK inside a comment."""
+
+    def table(self, sql, rows=('pending', 'selected')):
+        db = sqlite3.connect(self.path)
+        db.execute(sql)
+        for number, state in enumerate(rows):
+            db.execute('INSERT INTO resource_candidates VALUES (?,?,?,?,?,?)',
+                       ('%064x' % number, 'owner-local', 'project', 'super-agent', '{}', state))
+        db.commit()
+        db.close()
+
+    def test_a_run_together_type_is_not_the_legacy_table(self):
+        self.table(LEGACY.replace('payload TEXT NOT NULL', 'payload TEXTNOTNULL'))   # SQLite takes TEXTNOTNULL as a type name
+        before = self.path.read_bytes()
+        report = migrate(self.connection(), apply=True)
+        self.assertFalse(report['applied'])
+        self.assertTrue(report['schema_problem'])
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_a_check_in_a_comment_does_not_make_the_table_checked(self):
+        self.table(LEGACY.replace("state TEXT NOT NULL)",
+                                  "state TEXT NOT NULL /* CHECK(state IN ('pending','selected','rejected','deferred')) */)"))
+        self.assertEqual(schema_state(self.connection()), 'unchecked')
+        report = migrate(self.connection(), apply=True)   # it is the legacy table (the comment is not part of it): migrated
+        self.assertEqual((report['schema_problem'], report['applied'], report['schema_after']), (None, True, 'checked'))
+
+    def test_a_check_in_a_string_default_does_not_make_the_table_checked(self):
+        self.table(LEGACY.replace("payload TEXT NOT NULL",
+                                  "payload TEXT NOT NULL DEFAULT 'CHECK(state IN (''pending'',''selected'',''rejected'',''deferred''))'"))
+        self.assertEqual(schema_state(self.connection()), 'unchecked')
+        report = migrate(self.connection(), apply=True)
+        self.assertFalse(report['applied'])   # the default would be lost: not the legacy table
+        self.assertTrue(report['schema_problem'])
+
+    def test_keywords_in_another_case_and_layout_are_the_legacy_table(self):
+        self.table(LEGACY.lower().replace(', ', ',\n\t').replace('(', ' (  '))
+        report = migrate(self.connection(), apply=True)
+        self.assertEqual((report['schema_problem'], report['applied']), (None, True))
+
+
+class ConsistentReportTests(Base):
+    """The report is read in one transaction: a writer between its reads cannot make its fields disagree."""
+
+    def test_a_write_between_the_reports_reads_is_not_half_seen(self):
+        self.legacy(['pending', 'selected'])
+        setup = sqlite3.connect(self.path)
+        setup.execute('PRAGMA journal_mode=WAL')   # so the writer is not blocked by the reader and really interleaves
+        setup.close()
+        writer = sqlite3.connect(self.path)
+        self.addCleanup(writer.close)
+        real = self.connection()
+        state = {'done': False}
+
+        class Interleaving:
+            in_transaction = property(lambda self: real.in_transaction)
+
+            def execute(self, sql, *args):
+                cursor = real.execute(sql, *args)
+                if sql.startswith('SELECT state,count(*)') and not state['done']:
+                    state['done'] = True   # right after the counts were read, another service writes rows and an index
+                    writer.execute("INSERT INTO resource_candidates VALUES ('late','owner-local','project','super-agent','{}','approved')")
+                    writer.execute('CREATE INDEX late_index ON resource_candidates(state)')
+                    writer.commit()
+                return cursor
+        report = migrate(Interleaving())
+        self.assertTrue(state['done'])
+        self.assertEqual((report['counts'], report['invalid'], report['kept_objects']),
+                         ({'pending': 1, 'selected': 1}, {}, []))   # all from the snapshot before the write
+        later = migrate(self.connection())
+        self.assertEqual((later['invalid'], [item['name'] for item in later['kept_objects']]), ({"'approved'": 1}, ['late_index']))
+
+    def test_apply_reads_everything_again_inside_its_write_transaction(self):
+        self.legacy(['pending'])
+        writer = sqlite3.connect(self.path)
+        self.addCleanup(writer.close)
+        real = self.connection()
+
+        class Racing:
+            in_transaction = property(lambda self: real.in_transaction)
+
+            def execute(self, sql, *args):
+                if sql == 'BEGIN IMMEDIATE':   # between the report and the write lock, a row with another status appears
+                    writer.execute("INSERT INTO resource_candidates VALUES ('late','owner-local','project','super-agent','{}','approved')")
+                    writer.commit()
+                return real.execute(sql, *args)
+        report = migrate(Racing(), apply=True)
+        self.assertFalse(report['applied'])
+        self.assertEqual(report['invalid'], {"'approved'": 1})
+        self.assertEqual(schema_state(real), 'unchecked')
+
+
 if __name__ == '__main__':
     unittest.main()

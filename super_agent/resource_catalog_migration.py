@@ -17,6 +17,7 @@ import os
 from pathlib import Path
 import sqlite3
 
+from . import sql_tokens
 from .resource_catalog import CANDIDATES_TABLE, REVIEW_STATUSES
 
 COLUMNS = 'id,tenant,scope_kind,scope_id,payload,state'
@@ -30,25 +31,25 @@ class UnsafeCatalog(ValueError):
     """The catalog's files are in a state in which a read-only look could create or change files, or it changed during the look."""
 
 
-def _squash(sql):
-    return ''.join((sql or '').lower().split())
+CHECK_FRAGMENT = "CHECK(state IN ('pending','selected','rejected','deferred'))"
 
 
 def legacy_schema_problem(db):
     """None when resource_candidates is exactly the legacy table the rebuild knows; else why it is not (nothing is guessed)."""
     row = db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='resource_candidates'").fetchone()
     sql = None if row is None else row[0]
-    if _squash(sql).replace('createtableifnotexists', 'createtable') != _squash(LEGACY_SQL):
+    if sql is None or not sql_tokens.same_definition(sql, LEGACY_SQL):   # token by token: TEXTNOTNULL is not TEXT NOT NULL
         return 'the table is not the exact legacy definition (an extra column, constraint or option would be lost by the rebuild)'
     return None
 
 
 def schema_state(db):
-    """'checked' (constraint present), 'unchecked' (legacy free text) or 'missing' (no table)."""
+    """'checked' (the CHECK constraint is part of the definition), 'unchecked' (it is not) or 'missing' (no table). The constraint
+    is found among the definition's TOKENS: a comment or a string that merely contains the words is not a constraint."""
     row = db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='resource_candidates'").fetchone()
     if row is None:
         return 'missing'
-    return 'checked' if "CHECK(state IN ('pending','selected','rejected','deferred'))" in row[0] else 'unchecked'
+    return 'checked' if sql_tokens.contains(row[0], CHECK_FRAGMENT) else 'unchecked'
 
 
 def dependents(db):
@@ -135,15 +136,13 @@ def dry_run(path):
     return report
 
 
-def migrate(db, *, apply=False):
-    """Report (and with apply=True, perform) the migration on an open sqlite3 connection that the caller owns."""
-    if db.in_transaction:
-        raise ValueError('the migration owns its transaction')
+def _look(db):
+    """Everything the report says, read inside the caller's transaction (one snapshot): (report, kept, refused, total)."""
     before = schema_state(db)
     report = {'schema_before': before, 'counts': {}, 'invalid': {}, 'kept_objects': [], 'refused_objects': [], 'applied': False,
               'schema_problem': None}
     if before == 'missing':
-        return report
+        return report, [], [], 0
     if before == 'unchecked':
         report['schema_problem'] = legacy_schema_problem(db)
     rows = db.execute('SELECT state,count(*) FROM resource_candidates GROUP BY state').fetchall()
@@ -152,15 +151,32 @@ def migrate(db, *, apply=False):
     kept, refused = dependents(db)
     report['kept_objects'] = [{'type': kind, 'name': name} for kind, name, _ in kept]
     report['refused_objects'] = refused
-    if before == 'checked' or report['invalid'] or refused or report['schema_problem'] or not apply:
+    return report, kept, refused, sum(count for _, count in rows)
+
+
+def migrate(db, *, apply=False):
+    """Report (and with apply=True, perform) the migration on an open sqlite3 connection that the caller owns.
+
+    The report is read in ONE read transaction, so every field (schema, counts, objects) describes the same snapshot even while
+    another connection writes. The apply step reads everything again inside its write transaction and acts only on that."""
+    if db.in_transaction:
+        raise ValueError('the migration owns its transaction')
+    db.execute('BEGIN')   # a deferred read transaction: the first read fixes the snapshot for all of them
+    try:
+        report, kept, refused, total = _look(db)
+    finally:
+        db.execute('ROLLBACK')   # nothing was written
+    if (report['schema_before'] in ('missing', 'checked') or report['invalid'] or refused or report['schema_problem']
+            or not apply):
         return report
-    total = sum(count for _, count in rows)
     db.execute('BEGIN IMMEDIATE')
     try:
-        if (schema_state(db) != 'unchecked' or legacy_schema_problem(db) is not None
-                or dependents(db) != (kept, refused)):   # someone else changed it in between
+        current, current_kept, current_refused, total = _look(db)   # the state that is about to be changed
+        if (current['schema_before'] != 'unchecked' or current['schema_problem'] is not None or current['invalid']
+                or current_refused or current_kept != kept):   # someone else changed it in between
             db.execute('ROLLBACK')
-            return report
+            return current
+        report = current
         db.execute('ALTER TABLE resource_candidates RENAME TO resource_candidates_legacy')   # its indexes and triggers move along
         db.execute(CANDIDATES_TABLE)
         db.execute('INSERT INTO resource_candidates (%s) SELECT %s FROM resource_candidates_legacy' % (COLUMNS, COLUMNS))
