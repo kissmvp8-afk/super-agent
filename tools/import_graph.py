@@ -77,6 +77,10 @@ def is_program(path):
     return False
 
 
+class AnalysisError(Exception):
+    """The import analysis could not finish (it refuses rather than loops or guesses)."""
+
+
 class Resolver:
     def __init__(self, root=REPOSITORY):
         self.root = root
@@ -119,7 +123,7 @@ class _Loaders(ast.NodeVisitor):
     """Every dynamic import site of one module: a call of a loader, or any other use of one as a value, under any name."""
 
     def __init__(self, tree):
-        self.aliases = {name: name for name in LOADERS}   # local name -> the loader it is
+        self.aliases = {name: frozenset([name]) for name in LOADERS}   # local name -> the loaders it may be (only ever grows)
         self.modules = set()   # local names bound to a loader's module
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
@@ -129,21 +133,30 @@ class _Loaders(ast.NodeVisitor):
             elif isinstance(node, ast.ImportFrom) and node.module in LOADER_MODULES:
                 for alias in node.names:
                     if alias.name in LOADERS:
-                        self.aliases[alias.asname or alias.name] = alias.name
+                        local = alias.asname or alias.name
+                        self.aliases[local] = self.aliases.get(local, frozenset()) | {alias.name}
                     elif alias.name == 'util':
                         self.modules.add(alias.asname or 'util')
         self.assigned = set()   # id() of loader values that are only being bound to a name: later calls of the name are the sites
-        changed = True
-        while changed:   # names bound to a loader, to any depth: f = importlib.import_module; g = f; h: object = g; (k := h)
+        # Names bound to a loader, to any depth (f = importlib.import_module; g = f; h: object = g; (k := h)), also through cycles
+        # and re-bindings (a = import_module; a = run_path). Termination: each pass only ADDS loaders to a name's set, the sets are
+        # bounded by the finite set of names times LOADERS, and the loop stops on the first pass that adds nothing. The explicit
+        # bound below can never be reached by that argument; if it were, the analysis refuses (fail closed) instead of looping.
+        bindings = [pair for node in ast.walk(tree) for pair in self._bindings(node)]
+        limit = (len({name for name, _ in bindings}) + 1) * (len(LOADERS) + 1) + 1
+        for _ in range(limit):
             changed = False
-            for node in ast.walk(tree):
-                for name, value in self._bindings(node):
-                    loader = self.loader_name(value)
-                    if loader is not None:
-                        self.assigned.add(id(value))
-                        if self.aliases.get(name) != loader and name not in LOADERS:
-                            self.aliases[name] = loader
-                            changed = True
+            for name, value in bindings:
+                loaders = self.loaders_of(value)
+                if loaders:
+                    self.assigned.add(id(value))
+                    if name not in LOADERS and not loaders <= self.aliases.get(name, frozenset()):
+                        self.aliases[name] = self.aliases.get(name, frozenset()) | loaders
+                        changed = True
+            if not changed:
+                break
+        else:
+            raise AnalysisError('alias analysis did not reach a fixed point')
         self.scope, self.sites, self.calls = [], [], set()
 
     @staticmethod
@@ -166,18 +179,24 @@ class _Loaders(ast.NodeVisitor):
         elif isinstance(node, ast.NamedExpr) and name_of(node.target):
             yield name_of(node.target), node.value
 
-    def loader_name(self, node):
-        """Which loader `node` evaluates to, or None."""
+    def loaders_of(self, node):
+        """The loaders `node` may evaluate to (an empty set for anything else)."""
         if isinstance(node, ast.Name):
-            return self.aliases.get(node.id)
+            return self.aliases.get(node.id, frozenset())
         if isinstance(node, ast.Attribute):
-            return self.aliases.get(node.attr)   # on any object: a module alias, importlib.util, self.load, an imported object
+            return self.aliases.get(node.attr, frozenset())   # any object: a module alias, importlib.util, self.load, an import
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == 'getattr' and len(node.args) >= 2:
             owner, name = node.args[0], node.args[1]
             if isinstance(name, ast.Constant):
-                return name.value if name.value in LOADERS else None   # getattr(anything, 'import_module')
-            return 'import_module' if isinstance(owner, ast.Name) and owner.id in self.modules else None   # a computed name
-        return None
+                return frozenset([name.value]) if name.value in LOADERS else frozenset()   # getattr(anything, 'import_module')
+            if isinstance(owner, ast.Name) and owner.id in self.modules:
+                return frozenset(LOADERS)   # getattr(importlib, <computed>): any of them
+        return frozenset()
+
+    def loader_name(self, node):
+        """One name for the loaders `node` may be (sorted and joined when several), or None."""
+        loaders = self.loaders_of(node)
+        return '|'.join(sorted(loaders)) if loaders else None
 
     def _enter(self, node):
         self.scope.append(node.name)
@@ -187,12 +206,17 @@ class _Loaders(ast.NodeVisitor):
     visit_FunctionDef = visit_AsyncFunctionDef = visit_ClassDef = _enter
 
     @staticmethod
-    def _target(loader, node):
+    def _target_of(loader, node):
         """The expression that names what is loaded: spec_from_file_location(name, LOCATION) loads its second argument."""
         index, names = (1, ('location',)) if loader == 'spec_from_file_location' else (0, ('name', 'path_name', 'mod_name'))
         if len(node.args) > index:
             return node.args[index]
         return next((keyword.value for keyword in node.keywords if keyword.arg in names), None)
+
+    def _target(self, loader, node):
+        """For a name that may be several loaders, every distinct target expression they would load, in one text."""
+        targets = {ast.unparse(target) for one in loader.split('|') for target in [self._target_of(one, node)] if target is not None}
+        return ' | '.join(sorted(targets)) if targets else None
 
     def _site(self, node, call, target, kind):
         self.sites.append({'function': '.'.join(self.scope) or '<module>', 'call': call, 'target': target, 'line': node.lineno,
@@ -202,9 +226,13 @@ class _Loaders(ast.NodeVisitor):
         loader = self.loader_name(node.func)
         if loader is not None:
             target = self._target(loader, node)
-            self._site(node, ast.unparse(node.func), ast.unparse(target) if target is not None else '', 'call')
-            self.sites[-1]['constant'] = target.value if isinstance(target, ast.Constant) and type(target.value) is str else None
+            self._site(node, ast.unparse(node.func), target or '', 'call')
+            single = self._target_of(loader, node) if '|' not in loader else None
+            self.sites[-1]['constant'] = (single.value if isinstance(single, ast.Constant) and type(single.value) is str else None)
             self.calls.add(id(node.func))
+        elif id(node) not in self.calls and id(node) not in self.assigned and self.loaders_of(node):
+            # getattr(importlib, 'import_module') used as a VALUE (passed, stored, returned): a site, like any other loader reference
+            self._site(node, ast.unparse(node), '', 'reference')
         self.generic_visit(node)
 
     def _reference(self, node):
@@ -324,7 +352,11 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     parser.add_argument('--check', action='store_true')
     arguments = parser.parse_args(argv)
-    result = report()
+    try:
+        result = report()
+    except AnalysisError as error:   # fail closed: an analysis that cannot finish is a failed check
+        print('import_graph: %s' % error, file=sys.stderr)
+        return 1
     print(json.dumps(result, indent=2, ensure_ascii=False))
     if arguments.check:
         problems = unreviewed(result)

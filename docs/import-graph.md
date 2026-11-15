@@ -37,6 +37,13 @@ without `tests/` and without `test_*.py`) and fails if any shipped file reaches 
   `super_agent/lark_sdk_decryptor.py` `OfficialSDKDecryptor.__init__`, `import_module('lark_oapi.core.utils')` (count 1), a fixed
   name of the installed SDK; it cannot load a repository file.
 
+  **The alias analysis always ends.** A name maps to the *set* of loaders it may be; each pass only adds to those sets, which are
+  bounded by the names times the loaders, so the loop stops on the first pass that adds nothing (a re-binding such as `a =
+  import_module; a = run_path` used to flip back and forth forever). An explicit bound above that limit makes the analysis refuse
+  (`--check` fails) rather than loop. A name that may be several loaders reports every target they would load. `getattr(importlib,
+  'import_module')` (or a computed name on a loader module) used as a value, passed, stored, returned or as a default, is a
+  reference site like any other.
+
   **What this does and does not guarantee.** It is a syntactic scan of each file: it finds loaders reachable by name, attribute or
   assignment *in the same file*. It does not follow data flow (a loader fetched through a container, a function parameter or another
   module's variable that is not itself a reference in this file, `globals()[...]`, `sys.modules`, `__builtins__`), and it does not
@@ -62,4 +69,7 @@ not a loader; a reviewed site passes, and changing its target (or making it comp
 identical call in the same function fails (two are reviewed only if the list says two); the target of `spec_from_file_location` is
 its second argument; a constant dynamic target in the repository is an edge. Parent packages: a missing last module
 (`import helpers.missing`, `from helpers.missing import X`, `import tests.missing`) still reaches the parents' `__init__.py`; a name
-that is not in the repository adds no edge. The real repository passes `--check`.
+that is not in the repository adds no edge. The real repository passes `--check`. Termination (each case in a separate process with a 20 s
+hard timeout): a re-binding to another loader, a cycle through a loader, a self binding, a swap, a cycle without a loader,
+alternating bindings in a loop, a 300-hop chain; a name that may be two loaders reports both targets; six `getattr`-as-value forms
+are reference sites; an analysis that cannot finish fails `--check`.

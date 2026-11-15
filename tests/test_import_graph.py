@@ -243,5 +243,92 @@ class DynamicImportTests(unittest.TestCase):
         self.assertEqual(result['rehearsal_support_reachable_from'], ['runtimes/resource_review/driver.py'])
 
 
+
+class TerminationTests(unittest.TestCase):
+    """The alias analysis always ends. Each case runs in a separate process with a hard timeout, so a regression shows as a
+    failure, not as a hung test run."""
+
+    def run_on(self, text, timeout=20):
+        import json
+        import subprocess
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name, content in {'super_agent/__init__.py': '', 'runtimes/resource_review/rehearsal_support.py': 'X = 1\n',
+                                  'tools/load.py': textwrap.dedent(text)}.items():
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text(content)
+            code = ('import json, sys; sys.path.insert(0, %r); import import_graph; '
+                    'r = import_graph.report(__import__("pathlib").Path(%r)); '
+                    'print(json.dumps(r["dynamic_imports"].get("tools/load.py", [])))') % (str(ROOT / 'tools'), str(root))
+            try:
+                done = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, timeout=timeout)
+            except subprocess.TimeoutExpired:
+                self.fail('the analysis did not finish within %s s' % timeout)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            return json.loads(done.stdout)
+
+    def test_a_rebinding_to_another_loader_ends(self):
+        """Regression: with one loader per name the fixed-point loop flipped between the two forever."""
+        sites = self.run_on("import importlib, runpy\na = importlib.import_module\na = runpy.run_path\na('x')\n")
+        (call,) = [site for site in sites if site['kind'] == 'call']
+        self.assertEqual(call['target'], "'x'")
+
+    def test_cycles_self_bindings_and_swaps_end(self):
+        cases = {
+            'cycle through a loader': "import importlib\na = importlib.import_module\nb = a\nc = b\na = c\nc('x')\n",
+            'self binding': "import importlib\na = importlib.import_module\na = a\na('x')\n",
+            'swap': "import importlib, runpy\na = importlib.import_module\nb = runpy.run_path\na, b = b, a\na('x')\nb('y')\n",
+            'cycle without a loader': "a = b\nb = c\nc = a\n",
+            'alternating in a loop': ("import importlib, runpy\nfor i in range(3):\n    f = importlib.import_module\n"
+                                      "    f = runpy.run_path\n    g = f\n    f = g\nf('x')\n"),
+        }
+        for name, text in cases.items():
+            with self.subTest(case=name):
+                sites = self.run_on(text)
+                if name != 'cycle without a loader':
+                    self.assertTrue([site for site in sites if site['kind'] == 'call'], sites)
+                else:
+                    self.assertEqual(sites, [])
+
+    def test_a_long_chain_of_aliases_ends_and_is_followed(self):
+        hops = 300
+        text = 'import importlib\nf0 = importlib.import_module\n' + ''.join('f%d = f%d\n' % (i + 1, i) for i in range(hops))
+        text += 'f%d("x")\n' % hops
+        sites = self.run_on(text)
+        self.assertEqual([(site['kind'], site['call']) for site in sites], [('call', 'f%d' % hops)])
+
+    def test_a_name_that_may_be_two_loaders_reports_both_targets(self):
+        sites = self.run_on("import importlib.util as u, importlib\nf = importlib.import_module\nf = u.spec_from_file_location\n"
+                            "f('name', '/tmp/where.py')\n")
+        (call,) = [site for site in sites if site['kind'] == 'call']
+        self.assertEqual(call['target'], "'/tmp/where.py' | 'name'")
+
+    def test_a_getattr_loader_used_as_a_value_is_a_site(self):
+        forms = {
+            'passed': "import importlib\nlist(map(getattr(importlib, 'import_module'), ['x']))\n",
+            'stored': "import importlib\nhandlers = [getattr(importlib, 'import_module')]\n",
+            'returned': "import importlib\ndef pick():\n    return getattr(importlib, 'import_module')\n",
+            'computed name passed': "import importlib\nname = 'import_module'\nuse(getattr(importlib, name))\n",
+            'bound, then passed': "import importlib\nload = getattr(importlib, 'import_module')\nuse(load)\n",
+            'argument default': "import importlib\ndef go(load=getattr(importlib, 'run_path')):\n    pass\n",
+        }
+        for name, text in forms.items():
+            with self.subTest(form=name):
+                sites = self.run_on(text)
+                self.assertIn('reference', [site['kind'] for site in sites], sites)
+        # called directly it is a call site, not also a reference
+        sites = self.run_on("import importlib\ngetattr(importlib, 'import_module')('x')\n")
+        self.assertEqual([site['kind'] for site in sites], ['call'])
+
+    def test_an_analysis_that_cannot_finish_fails_the_check(self):
+        from unittest import mock
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(__import__('shutil').rmtree, root)
+        (root / 'tools').mkdir()
+        (root / 'tools' / 'x.py').write_text('import importlib\na = importlib.import_module\n')
+        with mock.patch.object(import_graph, 'report', side_effect=import_graph.AnalysisError('no fixed point')):
+            self.assertEqual(import_graph.main(['--check']), 1)
+
+
 if __name__ == '__main__':
     unittest.main()
