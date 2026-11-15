@@ -16,6 +16,7 @@ from pathlib import Path
 import re
 import stat
 import sys
+import threading
 import time
 
 
@@ -76,14 +77,86 @@ class RunAuthorization:
     answers: frozenset = frozenset()
 
 
+def _open_pinned_directory(root):
+    """A file descriptor of the control directory, reached from / one component at a time with O_DIRECTORY|O_NOFOLLOW.
+
+    A symlink at ANY level of the path (not only the last one) refuses, as do a relative path and '.' or '..' components. Everything
+    after this is read relative to the descriptor, so renaming or replacing a directory on the path afterwards cannot redirect the read.
+    The walk itself is super_agent/stable_lock.pin (one implementation for the control read and the locks)."""
+    from .stable_lock import pin
+    text=os.fspath(root)
+    if type(text) is not str or not text.startswith('/'):raise ValueError()
+    parts=[part for part in text.split('/') if part]
+    if any(part in ('.','..') for part in parts):raise ValueError()
+    fd,_=pin('/'+'/'.join(parts))
+    return fd
+
+
+def _reject_duplicate_keys(pairs):
+    keys=[key for key,_ in pairs]
+    if len(set(keys))!=len(keys):raise ValueError('duplicate key')
+    return dict(pairs)
+
+
+def _reject_constant(name):
+    raise ValueError('non-standard JSON constant')
+
+
+def _finite_float(text):
+    value=float(text)
+    if value!=value or value in (float('inf'),float('-inf')):raise ValueError('non-finite number')
+    return value
+
+
+def strict_json(raw):
+    """Strict JSON for control documents: valid UTF-8 (no BOM), no duplicate keys at any level (the last one would silently win),
+    no NaN/Infinity, no number that overflows to infinity, nothing after the value. ValueError otherwise."""
+    text=raw.decode('utf-8') if type(raw) is bytes else raw
+    if type(text) is not str or text.startswith('\ufeff'):raise ValueError('not strict UTF-8 JSON text')
+    return json.loads(text,object_pairs_hook=_reject_duplicate_keys,parse_constant=_reject_constant,parse_float=_finite_float)
+
+
+def control_key(root):
+    """The one normalized key of a control directory (super_agent/stable_lock.key): used for the lock, the anchor and the read."""
+    from .stable_lock import key
+    return key(root)
+
+
+class _Anchors(threading.local):
+    """Control directories this thread has pinned by descriptor while it holds their shared control lock (super_agent/control_lock.py).
+    control_key(path) -> (directory fd, (st_dev, st_ino)). While an anchor exists, the control document is read THROUGH that
+    descriptor, so the lock and the read are on the same directory, not on whatever the path leads to by then."""
+    def __init__(self):
+        self.pinned={}
+
+
+_anchors=_Anchors()
+
+
 def _read_document(root):
-    root=Path(root);s=root.lstat()
-    if not stat.S_ISDIR(s.st_mode) or s.st_uid!=os.geteuid() or stat.S_IMODE(s.st_mode)!=0o700:raise ValueError()
-    fd=os.open(root/'control.json',os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+    anchor=_anchors.pinned.get(control_key(root)) if _anchors.pinned else None
+    if anchor is not None:
+        # Under the shared control lock: read through the descriptor opened under it. The path must still lead to that directory;
+        # if it was replaced behind the lock, nothing is read.
+        directory,identity=anchor
+        s=os.fstat(directory)
+        now=os.lstat(control_key(root))
+        if (s.st_dev,s.st_ino)!=identity or (now.st_dev,now.st_ino)!=identity:raise ValueError()
+        if not stat.S_ISDIR(s.st_mode) or s.st_uid!=os.geteuid() or stat.S_IMODE(s.st_mode)!=0o700:raise ValueError()
+        fd=os.open('control.json',os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC,dir_fd=directory)
+    else:
+        directory=_open_pinned_directory(root)
+        try:
+            s=os.fstat(directory)
+            if not stat.S_ISDIR(s.st_mode) or s.st_uid!=os.geteuid() or stat.S_IMODE(s.st_mode)!=0o700:raise ValueError()
+            fd=os.open('control.json',os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC,dir_fd=directory)
+        finally:os.close(directory)
     try:
         s=os.fstat(fd)
         if not stat.S_ISREG(s.st_mode) or s.st_uid!=os.geteuid() or stat.S_IMODE(s.st_mode)!=0o600 or not 0<s.st_size<4096:raise ValueError()
-        return json.loads(os.read(fd,4096))
+        raw=os.read(fd,4096)
+        if len(raw)!=s.st_size:raise ValueError()   # the whole file, as stat saw it
+        return strict_json(raw)
     finally:os.close(fd)
 
 
@@ -156,9 +229,11 @@ def parse_run_document(value, *, accept_v2=False, accept_v3=False):
     for key in ('id','granted_by'):
         if type(grant[key]) is not str or not _NAME.match(grant[key]):raise ValueError()
     granted,expires=_timestamp(grant['granted_at']),_timestamp(grant['expires_at'])
+    # command_ids is validated (a list of 1 to 20 distinct strings) before anything builds a set from it or checks membership in it.
+    commands=_bounded_strings(grant['command_ids'],1,20)
     if v3:
-        sends=_send_grants(grant['sends'],set(grant['command_ids']) if type(grant['command_ids']) is list else set(),allow_empty=True)
-        answers=_answer_grants(grant['answers'],set(grant['command_ids']) if type(grant['command_ids']) is list else set())
+        sends=_send_grants(grant['sends'],commands,allow_empty=True)
+        answers=_answer_grants(grant['answers'],commands)
         if not sends and not answers:raise ValueError()
         limit=MAX_SEND_WINDOW_SECONDS if sends else MAX_ANSWER_WINDOW_SECONDS
     else:
@@ -172,7 +247,6 @@ def parse_run_document(value, *, accept_v2=False, accept_v3=False):
         if type(source) is not dict or set(source)!=set(SOURCE_KEYS) or any(type(source[k]) is not str or not 1<=len(source[k])<=256 for k in SOURCE_KEYS):raise ValueError()
         keys.append(tuple(source[k] for k in SOURCE_KEYS))
     if len(set(keys))!=len(keys):raise ValueError()
-    commands=_bounded_strings(grant['command_ids'],1,20)
     if v2:sends=_send_grants(grant['sends'],commands)
     elif not v3:sends=frozenset()
     return RunAuthorization(grant['id'],grant['granted_by'],granted,expires,frozenset(keys),frozenset(commands),protocol,sends,answers if v3 else frozenset())

@@ -118,7 +118,11 @@ def require_recovery_authorization(runtime, candidate):
 
 
 def reserve_retry(runtime, candidate, action, *, exit_code=None):
-    """Exclusive, fsynced reservation; caller holds listener.lock until work ends."""
+    """Exclusive, fsynced reservation; caller holds listener.lock until work ends.
+
+    A commit reservation is made by the recovery itself, INSIDE the shared control lock and only after the authorization read there
+    succeeded (resource_review_commit.commit_decision, before_decision): a pause, which ends before that point, never reserves
+    anything, so a pause can neither use the budget nor need a refund."""
     from resource_review_commit import publish_marker
     if action not in RETRY_LIMIT:
         raise ReviewCommitError('not a recovery action')
@@ -221,7 +225,11 @@ def _classify(directory, catalog_state, handle, runtime):
             # The answer step finished locally. Whether the catalog write or the
             # completion marker is missing, the driver repeats the same verified,
             # idempotent commit; it sends nothing and opens no connection.
-            if phase=='completed' and answers==1 and (catalog_state=='pending' or catalog_state in DECIDED):
+            if phase=='completed' and answers==1 and catalog_state in DECIDED:
+                # The catalog already holds a decision: what is missing is only the completion marker. Publishing it decides
+                # nothing and spends no decision budget (a failed write of it must not stop the next attempt).
+                return 'commit'
+            if phase=='completed' and answers==1 and catalog_state=='pending':
                 return 'commit' if retry_count(directory, 'commit', directory_fd=handle) < RETRY_LIMIT['commit'] else 'blocked'
         finally:
             db.close()
@@ -359,7 +367,7 @@ def main(argv=None):
             # No post-child gap and no swallowed journal-write error can renew it.
             # Also bound failures before a child can reserve (e.g. missing pairing).
             # Such a child cannot send; the durable budget still governs all work.
-            paused=action=='commit' and done.returncode==COMMIT_PAUSED
+            paused=action=='commit' and done.returncode==COMMIT_PAUSED   # a pause reserved nothing and is not a failure
             if done.returncode!=0 and not paused and action in RETRY_LIMIT:
                 failures[(action,candidate)]=failures.get((action,candidate),0)+1
         time.sleep(interval)

@@ -1,0 +1,30 @@
+# EXAMPLE ONLY. Not installed, enabled or started by anything in this repository. See docs/ops-systemd-health.md.
+#
+# The Heracles owner-only SDK receiver (runtimes/heracles/service.py, receiver-v4). It refuses to run as anyone but root and
+# on any other host name, holds /root/workspace/heracles-runtime/listener.lock and stores attachments in its quarantine.
+# Replace RELEASE (three times) with the reviewed Heracles release directory.
+[Unit]
+Description=Heracles attachment receiver (quarantine only)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=600
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/root/workspace/heracles-runtime/releases/RELEASE
+Environment=PYTHONPATH=/root/workspace/heracles-runtime/releases/RELEASE:/root/workspace/heracles-runtime/releases/RELEASE/vendor
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/root/workspace/super-agent-runtime/venv/bin/python service.py
+Restart=on-failure
+RestartSec=30
+TimeoutStopSec=30
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/root/workspace/heracles-runtime
+
+[Install]
+WantedBy=multi-user.target
