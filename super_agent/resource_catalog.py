@@ -64,7 +64,7 @@ class ResourceCatalog:
         cid=hashlib.sha256(json.dumps([identity,payload],sort_keys=True).encode()).hexdigest()
         existing=self._existing(identity,cid,repository)
         if existing is not None:return existing
-        self.db.execute('INSERT INTO resource_candidates VALUES (?,?,?,?,?,?)',(cid,*identity,raw,'pending'))
+        self.db.execute('INSERT INTO resource_candidates (id,tenant,scope_kind,scope_id,payload,state) VALUES (?,?,?,?,?,?)',(cid,*identity,raw,'pending'))
         return cid
     def _existing(self,identity,cid,repository):
         """The candidate a proposal collapses into, or None: the same proposal, else this repository's held one."""
@@ -101,7 +101,7 @@ class ResourceCatalog:
                 if tuple(old)!=(candidate_id,decision,context.actor_id):raise ValueError('decision event conflict')
                 return self.get(context,scope,candidate_id)
             if self.get(context,scope,candidate_id)['state'] not in ('pending','deferred'):raise ValueError('item already decided; create a new proposal for changes')
-            self.db.execute('INSERT INTO resource_decisions VALUES (?,?,?,?,?,?)',(context.tenant_id,event_id,candidate_id,decision,context.actor_id,datetime.now(timezone.utc).isoformat()))
+            self.db.execute('INSERT INTO resource_decisions (tenant,event_id,candidate_id,decision,actor,created_at) VALUES (?,?,?,?,?,?)',(context.tenant_id,event_id,candidate_id,decision,context.actor_id,datetime.now(timezone.utc).isoformat()))
             self.db.execute('UPDATE resource_candidates SET state=? WHERE id=?',(decision,candidate_id))
         return self.get(context,scope,candidate_id)
     def review_counts(self,context,scope):

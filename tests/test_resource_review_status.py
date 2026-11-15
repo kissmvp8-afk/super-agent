@@ -128,7 +128,7 @@ class MigrationTests(Base):
         self.legacy(['pending'])
         self.assertEqual(tool.main(['--db', str(self.path)]), 0)
         self.assertEqual(schema_state(sqlite3.connect(self.path)), 'unchecked')
-        self.assertEqual(tool.main(['--db', str(self.path), '--apply']), 0)
+        self.assertEqual(tool.main(['--db', str(self.path), '--apply', '--collection-lock', str(self.path) + '.collection.lock']), 0)
         self.assertEqual(schema_state(sqlite3.connect(self.path)), 'checked')
         self.assertEqual(tool.main(['--db', str(self.path) + '-missing']), 2)
 
@@ -215,7 +215,7 @@ class DependentObjectTests(Base):
                 self.assertFalse(report['applied'])
                 self.assertTrue(report['refused_objects'], report)
                 self.assertEqual(self.path.read_bytes(), before)
-                self.assertEqual(tool.main(['--db', str(self.path), '--apply']), 1)
+                self.assertEqual(tool.main(['--db', str(self.path), '--apply', '--collection-lock', str(self.path) + '.collection.lock']), 1)
                 self.assertEqual(schema_state(sqlite3.connect(self.path)), 'unchecked')
 
 
@@ -321,7 +321,7 @@ class ReadOnlyDryRunTests(Base):
 
     def test_apply_on_a_wal_catalog(self):
         self.wal_catalog(keep_writer=False)
-        self.assertEqual(tool.main(['--db', str(self.path), '--apply']), 0)
+        self.assertEqual(tool.main(['--db', str(self.path), '--apply', '--collection-lock', str(self.path) + '.collection.lock']), 0)
         self.assertEqual(schema_state(sqlite3.connect(self.path)), 'checked')
         self.assertEqual(len(self.rows()), 3)
 
@@ -387,7 +387,7 @@ class ExactLegacySchemaTests(Base):
                 self.assertFalse(report['applied'], name)
                 self.assertTrue(report['schema_problem'], name)
                 self.assertEqual(self.path.read_bytes(), before)
-                self.assertEqual(tool.main(['--db', str(self.path), '--apply']), 1)
+                self.assertEqual(tool.main(['--db', str(self.path), '--apply', '--collection-lock', str(self.path) + '.collection.lock']), 1)
                 self.assertEqual(tool.main(['--db', str(self.path)]), 1)   # the dry run says so too
                 self.assertEqual(self.path.read_bytes(), before)
 
@@ -556,7 +556,7 @@ class UnsafeFileSetTests(Base):
 
     def test_the_apply_step_is_not_affected_by_the_dry_run_rules(self):
         copy = self.wal_copy(('-wal',))   # a file set the dry run refuses: --apply opens the catalog normally, as a writer
-        self.assertEqual(tool.main(['--db', str(copy), '--apply']), 0)
+        self.assertEqual(tool.main(['--db', str(copy), '--apply', '--collection-lock', str(copy) + '.collection.lock']), 0)
         self.assertEqual(schema_state(sqlite3.connect(copy)), 'checked')
 
 

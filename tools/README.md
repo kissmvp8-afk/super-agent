@@ -25,7 +25,7 @@ deploys anything, and none starts a service.
 | `check_services.py` | read-only health check of the five services (systemd state, loopback probe, status file, held locks) | nothing |
 | `backup_restore.py` | backup, verify, prune and restore of databases, configuration and releases (`docs/ops-backup-restore.md`) | backup sets; a NEW restore target |
 | `log_query.py` | query structured logs and summarize anomalies (`docs/ops-log-centralization.md`) | nothing |
-| `migrate_resource_catalog.py` | enforce the four review statuses on an existing catalog; dry run unless `--apply` | the catalog, with `--apply` |
+| `migrate_resource_catalog.py` | enforce the four review statuses on an existing catalog; dry run unless `--apply`, which also needs `--collection-lock` (the weekly's lock, taken without waiting) | the catalog, with `--apply` |
 | `intake_resource_batch.py` | put one collector batch into the review queue as pending candidates; off unless `--enable` | the catalog (pending only) |
 | `release_provenance.py` | finds which commits (and trees) of the repository contain a release's per-file sha256 manifest, exactly or closest (`docs/release/provenance.md`) | nothing |
 

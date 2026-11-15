@@ -37,7 +37,10 @@ candidate repository at a fixed revision. Its `state` column is the **review sta
 2. Dry run: `python tools/migrate_resource_catalog.py --db <catalog.sqlite>`. It prints the count per status and any row with another
    value. Exit 1 means such rows exist: nothing is changed and nothing is guessed. Decide about them by hand first.
 3. Stop the processes that write the catalog: resource review supervisor, weekly collection.
-4. `--apply`. In one write transaction: the table is renamed, recreated with the constraint, every row is copied unchanged and compared
+4. `--apply --collection-lock <runtime>/collection.lock` (the weekly collection's lock; the cron's weekly and the new
+   `tools/resource_weekly.py` both hold it while they write). The migration takes it without waiting: if the weekly runs, it exits 2
+   and changes nothing; a weekly started meanwhile reports `already_running`. Tested against the old weekly's code
+   (`tests/test_storage_rollback.py`). In one write transaction: the table is renamed, recreated with the constraint, every row is copied unchanged and compared
    with the original, the old table is dropped, the table's own indexes and triggers are recreated from their original SQL and compared
    with it, then `PRAGMA integrity_check` and `PRAGMA foreign_key_check` run **before `COMMIT`**; any difference or failure rolls the
    whole transaction back. Triggers do not fire during the copy (they are recreated after it). A second run reports `checked` and does
