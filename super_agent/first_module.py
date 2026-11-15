@@ -214,14 +214,14 @@ class PlanningIntake:
             enroll_locked(self.db, 'planning', command_id, binding, request)
         return binding.check(request)
 
-    def _recheck_authorization(self, authorization, command_id):
-        """Step 6 of the claim: the control file must still grant exactly this authorization for this command."""
+    def _recheck_authorization(self, authorization, command_id, source):
+        """Step 6 of the claim: the control file must still grant exactly this authorization for this command and this source."""
         try:
             kind, current = read_control(self.control_dir, accept_v2=self.send_protocol, accept_v3=self.listen_protocol)
         except (OSError, ValueError, TypeError, RecursionError):
             raise PlanningClaimPaused('规划领取已撤销：control 在领取过程中变得不可用', reason='revoked') from None
         if (kind != 'run' or current.id != authorization.id or command_id not in current.command_ids
-                or not current.granted_at <= self.clock() < current.expires_at):
+                or source not in current.sources or not current.granted_at <= self.clock() < current.expires_at):
             raise PlanningClaimPaused('规划领取已撤销：授权在领取过程中被撤销', reason='revoked')
 
     def claim_for_planning(self, command_id, *, claim_id, reuse_binding=None, preflight_run_id=None):
@@ -267,7 +267,7 @@ class PlanningIntake:
                                 (row['task_id'], 'planning_claimed'))
                 self.db.execute('INSERT INTO planning_claim_authorizations(task_id,command_id,authorization_id) VALUES (?,?,?)',
                                 (row['task_id'], command_id, authorization.id))
-                self._recheck_authorization(authorization, command_id)
+                self._recheck_authorization(authorization, command_id, source)
             result = self._request(self._row(command_id))
         return result
 

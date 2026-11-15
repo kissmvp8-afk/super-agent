@@ -80,7 +80,7 @@ class AthenaPlanningAssembly:
             authority=authority,admin_verifier=self.binding,enabled=True)
         self.answers=HubJobAnswers()
         self.workbench=IdentityBoundPlanningWorkbench(self.path,proof_source=self.evidence,identity_verifier=self.evidence,
-            decision_endpoint=endpoint,authorities=[authority],owner=owner,command_verifier=command_verifier,
+            decision_endpoint=endpoint,authorities=[authority],decision_chat=chat,owner=owner,command_verifier=command_verifier,
             hub_answers=self.answers,requirements=requirements,askable_keys=askable_keys,decision_options=decision_options,
             control_dir=control_dir,run_protocol=run_protocol,send_protocol=send_protocol,listen_protocol=listen_protocol,
             reuse_required=reuse_required)
