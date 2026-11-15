@@ -55,8 +55,11 @@ STATE_LITERALS = Counter({
 })
 DYNAMIC = Counter({
     ('tools/check_services.py', '<module>', 'compile'): 2,   # constant patterns: unit names and loopback URL text
+    ('super_agent/sql_tokens.py', '<module>', 'compile'): 3,   # constant lexical patterns: space, word, number
+    ('super_agent/asset_assessment.py', '<module>', 'compile'): 1,   # the constant pattern of an asset id
     ('runtimes/heracles/attachment_event.py', '<module>', 'compile'): 1,
     ('super_agent/action_preflight.py', 'ActionPreflight.__init__', 'getattr'): 1,
+    ('super_agent/resource_intake.py', '<module>', 'compile'): 3,   # constant patterns of the batch format
     ('super_agent/artifacts.py', '<module>', 'compile'): 2,
     ('super_agent/confined_sqlite.py', '<module>', 'compile'): 1,
     ('super_agent/handoffs.py', 'HandoffQueue.ingest', 'getattr'): 1,
@@ -78,6 +81,7 @@ DYNAMIC_SQL = Counter({
     ('runtimes/heracles/receipt_audit.py', 'ReceiptAudit.__init__', 'executescript'): 1,
     ('runtimes/heracles/task_receiver.py', 'TaskReceiver.__init__', 'executescript'): 1,
     ('super_agent/action_preflight.py', 'ActionPreflight.__init__', 'execute'): 1,
+    ('super_agent/asset_assessment.py', 'AssetAssessment.__init__', 'executescript'): 1,   # constant schema of its own private file
     ('super_agent/action_preflight.py', 'ActionPreflight.__init__', 'executescript'): 1,
     ('super_agent/asset_quarantine.py', 'AssetQuarantine.__init__', 'executescript'): 1,
     ('super_agent/bootstrap.py', 'ProjectBootstrap.__init__', 'executescript'): 1,
@@ -99,9 +103,12 @@ DYNAMIC_SQL = Counter({
     ('super_agent/resource_analysis.py', 'analyze', 'execute'): 1,
     ('super_agent/resource_analysis.py', 'ensure_schema', 'execute'): 2,
     ('super_agent/resource_catalog.py', 'ResourceCatalog.__init__', 'executescript'): 1,
+    ('super_agent/resource_catalog_migration.py', 'migrate', 'execute'): 4,   # constants (table definition, column list), and the table's own index/trigger SQL from sqlite_master, recreated and compared
+    ('super_agent/resource_intake.py', 'ReviewQueueSink.__init__', 'execute'): 2,   # the ledger table and its append-only triggers, from constants (IF NOT EXISTS added)
     ('super_agent/workflow.py', 'Workflow.__init__', 'executescript'): 1,
 })
 RAW_CONNECTIONS = Counter({
+    ('super_agent/action_preflight.py', 'ResourceLibrarySource.__init__', 'connect'): 1,   # read-only (mode=ro) resource library
     ('runtimes/resource_review/rehearsal_support.py', 'Rehearsal.catalog_state', 'connect'): 1,
     ('runtimes/resource_review/rehearsal_support.py', 'Rehearsal.decisions', 'connect'): 1,
     ('runtimes/resource_review/rehearsal_support.py', 'Rehearsal.planning', 'connect'): 1,
@@ -110,6 +117,7 @@ RAW_CONNECTIONS = Counter({
     ('runtimes/resource_review/resource_review_runtime.py', 'Runtime.readonly_database', 'connect'): 1,
     ('runtimes/resource_review/resource_review_supervisor.py', 'readonly', 'connect'): 1,
     ('runtimes/resource_review/resource_review_supervisor.py', 'readonly', 'connect_database'): 1,
+    ('super_agent/asset_assessment.py', 'AssetAssessment.__init__', 'connect'): 1,   # its own assessments.sqlite (0600) in the quarantine
     ('super_agent/asset_quarantine.py', 'AssetQuarantine.__init__', 'connect'): 1,
     ('super_agent/athena_planning_assembly.py', 'BoundChoiceForwarder.__call__', 'connect_database'): 1,
     ('super_agent/bootstrap.py', 'ProjectBootstrap._db', 'connect'): 1,
@@ -130,6 +138,8 @@ RAW_CONNECTIONS = Counter({
     ('super_agent/planning_decisions.py', 'PlanningDecisionGate.__init__', 'connect_database'): 1,
     ('super_agent/repositories.py', 'RepositoryRegistry._transaction', 'connect'): 1,
     ('super_agent/resource_catalog.py', 'ResourceCatalog.__init__', 'connect_database'): 1,
+    ('super_agent/resource_catalog_migration.py', 'open_readonly', 'connect'): 1,   # the dry run: mode=ro (immutable without a writer)
+    ('tools/migrate_resource_catalog.py', 'main', 'connect'): 1,   # the catalog named on the command line, for the review-status migration
     ('super_agent/resource_collector.py', 'backup_catalog', 'connect'): 1,
     ('super_agent/workflow.py', 'Workflow.__init__', 'connect'): 1,
 })
@@ -168,7 +178,7 @@ NAME_REFS = Counter({
 # Present only once the structured-logging change is merged: four re.compile calls of constant patterns.
 OPTIONAL_DYNAMIC = Counter()   # everything is pinned directly on the integrated tree
 OPTIONAL_NAME_REFS = Counter()
-ENTRY_POINTS = {'runtimes/heracles/service.py', 'runtimes/heracles/verify_receiver_baseline.py', 'runtimes/resource_review/resource_queue_card_review.py', 'runtimes/resource_review/resource_review_retire.py', 'runtimes/resource_review/resource_review_supervisor.py', 'super_agent/__main__.py', 'super_agent/athena_planning_entry.py', 'super_agent/athena_service.py', 'super_agent/delivery_diagnostics.py', 'super_agent/hermes_service.py', 'super_agent/lark_ws_runtime.py', 'super_agent/planning_card_preview.py', 'super_agent/planning_hold.py', 'tools/collect_resource_candidates.py', 'tools/compare_inventory.py', 'tools/check_services.py', 'tools/export_resource_index.py', 'tools/resource_catalog.py', 'tools/resource_weekly.py', 'tools/run_ci_tests.py', 'tools/run_preflight_regressions.py', 'tools/server_inventory.py', 'tools/upstream_smoke.py'}
+ENTRY_POINTS = {'runtimes/heracles/service.py', 'runtimes/heracles/verify_receiver_baseline.py', 'runtimes/resource_review/resource_queue_card_review.py', 'runtimes/resource_review/resource_review_retire.py', 'runtimes/resource_review/resource_review_supervisor.py', 'super_agent/__main__.py', 'super_agent/athena_planning_entry.py', 'super_agent/athena_service.py', 'super_agent/delivery_diagnostics.py', 'super_agent/hermes_service.py', 'super_agent/lark_ws_runtime.py', 'super_agent/planning_card_preview.py', 'super_agent/planning_hold.py', 'tools/check_services.py', 'tools/collect_resource_candidates.py', 'tools/compare_inventory.py', 'tools/export_resource_index.py', 'tools/import_graph.py', 'tools/intake_resource_batch.py', 'tools/migrate_resource_catalog.py', 'tools/resource_catalog.py', 'tools/resource_weekly.py', 'tools/run_ci_tests.py', 'tools/run_preflight_regressions.py', 'tools/server_inventory.py', 'tools/upstream_smoke.py'}
 # Modules from which a claim, or the steps after a claim, can proceed. Which entry points can import them is pinned below.
 LATER_STAGE_MODULES = {'planning_workbench', 'planning_hub_worker', 'planning_identity_workbench'}
 # Shipped files outside the package that import the assembly, the active task or the workbench.
@@ -177,7 +187,8 @@ RUNTIME_WIRING = {'runtimes/resource_review/rehearsal_support.py', 'runtimes/res
                   'runtimes/resource_review/resource_queue_card_review.py', 'runtimes/resource_review/resource_review_commit.py',
                   'runtimes/resource_review/resource_review_supervisor.py', 'tools/verify_protected_runtime.py'}
 DOC_FILES_MENTIONING_CLAIMS = {'docs/first-module-intake.md', 'docs/planning-hold-command-selection.md',
-                               'docs/planning-run-protocol.md', 'docs/hold-proof.md', 'docs/preflight-entrypoint-integration.md'}
+                               'docs/planning-run-protocol.md', 'docs/hold-proof.md', 'docs/preflight-entrypoint-integration.md',
+                               'docs/preplanning-reuse-check.md'}
 
 
 def shipped(items):

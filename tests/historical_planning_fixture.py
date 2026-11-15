@@ -53,3 +53,20 @@ def historical_intake(path, *, allowed_sources):
     """PlanningIntake whose control authorizes downstream stages only (see historical_control); claims stay refused."""
     sources = list(allowed_sources)
     return PlanningIntake(path, allowed_sources=sources, **historical_control(Path(path).parent, sources))
+
+
+def historical_answer_control(intake, command_id, decision_key, operator, *, authorization_id='historical-answer'):
+    """A temporary RUN v3 authorization for consuming the answer to ONE already-claimed, already-stored question.
+
+    Turns the send and answer gates on for this test intake and names the question's digest for `operator` (tenant, chat, actor).
+    A v3 document must list the command in command_ids, so unlike historical_control this one would also permit claiming that
+    command; the tests that use it seed the claim historically and never call claim_for_planning for it."""
+    from super_agent.planning_card_digest import card_digest, stored_ask
+    from tests.run_control import answer_grant, authorize_v3
+    ask = stored_ask(intake.db, command_id, decision_key)
+    if ask is None:
+        raise PlanningError('fixture question must be stored first')
+    intake.send_protocol = intake.listen_protocol = True
+    authorize_v3(intake.control_dir, [command_id], sorted(intake.allowed, key=repr), [],
+                 [answer_grant(command_id, decision_key, card_digest(command_id, decision_key, ask), operator)],
+                 ttl=3600, authorization_id=authorization_id)

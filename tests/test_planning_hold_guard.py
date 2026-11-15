@@ -122,7 +122,7 @@ class PlanningHoldGuardTests(unittest.TestCase):
              patch('super_agent.planning_workbench.PlanningAnswers'):
             LocalPlanningWorkbench(':memory:',owner=self.source,command_verifier=None,
                 hub_answers=None,requirements=(),askable_keys=(),decision_options={},control_dir=self.root)
-            intake.assert_called_once_with(':memory:',allowed_sources=[self.source],control_dir=self.root,run_protocol=False,send_protocol=False,listen_protocol=False)
+            intake.assert_called_once_with(':memory:',allowed_sources=[self.source],control_dir=self.root,run_protocol=False,send_protocol=False,listen_protocol=False,reuse_required=False)
 
     def test_root_or_control_symlinks_fail_closed(self):
         linked=self.root/'linked.json';linked.symlink_to(self.control)
