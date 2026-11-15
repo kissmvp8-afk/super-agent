@@ -1,6 +1,7 @@
 """Durable, scoped reuse checks before a planning/development handoff.
 
-Order is fixed: mature modules, resource metadata, GitHub. Searches never copy
+Order is fixed: mature modules, resource metadata, the open-source resource
+library when one is configured (selected items, read-only), GitHub. Searches never copy
 code, execute rules, run models, release attachments, or grant action permission.
 The installed GitHub adapter is trusted code, not authentication; it must enforce
 its own read authorization and return real evidence or label fixtures simulated.
@@ -12,6 +13,7 @@ from dataclasses import asdict, dataclass
 import json
 import math
 import os
+from pathlib import Path
 import re
 import sqlite3
 import time
@@ -20,6 +22,7 @@ from uuid import uuid4
 
 from .knowledge import AccessDenied, EntryNotFound, KnowledgeStore, Scope, _safe_text
 from .modules import ModuleCatalog
+from .resource_catalog import ResourceCatalog
 
 
 class PreflightError(ValueError):
@@ -103,6 +106,42 @@ class GitHubSearchEvidence:
                     raise PreflightError('observed GitHub evidence requires an HTTPS GitHub reference')
 
 
+class ResourceLibrarySource:
+    """The open-source resource library (super_agent/resource_catalog.py) as a reuse source: its **selected** items, read-only.
+
+    The library is its own SQLite file (the resource review runtime writes it); it is opened with mode=ro and searched with
+    ResourceCatalog.search on that connection, so the query semantics are the catalog's own. Nothing here can write it. The
+    installer owns this object (and closes it); one library file per gate. Queries are limited to the catalog's 200 characters.
+    """
+    MAX_QUERY = 200
+
+    def __init__(self, path):
+        real = os.path.realpath(path)
+        if not os.path.isfile(real):
+            raise PreflightError('resource library database file required')
+        self.path = real
+        self._db = sqlite3.connect(Path(real).as_uri() + '?mode=ro', uri=True, isolation_level=None, timeout=10)
+        try:
+            self._db.row_factory = sqlite3.Row
+            if self._db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='resource_candidates'").fetchone() is None:
+                raise PreflightError('not a resource library database')
+        except Exception:
+            self._db.close()
+            raise
+        catalog = object.__new__(ResourceCatalog)   # the catalog's search on the read-only connection; no schema writes
+        catalog.db, catalog.verifier = self._db, None
+        self._catalog = catalog
+
+    def identity(self):
+        return {'path': self.path}
+
+    def search(self, context, scope, query, limit=100):
+        return self._catalog.search(context, scope, query=query, state='selected', limit=limit)
+
+    def close(self):
+        self._db.close()
+
+
 class ActionPreflight:
     """One instance per thread, persistent SQLite file shared with both catalogs.
 
@@ -110,7 +149,7 @@ class ActionPreflight:
     allowed only with a grant; other projects and client-wide scopes are rejected.
     No implicit global inheritance. This is not an OS or multi-user boundary.
     """
-    def __init__(self, path, *, github_search, mode='simulation', max_age=900, clock=time.time):
+    def __init__(self, path, *, github_search, mode='simulation', max_age=900, clock=time.time, resource_library=None):
         if str(path) in ('', ':memory:'):
             raise PreflightError('shared persistent database required')
         if mode not in ('simulation', 'observed'):
@@ -119,7 +158,12 @@ class ActionPreflight:
             raise PreflightError('max_age must be 1..86400 seconds')
         if github_search is None or not callable(getattr(github_search, 'search', None)):
             raise PreflightError('explicit trusted GitHub search adapter required')
+        if resource_library is not None and type(resource_library) is not ResourceLibrarySource:
+            raise PreflightError('resource library must be a ResourceLibrarySource')
         self.github_search, self.mode, self.max_age, self.clock = github_search, mode, max_age, clock
+        self.resource_library = resource_library
+        # The ordered sources of every run of this gate; a run is claimable only by a gate with the same sources.
+        self.sources = ('modules', 'resources') + (('resource_library',) if resource_library is not None else ()) + ('github',)
         self.modules = ModuleCatalog(path)
         self.knowledge = KnowledgeStore(path)
         self.db = self.knowledge._db
@@ -177,6 +221,8 @@ class ActionPreflight:
         for scope in scopes:
             if source == 'modules':
                 entries = self.modules.search(context, scope, query, limit=100)
+            elif source == 'resource_library':
+                entries = self.resource_library.search(context, scope, query, limit=100)
             else:
                 entries = self.knowledge.search(context, scope, query, kind='resource', limit=100)
             results.append({'scope': asdict(scope), 'matches': entries})
@@ -189,7 +235,7 @@ class ActionPreflight:
                             (run_id, position, source, status, _json(evidence), _time(self.clock())))
 
     def check(self, context, scope, request, *, query, lookup_scopes=None):
-        """Run all three searches in order and persist success, empty, or failure.
+        """Run every source in order (self.sources) and persist success, empty, or failure.
 
         A search failure is recorded, later sources are not run, and the returned
         run cannot be claimed. Retrying needs a new run; no outcome is fabricated.
@@ -208,7 +254,7 @@ class ActionPreflight:
                             (run_id, context.tenant_id, scope.identifier, context.actor_id,
                              _json(asdict(request)), query, _json([asdict(s) for s in scopes]),
                              _json(self._rules(context, scopes)), self.mode, now, now + self.max_age))
-        for position, source in enumerate(('modules', 'resources', 'github'), 1):
+        for position, source in enumerate(self.sources, 1):
             try:
                 if source != 'github':
                     evidence = self._local(context, scopes, query, source)
@@ -246,7 +292,8 @@ class ActionPreflight:
         result['checks'] = [dict(item, evidence_json=json.loads(item['evidence_json'])) for item in checks]
         result['claimed'] = self.db.execute('SELECT 1 FROM action_preflight_claims WHERE run_id=?',
                                             (run_id,)).fetchone() is not None
-        result['checks_complete'] = (len(checks) == 3 and all(item['status'] in ('matched', 'no_match') for item in checks))
+        result['checks_complete'] = (len(checks) == len(self.sources)
+                                     and all(item['status'] in ('matched', 'no_match') for item in checks))
         result['execution_verified'] = False
         return result
 
@@ -312,16 +359,16 @@ class ActionPreflight:
         if not run['created_at'] <= now < run['expires_at']:
             raise PreflightError('preflight expired or clock moved backwards')
         if not run['checks_complete']:
-            raise PreflightError('all three ordered searches must complete successfully')
-        if [item['source'] for item in run['checks']] != ['modules', 'resources', 'github']:
-            raise PreflightError('reuse checks must be ordered')
-        github = run['checks'][2]['evidence_json']
+            raise PreflightError('all ordered searches must complete successfully')
+        if [item['source'] for item in run['checks']] != list(self.sources):
+            raise PreflightError('reuse checks must be ordered and from this gate\'s sources')
+        github = run['checks'][-1]['evidence_json']
         if not now - self.max_age <= github['observed_at'] <= now:
             raise PreflightError('GitHub evidence expired')
         scopes = self._scopes(context, scope, [Scope(**item) for item in run['lookup_scopes']])
         if self._rules(context, scopes) != run['rules_json']:
             raise PreflightError('confirmed rules changed; fresh checks required')
-        for item in run['checks'][:2]:
+        for item in run['checks'][:-1]:   # every local source, the resource library included, read again inside this claim
             if self._local(context, scopes, run['query'], item['source']) != item['evidence_json']:
                 raise PreflightError('catalog changed; fresh checks required')
         try:

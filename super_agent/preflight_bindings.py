@@ -31,13 +31,17 @@ class ReuseCheckBinding:
         _safe_text(self.query, 'query')
         if len(self.query) > 2000:
             raise PreflightError('query is too long')
+        if self.gate.resource_library is not None and len(self.query) > self.gate.resource_library.MAX_QUERY:
+            raise PreflightError('query is too long for the resource library search')
         scopes = self.gate._scopes(self.context, self.scope, self.lookup_scopes or None)
         object.__setattr__(self, 'lookup_scopes', scopes)
 
     def identity(self):
         return {'tenant': self.context.tenant_id, 'actor': self.context.actor_id,
                 'scope': asdict(self.scope), 'query': self.query, 'mode': self.gate.mode,
-                'lookup_scopes': [asdict(scope) for scope in self.lookup_scopes]}
+                'lookup_scopes': [asdict(scope) for scope in self.lookup_scopes],
+                # Only when configured, so identities recorded before the library existed are unchanged.
+                **({'resource_library': self.gate.resource_library.identity()} if self.gate.resource_library is not None else {})}
 
     def check(self, request):
         return self.gate.check(self.context, self.scope, request, query=self.query,

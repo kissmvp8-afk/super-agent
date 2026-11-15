@@ -189,9 +189,8 @@ class Fixture(unittest.TestCase):
                 'command_ids': ['resource-review-' + candidate],
             },
         }
-        path = control / 'control.json'
-        path.write_text(json.dumps(document), encoding='utf-8')
-        path.chmod(0o600)
+        from tests.run_control import write_control   # under the exclusive control lock, which creates control.lock as operators have it
+        write_control(control, document)
         # Test-only gate values; plain temporary SQLite paths need no confined VFS.
         return SimpleNamespace(
             rehearsal=False, control_dir=control, run_protocol=True,
@@ -224,12 +223,19 @@ class CommitRecoveryTests(Fixture):
         self.assertEqual(self.recover(candidate), first)
         self.assertEqual(self.decisions(candidate), [('event-' + candidate[:12], 'selected')])
         self.assertEqual((directory / commit.COMPLETION).read_bytes(), marker)
-        self.assertEqual(sorted(path.name for path in directory.iterdir()), ['completion.json', 'planning.db'])
+        # commit-intent.json: written durably before the catalog transaction (resource_review_commit.commit_decision).
+        self.assertEqual(sorted(path.name for path in directory.iterdir()), ['commit-intent.json', 'completion.json', 'planning.db'])
 
     def test_crash_between_catalog_write_and_completion_is_finished_later(self):
         candidate = self.propose('owner/repo')
         self.attempt(candidate, phase='completed', choice=0)
-        with mock.patch.object(commit, 'publish_marker', side_effect=OSError('power loss')):
+        original = commit.publish_marker
+
+        def lose_the_completion(directory, name, value, **kwargs):   # the intent is written; power is lost before the completion
+            if name == commit.COMPLETION:
+                raise OSError('power loss')
+            return original(directory, name, value, **kwargs)
+        with mock.patch.object(commit, 'publish_marker', side_effect=lose_the_completion):
             with self.assertRaises(OSError):
                 self.recover(candidate)
         # The catalog holds the decision, the marker is missing: not done, not lost.
