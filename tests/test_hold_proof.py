@@ -55,6 +55,7 @@ STATE_LITERALS = Counter({
 })
 DYNAMIC = Counter({
     ('super_agent/sql_tokens.py', '<module>', 'compile'): 3,   # constant lexical patterns: space, word, number
+    ('super_agent/asset_assessment.py', '<module>', 'compile'): 1,   # the constant pattern of an asset id
     ('runtimes/heracles/attachment_event.py', '<module>', 'compile'): 1,
     ('super_agent/action_preflight.py', 'ActionPreflight.__init__', 'getattr'): 1,
     ('super_agent/artifacts.py', '<module>', 'compile'): 2,
@@ -78,6 +79,7 @@ DYNAMIC_SQL = Counter({
     ('runtimes/heracles/receipt_audit.py', 'ReceiptAudit.__init__', 'executescript'): 1,
     ('runtimes/heracles/task_receiver.py', 'TaskReceiver.__init__', 'executescript'): 1,
     ('super_agent/action_preflight.py', 'ActionPreflight.__init__', 'execute'): 1,
+    ('super_agent/asset_assessment.py', 'AssetAssessment.__init__', 'executescript'): 1,   # constant schema of its own private file
     ('super_agent/action_preflight.py', 'ActionPreflight.__init__', 'executescript'): 1,
     ('super_agent/asset_quarantine.py', 'AssetQuarantine.__init__', 'executescript'): 1,
     ('super_agent/bootstrap.py', 'ProjectBootstrap.__init__', 'executescript'): 1,
@@ -111,6 +113,7 @@ RAW_CONNECTIONS = Counter({
     ('runtimes/resource_review/resource_review_runtime.py', 'Runtime.readonly_database', 'connect'): 1,
     ('runtimes/resource_review/resource_review_supervisor.py', 'readonly', 'connect'): 1,
     ('runtimes/resource_review/resource_review_supervisor.py', 'readonly', 'connect_database'): 1,
+    ('super_agent/asset_assessment.py', 'AssetAssessment.__init__', 'connect'): 1,   # its own assessments.sqlite (0600) in the quarantine
     ('super_agent/asset_quarantine.py', 'AssetQuarantine.__init__', 'connect'): 1,
     ('super_agent/athena_planning_assembly.py', 'BoundChoiceForwarder.__call__', 'connect_database'): 1,
     ('super_agent/bootstrap.py', 'ProjectBootstrap._db', 'connect'): 1,
