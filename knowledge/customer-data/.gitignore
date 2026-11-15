@@ -1,0 +1,5 @@
+# Structure only: real customer material must never be committed here.
+*
+!.gitignore
+!README.md
+!schema.json

@@ -1,0 +1,15 @@
+{
+  "module_id": "m1",
+  "plan_id": "p1",
+  "scope": {
+    "kind": "project",
+    "identifier": "example-project"
+  },
+  "project_id": "example-project",
+  "revision": "0000000000000000000000000000000000000000",
+  "metadata": {
+    "name": "example module"
+  },
+  "maturity": "candidate",
+  "evidence": []
+}

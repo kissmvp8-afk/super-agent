@@ -1,0 +1,10 @@
+{
+  "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "repository": "example/tool",
+  "revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "summary": "A synthetic example.",
+  "category": "cli",
+  "license_id": "Apache-2.0",
+  "analysis_source": "manual",
+  "state": "pending"
+}

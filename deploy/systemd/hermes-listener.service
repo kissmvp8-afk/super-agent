@@ -1,0 +1,31 @@
+# EXAMPLE ONLY. Not installed, enabled or started by anything in this repository. See docs/ops-systemd-health.md.
+#
+# The Hermes command listener (super_agent/hermes_service.py listen --enable-listener). The runtime directory below
+# (/root/workspace/hermes-runtime) is a PLACEHOLDER: Hermes' process and paths on the server were not part of the handoff and
+# were not verified (docs/server-reconciliation-20261110.md). Credentials stay in that protected directory; none are set here.
+# Replace RELEASE (twice) and HERMES_RUNTIME (twice) before use.
+[Unit]
+Description=Hermes command listener
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=600
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/root/workspace/athena-runtime/releases/RELEASE
+Environment=PYTHONPATH=/root/workspace/athena-runtime/releases/RELEASE
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/root/workspace/super-agent-runtime/venv/bin/python -m super_agent.hermes_service listen --runtime-dir /HERMES_RUNTIME --enable-listener --structured-log
+Restart=on-failure
+RestartSec=30
+TimeoutStopSec=30
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/HERMES_RUNTIME
+
+[Install]
+WantedBy=multi-user.target
