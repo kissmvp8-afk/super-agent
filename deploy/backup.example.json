@@ -1,0 +1,14 @@
+{
+  "sqlite": {
+    "hub": "/root/workspace/athena-runtime/hub/hub.db",
+    "resource-catalog": "/root/workspace/super-agent-runtime/resource-catalog/state/catalog.sqlite",
+    "heracles-assets": "/root/workspace/heracles-runtime/quarantine/assets.sqlite"
+  },
+  "files": {
+    "athena-control": "/root/workspace/athena-runtime/control/control.json",
+    "athena-pairing": "/root/workspace/athena-runtime/state/owner-pairing.json"
+  },
+  "directories": {
+    "athena-release": "/root/workspace/athena-runtime/releases/RELEASE"
+  }
+}

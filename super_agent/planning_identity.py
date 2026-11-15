@@ -4,6 +4,7 @@ None of these dataclasses authenticate themselves. Production verifiers MUST
 validate independently authenticated identity/admin and Lark callback evidence.
 Never use a passthrough verifier, shared-token possession, names, or verified=True.
 """
+from . import control_lock
 from dataclasses import asdict, dataclass
 import hashlib
 import json
@@ -79,6 +80,11 @@ def _operator(value):
         raise PlanningError('a verified Lark open_id is required; labels are not identity')
 
 
+def _paused():
+    from .first_module import PlanningClaimPaused
+    return PlanningClaimPaused
+
+
 class PlanningIdentityBridge:
     """Local model only. Three verifier methods form the trust boundary.
 
@@ -89,11 +95,15 @@ class PlanningIdentityBridge:
     verify_revocation must authenticate authority for this exact binding.
     Constructor policy is trusted installation config, never request data.
     """
-    def __init__(self, answers, *, verifier, decision_endpoint, authorities):
+    def __init__(self, answers, *, verifier, decision_endpoint, authorities, decision_chat=None):
         if type(decision_endpoint) is not DecisionEndpoint:
             raise PlanningError('one explicit decision robot endpoint required')
         self.answers, self.gate, self.db = answers, answers.gate, answers.db
         self.verifier, self.endpoint = verifier, decision_endpoint
+        # The installation's fixed decision chat. The RUN v3 answer entry must name it; without it no answer can be consumed.
+        if decision_chat is not None:
+            _text(decision_chat,256,'decision chat')
+        self.decision_chat = decision_chat
         self.authorities = frozenset(authorities)
         if not self.authorities:
             raise PlanningError('explicit verifier authority allowlist required')
@@ -195,9 +205,10 @@ class PlanningIdentityBridge:
     def accept(self, envelope, *, context):
         proof = self._verified('verify_answer',envelope,VerifiedAnswerEvidence)
         self.gate._check_connections(require_shared=True)
-        with self.db:
-            self.db.execute('BEGIN IMMEDIATE')
-            return self._accept_verified_locked(proof, context=context)
+        with control_lock.shared(self.gate.intake.control_dir, refusal=_paused()):   # held until after the COMMIT below
+            with self.db:
+                self.db.execute('BEGIN IMMEDIATE')
+                return self._accept_verified_locked(proof, context=context)
 
     def _accept_verified_locked(self, proof, *, context):
         """Internal transaction join; proof must come from this bridge's verifier."""
@@ -222,6 +233,9 @@ class PlanningIdentityBridge:
                                 (self.endpoint.hub_id,self.endpoint.app_id,proof.event_id)).fetchone()
         if event and (event['binding_id'] != row['id'] or event['digest'] != digest):
             raise PlanningError('conflicting authenticated event replay')
+        # RUN v3 (docs/planning-run-protocol-v3.md), inside this transaction and under the shared control lock that the transaction
+        # owner holds until its COMMIT (super_agent/control_lock.py): a revocation is ordered entirely before this read or after the commit.
+        self._require_answer_grant(grant)
         receipt = self.answers._accept_answer_locked(grant['command_id'],grant['decision_key'],proof.answer,
                                                     context=context,expected_actor=proof.operator_open_id,identity_binding_id=row['id'])
         if event is None:
@@ -230,12 +244,31 @@ class PlanningIdentityBridge:
             self._audit(row['id'],'answer_consumed',proof)
         return receipt
 
+    def _require_answer_grant(self, grant):
+        """The id of the RUN v3 authorization that names this binding's card (command, key, digest of the stored question) for its
+        operator in the installation's decision chat, or PlanningClaimPaused. Reads the control file and the stored question only. Must
+        run under the shared control lock (the linearization point with revocations), held by the transaction owner until its COMMIT."""
+        from .first_module import PlanningClaimPaused
+        from .planning_card_digest import card_digest, stored_ask
+        if not control_lock.holding(self.gate.intake.control_dir):
+            raise PlanningError('answer consumption must hold the shared control lock until its commit')
+        ask = stored_ask(self.db, grant['command_id'], grant['decision_key'])
+        if ask is None:
+            raise PlanningError('no stored question for this binding')
+        authorization, entry = self.gate.intake.require_answer_grant(
+            grant['command_id'], grant['decision_key'], card_sha256=card_digest(grant['command_id'], grant['decision_key'], ask))
+        if (self.decision_chat is None
+                or entry.operator != (self.endpoint.tenant_id, self.decision_chat, grant['operator_open_id'])):
+            raise PlanningClaimPaused('规划答复已暂停：答复人不在授权范围内', reason='answer_not_authorized')
+        return authorization.id
+
 
     def claim_resume(self, binding_id, binding_version, *, context):
         self.gate._check_connections(require_shared=True)
-        with self.db:
-            self.db.execute('BEGIN IMMEDIATE')
-            return self._claim_resume_locked(binding_id, binding_version, context=context)
+        with control_lock.shared(self.gate.intake.control_dir, refusal=_paused()):   # held until after the COMMIT below
+            with self.db:
+                self.db.execute('BEGIN IMMEDIATE')
+                return self._claim_resume_locked(binding_id, binding_version, context=context)
 
     def _claim_resume_locked(self, binding_id, binding_version, *, context):
         if not self.db.in_transaction:
@@ -247,5 +280,6 @@ class PlanningIdentityBridge:
         grant = json.loads(row['payload_json'])
         if grant['endpoint'] != asdict(self.endpoint):
             raise PlanningError('binding belongs to another decision robot')
+        self._require_answer_grant(grant)   # consuming the answer: same card, operator and chat, under the shared control lock
         return self.answers._claim_resume_locked(grant['command_id'],grant['decision_key'],context=context,
                                                    identity_binding_id=binding_id)

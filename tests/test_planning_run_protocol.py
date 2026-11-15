@@ -341,9 +341,9 @@ class RevocationTests(Base):
         """Run the claim, and let `change` happen after the row is written and before the final re-check."""
         original = PlanningIntake._recheck_authorization
 
-        def recheck(module, authorization, command_id):
+        def recheck(module, authorization, command_id, *rest):   # rest: the source, re-checked since the strict-parsing change
             change()
-            return original(module, authorization, command_id)
+            return original(module, authorization, command_id, *rest)
         return mock.patch.object(PlanningIntake, '_recheck_authorization', recheck)
 
     def test_a_revocation_during_the_claim_rolls_everything_back(self):
@@ -460,11 +460,11 @@ class ConcurrencyTests(Base):
         gate = threading.Event()
         original = PlanningIntake._recheck_authorization
 
-        def recheck(module, authorization, command_id):
+        def recheck(module, authorization, command_id, *rest):   # rest: the source, re-checked since the strict-parsing change
             if command_id == 'command-1':
                 write_control(self.control, HOLD)   # revoked while command-1 is mid-claim
                 gate.set()
-            return original(module, authorization, command_id)
+            return original(module, authorization, command_id, *rest)
         with mock.patch.object(PlanningIntake, '_recheck_authorization', recheck):
             first = self.run_claimers([('command-1', 'a')])
         self.assertEqual(first[0][2], 'paused:revoked')
