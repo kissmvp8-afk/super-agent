@@ -165,10 +165,25 @@ class GateTests(Base):
                 self.assertIn('TemporaryDirectory', path.read_text(encoding='utf-8'))
                 self.assertIn('tests.run_control', path.read_text(encoding='utf-8'))
                 continue
-            for node in ast.walk(ast.parse(path.read_text(encoding='utf-8'))):
+            tree = ast.parse(path.read_text(encoding='utf-8'))
+            # A module-level code-gate constant may be forwarded only if it is assigned exactly once, at module level, to False,
+            # and nothing else in the file rebinds it (hermes_service.HANDOFF_RUN_PROTOCOL, docs/hermes-delivery-hold.md).
+            constants = set()
+            for statement in tree.body:
+                if (isinstance(statement, ast.Assign) and len(statement.targets) == 1 and isinstance(statement.targets[0], ast.Name)
+                        and statement.targets[0].id.endswith('_RUN_PROTOCOL') and isinstance(statement.value, ast.Constant)
+                        and statement.value.value is False):
+                    constants.add(statement.targets[0].id)
+            for name in list(constants):
+                bindings = [n for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id == name and not isinstance(n.ctx, ast.Load)]
+                rebound = [n for n in ast.walk(tree) if isinstance(n, (ast.Global, ast.Nonlocal)) and name in n.names]
+                if len(bindings) != 1 or rebound:
+                    constants.discard(name)
+                    offenders.append('%s rebinds %s' % (path.relative_to(ROOT), name))
+            for node in ast.walk(tree):
                 forwarded = (isinstance(node, ast.keyword) and node.arg == 'run_protocol'
                              and not (isinstance(node.value, ast.Attribute) and node.value.attr == 'run_protocol')
-                             and not (isinstance(node.value, ast.Name) and node.value.id == 'run_protocol'))
+                             and not (isinstance(node.value, ast.Name) and node.value.id in {'run_protocol'} | constants))
                 assigned = (isinstance(node, ast.Assign) and path.name != 'first_module.py'
                             and any(isinstance(t, ast.Attribute) and t.attr == 'run_protocol' for t in node.targets))
                 if forwarded or assigned:

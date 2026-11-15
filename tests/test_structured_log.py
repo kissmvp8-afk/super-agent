@@ -220,14 +220,27 @@ class ServiceBase(unittest.TestCase):
         finally:
             inbox.close()
 
-    def hermes(self, arguments, *, config_error=None, deliver_error=None):
+    def hermes(self, arguments, *, config_error=None, deliver_error=None, control=None):
+        """Run hermes_service.main. A hand-off mode gets a control directory with a RUN authorization naming its --command-id
+        values (or `control`, a document to write instead) and the code gate on (docs/hermes-delivery-hold.md)."""
         from types import SimpleNamespace
+        from run_control import authorize, write_control
         config = SimpleNamespace(inbox_path=self.inbox_path, allowed_sources=[OWNER])
+        if arguments and arguments[0] in ('deliver-once', 'recover-delivery'):
+            directory = self.root / 'control'
+            directory.mkdir(mode=0o700, exist_ok=True)
+            ids = [arguments[i + 1] for i, part in enumerate(arguments[:-1]) if part == '--command-id']
+            if control is None:
+                authorize(directory, ids or ['none-selected'], [OWNER])
+            else:
+                write_control(directory, control)
+            arguments = [arguments[0], '--control-dir', str(directory), *arguments[1:]]
         out, err = io.StringIO(), io.StringIO()
         load = mock.patch.object(hermes_service, 'load_config', side_effect=config_error) if config_error else \
             mock.patch.object(hermes_service, 'load_config', return_value={})
         extra = [mock.patch.object(hermes_service, 'deliver_pending', side_effect=deliver_error)] if deliver_error else []
         with load, mock.patch.object(hermes_service.RuntimeConfig, 'from_environment', return_value=config), \
+                mock.patch.object(hermes_service, 'HANDOFF_RUN_PROTOCOL', True), \
                 contextlib.ExitStack() as stack, contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             for patcher in extra:
                 stack.enter_context(patcher)
@@ -249,6 +262,17 @@ class HermesLoggingTests(ServiceBase):
         self.assertEqual((code, out), (1, ''))
         self.assertEqual(err.count('\n'), 1)
         self.assertNotIn('{', out + err)
+
+    def test_a_held_hand_off_is_logged_with_its_reason_and_nothing_else(self):
+        from run_control import HOLD
+        command_id = self.receive('m1')
+        code, out, err = self.hermes(['deliver-once', '--enable-delivery', '--structured-log', '--command-id', command_id],
+                                     control=HOLD)
+        self.assertEqual(code, 1)
+        held = next(e for e in self.json_lines(err) if e['event'] == 'delivery_held')
+        self.assertEqual((held['state'], held['code'], held['requested'], held['level']), ('hold', 'disabled', 1, 'warning'))
+        self.assertNotIn('delivery_item', out + err)
+        self.assertIn('Hand-off held (hold); nothing was claimed or delivered.', err)
 
     def test_check_with_the_flag_logs_start_valid_and_exit(self):
         code, out, err = self.hermes(['check', '--structured-log'])

@@ -5,7 +5,7 @@ With the option, the service also writes one JSON object per line: informational
 stderr, every line flushed. The existing human-readable lines are unchanged and still printed, so lines that start with `{`
 are the structured ones.
 
-    python -m super_agent.hermes_service deliver-once --runtime-dir DIR --enable-listener --enable-delivery --command-id ID --structured-log
+    python -m super_agent.hermes_service deliver-once --runtime-dir DIR --enable-listener --enable-delivery --control-dir CONTROL --command-id ID --structured-log
     python -m super_agent.athena_planning_entry --control-dir DIR --serve --structured-log
 
 Enabling it on a deployed unit means adding `--structured-log` to its `ExecStart`; that is a deployment change and needs its own
@@ -36,7 +36,7 @@ of one command can be followed across the listener, delivery and recovery.
 
 | Component | Events |
 | --- | --- |
-| `hermes_service` | `service_start`, `config_valid`, `config_invalid`, `delivery_item`, `delivery_done`, `recovery_item`, `recovery_done`, `listener_start`, `listener_stop`, `listener_failed`, `service_error`, `service_exit` |
+| `hermes_service` | `service_start`, `config_valid`, `config_invalid`, `delivery_item`, `delivery_done`, `recovery_item`, `recovery_done`, `delivery_held` (state = the refusal reason; docs/hermes-delivery-hold.md), `listener_start`, `listener_stop`, `listener_failed`, `service_error`, `service_exit` |
 | the Lark listener (inside `hermes_service listen`) | `event_accepted` (with the command id), `event_rejected` (constant code, no payload) |
 | `athena_planning_entry` | `entry_start`, `config_valid`, `entry_ready`, `status_written` (with `hub_online`), `entry_unavailable` (`control_invalid`), `service_error`, `entry_stop` |
 

@@ -23,6 +23,7 @@ from super_agent.command_delivery import deliver_pending, recover_pending
 from super_agent.command_inbox import (CommandError, CommandInbox, CommandSelectionError, Intent,
                                        ModuleReceipt, Source, VerifiedIntent)
 from super_agent.first_module import PlanningIntake
+from tests.run_control import authorize
 
 ROOT = Path(__file__).resolve().parent.parent
 CODES = {None, 'module_error', 'module_rejected', 'invalid_receipt'}
@@ -70,7 +71,8 @@ from super_agent.command_delivery import recover_pending
 from super_agent.command_inbox import Source
 source = Source('tenant', 'app', 'chat', 'actor')
 try:
-    print(json.dumps(recover_pending(sys.argv[1], sys.argv[2], allowed_sources=[source], enabled=True, command_ids=json.loads(sys.argv[3]))))
+    print(json.dumps(recover_pending(sys.argv[1], sys.argv[2], allowed_sources=[source], enabled=True, command_ids=json.loads(sys.argv[3]),
+                                     control_dir=sys.argv[4], run_protocol=True)))
 except Exception as error:
     print(json.dumps(type(error).__name__))
 '''
@@ -92,6 +94,18 @@ class Base(unittest.TestCase):
         self.intake_path = self.root / 'planning-intake.sqlite'
         self.source = Source('tenant', 'app', 'chat', 'actor')
         self.ids = [self.receive(str(number)) for number in range(3)]
+        # The hand-off and its recovery need a RUN authorization naming the commands (docs/hermes-delivery-hold.md); these tests
+        # of the outbox authorize every synthetic command. tests/test_hermes_delivery_hold.py tests the gate itself.
+        self.control = self.root / 'control'
+        self.control.mkdir(mode=0o700)
+        self.authorize(self.ids)
+
+    def authorize(self, ids):
+        authorize(self.control, list(ids), [self.source, Source('tenant', 'app', 'chat', 'someone-else')])
+
+    @property
+    def gate(self):
+        return {'control_dir': self.control, 'run_protocol': True}
 
     def receive(self, message):
         inbox = CommandInbox(self.inbox_path, verifier=Verifier(), allowed_sources=[self.source])
@@ -117,11 +131,11 @@ class Base(unittest.TestCase):
 
     def deliver(self, ids, **options):
         return deliver_pending(self.inbox_path, self.intake_path, allowed_sources=[self.source], enabled=True,
-                               command_ids=ids, **options)
+                               command_ids=ids, **self.gate, **options)
 
     def recover(self, ids, **options):
         return recover_pending(self.inbox_path, self.intake_path, allowed_sources=[self.source], enabled=True,
-                               command_ids=ids, **options)
+                               command_ids=ids, **self.gate, **options)
 
     def crash(self, boundary, ids=None):
         done = subprocess.run([sys.executable, '-c', CHILD, str(self.inbox_path), str(self.intake_path), boundary,
@@ -243,7 +257,8 @@ class RecoverySelectionTests(Base):
     def test_the_limit_and_the_enable_flag_apply(self):
         self.crash('before_accept')
         with self.assertRaises(CommandError):
-            recover_pending(self.inbox_path, self.intake_path, allowed_sources=[self.source], enabled=False, command_ids=self.ids[1:])
+            recover_pending(self.inbox_path, self.intake_path, allowed_sources=[self.source], enabled=False, command_ids=self.ids[1:],
+                            **self.gate)
         for limit in (0, 101, True):
             with self.subTest(limit=limit), self.assertRaises(CommandError):
                 self.recover(self.ids[1:], limit=limit)
@@ -255,7 +270,8 @@ class RecoverySelectionTests(Base):
         self.crash('before_accept')
         stranger = Source('tenant', 'app', 'chat', 'someone-else')
         with self.assertRaises(CommandSelectionError):
-            recover_pending(self.inbox_path, self.intake_path, allowed_sources=[stranger], enabled=True, command_ids=self.ids[1:])
+            recover_pending(self.inbox_path, self.intake_path, allowed_sources=[stranger], enabled=True, command_ids=self.ids[1:],
+                            **self.gate)
         self.assertEqual(self.states()[self.ids[1]], 'claimed')
 
 
@@ -302,7 +318,7 @@ class ConcurrencyTests(Base):
     def test_two_processes_recovering_at_once_agree(self):
         self.crash('before_accept')
         processes = [subprocess.Popen([sys.executable, '-c', RECOVER_CHILD, str(self.inbox_path), str(self.intake_path),
-                                       json.dumps(self.ids[1:])], cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                       json.dumps(self.ids[1:]), str(self.control)], cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                       text=True, env={'PYTHONPATH': str(ROOT), 'PATH': '/usr/bin:/bin'}) for _ in range(3)]
         outputs = [process.communicate(timeout=60) for process in processes]
         self.assertEqual([process.returncode for process in processes], [0, 0, 0], outputs)
@@ -441,8 +457,9 @@ class MigrationTests(Base):
         inbox.db.commit()
         self.assertEqual(inbox.db.execute('SELECT count(*) FROM delivery_outbox').fetchone()[0], 0)
         inbox.close()
+        self.authorize([command_id])
         self.assertEqual(recover_pending(old, self.intake_path, allowed_sources=[self.source], enabled=True,
-                                         command_ids=[command_id]), ((command_id, 'accepted'),))
+                                         command_ids=[command_id], **self.gate), ((command_id, 'accepted'),))
         with contextlib.closing(sqlite3.connect(old)) as db:
             self.assertEqual(db.execute('SELECT phase,attempts FROM delivery_outbox').fetchall(), [('delivered', 1)])
             self.assertEqual(db.execute('SELECT state FROM command_intents').fetchall(), [('accepted',)])
@@ -458,9 +475,11 @@ class CommandLineTests(Base):
         output, error = io.StringIO(), io.StringIO()
         with patch.object(hermes_service, 'load_config', return_value={}), \
                 patch.object(hermes_service.RuntimeConfig, 'from_environment', return_value=config), \
+                patch.object(hermes_service, 'HANDOFF_RUN_PROTOCOL', True), \
                 contextlib.redirect_stdout(output), contextlib.redirect_stderr(error):
             try:
-                code = hermes_service.main(['recover-delivery', '--runtime-dir', str(self.root), '--enable-listener', *arguments])
+                code = hermes_service.main(['recover-delivery', '--runtime-dir', str(self.root), '--enable-listener',
+                                            '--control-dir', str(self.control), *arguments])
             except SystemExit as exit_request:
                 code = exit_request.code
         return code, output.getvalue(), error.getvalue()

@@ -48,7 +48,7 @@ Each row is a test that runs in CI; the CI result is linked in the pull request.
 | Entry | What it does | Reaches `claim_for_planning`? |
 | --- | --- | --- |
 | `hermes_service check` / `listen` | validates configuration; the listener writes only the command inbox | no |
-| `hermes_service deliver-once`, `recover-delivery` | `command_delivery` builds `PlanningIntake(...)` **without** `control_dir` or `run_protocol` (pinned by a test) and hands intents off (`accept_intent`, INSERT only) | no; and if it did, a missing control directory refuses |
+| `hermes_service deliver-once`, `recover-delivery` | refused before any database is opened unless the shared control lock is held, a RUN authorization names every command and source, and the code gate (`HANDOFF_RUN_PROTOCOL`, a constant `False`) is on (docs/hermes-delivery-hold.md). Even then `command_delivery` builds `PlanningIntake(...)` **without** `control_dir` or `run_protocol` (pinned by a test) and only hands intents off (`accept_intent`, INSERT only) | no; the hand-off itself is held too, and a planning claim would still refuse without a control directory |
 | `athena_planning_entry` | `load_control` (HOLD only), writes `status.json`, opens no database | no |
 | `delivery_diagnostics` | read-only diagnosis of pending commands (SQLite `mode=ro`, SELECT only, never constructs `CommandInbox`/`PlanningIntake`) | no |
 | `lark_ws_runtime` | Lark WebSocket receive into the inbox | no |

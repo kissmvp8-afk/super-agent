@@ -22,7 +22,9 @@ side, so that an interrupted hand-off can always be finished, without a duplicat
   2. The intake's idempotent `accept_intent`.
   3. One inbox transaction sets `claimed|uncertain -> accepted` and the ledger `delivered`.
 - **Recovery** is explicit and opt-in, never automatic: `recover_pending(...)`, or
-  `hermes_service recover-delivery --enable-listener --enable-delivery --command-id ID [--command-id ID ...]`.
+  `hermes_service recover-delivery --enable-listener --enable-delivery --control-dir DIR --command-id ID [--command-id ID ...]`.
+  Both `deliver-once` and `recover-delivery` are refused unless a RUN authorization in DIR names the commands and the code gate is on
+  (docs/hermes-delivery-hold.md); under HOLD nothing is claimed, handed off or recovered.
   It validates every named command first (each must be `claimed` or `uncertain`, not in `conflict`; otherwise nothing is
   changed), re-prepares them in one transaction, then repeats phases 2 and 3. A command the intake already has is confirmed,
   not duplicated. Outcomes: `accepted`, `conflict` (intake refused; ledger `conflict`, state `uncertain`, needs a person),

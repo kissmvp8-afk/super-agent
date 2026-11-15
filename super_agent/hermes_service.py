@@ -7,9 +7,14 @@ import stat
 import sys
 
 from .command_inbox import CommandError, CommandSelectionError
-from .command_delivery import deliver_pending, recover_pending
+from .command_delivery import DeliveryHeld, check_handoff, deliver_pending, recover_pending
 from .lark_ws_runtime import RuntimeConfig, run_from_environment
 from .structured_log import NullLog, StructuredLog, error_fields
+
+# The code gate of the hand-off (docs/hermes-delivery-hold.md): deliver-once and recover-delivery hand commands to the planning intake
+# only under a RUN authorization AND with this constant True. It is a constant on purpose: no option, environment variable or file
+# turns it on, so the deployed service refuses under every control state until a reviewed code change enables it.
+HANDOFF_RUN_PROTOCOL = False
 
 
 def private_text(path):
@@ -64,6 +69,8 @@ def main(argv=None):
     parser.add_argument('--runtime-dir', required=True)
     parser.add_argument('--enable-listener', action='store_true')
     parser.add_argument('--enable-delivery', action='store_true')
+    parser.add_argument('--control-dir', default=None,
+                        help='the Athena control directory; deliver-once and recover-delivery refuse without a RUN authorization there')
     parser.add_argument('--command-id', action='append', default=None,
                         help='deliver only these stable command IDs; repeatable')
     parser.add_argument('--structured-log', action='store_true',
@@ -84,6 +91,9 @@ def main(argv=None):
 def _run(args, log):
     try:
         os.umask(0o077)
+        if args.mode in ('deliver-once', 'recover-delivery'):
+            # Before any configuration, secret or database is read: HOLD and every control anomaly stop here.
+            check_handoff(args.control_dir, run_protocol=HANDOFF_RUN_PROTOCOL, command_ids=args.command_id)
         try:
             data = load_config(args.runtime_dir, enabled=args.enable_listener)
         except Exception as error:
@@ -97,7 +107,8 @@ def _run(args, log):
             config = RuntimeConfig.from_environment(data)
             result = deliver_pending(config.inbox_path, str(Path(args.runtime_dir) / 'planning-intake.sqlite'),
                                      allowed_sources=config.allowed_sources, enabled=args.enable_delivery,
-                                     command_ids=args.command_id)
+                                     command_ids=args.command_id, control_dir=args.control_dir,
+                                     run_protocol=HANDOFF_RUN_PROTOCOL)
             for command_id, outcome in result:
                 log.bind(command_id).emit('delivery_item', outcome=outcome)
             outcomes = [outcome for _, outcome in result]
@@ -108,7 +119,8 @@ def _run(args, log):
             config = RuntimeConfig.from_environment(data)
             result = recover_pending(config.inbox_path, str(Path(args.runtime_dir) / 'planning-intake.sqlite'),
                                      allowed_sources=config.allowed_sources, enabled=args.enable_delivery,
-                                     command_ids=args.command_id)
+                                     command_ids=args.command_id, control_dir=args.control_dir,
+                                     run_protocol=HANDOFF_RUN_PROTOCOL)
             outcomes = [outcome for _, outcome in result]
             for command_id, outcome in result:
                 log.bind(command_id).emit('recovery_item', outcome=outcome)
@@ -123,6 +135,10 @@ def _run(args, log):
         return 0
     except KeyboardInterrupt:
         return 130
+    except DeliveryHeld as exc:
+        log.emit('delivery_held', level='warning', code='disabled', state=exc.reason, requested=len(args.command_id or ()))
+        print('Hand-off held (' + exc.reason + '); nothing was claimed or delivered.', file=sys.stderr)
+        return 1
     except CommandSelectionError as exc:
         log.emit('service_error', level='error', requested=len(args.command_id or ()), **error_fields(exc))
         print('Command selection rejected: ' + str(exc), file=sys.stderr)

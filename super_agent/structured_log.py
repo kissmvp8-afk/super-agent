@@ -21,7 +21,7 @@ from uuid import uuid4
 LEVELS = ('info', 'warning', 'error')
 EVENTS = frozenset({
     'service_start', 'service_exit', 'config_valid', 'config_invalid', 'service_error',
-    'delivery_done', 'delivery_item', 'recovery_done', 'recovery_item',
+    'delivery_done', 'delivery_item', 'recovery_done', 'recovery_item', 'delivery_held',
     'listener_start', 'listener_stop', 'listener_failed', 'event_accepted', 'event_rejected',
     'entry_start', 'entry_ready', 'status_written', 'entry_unavailable', 'entry_stop',
 })

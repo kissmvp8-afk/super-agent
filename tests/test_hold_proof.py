@@ -16,6 +16,7 @@ from pathlib import Path
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 
@@ -153,8 +154,8 @@ NAME_REFS = Counter({
     ('super_agent/athena_planning_assembly.py', '<import>', 'PlanningHubWorker'): 1,
     ('super_agent/athena_planning_assembly.py', 'AthenaPlanningAssembly.__init__', 'PlanningHubWorker'): 1,
     ('super_agent/command_delivery.py', '<import>', 'PlanningIntake'): 1,
-    ('super_agent/command_delivery.py', 'deliver_pending', 'PlanningIntake'): 1,
-    ('super_agent/command_delivery.py', 'recover_pending', 'PlanningIntake'): 1,
+    ('super_agent/command_delivery.py', '_deliver', 'PlanningIntake'): 1,   # only after the HOLD gate (docs/hermes-delivery-hold.md)
+    ('super_agent/command_delivery.py', '_recover', 'PlanningIntake'): 1,
     ('super_agent/planning_answers.py', 'PlanningAnswers.claim_resume', '_claim_resume_locked'): 1,
     ('super_agent/planning_decisions.py', '<import>', 'PlanningIntake'): 1,
     ('super_agent/planning_decisions.py', 'PlanningDecisionGate._evidence', 'PlanningIntake'): 1,
@@ -307,7 +308,7 @@ class StaticInventoryTests(unittest.TestCase):
     def test_the_planning_intake_is_built_without_a_control_directory_by_the_hermes_pump(self):
         tree = ast.parse((ROOT / 'super_agent/command_delivery.py').read_text(encoding='utf-8'))
         calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call) and getattr(node.func, 'id', '') == 'PlanningIntake']
-        functions = [node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name in ('deliver_pending', 'recover_pending')]
+        functions = [node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name in ('_deliver', '_recover')]
         self.assertEqual(len(calls), len(functions))   # one per function that hands off, none elsewhere
         for call in calls:
             self.assertNotIn('control_dir', {keyword.arg for keyword in call.keywords})
@@ -572,7 +573,7 @@ class HoldEntryTests(Entries):
         self.assertEqual(bench.intake.get(intent.command_id).state, 'awaiting_planning')
         self.assert_no_claim()
 
-    def test_the_hermes_pump_hands_off_but_never_claims(self):
+    def test_the_hermes_pump_is_held_and_even_under_run_never_claims(self):
         from types import SimpleNamespace
         inbox_path = self.root / 'command-inbox.sqlite'
 
@@ -583,13 +584,24 @@ class HoldEntryTests(Entries):
         command_id = inbox.receive(VerifiedIntent(OWNER, 'm1', 'synthetic request')).command_id
         inbox.close()
         config = SimpleNamespace(inbox_path=inbox_path, allowed_sources=[OWNER])
-        with mock.patch.object(hermes_service, 'load_config', return_value={}), \
-                mock.patch.object(hermes_service.RuntimeConfig, 'from_environment', return_value=config), \
-                contextlib.redirect_stdout(io.StringIO()):
-            code = hermes_service.main(['deliver-once', '--runtime-dir', str(self.root), '--enable-listener',
-                                        '--enable-delivery', '--command-id', command_id])
-        self.assertEqual(code, 0)
         intake_path = self.root / 'planning-intake.sqlite'
+
+        def deliver(gate):
+            with mock.patch.object(hermes_service, 'load_config', return_value={}), \
+                    mock.patch.object(hermes_service.RuntimeConfig, 'from_environment', return_value=config), \
+                    mock.patch.object(hermes_service, 'HANDOFF_RUN_PROTOCOL', gate), \
+                    contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                return hermes_service.main(['deliver-once', '--runtime-dir', str(self.root), '--enable-listener',
+                                            '--control-dir', str(self.control), '--enable-delivery', '--command-id', command_id])
+        # Under HOLD (setUp wrote it) the hand-off itself is refused, with the code gate on or off: no intake at all.
+        self.assertEqual((deliver(False), deliver(True)), (1, 1))
+        self.assertFalse(intake_path.exists())
+        # A RUN naming the command, with the gate still off (as deployed): refused.
+        write_control(self.control, run_document([command_id], [OWNER], granted_at=time.time() - 60))
+        self.assertEqual(deliver(False), 1)
+        self.assertFalse(intake_path.exists())
+        # Only RUN and the code gate together hand it off, and the hand-off never claims planning.
+        self.assertEqual(deliver(True), 0)
         self.assertEqual(self.rows(intake_path)['planning_intake'], 1)
         self.assert_no_claim(intake_path)
 
