@@ -394,9 +394,9 @@ class SwapAfterVerifyTests(Base):
         made = self.make()
         real = br._snapshot
 
-        def snapshot_then_swap(source, item, name, where):
-            snapshot = real(source, item, name, where)
-            Path(source).write_bytes(malicious_tar('release/evil'))   # replaced after the verified read
+        def snapshot_then_swap(source, item, name, where, **kwargs):
+            snapshot = real(source, item, name, where, **kwargs)
+            (made / source).write_bytes(malicious_tar('release/evil'))   # replaced after the verified read
             return snapshot
         with mock.patch.object(br, '_snapshot', snapshot_then_swap):
             br.restore(made, self.base / 'drill')
@@ -451,6 +451,194 @@ class MalformedManifestShapeTests(Base):
                     br.verify(made)
                 self.assertEqual(br.main(['verify', '--set', str(made)]), 1)
                 self.assertEqual(br.inventory(self.dest)[0], [])
+
+
+def bounded(function, timeout=10):
+    """Run function() in a daemon thread for at most `timeout` seconds: ('ok', value), ('error', exception) or ('hung', None)."""
+    outcome = []
+
+    def run():
+        try:
+            outcome.append(('ok', function()))
+        except BaseException as error:   # noqa: BLE001 - reported to the test
+            outcome.append(('error', error))
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    thread.join(timeout)
+    return outcome[0] if outcome else ('hung', None)
+
+
+def unblock(fifo):
+    """Release anything stuck opening `fifo` for reading (a test that failed must not leave a hung thread behind)."""
+    try:
+        os.close(os.open(fifo, os.O_WRONLY | os.O_NONBLOCK))
+    except OSError:
+        pass
+
+
+class CalendarDateTests(Base):
+    """Only a real date and time names a set; anything else never takes a retention slot and never crashes prune."""
+
+    def forged(self, name, made):
+        """A copy of a real set under `name`, its manifest rewritten (and resealed) to claim that creation time."""
+        import shutil
+        target = self.dest / name
+        shutil.copytree(made, target)
+        os.chmod(target, 0o700)
+        manifest = json.loads((target / 'MANIFEST.json').read_text())
+        manifest['created'] = name
+        reseal(target, manifest)
+        return target
+
+    def test_impossible_dates_are_not_sets(self):
+        real = [self.make(now=NOW - timedelta(days=100 + day)).name for day in range(2)]
+        forged = ['20261399T000000Z', '20260230T120000Z', '20251131T000000Z', '20250229T000000Z', '20261114T246000Z',
+                  '20261114T236099Z', '99991399T999999Z', '00000000T000000Z']
+        made = self.dest / real[0]
+        for name in forged:
+            self.forged(name, made)
+        sets, unrecognized = br.inventory(self.dest)
+        self.assertEqual(sorted(sets), sorted(real))
+        self.assertEqual(sorted(unrecognized), sorted(forged))
+        # forged names sort after the real ones; if they counted, keep_min=2 would protect them and delete nothing real
+        self.assertEqual(br.prune(self.dest, keep_days=1, keep_min=1, now=NOW), [sorted(real)[0]])
+        for name in forged:
+            self.assertTrue((self.dest / name).exists())   # never deleted either
+
+    def test_a_manifest_with_an_impossible_creation_time_is_refused(self):
+        made = self.make()
+        manifest = json.loads((made / 'MANIFEST.json').read_text())
+        manifest['created'] = '20261399T000000Z'
+        reseal(made, manifest)
+        with self.assertRaises(br.BackupError):
+            br.verify(made)
+
+    def test_a_leap_day_is_a_real_date(self):
+        made = self.make(now=datetime(2024, 2, 29, 23, 59, 59, tzinfo=timezone.utc))
+        self.assertEqual(made.name, '20240229T235959Z')
+        self.assertIn(made.name, br.inventory(self.dest)[0])
+
+
+class SpecialFileTests(Base):
+    """A FIFO or a link in a set, or swapped in after a check, can neither hang nor redirect verify or restore."""
+
+    def swap_to_fifo(self, path):
+        path.unlink()
+        os.mkfifo(path, 0o600)
+        self.addCleanup(unblock, path)
+
+    def test_a_fifo_item_is_refused_without_hanging(self):
+        made = self.make()
+        self.swap_to_fifo(made / 'pairing.file')
+        for name, call in (('verify', lambda: br.verify(made)), ('restore', lambda: br.restore(made, self.base / 'drill')),
+                           ('inventory', lambda: br.inventory(self.dest))):
+            with self.subTest(call=name):
+                kind, value = bounded(call)
+                self.assertNotEqual(kind, 'hung', '%s hung on a FIFO' % name)
+                if name == 'inventory':
+                    self.assertIn(made.name, value[1])   # unrecognized
+                else:
+                    self.assertIsInstance(value, br.BackupError)
+        self.assertFalse((self.base / 'drill').exists())
+
+    def test_a_fifo_manifest_is_refused_without_hanging(self):
+        made = self.make()
+        self.swap_to_fifo(made / 'MANIFEST.json')
+        kind, value = bounded(lambda: br.verify(made))
+        self.assertEqual(kind, 'error')
+        self.assertIsInstance(value, br.BackupError)
+
+    def test_a_directory_in_place_of_the_manifest_is_a_clean_refusal(self):
+        made = self.make()
+        (made / 'MANIFEST.json').unlink()
+        (made / 'MANIFEST.json').mkdir()
+        kind, value = bounded(lambda: br.verify(made))
+        self.assertEqual(kind, 'error')
+        self.assertIsInstance(value, br.BackupError)
+
+    def test_a_symlink_item_is_refused_even_to_identical_bytes(self):
+        made = self.make()
+        outside = self.base / 'outside-copy'
+        outside.write_bytes((made / 'pairing.file').read_bytes())
+        (made / 'pairing.file').unlink()
+        (made / 'pairing.file').symlink_to(outside)
+        with self.assertRaises(br.BackupError):
+            br.verify(made)
+        with self.assertRaises(br.BackupError):
+            br.restore(made, self.base / 'drill')
+        self.assertFalse((self.base / 'drill').exists())
+
+    def test_a_fifo_swapped_in_after_the_listing_check_cannot_hang_verify(self):
+        """Regression: the item was checked with lstat and then opened by path; a FIFO put there in between blocked the open."""
+        made = self.make()
+        real = br._read_manifest
+
+        def read_then_swap(set_dir, **kwargs):
+            manifest = real(set_dir, **kwargs)
+            self.swap_to_fifo(made / 'release.tar')   # after every listing check, before the item is opened
+            return manifest
+        with mock.patch.object(br, '_read_manifest', read_then_swap):
+            kind, value = bounded(lambda: br.verify(made))
+        self.assertNotEqual(kind, 'hung')
+        self.assertIsInstance(value, br.BackupError)
+
+    def test_a_directory_swapped_in_after_the_listing_check_is_a_clean_refusal(self):
+        made = self.make()
+        real = br._read_manifest
+
+        def read_then_swap(set_dir, **kwargs):
+            manifest = real(set_dir, **kwargs)
+            (made / 'pairing.file').unlink()
+            (made / 'pairing.file').mkdir()
+            return manifest
+        with mock.patch.object(br, '_read_manifest', read_then_swap):
+            kind, value = bounded(lambda: br.verify(made))
+        self.assertEqual(kind, 'error')
+        self.assertIsInstance(value, br.BackupError)   # a refusal with a message, not an IsADirectoryError
+
+    def test_a_fifo_or_link_swapped_in_after_verify_cannot_hang_or_redirect_restore(self):
+        for swap in ('fifo', 'link'):
+            with self.subTest(swap=swap):
+                made = self.make(now=NOW + timedelta(minutes=1 if swap == 'fifo' else 2))
+                drill = self.base / ('drill-' + swap)
+                outside = self.base / ('outside-' + swap)
+                outside.write_bytes((made / 'pairing.file').read_bytes())
+                real = br.verify
+
+                def verify_then_swap(set_dir, made=made, swap=swap, outside=outside):
+                    manifest = real(set_dir)
+                    target = made / 'pairing.file'
+                    if swap == 'fifo':
+                        self.swap_to_fifo(target)
+                    else:
+                        target.unlink()
+                        target.symlink_to(outside)
+                    return manifest
+                with mock.patch.object(br, 'verify', verify_then_swap):
+                    kind, value = bounded(lambda: br.restore(made, drill))
+                self.assertNotEqual(kind, 'hung')
+                self.assertIsInstance(value, br.BackupError)
+                self.assertFalse(drill.exists())   # nothing restored, the new target removed again
+                self.assertEqual([p.name for p in self.base.iterdir() if p.name.startswith('tmp')], [])   # no temporary files
+
+    def test_a_swap_after_the_open_is_judged_by_what_was_opened(self):
+        """The file is replaced right after it was opened: the digest is of the opened file, so verify still passes, and the
+        replacement is never read."""
+        made = self.make()
+        real = br._open_regular
+
+        def open_then_swap(name, what, *, dir_fd=None):
+            fd, info = real(name, what, dir_fd=dir_fd)
+            if name in ('pairing.file', 'hub.sqlite'):
+                os.unlink(name, dir_fd=dir_fd)
+                replacement = os.open(name, os.O_WRONLY | os.O_CREAT, 0o600, dir_fd=dir_fd)
+                os.write(replacement, b'{"kind": "swapped"}' if name == 'pairing.file' else b'not a database at all' * 100)
+                os.close(replacement)
+            return fd, info
+        with mock.patch.object(br, '_open_regular', open_then_swap):
+            br.verify(made)   # the opened (original) bytes match, and SQLite checked those same bytes, not the path
+        with self.assertRaises(br.BackupError):
+            br.verify(made)   # the next look sees the replacement and refuses it
 
 
 class PruneIdentityTests(Base):

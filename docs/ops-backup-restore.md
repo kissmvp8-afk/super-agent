@@ -17,6 +17,17 @@ refuses a non-empty directory without it, and prune refuses any directory withou
 in `.incomplete-<timestamp>`, verified, then renamed: it appears complete or not at all. Sets are private (directory 0700, files
 0600), because configuration can hold sensitive data.
 
+**Set names are real dates.** A set's directory name and its manifest's `created` must be a real UTC date and time in the form
+`YYYYMMDDTHHMMSSZ` (not `20261399T…`, `0230`, `24:00`); anything else is never counted towards `--keep-min`, never deleted, and
+never crashes `prune`.
+
+**Opening set files.** Every file of a set (the manifest, its checksum, every item) is opened once, relative to the set directory's
+descriptor (itself opened with `O_NOFOLLOW`), with `O_NOFOLLOW|O_NONBLOCK`, and judged by `fstat` on that descriptor: a symlink is
+refused, a FIFO or device cannot block `verify` or `restore`, and a file replaced after an earlier check is judged by what was
+opened. A SQLite copy is integrity-checked in memory from the very bytes that were digested (`sqlite3.deserialize`, up to 1 GiB),
+never by reopening its path. `restore` copies from the same kind of descriptor; a FIFO or link swapped in after `verify` is refused,
+and the new target is removed again with no temporary file left.
+
 **Credentials.** The example config does not include `app-secret`, role credentials or tokens. They can be re-issued and should not
 multiply across backup copies. If you decide to include them, keep the backup on the same machine or encrypt it with your own tool
 and key before it leaves (no key is in this repository or in the script).
@@ -83,7 +94,11 @@ archives with `../`, absolute, other-item or link members are refused before any
 target; a failed restore leaves an existing empty target empty. Wrong directories: prune refuses a directory that is not a backup
 destination (even full of timestamp-named directories) and backup will not adopt it; unidentified timestamp directories, a set whose
 manifest belongs to another time, a set with extra files or a broken manifest are neither counted nor deleted; deletion never uses a
-tree removal. Swaps after verify: an archive replaced by a path-traversal archive, a same-size archive with one flipped byte, and a
+tree removal. Dates: eight impossible dates (with valid, resealed manifests) are not sets and do not take retention slots; an
+impossible `created` is refused; a leap day is a set. Special files (every call bounded by a 10 s watchdog, so a hang is a failure):
+a FIFO item or manifest, a directory in place of the manifest or swapped in after the listing check, a symlink to identical bytes,
+a FIFO swapped in after the listing check, a FIFO or link swapped in after `verify` before the copy (nothing restored, no temporary
+file), and a file replaced right after it was opened (judged by what was opened; SQLite checks the same bytes). Swaps after verify: an archive replaced by a path-traversal archive, a same-size archive with one flipped byte, and a
 config file replaced after `verify` are refused with nothing written; a set file replaced after the snapshot was taken does not change
 the extracted bytes; the snapshot leaves no file behind. Odd manifest shapes: fourteen shapes (`kind` as a list, object, number or
 null, items or the manifest itself as a list, wrong types for source, file, sha256 and mode) and five documents (top-level list,

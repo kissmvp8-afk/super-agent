@@ -55,12 +55,78 @@ class BackupError(ValueError):
     pass
 
 
-def _digest(path):
+READ_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC   # never follows a link, never blocks on a FIFO
+DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+MAX_SQLITE_CHECK = 1 << 30   # SQLite copies are integrity-checked in memory, from the bytes that were digested
+
+
+def _set_time(name):
+    """The UTC time a set name stands for, or BackupError: the pattern AND a real calendar date and time (not 20261399T...)."""
+    if type(name) is not str or not SET_NAME.match(name):
+        raise BackupError('not a set name: %r' % name)
+    try:
+        moment = datetime.strptime(name, '%Y%m%dT%H%M%SZ').replace(tzinfo=timezone.utc)
+    except ValueError:
+        raise BackupError('not a real date and time: %s' % name) from None
+    if moment.strftime('%Y%m%dT%H%M%SZ') != name:
+        raise BackupError('not a canonical set name: %s' % name)
+    return moment
+
+
+def _open_regular(name, what, *, dir_fd=None):
+    """(descriptor, stat) of a regular file, opened ONCE with O_NOFOLLOW|O_NONBLOCK and checked on the descriptor: a symlink is
+    refused, a FIFO or device cannot block the open, and a file replaced after any earlier check is judged by what was opened."""
+    try:
+        fd = os.open(name, READ_FLAGS, dir_fd=dir_fd)
+    except OSError as error:
+        raise BackupError('%s cannot be opened as a plain file (%s)' % (what, type(error).__name__)) from None
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode):
+        os.close(fd)
+        raise BackupError('only regular files belong in a set: %s' % what)
+    return fd, info
+
+
+def _digest_fd(fd):
     digest = hashlib.sha256()
-    with open(path, 'rb') as stream:
-        while block := stream.read(1 << 20):
-            digest.update(block)
+    os.lseek(fd, 0, os.SEEK_SET)
+    while block := os.read(fd, 1 << 20):
+        digest.update(block)
     return digest.hexdigest()
+
+
+def _digest(path):
+    fd, _ = _open_regular(path, str(path))
+    try:
+        return _digest_fd(fd)
+    finally:
+        os.close(fd)
+
+
+def _read_small(name, what, *, dir_fd, limit=1 << 20):
+    fd, info = _open_regular(name, what, dir_fd=dir_fd)
+    try:
+        if info.st_size > limit:
+            raise BackupError('%s is too large' % what)
+        data = os.read(fd, limit + 1)
+        if len(data) > limit:
+            raise BackupError('%s is too large' % what)
+        return data
+    finally:
+        os.close(fd)
+
+
+def _open_set(set_dir):
+    """The set directory as one descriptor (O_NOFOLLOW), checked on the descriptor: private, owned by this user."""
+    try:
+        fd = os.open(set_dir, DIRECTORY_FLAGS)
+    except OSError:
+        raise BackupError('a set must be a plain directory: %s' % set_dir) from None
+    info = os.fstat(fd)
+    if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) & 0o077:
+        os.close(fd)
+        raise BackupError('private directory (0700, owned by this user, not a link) required: %s' % set_dir)
+    return fd
 
 
 def _private_directory(path, *, create=False):
@@ -97,6 +163,7 @@ def _check_manifest(manifest):
         raise BackupError('manifest: unknown format')
     if type(manifest['created']) is not str or not SET_NAME.match(manifest['created']):
         raise BackupError('manifest: bad creation time')
+    _set_time(manifest['created'])   # a real date and time
     items = manifest['items']
     if type(items) is not dict or not items:
         raise BackupError('manifest: items required')
@@ -119,22 +186,32 @@ def _check_manifest(manifest):
     return manifest
 
 
-def _read_manifest(set_dir):
-    raw = (set_dir / 'MANIFEST.json').read_bytes()
-    recorded = (set_dir / 'MANIFEST.sha256').read_text(encoding='ascii')
-    if recorded != hashlib.sha256(raw).hexdigest() + '\n':
-        raise BackupError('manifest checksum mismatch')
+def _read_manifest(set_dir, *, set_fd=None):
+    """The checked manifest of a set, read through the set's descriptor (links refused, FIFOs cannot block)."""
+    own = set_fd is None
+    fd = _open_set(set_dir) if own else set_fd
     try:
-        manifest = _check_manifest(_strict_json(raw))
-    except (TypeError, KeyError, AttributeError, UnicodeError):   # whatever shape the document has, it is a refusal, not a crash
-        raise BackupError('manifest: malformed') from None
-    expected = {'MANIFEST.json', 'MANIFEST.sha256'} | {item['file'] for item in manifest['items'].values()}
-    if set(os.listdir(set_dir)) != expected:
-        raise BackupError('the set holds files the manifest does not name, or misses some')
-    for name in expected:
-        if not stat.S_ISREG(os.lstat(set_dir / name).st_mode):
-            raise BackupError('only regular files belong in a set: %s' % name)
-    return manifest
+        raw = _read_small('MANIFEST.json', 'the manifest', dir_fd=fd)
+        try:
+            recorded = _read_small('MANIFEST.sha256', 'the manifest checksum', dir_fd=fd, limit=128).decode('ascii')
+        except UnicodeError:
+            raise BackupError('manifest checksum mismatch') from None
+        if recorded != hashlib.sha256(raw).hexdigest() + '\n':
+            raise BackupError('manifest checksum mismatch')
+        try:
+            manifest = _check_manifest(_strict_json(raw))
+        except (TypeError, KeyError, AttributeError, UnicodeError):   # whatever shape the document has, a refusal, not a crash
+            raise BackupError('manifest: malformed') from None
+        expected = {'MANIFEST.json', 'MANIFEST.sha256'} | {item['file'] for item in manifest['items'].values()}
+        if set(os.listdir(fd)) != expected:
+            raise BackupError('the set holds files the manifest does not name, or misses some')
+        for name in expected:
+            if not stat.S_ISREG(os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode):
+                raise BackupError('only regular files belong in a set: %s' % name)
+        return manifest
+    finally:
+        if own:
+            os.close(fd)
 
 
 def _destination(dest, *, create_marker=False):
@@ -248,22 +325,41 @@ def backup(config, dest, *, now=None):
 
 
 def verify(set_dir):
-    """Recompute every checksum and the manifest's own; SQLite copies must pass integrity_check. Returns the manifest."""
+    """Recompute every checksum and the manifest's own; SQLite copies must pass integrity_check. Returns the manifest.
+    Every file is opened once, relative to the set's descriptor, with O_NOFOLLOW|O_NONBLOCK, and judged by what was opened; the
+    SQLite check runs on the very bytes that were read and digested (loaded into memory), never on the path again."""
     set_dir = _private_directory(set_dir)
-    manifest = _read_manifest(set_dir)
-    for name, item in manifest['items'].items():
-        path = set_dir / item['file']
-        info = _no_links(path)
-        if info.st_size != item['size'] or _digest(path) != item['sha256']:
-            raise BackupError('checksum mismatch: %s' % name)
-        if item['kind'] == 'sqlite':
-            db = sqlite3.connect('file:%s?mode=ro&immutable=1' % path, uri=True)   # creates nothing beside the copy
+    set_fd = _open_set(set_dir)
+    try:
+        manifest = _read_manifest(set_dir, set_fd=set_fd)
+        for name, item in manifest['items'].items():
+            fd, info = _open_regular(item['file'], name, dir_fd=set_fd)
             try:
-                if db.execute('PRAGMA integrity_check').fetchone()[0] != 'ok':
-                    raise BackupError('integrity check failed: %s' % name)
+                if info.st_size != item['size']:
+                    raise BackupError('checksum mismatch: %s' % name)
+                if item['kind'] != 'sqlite':
+                    if _digest_fd(fd) != item['sha256']:
+                        raise BackupError('checksum mismatch: %s' % name)
+                    continue
+                if info.st_size > MAX_SQLITE_CHECK:
+                    raise BackupError('%s is larger than the in-memory integrity check allows (%d bytes)' % (name, MAX_SQLITE_CHECK))
+                data = os.read(fd, info.st_size + 1)   # the bytes the digest covers ARE the bytes SQLite checks
+                if len(data) != item['size'] or hashlib.sha256(data).hexdigest() != item['sha256']:
+                    raise BackupError('checksum mismatch: %s' % name)
+                db = sqlite3.connect(':memory:')
+                try:
+                    db.deserialize(data)   # no path at all: nothing can be swapped in between
+                    if db.execute('PRAGMA integrity_check').fetchone()[0] != 'ok':
+                        raise BackupError('integrity check failed: %s' % name)
+                except sqlite3.DatabaseError:
+                    raise BackupError('integrity check failed: %s' % name) from None
+                finally:
+                    db.close()
             finally:
-                db.close()
-    return manifest
+                os.close(fd)
+        return manifest
+    finally:
+        os.close(set_fd)
 
 
 def inventory(dest):
@@ -276,8 +372,7 @@ def inventory(dest):
         if name == MARKER or name.startswith('.incomplete-'):
             continue
         try:
-            if not SET_NAME.match(name):
-                raise BackupError('not a set name')
+            _set_time(name)   # the pattern and a real date: anything else never takes a retention slot
             _private_directory(dest / name)
             if _read_manifest(dest / name)['created'] != name:
                 raise BackupError('manifest belongs to another set')
@@ -308,8 +403,7 @@ def prune(dest, *, keep_days=14, keep_min=3, now=None, dry_run=False):
     dest = _destination(dest)
     sets, _ = inventory(dest)
     cutoff = (now or datetime.now(timezone.utc)) - timedelta(days=keep_days)
-    removable = [name for name in sets[:-keep_min]
-                 if datetime.strptime(name, '%Y%m%dT%H%M%SZ').replace(tzinfo=timezone.utc) < cutoff]
+    removable = [name for name in sets[:-keep_min] if _set_time(name) < cutoff]
     if not dry_run:
         for name in removable:
             _remove_set(dest, name)
@@ -321,13 +415,19 @@ def _within(path, root):
     return path == root or path.startswith(root + os.sep)
 
 
-def _copy_exclusive(source, target, mode=0o600):
-    """Create target (never overwrite, never follow a link) and copy source into it."""
-    fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, mode)
-    with os.fdopen(fd, 'wb') as out, open(source, 'rb') as stream:
-        shutil.copyfileobj(stream, out, 1 << 20)
-        out.flush()
-        os.fsync(out.fileno())
+def _copy_exclusive(source, target, mode=0o600, *, source_dir_fd=None):
+    """Create target (never overwrite, never follow a link) and copy source into it; the source is opened like every set file
+    (O_NOFOLLOW|O_NONBLOCK, regular files only), so a FIFO or a link swapped in cannot hang or redirect the copy."""
+    source_fd, _ = _open_regular(source, str(source), dir_fd=source_dir_fd)
+    try:
+        fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, mode)
+        with os.fdopen(fd, 'wb') as out:
+            while block := os.read(source_fd, 1 << 20):
+                out.write(block)
+            out.flush()
+            os.fsync(out.fileno())
+    finally:
+        os.close(source_fd)
 
 
 def _same(path, item, name):
@@ -345,14 +445,12 @@ def _archive_members(archive, name):
     return members
 
 
-def _snapshot(source, item, name, where):
+def _snapshot(source, item, name, where, *, dir_fd=None):
     """The archive's bytes as ONE read, bound to the manifest: copied into an anonymous private temporary file (in `where`, unlinked
     at once) while the sha256 and size are computed, and refused unless both match. Everything after reads this copy, never the path
     again, so the set cannot be swapped between the check and the extraction."""
-    fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    fd, _ = _open_regular(source, name, dir_fd=dir_fd)   # O_NOFOLLOW|O_NONBLOCK, regular files only
     with os.fdopen(fd, 'rb') as stream:
-        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
-            raise BackupError('only regular files belong in a set: %s' % name)
         snapshot = tempfile.TemporaryFile(dir=where)   # 0600
         try:
             digest, size = hashlib.sha256(), 0
@@ -383,21 +481,22 @@ def restore(set_dir, target):
     where = Path(os.path.realpath(target.parent))
     if not where.is_dir():
         raise BackupError('the parent of the restore target must exist')
-    snapshots = {}
+    snapshots, set_fd = {}, _open_set(set_dir)   # every set file is opened relative to this one descriptor
     try:
         for name, item in manifest['items'].items():
             if item['kind'] == 'directory':
-                snapshots[name] = _snapshot(set_dir / (name + '.tar'), item, name, where)
+                snapshots[name] = _snapshot(name + '.tar', item, name, where, dir_fd=set_fd)
                 with tarfile.open(fileobj=snapshots[name], mode='r:') as archive:
                     _archive_members(archive, name)
                 snapshots[name].seek(0)
-        return _restore_into(manifest, set_dir, target, snapshots)
+        return _restore_into(manifest, set_fd, target, snapshots)
     finally:
+        os.close(set_fd)
         for snapshot in snapshots.values():
             snapshot.close()
 
 
-def _restore_into(manifest, set_dir, target, snapshots):
+def _restore_into(manifest, set_fd, target, snapshots):
     created = not target.exists()
     if created:
         _private_directory(target, create=True)
@@ -408,12 +507,12 @@ def _restore_into(manifest, set_dir, target, snapshots):
     old_umask = os.umask(0o077)
     try:
         for name, item in manifest['items'].items():
-            source = set_dir / (name + SUFFIX[item['kind']])   # the name the schema fixes, not a path from the manifest
+            source = name + SUFFIX[item['kind']]   # the name the schema fixes, not a path from the manifest
             if item['kind'] == 'sqlite':
-                _copy_exclusive(source, target / (name + '.sqlite'))
+                _copy_exclusive(source, target / (name + '.sqlite'), source_dir_fd=set_fd)
                 _same(target / (name + '.sqlite'), item, name)
             elif item['kind'] == 'file':
-                _copy_exclusive(source, target / name)
+                _copy_exclusive(source, target / name, source_dir_fd=set_fd)
                 _same(target / name, item, name)
                 os.chmod(target / name, int(item['mode'], 8) & 0o700, follow_symlinks=False)
             else:
