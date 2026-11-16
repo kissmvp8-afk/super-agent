@@ -44,7 +44,15 @@ class ResourceCatalog:
           PRIMARY KEY(tenant,event_id));
         ''')
     def close(self):self.db.close()
-    def propose(self,context,scope,*,repository,revision,summary,category,license_id='UNKNOWN',analysis_source='manual'):
+    def propose(self,context,scope,**fields):
+        # Look and insert under one write lock: two collectors cannot both find nothing and both insert.
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            cid=self._propose_locked(context,scope,**fields)
+        return self.get(context,scope,cid)
+    def _propose_locked(self,context,scope,*,repository,revision,summary,category,license_id='UNKNOWN',analysis_source='manual'):
+        """propose inside a write transaction the caller already holds (BEGIN IMMEDIATE); returns the candidate id. Commits nothing."""
+        if not self.db.in_transaction:raise RuntimeError('a write transaction is required')
         identity=KnowledgeStore._scope(context,scope)
         repository=normalize_repository(repository)
         if not re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}',revision):raise ValueError('fixed full commit required')
@@ -54,13 +62,10 @@ class ResourceCatalog:
         payload=dict(repository=repository,revision=revision,summary=summary,category=category,license_id=license_id,analysis_source=analysis_source)
         raw=json.dumps(payload,ensure_ascii=False,sort_keys=True)
         cid=hashlib.sha256(json.dumps([identity,payload],sort_keys=True).encode()).hexdigest()
-        # Look and insert under one write lock: two collectors cannot both find nothing and both insert.
-        with self.db:
-            self.db.execute('BEGIN IMMEDIATE')
-            existing=self._existing(identity,cid,repository)
-            if existing is not None:return self.get(context,scope,existing)
-            self.db.execute('INSERT INTO resource_candidates VALUES (?,?,?,?,?,?)',(cid,*identity,raw,'pending'))
-        return self.get(context,scope,cid)
+        existing=self._existing(identity,cid,repository)
+        if existing is not None:return existing
+        self.db.execute('INSERT INTO resource_candidates VALUES (?,?,?,?,?,?)',(cid,*identity,raw,'pending'))
+        return cid
     def _existing(self,identity,cid,repository):
         """The candidate a proposal collapses into, or None: the same proposal, else this repository's held one."""
         if self.db.execute('SELECT 1 FROM resource_candidates WHERE id=?',(cid,)).fetchone():return cid
