@@ -59,6 +59,7 @@ DYNAMIC = Counter({
     ('super_agent/asset_assessment.py', '<module>', 'compile'): 1,   # the constant pattern of an asset id
     ('runtimes/heracles/attachment_event.py', '<module>', 'compile'): 1,
     ('super_agent/action_preflight.py', 'ActionPreflight.__init__', 'getattr'): 1,
+    ('tools/log_query.py', '<module>', 'compile'): 2,   # constant patterns: markers and journald unit names
     ('tools/backup_restore.py', '<module>', 'compile'): 4,   # four constant patterns (names, set names, sha256, mode)
     ('super_agent/resource_intake.py', '<module>', 'compile'): 3,   # constant patterns of the batch format
     ('super_agent/artifacts.py', '<module>', 'compile'): 2,
@@ -72,7 +73,7 @@ DYNAMIC = Counter({
     ('super_agent/resource_catalog.py', '<module>', 'compile'): 2,
     ('super_agent/resource_metadata.py', '<module>', 'compile'): 4,
     ('super_agent/revisions.py', '<module>', 'compile'): 1,
-    ('super_agent/structured_log.py', '<module>', 'compile'): 4,
+    ('super_agent/structured_log.py', '<module>', 'compile'): 5,   # + the emit timestamp format, for check_record
     ('super_agent/workflow.py', '<module>', 'compile'): 1,
     ('tools/server_inventory.py', '<module>', 'compile'): 6,
     ('tools/server_inventory.py', '_sha256', 'getattr'): 2,
@@ -181,7 +182,7 @@ NAME_REFS = Counter({
 # Present only once the structured-logging change is merged: four re.compile calls of constant patterns.
 OPTIONAL_DYNAMIC = Counter()   # everything is pinned directly on the integrated tree
 OPTIONAL_NAME_REFS = Counter()
-ENTRY_POINTS = {'runtimes/heracles/service.py', 'runtimes/heracles/verify_receiver_baseline.py', 'runtimes/resource_review/resource_queue_card_review.py', 'runtimes/resource_review/resource_review_retire.py', 'runtimes/resource_review/resource_review_supervisor.py', 'super_agent/__main__.py', 'super_agent/athena_planning_entry.py', 'super_agent/athena_service.py', 'super_agent/delivery_diagnostics.py', 'super_agent/hermes_service.py', 'super_agent/lark_ws_runtime.py', 'super_agent/planning_card_preview.py', 'super_agent/planning_hold.py', 'tools/backup_restore.py', 'tools/check_services.py', 'tools/collect_resource_candidates.py', 'tools/compare_inventory.py', 'tools/export_resource_index.py', 'tools/import_graph.py', 'tools/intake_resource_batch.py', 'tools/migrate_resource_catalog.py', 'tools/resource_catalog.py', 'tools/resource_weekly.py', 'tools/run_ci_tests.py', 'tools/run_preflight_regressions.py', 'tools/server_inventory.py', 'tools/upstream_smoke.py'}
+ENTRY_POINTS = {'runtimes/heracles/service.py', 'runtimes/heracles/verify_receiver_baseline.py', 'runtimes/resource_review/resource_queue_card_review.py', 'runtimes/resource_review/resource_review_retire.py', 'runtimes/resource_review/resource_review_supervisor.py', 'super_agent/__main__.py', 'super_agent/athena_planning_entry.py', 'super_agent/athena_service.py', 'super_agent/delivery_diagnostics.py', 'super_agent/hermes_service.py', 'super_agent/lark_ws_runtime.py', 'super_agent/planning_card_preview.py', 'super_agent/planning_hold.py', 'tools/backup_restore.py', 'tools/check_services.py', 'tools/collect_resource_candidates.py', 'tools/compare_inventory.py', 'tools/export_resource_index.py', 'tools/import_graph.py', 'tools/intake_resource_batch.py', 'tools/log_query.py', 'tools/migrate_resource_catalog.py', 'tools/resource_catalog.py', 'tools/resource_weekly.py', 'tools/run_ci_tests.py', 'tools/run_preflight_regressions.py', 'tools/server_inventory.py', 'tools/upstream_smoke.py'}
 # Modules from which a claim, or the steps after a claim, can proceed. Which entry points can import them is pinned below.
 LATER_STAGE_MODULES = {'planning_workbench', 'planning_hub_worker', 'planning_identity_workbench'}
 # Shipped files outside the package that import the assembly, the active task or the workbench.
