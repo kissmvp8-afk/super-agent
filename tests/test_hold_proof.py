@@ -192,6 +192,8 @@ RUNTIME_WIRING = {'runtimes/resource_review/rehearsal_support.py', 'runtimes/res
                   'runtimes/resource_review/resource_review_supervisor.py', 'tools/verify_protected_runtime.py'}
 DOC_FILES_MENTIONING_CLAIMS = {'docs/first-module-intake.md', 'docs/planning-hold-command-selection.md',
                                'docs/planning-run-protocol.md', 'docs/hold-proof.md', 'docs/preflight-entrypoint-integration.md',
+                               # knowledge/: descriptions of the task states (a schema enum and prose), not code that writes them
+                               'knowledge/README.md', 'knowledge/project-tasks/README.md', 'knowledge/project-tasks/schema.json',
                                'docs/preplanning-reuse-check.md'}
 
 

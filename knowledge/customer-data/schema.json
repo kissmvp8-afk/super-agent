@@ -1,0 +1,108 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Customer material (structure only)",
+  "description": "What is known about one customer: client-scoped knowledge entries and quarantined attachments. ONLY this structure lives in the repository; real customer content never does.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "customer_scope",
+    "entries",
+    "attachments"
+  ],
+  "properties": {
+    "customer_scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "identifier"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "client"
+          ]
+        },
+        "identifier": {
+          "type": "string",
+          "maxLength": 256
+        }
+      }
+    },
+    "entries": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "title",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "knowledge",
+              "decision",
+              "rule",
+              "resource"
+            ]
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 256
+          },
+          "status": {
+            "enum": [
+              "draft",
+              "confirmed",
+              "rejected"
+            ]
+          }
+        }
+      }
+    },
+    "attachments": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "asset_id",
+          "media_type",
+          "size",
+          "sha256",
+          "state"
+        ],
+        "properties": {
+          "asset_id": {
+            "type": "string"
+          },
+          "media_type": {
+            "enum": [
+              "image/png",
+              "image/jpeg",
+              "application/pdf"
+            ]
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20971520
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "state": {
+            "enum": [
+              "quarantined"
+            ]
+          }
+        }
+      }
+    }
+  }
+}
