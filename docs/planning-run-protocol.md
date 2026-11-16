@@ -87,8 +87,25 @@ bounds the effect of one authorization by construction (at most 20 claims) and m
 The per-task state machine does not change: `awaiting_planning -> planning_claimed`, never backwards, no automatic
 requeue after a crash. Refusals change nothing (no row, no audit event, no half-open transaction).
 
-Transitions of the control document are made by an operator replacing `control.json` atomically (write a new file in the
-same directory, then rename). This repository ships no tool that writes a RUN document: the way to grant is deliberately
+Transitions of the control document are made by an operator replacing `control.json` atomically **inside** the control directory
+(write a new file in the same directory, then rename it over `control.json`) **while holding the exclusive control lock**. The lock
+file is **outside** the control directory, next to it in its parent (`super_agent/stable_lock.py`), so no replacement of the
+directory can ever give consumers and writers two different locks:
+
+    flock --exclusive --timeout 30 <parent>/.<name>.control.lock mv <parent>/<name>/control.json.new <parent>/<name>/control.json
+
+For the default `/root/workspace/athena-runtime/control` that is `/root/workspace/athena-runtime/.control.control.lock`
+(`python -c 'from super_agent.control_lock import lock_path; print(lock_path("<dir>"))'` prints it). Consumers that must be
+linearized with the change (answer consumption, RUN v3, the resource decision commit) hold the shared lock until their commit
+(`super_agent/control_lock.py`); the lock file (0600, owner) must exist for them, and only a writer creates it.
+
+**Only the document is ever replaced.** The control directory itself is never renamed, moved or replaced, and there is no supported
+procedure for it (an earlier draft of this page allowed `flock … mv <directory>`; that is removed: with the lock inside the directory
+it split the lock, and it is not needed). **One directory identity:** every holder normalizes the path once (`stable_lock.key`, the
+same key for the lock, the anchor and the read), reaches the parent from `/` with `O_NOFOLLOW` at every level, takes the lock in the
+parent, and only then opens the control directory relative to the parent's descriptor; the document is read (consumer) or replaced
+(writer) through that descriptor. If the path no longer leads to that directory when the document is read, the read refuses
+(`control_unavailable`). With no control directory configured a consumer refuses with the caller's own refusal type. This repository ships no tool that writes a RUN document: the way to grant is deliberately
 manual and outside the code. A read-only `python -m super_agent.planning_hold --control-dir DIR [--run-protocol]` prints
 the classification above, for checking before and after a change.
 

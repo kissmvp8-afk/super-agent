@@ -16,6 +16,7 @@ from pathlib import Path
 import re
 import stat
 import sys
+import threading
 import time
 
 
@@ -80,19 +81,14 @@ def _open_pinned_directory(root):
     """A file descriptor of the control directory, reached from / one component at a time with O_DIRECTORY|O_NOFOLLOW.
 
     A symlink at ANY level of the path (not only the last one) refuses, as do a relative path and '.' or '..' components. Everything
-    after this is read relative to the descriptor, so renaming or replacing a directory on the path afterwards cannot redirect the read."""
+    after this is read relative to the descriptor, so renaming or replacing a directory on the path afterwards cannot redirect the read.
+    The walk itself is super_agent/stable_lock.pin (one implementation for the control read and the locks)."""
+    from .stable_lock import pin
     text=os.fspath(root)
     if type(text) is not str or not text.startswith('/'):raise ValueError()
     parts=[part for part in text.split('/') if part]
     if any(part in ('.','..') for part in parts):raise ValueError()
-    flags=os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC
-    fd=os.open('/',flags)
-    try:
-        for part in parts:
-            child=os.open(part,flags,dir_fd=fd)
-            os.close(fd);fd=child
-    except BaseException:
-        os.close(fd);raise
+    fd,_=pin('/'+'/'.join(parts))
     return fd
 
 
@@ -120,13 +116,41 @@ def strict_json(raw):
     return json.loads(text,object_pairs_hook=_reject_duplicate_keys,parse_constant=_reject_constant,parse_float=_finite_float)
 
 
+def control_key(root):
+    """The one normalized key of a control directory (super_agent/stable_lock.key): used for the lock, the anchor and the read."""
+    from .stable_lock import key
+    return key(root)
+
+
+class _Anchors(threading.local):
+    """Control directories this thread has pinned by descriptor while it holds their shared control lock (super_agent/control_lock.py).
+    control_key(path) -> (directory fd, (st_dev, st_ino)). While an anchor exists, the control document is read THROUGH that
+    descriptor, so the lock and the read are on the same directory, not on whatever the path leads to by then."""
+    def __init__(self):
+        self.pinned={}
+
+
+_anchors=_Anchors()
+
+
 def _read_document(root):
-    directory=_open_pinned_directory(root)
-    try:
+    anchor=_anchors.pinned.get(control_key(root)) if _anchors.pinned else None
+    if anchor is not None:
+        # Under the shared control lock: read through the descriptor opened under it. The path must still lead to that directory;
+        # if it was replaced behind the lock, nothing is read.
+        directory,identity=anchor
         s=os.fstat(directory)
+        now=os.lstat(control_key(root))
+        if (s.st_dev,s.st_ino)!=identity or (now.st_dev,now.st_ino)!=identity:raise ValueError()
         if not stat.S_ISDIR(s.st_mode) or s.st_uid!=os.geteuid() or stat.S_IMODE(s.st_mode)!=0o700:raise ValueError()
         fd=os.open('control.json',os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC,dir_fd=directory)
-    finally:os.close(directory)
+    else:
+        directory=_open_pinned_directory(root)
+        try:
+            s=os.fstat(directory)
+            if not stat.S_ISDIR(s.st_mode) or s.st_uid!=os.geteuid() or stat.S_IMODE(s.st_mode)!=0o700:raise ValueError()
+            fd=os.open('control.json',os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC,dir_fd=directory)
+        finally:os.close(directory)
     try:
         s=os.fstat(fd)
         if not stat.S_ISREG(s.st_mode) or s.st_uid!=os.geteuid() or stat.S_IMODE(s.st_mode)!=0o600 or not 0<s.st_size<4096:raise ValueError()
