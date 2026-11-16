@@ -41,7 +41,8 @@ class ProductionActiveRuntime:
         return cls(path,exact_card_reader=reads.exact_reader(),**configuration)
 
     def __init__(self,path,*,pairing,policy,roles,api,inbox_path,intake_path,rule_name,hub_url,
-                 connection_ready,enabled=False,allow_send=False,excluded_cards=(),excluded_messages=(),reuse_binding=None,exact_card_reader=None,control_dir=None,run_protocol=False,send_protocol=False,listen_protocol=False):
+                 connection_ready,enabled=False,allow_send=False,excluded_cards=(),excluded_messages=(),reuse_binding=None,exact_card_reader=None,control_dir=None,run_protocol=False,send_protocol=False,listen_protocol=False,
+                 reuse_required=False):
         # control_dir/run_protocol: docs/planning-run-protocol.md. Without them every claim is refused (HOLD).
         if enabled is not True:raise PlanningError('active runtime disabled')
         if (pairing.get('kind')!='user_confirmed_installation' or pairing.get('platform_cross_app_user_id_verified') is not False
@@ -58,6 +59,10 @@ class ProductionActiveRuntime:
             if (type(reuse_binding) is not ReuseCheckBinding or reuse_binding.gate.mode!='observed'
                 or (reuse_binding.context.tenant_id,reuse_binding.context.actor_id)!=(owner.tenant_id,owner.actor_id)):
                 raise PlanningError('production planning requires owner-bound observed reuse checks')
+        if type(reuse_required) is not bool:raise PlanningError('reuse_required must be boolean')
+        # docs/preplanning-reuse-check.md: when required, production checks every source, the open-source library included.
+        if reuse_required and (reuse_binding is None or reuse_binding.gate.resource_library is None):
+            raise PlanningError('required reuse checks need a reuse binding whose gate searches the resource library')
         self.transports=HubBindings(hub_url,roles=roles,endpoint=endpoint,operator=pairing['operator'],chat=pairing['chat'],rule=rule_name,enabled=True)
         self.sdk_sender=BoundLarkSender(api,endpoint=endpoint,operator=pairing['operator'],chat=pairing['chat'],enabled=allow_send,connection_ready=connection_ready)
         spec=DecisionRequirement(policy['question_key'],Scope(**policy['scope']),policy['question'],tuple(policy['options']))
@@ -66,7 +71,8 @@ class ProductionActiveRuntime:
             command_verifier=NoRawCommandAPI(),requirements=[spec],askable_keys=[spec.key],decision_options={spec.key:set(range(len(spec.options)))},
             worker_client=self.transports.worker,channel_client=self.transports.channel,send_sdk=self.sdk_sender,
             rule_name=rule_name,source_name=roles['source']['name'],initial_event_types=['planning.start'],
-            excluded_cards=excluded_cards,excluded_messages=excluded_messages,enabled=True,control_dir=control_dir,run_protocol=run_protocol,send_protocol=send_protocol,listen_protocol=listen_protocol)
+            excluded_cards=excluded_cards,excluded_messages=excluded_messages,enabled=True,control_dir=control_dir,run_protocol=run_protocol,send_protocol=send_protocol,listen_protocol=listen_protocol,
+            reuse_required=reuse_required)
         try:
             handoff=HermesPlanningHandoff(inbox_path,intake_path,owner=owner,target=self.assembly.workbench.intake,enabled=True)
             def select_card():

@@ -48,7 +48,8 @@ class PlanningIntake:
     calls a model, publishes a question or creates a repository. A claimed task
     is deliberately not requeued automatically after a crash.
     """
-    def __init__(self, path, *, allowed_sources, control_dir=None, run_protocol=False, send_protocol=False, listen_protocol=False, clock=time.time):
+    def __init__(self, path, *, allowed_sources, control_dir=None, run_protocol=False, send_protocol=False, listen_protocol=False, clock=time.time,
+                 reuse_required=False):
         self.allowed = frozenset(allowed_sources)
         if not self.allowed or any(type(s) is not Source for s in self.allowed):
             raise PlanningError('explicit trusted source allowlist required')
@@ -61,6 +62,11 @@ class PlanningIntake:
         self.send_protocol = send_protocol   # second code gate (RUN v2, docs/planning-run-protocol-v2.md); off unless reviewed code turns it on
         if type(listen_protocol) is not bool or (listen_protocol and not send_protocol):
             raise PlanningError('listen_protocol must be boolean and needs send_protocol')
+        if type(reuse_required) is not bool:
+            raise PlanningError('reuse_required must be boolean')
+        # docs/preplanning-reuse-check.md: when on, every planning claim needs its enrolled reuse checks (modules, resources, GitHub)
+        # and a complete run; off (the default) keeps today's per-task opt-in. It only adds a requirement, it never removes one.
+        self.reuse_required = reuse_required
         self.listen_protocol = listen_protocol   # third code gate (RUN v3, docs/planning-run-protocol-v3.md); off unless reviewed code turns it on
         self.clock = clock
         self.db = connect_database(path, timeout=10)
@@ -247,6 +253,11 @@ class PlanningIntake:
                 if row['claim_id'] != claim_id:
                     raise PlanningError('task already claimed; reconcile independently')
             else:
+                if self.reuse_required:   # before any write of this claim (docs/preplanning-reuse-check.md)
+                    enrolled = self.db.execute("SELECT 1 FROM action_entry_guards WHERE entry_kind='planning' AND entry_id=?",
+                                               (command_id,)).fetchone()
+                    if enrolled is None or reuse_binding is None or preflight_run_id is None:
+                        raise PlanningError('pre-planning reuse checks are required: enroll this task and run them first')
                 from .preflight_bindings import claim_locked, planning_request
                 claim_locked(self.db, 'planning', command_id, reuse_binding, preflight_run_id,
                              planning_request(self._request(row), claim_id))
