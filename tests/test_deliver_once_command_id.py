@@ -12,10 +12,11 @@ import unittest
 from unittest.mock import patch
 
 from super_agent import hermes_service
-from super_agent.command_delivery import deliver_pending
+from super_agent.command_delivery import DeliveryHeld, deliver_pending
 from super_agent.command_inbox import (
     CommandError, CommandInbox, CommandSelectionError, Source, VerifiedIntent)
 from super_agent.first_module import PlanningClaimPaused, PlanningIntake
+from tests.run_control import HOLD, authorize, write_control
 
 
 class SyntheticVerifier:
@@ -35,6 +36,18 @@ class DeliverOnceCommandIdTests(unittest.TestCase):
         self.source = Source('tenant', 'app', 'chat', 'actor')
         self.other = Source('tenant', 'app', 'other-chat', 'actor')
         self.ids = [self.receive(str(i)) for i in range(3)]
+        # The hand-off needs a RUN authorization naming the commands (docs/hermes-delivery-hold.md); these tests of the hand-off
+        # mechanics authorize exactly what each call names. tests/test_hermes_delivery_hold.py tests the gate itself.
+        self.control = self.root / 'control'
+        self.control.mkdir(mode=0o700)
+
+    def authorize(self, ids):
+        names = []
+        for command_id in ids or ():
+            if type(command_id) is str and 1 <= len(command_id) <= 256 and command_id.isprintable() \
+                    and command_id not in names:
+                names.append(command_id)
+        authorize(self.control, names[:20] or ['none-selected'], [self.source, self.other])
 
     def receive(self, message, source=None):
         inbox = CommandInbox(self.inbox_path, verifier=SyntheticVerifier(),
@@ -53,14 +66,17 @@ class DeliverOnceCommandIdTests(unittest.TestCase):
         with contextlib.closing(sqlite3.connect(self.intake_path)) as db:
             return db.execute('SELECT command_id,state,claim_id FROM planning_intake').fetchall()
 
-    def deliver(self, ids=None, **kwargs):
+    def deliver(self, ids=None, *, authorize=True, **kwargs):
+        if authorize:
+            self.authorize(ids)
         return deliver_pending(self.inbox_path, self.intake_path,
                                allowed_sources=[self.source], enabled=True,
-                               command_ids=ids, **kwargs)
+                               command_ids=ids, control_dir=self.control, run_protocol=True, **kwargs)
 
     def cli(self, ids, *, enabled=True):
         config = SimpleNamespace(inbox_path=self.inbox_path, allowed_sources=[self.source])
-        args = ['deliver-once', '--runtime-dir', str(self.root), '--enable-listener']
+        self.authorize(ids)
+        args = ['deliver-once', '--runtime-dir', str(self.root), '--enable-listener', '--control-dir', str(self.control)]
         if enabled:
             args.append('--enable-delivery')
         for command_id in ids:
@@ -68,6 +84,7 @@ class DeliverOnceCommandIdTests(unittest.TestCase):
         err = io.StringIO()
         with patch.object(hermes_service, 'load_config', return_value={}), \
                 patch.object(hermes_service.RuntimeConfig, 'from_environment', return_value=config), \
+                patch.object(hermes_service, 'HANDOFF_RUN_PROTOCOL', True), \
                 contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
             result = hermes_service.main(args)
         return result, err.getvalue()
@@ -104,32 +121,40 @@ class DeliverOnceCommandIdTests(unittest.TestCase):
         code, _ = self.cli([self.ids[0], self.ids[0], self.ids[1]])
         self.assertEqual(code, 0)
         self.assertEqual(len(self.intake_rows()), 2)
-        with contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(hermes_service.main([
-                'deliver-once', '--runtime-dir', str(self.root),
+        self.authorize([self.ids[2]])
+        with contextlib.redirect_stderr(io.StringIO()), patch.object(hermes_service, 'HANDOFF_RUN_PROTOCOL', True):
+            self.assertEqual(hermes_service.main([   # without --enable-listener: the configuration is refused
+                'deliver-once', '--runtime-dir', str(self.root), '--control-dir', str(self.control),
                 '--enable-delivery', '--command-id', self.ids[2]]), 1)
         self.assertEqual(self.states()[self.ids[2]], 'pending')
 
     def test_limit_after_dedup_and_no_fallback(self):
-        self.ids.extend(self.receive('extra-' + str(i)) for i in range(18))
+        self.ids.extend(self.receive('extra-' + str(i)) for i in range(17))
         before = self.states()
-        with self.assertRaises(CommandSelectionError):
+        with self.assertRaises(CommandSelectionError):   # 20 authorized, but the call's limit is 19
+            self.deliver(self.ids, limit=19)
+        self.assertEqual(self.states(), before)
+        self.ids.append(self.receive('extra-17'))
+        with self.assertRaises(DeliveryHeld):   # 21 commands: more than any authorization can name
             self.deliver(self.ids)
-        self.assertEqual(self.states(), before)
-        with self.assertRaises(CommandSelectionError):
+        self.assertEqual(self.states(), before | {self.ids[-1]: 'pending'})
+        with self.assertRaises(DeliveryHeld):
             self.deliver([])
-        self.assertEqual(self.states(), before)
+        self.assertEqual(self.states(), before | {self.ids[-1]: 'pending'})
         self.assertEqual(self.deliver([self.ids[0]] * 21), ((self.ids[0], 'accepted'),))
         for limit in (0, -1, True, 101):
             with self.subTest(limit=limit), self.assertRaises(CommandError):
                 self.deliver([self.ids[1]], limit=limit)
 
-    def test_default_scan_preserves_order_allowlist_and_limit(self):
+    def test_a_scan_without_named_commands_is_refused_even_under_run(self):
         self.receive('outsider', self.other)
-        self.ids.extend(self.receive('extra-' + str(i)) for i in range(21))
-        result = self.deliver()
-        self.assertEqual([command_id for command_id, _ in result], self.ids[:20])
-        self.assertEqual(sum(s == 'pending' for s in self.states().values()), 5)
+        self.authorize(self.ids)
+        before = self.states()
+        with self.assertRaises(DeliveryHeld) as refused:
+            self.deliver(authorize=False)
+        self.assertEqual(refused.exception.reason, 'explicit_selection_required')
+        self.assertEqual(self.states(), before)
+        self.assertFalse(self.intake_path.exists())
 
     def test_unrelated_concurrent_insert_does_not_expand_batch(self):
         accept = PlanningIntake.accept_intent
@@ -147,11 +172,12 @@ class DeliverOnceCommandIdTests(unittest.TestCase):
 
     def test_competing_workers_cannot_double_handoff(self):
         barrier = threading.Barrier(2)
+        self.authorize([self.ids[0]])
 
         def worker():
             barrier.wait(timeout=10)
             try:
-                return self.deliver([self.ids[0]])
+                return self.deliver([self.ids[0]], authorize=False)
             except CommandSelectionError:
                 return 'rejected'
 
@@ -183,16 +209,19 @@ class DeliverOnceCommandIdTests(unittest.TestCase):
         self.assertEqual(len(self.intake_rows()), 2)
         self.assertEqual(self.receive('0'), self.ids[0])
 
-    def test_hold_allows_handoff_but_not_planning_claim(self):
-        control = self.root / 'control.json'
-        control.write_text(json.dumps({
-            'mode': 'hold', 'consume_real_tasks': False, 'send_questions': False,
-            'listen_lark': False, 'hub_url': 'http://127.0.0.1:3350'}), encoding='utf-8')
-        control.chmod(0o600)
-        self.deliver([self.ids[0]])
+    def test_hold_refuses_the_handoff_and_the_claim(self):
+        # Until round 4 a HOLD let the hand-off through and stopped only the planning claim; now it stops the hand-off itself.
+        write_control(self.control, HOLD)
+        before = self.states()
+        with self.assertRaises(DeliveryHeld) as refused:
+            self.deliver([self.ids[0]], authorize=False)
+        self.assertEqual(refused.exception.reason, 'hold')
+        self.assertEqual(self.states(), before)
+        self.assertFalse(self.intake_path.exists())
+        self.deliver([self.ids[0]])   # under RUN the hand-off happens, and it still never claims planning
         self.assertEqual(self.intake_rows(), [(self.ids[0], 'awaiting_planning', None)])
-        intake = PlanningIntake(self.intake_path, allowed_sources=[self.source],
-                                control_dir=self.root)
+        write_control(self.control, HOLD)
+        intake = PlanningIntake(self.intake_path, allowed_sources=[self.source], control_dir=self.control)
         self.addCleanup(intake.close)
         with self.assertRaises(PlanningClaimPaused):
             intake.claim_for_planning(self.ids[0], claim_id='worker')
@@ -207,7 +236,8 @@ class DeliverOnceCommandIdTests(unittest.TestCase):
             self.assertEqual(self.states(),before)
         for invalid in ('', ' ', 'x'*257, '\ud800', 1, None):
             before=self.states()
-            with self.assertRaises(CommandSelectionError):self.deliver([self.ids[0],invalid])
+            # A name no authorization can contain is refused by the gate; one it can is refused by the inbox. Either way: nothing.
+            with self.assertRaises(CommandError):self.deliver([self.ids[0],invalid])
             self.assertEqual(self.states(),before)
 
     def test_command_id_is_not_a_listener_or_check_option(self):
@@ -217,15 +247,6 @@ class DeliverOnceCommandIdTests(unittest.TestCase):
                     hermes_service.main([mode,'--runtime-dir',str(self.root),'--command-id',self.ids[0]])
                 self.assertEqual(error.exception.code,2)
                 load.assert_not_called()
-
-    def test_default_scan_is_source_then_rowid_not_global_rowid(self):
-        earlier_source=Source('aaa','app','chat','actor')
-        inbox=CommandInbox(self.inbox_path,verifier=SyntheticVerifier(),allowed_sources=[earlier_source])
-        try:earlier=inbox.receive(VerifiedIntent(earlier_source,'later','synthetic')).command_id
-        finally:inbox.close()
-        result=deliver_pending(self.inbox_path,self.intake_path,
-            allowed_sources=[self.source,earlier_source],enabled=True,limit=2)
-        self.assertEqual([cid for cid,_ in result],[earlier,self.ids[0]])
 
     def test_crash_after_batch_claim_does_not_reset_remaining(self):
         with patch.object(PlanningIntake,'accept_intent',side_effect=KeyboardInterrupt):

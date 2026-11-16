@@ -1,0 +1,28 @@
+# EXAMPLE ONLY. Not installed, enabled or started by anything in this repository. See docs/ops-systemd-health.md.
+#
+# The Athena hub: the pinned upstream kernel on 127.0.0.1:3350 (health: GET /healthz). Its start script on the server
+# (hub-only.mjs) is NOT in this repository and was not verified (docs/server-reconciliation-20261110.md); replace
+# HUB_SCRIPT with the real, reviewed path and NODE with the Node 24 binary before use. Database: /root/workspace/athena-runtime/hub.
+[Unit]
+Description=Athena hub (loopback only)
+After=network.target
+StartLimitIntervalSec=600
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/root/workspace/athena-runtime/hub
+ExecStart=/NODE/bin/node /HUB_SCRIPT
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=30
+KillMode=mixed
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/root/workspace/athena-runtime/hub
+
+[Install]
+WantedBy=multi-user.target

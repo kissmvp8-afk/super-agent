@@ -13,8 +13,17 @@ _REPOSITORY=re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9_.-]{1,100}')
 _ALIAS=re.compile(r'(?:https?://(?:www\.)?github\.com/|ssh://git@github\.com/|git@github\.com:|(?:www\.)?github\.com/)'
                   r'([^/\s]+/[^/\s]+?)(?:\.git)?/?',re.IGNORECASE)
 # A new revision of a repository in one of these states is not a new candidate: it is waiting for,
-# or already has, the owner's answer. A deferred one may be asked about again.
+# or already has, the owner's answer, and proposing it again returns that candidate unchanged. A deferred one
+# may be asked about again (a new proposal becomes a new candidate). docs/resource-review-status.md, "Revisions".
 HELD_STATES=('pending','selected','rejected')
+# The review status of a candidate (docs/resource-review-status.md). The column is `state`; new catalogs enforce these four values with
+# a CHECK constraint, older ones get it from tools/migrate_resource_catalog.py.
+REVIEW_STATUSES=('pending','selected','rejected','deferred')
+REVIEW_LABELS={'pending':'待审','selected':'入库','rejected':'拒绝','deferred':'稍后看'}
+CANDIDATES_TABLE='''CREATE TABLE IF NOT EXISTS resource_candidates (
+          id TEXT PRIMARY KEY, tenant TEXT NOT NULL, scope_kind TEXT NOT NULL,
+          scope_id TEXT NOT NULL, payload TEXT NOT NULL,
+          state TEXT NOT NULL CHECK(state IN ('pending','selected','rejected','deferred')))'''
 
 def normalize_repository(value):
     """The one lowercase owner/repository identity for a name or a GitHub URL alias of it."""
@@ -28,17 +37,22 @@ class ResourceCatalog:
     def __init__(self,path,*,decision_verifier=None):
         self.db=connect_database(path);self.db.row_factory=sqlite3.Row
         self.verifier=decision_verifier
-        self.db.executescript('''
-        CREATE TABLE IF NOT EXISTS resource_candidates (
-          id TEXT PRIMARY KEY, tenant TEXT NOT NULL, scope_kind TEXT NOT NULL,
-          scope_id TEXT NOT NULL, payload TEXT NOT NULL, state TEXT NOT NULL);
+        self.db.executescript(CANDIDATES_TABLE+''';
         CREATE TABLE IF NOT EXISTS resource_decisions (
           tenant TEXT NOT NULL, event_id TEXT NOT NULL, candidate_id TEXT NOT NULL,
           decision TEXT NOT NULL, actor TEXT NOT NULL, created_at TEXT NOT NULL,
           PRIMARY KEY(tenant,event_id));
         ''')
     def close(self):self.db.close()
-    def propose(self,context,scope,*,repository,revision,summary,category,license_id='UNKNOWN',analysis_source='manual'):
+    def propose(self,context,scope,**fields):
+        # Look and insert under one write lock: two collectors cannot both find nothing and both insert.
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            cid=self._propose_locked(context,scope,**fields)
+        return self.get(context,scope,cid)
+    def _propose_locked(self,context,scope,*,repository,revision,summary,category,license_id='UNKNOWN',analysis_source='manual'):
+        """propose inside a write transaction the caller already holds (BEGIN IMMEDIATE); returns the candidate id. Commits nothing."""
+        if not self.db.in_transaction:raise RuntimeError('a write transaction is required')
         identity=KnowledgeStore._scope(context,scope)
         repository=normalize_repository(repository)
         if not re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}',revision):raise ValueError('fixed full commit required')
@@ -48,13 +62,10 @@ class ResourceCatalog:
         payload=dict(repository=repository,revision=revision,summary=summary,category=category,license_id=license_id,analysis_source=analysis_source)
         raw=json.dumps(payload,ensure_ascii=False,sort_keys=True)
         cid=hashlib.sha256(json.dumps([identity,payload],sort_keys=True).encode()).hexdigest()
-        # Look and insert under one write lock: two collectors cannot both find nothing and both insert.
-        with self.db:
-            self.db.execute('BEGIN IMMEDIATE')
-            existing=self._existing(identity,cid,repository)
-            if existing is not None:return self.get(context,scope,existing)
-            self.db.execute('INSERT INTO resource_candidates VALUES (?,?,?,?,?,?)',(cid,*identity,raw,'pending'))
-        return self.get(context,scope,cid)
+        existing=self._existing(identity,cid,repository)
+        if existing is not None:return existing
+        self.db.execute('INSERT INTO resource_candidates (id,tenant,scope_kind,scope_id,payload,state) VALUES (?,?,?,?,?,?)',(cid,*identity,raw,'pending'))
+        return cid
     def _existing(self,identity,cid,repository):
         """The candidate a proposal collapses into, or None: the same proposal, else this repository's held one."""
         if self.db.execute('SELECT 1 FROM resource_candidates WHERE id=?',(cid,)).fetchone():return cid
@@ -90,9 +101,14 @@ class ResourceCatalog:
                 if tuple(old)!=(candidate_id,decision,context.actor_id):raise ValueError('decision event conflict')
                 return self.get(context,scope,candidate_id)
             if self.get(context,scope,candidate_id)['state'] not in ('pending','deferred'):raise ValueError('item already decided; create a new proposal for changes')
-            self.db.execute('INSERT INTO resource_decisions VALUES (?,?,?,?,?,?)',(context.tenant_id,event_id,candidate_id,decision,context.actor_id,datetime.now(timezone.utc).isoformat()))
+            self.db.execute('INSERT INTO resource_decisions (tenant,event_id,candidate_id,decision,actor,created_at) VALUES (?,?,?,?,?,?)',(context.tenant_id,event_id,candidate_id,decision,context.actor_id,datetime.now(timezone.utc).isoformat()))
             self.db.execute('UPDATE resource_candidates SET state=? WHERE id=?',(decision,candidate_id))
         return self.get(context,scope,candidate_id)
+    def review_counts(self,context,scope):
+        """How many candidates of this scope are in each review status, with the owner-facing label."""
+        identity=KnowledgeStore._scope(context,scope)
+        counts=dict(self.db.execute('SELECT state,count(*) FROM resource_candidates WHERE tenant=? AND scope_kind=? AND scope_id=? GROUP BY state',identity).fetchall())
+        return {status:{'label':REVIEW_LABELS[status],'count':counts.get(status,0)} for status in REVIEW_STATUSES}
     def search(self,context,scope,*,query='',state='selected',limit=50):
         identity=KnowledgeStore._scope(context,scope)
         if state not in ('pending','selected','rejected','deferred') or type(limit) is not int or not 1<=limit<=100:raise ValueError('bounded catalog search required')

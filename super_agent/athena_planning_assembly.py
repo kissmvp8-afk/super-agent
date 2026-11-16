@@ -68,7 +68,9 @@ class AnswerAuthorizer:
 class AthenaPlanningAssembly:
     def __init__(self,path,*,owner,endpoint,operator,chat,command_bot,confirmation_reference,authority,
                  command_verifier,requirements,askable_keys,decision_options,worker_client,channel_client,send_sdk,
-                 rule_name,source_name,initial_event_types,excluded_cards=(),excluded_messages=(),enabled=False,control_dir=None,run_protocol=False,send_protocol=False,listen_protocol=False):
+                 rule_name,source_name,initial_event_types,excluded_cards=(),excluded_messages=(),enabled=False,control_dir=None,run_protocol=False,send_protocol=False,listen_protocol=False,
+                 reuse_required=False):
+        # reuse_required: docs/preplanning-reuse-check.md; passed unchanged to the intake (off by default).
         if type(enabled) is not bool or not enabled:raise PlanningError('assembly requires explicit enablement')
         self.path=str(path)
         self.binding=ConfirmedInstallationBindingEvidence(self.path,owner=owner,endpoint=endpoint,
@@ -78,9 +80,10 @@ class AthenaPlanningAssembly:
             authority=authority,admin_verifier=self.binding,enabled=True)
         self.answers=HubJobAnswers()
         self.workbench=IdentityBoundPlanningWorkbench(self.path,proof_source=self.evidence,identity_verifier=self.evidence,
-            decision_endpoint=endpoint,authorities=[authority],owner=owner,command_verifier=command_verifier,
+            decision_endpoint=endpoint,authorities=[authority],decision_chat=chat,owner=owner,command_verifier=command_verifier,
             hub_answers=self.answers,requirements=requirements,askable_keys=askable_keys,decision_options=decision_options,
-            control_dir=control_dir,run_protocol=run_protocol,send_protocol=send_protocol,listen_protocol=listen_protocol)
+            control_dir=control_dir,run_protocol=run_protocol,send_protocol=send_protocol,listen_protocol=listen_protocol,
+            reuse_required=reuse_required)
         self.worker=PlanningHubWorker(self.workbench,worker_client,self.answers,rule_name=rule_name,
             source_name=source_name,initial_event_types=initial_event_types,enabled=True)
         self.delivery=PlanningCardDelivery(self.workbench,evidence=self.binding,operator_open_id=operator,authority=authority,

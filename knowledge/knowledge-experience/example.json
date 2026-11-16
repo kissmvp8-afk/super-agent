@@ -1,0 +1,15 @@
+{
+  "id": "e2",
+  "tenant_id": "example-tenant",
+  "scope": {
+    "kind": "project",
+    "identifier": "example-project"
+  },
+  "kind": "knowledge",
+  "title": "SQLite busy timeout",
+  "content": "Writers share one file; use BEGIN IMMEDIATE.",
+  "source": "review:example",
+  "status": "draft",
+  "actor_id": "example-owner",
+  "created_at": "2026-11-14T00:00:00Z"
+}

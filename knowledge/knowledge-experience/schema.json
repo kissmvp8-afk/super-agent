@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Knowledge and experience",
+  "description": "A KnowledgeStore entry of kind knowledge: lessons, findings, explanations. Free-text answers are kept as draft until a person confirms them. Stored in knowledge_entries.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "tenant_id",
+    "scope",
+    "kind",
+    "title",
+    "content",
+    "source",
+    "status",
+    "actor_id",
+    "created_at"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "maxLength": 64
+    },
+    "tenant_id": {
+      "type": "string",
+      "maxLength": 256
+    },
+    "scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "identifier"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "global",
+            "project",
+            "client"
+          ]
+        },
+        "identifier": {
+          "type": "string",
+          "maxLength": 256
+        }
+      }
+    },
+    "title": {
+      "type": "string",
+      "maxLength": 256
+    },
+    "content": {
+      "type": "string",
+      "maxLength": 8000
+    },
+    "source": {
+      "type": "string",
+      "maxLength": 512
+    },
+    "status": {
+      "enum": [
+        "draft",
+        "confirmed",
+        "rejected"
+      ]
+    },
+    "actor_id": {
+      "type": "string",
+      "maxLength": 256
+    },
+    "created_at": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T"
+    },
+    "kind": {
+      "enum": [
+        "knowledge"
+      ]
+    }
+  }
+}

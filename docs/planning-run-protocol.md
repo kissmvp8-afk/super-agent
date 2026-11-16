@@ -65,7 +65,10 @@ Validation (all must hold, otherwise `control_unavailable`):
   (UTC, from an injectable clock; a `granted_at` in the future refuses).
 - `sources` has 1 to 5 entries, `command_ids` has 1 to 20 distinct strings (1 to 256 characters). Both lists are
   explicit: there is no wildcard and no "all".
-- The document is JSON of limited size and depth; a boolean is a boolean, not `0/1`.
+- The document is JSON of limited size and depth; a boolean is a boolean, not `0/1`. It is parsed strictly (`planning_hold.strict_json`):
+  valid UTF-8 without a byte order mark, no duplicate key at any level (the last one would otherwise silently win), no `NaN`/`Infinity`,
+  no number that overflows to infinity, nothing after the value, and the whole file as `fstat` saw it.
+- `command_ids` is validated before anything builds a set from it or checks a send or answer entry against it.
 
 Why exact command IDs: it matches the existing `deliver-once --command-id` rule (explicit, all-or-nothing selection),
 bounds the effect of one authorization by construction (at most 20 claims) and makes the audit unambiguous.
@@ -84,8 +87,25 @@ bounds the effect of one authorization by construction (at most 20 claims) and m
 The per-task state machine does not change: `awaiting_planning -> planning_claimed`, never backwards, no automatic
 requeue after a crash. Refusals change nothing (no row, no audit event, no half-open transaction).
 
-Transitions of the control document are made by an operator replacing `control.json` atomically (write a new file in the
-same directory, then rename). This repository ships no tool that writes a RUN document: the way to grant is deliberately
+Transitions of the control document are made by an operator replacing `control.json` atomically **inside** the control directory
+(write a new file in the same directory, then rename it over `control.json`) **while holding the exclusive control lock**. The lock
+file is **outside** the control directory, next to it in its parent (`super_agent/stable_lock.py`), so no replacement of the
+directory can ever give consumers and writers two different locks:
+
+    flock --exclusive --timeout 30 <parent>/.<name>.control.lock mv <parent>/<name>/control.json.new <parent>/<name>/control.json
+
+For the default `/root/workspace/athena-runtime/control` that is `/root/workspace/athena-runtime/.control.control.lock`
+(`python -c 'from super_agent.control_lock import lock_path; print(lock_path("<dir>"))'` prints it). Consumers that must be
+linearized with the change (answer consumption, RUN v3, the resource decision commit) hold the shared lock until their commit
+(`super_agent/control_lock.py`); the lock file (0600, owner) must exist for them, and only a writer creates it.
+
+**Only the document is ever replaced.** The control directory itself is never renamed, moved or replaced, and there is no supported
+procedure for it (an earlier draft of this page allowed `flock … mv <directory>`; that is removed: with the lock inside the directory
+it split the lock, and it is not needed). **One directory identity:** every holder normalizes the path once (`stable_lock.key`, the
+same key for the lock, the anchor and the read), reaches the parent from `/` with `O_NOFOLLOW` at every level, takes the lock in the
+parent, and only then opens the control directory relative to the parent's descriptor; the document is read (consumer) or replaced
+(writer) through that descriptor. If the path no longer leads to that directory when the document is read, the read refuses
+(`control_unavailable`). With no control directory configured a consumer refuses with the caller's own refusal type. This repository ships no tool that writes a RUN document: the way to grant is deliberately
 manual and outside the code. A read-only `python -m super_agent.planning_hold --control-dir DIR [--run-protocol]` prints
 the classification above, for checking before and after a change.
 
@@ -95,7 +115,7 @@ the classification above, for checking before and after a change.
 code gate, the window, the source and the command ID. 4. Load the row; same `claim_id` on an already claimed row
 returns it (no new write); a different key is refused as before. 5. Update the row, insert the audit event
 `planning_claimed` and one ledger row. 6. **Read the control file again.** If it no longer validates to an
-authorization with the same `id` that still names this command, roll back and refuse (`revoked`). 7. Commit.
+authorization with the same `id` that still names this command and this source, roll back and refuse (`revoked`). 7. Commit.
 
 Ledger: a new table `planning_claim_authorizations(task_id PRIMARY KEY, command_id, authorization_id, claimed_at)`,
 created with `CREATE TABLE IF NOT EXISTS`. It is additive; HOLD-only code ignores it.

@@ -1,0 +1,15 @@
+{
+  "command_id": "cmd-example",
+  "task_id": "t1",
+  "source": {
+    "tenant_id": "example-tenant",
+    "app_id": "example-app",
+    "conversation_id": "example-chat",
+    "actor_id": "example-owner"
+  },
+  "message_id": "msg-example",
+  "text": "synthetic request",
+  "inbox_state": "accepted",
+  "intake_state": "awaiting_planning",
+  "claim_id": null
+}

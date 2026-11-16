@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Mature module",
+  "description": "A ModuleCatalog record: a module in a plan, pinned to a revision, with its maturity history (candidate, verified, retired). Stored in module_plans, planned_modules, module_versions.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "module_id",
+    "plan_id",
+    "scope",
+    "project_id",
+    "revision",
+    "metadata",
+    "maturity",
+    "evidence"
+  ],
+  "properties": {
+    "module_id": {
+      "type": "string",
+      "maxLength": 64
+    },
+    "plan_id": {
+      "type": "string",
+      "maxLength": 64
+    },
+    "scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "identifier"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "global",
+            "project",
+            "client"
+          ]
+        },
+        "identifier": {
+          "type": "string",
+          "maxLength": 256
+        }
+      }
+    },
+    "project_id": {
+      "type": "string",
+      "maxLength": 256
+    },
+    "revision": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$|^[0-9a-f]{64}$"
+    },
+    "metadata": {
+      "type": "object"
+    },
+    "maturity": {
+      "enum": [
+        "candidate",
+        "verified",
+        "retired"
+      ]
+    },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "maxLength": 512
+      }
+    }
+  }
+}

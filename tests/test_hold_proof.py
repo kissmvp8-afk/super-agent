@@ -16,6 +16,7 @@ from pathlib import Path
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 
@@ -54,8 +55,15 @@ STATE_LITERALS = Counter({
     ('super_agent/task_asset_requests.py', 'TaskAssetRequests.register'): 1,
 })
 DYNAMIC = Counter({
+    ('tools/check_services.py', '<module>', 'compile'): 2,   # constant patterns: unit names and loopback URL text
+    ('super_agent/sql_tokens.py', '<module>', 'compile'): 3,   # constant lexical patterns: space, word, number
+    ('super_agent/asset_assessment.py', '<module>', 'compile'): 1,   # the constant pattern of an asset id
     ('runtimes/heracles/attachment_event.py', '<module>', 'compile'): 1,
     ('super_agent/action_preflight.py', 'ActionPreflight.__init__', 'getattr'): 1,
+    ('tools/log_query.py', '<module>', 'compile'): 2,   # constant patterns: markers and journald unit names
+    ('tools/build_release.py', '<module>', 'compile'): 1,   # the constant pattern of paths that must never be shipped
+    ('tools/backup_restore.py', '<module>', 'compile'): 4,   # four constant patterns (names, set names, sha256, mode)
+    ('super_agent/resource_intake.py', '<module>', 'compile'): 3,   # constant patterns of the batch format
     ('super_agent/artifacts.py', '<module>', 'compile'): 2,
     ('super_agent/confined_sqlite.py', '<module>', 'compile'): 1,
     ('super_agent/handoffs.py', 'HandoffQueue.ingest', 'getattr'): 1,
@@ -67,7 +75,7 @@ DYNAMIC = Counter({
     ('super_agent/resource_catalog.py', '<module>', 'compile'): 2,
     ('super_agent/resource_metadata.py', '<module>', 'compile'): 4,
     ('super_agent/revisions.py', '<module>', 'compile'): 1,
-    ('super_agent/structured_log.py', '<module>', 'compile'): 4,
+    ('super_agent/structured_log.py', '<module>', 'compile'): 5,   # + the emit timestamp format, for check_record
     ('super_agent/workflow.py', '<module>', 'compile'): 1,
     ('tools/server_inventory.py', '<module>', 'compile'): 6,
     ('tools/server_inventory.py', '_sha256', 'getattr'): 2,
@@ -77,6 +85,7 @@ DYNAMIC_SQL = Counter({
     ('runtimes/heracles/receipt_audit.py', 'ReceiptAudit.__init__', 'executescript'): 1,
     ('runtimes/heracles/task_receiver.py', 'TaskReceiver.__init__', 'executescript'): 1,
     ('super_agent/action_preflight.py', 'ActionPreflight.__init__', 'execute'): 1,
+    ('super_agent/asset_assessment.py', 'AssetAssessment.__init__', 'executescript'): 1,   # constant schema of its own private file
     ('super_agent/action_preflight.py', 'ActionPreflight.__init__', 'executescript'): 1,
     ('super_agent/asset_quarantine.py', 'AssetQuarantine.__init__', 'executescript'): 1,
     ('super_agent/bootstrap.py', 'ProjectBootstrap.__init__', 'executescript'): 1,
@@ -98,9 +107,12 @@ DYNAMIC_SQL = Counter({
     ('super_agent/resource_analysis.py', 'analyze', 'execute'): 1,
     ('super_agent/resource_analysis.py', 'ensure_schema', 'execute'): 2,
     ('super_agent/resource_catalog.py', 'ResourceCatalog.__init__', 'executescript'): 1,
+    ('super_agent/resource_catalog_migration.py', 'migrate', 'execute'): 4,   # constants (table definition, column list), and the table's own index/trigger SQL from sqlite_master, recreated and compared
+    ('super_agent/resource_intake.py', 'ReviewQueueSink.__init__', 'execute'): 2,   # the ledger table and its append-only triggers, from constants (IF NOT EXISTS added)
     ('super_agent/workflow.py', 'Workflow.__init__', 'executescript'): 1,
 })
 RAW_CONNECTIONS = Counter({
+    ('super_agent/action_preflight.py', 'ResourceLibrarySource.__init__', 'connect'): 1,   # read-only (mode=ro) resource library
     ('runtimes/resource_review/rehearsal_support.py', 'Rehearsal.catalog_state', 'connect'): 1,
     ('runtimes/resource_review/rehearsal_support.py', 'Rehearsal.decisions', 'connect'): 1,
     ('runtimes/resource_review/rehearsal_support.py', 'Rehearsal.planning', 'connect'): 1,
@@ -109,7 +121,10 @@ RAW_CONNECTIONS = Counter({
     ('runtimes/resource_review/resource_review_runtime.py', 'Runtime.readonly_database', 'connect'): 1,
     ('runtimes/resource_review/resource_review_supervisor.py', 'readonly', 'connect'): 1,
     ('runtimes/resource_review/resource_review_supervisor.py', 'readonly', 'connect_database'): 1,
+    ('super_agent/asset_assessment.py', 'AssetAssessment.__init__', 'connect'): 1,   # its own assessments.sqlite (0600) in the quarantine
     ('super_agent/asset_quarantine.py', 'AssetQuarantine.__init__', 'connect'): 1,
+    ('tools/backup_restore.py', '_copy_sqlite', 'connect'): 2,   # read-only source (mode=ro) and the private backup copy
+    ('tools/backup_restore.py', 'verify', 'connect'): 1,   # read-only, immutable open of a backup copy
     ('super_agent/athena_planning_assembly.py', 'BoundChoiceForwarder.__call__', 'connect_database'): 1,
     ('super_agent/bootstrap.py', 'ProjectBootstrap._db', 'connect'): 1,
     ('super_agent/command_inbox.py', 'CommandInbox.__init__', 'connect_database'): 1,
@@ -129,6 +144,8 @@ RAW_CONNECTIONS = Counter({
     ('super_agent/planning_decisions.py', 'PlanningDecisionGate.__init__', 'connect_database'): 1,
     ('super_agent/repositories.py', 'RepositoryRegistry._transaction', 'connect'): 1,
     ('super_agent/resource_catalog.py', 'ResourceCatalog.__init__', 'connect_database'): 1,
+    ('super_agent/resource_catalog_migration.py', 'open_readonly', 'connect'): 1,   # the dry run: mode=ro (immutable without a writer)
+    ('tools/migrate_resource_catalog.py', 'main', 'connect'): 1,   # the catalog named on the command line, for the review-status migration
     ('super_agent/resource_collector.py', 'backup_catalog', 'connect'): 1,
     ('super_agent/workflow.py', 'Workflow.__init__', 'connect'): 1,
 })
@@ -138,8 +155,8 @@ NAME_REFS = Counter({
     ('super_agent/athena_planning_assembly.py', '<import>', 'PlanningHubWorker'): 1,
     ('super_agent/athena_planning_assembly.py', 'AthenaPlanningAssembly.__init__', 'PlanningHubWorker'): 1,
     ('super_agent/command_delivery.py', '<import>', 'PlanningIntake'): 1,
-    ('super_agent/command_delivery.py', 'deliver_pending', 'PlanningIntake'): 1,
-    ('super_agent/command_delivery.py', 'recover_pending', 'PlanningIntake'): 1,
+    ('super_agent/command_delivery.py', '_deliver', 'PlanningIntake'): 1,   # only after the HOLD gate (docs/hermes-delivery-hold.md)
+    ('super_agent/command_delivery.py', '_recover', 'PlanningIntake'): 1,
     ('super_agent/planning_answers.py', 'PlanningAnswers.claim_resume', '_claim_resume_locked'): 1,
     ('super_agent/planning_decisions.py', '<import>', 'PlanningIntake'): 1,
     ('super_agent/planning_decisions.py', 'PlanningDecisionGate._evidence', 'PlanningIntake'): 1,
@@ -167,7 +184,7 @@ NAME_REFS = Counter({
 # Present only once the structured-logging change is merged: four re.compile calls of constant patterns.
 OPTIONAL_DYNAMIC = Counter()   # everything is pinned directly on the integrated tree
 OPTIONAL_NAME_REFS = Counter()
-ENTRY_POINTS = {'runtimes/heracles/service.py', 'runtimes/heracles/verify_receiver_baseline.py', 'runtimes/resource_review/resource_queue_card_review.py', 'runtimes/resource_review/resource_review_retire.py', 'runtimes/resource_review/resource_review_supervisor.py', 'super_agent/__main__.py', 'super_agent/athena_planning_entry.py', 'super_agent/athena_service.py', 'super_agent/delivery_diagnostics.py', 'super_agent/hermes_service.py', 'super_agent/lark_ws_runtime.py', 'super_agent/planning_card_preview.py', 'super_agent/planning_hold.py', 'tools/collect_resource_candidates.py', 'tools/compare_inventory.py', 'tools/export_resource_index.py', 'tools/resource_catalog.py', 'tools/resource_weekly.py', 'tools/run_ci_tests.py', 'tools/run_preflight_regressions.py', 'tools/server_inventory.py', 'tools/upstream_smoke.py'}
+ENTRY_POINTS = {'runtimes/heracles/service.py', 'runtimes/heracles/verify_receiver_baseline.py', 'runtimes/resource_review/resource_queue_card_review.py', 'runtimes/resource_review/resource_review_retire.py', 'runtimes/resource_review/resource_review_supervisor.py', 'super_agent/__main__.py', 'super_agent/athena_planning_entry.py', 'super_agent/athena_service.py', 'super_agent/delivery_diagnostics.py', 'super_agent/hermes_service.py', 'super_agent/lark_ws_runtime.py', 'super_agent/planning_card_preview.py', 'super_agent/planning_hold.py', 'tools/backup_restore.py', 'tools/build_release.py', 'tools/check_services.py', 'tools/collect_resource_candidates.py', 'tools/compare_inventory.py', 'tools/export_resource_index.py', 'tools/import_graph.py', 'tools/intake_resource_batch.py', 'tools/log_query.py', 'tools/migrate_resource_catalog.py', 'tools/release_provenance.py', 'tools/resource_catalog.py', 'tools/resource_weekly.py', 'tools/run_ci_tests.py', 'tools/run_preflight_regressions.py', 'tools/server_inventory.py', 'tools/upstream_smoke.py'}
 # Modules from which a claim, or the steps after a claim, can proceed. Which entry points can import them is pinned below.
 LATER_STAGE_MODULES = {'planning_workbench', 'planning_hub_worker', 'planning_identity_workbench'}
 # Shipped files outside the package that import the assembly, the active task or the workbench.
@@ -176,7 +193,10 @@ RUNTIME_WIRING = {'runtimes/resource_review/rehearsal_support.py', 'runtimes/res
                   'runtimes/resource_review/resource_queue_card_review.py', 'runtimes/resource_review/resource_review_commit.py',
                   'runtimes/resource_review/resource_review_supervisor.py', 'tools/verify_protected_runtime.py'}
 DOC_FILES_MENTIONING_CLAIMS = {'docs/first-module-intake.md', 'docs/planning-hold-command-selection.md',
-                               'docs/planning-run-protocol.md', 'docs/hold-proof.md', 'docs/preflight-entrypoint-integration.md'}
+                               'docs/planning-run-protocol.md', 'docs/hold-proof.md', 'docs/preflight-entrypoint-integration.md',
+                               # knowledge/: descriptions of the task states (a schema enum and prose), not code that writes them
+                               'knowledge/README.md', 'knowledge/project-tasks/README.md', 'knowledge/project-tasks/schema.json',
+                               'docs/preplanning-reuse-check.md', 'docs/release/storage-compatibility.md'}
 
 
 def shipped(items):
@@ -289,7 +309,7 @@ class StaticInventoryTests(unittest.TestCase):
     def test_the_planning_intake_is_built_without_a_control_directory_by_the_hermes_pump(self):
         tree = ast.parse((ROOT / 'super_agent/command_delivery.py').read_text(encoding='utf-8'))
         calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call) and getattr(node.func, 'id', '') == 'PlanningIntake']
-        functions = [node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name in ('deliver_pending', 'recover_pending')]
+        functions = [node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name in ('_deliver', '_recover')]
         self.assertEqual(len(calls), len(functions))   # one per function that hands off, none elsewhere
         for call in calls:
             self.assertNotIn('control_dir', {keyword.arg for keyword in call.keywords})
@@ -554,7 +574,7 @@ class HoldEntryTests(Entries):
         self.assertEqual(bench.intake.get(intent.command_id).state, 'awaiting_planning')
         self.assert_no_claim()
 
-    def test_the_hermes_pump_hands_off_but_never_claims(self):
+    def test_the_hermes_pump_is_held_and_even_under_run_never_claims(self):
         from types import SimpleNamespace
         inbox_path = self.root / 'command-inbox.sqlite'
 
@@ -565,13 +585,24 @@ class HoldEntryTests(Entries):
         command_id = inbox.receive(VerifiedIntent(OWNER, 'm1', 'synthetic request')).command_id
         inbox.close()
         config = SimpleNamespace(inbox_path=inbox_path, allowed_sources=[OWNER])
-        with mock.patch.object(hermes_service, 'load_config', return_value={}), \
-                mock.patch.object(hermes_service.RuntimeConfig, 'from_environment', return_value=config), \
-                contextlib.redirect_stdout(io.StringIO()):
-            code = hermes_service.main(['deliver-once', '--runtime-dir', str(self.root), '--enable-listener',
-                                        '--enable-delivery', '--command-id', command_id])
-        self.assertEqual(code, 0)
         intake_path = self.root / 'planning-intake.sqlite'
+
+        def deliver(gate):
+            with mock.patch.object(hermes_service, 'load_config', return_value={}), \
+                    mock.patch.object(hermes_service.RuntimeConfig, 'from_environment', return_value=config), \
+                    mock.patch.object(hermes_service, 'HANDOFF_RUN_PROTOCOL', gate), \
+                    contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                return hermes_service.main(['deliver-once', '--runtime-dir', str(self.root), '--enable-listener',
+                                            '--control-dir', str(self.control), '--enable-delivery', '--command-id', command_id])
+        # Under HOLD (setUp wrote it) the hand-off itself is refused, with the code gate on or off: no intake at all.
+        self.assertEqual((deliver(False), deliver(True)), (1, 1))
+        self.assertFalse(intake_path.exists())
+        # A RUN naming the command, with the gate still off (as deployed): refused.
+        write_control(self.control, run_document([command_id], [OWNER], granted_at=time.time() - 60))
+        self.assertEqual(deliver(False), 1)
+        self.assertFalse(intake_path.exists())
+        # Only RUN and the code gate together hand it off, and the hand-off never claims planning.
+        self.assertEqual(deliver(True), 0)
         self.assertEqual(self.rows(intake_path)['planning_intake'], 1)
         self.assert_no_claim(intake_path)
 
