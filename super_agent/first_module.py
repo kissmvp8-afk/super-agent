@@ -140,7 +140,8 @@ class PlanningIntake:
                                (s.tenant_id, s.app_id, intent.message_id)).fetchone():
                 raise PlanningError('platform message already belongs to another command')
             task_id = 'plan-' + uuid4().hex
-            self.db.execute('INSERT INTO planning_intake VALUES (?,?,?,?,?,?,?,?,?,?)',
+            self.db.execute('INSERT INTO planning_intake (task_id, command_id, tenant_id, app_id, conversation_id, actor_id, '
+                            'message_id, text, state, claim_id) VALUES (?,?,?,?,?,?,?,?,?,?)',   # named: a table with more columns still works
                 (task_id, intent.command_id, s.tenant_id, s.app_id, s.conversation_id,
                  s.actor_id, intent.message_id, intent.text, 'awaiting_planning', None))
             self.db.execute('INSERT INTO planning_intake_audit(task_id,event) VALUES (?,?)',

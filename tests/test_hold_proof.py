@@ -16,6 +16,7 @@ from pathlib import Path
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 
@@ -60,6 +61,7 @@ DYNAMIC = Counter({
     ('runtimes/heracles/attachment_event.py', '<module>', 'compile'): 1,
     ('super_agent/action_preflight.py', 'ActionPreflight.__init__', 'getattr'): 1,
     ('tools/log_query.py', '<module>', 'compile'): 2,   # constant patterns: markers and journald unit names
+    ('tools/build_release.py', '<module>', 'compile'): 1,   # the constant pattern of paths that must never be shipped
     ('tools/backup_restore.py', '<module>', 'compile'): 4,   # four constant patterns (names, set names, sha256, mode)
     ('super_agent/resource_intake.py', '<module>', 'compile'): 3,   # constant patterns of the batch format
     ('super_agent/artifacts.py', '<module>', 'compile'): 2,
@@ -153,8 +155,8 @@ NAME_REFS = Counter({
     ('super_agent/athena_planning_assembly.py', '<import>', 'PlanningHubWorker'): 1,
     ('super_agent/athena_planning_assembly.py', 'AthenaPlanningAssembly.__init__', 'PlanningHubWorker'): 1,
     ('super_agent/command_delivery.py', '<import>', 'PlanningIntake'): 1,
-    ('super_agent/command_delivery.py', 'deliver_pending', 'PlanningIntake'): 1,
-    ('super_agent/command_delivery.py', 'recover_pending', 'PlanningIntake'): 1,
+    ('super_agent/command_delivery.py', '_deliver', 'PlanningIntake'): 1,   # only after the HOLD gate (docs/hermes-delivery-hold.md)
+    ('super_agent/command_delivery.py', '_recover', 'PlanningIntake'): 1,
     ('super_agent/planning_answers.py', 'PlanningAnswers.claim_resume', '_claim_resume_locked'): 1,
     ('super_agent/planning_decisions.py', '<import>', 'PlanningIntake'): 1,
     ('super_agent/planning_decisions.py', 'PlanningDecisionGate._evidence', 'PlanningIntake'): 1,
@@ -182,7 +184,7 @@ NAME_REFS = Counter({
 # Present only once the structured-logging change is merged: four re.compile calls of constant patterns.
 OPTIONAL_DYNAMIC = Counter()   # everything is pinned directly on the integrated tree
 OPTIONAL_NAME_REFS = Counter()
-ENTRY_POINTS = {'runtimes/heracles/service.py', 'runtimes/heracles/verify_receiver_baseline.py', 'runtimes/resource_review/resource_queue_card_review.py', 'runtimes/resource_review/resource_review_retire.py', 'runtimes/resource_review/resource_review_supervisor.py', 'super_agent/__main__.py', 'super_agent/athena_planning_entry.py', 'super_agent/athena_service.py', 'super_agent/delivery_diagnostics.py', 'super_agent/hermes_service.py', 'super_agent/lark_ws_runtime.py', 'super_agent/planning_card_preview.py', 'super_agent/planning_hold.py', 'tools/backup_restore.py', 'tools/check_services.py', 'tools/collect_resource_candidates.py', 'tools/compare_inventory.py', 'tools/export_resource_index.py', 'tools/import_graph.py', 'tools/intake_resource_batch.py', 'tools/log_query.py', 'tools/migrate_resource_catalog.py', 'tools/resource_catalog.py', 'tools/resource_weekly.py', 'tools/run_ci_tests.py', 'tools/run_preflight_regressions.py', 'tools/server_inventory.py', 'tools/upstream_smoke.py'}
+ENTRY_POINTS = {'runtimes/heracles/service.py', 'runtimes/heracles/verify_receiver_baseline.py', 'runtimes/resource_review/resource_queue_card_review.py', 'runtimes/resource_review/resource_review_retire.py', 'runtimes/resource_review/resource_review_supervisor.py', 'super_agent/__main__.py', 'super_agent/athena_planning_entry.py', 'super_agent/athena_service.py', 'super_agent/delivery_diagnostics.py', 'super_agent/hermes_service.py', 'super_agent/lark_ws_runtime.py', 'super_agent/planning_card_preview.py', 'super_agent/planning_hold.py', 'tools/backup_restore.py', 'tools/build_release.py', 'tools/check_services.py', 'tools/collect_resource_candidates.py', 'tools/compare_inventory.py', 'tools/export_resource_index.py', 'tools/import_graph.py', 'tools/intake_resource_batch.py', 'tools/log_query.py', 'tools/migrate_resource_catalog.py', 'tools/release_provenance.py', 'tools/resource_catalog.py', 'tools/resource_weekly.py', 'tools/run_ci_tests.py', 'tools/run_preflight_regressions.py', 'tools/server_inventory.py', 'tools/upstream_smoke.py'}
 # Modules from which a claim, or the steps after a claim, can proceed. Which entry points can import them is pinned below.
 LATER_STAGE_MODULES = {'planning_workbench', 'planning_hub_worker', 'planning_identity_workbench'}
 # Shipped files outside the package that import the assembly, the active task or the workbench.
@@ -194,7 +196,7 @@ DOC_FILES_MENTIONING_CLAIMS = {'docs/first-module-intake.md', 'docs/planning-hol
                                'docs/planning-run-protocol.md', 'docs/hold-proof.md', 'docs/preflight-entrypoint-integration.md',
                                # knowledge/: descriptions of the task states (a schema enum and prose), not code that writes them
                                'knowledge/README.md', 'knowledge/project-tasks/README.md', 'knowledge/project-tasks/schema.json',
-                               'docs/preplanning-reuse-check.md'}
+                               'docs/preplanning-reuse-check.md', 'docs/release/storage-compatibility.md'}
 
 
 def shipped(items):
@@ -307,7 +309,7 @@ class StaticInventoryTests(unittest.TestCase):
     def test_the_planning_intake_is_built_without_a_control_directory_by_the_hermes_pump(self):
         tree = ast.parse((ROOT / 'super_agent/command_delivery.py').read_text(encoding='utf-8'))
         calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call) and getattr(node.func, 'id', '') == 'PlanningIntake']
-        functions = [node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name in ('deliver_pending', 'recover_pending')]
+        functions = [node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name in ('_deliver', '_recover')]
         self.assertEqual(len(calls), len(functions))   # one per function that hands off, none elsewhere
         for call in calls:
             self.assertNotIn('control_dir', {keyword.arg for keyword in call.keywords})
@@ -572,7 +574,7 @@ class HoldEntryTests(Entries):
         self.assertEqual(bench.intake.get(intent.command_id).state, 'awaiting_planning')
         self.assert_no_claim()
 
-    def test_the_hermes_pump_hands_off_but_never_claims(self):
+    def test_the_hermes_pump_is_held_and_even_under_run_never_claims(self):
         from types import SimpleNamespace
         inbox_path = self.root / 'command-inbox.sqlite'
 
@@ -583,13 +585,24 @@ class HoldEntryTests(Entries):
         command_id = inbox.receive(VerifiedIntent(OWNER, 'm1', 'synthetic request')).command_id
         inbox.close()
         config = SimpleNamespace(inbox_path=inbox_path, allowed_sources=[OWNER])
-        with mock.patch.object(hermes_service, 'load_config', return_value={}), \
-                mock.patch.object(hermes_service.RuntimeConfig, 'from_environment', return_value=config), \
-                contextlib.redirect_stdout(io.StringIO()):
-            code = hermes_service.main(['deliver-once', '--runtime-dir', str(self.root), '--enable-listener',
-                                        '--enable-delivery', '--command-id', command_id])
-        self.assertEqual(code, 0)
         intake_path = self.root / 'planning-intake.sqlite'
+
+        def deliver(gate):
+            with mock.patch.object(hermes_service, 'load_config', return_value={}), \
+                    mock.patch.object(hermes_service.RuntimeConfig, 'from_environment', return_value=config), \
+                    mock.patch.object(hermes_service, 'HANDOFF_RUN_PROTOCOL', gate), \
+                    contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                return hermes_service.main(['deliver-once', '--runtime-dir', str(self.root), '--enable-listener',
+                                            '--control-dir', str(self.control), '--enable-delivery', '--command-id', command_id])
+        # Under HOLD (setUp wrote it) the hand-off itself is refused, with the code gate on or off: no intake at all.
+        self.assertEqual((deliver(False), deliver(True)), (1, 1))
+        self.assertFalse(intake_path.exists())
+        # A RUN naming the command, with the gate still off (as deployed): refused.
+        write_control(self.control, run_document([command_id], [OWNER], granted_at=time.time() - 60))
+        self.assertEqual(deliver(False), 1)
+        self.assertFalse(intake_path.exists())
+        # Only RUN and the code gate together hand it off, and the hand-off never claims planning.
+        self.assertEqual(deliver(True), 0)
         self.assertEqual(self.rows(intake_path)['planning_intake'], 1)
         self.assert_no_claim(intake_path)
 

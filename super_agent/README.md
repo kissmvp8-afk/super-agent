@@ -53,7 +53,7 @@ release, default off), `task_asset_requests.py`.
 
 | Program | Command |
 | --- | --- |
-| Hermes | `python -m super_agent.hermes_service {check,listen,deliver-once,recover-delivery} --runtime-dir DIR [--enable-listener] [--enable-delivery] [--command-id ID] [--structured-log]` |
+| Hermes | `python -m super_agent.hermes_service {check,listen,deliver-once,recover-delivery} --runtime-dir DIR [--enable-listener] [--enable-delivery] [--control-dir DIR] [--command-id ID] [--structured-log]` (the hand-off modes refuse unless a RUN in DIR names the commands and the code gate is on: docs/hermes-delivery-hold.md) |
 | Athena planning (HOLD) | `python -m super_agent.athena_planning_entry --control-dir DIR [--serve] [--structured-log]` |
 | Athena inbox | `python -m super_agent.athena_service …` (options only) |
 | Lark command listener | `python -m super_agent.lark_ws_runtime` (opt-in, standalone) |

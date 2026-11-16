@@ -701,6 +701,44 @@ class PruneIdentityTests(Base):
         self.assertFalse((self.dest / second).exists())
 
 
+class ExampleConfigTests(unittest.TestCase):
+    """deploy/backup.example.json is a template and names no hub database.
+
+    load_config checks item names and absolute paths only. This tree has no
+    forbidden-store check, so these tests do not claim a hub.db path is rejected.
+    They do not open the placeholder paths in the example, and they do not call backup.
+    """
+
+    def test_the_example_parses_and_names_no_hub_database(self):
+        path = ROOT / 'deploy' / 'backup.example.json'
+        text = path.read_text(encoding='utf-8')
+        self.assertNotIn('hub.db', text)
+        self.assertNotIn('"hub"', text)
+        loaded = json.loads(text)
+        config = br.load_config(path)
+        self.assertEqual(config, {
+            'sqlite': {
+                'resource-catalog': '/root/workspace/super-agent-runtime/resource-catalog/state/catalog.sqlite',
+                'heracles-assets': '/root/workspace/heracles-runtime/quarantine/assets.sqlite',
+            },
+            'files': {
+                'athena-control': '/root/workspace/athena-runtime/control/control.json',
+                'athena-pairing': '/root/workspace/athena-runtime/state/owner-pairing.json',
+            },
+            'directories': {
+                'athena-release': '/root/workspace/athena-runtime/releases/RELEASE',
+            },
+        })
+        self.assertEqual(config, loaded)
+        names = [name for kind in config.values() for name in kind]
+        sources = [source for kind in config.values() for source in kind.values()]
+        self.assertNotIn('hub', names)
+        for source in sources:
+            self.assertTrue(os.path.isabs(source))
+            self.assertNotIn('hub.db', source)
+            self.assertNotEqual(Path(source).name, 'hub.db')
+
+
 class CommandLineTests(Base):
     def test_backup_verify_and_restore_from_the_command_line(self):
         config = self.base / 'backup.json'

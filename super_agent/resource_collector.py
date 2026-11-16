@@ -22,7 +22,7 @@ class ResourceCollector:
         raw=json.dumps(evidence,sort_keys=True);digest=hashlib.sha256(raw.encode()).hexdigest()
         item=self.catalog.propose(context,scope,repository=name,revision=sha,summary=summary,category=category,
                                   license_id=license_id,analysis_source='GitHub observed metadata; '+digest)
-        with self.catalog.db:self.catalog.db.execute('INSERT OR IGNORE INTO resource_observations VALUES (?,?,?,?,?)',
+        with self.catalog.db:self.catalog.db.execute('INSERT OR IGNORE INTO resource_observations (digest,candidate_id,repository_id,observed_at,evidence) VALUES (?,?,?,?,?)',
             (digest,item['id'],rid,datetime.now(timezone.utc).isoformat(),raw))
         return item
 

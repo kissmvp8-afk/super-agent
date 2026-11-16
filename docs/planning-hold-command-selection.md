@@ -63,8 +63,10 @@ The workbench forwards the exact constructor parameter and says the command is
 already in intake but planning is paused, not that no task exists. There is no
 workbench CLI/composition service in this pinned package. The Athena entry has a
 required --control-dir and invalid configuration exits 1. A later runnable
-composition must explicitly share its configured path. Hermes pump only accepts
-intake, never claims planning, so it does not require or invent a control path.
+composition must explicitly share its configured path. The Hermes pump never
+claims planning, and since round 4 its hand-off is itself held: deliver-once and
+recover-delivery need --control-dir, a RUN naming every command and source, and a
+code gate that is off as shipped (docs/hermes-delivery-hold.md).
 
 `--command-id` is repeatable and only legal in deliver-once. Stable IDs are
 validated and deduplicated. Distinct IDs above API limit (default20, range1..100)
@@ -72,8 +74,8 @@ are refused, never truncated. Under one inbox BEGIN IMMEDIATE, every ID must
 exist, be pending and match the configured source whitelist, before any selected
 row is claimed. No scan fallback/top-up occurs. CLI reports the offending ID with
 safe repr and exits1. Existing listener and delivery enablement remain mandatory.
-No-ID selection remains source four-tuple order, then per-source rowid, bounded
-by the same total20 default. It is not global rowid order.
+A call without --command-id (a scan) is refused by the HOLD gate under every control
+state, RUN included: the authorization names commands, so the operator names them too.
 
 After the inbox transaction commits, handoff proceeds per ID. A crash can leave
 claimed rows; a lost/invalid receipt remains uncertain. Neither is automatically
