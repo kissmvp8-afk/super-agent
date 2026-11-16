@@ -59,6 +59,7 @@ DYNAMIC = Counter({
     ('super_agent/asset_assessment.py', '<module>', 'compile'): 1,   # the constant pattern of an asset id
     ('runtimes/heracles/attachment_event.py', '<module>', 'compile'): 1,
     ('super_agent/action_preflight.py', 'ActionPreflight.__init__', 'getattr'): 1,
+    ('tools/backup_restore.py', '<module>', 'compile'): 4,   # four constant patterns (names, set names, sha256, mode)
     ('super_agent/resource_intake.py', '<module>', 'compile'): 3,   # constant patterns of the batch format
     ('super_agent/artifacts.py', '<module>', 'compile'): 2,
     ('super_agent/confined_sqlite.py', '<module>', 'compile'): 1,
@@ -119,6 +120,8 @@ RAW_CONNECTIONS = Counter({
     ('runtimes/resource_review/resource_review_supervisor.py', 'readonly', 'connect_database'): 1,
     ('super_agent/asset_assessment.py', 'AssetAssessment.__init__', 'connect'): 1,   # its own assessments.sqlite (0600) in the quarantine
     ('super_agent/asset_quarantine.py', 'AssetQuarantine.__init__', 'connect'): 1,
+    ('tools/backup_restore.py', '_copy_sqlite', 'connect'): 2,   # read-only source (mode=ro) and the private backup copy
+    ('tools/backup_restore.py', 'verify', 'connect'): 1,   # read-only, immutable open of a backup copy
     ('super_agent/athena_planning_assembly.py', 'BoundChoiceForwarder.__call__', 'connect_database'): 1,
     ('super_agent/bootstrap.py', 'ProjectBootstrap._db', 'connect'): 1,
     ('super_agent/command_inbox.py', 'CommandInbox.__init__', 'connect_database'): 1,
@@ -178,7 +181,7 @@ NAME_REFS = Counter({
 # Present only once the structured-logging change is merged: four re.compile calls of constant patterns.
 OPTIONAL_DYNAMIC = Counter()   # everything is pinned directly on the integrated tree
 OPTIONAL_NAME_REFS = Counter()
-ENTRY_POINTS = {'runtimes/heracles/service.py', 'runtimes/heracles/verify_receiver_baseline.py', 'runtimes/resource_review/resource_queue_card_review.py', 'runtimes/resource_review/resource_review_retire.py', 'runtimes/resource_review/resource_review_supervisor.py', 'super_agent/__main__.py', 'super_agent/athena_planning_entry.py', 'super_agent/athena_service.py', 'super_agent/delivery_diagnostics.py', 'super_agent/hermes_service.py', 'super_agent/lark_ws_runtime.py', 'super_agent/planning_card_preview.py', 'super_agent/planning_hold.py', 'tools/check_services.py', 'tools/collect_resource_candidates.py', 'tools/compare_inventory.py', 'tools/export_resource_index.py', 'tools/import_graph.py', 'tools/intake_resource_batch.py', 'tools/migrate_resource_catalog.py', 'tools/resource_catalog.py', 'tools/resource_weekly.py', 'tools/run_ci_tests.py', 'tools/run_preflight_regressions.py', 'tools/server_inventory.py', 'tools/upstream_smoke.py'}
+ENTRY_POINTS = {'runtimes/heracles/service.py', 'runtimes/heracles/verify_receiver_baseline.py', 'runtimes/resource_review/resource_queue_card_review.py', 'runtimes/resource_review/resource_review_retire.py', 'runtimes/resource_review/resource_review_supervisor.py', 'super_agent/__main__.py', 'super_agent/athena_planning_entry.py', 'super_agent/athena_service.py', 'super_agent/delivery_diagnostics.py', 'super_agent/hermes_service.py', 'super_agent/lark_ws_runtime.py', 'super_agent/planning_card_preview.py', 'super_agent/planning_hold.py', 'tools/backup_restore.py', 'tools/check_services.py', 'tools/collect_resource_candidates.py', 'tools/compare_inventory.py', 'tools/export_resource_index.py', 'tools/import_graph.py', 'tools/intake_resource_batch.py', 'tools/migrate_resource_catalog.py', 'tools/resource_catalog.py', 'tools/resource_weekly.py', 'tools/run_ci_tests.py', 'tools/run_preflight_regressions.py', 'tools/server_inventory.py', 'tools/upstream_smoke.py'}
 # Modules from which a claim, or the steps after a claim, can proceed. Which entry points can import them is pinned below.
 LATER_STAGE_MODULES = {'planning_workbench', 'planning_hub_worker', 'planning_identity_workbench'}
 # Shipped files outside the package that import the assembly, the active task or the workbench.
