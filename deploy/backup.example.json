@@ -1,6 +1,5 @@
 {
   "sqlite": {
-    "hub": "/root/workspace/athena-runtime/hub/hub.db",
     "resource-catalog": "/root/workspace/super-agent-runtime/resource-catalog/state/catalog.sqlite",
     "heracles-assets": "/root/workspace/heracles-runtime/quarantine/assets.sqlite"
   },
