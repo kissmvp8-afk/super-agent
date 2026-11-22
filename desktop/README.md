@@ -11,8 +11,10 @@ A plain, minimal desktop app for people who are not developers:
   checks it and who looks at the screens, with a recommendation for each.
 
 It replaces Lark as the way the owner talks to Super Agent (`docs/desktop.md`). It does not change any existing module. Requests go
-into the existing command inbox through the new local channel (`super_agent/local_channel.py`). They are only **recorded**: nothing is
-claimed, planned, sent or executed until the local approval protocol is designed and accepted (`docs/desktop-local-approval-design.md`).
+into the existing command inbox through the new local channel (`super_agent/local_channel.py`). A request can be **planned**: the
+planning AI runs in a new empty temporary folder (never the project) and writes an outline that you edit and approve
+(`docs/desktop-planning-design.md`). Nothing is claimed, sent or executed, and no project file is changed, until the start approval is
+implemented (`docs/desktop-local-approval-design.md`).
 
 ## Files
 

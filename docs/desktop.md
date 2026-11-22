@@ -39,17 +39,20 @@
 ```
 ┌──────────── Electron 窗口（沙箱页面，没有 Node 权限）────────────┐
 │ 欢迎 / 对话 / “AI 助手”抽屉（内嵌终端 xterm.js）                  │
-└───────────── window.superAgent（13 个固定动作）──────────────────┘
+└───────────── window.superAgent（23 个固定动作）──────────────────┘
                  │ IPC：只接受来自本页面的调用，逐个检查参数
 ┌──────────── Electron 主进程（desktop/src/main.js）──────────────┐
-│ assistants.js  检查/安装/启动三个助手（固定命令，经登录 shell）   │
+│ providers.js   7 家服务：检查/安装/启动（固定命令，经登录 shell）  │
+│ planner.js     写大纲：在新建的空临时文件夹里非交互地跑所选 AI    │
+│ secrets.js     API Key：系统钥匙串加密，页面拿不到                 │
 │ terminals.js   node-pty 终端（最多 6 个，退出时全部关闭）          │
-│ settings.js    项目文件夹 + “已登录”标记（无凭据）                  │
+│ settings.js    项目文件夹、所选服务、分工、“已登录”标记（无凭据）  │
 │ backend.js     Python 后台，stdio 管道，没有端口                   │
 └──────────────────────────────┬──────────────────────────────────┘
                                │ 每行一个 JSON
 ┌──────────── python -m super_agent.local_backend ────────────────┐
 │ local_channel.py：本地验证器 → 原有 CommandInbox（pending）       │
+│ outline_plans.py：大纲版本、指纹、确认后冻结、第二意见            │
 │ 只读：控制状态（原 planning_hold.classify）                       │
 └──────────────────────────────────────────────────────────────────┘
 ```
@@ -61,7 +64,7 @@
 **本地安全边界**：本地通道的可信程度等于这台电脑上这个系统账号的可信程度。同一账号下的其他程序本来就能读写这个账号的文件，
 软件不声称能防住它们。
 
-**数据位置**：软件自己的数据目录（Electron 的 userData，Linux 上权限 700）：`data/command-inbox.sqlite`、`settings.json`。
+**数据位置**：软件自己的数据目录（Electron 的 userData，Linux 上权限 700）：`data/command-inbox.sqlite`、`data/outlines.sqlite`（大纲）、`settings.json`、`keys.json`（只有密文）。
 项目文件夹里不写任何东西。控制文档目录 `data/control` 由软件只读，软件从不创建或写入它。
 
 ## 测试
@@ -69,16 +72,19 @@
 | 测试 | 覆盖 |
 | --- | --- |
 | `tests/test_local_backend.py`（14 项） | 伪造的请求进不了收件箱；按项目隔离；输入校验；不领取、不移交、不写控制文档；stdio 协议（超长行、坏行、未知操作、出错不泄露细节）；不用网络；真实子进程 |
+| `tests/test_outline_plans.py`（15 项） | 大纲格式严格校验；每次修改是新的一版；只能确认最新一版、问题都答了才能确认；确认后不能再改；指纹；第二意见按版本保存；含糊的验收标准会被标出 |
+| `desktop/test/planner.test.js`（3 项） | 7 家的命令行逐字固定、用户的话不进命令行；在空临时文件夹里跑、用完删除；只带自己那家的 Key；失败、找不到程序、超时、取消 |
 | `desktop/test/unit.test.js`（11 项，Linux/macOS/Windows） | 7 家服务与安装命令固定；Key 只进自己那家的进程、别家的 Key 被清掉；推荐规则（检查优先换一家、看界面只推荐能看图的、只有一家时如实说明）；Key 只以密文保存、格式校验、没有钥匙串时拒绝；检测只看安装和版本；终端只跑固定程序；设置里没有凭据；真实 Python 后台往返；后台进程死掉不让软件崩溃 |
-| `desktop/test/e2e.js`（真实窗口，Playwright） | 欢迎 → 选文件夹 → 提需求“已记下” → ① 勾选 Claude、Gemini、DeepSeek → ② 状态（DeepSeek 经 OpenCode）→ ③ 推荐预选、改选并保存 → 在内嵌终端里完成（假的）登录；有系统钥匙串时保存 Key 并确认 OpenCode 只收到 DeepSeek 的 Key，没有时确认拒绝保存；页面拿不到 Key、没有 `require`/`process`、不能开新窗口和跳转；最后检查数据 |
+| `desktop/test/e2e.js`（真实窗口，Playwright） | 欢迎 → 选文件夹 → 提需求“已记下” → ① 勾选 Claude、Gemini、DeepSeek → ② 状态（DeepSeek 经 OpenCode）→ ③ 推荐预选、改选并保存 → 在内嵌终端里完成（假的）登录；有系统钥匙串时保存 Key 并确认 OpenCode 只收到 DeepSeek 的 Key，没有时确认拒绝保存；写大纲 → 改一个模块 → 回答问题 → 第二意见 → 按修改再整理 → 确认（系统对话框）→ 冻结；页面拿不到 Key、没有 `require`/`process`、不能开新窗口和跳转；最后检查数据 |
 
 测试只用假助手程序；测试环境通过 `~/.profile` 把假程序放在 PATH 最前面，保证不会启动机器上真实的助手。
 
 ## 还没做（下一步）
 
-1. **本地批准（开工 / 停下）**：设计稿见 `docs/desktop-local-approval-design.md`，需要你确认后才实现。
-2. **本地规划问答**：软件拉起固定版本的中台，问题卡显示在对话里，你的回答通过中台原生接口提交。
-3. **真实执行**：Claude 在独立的 git 工作区写代码，Codex 审核固定版本，Gemini 看界面；过程在软件终端里可见，结果进原有账本。
+1. **开工批准**：确认大纲后写入本地批准（2 小时、管整条需求、绑定这一版大纲的指纹）；关掉软件 = 做完当前这一步再停。
+   决定已确认，见 `docs/desktop-local-approval-design.md`。
+2. **按模块开发**：“写代码”的 AI 在独立的 git 工作区里做，“检查代码”的 AI 审核同一个版本；过程在软件终端里可见。
+3. **验收**：按大纲里的标准逐条检查，附证据；“需要你亲自试”的由你点通过 / 不通过；结果保存。
 4. **打包**：Windows 安装包、macOS 安装包，内置 Python，免去“先装 Python / Node.js”。
 
 ## 运行（开发者）
