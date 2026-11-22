@@ -191,3 +191,4 @@ main { flex: 1; display: flex; min-height: 0; }
 .model-pick .sub { color: var(--muted); font-size: 12px; }
 .model-pick select, .model-pick input { border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px; background: var(--panel); color: var(--text); font: inherit; }
 .model-pick .note { color: var(--danger); font-size: 12px; }
+.who-does { font-size: 13px; color: var(--accent); margin-top: 6px; }

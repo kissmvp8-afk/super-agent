@@ -5,9 +5,10 @@
 //   <root>/files   the work copy (the writing AI's working folder)
 //   <root>/git     git's own records, OUTSIDE the work copy: the AI cannot edit the configuration or hooks the app's git calls use
 //   <root>/hooks   an empty folder: no hook ever runs
+//   <root>/gitconfig  an empty file used as git's "global" configuration (the null device is not accepted by Git for Windows)
 //   <root>/base.json  what each copied project file was (sha256), to notice changes the user made in the meantime
 //
-// Every git call: no user or system configuration (GIT_CONFIG_GLOBAL = the null device, GIT_CONFIG_NOSYSTEM), no prompts, no hooks,
+// Every git call: no user or system configuration (GIT_CONFIG_GLOBAL = <root>/gitconfig, empty; GIT_CONFIG_NOSYSTEM), no prompts, no hooks,
 // no signing, a fixed identity. A version for checking is exported from git's records into a new temporary folder (snapshot), so the
 // checking AI sees exactly that version. Applying reads file contents from git's records, never through the work copy (no link
 // is ever followed), checks every target path, refuses when the user changed one of those files since the copy, and backs up every
@@ -47,8 +48,9 @@ class Workspace {
     this.files = path.join(root, 'files');
     this.gitDir = path.join(root, 'git');
     this.hooks = path.join(root, 'hooks');
+    this.gitConfig = path.join(root, 'gitconfig');
     this.gitPath = gitPath;
-    this.env = { ...env, GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0',
+    this.env = { ...env, GIT_CONFIG_GLOBAL: this.gitConfig, GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0',
       LC_ALL: 'C' };
     delete this.env.GIT_DIR;
     delete this.env.GIT_WORK_TREE;
@@ -60,6 +62,8 @@ class Workspace {
   exists() { return fs.existsSync(path.join(this.root, 'base.json')); }
 
   git(args, { env = {}, buffer = false } = {}) {
+    fs.mkdirSync(this.hooks, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(this.gitConfig, '', { mode: 0o600 });   // always empty, whatever was there
     const full = ['--git-dir=' + this.gitDir, '--work-tree=' + this.files, '-c', 'core.hooksPath=' + this.hooks, ...IDENTITY, ...args];
     return new Promise((resolve, reject) => {
       execFile(this.gitPath, full, { env: { ...this.env, ...env }, cwd: this.root, windowsHide: true, maxBuffer: 256 * 1024 * 1024,

@@ -7,7 +7,7 @@ import unittest
 from super_agent import local_work
 from super_agent.local_backend import handle
 from super_agent.local_channel import LocalChannel
-from super_agent.local_work import WorkError, WorkLedger, assignment, parse_result, parse_review
+from super_agent.local_work import WorkError, WorkLedger, dispatch_table, parse_result, parse_review
 from super_agent.outline_plans import fingerprint, validate
 
 OUTLINE = validate({
@@ -20,8 +20,9 @@ OUTLINE = validate({
     'questions': [{'text': '要同步吗？', 'options': ['不用', '要'], 'answer': '不用'}],
 })
 APPROVAL = {'version': 3, 'digest': fingerprint(OUTLINE)}
-ASSIGN = {'write': {'provider': 'claude', 'models': {'normal': 'sonnet', 'hard': 'opus'}},
-          'review': {'provider': 'codex', 'models': {'normal': None, 'hard': None}}}
+# Who does each module, decided when the work is handed out: module 1 (normal) Sonnet, module 2 (hard) Opus; Codex checks both.
+DISPATCH = [{'write': {'provider': 'claude', 'model': 'sonnet'}, 'review': {'provider': 'codex', 'model': None}},
+            {'write': {'provider': 'claude', 'model': 'opus'}, 'review': {'provider': 'codex', 'model': 'gpt-x'}}]
 COMMIT = 'a' * 40
 T0 = 1_800_000_000.0
 
@@ -47,10 +48,10 @@ class LedgerTests(unittest.TestCase):
         self.dir.cleanup()
 
     def start(self, now=T0):
-        return self.ledger.start('r1', APPROVAL, OUTLINE, now=now)
+        return self.ledger.start('r1', APPROVAL, OUTLINE, DISPATCH, now=now)
 
     def begin(self, now=T0 + 1):
-        return self.ledger.next('r1', '做一个记账小工具', ASSIGN, now=now)
+        return self.ledger.next('r1', '做一个记账小工具', now=now)
 
     def finish_module(self, idx, criteria=('pass',), now=T0 + 2):
         write = self.begin(now)
@@ -64,7 +65,7 @@ class LedgerTests(unittest.TestCase):
         changed = json.loads(json.dumps(OUTLINE))
         changed['goal'] = '别的目标'
         with self.assertRaisesRegex(WorkError, '对不上'):
-            self.ledger.start('r1', APPROVAL, changed, now=T0)
+            self.ledger.start('r1', APPROVAL, changed, DISPATCH, now=T0)
         state = self.start()
         self.assertEqual(state['grant'], {'active': True, 'expires_at': T0 + 2 * 3600, 'ended': None})
         self.assertEqual([m['state'] for m in state['modules']], ['waiting', 'waiting'])
@@ -72,9 +73,9 @@ class LedgerTests(unittest.TestCase):
         with self.assertRaisesRegex(WorkError, '正在做'):
             self.start(T0 + 10)
         with self.assertRaisesRegex(WorkError, '对不上'):   # a later start must name the same outline as the first
-            self.ledger.start('r1', {'version': 4, 'digest': fingerprint(changed)}, changed, now=T0 + 3 * 3600)
+            self.ledger.start('r1', {'version': 4, 'digest': fingerprint(changed)}, changed, DISPATCH, now=T0 + 3 * 3600)
 
-    def test_no_step_begins_without_a_grant_and_the_model_follows_the_module_level(self):
+    def test_no_step_begins_without_a_grant_and_each_step_goes_to_the_model_its_module_was_dispatched_to(self):
         with self.assertRaisesRegex(WorkError, '还没有开工'):
             self.begin()
         self.start()
@@ -91,6 +92,20 @@ class LedgerTests(unittest.TestCase):
         self.ledger.finish('r1', check['step'], 'ok', output=review(), now=T0 + 3)
         second = self.begin()
         self.assertEqual((second['module'], second['model'], second['level']), (1, 'opus', 'hard'))
+        self.ledger.finish('r1', second['step'], 'ok', output=result(), commit=COMMIT, now=T0 + 4)
+        check = self.begin()
+        self.assertEqual((check['action'], check['provider'], check['model']), ('review', 'codex', 'gpt-x'))
+
+    def test_the_dispatch_is_fixed_when_the_work_is_handed_out(self):
+        with self.assertRaisesRegex(WorkError, '每个模块都要先分好'):
+            self.ledger.start('r1', APPROVAL, OUTLINE, None, now=T0)   # the first start must say who does each module
+        state = self.start()
+        self.assertEqual([m['dispatch'] for m in state['modules']], DISPATCH)
+        self.ledger.stop('r1', now=T0 + 1)
+        other = [{'write': {'provider': 'deepseek', 'model': None}, 'review': {'provider': 'glm', 'model': None}}] * 2
+        state = self.ledger.start('r1', APPROVAL, OUTLINE, other, now=T0 + 2)   # a later start changes nothing
+        self.assertEqual([m['dispatch'] for m in state['modules']], DISPATCH)
+        self.assertEqual(self.begin(T0 + 3)['model'], 'sonnet')
 
     def test_stop_lets_the_running_step_finish_and_begins_nothing_new(self):
         self.start()
@@ -247,22 +262,23 @@ class ParsingTests(unittest.TestCase):
                 validate(bad)
         self.assertIn('（难度：难）', local_work.write_prompt('x', OUTLINE, 1, []))
 
-    def test_model_names_and_assignments_are_checked(self):
-        self.assertEqual(assignment(ASSIGN), ASSIGN)
+    def test_model_names_and_the_dispatch_are_checked(self):
+        self.assertEqual(dispatch_table(DISPATCH, OUTLINE), DISPATCH)
         for model in ['opus 5', 'a&b', '"x"', '-rf', 'x' * 81, '', 'a|b', 'a;b', '%PATH%']:
-            bad = json.loads(json.dumps(ASSIGN))
-            bad['write']['models']['hard'] = model
+            bad = json.loads(json.dumps(DISPATCH))
+            bad[1]['write']['model'] = model
             with self.assertRaises(WorkError, msg=model):
-                assignment(bad)
-        opencode = {'write': {'provider': 'deepseek', 'models': {'normal': 'zhipuai/glm-5.3', 'hard': None}}, 'review': ASSIGN['review']}
+                dispatch_table(bad, OUTLINE)
+        opencode = json.loads(json.dumps(DISPATCH))
+        opencode[0]['write'] = {'provider': 'deepseek', 'model': 'zhipuai/glm-5.3'}
         with self.assertRaisesRegex(WorkError, 'deepseek/'):   # an API-key provider's key only ever goes with its own models
-            assignment(opencode)
-        opencode['write']['models']['normal'] = 'deepseek/deepseek-v4-flash'
-        self.assertEqual(assignment(opencode)['write']['models']['normal'], 'deepseek/deepseek-v4-flash')
-        for bad in [None, {}, {'write': ASSIGN['write']}, {'write': {'provider': 'other', 'models': {'normal': None, 'hard': None}},
-                                                         'review': ASSIGN['review']}]:
+            dispatch_table(opencode, OUTLINE)
+        opencode[0]['write']['model'] = 'deepseek/deepseek-v4-flash'
+        self.assertEqual(dispatch_table(opencode, OUTLINE)[0]['write']['model'], 'deepseek/deepseek-v4-flash')
+        for bad in [None, {}, DISPATCH[:1], DISPATCH * 2, [DISPATCH[0], {'write': DISPATCH[0]['write']}],
+                    [DISPATCH[0], {'write': {'provider': 'other', 'model': None}, 'review': DISPATCH[0]['review']}]]:
             with self.assertRaises(WorkError):
-                assignment(bad)
+                dispatch_table(bad, OUTLINE)
 
 
 class BackendTests(unittest.TestCase):
@@ -289,10 +305,12 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(error, {'message': '请先确认大纲'})
         version, _ = self.call('outline.edit', request=rid, outline=OUTLINE)
         self.call('outline.approve', request=rid, version=version['version'], digest=version['digest'])
-        state, error = self.call('work.start', request=rid)
+        _, error = self.call('work.start', request=rid)
+        self.assertEqual(error, {'message': '每个模块都要先分好由谁来做'})
+        state, error = self.call('work.start', request=rid, dispatch=DISPATCH)
         self.assertIsNone(error)
         self.assertTrue(state['grant']['active'])
-        begun, _ = self.call('work.next', request=rid, assign=ASSIGN)
+        begun, _ = self.call('work.next', request=rid)
         self.assertEqual(begun['action'], 'write')
         _, error = self.call('work.finish', request=rid, step='1', outcome='ok')
         self.assertEqual(error, {'message': '不支持的操作'})
@@ -302,10 +320,10 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(listed[0]['work'], {'done': 0, 'total': 2, 'finished': False, 'applied': False})
         stopped, _ = self.call('work.stop', request=rid)
         self.assertEqual(stopped, {'stopped': True, 'running': False})
-        self.assertEqual(self.call('work.next', request=rid, assign=ASSIGN)[0], {'action': 'stopped'})
+        self.assertEqual(self.call('work.next', request=rid)[0], {'action': 'stopped'})
         _, error = self.call('work.decide', request=rid, module=0, criterion=1, passed=True)
         self.assertEqual(error, {'message': '这一条现在不需要你验收'})
-        _, error = self.call('work.next', request='someone-else', assign=ASSIGN)
+        _, error = self.call('work.next', request='someone-else')
         self.assertEqual(error, {'message': '找不到这条需求'})
         self.assertEqual(sorted(p.name for p in self.data.iterdir()), ['command-inbox.sqlite', 'outlines.sqlite', 'work.sqlite'])
 

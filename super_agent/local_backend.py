@@ -17,9 +17,10 @@ Methods (all of them record or read; none runs an AI, claims, sends or writes a 
     outline.edit   {folder, request, outline}             -> the user's own edit as a new version
     outline.approve {folder, request, version, digest}    -> freeze exactly that version (docs/desktop-planning-design.md)
     work.state  {folder, request}           -> the modules, their steps and acceptance, the grant (super_agent/local_work.py)
-    work.start  {folder, request}           -> a 2-hour grant bound to the approved outline (the app asks the person first)
+    work.start  {folder, request, dispatch} -> a 2-hour grant bound to the approved outline (the app asks the person first); the
+                                               first one also records who does each module (fixed from then on)
     work.stop   {folder, request, reason}   -> end the grant; a running step may finish
-    work.next   {folder, request, assign}   -> begin the next step under the grant (with its prompt), or why not
+    work.next   {folder, request}           -> begin the next step under the grant (with its prompt and dispatched model), or why not
     work.finish {folder, request, step, outcome[, output, commit, message]} -> the result of a step
     work.decide {folder, request, module, criterion, passed[, reason]}      -> the user's own acceptance of one criterion
     work.retry  {folder, request, module[, note]}                          -> try a module that needs the user again
@@ -149,14 +150,14 @@ def _work(channel, method, params):
                 raise OutlineError('请先确认大纲')
             version = outlines.version(rid, approval['version'])
         with _ledger(channel, WorkLedger, 'work.sqlite') as work:
-            return work.start(rid, approval, version['outline'])
+            return work.start(rid, approval, version['outline'], params.get('dispatch'))
     with _ledger(channel, WorkLedger, 'work.sqlite') as work:
         if method == 'work.state':
             return work.state(rid)
         if method == 'work.stop':
             return work.stop(rid, reason=params.get('reason', 'stopped'))
         if method == 'work.next':
-            return work.next(rid, request['text'], params.get('assign'))
+            return work.next(rid, request['text'])
         if method == 'work.finish':
             return work.finish(rid, _int(params.get('step')), params.get('outcome'), output=params.get('output'),
                                commit=params.get('commit'), message=params.get('message'))

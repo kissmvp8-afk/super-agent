@@ -1,7 +1,8 @@
 'use strict';
 // Works through an approved outline, module by module (docs/desktop-planning-design.md, steps 5-6). The rules live in the backend's
 // work ledger (super_agent/local_work.py): before every step the worker asks it what to do, and a step can only BEGIN under the
-// user's live start approval. The worker only runs what the ledger hands out:
+// user's live start approval, and each step goes to the provider and model its module was dispatched to when the work was handed
+// out (recorded in the ledger; the worker never chooses one). The worker only runs what the ledger hands out:
 //   write   the writing AI in the work copy (workspace.js); afterwards the work copy is recorded as a version;
 //   review  the checking AI on a throwaway copy of exactly that version; it judges every acceptance criterion with evidence.
 // Stop ends the approval in the ledger: the step that is running finishes, nothing new begins. kill() also cancels the running
@@ -15,10 +16,9 @@ const STOPPING_ACTIONS = new Set(['finished', 'stopped', 'wait_person', 'blocked
 
 class Worker {
   // call(method, params): the backend (params get the project folder added by the caller); run: planner.run; workRoot: where work
-  // copies live; assign(): who writes and who checks, with their models; secretOf(id); onEvent(kind, payload); askAgain(): the
-  // native "another 2 hours?" question (true to continue).
-  constructor({ call, run, workRoot, assign, secretOf, onEvent = () => {}, askAgain = async () => false, workspaceOptions = {} }) {
-    Object.assign(this, { call, run, workRoot, assign, secretOf, onEvent, askAgain, workspaceOptions });
+  // copies live; secretOf(id); onEvent(kind, payload); askAgain(): the native "another 2 hours?" question (true to continue).
+  constructor({ call, run, workRoot, secretOf, onEvent = () => {}, askAgain = async () => false, workspaceOptions = {} }) {
+    Object.assign(this, { call, run, workRoot, secretOf, onEvent, askAgain, workspaceOptions });
     this.active = null;   // {request, controller, stopping, done: Promise}
   }
 
@@ -75,7 +75,7 @@ class Worker {
     const ws = this.workspace(request);
     await ws.create(project);
     for (;;) {
-      const step = await this.call('work.next', { request, assign: this.assign() });
+      const step = await this.call('work.next', { request });
       this.onEvent('changed', { request, running: true, stopping: active.stopping });
       if (step.action === 'ask_again') {
         if (active.stopping || !(await this.askAgain(request))) return;

@@ -188,20 +188,20 @@ async function setup() {
   const request = (await call('request.submit', { text: '做一个记账小工具' })).id;
   const version = await call('outline.edit', { request, outline: OUTLINE });
   await call('outline.approve', { request, version: version.version, digest: version.digest });
-  await call('work.start', { request });
+  await call('work.start', { request, dispatch: [   // handed out once: the normal module to Sonnet, the hard one to Opus
+    { write: { provider: 'claude', model: 'sonnet' }, review: { provider: 'codex', model: null } },
+    { write: { provider: 'claude', model: 'opus' }, review: { provider: 'codex', model: 'gpt-x' } }] });
   const env = { PATH: '/usr/bin:/bin', HOME: home, SHELL: '/bin/sh' };
   const events = [];
   const make = extraEnv => new Worker({
     call, workRoot: path.join(dir, 'work'),
     run: (id, prompt, options) => planner.run(id, prompt, { ...options, env: { ...env, ...extraEnv } }),
-    assign: () => ({ write: { provider: 'claude', models: { normal: 'sonnet', hard: 'opus' } },
-      review: { provider: 'codex', models: { normal: null, hard: null } } }),
     secretOf: () => null, onEvent: (kind, payload) => events.push({ kind, ...payload }),
   });
   return { dir, project, log, call, request, make, events, cleanup: () => { backend.stop(); fs.rmSync(dir, { recursive: true, force: true }); } };
 }
 
-test('the worker does each module in turn, with the model for its level, and waits for the user where the outline says so',
+test('the worker does each module in turn, each step with the model the module was dispatched to, and waits for the user where the outline says so',
   { skip: !unix || !hasGit }, async () => {
     const box = await setup();
     try {
@@ -214,7 +214,8 @@ test('the worker does each module in turn, with the model for its level, and wai
       assert.equal(log.length, 4);
       assert.match(log[0], /^claude \[--model\] \[sonnet\] \[-p\] \[--permission-mode\] \[acceptEdits\] cwd:.*\/files$/);
       assert.match(log[1], /^codex \[exec\] \[--skip-git-repo-check\] \[-s\] \[read-only\] \[-\] cwd:.*super-agent-check-.* files:README.md,module1.txt,$/);
-      assert.match(log[2], /^claude \[--model\] \[opus\] /, 'the hard module uses the hard model');
+      assert.match(log[2], /^claude \[--model\] \[opus\] /, 'the hard module was dispatched to the hard model');
+      assert.match(log[3], /^codex \[exec\] \[-m\] \[gpt-x\] /, 'and its check to the model chosen for it');
       assert.match(log[3], /files:README.md,module1.txt,module2.txt,$/, 'the check sees exactly the version written');
       assert.deepEqual(fs.readdirSync(box.project), ['README.md'], 'the project folder is untouched until the user applies');
       assert.ok(!log.some(l => l.includes('做一个记账小工具')), 'the request never appears on a command line');

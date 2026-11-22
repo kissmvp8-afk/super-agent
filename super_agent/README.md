@@ -32,7 +32,8 @@ request as pending, lists a project's requests, reports the control state in pla
 `local_backend.py` (JSON lines over the app's stdio pipes; no port), `outline_plans.py` (the planning outlines: versions with
 fingerprints, user edits, second opinions, the approval that freezes one version), `local_planner.py` (prompts for the planning AI
 and strict parsing of its answer; it runs nothing), `local_work.py` (the work on an approved outline: the app's own 2-hour start
-approval bound to the outline's fingerprint, module by module write → review → the user's acceptance, steps and evidence; it runs
+approval bound to the outline's fingerprint, the per-module dispatch (which provider and model writes and checks each module, fixed
+at the first start), module by module write → review → the user's acceptance, steps and evidence; it runs
 nothing, claims nothing and writes no control document).
 
 **Hub and Lark evidence:** `hub_worker_http.py`, `hub_channel_http.py`, `hub_owner_evidence.py`, `hub_card_evidence.py`,

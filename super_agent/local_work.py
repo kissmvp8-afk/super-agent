@@ -12,6 +12,8 @@ Rules (all enforced here, in one SQLite transaction each):
   * a step (one run of an AI) can only BEGIN under a live grant; a step that began is allowed to finish after a stop or expiry
     ("finish the current step, then stop"); a step the app could not finish (killed, the app closed, a crash) is recorded as stopped
     and the module goes back to where it was, so nothing half-done counts;
+  * who does each module (which provider and which model writes it, which checks it) is decided once, when the work is handed out
+    at the first start, and recorded; every step of that module goes to exactly that model;
   * per module: write (the writing AI changes the work copy) -> review (the checking AI reads a fixed copy of that exact version and
     judges every acceptance criterion with evidence) -> changes go back to write, at most MAX_ROUNDS rounds -> criteria the outline
     marks "screenshot" or "person" wait for the user's pass / fail; a fail goes back to write with the user's reason;
@@ -48,6 +50,7 @@ SCHEMA = '''
     PRIMARY KEY (request_id, grant_no));
   CREATE TABLE IF NOT EXISTS work_modules (
     request_id TEXT NOT NULL, idx INTEGER NOT NULL, name TEXT NOT NULL, level TEXT NOT NULL CHECK(level IN ('normal', 'hard')),
+    write_provider TEXT NOT NULL, write_model TEXT, review_provider TEXT NOT NULL, review_model TEXT,
     state TEXT NOT NULL CHECK(state IN ('waiting', 'reviewing', 'accepting', 'done', 'failed')),
     round INTEGER NOT NULL DEFAULT 1, failures INTEGER NOT NULL DEFAULT 0, problems TEXT NOT NULL DEFAULT '[]', reason TEXT,
     last_commit TEXT, updated_at REAL NOT NULL, PRIMARY KEY (request_id, idx));
@@ -77,29 +80,29 @@ def _text(value, limit, what):
     return value
 
 
-def assignment(value):
-    """{'write': {provider, models: {normal, hard}}, 'review': {...}}: who does each job and with which model per level (None: the
-    program's own default model). Checked strictly; the app sends it, the user chose it in its settings."""
-    if type(value) is not dict or set(value) != {'write', 'review'}:
+def _job(item):
+    if type(item) is not dict or set(item) != {'provider', 'model'} or item['provider'] not in PROVIDERS:
         raise WorkError('请先在“AI 助手 → 分工”里安排谁写代码、谁检查')
-    clean = {}
-    for job in ('write', 'review'):
-        item = value[job]
-        if type(item) is not dict or set(item) != {'provider', 'models'} or item['provider'] not in PROVIDERS:
-            raise WorkError('请先在“AI 助手 → 分工”里安排谁写代码、谁检查')
-        models = item['models']
-        if type(models) is not dict or set(models) != {'normal', 'hard'}:
-            raise WorkError('模型设置不对')
-        for level in ('normal', 'hard'):
-            model = models[level]
-            if model is None:
-                continue
-            if type(model) is not str or not MODEL.match(model):
-                raise WorkError('模型名称只能用字母、数字和 . _ : / -，不能有空格')
-            prefix = OPENCODE_PREFIX.get(item['provider'])
-            if prefix and not model.startswith(prefix):
-                raise WorkError('这一家的模型名称要以 %s 开头' % prefix)
-        clean[job] = {'provider': item['provider'], 'models': {'normal': models['normal'], 'hard': models['hard']}}
+    model = item['model']
+    if model is not None:
+        if type(model) is not str or not MODEL.match(model):
+            raise WorkError('模型名称只能用字母、数字和 . _ : / -，不能有空格')
+        prefix = OPENCODE_PREFIX.get(item['provider'])
+        if prefix and not model.startswith(prefix):
+            raise WorkError('这一家的模型名称要以 %s 开头' % prefix)
+    return {'provider': item['provider'], 'model': model}
+
+
+def dispatch_table(value, outline):
+    """Who does each module, decided when the work is handed out: one entry per module of the outline, in order,
+    {'write': {provider, model}, 'review': {provider, model}} (model None: that program's own default). Checked strictly."""
+    if type(value) is not list or len(value) != len(outline['modules']):
+        raise WorkError('每个模块都要先分好由谁来做')
+    clean = []
+    for item in value:
+        if type(item) is not dict or set(item) != {'write', 'review'}:
+            raise WorkError('每个模块都要先分好由谁来做')
+        clean.append({'write': _job(item['write']), 'review': _job(item['review'])})
     return clean
 
 
@@ -239,9 +242,11 @@ class WorkLedger:
     def _running(self, request_id):
         return self.db.execute('SELECT * FROM work_steps WHERE request_id=? AND outcome IS NULL', (request_id,)).fetchone()
 
-    def start(self, request_id, approval, outline, *, now=None):
+    def start(self, request_id, approval, outline, dispatch=None, *, now=None):
         """A new grant for this request, bound to its approved outline (approval: {version, digest} from the outline ledger; outline:
-        that version's body). The first grant also lays out the modules. Refused while a grant is live or the outline differs."""
+        that version's body). The first grant also lays out the modules and records who does each one (dispatch: see
+        dispatch_table); that is fixed from then on, and a later grant's dispatch is ignored. Refused while a grant is live or the
+        outline differs."""
         now = time.time() if now is None else now
         clean = validate(outline)
         if type(approval) is not dict or fingerprint(clean) != approval.get('digest'):
@@ -250,11 +255,14 @@ class WorkLedger:
             self.db.execute('BEGIN IMMEDIATE')
             plan = self.db.execute('SELECT * FROM work_plans WHERE request_id=?', (request_id,)).fetchone()
             if plan is None:
+                table = dispatch_table(dispatch, clean)
                 self.db.execute('INSERT INTO work_plans (request_id, outline_version, outline_digest, outline, created_at) VALUES (?,?,?,?,?)',
                                 (request_id, approval['version'], approval['digest'], canonical(clean), now))
-                for idx, module in enumerate(clean['modules']):
-                    self.db.execute('INSERT INTO work_modules (request_id, idx, name, level, state, updated_at) VALUES (?,?,?,?,?,?)',
-                                    (request_id, idx, module['name'], module['level'], 'waiting', now))
+                for idx, (module, job) in enumerate(zip(clean['modules'], table)):
+                    self.db.execute('INSERT INTO work_modules (request_id, idx, name, level, write_provider, write_model, review_provider, '
+                                    'review_model, state, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
+                                    (request_id, idx, module['name'], module['level'], job['write']['provider'], job['write']['model'],
+                                     job['review']['provider'], job['review']['model'], 'waiting', now))
             elif plan['outline_digest'] != approval['digest']:
                 raise WorkError('大纲和开工时的那一版对不上，不能继续')
             elif plan['finished_at'] is not None:
@@ -283,10 +291,10 @@ class WorkLedger:
                                     (now, reason, request_id)).rowcount
         return {'stopped': bool(ended), 'running': self._running(request_id) is not None}
 
-    def next(self, request_id, request_text, assign, *, now=None):
-        """What to do now. Begins a step (and returns it with its prompt) only under a live grant; otherwise says why not."""
+    def next(self, request_id, request_text, *, now=None):
+        """What to do now. Begins a step (and returns it with its prompt, and the provider and model the module was dispatched to)
+        only under a live grant; otherwise says why not."""
         now = time.time() if now is None else now
-        assign = assignment(assign)
         with self.db:
             self.db.execute('BEGIN IMMEDIATE')
             plan, outline = self._plan(request_id)
@@ -316,8 +324,8 @@ class WorkLedger:
             kind = 'write' if module['state'] == 'waiting' else 'review'
             if kind == 'review' and module['last_commit'] is None:
                 raise WorkError('还没有可以检查的版本')
-            job = assign[kind]
-            model = job['models'][module['level']]
+            job = {'provider': module[kind + '_provider'], 'model': module[kind + '_model']}
+            model = job['model']
             number = self.db.execute('SELECT coalesce(max(step_no), 0) + 1 FROM work_steps WHERE request_id=?', (request_id,)).fetchone()[0]
             self.db.execute('INSERT INTO work_steps (request_id, step_no, idx, kind, round, grant_no, provider, model, started_at) '
                             'VALUES (?,?,?,?,?,?,?,?,?)', (request_id, number, module['idx'], kind, module['round'], grant['grant_no'],
@@ -517,6 +525,7 @@ class WorkLedger:
                 'index': row['idx'], 'name': row['name'], 'what': source['what'], 'level': row['level'], 'state': row['state'],
                 'plain': STATE_WORDS[row['state']], 'done': row['state'] == 'done', 'round': row['round'], 'reason': row['reason'],
                 'problems': json.loads(row['problems']), 'working': bool(running and running['idx'] == row['idx']),
+                'dispatch': {kind: {'provider': row[kind + '_provider'], 'model': row[kind + '_model']} for kind in ('write', 'review')},
                 'criteria': [{'index': n, 'text': c['text'], 'check': c['check'],
                               **({k: checks[n][k] for k in ('result', 'evidence', 'decided_by', 'reason')} if n in checks else
                                  {'result': None, 'evidence': None, 'decided_by': None, 'reason': None})}

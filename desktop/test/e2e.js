@@ -250,14 +250,31 @@ read answer
     await page.getByText('大纲 · 第 4 版 · 由 Claude 整理').waitFor();
     await page.getByText('模块 3：导出 Excel').waitFor();
     assert.match(fs.readFileSync(plannerLog, 'utf8'), /再加一个导出 Excel/);
+    // Before confirming, each module shows who it will be handed to: from its difficulty and the models chosen in ④.
+    const whoDoes = i => page.locator(`.card.module[data-index="${i}"] .who-does`).textContent();
+    assert.equal(await whoDoes(0), '分给：Claude（Sonnet） 写，ChatGPT（Codex）（默认模型） 检查');
+    assert.equal(await whoDoes(2), '分给：Claude（Opus） 写，ChatGPT（Codex）（gpt-test） 检查');
+    await page.locator('.card.module[data-index="1"]').scrollIntoViewIfNeeded();
+    await shot('6-dispatch.png');
 
     // Approve: a native confirmation (answered here by the test), then the version is frozen.
     const dialogs = [];
     await app.evaluate(({ dialog }) => {
       globalThis.__asked = [];
-      dialog.showMessageBox = async (_window, options) => { globalThis.__asked.push(options.message); return { response: 0 }; };
+      globalThis.__details = [];
+      dialog.showMessageBox = async (_window, options) => {
+        globalThis.__asked.push(options.message);
+        globalThis.__details.push(options.detail);
+        return { response: 0 };
+      };
     });
     await page.getByRole('button', { name: '大纲没问题，开工' }).click();
+    await page.locator('.tree-root').waitFor();
+    const startDetail = (await app.evaluate(() => globalThis.__details))[0];
+    assert.match(startDetail, /模块 1 记一笔账（含删除）（普通）：Claude（Sonnet） 写，ChatGPT（Codex）（默认模型） 检查/);
+    assert.match(startDetail, /模块 3 导出 Excel（难）：Claude（Opus） 写，ChatGPT（Codex）（gpt-test） 检查/);
+    // The dispatch is fixed when the work is handed out: changing the settings now does not move module 3 off Opus.
+    await page.evaluate(() => window.superAgent.setModel('claude', 'hard', 'sonnet'));
 
     // 7. The work: module by module, in the app's own work copy. Module 1's first check asks for a change; module 2 has a
     // "screenshot" criterion and module 3 a "person" one, so each waits for the user.
@@ -287,6 +304,7 @@ read answer
     await page.locator('.branch.done[data-index="1"]').waitFor();
     await page.getByText('模块 3「导出 Excel」等你验收：点下面这个模块看看。').waitFor();
     await detail.getByText('模块 3：导出 Excel').waitFor();   // opened by itself: it waits for the user
+    await detail.getByText('开工时分给：Claude（Opus） 写，ChatGPT（Codex）（gpt-test） 检查').waitFor();
     const person = detail.locator('li[data-criterion="1"]');
     await person.getByRole('button', { name: '不通过' }).click();
     await page.getByText('请写一下哪里不行（最多 500 字）').waitFor();
@@ -305,7 +323,7 @@ read answer
     assert.deepEqual(fs.readdirSync(project).sort(), ['module1.txt', 'module2.txt', 'module3.txt']);
     const runs = fs.readFileSync(plannerLog, 'utf8');
     assert.match(runs, /claude argv: \[--model\] \[sonnet\] \[-p\] \[--permission-mode\] \[acceptEdits\]/, 'normal modules: Sonnet');
-    assert.match(runs, /claude argv: \[--model\] \[opus\] \[-p\] \[--permission-mode\] \[acceptEdits\]/, 'the hard module: Opus');
+    assert.match(runs, /claude argv: \[--model\] \[opus\] \[-p\] \[--permission-mode\] \[acceptEdits\]/, 'the hard module: Opus, as dispatched');
     assert.match(runs, /codex argv: \[exec\] \[-m\] \[gpt-test\] \[--skip-git-repo-check\] \[-s\] \[read-only\] \[-\]/, 'the user\'s own model');
     assert.match(runs, /codex argv: \[exec\] \[--skip-git-repo-check\] \[-s\] \[read-only\] \[-\]/);
     assert.match(runs, /你验收时说验收标准 1 不行：打开以后金额少了一位/, 'the user\'s reason went to the writer');
@@ -369,7 +387,10 @@ print(json.dumps(d.execute("SELECT state,count(*) FROM command_intents GROUP BY 
   if (keyStored) assert.ok(!fs.readFileSync(keysFile, 'utf8').includes('sk-e2e'), 'the key is stored encrypted only');
   else assert.equal(fs.existsSync(keysFile), false);
   assert.deepEqual(fs.readdirSync(project).sort(), ['module1.txt', 'module2.txt', 'module3.txt']);
-  assert.deepEqual(settings.models, { codex: { hard: 'gpt-test' } });
+  assert.deepEqual(settings.models, { codex: { hard: 'gpt-test' }, claude: { hard: 'sonnet' } });
+  const dispatched = execFileSync('python3', ['-c', `import sqlite3,sys,json; d=sqlite3.connect(sys.argv[1]);
+print(json.dumps(d.execute("SELECT write_model, review_model FROM work_modules ORDER BY idx").fetchall()))`, path.join(data, 'work.sqlite')]).toString();
+  assert.deepEqual(JSON.parse(dispatched), [['sonnet', null], ['sonnet', null], ['opus', 'gpt-test']]);
   assert.ok(!JSON.stringify(settings).match(/token|secret|sk-/i));
   fs.rmSync(work, { recursive: true, force: true });
   console.log('e2e: ok');

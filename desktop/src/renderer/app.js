@@ -262,6 +262,8 @@
     return option ? option.label.replace(/（.*）$/, '') : model;
   }
 
+  function whoLabel(job) { return nameOf(job.provider) + '（' + modelLabel(job.provider, job.model) + '）'; }
+
   function renderModels() {
     const list = chosen();
     show(ui.modelsStep, list.length > 0);
@@ -551,8 +553,9 @@
     const parts = [];
     const head = el('h3', null, '模块 ' + (m.index + 1) + '：' + m.name);
     head.append(el('span', 'level ' + m.level, m.level === 'hard' ? '难' : '普通'));
-    parts.push(head, el('div', 'text', m.what), el('div', 'note', '现在：' + (m.working ? '正在做' : m.plain) +
-      (m.round > 1 ? ' · 第 ' + m.round + ' 轮' : '')));
+    parts.push(head, el('div', 'text', m.what),
+      el('div', 'who-does', '开工时分给：' + whoLabel(m.dispatch.write) + ' 写，' + whoLabel(m.dispatch.review) + ' 检查'),
+      el('div', 'note', '现在：' + (m.working ? '正在做' : m.plain) + (m.round > 1 ? ' · 第 ' + m.round + ' 轮' : '')));
     if (m.state === 'failed') {
       const box = el('div', 'form');
       const note = document.createElement('textarea');
@@ -661,6 +664,8 @@
         list.append(li);
       }
       card.append(list);
+      const plan = outlineState.dispatch && outlineState.dispatch[index];
+      if (plan && !approved) card.append(el('div', 'who-does', '分给：' + whoLabel(plan.write) + ' 写，' + whoLabel(plan.review) + ' 检查'));
       cards.push(card);
     });
     if (editingCard === 'new') cards.push(moduleForm(o, o.modules.length));

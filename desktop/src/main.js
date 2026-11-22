@@ -102,11 +102,29 @@ function roleProvider(roleId, what) {
   return id;
 }
 
-// Who writes and who checks, with the model each uses for "普通" and "难" modules.
-function assignJobs() {
+// Who does each module: decided when the work is handed out (at the start approval), from the module's difficulty and the user's
+// settings at that moment, then recorded in the work ledger and never changed (super_agent/local_work.py dispatch_table).
+function dispatchFor(outline) {
+  const write = roleProvider('write', '写代码');
+  const review = roleProvider('review', '检查代码');
   const chosen = settings.models;
-  const job = id => ({ provider: id, models: { normal: providers.modelFor(id, 'normal', chosen), hard: providers.modelFor(id, 'hard', chosen) } });
-  return { write: job(roleProvider('write', '写代码')), review: job(roleProvider('review', '检查代码')) };
+  return outline.modules.map(m => {
+    const level = m.level === 'hard' ? 'hard' : 'normal';
+    return { write: { provider: write, model: providers.modelFor(write, level, chosen) },
+      review: { provider: review, model: providers.modelFor(review, level, chosen) } };
+  });
+}
+
+function whoWords(job) {
+  const p = providers.provider(job.provider);
+  const preset = providers.MODELS[job.provider];
+  const option = preset && preset.options.find(([value]) => value === job.model);
+  return p.name + '（' + (job.model === null ? '默认模型' : option ? option[1].replace(/（.*）$/, '') : job.model) + '）';
+}
+
+function dispatchWords(outline, table) {
+  return outline.modules.map((m, i) => '模块 ' + (i + 1) + ' ' + m.name + '（' + (m.level === 'hard' ? '难' : '普通') + '）：' +
+    whoWords(table[i].write) + ' 写，' + whoWords(table[i].review) + ' 检查').join('\n');
 }
 
 function secretOf(id) {
@@ -221,7 +239,9 @@ function registerActions() {
   handle('outline:state', async request => {
     if (typeof request !== 'string') throw new Error('refused');
     const state = await backendCall('outline.state', { request });
-    return { ...state, running: planning.has(request), planner: settings.roles.plan, reviewer: settings.roles.review };
+    let dispatch = null;   // a preview of who would do each module, shown on the outline before it is confirmed
+    try { if (state.latest) dispatch = dispatchFor(state.latest.outline); } catch { dispatch = null; }
+    return { ...state, running: planning.has(request), planner: settings.roles.plan, reviewer: settings.roles.review, dispatch };
   });
 
   handle('outline:run', async (request, kind, note) => {
@@ -254,18 +274,14 @@ function registerActions() {
   });
 
   // The start approval. A native dialog: the page cannot click it, so only the person at the computer can confirm.
-  function startDetail() {
-    const jobs = assignJobs();
-    const name = id => providers.provider(id).name;
-    return name(jobs.write.provider) + ' 写代码，' + name(jobs.review.provider) + ' 检查；一个模块一个模块地做，每个模块按大纲里的标准验收。\n'
-      + '它们在软件自己的工作副本里做，不直接改你的项目文件夹；全部做完后，放进你的项目文件夹前会再问你。\n'
-      + '这次批准管这条需求，最多 2 小时，到时再问你；随时可以点“停下”；关掉软件时会做完当前这一步再停。';
-  }
+  const START_RULES = '一个模块一个模块地做，每个模块按大纲里的标准验收；每个模块由谁、用哪个模型来做，现在就定下，之后不变。\n'
+    + '它们在软件自己的工作副本里做，不直接改你的项目文件夹；全部做完后，放进你的项目文件夹前会再问你。\n'
+    + '这次批准管这条需求，最多 2 小时，到时再问你；随时可以点“停下”；关掉软件时会做完当前这一步再停。';
 
-  async function begin(request) {
+  async function begin(request, dispatch) {
     const project = projectInfo();
     if (!project) throw new Error('请先选择一个项目文件夹');
-    await backendCall('work.start', { request });
+    await backendCall('work.start', { request, dispatch });
     worker.begin(project.folder, request);
   }
 
@@ -273,16 +289,16 @@ function registerActions() {
     if (typeof request !== 'string') throw new Error('refused');
     const state = await backendCall('outline.state', { request });
     if (!state.latest) throw new Error('还没有大纲');
-    const detail = startDetail();   // who writes and who checks must be arranged before anything is confirmed
+    const dispatch = dispatchFor(state.latest.outline);   // who does each module must be arranged before anything is confirmed
     if (worker.busy()) throw new Error('另一条需求正在做，请等它停下');
     const answer = await dialog.showMessageBox(window, {
       type: 'question', buttons: ['确认，按这一版开工', '再看看'], defaultId: 1, cancelId: 1, noLink: true,
       message: '按第 ' + state.latest.version + ' 版大纲开工？',
-      detail: '确认后这一版大纲就定下来了，之后的开发和验收都按它来。\n' + detail,
+      detail: '确认后这一版大纲就定下来了，之后的开发和验收都按它来。\n\n' + dispatchWords(state.latest.outline, dispatch) + '\n\n' + START_RULES,
     });
     if (answer.response !== 0) return { approved: false };
     const approval = await backendCall('outline.approve', { request, version: state.latest.version, digest: state.latest.digest });
-    await begin(request);
+    await begin(request, dispatch);
     return { approved: true, approval };
   });
 
@@ -297,9 +313,12 @@ function registerActions() {
 
   handle('work:start', async request => {
     if (typeof request !== 'string') throw new Error('refused');
-    if (!(await backendCall('outline.state', { request })).approval) throw new Error('请先确认大纲');
+    const outline = await backendCall('outline.state', { request });
+    if (!outline.approval) throw new Error('请先确认大纲');
     const state = await backendCall('work.state', { request });
-    const detail = startDetail();
+    // Already handed out: the recorded dispatch stays. Never started: hand it out now, from the confirmed version.
+    const dispatch = state ? null : dispatchFor(outline.latest.outline);
+    const detail = (state ? '每个模块还是由开工时定下的那家和模型来做。' : dispatchWords(outline.latest.outline, dispatch)) + '\n\n' + START_RULES;
     if (worker.busy()) throw new Error(worker.current().request === request ? '这条需求正在做' : '另一条需求正在做，请等它停下');
     const done = state ? state.modules.filter(m => m.done).length : 0;
     const answer = await dialog.showMessageBox(window, {
@@ -307,7 +326,7 @@ function registerActions() {
       message: state ? '继续做这条需求？（已完成 ' + done + ' / ' + state.modules.length + ' 个模块）' : '按确认的大纲开工？', detail,
     });
     if (answer.response !== 0) return { started: false };
-    if (!state || !state.grant.active) await backendCall('work.start', { request });
+    if (!state || !state.grant.active) await backendCall('work.start', { request, dispatch });
     worker.begin(projectInfo().folder, request);
     return { started: true };
   });
@@ -431,7 +450,7 @@ app.whenReady().then(() => {
     return requireBackend().request(method, { folder: project.folder, ...params });
   };
   worker = new Worker({
-    call, run: planner.run, workRoot: path.join(app.getPath('userData'), 'work'), assign: assignJobs, secretOf,
+    call, run: planner.run, workRoot: path.join(app.getPath('userData'), 'work'), secretOf,
     onEvent: (kind, payload) => send('work:event', { kind, ...payload }),
     askAgain: async () => (await dialog.showMessageBox(window, {
       type: 'question', buttons: ['继续做 2 小时', '先停下'], defaultId: 0, cancelId: 1, noLink: true,
