@@ -200,3 +200,85 @@ main { flex: 1; display: flex; min-height: 0; }
 .share-report { margin: 0; padding-left: 18px; font-size: 13px; }
 .share details { width: 100%; }
 .agree { font-size: 13px; }
+
+/* ===================================================================================================================
+   Colour (2026-11-22): a warm, friendly palette on top of the plain layout. Only colours and decoration change here;
+   every layout rule above stays. Light and dark both covered.
+   =================================================================================================================== */
+:root {
+  --brand-1: #6366f1; --brand-2: #8b5cf6; --brand-3: #ec4899;
+  --brand: linear-gradient(135deg, var(--brand-1) 0%, var(--brand-2) 50%, var(--brand-3) 100%);
+  --bg: #f6f5fb; --line: #e6e3f1; --accent: #6366f1; --soft: #eef0ff;
+  --tint-violet: #f3efff; --tint-blue: #eaf3ff; --tint-amber: #fff6e5; --tint-pink: #ffeef6; --tint-teal: #e8faf6;
+  --violet: #7c3aed; --blue: #2563eb; --amber: #d97706; --pink: #db2777; --teal: #0d9488;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #15141c; --panel: #1e1d28; --line: #33314a; --accent: #8b8ff8; --soft: #262a4d;
+    --tint-violet: #2a2340; --tint-blue: #1c2a42; --tint-amber: #362a14; --tint-pink: #3a1e2e; --tint-teal: #15332f;
+    --violet: #a78bfa; --blue: #60a5fa; --amber: #fbbf24; --pink: #f472b6; --teal: #2dd4bf;
+  }
+}
+body { background: radial-gradient(1200px 500px at 100% -10%, var(--tint-pink), transparent 60%),
+                    radial-gradient(900px 500px at -10% 110%, var(--tint-blue), transparent 60%), var(--bg); }
+
+/* header */
+.bar { background: var(--brand); border-bottom: 0; color: #fff; box-shadow: 0 2px 12px rgba(99, 102, 241, .25); }
+.brand { font-size: 16px; letter-spacing: .3px; }
+.brand::before { content: '✦ '; }
+.bar .chip { background: rgba(255,255,255,.18); border-color: rgba(255,255,255,.35); color: #fff; }
+.bar .chip:hover { background: rgba(255,255,255,.28); }
+.bar .working { border-color: #fff; color: #fff; background: rgba(255,255,255,.28); }
+.dot-off { color: rgba(255,255,255,.45); } .bar .dot-on { color: #a7f3d0; }
+
+/* buttons */
+.primary { background: var(--brand); box-shadow: 0 2px 8px rgba(139, 92, 246, .3); transition: transform .1s, box-shadow .1s; }
+.primary:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 4px 14px rgba(139, 92, 246, .4); }
+.secondary:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.link { color: var(--violet); }
+
+/* welcome */
+.welcome h1 { font-size: 30px; background: var(--brand); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.welcome::before { content: '🚀'; display: block; font-size: 56px; margin-bottom: 8px; }
+
+/* conversation */
+.hint { background: var(--tint-amber); border: 1px solid color-mix(in srgb, var(--amber) 30%, transparent); }
+.message { border: 0; background: var(--panel); box-shadow: 0 2px 10px rgba(99, 102, 241, .10); border-left: 4px solid var(--brand-2); }
+.composer { border: 2px solid transparent; background: linear-gradient(var(--panel), var(--panel)) padding-box, var(--brand) border-box;
+  box-shadow: 0 4px 16px rgba(139, 92, 246, .12); }
+
+/* AI drawer */
+.drawer { background: var(--panel); }
+.drawer-head h2 { background: var(--brand); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.step h3 { color: var(--violet); }
+.helper { background: linear-gradient(90deg, var(--tint-violet), transparent 70%); border-color: var(--line); }
+.choice.on { background: var(--tint-violet); border-color: var(--brand-2); }
+.pill.ok { background: var(--tint-teal); } .pill.wait { background: var(--tint-amber); }
+
+/* outline cards: a coloured stripe per kind */
+.card { box-shadow: 0 1px 6px rgba(0,0,0,.04); }
+.request-echo { border-left: 4px solid var(--blue); background: linear-gradient(90deg, var(--tint-blue), var(--panel) 60%); }
+#outline-body > .card:first-child { border-left: 4px solid var(--violet); background: linear-gradient(90deg, var(--tint-violet), var(--panel) 60%); }
+.card.module { border-left: 4px solid var(--blue); }
+.card.question { border-left: 4px solid var(--amber); background: linear-gradient(90deg, var(--tint-amber), var(--panel) 60%); }
+.card.critique { border-left: 4px solid var(--pink); background: linear-gradient(90deg, var(--tint-pink), var(--panel) 60%); }
+.card.tech { border-left: 4px solid var(--line); }
+.approved { background: linear-gradient(90deg, var(--tint-teal), var(--panel) 60%); border-left: 4px solid var(--teal); }
+.goal { font-weight: 600; }
+.how { background: var(--tint-blue); border-color: transparent; color: var(--blue); }
+.level { border: 0; background: var(--tint-teal); color: var(--teal); }
+.level.hard { background: var(--tint-amber); color: var(--amber); }
+.who-does { color: var(--violet); }
+.reuse { color: var(--teal); }
+.opt.on { background: var(--tint-violet); border-color: var(--brand-2); color: var(--violet); }
+
+/* work: status and tree */
+.work-status { border-left: 4px solid var(--brand-2); background: linear-gradient(90deg, var(--tint-violet), var(--panel) 70%); }
+.tree { background: linear-gradient(180deg, var(--tint-teal), var(--panel) 40%); }
+.tree-root { background: var(--brand); color: #fff; border: 0; box-shadow: 0 4px 14px rgba(139, 92, 246, .3); }
+.tree-root .tag { color: rgba(255,255,255,.85); }
+.branch { box-shadow: 0 2px 8px rgba(0,0,0,.05); transition: transform .1s; }
+.branch:hover { transform: translateY(-1px); }
+.detail { border-left: 4px solid var(--blue); }
+.result.pass { font-weight: 600; } .result.wait { font-weight: 600; }
+.log { background: #1a1830; }
