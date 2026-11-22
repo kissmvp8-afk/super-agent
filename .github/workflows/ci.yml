@@ -38,6 +38,39 @@ jobs:
       - name: Python and Node tests
         run: python tools/run_ci_tests.py
 
+  desktop:
+    # The desktop app (docs/desktop.md) on the three systems it targets. Fake assistant programs only; no account, credential or
+    # network service is used by the tests. The window test needs a display: xvfb on Linux, the runner's own on macOS.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-14, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
+        with:
+          node-version: '24'
+      - name: Install locked dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Unit tests (main process, terminals, Python backend)
+        run: npm test
+      - name: Window test (Linux)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a node test/e2e.js
+      - name: Window test (macOS)
+        if: runner.os == 'macOS'
+        run: node test/e2e.js
+
   release-candidate:
     # Builds the integration-candidate archive of the tested commit (docs/release/build.md). It deploys nothing; the artifact is not
     # a merged official release. Dependency installation (needs the package index) is a separate step from the offline smoke test.
