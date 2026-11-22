@@ -100,6 +100,7 @@ DYNAMIC_SQL = Counter({
     ('super_agent/modules.py', 'ModuleCatalog.__init__', 'execute'): 1,
     ('super_agent/modules.py', 'ModuleCatalog.__init__', 'executescript'): 1,
     ('super_agent/offline_execution_queue.py', 'OfflineExecutionQueue.simulate', 'execute'): 1,
+    ('super_agent/outline_plans.py', 'OutlineLedger.__init__', 'executescript'): 1,   # the outline ledger's constant schema (desktop planning)
     ('super_agent/phone_approvals.py', 'PhoneApprovals.__init__', 'executescript'): 1,
     ('super_agent/planning_hub_worker.py', 'PlanningHubWorker.__init__', 'execute'): 1,
     ('super_agent/planning_identity.py', 'PlanningIdentityBridge.__init__', 'executescript'): 1,
@@ -123,6 +124,7 @@ RAW_CONNECTIONS = Counter({
     ('runtimes/resource_review/resource_review_supervisor.py', 'readonly', 'connect_database'): 1,
     ('super_agent/asset_assessment.py', 'AssetAssessment.__init__', 'connect'): 1,   # its own assessments.sqlite (0600) in the quarantine
     ('super_agent/asset_quarantine.py', 'AssetQuarantine.__init__', 'connect'): 1,
+    ('super_agent/outline_plans.py', 'OutlineLedger.__init__', 'connect_database'): 1,   # the desktop app's own outlines.sqlite in its data folder
     ('tools/backup_restore.py', '_copy_sqlite', 'connect'): 2,   # read-only source (mode=ro) and the private backup copy
     ('tools/backup_restore.py', 'verify', 'connect'): 1,   # read-only, immutable open of a backup copy
     ('super_agent/athena_planning_assembly.py', 'BoundChoiceForwarder.__call__', 'connect_database'): 1,

@@ -9,6 +9,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 
+const planner = require('./planner');
 const providers = require('./providers');
 const { Backend, findPython, repositoryRoot } = require('./backend');
 const { Secrets, SecretError } = require('./secrets');
@@ -25,6 +26,7 @@ let settings = null;
 let secrets = null;
 let terminals = null;
 const terminalOf = new Map();   // provider id -> terminal id (one terminal per provider)
+const planning = new Map();     // request id -> AbortController of the planning AI running for it (one at a time per request)
 
 function fromOurPage(event) {
   const frame = event.senderFrame;
@@ -161,6 +163,73 @@ function registerActions() {
   });
 
   handle('status:get', async () => requireBackend().request('status'));
+
+  // ---- planning (docs/desktop-planning-design.md) ---------------------------------------------------------------------------
+  const backendCall = (method, params) => {
+    const project = projectInfo();
+    if (!project) throw new Error('请先选择一个项目文件夹');
+    return requireBackend().request(method, { folder: project.folder, ...params });
+  };
+
+  function roleProvider(roleId, what) {
+    const id = settings.roles[roleId];
+    if (!id) throw new Error('请先在“AI 助手 → 分工”里安排谁来' + what);
+    if (!ready(id)) throw new Error('请先在“AI 助手”里连接 ' + providers.provider(id).name);
+    return id;
+  }
+
+  handle('outline:state', async request => {
+    if (typeof request !== 'string') throw new Error('refused');
+    const state = await backendCall('outline.state', { request });
+    return { ...state, running: planning.has(request), planner: settings.roles.plan, reviewer: settings.roles.review };
+  });
+
+  handle('outline:run', async (request, kind, note) => {
+    if (typeof request !== 'string' || !['draft', 'revise', 'critique'].includes(kind)) throw new Error('refused');
+    if (planning.has(request)) throw new Error('这条需求正在规划中，请稍等');
+    const id = kind === 'critique' ? roleProvider('review', '挑毛病（检查代码的那家）') : roleProvider('plan', '做规划');
+    const ask = await backendCall('outline.prompt', { request, kind, note: typeof note === 'string' ? note : '' });
+    const controller = new AbortController();
+    planning.set(request, controller);
+    try {
+      const secret = providers.provider(id).method === 'apikey' ? secrets.get(id) : null;
+      const result = await planner.run(id, ask.prompt, {
+        secret, signal: controller.signal,
+        onProgress: text => send('outline:progress', { request, text: String(text).slice(-4000) }),
+      });
+      return await backendCall('outline.store', { request, kind, provider: id, output: result.tail, version: ask.version });
+    } finally {
+      planning.delete(request);
+    }
+  });
+
+  handle('outline:cancel', async request => {
+    const controller = planning.get(request);
+    if (controller) controller.abort();
+    return Boolean(controller);
+  });
+
+  handle('outline:edit', async (request, outline) => {
+    if (typeof request !== 'string' || !outline || typeof outline !== 'object') throw new Error('refused');
+    return backendCall('outline.edit', { request, outline });
+  });
+
+  handle('outline:approve', async request => {
+    if (typeof request !== 'string') throw new Error('refused');
+    const state = await backendCall('outline.state', { request });
+    if (!state.latest) throw new Error('还没有大纲');
+    // A native dialog: the page cannot click it, so only the person at the computer can confirm.
+    const answer = await dialog.showMessageBox(window, {
+      type: 'question', buttons: ['确认，按这一版开工', '再看看'], defaultId: 1, cancelId: 1, noLink: true,
+      message: '按第 ' + state.latest.version + ' 版大纲开工？',
+      detail: '确认后这一版大纲就定下来了，之后的开发和验收都按它来。\n'
+        + '开工批准管这条需求，2 小时，到时再问你；合并、发布这类撤不回的动作会单独再问；关掉软件时会做完当前这一步再停。\n\n'
+        + '说明：自动开发这一步还在做，现在确认会先把这一版大纲定下来。',
+    });
+    if (answer.response !== 0) return { approved: false };
+    const approval = await backendCall('outline.approve', { request, version: state.latest.version, digest: state.latest.digest });
+    return { approved: true, approval };
+  });
 }
 
 function requireBackend() {
@@ -213,6 +282,7 @@ app.whenReady().then(() => {
 
 app.on('window-all-closed', () => app.quit());
 app.on('before-quit', () => {
+  for (const controller of planning.values()) controller.abort();
   if (terminals) terminals.closeAll();
   if (backend) backend.stop();
 });

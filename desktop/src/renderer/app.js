@@ -13,12 +13,21 @@
     editChoices: $('choices-edit'), editor: $('choices-editor'), connectStep: $('connect-step'), rolesStep: $('roles-step'),
     npmMissing: $('npm-missing'), list: $('helper-list'), roleList: $('role-list'),
     box: $('terminal-box'), tip: $('terminal-tip'), screen: $('terminal'), done: $('terminal-done'), closeTerminal: $('terminal-close'),
+    outline: $('outline'), outlineBack: $('outline-back'), outlineMeta: $('outline-meta'), outlineRequest: $('outline-request'),
+    outlineEmpty: $('outline-empty'), outlineEmptyText: $('outline-empty-text'), outlineStart: $('outline-start'),
+    outlineRunning: $('outline-running'), outlineRunningText: $('outline-running-text'), outlineLog: $('outline-log'),
+    outlineLogToggle: $('outline-log-toggle'), outlineCancel: $('outline-cancel'), outlineError: $('outline-error'),
+    outlineBody: $('outline-body'), outlineApproved: $('outline-approved'), outlineBar: $('outline-bar'), outlineNote: $('outline-note'),
+    outlineCritique: $('outline-critique'), outlineRevise: $('outline-revise'), outlineApprove: $('outline-approve'),
   };
   let state = { project: null, providers: [], roles: [], recommendation: {}, keychain: false };
   let detected = null;
   let picked = new Set();
   let editing = false;
   let term = null, fit = null, terminalId = null, terminalFor = null;
+  let current = null;        // the request whose outline is open
+  let outlineState = null;   // what the app last said about it
+  let editingCard = null;    // which outline card is being edited: 'goal', a module index, or 'new'
 
   const show = (el, yes) => { el.hidden = !yes; };
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
@@ -45,13 +54,21 @@
 
   function renderMain() {
     show(ui.welcome, !state.project);
-    show(ui.chat, Boolean(state.project));
+    show(ui.chat, Boolean(state.project) && !current);
+    show(ui.outline, Boolean(state.project) && Boolean(current));
   }
 
   function renderMessages(items) {
     ui.messages.replaceChildren(...items.map(item => {
       const li = el('li', 'message');
-      li.append(el('div', 'text', item.text), el('div', 'state', item.plain));
+      li.dataset.id = item.id;
+      const o = item.outline || { versions: 0, approved: false };
+      const label = o.approved ? '大纲已确认（第 ' + o.versions + ' 版）' : o.versions ? '查看大纲（第 ' + o.versions + ' 版）' : '开始规划';
+      const planRow = el('div', 'plan');
+      const button = el('button', o.versions ? 'secondary small' : 'primary small', label);
+      button.addEventListener('click', () => openOutline(item));
+      planRow.append(button);
+      li.append(el('div', 'text', item.text), el('div', 'state', item.plain), planRow);
       return li;
     }));
     show(ui.empty, items.length === 0);
@@ -289,8 +306,264 @@
   ui.connectNow.addEventListener('click', openHelpers);
   ui.helpersClose.addEventListener('click', async () => { await closeTerminal(); show(ui.helpers, false); await refresh(); });
 
+  // ---- the outline (docs/desktop-planning-design.md) ---------------------------------------------------------------------------
+  const CHECKS = { auto: '自动检查', screenshot: '截图给你看', person: '需要你亲自试' };
+
+  async function openOutline(item) {
+    current = item;
+    editingCard = null;
+    ui.outlineRequest.textContent = item.text;
+    ui.outlineError.textContent = '';
+    ui.outlineLog.textContent = '';
+    renderMain();
+    await loadOutline();
+  }
+
+  async function loadOutline() {
+    if (!current) return;
+    try {
+      outlineState = await api.outlineState(current.id);
+    } catch (error) {
+      ui.outlineError.textContent = plainError(error);
+      return;
+    }
+    renderOutline();
+  }
+
+  function clone(value) { return JSON.parse(JSON.stringify(value)); }
+
+  function renderOutline() {
+    const s = outlineState;
+    const latest = s.latest;
+    const approved = Boolean(s.approval);
+    const plannerName = nameOf(s.planner) || '负责规划的 AI';
+    show(ui.outlineRunning, s.running);
+    show(ui.outlineEmpty, !latest && !s.running);
+    ui.outlineEmptyText.textContent = s.planner
+      ? '还没有大纲。点下面的按钮，' + plannerName + ' 会根据你的需求写一份：拆成模块，写清每个模块“怎么算做好了”。'
+      : '还没有大纲。请先在“AI 助手 → 分工”里安排谁来做规划。';
+    ui.outlineStart.disabled = !s.planner;
+    ui.outlineMeta.textContent = latest
+      ? '大纲 · 第 ' + latest.version + ' 版 · ' + (latest.author === 'ai' ? '由 ' + nameOf(latest.provider) + ' 整理' : '你修改的') +
+        (approved ? ' · 已确认' : ' · 你可以直接改任何一处')
+      : '';
+    show(ui.outlineApproved, approved);
+    if (approved) ui.outlineApproved.textContent = '✓ 第 ' + s.approval.version + ' 版大纲已确认。之后的开发和验收都按这一版来。自动开发这一步还在做，做好后会按这一版执行。';
+    show(ui.outlineBar, Boolean(latest) && !approved && !s.running);
+    const reviewerName = nameOf(s.reviewer);
+    show(ui.outlineCritique, Boolean(s.reviewer));
+    ui.outlineCritique.textContent = '请 ' + (reviewerName || '') + ' 挑毛病（可选）';
+    ui.outlineBody.replaceChildren(...(latest ? outlineCards(latest, approved, s.critique) : []));
+  }
+
+  function outlineCards(latest, approved, critique) {
+    const o = latest.outline;
+    const vague = new Set((latest.vague || []).map(([m, c]) => m + '\u0000' + c));
+    const cards = [];
+    cards.push(editingCard === 'goal' ? goalForm(o) : (() => {
+      const card = el('div', 'card');
+      if (!approved) card.append(editLink(() => { editingCard = 'goal'; renderOutline(); }));
+      card.append(el('div', 'tag', '一句话目标'), el('div', 'goal', o.goal));
+      return card;
+    })());
+    o.modules.forEach((m, index) => {
+      if (editingCard === index) { cards.push(moduleForm(o, index)); return; }
+      const card = el('div', 'card module');
+      card.dataset.index = String(index);
+      if (!approved) card.append(editLink(() => { editingCard = index; renderOutline(); }));
+      card.append(el('h3', null, '模块 ' + (index + 1) + '：' + m.name), el('div', 'text', m.what), el('div', 'tag', '怎么算做好了'));
+      const list = el('ul', 'crit');
+      for (const c of m.criteria) {
+        const li = el('li');
+        li.append(el('span', null, c.text), el('span', 'how', CHECKS[c.check]));
+        if (vague.has(m.name + '\u0000' + c.text)) li.append(el('span', 'vague', '这条不好检查，建议写得更具体'));
+        list.append(li);
+      }
+      card.append(list);
+      cards.push(card);
+    });
+    if (editingCard === 'new') cards.push(moduleForm(o, o.modules.length));
+    else if (!approved) {
+      const add = el('div', 'card');
+      add.append(link('＋ 加一个模块', () => { editingCard = 'new'; renderOutline(); }));
+      cards.push(add);
+    }
+    o.questions.forEach((q, index) => cards.push(questionCard(o, q, index, approved)));
+    if (critique && critique.suggestions) {
+      const card = el('div', 'card critique');
+      card.append(el('div', 'tag', nameOf(critique.provider) + ' 挑的毛病（采纳哪些由你决定：直接在上面改，或写在补充里让 AI 再整理）'));
+      if (!critique.suggestions.length) card.append(el('div', null, '没有发现问题。'));
+      for (const s of critique.suggestions) {
+        const p = el('p', 'suggestion');
+        p.append(el('b', null, s.about + '：'), document.createTextNode(s.problem + ' 建议：' + s.suggestion));
+        card.append(p);
+      }
+      cards.push(card);
+    }
+    return cards;
+  }
+
+  function link(text, onClick) {
+    const b = el('button', 'link', text);
+    b.addEventListener('click', onClick);
+    return b;
+  }
+
+  function editLink(onClick) {
+    const b = link('改', onClick);
+    b.classList.add('edit-link');
+    return b;
+  }
+
+  async function saveOutline(outline) {
+    ui.outlineError.textContent = '';
+    try {
+      await api.editOutline(current.id, outline);
+      editingCard = null;
+      await loadOutline();
+    } catch (error) {
+      ui.outlineError.textContent = plainError(error);
+    }
+  }
+
+  function formButtons(onSave, extra = []) {
+    const row = el('div', 'actions');
+    const cancel = el('button', 'secondary small', '取消');
+    cancel.addEventListener('click', () => { editingCard = null; renderOutline(); });
+    const save = el('button', 'primary small', '保存');
+    save.addEventListener('click', onSave);
+    row.append(...extra, cancel, save);
+    return row;
+  }
+
+  function goalForm(o) {
+    const card = el('div', 'card form');
+    const input = document.createElement('textarea');
+    input.rows = 2;
+    input.value = o.goal;
+    card.append(el('div', 'tag', '一句话目标'), input, formButtons(() => { const next = clone(o); next.goal = input.value; saveOutline(next); }));
+    return card;
+  }
+
+  function moduleForm(o, index) {
+    const isNew = index >= o.modules.length;
+    const m = isNew ? { name: '', what: '', criteria: [{ text: '', check: 'auto' }] } : clone(o.modules[index]);
+    const card = el('div', 'card form');
+    card.dataset.editing = isNew ? 'new' : String(index);
+    const name = document.createElement('input');
+    name.value = m.name;
+    name.placeholder = '模块名称，例如：记一笔账';
+    const what = document.createElement('textarea');
+    what.rows = 2;
+    what.value = m.what;
+    what.placeholder = '这个模块做什么';
+    const rows = el('div', 'form');
+    const addRow = c => {
+      const row = el('div', 'row');
+      const text = document.createElement('input');
+      text.value = c.text;
+      text.placeholder = '怎么算做好了，例如：打开页面能看到本月总支出';
+      const check = document.createElement('select');
+      for (const [value, label] of Object.entries(CHECKS)) check.append(new Option(label, value, false, c.check === value));
+      const remove = link('删除', () => row.remove());
+      row.append(text, check, remove);
+      rows.append(row);
+    };
+    m.criteria.forEach(addRow);
+    const extra = isNew ? [] : [link('删除这个模块', () => {
+      const next = clone(o);
+      next.modules.splice(index, 1);
+      saveOutline(next);
+    })];
+    card.append(el('div', 'tag', isNew ? '新模块' : '模块 ' + (index + 1)), name, what, el('div', 'tag', '怎么算做好了'), rows,
+      link('＋ 加一条标准', () => addRow({ text: '', check: 'auto' })),
+      formButtons(() => {
+        const next = clone(o);
+        const edited = {
+          name: name.value, what: what.value,
+          criteria: [...rows.querySelectorAll('.row')].map(r => ({ text: r.querySelector('input').value, check: r.querySelector('select').value })),
+        };
+        if (isNew) next.modules.push(edited); else next.modules[index] = edited;
+        saveOutline(next);
+      }, extra));
+    return card;
+  }
+
+  function questionCard(o, q, index, approved) {
+    const card = el('div', 'card question');
+    card.dataset.index = String(index);
+    card.append(el('div', 'tag', '需要你拿主意'), el('div', null, q.text));
+    const opts = el('div', 'opts');
+    const choose = answer => { const next = clone(o); next.questions[index].answer = answer; saveOutline(next); };
+    for (const option of q.options) {
+      const b = el('button', 'opt' + (q.answer === option ? ' on' : ''), option);
+      b.disabled = approved;
+      b.addEventListener('click', () => choose(option));
+      opts.append(b);
+    }
+    card.append(opts);
+    if (!approved) {
+      const own = el('div', 'row');
+      const input = document.createElement('input');
+      input.placeholder = '都不合适？自己写';
+      if (q.answer && !q.options.includes(q.answer)) input.value = q.answer;
+      own.append(input, link('用这个回答', () => { if (input.value.trim()) choose(input.value); }));
+      const form = el('div', 'form');
+      form.append(own);
+      card.append(form);
+    } else if (q.answer) {
+      card.append(el('div', 'tag', '你的回答：' + q.answer));
+    }
+    return card;
+  }
+
+  async function runPlanner(kind) {
+    ui.outlineError.textContent = '';
+    ui.outlineLog.textContent = '';
+    outlineState = { ...outlineState, running: true };
+    ui.outlineRunningText.textContent = kind === 'critique' ? '正在请 ' + nameOf(outlineState.reviewer) + ' 挑毛病……'
+      : '正在规划……通常需要一到几分钟。';
+    renderOutline();
+    try {
+      await api.runPlanner(current.id, kind, kind === 'revise' ? ui.outlineNote.value : '');
+      if (kind === 'revise') ui.outlineNote.value = '';
+    } catch (error) {
+      ui.outlineError.textContent = plainError(error);
+    }
+    await loadOutline();
+  }
+
+  api.onPlannerProgress(({ request, text }) => {
+    if (!current || request !== current.id) return;
+    ui.outlineLog.textContent = (ui.outlineLog.textContent + text).slice(-20000);
+    ui.outlineLog.scrollTop = ui.outlineLog.scrollHeight;
+  });
+  ui.outlineStart.addEventListener('click', () => runPlanner('draft'));
+  ui.outlineRevise.addEventListener('click', () => runPlanner('revise'));
+  ui.outlineCritique.addEventListener('click', () => runPlanner('critique'));
+  ui.outlineCancel.addEventListener('click', () => api.cancelPlanner(current.id));
+  ui.outlineLogToggle.addEventListener('click', () => {
+    ui.outlineLog.hidden = !ui.outlineLog.hidden;
+    ui.outlineLogToggle.textContent = ui.outlineLog.hidden ? '查看过程' : '收起过程';
+  });
+  ui.outlineApprove.addEventListener('click', async () => {
+    ui.outlineError.textContent = '';
+    try {
+      await api.approveOutline(current.id);
+    } catch (error) {
+      ui.outlineError.textContent = plainError(error);
+    }
+    await loadOutline();
+  });
+  ui.outlineBack.addEventListener('click', async () => {
+    current = null;
+    renderMain();
+    await refresh();
+  });
+
   // ---- project and requests ---------------------------------------------------------------------------------------------------
   async function chooseProject() {
+    current = null;
     await api.chooseProject();
     await refresh();
   }

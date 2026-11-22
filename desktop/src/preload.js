@@ -18,6 +18,12 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   listRequests: () => ipcRenderer.invoke('requests:list'),
   submitRequest: text => ipcRenderer.invoke('requests:submit', String(text)),
   status: () => ipcRenderer.invoke('status:get'),
+  outlineState: request => ipcRenderer.invoke('outline:state', String(request)),
+  runPlanner: (request, kind, note) => ipcRenderer.invoke('outline:run', String(request), String(kind), String(note || '')),
+  cancelPlanner: request => ipcRenderer.invoke('outline:cancel', String(request)),
+  editOutline: (request, outline) => ipcRenderer.invoke('outline:edit', String(request), outline),
+  approveOutline: request => ipcRenderer.invoke('outline:approve', String(request)),
+  onPlannerProgress: callback => ipcRenderer.on('outline:progress', (_event, message) => callback(message)),
   onTerminalData: callback => ipcRenderer.on('terminal:data', (_event, message) => callback(message)),
   onTerminalExit: callback => ipcRenderer.on('terminal:exit', (_event, message) => callback(message)),
 }));

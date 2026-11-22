@@ -29,7 +29,9 @@ send, resume), `athena_active_runtime.py` (binds it to real transports), `athena
 
 **Desktop app (local channel, docs/desktop.md):** `local_channel.py` (the app's channel into the command inbox: records a
 request as pending, lists a project's requests, reports the control state in plain words; claims nothing),
-`local_backend.py` (JSON lines over the app's stdio pipes; no port).
+`local_backend.py` (JSON lines over the app's stdio pipes; no port), `outline_plans.py` (the planning outlines: versions with
+fingerprints, user edits, second opinions, the approval that freezes one version), `local_planner.py` (prompts for the planning AI
+and strict parsing of its answer; it runs nothing).
 
 **Hub and Lark evidence:** `hub_worker_http.py`, `hub_channel_http.py`, `hub_owner_evidence.py`, `hub_card_evidence.py`,
 `installation_binding_evidence.py`, `lark_binding_evidence.py`, `lark_choice_evidence.py`, `lark_choice_consumer.py` (card clicks;

@@ -16,10 +16,44 @@ function playwright() {
 
 const DESKTOP = path.resolve(__dirname, '..');
 
-function fakeCli(bin, name, version) {
+const DRAFT = {
+  goal: '一个记录每天花销的小工具，能按月份看总数。',
+  modules: [
+    { name: '记一笔账', what: '填日期、金额、用途，点保存就记下来。', criteria: [{ text: '填好后保存，关掉再打开还在', check: 'auto' }] },
+    { name: '按月看总数', what: '选一个月，显示这个月一共花了多少。',
+      criteria: [{ text: '选 11 月，总数和手算的一致', check: 'auto' }, { text: '页面要美观好用', check: 'screenshot' }] },
+  ],
+  questions: [{ text: '要不要在几台设备之间同步？', options: ['不用，只在这台电脑上', '要，手机和电脑同步'], answer: null }],
+};
+const REVISED = {
+  goal: DRAFT.goal,
+  modules: [
+    { name: '记一笔账（含删除）', what: '填日期、金额、用途，点保存就记下来；记错了可以删掉。',
+      criteria: [{ text: '填好后保存，关掉再打开还在', check: 'auto' }, { text: '删掉一笔后，总数跟着变', check: 'auto' }] },
+    DRAFT.modules[1],
+    { name: '导出 Excel', what: '把一个月的账导出成 Excel 文件。', criteria: [{ text: '导出的文件用 Excel 能打开，金额和页面一致', check: 'person' }] },
+  ],
+  questions: [{ text: '要不要在几台设备之间同步？', options: ['不用，只在这台电脑上', '要，手机和电脑同步'], answer: '不用，只在这台电脑上' }],
+};
+const SUGGESTIONS = { suggestions: [{ about: '模块 2：按月看总数', problem: '“页面要美观好用”没法检查', suggestion: '改成“总数用大号字显示在最上面”' }] };
+
+function marked(start, value, end) {
+  return `echo '${start}'\ncat <<'JSON'\n${JSON.stringify(value)}\nJSON\necho '${end}'`;
+}
+
+function fakeCli(bin, name, version, log) {
   const file = path.join(bin, name);
+  // Non-interactive mode (claude -p / codex exec -): log what arrived on stdin and where, then answer in the marked format.
+  const headless = name === 'claude'
+    ? `if [ "$1" = "-p" ]; then input=$(cat); { echo "claude cwd:$(pwd)"; printf '%s\n' "$input"; } >> '${log}'
+  case "$input" in *做了修改*) ${marked('<<<OUTLINE_JSON', REVISED, 'OUTLINE_JSON>>>')} ;; *) ${marked('<<<OUTLINE_JSON', DRAFT, 'OUTLINE_JSON>>>')} ;; esac
+  exit 0; fi`
+    : `if [ "$1" = "exec" ]; then input=$(cat); { echo "codex cwd:$(pwd)"; printf '%s\n' "$input"; } >> '${log}'
+  ${marked('<<<SUGGESTIONS_JSON', SUGGESTIONS, 'SUGGESTIONS_JSON>>>')}
+  exit 0; fi`;
   fs.writeFileSync(file, `#!/bin/sh
 if [ "$1" = "--version" ]; then echo "${version}"; exit 0; fi
+${headless}
 echo "欢迎使用 ${name}（测试用的假程序）"
 printf "请在浏览器里完成登录，然后按回车："
 read answer
@@ -36,8 +70,9 @@ async function main() {
   // A login shell rebuilds PATH from the system profile; like nvm or Homebrew, the test puts its fake programs first in ~/.profile, so a
   // real vendor CLI on this machine is never the one found or started.
   fs.writeFileSync(path.join(home, '.profile'), `export PATH='${bin}':"$PATH"\n`);
-  fakeCli(bin, 'claude', '9.9.9 (Claude Code, fake)');
-  fakeCli(bin, 'codex', 'codex-cli 9.9.9 (fake)');
+  const plannerLog = path.join(work, 'planner.log');
+  fakeCli(bin, 'claude', '9.9.9 (Claude Code, fake)', plannerLog);
+  fakeCli(bin, 'codex', 'codex-cli 9.9.9 (fake)', plannerLog);
   // A fake OpenCode that reports only whether (and how long) a DeepSeek key reached it, never the key itself.
   fs.writeFileSync(path.join(bin, 'opencode'), `#!/bin/sh
 if [ "$1" = "--version" ]; then echo "1.19.6 (fake)"; exit 0; fi
@@ -93,7 +128,7 @@ read answer
     // 4. ① Which AI services the user has: Claude, DeepSeek and Gemini.
     await page.getByRole('button', { name: /AI 助手/ }).click();
     await page.getByText('① 你有哪些 AI？').waitFor();
-    for (const id of ['claude', 'deepseek', 'gemini']) await page.locator(`.choice[data-id="${id}"] input`).check();
+    for (const id of ['claude', 'codex', 'deepseek', 'gemini']) await page.locator(`.choice[data-id="${id}"] input`).check();
     await page.getByRole('button', { name: '好了' }).click();
 
     // ② Connect: found in the user's own PATH; DeepSeek runs through OpenCode with a key.
@@ -106,13 +141,14 @@ read answer
 
     // ③ Jobs: the recommendation is preselected and marked; the user can change it.
     const select = job => page.locator(`.role[data-role="${job}"] select`);
+    assert.equal(await select('plan').inputValue(), 'claude');
     assert.equal(await select('write').inputValue(), 'claude');
-    assert.equal(await select('review').inputValue(), 'gemini');
+    assert.equal(await select('review').inputValue(), 'codex');
     assert.equal(await select('ui').inputValue(), 'gemini');
     assert.match(await select('write').locator('option:checked').textContent(), /Claude（推荐）/);
-    await page.getByText('你有：Claude、Gemini、DeepSeek').waitFor();   // ① collapses to one line once saved
-    await select('review').selectOption('deepseek');
-    await page.locator('.role[data-role="review"] select').evaluate(s => s.value === 'deepseek');
+    await page.getByText('你有：Claude、ChatGPT（Codex）、Gemini、DeepSeek').waitFor();   // ① collapses to one line once saved
+    await select('ui').selectOption('claude');   // the user's choice wins over the recommendation
+    await page.waitForFunction(() => window.superAgent.state().then(s => s.roles.find(r => r.id === 'ui').provider === 'claude'));
     await shot('3-helpers.png');
     await page.locator('#role-list').scrollIntoViewIfNeeded();
     await shot('3b-jobs.png');
@@ -145,7 +181,59 @@ read answer
     }
     keyStored = keychain;
 
-    // 6. The page has no Node access and cannot open windows or navigate away.
+    // 6. Planning: the request gets an outline written by the planning AI (fake Claude), in an empty temporary folder.
+    await page.evaluate(() => window.superAgent.setConnected('codex', true));   // Codex signed in the same way (shown above for Claude)
+    await page.getByRole('button', { name: '关闭', exact: true }).click();
+    await page.locator('.message .plan button', { hasText: '开始规划' }).click();
+    await page.getByText('还没有大纲。点下面的按钮，Claude 会根据你的需求写一份').waitFor();
+    await page.locator('#outline-start').click();
+    await page.getByText('模块 1：记一笔账').waitFor();
+    await page.getByText('大纲 · 第 1 版 · 由 Claude 整理').waitFor();
+    await page.getByText('这条不好检查，建议写得更具体').waitFor();   // "美观好用" is flagged
+    const asked = fs.readFileSync(plannerLog, 'utf8');
+    assert.match(asked, /做一个记录每天花销的小工具/);   // the request went in through stdin
+    assert.ok(!asked.match(/claude cwd:.*记账小工具/), 'the planner never runs in the project folder');
+    await shot('5-outline.png');
+
+    // You change it: rename a module and add a criterion; answer the question.
+    await page.locator('.card.module[data-index="0"] .edit-link').click();
+    await page.locator('.card.form input').first().fill('记一笔账（含删除）');
+    await page.getByRole('button', { name: '＋ 加一条标准' }).click();
+    await page.locator('.card.form .row input').last().fill('删掉一笔后，总数跟着变');
+    await page.getByRole('button', { name: '保存', exact: true }).click();
+    await page.getByText('大纲 · 第 2 版 · 你修改的').waitFor();
+    await page.getByText('模块 1：记一笔账（含删除）').waitFor();
+    await page.getByRole('button', { name: '不用，只在这台电脑上' }).click();
+    await page.getByText('大纲 · 第 3 版 · 你修改的').waitFor();
+
+    // Optional second opinion from the checking AI (fake Codex).
+    await page.getByRole('button', { name: '请 ChatGPT（Codex） 挑毛病（可选）' }).click();
+    await page.locator('.suggestion', { hasText: '“页面要美观好用”没法检查' }).waitFor();
+
+    // Let the AI tidy it up with a note.
+    await page.locator('#outline-note').fill('再加一个导出 Excel');
+    await page.getByRole('button', { name: '让 AI 按我的修改再整理一遍' }).click();
+    await page.getByText('大纲 · 第 4 版 · 由 Claude 整理').waitFor();
+    await page.getByText('模块 3：导出 Excel').waitFor();
+    assert.match(fs.readFileSync(plannerLog, 'utf8'), /再加一个导出 Excel/);
+
+    // Approve: a native confirmation (answered here by the test), then the version is frozen.
+    const dialogs = [];
+    await app.evaluate(({ dialog }) => {
+      globalThis.__asked = [];
+      dialog.showMessageBox = async (_window, options) => { globalThis.__asked.push(options.message); return { response: 0 }; };
+    });
+    await page.getByRole('button', { name: '大纲没问题，开工' }).click();
+    await page.getByText('✓ 第 4 版大纲已确认').waitFor();
+    dialogs.push(...await app.evaluate(() => globalThis.__asked));
+    assert.deepEqual(dialogs, ['按第 4 版大纲开工？']);
+    assert.equal(await page.locator('.edit-link').count(), 0);
+    assert.equal(await page.locator('#outline-bar').isVisible(), false);
+    await shot('6-approved.png');
+    await page.getByRole('button', { name: '← 返回对话' }).click();
+    await page.locator('.message .plan button', { hasText: '大纲已确认（第 4 版）' }).waitFor();
+
+    // 7. The page has no Node access and cannot open windows or navigate away.
     const locked = await page.evaluate(() => ({
       require: typeof require, process: typeof process, api: Object.keys(window.superAgent).sort(),
       opened: window.open('https://example.com') === null,
@@ -153,9 +241,9 @@ read answer
     assert.equal(locked.require, 'undefined');
     assert.equal(locked.process, 'undefined');
     assert.ok(locked.opened);
-    assert.deepEqual(locked.api, ['chooseProject', 'chooseProviders', 'closeTerminal', 'detectProviders', 'input', 'listRequests',
-      'onTerminalData', 'onTerminalExit', 'openTerminal', 'removeKey', 'resize', 'saveKey', 'setConnected', 'setRole', 'state', 'status',
-      'submitRequest']);
+    assert.deepEqual(locked.api, ['approveOutline', 'cancelPlanner', 'chooseProject', 'chooseProviders', 'closeTerminal', 'detectProviders',
+      'editOutline', 'input', 'listRequests', 'onPlannerProgress', 'onTerminalData', 'onTerminalExit', 'openTerminal', 'outlineState',
+      'removeKey', 'resize', 'runPlanner', 'saveKey', 'setConnected', 'setRole', 'state', 'status', 'submitRequest']);
     // No call returns a key: the full state the page can see carries none.
     assert.ok(!JSON.stringify(await page.evaluate(() => window.superAgent.state())).includes('sk-e2e'));
     await page.evaluate(() => { location.href = 'https://example.com'; });
@@ -173,18 +261,22 @@ read answer
     await app.close();
   }
 
-  // 7. What was stored: the request (pending), the settings; no control document, nothing in the project folder.
+  // 8. What was stored: the request (pending), the outline versions and approval, the settings; no control document, nothing in the project folder.
   const data = path.join(userData, 'data');
-  assert.deepEqual(fs.readdirSync(data), ['command-inbox.sqlite']);
+  assert.deepEqual(fs.readdirSync(data).sort(), ['command-inbox.sqlite', 'outlines.sqlite']);   // no control document
+  const outlines = execFileSync('python3', ['-c', `import sqlite3,sys,json; d=sqlite3.connect(sys.argv[1]);
+print(json.dumps([d.execute("SELECT count(*) FROM outline_versions").fetchone()[0], d.execute("SELECT version FROM outline_approvals").fetchall()]))`,
+    path.join(data, 'outlines.sqlite')]).toString();
+  assert.deepEqual(JSON.parse(outlines), [4, [[4]]]);
   const rows = execFileSync('python3', ['-c', `import sqlite3,sys,json; d=sqlite3.connect(sys.argv[1]);
 print(json.dumps(d.execute("SELECT state,count(*) FROM command_intents GROUP BY state").fetchall()))`,
     path.join(data, 'command-inbox.sqlite')]).toString();
   assert.deepEqual(JSON.parse(rows), [['pending', 1]]);
   const settings = JSON.parse(fs.readFileSync(path.join(userData, 'settings.json'), 'utf8'));
   assert.equal(settings.project, project);
-  assert.deepEqual(settings.connected, { claude: true });
-  assert.deepEqual(settings.available, ['claude', 'gemini', 'deepseek']);
-  assert.deepEqual(settings.roles, { write: 'claude', review: 'deepseek', ui: 'gemini' });
+  assert.deepEqual(settings.connected, { claude: true, codex: true });
+  assert.deepEqual(settings.available, ['claude', 'codex', 'gemini', 'deepseek']);
+  assert.deepEqual(settings.roles, { plan: 'claude', write: 'claude', review: 'codex', ui: 'claude' });
   const keysFile = path.join(userData, 'keys.json');
   if (keyStored) assert.ok(!fs.readFileSync(keysFile, 'utf8').includes('sk-e2e'), 'the key is stored encrypted only');
   else assert.equal(fs.existsSync(keysFile), false);

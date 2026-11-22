@@ -21,11 +21,12 @@ claimed, planned, sent or executed until the local approval protocol is designed
 | `src/main.js` | the main process: the window (sandboxed, no Node, no navigation, no new windows, no permissions), the list of actions the page may call (each checked), wiring |
 | `src/preload.js` | the only API the page gets (`window.superAgent`) |
 | `src/providers.js` | the 7 AI services (5 sign in to their own program, DeepSeek and GLM use an API key through OpenCode), the 3 jobs, the recommendation rule (`docs/desktop-model-recommendations.md`), detection and launches |
+| `src/planner.js` | runs the planning AI's own program non-interactively in a new empty temporary folder: constant command lines, the request only through stdin or request.md, only that provider's key, bounded output, time limit, cancel |
 | `src/secrets.js` | API keys, encrypted with Electron safeStorage (system keychain); refused where no real keychain exists; never returned to the page |
 | `src/terminals.js` | the in-app terminals (node-pty): fixed launches only, bounded input, at most 6, all closed on exit |
 | `src/backend.js` | the Python backend (`python -m super_agent.local_backend`) over stdio pipes: no port; a broken pipe fails requests instead of crashing the app |
 | `src/settings.js` | the app's own settings: the project folder, the chosen services, sign-in marks and who does which job; never a credential |
-| `src/renderer/` | the page: welcome, conversation, the "AI 助手" drawer with its terminal |
+| `src/renderer/` | the page: welcome, conversation, the outline (plan, edit, revise, second opinion, approve), the "AI 助手" drawer with its terminal |
 
 ## Entry points
 

@@ -44,6 +44,7 @@ const PROVIDERS = Object.freeze([
 ]);
 
 const ROLES = Object.freeze([
+  Object.freeze({ id: 'plan', name: '做规划' }),
   Object.freeze({ id: 'write', name: '写代码' }),
   Object.freeze({ id: 'review', name: '检查代码' }),
   Object.freeze({ id: 'ui', name: '看界面效果' }),
@@ -52,12 +53,20 @@ const ROLES = Object.freeze([
 // Recommendation order per role, from public rankings of Sep-Nov 2026 (docs/desktop-model-recommendations.md). The top coding models
 // score within a few points of each other, so this is a hint, never a rule; the user decides.
 const RANKING = Object.freeze({
+  plan: ['claude', 'codex', 'gemini', 'deepseek', 'glm', 'kimi', 'grok'],
   write: ['claude', 'codex', 'deepseek', 'grok', 'glm', 'kimi', 'gemini'],
   review: ['codex', 'claude', 'gemini', 'grok', 'deepseek', 'glm', 'kimi'],
   ui: ['gemini', 'claude', 'codex', 'kimi', 'grok', 'deepseek', 'glm'],
 });
 
 const REASONS = Object.freeze({
+  plan: {
+    claude: '理解需求、拆分模块、写清验收标准，在近期公开排名里最强',
+    codex: '推理和写代码的公开排名紧随第一',
+    gemini: '推理能力强',
+    deepseek: '推理能力强，费用低',
+    glm: '推理能力强，费用低',
+  },
   write: {
     claude: '在近期写代码和做网页的公开排名里都在最前面',
     codex: '写代码的公开排名紧随第一',
@@ -105,7 +114,9 @@ function recommend(available) {
     reviewReason = '你只有这一个，所以它会检查自己写的代码；有第二个时建议换成另一个';
   }
   const ui = pick(RANKING.ui, id => provider(id).vision === true);
+  const plan = pick(RANKING.plan, () => true);
   return {
+    plan: plan && { provider: plan, reason: REASONS.plan[plan] || '在你已有的里面最适合做规划' },
     write: write && { provider: write, reason: REASONS.write[write] || '在你已有的里面最适合写代码' },
     review: review && { provider: review, reason: reviewReason },
     ui: ui ? { provider: ui, reason: REASONS.ui[ui] || '能看图' }
@@ -164,17 +175,24 @@ async function detectNpm(options = {}) {
 
 // What a terminal for this provider runs. 'connect' starts the coding program; for an API-key provider that is OpenCode with only
 // this provider's key in its environment (`secret`, from the keychain; never written anywhere).
-function launch(id, kind, { secret = null, env = process.env, platform = process.platform } = {}) {
+// The environment for this provider's program: every provider's key removed, then only this one's added (API-key providers).
+function childEnv(id, secret, env = process.env) {
   const p = provider(id);
-  if (kind === 'install') return { ...shellFor(installOf(id), { platform, env }), env: { ...env } };
-  if (kind !== 'connect') throw new Error('unknown terminal kind');
-  const childEnv = { ...env };
-  for (const other of PROVIDERS) if (other.keyVar) delete childEnv[other.keyVar];   // only the chosen key, never a stray one
+  const result = { ...env };
+  for (const other of PROVIDERS) if (other.keyVar) delete result[other.keyVar];   // only the chosen key, never a stray one
   if (p.method === 'apikey') {
     if (typeof secret !== 'string' || !secret) throw new Error('missing key');
-    childEnv[p.keyVar] = secret;
+    result[p.keyVar] = secret;
   }
-  return { ...shellFor(commandOf(id), { platform, env }), env: childEnv };
+  return result;
 }
 
-module.exports = { PROVIDERS, ROLES, RANKING, OPENCODE, provider, role, recommend, detect, detectNpm, launch, shellFor, commandOf, installOf };
+function launch(id, kind, { secret = null, env = process.env, platform = process.platform } = {}) {
+  provider(id);
+  if (kind === 'install') return { ...shellFor(installOf(id), { platform, env }), env: { ...env } };
+  if (kind !== 'connect') throw new Error('unknown terminal kind');
+  return { ...shellFor(commandOf(id), { platform, env }), env: childEnv(id, secret, env) };
+}
+
+module.exports = { PROVIDERS, ROLES, RANKING, OPENCODE, provider, role, recommend, detect, detectNpm, launch, childEnv, shellFor, commandOf,
+  installOf };

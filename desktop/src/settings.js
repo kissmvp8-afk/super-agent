@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const PROVIDER_IDS = new Set(['claude', 'codex', 'gemini', 'kimi', 'grok', 'deepseek', 'glm']);
-const ROLE_IDS = ['write', 'review', 'ui'];
+const ROLE_IDS = ['plan', 'write', 'review', 'ui'];
 
 class Settings {
   constructor(file) {

@@ -1,0 +1,216 @@
+"""Outlines for the desktop planning step: the ledger, the prompts, parsing the AI's answer, and the backend actions. Synthetic only."""
+import copy
+import json
+import os
+from pathlib import Path
+import tempfile
+import unittest
+
+from super_agent import local_planner
+from super_agent.local_backend import handle
+from super_agent.local_channel import LocalChannel
+from super_agent.outline_plans import OutlineError, OutlineLedger, fingerprint, validate, vague_criteria
+
+GOOD = {
+    'goal': '一个记录每天花销的小工具，能按月份看总数。',
+    'modules': [
+        {'name': '记一笔账', 'what': '填日期、金额、用途，点保存就记下来。',
+         'criteria': [{'text': '填好后保存，关掉再打开还在', 'check': 'auto'}, {'text': '手机上也能顺手填', 'check': 'person'}]},
+        {'name': '按月看总数', 'what': '选一个月，显示这个月一共花了多少。',
+         'criteria': [{'text': '选 11 月，总数和手算的一致', 'check': 'auto'}, {'text': '页面一眼能看清总数', 'check': 'screenshot'}]},
+    ],
+    'questions': [{'text': '要不要在几台设备之间同步？', 'options': ['不用', '要'], 'answer': None}],
+}
+
+
+def wrapped(value, start=local_planner.OUTLINE_START, end=local_planner.OUTLINE_END, before='好的，大纲如下：', after='\n以上。'):
+    return '%s\n%s\n%s\n%s%s' % (before, start, json.dumps(value, ensure_ascii=False), end, after)
+
+
+class ValidationTests(unittest.TestCase):
+    def test_a_good_outline_is_kept_in_one_canonical_shape(self):
+        clean = validate(GOOD)
+        self.assertEqual(clean['modules'][1]['criteria'][1]['check'], 'screenshot')
+        self.assertEqual(fingerprint(clean), fingerprint(validate(json.loads(json.dumps(GOOD)))))
+        spaced = copy.deepcopy(GOOD)
+        spaced['goal'] = '  ' + GOOD['goal'] + '  '
+        self.assertEqual(validate(spaced)['goal'], GOOD['goal'])
+
+    def test_every_malformed_outline_is_refused_with_a_plain_reason(self):
+        def changed(fn):
+            value = copy.deepcopy(GOOD)
+            fn(value)
+            return value
+        cases = {
+            'no modules': changed(lambda v: v.update(modules=[])),
+            'extra key': changed(lambda v: v.update(price=3)),
+            'no goal': changed(lambda v: v.pop('goal')),
+            'empty name': changed(lambda v: v['modules'][0].update(name=' ')),
+            'duplicate module': changed(lambda v: v['modules'].append(copy.deepcopy(v['modules'][0]))),
+            'no criteria': changed(lambda v: v['modules'][0].update(criteria=[])),
+            'unknown check': changed(lambda v: v['modules'][0]['criteria'][0].update(check='magic')),
+            'one option': changed(lambda v: v['questions'][0].update(options=['只有一个'])),
+            'answer missing': changed(lambda v: v['questions'][0].pop('answer')),
+            'too long goal': changed(lambda v: v.update(goal='长' * 301)),
+            'control char': changed(lambda v: v.update(goal='a\x00b')),
+            'not a dict': ['modules'],
+            '21 modules': changed(lambda v: v.update(modules=[dict(copy.deepcopy(v['modules'][0]), name='m%d' % i) for i in range(21)])),
+        }
+        for name, value in cases.items():
+            with self.subTest(case=name), self.assertRaises(OutlineError):
+                validate(value)
+
+    def test_vague_criteria_are_pointed_out(self):
+        value = copy.deepcopy(GOOD)
+        value['modules'][0]['criteria'].append({'text': '界面要美观好用', 'check': 'person'})
+        self.assertEqual(vague_criteria(validate(value)), [('记一笔账', '界面要美观好用')])
+
+
+class LedgerTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.ledger = OutlineLedger(Path(self.tmp.name) / 'outlines.sqlite')
+        self.addCleanup(self.ledger.close)
+
+    def test_versions_critiques_and_an_approval_that_freezes_exactly_one_version(self):
+        first = self.ledger.add_version('r1', GOOD, author='ai', provider='claude')
+        self.assertEqual((first['version'], first['author']), (1, 'ai'))
+        edited = copy.deepcopy(GOOD)
+        edited['questions'][0]['answer'] = '不用'
+        second = self.ledger.add_version('r1', edited, author='user')
+        self.assertEqual(second['version'], 2)
+        self.ledger.add_critique('r1', 2, {'suggestions': [{'about': '模块 1', 'problem': '没写删除', 'suggestion': '加一条'}]},
+                                 provider='codex')
+        summary = self.ledger.summary('r1')
+        self.assertEqual((summary['versions'], summary['critique']['provider'], summary['approval']), (2, 'codex', None))
+        with self.assertRaises(OutlineError):   # an older version, or a wrong fingerprint, is never approved
+            self.ledger.approve('r1', 1, first['digest'])
+        with self.assertRaises(OutlineError):
+            self.ledger.approve('r1', 2, '0' * 64)
+        approval = self.ledger.approve('r1', 2, second['digest'])
+        self.assertEqual((approval['version'], approval['digest']), (2, second['digest']))
+        with self.assertRaises(OutlineError):   # frozen: no new version, no second approval
+            self.ledger.add_version('r1', GOOD, author='user')
+        with self.assertRaises(OutlineError):
+            self.ledger.approve('r1', 2, second['digest'])
+        self.assertEqual(self.ledger.version('r1', 1)['outline'], validate(GOOD))   # history stays
+
+    def test_unanswered_questions_block_the_approval(self):
+        first = self.ledger.add_version('r2', GOOD, author='ai', provider='claude')
+        with self.assertRaises(OutlineError) as refused:
+            self.ledger.approve('r2', 1, first['digest'])
+        self.assertIn('还有问题没有回答', str(refused.exception))
+
+    def test_requests_are_separate(self):
+        self.ledger.add_version('a', GOOD, author='ai', provider='claude')
+        self.assertIsNone(self.ledger.version('b'))
+        self.assertEqual(self.ledger.summary('b'), {'latest': None, 'versions': 0, 'approval': None, 'critique': None})
+
+
+class PlannerTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.folder = Path(self.tmp.name)
+
+    def test_the_draft_prompt_has_the_request_the_rules_the_markers_and_file_names_only(self):
+        (self.folder / 'notes.txt').write_text('SECRET CONTENT')
+        (self.folder / '.git').mkdir()
+        (self.folder / '.git' / 'config').write_text('x')
+        (self.folder / 'node_modules').mkdir()
+        (self.folder / 'node_modules' / 'x.js').write_text('x')
+        prompt = local_planner.draft_prompt('做一个记账小工具', str(self.folder))
+        self.assertIn('做一个记账小工具', prompt)
+        self.assertIn('- notes.txt', prompt)
+        self.assertNotIn('SECRET CONTENT', prompt)   # names only, never contents
+        self.assertNotIn('.git', prompt.split('规则')[0])
+        self.assertNotIn('x.js', prompt)
+        self.assertIn(local_planner.OUTLINE_START, prompt)
+        self.assertIn('不要修改、创建或删除任何文件', prompt)
+        empty = self.folder / 'empty'
+        empty.mkdir()
+        self.assertIn('项目文件夹是空的', local_planner.draft_prompt('x', str(empty)))
+
+    def test_revise_and_critique_prompts_carry_the_current_outline(self):
+        edited = copy.deepcopy(GOOD)
+        edited['questions'][0]['answer'] = '不用'
+        revise = local_planner.revise_prompt('做一个记账小工具', str(self.folder), edited, '再加一个导出')
+        self.assertIn('"answer":"不用"', revise)
+        self.assertIn('再加一个导出', revise)
+        critique = local_planner.critique_prompt('做一个记账小工具', edited)
+        self.assertIn(local_planner.SUGGESTIONS_START, critique)
+
+    def test_the_answer_is_taken_only_from_between_the_markers_and_never_repaired(self):
+        self.assertEqual(local_planner.parse_outline(wrapped(GOOD)), validate(GOOD))
+        twice = wrapped({'goal': '旧的'}) + '\n' + wrapped(GOOD)   # the last block counts
+        self.assertEqual(local_planner.parse_outline(twice)['goal'], GOOD['goal'])
+        for bad in ['没有标记 ' + json.dumps(GOOD, ensure_ascii=False),
+                    local_planner.OUTLINE_START + '\n{"goal": "x", "goal": "y", "modules": []}\n' + local_planner.OUTLINE_END,
+                    local_planner.OUTLINE_START + '\n{broken\n' + local_planner.OUTLINE_END,
+                    local_planner.OUTLINE_START + '\n{"goal": NaN}\n' + local_planner.OUTLINE_END,
+                    wrapped({'goal': 'x', 'modules': []}), None, 'x' * (local_planner.MAX_OUTPUT + 1)]:
+            with self.subTest(bad=str(bad)[:40]), self.assertRaises(OutlineError):
+                local_planner.parse_outline(bad)
+        suggestions = {'suggestions': [{'about': '模块 2', 'problem': '没说按用途分', 'suggestion': '加一条标准'}]}
+        self.assertEqual(local_planner.parse_suggestions(wrapped(suggestions, local_planner.SUGGESTIONS_START,
+                                                                 local_planner.SUGGESTIONS_END)), suggestions)
+
+
+class BackendOutlineTests(unittest.TestCase):
+    def setUp(self):
+        self.addCleanup(os.umask, os.umask(0o077))
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        root = Path(self.tmp.name)
+        self.folder = root / 'project'
+        self.folder.mkdir()
+        self.other = root / 'other'
+        self.other.mkdir()
+        self.channel = LocalChannel(str(root / 'data'))
+        self.request = self.channel.submit(str(self.folder), '做一个记账小工具')['id']
+        self.n = 0
+
+    def call(self, method, **params):
+        self.n += 1
+        reply = handle(self.channel, {'id': self.n, 'method': method, 'params': params})
+        if 'error' in reply:
+            raise OutlineError(reply['error']['message'])
+        return reply['result']
+
+    def test_draft_edit_critique_and_approve_through_the_backend(self):
+        folder = str(self.folder)
+        prompt = self.call('outline.prompt', folder=folder, request=self.request, kind='draft')['prompt']
+        self.assertIn('做一个记账小工具', prompt)
+        first = self.call('outline.store', folder=folder, request=self.request, kind='draft', provider='claude', output=wrapped(GOOD))
+        self.assertEqual(first['version'], 1)
+        listed = self.call('request.list', folder=folder)
+        self.assertEqual(listed[0]['outline'], {'versions': 1, 'approved': False})
+        edited = copy.deepcopy(first['outline'])
+        edited['questions'][0]['answer'] = '不用'
+        second = self.call('outline.edit', folder=folder, request=self.request, outline=edited)
+        revise = self.call('outline.prompt', folder=folder, request=self.request, kind='revise', note='加导出')
+        self.assertEqual(revise['version'], 2)
+        critique = self.call('outline.prompt', folder=folder, request=self.request, kind='critique')
+        self.call('outline.store', folder=folder, request=self.request, kind='critique', provider='codex', version=critique['version'],
+                  output=wrapped({'suggestions': []}, local_planner.SUGGESTIONS_START, local_planner.SUGGESTIONS_END))
+        approval = self.call('outline.approve', folder=folder, request=self.request, version=2, digest=second['digest'])
+        self.assertEqual(approval['version'], 2)
+        self.assertEqual(self.call('request.list', folder=folder)[0]['outline'], {'versions': 2, 'approved': True})
+        self.assertFalse((Path(self.channel.data_dir) / 'control').exists())   # planning never writes a control document
+
+    def test_a_request_of_another_project_or_an_unknown_one_is_not_found(self):
+        with self.assertRaises(OutlineError) as refused:
+            self.call('outline.state', folder=str(self.other), request=self.request)
+        self.assertIn('找不到这条需求', str(refused.exception))
+        with self.assertRaises(OutlineError):
+            self.call('outline.state', folder=str(self.folder), request='nope')
+
+    def test_a_bad_answer_from_the_ai_is_refused_and_stores_nothing(self):
+        with self.assertRaises(OutlineError):
+            self.call('outline.store', folder=str(self.folder), request=self.request, kind='draft', provider='claude', output='我写不出来')
+        self.assertEqual(self.call('outline.state', folder=str(self.folder), request=self.request)['versions'], 0)
+
+
+if __name__ == '__main__':
+    unittest.main()

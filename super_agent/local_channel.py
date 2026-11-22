@@ -149,6 +149,15 @@ class LocalChannel:
         return [{'id': r['command_id'], 'text': r['text'], 'state': r['state'], 'plain': PLAIN_STATES.get(r['state'], r['state'])}
                 for r in reversed(rows)]
 
+    def request(self, folder, request_id):
+        """One request of this project, or LocalChannelError (a request of another project is not found)."""
+        if type(request_id) is not str or not request_id or len(request_id) > 256:
+            raise LocalChannelError('找不到这条需求')
+        for item in self.requests(folder, limit=10000):
+            if item['id'] == request_id:
+                return item
+        raise LocalChannelError('找不到这条需求')
+
     def status(self):
         """The control state in plain words. With every code gate off (as shipped) the work is always paused."""
         try:

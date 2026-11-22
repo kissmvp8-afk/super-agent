@@ -41,6 +41,34 @@
         </div>
       </form>
     </section>
+    <section id="outline" class="outline" hidden>
+      <div class="outline-head">
+        <button id="outline-back" class="link">← 返回对话</button>
+        <span id="outline-meta" class="note"></span>
+      </div>
+      <div class="card request-echo"><div class="tag">你的需求</div><div id="outline-request" class="text"></div></div>
+      <div id="outline-empty" class="card" hidden>
+        <p id="outline-empty-text" class="muted"></p>
+        <button id="outline-start" class="primary">开始规划</button>
+      </div>
+      <div id="outline-running" class="card running" hidden>
+        <span id="outline-running-text">正在规划……通常需要一到几分钟。</span>
+        <button id="outline-log-toggle" class="link">查看过程</button>
+        <button id="outline-cancel" class="link">取消</button>
+        <pre id="outline-log" class="log" hidden></pre>
+      </div>
+      <p id="outline-error" class="error" role="alert"></p>
+      <div id="outline-body" class="outline-body"></div>
+      <div id="outline-approved" class="card approved" hidden></div>
+      <div id="outline-bar" class="outline-bar" hidden>
+        <textarea id="outline-note" rows="2" maxlength="2000" placeholder="还想补充什么？（可以不填）"></textarea>
+        <div class="outline-buttons">
+          <button id="outline-critique" class="secondary"></button>
+          <button id="outline-revise" class="secondary">让 AI 按我的修改再整理一遍</button>
+          <button id="outline-approve" class="primary">大纲没问题，开工</button>
+        </div>
+      </div>
+    </section>
   </main>
 
   <aside id="helpers" class="drawer" hidden aria-label="AI 助手">

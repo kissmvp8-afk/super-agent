@@ -57,7 +57,8 @@ test('launches: login shell on Unix, cmd.exe on Windows; an API key goes only in
 
 test('recommendations: best available per job, a different checker when possible, only image-capable for screens', () => {
   const all = providers.recommend(providers.PROVIDERS.map(p => p.id));
-  assert.deepEqual([all.write.provider, all.review.provider, all.ui.provider], ['claude', 'codex', 'gemini']);
+  assert.deepEqual([all.plan.provider, all.write.provider, all.review.provider, all.ui.provider], ['claude', 'claude', 'codex', 'gemini']);
+  assert.equal(providers.recommend(['deepseek', 'kimi']).plan.provider, 'deepseek');
   const cheap = providers.recommend(['deepseek', 'glm']);
   assert.deepEqual([cheap.write.provider, cheap.review.provider, cheap.ui.provider], ['deepseek', 'glm', null]);
   assert.match(cheap.ui.reason, /可以先空着/);
@@ -159,9 +160,9 @@ test('settings keep the project, the chosen services, sign-in marks and jobs; ne
     assert.throws(() => settings.setAvailable(['evil']), /unknown provider/);
     const again = new Settings(file);
     assert.deepEqual([again.project, again.available, again.connected('claude'), again.roles],
-      ['/some/folder', ['claude', 'glm'], true, { write: 'claude', review: 'glm', ui: null }]);
+      ['/some/folder', ['claude', 'glm'], true, { plan: null, write: 'claude', review: 'glm', ui: null }]);
     again.setAvailable(['claude']);   // a job held by a service no longer chosen is cleared
-    assert.deepEqual(again.roles, { write: 'claude', review: null, ui: null });
+    assert.deepEqual(again.roles, { plan: null, write: 'claude', review: null, ui: null });
     fs.writeFileSync(file, JSON.stringify({ project: 'relative', available: ['claude', 'x'], connected: { claude: 'yes', token: true },
       roles: { write: 'codex' }, apiKey: 'sk-should-not-survive' }));
     const cleaned = new Settings(file);
