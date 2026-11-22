@@ -117,8 +117,8 @@ async function main() {
 case "$1 $2" in
   "auth status") exit 0 ;;
   "api user") echo "alice" ;;
-  "pr create") echo "https://github.com/kissmvp8-afk/super-agent-modules/pull/7" ;;
-  "api repos/kissmvp8-afk/super-agent-modules/git/ref/heads/main") echo "${'a'.repeat(40)}" ;;
+  "pr create") echo "https://github.com/kissmvp8-afk/Yu-Gong/pull/7" ;;
+  "api repos/kissmvp8-afk/Yu-Gong/git/ref/heads/main") echo "${'a'.repeat(40)}" ;;
 esac
 exit 0
 `, { mode: 0o755 });
@@ -367,9 +367,9 @@ read answer
     await detail.locator('.agree input').check();
     await submit.click();
     await detail.getByText('已提交，等仓库主人审核：').waitFor();
-    await detail.getByText('https://github.com/kissmvp8-afk/super-agent-modules/pull/7').waitFor();
+    await detail.getByText('https://github.com/kissmvp8-afk/Yu-Gong/pull/7').waitFor();
     const shared = fs.readFileSync(plannerLog, 'utf8');
-    assert.match(shared, /gh argv: \[pr\] \[create\] \[--repo\] \[kissmvp8-afk\/super-agent-modules\]/);
+    assert.match(shared, /gh argv: \[pr\] \[create\] \[--repo\] \[kissmvp8-afk\/Yu-Gong\]/);
     assert.ok(!shared.match(/gh argv:.*(hunter2|记一笔账)/), 'nothing the user or the AI wrote is on a command line');
     await page.getByRole('button', { name: '放进我的项目文件夹' }).click();
     await page.getByText(/全部完成，已经放进你的项目文件夹（4 个文件）/).waitFor();

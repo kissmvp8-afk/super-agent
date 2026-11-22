@@ -1,17 +1,21 @@
-# super-agent-modules（公共模块库）模板
+# Yu-Gong：Super Agent 公共模块库
 
 这是 Super Agent 桌面软件“公共模块库”的仓库模板。所有用户共享这一个仓库：软件在规划前会查这里有没有能复用的现成模块，用户做好的
 模块经脱敏、本人审核后，可以提交到这里，**由仓库主人（你）审核通过后才对所有人可见**。说明见 `docs/desktop-module-library.md`。
 
 ## 怎么建（只需要做一次）
 
-1. 在 GitHub 上新建一个**公开**仓库，名字必须是 `super-agent-modules`，放在 `kissmvp8-afk` 账号下（软件里写死了这个地址：
-   `desktop/src/library.js` 的 `PUBLIC`，以后要换，改那里）。
+1. 仓库：`kissmvp8-afk/Yu-Gong`（公开，MIT 许可证）。软件里写死了这个地址：`desktop/src/library.js` 的 `PUBLIC`，以后要换，改那里。
 2. 把这个文件夹里的东西放进去：
    * `build-index.mjs`、`index.json`、`modules/.gitkeep`、本说明，放在仓库根目录；
    * `workflows/modules.yml` 放到 `.github/workflows/modules.yml`。
 3. 在仓库设置里打开 Actions；允许 GitHub Actions 推送到 main（index.json 由它在合并后自动更新）。如果你给 main 开了“必须通过合并请求”
    的保护，需要把 `github-actions` 加进例外，或者改成合并后自己运行一次 `node build-index.mjs` 再提交 index.json。
+
+## 许可证
+
+仓库是 MIT 许可证：模块一经合并，任何人都可以使用、修改和再分享。软件在分享前的页面和确认框里都会告诉用户这一点，合并请求的说明里也写明
+“提交者同意按本仓库的 MIT 许可证公开”。
 
 ## 一个模块是怎么进来的
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The public module library's index builder and checker (copy of this folder goes into the owner's `super-agent-modules` repository;
+// The public module library's index builder and checker (copy of this folder goes into the owner's `Yu-Gong` repository;
 // see README.md). No dependencies, no network.
 //
 //   node build-index.mjs            check every modules/*.json and write index.json

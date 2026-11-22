@@ -182,9 +182,9 @@ case "$1 $2" in
   "auth status") ${authed ? 'exit 0' : 'exit 1'} ;;
   "api user") echo "${login}" ;;
   "repo fork") exit 0 ;;
-  "pr create") echo "Creating pull request"; echo "https://github.com/kissmvp8-afk/super-agent-modules/pull/7" ;;
+  "pr create") echo "Creating pull request"; echo "https://github.com/kissmvp8-afk/Yu-Gong/pull/7" ;;
   "api -X") case "$3" in POST) ${refExists ? 'echo "Reference already exists" >&2; exit 1' : 'exit 0'} ;; *) exit 0 ;; esac ;;
-  "api repos/kissmvp8-afk/super-agent-modules/git/ref/heads/main") echo "${'a'.repeat(40)}" ;;
+  "api repos/kissmvp8-afk/Yu-Gong/git/ref/heads/main") echo "${'a'.repeat(40)}" ;;
 esac
 `, { mode: 0o755 });
 }
@@ -199,17 +199,17 @@ test('uploading: a pull request to the public library through GitHub\'s own prog
     const pkg = (await share.desensitize(sample({ 'src/ledger.js': b64('export const ledger = []; // 名字「星光」$(rm -rf /)\n') }))).package;
     fakeGh(bin, log);
     const result = await share.upload(pkg, { resolve, sleep: async () => {} });
-    assert.equal(result.url, 'https://github.com/kissmvp8-afk/super-agent-modules/pull/7');
+    assert.equal(result.url, 'https://github.com/kissmvp8-afk/Yu-Gong/pull/7');
     const calls = fs.readFileSync(log, 'utf8').trim().split('\n');
     const branch = 'module-' + pkg.id.slice(2);
     assert.deepEqual(calls.map(c => c.replace(/\/tmp\/[^\]]*super-agent-upload-[^/\]]*\//g, 'TMP/').replace(/\/[^\]]*super-agent-upload-[^/\]]*\//g, 'TMP/')), [
       'gh [auth] [status]',
       'gh [api] [user] [--jq] [.login]',
-      'gh [repo] [fork] [kissmvp8-afk/super-agent-modules] [--clone=false] [--remote=false]',
-      'gh [api] [repos/kissmvp8-afk/super-agent-modules/git/ref/heads/main] [--jq] [.object.sha]',
-      `gh [api] [-X] [POST] [repos/alice/super-agent-modules/git/refs] [-f] [ref=refs/heads/${branch}] [-f] [sha=${'a'.repeat(40)}]`,
-      `gh [api] [-X] [PUT] [repos/alice/super-agent-modules/contents/modules/${pkg.id}.json] [--input] [TMP/file.json]`,
-      `gh [pr] [create] [--repo] [kissmvp8-afk/super-agent-modules] [--base] [main] [--head] [alice:${branch}] [--title] [新模块 ${pkg.id}] [--body-file] [TMP/pr.md]`,
+      'gh [repo] [fork] [kissmvp8-afk/Yu-Gong] [--clone=false] [--remote=false]',
+      'gh [api] [repos/kissmvp8-afk/Yu-Gong/git/ref/heads/main] [--jq] [.object.sha]',
+      `gh [api] [-X] [POST] [repos/alice/Yu-Gong/git/refs] [-f] [ref=refs/heads/${branch}] [-f] [sha=${'a'.repeat(40)}]`,
+      `gh [api] [-X] [PUT] [repos/alice/Yu-Gong/contents/modules/${pkg.id}.json] [--input] [TMP/file.json]`,
+      `gh [pr] [create] [--repo] [kissmvp8-afk/Yu-Gong] [--base] [main] [--head] [alice:${branch}] [--title] [新模块 ${pkg.id}] [--body-file] [TMP/pr.md]`,
     ]);
     assert.ok(!calls.join('\n').includes('星光') && !calls.join('\n').includes('rm -rf'), 'nobody\'s words are on a command line');
     const sent = JSON.parse(fs.readFileSync(log + '.file.json', 'utf8'));
@@ -227,8 +227,8 @@ test('uploading: a pull request to the public library through GitHub\'s own prog
     await assert.rejects(share.upload(pkg, { resolve: async () => null }), /没有找到 GitHub 的程序/);
     fakeGh(bin, log, { login: 'bad login; rm' });
     await assert.rejects(share.upload(pkg, { resolve, sleep: async () => {} }), /没能读出你的 GitHub 账号/);
-    assert.ok(share.PR_URL.test('https://github.com/kissmvp8-afk/super-agent-modules/pull/12'));
-    assert.ok(!share.PR_URL.test('https://evil.example/kissmvp8-afk/super-agent-modules/pull/12'));
+    assert.ok(share.PR_URL.test('https://github.com/kissmvp8-afk/Yu-Gong/pull/12'));
+    assert.ok(!share.PR_URL.test('https://evil.example/kissmvp8-afk/Yu-Gong/pull/12'));
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 

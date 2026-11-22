@@ -420,7 +420,7 @@ function registerActions() {
       type: 'question', buttons: ['提交', '先不了'], defaultId: 1, cancelId: 1, noLink: true,
       message: '把「' + draft.package.name + '」提交到公共模块库？',
       detail: '提交的就是你刚才看到的脱敏后的内容（' + Object.keys(draft.package.files).length + ' 个文件），会以你的 GitHub 账号提交一个合并请求。\n'
-        + '仓库主人审核通过后，其他用户才能用到它。你的项目文件不会被改动。',
+        + '仓库主人审核通过后，它会按 MIT 许可证公开：任何人都可以使用、修改和再分享。你的项目文件不会被改动。',
     });
     if (answer.response !== 0) return { uploaded: false };
     const result = await share.upload(draft.package, { resolve: planner.resolve });

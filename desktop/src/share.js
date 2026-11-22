@@ -37,7 +37,7 @@ const RULES = [
 const REDACT_START = '<<<REDACT_JSON';
 const REDACT_END = 'REDACT_JSON>>>';
 const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/;
-const PR_URL = new RegExp('^https://github\\.com/' + PUBLIC.owner + '/' + PUBLIC.repo + '/pull/\\d+$');
+const PR_URL = new RegExp('^https://github\\.com/' + PUBLIC.owner + '/' + PUBLIC.repo + '/pull/\\d+$', 'i');   // GitHub names ignore case
 
 class ShareError extends Error {}
 
@@ -211,7 +211,7 @@ async function upload(pkg, { resolve, env = process.env, platform = process.plat
     const description = path.join(dir, 'pr.md');
     fs.writeFileSync(description, '## ' + clean.name + '\n\n' + clean.summary + '\n\n验收标准：\n' + clean.criteria.map(c => '- ' + c).join('\n')
       + '\n\n文件：\n' + Object.keys(clean.files).map(f => '- `' + f + '`').join('\n')
-      + '\n\n由 Super Agent 桌面软件提交：已自动脱敏，并经提交者本人审核。请仓库主人审核后再合并。\n');
+      + '\n\n由 Super Agent 桌面软件提交：已自动脱敏，并经提交者本人审核。提交者同意按本仓库的 MIT 许可证公开。请仓库主人审核后再合并。\n');
     const url = await run(['pr', 'create', '--repo', upstream, '--base', PUBLIC.branch, '--head', (own ? '' : login + ':') + branch,
       '--title', '新模块 ' + clean.id, '--body-file', description]);
     const last = url.split('\n').pop().trim();

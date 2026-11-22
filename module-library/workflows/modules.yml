@@ -1,4 +1,4 @@
-# Copy to .github/workflows/modules.yml in the super-agent-modules repository (see README.md).
+# Copy to .github/workflows/modules.yml in the Yu-Gong repository (see README.md).
 #   pull requests: a shared module may only ADD one file under modules/, and it must pass the checks; the owner still reviews it.
 #   main: after a merge, index.json is rebuilt and committed, so every app sees the new module.
 name: modules

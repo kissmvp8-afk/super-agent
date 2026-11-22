@@ -677,7 +677,7 @@
     }, true);
     agree.addEventListener('change', () => { send.disabled = !agree.checked; });
     const cancel = button('先不分享', 'secondary', () => { shares.delete(m.index); renderDetail(); });
-    box.append(el('div', 'note', '提交后会变成公共模块库的一个“合并请求”，仓库主人审核通过后，其他用户才能用到。需要登录 GitHub：'),
+    box.append(el('div', 'note', '提交后会变成公共模块库的一个“合并请求”，仓库主人审核通过后按 MIT 许可证公开，任何人都可以使用。需要登录 GitHub：'),
       button('登录 GitHub', 'secondary', () => openGithub()), agreeLabel, send, cancel);
     if (state.uploadError) box.append(el('div', 'error', state.uploadError));
     return box;
