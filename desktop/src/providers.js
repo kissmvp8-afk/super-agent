@@ -89,7 +89,8 @@ const REASONS = Object.freeze({
 
 // Two models per provider: "普通" modules use the first (saves quota or money), "难" modules and planning use the second
 // (docs/desktop-model-recommendations.md). Only names verified for that program are offered; null means the program's own default
-// model, and the user may type another name. Claude Code takes the aliases sonnet / opus (its --help: an alias for the latest model).
+// model. Claude Code takes the aliases sonnet / opus (its --help: an alias for the latest model). The planning AI hands modules out among
+// these (docs/desktop-planning-design.md).
 const MODELS = Object.freeze({
   claude: Object.freeze({ normal: 'sonnet', hard: 'opus',
     options: Object.freeze([['sonnet', 'Sonnet（省额度）'], ['opus', 'Opus（质量高）']]) }),
@@ -100,13 +101,19 @@ const MODELS = Object.freeze({
 });
 const LEVELS = Object.freeze(['normal', 'hard']);
 
-// The model for this provider and level: the user's own choice (settings), else the preset, else null (the program's default).
-function modelFor(id, level, chosen = {}) {
+// The preset model for this provider and level ('normal': saves quota, 'hard': higher quality; null: the program's own default).
+function modelFor(id, level) {
   provider(id);
   if (!LEVELS.includes(level)) throw new Error('unknown level');
-  const mine = chosen[id] && Object.prototype.hasOwnProperty.call(chosen[id], level) ? chosen[id][level] : undefined;
-  if (mine !== undefined) return mine;
   return MODELS[id] ? MODELS[id][level] : null;
+}
+
+// What a provider is good at, in a sentence, for the planning AI deciding who does which module.
+function strengths(id) {
+  provider(id);
+  const parts = [REASONS.write[id] && '写代码：' + REASONS.write[id], REASONS.review[id] && '检查：' + REASONS.review[id],
+    REASONS.ui[id] && '看图：' + REASONS.ui[id]].filter(Boolean);
+  return parts.length ? parts.join('；') + '。' : '';
 }
 
 const BY_ID = new Map(PROVIDERS.map(p => [p.id, p]));
@@ -216,5 +223,5 @@ function launch(id, kind, { secret = null, env = process.env, platform = process
   return { ...shellFor(commandOf(id), { platform, env }), env: childEnv(id, secret, env) };
 }
 
-module.exports = { PROVIDERS, ROLES, RANKING, OPENCODE, MODELS, LEVELS, modelFor, provider, role, recommend, detect, detectNpm, launch, childEnv, shellFor, commandOf,
+module.exports = { PROVIDERS, ROLES, RANKING, OPENCODE, MODELS, LEVELS, modelFor, strengths, provider, role, recommend, detect, detectNpm, launch, childEnv, shellFor, commandOf,
   installOf };

@@ -8,21 +8,24 @@ from super_agent import local_work
 from super_agent.local_backend import handle
 from super_agent.local_channel import LocalChannel
 from super_agent.local_work import WorkError, WorkLedger, dispatch_table, parse_result, parse_review
-from super_agent.outline_plans import fingerprint, validate
+from super_agent.outline_plans import OutlineError, fingerprint, validate
 
+# Who does each module is written in the outline: module 1 (normal) Sonnet, module 2 (hard) Opus; Codex checks both.
+DISPATCH = [{'write': {'provider': 'claude', 'model': 'sonnet'}, 'review': {'provider': 'codex', 'model': None}},
+            {'write': {'provider': 'claude', 'model': 'opus'}, 'review': {'provider': 'codex', 'model': 'gpt-x'}}]
 OUTLINE = validate({
     'goal': '一个记录每天花销的小工具。',
     'modules': [
-        {'name': '记一笔账', 'what': '填日期、金额、用途就记下来。', 'criteria': [{'text': '保存后再打开还在', 'check': 'auto'}]},
-        {'name': '按月看总数', 'what': '选一个月看总数。', 'level': 'hard',
+        {'name': '记一笔账', 'what': '填日期、金额、用途就记下来。', 'criteria': [{'text': '保存后再打开还在', 'check': 'auto'}],
+         'dispatch': DISPATCH[0], 'tech': 'saveEntry({date, amount, use}) 存进 localStorage 的 entries 数组',
+         'reuse': [{'id': 'm-0123456789abcdef', 'name': '记账表格', 'source': 'public', 'why': '表格现成'}]},
+        {'name': '按月看总数', 'what': '选一个月看总数。', 'level': 'hard', 'dispatch': DISPATCH[1],
          'criteria': [{'text': '11 月总数和手算一致', 'check': 'auto'}, {'text': '总数一眼能看清', 'check': 'screenshot'}]},
     ],
     'questions': [{'text': '要同步吗？', 'options': ['不用', '要'], 'answer': '不用'}],
+    'technical': '单页网页，原生 JavaScript，不用框架',
 })
 APPROVAL = {'version': 3, 'digest': fingerprint(OUTLINE)}
-# Who does each module, decided when the work is handed out: module 1 (normal) Sonnet, module 2 (hard) Opus; Codex checks both.
-DISPATCH = [{'write': {'provider': 'claude', 'model': 'sonnet'}, 'review': {'provider': 'codex', 'model': None}},
-            {'write': {'provider': 'claude', 'model': 'opus'}, 'review': {'provider': 'codex', 'model': 'gpt-x'}}]
 COMMIT = 'a' * 40
 T0 = 1_800_000_000.0
 
@@ -48,7 +51,7 @@ class LedgerTests(unittest.TestCase):
         self.dir.cleanup()
 
     def start(self, now=T0):
-        return self.ledger.start('r1', APPROVAL, OUTLINE, DISPATCH, now=now)
+        return self.ledger.start('r1', APPROVAL, OUTLINE, now=now)
 
     def begin(self, now=T0 + 1):
         return self.ledger.next('r1', '做一个记账小工具', now=now)
@@ -65,7 +68,7 @@ class LedgerTests(unittest.TestCase):
         changed = json.loads(json.dumps(OUTLINE))
         changed['goal'] = '别的目标'
         with self.assertRaisesRegex(WorkError, '对不上'):
-            self.ledger.start('r1', APPROVAL, changed, DISPATCH, now=T0)
+            self.ledger.start('r1', APPROVAL, changed, now=T0)
         state = self.start()
         self.assertEqual(state['grant'], {'active': True, 'expires_at': T0 + 2 * 3600, 'ended': None})
         self.assertEqual([m['state'] for m in state['modules']], ['waiting', 'waiting'])
@@ -73,7 +76,7 @@ class LedgerTests(unittest.TestCase):
         with self.assertRaisesRegex(WorkError, '正在做'):
             self.start(T0 + 10)
         with self.assertRaisesRegex(WorkError, '对不上'):   # a later start must name the same outline as the first
-            self.ledger.start('r1', {'version': 4, 'digest': fingerprint(changed)}, changed, DISPATCH, now=T0 + 3 * 3600)
+            self.ledger.start('r1', {'version': 4, 'digest': fingerprint(changed)}, changed, now=T0 + 3 * 3600)
 
     def test_no_step_begins_without_a_grant_and_each_step_goes_to_the_model_its_module_was_dispatched_to(self):
         with self.assertRaisesRegex(WorkError, '还没有开工'):
@@ -84,6 +87,10 @@ class LedgerTests(unittest.TestCase):
         self.assertIn('这次只做模块 1：记一笔账', first['prompt'])
         self.assertIn('做一个记账小工具', first['prompt'])
         self.assertIn('要同步吗？ 回答：不用', first['prompt'])
+        self.assertIn('整个项目的技术规则（必须遵守）：\n单页网页，原生 JavaScript，不用框架', first['prompt'])
+        self.assertIn('这个模块的技术要求（接口、数据格式等，必须遵守）：\nsaveEntry', first['prompt'])
+        self.assertIn('.super-agent-reuse/<编号>/', first['prompt'])
+        self.assertIn('- m-0123456789abcdef「记账表格」：表格现成', first['prompt'])
         self.assertEqual(self.begin()['action'], 'busy')   # one step at a time
         self.ledger.finish('r1', first['step'], 'ok', output=result(), commit=COMMIT, now=T0 + 2)
         check = self.begin()
@@ -96,14 +103,16 @@ class LedgerTests(unittest.TestCase):
         check = self.begin()
         self.assertEqual((check['action'], check['provider'], check['model']), ('review', 'codex', 'gpt-x'))
 
-    def test_the_dispatch_is_fixed_when_the_work_is_handed_out(self):
-        with self.assertRaisesRegex(WorkError, '每个模块都要先分好'):
-            self.ledger.start('r1', APPROVAL, OUTLINE, None, now=T0)   # the first start must say who does each module
+    def test_the_dispatch_comes_from_the_outline_and_every_module_must_be_handed_out(self):
+        missing = json.loads(json.dumps(OUTLINE))
+        missing['modules'][1]['dispatch'] = None
+        missing = validate(missing)
+        with self.assertRaisesRegex(WorkError, '模块 2「按月看总数」还没分配由谁来做'):
+            self.ledger.start('r1', {'version': 1, 'digest': fingerprint(missing)}, missing, now=T0)
         state = self.start()
         self.assertEqual([m['dispatch'] for m in state['modules']], DISPATCH)
         self.ledger.stop('r1', now=T0 + 1)
-        other = [{'write': {'provider': 'deepseek', 'model': None}, 'review': {'provider': 'glm', 'model': None}}] * 2
-        state = self.ledger.start('r1', APPROVAL, OUTLINE, other, now=T0 + 2)   # a later start changes nothing
+        state = self.start(T0 + 2)
         self.assertEqual([m['dispatch'] for m in state['modules']], DISPATCH)
         self.assertEqual(self.begin(T0 + 3)['model'], 'sonnet')
 
@@ -262,23 +271,19 @@ class ParsingTests(unittest.TestCase):
                 validate(bad)
         self.assertIn('（难度：难）', local_work.write_prompt('x', OUTLINE, 1, []))
 
-    def test_model_names_and_the_dispatch_are_checked(self):
-        self.assertEqual(dispatch_table(DISPATCH, OUTLINE), DISPATCH)
+    def test_model_names_in_the_dispatch_are_checked(self):
+        self.assertEqual(dispatch_table(OUTLINE), DISPATCH)
         for model in ['opus 5', 'a&b', '"x"', '-rf', 'x' * 81, '', 'a|b', 'a;b', '%PATH%']:
-            bad = json.loads(json.dumps(DISPATCH))
-            bad[1]['write']['model'] = model
-            with self.assertRaises(WorkError, msg=model):
-                dispatch_table(bad, OUTLINE)
-        opencode = json.loads(json.dumps(DISPATCH))
-        opencode[0]['write'] = {'provider': 'deepseek', 'model': 'zhipuai/glm-5.3'}
-        with self.assertRaisesRegex(WorkError, 'deepseek/'):   # an API-key provider's key only ever goes with its own models
-            dispatch_table(opencode, OUTLINE)
-        opencode[0]['write']['model'] = 'deepseek/deepseek-v4-flash'
-        self.assertEqual(dispatch_table(opencode, OUTLINE)[0]['write']['model'], 'deepseek/deepseek-v4-flash')
-        for bad in [None, {}, DISPATCH[:1], DISPATCH * 2, [DISPATCH[0], {'write': DISPATCH[0]['write']}],
-                    [DISPATCH[0], {'write': {'provider': 'other', 'model': None}, 'review': DISPATCH[0]['review']}]]:
-            with self.assertRaises(WorkError):
-                dispatch_table(bad, OUTLINE)
+            bad = json.loads(json.dumps(OUTLINE))
+            bad['modules'][1]['dispatch']['write']['model'] = model
+            with self.assertRaises(OutlineError, msg=model):
+                validate(bad)
+        opencode = json.loads(json.dumps(OUTLINE))
+        opencode['modules'][0]['dispatch']['write'] = {'provider': 'deepseek', 'model': 'zhipuai/glm-5.3'}
+        with self.assertRaisesRegex(OutlineError, 'deepseek/'):   # an API-key provider's key only ever goes with its own models
+            validate(opencode)
+        opencode['modules'][0]['dispatch']['write']['model'] = 'deepseek/deepseek-v4-flash'
+        self.assertEqual(dispatch_table(validate(opencode))[0]['write']['model'], 'deepseek/deepseek-v4-flash')
 
 
 class BackendTests(unittest.TestCase):
@@ -305,9 +310,7 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(error, {'message': '请先确认大纲'})
         version, _ = self.call('outline.edit', request=rid, outline=OUTLINE)
         self.call('outline.approve', request=rid, version=version['version'], digest=version['digest'])
-        _, error = self.call('work.start', request=rid)
-        self.assertEqual(error, {'message': '每个模块都要先分好由谁来做'})
-        state, error = self.call('work.start', request=rid, dispatch=DISPATCH)
+        state, error = self.call('work.start', request=rid)
         self.assertIsNone(error)
         self.assertTrue(state['grant']['active'])
         begun, _ = self.call('work.next', request=rid)

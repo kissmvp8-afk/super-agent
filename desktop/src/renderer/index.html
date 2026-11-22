@@ -60,6 +60,10 @@
       </div>
       <p id="outline-error" class="error" role="alert"></p>
       <div id="outline-body" class="outline-body"></div>
+      <div id="tech-box" class="card tech" hidden>
+        <button id="tech-toggle" class="link">查看技术细节（给 AI 看的，一般不用看）</button>
+        <div id="tech-body" hidden></div>
+      </div>
       <div id="outline-approved" class="card approved" hidden></div>
       <div id="work" class="work" hidden>
         <p id="work-closing" class="hint" hidden>正在做完当前这一步，做完就关闭软件。</p>
@@ -104,16 +108,9 @@
     </section>
 
     <section id="roles-step" class="step" hidden>
-      <h3>③ 分工</h3>
-      <p class="muted">谁来写代码、谁来检查、谁来看界面效果，你来定。标了“推荐”的是我们根据近期公开排名给的建议。</p>
+      <h3>③ 谁来做规划</h3>
+      <p class="muted">做规划的 AI 会把每个模块分给你已连接的 AI 和合适的模型，写在大纲里，你在大纲里可以改。标了“推荐”的是我们根据近期公开排名给的建议。</p>
       <ul id="role-list" class="role-list"></ul>
-    </section>
-
-    <section id="models-step" class="step" hidden>
-      <h3>④ 模型（可选）</h3>
-      <p class="muted">大纲里每个模块标了“普通”或“难”。普通的用便宜、省额度的模型，难的（以及做规划）用质量高的。确认大纲时，
-        每个模块就按这里的设置分给对应的模型，之后不变。不用改也可以。</p>
-      <ul id="model-list" class="model-list"></ul>
     </section>
 
     <div id="terminal-box" class="terminal-box" hidden>

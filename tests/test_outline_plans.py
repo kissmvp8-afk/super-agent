@@ -23,6 +23,21 @@ GOOD = {
 }
 
 
+AGENTS = [{'id': 'claude', 'name': 'Claude', 'strengths': '写代码最强',
+           'models': [{'model': 'sonnet', 'label': 'Sonnet（省额度）'}, {'model': 'opus', 'label': 'Opus（质量高）'}]},
+          {'id': 'codex', 'name': 'ChatGPT（Codex）', 'strengths': '检查时常能发现安全问题', 'models': [{'model': None, 'label': '默认模型'}]}]
+CANDIDATES = [{'id': 'm-0123456789abcdef', 'name': '记账表格', 'summary': '一张能增删改的记账表', 'source': 'public'}]
+SONNET_CODEX = {'write': {'provider': 'claude', 'model': 'sonnet'}, 'review': {'provider': 'codex', 'model': None}}
+
+
+def dispatched(outline, table=None):
+    """The outline with every module handed out (as the planning AI writes it)."""
+    value = copy.deepcopy(outline)
+    for n, module in enumerate(value['modules']):
+        module['dispatch'] = copy.deepcopy((table or [SONNET_CODEX] * len(value['modules']))[n])
+    return value
+
+
 def wrapped(value, start=local_planner.OUTLINE_START, end=local_planner.OUTLINE_END, before='好的，大纲如下：', after='\n以上。'):
     return '%s\n%s\n%s\n%s%s' % (before, start, json.dumps(value, ensure_ascii=False), end, after)
 
@@ -120,7 +135,7 @@ class PlannerTests(unittest.TestCase):
         (self.folder / '.git' / 'config').write_text('x')
         (self.folder / 'node_modules').mkdir()
         (self.folder / 'node_modules' / 'x.js').write_text('x')
-        prompt = local_planner.draft_prompt('做一个记账小工具', str(self.folder))
+        prompt = local_planner.draft_prompt('做一个记账小工具', str(self.folder), AGENTS, CANDIDATES)
         self.assertIn('做一个记账小工具', prompt)
         self.assertIn('- notes.txt', prompt)
         self.assertNotIn('SECRET CONTENT', prompt)   # names only, never contents
@@ -130,12 +145,16 @@ class PlannerTests(unittest.TestCase):
         self.assertIn('不要修改、创建或删除任何文件', prompt)
         empty = self.folder / 'empty'
         empty.mkdir()
-        self.assertIn('项目文件夹是空的', local_planner.draft_prompt('x', str(empty)))
+        self.assertIn('项目文件夹是空的', local_planner.draft_prompt('x', str(empty), AGENTS, []))
+        self.assertIn('- claude（Claude）：模型 sonnet = Sonnet（省额度）；opus = Opus（质量高）。写代码最强', prompt)
+        self.assertIn('- codex（ChatGPT（Codex））：模型 null = 默认模型。', prompt)
+        self.assertIn('- m-0123456789abcdef「记账表格」（公共模块库，source=public）：一张能增删改的记账表', prompt)
+        self.assertIn('没有找到可以复用的现成模块', local_planner.draft_prompt('x', str(empty), AGENTS, []))
 
     def test_revise_and_critique_prompts_carry_the_current_outline(self):
         edited = copy.deepcopy(GOOD)
         edited['questions'][0]['answer'] = '不用'
-        revise = local_planner.revise_prompt('做一个记账小工具', str(self.folder), edited, '再加一个导出')
+        revise = local_planner.revise_prompt('做一个记账小工具', str(self.folder), edited, AGENTS, CANDIDATES, '再加一个导出')
         self.assertIn('"answer":"不用"', revise)
         self.assertIn('再加一个导出', revise)
         critique = local_planner.critique_prompt('做一个记账小工具', edited)
@@ -155,6 +174,63 @@ class PlannerTests(unittest.TestCase):
         suggestions = {'suggestions': [{'about': '模块 2', 'problem': '没说按用途分', 'suggestion': '加一条标准'}]}
         self.assertEqual(local_planner.parse_suggestions(wrapped(suggestions, local_planner.SUGGESTIONS_START,
                                                                  local_planner.SUGGESTIONS_END)), suggestions)
+
+
+class TwoLayerTests(unittest.TestCase):
+    def test_dispatch_reuse_and_technical_details_have_one_canonical_shape(self):
+        clean = validate(GOOD)
+        self.assertEqual([(m['level'], m['reuse'], m['dispatch'], m['tech']) for m in clean['modules']], [('normal', [], None, '')] * 2)
+        self.assertEqual(clean['technical'], '')
+        full = dispatched(GOOD)
+        full['technical'] = '单页网页，数据存在浏览器 localStorage'
+        full['modules'][0]['tech'] = 'saveEntry({date, amount, use}) -> id'
+        full['modules'][0]['reuse'] = [{'id': 'm-0123456789abcdef', 'name': '记账表格', 'source': 'public', 'why': '表格现成'}]
+        self.assertEqual(validate(validate(full)), validate(full))
+        bad_cases = [
+            lambda o: o['modules'][0].update(dispatch={'write': {'provider': 'other', 'model': None}, 'review': SONNET_CODEX['review']}),
+            lambda o: o['modules'][0].update(dispatch={'write': {'provider': 'claude', 'model': 'opus 5'}, 'review': SONNET_CODEX['review']}),
+            lambda o: o['modules'][0].update(dispatch={'write': {'provider': 'deepseek', 'model': 'zhipuai/glm-5.3'}, 'review': SONNET_CODEX['review']}),
+            lambda o: o['modules'][0].update(dispatch={'write': SONNET_CODEX['write']}),
+            lambda o: o['modules'][0].update(reuse=[{'id': 'm-xyz', 'name': 'a', 'source': 'public', 'why': 'b'}]),
+            lambda o: o['modules'][0].update(reuse=[{'id': 'm-0123456789abcdef', 'name': 'a', 'source': 'github', 'why': 'b'}]),
+            lambda o: o['modules'][0].update(reuse=[{'id': 'm-0123456789abcdef', 'name': 'a', 'source': 'local', 'why': 'b'}] * 2),
+            lambda o: o['modules'][0].update(tech='x' * 2001),
+            lambda o: o.update(technical=1),
+        ]
+        for change in bad_cases:
+            value = copy.deepcopy(full)
+            change(value)
+            with self.assertRaises(OutlineError):
+                validate(value)
+
+    def test_the_ai_may_only_hand_modules_to_the_ais_offered_and_reuse_the_modules_offered(self):
+        agents, candidates = local_planner.context(AGENTS, CANDIDATES)
+        good = dispatched(GOOD)
+        good['modules'][0]['reuse'] = [{'id': 'm-0123456789abcdef', 'name': 'AI 改了名字', 'source': 'local', 'why': '现成'}]
+        checked = local_planner.check_against(validate(good), agents, candidates)
+        self.assertEqual(checked['modules'][0]['reuse'][0]['name'], '记账表格')   # the library's name and source, not the AI's
+        self.assertEqual(checked['modules'][0]['reuse'][0]['source'], 'public')
+        refused = [
+            validate(GOOD),   # not handed out
+            validate(dispatched(GOOD, [SONNET_CODEX, {'write': {'provider': 'gemini', 'model': None}, 'review': SONNET_CODEX['review']}])),
+            validate(dispatched(GOOD, [SONNET_CODEX, {'write': {'provider': 'claude', 'model': 'haiku'}, 'review': SONNET_CODEX['review']}])),
+            validate(dispatched(GOOD, [SONNET_CODEX, {'write': SONNET_CODEX['write'], 'review': {'provider': 'codex', 'model': 'gpt-x'}}])),
+        ]
+        unknown = dispatched(GOOD)
+        unknown['modules'][1]['reuse'] = [{'id': 'm-fedcba9876543210', 'name': '编的', 'source': 'public', 'why': 'x'}]
+        refused.append(validate(unknown))
+        for outline in refused:
+            with self.assertRaises(OutlineError):
+                local_planner.check_against(outline, agents, candidates)
+
+    def test_the_lists_given_to_the_planner_are_checked(self):
+        for agents in [[], None, AGENTS * 4, [dict(AGENTS[0], id='other')], [dict(AGENTS[0], models=[{'model': 'a b', 'label': 'x'}])],
+                       [AGENTS[0], AGENTS[0]], [dict(AGENTS[0], extra=1)]]:
+            with self.assertRaises(OutlineError):
+                local_planner.context(agents, [])
+        for candidates in [None, CANDIDATES * 11, [dict(CANDIDATES[0], id='x')], [dict(CANDIDATES[0], source='web')]]:
+            with self.assertRaises(OutlineError):
+                local_planner.context(AGENTS, candidates)
 
 
 class BackendOutlineTests(unittest.TestCase):
@@ -180,16 +256,20 @@ class BackendOutlineTests(unittest.TestCase):
 
     def test_draft_edit_critique_and_approve_through_the_backend(self):
         folder = str(self.folder)
-        prompt = self.call('outline.prompt', folder=folder, request=self.request, kind='draft')['prompt']
+        lists = {'agents': AGENTS, 'candidates': CANDIDATES}
+        prompt = self.call('outline.prompt', folder=folder, request=self.request, kind='draft', **lists)['prompt']
         self.assertIn('做一个记账小工具', prompt)
-        first = self.call('outline.store', folder=folder, request=self.request, kind='draft', provider='claude', output=wrapped(GOOD))
+        with self.assertRaises(OutlineError):   # not handed out: refused, nothing stored
+            self.call('outline.store', folder=folder, request=self.request, kind='draft', provider='claude', output=wrapped(GOOD), **lists)
+        first = self.call('outline.store', folder=folder, request=self.request, kind='draft', provider='claude',
+                          output=wrapped(dispatched(GOOD)), **lists)
         self.assertEqual(first['version'], 1)
         listed = self.call('request.list', folder=folder)
         self.assertEqual(listed[0]['outline'], {'versions': 1, 'approved': False})
         edited = copy.deepcopy(first['outline'])
         edited['questions'][0]['answer'] = '不用'
         second = self.call('outline.edit', folder=folder, request=self.request, outline=edited)
-        revise = self.call('outline.prompt', folder=folder, request=self.request, kind='revise', note='加导出')
+        revise = self.call('outline.prompt', folder=folder, request=self.request, kind='revise', note='加导出', **lists)
         self.assertEqual(revise['version'], 2)
         critique = self.call('outline.prompt', folder=folder, request=self.request, kind='critique')
         self.call('outline.store', folder=folder, request=self.request, kind='critique', provider='codex', version=critique['version'],
@@ -208,7 +288,8 @@ class BackendOutlineTests(unittest.TestCase):
 
     def test_a_bad_answer_from_the_ai_is_refused_and_stores_nothing(self):
         with self.assertRaises(OutlineError):
-            self.call('outline.store', folder=str(self.folder), request=self.request, kind='draft', provider='claude', output='我写不出来')
+            self.call('outline.store', folder=str(self.folder), request=self.request, kind='draft', provider='claude', output='我写不出来',
+                      agents=AGENTS, candidates=[])
         self.assertEqual(self.call('outline.state', folder=str(self.folder), request=self.request)['versions'], 0)
 
 

@@ -15,12 +15,25 @@ function playwright() {
 }
 
 const DESKTOP = path.resolve(__dirname, '..');
+const library = require('../src/library');
+
+// A module already in the public library (cached; the test never goes online): the planning AI reuses it for module 1.
+const PUBLIC_MODULE = (() => {
+  const pkg = { format: 1, name: '记账表格', summary: '一张能增删改的记账表，按月份汇总', tags: ['记账'], criteria: ['能增删改'],
+    files: { 'ledger-table.js': Buffer.from('// 现成的记账表格\n').toString('base64') } };
+  return { ...pkg, id: library.idOf(pkg) };
+})();
+// Who does each module, as the planning AI writes it: the AIs the user connected (Claude with Sonnet / Opus, Codex with its default).
+const SONNET = { write: { provider: 'claude', model: 'sonnet' }, review: { provider: 'codex', model: null } };
+const OPUS = { write: { provider: 'claude', model: 'opus' }, review: { provider: 'codex', model: null } };
+const REUSE = [{ id: PUBLIC_MODULE.id, name: '记账表格', source: 'public', why: '表格现成，直接改' }];
 
 const DRAFT = {
   goal: '一个记录每天花销的小工具，能按月份看总数。',
   modules: [
-    { name: '记一笔账', what: '填日期、金额、用途，点保存就记下来。', criteria: [{ text: '填好后保存，关掉再打开还在', check: 'auto' }] },
-    { name: '按月看总数', what: '选一个月，显示这个月一共花了多少。',
+    { name: '记一笔账', what: '填日期、金额、用途，点保存就记下来。', criteria: [{ text: '填好后保存，关掉再打开还在', check: 'auto' }],
+      dispatch: SONNET, reuse: REUSE },
+    { name: '按月看总数', what: '选一个月，显示这个月一共花了多少。', dispatch: SONNET,
       criteria: [{ text: '选 11 月，总数和手算的一致', check: 'auto' }, { text: '页面要美观好用', check: 'screenshot' }] },
   ],
   questions: [{ text: '要不要在几台设备之间同步？', options: ['不用，只在这台电脑上', '要，手机和电脑同步'], answer: null }],
@@ -28,13 +41,15 @@ const DRAFT = {
 const REVISED = {
   goal: DRAFT.goal,
   modules: [
-    { name: '记一笔账（含删除）', what: '填日期、金额、用途，点保存就记下来；记错了可以删掉。',
-      criteria: [{ text: '填好后保存，关掉再打开还在', check: 'auto' }, { text: '删掉一笔后，总数跟着变', check: 'auto' }] },
+    { name: '记一笔账（含删除）', what: '填日期、金额、用途，点保存就记下来；记错了可以删掉。', dispatch: SONNET, reuse: REUSE,
+      criteria: [{ text: '填好后保存，关掉再打开还在', check: 'auto' }, { text: '删掉一笔后，总数跟着变', check: 'auto' }],
+      tech: 'saveEntry({date, amount, use}) -> id；removeEntry(id)' },
     DRAFT.modules[1],
     { name: '导出 Excel', what: '把一个月的账导出成 Excel 文件。', criteria: [{ text: '导出的文件用 Excel 能打开，金额和页面一致', check: 'person' }],
-      level: 'hard' },
+      level: 'hard', dispatch: OPUS },
   ],
   questions: [{ text: '要不要在几台设备之间同步？', options: ['不用，只在这台电脑上', '要，手机和电脑同步'], answer: '不用，只在这台电脑上' }],
+  technical: '单页网页，原生 JavaScript；数据存在浏览器 localStorage 的 entries 数组',
 };
 const SUGGESTIONS = { suggestions: [{ about: '模块 2：按月看总数', problem: '“页面要美观好用”没法检查', suggestion: '改成“总数用大号字显示在最上面”' }] };
 
@@ -46,19 +61,24 @@ function fakeCli(bin, name, version, log, work) {
   const file = path.join(bin, name);
   const argv = `{ printf '${name} argv:'; for a in "$@"; do printf ' [%s]' "$a"; done; echo; } >> '${log}'`;
   // Non-interactive modes: log the command line, where it ran and what arrived on stdin, then answer in the marked format.
-  //   claude: planning (plan mode) or writing a module (acceptEdits: it writes moduleN.txt in its working folder);
-  //   codex: a second opinion on the outline, or checking a module (the first check of module 1 asks for a change, once).
+  //   claude: planning (plan mode) or writing a module (acceptEdits: it writes moduleN.txt in its working folder, module 1 also a
+  //           config.js with a password in it; it logs which reused modules it could read);
+  //   codex: a second opinion on the outline, checking a module (the first check of module 1 asks for a change, once), or
+  //          desensitizing a module before it is shared.
   const headless = name === 'claude'
     ? `case " $* " in *" -p "*) ${argv}; input=$(cat); { echo "claude cwd:$(pwd)"; printf '%s\n' "$input"; } >> '${log}'
   case " $* " in
     *" acceptEdits "*) n=$(printf '%s\n' "$input" | sed -n 's/^这次只做模块 \\([0-9]*\\)：.*/\\1/p')
       echo "模块 $n 做好了" > "module$n.txt"
+      if [ "$n" = "1" ]; then printf 'const password = "hunter2hunter2";\\n' > config.js; fi
+      echo "claude reuse:$(ls .super-agent-reuse 2>/dev/null | tr '\\n' ',')" >> '${log}'
       ${marked('<<<RESULT_JSON', { summary: '做好了这个模块', how_to_try: '打开页面看看' }, 'RESULT_JSON>>>')} ;;
     *) case "$input" in *做了修改*) ${marked('<<<OUTLINE_JSON', REVISED, 'OUTLINE_JSON>>>')} ;; *) ${marked('<<<OUTLINE_JSON', DRAFT, 'OUTLINE_JSON>>>')} ;; esac ;;
   esac
   exit 0 ;; esac`
     : `if [ "$1" = "exec" ]; then ${argv}; input=$(cat); { echo "codex cwd:$(pwd) files:$(ls | tr '\n' ',')"; printf '%s\n' "$input"; } >> '${log}'
   case "$input" in
+    *负责“脱敏”*) printf '<<<REDACT_JSON\n{"replacements": [{"file": "module1.txt", "find": "做好了", "replace": "完成了", "why": "演示：AI 找出的业务用语"}]}\nREDACT_JSON>>>\n' ;;
     *代码检查员*) count=$(printf '%s\n' "$input" | grep -c '（检查方式：')
       n=$(printf '%s\n' "$input" | sed -n 's/^这次只做模块 \\([0-9]*\\)：.*/\\1/p')
       items=""; i=1
@@ -91,6 +111,24 @@ async function main() {
   const plannerLog = path.join(work, 'planner.log');
   fakeCli(bin, 'claude', '9.9.9 (Claude Code, fake)', plannerLog, work);
   fakeCli(bin, 'codex', 'codex-cli 9.9.9 (fake)', plannerLog, work);
+  // A fake GitHub program for sharing: it logs its command lines and answers like the real one; nothing leaves this computer.
+  fs.writeFileSync(path.join(bin, 'gh'), `#!/bin/sh
+{ printf 'gh argv:'; for a in "$@"; do printf ' [%s]' "$a"; done; echo; } >> '${plannerLog}'
+case "$1 $2" in
+  "auth status") exit 0 ;;
+  "api user") echo "alice" ;;
+  "pr create") echo "https://github.com/kissmvp8-afk/super-agent-modules/pull/7" ;;
+  "api repos/kissmvp8-afk/super-agent-modules/git/ref/heads/main") echo "${'a'.repeat(40)}" ;;
+esac
+exit 0
+`, { mode: 0o755 });
+  // The public library as already downloaded (cached index and module), so planning can offer it without going online.
+  const cached = path.join(userData, 'catalog');
+  fs.mkdirSync(path.join(cached, 'modules'), { recursive: true });
+  const bytes = Buffer.from(JSON.stringify(PUBLIC_MODULE));
+  fs.writeFileSync(path.join(cached, 'modules', PUBLIC_MODULE.id + '.json'), bytes);
+  fs.writeFileSync(path.join(cached, 'index.json'), JSON.stringify({ format: 1, modules: [{ id: PUBLIC_MODULE.id, name: PUBLIC_MODULE.name,
+    summary: PUBLIC_MODULE.summary, tags: PUBLIC_MODULE.tags, path: 'modules/' + PUBLIC_MODULE.id + '.json', sha256: library.sha256(bytes) }] }));
   // A fake OpenCode that reports only whether (and how long) a DeepSeek key reached it, never the key itself.
   fs.writeFileSync(path.join(bin, 'opencode'), `#!/bin/sh
 if [ "$1" = "--version" ]; then echo "1.19.6 (fake)"; exit 0; fi
@@ -110,7 +148,7 @@ read answer
     cwd: DESKTOP,
     env: {
       PATH: [bin, npmDir, '/usr/bin', '/bin'].join(path.delimiter), HOME: home, SHELL: '/bin/sh', LANG: 'C.UTF-8',
-      SUPER_AGENT_USER_DATA: userData, DISPLAY: process.env.DISPLAY || '', XAUTHORITY: process.env.XAUTHORITY || '',
+      SUPER_AGENT_USER_DATA: userData, SUPER_AGENT_OFFLINE: '1', DISPLAY: process.env.DISPLAY || '', XAUTHORITY: process.env.XAUTHORITY || '',
     },
   });
   const consoleLines = [];
@@ -157,34 +195,17 @@ read answer
     await row('deepseek').locator('.pill', { hasText: '待填写 Key' }).waitFor();
     assert.equal(await row('deepseek').getAttribute('data-version'), '1.19.6 (fake)');
 
-    // ③ Jobs: the recommendation is preselected and marked; the user can change it.
+    // ③ Only who does the planning: preselected with the recommendation; everything else the planning AI hands out in the outline.
     const select = job => page.locator(`.role[data-role="${job}"] select`);
     assert.equal(await select('plan').inputValue(), 'claude');
-    assert.equal(await select('write').inputValue(), 'claude');
-    assert.equal(await select('review').inputValue(), 'codex');
-    assert.equal(await select('ui').inputValue(), 'gemini');
-    assert.match(await select('write').locator('option:checked').textContent(), /Claude（推荐）/);
+    assert.match(await select('plan').locator('option:checked').textContent(), /Claude（推荐）/);
+    assert.equal(await page.locator('.role').count(), 1);
+    assert.equal(await page.locator('#models-step').count(), 0);
     await page.getByText('你有：Claude、ChatGPT（Codex）、Gemini、DeepSeek').waitFor();   // ① collapses to one line once saved
-    await select('ui').selectOption('claude');   // the user's choice wins over the recommendation
-    await page.waitForFunction(() => window.superAgent.state().then(s => s.roles.find(r => r.id === 'ui').provider === 'claude'));
     await shot('3-helpers.png');
     await page.locator('#role-list').scrollIntoViewIfNeeded();
     await shot('3b-jobs.png');
-    // ④ Models: Claude's "普通" and "难" are preset (Sonnet / Opus); the user types a model for Codex's hard modules.
-    const modelRow = id => page.locator(`.model-row[data-id="${id}"]`);
-    assert.equal(await modelRow('claude').locator('select[data-level="normal"]').inputValue(), 'sonnet');
-    assert.equal(await modelRow('claude').locator('select[data-level="hard"]').inputValue(), 'opus');
-    assert.match(await modelRow('claude').locator('select[data-level="hard"] option:checked').textContent(), /Opus（质量高）（推荐）/);
-    assert.equal(await modelRow('codex').locator('select[data-level="hard"]').inputValue(), '__default');
-    await modelRow('codex').locator('select[data-level="hard"]').selectOption('__custom');
-    await modelRow('codex').locator('input').fill('gpt test');
-    await modelRow('codex').getByRole('button', { name: '保存' }).click();
-    await modelRow('codex').getByText('模型名称只能用字母、数字和 . _ : / -，不能有空格').waitFor();
-    await modelRow('codex').locator('input').fill('gpt-test');
-    await modelRow('codex').getByRole('button', { name: '保存' }).click();
-    await page.waitForFunction(() => window.superAgent.state().then(s => s.models.codex.hard === 'gpt-test'));
-    await page.locator('#models-step').scrollIntoViewIfNeeded();
-    await shot('3c-models.png');
+
 
     // 5. Signing in to Claude in a real terminal inside the app.
     await row('claude').getByRole('button', { name: '连接' }).click();
@@ -227,6 +248,11 @@ read answer
     assert.match(asked, /做一个记录每天花销的小工具/);   // the request went in through stdin
     assert.ok(!asked.match(/claude cwd:.*记账小工具/), 'the planner never runs in the project folder');
     assert.match(asked, /claude argv: \[--model\] \[opus\] \[-p\] \[--permission-mode\] \[plan\]/, 'planning uses the "难" model');
+    // The planning AI was told which AIs it may hand modules to (only those connected), and which existing modules may fit.
+    assert.match(asked, /- claude（Claude）：模型 sonnet = Sonnet（省额度）；opus = Opus（质量高）。/);
+    assert.match(asked, /- codex（ChatGPT（Codex））：模型 null = 默认模型。/);
+    assert.ok(!asked.match(/- gemini（Gemini）/), 'an AI that is not connected is not offered');
+    assert.match(asked, new RegExp('- ' + PUBLIC_MODULE.id + '「记账表格」（公共模块库，source=public）'));
     await shot('5-outline.png');
 
     // You change it: rename a module and add a criterion; answer the question.
@@ -250,12 +276,23 @@ read answer
     await page.getByText('大纲 · 第 4 版 · 由 Claude 整理').waitFor();
     await page.getByText('模块 3：导出 Excel').waitFor();
     assert.match(fs.readFileSync(plannerLog, 'utf8'), /再加一个导出 Excel/);
-    // Before confirming, each module shows who it will be handed to: from its difficulty and the models chosen in ④.
+    // Each module says who does it and what it reuses; the technical details are folded away.
     const whoDoes = i => page.locator(`.card.module[data-index="${i}"] .who-does`).textContent();
-    assert.equal(await whoDoes(0), '分给：Claude（Sonnet） 写，ChatGPT（Codex）（默认模型） 检查');
-    assert.equal(await whoDoes(2), '分给：Claude（Opus） 写，ChatGPT（Codex）（gpt-test） 检查');
-    await page.locator('.card.module[data-index="1"]').scrollIntoViewIfNeeded();
-    await shot('6-dispatch.png');
+    assert.match(await whoDoes(0), /^由谁来做：Claude（Sonnet） 写，ChatGPT（Codex）（默认模型） 检查/);
+    assert.match(await whoDoes(2), /^由谁来做：Claude（Opus） 写，ChatGPT（Codex）（默认模型） 检查/);
+    await page.locator('.card.module[data-index="0"] .reuse', { hasText: '复用现成模块：记账表格（公共模块库）—— 表格现成，直接改' }).waitFor();
+    assert.equal(await page.locator('#tech-body').isVisible(), false);
+    await page.getByRole('button', { name: '查看技术细节（给 AI 看的，一般不用看）' }).click();
+    await page.locator('#tech-body', { hasText: '单页网页，原生 JavaScript' }).waitFor();
+    await page.locator('#tech-body', { hasText: 'saveEntry({date, amount, use})' }).waitFor();
+    await page.getByRole('button', { name: '收起技术细节' }).click();
+    // The user changes who writes module 2: Opus instead of Sonnet (a new version, like any other change).
+    await page.locator('.card.module[data-index="1"] .who-change').click();
+    await page.locator('.who-form select').first().selectOption('claude|opus');
+    await page.locator('.who-form').getByRole('button', { name: '保存' }).click();
+    await page.getByText('大纲 · 第 5 版 · 你修改的').waitFor();
+    assert.match(await whoDoes(1), /^由谁来做：Claude（Opus） 写/);
+    await page.locator('.card.module[data-index="1"]').scrollIntoViewIfNeeded();    await shot('6-dispatch.png');
 
     // Approve: a native confirmation (answered here by the test), then the version is frozen.
     const dialogs = [];
@@ -271,15 +308,14 @@ read answer
     await page.getByRole('button', { name: '大纲没问题，开工' }).click();
     await page.locator('.tree-root').waitFor();
     const startDetail = (await app.evaluate(() => globalThis.__details))[0];
-    assert.match(startDetail, /模块 1 记一笔账（含删除）（普通）：Claude（Sonnet） 写，ChatGPT（Codex）（默认模型） 检查/);
-    assert.match(startDetail, /模块 3 导出 Excel（难）：Claude（Opus） 写，ChatGPT（Codex）（gpt-test） 检查/);
-    // The dispatch is fixed when the work is handed out: changing the settings now does not move module 3 off Opus.
-    await page.evaluate(() => window.superAgent.setModel('claude', 'hard', 'sonnet'));
+    assert.match(startDetail, /模块 1 记一笔账（含删除）（普通）：Claude（Sonnet） 写，ChatGPT（Codex）（默认模型） 检查；复用 记账表格/);
+    assert.match(startDetail, /模块 2 按月看总数（普通）：Claude（Opus） 写/);
+    assert.match(startDetail, /模块 3 导出 Excel（难）：Claude（Opus） 写，ChatGPT（Codex）（默认模型） 检查/);
 
     // 7. The work: module by module, in the app's own work copy. Module 1's first check asks for a change; module 2 has a
     // "screenshot" criterion and module 3 a "person" one, so each waits for the user.
     const branch = i => page.locator(`.branch[data-index="${i}"]`);
-    await page.locator('.tree-root', { hasText: '大纲 · 第 4 版' }).waitFor();
+    await page.locator('.tree-root', { hasText: '大纲 · 第 5 版' }).waitFor();
     await page.locator('.branch.done[data-index="0"]').waitFor();
     await page.getByText('模块 2「按月看总数」等你验收：点下面这个模块看看。').waitFor();
     assert.match(await branch(1).getAttribute('class'), /todo/);
@@ -304,7 +340,7 @@ read answer
     await page.locator('.branch.done[data-index="1"]').waitFor();
     await page.getByText('模块 3「导出 Excel」等你验收：点下面这个模块看看。').waitFor();
     await detail.getByText('模块 3：导出 Excel').waitFor();   // opened by itself: it waits for the user
-    await detail.getByText('开工时分给：Claude（Opus） 写，ChatGPT（Codex）（gpt-test） 检查').waitFor();
+    await detail.getByText('开工时分给：Claude（Opus） 写，ChatGPT（Codex）（默认模型） 检查').waitFor();
     const person = detail.locator('li[data-criterion="1"]');
     await person.getByRole('button', { name: '不通过' }).click();
     await page.getByText('请写一下哪里不行（最多 500 字）').waitFor();
@@ -316,16 +352,37 @@ read answer
     await page.getByText('✓ 全部 3 个模块都验收通过了。').waitFor();
     assert.deepEqual(fs.readdirSync(project), [], 'nothing is in the project folder before the user says so');
     await shot('9-finished.png');
+
+    // 8. Every accepted module went into the user's own library; module 1 is shared: desensitized, reviewed, confirmed, a pull request.
+    await branch(0).click();
+    await detail.getByText('这个模块已经存进你的模块库（只在这台电脑上），以后的需求可以直接复用。').waitFor();
+    await detail.getByRole('button', { name: '分享到公共模块库…' }).click();
+    await detail.getByText('config.js：1 处密码或口令已替换').waitFor();
+    await detail.getByText('module1.txt：演示：AI 找出的业务用语（ChatGPT（Codex） 找出并替换）').waitFor();
+    await detail.locator('summary', { hasText: 'config.js' }).click();
+    assert.match(await detail.locator('pre', { hasText: 'password' }).textContent(), /const password = "\[已隐藏\]";/);
+    const submit = detail.getByRole('button', { name: '提交到公共模块库' });
+    assert.equal(await submit.isDisabled(), true, 'only after the user says they looked');
+    await shot('10-share.png');
+    await detail.locator('.agree input').check();
+    await submit.click();
+    await detail.getByText('已提交，等仓库主人审核：').waitFor();
+    await detail.getByText('https://github.com/kissmvp8-afk/super-agent-modules/pull/7').waitFor();
+    const shared = fs.readFileSync(plannerLog, 'utf8');
+    assert.match(shared, /gh argv: \[pr\] \[create\] \[--repo\] \[kissmvp8-afk\/super-agent-modules\]/);
+    assert.ok(!shared.match(/gh argv:.*(hunter2|记一笔账)/), 'nothing the user or the AI wrote is on a command line');
     await page.getByRole('button', { name: '放进我的项目文件夹' }).click();
-    await page.getByText(/全部完成，已经放进你的项目文件夹（3 个文件）/).waitFor();
+    await page.getByText(/全部完成，已经放进你的项目文件夹（4 个文件）/).waitFor();
     dialogs.push(...await app.evaluate(() => globalThis.__asked));
-    assert.deepEqual(dialogs, ['按第 4 版大纲开工？', '把做好的东西放进「记账小工具」文件夹？']);
-    assert.deepEqual(fs.readdirSync(project).sort(), ['module1.txt', 'module2.txt', 'module3.txt']);
+    assert.deepEqual(dialogs, ['按第 5 版大纲开工？', '把「记一笔账（含删除）」提交到公共模块库？', '把做好的东西放进「记账小工具」文件夹？']);
+    assert.deepEqual(fs.readdirSync(project).sort(), ['config.js', 'module1.txt', 'module2.txt', 'module3.txt']);
     const runs = fs.readFileSync(plannerLog, 'utf8');
     assert.match(runs, /claude argv: \[--model\] \[sonnet\] \[-p\] \[--permission-mode\] \[acceptEdits\]/, 'normal modules: Sonnet');
-    assert.match(runs, /claude argv: \[--model\] \[opus\] \[-p\] \[--permission-mode\] \[acceptEdits\]/, 'the hard module: Opus, as dispatched');
-    assert.match(runs, /codex argv: \[exec\] \[-m\] \[gpt-test\] \[--skip-git-repo-check\] \[-s\] \[read-only\] \[-\]/, 'the user\'s own model');
+    assert.match(runs, /claude argv: \[--model\] \[opus\] \[-p\] \[--permission-mode\] \[acceptEdits\]/, 'modules 2 and 3: Opus, as dispatched');
+    assert.equal((runs.match(/claude argv: \[--model\] \[sonnet\] \[-p\] \[--permission-mode\] \[acceptEdits\]/g) || []).length, 2,
+      'only module 1 (written twice) went to Sonnet');
     assert.match(runs, /codex argv: \[exec\] \[--skip-git-repo-check\] \[-s\] \[read-only\] \[-\]/);
+    assert.match(runs, new RegExp('claude reuse:' + PUBLIC_MODULE.id + ','), 'the reused module was there to read while module 1 was written');
     assert.match(runs, /你验收时说验收标准 1 不行：打开以后金额少了一位/, 'the user\'s reason went to the writer');
     assert.ok(!runs.match(/claude cwd:.*记账小工具/), 'no AI ever ran in the project folder');
     assert.ok(!runs.match(/argv:.*记一笔账/), 'nothing from the outline is on a command line');
@@ -342,8 +399,9 @@ read answer
     assert.ok(locked.opened);
     assert.deepEqual(locked.api, ['applyWork', 'approveOutline', 'cancelPlanner', 'chooseProject', 'chooseProviders', 'closeTerminal',
       'continueWork', 'decide', 'detectProviders', 'editOutline', 'input', 'listRequests', 'onPlannerProgress', 'onTerminalData',
-      'onTerminalExit', 'onWorkClosing', 'onWorkEvent', 'openTerminal', 'outlineState', 'removeKey', 'resize', 'retryModule', 'runPlanner',
-      'saveKey', 'setConnected', 'setModel', 'setRole', 'state', 'status', 'stopWork', 'submitRequest', 'workState']);
+      'onTerminalExit', 'onWorkClosing', 'onWorkEvent', 'openLink', 'openTerminal', 'outlineState', 'removeKey', 'resize', 'retryModule',
+      'runPlanner', 'saveKey', 'setConnected', 'setRole', 'sharePrepare', 'shareUpload', 'state', 'status', 'stopWork', 'submitRequest',
+      'workState']);
     // No call returns a key: the full state the page can see carries none.
     assert.ok(!JSON.stringify(await page.evaluate(() => window.superAgent.state())).includes('sk-e2e'));
     await page.evaluate(() => { location.href = 'https://example.com'; });
@@ -373,7 +431,7 @@ print(json.dumps([d.execute("SELECT group_concat(state) FROM work_modules").fetc
   const outlines = execFileSync('python3', ['-c', `import sqlite3,sys,json; d=sqlite3.connect(sys.argv[1]);
 print(json.dumps([d.execute("SELECT count(*) FROM outline_versions").fetchone()[0], d.execute("SELECT version FROM outline_approvals").fetchall()]))`,
     path.join(data, 'outlines.sqlite')]).toString();
-  assert.deepEqual(JSON.parse(outlines), [4, [[4]]]);
+  assert.deepEqual(JSON.parse(outlines), [5, [[5]]]);
   const rows = execFileSync('python3', ['-c', `import sqlite3,sys,json; d=sqlite3.connect(sys.argv[1]);
 print(json.dumps(d.execute("SELECT state,count(*) FROM command_intents GROUP BY state").fetchall()))`,
     path.join(data, 'command-inbox.sqlite')]).toString();
@@ -382,15 +440,18 @@ print(json.dumps(d.execute("SELECT state,count(*) FROM command_intents GROUP BY 
   assert.equal(settings.project, project);
   assert.deepEqual(settings.connected, { claude: true, codex: true });
   assert.deepEqual(settings.available, ['claude', 'codex', 'gemini', 'deepseek']);
-  assert.deepEqual(settings.roles, { plan: 'claude', write: 'claude', review: 'codex', ui: 'claude' });
+  assert.deepEqual(settings.roles, { plan: 'claude', write: 'claude', review: 'codex', ui: 'gemini' });
   const keysFile = path.join(userData, 'keys.json');
   if (keyStored) assert.ok(!fs.readFileSync(keysFile, 'utf8').includes('sk-e2e'), 'the key is stored encrypted only');
   else assert.equal(fs.existsSync(keysFile), false);
-  assert.deepEqual(fs.readdirSync(project).sort(), ['module1.txt', 'module2.txt', 'module3.txt']);
-  assert.deepEqual(settings.models, { codex: { hard: 'gpt-test' }, claude: { hard: 'sonnet' } });
+  assert.deepEqual(fs.readdirSync(project).sort(), ['config.js', 'module1.txt', 'module2.txt', 'module3.txt']);
+  assert.equal(settings.models, undefined);
+  const kept = fs.readdirSync(path.join(userData, 'modules')).map(n => JSON.parse(fs.readFileSync(path.join(userData, 'modules', n), 'utf8')));
+  assert.deepEqual(kept.map(r => r.meta.module).sort(), [0, 1, 2], 'every accepted module is in the user\'s own library');
+  assert.equal(kept.filter(r => r.meta.shared).length, 1);
   const dispatched = execFileSync('python3', ['-c', `import sqlite3,sys,json; d=sqlite3.connect(sys.argv[1]);
 print(json.dumps(d.execute("SELECT write_model, review_model FROM work_modules ORDER BY idx").fetchall()))`, path.join(data, 'work.sqlite')]).toString();
-  assert.deepEqual(JSON.parse(dispatched), [['sonnet', null], ['sonnet', null], ['opus', 'gpt-test']]);
+  assert.deepEqual(JSON.parse(dispatched), [['sonnet', null], ['opus', null], ['opus', null]]);
   assert.ok(!JSON.stringify(settings).match(/token|secret|sk-/i));
   fs.rmSync(work, { recursive: true, force: true });
   console.log('e2e: ok');

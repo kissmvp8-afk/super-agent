@@ -8,6 +8,7 @@ added (a change needs a new approval flow, not a silent edit). Nothing here runs
 import hashlib
 import json
 from pathlib import Path
+import re
 import sqlite3
 import time
 
@@ -17,7 +18,14 @@ CHECKS = ('auto', 'screenshot', 'person')   # 自动检查 / 截图给你看 / �
 CHECK_WORDS = {'auto': '自动检查', 'screenshot': '截图给你看', 'person': '需要你亲自试'}
 LEVELS = ('normal', 'hard')   # 普通 / 难: which of the provider's two models does the module's work (docs/desktop-model-recommendations.md)
 LEVEL_WORDS = {'normal': '普通', 'hard': '难'}
-LIMITS = {'goal': 300, 'name': 60, 'what': 500, 'criterion': 300, 'question': 300, 'option': 80, 'answer': 300, 'notes': 1000}
+LIMITS = {'goal': 300, 'name': 60, 'what': 500, 'criterion': 300, 'question': 300, 'option': 80, 'answer': 300, 'notes': 1000,
+          'tech': 2000, 'technical': 4000, 'why': 200}
+# Who does a module (the dispatch, written into the outline by the planning AI and editable by the user): a provider and a model.
+PROVIDERS = ('claude', 'codex', 'gemini', 'kimi', 'grok', 'deepseek', 'glm')
+MODEL = re.compile(r'[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}\Z')   # a model name: no spaces or shell characters (Windows cmd.exe safe)
+OPENCODE_PREFIX = {'deepseek': 'deepseek/', 'glm': 'zhipuai/'}  # an API-key provider's model must be that provider's
+REUSE_ID = re.compile(r'm-[0-9a-f]{16}\Z')                      # a module in the module library (desktop/src/library.js)
+MAX_REUSE = 5
 MAX_MODULES, MAX_CRITERIA, MAX_QUESTIONS, MAX_SUGGESTIONS = 20, 10, 10, 10
 # Words that make a criterion impossible to check on their own; the page asks for a rewrite (a hint, not a refusal).
 VAGUE = ('好用', '美观', '漂亮', '流畅', '完善', '友好', '高效', '体验好', '易用', '优雅')
@@ -40,16 +48,61 @@ def _text(value, limit, what, *, allow_empty=False):
     return value
 
 
+def job(item):
+    """One job of a module's dispatch: {provider, model} (model None: that program's own default model)."""
+    if type(item) is not dict or set(item) != {'provider', 'model'} or item['provider'] not in PROVIDERS:
+        raise OutlineError('模块要写清由哪个 AI 来做')
+    model = item['model']
+    if model is not None:
+        if type(model) is not str or not MODEL.match(model):
+            raise OutlineError('模型名称只能用字母、数字和 . _ : / -，不能有空格')
+        prefix = OPENCODE_PREFIX.get(item['provider'])
+        if prefix and not model.startswith(prefix):
+            raise OutlineError('这一家的模型名称要以 %s 开头' % prefix)
+    return {'provider': item['provider'], 'model': model}
+
+
+def dispatch(value):
+    """A module's dispatch: {'write': job, 'review': job}, or None (not handed out yet)."""
+    if value is None:
+        return None
+    if type(value) is not dict or set(value) != {'write', 'review'}:
+        raise OutlineError('模块要写清由谁写、由谁检查')
+    return {'write': job(value['write']), 'review': job(value['review'])}
+
+
+def _reuse(value):
+    if type(value) is not list or len(value) > MAX_REUSE:
+        raise OutlineError('每个模块最多复用 %d 个现成模块' % MAX_REUSE)
+    clean, seen = [], set()
+    for item in value:
+        if type(item) is not dict or set(item) != {'id', 'name', 'source', 'why'} or type(item['id']) is not str \
+                or not REUSE_ID.match(item['id']) or item['source'] not in ('local', 'public') or item['id'] in seen:
+            raise OutlineError('复用的现成模块写得不对')
+        seen.add(item['id'])
+        clean.append({'id': item['id'], 'name': _text(item['name'], LIMITS['name'], '现成模块的名称'), 'source': item['source'],
+                      'why': _text(item['why'], LIMITS['why'], '复用的理由')})
+    return clean
+
+
+MODULE_KEYS = {'name', 'what', 'criteria', 'level', 'reuse', 'dispatch', 'tech'}
+
+
 def validate(outline):
-    """The outline in its one canonical shape, or OutlineError. Unknown keys are refused, nothing is guessed or filled in."""
-    if type(outline) is not dict or set(outline) - {'goal', 'modules', 'questions', 'notes'} or not {'goal', 'modules'} <= set(outline):
+    """The outline in its one canonical shape, or OutlineError. Unknown keys are refused, nothing is guessed.
+
+    Two layers: what the user reviews (goal, modules: what each does, how it counts as done, its difficulty, which existing modules
+    it reuses, which AI and model do it; questions) and the technical details only the AIs need (`technical` for the whole outline,
+    `tech` per module: interfaces, data formats, technology), which the app keeps folded away. Optional fields read as their defaults
+    (level normal, no reuse, not handed out, no technical details), so the canonical shape always has every field."""
+    if type(outline) is not dict or set(outline) - {'goal', 'modules', 'questions', 'notes', 'technical'} or not {'goal', 'modules'} <= set(outline):
         raise OutlineError('大纲必须有“目标”和“模块”，不能有别的内容')
     modules = outline['modules']
     if type(modules) is not list or not 1 <= len(modules) <= MAX_MODULES:
         raise OutlineError('大纲要有 1 到 %d 个模块' % MAX_MODULES)
     clean_modules, names = [], set()
     for number, module in enumerate(modules, 1):
-        if type(module) is not dict or not {'name', 'what', 'criteria'} <= set(module) <= {'name', 'what', 'criteria', 'level'}:
+        if type(module) is not dict or not {'name', 'what', 'criteria'} <= set(module) <= MODULE_KEYS:
             raise OutlineError('第 %d 个模块要写清名称、做什么、怎么算做好了' % number)
         level = module.get('level', 'normal')   # an outline written before levels existed reads as all normal
         if level not in LEVELS:
@@ -67,7 +120,8 @@ def validate(outline):
                 raise OutlineError('模块“%s”的验收标准要写明内容和检查方式' % name)
             clean_criteria.append({'text': _text(criterion['text'], LIMITS['criterion'], '验收标准'), 'check': criterion['check']})
         clean_modules.append({'name': name, 'what': _text(module['what'], LIMITS['what'], '模块说明'), 'criteria': clean_criteria,
-                              'level': level})
+                              'level': level, 'reuse': _reuse(module.get('reuse', [])), 'dispatch': dispatch(module.get('dispatch')),
+                              'tech': _text(module.get('tech', ''), LIMITS['tech'], '技术细节', allow_empty=True)})
     questions = outline.get('questions', [])
     if type(questions) is not list or len(questions) > MAX_QUESTIONS:
         raise OutlineError('问题最多 %d 个' % MAX_QUESTIONS)
@@ -84,7 +138,8 @@ def validate(outline):
             'options': [_text(option, LIMITS['option'], '选项') for option in options],
             'answer': None if answer is None else _text(answer, LIMITS['answer'], '回答'),
         })
-    result = {'goal': _text(outline['goal'], LIMITS['goal'], '目标'), 'modules': clean_modules, 'questions': clean_questions}
+    result = {'goal': _text(outline['goal'], LIMITS['goal'], '目标'), 'modules': clean_modules, 'questions': clean_questions,
+              'technical': _text(outline.get('technical', ''), LIMITS['technical'], '技术规则', allow_empty=True)}
     if 'notes' in outline:
         result['notes'] = _text(outline['notes'], LIMITS['notes'], '备注', allow_empty=True)
     return result

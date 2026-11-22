@@ -192,3 +192,11 @@ main { flex: 1; display: flex; min-height: 0; }
 .model-pick select, .model-pick input { border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px; background: var(--panel); color: var(--text); font: inherit; }
 .model-pick .note { color: var(--danger); font-size: 12px; }
 .who-does { font-size: 13px; color: var(--accent); margin-top: 6px; }
+.reuse { font-size: 13px; color: var(--ok); margin-top: 4px; }
+.who-form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; margin-top: 6px; }
+.who-form .actions { grid-column: 1 / -1; display: flex; gap: 8px; justify-content: flex-end; }
+.tech-text { white-space: pre-wrap; word-break: break-word; background: var(--bg); border-radius: 8px; padding: 8px; font-size: 12px; margin: 4px 0 8px; max-height: 320px; overflow: auto; }
+.share { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 10px; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.share-report { margin: 0; padding-left: 18px; font-size: 13px; }
+.share details { width: 100%; }
+.agree { font-size: 13px; }

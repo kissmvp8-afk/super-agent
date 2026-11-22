@@ -12,13 +12,15 @@ Methods (all of them record or read; none runs an AI, claims, sends or writes a 
     request.submit {folder, text}  -> records one development request as pending in the command inbox
     request.list   {folder}        -> the requests of that project folder, oldest first, each with its outline status
     outline.state  {folder, request}                      -> latest outline version, version count, second opinion, approval
-    outline.prompt {folder, request, kind[, note]}        -> the prompt for the planning AI (kind: draft, revise, critique)
-    outline.store  {folder, request, kind, provider, output} -> parse the AI's answer; a new version, or a second opinion
+    outline.prompt {folder, request, kind, agents, candidates[, note]} -> the prompt for the planning AI (kind: draft, revise,
+                                                     critique); agents: the AIs it may hand modules to; candidates: modules to reuse
+    outline.store  {folder, request, kind, provider, output, agents, candidates} -> parse the AI's answer (checked against the
+                                                     same lists); a new version, or a second opinion
     outline.edit   {folder, request, outline}             -> the user's own edit as a new version
     outline.approve {folder, request, version, digest}    -> freeze exactly that version (docs/desktop-planning-design.md)
     work.state  {folder, request}           -> the modules, their steps and acceptance, the grant (super_agent/local_work.py)
-    work.start  {folder, request, dispatch} -> a 2-hour grant bound to the approved outline (the app asks the person first); the
-                                               first one also records who does each module (fixed from then on)
+    work.start  {folder, request}           -> a 2-hour grant bound to the approved outline (the app asks the person first); the
+                                               first one also records who does each module, as the outline says
     work.stop   {folder, request, reason}   -> end the grant; a running step may finish
     work.next   {folder, request}           -> begin the next step under the grant (with its prompt and dispatched model), or why not
     work.finish {folder, request, step, outcome[, output, commit, message]} -> the result of a step
@@ -100,7 +102,8 @@ def _outline(channel, method, params):
         if method == 'outline.prompt':
             kind = params.get('kind')
             if kind == 'draft':
-                return {'prompt': local_planner.draft_prompt(request['text'], folder)}
+                agents, candidates = local_planner.context(params.get('agents'), params.get('candidates'))
+                return {'prompt': local_planner.draft_prompt(request['text'], folder, agents, candidates)}
             latest = ledger.version(request['id'])
             if latest is None:
                 raise OutlineError('还没有大纲')
@@ -108,7 +111,9 @@ def _outline(channel, method, params):
                 note = params.get('note') or ''
                 if type(note) is not str or len(note) > 2000:
                     raise OutlineError('补充的话太长了（最多 2000 个字）')
-                return {'prompt': local_planner.revise_prompt(request['text'], folder, latest['outline'], note), 'version': latest['version']}
+                agents, candidates = local_planner.context(params.get('agents'), params.get('candidates'))
+                return {'prompt': local_planner.revise_prompt(request['text'], folder, latest['outline'], agents, candidates, note),
+                        'version': latest['version']}
             if kind == 'critique':
                 return {'prompt': local_planner.critique_prompt(request['text'], latest['outline']), 'version': latest['version']}
             raise OutlineError('不支持的操作')
@@ -117,7 +122,9 @@ def _outline(channel, method, params):
             if type(provider) is not str or not provider or len(provider) > 32:
                 raise OutlineError('不支持的操作')
             if kind in ('draft', 'revise'):
-                return ledger.add_version(request['id'], local_planner.parse_outline(output), author='ai', provider=provider)
+                agents, candidates = local_planner.context(params.get('agents'), params.get('candidates'))
+                outline = local_planner.check_against(local_planner.parse_outline(output), agents, candidates)
+                return ledger.add_version(request['id'], outline, author='ai', provider=provider)
             if kind == 'critique':
                 version = params.get('version')
                 if type(version) is not int:
@@ -150,7 +157,7 @@ def _work(channel, method, params):
                 raise OutlineError('请先确认大纲')
             version = outlines.version(rid, approval['version'])
         with _ledger(channel, WorkLedger, 'work.sqlite') as work:
-            return work.start(rid, approval, version['outline'], params.get('dispatch'))
+            return work.start(rid, approval, version['outline'])
     with _ledger(channel, WorkLedger, 'work.sqlite') as work:
         if method == 'work.state':
             return work.state(rid)

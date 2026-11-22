@@ -6,7 +6,7 @@
 // Sign-ins stay with each vendor's program; API keys stay in the system keychain (secrets.js) and only ever go into the environment
 // of the one program that needs them. No key is ever returned to the page.
 
-const { app, BrowserWindow, Menu, dialog, ipcMain, safeStorage, session } = require('electron');
+const { app, BrowserWindow, Menu, dialog, ipcMain, safeStorage, session, shell } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
@@ -19,6 +19,8 @@ const { Settings } = require('./settings');
 const { Terminals } = require('./terminals');
 const { Worker } = require('./worker');
 const { key: workKey } = require('./workspace');
+const library = require('./library');
+const share = require('./share');
 
 if (process.env.SUPER_AGENT_USER_DATA) app.setPath('userData', process.env.SUPER_AGENT_USER_DATA);   // tests and portable use
 
@@ -34,6 +36,9 @@ const planning = new Map();     // request id -> AbortController of the planning
 let worker = null;              // the one request being worked on (worker.js)
 let closing = false;            // the user closed the app while a step runs: it finishes, then the app quits
 let closeNow = false;
+let localLibrary = null;        // your module library, on this computer only (library.js)
+let catalog = null;             // the public module library, downloaded from GitHub and checked (library.js)
+const shareDrafts = new Map();  // "request/module" -> the desensitized package the user is looking at (share.js)
 
 function fromOurPage(event) {
   const frame = event.senderFrame;
@@ -74,7 +79,6 @@ function appState() {
     roles: providers.ROLES.map(r => ({ id: r.id, name: r.name, provider: settings.roles[r.id] })),
     recommendation: providers.recommend(available),
     keychain: secrets.available(),
-    models: models(),
     working: worker ? worker.current() : null,
   };
 }
@@ -83,36 +87,57 @@ function send(channel, payload) {
   if (window && !window.isDestroyed()) window.webContents.send(channel, payload);
 }
 
-function models() {
-  const chosen = settings.models;
-  const result = {};
-  for (const p of providers.PROVIDERS) {
-    const preset = providers.MODELS[p.id];
-    result[p.id] = { normal: providers.modelFor(p.id, 'normal', chosen), hard: providers.modelFor(p.id, 'hard', chosen),
-      options: preset ? preset.options.map(([value, label]) => ({ value, label })) : [],
-      recommended: preset ? { normal: preset.normal, hard: preset.hard } : { normal: null, hard: null } };
-  }
-  return result;
+// The AIs the planning AI may hand modules to: those the user has and has connected, each with the models it can use (the verified
+// presets; otherwise the program's own default) and what it is good at. The same list checks the AI's answer (local_planner).
+function agents() {
+  return providers.PROVIDERS.filter(p => settings.available.includes(p.id) && ready(p.id)).map(p => ({
+    id: p.id, name: p.name, strengths: providers.strengths(p.id),
+    models: providers.MODELS[p.id] ? providers.MODELS[p.id].options.map(([model, label]) => ({ model, label }))
+      : [{ model: null, label: '默认模型' }],
+  }));
 }
 
 function roleProvider(roleId, what) {
   const id = settings.roles[roleId];
-  if (!id) throw new Error('请先在“AI 助手 → 分工”里安排谁来' + what);
+  if (!id) throw new Error('请先在“AI 助手”里安排谁来' + what);
   if (!ready(id)) throw new Error('请先在“AI 助手”里连接 ' + providers.provider(id).name);
   return id;
 }
 
-// Who does each module: decided when the work is handed out (at the start approval), from the module's difficulty and the user's
-// settings at that moment, then recorded in the work ledger and never changed (super_agent/local_work.py dispatch_table).
-function dispatchFor(outline) {
-  const write = roleProvider('write', '写代码');
-  const review = roleProvider('review', '检查代码');
-  const chosen = settings.models;
-  return outline.modules.map(m => {
-    const level = m.level === 'hard' ? 'hard' : 'normal';
-    return { write: { provider: write, model: providers.modelFor(write, level, chosen) },
-      review: { provider: review, model: providers.modelFor(review, level, chosen) } };
+// The second opinion on an outline: preferably not the AI that wrote it (review ranking), otherwise the planner itself.
+function critic(plannerId) {
+  const have = agents().map(a => a.id);
+  return providers.RANKING.review.find(id => have.includes(id) && id !== plannerId) || plannerId;
+}
+
+// Every module of the outline must be handed out to an AI the user has connected now.
+function checkDispatch(outline) {
+  outline.modules.forEach((m, i) => {
+    if (!m.dispatch) throw new Error('模块 ' + (i + 1) + '「' + m.name + '」还没分配由谁来做，请点它的“改”分配，或让 AI 再整理一遍');
+    for (const job of [m.dispatch.write, m.dispatch.review]) {
+      if (!settings.available.includes(job.provider) || !ready(job.provider)) {
+        throw new Error('模块 ' + (i + 1) + '「' + m.name + '」分给了 ' + providers.provider(job.provider).name + '，但它还没连接；请连接它，或改一下分配');
+      }
+    }
   });
+}
+
+// Modules from your library and the public one that may fit a request (the public index is refreshed at most once an hour; when it
+// cannot be reached the cached one, or none, is used).
+async function candidatesFor(text) {
+  await catalog.refresh();
+  return library.search(text, [...localLibrary.list(), ...catalog.list()], 10);
+}
+
+async function reusePackages(ids) {
+  const out = [];
+  for (const id of ids) {
+    try {
+      const pkg = localLibrary.get(id) || await catalog.get(id);
+      if (pkg) out.push(pkg);
+    } catch { /* a module that cannot be checked is not used */ }
+  }
+  return out;
 }
 
 function whoWords(job) {
@@ -122,9 +147,10 @@ function whoWords(job) {
   return p.name + '（' + (job.model === null ? '默认模型' : option ? option[1].replace(/（.*）$/, '') : job.model) + '）';
 }
 
-function dispatchWords(outline, table) {
+function dispatchWords(outline) {
   return outline.modules.map((m, i) => '模块 ' + (i + 1) + ' ' + m.name + '（' + (m.level === 'hard' ? '难' : '普通') + '）：' +
-    whoWords(table[i].write) + ' 写，' + whoWords(table[i].review) + ' 检查').join('\n');
+    whoWords(m.dispatch.write) + ' 写，' + whoWords(m.dispatch.review) + ' 检查' +
+    (m.reuse.length ? '；复用 ' + m.reuse.map(r => r.name).join('、') : '')).join('\n');
 }
 
 function secretOf(id) {
@@ -177,14 +203,6 @@ function registerActions() {
     return appState();
   });
 
-  handle('model:set', async (id, level, model) => {
-    providers.provider(id);
-    if (level !== 'normal' && level !== 'hard') throw new Error('refused');
-    if (model !== null && model !== undefined && typeof model !== 'string') throw new Error('refused');
-    settings.setModel(id, level, model === '' ? undefined : model);
-    return appState();
-  });
-
   handle('role:set', async (roleId, providerId) => {
     providers.role(roleId);
     if (providerId !== null) providers.provider(providerId);
@@ -193,6 +211,15 @@ function registerActions() {
   });
 
   handle('terminal:open', async (id, kind, cols, rows) => {
+    if (id === 'github') {   // signing in to GitHub's own program, for sharing modules (share.js); a constant command
+      if (kind !== 'connect') throw new Error('refused');
+      const existing = terminalOf.get(id);
+      if (existing !== undefined) terminals.close(existing);
+      const { file, args } = providers.shellFor('gh auth login --web --git-protocol https');
+      const terminal = terminals.open({ file, args, cols, rows, cwd: app.getPath('home'), env: { ...process.env } });
+      terminalOf.set(id, terminal);
+      return terminal;
+    }
     const p = providers.provider(id);
     if (kind !== 'connect' && kind !== 'install') throw new Error('refused');
     if (!settings.available.includes(id)) throw new Error('refused');
@@ -239,24 +266,30 @@ function registerActions() {
   handle('outline:state', async request => {
     if (typeof request !== 'string') throw new Error('refused');
     const state = await backendCall('outline.state', { request });
-    let dispatch = null;   // a preview of who would do each module, shown on the outline before it is confirmed
-    try { if (state.latest) dispatch = dispatchFor(state.latest.outline); } catch { dispatch = null; }
-    return { ...state, running: planning.has(request), planner: settings.roles.plan, reviewer: settings.roles.review, dispatch };
+    const plan = settings.roles.plan;
+    return { ...state, running: planning.has(request), planner: plan, reviewer: plan ? critic(plan) : null, agents: agents() };
   });
 
   handle('outline:run', async (request, kind, note) => {
     if (typeof request !== 'string' || !['draft', 'revise', 'critique'].includes(kind)) throw new Error('refused');
     if (planning.has(request)) throw new Error('这条需求正在规划中，请稍等');
-    const id = kind === 'critique' ? roleProvider('review', '挑毛病（检查代码的那家）') : roleProvider('plan', '做规划');
-    const ask = await backendCall('outline.prompt', { request, kind, note: typeof note === 'string' ? note : '' });
+    const planId = roleProvider('plan', '做规划');
+    const id = kind === 'critique' ? critic(planId) : planId;
+    const lists = { agents: agents(), candidates: [] };
+    if (!lists.agents.length) throw new Error('请先在“AI 助手”里连接至少一个 AI');
+    if (kind !== 'critique') {
+      const item = (await backendCall('request.list', {})).find(r => r.id === request);
+      lists.candidates = item ? await candidatesFor(item.text).catch(() => []) : [];
+    }
+    const ask = await backendCall('outline.prompt', { request, kind, note: typeof note === 'string' ? note : '', ...lists });
     const controller = new AbortController();
     planning.set(request, controller);
     try {
       const result = await planner.run(id, ask.prompt, {
-        secret: secretOf(id), signal: controller.signal, model: providers.modelFor(id, 'hard', settings.models),
+        secret: secretOf(id), signal: controller.signal, model: providers.modelFor(id, 'hard'),
         onProgress: text => send('outline:progress', { request, text: String(text).slice(-4000) }),
       });
-      return await backendCall('outline.store', { request, kind, provider: id, output: result.tail, version: ask.version });
+      return await backendCall('outline.store', { request, kind, provider: id, output: result.tail, version: ask.version, ...lists });
     } finally {
       planning.delete(request);
     }
@@ -274,14 +307,14 @@ function registerActions() {
   });
 
   // The start approval. A native dialog: the page cannot click it, so only the person at the computer can confirm.
-  const START_RULES = '一个模块一个模块地做，每个模块按大纲里的标准验收；每个模块由谁、用哪个模型来做，现在就定下，之后不变。\n'
+  const START_RULES = '一个模块一个模块地做，每个模块按大纲里的标准验收；每个模块由上面写的 AI 和模型来做，确认后不变。\n'
     + '它们在软件自己的工作副本里做，不直接改你的项目文件夹；全部做完后，放进你的项目文件夹前会再问你。\n'
     + '这次批准管这条需求，最多 2 小时，到时再问你；随时可以点“停下”；关掉软件时会做完当前这一步再停。';
 
-  async function begin(request, dispatch) {
+  async function begin(request) {
     const project = projectInfo();
     if (!project) throw new Error('请先选择一个项目文件夹');
-    await backendCall('work.start', { request, dispatch });
+    await backendCall('work.start', { request });
     worker.begin(project.folder, request);
   }
 
@@ -289,16 +322,16 @@ function registerActions() {
     if (typeof request !== 'string') throw new Error('refused');
     const state = await backendCall('outline.state', { request });
     if (!state.latest) throw new Error('还没有大纲');
-    const dispatch = dispatchFor(state.latest.outline);   // who does each module must be arranged before anything is confirmed
+    checkDispatch(state.latest.outline);   // every module handed out to a connected AI before anything is confirmed
     if (worker.busy()) throw new Error('另一条需求正在做，请等它停下');
     const answer = await dialog.showMessageBox(window, {
       type: 'question', buttons: ['确认，按这一版开工', '再看看'], defaultId: 1, cancelId: 1, noLink: true,
       message: '按第 ' + state.latest.version + ' 版大纲开工？',
-      detail: '确认后这一版大纲就定下来了，之后的开发和验收都按它来。\n\n' + dispatchWords(state.latest.outline, dispatch) + '\n\n' + START_RULES,
+      detail: '确认后这一版大纲就定下来了，之后的开发和验收都按它来。\n\n' + dispatchWords(state.latest.outline) + '\n\n' + START_RULES,
     });
     if (answer.response !== 0) return { approved: false };
     const approval = await backendCall('outline.approve', { request, version: state.latest.version, digest: state.latest.digest });
-    await begin(request, dispatch);
+    await begin(request);
     return { approved: true, approval };
   });
 
@@ -308,7 +341,12 @@ function registerActions() {
     const live = worker.current();
     if (!live || live.request !== request) await worker.recover(request);
     const state = await backendCall('work.state', { request });
-    return state && { ...state, live: live && live.request === request ? live : null, other: Boolean(live && live.request !== request) };
+    if (!state) return null;
+    for (const m of state.modules) {   // where each accepted module is in your library, and whether it was shared
+      const saved = localLibrary.find(request, m.index);
+      m.library = saved ? { id: saved.id, shared: saved.meta.shared } : null;
+    }
+    return { ...state, live: live && live.request === request ? live : null, other: Boolean(live && live.request !== request) };
   });
 
   handle('work:start', async request => {
@@ -316,9 +354,9 @@ function registerActions() {
     const outline = await backendCall('outline.state', { request });
     if (!outline.approval) throw new Error('请先确认大纲');
     const state = await backendCall('work.state', { request });
-    // Already handed out: the recorded dispatch stays. Never started: hand it out now, from the confirmed version.
-    const dispatch = state ? null : dispatchFor(outline.latest.outline);
-    const detail = (state ? '每个模块还是由开工时定下的那家和模型来做。' : dispatchWords(outline.latest.outline, dispatch)) + '\n\n' + START_RULES;
+    const approved = (await backendCall('outline.state', { request })).latest;   // the approved version is the latest (frozen)
+    checkDispatch(approved.outline);
+    const detail = dispatchWords(approved.outline) + '\n\n' + START_RULES;
     if (worker.busy()) throw new Error(worker.current().request === request ? '这条需求正在做' : '另一条需求正在做，请等它停下');
     const done = state ? state.modules.filter(m => m.done).length : 0;
     const answer = await dialog.showMessageBox(window, {
@@ -326,7 +364,7 @@ function registerActions() {
       message: state ? '继续做这条需求？（已完成 ' + done + ' / ' + state.modules.length + ' 个模块）' : '按确认的大纲开工？', detail,
     });
     if (answer.response !== 0) return { started: false };
-    if (!state || !state.grant.active) await backendCall('work.start', { request, dispatch });
+    if (!state || !state.grant.active) await backendCall('work.start', { request });
     worker.begin(projectInfo().folder, request);
     return { started: true };
   });
@@ -355,6 +393,48 @@ function registerActions() {
     return goOn(request);
   });
 
+  // ---- sharing a module with every user (share.js, docs/desktop-module-library.md) -----------------------------------------------
+  handle('module:share-prepare', async (request, module) => {
+    if (typeof request !== 'string' || !Number.isInteger(module)) throw new Error('refused');
+    const state = await backendCall('work.state', { request });
+    const m = state && state.modules[module];
+    if (!m || !m.done) throw new Error('这个模块还没验收通过');
+    await saveAccepted(request);
+    const saved = localLibrary.find(request, module);
+    if (!saved) throw new Error('这个模块没有自己的文件，没有可以分享的');
+    const reviewer = m.dispatch.review;
+    const runAi = ready(reviewer.provider) ? async (prompt, cwd) => (await planner.run(reviewer.provider, prompt, {
+      mode: 'review', cwd, model: reviewer.model, secret: secretOf(reviewer.provider) })).tail : null;
+    const result = await share.desensitize(localLibrary.get(saved.id), { runAi });
+    shareDrafts.set(request + '/' + module, { from: saved.id, package: result.package });
+    return { name: result.package.name, summary: result.package.summary, files: share.preview(result.package),
+      dropped: result.dropped, redactions: result.redactions, ai: { ...result.ai, provider: providers.provider(reviewer.provider).name },
+      blocked: result.blocked };
+  });
+
+  handle('module:share-upload', async (request, module) => {
+    if (typeof request !== 'string' || !Number.isInteger(module)) throw new Error('refused');
+    const draft = shareDrafts.get(request + '/' + module);
+    if (!draft) throw new Error('请先看一下脱敏后的内容');
+    const answer = await dialog.showMessageBox(window, {
+      type: 'question', buttons: ['提交', '先不了'], defaultId: 1, cancelId: 1, noLink: true,
+      message: '把「' + draft.package.name + '」提交到公共模块库？',
+      detail: '提交的就是你刚才看到的脱敏后的内容（' + Object.keys(draft.package.files).length + ' 个文件），会以你的 GitHub 账号提交一个合并请求。\n'
+        + '仓库主人审核通过后，其他用户才能用到它。你的项目文件不会被改动。',
+    });
+    if (answer.response !== 0) return { uploaded: false };
+    const result = await share.upload(draft.package, { resolve: planner.resolve });
+    localLibrary.markShared(draft.from, result.url);
+    shareDrafts.delete(request + '/' + module);
+    return { uploaded: true, url: result.url };
+  });
+
+  handle('link:open', async url => {   // only the merge request of a shared module, on the public library's own GitHub page
+    if (typeof url !== 'string' || !share.PR_URL.test(url)) throw new Error('refused');
+    await shell.openExternal(url);
+    return true;
+  });
+
   // Putting the finished work into the project folder: irreversible for the user, so asked separately, listing the files.
   handle('work:apply', async request => {
     if (typeof request !== 'string') throw new Error('refused');
@@ -377,6 +457,26 @@ function registerActions() {
     await backendCall('work.applied', { request, files: result.files });
     return { applied: true, files: result.files, backedUp: Boolean(result.backup) };
   });
+}
+
+// Every accepted module goes into your library (this computer only), once: the files that module added or changed, from the
+// version before it to its last version. A failure here never stops the work.
+async function saveAccepted(request) {
+  try {
+    const state = await requireBackend().request('work.state', { folder: projectInfo().folder, request });
+    if (!state) return;
+    const outline = (await requireBackend().request('outline.state', { folder: projectInfo().folder, request })).latest.outline;
+    const ws = worker.workspace(request);
+    if (!ws.exists()) return;
+    for (const m of state.modules) {
+      if (!m.done || !m.commit || localLibrary.find(request, m.index)) continue;
+      const from = m.index === 0 ? ws.base().commit : state.modules[m.index - 1].commit;
+      if (!from) continue;
+      try {
+        localLibrary.save(await library.packageFromModule(ws, from, m.commit, outline.modules[m.index]), { request, module: m.index });
+      } catch { /* a module with no files of its own is simply not kept */ }
+    }
+  } catch { /* the library is a convenience: never let it stop the work */ }
 }
 
 // Closing while a step runs: that step finishes first, then the app quits (the page says so). Closing again asks whether to stop now,
@@ -449,9 +549,16 @@ app.whenReady().then(() => {
     if (!project) throw new Error('请先选择一个项目文件夹');
     return requireBackend().request(method, { folder: project.folder, ...params });
   };
+  localLibrary = new library.LocalLibrary(path.join(app.getPath('userData'), 'modules'));
+  // SUPER_AGENT_OFFLINE=1 (tests): the public library is never downloaded; only what is already cached is used.
+  const offline = process.env.SUPER_AGENT_OFFLINE === '1' ? { fetch: async () => { throw new Error('offline'); } } : {};
+  catalog = new library.PublicCatalog(path.join(app.getPath('userData'), 'catalog'), offline);
   worker = new Worker({
-    call, run: planner.run, workRoot: path.join(app.getPath('userData'), 'work'), secretOf,
-    onEvent: (kind, payload) => send('work:event', { kind, ...payload }),
+    call, run: planner.run, workRoot: path.join(app.getPath('userData'), 'work'), secretOf, reuse: reusePackages,
+    onEvent: (kind, payload) => {
+      if (kind === 'changed' || kind === 'paused') saveAccepted(payload.request);
+      send('work:event', { kind, ...payload });
+    },
     askAgain: async () => (await dialog.showMessageBox(window, {
       type: 'question', buttons: ['继续做 2 小时', '先停下'], defaultId: 0, cancelId: 1, noLink: true,
       message: '已经做了 2 小时，要继续吗？', detail: '继续的话，再做最多 2 小时，到时再问你。随时可以点“停下”。',

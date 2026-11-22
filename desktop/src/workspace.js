@@ -22,7 +22,7 @@ const path = require('node:path');
 
 const SKIP_DIRS = new Set(['.git', 'node_modules', '.venv', 'venv', '__pycache__', '.super-agent']);
 const SKIP_FILES = new Set(['.DS_Store', 'Thumbs.db', 'desktop.ini']);
-const EXCLUDE = ['/.super-agent-task.md', 'node_modules/', '.venv/', 'venv/', '__pycache__/', '.DS_Store'];
+const EXCLUDE = ['/.super-agent-task.md', '/.super-agent-reuse/', 'node_modules/', '.venv/', 'venv/', '__pycache__/', '.DS_Store'];
 const MAX_FILES = 20000;
 const MAX_BYTES = 500 * 1024 * 1024;
 const IDENTITY = ['-c', 'user.name=Super Agent', '-c', 'user.email=super-agent@localhost', '-c', 'commit.gpgsign=false',
@@ -150,14 +150,37 @@ class Workspace {
     }
   }
 
+  // Put the files of reused modules where the writing AI can read them (never recorded, never applied: see EXCLUDE).
+  placeReuse(packages) {
+    const root = path.join(this.files, '.super-agent-reuse');
+    fs.rmSync(root, { recursive: true, force: true });
+    for (const pkg of packages) {
+      for (const [rel, data] of Object.entries(pkg.files)) {
+        const target = path.join(root, pkg.id, ...safeRelative(rel));
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        fs.writeFileSync(target, Buffer.from(data, 'base64'), { mode: 0o600 });
+      }
+    }
+  }
+
   static discard(dir) {
     if (typeof dir === 'string' && path.basename(dir).startsWith('super-agent-check-')) fs.rmSync(dir, { recursive: true, force: true });
   }
 
   // What changed between the copy of the project and the last recorded version: [{status: 'A'|'M'|'D', path}], links refused.
   async changes() {
-    const { commit: first } = this.base();
-    const head = await this.head();
+    return this.changesBetween(this.base().commit, await this.head());
+  }
+
+  // The contents of one file in one recorded version (a Buffer).
+  async blob(commit, rel) {
+    if (!/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(String(commit)) || !safeRelative(rel)) throw new WorkspaceError('文件不对');
+    return this.git(['cat-file', 'blob', commit + ':' + rel], { buffer: true });
+  }
+
+  // What changed between two recorded versions (for example: what one module did).
+  async changesBetween(first, head) {
+    for (const c of [first, head]) if (!/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(String(c))) throw new WorkspaceError('版本不对');
     const raw = await this.git(['diff', '--no-renames', '--name-status', '-z', first, head]);
     const items = raw.split('\0').filter(Boolean);
     const list = [];
@@ -217,7 +240,7 @@ class Workspace {
     }
     for (const t of targets) {
       if (t.status === 'D') { fs.rmSync(t.target, { force: true }); continue; }
-      const data = await this.git(['cat-file', 'blob', head + ':' + t.path], { buffer: true });
+      const data = await this.blob(head, t.path);
       fs.mkdirSync(path.dirname(t.target), { recursive: true });
       const temporary = t.target + '.super-agent-new';
       fs.writeFileSync(temporary, data);

@@ -31,7 +31,9 @@ approved outline: `super_agent/local_work.py`, `docs/desktop-local-approval-desi
 | `src/secrets.js` | API keys, encrypted with Electron safeStorage (system keychain); refused where no real keychain exists; never returned to the page |
 | `src/terminals.js` | the in-app terminals (node-pty): fixed launches only, bounded input, at most 6, all closed on exit |
 | `src/backend.js` | the Python backend (`python -m super_agent.local_backend`) over stdio pipes: no port; a broken pipe fails requests instead of crashing the app |
-| `src/settings.js` | the app's own settings: the project folder, the chosen services, sign-in marks and who does which job; never a credential |
+| `src/settings.js` | the app's own settings: the project folder, the chosen services, sign-in marks and who plans; never a credential |
+| `src/library.js` | the module library: yours (this computer, every accepted module) and the public one (the owner's GitHub repository, read only, every file checked against its sha256); search for planning; packages from the work copy |
+| `src/share.js` | sharing a module: desensitize (automatic, the checking AI, automatic again), preview, upload as a pull request with GitHub's own program `gh` |
 | `src/renderer/` | the page: welcome, conversation, the outline (plan, edit, revise, second opinion, approve), the "AI 助手" drawer with its terminal |
 
 ## Entry points
@@ -44,6 +46,11 @@ approved outline: `super_agent/local_work.py`, `docs/desktop-local-approval-desi
 
 * `SUPER_AGENT_PYTHON`: the Python to run the backend with (default: `python3`/`python`; `py -3` on Windows).
 * `SUPER_AGENT_USER_DATA`: a different folder for the app's data and settings (tests, portable use).
+* `SUPER_AGENT_OFFLINE=1`: never download the public module library; use only what is cached (tests).
+
+Network: the app itself only downloads the public module library's index and modules (GET, raw.githubusercontent.com, at most once
+an hour, every module checked against its sha256). Everything else that talks to the network is a program the user signed in to: the
+AIs' own programs, and `gh` when the user shares a module.
 
 There is no switch that starts work: only the native dialogs do (see the local approval design). Work needs Git on the computer.
 

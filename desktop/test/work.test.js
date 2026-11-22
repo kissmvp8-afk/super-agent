@@ -11,7 +11,6 @@ const { test } = require('node:test');
 const planner = require('../src/planner');
 const providers = require('../src/providers');
 const { Backend, findPython, repositoryRoot } = require('../src/backend');
-const { Settings } = require('../src/settings');
 const { Worker } = require('../src/worker');
 const { Workspace, safeRelative } = require('../src/workspace');
 
@@ -20,13 +19,12 @@ const hasGit = (() => { try { execFileSync('git', ['--version']); return true; }
 
 function temp(prefix) { return fs.mkdtempSync(path.join(os.tmpdir(), prefix)); }
 
-test('model choices: the preset per level, the user\'s own choice, and names that are refused', () => {
+test('models: the presets per level, and names that are refused on the command line', () => {
   assert.equal(providers.modelFor('claude', 'normal'), 'sonnet');
   assert.equal(providers.modelFor('claude', 'hard'), 'opus');
   assert.equal(providers.modelFor('deepseek', 'normal'), 'deepseek/deepseek-v4-flash');
   assert.equal(providers.modelFor('codex', 'hard'), null);   // not verified: the program's own default
-  assert.equal(providers.modelFor('codex', 'hard', { codex: { hard: 'gpt-x' } }), 'gpt-x');
-  assert.equal(providers.modelFor('claude', 'hard', { claude: { hard: null } }), null);
+  assert.match(providers.strengths('claude'), /写代码/);
   assert.deepEqual(planner.argsFor('claude', 'write', 'opus'), ['--model', 'opus', '-p', '--permission-mode', 'acceptEdits']);
   assert.deepEqual(planner.argsFor('codex', 'review', 'gpt-x'), ['exec', '-m', 'gpt-x', '--skip-git-repo-check', '-s', 'read-only', '-']);
   assert.deepEqual(planner.argsFor('gemini', 'plan', null), planner.HEADLESS.gemini.args);
@@ -39,17 +37,6 @@ test('model choices: the preset per level, the user\'s own choice, and names tha
   for (const table of Object.values(planner.MODES)) {
     for (const [id, spec] of Object.entries(table)) for (const arg of spec.args) assert.ok(!/\s/.test(arg), id + ': ' + arg);
   }
-  const dir = temp('sa-settings-');
-  try {
-    const settings = new Settings(path.join(dir, 'settings.json'));
-    settings.setModel('claude', 'normal', 'opus');
-    settings.setModel('codex', 'hard', null);
-    assert.throws(() => settings.setModel('glm', 'hard', 'deepseek/deepseek-v4-pro'), /zhipuai\//);
-    assert.throws(() => settings.setModel('claude', 'hard', 'a b'), /模型名称/);
-    assert.deepEqual(new Settings(path.join(dir, 'settings.json')).models, { claude: { normal: 'opus' }, codex: { hard: null } });
-    settings.setModel('claude', 'normal', undefined);   // back to the recommended one
-    assert.deepEqual(new Settings(path.join(dir, 'settings.json')).models, { codex: { hard: null } });
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('paths from git that could leave the folder are refused', () => {
@@ -138,11 +125,15 @@ test('a link made in the work copy is never put into the project', { skip: !hasG
 });
 
 // ---- the worker loop with the real backend and fake programs -------------------------------------------------------------------
+// Who does each module is written in the outline: the normal module to Sonnet, the hard one to Opus; Codex checks both.
 const OUTLINE = {
   goal: '记账小工具',
   modules: [
-    { name: '记一笔账', what: '记下来', criteria: [{ text: '保存后还在', check: 'auto' }], level: 'normal' },
-    { name: '按月看总数', what: '看总数', criteria: [{ text: '总数正确', check: 'auto' }, { text: '一眼能看清', check: 'screenshot' }], level: 'hard' },
+    { name: '记一笔账', what: '记下来', criteria: [{ text: '保存后还在', check: 'auto' }], level: 'normal',
+      dispatch: { write: { provider: 'claude', model: 'sonnet' }, review: { provider: 'codex', model: null } },
+      reuse: [{ id: 'm-0123456789abcdef', name: '记账表格', source: 'local', why: '表格现成' }] },
+    { name: '按月看总数', what: '看总数', criteria: [{ text: '总数正确', check: 'auto' }, { text: '一眼能看清', check: 'screenshot' }], level: 'hard',
+      dispatch: { write: { provider: 'claude', model: 'opus' }, review: { provider: 'codex', model: 'gpt-x' } } },
   ],
   questions: [],
 };
@@ -154,6 +145,7 @@ function fakes(bin, log) {
 input=$(cat)
 n=$(printf '%s' "$input" | sed -n 's/^这次只做模块 \\([0-9]*\\)：.*/\\1/p')
 echo "第 $n 个模块开始" > "module$n.txt"
+echo "reuse:$(cat .super-agent-reuse/*/table.js 2>/dev/null)" >> '${log}.reuse'
 if [ -n "$FAKE_SLEEP" ]; then sleep "$FAKE_SLEEP"; fi
 echo "<<<RESULT_JSON"
 echo '{"summary": "做好了模块'$n'", "how_to_try": "打开看看"}'
@@ -188,15 +180,14 @@ async function setup() {
   const request = (await call('request.submit', { text: '做一个记账小工具' })).id;
   const version = await call('outline.edit', { request, outline: OUTLINE });
   await call('outline.approve', { request, version: version.version, digest: version.digest });
-  await call('work.start', { request, dispatch: [   // handed out once: the normal module to Sonnet, the hard one to Opus
-    { write: { provider: 'claude', model: 'sonnet' }, review: { provider: 'codex', model: null } },
-    { write: { provider: 'claude', model: 'opus' }, review: { provider: 'codex', model: 'gpt-x' } }] });
+  await call('work.start', { request });
   const env = { PATH: '/usr/bin:/bin', HOME: home, SHELL: '/bin/sh' };
   const events = [];
   const make = extraEnv => new Worker({
     call, workRoot: path.join(dir, 'work'),
     run: (id, prompt, options) => planner.run(id, prompt, { ...options, env: { ...env, ...extraEnv } }),
     secretOf: () => null, onEvent: (kind, payload) => events.push({ kind, ...payload }),
+    reuse: async ids => ids.map(id => ({ id, files: { 'table.js': Buffer.from('// 现成的记账表格').toString('base64') } })),
   });
   return { dir, project, log, call, request, make, events, cleanup: () => { backend.stop(); fs.rmSync(dir, { recursive: true, force: true }); } };
 }
@@ -220,6 +211,8 @@ test('the worker does each module in turn, each step with the model the module w
       assert.deepEqual(fs.readdirSync(box.project), ['README.md'], 'the project folder is untouched until the user applies');
       assert.ok(!log.some(l => l.includes('做一个记账小工具')), 'the request never appears on a command line');
       assert.ok(box.events.some(e => e.kind === 'paused' && e.action === 'wait_person'));
+      // the reused module was there to read while module 1 was written, and is never recorded or applied
+      assert.deepEqual(fs.readFileSync(box.log + '.reuse', 'utf8').trim().split('\n'), ['reuse:// 现成的记账表格', 'reuse:']);
       // the user passes the screenshot criterion; then everything is done
       await box.call('work.decide', { request: box.request, module: 1, criterion: 2, passed: true });
       await worker.begin(box.project, box.request);
@@ -227,7 +220,7 @@ test('the worker does each module in turn, each step with the model the module w
       assert.equal(done.finished, true);
       const ws = worker.workspace(box.request);
       const applied = await ws.apply(box.project, path.join(box.dir, 'backups'));
-      assert.deepEqual(applied.files.sort(), ['module1.txt', 'module2.txt']);
+      assert.deepEqual(applied.files.sort(), ['module1.txt', 'module2.txt'], 'the reused files are never applied');
       assert.equal(applied.backup, null);
       await box.call('work.applied', { request: box.request, files: applied.files });
       assert.equal((await box.call('work.state', { request: box.request })).applied, true);

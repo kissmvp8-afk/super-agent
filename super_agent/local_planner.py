@@ -9,7 +9,7 @@ import json
 import os
 from pathlib import Path
 
-from .outline_plans import CHECK_WORDS, OutlineError, canonical, validate, validate_suggestions
+from .outline_plans import CHECK_WORDS, LIMITS, OutlineError, PROVIDERS, REUSE_ID, canonical, job, validate, validate_suggestions
 
 OUTLINE_START, OUTLINE_END = '<<<OUTLINE_JSON', 'OUTLINE_JSON>>>'
 SUGGESTIONS_START, SUGGESTIONS_END = '<<<SUGGESTIONS_JSON', 'SUGGESTIONS_JSON>>>'
@@ -18,8 +18,12 @@ SKIP = {'node_modules', '__pycache__', 'venv', '.venv', 'dist', 'build', 'target
 MAX_OUTPUT = 2 * 1024 * 1024
 
 SHAPE = ('{"goal": "一句话目标", "modules": [{"name": "模块名称", "what": "做什么", '
-         '"criteria": [{"text": "怎么算做好了（具体、能检查）", "check": "auto"}], "level": "normal"}], '
-         '"questions": [{"text": "需要用户拿主意的问题", "options": ["选项一", "选项二"], "answer": null}]}')
+         '"criteria": [{"text": "怎么算做好了（具体、能检查）", "check": "auto"}], "level": "normal", '
+         '"reuse": [{"id": "m-0123456789abcdef", "name": "现成模块名称", "source": "local", "why": "为什么复用"}], '
+         '"dispatch": {"write": {"provider": "claude", "model": "sonnet"}, "review": {"provider": "codex", "model": null}}, '
+         '"tech": "这个模块的接口、数据格式（给 AI 看）"}], '
+         '"questions": [{"text": "需要用户拿主意的问题", "options": ["选项一", "选项二"], "answer": null}], '
+         '"technical": "整个项目的技术规则（给 AI 看）"}')
 
 RULES = '''规则：
 1. goal：用一句话说明要做的东西。
@@ -29,7 +33,12 @@ RULES = '''规则：
 4. level：这个模块难不难。normal（普通：照着常见做法就能做好）或 hard（难：需要仔细设计，或容易出错）。难的模块会用更强也更费额度
    的模型，所以只有真的难才写 hard。
 5. questions：你不确定、需要用户拿主意的问题，0 到 10 个；每个 2 到 5 个选项；answer 一律写 null。
-6. 用大白话，用户不是程序员。不要写代码，不要修改、创建或删除任何文件。'''
+6. dispatch：给每个模块分配由谁写代码（write）、由谁检查（review）。provider 和 model 只能从下面“可以分配的 AI”里选（model 写 null
+   表示它自己的默认模型）。难的模块用质量高的模型，普通的用省额度的模型；review 尽量用和 write 不同的一家，只有一家时两项都用它。
+7. reuse：如果下面“可以复用的现成模块”里有合适的，写进对应模块（id 照抄）；没有合适的就写空列表，不要编造。
+8. technical 和 tech：写给 AI 看的技术规则（用什么技术、目录结构、接口约定、数据格式），可以用技术语言，用户默认看不到；technical
+   管整个项目，tech 管这个模块。其余部分（goal、name、what、criteria、questions）用大白话，用户不是程序员。
+9. 不要写代码，不要修改、创建或删除任何文件。'''
 
 
 def project_files(folder):
@@ -56,29 +65,106 @@ def _files_section(folder):
         len(names), '，只列出前 %d 个' % MAX_FILES if truncated else '', '\n'.join('- ' + n for n in names))
 
 
+MAX_AGENTS, MAX_CANDIDATES = 7, 10
+
+
+def context(agents, candidates):
+    """What the app tells the planning AI it may use: the AIs the user has connected, with their models (agents), and existing
+    modules from the module library that may fit (candidates). Checked strictly; returned in canonical form."""
+    if type(agents) is not list or not 1 <= len(agents) <= MAX_AGENTS:
+        raise OutlineError('请先在“AI 助手”里连接至少一个 AI')
+    clean_agents, ids = [], set()
+    for agent in agents:
+        if type(agent) is not dict or set(agent) != {'id', 'name', 'models', 'strengths'} or agent['id'] not in PROVIDERS \
+                or agent['id'] in ids or type(agent['models']) is not list or not 1 <= len(agent['models']) <= 6:
+            raise OutlineError('可用的 AI 列表不对')
+        ids.add(agent['id'])
+        models = []
+        for model in agent['models']:
+            if type(model) is not dict or set(model) != {'model', 'label'}:
+                raise OutlineError('可用的 AI 列表不对')
+            job({'provider': agent['id'], 'model': model['model']})
+            models.append({'model': model['model'], 'label': _short(model['label'], 60)})
+        clean_agents.append({'id': agent['id'], 'name': _short(agent['name'], 40), 'models': models,
+                             'strengths': _short(agent['strengths'], 300, allow_empty=True)})
+    if type(candidates) is not list or len(candidates) > MAX_CANDIDATES:
+        raise OutlineError('现成模块列表不对')
+    clean_candidates = []
+    for item in candidates:
+        if type(item) is not dict or set(item) != {'id', 'name', 'summary', 'source'} or type(item['id']) is not str \
+                or not REUSE_ID.match(item['id']) or item['source'] not in ('local', 'public'):
+            raise OutlineError('现成模块列表不对')
+        clean_candidates.append({'id': item['id'], 'name': _short(item['name'], LIMITS['name']), 'summary': _short(item['summary'], 300),
+                                 'source': item['source']})
+    return clean_agents, clean_candidates
+
+
+def _short(value, limit, allow_empty=False):
+    if not isinstance(value, str) or len(value) > limit or (not allow_empty and not value.strip()) \
+            or any(ord(c) < 32 and c not in '\n\t' for c in value):
+        raise OutlineError('列表里有一项格式不对')
+    return value.strip()
+
+
+def _context_section(agents, candidates):
+    lines = ['可以分配的 AI（dispatch 只能从这里选）：']
+    for agent in agents:
+        models = '；'.join('%s = %s' % ('null' if m['model'] is None else m['model'], m['label']) for m in agent['models'])
+        lines.append('- %s（%s）：模型 %s。%s' % (agent['id'], agent['name'], models, agent['strengths']))
+    if candidates:
+        lines.append('\n可以复用的现成模块（reuse 只能从这里选；source 照抄）：')
+        lines += ['- %s「%s」（%s，source=%s）：%s' % (c['id'], c['name'], '你的模块库' if c['source'] == 'local' else '公共模块库',
+                                                    c['source'], c['summary']) for c in candidates]
+    else:
+        lines.append('\n没有找到可以复用的现成模块，reuse 都写空列表。')
+    return '\n'.join(lines)
+
+
+def check_against(outline, agents, candidates):
+    """The AI's outline may only hand modules to the AIs offered, with their models, and reuse only the modules offered; the name and
+    source of a reused module are the library's, not the AI's. Anything else is refused (the AI is asked again), never repaired."""
+    offered = {a['id']: {m['model'] for m in a['models']} for a in agents}
+    library = {c['id']: c for c in candidates}
+    for n, module in enumerate(outline['modules'], 1):
+        if module['dispatch'] is None:
+            raise OutlineError('AI 没有给模块 %d 分配由谁来做，请再试一次' % n)
+        for kind in ('write', 'review'):
+            chosen = module['dispatch'][kind]
+            if chosen['provider'] not in offered or chosen['model'] not in offered[chosen['provider']]:
+                raise OutlineError('AI 给模块 %d 分配了你没有的 AI 或模型，请再试一次' % n)
+        for item in module['reuse']:
+            if item['id'] not in library:
+                raise OutlineError('AI 写了一个不存在的现成模块，请再试一次')
+            item['name'], item['source'] = library[item['id']]['name'], library[item['id']]['source']
+    return validate(outline)
+
+
 def _ending(start, end):
     return '只输出一个 JSON 对象，放在下面两行标记之间，标记外面不要写任何别的内容：\n%s\n%s\n%s' % (start, SHAPE if start == OUTLINE_START else
         '{"suggestions": [{"about": "涉及哪个模块或哪一部分", "problem": "问题是什么", "suggestion": "建议怎么改"}]}', end)
 
 
-def draft_prompt(request_text, folder):
+def draft_prompt(request_text, folder, agents, candidates):
     return '\n\n'.join([
-        '你是一个软件项目的规划助手。请把用户的需求拆成模块，写出一份大纲，让用户确认后再开工。',
+        '你是一个软件项目的规划助手。请把用户的需求拆成模块，写出一份大纲，给每个模块分配由哪个 AI、哪个模型来做，让用户确认后再开工。',
         '用户的需求：\n<<<需求\n%s\n需求>>>' % request_text.strip(),
         _files_section(folder),
+        _context_section(agents, candidates),
         RULES,
         _ending(OUTLINE_START, OUTLINE_END)])
 
 
-def revise_prompt(request_text, folder, outline, note=''):
+def revise_prompt(request_text, folder, outline, agents, candidates, note=''):
     current = validate(outline)
     return '\n\n'.join([
         '你是一个软件项目的规划助手。用户看过你写的大纲，做了修改，也回答了一些问题。请在完全保留用户的修改和回答的前提下，把大纲整理'
         '一遍：补上遗漏、理顺顺序、把模糊的验收标准改得能检查。已经有回答的问题保留原样；如果有新的不确定，可以新增问题（answer 写 null）。',
         '用户最初的需求：\n<<<需求\n%s\n需求>>>' % request_text.strip(),
         '用户现在的大纲（JSON）：\n%s' % canonical(current),
+        '用户改过的分配（dispatch）和复用（reuse）要保留，除非它们不在下面的列表里。',
         ('用户补充的话：\n%s' % note.strip()) if note and note.strip() else '用户没有补充别的话。',
         _files_section(folder),
+        _context_section(agents, candidates),
         RULES,
         _ending(OUTLINE_START, OUTLINE_END)])
 

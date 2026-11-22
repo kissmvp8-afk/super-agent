@@ -66,7 +66,8 @@ DYNAMIC = Counter({
     ('super_agent/resource_intake.py', '<module>', 'compile'): 3,   # constant patterns of the batch format
     ('super_agent/artifacts.py', '<module>', 'compile'): 2,
     ('super_agent/confined_sqlite.py', '<module>', 'compile'): 1,
-    ('super_agent/local_work.py', '<module>', 'compile'): 2,   # constant patterns: a model name, a git commit id
+    ('super_agent/local_work.py', '<module>', 'compile'): 1,   # the constant pattern of a git commit id
+    ('super_agent/outline_plans.py', '<module>', 'compile'): 2,   # constant patterns: a model name, a module-library id
     ('super_agent/handoffs.py', 'HandoffQueue.ingest', 'getattr'): 1,
     ('super_agent/knowledge.py', '<module>', 'compile'): 1,
     ('super_agent/lark_sdk_decryptor.py', 'OfficialSDKDecryptor.__init__', 'import_module'): 1,

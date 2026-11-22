@@ -19,9 +19,10 @@
     outlineLogToggle: $('outline-log-toggle'), outlineCancel: $('outline-cancel'), outlineError: $('outline-error'),
     outlineBody: $('outline-body'), outlineApproved: $('outline-approved'), outlineBar: $('outline-bar'), outlineNote: $('outline-note'),
     outlineCritique: $('outline-critique'), outlineRevise: $('outline-revise'), outlineApprove: $('outline-approve'),
-    working: $('working-chip'), modelsStep: $('models-step'), modelList: $('model-list'),
+    working: $('working-chip'),
     work: $('work'), workClosing: $('work-closing'), workStatus: $('work-status'), workLog: $('work-log'), tree: $('tree'),
     detail: $('module-detail'), outlineToggle: $('outline-toggle'),
+    techBox: $('tech-box'), techToggle: $('tech-toggle'), techBody: $('tech-body'),
   };
   let state = { project: null, providers: [], roles: [], recommendation: {}, keychain: false };
   let detected = null;
@@ -36,6 +37,10 @@
   let userChose = false;     // the user clicked a module: stop following the work
   let showFullOutline = false;
   let requestsById = new Map();
+  let agentList = [];        // the AIs the user has connected, with their models (for labels and for changing who does a module)
+  let editingWho = null;     // the module whose "由谁来做" is being changed
+  let showTech = false;
+  const shares = new Map();  // module index -> the desensitized preview being reviewed, or the result of sharing
 
   const show = (el, yes) => { el.hidden = !yes; };
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
@@ -225,7 +230,7 @@
   function renderRoles() {
     const list = chosen();
     show(ui.rolesStep, list.length > 0);
-    ui.roleList.replaceChildren(...state.roles.map(r => {
+    ui.roleList.replaceChildren(...state.roles.filter(r => r.id === 'plan').map(r => {
       const li = el('li', 'role');
       li.dataset.role = r.id;
       const rec = state.recommendation[r.id];
@@ -250,73 +255,17 @@
     renderChoices();
     renderHelpers();
     renderRoles();
-    renderModels();
   }
 
-  // ---- ④ models per level ------------------------------------------------------------------------------------------------------
-  const DEFAULT = '__default', CUSTOM = '__custom', RECOMMENDED = '__recommended';
-
+  // ---- who does a module ---------------------------------------------------------------------------------------------------
   function modelLabel(providerId, model) {
     if (model === null || model === undefined) return '默认模型';
-    const option = ((state.models || {})[providerId] || { options: [] }).options.find(o => o.value === model);
+    const agent = agentList.find(a => a.id === providerId);
+    const option = agent && agent.models.find(m => m.model === model);
     return option ? option.label.replace(/（.*）$/, '') : model;
   }
 
   function whoLabel(job) { return nameOf(job.provider) + '（' + modelLabel(job.provider, job.model) + '）'; }
-
-  function renderModels() {
-    const list = chosen();
-    show(ui.modelsStep, list.length > 0);
-    ui.modelList.replaceChildren(...list.map(p => {
-      const m = state.models[p.id];
-      const li = el('li', 'model-row');
-      li.dataset.id = p.id;
-      li.append(el('span', 'label', p.name));
-      for (const [level, words] of [['normal', '普通的模块用'], ['hard', '难的模块和做规划用']]) {
-        const box = el('label', 'model-pick');
-        const select = document.createElement('select');
-        select.dataset.level = level;
-        const current = m[level];
-        for (const o of m.options) {
-          select.append(new Option(o.label + (m.recommended[level] === o.value ? '（推荐）' : ''), o.value, false, current === o.value));
-        }
-        if (current !== null && !m.options.some(o => o.value === current)) select.append(new Option(current, current, false, true));
-        select.append(new Option('它自己的默认模型', DEFAULT, false, current === null));
-        if (m.options.length && current !== m.recommended[level]) select.append(new Option('改回推荐', RECOMMENDED));
-        select.append(new Option('自己填写模型名称…', CUSTOM));
-        const message = el('span', 'note');
-        select.addEventListener('change', async () => {
-          message.textContent = '';
-          if (select.value === CUSTOM) {
-            showCustomModel(box, p, level, message);
-            return;
-          }
-          try {
-            state = await api.setModel(p.id, level, select.value === DEFAULT ? null : select.value === RECOMMENDED ? '' : select.value);
-            renderModels();
-          } catch (error) { message.textContent = plainError(error); }
-        });
-        box.append(el('span', 'sub', words), select, message);
-        li.append(box);
-      }
-      return li;
-    }));
-  }
-
-  function showCustomModel(box, p, level, message) {
-    if (box.querySelector('input')) return;
-    const input = document.createElement('input');
-    input.placeholder = p.method === 'apikey' ? (p.id === 'glm' ? 'zhipuai/模型名称' : 'deepseek/模型名称') : '模型名称';
-    input.spellcheck = false;
-    const save = button('保存', 'primary', async () => {
-      try {
-        state = await api.setModel(p.id, level, input.value.trim());
-        renderModels();
-      } catch (error) { message.textContent = plainError(error); }
-    });
-    box.append(input, save);
-    input.focus();
-  }
 
   async function openHelpers() {
     show(ui.helpers, true);
@@ -412,6 +361,7 @@
     if (!current) return;
     try {
       outlineState = await api.outlineState(current.id);
+      agentList = outlineState.agents || [];
       workState = outlineState.approval ? await api.workState(current.id) : null;
     } catch (error) {
       ui.outlineError.textContent = plainError(error);
@@ -449,12 +399,77 @@
     show(ui.outlineBody, bodyVisible);
     ui.outlineToggle.textContent = showFullOutline ? '收起大纲全文' : '查看确认的大纲全文';
     ui.outlineBody.replaceChildren(...(latest && bodyVisible ? outlineCards(latest, approved, s.critique) : []));
+    renderTech(latest);
     if (approved && !workState) {   // confirmed, but the work never started (for example: nobody was arranged to write code yet)
       const again = el('button', 'primary small', '开工');
       again.addEventListener('click', () => act(() => api.continueWork(current.id)));
       ui.outlineApproved.append(' ', again);
     }
   }
+
+  // Who does a module: shown on its card; "改" changes it (a new version of the outline, like any other change).
+  function whoLine(m, index, approved) {
+    const row = el('div', 'who-does');
+    if (!m.dispatch) {
+      row.append(el('span', 'vague', '还没分配由谁来做'));
+    } else {
+      row.append(document.createTextNode('由谁来做：' + whoLabel(m.dispatch.write) + ' 写，' + whoLabel(m.dispatch.review) + ' 检查'));
+      const missing = [m.dispatch.write, m.dispatch.review].filter(j => !agentList.some(a => a.id === j.provider));
+      if (missing.length && !approved) row.append(el('span', 'vague', '（' + nameOf(missing[0].provider) + ' 还没连接）'));
+    }
+    if (!approved) {
+      const change = link(m.dispatch ? '改' : '分配', () => { editingWho = index; renderOutline(); });
+      change.classList.add('who-change');
+      row.append(' ', change);
+    }
+    return row;
+  }
+
+  function whoForm(o, index) {
+    const m = o.modules[index];
+    const box = el('div', 'who-form');
+    const options = [];
+    for (const a of agentList) for (const model of a.models) options.push({ value: a.id + '|' + (model.model || ''), text: a.name + '（' + model.label + '）' });
+    const pick = (label, current) => {
+      const select = document.createElement('select');
+      for (const o2 of options) select.append(new Option(o2.text, o2.value, false, current && o2.value === current.provider + '|' + (current.model || '')));
+      const wrap = el('label', 'model-pick');
+      wrap.append(el('span', 'sub', label), select);
+      return { wrap, select };
+    };
+    const write = pick('写代码', m.dispatch && m.dispatch.write);
+    const review = pick('检查', m.dispatch && m.dispatch.review);
+    const read = select => { const [provider, model] = select.value.split('|'); return { provider, model: model || null }; };
+    const save = el('button', 'primary small', '保存');
+    save.addEventListener('click', () => {
+      const next = clone(o);
+      next.modules[index].dispatch = { write: read(write.select), review: read(review.select) };
+      editingWho = null;
+      saveOutline(next);
+    });
+    const cancel = el('button', 'secondary small', '取消');
+    cancel.addEventListener('click', () => { editingWho = null; renderOutline(); });
+    const actions = el('div', 'actions');
+    actions.append(cancel, save);
+    box.append(write.wrap, review.wrap, actions);
+    if (!options.length) box.replaceChildren(el('div', 'vague', '还没有连接任何 AI，请先在“AI 助手”里连接'));
+    return box;
+  }
+
+  // The technical details (for the AIs): folded away, shown only on request, read only.
+  function renderTech(latest) {
+    const o = latest && latest.outline;
+    const has = Boolean(o) && (o.technical || o.modules.some(m => m.tech));
+    show(ui.techBox, has && (!workState || showFullOutline));
+    if (!has) return;
+    show(ui.techBody, showTech);
+    ui.techToggle.textContent = showTech ? '收起技术细节' : '查看技术细节（给 AI 看的，一般不用看）';
+    const parts = [];
+    if (o.technical) parts.push(el('div', 'tag', '整个项目'), el('pre', 'tech-text', o.technical));
+    o.modules.forEach((m, i) => { if (m.tech) parts.push(el('div', 'tag', '模块 ' + (i + 1) + '：' + m.name), el('pre', 'tech-text', m.tech)); });
+    ui.techBody.replaceChildren(...parts);
+  }
+  ui.techToggle.addEventListener('click', () => { showTech = !showTech; renderTech(outlineState.latest); });
 
   // ---- the work: tree, status, module details (super_agent/local_work.py) --------------------------------------------------------
   const STEP_WORDS = {
@@ -604,7 +619,75 @@
       }
       parts.push(steps);
     }
+    if (m.done) parts.push(shareBox(m));
     ui.detail.replaceChildren(...parts);
+  }
+
+  // Sharing an accepted module with every user: desensitized, then you review, then a native confirmation, then the owner reviews it.
+  function shareBox(m) {
+    const box = el('div', 'share');
+    const state = shares.get(m.index);
+    const lib = m.library;
+    if (lib && lib.shared) {
+      box.append(el('div', 'note', '已经提交到公共模块库，等仓库主人审核：'), link(lib.shared.url, () => api.openLink(lib.shared.url)));
+      return box;
+    }
+    box.append(el('div', 'tag', lib ? '这个模块已经存进你的模块库（只在这台电脑上），以后的需求可以直接复用。' : '模块库'));
+    if (!state) {
+      box.append(button('分享到公共模块库…', 'secondary', async () => {
+        shares.set(m.index, { busy: true });
+        renderDetail();
+        try { shares.set(m.index, { preview: await api.sharePrepare(current.id, m.index) }); }
+        catch (error) { shares.set(m.index, { error: plainError(error) }); }
+        renderDetail();
+      }));
+      return box;
+    }
+    if (state.busy) { box.append(el('div', 'note', '正在脱敏：先自动去掉密钥、密码、联系方式，再请 AI 找出业务信息……')); return box; }
+    if (state.error) { box.append(el('div', 'error', state.error)); shares.delete(m.index); return box; }
+    if (state.url) { box.append(el('div', 'note', '已提交，等仓库主人审核：'), link(state.url, () => api.openLink(state.url))); return box; }
+    const v = state.preview;
+    box.append(el('h3', null, '分享前请看一下（这是脱敏后的内容，就是会公开的内容）'));
+    const report = el('ul', 'share-report');
+    for (const d of v.dropped) report.append(el('li', null, '没有放进去：' + d.file + '（' + d.why + '）'));
+    for (const r of v.redactions) report.append(el('li', null, r.file + '：' + r.count + ' 处' + r.kind + '已替换'));
+    if (v.ai.done) for (const it of v.ai.items) report.append(el('li', null, it.file + '：' + it.why + '（' + v.ai.provider + ' 找出并替换）'));
+    else report.append(el('li', 'vague', v.ai.error ? 'AI 脱敏检查没完成：' + v.ai.error + '。只做了自动检查，请自己多看一下。' : '没有可用的 AI 做脱敏检查，只做了自动检查。'));
+    if (!report.children.length) report.append(el('li', null, '没有发现需要隐藏的内容。'));
+    box.append(report);
+    for (const f of v.files) {
+      const details = document.createElement('details');
+      details.append(el('summary', null, f.path), el('pre', 'tech-text', f.text));
+      box.append(details);
+    }
+    if (v.blocked.length) {
+      box.append(el('div', 'error', '里面还有像密钥或密码的内容（' + v.blocked.map(b => b.file).join('、') + '），不能分享。'));
+      return box;
+    }
+    const agree = document.createElement('input');
+    agree.type = 'checkbox';
+    const agreeLabel = el('label', 'agree');
+    agreeLabel.append(agree, document.createTextNode(' 我看过了，里面没有不该公开的东西'));
+    const send = button('提交到公共模块库', 'primary', async () => {
+      try {
+        const result = await api.shareUpload(current.id, m.index);
+        if (result.uploaded) shares.set(m.index, { url: result.url });
+      } catch (error) { shares.set(m.index, { ...state, uploadError: plainError(error) }); }
+      renderDetail();
+    }, true);
+    agree.addEventListener('change', () => { send.disabled = !agree.checked; });
+    const cancel = button('先不分享', 'secondary', () => { shares.delete(m.index); renderDetail(); });
+    box.append(el('div', 'note', '提交后会变成公共模块库的一个“合并请求”，仓库主人审核通过后，其他用户才能用到。需要登录 GitHub：'),
+      button('登录 GitHub', 'secondary', () => openGithub()), agreeLabel, send, cancel);
+    if (state.uploadError) box.append(el('div', 'error', state.uploadError));
+    return box;
+  }
+
+  async function openGithub() {
+    show(ui.helpers, true);
+    await openTerminal({ id: 'github', name: 'GitHub', method: 'login' }, 'connect');
+    ui.tip.textContent = '在下面的窗口里按提示登录 GitHub（会打开浏览器）。登录好了关掉这个窗口就行。';
+    show(ui.done, false);
   }
 
   api.onWorkEvent(async message => {
@@ -664,8 +747,10 @@
         list.append(li);
       }
       card.append(list);
-      const plan = outlineState.dispatch && outlineState.dispatch[index];
-      if (plan && !approved) card.append(el('div', 'who-does', '分给：' + whoLabel(plan.write) + ' 写，' + whoLabel(plan.review) + ' 检查'));
+      for (const r of m.reuse || []) {
+        card.append(el('div', 'reuse', '复用现成模块：' + r.name + '（' + (r.source === 'local' ? '你的模块库' : '公共模块库') + '）—— ' + r.why));
+      }
+      card.append(editingWho === index ? whoForm(o, index) : whoLine(m, index, approved));
       cards.push(card);
     });
     if (editingCard === 'new') cards.push(moduleForm(o, o.modules.length));

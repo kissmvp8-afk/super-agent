@@ -16,9 +16,11 @@ const STOPPING_ACTIONS = new Set(['finished', 'stopped', 'wait_person', 'blocked
 
 class Worker {
   // call(method, params): the backend (params get the project folder added by the caller); run: planner.run; workRoot: where work
-  // copies live; secretOf(id); onEvent(kind, payload); askAgain(): the native "another 2 hours?" question (true to continue).
-  constructor({ call, run, workRoot, secretOf, onEvent = () => {}, askAgain = async () => false, workspaceOptions = {} }) {
-    Object.assign(this, { call, run, workRoot, secretOf, onEvent, askAgain, workspaceOptions });
+  // copies live; secretOf(id); reuse(ids): the checked packages of reused modules (library.js); onEvent(kind, payload);
+  // askAgain(): the native "another 2 hours?" question (true to continue).
+  constructor({ call, run, workRoot, secretOf, reuse = async () => [], onEvent = () => {}, askAgain = async () => false,
+    workspaceOptions = {} }) {
+    Object.assign(this, { call, run, workRoot, secretOf, reuse, onEvent, askAgain, workspaceOptions });
     this.active = null;   // {request, controller, stopping, done: Promise}
   }
 
@@ -102,6 +104,7 @@ class Worker {
       };
       if (step.action === 'write') {
         options.cwd = ws.files;
+        ws.placeReuse(step.reuse && step.reuse.length ? await this.reuse(step.reuse) : []);   // read-only reference, never recorded
       } else {
         snapshot = await ws.snapshot(step.commit);
         options.cwd = snapshot;

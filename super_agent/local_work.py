@@ -12,8 +12,9 @@ Rules (all enforced here, in one SQLite transaction each):
   * a step (one run of an AI) can only BEGIN under a live grant; a step that began is allowed to finish after a stop or expiry
     ("finish the current step, then stop"); a step the app could not finish (killed, the app closed, a crash) is recorded as stopped
     and the module goes back to where it was, so nothing half-done counts;
-  * who does each module (which provider and which model writes it, which checks it) is decided once, when the work is handed out
-    at the first start, and recorded; every step of that module goes to exactly that model;
+  * who does each module (which provider and which model writes it, which checks it) is written in the outline (the planning AI
+    hands the modules out among the AIs the user has; the user may change it) and frozen with it; every step of that module goes to
+    exactly that model;
   * per module: write (the writing AI changes the work copy) -> review (the checking AI reads a fixed copy of that exact version and
     judges every acceptance criterion with evidence) -> changes go back to write, at most MAX_ROUNDS rounds -> criteria the outline
     marks "screenshot" or "person" wait for the user's pass / fail; a fail goes back to write with the user's reason;
@@ -31,9 +32,6 @@ from .outline_plans import CHECK_WORDS, LEVEL_WORDS, OutlineError, canonical, fi
 WINDOW_SECONDS = 2 * 3600
 MAX_ROUNDS = 3        # write -> review rounds per module before it needs the user
 MAX_FAILURES = 2      # program failures in a row (not finishing, no usable answer) before it needs the user
-PROVIDERS = ('claude', 'codex', 'gemini', 'kimi', 'grok', 'deepseek', 'glm')
-MODEL = re.compile(r'[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}\Z')   # a model name: no spaces or shell characters (Windows cmd.exe safe)
-OPENCODE_PREFIX = {'deepseek': 'deepseek/', 'glm': 'zhipuai/'}  # an API-key provider's model must be that provider's
 RESULT_START, RESULT_END = '<<<RESULT_JSON', 'RESULT_JSON>>>'
 REVIEW_START, REVIEW_END = '<<<REVIEW_JSON', 'REVIEW_JSON>>>'
 MAX_OUTPUT = 2 * 1024 * 1024
@@ -80,39 +78,37 @@ def _text(value, limit, what):
     return value
 
 
-def _job(item):
-    if type(item) is not dict or set(item) != {'provider', 'model'} or item['provider'] not in PROVIDERS:
-        raise WorkError('请先在“AI 助手 → 分工”里安排谁写代码、谁检查')
-    model = item['model']
-    if model is not None:
-        if type(model) is not str or not MODEL.match(model):
-            raise WorkError('模型名称只能用字母、数字和 . _ : / -，不能有空格')
-        prefix = OPENCODE_PREFIX.get(item['provider'])
-        if prefix and not model.startswith(prefix):
-            raise WorkError('这一家的模型名称要以 %s 开头' % prefix)
-    return {'provider': item['provider'], 'model': model}
-
-
-def dispatch_table(value, outline):
-    """Who does each module, decided when the work is handed out: one entry per module of the outline, in order,
-    {'write': {provider, model}, 'review': {provider, model}} (model None: that program's own default). Checked strictly."""
-    if type(value) is not list or len(value) != len(outline['modules']):
-        raise WorkError('每个模块都要先分好由谁来做')
-    clean = []
-    for item in value:
-        if type(item) is not dict or set(item) != {'write', 'review'}:
-            raise WorkError('每个模块都要先分好由谁来做')
-        clean.append({'write': _job(item['write']), 'review': _job(item['review'])})
-    return clean
+def dispatch_table(outline):
+    """Who does each module, as the approved outline says (written by the planning AI, possibly changed by the user): one
+    {'write': {provider, model}, 'review': {provider, model}} per module. Every module must be handed out before work starts."""
+    table = []
+    for n, module in enumerate(outline['modules'], 1):
+        if module['dispatch'] is None:
+            raise WorkError('模块 %d「%s」还没分配由谁来做' % (n, module['name']))
+        table.append(module['dispatch'])
+    return table
 
 
 # ---- prompts and answers ----------------------------------------------------------------------------------------------------
+REUSE_DIR = '.super-agent-reuse'   # where the app puts the files of reused modules in the work copy (never recorded or applied)
+
+
 def _module_section(outline, idx):
     module = outline['modules'][idx]
     lines = ['这次只做模块 %d：%s（难度：%s）' % (idx + 1, module['name'], LEVEL_WORDS[module['level']]), '做什么：' + module['what'],
              '怎么算做好了（验收标准，按编号）：']
     lines += ['%d. %s（检查方式：%s）' % (n, c['text'], CHECK_WORDS[c['check']]) for n, c in enumerate(module['criteria'], 1)]
+    if module['tech']:
+        lines += ['这个模块的技术要求（接口、数据格式等，必须遵守）：', module['tech']]
     return '\n'.join(lines)
+
+
+def _reuse_section(outline, idx):
+    reuse = outline['modules'][idx]['reuse']
+    if not reuse:
+        return None
+    return '可以复用的现成模块（文件放在当前文件夹的 %s/<编号>/ 里，只读参考；需要的部分复制到项目里再改）：\n%s' % (
+        REUSE_DIR, '\n'.join('- %s「%s」：%s' % (r['id'], r['name'], r['why']) for r in reuse))
 
 
 def _context(request_text, outline, idx):
@@ -127,6 +123,8 @@ def _context(request_text, outline, idx):
         parts.append('用户对问题的回答：\n' + '\n'.join(answers))
     if outline.get('notes'):
         parts.append('备注：' + outline['notes'])
+    if outline.get('technical'):
+        parts.append('整个项目的技术规则（必须遵守）：\n' + outline['technical'])
     return parts
 
 
@@ -135,6 +133,8 @@ def write_prompt(request_text, outline, idx, problems):
              '只在当前文件夹里改文件。']
     parts += _context(request_text, outline, idx)
     parts.append(_module_section(outline, idx))
+    if _reuse_section(outline, idx):
+        parts.append(_reuse_section(outline, idx))
     if problems:
         parts.append('检查时发现了下面的问题，请先把它们改好：\n' + '\n'.join('- ' + p for p in problems))
     parts.append('''要求：
@@ -242,11 +242,10 @@ class WorkLedger:
     def _running(self, request_id):
         return self.db.execute('SELECT * FROM work_steps WHERE request_id=? AND outcome IS NULL', (request_id,)).fetchone()
 
-    def start(self, request_id, approval, outline, dispatch=None, *, now=None):
+    def start(self, request_id, approval, outline, *, now=None):
         """A new grant for this request, bound to its approved outline (approval: {version, digest} from the outline ledger; outline:
-        that version's body). The first grant also lays out the modules and records who does each one (dispatch: see
-        dispatch_table); that is fixed from then on, and a later grant's dispatch is ignored. Refused while a grant is live or the
-        outline differs."""
+        that version's body). The first grant also lays out the modules and records who does each one, as the outline says
+        (dispatch_table); the approved outline is frozen, so that is fixed. Refused while a grant is live or the outline differs."""
         now = time.time() if now is None else now
         clean = validate(outline)
         if type(approval) is not dict or fingerprint(clean) != approval.get('digest'):
@@ -255,7 +254,7 @@ class WorkLedger:
             self.db.execute('BEGIN IMMEDIATE')
             plan = self.db.execute('SELECT * FROM work_plans WHERE request_id=?', (request_id,)).fetchone()
             if plan is None:
-                table = dispatch_table(dispatch, clean)
+                table = dispatch_table(clean)
                 self.db.execute('INSERT INTO work_plans (request_id, outline_version, outline_digest, outline, created_at) VALUES (?,?,?,?,?)',
                                 (request_id, approval['version'], approval['digest'], canonical(clean), now))
                 for idx, (module, job) in enumerate(zip(clean['modules'], table)):
@@ -338,7 +337,7 @@ class WorkLedger:
                 prompt = review_prompt(request_text, outline, module['idx'], summary['summary'] if summary else None)
         return {'action': kind, 'step': number, 'module': module['idx'], 'name': module['name'], 'level': module['level'],
                 'round': module['round'], 'provider': job['provider'], 'model': model, 'commit': module['last_commit'],
-                'prompt': prompt, 'expires_at': grant['expires_at']}
+                'reuse': [r['id'] for r in outline['modules'][module['idx']]['reuse']], 'prompt': prompt, 'expires_at': grant['expires_at']}
 
     def finish(self, request_id, step_no, outcome, *, output=None, commit=None, message=None, now=None):
         """The app's report of a step that began: outcome 'ok' (with the program's output; for a write, the commit of the work copy
@@ -526,6 +525,7 @@ class WorkLedger:
                 'plain': STATE_WORDS[row['state']], 'done': row['state'] == 'done', 'round': row['round'], 'reason': row['reason'],
                 'problems': json.loads(row['problems']), 'working': bool(running and running['idx'] == row['idx']),
                 'dispatch': {kind: {'provider': row[kind + '_provider'], 'model': row[kind + '_model']} for kind in ('write', 'review')},
+                'reuse': source['reuse'], 'commit': row['last_commit'],
                 'criteria': [{'index': n, 'text': c['text'], 'check': c['check'],
                               **({k: checks[n][k] for k in ('result', 'evidence', 'decided_by', 'reason')} if n in checks else
                                  {'result': None, 'evidence': None, 'decided_by': None, 'reason': None})}
