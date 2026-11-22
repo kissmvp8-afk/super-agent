@@ -1,0 +1,160 @@
+"""The desktop app's channel into the command inbox: the local replacement for Lark at the inbox's EventVerifier seam (docs/desktop.md).
+
+Who is speaking: the owner, signed in to this operating-system account, typing into the desktop app that started this backend. The
+backend talks only over the stdio pipes of that app process (super_agent/local_backend.py): there is no port, socket or file another
+program could write requests into. Inside the backend a request becomes a LocalEnvelope; LocalVerifier accepts only an envelope it
+issued itself in this process, exactly once. A JSON field such as "verified": true is never trusted, and nothing outside this module
+can build an accepted envelope.
+
+What it does: records a development request in the command inbox as `pending`, lists the requests of a project, and reports the control
+state in plain words. It never claims, hands off, plans, sends or writes a control document; those stay behind HOLD and the code gates
+(docs/hold-proof.md, docs/hermes-delivery-hold.md). The source of a request is
+Source(TENANT, APP_ID, <project key>, <OS user>), so each project folder is its own conversation.
+"""
+import getpass
+import hashlib
+import os
+from pathlib import Path
+import stat
+import threading
+from uuid import uuid4
+
+from .command_inbox import CommandError, CommandInbox, Source, VerifiedIntent
+
+TENANT = 'local'
+APP_ID = 'super-agent-desktop'
+MAX_TEXT = 20000
+INBOX_NAME = 'command-inbox.sqlite'
+CONTROL_NAME = 'control'
+
+
+class LocalChannelError(ValueError):
+    """A request the local channel refuses; the message is plain Chinese for the app to show."""
+
+
+def project_key(folder):
+    """The stable conversation id of a project folder: 'p-' and 24 hex of the sha256 of its absolute, normalized path."""
+    if type(folder) is not str or not folder.strip():
+        raise LocalChannelError('请先选择一个项目文件夹')
+    path = os.path.normpath(os.path.abspath(folder))
+    if not os.path.isdir(path):
+        raise LocalChannelError('这个项目文件夹不存在了，请重新选择')
+    return 'p-' + hashlib.sha256(path.encode('utf-8', 'surrogatepass')).hexdigest()[:24]
+
+
+def owner_name():
+    try:
+        name = getpass.getuser()
+    except Exception:
+        name = ''
+    return (name or 'owner')[:256]
+
+
+class LocalEnvelope:
+    """One request typed by the owner. Only LocalVerifier.issue creates one that it will accept."""
+    __slots__ = ('source', 'message_id', 'text')
+
+    def __init__(self, source, message_id, text):
+        self.source, self.message_id, self.text = source, message_id, text
+
+
+class LocalVerifier:
+    """Accepts exactly the envelopes it issued, each once (by object identity, not by any field's content)."""
+
+    def __init__(self):
+        self._issued = {}
+        self._lock = threading.Lock()
+
+    def issue(self, source, text):
+        envelope = LocalEnvelope(source, 'local-' + uuid4().hex, text)
+        with self._lock:
+            self._issued[id(envelope)] = envelope
+        return envelope
+
+    def verify(self, envelope):
+        with self._lock:
+            issued = self._issued.pop(id(envelope), None)
+        if issued is None or issued is not envelope or type(envelope) is not LocalEnvelope:
+            raise CommandError('not a request typed into this app')
+        return VerifiedIntent(envelope.source, envelope.message_id, envelope.text)
+
+    def withdraw(self, envelope):
+        with self._lock:
+            self._issued.pop(id(envelope), None)
+
+
+PLAIN_STATES = {
+    'pending': '已记下',
+    'claimed': '正在交给规划',
+    'accepted': '已交给规划',
+    'uncertain': '交接结果不确定，需要人工核对',
+}
+
+
+class LocalChannel:
+    def __init__(self, data_dir):
+        self.data_dir = Path(data_dir)
+        if not self.data_dir.is_absolute():
+            raise LocalChannelError('数据目录必须是绝对路径')
+        if self.data_dir.is_symlink():
+            raise LocalChannelError('数据目录不能是链接')
+        self.data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if os.name == 'posix':
+            info = self.data_dir.stat()
+            if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) & 0o077:
+                raise LocalChannelError('数据目录必须只属于当前用户（权限 700）')
+        self.inbox_path = self.data_dir / INBOX_NAME
+        self.control_dir = self.data_dir / CONTROL_NAME
+        self.verifier = LocalVerifier()
+        self.owner = owner_name()
+
+    def source(self, folder):
+        return Source(TENANT, APP_ID, project_key(folder), self.owner)
+
+    def _inbox(self, source):
+        return CommandInbox(self.inbox_path, verifier=self.verifier, allowed_sources=[source])
+
+    def submit(self, folder, text):
+        """Record one request as pending. Returns {id, text, state, plain}."""
+        if type(text) is not str or not text.strip():
+            raise LocalChannelError('请先写下你想做什么')
+        if len(text) > MAX_TEXT:
+            raise LocalChannelError('内容太长了（最多 %d 个字），请分几次发' % MAX_TEXT)
+        source = self.source(folder)
+        envelope = self.verifier.issue(source, text)
+        inbox = self._inbox(source)
+        try:
+            intent = inbox.receive(envelope)
+            state = inbox.state(intent.command_id)
+        except CommandError:
+            raise LocalChannelError('这条需求没能记下来，请再试一次') from None
+        finally:
+            self.verifier.withdraw(envelope)
+            inbox.close()
+        return {'id': intent.command_id, 'text': intent.text, 'state': state, 'plain': PLAIN_STATES[state]}
+
+    def requests(self, folder, limit=100):
+        """The requests of this project, oldest first: [{id, text, state, plain}]. Read only."""
+        source = self.source(folder)
+        if not self.inbox_path.exists():
+            return []
+        inbox = self._inbox(source)
+        try:
+            rows = inbox.db.execute(
+                'SELECT command_id, text, state FROM command_intents WHERE tenant_id=? AND app_id=? AND conversation_id=? '
+                'AND actor_id=? ORDER BY rowid DESC LIMIT ?',
+                (source.tenant_id, source.app_id, source.conversation_id, source.actor_id, int(limit))).fetchall()
+        finally:
+            inbox.close()
+        return [{'id': r['command_id'], 'text': r['text'], 'state': r['state'], 'plain': PLAIN_STATES.get(r['state'], r['state'])}
+                for r in reversed(rows)]
+
+    def status(self):
+        """The control state in plain words. With every code gate off (as shipped) the work is always paused."""
+        try:
+            from .planning_hold import classify
+            state = classify(str(self.control_dir))
+        except ImportError:   # the control reader's lock needs a Unix system; elsewhere the state cannot be read, so: paused
+            state = 'unreadable'
+        return {'paused': True, 'state': state,
+                'plain': '目前只记录需求。自动开工的功能还没有开放，开放时会先请你确认。'}

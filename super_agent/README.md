@@ -27,6 +27,10 @@ read-only preview), `athena_planning_assembly.py` (wires the above), `athena_act
 send, resume), `athena_active_runtime.py` (binds it to real transports), `athena_production_transport.py`, `athena_planning_entry.py`
 (the HOLD process), `athena_service.py` (Athena's options-only inbox).
 
+**Desktop app (local channel, docs/desktop.md):** `local_channel.py` (the app's channel into the command inbox: records a
+request as pending, lists a project's requests, reports the control state in plain words; claims nothing),
+`local_backend.py` (JSON lines over the app's stdio pipes; no port).
+
 **Hub and Lark evidence:** `hub_worker_http.py`, `hub_channel_http.py`, `hub_owner_evidence.py`, `hub_card_evidence.py`,
 `installation_binding_evidence.py`, `lark_binding_evidence.py`, `lark_choice_evidence.py`, `lark_choice_consumer.py` (card clicks;
 RUN v3 check).
@@ -60,6 +64,7 @@ release, default off), `task_asset_requests.py`.
 | Delivery diagnosis (read only) | `python -m super_agent.delivery_diagnostics …` |
 | Control check (read only) | `python -m super_agent.planning_hold --control-dir DIR [--run-protocol]` |
 | Card preview (read only) | `python -m super_agent.planning_card_preview --db PATH --command-id ID --decision-key KEY` |
+| Desktop backend (started by the app) | `python -m super_agent.local_backend --data-dir DIR` (stdio only) |
 | Local demo | `python -m super_agent` |
 
 ## Switches (all off by default)
