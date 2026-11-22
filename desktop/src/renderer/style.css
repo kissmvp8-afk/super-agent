@@ -69,10 +69,10 @@ main { flex: 1; display: flex; min-height: 0; }
 .warning { background: #fff4e5; color: #7a4a00; border-radius: 10px; padding: 8px 12px; margin: 0; }
 @media (prefers-color-scheme: dark) { .warning { background: #3a2d14; color: #f2c274; } }
 .helper-list { list-style: none; margin: 8px 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
-.helper { display: flex; align-items: center; gap: 12px; border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+.helper { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 6px 12px; border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
 .helper .who { flex: 1; }
 .helper .name { font-weight: 600; }
-.helper .role { color: var(--muted); font-size: 13px; }
+.helper .sub { color: var(--muted); font-size: 13px; }
 .pill { font-size: 12px; border-radius: 999px; padding: 2px 10px; border: 1px solid currentColor; white-space: nowrap; }
 .pill.ok { color: var(--ok); } .pill.wait { color: var(--wait); } .pill.off { color: var(--off); }
 .terminal-box { border-top: 1px solid var(--line); padding-top: 12px; display: flex; flex-direction: column; gap: 8px; flex: 1; min-height: 300px; }
@@ -80,3 +80,25 @@ main { flex: 1; display: flex; min-height: 0; }
 .terminal-actions { display: flex; gap: 10px; justify-content: flex-end; }
 .terminal .xterm-viewport { background-color: #111 !important; scrollbar-color: #444 #111; }
 .terminal .xterm-scrollable-element > .scrollbar { background: #111; }
+.step { display: flex; flex-direction: column; gap: 8px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.step h3 { margin: 0; font-size: 15px; }
+.step > .primary { align-self: flex-start; }
+.choices { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; }
+.choice { display: flex; gap: 8px; align-items: flex-start; border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; cursor: pointer; }
+.choice input { margin-top: 5px; }
+.choice .name { font-weight: 600; }
+.choice .account { color: var(--muted); font-size: 12px; line-height: 1.4; }
+.choice.on { border-color: var(--accent); background: var(--soft); }
+.helper .note { color: var(--wait); font-size: 12px; }
+.helper .actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.key-row { display: flex; gap: 8px; width: 100%; margin-top: 6px; }
+.key-row input { flex: 1; border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; background: var(--bg); color: var(--text); font: inherit; }
+.role-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.role { display: grid; grid-template-columns: 90px 1fr; gap: 4px 12px; align-items: center; }
+.role .label { font-weight: 600; }
+.role select { border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; background: var(--panel); color: var(--text); font: inherit; }
+.role .why { grid-column: 2; color: var(--muted); font-size: 12px; }
+.small { padding: 4px 12px; font-size: 13px; }
+.summary { margin: 0; }
+.helper .who { min-width: 0; }
+.helper > .note, .helper > .key-row { grid-column: 1 / -1; }

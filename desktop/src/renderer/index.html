@@ -48,11 +48,30 @@
       <h2>AI 助手</h2>
       <button id="helpers-close" class="link">关闭</button>
     </div>
-    <p class="muted">三个助手分工合作。每个只需要在这里登录一次，用你自己的账号。</p>
-    <p id="npm-missing" class="warning" hidden>
-      安装助手需要先装好 Node.js（在 nodejs.org 下载“LTS”版本，装完重新打开本软件）。
-    </p>
-    <ul id="helper-list" class="helper-list"></ul>
+
+    <section class="step">
+      <h3>① 你有哪些 AI？</h3>
+      <p id="choices-summary" class="summary" hidden><span id="choices-text"></span> <button id="choices-edit" class="link">修改</button></p>
+      <div id="choices-editor">
+        <p class="muted">勾选你有账号或 Key 的，有几个选几个。</p>
+        <div id="provider-choices" class="choices"></div>
+        <button id="providers-save" class="primary" disabled>好了</button>
+      </div>
+    </section>
+
+    <section id="connect-step" class="step" hidden>
+      <h3>② 连接</h3>
+      <p class="muted">每个只需要连接一次。账号在它自己的程序里登录；Key 存进这台电脑的系统钥匙串。</p>
+      <p id="npm-missing" class="warning" hidden>安装需要先装好 Node.js（在 nodejs.org 下载“LTS”版本，装完重新打开本软件）。</p>
+      <ul id="helper-list" class="helper-list"></ul>
+    </section>
+
+    <section id="roles-step" class="step" hidden>
+      <h3>③ 分工</h3>
+      <p class="muted">谁来写代码、谁来检查、谁来看界面效果，你来定。标了“推荐”的是我们根据近期公开排名给的建议。</p>
+      <ul id="role-list" class="role-list"></ul>
+    </section>
+
     <div id="terminal-box" class="terminal-box" hidden>
       <p id="terminal-tip" class="muted"></p>
       <div id="terminal" class="terminal"></div>

@@ -1,12 +1,16 @@
 'use strict';
-// The only things the page can ask the app to do. Each is checked again in main.js.
+// The only things the page can ask the app to do. Each is checked again in main.js. No call ever returns an API key.
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   state: () => ipcRenderer.invoke('app:state'),
   chooseProject: () => ipcRenderer.invoke('project:choose'),
-  detectAssistants: () => ipcRenderer.invoke('assistants:detect'),
-  setConnected: (id, yes) => ipcRenderer.invoke('assistant:connected', String(id), yes === true),
+  chooseProviders: ids => ipcRenderer.invoke('providers:choose', Array.isArray(ids) ? ids.map(String) : []),
+  detectProviders: () => ipcRenderer.invoke('providers:detect'),
+  setConnected: (id, yes) => ipcRenderer.invoke('provider:connected', String(id), yes === true),
+  saveKey: (id, key) => ipcRenderer.invoke('key:save', String(id), String(key)),
+  removeKey: id => ipcRenderer.invoke('key:remove', String(id)),
+  setRole: (role, provider) => ipcRenderer.invoke('role:set', String(role), provider === null ? null : String(provider)),
   openTerminal: (id, kind, cols, rows) => ipcRenderer.invoke('terminal:open', String(id), String(kind), cols | 0, rows | 0),
   input: (terminal, data) => ipcRenderer.invoke('terminal:input', terminal | 0, String(data)),
   resize: (terminal, cols, rows) => ipcRenderer.invoke('terminal:resize', terminal | 0, cols | 0, rows | 0),

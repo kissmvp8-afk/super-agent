@@ -38,6 +38,14 @@ async function main() {
   fs.writeFileSync(path.join(home, '.profile'), `export PATH='${bin}':"$PATH"\n`);
   fakeCli(bin, 'claude', '9.9.9 (Claude Code, fake)');
   fakeCli(bin, 'codex', 'codex-cli 9.9.9 (fake)');
+  // A fake OpenCode that reports only whether (and how long) a DeepSeek key reached it, never the key itself.
+  fs.writeFileSync(path.join(bin, 'opencode'), `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "1.19.6 (fake)"; exit 0; fi
+echo "OpenCode（测试用的假程序）"
+if [ -n "$DEEPSEEK_API_KEY" ]; then echo "收到 DeepSeek Key，长度 \${#DEEPSEEK_API_KEY}"; fi
+if [ -n "$ZHIPU_API_KEY" ]; then echo "不该收到的 GLM Key"; fi
+read answer
+`, { mode: 0o755 });
   const npmDir = path.dirname(execFileSync('/bin/sh', ['-c', 'command -v npm']).toString().trim());
   const shots = process.env.SUPER_AGENT_E2E_SHOTS || null;
   if (shots) fs.mkdirSync(shots, { recursive: true });
@@ -53,6 +61,7 @@ async function main() {
     },
   });
   const consoleLines = [];
+  let keyStored = false;
   try {
     const page = await app.firstWindow();
     page.on('console', message => consoleLines.push(message.type() + ': ' + message.text()));
@@ -81,16 +90,34 @@ async function main() {
     assert.equal(await page.locator('.message .state').first().textContent(), '已记下');
     await shot('2-request.png');
 
-    // 4. The helpers: what is installed is found in the user's own PATH.
+    // 4. ① Which AI services the user has: Claude, DeepSeek and Gemini.
     await page.getByRole('button', { name: /AI 助手/ }).click();
+    await page.getByText('① 你有哪些 AI？').waitFor();
+    for (const id of ['claude', 'deepseek', 'gemini']) await page.locator(`.choice[data-id="${id}"] input`).check();
+    await page.getByRole('button', { name: '好了' }).click();
+
+    // ② Connect: found in the user's own PATH; DeepSeek runs through OpenCode with a key.
     const row = id => page.locator(`.helper[data-id="${id}"]`);
     await row('claude').locator('.pill', { hasText: '待登录' }).waitFor();
     assert.equal(await row('claude').getAttribute('data-version'), '9.9.9 (Claude Code, fake)');
-    await row('codex').locator('.pill', { hasText: '待登录' }).waitFor();
     await row('gemini').locator('.pill', { hasText: '未安装' }).waitFor();
-    await shot('3-helpers.png');
+    await row('deepseek').locator('.pill', { hasText: '待填写 Key' }).waitFor();
+    assert.equal(await row('deepseek').getAttribute('data-version'), '1.19.6 (fake)');
 
-    // 5. Connecting opens the vendor's program in a real terminal inside the app.
+    // ③ Jobs: the recommendation is preselected and marked; the user can change it.
+    const select = job => page.locator(`.role[data-role="${job}"] select`);
+    assert.equal(await select('write').inputValue(), 'claude');
+    assert.equal(await select('review').inputValue(), 'gemini');
+    assert.equal(await select('ui').inputValue(), 'gemini');
+    assert.match(await select('write').locator('option:checked').textContent(), /Claude（推荐）/);
+    await page.getByText('你有：Claude、Gemini、DeepSeek').waitFor();   // ① collapses to one line once saved
+    await select('review').selectOption('deepseek');
+    await page.locator('.role[data-role="review"] select').evaluate(s => s.value === 'deepseek');
+    await shot('3-helpers.png');
+    await page.locator('#role-list').scrollIntoViewIfNeeded();
+    await shot('3b-jobs.png');
+
+    // 5. Signing in to Claude in a real terminal inside the app.
     await row('claude').getByRole('button', { name: '连接' }).click();
     await page.locator('.xterm-rows', { hasText: '测试用的假程序' }).waitFor();
     await page.locator('.xterm-rows', { hasText: '请在浏览器里完成登录' }).waitFor();
@@ -99,7 +126,24 @@ async function main() {
     await page.locator('.xterm-rows', { hasText: '登录成功' }).waitFor();
     await page.getByRole('button', { name: '我已登录好了' }).click();
     await row('claude').locator('.pill', { hasText: '已连接' }).waitFor();
-    await page.locator('#helpers-dots .dot-on').waitFor();
+    await page.locator('#helpers-dots .dot-on').first().waitFor();
+
+    // DeepSeek's key: kept only with a real system keychain. Without one (Linux under xvfb has none), saving is refused.
+    const keychain = (await page.evaluate(() => window.superAgent.state())).keychain;
+    if (keychain) {
+      await row('deepseek').getByRole('button', { name: '填写 Key' }).click();
+      await row('deepseek').locator('input[type="password"]').fill('sk-e2e-not-a-real-key-123');
+      await row('deepseek').getByRole('button', { name: '保存' }).click();
+      await row('deepseek').locator('.pill', { hasText: '已连接' }).waitFor();
+      await row('deepseek').getByRole('button', { name: '打开' }).click();
+      await page.locator('.xterm-rows', { hasText: '收到 DeepSeek Key，长度 25' }).waitFor();
+      assert.equal(await page.locator('.xterm-rows', { hasText: '不该收到的 GLM Key' }).count(), 0);
+      await page.getByRole('button', { name: '关闭这个窗口' }).click();
+    } else {
+      assert.equal(await row('deepseek').getByRole('button', { name: '填写 Key' }).isDisabled(), true);
+      await row('deepseek').getByText('这台电脑没有可用的系统钥匙串，不能安全保存 Key。').waitFor();
+    }
+    keyStored = keychain;
 
     // 6. The page has no Node access and cannot open windows or navigate away.
     const locked = await page.evaluate(() => ({
@@ -109,8 +153,11 @@ async function main() {
     assert.equal(locked.require, 'undefined');
     assert.equal(locked.process, 'undefined');
     assert.ok(locked.opened);
-    assert.deepEqual(locked.api, ['chooseProject', 'closeTerminal', 'detectAssistants', 'input', 'listRequests', 'onTerminalData',
-      'onTerminalExit', 'openTerminal', 'resize', 'setConnected', 'state', 'status', 'submitRequest']);
+    assert.deepEqual(locked.api, ['chooseProject', 'chooseProviders', 'closeTerminal', 'detectProviders', 'input', 'listRequests',
+      'onTerminalData', 'onTerminalExit', 'openTerminal', 'removeKey', 'resize', 'saveKey', 'setConnected', 'setRole', 'state', 'status',
+      'submitRequest']);
+    // No call returns a key: the full state the page can see carries none.
+    assert.ok(!JSON.stringify(await page.evaluate(() => window.superAgent.state())).includes('sk-e2e'));
     await page.evaluate(() => { location.href = 'https://example.com'; });
     const url = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.executeJavaScript('location.href'));
     assert.ok(url.startsWith('file://') && url.endsWith('/renderer/index.html'), url);
@@ -136,8 +183,13 @@ print(json.dumps(d.execute("SELECT state,count(*) FROM command_intents GROUP BY 
   const settings = JSON.parse(fs.readFileSync(path.join(userData, 'settings.json'), 'utf8'));
   assert.equal(settings.project, project);
   assert.deepEqual(settings.connected, { claude: true });
+  assert.deepEqual(settings.available, ['claude', 'gemini', 'deepseek']);
+  assert.deepEqual(settings.roles, { write: 'claude', review: 'deepseek', ui: 'gemini' });
+  const keysFile = path.join(userData, 'keys.json');
+  if (keyStored) assert.ok(!fs.readFileSync(keysFile, 'utf8').includes('sk-e2e'), 'the key is stored encrypted only');
+  else assert.equal(fs.existsSync(keysFile), false);
   assert.deepEqual(fs.readdirSync(project), []);
-  assert.ok(!JSON.stringify(settings).match(/token|secret|key/i));
+  assert.ok(!JSON.stringify(settings).match(/token|secret|sk-/i));
   fs.rmSync(work, { recursive: true, force: true });
   console.log('e2e: ok');
 }

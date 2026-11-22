@@ -1,15 +1,17 @@
 'use strict';
 // Super Agent desktop app, main process (docs/desktop.md). The window is a sandboxed page with no Node access; it can only call the
-// handful of actions below, each checked here. Nothing in this app claims a task, writes a control document, sends a message to any
-// service, or reads an assistant's credentials.
+// handful of actions below, each checked here. Nothing in this app claims a task, writes a control document or sends a message to any
+// service. Sign-ins stay with each vendor's program; API keys stay in the system keychain (secrets.js) and only ever go into the
+// environment of the one program that needs them. No key is ever returned to the page.
 
-const { app, BrowserWindow, Menu, dialog, ipcMain, session } = require('electron');
+const { app, BrowserWindow, Menu, dialog, ipcMain, safeStorage, session } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 
-const assistants = require('./assistants');
+const providers = require('./providers');
 const { Backend, findPython, repositoryRoot } = require('./backend');
+const { Secrets, SecretError } = require('./secrets');
 const { Settings } = require('./settings');
 const { Terminals } = require('./terminals');
 
@@ -20,8 +22,9 @@ const PAGE_URL = pathToFileURL(PAGE).href;
 let window = null;
 let backend = null;
 let settings = null;
+let secrets = null;
 let terminals = null;
-const terminalOf = new Map();   // assistant id -> terminal id (one terminal per assistant)
+const terminalOf = new Map();   // provider id -> terminal id (one terminal per provider)
 
 function fromOurPage(event) {
   const frame = event.senderFrame;
@@ -31,7 +34,12 @@ function fromOurPage(event) {
 function handle(channel, fn) {
   ipcMain.handle(channel, async (event, ...args) => {
     if (!fromOurPage(event)) throw new Error('refused');
-    return fn(...args);
+    try {
+      return await fn(...args);
+    } catch (error) {
+      if (error instanceof SecretError) throw new Error(error.message);
+      throw error;
+    }
   });
 }
 
@@ -41,45 +49,93 @@ function projectInfo() {
   return { folder, name: path.basename(folder) || folder };
 }
 
+function ready(id) {
+  const p = providers.provider(id);
+  return p.method === 'apikey' ? secrets.has(id) : settings.connected(id);
+}
+
+function appState() {
+  const available = settings.available;
+  return {
+    project: projectInfo(),
+    providers: providers.PROVIDERS.map(p => ({
+      id: p.id, name: p.name, vendor: p.vendor, account: p.account, method: p.method, vision: p.vision, note: p.note || null,
+      chosen: available.includes(p.id), ready: ready(p.id),
+    })),
+    roles: providers.ROLES.map(r => ({ id: r.id, name: r.name, provider: settings.roles[r.id] })),
+    recommendation: providers.recommend(available),
+    keychain: secrets.available(),
+  };
+}
+
 function send(channel, payload) {
   if (window && !window.isDestroyed()) window.webContents.send(channel, payload);
 }
 
 function registerActions() {
-  handle('app:state', async () => ({
-    project: projectInfo(),
-    assistants: assistants.ASSISTANTS.map(a => ({ id: a.id, name: a.name, role: a.role, connected: settings.connected(a.id) })),
-    backendReady: backend !== null,
-  }));
+  handle('app:state', async () => appState());
 
   handle('project:choose', async () => {
     const result = await dialog.showOpenDialog(window, {
       title: '选择项目文件夹', buttonLabel: '用这个文件夹', properties: ['openDirectory', 'createDirectory'],
     });
-    if (result.canceled || !result.filePaths.length) return projectInfo();
-    settings.setProject(result.filePaths[0]);
+    if (!result.canceled && result.filePaths.length) settings.setProject(result.filePaths[0]);
     return projectInfo();
   });
 
-  handle('assistants:detect', async () => {
-    const [found, npm] = await Promise.all([Promise.all(assistants.ASSISTANTS.map(a => assistants.detect(a.id))), assistants.detectNpm()]);
-    return { npm, assistants: found.map(f => ({ ...f, connected: settings.connected(f.id) })) };
+  handle('providers:choose', async ids => {
+    if (!Array.isArray(ids) || ids.length > providers.PROVIDERS.length || ids.some(id => typeof id !== 'string')) throw new Error('refused');
+    ids.forEach(id => providers.provider(id));
+    settings.setAvailable(ids);
+    const recommended = providers.recommend(settings.available);   // a job with nobody yet gets the recommendation; a choice stays
+    for (const r of providers.ROLES) {
+      if (!settings.roles[r.id] && recommended[r.id] && recommended[r.id].provider) settings.setRole(r.id, recommended[r.id].provider);
+    }
+    return appState();
   });
 
-  handle('assistant:connected', async (id, yes) => {
-    assistants.assistant(id);
+  handle('providers:detect', async () => {
+    const chosen = settings.available;
+    const [found, npm] = await Promise.all([Promise.all(chosen.map(id => providers.detect(id))), providers.detectNpm()]);
+    return { npm, providers: found };
+  });
+
+  handle('provider:connected', async (id, yes) => {
+    if (providers.provider(id).method !== 'login') throw new Error('refused');
     settings.setConnected(id, yes === true);
-    return settings.connected(id);
+    return appState();
+  });
+
+  handle('key:save', async (id, key) => {
+    if (providers.provider(id).method !== 'apikey') throw new Error('refused');
+    secrets.set(id, key);
+    return appState();
+  });
+
+  handle('key:remove', async id => {
+    if (providers.provider(id).method !== 'apikey') throw new Error('refused');
+    secrets.remove(id);
+    return appState();
+  });
+
+  handle('role:set', async (roleId, providerId) => {
+    providers.role(roleId);
+    if (providerId !== null) providers.provider(providerId);
+    settings.setRole(roleId, providerId);
+    return appState();
   });
 
   handle('terminal:open', async (id, kind, cols, rows) => {
-    assistants.assistant(id);
+    const p = providers.provider(id);
     if (kind !== 'connect' && kind !== 'install') throw new Error('refused');
+    if (!settings.available.includes(id)) throw new Error('refused');
+    const secret = kind === 'connect' && p.method === 'apikey' ? secrets.get(id) : null;
+    if (kind === 'connect' && p.method === 'apikey' && !secret) throw new Error('请先保存这个服务的 Key');
     const existing = terminalOf.get(id);
     if (existing !== undefined) terminals.close(existing);
-    const { file, args } = assistants.launch(id, kind);
+    const { file, args, env } = providers.launch(id, kind, { secret });
     const project = projectInfo();
-    const terminal = terminals.open({ file, args, cols, rows, cwd: project ? project.folder : app.getPath('home'), env: process.env });
+    const terminal = terminals.open({ file, args, cols, rows, cwd: project ? project.folder : app.getPath('home'), env });
     terminalOf.set(id, terminal);
     return terminal;
   });
@@ -140,13 +196,14 @@ app.whenReady().then(() => {
     { role: 'editMenu', label: '编辑' },
   ]));
   settings = new Settings(path.join(app.getPath('userData'), 'settings.json'));
+  secrets = new Secrets(path.join(app.getPath('userData'), 'keys.json'), safeStorage);
   const python = findPython();
   backend = python ? new Backend({ python, repository: repositoryRoot(), dataDir: path.join(app.getPath('userData'), 'data') }) : null;
   const pty = require('node-pty');
   terminals = new Terminals(pty, {
     onData: (id, data) => send('terminal:data', { id, data }),
     onExit: (id, code) => {
-      for (const [a, t] of terminalOf) if (t === id) terminalOf.delete(a);
+      for (const [p, t] of terminalOf) if (t === id) terminalOf.delete(p);
       send('terminal:exit', { id, code });
     },
   });
@@ -159,4 +216,3 @@ app.on('before-quit', () => {
   if (terminals) terminals.closeAll();
   if (backend) backend.stop();
 });
-

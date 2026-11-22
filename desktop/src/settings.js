@@ -1,12 +1,12 @@
 'use strict';
-// The app's own small settings file (in the app's user-data folder, never in a project): the chosen project folder and which
-// assistants the user said they finished signing in to. No credential is ever written here.
+// The app's own small settings file (in the app's user-data folder, never in a project): the project folder, which AI services the
+// user has, which ones they said they signed in to, and who does which job. Never a credential (keys live in secrets.js).
 
 const fs = require('node:fs');
 const path = require('node:path');
 
-const DEFAULTS = Object.freeze({ project: null, connected: {} });
-const IDS = new Set(['claude', 'codex', 'gemini']);
+const PROVIDER_IDS = new Set(['claude', 'codex', 'gemini', 'kimi', 'grok', 'deepseek', 'glm']);
+const ROLE_IDS = ['write', 'review', 'ui'];
 
 class Settings {
   constructor(file) {
@@ -21,11 +21,29 @@ class Settings {
     this._save();
   }
 
+  get available() { return [...this.value.available]; }
+
+  setAvailable(ids) {
+    if (!Array.isArray(ids) || ids.some(id => !PROVIDER_IDS.has(id))) throw new Error('unknown provider');
+    this.value.available = [...PROVIDER_IDS].filter(id => ids.includes(id));
+    for (const r of ROLE_IDS) if (this.value.roles[r] && !this.value.available.includes(this.value.roles[r])) this.value.roles[r] = null;
+    this._save();
+  }
+
   connected(id) { return this.value.connected[id] === true; }
 
   setConnected(id, yes) {
-    if (!IDS.has(id)) throw new Error('unknown assistant');
+    if (!PROVIDER_IDS.has(id)) throw new Error('unknown provider');
     this.value.connected[id] = yes === true;
+    this._save();
+  }
+
+  get roles() { return { ...this.value.roles }; }
+
+  setRole(roleId, providerId) {
+    if (!ROLE_IDS.includes(roleId)) throw new Error('unknown role');
+    if (providerId !== null && !this.value.available.includes(providerId)) throw new Error('unknown provider');
+    this.value.roles[roleId] = providerId;
     this._save();
   }
 
@@ -38,15 +56,18 @@ class Settings {
 }
 
 function load(file) {
-  try {
-    const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
-    const project = typeof raw.project === 'string' && path.isAbsolute(raw.project) ? raw.project : null;
-    const connected = {};
-    for (const id of IDS) connected[id] = raw.connected && raw.connected[id] === true;
-    return { project, connected };
-  } catch {
-    return { project: DEFAULTS.project, connected: {} };
+  let raw = {};
+  try { raw = JSON.parse(fs.readFileSync(file, 'utf8')) || {}; } catch { raw = {}; }
+  const project = typeof raw.project === 'string' && path.isAbsolute(raw.project) ? raw.project : null;
+  const available = Array.isArray(raw.available) ? [...PROVIDER_IDS].filter(id => raw.available.includes(id)) : [];
+  const connected = {};
+  for (const id of PROVIDER_IDS) if (raw.connected && raw.connected[id] === true) connected[id] = true;
+  const roles = {};
+  for (const r of ROLE_IDS) {
+    const chosen = raw.roles && raw.roles[r];
+    roles[r] = typeof chosen === 'string' && available.includes(chosen) ? chosen : null;
   }
+  return { project, available, connected, roles };
 }
 
-module.exports = { Settings };
+module.exports = { Settings, ROLE_IDS };
