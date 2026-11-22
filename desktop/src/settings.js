@@ -1,12 +1,24 @@
 'use strict';
 // The app's own small settings file (in the app's user-data folder, never in a project): the project folder, which AI services the
-// user has, which ones they said they signed in to, and who does which job. Never a credential (keys live in secrets.js).
+// user has, which ones they said they signed in to, who does which job, and which model each provider uses for "普通" and "难"
+// modules. Never a credential (keys live in secrets.js).
 
 const fs = require('node:fs');
 const path = require('node:path');
 
 const PROVIDER_IDS = new Set(['claude', 'codex', 'gemini', 'kimi', 'grok', 'deepseek', 'glm']);
 const ROLE_IDS = ['plan', 'write', 'review', 'ui'];
+const LEVELS = ['normal', 'hard'];
+const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$/;
+const OPENCODE_PREFIX = { deepseek: 'deepseek/', glm: 'zhipuai/' };
+
+// A model choice: null (the program's default) or a checked name; an API-key provider only ever gets its own provider's models.
+function checkModel(id, model) {
+  if (model === null) return null;
+  if (typeof model !== 'string' || !MODEL.test(model)) throw new Error('模型名称只能用字母、数字和 . _ : / -，不能有空格');
+  if (OPENCODE_PREFIX[id] && !model.startsWith(OPENCODE_PREFIX[id])) throw new Error('这一家的模型名称要以 ' + OPENCODE_PREFIX[id] + ' 开头');
+  return model;
+}
 
 class Settings {
   constructor(file) {
@@ -47,6 +59,18 @@ class Settings {
     this._save();
   }
 
+  get models() { return JSON.parse(JSON.stringify(this.value.models)); }
+
+  // level 'normal' or 'hard'; model: a name, null (the program's default) or undefined (back to the recommended one).
+  setModel(id, level, model) {
+    if (!PROVIDER_IDS.has(id) || !LEVELS.includes(level)) throw new Error('unknown provider');
+    const mine = { ...(this.value.models[id] || {}) };
+    if (model === undefined) delete mine[level];
+    else mine[level] = checkModel(id, model);
+    if (Object.keys(mine).length) this.value.models[id] = mine; else delete this.value.models[id];
+    this._save();
+  }
+
   _save() {
     fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
     const temporary = this.file + '.new';
@@ -67,7 +91,16 @@ function load(file) {
     const chosen = raw.roles && raw.roles[r];
     roles[r] = typeof chosen === 'string' && available.includes(chosen) ? chosen : null;
   }
-  return { project, available, connected, roles };
+  const models = {};
+  for (const id of PROVIDER_IDS) {
+    const mine = raw.models && raw.models[id];
+    if (!mine || typeof mine !== 'object') continue;
+    for (const level of LEVELS) {
+      if (!Object.prototype.hasOwnProperty.call(mine, level)) continue;
+      try { (models[id] = models[id] || {})[level] = checkModel(id, mine[level]); } catch { /* a bad stored value is dropped */ }
+    }
+  }
+  return { project, available, connected, roles, models };
 }
 
-module.exports = { Settings, ROLE_IDS };
+module.exports = { Settings, ROLE_IDS, checkModel };

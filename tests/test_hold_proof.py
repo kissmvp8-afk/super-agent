@@ -66,6 +66,7 @@ DYNAMIC = Counter({
     ('super_agent/resource_intake.py', '<module>', 'compile'): 3,   # constant patterns of the batch format
     ('super_agent/artifacts.py', '<module>', 'compile'): 2,
     ('super_agent/confined_sqlite.py', '<module>', 'compile'): 1,
+    ('super_agent/local_work.py', '<module>', 'compile'): 2,   # constant patterns: a model name, a git commit id
     ('super_agent/handoffs.py', 'HandoffQueue.ingest', 'getattr'): 1,
     ('super_agent/knowledge.py', '<module>', 'compile'): 1,
     ('super_agent/lark_sdk_decryptor.py', 'OfficialSDKDecryptor.__init__', 'import_module'): 1,
@@ -101,6 +102,8 @@ DYNAMIC_SQL = Counter({
     ('super_agent/modules.py', 'ModuleCatalog.__init__', 'executescript'): 1,
     ('super_agent/offline_execution_queue.py', 'OfflineExecutionQueue.simulate', 'execute'): 1,
     ('super_agent/outline_plans.py', 'OutlineLedger.__init__', 'executescript'): 1,   # the outline ledger's constant schema (desktop planning)
+    ('super_agent/local_work.py', 'WorkLedger.__init__', 'executescript'): 1,   # the work ledger's constant schema (desktop work)
+    ('super_agent/local_work.py', 'WorkLedger._module', 'execute'): 1,   # column names only from the constant MODULE_FIELDS; values bound
     ('super_agent/phone_approvals.py', 'PhoneApprovals.__init__', 'executescript'): 1,
     ('super_agent/planning_hub_worker.py', 'PlanningHubWorker.__init__', 'execute'): 1,
     ('super_agent/planning_identity.py', 'PlanningIdentityBridge.__init__', 'executescript'): 1,
@@ -125,6 +128,7 @@ RAW_CONNECTIONS = Counter({
     ('super_agent/asset_assessment.py', 'AssetAssessment.__init__', 'connect'): 1,   # its own assessments.sqlite (0600) in the quarantine
     ('super_agent/asset_quarantine.py', 'AssetQuarantine.__init__', 'connect'): 1,
     ('super_agent/outline_plans.py', 'OutlineLedger.__init__', 'connect_database'): 1,   # the desktop app's own outlines.sqlite in its data folder
+    ('super_agent/local_work.py', 'WorkLedger.__init__', 'connect_database'): 1,   # the desktop app's own work.sqlite in its data folder
     ('tools/backup_restore.py', '_copy_sqlite', 'connect'): 2,   # read-only source (mode=ro) and the private backup copy
     ('tools/backup_restore.py', 'verify', 'connect'): 1,   # read-only, immutable open of a backup copy
     ('super_agent/athena_planning_assembly.py', 'BoundChoiceForwarder.__call__', 'connect_database'): 1,

@@ -15,6 +15,8 @@ from .confined_sqlite import connect as connect_database
 
 CHECKS = ('auto', 'screenshot', 'person')   # 自动检查 / 截图给你看 / 需要你亲自试
 CHECK_WORDS = {'auto': '自动检查', 'screenshot': '截图给你看', 'person': '需要你亲自试'}
+LEVELS = ('normal', 'hard')   # 普通 / 难: which of the provider's two models does the module's work (docs/desktop-model-recommendations.md)
+LEVEL_WORDS = {'normal': '普通', 'hard': '难'}
 LIMITS = {'goal': 300, 'name': 60, 'what': 500, 'criterion': 300, 'question': 300, 'option': 80, 'answer': 300, 'notes': 1000}
 MAX_MODULES, MAX_CRITERIA, MAX_QUESTIONS, MAX_SUGGESTIONS = 20, 10, 10, 10
 # Words that make a criterion impossible to check on their own; the page asks for a rewrite (a hint, not a refusal).
@@ -47,8 +49,11 @@ def validate(outline):
         raise OutlineError('大纲要有 1 到 %d 个模块' % MAX_MODULES)
     clean_modules, names = [], set()
     for number, module in enumerate(modules, 1):
-        if type(module) is not dict or set(module) != {'name', 'what', 'criteria'}:
+        if type(module) is not dict or not {'name', 'what', 'criteria'} <= set(module) <= {'name', 'what', 'criteria', 'level'}:
             raise OutlineError('第 %d 个模块要写清名称、做什么、怎么算做好了' % number)
+        level = module.get('level', 'normal')   # an outline written before levels existed reads as all normal
+        if level not in LEVELS:
+            raise OutlineError('模块的难度只能是“普通”或“难”')
         name = _text(module['name'], LIMITS['name'], '模块名称')
         if name in names:
             raise OutlineError('有两个模块都叫“%s”' % name)
@@ -61,7 +66,8 @@ def validate(outline):
             if type(criterion) is not dict or set(criterion) != {'text', 'check'} or criterion['check'] not in CHECKS:
                 raise OutlineError('模块“%s”的验收标准要写明内容和检查方式' % name)
             clean_criteria.append({'text': _text(criterion['text'], LIMITS['criterion'], '验收标准'), 'check': criterion['check']})
-        clean_modules.append({'name': name, 'what': _text(module['what'], LIMITS['what'], '模块说明'), 'criteria': clean_criteria})
+        clean_modules.append({'name': name, 'what': _text(module['what'], LIMITS['what'], '模块说明'), 'criteria': clean_criteria,
+                              'level': level})
     questions = outline.get('questions', [])
     if type(questions) is not list or len(questions) > MAX_QUESTIONS:
         raise OutlineError('问题最多 %d 个' % MAX_QUESTIONS)

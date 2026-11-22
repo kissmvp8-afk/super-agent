@@ -87,6 +87,28 @@ const REASONS = Object.freeze({
   },
 });
 
+// Two models per provider: "普通" modules use the first (saves quota or money), "难" modules and planning use the second
+// (docs/desktop-model-recommendations.md). Only names verified for that program are offered; null means the program's own default
+// model, and the user may type another name. Claude Code takes the aliases sonnet / opus (its --help: an alias for the latest model).
+const MODELS = Object.freeze({
+  claude: Object.freeze({ normal: 'sonnet', hard: 'opus',
+    options: Object.freeze([['sonnet', 'Sonnet（省额度）'], ['opus', 'Opus（质量高）']]) }),
+  deepseek: Object.freeze({ normal: 'deepseek/deepseek-v4-flash', hard: 'deepseek/deepseek-v4-pro',
+    options: Object.freeze([['deepseek/deepseek-v4-flash', 'V4 Flash（便宜）'], ['deepseek/deepseek-v4-pro', 'V4 Pro（质量高）']]) }),
+  glm: Object.freeze({ normal: 'zhipuai/glm-5.3-flash', hard: 'zhipuai/glm-5.3',
+    options: Object.freeze([['zhipuai/glm-5.3-flash', 'GLM-5.3 Flash（便宜）'], ['zhipuai/glm-5.3', 'GLM-5.3（质量高）']]) }),
+});
+const LEVELS = Object.freeze(['normal', 'hard']);
+
+// The model for this provider and level: the user's own choice (settings), else the preset, else null (the program's default).
+function modelFor(id, level, chosen = {}) {
+  provider(id);
+  if (!LEVELS.includes(level)) throw new Error('unknown level');
+  const mine = chosen[id] && Object.prototype.hasOwnProperty.call(chosen[id], level) ? chosen[id][level] : undefined;
+  if (mine !== undefined) return mine;
+  return MODELS[id] ? MODELS[id][level] : null;
+}
+
 const BY_ID = new Map(PROVIDERS.map(p => [p.id, p]));
 const ROLE_IDS = new Set(ROLES.map(r => r.id));
 
@@ -194,5 +216,5 @@ function launch(id, kind, { secret = null, env = process.env, platform = process
   return { ...shellFor(commandOf(id), { platform, env }), env: childEnv(id, secret, env) };
 }
 
-module.exports = { PROVIDERS, ROLES, RANKING, OPENCODE, provider, role, recommend, detect, detectNpm, launch, childEnv, shellFor, commandOf,
+module.exports = { PROVIDERS, ROLES, RANKING, OPENCODE, MODELS, LEVELS, modelFor, provider, role, recommend, detect, detectNpm, launch, childEnv, shellFor, commandOf,
   installOf };

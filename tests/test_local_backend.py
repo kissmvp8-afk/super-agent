@@ -85,7 +85,7 @@ class ChannelTests(Base):
         self.channel.submit(str(self.project), '需求')
         status = self.channel.status()
         self.assertTrue(status['paused'])
-        self.assertIn('自动开工的功能还没有开放', status['plain'])
+        self.assertIn('同意开工后，AI 才会动手', status['plain'])
         self.assertEqual(status['state'], 'invalid')   # no control document: fail closed
         self.assertFalse(self.channel.control_dir.exists())
         self.assertEqual(sorted(p.name for p in self.data.iterdir()), ['command-inbox.sqlite'])

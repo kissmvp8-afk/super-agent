@@ -13,6 +13,7 @@
     <div class="brand">Super Agent</div>
     <button id="project-button" class="chip" hidden></button>
     <div class="spacer"></div>
+    <button id="working-chip" class="chip working" hidden></button>
     <button id="helpers-button" class="chip">AI 助手 <span id="helpers-dots" class="dots"></span></button>
   </header>
 
@@ -60,6 +61,14 @@
       <p id="outline-error" class="error" role="alert"></p>
       <div id="outline-body" class="outline-body"></div>
       <div id="outline-approved" class="card approved" hidden></div>
+      <div id="work" class="work" hidden>
+        <p id="work-closing" class="hint" hidden>正在做完当前这一步，做完就关闭软件。</p>
+        <div id="work-status" class="card work-status"></div>
+        <pre id="work-log" class="log" hidden></pre>
+        <div id="tree" class="tree" aria-label="进度树"></div>
+        <div id="module-detail" class="card detail" hidden></div>
+        <button id="outline-toggle" class="link">查看确认的大纲全文</button>
+      </div>
       <div id="outline-bar" class="outline-bar" hidden>
         <textarea id="outline-note" rows="2" maxlength="2000" placeholder="还想补充什么？（可以不填）"></textarea>
         <div class="outline-buttons">
@@ -98,6 +107,12 @@
       <h3>③ 分工</h3>
       <p class="muted">谁来写代码、谁来检查、谁来看界面效果，你来定。标了“推荐”的是我们根据近期公开排名给的建议。</p>
       <ul id="role-list" class="role-list"></ul>
+    </section>
+
+    <section id="models-step" class="step" hidden>
+      <h3>④ 模型（可选）</h3>
+      <p class="muted">大纲里每个模块标了“普通”或“难”。普通的用便宜、省额度的模型，难的（以及做规划）用质量高的。不用改也可以。</p>
+      <ul id="model-list" class="model-list"></ul>
     </section>
 
     <div id="terminal-box" class="terminal-box" hidden>

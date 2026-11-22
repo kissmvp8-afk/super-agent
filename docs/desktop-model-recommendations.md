@@ -34,6 +34,35 @@
 
 只有一家时，它会包办三项，界面上会写明“它会检查自己写的代码”。
 
+## 每家两个模型：“普通”和“难”
+
+大纲里每个模块标“普通”或“难”。普通的模块用省额度（或便宜）的模型，难的模块和做规划用质量高的模型。“AI 助手 → ④ 模型”里可以改，
+也可以自己填模型名称（只允许字母、数字和 . _ : / -，DeepSeek 和智谱只能填它们自己的模型）。预设只用核实过的名称：
+
+| 服务 | 普通 | 难 | 依据 |
+| --- | --- | --- | --- |
+| Claude | `sonnet` | `opus` | Claude Code `--help`：`--model` 接受“最新模型的别名，例如 'opus'、'sonnet'”（2.1.330） |
+| DeepSeek | `deepseek/deepseek-v4-flash` | `deepseek/deepseek-v4-pro` | models.dev 的 deepseek 定义里有这两个模型（2026-11-22 核实） |
+| 智谱 GLM | `zhipuai/glm-5.3-flash` | `zhipuai/glm-5.3` | models.dev 的 zhipuai 定义里有这两个模型（2026-11-22 核实） |
+| ChatGPT（Codex）、Gemini、Kimi、Grok | 它自己的默认模型 | 它自己的默认模型 | 都有 `-m` / `--model` 参数，但模型名称这次没能核实，所以不预设；可以自己填 |
+
+用订阅登录的服务（例如 Claude 订阅）：同一个账号下的模型都能用，不需要开多个窗口、也不需要多次登录；Opus 比 Sonnet 用额度更快。
+
+## 写代码和检查时怎么调用（各程序自己的 `--help` 核实，2026-11-22）
+
+| 服务 | 写代码（在工作副本里） | 检查（在一个版本的临时副本里） | 指定模型 |
+| --- | --- | --- | --- |
+| Claude | `claude -p --permission-mode acceptEdits` | `claude -p --permission-mode plan` | `--model <名称>` |
+| Codex | `codex exec --skip-git-repo-check -s workspace-write -` | `codex exec --skip-git-repo-check -s read-only -` | `exec -m <名称>` |
+| Gemini | `gemini -p <固定说明> --approval-mode auto_edit` | `gemini -p <固定说明> --approval-mode plan` | `-m <名称>` |
+| Kimi | `kimi -y -p <固定说明：读任务文件>` | `kimi -p <固定说明>`（没有只读模式，所以只在临时副本里跑） | `-m <名称>` |
+| Grok | `grok --prompt-file .super-agent-task.md --permission-mode acceptEdits` | `… --permission-mode plan` | `-m <名称>` |
+| DeepSeek / 智谱 | `opencode run -m <模型> -f .super-agent-task.md <固定说明>` | 同左，在临时副本里 | `-m` 的值 |
+
+没有任何一家用“跳过全部权限检查”的模式（Claude 的 `--dangerously-skip-permissions`、Gemini 的 `--yolo`、Codex 的
+`--dangerously-bypass-approvals-and-sandbox`、OpenCode 的 `--auto`）。注意：Kimi 的 `-y`（它的长名字也叫 `--yolo`）在 Kimi 里是
+“需要时再问”模式：常规的修改和命令自动执行，有风险的操作仍然要问，非交互运行时就不会做。
+
 ## 让 AI 写大纲时怎么调用（各程序自己的 `--help` 核实，2026-11-22）
 
 | 服务 | 非交互方式 | 要求怎么送进去 | 只读 / 其他 |

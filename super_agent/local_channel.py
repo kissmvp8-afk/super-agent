@@ -159,11 +159,12 @@ class LocalChannel:
         raise LocalChannelError('找不到这条需求')
 
     def status(self):
-        """The control state in plain words. With every code gate off (as shipped) the work is always paused."""
+        """The server control state (read only; with every code gate off, as shipped, the server's work is always paused) and, in plain
+        words, how work starts in the app: only after the user approves an outline and the start (super_agent/local_work.py)."""
         try:
             from .planning_hold import classify
             state = classify(str(self.control_dir))
         except ImportError:   # the control reader's lock needs a Unix system; elsewhere the state cannot be read, so: paused
             state = 'unreadable'
         return {'paused': True, 'state': state,
-                'plain': '目前只记录需求。自动开工的功能还没有开放，开放时会先请你确认。'}
+                'plain': '每条需求先规划：你确认大纲、同意开工后，AI 才会动手；随时可以停下。'}

@@ -18,7 +18,7 @@ SKIP = {'node_modules', '__pycache__', 'venv', '.venv', 'dist', 'build', 'target
 MAX_OUTPUT = 2 * 1024 * 1024
 
 SHAPE = ('{"goal": "一句话目标", "modules": [{"name": "模块名称", "what": "做什么", '
-         '"criteria": [{"text": "怎么算做好了（具体、能检查）", "check": "auto"}]}], '
+         '"criteria": [{"text": "怎么算做好了（具体、能检查）", "check": "auto"}], "level": "normal"}], '
          '"questions": [{"text": "需要用户拿主意的问题", "options": ["选项一", "选项二"], "answer": null}]}')
 
 RULES = '''规则：
@@ -26,8 +26,10 @@ RULES = '''规则：
 2. modules：按先后顺序拆成 1 到 20 个模块；每个写 name（不超过 60 字）、what（做什么，不超过 500 字）、criteria（1 到 10 条“怎么算做好了”）。
 3. 每条验收标准必须具体、能检查，例如“打开页面能看到本月总支出”；不要写“好用”“美观”“流畅”这类无法判断的话。check 只能是：
    auto（能用自动测试检查）、screenshot（截图给用户看）、person（需要用户亲自试）。
-4. questions：你不确定、需要用户拿主意的问题，0 到 10 个；每个 2 到 5 个选项；answer 一律写 null。
-5. 用大白话，用户不是程序员。不要写代码，不要修改、创建或删除任何文件。'''
+4. level：这个模块难不难。normal（普通：照着常见做法就能做好）或 hard（难：需要仔细设计，或容易出错）。难的模块会用更强也更费额度
+   的模型，所以只有真的难才写 hard。
+5. questions：你不确定、需要用户拿主意的问题，0 到 10 个；每个 2 到 5 个选项；answer 一律写 null。
+6. 用大白话，用户不是程序员。不要写代码，不要修改、创建或删除任何文件。'''
 
 
 def project_files(folder):

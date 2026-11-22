@@ -6,7 +6,7 @@ One request per line on stdin, {"id": <int>, "method": <name>, "params": {...}};
 or {"id": ..., "error": {"message": <plain Chinese>}}. Nothing else is ever written to stdout. There is no port, socket or file to
 send requests to, so only the process holding the pipes (the desktop app) can make a request. The backend exits when stdin closes.
 
-Methods (all of them record or read; none runs an AI, claims, sends or writes a control document; the app runs the planning AI):
+Methods (all of them record or read; none runs an AI, claims, sends or writes a control document; the app runs the AI programs):
     hello                          -> {"version", "data_dir"}
     status                         -> the control state in plain words (always paused while the code gates are off)
     request.submit {folder, text}  -> records one development request as pending in the command inbox
@@ -16,6 +16,15 @@ Methods (all of them record or read; none runs an AI, claims, sends or writes a 
     outline.store  {folder, request, kind, provider, output} -> parse the AI's answer; a new version, or a second opinion
     outline.edit   {folder, request, outline}             -> the user's own edit as a new version
     outline.approve {folder, request, version, digest}    -> freeze exactly that version (docs/desktop-planning-design.md)
+    work.state  {folder, request}           -> the modules, their steps and acceptance, the grant (super_agent/local_work.py)
+    work.start  {folder, request}           -> a 2-hour grant bound to the approved outline (the app asks the person first)
+    work.stop   {folder, request, reason}   -> end the grant; a running step may finish
+    work.next   {folder, request, assign}   -> begin the next step under the grant (with its prompt), or why not
+    work.finish {folder, request, step, outcome[, output, commit, message]} -> the result of a step
+    work.decide {folder, request, module, criterion, passed[, reason]}      -> the user's own acceptance of one criterion
+    work.retry  {folder, request, module[, note]}                          -> try a module that needs the user again
+    work.abandon {folder, request}          -> steps whose program is gone are recorded as stopped
+    work.applied {folder, request, files}   -> the finished work was copied into the project folder
 """
 import argparse
 import json
@@ -24,6 +33,7 @@ import sys
 from . import __version__
 from . import local_planner
 from .local_channel import LocalChannel, LocalChannelError
+from .local_work import WorkLedger
 from .outline_plans import OutlineError, OutlineLedger
 
 MAX_LINE = 256 * 1024
@@ -50,8 +60,13 @@ def handle(channel, request):
                 for item in result:
                     latest = ledger.version(item['id'])
                     item['outline'] = {'versions': latest['version'] if latest else 0, 'approved': ledger.approval(item['id']) is not None}
+            with _ledger(channel, WorkLedger, 'work.sqlite') as work:
+                for item in result:
+                    item['work'] = work.summary(item['id'])
         elif method.startswith('outline.'):
             result = _outline(channel, method, params)
+        elif method.startswith('work.'):
+            result = _work(channel, method, params)
         else:
             return {'id': ident, 'error': {'message': '不支持的操作'}}
     except (LocalChannelError, OutlineError) as error:
@@ -63,10 +78,10 @@ def handle(channel, request):
 
 
 class _ledger:
-    """The outline ledger next to the inbox, opened per request (one connection per call; SQLite serializes writers)."""
+    """A ledger next to the inbox (outlines.sqlite, work.sqlite), opened per request (one connection per call; SQLite serializes writers)."""
 
-    def __init__(self, channel):
-        self.ledger = OutlineLedger(channel.data_dir / 'outlines.sqlite')
+    def __init__(self, channel, kind=OutlineLedger, name='outlines.sqlite'):
+        self.ledger = kind(channel.data_dir / name)
 
     def __enter__(self):
         return self.ledger
@@ -115,6 +130,44 @@ def _outline(channel, method, params):
             if type(version) is not int or type(digest) is not str:
                 raise OutlineError('不支持的操作')
             return ledger.approve(request['id'], version, digest)
+    raise OutlineError('不支持的操作')
+
+
+def _int(value):
+    if type(value) is not int:
+        raise OutlineError('不支持的操作')
+    return value
+
+
+def _work(channel, method, params):
+    request = channel.request(params.get('folder'), params.get('request'))
+    rid = request['id']
+    if method == 'work.start':
+        with _ledger(channel) as outlines:
+            approval = outlines.approval(rid)
+            if approval is None:
+                raise OutlineError('请先确认大纲')
+            version = outlines.version(rid, approval['version'])
+        with _ledger(channel, WorkLedger, 'work.sqlite') as work:
+            return work.start(rid, approval, version['outline'])
+    with _ledger(channel, WorkLedger, 'work.sqlite') as work:
+        if method == 'work.state':
+            return work.state(rid)
+        if method == 'work.stop':
+            return work.stop(rid, reason=params.get('reason', 'stopped'))
+        if method == 'work.next':
+            return work.next(rid, request['text'], params.get('assign'))
+        if method == 'work.finish':
+            return work.finish(rid, _int(params.get('step')), params.get('outcome'), output=params.get('output'),
+                               commit=params.get('commit'), message=params.get('message'))
+        if method == 'work.decide':
+            return work.decide(rid, _int(params.get('module')), _int(params.get('criterion')), params.get('passed'), params.get('reason'))
+        if method == 'work.retry':
+            return work.retry(rid, _int(params.get('module')), note=params.get('note'))
+        if method == 'work.abandon':
+            return work.abandon_running(rid)
+        if method == 'work.applied':
+            return work.applied(rid, params.get('files'))
     raise OutlineError('不支持的操作')
 
 

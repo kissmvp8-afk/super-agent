@@ -31,7 +31,8 @@ const REVISED = {
     { name: '记一笔账（含删除）', what: '填日期、金额、用途，点保存就记下来；记错了可以删掉。',
       criteria: [{ text: '填好后保存，关掉再打开还在', check: 'auto' }, { text: '删掉一笔后，总数跟着变', check: 'auto' }] },
     DRAFT.modules[1],
-    { name: '导出 Excel', what: '把一个月的账导出成 Excel 文件。', criteria: [{ text: '导出的文件用 Excel 能打开，金额和页面一致', check: 'person' }] },
+    { name: '导出 Excel', what: '把一个月的账导出成 Excel 文件。', criteria: [{ text: '导出的文件用 Excel 能打开，金额和页面一致', check: 'person' }],
+      level: 'hard' },
   ],
   questions: [{ text: '要不要在几台设备之间同步？', options: ['不用，只在这台电脑上', '要，手机和电脑同步'], answer: '不用，只在这台电脑上' }],
 };
@@ -41,15 +42,32 @@ function marked(start, value, end) {
   return `echo '${start}'\ncat <<'JSON'\n${JSON.stringify(value)}\nJSON\necho '${end}'`;
 }
 
-function fakeCli(bin, name, version, log) {
+function fakeCli(bin, name, version, log, work) {
   const file = path.join(bin, name);
-  // Non-interactive mode (claude -p / codex exec -): log what arrived on stdin and where, then answer in the marked format.
+  const argv = `{ printf '${name} argv:'; for a in "$@"; do printf ' [%s]' "$a"; done; echo; } >> '${log}'`;
+  // Non-interactive modes: log the command line, where it ran and what arrived on stdin, then answer in the marked format.
+  //   claude: planning (plan mode) or writing a module (acceptEdits: it writes moduleN.txt in its working folder);
+  //   codex: a second opinion on the outline, or checking a module (the first check of module 1 asks for a change, once).
   const headless = name === 'claude'
-    ? `if [ "$1" = "-p" ]; then input=$(cat); { echo "claude cwd:$(pwd)"; printf '%s\n' "$input"; } >> '${log}'
-  case "$input" in *做了修改*) ${marked('<<<OUTLINE_JSON', REVISED, 'OUTLINE_JSON>>>')} ;; *) ${marked('<<<OUTLINE_JSON', DRAFT, 'OUTLINE_JSON>>>')} ;; esac
-  exit 0; fi`
-    : `if [ "$1" = "exec" ]; then input=$(cat); { echo "codex cwd:$(pwd)"; printf '%s\n' "$input"; } >> '${log}'
-  ${marked('<<<SUGGESTIONS_JSON', SUGGESTIONS, 'SUGGESTIONS_JSON>>>')}
+    ? `case " $* " in *" -p "*) ${argv}; input=$(cat); { echo "claude cwd:$(pwd)"; printf '%s\n' "$input"; } >> '${log}'
+  case " $* " in
+    *" acceptEdits "*) n=$(printf '%s\n' "$input" | sed -n 's/^这次只做模块 \\([0-9]*\\)：.*/\\1/p')
+      echo "模块 $n 做好了" > "module$n.txt"
+      ${marked('<<<RESULT_JSON', { summary: '做好了这个模块', how_to_try: '打开页面看看' }, 'RESULT_JSON>>>')} ;;
+    *) case "$input" in *做了修改*) ${marked('<<<OUTLINE_JSON', REVISED, 'OUTLINE_JSON>>>')} ;; *) ${marked('<<<OUTLINE_JSON', DRAFT, 'OUTLINE_JSON>>>')} ;; esac ;;
+  esac
+  exit 0 ;; esac`
+    : `if [ "$1" = "exec" ]; then ${argv}; input=$(cat); { echo "codex cwd:$(pwd) files:$(ls | tr '\n' ',')"; printf '%s\n' "$input"; } >> '${log}'
+  case "$input" in
+    *代码检查员*) count=$(printf '%s\n' "$input" | grep -c '（检查方式：')
+      n=$(printf '%s\n' "$input" | sed -n 's/^这次只做模块 \\([0-9]*\\)：.*/\\1/p')
+      items=""; i=1
+      while [ "$i" -le "$count" ]; do items="$items{\\"index\\": $i, \\"result\\": \\"pass\\", \\"evidence\\": \\"打开页面，最上面能看到本月总数\\"}"; [ "$i" -lt "$count" ] && items="$items, "; i=$((i+1)); done
+      if [ "$n" = "1" ] && [ ! -f '${work}/changed-once' ]; then : > '${work}/changed-once'
+        printf '<<<REVIEW_JSON\n{"verdict": "changes", "problems": ["保存以后没有任何提示"], "criteria": [%s]}\nREVIEW_JSON>>>\n' "$items"
+      else printf '<<<REVIEW_JSON\n{"verdict": "ok", "problems": [], "criteria": [%s]}\nREVIEW_JSON>>>\n' "$items"; fi ;;
+    *) ${marked('<<<SUGGESTIONS_JSON', SUGGESTIONS, 'SUGGESTIONS_JSON>>>')} ;;
+  esac
   exit 0; fi`;
   fs.writeFileSync(file, `#!/bin/sh
 if [ "$1" = "--version" ]; then echo "${version}"; exit 0; fi
@@ -71,8 +89,8 @@ async function main() {
   // real vendor CLI on this machine is never the one found or started.
   fs.writeFileSync(path.join(home, '.profile'), `export PATH='${bin}':"$PATH"\n`);
   const plannerLog = path.join(work, 'planner.log');
-  fakeCli(bin, 'claude', '9.9.9 (Claude Code, fake)', plannerLog);
-  fakeCli(bin, 'codex', 'codex-cli 9.9.9 (fake)', plannerLog);
+  fakeCli(bin, 'claude', '9.9.9 (Claude Code, fake)', plannerLog, work);
+  fakeCli(bin, 'codex', 'codex-cli 9.9.9 (fake)', plannerLog, work);
   // A fake OpenCode that reports only whether (and how long) a DeepSeek key reached it, never the key itself.
   fs.writeFileSync(path.join(bin, 'opencode'), `#!/bin/sh
 if [ "$1" = "--version" ]; then echo "1.19.6 (fake)"; exit 0; fi
@@ -115,7 +133,7 @@ read answer
     await page.getByRole('button', { name: '选择文件夹' }).click();
     await page.getByText('项目：记账小工具（换一个）').waitFor();
     await page.getByText('还没有连接 AI 助手。').waitFor();
-    await page.getByText('目前只记录需求。自动开工的功能还没有开放，开放时会先请你确认。').waitFor();
+    await page.getByText('每条需求先规划：你确认大纲、同意开工后，AI 才会动手；随时可以停下。').waitFor();
 
     // 3. A request in plain words is recorded, and only recorded.
     const words = '做一个记录每天花销的小工具，能按月份看总数。';
@@ -152,6 +170,21 @@ read answer
     await shot('3-helpers.png');
     await page.locator('#role-list').scrollIntoViewIfNeeded();
     await shot('3b-jobs.png');
+    // ④ Models: Claude's "普通" and "难" are preset (Sonnet / Opus); the user types a model for Codex's hard modules.
+    const modelRow = id => page.locator(`.model-row[data-id="${id}"]`);
+    assert.equal(await modelRow('claude').locator('select[data-level="normal"]').inputValue(), 'sonnet');
+    assert.equal(await modelRow('claude').locator('select[data-level="hard"]').inputValue(), 'opus');
+    assert.match(await modelRow('claude').locator('select[data-level="hard"] option:checked').textContent(), /Opus（质量高）（推荐）/);
+    assert.equal(await modelRow('codex').locator('select[data-level="hard"]').inputValue(), '__default');
+    await modelRow('codex').locator('select[data-level="hard"]').selectOption('__custom');
+    await modelRow('codex').locator('input').fill('gpt test');
+    await modelRow('codex').getByRole('button', { name: '保存' }).click();
+    await modelRow('codex').getByText('模型名称只能用字母、数字和 . _ : / -，不能有空格').waitFor();
+    await modelRow('codex').locator('input').fill('gpt-test');
+    await modelRow('codex').getByRole('button', { name: '保存' }).click();
+    await page.waitForFunction(() => window.superAgent.state().then(s => s.models.codex.hard === 'gpt-test'));
+    await page.locator('#models-step').scrollIntoViewIfNeeded();
+    await shot('3c-models.png');
 
     // 5. Signing in to Claude in a real terminal inside the app.
     await row('claude').getByRole('button', { name: '连接' }).click();
@@ -193,6 +226,7 @@ read answer
     const asked = fs.readFileSync(plannerLog, 'utf8');
     assert.match(asked, /做一个记录每天花销的小工具/);   // the request went in through stdin
     assert.ok(!asked.match(/claude cwd:.*记账小工具/), 'the planner never runs in the project folder');
+    assert.match(asked, /claude argv: \[--model\] \[opus\] \[-p\] \[--permission-mode\] \[plan\]/, 'planning uses the "难" model');
     await shot('5-outline.png');
 
     // You change it: rename a module and add a criterion; answer the question.
@@ -224,14 +258,61 @@ read answer
       dialog.showMessageBox = async (_window, options) => { globalThis.__asked.push(options.message); return { response: 0 }; };
     });
     await page.getByRole('button', { name: '大纲没问题，开工' }).click();
-    await page.getByText('✓ 第 4 版大纲已确认').waitFor();
-    dialogs.push(...await app.evaluate(() => globalThis.__asked));
-    assert.deepEqual(dialogs, ['按第 4 版大纲开工？']);
-    assert.equal(await page.locator('.edit-link').count(), 0);
+
+    // 7. The work: module by module, in the app's own work copy. Module 1's first check asks for a change; module 2 has a
+    // "screenshot" criterion and module 3 a "person" one, so each waits for the user.
+    const branch = i => page.locator(`.branch[data-index="${i}"]`);
+    await page.locator('.tree-root', { hasText: '大纲 · 第 4 版' }).waitFor();
+    await page.locator('.branch.done[data-index="0"]').waitFor();
+    await page.getByText('模块 2「按月看总数」等你验收：点下面这个模块看看。').waitFor();
+    assert.match(await branch(1).getAttribute('class'), /todo/);
+    assert.match(await branch(2).getAttribute('class'), /todo/);
     assert.equal(await page.locator('#outline-bar').isVisible(), false);
-    await shot('6-approved.png');
+    const detail = page.locator('#module-detail');
+    await detail.getByText('模块 2：按月看总数').waitFor();   // the module waiting for the user is opened
+    await detail.locator('li[data-criterion="2"]').getByText('等你验收').waitFor();
+    await detail.getByText('怎么试：打开页面，最上面能看到本月总数').waitFor();
+    await shot('7-tree.png');
+    await detail.scrollIntoViewIfNeeded();
+    await shot('7b-accept.png');
+    await branch(0).click();   // module 1's progress: written, sent back once, written again, passed
+    await detail.getByText('模块 1：记一笔账（含删除）').waitFor();
+    await detail.getByText(/第 1 轮 · 检查（ChatGPT（Codex） · 默认模型）：发现问题，退回修改/).waitFor();
+    await detail.getByText(/第 2 轮 · 写代码（Claude · Sonnet）：写好了/).waitFor();
+    assert.equal(await detail.locator('.result.pass').count(), 2);
+    await detail.locator('.steps').scrollIntoViewIfNeeded();
+    await shot('8-module.png');
+    await branch(1).click();
+    await detail.locator('li[data-criterion="2"]').getByRole('button', { name: '通过', exact: true }).click();
+    await page.locator('.branch.done[data-index="1"]').waitFor();
+    await page.getByText('模块 3「导出 Excel」等你验收：点下面这个模块看看。').waitFor();
+    await detail.getByText('模块 3：导出 Excel').waitFor();   // opened by itself: it waits for the user
+    const person = detail.locator('li[data-criterion="1"]');
+    await person.getByRole('button', { name: '不通过' }).click();
+    await page.getByText('请写一下哪里不行（最多 500 字）').waitFor();
+    await person.locator('input').fill('打开以后金额少了一位');
+    await person.getByRole('button', { name: '不通过' }).click();   // back to writing with the user's reason, then checked again
+    await detail.getByText(/第 2 轮|第 1 轮 · 写代码（Claude · Opus）/).first().waitFor();
+    await page.getByText('模块 3「导出 Excel」等你验收：点下面这个模块看看。').waitFor();
+    await detail.locator('li[data-criterion="1"]').getByRole('button', { name: '通过', exact: true }).click();
+    await page.getByText('✓ 全部 3 个模块都验收通过了。').waitFor();
+    assert.deepEqual(fs.readdirSync(project), [], 'nothing is in the project folder before the user says so');
+    await shot('9-finished.png');
+    await page.getByRole('button', { name: '放进我的项目文件夹' }).click();
+    await page.getByText(/全部完成，已经放进你的项目文件夹（3 个文件）/).waitFor();
+    dialogs.push(...await app.evaluate(() => globalThis.__asked));
+    assert.deepEqual(dialogs, ['按第 4 版大纲开工？', '把做好的东西放进「记账小工具」文件夹？']);
+    assert.deepEqual(fs.readdirSync(project).sort(), ['module1.txt', 'module2.txt', 'module3.txt']);
+    const runs = fs.readFileSync(plannerLog, 'utf8');
+    assert.match(runs, /claude argv: \[--model\] \[sonnet\] \[-p\] \[--permission-mode\] \[acceptEdits\]/, 'normal modules: Sonnet');
+    assert.match(runs, /claude argv: \[--model\] \[opus\] \[-p\] \[--permission-mode\] \[acceptEdits\]/, 'the hard module: Opus');
+    assert.match(runs, /codex argv: \[exec\] \[-m\] \[gpt-test\] \[--skip-git-repo-check\] \[-s\] \[read-only\] \[-\]/, 'the user\'s own model');
+    assert.match(runs, /codex argv: \[exec\] \[--skip-git-repo-check\] \[-s\] \[read-only\] \[-\]/);
+    assert.match(runs, /你验收时说验收标准 1 不行：打开以后金额少了一位/, 'the user\'s reason went to the writer');
+    assert.ok(!runs.match(/claude cwd:.*记账小工具/), 'no AI ever ran in the project folder');
+    assert.ok(!runs.match(/argv:.*记一笔账/), 'nothing from the outline is on a command line');
     await page.getByRole('button', { name: '← 返回对话' }).click();
-    await page.locator('.message .plan button', { hasText: '大纲已确认（第 4 版）' }).waitFor();
+    await page.locator('.message .plan button', { hasText: '已完成，已放进项目 ✓' }).waitFor();
 
     // 7. The page has no Node access and cannot open windows or navigate away.
     const locked = await page.evaluate(() => ({
@@ -241,9 +322,10 @@ read answer
     assert.equal(locked.require, 'undefined');
     assert.equal(locked.process, 'undefined');
     assert.ok(locked.opened);
-    assert.deepEqual(locked.api, ['approveOutline', 'cancelPlanner', 'chooseProject', 'chooseProviders', 'closeTerminal', 'detectProviders',
-      'editOutline', 'input', 'listRequests', 'onPlannerProgress', 'onTerminalData', 'onTerminalExit', 'openTerminal', 'outlineState',
-      'removeKey', 'resize', 'runPlanner', 'saveKey', 'setConnected', 'setRole', 'state', 'status', 'submitRequest']);
+    assert.deepEqual(locked.api, ['applyWork', 'approveOutline', 'cancelPlanner', 'chooseProject', 'chooseProviders', 'closeTerminal',
+      'continueWork', 'decide', 'detectProviders', 'editOutline', 'input', 'listRequests', 'onPlannerProgress', 'onTerminalData',
+      'onTerminalExit', 'onWorkClosing', 'onWorkEvent', 'openTerminal', 'outlineState', 'removeKey', 'resize', 'retryModule', 'runPlanner',
+      'saveKey', 'setConnected', 'setModel', 'setRole', 'state', 'status', 'stopWork', 'submitRequest', 'workState']);
     // No call returns a key: the full state the page can see carries none.
     assert.ok(!JSON.stringify(await page.evaluate(() => window.superAgent.state())).includes('sk-e2e'));
     await page.evaluate(() => { location.href = 'https://example.com'; });
@@ -261,9 +343,15 @@ read answer
     await app.close();
   }
 
-  // 8. What was stored: the request (pending), the outline versions and approval, the settings; no control document, nothing in the project folder.
+  // 8. What was stored: the request (pending in the server inbox: nothing was claimed there), the outline versions and approval, the
+  // work ledger, the settings; no control document; in the project folder only what the user put there.
   const data = path.join(userData, 'data');
-  assert.deepEqual(fs.readdirSync(data).sort(), ['command-inbox.sqlite', 'outlines.sqlite']);   // no control document
+  assert.deepEqual(fs.readdirSync(data).sort(), ['command-inbox.sqlite', 'outlines.sqlite', 'work.sqlite']);   // no control document
+  const worked = execFileSync('python3', ['-c', `import sqlite3,sys,json; d=sqlite3.connect(sys.argv[1]);
+print(json.dumps([d.execute("SELECT group_concat(state) FROM work_modules").fetchone()[0], d.execute("SELECT count(*) FROM work_grants").fetchone()[0],
+  d.execute("SELECT applied_files IS NOT NULL FROM work_plans").fetchone()[0], d.execute("SELECT count(*) FROM work_checks WHERE decided_by='user'").fetchone()[0]]))`,
+    path.join(data, 'work.sqlite')]).toString();
+  assert.deepEqual(JSON.parse(worked), ['done,done,done', 1, 1, 2]);
   const outlines = execFileSync('python3', ['-c', `import sqlite3,sys,json; d=sqlite3.connect(sys.argv[1]);
 print(json.dumps([d.execute("SELECT count(*) FROM outline_versions").fetchone()[0], d.execute("SELECT version FROM outline_approvals").fetchall()]))`,
     path.join(data, 'outlines.sqlite')]).toString();
@@ -280,7 +368,8 @@ print(json.dumps(d.execute("SELECT state,count(*) FROM command_intents GROUP BY 
   const keysFile = path.join(userData, 'keys.json');
   if (keyStored) assert.ok(!fs.readFileSync(keysFile, 'utf8').includes('sk-e2e'), 'the key is stored encrypted only');
   else assert.equal(fs.existsSync(keysFile), false);
-  assert.deepEqual(fs.readdirSync(project), []);
+  assert.deepEqual(fs.readdirSync(project).sort(), ['module1.txt', 'module2.txt', 'module3.txt']);
+  assert.deepEqual(settings.models, { codex: { hard: 'gpt-test' } });
   assert.ok(!JSON.stringify(settings).match(/token|secret|sk-/i));
   fs.rmSync(work, { recursive: true, force: true });
   console.log('e2e: ok');
