@@ -34,6 +34,7 @@ class Base(unittest.TestCase):
 
 
 class DataDirTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == 'posix', 'POSIX only')
     def test_a_symlinked_folder_above_the_data_dir_is_resolved(self):
         # macOS: /tmp, /var and the default TMPDIR are symlinks to /private/...; the locks refuse a symlink at any level.
         with tempfile.TemporaryDirectory() as tmp:

@@ -226,7 +226,9 @@ test('the backend round trip: submit and list through the real Python backend', 
 test('if the backend process dies, waiting requests fail plainly and the next one restarts it', async () => {
   const { once } = require('node:events');
   const python = findPython();
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-backend-'));
+  // The backend resolves symlinked folders above its data folder (macOS: /var/folders is /private/var/folders), so start from the real path.
+  const made = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-backend-'));
+  const dir = process.platform === 'win32' ? made : fs.realpathSync(made);
   const backend = new Backend({ python, repository: repositoryRoot(), dataDir: path.join(dir, 'data') });
   try {
     await backend.request('hello');

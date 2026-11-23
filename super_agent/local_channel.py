@@ -100,7 +100,9 @@ class LocalChannel:
             raise LocalChannelError('数据目录不能是链接')
         # The folders above it are resolved once, here, from the app's own setting: on macOS /tmp, /var and the default TMPDIR
         # (/var/folders/...) are symlinks to /private/..., and the locks (super_agent/stable_lock.py) refuse a symlink at any level.
-        self.data_dir = Path(os.path.realpath(self.data_dir.parent)) / self.data_dir.name
+        # (POSIX only: the locks are POSIX locks, and on Windows realpath would only expand short names like RUNNER~1.)
+        if os.name == 'posix':
+            self.data_dir = Path(os.path.realpath(self.data_dir.parent)) / self.data_dir.name
         self.data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         if os.name == 'posix':
             info = self.data_dir.stat()
