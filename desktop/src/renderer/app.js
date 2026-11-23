@@ -601,6 +601,7 @@
     const head = el('h3', null, '模块 ' + (m.index + 1) + '：' + m.name);
     parts.push(head, el('div', 'text', m.what),
       el('div', 'who-does', '开工时分给：' + whoLabel(m.dispatch.write) + ' 写，' + whoLabel(m.dispatch.review) + ' 检查'),
+      ...(m.folder ? [el('div', 'folder', '文件夹：modules/' + m.folder + '/')] : []),
       el('div', 'note', '现在：' + (m.working ? '正在做' : m.plain) + (m.round > 1 ? ' · 第 ' + m.round + ' 轮' : '')));
     if (m.state === 'failed') {
       const box = el('div', 'form');
@@ -894,7 +895,9 @@
       const body = el('div', 'module-body');
       body.hidden = !open;
       card.append(title, body);
-      body.append(el('div', 'text', m.what), el('div', 'tag', '怎么算做好了'));
+      body.append(el('div', 'text', m.what));
+      if (m.folder) body.append(el('div', 'folder', '文件夹：modules/' + m.folder + '/'));
+      body.append(el('div', 'tag', '怎么算做好了'));
       const list = el('ul', 'crit');
       for (const c of m.criteria) {
         const li = el('li');

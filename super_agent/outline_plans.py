@@ -24,7 +24,8 @@ LIMITS = {'goal': 300, 'name': 60, 'what': 500, 'criterion': 300, 'question': 30
 PROVIDERS = ('claude', 'codex', 'gemini', 'kimi', 'grok', 'deepseek', 'glm')
 MODEL = re.compile(r'[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}\Z')   # a model name: no spaces or shell characters (Windows cmd.exe safe)
 OPENCODE_PREFIX = {'deepseek': 'deepseek/', 'glm': 'zhipuai/'}  # an API-key provider's model must be that provider's
-REUSE_ID = re.compile(r'm-[0-9a-f]{16}\Z')                      # a module in the module library (desktop/src/library.js)
+REUSE_ID = re.compile(r'm-[0-9a-f]{16}\Z')
+FOLDER = re.compile(r'[a-z0-9][a-z0-9-]{0,39}\Z')   # a module's own folder in the project: modules/<folder>/                      # a module in the module library (desktop/src/library.js)
 MAX_REUSE = 5
 MAX_PARTS = 12   # planned parts of a module: what it will consist of (components, interfaces, functions), for the development details
 MAX_MODULES, MAX_CRITERIA, MAX_QUESTIONS, MAX_SUGGESTIONS = 20, 10, 10, 10
@@ -86,7 +87,7 @@ def _reuse(value):
     return clean
 
 
-MODULE_KEYS = {'name', 'what', 'criteria', 'level', 'reuse', 'dispatch', 'tech', 'parts'}
+MODULE_KEYS = {'name', 'what', 'criteria', 'level', 'reuse', 'dispatch', 'tech', 'parts', 'folder'}
 
 
 def _parts(value):
@@ -112,7 +113,7 @@ def validate(outline):
     modules = outline['modules']
     if type(modules) is not list or not 1 <= len(modules) <= MAX_MODULES:
         raise OutlineError('大纲要有 1 到 %d 个模块' % MAX_MODULES)
-    clean_modules, names = [], set()
+    clean_modules, names, folders = [], set(), set()
     for number, module in enumerate(modules, 1):
         if type(module) is not dict or not {'name', 'what', 'criteria'} <= set(module) <= MODULE_KEYS:
             raise OutlineError('第 %d 个模块要写清名称、做什么、怎么算做好了' % number)
@@ -131,7 +132,14 @@ def validate(outline):
             if type(criterion) is not dict or set(criterion) != {'text', 'check'} or criterion['check'] not in CHECKS:
                 raise OutlineError('模块“%s”的验收标准要写明内容和检查方式' % name)
             clean_criteria.append({'text': _text(criterion['text'], LIMITS['criterion'], '验收标准'), 'check': criterion['check']})
-        clean_modules.append({'name': name, 'what': _text(module['what'], LIMITS['what'], '模块说明'), 'criteria': clean_criteria,
+        folder = module.get('folder')
+        if folder is not None:
+            if type(folder) is not str or not FOLDER.match(folder):
+                raise OutlineError('模块的文件夹名只能用小写英文字母、数字和连字符（例如 ledger-entry）')
+            if folder in folders:
+                raise OutlineError('有两个模块用了同一个文件夹“%s”' % folder)
+            folders.add(folder)
+        clean_modules.append({'folder': folder, 'name': name, 'what': _text(module['what'], LIMITS['what'], '模块说明'), 'criteria': clean_criteria,
                               'level': level, 'reuse': _reuse(module.get('reuse', [])), 'dispatch': dispatch(module.get('dispatch')),
                               'tech': _text(module.get('tech', ''), LIMITS['tech'], '技术细节', allow_empty=True),
                               'parts': _parts(module.get('parts', []))})

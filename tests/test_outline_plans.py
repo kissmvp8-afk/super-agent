@@ -35,6 +35,7 @@ def dispatched(outline, table=None):
     value = copy.deepcopy(outline)
     for n, module in enumerate(value['modules']):
         module['dispatch'] = copy.deepcopy((table or [SONNET_CODEX] * len(value['modules']))[n])
+        module.setdefault('folder', 'module-%d' % (n + 1))
     return value
 
 
@@ -222,6 +223,24 @@ class TwoLayerTests(unittest.TestCase):
         for outline in refused:
             with self.assertRaises(OutlineError):
                 local_planner.check_against(outline, agents, candidates)
+
+    def test_each_module_gets_its_own_folder(self):
+        good = dispatched(GOOD)
+        self.assertEqual([m['folder'] for m in validate(good)['modules']], ['module-1', 'module-2'])
+        for folder in ['Ledger', 'a b', '../x', 'x/y', '-x', 'a' * 41, '记账', '']:
+            bad = copy.deepcopy(good)
+            bad['modules'][0]['folder'] = folder
+            with self.assertRaises(OutlineError, msg=folder):
+                validate(bad)
+        same = copy.deepcopy(good)
+        same['modules'][1]['folder'] = 'module-1'
+        with self.assertRaisesRegex(OutlineError, '同一个文件夹'):
+            validate(same)
+        agents, candidates = local_planner.context(AGENTS, CANDIDATES)
+        none = copy.deepcopy(good)
+        none['modules'][0].pop('folder')
+        with self.assertRaisesRegex(OutlineError, '没有给模块 1 定文件夹'):
+            local_planner.check_against(validate(none), agents, candidates)
 
     def test_the_lists_given_to_the_planner_are_checked(self):
         for agents in [[], None, AGENTS * 4, [dict(AGENTS[0], id='other')], [dict(AGENTS[0], models=[{'model': 'a b', 'label': 'x'}])],

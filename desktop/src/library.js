@@ -86,7 +86,9 @@ function validatePackage(pkg, { withId = true } = {}) {
 // A package from what one module of a request did in the work copy: the files it added or changed between two versions.
 async function packageFromModule(ws, from, to, module) {
   const { files } = await ws.changesBetween(from, to);
-  const chosen = files.filter(f => f.status !== 'D');
+  let chosen = files.filter(f => f.status !== 'D');
+  const own = module.folder ? 'modules/' + module.folder + '/' : null;   // a module with its own folder is that folder, not the wiring
+  if (own && chosen.some(f => f.path.startsWith(own))) chosen = chosen.filter(f => f.path.startsWith(own));
   if (!chosen.length) throw new LibraryError('这个模块没有改动任何文件');
   const pkg = { format: FORMAT, name: module.name.slice(0, LIMITS.name), summary: module.what.slice(0, LIMITS.summary), tags: [],
     criteria: module.criteria.slice(0, LIMITS.criteria).map(c => c.text.slice(0, LIMITS.criterion)), files: {} };

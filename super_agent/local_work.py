@@ -55,7 +55,7 @@ SCHEMA = '''
   CREATE TABLE IF NOT EXISTS work_steps (
     request_id TEXT NOT NULL, step_no INTEGER NOT NULL, idx INTEGER NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('write', 'review')),
     round INTEGER NOT NULL, grant_no INTEGER NOT NULL, provider TEXT NOT NULL, model TEXT, started_at REAL NOT NULL,
-    finished_at REAL, outcome TEXT CHECK(outcome IN ('ok', 'changes', 'failed', 'stopped')), summary TEXT, commit_id TEXT, parts TEXT,
+    finished_at REAL, outcome TEXT CHECK(outcome IN ('ok', 'changes', 'failed', 'stopped')), summary TEXT, commit_id TEXT, parts TEXT, files TEXT,
     PRIMARY KEY (request_id, step_no));
   CREATE TABLE IF NOT EXISTS work_checks (
     request_id TEXT NOT NULL, idx INTEGER NOT NULL, criterion INTEGER NOT NULL, check_kind TEXT NOT NULL,
@@ -96,6 +96,7 @@ REUSE_DIR = '.super-agent-reuse'   # where the app puts the files of reused modu
 def _module_section(outline, idx):
     module = outline['modules'][idx]
     lines = ['这次只做模块 %d：%s' % (idx + 1, module['name']), '做什么：' + module['what'],
+             *(['这个模块的文件夹：modules/%s/' % module['folder']] if module['folder'] else []),
              '怎么算做好了（验收标准，按编号）：']
     lines += ['%d. %s（检查方式：%s）' % (n, c['text'], CHECK_WORDS[c['check']]) for n, c in enumerate(module['criteria'], 1)]
     if module['tech']:
@@ -137,6 +138,10 @@ def write_prompt(request_text, outline, idx, problems):
     parts.append(_module_section(outline, idx))
     if _reuse_section(outline, idx):
         parts.append(_reuse_section(outline, idx))
+    folder = outline['modules'][idx]['folder']
+    if folder:
+        parts.append('这个模块的代码只放在 modules/%s/ 里。要把它接到整个软件上，只能改项目根目录下的入口文件或 shared/ 里的公共代码；'
+                     '绝对不要改别的模块的文件夹（modules/ 下的其他文件夹），否则这一轮会被退回。' % folder)
     if problems:
         parts.append('检查时发现了下面的问题，请先把它们改好：\n' + '\n'.join('- ' + p for p in problems))
     parts.append('''要求：
@@ -151,11 +156,31 @@ def write_prompt(request_text, outline, idx, problems):
     return '\n\n'.join(parts)
 
 
-def review_prompt(request_text, outline, idx, summary):
+def outside_folder(outline, idx, files):
+    """(files in another module's folder: never allowed, files elsewhere outside this module's folder, shared/ and the project root:
+    for the checking AI to judge) for a module with a folder; ([], []) for one without."""
+    folder = outline['modules'][idx]['folder']
+    if not folder:
+        return [], []
+    own = 'modules/%s/' % folder
+    others, elsewhere = [], []
+    for path in files:
+        if path.startswith(own) or path.startswith('shared/') or '/' not in path:
+            continue
+        (others if path.startswith('modules/') else elsewhere).append(path)
+    return others, elsewhere
+
+
+def review_prompt(request_text, outline, idx, summary, files=()):
     parts = ['你是一个认真的代码检查员。当前文件夹是项目在一个固定版本的副本。只看、只运行检查，不要修改、创建或删除任何文件。']
     parts += _context(request_text, outline, idx)
     parts.append(_module_section(outline, idx))
     parts.append('写代码的 AI 说它做了：\n' + (summary or '（没有说明）'))
+    _, elsewhere = outside_folder(outline, idx, files)
+    if outline['modules'][idx]['folder']:
+        parts.append('这个模块的代码应该只在 modules/%s/ 里，接入时只改根目录的入口文件或 shared/。' % outline['modules'][idx]['folder']
+                     + ('这一轮还改了这些文件夹以外的文件，请判断是否必要，不必要就写进 problems：\n' + '\n'.join('- ' + f for f in elsewhere)
+                        if elsewhere else ''))
     parts.append('''请检查：
 1. 这个模块做完了没有，有没有明显的错误或安全问题；有要改的写进 problems，verdict 写 changes；没有就写 ok。
 2. 逐条判断每一条验收标准（index 是编号），result 写 pass（满足）或 fail（不满足），evidence 写证据：看了哪个文件、运行了什么、
@@ -358,16 +383,21 @@ class WorkLedger:
             if kind == 'write':
                 prompt = write_prompt(request_text, outline, module['idx'], json.loads(module['problems']))
             else:
-                summary = self.db.execute("SELECT summary FROM work_steps WHERE request_id=? AND idx=? AND kind='write' AND outcome='ok' "
+                summary = self.db.execute("SELECT summary, files FROM work_steps WHERE request_id=? AND idx=? AND kind='write' AND outcome='ok' "
                                           "ORDER BY step_no DESC LIMIT 1", (request_id, module['idx'])).fetchone()
-                prompt = review_prompt(request_text, outline, module['idx'], summary['summary'] if summary else None)
+                prompt = review_prompt(request_text, outline, module['idx'], summary['summary'] if summary else None,
+                                       json.loads(summary['files']) if summary and summary['files'] else [])
         return {'action': kind, 'step': number, 'module': module['idx'], 'name': module['name'], 'level': module['level'],
                 'round': module['round'], 'provider': job['provider'], 'model': model, 'commit': module['last_commit'],
                 'reuse': [r['id'] for r in outline['modules'][module['idx']]['reuse']], 'prompt': prompt, 'expires_at': grant['expires_at']}
 
-    def finish(self, request_id, step_no, outcome, *, output=None, commit=None, message=None, now=None):
+    def finish(self, request_id, step_no, outcome, *, output=None, commit=None, files=None, message=None, now=None):
         """The app's report of a step that began: outcome 'ok' (with the program's output; for a write, the commit of the work copy
-        after it), 'failed' (the program did not finish; message: why, in plain words) or 'stopped' (the app stopped it)."""
+        after it and the files that step changed), 'failed' (the program did not finish; message: why, in plain words) or 'stopped'
+        (the app stopped it). A write that changed another module's folder is sent back, like a check that found problems."""
+        if files is not None and (type(files) is not list or len(files) > 5000
+                                  or any(type(f) is not str or not 0 < len(f) <= 1000 for f in files)):
+            raise WorkError('不支持的操作')
         now = time.time() if now is None else now
         if outcome not in ('ok', 'failed', 'stopped'):
             raise WorkError('不支持的操作')
@@ -404,10 +434,24 @@ class WorkLedger:
                     self._module(request_id, begun['idx'], now, failures=failures)
                 return self._step_result(request_id, step_no)
             if begun['kind'] == 'write':
+                others, _ = outside_folder(outline, begun['idx'], files or [])
+                if others:   # another module's folder: never allowed; back to writing, with the files named
+                    problems = ['改了别的模块的文件夹里的文件，请撤回这些改动，只改自己的文件夹、shared/ 或根目录的入口文件：' + '、'.join(others[:20])]
+                    self._close_step(request_id, step_no, 'changes', problems[0][:2000], commit, now)
+                    self.db.execute('UPDATE work_steps SET files=? WHERE request_id=? AND step_no=?',
+                                    (json.dumps(files, ensure_ascii=False), request_id, step_no))
+                    if module['round'] >= MAX_ROUNDS:
+                        self._module(request_id, begun['idx'], now, state='failed', failures=0, problems=problems, last_commit=commit,
+                                     reason='改了 %d 轮还是动了别的模块的文件夹' % module['round'])
+                    else:
+                        self._module(request_id, begun['idx'], now, state='waiting', failures=0, round=module['round'] + 1,
+                                     problems=problems, last_commit=commit)
+                    return self._step_result(request_id, step_no)
                 summary = parsed['summary'] + '\n怎么试：' + parsed['how_to_try']
                 self._close_step(request_id, step_no, 'ok', summary, commit, now)
-                self.db.execute('UPDATE work_steps SET parts=? WHERE request_id=? AND step_no=?',
-                                (json.dumps(parsed['parts'], ensure_ascii=False), request_id, step_no))
+                self.db.execute('UPDATE work_steps SET parts=?, files=? WHERE request_id=? AND step_no=?',
+                                (json.dumps(parsed['parts'], ensure_ascii=False), json.dumps(files or [], ensure_ascii=False),
+                                 request_id, step_no))
                 self._module(request_id, begun['idx'], now, state='reviewing', failures=0, last_commit=commit)
                 return self._step_result(request_id, step_no)
             # a review of the module's last written version
@@ -559,7 +603,7 @@ class WorkLedger:
                 'plain': STATE_WORDS[row['state']], 'done': row['state'] == 'done', 'round': row['round'], 'reason': row['reason'],
                 'problems': json.loads(row['problems']), 'working': bool(running and running['idx'] == row['idx']),
                 'dispatch': {kind: {'provider': row[kind + '_provider'], 'model': row[kind + '_model']} for kind in ('write', 'review')},
-                'reuse': source['reuse'], 'commit': row['last_commit'], 'planned': source['parts'],
+                'reuse': source['reuse'], 'commit': row['last_commit'], 'planned': source['parts'], 'folder': source['folder'],
                 'parts': self._parts(request_id, row['idx']),
                 'criteria': [{'index': n, 'text': c['text'], 'check': c['check'],
                               **({k: checks[n][k] for k in ('result', 'evidence', 'decided_by', 'reason')} if n in checks else

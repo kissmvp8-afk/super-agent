@@ -16,10 +16,10 @@ DISPATCH = [{'write': {'provider': 'claude', 'model': 'sonnet'}, 'review': {'pro
 OUTLINE = validate({
     'goal': '一个记录每天花销的小工具。',
     'modules': [
-        {'name': '记一笔账', 'what': '填日期、金额、用途就记下来。', 'criteria': [{'text': '保存后再打开还在', 'check': 'auto'}],
+        {'name': '记一笔账', 'folder': 'ledger-entry', 'what': '填日期、金额、用途就记下来。', 'criteria': [{'text': '保存后再打开还在', 'check': 'auto'}],
          'dispatch': DISPATCH[0], 'tech': 'saveEntry({date, amount, use}) 存进 localStorage 的 entries 数组',
          'reuse': [{'id': 'm-0123456789abcdef', 'name': '记账表格', 'source': 'public', 'why': '表格现成'}]},
-        {'name': '按月看总数', 'what': '选一个月看总数。', 'level': 'hard', 'dispatch': DISPATCH[1],
+        {'name': '按月看总数', 'folder': 'monthly-total', 'what': '选一个月看总数。', 'level': 'hard', 'dispatch': DISPATCH[1],
          'criteria': [{'text': '11 月总数和手算一致', 'check': 'auto'}, {'text': '总数一眼能看清', 'check': 'screenshot'}]},
     ],
     'questions': [{'text': '要同步吗？', 'options': ['不用', '要'], 'answer': '不用'}],
@@ -172,6 +172,29 @@ class LedgerTests(unittest.TestCase):
         again = self.begin()
         self.assertEqual((again['action'], again['round']), ('write', 1))
         self.assertIn('用户补充：提示用绿色', again['prompt'])
+
+    def test_a_module_stays_in_its_own_folder(self):
+        self.start()
+        first = self.begin()
+        self.assertIn('这个模块的文件夹：modules/ledger-entry/', first['prompt'])
+        self.assertIn('绝对不要改别的模块的文件夹', first['prompt'])
+        # another module's folder: sent back to writing, the files named; this round does not count as written
+        outcome = self.ledger.finish('r1', first['step'], 'ok', output=result(), commit=COMMIT,
+                                     files=['modules/ledger-entry/form.js', 'modules/monthly-total/sum.js'])
+        self.assertEqual(outcome['outcome'], 'changes')
+        again = self.begin()
+        self.assertEqual((again['action'], again['round']), ('write', 2))
+        self.assertIn('改了别的模块的文件夹里的文件', again['prompt'])
+        self.assertIn('modules/monthly-total/sum.js', again['prompt'])
+        # its own folder, shared/ and the root are fine; anything else goes to the checking AI to judge
+        files = ['modules/ledger-entry/form.js', 'shared/storage.js', 'index.html', 'src/legacy.js']
+        self.assertEqual(self.ledger.finish('r1', again['step'], 'ok', output=result(), commit=COMMIT, files=files)['outcome'], 'ok')
+        check = self.begin()
+        self.assertIn('- src/legacy.js', check['prompt'])
+        self.assertNotIn('- shared/storage.js', check['prompt'])
+        self.assertEqual(local_work.outside_folder(OUTLINE, 0, files), ([], ['src/legacy.js']))
+        with self.assertRaises(WorkError):
+            self.ledger.finish('r1', check['step'], 'ok', output=review(), files='not a list')
 
     def test_an_automatic_criterion_judged_failed_is_a_change_even_if_the_verdict_says_ok(self):
         self.start()

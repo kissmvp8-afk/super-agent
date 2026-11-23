@@ -23,7 +23,7 @@ Methods (all of them record or read; none runs an AI, claims, sends or writes a 
                                                first one also records who does each module, as the outline says
     work.stop   {folder, request, reason}   -> end the grant; a running step may finish
     work.next   {folder, request}           -> begin the next step under the grant (with its prompt and dispatched model), or why not
-    work.finish {folder, request, step, outcome[, output, commit, message]} -> the result of a step
+    work.finish {folder, request, step, outcome[, output, commit, files, message]} -> the result of a step
     work.decide {folder, request, module, criterion, passed[, reason]}      -> the user's own acceptance of one criterion
     work.retry  {folder, request, module[, note]}                          -> try a module that needs the user again
     work.abandon {folder, request}          -> steps whose program is gone are recorded as stopped
@@ -167,7 +167,7 @@ def _work(channel, method, params):
             return work.next(rid, request['text'])
         if method == 'work.finish':
             return work.finish(rid, _int(params.get('step')), params.get('outcome'), output=params.get('output'),
-                               commit=params.get('commit'), message=params.get('message'))
+                               commit=params.get('commit'), files=params.get('files'), message=params.get('message'))
         if method == 'work.decide':
             return work.decide(rid, _int(params.get('module')), _int(params.get('criterion')), params.get('passed'), params.get('reason'))
         if method == 'work.retry':

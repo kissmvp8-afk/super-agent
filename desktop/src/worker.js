@@ -102,8 +102,10 @@ class Worker {
         mode: step.action, model: step.model, secret: this.secretOf(step.provider), signal: active.controller.signal,
         onProgress: text => this.onEvent('progress', { request, module: step.module, kind: step.action, text: String(text).slice(-4000) }),
       };
+      let before = null;
       if (step.action === 'write') {
         options.cwd = ws.files;
+        before = await ws.head();
         ws.placeReuse(step.reuse && step.reuse.length ? await this.reuse(step.reuse) : []);   // read-only reference, never recorded
       } else {
         snapshot = await ws.snapshot(step.commit);
@@ -112,7 +114,8 @@ class Worker {
       const result = await this.run(step.provider, step.prompt, options);
       if (step.action === 'write') {
         const commit = await ws.commit('模块 ' + (step.module + 1) + '：' + step.name + '（第 ' + step.round + ' 轮）');
-        await report('ok', { output: result.tail, commit });
+        const files = (await ws.changesBetween(before, commit)).files.map(f => f.path);   // the ledger checks they stay in the module's folder
+        await report('ok', { output: result.tail, commit, files });
       } else {
         await report('ok', { output: result.tail });
       }

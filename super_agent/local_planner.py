@@ -17,7 +17,7 @@ MAX_FILES, MAX_DEPTH = 300, 4
 SKIP = {'node_modules', '__pycache__', 'venv', '.venv', 'dist', 'build', 'target'}
 MAX_OUTPUT = 2 * 1024 * 1024
 
-SHAPE = ('{"goal": "一句话目标", "modules": [{"name": "模块名称", "what": "做什么", '
+SHAPE = ('{"goal": "一句话目标", "modules": [{"name": "模块名称", "folder": "ledger-entry", "what": "做什么", '
          '"criteria": [{"text": "怎么算做好了（具体、能检查）", "check": "auto"}], '
          '"reuse": [{"id": "m-0123456789abcdef", "name": "现成模块名称", "source": "local", "why": "为什么复用"}], '
          '"dispatch": {"write": {"provider": "claude", "model": "sonnet"}, "review": {"provider": "codex", "model": null}}, '
@@ -31,7 +31,9 @@ RULES = '''规则：
 2. modules：按先后顺序拆成 1 到 20 个模块；每个写 name（不超过 60 字）、what（做什么，不超过 500 字）、criteria（1 到 10 条“怎么算做好了”）。
 3. 每条验收标准必须具体、能检查，例如“打开页面能看到本月总支出”；不要写“好用”“美观”“流畅”这类无法判断的话。check 只能是：
    auto（能用自动测试检查）、screenshot（截图给用户看）、person（需要用户亲自试）。
-4. parts：这个模块打算由哪些部分组成（组件、接口、函数、数据表等），每项写专业名称和一句说明，最多 12 项。
+4. folder：每个模块的代码放在项目里自己的子文件夹 modules/<folder>/，方便以后单独维护和复用。folder 用小写英文字母、数字和连字符，
+   各模块不同。几个模块共用的代码放 shared/，整个软件的入口文件放在项目根目录。technical 里写清楚这个目录约定。
+   parts：这个模块打算由哪些部分组成（组件、接口、函数、数据表等），每项写专业名称和一句说明，最多 12 项。
 5. questions：你不确定、需要用户拿主意的问题，0 到 10 个；每个 2 到 5 个选项；answer 一律写 null。
 6. dispatch：给每个模块分配由谁写代码（write）、由谁检查（review）。provider 和 model 只能从下面“可以分配的 AI”里选（model 写 null
    表示它自己的默认模型）。按每个模块的内容挑模型：需要仔细设计、容易出错的用质量高的模型，照常见做法就能做好的用省额度的模型；
@@ -127,6 +129,8 @@ def check_against(outline, agents, candidates):
     offered = {a['id']: {m['model'] for m in a['models']} for a in agents}
     library = {c['id']: c for c in candidates}
     for n, module in enumerate(outline['modules'], 1):
+        if module['folder'] is None:
+            raise OutlineError('AI 没有给模块 %d 定文件夹，请再试一次' % n)
         if module['dispatch'] is None:
             raise OutlineError('AI 没有给模块 %d 分配由谁来做，请再试一次' % n)
         for kind in ('write', 'review'):

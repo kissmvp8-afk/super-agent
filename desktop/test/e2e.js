@@ -31,9 +31,9 @@ const REUSE = [{ id: PUBLIC_MODULE.id, name: '记账表格', source: 'public', w
 const DRAFT = {
   goal: '一个记录每天花销的小工具，能按月份看总数。',
   modules: [
-    { name: '记一笔账', what: '填日期、金额、用途，点保存就记下来。', criteria: [{ text: '填好后保存，关掉再打开还在', check: 'auto' }],
+    { name: '记一笔账', folder: 'ledger-entry', what: '填日期、金额、用途，点保存就记下来。', criteria: [{ text: '填好后保存，关掉再打开还在', check: 'auto' }],
       dispatch: SONNET, reuse: REUSE },
-    { name: '按月看总数', what: '选一个月，显示这个月一共花了多少。', dispatch: SONNET,
+    { name: '按月看总数', folder: 'monthly-total', what: '选一个月，显示这个月一共花了多少。', dispatch: SONNET,
       criteria: [{ text: '选 11 月，总数和手算的一致', check: 'auto' }, { text: '页面要美观好用', check: 'screenshot' }] },
   ],
   questions: [{ text: '要不要在几台设备之间同步？', options: ['不用，只在这台电脑上', '要，手机和电脑同步'], answer: null }],
@@ -41,11 +41,11 @@ const DRAFT = {
 const REVISED = {
   goal: DRAFT.goal,
   modules: [
-    { name: '记一笔账（含删除）', what: '填日期、金额、用途，点保存就记下来；记错了可以删掉。', dispatch: SONNET, reuse: REUSE,
+    { name: '记一笔账（含删除）', folder: 'ledger-entry', what: '填日期、金额、用途，点保存就记下来；记错了可以删掉。', dispatch: SONNET, reuse: REUSE,
       criteria: [{ text: '填好后保存，关掉再打开还在', check: 'auto' }, { text: '删掉一笔后，总数跟着变', check: 'auto' }],
       tech: 'saveEntry({date, amount, use}) -> id；removeEntry(id)' },
     DRAFT.modules[1],
-    { name: '导出 Excel', what: '把一个月的账导出成 Excel 文件。', criteria: [{ text: '导出的文件用 Excel 能打开，金额和页面一致', check: 'person' }],
+    { name: '导出 Excel', folder: 'excel-export', what: '把一个月的账导出成 Excel 文件。', criteria: [{ text: '导出的文件用 Excel 能打开，金额和页面一致', check: 'person' }],
       level: 'hard', dispatch: OPUS, parts: [{ name: 'exportMonth() 函数', what: '把一个月的账生成 Excel 文件' }] },
   ],
   questions: [{ text: '要不要在几台设备之间同步？', options: ['不用，只在这台电脑上', '要，手机和电脑同步'], answer: '不用，只在这台电脑上' }],
@@ -69,16 +69,17 @@ function fakeCli(bin, name, version, log, work) {
     ? `case " $* " in *" -p "*) ${argv}; input=$(cat); { echo "claude cwd:$(pwd)"; printf '%s\n' "$input"; } >> '${log}'
   case " $* " in
     *" acceptEdits "*) n=$(printf '%s\n' "$input" | sed -n 's/^这次只做模块 \\([0-9]*\\)：.*/\\1/p')
-      echo "模块 $n 做好了" > "module$n.txt"
-      if [ "$n" = "1" ]; then printf 'const password = "hunter2hunter2";\\n' > config.js; fi
+      d=$(printf '%s\n' "$input" | sed -n 's/^这个模块的文件夹：\\(modules\\/[a-z0-9-]*\\)\\/$/\\1/p'); mkdir -p "$d"
+      echo "模块 $n 做好了" > "$d/index.txt"
+      if [ "$n" = "1" ]; then printf 'const password = "hunter2hunter2";\\n' > "$d/config.js"; fi
       echo "claude reuse:$(ls .super-agent-reuse 2>/dev/null | tr '\\n' ',')" >> '${log}'
-      printf '<<<RESULT_JSON\n{"summary": "做好了这个模块", "how_to_try": "打开页面看看", "parts": [{"name": "Module%sView 组件", "what": "演示用的组成部分", "file": "module%s.txt", "start": 1, "end": 1}]}\nRESULT_JSON>>>\n' "$n" "$n" ;;
+      printf '<<<RESULT_JSON\n{"summary": "做好了这个模块", "how_to_try": "打开页面看看", "parts": [{"name": "Module%sView 组件", "what": "演示用的组成部分", "file": "%s/index.txt", "start": 1, "end": 1}]}\nRESULT_JSON>>>\n' "$n" "$d" ;;
     *) case "$input" in *做了修改*) ${marked('<<<OUTLINE_JSON', REVISED, 'OUTLINE_JSON>>>')} ;; *) ${marked('<<<OUTLINE_JSON', DRAFT, 'OUTLINE_JSON>>>')} ;; esac ;;
   esac
   exit 0 ;; esac`
     : `if [ "$1" = "exec" ]; then ${argv}; input=$(cat); { echo "codex cwd:$(pwd) files:$(ls | tr '\n' ',')"; printf '%s\n' "$input"; } >> '${log}'
   case "$input" in
-    *负责“脱敏”*) printf '<<<REDACT_JSON\n{"replacements": [{"file": "module1.txt", "find": "做好了", "replace": "完成了", "why": "演示：AI 找出的业务用语"}]}\nREDACT_JSON>>>\n' ;;
+    *负责“脱敏”*) printf '<<<REDACT_JSON\n{"replacements": [{"file": "modules/ledger-entry/index.txt", "find": "做好了", "replace": "完成了", "why": "演示：AI 找出的业务用语"}]}\nREDACT_JSON>>>\n' ;;
     *代码检查员*) count=$(printf '%s\n' "$input" | grep -c '（检查方式：')
       n=$(printf '%s\n' "$input" | sed -n 's/^这次只做模块 \\([0-9]*\\)：.*/\\1/p')
       items=""; i=1
@@ -97,6 +98,11 @@ printf "请在浏览器里完成登录，然后按回车："
 read answer
 echo "登录成功"
 `, { mode: 0o755 });
+}
+
+function listFiles(root, prefix = '') {
+  return fs.readdirSync(path.join(root, prefix), { withFileTypes: true }).flatMap(e => e.isDirectory()
+    ? listFiles(root, path.posix.join(prefix, e.name)) : [path.posix.join(prefix, e.name)]).sort();
 }
 
 async function main() {
@@ -351,7 +357,7 @@ read answer
     // Development details: what module 1 consists of; a part opens its code at its lines, and what changed.
     await detail.getByText('功能组成（点开看代码）').waitFor();
     await detail.locator('.part', { hasText: 'Module1View 组件' }).click();
-    await page.locator('#code-file', { hasText: 'module1.txt · 第 1–1 行' }).waitFor();
+    await page.locator('#code-file', { hasText: 'modules/ledger-entry/index.txt · 第 1–1 行' }).waitFor();
     assert.equal(await page.locator('.code-line.marked').count(), 1);
     assert.match(await page.locator('.code-line.marked').textContent(), /^1模块 1 做好了$/);
     await shot('8b-code.png');
@@ -360,7 +366,7 @@ read answer
     await page.getByRole('button', { name: '用编辑器打开' }).click();
     await page.waitForFunction(() => true);
     for (let i = 0; i < 50 && !fs.readFileSync(plannerLog, 'utf8').includes('code argv:'); i++) await new Promise(r => setTimeout(r, 100));
-    assert.match(fs.readFileSync(plannerLog, 'utf8'), /code argv: \[-g\] \[[^\]]*\/files\/module1\.txt:1\]/, 'VS Code, at the line, in the work copy');
+    assert.match(fs.readFileSync(plannerLog, 'utf8'), /code argv: \[-g\] \[[^\]]*\/files\/modules\/ledger-entry\/index\.txt:1\]/, 'VS Code, at the line, in the work copy');
     await page.locator('#code-close').click();
     assert.equal(await page.locator('#code-view').isVisible(), false);
     await branch(1).click();
@@ -385,8 +391,8 @@ read answer
     await branch(0).click();
     await detail.getByText('这个模块已经存进你的模块库（只在这台电脑上），以后的需求可以直接复用。').waitFor();
     await detail.getByRole('button', { name: '分享到公共模块库…' }).click();
-    await detail.getByText('config.js：1 处密码或口令已替换').waitFor();
-    await detail.getByText('module1.txt：演示：AI 找出的业务用语（ChatGPT（Codex） 找出并替换）').waitFor();
+    await detail.getByText('modules/ledger-entry/config.js：1 处密码或口令已替换').waitFor();
+    await detail.getByText('modules/ledger-entry/index.txt：演示：AI 找出的业务用语（ChatGPT（Codex） 找出并替换）').waitFor();
     await detail.locator('summary', { hasText: 'config.js' }).click();
     assert.match(await detail.locator('pre', { hasText: 'password' }).textContent(), /const password = "\[已隐藏\]";/);
     const submit = detail.getByRole('button', { name: '提交到公共模块库' });
@@ -403,7 +409,8 @@ read answer
     await page.getByText(/全部完成，已经放进你的项目文件夹（4 个文件）/).waitFor();
     dialogs.push(...await app.evaluate(() => globalThis.__asked));
     assert.deepEqual(dialogs, ['按第 5 版大纲开工？', '把「记一笔账（含删除）」提交到公共模块库？', '把做好的东西放进「记账小工具」文件夹？']);
-    assert.deepEqual(fs.readdirSync(project).sort(), ['config.js', 'module1.txt', 'module2.txt', 'module3.txt']);
+    assert.deepEqual(listFiles(project), ['modules/excel-export/index.txt', 'modules/ledger-entry/config.js', 'modules/ledger-entry/index.txt',
+      'modules/monthly-total/index.txt'], 'each module in its own folder');
     const runs = fs.readFileSync(plannerLog, 'utf8');
     assert.match(runs, /claude argv: \[--model\] \[sonnet\] \[-p\] \[--permission-mode\] \[acceptEdits\]/, 'normal modules: Sonnet');
     assert.match(runs, /claude argv: \[--model\] \[opus\] \[-p\] \[--permission-mode\] \[acceptEdits\]/, 'modules 2 and 3: Opus, as dispatched');
@@ -482,7 +489,8 @@ print(json.dumps(d.execute("SELECT state,count(*) FROM command_intents GROUP BY 
   const keysFile = path.join(userData, 'keys.json');
   if (keyStored) assert.ok(!fs.readFileSync(keysFile, 'utf8').includes('sk-e2e'), 'the key is stored encrypted only');
   else assert.equal(fs.existsSync(keysFile), false);
-  assert.deepEqual(fs.readdirSync(project).sort(), ['config.js', 'module1.txt', 'module2.txt', 'module3.txt']);
+  assert.deepEqual(listFiles(project), ['modules/excel-export/index.txt', 'modules/ledger-entry/config.js', 'modules/ledger-entry/index.txt',
+      'modules/monthly-total/index.txt'], 'each module in its own folder');
   assert.equal(settings.models, undefined);
   const runs = JSON.parse(fs.readFileSync(path.join(userData, 'usage.json'), 'utf8'));
   assert.deepEqual([...new Set(runs.map(r => r.provider + ':' + r.mode))].sort(),
