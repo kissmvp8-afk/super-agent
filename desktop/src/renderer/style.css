@@ -324,6 +324,15 @@ body { background: var(--bg); letter-spacing: .1px; }
 .branch.failed .leaf, .key.failed::before { background: var(--fail-line); }
 /* usage */
 .usage { color: var(--muted); font-size: 12px; }
+.meters { display: flex; flex-direction: column; gap: 3px; margin-top: 4px; font-size: 12px; }
+.meter { display: grid; grid-template-columns: minmax(56px, auto) minmax(60px, 1fr) auto; align-items: center; gap: 8px; }
+.meter-label { color: var(--muted); white-space: nowrap; }
+.meter-bar { height: 6px; border-radius: 3px; background: var(--soft); border: 1px solid var(--line); overflow: hidden; }
+.meter-fill { display: block; height: 100%; background: var(--ok); }
+.meter.mid .meter-fill { background: var(--wait); }
+.meter.low .meter-fill { background: var(--danger); }
+.meter-text { color: var(--muted); white-space: nowrap; }
+.meters .note { color: var(--muted); }
 .quota { grid-column: 1 / -1; white-space: pre-wrap; font-size: 12px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px;
   padding: 8px; max-height: 200px; overflow: auto; margin: 4px 0 0; }
 

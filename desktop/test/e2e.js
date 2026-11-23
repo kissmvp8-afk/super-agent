@@ -124,6 +124,9 @@ function listFiles(root, prefix = '') {
 async function main() {
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-e2e-'));
   const home = path.join(work, 'home'); fs.mkdirSync(home);
+  // Claude's own sign-in, as Claude Code keeps it on Linux: only its token is read, and only Anthropic's usage endpoint gets it.
+  fs.mkdirSync(path.join(home, '.claude'));
+  fs.writeFileSync(path.join(home, '.claude', '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'oauth-e2e', subscriptionType: 'pro' } }));
   const bin = path.join(work, 'bin'); fs.mkdirSync(bin);
   const project = path.join(work, '记账小工具'); fs.mkdirSync(project);
   const userData = path.join(work, 'user-data');
@@ -184,6 +187,15 @@ read answer
   const consoleLines = [];
   let keyStored = false;
   try {
+    // The vendors' usage endpoints, answered here: what was asked and with which sign-in is kept for the checks below.
+    await app.evaluate(({ net }) => {
+      globalThis.__quotaAsked = [];
+      net.fetch = async (url, init) => {
+        globalThis.__quotaAsked.push({ url: String(url), auth: init && init.headers && init.headers.Authorization });
+        const body = { five_hour: { utilization: 25, resets_at: new Date(Date.now() + 3600e3).toISOString() }, seven_day: { utilization: 92 } };
+        return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+      };
+    });
     const page = await app.firstWindow();
     page.on('console', message => consoleLines.push(message.type() + ': ' + message.text()));
     page.on('pageerror', error => consoleLines.push('pageerror: ' + error.message));
@@ -496,9 +508,18 @@ read answer
     await row('claude').locator('.usage', { hasText: /软件用它：今天 \d+ 次 · 最近 7 天 \d+ 次/ }).waitFor();
     assert.match(await row('claude').locator('.usage').textContent(), /opus \d+ 次/);
     await shot('11-usage.png');
-    await row('claude').getByRole('button', { name: '查看额度' }).click();
-    await page.getByText('在下面的窗口里输入 /usage 回车，可以看到订阅的用量和剩余额度。').waitFor();
-    await page.getByRole('button', { name: '关闭这个窗口' }).click();
+    // What is left of the Claude subscription, read with Claude Code's own sign-in and shown as bars; the token never reaches the page.
+    await row('claude').locator('.meter', { hasText: '5 小时' }).locator('.meter-text', { hasText: /^剩 75% · 今天 \d\d:\d\d 恢复$/ }).waitFor();
+    await row('claude').locator('.meter.low', { hasText: '本周' }).locator('.meter-text', { hasText: '剩 8%' }).waitFor();
+    await shot('11b-quota.png');
+    let quotaAsked = await app.evaluate(() => globalThis.__quotaAsked);
+    assert.ok(quotaAsked.length >= 1 && quotaAsked.every(a => a.url === 'https://api.anthropic.com/api/oauth/usage' && a.auth === 'Bearer oauth-e2e'));
+    const before = quotaAsked.length;
+    await row('claude').getByRole('button', { name: '刷新额度' }).click();
+    for (let i = 0; i < 50 && (await app.evaluate(() => globalThis.__quotaAsked.length)) === before; i++) await page.waitForTimeout(100);
+    quotaAsked = await app.evaluate(() => globalThis.__quotaAsked);
+    assert.equal(quotaAsked.length, before + 1, '“刷新额度” reads again');
+    assert.ok(!(await page.content()).includes('oauth-e2e'));
 
     // 10. Roles and the public library: add a role someone shared; share your own (desensitized, reviewed, a native confirmation).
     await page.getByRole('button', { name: '从公共库找角色' }).click();
@@ -531,7 +552,7 @@ read answer
     assert.equal(locked.process, 'undefined');
     assert.ok(locked.opened);
     assert.deepEqual(locked.api, ['adoptRole', 'applyWork', 'approveOutline', 'cancelPlanner', 'checkQuota', 'chooseProject', 'chooseProviders', 'closeTerminal',
-      'continueWork', 'decide', 'detectProviders', 'editOutline', 'exportRole', 'importRole', 'importTeam', 'input', 'listRequests', 'onPlannerProgress',
+      'continueWork', 'decide', 'detectProviders', 'editOutline', 'exportRole', 'importRole', 'importTeam', 'input', 'listRequests', 'liveQuota', 'onPlannerProgress',
       'onTerminalData', 'onTerminalExit', 'onWorkClosing', 'onWorkEvent', 'openInEditor', 'openLink', 'openTerminal', 'outlineState', 'publicRoles',
       'removeKey', 'removeOldCopy', 'removeRole', 'resize', 'retryModule', 'runPlanner', 'saveKey', 'saveRole', 'setConnected', 'setPlanRole', 'setRole', 'sharePrepare',
       'shareRolePrepare', 'shareRoleUpload', 'shareUpload', 'state', 'status', 'stopWork', 'submitRequest', 'viewCode', 'workState']);

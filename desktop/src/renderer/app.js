@@ -178,6 +178,52 @@
     return b;
   }
 
+  // ---- what is left of each subscription (quota.js in the main process) ----------------------------------------------------------
+  const LIVE_QUOTA = new Set(['claude', 'codex', 'antigravity']);
+  const liveQuota = new Map();      // provider → last result
+  const quotaLoading = new Set();
+
+  function resetText(ms) {
+    if (!ms) return '';
+    const d = new Date(ms);
+    const now = new Date();
+    const hm = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+    if (d.toDateString() === now.toDateString()) return '今天 ' + hm + ' 恢复';
+    if (ms - now.getTime() < 6 * 24 * 3600 * 1000) return '周' + '日一二三四五六'[d.getDay()] + ' ' + hm + ' 恢复';
+    return (d.getMonth() + 1) + ' 月 ' + d.getDate() + ' 日恢复';
+  }
+
+  function quotaView(q) {
+    const box = el('div', 'meters');
+    if (q.status !== 'ok') { box.append(el('div', 'note', q.message || '暂时读不到剩余额度')); return box; }
+    if (q.plan) box.append(el('div', 'note', '套餐：' + q.plan));
+    for (const w of q.windows) {
+      const left = 100 - w.usedPercent;
+      const row = el('div', 'meter' + (left <= 10 ? ' low' : left <= 30 ? ' mid' : ''));
+      const bar = el('span', 'meter-bar');
+      const fill = el('span', 'meter-fill');
+      fill.style.width = left + '%';
+      bar.append(fill);
+      row.append(el('span', 'meter-label', w.label), bar, el('span', 'meter-text', '剩 ' + left + '%' + (w.resetsAt ? ' · ' + resetText(w.resetsAt) : '')));
+      box.append(row);
+    }
+    return box;
+  }
+
+  async function loadQuota(id, force) {
+    if (quotaLoading.has(id)) return;
+    quotaLoading.add(id);
+    const place = () => ui.list.querySelector('li[data-id="' + id + '"] .meters');
+    if (force && place()) place().replaceWith(el('div', 'meters note', '正在读取剩余额度……'));
+    let q;
+    try { q = await api.liveQuota(id, force); } catch (error) { q = { status: 'error', message: plainError(error) }; }
+    quotaLoading.delete(id);
+    if (!q) return;
+    liveQuota.set(id, q);
+    const shown = place();
+    if (shown) shown.replaceWith(quotaView(q));
+  }
+
   function renderHelpers() {
     const list = chosen();
     show(ui.connectStep, list.length > 0);
@@ -235,7 +281,11 @@
           actions.append(button('填写 Key', 'primary', () => showKeyRow(li, p), !state.keychain));
         }
       }
-      if (p.ready) {
+      if (p.ready && LIVE_QUOTA.has(p.id)) {
+        who.append(liveQuota.get(p.id) ? quotaView(liveQuota.get(p.id)) : el('div', 'meters note', '正在读取剩余额度……'));
+        if (!liveQuota.has(p.id)) loadQuota(p.id, false);
+        actions.append(button('刷新额度', 'secondary', () => loadQuota(p.id, true)));
+      } else if (p.ready) {
         actions.append(button('查看额度', 'secondary', async () => {
           const shown = li.querySelector('.quota');
           if (shown) { shown.remove(); return; }
