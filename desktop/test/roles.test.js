@@ -42,7 +42,7 @@ test('the store keeps roles on this computer, replaces a changed one in place an
   assert.notEqual(changed.id, first.id);
   assert.deepEqual(store.list().map(r => r.id), [changed.id, second.id]);   // same place
   assert.equal(new roles.RoleStore(file).get(changed.id).prompt, '新的要求');   // kept on disk
-  assert.equal((fs.statSync(file).mode & 0o777).toString(8), '600');
+  if (process.platform !== 'win32') assert.equal((fs.statSync(file).mode & 0o777).toString(8), '600');   // Windows has no such bits
   for (let n = 2; n < roles.MAX_ROLES; n++) store.save({ ...FRONT, name: '角色 ' + n });
   assert.throws(() => store.save({ ...FRONT, name: '多一个' }), /最多 10 个角色/);
   assert.equal(store.remove(second.id), true);
