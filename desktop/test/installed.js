@@ -29,7 +29,8 @@ async function main() {
       const { execFileSync } = process.mainModule.require('node:child_process');
       const run = (file, args) => execFileSync(file, args, { windowsHide: true }).toString().trim();
       return { packaged: electronApp.isPackaged, python: run(process.env.SUPER_AGENT_PYTHON, ['--version']),
-        node: run('node', ['--version']), npm: run('npm.cmd', ['--version']), git: run('git', ['--version']),
+        node: run('node', ['--version']), npm: run(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', 'npm --version']),
+        git: run('git', ['--version']),
         bash: process.env.CLAUDE_CODE_GIT_BASH_PATH || null, prefix: process.env.NPM_CONFIG_PREFIX };
     });
     console.log(JSON.stringify(seen));
