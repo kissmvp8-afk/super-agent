@@ -494,7 +494,12 @@ read answer
     await page.getByRole('button', { name: '放进我的项目文件夹' }).click();
     await page.getByText(/全部完成，已经放进你的项目文件夹（4 个文件）/).waitFor();
     dialogs.push(...await app.evaluate(() => globalThis.__asked));
-    assert.deepEqual(dialogs, ['按第 5 版大纲开工？', '把「记一笔账（含删除）」提交到公共模块库？', '把做好的东西放进「记账小工具」文件夹？']);
+    // The fake usage endpoint says Claude has 8% of its week left: below half, so it is throttled and the user is told once (when
+    // depends on the background quota refresh, so it is checked apart from the order of the others).
+    const throttled = dialogs.filter(d => /^Claude 的额度只剩 8%（本周），已改为一次只做/.test(d));
+    assert.equal(throttled.length, 1, 'the quota throttle is announced once');
+    assert.deepEqual(dialogs.filter(d => !throttled.includes(d)),
+      ['按第 5 版大纲开工？', '把「记一笔账（含删除）」提交到公共模块库？', '把做好的东西放进「记账小工具」文件夹？']);
     assert.deepEqual(listFiles(project), ['modules/excel-export/index.txt', 'modules/ledger-entry/config.js', 'modules/ledger-entry/index.txt',
       'modules/monthly-total/index.txt'], 'each module in its own folder');
     const runs = fs.readFileSync(plannerLog, 'utf8');
