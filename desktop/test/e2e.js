@@ -205,7 +205,7 @@ read answer
     page.on('console', message => consoleLines.push(message.type() + ': ' + message.text()));
     page.on('pageerror', error => consoleLines.push('pageerror: ' + error.message));
     await page.setViewportSize({ width: 1120, height: 760 });
-    const shot = async name => { if (shots) await page.screenshot({ path: path.join(shots, name) }); };
+    const shot = async name => { if (shots) { await page.waitForTimeout(700); await page.screenshot({ path: path.join(shots, name) }); } };   // let the motion settle first
 
     // 1. First start: one friendly step.
     await page.getByText('你好，想做点什么？').waitFor();
@@ -488,7 +488,7 @@ read answer
     for (let i = 0; i < 50 && !fs.readFileSync(plannerLog, 'utf8').includes('code argv:'); i++) await new Promise(r => setTimeout(r, 100));
     assert.match(fs.readFileSync(plannerLog, 'utf8'), /code argv: \[-g\] \[[^\]]*\/files\/modules\/ledger-entry\/index\.txt:1\]/, 'VS Code, at the line, in the work copy');
     await page.locator('#code-close').click();
-    assert.equal(await page.locator('#code-view').isVisible(), false);
+    await page.locator('#code-view').waitFor({ state: 'hidden' });   // it fades out first
     await branch(1).click();
     await detail.locator('li[data-criterion="2"]').getByRole('button', { name: '通过', exact: true }).click();
     await page.locator('.branch.done[data-index="1"]').waitFor();
@@ -566,7 +566,7 @@ read answer
     await page.locator('.message .text', { hasText: later }).waitFor();
     // The left panel folds away and comes back.
     await page.getByRole('button', { name: '项目：记账小工具' }).click();
-    assert.equal(await page.locator('#side-left').isVisible(), false);
+    await page.locator('#side-left').waitFor({ state: 'hidden' });   // it folds away first
     await page.getByRole('button', { name: '项目：记账小工具' }).click();
     const group = page.locator('.project-group', { hasText: '项目「记账小工具」' });
     await group.getByText('当前项目').waitFor();

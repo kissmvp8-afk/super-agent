@@ -71,6 +71,18 @@
   const shares = new Map();  // module index -> the desensitized preview being reviewed, or the result of sharing
 
   const show = (el, yes) => { el.hidden = !yes; };
+  // Pages, side panels, drawers and the code view leave the way they arrive: a class plays the leaving animation (water.css),
+  // then the element is hidden. Showing it again at any moment cancels the leaving. No animation when the system asks for less motion.
+  const LEAVE_MS = 300;
+  const calm = () => window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const glide = (node, yes) => {
+    clearTimeout(node.leaveTimer);
+    if (yes) { node.classList.remove('leaving'); node.hidden = false; return; }
+    if (node.hidden) { node.classList.remove('leaving'); return; }
+    if (calm()) { node.classList.remove('leaving'); node.hidden = true; return; }
+    node.classList.add('leaving');
+    node.leaveTimer = setTimeout(() => { node.classList.remove('leaving'); node.hidden = true; }, LEAVE_MS);
+  };
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
   const plainError = error => String(error && error.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
   const chosen = () => state.providers.filter(p => p.chosen);
@@ -100,18 +112,18 @@
   }
 
   function renderMain() {
-    show(ui.welcome, !state.project);
-    show(ui.chat, Boolean(state.project) && !current);
-    show(ui.outline, Boolean(state.project) && Boolean(current));
+    glide(ui.welcome, !state.project);
+    glide(ui.chat, Boolean(state.project) && !current);
+    glide(ui.outline, Boolean(state.project) && Boolean(current));
     renderSides();
   }
 
   function renderSides() {
-    show(ui.sideLeft, leftOpen);
+    glide(ui.sideLeft, leftOpen);
     ui.leftToggle.setAttribute('aria-expanded', String(leftOpen));
     ui.project.setAttribute('aria-expanded', String(leftOpen));
     const hasTree = Boolean(treeFor);
-    show(ui.sideRight, rightOpen && hasTree);
+    glide(ui.sideRight, rightOpen && hasTree);
     show(ui.rightToggle, hasTree && !rightOpen);
     show(ui.tree, hasTree);
     show(ui.sideTreeEmpty, !hasTree);
@@ -201,9 +213,11 @@
     catch (error) { ui.projectsError.textContent = plainError(error); }
   }
 
+  const seenMessages = new Set();   // only a message that is new rises in; redrawing the list must not replay it (no flicker)
   function renderMessages(items) {
     ui.messages.replaceChildren(...items.map(item => {
-      const li = el('li', 'message');
+      const li = el('li', 'message' + (seenMessages.has(item.id) ? '' : ' fresh'));
+      seenMessages.add(item.id);
       li.dataset.id = item.id;
       const o = item.outline || { versions: 0, approved: false };
       const w = item.work;
@@ -889,7 +903,7 @@
   function whoLabel(job) { return nameOf(job.provider) + '（' + modelLabel(job.provider, job.model) + '）'; }
 
   async function openHelpers() {
-    show(ui.helpers, true);
+    glide(ui.helpers, true);
     state = await api.state();
     picked = new Set(chosen().map(p => p.id));
     detected = null;
@@ -976,14 +990,14 @@
   ui.closeTerminal.addEventListener('click', closeTerminal);
   ui.helpersButton.addEventListener('click', openHelpers);
   ui.connectNow.addEventListener('click', openHelpers);
-  ui.helpersClose.addEventListener('click', async () => { await closeTerminal(); show(ui.helpers, false); await refresh(); });
+  ui.helpersClose.addEventListener('click', async () => { await closeTerminal(); glide(ui.helpers, false); await refresh(); });
 
   // ---- 授权记录: what the user approved, the habits learned from them, the red lines and the quota throttle --------------------------
   // The page can only take things back (or ask the app to widen a habit, which the app confirms in its own dialog); it never grants.
   const DECISION_WORDS = { approved: '同意', denied: '拒绝', auto: '自动放行', revoked: '撤销' };
   let permitsView = null;
   async function openPermits() {
-    show(ui.permits, true);
+    glide(ui.permits, true);
     await loadPermits();
   }
   async function loadPermits() {
@@ -1060,8 +1074,23 @@
     ui.permitsBody.replaceChildren(...parts);
   }
   ui.permitsButton.addEventListener('click', openPermits);
-  ui.permitsClose.addEventListener('click', () => show(ui.permits, false));
+  ui.permitsClose.addEventListener('click', () => glide(ui.permits, false));
   api.onPermitsChanged(() => { if (!ui.permits.hidden) loadPermits(); });
+
+  // A soft veil behind an open drawer: clicking beside the drawer closes it, and so does Esc (also for the code view).
+  // Esc inside the AI's own terminal stays with the terminal.
+  const scrim = $('scrim');
+  const openDrawer = () => [ui.helpers, ui.permits].find(d => !d.hidden && !d.classList.contains('leaving'));
+  const syncScrim = () => glide(scrim, Boolean(openDrawer()));
+  for (const d of [ui.helpers, ui.permits]) new MutationObserver(syncScrim).observe(d, { attributes: true, attributeFilter: ['hidden', 'class'] });
+  scrim.addEventListener('click', () => { const d = openDrawer(); if (d) (d === ui.helpers ? ui.helpersClose : ui.permitsClose).click(); });
+  document.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
+    if (event.target && event.target.closest && event.target.closest('.terminal')) return;
+    if (!code.view.hidden && !code.view.classList.contains('leaving')) { code.close.click(); return; }
+    const d = openDrawer();
+    if (d) (d === ui.helpers ? ui.helpersClose : ui.permitsClose).click();
+  });
 
   // ---- the outline (docs/desktop-planning-design.md) ---------------------------------------------------------------------------
   const CHECKS = { auto: '自动检查', screenshot: '截图给你看', person: '需要你亲自试' };
@@ -1672,7 +1701,7 @@
   }
 
   async function openCode(m, p) {
-    show(code.view, true);
+    glide(code.view, true);
     code.error.textContent = '';
     code.part.textContent = p.name;
     code.file.textContent = p.file + ' · 第 ' + p.start + '–' + p.end + ' 行';
@@ -1690,7 +1719,7 @@
 
   code.tabCode.addEventListener('click', () => { if (codeOpen) renderCode('code'); });
   code.tabDiff.addEventListener('click', () => { if (codeOpen) renderCode('diff'); });
-  code.close.addEventListener('click', () => { show(code.view, false); codeOpen = null; });
+  code.close.addEventListener('click', () => { glide(code.view, false); codeOpen = null; });
   code.editor.addEventListener('click', async () => {
     if (!codeOpen) return;
     try { await api.openInEditor(current.id, codeOpen.module, codeOpen.file, codeOpen.part.start); }
@@ -1758,7 +1787,7 @@
   }
 
   async function openGithub() {
-    show(ui.helpers, true);
+    glide(ui.helpers, true);
     await openTerminal({ id: 'github', name: 'GitHub', method: 'login' }, 'connect');
     ui.tip.textContent = '在下面的窗口里按提示登录 GitHub（会打开浏览器）。登录好了关掉这个窗口就行。';
     show(ui.done, false);
