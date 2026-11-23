@@ -419,6 +419,7 @@ read answer
     await detail.getByText('功能组成（点开看代码）').waitFor();
     await detail.locator('.part', { hasText: 'Module1View 组件' }).click();
     await page.locator('#code-file', { hasText: 'modules/ledger-entry/index.txt · 第 1–1 行' }).waitFor();
+    await page.locator('.code-line.marked').first().waitFor();   // the code is drawn after the file name: wait for it, then count
     assert.equal(await page.locator('.code-line.marked').count(), 1);
     assert.match(await page.locator('.code-line.marked').textContent(), /^1模块 1 做好了$/);
     await shot('8b-code.png');
