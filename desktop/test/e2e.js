@@ -403,7 +403,7 @@ read answer
     assert.match(startDetail, /模块 3 导出 Excel：Claude（Opus）（按角色「前端设计师」） 写，ChatGPT（Codex）（默认模型） 检查/);
     assert.ok(!startDetail.includes('难') && !startDetail.includes('普通'), 'no difficulty any more');
 
-    // 7. The work: module by module (each module waits for the one before it: \`after\` in the outline), in the app's own work copy. Module 1's first check asks for a change; module 2 has a
+    // 7. The work: module by module (each module waits for the one before it: `after` in the outline), in the app's own work copy. Module 1's first check asks for a change; module 2 has a
     // "screenshot" criterion and module 3 a "person" one, so each waits for the user.
     const branch = i => page.locator(`.branch[data-index="${i}"]`);
     await page.locator('.tree-root', { hasText: '大纲 · 第 5 版' }).waitFor();
