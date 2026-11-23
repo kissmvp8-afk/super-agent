@@ -68,6 +68,9 @@ const REVISED = {
   technical: '单页网页，原生 JavaScript；数据存在浏览器 localStorage 的 entries 数组',
 };
 const SUGGESTIONS = { suggestions: [{ about: '模块 2：按月看总数', problem: '“页面要美观好用”没法检查', suggestion: '改成“总数用大号字显示在最上面”' }] };
+const CLAUDE_SUGGESTIONS = { suggestions: [
+  { about: '模块 1：记一笔账', problem: '金额填错了没有提示', suggestion: '金额不是数字时提示一下' },
+  { about: '整体', problem: '没说数据存在哪里', suggestion: '写明只存在这台电脑上' }] };
 
 function marked(start, value, end) {
   return `echo '${start}'\ncat <<'JSON'\n${JSON.stringify(value)}\nJSON\necho '${end}'`;
@@ -91,7 +94,7 @@ function fakeCli(bin, name, version, log, work) {
       if [ "$n" = "1" ]; then printf 'const password = "hunter2hunter2";\\n' > "$d/config.js"; fi
       echo "claude reuse:$(ls .super-agent-reuse 2>/dev/null | tr '\\n' ',')" >> '${log}'
       printf '<<<RESULT_JSON\n{"summary": "做好了这个模块", "how_to_try": "打开页面看看", "parts": [{"name": "Module%sView 组件", "what": "演示用的组成部分", "file": "%s/index.txt", "start": 1, "end": 1}]}\nRESULT_JSON>>>\n' "$n" "$d" ;;
-    *) case "$input" in *整理助手*) ${marked('<<<TEAM_JSON', TEAM, 'TEAM_JSON>>>')} ;; *做了修改*) ${marked('<<<OUTLINE_JSON', REVISED, 'OUTLINE_JSON>>>')} ;; *) ${marked('<<<OUTLINE_JSON', DRAFT, 'OUTLINE_JSON>>>')} ;; esac ;;
+    *) case "$input" in *认真的审查员*) ${marked('<<<SUGGESTIONS_JSON', CLAUDE_SUGGESTIONS, 'SUGGESTIONS_JSON>>>')} ;; *整理助手*) ${marked('<<<TEAM_JSON', TEAM, 'TEAM_JSON>>>')} ;; *做了修改*) ${marked('<<<OUTLINE_JSON', REVISED, 'OUTLINE_JSON>>>')} ;; *) ${marked('<<<OUTLINE_JSON', DRAFT, 'OUTLINE_JSON>>>')} ;; esac ;;
   esac
   exit 0 ;; esac`
     : `if [ "$1" = "exec" ]; then ${argv}; input=$(cat); { echo "codex cwd:$(pwd) files:$(ls | tr '\n' ',')"; printf '%s\n' "$input"; } >> '${log}'
@@ -355,16 +358,47 @@ read answer
     await page.getByRole('button', { name: '不用，只在这台电脑上' }).click();
     await page.getByText('大纲 · 第 3 版 · 你修改的').waitFor();
 
-    // Optional second opinion from the checking AI (fake Codex).
-    await page.getByRole('button', { name: '请 ChatGPT（Codex） 挑毛病（可选）' }).click();
-    await page.locator('.suggestion', { hasText: '“页面要美观好用”没法检查' }).waitFor();
+    // Optional second opinions: by default every connected AI but the one that wrote the outline (here ChatGPT); "换几家" picks
+    // several, asked at the same time, each listing its suggestions.
+    assert.equal(await page.getByRole('button', { name: '请 ChatGPT 挑毛病（可选）' }).isVisible(), true);
+    await page.getByRole('button', { name: '换几家' }).click();
+    await page.locator('.critic-choice[data-id="claude"] input').check();
+    await page.getByRole('button', { name: '开始挑毛病（2 家）' }).click();
+    const codexSays = page.locator('.critique[data-provider="codex"]');
+    const claudeSays = page.locator('.critique[data-provider="claude"]');
+    await codexSays.locator('.suggestion', { hasText: '“页面要美观好用”没法检查' }).waitFor();
+    await claudeSays.locator('.suggestion', { hasText: '金额填错了没有提示' }).waitFor();
+    // Adopt one suggestion, then all of the other AI's: no copying; they go to the AI with the note.
+    await codexSays.getByRole('button', { name: '采纳', exact: true }).click();
+    await claudeSays.getByRole('button', { name: '全部采纳（2 条）' }).click();
+    await page.locator('#adopted').getByText('已采纳 3 条建议', { exact: false }).waitFor();
+    await claudeSays.getByRole('button', { name: '✓ 已采纳（撤销）' }).first().click();   // changed their mind about one
+    await page.locator('#adopted').getByText('已采纳 2 条建议', { exact: false }).waitFor();
+    await shot('5b-critique.png');
 
-    // Let the AI tidy it up with a note.
+    // Let the AI tidy it up with the adopted suggestions and a note.
     await page.locator('#outline-note').fill('再加一个导出 Excel');
-    await page.getByRole('button', { name: '让 AI 按我的修改再整理一遍' }).click();
+    await page.getByRole('button', { name: '让 AI 按采纳的 2 条建议和我的补充整理一遍' }).click();
     await page.getByText('大纲 · 第 4 版 · 由 Claude 整理').waitFor();
     await page.getByText('模块 3：导出 Excel').waitFor();
-    assert.match(fs.readFileSync(plannerLog, 'utf8'), /再加一个导出 Excel/);
+    const revised = fs.readFileSync(plannerLog, 'utf8');
+    assert.match(revised, /请按下面这些采纳的建议修改大纲：\n1\. 「模块 2：按月看总数」“页面要美观好用”没法检查 建议：改成“总数用大号字显示在最上面”\n2\. 「整体」没说数据存在哪里/);
+    assert.match(revised, /另外：再加一个导出 Excel/);
+    assert.ok(!revised.includes('金额不是数字时提示一下'), 'the one taken back is not sent');
+    assert.equal(await page.locator('#adopted').isVisible(), false, 'a new version starts with nothing adopted');
+    // The whiteboard: a card per module, a line from each module to the one that waits for it.
+    await page.locator('.board-node').nth(2).waitFor();
+    assert.equal(await page.locator('.board-node').count(), 3);
+    assert.deepEqual(await page.locator('.board-line').evaluateAll(ls => ls.map(l => l.dataset.from + '>' + l.dataset.to)), ['0>1', '1>2']);
+    const [n0, n1] = [await page.locator('.board-node').nth(0).boundingBox(), await page.locator('.board-node').nth(1).boundingBox()];
+    assert.ok(n1.x > n0.x + n0.width, 'a module that waits stands to the right of the one it waits for');
+    if (shots) {
+      await page.locator('.board-card').scrollIntoViewIfNeeded();
+      await page.waitForTimeout(1200);   // the cards float in, the lines draw themselves
+      await shot('5c-whiteboard.png');
+    }
+    await page.locator('.board-node[data-index="2"]').click();
+    await page.locator('.card.module[data-index="2"] .module-body').waitFor();   // opens that module's full card
     // Each module says who does it and what it reuses; the technical details are folded away.
     const whoDoes = i => page.locator(`.card.module[data-index="${i}"] .who-does`).textContent();
     assert.match(await whoDoes(0), /^由谁来做：Claude（Sonnet） 写，ChatGPT（Codex）（默认模型） 检查/);

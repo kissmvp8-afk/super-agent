@@ -611,3 +611,55 @@ button:active:not(:disabled) { transform: translateY(1px) scale(.99); }
 .work-runs { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
 .branch-wait { font-size: 11px; color: var(--muted); }
 .after { color: var(--muted); font-size: 12px; }
+
+/* ---- the outline as a whiteboard: calm water; cards float in, lines draw themselves and keep flowing towards what waits ---- */
+:root { --board-radius: 16px; --board-line: color-mix(in srgb, var(--accent) 55%, var(--muted)); --motion-float: .6s; --motion-flow: 1.6s; --motion-draw: .7s; }
+.outline-body.settled > .card { animation: none; }
+.board-card { padding-bottom: 12px; background: linear-gradient(180deg, color-mix(in srgb, var(--soft) 55%, var(--panel)), var(--panel)); }
+.board-scroll { overflow-x: auto; margin-top: 8px; padding: 4px 2px 6px; border-radius: 12px;
+  background-image: radial-gradient(circle, color-mix(in srgb, var(--muted) 22%, transparent) 1px, transparent 1.3px); background-size: 18px 18px;
+  mask-image: linear-gradient(90deg, transparent 0, #000 12px, #000 calc(100% - 12px), transparent 100%); }
+.board { position: relative; margin: 0 auto; }
+.board-lines { position: absolute; inset: 0; overflow: visible; pointer-events: none; }
+.board-line { fill: none; stroke: var(--board-line); stroke-width: 2; stroke-linecap: round;
+  stroke-dasharray: 6 8; animation: line-in var(--motion-draw) var(--ease) var(--delay, 0s) both, flow var(--motion-flow) linear calc(var(--delay, 0s) + var(--motion-draw)) infinite; }
+.board-arrow { fill: var(--board-line); }
+@keyframes line-in { from { opacity: 0; stroke-dashoffset: 60; } to { opacity: 1; } }
+@keyframes flow { to { stroke-dashoffset: -28; } }
+.board-node { position: absolute; display: flex; flex-direction: column; justify-content: center; gap: 3px; text-align: left; padding: 10px 14px;
+  border: 1px solid color-mix(in srgb, var(--line) 70%, transparent); border-radius: var(--board-radius); color: var(--text);
+  background: color-mix(in srgb, var(--panel) 88%, transparent); backdrop-filter: blur(6px);
+  box-shadow: 0 1px 2px rgba(60, 45, 30, .05), 0 8px 24px -12px rgba(60, 45, 30, .25);
+  animation: float-in var(--motion-float) var(--ease) var(--delay, 0s) both; transition: transform .35s var(--ease), box-shadow .35s var(--ease), border-color .35s; }
+.board-node::before { content: ''; position: absolute; left: 0; top: 14px; bottom: 14px; width: 3px; border-radius: 3px;
+  background: linear-gradient(180deg, var(--accent), color-mix(in srgb, var(--accent) 30%, transparent)); }
+.board-node:hover { transform: translateY(-3px); border-color: color-mix(in srgb, var(--accent) 40%, var(--line));
+  box-shadow: 0 2px 4px rgba(60, 45, 30, .06), 0 16px 32px -14px rgba(60, 45, 30, .35); }
+@keyframes float-in { from { opacity: 0; transform: translateY(10px) scale(.98); filter: blur(2px); } to { opacity: 1; transform: none; filter: none; } }
+.board-num { font-size: 11px; color: var(--muted); letter-spacing: .5px; }
+.board-name { font-weight: 600; line-height: 1.35; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.board-who { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card.module.flash { animation: glow 1.6s var(--ease); }
+@keyframes glow { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 45%, transparent); }
+  30% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 18%, transparent); } 100% { box-shadow: 0 0 0 0 transparent; } }
+.module-body { animation: unfold .4s var(--ease); }
+@keyframes unfold { from { opacity: 0; transform: translateY(-4px); } }
+.critique .suggestion, .adopted-list li { transition: color .4s var(--ease), opacity .4s var(--ease); }
+.adopted-list li { animation: rise .35s var(--ease) both; }
+@media (prefers-reduced-motion: reduce) { .board-line, .board-node, .module-body, .adopted-list li { animation: none; } }
+
+/* ---- second opinions: pick the AIs, adopt suggestions ---- */
+.critique-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.critique-head .tag { flex: 1; }
+.critique .suggestion { display: flex; align-items: flex-start; gap: 12px; margin: 8px 0 0; padding-top: 8px; border-top: 1px solid var(--line); }
+.critique .suggestion p { margin: 0; flex: 1; }
+.critique .suggestion.taken p { color: var(--muted); }
+.critique .suggestion > button { flex: none; }
+.critic-picker, .adopted { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+.critic-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.critic-choice { display: flex; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; cursor: pointer; }
+.critic-choice.on { border-color: var(--accent); }
+.critic-picker .actions { display: flex; gap: 8px; justify-content: flex-end; }
+.adopted-list { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; max-height: 160px; overflow-y: auto; }
+.adopted-list li span { margin-right: 8px; }
+.outline-buttons #critic-change { align-self: center; }

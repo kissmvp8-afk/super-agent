@@ -18,6 +18,7 @@
     outlineRunning: $('outline-running'), outlineRunningText: $('outline-running-text'), outlineLog: $('outline-log'),
     outlineLogToggle: $('outline-log-toggle'), outlineCancel: $('outline-cancel'), outlineError: $('outline-error'),
     outlineBody: $('outline-body'), outlineApproved: $('outline-approved'), outlineBar: $('outline-bar'), outlineNote: $('outline-note'),
+    adopted: $('adopted'), criticPicker: $('critic-picker'), criticChange: $('critic-change'),
     outlineCritique: $('outline-critique'), outlineRevise: $('outline-revise'), outlineApprove: $('outline-approve'),
     working: $('working-chip'),
     work: $('work'), workClosing: $('work-closing'), workStatus: $('work-status'), workLog: $('work-log'), tree: $('tree'),
@@ -38,6 +39,11 @@
   const remember = (key, yes) => { try { localStorage.setItem(key, yes ? '1' : '0'); } catch { /* only a convenience */ } };
   let leftOpen = remembered('side.left', true);
   let rightOpen = remembered('side.right', true);
+  // Second opinions: which AIs to ask (several at once), and the suggestions the user adopted (sent with the next revision).
+  let pickingCritics = false;
+  let criticChoice = null;   // Set of AI ids, or null for "the suggested one"
+  const adopted = new Map(); // 'version|provider|index' -> the suggestion's words
+  let adoptedVersion = null;
   let treeFor = null;        // {item, work}: the request whose tree is on the right (the open one, else the one being worked on)
   let state = { project: null, providers: [], roles: [], recommendation: {}, keychain: false, customRoles: [], planRole: null };
   let roleDraft = null;      // the role being written or changed in ④: {draft, replaces}
@@ -1110,21 +1116,28 @@
     show(ui.outlineApproved, approved && !workState);
     if (approved) ui.outlineApproved.textContent = '✓ 第 ' + s.approval.version + ' 版大纲已确认。之后的开发和验收都按这一版来。';
     show(ui.outlineBar, Boolean(latest) && !approved && !s.running);
-    const reviewerName = nameOf(s.reviewer);
-    show(ui.outlineCritique, Boolean(s.reviewer));
-    ui.outlineCritique.textContent = '请 ' + (reviewerName || '') + ' 挑毛病（可选）';
+    if (latest && adoptedVersion !== latest.version) { adopted.clear(); adoptedVersion = latest.version; }
+    show(ui.outlineCritique, Boolean(s.reviewer) && !pickingCritics);
+    show(ui.criticChange, Boolean(s.reviewer) && !pickingCritics && agentList.length > 1);
+    ui.outlineCritique.textContent = '请 ' + defaultCritics().map(id => nameOf(id).replace(/（.*）/, '')).join('、') + ' 挑毛病（可选）';
+    renderCriticPicker();
+    renderAdopted();
     show(ui.work, Boolean(workState));
     if (workState) renderWork(); else treeFromCurrent();
     const bodyVisible = !workState || showFullOutline;
     show(ui.outlineBody, bodyVisible);
     ui.outlineToggle.textContent = showFullOutline ? '收起大纲全文' : '查看确认的大纲全文';
-    const cards = latest && bodyVisible ? outlineCards(latest, approved, s.critique) : [];
+    const cards = latest && bodyVisible ? outlineCards(latest, approved, s.critiques || (s.critique ? [s.critique] : [])) : [];
     if (cards.length) {
       const all = latest.outline.modules.every((_, i) => expandAll || expanded.has(i));
       const toggle = link(all ? '全部收起' : '全部展开', () => { expandAll = !all; expanded.clear(); renderOutline(); });
       toggle.classList.add('expand-all');
       cards.splice(1, 0, toggle);
     }
+    // The cards rise in once per version; after that a change (adopting a suggestion, opening a card) redraws them in place, still.
+    const shown = current.id + '|' + (latest ? latest.version : 0);
+    ui.outlineBody.classList.toggle('settled', ui.outlineBody.dataset.shown === shown);
+    ui.outlineBody.dataset.shown = shown;
     ui.outlineBody.replaceChildren(...cards);
     renderTech(latest);
     if (approved && !workState) {   // confirmed, but the work never started (for example: nobody was arranged to write code yet)
@@ -1782,7 +1795,7 @@
     if (item) await openOutline(item);
   });
 
-  function outlineCards(latest, approved, critique) {
+  function outlineCards(latest, approved, critiques) {
     const o = latest.outline;
     const vague = new Set((latest.vague || []).map(([m, c]) => m + '\u0000' + c));
     const cards = [];
@@ -1792,6 +1805,7 @@
       card.append(el('div', 'tag', '一句话目标'), el('div', 'goal', o.goal));
       return card;
     })());
+    if (o.modules.length) cards.push(whiteboard(o));
     o.modules.forEach((m, index) => {
       if (editingCard === index) { cards.push(moduleForm(o, index)); return; }
       const card = el('div', 'card module');
@@ -1839,18 +1853,196 @@
       cards.push(add);
     }
     o.questions.forEach((q, index) => cards.push(questionCard(o, q, index, approved)));
-    if (critique && critique.suggestions) {
-      const card = el('div', 'card critique');
-      card.append(el('div', 'tag', nameOf(critique.provider) + ' 挑的毛病（采纳哪些由你决定：直接在上面改，或写在补充里让 AI 再整理）'));
-      if (!critique.suggestions.length) card.append(el('div', null, '没有发现问题。'));
-      for (const s of critique.suggestions) {
-        const p = el('p', 'suggestion');
-        p.append(el('b', null, s.about + '：'), document.createTextNode(s.problem + ' 建议：' + s.suggestion));
-        card.append(p);
-      }
-      cards.push(card);
-    }
+    for (const critique of critiques) cards.push(critiqueCard(latest, critique, approved));
     return cards;
+  }
+
+  // ---- the whiteboard: every module a card, a line from each module to the ones that wait for it --------------------------------
+  // Columns left to right by how many modules come before (a module with nothing before it is in the first column; modules in the
+  // same column are done at the same time); a click opens that module's full card below.
+  const BOARD = { w: 180, h: 84, gapX: 52, gapY: 18, pad: 14 };
+  function whiteboard(o) {
+    const byFolder = new Map(o.modules.map((m, i) => [m.folder, i]));
+    const before = o.modules.map(m => (m.after || []).map(f => byFolder.get(f)).filter(i => i !== undefined));
+    const depth = [];
+    const depthOf = (i, seen = new Set()) => {
+      if (depth[i] !== undefined) return depth[i];
+      if (seen.has(i)) return 0;
+      seen.add(i);
+      depth[i] = before[i].length ? 1 + Math.max(...before[i].map(j => depthOf(j, seen))) : 0;
+      return depth[i];
+    };
+    o.modules.forEach((_, i) => depthOf(i));
+    const columns = [];
+    o.modules.forEach((_, i) => { (columns[depth[i]] = columns[depth[i]] || []).push(i); });
+    const pos = [];
+    columns.forEach((col, c) => col.forEach((i, r) => { pos[i] = { x: BOARD.pad + c * (BOARD.w + BOARD.gapX), y: BOARD.pad + r * (BOARD.h + BOARD.gapY) }; }));
+    const width = BOARD.pad * 2 + columns.length * BOARD.w + (columns.length - 1) * BOARD.gapX;
+    const height = BOARD.pad * 2 + Math.max(...columns.map(c => c.length)) * (BOARD.h + BOARD.gapY) - BOARD.gapY;
+    const wrap = el('div', 'card board-card');
+    wrap.append(el('div', 'tag', '白板' + (columns.length > 1 ? '：顺着箭头一步步做，上下排在一列的会同时做。点一个模块看详细' : '：这些模块没有先后，会同时做。点一个模块看详细')));
+    const board = el('div', 'board');
+    board.style.width = width + 'px';
+    board.style.height = height + 'px';
+    const lines = document.createElementNS(SVG, 'svg');
+    lines.setAttribute('class', 'board-lines');
+    lines.setAttribute('width', String(width));
+    lines.setAttribute('height', String(height));
+    lines.setAttribute('aria-hidden', 'true');
+    const defs = document.createElementNS(SVG, 'defs');
+    const marker = document.createElementNS(SVG, 'marker');
+    for (const [k, v] of Object.entries({ id: 'board-arrow', viewBox: '0 0 10 10', refX: '9', refY: '5', markerWidth: '7', markerHeight: '7', orient: 'auto-start-reverse' })) marker.setAttribute(k, v);
+    const tip = document.createElementNS(SVG, 'path');
+    tip.setAttribute('d', 'M0,0 L10,5 L0,10 z');
+    tip.setAttribute('class', 'board-arrow');
+    marker.append(tip);
+    defs.append(marker);
+    lines.append(defs);
+    o.modules.forEach((_, i) => before[i].forEach(j => {
+      const a = pos[j], b = pos[i];
+      const x1 = a.x + BOARD.w, y1 = a.y + BOARD.h / 2, x2 = b.x - 2, y2 = b.y + BOARD.h / 2;
+      const path = document.createElementNS(SVG, 'path');
+      const mid = (x1 + x2) / 2;
+      path.setAttribute('d', `M${x1},${y1} C${mid},${y1} ${mid},${y2} ${x2},${y2}`);
+      path.setAttribute('class', 'board-line');
+      path.setAttribute('marker-end', 'url(#board-arrow)');
+      path.dataset.from = String(j);
+      path.dataset.to = String(i);
+      path.style.setProperty('--delay', (depth[i] * 140 + 60) + 'ms');
+      lines.append(path);
+    }));
+    board.append(lines);
+    o.modules.forEach((m, i) => {
+      const node = el('button', 'board-node');
+      node.dataset.index = String(i);
+      node.style.left = pos[i].x + 'px';
+      node.style.top = pos[i].y + 'px';
+      node.style.width = BOARD.w + 'px';
+      node.style.height = BOARD.h + 'px';
+      node.style.setProperty('--delay', (depth[i] * 140 + i * 30) + 'ms');
+      const who = m.dispatch ? nameOf(m.dispatch.write.provider).replace(/（.*）/, '') + ' 写 · ' + nameOf(m.dispatch.review.provider).replace(/（.*）/, '') + ' 检查' : '还没分配';
+      node.append(el('span', 'board-num', '模块 ' + (i + 1)), el('span', 'board-name', m.name), el('span', 'board-who', who));
+      node.title = m.what;
+      node.addEventListener('click', () => {
+        // Open that module's card where it is (no redraw), glide to it, and let it glow once.
+        expanded.add(i);
+        const card = ui.outlineBody.querySelector('.card.module[data-index="' + i + '"]');
+        if (!card) return;
+        const body = card.querySelector('.module-body');
+        const chevron = card.querySelector('.chevron');
+        if (body) body.hidden = false;
+        if (chevron) chevron.style.transform = 'rotate(90deg)';
+        card.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        card.classList.remove('flash');
+        void card.offsetWidth;
+        card.classList.add('flash');
+      });
+      board.append(node);
+    });
+    const scroller = el('div', 'board-scroll');
+    scroller.append(board);
+    wrap.append(scroller);
+    return wrap;
+  }
+
+  // ---- second opinions: pick the AIs, adopt their suggestions one by one or all at once ---------------------------------------------
+  const suggestionWords = s => '「' + s.about + '」' + s.problem + ' 建议：' + s.suggestion;
+  function critiqueCard(latest, critique, approved) {
+    const card = el('div', 'card critique');
+    card.dataset.provider = critique.provider;
+    const keyOf = i => latest.version + '|' + critique.provider + '|' + i;
+    const head = el('div', 'critique-head');
+    head.append(el('div', 'tag', nameOf(critique.provider) + ' 挑的毛病'));
+    const open = critique.suggestions.map((_, i) => i).filter(i => !adopted.has(keyOf(i)));
+    if (!approved && open.length > 1) {
+      head.append(button('全部采纳（' + open.length + ' 条）', 'secondary small', () => {
+        open.forEach(i => adopted.set(keyOf(i), suggestionWords(critique.suggestions[i])));
+        renderOutline();
+      }));
+    }
+    if (!approved && critique.suggestions.length) {
+      head.append(button('全部采纳并让 AI 改好', 'primary small', () => {
+        critique.suggestions.forEach((sg, i) => adopted.set(keyOf(i), suggestionWords(sg)));
+        runPlanner('revise');
+      }));
+    }
+    card.append(head);
+    if (!critique.suggestions.length) card.append(el('div', null, '没有发现问题。'));
+    critique.suggestions.forEach((sg, i) => {
+      const row = el('div', 'suggestion' + (adopted.has(keyOf(i)) ? ' taken' : ''));
+      const words = el('p');
+      words.append(el('b', null, sg.about + '：'), document.createTextNode(sg.problem + ' 建议：' + sg.suggestion));
+      row.append(words);
+      if (!approved) {
+        row.append(adopted.has(keyOf(i))
+          ? button('✓ 已采纳（撤销）', 'link', () => { adopted.delete(keyOf(i)); renderOutline(); })
+          : button('采纳', 'primary small', () => { adopted.set(keyOf(i), suggestionWords(sg)); renderOutline(); }));
+      }
+      card.append(row);
+    });
+    return card;
+  }
+
+  function renderAdopted() {
+    show(ui.adopted, adopted.size > 0);
+    ui.outlineRevise.textContent = adopted.size ? '让 AI 按采纳的 ' + adopted.size + ' 条建议' + '和我的补充整理一遍' : '让 AI 按我的修改再整理一遍';
+    if (!adopted.size) { ui.adopted.replaceChildren(); return; }
+    const list = el('ol', 'adopted-list');
+    for (const [key, words] of adopted) {
+      const li = el('li');
+      li.append(el('span', null, words), button('撤销', 'link', () => { adopted.delete(key); renderOutline(); }));
+      list.append(li);
+    }
+    ui.adopted.replaceChildren(el('div', 'tag', '已采纳 ' + adopted.size + ' 条建议，点下面的按钮会连同你的补充一起交给 AI 改进大纲'), list);
+  }
+
+  function revisionNote() {
+    const own = ui.outlineNote.value.trim();
+    if (!adopted.size) return ui.outlineNote.value;
+    return ['请按下面这些采纳的建议修改大纲：', ...[...adopted.values()].map((w, i) => (i + 1) + '. ' + w), ...(own ? ['', '另外：' + own] : [])].join('\n');
+  }
+
+  function renderCriticPicker() {
+    show(ui.criticPicker, pickingCritics);
+    if (!pickingCritics) { ui.criticPicker.replaceChildren(); return; }
+    if (!criticChoice) criticChoice = new Set(defaultCritics());
+    const boxes = agentList.map(a => {
+      const label = el('label', 'critic-choice' + (criticChoice.has(a.id) ? ' on' : ''));
+      label.dataset.id = a.id;
+      const box = document.createElement('input');
+      box.type = 'checkbox';
+      box.checked = criticChoice.has(a.id);
+      box.addEventListener('change', () => { if (box.checked) criticChoice.add(a.id); else criticChoice.delete(a.id); renderCriticPicker(); });
+      label.append(box, el('span', null, a.name + (a.id === outlineState.planner ? '（写大纲的）' : '')));
+      return label;
+    });
+    const go = button('开始挑毛病（' + criticChoice.size + ' 家）', 'primary small', () => runCritics([...criticChoice]));
+    go.disabled = criticChoice.size === 0;
+    const row = el('div', 'critic-row');
+    row.append(...boxes);
+    const actions = el('div', 'actions');
+    actions.append(button('取消', 'secondary small', () => { pickingCritics = false; renderOutline(); }), go);
+    ui.criticPicker.replaceChildren(el('div', 'tag', '请哪些 AI 挑毛病？可以选几家，它们同时看，各自列出建议'), row, actions);
+  }
+
+  // Who gives a second opinion by default: every connected AI except the one that wrote the outline (or, with only one AI, that one).
+  function defaultCritics() {
+    if (criticChoice && criticChoice.size) return [...criticChoice];
+    const others = agentList.map(a => a.id).filter(id => id !== outlineState.planner);
+    return others.length ? others : outlineState.reviewer ? [outlineState.reviewer] : [];
+  }
+
+  async function runCritics(ids) {
+    pickingCritics = false;
+    ui.outlineError.textContent = '';
+    ui.outlineLog.textContent = '';
+    outlineState = { ...outlineState, running: true };
+    ui.outlineRunningText.textContent = '正在请 ' + ids.map(nameOf).join('、') + ' 挑毛病……';
+    renderOutline();
+    const results = await Promise.allSettled(ids.map(id => api.runPlanner(current.id, 'critique', '', id)));
+    const failed = results.map((r, i) => r.status === 'rejected' ? nameOf(ids[i]) + '：' + plainError(r.reason) : null).filter(Boolean);
+    await loadOutline();
+    if (failed.length) ui.outlineError.textContent = failed.join('；');
   }
 
   function link(text, onClick) {
@@ -1983,8 +2175,8 @@
       : '正在规划……通常需要一到几分钟。';
     renderOutline();
     try {
-      await api.runPlanner(current.id, kind, kind === 'revise' ? ui.outlineNote.value : '');
-      if (kind === 'revise') ui.outlineNote.value = '';
+      await api.runPlanner(current.id, kind, kind === 'revise' ? revisionNote() : '');
+      if (kind === 'revise') { ui.outlineNote.value = ''; adopted.clear(); }
     } catch (error) {
       ui.outlineError.textContent = plainError(error);
     }
@@ -1998,7 +2190,8 @@
   });
   ui.outlineStart.addEventListener('click', () => runPlanner('draft'));
   ui.outlineRevise.addEventListener('click', () => runPlanner('revise'));
-  ui.outlineCritique.addEventListener('click', () => runPlanner('critique'));
+  ui.outlineCritique.addEventListener('click', () => runCritics(defaultCritics()));
+  ui.criticChange.addEventListener('click', () => { pickingCritics = true; renderOutline(); });
   ui.outlineCancel.addEventListener('click', () => api.cancelPlanner(current.id));
   ui.outlineLogToggle.addEventListener('click', () => {
     ui.outlineLog.hidden = !ui.outlineLog.hidden;
