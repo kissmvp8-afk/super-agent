@@ -285,3 +285,28 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
    overflow hidden (the "正在…" bar) would otherwise be shrunk below its text and overlap the next one. Only the message list
    in the conversation is meant to give way. */
 .outline > *, .work > *, .drawer > *, .side > *, .chat > :not(.messages), .decisions > *, .permits-body > * { flex-shrink: 0; }
+
+/* ---- the AIs at work: Claude's little critter, ChatGPT's dot, Gemini's star (other AIs keep the bird) ---- */
+.mascot { width: 38px; height: 29px; }
+.mascot .m-body { fill: var(--bird); }
+.mascot .m-eye { fill: #2b2926; }
+.mascot .m-shine { fill: rgba(255, 255, 255, .38); }
+.mascot .m-ring { fill: none; stroke: var(--bird); stroke-width: 1.5; opacity: 0; }
+.mascot .m-leg, .mascot .m-dot, .mascot .m-ring, .mascot .m-star, .mascot .m-twinkle { transform-box: fill-box; transform-origin: center; }
+.mascot .m-leg { transform-origin: top; }
+/* while working: the critter walks on the spot, the dot breathes and sends out a ripple, the star turns and twinkles */
+.bird.active .mascot-claude { animation: hop 1.1s var(--ease-flow) infinite; }
+.bird.active .mascot-claude .m-leg-a { animation: step .55s var(--ease-flow) infinite alternate; }
+.bird.active .mascot-claude .m-leg-b { animation: step .55s var(--ease-flow) infinite alternate-reverse; }
+@keyframes step { from { transform: scaleY(1); } to { transform: scaleY(.62); } }
+.bird.active .mascot-codex { animation: none; }
+.bird.active .mascot-codex .m-dot { animation: dot-breathe 1.6s var(--ease-flow) infinite; }
+.bird.active .mascot-codex .m-ring { animation: dot-ring 1.6s var(--ease-out) infinite; }
+@keyframes dot-breathe { 50% { transform: scale(.88); } }
+@keyframes dot-ring { 0% { opacity: .6; transform: scale(.9); } 100% { opacity: 0; transform: scale(1.3); } }
+.bird.active .mascot-antigravity { animation: none; }
+.bird.active .mascot-antigravity .m-star { animation: star-turn 3.2s var(--ease-flow) infinite; }
+.bird.active .mascot-antigravity .m-twinkle { animation: twinkle 1.6s var(--ease-flow) infinite; }
+@keyframes star-turn { 50% { transform: rotate(45deg) scale(.9); } }
+@keyframes twinkle { 50% { opacity: .2; transform: scale(.5); } }
+@media (prefers-reduced-motion: reduce) { .bird.active .mascot, .bird.active .mascot * { animation: none !important; } }

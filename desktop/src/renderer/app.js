@@ -1465,13 +1465,50 @@
     add('line', { x1: '17', y1: '20', x2: '18', y2: '23.5', class: 'bird-leg' });
     return pic;
   }
+  // Claude, ChatGPT (Codex) and Antigravity (Gemini) get a little figure of their own, drawn here in our own simple style:
+  // a blocky little critter for Claude, a dot for ChatGPT, a four-pointed star for Gemini. The other AIs keep the bird.
+  function mascotPicture(provider) {
+    const shapes = {
+      claude: [
+        ['rect', { x: '4', y: '9', width: '3.5', height: '4', rx: '.6', class: 'm-body' }],
+        ['rect', { x: '24.5', y: '9', width: '3.5', height: '4', rx: '.6', class: 'm-body' }],
+        ['rect', { x: '8.5', y: '16', width: '2.2', height: '6', rx: '.5', class: 'm-body m-leg m-leg-a' }],
+        ['rect', { x: '12.5', y: '16', width: '2.2', height: '6', rx: '.5', class: 'm-body m-leg m-leg-b' }],
+        ['rect', { x: '17.3', y: '16', width: '2.2', height: '6', rx: '.5', class: 'm-body m-leg m-leg-a' }],
+        ['rect', { x: '21.3', y: '16', width: '2.2', height: '6', rx: '.5', class: 'm-body m-leg m-leg-b' }],
+        ['rect', { x: '7', y: '4', width: '18', height: '13', rx: '2', class: 'm-body' }],
+        ['rect', { x: '11.5', y: '8.5', width: '1.8', height: '3.4', rx: '.5', class: 'm-eye' }],
+        ['rect', { x: '18.7', y: '8.5', width: '1.8', height: '3.4', rx: '.5', class: 'm-eye' }],
+      ],
+      codex: [
+        ['circle', { cx: '16', cy: '12', r: '9', class: 'm-ring' }],
+        ['circle', { cx: '16', cy: '12', r: '9', class: 'm-body m-dot' }],
+        ['circle', { cx: '12.8', cy: '8.8', r: '2.6', class: 'm-shine' }],
+      ],
+      antigravity: [
+        ['path', { d: 'M16 1 C17 8.5 18.5 10.5 26 12 C18.5 13.5 17 15.5 16 23 C15 15.5 13.5 13.5 6 12 C13.5 10.5 15 8.5 16 1 Z', class: 'm-body m-star' }],
+        ['path', { d: 'M27 1.5 C27.3 3.6 27.8 4.1 29.8 4.5 C27.8 4.9 27.3 5.4 27 7.5 C26.7 5.4 26.2 4.9 24.2 4.5 C26.2 4.1 26.7 3.6 27 1.5 Z', class: 'm-body m-twinkle' }],
+      ],
+    };
+    if (!shapes[provider]) return null;
+    const pic = document.createElementNS(SVG, 'svg');
+    pic.setAttribute('viewBox', '0 0 32 24');
+    pic.setAttribute('class', 'bird-pic mascot mascot-' + provider);
+    pic.setAttribute('aria-hidden', 'true');
+    for (const [tag, attrs] of shapes[provider]) {
+      const e = document.createElementNS(SVG, tag);
+      for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+      pic.append(e);
+    }
+    return pic;
+  }
   function bird(job, doing, active) {
     const b = el('span', 'bird' + (active ? ' active' : ''));
     b.dataset.ai = job.provider;
     b.style.setProperty('--bird', AI_COLOURS[job.provider] || 'var(--muted)');
     const who = nameOf(job.provider) || job.provider;
     b.title = who + (job.model ? ' · ' + modelLabel(job.provider, job.model) : '') + '：' + doing + (active ? '（正在做）' : '（等着接手）');
-    b.append(birdPicture(), el('span', 'bird-name', who.replace(/（.*）/, '') + ' · ' + doing));
+    b.append(mascotPicture(job.provider) || birdPicture(), el('span', 'bird-name', who.replace(/（.*）/, '') + ' · ' + doing));
     return b;
   }
   // The birds on one module: the AI working now flaps its wings; the module's other AIs wait on the branch.
