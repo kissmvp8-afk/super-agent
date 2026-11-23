@@ -90,13 +90,60 @@ test('detection finds an installed program and its version, and nothing else', {
     // A stand-in npm that knows only Codex's newest version: for the others the newest version is unknown.
     fs.writeFileSync(path.join(box.bin, 'npm'), '#!/bin/sh\n[ "$1 $2 $3" = "view @openai/codex version" ] && echo "0.171.0"\n', { mode: 0o755 });
     const none = { latest: null, outdated: false };
-    assert.deepEqual(await providers.detect('claude', { env: box.env }), { id: 'claude', installed: true, version: '1.2.3 (Claude Code)', path: path.join(box.bin, 'claude'), ...none });
-    assert.deepEqual(await providers.detect('deepseek', { env: box.env }), { id: 'deepseek', installed: true, version: '1.19.6', path: path.join(box.bin, 'opencode'), ...none });
-    assert.deepEqual(await providers.detect('antigravity', { env: box.env }), { id: 'antigravity', installed: false, version: null, path: null, ...none });
+    const only = async id => { const d = await providers.detect(id, { env: box.env }); return { ...d, copies: d.copies.filter(c => c.path.startsWith(box.bin)), removable: [] }; };
+    assert.deepEqual(await only('claude'), { id: 'claude', installed: true, version: '1.2.3 (Claude Code)', path: path.join(box.bin, 'claude'), copies: [{ path: path.join(box.bin, 'claude'), version: '1.2.3' }], removable: [], ...none });
+    assert.deepEqual(await only('deepseek'), { id: 'deepseek', installed: true, version: '1.19.6', path: path.join(box.bin, 'opencode'), copies: [{ path: path.join(box.bin, 'opencode'), version: '1.19.6' }], removable: [], ...none });
+    assert.deepEqual(await providers.detect('antigravity', { env: box.env }), { id: 'antigravity', installed: false, version: null, path: null, copies: [], removable: [], ...none });
     // npm says a newer version of Codex is out: the installed one is reported as old.
     fs.writeFileSync(path.join(box.bin, 'codex'), '#!/bin/sh\necho "codex-cli 0.98.0"\n', { mode: 0o755 });
-    assert.deepEqual(await providers.detect('codex', { env: box.env }),
-      { id: 'codex', installed: true, version: 'codex-cli 0.98.0', path: path.join(box.bin, 'codex'), latest: '0.171.0', outdated: true });
+    assert.deepEqual(await only('codex'),
+      { id: 'codex', installed: true, version: 'codex-cli 0.98.0', path: path.join(box.bin, 'codex'), copies: [{ path: path.join(box.bin, 'codex'), version: '0.98.0' }], removable: [], latest: '0.171.0', outdated: true });
+  } finally { box.cleanup(); }
+});
+
+test('two copies of one program: only an older copy inside the home folder may be deleted', { skip: !unix }, async () => {
+  const box = sandbox();
+  try {
+    const old = path.join(box.home, '.local', 'bin');
+    const system = path.join(box.dir, 'system-bin');   // outside the home folder, like /opt/homebrew/bin
+    fs.mkdirSync(old, { recursive: true });
+    fs.mkdirSync(system);
+    fs.writeFileSync(path.join(old, 'codex'), '#!/bin/sh\necho "codex-cli 0.163.0"\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(system, 'codex'), '#!/bin/sh\necho "codex-cli 0.171.0"\n', { mode: 0o755 });
+    fs.symlinkSync(path.join(old, 'codex'), path.join(box.dir, 'alias-codex'));   // the same file by another name: one copy
+    const env = { ...box.env, PATH: [old, system, '/usr/bin', '/bin'].join(path.delimiter) };
+    const copies = await providers.copiesOf('codex', env.PATH, { env });
+    assert.deepEqual(copies, [{ path: path.join(old, 'codex'), version: '0.163.0' }, { path: path.join(system, 'codex'), version: '0.171.0' }]);
+    assert.deepEqual(providers.removable(copies, box.home).map(c => c.path), [path.join(old, 'codex')]);
+    assert.deepEqual(providers.removable(copies, path.join(box.dir, 'elsewhere')), []);   // not in the user's home: never offered
+    assert.deepEqual(providers.removable([copies[0]], box.home), []);                     // a single copy is never removable
+    assert.deepEqual(providers.removable([{ ...copies[0], version: '0.171.0' }, copies[1]], box.home), []);   // equal: nothing older
+    assert.deepEqual(await providers.copiesOf('codex', env.PATH, { env, platform: 'win32' }), []);
+  } finally { box.cleanup(); }
+});
+
+test('updates go where the running copy lives; npm-installed older copies are removed with npm', { skip: !unix }, () => {
+  const box = sandbox();
+  try {
+    const prefix = path.join(box.home, '.local');
+    const pkg = path.join(prefix, 'lib', 'node_modules', '@openai', 'codex', 'bin');
+    fs.mkdirSync(pkg, { recursive: true });
+    fs.mkdirSync(path.join(prefix, 'bin'), { recursive: true });
+    fs.writeFileSync(path.join(pkg, 'codex.js'), '#!/bin/sh\n', { mode: 0o755 });
+    fs.symlinkSync(path.join(pkg, 'codex.js'), path.join(prefix, 'bin', 'codex'));
+    const real = fs.realpathSync(prefix);
+    assert.deepEqual(providers.npmInstallOf(path.join(prefix, 'bin', 'codex')), { prefix: real, package: '@openai/codex' });
+    assert.equal(providers.updateLine('codex', path.join(prefix, 'bin', 'codex')), `npm install -g --prefix '${real}' @openai/codex@latest`);
+    assert.equal(providers.removeLine('codex', path.join(prefix, 'bin', 'codex')), `npm uninstall -g --prefix '${real}' @openai/codex`);
+    assert.equal(providers.removeLine('claude', path.join(prefix, 'bin', 'codex')), null);   // a different package: never
+    assert.equal(providers.updateLine('codex', null), 'npm install -g @openai/codex@latest');
+    assert.equal(providers.updateLine('codex', '/usr/bin/nothing-here'), 'npm install -g @openai/codex@latest');
+    assert.equal(providers.updateLine('antigravity', null), 'agy update');
+    assert.equal(providers.npmInstallOf(path.join(box.bin, 'claude')), null);   // not installed by npm
+    const quoted = path.join(box.dir, "it's", 'lib', 'node_modules', 'codex');   // a quote in the folder name: refused, never put on a command line
+    fs.mkdirSync(quoted, { recursive: true });
+    fs.writeFileSync(path.join(quoted, 'x'), '');
+    assert.equal(providers.npmInstallOf(path.join(quoted, 'x')), null);
   } finally { box.cleanup(); }
 });
 

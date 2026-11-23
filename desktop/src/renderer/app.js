@@ -196,7 +196,11 @@
       if (d && d.installed && d.version) {
         who.append(el('div', 'note', '已装版本：' + d.version + (d.outdated && d.latest ? '，最新是 ' + d.latest + '，建议点“更新”' : '')));
         // A second, older copy earlier on PATH is not replaced by updating: say which copy is in use.
-        if (d.outdated && d.path) who.append(el('div', 'note', '正在用的是 ' + d.path + '。如果更新后还是旧版本，说明电脑上装了不止一份，可以删掉这一份。'));
+        if (d.removable && d.removable.length) {
+          who.append(el('div', 'note', '电脑上装了不止一份，下面这份比较旧：' + d.removable.join('、')));
+        } else if (d.outdated && d.path) {
+          who.append(el('div', 'note', '正在用的是 ' + d.path + '。如果更新后还是旧版本，可能还有别的旧版本在电脑里。'));
+        }
       }
       const used = (state.usage || {})[p.id];
       if (used) {
@@ -209,6 +213,14 @@
         actions.append(button(p.method === 'apikey' ? '安装 OpenCode' : '安装', 'primary', () => openTerminal(p, 'install'), blocked));
       } else if (s.outdated) {
         actions.append(button('更新', 'primary', () => openTerminal(p, 'update'), blocked));
+      }
+      if (d && d.removable && d.removable.length) {
+        actions.append(button('删除旧的那份', 'primary', async () => {
+          const result = await api.removeOldCopy(p.id);
+          if (result.message) ui.tip.textContent = result.message;
+          detected = await api.detectProviders();
+          renderHelpers();
+        }));
       }
       if (s.installed && !s.outdated && p.method === 'login') {
         actions.append(button('更新', 'secondary', () => openTerminal(p, 'update'), blocked));

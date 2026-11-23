@@ -8,6 +8,9 @@
 // Everything here is constant: the page can only name a provider id, never a command.
 
 const { execFile } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 
 const OPENCODE = Object.freeze({ command: 'opencode', package: 'opencode-ai', install: 'npm install -g --allow-scripts=opencode-ai opencode-ai@latest' });
 
@@ -233,16 +236,18 @@ async function probe(command, options = {}) {
   const platform = options.platform || process.platform;
   const line = platform === 'win32'
     ? `where ${command} >nul 2>nul && (echo ${MARKER}found & ${command} --version)`
-    : `command -v ${command} >/dev/null 2>&1 && printf '%s\\n' '${MARKER}found' "${MARKER}at$(command -v ${command})" && ${command} --version`;
+    : `command -v ${command} >/dev/null 2>&1 && printf '%s\\n' '${MARKER}found' "${MARKER}at$(command -v ${command})" "${MARKER}path$PATH" && ${command} --version`;
   const { file, args } = shellFor(line, options);
   const { stdout } = await run(file, args, options);
   const at = stdout.indexOf(MARKER + 'found');
-  if (at < 0) return { installed: false, version: null, path: null };
+  if (at < 0) return { installed: false, version: null, path: null, pathVariable: null };
   const lines = stdout.slice(at + MARKER.length + 5).split(/\r?\n/).map(s => s.trim()).filter(Boolean);
   // Which copy the login shell runs (Unix): a computer can have several, and only the first on PATH is used.
   const where = lines.find(l => l.startsWith(MARKER + 'at'));
+  const pathLine = lines.find(l => l.startsWith(MARKER + 'path'));
   const after = lines.filter(l => !l.startsWith(MARKER));
-  return { installed: true, version: (after[0] || '').slice(0, 80) || null, path: where ? where.slice(MARKER.length + 2).slice(0, 300) || null : null };
+  return { installed: true, version: (after[0] || '').slice(0, 80) || null, path: where ? where.slice(MARKER.length + 2).slice(0, 300) || null : null,
+    pathVariable: pathLine ? pathLine.slice(MARKER.length + 4) : null };
 }
 
 const PACKAGE = /^(@[a-z0-9-]+\/)?[a-z0-9-]+$/;
@@ -260,11 +265,78 @@ async function latestOf(id, options = {}) {
   return v ? v.join('.') : null;
 }
 
+// ---- more than one copy -------------------------------------------------------------------------------------------------------
+// A computer can have the same program twice (say one in ~/.local/bin and one from Homebrew): only the first on PATH runs, so an
+// update that lands in the other one changes nothing. Copies are looked for in the PATH the user's login shell has (Unix only).
+function sameVersion(a, b) { const x = parseVersion(a), y = parseVersion(b); return Boolean(x && y && x.every((n, i) => n === y[i])); }
+
+async function copiesOf(command, pathVariable, options = {}) {
+  if ((options.platform || process.platform) === 'win32' || !pathVariable) return [];
+  const seen = new Set();
+  const found = [];
+  for (const dir of pathVariable.split(path.delimiter)) {
+    if (!path.isAbsolute(dir)) continue;
+    const file = path.join(dir, command);
+    try {
+      fs.accessSync(file, fs.constants.X_OK);
+      if (!fs.statSync(file).isFile()) continue;
+      const real = fs.realpathSync(file);
+      if (seen.has(real)) continue;   // the same program reached by two names
+      seen.add(real);
+      found.push(file);
+    } catch { /* not here */ }
+  }
+  const versions = await Promise.all(found.map(file => new Promise(resolve => {
+    execFile(file, ['--version'], { env: options.env || process.env, timeout: 8000, windowsHide: true, maxBuffer: 65536 },
+      (error, stdout) => resolve(error ? null : (parseVersion(stdout) || []).join('.') || null));
+  })));
+  return found.map((file, i) => ({ path: file, version: versions[i] }));
+}
+
+// Copies that are older than the newest copy of the same program and that sit in the user's own home folder (never a system or
+// package-manager folder such as /usr or /opt/homebrew): the ones the app may offer to delete.
+function removable(copies, home = os.homedir()) {
+  const known = copies.filter(c => c.version).map(c => parseVersion(c.version));
+  if (copies.length < 2 || !known.length) return [];
+  const newest = known.reduce((a, b) => (outdated(a.join('.'), b.join('.')) ? b : a));
+  return copies.filter(c => c.version && outdated(c.version, newest.join('.')) && path.resolve(c.path).startsWith(path.resolve(home) + path.sep));
+}
+
+// If this program file was installed by npm, where: its npm folder (the --prefix) and package, read from the real path of the file
+// (<prefix>/lib/node_modules/<package>/...). null for anything else, such as a program with its own installer.
+function npmInstallOf(file) {
+  let real;
+  try { real = fs.realpathSync(file); } catch { return null; }
+  const m = /^(.+?)\/lib\/node_modules\/((?:@[a-z0-9-]+\/)?[a-z0-9-]+)\//.exec(real);
+  return m && !/['"\\\n\r$`]/.test(m[1]) ? { prefix: m[1], package: m[2] } : null;
+}
+
+const quote = text => "'" + text + "'";   // npmInstallOf has refused any prefix with a quote or other shell character
+
+// The update command that puts the new version where the copy that RUNS lives: an update into npm's default folder would leave an
+// older copy earlier on PATH in charge (and add a second one). Falls back to the plain command.
+function updateLine(id, inUsePath, platform = process.platform) {
+  const p = provider(id);
+  if (p.method === 'login' && p.update) return p.update;
+  const found = platform !== 'win32' && inUsePath ? npmInstallOf(inUsePath) : null;
+  if (found && found.package === packageOf(p.id)) return `npm install -g --prefix ${quote(found.prefix)} ${found.package}@latest`;
+  return updateOf(id, platform);
+}
+
+// The command that removes an older copy: npm's own uninstall for an npm-installed one, otherwise null (the file itself is removed).
+function removeLine(id, file) {
+  const found = npmInstallOf(file);
+  return found && found.package === packageOf(id) ? `npm uninstall -g --prefix ${quote(found.prefix)} ${found.package}` : null;
+}
+
 // Is the program this provider needs there, and is a newer version out? Never starts it interactively, never touches a sign-in.
 async function detect(id, options = {}) {
   const p = provider(id);
   const [found, latest] = await Promise.all([probe(commandOf(p.id), options), latestOf(p.id, options).catch(() => null)]);
-  return { id: p.id, ...found, latest, outdated: found.installed ? outdated(found.version, latest) : false };
+  const copies = found.installed ? await copiesOf(commandOf(p.id), found.pathVariable, options) : [];
+  const { pathVariable, ...rest } = found;
+  return { id: p.id, ...rest, latest, outdated: found.installed ? outdated(found.version, latest) : false, copies,
+    removable: removable(copies).map(c => c.path) };
 }
 
 async function detectNpm(options = {}) {
@@ -285,13 +357,13 @@ function childEnv(id, secret, env = process.env) {
   return result;
 }
 
-function launch(id, kind, { secret = null, env = process.env, platform = process.platform } = {}) {
+function launch(id, kind, { secret = null, env = process.env, platform = process.platform, line = null } = {}) {
   provider(id);
   if (kind === 'install') return { ...shellFor(installOf(id, platform), { platform, env }), env: { ...env } };
-  if (kind === 'update') return { ...shellFor(updateOf(id, platform), { platform, env }), env: { ...env } };
+  if (kind === 'update') return { ...shellFor(line || updateOf(id, platform), { platform, env }), env: { ...env } };
   if (kind !== 'connect') throw new Error('unknown terminal kind');
   return { ...shellFor(commandOf(id), { platform, env }), env: childEnv(id, secret, env) };
 }
 
 module.exports = { PROVIDERS, ROLES, RANKING, OPENCODE, MODELS, LEVELS, modelFor, strengths, provider, role, recommend, detect, detectNpm, launch, childEnv, shellFor, commandOf,
-  installOf, updateOf, needsNpm, parseVersion, outdated, canonical, packageOf, latestOf };
+  installOf, updateOf, needsNpm, parseVersion, outdated, canonical, packageOf, latestOf, copiesOf, removable, npmInstallOf, updateLine, removeLine };
