@@ -352,6 +352,17 @@ body { background: var(--bg); letter-spacing: .1px; }
 .ring.low .ring-fill { stroke: var(--danger); }
 .ring.low .ring-text { color: var(--danger); }
 .ring-text { font-variant-numeric: tabular-nums; }
+.ring-track.pool, .ring-fill.pool { stroke-width: 2.2; }
+:root { --pool-1: #3f7fd0; --pool-2: #c0703f; --pool-3: #3d9a7a; --pool-4: #8a64c0; }
+@media (prefers-color-scheme: dark) { :root { --pool-1: #6fa3e8; --pool-2: #e09464; --pool-3: #62c09c; --pool-4: #ad8ce0; } }
+.ring.pools .ring-fill.pool-1 { stroke: var(--pool-1); } .ring.pools .ring-fill.pool-2 { stroke: var(--pool-2); }
+.ring.pools .ring-fill.pool-3 { stroke: var(--pool-3); } .ring.pools .ring-fill.pool-4 { stroke: var(--pool-4); }
+.pool-keys { display: inline-flex; gap: 2px; }
+.pool-key { display: inline-block; width: 6px; height: 6px; border-radius: 50%; }
+.meter-label .pool-key { margin-right: 5px; vertical-align: middle; }
+.pool-key.pool-1 { background: var(--pool-1); } .pool-key.pool-2 { background: var(--pool-2); }
+.pool-key.pool-3 { background: var(--pool-3); } .pool-key.pool-4 { background: var(--pool-4); }
+.ring-name { max-width: 9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .quota { grid-column: 1 / -1; white-space: pre-wrap; font-size: 12px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px;
   padding: 8px; max-height: 200px; overflow: auto; margin: 4px 0 0; }
 
