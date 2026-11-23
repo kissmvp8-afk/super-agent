@@ -21,6 +21,8 @@ const { Worker } = require('./worker');
 const { key: workKey } = require('./workspace');
 const library = require('./library');
 const share = require('./share');
+const { Usage, QUOTA, IN_SESSION } = require('./usage');
+const { execFile } = require('node:child_process');
 
 if (process.env.SUPER_AGENT_USER_DATA) app.setPath('userData', process.env.SUPER_AGENT_USER_DATA);   // tests and portable use
 
@@ -36,6 +38,7 @@ const planning = new Map();     // request id -> AbortController of the planning
 let worker = null;              // the one request being worked on (worker.js)
 let closing = false;            // the user closed the app while a step runs: it finishes, then the app quits
 let closeNow = false;
+let usage = null;               // how much the app has used each AI (usage.js)
 let localLibrary = null;        // your module library, on this computer only (library.js)
 let catalog = null;             // the public module library, downloaded from GitHub and checked (library.js)
 const shareDrafts = new Map();  // "request/module" -> the desensitized package the user is looking at (share.js)
@@ -80,6 +83,7 @@ function appState() {
     recommendation: providers.recommend(available),
     keychain: secrets.available(),
     working: worker ? worker.current() : null,
+    usage: usage ? usage.summary() : {},
   };
 }
 
@@ -153,6 +157,19 @@ function dispatchWords(outline) {
     (m.reuse.length ? '；复用 ' + m.reuse.map(r => r.name).join('、') : '')).join('\n');
 }
 
+// Every AI run the app starts goes through here, so it is counted (provider, model, purpose, time; never content).
+async function runAI(id, prompt, options = {}) {
+  const started = Date.now();
+  let ok = false;
+  try {
+    const result = await planner.run(id, prompt, options);
+    ok = true;
+    return result;
+  } finally {
+    if (usage) usage.record(id, options.model === undefined ? null : options.model, options.mode || 'plan', Date.now() - started, ok);
+  }
+}
+
 function secretOf(id) {
   return providers.provider(id).method === 'apikey' ? secrets.get(id) : null;
 }
@@ -201,6 +218,24 @@ function registerActions() {
     if (providers.provider(id).method !== 'apikey') throw new Error('refused');
     secrets.remove(id);
     return appState();
+  });
+
+  // The vendor's own quota: printed by its program where it can (usage.js QUOTA); otherwise the page opens the program itself.
+  handle('quota:check', async id => {
+    providers.provider(id);
+    if (!settings.available.includes(id)) throw new Error('refused');
+    const spec = QUOTA[id];
+    if (!spec) return { inSession: IN_SESSION[id] || null };
+    const where = await planner.resolve(providers.commandOf(id));
+    if (!where || where.shell) return { text: null, what: spec.what, error: '没有找到它的程序' };
+    const text = await new Promise(resolve => {
+      execFile(where.file, spec.args, { env: { ...providers.childEnv('claude', null, process.env), PATH: where.path },   // every API key removed: none is needed
+        timeout: 20000, windowsHide: true, maxBuffer: 1024 * 1024 }, (error, stdout, stderr) => {
+        resolve(error ? null : String(stdout || stderr || ''));
+      });
+    });
+    if (text === null) return { text: null, what: spec.what, error: '没能读出来（可能需要先登录或打开它的程序）' };
+    return { what: spec.what, text: text.replace(/\u001b\[[0-9;]*[A-Za-z]/g, '').slice(0, 8000) };
   });
 
   handle('role:set', async (roleId, providerId) => {
@@ -285,7 +320,7 @@ function registerActions() {
     const controller = new AbortController();
     planning.set(request, controller);
     try {
-      const result = await planner.run(id, ask.prompt, {
+      const result = await runAI(id, ask.prompt, {
         secret: secretOf(id), signal: controller.signal, model: providers.modelFor(id, 'hard'),
         onProgress: text => send('outline:progress', { request, text: String(text).slice(-4000) }),
       });
@@ -403,7 +438,7 @@ function registerActions() {
     const saved = localLibrary.find(request, module);
     if (!saved) throw new Error('这个模块没有自己的文件，没有可以分享的');
     const reviewer = m.dispatch.review;
-    const runAi = ready(reviewer.provider) ? async (prompt, cwd) => (await planner.run(reviewer.provider, prompt, {
+    const runAi = ready(reviewer.provider) ? async (prompt, cwd) => (await runAI(reviewer.provider, prompt, {
       mode: 'review', cwd, model: reviewer.model, secret: secretOf(reviewer.provider) })).tail : null;
     const result = await share.desensitize(localLibrary.get(saved.id), { runAi });
     shareDrafts.set(request + '/' + module, { from: saved.id, package: result.package });
@@ -549,12 +584,13 @@ app.whenReady().then(() => {
     if (!project) throw new Error('请先选择一个项目文件夹');
     return requireBackend().request(method, { folder: project.folder, ...params });
   };
+  usage = new Usage(path.join(app.getPath('userData'), 'usage.json'));
   localLibrary = new library.LocalLibrary(path.join(app.getPath('userData'), 'modules'));
   // SUPER_AGENT_OFFLINE=1 (tests): the public library is never downloaded; only what is already cached is used.
   const offline = process.env.SUPER_AGENT_OFFLINE === '1' ? { fetch: async () => { throw new Error('offline'); } } : {};
   catalog = new library.PublicCatalog(path.join(app.getPath('userData'), 'catalog'), offline);
   worker = new Worker({
-    call, run: planner.run, workRoot: path.join(app.getPath('userData'), 'work'), secretOf, reuse: reusePackages,
+    call, run: runAI, workRoot: path.join(app.getPath('userData'), 'work'), secretOf, reuse: reusePackages,
     onEvent: (kind, payload) => {
       if (kind === 'changed' || kind === 'paused') saveAccepted(payload.request);
       send('work:event', { kind, ...payload });

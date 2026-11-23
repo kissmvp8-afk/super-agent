@@ -243,6 +243,12 @@ read answer
     await page.locator('#outline-start').click();
     await page.getByText('模块 1：记一笔账').waitFor();
     await page.getByText('大纲 · 第 1 版 · 由 Claude 整理').waitFor();
+    // Module cards are folded: only the name and difficulty show until opened.
+    assert.equal(await page.locator('.card.module[data-index="1"] .module-body').isVisible(), false);
+    await shot('5a-folded.png');
+    await page.locator('.card.module[data-index="0"] .module-head').click();
+    assert.equal(await page.locator('.card.module[data-index="0"] .module-body').isVisible(), true);
+    await page.getByRole('button', { name: '全部展开' }).click();
     await page.getByText('这条不好检查，建议写得更具体').waitFor();   // "美观好用" is flagged
     const asked = fs.readFileSync(plannerLog, 'utf8');
     assert.match(asked, /做一个记录每天花销的小工具/);   // the request went in through stdin
@@ -318,7 +324,7 @@ read answer
     await page.locator('.tree-root', { hasText: '大纲 · 第 5 版' }).waitFor();
     await page.locator('.branch.done[data-index="0"]').waitFor();
     await page.getByText('模块 2「按月看总数」等你验收：点下面这个模块看看。').waitFor();
-    assert.match(await branch(1).getAttribute('class'), /todo/);
+    assert.match(await branch(1).getAttribute('class'), /accepting/, 'waiting for you has its own colour');
     assert.match(await branch(2).getAttribute('class'), /todo/);
     assert.equal(await page.locator('#outline-bar').isVisible(), false);
     const detail = page.locator('#module-detail');
@@ -389,6 +395,16 @@ read answer
     await page.getByRole('button', { name: '← 返回对话' }).click();
     await page.locator('.message .plan button', { hasText: '已完成，已放进项目 ✓' }).waitFor();
 
+    // 9. Usage: the drawer says how much the app used each AI; "查看额度" opens Claude's own program where it shows the quota.
+    await page.getByRole('button', { name: /AI 助手/ }).click();
+    await row('claude').locator('.usage', { hasText: /软件用它：今天 \d+ 次 · 最近 7 天 \d+ 次/ }).waitFor();
+    assert.match(await row('claude').locator('.usage').textContent(), /opus \d+ 次/);
+    await shot('11-usage.png');
+    await row('claude').getByRole('button', { name: '查看额度' }).click();
+    await page.getByText('在下面的窗口里输入 /usage 回车，可以看到订阅的用量和剩余额度。').waitFor();
+    await page.getByRole('button', { name: '关闭这个窗口' }).click();
+    await page.getByRole('button', { name: '关闭', exact: true }).click();
+
     // 7. The page has no Node access and cannot open windows or navigate away.
     const locked = await page.evaluate(() => ({
       require: typeof require, process: typeof process, api: Object.keys(window.superAgent).sort(),
@@ -397,7 +413,7 @@ read answer
     assert.equal(locked.require, 'undefined');
     assert.equal(locked.process, 'undefined');
     assert.ok(locked.opened);
-    assert.deepEqual(locked.api, ['applyWork', 'approveOutline', 'cancelPlanner', 'chooseProject', 'chooseProviders', 'closeTerminal',
+    assert.deepEqual(locked.api, ['applyWork', 'approveOutline', 'cancelPlanner', 'checkQuota', 'chooseProject', 'chooseProviders', 'closeTerminal',
       'continueWork', 'decide', 'detectProviders', 'editOutline', 'input', 'listRequests', 'onPlannerProgress', 'onTerminalData',
       'onTerminalExit', 'onWorkClosing', 'onWorkEvent', 'openLink', 'openTerminal', 'outlineState', 'removeKey', 'resize', 'retryModule',
       'runPlanner', 'saveKey', 'setConnected', 'setRole', 'sharePrepare', 'shareUpload', 'state', 'status', 'stopWork', 'submitRequest',
@@ -446,6 +462,10 @@ print(json.dumps(d.execute("SELECT state,count(*) FROM command_intents GROUP BY 
   else assert.equal(fs.existsSync(keysFile), false);
   assert.deepEqual(fs.readdirSync(project).sort(), ['config.js', 'module1.txt', 'module2.txt', 'module3.txt']);
   assert.equal(settings.models, undefined);
+  const runs = JSON.parse(fs.readFileSync(path.join(userData, 'usage.json'), 'utf8'));
+  assert.deepEqual([...new Set(runs.map(r => r.provider + ':' + r.mode))].sort(),
+    ['claude:plan', 'claude:write', 'codex:plan', 'codex:review'], 'every AI run is counted, with its purpose');
+  assert.ok(runs.every(r => Object.keys(r).sort().join() === 'at,mode,model,ms,ok,provider'), 'only counts and times, never content');
   const kept = fs.readdirSync(path.join(userData, 'modules')).map(n => JSON.parse(fs.readFileSync(path.join(userData, 'modules', n), 'utf8')));
   assert.deepEqual(kept.map(r => r.meta.module).sort(), [0, 1, 2], 'every accepted module is in the user\'s own library');
   assert.equal(kept.filter(r => r.meta.shared).length, 1);

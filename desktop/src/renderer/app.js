@@ -40,6 +40,8 @@
   let agentList = [];        // the AIs the user has connected, with their models (for labels and for changing who does a module)
   let editingWho = null;     // the module whose "由谁来做" is being changed
   let showTech = false;
+  let expandAll = false;     // module cards are folded by default; the user opens one, or all
+  const expanded = new Set();
   const shares = new Map();  // module index -> the desensitized preview being reviewed, or the result of sharing
 
   const show = (el, yes) => { el.hidden = !yes; };
@@ -181,6 +183,12 @@
       const who = el('div', 'who');
       who.append(el('div', 'name', p.name), el('div', 'sub', p.method === 'apikey' ? 'API Key · 用 OpenCode 打开' : '账号登录'));
       if (p.note) who.append(el('div', 'note', p.note));
+      const used = (state.usage || {})[p.id];
+      if (used) {
+        const top = Object.entries(used.models).sort((a, b) => b[1] - a[1]).map(([m, n]) => m + ' ' + n + ' 次').join('、');
+        who.append(el('div', 'usage', '软件用它：今天 ' + used.today.runs + ' 次 · 最近 7 天 ' + used.week.runs + ' 次（' +
+          used.week.minutes + ' 分钟' + (top ? '；' + top : '') + '）· 最近 30 天 ' + used.month.runs + ' 次'));
+      }
       const actions = el('div', 'actions');
       if (s.installed === false) {
         actions.append(button(p.method === 'apikey' ? '安装 OpenCode' : '安装', 'primary', () => openTerminal(p, 'install'), detected && !detected.npm));
@@ -193,6 +201,19 @@
         } else {
           actions.append(button('填写 Key', 'primary', () => showKeyRow(li, p), !state.keychain));
         }
+      }
+      if (p.ready) {
+        actions.append(button('查看额度', 'secondary', async () => {
+          const shown = li.querySelector('.quota');
+          if (shown) { shown.remove(); return; }
+          const box = el('pre', 'quota', '正在读取……');
+          li.append(box);
+          try {
+            const q = await api.checkQuota(p.id);
+            if (q.inSession) { box.remove(); await openTerminal(p, 'connect'); ui.tip.textContent = q.inSession; show(ui.done, false); return; }
+            box.textContent = q.what + '：\n' + (q.text ? q.text.trim() || '（没有内容）' : q.error);
+          } catch (error) { box.textContent = plainError(error); }
+        }));
       }
       li.append(who, el('span', 'pill ' + s.cls, s.text), actions);
       if (s.installed && p.method === 'apikey' && !p.ready && !state.keychain) {
@@ -348,6 +369,8 @@
     workState = null;
     selected = null;
     userChose = false;
+    expandAll = false;
+    expanded.clear();
     showFullOutline = false;
     ui.workLog.textContent = '';
     ui.outlineRequest.textContent = item.text;
@@ -398,7 +421,14 @@
     const bodyVisible = !workState || showFullOutline;
     show(ui.outlineBody, bodyVisible);
     ui.outlineToggle.textContent = showFullOutline ? '收起大纲全文' : '查看确认的大纲全文';
-    ui.outlineBody.replaceChildren(...(latest && bodyVisible ? outlineCards(latest, approved, s.critique) : []));
+    const cards = latest && bodyVisible ? outlineCards(latest, approved, s.critique) : [];
+    if (cards.length) {
+      const all = latest.outline.modules.every((_, i) => expandAll || expanded.has(i));
+      const toggle = link(all ? '全部收起' : '全部展开', () => { expandAll = !all; expanded.clear(); renderOutline(); });
+      toggle.classList.add('expand-all');
+      cards.splice(1, 0, toggle);
+    }
+    ui.outlineBody.replaceChildren(...cards);
     renderTech(latest);
     if (approved && !workState) {   // confirmed, but the work never started (for example: nobody was arranged to write code yet)
       const again = el('button', 'primary small', '开工');
@@ -542,7 +572,8 @@
     const rows = el('ol', 'tree-rows');
     w.modules.forEach((m, i) => {
       const li = el('li', 'tree-row ' + (i % 2 ? 'right' : 'left'));
-      const branch = el('button', 'branch ' + (m.done ? 'done' : 'todo') + (m.working ? ' working' : '') + (selected === m.index ? ' selected' : ''));
+      const kind = m.done ? 'done' : m.state === 'accepting' ? 'accepting' : m.state === 'failed' ? 'failed' : 'todo';
+      const branch = el('button', 'branch ' + kind + (m.working ? ' working' : '') + (selected === m.index ? ' selected' : ''));
       branch.dataset.index = String(m.index);
       branch.setAttribute('aria-pressed', String(selected === m.index));
       branch.append(el('span', 'leaf'), el('span', 'branch-name', '模块 ' + (m.index + 1) + '：' + m.name),
@@ -557,7 +588,8 @@
       rows.append(li);
     });
     const legend = el('div', 'legend');
-    legend.append(el('span', 'key done', '已完成'), el('span', 'key todo', '未完成'), el('span', 'note', '点一个模块看它的进度'));
+    legend.append(el('span', 'key done', '已完成'), el('span', 'key accepting', '等你验收'), el('span', 'key failed', '需要你看一下'),
+      el('span', 'key todo', '未完成'), el('span', 'note', '点一个模块看它的进度'));
     ui.tree.replaceChildren(root, rows, legend);
   }
 
@@ -736,9 +768,20 @@
       const card = el('div', 'card module');
       card.dataset.index = String(index);
       if (!approved) card.append(editLink(() => { editingCard = index; renderOutline(); }));
-      const title = el('h3', null, '模块 ' + (index + 1) + '：' + m.name);
+      const open = expandAll || expanded.has(index);
+      const title = el('h3', 'module-head');
+      title.append(el('span', 'chevron', open ? '▾' : '▸'), document.createTextNode('模块 ' + (index + 1) + '：' + m.name));
       title.append(el('span', 'level ' + (m.level || 'normal'), m.level === 'hard' ? '难' : '普通'));
-      card.append(title, el('div', 'text', m.what), el('div', 'tag', '怎么算做好了'));
+      title.title = open ? '收起' : '展开看详细功能';
+      title.addEventListener('click', () => {
+        if (open) { expanded.delete(index); if (expandAll) { expandAll = false; o.modules.forEach((_, i) => { if (i !== index) expanded.add(i); }); } }
+        else expanded.add(index);
+        renderOutline();
+      });
+      const body = el('div', 'module-body');
+      body.hidden = !open;
+      card.append(title, body);
+      body.append(el('div', 'text', m.what), el('div', 'tag', '怎么算做好了'));
       const list = el('ul', 'crit');
       for (const c of m.criteria) {
         const li = el('li');
@@ -746,11 +789,11 @@
         if (vague.has(m.name + '\u0000' + c.text)) li.append(el('span', 'vague', '这条不好检查，建议写得更具体'));
         list.append(li);
       }
-      card.append(list);
+      body.append(list);
       for (const r of m.reuse || []) {
-        card.append(el('div', 'reuse', '复用现成模块：' + r.name + '（' + (r.source === 'local' ? '你的模块库' : '公共模块库') + '）—— ' + r.why));
+        body.append(el('div', 'reuse', '复用现成模块：' + r.name + '（' + (r.source === 'local' ? '你的模块库' : '公共模块库') + '）—— ' + r.why));
       }
-      card.append(editingWho === index ? whoForm(o, index) : whoLine(m, index, approved));
+      body.append(editingWho === index ? whoForm(o, index) : whoLine(m, index, approved));
       cards.push(card);
     });
     if (editingCard === 'new') cards.push(moduleForm(o, o.modules.length));

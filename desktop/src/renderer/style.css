@@ -271,3 +271,20 @@ body { background: var(--bg); letter-spacing: .1px; }
 .branch.selected { outline: 1px solid var(--accent); box-shadow: none; }
 .log { background: #1f1d1a; color: #ddd6ca; }
 .warning { background: var(--soft); color: var(--wait); }
+
+/* module cards fold; waiting-for-you and needs-you get their own colours in the tree */
+.module-head { cursor: pointer; user-select: none; display: flex; align-items: center; gap: 6px; margin: 0; }
+.module-head:hover { color: var(--accent); }
+.chevron { color: var(--muted); font-size: 12px; width: 12px; }
+.module-body { margin-top: 8px; }
+.expand-all { display: block; margin: -4px 0 -4px auto; font-size: 13px; }
+:root { --wait-bg: #e9eef5; --wait-line: #6d87a6; --fail-bg: #f6e8e4; --fail-line: #b5583a; }
+@media (prefers-color-scheme: dark) { :root { --wait-bg: #1f2a36; --wait-line: #8aa4c2; --fail-bg: #3a2621; --fail-line: #d9825f; } }
+.branch.accepting { background: var(--wait-bg); border-color: var(--wait-line); }
+.branch.accepting .leaf, .key.accepting::before { background: var(--wait-line); }
+.branch.failed { background: var(--fail-bg); border-color: var(--fail-line); }
+.branch.failed .leaf, .key.failed::before { background: var(--fail-line); }
+/* usage */
+.usage { color: var(--muted); font-size: 12px; }
+.quota { grid-column: 1 / -1; white-space: pre-wrap; font-size: 12px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px;
+  padding: 8px; max-height: 200px; overflow: auto; margin: 4px 0 0; }
