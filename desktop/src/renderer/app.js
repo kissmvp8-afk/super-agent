@@ -1539,39 +1539,13 @@
     ui.tree.replaceChildren(root, rows, legend, el('div', 'note tree-tip', '点一个模块，在中间看它的详情'));
   }
 
-  function renderDetail() {
-    const m = selected === null ? null : workState.modules[selected];
-    show(ui.detail, Boolean(m));
-    if (!m) return;
-    // A module waiting for the user is shown as the decision it is: big, what to decide first, the background after.
-    const deciding = m.state === 'accepting' || m.state === 'failed';
-    ui.detail.classList.toggle('decision', deciding);
-    const parts = [];
-    if (deciding) parts.push(el('div', 'decision-banner', m.state === 'accepting' ? '需要你决定：验收这个模块' : '需要你决定：这个模块没做成'));
-    const head = el('h3', null, '模块 ' + (m.index + 1) + '：' + m.name);
-    parts.push(head, el('div', 'text', m.what),
-      el('div', 'who-does', '开工时分给：' + whoLabel(m.dispatch.write) + (m.roles && m.roles.write ? '（按角色「' + m.roles.write + '」）' : '') +
-        ' 写，' + whoLabel(m.dispatch.review) + (m.roles && m.roles.review ? '（按角色「' + m.roles.review + '」）' : '') + ' 检查'),
-      ...(m.folder ? [el('div', 'folder', '文件夹：modules/' + m.folder + '/')] : []),
-      ...(m.after && m.after.length ? [el('div', 'after', '要等「' + m.after.join('」「') + '」先做完')] : []),
-      ...(!m.done && m.waiting_for && m.waiting_for.length ? [el('div', 'note', '现在在等「' + m.waiting_for.join('」「') + '」做完，做完后自动接着做。')] : []),
-      ...(m.extras && m.extras.length ? [el('div', 'who-does', '新岗位：' + m.extras.map(x => '「' + x.name + '」' + (x.kind === 'act' ? '补充' : '也检查') +
-        '（' + whoLabel(x) + '）').join('，'))] : []),
-      el('div', 'note', '现在：' + (m.stage || (m.working ? '正在做' : m.plain)) + (m.round > 1 ? ' · 第 ' + m.round + ' 轮' : '')));
-    if (m.state === 'failed') {
-      const box = el('div', 'form');
-      const note = document.createElement('textarea');
-      note.rows = 2;
-      note.placeholder = '想对写代码的 AI 补充点什么？（可以不填）';
-      box.append(el('div', 'warning', m.reason || '需要你看一下'), note,
-        button('再试一次', 'primary', () => act(() => api.retryModule(current.id, m.index, note.value))));
-      parts.push(box);
-    }
-    const dev = developmentDetails(m);
-    if (!deciding) parts.push(dev);
-    parts.push(el('div', 'tag', '验收标准'));
+  // When a module waits for the user, the card shows only what to do: the pending checks, each with how to try it and two buttons.
+  // Everything else (who does it, folders, every check, the parts, the history) folds into 「更多细节」, which stays open once opened.
+  let moreOpen = false;
+  function criteriaList(m, only) {
     const crit = el('ul', 'crit accept');
     for (const c of m.criteria) {
+      if (only && !only(c)) continue;
       const li = el('li');
       li.dataset.criterion = String(c.index);
       li.append(el('span', null, c.index + '. ' + c.text), el('span', 'how', CHECKS[c.check]));
@@ -1583,22 +1557,58 @@
       } else if (c.result === 'pending') {
         li.append(el('span', 'result wait', '等你验收'));
         if (c.evidence) li.append(el('div', 'evidence', '怎么试：' + c.evidence));
+        // 通过 is one click; 不通过 first opens a box for the reason, the second click sends it.
         const why = document.createElement('input');
-        why.placeholder = '不行的话，说一下哪里不行';
+        why.placeholder = '哪里不行？说一句就好';
+        why.maxLength = 500;
+        why.hidden = true;
         const row = el('div', 'decide');
-        row.append(button('通过', 'primary', () => act(() => api.decide(current.id, m.index, c.index, true))), why,
-          button('不通过', 'secondary', () => act(() => api.decide(current.id, m.index, c.index, false, why.value))));
+        const no = button('不通过', 'secondary', () => {
+          if (why.hidden) { why.hidden = false; why.focus(); return; }
+          act(() => api.decide(current.id, m.index, c.index, false, why.value));
+        });
+        why.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.isComposing) no.click(); });
+        row.append(button('通过', 'primary', () => act(() => api.decide(current.id, m.index, c.index, true))), no, why);
         li.append(row);
       } else {
         li.append(el('span', 'result none', '还没检查'));
       }
       crit.append(li);
     }
-    parts.push(crit);
-    if (deciding) parts.push(dev);
+    return crit;
+  }
+
+  function renderDetail() {
+    const m = selected === null ? null : workState.modules[selected];
+    show(ui.detail, Boolean(m));
+    if (!m) return;
+    const deciding = m.state === 'accepting' || m.state === 'failed';
+    ui.detail.classList.toggle('decision', deciding);
+    const parts = [];
+    if (deciding) parts.push(el('div', 'decision-banner', m.state === 'accepting' ? '需要你决定：验收这个模块' : '需要你决定：这个模块没做成'));
+    parts.push(el('h3', null, '模块 ' + (m.index + 1) + '：' + m.name), el('div', 'text', m.what));
+    const facts = [
+      el('div', 'who-does', '开工时分给：' + whoLabel(m.dispatch.write) + (m.roles && m.roles.write ? '（按角色「' + m.roles.write + '」）' : '') +
+        ' 写，' + whoLabel(m.dispatch.review) + (m.roles && m.roles.review ? '（按角色「' + m.roles.review + '」）' : '') + ' 检查'),
+      ...(m.folder ? [el('div', 'folder', '文件夹：modules/' + m.folder + '/')] : []),
+      ...(m.after && m.after.length ? [el('div', 'after', '要等「' + m.after.join('」「') + '」先做完')] : []),
+      ...(!m.done && m.waiting_for && m.waiting_for.length ? [el('div', 'note', '现在在等「' + m.waiting_for.join('」「') + '」做完，做完后自动接着做。')] : []),
+      ...(m.extras && m.extras.length ? [el('div', 'who-does', '新岗位：' + m.extras.map(x => '「' + x.name + '」' + (x.kind === 'act' ? '补充' : '也检查') +
+        '（' + whoLabel(x) + '）').join('，'))] : []),
+      el('div', 'note', '现在：' + (m.stage || (m.working ? '正在做' : m.plain)) + (m.round > 1 ? ' · 第 ' + m.round + ' 轮' : ''))];
+    let retry = null;
+    if (m.state === 'failed') {
+      retry = el('div', 'form');
+      const note = document.createElement('textarea');
+      note.rows = 2;
+      note.placeholder = '想对写代码的 AI 补充点什么？（可以不填）';
+      retry.append(el('div', 'warning', m.reason || '需要你看一下'), note,
+        button('再试一次', 'primary', () => act(() => api.retryModule(current.id, m.index, note.value))));
+    }
+    const dev = developmentDetails(m);
+    let steps = null;
     if (m.steps.length) {
-      parts.push(el('div', 'tag', '过程'));
-      const steps = el('ol', 'steps');
+      steps = el('ol', 'steps');
       for (const st of m.steps) {
         const li = el('li');
         const who = nameOf(st.provider) + ' · ' + modelLabel(st.provider, st.model);
@@ -1608,7 +1618,22 @@
         if (st.summary) li.append(el('div', 'evidence', st.summary));
         steps.append(li);
       }
-      parts.push(steps);
+    }
+    if (deciding) {
+      if (retry) parts.push(retry);
+      const pending = m.criteria.filter(c => c.result === 'pending');
+      if (pending.length) parts.push(criteriaList(m, c => c.result === 'pending'));
+      const passed = m.criteria.filter(c => c.result === 'pass').length;
+      if (passed) parts.push(el('div', 'passed-note', '✓ 另外 ' + passed + ' 条已经检查通过'));
+      const more = document.createElement('details');
+      more.className = 'more';
+      more.open = moreOpen;
+      more.addEventListener('toggle', () => { moreOpen = more.open; });
+      more.append(el('summary', null, '更多细节'), ...facts, el('div', 'tag', '验收标准'), criteriaList(m, c => c.result !== 'pending'), dev,
+        ...(steps ? [el('div', 'tag', '过程'), steps] : []));
+      parts.push(more);
+    } else {
+      parts.push(...facts, dev, el('div', 'tag', '验收标准'), criteriaList(m), ...(steps ? [el('div', 'tag', '过程'), steps] : []));
     }
     if (m.done) parts.push(shareBox(m));
     ui.detail.replaceChildren(...parts);

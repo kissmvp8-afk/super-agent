@@ -494,10 +494,12 @@ read answer
     await page.locator('.branch.done[data-index="1"]').waitFor();
     await page.getByText('模块 3「导出 Excel」等你验收，请在下面验收。').waitFor();
     await detail.getByText('模块 3：导出 Excel').waitFor();   // opened by itself: it waits for the user
+    await detail.getByText('更多细节').click();   // a module waiting for you shows only what to decide; the rest is folded
     await detail.getByText('开工时分给：Claude（Opus）（按角色「前端设计师」） 写，ChatGPT（Codex）（默认模型） 检查').waitFor();
     const person = detail.locator('li[data-criterion="1"]');
+    assert.equal(await person.locator('input').isVisible(), false, 'the reason box opens only after 不通过');
     await person.getByRole('button', { name: '不通过' }).click();
-    await page.getByText('请写一下哪里不行（最多 500 字）').waitFor();
+    await person.locator('input').waitFor();
     await person.locator('input').fill('打开以后金额少了一位');
     await person.getByRole('button', { name: '不通过' }).click();   // back to writing with the user's reason, then checked again
     await detail.getByText(/第 2 轮|第 1 轮 · 写代码（Claude · Opus）/).first().waitFor();
