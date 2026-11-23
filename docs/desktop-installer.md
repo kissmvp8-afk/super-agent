@@ -36,6 +36,10 @@ CI 的 `desktop-installer`：打包 → 静默安装（`/S /D=…`）→ 用 Pla
 * 自动更新。
 * macOS 安装包。
 
+## 发布
+
+推一个叫 `release/desktop-<版本>` 的分支（版本要和 `desktop/package.json` 一致），`.github/workflows/release-desktop.yml` 就会在该提交上打包、装一遍并检查，通过后建一个预发布版（标签 `desktop-v<版本>`），把安装包和 sha256 文件挂上去。预发布版是公开的，任何人不登录就能下载。
+
 ## 别人怎么装
 
 见 `docs/install-for-agents.md`：把仓库地址和那份说明交给电脑上的 AI 助手，让它克隆、安装依赖、运行或打包。
