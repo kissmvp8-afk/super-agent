@@ -25,6 +25,7 @@ const customRoles = require('./custom-roles');
 const share = require('./share');
 const { Usage, QUOTA, IN_SESSION } = require('./usage');
 const quota = require('./quota');
+const { PermitStore, KINDS: PERMIT_KINDS, LEARNABLE: PERMIT_LEARNABLE } = require('./permits');
 const { execFile } = require('node:child_process');
 
 if (process.env.SUPER_AGENT_USER_DATA) app.setPath('userData', process.env.SUPER_AGENT_USER_DATA);   // tests and portable use
@@ -67,7 +68,8 @@ const watchDownloads = new Map();   // terminal id -> the watcher of its downloa
 function stopWatching(id) { const w = watchDownloads.get(id); if (w) { w.stop(); watchDownloads.delete(id); } }
 const terminalOf = new Map();   // provider id -> terminal id (one terminal per provider)
 const planning = new Map();     // request id -> AbortController of the planning AI running for it (one at a time per request)
-let worker = null;              // the one request being worked on (worker.js)
+let worker = null;              // the requests being worked on (worker.js), each with its modules side by side
+let permits = null;             // what the user approved, their habits and the quota throttle (permits.js)
 let closing = false;            // the user closed the app while a step runs: it finishes, then the app quits
 let closeNow = false;
 const liveQuota = new Map();    // provider → {at, result, pending}: the vendor's quota as last read (quota.js)
@@ -78,6 +80,72 @@ let catalog = null;             // the public module library, downloaded from Gi
 let roleStore = null;           // the user's own roles (custom-roles.js)
 const shareDrafts = new Map();  // "request/module" -> the desensitized package the user is looking at (share.js)
 const roleDrafts = new Map();   // role id -> the desensitized role the user is looking at before sharing it
+
+// What is left of the subscription (quota.js): read the way each vendor's own program reads it. Kept 5 minutes; a failed read is not
+// retried on its own (an Antigravity sign-in prompt must not reopen every time the page is drawn), only when the user asks.
+function readQuota(id, force = false) {
+  const cached = liveQuota.get(id);
+  if (!force && cached && (cached.result.status !== 'ok' || Date.now() - cached.at < LIVE_QUOTA_TTL_MS)) return Promise.resolve(cached.result);
+  if (cached && cached.pending) return cached.pending;
+  const pending = quota.read(id, quotaDeps()).then(result => {
+    liveQuota.set(id, { at: Date.now(), result });
+    return result;
+  });
+  liveQuota.set(id, { ...(cached || { at: 0, result: { status: 'unavailable', message: '' } }), pending });
+  return pending;
+}
+
+// ---- the quota throttle (docs/desktop-flow.md): a provider with less than half of a quota window left runs one step at a time,
+// across all requests; the person is told once per window and may lift it until that window resets (permits.js keeps that).
+const THROTTLE_BELOW = 50;
+const throttleTold = new Map();   // provider -> the reset time of the window they were told about
+
+// {left, resetsAt, label} of the provider's lowest window when it is under THROTTLE_BELOW percent, from the last reading; else null.
+function quotaLow(id) {
+  const cached = liveQuota.get(id);
+  if (!cached || !cached.result || cached.result.status !== 'ok') return null;
+  let worst = null;
+  for (const w of cached.result.windows) if (!worst || w.usedPercent > worst.usedPercent) worst = w;
+  if (!worst || 100 - worst.usedPercent >= THROTTLE_BELOW) return null;
+  return { left: 100 - worst.usedPercent, resetsAt: worst.resetsAt, label: worst.label };
+}
+
+// The providers held back now (worker.js asks before every step). Readings older than 5 minutes are refreshed in the background for the
+// providers that are working, so a quota that runs low is noticed while the work goes on.
+function throttledProviders() {
+  if (!worker || !settings) return [];
+  for (const id of worker.runningProviders()) {
+    if (quota.LIVE.includes(id) && settings.available.includes(id)) readQuota(id).catch(() => {});
+  }
+  const out = [];
+  for (const id of quota.LIVE) {
+    if (!settings.available.includes(id)) continue;
+    const low = quotaLow(id);
+    if (!low || permits.lifted(id)) continue;
+    out.push(id);
+    if (throttleTold.get(id) !== (low.resetsAt || 'none')) {
+      throttleTold.set(id, low.resetsAt || 'none');
+      tellThrottled(id, low);
+    }
+  }
+  return out;
+}
+
+function tellThrottled(id, low) {
+  if (!window || window.isDestroyed()) return;
+  const name = providers.provider(id).name;
+  dialog.showMessageBox(window, {
+    type: 'info', buttons: ['知道了', '解除限流'], defaultId: 0, cancelId: 0, noLink: true,
+    message: name + ' 的额度只剩 ' + Math.round(low.left) + '%（' + low.label + '），已改为一次只做一个模块',
+    detail: '其他 AI 照常同时做。额度恢复后自动取消限流。\n点“解除限流”的话，到这个额度重置前都不再限流；也可以在“授权记录”里随时切换。',
+  }).then(answer => {
+    if (answer.response === 1) {
+      permits.lift(id, low.resetsAt || Date.now() + 5 * 3600 * 1000);
+      if (worker) worker.wake();
+    }
+    send('permits:changed', {});
+  }).catch(() => {});
+}
 
 function fromOurPage(event) {
   const frame = event.senderFrame;
@@ -143,7 +211,7 @@ function appState() {
     roles: providers.ROLES.map(r => ({ id: r.id, name: r.name, provider: settings.roles[r.id] })),
     recommendation: providers.recommend(available),
     keychain: secrets.available(),
-    working: worker ? worker.current() : null,
+    working: worker ? worker.current() : [],
     usage: usage ? usage.summary() : {},
     customRoles: roleStore ? roleStore.list() : [],
     planRole: planningRole() ? settings.planRole : null,
@@ -377,20 +445,11 @@ function registerActions() {
     return { what: spec.what, text: text.replace(/\u001b\[[0-9;]*[A-Za-z]/g, '').slice(0, 8000) };
   });
 
-  // What is left of the subscription (quota.js): read the way each vendor's own program reads it. Kept 5 minutes; a failed read is not
-  // retried on its own (an Antigravity sign-in prompt must not reopen every time the page is drawn), only when the user asks.
+  // What is left of the subscription (readQuota above).
   handle('quota:live', async (id, force) => {
     providers.provider(id);
     if (!quota.LIVE.includes(id) || !settings.available.includes(id)) return null;
-    const cached = liveQuota.get(id);
-    if (!force && cached && (cached.result.status !== 'ok' || Date.now() - cached.at < LIVE_QUOTA_TTL_MS)) return cached.result;
-    if (cached && cached.pending) return cached.pending;
-    const pending = quota.read(id, quotaDeps()).then(result => {
-      liveQuota.set(id, { at: Date.now(), result });
-      return result;
-    });
-    liveQuota.set(id, { ...(cached || { at: 0, result: { status: 'unavailable', message: '' } }), pending });
-    return pending;
+    return readQuota(id, force === true);
   });
 
   handle('role:set', async (roleId, providerId) => {
@@ -466,6 +525,7 @@ function registerActions() {
     if (!project) throw new Error('请先选择一个项目文件夹');
     return requireBackend().request(method, { folder: project.folder, ...params });
   };
+  const callIn = (folder, method, params) => requireBackend().request(method, { ...params, folder });
 
   handle('outline:state', async request => {
     if (typeof request !== 'string') throw new Error('refused');
@@ -519,78 +579,142 @@ function registerActions() {
     return backendCall('outline.edit', { request, outline: withRoleCopies(outline) });
   });
 
-  // The start approval. A native dialog: the page cannot click it, so only the person at the computer can confirm.
-  const START_RULES = '一个模块一个模块地做，每个模块按大纲里的标准验收；每个模块由上面写的 AI 和模型来做，确认后不变。\n'
+  // The start approval. Native dialogs: the page cannot click them, so only the person at the computer can confirm. The person picks
+  // how far the approval reaches (permits.js): within it, continuing asks nothing; red lines are still asked every time.
+  const START_RULES = '没有前置的模块同时开工，有前置的等前置做完后自动接上；每个模块按大纲里的标准验收，由上面写的 AI 和模型来做，确认后不变。\n'
     + '它们在软件自己的工作副本里做，不直接改你的项目文件夹；全部做完后，放进你的项目文件夹前会再问你。\n'
-    + '这次批准管这条需求，最多 2 小时，到时再问你；随时可以点“停下”；关掉软件时会做完当前这一步再停。';
+    + '随时可以点“停下”；关掉软件时会做完当前这一步再停。';
+  const SCOPE_BUTTONS = ['开工（这个项目 7 天内不再问）', '开工（这条需求做完为止）', '开工（先做 2 小时）', '先不了'];
+  const SCOPE_KINDS = ['project', 'request', 'hours'];
+  const REQUEST_SCOPE_WORDS = '从现在到这条需求的所有模块完成，软件不再问你“要不要继续”，关掉软件再打开也会接着做。\n'
+    + '只管这一条需求、这一版大纲；大纲改了会重新问你。做完后这个批准自动结束。\n'
+    + '删除文件、写到项目以外、联网付费、碰账号和密钥，仍然每次单独问你。\n'
+    + '随时可以点“停下”，或在“授权记录”里撤销。';
 
-  async function begin(request) {
-    const project = projectInfo();
-    if (!project) throw new Error('请先选择一个项目文件夹');
-    await backendCall('work.start', { request });
-    worker.begin(project.folder, request);
+  // Ask for an approval and its scope. Returns the new permit, or null when the person said no.
+  async function askScope(folder, request, message, detail) {
+    for (;;) {
+      const answer = await dialog.showMessageBox(window, {
+        type: 'question', buttons: SCOPE_BUTTONS, defaultId: 0, cancelId: 3, noLink: true, message,
+        detail: detail + '\n\n批准范围：“这个项目 7 天内”这 7 天里这个项目的需求继续做、新需求确认大纲后直接开工，都不再多问；'
+          + '“这条需求做完为止”只管这一条；“先做 2 小时”和以前一样，到时再问。',
+      });
+      if (answer.response === 3) return null;
+      const kind = SCOPE_KINDS[answer.response];
+      if (kind === 'request') {
+        const sure = await dialog.showMessageBox(window, {
+          type: 'info', buttons: ['明白了，开工', '换一个范围'], defaultId: 0, cancelId: 1, noLink: true,
+          message: '“这条需求做完为止”管什么', detail: REQUEST_SCOPE_WORDS,
+        });
+        if (sure.response !== 0) continue;
+      }
+      return permits.grant(kind, folder, request);
+    }
+  }
+
+  askAgainScope = (folder, request) => askScope(folder, request, '这次批准的时间到了，要继续做吗？', START_RULES);
+
+  // A grant in the work ledger under the permit (the ledger keeps its own time limit for it).
+  const startUnder = (folder, request, permit) => callIn(folder, 'work.start',
+    { request, scope: permit.kind, ...(permit.kind === 'project' ? { seconds: PermitStore.seconds(permit) } : {}) });
+
+  async function begin(folder, request, permit) {
+    await startUnder(folder, request, permit);
+    worker.begin(folder, request);
   }
 
   handle('outline:approve', async request => {
     if (typeof request !== 'string') throw new Error('refused');
+    const project = projectInfo();
+    if (!project) throw new Error('请先选择一个项目文件夹');
     const state = await backendCall('outline.state', { request });
     if (!state.latest) throw new Error('还没有大纲');
     checkDispatch(state.latest.outline);   // every module handed out to a connected AI before anything is confirmed
-    if (worker.busy()) throw new Error('另一条需求正在做，请等它停下');
-    const answer = await dialog.showMessageBox(window, {
-      type: 'question', buttons: ['确认，按这一版开工', '再看看'], defaultId: 1, cancelId: 1, noLink: true,
-      message: '按第 ' + state.latest.version + ' 版大纲开工？',
-      detail: '确认后这一版大纲就定下来了，之后的开发和验收都按它来。\n\n' + dispatchWords(state.latest.outline) + '\n\n' + START_RULES,
-    });
-    if (answer.response !== 0) return { approved: false };
+    if (worker.busy(request)) throw new Error('这条需求正在做');
+    const message = '按第 ' + state.latest.version + ' 版大纲开工？';
+    const detail = '确认后这一版大纲就定下来了，之后的开发和验收都按它来。\n\n' + dispatchWords(state.latest.outline) + '\n\n' + START_RULES;
+    let permit = permits.covering(project.folder, request);
+    if (permit) {   // the project's 7 days: the outline is still confirmed by the person, with no second question about starting
+      const answer = await dialog.showMessageBox(window, {
+        type: 'question', buttons: ['确认，按这一版开工', '再看看'], defaultId: 1, cancelId: 1, noLink: true, message,
+        detail: detail + '\n\n这个项目在“这个项目 7 天内”的批准范围里，确认后直接开工。',
+      });
+      if (answer.response !== 0) return { approved: false };
+    } else {
+      permit = await askScope(project.folder, request, message, detail);
+      if (!permit) return { approved: false };
+    }
     const approval = await backendCall('outline.approve', { request, version: state.latest.version, digest: state.latest.digest });
-    await begin(request);
+    await begin(project.folder, request, permit);
     return { approved: true, approval };
   });
 
   // ---- the work (docs/desktop-planning-design.md steps 5-6; super_agent/local_work.py) ----------------------------------------
   handle('work:state', async request => {
     if (typeof request !== 'string') throw new Error('refused');
-    const live = worker.current();
-    if (!live || live.request !== request) await worker.recover(request);
+    const live = worker.current(request);
+    if (!live) await worker.recover(request, projectInfo() ? projectInfo().folder : null);
     const state = await backendCall('work.state', { request });
     if (!state) return null;
     for (const m of state.modules) {   // where each accepted module is in your library, and whether it was shared
       const saved = localLibrary.find(request, m.index);
       m.library = saved ? { id: saved.id, shared: saved.meta.shared } : null;
     }
-    return { ...state, live: live && live.request === request ? live : null, other: Boolean(live && live.request !== request) };
+    const project = projectInfo();
+    const permit = project ? permits.covering(project.folder, request) : null;
+    return { ...state, live, others: worker.current().filter(a => a.request !== request).length,
+      permit: permit && { id: permit.id, kind: permit.kind, until: permit.until } };
   });
 
   handle('work:start', async request => {
     if (typeof request !== 'string') throw new Error('refused');
+    const project = projectInfo();
+    if (!project) throw new Error('请先选择一个项目文件夹');
     const outline = await backendCall('outline.state', { request });
     if (!outline.approval) throw new Error('请先确认大纲');
     const state = await backendCall('work.state', { request });
-    const approved = (await backendCall('outline.state', { request })).latest;   // the approved version is the latest (frozen)
+    const approved = outline.latest;   // the approved version is the latest (frozen)
     checkDispatch(approved.outline);
-    const detail = dispatchWords(approved.outline) + '\n\n' + START_RULES;
-    if (worker.busy()) throw new Error(worker.current().request === request ? '这条需求正在做' : '另一条需求正在做，请等它停下');
-    const done = state ? state.modules.filter(m => m.done).length : 0;
-    const answer = await dialog.showMessageBox(window, {
-      type: 'question', buttons: [state ? '继续做' : '开工', '先不了'], defaultId: 0, cancelId: 1, noLink: true,
-      message: state ? '继续做这条需求？（已完成 ' + done + ' / ' + state.modules.length + ' 个模块）' : '按确认的大纲开工？', detail,
-    });
-    if (answer.response !== 0) return { started: false };
-    if (!state || !state.grant.active) await backendCall('work.start', { request });
-    worker.begin(projectInfo().folder, request);
+    if (worker.busy(request)) throw new Error('这条需求正在做');
+    if (state && state.grant.active) {   // still approved (it paused to wait for you): just go on
+      worker.begin(project.folder, request);
+      return { started: true };
+    }
+    let permit = permits.covering(project.folder, request);
+    if (permit) {
+      permits.note({ category: 'start', folder: project.folder, request, decision: 'auto', words: '继续做（在“' + PERMIT_KINDS[permit.kind] + '”范围内，不再问）' });
+      permits.save();
+    } else {
+      const done = state ? state.modules.filter(m => m.done).length : 0;
+      permit = await askScope(project.folder, request,
+        state ? '继续做这条需求？（已完成 ' + done + ' / ' + state.modules.length + ' 个模块）' : '按确认的大纲开工？',
+        dispatchWords(approved.outline) + '\n\n' + START_RULES);
+      if (!permit) return { started: false };
+    }
+    await begin(project.folder, request, permit);
     return { started: true };
   });
 
   handle('work:stop', async request => {
     if (typeof request !== 'string') throw new Error('refused');
-    return worker.stop(request, 'stopped');
+    return worker.stop(request, 'stopped', projectInfo() ? projectInfo().folder : null);
   });
 
-  // The user's own acceptance, and "try again": the work goes on by itself while the start approval is still live.
+  handle('work:stop-all', async () => {
+    await worker.stopAll('stopped');
+    return true;
+  });
+
+  // The user's own acceptance, and "try again": the work goes on by itself while the request is approved.
   async function goOn(request) {
+    const project = projectInfo();
     const state = await backendCall('work.state', { request });
-    if (state && state.grant.active && !worker.busy() && projectInfo()) worker.begin(projectInfo().folder, request);
+    if (!state || !project || worker.busy(request) || state.finished) return state;
+    if (state.grant.active) worker.begin(project.folder, request);
+    else {
+      const permit = permits.covering(project.folder, request);
+      if (permit) await begin(project.folder, request, permit);
+    }
     return state;
   }
 
@@ -604,6 +728,66 @@ function registerActions() {
     if (typeof request !== 'string' || !Number.isInteger(module)) throw new Error('refused');
     await backendCall('work.retry', { request, module, note: typeof note === 'string' && note.trim() ? note : null });
     return goOn(request);
+  });
+
+  // ---- 授权记录: what the user approved, the habits the app learned, the red lines, the quota throttle ---------------------------
+  function permitsView() {
+    const view = permits.list();
+    const names = id => { try { return providers.provider(id).name; } catch { return id; } };
+    view.throttle = quota.LIVE.filter(id => settings.available.includes(id)).map(id => {
+      const low = quotaLow(id);
+      return { provider: id, name: names(id), left: low ? low.left : null, low: Boolean(low), lifted: permits.lifted(id),
+        throttled: Boolean(low) && !permits.lifted(id) };
+    });
+    view.lifts = view.lifts.map(l => ({ ...l, name: names(l.provider) }));
+    return view;
+  }
+
+  handle('permits:list', async () => permitsView());
+
+  // Taking something back never needs a dialog: it only ever asks more often. What a revoked approval covered stops (the running step
+  // finishes).
+  handle('permits:revoke', async id => {
+    if (typeof id !== 'string') throw new Error('refused');
+    const p = permits.revoke(id);
+    if (p) {
+      for (const a of worker.current()) {
+        if ((p.kind === 'project' && a.folder === p.folder) || (p.request && a.request === p.request)) await worker.stop(a.request, 'stopped').catch(() => {});
+      }
+    }
+    return permitsView();
+  });
+
+  handle('permits:revoke-rule', async id => {
+    if (typeof id !== 'string') throw new Error('refused');
+    permits.revokeRule(id);
+    return permitsView();
+  });
+
+  // A learned rule for every project: more permission, so the person confirms it in a native dialog.
+  handle('permits:widen-rule', async id => {
+    const rule = permits.list().rules.find(r => r.id === id);
+    if (!rule) throw new Error('这条规则已经不在了');
+    const answer = await dialog.showMessageBox(window, {
+      type: 'question', buttons: ['所有项目都自动放行', '先不了'], defaultId: 1, cancelId: 1, noLink: true,
+      message: '让“' + rule.words + '”在所有项目里都自动放行？', detail: '以后在任何项目里遇到这类操作都不再问你。随时可以在授权记录里撤销。',
+    });
+    if (answer.response === 0) permits.widen(id);
+    return permitsView();
+  });
+
+  handle('throttle:lift', async id => {
+    providers.provider(id);
+    const low = quotaLow(id);
+    permits.lift(id, low && low.resetsAt ? low.resetsAt : Date.now() + 5 * 3600 * 1000);
+    worker.wake();
+    return permitsView();
+  });
+
+  handle('throttle:restore', async id => {
+    providers.provider(id);
+    permits.unlift(id);
+    return permitsView();
   });
 
   // ---- the user's own roles (custom-roles.js, docs/desktop-roles.md) ----------------------------------------------------------
@@ -838,7 +1022,9 @@ function registerActions() {
     return true;
   });
 
-  // Putting the finished work into the project folder: irreversible for the user, so asked separately, listing the files.
+  // Putting the finished work into the project folder, listing the files. With a deletion in it this is a red line (asked every time);
+  // otherwise it is asked until the person has approved it LEARN_AFTER times in a row in this project, then it goes ahead by itself and
+  // says so (permits.js).
   handle('work:apply', async request => {
     if (typeof request !== 'string') throw new Error('refused');
     const project = projectInfo();
@@ -848,17 +1034,28 @@ function registerActions() {
     const ws = worker.workspace(request);
     const { files } = await ws.changes();
     const words = { A: '新增', M: '修改', D: '删除' };
-    const lines = files.slice(0, 15).map(f => words[f.status] + '  ' + f.path);
-    const answer = await dialog.showMessageBox(window, {
-      type: 'question', buttons: ['放进去', '先不了'], defaultId: 1, cancelId: 1, noLink: true,
-      message: '把做好的东西放进「' + project.name + '」文件夹？',
-      detail: '会改动 ' + files.length + ' 个文件：\n' + lines.join('\n') + (files.length > 15 ? '\n……' : '') +
-        '\n\n被替换或删除的原文件会先备份到软件自己的文件夹里。',
-    });
-    if (answer.response !== 0) return { applied: false };
+    const deletes = files.filter(f => f.status === 'D').length;
+    const what = '放进「' + project.name + '」：' + files.length + ' 个文件' + (deletes ? '（其中删除 ' + deletes + ' 个）' : '');
+    const category = deletes ? 'delete' : 'apply';
+    const decision = permits.decide(category, project.folder);
+    let learned = null;
+    if (decision.ask) {
+      const lines = files.slice(0, 15).map(f => words[f.status] + '  ' + f.path);
+      const answer = await dialog.showMessageBox(window, {
+        type: deletes ? 'warning' : 'question', buttons: ['放进去', '先不了'], defaultId: 1, cancelId: 1, noLink: true,
+        message: '把做好的东西放进「' + project.name + '」文件夹？',
+        detail: '会改动 ' + files.length + ' 个文件：\n' + lines.join('\n') + (files.length > 15 ? '\n……' : '') +
+          '\n\n被替换或删除的原文件会先备份到软件自己的文件夹里。' + (deletes ? '\n\n里面有删除文件，这类操作每次都会问你。' : ''),
+      });
+      learned = permits.record(category, project.folder, request, answer.response === 0, what).learned;
+      if (answer.response !== 0) return { applied: false };
+    } else {
+      permits.used(decision.rule, project.folder, request, what + '（按你的习惯自动放行）');
+    }
     const result = await ws.apply(project.folder, path.join(app.getPath('userData'), 'backups', workKey(request)));
     await backendCall('work.applied', { request, files: result.files });
-    return { applied: true, files: result.files, backedUp: Boolean(result.backup) };
+    return { applied: true, files: result.files, backedUp: Boolean(result.backup), auto: !decision.ask,
+      learned: learned ? PERMIT_LEARNABLE[learned.category] : null };
   });
 
   // ---- projects: every request (finished or not) of every project folder the user has chosen, and their folders ------------------
@@ -873,6 +1070,7 @@ function registerActions() {
       const files = worker.workspace(item.id).files;
       return {
         request: item.id, text: item.text, plain: item.plain || '', folder, project: path.basename(folder) || folder,
+        running: Boolean(worker.current(item.id)),
         finished: Boolean(w && w.finished), started: Boolean(w),
         done: w ? w.done : 0, total: w ? w.total : 0, applied: Boolean(w && w.applied),
         finishedAt: w ? w.finished_at : null, appliedAt: w ? w.applied_at : null,
@@ -924,16 +1122,19 @@ function registerActions() {
 
 // Every accepted module goes into your library (this computer only), once: the files that module added or changed, from the
 // version before it to its last version. A failure here never stops the work.
-async function saveAccepted(request) {
+async function saveAccepted(request, folder) {
   try {
-    const state = await requireBackend().request('work.state', { folder: projectInfo().folder, request });
+    if (!folder) return;
+    const state = await requireBackend().request('work.state', { folder, request });
     if (!state) return;
-    const outline = (await requireBackend().request('outline.state', { folder: projectInfo().folder, request })).latest.outline;
+    const outline = (await requireBackend().request('outline.state', { folder, request })).latest.outline;
     const ws = worker.workspace(request);
     if (!ws.exists()) return;
     for (const m of state.modules) {
       if (!m.done || !m.commit || localLibrary.find(request, m.index)) continue;
-      const from = m.index === 0 ? ws.base().commit : state.modules[m.index - 1].commit;
+      // a module with its own folder: its files from the copy of the project to its last version (only its folder is kept); an older
+      // module without one: what changed since the module before it (modules were done one after another then)
+      const from = outline.modules[m.index].folder || m.index === 0 ? ws.base().commit : state.modules[m.index - 1].commit;
       if (!from) continue;
       try {
         localLibrary.save(await library.packageFromModule(ws, from, m.commit, outline.modules[m.index]), { request, module: m.index });
@@ -947,19 +1148,36 @@ async function saveAccepted(request) {
 function holdClose(event) {
   if (closeNow || !worker || !worker.busy()) return false;
   event.preventDefault();
-  const { request } = worker.current();
   if (!closing) {
     closing = true;
-    worker.stop(request, 'closed').catch(() => {});
-    send('work:closing', { request });
+    // what was running under a "until finished" or project approval goes on by itself the next time the app opens
+    permits.resumeLater(worker.current().filter(a => !a.stopping && permits.covering(a.folder, a.request))
+      .map(a => ({ folder: a.folder, request: a.request })));
+    worker.stopAll('closed').catch(() => {});
+    send('work:closing', {});
     worker.wait().then(() => { closeNow = true; app.quit(); });
   } else {
     dialog.showMessageBox(window, {
       type: 'warning', buttons: ['等它做完这一步', '现在就关'], defaultId: 0, cancelId: 0, noLink: true, message: '现在就关闭吗？',
-      detail: '正在做的这一步还没做完。现在关闭的话，这一步的改动不会保留（之前做好的都在），下次打开可以接着做。',
-    }).then(answer => { if (answer.response === 1) worker.kill(request, 'closed').catch(() => {}); });
+      detail: '正在做的步骤还没做完。现在关闭的话，这些步骤的改动不会保留（之前做好的都在），下次打开可以接着做。',
+    }).then(answer => { if (answer.response === 1) worker.killAll('closed').catch(() => {}); });
   }
   return true;
+}
+
+// The person picks a new scope when an approval ran out mid-work (registerActions' askScope, reached through this hook).
+let askAgainScope = async () => null;
+
+// Requests that were running under a "until finished" or project approval when the app was closed go on by themselves.
+function resumeWork() {
+  for (const { folder, request } of permits.takeResume()) {
+    const permit = permits.covering(folder, request);
+    if (!permit || !fs.existsSync(folder) || worker.busy(request)) continue;
+    requireBackend().request('work.start', { folder, request, scope: permit.kind,
+      ...(permit.kind === 'project' ? { seconds: PermitStore.seconds(permit) } : {}) })
+      .then(() => worker.begin(folder, request))
+      .catch(() => {});
+  }
 }
 
 function requireBackend() {
@@ -1020,19 +1238,36 @@ app.whenReady().then(() => {
   // SUPER_AGENT_OFFLINE=1 (tests): the public library is never downloaded; only what is already cached is used.
   const offline = process.env.SUPER_AGENT_OFFLINE === '1' ? { fetch: async () => { throw new Error('offline'); } } : {};
   catalog = new library.PublicCatalog(path.join(app.getPath('userData'), 'catalog'), offline);
+  permits = new PermitStore(path.join(app.getPath('userData'), 'permits.json'));
   worker = new Worker({
-    call, run: runAI, workRoot: path.join(app.getPath('userData'), 'work'), secretOf, reuse: reusePackages,
+    call: (method, params) => {
+      if (params && params.folder) return requireBackend().request(method, params);
+      return call(method, params);
+    },
+    run: runAI, workRoot: path.join(app.getPath('userData'), 'work'), secretOf, reuse: reusePackages,
+    held: throttledProviders,
     onEvent: (kind, payload) => {
-      if (kind === 'changed' || kind === 'paused') saveAccepted(payload.request);
+      const active = worker.current(payload.request);
+      const folder = active ? active.folder : projectInfo() && projectInfo().folder;
+      if (kind === 'changed' || kind === 'paused') saveAccepted(payload.request, folder);
+      if (kind === 'paused' && payload.action === 'finished') permits.finished(payload.request);
       send('work:event', { kind, ...payload });
     },
-    askAgain: async () => (await dialog.showMessageBox(window, {
-      type: 'question', buttons: ['继续做 2 小时', '先停下'], defaultId: 0, cancelId: 1, noLink: true,
-      message: '已经做了 2 小时，要继续吗？', detail: '继续的话，再做最多 2 小时，到时再问你。随时可以点“停下”。',
-    })).response === 0,
+    // The approval ran out (2 hours, or the project's 7 days): go on by itself when another approval still covers it, else ask.
+    askAgain: async (request, folder) => {
+      let permit = permits.covering(folder, request);
+      if (!permit) {
+        permit = await askAgainScope(folder, request);
+        if (!permit) return false;
+      }
+      await requireBackend().request('work.start', { folder, request, scope: permit.kind,
+        ...(permit.kind === 'project' ? { seconds: PermitStore.seconds(permit) } : {}) });
+      return true;
+    },
   });
   registerActions();
   createWindow();
+  resumeWork();
 });
 
 app.on('window-all-closed', () => app.quit());

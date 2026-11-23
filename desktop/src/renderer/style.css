@@ -591,3 +591,23 @@ button:active:not(:disabled) { transform: translateY(1px) scale(.99); }
 /* the download bar of an install or update (progress.js): fills when the size is known, moves when it is not */
 #terminal-bar { width: 100%; height: 10px; accent-color: var(--accent); }
 #terminal-bar[data-level="slow"], #terminal-bar[data-level="stalled"] { accent-color: #c27a00; }
+
+/* ---- 授权记录 ---- */
+.permits-body { display: flex; flex-direction: column; gap: 18px; }
+.permits-body section { display: flex; flex-direction: column; gap: 8px; }
+.permits-body h3 { margin: 0; font-size: 15px; }
+.permit-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.permit { display: flex; align-items: center; justify-content: space-between; gap: 12px; border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
+.permit .what { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.permit .name { font-weight: 600; }
+.permit .sub { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.permit .actions { display: flex; gap: 8px; flex: none; }
+.permit.red { background: var(--fail-bg, #fbeae6); border-color: var(--fail-line, #d9825f); opacity: .85; }
+.permit.red .always { font-size: 12px; font-weight: 600; color: var(--danger); flex: none; }
+.permit.low { border-color: var(--todo-line); background: var(--todo-bg); }
+.permit-log { list-style: none; margin: 0; padding: 0; font-size: 12px; color: var(--muted); display: flex; flex-direction: column; gap: 4px; max-height: 320px; overflow-y: auto; }
+.permit-log .auto { color: var(--ok); }
+.permit-log .denied, .permit-log .revoked { color: var(--danger); }
+.work-runs { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.branch-wait { font-size: 11px; color: var(--muted); }
+.after { color: var(--muted); font-size: 12px; }

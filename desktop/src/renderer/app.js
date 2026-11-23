@@ -30,6 +30,8 @@
     projectsChoose: $('projects-choose'), projectsList: $('projects-list'), projectsEmpty: $('projects-empty'), projectsError: $('projects-error'),
     sideLeft: $('side-left'), sideRight: $('side-right'), leftToggle: $('left-toggle'), leftClose: $('left-close'),
     rightToggle: $('right-toggle'), rightClose: $('right-close'), sideTreeEmpty: $('side-tree-empty'), decisions: $('decisions'),
+    permitsButton: $('permits-button'), permits: $('permits'), permitsClose: $('permits-close'), permitsError: $('permits-error'),
+    permitsBody: $('permits-body'),
   };
   // The two side panels: projects on the left, the progress tree on the right; each can be folded away (remembered on this computer).
   const remembered = (key, fallback) => { try { const v = localStorage.getItem(key); return v === null ? fallback : v === '1'; } catch { return fallback; } };
@@ -48,7 +50,9 @@
   let current = null;        // the request whose outline is open
   let outlineState = null;   // what the app last said about it
   let editingCard = null;    // which outline card is being edited: 'goal', a module index, or 'new'
-  let workState = null;      // the work on the open request (after its outline is approved)
+  let workState = null;
+  let applyNote = '';        // after putting the work in the project folder: whether a learned habit let it through, or a habit was just learned
+  const PERMIT_LEARN_AFTER = 3;      // the work on the open request (after its outline is approved)
   let selected = null;       // the module whose details are shown under the tree
   let userChose = false;     // the user clicked a module: stop following the work
   let showFullOutline = false;
@@ -78,10 +82,14 @@
       return dot;
     }));
     show(ui.connectHint, Boolean(state.project) && !state.providers.some(p => p.chosen && p.ready));
-    show(ui.working, Boolean(state.working));
-    if (state.working) {
-      const item = requestsById.get(state.working.request);
-      ui.working.textContent = (state.working.stopping ? '做完这一步就停：' : '正在做：') + (item ? item.text.slice(0, 16) : '一条需求');
+    const working = state.working || [];
+    show(ui.working, working.length > 0);
+    if (working.length) {
+      const first = working[0];
+      const item = requestsById.get(first.request);
+      ui.working.textContent = working.length > 1 ? '正在同时做 ' + working.length + ' 条需求'
+        : (first.stopping ? '做完这一步就停：' : '正在做：') + (item ? item.text.slice(0, 16) : '一条需求');
+      ui.working.title = working.map(a => { const i = requestsById.get(a.request); return (i ? i.text.slice(0, 30) : '一条需求') + (a.stopping ? '（做完这一步就停）' : ''); }).join('\n');
     }
   }
 
@@ -964,6 +972,91 @@
   ui.connectNow.addEventListener('click', openHelpers);
   ui.helpersClose.addEventListener('click', async () => { await closeTerminal(); show(ui.helpers, false); await refresh(); });
 
+  // ---- 授权记录: what the user approved, the habits learned from them, the red lines and the quota throttle --------------------------
+  // The page can only take things back (or ask the app to widen a habit, which the app confirms in its own dialog); it never grants.
+  const DECISION_WORDS = { approved: '同意', denied: '拒绝', auto: '自动放行', revoked: '撤销' };
+  let permitsView = null;
+  async function openPermits() {
+    show(ui.permits, true);
+    await loadPermits();
+  }
+  async function loadPermits() {
+    ui.permitsError.textContent = '';
+    try { permitsView = await api.permitsList(); } catch (error) { ui.permitsError.textContent = plainError(error); return; }
+    renderPermits();
+  }
+  async function permitAct(action) {
+    ui.permitsError.textContent = '';
+    try { permitsView = await action(); renderPermits(); } catch (error) { ui.permitsError.textContent = plainError(error); }
+    await refreshHeader().catch(() => {});
+  }
+  const shortFolder = folder => folder ? folder.split(/[\\/]/).filter(Boolean).pop() || folder : '所有项目';
+  function renderPermits() {
+    const v = permitsView;
+    if (!v) return;
+    const parts = [];
+    const section = (title, note) => { parts.push(el('h3', null, title)); if (note) parts.push(el('div', 'note', note)); };
+
+    section('批准过的开工', '在批准的范围内继续做不会再问你。撤销后，正在做的那一步做完就停下。');
+    if (!v.permits.length) parts.push(el('div', 'muted', '现在没有还在生效的批准。'));
+    for (const p of v.permits) {
+      const row = el('div', 'permit');
+      const item = p.request && requestsById.get(p.request);
+      row.append(el('div', 'name', p.words + ' · ' + shortFolder(p.folder)),
+        el('div', 'note', (item ? '需求：' + item.text.slice(0, 30) + ' · ' : '') + '批准于 ' + dayTime(p.createdAt) +
+          (p.until ? ' · 到 ' + dayTime(p.until) : ' · 到这条需求做完')),
+        button('撤销', 'secondary', () => permitAct(() => api.revokePermit(p.id))));
+      parts.push(row);
+    }
+
+    section('按你的习惯自动放行', '同一个项目里连续同意 ' + v.learnAfter + ' 次的低风险操作，以后自动放行；30 天没用到会自己失效。拒绝一次就会取消。');
+    if (!v.rules.length) parts.push(el('div', 'muted', '还没有学到的习惯。'));
+    for (const r of v.rules) {
+      const row = el('div', 'permit low');
+      row.append(el('div', 'name', r.words + ' · ' + (r.folder ? shortFolder(r.folder) : '所有项目')),
+        el('div', 'note', '学到于 ' + dayTime(r.createdAt) + (r.uses ? ' · 已自动放行 ' + r.uses + ' 次' : '') +
+          (r.lastUsedAt ? ' · 上次 ' + dayTime(r.lastUsedAt) : '')));
+      const actions = el('div', 'actions');
+      if (r.folder) actions.append(button('所有项目都这样', 'secondary', () => permitAct(() => api.widenRule(r.id))));
+      actions.append(button('撤销', 'secondary', () => permitAct(() => api.revokeRule(r.id))));
+      row.append(actions);
+      parts.push(row);
+    }
+    const learning = v.learnable.filter(l => l.streaks && !v.rules.some(r => r.category === l.category));
+    for (const l of learning) parts.push(el('div', 'note', '正在学习：「' + l.words + '」'));
+
+    section('始终问你', '这些操作每一次都会单独问你，不会被任何批准范围或习惯覆盖。');
+    const red = el('ul', 'crit');
+    for (const r of v.red) red.append(el('li', 'permit red', r.words));
+    parts.push(red);
+
+    section('额度限流', '某个 AI 的额度剩不到一半时，它一次只做一步（不会停下），其他 AI 照常同时做。你可以手动解除，到额度刷新为止。');
+    if (!v.throttle.length) parts.push(el('div', 'muted', '没有能读到额度的 AI。'));
+    for (const t of v.throttle) {
+      const row = el('div', 'permit' + (t.throttled ? ' red' : ''));
+      const lift = v.lifts.find(l => l.provider === t.provider);
+      row.append(el('div', 'name', t.name), el('div', 'note', t.throttled ? '已限流：额度剩 ' + Math.round(t.left) + '%，一次只做一步'
+        : lift ? '你已解除限流，到 ' + dayTime(lift.until) + (t.low ? '（额度剩 ' + Math.round(t.left) + '%）' : '')
+          : t.low ? '额度剩 ' + Math.round(t.left) + '%' : '额度充足，不限流'));
+      if (t.throttled) row.append(button('解除限流', 'secondary', () => permitAct(() => api.liftThrottle(t.provider))));
+      else if (lift) row.append(button('恢复限流', 'secondary', () => permitAct(() => api.restoreThrottle(t.provider))));
+      parts.push(row);
+    }
+
+    section('最近的记录');
+    const log = el('ul', 'permit-log');
+    for (const entry of v.log.slice(0, 50)) {
+      log.append(el('li', null, dayTime(entry.at) + ' · ' + (DECISION_WORDS[entry.decision] || entry.decision) + ' · ' + entry.words +
+        (entry.folder ? ' · ' + shortFolder(entry.folder) : '')));
+    }
+    if (!v.log.length) log.append(el('li', 'muted', '还没有记录。'));
+    parts.push(log);
+    ui.permitsBody.replaceChildren(...parts);
+  }
+  ui.permitsButton.addEventListener('click', openPermits);
+  ui.permitsClose.addEventListener('click', () => show(ui.permits, false));
+  api.onPermitsChanged(() => { if (!ui.permits.hidden) loadPermits(); });
+
   // ---- the outline (docs/desktop-planning-design.md) ---------------------------------------------------------------------------
   const CHECKS = { auto: '自动检查', screenshot: '截图给你看', person: '需要你亲自试' };
 
@@ -1185,6 +1278,7 @@
   };
 
   const clock = t => new Date(t * 1000).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+  const dayTime = ms => new Date(ms).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
   async function act(fn) {
     ui.outlineError.textContent = '';
@@ -1207,15 +1301,23 @@
     const done = w.modules.filter(m => m.done).length;
     const status = [];
     let main = null;
+    const runs = w.runs || (w.running ? [w.running] : []);
     if (w.live) {
-      const running = w.running;
-      const m = running && w.modules[running.module];
-      status.push(el('div', 'goal', w.live.stopping ? '做完这一步就停下……'
-        : running ? '正在做模块 ' + (running.module + 1) + '「' + m.name + '」：' + (running.kind === 'write' ? '写代码' : '检查') + '（' +
-          nameOf(running.provider) + ' · ' + modelLabel(running.provider, running.model) + '）' : '正在准备……'));
+      const runWords = r => '模块 ' + (r.module + 1) + '「' + w.modules[r.module].name + '」' + (r.kind === 'write' ? '写代码' : '检查') + '（' +
+        nameOf(r.provider) + ' · ' + modelLabel(r.provider, r.model) + '）';
+      status.push(el('div', 'goal', w.live.stopping ? '正在做的这几步做完就停下……'
+        : runs.length > 1 ? '正在同时做 ' + runs.length + ' 个模块：' : runs.length ? '正在做' + runWords(runs[0]) : '正在准备……'));
+      if (runs.length > 1) {
+        const list = el('ul', 'work-runs');
+        for (const r of runs) list.append(el('li', null, runWords(r)));
+        status.push(list);
+      }
+      const waits = w.modules.filter(m => !m.done && !m.working && m.waiting_for && m.waiting_for.length);
+      for (const m of waits.slice(0, 3)) status.push(el('div', 'note', '模块 ' + (m.index + 1) + '「' + m.name + '」等「' + m.waiting_for.join('」「') + '」做完后自动接着做。'));
       if (!w.live.stopping) main = button('停下', 'secondary', () => act(() => api.stopWork(current.id)));
     } else if (w.applied) {
       status.push(el('div', 'goal', '✓ 全部完成，已经放进你的项目文件夹（' + w.applied_files.length + ' 个文件）。'));
+      if (applyNote) status.push(el('div', 'note', applyNote));
       main = button('打开项目文件夹', 'secondary', () => openProjectFolder(state.project.folder, current.id, 'project', ui.outlineError));
     } else if (w.finished) {
       status.push(el('div', 'goal', '✓ 全部 ' + w.modules.length + ' 个模块都验收通过了。'),
@@ -1223,7 +1325,11 @@
         link('打开做好的文件（工作副本）', () => openProjectFolder(state.project.folder, current.id, 'work', ui.outlineError)));
       main = button('放进我的项目文件夹', 'primary', () => act(async () => {
         const result = await api.applyWork(current.id);
-        if (result.applied) ui.workLog.textContent = '';
+        if (result.applied) {
+          ui.workLog.textContent = '';
+          applyNote = result.auto ? '这次按你的习惯自动放行，没有再问你（可以在「授权记录」里撤销）。'
+            : result.learned ? '你已经连续 ' + PERMIT_LEARN_AFTER + ' 次同意「' + result.learned + '」，这个项目以后自动放行。不想这样可以在「授权记录」里撤销。' : '';
+        }
       }));
     } else {
       const waiting = w.modules.find(m => m.state === 'accepting');
@@ -1232,8 +1338,7 @@
       status.push(el('div', 'goal', waiting ? '模块 ' + (waiting.index + 1) + '「' + waiting.name + '」等你验收，请在下面验收。'
         : blocked ? '模块 ' + (blocked.index + 1) + '「' + blocked.name + '」需要你看一下。'
           : ended + '已完成 ' + done + ' / ' + w.modules.length + ' 个模块。'));
-      if (w.other) status.push(el('div', 'note', '另一条需求正在做，等它停下后才能继续这一条。'));
-      else if (!waiting && !blocked) main = button('继续做', 'primary', () => act(() => api.continueWork(current.id)));
+      if (!waiting && !blocked) main = button('继续做', 'primary', () => act(() => api.continueWork(current.id)));
     }
     const row = el('div', 'status-row');
     const words = el('div', 'status-words');
@@ -1242,11 +1347,21 @@
     if (main) row.append(main);
     if (w.live) row.append(link(ui.workLog.hidden ? '查看过程' : '收起过程', () => { ui.workLog.hidden = !ui.workLog.hidden; renderWork(); }));
     ui.workStatus.replaceChildren(progressBar(w), row,
-      el('div', 'note', '进度 ' + done + ' / ' + w.modules.length + (w.grant.active && w.grant.expires_at ? ' · 这次批准到 ' + clock(w.grant.expires_at) : '') +
-        (rightOpen ? '' : ' · 点右上角「进度树」看每个模块')));
+      el('div', 'note', '进度 ' + done + ' / ' + w.modules.length + scopeWords(w) +
+        (w.others ? ' · 另外还有 ' + w.others + ' 条需求在同时做' : '') + (rightOpen ? '' : ' · 点右上角「进度树」看每个模块')));
     renderDecisions();
     treeFromCurrent();
     renderDetail();
+  }
+
+  // How far the approval behind this work reaches (the scope the user picked when starting it).
+  function scopeWords(w) {
+    if (w.permit) {
+      if (w.permit.kind === 'project') return ' · 已批准：这个项目到 ' + dayTime(w.permit.until) + '，期间不再问';
+      if (w.permit.kind === 'request') return ' · 已批准：这条需求做完为止';
+    }
+    if (w.grant.active && w.grant.expires_at) return ' · 这次批准到 ' + clock(w.grant.expires_at);
+    return '';
   }
 
   // The big progress bar: one segment per module, coloured like the tree (green done, blinking yellow being worked on).
@@ -1319,9 +1434,10 @@
   }
   // The birds on one module: the AI working now flaps its wings; the module's other AIs wait on the branch.
   function birdsOn(w, m) {
-    if (!m.working && !(w.running && w.running.module === m.index)) return null;
+    const runs = w.runs || (w.running ? [w.running] : []);
+    const running = runs.find(r => r.module === m.index) || null;
+    if (!m.working && !running) return null;
     const flock = el('div', 'birds');
-    const running = w.running && w.running.module === m.index ? w.running : null;
     if (running) flock.append(bird(running, running.kind === 'write' ? '写代码' : '检查', true));
     const jobs = [['write', '写代码'], ['review', '检查']];
     for (const [kind, doing] of jobs) {
@@ -1339,7 +1455,8 @@
 
   async function loadSideTree() {
     if (current) { treeFromCurrent(); return; }
-    const item = state.working && requestsById.get(state.working.request);
+    const first = (state.working || [])[0];
+    const item = first && requestsById.get(first.request);
     try { treeFor = item ? { item, work: await api.workState(item.id) } : null; } catch { treeFor = null; }
     renderTree();
     renderSides();
@@ -1361,7 +1478,8 @@
       branch.dataset.index = String(m.index);
       branch.setAttribute('aria-pressed', String(picked));
       branch.append(el('span', 'leaf'), el('span', 'branch-name', '模块 ' + (m.index + 1) + '：' + m.name),
-        el('span', 'branch-state', m.working ? '正在做' : m.plain));
+        el('span', 'branch-state', m.working ? '正在做' : !m.done && m.waiting_for && m.waiting_for.length ? '等「' + m.waiting_for[0] + '」完成' : m.plain));
+      if (!m.done && !m.working && m.waiting_for && m.waiting_for.length) branch.classList.add('branch-wait');
       branch.addEventListener('click', async () => {
         if (!isOpen) { await openOutline(treeFor.item); selected = m.index; userChose = true; if (workState) renderWork(); return; }
         selected = selected === m.index ? null : m.index;
@@ -1393,6 +1511,8 @@
       el('div', 'who-does', '开工时分给：' + whoLabel(m.dispatch.write) + (m.roles && m.roles.write ? '（按角色「' + m.roles.write + '」）' : '') +
         ' 写，' + whoLabel(m.dispatch.review) + (m.roles && m.roles.review ? '（按角色「' + m.roles.review + '」）' : '') + ' 检查'),
       ...(m.folder ? [el('div', 'folder', '文件夹：modules/' + m.folder + '/')] : []),
+      ...(m.after && m.after.length ? [el('div', 'after', '要等「' + m.after.join('」「') + '」先做完')] : []),
+      ...(!m.done && m.waiting_for && m.waiting_for.length ? [el('div', 'note', '现在在等「' + m.waiting_for.join('」「') + '」做完，做完后自动接着做。')] : []),
       ...(m.extras && m.extras.length ? [el('div', 'who-does', '新岗位：' + m.extras.map(x => '「' + x.name + '」' + (x.kind === 'act' ? '补充' : '也检查') +
         '（' + whoLabel(x) + '）').join('，'))] : []),
       el('div', 'note', '现在：' + (m.stage || (m.working ? '正在做' : m.plain)) + (m.round > 1 ? ' · 第 ' + m.round + ' 轮' : '')));
@@ -1657,7 +1777,8 @@
   api.onWorkClosing(() => show(ui.workClosing, true));
   ui.outlineToggle.addEventListener('click', () => { showFullOutline = !showFullOutline; renderOutline(); });
   ui.working.addEventListener('click', async () => {
-    const item = state.working && requestsById.get(state.working.request);
+    const first = (state.working || [])[0];
+    const item = first && requestsById.get(first.request);
     if (item) await openOutline(item);
   });
 
@@ -1692,6 +1813,10 @@
       card.append(title, body);
       body.append(el('div', 'text', m.what));
       if (m.folder) body.append(el('div', 'folder', '文件夹：modules/' + m.folder + '/'));
+      if (m.after && m.after.length) {
+        const names = m.after.map(f => (o.modules.find(x => x.folder === f) || { name: f }).name);
+        body.append(el('div', 'after', '要等「' + names.join('」「') + '」先做完（没有先后关系的模块会同时做）'));
+      }
       body.append(el('div', 'tag', '怎么算做好了'));
       const list = el('ul', 'crit');
       for (const c of m.criteria) {
@@ -1797,7 +1922,14 @@
     m.criteria.forEach(addRow);
     const extra = isNew ? [] : [link('删除这个模块', () => {
       const next = clone(o);
-      next.modules.splice(index, 1);
+      const [gone] = next.modules.splice(index, 1);
+      if (gone.folder) {   // nobody waits for a module that is no longer there
+        for (const other of next.modules) {
+          if (!other.after) continue;
+          other.after = other.after.filter(f => f !== gone.folder);
+          if (!other.after.length) delete other.after;
+        }
+      }
       saveOutline(next);
     })];
     card.append(el('div', 'tag', isNew ? '新模块' : '模块 ' + (index + 1)), name, what, el('div', 'tag', '怎么算做好了'), rows,
@@ -1807,6 +1939,7 @@
         const edited = {
           name: name.value, what: what.value,
           criteria: [...rows.querySelectorAll('.row')].map(r => ({ text: r.querySelector('input').value, check: r.querySelector('select').value })),
+          ...(m.folder ? { folder: m.folder } : {}), ...(m.after && m.after.length ? { after: m.after } : {}),
         };
         if (isNew) next.modules.push(edited); else next.modules[index] = edited;
         saveOutline(next);

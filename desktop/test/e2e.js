@@ -632,11 +632,13 @@ read answer
     assert.equal(locked.require, 'undefined');
     assert.equal(locked.process, 'undefined');
     assert.ok(locked.opened);
-    assert.deepEqual(locked.api, ['adoptRole', 'applyWork', 'approveOutline', 'cancelPlanner', 'checkQuota', 'chooseProject', 'chooseProviders', 'closeTerminal',
-      'continueWork', 'decide', 'detectProviders', 'editOutline', 'exportRole', 'importRole', 'importTeam', 'input', 'listFinished', 'listProjects', 'listRequests', 'liveQuota', 'onPlannerProgress',
-      'onTerminalData', 'onTerminalExit', 'onTerminalProgress', 'onWorkClosing', 'onWorkEvent', 'openFinished', 'openInEditor', 'openLink', 'openTerminal', 'outlineState', 'publicRoles',
-      'removeKey', 'removeOldCopy', 'removeRole', 'resize', 'retryModule', 'runPlanner', 'saveKey', 'saveRole', 'setConnected', 'setPlanRole', 'setRole', 'sharePrepare',
-      'shareRolePrepare', 'shareRoleUpload', 'shareUpload', 'state', 'status', 'stopWork', 'submitRequest', 'switchProject', 'viewCode',
+    assert.deepEqual(locked.api, ['adoptRole', 'applyWork', 'approveOutline', 'cancelPlanner', 'checkQuota', 'chooseProject', 'chooseProviders',
+      'closeTerminal', 'continueWork', 'decide', 'detectProviders', 'editOutline', 'exportRole', 'importRole', 'importTeam', 'input', 'liftThrottle',
+      'listFinished', 'listProjects', 'listRequests', 'liveQuota', 'onPermitsChanged', 'onPlannerProgress', 'onTerminalData', 'onTerminalExit',
+      'onTerminalProgress', 'onWorkClosing', 'onWorkEvent', 'openFinished', 'openInEditor', 'openLink', 'openTerminal', 'outlineState',
+      'permitsList', 'publicRoles', 'removeKey', 'removeOldCopy', 'removeRole', 'resize', 'restoreThrottle', 'retryModule', 'revokePermit',
+      'revokeRule', 'runPlanner', 'saveKey', 'saveRole', 'setConnected', 'setPlanRole', 'setRole', 'sharePrepare', 'shareRolePrepare',
+      'shareRoleUpload', 'shareUpload', 'state', 'status', 'stopAllWork', 'stopWork', 'submitRequest', 'switchProject', 'viewCode', 'widenRule',
       'workState']);
     // No call returns a key: the full state the page can see carries none.
     assert.ok(!JSON.stringify(await page.evaluate(() => window.superAgent.state())).includes('sk-e2e'));
