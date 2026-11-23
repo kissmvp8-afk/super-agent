@@ -86,6 +86,7 @@ function fakeCli(bin, name, version, log, work) {
   case " $* " in
     *" acceptEdits "*) n=$(printf '%s\n' "$input" | sed -n 's/^这次只做模块 \\([0-9]*\\)：.*/\\1/p')
       d=$(printf '%s\n' "$input" | sed -n 's/^这个模块的文件夹：\\(modules\\/[a-z0-9-]*\\)\\/$/\\1/p'); mkdir -p "$d"
+      if [ "$n" = "2" ]; then i=0; while [ ! -f '${work}/go-2' ] && [ $i -lt 150 ]; do sleep 0.1; i=$((i+1)); done; fi
       echo "模块 $n 做好了" > "$d/index.txt"
       if [ "$n" = "1" ]; then printf 'const password = "hunter2hunter2";\\n' > "$d/config.js"; fi
       echo "claude reuse:$(ls .super-agent-reuse 2>/dev/null | tr '\\n' ',')" >> '${log}'
@@ -199,7 +200,7 @@ read answer
       dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] });
     }, project);
     await page.getByRole('button', { name: '选择文件夹' }).click();
-    await page.getByText('项目：记账小工具（换一个）').waitFor();
+    await page.getByRole('button', { name: '项目：记账小工具' }).waitFor();
     await page.getByText('还没有连接 AI 助手。').waitFor();
     await page.getByText('每条需求先规划：你确认大纲、同意开工后，AI 才会动手；随时可以停下。').waitFor();
 
@@ -393,8 +394,18 @@ read answer
     // "screenshot" criterion and module 3 a "person" one, so each waits for the user.
     const branch = i => page.locator(`.branch[data-index="${i}"]`);
     await page.locator('.tree-root', { hasText: '大纲 · 第 5 版' }).waitFor();
+    // While module 2 is written (the fake Claude waits for the test), the tree on the right shows it blinking yellow, with Claude as
+    // a bird at work on it and Codex, who checks it next, waiting beside it.
     await page.locator('.branch.done[data-index="0"]').waitFor();
-    await page.getByText('模块 2「按月看总数」等你验收：点下面这个模块看看。').waitFor();
+    await page.locator('.side-right .branch.working[data-index="1"]').waitFor();
+    const flock = page.locator('.side-right .tree-row', { has: page.locator('.branch[data-index="1"]') }).locator('.birds');
+    await flock.locator('.bird.active[data-ai="claude"]', { hasText: 'Claude · 写代码' }).waitFor();
+    await flock.locator('.bird:not(.active)[data-ai="codex"]', { hasText: '检查' }).waitFor();
+    assert.equal(await page.locator('.side-right .bird').count(), 2, 'birds only on the module being worked on');
+    assert.equal(await page.locator('.big-progress-bar .seg.working').count(), 1);
+    await shot('7a-birds.png');
+    fs.writeFileSync(path.join(work, 'go-2'), '');
+    await page.getByText('模块 2「按月看总数」等你验收，请在下面验收。').waitFor();
     assert.match(await branch(1).getAttribute('class'), /accepting/, 'waiting for you has its own colour');
     assert.match(await branch(2).getAttribute('class'), /todo/);
     assert.equal(await page.locator('#outline-bar').isVisible(), false);
@@ -434,7 +445,7 @@ read answer
     await branch(1).click();
     await detail.locator('li[data-criterion="2"]').getByRole('button', { name: '通过', exact: true }).click();
     await page.locator('.branch.done[data-index="1"]').waitFor();
-    await page.getByText('模块 3「导出 Excel」等你验收：点下面这个模块看看。').waitFor();
+    await page.getByText('模块 3「导出 Excel」等你验收，请在下面验收。').waitFor();
     await detail.getByText('模块 3：导出 Excel').waitFor();   // opened by itself: it waits for the user
     await detail.getByText('开工时分给：Claude（Opus）（按角色「前端设计师」） 写，ChatGPT（Codex）（默认模型） 检查').waitFor();
     const person = detail.locator('li[data-criterion="1"]');
@@ -443,7 +454,7 @@ read answer
     await person.locator('input').fill('打开以后金额少了一位');
     await person.getByRole('button', { name: '不通过' }).click();   // back to writing with the user's reason, then checked again
     await detail.getByText(/第 2 轮|第 1 轮 · 写代码（Claude · Opus）/).first().waitFor();
-    await page.getByText('模块 3「导出 Excel」等你验收：点下面这个模块看看。').waitFor();
+    await page.getByText('模块 3「导出 Excel」等你验收，请在下面验收。').waitFor();
     await detail.locator('li[data-criterion="1"]').getByRole('button', { name: '通过', exact: true }).click();
     await page.getByText('✓ 全部 3 个模块都验收通过了。').waitFor();
     assert.deepEqual(fs.readdirSync(project), [], 'nothing is in the project folder before the user says so');
@@ -491,15 +502,31 @@ read answer
     await page.getByRole('button', { name: '← 返回对话' }).click();
     await page.locator('.message .plan button', { hasText: '已完成，已放进项目 ✓' }).waitFor();
 
-    // 8b. Finished projects: listed from the header, with the project folder and the app's work copy one click away.
+    // 8b. Projects: one list in the left panel (finished in green, unfinished in yellow), with the project folder and the app's
+    //     work copy one click away.
     await app.evaluate(({ shell }) => {
       globalThis.__opened = [];
       shell.openPath = async target => { globalThis.__opened.push(target); return ''; };
     });
-    await page.getByRole('button', { name: '已完成的项目' }).click();
-    const finishedItem = page.locator('.finished-item').first();
-    await finishedItem.getByText('✓ 已放进项目文件夹').waitFor();
-    await finishedItem.getByText(/项目「记账小工具」.* (\d+) \/ \1 个模块/).waitFor();
+    const later = '再加一个导出 PDF 的功能。';
+    await page.locator('#input').fill(later);
+    await page.getByRole('button', { name: '发送' }).click();
+    await page.locator('.message .text', { hasText: later }).waitFor();
+    // The left panel folds away and comes back.
+    await page.getByRole('button', { name: '项目：记账小工具' }).click();
+    assert.equal(await page.locator('#side-left').isVisible(), false);
+    await page.getByRole('button', { name: '项目：记账小工具' }).click();
+    const group = page.locator('.project-group', { hasText: '项目「记账小工具」' });
+    await group.getByText('当前项目').waitFor();
+    const finishedItem = group.locator('.project-item.done').first();
+    await finishedItem.getByText('✓ 已完成，已放进项目文件夹').waitFor();
+    await finishedItem.getByText(/^(\d+) \/ \1 个模块/).waitFor();
+    assert.equal(await finishedItem.evaluate(e => getComputedStyle(e).borderLeftWidth), '4px');
+    const todoItem = group.locator('.project-item.todo', { hasText: later });
+    await todoItem.getByText(/^未完成/).waitFor();
+    await group.getByText('1 条未完成，1 条已完成').waitFor();
+    const colors = await page.evaluate(() => [...document.querySelectorAll('.project-item')].map(e => getComputedStyle(e).backgroundColor));
+    assert.equal(new Set(colors).size, 2, 'unfinished and finished look different');
     await shot('9b-finished-projects.png');
     await finishedItem.getByRole('button', { name: '打开项目文件夹' }).click();
     await finishedItem.getByRole('button', { name: '打开做好的文件（工作副本）' }).click();
@@ -556,7 +583,7 @@ read answer
     assert.equal(locked.process, 'undefined');
     assert.ok(locked.opened);
     assert.deepEqual(locked.api, ['adoptRole', 'applyWork', 'approveOutline', 'cancelPlanner', 'checkQuota', 'chooseProject', 'chooseProviders', 'closeTerminal',
-      'continueWork', 'decide', 'detectProviders', 'editOutline', 'exportRole', 'importRole', 'importTeam', 'input', 'listFinished', 'listRequests', 'onPlannerProgress',
+      'continueWork', 'decide', 'detectProviders', 'editOutline', 'exportRole', 'importRole', 'importTeam', 'input', 'listFinished', 'listProjects', 'listRequests', 'onPlannerProgress',
       'onTerminalData', 'onTerminalExit', 'onWorkClosing', 'onWorkEvent', 'openFinished', 'openInEditor', 'openLink', 'openTerminal', 'outlineState', 'publicRoles',
       'removeKey', 'removeOldCopy', 'removeRole', 'resize', 'retryModule', 'runPlanner', 'saveKey', 'saveRole', 'setConnected', 'setPlanRole', 'setRole', 'sharePrepare',
       'shareRolePrepare', 'shareRoleUpload', 'shareUpload', 'state', 'status', 'stopWork', 'submitRequest', 'switchProject', 'viewCode',
@@ -594,7 +621,7 @@ print(json.dumps([d.execute("SELECT count(*) FROM outline_versions").fetchone()[
   const rows = execFileSync('python3', ['-c', `import sqlite3,sys,json; d=sqlite3.connect(sys.argv[1]);
 print(json.dumps(d.execute("SELECT state,count(*) FROM command_intents GROUP BY state").fetchall()))`,
     path.join(data, 'command-inbox.sqlite')]).toString();
-  assert.deepEqual(JSON.parse(rows), [['pending', 1]]);
+  assert.deepEqual(JSON.parse(rows), [['pending', 2]]);   // the request that was finished, and one sent later (8b)
   const settings = JSON.parse(fs.readFileSync(path.join(userData, 'settings.json'), 'utf8'));
   assert.equal(settings.project, project);
   assert.deepEqual(settings.connected, { claude: true, codex: true });
