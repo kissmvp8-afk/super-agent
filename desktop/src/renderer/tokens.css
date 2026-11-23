@@ -1,0 +1,117 @@
+/* ===================================================================================================================
+   Design tokens (2026-11-23, "如水": smooth and restrained, comfortable to use; the colours stay warm and quiet): the one place for colours, radii, shadows, type and motion.
+   Loaded after style.css and before water.css, so these values win over the older palettes in style.css.
+   Other stylesheets should use these variables instead of literal values, so a theme change is one edit here.
+
+   Names kept from style.css (so existing rules pick the new look up for free):
+     --bg --panel --text --muted --line --accent --accent-text --soft --ok --wait --off --danger
+     --done-bg --done-line --todo-bg --todo-line --wait-bg --wait-line --fail-bg --fail-line --trunk --pool-1..4
+     --ease --serif
+   New:
+     colour   --accent-2 --accent-grad --glass --glass-strong --glass-line --ink-soft --focus
+     shape    --r-xs --r-s --r-m --r-l --r-xl --r-pill
+     depth    --shadow-1 --shadow-2 --shadow-3 --blur
+     type     --font-sans --font-mono --fs-xs --fs-s --fs-m --fs-l --fs-xl --fs-hero
+     space    --sp-1 .. --sp-6
+     motion   --ease --ease-flow --ease-out --motion-fast --motion-base --motion-slow --motion-tide
+              (+ the outline whiteboard's --motion-float --motion-flow --motion-draw, same values as style.css)
+   =================================================================================================================== */
+:root {
+  /* warm, quiet paper; one clay accent. "如水" is about how it moves and feels, not about the colour */
+  --bg: #f7f5f0;
+  --bg-top: #f9f7f3;
+  --bg-bottom: #f3f0e9;
+  --panel: #fdfcfa;
+  --glass: rgba(251, 249, 245, .78);
+  --glass-strong: rgba(253, 252, 250, .92);
+  --glass-line: rgba(255, 255, 255, .7);
+  --text: #2b2926;
+  --ink-soft: #4a4640;
+  --muted: #77726a;
+  --off: #a39e95;
+  --line: #e6e1d8;
+  --soft: #f1ebe2;
+
+  --accent: #b5583a;
+  --accent-2: #c0674a;
+  --accent-text: #fffaf5;
+  --accent-grad: linear-gradient(180deg, #ba5e40 0%, #b0543a 100%);
+  --focus: color-mix(in srgb, var(--accent) 22%, transparent);
+
+  --ok: #4f7a5a;
+  --wait: #a77a2c;
+  --danger: #a8402f;
+
+  /* the progress colours the user knows: green done, yellow being worked on / not finished, blue waiting, red needs you */
+  --done-bg: #eef3ec; --done-line: #6f9578;
+  --todo-bg: #f8f0de; --todo-line: #c49a4a;
+  --wait-bg: #e9eef5; --wait-line: #6d87a6;
+  --fail-bg: #f6e8e4; --fail-line: #b5583a;
+  --trunk: #cfc5b6;
+  --pool-1: #3f7fd0; --pool-2: #c0703f; --pool-3: #3d9a7a; --pool-4: #8a64c0;
+
+  /* shape */
+  --r-xs: 6px; --r-s: 10px; --r-m: 14px; --r-l: 18px; --r-xl: 24px; --r-pill: 999px;
+
+  /* depth: soft and wide, warm, never black; barely there */
+  --shadow-1: 0 1px 2px rgba(60, 45, 30, .04), 0 2px 6px rgba(60, 45, 30, .03);
+  --shadow-2: 0 4px 14px rgba(60, 45, 30, .07), 0 1px 3px rgba(60, 45, 30, .04);
+  --shadow-3: 0 18px 44px rgba(50, 38, 25, .14), 0 3px 10px rgba(50, 38, 25, .05);
+  --blur: saturate(120%) blur(14px);
+
+  /* type: one clean sans; weight and size carry the hierarchy */
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
+    "Noto Sans CJK SC", "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --serif: var(--font-sans);
+  --fs-xs: 12px; --fs-s: 13px; --fs-m: 15px; --fs-l: 17px; --fs-xl: 22px; --fs-hero: 34px;
+
+  /* space */
+  --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 24px; --sp-6: 32px;
+
+  /* motion: things glide in and settle, nothing bounces hard */
+  --ease: cubic-bezier(.22, .8, .24, 1);
+  --ease-flow: cubic-bezier(.45, .05, .25, 1);
+  --ease-out: cubic-bezier(.16, 1, .3, 1);
+  --motion-fast: .16s; --motion-base: .3s; --motion-slow: .5s; --motion-tide: 2.6s;
+  --motion-float: .6s; --motion-flow: 1.6s; --motion-draw: .7s;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    /* the same paper at night */
+    --bg: #1f1d1a;
+    --bg-top: #211f1c;
+    --bg-bottom: #1c1a17;
+    --panel: #262420;
+    --glass: rgba(36, 34, 30, .78);
+    --glass-strong: rgba(40, 37, 33, .92);
+    --glass-line: rgba(255, 245, 230, .05);
+    --text: #ece7de;
+    --ink-soft: #d2ccc1;
+    --muted: #a39d92;
+    --off: #7d776e;
+    --line: #3a3631;
+    --soft: #302c27;
+
+    --accent: #d9825f;
+    --accent-2: #e08f6c;
+    --accent-text: #1f1d1a;
+    --accent-grad: linear-gradient(180deg, #dc8764 0%, #d47d5a 100%);
+
+    --ok: #8fb79a;
+    --wait: #d6aa5c;
+    --danger: #e08a78;
+
+    --done-bg: #24302a; --done-line: #6f9578;
+    --todo-bg: #352d1d; --todo-line: #b8913f;
+    --wait-bg: #1f2a36; --wait-line: #8aa4c2;
+    --fail-bg: #3a2621; --fail-line: #d9825f;
+    --trunk: #4d473f;
+    --pool-1: #6fa3e8; --pool-2: #e09464; --pool-3: #62c09c; --pool-4: #ad8ce0;
+
+    --shadow-1: 0 1px 2px rgba(0, 0, 0, .25);
+    --shadow-2: 0 6px 18px rgba(0, 0, 0, .28);
+    --shadow-3: 0 20px 54px rgba(0, 0, 0, .45);
+  }
+}

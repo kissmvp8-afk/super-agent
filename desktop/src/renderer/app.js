@@ -71,6 +71,18 @@
   const shares = new Map();  // module index -> the desensitized preview being reviewed, or the result of sharing
 
   const show = (el, yes) => { el.hidden = !yes; };
+  // Pages, side panels, drawers and the code view leave the way they arrive: a class plays the leaving animation (water.css),
+  // then the element is hidden. Showing it again at any moment cancels the leaving. No animation when the system asks for less motion.
+  const LEAVE_MS = 300;
+  const calm = () => window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const glide = (node, yes) => {
+    clearTimeout(node.leaveTimer);
+    if (yes) { node.classList.remove('leaving'); node.hidden = false; return; }
+    if (node.hidden) { node.classList.remove('leaving'); return; }
+    if (calm()) { node.classList.remove('leaving'); node.hidden = true; return; }
+    node.classList.add('leaving');
+    node.leaveTimer = setTimeout(() => { node.classList.remove('leaving'); node.hidden = true; }, LEAVE_MS);
+  };
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
   const plainError = error => String(error && error.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
   const chosen = () => state.providers.filter(p => p.chosen);
@@ -100,18 +112,18 @@
   }
 
   function renderMain() {
-    show(ui.welcome, !state.project);
-    show(ui.chat, Boolean(state.project) && !current);
-    show(ui.outline, Boolean(state.project) && Boolean(current));
+    glide(ui.welcome, !state.project);
+    glide(ui.chat, Boolean(state.project) && !current);
+    glide(ui.outline, Boolean(state.project) && Boolean(current));
     renderSides();
   }
 
   function renderSides() {
-    show(ui.sideLeft, leftOpen);
+    glide(ui.sideLeft, leftOpen);
     ui.leftToggle.setAttribute('aria-expanded', String(leftOpen));
     ui.project.setAttribute('aria-expanded', String(leftOpen));
     const hasTree = Boolean(treeFor);
-    show(ui.sideRight, rightOpen && hasTree);
+    glide(ui.sideRight, rightOpen && hasTree);
     show(ui.rightToggle, hasTree && !rightOpen);
     show(ui.tree, hasTree);
     show(ui.sideTreeEmpty, !hasTree);
@@ -201,9 +213,11 @@
     catch (error) { ui.projectsError.textContent = plainError(error); }
   }
 
+  const seenMessages = new Set();   // only a message that is new rises in; redrawing the list must not replay it (no flicker)
   function renderMessages(items) {
     ui.messages.replaceChildren(...items.map(item => {
-      const li = el('li', 'message');
+      const li = el('li', 'message' + (seenMessages.has(item.id) ? '' : ' fresh'));
+      seenMessages.add(item.id);
       li.dataset.id = item.id;
       const o = item.outline || { versions: 0, approved: false };
       const w = item.work;
@@ -889,7 +903,7 @@
   function whoLabel(job) { return nameOf(job.provider) + '（' + modelLabel(job.provider, job.model) + '）'; }
 
   async function openHelpers() {
-    show(ui.helpers, true);
+    glide(ui.helpers, true);
     state = await api.state();
     picked = new Set(chosen().map(p => p.id));
     detected = null;
@@ -976,14 +990,14 @@
   ui.closeTerminal.addEventListener('click', closeTerminal);
   ui.helpersButton.addEventListener('click', openHelpers);
   ui.connectNow.addEventListener('click', openHelpers);
-  ui.helpersClose.addEventListener('click', async () => { await closeTerminal(); show(ui.helpers, false); await refresh(); });
+  ui.helpersClose.addEventListener('click', async () => { await closeTerminal(); glide(ui.helpers, false); await refresh(); });
 
   // ---- 授权记录: what the user approved, the habits learned from them, the red lines and the quota throttle --------------------------
   // The page can only take things back (or ask the app to widen a habit, which the app confirms in its own dialog); it never grants.
   const DECISION_WORDS = { approved: '同意', denied: '拒绝', auto: '自动放行', revoked: '撤销' };
   let permitsView = null;
   async function openPermits() {
-    show(ui.permits, true);
+    glide(ui.permits, true);
     await loadPermits();
   }
   async function loadPermits() {
@@ -1060,8 +1074,23 @@
     ui.permitsBody.replaceChildren(...parts);
   }
   ui.permitsButton.addEventListener('click', openPermits);
-  ui.permitsClose.addEventListener('click', () => show(ui.permits, false));
+  ui.permitsClose.addEventListener('click', () => glide(ui.permits, false));
   api.onPermitsChanged(() => { if (!ui.permits.hidden) loadPermits(); });
+
+  // A soft veil behind an open drawer: clicking beside the drawer closes it, and so does Esc (also for the code view).
+  // Esc inside the AI's own terminal stays with the terminal.
+  const scrim = $('scrim');
+  const openDrawer = () => [ui.helpers, ui.permits].find(d => !d.hidden && !d.classList.contains('leaving'));
+  const syncScrim = () => glide(scrim, Boolean(openDrawer()));
+  for (const d of [ui.helpers, ui.permits]) new MutationObserver(syncScrim).observe(d, { attributes: true, attributeFilter: ['hidden', 'class'] });
+  scrim.addEventListener('click', () => { const d = openDrawer(); if (d) (d === ui.helpers ? ui.helpersClose : ui.permitsClose).click(); });
+  document.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
+    if (event.target && event.target.closest && event.target.closest('.terminal')) return;
+    if (!code.view.hidden && !code.view.classList.contains('leaving')) { code.close.click(); return; }
+    const d = openDrawer();
+    if (d) (d === ui.helpers ? ui.helpersClose : ui.permitsClose).click();
+  });
 
   // ---- the outline (docs/desktop-planning-design.md) ---------------------------------------------------------------------------
   const CHECKS = { auto: '自动检查', screenshot: '截图给你看', person: '需要你亲自试' };
@@ -1510,39 +1539,13 @@
     ui.tree.replaceChildren(root, rows, legend, el('div', 'note tree-tip', '点一个模块，在中间看它的详情'));
   }
 
-  function renderDetail() {
-    const m = selected === null ? null : workState.modules[selected];
-    show(ui.detail, Boolean(m));
-    if (!m) return;
-    // A module waiting for the user is shown as the decision it is: big, what to decide first, the background after.
-    const deciding = m.state === 'accepting' || m.state === 'failed';
-    ui.detail.classList.toggle('decision', deciding);
-    const parts = [];
-    if (deciding) parts.push(el('div', 'decision-banner', m.state === 'accepting' ? '需要你决定：验收这个模块' : '需要你决定：这个模块没做成'));
-    const head = el('h3', null, '模块 ' + (m.index + 1) + '：' + m.name);
-    parts.push(head, el('div', 'text', m.what),
-      el('div', 'who-does', '开工时分给：' + whoLabel(m.dispatch.write) + (m.roles && m.roles.write ? '（按角色「' + m.roles.write + '」）' : '') +
-        ' 写，' + whoLabel(m.dispatch.review) + (m.roles && m.roles.review ? '（按角色「' + m.roles.review + '」）' : '') + ' 检查'),
-      ...(m.folder ? [el('div', 'folder', '文件夹：modules/' + m.folder + '/')] : []),
-      ...(m.after && m.after.length ? [el('div', 'after', '要等「' + m.after.join('」「') + '」先做完')] : []),
-      ...(!m.done && m.waiting_for && m.waiting_for.length ? [el('div', 'note', '现在在等「' + m.waiting_for.join('」「') + '」做完，做完后自动接着做。')] : []),
-      ...(m.extras && m.extras.length ? [el('div', 'who-does', '新岗位：' + m.extras.map(x => '「' + x.name + '」' + (x.kind === 'act' ? '补充' : '也检查') +
-        '（' + whoLabel(x) + '）').join('，'))] : []),
-      el('div', 'note', '现在：' + (m.stage || (m.working ? '正在做' : m.plain)) + (m.round > 1 ? ' · 第 ' + m.round + ' 轮' : '')));
-    if (m.state === 'failed') {
-      const box = el('div', 'form');
-      const note = document.createElement('textarea');
-      note.rows = 2;
-      note.placeholder = '想对写代码的 AI 补充点什么？（可以不填）';
-      box.append(el('div', 'warning', m.reason || '需要你看一下'), note,
-        button('再试一次', 'primary', () => act(() => api.retryModule(current.id, m.index, note.value))));
-      parts.push(box);
-    }
-    const dev = developmentDetails(m);
-    if (!deciding) parts.push(dev);
-    parts.push(el('div', 'tag', '验收标准'));
+  // When a module waits for the user, the card shows only what to do: the pending checks, each with how to try it and two buttons.
+  // Everything else (who does it, folders, every check, the parts, the history) folds into 「更多细节」, which stays open once opened.
+  let moreOpen = false;
+  function criteriaList(m, only) {
     const crit = el('ul', 'crit accept');
     for (const c of m.criteria) {
+      if (only && !only(c)) continue;
       const li = el('li');
       li.dataset.criterion = String(c.index);
       li.append(el('span', null, c.index + '. ' + c.text), el('span', 'how', CHECKS[c.check]));
@@ -1554,22 +1557,58 @@
       } else if (c.result === 'pending') {
         li.append(el('span', 'result wait', '等你验收'));
         if (c.evidence) li.append(el('div', 'evidence', '怎么试：' + c.evidence));
+        // 通过 is one click; 不通过 first opens a box for the reason, the second click sends it.
         const why = document.createElement('input');
-        why.placeholder = '不行的话，说一下哪里不行';
+        why.placeholder = '哪里不行？说一句就好';
+        why.maxLength = 500;
+        why.hidden = true;
         const row = el('div', 'decide');
-        row.append(button('通过', 'primary', () => act(() => api.decide(current.id, m.index, c.index, true))), why,
-          button('不通过', 'secondary', () => act(() => api.decide(current.id, m.index, c.index, false, why.value))));
+        const no = button('不通过', 'secondary', () => {
+          if (why.hidden) { why.hidden = false; why.focus(); return; }
+          act(() => api.decide(current.id, m.index, c.index, false, why.value));
+        });
+        why.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.isComposing) no.click(); });
+        row.append(button('通过', 'primary', () => act(() => api.decide(current.id, m.index, c.index, true))), no, why);
         li.append(row);
       } else {
         li.append(el('span', 'result none', '还没检查'));
       }
       crit.append(li);
     }
-    parts.push(crit);
-    if (deciding) parts.push(dev);
+    return crit;
+  }
+
+  function renderDetail() {
+    const m = selected === null ? null : workState.modules[selected];
+    show(ui.detail, Boolean(m));
+    if (!m) return;
+    const deciding = m.state === 'accepting' || m.state === 'failed';
+    ui.detail.classList.toggle('decision', deciding);
+    const parts = [];
+    if (deciding) parts.push(el('div', 'decision-banner', m.state === 'accepting' ? '需要你决定：验收这个模块' : '需要你决定：这个模块没做成'));
+    parts.push(el('h3', null, '模块 ' + (m.index + 1) + '：' + m.name), el('div', 'text', m.what));
+    const facts = [
+      el('div', 'who-does', '开工时分给：' + whoLabel(m.dispatch.write) + (m.roles && m.roles.write ? '（按角色「' + m.roles.write + '」）' : '') +
+        ' 写，' + whoLabel(m.dispatch.review) + (m.roles && m.roles.review ? '（按角色「' + m.roles.review + '」）' : '') + ' 检查'),
+      ...(m.folder ? [el('div', 'folder', '文件夹：modules/' + m.folder + '/')] : []),
+      ...(m.after && m.after.length ? [el('div', 'after', '要等「' + m.after.join('」「') + '」先做完')] : []),
+      ...(!m.done && m.waiting_for && m.waiting_for.length ? [el('div', 'note', '现在在等「' + m.waiting_for.join('」「') + '」做完，做完后自动接着做。')] : []),
+      ...(m.extras && m.extras.length ? [el('div', 'who-does', '新岗位：' + m.extras.map(x => '「' + x.name + '」' + (x.kind === 'act' ? '补充' : '也检查') +
+        '（' + whoLabel(x) + '）').join('，'))] : []),
+      el('div', 'note', '现在：' + (m.stage || (m.working ? '正在做' : m.plain)) + (m.round > 1 ? ' · 第 ' + m.round + ' 轮' : ''))];
+    let retry = null;
+    if (m.state === 'failed') {
+      retry = el('div', 'form');
+      const note = document.createElement('textarea');
+      note.rows = 2;
+      note.placeholder = '想对写代码的 AI 补充点什么？（可以不填）';
+      retry.append(el('div', 'warning', m.reason || '需要你看一下'), note,
+        button('再试一次', 'primary', () => act(() => api.retryModule(current.id, m.index, note.value))));
+    }
+    const dev = developmentDetails(m);
+    let steps = null;
     if (m.steps.length) {
-      parts.push(el('div', 'tag', '过程'));
-      const steps = el('ol', 'steps');
+      steps = el('ol', 'steps');
       for (const st of m.steps) {
         const li = el('li');
         const who = nameOf(st.provider) + ' · ' + modelLabel(st.provider, st.model);
@@ -1579,7 +1618,22 @@
         if (st.summary) li.append(el('div', 'evidence', st.summary));
         steps.append(li);
       }
-      parts.push(steps);
+    }
+    if (deciding) {
+      if (retry) parts.push(retry);
+      const pending = m.criteria.filter(c => c.result === 'pending');
+      if (pending.length) parts.push(criteriaList(m, c => c.result === 'pending'));
+      const passed = m.criteria.filter(c => c.result === 'pass').length;
+      if (passed) parts.push(el('div', 'passed-note', '✓ 另外 ' + passed + ' 条已经检查通过'));
+      const more = document.createElement('details');
+      more.className = 'more';
+      more.open = moreOpen;
+      more.addEventListener('toggle', () => { moreOpen = more.open; });
+      more.append(el('summary', null, '更多细节'), ...facts, el('div', 'tag', '验收标准'), criteriaList(m, c => c.result !== 'pending'), dev,
+        ...(steps ? [el('div', 'tag', '过程'), steps] : []));
+      parts.push(more);
+    } else {
+      parts.push(...facts, dev, el('div', 'tag', '验收标准'), criteriaList(m), ...(steps ? [el('div', 'tag', '过程'), steps] : []));
     }
     if (m.done) parts.push(shareBox(m));
     ui.detail.replaceChildren(...parts);
@@ -1672,7 +1726,7 @@
   }
 
   async function openCode(m, p) {
-    show(code.view, true);
+    glide(code.view, true);
     code.error.textContent = '';
     code.part.textContent = p.name;
     code.file.textContent = p.file + ' · 第 ' + p.start + '–' + p.end + ' 行';
@@ -1690,7 +1744,7 @@
 
   code.tabCode.addEventListener('click', () => { if (codeOpen) renderCode('code'); });
   code.tabDiff.addEventListener('click', () => { if (codeOpen) renderCode('diff'); });
-  code.close.addEventListener('click', () => { show(code.view, false); codeOpen = null; });
+  code.close.addEventListener('click', () => { glide(code.view, false); codeOpen = null; });
   code.editor.addEventListener('click', async () => {
     if (!codeOpen) return;
     try { await api.openInEditor(current.id, codeOpen.module, codeOpen.file, codeOpen.part.start); }
@@ -1758,7 +1812,7 @@
   }
 
   async function openGithub() {
-    show(ui.helpers, true);
+    glide(ui.helpers, true);
     await openTerminal({ id: 'github', name: 'GitHub', method: 'login' }, 'connect');
     ui.tip.textContent = '在下面的窗口里按提示登录 GitHub（会打开浏览器）。登录好了关掉这个窗口就行。';
     show(ui.done, false);
