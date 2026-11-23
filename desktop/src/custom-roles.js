@@ -1,0 +1,168 @@
+'use strict';
+// The user's own roles (docs/desktop-roles.md): a name, a short description (what the planning AI reads to pick a role for a module),
+// which steps it is for (做规划 / 写代码 / 检查代码), the user's own requirements for those steps, and optionally which AI and model
+// does a step with this role. Kept on this computer in <userData>/custom-roles.json. A role only adds requirements to the app's fixed
+// instructions; it never replaces them (super_agent/local_planner.py, super_agent/local_work.py), so a wrong or copied prompt cannot
+// make an AI step outside its module, change files while checking or skip the start approval.
+//
+// Files: a role is exported to and imported from a small text file (.md):
+//   ---
+//   name: 前端设计师
+//   summary: 做页面：无障碍、配色统一
+//   steps: 写代码, 检查代码
+//   ai: claude/opus          (optional; "claude" alone = its default model)
+//   ---
+//   the requirements, as many lines as needed
+// A file without the header is taken as the requirements alone; the user fills in the rest before saving.
+
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const PROVIDERS = ['claude', 'codex', 'gemini', 'kimi', 'grok', 'deepseek', 'glm'];
+const STEPS = ['plan', 'write', 'review'];
+const STEP_WORDS = { plan: '做规划', write: '写代码', review: '检查代码' };
+const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$/;           // the same rule as super_agent/outline_plans.py
+const OPENCODE_PREFIX = { deepseek: 'deepseek/', glm: 'zhipuai/' };
+const ROLE_ID = /^r-[0-9a-f]{16}$/;
+const LIMITS = { name: 60, summary: 300, prompt: 4000 };
+const MAX_ROLES = 10;
+const MAX_FILE = 64 * 1024;
+
+class RoleError extends Error {}
+
+function text(value, limit, what, allowEmpty = false) {
+  if (typeof value !== 'string') throw new RoleError(what + '必须是文字');
+  const v = value.replace(/\r\n?/g, '\n').trim();
+  if (!v && !allowEmpty) throw new RoleError(what + '不能是空的');
+  if (v.length > limit) throw new RoleError(what + '太长了（最多 ' + limit + ' 个字）');
+  if (/[\u0000-\u0008\u000b-\u001f\u007f]/.test(v)) throw new RoleError(what + '里有不能显示的字符');
+  return v;
+}
+
+function ai(value) {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== 'object' || !PROVIDERS.includes(value.provider)) throw new RoleError('指定的 AI 不对');
+  const model = value.model === undefined || value.model === '' ? null : value.model;
+  if (model !== null) {
+    if (typeof model !== 'string' || !MODEL.test(model)) throw new RoleError('模型名称只能用字母、数字和 . _ : / -，不能有空格');
+    const prefix = OPENCODE_PREFIX[value.provider];
+    if (prefix && !model.startsWith(prefix)) throw new RoleError('这一家的模型名称要以 ' + prefix + ' 开头');
+  }
+  return { provider: value.provider, model };
+}
+
+// The role in its one shape, with its id: the first 16 hex digits of the sha256 of its content, so the same role has the same id on
+// every computer (and a changed role is a new one; outlines keep the copy they were approved with).
+function normalize(input) {
+  if (!input || typeof input !== 'object') throw new RoleError('角色写得不对');
+  const steps = Array.isArray(input.steps) ? STEPS.filter(s => input.steps.includes(s)) : [];
+  if (!steps.length || input.steps.length !== steps.length) throw new RoleError('请选这个角色用在哪些步骤（做规划、写代码、检查代码）');
+  const role = {
+    name: text(input.name, LIMITS.name, '角色名称'), summary: text(input.summary, LIMITS.summary, '角色说明'), steps,
+    prompt: text(input.prompt, LIMITS.prompt, '角色的要求'), ai: ai(input.ai),
+  };
+  return { id: idOf(role), ...role };
+}
+
+function idOf(role) {
+  const canonical = JSON.stringify({ ai: role.ai && { model: role.ai.model, provider: role.ai.provider }, name: role.name,
+    prompt: role.prompt, steps: role.steps, summary: role.summary });
+  return 'r-' + crypto.createHash('sha256').update(canonical, 'utf8').digest('hex').slice(0, 16);
+}
+
+// ---- files --------------------------------------------------------------------------------------------------------------------
+function format(role) {
+  const lines = ['---', 'name: ' + role.name, 'summary: ' + role.summary.replace(/\n/g, ' '),
+    'steps: ' + role.steps.map(s => STEP_WORDS[s]).join(', ')];
+  if (role.ai) lines.push('ai: ' + role.ai.provider + (role.ai.model ? '/' + role.ai.model : ''));
+  return lines.concat('---', role.prompt, '').join('\n');
+}
+
+const STEP_NAMES = { plan: 'plan', write: 'write', review: 'review', 做规划: 'plan', 规划: 'plan', 写代码: 'write', 写: 'write',
+  检查代码: 'review', 检查: 'review' };
+
+// A file's content as a draft for the page to show (never saved without the user): {name, summary, steps, prompt, ai}.
+function parse(content, fileName = '') {
+  if (typeof content !== 'string' || content.length > MAX_FILE) throw new RoleError('文件太大了');
+  const body = content.replace(/^﻿/, '').replace(/\r\n?/g, '\n');
+  const draft = { name: path.basename(fileName).replace(/\.(role\.)?(md|txt)$/i, '').slice(0, LIMITS.name), summary: '', steps: [],
+    prompt: body.trim(), ai: null };
+  const header = /^---\n([\s\S]*?)\n---\n?([\s\S]*)$/.exec(body);
+  if (!header) return draft;
+  draft.prompt = header[2].trim();
+  for (const line of header[1].split('\n')) {
+    const m = /^\s*([a-z]+)\s*:\s*(.*?)\s*$/.exec(line);
+    if (!m) { if (line.trim()) throw new RoleError('文件开头的设置看不懂：' + line.trim().slice(0, 40)); continue; }
+    const [, key, value] = m;
+    if (key === 'name') draft.name = value;
+    else if (key === 'summary') draft.summary = value;
+    else if (key === 'steps') {
+      draft.steps = [];
+      for (const word of value.split(/[,，、\s]+/).filter(Boolean)) {
+        if (!STEP_NAMES[word]) throw new RoleError('不认识的步骤：' + word);
+        if (!draft.steps.includes(STEP_NAMES[word])) draft.steps.push(STEP_NAMES[word]);
+      }
+    } else if (key === 'ai') {
+      if (!value || value === '无' || value === 'none') { draft.ai = null; continue; }
+      const at = value.indexOf('/');
+      draft.ai = ai({ provider: at < 0 ? value : value.slice(0, at), model: at < 0 ? null : value.slice(at + 1) });
+    } else throw new RoleError('不认识的设置：' + key);
+  }
+  return draft;
+}
+
+// ---- the store ------------------------------------------------------------------------------------------------------------------
+class RoleStore {
+  constructor(file) {
+    this.file = file;
+    this.roles = load(file);
+  }
+
+  list() { return this.roles.map(r => ({ ...r, ai: r.ai && { ...r.ai }, steps: [...r.steps] })); }
+
+  get(id) { return this.list().find(r => r.id === id) || null; }
+
+  // Save a new role, or a changed one in place of `replaces` (its id changes with its content). Returns the saved role.
+  save(input, replaces = null) {
+    const role = normalize(input);
+    const others = this.roles.filter(r => r.id !== replaces && r.id !== role.id);
+    if (others.some(r => r.name === role.name)) throw new RoleError('已经有一个叫“' + role.name + '”的角色了');
+    if (others.length >= MAX_ROLES) throw new RoleError('最多 ' + MAX_ROLES + ' 个角色，请先删掉一个');
+    const at = this.roles.findIndex(r => r.id === replaces);
+    const next = [...others];
+    next.splice(at < 0 ? next.length : Math.min(at, next.length), 0, role);
+    this.roles = next;
+    this._write();
+    return { ...role };
+  }
+
+  remove(id) {
+    const before = this.roles.length;
+    this.roles = this.roles.filter(r => r.id !== id);
+    if (this.roles.length !== before) this._write();
+    return before !== this.roles.length;
+  }
+
+  _write() {
+    fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(this.file + '.new', JSON.stringify(this.roles, null, 2), { mode: 0o600 });
+    fs.renameSync(this.file + '.new', this.file);
+  }
+}
+
+function load(file) {
+  let raw;
+  try { raw = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return []; }
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  for (const item of raw.slice(0, MAX_ROLES)) {
+    try {
+      const role = normalize(item);
+      if (!out.some(r => r.id === role.id || r.name === role.name)) out.push(role);
+    } catch { /* a damaged entry is left out */ }
+  }
+  return out;
+}
+
+module.exports = { RoleStore, RoleError, normalize, parse, format, idOf, STEPS, STEP_WORDS, ROLE_ID, MAX_ROLES, LIMITS };

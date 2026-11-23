@@ -98,6 +98,31 @@ main { flex: 1; display: flex; min-height: 0; }
 .role .label { font-weight: 600; }
 .role select { border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; background: var(--panel); color: var(--text); font: inherit; }
 .role .why { grid-column: 2; color: var(--muted); font-size: 12px; }
+.plan-role { display: grid; grid-template-columns: 90px 1fr; gap: 12px; align-items: center; margin-top: 10px; }
+.plan-role .label { font-weight: 600; font-size: 13px; }
+.plan-role select { border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; background: var(--panel); color: var(--text); font: inherit; min-width: 0; }
+.custom-role-list { list-style: none; margin: 0 0 10px; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.custom-role { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; }
+.custom-role-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.custom-role .name { font-weight: 600; margin-right: 4px; }
+.custom-role .sub { color: var(--muted); font-size: 13px; word-break: break-word; }
+.custom-role .note { color: var(--muted); font-size: 12px; }
+.custom-role .actions { display: flex; gap: 12px; justify-content: flex-end; }
+.pill.role-step { color: var(--accent); }
+.custom-role-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.role-form { display: flex; flex-direction: column; gap: 8px; }
+.role-form textarea { border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; background: var(--bg); color: var(--text); font: inherit; resize: vertical; }
+.role-form .actions { display: flex; gap: 8px; justify-content: flex-end; }
+.role-steps { display: flex; gap: 14px; flex-wrap: wrap; }
+.role-steps .check { display: flex; align-items: center; gap: 4px; font-size: 14px; }
+#custom-role-form { margin-bottom: 10px; }
+.custom-role .share { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.custom-role .share .actions { justify-content: flex-end; }
+.public-roles { margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+.public-role { display: flex; gap: 10px; align-items: center; justify-content: space-between; border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; }
+.public-role .who { min-width: 0; display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; }
+.public-role .name { font-weight: 600; }
+.public-role .sub { flex-basis: 100%; color: var(--muted); font-size: 13px; }
 .small { padding: 4px 12px; font-size: 13px; }
 .summary { margin: 0; }
 .helper .who { min-width: 0; }

@@ -12,10 +12,12 @@ Methods (all of them record or read; none runs an AI, claims, sends or writes a 
     request.submit {folder, text}  -> records one development request as pending in the command inbox
     request.list   {folder}        -> the requests of that project folder, oldest first, each with its outline status
     outline.state  {folder, request}                      -> latest outline version, version count, second opinion, approval
-    outline.prompt {folder, request, kind, agents, candidates[, note]} -> the prompt for the planning AI (kind: draft, revise,
-                                                     critique); agents: the AIs it may hand modules to; candidates: modules to reuse
-    outline.store  {folder, request, kind, provider, output, agents, candidates} -> parse the AI's answer (checked against the
-                                                     same lists); a new version, or a second opinion
+    outline.prompt {folder, request, kind, agents, candidates[, roles, plan_role, note]} -> the prompt for the planning AI (kind:
+                                                     draft, revise, critique); agents: the AIs it may hand modules to; candidates:
+                                                     modules to reuse; roles: the user's roles it may give modules; plan_role: the
+                                                     user's role for planning itself
+    outline.store  {folder, request, kind, provider, output, agents, candidates[, roles]} -> parse the AI's answer (checked
+                                                     against the same lists); a new version, or a second opinion
     outline.edit   {folder, request, outline}             -> the user's own edit as a new version
     outline.approve {folder, request, version, digest}    -> freeze exactly that version (docs/desktop-planning-design.md)
     work.state  {folder, request}           -> the modules, their steps and acceptance, the grant (super_agent/local_work.py)
@@ -37,7 +39,7 @@ from . import __version__
 from . import local_planner
 from .local_channel import LocalChannel, LocalChannelError
 from .local_work import WorkLedger
-from .outline_plans import OutlineError, OutlineLedger
+from .outline_plans import MAX_ROLES, OutlineError, OutlineLedger
 
 MAX_LINE = 256 * 1024
 GENERIC_ERROR = '出了点问题，请重试；如果一直这样，请重启软件'
@@ -93,6 +95,17 @@ class _ledger:
         self.ledger.close()
 
 
+def _offered(params, outline=None):
+    """The user's roles offered to the planning AI (params 'roles'), plus, when revising, the copies in the current outline (a role
+    the user has since changed or deleted stays usable for the modules that already have it)."""
+    offered = local_planner.offered_roles(params.get('roles'))
+    ids = {r['id'] for r in offered}
+    kept = [r for r in (outline or {}).get('roles', []) if r['id'] not in ids]
+    if len(offered) + len(kept) > MAX_ROLES:
+        raise OutlineError('角色太多了（最多 %d 个）' % MAX_ROLES)
+    return offered + kept
+
+
 def _outline(channel, method, params):
     folder = params.get('folder')
     request = channel.request(folder, params.get('request'))
@@ -103,7 +116,8 @@ def _outline(channel, method, params):
             kind = params.get('kind')
             if kind == 'draft':
                 agents, candidates = local_planner.context(params.get('agents'), params.get('candidates'))
-                return {'prompt': local_planner.draft_prompt(request['text'], folder, agents, candidates)}
+                return {'prompt': local_planner.draft_prompt(request['text'], folder, agents, candidates, _offered(params),
+                                                             local_planner.planning_role(params.get('plan_role')))}
             latest = ledger.version(request['id'])
             if latest is None:
                 raise OutlineError('还没有大纲')
@@ -112,7 +126,9 @@ def _outline(channel, method, params):
                 if type(note) is not str or len(note) > 2000:
                     raise OutlineError('补充的话太长了（最多 2000 个字）')
                 agents, candidates = local_planner.context(params.get('agents'), params.get('candidates'))
-                return {'prompt': local_planner.revise_prompt(request['text'], folder, latest['outline'], agents, candidates, note),
+                return {'prompt': local_planner.revise_prompt(request['text'], folder, latest['outline'], agents, candidates, note,
+                                                              _offered(params, latest['outline']),
+                                                              local_planner.planning_role(params.get('plan_role'))),
                         'version': latest['version']}
             if kind == 'critique':
                 return {'prompt': local_planner.critique_prompt(request['text'], latest['outline']), 'version': latest['version']}
@@ -123,7 +139,9 @@ def _outline(channel, method, params):
                 raise OutlineError('不支持的操作')
             if kind in ('draft', 'revise'):
                 agents, candidates = local_planner.context(params.get('agents'), params.get('candidates'))
-                outline = local_planner.check_against(local_planner.parse_outline(output), agents, candidates)
+                latest = ledger.version(request['id']) if kind == 'revise' else None
+                offered = _offered(params, latest['outline'] if latest else None)
+                outline = local_planner.check_against(local_planner.parse_outline(output, offered), agents, candidates)
                 return ledger.add_version(request['id'], outline, author='ai', provider=provider)
             if kind == 'critique':
                 version = params.get('version')

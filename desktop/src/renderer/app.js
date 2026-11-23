@@ -23,8 +23,15 @@
     work: $('work'), workClosing: $('work-closing'), workStatus: $('work-status'), workLog: $('work-log'), tree: $('tree'),
     detail: $('module-detail'), outlineToggle: $('outline-toggle'),
     techBox: $('tech-box'), techToggle: $('tech-toggle'), techBody: $('tech-body'),
+    planRole: $('plan-role'), planRoleSelect: $('plan-role-select'), customStep: $('custom-roles-step'),
+    customList: $('custom-role-list'), customForm: $('custom-role-form'), customNew: $('custom-role-new'),
+    customImport: $('custom-role-import'), customError: $('custom-role-error'), customPublic: $('custom-role-public'),
+    publicRoles: $('public-roles'),
   };
-  let state = { project: null, providers: [], roles: [], recommendation: {}, keychain: false };
+  let state = { project: null, providers: [], roles: [], recommendation: {}, keychain: false, customRoles: [], planRole: null };
+  let roleDraft = null;      // the role being written or changed in ④: {draft, replaces}
+  const roleShares = new Map();   // role id -> {busy} | {preview} | {error} | {url}: sharing a role
+  let publicRoles = null;    // the roles other people shared (public library), when the user asked to see them
   let detected = null;
   let picked = new Set();
   let editing = false;
@@ -276,7 +283,188 @@
     renderChoices();
     renderHelpers();
     renderRoles();
+    renderCustomRoles();
   }
+
+  // ---- ④ the user's own roles (desktop/src/custom-roles.js) -----------------------------------------------------------------
+  const STEP_NAMES = { plan: '做规划', write: '写代码', review: '检查代码' };
+
+  function aiWords(job) {
+    return job ? nameOf(job.provider) + '（' + (job.model === null ? '默认模型' : job.model) + '）' : '由做规划的 AI 分配';
+  }
+
+  function renderCustomRoles() {
+    show(ui.customStep, chosen().length > 0);
+    const planners = state.customRoles.filter(r => r.steps.includes('plan'));
+    show(ui.planRole, planners.length > 0);
+    ui.planRoleSelect.replaceChildren(new Option('不用角色', ''), ...planners.map(r => new Option(r.name, r.id, false, r.id === state.planRole)));
+    ui.customList.replaceChildren(...state.customRoles.map(r => {
+      const li = el('li', 'custom-role');
+      li.dataset.role = r.id;
+      const head = el('div', 'custom-role-head');
+      head.append(el('span', 'name', r.name), ...r.steps.map(step => el('span', 'pill role-step', STEP_NAMES[step])));
+      const actions = el('div', 'actions');
+      actions.append(link('改', () => { roleDraft = { draft: { ...r }, replaces: r.id }; renderCustomRoles(); }),
+        link('导出', () => customAction(() => api.exportRole(r.id))),
+        link('分享', () => shareRole(r.id)),
+        link('删除', () => customAction(async () => { state = await api.removeRole(r.id); })));
+      li.append(head, el('div', 'sub', r.summary), el('div', 'note', '谁来做：' + aiWords(r.ai)), actions);
+      if (roleShares.has(r.id)) li.append(roleShareBox(r.id));
+      return li;
+    }));
+    if (!state.customRoles.length) ui.customList.replaceChildren(el('li', 'muted', '还没有角色。'));
+    show(ui.customForm, Boolean(roleDraft));
+    ui.customForm.replaceChildren(...(roleDraft ? [roleForm(roleDraft.draft, roleDraft.replaces)] : []));
+    show(ui.publicRoles, Boolean(publicRoles));
+    if (publicRoles) ui.publicRoles.replaceChildren(...publicRoleList());
+  }
+
+  async function shareRole(id) {
+    roleShares.set(id, { busy: true });
+    renderCustomRoles();
+    try { roleShares.set(id, { preview: await api.shareRolePrepare(id) }); }
+    catch (error) { roleShares.set(id, { error: plainError(error) }); }
+    renderCustomRoles();
+  }
+
+  // Before a role is shared: what will be public (after desensitizing), what was replaced, and the user's own check.
+  function roleShareBox(id) {
+    const box = el('div', 'share');
+    const st = roleShares.get(id);
+    if (st.busy) { box.append(el('div', 'note', '正在脱敏：先自动去掉密钥、密码、联系方式，再请 AI 找出业务信息……')); return box; }
+    if (st.error) { box.append(el('div', 'error', st.error), link('关闭', () => { roleShares.delete(id); renderCustomRoles(); })); return box; }
+    if (st.url) { box.append(el('div', 'note', '已提交，等仓库主人审核：'), link(st.url, () => api.openLink(st.url))); return box; }
+    const v = st.preview;
+    box.append(el('div', 'tag', '分享前请看一下（这是脱敏后的内容，就是会公开的内容；“由谁来做”不分享）'));
+    const report = el('ul', 'share-report');
+    const words = { 'name.txt': '名称', 'summary.txt': '说明', 'prompt.md': '要求' };
+    for (const r of v.redactions) report.append(el('li', null, words[r.file] + '：' + r.count + ' 处' + r.kind + '已替换'));
+    if (v.ai.done) for (const it of v.ai.items) report.append(el('li', null, words[it.file] + '：' + it.why + '（' + v.ai.provider + ' 找出并替换）'));
+    else report.append(el('li', 'vague', v.ai.error ? 'AI 脱敏检查没完成：' + v.ai.error + '。只做了自动检查，请自己多看一下。' : '没有可用的 AI 做脱敏检查，只做了自动检查。'));
+    if (!report.children.length) report.append(el('li', null, '没有发现需要隐藏的内容。'));
+    box.append(report, el('div', 'name', v.role.name), el('div', 'sub', v.role.summary), el('pre', 'tech-text', v.role.prompt));
+    if (v.blocked.length) {
+      box.append(el('div', 'error', '里面还有像密钥或密码的内容，不能分享。'), link('关闭', () => { roleShares.delete(id); renderCustomRoles(); }));
+      return box;
+    }
+    const agree = document.createElement('input');
+    agree.type = 'checkbox';
+    const agreeLabel = el('label', 'agree');
+    agreeLabel.append(agree, document.createTextNode(' 我看过了，里面没有不该公开的东西'));
+    const send = button('提交到公共库', 'primary small', async () => {
+      try {
+        const result = await api.shareRoleUpload(id);
+        if (result.uploaded) roleShares.set(id, { url: result.url });
+      } catch (error) { roleShares.set(id, { ...st, uploadError: plainError(error) }); }
+      renderCustomRoles();
+    }, true);
+    agree.addEventListener('change', () => { send.disabled = !agree.checked; });
+    const cancel = button('先不分享', 'secondary small', () => { roleShares.delete(id); renderCustomRoles(); });
+    const row = el('div', 'actions');
+    row.append(cancel, send);
+    box.append(el('div', 'note', '提交后会变成公共库的一个“合并请求”，仓库主人审核通过后按 MIT 许可证公开。需要先登录 GitHub：'),
+      button('登录 GitHub', 'secondary small', () => openGithub()), agreeLabel, row);
+    if (st.uploadError) box.append(el('div', 'error', st.uploadError));
+    return box;
+  }
+
+  // The roles other people shared: add one to yours (it is then yours to change; it never fixes an AI).
+  function publicRoleList() {
+    const out = [el('div', 'tag', '公共库里的角色（别人分享的，仓库主人审核过）')];
+    if (publicRoles.error) out.push(el('div', 'vague', publicRoles.error + '（显示的是上次下载的）'));
+    if (!publicRoles.roles.length) out.push(el('div', 'muted', '公共库里还没有角色。'));
+    for (const r of publicRoles.roles) {
+      const row = el('div', 'public-role');
+      row.dataset.role = r.id;
+      const text = el('div', 'who');
+      text.append(el('span', 'name', r.name), ...r.steps.map(step => el('span', 'pill role-step', STEP_NAMES[step])), el('div', 'sub', r.summary));
+      row.append(text, r.mine ? el('span', 'note', '已在你的角色里')
+        : button('加到我的角色', 'secondary small', () => customAction(async () => {
+          state = await api.adoptRole(r.id);
+          publicRoles = await api.publicRoles();
+        })));
+      out.push(row);
+    }
+    out.push(link('收起', () => { publicRoles = null; renderCustomRoles(); }));
+    return out;
+  }
+
+  async function customAction(fn) {
+    ui.customError.textContent = '';
+    try {
+      await fn();
+      renderAll();
+    } catch (error) {
+      ui.customError.textContent = plainError(error);
+    }
+  }
+
+  function roleForm(draft, replaces) {
+    const box = el('div', 'role-form');
+    const field = (label, control) => { const wrap = el('label', 'model-pick'); wrap.append(el('span', 'sub', label), control); return wrap; };
+    const name = document.createElement('input');
+    name.maxLength = 60;
+    name.value = draft.name || '';
+    name.placeholder = '例如：前端设计师';
+    const summary = document.createElement('input');
+    summary.maxLength = 300;
+    summary.value = draft.summary || '';
+    summary.placeholder = '一句话说明它适合做什么（做规划的 AI 看这句来挑角色）';
+    const steps = el('div', 'role-steps');
+    const boxes = {};
+    for (const step of ['plan', 'write', 'review']) {
+      const label = el('label', 'check');
+      const box2 = document.createElement('input');
+      box2.type = 'checkbox';
+      box2.checked = (draft.steps || []).includes(step);
+      boxes[step] = box2;
+      label.append(box2, document.createTextNode(' ' + STEP_NAMES[step]));
+      steps.append(label);
+    }
+    const who = document.createElement('select');
+    who.append(new Option('由做规划的 AI 分配', ''));
+    for (const a of agentList.length ? agentList : chosen().map(p => ({ id: p.id, name: p.name, models: [{ model: null, label: '默认模型' }] }))) {
+      for (const m of a.models) who.append(new Option(a.name + '（' + m.label + '）', a.id + '|' + (m.model || '')));
+    }
+    if (draft.ai) {
+      const value = draft.ai.provider + '|' + (draft.ai.model || '');
+      if (![...who.options].some(o => o.value === value)) who.append(new Option(aiWords(draft.ai), value));
+      who.value = value;
+    }
+    const prompt = document.createElement('textarea');
+    prompt.rows = 8;
+    prompt.maxLength = 4000;
+    prompt.value = draft.prompt || '';
+    prompt.placeholder = '你的要求，比如：\n页面要符合无障碍标准（WCAG AA）；\n按钮文字至少 16px；\n配色只用品牌色和灰色。';
+    const read = () => {
+      const [provider, model] = who.value ? who.value.split('|') : [];
+      return { name: name.value, summary: summary.value, prompt: prompt.value,
+        steps: Object.keys(boxes).filter(k => boxes[k].checked), ai: provider ? { provider, model: model || null } : null };
+    };
+    const save = el('button', 'primary small', '保存');
+    save.addEventListener('click', () => customAction(async () => {
+      const result = await api.saveRole(read(), replaces);
+      state = result.state;
+      roleDraft = null;
+    }));
+    const cancel = el('button', 'secondary small', '取消');
+    cancel.addEventListener('click', () => { roleDraft = null; ui.customError.textContent = ''; renderCustomRoles(); });
+    const actions = el('div', 'actions');
+    actions.append(cancel, save);
+    box.append(field('名称', name), field('说明', summary), field('用在哪些步骤', steps), field('由谁来做', who), field('要求', prompt), actions);
+    return box;
+  }
+
+  ui.customNew.addEventListener('click', () => {
+    roleDraft = { draft: { name: '', summary: '', steps: ['write'], prompt: '', ai: null }, replaces: null };
+    renderCustomRoles();
+  });
+  ui.customPublic.addEventListener('click', () => customAction(async () => { publicRoles = await api.publicRoles(); }));
+  ui.customImport.addEventListener('click', () => customAction(async () => {
+    const draft = await api.importRole();
+    if (draft) roleDraft = { draft, replaces: null };   // shown in the form; saved only when the user clicks 保存
+  }));
+  ui.planRoleSelect.addEventListener('change', () => customAction(async () => { state = await api.setPlanRole(ui.planRoleSelect.value || null); }));
 
   // ---- who does a module ---------------------------------------------------------------------------------------------------
   function modelLabel(providerId, model) {
@@ -438,12 +626,25 @@
   }
 
   // Who does a module: shown on its card; "改" changes it (a new version of the outline, like any other change).
-  function whoLine(m, index, approved) {
+  // The role a module has for a step: its copy in the outline, or (not saved into the outline yet) the user's own.
+  function roleName(o, id) {
+    if (!id) return null;
+    const role = (o.roles || []).find(r => r.id === id) || state.customRoles.find(r => r.id === id);
+    return role ? role.name : '已删除的角色';
+  }
+
+  function roleWords(o, m, kind) {
+    const name = roleName(o, m.roles && m.roles[kind]);
+    return name ? '（按角色「' + name + '」）' : '';
+  }
+
+  function whoLine(m, index, approved, o) {
     const row = el('div', 'who-does');
     if (!m.dispatch) {
       row.append(el('span', 'vague', '还没分配由谁来做'));
     } else {
-      row.append(document.createTextNode('由谁来做：' + whoLabel(m.dispatch.write) + ' 写，' + whoLabel(m.dispatch.review) + ' 检查'));
+      row.append(document.createTextNode('由谁来做：' + whoLabel(m.dispatch.write) + roleWords(o, m, 'write') + ' 写，' +
+        whoLabel(m.dispatch.review) + roleWords(o, m, 'review') + ' 检查'));
       const missing = [m.dispatch.write, m.dispatch.review].filter(j => !agentList.some(a => a.id === j.provider));
       if (missing.length && !approved) row.append(el('span', 'vague', '（' + nameOf(missing[0].provider) + ' 还没连接）'));
     }
@@ -470,10 +671,40 @@
     const write = pick('写代码', m.dispatch && m.dispatch.write);
     const review = pick('检查', m.dispatch && m.dispatch.review);
     const read = select => { const [provider, model] = select.value.split('|'); return { provider, model: model || null }; };
+    // A role for each step (optional): the outline's copies and the user's own roles meant for that step. A role that fixes its AI
+    // sets that step's AI (and the AI can then not be changed by hand).
+    const known = [...(o.roles || [])];
+    for (const r of state.customRoles) if (!known.some(k => k.id === r.id)) known.push(r);
+    const rolePick = (kind, ai) => {
+      const select = document.createElement('select');
+      select.append(new Option('不用角色', ''));
+      for (const r of known.filter(r => r.steps.includes(kind))) {
+        select.append(new Option(r.name + (r.ai ? '（固定由 ' + aiWords(r.ai) + ' 做）' : ''), r.id, false, Boolean(m.roles && m.roles[kind] === r.id)));
+      }
+      const sync = () => {
+        const role = known.find(r => r.id === select.value);
+        ai.disabled = Boolean(role && role.ai);
+        if (role && role.ai) {
+          const value = role.ai.provider + '|' + (role.ai.model || '');
+          if (![...ai.options].some(x => x.value === value)) ai.append(new Option(aiWords(role.ai), value));
+          ai.value = value;
+        }
+      };
+      select.addEventListener('change', sync);
+      sync();
+      const wrap = el('label', 'model-pick');
+      wrap.append(el('span', 'sub', (kind === 'write' ? '写代码' : '检查') + '的角色'), select);
+      return { wrap, select };
+    };
+    const writeRole = rolePick('write', write.select);
+    const reviewRole = rolePick('review', review.select);
     const save = el('button', 'primary small', '保存');
     save.addEventListener('click', () => {
       const next = clone(o);
       next.modules[index].dispatch = { write: read(write.select), review: read(review.select) };
+      const roles = { write: writeRole.select.value || null, review: reviewRole.select.value || null };
+      if (roles.write || roles.review) next.modules[index].roles = roles;
+      else delete next.modules[index].roles;
       editingWho = null;
       saveOutline(next);
     });
@@ -481,7 +712,7 @@
     cancel.addEventListener('click', () => { editingWho = null; renderOutline(); });
     const actions = el('div', 'actions');
     actions.append(cancel, save);
-    box.append(write.wrap, review.wrap, actions);
+    box.append(write.wrap, review.wrap, ...(known.some(r => r.steps.includes('write') || r.steps.includes('review')) ? [writeRole.wrap, reviewRole.wrap] : []), actions);
     if (!options.length) box.replaceChildren(el('div', 'vague', '还没有连接任何 AI，请先在“AI 助手”里连接'));
     return box;
   }
@@ -600,7 +831,8 @@
     const parts = [];
     const head = el('h3', null, '模块 ' + (m.index + 1) + '：' + m.name);
     parts.push(head, el('div', 'text', m.what),
-      el('div', 'who-does', '开工时分给：' + whoLabel(m.dispatch.write) + ' 写，' + whoLabel(m.dispatch.review) + ' 检查'),
+      el('div', 'who-does', '开工时分给：' + whoLabel(m.dispatch.write) + (m.roles && m.roles.write ? '（按角色「' + m.roles.write + '」）' : '') +
+        ' 写，' + whoLabel(m.dispatch.review) + (m.roles && m.roles.review ? '（按角色「' + m.roles.review + '」）' : '') + ' 检查'),
       ...(m.folder ? [el('div', 'folder', '文件夹：modules/' + m.folder + '/')] : []),
       el('div', 'note', '现在：' + (m.working ? '正在做' : m.plain) + (m.round > 1 ? ' · 第 ' + m.round + ' 轮' : '')));
     if (m.state === 'failed') {
@@ -909,7 +1141,7 @@
       for (const r of m.reuse || []) {
         body.append(el('div', 'reuse', '复用现成模块：' + r.name + '（' + (r.source === 'local' ? '你的模块库' : '公共模块库') + '）—— ' + r.why));
       }
-      body.append(editingWho === index ? whoForm(o, index) : whoLine(m, index, approved));
+      body.append(editingWho === index ? whoForm(o, index) : whoLine(m, index, approved, o));
       cards.push(card);
     });
     if (editingCard === 'new') cards.push(moduleForm(o, o.modules.length));

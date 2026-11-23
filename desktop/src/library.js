@@ -16,6 +16,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { safeRelative } = require('./workspace');
+const customRoles = require('./custom-roles');
 
 const FORMAT = 1;
 const ID = /^m-[0-9a-f]{16}$/;
@@ -24,6 +25,8 @@ const PUBLIC = Object.freeze({ owner: 'kissmvp8-afk', repo: 'Yu-Gong', branch: '
 const RAW = `https://raw.githubusercontent.com/${PUBLIC.owner}/${PUBLIC.repo}/${PUBLIC.branch}/`;
 const INDEX_URL = RAW + 'index.json';
 const PACKAGE_PATH = /^modules\/m-[0-9a-f]{16}\.json$/;
+const ROLE_PATH = /^roles\/r-[0-9a-f]{16}\.json$/;
+const MAX_ROLE_BYTES = 64 * 1024;
 const FETCH_TIMEOUT_MS = 10000;
 const REFRESH_MS = 60 * 60 * 1000;
 
@@ -148,8 +151,40 @@ class LocalLibrary {
   }
 }
 
+// A shared role as the public library keeps it: {format, id, name, summary, steps, prompt, ai: null}; the id is its content's
+// (custom-roles.js idOf). A shared role never fixes an AI: who does it is for each user to choose.
+function validateRole(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || value.format !== FORMAT
+      || Object.keys(value).sort().join() !== 'ai,format,id,name,prompt,steps,summary' || value.ai !== null) {
+    throw new LibraryError('角色文件的格式不对');
+  }
+  let role;
+  try { role = customRoles.normalize(value); } catch (error) { throw new LibraryError('角色文件的格式不对：' + error.message); }
+  if (role.id !== value.id) throw new LibraryError('角色的编号和内容对不上');
+  return role;
+}
+
+function roleFile(role) {
+  const clean = customRoles.normalize({ ...role, ai: null });
+  return { format: FORMAT, ...clean };
+}
+
+function validateRoleIndex(index) {
+  if (index.roles === undefined) return [];   // an index written before roles existed
+  if (!Array.isArray(index.roles) || index.roles.length > 5000) throw new LibraryError('公共模块库的目录格式不对');
+  return index.roles.map(r => {
+    if (!r || typeof r !== 'object' || !customRoles.ROLE_ID.test(r.id) || !ROLE_PATH.test(r.path) || r.path !== 'roles/' + r.id + '.json'
+        || !/^[0-9a-f]{64}$/.test(r.sha256) || !Array.isArray(r.steps) || !r.steps.length || r.steps.some(x => !customRoles.STEPS.includes(x))) {
+      throw new LibraryError('公共模块库的目录格式不对');
+    }
+    return { id: r.id, name: text(r.name, customRoles.LIMITS.name, '角色名称'), summary: text(r.summary, customRoles.LIMITS.summary, '角色说明'),
+      steps: customRoles.STEPS.filter(x => r.steps.includes(x)), path: r.path, sha256: r.sha256, source: 'public' };
+  });
+}
+
 function validateIndex(index) {
   if (!index || index.format !== FORMAT || !Array.isArray(index.modules) || index.modules.length > 5000) throw new LibraryError('公共模块库的目录格式不对');
+  validateRoleIndex(index);
   return index.modules.map(m => {
     if (!m || typeof m !== 'object' || !ID.test(m.id) || !PACKAGE_PATH.test(m.path) || m.path !== 'modules/' + m.id + '.json'
         || !/^[0-9a-f]{64}$/.test(m.sha256) || !Array.isArray(m.tags)) {
@@ -202,6 +237,27 @@ class PublicCatalog {
     try { return validateIndex(JSON.parse(fs.readFileSync(path.join(this.dir, 'index.json'), 'utf8'))); } catch { return []; }
   }
 
+  roles() {
+    try { return validateRoleIndex(JSON.parse(fs.readFileSync(path.join(this.dir, 'index.json'), 'utf8'))); } catch { return []; }
+  }
+
+  // A shared role, downloaded (or cached) and used only if its bytes match the index and its id matches its content.
+  async getRole(id) {
+    const entry = this.roles().find(e => e.id === id);
+    if (!entry) return null;
+    const cached = path.join(this.dir, 'roles', id + '.json');
+    let data = fs.existsSync(cached) ? fs.readFileSync(cached) : null;
+    if (!data || sha256(data) !== entry.sha256) {
+      data = await this.download(RAW + entry.path);
+      if (data.length > MAX_ROLE_BYTES || sha256(data) !== entry.sha256) throw new LibraryError('下载的角色和目录里的校验码对不上，没有使用');
+      fs.mkdirSync(path.dirname(cached), { recursive: true, mode: 0o700 });
+      fs.writeFileSync(cached, data, { mode: 0o600 });
+    }
+    const role = validateRole(JSON.parse(data.toString('utf8')));
+    if (role.id !== id) throw new LibraryError('角色的编号和目录对不上');
+    return role;
+  }
+
   async get(id) {
     const entry = this.list().find(e => e.id === id);
     if (!entry) return null;
@@ -245,4 +301,4 @@ function search(query, entries, limit = 10) {
 }
 
 module.exports = { FORMAT, PUBLIC, INDEX_URL, RAW, LIMITS, LibraryError, LocalLibrary, PublicCatalog, canonical, idOf, packageFromModule,
-  search, sha256, validateIndex, validatePackage };
+  roleFile, search, sha256, validateIndex, validatePackage, validateRole, validateRoleIndex };

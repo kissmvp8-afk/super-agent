@@ -1,6 +1,7 @@
 'use strict';
 // The app's own small settings file (in the app's user-data folder, never in a project): the project folder, which AI services the
-// user has, which ones they said they signed in to, and who does the planning. Never a credential (keys live in secrets.js).
+// user has, which ones they said they signed in to, who does the planning, and which of the user's own roles (custom-roles.js) the
+// planning follows. Never a credential (keys live in secrets.js).
 // Who does each module, with which model, is written in the outline by the planning AI (docs/desktop-planning-design.md).
 
 const fs = require('node:fs');
@@ -8,6 +9,7 @@ const path = require('node:path');
 
 const PROVIDER_IDS = new Set(['claude', 'codex', 'gemini', 'kimi', 'grok', 'deepseek', 'glm']);
 const ROLE_IDS = ['plan', 'write', 'review', 'ui'];
+const CUSTOM_ROLE_ID = /^r-[0-9a-f]{16}$/;
 class Settings {
   constructor(file) {
     this.file = file;
@@ -47,6 +49,14 @@ class Settings {
     this._save();
   }
 
+  get planRole() { return this.value.planRole; }
+
+  setPlanRole(id) {
+    if (id !== null && (typeof id !== 'string' || !CUSTOM_ROLE_ID.test(id))) throw new Error('unknown role');
+    this.value.planRole = id;
+    this._save();
+  }
+
   _save() {
     fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
     const temporary = this.file + '.new';
@@ -67,7 +77,8 @@ function load(file) {
     const chosen = raw.roles && raw.roles[r];
     roles[r] = typeof chosen === 'string' && available.includes(chosen) ? chosen : null;
   }
-  return { project, available, connected, roles };
+  const planRole = typeof raw.planRole === 'string' && CUSTOM_ROLE_ID.test(raw.planRole) ? raw.planRole : null;
+  return { project, available, connected, roles, planRole };
 }
 
 module.exports = { Settings, ROLE_IDS };

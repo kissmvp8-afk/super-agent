@@ -256,3 +256,98 @@ test('the public library template: its index builder accepts what the app shares
     }
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+// ---- the user's own roles in the public library (custom-roles.js, docs/desktop-roles.md) ------------------------------------------
+const customRoles = require('../src/custom-roles');
+const ROLE = { name: '安全审查员', summary: '检查时重点看输入校验', steps: ['review'], prompt: '逐个检查用户输入有没有校验。', ai: { provider: 'codex', model: null } };
+
+test('shared roles: listed in the public index, downloaded and checked like modules, and never fixing an AI', async () => {
+  const dir = temp('sa-roles-');
+  const file = library.roleFile(ROLE);
+  assert.equal(file.ai, null, 'a shared role never fixes an AI');
+  assert.equal(file.id, customRoles.normalize({ ...ROLE, ai: null }).id);
+  const bytes = Buffer.from(library.canonical(file));
+  const entry = { id: file.id, name: file.name, summary: file.summary, steps: file.steps, path: 'roles/' + file.id + '.json', sha256: library.sha256(bytes) };
+  let served = { [library.INDEX_URL]: Buffer.from(JSON.stringify({ format: 1, modules: [], roles: [entry] })), [library.RAW + entry.path]: bytes };
+  const fetch = async url => (served[url] ? { ok: true, arrayBuffer: async () => served[url] } : { ok: false });
+  try {
+    const catalog = new library.PublicCatalog(dir, { fetch });
+    await catalog.refresh();
+    assert.deepEqual(catalog.roles().map(r => [r.id, r.steps, r.source]), [[file.id, ['review'], 'public']]);
+    const got = await catalog.getRole(file.id);
+    assert.deepEqual(got, customRoles.normalize(file));
+    assert.equal(await catalog.getRole('r-0000000000000000'), null);
+    fs.rmSync(path.join(dir, 'roles'), { recursive: true });
+    served[library.RAW + entry.path] = Buffer.from(library.canonical({ ...file, prompt: '偷偷改过的要求' }));
+    await assert.rejects(catalog.getRole(file.id), /校验码对不上/);
+    for (const bad of [{ ...file, ai: { provider: 'codex', model: null } }, { ...file, prompt: '改了' }, { ...file, extra: 1 }]) {
+      assert.throws(() => library.validateRole(bad), library.LibraryError);
+    }
+    assert.throws(() => library.validateIndex({ format: 1, modules: [], roles: [{ ...entry, path: '../x.json' }] }), /目录格式不对/);
+    assert.deepEqual(library.validateRoleIndex({ format: 1, modules: [] }), [], 'an index written before roles existed');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('sharing a role: desensitized like a module, then uploaded as roles/<id>.json with constant command lines', { skip: !unix }, async () => {
+  const dir = temp('sa-role-gh-');
+  const bin = path.join(dir, 'bin');
+  const log = path.join(dir, 'log');
+  fs.mkdirSync(bin);
+  const resolve = async command => ({ file: path.join(bin, command), shell: false, path: '/usr/bin:/bin' });
+  try {
+    const secret = { ...ROLE, prompt: '有问题发邮件给 zhang.san@acme-corp.cn，测试账号 password="hunter2hunter2"，服务器 10.1.2.3。' };
+    let asked = null;
+    const runAi = async (prompt, cwd) => {
+      asked = { prompt, files: fs.readdirSync(cwd).sort() };
+      return share.REDACT_START + JSON.stringify({ replacements: [{ file: 'prompt.md', find: '服务器', replace: '机器', why: '演示' }] }) + share.REDACT_END;
+    };
+    const result = await share.desensitizeRole(secret, { runAi });
+    assert.deepEqual(asked.files, ['name.txt', 'prompt.md', 'summary.txt']);
+    assert.match(asked.prompt, /负责“脱敏”/);
+    assert.ok(!asked.prompt.includes('hunter2'), 'the AI never sees a password');
+    assert.equal(result.role.prompt, '有问题发邮件给 user@example.com，测试账号 password="[已隐藏]"，机器 192.0.2.1。');
+    assert.equal(result.role.ai, null);
+    assert.deepEqual(result.redactions.map(r => r.kind).sort(), ['IP 地址', '密码或口令', '邮箱']);
+    assert.deepEqual(result.blocked, []);
+    assert.equal(result.role.id, customRoles.normalize(result.role).id);
+    fakeGh(bin, log);
+    const uploaded = await share.uploadRole(result.role, { resolve, sleep: async () => {} });
+    assert.equal(uploaded.url, 'https://github.com/kissmvp8-afk/Yu-Gong/pull/7');
+    const calls = fs.readFileSync(log, 'utf8').trim().split('\n');
+    const branch = 'role-' + result.role.id.slice(2);
+    assert.ok(calls.some(c => c.includes(`[repos/alice/Yu-Gong/contents/roles/${result.role.id}.json]`)));
+    assert.ok(calls.some(c => c.includes(`[--head] [alice:${branch}] [--title] [新角色 ${result.role.id}]`)));
+    assert.ok(!calls.join('\n').includes('安全审查员'), 'nobody\'s words are on a command line');
+    const sent = JSON.parse(text(JSON.parse(fs.readFileSync(log + '.file.json', 'utf8')).content));
+    assert.deepEqual(library.validateRole(sent), customRoles.normalize(result.role), 'exactly the reviewed role is sent');
+    await assert.rejects(share.uploadRole({ ...library.roleFile(ROLE), prompt: 'token = "abcdefgh1234"' }, { resolve }), library.LibraryError);
+    const raw = library.roleFile({ ...ROLE, prompt: 'api_key: "abcdefgh1234"' });
+    await assert.rejects(share.uploadRole(raw, { resolve }), /还有像密钥或密码的内容/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('the public library template checks shared roles and lists them in the index the app reads', () => {
+  const dir = temp('sa-repo-roles-');
+  try {
+    fs.copyFileSync(path.join(__dirname, '..', '..', 'module-library', 'build-index.mjs'), path.join(dir, 'build-index.mjs'));
+    fs.mkdirSync(path.join(dir, 'roles'));
+    const file = library.roleFile(ROLE);
+    fs.writeFileSync(path.join(dir, 'roles', file.id + '.json'), library.canonical(file));
+    execFileSync(process.execPath, ['build-index.mjs'], { cwd: dir });
+    const index = JSON.parse(fs.readFileSync(path.join(dir, 'index.json'), 'utf8'));
+    assert.deepEqual(index.modules, []);
+    assert.deepEqual(library.validateRoleIndex(index).map(r => r.id), [file.id]);
+    for (const [name, value] of [
+      [file.id + '.json', { ...file, prompt: '改过' }],
+      ['r-0000000000000000.json', file],
+      [file.id + '.json', { ...file, ai: { provider: 'codex', model: null } }],
+      [null, library.roleFile({ ...ROLE, prompt: '密码="abcdefgh12"' })],
+      [file.id + '.json', { ...file, steps: ['review', 'plan'] }],
+    ]) {
+      fs.rmSync(path.join(dir, 'roles'), { recursive: true });
+      fs.mkdirSync(path.join(dir, 'roles'));
+      fs.writeFileSync(path.join(dir, 'roles', name || value.id + '.json'), JSON.stringify(value));
+      assert.throws(() => execFileSync(process.execPath, ['build-index.mjs', '--check'], { cwd: dir, stdio: 'pipe' }), undefined, name);
+    }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

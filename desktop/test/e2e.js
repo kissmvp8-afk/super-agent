@@ -16,6 +16,7 @@ function playwright() {
 
 const DESKTOP = path.resolve(__dirname, '..');
 const library = require('../src/library');
+const customRoles = require('../src/custom-roles');
 
 // A module already in the public library (cached; the test never goes online): the planning AI reuses it for module 1.
 const PUBLIC_MODULE = (() => {
@@ -27,6 +28,12 @@ const PUBLIC_MODULE = (() => {
 const SONNET = { write: { provider: 'claude', model: 'sonnet' }, review: { provider: 'codex', model: null } };
 const OPUS = { write: { provider: 'claude', model: 'opus' }, review: { provider: 'codex', model: null } };
 const REUSE = [{ id: PUBLIC_MODULE.id, name: '记账表格', source: 'public', why: '表格现成，直接改' }];
+// The user's own roles (written in the app below): one for writing pages, one for planning. Their ids come from their content.
+const FRONT = { name: '前端设计师', summary: '做页面：无障碍、配色统一', steps: ['write'], prompt: '页面要符合无障碍标准（WCAG AA），按钮文字至少 16px。', ai: null };
+const ARCHITECT = { name: '架构师', summary: '规划时固定技术栈', steps: ['plan'], prompt: '只用原生 JavaScript，不引入框架。', ai: null };
+const FRONT_ID = customRoles.normalize(FRONT).id;
+// A role someone else shared, already in the cached public library (the test never goes online).
+const PUBLIC_ROLE = library.roleFile({ name: '测试工程师', summary: '检查时补测试、看边界情况', steps: ['review'], prompt: '每条验收标准都要有自动测试。', ai: null });
 
 const DRAFT = {
   goal: '一个记录每天花销的小工具，能按月份看总数。',
@@ -46,7 +53,8 @@ const REVISED = {
       tech: 'saveEntry({date, amount, use}) -> id；removeEntry(id)' },
     DRAFT.modules[1],
     { name: '导出 Excel', folder: 'excel-export', what: '把一个月的账导出成 Excel 文件。', criteria: [{ text: '导出的文件用 Excel 能打开，金额和页面一致', check: 'person' }],
-      level: 'hard', dispatch: OPUS, parts: [{ name: 'exportMonth() 函数', what: '把一个月的账生成 Excel 文件' }] },
+      level: 'hard', dispatch: OPUS, parts: [{ name: 'exportMonth() 函数', what: '把一个月的账生成 Excel 文件' }],
+      roles: { write: FRONT_ID, review: null } },   // the planning AI gave module 3 the user's role
   ],
   questions: [{ text: '要不要在几台设备之间同步？', options: ['不用，只在这台电脑上', '要，手机和电脑同步'], answer: '不用，只在这台电脑上' }],
   technical: '单页网页，原生 JavaScript；数据存在浏览器 localStorage 的 entries 数组',
@@ -135,8 +143,13 @@ exit 0
   fs.mkdirSync(path.join(cached, 'modules'), { recursive: true });
   const bytes = Buffer.from(JSON.stringify(PUBLIC_MODULE));
   fs.writeFileSync(path.join(cached, 'modules', PUBLIC_MODULE.id + '.json'), bytes);
+  const roleBytes = Buffer.from(library.canonical(PUBLIC_ROLE));
+  fs.mkdirSync(path.join(cached, 'roles'), { recursive: true });
+  fs.writeFileSync(path.join(cached, 'roles', PUBLIC_ROLE.id + '.json'), roleBytes);
   fs.writeFileSync(path.join(cached, 'index.json'), JSON.stringify({ format: 1, modules: [{ id: PUBLIC_MODULE.id, name: PUBLIC_MODULE.name,
-    summary: PUBLIC_MODULE.summary, tags: PUBLIC_MODULE.tags, path: 'modules/' + PUBLIC_MODULE.id + '.json', sha256: library.sha256(bytes) }] }));
+    summary: PUBLIC_MODULE.summary, tags: PUBLIC_MODULE.tags, path: 'modules/' + PUBLIC_MODULE.id + '.json', sha256: library.sha256(bytes) }],
+  roles: [{ id: PUBLIC_ROLE.id, name: PUBLIC_ROLE.name, summary: PUBLIC_ROLE.summary, steps: PUBLIC_ROLE.steps, path: 'roles/' + PUBLIC_ROLE.id + '.json',
+    sha256: library.sha256(roleBytes) }] }));
   // A fake OpenCode that reports only whether (and how long) a DeepSeek key reached it, never the key itself.
   fs.writeFileSync(path.join(bin, 'opencode'), `#!/bin/sh
 if [ "$1" = "--version" ]; then echo "1.19.6 (fake)"; exit 0; fi
@@ -215,6 +228,24 @@ read answer
     await page.locator('#role-list').scrollIntoViewIfNeeded();
     await shot('3b-jobs.png');
 
+    // ④ The user's own roles: one written in the form, one for planning (through the same call the form makes), chosen in ③.
+    await page.getByRole('button', { name: '＋ 新建角色' }).click();
+    const form = page.locator('#custom-role-form');
+    await form.locator('input').nth(0).fill(FRONT.name);
+    await form.locator('input').nth(1).fill(FRONT.summary);
+    assert.equal(await form.locator('.role-steps input').nth(1).isChecked(), true);   // 写代码 is ticked for a new role
+    await form.locator('textarea').fill(FRONT.prompt);
+    await form.getByRole('button', { name: '保存' }).click();
+    await page.locator('.custom-role', { hasText: '前端设计师' }).waitFor();
+    assert.equal(await page.locator('.custom-role[data-role="' + FRONT_ID + '"] .pill.role-step').textContent(), '写代码');
+    await page.evaluate(role => window.superAgent.saveRole(role, null), ARCHITECT);
+    await page.locator('#helpers-close').click();   // reopening the drawer shows the role saved through the call
+    await page.locator('#helpers-button').click();
+    await page.locator('#plan-role-select').selectOption({ label: '架构师' });
+    await page.locator('.custom-role', { hasText: '架构师' }).waitFor();
+    await page.locator('#custom-roles-step').scrollIntoViewIfNeeded();
+    await shot('3c-roles.png');
+
 
     // 5. Signing in to Claude in a real terminal inside the app.
     await row('claude').getByRole('button', { name: '连接' }).click();
@@ -268,6 +299,10 @@ read answer
     assert.match(asked, /- codex（ChatGPT（Codex））：模型 null = 默认模型。/);
     assert.ok(!asked.match(/- gemini（Gemini）/), 'an AI that is not connected is not offered');
     assert.match(asked, new RegExp('- ' + PUBLIC_MODULE.id + '「记账表格」（公共模块库，source=public）'));
+    // ... and which of the user's roles it may give modules, and it planned following the planning role.
+    assert.match(asked, new RegExp('- ' + FRONT_ID + '「前端设计师」（可以用来：写代码）：做页面：无障碍、配色统一'));
+    assert.match(asked, /这次规划按用户定的角色「架构师」来做/);
+    assert.match(asked, /只用原生 JavaScript，不引入框架。/);
     await shot('5-outline.png');
 
     // You change it: rename a module and add a criterion; answer the question.
@@ -294,7 +329,7 @@ read answer
     // Each module says who does it and what it reuses; the technical details are folded away.
     const whoDoes = i => page.locator(`.card.module[data-index="${i}"] .who-does`).textContent();
     assert.match(await whoDoes(0), /^由谁来做：Claude（Sonnet） 写，ChatGPT（Codex）（默认模型） 检查/);
-    assert.match(await whoDoes(2), /^由谁来做：Claude（Opus） 写，ChatGPT（Codex）（默认模型） 检查/);
+    assert.match(await whoDoes(2), /^由谁来做：Claude（Opus）（按角色「前端设计师」） 写，ChatGPT（Codex）（默认模型） 检查/);
     await page.locator('.card.module[data-index="0"] .reuse', { hasText: '复用现成模块：记账表格（公共模块库）—— 表格现成，直接改' }).waitFor();
     assert.equal(await page.locator('#tech-body').isVisible(), false);
     await page.getByRole('button', { name: '查看技术细节（给 AI 看的，一般不用看）' }).click();
@@ -325,7 +360,7 @@ read answer
     const startDetail = (await app.evaluate(() => globalThis.__details))[0];
     assert.match(startDetail, /模块 1 记一笔账（含删除）：Claude（Sonnet） 写，ChatGPT（Codex）（默认模型） 检查；复用 记账表格/);
     assert.match(startDetail, /模块 2 按月看总数：Claude（Opus） 写/);
-    assert.match(startDetail, /模块 3 导出 Excel：Claude（Opus） 写，ChatGPT（Codex）（默认模型） 检查/);
+    assert.match(startDetail, /模块 3 导出 Excel：Claude（Opus）（按角色「前端设计师」） 写，ChatGPT（Codex）（默认模型） 检查/);
     assert.ok(!startDetail.includes('难') && !startDetail.includes('普通'), 'no difficulty any more');
 
     // 7. The work: module by module, in the app's own work copy. Module 1's first check asks for a change; module 2 has a
@@ -374,7 +409,7 @@ read answer
     await page.locator('.branch.done[data-index="1"]').waitFor();
     await page.getByText('模块 3「导出 Excel」等你验收：点下面这个模块看看。').waitFor();
     await detail.getByText('模块 3：导出 Excel').waitFor();   // opened by itself: it waits for the user
-    await detail.getByText('开工时分给：Claude（Opus） 写，ChatGPT（Codex）（默认模型） 检查').waitFor();
+    await detail.getByText('开工时分给：Claude（Opus）（按角色「前端设计师」） 写，ChatGPT（Codex）（默认模型） 检查').waitFor();
     const person = detail.locator('li[data-criterion="1"]');
     await person.getByRole('button', { name: '不通过' }).click();
     await page.getByText('请写一下哪里不行（最多 500 字）').waitFor();
@@ -419,6 +454,9 @@ read answer
     assert.match(runs, /codex argv: \[exec\] \[--skip-git-repo-check\] \[-s\] \[read-only\] \[-\]/);
     assert.match(runs, new RegExp('claude reuse:' + PUBLIC_MODULE.id + ','), 'the reused module was there to read while module 1 was written');
     assert.match(runs, /你验收时说验收标准 1 不行：打开以后金额少了一位/, 'the user\'s reason went to the writer');
+    assert.match(runs, /这一步按用户定的角色「前端设计师」来做[\s\S]*页面要符合无障碍标准（WCAG AA），按钮文字至少 16px。/,
+      'module 3 was written with the role\'s requirements');
+    assert.equal((runs.match(/角色「前端设计师」来做/g) || []).length, 2, 'only module 3 has the role, only for writing (written twice: the user sent it back once)');
     assert.ok(!runs.match(/claude cwd:.*记账小工具/), 'no AI ever ran in the project folder');
     assert.ok(!runs.match(/argv:.*记一笔账/), 'nothing from the outline is on a command line');
     await page.getByRole('button', { name: '← 返回对话' }).click();
@@ -432,6 +470,27 @@ read answer
     await row('claude').getByRole('button', { name: '查看额度' }).click();
     await page.getByText('在下面的窗口里输入 /usage 回车，可以看到订阅的用量和剩余额度。').waitFor();
     await page.getByRole('button', { name: '关闭这个窗口' }).click();
+
+    // 10. Roles and the public library: add a role someone shared; share your own (desensitized, reviewed, a native confirmation).
+    await page.getByRole('button', { name: '从公共库找角色' }).click();
+    const publicRow = page.locator('.public-role[data-role="' + PUBLIC_ROLE.id + '"]');
+    await publicRow.getByText('检查时补测试、看边界情况').waitFor();
+    await publicRow.getByRole('button', { name: '加到我的角色' }).click();
+    await page.locator('.custom-role[data-role="' + PUBLIC_ROLE.id + '"]', { hasText: '测试工程师' }).waitFor();
+    await publicRow.getByText('已在你的角色里').waitFor();
+    const front = page.locator('.custom-role[data-role="' + FRONT_ID + '"]');
+    await front.getByRole('button', { name: '分享' }).click();
+    await front.getByText('分享前请看一下').waitFor();
+    await front.locator('pre', { hasText: '页面要符合无障碍标准' }).waitFor();
+    await front.locator('.agree input').check();
+    await front.getByRole('button', { name: '提交到公共库' }).click();
+    await front.getByText('已提交，等仓库主人审核：').waitFor();
+    await shot('12-roles-share.png');
+    const roleShared = fs.readFileSync(plannerLog, 'utf8');
+    const sharedId = customRoles.normalize({ ...FRONT, ai: null }).id;
+    assert.match(roleShared, new RegExp('gh argv: .*\\[repos/[^/]+/Yu-Gong/contents/roles/' + sharedId + '\\.json\\]'));
+    assert.ok(!roleShared.match(/gh argv:.*(前端设计师|无障碍)/), 'nothing the user wrote is on a command line');
+    assert.equal((await app.evaluate(() => globalThis.__asked)).pop(), '把角色「前端设计师」提交到公共库？');
     await page.getByRole('button', { name: '关闭', exact: true }).click();
 
     // 7. The page has no Node access and cannot open windows or navigate away.
@@ -442,11 +501,11 @@ read answer
     assert.equal(locked.require, 'undefined');
     assert.equal(locked.process, 'undefined');
     assert.ok(locked.opened);
-    assert.deepEqual(locked.api, ['applyWork', 'approveOutline', 'cancelPlanner', 'checkQuota', 'chooseProject', 'chooseProviders', 'closeTerminal',
-      'continueWork', 'decide', 'detectProviders', 'editOutline', 'input', 'listRequests', 'onPlannerProgress', 'onTerminalData',
-      'onTerminalExit', 'onWorkClosing', 'onWorkEvent', 'openInEditor', 'openLink', 'openTerminal', 'outlineState', 'removeKey', 'resize', 'retryModule',
-      'runPlanner', 'saveKey', 'setConnected', 'setRole', 'sharePrepare', 'shareUpload', 'state', 'status', 'stopWork', 'submitRequest',
-      'viewCode', 'workState']);
+    assert.deepEqual(locked.api, ['adoptRole', 'applyWork', 'approveOutline', 'cancelPlanner', 'checkQuota', 'chooseProject', 'chooseProviders', 'closeTerminal',
+      'continueWork', 'decide', 'detectProviders', 'editOutline', 'exportRole', 'importRole', 'input', 'listRequests', 'onPlannerProgress',
+      'onTerminalData', 'onTerminalExit', 'onWorkClosing', 'onWorkEvent', 'openInEditor', 'openLink', 'openTerminal', 'outlineState', 'publicRoles',
+      'removeKey', 'removeRole', 'resize', 'retryModule', 'runPlanner', 'saveKey', 'saveRole', 'setConnected', 'setPlanRole', 'setRole', 'sharePrepare',
+      'shareRolePrepare', 'shareRoleUpload', 'shareUpload', 'state', 'status', 'stopWork', 'submitRequest', 'viewCode', 'workState']);
     // No call returns a key: the full state the page can see carries none.
     assert.ok(!JSON.stringify(await page.evaluate(() => window.superAgent.state())).includes('sk-e2e'));
     await page.evaluate(() => { location.href = 'https://example.com'; });

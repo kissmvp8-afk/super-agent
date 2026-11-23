@@ -27,7 +27,7 @@ import sqlite3
 import time
 
 from .confined_sqlite import connect as connect_database
-from .outline_plans import CHECK_WORDS, OutlineError, canonical, fingerprint, validate
+from .outline_plans import CHECK_WORDS, OutlineError, canonical, fingerprint, module_roles, outline_role, validate
 
 WINDOW_SECONDS = 2 * 3600
 MAX_ROUNDS = 3        # write -> review rounds per module before it needs the user
@@ -114,6 +114,15 @@ def _reuse_section(outline, idx):
         REUSE_DIR, '\n'.join('- %s「%s」：%s' % (r['id'], r['name'], r['why']) for r in reuse))
 
 
+def _role_section(outline, idx, kind):
+    """The user's own requirements for this step, from the role the approved outline gives the module (a copy frozen with it)."""
+    chosen = outline_role(outline, module_roles(outline['modules'][idx])[kind])
+    if chosen is None:
+        return None
+    return ('这一步按用户定的角色「%s」来做。下面是用户自己写的要求，请遵守；如果它和本说明里的其他要求（只做这个模块、文件夹约定、'
+            '不改文件或汇报格式）冲突，以本说明为准：\n<<<角色要求\n%s\n角色要求>>>' % (chosen['name'], chosen['prompt']))
+
+
 def _context(request_text, outline, idx):
     order = []
     for n, module in enumerate(outline['modules']):
@@ -144,6 +153,8 @@ def write_prompt(request_text, outline, idx, problems):
                      '绝对不要改别的模块的文件夹（modules/ 下的其他文件夹），否则这一轮会被退回。' % folder)
     if problems:
         parts.append('检查时发现了下面的问题，请先把它们改好：\n' + '\n'.join('- ' + p for p in problems))
+    if _role_section(outline, idx, 'write'):
+        parts.append(_role_section(outline, idx, 'write'))
     parts.append('''要求：
 1. 只做这个模块；不要提前做后面的模块，也不要改坏前面已经做好的模块。
 2. 能用自动测试检查的验收标准，请写上测试并运行。
@@ -181,6 +192,8 @@ def review_prompt(request_text, outline, idx, summary, files=()):
         parts.append('这个模块的代码应该只在 modules/%s/ 里，接入时只改根目录的入口文件或 shared/。' % outline['modules'][idx]['folder']
                      + ('这一轮还改了这些文件夹以外的文件，请判断是否必要，不必要就写进 problems：\n' + '\n'.join('- ' + f for f in elsewhere)
                         if elsewhere else ''))
+    if _role_section(outline, idx, 'review'):
+        parts.append(_role_section(outline, idx, 'review'))
     parts.append('''请检查：
 1. 这个模块做完了没有，有没有明显的错误或安全问题；有要改的写进 problems，verdict 写 changes；没有就写 ok。
 2. 逐条判断每一条验收标准（index 是编号），result 写 pass（满足）或 fail（不满足），evidence 写证据：看了哪个文件、运行了什么、
@@ -603,7 +616,8 @@ class WorkLedger:
                 'plain': STATE_WORDS[row['state']], 'done': row['state'] == 'done', 'round': row['round'], 'reason': row['reason'],
                 'problems': json.loads(row['problems']), 'working': bool(running and running['idx'] == row['idx']),
                 'dispatch': {kind: {'provider': row[kind + '_provider'], 'model': row[kind + '_model']} for kind in ('write', 'review')},
-                'reuse': source['reuse'], 'commit': row['last_commit'], 'planned': source['parts'], 'folder': source['folder'],
+                'reuse': source['reuse'], 'commit': row['last_commit'],
+                'roles': {kind: (lambda r: r and r['name'])(outline_role(outline, module_roles(source)[kind])) for kind in ('write', 'review')}, 'planned': source['parts'], 'folder': source['folder'],
                 'parts': self._parts(request_id, row['idx']),
                 'criteria': [{'index': n, 'text': c['text'], 'check': c['check'],
                               **({k: checks[n][k] for k in ('result', 'evidence', 'decided_by', 'reason')} if n in checks else

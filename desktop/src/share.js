@@ -18,7 +18,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const { PUBLIC, LibraryError, validatePackage, canonical } = require('./library');
+const { PUBLIC, LibraryError, validatePackage, validateRole, roleFile, canonical } = require('./library');
 
 const DROP = [/^\.env(\..*)?$/i, /\.(pem|key|p12|pfx|keystore|jks|crt|cer)$/i, /^id_(rsa|dsa|ecdsa|ed25519)/i, /\.(sqlite3?|db)$/i,
   /^\.(npmrc|pypirc|netrc|git-credentials)$/i, /credential/i, /secret/i];
@@ -152,6 +152,57 @@ async function desensitize(pkg, { runAi = null } = {}) {
   return { package: cleaned, dropped: first.dropped, redactions: first.redactions, ai, blocked: leftovers(cleaned.files) };
 }
 
+// ---- sharing a role (custom-roles.js) ------------------------------------------------------------------------------------------
+// The same three passes over its name, description and requirements, as three text files; a shared role never fixes an AI.
+const ROLE_FIELDS = { 'name.txt': 'name', 'summary.txt': 'summary', 'prompt.md': 'prompt' };
+
+function roleAiPrompt(role) {
+  return [
+    '你是一个负责“脱敏”的检查员。当前文件夹里是一个“角色”：用户写给 AI 的工作要求（名称、说明、要求三个文件）。用户准备把它公开分享给'
+      + '其他人用。只看，不要修改任何文件。',
+    '请找出不该公开的信息：真实的人名、公司或客户名称、内部网址或服务器名、地址、内部项目代号、真实的业务数据等。密钥、密码、邮箱、手机号、'
+      + 'IP 地址已经自动替换过了，不用再管。通用的技术要求和做法不要动。',
+    '角色名称：' + role.name,
+    '文件：\n' + Object.keys(ROLE_FIELDS).map(f => '- ' + f).join('\n'),
+    '对每一处，写出所在文件（file）、原文（find，必须和文件里一字不差，尽量短）、替换成什么（replace，用通用的示例文字）、为什么（why，大白话）。'
+      + '最多 50 处；没有就给空列表。只输出一个 JSON 对象，放在下面两行标记之间：\n' + REDACT_START
+      + '\n{"replacements": [{"file": "prompt.md", "find": "某某公司", "replace": "示例公司", "why": "真实公司名"}]}\n' + REDACT_END,
+  ].join('\n\n');
+}
+
+async function desensitizeRole(role, { runAi = null } = {}) {
+  const original = roleFile(role);
+  const files = {};
+  for (const [file, field] of Object.entries(ROLE_FIELDS)) files[file] = Buffer.from(original[field], 'utf8').toString('base64');
+  const first = scrub({ files });
+  const ai = { done: false, items: [], error: null };
+  if (runAi) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'super-agent-share-'));
+    try {
+      for (const [rel, data] of Object.entries(first.files)) fs.writeFileSync(path.join(dir, rel), Buffer.from(data, 'base64'));
+      const items = parseAi(await runAi(roleAiPrompt(original), dir), first.files);
+      for (const item of items) {
+        const value = Buffer.from(first.files[item.file], 'base64').toString('utf8').split(item.find).join(item.replace);
+        first.files[item.file] = Buffer.from(value, 'utf8').toString('base64');
+      }
+      Object.assign(ai, { done: true, items: items.map(i => ({ file: i.file, why: i.why })) });
+    } catch (error) {
+      ai.error = error instanceof ShareError ? error.message : 'AI 没能完成脱敏检查';
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+  const fields = {};
+  for (const [file, field] of Object.entries(ROLE_FIELDS)) fields[field] = Buffer.from(first.files[file], 'base64').toString('utf8');
+  let cleaned;
+  try {
+    cleaned = roleFile({ ...original, ...fields });
+  } catch (error) {
+    throw new ShareError('脱敏以后角色不完整了：' + error.message);
+  }
+  return { role: cleaned, redactions: first.redactions, ai, blocked: leftovers(first.files) };
+}
+
 function preview(pkg, limit = 20000) {
   return Object.entries(pkg.files).map(([rel, data]) => {
     const value = Buffer.from(data, 'base64').toString('utf8');
@@ -173,11 +224,33 @@ function gh(where, args, { env = process.env, timeout = 60000 } = {}) {
   });
 }
 
-// Upload one reviewed package as a pull request to the public library. Returns {url}. resolve: planner.resolve (finds `gh` as the
-// user's own login shell does); sleep: for waiting on a fresh fork.
-async function upload(pkg, { resolve, env = process.env, platform = process.platform, sleep = ms => new Promise(r => setTimeout(r, ms)) }) {
+// Upload one reviewed package (a module) or role as a pull request to the public library. Returns {url}. resolve: planner.resolve
+// (finds `gh` as the user's own login shell does); sleep: for waiting on a fresh fork.
+async function upload(pkg, options) {
   const clean = validatePackage(pkg);
   if (leftovers(clean.files).length) throw new ShareError('里面还有像密钥或密码的内容，不能上传');
+  return submit({
+    file: 'modules/' + clean.id + '.json', branch: 'module-' + clean.id.slice(2), title: '新模块 ' + clean.id, content: canonical(clean),
+    description: '## ' + clean.name + '\n\n' + clean.summary + '\n\n验收标准：\n' + clean.criteria.map(c => '- ' + c).join('\n')
+      + '\n\n文件：\n' + Object.keys(clean.files).map(f => '- `' + f + '`').join('\n'),
+  }, options);
+}
+
+async function uploadRole(role, options) {
+  const clean = validateRole(role);
+  const fields = {};
+  for (const [file, field] of Object.entries(ROLE_FIELDS)) fields[file] = Buffer.from(clean[field], 'utf8').toString('base64');
+  if (leftovers(fields).length) throw new ShareError('里面还有像密钥或密码的内容，不能上传');
+  const words = { plan: '做规划', write: '写代码', review: '检查代码' };
+  return submit({
+    file: 'roles/' + clean.id + '.json', branch: 'role-' + clean.id.slice(2), title: '新角色 ' + clean.id,
+    content: canonical({ format: 1, ...clean }),
+    description: '## 角色：' + clean.name + '\n\n' + clean.summary + '\n\n用在：' + clean.steps.map(x => words[x]).join('、') + '\n\n要求：\n\n'
+      + clean.prompt.split('\n').map(line => '> ' + line).join('\n'),
+  }, options);
+}
+
+async function submit(item, { resolve, env = process.env, platform = process.platform, sleep = ms => new Promise(r => setTimeout(r, ms)) }) {
   const where = await resolve('gh', { platform, env });
   if (!where) throw new ShareError('没有找到 GitHub 的程序（gh），请先安装：cli.github.com');
   if (where.shell) throw new ShareError('GitHub 的程序位置不对，请重新安装：cli.github.com');
@@ -191,10 +264,9 @@ async function upload(pkg, { resolve, env = process.env, platform = process.plat
   if (!own) await run(['repo', 'fork', upstream, '--clone=false', '--remote=false']);
   const base = await run(['api', 'repos/' + upstream + '/git/ref/heads/' + PUBLIC.branch, '--jq', '.object.sha']);
   if (!/^[0-9a-f]{40}$/.test(base)) throw new ShareError('没能读出公共模块库的版本');
-  const branch = 'module-' + clean.id.slice(2);
   for (let attempt = 0; ; attempt++) {   // a fork that was just made can take a moment to appear
     try {
-      await run(['api', '-X', 'POST', 'repos/' + target + '/git/refs', '-f', 'ref=refs/heads/' + branch, '-f', 'sha=' + base]);
+      await run(['api', '-X', 'POST', 'repos/' + target + '/git/refs', '-f', 'ref=refs/heads/' + item.branch, '-f', 'sha=' + base]);
       break;
     } catch (error) {
       if (/Reference already exists/i.test(error.detail || '')) break;
@@ -205,15 +277,13 @@ async function upload(pkg, { resolve, env = process.env, platform = process.plat
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'super-agent-upload-'));
   try {
     const body = path.join(dir, 'file.json');
-    fs.writeFileSync(body, JSON.stringify({ message: '新模块 ' + clean.id, branch,
-      content: Buffer.from(canonical(clean), 'utf8').toString('base64') }));
-    await run(['api', '-X', 'PUT', 'repos/' + target + '/contents/modules/' + clean.id + '.json', '--input', body]);
+    fs.writeFileSync(body, JSON.stringify({ message: item.title, branch: item.branch, content: Buffer.from(item.content, 'utf8').toString('base64') }));
+    await run(['api', '-X', 'PUT', 'repos/' + target + '/contents/' + item.file, '--input', body]);
     const description = path.join(dir, 'pr.md');
-    fs.writeFileSync(description, '## ' + clean.name + '\n\n' + clean.summary + '\n\n验收标准：\n' + clean.criteria.map(c => '- ' + c).join('\n')
-      + '\n\n文件：\n' + Object.keys(clean.files).map(f => '- `' + f + '`').join('\n')
+    fs.writeFileSync(description, item.description
       + '\n\n由 Super Agent 桌面软件提交：已自动脱敏，并经提交者本人审核。提交者同意按本仓库的 MIT 许可证公开。请仓库主人审核后再合并。\n');
-    const url = await run(['pr', 'create', '--repo', upstream, '--base', PUBLIC.branch, '--head', (own ? '' : login + ':') + branch,
-      '--title', '新模块 ' + clean.id, '--body-file', description]);
+    const url = await run(['pr', 'create', '--repo', upstream, '--base', PUBLIC.branch, '--head', (own ? '' : login + ':') + item.branch,
+      '--title', item.title, '--body-file', description]);
     const last = url.split('\n').pop().trim();
     if (!PR_URL.test(last)) throw new ShareError('提交了，但没有拿到合并请求的地址');
     return { url: last };
@@ -222,4 +292,5 @@ async function upload(pkg, { resolve, env = process.env, platform = process.plat
   }
 }
 
-module.exports = { ShareError, desensitize, scrub, leftovers, parseAi, aiPrompt, preview, upload, PR_URL, REDACT_START, REDACT_END };
+module.exports = { ShareError, desensitize, desensitizeRole, scrub, leftovers, parseAi, aiPrompt, roleAiPrompt, preview, upload, uploadRole,
+  PR_URL, REDACT_START, REDACT_END };

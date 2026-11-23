@@ -27,7 +27,12 @@ OPENCODE_PREFIX = {'deepseek': 'deepseek/', 'glm': 'zhipuai/'}  # an API-key pro
 REUSE_ID = re.compile(r'm-[0-9a-f]{16}\Z')
 FOLDER = re.compile(r'[a-z0-9][a-z0-9-]{0,39}\Z')   # a module's own folder in the project: modules/<folder>/                      # a module in the module library (desktop/src/library.js)
 MAX_REUSE = 5
-MAX_PARTS = 12   # planned parts of a module: what it will consist of (components, interfaces, functions), for the development details
+MAX_PARTS = 12
+ROLE_ID = re.compile(r'r-[0-9a-f]{16}\Z')   # a role the user wrote (desktop/src/roles.js): its own requirements for planning, writing or checking
+ROLE_STEPS = ('plan', 'write', 'review')
+ROLE_STEP_WORDS = {'plan': '做规划', 'write': '写代码', 'review': '检查代码'}
+MAX_ROLES = 10
+ROLE_PROMPT = 4000   # planned parts of a module: what it will consist of (components, interfaces, functions), for the development details
 MAX_MODULES, MAX_CRITERIA, MAX_QUESTIONS, MAX_SUGGESTIONS = 20, 10, 10, 10
 # Words that make a criterion impossible to check on their own; the page asks for a rewrite (a hint, not a refusal).
 VAGUE = ('好用', '美观', '漂亮', '流畅', '完善', '友好', '高效', '体验好', '易用', '优雅')
@@ -87,7 +92,44 @@ def _reuse(value):
     return clean
 
 
-MODULE_KEYS = {'name', 'what', 'criteria', 'level', 'reuse', 'dispatch', 'tech', 'parts', 'folder'}
+def role(item):
+    """One of the user's roles: {id, name, summary, steps, prompt, ai}. The prompt is the user's own requirements for that step; it is
+    added to the app's fixed instructions and never replaces them. ai (optional, {provider, model}) fixes who does a step with this
+    role; None leaves it to the planning AI."""
+    if type(item) is not dict or set(item) != {'id', 'name', 'summary', 'steps', 'prompt', 'ai'} or type(item['id']) is not str \
+            or not ROLE_ID.match(item['id']):
+        raise OutlineError('角色写得不对')
+    steps = item['steps']
+    if type(steps) is not list or not steps or len(set(steps)) != len(steps) or any(s not in ROLE_STEPS for s in steps):
+        raise OutlineError('角色要写明用在哪些步骤（做规划、写代码、检查代码）')
+    return {'id': item['id'], 'name': _text(item['name'], LIMITS['name'], '角色名称'),
+            'summary': _text(item['summary'], 300, '角色说明'), 'steps': [s for s in ROLE_STEPS if s in steps],
+            'prompt': _text(item['prompt'], ROLE_PROMPT, '角色的要求'), 'ai': None if item['ai'] is None else job(item['ai'])}
+
+
+def roles(value):
+    if type(value) is not list or len(value) > MAX_ROLES:
+        raise OutlineError('最多 %d 个角色' % MAX_ROLES)
+    clean, seen = [], set()
+    for item in value:
+        item = role(item)
+        if item['id'] in seen:
+            raise OutlineError('角色重复了')
+        seen.add(item['id'])
+        clean.append(item)
+    return clean
+
+
+def _module_roles(value):
+    if value is None:
+        return {'write': None, 'review': None}
+    if type(value) is not dict or set(value) != {'write', 'review'} \
+            or any(v is not None and (type(v) is not str or not ROLE_ID.match(v)) for v in value.values()):
+        raise OutlineError('模块的角色写得不对')
+    return {'write': value['write'], 'review': value['review']}
+
+
+MODULE_KEYS = {'name', 'what', 'criteria', 'level', 'reuse', 'dispatch', 'tech', 'parts', 'folder', 'roles'}
 
 
 def _parts(value):
@@ -107,9 +149,12 @@ def validate(outline):
     Two layers: what the user reviews (goal, modules: what each does, how it counts as done, its difficulty, which existing modules
     it reuses, which AI and model do it; questions) and the technical details only the AIs need (`technical` for the whole outline,
     `tech` per module: interfaces, data formats, technology), which the app keeps folded away. Optional fields read as their defaults
-    (level normal, no reuse, not handed out, no technical details), so the canonical shape always has every field."""
-    if type(outline) is not dict or set(outline) - {'goal', 'modules', 'questions', 'notes', 'technical'} or not {'goal', 'modules'} <= set(outline):
+    (level normal, no reuse, not handed out, no technical details), so the canonical shape always has every field, except roles:
+    a module's `roles` (which of the user's roles writes and checks it) and the outline's `roles` (a copy of every role used, so the
+    approved outline fixes their wording) appear only when a role is used, and a role nobody uses is dropped."""
+    if type(outline) is not dict or set(outline) - {'goal', 'modules', 'questions', 'notes', 'technical', 'roles'} or not {'goal', 'modules'} <= set(outline):
         raise OutlineError('大纲必须有“目标”和“模块”，不能有别的内容')
+    known = {r['id']: r for r in roles(outline.get('roles', []))}
     modules = outline['modules']
     if type(modules) is not list or not 1 <= len(modules) <= MAX_MODULES:
         raise OutlineError('大纲要有 1 到 %d 个模块' % MAX_MODULES)
@@ -143,6 +188,10 @@ def validate(outline):
                               'level': level, 'reuse': _reuse(module.get('reuse', [])), 'dispatch': dispatch(module.get('dispatch')),
                               'tech': _text(module.get('tech', ''), LIMITS['tech'], '技术细节', allow_empty=True),
                               'parts': _parts(module.get('parts', []))})
+        assigned = _module_roles(module.get('roles'))
+        _check_roles(clean_modules[-1], assigned, known)
+        if assigned != NO_ROLES:   # left out when unused, so outlines approved before roles existed keep their fingerprint
+            clean_modules[-1]['roles'] = assigned
     questions = outline.get('questions', [])
     if type(questions) is not list or len(questions) > MAX_QUESTIONS:
         raise OutlineError('问题最多 %d 个' % MAX_QUESTIONS)
@@ -159,11 +208,42 @@ def validate(outline):
             'options': [_text(option, LIMITS['option'], '选项') for option in options],
             'answer': None if answer is None else _text(answer, LIMITS['answer'], '回答'),
         })
+    used = {r for m in clean_modules for r in module_roles(m).values() if r is not None}
     result = {'goal': _text(outline['goal'], LIMITS['goal'], '目标'), 'modules': clean_modules, 'questions': clean_questions,
               'technical': _text(outline.get('technical', ''), LIMITS['technical'], '技术规则', allow_empty=True)}
+    if used:   # a copy of each role used, frozen with the outline (left out when none is used, like a module's roles)
+        result['roles'] = [r for r in known.values() if r['id'] in used]
     if 'notes' in outline:
         result['notes'] = _text(outline['notes'], LIMITS['notes'], '备注', allow_empty=True)
     return result
+
+
+NO_ROLES = {'write': None, 'review': None}
+
+
+def module_roles(module):
+    """{'write': role id or None, 'review': ...} of a validated module."""
+    return module.get('roles', NO_ROLES)
+
+
+def outline_role(outline, rid):
+    return None if rid is None else next(r for r in outline.get('roles', []) if r['id'] == rid)
+
+
+def _check_roles(module, assigned, known):
+    """A module's role for a step must be one of the outline's roles, meant for that step; a role that fixes its AI fixes that step's
+    dispatch."""
+    for kind in ('write', 'review'):
+        rid = assigned[kind]
+        if rid is None:
+            continue
+        if rid not in known:
+            raise OutlineError('模块“%s”用了一个不存在的角色' % module['name'])
+        chosen = known[rid]
+        if kind not in chosen['steps']:
+            raise OutlineError('角色“%s”不能用来%s' % (chosen['name'], ROLE_STEP_WORDS[kind]))
+        if chosen['ai'] is not None and module['dispatch'] is not None and module['dispatch'][kind] != chosen['ai']:
+            raise OutlineError('角色“%s”指定了由哪个 AI 来做，模块“%s”要按它分配' % (chosen['name'], module['name']))
 
 
 def canonical(outline):

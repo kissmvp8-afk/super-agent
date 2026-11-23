@@ -9,7 +9,8 @@ import json
 import os
 from pathlib import Path
 
-from .outline_plans import CHECK_WORDS, LIMITS, OutlineError, PROVIDERS, REUSE_ID, canonical, job, validate, validate_suggestions
+from .outline_plans import (CHECK_WORDS, LIMITS, ROLE_STEP_WORDS, OutlineError, PROVIDERS, REUSE_ID, canonical, job, role, roles as _roles,
+                            validate, validate_suggestions)
 
 OUTLINE_START, OUTLINE_END = '<<<OUTLINE_JSON', 'OUTLINE_JSON>>>'
 SUGGESTIONS_START, SUGGESTIONS_END = '<<<SUGGESTIONS_JSON', 'SUGGESTIONS_JSON>>>'
@@ -22,7 +23,8 @@ SHAPE = ('{"goal": "一句话目标", "modules": [{"name": "模块名称", "fold
          '"reuse": [{"id": "m-0123456789abcdef", "name": "现成模块名称", "source": "local", "why": "为什么复用"}], '
          '"dispatch": {"write": {"provider": "claude", "model": "sonnet"}, "review": {"provider": "codex", "model": null}}, '
          '"tech": "这个模块的接口、数据格式（给 AI 看）", '
-         '"parts": [{"name": "组成部分的专业名称，例如 EntryForm 组件、saveEntry() 接口", "what": "一句话说明"}]}], '
+         '"parts": [{"name": "组成部分的专业名称，例如 EntryForm 组件、saveEntry() 接口", "what": "一句话说明"}], '
+         '"roles": {"write": "r-0123456789abcdef", "review": null}}], '
          '"questions": [{"text": "需要用户拿主意的问题", "options": ["选项一", "选项二"], "answer": null}], '
          '"technical": "整个项目的技术规则（给 AI 看）"}')
 
@@ -41,7 +43,9 @@ RULES = '''规则：
 7. reuse：如果下面“可以复用的现成模块”里有合适的，写进对应模块（id 照抄）；没有合适的就写空列表，不要编造。
 8. technical 和 tech：写给 AI 看的技术规则（用什么技术、目录结构、接口约定、数据格式），可以用技术语言，用户默认看不到；technical
    管整个项目，tech 管这个模块。其余部分（goal、name、what、criteria、questions）用大白话，用户不是程序员。
-9. 不要写代码，不要修改、创建或删除任何文件。'''
+9. roles：如果下面有“用户的角色”，按每个模块的内容给 write、review 各挑一个合适的角色（id 照抄，只能选标明可以用在这一步的），
+   没有合适的就写 null；没有角色时两项都写 null。角色固定了由哪个 AI 来做的，这个模块 dispatch 的那一项必须照它写。
+10. 不要写代码，不要修改、创建或删除任何文件。'''
 
 
 def project_files(folder):
@@ -102,6 +106,26 @@ def context(agents, candidates):
     return clean_agents, clean_candidates
 
 
+def offered_roles(value):
+    """The user's roles the app offers the planning AI for writing and checking (desktop/src/roles.js), checked like the outline's."""
+    return [r for r in _roles([] if value is None else value) if {'write', 'review'} & set(r['steps'])]
+
+
+def planning_role(value):
+    """The role the user chose for planning (None: none), which must be meant for planning."""
+    if value is None:
+        return None
+    chosen = role(value)
+    if 'plan' not in chosen['steps']:
+        raise OutlineError('角色“%s”不能用来做规划' % chosen['name'])
+    return chosen
+
+
+def _role_text(chosen, what):
+    return ('%s按用户定的角色「%s」来做。下面是用户自己写的要求，请遵守；如果它和本说明里的规则或输出格式冲突，以本说明为准：\n'
+            '<<<角色要求\n%s\n角色要求>>>' % (what, chosen['name'], chosen['prompt']))
+
+
 def _short(value, limit, allow_empty=False):
     if not isinstance(value, str) or len(value) > limit or (not allow_empty and not value.strip()) \
             or any(ord(c) < 32 and c not in '\n\t' for c in value):
@@ -109,7 +133,7 @@ def _short(value, limit, allow_empty=False):
     return value.strip()
 
 
-def _context_section(agents, candidates):
+def _context_section(agents, candidates, offered=()):
     lines = ['可以分配的 AI（dispatch 只能从这里选）：']
     for agent in agents:
         models = '；'.join('%s = %s' % ('null' if m['model'] is None else m['model'], m['label']) for m in agent['models'])
@@ -120,6 +144,14 @@ def _context_section(agents, candidates):
                                                     c['source'], c['summary']) for c in candidates]
     else:
         lines.append('\n没有找到可以复用的现成模块，reuse 都写空列表。')
+    if offered:
+        lines.append('\n用户的角色（roles 只能从这里选）：')
+        for r in offered:
+            fixed = '' if r['ai'] is None else '；固定由 %s（模型 %s）来做' % (r['ai']['provider'], 'null' if r['ai']['model'] is None else r['ai']['model'])
+            lines.append('- %s「%s」（可以用来：%s%s）：%s' % (r['id'], r['name'], '、'.join(ROLE_STEP_WORDS[s] for s in r['steps'] if s != 'plan'),
+                                                     fixed, r['summary']))
+    else:
+        lines.append('\n用户没有定义角色，roles 都写 null。')
     return '\n'.join(lines)
 
 
@@ -149,29 +181,32 @@ def _ending(start, end):
         '{"suggestions": [{"about": "涉及哪个模块或哪一部分", "problem": "问题是什么", "suggestion": "建议怎么改"}]}', end)
 
 
-def draft_prompt(request_text, folder, agents, candidates):
-    return '\n\n'.join([
+def draft_prompt(request_text, folder, agents, candidates, offered=(), plan_role=None):
+    return '\n\n'.join(filter(None, [
         '你是一个软件项目的规划助手。请把用户的需求拆成模块，写出一份大纲，给每个模块分配由哪个 AI、哪个模型来做，让用户确认后再开工。',
         '用户的需求：\n<<<需求\n%s\n需求>>>' % request_text.strip(),
         _files_section(folder),
-        _context_section(agents, candidates),
+        _context_section(agents, candidates, offered),
+        plan_role and _role_text(plan_role, '这次规划'),
         RULES,
-        _ending(OUTLINE_START, OUTLINE_END)])
+        _ending(OUTLINE_START, OUTLINE_END)]))
 
 
-def revise_prompt(request_text, folder, outline, agents, candidates, note=''):
+def revise_prompt(request_text, folder, outline, agents, candidates, note='', offered=(), plan_role=None):
     current = validate(outline)
-    return '\n\n'.join([
+    current.pop('roles', None)   # the roles are offered below; the AI refers to them by id only
+    return '\n\n'.join(filter(None, [
         '你是一个软件项目的规划助手。用户看过你写的大纲，做了修改，也回答了一些问题。请在完全保留用户的修改和回答的前提下，把大纲整理'
         '一遍：补上遗漏、理顺顺序、把模糊的验收标准改得能检查。已经有回答的问题保留原样；如果有新的不确定，可以新增问题（answer 写 null）。',
         '用户最初的需求：\n<<<需求\n%s\n需求>>>' % request_text.strip(),
         '用户现在的大纲（JSON）：\n%s' % canonical(current),
-        '用户改过的分配（dispatch）和复用（reuse）要保留，除非它们不在下面的列表里。',
+        '用户改过的分配（dispatch）、角色（roles）和复用（reuse）要保留，除非它们不在下面的列表里。',
         ('用户补充的话：\n%s' % note.strip()) if note and note.strip() else '用户没有补充别的话。',
         _files_section(folder),
-        _context_section(agents, candidates),
+        _context_section(agents, candidates, offered),
+        plan_role and _role_text(plan_role, '这次整理'),
         RULES,
-        _ending(OUTLINE_START, OUTLINE_END)])
+        _ending(OUTLINE_START, OUTLINE_END)]))
 
 
 def critique_prompt(request_text, outline):
@@ -208,8 +243,21 @@ def _between(output, start, end):
         raise OutlineError('AI 返回的内容格式不对，请再试一次') from None
 
 
-def parse_outline(output):
-    return validate(_between(output, OUTLINE_START, OUTLINE_END))
+def parse_outline(output, offered=()):
+    """The planning AI's outline. It names roles by id; the copies of the roles are the app's (offered), never the AI's."""
+    value = _between(output, OUTLINE_START, OUTLINE_END)
+    if type(value) is not dict:
+        raise OutlineError('AI 返回的内容格式不对，请再试一次')
+    if offered:
+        value['roles'] = list(offered)
+    else:
+        value.pop('roles', None)
+    try:
+        return validate(value)
+    except OutlineError as error:
+        if '角色' in str(error):
+            raise OutlineError('AI 分配的角色不对（%s），请再试一次' % error) from None
+        raise
 
 
 def parse_suggestions(output):

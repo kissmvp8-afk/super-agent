@@ -20,6 +20,7 @@ const { Terminals } = require('./terminals');
 const { Worker } = require('./worker');
 const { key: workKey } = require('./workspace');
 const library = require('./library');
+const customRoles = require('./custom-roles');
 const share = require('./share');
 const { Usage, QUOTA, IN_SESSION } = require('./usage');
 const { execFile } = require('node:child_process');
@@ -61,7 +62,9 @@ let closeNow = false;
 let usage = null;               // how much the app has used each AI (usage.js)
 let localLibrary = null;        // your module library, on this computer only (library.js)
 let catalog = null;             // the public module library, downloaded from GitHub and checked (library.js)
+let roleStore = null;           // the user's own roles (custom-roles.js)
 const shareDrafts = new Map();  // "request/module" -> the desensitized package the user is looking at (share.js)
+const roleDrafts = new Map();   // role id -> the desensitized role the user is looking at before sharing it
 
 function fromOurPage(event) {
   const frame = event.senderFrame;
@@ -104,6 +107,8 @@ function appState() {
     keychain: secrets.available(),
     working: worker ? worker.current() : null,
     usage: usage ? usage.summary() : {},
+    customRoles: roleStore ? roleStore.list() : [],
+    planRole: planningRole() ? settings.planRole : null,
   };
 }
 
@@ -113,12 +118,47 @@ function send(channel, payload) {
 
 // The AIs the planning AI may hand modules to: those the user has and has connected, each with the models it can use (the verified
 // presets; otherwise the program's own default) and what it is good at. The same list checks the AI's answer (local_planner).
+// A model one of the user's roles names (custom-roles.js) is added to that AI's list, so a role with a fixed AI can be followed.
 function agents() {
-  return providers.PROVIDERS.filter(p => settings.available.includes(p.id) && ready(p.id)).map(p => ({
-    id: p.id, name: p.name, strengths: providers.strengths(p.id),
-    models: providers.MODELS[p.id] ? providers.MODELS[p.id].options.map(([model, label]) => ({ model, label }))
-      : [{ model: null, label: '默认模型' }],
-  }));
+  return providers.PROVIDERS.filter(p => settings.available.includes(p.id) && ready(p.id)).map(p => {
+    const models = providers.MODELS[p.id] ? providers.MODELS[p.id].options.map(([model, label]) => ({ model, label }))
+      : [{ model: null, label: '默认模型' }];
+    for (const r of roleStore ? roleStore.list() : []) {
+      if (r.ai && r.ai.provider === p.id && !models.some(m => m.model === r.ai.model) && models.length < 6) {
+        models.push({ model: r.ai.model, label: r.ai.model === null ? '默认模型' : r.ai.model + '（角色「' + r.name + '」指定）' });
+      }
+    }
+    return { id: p.id, name: p.name, strengths: providers.strengths(p.id), models };
+  });
+}
+
+// The roles offered to the planning AI for writing and checking: those whose fixed AI (if any) is connected now.
+function offeredRoles() {
+  const have = new Set(agents().map(a => a.id));
+  return roleStore.list().filter(r => (r.steps.includes('write') || r.steps.includes('review')) && (!r.ai || have.has(r.ai.provider)));
+}
+
+// The role the user chose for planning, if it still exists and is meant for planning.
+function planningRole() {
+  const chosen = settings && roleStore && settings.planRole ? roleStore.get(settings.planRole) : null;
+  return chosen && chosen.steps.includes('plan') ? chosen : null;
+}
+
+// The page sends an outline it changed; a module may now name a role the outline does not carry a copy of yet: the copy is the
+// user's current role (the outline then fixes that wording when it is approved).
+function withRoleCopies(outline) {
+  const copies = Array.isArray(outline.roles) ? outline.roles.filter(r => r && typeof r === 'object') : [];
+  for (const m of Array.isArray(outline.modules) ? outline.modules : []) {
+    for (const id of Object.values(m && m.roles && typeof m.roles === 'object' ? m.roles : {})) {
+      if (typeof id !== 'string' || copies.some(r => r.id === id)) continue;
+      const role = roleStore.get(id);
+      if (role) copies.push(role);
+    }
+  }
+  const next = { ...outline };
+  if (copies.length) next.roles = copies;
+  else delete next.roles;
+  return next;
 }
 
 function roleProvider(roleId, what) {
@@ -172,8 +212,13 @@ function whoWords(job) {
 }
 
 function dispatchWords(outline) {
+  const roleOf = (m, kind) => {
+    const id = m.roles && m.roles[kind];
+    const role = id && (outline.roles || []).find(r => r.id === id);
+    return role ? '（按角色「' + role.name + '」）' : '';
+  };
   return outline.modules.map((m, i) => '模块 ' + (i + 1) + ' ' + m.name + '：' +
-    whoWords(m.dispatch.write) + ' 写，' + whoWords(m.dispatch.review) + ' 检查' +
+    whoWords(m.dispatch.write) + roleOf(m, 'write') + ' 写，' + whoWords(m.dispatch.review) + roleOf(m, 'review') + ' 检查' +
     (m.reuse.length ? '；复用 ' + m.reuse.map(r => r.name).join('、') : '')).join('\n');
 }
 
@@ -328,20 +373,29 @@ function registerActions() {
   handle('outline:run', async (request, kind, note) => {
     if (typeof request !== 'string' || !['draft', 'revise', 'critique'].includes(kind)) throw new Error('refused');
     if (planning.has(request)) throw new Error('这条需求正在规划中，请稍等');
-    const planId = roleProvider('plan', '做规划');
+    const planRole = kind === 'critique' ? null : planningRole();
+    let planId, planModel;
+    if (planRole && planRole.ai) {   // the planning role fixes who plans
+      planId = planRole.ai.provider;
+      if (!settings.available.includes(planId) || !ready(planId)) throw new Error('规划角色「' + planRole.name + '」指定了 ' + providers.provider(planId).name + '，请先连接它');
+      planModel = planRole.ai.model;
+    } else {
+      planId = roleProvider('plan', '做规划');
+      planModel = providers.modelFor(planId, 'hard');
+    }
     const id = kind === 'critique' ? critic(planId) : planId;
-    const lists = { agents: agents(), candidates: [] };
+    const lists = { agents: agents(), candidates: [], roles: offeredRoles() };
     if (!lists.agents.length) throw new Error('请先在“AI 助手”里连接至少一个 AI');
     if (kind !== 'critique') {
       const item = (await backendCall('request.list', {})).find(r => r.id === request);
       lists.candidates = item ? await candidatesFor(item.text).catch(() => []) : [];
     }
-    const ask = await backendCall('outline.prompt', { request, kind, note: typeof note === 'string' ? note : '', ...lists });
+    const ask = await backendCall('outline.prompt', { request, kind, note: typeof note === 'string' ? note : '', plan_role: planRole, ...lists });
     const controller = new AbortController();
     planning.set(request, controller);
     try {
       const result = await runAI(id, ask.prompt, {
-        secret: secretOf(id), signal: controller.signal, model: providers.modelFor(id, 'hard'),
+        secret: secretOf(id), signal: controller.signal, model: kind === 'critique' ? providers.modelFor(id, 'hard') : planModel,
         onProgress: text => send('outline:progress', { request, text: String(text).slice(-4000) }),
       });
       return await backendCall('outline.store', { request, kind, provider: id, output: result.tail, version: ask.version, ...lists });
@@ -358,7 +412,7 @@ function registerActions() {
 
   handle('outline:edit', async (request, outline) => {
     if (typeof request !== 'string' || !outline || typeof outline !== 'object') throw new Error('refused');
-    return backendCall('outline.edit', { request, outline });
+    return backendCall('outline.edit', { request, outline: withRoleCopies(outline) });
   });
 
   // The start approval. A native dialog: the page cannot click it, so only the person at the computer can confirm.
@@ -446,6 +500,126 @@ function registerActions() {
     if (typeof request !== 'string' || !Number.isInteger(module)) throw new Error('refused');
     await backendCall('work.retry', { request, module, note: typeof note === 'string' && note.trim() ? note : null });
     return goOn(request);
+  });
+
+  // ---- the user's own roles (custom-roles.js, docs/desktop-roles.md) ----------------------------------------------------------
+  handle('roles:save', async (input, replaces) => {
+    if (replaces !== null && (typeof replaces !== 'string' || !customRoles.ROLE_ID.test(replaces))) throw new Error('refused');
+    try {
+      const saved = roleStore.save(input, replaces);
+      if (replaces && settings.planRole === replaces) settings.setPlanRole(saved.steps.includes('plan') ? saved.id : null);
+      return { saved, state: appState() };
+    } catch (error) {
+      if (error instanceof customRoles.RoleError) throw new Error(error.message);
+      throw error;
+    }
+  });
+
+  handle('roles:remove', async id => {
+    if (typeof id !== 'string' || !customRoles.ROLE_ID.test(id)) throw new Error('refused');
+    const role = roleStore.get(id);
+    if (!role) return appState();
+    const answer = await dialog.showMessageBox(window, {
+      type: 'question', buttons: ['删除', '先不了'], defaultId: 1, cancelId: 1, noLink: true,
+      message: '删除角色「' + role.name + '」？', detail: '已经确认的大纲里存着它当时的副本，不受影响。',
+    });
+    if (answer.response !== 0) return appState();
+    roleStore.remove(id);
+    if (settings.planRole === id) settings.setPlanRole(null);
+    return appState();
+  });
+
+  handle('roles:plan', async id => {
+    if (id !== null && (typeof id !== 'string' || !(roleStore.get(id) || { steps: [] }).steps.includes('plan'))) throw new Error('refused');
+    settings.setPlanRole(id);
+    return appState();
+  });
+
+  // A role file the user picks (native dialog): read and returned as a draft for the page's form; saved only when the user saves.
+  handle('roles:import', async () => {
+    const result = await dialog.showOpenDialog(window, {
+      title: '导入角色', buttonLabel: '导入', properties: ['openFile'],
+      filters: [{ name: '角色文件', extensions: ['md', 'txt'] }],
+    });
+    if (result.canceled || !result.filePaths.length) return null;
+    const file = result.filePaths[0];
+    const stat = fs.statSync(file);
+    if (!stat.isFile() || stat.size > 64 * 1024) throw new Error('这个文件太大了（最多 64 KB）');
+    try {
+      return customRoles.parse(fs.readFileSync(file, 'utf8'), file);
+    } catch (error) {
+      if (error instanceof customRoles.RoleError) throw new Error(error.message);
+      throw error;
+    }
+  });
+
+  handle('roles:export', async id => {
+    const role = typeof id === 'string' ? roleStore.get(id) : null;
+    if (!role) throw new Error('refused');
+    const result = await dialog.showSaveDialog(window, {
+      title: '导出角色', buttonLabel: '导出', defaultPath: path.join(app.getPath('documents'), role.name.replace(/[\\/:*?"<>|]/g, '_') + '.md'),
+      filters: [{ name: '角色文件', extensions: ['md'] }],
+    });
+    if (result.canceled || !result.filePath) return { exported: false };
+    fs.writeFileSync(result.filePath, customRoles.format(role), { mode: 0o644 });
+    return { exported: true, file: result.filePath };
+  });
+
+  // Sharing a role: desensitized (automatic, then the checking AI read only, then automatic again), shown to the user, then a
+  // native confirmation, then a pull request to the public library, like a module. The shared copy never fixes an AI.
+  handle('roles:share-prepare', async id => {
+    const role = typeof id === 'string' ? roleStore.get(id) : null;
+    if (!role) throw new Error('refused');
+    const have = agents().map(a => a.id);
+    const checker = settings.roles.plan && have.includes(settings.roles.plan) ? critic(settings.roles.plan) : have[0];
+    const runAi = checker ? async (prompt, cwd) => (await runAI(checker, prompt, {
+      mode: 'review', cwd, model: null, secret: secretOf(checker) })).tail : null;
+    let result;
+    try {
+      result = await share.desensitizeRole(role, { runAi });
+    } catch (error) {
+      if (error instanceof share.ShareError || error instanceof library.LibraryError) throw new Error(error.message);
+      throw error;
+    }
+    roleDrafts.set(id, result.role);
+    return { role: result.role, redactions: result.redactions, ai: { ...result.ai, provider: checker ? providers.provider(checker).name : null },
+      blocked: result.blocked };
+  });
+
+  handle('roles:share-upload', async id => {
+    const draft = typeof id === 'string' ? roleDrafts.get(id) : null;
+    if (!draft) throw new Error('请先看一下脱敏后的内容');
+    const answer = await dialog.showMessageBox(window, {
+      type: 'question', buttons: ['提交', '先不了'], defaultId: 1, cancelId: 1, noLink: true,
+      message: '把角色「' + draft.name + '」提交到公共库？',
+      detail: '提交的就是你刚才看到的脱敏后的内容，会以你的 GitHub 账号提交一个合并请求；“由谁来做”不会分享。\n'
+        + '仓库主人审核通过后，它会按 MIT 许可证公开：任何人都可以使用、修改和再分享。',
+    });
+    if (answer.response !== 0) return { uploaded: false };
+    const result = await share.uploadRole({ format: library.FORMAT, ...draft }, { resolve: planner.resolve });
+    roleDrafts.delete(id);
+    return { uploaded: true, url: result.url };
+  });
+
+  // Roles other people shared (the public library, read only): listed, and one can be added to yours.
+  handle('roles:public', async () => {
+    const refreshed = await catalog.refresh();
+    const mine = new Set(roleStore.list().map(r => r.id));
+    return { roles: catalog.roles().map(r => ({ ...r, mine: mine.has(r.id) })), error: refreshed.error || null };
+  });
+
+  handle('roles:adopt', async id => {
+    if (typeof id !== 'string' || !customRoles.ROLE_ID.test(id)) throw new Error('refused');
+    let role;
+    try { role = await catalog.getRole(id); } catch (error) { throw new Error(error.message); }
+    if (!role) throw new Error('公共库里没有这个角色了');
+    try {
+      roleStore.save(role);
+    } catch (error) {
+      if (error instanceof customRoles.RoleError) throw new Error(error.message);
+      throw error;
+    }
+    return appState();
   });
 
   // ---- sharing a module with every user (share.js, docs/desktop-module-library.md) -----------------------------------------------
@@ -648,6 +822,7 @@ app.whenReady().then(() => {
   };
   usage = new Usage(path.join(app.getPath('userData'), 'usage.json'));
   localLibrary = new library.LocalLibrary(path.join(app.getPath('userData'), 'modules'));
+  roleStore = new customRoles.RoleStore(path.join(app.getPath('userData'), 'custom-roles.json'));
   // SUPER_AGENT_OFFLINE=1 (tests): the public library is never downloaded; only what is already cached is used.
   const offline = process.env.SUPER_AGENT_OFFLINE === '1' ? { fetch: async () => { throw new Error('offline'); } } : {};
   catalog = new library.PublicCatalog(path.join(app.getPath('userData'), 'catalog'), offline);

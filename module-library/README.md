@@ -1,13 +1,14 @@
 # Yu-Gong：Super Agent 公共模块库
 
 这是 Super Agent 桌面软件“公共模块库”的仓库模板。所有用户共享这一个仓库：软件在规划前会查这里有没有能复用的现成模块，用户做好的
-模块经脱敏、本人审核后，可以提交到这里，**由仓库主人（你）审核通过后才对所有人可见**。说明见 `docs/desktop-module-library.md`。
+模块经脱敏、本人审核后，可以提交到这里，**由仓库主人（你）审核通过后才对所有人可见**。用户自己写的“角色”（给 AI 的工作要求，见
+`docs/desktop-roles.md`）也用同样的方式分享到这里的 `roles/`。说明见 `docs/desktop-module-library.md`。
 
 ## 怎么建（只需要做一次）
 
 1. 仓库：`kissmvp8-afk/Yu-Gong`（公开，MIT 许可证）。软件里写死了这个地址：`desktop/src/library.js` 的 `PUBLIC`，以后要换，改那里。
 2. 把这个文件夹里的东西放进去：
-   * `build-index.mjs`、`index.json`、`modules/.gitkeep`、本说明，放在仓库根目录；
+   * `build-index.mjs`、`index.json`、`modules/.gitkeep`、`roles/.gitkeep`、本说明，放在仓库根目录；
    * `workflows/modules.yml` 放到 `.github/workflows/modules.yml`。
 3. 在仓库设置里打开 Actions；允许 GitHub Actions 推送到 main（index.json 由它在合并后自动更新）。如果你给 main 开了“必须通过合并请求”
    的保护，需要把 `github-actions` 加进例外，或者改成合并后自己运行一次 `node build-index.mjs` 再提交 index.json。
@@ -27,9 +28,18 @@
    不能有像密钥或密码的内容。
 5. **你审核**，通过后合并。合并后 index.json 自动重建，所有用户的软件在一小时内看到它。
 
+## 一个角色是怎么进来的
+
+和模块一样：用户在软件“④ 你的角色”里点“分享”，名称、说明和要求先自动脱敏、再由 AI 找业务信息，用户看过并确认后，开一个只新增
+`roles/r-<16 位>.json` 的合并请求。分享出来的角色**不带“由谁来做”**（每个人有的 AI 不一样）。别的用户在“从公共库找角色”里能看到它，
+点“加到我的角色”才会用。
+
+审核角色时看：要求里有没有让 AI 做危险的事（删除文件、上传数据、关掉检查、绕过确认、去别的网站下载执行程序），有没有漏掉的隐私。
+软件只把角色当作额外要求，改不了软件自己的规则，但写得坏的角色仍可能让 AI 写出坏代码，**宁可不收**。
+
 ## 你审核时看什么
 
-* **自动检查只是帮手。** 外来的合并请求连检查本身（`.github/workflows/`）都能改，所以凡是改动了 `modules/` 以外任何文件的外来合并请求，
+* **自动检查只是帮手。** 外来的合并请求连检查本身（`.github/workflows/`）都能改，所以凡是改动了 `modules/`、`roles/` 以外任何文件的外来合并请求，
   一律不要合并。从本仓库分支来的合并请求（只有有写权限的人才能开）可以改其他文件，但同样要通过模块检查。
 * 打开文件，看 `files` 里的代码（是 base64；GitHub 的“查看文件”看不了的话，用 `node -e` 解出来，或者在软件里分享前预览的就是同样内容）。
 * 有没有恶意代码：下载或执行外部程序、读取用户主目录、发网络请求到奇怪的地方、混淆过的代码。**这个仓库的代码会被所有用户的 AI 拿来参考，
@@ -48,8 +58,15 @@
  "tags": ["标签"], "criteria": ["验收标准"], "files": {"相对路径": "<base64>"}}
 ```
 
-`index.json`：`{"format": 1, "modules": [{"id", "name", "summary", "tags", "path": "modules/<id>.json", "sha256": "<文件的 sha256>"}]}`。
-软件下载模块后核对 sha256，对不上就不用。
+`roles/<id>.json`：
+
+```json
+{"format": 1, "id": "r-<内容 sha256 的前 16 位>", "name": "角色名称", "summary": "适合做什么", "steps": ["write", "review"],
+ "prompt": "要求（最多 4000 字）", "ai": null}
+```
+
+`index.json`：`{"format": 1, "modules": [{"id", "name", "summary", "tags", "path": "modules/<id>.json", "sha256": "<文件的 sha256>"}],
+"roles": [{"id", "name", "summary", "steps", "path": "roles/<id>.json", "sha256"}]}`。软件下载模块或角色后核对 sha256，对不上就不用。
 
 ## 本地检查
 
