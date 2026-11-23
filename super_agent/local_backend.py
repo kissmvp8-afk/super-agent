@@ -23,10 +23,13 @@ Methods (all of them record or read; none runs an AI, claims, sends or writes a 
     outline.edit   {folder, request, outline}             -> the user's own edit as a new version
     outline.approve {folder, request, version, digest}    -> freeze exactly that version (docs/desktop-planning-design.md)
     work.state  {folder, request}           -> the modules, their steps and acceptance, the grant (super_agent/local_work.py)
-    work.start  {folder, request}           -> a 2-hour grant bound to the approved outline (the app asks the person first); the
+    work.start  {folder, request[, scope, seconds]} -> a grant bound to the approved outline, for the scope the person picked (2 hours,
+                                               until the request is finished, or the project's days); the
                                                first one also records who does each module, as the outline says
     work.stop   {folder, request, reason}   -> end the grant; a running step may finish
-    work.next   {folder, request}           -> begin the next step under the grant (with its prompt and dispatched model), or why not
+    work.next   {folder, request[, skip]}   -> begin the next step under the grant (with its prompt and dispatched model), a finished
+                                               module to merge into the main work copy, or why not; skip: providers held back
+    work.merged {folder, request, module, commit | conflict, files} -> a finished module went into the main work copy, or conflicted
     work.finish {folder, request, step, outcome[, output, commit, files, message]} -> the result of a step
     work.decide {folder, request, module, criterion, passed[, reason]}      -> the user's own acceptance of one criterion
     work.retry  {folder, request, module[, note]}                          -> try a module that needs the user again
@@ -181,14 +184,17 @@ def _work(channel, method, params):
                 raise OutlineError('请先确认大纲')
             version = outlines.version(rid, approval['version'])
         with _ledger(channel, WorkLedger, 'work.sqlite') as work:
-            return work.start(rid, approval, version['outline'])
+            return work.start(rid, approval, version['outline'], scope=params.get('scope', 'hours'), seconds=params.get('seconds'))
     with _ledger(channel, WorkLedger, 'work.sqlite') as work:
         if method == 'work.state':
             return work.state(rid)
         if method == 'work.stop':
             return work.stop(rid, reason=params.get('reason', 'stopped'))
         if method == 'work.next':
-            return work.next(rid, request['text'])
+            return work.next(rid, request['text'], skip=params.get('skip', []))
+        if method == 'work.merged':
+            return work.merged(rid, _int(params.get('module')), commit=params.get('commit'), conflict=params.get('conflict'),
+                               files=params.get('files'))
         if method == 'work.finish':
             return work.finish(rid, _int(params.get('step')), params.get('outcome'), output=params.get('output'),
                                commit=params.get('commit'), files=params.get('files'), message=params.get('message'))

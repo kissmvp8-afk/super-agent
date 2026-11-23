@@ -150,7 +150,41 @@ def _module_roles(value):
     return clean
 
 
-MODULE_KEYS = {'name', 'what', 'criteria', 'level', 'reuse', 'dispatch', 'tech', 'parts', 'folder', 'roles'}
+MODULE_KEYS = {'name', 'what', 'criteria', 'level', 'reuse', 'dispatch', 'tech', 'parts', 'folder', 'roles', 'after'}
+
+
+def module_after(module):
+    """The folders of the modules this one waits for (its prerequisites); empty when it can start at once."""
+    return module.get('after', [])
+
+
+def _after(modules, raw):
+    """Each module's prerequisites (`after`: the folders of the modules it waits for) checked against the whole outline: every one
+    names another module's folder and nothing waits for itself in a circle.
+    Left out of a module with none, so outlines approved before prerequisites existed keep their fingerprint."""
+    folders = {m['folder']: n for n, m in enumerate(modules) if m['folder']}
+    for module, source in zip(modules, raw):
+        after = source.get('after', [])
+        if type(after) is not list or len(after) > MAX_MODULES or any(type(f) is not str for f in after) or len(set(after)) != len(after):
+            raise OutlineError('模块“%s”要等的模块写得不对' % module['name'])
+        for folder in after:
+            if folder not in folders or folder == module['folder']:
+                raise OutlineError('模块“%s”要等的模块“%s”不在大纲里' % (module['name'], folder))
+        if after:
+            module['after'] = sorted(after, key=folders.get)
+    state = {}
+
+    def visit(n):   # depth-first: 1 = on the current path (seeing it again is a circle), 2 = checked
+        if state.get(n) == 1:
+            raise OutlineError('模块之间互相等待，转成了一个圈（例如“%s”）' % modules[n]['name'])
+        if state.get(n) == 2:
+            return
+        state[n] = 1
+        for folder in module_after(modules[n]):
+            visit(folders[folder])
+        state[n] = 2
+    for n in range(len(modules)):
+        visit(n)
 
 
 def _parts(value):
@@ -213,6 +247,7 @@ def validate(outline):
         _check_roles(clean_modules[-1], assigned, known)
         if assigned != NO_ROLES:   # left out when unused, so outlines approved before roles existed keep their fingerprint
             clean_modules[-1]['roles'] = assigned
+    _after(clean_modules, modules)
     questions = outline.get('questions', [])
     if type(questions) is not list or len(questions) > MAX_QUESTIONS:
         raise OutlineError('问题最多 %d 个' % MAX_QUESTIONS)
