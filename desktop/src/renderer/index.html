@@ -13,6 +13,7 @@
     <div class="brand">Super Agent</div>
     <button id="project-button" class="chip" hidden></button>
     <div class="spacer"></div>
+    <button id="finished-button" class="chip">已完成的项目</button>
     <button id="working-chip" class="chip working" hidden></button>
     <button id="helpers-button" class="chip">AI 助手 <span id="helpers-dots" class="dots"></span></button>
   </header>
@@ -41,6 +42,15 @@
           <button id="send" class="primary" type="submit" disabled>发送</button>
         </div>
       </form>
+    </section>
+    <section id="finished" class="finished" hidden>
+      <div class="outline-head">
+        <button id="finished-back" class="link">← 返回</button>
+        <span class="note">你在这台电脑上做完的所有需求，包括其他项目文件夹里的</span>
+      </div>
+      <ol id="finished-list" class="finished-list"></ol>
+      <p id="finished-empty" class="muted" hidden>还没有做完的项目。一条需求的所有模块都验收通过后，就会出现在这里。</p>
+      <span id="finished-error" class="error" role="alert"></span>
     </section>
     <section id="outline" class="outline" hidden>
       <div class="outline-head">

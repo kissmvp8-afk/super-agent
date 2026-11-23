@@ -491,6 +491,31 @@ read answer
     await page.getByRole('button', { name: '← 返回对话' }).click();
     await page.locator('.message .plan button', { hasText: '已完成，已放进项目 ✓' }).waitFor();
 
+    // 8b. Finished projects: listed from the header, with the project folder and the app's work copy one click away.
+    await app.evaluate(({ shell }) => {
+      globalThis.__opened = [];
+      shell.openPath = async target => { globalThis.__opened.push(target); return ''; };
+    });
+    await page.getByRole('button', { name: '已完成的项目' }).click();
+    const finishedItem = page.locator('.finished-item').first();
+    await finishedItem.getByText('✓ 已放进项目文件夹').waitFor();
+    await finishedItem.getByText(/项目「记账小工具」.* (\d+) \/ \1 个模块/).waitFor();
+    await shot('9b-finished-projects.png');
+    await finishedItem.getByRole('button', { name: '打开项目文件夹' }).click();
+    await finishedItem.getByRole('button', { name: '打开做好的文件（工作副本）' }).click();
+    let opened = [];
+    for (let i = 0; i < 50 && opened.length < 2; i++) {
+      opened = await app.evaluate(() => globalThis.__opened);
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    assert.equal(opened.length, 2);
+    assert.equal(opened[0], project);
+    assert.match(opened[1], /[\\/]work[\\/][0-9a-f]{24}[\\/]files$/);
+    await finishedItem.getByRole('button', { name: '查看详情' }).click();
+    await page.getByText(/全部完成，已经放进你的项目文件夹（4 个文件）/).waitFor();
+    await page.getByRole('button', { name: '← 返回对话' }).click();
+    await page.locator('.message .plan button', { hasText: '已完成，已放进项目 ✓' }).waitFor();
+
     // 9. Usage: the drawer says how much the app used each AI; "查看额度" opens Claude's own program where it shows the quota.
     await page.getByRole('button', { name: /AI 助手/ }).click();
     await row('claude').locator('.usage', { hasText: /软件用它：今天 \d+ 次 · 最近 7 天 \d+ 次/ }).waitFor();
@@ -531,10 +556,11 @@ read answer
     assert.equal(locked.process, 'undefined');
     assert.ok(locked.opened);
     assert.deepEqual(locked.api, ['adoptRole', 'applyWork', 'approveOutline', 'cancelPlanner', 'checkQuota', 'chooseProject', 'chooseProviders', 'closeTerminal',
-      'continueWork', 'decide', 'detectProviders', 'editOutline', 'exportRole', 'importRole', 'importTeam', 'input', 'listRequests', 'onPlannerProgress',
-      'onTerminalData', 'onTerminalExit', 'onWorkClosing', 'onWorkEvent', 'openInEditor', 'openLink', 'openTerminal', 'outlineState', 'publicRoles',
+      'continueWork', 'decide', 'detectProviders', 'editOutline', 'exportRole', 'importRole', 'importTeam', 'input', 'listFinished', 'listRequests', 'onPlannerProgress',
+      'onTerminalData', 'onTerminalExit', 'onWorkClosing', 'onWorkEvent', 'openFinished', 'openInEditor', 'openLink', 'openTerminal', 'outlineState', 'publicRoles',
       'removeKey', 'removeOldCopy', 'removeRole', 'resize', 'retryModule', 'runPlanner', 'saveKey', 'saveRole', 'setConnected', 'setPlanRole', 'setRole', 'sharePrepare',
-      'shareRolePrepare', 'shareRoleUpload', 'shareUpload', 'state', 'status', 'stopWork', 'submitRequest', 'viewCode', 'workState']);
+      'shareRolePrepare', 'shareRoleUpload', 'shareUpload', 'state', 'status', 'stopWork', 'submitRequest', 'switchProject', 'viewCode',
+      'workState']);
     // No call returns a key: the full state the page can see carries none.
     assert.ok(!JSON.stringify(await page.evaluate(() => window.superAgent.state())).includes('sk-e2e'));
     await page.evaluate(() => { location.href = 'https://example.com'; });

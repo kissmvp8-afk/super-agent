@@ -437,3 +437,12 @@ button:active:not(:disabled) { transform: translateY(1px) scale(.99); }
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
 .folder { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; color: var(--muted); margin: 2px 0 6px; }
+
+/* ---- finished projects ---- */
+.finished { flex: 1; overflow-y: auto; max-width: 820px; width: 100%; margin: 0 auto; padding: 16px 20px 20px; display: flex; flex-direction: column; gap: 12px; }
+.finished-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.finished-item .text { white-space: pre-wrap; word-break: break-word; }
+.finished-item .where { color: var(--muted); font-size: 12px; margin-top: 4px; word-break: break-all; }
+.finished-item .badge { color: var(--ok); font-size: 12px; }
+.finished-item .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+#finished-error:empty { display: none; }

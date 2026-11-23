@@ -796,6 +796,48 @@ function registerActions() {
     await backendCall('work.applied', { request, files: result.files });
     return { applied: true, files: result.files, backedUp: Boolean(result.backup) };
   });
+
+  // ---- finished projects: every finished request of every project folder the user has chosen, and their folders ------------------
+  const knownFolder = folder => typeof folder === 'string' && settings.projects.includes(folder) && fs.existsSync(folder) &&
+    fs.statSync(folder).isDirectory();
+
+  async function finishedIn(folder) {
+    const items = await requireBackend().request('request.list', { folder });
+    return items.filter(item => item.work && item.work.finished).map(item => {
+      const files = worker.workspace(item.id).files;
+      return {
+        request: item.id, text: item.text, folder, project: path.basename(folder) || folder,
+        done: item.work.done, total: item.work.total, applied: item.work.applied,
+        finishedAt: item.work.finished_at, appliedAt: item.work.applied_at,
+        workCopy: fs.existsSync(files) && !fs.lstatSync(files).isSymbolicLink() ? files : null,
+      };
+    });
+  }
+
+  handle('finished:list', async () => {
+    const list = [];
+    for (const folder of settings.projects) if (knownFolder(folder)) list.push(...await finishedIn(folder));
+    return list.sort((a, b) => (b.appliedAt || b.finishedAt || 0) - (a.appliedAt || a.finishedAt || 0));
+  });
+
+  // Open a finished request's folder in the system's file manager: the project folder, or the app's work copy of it.
+  handle('finished:open', async (folder, request, which) => {
+    if (!knownFolder(folder) || typeof request !== 'string' || !['project', 'work'].includes(which)) throw new Error('refused');
+    const item = (await finishedIn(folder)).find(i => i.request === request);
+    if (!item) throw new Error('找不到这个已完成的项目');
+    const target = which === 'project' ? folder : item.workCopy;
+    if (!target) throw new Error('软件里的工作副本已经不在了');
+    const failed = await shell.openPath(target);
+    if (failed) throw new Error('没能打开：' + failed);
+    return true;
+  });
+
+  // Switch to a project folder chosen before (to open a finished request from the list).
+  handle('project:switch', async folder => {
+    if (!knownFolder(folder)) throw new Error('这个项目文件夹已经不在了');
+    settings.setProject(folder);
+    return projectInfo();
+  });
 }
 
 // Every accepted module goes into your library (this computer only), once: the files that module added or changed, from the

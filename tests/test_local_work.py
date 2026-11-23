@@ -232,10 +232,13 @@ class LedgerTests(unittest.TestCase):
         state = self.ledger.state('r1')
         self.assertTrue(state['finished'])
         self.assertEqual((state['grant']['active'], state['grant']['ended']), (False, 'finished'))
-        self.assertEqual(self.ledger.summary('r1'), {'done': 2, 'total': 2, 'finished': True, 'applied': False})
+        summary = self.ledger.summary('r1')
+        self.assertIsInstance(summary.pop('finished_at'), float)
+        self.assertEqual(summary, {'done': 2, 'total': 2, 'finished': True, 'applied': False, 'applied_at': None})
         with self.assertRaisesRegex(WorkError, '全部做完'):
             self.start(T0 + 9000)
         self.ledger.applied('r1', ['app.js'])
+        self.assertIsInstance(self.ledger.summary('r1')['applied_at'], float)
         with self.assertRaisesRegex(WorkError, '已经放进'):
             self.ledger.applied('r1', ['app.js'])
 
@@ -364,7 +367,8 @@ class BackendTests(unittest.TestCase):
         done, _ = self.call('work.finish', request=rid, step=begun['step'], outcome='ok', output=result(), commit=COMMIT)
         self.assertEqual(done['outcome'], 'ok')
         listed, _ = self.call('request.list')
-        self.assertEqual(listed[0]['work'], {'done': 0, 'total': 2, 'finished': False, 'applied': False})
+        self.assertEqual(listed[0]['work'], {'done': 0, 'total': 2, 'finished': False, 'applied': False,
+                                             'finished_at': None, 'applied_at': None})
         stopped, _ = self.call('work.stop', request=rid)
         self.assertEqual(stopped, {'stopped': True, 'running': False})
         self.assertEqual(self.call('work.next', request=rid)[0], {'action': 'stopped'})

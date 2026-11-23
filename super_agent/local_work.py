@@ -721,13 +721,14 @@ class WorkLedger:
         return '轮到「%s」%s' % (role['name'], '补充' if row['state'] == 'waiting' else '检查')
 
     def summary(self, request_id):
-        """{started, done, total, finished, applied} for the conversation list (None when the work never started)."""
+        """{done, total, finished, applied, finished_at, applied_at} for the conversation list and the finished projects (None when the
+        work never started)."""
         plan = self.db.execute('SELECT finished_at, applied_at FROM work_plans WHERE request_id=?', (request_id,)).fetchone()
         if plan is None:
             return None
         rows = self.db.execute('SELECT state FROM work_modules WHERE request_id=?', (request_id,)).fetchall()
         return {'done': sum(r['state'] == 'done' for r in rows), 'total': len(rows), 'finished': plan['finished_at'] is not None,
-                'applied': plan['applied_at'] is not None}
+                'applied': plan['applied_at'] is not None, 'finished_at': plan['finished_at'], 'applied_at': plan['applied_at']}
 
     def state(self, request_id, *, now=None):
         """Everything the page shows for the tree and the module details. None when the work never started."""
