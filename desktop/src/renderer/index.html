@@ -11,9 +11,8 @@
 <body>
   <header class="bar">
     <div class="brand">Super Agent</div>
-    <button id="project-button" class="chip" hidden></button>
+    <button id="project-button" class="chip">项目</button>
     <div class="spacer"></div>
-    <button id="finished-button" class="chip">已完成的项目</button>
     <button id="working-chip" class="chip working" hidden></button>
     <button id="helpers-button" class="chip">AI 助手 <span id="helpers-dots" class="dots"></span></button>
   </header>
@@ -43,14 +42,16 @@
         </div>
       </form>
     </section>
-    <section id="finished" class="finished" hidden>
+    <section id="projects" class="projects" hidden>
       <div class="outline-head">
-        <button id="finished-back" class="link">← 返回</button>
-        <span class="note">你在这台电脑上做完的所有需求，包括其他项目文件夹里的</span>
+        <button id="projects-back" class="link">← 返回</button>
+        <span class="note">这台电脑上的所有项目和需求。<span class="key-todo">黄色</span>是还没做完的，<span class="key-done">绿色</span>是已完成的。</span>
+        <div class="spacer"></div>
+        <button id="projects-choose" class="secondary small">选择其他文件夹…</button>
       </div>
-      <ol id="finished-list" class="finished-list"></ol>
-      <p id="finished-empty" class="muted" hidden>还没有做完的项目。一条需求的所有模块都验收通过后，就会出现在这里。</p>
-      <span id="finished-error" class="error" role="alert"></span>
+      <ol id="projects-list" class="projects-list"></ol>
+      <p id="projects-empty" class="muted" hidden>还没有项目。点右上角「选择其他文件夹…」选一个文件夹开始。</p>
+      <span id="projects-error" class="error" role="alert"></span>
     </section>
     <section id="outline" class="outline" hidden>
       <div class="outline-head">

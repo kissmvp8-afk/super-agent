@@ -27,10 +27,10 @@
     customList: $('custom-role-list'), customForm: $('custom-role-form'), customNew: $('custom-role-new'),
     customImport: $('custom-role-import'), customError: $('custom-role-error'), customPublic: $('custom-role-public'),
     publicRoles: $('public-roles'), teamImport: $('team-import'), teamBox: $('team-box'),
-    finishedButton: $('finished-button'), finished: $('finished'), finishedBack: $('finished-back'), finishedList: $('finished-list'),
-    finishedEmpty: $('finished-empty'), finishedError: $('finished-error'),
+    projects: $('projects'), projectsBack: $('projects-back'), projectsChoose: $('projects-choose'), projectsList: $('projects-list'),
+    projectsEmpty: $('projects-empty'), projectsError: $('projects-error'),
   };
-  let viewFinished = false;  // the list of finished projects is open
+  let viewProjects = false;  // the list of projects (finished and not) is open
   let state = { project: null, providers: [], roles: [], recommendation: {}, keychain: false, customRoles: [], planRole: null };
   let roleDraft = null;      // the role being written or changed in ④: {draft, replaces}
   const roleShares = new Map();   // role id -> {busy} | {preview} | {error} | {url}: sharing a role
@@ -62,11 +62,8 @@
 
   // ---- header and main ------------------------------------------------------------------------------------------------------
   function renderHeader() {
-    show(ui.project, Boolean(state.project));
-    if (state.project) {
-      ui.project.textContent = '项目：' + state.project.name + '（换一个）';
-      ui.project.title = state.project.folder;
-    }
+    ui.project.textContent = state.project ? '项目：' + state.project.name : '项目';
+    ui.project.title = state.project ? state.project.folder + '\n点开看所有项目，或换一个' : '所有项目';
     ui.dots.replaceChildren(...state.roles.map(r => {
       const p = state.providers.find(x => x.id === r.provider);
       const on = Boolean(p && p.ready);
@@ -83,58 +80,87 @@
   }
 
   function renderMain() {
-    show(ui.finished, viewFinished);
-    show(ui.welcome, !viewFinished && !state.project);
-    show(ui.chat, !viewFinished && Boolean(state.project) && !current);
-    show(ui.outline, !viewFinished && Boolean(state.project) && Boolean(current));
+    show(ui.projects, viewProjects);
+    show(ui.welcome, !viewProjects && !state.project);
+    show(ui.chat, !viewProjects && Boolean(state.project) && !current);
+    show(ui.outline, !viewProjects && Boolean(state.project) && Boolean(current));
   }
 
-  // ---- finished projects ------------------------------------------------------------------------------------------------------
+  // ---- projects: one list of every project folder and its requests; yellow = not finished yet, green = finished ----------------
   const day = t => new Date(t * 1000).toLocaleString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
 
-  async function openFinishedFolder(folder, request, which, errorBox) {
-    errorBox.textContent = '';
-    try { await api.openFinished(folder, request, which); } catch (error) { errorBox.textContent = plainError(error); }
+  async function openProjectFolder(folder, request, which) {
+    ui.projectsError.textContent = '';
+    try { await api.openFinished(folder, request, which); } catch (error) { ui.projectsError.textContent = plainError(error); }
   }
 
-  function renderFinished(items) {
-    ui.finishedList.replaceChildren(...items.map(item => {
-      const li = el('li', 'card finished-item');
-      const when = item.appliedAt || item.finishedAt;
-      li.append(el('div', 'text', item.text),
-        el('div', 'badge', item.applied ? '✓ 已放进项目文件夹' : '✓ 已做完，还在软件的工作副本里（没放进项目文件夹）'),
-        el('div', 'where', '项目「' + item.project + '」· ' + item.folder + ' · ' + item.done + ' / ' + item.total + ' 个模块' +
-          (when ? ' · ' + day(when) : '')));
-      const actions = el('div', 'actions');
-      actions.append(button('打开项目文件夹', 'secondary', () => openFinishedFolder(item.folder, item.request, 'project', ui.finishedError)));
-      if (item.workCopy) {
-        actions.append(button('打开做好的文件（工作副本）', 'secondary', () => openFinishedFolder(item.folder, item.request, 'work', ui.finishedError)));
+  // Go to a project (and, given one, to one of its requests).
+  async function goTo(folder, request) {
+    ui.projectsError.textContent = '';
+    try {
+      await api.switchProject(folder);
+      viewProjects = false;
+      current = null;
+      await refresh();
+      const found = request && requestsById.get(request);
+      if (found) await openOutline(found);
+    } catch (error) { ui.projectsError.textContent = plainError(error); }
+  }
+
+  function projectItem(item) {
+    const li = el('li', 'card project-item ' + (item.finished ? 'done' : 'todo'));
+    li.dataset.request = item.request;
+    const badge = item.finished
+      ? (item.applied ? '✓ 已完成，已放进项目文件夹' : '✓ 已完成，还在软件的工作副本里（没放进项目文件夹）')
+      : item.started ? '未完成 · 进度 ' + item.done + ' / ' + item.total + ' 个模块' : '未完成 · ' + (item.plain || '还没开工');
+    const when = item.appliedAt || item.finishedAt;
+    li.append(el('div', 'text', item.text), el('div', 'badge', badge));
+    if (item.finished) li.append(el('div', 'where', item.done + ' / ' + item.total + ' 个模块' + (when ? ' · ' + day(when) : '')));
+    const actions = el('div', 'actions');
+    actions.append(button(item.finished ? '查看详情' : '继续', item.finished ? 'secondary small' : 'primary small', () => goTo(item.folder, item.request)));
+    actions.append(button('打开项目文件夹', 'secondary small', () => openProjectFolder(item.folder, item.request, 'project')));
+    if (item.workCopy) {
+      actions.append(button('打开做好的文件（工作副本）', 'secondary small', () => openProjectFolder(item.folder, item.request, 'work')));
+    }
+    li.append(actions);
+    return li;
+  }
+
+  function renderProjects(projects) {
+    ui.projectsList.replaceChildren(...projects.map(p => {
+      const group = el('li', 'project-group');
+      group.dataset.folder = p.folder;
+      const head = el('div', 'project-head');
+      head.append(el('span', 'name', '项目「' + p.name + '」'));
+      if (p.current) head.append(el('span', 'current', '当前项目'));
+      const todo = p.items.filter(i => !i.finished).length;
+      head.append(el('span', 'folder', p.folder + ' · ' + (p.items.length ? todo + ' 条未完成，' + (p.items.length - todo) + ' 条已完成' : '还没有需求')));
+      if (!p.current) head.append(button('切换到这个项目', 'secondary small', () => goTo(p.folder)));
+      group.append(head);
+      if (p.error) group.append(el('span', 'error', p.error));
+      // Unfinished first (newest first), then finished (most recently finished first).
+      const items = [...p.items].reverse();
+      const sorted = [...items.filter(i => !i.finished),
+        ...items.filter(i => i.finished).sort((a, b) => (b.appliedAt || b.finishedAt || 0) - (a.appliedAt || a.finishedAt || 0))];
+      if (sorted.length) {
+        const list = el('ol', 'project-items');
+        list.append(...sorted.map(projectItem));
+        group.append(list);
       }
-      actions.append(button('查看详情', 'secondary', async () => {
-        ui.finishedError.textContent = '';
-        try {
-          await api.switchProject(item.folder);
-          viewFinished = false;
-          await refresh();
-          const found = requestsById.get(item.request);
-          if (found) await openOutline(found);
-        } catch (error) { ui.finishedError.textContent = plainError(error); }
-      }));
-      li.append(actions);
-      return li;
+      return group;
     }));
-    show(ui.finishedEmpty, items.length === 0);
+    show(ui.projectsEmpty, projects.length === 0);
   }
 
-  async function showFinished() {
-    viewFinished = true;
-    ui.finishedError.textContent = '';
+  async function showProjects() {
+    viewProjects = true;
+    ui.projectsError.textContent = '';
     renderMain();
-    try { renderFinished(await api.listFinished()); } catch (error) { ui.finishedError.textContent = plainError(error); }
+    try { renderProjects(await api.listProjects()); } catch (error) { ui.projectsError.textContent = plainError(error); }
   }
-  ui.finishedButton.addEventListener('click', showFinished);
-  ui.finishedBack.addEventListener('click', async () => {
-    viewFinished = false;
+  ui.project.addEventListener('click', showProjects);
+  ui.projectsBack.addEventListener('click', async () => {
+    viewProjects = false;
     renderMain();
     await refresh();
   });
@@ -1517,12 +1543,12 @@
   // ---- project and requests ---------------------------------------------------------------------------------------------------
   async function chooseProject() {
     current = null;
-    viewFinished = false;
+    viewProjects = false;
     await api.chooseProject();
     await refresh();
   }
   ui.choose.addEventListener('click', chooseProject);
-  ui.project.addEventListener('click', chooseProject);
+  ui.projectsChoose.addEventListener('click', chooseProject);
 
   ui.input.addEventListener('input', () => { ui.send.disabled = !ui.input.value.trim(); ui.error.textContent = ''; });
   ui.input.addEventListener('keydown', event => {
