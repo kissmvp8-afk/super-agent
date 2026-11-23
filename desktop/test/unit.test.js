@@ -147,6 +147,66 @@ test('updates go where the running copy lives; npm-installed older copies are re
   } finally { box.cleanup(); }
 });
 
+const SCUTIL = `<dictionary> {
+  ExceptionsList : <array> {
+    0 : *.local
+  }
+  HTTPEnable : 1
+  HTTPPort : 7890
+  HTTPProxy : 127.0.0.1
+  HTTPSEnable : 1
+  HTTPSPort : 7891
+  HTTPSProxy : 127.0.0.1
+  SOCKSEnable : 0
+}`;
+
+test('system proxy: filled in for installers only when the person has set none, and only from sane values', () => {
+  assert.deepEqual(providers.proxyEnv({}, SCUTIL), {
+    https_proxy: 'http://127.0.0.1:7891', HTTPS_PROXY: 'http://127.0.0.1:7891',
+    http_proxy: 'http://127.0.0.1:7890', HTTP_PROXY: 'http://127.0.0.1:7890',
+  });
+  assert.deepEqual(providers.proxyEnv({ https_proxy: 'http://mine:1' }, SCUTIL), {});   // the person's own setting wins
+  assert.deepEqual(providers.proxyEnv({ ALL_PROXY: 'socks5://mine:1' }, SCUTIL), {});
+  assert.deepEqual(providers.proxyEnv({}, 'SOCKSEnable : 1\nSOCKSProxy : 10.0.0.2\nSOCKSPort : 1080'),
+    { all_proxy: 'socks5h://10.0.0.2:1080', ALL_PROXY: 'socks5h://10.0.0.2:1080' });
+  assert.deepEqual(providers.proxyEnv({}, 'HTTPEnable : 0\nHTTPProxy : 127.0.0.1\nHTTPPort : 1'), {});   // not enabled
+  assert.deepEqual(providers.proxyEnv({}, 'HTTPEnable : 1\nHTTPProxy : a;b\nHTTPPort : 1'), {});          // odd host: ignored
+  assert.deepEqual(providers.proxyEnv({}, ''), {});
+});
+
+test('download progress: size and speed while it grows, a warning when slow or still', () => {
+  const progress = require('../src/progress');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-progress-'));
+  try {
+    const file = path.join(dir, '.new.tar.gz');
+    fs.writeFileSync(path.join(dir, 'agy'), 'x'.repeat(10));   // not a download file: ignored
+    const base = Date.now();
+    let clock = base;
+    const seen = [];
+    const watch = progress.watchDownload({ dirs: [dir, path.join(dir, 'missing')], onUpdate: u => seen.push(u), now: () => clock, intervalMs: 3600000 });
+    watch.tick();
+    assert.deepEqual(seen, []);   // nothing downloading yet
+    const put = (seconds, bytes) => { clock = base + seconds * 1000; fs.writeFileSync(file, Buffer.alloc(bytes)); watch.tick(); return seen[seen.length - 1]; };
+    assert.match(put(0, 1024 * 1024).text, /^已下载 1\.0 MB。$/);   // the first look: no speed yet
+    const fast = put(5, 6 * 1024 * 1024);                            // +5 MB in 5 s
+    assert.equal(fast.level, 'ok');
+    assert.match(fast.text, /已下载 6\.0 MB，速度约 1\.0 MB\/s/);
+    // a slow connection: 100 KB/s
+    for (let i = 1; i <= 8; i++) put(5 + i * 5, 6 * 1024 * 1024 + i * 500 * 1024);
+    assert.equal(seen[seen.length - 1].level, 'slow');
+    assert.match(seen[seen.length - 1].text, /速度约 100 KB\/s，很慢/);
+    // nothing new for a minute: stalled
+    for (let i = 1; i <= 10; i++) { clock += 5000; watch.tick(); }
+    assert.equal(seen[seen.length - 1].level, 'stalled');
+    assert.match(seen[seen.length - 1].text, /没有新数据/);
+    watch.stop();
+    assert.equal(progress.formatBytes(1536 * 1024), '1.5 MB');
+    assert.equal(progress.formatSpeed(65 * 1024), '65 KB/s');
+    // a download file nobody has touched for ages is not "the download in progress"
+    assert.equal(progress.findDownload([dir], base + 10 * 60 * 1000), null);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('versions: the first a.b.c of --version, compared number by number', () => {
   assert.deepEqual(providers.parseVersion('codex-cli 0.98.0'), [0, 98, 0]);
   assert.equal(providers.parseVersion('dev build'), null);
