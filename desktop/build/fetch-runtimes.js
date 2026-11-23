@@ -30,13 +30,15 @@ async function download(name, item) {
 
 function unzip(file, into) {
   fs.mkdirSync(into, { recursive: true });
-  execFileSync('tar', ['-xf', file, '-C', into], { stdio: 'inherit' });   // Windows 10+ tar (bsdtar) reads zip
+  const tar = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe');   // Windows' own tar (bsdtar) reads zip
+  execFileSync(tar, ['-xf', file, '-C', into], { stdio: 'inherit' });
 }
 
 async function main() {
   if (process.platform !== 'win32') throw new Error('the Windows runtimes are prepared on Windows');
   fs.mkdirSync(CACHE, { recursive: true });
   fs.rmSync(OUT, { recursive: true, force: true });
+  fs.mkdirSync(OUT, { recursive: true });
   const work = path.join(CACHE, 'unpack');
   fs.rmSync(work, { recursive: true, force: true });
 
