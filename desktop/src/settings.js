@@ -1,5 +1,6 @@
 'use strict';
-// The app's own small settings file (in the app's user-data folder, never in a project): the project folder, which AI services the
+// The app's own small settings file (in the app's user-data folder, never in a project): the project folder (and the ones used
+// before, for the list of finished projects), which AI services the
 // user has, which ones they said they signed in to, who does the planning, and which of the user's own roles (custom-roles.js) the
 // planning follows. Never a credential (keys live in secrets.js).
 // Who does each module, with which model, is written in the outline by the planning AI (docs/desktop-planning-design.md).
@@ -10,6 +11,7 @@ const path = require('node:path');
 const PROVIDER_IDS = new Set(['claude', 'codex', 'gemini', 'kimi', 'grok', 'deepseek', 'glm']);
 const ROLE_IDS = ['plan', 'write', 'review', 'ui'];
 const CUSTOM_ROLE_ID = /^r-[0-9a-f]{16}$/;
+const MAX_RECENT = 30;
 class Settings {
   constructor(file) {
     this.file = file;
@@ -20,8 +22,12 @@ class Settings {
 
   setProject(folder) {
     this.value.project = folder;
+    this.value.projects = [folder, ...this.value.projects.filter(f => f !== folder)].slice(0, MAX_RECENT);
     this._save();
   }
+
+  // Every project folder the user has chosen, the newest first (the current one included).
+  get projects() { return [...this.value.projects]; }
 
   get available() { return [...this.value.available]; }
 
@@ -78,7 +84,11 @@ function load(file) {
     roles[r] = typeof chosen === 'string' && available.includes(chosen) ? chosen : null;
   }
   const planRole = typeof raw.planRole === 'string' && CUSTOM_ROLE_ID.test(raw.planRole) ? raw.planRole : null;
-  return { project, available, connected, roles, planRole };
+  const projects = [];
+  for (const f of [project, ...(Array.isArray(raw.projects) ? raw.projects : [])]) {
+    if (typeof f === 'string' && path.isAbsolute(f) && !projects.includes(f) && projects.length < MAX_RECENT) projects.push(f);
+  }
+  return { project, available, connected, roles, planRole, projects };
 }
 
 module.exports = { Settings, ROLE_IDS };

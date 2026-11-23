@@ -174,6 +174,22 @@ test('settings keep the project, the chosen services, sign-in marks and jobs; ne
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('settings remember every project folder chosen, newest first, for the finished projects list', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-settings-'));
+  try {
+    const file = path.join(dir, 'settings.json');
+    fs.writeFileSync(file, JSON.stringify({ project: '/old' }));   // settings from before this list existed
+    const settings = new Settings(file);
+    assert.deepEqual(settings.projects, ['/old']);
+    settings.setProject('/a');
+    settings.setProject('/b');
+    settings.setProject('/a');
+    assert.deepEqual(new Settings(file).projects, ['/a', '/b', '/old']);
+    fs.writeFileSync(file, JSON.stringify({ project: '/a', projects: ['relative', 7, '/a', '/c'] }));
+    assert.deepEqual(new Settings(file).projects, ['/a', '/c']);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('the backend round trip: submit and list through the real Python backend', async () => {
   const python = findPython();
   assert.ok(python, 'Python 3.10+ is needed for this test');
