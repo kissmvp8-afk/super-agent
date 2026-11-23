@@ -63,7 +63,8 @@ function load(file) {
 // The vendor's own view of the quota, where its program can print it without a session (each verified from its --help):
 //   grok     `grok usage --json`  your plan's usage limit (needs Grok's background service)
 //   OpenCode `opencode stats --days 30 --models`  tokens and cost used through OpenCode (DeepSeek, GLM) in the last 30 days
-// Claude, Codex, Antigravity and Kimi have no such command: the app opens their own program, where the quota is shown in a session.
+// Claude, Codex and Antigravity: what is left is read directly (quota.js) and shown as bars. Kimi has no such command: the app opens
+// its own program, where the quota is shown in a session.
 const QUOTA = Object.freeze({
   grok: { args: ['usage', '--json'], what: 'Grok 套餐的用量上限' },
   deepseek: { args: ['stats', '--days', '30', '--models'], what: '最近 30 天经 OpenCode 用掉的 token 和费用（DeepSeek、智谱合计）' },

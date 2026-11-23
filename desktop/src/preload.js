@@ -41,6 +41,7 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   viewCode: (request, module, file) => ipcRenderer.invoke('code:view', String(request), module | 0, String(file)),
   openInEditor: (request, module, file, line) => ipcRenderer.invoke('code:open', String(request), module | 0, String(file), line | 0),
   checkQuota: id => ipcRenderer.invoke('quota:check', String(id)),
+  liveQuota: (id, force) => ipcRenderer.invoke('quota:live', String(id), force === true),
   sharePrepare: (request, module) => ipcRenderer.invoke('module:share-prepare', String(request), module | 0),
   shareUpload: (request, module) => ipcRenderer.invoke('module:share-upload', String(request), module | 0),
   openLink: url => ipcRenderer.invoke('link:open', String(url)),

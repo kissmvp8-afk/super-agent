@@ -6,7 +6,7 @@
 // Sign-ins stay with each vendor's program; API keys stay in the system keychain (secrets.js) and only ever go into the environment
 // of the one program that needs them. No key is ever returned to the page.
 
-const { app, BrowserWindow, Menu, dialog, ipcMain, safeStorage, session, shell } = require('electron');
+const { app, BrowserWindow, Menu, dialog, ipcMain, net, safeStorage, session, shell } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
@@ -23,6 +23,7 @@ const library = require('./library');
 const customRoles = require('./custom-roles');
 const share = require('./share');
 const { Usage, QUOTA, IN_SESSION } = require('./usage');
+const quota = require('./quota');
 const { execFile } = require('node:child_process');
 
 if (process.env.SUPER_AGENT_USER_DATA) app.setPath('userData', process.env.SUPER_AGENT_USER_DATA);   // tests and portable use
@@ -63,6 +64,8 @@ const planning = new Map();     // request id -> AbortController of the planning
 let worker = null;              // the one request being worked on (worker.js)
 let closing = false;            // the user closed the app while a step runs: it finishes, then the app quits
 let closeNow = false;
+const liveQuota = new Map();    // provider → {at, result, pending}: the vendor's quota as last read (quota.js)
+const LIVE_QUOTA_TTL_MS = 5 * 60 * 1000;
 let usage = null;               // how much the app has used each AI (usage.js)
 let localLibrary = null;        // your module library, on this computer only (library.js)
 let catalog = null;             // the public module library, downloaded from GitHub and checked (library.js)
@@ -73,6 +76,31 @@ const roleDrafts = new Map();   // role id -> the desensitized role the user is 
 function fromOurPage(event) {
   const frame = event.senderFrame;
   return Boolean(frame) && frame.url === PAGE_URL && event.sender === (window && window.webContents);
+}
+
+// How quota.js reaches things: Electron's own network stack (it follows the system proxy, as a browser does), the files the vendors'
+// programs keep, the macOS keychain through Apple's `security` tool, and agy as the user's login shell finds it.
+function quotaDeps() {
+  const capture = (file, args, { env = process.env, timeout = 10000 } = {}) => new Promise(resolve => {
+    execFile(file, args, { env, timeout, windowsHide: true, maxBuffer: 1024 * 1024 }, (error, stdout, stderr) => {
+      resolve({ error, stdout: String(stdout || ''), stderr: String(stderr || '') });
+    });
+  });
+  return {
+    fetch: (url, init) => net.fetch(url, init),
+    readFile: file => fs.promises.readFile(file, 'utf8'),
+    readKeychain: async service => {
+      const r = await capture('/usr/bin/security', ['find-generic-password', '-s', service, '-w']);
+      return r.error ? null : r.stdout.trim();
+    },
+    runAgy: async (args, timeout) => {
+      const where = await planner.resolve(providers.commandOf('antigravity'));
+      if (!where || where.shell) return null;
+      const r = await capture(where.file, args, { timeout,
+        env: { ...providers.childEnv('antigravity', null, process.env), PATH: where.path, ...quota.AGY_ENV } });
+      return r.stdout || r.stderr ? { stdout: r.stdout, stderr: r.stderr } : null;
+    },
+  };
 }
 
 function handle(channel, fn) {
@@ -339,6 +367,22 @@ function registerActions() {
     });
     if (text === null) return { text: null, what: spec.what, error: '没能读出来（可能需要先登录或打开它的程序）' };
     return { what: spec.what, text: text.replace(/\u001b\[[0-9;]*[A-Za-z]/g, '').slice(0, 8000) };
+  });
+
+  // What is left of the subscription (quota.js): read the way each vendor's own program reads it. Kept 5 minutes; a failed read is not
+  // retried on its own (an Antigravity sign-in prompt must not reopen every time the page is drawn), only when the user asks.
+  handle('quota:live', async (id, force) => {
+    providers.provider(id);
+    if (!quota.LIVE.includes(id) || !settings.available.includes(id)) return null;
+    const cached = liveQuota.get(id);
+    if (!force && cached && (cached.result.status !== 'ok' || Date.now() - cached.at < LIVE_QUOTA_TTL_MS)) return cached.result;
+    if (cached && cached.pending) return cached.pending;
+    const pending = quota.read(id, quotaDeps()).then(result => {
+      liveQuota.set(id, { at: Date.now(), result });
+      return result;
+    });
+    liveQuota.set(id, { ...(cached || { at: 0, result: { status: 'unavailable', message: '' } }), pending });
+    return pending;
   });
 
   handle('role:set', async (roleId, providerId) => {
