@@ -2037,17 +2037,34 @@
     return card;
   }
 
+  // The adopted suggestions: folded into one line by default (they would hide the outline); a click on that line opens the list.
+  let adoptedOpen = false;
   function renderAdopted() {
     show(ui.adopted, adopted.size > 0);
     ui.outlineRevise.textContent = adopted.size ? '让 AI 按采纳的 ' + adopted.size + ' 条建议' + '和我的补充整理一遍' : '让 AI 按我的修改再整理一遍';
-    if (!adopted.size) { ui.adopted.replaceChildren(); return; }
+    if (!adopted.size) { adoptedOpen = false; ui.adopted.classList.remove('open'); ui.adopted.replaceChildren(); return; }
     const list = el('ol', 'adopted-list');
     for (const [key, words] of adopted) {
       const li = el('li');
       li.append(el('span', null, words), button('撤销', 'link', () => { adopted.delete(key); renderOutline(); }));
       list.append(li);
     }
-    ui.adopted.replaceChildren(el('div', 'tag', '已采纳 ' + adopted.size + ' 条建议，点下面的按钮会连同你的补充一起交给 AI 改进大纲'), list);
+    const head = el('button', 'adopted-head');
+    head.setAttribute('aria-expanded', String(adoptedOpen));
+    head.append(el('span', 'adopted-chevron', '▸'), el('span', 'adopted-title', '已采纳 ' + adopted.size + ' 条建议'),
+      el('span', 'adopted-note', '会连同你的补充一起交给 AI'), el('span', 'adopted-toggle', adoptedOpen ? '收起' : '查看'));
+    head.addEventListener('click', () => {
+      adoptedOpen = !adoptedOpen;
+      ui.adopted.classList.toggle('open', adoptedOpen);
+      head.setAttribute('aria-expanded', String(adoptedOpen));
+      head.querySelector('.adopted-toggle').textContent = adoptedOpen ? '收起' : '查看';
+    });
+    const inner = el('div', 'adopted-inner');
+    inner.append(list, button('全部撤销', 'link adopted-clear', () => { adopted.clear(); renderOutline(); }));
+    const body = el('div', 'adopted-body');
+    body.append(inner);
+    ui.adopted.classList.toggle('open', adoptedOpen);
+    ui.adopted.replaceChildren(head, body);
   }
 
   function revisionNote() {

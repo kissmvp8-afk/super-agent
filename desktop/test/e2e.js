@@ -386,6 +386,15 @@ read answer
     await page.locator('#adopted').getByText('已采纳 3 条建议', { exact: false }).waitFor();
     await claudeSays.getByRole('button', { name: '✓ 已采纳（撤销）' }).first().click();   // changed their mind about one
     await page.locator('#adopted').getByText('已采纳 2 条建议', { exact: false }).waitFor();
+    // Folded to one line by default, so it never hides the outline; a click on that line opens the list, another folds it.
+    const adoptedHeight = () => page.locator('#adopted .adopted-body').evaluate(e => e.getBoundingClientRect().height);
+    assert.ok(await adoptedHeight() < 2, 'folded by default');
+    await page.locator('#adopted .adopted-head').click();
+    await page.waitForFunction(() => document.querySelector('#adopted .adopted-body').getBoundingClientRect().height > 40);
+    await page.waitForTimeout(500);
+    await shot('5b-adopted-open.png');
+    await page.locator('#adopted').getByRole('button', { name: /已采纳 2 条建议.*收起/ }).click();
+    await page.waitForFunction(() => document.querySelector('#adopted .adopted-body').getBoundingClientRect().height < 2);
     await shot('5b-critique.png');
 
     // Let the AI tidy it up with the adopted suggestions and a note.
