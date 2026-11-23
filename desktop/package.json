@@ -12,7 +12,8 @@
     "start": "electron .",
     "test": "node --test \"test/*.test.js\"",
     "e2e": "node test/e2e.js",
-    "dist:win": "node build/fetch-runtimes.js && electron-builder --win --publish never"
+    "dist:win": "node build/fetch-runtimes.js && electron-builder --win --publish never",
+    "dist:mac": "electron-builder --mac --publish never"
   },
   "dependencies": {
     "@xterm/addon-fit": "0.11.0",
@@ -44,10 +45,6 @@
     ],
     "extraResources": [
       {
-        "from": "build/runtimes",
-        "to": "runtimes"
-      },
-      {
         "from": "../super_agent",
         "to": "backend/super_agent",
         "filter": [
@@ -65,7 +62,13 @@
           ]
         }
       ],
-      "artifactName": "SuperAgent-Setup-${version}.${ext}"
+      "artifactName": "SuperAgent-Setup-${version}.${ext}",
+      "extraResources": [
+        {
+          "from": "build/runtimes",
+          "to": "runtimes"
+        }
+      ]
     },
     "nsis": {
       "oneClick": false,
@@ -75,6 +78,17 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "Super Agent"
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg"
+        }
+      ],
+      "category": "public.app-category.developer-tools",
+      "artifactName": "SuperAgent-${version}-mac-${arch}.${ext}",
+      "identity": null,
+      "hardenedRuntime": false
     }
   }
 }

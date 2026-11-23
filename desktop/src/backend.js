@@ -10,8 +10,12 @@ const GONE = '后台程序停止了，请重试';
 
 // Python 3.10 or newer: SUPER_AGENT_PYTHON if set, else the usual names for this system.
 function findPython({ env = process.env, platform = process.platform, check = probe } = {}) {
+  // On macOS an app opened from the Finder gets a short PATH without Homebrew, and /usr/bin/python3 may be too old: Homebrew's
+  // Pythons are tried by their full paths too.
+  const homebrew = platform === 'darwin' ? ['/opt/homebrew/bin', '/usr/local/bin'].flatMap(dir =>
+    ['python3', 'python3.13', 'python3.12', 'python3.11', 'python3.10'].map(name => [dir + '/' + name, []])) : [];
   const candidates = env.SUPER_AGENT_PYTHON ? [[env.SUPER_AGENT_PYTHON, []]]
-    : platform === 'win32' ? [['py', ['-3']], ['python', []], ['python3', []]] : [['python3', []], ['python', []]];
+    : platform === 'win32' ? [['py', ['-3']], ['python', []], ['python3', []]] : [['python3', []], ['python', []], ...homebrew];
   for (const [file, args] of candidates) {
     if (check(file, args)) return { file, args };
   }

@@ -226,5 +226,9 @@ test('if the backend process dies, waiting requests fail plainly and the next on
 test('python discovery honours SUPER_AGENT_PYTHON and refuses what does not run', () => {
   assert.deepEqual(findPython({ env: { SUPER_AGENT_PYTHON: '/x/python' }, check: () => true }), { file: '/x/python', args: [] });
   assert.equal(findPython({ env: {}, platform: 'linux', check: () => false }), null);
+  // macOS: an app opened from the Finder has no Homebrew on its PATH; Homebrew's Python is found by its full path
+  assert.deepEqual(findPython({ env: {}, platform: 'darwin', check: file => file === '/opt/homebrew/bin/python3.12' }),
+    { file: '/opt/homebrew/bin/python3.12', args: [] });
+  assert.equal(findPython({ env: {}, platform: 'linux', check: file => file.startsWith('/opt/homebrew') }), null);
   assert.deepEqual(findPython({ env: {}, platform: 'win32', check: f => f === 'py' }), { file: 'py', args: ['-3'] });
 });

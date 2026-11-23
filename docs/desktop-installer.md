@@ -36,6 +36,24 @@ CI 的 `desktop-installer`：打包 → 静默安装（`/S /D=…`）→ 用 Pla
 * 自动更新。
 * macOS 安装包。
 
+## Mac
+
+先在自己的 Mac 上打包（GitHub 的 Mac 机器目前用不了）：
+
+    xcode-select --install          # 已经装过会提示，跳过
+    brew install node@24 python@3.12 git
+    git clone --branch claude/kind-mayer-3ruiks https://github.com/kissmvp8-afk/super-agent.git
+    cd super-agent/desktop
+    ./build/build-mac.sh            # 装依赖、跑测试、打包，得到 dist/SuperAgent-<版本>-mac-<arm64 或 x64>.dmg
+
+和 Windows 版的区别：
+
+* **不带运行环境**：Mac 版用电脑自己的 Python 3.10+（Homebrew 装的会自动找到，从“访达”打开软件时也能找到）和 Git（Xcode
+  命令行工具自带）；AI 助手的程序按你终端里的设置去找。还没有像 Windows 版那样把 Python、Node、Git 打进安装包。
+* **没有签名**：没有苹果开发者证书，第一次打开会被系统拦下。打开方法：在“应用程序”里右键点 Super Agent → 打开 → 打开；
+  或者到“系统设置 → 隐私与安全性”里点“仍要打开”。
+* 只打当前这台 Mac 的芯片版本（Apple 芯片是 arm64，Intel 是 x64）。
+
 ## 发布
 
 推一个叫 `release/desktop-<版本>` 的分支（版本要和 `desktop/package.json` 一致），`.github/workflows/release-desktop.yml` 就会在该提交上打包、装一遍并检查，通过后建一个预发布版（标签 `desktop-v<版本>`），把安装包和 sha256 文件挂上去。预发布版是公开的，任何人不登录就能下载。

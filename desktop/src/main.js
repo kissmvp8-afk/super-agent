@@ -33,6 +33,10 @@ if (process.env.SUPER_AGENT_USER_DATA) app.setPath('userData', process.env.SUPER
 function useBundledRuntimes() {
   if (!app.isPackaged) return null;
   const root = path.join(process.resourcesPath, 'runtimes');
+  // macOS (docs/desktop-installer.md): the app carries no runtimes yet; it uses the computer's own Python 3.10+ (Homebrew's is
+  // found even though an app opened from the Finder does not get the terminal's PATH) and Git; the AI programs are found as the
+  // user's login shell finds them.
+  if (!fs.existsSync(root)) return { root: null, backend: path.join(process.resourcesPath, 'backend') };
   const npmPrefix = path.join(app.getPath('userData'), 'npm-global');
   fs.mkdirSync(npmPrefix, { recursive: true });
   const node = path.join(root, 'node');
