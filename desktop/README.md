@@ -48,6 +48,7 @@ approved outline: `super_agent/local_work.py`, `docs/desktop-local-approval-desi
     npm run dist:win     # on Windows: fetch the pinned runtimes (build/runtimes.json), then build dist/SuperAgent-Setup-<version>.exe
 
 The installer carries its own Python, Node.js (with npm) and Git (docs/desktop-installer.md); the installed app uses only those.
+Letting an AI assistant install it from the repository: `docs/install-for-agents.md`. Flow charts of how it runs: `docs/desktop-flow.md`.
 `test/installed.js "<path to Super Agent.exe>"` checks an installed app (CI job `desktop-installer`).
 
 ## Switches
