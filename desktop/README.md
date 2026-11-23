@@ -43,6 +43,13 @@ approved outline: `super_agent/local_work.py`, `docs/desktop-local-approval-desi
     npm ci            # Node 24; installs Electron, xterm, node-pty (its install script is allowed by name and version in package.json)
     npm start         # needs Python 3.10+ on PATH (or SUPER_AGENT_PYTHON)
 
+## Windows installer
+
+    npm run dist:win     # on Windows: fetch the pinned runtimes (build/runtimes.json), then build dist/SuperAgent-Setup-<version>.exe
+
+The installer carries its own Python, Node.js (with npm) and Git (docs/desktop-installer.md); the installed app uses only those.
+`test/installed.js "<path to Super Agent.exe>"` checks an installed app (CI job `desktop-installer`).
+
 ## Switches
 
 * `SUPER_AGENT_PYTHON`: the Python to run the backend with (default: `python3`/`python`; `py -3` on Windows).

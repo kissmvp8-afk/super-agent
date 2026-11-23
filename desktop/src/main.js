@@ -26,6 +26,26 @@ const { execFile } = require('node:child_process');
 
 if (process.env.SUPER_AGENT_USER_DATA) app.setPath('userData', process.env.SUPER_AGENT_USER_DATA);   // tests and portable use
 
+// The installed app carries its own Python, Node.js (with npm) and Git (docs/desktop-installer.md): it uses only those, never asks for
+// administrator rights and never changes what is installed on the computer. The AI programs the user installs go to the app's own
+// npm folder. In development (not packaged) the computer's own programs are used, as before.
+function useBundledRuntimes() {
+  if (!app.isPackaged) return null;
+  const root = path.join(process.resourcesPath, 'runtimes');
+  const npmPrefix = path.join(app.getPath('userData'), 'npm-global');
+  fs.mkdirSync(npmPrefix, { recursive: true });
+  const node = path.join(root, 'node');
+  const gitCmd = path.join(root, 'git', 'cmd');
+  const bash = path.join(root, 'git', 'bin', 'bash.exe');
+  const before = process.env.PATH || process.env.Path || '';
+  process.env.PATH = [node, npmPrefix, before, gitCmd].filter(Boolean).join(path.delimiter);   // node and the AI programs first; Git last
+  process.env.NPM_CONFIG_PREFIX = npmPrefix;
+  process.env.SUPER_AGENT_PYTHON = path.join(root, 'python', 'python.exe');
+  if (fs.existsSync(bash)) process.env.CLAUDE_CODE_GIT_BASH_PATH = bash;   // Claude Code on Windows needs Git Bash
+  return { root, backend: path.join(process.resourcesPath, 'backend') };
+}
+const bundled = useBundledRuntimes();
+
 const PAGE = path.join(__dirname, 'renderer', 'index.html');
 const PAGE_URL = pathToFileURL(PAGE).href;
 let window = null;
@@ -611,7 +631,8 @@ app.whenReady().then(() => {
   settings = new Settings(path.join(app.getPath('userData'), 'settings.json'));
   secrets = new Secrets(path.join(app.getPath('userData'), 'keys.json'), safeStorage);
   const python = findPython();
-  backend = python ? new Backend({ python, repository: repositoryRoot(), dataDir: path.join(app.getPath('userData'), 'data') }) : null;
+  backend = python ? new Backend({ python, repository: bundled ? bundled.backend : repositoryRoot(),
+    dataDir: path.join(app.getPath('userData'), 'data') }) : null;
   const pty = require('node-pty');
   terminals = new Terminals(pty, {
     onData: (id, data) => send('terminal:data', { id, data }),

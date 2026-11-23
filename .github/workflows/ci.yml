@@ -71,6 +71,48 @@ jobs:
         if: runner.os == 'macOS'
         run: node test/e2e.js
 
+  desktop-installer:
+    # The Windows installer (docs/desktop-installer.md): it carries its own Python, Node.js (with npm) and Git, each downloaded from
+    # its official source and checked against its pinned sha256 (desktop/build/runtimes.json). The installer is built, installed
+    # per user and silently, and the INSTALLED app is started with the computer's own Python, Node.js and Git taken off PATH.
+    # No AI, account or network service is used by the check. The installer is kept as an artifact for 14 days.
+    runs-on: windows-2022
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
+        with:
+          node-version: '24'
+      - name: Install locked dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Fetch the runtimes it carries (each checked against its pinned sha256)
+        run: node build/fetch-runtimes.js
+      - name: Build the installer
+        run: npx electron-builder --win --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - name: Install it (per user, silently)
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem dist -Filter 'SuperAgent-Setup-*.exe' | Select-Object -First 1
+          Write-Output ("installer: " + $setup.Name + ", " + [math]::Round($setup.Length / 1MB) + " MB")
+          Start-Process -Wait -FilePath $setup.FullName -ArgumentList '/S', "/D=$env:RUNNER_TEMP\SuperAgent"
+          Get-ChildItem "$env:RUNNER_TEMP\SuperAgent" | Select-Object Name
+      - name: Check the installed app (only what it carries)
+        shell: pwsh
+        run: node test/installed.js "$env:RUNNER_TEMP\SuperAgent\Super Agent.exe"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: desktop-installer-windows
+          path: desktop/dist/SuperAgent-Setup-*.exe
+          if-no-files-found: error
+          retention-days: 14
+
   release-candidate:
     # Builds the integration-candidate archive of the tested commit (docs/release/build.md). It deploys nothing; the artifact is not
     # a merged official release. Dependency installation (needs the package index) is a separate step from the offline smoke test.

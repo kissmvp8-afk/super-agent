@@ -2,7 +2,7 @@
   "name": "super-agent-desktop",
   "version": "0.1.0",
   "private": true,
-  "description": "Super Agent 桌面软件：用大白话提需求，在软件里连接 Claude、Codex、Gemini。",
+  "description": "Super Agent 桌面软件：用大白话提需求，规划、开发、验收都在软件里完成。",
   "main": "src/main.js",
   "license": "UNLICENSED",
   "engines": {
@@ -11,7 +11,8 @@
   "scripts": {
     "start": "electron .",
     "test": "node --test \"test/*.test.js\"",
-    "e2e": "node test/e2e.js"
+    "e2e": "node test/e2e.js",
+    "dist:win": "node build/fetch-runtimes.js && electron-builder --win --publish never"
   },
   "dependencies": {
     "@xterm/addon-fit": "0.11.0",
@@ -20,9 +21,60 @@
   },
   "devDependencies": {
     "electron": "45.2.3",
+    "electron-builder": "26.18.0",
     "playwright": "1.65.0"
   },
   "allowScripts": {
     "node-pty@1.1.0": true
+  },
+  "author": "kissmvp8-afk",
+  "build": {
+    "appId": "dev.superagent.desktop",
+    "productName": "Super Agent",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build/resources"
+    },
+    "files": [
+      "src/**",
+      "package.json"
+    ],
+    "asarUnpack": [
+      "node_modules/node-pty/**"
+    ],
+    "extraResources": [
+      {
+        "from": "build/runtimes",
+        "to": "runtimes"
+      },
+      {
+        "from": "../super_agent",
+        "to": "backend/super_agent",
+        "filter": [
+          "**/*.py",
+          "!**/__pycache__/**"
+        ]
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "SuperAgent-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowElevation": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Super Agent"
+    }
   }
 }
