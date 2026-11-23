@@ -559,7 +559,14 @@ read answer
     const ring = page.locator('#quota-rings .ring[data-id="claude"]');
     await ring.locator('.ring-text', { hasText: /^8%$/ }).waitFor();
     assert.match(await ring.getAttribute('class'), /\blow\b/);
-    assert.match(await ring.getAttribute('title'), /5 小时：剩 75%[^\n]*\n本周：剩 8%/);
+    await ring.hover();
+    const tip = ring.locator('.ring-tip');
+    await tip.waitFor();
+    const lines = await tip.locator('.tip-line').evaluateAll(ls => ls.map(l => [l.textContent, l.className]));
+    assert.match(lines[0][0], /^5 小时：剩 75%，今天 \d\d:\d\d 恢复$/, '5 hours first');
+    assert.match(lines[0][1], /\bok\b/);
+    assert.match(lines[1][0], /^本周：剩 8%$/, 'then the week');
+    assert.match(lines[1][1], /\blow\b/, 'in the colour of its own ring');
     await shot('11c-rings.png');
     await ring.click();
     await page.getByRole('heading', { name: 'AI 助手' }).waitFor();

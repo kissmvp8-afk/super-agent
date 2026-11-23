@@ -199,7 +199,7 @@
     if (q.status !== 'ok') { box.append(el('div', 'note', q.message || '暂时读不到剩余额度')); return box; }
     if (q.plan) box.append(el('div', 'meters-plan', '套餐：' + q.plan));
     const pools = [...new Set(q.windows.map(w => w.group).filter(Boolean))];   // same colours as the circles of the ring
-    for (const w of q.windows) {
+    for (const w of byGroupThenLength(q.windows)) {
       const left = 100 - w.usedPercent;
       const row = el('div', 'meter' + levelOf(left));
       const head = el('div', 'meter-head');
@@ -269,6 +269,19 @@
 
   function tightest(windows) { return windows.reduce((a, b) => (b.usedPercent > a.usedPercent ? b : a)); }
 
+  // 5 hours first, then the week, then anything longer or per model (the order the user reads them in).
+  function lengthRank(label) {
+    const tail = label.split(' · ').pop();
+    if (tail === '5 小时') return 0;
+    if (label === '本周' || tail === '本周') return label.startsWith('本周 · ') ? 2 : 1;
+    return label.startsWith('本周 · ') ? 2 : 3;
+  }
+  function byGroupThenLength(windows) {
+    const groups = [...new Set(windows.map(w => w.group || ''))];
+    return groups.flatMap(g => byLength(windows.filter(w => (w.group || '') === g)));
+  }
+  function byLength(windows) { return windows.map((w, i) => [w, i]).sort((a, b) => lengthRank(a[0].label) - lengthRank(b[0].label) || a[1] - b[1]).map(x => x[0]); }
+
   function ringView(r) {
     const ring = el('button', 'ring');
     ring.type = 'button';
@@ -278,10 +291,15 @@
     pic.append(svg('circle', { cx: 12, cy: 12, r: RING_R, class: 'ring-track' }));
     const keys = [];
     let text;
-    const line = w => w.label + '：剩 ' + (100 - w.usedPercent) + '%' + (w.resetsAt ? '，' + resetText(w.resetsAt) : '');
+    // The details on hover are drawn here (a system tooltip cannot be coloured): each line in the colour of its circle.
+    const tip = el('span', 'ring-tip');
+    tip.setAttribute('role', 'tooltip');
+    const tipLine = (w, cls, label = w.label) => el('span', 'tip-line ' + cls,
+      label + '：剩 ' + (100 - w.usedPercent) + '%' + (w.resetsAt ? '，' + resetText(w.resetsAt) : ''));
     if (r.pools) {
       pic.replaceChildren();
       const step = 8 / Math.max(1, r.pools.length);
+      tip.append(el('span', 'tip-head', r.who + ' 剩余额度 · 每圈一个额度池，从外到内'));
       r.pools.slice(0, 4).forEach((pool, i) => {
         const radius = 10 - i * Math.max(2.6, step);
         const c = 2 * Math.PI * radius;
@@ -291,16 +309,16 @@
             'stroke-dasharray': c.toFixed(2), 'stroke-dashoffset': (c * (1 - left / 100)).toFixed(2) }));
         const key = el('span', 'pool-key pool-' + (i + 1));
         key.dataset.pool = pool.name;
-        key.title = pool.name + '：剩 ' + left + '%';
         keys.push(key);
+        const head = el('span', 'tip-pool pool-text-' + (i + 1));
+        head.append(el('span', 'pool-key pool-' + (i + 1)), document.createTextNode(['外圈', '第二圈', '第三圈', '内圈'][i] + ' · ' + pool.name));
+        tip.append(head, ...byLength(pool.windows).map(w => tipLine(w, 'pool-text-' + (i + 1),
+          w.label.startsWith(pool.name + ' · ') ? w.label.slice(pool.name.length + 3) : w.label)));
       });
       const tight = tightest(r.windows);
       const left = 100 - tight.usedPercent;
       ring.className = 'ring pools' + levelOf(left);
       text = left + '%';
-      ring.title = r.who + ' 剩余额度（每圈一个额度池，从外到内）\n' + r.pools.slice(0, 4).map((pool, i) => '● ' + ['外圈', '第二圈', '第三圈', '内圈'][i] + ' ' +
-        pool.name + '\n' + pool.windows.map(w => '   ' + line({ ...w, label: w.label.startsWith(pool.name + ' · ') ? w.label.slice(pool.name.length + 3) : w.label }))
-          .join('\n')).join('\n') + '\n点一下查看详情';
       ring.setAttribute('aria-label', r.who + ' 剩余额度：' + r.pools.map(pool => pool.name + ' ' + (100 - tightest(pool.windows).usedPercent) + '%').join('，'));
     } else if (r.windows.length) {
       const tight = tightest(r.windows);
@@ -309,15 +327,17 @@
       pic.append(svg('circle', { cx: 12, cy: 12, r: RING_R, class: 'ring-fill', transform: 'rotate(-90 12 12)',
         'stroke-dasharray': RING_C.toFixed(2), 'stroke-dashoffset': (RING_C * (1 - left / 100)).toFixed(2) }));
       text = left + '%';
-      ring.title = r.who + ' 剩余额度\n' + r.windows.map(line).join('\n') + '\n点一下查看详情';
+      // One circle: each line in the colour its own ring would have (green, yellow when under 30%, red under 10%).
+      tip.append(el('span', 'tip-head', r.who + ' 剩余额度'), ...byLength(r.windows).map(w => tipLine(w, 'lvl' + (levelOf(100 - w.usedPercent) || ' ok'))));
       ring.setAttribute('aria-label', r.who + ' 剩余额度 ' + left + '%（' + tight.label + '）');
     } else {
       ring.className = 'ring off';
       text = '—';
-      ring.title = r.who + '：' + (r.message || '暂时读不到剩余额度') + '\n点一下查看详情';
+      tip.append(el('span', 'tip-head', r.who), el('span', 'tip-line', r.message || '暂时读不到剩余额度'));
       ring.setAttribute('aria-label', r.who + ' 剩余额度读不到');
     }
-    ring.append(pic, el('span', 'ring-name', r.name), ...(keys.length ? [el('span', 'pool-keys')] : []), el('span', 'ring-text', text));
+    tip.append(el('span', 'tip-foot', '点一下查看详情'));
+    ring.append(pic, el('span', 'ring-name', r.name), ...(keys.length ? [el('span', 'pool-keys')] : []), el('span', 'ring-text', text), tip);
     if (keys.length) ring.querySelector('.pool-keys').append(...keys);
     ring.addEventListener('click', () => openHelpers());
     return ring;

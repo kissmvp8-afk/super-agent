@@ -362,6 +362,18 @@ body { background: var(--bg); letter-spacing: .1px; }
 .meter-label .pool-key { margin-right: 5px; vertical-align: middle; }
 .pool-key.pool-1 { background: var(--pool-1); } .pool-key.pool-2 { background: var(--pool-2); }
 .pool-key.pool-3 { background: var(--pool-3); } .pool-key.pool-4 { background: var(--pool-4); }
+.ring { position: relative; }
+.ring-tip { display: none; position: absolute; left: 0; bottom: calc(100% + 8px); z-index: 30; min-width: 220px; max-width: 360px; width: max-content;
+  flex-direction: column; gap: 2px; padding: 8px 10px; text-align: left; white-space: nowrap; font-size: 12px; line-height: 1.5;
+  background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 20px rgba(40, 30, 20, .16);
+  pointer-events: none; }
+.ring:hover .ring-tip, .ring:focus-visible .ring-tip { display: flex; }
+.tip-head { color: var(--muted); margin-bottom: 2px; }
+.tip-pool { font-weight: 600; margin-top: 4px; display: flex; align-items: center; gap: 5px; }
+.tip-line { padding-left: 11px; }
+.tip-foot { color: var(--muted); margin-top: 4px; }
+.pool-text-1 { color: var(--pool-1); } .pool-text-2 { color: var(--pool-2); } .pool-text-3 { color: var(--pool-3); } .pool-text-4 { color: var(--pool-4); }
+.tip-line.lvl.ok { color: var(--ok); } .tip-line.lvl.mid { color: var(--wait); } .tip-line.lvl.low { color: var(--danger); }
 .ring-name { max-width: 9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .quota { grid-column: 1 / -1; white-space: pre-wrap; font-size: 12px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px;
   padding: 8px; max-height: 200px; overflow: auto; margin: 4px 0 0; }
