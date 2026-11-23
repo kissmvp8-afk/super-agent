@@ -25,6 +25,7 @@ const customRoles = require('./custom-roles');
 const share = require('./share');
 const { Usage, QUOTA, IN_SESSION } = require('./usage');
 const quota = require('./quota');
+const modelInfo = require('./model-info');
 const { PermitStore, KINDS: PERMIT_KINDS, LEARNABLE: PERMIT_LEARNABLE } = require('./permits');
 const { execFile } = require('node:child_process');
 
@@ -238,6 +239,21 @@ function agents() {
   });
 }
 
+// The same list for the page: each model also says, in words, what it really is and how hard it thinks (model-info.js).
+function agentsShown() {
+  return agents().map(a => {
+    const codex = a.id === 'codex' ? codexDefaults() : null;
+    return { ...a, models: a.models.map(m => ({ ...m, detail: modelInfo.describe(a.id, m.model, { label: m.label.replace(/（.*）$/, ''), codex }) })) };
+  });
+}
+
+// What Codex runs with by default (its own settings or its last session), read again at most once a minute.
+let codexSeen = { at: 0, value: null };
+function codexDefaults() {
+  if (Date.now() - codexSeen.at > 60 * 1000) codexSeen = { at: Date.now(), value: modelInfo.codexDefaults() };
+  return codexSeen.value;
+}
+
 // The roles offered to the planning AI for writing, checking and the extra jobs: those whose fixed AI (if any) is connected now.
 function offeredRoles() {
   const have = new Set(agents().map(a => a.id));
@@ -315,7 +331,8 @@ function whoWords(job) {
   const p = providers.provider(job.provider);
   const preset = providers.MODELS[job.provider];
   const option = preset && preset.options.find(([value]) => value === job.model);
-  return p.name + '（' + (job.model === null ? '默认模型' : option ? option[1].replace(/（.*）$/, '') : job.model) + '）';
+  const label = option ? option[1].replace(/（.*）$/, '') : job.model;
+  return p.name + '（' + modelInfo.describe(job.provider, job.model, { label, codex: job.provider === 'codex' ? codexDefaults() : null }) + '）';
 }
 
 function dispatchWords(outline) {
@@ -533,7 +550,7 @@ function registerActions() {
     const plan = settings.roles.plan;
     const critics = [...planning.keys()].filter(k => k.startsWith(request + '\u0000')).map(k => k.split('\u0000')[1]);
     return { ...state, running: planning.has(request) || critics.length > 0, critics, planner: plan, reviewer: plan ? critic(plan) : null,
-      agents: agents() };
+      agents: agentsShown() };
   });
 
   // Planning runs one at a time per request; second opinions ("挑毛病") can be asked of several AIs at once, each under its own key.

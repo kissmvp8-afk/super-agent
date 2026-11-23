@@ -893,10 +893,12 @@
   ui.planRoleSelect.addEventListener('change', () => customAction(async () => { state = await api.setPlanRole(ui.planRoleSelect.value || null); }));
 
   // ---- who does a module ---------------------------------------------------------------------------------------------------
+  // The model and how hard it thinks, as the app knows it (model-info.js): "Opus · 思考强度 高"; Codex's default is named.
   function modelLabel(providerId, model) {
-    if (model === null || model === undefined) return '默认模型';
     const agent = agentList.find(a => a.id === providerId);
-    const option = agent && agent.models.find(m => m.model === model);
+    const option = agent && agent.models.find(m => m.model === (model === undefined ? null : model));
+    if (option && option.detail) return option.detail;
+    if (model === null || model === undefined) return '默认模型';
     return option ? option.label.replace(/（.*）$/, '') : model;
   }
 

@@ -18,6 +18,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const providers = require('./providers');
+const { CLAUDE_EFFORT } = require('./model-info');
 
 class PlannerError extends Error {}
 
@@ -82,7 +83,10 @@ function argsFor(id, mode, model = null) {
     args[args.indexOf('-m') + 1] = model;
     return args;
   }
-  if (id === 'claude') return ['--model', model, ...args];
+  if (id === 'claude') {   // the app also sets how hard Claude thinks (model-info.js): shown to the user as is
+    const effort = CLAUDE_EFFORT[model];
+    return ['--model', model, ...(effort ? ['--effort', effort] : []), ...args];
+  }
   if (id === 'codex') return [args[0], '-m', model, ...args.slice(1)];
   if (id === 'antigravity') return ['--model', model, ...args];
   return ['-m', model, ...args];   // kimi, grok

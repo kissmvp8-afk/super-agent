@@ -137,6 +137,9 @@ async function main() {
   // A login shell rebuilds PATH from the system profile; like nvm or Homebrew, the test puts its fake programs first in ~/.profile, so a
   // real vendor CLI on this machine is never the one found or started.
   fs.writeFileSync(path.join(home, '.profile'), `export PATH='${bin}':"$PATH"\n`);
+  // Codex's own settings name its model and how hard it thinks: the app shows them wherever it says who does a module.
+  fs.mkdirSync(path.join(home, '.codex'));
+  fs.writeFileSync(path.join(home, '.codex', 'config.toml'), 'model = "gpt-test-codex"\nmodel_reasoning_effort = "xhigh"\n\n[tui]\nmodel = "not-this"\n');
   const plannerLog = path.join(work, 'planner.log');
   fakeCli(bin, 'claude', '9.9.9 (Claude Code, fake)', plannerLog, work);
   fakeCli(bin, 'codex', 'codex-cli 9.9.9 (fake)', plannerLog, work);
@@ -335,7 +338,7 @@ read answer
     const asked = fs.readFileSync(plannerLog, 'utf8');
     assert.match(asked, /做一个记录每天花销的小工具/);   // the request went in through stdin
     assert.ok(!asked.match(/claude cwd:.*记账小工具/), 'the planner never runs in the project folder');
-    assert.match(asked, /claude argv: \[--model\] \[opus\] \[-p\] \[--permission-mode\] \[plan\]/, 'planning uses the "难" model');
+    assert.match(asked, /claude argv: \[--model\] \[opus\] \[--effort\] \[high\] \[-p\] \[--permission-mode\] \[plan\]/, 'planning uses the "难" model');
     // The planning AI was told which AIs it may hand modules to (only those connected), and which existing modules may fit.
     assert.match(asked, /- claude（Claude）：模型 sonnet = Sonnet（省额度）；opus = Opus（质量高）。/);
     assert.match(asked, /- codex（ChatGPT（Codex））：模型 null = 默认模型。/);
@@ -410,9 +413,9 @@ read answer
     await page.locator('.card.module[data-index="2"] .module-body').waitFor();   // opens that module's full card
     // Each module says who does it and what it reuses; the technical details are folded away.
     const whoDoes = i => page.locator(`.card.module[data-index="${i}"] .who-does`).textContent();
-    assert.match(await whoDoes(0), /^由谁来做：Claude（Sonnet） 写，ChatGPT（Codex）（默认模型） 检查/);
-    assert.match(await whoDoes(2), /^由谁来做：Claude（Opus）（按角色「前端设计师」） 写，ChatGPT（Codex）（默认模型） 检查/);
-    assert.match(await whoDoes(2), /＋「测试员」补充（Claude（Sonnet））/);
+    assert.match(await whoDoes(0), /^由谁来做：Claude（Sonnet · 思考强度 中） 写，ChatGPT（Codex）（gpt-test-codex · 思考强度 很高） 检查/);
+    assert.match(await whoDoes(2), /^由谁来做：Claude（Opus · 思考强度 高）（按角色「前端设计师」） 写，ChatGPT（Codex）（gpt-test-codex · 思考强度 很高） 检查/);
+    assert.match(await whoDoes(2), /＋「测试员」补充（Claude（Sonnet · 思考强度 中））/);
     await page.locator('.card.module[data-index="0"] .reuse', { hasText: '复用现成模块：记账表格（公共模块库）—— 表格现成，直接改' }).waitFor();
     assert.equal(await page.locator('#tech-body').isVisible(), false);
     await page.getByRole('button', { name: '查看技术细节（给 AI 看的，一般不用看）' }).click();
@@ -424,7 +427,7 @@ read answer
     await page.locator('.who-form select').first().selectOption('claude|opus');
     await page.locator('.who-form').getByRole('button', { name: '保存' }).click();
     await page.getByText('大纲 · 第 5 版 · 你修改的').waitFor();
-    assert.match(await whoDoes(1), /^由谁来做：Claude（Opus） 写/);
+    assert.match(await whoDoes(1), /^由谁来做：Claude（Opus · 思考强度 高） 写/);
     await page.locator('.card.module[data-index="1"]').scrollIntoViewIfNeeded();    await shot('6-dispatch.png');
 
     // Approve: a native confirmation (answered here by the test), then the version is frozen.
@@ -441,9 +444,9 @@ read answer
     await page.getByRole('button', { name: '大纲没问题，开工' }).click();
     await page.locator('.tree-root').waitFor();
     const startDetail = (await app.evaluate(() => globalThis.__details))[0];
-    assert.match(startDetail, /模块 1 记一笔账（含删除）：Claude（Sonnet） 写，ChatGPT（Codex）（默认模型） 检查；复用 记账表格/);
-    assert.match(startDetail, /模块 2 按月看总数：Claude（Opus） 写/);
-    assert.match(startDetail, /模块 3 导出 Excel：Claude（Opus）（按角色「前端设计师」） 写，ChatGPT（Codex）（默认模型） 检查/);
+    assert.match(startDetail, /模块 1 记一笔账（含删除）：Claude（Sonnet · 思考强度 中） 写，ChatGPT（Codex）（gpt-test-codex · 思考强度 很高） 检查；复用 记账表格/);
+    assert.match(startDetail, /模块 2 按月看总数：Claude（Opus · 思考强度 高） 写/);
+    assert.match(startDetail, /模块 3 导出 Excel：Claude（Opus · 思考强度 高）（按角色「前端设计师」） 写，ChatGPT（Codex）（gpt-test-codex · 思考强度 很高） 检查/);
     assert.ok(!startDetail.includes('难') && !startDetail.includes('普通'), 'no difficulty any more');
 
     // 7. The work: module by module (each module waits for the one before it: `after` in the outline), in the app's own work copy. Module 1's first check asks for a change; module 2 has a
@@ -477,8 +480,8 @@ read answer
     await detail.getByText('exportMonth() 函数').waitFor();
     await branch(0).click();   // module 1's progress: written, sent back once, written again, passed
     await detail.getByText('模块 1：记一笔账（含删除）').waitFor();
-    await detail.getByText(/第 1 轮 · 检查（ChatGPT（Codex） · 默认模型）：发现问题，退回修改/).waitFor();
-    await detail.getByText(/第 2 轮 · 写代码（Claude · Sonnet）：写好了/).waitFor();
+    await detail.getByText(/第 1 轮 · 检查（ChatGPT（Codex） · gpt-test-codex · 思考强度 很高）：发现问题，退回修改/).waitFor();
+    await detail.getByText(/第 2 轮 · 写代码（Claude · Sonnet · 思考强度 中）：写好了/).waitFor();
     assert.equal(await detail.locator('.result.pass').count(), 2);
     await detail.locator('.steps').scrollIntoViewIfNeeded();
     await shot('8-module.png');
@@ -504,14 +507,14 @@ read answer
     await page.getByText('模块 3「导出 Excel」等你验收，请在下面验收。').waitFor();
     await detail.getByText('模块 3：导出 Excel').waitFor();   // opened by itself: it waits for the user
     await detail.getByText('更多细节').click();   // a module waiting for you shows only what to decide; the rest is folded
-    await detail.getByText('开工时分给：Claude（Opus）（按角色「前端设计师」） 写，ChatGPT（Codex）（默认模型） 检查').waitFor();
+    await detail.getByText('开工时分给：Claude（Opus · 思考强度 高）（按角色「前端设计师」） 写，ChatGPT（Codex）（gpt-test-codex · 思考强度 很高） 检查').waitFor();
     const person = detail.locator('li[data-criterion="1"]');
     assert.equal(await person.locator('input').isVisible(), false, 'the reason box opens only after 不通过');
     await person.getByRole('button', { name: '不通过' }).click();
     await person.locator('input').waitFor();
     await person.locator('input').fill('打开以后金额少了一位');
     await person.getByRole('button', { name: '不通过' }).click();   // back to writing with the user's reason, then checked again
-    await detail.getByText(/第 2 轮|第 1 轮 · 写代码（Claude · Opus）/).first().waitFor();
+    await detail.getByText(/第 2 轮|第 1 轮 · 写代码（Claude · Opus · 思考强度 高）/).first().waitFor();
     await page.getByText('模块 3「导出 Excel」等你验收，请在下面验收。').waitFor();
     await detail.locator('li[data-criterion="1"]').getByRole('button', { name: '通过', exact: true }).click();
     await page.getByText('✓ 全部 3 个模块都验收通过了。').waitFor();
@@ -548,9 +551,9 @@ read answer
     assert.deepEqual(listFiles(project), ['modules/excel-export/index.txt', 'modules/ledger-entry/config.js', 'modules/ledger-entry/index.txt',
       'modules/monthly-total/index.txt'], 'each module in its own folder');
     const runs = fs.readFileSync(plannerLog, 'utf8');
-    assert.match(runs, /claude argv: \[--model\] \[sonnet\] \[-p\] \[--permission-mode\] \[acceptEdits\]/, 'normal modules: Sonnet');
-    assert.match(runs, /claude argv: \[--model\] \[opus\] \[-p\] \[--permission-mode\] \[acceptEdits\]/, 'modules 2 and 3: Opus, as dispatched');
-    assert.equal((runs.match(/claude argv: \[--model\] \[sonnet\] \[-p\] \[--permission-mode\] \[acceptEdits\]/g) || []).length, 4,
+    assert.match(runs, /claude argv: \[--model\] \[sonnet\] \[--effort\] \[medium\] \[-p\] \[--permission-mode\] \[acceptEdits\]/, 'normal modules: Sonnet');
+    assert.match(runs, /claude argv: \[--model\] \[opus\] \[--effort\] \[high\] \[-p\] \[--permission-mode\] \[acceptEdits\]/, 'modules 2 and 3: Opus, as dispatched');
+    assert.equal((runs.match(/claude argv: \[--model\] \[sonnet\] \[--effort\] \[medium\] \[-p\] \[--permission-mode\] \[acceptEdits\]/g) || []).length, 4,
       'Sonnet: module 1 (written twice) and the tester on module 3 (twice: the user sent it back once)');
     assert.equal((runs.match(/你是这个开发团队里的「测试员」/g) || []).length, 2, 'the new job worked on module 3 after each write');
     assert.match(runs, /你是这个开发团队里的「测试员」[\s\S]*给每条验收标准补一个自动测试。/);

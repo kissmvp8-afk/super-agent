@@ -33,6 +33,7 @@ approved outline: `super_agent/local_work.py`, `docs/desktop-local-approval-desi
 | `src/backend.js` | the Python backend (`python -m super_agent.local_backend`) over stdio pipes: no port; a broken pipe fails requests instead of crashing the app |
 | `src/settings.js` | the app's own settings: the project folder, the chosen services, sign-in marks and who plans; never a credential |
 | `src/library.js` | the module library: yours (this computer, every accepted module) and the public one (the owner's GitHub repository, read only, every file checked against its sha256); search for planning; packages from the work copy |
+| `src/model-info.js` | what model each AI really uses and how hard it thinks, in words ("Opus · 思考强度 高"): Claude's is set by the app (`--model`, `--effort`); Codex's default is read from its own settings or its last session on this computer |
 | `src/usage.js` | what the app used of each AI (counts and times per provider, model and purpose; never content), and where each vendor's own quota can be read |
 | `src/share.js` | sharing a module or a role: desensitize (automatic, the checking AI, automatic again), preview, upload as a pull request with GitHub's own program `gh` |
 | `src/custom-roles.js` | the user's own roles (docs/desktop-roles.md): requirements for planning, writing or checking, optionally a fixed AI; kept on this computer; import and export as a small `.md` file |
