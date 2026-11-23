@@ -103,7 +103,7 @@ function appState() {
   return {
     project: projectInfo(),
     providers: providers.PROVIDERS.map(p => ({
-      id: p.id, name: p.name, vendor: p.vendor, account: p.account, method: p.method, vision: p.vision, note: p.note || null,
+      id: p.id, name: p.name, vendor: p.vendor, account: p.account, method: p.method, vision: p.vision, note: p.note || null, needsNpm: providers.needsNpm(p.id),
       chosen: available.includes(p.id), ready: ready(p.id),
     })),
     roles: providers.ROLES.map(r => ({ id: r.id, name: r.name, provider: settings.roles[r.id] })),
@@ -330,7 +330,7 @@ function registerActions() {
       return terminal;
     }
     const p = providers.provider(id);
-    if (kind !== 'connect' && kind !== 'install') throw new Error('refused');
+    if (kind !== 'connect' && kind !== 'install' && kind !== 'update') throw new Error('refused');
     if (!settings.available.includes(id)) throw new Error('refused');
     const secret = kind === 'connect' && p.method === 'apikey' ? secrets.get(id) : null;
     if (kind === 'connect' && p.method === 'apikey' && !secret) throw new Error('请先保存这个服务的 Key');

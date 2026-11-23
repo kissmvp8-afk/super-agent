@@ -9,29 +9,38 @@
 
 const { execFile } = require('node:child_process');
 
-const OPENCODE = Object.freeze({ command: 'opencode', install: 'npm install -g --allow-scripts=opencode-ai opencode-ai' });
+const OPENCODE = Object.freeze({ command: 'opencode', package: 'opencode-ai', install: 'npm install -g --allow-scripts=opencode-ai opencode-ai@latest' });
 
 const PROVIDERS = Object.freeze([
   Object.freeze({
     id: 'claude', name: 'Claude', vendor: 'Anthropic', account: 'Claude 订阅（Pro / Max）或 Anthropic 账号', method: 'login',
-    command: 'claude', install: 'npm install -g --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code', vision: true,
+    command: 'claude', install: 'npm install -g --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code@latest', vision: true, package: '@anthropic-ai/claude-code',
   }),
   Object.freeze({
     id: 'codex', name: 'ChatGPT（Codex）', vendor: 'OpenAI', account: 'ChatGPT 订阅或 OpenAI 账号', method: 'login',
-    command: 'codex', install: 'npm install -g @openai/codex', vision: true,
+    command: 'codex', install: 'npm install -g @openai/codex@latest', vision: true, package: '@openai/codex',
   }),
+  // Google's Antigravity CLI (agy) replaced Gemini CLI for personal Google accounts on 18 June 2026; Gemini CLI no longer serves
+  // them. agy is a single native program, not an npm package: Google's own installer puts it in ~/.local/bin (Unix) and updates it
+  // with `agy update`.
   Object.freeze({
-    id: 'gemini', name: 'Gemini', vendor: 'Google', account: 'Google 账号', method: 'login',
-    command: 'gemini', install: 'npm install -g @google/gemini-cli', vision: true,
+    id: 'antigravity', name: 'Antigravity（Gemini）', vendor: 'Google', account: 'Google 账号（个人账号免费可用）', method: 'login',
+    command: 'agy', npm: false, vision: true,
+    install: Object.freeze({
+      posix: 'curl -fsSL https://antigravity.google/cli/install.sh | bash',
+      win32: 'powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://antigravity.google/cli/install.ps1 | iex"',
+    }),
+    update: 'agy update',
+    note: '原来的 Gemini CLI 已不再支持个人 Google 账号，改用 Google 的 Antigravity CLI（命令 agy）',
   }),
   Object.freeze({
     id: 'kimi', name: 'Kimi', vendor: 'Moonshot AI', account: 'Kimi 账号或 Moonshot API Key（在程序里登录时二选一）', method: 'login',
-    command: 'kimi', install: 'npm install -g --allow-scripts=@moonshot-ai/kimi-code @moonshot-ai/kimi-code', vision: true,
+    command: 'kimi', install: 'npm install -g --allow-scripts=@moonshot-ai/kimi-code @moonshot-ai/kimi-code@latest', vision: true, package: '@moonshot-ai/kimi-code',
     note: 'Windows 上需要先安装 Git for Windows',
   }),
   Object.freeze({
     id: 'grok', name: 'Grok', vendor: 'xAI', account: 'SuperGrok 订阅（Grok Build 目前是测试版）', method: 'login',
-    command: 'grok', install: 'npm install -g --allow-scripts=@xai-official/grok @xai-official/grok', vision: true,
+    command: 'grok', install: 'npm install -g --allow-scripts=@xai-official/grok @xai-official/grok@latest', vision: true, package: '@xai-official/grok',
   }),
   Object.freeze({
     id: 'deepseek', name: 'DeepSeek', vendor: 'DeepSeek', account: 'DeepSeek 开放平台 API Key', method: 'apikey',
@@ -53,17 +62,17 @@ const ROLES = Object.freeze([
 // Recommendation order per role, from public rankings of Sep-Nov 2026 (docs/desktop-model-recommendations.md). The top coding models
 // score within a few points of each other, so this is a hint, never a rule; the user decides.
 const RANKING = Object.freeze({
-  plan: ['claude', 'codex', 'gemini', 'deepseek', 'glm', 'kimi', 'grok'],
-  write: ['claude', 'codex', 'deepseek', 'grok', 'glm', 'kimi', 'gemini'],
-  review: ['codex', 'claude', 'gemini', 'grok', 'deepseek', 'glm', 'kimi'],
-  ui: ['gemini', 'claude', 'codex', 'kimi', 'grok', 'deepseek', 'glm'],
+  plan: ['claude', 'codex', 'antigravity', 'deepseek', 'glm', 'kimi', 'grok'],
+  write: ['claude', 'codex', 'deepseek', 'grok', 'glm', 'kimi', 'antigravity'],
+  review: ['codex', 'claude', 'antigravity', 'grok', 'deepseek', 'glm', 'kimi'],
+  ui: ['antigravity', 'claude', 'codex', 'kimi', 'grok', 'deepseek', 'glm'],
 });
 
 const REASONS = Object.freeze({
   plan: {
     claude: '理解需求、拆分模块、写清验收标准，在近期公开排名里最强',
     codex: '推理和写代码的公开排名紧随第一',
-    gemini: '推理能力强',
+    antigravity: '推理能力强',
     deepseek: '推理能力强，费用低',
     glm: '推理能力强，费用低',
   },
@@ -80,7 +89,7 @@ const REASONS = Object.freeze({
     other: '用和写代码不同的模型来检查，更容易发现问题',
   },
   ui: {
-    gemini: '看图、理解截图的公开排名在最前面',
+    antigravity: '看图、理解截图的公开排名在最前面',
     claude: '看图能力强',
     codex: '看图能力强',
     kimi: '看图能力强',
@@ -119,8 +128,12 @@ function strengths(id) {
 const BY_ID = new Map(PROVIDERS.map(p => [p.id, p]));
 const ROLE_IDS = new Set(ROLES.map(r => r.id));
 
+// Old settings and outlines may still name 'gemini' (Gemini CLI, retired for personal accounts): it now means Antigravity.
+const ALIASES = Object.freeze({ gemini: 'antigravity' });
+function canonical(id) { return Object.prototype.hasOwnProperty.call(ALIASES, id) ? ALIASES[id] : id; }
+
 function provider(id) {
-  const found = BY_ID.get(id);
+  const found = BY_ID.get(canonical(id));
   if (!found) throw new Error('unknown provider');
   return found;
 }
@@ -167,9 +180,45 @@ function commandOf(id) {
   return p.method === 'apikey' ? OPENCODE.command : p.command;
 }
 
-function installOf(id) {
+// The command that installs (or, run again, brings up to date) this provider's program on this platform.
+function installOf(id, platform = process.platform) {
   const p = provider(id);
-  return p.method === 'apikey' ? OPENCODE.install : p.install;
+  const line = p.method === 'apikey' ? OPENCODE.install : p.install;
+  return typeof line === 'string' ? line : (platform === 'win32' ? line.win32 : line.posix);
+}
+
+// Updating: the program's own updater where it has one (agy update), otherwise installing the latest version again.
+function updateOf(id, platform = process.platform) {
+  const p = provider(id);
+  return p.method === 'login' && p.update ? p.update : installOf(id, platform);
+}
+
+// Does installing it need npm? (Antigravity has its own installer.)
+function needsNpm(id) {
+  const p = provider(id);
+  return p.method === 'apikey' || p.npm !== false;
+}
+
+// The first a.b.c in a program's --version output, as numbers; null when there is none.
+function parseVersion(text) {
+  const m = /(\d+)\.(\d+)\.(\d+)/.exec(String(text || ''));
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+}
+
+// True when the installed version is older than the newest one published (as --version and npm print them).
+function outdated(version, latest) {
+  const have = parseVersion(version);
+  const want = parseVersion(latest);
+  if (!have || !want) return false;
+  for (let i = 0; i < 3; i++) if (have[i] !== want[i]) return have[i] < want[i];
+  return false;
+}
+
+// The npm package of this provider's program (null for Antigravity, which updates itself with `agy update`).
+function packageOf(id) {
+  const p = provider(id);
+  if (p.method === 'apikey') return OPENCODE.package;
+  return p.package || null;
 }
 
 function run(file, args, { env = process.env, timeout = DETECT_TIMEOUT_MS } = {}) {
@@ -193,9 +242,26 @@ async function probe(command, options = {}) {
   return { installed: true, version: (after[0] || '').slice(0, 80) || null };
 }
 
-// Is the program this provider needs there? Never starts it interactively, never touches a sign-in.
+const PACKAGE = /^(@[a-z0-9-]+\/)?[a-z0-9-]+$/;
+
+// The newest published version of its npm package, asked of npm (needs the network); null when unknown or offline.
+async function latestOf(id, options = {}) {
+  const pkg = packageOf(id);
+  if (!pkg || !PACKAGE.test(pkg)) return null;
+  const platform = options.platform || process.platform;
+  const line = platform === 'win32' ? `echo ${MARKER}& npm view ${pkg} version` : `printf '%s' '${MARKER}' && npm view ${pkg} version`;
+  const { file, args } = shellFor(line, options);
+  const { stdout } = await run(file, args, options);
+  const at = stdout.indexOf(MARKER);
+  const v = at < 0 ? null : parseVersion(stdout.slice(at + MARKER.length));
+  return v ? v.join('.') : null;
+}
+
+// Is the program this provider needs there, and is a newer version out? Never starts it interactively, never touches a sign-in.
 async function detect(id, options = {}) {
-  return { id, ...(await probe(commandOf(id), options)) };
+  const p = provider(id);
+  const [found, latest] = await Promise.all([probe(commandOf(p.id), options), latestOf(p.id, options).catch(() => null)]);
+  return { id: p.id, ...found, latest, outdated: found.installed ? outdated(found.version, latest) : false };
 }
 
 async function detectNpm(options = {}) {
@@ -218,10 +284,11 @@ function childEnv(id, secret, env = process.env) {
 
 function launch(id, kind, { secret = null, env = process.env, platform = process.platform } = {}) {
   provider(id);
-  if (kind === 'install') return { ...shellFor(installOf(id), { platform, env }), env: { ...env } };
+  if (kind === 'install') return { ...shellFor(installOf(id, platform), { platform, env }), env: { ...env } };
+  if (kind === 'update') return { ...shellFor(updateOf(id, platform), { platform, env }), env: { ...env } };
   if (kind !== 'connect') throw new Error('unknown terminal kind');
   return { ...shellFor(commandOf(id), { platform, env }), env: childEnv(id, secret, env) };
 }
 
 module.exports = { PROVIDERS, ROLES, RANKING, OPENCODE, MODELS, LEVELS, modelFor, strengths, provider, role, recommend, detect, detectNpm, launch, childEnv, shellFor, commandOf,
-  installOf };
+  installOf, updateOf, needsNpm, parseVersion, outdated, canonical, packageOf, latestOf };

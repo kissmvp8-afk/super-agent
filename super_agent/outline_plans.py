@@ -21,7 +21,7 @@ LEVEL_WORDS = {'normal': '普通', 'hard': '难'}
 LIMITS = {'goal': 300, 'name': 60, 'what': 500, 'criterion': 300, 'question': 300, 'option': 80, 'answer': 300, 'notes': 1000,
           'tech': 2000, 'technical': 4000, 'why': 200}
 # Who does a module (the dispatch, written into the outline by the planning AI and editable by the user): a provider and a model.
-PROVIDERS = ('claude', 'codex', 'gemini', 'kimi', 'grok', 'deepseek', 'glm')
+PROVIDERS = ('claude', 'codex', 'antigravity', 'kimi', 'grok', 'deepseek', 'glm', 'gemini')   # gemini: older outlines (now Antigravity)
 MODEL = re.compile(r'[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}\Z')   # a model name: no spaces or shell characters (Windows cmd.exe safe)
 OPENCODE_PREFIX = {'deepseek': 'deepseek/', 'glm': 'zhipuai/'}  # an API-key provider's model must be that provider's
 REUSE_ID = re.compile(r'm-[0-9a-f]{16}\Z')

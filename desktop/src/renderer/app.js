@@ -166,6 +166,7 @@
     const d = detected && detected.providers.find(x => x.id === p.id);
     if (!d) return { text: '检查中…', cls: 'off' };
     if (!d.installed) return { text: '未安装', cls: 'off', installed: false };
+    if (d.outdated) return { text: '版本过旧', cls: 'wait', installed: true, outdated: true };
     if (!p.ready) return { text: p.method === 'apikey' ? '待填写 Key' : '待登录', cls: 'wait', installed: true };
     return { text: '已连接', cls: 'ok', installed: true };
   }
@@ -180,16 +181,21 @@
   function renderHelpers() {
     const list = chosen();
     show(ui.connectStep, list.length > 0);
-    show(ui.npmMissing, Boolean(detected) && !detected.npm && detected.providers.some(d => !d.installed));
+    const npmFor = id => { const p = state.providers.find(x => x.id === id); return !p || p.needsNpm !== false; };
+    show(ui.npmMissing, Boolean(detected) && !detected.npm && detected.providers.some(d => (!d.installed || d.outdated) && npmFor(d.id)));
     ui.list.replaceChildren(...list.map(p => {
       const s = statusOf(p);
       const li = el('li', 'helper');
       li.dataset.id = p.id;
       const d = detected && detected.providers.find(x => x.id === p.id);
       if (d && d.version) { li.dataset.version = d.version; li.title = p.name + ' ' + d.version; }
+      const blocked = Boolean(detected) && !detected.npm && p.needsNpm !== false;
       const who = el('div', 'who');
       who.append(el('div', 'name', p.name), el('div', 'sub', p.method === 'apikey' ? 'API Key · 用 OpenCode 打开' : '账号登录'));
       if (p.note) who.append(el('div', 'note', p.note));
+      if (d && d.installed && d.version) {
+        who.append(el('div', 'note', '已装版本：' + d.version + (d.outdated && d.latest ? '，最新是 ' + d.latest + '，建议点“更新”' : '')));
+      }
       const used = (state.usage || {})[p.id];
       if (used) {
         const top = Object.entries(used.models).sort((a, b) => b[1] - a[1]).map(([m, n]) => m + ' ' + n + ' 次').join('、');
@@ -198,8 +204,14 @@
       }
       const actions = el('div', 'actions');
       if (s.installed === false) {
-        actions.append(button(p.method === 'apikey' ? '安装 OpenCode' : '安装', 'primary', () => openTerminal(p, 'install'), detected && !detected.npm));
-      } else if (s.installed && p.method === 'login') {
+        actions.append(button(p.method === 'apikey' ? '安装 OpenCode' : '安装', 'primary', () => openTerminal(p, 'install'), blocked));
+      } else if (s.outdated) {
+        actions.append(button('更新', 'primary', () => openTerminal(p, 'update'), blocked));
+      }
+      if (s.installed && !s.outdated && p.method === 'login') {
+        actions.append(button('更新', 'secondary', () => openTerminal(p, 'update'), blocked));
+      }
+      if (s.installed && p.method === 'login') {
         actions.append(button(p.ready ? '重新登录' : '连接', p.ready ? 'secondary' : 'primary', () => openTerminal(p, 'connect')));
       } else if (s.installed && p.method === 'apikey') {
         if (p.ready) {
@@ -567,8 +579,8 @@
   async function openTerminal(p, kind) {
     await closeTerminal();
     show(ui.box, true);
-    ui.tip.textContent = kind === 'install'
-      ? '正在安装，下面会显示安装过程。装好后这个窗口会提示结束。'
+    ui.tip.textContent = kind === 'install' || kind === 'update'
+      ? (kind === 'update' ? '正在更新到最新版本' : '正在安装') + '，下面会显示过程。完成后这个窗口会提示结束。'
       : p.method === 'apikey'
         ? '这是通用编程助手 OpenCode，已经用你保存的 ' + p.name + ' Key 打开。第一次用时可以在里面选模型。'
         : '在下面的窗口里按提示登录 ' + p.name + '（可能会打开浏览器）。登录好了，点“我已登录好了”。';
@@ -605,7 +617,7 @@
     if (id !== terminalId || !term) return;
     terminalId = null;
     term.write('\r\n\x1b[90m（这个窗口里的程序已经结束了，可以关闭）\x1b[0m\r\n');
-    if (terminalFor && terminalFor.kind === 'install') {
+    if (terminalFor && (terminalFor.kind === 'install' || terminalFor.kind === 'update')) {
       detected = await api.detectProviders();
       renderHelpers();
     }
