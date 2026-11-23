@@ -239,10 +239,10 @@
   // ---- the rings under the message box: one per connected AI with a quota, showing its tightest window ------------------------
   const RING_R = 9;
   const RING_C = 2 * Math.PI * RING_R;
-  const SVG = 'http://www.w3.org/2000/svg';
+  const RING_SVG_NS = 'http://www.w3.org/2000/svg';
 
-  function svg(tag, attrs) {
-    const e = document.createElementNS(SVG, tag);
+  function ringSvg(tag, attrs) {
+    const e = document.createElementNS(RING_SVG_NS, tag);
     for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v));
     return e;
   }
@@ -287,8 +287,8 @@
     ring.type = 'button';
     ring.dataset.id = r.id;
     if (r.pool) ring.dataset.pool = r.pool;
-    const pic = svg('svg', { viewBox: '0 0 24 24', width: r.pools ? 24 : 22, height: r.pools ? 24 : 22, 'aria-hidden': 'true' });
-    pic.append(svg('circle', { cx: 12, cy: 12, r: RING_R, class: 'ring-track' }));
+    const pic = ringSvg('svg', { viewBox: '0 0 24 24', width: r.pools ? 24 : 22, height: r.pools ? 24 : 22, 'aria-hidden': 'true' });
+    pic.append(ringSvg('circle', { cx: 12, cy: 12, r: RING_R, class: 'ring-track' }));
     const keys = [];
     let text;
     // The details on hover are drawn here (a system tooltip cannot be coloured): each line in the colour of its circle.
@@ -304,8 +304,8 @@
         const radius = 10 - i * Math.max(2.6, step);
         const c = 2 * Math.PI * radius;
         const left = 100 - tightest(pool.windows).usedPercent;
-        pic.append(svg('circle', { cx: 12, cy: 12, r: radius.toFixed(2), class: 'ring-track pool' }),
-          svg('circle', { cx: 12, cy: 12, r: radius.toFixed(2), class: 'ring-fill pool pool-' + (i + 1), transform: 'rotate(-90 12 12)',
+        pic.append(ringSvg('circle', { cx: 12, cy: 12, r: radius.toFixed(2), class: 'ring-track pool' }),
+          ringSvg('circle', { cx: 12, cy: 12, r: radius.toFixed(2), class: 'ring-fill pool pool-' + (i + 1), transform: 'rotate(-90 12 12)',
             'stroke-dasharray': c.toFixed(2), 'stroke-dashoffset': (c * (1 - left / 100)).toFixed(2) }));
         const key = el('span', 'pool-key pool-' + (i + 1));
         key.dataset.pool = pool.name;
@@ -324,7 +324,7 @@
       const tight = tightest(r.windows);
       const left = 100 - tight.usedPercent;
       ring.className = 'ring' + levelOf(left);
-      pic.append(svg('circle', { cx: 12, cy: 12, r: RING_R, class: 'ring-fill', transform: 'rotate(-90 12 12)',
+      pic.append(ringSvg('circle', { cx: 12, cy: 12, r: RING_R, class: 'ring-fill', transform: 'rotate(-90 12 12)',
         'stroke-dasharray': RING_C.toFixed(2), 'stroke-dashoffset': (RING_C * (1 - left / 100)).toFixed(2) }));
       text = left + '%';
       // One circle: each line in the colour its own ring would have (green, yellow when under 30%, red under 10%).
