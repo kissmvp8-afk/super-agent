@@ -103,7 +103,7 @@ function appState() {
   return {
     project: projectInfo(),
     providers: providers.PROVIDERS.map(p => ({
-      id: p.id, name: p.name, vendor: p.vendor, account: p.account, method: p.method, vision: p.vision, note: p.note || null,
+      id: p.id, name: p.name, vendor: p.vendor, account: p.account, method: p.method, vision: p.vision, note: p.note || null, needsNpm: providers.needsNpm(p.id),
       chosen: available.includes(p.id), ready: ready(p.id),
     })),
     roles: providers.ROLES.map(r => ({ id: r.id, name: r.name, provider: settings.roles[r.id] })),
@@ -276,6 +276,35 @@ function registerActions() {
     return { npm, providers: found };
   });
 
+  // Deleting an older copy of an AI program that an update cannot replace. The page names only the provider: the copies are looked
+  // up again here, only an older copy inside the user's own home folder qualifies, and a native dialog the page cannot click asks
+  // first. Only the program file (or the link to it) is removed, nothing else.
+  handle('provider:removeOld', async id => {
+    const p = providers.provider(id);
+    if (p.method !== 'login' || !settings.available.includes(p.id)) throw new Error('refused');
+    const found = await providers.detect(p.id);
+    if (!found.removable.length) return { removed: [], message: '没有可以安全删除的旧版本。' };
+    const answer = await dialog.showMessageBox(window, {
+      type: 'question', buttons: ['删除旧版本', '取消'], defaultId: 1, cancelId: 1, noLink: true,
+      message: '删除 ' + p.name + ' 的旧版本？',
+      detail: found.removable.join('\n') + '\n\n只删除这个程序文件，不动你的账号、设置和项目。删除后电脑会改用较新的那一份。',
+    });
+    if (answer.response !== 0) return { removed: [], message: '已取消。' };
+    const removed = [];
+    for (const file of found.removable) {
+      try {
+        const uninstall = providers.removeLine(p.id, file);   // installed by npm: npm's own uninstall removes the package properly
+        if (uninstall) {
+          const { file: shell, args } = providers.shellFor(uninstall);
+          await new Promise((resolve, reject) => execFile(shell, args, { timeout: 120000, windowsHide: true }, error => (error ? reject(error) : resolve())));
+        }
+        if (fs.lstatSync(file, { throwIfNoEntry: false })) fs.unlinkSync(file);
+        removed.push(file);
+      } catch { /* left as it is */ }
+    }
+    return { removed, message: removed.length ? '已删除。' : '没能删除，可以自己在终端里删除。' };
+  });
+
   handle('provider:connected', async (id, yes) => {
     if (providers.provider(id).method !== 'login') throw new Error('refused');
     settings.setConnected(id, yes === true);
@@ -330,13 +359,15 @@ function registerActions() {
       return terminal;
     }
     const p = providers.provider(id);
-    if (kind !== 'connect' && kind !== 'install') throw new Error('refused');
+    if (kind !== 'connect' && kind !== 'install' && kind !== 'update') throw new Error('refused');
     if (!settings.available.includes(id)) throw new Error('refused');
     const secret = kind === 'connect' && p.method === 'apikey' ? secrets.get(id) : null;
     if (kind === 'connect' && p.method === 'apikey' && !secret) throw new Error('请先保存这个服务的 Key');
     const existing = terminalOf.get(id);
     if (existing !== undefined) terminals.close(existing);
-    const { file, args, env } = providers.launch(id, kind, { secret });
+    // An update goes where the copy that runs lives (providers.updateLine), so an older copy earlier on PATH cannot keep the old version.
+    const line = kind === 'update' ? providers.updateLine(id, (await providers.detect(id)).path) : null;
+    const { file, args, env } = providers.launch(id, kind, { secret, line });
     const project = projectInfo();
     const terminal = terminals.open({ file, args, cols, rows, cwd: project ? project.folder : app.getPath('home'), env });
     terminalOf.set(id, terminal);

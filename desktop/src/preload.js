@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   chooseProject: () => ipcRenderer.invoke('project:choose'),
   chooseProviders: ids => ipcRenderer.invoke('providers:choose', Array.isArray(ids) ? ids.map(String) : []),
   detectProviders: () => ipcRenderer.invoke('providers:detect'),
+  removeOldCopy: id => ipcRenderer.invoke('provider:removeOld', String(id)),
   setConnected: (id, yes) => ipcRenderer.invoke('provider:connected', String(id), yes === true),
   saveKey: (id, key) => ipcRenderer.invoke('key:save', String(id), String(key)),
   removeKey: id => ipcRenderer.invoke('key:remove', String(id)),

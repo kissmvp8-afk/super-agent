@@ -27,7 +27,10 @@ test('models: the presets per level, and names that are refused on the command l
   assert.match(providers.strengths('claude'), /写代码/);
   assert.deepEqual(planner.argsFor('claude', 'write', 'opus'), ['--model', 'opus', '-p', '--permission-mode', 'acceptEdits']);
   assert.deepEqual(planner.argsFor('codex', 'review', 'gpt-x'), ['exec', '-m', 'gpt-x', '--skip-git-repo-check', '-s', 'read-only', '-']);
-  assert.deepEqual(planner.argsFor('gemini', 'plan', null), planner.HEADLESS.gemini.args);
+  assert.deepEqual(planner.argsFor('antigravity', 'plan', null), planner.HEADLESS.antigravity.args);
+  assert.deepEqual(planner.argsFor('gemini', 'plan', null), planner.HEADLESS.antigravity.args);   // an older outline
+  assert.deepEqual(planner.argsFor('antigravity', 'write', 'gemini-3.8-flash'), ['--model', 'gemini-3.8-flash', '--mode', 'accept-edits', '-p',
+    planner.WRITE.antigravity.args[3]]);
   const deepseek = planner.argsFor('deepseek', 'write', 'deepseek/deepseek-v4-flash');
   assert.equal(deepseek[deepseek.indexOf('-m') + 1], 'deepseek/deepseek-v4-flash');
   for (const bad of ['opus 5', 'a&b', '"x"', '-rf', 'x'.repeat(81), 'a|b', '%PATH%', 'a;b']) {
