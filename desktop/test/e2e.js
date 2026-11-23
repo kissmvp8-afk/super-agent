@@ -148,6 +148,7 @@ read answer
     executablePath: require(path.join(DESKTOP, 'node_modules', 'electron')),
     args: ['--no-sandbox', DESKTOP],
     cwd: DESKTOP,
+    ...(process.env.SUPER_AGENT_E2E_VIDEO ? { recordVideo: { dir: process.env.SUPER_AGENT_E2E_VIDEO, size: { width: 1120, height: 760 } } } : {}),
     env: {
       PATH: [bin, npmDir, '/usr/bin', '/bin'].join(path.delimiter), HOME: home, SHELL: '/bin/sh', LANG: 'C.UTF-8',
       SUPER_AGENT_USER_DATA: userData, SUPER_AGENT_OFFLINE: '1', DISPLAY: process.env.DISPLAY || '', XAUTHORITY: process.env.XAUTHORITY || '',

@@ -882,7 +882,9 @@
       if (!approved) card.append(editLink(() => { editingCard = index; renderOutline(); }));
       const open = expandAll || expanded.has(index);
       const title = el('h3', 'module-head');
-      title.append(el('span', 'chevron', open ? '▾' : '▸'), document.createTextNode('模块 ' + (index + 1) + '：' + m.name));
+      const chevron = el('span', 'chevron', '▸');
+      if (open) chevron.style.transform = 'rotate(90deg)';
+      title.append(chevron, document.createTextNode('模块 ' + (index + 1) + '：' + m.name));
       title.title = open ? '收起' : '展开看详细功能';
       title.addEventListener('click', () => {
         if (open) { expanded.delete(index); if (expandAll) { expandAll = false; o.modules.forEach((_, i) => { if (i !== index) expanded.add(i); }); } }
