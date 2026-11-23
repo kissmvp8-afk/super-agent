@@ -553,7 +553,7 @@ read answer
     assert.ok(locked.opened);
     assert.deepEqual(locked.api, ['adoptRole', 'applyWork', 'approveOutline', 'cancelPlanner', 'checkQuota', 'chooseProject', 'chooseProviders', 'closeTerminal',
       'continueWork', 'decide', 'detectProviders', 'editOutline', 'exportRole', 'importRole', 'importTeam', 'input', 'listRequests', 'liveQuota', 'onPlannerProgress',
-      'onTerminalData', 'onTerminalExit', 'onWorkClosing', 'onWorkEvent', 'openInEditor', 'openLink', 'openTerminal', 'outlineState', 'publicRoles',
+      'onTerminalData', 'onTerminalExit', 'onTerminalProgress', 'onWorkClosing', 'onWorkEvent', 'openInEditor', 'openLink', 'openTerminal', 'outlineState', 'publicRoles',
       'removeKey', 'removeOldCopy', 'removeRole', 'resize', 'retryModule', 'runPlanner', 'saveKey', 'saveRole', 'setConnected', 'setPlanRole', 'setRole', 'sharePrepare',
       'shareRolePrepare', 'shareRoleUpload', 'shareUpload', 'state', 'status', 'stopWork', 'submitRequest', 'viewCode', 'workState']);
     // No call returns a key: the full state the page can see carries none.

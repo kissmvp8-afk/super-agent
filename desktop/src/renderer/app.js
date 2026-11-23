@@ -12,7 +12,7 @@
     choices: $('provider-choices'), saveChoices: $('providers-save'), summary: $('choices-summary'), summaryText: $('choices-text'),
     editChoices: $('choices-edit'), editor: $('choices-editor'), connectStep: $('connect-step'), rolesStep: $('roles-step'),
     npmMissing: $('npm-missing'), list: $('helper-list'), roleList: $('role-list'),
-    box: $('terminal-box'), tip: $('terminal-tip'), screen: $('terminal'), done: $('terminal-done'), closeTerminal: $('terminal-close'),
+    box: $('terminal-box'), tip: $('terminal-tip'), progress: $('terminal-progress'), screen: $('terminal'), done: $('terminal-done'), closeTerminal: $('terminal-close'),
     outline: $('outline'), outlineBack: $('outline-back'), outlineMeta: $('outline-meta'), outlineRequest: $('outline-request'),
     outlineEmpty: $('outline-empty'), outlineEmptyText: $('outline-empty-text'), outlineStart: $('outline-start'),
     outlineRunning: $('outline-running'), outlineRunningText: $('outline-running-text'), outlineLog: $('outline-log'),
@@ -649,6 +649,8 @@
         ? '这是通用编程助手 OpenCode，已经用你保存的 ' + p.name + ' Key 打开。第一次用时可以在里面选模型。'
         : '在下面的窗口里按提示登录 ' + p.name + '（可能会打开浏览器）。登录好了，点“我已登录好了”。';
     show(ui.done, kind === 'connect' && p.method === 'login');
+    show(ui.progress, false);
+    ui.closeTerminal.textContent = kind === 'install' || kind === 'update' ? '取消' : '关闭这个窗口';
     term = new window.Terminal({ cursorBlink: true, fontSize: 13, theme: { background: '#111111' } });
     fit = new window.FitAddon.FitAddon();
     term.loadAddon(fit);
@@ -673,10 +675,18 @@
     terminalFor = null;
     if (term) term.dispose();
     term = null;
+    show(ui.progress, false);
     show(ui.box, false);
   }
 
   api.onTerminalData(({ id, data }) => { if (id === terminalId && term) term.write(data); });
+  // How far an install or update has come, and a warning when it is slow or still (progress.js).
+  api.onTerminalProgress(({ id, level, text }) => {
+    if (id !== terminalId) return;
+    ui.progress.textContent = text;
+    ui.progress.className = level === 'ok' ? 'muted' : 'warning';
+    show(ui.progress, true);
+  });
   api.onTerminalExit(async ({ id }) => {
     if (id !== terminalId || !term) return;
     terminalId = null;

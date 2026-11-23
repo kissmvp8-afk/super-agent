@@ -265,6 +265,44 @@ async function latestOf(id, options = {}) {
   return v ? v.join('.') : null;
 }
 
+// ---- the system proxy ----------------------------------------------------------------------------------------------------------
+// Installers (curl, npm, agy) read only the proxy variables, so a proxy set only in the system's network settings is never used by
+// them: in a terminal the app opens for an install or update, the variables are filled in from the system settings, unless the
+// person already set their own. macOS only (`scutil --proxy`); elsewhere the installers find the system proxy themselves.
+const PROXY_HOST = /^[A-Za-z0-9._\-]+$/;
+
+function parseScutil(text) {
+  const out = {};
+  for (const line of String(text || '').split(/\r?\n/)) {
+    const m = /^\s*(\w+)\s*:\s*(\S+)\s*$/.exec(line);
+    if (m) out[m[1]] = m[2];
+  }
+  return out;
+}
+
+function proxyEnv(env, scutilText) {
+  if (Object.keys(env).some(k => /^(https?|all)_proxy$/i.test(k) && env[k])) return {};   // the person's own setting wins
+  const s = parseScutil(scutilText);
+  const url = (scheme, host, port) => (PROXY_HOST.test(host || '') && /^\d{1,5}$/.test(port || '') ? `${scheme}://${host}:${port}` : null);
+  const out = {};
+  const https = s.HTTPSEnable === '1' ? url('http', s.HTTPSProxy, s.HTTPSPort) : null;
+  const http = s.HTTPEnable === '1' ? url('http', s.HTTPProxy, s.HTTPPort) : null;
+  const socks = s.SOCKSEnable === '1' ? url('socks5h', s.SOCKSProxy, s.SOCKSPort) : null;
+  if (https || http) {
+    out.https_proxy = out.HTTPS_PROXY = https || http;
+    out.http_proxy = out.HTTP_PROXY = http || https;
+  } else if (socks) {
+    out.all_proxy = out.ALL_PROXY = socks;
+  }
+  return out;
+}
+
+async function systemProxyEnv({ platform = process.platform, env = process.env } = {}) {
+  if (platform !== 'darwin') return {};
+  const { stdout } = await run('/usr/sbin/scutil', ['--proxy'], { env, timeout: 3000 });
+  return proxyEnv(env, stdout);
+}
+
 // ---- more than one copy -------------------------------------------------------------------------------------------------------
 // A computer can have the same program twice (say one in ~/.local/bin and one from Homebrew): only the first on PATH runs, so an
 // update that lands in the other one changes nothing. Copies are looked for in the PATH the user's login shell has (Unix only).
@@ -366,4 +404,4 @@ function launch(id, kind, { secret = null, env = process.env, platform = process
 }
 
 module.exports = { PROVIDERS, ROLES, RANKING, OPENCODE, MODELS, LEVELS, modelFor, strengths, provider, role, recommend, detect, detectNpm, launch, childEnv, shellFor, commandOf,
-  installOf, updateOf, needsNpm, parseVersion, outdated, canonical, packageOf, latestOf, copiesOf, removable, npmInstallOf, updateLine, removeLine };
+  installOf, updateOf, needsNpm, parseVersion, outdated, canonical, packageOf, latestOf, copiesOf, removable, npmInstallOf, updateLine, removeLine, parseScutil, proxyEnv, systemProxyEnv };
