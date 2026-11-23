@@ -13,6 +13,7 @@ const { pathToFileURL } = require('node:url');
 
 const planner = require('./planner');
 const providers = require('./providers');
+const progress = require('./progress');
 const { Backend, findPython, repositoryRoot } = require('./backend');
 const { Secrets, SecretError } = require('./secrets');
 const { Settings } = require('./settings');
@@ -59,6 +60,8 @@ let backend = null;
 let settings = null;
 let secrets = null;
 let terminals = null;
+const watchDownloads = new Map();   // terminal id -> the watcher of its download (progress.js)
+function stopWatching(id) { const w = watchDownloads.get(id); if (w) { w.stop(); watchDownloads.delete(id); } }
 const terminalOf = new Map();   // provider id -> terminal id (one terminal per provider)
 const planning = new Map();     // request id -> AbortController of the planning AI running for it (one at a time per request)
 let worker = null;              // the one request being worked on (worker.js)
@@ -411,10 +414,16 @@ function registerActions() {
     if (existing !== undefined) terminals.close(existing);
     // An update goes where the copy that runs lives (providers.updateLine), so an older copy earlier on PATH cannot keep the old version.
     const line = kind === 'update' ? providers.updateLine(id, (await providers.detect(id)).path) : null;
-    const { file, args, env } = providers.launch(id, kind, { secret, line });
+    const launched = providers.launch(id, kind, { secret, line });
+    // An install or update downloads: a proxy set only in the system settings is filled in for it, and the download is watched so a
+    // slow connection does not look like a hang (progress.js).
+    const download = kind === 'install' || kind === 'update';
+    const env = download ? { ...launched.env, ...(await providers.systemProxyEnv()) } : launched.env;
+    const { file, args } = launched;
     const project = projectInfo();
     const terminal = terminals.open({ file, args, cols, rows, cwd: project ? project.folder : app.getPath('home'), env });
     terminalOf.set(id, terminal);
+    if (download) watchDownloads.set(terminal, progress.watchDownload({ onUpdate: u => send('terminal:progress', { id: terminal, ...u }) }));
     return terminal;
   });
 
@@ -422,6 +431,7 @@ function registerActions() {
   handle('terminal:resize', async (terminal, cols, rows) => terminals.resize(terminal, cols, rows));
   handle('terminal:close', async terminal => {
     for (const [id, t] of terminalOf) if (t === terminal) terminalOf.delete(id);
+    stopWatching(terminal);
     return terminals.close(terminal);
   });
 
@@ -925,6 +935,7 @@ app.whenReady().then(() => {
     onData: (id, data) => send('terminal:data', { id, data }),
     onExit: (id, code) => {
       for (const [p, t] of terminalOf) if (t === id) terminalOf.delete(p);
+      stopWatching(id);
       send('terminal:exit', { id, code });
     },
   });
