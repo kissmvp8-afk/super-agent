@@ -91,13 +91,13 @@ test('detection finds an installed program and its version, and nothing else', {
     fs.writeFileSync(path.join(box.bin, 'npm'), '#!/bin/sh\n[ "$1 $2 $3" = "view @openai/codex version" ] && echo "0.171.0"\n', { mode: 0o755 });
     const none = { latest: null, outdated: false };
     const only = async id => { const d = await providers.detect(id, { env: box.env }); return { ...d, copies: d.copies.filter(c => c.path.startsWith(box.bin)), removable: [] }; };
-    assert.deepEqual(await only('claude'), { id: 'claude', installed: true, version: '1.2.3 (Claude Code)', path: path.join(box.bin, 'claude'), copies: [{ path: path.join(box.bin, 'claude'), version: '1.2.3' }], removable: [], ...none });
-    assert.deepEqual(await only('deepseek'), { id: 'deepseek', installed: true, version: '1.19.6', path: path.join(box.bin, 'opencode'), copies: [{ path: path.join(box.bin, 'opencode'), version: '1.19.6' }], removable: [], ...none });
-    assert.deepEqual(await providers.detect('antigravity', { env: box.env }), { id: 'antigravity', installed: false, version: null, path: null, copies: [], removable: [], ...none });
+    assert.deepEqual(await only('claude'), { id: 'claude', installed: true, version: '1.2.3 (Claude Code)', path: path.join(box.bin, 'claude'), copies: [{ path: path.join(box.bin, 'claude'), version: '1.2.3' }], removable: [], leftovers: [], ...none });
+    assert.deepEqual(await only('deepseek'), { id: 'deepseek', installed: true, version: '1.19.6', path: path.join(box.bin, 'opencode'), copies: [{ path: path.join(box.bin, 'opencode'), version: '1.19.6' }], removable: [], leftovers: [], ...none });
+    assert.deepEqual(await providers.detect('antigravity', { env: box.env }), { id: 'antigravity', installed: false, version: null, path: null, copies: [], removable: [], leftovers: [], ...none });
     // npm says a newer version of Codex is out: the installed one is reported as old.
     fs.writeFileSync(path.join(box.bin, 'codex'), '#!/bin/sh\necho "codex-cli 0.98.0"\n', { mode: 0o755 });
     assert.deepEqual(await only('codex'),
-      { id: 'codex', installed: true, version: 'codex-cli 0.98.0', path: path.join(box.bin, 'codex'), copies: [{ path: path.join(box.bin, 'codex'), version: '0.98.0' }], removable: [], latest: '0.171.0', outdated: true });
+      { id: 'codex', installed: true, version: 'codex-cli 0.98.0', path: path.join(box.bin, 'codex'), copies: [{ path: path.join(box.bin, 'codex'), version: '0.98.0' }], removable: [], leftovers: [], latest: '0.171.0', outdated: true });
   } finally { box.cleanup(); }
 });
 
@@ -174,9 +174,10 @@ test('system proxy: filled in for installers only when the person has set none, 
   assert.deepEqual(providers.proxyEnv({}, ''), {});
 });
 
-test('download progress: size and speed while it grows, a warning when slow or still', () => {
+test('download progress: size and speed while it grows, a percentage when the total is known, a warning when slow or still', () => {
   const progress = require('../src/progress');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-progress-'));
+  const MB = 1024 * 1024;
   try {
     const file = path.join(dir, '.new.tar.gz');
     fs.writeFileSync(path.join(dir, 'agy'), 'x'.repeat(10));   // not a download file: ignored
@@ -186,25 +187,97 @@ test('download progress: size and speed while it grows, a warning when slow or s
     const watch = progress.watchDownload({ dirs: [dir, path.join(dir, 'missing')], onUpdate: u => seen.push(u), now: () => clock, intervalMs: 3600000 });
     watch.tick();
     assert.deepEqual(seen, []);   // nothing downloading yet
-    const put = (seconds, bytes) => { clock = base + seconds * 1000; fs.writeFileSync(file, Buffer.alloc(bytes)); watch.tick(); return seen[seen.length - 1]; };
-    assert.match(put(0, 1024 * 1024).text, /^已下载 1\.0 MB。$/);   // the first look: no speed yet
-    const fast = put(5, 6 * 1024 * 1024);                            // +5 MB in 5 s
+    const put = (seconds, bytes) => {
+      clock = base + seconds * 1000;
+      fs.writeFileSync(file, Buffer.alloc(bytes));
+      fs.utimesSync(file, clock / 1000, clock / 1000);   // the file's time follows the test's clock
+      watch.tick();
+      return seen[seen.length - 1];
+    };
+    const first = put(0, MB);
+    assert.match(first.text, /^已下载 1\.0 MB。$/);                 // the first look: no speed yet, total unknown
+    assert.equal(first.percent, null);
+    const fast = put(5, 6 * MB);                                      // +5 MB in 5 s
     assert.equal(fast.level, 'ok');
-    assert.match(fast.text, /已下载 6\.0 MB，速度约 1\.0 MB\/s/);
+    assert.match(fast.text, /已下载 6\.0 MB，速度约 1\.0 MB\/s。$/);
+    // the total becomes known: a percentage, and the time left at the current speed
+    watch.setTotal(86 * MB);
+    const known = put(10, 11 * MB);
+    assert.equal(known.percent, 12);
+    assert.equal(known.total, 86 * MB);
+    assert.match(known.text, /已下载 11\.0 MB \/ 86\.0 MB（12%），速度约 1\.0 MB\/s，还剩约 1 分钟。$/);
     // a slow connection: 100 KB/s
-    for (let i = 1; i <= 8; i++) put(5 + i * 5, 6 * 1024 * 1024 + i * 500 * 1024);
+    for (let i = 1; i <= 8; i++) put(10 + i * 5, 11 * MB + i * 500 * 1024);
     assert.equal(seen[seen.length - 1].level, 'slow');
-    assert.match(seen[seen.length - 1].text, /速度约 100 KB\/s，很慢/);
+    assert.match(seen[seen.length - 1].text, /速度约 100 KB\/s，还剩约 \d+ 分钟，很慢/);
     // nothing new for a minute: stalled
     for (let i = 1; i <= 10; i++) { clock += 5000; watch.tick(); }
     assert.equal(seen[seen.length - 1].level, 'stalled');
     assert.match(seen[seen.length - 1].text, /没有新数据/);
+    // the file reaching (nearly) the full size and then vanishing is "done"; vanishing early (cancelled) says nothing
+    put(200, 86 * MB - 1000);
+    fs.rmSync(file);
+    clock += 3000;
+    watch.tick();
+    assert.equal(seen[seen.length - 1].level, 'done');
+    assert.equal(seen[seen.length - 1].percent, 100);
+    const count = seen.length;
+    put(300, 5 * MB);
+    fs.rmSync(file);
+    clock += 3000;
+    watch.tick();
+    assert.equal(seen.length, count + 1);   // only the 5 MB report, nothing for the cancelled one
     watch.stop();
     assert.equal(progress.formatBytes(1536 * 1024), '1.5 MB');
     assert.equal(progress.formatSpeed(65 * 1024), '65 KB/s');
+    assert.equal(progress.formatEta(30), '不到 1 分钟');
+    assert.equal(progress.formatEta(17 * 60), '17 分钟');
+    assert.equal(progress.formatEta(3 * 3600 + 120), '3 小时 2 分钟');
     // a download file nobody has touched for ages is not "the download in progress"
     assert.equal(progress.findDownload([dir], base + 10 * 60 * 1000), null);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('the size of the Antigravity download comes from its manifest and a HEAD request, and only from Google\'s package store', async () => {
+  const progress = require('../src/progress');
+  const calls = [];
+  const good = async (url, options = {}) => {
+    calls.push([url, options.method || 'GET']);
+    if (url.endsWith('/manifests/darwin_arm64.json')) {
+      return { ok: true, json: async () => ({ version: '1.5.15', url: 'https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.15-1/darwin-arm/cli_mac_arm64.tar.gz', sha512: 'x' }) };
+    }
+    return { ok: true, headers: { get: name => (name === 'content-length' ? '86166538' : null) } };
+  };
+  assert.equal(await progress.agyTotalBytes(good, { platform: 'darwin', arch: 'arm64' }), 86166538);
+  assert.deepEqual(calls.map(c => c[1]), ['GET', 'HEAD']);
+  assert.match(calls[0][0], /^https:\/\/antigravity-cli-auto-updater-974169037036\.us-central1\.run\.app\/manifests\/darwin_arm64\.json$/);
+  const intel = [];
+  await progress.agyTotalBytes(async url => { intel.push(url); return { ok: false }; }, { platform: 'darwin', arch: 'x64' });
+  assert.match(intel[0], /\/manifests\/darwin_amd64\.json$/);   // the manifest calls Intel "amd64"
+  // anything odd: no total, and no request to a foreign address
+  const foreign = [];
+  const evil = async url => { foreign.push(url); return { ok: true, json: async () => ({ url: 'https://evil.example/x.tar.gz' }), headers: { get: () => '99999999' } }; };
+  assert.equal(await progress.agyTotalBytes(evil, { platform: 'darwin', arch: 'arm64' }), null);
+  assert.equal(foreign.length, 1);
+  assert.equal(await progress.agyTotalBytes(async () => { throw new Error('offline'); }, { platform: 'darwin', arch: 'arm64' }), null);
+  assert.equal(await progress.agyTotalBytes(good, { platform: 'win32', arch: 'x64' }), null);
+});
+
+test('what an Antigravity update leaves beside the program: only agy.<number>.old, in the home folder, as a plain file', { skip: !unix }, () => {
+  const box = sandbox();
+  try {
+    const bin = path.join(box.home, '.local', 'bin');
+    fs.mkdirSync(bin, { recursive: true });
+    fs.writeFileSync(path.join(bin, 'agy'), 'new');
+    fs.writeFileSync(path.join(bin, 'agy.1795432508601567000.old'), 'x'.repeat(2048));
+    fs.writeFileSync(path.join(bin, 'agy.old'), 'no number: not ours');
+    fs.writeFileSync(path.join(bin, 'agyx.12.old'), 'a different program');
+    fs.writeFileSync(path.join(bin, '.new.tar.gz'), 'a download in progress is not a backup');
+    fs.mkdirSync(path.join(bin, 'agy.5.old'));   // a folder: never
+    assert.deepEqual(providers.backupsOf('agy', path.join(bin, 'agy'), box.home), [{ path: path.join(bin, 'agy.1795432508601567000.old'), bytes: 2048 }]);
+    assert.deepEqual(providers.backupsOf('agy', path.join(bin, 'agy'), path.join(box.dir, 'elsewhere')), []);   // not in the user's home
+    assert.deepEqual(providers.backupsOf('agy', null, box.home), []);
+  } finally { box.cleanup(); }
 });
 
 test('versions: the first a.b.c of --version, compared number by number', () => {

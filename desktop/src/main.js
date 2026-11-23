@@ -60,6 +60,9 @@ let backend = null;
 let settings = null;
 let secrets = null;
 let terminals = null;
+// What the update checks ask of the network (Antigravity's release manifest). Electron's fetch follows the system's proxy settings;
+// SUPER_AGENT_OFFLINE=1 (tests) asks nothing.
+const updateFetch = (url, init) => (process.env.SUPER_AGENT_OFFLINE === '1' ? Promise.reject(new Error('offline')) : net.fetch(url, init));
 const watchDownloads = new Map();   // terminal id -> the watcher of its download (progress.js)
 function stopWatching(id) { const w = watchDownloads.get(id); if (w) { w.stop(); watchDownloads.delete(id); } }
 const terminalOf = new Map();   // provider id -> terminal id (one terminal per provider)
@@ -303,7 +306,7 @@ function registerActions() {
 
   handle('providers:detect', async () => {
     const chosen = settings.available;
-    const [found, npm] = await Promise.all([Promise.all(chosen.map(id => providers.detect(id))), providers.detectNpm()]);
+    const [found, npm] = await Promise.all([Promise.all(chosen.map(id => providers.detect(id, { fetch: updateFetch }))), providers.detectNpm()]);
     return { npm, providers: found };
   });
 
@@ -314,15 +317,17 @@ function registerActions() {
     const p = providers.provider(id);
     if (p.method !== 'login' || !settings.available.includes(p.id)) throw new Error('refused');
     const found = await providers.detect(p.id);
-    if (!found.removable.length) return { removed: [], message: '没有可以安全删除的旧版本。' };
+    const leftovers = found.leftovers.map(b => b.path);
+    if (!found.removable.length && !leftovers.length) return { removed: [], message: '没有可以安全删除的旧版本。' };
     const answer = await dialog.showMessageBox(window, {
       type: 'question', buttons: ['删除旧版本', '取消'], defaultId: 1, cancelId: 1, noLink: true,
       message: '删除 ' + p.name + ' 的旧版本？',
-      detail: found.removable.join('\n') + '\n\n只删除这个程序文件，不动你的账号、设置和项目。删除后电脑会改用较新的那一份。',
+      detail: [...found.removable, ...found.leftovers.map(b => b.path + '（' + (b.bytes / 1024 / 1024).toFixed(0) + ' MB，更新时留下的旧版本备份）')].join('\n') +
+        '\n\n只删除这些程序文件，不动你的账号、设置和项目。',
     });
     if (answer.response !== 0) return { removed: [], message: '已取消。' };
     const removed = [];
-    for (const file of found.removable) {
+    for (const file of [...found.removable, ...leftovers]) {
       try {
         const uninstall = providers.removeLine(p.id, file);   // installed by npm: npm's own uninstall removes the package properly
         if (uninstall) {
@@ -423,7 +428,12 @@ function registerActions() {
     const project = projectInfo();
     const terminal = terminals.open({ file, args, cols, rows, cwd: project ? project.folder : app.getPath('home'), env });
     terminalOf.set(id, terminal);
-    if (download) watchDownloads.set(terminal, progress.watchDownload({ onUpdate: u => send('terminal:progress', { id: terminal, ...u }) }));
+    if (download) {
+      const watcher = progress.watchDownload({ onUpdate: u => send('terminal:progress', { id: terminal, ...u }) });
+      watchDownloads.set(terminal, watcher);
+      // Antigravity: how big the package is, so the bar can show a percentage (Electron's fetch follows the system proxy).
+      if (providers.provider(id).id === 'antigravity') progress.agyTotalBytes(updateFetch).then(n => watcher.setTotal(n));
+    }
     return terminal;
   });
 

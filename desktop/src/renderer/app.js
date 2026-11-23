@@ -12,7 +12,7 @@
     choices: $('provider-choices'), saveChoices: $('providers-save'), summary: $('choices-summary'), summaryText: $('choices-text'),
     editChoices: $('choices-edit'), editor: $('choices-editor'), connectStep: $('connect-step'), rolesStep: $('roles-step'),
     npmMissing: $('npm-missing'), list: $('helper-list'), roleList: $('role-list'),
-    box: $('terminal-box'), tip: $('terminal-tip'), progress: $('terminal-progress'), screen: $('terminal'), done: $('terminal-done'), closeTerminal: $('terminal-close'),
+    box: $('terminal-box'), tip: $('terminal-tip'), progress: $('terminal-progress'), bar: $('terminal-bar'), screen: $('terminal'), done: $('terminal-done'), closeTerminal: $('terminal-close'),
     outline: $('outline'), outlineBack: $('outline-back'), outlineMeta: $('outline-meta'), outlineRequest: $('outline-request'),
     outlineEmpty: $('outline-empty'), outlineEmptyText: $('outline-empty-text'), outlineStart: $('outline-start'),
     outlineRunning: $('outline-running'), outlineRunningText: $('outline-running-text'), outlineLog: $('outline-log'),
@@ -240,8 +240,12 @@
       who.append(el('div', 'name', p.name), el('div', 'sub', p.method === 'apikey' ? 'API Key · 用 OpenCode 打开' : '账号登录'));
       if (p.note) who.append(el('div', 'note', p.note));
       if (d && d.installed && d.version) {
-        who.append(el('div', 'note', '已装版本：' + d.version + (d.outdated && d.latest ? '，最新是 ' + d.latest + '，建议点“更新”' : '')));
+        who.append(el('div', 'note', '已装版本：' + d.version + (d.outdated && d.latest ? '，最新是 ' + d.latest + '，建议点“更新”' : d.latest ? '（已是最新）' : '')));
         // A second, older copy earlier on PATH is not replaced by updating: say which copy is in use.
+        if (d.leftovers && d.leftovers.length) {
+          const mb = Math.round(d.leftovers.reduce((n, b) => n + b.bytes, 0) / 1024 / 1024);
+          who.append(el('div', 'note', '更新时留下了旧版本的备份，占 ' + mb + ' MB。确认新版本能用之后，可以删掉。'));
+        }
         if (d.removable && d.removable.length) {
           who.append(el('div', 'note', '电脑上装了不止一份，下面这份比较旧：' + d.removable.join('、')));
         } else if (d.outdated && d.path) {
@@ -260,15 +264,16 @@
       } else if (s.outdated) {
         actions.append(button('更新', 'primary', () => openTerminal(p, 'update'), blocked));
       }
-      if (d && d.removable && d.removable.length) {
-        actions.append(button('删除旧的那份', 'primary', async () => {
+      if (d && ((d.removable && d.removable.length) || (d.leftovers && d.leftovers.length))) {
+        actions.append(button(d.removable && d.removable.length ? '删除旧的那份' : '删除旧版本备份', 'primary', async () => {
           const result = await api.removeOldCopy(p.id);
           if (result.message) ui.tip.textContent = result.message;
           detected = await api.detectProviders();
           renderHelpers();
         }));
       }
-      if (s.installed && !s.outdated && p.method === 'login') {
+      // Already the newest: no Update button. Only when the newest version could not be looked up (offline) is it offered anyway.
+      if (s.installed && !s.outdated && p.method === 'login' && !(d && d.latest)) {
         actions.append(button('更新', 'secondary', () => openTerminal(p, 'update'), blocked));
       }
       if (s.installed && p.method === 'login') {
@@ -650,6 +655,7 @@
         : '在下面的窗口里按提示登录 ' + p.name + '（可能会打开浏览器）。登录好了，点“我已登录好了”。';
     show(ui.done, kind === 'connect' && p.method === 'login');
     show(ui.progress, false);
+    show(ui.bar, false);
     ui.closeTerminal.textContent = kind === 'install' || kind === 'update' ? '取消' : '关闭这个窗口';
     term = new window.Terminal({ cursorBlink: true, fontSize: 13, theme: { background: '#111111' } });
     fit = new window.FitAddon.FitAddon();
@@ -676,16 +682,23 @@
     if (term) term.dispose();
     term = null;
     show(ui.progress, false);
+    show(ui.bar, false);
     show(ui.box, false);
   }
 
   api.onTerminalData(({ id, data }) => { if (id === terminalId && term) term.write(data); });
   // How far an install or update has come, and a warning when it is slow or still (progress.js).
-  api.onTerminalProgress(({ id, level, text }) => {
+  api.onTerminalProgress(({ id, level, text, percent }) => {
     if (id !== terminalId) return;
     ui.progress.textContent = text;
-    ui.progress.className = level === 'ok' ? 'muted' : 'warning';
+    ui.progress.className = level === 'ok' || level === 'done' ? 'muted' : 'warning';
     show(ui.progress, true);
+    // A bar that fills when the total is known; otherwise a moving one (a <progress> without a value).
+    if (level === 'done') ui.bar.value = 100;
+    else if (typeof percent === 'number') ui.bar.value = percent;
+    else ui.bar.removeAttribute('value');
+    ui.bar.dataset.level = level;
+    show(ui.bar, true);
   });
   api.onTerminalExit(async ({ id }) => {
     if (id !== terminalId || !term) return;
