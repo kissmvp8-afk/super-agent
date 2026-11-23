@@ -89,9 +89,9 @@
   // ---- projects: one list of every project folder and its requests; yellow = not finished yet, green = finished ----------------
   const day = t => new Date(t * 1000).toLocaleString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
 
-  async function openProjectFolder(folder, request, which) {
-    ui.projectsError.textContent = '';
-    try { await api.openFinished(folder, request, which); } catch (error) { ui.projectsError.textContent = plainError(error); }
+  async function openProjectFolder(folder, request, which, errorBox = ui.projectsError) {
+    errorBox.textContent = '';
+    try { await api.openFinished(folder, request, which); } catch (error) { errorBox.textContent = plainError(error); }
   }
 
   // Go to a project (and, given one, to one of its requests).
@@ -977,11 +977,11 @@
       if (!w.live.stopping) main = button('停下', 'secondary', () => act(() => api.stopWork(current.id)));
     } else if (w.applied) {
       status.push(el('div', 'goal', '✓ 全部完成，已经放进你的项目文件夹（' + w.applied_files.length + ' 个文件）。'));
-      main = button('打开项目文件夹', 'secondary', () => openFinishedFolder(state.project.folder, current.id, 'project', ui.outlineError));
+      main = button('打开项目文件夹', 'secondary', () => openProjectFolder(state.project.folder, current.id, 'project', ui.outlineError));
     } else if (w.finished) {
       status.push(el('div', 'goal', '✓ 全部 ' + w.modules.length + ' 个模块都验收通过了。'),
         el('div', 'note', '做好的东西现在在软件自己的工作副本里。放进你的项目文件夹前会列出改动的文件，再问你一次。'),
-        link('打开做好的文件（工作副本）', () => openFinishedFolder(state.project.folder, current.id, 'work', ui.outlineError)));
+        link('打开做好的文件（工作副本）', () => openProjectFolder(state.project.folder, current.id, 'work', ui.outlineError)));
       main = button('放进我的项目文件夹', 'primary', () => act(async () => {
         const result = await api.applyWork(current.id);
         if (result.applied) ui.workLog.textContent = '';
