@@ -254,6 +254,11 @@ const PACKAGE = /^(@[a-z0-9-]+\/)?[a-z0-9-]+$/;
 
 // The newest published version of its npm package, asked of npm (needs the network); null when unknown or offline.
 async function latestOf(id, options = {}) {
+  // Antigravity is not on npm: its newest version is in the manifest its own updater reads (progress.agyManifest).
+  if (provider(id).id === 'antigravity') {
+    const found = options.fetch ? await require('./progress').agyManifest(options.fetch, options) : null;
+    return found && found.version;
+  }
   const pkg = packageOf(id);
   if (!pkg || !PACKAGE.test(pkg)) return null;
   const platform = options.platform || process.platform;
@@ -367,6 +372,23 @@ function removeLine(id, file) {
   return found && found.package === packageOf(id) ? `npm uninstall -g --prefix ${quote(found.prefix)} ${found.package}` : null;
 }
 
+// What an update leaves beside the program: Antigravity keeps the version it replaced as agy.<number>.old (about 200 MB). Only a plain
+// file with exactly that name, in the same folder as the copy that runs, inside the user's home folder.
+function backupsOf(command, inUsePath, home = os.homedir()) {
+  if (!inUsePath || !path.isAbsolute(inUsePath)) return [];
+  const dir = path.dirname(inUsePath);
+  if (!path.resolve(dir).startsWith(path.resolve(home) + path.sep)) return [];
+  const name = new RegExp('^' + command.replace(/[^A-Za-z0-9]/g, '\\$&') + '\\.\\d+\\.old$');
+  let names = [];
+  try { names = fs.readdirSync(dir); } catch { return []; }
+  const found = [];
+  for (const entry of names.filter(n => name.test(n))) {
+    const file = path.join(dir, entry);
+    try { const info = fs.lstatSync(file); if (info.isFile()) found.push({ path: file, bytes: info.size }); } catch { /* gone */ }
+  }
+  return found;
+}
+
 // Is the program this provider needs there, and is a newer version out? Never starts it interactively, never touches a sign-in.
 async function detect(id, options = {}) {
   const p = provider(id);
@@ -374,7 +396,7 @@ async function detect(id, options = {}) {
   const copies = found.installed ? await copiesOf(commandOf(p.id), found.pathVariable, options) : [];
   const { pathVariable, ...rest } = found;
   return { id: p.id, ...rest, latest, outdated: found.installed ? outdated(found.version, latest) : false, copies,
-    removable: removable(copies).map(c => c.path) };
+    removable: removable(copies).map(c => c.path), leftovers: found.installed ? backupsOf(commandOf(p.id), found.path) : [] };
 }
 
 async function detectNpm(options = {}) {
@@ -404,4 +426,4 @@ function launch(id, kind, { secret = null, env = process.env, platform = process
 }
 
 module.exports = { PROVIDERS, ROLES, RANKING, OPENCODE, MODELS, LEVELS, modelFor, strengths, provider, role, recommend, detect, detectNpm, launch, childEnv, shellFor, commandOf,
-  installOf, updateOf, needsNpm, parseVersion, outdated, canonical, packageOf, latestOf, copiesOf, removable, npmInstallOf, updateLine, removeLine, parseScutil, proxyEnv, systemProxyEnv };
+  installOf, updateOf, needsNpm, parseVersion, outdated, canonical, packageOf, latestOf, copiesOf, removable, backupsOf, npmInstallOf, updateLine, removeLine, parseScutil, proxyEnv, systemProxyEnv };
