@@ -90,13 +90,13 @@ test('detection finds an installed program and its version, and nothing else', {
     // A stand-in npm that knows only Codex's newest version: for the others the newest version is unknown.
     fs.writeFileSync(path.join(box.bin, 'npm'), '#!/bin/sh\n[ "$1 $2 $3" = "view @openai/codex version" ] && echo "0.171.0"\n', { mode: 0o755 });
     const none = { latest: null, outdated: false };
-    assert.deepEqual(await providers.detect('claude', { env: box.env }), { id: 'claude', installed: true, version: '1.2.3 (Claude Code)', ...none });
-    assert.deepEqual(await providers.detect('deepseek', { env: box.env }), { id: 'deepseek', installed: true, version: '1.19.6', ...none });
-    assert.deepEqual(await providers.detect('antigravity', { env: box.env }), { id: 'antigravity', installed: false, version: null, ...none });
+    assert.deepEqual(await providers.detect('claude', { env: box.env }), { id: 'claude', installed: true, version: '1.2.3 (Claude Code)', path: path.join(box.bin, 'claude'), ...none });
+    assert.deepEqual(await providers.detect('deepseek', { env: box.env }), { id: 'deepseek', installed: true, version: '1.19.6', path: path.join(box.bin, 'opencode'), ...none });
+    assert.deepEqual(await providers.detect('antigravity', { env: box.env }), { id: 'antigravity', installed: false, version: null, path: null, ...none });
     // npm says a newer version of Codex is out: the installed one is reported as old.
     fs.writeFileSync(path.join(box.bin, 'codex'), '#!/bin/sh\necho "codex-cli 0.98.0"\n', { mode: 0o755 });
     assert.deepEqual(await providers.detect('codex', { env: box.env }),
-      { id: 'codex', installed: true, version: 'codex-cli 0.98.0', latest: '0.171.0', outdated: true });
+      { id: 'codex', installed: true, version: 'codex-cli 0.98.0', path: path.join(box.bin, 'codex'), latest: '0.171.0', outdated: true });
   } finally { box.cleanup(); }
 });
 

@@ -195,6 +195,8 @@
       if (p.note) who.append(el('div', 'note', p.note));
       if (d && d.installed && d.version) {
         who.append(el('div', 'note', '已装版本：' + d.version + (d.outdated && d.latest ? '，最新是 ' + d.latest + '，建议点“更新”' : '')));
+        // A second, older copy earlier on PATH is not replaced by updating: say which copy is in use.
+        if (d.outdated && d.path) who.append(el('div', 'note', '正在用的是 ' + d.path + '。如果更新后还是旧版本，说明电脑上装了不止一份，可以删掉这一份。'));
       }
       const used = (state.usage || {})[p.id];
       if (used) {

@@ -233,13 +233,16 @@ async function probe(command, options = {}) {
   const platform = options.platform || process.platform;
   const line = platform === 'win32'
     ? `where ${command} >nul 2>nul && (echo ${MARKER}found & ${command} --version)`
-    : `command -v ${command} >/dev/null 2>&1 && printf '%s\\n' '${MARKER}found' && ${command} --version`;
+    : `command -v ${command} >/dev/null 2>&1 && printf '%s\\n' '${MARKER}found' "${MARKER}at$(command -v ${command})" && ${command} --version`;
   const { file, args } = shellFor(line, options);
   const { stdout } = await run(file, args, options);
   const at = stdout.indexOf(MARKER + 'found');
-  if (at < 0) return { installed: false, version: null };
-  const after = stdout.slice(at + MARKER.length + 5).split(/\r?\n/).map(s => s.trim()).filter(Boolean);
-  return { installed: true, version: (after[0] || '').slice(0, 80) || null };
+  if (at < 0) return { installed: false, version: null, path: null };
+  const lines = stdout.slice(at + MARKER.length + 5).split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  // Which copy the login shell runs (Unix): a computer can have several, and only the first on PATH is used.
+  const where = lines.find(l => l.startsWith(MARKER + 'at'));
+  const after = lines.filter(l => !l.startsWith(MARKER));
+  return { installed: true, version: (after[0] || '').slice(0, 80) || null, path: where ? where.slice(MARKER.length + 2).slice(0, 300) || null : null };
 }
 
 const PACKAGE = /^(@[a-z0-9-]+\/)?[a-z0-9-]+$/;
