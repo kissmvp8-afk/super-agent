@@ -280,3 +280,8 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .more > summary:hover { color: var(--accent); }
 .more[open] > :not(summary) { animation: unfold var(--motion-base) var(--ease) both; }
 .more > :not(summary) { margin-top: 8px; }
+
+/* Columns that scroll (the outline page, the work area, drawers, side panels) must never squeeze their rows: a card with
+   overflow hidden (the "正在…" bar) would otherwise be shrunk below its text and overlap the next one. Only the message list
+   in the conversation is meant to give way. */
+.outline > *, .work > *, .drawer > *, .side > *, .chat > :not(.messages), .decisions > *, .permits-body > * { flex-shrink: 0; }
