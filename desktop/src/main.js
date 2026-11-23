@@ -6,13 +6,14 @@
 // Sign-ins stay with each vendor's program; API keys stay in the system keychain (secrets.js) and only ever go into the environment
 // of the one program that needs them. No key is ever returned to the page.
 
-const { app, BrowserWindow, Menu, dialog, ipcMain, safeStorage, session, shell } = require('electron');
+const { app, BrowserWindow, Menu, dialog, ipcMain, net, safeStorage, session, shell } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 
 const planner = require('./planner');
 const providers = require('./providers');
+const progress = require('./progress');
 const { Backend, findPython, repositoryRoot } = require('./backend');
 const { Secrets, SecretError } = require('./secrets');
 const { Settings } = require('./settings');
@@ -23,6 +24,7 @@ const library = require('./library');
 const customRoles = require('./custom-roles');
 const share = require('./share');
 const { Usage, QUOTA, IN_SESSION } = require('./usage');
+const quota = require('./quota');
 const { execFile } = require('node:child_process');
 
 if (process.env.SUPER_AGENT_USER_DATA) app.setPath('userData', process.env.SUPER_AGENT_USER_DATA);   // tests and portable use
@@ -58,11 +60,18 @@ let backend = null;
 let settings = null;
 let secrets = null;
 let terminals = null;
+// What the update checks ask of the network (Antigravity's release manifest). Electron's fetch follows the system's proxy settings;
+// SUPER_AGENT_OFFLINE=1 (tests) asks nothing.
+const updateFetch = (url, init) => (process.env.SUPER_AGENT_OFFLINE === '1' ? Promise.reject(new Error('offline')) : net.fetch(url, init));
+const watchDownloads = new Map();   // terminal id -> the watcher of its download (progress.js)
+function stopWatching(id) { const w = watchDownloads.get(id); if (w) { w.stop(); watchDownloads.delete(id); } }
 const terminalOf = new Map();   // provider id -> terminal id (one terminal per provider)
 const planning = new Map();     // request id -> AbortController of the planning AI running for it (one at a time per request)
 let worker = null;              // the one request being worked on (worker.js)
 let closing = false;            // the user closed the app while a step runs: it finishes, then the app quits
 let closeNow = false;
+const liveQuota = new Map();    // provider → {at, result, pending}: the vendor's quota as last read (quota.js)
+const LIVE_QUOTA_TTL_MS = 5 * 60 * 1000;
 let usage = null;               // how much the app has used each AI (usage.js)
 let localLibrary = null;        // your module library, on this computer only (library.js)
 let catalog = null;             // the public module library, downloaded from GitHub and checked (library.js)
@@ -73,6 +82,31 @@ const roleDrafts = new Map();   // role id -> the desensitized role the user is 
 function fromOurPage(event) {
   const frame = event.senderFrame;
   return Boolean(frame) && frame.url === PAGE_URL && event.sender === (window && window.webContents);
+}
+
+// How quota.js reaches things: Electron's own network stack (it follows the system proxy, as a browser does), the files the vendors'
+// programs keep, the macOS keychain through Apple's `security` tool, and agy as the user's login shell finds it.
+function quotaDeps() {
+  const capture = (file, args, { env = process.env, timeout = 10000 } = {}) => new Promise(resolve => {
+    execFile(file, args, { env, timeout, windowsHide: true, maxBuffer: 1024 * 1024 }, (error, stdout, stderr) => {
+      resolve({ error, stdout: String(stdout || ''), stderr: String(stderr || '') });
+    });
+  });
+  return {
+    fetch: (url, init) => net.fetch(url, init),
+    readFile: file => fs.promises.readFile(file, 'utf8'),
+    readKeychain: async service => {
+      const r = await capture('/usr/bin/security', ['find-generic-password', '-s', service, '-w']);
+      return r.error ? null : r.stdout.trim();
+    },
+    runAgy: async (args, timeout) => {
+      const where = await planner.resolve(providers.commandOf('antigravity'));
+      if (!where || where.shell) return null;
+      const r = await capture(where.file, args, { timeout,
+        env: { ...providers.childEnv('antigravity', null, process.env), PATH: where.path, ...quota.AGY_ENV } });
+      return r.stdout || r.stderr ? { stdout: r.stdout, stderr: r.stderr } : null;
+    },
+  };
 }
 
 function handle(channel, fn) {
@@ -272,7 +306,7 @@ function registerActions() {
 
   handle('providers:detect', async () => {
     const chosen = settings.available;
-    const [found, npm] = await Promise.all([Promise.all(chosen.map(id => providers.detect(id))), providers.detectNpm()]);
+    const [found, npm] = await Promise.all([Promise.all(chosen.map(id => providers.detect(id, { fetch: updateFetch }))), providers.detectNpm()]);
     return { npm, providers: found };
   });
 
@@ -283,15 +317,17 @@ function registerActions() {
     const p = providers.provider(id);
     if (p.method !== 'login' || !settings.available.includes(p.id)) throw new Error('refused');
     const found = await providers.detect(p.id);
-    if (!found.removable.length) return { removed: [], message: '没有可以安全删除的旧版本。' };
+    const leftovers = found.leftovers.map(b => b.path);
+    if (!found.removable.length && !leftovers.length) return { removed: [], message: '没有可以安全删除的旧版本。' };
     const answer = await dialog.showMessageBox(window, {
       type: 'question', buttons: ['删除旧版本', '取消'], defaultId: 1, cancelId: 1, noLink: true,
       message: '删除 ' + p.name + ' 的旧版本？',
-      detail: found.removable.join('\n') + '\n\n只删除这个程序文件，不动你的账号、设置和项目。删除后电脑会改用较新的那一份。',
+      detail: [...found.removable, ...found.leftovers.map(b => b.path + '（' + (b.bytes / 1024 / 1024).toFixed(0) + ' MB，更新时留下的旧版本备份）')].join('\n') +
+        '\n\n只删除这些程序文件，不动你的账号、设置和项目。',
     });
     if (answer.response !== 0) return { removed: [], message: '已取消。' };
     const removed = [];
-    for (const file of found.removable) {
+    for (const file of [...found.removable, ...leftovers]) {
       try {
         const uninstall = providers.removeLine(p.id, file);   // installed by npm: npm's own uninstall removes the package properly
         if (uninstall) {
@@ -341,6 +377,22 @@ function registerActions() {
     return { what: spec.what, text: text.replace(/\u001b\[[0-9;]*[A-Za-z]/g, '').slice(0, 8000) };
   });
 
+  // What is left of the subscription (quota.js): read the way each vendor's own program reads it. Kept 5 minutes; a failed read is not
+  // retried on its own (an Antigravity sign-in prompt must not reopen every time the page is drawn), only when the user asks.
+  handle('quota:live', async (id, force) => {
+    providers.provider(id);
+    if (!quota.LIVE.includes(id) || !settings.available.includes(id)) return null;
+    const cached = liveQuota.get(id);
+    if (!force && cached && (cached.result.status !== 'ok' || Date.now() - cached.at < LIVE_QUOTA_TTL_MS)) return cached.result;
+    if (cached && cached.pending) return cached.pending;
+    const pending = quota.read(id, quotaDeps()).then(result => {
+      liveQuota.set(id, { at: Date.now(), result });
+      return result;
+    });
+    liveQuota.set(id, { ...(cached || { at: 0, result: { status: 'unavailable', message: '' } }), pending });
+    return pending;
+  });
+
   handle('role:set', async (roleId, providerId) => {
     providers.role(roleId);
     if (providerId !== null) providers.provider(providerId);
@@ -367,10 +419,21 @@ function registerActions() {
     if (existing !== undefined) terminals.close(existing);
     // An update goes where the copy that runs lives (providers.updateLine), so an older copy earlier on PATH cannot keep the old version.
     const line = kind === 'update' ? providers.updateLine(id, (await providers.detect(id)).path) : null;
-    const { file, args, env } = providers.launch(id, kind, { secret, line });
+    const launched = providers.launch(id, kind, { secret, line });
+    // An install or update downloads: a proxy set only in the system settings is filled in for it, and the download is watched so a
+    // slow connection does not look like a hang (progress.js).
+    const download = kind === 'install' || kind === 'update';
+    const env = download ? { ...launched.env, ...(await providers.systemProxyEnv()) } : launched.env;
+    const { file, args } = launched;
     const project = projectInfo();
     const terminal = terminals.open({ file, args, cols, rows, cwd: project ? project.folder : app.getPath('home'), env });
     terminalOf.set(id, terminal);
+    if (download) {
+      const watcher = progress.watchDownload({ onUpdate: u => send('terminal:progress', { id: terminal, ...u }) });
+      watchDownloads.set(terminal, watcher);
+      // Antigravity: how big the package is, so the bar can show a percentage (Electron's fetch follows the system proxy).
+      if (providers.provider(id).id === 'antigravity') progress.agyTotalBytes(updateFetch).then(n => watcher.setTotal(n));
+    }
     return terminal;
   });
 
@@ -378,6 +441,7 @@ function registerActions() {
   handle('terminal:resize', async (terminal, cols, rows) => terminals.resize(terminal, cols, rows));
   handle('terminal:close', async terminal => {
     for (const [id, t] of terminalOf) if (t === terminal) terminalOf.delete(id);
+    stopWatching(terminal);
     return terminals.close(terminal);
   });
 
@@ -941,6 +1005,7 @@ app.whenReady().then(() => {
     onData: (id, data) => send('terminal:data', { id, data }),
     onExit: (id, code) => {
       for (const [p, t] of terminalOf) if (t === id) terminalOf.delete(p);
+      stopWatching(id);
       send('terminal:exit', { id, code });
     },
   });
