@@ -24,6 +24,15 @@ async function download(name, item) {
   const actual = crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
   if (!item.sha256) throw new Error(name + ': no sha256 pinned in build/runtimes.json; the downloaded file has ' + actual + ' (check it against the official source, then pin it)');
   if (actual !== item.sha256) throw new Error(name + ': sha256 mismatch: expected ' + item.sha256 + ', got ' + actual);
+  if (item.published) {   // the vendor's own published checksum list must name this file with this sha256
+    const response = await fetch(item.published, { headers: { accept: 'application/vnd.github+json', 'user-agent': 'super-agent-build' } });
+    if (!response.ok) throw new Error(name + ': could not read the published checksums, HTTP ' + response.status);
+    const body = String((await response.json()).body || '').toLowerCase();
+    const asset = path.basename(new URL(item.url).pathname).toLowerCase();
+    const line = body.split('\n').find(l => l.includes(asset));
+    if (!line || !line.includes(item.sha256)) throw new Error(name + ': the published release notes do not list ' + asset + ' with this sha256');
+    console.log(name + ': matches the checksum published in the release notes');
+  }
   console.log(name + ' ' + item.version + ': sha256 ok');
   return file;
 }
