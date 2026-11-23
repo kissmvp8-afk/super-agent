@@ -23,20 +23,17 @@ class PlannerError extends Error {}
 
 const PROMPT_FILE = 'request.md';
 const TASK_FILE = '.super-agent-task.md';   // write and review: a hidden name that cannot clash with a project's own request.md
-const READ_STDIN = '请严格按照标准输入中的要求作答，只输出要求的内容。';
 const READ_FILE = '请阅读当前文件夹中的request.md，严格按照其中的要求作答，只输出要求的内容。';
 const READ_ATTACHED = '请严格按照附件request.md中的要求作答，只输出要求的内容。';
-const WRITE_STDIN = '请按照标准输入中的要求完成工作，最后按要求汇报。';
 const WRITE_FILE = '请阅读当前文件夹中的.super-agent-task.md，按照其中的要求完成工作，最后按要求汇报。';
 const WRITE_ATTACHED = '请按照附件.super-agent-task.md中的要求完成工作，最后按要求汇报。';
-const CHECK_STDIN = '请按照标准输入中的要求检查，不要修改任何文件，只输出要求的内容。';
 const CHECK_FILE = '请阅读当前文件夹中的.super-agent-task.md，按照其中的要求检查，不要修改任何文件，只输出要求的内容。';
 const CHECK_ATTACHED = '请按照附件.super-agent-task.md中的要求检查，不要修改任何文件，只输出要求的内容。';
 
 const HEADLESS = Object.freeze({
   claude: { args: ['-p', '--permission-mode', 'plan'], input: 'stdin' },
   codex: { args: ['exec', '--skip-git-repo-check', '-s', 'read-only', '-'], input: 'stdin' },
-  gemini: { args: ['-p', READ_STDIN, '--approval-mode', 'plan'], input: 'stdin' },
+  antigravity: { args: ['--mode', 'plan', '-p', READ_FILE], input: 'file' },
   kimi: { args: ['-p', READ_FILE], input: 'file' },
   grok: { args: ['--prompt-file', PROMPT_FILE, '--permission-mode', 'plan'], input: 'file' },
   deepseek: { args: ['run', '-m', 'deepseek/deepseek-v4-pro', '-f', PROMPT_FILE, READ_ATTACHED], input: 'file' },
@@ -48,7 +45,7 @@ const HEADLESS = Object.freeze({
 const WRITE = Object.freeze({
   claude: { args: ['-p', '--permission-mode', 'acceptEdits'], input: 'stdin' },
   codex: { args: ['exec', '--skip-git-repo-check', '-s', 'workspace-write', '-'], input: 'stdin' },
-  gemini: { args: ['-p', WRITE_STDIN, '--approval-mode', 'auto_edit'], input: 'stdin' },
+  antigravity: { args: ['--mode', 'accept-edits', '-p', WRITE_FILE], input: 'file' },
   kimi: { args: ['-y', '-p', WRITE_FILE], input: 'file' },
   grok: { args: ['--prompt-file', TASK_FILE, '--permission-mode', 'acceptEdits'], input: 'file' },
   deepseek: { args: ['run', '-m', 'deepseek/deepseek-v4-pro', '-f', TASK_FILE, WRITE_ATTACHED], input: 'file' },
@@ -60,7 +57,7 @@ const WRITE = Object.freeze({
 const REVIEW = Object.freeze({
   claude: { args: ['-p', '--permission-mode', 'plan'], input: 'stdin' },
   codex: { args: ['exec', '--skip-git-repo-check', '-s', 'read-only', '-'], input: 'stdin' },
-  gemini: { args: ['-p', CHECK_STDIN, '--approval-mode', 'plan'], input: 'stdin' },
+  antigravity: { args: ['--mode', 'plan', '-p', CHECK_FILE], input: 'file' },
   kimi: { args: ['-p', CHECK_FILE], input: 'file' },
   grok: { args: ['--prompt-file', TASK_FILE, '--permission-mode', 'plan'], input: 'file' },
   deepseek: { args: ['run', '-m', 'deepseek/deepseek-v4-pro', '-f', TASK_FILE, CHECK_ATTACHED], input: 'file' },
@@ -73,6 +70,7 @@ const OPENCODE_PREFIX = Object.freeze({ deepseek: 'deepseek/', glm: 'zhipuai/' }
 
 // The constant command line with the chosen model (null: the program's own default). Throws for a model that is not allowed.
 function argsFor(id, mode, model = null) {
+  id = providers.canonical(id);
   const table = MODES[mode];
   const spec = table && table[id];
   if (!spec) return null;
@@ -86,7 +84,8 @@ function argsFor(id, mode, model = null) {
   }
   if (id === 'claude') return ['--model', model, ...args];
   if (id === 'codex') return [args[0], '-m', model, ...args.slice(1)];
-  return ['-m', model, ...args];   // gemini, kimi, grok
+  if (id === 'antigravity') return ['--model', model, ...args];
+  return ['-m', model, ...args];   // kimi, grok
 }
 
 const MAX_OUTPUT = 2 * 1024 * 1024;
@@ -129,6 +128,7 @@ function killTree(child, platform) {
 // true on it when the run was cancelled (signal), so the caller can tell a stop from a failure.
 async function run(id, prompt, { mode = 'plan', cwd = null, model = null, secret = null, env = process.env, platform = process.platform,
   timeout = null, onProgress = () => {}, signal = null } = {}) {
+  id = providers.canonical(id);
   const spec = MODES[mode] && MODES[mode][id];
   if (!spec) throw new PlannerError(mode === 'plan' ? '这一家暂时不能用来做规划，请在“AI 助手”里换一家' : '这一家暂时不能用来写代码或检查');
   const args = argsFor(id, mode, model);

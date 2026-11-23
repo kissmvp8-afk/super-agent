@@ -7,7 +7,10 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-const PROVIDER_IDS = new Set(['claude', 'codex', 'gemini', 'kimi', 'grok', 'deepseek', 'glm']);
+const PROVIDER_IDS = new Set(['claude', 'codex', 'antigravity', 'kimi', 'grok', 'deepseek', 'glm']);
+// Gemini CLI no longer serves personal Google accounts; a saved 'gemini' now means Google's Antigravity CLI.
+const RENAMED = Object.freeze({ gemini: 'antigravity' });
+const renamed = id => (typeof id === 'string' && Object.prototype.hasOwnProperty.call(RENAMED, id) ? RENAMED[id] : id);
 const ROLE_IDS = ['plan', 'write', 'review', 'ui'];
 const CUSTOM_ROLE_ID = /^r-[0-9a-f]{16}$/;
 class Settings {
@@ -69,12 +72,14 @@ function load(file) {
   let raw = {};
   try { raw = JSON.parse(fs.readFileSync(file, 'utf8')) || {}; } catch { raw = {}; }
   const project = typeof raw.project === 'string' && path.isAbsolute(raw.project) ? raw.project : null;
-  const available = Array.isArray(raw.available) ? [...PROVIDER_IDS].filter(id => raw.available.includes(id)) : [];
+  const had = Array.isArray(raw.available) ? raw.available.map(renamed) : [];
+  const available = [...PROVIDER_IDS].filter(id => had.includes(id));
   const connected = {};
+  // A renamed provider is a different program: the user signs in to it again, so it is not carried over as connected.
   for (const id of PROVIDER_IDS) if (raw.connected && raw.connected[id] === true) connected[id] = true;
   const roles = {};
   for (const r of ROLE_IDS) {
-    const chosen = raw.roles && raw.roles[r];
+    const chosen = renamed(raw.roles && raw.roles[r]);
     roles[r] = typeof chosen === 'string' && available.includes(chosen) ? chosen : null;
   }
   const planRole = typeof raw.planRole === 'string' && CUSTOM_ROLE_ID.test(raw.planRole) ? raw.planRole : null;

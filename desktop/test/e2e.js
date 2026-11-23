@@ -1,6 +1,6 @@
 'use strict';
 // End-to-end test of the real app window (Linux: run under xvfb-run). Fake `claude` and `codex` programs stand in for the vendors'
-// CLIs, `gemini` is absent; no real account, credential or network is used. Screenshots go to $SUPER_AGENT_E2E_SHOTS if set.
+// CLIs, `agy` (Antigravity) is absent; no real account, credential or network is used. Screenshots go to $SUPER_AGENT_E2E_SHOTS if set.
 //
 //   xvfb-run -a node test/e2e.js
 
@@ -211,17 +211,17 @@ read answer
     assert.equal(await page.locator('.message .state').first().textContent(), '已记下');
     await shot('2-request.png');
 
-    // 4. ① Which AI services the user has: Claude, DeepSeek and Gemini.
+    // 4. ① Which AI services the user has: Claude, DeepSeek and Antigravity.
     await page.getByRole('button', { name: /AI 助手/ }).click();
     await page.getByText('① 你有哪些 AI？').waitFor();
-    for (const id of ['claude', 'codex', 'deepseek', 'gemini']) await page.locator(`.choice[data-id="${id}"] input`).check();
+    for (const id of ['claude', 'codex', 'deepseek', 'antigravity']) await page.locator(`.choice[data-id="${id}"] input`).check();
     await page.getByRole('button', { name: '好了' }).click();
 
     // ② Connect: found in the user's own PATH; DeepSeek runs through OpenCode with a key.
     const row = id => page.locator(`.helper[data-id="${id}"]`);
     await row('claude').locator('.pill', { hasText: '待登录' }).waitFor();
     assert.equal(await row('claude').getAttribute('data-version'), '9.9.9 (Claude Code, fake)');
-    await row('gemini').locator('.pill', { hasText: '未安装' }).waitFor();
+    await row('antigravity').locator('.pill', { hasText: '未安装' }).waitFor();
     await row('deepseek').locator('.pill', { hasText: '待填写 Key' }).waitFor();
     assert.equal(await row('deepseek').getAttribute('data-version'), '1.19.6 (fake)');
 
@@ -231,7 +231,7 @@ read answer
     assert.match(await select('plan').locator('option:checked').textContent(), /Claude（推荐）/);
     assert.equal(await page.locator('.role').count(), 1);
     assert.equal(await page.locator('#models-step').count(), 0);
-    await page.getByText('你有：Claude、ChatGPT（Codex）、Gemini、DeepSeek').waitFor();   // ① collapses to one line once saved
+    await page.getByText('你有：Claude、ChatGPT（Codex）、Antigravity（Gemini）、DeepSeek').waitFor();   // ① collapses to one line once saved
     await shot('3-helpers.png');
     await page.locator('#role-list').scrollIntoViewIfNeeded();
     await shot('3b-jobs.png');
@@ -322,7 +322,7 @@ read answer
     // The planning AI was told which AIs it may hand modules to (only those connected), and which existing modules may fit.
     assert.match(asked, /- claude（Claude）：模型 sonnet = Sonnet（省额度）；opus = Opus（质量高）。/);
     assert.match(asked, /- codex（ChatGPT（Codex））：模型 null = 默认模型。/);
-    assert.ok(!asked.match(/- gemini（Gemini）/), 'an AI that is not connected is not offered');
+    assert.ok(!asked.match(/- antigravity（Antigravity（Gemini））/), 'an AI that is not connected is not offered');
     assert.match(asked, new RegExp('- ' + PUBLIC_MODULE.id + '「记账表格」（公共模块库，source=public）'));
     // ... and which of the user's roles it may give modules, and it planned following the planning role.
     assert.match(asked, new RegExp('- ' + FRONT_ID + '「前端设计师」（可以用来：写代码）：做页面：无障碍、配色统一'));
@@ -533,7 +533,7 @@ read answer
     assert.deepEqual(locked.api, ['adoptRole', 'applyWork', 'approveOutline', 'cancelPlanner', 'checkQuota', 'chooseProject', 'chooseProviders', 'closeTerminal',
       'continueWork', 'decide', 'detectProviders', 'editOutline', 'exportRole', 'importRole', 'importTeam', 'input', 'listRequests', 'onPlannerProgress',
       'onTerminalData', 'onTerminalExit', 'onWorkClosing', 'onWorkEvent', 'openInEditor', 'openLink', 'openTerminal', 'outlineState', 'publicRoles',
-      'removeKey', 'removeRole', 'resize', 'retryModule', 'runPlanner', 'saveKey', 'saveRole', 'setConnected', 'setPlanRole', 'setRole', 'sharePrepare',
+      'removeKey', 'removeOldCopy', 'removeRole', 'resize', 'retryModule', 'runPlanner', 'saveKey', 'saveRole', 'setConnected', 'setPlanRole', 'setRole', 'sharePrepare',
       'shareRolePrepare', 'shareRoleUpload', 'shareUpload', 'state', 'status', 'stopWork', 'submitRequest', 'viewCode', 'workState']);
     // No call returns a key: the full state the page can see carries none.
     assert.ok(!JSON.stringify(await page.evaluate(() => window.superAgent.state())).includes('sk-e2e'));
@@ -572,8 +572,8 @@ print(json.dumps(d.execute("SELECT state,count(*) FROM command_intents GROUP BY 
   const settings = JSON.parse(fs.readFileSync(path.join(userData, 'settings.json'), 'utf8'));
   assert.equal(settings.project, project);
   assert.deepEqual(settings.connected, { claude: true, codex: true });
-  assert.deepEqual(settings.available, ['claude', 'codex', 'gemini', 'deepseek']);
-  assert.deepEqual(settings.roles, { plan: 'claude', write: 'claude', review: 'codex', ui: 'gemini' });
+  assert.deepEqual(settings.available, ['claude', 'codex', 'antigravity', 'deepseek']);
+  assert.deepEqual(settings.roles, { plan: 'claude', write: 'claude', review: 'codex', ui: 'antigravity' });
   const keysFile = path.join(userData, 'keys.json');
   if (keyStored) assert.ok(!fs.readFileSync(keysFile, 'utf8').includes('sk-e2e'), 'the key is stored encrypted only');
   else assert.equal(fs.existsSync(keysFile), false);

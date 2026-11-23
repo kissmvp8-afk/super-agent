@@ -36,7 +36,7 @@ test('runs are counted per provider: today, 7 and 30 days, by model; old runs ar
 test('quota: only commands verified in each program\'s help; the others are looked up in the program itself', () => {
   assert.deepEqual(QUOTA.grok.args, ['usage', '--json']);
   assert.deepEqual(QUOTA.deepseek.args, ['stats', '--days', '30', '--models']);
-  for (const id of ['claude', 'codex', 'gemini', 'kimi']) {
+  for (const id of ['claude', 'codex', 'antigravity', 'kimi']) {
     assert.equal(QUOTA[id], undefined);
     assert.ok(IN_SESSION[id]);
   }

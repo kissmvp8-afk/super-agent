@@ -33,6 +33,20 @@ class Base(unittest.TestCase):
         self.channel = LocalChannel(str(self.data))
 
 
+class DataDirTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == 'posix', 'POSIX only')
+    def test_a_symlinked_folder_above_the_data_dir_is_resolved(self):
+        # macOS: /tmp, /var and the default TMPDIR are symlinks to /private/...; the locks refuse a symlink at any level.
+        with tempfile.TemporaryDirectory() as tmp:
+            real = Path(os.path.realpath(tmp)) / 'real'
+            real.mkdir()
+            link = Path(tmp) / 'link'
+            link.symlink_to(real, target_is_directory=True)
+            channel = LocalChannel(str(link / 'data'))
+            self.assertEqual(channel.data_dir, real / 'data')
+            self.assertFalse(any(p.is_symlink() for p in [channel.data_dir, *channel.data_dir.parents]))
+
+
 class VerifierTests(Base):
     def test_only_an_envelope_issued_here_is_accepted_and_only_once(self):
         verifier = LocalVerifier()

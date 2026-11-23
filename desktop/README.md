@@ -6,7 +6,7 @@ A plain, minimal desktop app for people who are not developers:
 
 * choose a project folder;
 * say what you want in everyday words;
-* tell it which AI services you have (Claude, ChatGPT/Codex, Gemini, Kimi, Grok, DeepSeek, GLM), connect them (sign in to the vendor's
+* tell it which AI services you have (Claude, ChatGPT/Codex, Google Antigravity (agy, which replaced Gemini CLI for personal accounts), Kimi, Grok, DeepSeek, GLM), connect them (sign in to the vendor's
   own program in a terminal inside the app, or paste an API key that goes to the system keychain), and choose who writes code, who
   checks it and who looks at the screens, with a recommendation for each, and which model each one uses for "普通" and "难" modules;
 * plan a request into an outline, approve it, and let the AIs build it module by module in the app's own work copy, checking and

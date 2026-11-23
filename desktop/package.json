@@ -9,6 +9,7 @@
     "node": ">=24"
   },
   "scripts": {
+    "postinstall": "node build/fix-node-pty.js",
     "start": "electron .",
     "test": "node --test \"test/*.test.js\"",
     "e2e": "node test/e2e.js",
