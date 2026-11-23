@@ -27,10 +27,16 @@
     customList: $('custom-role-list'), customForm: $('custom-role-form'), customNew: $('custom-role-new'),
     customImport: $('custom-role-import'), customError: $('custom-role-error'), customPublic: $('custom-role-public'),
     publicRoles: $('public-roles'), teamImport: $('team-import'), teamBox: $('team-box'),
-    projects: $('projects'), projectsBack: $('projects-back'), projectsChoose: $('projects-choose'), projectsList: $('projects-list'),
-    projectsEmpty: $('projects-empty'), projectsError: $('projects-error'),
+    projectsChoose: $('projects-choose'), projectsList: $('projects-list'), projectsEmpty: $('projects-empty'), projectsError: $('projects-error'),
+    sideLeft: $('side-left'), sideRight: $('side-right'), leftToggle: $('left-toggle'), leftClose: $('left-close'),
+    rightToggle: $('right-toggle'), rightClose: $('right-close'), sideTreeEmpty: $('side-tree-empty'), decisions: $('decisions'),
   };
-  let viewProjects = false;  // the list of projects (finished and not) is open
+  // The two side panels: projects on the left, the progress tree on the right; each can be folded away (remembered on this computer).
+  const remembered = (key, fallback) => { try { const v = localStorage.getItem(key); return v === null ? fallback : v === '1'; } catch { return fallback; } };
+  const remember = (key, yes) => { try { localStorage.setItem(key, yes ? '1' : '0'); } catch { /* only a convenience */ } };
+  let leftOpen = remembered('side.left', true);
+  let rightOpen = remembered('side.right', true);
+  let treeFor = null;        // {item, work}: the request whose tree is on the right (the open one, else the one being worked on)
   let state = { project: null, providers: [], roles: [], recommendation: {}, keychain: false, customRoles: [], planRole: null };
   let roleDraft = null;      // the role being written or changed in ④: {draft, replaces}
   const roleShares = new Map();   // role id -> {busy} | {preview} | {error} | {url}: sharing a role
@@ -80,13 +86,31 @@
   }
 
   function renderMain() {
-    show(ui.projects, viewProjects);
-    show(ui.welcome, !viewProjects && !state.project);
-    show(ui.chat, !viewProjects && Boolean(state.project) && !current);
-    show(ui.outline, !viewProjects && Boolean(state.project) && Boolean(current));
+    show(ui.welcome, !state.project);
+    show(ui.chat, Boolean(state.project) && !current);
+    show(ui.outline, Boolean(state.project) && Boolean(current));
+    renderSides();
   }
 
-  // ---- projects: one list of every project folder and its requests; yellow = not finished yet, green = finished ----------------
+  function renderSides() {
+    show(ui.sideLeft, leftOpen);
+    ui.leftToggle.setAttribute('aria-expanded', String(leftOpen));
+    ui.project.setAttribute('aria-expanded', String(leftOpen));
+    const hasTree = Boolean(treeFor);
+    show(ui.sideRight, rightOpen && hasTree);
+    show(ui.rightToggle, hasTree && !rightOpen);
+    show(ui.tree, hasTree);
+    show(ui.sideTreeEmpty, !hasTree);
+  }
+  const toggleLeft = () => { leftOpen = !leftOpen; remember('side.left', leftOpen); renderSides(); if (leftOpen) loadProjects(); };
+  ui.leftToggle.addEventListener('click', toggleLeft);
+  ui.project.addEventListener('click', toggleLeft);
+  ui.leftClose.addEventListener('click', toggleLeft);
+  const toggleRight = () => { rightOpen = !rightOpen; remember('side.right', rightOpen); renderSides(); };
+  ui.rightToggle.addEventListener('click', toggleRight);
+  ui.rightClose.addEventListener('click', toggleRight);
+
+  // ---- the left panel: every project folder and its requests; yellow = not finished yet, green = finished ---------------------
   const day = t => new Date(t * 1000).toLocaleString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
 
   async function openProjectFolder(folder, request, which, errorBox = ui.projectsError) {
@@ -98,8 +122,7 @@
   async function goTo(folder, request) {
     ui.projectsError.textContent = '';
     try {
-      await api.switchProject(folder);
-      viewProjects = false;
+      if (!state.project || state.project.folder !== folder) await api.switchProject(folder);
       current = null;
       await refresh();
       const found = request && requestsById.get(request);
@@ -108,35 +131,41 @@
   }
 
   function projectItem(item) {
-    const li = el('li', 'card project-item ' + (item.finished ? 'done' : 'todo'));
+    const open = current && current.id === item.request;
+    const li = el('li', 'project-item ' + (item.finished ? 'done' : 'todo') + (open ? ' open' : ''));
     li.dataset.request = item.request;
     const badge = item.finished
-      ? (item.applied ? '✓ 已完成，已放进项目文件夹' : '✓ 已完成，还在软件的工作副本里（没放进项目文件夹）')
-      : item.started ? '未完成 · 进度 ' + item.done + ' / ' + item.total + ' 个模块' : '未完成 · ' + (item.plain || '还没开工');
+      ? (item.applied ? '✓ 已完成，已放进项目文件夹' : '✓ 已完成，还在工作副本里')
+      : item.started ? '未完成 · ' + item.done + ' / ' + item.total + ' 个模块' : '未完成 · ' + (item.plain || '还没开工');
     const when = item.appliedAt || item.finishedAt;
-    li.append(el('div', 'text', item.text), el('div', 'badge', badge));
-    if (item.finished) li.append(el('div', 'where', item.done + ' / ' + item.total + ' 个模块' + (when ? ' · ' + day(when) : '')));
+    const title = el('button', 'item-open');
+    title.title = item.text;
+    title.append(el('span', 'text', item.text), el('span', 'badge', badge));
+    if (item.finished) title.append(el('span', 'where', item.done + ' / ' + item.total + ' 个模块' + (when ? ' · ' + day(when) : '')));
+    title.addEventListener('click', () => goTo(item.folder, item.request));
+    li.append(title);
     const actions = el('div', 'actions');
-    actions.append(button(item.finished ? '查看详情' : '继续', item.finished ? 'secondary small' : 'primary small', () => goTo(item.folder, item.request)));
-    actions.append(button('打开项目文件夹', 'secondary small', () => openProjectFolder(item.folder, item.request, 'project')));
-    if (item.workCopy) {
-      actions.append(button('打开做好的文件（工作副本）', 'secondary small', () => openProjectFolder(item.folder, item.request, 'work')));
-    }
+    actions.append(button(item.finished ? '查看详情' : '继续', 'link', () => goTo(item.folder, item.request)));
+    actions.append(button('打开项目文件夹', 'link', () => openProjectFolder(item.folder, item.request, 'project')));
+    if (item.workCopy) actions.append(button('打开做好的文件（工作副本）', 'link', () => openProjectFolder(item.folder, item.request, 'work')));
     li.append(actions);
     return li;
   }
 
   function renderProjects(projects) {
     ui.projectsList.replaceChildren(...projects.map(p => {
-      const group = el('li', 'project-group');
+      const group = el('li', 'project-group' + (p.current ? ' current' : ''));
       group.dataset.folder = p.folder;
       const head = el('div', 'project-head');
-      head.append(el('span', 'name', '项目「' + p.name + '」'));
+      const name = el('button', 'name', '项目「' + p.name + '」');
+      name.title = p.folder;
+      name.addEventListener('click', () => goTo(p.folder));
+      head.append(name);
       if (p.current) head.append(el('span', 'current', '当前项目'));
-      const todo = p.items.filter(i => !i.finished).length;
-      head.append(el('span', 'folder', p.folder + ' · ' + (p.items.length ? todo + ' 条未完成，' + (p.items.length - todo) + ' 条已完成' : '还没有需求')));
-      if (!p.current) head.append(button('切换到这个项目', 'secondary small', () => goTo(p.folder)));
       group.append(head);
+      const todo = p.items.filter(i => !i.finished).length;
+      group.append(el('div', 'folder', p.items.length ? todo + ' 条未完成，' + (p.items.length - todo) + ' 条已完成' : '还没有需求'));
+      if (!p.current) group.append(button('切换到这个项目', 'link', () => goTo(p.folder)));
       if (p.error) group.append(el('span', 'error', p.error));
       // Unfinished first (newest first), then finished (most recently finished first).
       const items = [...p.items].reverse();
@@ -152,18 +181,11 @@
     show(ui.projectsEmpty, projects.length === 0);
   }
 
-  async function showProjects() {
-    viewProjects = true;
-    ui.projectsError.textContent = '';
-    renderMain();
-    try { renderProjects(await api.listProjects()); } catch (error) { ui.projectsError.textContent = plainError(error); }
+  async function loadProjects() {
+    if (!leftOpen) return;
+    try { renderProjects(await api.listProjects()); ui.projectsError.textContent = ''; }
+    catch (error) { ui.projectsError.textContent = plainError(error); }
   }
-  ui.project.addEventListener('click', showProjects);
-  ui.projectsBack.addEventListener('click', async () => {
-    viewProjects = false;
-    renderMain();
-    await refresh();
-  });
 
   function renderMessages(items) {
     ui.messages.replaceChildren(...items.map(item => {
@@ -194,11 +216,13 @@
         renderHeader();
         renderMessages(items);
         ui.note.textContent = (await api.status()).plain;
+        await loadSideTree();
       } catch (error) {
         ui.error.textContent = plainError(error);
       }
     }
     renderHeader();
+    loadProjects();
   }
 
   // ---- ① which AI services ---------------------------------------------------------------------------------------------------
@@ -786,7 +810,7 @@
     show(ui.outlineCritique, Boolean(s.reviewer));
     ui.outlineCritique.textContent = '请 ' + (reviewerName || '') + ' 挑毛病（可选）';
     show(ui.work, Boolean(workState));
-    if (workState) renderWork();
+    if (workState) renderWork(); else treeFromCurrent();
     const bodyVisible = !workState || showFullOutline;
     show(ui.outlineBody, bodyVisible);
     ui.outlineToggle.textContent = showFullOutline ? '收起大纲全文' : '查看确认的大纲全文';
@@ -965,6 +989,10 @@
 
   function renderWork() {
     const w = workState;
+    if (selected === null && !userChose) {
+      const needs = w.modules.find(m => m.state === 'accepting' || m.state === 'failed');
+      if (needs) selected = needs.index;
+    }
     const done = w.modules.filter(m => m.done).length;
     const status = [];
     let main = null;
@@ -990,58 +1018,165 @@
       const waiting = w.modules.find(m => m.state === 'accepting');
       const blocked = w.modules.find(m => m.state === 'failed');
       const ended = w.grant.ended === 'expired' ? '2 小时到了，已停下。' : w.grant.ended ? '已停下。' : '';
-      status.push(el('div', 'goal', waiting ? '模块 ' + (waiting.index + 1) + '「' + waiting.name + '」等你验收：点下面这个模块看看。'
+      status.push(el('div', 'goal', waiting ? '模块 ' + (waiting.index + 1) + '「' + waiting.name + '」等你验收，请在下面验收。'
         : blocked ? '模块 ' + (blocked.index + 1) + '「' + blocked.name + '」需要你看一下。'
           : ended + '已完成 ' + done + ' / ' + w.modules.length + ' 个模块。'));
       if (w.other) status.push(el('div', 'note', '另一条需求正在做，等它停下后才能继续这一条。'));
       else if (!waiting && !blocked) main = button('继续做', 'primary', () => act(() => api.continueWork(current.id)));
     }
-    status.push(el('div', 'note', '进度 ' + done + ' / ' + w.modules.length + (w.grant.active && w.grant.expires_at
-      ? ' · 这次批准到 ' + clock(w.grant.expires_at) : '')));
     const row = el('div', 'status-row');
     const words = el('div', 'status-words');
     words.append(...status);
     row.append(words);
     if (main) row.append(main);
     if (w.live) row.append(link(ui.workLog.hidden ? '查看过程' : '收起过程', () => { ui.workLog.hidden = !ui.workLog.hidden; renderWork(); }));
-    ui.workStatus.replaceChildren(row);
-    renderTree();
+    ui.workStatus.replaceChildren(progressBar(w), row,
+      el('div', 'note', '进度 ' + done + ' / ' + w.modules.length + (w.grant.active && w.grant.expires_at ? ' · 这次批准到 ' + clock(w.grant.expires_at) : '') +
+        (rightOpen ? '' : ' · 点右上角「进度树」看每个模块')));
+    renderDecisions();
+    treeFromCurrent();
     renderDetail();
   }
 
+  // The big progress bar: one segment per module, coloured like the tree (green done, blinking yellow being worked on).
+  function progressBar(w) {
+    const done = w.modules.filter(m => m.done).length;
+    const percent = w.modules.length ? Math.round(done * 100 / w.modules.length) : 0;
+    const box = el('div', 'big-progress');
+    const head = el('div', 'big-progress-head');
+    head.append(el('span', 'big-progress-percent', percent + '%'), el('span', 'note', '已完成 ' + done + ' / ' + w.modules.length + ' 个模块'));
+    const bar = el('div', 'big-progress-bar');
+    bar.setAttribute('role', 'progressbar');
+    bar.setAttribute('aria-valuemin', '0');
+    bar.setAttribute('aria-valuemax', String(w.modules.length));
+    bar.setAttribute('aria-valuenow', String(done));
+    bar.setAttribute('aria-label', '进度');
+    for (const m of w.modules) {
+      const seg = el('span', 'seg ' + moduleKind(m));
+      seg.title = '模块 ' + (m.index + 1) + '：' + m.name + '（' + (m.working ? '正在做' : m.plain) + '）';
+      bar.append(seg);
+    }
+    box.append(head, bar);
+    return box;
+  }
+
+  // What waits for the user, besides the module shown below: each one a big button that opens it.
+  function renderDecisions() {
+    const waiting = workState.modules.filter(m => (m.state === 'accepting' || m.state === 'failed') && m.index !== selected);
+    show(ui.decisions, waiting.length > 0);
+    ui.decisions.replaceChildren(...(waiting.length ? [el('div', 'tag', '还有 ' + waiting.length + ' 处等你决定')] : []), ...waiting.map(m => {
+      const b = el('button', 'decision-link ' + m.state);
+      b.append(el('span', 'name', '模块 ' + (m.index + 1) + '「' + m.name + '」'), el('span', 'what', m.state === 'accepting' ? '等你验收' : '需要你看一下'));
+      b.addEventListener('click', () => { selected = m.index; userChose = true; renderWork(); });
+      return b;
+    }));
+  }
+
+  // ---- the right panel: the progress tree, with the AIs at work drawn as birds on the module they work on ----------------------
+  const moduleKind = m => m.done ? 'done' : m.state === 'accepting' ? 'accepting' : m.state === 'failed' ? 'failed' : m.working ? 'working' : 'todo';
+  const AI_COLOURS = { claude: '#d97757', codex: '#10a37f', antigravity: '#4285f4', deepseek: '#7c5cff' };
+  const SVG = 'http://www.w3.org/2000/svg';
+  function birdPicture() {
+    const pic = document.createElementNS(SVG, 'svg');
+    pic.setAttribute('viewBox', '0 0 32 24');
+    pic.setAttribute('class', 'bird-pic');
+    pic.setAttribute('aria-hidden', 'true');
+    const add = (tag, attrs) => {
+      const e = document.createElementNS(SVG, tag);
+      for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+      pic.append(e);
+      return e;
+    };
+    add('polygon', { points: '9,15 2,11 4,18', class: 'bird-body' });
+    add('ellipse', { cx: '15', cy: '15', rx: '8', ry: '5.5', class: 'bird-body' });
+    add('circle', { cx: '22.5', cy: '10.5', r: '4', class: 'bird-body' });
+    add('polygon', { points: '26,9.5 31,11 26,12.5', class: 'bird-beak' });
+    add('circle', { cx: '23.5', cy: '9.6', r: '0.9', class: 'bird-eye' });
+    add('path', { d: 'M12 14 Q8 3 18 5 Q17 10 15 14 Z', class: 'bird-wing' });
+    add('line', { x1: '13', y1: '20', x2: '12', y2: '23.5', class: 'bird-leg' });
+    add('line', { x1: '17', y1: '20', x2: '18', y2: '23.5', class: 'bird-leg' });
+    return pic;
+  }
+  function bird(job, doing, active) {
+    const b = el('span', 'bird' + (active ? ' active' : ''));
+    b.dataset.ai = job.provider;
+    b.style.setProperty('--bird', AI_COLOURS[job.provider] || 'var(--muted)');
+    const who = nameOf(job.provider) || job.provider;
+    b.title = who + (job.model ? ' · ' + modelLabel(job.provider, job.model) : '') + '：' + doing + (active ? '（正在做）' : '（等着接手）');
+    b.append(birdPicture(), el('span', 'bird-name', who.replace(/（.*）/, '') + ' · ' + doing));
+    return b;
+  }
+  // The birds on one module: the AI working now flaps its wings; the module's other AIs wait on the branch.
+  function birdsOn(w, m) {
+    if (!m.working && !(w.running && w.running.module === m.index)) return null;
+    const flock = el('div', 'birds');
+    const running = w.running && w.running.module === m.index ? w.running : null;
+    if (running) flock.append(bird(running, running.kind === 'write' ? '写代码' : '检查', true));
+    const jobs = [['write', '写代码'], ['review', '检查']];
+    for (const [kind, doing] of jobs) {
+      const job = m.dispatch && m.dispatch[kind];
+      if (job && !(running && running.kind === kind)) flock.append(bird(job, doing, false));
+    }
+    return flock.childElementCount ? flock : null;
+  }
+
+  function treeFromCurrent() {
+    treeFor = current && workState ? { item: current, work: workState } : null;
+    renderTree();
+    renderSides();
+  }
+
+  async function loadSideTree() {
+    if (current) { treeFromCurrent(); return; }
+    const item = state.working && requestsById.get(state.working.request);
+    try { treeFor = item ? { item, work: await api.workState(item.id) } : null; } catch { treeFor = null; }
+    renderTree();
+    renderSides();
+  }
+
   function renderTree() {
-    const w = workState;
+    if (!treeFor) { ui.tree.replaceChildren(); return; }
+    const w = treeFor.work;
+    const isOpen = current && treeFor.item.id === current.id;
     const root = el('div', 'tree-root');
     root.append(el('div', 'tag', '大纲 · 第 ' + w.outline_version + ' 版'), el('div', null, w.goal));
+    if (!isOpen) root.append(el('div', 'note', '正在做：' + treeFor.item.text.slice(0, 30)));
     const rows = el('ol', 'tree-rows');
-    w.modules.forEach((m, i) => {
-      const li = el('li', 'tree-row ' + (i % 2 ? 'right' : 'left'));
-      const kind = m.done ? 'done' : m.state === 'accepting' ? 'accepting' : m.state === 'failed' ? 'failed' : 'todo';
-      const branch = el('button', 'branch ' + kind + (m.working ? ' working' : '') + (selected === m.index ? ' selected' : ''));
+    w.modules.forEach(m => {
+      const li = el('li', 'tree-row');
+      const kind = moduleKind(m);
+      const picked = isOpen && selected === m.index;
+      const branch = el('button', 'branch ' + kind + (m.working ? ' working' : '') + (picked ? ' selected' : ''));
       branch.dataset.index = String(m.index);
-      branch.setAttribute('aria-pressed', String(selected === m.index));
+      branch.setAttribute('aria-pressed', String(picked));
       branch.append(el('span', 'leaf'), el('span', 'branch-name', '模块 ' + (m.index + 1) + '：' + m.name),
         el('span', 'branch-state', m.working ? '正在做' : m.plain));
-      branch.addEventListener('click', () => {
+      branch.addEventListener('click', async () => {
+        if (!isOpen) { await openOutline(treeFor.item); selected = m.index; userChose = true; if (workState) renderWork(); return; }
         selected = selected === m.index ? null : m.index;
         userChose = true;
-        renderTree();
-        renderDetail();
+        renderWork();
       });
+      const flock = birdsOn(w, m);
+      if (flock) li.append(flock);
       li.append(branch);
       rows.append(li);
     });
     const legend = el('div', 'legend');
-    legend.append(el('span', 'key done', '已完成'), el('span', 'key accepting', '等你验收'), el('span', 'key failed', '需要你看一下'),
-      el('span', 'key todo', '未完成'), el('span', 'note', '点一个模块看它的进度'));
-    ui.tree.replaceChildren(root, rows, legend);
+    legend.append(el('span', 'key done', '已完成'), el('span', 'key working', '正在做'), el('span', 'key accepting', '等你验收'),
+      el('span', 'key failed', '需要你看一下'), el('span', 'key todo', '还没开始'));
+    ui.tree.replaceChildren(root, rows, legend, el('div', 'note tree-tip', '点一个模块，在中间看它的详情'));
   }
 
   function renderDetail() {
     const m = selected === null ? null : workState.modules[selected];
     show(ui.detail, Boolean(m));
     if (!m) return;
+    // A module waiting for the user is shown as the decision it is: big, what to decide first, the background after.
+    const deciding = m.state === 'accepting' || m.state === 'failed';
+    ui.detail.classList.toggle('decision', deciding);
     const parts = [];
+    if (deciding) parts.push(el('div', 'decision-banner', m.state === 'accepting' ? '需要你决定：验收这个模块' : '需要你决定：这个模块没做成'));
     const head = el('h3', null, '模块 ' + (m.index + 1) + '：' + m.name);
     parts.push(head, el('div', 'text', m.what),
       el('div', 'who-does', '开工时分给：' + whoLabel(m.dispatch.write) + (m.roles && m.roles.write ? '（按角色「' + m.roles.write + '」）' : '') +
@@ -1059,7 +1194,8 @@
         button('再试一次', 'primary', () => act(() => api.retryModule(current.id, m.index, note.value))));
       parts.push(box);
     }
-    parts.push(developmentDetails(m));
+    const dev = developmentDetails(m);
+    if (!deciding) parts.push(dev);
     parts.push(el('div', 'tag', '验收标准'));
     const crit = el('ul', 'crit accept');
     for (const c of m.criteria) {
@@ -1086,6 +1222,7 @@
       crit.append(li);
     }
     parts.push(crit);
+    if (deciding) parts.push(dev);
     if (m.steps.length) {
       parts.push(el('div', 'tag', '过程'));
       const steps = el('ol', 'steps');
@@ -1295,17 +1432,16 @@
     if (current && message.request === current.id && outlineState && outlineState.approval) {
       try {
         workState = await api.workState(current.id);
-        // Follow the work (the module being worked on), unless the user picked one; a module that needs the user is always opened.
+        // A module that needs the user is always opened; otherwise only what the user picked in the tree.
         const needs = workState.modules.find(m => m.state === 'accepting' || m.state === 'failed');
         if (message.kind === 'paused' && needs) { selected = needs.index; userChose = false; }
-        else if (!userChose) {
-          const focus = workState.modules.find(m => m.working) || needs;
-          if (focus) selected = focus.index;
-        }
+        else if (!userChose) selected = needs ? needs.index : null;   // the middle shows the progress and what needs the user; the rest is in the tree
         renderOutline();
       } catch (error) { ui.outlineError.textContent = plainError(error); }
     }
     await refreshHeader();
+    if (!current) await loadSideTree();
+    if (message.kind !== 'step') loadProjects();
   });
   api.onWorkClosing(() => show(ui.workClosing, true));
   ui.outlineToggle.addEventListener('click', () => { showFullOutline = !showFullOutline; renderOutline(); });
@@ -1543,7 +1679,6 @@
   // ---- project and requests ---------------------------------------------------------------------------------------------------
   async function chooseProject() {
     current = null;
-    viewProjects = false;
     await api.chooseProject();
     await refresh();
   }
@@ -1562,7 +1697,7 @@
     try {
       await api.submitRequest(text);
       ui.input.value = '';
-      renderMessages(await api.listRequests());
+      await refresh();
     } catch (error) {
       ui.error.textContent = plainError(error);
       ui.send.disabled = false;

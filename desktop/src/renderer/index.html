@@ -10,13 +10,27 @@
 </head>
 <body>
   <header class="bar">
+    <button id="left-toggle" class="icon-btn" aria-controls="side-left" title="展开或收起项目栏">☰</button>
     <div class="brand">Super Agent</div>
-    <button id="project-button" class="chip">项目</button>
+    <button id="project-button" class="chip" aria-controls="side-left">项目</button>
     <div class="spacer"></div>
+    <button id="right-toggle" class="chip" aria-controls="side-right" hidden>进度树</button>
     <button id="working-chip" class="chip working" hidden></button>
     <button id="helpers-button" class="chip">AI 助手 <span id="helpers-dots" class="dots"></span></button>
   </header>
 
+  <div class="shell">
+  <aside id="side-left" class="side side-left" aria-label="项目">
+    <div class="side-head">
+      <h2>项目</h2>
+      <button id="left-close" class="icon-btn" title="收起项目栏" aria-label="收起项目栏">«</button>
+    </div>
+    <p class="note side-key"><span class="key-todo">黄色</span>还没做完，<span class="key-done">绿色</span>已完成</p>
+    <button id="projects-choose" class="secondary small">＋ 选择其他文件夹…</button>
+    <ol id="projects-list" class="projects-list"></ol>
+    <p id="projects-empty" class="muted" hidden>还没有项目。点上面的「选择其他文件夹…」选一个文件夹开始。</p>
+    <span id="projects-error" class="error" role="alert"></span>
+  </aside>
   <main>
     <section id="welcome" class="welcome" hidden>
       <h1>你好，想做点什么？</h1>
@@ -41,17 +55,6 @@
           <button id="send" class="primary" type="submit" disabled>发送</button>
         </div>
       </form>
-    </section>
-    <section id="projects" class="projects" hidden>
-      <div class="outline-head">
-        <button id="projects-back" class="link">← 返回</button>
-        <span class="note">这台电脑上的所有项目和需求。<span class="key-todo">黄色</span>是还没做完的，<span class="key-done">绿色</span>是已完成的。</span>
-        <div class="spacer"></div>
-        <button id="projects-choose" class="secondary small">选择其他文件夹…</button>
-      </div>
-      <ol id="projects-list" class="projects-list"></ol>
-      <p id="projects-empty" class="muted" hidden>还没有项目。点右上角「选择其他文件夹…」选一个文件夹开始。</p>
-      <span id="projects-error" class="error" role="alert"></span>
     </section>
     <section id="outline" class="outline" hidden>
       <div class="outline-head">
@@ -80,7 +83,7 @@
         <p id="work-closing" class="hint" hidden>正在做完当前这一步，做完就关闭软件。</p>
         <div id="work-status" class="card work-status"></div>
         <pre id="work-log" class="log" hidden></pre>
-        <div id="tree" class="tree" aria-label="进度树"></div>
+        <div id="decisions" class="decisions" hidden></div>
         <div id="module-detail" class="card detail" hidden></div>
         <button id="outline-toggle" class="link">查看确认的大纲全文</button>
       </div>
@@ -94,6 +97,15 @@
       </div>
     </section>
   </main>
+  <aside id="side-right" class="side side-right" aria-label="进度树" hidden>
+    <div class="side-head">
+      <h2>进度树</h2>
+      <button id="right-close" class="icon-btn" title="收起进度树" aria-label="收起进度树">»</button>
+    </div>
+    <div id="side-tree-empty" class="muted side-empty">打开一条已经开工的需求，这里会显示它的进度树。</div>
+    <div id="tree" class="tree" aria-label="进度树"></div>
+  </aside>
+  </div>
 
   <aside id="helpers" class="drawer" hidden aria-label="AI 助手">
     <div class="drawer-head">
