@@ -11,6 +11,8 @@ Methods (all of them record or read; none runs an AI, claims, sends or writes a 
     status                         -> the control state in plain words (always paused while the code gates are off)
     request.submit {folder, text}  -> records one development request as pending in the command inbox
     request.list   {folder}        -> the requests of that project folder, oldest first, each with its outline status
+    team.prompt    {text}                                  -> the prompt for the planning AI to split the user's own agent prompts
+    team.parse     {output}                                -> its answer as role drafts (plan / write / review / act / check)
     outline.state  {folder, request}                      -> latest outline version, version count, second opinion, approval
     outline.prompt {folder, request, kind, agents, candidates[, roles, plan_role, note]} -> the prompt for the planning AI (kind:
                                                      draft, revise, critique); agents: the AIs it may hand modules to; candidates:
@@ -68,6 +70,10 @@ def handle(channel, request):
             with _ledger(channel, WorkLedger, 'work.sqlite') as work:
                 for item in result:
                     item['work'] = work.summary(item['id'])
+        elif method == 'team.prompt':   # importing a team of agent prompts: the prompt for the planning AI (docs/desktop-roles.md)
+            result = {'prompt': local_planner.team_prompt(params.get('text'))}
+        elif method == 'team.parse':    # ... and its answer, checked; nothing is saved (the user confirms in the app)
+            result = {'roles': local_planner.parse_team(params.get('output'))}
         elif method.startswith('outline.'):
             result = _outline(channel, method, params)
         elif method.startswith('work.'):

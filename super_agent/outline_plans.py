@@ -29,8 +29,13 @@ FOLDER = re.compile(r'[a-z0-9][a-z0-9-]{0,39}\Z')   # a module's own folder in t
 MAX_REUSE = 5
 MAX_PARTS = 12
 ROLE_ID = re.compile(r'r-[0-9a-f]{16}\Z')   # a role the user wrote (desktop/src/roles.js): its own requirements for planning, writing or checking
-ROLE_STEPS = ('plan', 'write', 'review')
-ROLE_STEP_WORDS = {'plan': '做规划', 'write': '写代码', 'review': '检查代码'}
+# The three fixed jobs, and the two kinds of extra job a role can be (an imported team may have more members than the three):
+#   act    works on the module after the writer and before the checker (it may change the module's files, like the writer);
+#   check  checks the module together with the checker (read only; problems send it back to the writer).
+ROLE_STEPS = ('plan', 'write', 'review', 'act', 'check')
+EXTRA_STEPS = ('act', 'check')
+ROLE_STEP_WORDS = {'plan': '做规划', 'write': '写代码', 'review': '检查代码', 'act': '额外岗位·动手', 'check': '额外岗位·检查'}
+MAX_EXTRA = 3   # extra jobs per module
 MAX_ROLES = 10
 ROLE_PROMPT = 4000   # planned parts of a module: what it will consist of (components, interfaces, functions), for the development details
 MAX_MODULES, MAX_CRITERIA, MAX_QUESTIONS, MAX_SUGGESTIONS = 20, 10, 10, 10
@@ -70,12 +75,19 @@ def job(item):
 
 
 def dispatch(value):
-    """A module's dispatch: {'write': job, 'review': job}, or None (not handed out yet)."""
+    """A module's dispatch: {'write': job, 'review': job[, 'extra': {role id: job}]}, or None (not handed out yet). 'extra' says who
+    does each extra job the module has (left out when it has none)."""
     if value is None:
         return None
-    if type(value) is not dict or set(value) != {'write', 'review'}:
+    if type(value) is not dict or not {'write', 'review'} <= set(value) <= {'write', 'review', 'extra'}:
         raise OutlineError('模块要写清由谁写、由谁检查')
-    return {'write': job(value['write']), 'review': job(value['review'])}
+    clean = {'write': job(value['write']), 'review': job(value['review'])}
+    extra = value.get('extra', {})
+    if type(extra) is not dict or len(extra) > MAX_EXTRA or any(type(k) is not str or not ROLE_ID.match(k) for k in extra):
+        raise OutlineError('额外岗位的分配写得不对')
+    if extra:
+        clean['extra'] = {k: job(extra[k]) for k in sorted(extra)}
+    return clean
 
 
 def _reuse(value):
@@ -101,7 +113,9 @@ def role(item):
         raise OutlineError('角色写得不对')
     steps = item['steps']
     if type(steps) is not list or not steps or len(set(steps)) != len(steps) or any(s not in ROLE_STEPS for s in steps):
-        raise OutlineError('角色要写明用在哪些步骤（做规划、写代码、检查代码）')
+        raise OutlineError('角色要写明用在哪些步骤（做规划、写代码、检查代码，或额外岗位）')
+    if set(steps) & set(EXTRA_STEPS) and len(steps) != 1:
+        raise OutlineError('额外岗位只能是“动手”或“检查”中的一种，不能同时用在别的步骤')
     return {'id': item['id'], 'name': _text(item['name'], LIMITS['name'], '角色名称'),
             'summary': _text(item['summary'], 300, '角色说明'), 'steps': [s for s in ROLE_STEPS if s in steps],
             'prompt': _text(item['prompt'], ROLE_PROMPT, '角色的要求'), 'ai': None if item['ai'] is None else job(item['ai'])}
@@ -123,10 +137,17 @@ def roles(value):
 def _module_roles(value):
     if value is None:
         return {'write': None, 'review': None}
-    if type(value) is not dict or set(value) != {'write', 'review'} \
-            or any(v is not None and (type(v) is not str or not ROLE_ID.match(v)) for v in value.values()):
+    if type(value) is not dict or not {'write', 'review'} <= set(value) <= {'write', 'review', 'extra'} \
+            or any(value[k] is not None and (type(value[k]) is not str or not ROLE_ID.match(value[k])) for k in ('write', 'review')):
         raise OutlineError('模块的角色写得不对')
-    return {'write': value['write'], 'review': value['review']}
+    extra = value.get('extra', [])
+    if type(extra) is not list or len(extra) > MAX_EXTRA or len(set(extra)) != len(extra) \
+            or any(type(v) is not str or not ROLE_ID.match(v) for v in extra):
+        raise OutlineError('模块的额外岗位写得不对（最多 %d 个，不能重复）' % MAX_EXTRA)
+    clean = {'write': value['write'], 'review': value['review']}
+    if extra:
+        clean['extra'] = list(extra)
+    return clean
 
 
 MODULE_KEYS = {'name', 'what', 'criteria', 'level', 'reuse', 'dispatch', 'tech', 'parts', 'folder', 'roles'}
@@ -208,7 +229,7 @@ def validate(outline):
             'options': [_text(option, LIMITS['option'], '选项') for option in options],
             'answer': None if answer is None else _text(answer, LIMITS['answer'], '回答'),
         })
-    used = {r for m in clean_modules for r in module_roles(m).values() if r is not None}
+    used = {r for m in clean_modules for r in module_role_ids(m)}
     result = {'goal': _text(outline['goal'], LIMITS['goal'], '目标'), 'modules': clean_modules, 'questions': clean_questions,
               'technical': _text(outline.get('technical', ''), LIMITS['technical'], '技术规则', allow_empty=True)}
     if used:   # a copy of each role used, frozen with the outline (left out when none is used, like a module's roles)
@@ -222,8 +243,23 @@ NO_ROLES = {'write': None, 'review': None}
 
 
 def module_roles(module):
-    """{'write': role id or None, 'review': ...} of a validated module."""
+    """{'write': role id or None, 'review': ...[, 'extra': [role id, ...]]} of a validated module."""
     return module.get('roles', NO_ROLES)
+
+
+def module_role_ids(module):
+    assigned = module_roles(module)
+    return [r for r in (assigned['write'], assigned['review'], *assigned.get('extra', [])) if r is not None]
+
+
+def module_extras(outline, idx):
+    """The extra jobs of a module, in order, as (role, job): first those that act (after the writer), then those that check (with
+    the checker)."""
+    module = outline['modules'][idx]
+    ids = module_roles(module).get('extra', [])
+    jobs = (module['dispatch'] or {}).get('extra', {})
+    found = [(outline_role(outline, rid), jobs.get(rid)) for rid in ids]
+    return [x for x in found if x[0]['steps'] == ['act']] + [x for x in found if x[0]['steps'] == ['check']]
 
 
 def outline_role(outline, rid):
@@ -244,6 +280,20 @@ def _check_roles(module, assigned, known):
             raise OutlineError('角色“%s”不能用来%s' % (chosen['name'], ROLE_STEP_WORDS[kind]))
         if chosen['ai'] is not None and module['dispatch'] is not None and module['dispatch'][kind] != chosen['ai']:
             raise OutlineError('角色“%s”指定了由哪个 AI 来做，模块“%s”要按它分配' % (chosen['name'], module['name']))
+    for rid in assigned.get('extra', []):
+        if rid not in known:
+            raise OutlineError('模块“%s”用了一个不存在的角色' % module['name'])
+        chosen = known[rid]
+        if chosen['steps'][0] not in EXTRA_STEPS:
+            raise OutlineError('角色“%s”不是额外岗位' % chosen['name'])
+        if module['dispatch'] is not None:
+            given = module['dispatch'].get('extra', {}).get(rid)
+            if given is None:
+                raise OutlineError('模块“%s”的额外岗位“%s”还没分配由谁来做' % (module['name'], chosen['name']))
+            if chosen['ai'] is not None and given != chosen['ai']:
+                raise OutlineError('角色“%s”指定了由哪个 AI 来做，模块“%s”要按它分配' % (chosen['name'], module['name']))
+    if module['dispatch'] is not None and set(module['dispatch'].get('extra', {})) - set(assigned.get('extra', [])):
+        raise OutlineError('模块“%s”给不存在的额外岗位分配了 AI' % module['name'])
 
 
 def canonical(outline):

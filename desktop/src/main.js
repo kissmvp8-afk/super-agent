@@ -132,10 +132,10 @@ function agents() {
   });
 }
 
-// The roles offered to the planning AI for writing and checking: those whose fixed AI (if any) is connected now.
+// The roles offered to the planning AI for writing, checking and the extra jobs: those whose fixed AI (if any) is connected now.
 function offeredRoles() {
   const have = new Set(agents().map(a => a.id));
-  return roleStore.list().filter(r => (r.steps.includes('write') || r.steps.includes('review')) && (!r.ai || have.has(r.ai.provider)));
+  return roleStore.list().filter(r => r.steps.some(s => s !== 'plan') && (!r.ai || have.has(r.ai.provider)));
 }
 
 // The role the user chose for planning, if it still exists and is meant for planning.
@@ -149,7 +149,8 @@ function planningRole() {
 function withRoleCopies(outline) {
   const copies = Array.isArray(outline.roles) ? outline.roles.filter(r => r && typeof r === 'object') : [];
   for (const m of Array.isArray(outline.modules) ? outline.modules : []) {
-    for (const id of Object.values(m && m.roles && typeof m.roles === 'object' ? m.roles : {})) {
+    const given = m && m.roles && typeof m.roles === 'object' ? m.roles : {};
+    for (const id of [given.write, given.review, ...(Array.isArray(given.extra) ? given.extra : [])]) {
       if (typeof id !== 'string' || copies.some(r => r.id === id)) continue;
       const role = roleStore.get(id);
       if (role) copies.push(role);
@@ -178,7 +179,7 @@ function critic(plannerId) {
 function checkDispatch(outline) {
   outline.modules.forEach((m, i) => {
     if (!m.dispatch) throw new Error('模块 ' + (i + 1) + '「' + m.name + '」还没分配由谁来做，请点它的“改”分配，或让 AI 再整理一遍');
-    for (const job of [m.dispatch.write, m.dispatch.review]) {
+    for (const job of [m.dispatch.write, m.dispatch.review, ...Object.values(m.dispatch.extra || {})]) {
       if (!settings.available.includes(job.provider) || !ready(job.provider)) {
         throw new Error('模块 ' + (i + 1) + '「' + m.name + '」分给了 ' + providers.provider(job.provider).name + '，但它还没连接；请连接它，或改一下分配');
       }
@@ -217,8 +218,12 @@ function dispatchWords(outline) {
     const role = id && (outline.roles || []).find(r => r.id === id);
     return role ? '（按角色「' + role.name + '」）' : '';
   };
+  const extras = m => ((m.roles && m.roles.extra) || []).map(id => {
+    const role = (outline.roles || []).find(r => r.id === id);
+    return role ? '，「' + role.name + '」' + (role.steps[0] === 'act' ? '补充' : '也检查') + '（' + whoWords(m.dispatch.extra[id]) + '）' : '';
+  }).join('');
   return outline.modules.map((m, i) => '模块 ' + (i + 1) + ' ' + m.name + '：' +
-    whoWords(m.dispatch.write) + roleOf(m, 'write') + ' 写，' + whoWords(m.dispatch.review) + roleOf(m, 'review') + ' 检查' +
+    whoWords(m.dispatch.write) + roleOf(m, 'write') + ' 写，' + whoWords(m.dispatch.review) + roleOf(m, 'review') + ' 检查' + extras(m) +
     (m.reuse.length ? '；复用 ' + m.reuse.map(r => r.name).join('、') : '')).join('\n');
 }
 
@@ -533,6 +538,35 @@ function registerActions() {
     if (id !== null && (typeof id !== 'string' || !(roleStore.get(id) || { steps: [] }).steps.includes('plan'))) throw new Error('refused');
     settings.setPlanRole(id);
     return appState();
+  });
+
+  // Importing a team: the user's own agent prompts (pasted, or files picked in a native dialog) are split by the planning AI into
+  // roles, each fitted to one of the three jobs or made an extra job (docs/desktop-roles.md). Nothing is saved here: the page shows
+  // the drafts and the user changes and saves them.
+  handle('roles:import-team', async pasted => {
+    let text = typeof pasted === 'string' ? pasted : '';
+    if (!text.trim()) {
+      const result = await dialog.showOpenDialog(window, {
+        title: '导入一套 AI 助手的提示词', buttonLabel: '导入', properties: ['openFile', 'multiSelections'],
+        filters: [{ name: '文字文件', extensions: ['md', 'txt', 'json', 'yaml', 'yml', 'mdc', 'prompt'] }],
+      });
+      if (result.canceled || !result.filePaths.length) return null;
+      if (result.filePaths.length > 20) throw new Error('一次最多导入 20 个文件');
+      const parts = [];
+      for (const file of result.filePaths) {
+        const stat = fs.statSync(file);
+        if (!stat.isFile()) continue;
+        if (stat.size > 100 * 1024) throw new Error('「' + path.basename(file) + '」太大了（每个最多 100 KB）');
+        parts.push('=== 文件：' + path.basename(file) + ' ===\n' + fs.readFileSync(file, 'utf8'));
+      }
+      text = parts.join('\n\n');
+    }
+    if (text.length > 60000) throw new Error('内容太长了（最多 60000 个字），请分几次导入');
+    const id = roleProvider('plan', '做规划');
+    const ask = await requireBackend().request('team.prompt', { text });
+    const result = await runAI(id, ask.prompt, { secret: secretOf(id), model: providers.modelFor(id, 'hard') });
+    const parsed = await requireBackend().request('team.parse', { output: result.tail });
+    return { roles: parsed.roles, by: providers.provider(id).name };
   });
 
   // A role file the user picks (native dialog): read and returned as a draft for the page's form; saved only when the user saves.

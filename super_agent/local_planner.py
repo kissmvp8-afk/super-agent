@@ -21,10 +21,11 @@ MAX_OUTPUT = 2 * 1024 * 1024
 SHAPE = ('{"goal": "一句话目标", "modules": [{"name": "模块名称", "folder": "ledger-entry", "what": "做什么", '
          '"criteria": [{"text": "怎么算做好了（具体、能检查）", "check": "auto"}], '
          '"reuse": [{"id": "m-0123456789abcdef", "name": "现成模块名称", "source": "local", "why": "为什么复用"}], '
-         '"dispatch": {"write": {"provider": "claude", "model": "sonnet"}, "review": {"provider": "codex", "model": null}}, '
+         '"dispatch": {"write": {"provider": "claude", "model": "sonnet"}, "review": {"provider": "codex", "model": null}, '
+         '"extra": {"r-fedcba9876543210": {"provider": "claude", "model": "sonnet"}}}, '
          '"tech": "这个模块的接口、数据格式（给 AI 看）", '
          '"parts": [{"name": "组成部分的专业名称，例如 EntryForm 组件、saveEntry() 接口", "what": "一句话说明"}], '
-         '"roles": {"write": "r-0123456789abcdef", "review": null}}], '
+         '"roles": {"write": "r-0123456789abcdef", "review": null, "extra": ["r-fedcba9876543210"]}}], '
          '"questions": [{"text": "需要用户拿主意的问题", "options": ["选项一", "选项二"], "answer": null}], '
          '"technical": "整个项目的技术规则（给 AI 看）"}')
 
@@ -45,6 +46,9 @@ RULES = '''规则：
    管整个项目，tech 管这个模块。其余部分（goal、name、what、criteria、questions）用大白话，用户不是程序员。
 9. roles：如果下面有“用户的角色”，按每个模块的内容给 write、review 各挑一个合适的角色（id 照抄，只能选标明可以用在这一步的），
    没有合适的就写 null；没有角色时两项都写 null。角色固定了由哪个 AI 来做的，这个模块 dispatch 的那一项必须照它写。
+   用户的角色里标着“额外岗位”的，是三个固定岗位以外的团队成员：“动手”的在写代码之后、检查之前接手这个模块（比如补测试、写说明），
+   “检查”的和检查员一起只读检查。只给真正需要的模块加（roles.extra 列出 id，每个模块最多 3 个，不需要就写空列表或不写），
+   并在 dispatch.extra 里给每个额外岗位分配 AI 和模型（id 对应，规则和 write、review 一样）。
 10. 不要写代码，不要修改、创建或删除任何文件。'''
 
 
@@ -107,8 +111,9 @@ def context(agents, candidates):
 
 
 def offered_roles(value):
-    """The user's roles the app offers the planning AI for writing and checking (desktop/src/roles.js), checked like the outline's."""
-    return [r for r in _roles([] if value is None else value) if {'write', 'review'} & set(r['steps'])]
+    """The user's roles the app offers the planning AI for writing, checking and the extra jobs (desktop/src/custom-roles.js), checked
+    like the outline's."""
+    return [r for r in _roles([] if value is None else value) if {'write', 'review', 'act', 'check'} & set(r['steps'])]
 
 
 def planning_role(value):
@@ -148,7 +153,9 @@ def _context_section(agents, candidates, offered=()):
         lines.append('\n用户的角色（roles 只能从这里选）：')
         for r in offered:
             fixed = '' if r['ai'] is None else '；固定由 %s（模型 %s）来做' % (r['ai']['provider'], 'null' if r['ai']['model'] is None else r['ai']['model'])
-            lines.append('- %s「%s」（可以用来：%s%s）：%s' % (r['id'], r['name'], '、'.join(ROLE_STEP_WORDS[s] for s in r['steps'] if s != 'plan'),
+            lines.append('- %s「%s」（%s%s）：%s' % (r['id'], r['name'],
+                                                     ('可以用来：' + '、'.join(ROLE_STEP_WORDS[s] for s in r['steps'] if s != 'plan'))
+                                                     if r['steps'][0] not in ('act', 'check') else ROLE_STEP_WORDS[r['steps'][0]] + '，放进 roles.extra',
                                                      fixed, r['summary']))
     else:
         lines.append('\n用户没有定义角色，roles 都写 null。')
@@ -262,3 +269,61 @@ def parse_outline(output, offered=()):
 
 def parse_suggestions(output):
     return validate_suggestions(_between(output, SUGGESTIONS_START, SUGGESTIONS_END))
+
+
+# ---- importing a team of agent prompts (docs/desktop-roles.md) ------------------------------------------------------------------
+# The user pastes or picks the prompts of their own agents, in whatever form (one file with several agents, a file per agent, a
+# paragraph). The planning AI splits them into roles and says, for each, which of the app's fixed jobs it fits (plan / write /
+# review), or that it is an extra job (act: works on a module after the writer; check: checks with the checker). Nothing is saved:
+# the app shows the result to the user, who changes and confirms it.
+TEAM_START, TEAM_END = '<<<TEAM_JSON', 'TEAM_JSON>>>'
+MAX_TEAM_TEXT = 60000
+TEAM_STEPS = ('plan', 'write', 'review', 'act', 'check')
+
+
+def team_prompt(text):
+    if not isinstance(text, str) or not text.strip():
+        raise OutlineError('没有可以导入的内容')
+    if len(text) > MAX_TEAM_TEXT:
+        raise OutlineError('内容太长了（最多 %d 个字）' % MAX_TEAM_TEXT)
+    return '\n\n'.join([
+        '你是一个整理助手。下面是用户自己的一套 AI 助手提示词（可能是一个文件里写了几个角色、几个文件各写一个角色，或者一段话）。'
+        '请把它拆成一个个角色，套到我们软件的工作流程上。只读，不要修改、创建或删除任何文件。',
+        '我们的流程有三个固定岗位：\n'
+        '- plan（做规划）：理解需求、拆分模块、写验收标准；\n'
+        '- write（写代码）：在项目里实现一个模块；\n'
+        '- review（检查代码）：只读检查这个模块，逐条判断验收标准。\n'
+        '提示词里和这三个岗位都不对应的角色，是额外岗位，分两种：\n'
+        '- act（动手）：在写代码之后、检查之前接手这个模块，会改文件，比如补测试、写说明文档、调界面；\n'
+        '- check（检查）：和检查员一起只读检查，发现问题就退回重写，比如安全审查、性能审查。',
+        '用户的提示词：\n<<<提示词\n%s\n提示词>>>' % text.strip(),
+        '''规则：
+1. 每个角色写 name（不超过 60 字，用提示词里的叫法）、summary（一句话说它适合做什么，不超过 300 字）、step（plan、write、review、
+   act、check 之一）、prompt（这个角色的要求，从用户的提示词里整理出来，保留原意，不超过 4000 字）、why（为什么这样对应，一句话）。
+2. 同一个固定岗位有两个合适的角色时都保留，用户会选；最多 10 个角色。
+3. 只是说明流程、和具体角色无关的通用要求（比如代码风格、技术栈），放进每个相关角色的 prompt 里，不要单独成为一个角色。
+4. 用大白话写 summary 和 why，用户不是程序员。''',
+        '只输出一个 JSON 对象，放在下面两行标记之间，标记外面不要写任何别的内容：\n%s\n%s\n%s' % (
+            TEAM_START, '{"roles": [{"name": "测试工程师", "summary": "给每个模块补自动测试", "step": "act", '
+                        '"prompt": "每条验收标准都写自动测试……", "why": "它在写完代码之后补测试，会改文件"}]}', TEAM_END)])
+
+
+def parse_team(output):
+    """The planning AI's split of an imported team: [{name, summary, steps: [one step], prompt, why}], checked; nothing guessed."""
+    value = _between(output, TEAM_START, TEAM_END)
+    if type(value) is not dict or set(value) != {'roles'} or type(value['roles']) is not list or not 1 <= len(value['roles']) <= 10:
+        raise OutlineError('AI 没能把提示词拆成角色（最多 10 个），请再试一次')
+    drafts, names = [], set()
+    for item in value['roles']:
+        if type(item) is not dict or set(item) != {'name', 'summary', 'step', 'prompt', 'why'} or item['step'] not in TEAM_STEPS:
+            raise OutlineError('AI 返回的角色格式不对，请再试一次')
+        try:
+            draft = {'name': _short(item['name'], LIMITS['name']), 'summary': _short(item['summary'], 300),
+                     'steps': [item['step']], 'prompt': _short(item['prompt'], 4000), 'why': _short(item['why'], 300, allow_empty=True)}
+        except OutlineError:
+            raise OutlineError('AI 返回的角色格式不对（名称、说明或要求太长或是空的），请再试一次') from None
+        if draft['name'] in names:
+            raise OutlineError('AI 拆出的角色有重名，请再试一次')
+        names.add(draft['name'])
+        drafts.append(draft)
+    return drafts

@@ -67,3 +67,14 @@ test('a role file round-trips, and a plain text file becomes a draft to fill in'
   assert.throws(() => roles.parse('---\nai: claude/opus 5\n---\nx'), roles.RoleError);
   assert.throws(() => roles.parse('x'.repeat(70 * 1024)), /太大/);
 });
+
+test('an extra job (a team member beyond the three fixed jobs) is its only step, and its file round-trips', () => {
+  const tester = roles.normalize({ ...FRONT, name: '测试员', steps: ['act'] });
+  assert.deepEqual(tester.steps, ['act']);
+  assert.deepEqual(roles.normalize({ ...FRONT, steps: ['check'] }).steps, ['check']);
+  assert.throws(() => roles.normalize({ ...FRONT, steps: ['act', 'write'] }), /额外岗位只能是/);
+  assert.throws(() => roles.normalize({ ...FRONT, steps: ['act', 'check'] }), /额外岗位只能是/);
+  assert.match(roles.format(tester), /\nsteps: 额外岗位·动手\n/);
+  assert.equal(roles.normalize(roles.parse(roles.format(tester), 'x.md')).id, tester.id);
+  assert.deepEqual(roles.parse('---\nsteps: check\n---\nx').steps, ['check']);
+});

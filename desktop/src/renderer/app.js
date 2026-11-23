@@ -26,7 +26,7 @@
     planRole: $('plan-role'), planRoleSelect: $('plan-role-select'), customStep: $('custom-roles-step'),
     customList: $('custom-role-list'), customForm: $('custom-role-form'), customNew: $('custom-role-new'),
     customImport: $('custom-role-import'), customError: $('custom-role-error'), customPublic: $('custom-role-public'),
-    publicRoles: $('public-roles'),
+    publicRoles: $('public-roles'), teamImport: $('team-import'), teamBox: $('team-box'),
   };
   let state = { project: null, providers: [], roles: [], recommendation: {}, keychain: false, customRoles: [], planRole: null };
   let roleDraft = null;      // the role being written or changed in ④: {draft, replaces}
@@ -287,7 +287,8 @@
   }
 
   // ---- ④ the user's own roles (desktop/src/custom-roles.js) -----------------------------------------------------------------
-  const STEP_NAMES = { plan: '做规划', write: '写代码', review: '检查代码' };
+  const STEP_NAMES = { plan: '做规划', write: '写代码', review: '检查代码', act: '额外·动手', check: '额外·检查' };
+  let team = null;   // importing a team: {text} while writing, {busy}, or {drafts, by} to confirm
 
   function aiWords(job) {
     return job ? nameOf(job.provider) + '（' + (job.model === null ? '默认模型' : job.model) + '）' : '由做规划的 AI 分配';
@@ -317,6 +318,71 @@
     ui.customForm.replaceChildren(...(roleDraft ? [roleForm(roleDraft.draft, roleDraft.replaces)] : []));
     show(ui.publicRoles, Boolean(publicRoles));
     if (publicRoles) ui.publicRoles.replaceChildren(...publicRoleList());
+    show(ui.teamBox, Boolean(team));
+    if (team) ui.teamBox.replaceChildren(...teamParts());
+  }
+
+  // ---- importing a whole team of agent prompts ----------------------------------------------------------------------------------
+  const SLOTS = [['plan', '做规划'], ['write', '写代码'], ['review', '检查代码'], ['act', '新岗位·动手（写完代码后接手，会改文件）'],
+    ['check', '新岗位·检查（和检查员一起只读检查）'], ['', '不导入']];
+
+  function teamParts() {
+    if (team.busy) return [el('div', 'note', '正在请做规划的 AI 读你的提示词，拆成一个个角色……通常一两分钟。')];
+    if (!team.drafts) {
+      const text = document.createElement('textarea');
+      text.rows = 8;
+      text.maxLength = 60000;
+      text.placeholder = '把你给 AI 助手写的提示词粘贴在这里（可以是好几个角色写在一起），或者点“选择文件”。';
+      text.value = team.text || '';
+      text.addEventListener('input', () => { team.text = text.value; });
+      const run = async pasted => {
+        team = { busy: true };
+        renderCustomRoles();
+        try {
+          const result = await api.importTeam(pasted);
+          team = result ? { drafts: result.roles.map(d => ({ ...d, slot: d.steps[0], open: false })), by: result.by } : null;
+        } catch (error) { team = { text: pasted || '' }; ui.customError.textContent = plainError(error); }
+        renderCustomRoles();
+      };
+      const row = el('div', 'actions');
+      row.append(button('取消', 'secondary small', () => { team = null; renderCustomRoles(); }),
+        button('选择文件…', 'secondary small', () => run(null)),
+        button('交给 AI 整理', 'primary small', () => run(text.value), false));
+      return [el('div', 'tag', '导入一整套 AI 助手提示词'),
+        el('p', 'muted', 'AI 会把它拆成一个个角色，对应到做规划、写代码、检查代码上；对应不上的会变成新岗位。你看过、改好再保存。'), text, row];
+    }
+    const out = [el('div', 'tag', team.by + ' 拆出了 ' + team.drafts.length + ' 个角色，请确认每个放在哪个岗位')];
+    team.drafts.forEach((d, i) => {
+      const box = el('div', 'team-draft');
+      box.dataset.index = String(i);
+      const slot = document.createElement('select');
+      for (const [value, label] of SLOTS) slot.append(new Option(label, value, false, d.slot === value));
+      slot.addEventListener('change', () => { d.slot = slot.value; });
+      const head = el('div', 'team-head');
+      head.append(el('span', 'name', d.name), slot);
+      const prompt = document.createElement('textarea');
+      prompt.rows = 5;
+      prompt.maxLength = 4000;
+      prompt.value = d.prompt;
+      prompt.addEventListener('input', () => { d.prompt = prompt.value; });
+      const details = document.createElement('details');
+      details.append(el('summary', null, '查看和修改要求'), prompt);
+      box.append(head, el('div', 'sub', d.summary), ...(d.why ? [el('div', 'note', 'AI 的理由：' + d.why)] : []), details);
+      out.push(box);
+    });
+    const save = button('保存这些角色', 'primary small', () => customAction(async () => {
+      const chosen = team.drafts.filter(d => d.slot);
+      for (const d of chosen) {
+        const result = await api.saveRole({ name: d.name, summary: d.summary, prompt: d.prompt, steps: [d.slot], ai: null }, null);
+        state = result.state;
+        d.saved = true;
+      }
+      team = null;
+    }));
+    const row = el('div', 'actions');
+    row.append(button('取消', 'secondary small', () => { team = null; renderCustomRoles(); }), save);
+    out.push(el('p', 'muted', '保存后，做规划的 AI 会按模块内容决定用哪些角色；新岗位只加给需要它的模块。'), row);
+    return out;
   }
 
   async function shareRole(id) {
@@ -421,6 +487,13 @@
       label.append(box2, document.createTextNode(' ' + STEP_NAMES[step]));
       steps.append(label);
     }
+    const extra = document.createElement('select');   // an extra job is its only step
+    for (const [value, label] of [['', '不是（用在上面勾选的步骤）'], ['act', '新岗位·动手：写完代码后接手，会改文件'], ['check', '新岗位·检查：和检查员一起只读检查']]) {
+      extra.append(new Option(label, value, false, (draft.steps || []).includes(value)));
+    }
+    const syncExtra = () => { for (const b of Object.values(boxes)) b.disabled = Boolean(extra.value); };
+    extra.addEventListener('change', syncExtra);
+    syncExtra();
     const who = document.createElement('select');
     who.append(new Option('由做规划的 AI 分配', ''));
     for (const a of agentList.length ? agentList : chosen().map(p => ({ id: p.id, name: p.name, models: [{ model: null, label: '默认模型' }] }))) {
@@ -439,7 +512,7 @@
     const read = () => {
       const [provider, model] = who.value ? who.value.split('|') : [];
       return { name: name.value, summary: summary.value, prompt: prompt.value,
-        steps: Object.keys(boxes).filter(k => boxes[k].checked), ai: provider ? { provider, model: model || null } : null };
+        steps: extra.value ? [extra.value] : Object.keys(boxes).filter(k => boxes[k].checked), ai: provider ? { provider, model: model || null } : null };
     };
     const save = el('button', 'primary small', '保存');
     save.addEventListener('click', () => customAction(async () => {
@@ -451,7 +524,8 @@
     cancel.addEventListener('click', () => { roleDraft = null; ui.customError.textContent = ''; renderCustomRoles(); });
     const actions = el('div', 'actions');
     actions.append(cancel, save);
-    box.append(field('名称', name), field('说明', summary), field('用在哪些步骤', steps), field('由谁来做', who), field('要求', prompt), actions);
+    box.append(field('名称', name), field('说明', summary), field('用在哪些步骤', steps), field('是不是新岗位', extra), field('由谁来做', who),
+      field('要求', prompt), actions);
     return box;
   }
 
@@ -459,6 +533,7 @@
     roleDraft = { draft: { name: '', summary: '', steps: ['write'], prompt: '', ai: null }, replaces: null };
     renderCustomRoles();
   });
+  ui.teamImport.addEventListener('click', () => { team = { text: '' }; ui.customError.textContent = ''; renderCustomRoles(); });
   ui.customPublic.addEventListener('click', () => customAction(async () => { publicRoles = await api.publicRoles(); }));
   ui.customImport.addEventListener('click', () => customAction(async () => {
     const draft = await api.importRole();
@@ -645,6 +720,11 @@
     } else {
       row.append(document.createTextNode('由谁来做：' + whoLabel(m.dispatch.write) + roleWords(o, m, 'write') + ' 写，' +
         whoLabel(m.dispatch.review) + roleWords(o, m, 'review') + ' 检查'));
+      for (const id of (m.roles && m.roles.extra) || []) {
+        const role = (o.roles || []).find(r => r.id === id) || state.customRoles.find(r => r.id === id);
+        const job = m.dispatch.extra && m.dispatch.extra[id];
+        if (role) row.append(el('span', 'extra-job', '＋「' + role.name + '」' + (role.steps[0] === 'act' ? '补充' : '也检查') + (job ? '（' + whoLabel(job) + '）' : '')));
+      }
       const missing = [m.dispatch.write, m.dispatch.review].filter(j => !agentList.some(a => a.id === j.provider));
       if (missing.length && !approved) row.append(el('span', 'vague', '（' + nameOf(missing[0].provider) + ' 还没连接）'));
     }
@@ -698,12 +778,36 @@
     };
     const writeRole = rolePick('write', write.select);
     const reviewRole = rolePick('review', review.select);
+    // The extra jobs (team members beyond the three): ticked ones work on this module, each with its own AI.
+    const extraRows = known.filter(r => r.steps[0] === 'act' || r.steps[0] === 'check').map(r => {
+      const tick = document.createElement('input');
+      tick.type = 'checkbox';
+      tick.checked = Boolean(m.roles && (m.roles.extra || []).includes(r.id));
+      const ai = document.createElement('select');
+      for (const o2 of options) ai.append(new Option(o2.text, o2.value));
+      const current = (m.dispatch && m.dispatch.extra && m.dispatch.extra[r.id]) || r.ai || (m.dispatch && (r.steps[0] === 'act' ? m.dispatch.write : m.dispatch.review));
+      if (current) {
+        const value = current.provider + '|' + (current.model || '');
+        if (![...ai.options].some(x => x.value === value)) ai.append(new Option(aiWords(current), value));
+        ai.value = value;
+      }
+      ai.disabled = Boolean(r.ai);
+      const wrap = el('label', 'extra-pick');
+      wrap.append(tick, el('span', null, '「' + r.name + '」' + STEP_NAMES[r.steps[0]]), ai);
+      return { role: r, tick, ai, wrap };
+    });
     const save = el('button', 'primary small', '保存');
     save.addEventListener('click', () => {
       const next = clone(o);
       next.modules[index].dispatch = { write: read(write.select), review: read(review.select) };
       const roles = { write: writeRole.select.value || null, review: reviewRole.select.value || null };
-      if (roles.write || roles.review) next.modules[index].roles = roles;
+      const extras = extraRows.filter(x => x.tick.checked);
+      if (extras.length > 3) { ui.outlineError.textContent = '每个模块最多 3 个新岗位'; return; }
+      if (extras.length) {
+        roles.extra = extras.map(x => x.role.id);
+        next.modules[index].dispatch.extra = Object.fromEntries(extras.map(x => [x.role.id, read(x.ai)]));
+      }
+      if (roles.write || roles.review || extras.length) next.modules[index].roles = roles;
       else delete next.modules[index].roles;
       editingWho = null;
       saveOutline(next);
@@ -712,7 +816,8 @@
     cancel.addEventListener('click', () => { editingWho = null; renderOutline(); });
     const actions = el('div', 'actions');
     actions.append(cancel, save);
-    box.append(write.wrap, review.wrap, ...(known.some(r => r.steps.includes('write') || r.steps.includes('review')) ? [writeRole.wrap, reviewRole.wrap] : []), actions);
+    box.append(write.wrap, review.wrap, ...(known.some(r => r.steps.includes('write') || r.steps.includes('review')) ? [writeRole.wrap, reviewRole.wrap] : []),
+      ...(extraRows.length ? [el('div', 'sub extra-title', '新岗位（勾上的会参与这个模块）'), ...extraRows.map(x => x.wrap)] : []), actions);
     if (!options.length) box.replaceChildren(el('div', 'vague', '还没有连接任何 AI，请先在“AI 助手”里连接'));
     return box;
   }
@@ -834,7 +939,9 @@
       el('div', 'who-does', '开工时分给：' + whoLabel(m.dispatch.write) + (m.roles && m.roles.write ? '（按角色「' + m.roles.write + '」）' : '') +
         ' 写，' + whoLabel(m.dispatch.review) + (m.roles && m.roles.review ? '（按角色「' + m.roles.review + '」）' : '') + ' 检查'),
       ...(m.folder ? [el('div', 'folder', '文件夹：modules/' + m.folder + '/')] : []),
-      el('div', 'note', '现在：' + (m.working ? '正在做' : m.plain) + (m.round > 1 ? ' · 第 ' + m.round + ' 轮' : '')));
+      ...(m.extras && m.extras.length ? [el('div', 'who-does', '新岗位：' + m.extras.map(x => '「' + x.name + '」' + (x.kind === 'act' ? '补充' : '也检查') +
+        '（' + whoLabel(x) + '）').join('，'))] : []),
+      el('div', 'note', '现在：' + (m.stage || (m.working ? '正在做' : m.plain)) + (m.round > 1 ? ' · 第 ' + m.round + ' 轮' : '')));
     if (m.state === 'failed') {
       const box = el('div', 'form');
       const note = document.createElement('textarea');
@@ -877,7 +984,8 @@
       for (const st of m.steps) {
         const li = el('li');
         const who = nameOf(st.provider) + ' · ' + modelLabel(st.provider, st.model);
-        li.append(el('span', 'when', clock(st.started_at)), el('span', null, '第 ' + st.round + ' 轮 · ' + (st.kind === 'write' ? '写代码' : '检查') +
+        const doing = st.role ? '「' + st.role + '」' + (st.extra === 'act' ? '补充' : '检查') : st.kind === 'write' ? '写代码' : '检查';
+        li.append(el('span', 'when', clock(st.started_at)), el('span', null, '第 ' + st.round + ' 轮 · ' + doing +
           '（' + who + '）：' + STEP_WORDS[st.kind][String(st.outcome)]));
         if (st.summary) li.append(el('div', 'evidence', st.summary));
         steps.append(li);

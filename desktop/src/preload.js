@@ -18,6 +18,7 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   removeRole: id => ipcRenderer.invoke('roles:remove', String(id)),
   setPlanRole: id => ipcRenderer.invoke('roles:plan', id ? String(id) : null),
   importRole: () => ipcRenderer.invoke('roles:import'),
+  importTeam: text => ipcRenderer.invoke('roles:import-team', text ? String(text) : null),
   exportRole: id => ipcRenderer.invoke('roles:export', String(id)),
   shareRolePrepare: id => ipcRenderer.invoke('roles:share-prepare', String(id)),
   shareRoleUpload: id => ipcRenderer.invoke('roles:share-upload', String(id)),

@@ -116,6 +116,19 @@ main { flex: 1; display: flex; min-height: 0; }
 .role-steps { display: flex; gap: 14px; flex-wrap: wrap; }
 .role-steps .check { display: flex; align-items: center; gap: 4px; font-size: 14px; }
 #custom-role-form { margin-bottom: 10px; }
+.team-box { margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+.team-box textarea { border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; background: var(--bg); color: var(--text); font: inherit; resize: vertical; width: 100%; box-sizing: border-box; }
+.team-box .actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+.team-draft { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; gap: 4px; }
+.team-head { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.team-head .name { font-weight: 600; }
+.team-head select, .role-form select { border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px; background: var(--panel); color: var(--text); font: inherit; min-width: 0; max-width: 100%; }
+.team-draft .sub { color: var(--muted); font-size: 13px; }
+.team-draft .note { color: var(--muted); font-size: 12px; }
+.extra-job { display: inline-block; margin-left: 8px; color: var(--accent); }
+.extra-title { grid-column: 1 / -1; color: var(--muted); font-size: 12px; margin-top: 4px; }
+.extra-pick { grid-column: 1 / -1; display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr); gap: 8px; align-items: center; font-size: 13px; }
+.extra-pick select { border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px; background: var(--panel); color: var(--text); font: inherit; min-width: 0; }
 .custom-role .share { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
 .custom-role .share .actions { justify-content: flex-end; }
 .public-roles { margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }

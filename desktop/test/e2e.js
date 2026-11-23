@@ -32,6 +32,14 @@ const REUSE = [{ id: PUBLIC_MODULE.id, name: '记账表格', source: 'public', w
 const FRONT = { name: '前端设计师', summary: '做页面：无障碍、配色统一', steps: ['write'], prompt: '页面要符合无障碍标准（WCAG AA），按钮文字至少 16px。', ai: null };
 const ARCHITECT = { name: '架构师', summary: '规划时固定技术栈', steps: ['plan'], prompt: '只用原生 JavaScript，不引入框架。', ai: null };
 const FRONT_ID = customRoles.normalize(FRONT).id;
+// A whole team of agent prompts the user pastes in; the planning AI (fake Claude) splits it: a programmer fits 写代码, a tester is a
+// new job that acts (after the writer, before the checker).
+const TEAM_TEXT = '# 程序员\n按需求写代码，函数要短。\n\n# 测试员\n写完代码后，给每条验收标准补一个自动测试。';
+const TEAM = { roles: [
+  { name: '程序员', summary: '按需求写代码', step: 'write', prompt: '按需求写代码，函数要短。', why: '它负责写代码' },
+  { name: '测试员', summary: '写完代码后补自动测试', step: 'act', prompt: '给每条验收标准补一个自动测试。', why: '在写完代码后补测试，会改文件' },
+] };
+const TESTER_ID = customRoles.normalize({ name: '测试员', summary: '写完代码后补自动测试', steps: ['act'], prompt: '给每条验收标准补一个自动测试。', ai: null }).id;
 // A role someone else shared, already in the cached public library (the test never goes online).
 const PUBLIC_ROLE = library.roleFile({ name: '测试工程师', summary: '检查时补测试、看边界情况', steps: ['review'], prompt: '每条验收标准都要有自动测试。', ai: null });
 
@@ -53,8 +61,8 @@ const REVISED = {
       tech: 'saveEntry({date, amount, use}) -> id；removeEntry(id)' },
     DRAFT.modules[1],
     { name: '导出 Excel', folder: 'excel-export', what: '把一个月的账导出成 Excel 文件。', criteria: [{ text: '导出的文件用 Excel 能打开，金额和页面一致', check: 'person' }],
-      level: 'hard', dispatch: OPUS, parts: [{ name: 'exportMonth() 函数', what: '把一个月的账生成 Excel 文件' }],
-      roles: { write: FRONT_ID, review: null } },   // the planning AI gave module 3 the user's role
+      level: 'hard', dispatch: { ...OPUS, extra: { [TESTER_ID]: SONNET.write } }, parts: [{ name: 'exportMonth() 函数', what: '把一个月的账生成 Excel 文件' }],
+      roles: { write: FRONT_ID, review: null, extra: [TESTER_ID] } },   // the planning AI gave module 3 the user's role and the new job
   ],
   questions: [{ text: '要不要在几台设备之间同步？', options: ['不用，只在这台电脑上', '要，手机和电脑同步'], answer: '不用，只在这台电脑上' }],
   technical: '单页网页，原生 JavaScript；数据存在浏览器 localStorage 的 entries 数组',
@@ -82,7 +90,7 @@ function fakeCli(bin, name, version, log, work) {
       if [ "$n" = "1" ]; then printf 'const password = "hunter2hunter2";\\n' > "$d/config.js"; fi
       echo "claude reuse:$(ls .super-agent-reuse 2>/dev/null | tr '\\n' ',')" >> '${log}'
       printf '<<<RESULT_JSON\n{"summary": "做好了这个模块", "how_to_try": "打开页面看看", "parts": [{"name": "Module%sView 组件", "what": "演示用的组成部分", "file": "%s/index.txt", "start": 1, "end": 1}]}\nRESULT_JSON>>>\n' "$n" "$d" ;;
-    *) case "$input" in *做了修改*) ${marked('<<<OUTLINE_JSON', REVISED, 'OUTLINE_JSON>>>')} ;; *) ${marked('<<<OUTLINE_JSON', DRAFT, 'OUTLINE_JSON>>>')} ;; esac ;;
+    *) case "$input" in *整理助手*) ${marked('<<<TEAM_JSON', TEAM, 'TEAM_JSON>>>')} ;; *做了修改*) ${marked('<<<OUTLINE_JSON', REVISED, 'OUTLINE_JSON>>>')} ;; *) ${marked('<<<OUTLINE_JSON', DRAFT, 'OUTLINE_JSON>>>')} ;; esac ;;
   esac
   exit 0 ;; esac`
     : `if [ "$1" = "exec" ]; then ${argv}; input=$(cat); { echo "codex cwd:$(pwd) files:$(ls | tr '\n' ',')"; printf '%s\n' "$input"; } >> '${log}'
@@ -247,6 +255,7 @@ read answer
     await shot('3c-roles.png');
 
 
+
     // 5. Signing in to Claude in a real terminal inside the app.
     await row('claude').getByRole('button', { name: '连接' }).click();
     await page.locator('.xterm-rows', { hasText: '测试用的假程序' }).waitFor();
@@ -274,6 +283,22 @@ read answer
       await row('deepseek').getByText('这台电脑没有可用的系统钥匙串，不能安全保存 Key。').waitFor();
     }
     keyStored = keychain;
+
+    // A whole team of agent prompts, pasted in: the planning AI splits it; the user sees which job each one fits and saves.
+    await page.getByRole('button', { name: '导入一整套 AI 助手提示词' }).click();
+    await page.locator('#team-box textarea').fill(TEAM_TEXT);
+    await page.getByRole('button', { name: '交给 AI 整理' }).click();
+    await page.getByText('Claude 拆出了 2 个角色，请确认每个放在哪个岗位').waitFor();
+    const draft = i => page.locator('.team-draft[data-index="' + i + '"]');
+    assert.equal(await draft(0).locator('select').inputValue(), 'write');
+    assert.equal(await draft(1).locator('select').inputValue(), 'act');
+    await draft(1).getByText('AI 的理由：在写完代码后补测试，会改文件').waitFor();
+    await page.locator('#team-box').scrollIntoViewIfNeeded();
+    await shot('3d-team.png');
+    await page.getByRole('button', { name: '保存这些角色' }).click();
+    await page.locator('.custom-role[data-role="' + TESTER_ID + '"] .pill.role-step', { hasText: '额外·动手' }).waitFor();
+    await page.locator('.custom-role', { hasText: '程序员' }).waitFor();
+    assert.match(fs.readFileSync(plannerLog, 'utf8'), /给每条验收标准补一个自动测试/, 'the pasted prompts went to the planning AI through stdin');
 
     // 6. Planning: the request gets an outline written by the planning AI (fake Claude), in an empty temporary folder.
     await page.evaluate(() => window.superAgent.setConnected('codex', true));   // Codex signed in the same way (shown above for Claude)
@@ -330,6 +355,7 @@ read answer
     const whoDoes = i => page.locator(`.card.module[data-index="${i}"] .who-does`).textContent();
     assert.match(await whoDoes(0), /^由谁来做：Claude（Sonnet） 写，ChatGPT（Codex）（默认模型） 检查/);
     assert.match(await whoDoes(2), /^由谁来做：Claude（Opus）（按角色「前端设计师」） 写，ChatGPT（Codex）（默认模型） 检查/);
+    assert.match(await whoDoes(2), /＋「测试员」补充（Claude（Sonnet））/);
     await page.locator('.card.module[data-index="0"] .reuse', { hasText: '复用现成模块：记账表格（公共模块库）—— 表格现成，直接改' }).waitFor();
     assert.equal(await page.locator('#tech-body').isVisible(), false);
     await page.getByRole('button', { name: '查看技术细节（给 AI 看的，一般不用看）' }).click();
@@ -449,8 +475,10 @@ read answer
     const runs = fs.readFileSync(plannerLog, 'utf8');
     assert.match(runs, /claude argv: \[--model\] \[sonnet\] \[-p\] \[--permission-mode\] \[acceptEdits\]/, 'normal modules: Sonnet');
     assert.match(runs, /claude argv: \[--model\] \[opus\] \[-p\] \[--permission-mode\] \[acceptEdits\]/, 'modules 2 and 3: Opus, as dispatched');
-    assert.equal((runs.match(/claude argv: \[--model\] \[sonnet\] \[-p\] \[--permission-mode\] \[acceptEdits\]/g) || []).length, 2,
-      'only module 1 (written twice) went to Sonnet');
+    assert.equal((runs.match(/claude argv: \[--model\] \[sonnet\] \[-p\] \[--permission-mode\] \[acceptEdits\]/g) || []).length, 4,
+      'Sonnet: module 1 (written twice) and the tester on module 3 (twice: the user sent it back once)');
+    assert.equal((runs.match(/你是这个开发团队里的「测试员」/g) || []).length, 2, 'the new job worked on module 3 after each write');
+    assert.match(runs, /你是这个开发团队里的「测试员」[\s\S]*给每条验收标准补一个自动测试。/);
     assert.match(runs, /codex argv: \[exec\] \[--skip-git-repo-check\] \[-s\] \[read-only\] \[-\]/);
     assert.match(runs, new RegExp('claude reuse:' + PUBLIC_MODULE.id + ','), 'the reused module was there to read while module 1 was written');
     assert.match(runs, /你验收时说验收标准 1 不行：打开以后金额少了一位/, 'the user\'s reason went to the writer');
@@ -502,7 +530,7 @@ read answer
     assert.equal(locked.process, 'undefined');
     assert.ok(locked.opened);
     assert.deepEqual(locked.api, ['adoptRole', 'applyWork', 'approveOutline', 'cancelPlanner', 'checkQuota', 'chooseProject', 'chooseProviders', 'closeTerminal',
-      'continueWork', 'decide', 'detectProviders', 'editOutline', 'exportRole', 'importRole', 'input', 'listRequests', 'onPlannerProgress',
+      'continueWork', 'decide', 'detectProviders', 'editOutline', 'exportRole', 'importRole', 'importTeam', 'input', 'listRequests', 'onPlannerProgress',
       'onTerminalData', 'onTerminalExit', 'onWorkClosing', 'onWorkEvent', 'openInEditor', 'openLink', 'openTerminal', 'outlineState', 'publicRoles',
       'removeKey', 'removeRole', 'resize', 'retryModule', 'runPlanner', 'saveKey', 'saveRole', 'setConnected', 'setPlanRole', 'setRole', 'sharePrepare',
       'shareRolePrepare', 'shareRoleUpload', 'shareUpload', 'state', 'status', 'stopWork', 'submitRequest', 'viewCode', 'workState']);

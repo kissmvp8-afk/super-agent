@@ -20,8 +20,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const PROVIDERS = ['claude', 'codex', 'gemini', 'kimi', 'grok', 'deepseek', 'glm'];
-const STEPS = ['plan', 'write', 'review'];
-const STEP_WORDS = { plan: '做规划', write: '写代码', review: '检查代码' };
+// The three fixed jobs, and the two kinds of extra job (a team member beyond the three): act works on a module after the writer and
+// before the checker; check checks it with the checker (read only). An extra-job role is only that one kind.
+const STEPS = ['plan', 'write', 'review', 'act', 'check'];
+const EXTRA = ['act', 'check'];
+const STEP_WORDS = { plan: '做规划', write: '写代码', review: '检查代码', act: '额外岗位·动手', check: '额外岗位·检查' };
 const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$/;           // the same rule as super_agent/outline_plans.py
 const OPENCODE_PREFIX = { deepseek: 'deepseek/', glm: 'zhipuai/' };
 const ROLE_ID = /^r-[0-9a-f]{16}$/;
@@ -57,7 +60,8 @@ function ai(value) {
 function normalize(input) {
   if (!input || typeof input !== 'object') throw new RoleError('角色写得不对');
   const steps = Array.isArray(input.steps) ? STEPS.filter(s => input.steps.includes(s)) : [];
-  if (!steps.length || input.steps.length !== steps.length) throw new RoleError('请选这个角色用在哪些步骤（做规划、写代码、检查代码）');
+  if (!steps.length || input.steps.length !== steps.length) throw new RoleError('请选这个角色用在哪些步骤（做规划、写代码、检查代码，或额外岗位）');
+  if (steps.some(s => EXTRA.includes(s)) && steps.length !== 1) throw new RoleError('额外岗位只能是“动手”或“检查”中的一种，不能同时用在别的步骤');
   const role = {
     name: text(input.name, LIMITS.name, '角色名称'), summary: text(input.summary, LIMITS.summary, '角色说明'), steps,
     prompt: text(input.prompt, LIMITS.prompt, '角色的要求'), ai: ai(input.ai),
@@ -79,8 +83,8 @@ function format(role) {
   return lines.concat('---', role.prompt, '').join('\n');
 }
 
-const STEP_NAMES = { plan: 'plan', write: 'write', review: 'review', 做规划: 'plan', 规划: 'plan', 写代码: 'write', 写: 'write',
-  检查代码: 'review', 检查: 'review' };
+const STEP_NAMES = { plan: 'plan', write: 'write', review: 'review', act: 'act', check: 'check', 做规划: 'plan', 规划: 'plan',
+  写代码: 'write', 写: 'write', 检查代码: 'review', 检查: 'review', '额外岗位·动手': 'act', 动手: 'act', '额外岗位·检查': 'check', 额外检查: 'check' };
 
 // A file's content as a draft for the page to show (never saved without the user): {name, summary, steps, prompt, ai}.
 function parse(content, fileName = '') {
@@ -165,4 +169,4 @@ function load(file) {
   return out;
 }
 
-module.exports = { RoleStore, RoleError, normalize, parse, format, idOf, STEPS, STEP_WORDS, ROLE_ID, MAX_ROLES, LIMITS };
+module.exports = { RoleStore, RoleError, normalize, parse, format, idOf, STEPS, EXTRA, STEP_WORDS, ROLE_ID, MAX_ROLES, LIMITS };
