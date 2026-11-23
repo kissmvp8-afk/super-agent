@@ -16,6 +16,7 @@
     <div class="spacer"></div>
     <button id="right-toggle" class="chip" aria-controls="side-right" hidden>进度树</button>
     <button id="working-chip" class="chip working" hidden></button>
+    <button id="permits-button" class="chip" title="你批准过什么、软件学到了哪些习惯、哪些操作始终问你">授权记录</button>
     <button id="helpers-button" class="chip">AI 助手 <span id="helpers-dots" class="dots"></span></button>
   </header>
 
@@ -51,6 +52,7 @@
       <form id="composer" class="composer">
         <textarea id="input" rows="3" maxlength="20000" placeholder="告诉我你想做什么……"></textarea>
         <div class="composer-row">
+          <div id="quota-rings" class="quota-rings" aria-label="各家 AI 的剩余额度" hidden></div>
           <span id="error" class="error" role="alert"></span>
           <button id="send" class="primary" type="submit" disabled>发送</button>
         </div>
@@ -107,6 +109,16 @@
   </aside>
   </div>
 
+  <aside id="permits" class="drawer" hidden aria-label="授权记录">
+    <div class="drawer-head">
+      <h2>授权记录</h2>
+      <button id="permits-close" class="link">关闭</button>
+    </div>
+    <p class="muted">你批准过什么、软件按你的习惯自动放行了什么、哪些操作始终问你。撤销立即生效：正在做的那一步做完，下一次同类操作会重新问你。</p>
+    <span id="permits-error" class="error" role="alert"></span>
+    <div id="permits-body" class="permits-body"></div>
+  </aside>
+
   <aside id="helpers" class="drawer" hidden aria-label="AI 助手">
     <div class="drawer-head">
       <h2>AI 助手</h2>
@@ -139,7 +151,7 @@
 
     <section id="custom-roles-step" class="step" hidden>
       <h3>④ 你的角色（可选）</h3>
-      <p class="muted">写下你希望 AI 怎么做，比如“页面要符合无障碍标准”“检查时重点看安全”。做规划的 AI 会按每个模块的内容挑合适的角色，写在大纲里，你可以改。角色只是额外要求，改不了软件的规则：只改自己模块的文件夹、检查时不改文件、开工要你同意。</p>
+      <p class="muted">写下你希望 AI 怎么做，比如“页面要符合无障碍标准”“检查时重点看安全”。做规划的 AI 会按每个模块的内容挑合适的角色，写在大纲里，你可以改。角色只是额外要求，改不了软件的规则：只改自己模块的文件夹、检查时不改文件、开工要你同意。不导入也能直接用：做规划的 AI 会自己分配，写代码和检查用内置的通用要求。</p>
       <ul id="custom-role-list" class="custom-role-list"></ul>
       <div id="custom-role-form" class="card form" hidden></div>
       <div class="custom-role-actions">
@@ -155,6 +167,8 @@
 
     <div id="terminal-box" class="terminal-box" hidden>
       <p id="terminal-tip" class="muted"></p>
+      <progress id="terminal-bar" max="100" hidden></progress>
+      <p id="terminal-progress" class="muted" role="status" hidden></p>
       <div id="terminal" class="terminal"></div>
       <div class="terminal-actions">
         <button id="terminal-done" class="primary" hidden>我已登录好了</button>

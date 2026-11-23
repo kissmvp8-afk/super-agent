@@ -48,7 +48,7 @@ const DRAFT = {
   modules: [
     { name: '记一笔账', folder: 'ledger-entry', what: '填日期、金额、用途，点保存就记下来。', criteria: [{ text: '填好后保存，关掉再打开还在', check: 'auto' }],
       dispatch: SONNET, reuse: REUSE },
-    { name: '按月看总数', folder: 'monthly-total', what: '选一个月，显示这个月一共花了多少。', dispatch: SONNET,
+    { name: '按月看总数', folder: 'monthly-total', after: ['ledger-entry'], what: '选一个月，显示这个月一共花了多少。', dispatch: SONNET,
       criteria: [{ text: '选 11 月，总数和手算的一致', check: 'auto' }, { text: '页面要美观好用', check: 'screenshot' }] },
   ],
   questions: [{ text: '要不要在几台设备之间同步？', options: ['不用，只在这台电脑上', '要，手机和电脑同步'], answer: null }],
@@ -60,7 +60,7 @@ const REVISED = {
       criteria: [{ text: '填好后保存，关掉再打开还在', check: 'auto' }, { text: '删掉一笔后，总数跟着变', check: 'auto' }],
       tech: 'saveEntry({date, amount, use}) -> id；removeEntry(id)' },
     DRAFT.modules[1],
-    { name: '导出 Excel', folder: 'excel-export', what: '把一个月的账导出成 Excel 文件。', criteria: [{ text: '导出的文件用 Excel 能打开，金额和页面一致', check: 'person' }],
+    { name: '导出 Excel', folder: 'excel-export', after: ['monthly-total'], what: '把一个月的账导出成 Excel 文件。', criteria: [{ text: '导出的文件用 Excel 能打开，金额和页面一致', check: 'person' }],
       level: 'hard', dispatch: { ...OPUS, extra: { [TESTER_ID]: SONNET.write } }, parts: [{ name: 'exportMonth() 函数', what: '把一个月的账生成 Excel 文件' }],
       roles: { write: FRONT_ID, review: null, extra: [TESTER_ID] } },   // the planning AI gave module 3 the user's role and the new job
   ],
@@ -125,6 +125,9 @@ function listFiles(root, prefix = '') {
 async function main() {
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-e2e-'));
   const home = path.join(work, 'home'); fs.mkdirSync(home);
+  // Claude's own sign-in, as Claude Code keeps it on Linux: only its token is read, and only Anthropic's usage endpoint gets it.
+  fs.mkdirSync(path.join(home, '.claude'));
+  fs.writeFileSync(path.join(home, '.claude', '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'oauth-e2e', subscriptionType: 'pro' } }));
   const bin = path.join(work, 'bin'); fs.mkdirSync(bin);
   const project = path.join(work, '记账小工具'); fs.mkdirSync(project);
   const userData = path.join(work, 'user-data');
@@ -185,6 +188,16 @@ read answer
   const consoleLines = [];
   let keyStored = false;
   try {
+    // The vendors' usage endpoints, answered here: what was asked and with which sign-in is kept for the checks below.
+    await app.evaluate(({ net }) => {
+      globalThis.__quotaAsked = [];
+      net.fetch = async (url, init) => {
+        globalThis.__quotaAsked.push({ url: String(url), auth: init && init.headers && init.headers.Authorization });
+        const body = { five_hour: { utilization: 25, resets_at: new Date(Date.now() + 3600e3).toISOString() }, seven_day: { utilization: 92 },
+          limits: [{ kind: 'weekly_scoped', percent: 40, scope: { model: { display_name: 'A very long model pool name that does not fit in the row at all' } } }] };
+        return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+      };
+    });
     const page = await app.firstWindow();
     page.on('console', message => consoleLines.push(message.type() + ': ' + message.text()));
     page.on('pageerror', error => consoleLines.push('pageerror: ' + error.message));
@@ -390,7 +403,7 @@ read answer
     assert.match(startDetail, /模块 3 导出 Excel：Claude（Opus）（按角色「前端设计师」） 写，ChatGPT（Codex）（默认模型） 检查/);
     assert.ok(!startDetail.includes('难') && !startDetail.includes('普通'), 'no difficulty any more');
 
-    // 7. The work: module by module, in the app's own work copy. Module 1's first check asks for a change; module 2 has a
+    // 7. The work: module by module (each module waits for the one before it: `after` in the outline), in the app's own work copy. Module 1's first check asks for a change; module 2 has a
     // "screenshot" criterion and module 3 a "person" one, so each waits for the user.
     const branch = i => page.locator(`.branch[data-index="${i}"]`);
     await page.locator('.tree-root', { hasText: '大纲 · 第 5 版' }).waitFor();
@@ -481,7 +494,12 @@ read answer
     await page.getByRole('button', { name: '放进我的项目文件夹' }).click();
     await page.getByText(/全部完成，已经放进你的项目文件夹（4 个文件）/).waitFor();
     dialogs.push(...await app.evaluate(() => globalThis.__asked));
-    assert.deepEqual(dialogs, ['按第 5 版大纲开工？', '把「记一笔账（含删除）」提交到公共模块库？', '把做好的东西放进「记账小工具」文件夹？']);
+    // The fake usage endpoint says Claude has 8% of its week left: below half, so it is throttled and the user is told once (when
+    // depends on the background quota refresh, so it is checked apart from the order of the others).
+    const throttled = dialogs.filter(d => /^Claude 的额度只剩 8%（本周），已改为一次只做/.test(d));
+    assert.equal(throttled.length, 1, 'the quota throttle is announced once');
+    assert.deepEqual(dialogs.filter(d => !throttled.includes(d)),
+      ['按第 5 版大纲开工？', '把「记一笔账（含删除）」提交到公共模块库？', '把做好的东西放进「记账小工具」文件夹？']);
     assert.deepEqual(listFiles(project), ['modules/excel-export/index.txt', 'modules/ledger-entry/config.js', 'modules/ledger-entry/index.txt',
       'modules/monthly-total/index.txt'], 'each module in its own folder');
     const runs = fs.readFileSync(plannerLog, 'utf8');
@@ -548,9 +566,29 @@ read answer
     await row('claude').locator('.usage', { hasText: /软件用它：今天 \d+ 次 · 最近 7 天 \d+ 次/ }).waitFor();
     assert.match(await row('claude').locator('.usage').textContent(), /opus \d+ 次/);
     await shot('11-usage.png');
-    await row('claude').getByRole('button', { name: '查看额度' }).click();
-    await page.getByText('在下面的窗口里输入 /usage 回车，可以看到订阅的用量和剩余额度。').waitFor();
-    await page.getByRole('button', { name: '关闭这个窗口' }).click();
+    // What is left of the Claude subscription, read with Claude Code's own sign-in and shown as bars; the token never reaches the page.
+    const fiveHours = row('claude').locator('.meter', { hasText: '5 小时' });
+    await fiveHours.locator('.meter-left', { hasText: /^剩 75%$/ }).waitFor();
+    await fiveHours.locator('.meter-reset', { hasText: /^今天 \d\d:\d\d 恢复$/ }).waitFor();
+    await row('claude').locator('.meter.low', { hasText: '本周' }).locator('.meter-left', { hasText: '剩 8%' }).waitFor();
+    // A long pool name is cut short inside its own row, never drawn over the numbers or the buttons.
+    const fit = await row('claude').evaluate(li => {
+      const meter = [...li.querySelectorAll('.meter')].find(m => m.textContent.includes('A very long'));
+      const label = meter.querySelector('.meter-label').getBoundingClientRect();
+      const left = meter.querySelector('.meter-left').getBoundingClientRect();
+      return { apart: label.right <= left.left, inside: meter.getBoundingClientRect().right <= li.getBoundingClientRect().right,
+        noScroll: li.scrollWidth <= li.clientWidth };
+    });
+    assert.deepEqual(fit, { apart: true, inside: true, noScroll: true });
+    await shot('11b-quota.png');
+    let quotaAsked = await app.evaluate(() => globalThis.__quotaAsked);
+    assert.ok(quotaAsked.length >= 1 && quotaAsked.every(a => a.url === 'https://api.anthropic.com/api/oauth/usage' && a.auth === 'Bearer oauth-e2e'));
+    const before = quotaAsked.length;
+    await row('claude').getByRole('button', { name: '刷新额度' }).click();
+    for (let i = 0; i < 50 && (await app.evaluate(() => globalThis.__quotaAsked.length)) === before; i++) await page.waitForTimeout(100);
+    quotaAsked = await app.evaluate(() => globalThis.__quotaAsked);
+    assert.equal(quotaAsked.length, before + 1, '“刷新额度” reads again');
+    assert.ok(!(await page.content()).includes('oauth-e2e'));
 
     // 10. Roles and the public library: add a role someone shared; share your own (desensitized, reviewed, a native confirmation).
     await page.getByRole('button', { name: '从公共库找角色' }).click();
@@ -574,6 +612,23 @@ read answer
     assert.equal((await app.evaluate(() => globalThis.__asked)).pop(), '把角色「前端设计师」提交到公共库？');
     await page.getByRole('button', { name: '关闭', exact: true }).click();
 
+    // The rings under the message box: Claude's tightest window (this week, 8% left), the details on hover; a click opens the drawer.
+    const ring = page.locator('#quota-rings .ring[data-id="claude"]');
+    await ring.locator('.ring-text', { hasText: /^8%$/ }).waitFor();
+    assert.match(await ring.getAttribute('class'), /\blow\b/);
+    await ring.hover();
+    const tip = ring.locator('.ring-tip');
+    await tip.waitFor();
+    const lines = await tip.locator('.tip-line').evaluateAll(ls => ls.map(l => [l.textContent, l.className]));
+    assert.match(lines[0][0], /^5 小时：剩 75%，今天 \d\d:\d\d 恢复$/, '5 hours first');
+    assert.match(lines[0][1], /\bok\b/);
+    assert.match(lines[1][0], /^本周：剩 8%$/, 'then the week');
+    assert.match(lines[1][1], /\blow\b/, 'in the colour of its own ring');
+    await shot('11c-rings.png');
+    await ring.click();
+    await page.getByRole('heading', { name: 'AI 助手' }).waitFor();
+    await page.getByRole('button', { name: '关闭', exact: true }).click();
+
     // 7. The page has no Node access and cannot open windows or navigate away.
     const locked = await page.evaluate(() => ({
       require: typeof require, process: typeof process, api: Object.keys(window.superAgent).sort(),
@@ -582,11 +637,13 @@ read answer
     assert.equal(locked.require, 'undefined');
     assert.equal(locked.process, 'undefined');
     assert.ok(locked.opened);
-    assert.deepEqual(locked.api, ['adoptRole', 'applyWork', 'approveOutline', 'cancelPlanner', 'checkQuota', 'chooseProject', 'chooseProviders', 'closeTerminal',
-      'continueWork', 'decide', 'detectProviders', 'editOutline', 'exportRole', 'importRole', 'importTeam', 'input', 'listFinished', 'listProjects', 'listRequests', 'onPlannerProgress',
-      'onTerminalData', 'onTerminalExit', 'onWorkClosing', 'onWorkEvent', 'openFinished', 'openInEditor', 'openLink', 'openTerminal', 'outlineState', 'publicRoles',
-      'removeKey', 'removeOldCopy', 'removeRole', 'resize', 'retryModule', 'runPlanner', 'saveKey', 'saveRole', 'setConnected', 'setPlanRole', 'setRole', 'sharePrepare',
-      'shareRolePrepare', 'shareRoleUpload', 'shareUpload', 'state', 'status', 'stopWork', 'submitRequest', 'switchProject', 'viewCode',
+    assert.deepEqual(locked.api, ['adoptRole', 'applyWork', 'approveOutline', 'cancelPlanner', 'checkQuota', 'chooseProject', 'chooseProviders',
+      'closeTerminal', 'continueWork', 'decide', 'detectProviders', 'editOutline', 'exportRole', 'importRole', 'importTeam', 'input', 'liftThrottle',
+      'listFinished', 'listProjects', 'listRequests', 'liveQuota', 'onPermitsChanged', 'onPlannerProgress', 'onTerminalData', 'onTerminalExit',
+      'onTerminalProgress', 'onWorkClosing', 'onWorkEvent', 'openFinished', 'openInEditor', 'openLink', 'openTerminal', 'outlineState',
+      'permitsList', 'publicRoles', 'removeKey', 'removeOldCopy', 'removeRole', 'resize', 'restoreThrottle', 'retryModule', 'revokePermit',
+      'revokeRule', 'runPlanner', 'saveKey', 'saveRole', 'setConnected', 'setPlanRole', 'setRole', 'sharePrepare', 'shareRolePrepare',
+      'shareRoleUpload', 'shareUpload', 'state', 'status', 'stopAllWork', 'stopWork', 'submitRequest', 'switchProject', 'viewCode', 'widenRule',
       'workState']);
     // No call returns a key: the full state the page can see carries none.
     assert.ok(!JSON.stringify(await page.evaluate(() => window.superAgent.state())).includes('sk-e2e'));

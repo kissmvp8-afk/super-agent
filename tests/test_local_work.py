@@ -19,7 +19,7 @@ OUTLINE = validate({
         {'name': '记一笔账', 'folder': 'ledger-entry', 'what': '填日期、金额、用途就记下来。', 'criteria': [{'text': '保存后再打开还在', 'check': 'auto'}],
          'dispatch': DISPATCH[0], 'tech': 'saveEntry({date, amount, use}) 存进 localStorage 的 entries 数组',
          'reuse': [{'id': 'm-0123456789abcdef', 'name': '记账表格', 'source': 'public', 'why': '表格现成'}]},
-        {'name': '按月看总数', 'folder': 'monthly-total', 'what': '选一个月看总数。', 'level': 'hard', 'dispatch': DISPATCH[1],
+        {'name': '按月看总数', 'folder': 'monthly-total', 'what': '选一个月看总数。', 'level': 'hard', 'dispatch': DISPATCH[1], 'after': ['ledger-entry'],
          'criteria': [{'text': '11 月总数和手算一致', 'check': 'auto'}, {'text': '总数一眼能看清', 'check': 'screenshot'}]},
     ],
     'questions': [{'text': '要同步吗？', 'options': ['不用', '要'], 'answer': '不用'}],
@@ -65,6 +65,13 @@ class LedgerTests(unittest.TestCase):
         check = self.begin(now)
         self.assertEqual((check['action'], check['commit']), ('review', COMMIT))
         self.ledger.finish('r1', check['step'], 'ok', output=review(results=criteria), now=now)
+        if self.ledger.state('r1', now=now)['modules'][idx]['state'] == 'done':
+            self.merge(idx, now)
+
+    def merge(self, idx, now=T0 + 2):
+        step = self.begin(now)
+        self.assertEqual((step['action'], step['module']), ('merge', idx))
+        self.ledger.merged('r1', idx, commit='c' * 40, now=now)
 
     def test_a_grant_is_bound_to_the_approved_outline_and_lasts_two_hours(self):
         changed = json.loads(json.dumps(OUTLINE))
@@ -72,7 +79,7 @@ class LedgerTests(unittest.TestCase):
         with self.assertRaisesRegex(WorkError, '对不上'):
             self.ledger.start('r1', APPROVAL, changed, now=T0)
         state = self.start()
-        self.assertEqual(state['grant'], {'active': True, 'expires_at': T0 + 2 * 3600, 'ended': None})
+        self.assertEqual(state['grant'], {'active': True, 'expires_at': T0 + 2 * 3600, 'ended': None, 'scope': 'hours'})
         self.assertEqual([m['state'] for m in state['modules']], ['waiting', 'waiting'])
         self.assertEqual([m['level'] for m in state['modules']], ['normal', 'hard'])
         with self.assertRaisesRegex(WorkError, '正在做'):
@@ -99,6 +106,7 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual((check['action'], check['provider'], check['model']), ('review', 'codex', None))
         self.assertIn('做好了', check['prompt'])
         self.ledger.finish('r1', check['step'], 'ok', output=review(), now=T0 + 3)
+        self.merge(0, T0 + 3)   # module 2 waits for module 1 (its outline `after`): it begins once module 1 is in the main work copy
         second = self.begin()
         self.assertEqual((second['module'], second['model'], second['level']), (1, 'opus', 'hard'))
         self.ledger.finish('r1', second['step'], 'ok', output=result(), commit=COMMIT, now=T0 + 4)
@@ -228,6 +236,7 @@ class LedgerTests(unittest.TestCase):
         check = self.begin()
         self.ledger.finish('r1', check['step'], 'ok', output=review(results=('pass', 'pass')))
         self.ledger.decide('r1', 1, 2, True)
+        self.merge(1, T0 + 4)
         self.assertEqual(self.begin(), {'action': 'finished'})
         state = self.ledger.state('r1')
         self.assertTrue(state['finished'])
@@ -265,9 +274,172 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(self.ledger.finish('r1', write['step'], 'ok', output=result(), commit='not-a-commit')['outcome'], 'failed')
 
 
+# Three modules: a page and a store side by side; a report that needs the store (outline `after`).
+PARALLEL = validate({
+    'goal': '记账小工具。',
+    'modules': [
+        {'name': '页面', 'folder': 'page', 'what': '页面。', 'criteria': [{'text': '能打开', 'check': 'auto'}], 'dispatch': DISPATCH[0]},
+        {'name': '存储', 'folder': 'store', 'what': '存储。', 'criteria': [{'text': '能存', 'check': 'auto'}], 'dispatch': DISPATCH[1]},
+        {'name': '报表', 'folder': 'report', 'what': '报表。', 'criteria': [{'text': '能算', 'check': 'auto'}],
+         'dispatch': {'write': {'provider': 'codex', 'model': None}, 'review': {'provider': 'claude', 'model': 'sonnet'}}, 'after': ['store']},
+    ],
+})
+
+
+class ParallelTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.ledger = WorkLedger(Path(self.dir.name) / 'work.sqlite')
+        self.ledger.start('p', {'version': 1, 'digest': fingerprint(PARALLEL)}, PARALLEL, now=T0)
+
+    def tearDown(self):
+        self.ledger.close()
+        self.dir.cleanup()
+
+    def next(self, now=T0 + 1, **kw):
+        return self.ledger.next('p', '记账', now=now, **kw)
+
+    def done(self, idx, write_step, now=T0 + 2):
+        self.ledger.finish('p', write_step, 'ok', output=result(), commit=COMMIT, now=now)
+        check = self.next(now)
+        self.assertEqual((check['action'], check['module']), ('review', idx))
+        self.ledger.finish('p', check['step'], 'ok', output=review(), now=now)
+
+    def test_modules_without_prerequisites_run_side_by_side_and_the_next_one_follows_by_itself(self):
+        first, second = self.next(), self.next()
+        self.assertEqual([(first['action'], first['module']), (second['action'], second['module'])], [('write', 0), ('write', 1)])
+        self.assertEqual(self.next()['action'], 'busy')   # the report waits for the store
+        self.assertIn('还没完成（可能正在同时开发）', first['prompt'])
+        self.assertIn('要等 store 先完成', first['prompt'])
+        state = self.ledger.state('p', now=T0 + 1)
+        self.assertEqual([m['working'] for m in state['modules']], [True, True, False])
+        self.assertEqual(state['modules'][2]['waiting_for'], ['存储'])
+        self.assertEqual(state['modules'][2]['after'], ['存储'])
+        self.assertEqual(len(state['runs']), 2)
+        self.done(1, second['step'])
+        merge = self.next()
+        self.assertEqual((merge['action'], merge['module'], merge['commit']), ('merge', 1, COMMIT))
+        self.assertEqual(self.next()['action'], 'merge')   # nothing else begins before it is merged
+        self.ledger.merged('p', 1, commit='c' * 40, now=T0 + 3)
+        report = self.next(T0 + 3)
+        self.assertEqual((report['action'], report['module'], report['provider']), ('write', 2, 'codex'))
+        self.assertIn('2. 存储（folder: store）：存储。【已完成】', report['prompt'])
+        with self.assertRaisesRegex(WorkError, '不需要合并'):
+            self.ledger.merged('p', 1, commit='c' * 40)
+
+    def test_held_back_providers_wait_while_others_go_on(self):
+        first = self.next(skip=['claude'])   # module 1 (Claude) is held back; module 2 (Claude too) as well
+        self.assertEqual(first['action'], 'busy')
+        page = self.next()
+        self.assertEqual(page['module'], 0)
+        self.assertEqual(self.next(skip=['claude'])['action'], 'busy')
+        with self.assertRaises(WorkError):
+            self.next(skip='claude')
+
+    def test_a_writer_can_wait_for_a_module_that_is_not_done_and_goes_on_after_it(self):
+        page, store = self.next(), self.next()
+        out = result().replace('"how_to_try"', '"waiting_for": [{"folder": "store", "why": "要用 saveEntry"}], "how_to_try"')
+        self.assertEqual(self.ledger.finish('p', page['step'], 'ok', output=out, commit=COMMIT, now=T0 + 2)['outcome'], 'ok')
+        state = self.ledger.state('p', now=T0 + 2)
+        self.assertEqual((state['modules'][0]['state'], state['modules'][0]['round']), ('waiting', 1))
+        self.assertEqual(state['modules'][0]['waiting_for'], ['存储'])
+        self.assertEqual(self.next(T0 + 2)['action'], 'busy')   # the page waits; the store still runs
+        self.done(1, store['step'], T0 + 3)
+        self.ledger.merged('p', 1, commit='c' * 40, now=T0 + 3) if self.next(T0 + 3)['action'] == 'merge' else None
+        again = self.next(T0 + 4)
+        self.assertEqual((again['action'], again['module'], again['round']), ('write', 0, 1))
+        self.assertIn('现在它已经完成，请接着把这个模块做完', again['prompt'])
+
+    def test_waiting_for_something_that_waits_back_or_is_unknown_is_refused(self):
+        page, store = self.next(), self.next()
+        self.done(1, store['step'], T0 + 2)
+        out = result().replace('"how_to_try"', '"waiting_for": [{"folder": "nowhere", "why": "x"}], "how_to_try"')
+        self.assertEqual(self.ledger.finish('p', page['step'], 'ok', output=out, commit=COMMIT, now=T0 + 2)['outcome'], 'failed')
+        self.assertEqual(self.next(T0 + 3)['action'], 'merge')
+        self.ledger.merged('p', 1, commit='c' * 40, now=T0 + 3)
+        page, report = self.next(T0 + 4), self.next(T0 + 4)
+        self.assertEqual((page['module'], report['module']), (0, 2))
+        out = result().replace('"how_to_try"', '"waiting_for": [{"folder": "page", "why": "x"}], "how_to_try"')
+        self.assertEqual(self.ledger.finish('p', report['step'], 'ok', output=out, commit=COMMIT, now=T0 + 5)['outcome'], 'ok')
+        # now the page may not wait for the report: the report waits for the page
+        out = result().replace('"how_to_try"', '"waiting_for": [{"folder": "report", "why": "x"}], "how_to_try"')
+        outcome = self.ledger.finish('p', page['step'], 'ok', output=out, commit=COMMIT, now=T0 + 7)
+        self.assertEqual(outcome['outcome'], 'failed')
+        self.assertIn('也在等这个模块', outcome['summary'])
+
+    def test_a_merge_conflict_goes_back_to_the_writer_without_counting_a_round(self):
+        page, store = self.next(), self.next()
+        self.done(0, page['step'])
+        self.assertEqual(self.next()['action'], 'merge')
+        self.ledger.merged('p', 0, conflict='d' * 40, files=['index.html'], now=T0 + 3)
+        again = self.next(T0 + 4)
+        self.assertEqual((again['action'], again['module'], again['round']), ('write', 0, 1))
+        self.assertIn('index.html', again['prompt'])
+        self.assertIn('<<<<<<<', again['prompt'])
+        with self.assertRaises(WorkError):
+            self.ledger.merged('p', 0, commit='c' * 40, conflict='d' * 40)
+
+    def test_a_scope_sets_how_long_the_approval_lasts(self):
+        other = tempfile.TemporaryDirectory()
+        try:
+            ledger = WorkLedger(Path(other.name) / 'work.sqlite')
+            approval = {'version': 1, 'digest': fingerprint(PARALLEL)}
+            with self.assertRaisesRegex(WorkError, '批准范围'):
+                ledger.start('q', approval, PARALLEL, scope='forever', now=T0)
+            with self.assertRaisesRegex(WorkError, '批准范围'):
+                ledger.start('q', approval, PARALLEL, scope='project', seconds=8 * 24 * 3600, now=T0)
+            state = ledger.start('q', approval, PARALLEL, scope='request', now=T0)
+            self.assertEqual((state['grant']['scope'], state['grant']['expires_at']), ('request', T0 + local_work.REQUEST_SECONDS))
+            ledger.stop('q', now=T0 + 1)
+            state = ledger.start('q', approval, PARALLEL, scope='project', seconds=3600, now=T0 + 2)
+            self.assertEqual((state['grant']['scope'], state['grant']['expires_at']), ('project', T0 + 3602))
+            self.assertEqual(ledger.next('q', 'x', now=T0 + 3603)['action'], 'ask_again')
+            ledger.close()
+        finally:
+            other.cleanup()
+
+    def test_prerequisites_are_checked_in_the_outline(self):
+        bad = json.loads(json.dumps(PARALLEL))
+        bad['modules'][0]['after'] = ['report']
+        bad['modules'][1]['after'] = ['page']
+        with self.assertRaisesRegex(OutlineError, '圈'):
+            validate(bad)
+        bad = json.loads(json.dumps(PARALLEL))
+        bad['modules'][0]['after'] = ['nowhere']
+        with self.assertRaisesRegex(OutlineError, '不在大纲里'):
+            validate(bad)
+        bad['modules'][0]['after'] = ['page']
+        with self.assertRaisesRegex(OutlineError, '不在大纲里'):
+            validate(bad)
+        plain = json.loads(json.dumps(PARALLEL))
+        del plain['modules'][2]['after']
+        self.assertNotIn('after', validate(plain)['modules'][2])   # left out when empty: older fingerprints stay the same
+        self.assertNotIn('after', validate(PARALLEL)['modules'][0])
+
+    def test_an_older_ledger_counts_its_done_modules_as_merged(self):
+        other = tempfile.TemporaryDirectory()
+        try:
+            path = Path(other.name) / 'work.sqlite'
+            ledger = WorkLedger(path)
+            ledger.db.executescript('DROP TABLE work_modules; CREATE TABLE work_modules (request_id TEXT NOT NULL, idx INTEGER NOT NULL, '
+                                    "name TEXT NOT NULL, level TEXT NOT NULL, write_provider TEXT NOT NULL, write_model TEXT, review_provider TEXT NOT NULL, "
+                                    "review_model TEXT, state TEXT NOT NULL, round INTEGER NOT NULL DEFAULT 1, failures INTEGER NOT NULL DEFAULT 0, "
+                                    "problems TEXT NOT NULL DEFAULT '[]', reason TEXT, last_commit TEXT, updated_at REAL NOT NULL, "
+                                    'phase INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (request_id, idx));'
+                                    "INSERT INTO work_modules VALUES ('x', 0, 'a', 'normal', 'claude', NULL, 'codex', NULL, 'done', 1, 0, '[]', NULL, "
+                                    "'%s', 1, 0);" % ('e' * 40))
+            ledger.close()
+            ledger = WorkLedger(path)
+            row = ledger.db.execute('SELECT merged_commit, waits FROM work_modules').fetchone()
+            self.assertEqual((row['merged_commit'], row['waits']), ('e' * 40, '[]'))
+            ledger.close()
+        finally:
+            other.cleanup()
+
+
 class ParsingTests(unittest.TestCase):
     def test_reports_are_parsed_strictly(self):
-        self.assertEqual(parse_result(result('a', 'b')), {'summary': 'a', 'how_to_try': 'b', 'parts': []})
+        self.assertEqual(parse_result(result('a', 'b')), {'summary': 'a', 'how_to_try': 'b', 'parts': [], 'waiting_for': []})
         bad = [
             '没有标记',
             '%s\n{"summary": "a", "summary": "b", "how_to_try": "c"}\n%s' % (local_work.RESULT_START, local_work.RESULT_END),

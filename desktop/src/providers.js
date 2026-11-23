@@ -254,6 +254,11 @@ const PACKAGE = /^(@[a-z0-9-]+\/)?[a-z0-9-]+$/;
 
 // The newest published version of its npm package, asked of npm (needs the network); null when unknown or offline.
 async function latestOf(id, options = {}) {
+  // Antigravity is not on npm: its newest version is in the manifest its own updater reads (progress.agyManifest).
+  if (provider(id).id === 'antigravity') {
+    const found = options.fetch ? await require('./progress').agyManifest(options.fetch, options) : null;
+    return found && found.version;
+  }
   const pkg = packageOf(id);
   if (!pkg || !PACKAGE.test(pkg)) return null;
   const platform = options.platform || process.platform;
@@ -263,6 +268,44 @@ async function latestOf(id, options = {}) {
   const at = stdout.indexOf(MARKER);
   const v = at < 0 ? null : parseVersion(stdout.slice(at + MARKER.length));
   return v ? v.join('.') : null;
+}
+
+// ---- the system proxy ----------------------------------------------------------------------------------------------------------
+// Installers (curl, npm, agy) read only the proxy variables, so a proxy set only in the system's network settings is never used by
+// them: in a terminal the app opens for an install or update, the variables are filled in from the system settings, unless the
+// person already set their own. macOS only (`scutil --proxy`); elsewhere the installers find the system proxy themselves.
+const PROXY_HOST = /^[A-Za-z0-9._\-]+$/;
+
+function parseScutil(text) {
+  const out = {};
+  for (const line of String(text || '').split(/\r?\n/)) {
+    const m = /^\s*(\w+)\s*:\s*(\S+)\s*$/.exec(line);
+    if (m) out[m[1]] = m[2];
+  }
+  return out;
+}
+
+function proxyEnv(env, scutilText) {
+  if (Object.keys(env).some(k => /^(https?|all)_proxy$/i.test(k) && env[k])) return {};   // the person's own setting wins
+  const s = parseScutil(scutilText);
+  const url = (scheme, host, port) => (PROXY_HOST.test(host || '') && /^\d{1,5}$/.test(port || '') ? `${scheme}://${host}:${port}` : null);
+  const out = {};
+  const https = s.HTTPSEnable === '1' ? url('http', s.HTTPSProxy, s.HTTPSPort) : null;
+  const http = s.HTTPEnable === '1' ? url('http', s.HTTPProxy, s.HTTPPort) : null;
+  const socks = s.SOCKSEnable === '1' ? url('socks5h', s.SOCKSProxy, s.SOCKSPort) : null;
+  if (https || http) {
+    out.https_proxy = out.HTTPS_PROXY = https || http;
+    out.http_proxy = out.HTTP_PROXY = http || https;
+  } else if (socks) {
+    out.all_proxy = out.ALL_PROXY = socks;
+  }
+  return out;
+}
+
+async function systemProxyEnv({ platform = process.platform, env = process.env } = {}) {
+  if (platform !== 'darwin') return {};
+  const { stdout } = await run('/usr/sbin/scutil', ['--proxy'], { env, timeout: 3000 });
+  return proxyEnv(env, stdout);
 }
 
 // ---- more than one copy -------------------------------------------------------------------------------------------------------
@@ -329,6 +372,23 @@ function removeLine(id, file) {
   return found && found.package === packageOf(id) ? `npm uninstall -g --prefix ${quote(found.prefix)} ${found.package}` : null;
 }
 
+// What an update leaves beside the program: Antigravity keeps the version it replaced as agy.<number>.old (about 200 MB). Only a plain
+// file with exactly that name, in the same folder as the copy that runs, inside the user's home folder.
+function backupsOf(command, inUsePath, home = os.homedir()) {
+  if (!inUsePath || !path.isAbsolute(inUsePath)) return [];
+  const dir = path.dirname(inUsePath);
+  if (!path.resolve(dir).startsWith(path.resolve(home) + path.sep)) return [];
+  const name = new RegExp('^' + command.replace(/[^A-Za-z0-9]/g, '\\$&') + '\\.\\d+\\.old$');
+  let names = [];
+  try { names = fs.readdirSync(dir); } catch { return []; }
+  const found = [];
+  for (const entry of names.filter(n => name.test(n))) {
+    const file = path.join(dir, entry);
+    try { const info = fs.lstatSync(file); if (info.isFile()) found.push({ path: file, bytes: info.size }); } catch { /* gone */ }
+  }
+  return found;
+}
+
 // Is the program this provider needs there, and is a newer version out? Never starts it interactively, never touches a sign-in.
 async function detect(id, options = {}) {
   const p = provider(id);
@@ -336,7 +396,7 @@ async function detect(id, options = {}) {
   const copies = found.installed ? await copiesOf(commandOf(p.id), found.pathVariable, options) : [];
   const { pathVariable, ...rest } = found;
   return { id: p.id, ...rest, latest, outdated: found.installed ? outdated(found.version, latest) : false, copies,
-    removable: removable(copies).map(c => c.path) };
+    removable: removable(copies).map(c => c.path), leftovers: found.installed ? backupsOf(commandOf(p.id), found.path) : [] };
 }
 
 async function detectNpm(options = {}) {
@@ -366,4 +426,4 @@ function launch(id, kind, { secret = null, env = process.env, platform = process
 }
 
 module.exports = { PROVIDERS, ROLES, RANKING, OPENCODE, MODELS, LEVELS, modelFor, strengths, provider, role, recommend, detect, detectNpm, launch, childEnv, shellFor, commandOf,
-  installOf, updateOf, needsNpm, parseVersion, outdated, canonical, packageOf, latestOf, copiesOf, removable, npmInstallOf, updateLine, removeLine };
+  installOf, updateOf, needsNpm, parseVersion, outdated, canonical, packageOf, latestOf, copiesOf, removable, backupsOf, npmInstallOf, updateLine, removeLine, parseScutil, proxyEnv, systemProxyEnv };
