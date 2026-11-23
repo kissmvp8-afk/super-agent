@@ -599,7 +599,6 @@
     if (!m) return;
     const parts = [];
     const head = el('h3', null, '模块 ' + (m.index + 1) + '：' + m.name);
-    head.append(el('span', 'level ' + m.level, m.level === 'hard' ? '难' : '普通'));
     parts.push(head, el('div', 'text', m.what),
       el('div', 'who-does', '开工时分给：' + whoLabel(m.dispatch.write) + ' 写，' + whoLabel(m.dispatch.review) + ' 检查'),
       el('div', 'note', '现在：' + (m.working ? '正在做' : m.plain) + (m.round > 1 ? ' · 第 ' + m.round + ' 轮' : '')));
@@ -612,6 +611,7 @@
         button('再试一次', 'primary', () => act(() => api.retryModule(current.id, m.index, note.value))));
       parts.push(box);
     }
+    parts.push(developmentDetails(m));
     parts.push(el('div', 'tag', '验收标准'));
     const crit = el('ul', 'crit accept');
     for (const c of m.criteria) {
@@ -654,6 +654,118 @@
     if (m.done) parts.push(shareBox(m));
     ui.detail.replaceChildren(...parts);
   }
+
+  // Development details: what the module consists of (as the writing AI reported it, each part with its file and lines; a click
+  // opens the code), or, before it is written, what it is planned to consist of.
+  function developmentDetails(m) {
+    const box = el('div', 'dev');
+    if (m.parts && m.parts.length) {
+      box.append(el('div', 'tag', m.done ? '功能组成（点开看代码）' : '功能组成（最近写好的版本，点开看代码）'));
+      const list = el('ul', 'parts');
+      for (const p of m.parts) {
+        const li = el('li');
+        const open = el('button', 'part');
+        open.append(el('span', 'part-name', p.name), el('span', 'part-what', p.what), el('span', 'part-where', p.file + ' · 第 ' + p.start + '–' + p.end + ' 行'));
+        open.addEventListener('click', () => openCode(m, p));
+        li.append(open);
+        list.append(li);
+      }
+      box.append(list);
+    } else if (m.planned && m.planned.length) {
+      box.append(el('div', 'tag', '计划的组成（还没写）'));
+      const list = el('ul', 'parts planned');
+      for (const p of m.planned) {
+        const li = el('li');
+        li.append(el('span', 'part-name', p.name), el('span', 'part-what', p.what));
+        list.append(li);
+      }
+      box.append(list);
+    }
+    return box;
+  }
+
+  // ---- the code view: read only, line numbers, simple colouring, the part's lines marked; or what changed --------------------
+  const code = { view: $('code-view'), part: $('code-part'), file: $('code-file'), body: $('code-body'), error: $('code-error'),
+    tabCode: $('code-tab-code'), tabDiff: $('code-tab-diff'), editor: $('code-editor'), close: $('code-close') };
+  let codeOpen = null;
+  const KEYWORDS = new Set(('const let var function return if else for while do switch case break continue new class extends import ' +
+    'export from default async await try catch finally throw typeof instanceof in of this null undefined true false def lambda ' +
+    'elif pass None True False self with as yield not and or is public private static void int string bool').split(' '));
+
+  function colour(line) {
+    const out = [];
+    const re = /(\/\/.*$|#.*$|\/\*.*?\*\/)|("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`)|(\b\d+(?:\.\d+)?\b)|([A-Za-z_$][\w$]*)/g;
+    let last = 0;
+    let match;
+    while ((match = re.exec(line))) {
+      if (match.index > last) out.push(document.createTextNode(line.slice(last, match.index)));
+      const [text, comment, string, number, word] = match;
+      if (comment) out.push(el('span', 'tok-comment', text));
+      else if (string) out.push(el('span', 'tok-string', text));
+      else if (number) out.push(el('span', 'tok-number', text));
+      else if (word && KEYWORDS.has(word)) out.push(el('span', 'tok-keyword', text));
+      else out.push(document.createTextNode(text));
+      last = match.index + text.length;
+    }
+    if (last < line.length) out.push(document.createTextNode(line.slice(last)));
+    return out;
+  }
+
+  function renderCode(mode) {
+    const v = codeOpen;
+    code.tabCode.classList.toggle('on', mode === 'code');
+    code.tabDiff.classList.toggle('on', mode === 'diff');
+    const table = el('div', 'code-lines');
+    let mark = null;
+    if (mode === 'code') {
+      v.text.split('\n').forEach((line, i) => {
+        const n = i + 1;
+        const row = el('div', 'code-line' + (n >= v.part.start && n <= v.part.end ? ' marked' : ''));
+        row.dataset.line = String(n);
+        const text = el('span', 'code-text');
+        text.append(...colour(line));
+        row.append(el('span', 'code-no', String(n)), text);
+        table.append(row);
+        if (n === v.part.start) mark = row;
+      });
+    } else {
+      const lines = v.diff ? v.diff.split('\n').filter(l => !/^(diff --git|index |--- |\+\+\+ )/.test(l)) : ['（这个模块没有改动这个文件）'];
+      for (const line of lines) {
+        const kind = line.startsWith('+') ? ' added' : line.startsWith('-') ? ' removed' : line.startsWith('@@') ? ' hunk' : '';
+        const row = el('div', 'code-line' + kind);
+        row.append(el('span', 'code-text', line));
+        table.append(row);
+      }
+    }
+    code.body.replaceChildren(table);
+    if (mark) mark.scrollIntoView({ block: 'center' });
+  }
+
+  async function openCode(m, p) {
+    show(code.view, true);
+    code.error.textContent = '';
+    code.part.textContent = p.name;
+    code.file.textContent = p.file + ' · 第 ' + p.start + '–' + p.end + ' 行';
+    code.body.replaceChildren(el('div', 'note', '正在读取……'));
+    try {
+      const v = await api.viewCode(current.id, m.index, p.file);
+      codeOpen = { ...v, part: p, module: m.index };
+      renderCode('code');
+    } catch (error) {
+      codeOpen = null;
+      code.body.replaceChildren();
+      code.error.textContent = plainError(error);
+    }
+  }
+
+  code.tabCode.addEventListener('click', () => { if (codeOpen) renderCode('code'); });
+  code.tabDiff.addEventListener('click', () => { if (codeOpen) renderCode('diff'); });
+  code.close.addEventListener('click', () => { show(code.view, false); codeOpen = null; });
+  code.editor.addEventListener('click', async () => {
+    if (!codeOpen) return;
+    try { await api.openInEditor(current.id, codeOpen.module, codeOpen.file, codeOpen.part.start); }
+    catch (error) { code.error.textContent = plainError(error); }
+  });
 
   // Sharing an accepted module with every user: desensitized, then you review, then a native confirmation, then the owner reviews it.
   function shareBox(m) {
@@ -771,7 +883,6 @@
       const open = expandAll || expanded.has(index);
       const title = el('h3', 'module-head');
       title.append(el('span', 'chevron', open ? '▾' : '▸'), document.createTextNode('模块 ' + (index + 1) + '：' + m.name));
-      title.append(el('span', 'level ' + (m.level || 'normal'), m.level === 'hard' ? '难' : '普通'));
       title.title = open ? '收起' : '展开看详细功能';
       title.addEventListener('click', () => {
         if (open) { expanded.delete(index); if (expandAll) { expandAll = false; o.modules.forEach((_, i) => { if (i !== index) expanded.add(i); }); } }
@@ -871,10 +982,6 @@
     what.rows = 2;
     what.value = m.what;
     what.placeholder = '这个模块做什么';
-    const level = document.createElement('select');
-    level.className = 'level-select';
-    level.append(new Option('难度：普通（用省额度的模型）', 'normal', false, m.level !== 'hard'),
-      new Option('难度：难（用质量高的模型）', 'hard', false, m.level === 'hard'));
     const rows = el('div', 'form');
     const addRow = c => {
       const row = el('div', 'row');
@@ -893,12 +1000,12 @@
       next.modules.splice(index, 1);
       saveOutline(next);
     })];
-    card.append(el('div', 'tag', isNew ? '新模块' : '模块 ' + (index + 1)), name, what, level, el('div', 'tag', '怎么算做好了'), rows,
+    card.append(el('div', 'tag', isNew ? '新模块' : '模块 ' + (index + 1)), name, what, el('div', 'tag', '怎么算做好了'), rows,
       link('＋ 加一条标准', () => addRow({ text: '', check: 'auto' })),
       formButtons(() => {
         const next = clone(o);
         const edited = {
-          name: name.value, what: what.value, level: level.value,
+          name: name.value, what: what.value,
           criteria: [...rows.querySelectorAll('.row')].map(r => ({ text: r.querySelector('input').value, check: r.querySelector('select').value })),
         };
         if (isNew) next.modules.push(edited); else next.modules[index] = edited;

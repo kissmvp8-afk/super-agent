@@ -18,10 +18,11 @@ SKIP = {'node_modules', '__pycache__', 'venv', '.venv', 'dist', 'build', 'target
 MAX_OUTPUT = 2 * 1024 * 1024
 
 SHAPE = ('{"goal": "一句话目标", "modules": [{"name": "模块名称", "what": "做什么", '
-         '"criteria": [{"text": "怎么算做好了（具体、能检查）", "check": "auto"}], "level": "normal", '
+         '"criteria": [{"text": "怎么算做好了（具体、能检查）", "check": "auto"}], '
          '"reuse": [{"id": "m-0123456789abcdef", "name": "现成模块名称", "source": "local", "why": "为什么复用"}], '
          '"dispatch": {"write": {"provider": "claude", "model": "sonnet"}, "review": {"provider": "codex", "model": null}}, '
-         '"tech": "这个模块的接口、数据格式（给 AI 看）"}], '
+         '"tech": "这个模块的接口、数据格式（给 AI 看）", '
+         '"parts": [{"name": "组成部分的专业名称，例如 EntryForm 组件、saveEntry() 接口", "what": "一句话说明"}]}], '
          '"questions": [{"text": "需要用户拿主意的问题", "options": ["选项一", "选项二"], "answer": null}], '
          '"technical": "整个项目的技术规则（给 AI 看）"}')
 
@@ -30,11 +31,11 @@ RULES = '''规则：
 2. modules：按先后顺序拆成 1 到 20 个模块；每个写 name（不超过 60 字）、what（做什么，不超过 500 字）、criteria（1 到 10 条“怎么算做好了”）。
 3. 每条验收标准必须具体、能检查，例如“打开页面能看到本月总支出”；不要写“好用”“美观”“流畅”这类无法判断的话。check 只能是：
    auto（能用自动测试检查）、screenshot（截图给用户看）、person（需要用户亲自试）。
-4. level：这个模块难不难。normal（普通：照着常见做法就能做好）或 hard（难：需要仔细设计，或容易出错）。难的模块会用更强也更费额度
-   的模型，所以只有真的难才写 hard。
+4. parts：这个模块打算由哪些部分组成（组件、接口、函数、数据表等），每项写专业名称和一句说明，最多 12 项。
 5. questions：你不确定、需要用户拿主意的问题，0 到 10 个；每个 2 到 5 个选项；answer 一律写 null。
 6. dispatch：给每个模块分配由谁写代码（write）、由谁检查（review）。provider 和 model 只能从下面“可以分配的 AI”里选（model 写 null
-   表示它自己的默认模型）。难的模块用质量高的模型，普通的用省额度的模型；review 尽量用和 write 不同的一家，只有一家时两项都用它。
+   表示它自己的默认模型）。按每个模块的内容挑模型：需要仔细设计、容易出错的用质量高的模型，照常见做法就能做好的用省额度的模型；
+   review 尽量用和 write 不同的一家，只有一家时两项都用它。
 7. reuse：如果下面“可以复用的现成模块”里有合适的，写进对应模块（id 照抄）；没有合适的就写空列表，不要编造。
 8. technical 和 tech：写给 AI 看的技术规则（用什么技术、目录结构、接口约定、数据格式），可以用技术语言，用户默认看不到；technical
    管整个项目，tech 管这个模块。其余部分（goal、name、what、criteria、questions）用大白话，用户不是程序员。

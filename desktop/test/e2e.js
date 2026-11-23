@@ -46,7 +46,7 @@ const REVISED = {
       tech: 'saveEntry({date, amount, use}) -> id；removeEntry(id)' },
     DRAFT.modules[1],
     { name: '导出 Excel', what: '把一个月的账导出成 Excel 文件。', criteria: [{ text: '导出的文件用 Excel 能打开，金额和页面一致', check: 'person' }],
-      level: 'hard', dispatch: OPUS },
+      level: 'hard', dispatch: OPUS, parts: [{ name: 'exportMonth() 函数', what: '把一个月的账生成 Excel 文件' }] },
   ],
   questions: [{ text: '要不要在几台设备之间同步？', options: ['不用，只在这台电脑上', '要，手机和电脑同步'], answer: '不用，只在这台电脑上' }],
   technical: '单页网页，原生 JavaScript；数据存在浏览器 localStorage 的 entries 数组',
@@ -72,7 +72,7 @@ function fakeCli(bin, name, version, log, work) {
       echo "模块 $n 做好了" > "module$n.txt"
       if [ "$n" = "1" ]; then printf 'const password = "hunter2hunter2";\\n' > config.js; fi
       echo "claude reuse:$(ls .super-agent-reuse 2>/dev/null | tr '\\n' ',')" >> '${log}'
-      ${marked('<<<RESULT_JSON', { summary: '做好了这个模块', how_to_try: '打开页面看看' }, 'RESULT_JSON>>>')} ;;
+      printf '<<<RESULT_JSON\n{"summary": "做好了这个模块", "how_to_try": "打开页面看看", "parts": [{"name": "Module%sView 组件", "what": "演示用的组成部分", "file": "module%s.txt", "start": 1, "end": 1}]}\nRESULT_JSON>>>\n' "$n" "$n" ;;
     *) case "$input" in *做了修改*) ${marked('<<<OUTLINE_JSON', REVISED, 'OUTLINE_JSON>>>')} ;; *) ${marked('<<<OUTLINE_JSON', DRAFT, 'OUTLINE_JSON>>>')} ;; esac ;;
   esac
   exit 0 ;; esac`
@@ -111,6 +111,8 @@ async function main() {
   const plannerLog = path.join(work, 'planner.log');
   fakeCli(bin, 'claude', '9.9.9 (Claude Code, fake)', plannerLog, work);
   fakeCli(bin, 'codex', 'codex-cli 9.9.9 (fake)', plannerLog, work);
+  // A fake VS Code: "用编辑器打开" goes to it, at the line of the part.
+  fs.writeFileSync(path.join(bin, 'code'), `#!/bin/sh\n{ printf 'code argv:'; for a in "$@"; do printf ' [%s]' "$a"; done; echo; } >> '${plannerLog}'\n`, { mode: 0o755 });
   // A fake GitHub program for sharing: it logs its command lines and answers like the real one; nothing leaves this computer.
   fs.writeFileSync(path.join(bin, 'gh'), `#!/bin/sh
 { printf 'gh argv:'; for a in "$@"; do printf ' [%s]' "$a"; done; echo; } >> '${plannerLog}'
@@ -314,9 +316,10 @@ read answer
     await page.getByRole('button', { name: '大纲没问题，开工' }).click();
     await page.locator('.tree-root').waitFor();
     const startDetail = (await app.evaluate(() => globalThis.__details))[0];
-    assert.match(startDetail, /模块 1 记一笔账（含删除）（普通）：Claude（Sonnet） 写，ChatGPT（Codex）（默认模型） 检查；复用 记账表格/);
-    assert.match(startDetail, /模块 2 按月看总数（普通）：Claude（Opus） 写/);
-    assert.match(startDetail, /模块 3 导出 Excel（难）：Claude（Opus） 写，ChatGPT（Codex）（默认模型） 检查/);
+    assert.match(startDetail, /模块 1 记一笔账（含删除）：Claude（Sonnet） 写，ChatGPT（Codex）（默认模型） 检查；复用 记账表格/);
+    assert.match(startDetail, /模块 2 按月看总数：Claude（Opus） 写/);
+    assert.match(startDetail, /模块 3 导出 Excel：Claude（Opus） 写，ChatGPT（Codex）（默认模型） 检查/);
+    assert.ok(!startDetail.includes('难') && !startDetail.includes('普通'), 'no difficulty any more');
 
     // 7. The work: module by module, in the app's own work copy. Module 1's first check asks for a change; module 2 has a
     // "screenshot" criterion and module 3 a "person" one, so each waits for the user.
@@ -334,6 +337,9 @@ read answer
     await shot('7-tree.png');
     await detail.scrollIntoViewIfNeeded();
     await shot('7b-accept.png');
+    await branch(2).click();   // module 3 is not written yet: what it is planned to consist of
+    await detail.getByText('计划的组成（还没写）').waitFor();
+    await detail.getByText('exportMonth() 函数').waitFor();
     await branch(0).click();   // module 1's progress: written, sent back once, written again, passed
     await detail.getByText('模块 1：记一笔账（含删除）').waitFor();
     await detail.getByText(/第 1 轮 · 检查（ChatGPT（Codex） · 默认模型）：发现问题，退回修改/).waitFor();
@@ -341,6 +347,21 @@ read answer
     assert.equal(await detail.locator('.result.pass').count(), 2);
     await detail.locator('.steps').scrollIntoViewIfNeeded();
     await shot('8-module.png');
+    // Development details: what module 1 consists of; a part opens its code at its lines, and what changed.
+    await detail.getByText('功能组成（点开看代码）').waitFor();
+    await detail.locator('.part', { hasText: 'Module1View 组件' }).click();
+    await page.locator('#code-file', { hasText: 'module1.txt · 第 1–1 行' }).waitFor();
+    assert.equal(await page.locator('.code-line.marked').count(), 1);
+    assert.match(await page.locator('.code-line.marked').textContent(), /^1模块 1 做好了$/);
+    await shot('8b-code.png');
+    await page.getByRole('button', { name: '这次改了什么' }).click();
+    await page.locator('.code-line.added', { hasText: '+模块 1 做好了' }).waitFor();
+    await page.getByRole('button', { name: '用编辑器打开' }).click();
+    await page.waitForFunction(() => true);
+    for (let i = 0; i < 50 && !fs.readFileSync(plannerLog, 'utf8').includes('code argv:'); i++) await new Promise(r => setTimeout(r, 100));
+    assert.match(fs.readFileSync(plannerLog, 'utf8'), /code argv: \[-g\] \[[^\]]*\/files\/module1\.txt:1\]/, 'VS Code, at the line, in the work copy');
+    await page.locator('#code-close').click();
+    assert.equal(await page.locator('#code-view').isVisible(), false);
     await branch(1).click();
     await detail.locator('li[data-criterion="2"]').getByRole('button', { name: '通过', exact: true }).click();
     await page.locator('.branch.done[data-index="1"]').waitFor();
@@ -415,9 +436,9 @@ read answer
     assert.ok(locked.opened);
     assert.deepEqual(locked.api, ['applyWork', 'approveOutline', 'cancelPlanner', 'checkQuota', 'chooseProject', 'chooseProviders', 'closeTerminal',
       'continueWork', 'decide', 'detectProviders', 'editOutline', 'input', 'listRequests', 'onPlannerProgress', 'onTerminalData',
-      'onTerminalExit', 'onWorkClosing', 'onWorkEvent', 'openLink', 'openTerminal', 'outlineState', 'removeKey', 'resize', 'retryModule',
+      'onTerminalExit', 'onWorkClosing', 'onWorkEvent', 'openInEditor', 'openLink', 'openTerminal', 'outlineState', 'removeKey', 'resize', 'retryModule',
       'runPlanner', 'saveKey', 'setConnected', 'setRole', 'sharePrepare', 'shareUpload', 'state', 'status', 'stopWork', 'submitRequest',
-      'workState']);
+      'viewCode', 'workState']);
     // No call returns a key: the full state the page can see carries none.
     assert.ok(!JSON.stringify(await page.evaluate(() => window.superAgent.state())).includes('sk-e2e'));
     await page.evaluate(() => { location.href = 'https://example.com'; });

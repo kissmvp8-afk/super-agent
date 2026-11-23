@@ -30,9 +30,11 @@ COMMIT = 'a' * 40
 T0 = 1_800_000_000.0
 
 
-def result(summary='做好了', how='打开就能用'):
-    return '过程……\n%s\n%s\n%s\n' % (local_work.RESULT_START, json.dumps({'summary': summary, 'how_to_try': how}, ensure_ascii=False),
-                                   local_work.RESULT_END)
+def result(summary='做好了', how='打开就能用', parts=None):
+    value = {'summary': summary, 'how_to_try': how}
+    if parts is not None:
+        value['parts'] = parts
+    return '过程……\n%s\n%s\n%s\n' % (local_work.RESULT_START, json.dumps(value, ensure_ascii=False), local_work.RESULT_END)
 
 
 def review(verdict='ok', problems=(), results=('pass',)):
@@ -186,6 +188,7 @@ class LedgerTests(unittest.TestCase):
         self.finish_module(0)
         self.finish_module(1, criteria=('pass', 'pass'))
         state = self.ledger.state('r1', now=T0 + 3)
+        self.assertEqual(state['modules'][0]['parts'], [])   # this writer reported no parts
         module = state['modules'][1]
         self.assertEqual(module['state'], 'accepting')
         self.assertEqual([(c['result'], c['decided_by']) for c in module['criteria']], [('pass', 'ai'), ('pending', None)])
@@ -238,7 +241,7 @@ class LedgerTests(unittest.TestCase):
 
 class ParsingTests(unittest.TestCase):
     def test_reports_are_parsed_strictly(self):
-        self.assertEqual(parse_result(result('a', 'b')), {'summary': 'a', 'how_to_try': 'b'})
+        self.assertEqual(parse_result(result('a', 'b')), {'summary': 'a', 'how_to_try': 'b', 'parts': []})
         bad = [
             '没有标记',
             '%s\n{"summary": "a", "summary": "b", "how_to_try": "c"}\n%s' % (local_work.RESULT_START, local_work.RESULT_END),
@@ -269,7 +272,25 @@ class ParsingTests(unittest.TestCase):
             bad['modules'][0]['level'] = level
             with self.assertRaisesRegex(Exception, '普通|难'):
                 validate(bad)
-        self.assertIn('（难度：难）', local_work.write_prompt('x', OUTLINE, 1, []))
+        self.assertNotIn('难度', local_work.write_prompt('x', OUTLINE, 1, []))   # the user no longer sees or sets a difficulty
+
+    def test_a_module_lists_its_planned_parts_and_the_writer_reports_the_real_ones_with_files_and_lines(self):
+        planned = json.loads(json.dumps(OUTLINE))
+        planned['modules'][0]['parts'] = [{'name': 'EntryForm 组件', 'what': '填写并校验一笔账'}]
+        clean = validate(planned)
+        self.assertIn('- EntryForm 组件：填写并校验一笔账', local_work.write_prompt('x', clean, 0, []))
+        for bad in [[{'name': 'x'}], [{'name': 'x', 'what': 'y', 'extra': 1}], [{'name': '', 'what': 'y'}],
+                    [{'name': 'x', 'what': 'y'}] * 13]:
+            changed = json.loads(json.dumps(planned))
+            changed['modules'][0]['parts'] = bad
+            with self.assertRaises(OutlineError):
+                validate(changed)
+        part = {'name': 'saveEntry() 接口', 'what': '写入 localStorage', 'file': 'src/ledger.js', 'start': 3, 'end': 18}
+        self.assertEqual(parse_result(result(parts=[part]))['parts'], [part])
+        for bad in [dict(part, file='../x.js'), dict(part, file='/etc/passwd'), dict(part, file='a/./b'), dict(part, file='C:\\x'),
+                    dict(part, start=0), dict(part, start=9, end=3), dict(part, start='1'), {**part, 'extra': 1}]:
+            with self.assertRaises(WorkError, msg=bad):
+                parse_result(result(parts=[bad]))
 
     def test_model_names_in_the_dispatch_are_checked(self):
         self.assertEqual(dispatch_table(OUTLINE), DISPATCH)

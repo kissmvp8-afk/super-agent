@@ -152,7 +152,7 @@ function whoWords(job) {
 }
 
 function dispatchWords(outline) {
-  return outline.modules.map((m, i) => '模块 ' + (i + 1) + ' ' + m.name + '（' + (m.level === 'hard' ? '难' : '普通') + '）：' +
+  return outline.modules.map((m, i) => '模块 ' + (i + 1) + ' ' + m.name + '：' +
     whoWords(m.dispatch.write) + ' 写，' + whoWords(m.dispatch.review) + ' 检查' +
     (m.reuse.length ? '；复用 ' + m.reuse.map(r => r.name).join('、') : '')).join('\n');
 }
@@ -462,6 +462,47 @@ function registerActions() {
     localLibrary.markShared(draft.from, result.url);
     shareDrafts.delete(request + '/' + module);
     return { uploaded: true, url: result.url };
+  });
+
+  // ---- development details: the code of a module, read only (docs/desktop-planning-design.md) --------------------------------
+  async function moduleVersions(request, module) {
+    const state = await backendCall('work.state', { request });
+    const m = state && state.modules[module];
+    if (!m || !m.commit) throw new Error('这个模块还没有写好的版本');
+    const ws = worker.workspace(request);
+    const from = module === 0 ? ws.base().commit : state.modules[module - 1].commit || ws.base().commit;
+    return { ws, from, to: m.commit };
+  }
+
+  handle('code:view', async (request, module, file) => {
+    if (typeof request !== 'string' || !Number.isInteger(module) || typeof file !== 'string') throw new Error('refused');
+    const { ws, from, to } = await moduleVersions(request, module);
+    let data;
+    try { data = await ws.blob(to, file); } catch { throw new Error('这个版本里没有这个文件：' + file.slice(0, 200)); }
+    if (data.length > 512 * 1024 || data.includes(0)) throw new Error('这个文件太大或不是文字，没法在这里显示');
+    const diff = await ws.diff(from, to, file).catch(() => '');
+    return { file, text: data.toString('utf8'), diff: diff.slice(0, 512 * 1024) };
+  });
+
+  // Open the file in the user's editor: VS Code at the line when it is installed, otherwise the system's default program.
+  handle('code:open', async (request, module, file, line) => {
+    if (typeof request !== 'string' || !Number.isInteger(module) || typeof file !== 'string' || !Number.isInteger(line)) throw new Error('refused');
+    const { ws } = await moduleVersions(request, module);
+    const parts = require('./workspace').safeRelative(file);
+    if (!parts) throw new Error('refused');
+    let target = ws.files;
+    for (const part of parts) {   // no link anywhere on the way
+      target = path.join(target, part);
+      if (!fs.existsSync(target) || fs.lstatSync(target).isSymbolicLink()) throw new Error('这个文件在工作副本里找不到了');
+    }
+    const code = await planner.resolve('code');
+    if (code && !code.shell) {
+      await new Promise(resolve => execFile(code.file, ['-g', target + ':' + Math.max(1, line)], { windowsHide: true, timeout: 15000 }, () => resolve()));
+      return { opened: 'vscode' };
+    }
+    const failed = await shell.openPath(target);
+    if (failed) throw new Error('没能打开：' + failed);
+    return { opened: 'default' };
   });
 
   handle('link:open', async url => {   // only the merge request of a shared module, on the public library's own GitHub page

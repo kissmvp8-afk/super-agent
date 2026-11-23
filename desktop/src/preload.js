@@ -23,6 +23,8 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   cancelPlanner: request => ipcRenderer.invoke('outline:cancel', String(request)),
   editOutline: (request, outline) => ipcRenderer.invoke('outline:edit', String(request), outline),
   approveOutline: request => ipcRenderer.invoke('outline:approve', String(request)),
+  viewCode: (request, module, file) => ipcRenderer.invoke('code:view', String(request), module | 0, String(file)),
+  openInEditor: (request, module, file, line) => ipcRenderer.invoke('code:open', String(request), module | 0, String(file), line | 0),
   checkQuota: id => ipcRenderer.invoke('quota:check', String(id)),
   sharePrepare: (request, module) => ipcRenderer.invoke('module:share-prepare', String(request), module | 0),
   shareUpload: (request, module) => ipcRenderer.invoke('module:share-upload', String(request), module | 0),

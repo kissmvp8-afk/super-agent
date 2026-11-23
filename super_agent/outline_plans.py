@@ -16,7 +16,7 @@ from .confined_sqlite import connect as connect_database
 
 CHECKS = ('auto', 'screenshot', 'person')   # 自动检查 / 截图给你看 / 需要你亲自试
 CHECK_WORDS = {'auto': '自动检查', 'screenshot': '截图给你看', 'person': '需要你亲自试'}
-LEVELS = ('normal', 'hard')   # 普通 / 难: which of the provider's two models does the module's work (docs/desktop-model-recommendations.md)
+LEVELS = ('normal', 'hard')   # an older field, kept so older outlines still read; the planning AI now picks each module's model directly
 LEVEL_WORDS = {'normal': '普通', 'hard': '难'}
 LIMITS = {'goal': 300, 'name': 60, 'what': 500, 'criterion': 300, 'question': 300, 'option': 80, 'answer': 300, 'notes': 1000,
           'tech': 2000, 'technical': 4000, 'why': 200}
@@ -26,6 +26,7 @@ MODEL = re.compile(r'[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}\Z')   # a model name: no 
 OPENCODE_PREFIX = {'deepseek': 'deepseek/', 'glm': 'zhipuai/'}  # an API-key provider's model must be that provider's
 REUSE_ID = re.compile(r'm-[0-9a-f]{16}\Z')                      # a module in the module library (desktop/src/library.js)
 MAX_REUSE = 5
+MAX_PARTS = 12   # planned parts of a module: what it will consist of (components, interfaces, functions), for the development details
 MAX_MODULES, MAX_CRITERIA, MAX_QUESTIONS, MAX_SUGGESTIONS = 20, 10, 10, 10
 # Words that make a criterion impossible to check on their own; the page asks for a rewrite (a hint, not a refusal).
 VAGUE = ('好用', '美观', '漂亮', '流畅', '完善', '友好', '高效', '体验好', '易用', '优雅')
@@ -85,7 +86,18 @@ def _reuse(value):
     return clean
 
 
-MODULE_KEYS = {'name', 'what', 'criteria', 'level', 'reuse', 'dispatch', 'tech'}
+MODULE_KEYS = {'name', 'what', 'criteria', 'level', 'reuse', 'dispatch', 'tech', 'parts'}
+
+
+def _parts(value):
+    if type(value) is not list or len(value) > MAX_PARTS:
+        raise OutlineError('每个模块最多写 %d 个组成部分' % MAX_PARTS)
+    clean = []
+    for item in value:
+        if type(item) is not dict or set(item) != {'name', 'what'}:
+            raise OutlineError('模块的组成部分写得不对')
+        clean.append({'name': _text(item['name'], 80, '组成部分的名称'), 'what': _text(item['what'], 200, '组成部分的说明')})
+    return clean
 
 
 def validate(outline):
@@ -121,7 +133,8 @@ def validate(outline):
             clean_criteria.append({'text': _text(criterion['text'], LIMITS['criterion'], '验收标准'), 'check': criterion['check']})
         clean_modules.append({'name': name, 'what': _text(module['what'], LIMITS['what'], '模块说明'), 'criteria': clean_criteria,
                               'level': level, 'reuse': _reuse(module.get('reuse', [])), 'dispatch': dispatch(module.get('dispatch')),
-                              'tech': _text(module.get('tech', ''), LIMITS['tech'], '技术细节', allow_empty=True)})
+                              'tech': _text(module.get('tech', ''), LIMITS['tech'], '技术细节', allow_empty=True),
+                              'parts': _parts(module.get('parts', []))})
     questions = outline.get('questions', [])
     if type(questions) is not list or len(questions) > MAX_QUESTIONS:
         raise OutlineError('问题最多 %d 个' % MAX_QUESTIONS)

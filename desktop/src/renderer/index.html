@@ -123,6 +123,22 @@
     </div>
   </aside>
 
+  <div id="code-view" class="code-view" hidden role="dialog" aria-label="代码">
+    <div class="code-panel">
+      <div class="code-head">
+        <div class="code-title"><div id="code-part" class="code-part"></div><div id="code-file" class="note"></div></div>
+        <div class="code-tabs">
+          <button id="code-tab-code" class="tab on">代码</button>
+          <button id="code-tab-diff" class="tab">这次改了什么</button>
+        </div>
+        <button id="code-editor" class="secondary small">用编辑器打开</button>
+        <button id="code-close" class="link">关闭</button>
+      </div>
+      <p id="code-error" class="error"></p>
+      <div id="code-body" class="code-body"></div>
+    </div>
+  </div>
+
   <script src="../../node_modules/@xterm/xterm/lib/xterm.js"></script>
   <script src="../../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
   <script src="app.js"></script>

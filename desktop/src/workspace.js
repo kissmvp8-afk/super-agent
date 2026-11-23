@@ -178,6 +178,13 @@ class Workspace {
     return this.git(['cat-file', 'blob', commit + ':' + rel], { buffer: true });
   }
 
+  // The changes to one file between two recorded versions, as a unified diff (text).
+  async diff(first, head, rel) {
+    for (const c of [first, head]) if (!/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(String(c))) throw new WorkspaceError('版本不对');
+    if (!safeRelative(rel)) throw new WorkspaceError('文件不对');
+    return this.git(['diff', '--no-color', '--no-ext-diff', '--no-renames', first, head, '--', rel]);
+  }
+
   // What changed between two recorded versions (for example: what one module did).
   async changesBetween(first, head) {
     for (const c of [first, head]) if (!/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(String(c))) throw new WorkspaceError('版本不对');

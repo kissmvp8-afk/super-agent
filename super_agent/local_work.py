@@ -27,7 +27,7 @@ import sqlite3
 import time
 
 from .confined_sqlite import connect as connect_database
-from .outline_plans import CHECK_WORDS, LEVEL_WORDS, OutlineError, canonical, fingerprint, validate
+from .outline_plans import CHECK_WORDS, OutlineError, canonical, fingerprint, validate
 
 WINDOW_SECONDS = 2 * 3600
 MAX_ROUNDS = 3        # write -> review rounds per module before it needs the user
@@ -55,7 +55,7 @@ SCHEMA = '''
   CREATE TABLE IF NOT EXISTS work_steps (
     request_id TEXT NOT NULL, step_no INTEGER NOT NULL, idx INTEGER NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('write', 'review')),
     round INTEGER NOT NULL, grant_no INTEGER NOT NULL, provider TEXT NOT NULL, model TEXT, started_at REAL NOT NULL,
-    finished_at REAL, outcome TEXT CHECK(outcome IN ('ok', 'changes', 'failed', 'stopped')), summary TEXT, commit_id TEXT,
+    finished_at REAL, outcome TEXT CHECK(outcome IN ('ok', 'changes', 'failed', 'stopped')), summary TEXT, commit_id TEXT, parts TEXT,
     PRIMARY KEY (request_id, step_no));
   CREATE TABLE IF NOT EXISTS work_checks (
     request_id TEXT NOT NULL, idx INTEGER NOT NULL, criterion INTEGER NOT NULL, check_kind TEXT NOT NULL,
@@ -95,11 +95,13 @@ REUSE_DIR = '.super-agent-reuse'   # where the app puts the files of reused modu
 
 def _module_section(outline, idx):
     module = outline['modules'][idx]
-    lines = ['这次只做模块 %d：%s（难度：%s）' % (idx + 1, module['name'], LEVEL_WORDS[module['level']]), '做什么：' + module['what'],
+    lines = ['这次只做模块 %d：%s' % (idx + 1, module['name']), '做什么：' + module['what'],
              '怎么算做好了（验收标准，按编号）：']
     lines += ['%d. %s（检查方式：%s）' % (n, c['text'], CHECK_WORDS[c['check']]) for n, c in enumerate(module['criteria'], 1)]
     if module['tech']:
         lines += ['这个模块的技术要求（接口、数据格式等，必须遵守）：', module['tech']]
+    if module['parts']:
+        lines += ['计划的组成部分（可以按实际情况调整）：'] + ['- %s：%s' % (p['name'], p['what']) for p in module['parts']]
     return '\n'.join(lines)
 
 
@@ -143,7 +145,9 @@ def write_prompt(request_text, outline, idx, problems):
 3. 不要提交 git，不要读写当前文件夹以外的地方，不要删除和这个模块无关的文件。
 4. 用大白话汇报，用户不是程序员。''')
     parts.append('做完后，只输出一个 JSON 对象，放在下面两行标记之间：\n%s\n%s\n%s' % (
-        RESULT_START, '{"summary": "做了什么（不超过 500 字）", "how_to_try": "用户怎么亲自试（不超过 500 字）"}', RESULT_END))
+        RESULT_START, '{"summary": "做了什么（不超过 500 字）", "how_to_try": "用户怎么亲自试（不超过 500 字）", '
+        '"parts": [{"name": "组成部分的专业名称", "what": "一句话说明", "file": "相对路径", "start": 1, "end": 30}]}', RESULT_END)
+        + '\nparts 列出这个模块实际由哪些部分组成（组件、接口、函数等，最多 20 项），每项写它在哪个文件的第几行到第几行。')
     return '\n\n'.join(parts)
 
 
@@ -189,11 +193,33 @@ def _between(output, start, end):
         raise WorkError('AI 的汇报格式不对') from None
 
 
+PART_FILE = re.compile(r'[^\x00-\x1f\\:*?"<>|]{1,300}\Z')
+
+
+def _part(item):
+    if type(item) is not dict or set(item) != {'name', 'what', 'file', 'start', 'end'}:
+        raise WorkError('AI 汇报的组成部分格式不对')
+    path = item['file']
+    if type(path) is not str or not PART_FILE.match(path) or path.startswith('/') or any(p in ('', '.', '..') for p in path.split('/')):
+        raise WorkError('AI 汇报的组成部分里文件路径不对')
+    start, end = item['start'], item['end']
+    if type(start) is not int or type(end) is not int or not 1 <= start <= end <= 1000000:
+        raise WorkError('AI 汇报的组成部分里行号不对')
+    return {'name': _text(item['name'], 80, '组成部分的名称'), 'what': _text(item['what'], 200, '组成部分的说明'), 'file': path,
+            'start': start, 'end': end}
+
+
 def parse_result(output):
+    """The writing AI's report: {summary, how_to_try, parts}; parts (what the module consists of, each with its file and lines) may
+    be left out by an AI that does not report them."""
     value = _between(output, RESULT_START, RESULT_END)
-    if type(value) is not dict or set(value) != {'summary', 'how_to_try'}:
+    if type(value) is not dict or not {'summary', 'how_to_try'} <= set(value) <= {'summary', 'how_to_try', 'parts'}:
         raise WorkError('AI 的汇报格式不对')
-    return {'summary': _text(value['summary'], 1000, '说明'), 'how_to_try': _text(value['how_to_try'], 1000, '试用方法')}
+    parts = value.get('parts', [])
+    if type(parts) is not list or len(parts) > 20:
+        raise WorkError('AI 汇报的组成部分格式不对')
+    return {'summary': _text(value['summary'], 1000, '说明'), 'how_to_try': _text(value['how_to_try'], 1000, '试用方法'),
+            'parts': [_part(p) for p in parts]}
 
 
 def parse_review(output, criteria_count):
@@ -380,6 +406,8 @@ class WorkLedger:
             if begun['kind'] == 'write':
                 summary = parsed['summary'] + '\n怎么试：' + parsed['how_to_try']
                 self._close_step(request_id, step_no, 'ok', summary, commit, now)
+                self.db.execute('UPDATE work_steps SET parts=? WHERE request_id=? AND step_no=?',
+                                (json.dumps(parsed['parts'], ensure_ascii=False), request_id, step_no))
                 self._module(request_id, begun['idx'], now, state='reviewing', failures=0, last_commit=commit)
                 return self._step_result(request_id, step_no)
             # a review of the module's last written version
@@ -422,6 +450,12 @@ class WorkLedger:
         names = sorted(fields)
         self.db.execute('UPDATE work_modules SET %s, updated_at=? WHERE request_id=? AND idx=?' % ', '.join(n + '=?' for n in names),
                         [fields[n] for n in names] + [now, request_id, idx])
+
+    def _parts(self, request_id, idx):
+        """What the module consists of, as its last finished write reported it (file and lines in that version)."""
+        row = self.db.execute("SELECT parts FROM work_steps WHERE request_id=? AND idx=? AND kind='write' AND outcome='ok' "
+                              "ORDER BY step_no DESC LIMIT 1", (request_id, idx)).fetchone()
+        return json.loads(row['parts']) if row and row['parts'] else []
 
     def _step_result(self, request_id, step_no):
         row = self.db.execute('SELECT * FROM work_steps WHERE request_id=? AND step_no=?', (request_id, step_no)).fetchone()
@@ -525,7 +559,8 @@ class WorkLedger:
                 'plain': STATE_WORDS[row['state']], 'done': row['state'] == 'done', 'round': row['round'], 'reason': row['reason'],
                 'problems': json.loads(row['problems']), 'working': bool(running and running['idx'] == row['idx']),
                 'dispatch': {kind: {'provider': row[kind + '_provider'], 'model': row[kind + '_model']} for kind in ('write', 'review')},
-                'reuse': source['reuse'], 'commit': row['last_commit'],
+                'reuse': source['reuse'], 'commit': row['last_commit'], 'planned': source['parts'],
+                'parts': self._parts(request_id, row['idx']),
                 'criteria': [{'index': n, 'text': c['text'], 'check': c['check'],
                               **({k: checks[n][k] for k in ('result', 'evidence', 'decided_by', 'reason')} if n in checks else
                                  {'result': None, 'evidence': None, 'decided_by': None, 'reason': None})}
