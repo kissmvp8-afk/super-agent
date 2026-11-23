@@ -1,0 +1,94 @@
+{
+  "name": "super-agent-desktop",
+  "version": "0.3.0",
+  "private": true,
+  "description": "Super Agent 桌面软件：用大白话提需求，规划、开发、验收都在软件里完成。",
+  "main": "src/main.js",
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test \"test/*.test.js\"",
+    "e2e": "node test/e2e.js",
+    "dist:win": "node build/fetch-runtimes.js && electron-builder --win --publish never",
+    "dist:mac": "electron-builder --mac --publish never"
+  },
+  "dependencies": {
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/xterm": "6.0.0",
+    "node-pty": "1.1.0"
+  },
+  "devDependencies": {
+    "electron": "45.2.3",
+    "electron-builder": "26.18.0",
+    "playwright": "1.65.0"
+  },
+  "allowScripts": {
+    "node-pty@1.1.0": true
+  },
+  "author": "kissmvp8-afk",
+  "build": {
+    "appId": "dev.superagent.desktop",
+    "productName": "Super Agent",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build/resources"
+    },
+    "files": [
+      "src/**",
+      "package.json"
+    ],
+    "asarUnpack": [
+      "node_modules/node-pty/**"
+    ],
+    "extraResources": [
+      {
+        "from": "../super_agent",
+        "to": "backend/super_agent",
+        "filter": [
+          "**/*.py",
+          "!**/__pycache__/**"
+        ]
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "SuperAgent-Setup-${version}.${ext}",
+      "extraResources": [
+        {
+          "from": "build/runtimes",
+          "to": "runtimes"
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowElevation": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Super Agent"
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg"
+        }
+      ],
+      "category": "public.app-category.developer-tools",
+      "artifactName": "SuperAgent-${version}-mac-${arch}.${ext}",
+      "identity": null,
+      "hardenedRuntime": false
+    }
+  }
+}

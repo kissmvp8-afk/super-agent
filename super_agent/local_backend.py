@@ -1,0 +1,241 @@
+"""The desktop app's backend: JSON lines over the stdio pipes of the app process that started it (docs/desktop.md).
+
+    python -m super_agent.local_backend --data-dir DIR
+
+One request per line on stdin, {"id": <int>, "method": <name>, "params": {...}}; one reply per line on stdout, {"id": ..., "result": ...}
+or {"id": ..., "error": {"message": <plain Chinese>}}. Nothing else is ever written to stdout. There is no port, socket or file to
+send requests to, so only the process holding the pipes (the desktop app) can make a request. The backend exits when stdin closes.
+
+Methods (all of them record or read; none runs an AI, claims, sends or writes a control document; the app runs the AI programs):
+    hello                          -> {"version", "data_dir"}
+    status                         -> the control state in plain words (always paused while the code gates are off)
+    request.submit {folder, text}  -> records one development request as pending in the command inbox
+    request.list   {folder}        -> the requests of that project folder, oldest first, each with its outline status
+    team.prompt    {text}                                  -> the prompt for the planning AI to split the user's own agent prompts
+    team.parse     {output}                                -> its answer as role drafts (plan / write / review / act / check)
+    outline.state  {folder, request}                      -> latest outline version, version count, second opinion, approval
+    outline.prompt {folder, request, kind, agents, candidates[, roles, plan_role, note]} -> the prompt for the planning AI (kind:
+                                                     draft, revise, critique); agents: the AIs it may hand modules to; candidates:
+                                                     modules to reuse; roles: the user's roles it may give modules; plan_role: the
+                                                     user's role for planning itself
+    outline.store  {folder, request, kind, provider, output, agents, candidates[, roles]} -> parse the AI's answer (checked
+                                                     against the same lists); a new version, or a second opinion
+    outline.edit   {folder, request, outline}             -> the user's own edit as a new version
+    outline.approve {folder, request, version, digest}    -> freeze exactly that version (docs/desktop-planning-design.md)
+    work.state  {folder, request}           -> the modules, their steps and acceptance, the grant (super_agent/local_work.py)
+    work.start  {folder, request}           -> a 2-hour grant bound to the approved outline (the app asks the person first); the
+                                               first one also records who does each module, as the outline says
+    work.stop   {folder, request, reason}   -> end the grant; a running step may finish
+    work.next   {folder, request}           -> begin the next step under the grant (with its prompt and dispatched model), or why not
+    work.finish {folder, request, step, outcome[, output, commit, files, message]} -> the result of a step
+    work.decide {folder, request, module, criterion, passed[, reason]}      -> the user's own acceptance of one criterion
+    work.retry  {folder, request, module[, note]}                          -> try a module that needs the user again
+    work.abandon {folder, request}          -> steps whose program is gone are recorded as stopped
+    work.applied {folder, request, files}   -> the finished work was copied into the project folder
+"""
+import argparse
+import json
+import sys
+
+from . import __version__
+from . import local_planner
+from .local_channel import LocalChannel, LocalChannelError
+from .local_work import WorkLedger
+from .outline_plans import MAX_ROLES, OutlineError, OutlineLedger
+
+MAX_LINE = 256 * 1024
+GENERIC_ERROR = '出了点问题，请重试；如果一直这样，请重启软件'
+
+
+def handle(channel, request):
+    """One request (already parsed) -> the reply dict."""
+    if type(request) is not dict or type(request.get('id')) is not int or type(request.get('method')) is not str:
+        return {'id': None, 'error': {'message': '请求格式不对'}}
+    ident, method, params = request['id'], request['method'], request.get('params', {})
+    if type(params) is not dict:
+        return {'id': ident, 'error': {'message': '请求格式不对'}}
+    try:
+        if method == 'hello':
+            result = {'version': __version__, 'data_dir': str(channel.data_dir)}
+        elif method == 'status':
+            result = channel.status()
+        elif method == 'request.submit':
+            result = channel.submit(params.get('folder'), params.get('text'))
+        elif method == 'request.list':
+            result = channel.requests(params.get('folder'))
+            with _ledger(channel) as ledger:
+                for item in result:
+                    latest = ledger.version(item['id'])
+                    item['outline'] = {'versions': latest['version'] if latest else 0, 'approved': ledger.approval(item['id']) is not None}
+            with _ledger(channel, WorkLedger, 'work.sqlite') as work:
+                for item in result:
+                    item['work'] = work.summary(item['id'])
+        elif method == 'team.prompt':   # importing a team of agent prompts: the prompt for the planning AI (docs/desktop-roles.md)
+            result = {'prompt': local_planner.team_prompt(params.get('text'))}
+        elif method == 'team.parse':    # ... and its answer, checked; nothing is saved (the user confirms in the app)
+            result = {'roles': local_planner.parse_team(params.get('output'))}
+        elif method.startswith('outline.'):
+            result = _outline(channel, method, params)
+        elif method.startswith('work.'):
+            result = _work(channel, method, params)
+        else:
+            return {'id': ident, 'error': {'message': '不支持的操作'}}
+    except (LocalChannelError, OutlineError) as error:
+        return {'id': ident, 'error': {'message': str(error)}}
+    except Exception as error:   # never a traceback or private text on stdout; the type only, on stderr
+        print('local_backend: %s in %s' % (type(error).__name__, method), file=sys.stderr, flush=True)
+        return {'id': ident, 'error': {'message': GENERIC_ERROR}}
+    return {'id': ident, 'result': result}
+
+
+class _ledger:
+    """A ledger next to the inbox (outlines.sqlite, work.sqlite), opened per request (one connection per call; SQLite serializes writers)."""
+
+    def __init__(self, channel, kind=OutlineLedger, name='outlines.sqlite'):
+        self.ledger = kind(channel.data_dir / name)
+
+    def __enter__(self):
+        return self.ledger
+
+    def __exit__(self, *exc):
+        self.ledger.close()
+
+
+def _offered(params, outline=None):
+    """The user's roles offered to the planning AI (params 'roles'), plus, when revising, the copies in the current outline (a role
+    the user has since changed or deleted stays usable for the modules that already have it)."""
+    offered = local_planner.offered_roles(params.get('roles'))
+    ids = {r['id'] for r in offered}
+    kept = [r for r in (outline or {}).get('roles', []) if r['id'] not in ids]
+    if len(offered) + len(kept) > MAX_ROLES:
+        raise OutlineError('角色太多了（最多 %d 个）' % MAX_ROLES)
+    return offered + kept
+
+
+def _outline(channel, method, params):
+    folder = params.get('folder')
+    request = channel.request(folder, params.get('request'))
+    with _ledger(channel) as ledger:
+        if method == 'outline.state':
+            return ledger.summary(request['id'])
+        if method == 'outline.prompt':
+            kind = params.get('kind')
+            if kind == 'draft':
+                agents, candidates = local_planner.context(params.get('agents'), params.get('candidates'))
+                return {'prompt': local_planner.draft_prompt(request['text'], folder, agents, candidates, _offered(params),
+                                                             local_planner.planning_role(params.get('plan_role')))}
+            latest = ledger.version(request['id'])
+            if latest is None:
+                raise OutlineError('还没有大纲')
+            if kind == 'revise':
+                note = params.get('note') or ''
+                if type(note) is not str or len(note) > 2000:
+                    raise OutlineError('补充的话太长了（最多 2000 个字）')
+                agents, candidates = local_planner.context(params.get('agents'), params.get('candidates'))
+                return {'prompt': local_planner.revise_prompt(request['text'], folder, latest['outline'], agents, candidates, note,
+                                                              _offered(params, latest['outline']),
+                                                              local_planner.planning_role(params.get('plan_role'))),
+                        'version': latest['version']}
+            if kind == 'critique':
+                return {'prompt': local_planner.critique_prompt(request['text'], latest['outline']), 'version': latest['version']}
+            raise OutlineError('不支持的操作')
+        if method == 'outline.store':
+            kind, provider, output = params.get('kind'), params.get('provider'), params.get('output')
+            if type(provider) is not str or not provider or len(provider) > 32:
+                raise OutlineError('不支持的操作')
+            if kind in ('draft', 'revise'):
+                agents, candidates = local_planner.context(params.get('agents'), params.get('candidates'))
+                latest = ledger.version(request['id']) if kind == 'revise' else None
+                offered = _offered(params, latest['outline'] if latest else None)
+                outline = local_planner.check_against(local_planner.parse_outline(output, offered), agents, candidates)
+                return ledger.add_version(request['id'], outline, author='ai', provider=provider)
+            if kind == 'critique':
+                version = params.get('version')
+                if type(version) is not int:
+                    raise OutlineError('不支持的操作')
+                return ledger.add_critique(request['id'], version, local_planner.parse_suggestions(output), provider=provider)
+            raise OutlineError('不支持的操作')
+        if method == 'outline.edit':
+            return ledger.add_version(request['id'], params.get('outline'), author='user')
+        if method == 'outline.approve':
+            version, digest = params.get('version'), params.get('digest')
+            if type(version) is not int or type(digest) is not str:
+                raise OutlineError('不支持的操作')
+            return ledger.approve(request['id'], version, digest)
+    raise OutlineError('不支持的操作')
+
+
+def _int(value):
+    if type(value) is not int:
+        raise OutlineError('不支持的操作')
+    return value
+
+
+def _work(channel, method, params):
+    request = channel.request(params.get('folder'), params.get('request'))
+    rid = request['id']
+    if method == 'work.start':
+        with _ledger(channel) as outlines:
+            approval = outlines.approval(rid)
+            if approval is None:
+                raise OutlineError('请先确认大纲')
+            version = outlines.version(rid, approval['version'])
+        with _ledger(channel, WorkLedger, 'work.sqlite') as work:
+            return work.start(rid, approval, version['outline'])
+    with _ledger(channel, WorkLedger, 'work.sqlite') as work:
+        if method == 'work.state':
+            return work.state(rid)
+        if method == 'work.stop':
+            return work.stop(rid, reason=params.get('reason', 'stopped'))
+        if method == 'work.next':
+            return work.next(rid, request['text'])
+        if method == 'work.finish':
+            return work.finish(rid, _int(params.get('step')), params.get('outcome'), output=params.get('output'),
+                               commit=params.get('commit'), files=params.get('files'), message=params.get('message'))
+        if method == 'work.decide':
+            return work.decide(rid, _int(params.get('module')), _int(params.get('criterion')), params.get('passed'), params.get('reason'))
+        if method == 'work.retry':
+            return work.retry(rid, _int(params.get('module')), note=params.get('note'))
+        if method == 'work.abandon':
+            return work.abandon_running(rid)
+        if method == 'work.applied':
+            return work.applied(rid, params.get('files'))
+    raise OutlineError('不支持的操作')
+
+
+def serve(channel, stdin, stdout):
+    while True:
+        line = stdin.readline(MAX_LINE + 1)
+        if not line:
+            return 0
+        if len(line) > MAX_LINE:
+            reply = {'id': None, 'error': {'message': '内容太长了'}}
+            while line and not line.endswith('\n'):   # discard the rest of the over-long line
+                line = stdin.readline(MAX_LINE + 1)
+        elif not line.strip():
+            continue
+        else:
+            try:
+                reply = handle(channel, json.loads(line))
+            except ValueError:
+                reply = {'id': None, 'error': {'message': '请求格式不对'}}
+        stdout.write(json.dumps(reply, ensure_ascii=False) + '\n')
+        stdout.flush()
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    parser.add_argument('--data-dir', required=True)
+    arguments = parser.parse_args(argv)
+    try:
+        channel = LocalChannel(arguments.data_dir)
+    except LocalChannelError as error:
+        print('local_backend: ' + str(error), file=sys.stderr)
+        return 2
+    stdin = open(sys.stdin.fileno(), 'r', encoding='utf-8', errors='replace', newline='\n', closefd=False)
+    stdout = open(sys.stdout.fileno(), 'w', encoding='utf-8', newline='\n', closefd=False)
+    return serve(channel, stdin, stdout)
+
+
+if __name__ == '__main__':
+    sys.exit(main())

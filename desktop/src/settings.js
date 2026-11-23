@@ -1,0 +1,84 @@
+'use strict';
+// The app's own small settings file (in the app's user-data folder, never in a project): the project folder, which AI services the
+// user has, which ones they said they signed in to, who does the planning, and which of the user's own roles (custom-roles.js) the
+// planning follows. Never a credential (keys live in secrets.js).
+// Who does each module, with which model, is written in the outline by the planning AI (docs/desktop-planning-design.md).
+
+const fs = require('node:fs');
+const path = require('node:path');
+
+const PROVIDER_IDS = new Set(['claude', 'codex', 'gemini', 'kimi', 'grok', 'deepseek', 'glm']);
+const ROLE_IDS = ['plan', 'write', 'review', 'ui'];
+const CUSTOM_ROLE_ID = /^r-[0-9a-f]{16}$/;
+class Settings {
+  constructor(file) {
+    this.file = file;
+    this.value = load(file);
+  }
+
+  get project() { return this.value.project; }
+
+  setProject(folder) {
+    this.value.project = folder;
+    this._save();
+  }
+
+  get available() { return [...this.value.available]; }
+
+  setAvailable(ids) {
+    if (!Array.isArray(ids) || ids.some(id => !PROVIDER_IDS.has(id))) throw new Error('unknown provider');
+    this.value.available = [...PROVIDER_IDS].filter(id => ids.includes(id));
+    for (const r of ROLE_IDS) if (this.value.roles[r] && !this.value.available.includes(this.value.roles[r])) this.value.roles[r] = null;
+    this._save();
+  }
+
+  connected(id) { return this.value.connected[id] === true; }
+
+  setConnected(id, yes) {
+    if (!PROVIDER_IDS.has(id)) throw new Error('unknown provider');
+    this.value.connected[id] = yes === true;
+    this._save();
+  }
+
+  get roles() { return { ...this.value.roles }; }
+
+  setRole(roleId, providerId) {
+    if (!ROLE_IDS.includes(roleId)) throw new Error('unknown role');
+    if (providerId !== null && !this.value.available.includes(providerId)) throw new Error('unknown provider');
+    this.value.roles[roleId] = providerId;
+    this._save();
+  }
+
+  get planRole() { return this.value.planRole; }
+
+  setPlanRole(id) {
+    if (id !== null && (typeof id !== 'string' || !CUSTOM_ROLE_ID.test(id))) throw new Error('unknown role');
+    this.value.planRole = id;
+    this._save();
+  }
+
+  _save() {
+    fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
+    const temporary = this.file + '.new';
+    fs.writeFileSync(temporary, JSON.stringify(this.value, null, 2), { mode: 0o600 });
+    fs.renameSync(temporary, this.file);
+  }
+}
+
+function load(file) {
+  let raw = {};
+  try { raw = JSON.parse(fs.readFileSync(file, 'utf8')) || {}; } catch { raw = {}; }
+  const project = typeof raw.project === 'string' && path.isAbsolute(raw.project) ? raw.project : null;
+  const available = Array.isArray(raw.available) ? [...PROVIDER_IDS].filter(id => raw.available.includes(id)) : [];
+  const connected = {};
+  for (const id of PROVIDER_IDS) if (raw.connected && raw.connected[id] === true) connected[id] = true;
+  const roles = {};
+  for (const r of ROLE_IDS) {
+    const chosen = raw.roles && raw.roles[r];
+    roles[r] = typeof chosen === 'string' && available.includes(chosen) ? chosen : null;
+  }
+  const planRole = typeof raw.planRole === 'string' && CUSTOM_ROLE_ID.test(raw.planRole) ? raw.planRole : null;
+  return { project, available, connected, roles, planRole };
+}
+
+module.exports = { Settings, ROLE_IDS };

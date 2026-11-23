@@ -1,0 +1,71 @@
+# desktop (the Super Agent desktop app)
+
+## Responsibility
+
+A plain, minimal desktop app for people who are not developers:
+
+* choose a project folder;
+* say what you want in everyday words;
+* tell it which AI services you have (Claude, ChatGPT/Codex, Gemini, Kimi, Grok, DeepSeek, GLM), connect them (sign in to the vendor's
+  own program in a terminal inside the app, or paste an API key that goes to the system keychain), and choose who writes code, who
+  checks it and who looks at the screens, with a recommendation for each, and which model each one uses for "普通" and "难" modules;
+* plan a request into an outline, approve it, and let the AIs build it module by module in the app's own work copy, checking and
+  accepting each module against the outline (a tree shows progress: done green, not done yellow); put the result into the project
+  folder at the end, after a second confirmation.
+
+It replaces Lark as the way the owner talks to Super Agent (`docs/desktop.md`). It does not change any existing module. Requests go
+into the existing command inbox through the new local channel (`super_agent/local_channel.py`); the server side stays on HOLD and
+nothing is taken from that inbox. The app's own work is governed by its own start approval (2 hours, one request, bound to the
+approved outline: `super_agent/local_work.py`, `docs/desktop-local-approval-design.md`), given only through a native dialog.
+
+## Files
+
+| File | What it does |
+| --- | --- |
+| `src/main.js` | the main process: the window (sandboxed, no Node, no navigation, no new windows, no permissions), the list of actions the page may call (each checked), wiring |
+| `src/preload.js` | the only API the page gets (`window.superAgent`) |
+| `src/providers.js` | the 7 AI services (5 sign in to their own program, DeepSeek and GLM use an API key through OpenCode), the 3 jobs, the recommendation rule (`docs/desktop-model-recommendations.md`), detection and launches |
+| `src/planner.js` | runs an AI's own program non-interactively, to plan (a new empty temporary folder), write (the work copy) or check (a throwaway copy of one version): constant command lines plus a checked model name, the prompt only through stdin or a task file, only that provider's key, bounded output, time limit, cancel (with everything it started) |
+| `src/workspace.js` | the work copy of a project per request: copied without .git, dependencies or links; git's records kept outside it; versions; snapshots for checking; applying to the project with conflict check and backups |
+| `src/worker.js` | works through an approved outline: asks the backend's work ledger before every step, runs the write or check, records the result; stop and kill |
+| `src/secrets.js` | API keys, encrypted with Electron safeStorage (system keychain); refused where no real keychain exists; never returned to the page |
+| `src/terminals.js` | the in-app terminals (node-pty): fixed launches only, bounded input, at most 6, all closed on exit |
+| `src/backend.js` | the Python backend (`python -m super_agent.local_backend`) over stdio pipes: no port; a broken pipe fails requests instead of crashing the app |
+| `src/settings.js` | the app's own settings: the project folder, the chosen services, sign-in marks and who plans; never a credential |
+| `src/library.js` | the module library: yours (this computer, every accepted module) and the public one (the owner's GitHub repository, read only, every file checked against its sha256); search for planning; packages from the work copy |
+| `src/usage.js` | what the app used of each AI (counts and times per provider, model and purpose; never content), and where each vendor's own quota can be read |
+| `src/share.js` | sharing a module or a role: desensitize (automatic, the checking AI, automatic again), preview, upload as a pull request with GitHub's own program `gh` |
+| `src/custom-roles.js` | the user's own roles (docs/desktop-roles.md): requirements for planning, writing or checking, optionally a fixed AI; kept on this computer; import and export as a small `.md` file |
+| `src/renderer/` | the page: welcome, conversation, the outline (plan, edit, revise, second opinion, approve), the "AI 助手" drawer with its terminal |
+
+## Entry points
+
+    cd desktop
+    npm ci            # Node 24; installs Electron, xterm, node-pty (its install script is allowed by name and version in package.json)
+    npm start         # needs Python 3.10+ on PATH (or SUPER_AGENT_PYTHON)
+
+## Windows installer
+
+    npm run dist:win     # on Windows: fetch the pinned runtimes (build/runtimes.json), then build dist/SuperAgent-Setup-<version>.exe
+
+The installer carries its own Python, Node.js (with npm) and Git (docs/desktop-installer.md); the installed app uses only those.
+Letting an AI assistant install it from the repository: `docs/install-for-agents.md`. Flow charts of how it runs: `docs/desktop-flow.md`.
+`test/installed.js "<path to Super Agent.exe>"` checks an installed app (CI job `desktop-installer`).
+
+## Switches
+
+* `SUPER_AGENT_PYTHON`: the Python to run the backend with (default: `python3`/`python`; `py -3` on Windows).
+* `SUPER_AGENT_USER_DATA`: a different folder for the app's data and settings (tests, portable use).
+* `SUPER_AGENT_OFFLINE=1`: never download the public module library; use only what is cached (tests).
+
+Network: the app itself only downloads the public module library's index and modules (GET, raw.githubusercontent.com, at most once
+an hour, every module checked against its sha256). Everything else that talks to the network is a program the user signed in to: the
+AIs' own programs, and `gh` when the user shares a module.
+
+There is no switch that starts work: only the native dialogs do (see the local approval design). Work needs Git on the computer.
+
+## Tests
+
+    npm test                       # main-process modules, real terminals, work copies, the real Python backend (Linux, macOS, Windows)
+    xvfb-run -a node test/e2e.js   # the real window, driven by Playwright, with fake assistant programs (Linux; plain `node` on macOS)
+    python -m unittest tests.test_local_backend tests.test_outline_plans tests.test_local_work   # the Python side (repository root)

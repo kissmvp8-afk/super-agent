@@ -1,0 +1,182 @@
+"""The desktop app's local channel and stdio backend (docs/desktop.md). Synthetic data in temporary directories only."""
+import io
+import json
+import os
+from pathlib import Path
+import socket
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+from super_agent.command_inbox import CommandError, Source
+from super_agent.local_backend import MAX_LINE, handle, serve
+from super_agent.local_channel import (APP_ID, TENANT, LocalChannel, LocalChannelError, LocalEnvelope, LocalVerifier,
+                                       project_key)
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.addCleanup(os.umask, os.umask(0o077))
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.data = self.root / 'data'
+        self.project = self.root / 'my-project'
+        self.project.mkdir()
+        self.other = self.root / 'other-project'
+        self.other.mkdir()
+        self.channel = LocalChannel(str(self.data))
+
+
+class VerifierTests(Base):
+    def test_only_an_envelope_issued_here_is_accepted_and_only_once(self):
+        verifier = LocalVerifier()
+        source = Source(TENANT, APP_ID, 'p-x', 'owner')
+        envelope = verifier.issue(source, '做一个记账小程序')
+        intent = verifier.verify(envelope)
+        self.assertEqual((intent.source, intent.text), (source, '做一个记账小程序'))
+        with self.assertRaises(CommandError):
+            verifier.verify(envelope)   # consumed
+        forged = LocalEnvelope(source, 'local-forged', '伪造的需求')
+        for attempt in (forged, {'source': source, 'text': 'x', 'verified': True}, None, 'text'):
+            with self.subTest(attempt=type(attempt).__name__), self.assertRaises(CommandError):
+                verifier.verify(attempt)
+
+    def test_a_forged_envelope_cannot_enter_the_inbox(self):
+        from super_agent.command_inbox import CommandInbox
+        source = self.channel.source(str(self.project))
+        inbox = CommandInbox(self.channel.inbox_path, verifier=self.channel.verifier, allowed_sources=[source])
+        self.addCleanup(inbox.close)
+        with self.assertRaises(CommandError):
+            inbox.receive(LocalEnvelope(source, 'local-forged', '伪造'))
+        self.assertEqual(self.channel.requests(str(self.project)), [])
+
+
+class ChannelTests(Base):
+    def test_a_request_is_recorded_as_pending_and_listed_per_project(self):
+        first = self.channel.submit(str(self.project), '帮我做一个记账小程序')
+        self.channel.submit(str(self.project), '再加一个导出 Excel 的功能')
+        self.channel.submit(str(self.other), '别的项目的需求')
+        self.assertEqual((first['state'], first['plain']), ('pending', '已记下'))
+        mine = self.channel.requests(str(self.project))
+        self.assertEqual([r['text'] for r in mine], ['帮我做一个记账小程序', '再加一个导出 Excel 的功能'])
+        self.assertEqual([r['text'] for r in self.channel.requests(str(self.other))], ['别的项目的需求'])
+        self.assertEqual(project_key(str(self.project)), project_key(str(self.project) + '/./'))   # one key per folder
+
+    def test_the_same_words_twice_are_two_requests(self):
+        a = self.channel.submit(str(self.project), '同样的话')
+        b = self.channel.submit(str(self.project), '同样的话')
+        self.assertNotEqual(a['id'], b['id'])
+
+    def test_bad_input_is_refused_in_plain_words(self):
+        cases = [(str(self.project), ''), (str(self.project), '   '), (str(self.project), 'x' * 20001), (str(self.project), None),
+                 (str(self.root / 'gone'), '需求'), ('', '需求'), (None, '需求')]
+        for folder, text in cases:
+            with self.subTest(folder=folder, text=str(text)[:10]), self.assertRaises(LocalChannelError):
+                self.channel.submit(folder, text)
+        self.assertEqual(self.channel.requests(str(self.project)), [])
+
+    def test_nothing_is_claimed_handed_off_or_written_to_control(self):
+        self.channel.submit(str(self.project), '需求')
+        status = self.channel.status()
+        self.assertTrue(status['paused'])
+        self.assertIn('同意开工后，AI 才会动手', status['plain'])
+        self.assertEqual(status['state'], 'invalid')   # no control document: fail closed
+        self.assertFalse(self.channel.control_dir.exists())
+        self.assertEqual(sorted(p.name for p in self.data.iterdir()), ['command-inbox.sqlite'])
+        with sqlite3.connect(self.channel.inbox_path) as db:
+            self.assertEqual(db.execute('SELECT state, count(*) FROM command_intents GROUP BY state').fetchall(), [('pending', 1)])
+            self.assertEqual(db.execute('SELECT count(*) FROM delivery_outbox').fetchone()[0], 0)
+
+    def test_a_hold_document_is_reported_and_still_paused(self):
+        sys.path.insert(0, str(ROOT / 'tests'))
+        from run_control import HOLD, write_control
+        self.channel.control_dir.mkdir(mode=0o700)
+        write_control(self.channel.control_dir, HOLD)
+        self.assertEqual((self.channel.status()['state'], self.channel.status()['paused']), ('hold', True))
+
+    @unittest.skipUnless(os.name == 'posix', 'permission bits')
+    def test_a_shared_or_linked_data_directory_is_refused(self):
+        shared = self.root / 'shared'
+        shared.mkdir(mode=0o755)
+        os.chmod(shared, 0o755)
+        with self.assertRaises(LocalChannelError):
+            LocalChannel(str(shared))
+        link = self.root / 'link'
+        link.symlink_to(self.data)
+        with self.assertRaises(LocalChannelError):
+            LocalChannel(str(link))
+        with self.assertRaises(LocalChannelError):
+            LocalChannel('relative/data')
+
+
+class ProtocolTests(Base):
+    def run_lines(self, lines):
+        out = io.StringIO()
+        serve(self.channel, io.StringIO(''.join(line + '\n' for line in lines)), out)
+        return [json.loads(line) for line in out.getvalue().splitlines()]
+
+    def test_requests_and_replies(self):
+        folder = str(self.project)
+        replies = self.run_lines([
+            json.dumps({'id': 1, 'method': 'hello'}),
+            json.dumps({'id': 2, 'method': 'request.submit', 'params': {'folder': folder, 'text': '做一个网站'}}),
+            json.dumps({'id': 3, 'method': 'request.list', 'params': {'folder': folder}}),
+            json.dumps({'id': 4, 'method': 'status'}),
+            json.dumps({'id': 5, 'method': 'request.submit', 'params': {'folder': folder, 'text': ''}}),
+            json.dumps({'id': 6, 'method': 'planning.claim'}),
+            'not json',
+            json.dumps({'id': 'x', 'method': 'hello'}),
+            '',
+        ])
+        self.assertEqual([r['id'] for r in replies], [1, 2, 3, 4, 5, 6, None, None])
+        self.assertEqual(replies[1]['result']['state'], 'pending')
+        self.assertEqual([r['text'] for r in replies[2]['result']], ['做一个网站'])
+        self.assertTrue(replies[3]['result']['paused'])
+        self.assertEqual(replies[4]['error']['message'], '请先写下你想做什么')
+        self.assertEqual(replies[5]['error']['message'], '不支持的操作')
+
+    def test_an_over_long_line_is_refused_and_the_next_one_still_works(self):
+        replies = self.run_lines(['x' * (MAX_LINE + 10), json.dumps({'id': 7, 'method': 'hello'})])
+        self.assertEqual((replies[0]['error']['message'], replies[1]['id']), ('内容太长了', 7))
+
+    def test_an_unexpected_error_shows_a_generic_message_and_no_details(self):
+        with mock.patch.object(LocalChannel, 'requests', side_effect=RuntimeError('private detail')), \
+                mock.patch('sys.stderr', new_callable=io.StringIO) as err:
+            reply = handle(self.channel, {'id': 1, 'method': 'request.list', 'params': {'folder': str(self.project)}})
+        self.assertNotIn('private detail', json.dumps(reply, ensure_ascii=False) + err.getvalue())
+        self.assertIn('请重试', reply['error']['message'])
+
+    def test_no_network_is_used(self):
+        def refuse(*args, **kwargs):
+            raise AssertionError('network used')
+        with mock.patch.object(socket.socket, 'connect', refuse):
+            self.run_lines([json.dumps({'id': 1, 'method': 'request.submit', 'params': {'folder': str(self.project), 'text': '需求'}}),
+                            json.dumps({'id': 2, 'method': 'status'})])
+
+    def test_the_real_process_speaks_json_lines_only_and_exits_when_stdin_closes(self):
+        process = subprocess.run(
+            [sys.executable, '-m', 'super_agent.local_backend', '--data-dir', str(self.root / 'proc-data')],
+            input=json.dumps({'id': 1, 'method': 'request.submit', 'params': {'folder': str(self.project), 'text': '中文需求 ✓'}}) + '\n'
+                  + json.dumps({'id': 2, 'method': 'request.list', 'params': {'folder': str(self.project)}}) + '\n',
+            capture_output=True, text=True, encoding='utf-8', timeout=60, cwd=str(ROOT),
+            env=dict(os.environ, PYTHONPATH=str(ROOT), PYTHONDONTWRITEBYTECODE='1'))
+        self.assertEqual(process.returncode, 0, process.stderr)
+        replies = [json.loads(line) for line in process.stdout.splitlines()]
+        self.assertEqual([r['id'] for r in replies], [1, 2])
+        self.assertEqual(replies[1]['result'][0]['text'], '中文需求 ✓')
+
+    def test_a_relative_data_directory_is_a_startup_error(self):
+        process = subprocess.run([sys.executable, '-m', 'super_agent.local_backend', '--data-dir', 'relative'], input='',
+                                 capture_output=True, text=True, timeout=60, cwd=str(self.root),
+                                 env=dict(os.environ, PYTHONPATH=str(ROOT)))
+        self.assertEqual((process.returncode, process.stdout), (2, ''))
+
+
+if __name__ == '__main__':
+    unittest.main()

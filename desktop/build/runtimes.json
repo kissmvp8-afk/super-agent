@@ -1,0 +1,22 @@
+{
+  "comment": "What the Windows installer carries (docs/desktop-installer.md). Each file is downloaded from its official source and must match its pinned sha256 before it is used; git's is also checked, on every build, against the SHA-256 list Git for Windows publishes in its release notes (published).",
+  "python": {
+    "version": "3.12.10",
+    "source": "NuGet package 'python' by the Python Software Foundation (the official no-installer Windows build); sha256 checked against NuGet's published SHA-512 when pinned",
+    "url": "https://api.nuget.org/v3-flatcontainer/python/3.12.10/python.3.12.10.nupkg",
+    "sha256": "0eb85c2dfccccf1b17352de4c397f69194035b7d37149eacc16f1147d93de3b8"
+  },
+  "node": {
+    "version": "24.22.3",
+    "source": "nodejs.org, sha256 from its SHASUMS256.txt",
+    "url": "https://nodejs.org/dist/v24.22.3/node-v24.22.3-win-x64.zip",
+    "sha256": "e612af99f626ab415ea225af6bce5c971feb448cb5cae250bb1c3fa50c5f7d9f"
+  },
+  "git": {
+    "version": "2.56.1",
+    "source": "Git for Windows, PortableGit (includes Git Bash, which Claude Code and Kimi Code need on Windows)",
+    "url": "https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.1/PortableGit-2.56.1-64-bit.7z.exe",
+    "sha256": "9dd04a608ceb5f6ab32a73709e0ecb159d211da71b697c45ff81f6dd0c6b49c7",
+    "published": "https://api.github.com/repos/git-for-windows/git/releases/tags/v2.56.1.windows.1"
+  }
+}

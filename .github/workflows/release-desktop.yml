@@ -1,0 +1,76 @@
+name: Release desktop installer
+
+# Publishes the Windows installer as a GitHub pre-release (docs/desktop-installer.md). It runs only when a branch named
+# release/desktop-<version> is pushed, and only by people who can push branches here. The version must match desktop/package.json.
+# It builds the installer from that commit, runs the same install-and-start check as CI, and only then creates the release
+# (tag desktop-v<version> on that commit, with a sha256 file). It deploys nothing and touches no server.
+
+on:
+  push:
+    branches: ['release/desktop-*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-desktop-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    permissions:
+      contents: write   # only to create the release and its tag
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
+        with:
+          node-version: '24'
+      - name: Check the version matches the branch name
+        shell: pwsh
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $expected = "release/desktop-$version"
+          if ($env:GITHUB_REF_NAME -ne $expected) { throw "branch $env:GITHUB_REF_NAME does not match package.json version (expected $expected)" }
+      - name: Install locked dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Fetch the runtimes it carries (each checked against its pinned sha256)
+        run: node build/fetch-runtimes.js
+      - name: Build the installer
+        run: npx electron-builder --win --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - name: Install it (per user, silently)
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem dist -Filter 'SuperAgent-Setup-*.exe' | Select-Object -First 1
+          Start-Process -Wait -FilePath $setup.FullName -ArgumentList '/S', "/D=$env:RUNNER_TEMP\SuperAgent"
+      - name: Check the installed app (only what it carries)
+        shell: pwsh
+        run: node test/installed.js "$env:RUNNER_TEMP\SuperAgent\Super Agent.exe"
+      - name: Create the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $setup = Get-ChildItem dist -Filter 'SuperAgent-Setup-*.exe' | Select-Object -First 1
+          $hash = (Get-FileHash $setup.FullName -Algorithm SHA256).Hash.ToLower()
+          "$hash  $($setup.Name)" | Set-Content -Encoding ascii "dist/$($setup.Name).sha256"
+          $notes = @"
+          Super Agent desktop app $version for Windows (pre-release, built by CI from commit $env:GITHUB_SHA).
+
+          Double-click the installer; no administrator rights needed. It carries its own Python, Node.js and Git.
+          It is not code-signed, so Windows may say "Unknown publisher": click "More info", then "Run anyway".
+          sha256 of the installer: $hash
+
+          Other systems and an AI-assistant install guide: docs/install-for-agents.md
+          "@
+          gh release create "desktop-v$version" "dist/$($setup.Name)" "dist/$($setup.Name).sha256" `
+            --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --title "Super Agent desktop $version (Windows)" --notes $notes

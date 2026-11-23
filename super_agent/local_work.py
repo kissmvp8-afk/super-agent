@@ -1,0 +1,779 @@
+"""The desktop app's work on an approved outline: the start approval, module by module development, review and acceptance
+(docs/desktop-planning-design.md steps 4-6, docs/desktop-local-approval-design.md).
+
+This is the ledger and the rules; the app runs the AI programs. Nothing here runs a program, claims a command, sends a message or
+writes a control document: the server's HOLD/RUN control (super_agent/planning_hold.py) is not touched and keeps every server entry
+paused. The app's own work is governed by the grants below, which only the app's main process can create, and only after the person
+at the computer confirmed a native dialog.
+
+Rules (all enforced here, in one SQLite transaction each):
+  * a grant names one request and the fingerprint of its approved outline; it lasts at most WINDOW_SECONDS (2 hours); after that the
+    app asks again; stopping ends it at once;
+  * a step (one run of an AI) can only BEGIN under a live grant; a step that began is allowed to finish after a stop or expiry
+    ("finish the current step, then stop"); a step the app could not finish (killed, the app closed, a crash) is recorded as stopped
+    and the module goes back to where it was, so nothing half-done counts;
+  * who does each module (which provider and which model writes it, which checks it) is written in the outline (the planning AI
+    hands the modules out among the AIs the user has; the user may change it) and frozen with it; every step of that module goes to
+    exactly that model;
+  * per module: write (the writing AI changes the work copy) -> the module's extra jobs that act, one after another (they may change
+    the module's files too) -> review (the checking AI reads a fixed copy of that exact version and judges every acceptance criterion
+    with evidence) -> the module's extra jobs that check (read only) -> changes found by any check go back to write, at most
+    MAX_ROUNDS rounds -> criteria the outline marks "screenshot" or "person" wait for the user's pass / fail; a fail goes back to
+    write with the user's reason. Where a module is within that order is its state and `phase` (waiting: 0 = the writer, n = the n-th
+    acting extra job; reviewing: 0 = the checker, n = the n-th checking extra job);
+  * the next module starts only when the previous one is done; the request is finished when every module is done.
+"""
+import json
+from pathlib import Path
+import re
+import sqlite3
+import time
+
+from .confined_sqlite import connect as connect_database
+from .outline_plans import CHECK_WORDS, OutlineError, canonical, fingerprint, module_extras, module_roles, outline_role, validate
+
+WINDOW_SECONDS = 2 * 3600
+MAX_ROUNDS = 3        # write -> review rounds per module before it needs the user
+MAX_FAILURES = 2      # program failures in a row (not finishing, no usable answer) before it needs the user
+RESULT_START, RESULT_END = '<<<RESULT_JSON', 'RESULT_JSON>>>'
+REVIEW_START, REVIEW_END = '<<<REVIEW_JSON', 'REVIEW_JSON>>>'
+CHECK_START, CHECK_END = '<<<CHECK_JSON', 'CHECK_JSON>>>'
+MAX_OUTPUT = 2 * 1024 * 1024
+STATE_WORDS = {'waiting': '还没开始', 'reviewing': '写好了，等检查', 'accepting': '等你验收', 'done': '已完成', 'failed': '需要你看一下'}
+
+
+SCHEMA = '''
+  CREATE TABLE IF NOT EXISTS work_plans (
+    request_id TEXT PRIMARY KEY, outline_version INTEGER NOT NULL, outline_digest TEXT NOT NULL, outline TEXT NOT NULL,
+    created_at REAL NOT NULL, finished_at REAL, applied_at REAL, applied_files TEXT);
+  CREATE TABLE IF NOT EXISTS work_grants (
+    request_id TEXT NOT NULL, grant_no INTEGER NOT NULL, outline_digest TEXT NOT NULL, granted_at REAL NOT NULL,
+    expires_at REAL NOT NULL, ended_at REAL, end_reason TEXT CHECK(end_reason IN ('stopped', 'expired', 'closed', 'finished')),
+    PRIMARY KEY (request_id, grant_no));
+  CREATE TABLE IF NOT EXISTS work_modules (
+    request_id TEXT NOT NULL, idx INTEGER NOT NULL, name TEXT NOT NULL, level TEXT NOT NULL CHECK(level IN ('normal', 'hard')),
+    write_provider TEXT NOT NULL, write_model TEXT, review_provider TEXT NOT NULL, review_model TEXT,
+    state TEXT NOT NULL CHECK(state IN ('waiting', 'reviewing', 'accepting', 'done', 'failed')),
+    round INTEGER NOT NULL DEFAULT 1, failures INTEGER NOT NULL DEFAULT 0, problems TEXT NOT NULL DEFAULT '[]', reason TEXT,
+    last_commit TEXT, updated_at REAL NOT NULL, phase INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (request_id, idx));
+  CREATE TABLE IF NOT EXISTS work_steps (
+    request_id TEXT NOT NULL, step_no INTEGER NOT NULL, idx INTEGER NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('write', 'review')),
+    round INTEGER NOT NULL, grant_no INTEGER NOT NULL, provider TEXT NOT NULL, model TEXT, started_at REAL NOT NULL,
+    finished_at REAL, outcome TEXT CHECK(outcome IN ('ok', 'changes', 'failed', 'stopped')), summary TEXT, commit_id TEXT, parts TEXT, files TEXT,
+    role_id TEXT, PRIMARY KEY (request_id, step_no));
+  CREATE TABLE IF NOT EXISTS work_checks (
+    request_id TEXT NOT NULL, idx INTEGER NOT NULL, criterion INTEGER NOT NULL, check_kind TEXT NOT NULL,
+    result TEXT NOT NULL CHECK(result IN ('pending', 'pass', 'fail')), evidence TEXT NOT NULL,
+    decided_by TEXT CHECK(decided_by IN ('ai', 'user')), reason TEXT, decided_at REAL, PRIMARY KEY (request_id, idx, criterion));
+'''
+COMMIT = re.compile(r'[0-9a-f]{40}([0-9a-f]{24})?\Z')
+
+
+class WorkError(OutlineError):
+    """A request the work ledger refuses; the message is plain Chinese for the app to show."""
+
+
+def _text(value, limit, what):
+    if not isinstance(value, str) or not value.strip():
+        raise WorkError('AI 的汇报里缺少%s' % what)
+    value = value.strip()
+    if len(value) > limit or any(ord(c) < 32 and c not in '\n\t' for c in value):
+        raise WorkError('AI 的汇报里%s格式不对' % what)
+    return value
+
+
+def dispatch_table(outline):
+    """Who does each module, as the approved outline says (written by the planning AI, possibly changed by the user): one
+    {'write': {provider, model}, 'review': {provider, model}} per module. Every module must be handed out before work starts."""
+    table = []
+    for n, module in enumerate(outline['modules'], 1):
+        if module['dispatch'] is None:
+            raise WorkError('模块 %d「%s」还没分配由谁来做' % (n, module['name']))
+        table.append(module['dispatch'])
+    return table
+
+
+# ---- prompts and answers ----------------------------------------------------------------------------------------------------
+REUSE_DIR = '.super-agent-reuse'   # where the app puts the files of reused modules in the work copy (never recorded or applied)
+
+
+def _module_section(outline, idx):
+    module = outline['modules'][idx]
+    lines = ['这次只做模块 %d：%s' % (idx + 1, module['name']), '做什么：' + module['what'],
+             *(['这个模块的文件夹：modules/%s/' % module['folder']] if module['folder'] else []),
+             '怎么算做好了（验收标准，按编号）：']
+    lines += ['%d. %s（检查方式：%s）' % (n, c['text'], CHECK_WORDS[c['check']]) for n, c in enumerate(module['criteria'], 1)]
+    if module['tech']:
+        lines += ['这个模块的技术要求（接口、数据格式等，必须遵守）：', module['tech']]
+    if module['parts']:
+        lines += ['计划的组成部分（可以按实际情况调整）：'] + ['- %s：%s' % (p['name'], p['what']) for p in module['parts']]
+    return '\n'.join(lines)
+
+
+def _reuse_section(outline, idx):
+    reuse = outline['modules'][idx]['reuse']
+    if not reuse:
+        return None
+    return '可以复用的现成模块（文件放在当前文件夹的 %s/<编号>/ 里，只读参考；需要的部分复制到项目里再改）：\n%s' % (
+        REUSE_DIR, '\n'.join('- %s「%s」：%s' % (r['id'], r['name'], r['why']) for r in reuse))
+
+
+def _role_section(outline, idx, kind):
+    """The user's own requirements for this step, from the role the approved outline gives the module (a copy frozen with it)."""
+    chosen = outline_role(outline, module_roles(outline['modules'][idx])[kind])
+    if chosen is None:
+        return None
+    return ('这一步按用户定的角色「%s」来做。下面是用户自己写的要求，请遵守；如果它和本说明里的其他要求（只做这个模块、文件夹约定、'
+            '不改文件或汇报格式）冲突，以本说明为准：\n<<<角色要求\n%s\n角色要求>>>' % (chosen['name'], chosen['prompt']))
+
+
+def _context(request_text, outline, idx):
+    order = []
+    for n, module in enumerate(outline['modules']):
+        where = '已完成' if n < idx else '当前' if n == idx else '之后再做'
+        order.append('%d. %s：%s【%s】' % (n + 1, module['name'], module['what'], where))
+    answers = ['- %s 回答：%s' % (q['text'], q['answer']) for q in outline['questions'] if q['answer'] is not None]
+    parts = ['用户最初的需求：\n<<<需求\n%s\n需求>>>' % request_text.strip(), '大纲的目标：' + outline['goal'],
+             '全部模块（按顺序）：\n' + '\n'.join(order)]
+    if answers:
+        parts.append('用户对问题的回答：\n' + '\n'.join(answers))
+    if outline.get('notes'):
+        parts.append('备注：' + outline['notes'])
+    if outline.get('technical'):
+        parts.append('整个项目的技术规则（必须遵守）：\n' + outline['technical'])
+    return parts
+
+
+def write_prompt(request_text, outline, idx, problems):
+    parts = ['你是一个写代码的助手，正在按用户确认过的大纲开发一个软件项目。当前文件夹是这个项目的工作副本（不是用户原来的文件夹），'
+             '只在当前文件夹里改文件。']
+    parts += _context(request_text, outline, idx)
+    parts.append(_module_section(outline, idx))
+    if _reuse_section(outline, idx):
+        parts.append(_reuse_section(outline, idx))
+    folder = outline['modules'][idx]['folder']
+    if folder:
+        parts.append('这个模块的代码只放在 modules/%s/ 里。要把它接到整个软件上，只能改项目根目录下的入口文件或 shared/ 里的公共代码；'
+                     '绝对不要改别的模块的文件夹（modules/ 下的其他文件夹），否则这一轮会被退回。' % folder)
+    if problems:
+        parts.append('检查时发现了下面的问题，请先把它们改好：\n' + '\n'.join('- ' + p for p in problems))
+    if _role_section(outline, idx, 'write'):
+        parts.append(_role_section(outline, idx, 'write'))
+    parts.append('''要求：
+1. 只做这个模块；不要提前做后面的模块，也不要改坏前面已经做好的模块。
+2. 能用自动测试检查的验收标准，请写上测试并运行。
+3. 不要提交 git，不要读写当前文件夹以外的地方，不要删除和这个模块无关的文件。
+4. 用大白话汇报，用户不是程序员。''')
+    parts.append('做完后，只输出一个 JSON 对象，放在下面两行标记之间：\n%s\n%s\n%s' % (
+        RESULT_START, '{"summary": "做了什么（不超过 500 字）", "how_to_try": "用户怎么亲自试（不超过 500 字）", '
+        '"parts": [{"name": "组成部分的专业名称", "what": "一句话说明", "file": "相对路径", "start": 1, "end": 30}]}', RESULT_END)
+        + '\nparts 列出这个模块实际由哪些部分组成（组件、接口、函数等，最多 20 项），每项写它在哪个文件的第几行到第几行。')
+    return '\n\n'.join(parts)
+
+
+def _job_prompt_head(outline, idx, chosen, what):
+    return ('你是这个开发团队里的「%s」。%s下面是用户为这个岗位写的要求，请照做；如果它和本说明里的其他要求（只做这个模块、文件夹约定、'
+            '不改文件或汇报格式）冲突，以本说明为准：\n<<<角色要求\n%s\n角色要求>>>' % (chosen['name'], what, chosen['prompt']))
+
+
+def act_prompt(request_text, outline, idx, chosen, summaries):
+    """An extra job that acts: after the writer, in the work copy, within the module's folder."""
+    parts = ['当前文件夹是项目的工作副本（不是用户原来的文件夹），只在当前文件夹里改文件。']
+    parts += _context(request_text, outline, idx)
+    parts.append(_module_section(outline, idx))
+    parts.append('这一轮写代码的同事和前面的岗位已经做了：\n' + (summaries or '（没有说明）'))
+    parts.append(_job_prompt_head(outline, idx, chosen, '写代码的同事已经做完这一轮，现在由你接手这个模块，按你的职责补充或修改。'))
+    folder = outline['modules'][idx]['folder']
+    if folder:
+        parts.append('只改 modules/%s/ 里的文件（需要接入时只改根目录的入口文件或 shared/）；绝对不要改别的模块的文件夹，否则这一轮会被退回。' % folder)
+    parts.append('''要求：
+1. 只做你这个岗位该做的事，不要推翻同事已经做好的部分。
+2. 不要提交 git，不要读写当前文件夹以外的地方。
+3. 用大白话汇报，用户不是程序员。''')
+    parts.append('做完后，只输出一个 JSON 对象，放在下面两行标记之间：\n%s\n%s\n%s' % (
+        RESULT_START, '{"summary": "做了什么（不超过 500 字）", "how_to_try": "用户怎么看到你做的东西（不超过 500 字）"}', RESULT_END))
+    return '\n\n'.join(parts)
+
+
+def check_prompt(request_text, outline, idx, chosen, summaries):
+    """An extra job that checks: read only, on a fixed copy of the version the checker passed."""
+    parts = ['当前文件夹是项目在一个固定版本的副本。只看、只运行检查，不要修改、创建或删除任何文件。']
+    parts += _context(request_text, outline, idx)
+    parts.append(_module_section(outline, idx))
+    parts.append('这一轮团队已经做了：\n' + (summaries or '（没有说明）'))
+    parts.append(_job_prompt_head(outline, idx, chosen, '检查员已经检查过验收标准，现在请你按你的职责再检查一遍。'))
+    parts.append('有要改的写进 problems，verdict 写 changes；没有就写 ok。用大白话，用户不是程序员。只输出一个 JSON 对象，放在下面两行标记之间：'
+                 '\n%s\n%s\n%s' % (CHECK_START, '{"verdict": "ok", "problems": ["要改的问题"]}', CHECK_END))
+    return '\n\n'.join(parts)
+
+
+def parse_check(output):
+    value = _between(output, CHECK_START, CHECK_END)
+    if type(value) is not dict or set(value) != {'verdict', 'problems'} or value['verdict'] not in ('ok', 'changes'):
+        raise WorkError('检查结果的格式不对')
+    problems = value['problems']
+    if type(problems) is not list or len(problems) > 10:
+        raise WorkError('检查结果的格式不对')
+    problems = [_text(p, 300, '问题') for p in problems]
+    if value['verdict'] == 'changes' and not problems:
+        raise WorkError('检查员要求修改，但没有写要改什么')
+    return {'verdict': value['verdict'], 'problems': problems}
+
+
+def outside_folder(outline, idx, files):
+    """(files in another module's folder: never allowed, files elsewhere outside this module's folder, shared/ and the project root:
+    for the checking AI to judge) for a module with a folder; ([], []) for one without."""
+    folder = outline['modules'][idx]['folder']
+    if not folder:
+        return [], []
+    own = 'modules/%s/' % folder
+    others, elsewhere = [], []
+    for path in files:
+        if path.startswith(own) or path.startswith('shared/') or '/' not in path:
+            continue
+        (others if path.startswith('modules/') else elsewhere).append(path)
+    return others, elsewhere
+
+
+def review_prompt(request_text, outline, idx, summary, files=()):
+    parts = ['你是一个认真的代码检查员。当前文件夹是项目在一个固定版本的副本。只看、只运行检查，不要修改、创建或删除任何文件。']
+    parts += _context(request_text, outline, idx)
+    parts.append(_module_section(outline, idx))
+    parts.append('写代码的 AI 说它做了：\n' + (summary or '（没有说明）'))
+    _, elsewhere = outside_folder(outline, idx, files)
+    if outline['modules'][idx]['folder']:
+        parts.append('这个模块的代码应该只在 modules/%s/ 里，接入时只改根目录的入口文件或 shared/。' % outline['modules'][idx]['folder']
+                     + ('这一轮还改了这些文件夹以外的文件，请判断是否必要，不必要就写进 problems：\n' + '\n'.join('- ' + f for f in elsewhere)
+                        if elsewhere else ''))
+    if _role_section(outline, idx, 'review'):
+        parts.append(_role_section(outline, idx, 'review'))
+    parts.append('''请检查：
+1. 这个模块做完了没有，有没有明显的错误或安全问题；有要改的写进 problems，verdict 写 changes；没有就写 ok。
+2. 逐条判断每一条验收标准（index 是编号），result 写 pass（满足）或 fail（不满足），evidence 写证据：看了哪个文件、运行了什么、
+   结果如何。写着“截图给你看”或“需要你亲自试”的标准，evidence 写清楚用户该怎么试、应该看到什么。
+3. 用大白话，用户不是程序员。''')
+    parts.append('只输出一个 JSON 对象，放在下面两行标记之间：\n%s\n%s\n%s' % (
+        REVIEW_START, '{"verdict": "ok", "problems": ["要改的问题"], "criteria": [{"index": 1, "result": "pass", "evidence": "证据"}]}',
+        REVIEW_END))
+    return '\n\n'.join(parts)
+
+
+def _no_duplicates(pairs):
+    keys = [k for k, _ in pairs]
+    if len(keys) != len(set(keys)):
+        raise WorkError('AI 的汇报里有重复的项')
+    return dict(pairs)
+
+
+def _refuse_constant(name):
+    raise WorkError('AI 的汇报格式不对')
+
+
+def _between(output, start, end):
+    if not isinstance(output, str) or len(output) > MAX_OUTPUT:
+        raise WorkError('AI 没有给出可用的汇报')
+    at = output.rfind(start)
+    stop = output.find(end, at + len(start)) if at >= 0 else -1
+    if at < 0 or stop < 0:
+        raise WorkError('AI 没有按要求的格式汇报')
+    try:
+        return json.loads(output[at + len(start):stop].strip(), object_pairs_hook=_no_duplicates, parse_constant=_refuse_constant)
+    except WorkError:
+        raise
+    except ValueError:
+        raise WorkError('AI 的汇报格式不对') from None
+
+
+PART_FILE = re.compile(r'[^\x00-\x1f\\:*?"<>|]{1,300}\Z')
+
+
+def _part(item):
+    if type(item) is not dict or set(item) != {'name', 'what', 'file', 'start', 'end'}:
+        raise WorkError('AI 汇报的组成部分格式不对')
+    path = item['file']
+    if type(path) is not str or not PART_FILE.match(path) or path.startswith('/') or any(p in ('', '.', '..') for p in path.split('/')):
+        raise WorkError('AI 汇报的组成部分里文件路径不对')
+    start, end = item['start'], item['end']
+    if type(start) is not int or type(end) is not int or not 1 <= start <= end <= 1000000:
+        raise WorkError('AI 汇报的组成部分里行号不对')
+    return {'name': _text(item['name'], 80, '组成部分的名称'), 'what': _text(item['what'], 200, '组成部分的说明'), 'file': path,
+            'start': start, 'end': end}
+
+
+def parse_result(output):
+    """The writing AI's report: {summary, how_to_try, parts}; parts (what the module consists of, each with its file and lines) may
+    be left out by an AI that does not report them."""
+    value = _between(output, RESULT_START, RESULT_END)
+    if type(value) is not dict or not {'summary', 'how_to_try'} <= set(value) <= {'summary', 'how_to_try', 'parts'}:
+        raise WorkError('AI 的汇报格式不对')
+    parts = value.get('parts', [])
+    if type(parts) is not list or len(parts) > 20:
+        raise WorkError('AI 汇报的组成部分格式不对')
+    return {'summary': _text(value['summary'], 1000, '说明'), 'how_to_try': _text(value['how_to_try'], 1000, '试用方法'),
+            'parts': [_part(p) for p in parts]}
+
+
+def parse_review(output, criteria_count):
+    value = _between(output, REVIEW_START, REVIEW_END)
+    if type(value) is not dict or set(value) != {'verdict', 'problems', 'criteria'} or value['verdict'] not in ('ok', 'changes'):
+        raise WorkError('检查结果的格式不对')
+    problems = value['problems']
+    if type(problems) is not list or len(problems) > 10:
+        raise WorkError('检查结果的格式不对')
+    problems = [_text(p, 300, '问题') for p in problems]
+    if value['verdict'] == 'changes' and not problems:
+        raise WorkError('检查员要求修改，但没有写要改什么')
+    items = value['criteria']
+    if type(items) is not list or len(items) != criteria_count:
+        raise WorkError('检查员没有逐条判断验收标准')
+    seen = {}
+    for item in items:
+        if type(item) is not dict or set(item) != {'index', 'result', 'evidence'} or type(item['index']) is not int \
+                or not 1 <= item['index'] <= criteria_count or item['index'] in seen or item['result'] not in ('pass', 'fail'):
+            raise WorkError('检查员没有逐条判断验收标准')
+        seen[item['index']] = {'result': item['result'], 'evidence': _text(item['evidence'], 500, '证据')}
+    return {'verdict': value['verdict'], 'problems': problems, 'criteria': [seen[n] for n in range(1, criteria_count + 1)]}
+
+
+# ---- the ledger -------------------------------------------------------------------------------------------------------------
+class WorkLedger:
+    def __init__(self, path):
+        self.db = connect_database(str(Path(path)), timeout=10)
+        self.db.row_factory = sqlite3.Row
+        self.db.executescript(SCHEMA)
+        # a work.sqlite made before extra jobs existed: two columns added (constant statements)
+        if 'phase' not in {r['name'] for r in self.db.execute('PRAGMA table_info(work_modules)')}:
+            self.db.execute('ALTER TABLE work_modules ADD COLUMN phase INTEGER NOT NULL DEFAULT 0')
+        if 'role_id' not in {r['name'] for r in self.db.execute('PRAGMA table_info(work_steps)')}:
+            self.db.execute('ALTER TABLE work_steps ADD COLUMN role_id TEXT')
+        self.db.commit()
+
+    def close(self):
+        self.db.close()
+
+    def _plan(self, request_id):
+        row = self.db.execute('SELECT * FROM work_plans WHERE request_id=?', (request_id,)).fetchone()
+        if row is None:
+            raise WorkError('这条需求还没有开工')
+        return row, json.loads(row['outline'])
+
+    def _live_grant(self, request_id, now):
+        return self.db.execute('SELECT * FROM work_grants WHERE request_id=? AND ended_at IS NULL AND expires_at > ? '
+                               'ORDER BY grant_no DESC LIMIT 1', (request_id, now)).fetchone()
+
+    def _running(self, request_id):
+        return self.db.execute('SELECT * FROM work_steps WHERE request_id=? AND outcome IS NULL', (request_id,)).fetchone()
+
+    def start(self, request_id, approval, outline, *, now=None):
+        """A new grant for this request, bound to its approved outline (approval: {version, digest} from the outline ledger; outline:
+        that version's body). The first grant also lays out the modules and records who does each one, as the outline says
+        (dispatch_table); the approved outline is frozen, so that is fixed. Refused while a grant is live or the outline differs."""
+        now = time.time() if now is None else now
+        clean = validate(outline)
+        if type(approval) is not dict or fingerprint(clean) != approval.get('digest'):
+            raise WorkError('大纲和你确认的那一版对不上，不能开工')
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            plan = self.db.execute('SELECT * FROM work_plans WHERE request_id=?', (request_id,)).fetchone()
+            if plan is None:
+                table = dispatch_table(clean)
+                self.db.execute('INSERT INTO work_plans (request_id, outline_version, outline_digest, outline, created_at) VALUES (?,?,?,?,?)',
+                                (request_id, approval['version'], approval['digest'], canonical(clean), now))
+                for idx, (module, job) in enumerate(zip(clean['modules'], table)):
+                    self.db.execute('INSERT INTO work_modules (request_id, idx, name, level, write_provider, write_model, review_provider, '
+                                    'review_model, state, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
+                                    (request_id, idx, module['name'], module['level'], job['write']['provider'], job['write']['model'],
+                                     job['review']['provider'], job['review']['model'], 'waiting', now))
+            elif plan['outline_digest'] != approval['digest']:
+                raise WorkError('大纲和开工时的那一版对不上，不能继续')
+            elif plan['finished_at'] is not None:
+                raise WorkError('这条需求已经全部做完了')
+            if self._live_grant(request_id, now) is not None:
+                raise WorkError('这条需求正在做')
+            self._expire(request_id, now)
+            number = self.db.execute('SELECT coalesce(max(grant_no), 0) + 1 FROM work_grants WHERE request_id=?', (request_id,)).fetchone()[0]
+            self.db.execute('INSERT INTO work_grants (request_id, grant_no, outline_digest, granted_at, expires_at) VALUES (?,?,?,?,?)',
+                            (request_id, number, approval['digest'], now, now + WINDOW_SECONDS))
+        return self.state(request_id, now=now)
+
+    def _expire(self, request_id, now):
+        self.db.execute("UPDATE work_grants SET ended_at=expires_at, end_reason='expired' WHERE request_id=? AND ended_at IS NULL "
+                        "AND expires_at <= ?", (request_id, now))
+
+    def stop(self, request_id, *, reason='stopped', now=None):
+        """End the live grant: no new step begins; a step already running may still finish. reason: stopped (the button) or closed."""
+        if reason not in ('stopped', 'closed'):
+            raise WorkError('不支持的操作')
+        now = time.time() if now is None else now
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            self._expire(request_id, now)
+            ended = self.db.execute('UPDATE work_grants SET ended_at=?, end_reason=? WHERE request_id=? AND ended_at IS NULL',
+                                    (now, reason, request_id)).rowcount
+        return {'stopped': bool(ended), 'running': self._running(request_id) is not None}
+
+    def next(self, request_id, request_text, *, now=None):
+        """What to do now. Begins a step (and returns it with its prompt, and the provider and model the module was dispatched to)
+        only under a live grant; otherwise says why not."""
+        now = time.time() if now is None else now
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            plan, outline = self._plan(request_id)
+            running = self._running(request_id)
+            if running is not None:
+                return {'action': 'busy', 'step': running['step_no']}
+            modules = self.db.execute('SELECT * FROM work_modules WHERE request_id=? ORDER BY idx', (request_id,)).fetchall()
+            module = next((m for m in modules if m['state'] != 'done'), None)
+            if module is None:
+                if plan['finished_at'] is None:
+                    self.db.execute('UPDATE work_plans SET finished_at=? WHERE request_id=?', (now, request_id))
+                    self.db.execute("UPDATE work_grants SET ended_at=?, end_reason='finished' WHERE request_id=? AND ended_at IS NULL",
+                                    (now, request_id))
+                return {'action': 'finished'}
+            if module['state'] == 'failed':
+                return {'action': 'blocked', 'module': module['idx'], 'reason': module['reason']}
+            if module['state'] == 'accepting':
+                return {'action': 'wait_person', 'module': module['idx']}
+            grant = self._live_grant(request_id, now)
+            if grant is None:   # the 2 hours are over (ask again) or the user stopped
+                self._expire(request_id, now)
+                last = self.db.execute('SELECT end_reason FROM work_grants WHERE request_id=? ORDER BY grant_no DESC LIMIT 1',
+                                       (request_id,)).fetchone()
+                return {'action': 'ask_again' if last and last['end_reason'] == 'expired' else 'stopped'}
+            if grant['outline_digest'] != plan['outline_digest']:
+                raise WorkError('大纲和开工批准对不上，已停下')
+            kind = 'write' if module['state'] == 'waiting' else 'review'
+            if kind == 'review' and module['last_commit'] is None:
+                raise WorkError('还没有可以检查的版本')
+            chosen, job = self._job(outline, module, kind)
+            model = job['model']
+            number = self.db.execute('SELECT coalesce(max(step_no), 0) + 1 FROM work_steps WHERE request_id=?', (request_id,)).fetchone()[0]
+            self.db.execute('INSERT INTO work_steps (request_id, step_no, idx, kind, round, grant_no, provider, model, started_at, role_id) '
+                            'VALUES (?,?,?,?,?,?,?,?,?,?)', (request_id, number, module['idx'], kind, module['round'], grant['grant_no'],
+                                                             job['provider'], model, now, chosen and chosen['id']))
+            summaries, files = self._round_work(request_id, module['idx'])
+            if chosen is None and kind == 'write':
+                prompt = write_prompt(request_text, outline, module['idx'], json.loads(module['problems']))
+            elif chosen is None:
+                prompt = review_prompt(request_text, outline, module['idx'], summaries, files)
+            elif kind == 'write':
+                prompt = act_prompt(request_text, outline, module['idx'], chosen, summaries)
+            else:
+                prompt = check_prompt(request_text, outline, module['idx'], chosen, summaries)
+        return {'action': kind, 'step': number, 'module': module['idx'], 'name': module['name'], 'level': module['level'],
+                'round': module['round'], 'provider': job['provider'], 'model': model, 'commit': module['last_commit'],
+                'role': chosen and chosen['name'],
+                'reuse': [r['id'] for r in outline['modules'][module['idx']]['reuse']] if chosen is None else [],
+                'prompt': prompt, 'expires_at': grant['expires_at']}
+
+    @staticmethod
+    def _extras(outline, idx):
+        """(acting extra jobs, checking extra jobs) of a module, each a list of (role, job)."""
+        found = module_extras(outline, idx)
+        return [x for x in found if x[0]['steps'] == ['act']], [x for x in found if x[0]['steps'] == ['check']]
+
+    def _job(self, outline, module, kind):
+        """(role or None, {provider, model}) of the module's current step: phase 0 is the writer or the checker, phase n the n-th
+        acting or checking extra job."""
+        if module['phase'] == 0:
+            return None, {'provider': module[kind + '_provider'], 'model': module[kind + '_model']}
+        acts, checks = self._extras(outline, module['idx'])
+        jobs = acts if kind == 'write' else checks
+        if module['phase'] > len(jobs):
+            raise WorkError('模块的进度和大纲对不上')
+        return jobs[module['phase'] - 1]
+
+    def _round_work(self, request_id, idx):
+        """What the writer and the acting extra jobs reported in this round (since the last main write), and the files they changed."""
+        rows = self.db.execute("SELECT step_no, role_id, summary, files FROM work_steps WHERE request_id=? AND idx=? AND kind='write' "
+                               "AND outcome='ok' ORDER BY step_no", (request_id, idx)).fetchall()
+        start = max((n for n, r in enumerate(rows) if r['role_id'] is None), default=None)
+        if start is None:
+            return None, []
+        summaries, files = [], []
+        for r in rows[start:]:
+            summaries.append(r['summary'] or '')
+            files += [f for f in json.loads(r['files'] or '[]') if f not in files]
+        return '\n\n'.join(summaries), files
+
+    def finish(self, request_id, step_no, outcome, *, output=None, commit=None, files=None, message=None, now=None):
+        """The app's report of a step that began: outcome 'ok' (with the program's output; for a write, the commit of the work copy
+        after it and the files that step changed), 'failed' (the program did not finish; message: why, in plain words) or 'stopped'
+        (the app stopped it). A write that changed another module's folder is sent back, like a check that found problems."""
+        if files is not None and (type(files) is not list or len(files) > 5000
+                                  or any(type(f) is not str or not 0 < len(f) <= 1000 for f in files)):
+            raise WorkError('不支持的操作')
+        now = time.time() if now is None else now
+        if outcome not in ('ok', 'failed', 'stopped'):
+            raise WorkError('不支持的操作')
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            begun = self.db.execute('SELECT * FROM work_steps WHERE request_id=? AND step_no=?', (request_id, step_no)).fetchone()
+            if begun is None or begun['outcome'] is not None:
+                raise WorkError('这一步已经结束了')
+            _, outline = self._plan(request_id)
+            module = self.db.execute('SELECT * FROM work_modules WHERE request_id=? AND idx=?', (request_id, begun['idx'])).fetchone()
+            criteria = outline['modules'][begun['idx']]['criteria']
+            if outcome == 'stopped':
+                self._close_step(request_id, step_no, 'stopped', '已停下，这一步的改动没有保留', None, now)
+                return self._step_result(request_id, step_no)
+            parsed = None
+            if outcome == 'ok':
+                try:
+                    if begun['kind'] == 'write':
+                        if type(commit) is not str or not COMMIT.match(commit):
+                            raise WorkError('没能保存这一步的改动')
+                        parsed = parse_result(output)
+                    elif begun['role_id'] is None:
+                        parsed = parse_review(output, len(criteria))
+                    else:
+                        parsed = parse_check(output)
+                except WorkError as error:
+                    outcome, message = 'failed', str(error)
+            if outcome == 'failed':
+                text = message if isinstance(message, str) and message.strip() else 'AI 没有正常完成'
+                self._close_step(request_id, step_no, 'failed', text[:300], None, now)
+                failures = module['failures'] + 1
+                if failures >= MAX_FAILURES:
+                    self._module(request_id, begun['idx'], now, failures=failures, state='failed',
+                                 reason='AI 连续 %d 次没能完成这一步：%s' % (failures, text[:300]))
+                else:
+                    self._module(request_id, begun['idx'], now, failures=failures)
+                return self._step_result(request_id, step_no)
+            if begun['kind'] == 'write':
+                others, _ = outside_folder(outline, begun['idx'], files or [])
+                if others:   # another module's folder: never allowed; back to writing, with the files named
+                    problems = ['改了别的模块的文件夹里的文件，请撤回这些改动，只改自己的文件夹、shared/ 或根目录的入口文件：' + '、'.join(others[:20])]
+                    self._close_step(request_id, step_no, 'changes', problems[0][:2000], commit, now)
+                    self.db.execute('UPDATE work_steps SET files=? WHERE request_id=? AND step_no=?',
+                                    (json.dumps(files, ensure_ascii=False), request_id, step_no))
+                    if module['round'] >= MAX_ROUNDS:
+                        self._module(request_id, begun['idx'], now, state='failed', failures=0, problems=problems, last_commit=commit,
+                                     reason='改了 %d 轮还是动了别的模块的文件夹' % module['round'], phase=0)
+                    else:
+                        self._module(request_id, begun['idx'], now, state='waiting', failures=0, round=module['round'] + 1,
+                                     problems=problems, last_commit=commit, phase=0)
+                    return self._step_result(request_id, step_no)
+                summary = parsed['summary'] + '\n怎么试：' + parsed['how_to_try']
+                if begun['role_id'] is not None:
+                    summary = '「%s」：%s' % (outline_role(outline, begun['role_id'])['name'], summary)
+                self._close_step(request_id, step_no, 'ok', summary, commit, now)
+                self.db.execute('UPDATE work_steps SET parts=?, files=? WHERE request_id=? AND step_no=?',
+                                (json.dumps(parsed['parts'], ensure_ascii=False) if begun['role_id'] is None else None,
+                                 json.dumps(files or [], ensure_ascii=False), request_id, step_no))
+                acts, _ = self._extras(outline, begun['idx'])
+                if module['phase'] < len(acts):   # the next acting extra job takes the module
+                    self._module(request_id, begun['idx'], now, state='waiting', failures=0, last_commit=commit, phase=module['phase'] + 1)
+                else:
+                    self._module(request_id, begun['idx'], now, state='reviewing', failures=0, last_commit=commit, phase=0)
+                return self._step_result(request_id, step_no)
+            if begun['role_id'] is not None:   # a checking extra job
+                _, checks = self._extras(outline, begun['idx'])
+                name = outline_role(outline, begun['role_id'])['name']
+                if parsed['verdict'] == 'changes':
+                    problems = ['「%s」：%s' % (name, p) for p in parsed['problems']]
+                    self._close_step(request_id, step_no, 'changes', '\n'.join(problems)[:2000], None, now)
+                    self._send_back(request_id, module, problems, now)
+                    return self._step_result(request_id, step_no)
+                self._close_step(request_id, step_no, 'ok', '「%s」：%s' % (name, '\n'.join(parsed['problems'])[:1900] or '没有发现问题'), None, now)
+                if module['phase'] < len(checks):
+                    self._module(request_id, begun['idx'], now, failures=0, phase=module['phase'] + 1)
+                else:
+                    self._accepting_or_done(request_id, begun['idx'], now)
+                return self._step_result(request_id, step_no)
+            # a review of the module's last written version
+            failed_auto = ['验收标准 %d 没有满足：%s' % (n, item['evidence']) for n, (c, item) in enumerate(zip(criteria, parsed['criteria']), 1)
+                           if c['check'] == 'auto' and item['result'] == 'fail']
+            problems = parsed['problems'] + failed_auto
+            if parsed['verdict'] == 'changes' or failed_auto:
+                self._close_step(request_id, step_no, 'changes', '\n'.join(problems)[:2000], None, now)
+                self._send_back(request_id, module, problems, now)
+                return self._step_result(request_id, step_no)
+            self._close_step(request_id, step_no, 'ok', '\n'.join(parsed['problems'])[:2000] or '没有发现问题', None, now)
+            self.db.execute('DELETE FROM work_checks WHERE request_id=? AND idx=?', (request_id, begun['idx']))
+            pending = 0
+            for n, (c, item) in enumerate(zip(criteria, parsed['criteria']), 1):
+                person = c['check'] in ('screenshot', 'person')
+                pending += person
+                self.db.execute('INSERT INTO work_checks (request_id, idx, criterion, check_kind, result, evidence, decided_by, decided_at) '
+                                'VALUES (?,?,?,?,?,?,?,?)', (request_id, begun['idx'], n, c['check'], 'pending' if person else 'pass',
+                                                            item['evidence'], None if person else 'ai', None if person else now))
+            _, checks = self._extras(outline, begun['idx'])
+            if checks:   # the checking extra jobs look at the same version next; the criteria results above stand unless one sends it back
+                self._module(request_id, begun['idx'], now, failures=0, phase=1)
+            else:
+                self._accepting_or_done(request_id, begun['idx'], now)
+        return self._step_result(request_id, step_no)
+
+    def _send_back(self, request_id, module, problems, now):
+        """A check found problems: back to the writer for another round, or to the user after MAX_ROUNDS."""
+        if module['round'] >= MAX_ROUNDS:
+            self._module(request_id, module['idx'], now, state='failed', failures=0, problems=problems, phase=0,
+                         reason='检查了 %d 轮还有问题：%s' % (module['round'], '；'.join(problems)[:600]))
+        else:
+            self._module(request_id, module['idx'], now, state='waiting', failures=0, round=module['round'] + 1, problems=problems, phase=0)
+
+    def _accepting_or_done(self, request_id, idx, now):
+        pending = self.db.execute("SELECT count(*) FROM work_checks WHERE request_id=? AND idx=? AND result='pending'", (request_id, idx)).fetchone()[0]
+        self._module(request_id, idx, now, state='accepting' if pending else 'done', failures=0, problems=[], phase=0)
+
+    def _close_step(self, request_id, step_no, outcome, summary, commit, now):
+        self.db.execute('UPDATE work_steps SET outcome=?, summary=?, commit_id=?, finished_at=? WHERE request_id=? AND step_no=?',
+                        (outcome, summary, commit, now, request_id, step_no))
+
+    MODULE_FIELDS = frozenset({'state', 'round', 'failures', 'problems', 'reason', 'last_commit', 'phase'})
+
+    def _module(self, request_id, idx, now, **fields):
+        if not fields or not set(fields) <= self.MODULE_FIELDS:   # column names only from this constant set, values always bound
+            raise WorkError('不支持的操作')
+        if 'problems' in fields:
+            fields['problems'] = json.dumps(fields['problems'], ensure_ascii=False)
+        if fields.get('state') not in (None, 'failed'):
+            fields.setdefault('reason', None)
+        names = sorted(fields)
+        self.db.execute('UPDATE work_modules SET %s, updated_at=? WHERE request_id=? AND idx=?' % ', '.join(n + '=?' for n in names),
+                        [fields[n] for n in names] + [now, request_id, idx])
+
+    def _parts(self, request_id, idx):
+        """What the module consists of, as its last finished write reported it (file and lines in that version)."""
+        row = self.db.execute("SELECT parts FROM work_steps WHERE request_id=? AND idx=? AND kind='write' AND outcome='ok' "
+                              "AND role_id IS NULL ORDER BY step_no DESC LIMIT 1", (request_id, idx)).fetchone()
+        return json.loads(row['parts']) if row and row['parts'] else []
+
+    def _step_result(self, request_id, step_no):
+        row = self.db.execute('SELECT * FROM work_steps WHERE request_id=? AND step_no=?', (request_id, step_no)).fetchone()
+        return {'step': row['step_no'], 'outcome': row['outcome'], 'summary': row['summary']}
+
+    def decide(self, request_id, idx, criterion, passed, reason=None, *, now=None):
+        """The user's own pass / fail of a "screenshot" or "person" criterion of a module waiting for acceptance. A fail (with the reason)
+        sends the module back to write; the last pass makes it done."""
+        now = time.time() if now is None else now
+        if type(passed) is not bool or type(idx) is not int or type(criterion) is not int:
+            raise WorkError('不支持的操作')
+        if not passed:
+            if not isinstance(reason, str) or not reason.strip() or len(reason) > 500:
+                raise WorkError('请写一下哪里不行（最多 500 字）')
+            reason = reason.strip()
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            module = self.db.execute('SELECT * FROM work_modules WHERE request_id=? AND idx=?', (request_id, idx)).fetchone()
+            check = self.db.execute('SELECT * FROM work_checks WHERE request_id=? AND idx=? AND criterion=?',
+                                    (request_id, idx, criterion)).fetchone()
+            if module is None or module['state'] != 'accepting' or check is None or check['result'] != 'pending':
+                raise WorkError('这一条现在不需要你验收')
+            self.db.execute("UPDATE work_checks SET result=?, decided_by='user', reason=?, decided_at=? WHERE request_id=? AND idx=? AND criterion=?",
+                            ('pass' if passed else 'fail', None if passed else reason, now, request_id, idx, criterion))
+            if not passed:
+                self._module(request_id, idx, now, state='waiting', round=1, failures=0, phase=0,
+                             problems=['你验收时说验收标准 %d 不行：%s' % (criterion, reason)])
+            elif not self.db.execute("SELECT 1 FROM work_checks WHERE request_id=? AND idx=? AND result='pending'", (request_id, idx)).fetchone():
+                self._module(request_id, idx, now, state='done')
+        return self.state(request_id, now=now)
+
+    def retry(self, request_id, idx, *, note=None, now=None):
+        """The user asks a module that needs them to be tried again (optionally with a note for the writing AI)."""
+        now = time.time() if now is None else now
+        if note is not None and (not isinstance(note, str) or len(note) > 500):
+            raise WorkError('补充的话太长了（最多 500 字）')
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            module = self.db.execute('SELECT * FROM work_modules WHERE request_id=? AND idx=?', (request_id, idx)).fetchone()
+            if module is None or module['state'] != 'failed':
+                raise WorkError('这个模块现在不需要重试')
+            problems = json.loads(module['problems']) + (['用户补充：' + note.strip()] if note and note.strip() else [])
+            self._module(request_id, idx, now, state='waiting' if module['last_commit'] is None or problems else 'reviewing',
+                         round=1, failures=0, problems=problems[-12:], phase=0)
+        return self.state(request_id, now=now)
+
+    def abandon_running(self, request_id, *, now=None):
+        """A step that began but whose program is gone (the app closed or crashed): recorded as stopped; the module stays as it was."""
+        now = time.time() if now is None else now
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            count = self.db.execute("UPDATE work_steps SET outcome='stopped', summary='软件关闭时这一步没有做完，改动没有保留', finished_at=? "
+                                    "WHERE request_id=? AND outcome IS NULL", (now, request_id)).rowcount
+        return {'abandoned': count}
+
+    def applied(self, request_id, files, *, now=None):
+        """Record that the finished work was copied into the user's project folder (the app did it after its own confirmation)."""
+        now = time.time() if now is None else now
+        if type(files) is not list or len(files) > 20000 or any(type(f) is not str or not 0 < len(f) <= 1000 for f in files):
+            raise WorkError('不支持的操作')
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            plan, _ = self._plan(request_id)
+            if plan['finished_at'] is None:
+                raise WorkError('还有模块没做完，不能放进项目文件夹')
+            if plan['applied_at'] is not None:
+                raise WorkError('已经放进项目文件夹了')
+            self.db.execute('UPDATE work_plans SET applied_at=?, applied_files=? WHERE request_id=?',
+                            (now, json.dumps(files, ensure_ascii=False), request_id))
+        return self.state(request_id, now=now)
+
+    def _stage(self, outline, row):
+        """Who has the module now, when an extra job has it (else None)."""
+        if row['phase'] == 0 or row['state'] not in ('waiting', 'reviewing'):
+            return None
+        try:
+            role, _ = self._job(outline, row, 'write' if row['state'] == 'waiting' else 'review')
+        except WorkError:
+            return None
+        return '轮到「%s」%s' % (role['name'], '补充' if row['state'] == 'waiting' else '检查')
+
+    def summary(self, request_id):
+        """{started, done, total, finished, applied} for the conversation list (None when the work never started)."""
+        plan = self.db.execute('SELECT finished_at, applied_at FROM work_plans WHERE request_id=?', (request_id,)).fetchone()
+        if plan is None:
+            return None
+        rows = self.db.execute('SELECT state FROM work_modules WHERE request_id=?', (request_id,)).fetchall()
+        return {'done': sum(r['state'] == 'done' for r in rows), 'total': len(rows), 'finished': plan['finished_at'] is not None,
+                'applied': plan['applied_at'] is not None}
+
+    def state(self, request_id, *, now=None):
+        """Everything the page shows for the tree and the module details. None when the work never started."""
+        now = time.time() if now is None else now
+        plan = self.db.execute('SELECT * FROM work_plans WHERE request_id=?', (request_id,)).fetchone()
+        if plan is None:
+            return None
+        outline = json.loads(plan['outline'])
+        grant = self._live_grant(request_id, now)
+        last = self.db.execute('SELECT * FROM work_grants WHERE request_id=? ORDER BY grant_no DESC LIMIT 1', (request_id,)).fetchone()
+        running = self._running(request_id)
+        modules = []
+        for row in self.db.execute('SELECT * FROM work_modules WHERE request_id=? ORDER BY idx', (request_id,)):
+            checks = {r['criterion']: dict(r) for r in self.db.execute('SELECT * FROM work_checks WHERE request_id=? AND idx=?',
+                                                                       (request_id, row['idx']))}
+            steps = [dict(r) for r in self.db.execute('SELECT step_no, kind, round, provider, model, started_at, finished_at, outcome, summary, '
+                                                      'commit_id, role_id FROM work_steps WHERE request_id=? AND idx=? ORDER BY step_no',
+                                                      (request_id, row['idx']))]
+            for st in steps:   # an extra job's step says which role did it
+                role = outline_role(outline, st.pop('role_id'))
+                st['role'] = role and role['name']
+                st['extra'] = role and role['steps'][0]
+            source = outline['modules'][row['idx']]
+            modules.append({
+                'index': row['idx'], 'name': row['name'], 'what': source['what'], 'level': row['level'], 'state': row['state'],
+                'plain': STATE_WORDS[row['state']], 'done': row['state'] == 'done', 'round': row['round'], 'reason': row['reason'],
+                'problems': json.loads(row['problems']), 'working': bool(running and running['idx'] == row['idx']),
+                'dispatch': {kind: {'provider': row[kind + '_provider'], 'model': row[kind + '_model']} for kind in ('write', 'review')},
+                'reuse': source['reuse'], 'commit': row['last_commit'],
+                'roles': {kind: (lambda r: r and r['name'])(outline_role(outline, module_roles(source)[kind])) for kind in ('write', 'review')},
+                'extras': [{'name': r['name'], 'kind': r['steps'][0], 'provider': j['provider'], 'model': j['model']}
+                           for r, j in module_extras(outline, row['idx'])],
+                'stage': self._stage(outline, row), 'planned': source['parts'], 'folder': source['folder'],
+                'parts': self._parts(request_id, row['idx']),
+                'criteria': [{'index': n, 'text': c['text'], 'check': c['check'],
+                              **({k: checks[n][k] for k in ('result', 'evidence', 'decided_by', 'reason')} if n in checks else
+                                 {'result': None, 'evidence': None, 'decided_by': None, 'reason': None})}
+                             for n, c in enumerate(source['criteria'], 1)],
+                'steps': steps[-30:],
+            })
+        return {
+            'outline_version': plan['outline_version'], 'goal': outline['goal'], 'modules': modules,
+            'grant': {'active': grant is not None, 'expires_at': grant['expires_at'] if grant else None,
+                      'ended': None if last is None or grant is not None else (last['end_reason'] or 'expired')},
+            'running': None if running is None else {'step': running['step_no'], 'module': running['idx'], 'kind': running['kind'],
+                                                     'provider': running['provider'], 'model': running['model']},
+            'finished': plan['finished_at'] is not None, 'applied': plan['applied_at'] is not None,
+            'applied_files': json.loads(plan['applied_files']) if plan['applied_files'] else [],
+        }

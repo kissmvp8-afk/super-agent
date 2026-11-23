@@ -1,0 +1,80 @@
+'use strict';
+// The user's own roles (src/custom-roles.js): one shape and id, the store, the role file format. No Electron, no AI.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const roles = require('../src/custom-roles');
+
+const FRONT = { name: '前端设计师', summary: '做页面：无障碍、配色统一', steps: ['write'], prompt: '页面要符合 WCAG AA；\n按钮文字至少 16px。', ai: null };
+
+function tmp() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'roles-'));
+  return path.join(dir, 'custom-roles.json');
+}
+
+test('a role has one shape, and its id comes from its content', () => {
+  const a = roles.normalize({ ...FRONT, name: '  前端设计师  ', steps: ['write'] });
+  assert.match(a.id, /^r-[0-9a-f]{16}$/);
+  assert.equal(a.name, '前端设计师');
+  assert.equal(roles.normalize(FRONT).id, a.id);
+  assert.notEqual(roles.normalize({ ...FRONT, prompt: FRONT.prompt + '另外要圆角。' }).id, a.id);
+  assert.deepEqual(roles.normalize({ ...FRONT, steps: ['review', 'plan'] }).steps, ['plan', 'review']);   // fixed order
+  assert.deepEqual(roles.normalize({ ...FRONT, ai: { provider: 'claude', model: '' } }).ai, { provider: 'claude', model: null });
+  for (const bad of [
+    { ...FRONT, name: '' }, { ...FRONT, prompt: ' ' }, { ...FRONT, prompt: 'x'.repeat(4001) }, { ...FRONT, steps: [] },
+    { ...FRONT, steps: ['deploy'] }, { ...FRONT, steps: ['write', 'deploy'] }, { ...FRONT, ai: { provider: 'other', model: null } },
+    { ...FRONT, ai: { provider: 'claude', model: 'opus 5' } }, { ...FRONT, ai: { provider: 'deepseek', model: 'zhipuai/glm' } },
+    { ...FRONT, summary: 'a\u0000b' }, null,
+  ]) assert.throws(() => roles.normalize(bad), roles.RoleError);
+});
+
+test('the store keeps roles on this computer, replaces a changed one in place and limits their number', () => {
+  const file = tmp();
+  const store = new roles.RoleStore(file);
+  const first = store.save(FRONT);
+  const second = store.save({ ...FRONT, name: '安全审查员', steps: ['review'], prompt: '看输入校验。', ai: { provider: 'codex', model: null } });
+  assert.deepEqual(store.list().map(r => r.name), ['前端设计师', '安全审查员']);
+  assert.throws(() => store.save({ ...FRONT, prompt: '别的' }), /已经有一个叫/);
+  const changed = store.save({ ...FRONT, prompt: '新的要求' }, first.id);
+  assert.notEqual(changed.id, first.id);
+  assert.deepEqual(store.list().map(r => r.id), [changed.id, second.id]);   // same place
+  assert.equal(new roles.RoleStore(file).get(changed.id).prompt, '新的要求');   // kept on disk
+  if (process.platform !== 'win32') assert.equal((fs.statSync(file).mode & 0o777).toString(8), '600');   // Windows has no such bits
+  for (let n = 2; n < roles.MAX_ROLES; n++) store.save({ ...FRONT, name: '角色 ' + n });
+  assert.throws(() => store.save({ ...FRONT, name: '多一个' }), /最多 10 个角色/);
+  assert.equal(store.remove(second.id), true);
+  assert.equal(store.remove(second.id), false);
+  fs.writeFileSync(file, JSON.stringify([{ ...FRONT, steps: 'write' }, FRONT, FRONT, 'x']));   // damaged entries are left out
+  assert.deepEqual(new roles.RoleStore(file).list().map(r => r.name), ['前端设计师']);
+  fs.writeFileSync(file, '{oops');
+  assert.deepEqual(new roles.RoleStore(file).list(), []);
+});
+
+test('a role file round-trips, and a plain text file becomes a draft to fill in', () => {
+  const role = roles.normalize({ ...FRONT, steps: ['write', 'review'], ai: { provider: 'claude', model: 'opus' } });
+  const text = roles.format(role);
+  assert.match(text, /^---\nname: 前端设计师\nsummary: .*\nsteps: 写代码, 检查代码\nai: claude\/opus\n---\n/);
+  assert.equal(roles.normalize(roles.parse(text, 'x.md')).id, role.id);
+  const english = roles.parse('---\r\nname: Reviewer\r\nsteps: review, plan\r\nai: codex\r\n---\r\nCheck inputs.\r\n', 'r.md');
+  assert.deepEqual([english.name, english.steps, english.ai, english.prompt], ['Reviewer', ['review', 'plan'], { provider: 'codex', model: null }, 'Check inputs.']);
+  const plain = roles.parse('﻿只写了要求，没有开头的设置。\n', '/home/u/我的规范.md');
+  assert.deepEqual(plain, { name: '我的规范', summary: '', steps: [], prompt: '只写了要求，没有开头的设置。', ai: null });
+  assert.throws(() => roles.parse('---\nsteps: deploy\n---\nx'), /不认识的步骤/);
+  assert.throws(() => roles.parse('---\nowner: me\n---\nx'), /不认识的设置/);
+  assert.throws(() => roles.parse('---\nai: claude/opus 5\n---\nx'), roles.RoleError);
+  assert.throws(() => roles.parse('x'.repeat(70 * 1024)), /太大/);
+});
+
+test('an extra job (a team member beyond the three fixed jobs) is its only step, and its file round-trips', () => {
+  const tester = roles.normalize({ ...FRONT, name: '测试员', steps: ['act'] });
+  assert.deepEqual(tester.steps, ['act']);
+  assert.deepEqual(roles.normalize({ ...FRONT, steps: ['check'] }).steps, ['check']);
+  assert.throws(() => roles.normalize({ ...FRONT, steps: ['act', 'write'] }), /额外岗位只能是/);
+  assert.throws(() => roles.normalize({ ...FRONT, steps: ['act', 'check'] }), /额外岗位只能是/);
+  assert.match(roles.format(tester), /\nsteps: 额外岗位·动手\n/);
+  assert.equal(roles.normalize(roles.parse(roles.format(tester), 'x.md')).id, tester.id);
+  assert.deepEqual(roles.parse('---\nsteps: check\n---\nx').steps, ['check']);
+});

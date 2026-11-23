@@ -1,0 +1,1464 @@
+'use strict';
+// The page. Plain words, few buttons. Everything the user typed is shown with textContent only, never as HTML. A pasted API key goes
+// straight to the app (saveKey) and is cleared from the page; the page never receives a key back.
+(() => {
+  const api = window.superAgent;
+  const $ = id => document.getElementById(id);
+  const ui = {
+    welcome: $('welcome'), chat: $('chat'), project: $('project-button'), choose: $('choose-project'),
+    helpersButton: $('helpers-button'), dots: $('helpers-dots'), helpers: $('helpers'), helpersClose: $('helpers-close'),
+    connectHint: $('connect-hint'), connectNow: $('connect-now'), note: $('status-note'), messages: $('messages'), empty: $('empty'),
+    composer: $('composer'), input: $('input'), send: $('send'), error: $('error'),
+    choices: $('provider-choices'), saveChoices: $('providers-save'), summary: $('choices-summary'), summaryText: $('choices-text'),
+    editChoices: $('choices-edit'), editor: $('choices-editor'), connectStep: $('connect-step'), rolesStep: $('roles-step'),
+    npmMissing: $('npm-missing'), list: $('helper-list'), roleList: $('role-list'),
+    box: $('terminal-box'), tip: $('terminal-tip'), screen: $('terminal'), done: $('terminal-done'), closeTerminal: $('terminal-close'),
+    outline: $('outline'), outlineBack: $('outline-back'), outlineMeta: $('outline-meta'), outlineRequest: $('outline-request'),
+    outlineEmpty: $('outline-empty'), outlineEmptyText: $('outline-empty-text'), outlineStart: $('outline-start'),
+    outlineRunning: $('outline-running'), outlineRunningText: $('outline-running-text'), outlineLog: $('outline-log'),
+    outlineLogToggle: $('outline-log-toggle'), outlineCancel: $('outline-cancel'), outlineError: $('outline-error'),
+    outlineBody: $('outline-body'), outlineApproved: $('outline-approved'), outlineBar: $('outline-bar'), outlineNote: $('outline-note'),
+    outlineCritique: $('outline-critique'), outlineRevise: $('outline-revise'), outlineApprove: $('outline-approve'),
+    working: $('working-chip'),
+    work: $('work'), workClosing: $('work-closing'), workStatus: $('work-status'), workLog: $('work-log'), tree: $('tree'),
+    detail: $('module-detail'), outlineToggle: $('outline-toggle'),
+    techBox: $('tech-box'), techToggle: $('tech-toggle'), techBody: $('tech-body'),
+    planRole: $('plan-role'), planRoleSelect: $('plan-role-select'), customStep: $('custom-roles-step'),
+    customList: $('custom-role-list'), customForm: $('custom-role-form'), customNew: $('custom-role-new'),
+    customImport: $('custom-role-import'), customError: $('custom-role-error'), customPublic: $('custom-role-public'),
+    publicRoles: $('public-roles'), teamImport: $('team-import'), teamBox: $('team-box'),
+  };
+  let state = { project: null, providers: [], roles: [], recommendation: {}, keychain: false, customRoles: [], planRole: null };
+  let roleDraft = null;      // the role being written or changed in ④: {draft, replaces}
+  const roleShares = new Map();   // role id -> {busy} | {preview} | {error} | {url}: sharing a role
+  let publicRoles = null;    // the roles other people shared (public library), when the user asked to see them
+  let detected = null;
+  let picked = new Set();
+  let editing = false;
+  let term = null, fit = null, terminalId = null, terminalFor = null;
+  let current = null;        // the request whose outline is open
+  let outlineState = null;   // what the app last said about it
+  let editingCard = null;    // which outline card is being edited: 'goal', a module index, or 'new'
+  let workState = null;      // the work on the open request (after its outline is approved)
+  let selected = null;       // the module whose details are shown under the tree
+  let userChose = false;     // the user clicked a module: stop following the work
+  let showFullOutline = false;
+  let requestsById = new Map();
+  let agentList = [];        // the AIs the user has connected, with their models (for labels and for changing who does a module)
+  let editingWho = null;     // the module whose "由谁来做" is being changed
+  let showTech = false;
+  let expandAll = false;     // module cards are folded by default; the user opens one, or all
+  const expanded = new Set();
+  const shares = new Map();  // module index -> the desensitized preview being reviewed, or the result of sharing
+
+  const show = (el, yes) => { el.hidden = !yes; };
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+  const plainError = error => String(error && error.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+  const chosen = () => state.providers.filter(p => p.chosen);
+  const nameOf = id => (state.providers.find(p => p.id === id) || {}).name || '';
+
+  // ---- header and main ------------------------------------------------------------------------------------------------------
+  function renderHeader() {
+    show(ui.project, Boolean(state.project));
+    if (state.project) {
+      ui.project.textContent = '项目：' + state.project.name + '（换一个）';
+      ui.project.title = state.project.folder;
+    }
+    ui.dots.replaceChildren(...state.roles.map(r => {
+      const p = state.providers.find(x => x.id === r.provider);
+      const on = Boolean(p && p.ready);
+      const dot = el('span', on ? 'dot-on' : 'dot-off', '●');
+      dot.title = r.name + '：' + (p ? p.name + (on ? '（已连接）' : '（还没连接）') : '还没安排');
+      return dot;
+    }));
+    show(ui.connectHint, Boolean(state.project) && !state.providers.some(p => p.chosen && p.ready));
+    show(ui.working, Boolean(state.working));
+    if (state.working) {
+      const item = requestsById.get(state.working.request);
+      ui.working.textContent = (state.working.stopping ? '做完这一步就停：' : '正在做：') + (item ? item.text.slice(0, 16) : '一条需求');
+    }
+  }
+
+  function renderMain() {
+    show(ui.welcome, !state.project);
+    show(ui.chat, Boolean(state.project) && !current);
+    show(ui.outline, Boolean(state.project) && Boolean(current));
+  }
+
+  function renderMessages(items) {
+    ui.messages.replaceChildren(...items.map(item => {
+      const li = el('li', 'message');
+      li.dataset.id = item.id;
+      const o = item.outline || { versions: 0, approved: false };
+      const w = item.work;
+      const label = w ? (w.applied ? '已完成，已放进项目 ✓' : w.finished ? '已完成 ✓ 查看' : '进度 ' + w.done + ' / ' + w.total)
+        : o.approved ? '大纲已确认（第 ' + o.versions + ' 版）' : o.versions ? '查看大纲（第 ' + o.versions + ' 版）' : '开始规划';
+      const planRow = el('div', 'plan');
+      const button = el('button', (o.versions ? 'secondary small' : 'primary small') + (w && w.finished ? ' finished' : ''), label);
+      button.addEventListener('click', () => openOutline(item));
+      planRow.append(button);
+      li.append(el('div', 'text', item.text), el('div', 'state', item.plain), planRow);
+      return li;
+    }));
+    show(ui.empty, items.length === 0);
+    ui.messages.scrollTop = ui.messages.scrollHeight;
+  }
+
+  async function refresh() {
+    state = await api.state();
+    renderMain();
+    if (state.project) {
+      try {
+        const items = await api.listRequests();
+        requestsById = new Map(items.map(i => [i.id, i]));
+        renderHeader();
+        renderMessages(items);
+        ui.note.textContent = (await api.status()).plain;
+      } catch (error) {
+        ui.error.textContent = plainError(error);
+      }
+    }
+    renderHeader();
+  }
+
+  // ---- ① which AI services ---------------------------------------------------------------------------------------------------
+  function renderChoices() {
+    const have = chosen();
+    const open = editing || have.length === 0;
+    show(ui.editor, open);
+    show(ui.summary, !open);
+    ui.summaryText.textContent = '你有：' + have.map(p => p.name).join('、');
+    ui.choices.replaceChildren(...state.providers.map(p => {
+      const label = el('label', 'choice' + (picked.has(p.id) ? ' on' : ''));
+      label.dataset.id = p.id;
+      const box = document.createElement('input');
+      box.type = 'checkbox';
+      box.checked = picked.has(p.id);
+      box.addEventListener('change', () => {
+        if (box.checked) picked.add(p.id); else picked.delete(p.id);
+        label.classList.toggle('on', box.checked);
+        ui.saveChoices.disabled = sameAsSaved();
+      });
+      const text = el('div');
+      text.append(el('div', 'name', p.name), el('div', 'account', p.account));
+      label.append(box, text);
+      return label;
+    }));
+    ui.saveChoices.disabled = sameAsSaved();
+  }
+
+  function sameAsSaved() {
+    const saved = chosen().map(p => p.id);
+    return saved.length === picked.size && saved.every(id => picked.has(id));
+  }
+
+  ui.editChoices.addEventListener('click', () => { editing = true; renderChoices(); });
+  ui.saveChoices.addEventListener('click', async () => {
+    state = await api.chooseProviders([...picked]);
+    editing = false;
+    renderAll();
+    detected = await api.detectProviders();
+    renderHelpers();
+  });
+
+  // ---- ② connect -------------------------------------------------------------------------------------------------------------
+  function statusOf(p) {
+    const d = detected && detected.providers.find(x => x.id === p.id);
+    if (!d) return { text: '检查中…', cls: 'off' };
+    if (!d.installed) return { text: '未安装', cls: 'off', installed: false };
+    if (!p.ready) return { text: p.method === 'apikey' ? '待填写 Key' : '待登录', cls: 'wait', installed: true };
+    return { text: '已连接', cls: 'ok', installed: true };
+  }
+
+  function button(label, cls, onClick, disabled = false) {
+    const b = el('button', cls + ' small', label);
+    b.disabled = disabled;
+    b.addEventListener('click', onClick);
+    return b;
+  }
+
+  function renderHelpers() {
+    const list = chosen();
+    show(ui.connectStep, list.length > 0);
+    show(ui.npmMissing, Boolean(detected) && !detected.npm && detected.providers.some(d => !d.installed));
+    ui.list.replaceChildren(...list.map(p => {
+      const s = statusOf(p);
+      const li = el('li', 'helper');
+      li.dataset.id = p.id;
+      const d = detected && detected.providers.find(x => x.id === p.id);
+      if (d && d.version) { li.dataset.version = d.version; li.title = p.name + ' ' + d.version; }
+      const who = el('div', 'who');
+      who.append(el('div', 'name', p.name), el('div', 'sub', p.method === 'apikey' ? 'API Key · 用 OpenCode 打开' : '账号登录'));
+      if (p.note) who.append(el('div', 'note', p.note));
+      const used = (state.usage || {})[p.id];
+      if (used) {
+        const top = Object.entries(used.models).sort((a, b) => b[1] - a[1]).map(([m, n]) => m + ' ' + n + ' 次').join('、');
+        who.append(el('div', 'usage', '软件用它：今天 ' + used.today.runs + ' 次 · 最近 7 天 ' + used.week.runs + ' 次（' +
+          used.week.minutes + ' 分钟' + (top ? '；' + top : '') + '）· 最近 30 天 ' + used.month.runs + ' 次'));
+      }
+      const actions = el('div', 'actions');
+      if (s.installed === false) {
+        actions.append(button(p.method === 'apikey' ? '安装 OpenCode' : '安装', 'primary', () => openTerminal(p, 'install'), detected && !detected.npm));
+      } else if (s.installed && p.method === 'login') {
+        actions.append(button(p.ready ? '重新登录' : '连接', p.ready ? 'secondary' : 'primary', () => openTerminal(p, 'connect')));
+      } else if (s.installed && p.method === 'apikey') {
+        if (p.ready) {
+          actions.append(button('打开', 'primary', () => openTerminal(p, 'connect')),
+            button('删除 Key', 'secondary', async () => { state = await api.removeKey(p.id); renderAll(); }));
+        } else {
+          actions.append(button('填写 Key', 'primary', () => showKeyRow(li, p), !state.keychain));
+        }
+      }
+      if (p.ready) {
+        actions.append(button('查看额度', 'secondary', async () => {
+          const shown = li.querySelector('.quota');
+          if (shown) { shown.remove(); return; }
+          const box = el('pre', 'quota', '正在读取……');
+          li.append(box);
+          try {
+            const q = await api.checkQuota(p.id);
+            if (q.inSession) { box.remove(); await openTerminal(p, 'connect'); ui.tip.textContent = q.inSession; show(ui.done, false); return; }
+            box.textContent = q.what + '：\n' + (q.text ? q.text.trim() || '（没有内容）' : q.error);
+          } catch (error) { box.textContent = plainError(error); }
+        }));
+      }
+      li.append(who, el('span', 'pill ' + s.cls, s.text), actions);
+      if (s.installed && p.method === 'apikey' && !p.ready && !state.keychain) {
+        li.append(el('div', 'note', '这台电脑没有可用的系统钥匙串，不能安全保存 Key。'));
+      }
+      return li;
+    }));
+  }
+
+  function showKeyRow(li, p) {
+    if (li.querySelector('.key-row')) return;
+    const row = el('div', 'key-row');
+    const input = document.createElement('input');
+    input.type = 'password';
+    input.autocomplete = 'off';
+    input.spellcheck = false;
+    input.placeholder = '粘贴 ' + p.name + ' 的 API Key';
+    const message = el('div', 'note');
+    const save = button('保存', 'primary', async () => {
+      try {
+        state = await api.saveKey(p.id, input.value);
+        input.value = '';
+        renderAll();
+      } catch (error) {
+        input.value = '';
+        message.textContent = plainError(error);
+      }
+    });
+    row.append(input, save);
+    li.append(row, message);
+    input.focus();
+  }
+
+  // ---- ③ who does which job --------------------------------------------------------------------------------------------------
+  function renderRoles() {
+    const list = chosen();
+    show(ui.rolesStep, list.length > 0);
+    ui.roleList.replaceChildren(...state.roles.filter(r => r.id === 'plan').map(r => {
+      const li = el('li', 'role');
+      li.dataset.role = r.id;
+      const rec = state.recommendation[r.id];
+      const select = document.createElement('select');
+      select.append(new Option('先不安排', ''));
+      for (const p of list) {
+        const option = new Option(p.name + (rec && rec.provider === p.id ? '（推荐）' : ''), p.id);
+        option.selected = r.provider === p.id;
+        select.append(option);
+      }
+      select.addEventListener('change', async () => {
+        state = await api.setRole(r.id, select.value || null);
+        renderAll();
+      });
+      li.append(el('span', 'label', r.name), select, el('span', 'why', rec ? (rec.provider ? '推荐 ' + nameOf(rec.provider) + '：' : '') + rec.reason : ''));
+      return li;
+    }));
+  }
+
+  function renderAll() {
+    renderHeader();
+    renderChoices();
+    renderHelpers();
+    renderRoles();
+    renderCustomRoles();
+  }
+
+  // ---- ④ the user's own roles (desktop/src/custom-roles.js) -----------------------------------------------------------------
+  const STEP_NAMES = { plan: '做规划', write: '写代码', review: '检查代码', act: '额外·动手', check: '额外·检查' };
+  let team = null;   // importing a team: {text} while writing, {busy}, or {drafts, by} to confirm
+
+  function aiWords(job) {
+    return job ? nameOf(job.provider) + '（' + (job.model === null ? '默认模型' : job.model) + '）' : '由做规划的 AI 分配';
+  }
+
+  function renderCustomRoles() {
+    show(ui.customStep, chosen().length > 0);
+    const planners = state.customRoles.filter(r => r.steps.includes('plan'));
+    show(ui.planRole, planners.length > 0);
+    ui.planRoleSelect.replaceChildren(new Option('不用角色', ''), ...planners.map(r => new Option(r.name, r.id, false, r.id === state.planRole)));
+    ui.customList.replaceChildren(...state.customRoles.map(r => {
+      const li = el('li', 'custom-role');
+      li.dataset.role = r.id;
+      const head = el('div', 'custom-role-head');
+      head.append(el('span', 'name', r.name), ...r.steps.map(step => el('span', 'pill role-step', STEP_NAMES[step])));
+      const actions = el('div', 'actions');
+      actions.append(link('改', () => { roleDraft = { draft: { ...r }, replaces: r.id }; renderCustomRoles(); }),
+        link('导出', () => customAction(() => api.exportRole(r.id))),
+        link('分享', () => shareRole(r.id)),
+        link('删除', () => customAction(async () => { state = await api.removeRole(r.id); })));
+      li.append(head, el('div', 'sub', r.summary), el('div', 'note', '谁来做：' + aiWords(r.ai)), actions);
+      if (roleShares.has(r.id)) li.append(roleShareBox(r.id));
+      return li;
+    }));
+    if (!state.customRoles.length) ui.customList.replaceChildren(el('li', 'muted', '还没有角色。'));
+    show(ui.customForm, Boolean(roleDraft));
+    ui.customForm.replaceChildren(...(roleDraft ? [roleForm(roleDraft.draft, roleDraft.replaces)] : []));
+    show(ui.publicRoles, Boolean(publicRoles));
+    if (publicRoles) ui.publicRoles.replaceChildren(...publicRoleList());
+    show(ui.teamBox, Boolean(team));
+    if (team) ui.teamBox.replaceChildren(...teamParts());
+  }
+
+  // ---- importing a whole team of agent prompts ----------------------------------------------------------------------------------
+  const SLOTS = [['plan', '做规划'], ['write', '写代码'], ['review', '检查代码'], ['act', '新岗位·动手（写完代码后接手，会改文件）'],
+    ['check', '新岗位·检查（和检查员一起只读检查）'], ['', '不导入']];
+
+  function teamParts() {
+    if (team.busy) return [el('div', 'note', '正在请做规划的 AI 读你的提示词，拆成一个个角色……通常一两分钟。')];
+    if (!team.drafts) {
+      const text = document.createElement('textarea');
+      text.rows = 8;
+      text.maxLength = 60000;
+      text.placeholder = '把你给 AI 助手写的提示词粘贴在这里（可以是好几个角色写在一起），或者点“选择文件”。';
+      text.value = team.text || '';
+      text.addEventListener('input', () => { team.text = text.value; });
+      const run = async pasted => {
+        team = { busy: true };
+        renderCustomRoles();
+        try {
+          const result = await api.importTeam(pasted);
+          team = result ? { drafts: result.roles.map(d => ({ ...d, slot: d.steps[0], open: false })), by: result.by } : null;
+        } catch (error) { team = { text: pasted || '' }; ui.customError.textContent = plainError(error); }
+        renderCustomRoles();
+      };
+      const row = el('div', 'actions');
+      row.append(button('取消', 'secondary small', () => { team = null; renderCustomRoles(); }),
+        button('选择文件…', 'secondary small', () => run(null)),
+        button('交给 AI 整理', 'primary small', () => run(text.value), false));
+      return [el('div', 'tag', '导入一整套 AI 助手提示词'),
+        el('p', 'muted', 'AI 会把它拆成一个个角色，对应到做规划、写代码、检查代码上；对应不上的会变成新岗位。你看过、改好再保存。'), text, row];
+    }
+    const out = [el('div', 'tag', team.by + ' 拆出了 ' + team.drafts.length + ' 个角色，请确认每个放在哪个岗位')];
+    team.drafts.forEach((d, i) => {
+      const box = el('div', 'team-draft');
+      box.dataset.index = String(i);
+      const slot = document.createElement('select');
+      for (const [value, label] of SLOTS) slot.append(new Option(label, value, false, d.slot === value));
+      slot.addEventListener('change', () => { d.slot = slot.value; });
+      const head = el('div', 'team-head');
+      head.append(el('span', 'name', d.name), slot);
+      const prompt = document.createElement('textarea');
+      prompt.rows = 5;
+      prompt.maxLength = 4000;
+      prompt.value = d.prompt;
+      prompt.addEventListener('input', () => { d.prompt = prompt.value; });
+      const details = document.createElement('details');
+      details.append(el('summary', null, '查看和修改要求'), prompt);
+      box.append(head, el('div', 'sub', d.summary), ...(d.why ? [el('div', 'note', 'AI 的理由：' + d.why)] : []), details);
+      out.push(box);
+    });
+    const save = button('保存这些角色', 'primary small', () => customAction(async () => {
+      const chosen = team.drafts.filter(d => d.slot);
+      for (const d of chosen) {
+        const result = await api.saveRole({ name: d.name, summary: d.summary, prompt: d.prompt, steps: [d.slot], ai: null }, null);
+        state = result.state;
+        d.saved = true;
+      }
+      team = null;
+    }));
+    const row = el('div', 'actions');
+    row.append(button('取消', 'secondary small', () => { team = null; renderCustomRoles(); }), save);
+    out.push(el('p', 'muted', '保存后，做规划的 AI 会按模块内容决定用哪些角色；新岗位只加给需要它的模块。'), row);
+    return out;
+  }
+
+  async function shareRole(id) {
+    roleShares.set(id, { busy: true });
+    renderCustomRoles();
+    try { roleShares.set(id, { preview: await api.shareRolePrepare(id) }); }
+    catch (error) { roleShares.set(id, { error: plainError(error) }); }
+    renderCustomRoles();
+  }
+
+  // Before a role is shared: what will be public (after desensitizing), what was replaced, and the user's own check.
+  function roleShareBox(id) {
+    const box = el('div', 'share');
+    const st = roleShares.get(id);
+    if (st.busy) { box.append(el('div', 'note', '正在脱敏：先自动去掉密钥、密码、联系方式，再请 AI 找出业务信息……')); return box; }
+    if (st.error) { box.append(el('div', 'error', st.error), link('关闭', () => { roleShares.delete(id); renderCustomRoles(); })); return box; }
+    if (st.url) { box.append(el('div', 'note', '已提交，等仓库主人审核：'), link(st.url, () => api.openLink(st.url))); return box; }
+    const v = st.preview;
+    box.append(el('div', 'tag', '分享前请看一下（这是脱敏后的内容，就是会公开的内容；“由谁来做”不分享）'));
+    const report = el('ul', 'share-report');
+    const words = { 'name.txt': '名称', 'summary.txt': '说明', 'prompt.md': '要求' };
+    for (const r of v.redactions) report.append(el('li', null, words[r.file] + '：' + r.count + ' 处' + r.kind + '已替换'));
+    if (v.ai.done) for (const it of v.ai.items) report.append(el('li', null, words[it.file] + '：' + it.why + '（' + v.ai.provider + ' 找出并替换）'));
+    else report.append(el('li', 'vague', v.ai.error ? 'AI 脱敏检查没完成：' + v.ai.error + '。只做了自动检查，请自己多看一下。' : '没有可用的 AI 做脱敏检查，只做了自动检查。'));
+    if (!report.children.length) report.append(el('li', null, '没有发现需要隐藏的内容。'));
+    box.append(report, el('div', 'name', v.role.name), el('div', 'sub', v.role.summary), el('pre', 'tech-text', v.role.prompt));
+    if (v.blocked.length) {
+      box.append(el('div', 'error', '里面还有像密钥或密码的内容，不能分享。'), link('关闭', () => { roleShares.delete(id); renderCustomRoles(); }));
+      return box;
+    }
+    const agree = document.createElement('input');
+    agree.type = 'checkbox';
+    const agreeLabel = el('label', 'agree');
+    agreeLabel.append(agree, document.createTextNode(' 我看过了，里面没有不该公开的东西'));
+    const send = button('提交到公共库', 'primary small', async () => {
+      try {
+        const result = await api.shareRoleUpload(id);
+        if (result.uploaded) roleShares.set(id, { url: result.url });
+      } catch (error) { roleShares.set(id, { ...st, uploadError: plainError(error) }); }
+      renderCustomRoles();
+    }, true);
+    agree.addEventListener('change', () => { send.disabled = !agree.checked; });
+    const cancel = button('先不分享', 'secondary small', () => { roleShares.delete(id); renderCustomRoles(); });
+    const row = el('div', 'actions');
+    row.append(cancel, send);
+    box.append(el('div', 'note', '提交后会变成公共库的一个“合并请求”，仓库主人审核通过后按 MIT 许可证公开。需要先登录 GitHub：'),
+      button('登录 GitHub', 'secondary small', () => openGithub()), agreeLabel, row);
+    if (st.uploadError) box.append(el('div', 'error', st.uploadError));
+    return box;
+  }
+
+  // The roles other people shared: add one to yours (it is then yours to change; it never fixes an AI).
+  function publicRoleList() {
+    const out = [el('div', 'tag', '公共库里的角色（别人分享的，仓库主人审核过）')];
+    if (publicRoles.error) out.push(el('div', 'vague', publicRoles.error + '（显示的是上次下载的）'));
+    if (!publicRoles.roles.length) out.push(el('div', 'muted', '公共库里还没有角色。'));
+    for (const r of publicRoles.roles) {
+      const row = el('div', 'public-role');
+      row.dataset.role = r.id;
+      const text = el('div', 'who');
+      text.append(el('span', 'name', r.name), ...r.steps.map(step => el('span', 'pill role-step', STEP_NAMES[step])), el('div', 'sub', r.summary));
+      row.append(text, r.mine ? el('span', 'note', '已在你的角色里')
+        : button('加到我的角色', 'secondary small', () => customAction(async () => {
+          state = await api.adoptRole(r.id);
+          publicRoles = await api.publicRoles();
+        })));
+      out.push(row);
+    }
+    out.push(link('收起', () => { publicRoles = null; renderCustomRoles(); }));
+    return out;
+  }
+
+  async function customAction(fn) {
+    ui.customError.textContent = '';
+    try {
+      await fn();
+      renderAll();
+    } catch (error) {
+      ui.customError.textContent = plainError(error);
+    }
+  }
+
+  function roleForm(draft, replaces) {
+    const box = el('div', 'role-form');
+    const field = (label, control) => { const wrap = el('label', 'model-pick'); wrap.append(el('span', 'sub', label), control); return wrap; };
+    const name = document.createElement('input');
+    name.maxLength = 60;
+    name.value = draft.name || '';
+    name.placeholder = '例如：前端设计师';
+    const summary = document.createElement('input');
+    summary.maxLength = 300;
+    summary.value = draft.summary || '';
+    summary.placeholder = '一句话说明它适合做什么（做规划的 AI 看这句来挑角色）';
+    const steps = el('div', 'role-steps');
+    const boxes = {};
+    for (const step of ['plan', 'write', 'review']) {
+      const label = el('label', 'check');
+      const box2 = document.createElement('input');
+      box2.type = 'checkbox';
+      box2.checked = (draft.steps || []).includes(step);
+      boxes[step] = box2;
+      label.append(box2, document.createTextNode(' ' + STEP_NAMES[step]));
+      steps.append(label);
+    }
+    const extra = document.createElement('select');   // an extra job is its only step
+    for (const [value, label] of [['', '不是（用在上面勾选的步骤）'], ['act', '新岗位·动手：写完代码后接手，会改文件'], ['check', '新岗位·检查：和检查员一起只读检查']]) {
+      extra.append(new Option(label, value, false, (draft.steps || []).includes(value)));
+    }
+    const syncExtra = () => { for (const b of Object.values(boxes)) b.disabled = Boolean(extra.value); };
+    extra.addEventListener('change', syncExtra);
+    syncExtra();
+    const who = document.createElement('select');
+    who.append(new Option('由做规划的 AI 分配', ''));
+    for (const a of agentList.length ? agentList : chosen().map(p => ({ id: p.id, name: p.name, models: [{ model: null, label: '默认模型' }] }))) {
+      for (const m of a.models) who.append(new Option(a.name + '（' + m.label + '）', a.id + '|' + (m.model || '')));
+    }
+    if (draft.ai) {
+      const value = draft.ai.provider + '|' + (draft.ai.model || '');
+      if (![...who.options].some(o => o.value === value)) who.append(new Option(aiWords(draft.ai), value));
+      who.value = value;
+    }
+    const prompt = document.createElement('textarea');
+    prompt.rows = 8;
+    prompt.maxLength = 4000;
+    prompt.value = draft.prompt || '';
+    prompt.placeholder = '你的要求，比如：\n页面要符合无障碍标准（WCAG AA）；\n按钮文字至少 16px；\n配色只用品牌色和灰色。';
+    const read = () => {
+      const [provider, model] = who.value ? who.value.split('|') : [];
+      return { name: name.value, summary: summary.value, prompt: prompt.value,
+        steps: extra.value ? [extra.value] : Object.keys(boxes).filter(k => boxes[k].checked), ai: provider ? { provider, model: model || null } : null };
+    };
+    const save = el('button', 'primary small', '保存');
+    save.addEventListener('click', () => customAction(async () => {
+      const result = await api.saveRole(read(), replaces);
+      state = result.state;
+      roleDraft = null;
+    }));
+    const cancel = el('button', 'secondary small', '取消');
+    cancel.addEventListener('click', () => { roleDraft = null; ui.customError.textContent = ''; renderCustomRoles(); });
+    const actions = el('div', 'actions');
+    actions.append(cancel, save);
+    box.append(field('名称', name), field('说明', summary), field('用在哪些步骤', steps), field('是不是新岗位', extra), field('由谁来做', who),
+      field('要求', prompt), actions);
+    return box;
+  }
+
+  ui.customNew.addEventListener('click', () => {
+    roleDraft = { draft: { name: '', summary: '', steps: ['write'], prompt: '', ai: null }, replaces: null };
+    renderCustomRoles();
+  });
+  ui.teamImport.addEventListener('click', () => { team = { text: '' }; ui.customError.textContent = ''; renderCustomRoles(); });
+  ui.customPublic.addEventListener('click', () => customAction(async () => { publicRoles = await api.publicRoles(); }));
+  ui.customImport.addEventListener('click', () => customAction(async () => {
+    const draft = await api.importRole();
+    if (draft) roleDraft = { draft, replaces: null };   // shown in the form; saved only when the user clicks 保存
+  }));
+  ui.planRoleSelect.addEventListener('change', () => customAction(async () => { state = await api.setPlanRole(ui.planRoleSelect.value || null); }));
+
+  // ---- who does a module ---------------------------------------------------------------------------------------------------
+  function modelLabel(providerId, model) {
+    if (model === null || model === undefined) return '默认模型';
+    const agent = agentList.find(a => a.id === providerId);
+    const option = agent && agent.models.find(m => m.model === model);
+    return option ? option.label.replace(/（.*）$/, '') : model;
+  }
+
+  function whoLabel(job) { return nameOf(job.provider) + '（' + modelLabel(job.provider, job.model) + '）'; }
+
+  async function openHelpers() {
+    show(ui.helpers, true);
+    state = await api.state();
+    picked = new Set(chosen().map(p => p.id));
+    detected = null;
+    renderAll();
+    if (chosen().length) {
+      detected = await api.detectProviders();
+      renderHelpers();
+    }
+  }
+
+  // ---- terminal --------------------------------------------------------------------------------------------------------------
+  async function openTerminal(p, kind) {
+    await closeTerminal();
+    show(ui.box, true);
+    ui.tip.textContent = kind === 'install'
+      ? '正在安装，下面会显示安装过程。装好后这个窗口会提示结束。'
+      : p.method === 'apikey'
+        ? '这是通用编程助手 OpenCode，已经用你保存的 ' + p.name + ' Key 打开。第一次用时可以在里面选模型。'
+        : '在下面的窗口里按提示登录 ' + p.name + '（可能会打开浏览器）。登录好了，点“我已登录好了”。';
+    show(ui.done, kind === 'connect' && p.method === 'login');
+    term = new window.Terminal({ cursorBlink: true, fontSize: 13, theme: { background: '#111111' } });
+    fit = new window.FitAddon.FitAddon();
+    term.loadAddon(fit);
+    term.open(ui.screen);
+    ui.box.scrollIntoView({ block: 'end' });
+    fit.fit();
+    terminalFor = { provider: p, kind };
+    try {
+      terminalId = await api.openTerminal(p.id, kind, term.cols, term.rows);
+    } catch (error) {
+      term.write(plainError(error) + '\r\n');
+      return;
+    }
+    term.onData(data => { if (terminalId !== null) api.input(terminalId, data); });
+    term.onResize(({ cols, rows }) => { if (terminalId !== null) api.resize(terminalId, cols, rows); });
+    term.focus();
+  }
+
+  async function closeTerminal() {
+    if (terminalId !== null) await api.closeTerminal(terminalId);
+    terminalId = null;
+    terminalFor = null;
+    if (term) term.dispose();
+    term = null;
+    show(ui.box, false);
+  }
+
+  api.onTerminalData(({ id, data }) => { if (id === terminalId && term) term.write(data); });
+  api.onTerminalExit(async ({ id }) => {
+    if (id !== terminalId || !term) return;
+    terminalId = null;
+    term.write('\r\n\x1b[90m（这个窗口里的程序已经结束了，可以关闭）\x1b[0m\r\n');
+    if (terminalFor && terminalFor.kind === 'install') {
+      detected = await api.detectProviders();
+      renderHelpers();
+    }
+  });
+  window.addEventListener('resize', () => { if (fit) fit.fit(); });
+
+  ui.done.addEventListener('click', async () => {
+    if (!terminalFor) return;
+    state = await api.setConnected(terminalFor.provider.id, true);
+    await closeTerminal();
+    renderAll();
+  });
+  ui.closeTerminal.addEventListener('click', closeTerminal);
+  ui.helpersButton.addEventListener('click', openHelpers);
+  ui.connectNow.addEventListener('click', openHelpers);
+  ui.helpersClose.addEventListener('click', async () => { await closeTerminal(); show(ui.helpers, false); await refresh(); });
+
+  // ---- the outline (docs/desktop-planning-design.md) ---------------------------------------------------------------------------
+  const CHECKS = { auto: '自动检查', screenshot: '截图给你看', person: '需要你亲自试' };
+
+  async function openOutline(item) {
+    current = item;
+    editingCard = null;
+    workState = null;
+    selected = null;
+    userChose = false;
+    expandAll = false;
+    expanded.clear();
+    showFullOutline = false;
+    ui.workLog.textContent = '';
+    ui.outlineRequest.textContent = item.text;
+    ui.outlineError.textContent = '';
+    ui.outlineLog.textContent = '';
+    renderMain();
+    await loadOutline();
+  }
+
+  async function loadOutline() {
+    if (!current) return;
+    try {
+      outlineState = await api.outlineState(current.id);
+      agentList = outlineState.agents || [];
+      workState = outlineState.approval ? await api.workState(current.id) : null;
+    } catch (error) {
+      ui.outlineError.textContent = plainError(error);
+      return;
+    }
+    renderOutline();
+  }
+
+  function clone(value) { return JSON.parse(JSON.stringify(value)); }
+
+  function renderOutline() {
+    const s = outlineState;
+    const latest = s.latest;
+    const approved = Boolean(s.approval);
+    const plannerName = nameOf(s.planner) || '负责规划的 AI';
+    show(ui.outlineRunning, s.running);
+    show(ui.outlineEmpty, !latest && !s.running);
+    ui.outlineEmptyText.textContent = s.planner
+      ? '还没有大纲。点下面的按钮，' + plannerName + ' 会根据你的需求写一份：拆成模块，写清每个模块“怎么算做好了”。'
+      : '还没有大纲。请先在“AI 助手 → 分工”里安排谁来做规划。';
+    ui.outlineStart.disabled = !s.planner;
+    ui.outlineMeta.textContent = latest
+      ? '大纲 · 第 ' + latest.version + ' 版 · ' + (latest.author === 'ai' ? '由 ' + nameOf(latest.provider) + ' 整理' : '你修改的') +
+        (approved ? ' · 已确认' : ' · 你可以直接改任何一处')
+      : '';
+    show(ui.outlineApproved, approved && !workState);
+    if (approved) ui.outlineApproved.textContent = '✓ 第 ' + s.approval.version + ' 版大纲已确认。之后的开发和验收都按这一版来。';
+    show(ui.outlineBar, Boolean(latest) && !approved && !s.running);
+    const reviewerName = nameOf(s.reviewer);
+    show(ui.outlineCritique, Boolean(s.reviewer));
+    ui.outlineCritique.textContent = '请 ' + (reviewerName || '') + ' 挑毛病（可选）';
+    show(ui.work, Boolean(workState));
+    if (workState) renderWork();
+    const bodyVisible = !workState || showFullOutline;
+    show(ui.outlineBody, bodyVisible);
+    ui.outlineToggle.textContent = showFullOutline ? '收起大纲全文' : '查看确认的大纲全文';
+    const cards = latest && bodyVisible ? outlineCards(latest, approved, s.critique) : [];
+    if (cards.length) {
+      const all = latest.outline.modules.every((_, i) => expandAll || expanded.has(i));
+      const toggle = link(all ? '全部收起' : '全部展开', () => { expandAll = !all; expanded.clear(); renderOutline(); });
+      toggle.classList.add('expand-all');
+      cards.splice(1, 0, toggle);
+    }
+    ui.outlineBody.replaceChildren(...cards);
+    renderTech(latest);
+    if (approved && !workState) {   // confirmed, but the work never started (for example: nobody was arranged to write code yet)
+      const again = el('button', 'primary small', '开工');
+      again.addEventListener('click', () => act(() => api.continueWork(current.id)));
+      ui.outlineApproved.append(' ', again);
+    }
+  }
+
+  // Who does a module: shown on its card; "改" changes it (a new version of the outline, like any other change).
+  // The role a module has for a step: its copy in the outline, or (not saved into the outline yet) the user's own.
+  function roleName(o, id) {
+    if (!id) return null;
+    const role = (o.roles || []).find(r => r.id === id) || state.customRoles.find(r => r.id === id);
+    return role ? role.name : '已删除的角色';
+  }
+
+  function roleWords(o, m, kind) {
+    const name = roleName(o, m.roles && m.roles[kind]);
+    return name ? '（按角色「' + name + '」）' : '';
+  }
+
+  function whoLine(m, index, approved, o) {
+    const row = el('div', 'who-does');
+    if (!m.dispatch) {
+      row.append(el('span', 'vague', '还没分配由谁来做'));
+    } else {
+      row.append(document.createTextNode('由谁来做：' + whoLabel(m.dispatch.write) + roleWords(o, m, 'write') + ' 写，' +
+        whoLabel(m.dispatch.review) + roleWords(o, m, 'review') + ' 检查'));
+      for (const id of (m.roles && m.roles.extra) || []) {
+        const role = (o.roles || []).find(r => r.id === id) || state.customRoles.find(r => r.id === id);
+        const job = m.dispatch.extra && m.dispatch.extra[id];
+        if (role) row.append(el('span', 'extra-job', '＋「' + role.name + '」' + (role.steps[0] === 'act' ? '补充' : '也检查') + (job ? '（' + whoLabel(job) + '）' : '')));
+      }
+      const missing = [m.dispatch.write, m.dispatch.review].filter(j => !agentList.some(a => a.id === j.provider));
+      if (missing.length && !approved) row.append(el('span', 'vague', '（' + nameOf(missing[0].provider) + ' 还没连接）'));
+    }
+    if (!approved) {
+      const change = link(m.dispatch ? '改' : '分配', () => { editingWho = index; renderOutline(); });
+      change.classList.add('who-change');
+      row.append(' ', change);
+    }
+    return row;
+  }
+
+  function whoForm(o, index) {
+    const m = o.modules[index];
+    const box = el('div', 'who-form');
+    const options = [];
+    for (const a of agentList) for (const model of a.models) options.push({ value: a.id + '|' + (model.model || ''), text: a.name + '（' + model.label + '）' });
+    const pick = (label, current) => {
+      const select = document.createElement('select');
+      for (const o2 of options) select.append(new Option(o2.text, o2.value, false, current && o2.value === current.provider + '|' + (current.model || '')));
+      const wrap = el('label', 'model-pick');
+      wrap.append(el('span', 'sub', label), select);
+      return { wrap, select };
+    };
+    const write = pick('写代码', m.dispatch && m.dispatch.write);
+    const review = pick('检查', m.dispatch && m.dispatch.review);
+    const read = select => { const [provider, model] = select.value.split('|'); return { provider, model: model || null }; };
+    // A role for each step (optional): the outline's copies and the user's own roles meant for that step. A role that fixes its AI
+    // sets that step's AI (and the AI can then not be changed by hand).
+    const known = [...(o.roles || [])];
+    for (const r of state.customRoles) if (!known.some(k => k.id === r.id)) known.push(r);
+    const rolePick = (kind, ai) => {
+      const select = document.createElement('select');
+      select.append(new Option('不用角色', ''));
+      for (const r of known.filter(r => r.steps.includes(kind))) {
+        select.append(new Option(r.name + (r.ai ? '（固定由 ' + aiWords(r.ai) + ' 做）' : ''), r.id, false, Boolean(m.roles && m.roles[kind] === r.id)));
+      }
+      const sync = () => {
+        const role = known.find(r => r.id === select.value);
+        ai.disabled = Boolean(role && role.ai);
+        if (role && role.ai) {
+          const value = role.ai.provider + '|' + (role.ai.model || '');
+          if (![...ai.options].some(x => x.value === value)) ai.append(new Option(aiWords(role.ai), value));
+          ai.value = value;
+        }
+      };
+      select.addEventListener('change', sync);
+      sync();
+      const wrap = el('label', 'model-pick');
+      wrap.append(el('span', 'sub', (kind === 'write' ? '写代码' : '检查') + '的角色'), select);
+      return { wrap, select };
+    };
+    const writeRole = rolePick('write', write.select);
+    const reviewRole = rolePick('review', review.select);
+    // The extra jobs (team members beyond the three): ticked ones work on this module, each with its own AI.
+    const extraRows = known.filter(r => r.steps[0] === 'act' || r.steps[0] === 'check').map(r => {
+      const tick = document.createElement('input');
+      tick.type = 'checkbox';
+      tick.checked = Boolean(m.roles && (m.roles.extra || []).includes(r.id));
+      const ai = document.createElement('select');
+      for (const o2 of options) ai.append(new Option(o2.text, o2.value));
+      const current = (m.dispatch && m.dispatch.extra && m.dispatch.extra[r.id]) || r.ai || (m.dispatch && (r.steps[0] === 'act' ? m.dispatch.write : m.dispatch.review));
+      if (current) {
+        const value = current.provider + '|' + (current.model || '');
+        if (![...ai.options].some(x => x.value === value)) ai.append(new Option(aiWords(current), value));
+        ai.value = value;
+      }
+      ai.disabled = Boolean(r.ai);
+      const wrap = el('label', 'extra-pick');
+      wrap.append(tick, el('span', null, '「' + r.name + '」' + STEP_NAMES[r.steps[0]]), ai);
+      return { role: r, tick, ai, wrap };
+    });
+    const save = el('button', 'primary small', '保存');
+    save.addEventListener('click', () => {
+      const next = clone(o);
+      next.modules[index].dispatch = { write: read(write.select), review: read(review.select) };
+      const roles = { write: writeRole.select.value || null, review: reviewRole.select.value || null };
+      const extras = extraRows.filter(x => x.tick.checked);
+      if (extras.length > 3) { ui.outlineError.textContent = '每个模块最多 3 个新岗位'; return; }
+      if (extras.length) {
+        roles.extra = extras.map(x => x.role.id);
+        next.modules[index].dispatch.extra = Object.fromEntries(extras.map(x => [x.role.id, read(x.ai)]));
+      }
+      if (roles.write || roles.review || extras.length) next.modules[index].roles = roles;
+      else delete next.modules[index].roles;
+      editingWho = null;
+      saveOutline(next);
+    });
+    const cancel = el('button', 'secondary small', '取消');
+    cancel.addEventListener('click', () => { editingWho = null; renderOutline(); });
+    const actions = el('div', 'actions');
+    actions.append(cancel, save);
+    box.append(write.wrap, review.wrap, ...(known.some(r => r.steps.includes('write') || r.steps.includes('review')) ? [writeRole.wrap, reviewRole.wrap] : []),
+      ...(extraRows.length ? [el('div', 'sub extra-title', '新岗位（勾上的会参与这个模块）'), ...extraRows.map(x => x.wrap)] : []), actions);
+    if (!options.length) box.replaceChildren(el('div', 'vague', '还没有连接任何 AI，请先在“AI 助手”里连接'));
+    return box;
+  }
+
+  // The technical details (for the AIs): folded away, shown only on request, read only.
+  function renderTech(latest) {
+    const o = latest && latest.outline;
+    const has = Boolean(o) && (o.technical || o.modules.some(m => m.tech));
+    show(ui.techBox, has && (!workState || showFullOutline));
+    if (!has) return;
+    show(ui.techBody, showTech);
+    ui.techToggle.textContent = showTech ? '收起技术细节' : '查看技术细节（给 AI 看的，一般不用看）';
+    const parts = [];
+    if (o.technical) parts.push(el('div', 'tag', '整个项目'), el('pre', 'tech-text', o.technical));
+    o.modules.forEach((m, i) => { if (m.tech) parts.push(el('div', 'tag', '模块 ' + (i + 1) + '：' + m.name), el('pre', 'tech-text', m.tech)); });
+    ui.techBody.replaceChildren(...parts);
+  }
+  ui.techToggle.addEventListener('click', () => { showTech = !showTech; renderTech(outlineState.latest); });
+
+  // ---- the work: tree, status, module details (super_agent/local_work.py) --------------------------------------------------------
+  const STEP_WORDS = {
+    write: { ok: '写好了', failed: '没完成', stopped: '停下了，这一步的改动没有保留', null: '正在写……' },
+    review: { ok: '检查通过', changes: '发现问题，退回修改', failed: '没完成', stopped: '停下了', null: '正在检查……' },
+  };
+
+  const clock = t => new Date(t * 1000).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+
+  async function act(fn) {
+    ui.outlineError.textContent = '';
+    try { await fn(); } catch (error) { ui.outlineError.textContent = plainError(error); }
+    await loadOutline();
+    await refreshHeader();
+  }
+
+  async function refreshHeader() {
+    state = await api.state();
+    renderHeader();
+  }
+
+  function renderWork() {
+    const w = workState;
+    const done = w.modules.filter(m => m.done).length;
+    const status = [];
+    let main = null;
+    if (w.live) {
+      const running = w.running;
+      const m = running && w.modules[running.module];
+      status.push(el('div', 'goal', w.live.stopping ? '做完这一步就停下……'
+        : running ? '正在做模块 ' + (running.module + 1) + '「' + m.name + '」：' + (running.kind === 'write' ? '写代码' : '检查') + '（' +
+          nameOf(running.provider) + ' · ' + modelLabel(running.provider, running.model) + '）' : '正在准备……'));
+      if (!w.live.stopping) main = button('停下', 'secondary', () => act(() => api.stopWork(current.id)));
+    } else if (w.applied) {
+      status.push(el('div', 'goal', '✓ 全部完成，已经放进你的项目文件夹（' + w.applied_files.length + ' 个文件）。'));
+    } else if (w.finished) {
+      status.push(el('div', 'goal', '✓ 全部 ' + w.modules.length + ' 个模块都验收通过了。'),
+        el('div', 'note', '做好的东西现在在软件自己的工作副本里。放进你的项目文件夹前会列出改动的文件，再问你一次。'));
+      main = button('放进我的项目文件夹', 'primary', () => act(async () => {
+        const result = await api.applyWork(current.id);
+        if (result.applied) ui.workLog.textContent = '';
+      }));
+    } else {
+      const waiting = w.modules.find(m => m.state === 'accepting');
+      const blocked = w.modules.find(m => m.state === 'failed');
+      const ended = w.grant.ended === 'expired' ? '2 小时到了，已停下。' : w.grant.ended ? '已停下。' : '';
+      status.push(el('div', 'goal', waiting ? '模块 ' + (waiting.index + 1) + '「' + waiting.name + '」等你验收：点下面这个模块看看。'
+        : blocked ? '模块 ' + (blocked.index + 1) + '「' + blocked.name + '」需要你看一下。'
+          : ended + '已完成 ' + done + ' / ' + w.modules.length + ' 个模块。'));
+      if (w.other) status.push(el('div', 'note', '另一条需求正在做，等它停下后才能继续这一条。'));
+      else if (!waiting && !blocked) main = button('继续做', 'primary', () => act(() => api.continueWork(current.id)));
+    }
+    status.push(el('div', 'note', '进度 ' + done + ' / ' + w.modules.length + (w.grant.active && w.grant.expires_at
+      ? ' · 这次批准到 ' + clock(w.grant.expires_at) : '')));
+    const row = el('div', 'status-row');
+    const words = el('div', 'status-words');
+    words.append(...status);
+    row.append(words);
+    if (main) row.append(main);
+    if (w.live) row.append(link(ui.workLog.hidden ? '查看过程' : '收起过程', () => { ui.workLog.hidden = !ui.workLog.hidden; renderWork(); }));
+    ui.workStatus.replaceChildren(row);
+    renderTree();
+    renderDetail();
+  }
+
+  function renderTree() {
+    const w = workState;
+    const root = el('div', 'tree-root');
+    root.append(el('div', 'tag', '大纲 · 第 ' + w.outline_version + ' 版'), el('div', null, w.goal));
+    const rows = el('ol', 'tree-rows');
+    w.modules.forEach((m, i) => {
+      const li = el('li', 'tree-row ' + (i % 2 ? 'right' : 'left'));
+      const kind = m.done ? 'done' : m.state === 'accepting' ? 'accepting' : m.state === 'failed' ? 'failed' : 'todo';
+      const branch = el('button', 'branch ' + kind + (m.working ? ' working' : '') + (selected === m.index ? ' selected' : ''));
+      branch.dataset.index = String(m.index);
+      branch.setAttribute('aria-pressed', String(selected === m.index));
+      branch.append(el('span', 'leaf'), el('span', 'branch-name', '模块 ' + (m.index + 1) + '：' + m.name),
+        el('span', 'branch-state', m.working ? '正在做' : m.plain));
+      branch.addEventListener('click', () => {
+        selected = selected === m.index ? null : m.index;
+        userChose = true;
+        renderTree();
+        renderDetail();
+      });
+      li.append(branch);
+      rows.append(li);
+    });
+    const legend = el('div', 'legend');
+    legend.append(el('span', 'key done', '已完成'), el('span', 'key accepting', '等你验收'), el('span', 'key failed', '需要你看一下'),
+      el('span', 'key todo', '未完成'), el('span', 'note', '点一个模块看它的进度'));
+    ui.tree.replaceChildren(root, rows, legend);
+  }
+
+  function renderDetail() {
+    const m = selected === null ? null : workState.modules[selected];
+    show(ui.detail, Boolean(m));
+    if (!m) return;
+    const parts = [];
+    const head = el('h3', null, '模块 ' + (m.index + 1) + '：' + m.name);
+    parts.push(head, el('div', 'text', m.what),
+      el('div', 'who-does', '开工时分给：' + whoLabel(m.dispatch.write) + (m.roles && m.roles.write ? '（按角色「' + m.roles.write + '」）' : '') +
+        ' 写，' + whoLabel(m.dispatch.review) + (m.roles && m.roles.review ? '（按角色「' + m.roles.review + '」）' : '') + ' 检查'),
+      ...(m.folder ? [el('div', 'folder', '文件夹：modules/' + m.folder + '/')] : []),
+      ...(m.extras && m.extras.length ? [el('div', 'who-does', '新岗位：' + m.extras.map(x => '「' + x.name + '」' + (x.kind === 'act' ? '补充' : '也检查') +
+        '（' + whoLabel(x) + '）').join('，'))] : []),
+      el('div', 'note', '现在：' + (m.stage || (m.working ? '正在做' : m.plain)) + (m.round > 1 ? ' · 第 ' + m.round + ' 轮' : '')));
+    if (m.state === 'failed') {
+      const box = el('div', 'form');
+      const note = document.createElement('textarea');
+      note.rows = 2;
+      note.placeholder = '想对写代码的 AI 补充点什么？（可以不填）';
+      box.append(el('div', 'warning', m.reason || '需要你看一下'), note,
+        button('再试一次', 'primary', () => act(() => api.retryModule(current.id, m.index, note.value))));
+      parts.push(box);
+    }
+    parts.push(developmentDetails(m));
+    parts.push(el('div', 'tag', '验收标准'));
+    const crit = el('ul', 'crit accept');
+    for (const c of m.criteria) {
+      const li = el('li');
+      li.dataset.criterion = String(c.index);
+      li.append(el('span', null, c.index + '. ' + c.text), el('span', 'how', CHECKS[c.check]));
+      if (c.result === 'pass') {
+        li.append(el('span', 'result pass', c.decided_by === 'user' ? '✓ 你验收通过' : '✓ 通过'));
+        if (c.evidence && c.decided_by === 'ai') li.append(el('div', 'evidence', '检查的 AI：' + c.evidence));
+      } else if (c.result === 'fail') {
+        li.append(el('span', 'result fail', '✗ 你说不行：' + (c.reason || '')));
+      } else if (c.result === 'pending') {
+        li.append(el('span', 'result wait', '等你验收'));
+        if (c.evidence) li.append(el('div', 'evidence', '怎么试：' + c.evidence));
+        const why = document.createElement('input');
+        why.placeholder = '不行的话，说一下哪里不行';
+        const row = el('div', 'decide');
+        row.append(button('通过', 'primary', () => act(() => api.decide(current.id, m.index, c.index, true))), why,
+          button('不通过', 'secondary', () => act(() => api.decide(current.id, m.index, c.index, false, why.value))));
+        li.append(row);
+      } else {
+        li.append(el('span', 'result none', '还没检查'));
+      }
+      crit.append(li);
+    }
+    parts.push(crit);
+    if (m.steps.length) {
+      parts.push(el('div', 'tag', '过程'));
+      const steps = el('ol', 'steps');
+      for (const st of m.steps) {
+        const li = el('li');
+        const who = nameOf(st.provider) + ' · ' + modelLabel(st.provider, st.model);
+        const doing = st.role ? '「' + st.role + '」' + (st.extra === 'act' ? '补充' : '检查') : st.kind === 'write' ? '写代码' : '检查';
+        li.append(el('span', 'when', clock(st.started_at)), el('span', null, '第 ' + st.round + ' 轮 · ' + doing +
+          '（' + who + '）：' + STEP_WORDS[st.kind][String(st.outcome)]));
+        if (st.summary) li.append(el('div', 'evidence', st.summary));
+        steps.append(li);
+      }
+      parts.push(steps);
+    }
+    if (m.done) parts.push(shareBox(m));
+    ui.detail.replaceChildren(...parts);
+  }
+
+  // Development details: what the module consists of (as the writing AI reported it, each part with its file and lines; a click
+  // opens the code), or, before it is written, what it is planned to consist of.
+  function developmentDetails(m) {
+    const box = el('div', 'dev');
+    if (m.parts && m.parts.length) {
+      box.append(el('div', 'tag', m.done ? '功能组成（点开看代码）' : '功能组成（最近写好的版本，点开看代码）'));
+      const list = el('ul', 'parts');
+      for (const p of m.parts) {
+        const li = el('li');
+        const open = el('button', 'part');
+        open.append(el('span', 'part-name', p.name), el('span', 'part-what', p.what), el('span', 'part-where', p.file + ' · 第 ' + p.start + '–' + p.end + ' 行'));
+        open.addEventListener('click', () => openCode(m, p));
+        li.append(open);
+        list.append(li);
+      }
+      box.append(list);
+    } else if (m.planned && m.planned.length) {
+      box.append(el('div', 'tag', '计划的组成（还没写）'));
+      const list = el('ul', 'parts planned');
+      for (const p of m.planned) {
+        const li = el('li');
+        li.append(el('span', 'part-name', p.name), el('span', 'part-what', p.what));
+        list.append(li);
+      }
+      box.append(list);
+    }
+    return box;
+  }
+
+  // ---- the code view: read only, line numbers, simple colouring, the part's lines marked; or what changed --------------------
+  const code = { view: $('code-view'), part: $('code-part'), file: $('code-file'), body: $('code-body'), error: $('code-error'),
+    tabCode: $('code-tab-code'), tabDiff: $('code-tab-diff'), editor: $('code-editor'), close: $('code-close') };
+  let codeOpen = null;
+  const KEYWORDS = new Set(('const let var function return if else for while do switch case break continue new class extends import ' +
+    'export from default async await try catch finally throw typeof instanceof in of this null undefined true false def lambda ' +
+    'elif pass None True False self with as yield not and or is public private static void int string bool').split(' '));
+
+  function colour(line) {
+    const out = [];
+    const re = /(\/\/.*$|#.*$|\/\*.*?\*\/)|("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`)|(\b\d+(?:\.\d+)?\b)|([A-Za-z_$][\w$]*)/g;
+    let last = 0;
+    let match;
+    while ((match = re.exec(line))) {
+      if (match.index > last) out.push(document.createTextNode(line.slice(last, match.index)));
+      const [text, comment, string, number, word] = match;
+      if (comment) out.push(el('span', 'tok-comment', text));
+      else if (string) out.push(el('span', 'tok-string', text));
+      else if (number) out.push(el('span', 'tok-number', text));
+      else if (word && KEYWORDS.has(word)) out.push(el('span', 'tok-keyword', text));
+      else out.push(document.createTextNode(text));
+      last = match.index + text.length;
+    }
+    if (last < line.length) out.push(document.createTextNode(line.slice(last)));
+    return out;
+  }
+
+  function renderCode(mode) {
+    const v = codeOpen;
+    code.tabCode.classList.toggle('on', mode === 'code');
+    code.tabDiff.classList.toggle('on', mode === 'diff');
+    const table = el('div', 'code-lines');
+    let mark = null;
+    if (mode === 'code') {
+      v.text.split('\n').forEach((line, i) => {
+        const n = i + 1;
+        const row = el('div', 'code-line' + (n >= v.part.start && n <= v.part.end ? ' marked' : ''));
+        row.dataset.line = String(n);
+        const text = el('span', 'code-text');
+        text.append(...colour(line));
+        row.append(el('span', 'code-no', String(n)), text);
+        table.append(row);
+        if (n === v.part.start) mark = row;
+      });
+    } else {
+      const lines = v.diff ? v.diff.split('\n').filter(l => !/^(diff --git|index |--- |\+\+\+ )/.test(l)) : ['（这个模块没有改动这个文件）'];
+      for (const line of lines) {
+        const kind = line.startsWith('+') ? ' added' : line.startsWith('-') ? ' removed' : line.startsWith('@@') ? ' hunk' : '';
+        const row = el('div', 'code-line' + kind);
+        row.append(el('span', 'code-text', line));
+        table.append(row);
+      }
+    }
+    code.body.replaceChildren(table);
+    if (mark) mark.scrollIntoView({ block: 'center' });
+  }
+
+  async function openCode(m, p) {
+    show(code.view, true);
+    code.error.textContent = '';
+    code.part.textContent = p.name;
+    code.file.textContent = p.file + ' · 第 ' + p.start + '–' + p.end + ' 行';
+    code.body.replaceChildren(el('div', 'note', '正在读取……'));
+    try {
+      const v = await api.viewCode(current.id, m.index, p.file);
+      codeOpen = { ...v, part: p, module: m.index };
+      renderCode('code');
+    } catch (error) {
+      codeOpen = null;
+      code.body.replaceChildren();
+      code.error.textContent = plainError(error);
+    }
+  }
+
+  code.tabCode.addEventListener('click', () => { if (codeOpen) renderCode('code'); });
+  code.tabDiff.addEventListener('click', () => { if (codeOpen) renderCode('diff'); });
+  code.close.addEventListener('click', () => { show(code.view, false); codeOpen = null; });
+  code.editor.addEventListener('click', async () => {
+    if (!codeOpen) return;
+    try { await api.openInEditor(current.id, codeOpen.module, codeOpen.file, codeOpen.part.start); }
+    catch (error) { code.error.textContent = plainError(error); }
+  });
+
+  // Sharing an accepted module with every user: desensitized, then you review, then a native confirmation, then the owner reviews it.
+  function shareBox(m) {
+    const box = el('div', 'share');
+    const state = shares.get(m.index);
+    const lib = m.library;
+    if (lib && lib.shared) {
+      box.append(el('div', 'note', '已经提交到公共模块库，等仓库主人审核：'), link(lib.shared.url, () => api.openLink(lib.shared.url)));
+      return box;
+    }
+    box.append(el('div', 'tag', lib ? '这个模块已经存进你的模块库（只在这台电脑上），以后的需求可以直接复用。' : '模块库'));
+    if (!state) {
+      box.append(button('分享到公共模块库…', 'secondary', async () => {
+        shares.set(m.index, { busy: true });
+        renderDetail();
+        try { shares.set(m.index, { preview: await api.sharePrepare(current.id, m.index) }); }
+        catch (error) { shares.set(m.index, { error: plainError(error) }); }
+        renderDetail();
+      }));
+      return box;
+    }
+    if (state.busy) { box.append(el('div', 'note', '正在脱敏：先自动去掉密钥、密码、联系方式，再请 AI 找出业务信息……')); return box; }
+    if (state.error) { box.append(el('div', 'error', state.error)); shares.delete(m.index); return box; }
+    if (state.url) { box.append(el('div', 'note', '已提交，等仓库主人审核：'), link(state.url, () => api.openLink(state.url))); return box; }
+    const v = state.preview;
+    box.append(el('h3', null, '分享前请看一下（这是脱敏后的内容，就是会公开的内容）'));
+    const report = el('ul', 'share-report');
+    for (const d of v.dropped) report.append(el('li', null, '没有放进去：' + d.file + '（' + d.why + '）'));
+    for (const r of v.redactions) report.append(el('li', null, r.file + '：' + r.count + ' 处' + r.kind + '已替换'));
+    if (v.ai.done) for (const it of v.ai.items) report.append(el('li', null, it.file + '：' + it.why + '（' + v.ai.provider + ' 找出并替换）'));
+    else report.append(el('li', 'vague', v.ai.error ? 'AI 脱敏检查没完成：' + v.ai.error + '。只做了自动检查，请自己多看一下。' : '没有可用的 AI 做脱敏检查，只做了自动检查。'));
+    if (!report.children.length) report.append(el('li', null, '没有发现需要隐藏的内容。'));
+    box.append(report);
+    for (const f of v.files) {
+      const details = document.createElement('details');
+      details.append(el('summary', null, f.path), el('pre', 'tech-text', f.text));
+      box.append(details);
+    }
+    if (v.blocked.length) {
+      box.append(el('div', 'error', '里面还有像密钥或密码的内容（' + v.blocked.map(b => b.file).join('、') + '），不能分享。'));
+      return box;
+    }
+    const agree = document.createElement('input');
+    agree.type = 'checkbox';
+    const agreeLabel = el('label', 'agree');
+    agreeLabel.append(agree, document.createTextNode(' 我看过了，里面没有不该公开的东西'));
+    const send = button('提交到公共模块库', 'primary', async () => {
+      try {
+        const result = await api.shareUpload(current.id, m.index);
+        if (result.uploaded) shares.set(m.index, { url: result.url });
+      } catch (error) { shares.set(m.index, { ...state, uploadError: plainError(error) }); }
+      renderDetail();
+    }, true);
+    agree.addEventListener('change', () => { send.disabled = !agree.checked; });
+    const cancel = button('先不分享', 'secondary', () => { shares.delete(m.index); renderDetail(); });
+    box.append(el('div', 'note', '提交后会变成公共模块库的一个“合并请求”，仓库主人审核通过后按 MIT 许可证公开，任何人都可以使用。需要登录 GitHub：'),
+      button('登录 GitHub', 'secondary', () => openGithub()), agreeLabel, send, cancel);
+    if (state.uploadError) box.append(el('div', 'error', state.uploadError));
+    return box;
+  }
+
+  async function openGithub() {
+    show(ui.helpers, true);
+    await openTerminal({ id: 'github', name: 'GitHub', method: 'login' }, 'connect');
+    ui.tip.textContent = '在下面的窗口里按提示登录 GitHub（会打开浏览器）。登录好了关掉这个窗口就行。';
+    show(ui.done, false);
+  }
+
+  api.onWorkEvent(async message => {
+    if (message.kind === 'progress') {
+      if (current && message.request === current.id) {
+        ui.workLog.textContent = (ui.workLog.textContent + message.text).slice(-20000);
+        ui.workLog.scrollTop = ui.workLog.scrollHeight;
+      }
+      return;
+    }
+    if (message.kind === 'error' && current && message.request === current.id) ui.outlineError.textContent = message.message;
+    if (current && message.request === current.id && outlineState && outlineState.approval) {
+      try {
+        workState = await api.workState(current.id);
+        // Follow the work (the module being worked on), unless the user picked one; a module that needs the user is always opened.
+        const needs = workState.modules.find(m => m.state === 'accepting' || m.state === 'failed');
+        if (message.kind === 'paused' && needs) { selected = needs.index; userChose = false; }
+        else if (!userChose) {
+          const focus = workState.modules.find(m => m.working) || needs;
+          if (focus) selected = focus.index;
+        }
+        renderOutline();
+      } catch (error) { ui.outlineError.textContent = plainError(error); }
+    }
+    await refreshHeader();
+  });
+  api.onWorkClosing(() => show(ui.workClosing, true));
+  ui.outlineToggle.addEventListener('click', () => { showFullOutline = !showFullOutline; renderOutline(); });
+  ui.working.addEventListener('click', async () => {
+    const item = state.working && requestsById.get(state.working.request);
+    if (item) await openOutline(item);
+  });
+
+  function outlineCards(latest, approved, critique) {
+    const o = latest.outline;
+    const vague = new Set((latest.vague || []).map(([m, c]) => m + '\u0000' + c));
+    const cards = [];
+    cards.push(editingCard === 'goal' ? goalForm(o) : (() => {
+      const card = el('div', 'card');
+      if (!approved) card.append(editLink(() => { editingCard = 'goal'; renderOutline(); }));
+      card.append(el('div', 'tag', '一句话目标'), el('div', 'goal', o.goal));
+      return card;
+    })());
+    o.modules.forEach((m, index) => {
+      if (editingCard === index) { cards.push(moduleForm(o, index)); return; }
+      const card = el('div', 'card module');
+      card.dataset.index = String(index);
+      if (!approved) card.append(editLink(() => { editingCard = index; renderOutline(); }));
+      const open = expandAll || expanded.has(index);
+      const title = el('h3', 'module-head');
+      const chevron = el('span', 'chevron', '▸');
+      if (open) chevron.style.transform = 'rotate(90deg)';
+      title.append(chevron, document.createTextNode('模块 ' + (index + 1) + '：' + m.name));
+      title.title = open ? '收起' : '展开看详细功能';
+      title.addEventListener('click', () => {
+        if (open) { expanded.delete(index); if (expandAll) { expandAll = false; o.modules.forEach((_, i) => { if (i !== index) expanded.add(i); }); } }
+        else expanded.add(index);
+        renderOutline();
+      });
+      const body = el('div', 'module-body');
+      body.hidden = !open;
+      card.append(title, body);
+      body.append(el('div', 'text', m.what));
+      if (m.folder) body.append(el('div', 'folder', '文件夹：modules/' + m.folder + '/'));
+      body.append(el('div', 'tag', '怎么算做好了'));
+      const list = el('ul', 'crit');
+      for (const c of m.criteria) {
+        const li = el('li');
+        li.append(el('span', null, c.text), el('span', 'how', CHECKS[c.check]));
+        if (vague.has(m.name + '\u0000' + c.text)) li.append(el('span', 'vague', '这条不好检查，建议写得更具体'));
+        list.append(li);
+      }
+      body.append(list);
+      for (const r of m.reuse || []) {
+        body.append(el('div', 'reuse', '复用现成模块：' + r.name + '（' + (r.source === 'local' ? '你的模块库' : '公共模块库') + '）—— ' + r.why));
+      }
+      body.append(editingWho === index ? whoForm(o, index) : whoLine(m, index, approved, o));
+      cards.push(card);
+    });
+    if (editingCard === 'new') cards.push(moduleForm(o, o.modules.length));
+    else if (!approved) {
+      const add = el('div', 'card');
+      add.append(link('＋ 加一个模块', () => { editingCard = 'new'; renderOutline(); }));
+      cards.push(add);
+    }
+    o.questions.forEach((q, index) => cards.push(questionCard(o, q, index, approved)));
+    if (critique && critique.suggestions) {
+      const card = el('div', 'card critique');
+      card.append(el('div', 'tag', nameOf(critique.provider) + ' 挑的毛病（采纳哪些由你决定：直接在上面改，或写在补充里让 AI 再整理）'));
+      if (!critique.suggestions.length) card.append(el('div', null, '没有发现问题。'));
+      for (const s of critique.suggestions) {
+        const p = el('p', 'suggestion');
+        p.append(el('b', null, s.about + '：'), document.createTextNode(s.problem + ' 建议：' + s.suggestion));
+        card.append(p);
+      }
+      cards.push(card);
+    }
+    return cards;
+  }
+
+  function link(text, onClick) {
+    const b = el('button', 'link', text);
+    b.addEventListener('click', onClick);
+    return b;
+  }
+
+  function editLink(onClick) {
+    const b = link('改', onClick);
+    b.classList.add('edit-link');
+    return b;
+  }
+
+  async function saveOutline(outline) {
+    ui.outlineError.textContent = '';
+    try {
+      await api.editOutline(current.id, outline);
+      editingCard = null;
+      await loadOutline();
+    } catch (error) {
+      ui.outlineError.textContent = plainError(error);
+    }
+  }
+
+  function formButtons(onSave, extra = []) {
+    const row = el('div', 'actions');
+    const cancel = el('button', 'secondary small', '取消');
+    cancel.addEventListener('click', () => { editingCard = null; renderOutline(); });
+    const save = el('button', 'primary small', '保存');
+    save.addEventListener('click', onSave);
+    row.append(...extra, cancel, save);
+    return row;
+  }
+
+  function goalForm(o) {
+    const card = el('div', 'card form');
+    const input = document.createElement('textarea');
+    input.rows = 2;
+    input.value = o.goal;
+    card.append(el('div', 'tag', '一句话目标'), input, formButtons(() => { const next = clone(o); next.goal = input.value; saveOutline(next); }));
+    return card;
+  }
+
+  function moduleForm(o, index) {
+    const isNew = index >= o.modules.length;
+    const m = isNew ? { name: '', what: '', criteria: [{ text: '', check: 'auto' }], level: 'normal' } : clone(o.modules[index]);
+    const card = el('div', 'card form');
+    card.dataset.editing = isNew ? 'new' : String(index);
+    const name = document.createElement('input');
+    name.value = m.name;
+    name.placeholder = '模块名称，例如：记一笔账';
+    const what = document.createElement('textarea');
+    what.rows = 2;
+    what.value = m.what;
+    what.placeholder = '这个模块做什么';
+    const rows = el('div', 'form');
+    const addRow = c => {
+      const row = el('div', 'row');
+      const text = document.createElement('input');
+      text.value = c.text;
+      text.placeholder = '怎么算做好了，例如：打开页面能看到本月总支出';
+      const check = document.createElement('select');
+      for (const [value, label] of Object.entries(CHECKS)) check.append(new Option(label, value, false, c.check === value));
+      const remove = link('删除', () => row.remove());
+      row.append(text, check, remove);
+      rows.append(row);
+    };
+    m.criteria.forEach(addRow);
+    const extra = isNew ? [] : [link('删除这个模块', () => {
+      const next = clone(o);
+      next.modules.splice(index, 1);
+      saveOutline(next);
+    })];
+    card.append(el('div', 'tag', isNew ? '新模块' : '模块 ' + (index + 1)), name, what, el('div', 'tag', '怎么算做好了'), rows,
+      link('＋ 加一条标准', () => addRow({ text: '', check: 'auto' })),
+      formButtons(() => {
+        const next = clone(o);
+        const edited = {
+          name: name.value, what: what.value,
+          criteria: [...rows.querySelectorAll('.row')].map(r => ({ text: r.querySelector('input').value, check: r.querySelector('select').value })),
+        };
+        if (isNew) next.modules.push(edited); else next.modules[index] = edited;
+        saveOutline(next);
+      }, extra));
+    return card;
+  }
+
+  function questionCard(o, q, index, approved) {
+    const card = el('div', 'card question');
+    card.dataset.index = String(index);
+    card.append(el('div', 'tag', '需要你拿主意'), el('div', null, q.text));
+    const opts = el('div', 'opts');
+    const choose = answer => { const next = clone(o); next.questions[index].answer = answer; saveOutline(next); };
+    for (const option of q.options) {
+      const b = el('button', 'opt' + (q.answer === option ? ' on' : ''), option);
+      b.disabled = approved;
+      b.addEventListener('click', () => choose(option));
+      opts.append(b);
+    }
+    card.append(opts);
+    if (!approved) {
+      const own = el('div', 'row');
+      const input = document.createElement('input');
+      input.placeholder = '都不合适？自己写';
+      if (q.answer && !q.options.includes(q.answer)) input.value = q.answer;
+      own.append(input, link('用这个回答', () => { if (input.value.trim()) choose(input.value); }));
+      const form = el('div', 'form');
+      form.append(own);
+      card.append(form);
+    } else if (q.answer) {
+      card.append(el('div', 'tag', '你的回答：' + q.answer));
+    }
+    return card;
+  }
+
+  async function runPlanner(kind) {
+    ui.outlineError.textContent = '';
+    ui.outlineLog.textContent = '';
+    outlineState = { ...outlineState, running: true };
+    ui.outlineRunningText.textContent = kind === 'critique' ? '正在请 ' + nameOf(outlineState.reviewer) + ' 挑毛病……'
+      : '正在规划……通常需要一到几分钟。';
+    renderOutline();
+    try {
+      await api.runPlanner(current.id, kind, kind === 'revise' ? ui.outlineNote.value : '');
+      if (kind === 'revise') ui.outlineNote.value = '';
+    } catch (error) {
+      ui.outlineError.textContent = plainError(error);
+    }
+    await loadOutline();
+  }
+
+  api.onPlannerProgress(({ request, text }) => {
+    if (!current || request !== current.id) return;
+    ui.outlineLog.textContent = (ui.outlineLog.textContent + text).slice(-20000);
+    ui.outlineLog.scrollTop = ui.outlineLog.scrollHeight;
+  });
+  ui.outlineStart.addEventListener('click', () => runPlanner('draft'));
+  ui.outlineRevise.addEventListener('click', () => runPlanner('revise'));
+  ui.outlineCritique.addEventListener('click', () => runPlanner('critique'));
+  ui.outlineCancel.addEventListener('click', () => api.cancelPlanner(current.id));
+  ui.outlineLogToggle.addEventListener('click', () => {
+    ui.outlineLog.hidden = !ui.outlineLog.hidden;
+    ui.outlineLogToggle.textContent = ui.outlineLog.hidden ? '查看过程' : '收起过程';
+  });
+  ui.outlineApprove.addEventListener('click', async () => {
+    ui.outlineError.textContent = '';
+    try {
+      await api.approveOutline(current.id);
+    } catch (error) {
+      ui.outlineError.textContent = plainError(error);
+    }
+    await loadOutline();
+    await refreshHeader();
+  });
+  ui.outlineBack.addEventListener('click', async () => {
+    current = null;
+    renderMain();
+    await refresh();
+  });
+
+  // ---- project and requests ---------------------------------------------------------------------------------------------------
+  async function chooseProject() {
+    current = null;
+    await api.chooseProject();
+    await refresh();
+  }
+  ui.choose.addEventListener('click', chooseProject);
+  ui.project.addEventListener('click', chooseProject);
+
+  ui.input.addEventListener('input', () => { ui.send.disabled = !ui.input.value.trim(); ui.error.textContent = ''; });
+  ui.input.addEventListener('keydown', event => {
+    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) { event.preventDefault(); ui.composer.requestSubmit(); }
+  });
+  ui.composer.addEventListener('submit', async event => {
+    event.preventDefault();
+    const text = ui.input.value;
+    if (!text.trim()) return;
+    ui.send.disabled = true;
+    try {
+      await api.submitRequest(text);
+      ui.input.value = '';
+      renderMessages(await api.listRequests());
+    } catch (error) {
+      ui.error.textContent = plainError(error);
+      ui.send.disabled = false;
+    }
+  });
+
+  refresh().catch(error => { ui.error.textContent = plainError(error); });
+})();

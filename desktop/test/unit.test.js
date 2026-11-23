@@ -1,0 +1,234 @@
+'use strict';
+// Fast tests of the main-process modules, in plain Node (no window). Fake programs only; nothing real is installed or signed in.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { test } = require('node:test');
+
+const providers = require('../src/providers');
+const { Secrets } = require('../src/secrets');
+const { Backend, findPython, repositoryRoot } = require('../src/backend');
+const { Settings } = require('../src/settings');
+const { Terminals, MAX_TERMINALS } = require('../src/terminals');
+
+const unix = process.platform !== 'win32';
+
+function sandbox() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-unit-'));
+  const home = path.join(dir, 'home');
+  const bin = path.join(dir, 'bin');
+  fs.mkdirSync(home);
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(home, '.profile'), `export PATH='${bin}':"$PATH"\n`);
+  const env = { PATH: '/usr/bin:/bin', HOME: home, SHELL: '/bin/sh' };
+  return { dir, home, bin, env, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
+}
+
+test('seven providers: five sign in to their own program, two use an API key through OpenCode', () => {
+  assert.deepEqual(providers.PROVIDERS.map(p => [p.id, p.method]), [['claude', 'login'], ['codex', 'login'], ['gemini', 'login'],
+    ['kimi', 'login'], ['grok', 'login'], ['deepseek', 'apikey'], ['glm', 'apikey']]);
+  assert.deepEqual(providers.PROVIDERS.filter(p => p.keyVar).map(p => p.keyVar), ['DEEPSEEK_API_KEY', 'ZHIPU_API_KEY']);
+  assert.equal(providers.commandOf('deepseek'), 'opencode');
+  assert.equal(providers.installOf('glm'), 'npm install -g --allow-scripts=opencode-ai opencode-ai');
+  assert.match(providers.installOf('claude'), /--allow-scripts=@anthropic-ai\/claude-code @anthropic-ai\/claude-code$/);
+  assert.match(providers.installOf('kimi'), /@moonshot-ai\/kimi-code$/);
+  assert.match(providers.installOf('grok'), /@xai-official\/grok$/);
+  assert.throws(() => providers.provider('rm -rf /'), /unknown provider/);
+  assert.throws(() => providers.role('deploy'), /unknown role/);
+  assert.throws(() => providers.launch('claude', 'shell'), /unknown terminal kind/);
+  assert.ok(Object.isFrozen(providers.PROVIDERS) && Object.isFrozen(providers.PROVIDERS[0]));
+});
+
+test('launches: login shell on Unix, cmd.exe on Windows; an API key goes only into its own program, and stray keys are removed', () => {
+  const env = { SHELL: '/bin/zsh', PATH: '/bin', DEEPSEEK_API_KEY: 'stale', ZHIPU_API_KEY: 'other' };
+  const codex = providers.launch('codex', 'connect', { platform: 'linux', env });
+  assert.deepEqual([codex.file, codex.args], ['/bin/zsh', ['-ilc', 'codex']]);
+  assert.equal(codex.env.DEEPSEEK_API_KEY, undefined);
+  assert.equal(codex.env.ZHIPU_API_KEY, undefined);
+  const deepseek = providers.launch('deepseek', 'connect', { platform: 'linux', env, secret: 'sk-test-1234' });
+  assert.deepEqual(deepseek.args, ['-ilc', 'opencode']);
+  assert.equal(deepseek.env.DEEPSEEK_API_KEY, 'sk-test-1234');
+  assert.equal(deepseek.env.ZHIPU_API_KEY, undefined);
+  assert.throws(() => providers.launch('glm', 'connect', { platform: 'linux', env }), /missing key/);
+  const win = providers.launch('gemini', 'install', { platform: 'win32', env: {} });
+  assert.deepEqual([win.file, win.args], ['cmd.exe', ['/d', '/s', '/c', 'npm install -g @google/gemini-cli']]);
+});
+
+test('recommendations: best available per job, a different checker when possible, only image-capable for screens', () => {
+  const all = providers.recommend(providers.PROVIDERS.map(p => p.id));
+  assert.deepEqual([all.plan.provider, all.write.provider, all.review.provider, all.ui.provider], ['claude', 'claude', 'codex', 'gemini']);
+  assert.equal(providers.recommend(['deepseek', 'kimi']).plan.provider, 'deepseek');
+  const cheap = providers.recommend(['deepseek', 'glm']);
+  assert.deepEqual([cheap.write.provider, cheap.review.provider, cheap.ui.provider], ['deepseek', 'glm', null]);
+  assert.match(cheap.ui.reason, /可以先空着/);
+  const one = providers.recommend(['kimi']);
+  assert.deepEqual([one.write.provider, one.review.provider, one.ui.provider], ['kimi', 'kimi', 'kimi']);
+  assert.match(one.review.reason, /检查自己写的代码/);
+  const none = providers.recommend([]);
+  assert.deepEqual([none.write, none.review, none.ui.provider], [null, null, null]);
+  const gemini = providers.recommend(['gemini', 'claude']);
+  assert.deepEqual([gemini.write.provider, gemini.review.provider, gemini.ui.provider], ['claude', 'gemini', 'gemini']);
+});
+
+test('detection finds an installed program and its version, and nothing else', { skip: !unix }, async () => {
+  const box = sandbox();
+  try {
+    fs.writeFileSync(path.join(box.bin, 'claude'), '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "1.2.3 (Claude Code)"; exit 0; fi\nexit 9\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(box.bin, 'opencode'), '#!/bin/sh\necho "1.19.6"\n', { mode: 0o755 });
+    assert.deepEqual(await providers.detect('claude', { env: box.env }), { id: 'claude', installed: true, version: '1.2.3 (Claude Code)' });
+    assert.deepEqual(await providers.detect('deepseek', { env: box.env }), { id: 'deepseek', installed: true, version: '1.19.6' });
+    assert.deepEqual(await providers.detect('gemini', { env: box.env }), { id: 'gemini', installed: false, version: null });
+  } finally { box.cleanup(); }
+});
+
+function fakeSafeStorage({ available = true, backend = 'gnome_libsecret' } = {}) {
+  return {
+    isEncryptionAvailable: () => available,
+    getSelectedStorageBackend: () => backend,
+    encryptString: text => Buffer.from('enc:' + Buffer.from(text).toString('hex')),
+    decryptString: buffer => Buffer.from(buffer.toString().slice(4), 'hex').toString(),
+  };
+}
+
+test('API keys are stored only encrypted, never echoed, and refused without a real keychain', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-keys-'));
+  try {
+    const file = path.join(dir, 'keys.json');
+    const secrets = new Secrets(file, fakeSafeStorage(), { platform: 'linux' });
+    assert.equal(secrets.available(), true);
+    secrets.set('deepseek', '  sk-abcdef123456  ');
+    assert.equal(secrets.has('deepseek'), true);
+    assert.equal(secrets.get('deepseek'), 'sk-abcdef123456');
+    const raw = fs.readFileSync(file, 'utf8');
+    assert.ok(!raw.includes('sk-abcdef123456'));
+    if (unix) assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+    for (const bad of ['short', 'has space inside key', 'x'.repeat(600), '中文的密钥内容不对', 42]) {
+      assert.throws(() => secrets.set('glm', bad), /Key/);
+    }
+    secrets.remove('deepseek');
+    assert.equal(secrets.has('deepseek'), false);
+    const weak = new Secrets(file, fakeSafeStorage({ backend: 'basic_text' }), { platform: 'linux' });
+    assert.equal(weak.available(), false);
+    assert.throws(() => weak.set('glm', 'sk-abcdef123456'), /系统钥匙串/);
+    const none = new Secrets(file, fakeSafeStorage({ available: false }), { platform: 'darwin' });
+    assert.throws(() => none.set('glm', 'sk-abcdef123456'), /系统钥匙串/);
+    fs.writeFileSync(file, 'not json');
+    assert.equal(secrets.has('glm'), false);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('terminals run a fixed program, take input, and are closed', { skip: !unix }, async () => {
+  const pty = require('node-pty');
+  const output = [];
+  let exited;
+  const done = new Promise(resolve => { exited = resolve; });
+  const terminals = new Terminals(pty, { onData: (_id, data) => output.push(data), onExit: (id, code) => exited({ id, code }) });
+  const id = terminals.open({ file: '/bin/sh', args: ['-c', 'read line; echo "got:$line"'], cwd: os.tmpdir(), env: { PATH: '/usr/bin:/bin' } });
+  assert.equal(terminals.input(id, 'hello\r'), true);
+  assert.equal(terminals.input(id, 'x'.repeat(70000)), false);   // over-long input refused
+  assert.equal(terminals.input(999, 'x'), false);                // unknown terminal
+  const exit = await done;
+  assert.equal(exit.id, id);
+  assert.match(output.join(''), /got:hello/);
+  assert.equal(terminals.count(), 0);
+});
+
+test('at most a few terminals at once, and closeAll ends them', { skip: !unix }, () => {
+  const pty = require('node-pty');
+  const terminals = new Terminals(pty);
+  for (let i = 0; i < MAX_TERMINALS; i++) terminals.open({ file: '/bin/sh', args: ['-c', 'sleep 30'], cwd: os.tmpdir(), env: {} });
+  assert.throws(() => terminals.open({ file: '/bin/sh', args: [], cwd: os.tmpdir(), env: {} }), /too many/);
+  terminals.closeAll();
+  assert.equal(terminals.count(), 0);
+});
+
+test('settings keep the project, the chosen services, sign-in marks and jobs; never anything else', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-settings-'));
+  try {
+    const file = path.join(dir, 'settings.json');
+    const settings = new Settings(file);
+    assert.equal(settings.project, null);
+    settings.setProject('/some/folder');
+    settings.setAvailable(['glm', 'claude']);
+    assert.deepEqual(settings.available, ['claude', 'glm']);
+    settings.setConnected('claude', true);
+    settings.setRole('write', 'claude');
+    settings.setRole('review', 'glm');
+    assert.throws(() => settings.setRole('review', 'codex'), /unknown provider/);   // not among the chosen
+    assert.throws(() => settings.setRole('deploy', 'claude'), /unknown role/);
+    assert.throws(() => settings.setAvailable(['evil']), /unknown provider/);
+    const again = new Settings(file);
+    assert.deepEqual([again.project, again.available, again.connected('claude'), again.roles],
+      ['/some/folder', ['claude', 'glm'], true, { plan: null, write: 'claude', review: 'glm', ui: null }]);
+    again.setAvailable(['claude']);   // a job held by a service no longer chosen is cleared
+    assert.deepEqual(again.roles, { plan: null, write: 'claude', review: null, ui: null });
+    fs.writeFileSync(file, JSON.stringify({ project: 'relative', available: ['claude', 'x'], connected: { claude: 'yes', token: true },
+      roles: { write: 'codex' }, apiKey: 'sk-should-not-survive' }));
+    const cleaned = new Settings(file);
+    assert.deepEqual([cleaned.project, cleaned.available, cleaned.connected('claude'), cleaned.roles.write], [null, ['claude'], false, null]);
+    cleaned.setProject('/p');
+    assert.ok(!fs.readFileSync(file, 'utf8').includes('sk-should-not-survive'));
+    fs.writeFileSync(file, 'not json');
+    assert.equal(new Settings(file).project, null);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('the backend round trip: submit and list through the real Python backend', async () => {
+  const python = findPython();
+  assert.ok(python, 'Python 3.10+ is needed for this test');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-backend-'));
+  const project = path.join(dir, 'project');
+  fs.mkdirSync(project);
+  const backend = new Backend({ python, repository: repositoryRoot(), dataDir: path.join(dir, 'data') });
+  try {
+    const saved = await backend.request('request.submit', { folder: project, text: '做一个小网站' });
+    assert.equal(saved.state, 'pending');
+    const list = await backend.request('request.list', { folder: project });
+    assert.deepEqual(list.map(r => r.text), ['做一个小网站']);
+    await assert.rejects(backend.request('request.submit', { folder: project, text: ' ' }), /请先写下你想做什么/);
+    await assert.rejects(backend.request('planning.claim'), /不支持的操作/);
+    const status = await backend.request('status');
+    assert.equal(status.paused, true);
+  } finally {
+    backend.stop();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('if the backend process dies, waiting requests fail plainly and the next one restarts it', async () => {
+  const { once } = require('node:events');
+  const python = findPython();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-backend-'));
+  const backend = new Backend({ python, repository: repositoryRoot(), dataDir: path.join(dir, 'data') });
+  try {
+    await backend.request('hello');
+    // A request in flight when the process is killed: either it was answered first, or it fails with the plain message.
+    let child = backend.child;
+    const waiting = backend.request('hello', {}, { timeout: 20000 }).then(() => 'answered', error => error.message);
+    child.kill();
+    if (child.exitCode === null && child.signalCode === null) await once(child, 'exit');
+    assert.match(await waiting, /^(answered|后台程序停止了，请重试)$/);
+    // A request written into a pipe whose reader just died: no crash (EPIPE is handled), a plain failure or a restart.
+    child = backend.child || (backend.start(), backend.child);
+    child.kill('SIGKILL');
+    const racing = await backend.request('hello', {}, { timeout: 20000 }).then(() => 'answered', error => error.message);
+    assert.match(racing, /^(answered|后台程序停止了，请重试)$/);
+    if (child.exitCode === null && child.signalCode === null) await once(child, 'exit');
+    // The next request starts a new backend.
+    assert.equal((await backend.request('hello')).data_dir, path.join(dir, 'data'));
+  } finally {
+    backend.stop();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('python discovery honours SUPER_AGENT_PYTHON and refuses what does not run', () => {
+  assert.deepEqual(findPython({ env: { SUPER_AGENT_PYTHON: '/x/python' }, check: () => true }), { file: '/x/python', args: [] });
+  assert.equal(findPython({ env: {}, platform: 'linux', check: () => false }), null);
+  // macOS: an app opened from the Finder has no Homebrew on its PATH; Homebrew's Python is found by its full path
+  assert.deepEqual(findPython({ env: {}, platform: 'darwin', check: file => file === '/opt/homebrew/bin/python3.12' }),
+    { file: '/opt/homebrew/bin/python3.12', args: [] });
+  assert.equal(findPython({ env: {}, platform: 'linux', check: file => file.startsWith('/opt/homebrew') }), null);
+  assert.deepEqual(findPython({ env: {}, platform: 'win32', check: f => f === 'py' }), { file: 'py', args: ['-3'] });
+});

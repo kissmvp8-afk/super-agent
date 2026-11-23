@@ -1,0 +1,888 @@
+'use strict';
+// Super Agent desktop app, main process (docs/desktop.md). The window is a sandboxed page with no Node access; it can only call the
+// handful of actions below, each checked here. Nothing in this app claims a server task, writes a control document or sends a message
+// to any service. Work on a project starts only after the person at the computer confirms a native dialog (the page cannot click
+// it); it happens in the app's own work copy, and the project folder changes only after a second native confirmation at the end.
+// Sign-ins stay with each vendor's program; API keys stay in the system keychain (secrets.js) and only ever go into the environment
+// of the one program that needs them. No key is ever returned to the page.
+
+const { app, BrowserWindow, Menu, dialog, ipcMain, safeStorage, session, shell } = require('electron');
+const fs = require('node:fs');
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
+
+const planner = require('./planner');
+const providers = require('./providers');
+const { Backend, findPython, repositoryRoot } = require('./backend');
+const { Secrets, SecretError } = require('./secrets');
+const { Settings } = require('./settings');
+const { Terminals } = require('./terminals');
+const { Worker } = require('./worker');
+const { key: workKey } = require('./workspace');
+const library = require('./library');
+const customRoles = require('./custom-roles');
+const share = require('./share');
+const { Usage, QUOTA, IN_SESSION } = require('./usage');
+const { execFile } = require('node:child_process');
+
+if (process.env.SUPER_AGENT_USER_DATA) app.setPath('userData', process.env.SUPER_AGENT_USER_DATA);   // tests and portable use
+
+// The installed app carries its own Python, Node.js (with npm) and Git (docs/desktop-installer.md): it uses only those, never asks for
+// administrator rights and never changes what is installed on the computer. The AI programs the user installs go to the app's own
+// npm folder. In development (not packaged) the computer's own programs are used, as before.
+function useBundledRuntimes() {
+  if (!app.isPackaged) return null;
+  const root = path.join(process.resourcesPath, 'runtimes');
+  // macOS (docs/desktop-installer.md): the app carries no runtimes yet; it uses the computer's own Python 3.10+ (Homebrew's is
+  // found even though an app opened from the Finder does not get the terminal's PATH) and Git; the AI programs are found as the
+  // user's login shell finds them.
+  if (!fs.existsSync(root)) return { root: null, backend: path.join(process.resourcesPath, 'backend') };
+  const npmPrefix = path.join(app.getPath('userData'), 'npm-global');
+  fs.mkdirSync(npmPrefix, { recursive: true });
+  const node = path.join(root, 'node');
+  const gitCmd = path.join(root, 'git', 'cmd');
+  const bash = path.join(root, 'git', 'bin', 'bash.exe');
+  const before = process.env.PATH || process.env.Path || '';
+  process.env.PATH = [node, npmPrefix, before, gitCmd].filter(Boolean).join(path.delimiter);   // node and the AI programs first; Git last
+  process.env.NPM_CONFIG_PREFIX = npmPrefix;
+  process.env.SUPER_AGENT_PYTHON = path.join(root, 'python', 'python.exe');
+  if (fs.existsSync(bash)) process.env.CLAUDE_CODE_GIT_BASH_PATH = bash;   // Claude Code on Windows needs Git Bash
+  return { root, backend: path.join(process.resourcesPath, 'backend') };
+}
+const bundled = useBundledRuntimes();
+
+const PAGE = path.join(__dirname, 'renderer', 'index.html');
+const PAGE_URL = pathToFileURL(PAGE).href;
+let window = null;
+let backend = null;
+let settings = null;
+let secrets = null;
+let terminals = null;
+const terminalOf = new Map();   // provider id -> terminal id (one terminal per provider)
+const planning = new Map();     // request id -> AbortController of the planning AI running for it (one at a time per request)
+let worker = null;              // the one request being worked on (worker.js)
+let closing = false;            // the user closed the app while a step runs: it finishes, then the app quits
+let closeNow = false;
+let usage = null;               // how much the app has used each AI (usage.js)
+let localLibrary = null;        // your module library, on this computer only (library.js)
+let catalog = null;             // the public module library, downloaded from GitHub and checked (library.js)
+let roleStore = null;           // the user's own roles (custom-roles.js)
+const shareDrafts = new Map();  // "request/module" -> the desensitized package the user is looking at (share.js)
+const roleDrafts = new Map();   // role id -> the desensitized role the user is looking at before sharing it
+
+function fromOurPage(event) {
+  const frame = event.senderFrame;
+  return Boolean(frame) && frame.url === PAGE_URL && event.sender === (window && window.webContents);
+}
+
+function handle(channel, fn) {
+  ipcMain.handle(channel, async (event, ...args) => {
+    if (!fromOurPage(event)) throw new Error('refused');
+    try {
+      return await fn(...args);
+    } catch (error) {
+      if (error instanceof SecretError) throw new Error(error.message);
+      throw error;
+    }
+  });
+}
+
+function projectInfo() {
+  const folder = settings.project;
+  if (!folder || !fs.existsSync(folder) || !fs.statSync(folder).isDirectory()) return null;
+  return { folder, name: path.basename(folder) || folder };
+}
+
+function ready(id) {
+  const p = providers.provider(id);
+  return p.method === 'apikey' ? secrets.has(id) : settings.connected(id);
+}
+
+function appState() {
+  const available = settings.available;
+  return {
+    project: projectInfo(),
+    providers: providers.PROVIDERS.map(p => ({
+      id: p.id, name: p.name, vendor: p.vendor, account: p.account, method: p.method, vision: p.vision, note: p.note || null,
+      chosen: available.includes(p.id), ready: ready(p.id),
+    })),
+    roles: providers.ROLES.map(r => ({ id: r.id, name: r.name, provider: settings.roles[r.id] })),
+    recommendation: providers.recommend(available),
+    keychain: secrets.available(),
+    working: worker ? worker.current() : null,
+    usage: usage ? usage.summary() : {},
+    customRoles: roleStore ? roleStore.list() : [],
+    planRole: planningRole() ? settings.planRole : null,
+  };
+}
+
+function send(channel, payload) {
+  if (window && !window.isDestroyed()) window.webContents.send(channel, payload);
+}
+
+// The AIs the planning AI may hand modules to: those the user has and has connected, each with the models it can use (the verified
+// presets; otherwise the program's own default) and what it is good at. The same list checks the AI's answer (local_planner).
+// A model one of the user's roles names (custom-roles.js) is added to that AI's list, so a role with a fixed AI can be followed.
+function agents() {
+  return providers.PROVIDERS.filter(p => settings.available.includes(p.id) && ready(p.id)).map(p => {
+    const models = providers.MODELS[p.id] ? providers.MODELS[p.id].options.map(([model, label]) => ({ model, label }))
+      : [{ model: null, label: '默认模型' }];
+    for (const r of roleStore ? roleStore.list() : []) {
+      if (r.ai && r.ai.provider === p.id && !models.some(m => m.model === r.ai.model) && models.length < 6) {
+        models.push({ model: r.ai.model, label: r.ai.model === null ? '默认模型' : r.ai.model + '（角色「' + r.name + '」指定）' });
+      }
+    }
+    return { id: p.id, name: p.name, strengths: providers.strengths(p.id), models };
+  });
+}
+
+// The roles offered to the planning AI for writing, checking and the extra jobs: those whose fixed AI (if any) is connected now.
+function offeredRoles() {
+  const have = new Set(agents().map(a => a.id));
+  return roleStore.list().filter(r => r.steps.some(s => s !== 'plan') && (!r.ai || have.has(r.ai.provider)));
+}
+
+// The role the user chose for planning, if it still exists and is meant for planning.
+function planningRole() {
+  const chosen = settings && roleStore && settings.planRole ? roleStore.get(settings.planRole) : null;
+  return chosen && chosen.steps.includes('plan') ? chosen : null;
+}
+
+// The page sends an outline it changed; a module may now name a role the outline does not carry a copy of yet: the copy is the
+// user's current role (the outline then fixes that wording when it is approved).
+function withRoleCopies(outline) {
+  const copies = Array.isArray(outline.roles) ? outline.roles.filter(r => r && typeof r === 'object') : [];
+  for (const m of Array.isArray(outline.modules) ? outline.modules : []) {
+    const given = m && m.roles && typeof m.roles === 'object' ? m.roles : {};
+    for (const id of [given.write, given.review, ...(Array.isArray(given.extra) ? given.extra : [])]) {
+      if (typeof id !== 'string' || copies.some(r => r.id === id)) continue;
+      const role = roleStore.get(id);
+      if (role) copies.push(role);
+    }
+  }
+  const next = { ...outline };
+  if (copies.length) next.roles = copies;
+  else delete next.roles;
+  return next;
+}
+
+function roleProvider(roleId, what) {
+  const id = settings.roles[roleId];
+  if (!id) throw new Error('请先在“AI 助手”里安排谁来' + what);
+  if (!ready(id)) throw new Error('请先在“AI 助手”里连接 ' + providers.provider(id).name);
+  return id;
+}
+
+// The second opinion on an outline: preferably not the AI that wrote it (review ranking), otherwise the planner itself.
+function critic(plannerId) {
+  const have = agents().map(a => a.id);
+  return providers.RANKING.review.find(id => have.includes(id) && id !== plannerId) || plannerId;
+}
+
+// Every module of the outline must be handed out to an AI the user has connected now.
+function checkDispatch(outline) {
+  outline.modules.forEach((m, i) => {
+    if (!m.dispatch) throw new Error('模块 ' + (i + 1) + '「' + m.name + '」还没分配由谁来做，请点它的“改”分配，或让 AI 再整理一遍');
+    for (const job of [m.dispatch.write, m.dispatch.review, ...Object.values(m.dispatch.extra || {})]) {
+      if (!settings.available.includes(job.provider) || !ready(job.provider)) {
+        throw new Error('模块 ' + (i + 1) + '「' + m.name + '」分给了 ' + providers.provider(job.provider).name + '，但它还没连接；请连接它，或改一下分配');
+      }
+    }
+  });
+}
+
+// Modules from your library and the public one that may fit a request (the public index is refreshed at most once an hour; when it
+// cannot be reached the cached one, or none, is used).
+async function candidatesFor(text) {
+  await catalog.refresh();
+  return library.search(text, [...localLibrary.list(), ...catalog.list()], 10);
+}
+
+async function reusePackages(ids) {
+  const out = [];
+  for (const id of ids) {
+    try {
+      const pkg = localLibrary.get(id) || await catalog.get(id);
+      if (pkg) out.push(pkg);
+    } catch { /* a module that cannot be checked is not used */ }
+  }
+  return out;
+}
+
+function whoWords(job) {
+  const p = providers.provider(job.provider);
+  const preset = providers.MODELS[job.provider];
+  const option = preset && preset.options.find(([value]) => value === job.model);
+  return p.name + '（' + (job.model === null ? '默认模型' : option ? option[1].replace(/（.*）$/, '') : job.model) + '）';
+}
+
+function dispatchWords(outline) {
+  const roleOf = (m, kind) => {
+    const id = m.roles && m.roles[kind];
+    const role = id && (outline.roles || []).find(r => r.id === id);
+    return role ? '（按角色「' + role.name + '」）' : '';
+  };
+  const extras = m => ((m.roles && m.roles.extra) || []).map(id => {
+    const role = (outline.roles || []).find(r => r.id === id);
+    return role ? '，「' + role.name + '」' + (role.steps[0] === 'act' ? '补充' : '也检查') + '（' + whoWords(m.dispatch.extra[id]) + '）' : '';
+  }).join('');
+  return outline.modules.map((m, i) => '模块 ' + (i + 1) + ' ' + m.name + '：' +
+    whoWords(m.dispatch.write) + roleOf(m, 'write') + ' 写，' + whoWords(m.dispatch.review) + roleOf(m, 'review') + ' 检查' + extras(m) +
+    (m.reuse.length ? '；复用 ' + m.reuse.map(r => r.name).join('、') : '')).join('\n');
+}
+
+// Every AI run the app starts goes through here, so it is counted (provider, model, purpose, time; never content).
+async function runAI(id, prompt, options = {}) {
+  const started = Date.now();
+  let ok = false;
+  try {
+    const result = await planner.run(id, prompt, options);
+    ok = true;
+    return result;
+  } finally {
+    if (usage) usage.record(id, options.model === undefined ? null : options.model, options.mode || 'plan', Date.now() - started, ok);
+  }
+}
+
+function secretOf(id) {
+  return providers.provider(id).method === 'apikey' ? secrets.get(id) : null;
+}
+
+function registerActions() {
+  handle('app:state', async () => appState());
+
+  handle('project:choose', async () => {
+    const result = await dialog.showOpenDialog(window, {
+      title: '选择项目文件夹', buttonLabel: '用这个文件夹', properties: ['openDirectory', 'createDirectory'],
+    });
+    if (!result.canceled && result.filePaths.length) settings.setProject(result.filePaths[0]);
+    return projectInfo();
+  });
+
+  handle('providers:choose', async ids => {
+    if (!Array.isArray(ids) || ids.length > providers.PROVIDERS.length || ids.some(id => typeof id !== 'string')) throw new Error('refused');
+    ids.forEach(id => providers.provider(id));
+    settings.setAvailable(ids);
+    const recommended = providers.recommend(settings.available);   // a job with nobody yet gets the recommendation; a choice stays
+    for (const r of providers.ROLES) {
+      if (!settings.roles[r.id] && recommended[r.id] && recommended[r.id].provider) settings.setRole(r.id, recommended[r.id].provider);
+    }
+    return appState();
+  });
+
+  handle('providers:detect', async () => {
+    const chosen = settings.available;
+    const [found, npm] = await Promise.all([Promise.all(chosen.map(id => providers.detect(id))), providers.detectNpm()]);
+    return { npm, providers: found };
+  });
+
+  handle('provider:connected', async (id, yes) => {
+    if (providers.provider(id).method !== 'login') throw new Error('refused');
+    settings.setConnected(id, yes === true);
+    return appState();
+  });
+
+  handle('key:save', async (id, key) => {
+    if (providers.provider(id).method !== 'apikey') throw new Error('refused');
+    secrets.set(id, key);
+    return appState();
+  });
+
+  handle('key:remove', async id => {
+    if (providers.provider(id).method !== 'apikey') throw new Error('refused');
+    secrets.remove(id);
+    return appState();
+  });
+
+  // The vendor's own quota: printed by its program where it can (usage.js QUOTA); otherwise the page opens the program itself.
+  handle('quota:check', async id => {
+    providers.provider(id);
+    if (!settings.available.includes(id)) throw new Error('refused');
+    const spec = QUOTA[id];
+    if (!spec) return { inSession: IN_SESSION[id] || null };
+    const where = await planner.resolve(providers.commandOf(id));
+    if (!where || where.shell) return { text: null, what: spec.what, error: '没有找到它的程序' };
+    const text = await new Promise(resolve => {
+      execFile(where.file, spec.args, { env: { ...providers.childEnv('claude', null, process.env), PATH: where.path },   // every API key removed: none is needed
+        timeout: 20000, windowsHide: true, maxBuffer: 1024 * 1024 }, (error, stdout, stderr) => {
+        resolve(error ? null : String(stdout || stderr || ''));
+      });
+    });
+    if (text === null) return { text: null, what: spec.what, error: '没能读出来（可能需要先登录或打开它的程序）' };
+    return { what: spec.what, text: text.replace(/\u001b\[[0-9;]*[A-Za-z]/g, '').slice(0, 8000) };
+  });
+
+  handle('role:set', async (roleId, providerId) => {
+    providers.role(roleId);
+    if (providerId !== null) providers.provider(providerId);
+    settings.setRole(roleId, providerId);
+    return appState();
+  });
+
+  handle('terminal:open', async (id, kind, cols, rows) => {
+    if (id === 'github') {   // signing in to GitHub's own program, for sharing modules (share.js); a constant command
+      if (kind !== 'connect') throw new Error('refused');
+      const existing = terminalOf.get(id);
+      if (existing !== undefined) terminals.close(existing);
+      const { file, args } = providers.shellFor('gh auth login --web --git-protocol https');
+      const terminal = terminals.open({ file, args, cols, rows, cwd: app.getPath('home'), env: { ...process.env } });
+      terminalOf.set(id, terminal);
+      return terminal;
+    }
+    const p = providers.provider(id);
+    if (kind !== 'connect' && kind !== 'install') throw new Error('refused');
+    if (!settings.available.includes(id)) throw new Error('refused');
+    const secret = kind === 'connect' && p.method === 'apikey' ? secrets.get(id) : null;
+    if (kind === 'connect' && p.method === 'apikey' && !secret) throw new Error('请先保存这个服务的 Key');
+    const existing = terminalOf.get(id);
+    if (existing !== undefined) terminals.close(existing);
+    const { file, args, env } = providers.launch(id, kind, { secret });
+    const project = projectInfo();
+    const terminal = terminals.open({ file, args, cols, rows, cwd: project ? project.folder : app.getPath('home'), env });
+    terminalOf.set(id, terminal);
+    return terminal;
+  });
+
+  handle('terminal:input', async (terminal, data) => terminals.input(terminal, data));
+  handle('terminal:resize', async (terminal, cols, rows) => terminals.resize(terminal, cols, rows));
+  handle('terminal:close', async terminal => {
+    for (const [id, t] of terminalOf) if (t === terminal) terminalOf.delete(id);
+    return terminals.close(terminal);
+  });
+
+  handle('requests:list', async () => {
+    const project = projectInfo();
+    if (!project) return [];
+    return requireBackend().request('request.list', { folder: project.folder });
+  });
+
+  handle('requests:submit', async text => {
+    const project = projectInfo();
+    if (!project) throw new Error('请先选择一个项目文件夹');
+    if (typeof text !== 'string') throw new Error('请先写下你想做什么');
+    return requireBackend().request('request.submit', { folder: project.folder, text });
+  });
+
+  handle('status:get', async () => requireBackend().request('status'));
+
+  // ---- planning (docs/desktop-planning-design.md) ---------------------------------------------------------------------------
+  const backendCall = (method, params) => {
+    const project = projectInfo();
+    if (!project) throw new Error('请先选择一个项目文件夹');
+    return requireBackend().request(method, { folder: project.folder, ...params });
+  };
+
+  handle('outline:state', async request => {
+    if (typeof request !== 'string') throw new Error('refused');
+    const state = await backendCall('outline.state', { request });
+    const plan = settings.roles.plan;
+    return { ...state, running: planning.has(request), planner: plan, reviewer: plan ? critic(plan) : null, agents: agents() };
+  });
+
+  handle('outline:run', async (request, kind, note) => {
+    if (typeof request !== 'string' || !['draft', 'revise', 'critique'].includes(kind)) throw new Error('refused');
+    if (planning.has(request)) throw new Error('这条需求正在规划中，请稍等');
+    const planRole = kind === 'critique' ? null : planningRole();
+    let planId, planModel;
+    if (planRole && planRole.ai) {   // the planning role fixes who plans
+      planId = planRole.ai.provider;
+      if (!settings.available.includes(planId) || !ready(planId)) throw new Error('规划角色「' + planRole.name + '」指定了 ' + providers.provider(planId).name + '，请先连接它');
+      planModel = planRole.ai.model;
+    } else {
+      planId = roleProvider('plan', '做规划');
+      planModel = providers.modelFor(planId, 'hard');
+    }
+    const id = kind === 'critique' ? critic(planId) : planId;
+    const lists = { agents: agents(), candidates: [], roles: offeredRoles() };
+    if (!lists.agents.length) throw new Error('请先在“AI 助手”里连接至少一个 AI');
+    if (kind !== 'critique') {
+      const item = (await backendCall('request.list', {})).find(r => r.id === request);
+      lists.candidates = item ? await candidatesFor(item.text).catch(() => []) : [];
+    }
+    const ask = await backendCall('outline.prompt', { request, kind, note: typeof note === 'string' ? note : '', plan_role: planRole, ...lists });
+    const controller = new AbortController();
+    planning.set(request, controller);
+    try {
+      const result = await runAI(id, ask.prompt, {
+        secret: secretOf(id), signal: controller.signal, model: kind === 'critique' ? providers.modelFor(id, 'hard') : planModel,
+        onProgress: text => send('outline:progress', { request, text: String(text).slice(-4000) }),
+      });
+      return await backendCall('outline.store', { request, kind, provider: id, output: result.tail, version: ask.version, ...lists });
+    } finally {
+      planning.delete(request);
+    }
+  });
+
+  handle('outline:cancel', async request => {
+    const controller = planning.get(request);
+    if (controller) controller.abort();
+    return Boolean(controller);
+  });
+
+  handle('outline:edit', async (request, outline) => {
+    if (typeof request !== 'string' || !outline || typeof outline !== 'object') throw new Error('refused');
+    return backendCall('outline.edit', { request, outline: withRoleCopies(outline) });
+  });
+
+  // The start approval. A native dialog: the page cannot click it, so only the person at the computer can confirm.
+  const START_RULES = '一个模块一个模块地做，每个模块按大纲里的标准验收；每个模块由上面写的 AI 和模型来做，确认后不变。\n'
+    + '它们在软件自己的工作副本里做，不直接改你的项目文件夹；全部做完后，放进你的项目文件夹前会再问你。\n'
+    + '这次批准管这条需求，最多 2 小时，到时再问你；随时可以点“停下”；关掉软件时会做完当前这一步再停。';
+
+  async function begin(request) {
+    const project = projectInfo();
+    if (!project) throw new Error('请先选择一个项目文件夹');
+    await backendCall('work.start', { request });
+    worker.begin(project.folder, request);
+  }
+
+  handle('outline:approve', async request => {
+    if (typeof request !== 'string') throw new Error('refused');
+    const state = await backendCall('outline.state', { request });
+    if (!state.latest) throw new Error('还没有大纲');
+    checkDispatch(state.latest.outline);   // every module handed out to a connected AI before anything is confirmed
+    if (worker.busy()) throw new Error('另一条需求正在做，请等它停下');
+    const answer = await dialog.showMessageBox(window, {
+      type: 'question', buttons: ['确认，按这一版开工', '再看看'], defaultId: 1, cancelId: 1, noLink: true,
+      message: '按第 ' + state.latest.version + ' 版大纲开工？',
+      detail: '确认后这一版大纲就定下来了，之后的开发和验收都按它来。\n\n' + dispatchWords(state.latest.outline) + '\n\n' + START_RULES,
+    });
+    if (answer.response !== 0) return { approved: false };
+    const approval = await backendCall('outline.approve', { request, version: state.latest.version, digest: state.latest.digest });
+    await begin(request);
+    return { approved: true, approval };
+  });
+
+  // ---- the work (docs/desktop-planning-design.md steps 5-6; super_agent/local_work.py) ----------------------------------------
+  handle('work:state', async request => {
+    if (typeof request !== 'string') throw new Error('refused');
+    const live = worker.current();
+    if (!live || live.request !== request) await worker.recover(request);
+    const state = await backendCall('work.state', { request });
+    if (!state) return null;
+    for (const m of state.modules) {   // where each accepted module is in your library, and whether it was shared
+      const saved = localLibrary.find(request, m.index);
+      m.library = saved ? { id: saved.id, shared: saved.meta.shared } : null;
+    }
+    return { ...state, live: live && live.request === request ? live : null, other: Boolean(live && live.request !== request) };
+  });
+
+  handle('work:start', async request => {
+    if (typeof request !== 'string') throw new Error('refused');
+    const outline = await backendCall('outline.state', { request });
+    if (!outline.approval) throw new Error('请先确认大纲');
+    const state = await backendCall('work.state', { request });
+    const approved = (await backendCall('outline.state', { request })).latest;   // the approved version is the latest (frozen)
+    checkDispatch(approved.outline);
+    const detail = dispatchWords(approved.outline) + '\n\n' + START_RULES;
+    if (worker.busy()) throw new Error(worker.current().request === request ? '这条需求正在做' : '另一条需求正在做，请等它停下');
+    const done = state ? state.modules.filter(m => m.done).length : 0;
+    const answer = await dialog.showMessageBox(window, {
+      type: 'question', buttons: [state ? '继续做' : '开工', '先不了'], defaultId: 0, cancelId: 1, noLink: true,
+      message: state ? '继续做这条需求？（已完成 ' + done + ' / ' + state.modules.length + ' 个模块）' : '按确认的大纲开工？', detail,
+    });
+    if (answer.response !== 0) return { started: false };
+    if (!state || !state.grant.active) await backendCall('work.start', { request });
+    worker.begin(projectInfo().folder, request);
+    return { started: true };
+  });
+
+  handle('work:stop', async request => {
+    if (typeof request !== 'string') throw new Error('refused');
+    return worker.stop(request, 'stopped');
+  });
+
+  // The user's own acceptance, and "try again": the work goes on by itself while the start approval is still live.
+  async function goOn(request) {
+    const state = await backendCall('work.state', { request });
+    if (state && state.grant.active && !worker.busy() && projectInfo()) worker.begin(projectInfo().folder, request);
+    return state;
+  }
+
+  handle('work:decide', async (request, module, criterion, passed, reason) => {
+    if (typeof request !== 'string' || !Number.isInteger(module) || !Number.isInteger(criterion) || typeof passed !== 'boolean') throw new Error('refused');
+    await backendCall('work.decide', { request, module, criterion, passed, reason: typeof reason === 'string' ? reason : null });
+    return goOn(request);
+  });
+
+  handle('work:retry', async (request, module, note) => {
+    if (typeof request !== 'string' || !Number.isInteger(module)) throw new Error('refused');
+    await backendCall('work.retry', { request, module, note: typeof note === 'string' && note.trim() ? note : null });
+    return goOn(request);
+  });
+
+  // ---- the user's own roles (custom-roles.js, docs/desktop-roles.md) ----------------------------------------------------------
+  handle('roles:save', async (input, replaces) => {
+    if (replaces !== null && (typeof replaces !== 'string' || !customRoles.ROLE_ID.test(replaces))) throw new Error('refused');
+    try {
+      const saved = roleStore.save(input, replaces);
+      if (replaces && settings.planRole === replaces) settings.setPlanRole(saved.steps.includes('plan') ? saved.id : null);
+      return { saved, state: appState() };
+    } catch (error) {
+      if (error instanceof customRoles.RoleError) throw new Error(error.message);
+      throw error;
+    }
+  });
+
+  handle('roles:remove', async id => {
+    if (typeof id !== 'string' || !customRoles.ROLE_ID.test(id)) throw new Error('refused');
+    const role = roleStore.get(id);
+    if (!role) return appState();
+    const answer = await dialog.showMessageBox(window, {
+      type: 'question', buttons: ['删除', '先不了'], defaultId: 1, cancelId: 1, noLink: true,
+      message: '删除角色「' + role.name + '」？', detail: '已经确认的大纲里存着它当时的副本，不受影响。',
+    });
+    if (answer.response !== 0) return appState();
+    roleStore.remove(id);
+    if (settings.planRole === id) settings.setPlanRole(null);
+    return appState();
+  });
+
+  handle('roles:plan', async id => {
+    if (id !== null && (typeof id !== 'string' || !(roleStore.get(id) || { steps: [] }).steps.includes('plan'))) throw new Error('refused');
+    settings.setPlanRole(id);
+    return appState();
+  });
+
+  // Importing a team: the user's own agent prompts (pasted, or files picked in a native dialog) are split by the planning AI into
+  // roles, each fitted to one of the three jobs or made an extra job (docs/desktop-roles.md). Nothing is saved here: the page shows
+  // the drafts and the user changes and saves them.
+  handle('roles:import-team', async pasted => {
+    let text = typeof pasted === 'string' ? pasted : '';
+    if (!text.trim()) {
+      const result = await dialog.showOpenDialog(window, {
+        title: '导入一套 AI 助手的提示词', buttonLabel: '导入', properties: ['openFile', 'multiSelections'],
+        filters: [{ name: '文字文件', extensions: ['md', 'txt', 'json', 'yaml', 'yml', 'mdc', 'prompt'] }],
+      });
+      if (result.canceled || !result.filePaths.length) return null;
+      if (result.filePaths.length > 20) throw new Error('一次最多导入 20 个文件');
+      const parts = [];
+      for (const file of result.filePaths) {
+        const stat = fs.statSync(file);
+        if (!stat.isFile()) continue;
+        if (stat.size > 100 * 1024) throw new Error('「' + path.basename(file) + '」太大了（每个最多 100 KB）');
+        parts.push('=== 文件：' + path.basename(file) + ' ===\n' + fs.readFileSync(file, 'utf8'));
+      }
+      text = parts.join('\n\n');
+    }
+    if (text.length > 60000) throw new Error('内容太长了（最多 60000 个字），请分几次导入');
+    const id = roleProvider('plan', '做规划');
+    const ask = await requireBackend().request('team.prompt', { text });
+    const result = await runAI(id, ask.prompt, { secret: secretOf(id), model: providers.modelFor(id, 'hard') });
+    const parsed = await requireBackend().request('team.parse', { output: result.tail });
+    return { roles: parsed.roles, by: providers.provider(id).name };
+  });
+
+  // A role file the user picks (native dialog): read and returned as a draft for the page's form; saved only when the user saves.
+  handle('roles:import', async () => {
+    const result = await dialog.showOpenDialog(window, {
+      title: '导入角色', buttonLabel: '导入', properties: ['openFile'],
+      filters: [{ name: '角色文件', extensions: ['md', 'txt'] }],
+    });
+    if (result.canceled || !result.filePaths.length) return null;
+    const file = result.filePaths[0];
+    const stat = fs.statSync(file);
+    if (!stat.isFile() || stat.size > 64 * 1024) throw new Error('这个文件太大了（最多 64 KB）');
+    try {
+      return customRoles.parse(fs.readFileSync(file, 'utf8'), file);
+    } catch (error) {
+      if (error instanceof customRoles.RoleError) throw new Error(error.message);
+      throw error;
+    }
+  });
+
+  handle('roles:export', async id => {
+    const role = typeof id === 'string' ? roleStore.get(id) : null;
+    if (!role) throw new Error('refused');
+    const result = await dialog.showSaveDialog(window, {
+      title: '导出角色', buttonLabel: '导出', defaultPath: path.join(app.getPath('documents'), role.name.replace(/[\\/:*?"<>|]/g, '_') + '.md'),
+      filters: [{ name: '角色文件', extensions: ['md'] }],
+    });
+    if (result.canceled || !result.filePath) return { exported: false };
+    fs.writeFileSync(result.filePath, customRoles.format(role), { mode: 0o644 });
+    return { exported: true, file: result.filePath };
+  });
+
+  // Sharing a role: desensitized (automatic, then the checking AI read only, then automatic again), shown to the user, then a
+  // native confirmation, then a pull request to the public library, like a module. The shared copy never fixes an AI.
+  handle('roles:share-prepare', async id => {
+    const role = typeof id === 'string' ? roleStore.get(id) : null;
+    if (!role) throw new Error('refused');
+    const have = agents().map(a => a.id);
+    const checker = settings.roles.plan && have.includes(settings.roles.plan) ? critic(settings.roles.plan) : have[0];
+    const runAi = checker ? async (prompt, cwd) => (await runAI(checker, prompt, {
+      mode: 'review', cwd, model: null, secret: secretOf(checker) })).tail : null;
+    let result;
+    try {
+      result = await share.desensitizeRole(role, { runAi });
+    } catch (error) {
+      if (error instanceof share.ShareError || error instanceof library.LibraryError) throw new Error(error.message);
+      throw error;
+    }
+    roleDrafts.set(id, result.role);
+    return { role: result.role, redactions: result.redactions, ai: { ...result.ai, provider: checker ? providers.provider(checker).name : null },
+      blocked: result.blocked };
+  });
+
+  handle('roles:share-upload', async id => {
+    const draft = typeof id === 'string' ? roleDrafts.get(id) : null;
+    if (!draft) throw new Error('请先看一下脱敏后的内容');
+    const answer = await dialog.showMessageBox(window, {
+      type: 'question', buttons: ['提交', '先不了'], defaultId: 1, cancelId: 1, noLink: true,
+      message: '把角色「' + draft.name + '」提交到公共库？',
+      detail: '提交的就是你刚才看到的脱敏后的内容，会以你的 GitHub 账号提交一个合并请求；“由谁来做”不会分享。\n'
+        + '仓库主人审核通过后，它会按 MIT 许可证公开：任何人都可以使用、修改和再分享。',
+    });
+    if (answer.response !== 0) return { uploaded: false };
+    const result = await share.uploadRole({ format: library.FORMAT, ...draft }, { resolve: planner.resolve });
+    roleDrafts.delete(id);
+    return { uploaded: true, url: result.url };
+  });
+
+  // Roles other people shared (the public library, read only): listed, and one can be added to yours.
+  handle('roles:public', async () => {
+    const refreshed = await catalog.refresh();
+    const mine = new Set(roleStore.list().map(r => r.id));
+    return { roles: catalog.roles().map(r => ({ ...r, mine: mine.has(r.id) })), error: refreshed.error || null };
+  });
+
+  handle('roles:adopt', async id => {
+    if (typeof id !== 'string' || !customRoles.ROLE_ID.test(id)) throw new Error('refused');
+    let role;
+    try { role = await catalog.getRole(id); } catch (error) { throw new Error(error.message); }
+    if (!role) throw new Error('公共库里没有这个角色了');
+    try {
+      roleStore.save(role);
+    } catch (error) {
+      if (error instanceof customRoles.RoleError) throw new Error(error.message);
+      throw error;
+    }
+    return appState();
+  });
+
+  // ---- sharing a module with every user (share.js, docs/desktop-module-library.md) -----------------------------------------------
+  handle('module:share-prepare', async (request, module) => {
+    if (typeof request !== 'string' || !Number.isInteger(module)) throw new Error('refused');
+    const state = await backendCall('work.state', { request });
+    const m = state && state.modules[module];
+    if (!m || !m.done) throw new Error('这个模块还没验收通过');
+    await saveAccepted(request);
+    const saved = localLibrary.find(request, module);
+    if (!saved) throw new Error('这个模块没有自己的文件，没有可以分享的');
+    const reviewer = m.dispatch.review;
+    const runAi = ready(reviewer.provider) ? async (prompt, cwd) => (await runAI(reviewer.provider, prompt, {
+      mode: 'review', cwd, model: reviewer.model, secret: secretOf(reviewer.provider) })).tail : null;
+    const result = await share.desensitize(localLibrary.get(saved.id), { runAi });
+    shareDrafts.set(request + '/' + module, { from: saved.id, package: result.package });
+    return { name: result.package.name, summary: result.package.summary, files: share.preview(result.package),
+      dropped: result.dropped, redactions: result.redactions, ai: { ...result.ai, provider: providers.provider(reviewer.provider).name },
+      blocked: result.blocked };
+  });
+
+  handle('module:share-upload', async (request, module) => {
+    if (typeof request !== 'string' || !Number.isInteger(module)) throw new Error('refused');
+    const draft = shareDrafts.get(request + '/' + module);
+    if (!draft) throw new Error('请先看一下脱敏后的内容');
+    const answer = await dialog.showMessageBox(window, {
+      type: 'question', buttons: ['提交', '先不了'], defaultId: 1, cancelId: 1, noLink: true,
+      message: '把「' + draft.package.name + '」提交到公共模块库？',
+      detail: '提交的就是你刚才看到的脱敏后的内容（' + Object.keys(draft.package.files).length + ' 个文件），会以你的 GitHub 账号提交一个合并请求。\n'
+        + '仓库主人审核通过后，它会按 MIT 许可证公开：任何人都可以使用、修改和再分享。你的项目文件不会被改动。',
+    });
+    if (answer.response !== 0) return { uploaded: false };
+    const result = await share.upload(draft.package, { resolve: planner.resolve });
+    localLibrary.markShared(draft.from, result.url);
+    shareDrafts.delete(request + '/' + module);
+    return { uploaded: true, url: result.url };
+  });
+
+  // ---- development details: the code of a module, read only (docs/desktop-planning-design.md) --------------------------------
+  async function moduleVersions(request, module) {
+    const state = await backendCall('work.state', { request });
+    const m = state && state.modules[module];
+    if (!m || !m.commit) throw new Error('这个模块还没有写好的版本');
+    const ws = worker.workspace(request);
+    const from = module === 0 ? ws.base().commit : state.modules[module - 1].commit || ws.base().commit;
+    return { ws, from, to: m.commit };
+  }
+
+  handle('code:view', async (request, module, file) => {
+    if (typeof request !== 'string' || !Number.isInteger(module) || typeof file !== 'string') throw new Error('refused');
+    const { ws, from, to } = await moduleVersions(request, module);
+    let data;
+    try { data = await ws.blob(to, file); } catch { throw new Error('这个版本里没有这个文件：' + file.slice(0, 200)); }
+    if (data.length > 512 * 1024 || data.includes(0)) throw new Error('这个文件太大或不是文字，没法在这里显示');
+    const diff = await ws.diff(from, to, file).catch(() => '');
+    return { file, text: data.toString('utf8'), diff: diff.slice(0, 512 * 1024) };
+  });
+
+  // Open the file in the user's editor: VS Code at the line when it is installed, otherwise the system's default program.
+  handle('code:open', async (request, module, file, line) => {
+    if (typeof request !== 'string' || !Number.isInteger(module) || typeof file !== 'string' || !Number.isInteger(line)) throw new Error('refused');
+    const { ws } = await moduleVersions(request, module);
+    const parts = require('./workspace').safeRelative(file);
+    if (!parts) throw new Error('refused');
+    let target = ws.files;
+    for (const part of parts) {   // no link anywhere on the way
+      target = path.join(target, part);
+      if (!fs.existsSync(target) || fs.lstatSync(target).isSymbolicLink()) throw new Error('这个文件在工作副本里找不到了');
+    }
+    const code = await planner.resolve('code');
+    if (code && !code.shell) {
+      await new Promise(resolve => execFile(code.file, ['-g', target + ':' + Math.max(1, line)], { windowsHide: true, timeout: 15000 }, () => resolve()));
+      return { opened: 'vscode' };
+    }
+    const failed = await shell.openPath(target);
+    if (failed) throw new Error('没能打开：' + failed);
+    return { opened: 'default' };
+  });
+
+  handle('link:open', async url => {   // only the merge request of a shared module, on the public library's own GitHub page
+    if (typeof url !== 'string' || !share.PR_URL.test(url)) throw new Error('refused');
+    await shell.openExternal(url);
+    return true;
+  });
+
+  // Putting the finished work into the project folder: irreversible for the user, so asked separately, listing the files.
+  handle('work:apply', async request => {
+    if (typeof request !== 'string') throw new Error('refused');
+    const project = projectInfo();
+    const state = await backendCall('work.state', { request });
+    if (!project || !state || !state.finished) throw new Error('还有模块没做完');
+    if (state.applied) throw new Error('已经放进项目文件夹了');
+    const ws = worker.workspace(request);
+    const { files } = await ws.changes();
+    const words = { A: '新增', M: '修改', D: '删除' };
+    const lines = files.slice(0, 15).map(f => words[f.status] + '  ' + f.path);
+    const answer = await dialog.showMessageBox(window, {
+      type: 'question', buttons: ['放进去', '先不了'], defaultId: 1, cancelId: 1, noLink: true,
+      message: '把做好的东西放进「' + project.name + '」文件夹？',
+      detail: '会改动 ' + files.length + ' 个文件：\n' + lines.join('\n') + (files.length > 15 ? '\n……' : '') +
+        '\n\n被替换或删除的原文件会先备份到软件自己的文件夹里。',
+    });
+    if (answer.response !== 0) return { applied: false };
+    const result = await ws.apply(project.folder, path.join(app.getPath('userData'), 'backups', workKey(request)));
+    await backendCall('work.applied', { request, files: result.files });
+    return { applied: true, files: result.files, backedUp: Boolean(result.backup) };
+  });
+}
+
+// Every accepted module goes into your library (this computer only), once: the files that module added or changed, from the
+// version before it to its last version. A failure here never stops the work.
+async function saveAccepted(request) {
+  try {
+    const state = await requireBackend().request('work.state', { folder: projectInfo().folder, request });
+    if (!state) return;
+    const outline = (await requireBackend().request('outline.state', { folder: projectInfo().folder, request })).latest.outline;
+    const ws = worker.workspace(request);
+    if (!ws.exists()) return;
+    for (const m of state.modules) {
+      if (!m.done || !m.commit || localLibrary.find(request, m.index)) continue;
+      const from = m.index === 0 ? ws.base().commit : state.modules[m.index - 1].commit;
+      if (!from) continue;
+      try {
+        localLibrary.save(await library.packageFromModule(ws, from, m.commit, outline.modules[m.index]), { request, module: m.index });
+      } catch { /* a module with no files of its own is simply not kept */ }
+    }
+  } catch { /* the library is a convenience: never let it stop the work */ }
+}
+
+// Closing while a step runs: that step finishes first, then the app quits (the page says so). Closing again asks whether to stop now,
+// which throws away the unfinished step's changes.
+function holdClose(event) {
+  if (closeNow || !worker || !worker.busy()) return false;
+  event.preventDefault();
+  const { request } = worker.current();
+  if (!closing) {
+    closing = true;
+    worker.stop(request, 'closed').catch(() => {});
+    send('work:closing', { request });
+    worker.wait().then(() => { closeNow = true; app.quit(); });
+  } else {
+    dialog.showMessageBox(window, {
+      type: 'warning', buttons: ['等它做完这一步', '现在就关'], defaultId: 0, cancelId: 0, noLink: true, message: '现在就关闭吗？',
+      detail: '正在做的这一步还没做完。现在关闭的话，这一步的改动不会保留（之前做好的都在），下次打开可以接着做。',
+    }).then(answer => { if (answer.response === 1) worker.kill(request, 'closed').catch(() => {}); });
+  }
+  return true;
+}
+
+function requireBackend() {
+  if (!backend) throw new Error('没有找到 Python 3.10 或更新版本，请先安装 Python');
+  return backend;
+}
+
+function harden() {
+  session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
+  app.on('web-contents-created', (_event, contents) => {
+    contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    contents.on('will-navigate', event => event.preventDefault());
+    contents.on('will-attach-webview', event => event.preventDefault());
+  });
+}
+
+function createWindow() {
+  window = new BrowserWindow({
+    width: 1120, height: 760, minWidth: 820, minHeight: 560, title: 'Super Agent', show: false, backgroundColor: '#f7f7f5',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false,
+      webSecurity: true, spellcheck: false,
+    },
+  });
+  window.once('ready-to-show', () => window.show());
+  window.on('close', event => holdClose(event));
+  window.loadFile(PAGE);
+}
+
+app.whenReady().then(() => {
+  harden();
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    ...(process.platform === 'darwin' ? [{ role: 'appMenu' }] : []),
+    { role: 'editMenu', label: '编辑' },
+  ]));
+  settings = new Settings(path.join(app.getPath('userData'), 'settings.json'));
+  secrets = new Secrets(path.join(app.getPath('userData'), 'keys.json'), safeStorage);
+  const python = findPython();
+  backend = python ? new Backend({ python, repository: bundled ? bundled.backend : repositoryRoot(),
+    dataDir: path.join(app.getPath('userData'), 'data') }) : null;
+  const pty = require('node-pty');
+  terminals = new Terminals(pty, {
+    onData: (id, data) => send('terminal:data', { id, data }),
+    onExit: (id, code) => {
+      for (const [p, t] of terminalOf) if (t === id) terminalOf.delete(p);
+      send('terminal:exit', { id, code });
+    },
+  });
+  const call = (method, params) => {
+    const project = projectInfo();
+    if (!project) throw new Error('请先选择一个项目文件夹');
+    return requireBackend().request(method, { folder: project.folder, ...params });
+  };
+  usage = new Usage(path.join(app.getPath('userData'), 'usage.json'));
+  localLibrary = new library.LocalLibrary(path.join(app.getPath('userData'), 'modules'));
+  roleStore = new customRoles.RoleStore(path.join(app.getPath('userData'), 'custom-roles.json'));
+  // SUPER_AGENT_OFFLINE=1 (tests): the public library is never downloaded; only what is already cached is used.
+  const offline = process.env.SUPER_AGENT_OFFLINE === '1' ? { fetch: async () => { throw new Error('offline'); } } : {};
+  catalog = new library.PublicCatalog(path.join(app.getPath('userData'), 'catalog'), offline);
+  worker = new Worker({
+    call, run: runAI, workRoot: path.join(app.getPath('userData'), 'work'), secretOf, reuse: reusePackages,
+    onEvent: (kind, payload) => {
+      if (kind === 'changed' || kind === 'paused') saveAccepted(payload.request);
+      send('work:event', { kind, ...payload });
+    },
+    askAgain: async () => (await dialog.showMessageBox(window, {
+      type: 'question', buttons: ['继续做 2 小时', '先停下'], defaultId: 0, cancelId: 1, noLink: true,
+      message: '已经做了 2 小时，要继续吗？', detail: '继续的话，再做最多 2 小时，到时再问你。随时可以点“停下”。',
+    })).response === 0,
+  });
+  registerActions();
+  createWindow();
+});
+
+app.on('window-all-closed', () => app.quit());
+app.on('before-quit', event => {
+  if (holdClose(event)) return;
+  for (const controller of planning.values()) controller.abort();
+  if (terminals) terminals.closeAll();
+  if (backend) backend.stop();
+});

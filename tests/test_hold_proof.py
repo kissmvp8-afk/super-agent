@@ -66,6 +66,8 @@ DYNAMIC = Counter({
     ('super_agent/resource_intake.py', '<module>', 'compile'): 3,   # constant patterns of the batch format
     ('super_agent/artifacts.py', '<module>', 'compile'): 2,
     ('super_agent/confined_sqlite.py', '<module>', 'compile'): 1,
+    ('super_agent/local_work.py', '<module>', 'compile'): 2,   # constant patterns: a git commit id, a file path in a report
+    ('super_agent/outline_plans.py', '<module>', 'compile'): 4,   # constant patterns: a model name, a module-library id, a module folder, a role id
     ('super_agent/handoffs.py', 'HandoffQueue.ingest', 'getattr'): 1,
     ('super_agent/knowledge.py', '<module>', 'compile'): 1,
     ('super_agent/lark_sdk_decryptor.py', 'OfficialSDKDecryptor.__init__', 'import_module'): 1,
@@ -100,6 +102,9 @@ DYNAMIC_SQL = Counter({
     ('super_agent/modules.py', 'ModuleCatalog.__init__', 'execute'): 1,
     ('super_agent/modules.py', 'ModuleCatalog.__init__', 'executescript'): 1,
     ('super_agent/offline_execution_queue.py', 'OfflineExecutionQueue.simulate', 'execute'): 1,
+    ('super_agent/outline_plans.py', 'OutlineLedger.__init__', 'executescript'): 1,   # the outline ledger's constant schema (desktop planning)
+    ('super_agent/local_work.py', 'WorkLedger.__init__', 'executescript'): 1,   # the work ledger's constant schema (desktop work)
+    ('super_agent/local_work.py', 'WorkLedger._module', 'execute'): 1,   # column names only from the constant MODULE_FIELDS; values bound
     ('super_agent/phone_approvals.py', 'PhoneApprovals.__init__', 'executescript'): 1,
     ('super_agent/planning_hub_worker.py', 'PlanningHubWorker.__init__', 'execute'): 1,
     ('super_agent/planning_identity.py', 'PlanningIdentityBridge.__init__', 'executescript'): 1,
@@ -123,6 +128,8 @@ RAW_CONNECTIONS = Counter({
     ('runtimes/resource_review/resource_review_supervisor.py', 'readonly', 'connect_database'): 1,
     ('super_agent/asset_assessment.py', 'AssetAssessment.__init__', 'connect'): 1,   # its own assessments.sqlite (0600) in the quarantine
     ('super_agent/asset_quarantine.py', 'AssetQuarantine.__init__', 'connect'): 1,
+    ('super_agent/outline_plans.py', 'OutlineLedger.__init__', 'connect_database'): 1,   # the desktop app's own outlines.sqlite in its data folder
+    ('super_agent/local_work.py', 'WorkLedger.__init__', 'connect_database'): 1,   # the desktop app's own work.sqlite in its data folder
     ('tools/backup_restore.py', '_copy_sqlite', 'connect'): 2,   # read-only source (mode=ro) and the private backup copy
     ('tools/backup_restore.py', 'verify', 'connect'): 1,   # read-only, immutable open of a backup copy
     ('super_agent/athena_planning_assembly.py', 'BoundChoiceForwarder.__call__', 'connect_database'): 1,
@@ -184,7 +191,7 @@ NAME_REFS = Counter({
 # Present only once the structured-logging change is merged: four re.compile calls of constant patterns.
 OPTIONAL_DYNAMIC = Counter()   # everything is pinned directly on the integrated tree
 OPTIONAL_NAME_REFS = Counter()
-ENTRY_POINTS = {'runtimes/heracles/service.py', 'runtimes/heracles/verify_receiver_baseline.py', 'runtimes/resource_review/resource_queue_card_review.py', 'runtimes/resource_review/resource_review_retire.py', 'runtimes/resource_review/resource_review_supervisor.py', 'super_agent/__main__.py', 'super_agent/athena_planning_entry.py', 'super_agent/athena_service.py', 'super_agent/delivery_diagnostics.py', 'super_agent/hermes_service.py', 'super_agent/lark_ws_runtime.py', 'super_agent/planning_card_preview.py', 'super_agent/planning_hold.py', 'tools/backup_restore.py', 'tools/build_release.py', 'tools/check_services.py', 'tools/collect_resource_candidates.py', 'tools/compare_inventory.py', 'tools/export_resource_index.py', 'tools/import_graph.py', 'tools/intake_resource_batch.py', 'tools/log_query.py', 'tools/migrate_resource_catalog.py', 'tools/release_provenance.py', 'tools/resource_catalog.py', 'tools/resource_weekly.py', 'tools/run_ci_tests.py', 'tools/run_preflight_regressions.py', 'tools/server_inventory.py', 'tools/upstream_smoke.py'}
+ENTRY_POINTS = {'runtimes/heracles/service.py', 'runtimes/heracles/verify_receiver_baseline.py', 'runtimes/resource_review/resource_queue_card_review.py', 'runtimes/resource_review/resource_review_retire.py', 'runtimes/resource_review/resource_review_supervisor.py', 'super_agent/__main__.py', 'super_agent/athena_planning_entry.py', 'super_agent/athena_service.py', 'super_agent/delivery_diagnostics.py', 'super_agent/hermes_service.py', 'super_agent/lark_ws_runtime.py', 'super_agent/local_backend.py', 'super_agent/planning_card_preview.py', 'super_agent/planning_hold.py', 'tools/backup_restore.py', 'tools/build_release.py', 'tools/check_services.py', 'tools/collect_resource_candidates.py', 'tools/compare_inventory.py', 'tools/export_resource_index.py', 'tools/import_graph.py', 'tools/intake_resource_batch.py', 'tools/log_query.py', 'tools/migrate_resource_catalog.py', 'tools/release_provenance.py', 'tools/resource_catalog.py', 'tools/resource_weekly.py', 'tools/run_ci_tests.py', 'tools/run_preflight_regressions.py', 'tools/server_inventory.py', 'tools/upstream_smoke.py'}
 # Modules from which a claim, or the steps after a claim, can proceed. Which entry points can import them is pinned below.
 LATER_STAGE_MODULES = {'planning_workbench', 'planning_hub_worker', 'planning_identity_workbench'}
 # Shipped files outside the package that import the assembly, the active task or the workbench.

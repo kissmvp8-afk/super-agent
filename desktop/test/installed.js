@@ -1,0 +1,60 @@
+'use strict';
+// After the Windows installer ran: start the INSTALLED app and check it works with only what it carries (its own Python, Node.js,
+// npm and Git). No AI, no account, no network.
+//
+//   node test/installed.js "C:\path\to\Super Agent.exe"
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { _electron } = require('playwright');
+
+async function main() {
+  const exe = process.argv[2];
+  assert.ok(exe && fs.existsSync(exe), 'the installed app: ' + exe);
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-installed-'));
+  const project = path.join(work, 'project');
+  fs.mkdirSync(project);
+  // The computer's own Python, Node.js and Git are taken off PATH: everything must come from the app.
+  const system = (process.env.SystemRoot || 'C:\\Windows');
+  const app = await _electron.launch({ executablePath: exe, env: {
+    SystemRoot: system, PATH: [path.join(system, 'System32'), system].join(';'), TEMP: os.tmpdir(), TMP: os.tmpdir(),
+    USERPROFILE: work, APPDATA: path.join(work, 'AppData'), LOCALAPPDATA: path.join(work, 'Local'),
+    SUPER_AGENT_USER_DATA: path.join(work, 'user-data'), SUPER_AGENT_OFFLINE: '1' } });
+  try {
+    const page = await app.firstWindow();
+    await page.getByText('你好，想做点什么？').waitFor();
+    // the bundled runtimes, as the app's main process sees them
+    const seen = await app.evaluate(({ app: electronApp }) => {
+      const { execFileSync } = process.mainModule.require('node:child_process');
+      const run = (file, args) => execFileSync(file, args, { windowsHide: true }).toString().trim();
+      return { packaged: electronApp.isPackaged, python: run(process.env.SUPER_AGENT_PYTHON, ['--version']),
+        node: run('node', ['--version']), npm: run(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', 'npm --version']),
+        git: run('git', ['--version']),
+        bash: process.env.CLAUDE_CODE_GIT_BASH_PATH || null, prefix: process.env.NPM_CONFIG_PREFIX };
+    });
+    console.log(JSON.stringify(seen));
+    assert.equal(seen.packaged, true);
+    assert.match(seen.python, /^Python 3\.12\./);
+    assert.match(seen.node, /^v24\./);
+    assert.match(seen.npm, /^\d+\./);
+    assert.match(seen.git, /^git version 2\./);
+    assert.ok(seen.bash && fs.existsSync(seen.bash), 'Git Bash for Claude Code');
+    assert.ok(seen.prefix.startsWith(path.join(work, 'user-data')), 'AI programs install into the app\'s own folder');
+    // the Python backend works: a request goes in and comes back
+    await app.evaluate(({ dialog }, folder) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] }); }, project);
+    await page.getByRole('button', { name: '选择文件夹' }).click();
+    await page.locator('#input').fill('做一个记账小工具');
+    await page.getByRole('button', { name: '发送' }).click();
+    await page.locator('.message .state', { hasText: '已记下' }).waitFor();
+    // npm is there for installing the AI programs ("安装" in the AI drawer)
+    await page.evaluate(() => window.superAgent.chooseProviders(['claude']));
+    assert.equal((await page.evaluate(() => window.superAgent.detectProviders())).npm, true);
+    console.log('installed app: ok');
+  } finally {
+    await app.close();
+    fs.rmSync(work, { recursive: true, force: true });
+  }
+}
+
+main().catch(error => { console.error(error); process.exit(1); });
