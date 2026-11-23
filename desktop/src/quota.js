@@ -209,7 +209,8 @@ function parseAgyUsage(stdout) {
       const buckets = g.buckets.filter(b => b && b.disabled !== true && typeof b.remaining_fraction === 'number');
       for (const b of buckets) {
         const when = b.window === 'weekly' ? '本周' : b.window === '5h' ? '5 小时' : (typeof b.name === 'string' ? b.name : '');
-        out.push(win(when ? g.name + ' · ' + when : g.name, (1 - b.remaining_fraction) * 100, b.reset_time));
+        const w = win(when ? g.name + ' · ' + when : g.name, (1 - b.remaining_fraction) * 100, b.reset_time);
+        if (w) out.push({ ...w, group: g.name });   // agy's pools (one per group of models) each get their own ring
       }
     }
     return out.filter(Boolean);

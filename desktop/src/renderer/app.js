@@ -8,7 +8,7 @@
     welcome: $('welcome'), chat: $('chat'), project: $('project-button'), choose: $('choose-project'),
     helpersButton: $('helpers-button'), dots: $('helpers-dots'), helpers: $('helpers'), helpersClose: $('helpers-close'),
     connectHint: $('connect-hint'), connectNow: $('connect-now'), note: $('status-note'), messages: $('messages'), empty: $('empty'),
-    composer: $('composer'), input: $('input'), send: $('send'), error: $('error'),
+    composer: $('composer'), rings: $('quota-rings'), input: $('input'), send: $('send'), error: $('error'),
     choices: $('provider-choices'), saveChoices: $('providers-save'), summary: $('choices-summary'), summaryText: $('choices-text'),
     editChoices: $('choices-edit'), editor: $('choices-editor'), connectStep: $('connect-step'), rolesStep: $('roles-step'),
     npmMissing: $('npm-missing'), list: $('helper-list'), roleList: $('role-list'),
@@ -107,6 +107,7 @@
   async function refresh() {
     state = await api.state();
     renderMain();
+    refreshRings();
     if (state.project) {
       try {
         const items = await api.listRequests();
@@ -196,19 +197,29 @@
   function quotaView(q) {
     const box = el('div', 'meters');
     if (q.status !== 'ok') { box.append(el('div', 'note', q.message || '暂时读不到剩余额度')); return box; }
-    if (q.plan) box.append(el('div', 'note', '套餐：' + q.plan));
-    for (const w of q.windows) {
+    if (q.plan) box.append(el('div', 'meters-plan', '套餐：' + q.plan));
+    const pools = [...new Set(q.windows.map(w => w.group).filter(Boolean))];   // same colours as the circles of the ring
+    for (const w of byGroupThenLength(q.windows)) {
       const left = 100 - w.usedPercent;
-      const row = el('div', 'meter' + (left <= 10 ? ' low' : left <= 30 ? ' mid' : ''));
-      const bar = el('span', 'meter-bar');
+      const row = el('div', 'meter' + levelOf(left));
+      const head = el('div', 'meter-head');
+      const label = el('span', 'meter-label', w.label);
+      label.title = w.label;   // a long Antigravity pool name is cut short; the whole name shows on hover
+      const at = pools.indexOf(w.group);
+      if (at >= 0 && at < 4) label.prepend(el('span', 'pool-key pool-' + (at + 1)));
+      head.append(label, el('span', 'meter-left', '剩 ' + left + '%'));
+      const bar = el('div', 'meter-bar');
       const fill = el('span', 'meter-fill');
       fill.style.width = left + '%';
       bar.append(fill);
-      row.append(el('span', 'meter-label', w.label), bar, el('span', 'meter-text', '剩 ' + left + '%' + (w.resetsAt ? ' · ' + resetText(w.resetsAt) : '')));
+      row.append(head, bar);
+      if (w.resetsAt) row.append(el('div', 'meter-reset', resetText(w.resetsAt)));
       box.append(row);
     }
     return box;
   }
+
+  function levelOf(left) { return left <= 10 ? ' low' : left <= 30 ? ' mid' : ''; }
 
   async function loadQuota(id, force) {
     if (quotaLoading.has(id)) return;
@@ -222,6 +233,131 @@
     liveQuota.set(id, q);
     const shown = place();
     if (shown) shown.replaceWith(quotaView(q));
+    renderRings();
+  }
+
+  // ---- the rings under the message box: one per connected AI with a quota, showing its tightest window ------------------------
+  const RING_R = 9;
+  const RING_C = 2 * Math.PI * RING_R;
+  const RING_SVG_NS = 'http://www.w3.org/2000/svg';
+
+  function ringSvg(tag, attrs) {
+    const e = document.createElementNS(RING_SVG_NS, tag);
+    for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v));
+    return e;
+  }
+
+  function ringProviders() {
+    return (state && state.providers || []).filter(p => p.ready && LIVE_QUOTA.has(p.id));
+  }
+
+  // One ring per AI; an AI whose quota comes in separate pools (Antigravity: one per group of models) gets one ring per pool.
+  function ringsOf(p, q) {
+    const short = p.name.replace(/（.*）$/, '');
+    if (q.status !== 'ok' || !q.windows.length) return [{ id: p.id, name: short, who: short, windows: [], message: q.message }];
+    const groups = new Map();
+    for (const w of q.windows) {
+      const key = w.group || '';
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(w);
+    }
+    if (groups.size === 1 && groups.has('')) return [{ id: p.id, name: short, who: short, windows: q.windows }];
+    // Separate pools: one ring with a circle of its own colour per pool, inside one another.
+    const pools = [...groups].map(([group, windows]) => ({ name: group || short, windows }));
+    return [{ id: p.id, name: short, who: short, windows: q.windows, pools }];
+  }
+
+  function tightest(windows) { return windows.reduce((a, b) => (b.usedPercent > a.usedPercent ? b : a)); }
+
+  // 5 hours first, then the week, then anything longer or per model (the order the user reads them in).
+  function lengthRank(label) {
+    const tail = label.split(' · ').pop();
+    if (tail === '5 小时') return 0;
+    if (label === '本周' || tail === '本周') return label.startsWith('本周 · ') ? 2 : 1;
+    return label.startsWith('本周 · ') ? 2 : 3;
+  }
+  function byGroupThenLength(windows) {
+    const groups = [...new Set(windows.map(w => w.group || ''))];
+    return groups.flatMap(g => byLength(windows.filter(w => (w.group || '') === g)));
+  }
+  function byLength(windows) { return windows.map((w, i) => [w, i]).sort((a, b) => lengthRank(a[0].label) - lengthRank(b[0].label) || a[1] - b[1]).map(x => x[0]); }
+
+  function ringView(r) {
+    const ring = el('button', 'ring');
+    ring.type = 'button';
+    ring.dataset.id = r.id;
+    if (r.pool) ring.dataset.pool = r.pool;
+    const pic = ringSvg('svg', { viewBox: '0 0 24 24', width: r.pools ? 24 : 22, height: r.pools ? 24 : 22, 'aria-hidden': 'true' });
+    pic.append(ringSvg('circle', { cx: 12, cy: 12, r: RING_R, class: 'ring-track' }));
+    const keys = [];
+    let text;
+    // The details on hover are drawn here (a system tooltip cannot be coloured): each line in the colour of its circle.
+    const tip = el('span', 'ring-tip');
+    tip.setAttribute('role', 'tooltip');
+    const tipLine = (w, cls, label = w.label) => el('span', 'tip-line ' + cls,
+      label + '：剩 ' + (100 - w.usedPercent) + '%' + (w.resetsAt ? '，' + resetText(w.resetsAt) : ''));
+    if (r.pools) {
+      pic.replaceChildren();
+      const step = 8 / Math.max(1, r.pools.length);
+      tip.append(el('span', 'tip-head', r.who + ' 剩余额度 · 每圈一个额度池，从外到内'));
+      r.pools.slice(0, 4).forEach((pool, i) => {
+        const radius = 10 - i * Math.max(2.6, step);
+        const c = 2 * Math.PI * radius;
+        const left = 100 - tightest(pool.windows).usedPercent;
+        pic.append(ringSvg('circle', { cx: 12, cy: 12, r: radius.toFixed(2), class: 'ring-track pool' }),
+          ringSvg('circle', { cx: 12, cy: 12, r: radius.toFixed(2), class: 'ring-fill pool pool-' + (i + 1), transform: 'rotate(-90 12 12)',
+            'stroke-dasharray': c.toFixed(2), 'stroke-dashoffset': (c * (1 - left / 100)).toFixed(2) }));
+        const key = el('span', 'pool-key pool-' + (i + 1));
+        key.dataset.pool = pool.name;
+        keys.push(key);
+        const head = el('span', 'tip-pool pool-text-' + (i + 1));
+        head.append(el('span', 'pool-key pool-' + (i + 1)), document.createTextNode(['外圈', '第二圈', '第三圈', '内圈'][i] + ' · ' + pool.name));
+        tip.append(head, ...byLength(pool.windows).map(w => tipLine(w, 'pool-text-' + (i + 1),
+          w.label.startsWith(pool.name + ' · ') ? w.label.slice(pool.name.length + 3) : w.label)));
+      });
+      const tight = tightest(r.windows);
+      const left = 100 - tight.usedPercent;
+      ring.className = 'ring pools' + levelOf(left);
+      text = left + '%';
+      ring.setAttribute('aria-label', r.who + ' 剩余额度：' + r.pools.map(pool => pool.name + ' ' + (100 - tightest(pool.windows).usedPercent) + '%').join('，'));
+    } else if (r.windows.length) {
+      const tight = tightest(r.windows);
+      const left = 100 - tight.usedPercent;
+      ring.className = 'ring' + levelOf(left);
+      pic.append(ringSvg('circle', { cx: 12, cy: 12, r: RING_R, class: 'ring-fill', transform: 'rotate(-90 12 12)',
+        'stroke-dasharray': RING_C.toFixed(2), 'stroke-dashoffset': (RING_C * (1 - left / 100)).toFixed(2) }));
+      text = left + '%';
+      // One circle: each line in the colour its own ring would have (green, yellow when under 30%, red under 10%).
+      tip.append(el('span', 'tip-head', r.who + ' 剩余额度'), ...byLength(r.windows).map(w => tipLine(w, 'lvl' + (levelOf(100 - w.usedPercent) || ' ok'))));
+      ring.setAttribute('aria-label', r.who + ' 剩余额度 ' + left + '%（' + tight.label + '）');
+    } else {
+      ring.className = 'ring off';
+      text = '—';
+      tip.append(el('span', 'tip-head', r.who), el('span', 'tip-line', r.message || '暂时读不到剩余额度'));
+      ring.setAttribute('aria-label', r.who + ' 剩余额度读不到');
+    }
+    tip.append(el('span', 'tip-foot', '点一下查看详情'));
+    ring.append(pic, el('span', 'ring-name', r.name), ...(keys.length ? [el('span', 'pool-keys')] : []), el('span', 'ring-text', text), tip);
+    if (keys.length) ring.querySelector('.pool-keys').append(...keys);
+    ring.addEventListener('click', () => openHelpers());
+    return ring;
+  }
+
+  function renderRings() {
+    const shown = ringProviders().filter(p => liveQuota.has(p.id));
+    show(ui.rings, shown.length > 0);
+    ui.rings.replaceChildren(...shown.flatMap(p => ringsOf(p, liveQuota.get(p.id)).map(ringView)));
+  }
+
+  // Read each connected AI's quota (the app keeps it 5 minutes; a failed read waits for "刷新额度"), then draw the rings.
+  async function refreshRings() {
+    await Promise.all(ringProviders().map(async p => {
+      try {
+        const q = await api.liveQuota(p.id, false);
+        if (q) liveQuota.set(p.id, q);
+      } catch { /* the drawer shows why */ }
+    }));
+    renderRings();
   }
 
   function renderHelpers() {
@@ -236,6 +372,7 @@
       const d = detected && detected.providers.find(x => x.id === p.id);
       if (d && d.version) { li.dataset.version = d.version; li.title = p.name + ' ' + d.version; }
       const blocked = Boolean(detected) && !detected.npm && p.needsNpm !== false;
+      let meters = null;
       const who = el('div', 'who');
       who.append(el('div', 'name', p.name), el('div', 'sub', p.method === 'apikey' ? 'API Key · 用 OpenCode 打开' : '账号登录'));
       if (p.note) who.append(el('div', 'note', p.note));
@@ -287,7 +424,7 @@
         }
       }
       if (p.ready && LIVE_QUOTA.has(p.id)) {
-        who.append(liveQuota.get(p.id) ? quotaView(liveQuota.get(p.id)) : el('div', 'meters note', '正在读取剩余额度……'));
+        meters = liveQuota.get(p.id) ? quotaView(liveQuota.get(p.id)) : el('div', 'meters note', '正在读取剩余额度……');
         if (!liveQuota.has(p.id)) loadQuota(p.id, false);
         actions.append(button('刷新额度', 'secondary', () => loadQuota(p.id, true)));
       } else if (p.ready) {
@@ -304,6 +441,7 @@
         }));
       }
       li.append(who, el('span', 'pill ' + s.cls, s.text), actions);
+      if (meters) li.append(meters);
       if (s.installed && p.method === 'apikey' && !p.ready && !state.keychain) {
         li.append(el('div', 'note', '这台电脑没有可用的系统钥匙串，不能安全保存 Key。'));
       }
@@ -1560,4 +1698,5 @@
   });
 
   refresh().catch(error => { ui.error.textContent = plainError(error); });
+  setInterval(() => { refreshRings(); }, 5 * 60 * 1000);   // the app reads again once its 5-minute copy is old
 })();

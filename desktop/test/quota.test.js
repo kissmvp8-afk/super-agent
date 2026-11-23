@@ -98,7 +98,7 @@ test('antigravity: never asked below 1.1.11 (it would spend quota); the JSON env
   } });
   assert.deepEqual(runs[1], [...quota.AGY_ARGS]);
   assert.ok(!runs[1].includes('--disable-slash-commands'), '/usage must stay a command, not a billed prompt');
-  assert.deepEqual(q.windows.map(w => [w.label, w.usedPercent]), [['Gemini · 本周', 25], ['Claude · 5 小时', 90]]);
+  assert.deepEqual(q.windows.map(w => [w.label, w.usedPercent, w.group]), [['Gemini · 本周', 25, 'Gemini'], ['Claude · 5 小时', 90, 'Claude']]);
   assert.equal(quota.parseAgyUsage('{"status":"ERROR"}'), null);
 });
 
@@ -111,4 +111,19 @@ test('only the three providers with a verified way are read; a network failure i
   assert.match(q.message, /代理/);
   assert.ok(quota.versionAtLeast('agy version 1.1.11 (abc)', '1.1.11'));
   assert.ok(!quota.versionAtLeast('1.0.99', '1.1.11'));
+});
+
+test('antigravity: the three pools agy 1.5.15 reports (from a real Mac, no account data) become three groups', () => {
+  const groups = [
+    { name: 'Gemini Models', buckets: [{ id: 'gemini-weekly', name: 'Weekly Limit Remaining', window: 'weekly', remaining_fraction: 0.7956159710884094 },
+      { id: 'gemini-5h', name: 'Five Hour Limit Remaining', window: '5h', remaining_fraction: 0.7365191578865051 }] },
+    { name: 'Claude and GPT models', buckets: [{ id: '3p-weekly', name: 'Weekly Limit Remaining', window: 'weekly', remaining_fraction: 0.48024439811706543 },
+      { id: '3p-5h', name: 'Five Hour Limit Remaining', window: '5h', remaining_fraction: 1 }] },
+    { name: 'Gemini 4 Argon', buckets: [{ id: 'gemini-argon-wtu-weekly', name: 'Gemini 4 Argon Weekly Limit', window: 'weekly', remaining_fraction: 1 }] },
+  ];
+  const windows = quota.parseAgyUsage(JSON.stringify({ status: 'SUCCESS', command: { name: 'usage', data: { groups } } }));
+  assert.deepEqual(windows.map(w => [w.group, w.label, w.usedPercent]), [
+    ['Gemini Models', 'Gemini Models · 本周', 20], ['Gemini Models', 'Gemini Models · 5 小时', 26],
+    ['Claude and GPT models', 'Claude and GPT models · 本周', 52], ['Claude and GPT models', 'Claude and GPT models · 5 小时', 0],
+    ['Gemini 4 Argon', 'Gemini 4 Argon · 本周', 0]]);
 });

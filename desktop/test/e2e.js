@@ -192,7 +192,8 @@ read answer
       globalThis.__quotaAsked = [];
       net.fetch = async (url, init) => {
         globalThis.__quotaAsked.push({ url: String(url), auth: init && init.headers && init.headers.Authorization });
-        const body = { five_hour: { utilization: 25, resets_at: new Date(Date.now() + 3600e3).toISOString() }, seven_day: { utilization: 92 } };
+        const body = { five_hour: { utilization: 25, resets_at: new Date(Date.now() + 3600e3).toISOString() }, seven_day: { utilization: 92 },
+          limits: [{ kind: 'weekly_scoped', percent: 40, scope: { model: { display_name: 'A very long model pool name that does not fit in the row at all' } } }] };
         return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
       };
     });
@@ -509,8 +510,19 @@ read answer
     assert.match(await row('claude').locator('.usage').textContent(), /opus \d+ 次/);
     await shot('11-usage.png');
     // What is left of the Claude subscription, read with Claude Code's own sign-in and shown as bars; the token never reaches the page.
-    await row('claude').locator('.meter', { hasText: '5 小时' }).locator('.meter-text', { hasText: /^剩 75% · 今天 \d\d:\d\d 恢复$/ }).waitFor();
-    await row('claude').locator('.meter.low', { hasText: '本周' }).locator('.meter-text', { hasText: '剩 8%' }).waitFor();
+    const fiveHours = row('claude').locator('.meter', { hasText: '5 小时' });
+    await fiveHours.locator('.meter-left', { hasText: /^剩 75%$/ }).waitFor();
+    await fiveHours.locator('.meter-reset', { hasText: /^今天 \d\d:\d\d 恢复$/ }).waitFor();
+    await row('claude').locator('.meter.low', { hasText: '本周' }).locator('.meter-left', { hasText: '剩 8%' }).waitFor();
+    // A long pool name is cut short inside its own row, never drawn over the numbers or the buttons.
+    const fit = await row('claude').evaluate(li => {
+      const meter = [...li.querySelectorAll('.meter')].find(m => m.textContent.includes('A very long'));
+      const label = meter.querySelector('.meter-label').getBoundingClientRect();
+      const left = meter.querySelector('.meter-left').getBoundingClientRect();
+      return { apart: label.right <= left.left, inside: meter.getBoundingClientRect().right <= li.getBoundingClientRect().right,
+        noScroll: li.scrollWidth <= li.clientWidth };
+    });
+    assert.deepEqual(fit, { apart: true, inside: true, noScroll: true });
     await shot('11b-quota.png');
     let quotaAsked = await app.evaluate(() => globalThis.__quotaAsked);
     assert.ok(quotaAsked.length >= 1 && quotaAsked.every(a => a.url === 'https://api.anthropic.com/api/oauth/usage' && a.auth === 'Bearer oauth-e2e'));
@@ -541,6 +553,23 @@ read answer
     assert.match(roleShared, new RegExp('gh argv: .*\\[repos/[^/]+/Yu-Gong/contents/roles/' + sharedId + '\\.json\\]'));
     assert.ok(!roleShared.match(/gh argv:.*(前端设计师|无障碍)/), 'nothing the user wrote is on a command line');
     assert.equal((await app.evaluate(() => globalThis.__asked)).pop(), '把角色「前端设计师」提交到公共库？');
+    await page.getByRole('button', { name: '关闭', exact: true }).click();
+
+    // The rings under the message box: Claude's tightest window (this week, 8% left), the details on hover; a click opens the drawer.
+    const ring = page.locator('#quota-rings .ring[data-id="claude"]');
+    await ring.locator('.ring-text', { hasText: /^8%$/ }).waitFor();
+    assert.match(await ring.getAttribute('class'), /\blow\b/);
+    await ring.hover();
+    const tip = ring.locator('.ring-tip');
+    await tip.waitFor();
+    const lines = await tip.locator('.tip-line').evaluateAll(ls => ls.map(l => [l.textContent, l.className]));
+    assert.match(lines[0][0], /^5 小时：剩 75%，今天 \d\d:\d\d 恢复$/, '5 hours first');
+    assert.match(lines[0][1], /\bok\b/);
+    assert.match(lines[1][0], /^本周：剩 8%$/, 'then the week');
+    assert.match(lines[1][1], /\blow\b/, 'in the colour of its own ring');
+    await shot('11c-rings.png');
+    await ring.click();
+    await page.getByRole('heading', { name: 'AI 助手' }).waitFor();
     await page.getByRole('button', { name: '关闭', exact: true }).click();
 
     // 7. The page has no Node access and cannot open windows or navigate away.

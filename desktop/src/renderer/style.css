@@ -324,15 +324,57 @@ body { background: var(--bg); letter-spacing: .1px; }
 .branch.failed .leaf, .key.failed::before { background: var(--fail-line); }
 /* usage */
 .usage { color: var(--muted); font-size: 12px; }
-.meters { display: flex; flex-direction: column; gap: 3px; margin-top: 4px; font-size: 12px; }
-.meter { display: grid; grid-template-columns: minmax(56px, auto) minmax(60px, 1fr) auto; align-items: center; gap: 8px; }
-.meter-label { color: var(--muted); white-space: nowrap; }
+.helper { grid-template-columns: minmax(0, 1fr) auto auto; }
+.helper > .meters { grid-column: 1 / -1; }
+.meters { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px 16px; margin-top: 2px; font-size: 12px; min-width: 0; }
+.meters-plan, .meters .note { grid-column: 1 / -1; color: var(--muted); }
+.meter { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.meter-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; min-width: 0; }
+.meter-label { color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.meter-left { color: var(--text); font-variant-numeric: tabular-nums; white-space: nowrap; flex: none; }
 .meter-bar { height: 6px; border-radius: 3px; background: var(--soft); border: 1px solid var(--line); overflow: hidden; }
 .meter-fill { display: block; height: 100%; background: var(--ok); }
 .meter.mid .meter-fill { background: var(--wait); }
 .meter.low .meter-fill { background: var(--danger); }
-.meter-text { color: var(--muted); white-space: nowrap; }
-.meters .note { color: var(--muted); }
+.meter-reset { color: var(--muted); font-size: 11px; }
+
+/* the rings under the message box (one per AI with a quota; the tightest window) */
+.composer-row .quota-rings { margin-right: auto; }
+.quota-rings { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.quota-rings[hidden] { display: none; }
+.ring { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px 2px 3px; border: 1px solid transparent; border-radius: 999px;
+  background: transparent; color: var(--muted); font-size: 12px; cursor: pointer; }
+.ring:hover { border-color: var(--line); background: var(--soft); color: var(--text); }
+.ring svg { flex: none; }
+.ring-track { fill: none; stroke: var(--line); stroke-width: 3; }
+.ring-fill { fill: none; stroke: var(--ok); stroke-width: 3; stroke-linecap: round; transition: stroke-dashoffset .4s var(--ease, ease); }
+.ring.mid .ring-fill { stroke: var(--wait); }
+.ring.low .ring-fill { stroke: var(--danger); }
+.ring.low .ring-text { color: var(--danger); }
+.ring-text { font-variant-numeric: tabular-nums; }
+.ring-track.pool, .ring-fill.pool { stroke-width: 2.2; }
+:root { --pool-1: #3f7fd0; --pool-2: #c0703f; --pool-3: #3d9a7a; --pool-4: #8a64c0; }
+@media (prefers-color-scheme: dark) { :root { --pool-1: #6fa3e8; --pool-2: #e09464; --pool-3: #62c09c; --pool-4: #ad8ce0; } }
+.ring.pools .ring-fill.pool-1 { stroke: var(--pool-1); } .ring.pools .ring-fill.pool-2 { stroke: var(--pool-2); }
+.ring.pools .ring-fill.pool-3 { stroke: var(--pool-3); } .ring.pools .ring-fill.pool-4 { stroke: var(--pool-4); }
+.pool-keys { display: inline-flex; gap: 2px; }
+.pool-key { display: inline-block; width: 6px; height: 6px; border-radius: 50%; }
+.meter-label .pool-key { margin-right: 5px; vertical-align: middle; }
+.pool-key.pool-1 { background: var(--pool-1); } .pool-key.pool-2 { background: var(--pool-2); }
+.pool-key.pool-3 { background: var(--pool-3); } .pool-key.pool-4 { background: var(--pool-4); }
+.ring { position: relative; }
+.ring-tip { display: none; position: absolute; left: 0; bottom: calc(100% + 8px); z-index: 30; min-width: 220px; max-width: 360px; width: max-content;
+  flex-direction: column; gap: 2px; padding: 8px 10px; text-align: left; white-space: nowrap; font-size: 12px; line-height: 1.5;
+  background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 20px rgba(40, 30, 20, .16);
+  pointer-events: none; }
+.ring:hover .ring-tip, .ring:focus-visible .ring-tip { display: flex; }
+.tip-head { color: var(--muted); margin-bottom: 2px; }
+.tip-pool { font-weight: 600; margin-top: 4px; display: flex; align-items: center; gap: 5px; }
+.tip-line { padding-left: 11px; }
+.tip-foot { color: var(--muted); margin-top: 4px; }
+.pool-text-1 { color: var(--pool-1); } .pool-text-2 { color: var(--pool-2); } .pool-text-3 { color: var(--pool-3); } .pool-text-4 { color: var(--pool-4); }
+.tip-line.lvl.ok { color: var(--ok); } .tip-line.lvl.mid { color: var(--wait); } .tip-line.lvl.low { color: var(--danger); }
+.ring-name { max-width: 9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .quota { grid-column: 1 / -1; white-space: pre-wrap; font-size: 12px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px;
   padding: 8px; max-height: 200px; overflow: auto; margin: 4px 0 0; }
 
