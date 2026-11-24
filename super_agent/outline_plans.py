@@ -421,6 +421,12 @@ class OutlineLedger:
                               (request_id, version)).fetchone()
         return None if row is None else {'provider': row['provider'], **json.loads(row['body'])}
 
+    def critiques(self, request_id, version):
+        """Every AI's latest second opinion on this version, in the order they arrived (several AIs can be asked at once)."""
+        rows = self.db.execute('SELECT provider, body, max(rowid) AS last FROM outline_critiques WHERE request_id=? AND version=? '
+                               'GROUP BY provider ORDER BY last', (request_id, version)).fetchall()
+        return [{'provider': row['provider'], **json.loads(row['body'])} for row in rows]
+
     def approve(self, request_id, version, digest, *, now=None):
         """Freeze exactly this version: it must be the latest, its fingerprint must match, and every question must be answered."""
         with self.db:
@@ -446,4 +452,5 @@ class OutlineLedger:
         latest = self.version(request_id)
         count = self.db.execute('SELECT count(*) FROM outline_versions WHERE request_id=?', (request_id,)).fetchone()[0]
         return {'latest': latest, 'versions': count, 'approval': self.approval(request_id),
-                'critique': self.critique(request_id, latest['version']) if latest else None}
+                'critique': self.critique(request_id, latest['version']) if latest else None,
+                'critiques': self.critiques(request_id, latest['version']) if latest else []}

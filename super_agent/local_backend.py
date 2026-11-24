@@ -47,6 +47,7 @@ from .local_work import WorkLedger
 from .outline_plans import MAX_ROLES, OutlineError, OutlineLedger
 
 MAX_LINE = 256 * 1024
+MAX_NOTE = 8000      # what the user adds when asking for a revision, with the suggestions they adopted
 GENERIC_ERROR = '出了点问题，请重试；如果一直这样，请重启软件'
 
 
@@ -132,8 +133,8 @@ def _outline(channel, method, params):
                 raise OutlineError('还没有大纲')
             if kind == 'revise':
                 note = params.get('note') or ''
-                if type(note) is not str or len(note) > 2000:
-                    raise OutlineError('补充的话太长了（最多 2000 个字）')
+                if type(note) is not str or len(note) > MAX_NOTE:
+                    raise OutlineError('补充的话太长了（最多 %d 个字）' % MAX_NOTE)
                 agents, candidates = local_planner.context(params.get('agents'), params.get('candidates'))
                 return {'prompt': local_planner.revise_prompt(request['text'], folder, latest['outline'], agents, candidates, note,
                                                               _offered(params, latest['outline']),

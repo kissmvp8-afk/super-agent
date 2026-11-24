@@ -100,6 +100,12 @@ class LedgerTests(unittest.TestCase):
                                  provider='codex')
         summary = self.ledger.summary('r1')
         self.assertEqual((summary['versions'], summary['critique']['provider'], summary['approval']), (2, 'codex', None))
+        # Several AIs can give a second opinion on the same version: each one's latest is kept, in the order they arrived.
+        self.ledger.add_critique('r1', 2, {'suggestions': []}, provider='antigravity')
+        self.ledger.add_critique('r1', 2, {'suggestions': [{'about': '模块 1', 'problem': '没写导出', 'suggestion': '加导出'}]},
+                                 provider='codex')
+        self.assertEqual([(c['provider'], len(c['suggestions'])) for c in self.ledger.summary('r1')['critiques']],
+                         [('antigravity', 0), ('codex', 1)])
         with self.assertRaises(OutlineError):   # an older version, or a wrong fingerprint, is never approved
             self.ledger.approve('r1', 1, first['digest'])
         with self.assertRaises(OutlineError):
@@ -121,7 +127,7 @@ class LedgerTests(unittest.TestCase):
     def test_requests_are_separate(self):
         self.ledger.add_version('a', GOOD, author='ai', provider='claude')
         self.assertIsNone(self.ledger.version('b'))
-        self.assertEqual(self.ledger.summary('b'), {'latest': None, 'versions': 0, 'approval': None, 'critique': None})
+        self.assertEqual(self.ledger.summary('b'), {'latest': None, 'versions': 0, 'approval': None, 'critique': None, 'critiques': []})
 
 
 class PlannerTests(unittest.TestCase):

@@ -25,6 +25,7 @@ const customRoles = require('./custom-roles');
 const share = require('./share');
 const { Usage, QUOTA, IN_SESSION } = require('./usage');
 const quota = require('./quota');
+const modelInfo = require('./model-info');
 const { PermitStore, KINDS: PERMIT_KINDS, LEARNABLE: PERMIT_LEARNABLE } = require('./permits');
 const { execFile } = require('node:child_process');
 
@@ -67,7 +68,7 @@ const updateFetch = (url, init) => (process.env.SUPER_AGENT_OFFLINE === '1' ? Pr
 const watchDownloads = new Map();   // terminal id -> the watcher of its download (progress.js)
 function stopWatching(id) { const w = watchDownloads.get(id); if (w) { w.stop(); watchDownloads.delete(id); } }
 const terminalOf = new Map();   // provider id -> terminal id (one terminal per provider)
-const planning = new Map();     // request id -> AbortController of the planning AI running for it (one at a time per request)
+const planning = new Map();     // request id (or request id + NUL + AI id, for a second opinion) -> AbortController of the AI running for it
 let worker = null;              // the requests being worked on (worker.js), each with its modules side by side
 let permits = null;             // what the user approved, their habits and the quota throttle (permits.js)
 let closing = false;            // the user closed the app while a step runs: it finishes, then the app quits
@@ -238,6 +239,21 @@ function agents() {
   });
 }
 
+// The same list for the page: each model also says, in words, what it really is and how hard it thinks (model-info.js).
+function agentsShown() {
+  return agents().map(a => {
+    const codex = a.id === 'codex' ? codexDefaults() : null;
+    return { ...a, models: a.models.map(m => ({ ...m, detail: modelInfo.describe(a.id, m.model, { label: m.label.replace(/（.*）$/, ''), codex }) })) };
+  });
+}
+
+// What Codex runs with by default (its own settings or its last session), read again at most once a minute.
+let codexSeen = { at: 0, value: null };
+function codexDefaults() {
+  if (Date.now() - codexSeen.at > 60 * 1000) codexSeen = { at: Date.now(), value: modelInfo.codexDefaults() };
+  return codexSeen.value;
+}
+
 // The roles offered to the planning AI for writing, checking and the extra jobs: those whose fixed AI (if any) is connected now.
 function offeredRoles() {
   const have = new Set(agents().map(a => a.id));
@@ -315,7 +331,8 @@ function whoWords(job) {
   const p = providers.provider(job.provider);
   const preset = providers.MODELS[job.provider];
   const option = preset && preset.options.find(([value]) => value === job.model);
-  return p.name + '（' + (job.model === null ? '默认模型' : option ? option[1].replace(/（.*）$/, '') : job.model) + '）';
+  const label = option ? option[1].replace(/（.*）$/, '') : job.model;
+  return p.name + '（' + modelInfo.describe(job.provider, job.model, { label, codex: job.provider === 'codex' ? codexDefaults() : null }) + '）';
 }
 
 function dispatchWords(outline) {
@@ -531,12 +548,18 @@ function registerActions() {
     if (typeof request !== 'string') throw new Error('refused');
     const state = await backendCall('outline.state', { request });
     const plan = settings.roles.plan;
-    return { ...state, running: planning.has(request), planner: plan, reviewer: plan ? critic(plan) : null, agents: agents() };
+    const critics = [...planning.keys()].filter(k => k.startsWith(request + '\u0000')).map(k => k.split('\u0000')[1]);
+    return { ...state, running: planning.has(request) || critics.length > 0, critics, planner: plan, reviewer: plan ? critic(plan) : null,
+      agents: agentsShown() };
   });
 
-  handle('outline:run', async (request, kind, note) => {
+  // Planning runs one at a time per request; second opinions ("挑毛病") can be asked of several AIs at once, each under its own key.
+  handle('outline:run', async (request, kind, note, who) => {
     if (typeof request !== 'string' || !['draft', 'revise', 'critique'].includes(kind)) throw new Error('refused');
-    if (planning.has(request)) throw new Error('这条需求正在规划中，请稍等');
+    const busy = planning.has(request) || [...planning.keys()].some(k => k.startsWith(request + '\u0000'));
+    if (kind !== 'critique' && busy) throw new Error('这条需求正在规划中，请稍等');
+    if (kind === 'critique' && planning.has(request)) throw new Error('这条需求正在规划中，请稍等');
+    if (kind === 'critique' && who !== undefined && who !== null && !agents().some(a => a.id === who)) throw new Error('这个 AI 还没连接');
     const planRole = kind === 'critique' ? null : planningRole();
     let planId, planModel;
     if (planRole && planRole.ai) {   // the planning role fixes who plans
@@ -547,7 +570,9 @@ function registerActions() {
       planId = roleProvider('plan', '做规划');
       planModel = providers.modelFor(planId, 'hard');
     }
-    const id = kind === 'critique' ? critic(planId) : planId;
+    const id = kind === 'critique' ? (who || critic(planId)) : planId;
+    const key = kind === 'critique' ? request + '\u0000' + id : request;
+    if (planning.has(key)) throw new Error(providers.provider(id).name + ' 正在挑毛病，请稍等');
     const lists = { agents: agents(), candidates: [], roles: offeredRoles() };
     if (!lists.agents.length) throw new Error('请先在“AI 助手”里连接至少一个 AI');
     if (kind !== 'critique') {
@@ -556,7 +581,7 @@ function registerActions() {
     }
     const ask = await backendCall('outline.prompt', { request, kind, note: typeof note === 'string' ? note : '', plan_role: planRole, ...lists });
     const controller = new AbortController();
-    planning.set(request, controller);
+    planning.set(key, controller);
     try {
       const result = await runAI(id, ask.prompt, {
         secret: secretOf(id), signal: controller.signal, model: kind === 'critique' ? providers.modelFor(id, 'hard') : planModel,
@@ -564,14 +589,14 @@ function registerActions() {
       });
       return await backendCall('outline.store', { request, kind, provider: id, output: result.tail, version: ask.version, ...lists });
     } finally {
-      planning.delete(request);
+      planning.delete(key);
     }
   });
 
   handle('outline:cancel', async request => {
-    const controller = planning.get(request);
-    if (controller) controller.abort();
-    return Boolean(controller);
+    const keys = [...planning.keys()].filter(k => k === request || k.startsWith(request + '\u0000'));
+    for (const k of keys) planning.get(k).abort();
+    return keys.length > 0;
   });
 
   handle('outline:edit', async (request, outline) => {
