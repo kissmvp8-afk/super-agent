@@ -38,6 +38,10 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   input: (terminal, data) => ipcRenderer.invoke('terminal:input', terminal | 0, String(data)),
   resize: (terminal, cols, rows) => ipcRenderer.invoke('terminal:resize', terminal | 0, cols | 0, rows | 0),
   closeTerminal: terminal => ipcRenderer.invoke('terminal:close', terminal | 0),
+  startUpdates: ids => ipcRenderer.invoke('updates:start', Array.isArray(ids) ? ids.map(String) : []),
+  cancelUpdate: id => ipcRenderer.invoke('updates:cancel', String(id)),
+  listUpdates: () => ipcRenderer.invoke('updates:list'),
+  clearUpdates: () => ipcRenderer.invoke('updates:clear'),
   listRequests: () => ipcRenderer.invoke('requests:list'),
   submitRequest: text => ipcRenderer.invoke('requests:submit', String(text)),
   status: () => ipcRenderer.invoke('status:get'),
@@ -78,5 +82,6 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   onPlannerProgress: callback => ipcRenderer.on('outline:progress', (_event, message) => callback(message)),
   onTerminalData: callback => ipcRenderer.on('terminal:data', (_event, message) => callback(message)),
   onTerminalProgress: callback => ipcRenderer.on('terminal:progress', (_event, message) => callback(message)),
+  onUpdates: callback => ipcRenderer.on('updates:changed', (_event, list) => callback(list)),
   onTerminalExit: callback => ipcRenderer.on('terminal:exit', (_event, message) => callback(message)),
 }));

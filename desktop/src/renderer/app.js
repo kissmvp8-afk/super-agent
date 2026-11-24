@@ -11,7 +11,7 @@
     composer: $('composer'), rings: $('quota-rings'), input: $('input'), send: $('send'), error: $('error'),
     choices: $('provider-choices'), saveChoices: $('providers-save'), summary: $('choices-summary'), summaryText: $('choices-text'),
     editChoices: $('choices-edit'), editor: $('choices-editor'), connectStep: $('connect-step'), rolesStep: $('roles-step'),
-    npmMissing: $('npm-missing'), list: $('helper-list'), roleList: $('role-list'),
+    npmMissing: $('npm-missing'), updateAll: $('update-all'), list: $('helper-list'), roleList: $('role-list'),
     box: $('terminal-box'), tip: $('terminal-tip'), progress: $('terminal-progress'), bar: $('terminal-bar'), screen: $('terminal'), done: $('terminal-done'), closeTerminal: $('terminal-close'),
     outline: $('outline'), outlineBack: $('outline-back'), outlineMeta: $('outline-meta'), outlineRequest: $('outline-request'),
     outlineEmpty: $('outline-empty'), outlineEmptyText: $('outline-empty-text'), outlineStart: $('outline-start'),
@@ -336,6 +336,9 @@
   function statusOf(p) {
     const d = detected && detected.providers.find(x => x.id === p.id);
     if (!d) return { text: '检查中…', cls: 'off' };
+    const u = updating.get(p.id);
+    if (u && u.status === 'queued') return { text: '排队中', cls: 'wait', installed: d.installed, busy: true };
+    if (u && u.status === 'running') return { text: u.kind === 'install' ? '安装中' : '更新中', cls: 'wait', installed: d.installed, busy: true };
     if (!d.installed) return { text: '未安装', cls: 'off', installed: false };
     if (d.outdated) return { text: '版本过旧', cls: 'wait', installed: true, outdated: true };
     if (!p.ready) return { text: p.method === 'apikey' ? '待填写 Key' : '待登录', cls: 'wait', installed: true };
@@ -548,6 +551,7 @@
     show(ui.connectStep, list.length > 0);
     const npmFor = id => { const p = state.providers.find(x => x.id === id); return !p || p.needsNpm !== false; };
     show(ui.npmMissing, Boolean(detected) && !detected.npm && detected.providers.some(d => (!d.installed || d.outdated) && npmFor(d.id)));
+    renderUpdateAll(list);
     ui.list.replaceChildren(...list.map(p => {
       const s = statusOf(p);
       const li = el('li', 'helper' + (p.ready ? ' ready' : ''));
@@ -569,7 +573,7 @@
         }
         if (d.removable && d.removable.length) {
           who.append(el('div', 'note', '电脑上装了不止一份，下面这份比较旧：' + d.removable.join('、')));
-        } else if (d.outdated && d.path) {
+        } else if (d.outdated && d.path && !updating.has(p.id)) {
           who.append(el('div', 'note', '正在用的是 ' + d.path + '。如果更新后还是旧版本，可能还有别的旧版本在电脑里。'));
         }
       }
@@ -580,10 +584,12 @@
           used.week.minutes + ' 分钟' + (top ? '；' + top : '') + '）· 最近 30 天 ' + used.month.runs + ' 次'));
       }
       const actions = el('div', 'actions');
-      if (s.installed === false) {
-        actions.append(button(p.method === 'apikey' ? '安装 OpenCode' : '安装', 'primary', () => openTerminal(p, 'install'), blocked));
+      if (s.busy) {
+        actions.append(button('取消', 'secondary', () => api.cancelUpdate(p.id)));
+      } else if (s.installed === false) {
+        actions.append(button(p.method === 'apikey' ? '安装 OpenCode' : '安装', 'primary', () => startUpdates([p.id]), blocked));
       } else if (s.outdated) {
-        actions.append(button('更新', 'primary', () => openTerminal(p, 'update'), blocked));
+        actions.append(button('更新', 'primary', () => startUpdates([p.id]), blocked));
       }
       if (d && ((d.removable && d.removable.length) || (d.leftovers && d.leftovers.length))) {
         actions.append(button(d.removable && d.removable.length ? '删除旧的那份' : '删除旧版本备份', 'primary', async () => {
@@ -594,8 +600,8 @@
         }));
       }
       // Already the newest: no Update button. Only when the newest version could not be looked up (offline) is it offered anyway.
-      if (s.installed && !s.outdated && p.method === 'login' && !(d && d.latest)) {
-        actions.append(button('更新', 'secondary', () => openTerminal(p, 'update'), blocked));
+      if (s.installed && !s.busy && !s.outdated && p.method === 'login' && !(d && d.latest)) {
+        actions.append(button('更新', 'secondary', () => startUpdates([p.id]), blocked));
       }
       if (s.installed && p.method === 'login') {
         actions.append(button(p.ready ? '重新登录' : '连接', p.ready ? 'secondary' : 'primary', () => openTerminal(p, 'connect')));
@@ -625,6 +631,7 @@
         }));
       }
       li.append(who, el('span', 'pill ' + s.cls, s.text), actions);
+      if (updating.has(p.id)) li.append(updateTrack(updating.get(p.id)));
       if (meters) li.append(meters);
       if (s.installed && p.method === 'apikey' && !p.ready && !state.keychain) {
         li.append(el('div', 'note', '这台电脑没有可用的系统钥匙串，不能安全保存 Key。'));
@@ -1348,12 +1355,120 @@
     state = await api.state();
     picked = new Set(chosen().map(p => p.id));
     detected = null;
+    updating.clear();
+    for (const u of await api.listUpdates()) updating.set(u.id, u);
     renderAll();
     if (chosen().length) {
       detected = await api.detectProviders();
       renderHelpers();
     }
   }
+
+
+  // ---- updating several AI programs at once (updates.js in the main process) -----------------------------------------------------
+  // Each install or update runs on its own, three at a time; its row shows the step it is at, a bar, and how it ended. The raw output
+  // is folded under "看过程".
+  const updating = new Map();   // provider id -> { status, kind, from, to, step, percent, text, slow, tail }
+
+  async function startUpdates(ids) {
+    await closeTerminal();
+    applyUpdates(await api.startUpdates(ids));
+  }
+
+  function updateTrack(u) {
+    const box = el('div', 'update-track is-' + u.status + (u.slow ? ' is-slow' : ''));
+    box.dataset.status = u.status;
+    const head = el('div', 'track-head');
+    head.append(el('span', 'track-text', trackText(u)));
+    if (u.from && u.to && u.status !== 'done') head.append(el('span', 'track-versions', u.from + ' → ' + u.to));
+    const bar = el('div', 'track-bar');
+    const fill = el('div', 'track-fill');
+    fill.style.width = Math.max(0, Math.min(100, u.percent || 0)) + '%';
+    bar.append(fill);
+    box.append(head);
+    if (u.status !== 'cancelled') box.append(bar);
+    const foot = el('div', 'track-foot');
+    if (u.tail && u.tail.length) {
+      const log = document.createElement('details');
+      log.className = 'track-log';
+      log.open = openLogs.has(u.id);
+      log.addEventListener('toggle', () => { if (log.open) openLogs.add(u.id); else openLogs.delete(u.id); });
+      const pre = el('pre', '', u.tail.join('\n'));
+      log.append(el('summary', '', '看过程'), pre);
+      requestAnimationFrame(() => { pre.scrollTop = pre.scrollHeight; });
+      foot.append(log);
+    }
+    if (foot.childNodes.length) box.append(foot);
+    return box;
+  }
+  const openLogs = new Set();
+  const trackText = u => (u.status === 'done' ? '✓ ' : u.status === 'failed' ? '✗ ' : '') + (u.text || '');
+
+  // The line above the list: one button for every update there is, then how the batch is going, then how it ended.
+  function renderUpdateAll(list) {
+    const items = list.map(p => updating.get(p.id)).filter(Boolean);
+    const going = items.filter(u => u.status === 'queued' || u.status === 'running');
+    const blocked = Boolean(detected) && !detected.npm;
+    const old = detected ? list.filter(p => { const s = statusOf(p); return s.outdated && !s.busy && !(blocked && p.needsNpm !== false); }) : [];
+    const box = ui.updateAll;
+    if (going.length) {
+      const running = going.filter(u => u.status === 'running').length;
+      const waiting = going.length - running;
+      const done = items.filter(u => u.status === 'done').length;
+      box.replaceChildren(el('span', 'update-all-text', '正在更新 ' + running + ' 个' + (waiting ? '，还有 ' + waiting + ' 个在排队' : '') +
+        (done ? '，已好 ' + done + ' 个' : '') + '。可以关掉这个窗口，更新会在后台继续。'));
+    } else if (items.length) {
+      const done = items.filter(u => u.status === 'done').length;
+      const failed = items.filter(u => u.status === 'failed').length;
+      const text = failed ? (done ? done + ' 个更新好了，' : '') + failed + ' 个没成功，原因写在下面。' : (items.length > 1 ? '全部 ' + done + ' 个都更新好了。' : '更新好了。');
+      const again = items.filter(u => u.status === 'failed').map(u => u.id);
+      box.replaceChildren(el('span', 'update-all-text', text));
+      if (again.length > 1) box.append(button('全部重试', 'secondary', () => startUpdates(again)));
+      box.append(button('知道了', 'link', async () => applyUpdates(await api.clearUpdates())));
+      box.classList.toggle('bad', failed > 0);
+    } else if (old.length >= 2) {
+      box.replaceChildren(el('span', 'update-all-text', old.length + ' 个 AI 有新版本：' + old.map(p => p.name).join('、')),
+        button('全部更新', 'primary', () => startUpdates(old.map(p => p.id))));
+    } else {
+      box.replaceChildren();
+    }
+    if (!items.length || going.length) box.classList.remove('bad');
+    show(box, box.childNodes.length > 0);
+  }
+
+  // A change from the main process: a step or a percentage is drawn in place (nothing re-plays); when one ends, the programs are
+  // looked for again and the list is drawn anew.
+  let redetecting = null;
+  function applyUpdates(list) {
+    const before = new Map(updating);
+    updating.clear();
+    for (const u of list) updating.set(u.id, u);
+    const ended = list.some(u => ['done', 'failed', 'cancelled'].includes(u.status) && (!before.get(u.id) || before.get(u.id).status !== u.status));
+    const shape = u => u ? u.status + '|' + Boolean(u.tail && u.tail.length) : '';
+    const sameShape = list.length === before.size && list.every(u => shape(before.get(u.id)) === shape(u));
+    if (ended) {
+      if (!redetecting) redetecting = api.detectProviders().then(found => { detected = found; }).finally(() => { redetecting = null; renderHelpers(); });
+      return;
+    }
+    if (!sameShape || ui.helpers.hidden) { if (!ui.helpers.hidden) renderHelpers(); return; }
+    for (const u of list) patchTrack(u);
+    renderUpdateAll(chosen());
+  }
+
+  function patchTrack(u) {
+    const row = ui.list.querySelector('.helper[data-id="' + u.id + '"]');
+    const old = row && row.querySelector('.update-track');
+    if (!old) return;
+    old.classList.toggle('is-slow', Boolean(u.slow));
+    old.querySelector('.track-text').textContent = trackText(u);
+    const fill = old.querySelector('.track-fill');
+    if (fill) fill.style.width = Math.max(0, Math.min(100, u.percent || 0)) + '%';
+    const versions = old.querySelector('.track-versions');
+    if (!versions && u.from && u.to) old.querySelector('.track-head').append(el('span', 'track-versions', u.from + ' → ' + u.to));
+    const pre = old.querySelector('.track-log pre');
+    if (pre && u.tail) { pre.textContent = u.tail.join('\n'); pre.scrollTop = pre.scrollHeight; }
+  }
+  api.onUpdates(applyUpdates);
 
   // ---- terminal --------------------------------------------------------------------------------------------------------------
   async function openTerminal(p, kind) {
