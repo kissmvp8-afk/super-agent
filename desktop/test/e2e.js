@@ -67,7 +67,18 @@ const REVISED = {
   ],
   questions: [{ text: '要不要在几台设备之间同步？', options: ['不用，只在这台电脑上', '要，手机和电脑同步'], answer: '不用，只在这台电脑上' }],
   technical: '单页网页，原生 JavaScript；数据存在浏览器 localStorage 的 entries 数组',
+  // Big enough to suggest designing each area in more detail: an interface and stored data, in two areas.
+  scale: { signals: ['ui', 'db'], areas: [{ name: '页面', folders: ['ledger-entry', 'monthly-total'] }, { name: '导出', folders: ['excel-export'] }] },
   new_roles: [{ key: 'n1', name: '账目核对员', summary: '检查时逐笔核对金额和合计', step: 'review', prompt: '每笔金额都要和合计对得上，小数点不能丢。' }],
+};
+// What the AI that writes an area answers when asked to design it in more detail (after the user agreed).
+const REFINED = {
+  页面: { modules: [
+    { folder: 'ledger-entry', tech: 'saveEntry({date, amount, use}) -> id；removeEntry(id)；保存中按钮变灰，保存失败在按钮旁一句提示',
+      parts: [{ name: 'EntryForm 组件', what: '填日期、金额、用途' }, { name: 'saveEntry() 接口', what: '存进 localStorage' }] },
+    { folder: 'monthly-total', tech: 'monthTotal(yyyy-mm) -> number；没有记录时显示 0 和一句提示', parts: [{ name: 'MonthTotal 组件', what: '大号字显示本月总数' }] }] },
+  导出: { modules: [{ folder: 'excel-export', tech: 'exportMonth(yyyy-mm) -> Blob（xlsx）；没有记录时按钮不可点',
+    parts: [{ name: 'exportMonth() 函数', what: '把一个月的账生成 Excel 文件' }] }] },
 };
 const SUGGESTIONS = { suggestions: [{ about: '模块 2：按月看总数', problem: '“页面要美观好用”没法检查', suggestion: '改成“总数用大号字显示在最上面”' }] };
 const CLAUDE_SUGGESTIONS = { suggestions: [
@@ -96,7 +107,7 @@ function fakeCli(bin, name, version, log, work) {
       if [ "$n" = "1" ]; then printf 'const password = "hunter2hunter2";\\n' > "$d/config.js"; fi
       echo "claude reuse:$(ls .super-agent-reuse 2>/dev/null | tr '\\n' ',')" >> '${log}'
       printf '<<<RESULT_JSON\n{"summary": "做好了这个模块", "how_to_try": "打开页面看看", "parts": [{"name": "Module%sView 组件", "what": "演示用的组成部分", "file": "%s/index.txt", "start": 1, "end": 1}]}\nRESULT_JSON>>>\n' "$n" "$d" ;;
-    *) case "$input" in *认真的审查员*) ${marked('<<<SUGGESTIONS_JSON', CLAUDE_SUGGESTIONS, 'SUGGESTIONS_JSON>>>')} ;; *整理助手*) ${marked('<<<TEAM_JSON', TEAM, 'TEAM_JSON>>>')} ;; *做了修改*) ${marked('<<<OUTLINE_JSON', REVISED, 'OUTLINE_JSON>>>')} ;; *) ${marked('<<<OUTLINE_JSON', DRAFT, 'OUTLINE_JSON>>>')} ;; esac ;;
+    *) case "$input" in *「页面」这部分的负责人*) ${marked('<<<OUTLINE_JSON', REFINED['页面'], 'OUTLINE_JSON>>>')} ;; *「导出」这部分的负责人*) ${marked('<<<OUTLINE_JSON', REFINED['导出'], 'OUTLINE_JSON>>>')} ;; *认真的审查员*) ${marked('<<<SUGGESTIONS_JSON', CLAUDE_SUGGESTIONS, 'SUGGESTIONS_JSON>>>')} ;; *整理助手*) ${marked('<<<TEAM_JSON', TEAM, 'TEAM_JSON>>>')} ;; *做了修改*) ${marked('<<<OUTLINE_JSON', REVISED, 'OUTLINE_JSON>>>')} ;; *) ${marked('<<<OUTLINE_JSON', DRAFT, 'OUTLINE_JSON>>>')} ;; esac ;;
   esac
   exit 0 ;; esac`
     : `if [ "$1" = "exec" ]; then ${argv}; input=$(cat); { echo "codex cwd:$(pwd) files:$(ls | tr '\n' ',')"; printf '%s\n' "$input"; } >> '${log}'
@@ -364,7 +375,10 @@ read answer
     const teamCard = page.locator('#team-card');
     await teamCard.locator('.map-station[data-step="write"] .member[data-role="' + FRONT_ID + '"]', { hasText: '做页面：无障碍、配色统一' }).waitFor();
     await teamCard.locator('.map-station[data-step="act"] .member[data-role="' + TESTER_ID + '"]', { hasText: '写完代码后补自动测试' }).waitFor();
-    await teamCard.locator('.map-station[data-step="plan"] .member', { hasText: '架构师' }).waitFor();
+    // ① one AI writes the whole outline; the planning role is an adviser to it, not a step every module goes through
+    await teamCard.locator('.team-plan .plan-lead-title', { hasText: 'Claude 写整份大纲' }).waitFor();
+    await teamCard.locator('.team-plan .adviser', { hasText: '架构师' }).waitFor();
+    assert.equal(await teamCard.locator('.map-station[data-step="plan"]').count(), 0);
     await teamCard.locator('.map-station[data-step="review"] .member.builtin', { hasText: '逐条对照验收标准检查' }).waitFor();
     await shot('2b-team-card.png');
     await teamCard.getByRole('button', { name: '收起' }).click();   // folds to one line (remembered)
@@ -458,6 +472,20 @@ read answer
     await grown.getByRole('button', { name: '这次不用' }).waitFor();
     await grown.scrollIntoViewIfNeeded();
     await shot('5d-grown.png');
+    // A big project (an interface and stored data, two areas): the outline suggests that each area be designed in more detail by
+    // the AI that writes it. Only when the user agrees; each area is one more call, and a new version.
+    const scaleCard = page.locator('.card.scale');
+    await scaleCard.getByText('有界面 · 有数据库').waitFor();
+    assert.deepEqual(await scaleCard.locator('.scale-area .name').allTextContents(), ['页面', '导出']);
+    await scaleCard.scrollIntoViewIfNeeded();
+    await shot('5e-big-project.png');
+    await scaleCard.getByRole('button', { name: '同意，各自细化' }).click();
+    await page.locator('.card.scale', { hasText: '各部分已经细化过设计' }).waitFor();
+    await page.getByText('大纲 · 第 6 版 · 由 Claude 整理').waitFor();
+    const refineAsked = fs.readFileSync(plannerLog, 'utf8');
+    assert.match(refineAsked, /你是这个软件项目里「页面」这部分的负责人/);
+    assert.match(refineAsked, /请只细化这几个模块的设计（folder）：ledger-entry、monthly-total。/);
+    assert.match(refineAsked, /你是这个软件项目里「导出」这部分的负责人/);
     // The whiteboard: a card per module, a line from each module to the one that waits for it.
     await page.locator('.board-node').nth(2).waitFor();
     assert.equal(await page.locator('.board-node').count(), 3);
@@ -488,7 +516,7 @@ read answer
     await page.locator('.card.module[data-index="1"] .who-change').click();
     await page.locator('.who-form select').first().selectOption('claude|opus');
     await page.locator('.who-form').getByRole('button', { name: '保存' }).click();
-    await page.getByText('大纲 · 第 5 版 · 你修改的').waitFor();
+    await page.getByText('大纲 · 第 7 版 · 你修改的').waitFor();
     assert.match(await whoDoes(1), /^由谁来做：Claude（Opus · 思考强度 高） 写/);
     await page.locator('.card.module[data-index="1"]').scrollIntoViewIfNeeded();    await shot('6-dispatch.png');
 
@@ -514,7 +542,7 @@ read answer
     // 7. The work: module by module (each module waits for the one before it: `after` in the outline), in the app's own work copy. Module 1's first check asks for a change; module 2 has a
     // "screenshot" criterion and module 3 a "person" one, so each waits for the user.
     const branch = i => page.locator(`.branch[data-index="${i}"]`);
-    await page.locator('.tree-root', { hasText: '大纲 · 第 5 版' }).waitFor();
+    await page.locator('.tree-root', { hasText: '大纲 · 第 7 版' }).waitFor();
     // While module 2 is written (the fake Claude waits for the test), the tree on the right shows it blinking yellow, with Claude as
     // a bird at work on it and Codex, who checks it next, waiting beside it.
     await page.locator('.branch.done[data-index="0"]').waitFor();
@@ -643,7 +671,7 @@ read answer
     const throttled = dialogs.filter(d => /^Claude 的额度只剩 8%（本周），已改为一次只做/.test(d));
     assert.equal(throttled.length, 1, 'the quota throttle is announced once');
     assert.deepEqual(dialogs.filter(d => !throttled.includes(d)),
-      ['按第 5 版大纲开工？', '把「记一笔账（含删除）」提交到公共模块库？', '把做好的东西放进「记账小工具」文件夹？']);
+      ['按第 7 版大纲开工？', '把「记一笔账（含删除）」提交到公共模块库？', '把做好的东西放进「记账小工具」文件夹？']);
     assert.deepEqual(listFiles(project), ['modules/excel-export/index.txt', 'modules/ledger-entry/config.js', 'modules/ledger-entry/index.txt',
       'modules/monthly-total/index.txt'], 'each module in its own folder');
     const runs = fs.readFileSync(plannerLog, 'utf8');
@@ -789,7 +817,7 @@ read answer
     // The main conversation's team card shows the split role on each of its jobs, with its own AI.
     if (await teamCard.getByRole('button', { name: '展开' }).count()) await teamCard.getByRole('button', { name: '展开' }).click();
     const split = teamCard.locator('.member', { hasText: '前端规划师' });
-    assert.equal(await split.count(), 2, 'on 检查代码 and 再查一遍 (做规划 shows the role in use)');
+    assert.equal(await split.count(), 2, 'on 检查代码 and 再查一遍 (planning is the top layer)');
     await teamCard.locator('.map-station[data-step="review"] .member', { hasText: '审核前端' }).locator('.member-who.gap', { hasText: '还没连上' }).waitFor();
     await teamCard.locator('.map-station[data-step="check"] .member', { hasText: '检查接口' }).locator('.member-who', { hasText: 'ChatGPT 担任' }).waitFor();
     await teamCard.locator('.team-gap', { hasText: '「前端规划师」“审核前端”指定了 Antigravity' }).waitFor();
@@ -858,7 +886,7 @@ print(json.dumps([d.execute("SELECT group_concat(state) FROM work_modules").fetc
   const outlines = execFileSync('python3', ['-c', `import sqlite3,sys,json; d=sqlite3.connect(sys.argv[1]);
 print(json.dumps([d.execute("SELECT count(*) FROM outline_versions").fetchone()[0], d.execute("SELECT version FROM outline_approvals").fetchall()]))`,
     path.join(data, 'outlines.sqlite')]).toString();
-  assert.deepEqual(JSON.parse(outlines), [5, [[5]]]);
+  assert.deepEqual(JSON.parse(outlines), [7, [[7]]]);
   const rows = execFileSync('python3', ['-c', `import sqlite3,sys,json; d=sqlite3.connect(sys.argv[1]);
 print(json.dumps(d.execute("SELECT state,count(*) FROM command_intents GROUP BY state").fetchall()))`,
     path.join(data, 'command-inbox.sqlite')]).toString();

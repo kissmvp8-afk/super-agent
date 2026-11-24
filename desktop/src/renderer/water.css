@@ -566,3 +566,32 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
   .role-part { grid-template-columns: 28px auto minmax(0, 1fr); }
   .role-part .part-who { grid-column: 2 / -1; white-space: normal; }
 }
+
+/* The team card in two layers: ① one AI writes the whole outline (advisers add requirements), ② every module goes down one line */
+.team-layer { font-size: var(--fs-xs); font-weight: 600; color: var(--ink-soft); letter-spacing: .5px; }
+.team-plan, .team-modules { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.team-modules { padding-top: 12px; border-top: 1px solid var(--line); }
+.team-modules .team-map { margin-top: 0; }
+.plan-lead { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: var(--r-s);
+  background: color-mix(in srgb, var(--accent) 7%, var(--panel)); }
+.plan-lead .part-face { width: 34px; height: 28px; }
+.plan-lead .part-face svg, .plan-lead .part-face svg.mascot.pixel { width: 30px; height: 22px; }
+.plan-lead-words { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.plan-lead-title { font-weight: 600; font-size: var(--fs-s); }
+.plan-lead .member-duty { -webkit-line-clamp: 2; }
+.plan-advisers { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; }
+.adviser { font-size: var(--fs-xs); color: var(--ink-soft); padding: 3px 10px; border-radius: var(--r-pill); border: 1px solid var(--line); }
+.adviser b { font-weight: 600; color: var(--text); }
+.team-pick { font-size: var(--fs-xs); }
+
+/* A big project: the outline page suggests designing each area in more detail first */
+.card.scale { display: flex; flex-direction: column; gap: 8px; }
+.scale-why { font-size: var(--fs-s); color: var(--ink-soft); }
+.scale-areas { display: flex; flex-wrap: wrap; gap: 8px; }
+.scale-area { display: flex; align-items: center; gap: 8px; padding: 6px 12px 6px 6px; border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--accent) 6%, var(--panel)); font-size: var(--fs-s); }
+.scale-area .name { font-weight: 600; }
+.scale-area .note { font-size: var(--fs-xs); }
+.scale-area.done { background: color-mix(in srgb, var(--ok) 10%, var(--panel)); }
+.card.scale .actions { gap: 14px; align-items: center; }
+.card.scale .actions .link { margin-right: 14px; }

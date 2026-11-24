@@ -460,3 +460,48 @@ class SplitRoleTests(unittest.TestCase):
         bad['new_roles'][0]['parts'].append({'step': 'write', 'task': '又一次', 'ai': None})
         with self.assertRaises(OutlineError):
             local_planner.parse_outline(wrapped(bad))
+
+
+class ScaleTests(unittest.TestCase):
+    """A big project: the planning AI says which signals it has and its areas; the app suggests designing each area in more detail,
+    and only when the user agrees, the AI that writes an area refines its modules' tech and parts."""
+    def big(self):
+        value = dispatched(GOOD)
+        folders = [m['folder'] for m in value['modules']]
+        value['scale'] = {'signals': ['db', 'ui'], 'areas': [{'name': '前端', 'folders': folders[:1]}, {'name': '后端', 'folders': folders[1:]}]}
+        return value, folders
+
+    def test_scale_is_kept_and_counted(self):
+        from super_agent.outline_plans import scale_advice
+        value, folders = self.big()
+        clean = validate(value)
+        self.assertEqual(clean['scale']['signals'], ['ui', 'db'])
+        self.assertEqual(scale_advice(clean), ['有界面', '有数据库'])
+        small = copy.deepcopy(value)
+        small['scale']['signals'] = ['ui']
+        self.assertEqual(scale_advice(validate(small)), [])
+        self.assertEqual(fingerprint(validate(dispatched(GOOD))), fingerprint(validate({**dispatched(GOOD), 'scale': {}})))
+        for bad in ({'signals': ['huge'], 'areas': []}, {'signals': [], 'areas': [{'name': 'x', 'folders': ['nope']}]},
+                    {'signals': [], 'areas': [{'name': 'x', 'folders': folders[:1]}, {'name': 'y', 'folders': folders[:1]}]}):
+            with self.assertRaises(OutlineError):
+                validate({**value, 'scale': bad})
+        wrong = copy.deepcopy(value)
+        wrong['scale'] = {'signals': ['ui'], 'areas': [{'name': 'x', 'folders': ['nope']}]}
+        self.assertNotIn('scale', local_planner.parse_outline(wrapped(wrong)))   # a wrong answer only loses the suggestion
+
+    def test_an_area_is_refined_by_its_writer_only_in_its_own_modules(self):
+        value, folders = self.big()
+        clean = validate(value)
+        prompt = local_planner.refine_prompt('x', clean, '后端')
+        self.assertIn('「后端」这部分的负责人', prompt)
+        self.assertIn('、'.join(folders[1:]), prompt)
+        answer = {'modules': [{'folder': f, 'tech': 'api(%s)' % f, 'parts': [{'name': 'P', 'what': 'w'}]} for f in folders[1:]]}
+        done = local_planner.apply_refine(clean, '后端', '<<<OUTLINE_JSON\n%s\nOUTLINE_JSON>>>' % json.dumps(answer))
+        self.assertEqual(done['scale']['refined'], ['后端'])
+        self.assertEqual([m['tech'] for m in done['modules'][1:]], ['api(%s)' % f for f in folders[1:]])
+        self.assertEqual(done['modules'][0]['tech'], clean['modules'][0]['tech'])
+        with self.assertRaises(OutlineError):   # already refined
+            local_planner.refine_prompt('x', done, '后端')
+        outside = {'modules': [{'folder': folders[0], 'tech': 't', 'parts': []}]}
+        with self.assertRaises(OutlineError):
+            local_planner.apply_refine(clean, '后端', '<<<OUTLINE_JSON\n%s\nOUTLINE_JSON>>>' % json.dumps(outside))

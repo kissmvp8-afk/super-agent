@@ -823,17 +823,55 @@
     const fold = link(teamFolded ? '展开' : '收起', () => { teamFolded = !teamFolded; remember('team.folded', teamFolded); renderTeamCard(); });
     head.append(el('span', 'team-card-title', '你的团队'),
       el('span', 'note', teamFolded ? roles.map(r => r.name).concat(rules.length ? ['规矩 ' + rules.length + ' 条'] : []).join('、')
-        : '每个模块按这个顺序走，你的角色在对应的岗位上做事'),
+        : '先由一个 AI 写整份大纲，再让每个模块走同一条流水线'),
       fold, link('管理', () => openHelpers().then(() => ui.customStep.scrollIntoView({ block: 'start', behavior: 'smooth' }))));
     ui.teamCard.classList.toggle('folded', teamFolded);
     if (teamFolded) { ui.teamCard.replaceChildren(head); return; }
-    const flow = el('div', 'team-map');
-    FLOW.filter(step => !STEP_HINTS[step] || roles.some(r => r.steps.includes(step))).forEach((step, i) => {
-      if (i) flow.append(el('span', 'map-arrow', '→'));
+    const face = job => {
+      const f = el('span', 'part-face');
+      f.style.setProperty('--bird', AI_COLOURS[job.provider] || 'var(--muted)');
+      f.append(mascotPicture(job.provider) || birdPicture());
+      return f;
+    };
+    const whoLine = (r, step) => {
+      const job = roleAi(r, step), gap = gapOf(r, step);
+      const who = el('div', 'member-who' + (gap ? ' gap' : ''));
+      if (job) who.append(face(job));
+      who.append(document.createTextNode(!job ? (step === 'plan' ? '' : '规划时分给合适的 AI')
+        : gap ? shortAi(job) + ' 还没连上，先自动安排' : shortAi(job) + ' 担任'));
+      return who;
+    };
+    // 1. The whole outline: one planning AI writes all of it (every module, front end and back end alike); a planning role only
+    // adds its requirements to that AI, as an adviser.
+    const planRole = roles.find(r => r.id === state.planRole && r.steps.includes('plan'));
+    const planned = planRole && roleAi(planRole, 'plan') && !gapOf(planRole, 'plan') ? roleAi(planRole, 'plan')
+      : ((state.roles || []).find(x => x.id === 'plan') || {}).provider ? { provider: state.roles.find(x => x.id === 'plan').provider, model: null } : null;
+    const plan = el('div', 'team-plan');
+    const lead = el('div', 'plan-lead');
+    if (planned) lead.append(face(planned));
+    const leadWords = el('div', 'plan-lead-words');
+    leadWords.append(el('div', 'plan-lead-title', (planned ? shortAi(planned) : '做规划的 AI') + ' 写整份大纲'),
+      el('div', 'member-duty', '把需求拆成模块（前端、后端、数据都在里面），写清每个模块怎么设计、怎么算做好，再给每个模块派 AI 和角色'));
+    lead.append(leadWords);
+    const advisers = el('div', 'plan-advisers');
+    advisers.append(el('span', 'map-step', '规划时听谁的要求'));
+    if (planRole) {
+      const chip = el('span', 'adviser');
+      chip.dataset.role = planRole.id;
+      chip.append(el('b', null, planRole.name), document.createTextNode(' · ' + (roleTask(planRole, 'plan') || planRole.summary)));
+      advisers.append(chip);
+    } else advisers.append(el('span', 'note', '没有，按内置要求规划'));
+    plan.append(el('div', 'team-layer', '① 整份大纲'), lead, advisers,
+      el('div', 'note team-pick', '项目比较大时，大纲上会提示你；你同意后，前端、后端等各部分再由负责写它的 AI 各自细化设计。'));
+    // 2. Each module, after the outline is approved: the same line of jobs; roles sit on the jobs they can be given, and the planning
+    // AI picks them per module (not every module uses every role).
+    const line = el('div', 'team-map');
+    FLOW.filter(step => step !== 'plan' && (!STEP_HINTS[step] || roles.some(r => r.steps.includes(step)))).forEach((step, i) => {
+      if (i) line.append(el('span', 'map-arrow', '→'));
       const col = el('div', 'map-station' + (STEP_HINTS[step] ? ' extra' : ''));
       col.dataset.step = step;
       col.append(el('div', 'map-step', STEP_NAMES[step]));
-      const here = roles.filter(r => r.steps.includes(step) && (step !== 'plan' || state.planRole === r.id));
+      const here = roles.filter(r => r.steps.includes(step));
       if (!here.length) {
         const builtIn = el('div', 'member builtin');
         builtIn.append(el('div', 'member-name', '内置'), el('div', 'member-duty', BUILT_IN[step]));
@@ -842,22 +880,15 @@
       for (const r of here) {
         const card = el('div', 'member');
         card.dataset.role = r.id;
-        const job = roleAi(r, step), gap = gapOf(r, step);
-        const who = el('div', 'member-who' + (gap ? ' gap' : ''));
-        if (job) {
-          const face = el('span', 'part-face');
-          face.style.setProperty('--bird', AI_COLOURS[job.provider] || 'var(--muted)');
-          face.append(mascotPicture(job.provider) || birdPicture());
-          who.append(face);
-        }
-        who.append(document.createTextNode(!job ? (step === 'plan' ? '由做规划的 AI 照着做' : '做规划时分给合适的 AI')
-          : gap ? shortAi(job) + ' 还没连上，先自动安排' : shortAi(job) + ' 担任'));
-        card.append(el('div', 'member-name', r.name), el('div', 'member-duty', roleTask(r, step) || r.summary), who);
+        card.append(el('div', 'member-name', r.name), el('div', 'member-duty', roleTask(r, step) || r.summary), whoLine(r, step));
         col.append(card);
       }
-      flow.append(col);
+      line.append(col);
     });
-    const parts = [head, flow];
+    const modules = el('div', 'team-modules');
+    modules.append(el('div', 'team-layer', '② 每个模块各走一遍'), line,
+      el('div', 'note team-pick', '岗位上的角色由规划 AI 按模块内容挑着用，比如审核前端只派给前端模块；没派到角色的模块按内置要求做。'));
+    const parts = [head, plan, modules];
     for (const g of state.teamGaps || []) parts.push(el('div', 'team-gap', g.text));
     if (rules.length) {
       const list = el('div', 'team-rule-line');
@@ -2233,6 +2264,8 @@
       return card;
     })());
     if (boardPick !== null && boardPick >= o.modules.length) boardPick = null;
+    const big = scaleCard(o, approved);
+    if (big) cards.push(big);
     if (o.modules.length) cards.push(whiteboard(o, latest, approved));
     const grown = grownCard(o, approved);
     if (grown) cards.push(grown);
@@ -2243,6 +2276,65 @@
     const opinions = opinionsCard(latest, critiques, approved);
     if (opinions) cards.push(opinions);
     return cards;
+  }
+
+  // A big project (outline_plans.scale_advice: two or more signals, two or more areas): the page suggests that each area be designed
+  // in more detail by the AI that will write it. Nothing runs until the user agrees; "不用" is remembered for this request.
+  const SIGNAL_WORDS = { ui: '有界面', api: '有接口', db: '有数据库', sensitive: '涉及登录、付款或个人信息', existing: '改的是已有的大项目' };
+  function scaleAdvice(o) {
+    const size = o.scale || {};
+    const reasons = (size.signals || []).map(x => SIGNAL_WORDS[x]);
+    if (o.modules.length > 6) reasons.unshift('模块有 ' + o.modules.length + ' 个');
+    return reasons.length >= 2 && (size.areas || []).length >= 2 ? reasons : [];
+  }
+  function scaleCard(o, approved) {
+    const reasons = scaleAdvice(o);
+    if (!reasons.length) return null;
+    const areas = o.scale.areas, refined = o.scale.refined || [];
+    const writer = a => { const m = o.modules.find(x => x.folder === a.folders[0]); return m && m.dispatch ? m.dispatch.write : null; };
+    const card = el('div', 'card scale');
+    const asked = 'scale.no.' + current.id;
+    if (refined.length === areas.length) {
+      card.append(el('div', 'tag', '各部分已经细化过设计'), el('div', 'note', areas.map(a => a.name + '（' + (writer(a) ? shortAi(writer(a)) : '') + '，' + a.folders.length + ' 个模块）').join('、')
+        + '的负责人各自补全了接口、数据和页面状态，展开模块看“组成部分”和技术细节。'));
+      return card;
+    }
+    if (approved || remembered(asked, false)) return null;
+    card.append(el('div', 'tag', '这个项目比较大'),
+      el('div', 'scale-why', reasons.join(' · ')),
+      el('div', 'note', '建议让各部分的负责人先各自细化设计，再开工：'));
+    const list = el('div', 'scale-areas');
+    for (const a of areas) {
+      const job = writer(a);
+      const row = el('div', 'scale-area' + (refined.includes(a.name) ? ' done' : ''));
+      row.dataset.area = a.name;
+      if (job) {
+        const f = el('span', 'part-face');
+        f.style.setProperty('--bird', AI_COLOURS[job.provider] || 'var(--muted)');
+        f.append(mascotPicture(job.provider) || birdPicture());
+        row.append(f);
+      }
+      row.append(el('span', 'name', a.name), el('span', 'note', (job ? shortAi(job) + ' 负责，' : '') + a.folders.length + ' 个模块' + (refined.includes(a.name) ? '，已细化' : '')));
+      list.append(row);
+    }
+    const todo = areas.filter(a => !refined.includes(a.name));
+    const actions = el('div', 'actions');
+    actions.append(link('不用，直接按大纲做', () => { remember(asked, true); renderOutline(); }),
+      button('同意，各自细化', 'primary small', () => runRefine(todo.map(a => a.name)), outlineState.running));
+    card.append(list, el('div', 'note', '每个部分多用 1 次 AI，细化完你再看一遍大纲、确认开工。'), actions);
+    return card;
+  }
+
+  async function runRefine(names) {
+    ui.outlineError.textContent = '';
+    ui.outlineLog.textContent = '';
+    outlineState = { ...outlineState, running: true };
+    ui.outlineRunningText.textContent = '正在请' + names.join('、') + '的负责人细化设计……';
+    renderOutline();
+    const results = await Promise.allSettled(names.map(name => api.runPlanner(current.id, 'refine', '', name)));
+    const failed = results.map((r, i) => r.status === 'rejected' ? names[i] + '：' + plainError(r.reason) : null).filter(Boolean);
+    await loadOutline();
+    if (failed.length) ui.outlineError.textContent = failed.join('；');
   }
 
   // The roles the planning AI made for this request (not in the user's team), and the team's rules this outline follows. A made role

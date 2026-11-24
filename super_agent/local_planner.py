@@ -10,8 +10,8 @@ import os
 import string
 from pathlib import Path
 
-from .outline_plans import (CHECK_WORDS, LIMITS, ROLE_STEP_WORDS, OutlineError, PROVIDERS, REUSE_ID, canonical, extra_step, job, role, role_ai, role_id, role_task, roles as _roles,
-                            validate, validate_suggestions)
+from .outline_plans import (CHECK_WORDS, LIMITS, MAX_PARTS, ROLE_STEP_WORDS, OutlineError, PROVIDERS, REUSE_ID, canonical, extra_step, job, role, role_ai, role_id, role_task, roles as _roles,
+                            scale as _scale, validate, validate_suggestions)
 
 OUTLINE_START, OUTLINE_END = '<<<OUTLINE_JSON', 'OUTLINE_JSON>>>'
 SUGGESTIONS_START, SUGGESTIONS_END = '<<<SUGGESTIONS_JSON', 'SUGGESTIONS_JSON>>>'
@@ -32,6 +32,7 @@ SHAPE = ('{"goal": "一句话目标", "modules": [{"name": "模块名称", "fold
          '{"key": "n2", "name": "前端小组", "summary": "一句话职责", "parts": [{"step": "write", "task": "设计前端", "ai": {"provider": "claude", '
          '"model": null}}, {"step": "review", "task": "审核前端", "ai": {"provider": "antigravity", "model": null}}], "prompt": "具体要求"}], '
          '"questions": [{"text": "需要用户拿主意的问题", "options": ["选项一", "选项二"], "answer": null}], '
+         '"scale": {"signals": ["ui", "api", "db"], "areas": [{"name": "前端", "folders": ["ledger-entry"]}, {"name": "后端", "folders": ["ledger-api"]}]}, '
          '"technical": "整个项目的技术规则（给 AI 看）"}')
 
 RULES = '''规则：
@@ -65,7 +66,11 @@ RULES = '''规则：
 10. after：这个模块要等哪些模块先做完才能开始（写那些模块的 folder）。软件会让没有前置的模块同时开工，前置一做完就自动接上，
    所以只写真正需要的前置（要用到对方的代码或数据），不需要就写空列表或不写，不能互相等待转成圈。如果只是要用对方的一小部分
    （比如一个接口、一个数据格式），把这一小部分单独拆成一个小模块放在前面，让后面的模块尽早开工。
-11. 不要写代码，不要修改、创建或删除任何文件。'''
+11. scale：说明这个项目有多大。signals 列出符合的（没有就写空列表）：ui（有界面）、api（有前后端之间或对外的接口）、db（有数据库或
+   要长期保存的数据）、sensitive（涉及登录、付款或个人信息）、existing（改的是已有的大项目）。areas 把模块按负责的部分分组，
+   例如“前端”“后端”“数据”，每组写 name（不超过 20 字）和 folders（这组模块的 folder），最多 4 组，每个模块最多在一组里；
+   只有一个部分时写一组。软件会据此判断要不要建议用户让各部分分别细化设计，你不用自己判断。
+12. 不要写代码，不要修改、创建或删除任何文件。'''
 
 
 def project_files(folder):
@@ -243,6 +248,55 @@ def revise_prompt(request_text, folder, outline, agents, candidates, note='', of
         _ending(OUTLINE_START, OUTLINE_END)]))
 
 
+def refine_prompt(request_text, outline, area_name):
+    """A big project, after the user agreed: the AI that will write one area (前端, 后端...) designs its modules in more detail."""
+    current = validate(outline)
+    area = _area(current, area_name)
+    return '\n\n'.join([
+        '你是这个软件项目里「%s」这部分的负责人，接下来这部分的代码由你来写。整份大纲已经由规划 AI 写好，用户觉得项目比较大，'
+        '同意让各部分的负责人先把自己那部分的设计细化一遍，再开工。' % area['name'],
+        '用户的需求：\n<<<需求\n%s\n需求>>>' % request_text.strip(),
+        '整份大纲（JSON）：\n%s' % canonical(current),
+        '请只细化这几个模块的设计（folder）：%s。每个模块写：\n'
+        '- tech：给 AI 看的设计（不超过 %d 字）：接口和数据格式、页面或数据会有哪些状态（加载中、空、出错……）、出错时怎么办、'
+        '和其他部分怎么对接（按大纲 technical 的约定；需要新约定的写清楚，别的部分会照着做）。\n'
+        '- parts：这个模块由哪些部分组成（组件、接口、函数、数据表等），每项写专业名称和一句说明，最多 %d 项。\n'
+        '不要改别的模块，不要改名称、做什么、验收标准和分配；不要写代码，不要修改、创建或删除任何文件。'
+        % ('、'.join(area['folders']), LIMITS['tech'], MAX_PARTS),
+        '只输出一个 JSON 对象，放在下面两行标记之间，标记外面不要写任何别的内容：\n%s\n%s\n%s' % (
+            OUTLINE_START, '{"modules": [{"folder": "ledger-entry", "tech": "细化后的设计", "parts": [{"name": "EntryForm 组件", "what": "一句话说明"}]}]}',
+            OUTLINE_END)])
+
+
+def apply_refine(outline, area_name, output):
+    """The outline with one area's modules designed in more detail (their tech and parts only), and that area marked refined."""
+    current = validate(outline)
+    area = _area(current, area_name)
+    value = _between(output, OUTLINE_START, OUTLINE_END)
+    if type(value) is not dict or set(value) != {'modules'} or type(value['modules']) is not list or not value['modules']:
+        raise OutlineError('AI 返回的设计格式不对，请再试一次')
+    given = {}
+    for item in value['modules']:
+        if type(item) is not dict or set(item) != {'folder', 'tech', 'parts'} or item['folder'] not in area['folders'] \
+                or item['folder'] in given:
+            raise OutlineError('AI 细化了不属于这部分的模块，请再试一次')
+        given[item['folder']] = item
+    for module in current['modules']:
+        if module['folder'] in given:
+            module['tech'], module['parts'] = given[module['folder']]['tech'], given[module['folder']]['parts']
+    current['scale']['refined'] = current['scale'].get('refined', []) + [area['name']]
+    return validate(current)
+
+
+def _area(outline, name):
+    area = next((a for a in (outline.get('scale') or {}).get('areas', []) if a['name'] == name), None)
+    if area is None:
+        raise OutlineError('大纲里没有“%s”这部分' % name)
+    if name in outline['scale'].get('refined', []):
+        raise OutlineError('“%s”已经细化过了' % name)
+    return area
+
+
 def critique_prompt(request_text, outline):
     current = validate(outline)
     return '\n\n'.join([
@@ -353,6 +407,11 @@ def parse_outline(output, offered=(), rules=()):
         value['rules'] = list(rules)
     else:
         value.pop('rules', None)
+    folders = {m.get('folder') for m in value.get('modules') or [] if type(m) is dict and type(m.get('folder')) is str}
+    try:   # how big the project is only feeds a suggestion: a wrong answer is dropped, never a reason to plan again
+        _scale(value.get('scale'), folders)
+    except OutlineError:
+        value.pop('scale', None)
     try:
         return validate(value)
     except OutlineError as error:
