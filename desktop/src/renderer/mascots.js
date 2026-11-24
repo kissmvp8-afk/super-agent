@@ -1,10 +1,10 @@
 'use strict';
-// The AIs' little pixel figures (our own drawings, in a simple pixel style): a blocky critter for Claude, a round dot for
-// ChatGPT (Codex), a four-pointed star for Gemini (Antigravity). Each is a 24×18 pixel picture. While one works it plays a
-// 12-second routine frame by frame, like a little pixel cartoon:
-//   Claude types on a keyboard, thinks (a bubble of dots), sips tea, stretches, types again;
-//   the dot looks around through a magnifier, ticks a clipboard, cheers;
-//   the star reads a book, waves a wand, spins.
+// The AIs' little pixel figures (our own drawings, in a simple pixel style): one species of blocky critter seen from the
+// side, in each AI's colour; ChatGPT's wears a pale bobble on its antenna, Gemini's a yellow star. Each is a 24×18 pixel
+// picture. While one works it plays a 12-second routine frame by frame, like a little pixel cartoon:
+//   Claude types on a keyboard, thinks (a bubble of dots), sips tea, stretches and hops, types again;
+//   ChatGPT's looks things over through a magnifier, ticks a clipboard, cheers;
+//   Gemini's reads a book, waves a wand, hops among twinkles.
 // The routine follows the wall clock, so redrawing the page every few seconds never restarts it. With "reduce motion" the
 // first frame stays still. Everything here is constant markup; nothing from outside goes into it.
 (() => {
@@ -26,35 +26,59 @@
     return Object.entries(paths).map(([c, d]) => '<path class="' + CLASS[c] + '" d="' + d.join('') + '"/>').join('');
   }
 
-  // ---- Claude: the critter -------------------------------------------------------------------------------------------
-  const cEyes = {
-    open: ['DBBEBBBBEBBB', 'DBBEBBBBEBBB', 'DBBBBBBBBBBB'],
-    up: ['DBBBEBBBBEBB', 'DBBBEBBBBEBB', 'DBBBBBBBBBBB'],
-    shut: ['DBBBBBBBBBBB', 'DBBBBBBBBBBB', 'DBBEBBBBEBBB'],
+  // ---- one species of little critter, seen from the side, facing right --------------------------------------------------
+  // Claude is the plain one; ChatGPT wears a round pale bobble on its antenna, Gemini a yellow star. Colour comes from the
+  // AI's own colour (--bird).
+  const BODY = ['..DBBBBBBB..', '.DDBBBBBBBB.', '.DDBBBBBBBB.', '.DDBBBBBBBBB', '.DDBBBBBBBB.', '.DDBBBBBBBB.', '.DDBBBBBBBB.'];
+  const EYES = {   // [x, y] pixels drawn over the body, relative to its top-left
+    open: [[9, 1], [9, 2]], up: [[9, 0], [9, 1]], down: [[9, 2], [9, 3]], shut: [[8, 2], [9, 2]], happy: [[9, 1], [8, 2], [10, 2]],
   };
-  const critter = (eyes, dy = 0, extra = []) => draw([
-    [6, 5 + dy, ['DBBBBBBBBBBB', ...cEyes[eyes], 'DBBBBBBBBBBB', 'DBBBBBBBBBBB', 'DBBBBBBBBBBB']],
-    [6, 12 + dy, ['.B.B...B.B..', '.B.B...B.B..']],
-    ...extra.map(([x, y, rows]) => [x, y + dy, rows]),
-  ]);
-  const armsDown = [[4, 8, ['BB', 'BB']], [18, 8, ['BB', 'BB']]];
-  const keyboard = [3, 14, ['KkKkKkKkKkKkKkKkKK', 'KKKKKKKKKKKKKKKKKK']];
-  const bubble = n => [[17, 4, ['S']], [18, 3, ['S']], [16, 0, ['.SSSSSS.', 'S......S', '.SSSSSS.']],
-    ...[18, 20, 22].slice(0, n).map(x => [x, 1, ['E']])];
-  const cup = [[18, 7, ['.B', 'BB']], [19, 2, ['SSSS.', 'SWWSS', 'SWWS.S', 'SWWSS', 'SSSS.']]];
+  const LEGS = { a: ['.D.B..B..B..', '.D.B..B..B..'], b: ['..D.B..B..B.', '..D.B..B..B.'] };
+  const HATS = {
+    claude: [],
+    codex: [[9, -2, ['D', 'D']], [8, -4, ['LL', 'LL']]],
+    antigravity: [[9, -2, ['D', 'D']], [8, -5, ['.Y.', 'YYY', '.Y.']]],
+  };
+  const X = 3, Y = 6;   // where the body sits
+  function critter(who, { eyes = 'open', legs = 'a', dy = 0, extra = [] } = {}) {
+    return draw([
+      [X, Y + dy, BODY],
+      [X, Y + 7 + dy, LEGS[legs]],
+      ...EYES[eyes].map(([x, y]) => [X + x, Y + y + dy, ['E']]),
+      ...HATS[who].map(([x, y, rows]) => [X + x, Y + y + dy, rows]),
+      ...extra.map(([x, y, rows]) => [x, y + dy, rows]),
+    ]);
+  }
+  const px = (...points) => points.map(([x, y, c = 'B']) => [x, y, [c]]);
+
+  // props, seen from the side
+  const keyboard = [16, 12, ['....kK', '..kKKK', 'KKKKKK']];
+  const bubble = n => [[14, 4, ['S']], [15, 3, ['S']], [15, 0, ['.SSSSSS.', 'S......S', '.SSSSSS.']], ...[17, 19, 21].slice(0, n).map(x => [x, 1, ['E']])];
+  const cup = [[16, 3, ['SSSS', 'SWWS', 'SWWSS', 'SSSS']], ...px([15, 8], [16, 7])];
+  const steam = a => (a ? [[17, 0, ['.S', 'S.']]] : [[17, 0, ['S.', '.S']]]);
+  const armUp = px([15, 9], [15, 8], [16, 7], [16, 6]);
+  const glass = dy => [[16, 4 + dy, ['.KK.', 'K..K', 'K..K', '.KK.']], ...px([16, 8 + dy, 'K'], [15, 9])];
+  const board = n => [[16, 5, ['.RR.', 'WWWW', 'WkkW', 'WWWW', 'WkkW', 'WWWW', 'WkkW', 'WWWW']], ...px([15, 9]),
+    ...[7, 9, 11].slice(0, n).map(y => [17, y - 1, ['.G', 'G.']])];
+  const book = [[16, 8, ['SWWW', 'SWkW', 'SWkW', 'SWWW']], ...px([15, 10])];
+  const wand = a => [...armUp, ...px([17, 5, 'R'], [18, 4, 'R'], [19, 3, 'R']), [19, 0, ['.Y.', 'YYY', '.Y.']],
+    ...(a ? px([22, 0, 'Y'], [22, 4, 'Y'], [17, 1, 'Y']) : px([23, 2, 'Y'], [21, 6, 'Y']))];
+  const twinkle = a => (a ? [[0, 1, ['.Y.', 'YYY', '.Y.']], ...px([21, 3, 'Y'])] : [...px([1, 2, 'Y']), [20, 2, ['.Y.', 'YYY', '.Y.']]]);
+
+  // Claude: types, thinks, sips tea, stretches and hops, types again
   const claude = {
-    idle: critter('open', 0, armsDown),
+    idle: critter('claude'),
     frames: {
-      typeA: critter('open', 0, [keyboard, [4, 8, ['BB', '.B', '.B', '.B', '.B', '.B']], [18, 8, ['BB', 'B.', 'B.', 'B.', 'B.']]]),
-      typeB: critter('open', 0, [keyboard, [4, 8, ['BB', '.B', '.B', '.B', '.B']], [18, 8, ['BB', 'B.', 'B.', 'B.', 'B.', 'B.']]]),
-      blink: critter('shut', 0, [keyboard, [4, 8, ['BB', '.B', '.B', '.B', '.B', '.B']], [18, 8, ['BB', 'B.', 'B.', 'B.', 'B.', 'B.']]]),
-      think1: critter('up', 0, [...armsDown, ...bubble(1)]),
-      think2: critter('up', 0, [...armsDown, ...bubble(2)]),
-      think3: critter('up', 0, [...armsDown, ...bubble(3)]),
-      sipA: critter('shut', 0, [[4, 8, ['BB', 'BB']], ...cup, [20, 0, ['.S', 'S.']]]),
-      sipB: critter('shut', 0, [[4, 8, ['BB', 'BB']], ...cup, [20, 0, ['S.', '.S']]]),
-      stretch: critter('open', 0, [[4, 2, ['.B', '.B', '.B', '.B', '.B', 'BB']], [18, 2, ['B.', 'B.', 'B.', 'B.', 'B.', 'BB']]]),
-      hop: critter('shut', -1, [[4, 2, ['.B', '.B', '.B', '.B', '.B', 'BB']], [18, 2, ['B.', 'B.', 'B.', 'B.', 'B.', 'BB']]]),
+      typeA: critter('claude', { extra: [keyboard, ...px([15, 9], [16, 10], [17, 11])] }),
+      typeB: critter('claude', { legs: 'b', extra: [keyboard, ...px([15, 9], [16, 9], [17, 10])] }),
+      blink: critter('claude', { eyes: 'shut', extra: [keyboard, ...px([15, 9], [16, 10], [17, 11])] }),
+      think1: critter('claude', { eyes: 'up', extra: [keyboard, ...bubble(1)] }),
+      think2: critter('claude', { eyes: 'up', extra: [keyboard, ...bubble(2)] }),
+      think3: critter('claude', { eyes: 'up', extra: [keyboard, ...bubble(3)] }),
+      sipA: critter('claude', { eyes: 'shut', extra: [keyboard, ...cup, ...steam(true)] }),
+      sipB: critter('claude', { eyes: 'shut', extra: [keyboard, ...cup, ...steam(false)] }),
+      stretch: critter('claude', { eyes: 'happy', extra: [keyboard, ...armUp] }),
+      hop: critter('claude', { eyes: 'happy', legs: 'b', dy: -2, extra: [...armUp] }),
     },
     timeline: [
       ...repeat([['typeA', 300], ['typeB', 300]], 6), ['blink', 150], ...repeat([['typeA', 300], ['typeB', 300]], 2), ['typeA', 450],
@@ -64,86 +88,45 @@
       ...repeat([['typeA', 300], ['typeB', 300]], 2), ['typeA', 400],
     ],
   };
-
-  // ---- ChatGPT: the dot ----------------------------------------------------------------------------------------------
-  const blob = ['...BBBBB...', '..BBBBBBB..', '.BLBBBBBBB.', 'BLLBBBBBBBB', 'BBBBBBBBBBB', 'BBBBBBBBBBB', 'BBBBBBBBBBB',
-    'BBBBBBBBBBB', '.BBBBBBBBB.', '..BBBBBBB..', '...BBBBB...'];
-  const dotEyes = {
-    ahead: [[9, 8, ['ww', 'wE']], [13, 8, ['ww', 'Ew']]],
-    right: [[9, 8, ['ww', 'wE']], [13, 8, ['ww', 'wE']]],
-    left: [[9, 8, ['ww', 'Ew']], [13, 8, ['ww', 'Ew']]],
-    shut: [[9, 9, ['EE']], [13, 9, ['EE']]],
-    happy: [[8, 8, ['.E.', 'E.E']], [13, 8, ['.E.', 'E.E']], [10, 11, ['E..E', '.EE.']]],
-  };
-  const dot = (eyes, dy = 0, extra = []) => draw([
-    [9, 15, ['DDD.DDD']],
-    [7, 4 + dy, blob],
-    ...dotEyes[eyes].map(([x, y, rows]) => [x, y + dy, rows]),
-    ...extra,
-  ]);
-  const glass = x => [[x, 6, ['.KKK.', 'K...K', 'K...K', 'K...K', '.KKK.']], ...(x > 10 ? [[x + 4, 11, ['K']], [x + 5, 12, ['K']]] : [[x, 11, ['K']], [x - 1, 12, ['K']]])];
-  const board = n => [[0, 7, ['..RR..', 'WWWWWW', 'W.....', 'WWWWWW', 'W.....', 'WWWWWW', 'W.....', 'WWWWWW']],
-    [1, 9, ['kkk']], [1, 11, ['kkk']], [1, 13, ['kkk']],
-    ...[9, 11, 13].slice(0, n).map(y => [4, y - 1, ['.G', 'G.']])];
+  // ChatGPT: looks things over through a magnifier, ticks a clipboard, cheers
   const codex = {
-    idle: dot('ahead'),
+    idle: critter('codex'),
     frames: {
-      scanR: dot('right', 0, glass(17)),
-      scanL: dot('left', 0, glass(1)),
-      clip0: dot('left', 0, board(0)),
-      clip1: dot('left', 0, board(1)),
-      clip2: dot('left', 0, board(2)),
-      clip3: dot('left', 0, board(3)),
-      happyUp: dot('happy', -2),
-      happyDown: dot('happy', 0),
-      ahead: dot('ahead'),
-      blink: dot('shut'),
+      scanA: critter('codex', { extra: glass(0) }),
+      scanB: critter('codex', { eyes: 'down', legs: 'b', extra: glass(3) }),
+      clip0: critter('codex', { eyes: 'down', extra: board(0) }),
+      clip1: critter('codex', { eyes: 'down', extra: board(1) }),
+      clip2: critter('codex', { eyes: 'down', extra: board(2) }),
+      clip3: critter('codex', { eyes: 'down', extra: board(3) }),
+      cheerUp: critter('codex', { eyes: 'happy', legs: 'b', dy: -2, extra: armUp }),
+      cheerDown: critter('codex', { eyes: 'happy', extra: armUp }),
+      ahead: critter('codex'),
+      blink: critter('codex', { eyes: 'shut' }),
     },
     timeline: [
-      ...repeat([['scanR', 600], ['scanL', 600]], 4),
+      ...repeat([['scanA', 600], ['scanB', 600]], 4),
       ['clip0', 400], ['clip1', 500], ['clip2', 500], ['clip3', 900],
-      ...repeat([['happyUp', 250], ['happyDown', 350]], 3),
+      ...repeat([['cheerUp', 250], ['cheerDown', 350]], 3),
       ['ahead', 900], ['blink', 150], ['ahead', 850],
-      ['scanR', 600], ['scanL', 600],
+      ['scanA', 600], ['scanB', 600],
     ],
   };
-
-  // ---- Gemini: the star ----------------------------------------------------------------------------------------------
-  const starShape = ['.......B.......', '.......B.......', '......BBB......', '......BBB......', '.....BLBBB.....', '....BLBBBBB....',
-    '..BBBBBBBBBBB..', 'BBBBBBBBBBBBBBB', '..BBBBBBBBBBB..', '....BBBBBBB....', '.....BBBBB.....', '......BBB......',
-    '......BBB......', '.......B.......', '.......B.......'];
-  const crossShape = ['.B...........B.', '..BB.......BB..', '..BBB.....BBB..', '...BBBB.BBBB...', '....BBBBBBB....', '....BBBBBBB....',
-    '.....BBBBB.....', '....BBBBBBB....', '.....BBBBB.....', '....BBBBBBB....', '....BBBBBBB....', '...BBBB.BBBB...',
-    '..BBB.....BBB..', '..BB.......BB..', '.B...........B.'];
-  const starFace = {
-    ahead: [[9, 7, ['E...E', 'E...E']], [10, 10, ['E.E', '.E.']]],
-    down: [[9, 8, ['E...E', 'E...E']], [10, 11, ['EEE']]],
-    happy: [[8, 7, ['.E...E.', 'E.E.E.E']], [10, 10, ['E.E', '.E.']]],
-  };
-  const star = (face, dx = 0, shape = starShape, extra = []) => draw([
-    [4 + dx, 1, shape],
-    ...starFace[face].map(([x, y, rows]) => [x + dx, y, rows]),
-    ...extra,
-  ]);
-  const book = [[5, 13, ['WWWWWSWWWWW', 'WkkkWSWkkkW', 'WWWWWSWWWWW']]];
-  const wand = sparks => [[16, 13, ['R']], [17, 12, ['R']], [18, 11, ['R']], [19, 10, ['R']], [19, 7, ['.Y.', 'YYY', '.Y.']],
-    ...(sparks ? [[23, 6, ['Y']], [22, 4, ['Y']], [18, 5, ['Y']]] : [[23, 9, ['Y']], [21, 5, ['Y']]])];
-  const twinkles = a => (a ? [[1, 2, ['.Y.', 'YYY', '.Y.']], [21, 13, ['Y']]] : [[2, 3, ['Y']], [20, 12, ['.Y.', 'YYY', '.Y.']]]);
+  // Gemini: reads a book, waves a wand, hops among twinkles
   const antigravity = {
-    idle: star('ahead'),
+    idle: critter('antigravity'),
     frames: {
-      readL: star('down', -1, starShape, book),
-      readR: star('down', 1, starShape, book),
-      wandA: star('happy', -2, starShape, wand(true)),
-      wandB: star('happy', -2, starShape, wand(false)),
-      spinA: star('ahead', 0, starShape, twinkles(true)),
-      spinB: draw([[4, 1, crossShape], [9, 8, ['E...E']], ...twinkles(false)]),
-      ahead: star('ahead'),
+      readA: critter('antigravity', { eyes: 'down', extra: book }),
+      readB: critter('antigravity', { eyes: 'shut', legs: 'b', extra: book }),
+      wandA: critter('antigravity', { eyes: 'happy', extra: wand(true) }),
+      wandB: critter('antigravity', { eyes: 'happy', legs: 'b', extra: wand(false) }),
+      hopA: critter('antigravity', { eyes: 'happy', legs: 'b', dy: -2, extra: twinkle(true) }),
+      hopB: critter('antigravity', { eyes: 'open', extra: twinkle(false) }),
+      ahead: critter('antigravity'),
     },
     timeline: [
-      ...repeat([['readL', 600], ['readR', 600]], 4),
+      ...repeat([['readA', 600], ['readB', 600]], 4),
       ...repeat([['wandA', 400], ['wandB', 400]], 3),
-      ...repeat([['spinA', 300], ['spinB', 300]], 3),
+      ...repeat([['hopA', 300], ['hopB', 300]], 3),
       ['ahead', 3000],
     ],
   };

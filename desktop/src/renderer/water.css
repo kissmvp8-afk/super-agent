@@ -294,7 +294,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .bird.active .mascot.pixel { animation: none; }
 .mascot .px-b { fill: var(--bird); }
 .mascot .px-d { fill: color-mix(in srgb, var(--bird) 72%, #000); }
-.mascot .px-l { fill: color-mix(in srgb, var(--bird) 55%, #fff); }
+.mascot .px-l { fill: color-mix(in srgb, var(--bird) 45%, #fff); }
 .mascot .px-e { fill: #1f1d1a; }
 .mascot .px-white { fill: #fff; }
 .mascot .px-k { fill: #4a453f; }
