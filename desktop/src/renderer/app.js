@@ -24,7 +24,7 @@
     work: $('work'), workClosing: $('work-closing'), workStatus: $('work-status'), workLog: $('work-log'), tree: $('tree'),
     detail: $('module-detail'), outlineToggle: $('outline-toggle'),
     techBox: $('tech-box'), techToggle: $('tech-toggle'), techBody: $('tech-body'),
-    customStep: $('custom-roles-step'), teamFlow: $('team-flow'), roleDetail: $('role-detail'), customActions: $('custom-role-actions'),
+    teamCard: $('team-card'), workTeam: $('work-team'), customStep: $('custom-roles-step'), teamFlow: $('team-flow'), roleDetail: $('role-detail'), customActions: $('custom-role-actions'),
     customForm: $('custom-role-form'), customNew: $('custom-role-new'), customError: $('custom-role-error'), customPublic: $('custom-role-public'),
     publicRoles: $('public-roles'), teamImport: $('team-import'), teamBox: $('team-box'),
     projectsChoose: $('projects-choose'), projectsList: $('projects-list'), projectsEmpty: $('projects-empty'), projectsError: $('projects-error'),
@@ -122,6 +122,7 @@
   }
 
   function renderMain() {
+    renderTeamCard();
     const guide = guideOn() && !current;
     glide(ui.welcome, guide);
     glide(ui.chat, Boolean(state.project) && !current && !guide);
@@ -771,6 +772,140 @@
     card.append(prompt, actions);
     if (roleShares.has(r.id)) card.append(roleShareBox(r.id));
     return card;
+  }
+
+  // ---- the team as a picture, outside the drawer --------------------------------------------------------------------------------
+  // What each job does when no role is given (the app's built-in requirements), in the user's words.
+  const BUILT_IN = { plan: '把需求拆成模块，写清每个模块怎么算做好', write: '按大纲写这个模块', review: '逐条对照验收标准检查，有问题就退回重写' };
+  let teamFolded = remembered('team.folded', false);
+
+  // The main conversation: who is on the team and what each one is for, along the way a module goes. Shown once the user has a role.
+  function renderTeamCard() {
+    const roles = state.customRoles || [];
+    show(ui.teamCard, Boolean(state.project) && roles.length > 0);
+    if (!roles.length) return;
+    const head = el('div', 'team-card-head');
+    const fold = link(teamFolded ? '展开' : '收起', () => { teamFolded = !teamFolded; remember('team.folded', teamFolded); renderTeamCard(); });
+    head.append(el('span', 'team-card-title', '你的团队'),
+      el('span', 'note', teamFolded ? roles.map(r => r.name).join('、') : '每个模块按这个顺序走，你的角色在对应的岗位上做事'),
+      fold, link('管理', () => openHelpers().then(() => ui.customStep.scrollIntoView({ block: 'start', behavior: 'smooth' }))));
+    ui.teamCard.classList.toggle('folded', teamFolded);
+    if (teamFolded) { ui.teamCard.replaceChildren(head); return; }
+    const flow = el('div', 'team-map');
+    FLOW.filter(step => !STEP_HINTS[step] || roles.some(r => r.steps.includes(step))).forEach((step, i) => {
+      if (i) flow.append(el('span', 'map-arrow', '→'));
+      const col = el('div', 'map-station' + (STEP_HINTS[step] ? ' extra' : ''));
+      col.dataset.step = step;
+      col.append(el('div', 'map-step', STEP_NAMES[step]));
+      const here = roles.filter(r => r.steps.includes(step) && (step !== 'plan' || state.planRole === r.id));
+      if (!here.length) {
+        const builtIn = el('div', 'member builtin');
+        builtIn.append(el('div', 'member-name', '内置'), el('div', 'member-duty', BUILT_IN[step]));
+        col.append(builtIn);
+      }
+      for (const r of here) {
+        const card = el('div', 'member');
+        card.dataset.role = r.id;
+        card.append(el('div', 'member-name', r.name), el('div', 'member-duty', r.summary),
+          el('div', 'member-who', r.ai ? '固定由 ' + aiWords(r.ai) + ' 做' : step === 'plan' ? '由做规划的 AI 照着做' : '做规划时分给合适的 AI'));
+        col.append(card);
+      }
+      flow.append(col);
+    });
+    ui.teamCard.replaceChildren(head, flow);
+  }
+
+  // A request's page: which job each module goes through, who does it (role or built-in, and which AI), how many times it was
+  // called and how the last call went. A click on a role lights up the modules it works in.
+  let teamFocus = null;   // a role name
+  function renderWorkTeam() {
+    const w = workState;
+    const outlineRoles = (outlineState && outlineState.latest && outlineState.latest.outline && outlineState.latest.outline.roles) || [];
+    const runs = w.runs || (w.running ? [w.running] : []);
+    const used = new Map();   // role name -> {summary, modules:Set, calls}
+    const rows = w.modules.map(m => {
+      const jobs = [];
+      const steps = m.steps || [];
+      const add = (step, role, job, mine) => {
+        const last = mine[mine.length - 1];
+        const running = runs.some(r => r.module === m.index && r.provider === job.provider && (r.kind === 'write') === (step === 'write' || step === 'act'))
+          && last && last.outcome === null;
+        jobs.push({ step, role, job, calls: mine.length, last, running });
+        if (role) {
+          const entry = used.get(role) || { modules: new Set(), calls: 0 };
+          entry.modules.add(m.index);
+          entry.calls += mine.length;
+          used.set(role, entry);
+        }
+      };
+      add('write', m.roles && m.roles.write, m.dispatch.write, steps.filter(st => st.kind === 'write' && !st.extra));
+      for (const x of (m.extras || []).filter(x => x.kind === 'act')) add('act', x.name, x, steps.filter(st => st.role === x.name));
+      add('review', m.roles && m.roles.review, m.dispatch.review, steps.filter(st => st.kind !== 'write' && !st.extra));
+      for (const x of (m.extras || []).filter(x => x.kind === 'check')) add('check', x.name, x, steps.filter(st => st.role === x.name));
+      return { m, jobs };
+    });
+    if (teamFocus && !used.has(teamFocus)) teamFocus = null;
+    const head = el('div', 'work-team-head');
+    head.append(el('div', 'tag', '团队分工'), el('span', 'note', used.size ? '点一个角色，看它在哪些模块里做事' : '这次没有用你的角色，每个模块用内置的要求'));
+    const legend = el('div', 'team-legend');
+    for (const [name, info] of used) {
+      const copy = outlineRoles.find(r => r.name === name) || (state.customRoles || []).find(r => r.name === name);
+      const chip = el('button', 'role-chip' + (teamFocus === name ? ' open' : ''), name);
+      chip.type = 'button';
+      chip.dataset.role = name;
+      chip.setAttribute('aria-pressed', String(teamFocus === name));
+      chip.append(el('span', 'chip-mark-plain', info.modules.size + ' 个模块 · 调用 ' + info.calls + ' 次'));
+      if (copy) chip.title = copy.summary;
+      chip.addEventListener('click', () => { teamFocus = teamFocus === name ? null : name; renderWorkTeam(); });
+      legend.append(chip);
+    }
+    const focus = teamFocus && (outlineRoles.find(r => r.name === teamFocus) || (state.customRoles || []).find(r => r.name === teamFocus));
+    // A grid: one row per module, one column per job any module has, in the order a module goes through them.
+    const columns = FLOW.filter(step => step !== 'plan' && rows.some(r => r.jobs.some(j => j.step === step)));
+    const grid = el('div', 'work-team-grid' + (teamFocus ? ' focusing' : ''));
+    grid.style.setProperty('--cols', String(columns.length));
+    grid.append(el('div', 'grid-corner'), ...columns.map((step, i) => el('div', 'grid-step' + (STEP_HINTS[step] ? ' extra' : ''),
+      (i ? '→ ' : '') + STEP_NAMES[step])));
+    for (const { m, jobs } of rows) {
+      const lit = teamFocus && jobs.some(j => j.role === teamFocus);
+      const label = el('button', 'team-row-name' + (lit ? ' lit' : ''), '模块 ' + (m.index + 1) + ' ' + m.name);
+      label.type = 'button';
+      label.dataset.index = String(m.index);
+      label.addEventListener('click', () => { selected = m.index; userChose = true; renderDetail(); ui.detail.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); });
+      grid.append(label);
+      for (const step of columns) {
+        const cell = el('div', 'team-cell' + (lit ? ' lit' : ''));
+        cell.dataset.index = String(m.index);
+        cell.dataset.step = step;
+        const here = jobs.filter(j => j.step === step);
+        if (!here.length) cell.append(el('span', 'team-none', '—'));
+        for (const j of here) {
+          const box = el('div', 'team-job' + (j.role ? ' has-role' : '') + (j.running ? ' running' : '') + (teamFocus && j.role === teamFocus ? ' lit' : ''));
+          box.style.setProperty('--bird', AI_COLOURS[j.job.provider] || 'var(--muted)');
+          box.title = STEP_NAMES[step] + '：' + (j.role ? '角色「' + j.role + '」' : '内置要求') + '，' + nameOf(j.job.provider) + ' · ' + modelLabel(j.job.provider, j.job.model);
+          const face = el('span', 'team-face');
+          face.append(mascotPicture(j.job.provider) || birdPicture());
+          const words = el('div', 'team-job-words');
+          words.append(el('div', 'team-job-what', j.role || '内置'),
+            el('div', 'team-job-who', (nameOf(j.job.provider) || j.job.provider).replace(/（.*）/, '') + ' · ' + modelLabel(j.job.provider, j.job.model).split(' · ')[0]),
+            el('div', 'team-job-calls', j.running ? '正在做……' : j.calls ? j.calls + ' 次 · ' + stepOutcome(j.last) : '还没轮到'));
+          box.append(face, words);
+          cell.append(box);
+        }
+        grid.append(cell);
+      }
+    }
+    const parts = [head];
+    if (used.size) parts.push(legend);
+    if (focus) parts.push(el('div', 'team-focus-duty', '「' + focus.name + '」的职责：' + focus.summary));
+    parts.push(grid);
+    show(ui.workTeam, true);
+    ui.workTeam.replaceChildren(...parts);
+  }
+
+  function stepOutcome(st) {
+    const words = STEP_WORDS[st.kind === 'write' ? 'write' : 'review'];
+    return words[String(st.outcome)] || '做完了';
   }
 
   // ---- importing: pasted text or files; role files are read directly, anything else the planning AI sorts into jobs -------------
@@ -1477,6 +1612,7 @@
         (w.others ? ' · 另外还有 ' + w.others + ' 条需求在同时做' : '') + (rightOpen ? '' : ' · 点右上角「进度树」看每个模块')));
     renderDelivery(w);
     renderDecisions();
+    renderWorkTeam();
     treeFromCurrent();
     renderDetail();
   }
