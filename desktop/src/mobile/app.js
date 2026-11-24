@@ -19,7 +19,6 @@
   let seenAt = store.get('seenAt', null);
   let open = null;                                // the request shown in the detail page
   const known = new Set(requests.map(r => r.id));
-  const expanded = new Set();
 
   // ---- talking to the computer -------------------------------------------------------------------------------------------
 
@@ -198,7 +197,6 @@
 
   async function openRequest(id) {
     open = id;
-    expanded.clear();
     detail = store.get('detail.' + id, { outline: null, work: null });
     drawnFor = null;
     drawDetail();
@@ -214,6 +212,7 @@
     togglePlan(false);
     toggleMenu(false);
     open = null;
+    if (moduleOpen !== null) { moduleOpen = null; $('module').classList.remove('open'); }
     $('detail').classList.remove('open');
     $('detail').setAttribute('aria-hidden', 'true');
     $('reply').hidden = true;
@@ -237,9 +236,9 @@
   // the steps the pill counts: the work's modules once it started, otherwise the outline's
   function steps() {
     const { outline, work } = detail;
-    if (work) return work.modules.map(m => ({ name: m.name, kind: m.working ? 'turning' : m.state === 'done' ? 'done' : m.state === 'failed' ? 'need'
+    if (work) return work.modules.map(m => ({ index: m.index, name: m.name, kind: m.working ? 'turning' : m.state === 'done' ? 'done' : m.state === 'failed' ? 'need'
       : m.state === 'accepting' ? 'ask' : '', words: m.working ? '正在做' : m.words, done: m.state === 'done', need: m.state === 'failed' }));
-    if (outline) return outline.modules.map(m => ({ name: m.name, kind: '', words: m.criteria.length + ' 条验收标准', done: false, need: false }));
+    if (outline) return outline.modules.map(m => ({ index: m.index, name: m.name, kind: '', words: m.criteria.length + ' 条验收标准', done: false, need: false }));
     return [];
   }
 
@@ -257,10 +256,7 @@
       t.textContent = title;
       c.textContent = list.length ? (work ? done + '/' + list.length : list.length + ' 个模块') : '';
     }
-    $('plan-list').innerHTML = list.length ? list.map(s => '<li class="' + (s.done ? 'is-done' : '') + (s.need ? ' is-need' : '')
-      + '"><span class="ring ' + s.kind + '"></span><span class="t"><div class="n">' + esc(s.name) + '</div>'
-      + (s.done ? '' : '<div class="s">' + esc(s.words) + '</div>') + '</span></li>').join('')
-      : '<li><span class="ring turning"></span><span class="t"><div class="n">正在规划</div></span></li>';
+    $('plan-list').innerHTML = list.length ? stepRows(list) : '<li><span class="ring turning"></span><span class="t"><div class="n">正在规划</div></span></li>';
     for (const [n, li] of [...$('plan-list').children].entries()) li.style.transitionDelay = Math.min(n * 30, 300) + 'ms';
     $('more').classList.toggle('ghost', !live);
 
@@ -270,6 +266,7 @@
     stream.innerHTML = conversation(r);
     fill(stream);
     composerFor();
+    drawModule();
   }
 
   function conversation(r) {
@@ -280,7 +277,7 @@
 
     if (outline) {
       html += '<div class="ai"><p>大纲出来了' + (outline.version > 1 ? '（第 ' + outline.version + ' 版）' : '') + '，一共 ' + outline.modules.length
-        + ' 个模块。</p><p>' + esc(outline.goal) + '</p><ul class="mods">' + outline.modules.map(outlineModule).join('') + '</ul></div>';
+        + ' 个模块。</p><p>' + esc(outline.goal) + '</p>' + (work ? '' : '<ul class="mods">' + outline.modules.map(outlineModule).join('') + '</ul>') + '</div>';
       if (outline.questions.length) html += '<div class="ai"><p>还有几件事想跟你确认：</p>' + outline.questions.map(q => '<p>· ' + esc(q) + '</p>').join('') + '</div>';
       if (outline.running) return html + '<div class="event">正在按你说的修改大纲</div>' + typing();
       if (!outline.approved && !work) {
@@ -296,9 +293,10 @@
 
     html += '<div class="event">开始做了</div>';
     const done = work.modules.filter(m => m.state === 'done').length;
+    html += '<div class="dcard checklist"><div class="q">进度 ' + done + '/' + work.modules.length + '</div><ol class="steps inline">' + stepRows(steps()) + '</ol></div>';
     for (const m of work.modules) {
       if (m.state === 'accepting') html += acceptCard(m);
-      else if (m.state === 'failed') html += card('「' + m.name + '」遇到了问题', m.reason, [['retry:' + m.index, '再试一次', '也可以在下面补一句提示', true]]);
+      else if (m.state === 'failed') html += card('「' + m.name + '」遇到了问题', m.reason, [['retry:' + m.index, '再试一次', '也可以在下面补一句提示', true]], false, 'card-m' + m.index);
     }
     if (work.finished) {
       html += '<div class="ai"><p>' + work.modules.length + ' 个模块全部做完了。</p><p class="muted">'
@@ -319,8 +317,8 @@
   const CHEV = '<svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
   const TICK = '<svg class="tick" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
 
-  function card(question, reason, options, decided = false) {
-    return '<div class="dcard' + (decided ? ' decided' : '') + '"><div class="q">' + esc(question) + '</div>'
+  function card(question, reason, options, decided = false, id = null) {
+    return '<div class="dcard' + (decided ? ' decided' : '') + '"' + (id ? ' id="' + id + '"' : '') + '><div class="q">' + esc(question) + '</div>'
       + (reason ? '<div class="reason">' + esc(reason) + '</div>' : '')
       + options.map(([act, label, consequence, main]) => '<button class="opt' + (main ? ' main' : '') + (decided ? ' chosen' : '') + '" type="button" data-act="' + esc(act) + '">'
         + '<span class="l"><div class="b">' + esc(label) + '</div>' + (consequence ? '<div class="c">' + esc(consequence) + '</div>' : '') + '</span>'
@@ -332,16 +330,95 @@
       + (c.result === true ? '<span class="yes">通过</span>' : c.result === false ? '<span class="no">不对</span>'
         : '<span class="judge"><button class="ok" type="button" data-pass="' + m.index + ':' + c.index + '">通过</button>'
           + '<button type="button" data-fail="' + m.index + ':' + c.index + '">不对</button></span>') + '</div>').join('');
-    return '<div class="dcard"><div class="q">「' + esc(m.name) + '」做好了，按这几条验收一下</div>' + rows + '</div>';
+    return '<div class="dcard" id="card-m' + m.index + '"><div class="q">「' + esc(m.name) + '」做好了，按这几条验收一下</div>' + rows + '</div>';
   }
 
   function outlineModule(m) {
-    const key = 'o' + m.index;
-    return '<li class="' + (expanded.has(key) ? 'open' : '') + '"><button class="head" type="button" data-toggle="' + key + '">'
-      + '<span class="no">' + (m.index + 1) + '</span><span class="name">' + esc(m.name) + '</span>' + CHEV + '</button>'
-      + '<div class="fold"><div><div class="inner"><p>' + esc(m.what) + '</p><ul class="crit">'
-      + m.criteria.map(c => '<li>' + esc(c) + '</li>').join('') + '</ul></div></div></div></li>';
+    return '<li><button class="head" type="button" data-module="' + m.index + '"><span class="no">' + (m.index + 1) + '</span>'
+      + '<span class="name">' + esc(m.name) + '</span>' + CHEV + '</button></li>';
   }
+
+  // the module checklist (the pill's card and the progress card in the conversation): done ones struck through, tap one for its page
+  function stepRows(list) {
+    return list.map(s => '<li class="' + (s.done ? 'is-done' : '') + (s.need ? ' is-need' : '') + '"><button type="button" data-module="' + s.index + '">'
+      + '<span class="ring ' + s.kind + '"></span><span class="t"><div class="n">' + esc(s.name) + '</div>'
+      + (s.done ? '' : '<div class="s">' + esc(s.words) + '</div>') + '</span>' + CHEV + '</button></li>').join('');
+  }
+
+  // ---- one module's page: what it is, how it is checked, who does it, what happened. Read only: decisions stay on the request page.
+
+  const NAMES = { claude: 'Claude', codex: 'ChatGPT', gemini: 'Gemini', kimi: 'Kimi', grok: 'Grok', deepseek: 'DeepSeek', glm: 'GLM' };
+  const KIND = { write: '写代码', review: '检查', act: '操作', check: '核对' };
+  const OUTCOME = { ok: '完成', changes: '要改', failed: '没成功', stopped: '停下了' };
+  const aiName = w => w ? (NAMES[w.provider] || w.provider) + (w.model ? ' · ' + w.model : '') : '';
+  let moduleOpen = null;
+  let skipPop = false;
+
+  function openModule(index) {
+    togglePlan(false);
+    moduleOpen = index;
+    drawModule();
+    $('module').classList.add('open');
+    $('module').setAttribute('aria-hidden', 'false');
+    $('module').scrollTop = 0;
+    history.pushState({ module: index }, '');
+  }
+
+  function closeModule(fromHistory) {
+    if (moduleOpen === null) return;
+    moduleOpen = null;
+    $('module').classList.remove('open');
+    $('module').setAttribute('aria-hidden', 'true');
+    if (!fromHistory) { skipPop = true; history.back(); }   // that back is ours: it must not close the request page too
+  }
+
+  function drawModule() {
+    if (moduleOpen === null) return;
+    const { outline, work } = detail;
+    const w = work && work.modules.find(m => m.index === moduleOpen);
+    const o = outline && outline.modules.find(m => m.index === moduleOpen);
+    const m = w || o;
+    if (!m) return;
+    const total = (work || outline).modules.length;
+    const kind = w ? (w.working ? 'turning' : w.state === 'done' ? 'done' : w.state === 'failed' ? 'need' : w.state === 'accepting' ? 'ask' : '') : '';
+    $('module-icon').className = 'ring ' + kind;
+    $('module-title').textContent = m.name;
+    $('module-count').textContent = (moduleOpen + 1) + '/' + total;
+
+    let html = '<h1 class="mtitle' + (w && w.state === 'done' ? ' struck' : '') + '">' + esc(m.name) + '</h1>'
+      + '<div class="mstate">' + esc(w ? (w.working ? '正在做' : w.words) : '还没开始') + (w && w.round > 1 ? ' · 第 ' + w.round + ' 轮' : '') + '</div>';
+    if (w && (w.state === 'accepting' || w.state === 'failed')) {
+      html += '<button class="go" type="button" data-go="' + w.index + '">' + (w.state === 'accepting' ? '等你验收，回到主页面处理' : '需要你看一下，回到主页面处理') + CHEV + '</button>';
+    }
+    if (w && w.reason) html += '<div class="reason">' + esc(w.reason) + '</div>';
+    html += '<section><h2>做什么</h2><p>' + esc(m.what) + '</p></section>';
+    const crit = w ? w.criteria : o.criteria.map(text => ({ text, result: null }));
+    html += '<section><h2>怎么算做好了</h2><ul class="clist">' + crit.map(c => '<li class="' + (c.result === true ? 'yes' : c.result === false ? 'no' : '') + '">'
+      + '<span class="cm">' + (c.result === true ? '✓' : c.result === false ? '✗' : '') + '</span><span>' + esc(c.text) + '</span></li>').join('') + '</ul></section>';
+    if (w && w.problems.length) html += '<section><h2>检查发现的问题</h2><ul class="plist">' + w.problems.map(p => '<li>' + esc(p) + '</li>').join('') + '</ul></section>';
+    const people = m.who || {};
+    if (people.write || people.review) {
+      html += '<section><h2>由谁来做</h2><div class="who">' + (people.write ? '<div><span>写代码</span><b>' + esc(aiName(people.write)) + '</b></div>' : '')
+        + (people.review ? '<div><span>检查</span><b>' + esc(aiName(people.review)) + '</b></div>' : '') + '</div></section>';
+    }
+    if (m.parts && m.parts.length) html += '<section><h2>组成部分</h2><ul class="plist">' + m.parts.map(p => '<li><b>' + esc(p.name) + '</b> ' + esc(p.what) + '</li>').join('') + '</ul></section>';
+    if (w && w.steps.length) {
+      html += '<section><h2>经过</h2><ol class="steps inline log">' + w.steps.slice().reverse().map(st => '<li class="' + (st.outcome ? 'is-past' : '') + '"><div class="row">'
+        + '<span class="ring ' + (st.outcome ? (st.outcome === 'ok' ? 'done' : st.outcome === 'failed' ? 'need' : '') : 'turning') + '"></span>'
+        + '<span class="t"><div class="n">' + esc((st.role ? st.role : KIND[st.kind] || st.kind) + ' · ' + aiName(st)) + '</div>'
+        + '<div class="s">' + esc(st.outcome ? OUTCOME[st.outcome] || st.outcome : '正在进行') + (st.at ? ' · ' + when(st.at) : '') + '</div>'
+        + (st.summary ? '<p>' + esc(st.summary) + '</p>' : '') + '</span></div></li>').join('') + '</ol></section>';
+    }
+    $('module-body').innerHTML = html;
+  }
+
+  function when(seconds) {
+    const d = new Date(seconds * 1000);
+    const pad = n => String(n).padStart(2, '0');
+    return (d.toDateString() === new Date().toDateString() ? '' : (d.getMonth() + 1) + '月' + d.getDate() + '日 ') + pad(d.getHours()) + ':' + pad(d.getMinutes());
+  }
+
+  $('module-back').addEventListener('click', () => closeModule(false));
 
   // the box at the bottom: there when there is something to say ("想改哪里" before the start, a hint for a module that failed)
   let sayAction = null;
@@ -480,9 +557,11 @@
     if (!t) return;
     const d = t.dataset;
     if (d.open) return openRequest(d.open);
-    if (d.toggle) {
-      expanded.has(d.toggle) ? expanded.delete(d.toggle) : expanded.add(d.toggle);
-      t.parentElement.classList.toggle('open');
+    if (d.module !== undefined) return openModule(Number(d.module));
+    if (d.go !== undefined) {   // back to the request's page, at the card that needs the user
+      closeModule(false);
+      const target = $('card-m' + d.go);
+      if (target) setTimeout(() => target.scrollIntoView({ behavior: 'smooth', block: 'center' }), 380);
       return;
     }
     if (d.act === 'stop') {
@@ -503,7 +582,11 @@
     }
   });
   $('back').addEventListener('click', () => closeRequest(false));
-  window.addEventListener('popstate', () => closeRequest(true));
+  window.addEventListener('popstate', () => {
+    if (skipPop) { skipPop = false; return; }
+    if (moduleOpen !== null) closeModule(true);
+    else closeRequest(true);
+  });
 
   let toastTimer = null;
   function toast(text) {

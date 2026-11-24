@@ -20,11 +20,14 @@ function fakeApp() {
   const outline = {
     goal: '一个手机上也能用的小账本：随手记一笔，月底自动出图表。',
     modules: [
-      { name: '记一笔', what: '输入金额、类别和备注，保存到本机。', criteria: [{ text: '填好金额点保存，列表里马上出现这一笔' }, { text: '金额不是数字时提示' }] },
-      { name: '账本列表', what: '按天分组显示每一笔，可以删除。', criteria: [{ text: '按日期从新到旧排列' }] },
+      { name: '记一笔', what: '输入金额、类别和备注，保存到本机。', criteria: [{ text: '填好金额点保存，列表里马上出现这一笔' }],
+        dispatch: { write: { provider: 'claude', model: 'sonnet' }, review: { provider: 'codex', model: null } },
+        parts: [{ name: 'EntryForm 组件', what: '填一笔的表单' }, { name: 'saveEntry()', what: '保存到本机' }], folder: 'entry' },
+      { name: '账本列表', what: '按天分组显示每一笔，可以删除。', criteria: [{ text: '按日期从新到旧排列' }, { text: '左滑可以删除一笔' }],
+        dispatch: { write: { provider: 'claude', model: 'sonnet' }, review: { provider: 'codex', model: null } } },
       { name: '月底图表', what: '按类别画饼图，按天画折线。', criteria: [{ text: '切换月份图表跟着变' }] },
     ],
-    questions: ['金额要不要支持外币？'],
+    questions: [{ text: '金额要不要支持外币？', options: ['要', '不要'], answer: null }],
   };
   let approved = false;
   let work = null;
@@ -48,13 +51,19 @@ function fakeApp() {
       work = {
         goal: outline.goal, grant: { active: true }, live: true,
         modules: [
-          { index: 0, name: '记一笔', what: outline.modules[0].what, state: 'accepting', plain: '等你验收', criteria: [
-            { index: 1, text: '填好金额点保存，列表里马上出现这一笔', result: null }, { index: 2, text: '金额不是数字时提示', result: null }] },
-          { index: 1, name: '账本列表', what: outline.modules[1].what, state: 'waiting', plain: '还没开始', working: true, criteria: [] },
-          { index: 2, name: '月底图表', what: outline.modules[2].what, state: 'waiting', plain: '还没开始', criteria: [] },
+          { index: 0, name: '记一笔', what: outline.modules[0].what, state: 'done', plain: '已完成', round: 1,
+            dispatch: { write: { provider: 'claude', model: 'sonnet' }, review: { provider: 'codex', model: null } },
+            planned: outline.modules[0].parts, criteria: [{ index: 1, text: '填好金额点保存，列表里马上出现这一笔', result: true, decided_by: 'user' }],
+            steps: [
+              { step_no: 1, kind: 'write', provider: 'claude', model: 'sonnet', started_at: 1795000000, finished_at: 1795000300, outcome: 'ok', summary: '写好了记账表单和保存功能。' },
+              { step_no: 2, kind: 'review', provider: 'codex', model: null, started_at: 1795000310, finished_at: 1795000500, outcome: 'ok', summary: '检查通过：保存后列表立即刷新。' },
+            ] },
+          { index: 1, name: '账本列表', what: outline.modules[1].what, state: 'accepting', plain: '等你验收', criteria: [
+            { index: 1, text: '按日期从新到旧排列', result: null }, { index: 2, text: '左滑可以删除一笔', result: null }] },
+          { index: 2, name: '月底图表', what: outline.modules[2].what, state: 'waiting', plain: '还没开始', working: true, criteria: [] },
         ],
       };
-      requests[0].work = { done: 0, total: 3, finished: false, applied: false };
+      requests[0].work = { done: 1, total: 3, finished: false, applied: false };
       return { approved: true };
     },
     workState: async id => (id === 'r1' && work ? { ...work, live: work.live } : null),
@@ -106,9 +115,17 @@ async function main() {
       await page.locator('#detail.open').waitFor();
       await page.locator('.dcard .q', { hasText: '按第 2 版大纲开工？' }).waitFor();
       if (scheme === 'light') assert.equal((await page.locator('#pill-count').textContent()).trim(), '3 个模块');
-      await page.locator('.mods .head', { hasText: '记一笔' }).click();
-      await page.locator('.mods li.open').waitFor();
+      assert.ok(!(await page.locator('#stream').textContent()).includes('[object'), 'questions read as words');
       await snap('2-outline');
+      // a module opens its own page (read only), like a thread in a Claude app project
+      await page.locator(scheme === 'light' ? '.mods .head' : '.checklist button', { hasText: '记一笔' }).click();
+      await page.locator('#module.open').waitFor();
+      await page.locator('#module-body .who', { hasText: 'Claude · sonnet' }).waitFor();
+      assert.match(await page.locator('#module-body').textContent(), /EntryForm 组件/);
+      assert.equal(await page.locator('#module-body button.opt, #module-body .judge').count(), 0, 'no decisions on a module page');
+      await snap('2b-module');
+      await page.click('#module-back');
+      await page.waitForFunction(() => !document.querySelector('#module').classList.contains('open'));
 
       await page.click('#pill');
       await page.locator('#plan.show').waitFor();
@@ -129,22 +146,34 @@ async function main() {
         await page.click('#confirm-yes');
         await page.locator('.dcard .q', { hasText: '做好了，按这几条验收一下' }).waitFor();
         assert.deepEqual(app.log.find(l => l[0] === 'approve'), ['approve', 'r1', 2]);
-        assert.equal((await page.locator('#pill-count').textContent()).trim(), '0/3');
+        assert.equal((await page.locator('#pill-count').textContent()).trim(), '1/3');
+        assert.equal(await page.locator('.checklist li.is-done').count(), 1, 'done modules are struck through');
 
         await page.locator('.judge .ok').first().click();
         await page.locator('.crow .yes').first().waitFor();
         await page.locator('.judge button', { hasText: '不对' }).first().click();
         await page.locator('#confirm.show').waitFor();
-        await page.fill('#confirm-note', '输入字母没有提示');
+        await page.fill('#confirm-note', '左滑没反应');
         await page.click('#confirm-yes');
         await page.locator('.crow .no').first().waitFor();
-        assert.deepEqual(app.log.filter(l => l[0] === 'decide'), [['decide', 0, 1, true, null], ['decide', 0, 2, false, '输入字母没有提示']]);
+        assert.deepEqual(app.log.filter(l => l[0] === 'decide'), [['decide', 1, 1, true, null], ['decide', 1, 2, false, '左滑没反应']]);
       }
       await snap('5-work');
       await page.click('#pill');
       await page.locator('#plan.show').waitFor();
       await snap('6-plan-work');
-      await page.click('#plan-close');
+      // from the pill's card into a done module: what happened, step by step
+      await page.locator('#plan-list button', { hasText: '记一笔' }).click();
+      await page.locator('#module.open').waitFor();
+      await page.locator('#module-body .log li', { hasText: '检查通过' }).waitFor();
+      await snap('8-module-done');
+      await page.click('#module-back');
+      await page.waitForFunction(() => !document.querySelector('#module').classList.contains('open'));
+      // a module that waits for the user sends them back to the card on the request's page
+      await page.locator('.checklist button', { hasText: '账本列表' }).click();
+      await page.locator('#module .go').waitFor();
+      await page.click('#module .go');
+      await page.waitForFunction(() => !document.querySelector('#module').classList.contains('open'));
 
       // the computer goes away: the page keeps what it last saw and says so
       if (scheme === 'light') {

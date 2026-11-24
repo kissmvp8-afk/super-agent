@@ -88,6 +88,9 @@ function requestView(item) {
   return { id: String(item.id), text: String(item.text || '').slice(0, 2000), stage, words, done: work ? work.done : 0, total: work ? work.total : 0 };
 }
 
+const who = d => (d && typeof d.provider === 'string' ? { provider: d.provider, model: typeof d.model === 'string' ? d.model : null } : null);
+const parts = list => (list || []).slice(0, 20).map(p => ({ name: String(p.name || ''), what: String(p.what || '') }));
+
 function outlineView(state) {
   if (!state || !state.latest) return null;
   const o = state.latest.outline || {};
@@ -96,8 +99,10 @@ function outlineView(state) {
     modules: (o.modules || []).map((m, i) => ({
       index: i, name: String(m.name || ''), what: String(m.what || ''),
       criteria: (m.criteria || []).map(c => String(c.text || '')),
+      who: { write: who(m.dispatch && m.dispatch.write), review: who(m.dispatch && m.dispatch.review) },
+      parts: parts(m.parts), reuse: (m.reuse || []).slice(0, 10).map(r => String(r.name || '')).filter(Boolean),
     })),
-    questions: (o.questions || []).map(String).slice(0, 10),
+    questions: (o.questions || []).map(q => String(typeof q === 'string' ? q : (q && q.text) || '')).filter(Boolean).slice(0, 10),
   };
 }
 
@@ -113,6 +118,12 @@ function workView(state) {
       problems: (m.problems || []).map(p => String(typeof p === 'string' ? p : (p && (p.text || p.problem)) || '')).filter(Boolean).slice(0, 10),
       criteria: (m.criteria || []).map(c => ({ index: c.index, text: String(c.text || ''), result: c.result === undefined ? null : c.result,
         decidedBy: c.decided_by || null })),
+      who: { write: who(m.dispatch && m.dispatch.write), review: who(m.dispatch && m.dispatch.review) }, round: m.round || 0,
+      parts: parts(m.planned),
+      steps: (m.steps || []).slice(-12).map(st => ({ kind: st.kind === 'review' ? 'review' : st.extra || 'write', role: st.role ? String(st.role) : null,
+        provider: typeof st.provider === 'string' ? st.provider : null, model: typeof st.model === 'string' ? st.model : null,
+        outcome: st.outcome || null, summary: st.summary ? String(st.summary).slice(0, 400) : null,
+        at: st.finished_at || st.started_at || null })),
     })),
   };
 }

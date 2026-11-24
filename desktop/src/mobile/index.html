@@ -68,6 +68,16 @@
     </form>
   </section>
 
+  <!-- one module: read only, like opening a thread in a Claude app project; every decision stays on the request's page -->
+  <section id="module" class="thread module-page" aria-hidden="true">
+    <header class="tbar">
+      <button id="module-back" class="round" type="button" aria-label="返回"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <div class="pill-top static"><span id="module-icon" class="ring"></span><span id="module-title" class="pill-title"></span><span id="module-count" class="pill-count"></span></div>
+      <span class="round ghost" aria-hidden="true"></span>
+    </header>
+    <div id="module-body" class="stream mdetail"></div>
+  </section>
+
   <!-- confirm -->
   <div id="veil" class="veil" hidden></div>
   <section id="confirm" class="confirm" role="dialog" aria-modal="true" aria-labelledby="confirm-title" hidden>

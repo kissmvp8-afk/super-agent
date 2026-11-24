@@ -158,7 +158,8 @@ test('the phone sees a slim view: the project name, never its folder', async () 
     assert.deepEqual(list.json, [{ id: 'r1', text: '做一个记账小工具', stage: 'outline', words: '大纲等你确认', done: 0, total: 0 }]);
     const outline = await t.call('POST', '/api/outline', { body: { request: 'r1' }, token });
     assert.equal(outline.json.version, 2);
-    assert.deepEqual(outline.json.modules, [{ index: 0, name: '录入', what: '记一笔', criteria: ['能记一笔'] }]);
+    assert.deepEqual(outline.json.modules, [{ index: 0, name: '录入', what: '记一笔', criteria: ['能记一笔'],
+      who: { write: null, review: null }, parts: [], reuse: [] }]);
     assert.ok(!outline.text.includes('entry'), 'no folders');
   } finally {
     await t.cleanup();
