@@ -47,6 +47,7 @@
         还没有连接 AI 助手。<button id="connect-now" class="link">去连接</button>
       </div>
       <div id="status-note" class="note"></div>
+      <div id="team-card" class="team-card" hidden aria-label="你的团队"></div>
       <ol id="messages" class="messages" aria-live="polite"></ol>
       <div id="empty" class="empty" hidden>
         <p>用大白话说说你想做的东西就行，比如：</p>
@@ -89,6 +90,7 @@
         <div id="work-status" class="card work-status"></div>
         <pre id="work-log" class="log" hidden></pre>
         <div id="decisions" class="decisions" hidden></div>
+        <div id="work-team" class="card work-team" hidden aria-label="团队分工"></div>
         <div id="module-detail" class="card detail" hidden></div>
         <button id="outline-toggle" class="link">查看确认的大纲全文</button>
       </div>
@@ -180,21 +182,20 @@
       <h3>③ 谁来做规划</h3>
       <p class="muted">做规划的 AI 会把每个模块分给你已连接的 AI 和合适的模型，写在大纲里，你在大纲里可以改。标了“推荐”的是我们根据近期公开排名给的建议。</p>
       <ul id="role-list" class="role-list"></ul>
-      <label id="plan-role" class="plan-role" hidden><span class="label">规划时按哪个角色</span><select id="plan-role-select"></select></label>
     </section>
 
     <section id="custom-roles-step" class="step" hidden>
-      <h3>④ 你的角色（可选）</h3>
-      <p class="muted">写下你希望 AI 怎么做，比如“页面要符合无障碍标准”“检查时重点看安全”。做规划的 AI 会按每个模块的内容挑合适的角色，写在大纲里，你可以改。角色只是额外要求，改不了软件的规则：只改自己模块的文件夹、检查时不改文件、开工要你同意。不导入也能直接用：做规划的 AI 会自己分配，写代码和检查用内置的通用要求。</p>
-      <ul id="custom-role-list" class="custom-role-list"></ul>
+      <h3>④ 你的团队（可选）</h3>
+      <p class="muted">每个模块本来就有两个岗位：写代码、检查，用内置的要求，不导入也能直接用。想让 AI 按你的习惯做，就把你的提示词导入进来，会自动放到合适的岗位上。</p>
+      <div id="team-flow" class="team-flow" aria-label="每个模块怎么走"></div>
+      <div id="role-detail" class="role-detail" hidden></div>
       <div id="custom-role-form" class="card form" hidden></div>
-      <div class="custom-role-actions">
-        <button id="custom-role-new" class="secondary small">＋ 新建角色</button>
-        <button id="custom-role-import" class="secondary small">从文件导入</button>
-        <button id="custom-role-public" class="secondary small">从公共库找角色</button>
-        <button id="team-import" class="secondary small">导入一整套 AI 助手提示词</button>
-      </div>
       <div id="team-box" class="card form team-box" hidden></div>
+      <div id="custom-role-actions" class="custom-role-actions">
+        <button id="team-import" class="primary small">导入角色…</button>
+        <button id="custom-role-new" class="link">自己写一个</button>
+        <button id="custom-role-public" class="link">从公共库找</button>
+      </div>
       <div id="public-roles" class="public-roles" hidden></div>
       <p id="custom-role-error" class="error" role="alert"></p>
     </section>
@@ -229,6 +230,7 @@
 
   <script src="../../node_modules/@xterm/xterm/lib/xterm.js"></script>
   <script src="../../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
+  <script src="mascots.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

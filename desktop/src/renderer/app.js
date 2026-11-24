@@ -24,9 +24,8 @@
     work: $('work'), workClosing: $('work-closing'), workStatus: $('work-status'), workLog: $('work-log'), tree: $('tree'),
     detail: $('module-detail'), outlineToggle: $('outline-toggle'),
     techBox: $('tech-box'), techToggle: $('tech-toggle'), techBody: $('tech-body'),
-    planRole: $('plan-role'), planRoleSelect: $('plan-role-select'), customStep: $('custom-roles-step'),
-    customList: $('custom-role-list'), customForm: $('custom-role-form'), customNew: $('custom-role-new'),
-    customImport: $('custom-role-import'), customError: $('custom-role-error'), customPublic: $('custom-role-public'),
+    teamCard: $('team-card'), workTeam: $('work-team'), customStep: $('custom-roles-step'), teamFlow: $('team-flow'), roleDetail: $('role-detail'), customActions: $('custom-role-actions'),
+    customForm: $('custom-role-form'), customNew: $('custom-role-new'), customError: $('custom-role-error'), customPublic: $('custom-role-public'),
     publicRoles: $('public-roles'), teamImport: $('team-import'), teamBox: $('team-box'),
     projectsChoose: $('projects-choose'), projectsList: $('projects-list'), projectsEmpty: $('projects-empty'), projectsError: $('projects-error'),
     sideLeft: $('side-left'), sideRight: $('side-right'), leftToggle: $('left-toggle'), leftClose: $('left-close'),
@@ -115,6 +114,7 @@
   }
 
   function renderMain() {
+    renderTeamCard();
     glide(ui.welcome, !state.project);
     glide(ui.chat, Boolean(state.project) && !current);
     glide(ui.outline, Boolean(state.project) && Boolean(current));
@@ -495,6 +495,19 @@
     renderRings();
   }
 
+  // The AI's own little figure, seen from the front, sits in the corner of its card (the pixel-comic drawer); it blinks and
+  // waves while the pointer rests on the card.
+  function helperFace(p) {
+    const face = el('span', 'helper-face bird');
+    face.style.setProperty('--bird', AI_COLOURS[p.id] || 'var(--muted)');
+    face.append(window.Mascots.picture(p.id, 'front') || birdPicture());
+    return face;
+  }
+  ui.list.addEventListener('pointerover', event => { const li = event.target.closest && event.target.closest('.helper'); if (li) li.querySelector('.helper-face')?.classList.add('active'); });
+  ui.list.addEventListener('pointerout', event => {
+    const li = event.target.closest && event.target.closest('.helper');
+    if (li && !li.contains(event.relatedTarget)) li.querySelector('.helper-face')?.classList.remove('active');
+  });
   function renderHelpers() {
     const list = chosen();
     show(ui.connectStep, list.length > 0);
@@ -502,8 +515,9 @@
     show(ui.npmMissing, Boolean(detected) && !detected.npm && detected.providers.some(d => (!d.installed || d.outdated) && npmFor(d.id)));
     ui.list.replaceChildren(...list.map(p => {
       const s = statusOf(p);
-      const li = el('li', 'helper');
+      const li = el('li', 'helper' + (p.ready ? ' ready' : ''));
       li.dataset.id = p.id;
+      li.append(helperFace(p));
       const d = detected && detected.providers.find(x => x.id === p.id);
       if (d && d.version) { li.dataset.version = d.version; li.title = p.name + ' ' + d.version; }
       const blocked = Boolean(detected) && !detected.npm && p.needsNpm !== false;
@@ -640,102 +654,307 @@
     renderCustomRoles();
   }
 
-  // ---- ④ the user's own roles (desktop/src/custom-roles.js) -----------------------------------------------------------------
-  const STEP_NAMES = { plan: '做规划', write: '写代码', review: '检查代码', act: '额外·动手', check: '额外·检查' };
-  let team = null;   // importing a team: {text} while writing, {busy}, or {drafts, by} to confirm
+  // ---- ④ your team: the user's own roles (desktop/src/custom-roles.js, docs/desktop-roles.md) -------------------------------------
+  // One picture of how a module goes (做规划 → 写代码 → 写完后补充 → 检查代码 → 再查一遍), with the user's roles as chips on the
+  // jobs they are for. Without any role the two built-in jobs are still there, with the built-in requirements. One way in (导入角色…),
+  // and one way to say where a role goes (the same row of job chips when importing, writing or changing a role).
+  const STEP_NAMES = { plan: '做规划', write: '写代码', review: '检查代码', act: '写完后补充', check: '再查一遍' };
+  const FLOW = ['plan', 'write', 'act', 'review', 'check'];
+  const STEP_HINTS = { act: '写完代码后接手，会改这个模块的文件', check: '和检查一起只读检查，有问题就退回重写' };
+  let team = null;      // importing: {text} while writing, {busy}, or {drafts, by} to confirm
+  let openRole = null;  // the role whose card is open under the picture
 
   function aiWords(job) {
     return job ? nameOf(job.provider) + '（' + (job.model === null ? '默认模型' : job.model) + '）' : '由做规划的 AI 分配';
   }
 
-  function renderCustomRoles() {
-    show(ui.customStep, chosen().length > 0);
-    const planners = state.customRoles.filter(r => r.steps.includes('plan'));
-    show(ui.planRole, planners.length > 0);
-    ui.planRoleSelect.replaceChildren(new Option('不用角色', ''), ...planners.map(r => new Option(r.name, r.id, false, r.id === state.planRole)));
-    ui.customList.replaceChildren(...state.customRoles.map(r => {
-      const li = el('li', 'custom-role');
-      li.dataset.role = r.id;
-      const head = el('div', 'custom-role-head');
-      head.append(el('span', 'name', r.name), ...r.steps.map(step => el('span', 'pill role-step', STEP_NAMES[step])));
-      const actions = el('div', 'actions');
-      actions.append(link('改', () => { roleDraft = { draft: { ...r }, replaces: r.id }; renderCustomRoles(); }),
-        link('导出', () => customAction(() => api.exportRole(r.id))),
-        link('分享', () => shareRole(r.id)),
-        link('删除', () => customAction(async () => { state = await api.removeRole(r.id); })));
-      li.append(head, el('div', 'sub', r.summary), el('div', 'note', '谁来做：' + aiWords(r.ai)), actions);
-      if (roleShares.has(r.id)) li.append(roleShareBox(r.id));
-      return li;
-    }));
-    if (!state.customRoles.length) ui.customList.replaceChildren(el('li', 'muted', '还没有角色。'));
-    show(ui.customForm, Boolean(roleDraft));
-    ui.customForm.replaceChildren(...(roleDraft ? [roleForm(roleDraft.draft, roleDraft.replaces)] : []));
-    show(ui.publicRoles, Boolean(publicRoles));
-    if (publicRoles) ui.publicRoles.replaceChildren(...publicRoleList());
-    show(ui.teamBox, Boolean(team));
-    if (team) ui.teamBox.replaceChildren(...teamParts());
+  // The job chips: 做规划 / 写代码 / 检查代码 can go together; 写完后补充 and 再查一遍 are a job of their own (only that one).
+  function stepPicker(steps, onChange) {
+    const row = el('div', 'step-pick');
+    row.setAttribute('role', 'group');
+    const draw = () => {
+      for (const chip of row.children) chip.setAttribute('aria-pressed', String(steps.includes(chip.dataset.step)));
+    };
+    for (const step of FLOW) {
+      const chip = el('button', 'step-chip' + (STEP_HINTS[step] ? ' extra' : ''), STEP_NAMES[step]);
+      chip.type = 'button';
+      chip.dataset.step = step;
+      if (STEP_HINTS[step]) chip.title = STEP_HINTS[step];
+      chip.addEventListener('click', () => {
+        const on = steps.includes(step);
+        const next = on ? steps.filter(s => s !== step) : STEP_HINTS[step] ? [step] : steps.filter(s => !STEP_HINTS[s]).concat(step);
+        steps.splice(0, steps.length, ...FLOW.filter(s => next.includes(s)));
+        draw();
+        onChange(steps);
+      });
+      row.append(chip);
+    }
+    draw();
+    return row;
   }
 
-  // ---- importing a whole team of agent prompts ----------------------------------------------------------------------------------
-  const SLOTS = [['plan', '做规划'], ['write', '写代码'], ['review', '检查代码'], ['act', '新岗位·动手（写完代码后接手，会改文件）'],
-    ['check', '新岗位·检查（和检查员一起只读检查）'], ['', '不导入']];
+  function renderCustomRoles() {
+    show(ui.customStep, chosen().length > 0);
+    const roles = state.customRoles;
+    if (openRole && !roles.some(r => r.id === openRole)) openRole = null;
+    ui.teamFlow.replaceChildren(...FLOW.filter(step => !STEP_HINTS[step] || roles.some(r => r.steps.includes(step))).map((step, i) => {
+      const station = el('div', 'station' + (STEP_HINTS[step] ? ' extra' : ''));
+      station.dataset.step = step;
+      if (i) station.append(el('span', 'flow-arrow', '→'));
+      const body = el('div', 'station-body');
+      body.append(el('div', 'station-name', STEP_NAMES[step]));
+      const here = roles.filter(r => r.steps.includes(step));
+      if (!here.length) body.append(el('div', 'station-default', step === 'plan' ? 'AI 自己判断' : '内置要求'));
+      for (const r of here) {
+        const used = step === 'plan' && state.planRole === r.id;
+        const chip = el('button', 'role-chip' + (openRole === r.id ? ' open' : '') + (step === 'plan' && !used ? ' idle' : ''), r.name);
+        chip.type = 'button';
+        chip.dataset.role = r.id;
+        chip.setAttribute('aria-expanded', String(openRole === r.id));
+        if (used) chip.append(el('span', 'chip-mark', '在用'));
+        chip.addEventListener('click', () => { openRole = openRole === r.id ? null : r.id; roleDraft = null; renderCustomRoles(); });
+        body.append(chip);
+      }
+      station.append(body);
+      return station;
+    }));
+    const role = roles.find(r => r.id === openRole);
+    const card = Boolean(role) && !roleDraft && !team;   // one thing open at a time
+    show(ui.roleDetail, card);
+    ui.roleDetail.replaceChildren(...(card ? [roleCard(role)] : []));
+    show(ui.customForm, Boolean(roleDraft));
+    ui.customForm.replaceChildren(...(roleDraft ? [roleForm(roleDraft.draft, roleDraft.replaces)] : []));
+    show(ui.teamBox, Boolean(team));
+    if (team) ui.teamBox.replaceChildren(...teamParts());
+    show(ui.customActions, !team && !roleDraft);
+    show(ui.publicRoles, Boolean(publicRoles));
+    if (publicRoles) ui.publicRoles.replaceChildren(...publicRoleList());
+  }
 
+  // One role, opened from its chip: what it is, and what can be done with it.
+  function roleCard(r) {
+    const card = el('div', 'custom-role');
+    card.dataset.role = r.id;
+    const head = el('div', 'custom-role-head');
+    head.append(el('span', 'name', r.name), ...r.steps.map(step => el('span', 'pill role-step', STEP_NAMES[step])));
+    const prompt = document.createElement('details');
+    prompt.append(el('summary', null, '看看要求'), el('pre', 'tech-text', r.prompt));
+    card.append(head, el('div', 'sub', r.summary));
+    if (r.steps.includes('plan')) {
+      const used = state.planRole === r.id;
+      const row = el('div', 'plan-use');
+      row.append(el('span', 'note', used ? '规划时按它的要求来做。' : '现在规划时没用它。'),
+        link(used ? '规划时不用它' : '规划时用它', () => customAction(async () => { state = await api.setPlanRole(used ? null : r.id); })));
+      card.append(row);
+    }
+    if (r.ai) card.append(el('div', 'note', '固定由 ' + aiWords(r.ai) + ' 来做'));
+    const actions = el('div', 'actions');
+    actions.append(link('改', () => { roleDraft = { draft: { ...r, steps: [...r.steps] }, replaces: r.id }; renderCustomRoles(); }),
+      link('导出', () => customAction(() => api.exportRole(r.id))),
+      link('分享', () => shareRole(r.id)),
+      link('删除', () => customAction(async () => { state = await api.removeRole(r.id); })));
+    card.append(prompt, actions);
+    if (roleShares.has(r.id)) card.append(roleShareBox(r.id));
+    return card;
+  }
+
+  // ---- the team as a picture, outside the drawer --------------------------------------------------------------------------------
+  // What each job does when no role is given (the app's built-in requirements), in the user's words.
+  const BUILT_IN = { plan: '把需求拆成模块，写清每个模块怎么算做好', write: '按大纲写这个模块', review: '逐条对照验收标准检查，有问题就退回重写' };
+  let teamFolded = remembered('team.folded', false);
+
+  // The main conversation: who is on the team and what each one is for, along the way a module goes. Shown once the user has a role.
+  function renderTeamCard() {
+    const roles = state.customRoles || [];
+    show(ui.teamCard, Boolean(state.project) && roles.length > 0);
+    if (!roles.length) return;
+    const head = el('div', 'team-card-head');
+    const fold = link(teamFolded ? '展开' : '收起', () => { teamFolded = !teamFolded; remember('team.folded', teamFolded); renderTeamCard(); });
+    head.append(el('span', 'team-card-title', '你的团队'),
+      el('span', 'note', teamFolded ? roles.map(r => r.name).join('、') : '每个模块按这个顺序走，你的角色在对应的岗位上做事'),
+      fold, link('管理', () => openHelpers().then(() => ui.customStep.scrollIntoView({ block: 'start', behavior: 'smooth' }))));
+    ui.teamCard.classList.toggle('folded', teamFolded);
+    if (teamFolded) { ui.teamCard.replaceChildren(head); return; }
+    const flow = el('div', 'team-map');
+    FLOW.filter(step => !STEP_HINTS[step] || roles.some(r => r.steps.includes(step))).forEach((step, i) => {
+      if (i) flow.append(el('span', 'map-arrow', '→'));
+      const col = el('div', 'map-station' + (STEP_HINTS[step] ? ' extra' : ''));
+      col.dataset.step = step;
+      col.append(el('div', 'map-step', STEP_NAMES[step]));
+      const here = roles.filter(r => r.steps.includes(step) && (step !== 'plan' || state.planRole === r.id));
+      if (!here.length) {
+        const builtIn = el('div', 'member builtin');
+        builtIn.append(el('div', 'member-name', '内置'), el('div', 'member-duty', BUILT_IN[step]));
+        col.append(builtIn);
+      }
+      for (const r of here) {
+        const card = el('div', 'member');
+        card.dataset.role = r.id;
+        card.append(el('div', 'member-name', r.name), el('div', 'member-duty', r.summary),
+          el('div', 'member-who', r.ai ? '固定由 ' + aiWords(r.ai) + ' 做' : step === 'plan' ? '由做规划的 AI 照着做' : '做规划时分给合适的 AI'));
+        col.append(card);
+      }
+      flow.append(col);
+    });
+    ui.teamCard.replaceChildren(head, flow);
+  }
+
+  // A request's page: which job each module goes through, who does it (role or built-in, and which AI), how many times it was
+  // called and how the last call went. A click on a role lights up the modules it works in.
+  let teamFocus = null;   // a role name
+  function renderWorkTeam() {
+    const w = workState;
+    const outlineRoles = (outlineState && outlineState.latest && outlineState.latest.outline && outlineState.latest.outline.roles) || [];
+    const runs = w.runs || (w.running ? [w.running] : []);
+    const used = new Map();   // role name -> {summary, modules:Set, calls}
+    const rows = w.modules.map(m => {
+      const jobs = [];
+      const steps = m.steps || [];
+      const add = (step, role, job, mine) => {
+        const last = mine[mine.length - 1];
+        const running = runs.some(r => r.module === m.index && r.provider === job.provider && (r.kind === 'write') === (step === 'write' || step === 'act'))
+          && last && last.outcome === null;
+        jobs.push({ step, role, job, calls: mine.length, last, running });
+        if (role) {
+          const entry = used.get(role) || { modules: new Set(), calls: 0 };
+          entry.modules.add(m.index);
+          entry.calls += mine.length;
+          used.set(role, entry);
+        }
+      };
+      add('write', m.roles && m.roles.write, m.dispatch.write, steps.filter(st => st.kind === 'write' && !st.extra));
+      for (const x of (m.extras || []).filter(x => x.kind === 'act')) add('act', x.name, x, steps.filter(st => st.role === x.name));
+      add('review', m.roles && m.roles.review, m.dispatch.review, steps.filter(st => st.kind !== 'write' && !st.extra));
+      for (const x of (m.extras || []).filter(x => x.kind === 'check')) add('check', x.name, x, steps.filter(st => st.role === x.name));
+      return { m, jobs };
+    });
+    if (teamFocus && !used.has(teamFocus)) teamFocus = null;
+    const head = el('div', 'work-team-head');
+    head.append(el('div', 'tag', '团队分工'), el('span', 'note', used.size ? '点一个角色，看它在哪些模块里做事' : '这次没有用你的角色，每个模块用内置的要求'));
+    const legend = el('div', 'team-legend');
+    for (const [name, info] of used) {
+      const copy = outlineRoles.find(r => r.name === name) || (state.customRoles || []).find(r => r.name === name);
+      const chip = el('button', 'role-chip' + (teamFocus === name ? ' open' : ''), name);
+      chip.type = 'button';
+      chip.dataset.role = name;
+      chip.setAttribute('aria-pressed', String(teamFocus === name));
+      chip.append(el('span', 'chip-mark-plain', info.modules.size + ' 个模块 · 调用 ' + info.calls + ' 次'));
+      if (copy) chip.title = copy.summary;
+      chip.addEventListener('click', () => { teamFocus = teamFocus === name ? null : name; renderWorkTeam(); });
+      legend.append(chip);
+    }
+    const focus = teamFocus && (outlineRoles.find(r => r.name === teamFocus) || (state.customRoles || []).find(r => r.name === teamFocus));
+    // A grid: one row per module, one column per job any module has, in the order a module goes through them.
+    const columns = FLOW.filter(step => step !== 'plan' && rows.some(r => r.jobs.some(j => j.step === step)));
+    const grid = el('div', 'work-team-grid' + (teamFocus ? ' focusing' : ''));
+    grid.style.setProperty('--cols', String(columns.length));
+    grid.append(el('div', 'grid-corner'), ...columns.map((step, i) => el('div', 'grid-step' + (STEP_HINTS[step] ? ' extra' : ''),
+      (i ? '→ ' : '') + STEP_NAMES[step])));
+    for (const { m, jobs } of rows) {
+      const lit = teamFocus && jobs.some(j => j.role === teamFocus);
+      const label = el('button', 'team-row-name' + (lit ? ' lit' : ''), '模块 ' + (m.index + 1) + ' ' + m.name);
+      label.type = 'button';
+      label.dataset.index = String(m.index);
+      label.addEventListener('click', () => { selected = m.index; userChose = true; renderDetail(); ui.detail.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); });
+      grid.append(label);
+      for (const step of columns) {
+        const cell = el('div', 'team-cell' + (lit ? ' lit' : ''));
+        cell.dataset.index = String(m.index);
+        cell.dataset.step = step;
+        const here = jobs.filter(j => j.step === step);
+        if (!here.length) cell.append(el('span', 'team-none', '—'));
+        for (const j of here) {
+          const box = el('div', 'team-job' + (j.role ? ' has-role' : '') + (j.running ? ' running' : '') + (teamFocus && j.role === teamFocus ? ' lit' : ''));
+          box.style.setProperty('--bird', AI_COLOURS[j.job.provider] || 'var(--muted)');
+          box.title = STEP_NAMES[step] + '：' + (j.role ? '角色「' + j.role + '」' : '内置要求') + '，' + nameOf(j.job.provider) + ' · ' + modelLabel(j.job.provider, j.job.model);
+          const face = el('span', 'team-face');
+          face.append(mascotPicture(j.job.provider) || birdPicture());
+          const words = el('div', 'team-job-words');
+          words.append(el('div', 'team-job-what', j.role || '内置'),
+            el('div', 'team-job-who', (nameOf(j.job.provider) || j.job.provider).replace(/（.*）/, '') + ' · ' + modelLabel(j.job.provider, j.job.model).split(' · ')[0]),
+            el('div', 'team-job-calls', j.running ? '正在做……' : j.calls ? j.calls + ' 次 · ' + stepOutcome(j.last) : '还没轮到'));
+          box.append(face, words);
+          cell.append(box);
+        }
+        grid.append(cell);
+      }
+    }
+    const parts = [head];
+    if (used.size) parts.push(legend);
+    if (focus) parts.push(el('div', 'team-focus-duty', '「' + focus.name + '」的职责：' + focus.summary));
+    parts.push(grid);
+    show(ui.workTeam, true);
+    ui.workTeam.replaceChildren(...parts);
+  }
+
+  function stepOutcome(st) {
+    const words = STEP_WORDS[st.kind === 'write' ? 'write' : 'review'];
+    return words[String(st.outcome)] || '做完了';
+  }
+
+  // ---- importing: pasted text or files; role files are read directly, anything else the planning AI sorts into jobs -------------
   function teamParts() {
-    if (team.busy) return [el('div', 'note', '正在请做规划的 AI 读你的提示词，拆成一个个角色……通常一两分钟。')];
+    if (team.busy) return [el('div', 'note', '正在请做规划的 AI 读你的提示词，放到合适的岗位上……通常一两分钟。')];
     if (!team.drafts) {
       const text = document.createElement('textarea');
-      text.rows = 8;
+      text.rows = 7;
       text.maxLength = 60000;
-      text.placeholder = '把你给 AI 助手写的提示词粘贴在这里（可以是好几个角色写在一起），或者点“选择文件”。';
+      text.placeholder = '把你给 AI 写的提示词粘贴在这里，一段或一整套都行。也可以直接选文件。';
       text.value = team.text || '';
-      text.addEventListener('input', () => { team.text = text.value; });
       const run = async pasted => {
         team = { busy: true };
         renderCustomRoles();
         try {
           const result = await api.importTeam(pasted);
-          team = result ? { drafts: result.roles.map(d => ({ ...d, slot: d.steps[0], open: false })), by: result.by } : null;
+          team = result ? { drafts: result.roles.map(d => ({ ...d, steps: [...d.steps] })), by: result.by } : { text: pasted || '' };
+          if (team.drafts && !team.drafts.length) { team = { text: pasted || '' }; ui.customError.textContent = '没有从里面读出角色。'; }
         } catch (error) { team = { text: pasted || '' }; ui.customError.textContent = plainError(error); }
         renderCustomRoles();
       };
+      const go = button('整理', 'primary small', () => run(text.value), !text.value.trim());
+      text.addEventListener('input', () => { team.text = text.value; go.disabled = !text.value.trim(); });
       const row = el('div', 'actions');
-      row.append(button('取消', 'secondary small', () => { team = null; renderCustomRoles(); }),
-        button('选择文件…', 'secondary small', () => run(null)),
-        button('交给 AI 整理', 'primary small', () => run(text.value), false));
-      return [el('div', 'tag', '导入一整套 AI 助手提示词'),
-        el('p', 'muted', 'AI 会把它拆成一个个角色，对应到做规划、写代码、检查代码上；对应不上的会变成新岗位。你看过、改好再保存。'), text, row];
+      row.append(button('取消', 'secondary small', () => { team = null; ui.customError.textContent = ''; renderCustomRoles(); }),
+        button('选择文件…', 'secondary small', () => run(null)), go);
+      return [el('div', 'tag', '导入角色'), text, row];
     }
-    const out = [el('div', 'tag', team.by + ' 拆出了 ' + team.drafts.length + ' 个角色，请确认每个放在哪个岗位')];
+    const count = () => team.drafts.filter(d => d.steps.length).length;
+    const save = button('', 'primary small', () => customAction(async () => {
+      for (const d of team.drafts.filter(x => x.steps.length && !x.saved)) {
+        const result = await api.saveRole({ name: d.name, summary: d.summary, prompt: d.prompt, steps: d.steps, ai: d.ai || null }, null);
+        state = result.state;
+        d.saved = true;
+      }
+      team = null;
+    }));
+    const label = () => {
+      const n = count();
+      save.textContent = n ? '保存 ' + n + ' 个角色' : '一个都不要';
+      save.disabled = !n;
+    };
+    label();
+    const n = team.drafts.length;
+    const out = [el('div', 'tag', (team.by ? team.by + ' 整理出 ' : '读出了 ') + n + ' 个角色，看看岗位放得对不对')];
     team.drafts.forEach((d, i) => {
-      const box = el('div', 'team-draft');
+      const box = el('div', 'team-draft' + (d.steps.length ? '' : ' skipped'));
       box.dataset.index = String(i);
-      const slot = document.createElement('select');
-      for (const [value, label] of SLOTS) slot.append(new Option(label, value, false, d.slot === value));
-      slot.addEventListener('change', () => { d.slot = slot.value; });
       const head = el('div', 'team-head');
-      head.append(el('span', 'name', d.name), slot);
+      head.append(el('span', 'name', d.name), el('span', 'sub', d.summary));
+      const pick = stepPicker(d.steps, steps => { box.classList.toggle('skipped', !steps.length); label(); });
       const prompt = document.createElement('textarea');
       prompt.rows = 5;
       prompt.maxLength = 4000;
       prompt.value = d.prompt;
       prompt.addEventListener('input', () => { d.prompt = prompt.value; });
       const details = document.createElement('details');
-      details.append(el('summary', null, '查看和修改要求'), prompt);
-      box.append(head, el('div', 'sub', d.summary), ...(d.why ? [el('div', 'note', 'AI 的理由：' + d.why)] : []), details);
+      details.append(el('summary', null, '看看要求' + (d.why ? '，为什么放在这里' : '')), ...(d.why ? [el('div', 'note', d.why)] : []), prompt);
+      box.append(head, pick, details);
       out.push(box);
     });
-    const save = button('保存这些角色', 'primary small', () => customAction(async () => {
-      const chosen = team.drafts.filter(d => d.slot);
-      for (const d of chosen) {
-        const result = await api.saveRole({ name: d.name, summary: d.summary, prompt: d.prompt, steps: [d.slot], ai: null }, null);
-        state = result.state;
-        d.saved = true;
-      }
-      team = null;
-    }));
     const row = el('div', 'actions');
-    row.append(button('取消', 'secondary small', () => { team = null; renderCustomRoles(); }), save);
-    out.push(el('p', 'muted', '保存后，做规划的 AI 会按模块内容决定用哪些角色；新岗位只加给需要它的模块。'), row);
+    row.append(el('span', 'muted', '不想要的，把岗位都点掉就行。'),
+      button('取消', 'secondary small', () => { team = null; renderCustomRoles(); }), save);
+    out.push(row);
     return out;
   }
 
@@ -798,8 +1017,8 @@
       row.dataset.role = r.id;
       const text = el('div', 'who');
       text.append(el('span', 'name', r.name), ...r.steps.map(step => el('span', 'pill role-step', STEP_NAMES[step])), el('div', 'sub', r.summary));
-      row.append(text, r.mine ? el('span', 'note', '已在你的角色里')
-        : button('加到我的角色', 'secondary small', () => customAction(async () => {
+      row.append(text, r.mine ? el('span', 'note', '已在你的团队里')
+        : button('加到我的团队', 'secondary small', () => customAction(async () => {
           state = await api.adoptRole(r.id);
           publicRoles = await api.publicRoles();
         })));
@@ -819,6 +1038,7 @@
     }
   }
 
+  // Writing or changing one role: a name, the jobs, the requirements. The one-line description and a fixed AI are optional.
   function roleForm(draft, replaces) {
     const box = el('div', 'role-form');
     const field = (label, control) => { const wrap = el('label', 'model-pick'); wrap.append(el('span', 'sub', label), control); return wrap; };
@@ -826,28 +1046,16 @@
     name.maxLength = 60;
     name.value = draft.name || '';
     name.placeholder = '例如：前端设计师';
+    const steps = [...(draft.steps || [])];
+    const prompt = document.createElement('textarea');
+    prompt.rows = 7;
+    prompt.maxLength = 4000;
+    prompt.value = draft.prompt || '';
+    prompt.placeholder = '你的要求，比如：\n页面要符合无障碍标准（WCAG AA）；\n按钮文字至少 16px；\n配色只用品牌色和灰色。';
     const summary = document.createElement('input');
     summary.maxLength = 300;
     summary.value = draft.summary || '';
-    summary.placeholder = '一句话说明它适合做什么（做规划的 AI 看这句来挑角色）';
-    const steps = el('div', 'role-steps');
-    const boxes = {};
-    for (const step of ['plan', 'write', 'review']) {
-      const label = el('label', 'check');
-      const box2 = document.createElement('input');
-      box2.type = 'checkbox';
-      box2.checked = (draft.steps || []).includes(step);
-      boxes[step] = box2;
-      label.append(box2, document.createTextNode(' ' + STEP_NAMES[step]));
-      steps.append(label);
-    }
-    const extra = document.createElement('select');   // an extra job is its only step
-    for (const [value, label] of [['', '不是（用在上面勾选的步骤）'], ['act', '新岗位·动手：写完代码后接手，会改文件'], ['check', '新岗位·检查：和检查员一起只读检查']]) {
-      extra.append(new Option(label, value, false, (draft.steps || []).includes(value)));
-    }
-    const syncExtra = () => { for (const b of Object.values(boxes)) b.disabled = Boolean(extra.value); };
-    extra.addEventListener('change', syncExtra);
-    syncExtra();
+    summary.placeholder = '不写就用要求的第一句';
     const who = document.createElement('select');
     who.append(new Option('由做规划的 AI 分配', ''));
     for (const a of agentList.length ? agentList : chosen().map(p => ({ id: p.id, name: p.name, models: [{ model: null, label: '默认模型' }] }))) {
@@ -858,42 +1066,38 @@
       if (![...who.options].some(o => o.value === value)) who.append(new Option(aiWords(draft.ai), value));
       who.value = value;
     }
-    const prompt = document.createElement('textarea');
-    prompt.rows = 8;
-    prompt.maxLength = 4000;
-    prompt.value = draft.prompt || '';
-    prompt.placeholder = '你的要求，比如：\n页面要符合无障碍标准（WCAG AA）；\n按钮文字至少 16px；\n配色只用品牌色和灰色。';
+    const more = document.createElement('details');
+    more.className = 'more';
+    more.open = Boolean(draft.ai);
+    more.append(el('summary', null, '更多设置'), field('一句话说明（做规划的 AI 看这句来挑角色）', summary), field('固定由谁来做', who));
     const read = () => {
       const [provider, model] = who.value ? who.value.split('|') : [];
-      return { name: name.value, summary: summary.value, prompt: prompt.value,
-        steps: extra.value ? [extra.value] : Object.keys(boxes).filter(k => boxes[k].checked), ai: provider ? { provider, model: model || null } : null };
+      return { name: name.value, summary: summary.value, prompt: prompt.value, steps, ai: provider ? { provider, model: model || null } : null };
     };
     const save = el('button', 'primary small', '保存');
     save.addEventListener('click', () => customAction(async () => {
       const result = await api.saveRole(read(), replaces);
       state = result.state;
       roleDraft = null;
+      openRole = result.saved.id;
     }));
     const cancel = el('button', 'secondary small', '取消');
     cancel.addEventListener('click', () => { roleDraft = null; ui.customError.textContent = ''; renderCustomRoles(); });
     const actions = el('div', 'actions');
     actions.append(cancel, save);
-    box.append(field('名称', name), field('说明', summary), field('用在哪些步骤', steps), field('是不是新岗位', extra), field('由谁来做', who),
-      field('要求', prompt), actions);
+    const jobs = el('div', 'model-pick');
+    jobs.append(el('span', 'sub', '放在哪个岗位'), stepPicker(steps, () => {}));
+    box.append(field('名称', name), jobs, field('要求', prompt), more, actions);
     return box;
   }
 
   ui.customNew.addEventListener('click', () => {
     roleDraft = { draft: { name: '', summary: '', steps: ['write'], prompt: '', ai: null }, replaces: null };
+    publicRoles = null;
     renderCustomRoles();
   });
-  ui.teamImport.addEventListener('click', () => { team = { text: '' }; ui.customError.textContent = ''; renderCustomRoles(); });
+  ui.teamImport.addEventListener('click', () => { team = { text: '' }; roleDraft = null; ui.customError.textContent = ''; renderCustomRoles(); });
   ui.customPublic.addEventListener('click', () => customAction(async () => { publicRoles = await api.publicRoles(); }));
-  ui.customImport.addEventListener('click', () => customAction(async () => {
-    const draft = await api.importRole();
-    if (draft) roleDraft = { draft, replaces: null };   // shown in the form; saved only when the user clicks 保存
-  }));
-  ui.planRoleSelect.addEventListener('change', () => customAction(async () => { state = await api.setPlanRole(ui.planRoleSelect.value || null); }));
 
   // ---- who does a module ---------------------------------------------------------------------------------------------------
   // The model and how hard it thinks, as the app knows it (model-info.js): "Opus · 思考强度 高"; Codex's default is named.
@@ -1480,6 +1684,7 @@
       el('div', 'note', '进度 ' + done + ' / ' + w.modules.length + scopeWords(w) +
         (w.others ? ' · 另外还有 ' + w.others + ' 条需求在同时做' : '') + (rightOpen ? '' : ' · 点右上角「进度树」看每个模块')));
     renderDecisions();
+    renderWorkTeam();
     treeFromCurrent();
     renderDetail();
   }
@@ -1530,7 +1735,7 @@
 
   // ---- the right panel: the progress tree, with the AIs at work drawn as birds on the module they work on ----------------------
   const moduleKind = m => m.done ? 'done' : m.state === 'accepting' ? 'accepting' : m.state === 'failed' ? 'failed' : m.working ? 'working' : 'todo';
-  const AI_COLOURS = { claude: '#d97757', codex: '#10a37f', antigravity: '#4285f4', deepseek: '#7c5cff' };
+  const AI_COLOURS = { claude: '#d97757', codex: '#10a37f', antigravity: '#4285f4', deepseek: '#7c5cff', kimi: '#5b6b8a', grok: '#5a554e', glm: '#2e6fd8' };
   const SVG = 'http://www.w3.org/2000/svg';
   function birdPicture() {
     const pic = document.createElementNS(SVG, 'svg');
@@ -1553,13 +1758,16 @@
     add('line', { x1: '17', y1: '20', x2: '18', y2: '23.5', class: 'bird-leg' });
     return pic;
   }
+  // Claude, ChatGPT (Codex) and Antigravity (Gemini) are drawn as little pixel figures that act out a routine while they work
+  // (mascots.js); the other AIs keep the bird.
+  const mascotPicture = provider => window.Mascots.picture(provider);
   function bird(job, doing, active) {
     const b = el('span', 'bird' + (active ? ' active' : ''));
     b.dataset.ai = job.provider;
     b.style.setProperty('--bird', AI_COLOURS[job.provider] || 'var(--muted)');
     const who = nameOf(job.provider) || job.provider;
     b.title = who + (job.model ? ' · ' + modelLabel(job.provider, job.model) : '') + '：' + doing + (active ? '（正在做）' : '（等着接手）');
-    b.append(birdPicture(), el('span', 'bird-name', who.replace(/（.*）/, '') + ' · ' + doing));
+    b.append(mascotPicture(job.provider) || birdPicture(), el('span', 'bird-name', who.replace(/（.*）/, '') + ' · ' + doing));
     return b;
   }
   // The birds on one module: the AI working now flaps its wings; the module's other AIs wait on the branch.

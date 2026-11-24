@@ -205,10 +205,19 @@ read answer
       };
     });
     const page = await app.firstWindow();
+    if (process.env.SUPER_AGENT_E2E_DARK) await page.emulateMedia({ colorScheme: 'dark' });   // the same walk-through in dark mode
     page.on('console', message => consoleLines.push(message.type() + ': ' + message.text()));
     page.on('pageerror', error => consoleLines.push('pageerror: ' + error.message));
     await page.setViewportSize({ width: 1120, height: 760 });
-    const shot = async name => { if (shots) { await page.waitForTimeout(700); await page.screenshot({ path: path.join(shots, name) }); } };   // let the motion settle first
+    // Nothing on screen may be squeezed shorter than its own content (a card cut off and overlapping the next one).
+    const notClipped = async where => {
+      const clipped = await page.evaluate(() => [...document.querySelectorAll('.card, .hint, .message, .composer, .decision-link, .helper, .permit, .project-item, .branch, .step, .outline-bar, .work-status')]
+        .filter(e => e.offsetParent !== null && !e.closest('[hidden]'))
+        .filter(e => { const o = getComputedStyle(e).overflowY; return o !== 'auto' && o !== 'scroll' && e.scrollHeight > e.clientHeight + 2; })
+        .map(e => (e.id ? '#' + e.id : '.' + [...e.classList].join('.')) + ' ' + e.clientHeight + '<' + e.scrollHeight));
+      assert.deepEqual(clipped, [], 'squeezed shorter than its content at ' + where);
+    };
+    const shot = async name => { await notClipped(name); if (shots) { await page.waitForTimeout(700); await page.screenshot({ path: path.join(shots, name) }); } };   // let the motion settle first
 
     // 1. First start: one friendly step.
     await page.getByText('你好，想做点什么？').waitFor();
@@ -256,21 +265,25 @@ read answer
     await page.locator('#role-list').scrollIntoViewIfNeeded();
     await shot('3b-jobs.png');
 
-    // ④ The user's own roles: one written in the form, one for planning (through the same call the form makes), chosen in ③.
-    await page.getByRole('button', { name: '＋ 新建角色' }).click();
+    // ④ Your team: without any role the picture shows the two built-in jobs; one role written in the form, one for planning (through
+    // the same call the form makes), used for planning without being asked because it is the first planning role.
+    const station = step => page.locator('.station[data-step="' + step + '"]');
+    await station('write').getByText('内置要求').waitFor();
+    assert.equal(await page.locator('.station[data-step="act"]').count(), 0);   // the extra jobs show only once a role is there
+    await page.getByRole('button', { name: '自己写一个' }).click();
     const form = page.locator('#custom-role-form');
     await form.locator('input').nth(0).fill(FRONT.name);
-    await form.locator('input').nth(1).fill(FRONT.summary);
-    assert.equal(await form.locator('.role-steps input').nth(1).isChecked(), true);   // 写代码 is ticked for a new role
+    assert.equal(await form.locator('.step-chip[data-step="write"]').getAttribute('aria-pressed'), 'true');   // 写代码 for a new role
     await form.locator('textarea').fill(FRONT.prompt);
+    await form.getByText('更多设置').click();
+    await form.locator('.more input').fill(FRONT.summary);
     await form.getByRole('button', { name: '保存' }).click();
-    await page.locator('.custom-role', { hasText: '前端设计师' }).waitFor();
-    assert.equal(await page.locator('.custom-role[data-role="' + FRONT_ID + '"] .pill.role-step').textContent(), '写代码');
+    await station('write').locator('.role-chip[data-role="' + FRONT_ID + '"]').waitFor();
+    assert.equal(await page.locator('.custom-role[data-role="' + FRONT_ID + '"] .pill.role-step').textContent(), '写代码');   // opened
     await page.evaluate(role => window.superAgent.saveRole(role, null), ARCHITECT);
     await page.locator('#helpers-close').click();   // reopening the drawer shows the role saved through the call
     await page.locator('#helpers-button').click();
-    await page.locator('#plan-role-select').selectOption({ label: '架构师' });
-    await page.locator('.custom-role', { hasText: '架构师' }).waitFor();
+    await station('plan').locator('.role-chip', { hasText: '架构师' }).locator('.chip-mark', { hasText: '在用' }).waitFor();
     await page.locator('#custom-roles-step').scrollIntoViewIfNeeded();
     await shot('3c-roles.png');
 
@@ -305,24 +318,49 @@ read answer
     keyStored = keychain;
 
     // A whole team of agent prompts, pasted in: the planning AI splits it; the user sees which job each one fits and saves.
-    await page.getByRole('button', { name: '导入一整套 AI 助手提示词' }).click();
+    // A role file pasted in (e.g. one exported from this app) is read directly, without asking any AI.
+    await page.getByRole('button', { name: '导入角色…' }).click();
+    await page.locator('#team-box textarea').fill(customRoles.format(customRoles.normalize({ ...ARCHITECT, name: '审查员', steps: ['review'] })));
+    await page.getByRole('button', { name: '整理', exact: true }).click();
+    await page.getByText('读出了 1 个角色，看看岗位放得对不对').waitFor();
+    assert.equal(await page.locator('.team-draft[data-index="0"] .step-chip[aria-pressed="true"]').getAttribute('data-step'), 'review');
+    await page.locator('#team-box').getByRole('button', { name: '取消' }).click();
+    await page.getByRole('button', { name: '导入角色…' }).click();
     await page.locator('#team-box textarea').fill(TEAM_TEXT);
-    await page.getByRole('button', { name: '交给 AI 整理' }).click();
-    await page.getByText('Claude 拆出了 2 个角色，请确认每个放在哪个岗位').waitFor();
+    await page.getByRole('button', { name: '整理', exact: true }).click();
+    await page.getByText('Claude 整理出 2 个角色，看看岗位放得对不对').waitFor();
     const draft = i => page.locator('.team-draft[data-index="' + i + '"]');
-    assert.equal(await draft(0).locator('select').inputValue(), 'write');
-    assert.equal(await draft(1).locator('select').inputValue(), 'act');
-    await draft(1).getByText('AI 的理由：在写完代码后补测试，会改文件').waitFor();
+    const pressed = async i => draft(i).locator('.step-chip[aria-pressed="true"]').evaluateAll(chips => chips.map(c => c.dataset.step));
+    assert.deepEqual(await pressed(0), ['write']);
+    assert.deepEqual(await pressed(1), ['act']);
+    await draft(1).getByText('看看要求，为什么放在这里').click();
+    await draft(1).getByText('在写完代码后补测试，会改文件').waitFor();
+    await draft(0).locator('.step-chip[data-step="write"]').click();   // not wanted: no job left, so it is not saved ...
+    await page.getByRole('button', { name: '保存 1 个角色' }).waitFor();
+    await draft(0).locator('.step-chip[data-step="write"]').click();   // ... changed back
     await page.locator('#team-box').scrollIntoViewIfNeeded();
     await shot('3d-team.png');
-    await page.getByRole('button', { name: '保存这些角色' }).click();
-    await page.locator('.custom-role[data-role="' + TESTER_ID + '"] .pill.role-step', { hasText: '额外·动手' }).waitFor();
-    await page.locator('.custom-role', { hasText: '程序员' }).waitFor();
+    await page.getByRole('button', { name: '保存 2 个角色' }).click();
+    await station('act').locator('.role-chip[data-role="' + TESTER_ID + '"]').waitFor();
+    await station('write').locator('.role-chip', { hasText: '程序员' }).waitFor();
+    await page.locator('#custom-roles-step').scrollIntoViewIfNeeded();
+    await shot('3e-team-saved.png');
     assert.match(fs.readFileSync(plannerLog, 'utf8'), /给每条验收标准补一个自动测试/, 'the pasted prompts went to the planning AI through stdin');
 
     // 6. Planning: the request gets an outline written by the planning AI (fake Claude), in an empty temporary folder.
     await page.evaluate(() => window.superAgent.setConnected('codex', true));   // Codex signed in the same way (shown above for Claude)
     await page.getByRole('button', { name: '关闭', exact: true }).click();
+    // The main conversation shows the team as a picture: each member's duty on its job.
+    const teamCard = page.locator('#team-card');
+    await teamCard.locator('.map-station[data-step="write"] .member[data-role="' + FRONT_ID + '"]', { hasText: '做页面：无障碍、配色统一' }).waitFor();
+    await teamCard.locator('.map-station[data-step="act"] .member[data-role="' + TESTER_ID + '"]', { hasText: '写完代码后补自动测试' }).waitFor();
+    await teamCard.locator('.map-station[data-step="plan"] .member', { hasText: '架构师' }).waitFor();
+    await teamCard.locator('.map-station[data-step="review"] .member.builtin', { hasText: '逐条对照验收标准检查' }).waitFor();
+    await shot('2b-team-card.png');
+    await teamCard.getByRole('button', { name: '收起' }).click();   // folds to one line (remembered)
+    await teamCard.getByRole('button', { name: '展开' }).waitFor();
+    assert.equal(await teamCard.locator('.team-map').count(), 0);
+    await teamCard.getByRole('button', { name: '展开' }).click();
     await page.locator('.message .plan button', { hasText: '开始规划' }).click();
     await page.getByText('还没有大纲。点下面的按钮，Claude 会根据你的需求写一份').waitFor();
     await page.locator('#outline-start').click();
@@ -374,6 +412,8 @@ read answer
     await page.getByRole('button', { name: '换几家' }).click();
     await page.locator('.critic-choice[data-id="claude"] input').check();
     await page.getByRole('button', { name: '开始挑毛病（2 家）' }).click();
+    await page.locator('#outline-running').waitFor();
+    await notClipped('second opinions running');
     // All opinions in one list, one line each, with a small tag for the AI that said it.
     const codexSays = page.locator('.critique .suggestion[data-provider="codex"]');
     const claudeSays = page.locator('.critique .suggestion[data-provider="claude"]');
@@ -517,11 +557,27 @@ read answer
     await person.getByRole('button', { name: '不通过' }).click();
     await person.locator('input').waitFor();
     await person.locator('input').fill('打开以后金额少了一位');
+    const checksBefore = await page.evaluate(() => (document.getElementById('module-detail').textContent.match(/检查通过/g) || []).length);
     await person.getByRole('button', { name: '不通过' }).click();   // back to writing with the user's reason, then checked again
     await detail.getByText(/第 2 轮|第 1 轮 · 写代码（Claude · Opus · 思考强度 高）/).first().waitFor();
+    // Wait for the new check to finish: the old "等你验收" line can still be on screen for a moment right after 不通过.
+    await page.waitForFunction(n => (document.getElementById('module-detail').textContent.match(/检查通过/g) || []).length > n, checksBefore);
     await page.getByText('模块 3「导出 Excel」等你验收，请在下面验收。').waitFor();
     await detail.locator('li[data-criterion="1"]').getByRole('button', { name: '通过', exact: true }).click();
     await page.getByText('✓ 全部 3 个模块都验收通过了。').waitFor();
+    // The request's page shows who did what in each module: role or built-in, which AI, how many calls.
+    const team = page.locator('#work-team');
+    const job = (i, step) => team.locator('.team-cell[data-index="' + i + '"][data-step="' + step + '"]');
+    await job(2, 'write').getByText('前端设计师', { exact: true }).waitFor();
+    await job(2, 'write').getByText('2 次 · 写好了').waitFor();   // sent back once by the user
+    await job(2, 'act').getByText('测试员', { exact: true }).waitFor();
+    await job(0, 'write').getByText('内置').waitFor();
+    await job(0, 'act').getByText('—').waitFor();   // the tester works only in module 3
+    await team.locator('.team-legend .role-chip', { hasText: '前端设计师' }).click();
+    await team.getByText('「前端设计师」的职责：做页面：无障碍、配色统一').waitFor();
+    assert.deepEqual(await team.locator('.team-row-name.lit').evaluateAll(rows => rows.map(r => r.dataset.index)), ['2']);
+    await team.scrollIntoViewIfNeeded();
+    await shot('9a-work-team.png');
     assert.deepEqual(fs.readdirSync(project), [], 'nothing is in the project folder before the user says so');
     await shot('9-finished.png');
 
@@ -643,16 +699,18 @@ read answer
     assert.ok(!(await page.content()).includes('oauth-e2e'));
 
     // 10. Roles and the public library: add a role someone shared; share your own (desensitized, reviewed, a native confirmation).
-    await page.getByRole('button', { name: '从公共库找角色' }).click();
+    await page.getByRole('button', { name: '从公共库找' }).click();
     const publicRow = page.locator('.public-role[data-role="' + PUBLIC_ROLE.id + '"]');
     await publicRow.getByText('检查时补测试、看边界情况').waitFor();
-    await publicRow.getByRole('button', { name: '加到我的角色' }).click();
-    await page.locator('.custom-role[data-role="' + PUBLIC_ROLE.id + '"]', { hasText: '测试工程师' }).waitFor();
-    await publicRow.getByText('已在你的角色里').waitFor();
+    await publicRow.getByRole('button', { name: '加到我的团队' }).click();
+    await page.locator('.station[data-step="review"] .role-chip[data-role="' + PUBLIC_ROLE.id + '"]', { hasText: '测试工程师' }).waitFor();
+    await publicRow.getByText('已在你的团队里').waitFor();
+    const frontChip = page.locator('.role-chip[data-role="' + FRONT_ID + '"]');
+    if (await frontChip.getAttribute('aria-expanded') !== 'true') await frontChip.click();   // its card opens under the picture
     const front = page.locator('.custom-role[data-role="' + FRONT_ID + '"]');
     await front.getByRole('button', { name: '分享' }).click();
     await front.getByText('分享前请看一下').waitFor();
-    await front.locator('pre', { hasText: '页面要符合无障碍标准' }).waitFor();
+    await front.locator('.share pre', { hasText: '页面要符合无障碍标准' }).waitFor();
     await front.locator('.agree input').check();
     await front.getByRole('button', { name: '提交到公共库' }).click();
     await front.getByText('已提交，等仓库主人审核：').waitFor();
@@ -690,7 +748,7 @@ read answer
     assert.equal(locked.process, 'undefined');
     assert.ok(locked.opened);
     assert.deepEqual(locked.api, ['adoptRole', 'applyWork', 'approveOutline', 'cancelPlanner', 'checkQuota', 'chooseProject', 'chooseProviders',
-      'closeTerminal', 'continueWork', 'decide', 'detectProviders', 'editOutline', 'exportRole', 'importRole', 'importTeam', 'input', 'liftThrottle',
+      'closeTerminal', 'continueWork', 'decide', 'detectProviders', 'editOutline', 'exportRole', 'importTeam', 'input', 'liftThrottle',
       'listFinished', 'listProjects', 'listRequests', 'liveQuota', 'onPermitsChanged', 'onPhoneChanged', 'onPhoneRemote', 'onPlannerProgress', 'onTerminalData', 'onTerminalExit',
       'onTerminalProgress', 'onWorkClosing', 'onWorkEvent', 'openFinished', 'openInEditor', 'openLink', 'openTerminal', 'outlineState',
       'permitsList', 'phoneDevices', 'phoneForget', 'phonePair', 'phoneRemote', 'phoneRemoteOpen', 'publicRoles', 'removeKey', 'removeOldCopy', 'removeRole', 'resize', 'restoreThrottle', 'retryModule', 'revokePermit',
