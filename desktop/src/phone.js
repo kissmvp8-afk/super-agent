@@ -5,7 +5,7 @@
 // A small HTTP server on the local network serves the phone's page (src/mobile/) and a narrow JSON API. Rules:
 //   * pairing: the computer shows a QR code with a one-time code (5 minutes, one use). The phone trades it for its own token;
 //     only the token's SHA-256 is kept (phones.json). Every API call needs the token. A phone can be forgotten on the computer.
-//   * only the local network: callers outside private / link-local addresses are refused, and the Host header must be an IP
+//   * only the local network, or the user's own tailnet (Tailscale, when this computer is on one): other callers are refused, and the Host header must be an IP
 //     address (no DNS rebinding through a name).
 //   * only a fixed list of actions, each argument checked here and again by the app (actions passed in by main.js).
 //     Nothing that cannot be undone (putting the result into the project folder) is on the list.
@@ -63,6 +63,24 @@ function isAddressHost(host) {
 }
 
 // The computer's address on the local network, for the QR code: the first private IPv4 address of a real interface.
+// Tailscale (the user's choice for reaching the computer from outside, 2026-11-24): its addresses are 100.64.0.0/10 and
+// fd7a:115c:a1e0::/48. They are let in only while this computer has one of them itself, i.e. it is on a tailnet.
+function isTailnetAddress(address) {
+  if (typeof address !== 'string') return false;
+  let a = address.toLowerCase();
+  if (a.startsWith('::ffff:')) a = a.slice(7);
+  const v4 = a.match(/^(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/);
+  if (v4) return Number(v4[1]) === 100 && Number(v4[2]) >= 64 && Number(v4[2]) <= 127;
+  return /^fd7a:115c:a1e0:/.test(a);
+}
+
+function tailnetAddress(interfaces = os.networkInterfaces()) {
+  for (const list of Object.values(interfaces)) {
+    for (const item of list || []) if (item.family === 'IPv4' && isTailnetAddress(item.address)) return item.address;
+  }
+  return null;
+}
+
 function lanAddress(interfaces = os.networkInterfaces()) {
   for (const list of Object.values(interfaces)) {
     for (const item of list || []) {
@@ -171,6 +189,7 @@ class PhoneLink {
     this.failures = 0;
     this.server = null;
     this.pending = null;             // notify(): changes coalesced, at most one push a second
+    this.publicUrl = null;           // https://name.tailnet.ts.net while 在外面也能用 is on (tailnet.js): the QR code uses it
     this.phones = this._load();
   }
 
@@ -212,9 +231,18 @@ class PhoneLink {
 
   running() { return Boolean(this.server); }
 
+  // The fixed public address (Tailscale Funnel, tailnet.js) or null. Requests through it come from the Tailscale program on this
+  // computer (127.0.0.1) with this exact host name; nothing else changes: every call still needs the pairing code or a token.
+  setPublic(url) {
+    this.publicUrl = typeof url === 'string' && /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*\.ts\.net$/.test(url) ? url : null;
+  }
+
   address() {
     if (!this.server) return null;
-    return { port: this.server.address().port, host: lanAddress(this.interfaces) };
+    // the QR code carries the Tailscale address when there is one: it works at home and away alike, so one code is enough
+    const tailscale = tailnetAddress(this.interfaces);
+    const lan = lanAddress(this.interfaces);
+    return { port: this.server.address().port, host: tailscale || lan, via: tailscale ? 'tailscale' : lan ? 'lan' : null, tailscale, lan };
   }
 
   async stop() {
@@ -232,12 +260,12 @@ class PhoneLink {
   pairing() {
     const at = this.address();
     if (!at) throw new Error('phone link is not running');
-    if (!at.host) throw new PhoneLinkError(503, '这台电脑没有连上 Wi-Fi 或局域网');
+    if (!at.host && !this.publicUrl) throw new PhoneLinkError(503, '这台电脑没有连上 Wi-Fi 或局域网，也没有打开 Tailscale');
     const code = token(16);
     this.failures = 0;
     this.pairCode = { hash: sha(code), expires: this.now() + PAIR_MINUTES * 60000 };
-    const url = 'http://' + at.host + ':' + at.port + '/#pair=' + code;
-    return { url, svg: qrSvg(url), expiresAt: this.pairCode.expires };
+    const url = (this.publicUrl ? this.publicUrl : 'http://' + at.host + ':' + at.port) + '/#pair=' + code;
+    return { url, svg: qrSvg(url), expiresAt: this.pairCode.expires, via: this.publicUrl ? 'public' : at.via };
   }
 
   devices() {
@@ -308,7 +336,10 @@ class PhoneLink {
   }
 
   async _serve(req, res) {
-    if (!isLocalAddress(req.socket.remoteAddress) || !isAddressHost(req.headers.host)) {
+    const from = req.socket.remoteAddress;
+    const allowed = isLocalAddress(from) || (isTailnetAddress(from) && Boolean(tailnetAddress(this.interfaces)));
+    const publicHost = this.publicUrl && from && isLocalAddress(from) && /^(::ffff:)?127\./.test(from) ? new URL(this.publicUrl).host : null;
+    if (!allowed || !(isAddressHost(req.headers.host) || (publicHost && req.headers.host === publicHost))) {
       res.writeHead(403, SECURITY_HEADERS);
       return res.end();
     }
@@ -438,4 +469,4 @@ class PhoneLink {
   }
 }
 
-module.exports = { PhoneLink, PhoneLinkError, SCOPES, qrSvg, isLocalAddress, isAddressHost, lanAddress, requestView, outlineView, workView, PAIR_MINUTES };
+module.exports = { PhoneLink, PhoneLinkError, SCOPES, qrSvg, isLocalAddress, isAddressHost, isTailnetAddress, tailnetAddress, lanAddress, requestView, outlineView, workView, PAIR_MINUTES };

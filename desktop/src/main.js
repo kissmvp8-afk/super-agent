@@ -28,6 +28,7 @@ const quota = require('./quota');
 const modelInfo = require('./model-info');
 const { PermitStore, KINDS: PERMIT_KINDS, LEARNABLE: PERMIT_LEARNABLE } = require('./permits');
 const { PhoneLink } = require('./phone');
+const { Tailnet, LOGIN_PREFIX: TAILSCALE_LOGIN } = require('./tailnet');
 const { execFile } = require('node:child_process');
 
 if (process.env.SUPER_AGENT_USER_DATA) app.setPath('userData', process.env.SUPER_AGENT_USER_DATA);   // tests and portable use
@@ -73,6 +74,7 @@ const planning = new Map();     // request id (or request id + NUL + AI id, for 
 let worker = null;              // the requests being worked on (worker.js), each with its modules side by side
 let permits = null;             // what the user approved, their habits and the quota throttle (permits.js)
 let phone = null;               // the phone link (phone.js, docs/mobile.md): off until the user first connects a phone
+let tailnet = null;             // 在外面也能用: the app's own Tailscale node giving the phone link a public https address (tailnet.js)
 let awake = null;               // the power save blocker held while work runs, so the computer does not fall asleep under it
 let closing = false;            // the user closed the app while a step runs: it finishes, then the app quits
 let closeNow = false;
@@ -819,24 +821,54 @@ function registerActions() {
     },
   };
   phone = new PhoneLink({ dataDir: app.getPath('userData'), actions: phoneActions });
+  tailnet = new Tailnet({
+    dir: path.join(app.getPath('userData'), 'tailnet'),
+    onChange: st => {
+      phone.setPublic(st.state === 'public' ? st.url : null);
+      send('phone:remote', st);
+    },
+  });
 
   async function phoneOn() {
-    if (phone.running()) return;
-    await phone.start(settings.phonePort || PHONE_PORT);
-    if (phone.address().port !== settings.phonePort) settings.setPhonePort(phone.address().port);
+    if (!phone.running()) {
+      await phone.start(settings.phonePort || PHONE_PORT);
+      if (phone.address().port !== settings.phonePort) settings.setPhonePort(phone.address().port);
+    }
+    if (settings.remote) tailnet.start(phone.address().port);
+  }
+  async function phoneOff() {   // no phone left: no port open, nothing public
+    tailnet.stop();
+    await phone.stop();
   }
   if (phone.devices().length) phoneOn().catch(() => {});
 
+  const phoneView = () => ({ on: phone.running(), devices: phone.devices(), remote: { wanted: settings.remote, ...tailnet.state() } });
   handle('phone:pair', async () => {
     await phoneOn();
-    return { ...phone.pairing(), devices: phone.devices() };
+    return { ...phone.pairing(), ...phoneView() };
   });
-  handle('phone:devices', async () => ({ on: phone.running(), devices: phone.devices() }));
+  handle('phone:devices', async () => phoneView());
   handle('phone:forget', async id => {
     if (typeof id !== 'string') throw new Error('refused');
     phone.forget(id);
-    if (!phone.devices().length) await phone.stop();   // no phone left: no port open
-    return { on: phone.running(), devices: phone.devices() };
+    if (!phone.devices().length) await phoneOff();
+    return phoneView();
+  });
+  // 在外面也能用: on starts the app's own Tailscale node (sign in once in the browser); off stops it at once
+  handle('phone:remote', async yes => {
+    if (typeof yes !== 'boolean') throw new Error('refused');
+    settings.setRemote(yes);
+    if (yes) await phoneOn();
+    else tailnet.stop();
+    return phoneView();
+  });
+  // Tailscale's own pages, and only those: signing in, and allowing Funnel on the tailnet
+  handle('phone:remote-open', async () => {
+    const st = tailnet.state();
+    const url = (st.state === 'login' || st.state === 'no-funnel') && st.url.startsWith(TAILSCALE_LOGIN) ? st.url : null;
+    if (!url) throw new Error('refused');
+    await shell.openExternal(url);
+    return true;
   });
 
   handle('work:stop', async request => {
@@ -1437,6 +1469,7 @@ app.on('before-quit', event => {
   if (holdClose(event)) return;
   for (const controller of planning.values()) controller.abort();
   if (terminals) terminals.closeAll();
+  if (tailnet) tailnet.stop();
   if (phone) phone.stop().catch(() => {});
   if (backend) backend.stop();
 });

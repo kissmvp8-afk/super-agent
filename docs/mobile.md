@@ -58,14 +58,30 @@
 * 手机上做了什么，电脑页面马上刷新（`phone:changed`）；电脑上有变化，手机最多一秒内收到推送。
 * 有需求在做时用 `powerSaveBlocker` 阻止电脑睡眠（屏幕可以关），全部停下后放开。
 
-## 第二期
+## 在外面也能用（第二期，用户 2026-11-24 选定：Tailscale 嵌进电脑版，手机不用装任何东西）
 
-* 出门在外也能连：经一个中转服务（电脑主动连出去，手机连中转），端到端加密，配对方式不变。
+* 电脑版「用手机连接」里有一个开关「在外面也能用」。打开后，软件启动自带的 Tailscale 小程序（`desktop/tailnet/`，Go，用 Tailscale 的
+  tsnet 库，BSD-3 许可），它作为一台小设备加入用户的 Tailscale 账号，打开 Funnel，得到一个固定的 https 网址
+  `https://<设备名>.<tailnet>.ts.net`，把请求转给本机的手机连接服务（127.0.0.1）。手机打开这个网址就行，不用装 Tailscale。
+* 第一次打开要做两件事，软件会一步一步提示并给按钮：
+  1. 登录 Tailscale（免费），在浏览器里完成；
+  2. 允许这台设备使用「公开地址」（Funnel），在 Tailscale 自己的页面上点同意。
+* 打开后二维码换成这个固定网址：在家在外都是同一个码。之前用局域网地址连过的手机需要重新扫一次（网址变了，手机浏览器里保存的令牌也跟着网址）。
+* 关掉开关，小程序马上停，公开地址就没了；最后一台手机断开时也会停。
+* 安全：这个网址在公网上能访问到，所以和第一期一样，每个请求都要一次性配对码（5 分钟、一次）或手机令牌；多了 Tailscale 提供的 https。
+  手机连接服务只认这一个主机名（经本机的小程序进来），别的名字一律拒绝。电脑上 Tailscale 的登录状态存在软件自己的数据目录 `tailnet/`。
+* 也认 Tailscale 自己的地址（100.64.0.0/10、fd7a:115c:a1e0::/48），但只在电脑本身在 tailnet 上时放行，给手机也装了 Tailscale 的人用。
+* 打包：`node build/build-tailnet.js`（需要 Go；Mac `brew install go`）编出 `tailnet/bin/super-agent-tailnet`，安装包把它放进 resources/tailnet/。
+  `npm run dist:mac`、`dist:win`、`build/build-mac.sh` 和 CI 都会先编它。模块版本由 `tailnet/go.sum` 固定。
+
+## 以后
+
 * 有需要你的地方时推送通知（PWA Web Push）。
 
 ## 测试
 
     cd desktop
-    node --test test/phone.test.js     # 配对、谁能访问、操作白名单、精简视图、重发去重、实时推送
+    node --test test/phone.test.js     # 配对、谁能访问（含 Tailscale 地址）、操作白名单、精简视图、重发去重、实时推送、批准范围
+    node --test test/tailnet.test.js   # 在外面也能用：小程序的状态、只放行检查过的链接、公开网址只认那一个主机名
     node test/phone-e2e.js             # 手机尺寸的真浏览器：扫码地址配对、发需求、展开进度、手机上开工、验收、电脑离线
     SHOTS=/tmp/shots node test/phone-e2e.js   # 同上，并保存浅色 / 深色截图

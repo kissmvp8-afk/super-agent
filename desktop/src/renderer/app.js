@@ -34,6 +34,7 @@
     permitsButton: $('permits-button'), permits: $('permits'), permitsClose: $('permits-close'), permitsError: $('permits-error'),
     permitsBody: $('permits-body'),
     phoneButton: $('phone-button'), phone: $('phone'), phoneClose: $('phone-close'), phoneQr: $('phone-qr'), phoneQrNote: $('phone-qr-note'),
+    phoneRemote: $('phone-remote'), phoneRemoteNote: $('phone-remote-note'), phoneRemoteGo: $('phone-remote-go'),
     phoneQrAgain: $('phone-qr-again'), phoneError: $('phone-error'), phoneList: $('phone-list'), phoneNone: $('phone-none'),
   };
   // The two side panels: projects on the left, the progress tree on the right; each can be folded away (remembered on this computer).
@@ -1097,6 +1098,8 @@
       ui.phoneQrAgain.hidden = true;
       ui.phoneQrNote.textContent = '5 分钟内有效，只能用一次。';
       renderPhones(pair.devices);
+      renderRemote(pair.remote);
+      shownVia = pair.via;
       phoneTimer = setTimeout(() => {   // the code ran out: say so instead of showing a code that no longer works
         ui.phoneQr.hidden = true;
         ui.phoneQrNote.textContent = '二维码过期了。';
@@ -1107,6 +1110,40 @@
       ui.phoneError.textContent = plainError(error);
     }
   }
+  // 在外面也能用 (tailnet.js): the switch, and the one thing to do next when there is one
+  let shownVia = null;
+  const REMOTE_WORDS = {
+    off: '现在只能在同一个 Wi‑Fi 下用。打开后，手机在哪都能连这台电脑，手机不用装任何东西。',
+    starting: '正在准备……',
+    login: '第一次打开需要登录 Tailscale（免费），用来给这台电脑一个固定的网址。登录一次就行。',
+    'no-funnel': '还差一步：在 Tailscale 里允许这台电脑使用「公开地址」。点下面的按钮，在打开的页面里点同意。',
+    public: '已打开。二维码已经换成固定网址，在家在外都能用；之前连过的手机需要重新扫一次。',
+    missing: '这个版本还没有带上需要的小程序，请更新软件。',
+    error: '没能打开，稍后再试一次（关掉再打开这个开关）。',
+  };
+  function renderRemote(remote) {
+    if (!remote) return;
+    const st = remote.wanted ? remote.state : 'off';
+    ui.phoneRemote.checked = remote.wanted;
+    ui.phoneRemote.disabled = remote.state === 'missing';
+    ui.phoneRemoteNote.textContent = REMOTE_WORDS[st] || REMOTE_WORDS.error;
+    const go = { login: '去登录 Tailscale', 'no-funnel': '去允许公开地址' }[st];
+    ui.phoneRemoteGo.hidden = !go;
+    ui.phoneRemoteGo.textContent = go || '';
+  }
+  ui.phoneRemote.addEventListener('change', async () => {
+    ui.phoneError.textContent = '';
+    try { renderRemote((await api.phoneRemote(ui.phoneRemote.checked)).remote); } catch (error) { ui.phoneError.textContent = plainError(error); }
+  });
+  ui.phoneRemoteGo.addEventListener('click', () => api.phoneRemoteOpen().catch(error => { ui.phoneError.textContent = plainError(error); }));
+  api.onPhoneRemote(async st => {
+    if (ui.phone.hidden) return;
+    const view = await api.phoneDevices().catch(() => null);
+    if (view) renderRemote(view.remote);
+    // the public address came (or went): the QR code on screen must carry the address that works now
+    if ((st.state === 'public') !== (shownVia === 'public')) await newPhoneCode();
+  });
+
   function renderPhones(devices) {
     ui.phoneNone.hidden = devices.length > 0;
     ui.phoneList.replaceChildren(...devices.map(d => {

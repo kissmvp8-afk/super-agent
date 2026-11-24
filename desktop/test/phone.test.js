@@ -7,7 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
 
-const { PhoneLink, isLocalAddress, isAddressHost, lanAddress, requestView, workView, PAIR_MINUTES } = require('../src/phone');
+const { PhoneLink, isLocalAddress, isAddressHost, isTailnetAddress, tailnetAddress, lanAddress, requestView, workView, PAIR_MINUTES } = require('../src/phone');
 
 const LAN = { en0: [{ family: 'IPv4', internal: false, address: '192.168.1.20' }] };
 
@@ -81,6 +81,29 @@ test('who may call: private and link-local addresses only; the Host header must 
   for (const h of ['evil.example', 'localhost:80', '192.168.1.20.evil.example', undefined]) assert.equal(isAddressHost(h), false, String(h));
   assert.equal(lanAddress(LAN), '192.168.1.20');
   assert.equal(lanAddress({ lo: [{ family: 'IPv4', internal: true, address: '127.0.0.1' }] }), null);
+});
+
+test('Tailscale: its addresses are known, and the QR code carries the Tailscale address when the computer has one', async () => {
+  for (const a of ['100.64.0.1', '100.101.102.103', '100.127.255.254', '::ffff:100.100.1.1', 'fd7a:115c:a1e0::1']) assert.equal(isTailnetAddress(a), true, a);
+  for (const a of ['100.63.0.1', '100.128.0.1', '192.168.1.2', 'fd7a:115c:a1e1::1', null]) assert.equal(isTailnetAddress(a), false, String(a));
+  assert.equal(isLocalAddress('100.101.102.103'), false, 'not the local network: let in only while the computer is on a tailnet');
+  const both = { en0: LAN.en0, tailscale0: [{ family: 'IPv4', internal: false, address: '100.101.102.103' }] };
+  assert.equal(tailnetAddress(both), '100.101.102.103');
+  assert.equal(tailnetAddress(LAN), null);
+  const t = await setup({ interfaces: both });
+  try {
+    const pair = t.link.pairing();
+    assert.equal(pair.via, 'tailscale');
+    assert.match(pair.url, /^http:\/\/100\.101\.102\.103:\d+\/#pair=/);
+  } finally {
+    await t.cleanup();
+  }
+  const lanOnly = await setup();
+  try {
+    assert.equal(lanOnly.link.pairing().via, 'lan');
+  } finally {
+    await lanOnly.cleanup();
+  }
 });
 
 test('the page is served with strict headers; a name in the Host header is refused (DNS rebinding)', async () => {
