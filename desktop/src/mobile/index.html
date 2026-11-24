@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f7f5f0" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#1c1b19" media="(prefers-color-scheme: dark)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Super Agent">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <title>Super Agent</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon.svg">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- not paired yet -->
+  <main id="pair" class="view pair" hidden>
+    <div class="mark" aria-hidden="true"></div>
+    <h1>连上你的电脑</h1>
+    <p id="pair-words">在电脑上的 Super Agent 里点「用手机连接」，再用手机相机扫一下出现的二维码。</p>
+    <p class="hint">手机和电脑要连同一个 Wi‑Fi。</p>
+  </main>
+
+  <!-- the requests -->
+  <main id="home" class="view home" hidden>
+    <header class="top">
+      <div>
+        <div class="project" id="project">Super Agent</div>
+        <div class="link" id="link"><i></i><span>正在连接电脑…</span></div>
+      </div>
+    </header>
+    <section id="list" class="list" aria-label="需求"></section>
+    <p id="empty" class="empty" hidden>还没有需求。在下面用大白话写一句你想做的事。</p>
+    <div class="spacer"></div>
+  </main>
+
+  <form id="composer" class="composer" hidden autocomplete="off">
+    <div id="queued" class="queued" hidden></div>
+    <div class="box">
+      <textarea id="ask" rows="1" maxlength="4000" placeholder="想做点什么？用大白话说就行" aria-label="新需求"></textarea>
+      <button id="send" class="send" type="submit" aria-label="发送" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5.5 11.5 12 5l6.5 6.5"/></svg></button>
+    </div>
+  </form>
+
+  <!-- one request: laid out like a project thread in the Claude app (the user asked for it, 2026-11-24) -->
+  <section id="detail" class="thread" aria-hidden="true">
+    <header class="tbar">
+      <button id="back" class="round" type="button" aria-label="返回"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <button id="pill" class="pill-top" type="button" aria-expanded="false" aria-controls="plan">
+        <span id="pill-icon" class="ring"></span><span id="pill-title" class="pill-title"></span><span id="pill-count" class="pill-count"></span>
+      </button>
+      <button id="more" class="round" type="button" aria-label="更多"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg></button>
+    </header>
+    <div id="menu" class="menu" hidden></div>
+    <div id="plan" class="plan" role="region" aria-label="进度" hidden>
+      <div class="plan-head"><span id="plan-icon" class="ring"></span><span id="plan-title" class="plan-title"></span><span id="plan-count" class="pill-count"></span>
+        <button id="plan-close" class="x" type="button" aria-label="收起"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+      <ol id="plan-list" class="steps"></ol>
+    </div>
+    <div id="stream" class="stream"></div>
+    <form id="reply" class="composer docked" hidden autocomplete="off">
+      <div class="box">
+        <textarea id="say" rows="1" maxlength="2000" aria-label="补充一句"></textarea>
+        <button id="say-send" class="send" type="submit" aria-label="发送" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5.5 11.5 12 5l6.5 6.5"/></svg></button>
+      </div>
+    </form>
+  </section>
+
+  <!-- one module: read only, like opening a thread in a Claude app project; every decision stays on the request's page -->
+  <section id="module" class="thread module-page" aria-hidden="true">
+    <header class="tbar">
+      <button id="module-back" class="round" type="button" aria-label="返回"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <div class="pill-top static"><span id="module-icon" class="ring"></span><span id="module-title" class="pill-title"></span><span id="module-count" class="pill-count"></span></div>
+      <span class="round ghost" aria-hidden="true"></span>
+    </header>
+    <div id="module-body" class="stream mdetail"></div>
+  </section>
+
+  <!-- confirm -->
+  <div id="veil" class="veil" hidden></div>
+  <section id="confirm" class="confirm" role="dialog" aria-modal="true" aria-labelledby="confirm-title" hidden>
+    <h2 id="confirm-title"></h2>
+    <div id="confirm-words" class="confirm-words"></div>
+    <textarea id="confirm-note" rows="3" maxlength="1000" hidden></textarea>
+    <div class="actions">
+      <button id="confirm-yes" class="primary" type="button"></button>
+      <button id="confirm-no" class="quiet" type="button">先不了</button>
+    </div>
+  </section>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="app.js"></script>
+</body>
+</html>
