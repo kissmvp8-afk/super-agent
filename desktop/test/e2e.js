@@ -201,7 +201,7 @@ read answer
     ...(process.env.SUPER_AGENT_E2E_VIDEO ? { recordVideo: { dir: process.env.SUPER_AGENT_E2E_VIDEO, size: { width: 1120, height: 760 } } } : {}),
     env: {
       PATH: [bin, npmDir, '/usr/bin', '/bin'].join(path.delimiter), HOME: home, SHELL: '/bin/sh', LANG: 'C.UTF-8',
-      SUPER_AGENT_USER_DATA: userData, SUPER_AGENT_OFFLINE: '1', DISPLAY: process.env.DISPLAY || '', XAUTHORITY: process.env.XAUTHORITY || '',
+      SUPER_AGENT_USER_DATA: userData, SUPER_AGENT_OFFLINE: '1', DISPLAY: process.env.DISPLAY || '', XAUTHORITY: process.env.XAUTHORITY || '', ...(process.env.TZ ? { TZ: process.env.TZ } : {}),
     },
   });
   const consoleLines = [];
@@ -381,7 +381,12 @@ read answer
     await room('plan').locator('.office-walker .office-fig', { hasText: 'Claude' }).waitFor();
     assert.equal(await room('plan').locator('.office-walker.walking').count(), 0, 'still unless it is planning');
     await room('act').locator('.office-fig', { hasText: '测试员' }).waitFor();
-    await room('review').locator('.office-fig', { hasText: '内置' }).waitFor();
+    await room('review').locator('.office-desk.empty', { hasText: '内置要求' }).waitFor();   // no expert: the built-in checks
+    assert.equal(await room('review').locator('.office-aisle .office-fig').count(), 1, 'one figure for the checking AI');
+    for (const which of ['write', 'act', 'review']) {   // each AI is drawn once in a room, however many experts it works for
+      const names = await room(which).locator('.office-aisle .office-tag').allTextContents();
+      assert.equal(new Set(names).size, names.length, which + ': no AI drawn twice');
+    }
     await room('write').locator('.office-fig', { hasText: '前端设计师' }).click();   // a click says what it is for
     await teamCard.locator('.office-pop', { hasText: '负责：做页面：无障碍、配色统一' }).waitFor();
     await teamCard.locator('.office-legend', { hasText: '① Claude 写整份大纲（前端、后端都在里面）' }).waitFor();

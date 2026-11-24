@@ -878,28 +878,37 @@
         who: shortAi({ provider: plannerId }) + ' 担任' + (planRole ? '，照「' + planRole.name + '」的要求' : ''),
         state: activity.planning ? 'working' : null, recent: activity.planning ? '正在写大纲，边写边想要问你的问题' : '' } : null }];
     for (const step of FLOW.filter(x => x !== 'plan' && (!STEP_HINTS[x] || roles.some(r => r.steps.includes(x))))) {
+      // the experts (roles) sit at desks; the room's AIs are drawn once each, however many experts they work for
       const here = roles.filter(r => r.steps.includes(step)).map(r => {
         const fixed = roleAi(r, step), gap = gapOf(r, step), provider = (fixed && !gap ? fixed.provider : null) || defaultAi(step);
-        return { key: r.id + ':' + step, kind: 'ai', person: true, provider, role: r.name, name: r.name, colour: AI_COLOURS[provider],
+        return { key: r.id + ':' + step, kind: 'person', provider, role: r.name, name: r.name,
           duty: roleTask(r, step) || r.summary,
           who: fixed ? (gap ? shortAi(fixed) + ' 还没连上，先由 ' + shortAi({ provider }) + ' 做' : shortAi(fixed) + ' 担任')
             : '规划时分给合适的 AI' + (provider ? '（平时是 ' + shortAi({ provider }) + '）' : '') };
       });
-      if (!here.length) {
-        const provider = defaultAi(step);
-        here.push({ key: 'builtin:' + step, kind: 'ai', provider, name: '内置', colour: AI_COLOURS[provider], duty: BUILT_IN[step] || '',
-          who: provider ? shortAi({ provider }) + ' 担任（可以按模块换）' : '还没安排 AI' });
-      }
-      rooms.push({ step, name: ROOM_NAMES[step], job: STEP_NAMES[step], extra: Boolean(STEP_HINTS[step]), figures: here });
+      const providers = [...new Set(here.map(f => f.provider).filter(Boolean))];
+      if (!providers.length && defaultAi(step)) providers.push(defaultAi(step));
+      const ais = providers.map(provider => {
+        const mine = here.filter(f => f.provider === provider);
+        return { key: step + ':' + provider, kind: 'ai', provider, name: shortAi({ provider }), colour: AI_COLOURS[provider],
+          duty: mine.length ? '在' + ROOM_NAMES[step] + '按' + mine.map(f => '「' + f.name + '」').join('、') + '的要求' + STEP_NAMES[step]
+            : '按内置要求' + STEP_NAMES[step] + '：' + (BUILT_IN[step] || ''),
+          who: shortAi({ provider }) + (mine.length ? ' 担任' : ' 担任（可以按模块换）') };
+      });
+      rooms.push({ step, name: ROOM_NAMES[step], job: STEP_NAMES[step], extra: Boolean(STEP_HINTS[step]), figures: here, ais });
     }
     // what is happening, drawn on the figures: the one doing it types; waiting for the user, a "!"; sent back, a red card
+    // the state goes on the room's AI (it does the work); what happened is also noted on the expert it worked for
+    const note = (f, text) => { f.recent = (f.recent ? f.recent.split('；') : []).concat(text).slice(-3).join('；'); };   // the last three things
     const place = (mark, state) => {
       const room = rooms.find(r => r.step === mark.step);
-      if (!room) return;
-      const f = room.figures.find(x => mark.role && x.role === mark.role) || room.figures.find(x => x.provider === mark.provider) || room.figures[0];
-      if (!f) return;
-      if (!f.state || state === 'working' || (state === 'alert' && f.state === 'red')) f.state = state;
-      f.recent = (f.recent ? f.recent.split('；') : []).concat(mark.text).slice(-3).join('；');   // the last three things
+      if (!room || room.step === 'plan') return;
+      const ai = room.ais.find(x => x.provider === mark.provider) || room.ais[0];
+      const expert = mark.role && room.figures.find(x => x.role === mark.role);
+      if (expert) note(expert, mark.text);
+      if (!ai) return;
+      if (state && (!ai.state || state === 'working' || (state === 'alert' && ai.state === 'red'))) ai.state = state;
+      note(ai, mark.text);
     };
     for (const m of activity.marks || []) place(m, m.state);
     for (const w of activity.working || []) place(w, 'working');
@@ -916,11 +925,13 @@
       const wrap = el('div', 'office-wrap');
       wrap.append(window.Office.render({ rooms, picked: seen.picked, picture: mascotPicture,
         onPick: k => { seen.picked = seen.picked === k ? null : k; seen.key = ''; place === 'chat' ? renderTeamCard() : renderWorkTeam(); } }));
-      const f = seen.picked && rooms.flatMap(r => r.figures.concat(r.planner ? [r.planner] : [])).find(x => x.key === seen.picked);
+      const everyone = r => r.figures.concat(r.ais || [], r.planner ? [r.planner] : []);
+      const f = seen.picked && rooms.flatMap(everyone).find(x => x.key === seen.picked);
       if (f) {
         const pop = el('div', 'office-pop');
         const head = el('div', 'office-pop-head');
-        head.append(el('span', 'name', f.name), el('span', 'note', (rooms.find(r => r.figures.includes(f) || r.planner === f) || {}).name || ''),
+        const where = rooms.find(r => everyone(r).includes(f)) || {};
+        head.append(el('span', 'name', f.name), el('span', 'note', (where.name || '') + (where.job ? ' · ' + where.job : '')),
           link('关上', () => { seen.picked = null; seen.key = ''; place === 'chat' ? renderTeamCard() : renderWorkTeam(); }));
         pop.append(head, el('div', 'member-duty', '负责：' + (f.duty || '')), el('div', 'note', '由谁来做：' + (f.who || '')),
           el('div', 'note', '最近：' + (f.recent || '没在做事')));

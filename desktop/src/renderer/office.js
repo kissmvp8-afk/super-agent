@@ -8,6 +8,7 @@
 (() => {
   const SVG = 'http://www.w3.org/2000/svg';
   const WALK = 16000;   // one round of the meeting table
+  const PACE = 12000;   // once along the desks and back
   const calm = () => window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
 
@@ -71,12 +72,7 @@
     const body = el('span', 'bird office-body' + (f.state === 'working' ? ' active' : ''));
     if (f.colour) body.style.setProperty('--bird', f.colour);
     if (f.kind === 'person') body.append(person(f.name));
-    else if (f.person) {   // a role at its desk: the expert, with the AI doing the job beside it
-      body.classList.add('with-ai');
-      const ai = el('span', 'office-ai');
-      ai.append(picture(f.provider) || person(f.provider || ''));
-      body.append(person(f.name), ai);
-    } else body.append(picture(f.provider) || person(f.name));
+    else body.append(picture(f.provider) || person(f.name));
     if (f.state === 'alert') body.append(el('span', 'office-alert', '!'));
     if (f.state === 'red') body.append(el('span', 'office-red'));
     b.append(body, el('span', 'office-tag', f.name));
@@ -84,7 +80,7 @@
     return b;
   }
 
-  // rooms: [{step, name, extra, figures: [...], planner: figure | null, walking}]; picked: the key of the open figure;
+  // rooms: [{step, name, job, extra, figures: the experts, ais: the room's AIs (not the planning room), planner: figure | null, walking}]; picked: the key of the open figure;
   // picture(provider): the AI's own figure; onPick(key): a figure was clicked (the same key again closes it).
   function render({ rooms, picked, picture, onPick }) {
     const office = el('div', 'office');
@@ -109,11 +105,29 @@
           floor.append(walker);
         }
       } else {
+        // the experts at their desks; the room's AI (one figure for each AI, however many experts it works for) in the aisle in
+        // front, walking from desk to desk and taking notes only while it is working
+        floor.classList.add('workroom');
         for (const f of room.figures) {
           const desk = el('div', 'office-desk');
           desk.append(figure(f, picture, onPick), el('span', 'office-desk-top'));
           floor.append(desk);
         }
+        if (!room.figures.length) {
+          const desk = el('div', 'office-desk empty');
+          desk.append(el('span', 'office-desk-top'), el('span', 'office-tag', '内置要求'));
+          floor.append(desk);
+        }
+        const aisle = el('div', 'office-aisle');
+        (room.ais || []).forEach((f, i) => {
+          const moving = i === 0 && f.state === 'working' && room.figures.length > 1 && !calm();
+          const walker = el('div', 'office-pacer' + (moving ? ' walking' : ''));
+          if (moving) walker.style.animationDelay = -(Date.now() % PACE) + 'ms';
+          walker.append(figure(f, picture, onPick));
+          if (moving) walker.append(notes());
+          aisle.append(walker);
+        });
+        floor.append(aisle);
       }
       box.append(floor);
       office.append(box);

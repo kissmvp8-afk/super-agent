@@ -691,3 +691,23 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 }
 @keyframes office-pen { from { transform: translate(0, 0); } to { transform: translate(-2px, 2px); } }
 @media (prefers-reduced-motion: reduce) { .office-notes, .office-notes .note-pen { animation: none; } }
+/* a work room: the experts at their desks, the room's AI in the aisle in front (one figure per AI) */
+.office-floor.workroom { container-type: inline-size; padding-bottom: 60px; align-content: flex-start; min-height: 150px; }
+.office-desk.empty { opacity: .7; padding-top: 30px; }
+.office-desk.empty .office-tag { position: relative; top: 10px; }
+.office-aisle { position: absolute; left: 0; right: 0; bottom: 2px; height: 56px; display: flex; gap: 2px; padding: 0 4px; }
+.office-pacer { position: relative; }
+.office-pacer.walking { position: absolute; left: 0; bottom: 0; animation: office-pace 12s linear infinite; }
+.office-pacer .office-notes { animation-name: office-pace-notes; animation-duration: 12s; }
+@keyframes office-pace {   /* along the desks and back, a pause at each end and in the middle, as if asking whoever sits there */
+  0%, 12% { translate: 4px 0; } 30%, 42% { translate: calc(50cqw - 25px) 0; } 60%, 72% { translate: calc(100cqw - 54px) 0; }
+  86%, 92% { translate: calc(50cqw - 25px) 0; } 100% { translate: 4px 0; }
+}
+@keyframes office-pace-notes {
+  0%, 1% { opacity: 0; } 2%, 11% { opacity: 1; } 12.5%, 30.5% { opacity: 0; } 31.5%, 41% { opacity: 1; } 42.5%, 60.5% { opacity: 0; }
+  61.5%, 71% { opacity: 1; } 72.5%, 100% { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) { .office-pacer.walking { animation: none; } }
+.workroom .office-desk-top { width: 56px; }
+.workroom .office-tag { max-width: 66px; }
+.office-floor.workroom { column-gap: 8px; }
