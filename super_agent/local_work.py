@@ -829,12 +829,11 @@ class WorkLedger:
                                      'ORDER BY msg_no', (request_id, module['idx'])).fetchall()
             if not unread:
                 continue
-            numbers = [r['msg_no'] for r in unread]
-            marks = ','.join('?' * len(numbers))
-            if module['reopens'] >= MAX_REOPENS:
-                self.db.execute("UPDATE work_messages SET effect='over' WHERE request_id=? AND msg_no IN (%s)" % marks, [request_id, *numbers])
+            effect = 'over' if module['reopens'] >= MAX_REOPENS else 'reopened'
+            for r in unread:
+                self.db.execute('UPDATE work_messages SET effect=? WHERE request_id=? AND msg_no=?', (effect, request_id, r['msg_no']))
+            if effect == 'over':
                 continue
-            self.db.execute("UPDATE work_messages SET effect='reopened' WHERE request_id=? AND msg_no IN (%s)" % marks, [request_id, *numbers])
             self._module(request_id, module['idx'], now, state='waiting', round=1, failures=0, phase=0, merged_commit=None,
                          reopens=module['reopens'] + 1,
                          problems=['这个模块已经做好了，但别的模块后来发来了消息（见下面「其他模块发来的消息」）。请按消息把这个模块调整好；'
