@@ -894,9 +894,11 @@ class WorkLedger:
             checks = {r['criterion']: dict(r) for r in self.db.execute('SELECT * FROM work_checks WHERE request_id=? AND idx=?',
                                                                        (request_id, row['idx']))}
             steps = [dict(r) for r in self.db.execute('SELECT step_no, kind, round, provider, model, started_at, finished_at, outcome, summary, '
-                                                      'commit_id, role_id FROM work_steps WHERE request_id=? AND idx=? ORDER BY step_no',
+                                                      'commit_id, role_id, files FROM work_steps WHERE request_id=? AND idx=? ORDER BY step_no',
                                                       (request_id, row['idx']))]
-            for st in steps:   # an extra job's step says which role did it
+            for st in steps:   # an extra job's step says which role did it; a write step says how many files it changed
+                files = st.pop('files')
+                st['file_count'] = len(json.loads(files)) if files else None
                 role = outline_role(outline, st.pop('role_id'))
                 st['role'] = role and role['name']
                 st['extra'] = role and role['steps'][0]

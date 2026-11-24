@@ -399,6 +399,11 @@ async function detect(id, options = {}) {
     removable: removable(copies).map(c => c.path), leftovers: found.installed ? backupsOf(commandOf(p.id), found.path) : [] };
 }
 
+// Only whether the program is there (no version check against npm, so no network): for the first-run look around (discover.js).
+async function installed(id, options = {}) {
+  return (await probe(commandOf(provider(id).id), options)).installed;
+}
+
 async function detectNpm(options = {}) {
   return (await probe('npm', options)).installed;
 }
@@ -425,5 +430,5 @@ function launch(id, kind, { secret = null, env = process.env, platform = process
   return { ...shellFor(commandOf(id), { platform, env }), env: childEnv(id, secret, env) };
 }
 
-module.exports = { PROVIDERS, ROLES, RANKING, OPENCODE, MODELS, LEVELS, modelFor, strengths, provider, role, recommend, detect, detectNpm, launch, childEnv, shellFor, commandOf,
+module.exports = { PROVIDERS, ROLES, RANKING, OPENCODE, MODELS, LEVELS, modelFor, strengths, provider, role, recommend, detect, installed, detectNpm, launch, childEnv, shellFor, commandOf,
   installOf, updateOf, needsNpm, parseVersion, outdated, canonical, packageOf, latestOf, copiesOf, removable, backupsOf, npmInstallOf, updateLine, removeLine, parseScutil, proxyEnv, systemProxyEnv };

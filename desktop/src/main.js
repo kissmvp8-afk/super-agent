@@ -6,7 +6,7 @@
 // Sign-ins stay with each vendor's program; API keys stay in the system keychain (secrets.js) and only ever go into the environment
 // of the one program that needs them. No key is ever returned to the page.
 
-const { app, BrowserWindow, Menu, dialog, ipcMain, net, safeStorage, session, shell } = require('electron');
+const { app, BrowserWindow, Menu, Notification, dialog, ipcMain, net, safeStorage, session, shell } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
@@ -25,6 +25,8 @@ const customRoles = require('./custom-roles');
 const share = require('./share');
 const { Usage, QUOTA, IN_SESSION } = require('./usage');
 const quota = require('./quota');
+const discover = require('./discover');
+const { Notifier } = require('./notify');
 const modelInfo = require('./model-info');
 const { PermitStore, KINDS: PERMIT_KINDS, LEARNABLE: PERMIT_LEARNABLE } = require('./permits');
 const { execFile } = require('node:child_process');
@@ -199,6 +201,51 @@ function projectInfo() {
 function ready(id) {
   const p = providers.provider(id);
   return p.method === 'apikey' ? secrets.has(id) : settings.connected(id);
+}
+
+// A system notification when the work needs the person or is done, while the window is not in front (notify.js). Clicking it brings
+// the window up on that request. Best effort: a request of another project, or a backend that does not answer, gives plainer words.
+const notifier = new Notifier({
+  Notification,
+  focused: () => Boolean(window && !window.isDestroyed() && window.isVisible() && window.isFocused()),
+  open: request => {
+    if (!window || window.isDestroyed()) return;
+    if (window.isMinimized()) window.restore();
+    window.show();
+    window.focus();
+    send('notify:open', { request });
+  },
+});
+
+async function tellPerson(request, event) {
+  try {
+    if (notifier.focused()) return;
+    const info = { title: null, modules: null, ai: null };
+    const item = (await backendCall('request.list', {}).catch(() => [])).find(r => r.id === request);
+    if (item) info.title = item.text;
+    if (event.kind === 'paused') info.modules = ((await backendCall('work.state', { request }).catch(() => null)) || {}).modules || null;
+    if (event.provider) info.ai = providers.provider(event.provider).name;
+    notifier.tell(request, event, info);
+  } catch { /* a notification is never worth an error */ }
+}
+
+function setAvailable(ids) {
+  settings.setAvailable(ids);
+  const recommended = providers.recommend(settings.available);   // a job with nobody yet gets the recommendation; a choice stays
+  for (const r of providers.ROLES) {
+    if (!settings.roles[r.id] && recommended[r.id] && recommended[r.id].provider) settings.setRole(r.id, recommended[r.id].provider);
+  }
+}
+
+// How discover.js looks: the files the vendors' programs keep, and on macOS whether the keychain item exists (without its secret).
+function discoverDeps() {
+  return {
+    env: process.env, home: app.getPath('home'), platform: process.platform,
+    readFile: file => fs.promises.readFile(file, 'utf8'),
+    hasKeychainItem: service => new Promise(resolve => {
+      execFile('/usr/bin/security', ['find-generic-password', '-s', service], { timeout: 5000, windowsHide: true }, error => resolve(!error));
+    }),
+  };
 }
 
 function appState() {
@@ -381,12 +428,23 @@ function registerActions() {
   handle('providers:choose', async ids => {
     if (!Array.isArray(ids) || ids.length > providers.PROVIDERS.length || ids.some(id => typeof id !== 'string')) throw new Error('refused');
     ids.forEach(id => providers.provider(id));
-    settings.setAvailable(ids);
-    const recommended = providers.recommend(settings.available);   // a job with nobody yet gets the recommendation; a choice stays
-    for (const r of providers.ROLES) {
-      if (!settings.roles[r.id] && recommended[r.id] && recommended[r.id].provider) settings.setRole(r.id, recommended[r.id].provider);
-    }
+    setAvailable(ids);
     return appState();
+  });
+
+  // The first look around (discover.js): what is already installed and signed in on this computer. On the first run every AI found
+  // becomes the person's, with the recommended jobs; a sign-in found later marks that AI connected. Asked once when the page opens.
+  handle('providers:discover', async () => {
+    const deps = discoverDeps();
+    const found = await Promise.all(providers.PROVIDERS.map(async p => {
+      if (p.method === 'apikey') return { id: p.id, method: p.method, installed: secrets.has(p.id), signedIn: secrets.has(p.id) };
+      const [installed, signedIn] = await Promise.all([providers.installed(p.id).catch(() => false), discover.signedIn(p.id, deps)]);
+      return { id: p.id, method: p.method, installed, signedIn };
+    }));
+    const change = discover.plan(found, { available: settings.available, connected: id => settings.connected(id) });
+    if (change.available) setAvailable(change.available);
+    for (const id of change.connect) settings.setConnected(id, true);
+    return { found, firstRun: Boolean(change.available), connected: change.connect, state: appState() };
   });
 
   handle('providers:detect', async () => {
@@ -587,7 +645,9 @@ function registerActions() {
         secret: secretOf(id), signal: controller.signal, model: kind === 'critique' ? providers.modelFor(id, 'hard') : planModel,
         onProgress: text => send('outline:progress', { request, text: String(text).slice(-4000) }),
       });
-      return await backendCall('outline.store', { request, kind, provider: id, output: result.tail, version: ask.version, ...lists });
+      const stored = await backendCall('outline.store', { request, kind, provider: id, output: result.tail, version: ask.version, ...lists });
+      tellPerson(request, { kind: kind === 'critique' ? 'critique' : 'outline', provider: id });
+      return stored;
     } finally {
       planning.delete(key);
     }
@@ -1292,6 +1352,7 @@ app.whenReady().then(() => {
       if (kind === 'changed' || kind === 'paused') saveAccepted(payload.request, folder);
       if (kind === 'paused' && payload.action === 'finished') permits.finished(payload.request);
       send('work:event', { kind, ...payload });
+      if (kind === 'paused' || kind === 'error') tellPerson(payload.request, { kind, action: payload.action, message: payload.message });
     },
     // The approval ran out (2 hours, or the project's 7 days): go on by itself when another approval still covers it, else ask.
     askAgain: async (request, folder) => {

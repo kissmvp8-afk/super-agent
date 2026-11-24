@@ -117,6 +117,7 @@ ${headless}
 echo "欢迎使用 ${name}（测试用的假程序）"
 printf "请在浏览器里完成登录，然后按回车："
 read answer
+${name === 'claude' ? `mkdir -p "$HOME/.claude" && printf '%s' '${JSON.stringify({ claudeAiOauth: { accessToken: 'oauth-e2e', subscriptionType: 'pro' } })}' > "$HOME/.claude/.credentials.json"` : ''}
 echo "登录成功"
 `, { mode: 0o755 });
 }
@@ -129,9 +130,8 @@ function listFiles(root, prefix = '') {
 async function main() {
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-e2e-'));
   const home = path.join(work, 'home'); fs.mkdirSync(home);
-  // Claude's own sign-in, as Claude Code keeps it on Linux: only its token is read, and only Anthropic's usage endpoint gets it.
-  fs.mkdirSync(path.join(home, '.claude'));
-  fs.writeFileSync(path.join(home, '.claude', '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'oauth-e2e', subscriptionType: 'pro' } }));
+  // Claude's own sign-in is written by the fake Claude when the person signs in (as Claude Code keeps it on Linux): only its token is
+  // read, and only Anthropic's usage endpoint gets it. Before that the first look around finds Claude installed but not signed in.
   const bin = path.join(work, 'bin'); fs.mkdirSync(bin);
   const project = path.join(work, '记账小工具'); fs.mkdirSync(project);
   const userData = path.join(work, 'user-data');
@@ -223,6 +223,9 @@ read answer
     // 1. First start: a guide of three steps (connect an AI, choose a folder, say what you want); the first one not done is lifted.
     await page.getByText('你好，想做点什么？').waitFor();
     await page.locator('#guide-ai.now').waitFor();
+    // The first look around found the fake Claude and Codex on PATH (not signed in yet): named, with "去登录".
+    await page.locator('#guide-ai-sub', { hasText: '你电脑上已经有 Claude、ChatGPT（Codex），登录一下就能用。' }).waitFor();
+    assert.equal(await page.locator('#guide-ai-go').textContent(), '去登录');
     assert.equal(await page.locator('#guide-form').isVisible(), false, 'the request box comes once there is a folder');
     assert.equal(await page.locator('#guide-skip').isVisible(), false);
     await shot('1-welcome.png');
@@ -254,6 +257,11 @@ read answer
     // 4. ① Which AI services the user has: Claude, DeepSeek and Antigravity.
     await page.getByRole('button', { name: /AI 助手/ }).click();
     await page.getByText('① 你有哪些 AI？').waitFor();
+    // Already ticked by the first look around (found on this computer): ① starts folded; "修改" opens it, found ones on top.
+    await page.getByText('你有：Claude、ChatGPT（Codex）').waitFor();
+    await page.locator('#choices-edit').click();
+    assert.deepEqual(await page.locator('.choice').evaluateAll(els => els.slice(0, 2).map(e => e.dataset.id)), ['claude', 'codex']);
+    await page.locator('.choice[data-id="claude"]').getByText('在你电脑上找到了').waitFor();
     for (const id of ['claude', 'codex', 'deepseek', 'antigravity']) await page.locator(`.choice[data-id="${id}"] input`).check();
     await page.getByRole('button', { name: '好了' }).click();
 
@@ -737,8 +745,8 @@ read answer
     assert.equal(locked.process, 'undefined');
     assert.ok(locked.opened);
     assert.deepEqual(locked.api, ['adoptRole', 'applyWork', 'approveOutline', 'cancelPlanner', 'checkQuota', 'chooseProject', 'chooseProviders',
-      'closeTerminal', 'continueWork', 'decide', 'detectProviders', 'editOutline', 'exportRole', 'importRole', 'importTeam', 'input', 'liftThrottle',
-      'listFinished', 'listProjects', 'listRequests', 'liveQuota', 'onPermitsChanged', 'onPlannerProgress', 'onTerminalData', 'onTerminalExit',
+      'closeTerminal', 'continueWork', 'decide', 'detectProviders', 'discoverProviders', 'editOutline', 'exportRole', 'importRole', 'importTeam', 'input', 'liftThrottle',
+      'listFinished', 'listProjects', 'listRequests', 'liveQuota', 'onNotifyOpen', 'onPermitsChanged', 'onPlannerProgress', 'onTerminalData', 'onTerminalExit',
       'onTerminalProgress', 'onWorkClosing', 'onWorkEvent', 'openFinished', 'openInEditor', 'openLink', 'openTerminal', 'outlineState',
       'permitsList', 'publicRoles', 'removeKey', 'removeOldCopy', 'removeRole', 'resize', 'restoreThrottle', 'retryModule', 'revokePermit',
       'revokeRule', 'runPlanner', 'saveKey', 'saveRole', 'setConnected', 'setPlanRole', 'setRole', 'sharePrepare', 'shareRolePrepare',
@@ -782,7 +790,8 @@ print(json.dumps(d.execute("SELECT state,count(*) FROM command_intents GROUP BY 
   assert.equal(settings.project, project);
   assert.deepEqual(settings.connected, { claude: true, codex: true });
   assert.deepEqual(settings.available, ['claude', 'codex', 'antigravity', 'deepseek']);
-  assert.deepEqual(settings.roles, { plan: 'claude', write: 'claude', review: 'codex', ui: 'antigravity' });
+  // The jobs were recommended when the first look around found Claude and Codex; adding Antigravity later keeps that choice.
+  assert.deepEqual(settings.roles, { plan: 'claude', write: 'claude', review: 'codex', ui: 'claude' });
   const keysFile = path.join(userData, 'keys.json');
   if (keyStored) assert.ok(!fs.readFileSync(keysFile, 'utf8').includes('sk-e2e'), 'the key is stored encrypted only');
   else assert.equal(fs.existsSync(keysFile), false);
