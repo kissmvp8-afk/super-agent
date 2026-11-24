@@ -17,7 +17,7 @@ function fakeActions(log = []) {
   return {
     log,
     requests,
-    appState: async () => ({ project: { name: '记账', folder: '/Users/someone/secret/记账' }, working: null }),
+    appState: async () => ({ project: { name: '记账', folder: '/Users/someone/secret/记账' }, working: [] }),
     listRequests: async () => requests,
     submitRequest: async text => {
       const item = { id: 'r' + (requests.length + 1), text, state: 'pending', outline: { versions: 0, approved: false }, work: null };
@@ -27,7 +27,7 @@ function fakeActions(log = []) {
     },
     outlineState: async () => ({ latest: { version: 2, digest: 'x', outline: { goal: '记账', modules: [{ name: '录入', what: '记一笔', folder: 'entry',
       criteria: [{ text: '能记一笔', check: 'auto' }] }], questions: [] } }, approval: null, running: false }),
-    startWords: async () => ({ title: '按第 2 版大纲开工？', detail: 'Claude 写，Codex 检查。最多 2 小时。' }),
+    startWords: async () => ({ title: '按第 2 版大纲开工？', detail: 'Claude 写，Codex 检查。', covered: false, requestWords: '只管这一条需求。' }),
     approveOutline: async (...a) => { record('approve')(...a); return { approved: true }; },
     workState: async () => null,
     startWork: async (...a) => { record('start')(...a); return { started: true }; },
@@ -152,7 +152,7 @@ test('the phone sees a slim view: the project name, never its folder', async () 
   try {
     const token = await t.pair();
     const state = await t.call('POST', '/api/state', { body: {}, token });
-    assert.deepEqual(state.json, { project: '记账', working: null, allowStart: true });
+    assert.deepEqual(state.json, { project: '记账', working: [], allowStart: true });
     assert.ok(!state.text.includes('/Users/'));
     const list = await t.call('POST', '/api/requests', { body: {}, token });
     assert.deepEqual(list.json, [{ id: 'r1', text: '做一个记账小工具', stage: 'outline', words: '大纲等你确认', done: 0, total: 0 }]);
@@ -190,21 +190,25 @@ test('actions: only the fixed list, arguments checked; a "not right" needs a rea
   try {
     const token = await t.pair();
     const ok = async (name, body) => { const r = await t.call('POST', '/api/' + name, { body, token }); assert.equal(r.status, 200, name + ' ' + r.text); return r.json; };
-    assert.deepEqual(await ok('start-words', { request: 'r1' }), { title: '按第 2 版大纲开工？', detail: 'Claude 写，Codex 检查。最多 2 小时。' });
-    await ok('approve', { request: 'r1', version: 2 });
-    await ok('start', { request: 'r1' });
-    await ok('stop', { request: 'r1' });
+    const words = await ok('start-words', { request: 'r1' });
+    assert.equal(words.title, '按第 2 版大纲开工？');
+    assert.deepEqual(words.scopes.map(s => s.kind), ['project', 'request', 'hours'], 'the same three scopes as the computer');
+    assert.equal(words.requestWords, '只管这一条需求。');
+    assert.deepEqual(await ok('approve', { request: 'r1', version: 2, scope: 'request' }), { approved: true });
+    assert.deepEqual(await ok('start', { request: 'r1' }), { started: true });
+    assert.deepEqual(await ok('stop', { request: 'r1' }), { stopping: true });
     await ok('decide', { request: 'r1', module: 0, criterion: 1, passed: true });
     await ok('decide', { request: 'r1', module: 0, criterion: 1, passed: false, reason: '按钮没反应' });
     await ok('retry', { request: 'r1', module: 0, note: '' });
     assert.deepEqual(t.actions.log, [
-      ['approve', 'r1', { version: 2 }], ['start', 'r1'], ['stop', 'r1'],
+      ['approve', 'r1', { version: 2, scope: 'request' }], ['start', 'r1', { scope: null }], ['stop', 'r1'],
       ['decide', 'r1', 0, 1, true, null], ['decide', 'r1', 0, 1, false, '按钮没反应'], ['retry', 'r1', 0, ''],
     ]);
     const refused = async (name, body, status) => assert.equal((await t.call('POST', '/api/' + name, { body, token })).status, status, name);
     await refused('decide', { request: 'r1', module: 0, criterion: 1, passed: false }, 400);
     await refused('decide', { request: 'r1', module: -1, criterion: 1, passed: true }, 400);
     await refused('approve', { request: 'r1' }, 400);
+    await refused('approve', { request: 'r1', version: 2, scope: 'forever' }, 400);
     await refused('stop', { request: 5 }, 400);
     await refused('apply', { request: 'r1' }, 404);   // putting the result into the project folder: only on the computer
     await refused('terminal', {}, 404);
@@ -259,6 +263,27 @@ test('live updates: a paired phone gets an event when something changes', async 
     assert.equal(got.request, 'r1');
   } finally {
     await t.cleanup();
+  }
+});
+
+test('the QR code is drawn here, as an SVG of the pairing address', () => {
+  const svg = require('../src/phone').qrSvg('http://192.168.1.20:47613/#pair=abc');
+  assert.match(svg, /^<svg[^>]*viewBox/);
+  assert.ok(!svg.includes('<script'));
+});
+
+test('a taken port: the link moves to a free one', async () => {
+  const a = await setup();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-phone-'));
+  const b = new PhoneLink({ dataDir: dir, actions: fakeActions(), interfaces: LAN });
+  try {
+    const { port } = await b.start(a.port, '127.0.0.1');
+    assert.notEqual(port, a.port);
+    assert.ok(b.running());
+  } finally {
+    await b.stop();
+    await a.cleanup();
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 

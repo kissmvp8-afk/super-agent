@@ -111,7 +111,7 @@ function workView(state) {
   return {
     goal: String(state.goal || ''), finished: Boolean(state.finished), applied: Boolean(state.applied),
     active: Boolean(state.grant && state.grant.active), expiresAt: state.grant ? state.grant.expires_at : null,
-    live: Boolean(state.live), other: Boolean(state.other),
+    live: Boolean(state.live), other: false,   // several requests may be worked on at once now
     modules: (state.modules || []).map(m => ({
       index: m.index, name: String(m.name || ''), what: String(m.what || ''), state: m.state, tone: MODULE_TONE[m.state] || 'todo',
       words: String(m.plain || ''), working: Boolean(m.working), reason: m.reason ? String(m.reason) : null,
@@ -130,6 +130,24 @@ function workView(state) {
 
 // ---- the server ---------------------------------------------------------------------------------------------------------------
 
+// The scopes of a start approval, the same three the computer's dialog offers (permits.js, main.js).
+const SCOPES = Object.freeze([
+  Object.freeze({ kind: 'project', label: '开工（这个项目 7 天内不再问）' }),
+  Object.freeze({ kind: 'request', label: '开工（这条需求做完为止）' }),
+  Object.freeze({ kind: 'hours', label: '开工（先做 2 小时）' }),
+]);
+
+const pick = (value, keys) => Object.fromEntries(keys.map(k => [k, Boolean(value && value[k])]));
+
+// The QR code for the pairing address, as an SVG (qrcode-generator, MIT; made here, nothing goes over the network).
+function qrSvg(text) {
+  const qrcode = require('qrcode-generator');
+  const code = qrcode(0, 'M');
+  code.addData(text);
+  code.make();
+  return code.createSvgTag({ cellSize: 6, margin: 4, scalable: true });
+}
+
 class PhoneLinkError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
@@ -137,8 +155,9 @@ class PhoneLinkError extends Error {
 class PhoneLink {
   // actions: { appState, listRequests, submitRequest, outlineState, startWords, approveOutline, workState, startWork, stopWork,
   //   decide, retry, reviseOutline }, each async. startWords(request) gives the same explanation the computer's start dialog shows
-  //   ({ title, detail }); the phone shows it in its own confirm sheet before approveOutline / startWork. The user chose
-  //   (2026-11-24) that the phone may approve the start too; allowStart: false turns that off.
+  //   ({ title, detail, covered, requestWords }): covered = an approval already covers it (one confirm, no scope to pick); otherwise
+  //   the phone asks for the scope with the computer's own choices (SCOPES) and passes it to approveOutline / startWork.
+  //   The user chose (2026-11-24) that the phone may approve the start too; allowStart: false turns that off.
   constructor({ dataDir, actions, allowStart = true, now = () => Date.now(), interfaces } = {}) {
     if (!dataDir || !actions) throw new Error('dataDir and actions are required');
     this.file = path.join(dataDir, 'phones.json');
@@ -151,6 +170,7 @@ class PhoneLink {
     this.submitted = new Map();      // phone-made id -> the stored request (a draft sent again after the computer was away)
     this.failures = 0;
     this.server = null;
+    this.pending = null;             // notify(): changes coalesced, at most one push a second
     this.phones = this._load();
   }
 
@@ -170,17 +190,27 @@ class PhoneLink {
     fs.renameSync(temp, this.file);
   }
 
+  // Listens on the given port (the same one every time, so a page saved to the phone's home screen keeps working); when that port is
+  // taken, on any free port.
   async start(port = 0, host = '0.0.0.0') {
     if (this.server) return this.address();
-    this.server = http.createServer((req, res) => this._serve(req, res).catch(error => this._fail(res, error)));
-    this.server.headersTimeout = 10000;
-    this.server.requestTimeout = 15000;
-    await new Promise((resolve, reject) => {
-      this.server.once('error', reject);
-      this.server.listen(port, host, () => { this.server.off('error', reject); resolve(); });
+    const listen = at => new Promise((resolve, reject) => {
+      const server = http.createServer((req, res) => this._serve(req, res).catch(error => this._fail(res, error)));
+      server.headersTimeout = 10000;
+      server.requestTimeout = 15000;
+      server.once('error', reject);
+      server.listen(at, host, () => { server.off('error', reject); resolve(server); });
     });
+    try {
+      this.server = await listen(port);
+    } catch (error) {
+      if (!port || error.code !== 'EADDRINUSE') throw error;
+      this.server = await listen(0);
+    }
     return this.address();
   }
+
+  running() { return Boolean(this.server); }
 
   address() {
     if (!this.server) return null;
@@ -188,6 +218,8 @@ class PhoneLink {
   }
 
   async stop() {
+    clearTimeout(this.pending);
+    this.pending = null;
     for (const s of this.streams) s.end();
     this.streams.clear();
     if (!this.server) return;
@@ -204,7 +236,8 @@ class PhoneLink {
     const code = token(16);
     this.failures = 0;
     this.pairCode = { hash: sha(code), expires: this.now() + PAIR_MINUTES * 60000 };
-    return { url: 'http://' + at.host + ':' + at.port + '/#pair=' + code, expiresAt: this.pairCode.expires };
+    const url = 'http://' + at.host + ':' + at.port + '/#pair=' + code;
+    return { url, svg: qrSvg(url), expiresAt: this.pairCode.expires };
   }
 
   devices() {
@@ -222,9 +255,15 @@ class PhoneLink {
   }
 
   // Something changed on the computer (work:event, outline:progress, a new request): tell every phone to refresh what it shows.
+  // Planning reports progress many times a second: the pushes are coalesced, at most one a second (the phone reloads on each).
   notify(kind, request = null) {
-    const line = 'data: ' + JSON.stringify({ kind: String(kind), request: request === null ? null : String(request), at: this.now() }) + '\n\n';
-    for (const s of this.streams) s.write(line);
+    if (!this.server || !this.streams.size || this.pending) return;
+    this.pending = setTimeout(() => {
+      this.pending = null;
+      const line = 'data: ' + JSON.stringify({ kind: String(kind), request: request === null ? null : String(request), at: this.now() }) + '\n\n';
+      for (const s of this.streams) s.write(line);
+    }, 1000);
+    if (this.pending.unref) this.pending.unref();
   }
 
   _fail(res, error) {
@@ -326,6 +365,11 @@ class PhoneLink {
       if (typeof b.request !== 'string' || !b.request || b.request.length > 200) throw new PhoneLinkError(400, '请求格式不对');
       return b.request;
     };
+    const scope = () => {   // null: an approval already covers it (the app checks again and refuses when none does)
+      if (b.scope === undefined || b.scope === null) return null;
+      if (!SCOPES.some(s => s.kind === b.scope)) throw new PhoneLinkError(400, '请求格式不对');
+      return b.scope;
+    };
     const index = key => {
       if (!Number.isInteger(b[key]) || b[key] < 0 || b[key] > 100) throw new PhoneLinkError(400, '请求格式不对');
       return b[key];
@@ -333,8 +377,8 @@ class PhoneLink {
     switch (name) {
       case 'state': {
         const s = await a.appState();
-        return { project: s.project ? s.project.name : null, working: s.working ? { request: String(s.working.request) } : null,
-          allowStart: this.allowStart };
+        const working = (Array.isArray(s.working) ? s.working : s.working ? [s.working] : []).map(w => String(w.request));
+        return { project: s.project ? s.project.name : null, working, allowStart: this.allowStart };
       }
       case 'requests':
         return (await a.listRequests()).map(requestView).reverse();
@@ -359,14 +403,15 @@ class PhoneLink {
       case 'start-words': {   // what the confirm sheet says, the same words as the computer's dialog
         if (!this.allowStart) throw new PhoneLinkError(403, '开工请在电脑上确认');
         const w = await a.startWords(request());
-        return { title: String(w.title || '').slice(0, 200), detail: String(w.detail || '').slice(0, 4000) };
+        return { title: String(w.title || '').slice(0, 200), detail: String(w.detail || '').slice(0, 4000), covered: Boolean(w.covered),
+          scopes: w.covered ? [] : SCOPES, requestWords: String(w.requestWords || '').slice(0, 2000) };
       }
       case 'approve':   // confirming the outline starts the work: the phone's own confirm sheet stands in for the native dialog
         if (!this.allowStart) throw new PhoneLinkError(403, '开工请在电脑上确认');
-        return a.approveOutline(request(), { version: index('version') });
+        return pick(await a.approveOutline(request(), { version: index('version'), scope: scope() }), ['approved']);
       case 'start':
         if (!this.allowStart) throw new PhoneLinkError(403, '开工请在电脑上确认');
-        return a.startWork(request());
+        return pick(await a.startWork(request(), { scope: scope() }), ['started']);
       case 'revise': {   // "想改哪里" in plain words: the planning AI revises the outline (nothing starts)
         const note = typeof b.note === 'string' ? b.note.trim() : '';
         if (!note) throw new PhoneLinkError(400, '请说一句想改哪里');
@@ -377,7 +422,8 @@ class PhoneLink {
         return { revising: true };
       }
       case 'stop':
-        return a.stopWork(request());
+        await a.stopWork(request());
+        return { stopping: true };
       case 'decide': {
         if (typeof b.passed !== 'boolean') throw new PhoneLinkError(400, '请求格式不对');
         const reason = typeof b.reason === 'string' ? b.reason.slice(0, 1000) : null;
@@ -392,4 +438,4 @@ class PhoneLink {
   }
 }
 
-module.exports = { PhoneLink, PhoneLinkError, isLocalAddress, isAddressHost, lanAddress, requestView, outlineView, workView, PAIR_MINUTES };
+module.exports = { PhoneLink, PhoneLinkError, SCOPES, qrSvg, isLocalAddress, isAddressHost, lanAddress, requestView, outlineView, workView, PAIR_MINUTES };

@@ -110,7 +110,7 @@
     if (open) loadDetail();
   }
 
-  const isLive = id => Boolean(state && state.working && state.working.request === id);
+  const isLive = id => Boolean(state && Array.isArray(state.working) && state.working.includes(id));
   function iconOf(r) {
     if (isLive(r.id)) return 'turning';
     if (r.stage === 'finished' || r.stage === 'applied') return 'done';
@@ -283,7 +283,7 @@
       if (!outline.approved && !work) {
         if (!allow) return html + '<div class="event">在电脑上确认这一版大纲后就会开工</div>';
         return html + card('按第 ' + outline.version + ' 版大纲开工？', '', [
-          ['start-outline', '确认，按这一版开工', '最多先做 2 小时，随时可以停下', true],
+          ['start-outline', '确认，按这一版开工', '开工前选批准范围，随时可以停下', true],
           ['say', '想改一改', '在下面说一句哪里要改', false],
         ]);
       }
@@ -307,7 +307,7 @@
     } else if (work.other) {
       html += '<div class="event">电脑正在做另一条需求，等它停下再继续</div>';
     } else if (!work.modules.some(m => m.state === 'accepting' || m.state === 'failed')) {
-      html += allow ? card('暂停了，做了 ' + done + ' / ' + work.modules.length + ' 个模块。要接着做吗？', '', [['start-work', '继续做', '最多再做 2 小时，随时可以停下', true]])
+      html += allow ? card('暂停了，做了 ' + done + ' / ' + work.modules.length + ' 个模块。要接着做吗？', '', [['start-work', '继续做', '随时可以停下', true]])
         : '<div class="event">在电脑上点「继续做」就能接着做</div>';
     }
     return html;
@@ -498,11 +498,23 @@
 
   // ---- confirm sheet -------------------------------------------------------------------------------------------------------
 
-  function confirmSheet({ title, words, yes, note }) {
+  // choices: [{ value, label }] shows one button each (the first stands out) in place of the single yes; the answer carries the value
+  function confirmSheet({ title, words, yes, note, no = '先不了', choices = null }) {
     return new Promise(resolve => {
       $('confirm-title').textContent = title;
       $('confirm-words').textContent = words || '';
-      $('confirm-yes').textContent = yes;
+      $('confirm-yes').textContent = yes || '';
+      $('confirm-yes').hidden = Boolean(choices);
+      $('confirm-no').textContent = no;
+      const box = $('confirm-choices');
+      box.replaceChildren(...(choices || []).map((c, i) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = i === 0 ? 'primary' : 'secondary';
+        b.textContent = c.label;
+        b.onclick = () => done({ ok: true, value: c.value });
+        return b;
+      }));
       const area = $('confirm-note');
       area.hidden = !note;
       area.value = '';
@@ -536,6 +548,8 @@
     refresh();
   }
 
+  // The start, as on the computer: the same explanation, then the same choice of how far the approval reaches (this project for
+  // 7 days, until this request is done, or 2 hours), with "until done" explained once more. Already covered: one confirm.
   async function startFlow(kind) {
     const id = open;
     let words;
@@ -544,10 +558,25 @@
     } catch (error) {
       return toast(error instanceof Away ? '电脑不在线，稍后再试' : error.message);
     }
-    const answer = await confirmSheet({ title: words.title, words: words.detail, yes: kind === 'outline' ? '确认，按这一版开工' : '继续做' });
-    if (!answer.ok) return;
-    if (kind === 'outline') await act(() => api('approve', { request: id, version: detail.outline.version }), '开工了');
-    else await act(() => api('start', { request: id }), '接着做了');
+    let scope = null;
+    if (words.covered) {
+      const answer = await confirmSheet({ title: words.title, words: words.detail + '\n\n在你之前批准的范围里，确认后直接开工。',
+        yes: kind === 'outline' ? '确认，按这一版开工' : '继续做', no: '再看看' });
+      if (!answer.ok) return;
+    } else {
+      for (;;) {
+        const answer = await confirmSheet({ title: words.title, words: words.detail, choices: words.scopes.map(s => ({ value: s.kind, label: s.label })) });
+        if (!answer.ok) return;
+        if (answer.value === 'request' && words.requestWords) {
+          const sure = await confirmSheet({ title: '“这条需求做完为止”管什么', words: words.requestWords, yes: '明白了，开工', no: '换一个范围' });
+          if (!sure.ok) continue;
+        }
+        scope = answer.value;
+        break;
+      }
+    }
+    if (kind === 'outline') await act(() => api('approve', { request: id, version: detail.outline.version, scope }), '开工了');
+    else await act(() => api('start', { request: id, scope }), '接着做了');
   }
 
   // ---- taps ----------------------------------------------------------------------------------------------------------------

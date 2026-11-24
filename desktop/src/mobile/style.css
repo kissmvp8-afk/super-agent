@@ -273,3 +273,9 @@ li.open > .fold, .open > .fold { grid-template-rows: 1fr; }
 .steps.log .row { display: flex; gap: 14px; align-items: flex-start; }
 .steps.log p { margin: 6px 0 0; font-size: 14px; color: var(--ink-soft); line-height: 1.6; }
 .steps.log li:not(:last-child)::before { top: 36px; }
+
+.choices { display: flex; flex-direction: column; gap: 8px; }
+.choices:empty { display: none; }
+.secondary { width: 100%; padding: 13px; border-radius: var(--r-l); background: var(--soft); color: var(--text); font-weight: 600; font-size: 15px;
+  transition: transform var(--motion-fast) var(--ease); }
+.secondary:active { transform: scale(.985); }

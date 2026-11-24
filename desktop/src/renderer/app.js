@@ -33,6 +33,8 @@
     rightToggle: $('right-toggle'), rightClose: $('right-close'), sideTreeEmpty: $('side-tree-empty'), decisions: $('decisions'),
     permitsButton: $('permits-button'), permits: $('permits'), permitsClose: $('permits-close'), permitsError: $('permits-error'),
     permitsBody: $('permits-body'),
+    phoneButton: $('phone-button'), phone: $('phone'), phoneClose: $('phone-close'), phoneQr: $('phone-qr'), phoneQrNote: $('phone-qr-note'),
+    phoneQrAgain: $('phone-qr-again'), phoneError: $('phone-error'), phoneList: $('phone-list'), phoneNone: $('phone-none'),
   };
   // The two side panels: projects on the left, the progress tree on the right; each can be folded away (remembered on this computer).
   const remembered = (key, fallback) => { try { const v = localStorage.getItem(key); return v === null ? fallback : v === '1'; } catch { return fallback; } };
@@ -1079,19 +1081,72 @@
   ui.permitsClose.addEventListener('click', () => glide(ui.permits, false));
   api.onPermitsChanged(() => { if (!ui.permits.hidden) loadPermits(); });
 
+  // ---- 用手机连接 (docs/mobile.md): a QR code with a one-time code (5 minutes), and the phones already connected -----------------
+  let phoneTimer = null;
+  async function openPhone() {
+    glide(ui.phone, true);
+    await newPhoneCode();
+  }
+  async function newPhoneCode() {
+    ui.phoneError.textContent = '';
+    clearTimeout(phoneTimer);
+    try {
+      const pair = await api.phonePair();
+      ui.phoneQr.src = 'data:image/svg+xml;base64,' + btoa(pair.svg);
+      ui.phoneQr.hidden = false;
+      ui.phoneQrAgain.hidden = true;
+      ui.phoneQrNote.textContent = '5 分钟内有效，只能用一次。';
+      renderPhones(pair.devices);
+      phoneTimer = setTimeout(() => {   // the code ran out: say so instead of showing a code that no longer works
+        ui.phoneQr.hidden = true;
+        ui.phoneQrNote.textContent = '二维码过期了。';
+        ui.phoneQrAgain.hidden = false;
+      }, Math.max(0, pair.expiresAt - Date.now()));
+    } catch (error) {
+      ui.phoneQr.hidden = true;
+      ui.phoneError.textContent = plainError(error);
+    }
+  }
+  function renderPhones(devices) {
+    ui.phoneNone.hidden = devices.length > 0;
+    ui.phoneList.replaceChildren(...devices.map(d => {
+      const li = document.createElement('li');
+      const name = document.createElement('span');
+      name.textContent = d.name + (d.lastSeen ? ' · 最近 ' + new Date(d.lastSeen).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '');
+      const forget = document.createElement('button');
+      forget.className = 'link';
+      forget.textContent = '断开';
+      forget.addEventListener('click', async () => {
+        try { renderPhones((await api.phoneForget(d.id)).devices); } catch (error) { ui.phoneError.textContent = plainError(error); }
+      });
+      li.append(name, forget);
+      return li;
+    }));
+  }
+  ui.phoneButton.addEventListener('click', openPhone);
+  ui.phoneQrAgain.addEventListener('click', newPhoneCode);
+  ui.phoneClose.addEventListener('click', () => { clearTimeout(phoneTimer); glide(ui.phone, false); });
+  // something done on the phone (a new request, an approval, an acceptance): show it here too
+  api.onPhoneChanged(async message => {
+    if (!ui.phone.hidden) api.phoneDevices().then(v => renderPhones(v.devices)).catch(() => {});
+    if (current && message.request === current.id) await loadOutline();
+    await refresh();
+  });
+
   // A soft veil behind an open drawer: clicking beside the drawer closes it, and so does Esc (also for the code view).
   // Esc inside the AI's own terminal stays with the terminal.
   const scrim = $('scrim');
-  const openDrawer = () => [ui.helpers, ui.permits].find(d => !d.hidden && !d.classList.contains('leaving'));
+  const openDrawer = () => [ui.helpers, ui.permits, ui.phone].find(d => !d.hidden && !d.classList.contains('leaving'));
+  const closerOf = d => (d === ui.helpers ? ui.helpersClose : d === ui.phone ? ui.phoneClose : ui.permitsClose);
   const syncScrim = () => glide(scrim, Boolean(openDrawer()));
-  for (const d of [ui.helpers, ui.permits]) new MutationObserver(syncScrim).observe(d, { attributes: true, attributeFilter: ['hidden', 'class'] });
-  scrim.addEventListener('click', () => { const d = openDrawer(); if (d) (d === ui.helpers ? ui.helpersClose : ui.permitsClose).click(); });
+  for (const d of [ui.helpers, ui.permits, ui.phone]) new MutationObserver(syncScrim).observe(d, { attributes: true, attributeFilter: ['hidden', 'class'] });
+  scrim.addEventListener('click', () => { const d = openDrawer(); if (d) closerOf(d).click(); });
   document.addEventListener('keydown', event => {
     if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
     if (event.target && event.target.closest && event.target.closest('.terminal')) return;
     if (!code.view.hidden && !code.view.classList.contains('leaving')) { code.close.click(); return; }
     const d = openDrawer();
-    if (d) (d === ui.helpers ? ui.helpersClose : ui.permitsClose).click();
+    if (d) closerOf(d).click();
   });
 
   // ---- the outline (docs/desktop-planning-design.md) ---------------------------------------------------------------------------
