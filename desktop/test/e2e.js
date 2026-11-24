@@ -350,6 +350,17 @@ read answer
     // 6. Planning: the request gets an outline written by the planning AI (fake Claude), in an empty temporary folder.
     await page.evaluate(() => window.superAgent.setConnected('codex', true));   // Codex signed in the same way (shown above for Claude)
     await page.getByRole('button', { name: '关闭', exact: true }).click();
+    // The main conversation shows the team as a picture: each member's duty on its job.
+    const teamCard = page.locator('#team-card');
+    await teamCard.locator('.map-station[data-step="write"] .member[data-role="' + FRONT_ID + '"]', { hasText: '做页面：无障碍、配色统一' }).waitFor();
+    await teamCard.locator('.map-station[data-step="act"] .member[data-role="' + TESTER_ID + '"]', { hasText: '写完代码后补自动测试' }).waitFor();
+    await teamCard.locator('.map-station[data-step="plan"] .member', { hasText: '架构师' }).waitFor();
+    await teamCard.locator('.map-station[data-step="review"] .member.builtin', { hasText: '逐条对照验收标准检查' }).waitFor();
+    await shot('2b-team-card.png');
+    await teamCard.getByRole('button', { name: '收起' }).click();   // folds to one line (remembered)
+    await teamCard.getByRole('button', { name: '展开' }).waitFor();
+    assert.equal(await teamCard.locator('.team-map').count(), 0);
+    await teamCard.getByRole('button', { name: '展开' }).click();
     await page.locator('.message .plan button', { hasText: '开始规划' }).click();
     await page.getByText('还没有大纲。点下面的按钮，Claude 会根据你的需求写一份').waitFor();
     await page.locator('#outline-start').click();
@@ -554,6 +565,19 @@ read answer
     await page.getByText('模块 3「导出 Excel」等你验收，请在下面验收。').waitFor();
     await detail.locator('li[data-criterion="1"]').getByRole('button', { name: '通过', exact: true }).click();
     await page.getByText('✓ 全部 3 个模块都验收通过了。').waitFor();
+    // The request's page shows who did what in each module: role or built-in, which AI, how many calls.
+    const team = page.locator('#work-team');
+    const job = (i, step) => team.locator('.team-cell[data-index="' + i + '"][data-step="' + step + '"]');
+    await job(2, 'write').getByText('前端设计师', { exact: true }).waitFor();
+    await job(2, 'write').getByText('2 次 · 写好了').waitFor();   // sent back once by the user
+    await job(2, 'act').getByText('测试员', { exact: true }).waitFor();
+    await job(0, 'write').getByText('内置').waitFor();
+    await job(0, 'act').getByText('—').waitFor();   // the tester works only in module 3
+    await team.locator('.team-legend .role-chip', { hasText: '前端设计师' }).click();
+    await team.getByText('「前端设计师」的职责：做页面：无障碍、配色统一').waitFor();
+    assert.deepEqual(await team.locator('.team-row-name.lit').evaluateAll(rows => rows.map(r => r.dataset.index)), ['2']);
+    await team.scrollIntoViewIfNeeded();
+    await shot('9a-work-team.png');
     assert.deepEqual(fs.readdirSync(project), [], 'nothing is in the project folder before the user says so');
     await shot('9-finished.png');
 
