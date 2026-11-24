@@ -492,12 +492,12 @@
     renderRings();
   }
 
-  // The AI's own little figure pops out of the corner of its card (the comic-style drawer); it acts out its routine while the
-  // pointer rests on the card, and waves from the corner otherwise.
+  // The AI's own little figure, seen from the front, sits in the corner of its card (the pixel-comic drawer); it blinks and
+  // waves while the pointer rests on the card.
   function helperFace(p) {
     const face = el('span', 'helper-face bird');
     face.style.setProperty('--bird', AI_COLOURS[p.id] || 'var(--muted)');
-    face.append(mascotPicture(p.id) || birdPicture());
+    face.append(window.Mascots.picture(p.id, 'front') || birdPicture());
     return face;
   }
   ui.list.addEventListener('pointerover', event => { const li = event.target.closest && event.target.closest('.helper'); if (li) li.querySelector('.helper-face')?.classList.add('active'); });

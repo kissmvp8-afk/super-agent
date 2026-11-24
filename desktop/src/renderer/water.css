@@ -304,6 +304,9 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .mascot .px-y { fill: #f2c14e; }
 .mascot .px-g { fill: #4f9a62; }
 .mascot .px-r { fill: #8a6a4a; }
+.mascot .px-p { fill: #9b72e0; }
+.mascot .px-pd { fill: #6f4fb0; }
+.mascot .px-glow { fill: #8ff5cf; }
 @media (prefers-color-scheme: dark) { .mascot .px-k { fill: #6b645b; } .mascot .px-s { fill: #8d877d; } }
 
 /* ===================================================================================================================
