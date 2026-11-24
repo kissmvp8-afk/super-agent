@@ -137,6 +137,9 @@ async function main() {
   // A login shell rebuilds PATH from the system profile; like nvm or Homebrew, the test puts its fake programs first in ~/.profile, so a
   // real vendor CLI on this machine is never the one found or started.
   fs.writeFileSync(path.join(home, '.profile'), `export PATH='${bin}':"$PATH"\n`);
+  // Codex's own settings name its model and how hard it thinks: the app shows them wherever it says who does a module.
+  fs.mkdirSync(path.join(home, '.codex'));
+  fs.writeFileSync(path.join(home, '.codex', 'config.toml'), 'model = "gpt-test-codex"\nmodel_reasoning_effort = "xhigh"\n\n[tui]\nmodel = "not-this"\n');
   const plannerLog = path.join(work, 'planner.log');
   fakeCli(bin, 'claude', '9.9.9 (Claude Code, fake)', plannerLog, work);
   fakeCli(bin, 'codex', 'codex-cli 9.9.9 (fake)', plannerLog, work);
@@ -332,19 +335,25 @@ read answer
     await page.locator('.message .plan button', { hasText: '开始规划' }).click();
     await page.getByText('还没有大纲。点下面的按钮，Claude 会根据你的需求写一份').waitFor();
     await page.locator('#outline-start').click();
-    await page.getByText('模块 1：记一笔账').waitFor();
+    await page.locator('.board-node[data-index="0"]', { hasText: '记一笔账' }).waitFor();
     await page.getByText('大纲 · 第 1 版 · 由 Claude 整理').waitFor();
-    // Module cards are folded: only the name and difficulty show until opened.
-    assert.equal(await page.locator('.card.module[data-index="1"] .module-body').isVisible(), false);
+    // Only the whiteboard shows at first; a click on a module opens its card under it (one at a time).
+    assert.equal(await page.locator('.card.module').count(), 0);
+    await page.locator('.board-node[data-index="1"] .board-flag').waitFor();   // module 2 has a vague criterion
     await shot('5a-folded.png');
-    await page.locator('.card.module[data-index="0"] .module-head').click();
-    assert.equal(await page.locator('.card.module[data-index="0"] .module-body').isVisible(), true);
-    await page.getByRole('button', { name: '全部展开' }).click();
+    const pick = async i => {
+      if (await page.locator(`.card.module[data-index="${i}"]`).count() === 0) await page.locator(`.board-node[data-index="${i}"]`).click();
+      await page.locator(`.card.module[data-index="${i}"]`).waitFor();
+    };
+    await pick(0);
+    await page.getByText('模块 1：记一笔账').waitFor();
+    await pick(1);
+    assert.equal(await page.locator('.card.module').count(), 1);
     await page.getByText('这条不好检查，建议写得更具体').waitFor();   // "美观好用" is flagged
     const asked = fs.readFileSync(plannerLog, 'utf8');
     assert.match(asked, /做一个记录每天花销的小工具/);   // the request went in through stdin
     assert.ok(!asked.match(/claude cwd:.*记账小工具/), 'the planner never runs in the project folder');
-    assert.match(asked, /claude argv: \[--model\] \[opus\] \[-p\] \[--permission-mode\] \[plan\]/, 'planning uses the "难" model');
+    assert.match(asked, /claude argv: \[--model\] \[opus\] \[--effort\] \[high\] \[-p\] \[--permission-mode\] \[plan\]/, 'planning uses the "难" model');
     // The planning AI was told which AIs it may hand modules to (only those connected), and which existing modules may fit.
     assert.match(asked, /- claude（Claude）：模型 sonnet = Sonnet（省额度）；opus = Opus（质量高）。/);
     assert.match(asked, /- codex（ChatGPT（Codex））：模型 null = 默认模型。/);
@@ -357,6 +366,7 @@ read answer
     await shot('5-outline.png');
 
     // You change it: rename a module and add a criterion; answer the question.
+    await pick(0);
     await page.locator('.card.module[data-index="0"] .edit-link').click();
     await page.locator('.card.form input').first().fill('记一笔账（含删除）');
     await page.getByRole('button', { name: '＋ 加一条标准' }).click();
@@ -375,38 +385,32 @@ read answer
     await page.getByRole('button', { name: '开始挑毛病（2 家）' }).click();
     await page.locator('#outline-running').waitFor();
     await notClipped('second opinions running');
-    if (shots) { await page.locator('#outline-running').evaluate(e => e.scrollIntoView({ block: 'center' })); await page.screenshot({ path: path.join(shots, '5c-opinions-running.png') }); }
-    const codexSays = page.locator('.critique[data-provider="codex"]');
-    const claudeSays = page.locator('.critique[data-provider="claude"]');
-    await codexSays.locator('.suggestion', { hasText: '“页面要美观好用”没法检查' }).waitFor();
-    await claudeSays.locator('.suggestion', { hasText: '金额填错了没有提示' }).waitFor();
-    // Adopt one suggestion, then all of the other AI's: no copying; they go to the AI with the note.
-    await codexSays.getByRole('button', { name: '采纳', exact: true }).click();
-    await claudeSays.getByRole('button', { name: '全部采纳（2 条）' }).click();
-    await page.locator('#adopted').getByText('已采纳 3 条建议', { exact: false }).waitFor();
-    await claudeSays.getByRole('button', { name: '✓ 已采纳（撤销）' }).first().click();   // changed their mind about one
-    await page.locator('#adopted').getByText('已采纳 2 条建议', { exact: false }).waitFor();
-    // Folded to one line by default, so it never hides the outline; a click on that line opens the list, another folds it.
-    const adoptedHeight = () => page.locator('#adopted .adopted-body').evaluate(e => e.getBoundingClientRect().height);
-    assert.ok(await adoptedHeight() < 2, 'folded by default');
-    await page.locator('#adopted .adopted-head').click();
-    await page.waitForFunction(() => document.querySelector('#adopted .adopted-body').getBoundingClientRect().height > 40);
-    await page.waitForTimeout(500);
-    await shot('5b-adopted-open.png');
-    await page.locator('#adopted').getByRole('button', { name: /已采纳 2 条建议.*收起/ }).click();
-    await page.waitForFunction(() => document.querySelector('#adopted .adopted-body').getBoundingClientRect().height < 2);
+    // All opinions in one list, one line each, with a small tag for the AI that said it.
+    const codexSays = page.locator('.critique .suggestion[data-provider="codex"]');
+    const claudeSays = page.locator('.critique .suggestion[data-provider="claude"]');
+    await codexSays.filter({ hasText: '“页面要美观好用”没法检查' }).waitFor();
+    await claudeSays.filter({ hasText: '金额填错了没有提示' }).waitFor();
+    assert.equal(await page.locator('.critique').count(), 1, 'one card for every AI');
+    await page.locator('.critique', { hasText: '其他 AI 的意见 · 3 条' }).waitFor();
+    // Adopt with one tap each, no copying; they go to the AI with the note.
+    await codexSays.first().getByRole('button', { name: '采纳', exact: true }).click();
+    for (let i = 0; i < 2; i++) await claudeSays.nth(i).getByRole('button', { name: '采纳', exact: true }).click();
+    await page.getByRole('button', { name: '让 AI 按采纳的 3 条建议和我的补充整理一遍' }).waitFor();
+    await claudeSays.first().getByRole('button', { name: '已采纳', exact: true }).click();   // changed their mind about one
+    await page.getByRole('button', { name: '让 AI 按采纳的 2 条建议和我的补充整理一遍' }).waitFor();
+    await page.locator('.critique').scrollIntoViewIfNeeded();
     await shot('5b-critique.png');
 
     // Let the AI tidy it up with the adopted suggestions and a note.
     await page.locator('#outline-note').fill('再加一个导出 Excel');
     await page.getByRole('button', { name: '让 AI 按采纳的 2 条建议和我的补充整理一遍' }).click();
     await page.getByText('大纲 · 第 4 版 · 由 Claude 整理').waitFor();
-    await page.getByText('模块 3：导出 Excel').waitFor();
+    await page.locator('.board-node', { hasText: '导出 Excel' }).waitFor();
     const revised = fs.readFileSync(plannerLog, 'utf8');
     assert.match(revised, /请按下面这些采纳的建议修改大纲：\n1\. 「模块 2：按月看总数」“页面要美观好用”没法检查 建议：改成“总数用大号字显示在最上面”\n2\. 「整体」没说数据存在哪里/);
     assert.match(revised, /另外：再加一个导出 Excel/);
     assert.ok(!revised.includes('金额不是数字时提示一下'), 'the one taken back is not sent');
-    assert.equal(await page.locator('#adopted').isVisible(), false, 'a new version starts with nothing adopted');
+    assert.equal(await page.locator('.critique').count(), 0, 'a new version starts with no opinions');
     // The whiteboard: a card per module, a line from each module to the one that waits for it.
     await page.locator('.board-node').nth(2).waitFor();
     assert.equal(await page.locator('.board-node').count(), 3);
@@ -421,10 +425,11 @@ read answer
     await page.locator('.board-node[data-index="2"]').click();
     await page.locator('.card.module[data-index="2"] .module-body').waitFor();   // opens that module's full card
     // Each module says who does it and what it reuses; the technical details are folded away.
-    const whoDoes = i => page.locator(`.card.module[data-index="${i}"] .who-does`).textContent();
-    assert.match(await whoDoes(0), /^由谁来做：Claude（Sonnet） 写，ChatGPT（Codex）（默认模型） 检查/);
-    assert.match(await whoDoes(2), /^由谁来做：Claude（Opus）（按角色「前端设计师」） 写，ChatGPT（Codex）（默认模型） 检查/);
-    assert.match(await whoDoes(2), /＋「测试员」补充（Claude（Sonnet））/);
+    const whoDoes = async i => { await pick(i); return page.locator(`.card.module[data-index="${i}"] .who-does`).textContent(); };
+    assert.match(await whoDoes(0), /^由谁来做：Claude（Sonnet · 思考强度 中） 写，ChatGPT（Codex）（gpt-test-codex · 思考强度 很高） 检查/);
+    assert.match(await whoDoes(2), /^由谁来做：Claude（Opus · 思考强度 高）（按角色「前端设计师」） 写，ChatGPT（Codex）（gpt-test-codex · 思考强度 很高） 检查/);
+    assert.match(await whoDoes(2), /＋「测试员」补充（Claude（Sonnet · 思考强度 中））/);
+    await pick(0);
     await page.locator('.card.module[data-index="0"] .reuse', { hasText: '复用现成模块：记账表格（公共模块库）—— 表格现成，直接改' }).waitFor();
     assert.equal(await page.locator('#tech-body').isVisible(), false);
     await page.getByRole('button', { name: '查看技术细节（给 AI 看的，一般不用看）' }).click();
@@ -432,11 +437,12 @@ read answer
     await page.locator('#tech-body', { hasText: 'saveEntry({date, amount, use})' }).waitFor();
     await page.getByRole('button', { name: '收起技术细节' }).click();
     // The user changes who writes module 2: Opus instead of Sonnet (a new version, like any other change).
+    await pick(1);
     await page.locator('.card.module[data-index="1"] .who-change').click();
     await page.locator('.who-form select').first().selectOption('claude|opus');
     await page.locator('.who-form').getByRole('button', { name: '保存' }).click();
     await page.getByText('大纲 · 第 5 版 · 你修改的').waitFor();
-    assert.match(await whoDoes(1), /^由谁来做：Claude（Opus） 写/);
+    assert.match(await whoDoes(1), /^由谁来做：Claude（Opus · 思考强度 高） 写/);
     await page.locator('.card.module[data-index="1"]').scrollIntoViewIfNeeded();    await shot('6-dispatch.png');
 
     // Approve: a native confirmation (answered here by the test), then the version is frozen.
@@ -453,9 +459,9 @@ read answer
     await page.getByRole('button', { name: '大纲没问题，开工' }).click();
     await page.locator('.tree-root').waitFor();
     const startDetail = (await app.evaluate(() => globalThis.__details))[0];
-    assert.match(startDetail, /模块 1 记一笔账（含删除）：Claude（Sonnet） 写，ChatGPT（Codex）（默认模型） 检查；复用 记账表格/);
-    assert.match(startDetail, /模块 2 按月看总数：Claude（Opus） 写/);
-    assert.match(startDetail, /模块 3 导出 Excel：Claude（Opus）（按角色「前端设计师」） 写，ChatGPT（Codex）（默认模型） 检查/);
+    assert.match(startDetail, /模块 1 记一笔账（含删除）：Claude（Sonnet · 思考强度 中） 写，ChatGPT（Codex）（gpt-test-codex · 思考强度 很高） 检查；复用 记账表格/);
+    assert.match(startDetail, /模块 2 按月看总数：Claude（Opus · 思考强度 高） 写/);
+    assert.match(startDetail, /模块 3 导出 Excel：Claude（Opus · 思考强度 高）（按角色「前端设计师」） 写，ChatGPT（Codex）（gpt-test-codex · 思考强度 很高） 检查/);
     assert.ok(!startDetail.includes('难') && !startDetail.includes('普通'), 'no difficulty any more');
 
     // 7. The work: module by module (each module waits for the one before it: `after` in the outline), in the app's own work copy. Module 1's first check asks for a change; module 2 has a
@@ -489,8 +495,8 @@ read answer
     await detail.getByText('exportMonth() 函数').waitFor();
     await branch(0).click();   // module 1's progress: written, sent back once, written again, passed
     await detail.getByText('模块 1：记一笔账（含删除）').waitFor();
-    await detail.getByText(/第 1 轮 · 检查（ChatGPT（Codex） · 默认模型）：发现问题，退回修改/).waitFor();
-    await detail.getByText(/第 2 轮 · 写代码（Claude · Sonnet）：写好了/).waitFor();
+    await detail.getByText(/第 1 轮 · 检查（ChatGPT（Codex） · gpt-test-codex · 思考强度 很高）：发现问题，退回修改/).waitFor();
+    await detail.getByText(/第 2 轮 · 写代码（Claude · Sonnet · 思考强度 中）：写好了/).waitFor();
     assert.equal(await detail.locator('.result.pass').count(), 2);
     await detail.locator('.steps').scrollIntoViewIfNeeded();
     await shot('8-module.png');
@@ -516,14 +522,14 @@ read answer
     await page.getByText('模块 3「导出 Excel」等你验收，请在下面验收。').waitFor();
     await detail.getByText('模块 3：导出 Excel').waitFor();   // opened by itself: it waits for the user
     await detail.getByText('更多细节').click();   // a module waiting for you shows only what to decide; the rest is folded
-    await detail.getByText('开工时分给：Claude（Opus）（按角色「前端设计师」） 写，ChatGPT（Codex）（默认模型） 检查').waitFor();
+    await detail.getByText('开工时分给：Claude（Opus · 思考强度 高）（按角色「前端设计师」） 写，ChatGPT（Codex）（gpt-test-codex · 思考强度 很高） 检查').waitFor();
     const person = detail.locator('li[data-criterion="1"]');
     assert.equal(await person.locator('input').isVisible(), false, 'the reason box opens only after 不通过');
     await person.getByRole('button', { name: '不通过' }).click();
     await person.locator('input').waitFor();
     await person.locator('input').fill('打开以后金额少了一位');
     await person.getByRole('button', { name: '不通过' }).click();   // back to writing with the user's reason, then checked again
-    await detail.getByText(/第 2 轮|第 1 轮 · 写代码（Claude · Opus）/).first().waitFor();
+    await detail.getByText(/第 2 轮|第 1 轮 · 写代码（Claude · Opus · 思考强度 高）/).first().waitFor();
     await page.getByText('模块 3「导出 Excel」等你验收，请在下面验收。').waitFor();
     await detail.locator('li[data-criterion="1"]').getByRole('button', { name: '通过', exact: true }).click();
     await page.getByText('✓ 全部 3 个模块都验收通过了。').waitFor();
@@ -560,9 +566,9 @@ read answer
     assert.deepEqual(listFiles(project), ['modules/excel-export/index.txt', 'modules/ledger-entry/config.js', 'modules/ledger-entry/index.txt',
       'modules/monthly-total/index.txt'], 'each module in its own folder');
     const runs = fs.readFileSync(plannerLog, 'utf8');
-    assert.match(runs, /claude argv: \[--model\] \[sonnet\] \[-p\] \[--permission-mode\] \[acceptEdits\]/, 'normal modules: Sonnet');
-    assert.match(runs, /claude argv: \[--model\] \[opus\] \[-p\] \[--permission-mode\] \[acceptEdits\]/, 'modules 2 and 3: Opus, as dispatched');
-    assert.equal((runs.match(/claude argv: \[--model\] \[sonnet\] \[-p\] \[--permission-mode\] \[acceptEdits\]/g) || []).length, 4,
+    assert.match(runs, /claude argv: \[--model\] \[sonnet\] \[--effort\] \[medium\] \[-p\] \[--permission-mode\] \[acceptEdits\]/, 'normal modules: Sonnet');
+    assert.match(runs, /claude argv: \[--model\] \[opus\] \[--effort\] \[high\] \[-p\] \[--permission-mode\] \[acceptEdits\]/, 'modules 2 and 3: Opus, as dispatched');
+    assert.equal((runs.match(/claude argv: \[--model\] \[sonnet\] \[--effort\] \[medium\] \[-p\] \[--permission-mode\] \[acceptEdits\]/g) || []).length, 4,
       'Sonnet: module 1 (written twice) and the tester on module 3 (twice: the user sent it back once)');
     assert.equal((runs.match(/你是这个开发团队里的「测试员」/g) || []).length, 2, 'the new job worked on module 3 after each write');
     assert.match(runs, /你是这个开发团队里的「测试员」[\s\S]*给每条验收标准补一个自动测试。/);
