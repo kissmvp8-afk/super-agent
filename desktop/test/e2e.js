@@ -57,6 +57,7 @@ const REVISED = {
   goal: DRAFT.goal,
   modules: [
     { name: '记一笔账（含删除）', folder: 'ledger-entry', what: '填日期、金额、用途，点保存就记下来；记错了可以删掉。', dispatch: SONNET, reuse: REUSE,
+      roles: { write: null, review: 'new:n1' },   // a role the planning AI made for this request
       criteria: [{ text: '填好后保存，关掉再打开还在', check: 'auto' }, { text: '删掉一笔后，总数跟着变', check: 'auto' }],
       tech: 'saveEntry({date, amount, use}) -> id；removeEntry(id)' },
     DRAFT.modules[1],
@@ -66,6 +67,7 @@ const REVISED = {
   ],
   questions: [{ text: '要不要在几台设备之间同步？', options: ['不用，只在这台电脑上', '要，手机和电脑同步'], answer: '不用，只在这台电脑上' }],
   technical: '单页网页，原生 JavaScript；数据存在浏览器 localStorage 的 entries 数组',
+  new_roles: [{ key: 'n1', name: '账目核对员', summary: '检查时逐笔核对金额和合计', step: 'review', prompt: '每笔金额都要和合计对得上，小数点不能丢。' }],
 };
 const SUGGESTIONS = { suggestions: [{ about: '模块 2：按月看总数', problem: '“页面要美观好用”没法检查', suggestion: '改成“总数用大号字显示在最上面”' }] };
 const CLAUDE_SUGGESTIONS = { suggestions: [
@@ -239,6 +241,14 @@ read answer
     await page.locator('.message .text', { hasText: words }).waitFor();
     assert.equal(await page.locator('.message .state').first().textContent(), '已记下');
     await shot('2-request.png');
+    // No roles yet: the team card says what happens anyway and offers a few common roles to start from.
+    const emptyTeam = page.locator('#team-card');
+    await emptyTeam.getByText('还没有自己的角色：每个模块用内置的写代码和检查，规划时 AI 会按需求自己加角色').waitFor();
+    await emptyTeam.getByRole('button', { name: '挑几个常用的' }).click();
+    await emptyTeam.locator('.starter-chip', { hasText: '界面设计师' }).waitFor();
+    assert.equal(await emptyTeam.locator('.starter-chip').count(), 5);
+    await shot('2a-starters.png');
+    await emptyTeam.getByRole('button', { name: '收起' }).click();
 
     // 4. ① Which AI services the user has: Claude, DeepSeek and Antigravity.
     await page.getByRole('button', { name: /AI 助手/ }).click();
@@ -440,6 +450,14 @@ read answer
     assert.match(revised, /另外：再加一个导出 Excel/);
     assert.ok(!revised.includes('金额不是数字时提示一下'), 'the one taken back is not sent');
     assert.equal(await page.locator('.critique').count(), 0, 'a new version starts with no opinions');
+    // The planning AI made a role for this request: marked, with what it is for and where it works; it can be kept or not used.
+    const grown = page.locator('.grown-role', { hasText: '账目核对员' });
+    await grown.locator('.ai-made').waitFor();
+    await grown.getByText('检查时逐笔核对金额和合计（用在模块 1）').waitFor();
+    await grown.getByRole('button', { name: '留在团队' }).waitFor();
+    await grown.getByRole('button', { name: '这次不用' }).waitFor();
+    await grown.scrollIntoViewIfNeeded();
+    await shot('5d-grown.png');
     // The whiteboard: a card per module, a line from each module to the one that waits for it.
     await page.locator('.board-node').nth(2).waitFor();
     assert.equal(await page.locator('.board-node').count(), 3);
@@ -455,7 +473,7 @@ read answer
     await page.locator('.card.module[data-index="2"] .module-body').waitFor();   // opens that module's full card
     // Each module says who does it and what it reuses; the technical details are folded away.
     const whoDoes = async i => { await pick(i); return page.locator(`.card.module[data-index="${i}"] .who-does`).textContent(); };
-    assert.match(await whoDoes(0), /^由谁来做：Claude（Sonnet · 思考强度 中） 写，ChatGPT（Codex）（gpt-test-codex · 思考强度 很高） 检查/);
+    assert.match(await whoDoes(0), /^由谁来做：Claude（Sonnet · 思考强度 中） 写，ChatGPT（Codex）（gpt-test-codex · 思考强度 很高）（按角色「账目核对员」） 检查/);
     assert.match(await whoDoes(2), /^由谁来做：Claude（Opus · 思考强度 高）（按角色「前端设计师」） 写，ChatGPT（Codex）（gpt-test-codex · 思考强度 很高） 检查/);
     assert.match(await whoDoes(2), /＋「测试员」补充（Claude（Sonnet · 思考强度 中））/);
     await pick(0);
@@ -488,7 +506,7 @@ read answer
     await page.getByRole('button', { name: '大纲没问题，开工' }).click();
     await page.locator('.tree-root').waitFor();
     const startDetail = (await app.evaluate(() => globalThis.__details))[0];
-    assert.match(startDetail, /模块 1 记一笔账（含删除）：Claude（Sonnet · 思考强度 中） 写，ChatGPT（Codex）（gpt-test-codex · 思考强度 很高） 检查；复用 记账表格/);
+    assert.match(startDetail, /模块 1 记一笔账（含删除）：Claude（Sonnet · 思考强度 中） 写，ChatGPT（Codex）（gpt-test-codex · 思考强度 很高）（按角色「账目核对员」） 检查；复用 记账表格/);
     assert.match(startDetail, /模块 2 按月看总数：Claude（Opus · 思考强度 高） 写/);
     assert.match(startDetail, /模块 3 导出 Excel：Claude（Opus · 思考强度 高）（按角色「前端设计师」） 写，ChatGPT（Codex）（gpt-test-codex · 思考强度 很高） 检查/);
     assert.ok(!startDetail.includes('难') && !startDetail.includes('普通'), 'no difficulty any more');
@@ -556,9 +574,19 @@ read answer
     assert.equal(await person.locator('input').isVisible(), false, 'the reason box opens only after 不通过');
     await person.getByRole('button', { name: '不通过' }).click();
     await person.locator('input').waitFor();
-    await person.locator('input').fill('打开以后金额少了一位');
+    await person.locator('input').fill('要写明数据只存在这台电脑上');
     const checksBefore = await page.evaluate(() => (document.getElementById('module-detail').textContent.match(/检查通过/g) || []).length);
     await person.getByRole('button', { name: '不通过' }).click();   // back to writing with the user's reason, then checked again
+    // The same wish came up twice (an adopted suggestion while planning, and now): the page offers to make it a team rule.
+    const habit = page.locator('#habit-work');
+    await habit.getByText('你已经 2 次提到类似的要求').waitFor();
+    assert.equal(await habit.locator('input').inputValue(), '要写明数据只存在这台电脑上');
+    await habit.scrollIntoViewIfNeeded();
+    await shot('8c-habit.png');
+    await habit.locator('input').fill('数据只存在这台电脑上，不上传');
+    await habit.getByRole('button', { name: '记进团队规矩' }).click();
+    await habit.waitFor({ state: 'hidden' });
+    assert.deepEqual((await page.evaluate(() => window.superAgent.state())).rules, ['数据只存在这台电脑上，不上传']);
     await detail.getByText(/第 2 轮|第 1 轮 · 写代码（Claude · Opus · 思考强度 高）/).first().waitFor();
     // Wait for the new check to finish: the old "等你验收" line can still be on screen for a moment right after 不通过.
     await page.waitForFunction(n => (document.getElementById('module-detail').textContent.match(/检查通过/g) || []).length > n, checksBefore);
@@ -573,6 +601,14 @@ read answer
     await job(2, 'act').getByText('测试员', { exact: true }).waitFor();
     await job(0, 'write').getByText('内置').waitFor();
     await job(0, 'act').getByText('—').waitFor();   // the tester works only in module 3
+    const checker = team.locator('.team-legend .role-chip', { hasText: '账目核对员' });
+    await checker.locator('.ai-made').waitFor();
+    await job(0, 'review').getByText('账目核对员', { exact: true }).waitFor();
+    await checker.click();
+    await team.locator('.team-focus-duty').getByRole('button', { name: '留在团队' }).click();   // kept: now one of the user's roles
+    await checker.locator('.ai-made').waitFor({ state: 'detached' });
+    assert.ok((await page.evaluate(() => window.superAgent.state())).customRoles.some(r => r.name === '账目核对员'));
+    await checker.click();
     await team.locator('.team-legend .role-chip', { hasText: '前端设计师' }).click();
     await team.getByText('「前端设计师」的职责：做页面：无障碍、配色统一').waitFor();
     assert.deepEqual(await team.locator('.team-row-name.lit').evaluateAll(rows => rows.map(r => r.dataset.index)), ['2']);
@@ -619,7 +655,7 @@ read answer
     assert.match(runs, /你是这个开发团队里的「测试员」[\s\S]*给每条验收标准补一个自动测试。/);
     assert.match(runs, /codex argv: \[exec\] \[--skip-git-repo-check\] \[-s\] \[read-only\] \[-\]/);
     assert.match(runs, new RegExp('claude reuse:' + PUBLIC_MODULE.id + ','), 'the reused module was there to read while module 1 was written');
-    assert.match(runs, /你验收时说验收标准 1 不行：打开以后金额少了一位/, 'the user\'s reason went to the writer');
+    assert.match(runs, /你验收时说验收标准 1 不行：要写明数据只存在这台电脑上/, 'the user\'s reason went to the writer');
     assert.match(runs, /这一步按用户定的角色「前端设计师」来做[\s\S]*页面要符合无障碍标准（WCAG AA），按钮文字至少 16px。/,
       'module 3 was written with the role\'s requirements');
     assert.equal((runs.match(/角色「前端设计师」来做/g) || []).length, 2, 'only module 3 has the role, only for writing (written twice: the user sent it back once)');
@@ -699,6 +735,14 @@ read answer
     assert.ok(!(await page.content()).includes('oauth-e2e'));
 
     // 10. Roles and the public library: add a role someone shared; share your own (desensitized, reviewed, a native confirmation).
+    // A common role, added from the drawer; the rule kept earlier is listed and can be taken away.
+    await page.getByRole('button', { name: '从常用角色挑' }).click();
+    await page.locator('#starter-roles .public-role', { hasText: '安全员' }).getByRole('button', { name: '加进团队' }).click();
+    await page.locator('.station[data-step="check"] .role-chip', { hasText: '安全员' }).waitFor();
+    await page.locator('#starter-roles .public-role', { hasText: '安全员' }).getByText('已在你的团队里').waitFor();
+    await page.locator('#team-rules .rule-chip', { hasText: '数据只存在这台电脑上，不上传' }).waitFor();
+    await page.locator('#custom-roles-step').scrollIntoViewIfNeeded();
+    await shot('12a-team-grown.png');
     await page.getByRole('button', { name: '从公共库找' }).click();
     const publicRow = page.locator('.public-role[data-role="' + PUBLIC_ROLE.id + '"]');
     await publicRow.getByText('检查时补测试、看边界情况').waitFor();
@@ -748,10 +792,10 @@ read answer
     assert.equal(locked.process, 'undefined');
     assert.ok(locked.opened);
     assert.deepEqual(locked.api, ['adoptRole', 'applyWork', 'approveOutline', 'cancelPlanner', 'checkQuota', 'chooseProject', 'chooseProviders',
-      'closeTerminal', 'continueWork', 'decide', 'detectProviders', 'editOutline', 'exportRole', 'importTeam', 'input', 'liftThrottle',
+      'closeTerminal', 'continueWork', 'decide', 'detectProviders', 'dismissHabit', 'editOutline', 'exportRole', 'importTeam', 'input', 'keepRule', 'liftThrottle',
       'listFinished', 'listProjects', 'listRequests', 'liveQuota', 'onPermitsChanged', 'onPlannerProgress', 'onTerminalData', 'onTerminalExit',
       'onTerminalProgress', 'onWorkClosing', 'onWorkEvent', 'openFinished', 'openInEditor', 'openLink', 'openTerminal', 'outlineState',
-      'permitsList', 'publicRoles', 'removeKey', 'removeOldCopy', 'removeRole', 'resize', 'restoreThrottle', 'retryModule', 'revokePermit',
+      'permitsList', 'publicRoles', 'removeKey', 'removeOldCopy', 'removeRole', 'removeRule', 'resize', 'restoreThrottle', 'retryModule', 'revokePermit',
       'revokeRule', 'runPlanner', 'saveKey', 'saveRole', 'setConnected', 'setPlanRole', 'setRole', 'sharePrepare', 'shareRolePrepare',
       'shareRoleUpload', 'shareUpload', 'state', 'status', 'stopAllWork', 'stopWork', 'submitRequest', 'switchProject', 'viewCode', 'widenRule',
       'workState']);

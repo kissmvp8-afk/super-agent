@@ -96,3 +96,13 @@ test('the one-line description is optional: the first line of the requirements s
   assert.equal(roles.summaryFrom('x'.repeat(80)).length, 60);
   assert.throws(() => roles.normalize({ ...FRONT, summary: '', prompt: ' ' }), /要求不能是空的/);
 });
+
+test('a few common roles to start from: each a valid role for one job', () => {
+  assert.ok(roles.STARTERS.length >= 4);
+  for (const r of roles.STARTERS) {
+    assert.equal(roles.normalize(r).id, r.id);
+    assert.equal(r.steps.length, 1);
+    assert.equal(r.ai, null);
+  }
+  assert.equal(new Set(roles.STARTERS.map(r => r.name)).size, roles.STARTERS.length);
+});

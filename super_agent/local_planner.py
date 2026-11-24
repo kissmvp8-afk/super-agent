@@ -7,9 +7,10 @@ The project folder is described to the AI by file names only (bounded, no hidden
 """
 import json
 import os
+import string
 from pathlib import Path
 
-from .outline_plans import (CHECK_WORDS, LIMITS, ROLE_STEP_WORDS, OutlineError, PROVIDERS, REUSE_ID, canonical, job, role, roles as _roles,
+from .outline_plans import (CHECK_WORDS, LIMITS, ROLE_STEP_WORDS, OutlineError, PROVIDERS, REUSE_ID, canonical, job, role, role_id, roles as _roles,
                             validate, validate_suggestions)
 
 OUTLINE_START, OUTLINE_END = '<<<OUTLINE_JSON', 'OUTLINE_JSON>>>'
@@ -27,6 +28,7 @@ SHAPE = ('{"goal": "一句话目标", "modules": [{"name": "模块名称", "fold
          '"parts": [{"name": "组成部分的专业名称，例如 EntryForm 组件、saveEntry() 接口", "what": "一句话说明"}], '
          '"roles": {"write": "r-0123456789abcdef", "review": null, "extra": ["r-fedcba9876543210"]}, '
          '"after": ["另一个模块的 folder"]}], '
+         '"new_roles": [{"key": "n1", "name": "界面设计师", "summary": "一句话职责", "step": "write", "prompt": "这个角色的具体要求"}], '
          '"questions": [{"text": "需要用户拿主意的问题", "options": ["选项一", "选项二"], "answer": null}], '
          '"technical": "整个项目的技术规则（给 AI 看）"}')
 
@@ -50,6 +52,11 @@ RULES = '''规则：
    用户的角色里标着“额外岗位”的，是三个固定岗位以外的团队成员：“动手”的在写代码之后、检查之前接手这个模块（比如补测试、写说明），
    “检查”的和检查员一起只读检查。只给真正需要的模块加（roles.extra 列出 id，每个模块最多 3 个，不需要就写空列表或不写），
    并在 dispatch.extra 里给每个额外岗位分配 AI 和模型（id 对应，规则和 write、review 一样）。
+   new_roles：如果某个模块需要一个专门的分工，而用户的角色里没有合适的（例如做网页需要“界面设计师”写代码、涉及付款或登录需要
+   “安全员”再查一遍、要给别人用需要“文档员”写完后补使用说明），可以自己建角色，最多 3 个：key 随便起（n1、n2……），name 用大白话，
+   summary 一句话说它负责什么，step 只能是 write（写代码）、review（检查代码）、act（写完后补充，会改这个模块的文件）、
+   check（再查一遍，只读），prompt 写具体、能照做的要求（不超过 600 字）。在 modules 的 roles 里用 "new:n1" 引用它（act、check
+   放进 roles.extra，并在 dispatch.extra 里用 "new:n1" 分配 AI）。能用用户的角色就不要新建，不需要就写空列表或不写。
 10. after：这个模块要等哪些模块先做完才能开始（写那些模块的 folder）。软件会让没有前置的模块同时开工，前置一做完就自动接上，
    所以只写真正需要的前置（要用到对方的代码或数据），不需要就写空列表或不写，不能互相等待转成圈。如果只是要用对方的一小部分
    （比如一个接口、一个数据格式），把这一小部分单独拆成一个小模块放在前面，让后面的模块尽早开工。
@@ -154,7 +161,7 @@ def _context_section(agents, candidates, offered=()):
     else:
         lines.append('\n没有找到可以复用的现成模块，reuse 都写空列表。')
     if offered:
-        lines.append('\n用户的角色（roles 只能从这里选）：')
+        lines.append('\n用户的角色（roles 只能从这里选，或者按第 9 条在 new_roles 里新建）：')
         for r in offered:
             fixed = '' if r['ai'] is None else '；固定由 %s（模型 %s）来做' % (r['ai']['provider'], 'null' if r['ai']['model'] is None else r['ai']['model'])
             lines.append('- %s「%s」（%s%s）：%s' % (r['id'], r['name'],
@@ -162,7 +169,7 @@ def _context_section(agents, candidates, offered=()):
                                                      if r['steps'][0] not in ('act', 'check') else ROLE_STEP_WORDS[r['steps'][0]] + '，放进 roles.extra',
                                                      fixed, r['summary']))
     else:
-        lines.append('\n用户没有定义角色，roles 都写 null。')
+        lines.append('\n用户没有定义角色：roles 写 null，或者按第 9 条在 new_roles 里自己建角色。')
     return '\n'.join(lines)
 
 
@@ -254,15 +261,64 @@ def _between(output, start, end):
         raise OutlineError('AI 返回的内容格式不对，请再试一次') from None
 
 
-def parse_outline(output, offered=()):
-    """The planning AI's outline. It names roles by id; the copies of the roles are the app's (offered), never the AI's."""
+MAX_NEW_ROLES = 3
+KEY_CHARS = frozenset(string.ascii_letters + string.digits + '_-')   # a made role's key: n1, n2 ...
+
+
+def _new_roles(value, offered):
+    """The roles the planning AI made for this request (new_roles), as ordinary role copies with their ids (the same id the app gives
+    the same content, so keeping one in the user's team keeps its id); the AI's "new:<key>" references are replaced by those ids."""
+    items = value.pop('new_roles', None)
+    if items is None or items == []:
+        return []
+    if type(items) is not list or len(items) > MAX_NEW_ROLES:
+        raise OutlineError('AI 新建的角色最多 %d 个，请再试一次' % MAX_NEW_ROLES)
+    made, ids = [], {}
+    names = {r['name'] for r in offered}
+    for item in items:
+        if type(item) is not dict or set(item) != {'key', 'name', 'summary', 'step', 'prompt'} or type(item['key']) is not str \
+                or not 1 <= len(item['key']) <= 16 or not set(item['key']) <= KEY_CHARS or item['step'] not in ('write', 'review', 'act', 'check'):
+            raise OutlineError('AI 新建的角色写得不对，请再试一次')
+        copy = role({'id': 'r-' + '0' * 16, 'name': item['name'], 'summary': item['summary'], 'steps': [item['step']],
+                     'prompt': _short(item['prompt'], 600), 'ai': None})
+        copy['id'] = role_id(copy)
+        if copy['name'] in names or 'new:' + item['key'] in ids:
+            raise OutlineError('AI 新建的角色和已有的重名了，请再试一次')
+        names.add(copy['name'])
+        ids['new:' + item['key']] = copy['id']
+        made.append(copy)
+    swap = lambda v: ids.get(v, v) if type(v) is str else v
+    for module in value.get('modules') or []:
+        if type(module) is not dict:
+            continue
+        assigned = module.get('roles')
+        if type(assigned) is dict:
+            for kind in ('write', 'review'):
+                if kind in assigned:
+                    assigned[kind] = swap(assigned[kind])
+            if type(assigned.get('extra')) is list:
+                assigned['extra'] = [swap(v) for v in assigned['extra']]
+        extra = (module.get('dispatch') or {}).get('extra') if type(module.get('dispatch')) is dict else None
+        if type(extra) is dict:
+            module['dispatch']['extra'] = {swap(k): v for k, v in extra.items()}
+    return made
+
+
+def parse_outline(output, offered=(), rules=()):
+    """The planning AI's outline. It names roles by id; the copies of the roles are the app's (offered), never the AI's, except the
+    roles it made for this request (new_roles), which the user sees marked and can keep or drop. The team's rules are the app's."""
     value = _between(output, OUTLINE_START, OUTLINE_END)
     if type(value) is not dict:
         raise OutlineError('AI 返回的内容格式不对，请再试一次')
-    if offered:
-        value['roles'] = list(offered)
+    made = _new_roles(value, offered)
+    if offered or made:
+        value['roles'] = list(offered) + made
     else:
         value.pop('roles', None)
+    if rules:
+        value['rules'] = list(rules)
+    else:
+        value.pop('rules', None)
     try:
         return validate(value)
     except OutlineError as error:

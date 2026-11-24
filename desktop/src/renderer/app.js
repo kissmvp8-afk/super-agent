@@ -24,7 +24,8 @@
     work: $('work'), workClosing: $('work-closing'), workStatus: $('work-status'), workLog: $('work-log'), tree: $('tree'),
     detail: $('module-detail'), outlineToggle: $('outline-toggle'),
     techBox: $('tech-box'), techToggle: $('tech-toggle'), techBody: $('tech-body'),
-    teamCard: $('team-card'), workTeam: $('work-team'), customStep: $('custom-roles-step'), teamFlow: $('team-flow'), roleDetail: $('role-detail'), customActions: $('custom-role-actions'),
+    teamCard: $('team-card'), workTeam: $('work-team'), habitChat: $('habit-chat'), habitWork: $('habit-work'), teamRules: $('team-rules'),
+    customStarters: $('custom-role-starters'), starterRoles: $('starter-roles'), customStep: $('custom-roles-step'), teamFlow: $('team-flow'), roleDetail: $('role-detail'), customActions: $('custom-role-actions'),
     customForm: $('custom-role-form'), customNew: $('custom-role-new'), customError: $('custom-role-error'), customPublic: $('custom-role-public'),
     publicRoles: $('public-roles'), teamImport: $('team-import'), teamBox: $('team-box'),
     projectsChoose: $('projects-choose'), projectsList: $('projects-list'), projectsEmpty: $('projects-empty'), projectsError: $('projects-error'),
@@ -44,7 +45,7 @@
   const adopted = new Map(); // 'version|provider|index' -> the suggestion's words
   let adoptedVersion = null;
   let treeFor = null;        // {item, work}: the request whose tree is on the right (the open one, else the one being worked on)
-  let state = { project: null, providers: [], roles: [], recommendation: {}, keychain: false, customRoles: [], planRole: null };
+  let state = { project: null, providers: [], roles: [], recommendation: {}, keychain: false, customRoles: [], planRole: null, starters: [], rules: [], habit: null };
   let roleDraft = null;      // the role being written or changed in ④: {draft, replaces}
   const roleShares = new Map();   // role id -> {busy} | {preview} | {error} | {url}: sharing a role
   let publicRoles = null;    // the roles other people shared (public library), when the user asked to see them
@@ -89,6 +90,8 @@
 
   // ---- header and main ------------------------------------------------------------------------------------------------------
   function renderHeader() {
+    renderHabits();
+    renderTeamCard();
     ui.project.textContent = state.project ? '项目：' + state.project.name : '项目';
     ui.project.title = state.project ? state.project.folder + '\n点开看所有项目，或换一个' : '所有项目';
     ui.dots.replaceChildren(...state.roles.map(r => {
@@ -724,6 +727,24 @@
     show(ui.teamBox, Boolean(team));
     if (team) ui.teamBox.replaceChildren(...teamParts());
     show(ui.customActions, !team && !roleDraft);
+    const rules = state.rules || [];
+    show(ui.teamRules, rules.length > 0);
+    ui.teamRules.replaceChildren(...(rules.length ? [el('div', 'tag', '团队规矩（你反复提过的要求，每个岗位都照做）'), ...rules.map(r => {
+      const row = el('div', 'rule-row');
+      row.append(el('span', 'rule-chip', r), link('去掉', () => customAction(async () => { state = await api.removeRule(r); })));
+      return row;
+    })] : []));
+    show(ui.starterRoles, drawerStarters);
+    if (drawerStarters) {
+      ui.starterRoles.replaceChildren(el('div', 'tag', '常用角色（加进来以后就是你自己的，可以改）'), ...(state.starters || []).map(r => {
+        const row = el('div', 'public-role');
+        row.dataset.role = r.id;
+        const text = el('div', 'who');
+        text.append(el('span', 'name', r.name), el('span', 'pill role-step', STEP_NAMES[r.steps[0]]), el('div', 'sub', r.summary));
+        row.append(text, r.mine ? el('span', 'note', '已在你的团队里') : button('加进团队', 'secondary small', () => addStarter(r)));
+        return row;
+      }), link('收起', () => { drawerStarters = false; renderCustomRoles(); }));
+    }
     show(ui.publicRoles, Boolean(publicRoles));
     if (publicRoles) ui.publicRoles.replaceChildren(...publicRoleList());
   }
@@ -763,12 +784,22 @@
   // The main conversation: who is on the team and what each one is for, along the way a module goes. Shown once the user has a role.
   function renderTeamCard() {
     const roles = state.customRoles || [];
-    show(ui.teamCard, Boolean(state.project) && roles.length > 0);
-    if (!roles.length) return;
+    const rules = state.rules || [];
+    show(ui.teamCard, Boolean(state.project));
+    if (!state.project) return;
     const head = el('div', 'team-card-head');
+    if (!roles.length && !rules.length) {   // nobody yet: say what happens anyway, and offer a few common roles to start from
+      ui.teamCard.classList.add('folded');
+      head.append(el('span', 'team-card-title', '你的团队'),
+        el('span', 'note', '还没有自己的角色：每个模块用内置的写代码和检查，规划时 AI 会按需求自己加角色'),
+        link(startersOpen ? '收起' : '挑几个常用的', () => { startersOpen = !startersOpen; renderTeamCard(); }));
+      ui.teamCard.replaceChildren(head, ...(startersOpen ? [starterChips()] : []));
+      return;
+    }
     const fold = link(teamFolded ? '展开' : '收起', () => { teamFolded = !teamFolded; remember('team.folded', teamFolded); renderTeamCard(); });
     head.append(el('span', 'team-card-title', '你的团队'),
-      el('span', 'note', teamFolded ? roles.map(r => r.name).join('、') : '每个模块按这个顺序走，你的角色在对应的岗位上做事'),
+      el('span', 'note', teamFolded ? roles.map(r => r.name).concat(rules.length ? ['规矩 ' + rules.length + ' 条'] : []).join('、')
+        : '每个模块按这个顺序走，你的角色在对应的岗位上做事'),
       fold, link('管理', () => openHelpers().then(() => ui.customStep.scrollIntoView({ block: 'start', behavior: 'smooth' }))));
     ui.teamCard.classList.toggle('folded', teamFolded);
     if (teamFolded) { ui.teamCard.replaceChildren(head); return; }
@@ -793,7 +824,66 @@
       }
       flow.append(col);
     });
-    ui.teamCard.replaceChildren(head, flow);
+    const parts = [head, flow];
+    if (rules.length) {
+      const list = el('div', 'team-rule-line');
+      list.append(el('span', 'map-step', '团队规矩（每个岗位都照做）'), ...rules.map(r => el('span', 'rule-chip', r)));
+      parts.push(list);
+    }
+    ui.teamCard.replaceChildren(...parts);
+  }
+
+  // A few common roles to start from: one click adds one to the team (it is then the user's own to change).
+  let startersOpen = false;
+  function starterChips() {
+    const row = el('div', 'starter-chips');
+    for (const r of state.starters || []) {
+      const chip = el('button', 'starter-chip' + (r.mine ? ' mine' : ''), (r.mine ? '✓ ' : '＋ ') + r.name);
+      chip.type = 'button';
+      chip.dataset.role = r.id;
+      chip.title = STEP_NAMES[r.steps[0]] + '：' + r.summary;
+      chip.disabled = r.mine;
+      chip.append(el('span', 'starter-what', STEP_NAMES[r.steps[0]] + ' · ' + r.summary));
+      chip.addEventListener('click', () => addStarter(r));
+      row.append(chip);
+    }
+    return row;
+  }
+
+  async function addStarter(r) {
+    try {
+      const result = await api.saveRole({ name: r.name, summary: r.summary, steps: r.steps, prompt: r.prompt, ai: null }, null);
+      state = result.state;
+    } catch (error) { ui.error.textContent = plainError(error); }
+    renderAll();
+    renderHeader();
+  }
+
+  // ---- habits: something the user asked for again and again becomes a team rule with one click (desktop/src/habits.js) -----------
+  function renderHabits() {
+    const h = state.habit;
+    for (const box of [ui.habitChat, ui.habitWork]) {
+      show(box, Boolean(h));
+      if (!h) { box.replaceChildren(); delete box.dataset.key; continue; }
+      if (box.dataset.key === h.key) continue;   // keep what the user is typing
+      box.dataset.key = h.key;
+      const input = document.createElement('input');
+      input.maxLength = 200;
+      input.value = h.text;
+      input.setAttribute('aria-label', '要记下的规矩');
+      const message = el('div', 'error');
+      const run = fn => async () => {
+        try { state = await fn(); } catch (error) { message.textContent = plainError(error); return; }
+        renderHeader();
+        renderAll();
+      };
+      const row = el('div', 'actions');
+      row.append(button('不用', 'secondary small', run(() => api.dismissHabit(h.key))),
+        button('记进团队规矩', 'primary small', run(() => api.keepRule(input.value, h.key))));
+      box.replaceChildren(el('div', 'habit-title', '你已经 ' + h.times + ' 次提到类似的要求'),
+        el('div', 'habit-said', h.said.map(t => '“' + t + '”').join('  ')),
+        el('div', 'note', '记进团队规矩，以后新的大纲里每个岗位都照这个做（可以先改改字）：'), input, row, message);
+    }
   }
 
   // A request's page: which job each module goes through, who does it (role or built-in, and which AI), how many times it was
@@ -831,9 +921,11 @@
     const legend = el('div', 'team-legend');
     for (const [name, info] of used) {
       const copy = outlineRoles.find(r => r.name === name) || (state.customRoles || []).find(r => r.name === name);
+      const made = copy && !(state.customRoles || []).some(x => x.id === copy.id || x.name === copy.name);
       const chip = el('button', 'role-chip' + (teamFocus === name ? ' open' : ''), name);
       chip.type = 'button';
       chip.dataset.role = name;
+      if (made) chip.append(el('span', 'ai-made', 'AI 建'));
       chip.setAttribute('aria-pressed', String(teamFocus === name));
       chip.append(el('span', 'chip-mark-plain', info.modules.size + ' 个模块 · 调用 ' + info.calls + ' 次'));
       if (copy) chip.title = copy.summary;
@@ -878,7 +970,13 @@
     }
     const parts = [head];
     if (used.size) parts.push(legend);
-    if (focus) parts.push(el('div', 'team-focus-duty', '「' + focus.name + '」的职责：' + focus.summary));
+    if (focus) {
+      const duty = el('div', 'team-focus-duty', '「' + focus.name + '」的职责：' + focus.summary);
+      if (!(state.customRoles || []).some(x => x.id === focus.id || x.name === focus.name)) {
+        duty.append(document.createTextNode('　这是规划 AI 为这次需求建的。'), link('留在团队', () => keepGrown(focus)));
+      }
+      parts.push(duty);
+    }
     parts.push(grid);
     show(ui.workTeam, true);
     ui.workTeam.replaceChildren(...parts);
@@ -1094,6 +1192,8 @@
     renderCustomRoles();
   });
   ui.teamImport.addEventListener('click', () => { team = { text: '' }; roleDraft = null; ui.customError.textContent = ''; renderCustomRoles(); });
+  let drawerStarters = false;
+  ui.customStarters.addEventListener('click', () => { drawerStarters = !drawerStarters; renderCustomRoles(); });
   ui.customPublic.addEventListener('click', () => customAction(async () => { publicRoles = await api.publicRoles(); }));
 
   // ---- who does a module ---------------------------------------------------------------------------------------------------
@@ -2067,6 +2167,8 @@
     })());
     if (boardPick !== null && boardPick >= o.modules.length) boardPick = null;
     if (o.modules.length) cards.push(whiteboard(o, latest, approved));
+    const grown = grownCard(o, approved);
+    if (grown) cards.push(grown);
     if (editingCard === 'new') cards.push(moduleForm(o, o.modules.length));
     else if (typeof editingCard === 'number') cards.push(moduleForm(o, editingCard));
     else if (boardPick !== null) cards.push(moduleCard(o, boardPick, approved, vague));
@@ -2074,6 +2176,58 @@
     const opinions = opinionsCard(latest, critiques, approved);
     if (opinions) cards.push(opinions);
     return cards;
+  }
+
+  // The roles the planning AI made for this request (not in the user's team), and the team's rules this outline follows. A made role
+  // can be kept in the team with one click, or (before the outline is confirmed) not used this time.
+  const aiMade = (o, r) => !(state.customRoles || []).some(x => x.id === r.id || x.name === r.name);
+  function grownCard(o, approved) {
+    const made = (o.roles || []).filter(r => aiMade(o, r));
+    const rules = o.rules || [];
+    if (!made.length && !rules.length) return null;
+    const card = el('div', 'card grown');
+    if (made.length) {
+      card.append(el('div', 'tag', '规划 AI 为这次需求新建了 ' + made.length + ' 个角色'));
+      for (const r of made) {
+        const where = o.modules.map((m, i) => (m.roles && (m.roles.write === r.id || m.roles.review === r.id || (m.roles.extra || []).includes(r.id))) ? '模块 ' + (i + 1) : null).filter(Boolean);
+        const row = el('div', 'grown-role');
+        row.dataset.role = r.id;
+        const words = el('div', 'who');
+        words.append(el('span', 'name', r.name), el('span', 'pill role-step', STEP_NAMES[r.steps[0]]), el('span', 'ai-made', 'AI 建'),
+          el('div', 'sub', r.summary + (where.length ? '（用在' + where.join('、') + '）' : '')));
+        const actions = el('div', 'actions');
+        actions.append(button('留在团队', 'secondary small', () => keepGrown(r)));
+        if (!approved) actions.append(link('这次不用', () => saveOutline(withoutRole(o, r.id))));
+        row.append(words, actions);
+        card.append(row);
+      }
+      card.append(el('div', 'note', '留在团队后以后的需求也能用；这次不用，那一步就按内置要求做。'));
+    }
+    if (rules.length) {
+      const line = el('div', 'team-rule-line');
+      line.append(el('span', 'tag', '这次照团队规矩做'), ...rules.map(r => el('span', 'rule-chip', r)));
+      card.append(line);
+    }
+    return card;
+  }
+
+  async function keepGrown(r) {
+    await act(async () => {
+      const result = await api.saveRole({ name: r.name, summary: r.summary, steps: r.steps, prompt: r.prompt, ai: r.ai }, null);
+      state = result.state;
+    });
+  }
+
+  function withoutRole(o, id) {
+    const next = clone(o);
+    for (const m of next.modules) {
+      if (!m.roles) continue;
+      for (const kind of ['write', 'review']) if (m.roles[kind] === id) m.roles[kind] = null;
+      if (m.roles.extra) m.roles.extra = m.roles.extra.filter(x => x !== id);
+      if (m.dispatch && m.dispatch.extra) delete m.dispatch.extra[id];
+    }
+    next.roles = (next.roles || []).filter(r => r.id !== id);
+    return next;
   }
 
   // One module, as boardPick on the whiteboard: what it does, how it counts as done, who does it. No folder names or order

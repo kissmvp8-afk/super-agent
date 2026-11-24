@@ -137,6 +137,20 @@ function roleFile(content, fileName = '') {
   return { ...draft, summary: draft.summary || summaryFrom(draft.prompt) };
 }
 
+// ---- a few common roles to start from (no prompt writing needed; once added they are the user's own to change) ---------------
+const STARTERS = [
+  { name: '界面设计师', summary: '做页面：清爽好看，手机上也好用', steps: ['write'],
+    prompt: '页面简洁，留白充足，同一种操作在各处长得一样；\n按钮和可点的地方至少 44px 高，文字至少 14px；\n手机竖屏也能正常使用，不出现横向滚动；\n出错时用一句大白话告诉用户怎么办。' },
+  { name: '测试员', summary: '给每条验收标准补自动测试', steps: ['act'],
+    prompt: '给这个模块的每条能自动检查的验收标准写一个自动测试，放在模块文件夹的 tests/ 里；\n测试要能一条命令跑完，并在汇报里写明这条命令；\n不改模块的功能，只补测试；发现功能有问题就在汇报里写清楚。' },
+  { name: '安全员', summary: '输入校验、密码和隐私有没有泄露', steps: ['check'],
+    prompt: '逐个看用户能输入的地方有没有校验；\n密码、密钥、个人信息不能写进日志、页面源码或提交的文件；\n涉及付款、登录的地方要特别仔细；\n发现问题写清楚在哪个文件哪一行、怎么改。' },
+  { name: '文档员', summary: '补一份大白话的使用说明', steps: ['act'],
+    prompt: '在模块文件夹里写 README.md：这个模块做什么、怎么打开或运行、常见问题；\n用不懂编程的人也能看懂的话写，少用术语；\n不改模块的代码。' },
+  { name: '严格的检查员', summary: '更挑剔：边界情况、出错时的表现', steps: ['review'],
+    prompt: '除了逐条对照验收标准，还要试空输入、超长输入、重复点击、断网等情况；\n出错时页面要有提示，不能白屏或卡住；\n代码里没有用不到的部分和写死的测试数据。' },
+].map(r => normalize({ ...r, ai: null }));
+
 // ---- the store ------------------------------------------------------------------------------------------------------------------
 class RoleStore {
   constructor(file) {
@@ -190,4 +204,4 @@ function load(file) {
   return out;
 }
 
-module.exports = { RoleStore, RoleError, normalize, parse, roleFile, summaryFrom, format, idOf, STEPS, EXTRA, STEP_WORDS, ROLE_ID, MAX_ROLES, LIMITS };
+module.exports = { STARTERS, RoleStore, RoleError, normalize, parse, roleFile, summaryFrom, format, idOf, STEPS, EXTRA, STEP_WORDS, ROLE_ID, MAX_ROLES, LIMITS };

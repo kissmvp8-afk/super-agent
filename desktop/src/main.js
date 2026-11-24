@@ -22,6 +22,7 @@ const { Worker } = require('./worker');
 const { key: workKey } = require('./workspace');
 const library = require('./library');
 const customRoles = require('./custom-roles');
+const habits = require('./habits');
 const share = require('./share');
 const { Usage, QUOTA, IN_SESSION } = require('./usage');
 const quota = require('./quota');
@@ -78,6 +79,7 @@ const LIVE_QUOTA_TTL_MS = 5 * 60 * 1000;
 let usage = null;               // how much the app has used each AI (usage.js)
 let localLibrary = null;        // your module library, on this computer only (library.js)
 let catalog = null;             // the public module library, downloaded from GitHub and checked (library.js)
+let habitStore = null;        // the team's rules, grown from what the user keeps asking for (habits.js)
 let roleStore = null;           // the user's own roles (custom-roles.js)
 const shareDrafts = new Map();  // "request/module" -> the desensitized package the user is looking at (share.js)
 const roleDrafts = new Map();   // role id -> the desensitized role the user is looking at before sharing it
@@ -216,6 +218,9 @@ function appState() {
     usage: usage ? usage.summary() : {},
     customRoles: roleStore ? roleStore.list() : [],
     planRole: planningRole() ? settings.planRole : null,
+    starters: customRoles.STARTERS.map(r => ({ ...r, mine: Boolean(roleStore && roleStore.list().some(x => x.id === r.id || x.name === r.name)) })),
+    rules: habitStore ? [...habitStore.rules] : [],
+    habit: habitStore ? habitStore.suggestion() : null,
   };
 }
 
@@ -573,7 +578,8 @@ function registerActions() {
     const id = kind === 'critique' ? (who || critic(planId)) : planId;
     const key = kind === 'critique' ? request + '\u0000' + id : request;
     if (planning.has(key)) throw new Error(providers.provider(id).name + ' 正在挑毛病，请稍等');
-    const lists = { agents: agents(), candidates: [], roles: offeredRoles() };
+    const lists = { agents: agents(), candidates: [], roles: offeredRoles(), rules: [...habitStore.rules] };
+    if (kind === 'revise' && typeof note === 'string') noteWishes(note, request);
     if (!lists.agents.length) throw new Error('请先在“AI 助手”里连接至少一个 AI');
     if (kind !== 'critique') {
       const item = (await backendCall('request.list', {})).find(r => r.id === request);
@@ -746,6 +752,7 @@ function registerActions() {
   handle('work:decide', async (request, module, criterion, passed, reason) => {
     if (typeof request !== 'string' || !Number.isInteger(module) || !Number.isInteger(criterion) || typeof passed !== 'boolean') throw new Error('refused');
     await backendCall('work.decide', { request, module, criterion, passed, reason: typeof reason === 'string' ? reason : null });
+    if (!passed && typeof reason === 'string') habitStore.note(reason, 'reject', request);
     return goOn(request);
   });
 
@@ -813,6 +820,33 @@ function registerActions() {
     providers.provider(id);
     permits.unlift(id);
     return permitsView();
+  });
+
+  // ---- the team's rules, grown from what the user keeps asking for (habits.js) -------------------------------------------------
+  // The words of a revision request: the adopted suggestions ("1. ...") and the user's own words ("另外：..." or the whole note).
+  function noteWishes(note, request) {
+    for (const line of note.split('\n')) {
+      const adopted = /^\d+\.\s*(.+)$/.exec(line.trim());
+      if (adopted) habitStore.note(adopted[1].split('建议：').pop(), 'adopt', request);   // the suggestion itself, not what it was about
+      else if (line.trim() && !line.startsWith('请按下面这些采纳的建议')) habitStore.note(line.replace(/^另外：/, ''), 'revise', request);
+    }
+  }
+
+  const habitCall = fn => {
+    try { fn(); } catch (error) { if (error instanceof habits.HabitError) throw new Error(error.message); throw error; }
+    return appState();
+  };
+  handle('habits:keep', async (text, key) => {
+    if (typeof text !== 'string' || (key !== null && typeof key !== 'string')) throw new Error('refused');
+    return habitCall(() => habitStore.keep(text, key));
+  });
+  handle('habits:dismiss', async key => {
+    if (typeof key !== 'string') throw new Error('refused');
+    return habitCall(() => habitStore.dismiss(key));
+  });
+  handle('habits:remove', async text => {
+    if (typeof text !== 'string') throw new Error('refused');
+    return habitCall(() => habitStore.removeRule(text));
   });
 
   // ---- the user's own roles (custom-roles.js, docs/desktop-roles.md) ----------------------------------------------------------
@@ -1251,6 +1285,7 @@ app.whenReady().then(() => {
   usage = new Usage(path.join(app.getPath('userData'), 'usage.json'));
   localLibrary = new library.LocalLibrary(path.join(app.getPath('userData'), 'modules'));
   roleStore = new customRoles.RoleStore(path.join(app.getPath('userData'), 'custom-roles.json'));
+  habitStore = new habits.HabitStore(path.join(app.getPath('userData'), 'habits.json'));
   // SUPER_AGENT_OFFLINE=1 (tests): the public library is never downloaded; only what is already cached is used.
   const offline = process.env.SUPER_AGENT_OFFLINE === '1' ? { fetch: async () => { throw new Error('offline'); } } : {};
   catalog = new library.PublicCatalog(path.join(app.getPath('userData'), 'catalog'), offline);

@@ -343,3 +343,59 @@ class BackendRoleTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class GrownRoleTests(unittest.TestCase):
+    """Roles the planning AI makes for one request, and the team's rules (docs/desktop-roles.md, "角色自己长出来")."""
+    def setUp(self):
+        self.agents, self.candidates = local_planner.context(AGENTS, CANDIDATES)
+
+    def test_the_planning_ai_may_make_roles_for_a_request(self):
+        answer = dispatched(GOOD)
+        answer['new_roles'] = [{'key': 'n1', 'name': '界面设计师', 'summary': '页面清爽、手机也好用', 'step': 'write', 'prompt': '按钮至少 44px 高。'},
+                               {'key': 'n2', 'name': '安全员', 'summary': '只读查安全问题', 'step': 'check', 'prompt': '看输入有没有校验。'}]
+        answer['modules'][0]['roles'] = {'write': 'new:n1', 'review': AUDIT['id'], 'extra': ['new:n2']}
+        answer['modules'][0]['dispatch']['extra'] = {'new:n2': CODEX}
+        parsed = local_planner.check_against(local_planner.parse_outline(wrapped(answer), local_planner.offered_roles([FRONT, AUDIT])),
+                                             self.agents, self.candidates)
+        made = {r['name']: r for r in parsed['roles']}
+        self.assertEqual(set(made), {'界面设计师', '安全员', '安全审查员'})   # FRONT is unused, so it is dropped
+        designer = made['界面设计师']
+        self.assertEqual(designer['ai'], None)
+        self.assertEqual(designer['id'], local_planner.role_id(designer))   # the same id the app gives the same content
+        self.assertEqual(parsed['modules'][0]['roles'], {'write': designer['id'], 'review': AUDIT['id'], 'extra': [made['安全员']['id']]})
+        self.assertEqual(parsed['modules'][0]['dispatch']['extra'], {made['安全员']['id']: CODEX})
+        for bad in ([{'key': 'n1', 'name': '前端设计师', 'summary': 's', 'step': 'write', 'prompt': 'p'}],   # the name of a user's role
+                    [{'key': 'n1', 'name': 'A', 'summary': 's', 'step': 'plan', 'prompt': 'p'}],
+                    [{'key': 'n1', 'name': 'A', 'summary': 's', 'step': 'write', 'prompt': 'p', 'ai': CODEX}],
+                    [{'key': 'n%d' % i, 'name': 'A%d' % i, 'summary': 's', 'step': 'write', 'prompt': 'p'} for i in range(4)]):
+            value = dispatched(GOOD)
+            value['new_roles'] = bad
+            with self.assertRaises(OutlineError):
+                local_planner.parse_outline(wrapped(value), local_planner.offered_roles([FRONT]))
+        unknown = dispatched(GOOD)
+        unknown['modules'][0]['roles'] = {'write': 'new:n9', 'review': None}
+        with self.assertRaisesRegex(OutlineError, 'AI 分配的角色不对'):
+            local_planner.parse_outline(wrapped(unknown))
+
+    def test_the_planner_is_told_it_may_make_roles(self):
+        prompt = local_planner.draft_prompt('做一个记账小工具', tempfile.mkdtemp(), self.agents, self.candidates)
+        self.assertIn('new_roles', prompt)
+        self.assertIn('能用用户的角色就不要新建', prompt)
+
+    def test_the_teams_rules_are_the_apps_frozen_with_the_outline_and_given_to_every_step(self):
+        answer = dispatched(GOOD)
+        answer['rules'] = ['AI 自己写的规矩']   # replaced by the app's
+        parsed = local_planner.parse_outline(wrapped(answer), (), ['金额保留两位小数', '金额保留两位小数', '日期写成 2026-11-24 这样'])
+        self.assertEqual(parsed['rules'], ['金额保留两位小数', '日期写成 2026-11-24 这样'])
+        self.assertNotIn('rules', local_planner.parse_outline(wrapped(dispatched(GOOD))))   # none: left out (older fingerprints hold)
+        with self.assertRaises(OutlineError):
+            validate(dict(dispatched(GOOD), rules=['x' * 201]))
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        ledger = WorkLedger(Path(tmp.name) / 'work.sqlite')
+        self.addCleanup(ledger.close)
+        ledger.start('r1', {'version': 1, 'digest': fingerprint(parsed)}, parsed, now=1000)
+        write = ledger.next('r1', '做一个记账小工具', now=1001)
+        self.assertIn('用户定的团队规矩', write['prompt'])
+        self.assertIn('- 金额保留两位小数', write['prompt'])

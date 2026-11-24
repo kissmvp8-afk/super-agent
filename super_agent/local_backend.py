@@ -44,7 +44,7 @@ from . import __version__
 from . import local_planner
 from .local_channel import LocalChannel, LocalChannelError
 from .local_work import WorkLedger
-from .outline_plans import MAX_ROLES, OutlineError, OutlineLedger
+from .outline_plans import MAX_ROLES, OutlineError, OutlineLedger, rules as outline_rules
 
 MAX_LINE = 256 * 1024
 MAX_NOTE = 8000      # what the user adds when asking for a revision, with the suggestions they adopted
@@ -151,7 +151,8 @@ def _outline(channel, method, params):
                 agents, candidates = local_planner.context(params.get('agents'), params.get('candidates'))
                 latest = ledger.version(request['id']) if kind == 'revise' else None
                 offered = _offered(params, latest['outline'] if latest else None)
-                outline = local_planner.check_against(local_planner.parse_outline(output, offered), agents, candidates)
+                outline = local_planner.check_against(local_planner.parse_outline(output, offered, outline_rules(params.get('rules') or [])),
+                                                      agents, candidates)
                 return ledger.add_version(request['id'], outline, author='ai', provider=provider)
             if kind == 'critique':
                 version = params.get('version')

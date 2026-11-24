@@ -36,6 +36,7 @@ ROLE_STEPS = ('plan', 'write', 'review', 'act', 'check')
 EXTRA_STEPS = ('act', 'check')
 ROLE_STEP_WORDS = {'plan': '做规划', 'write': '写代码', 'review': '检查代码', 'act': '额外岗位·动手', 'check': '额外岗位·检查'}
 MAX_EXTRA = 3   # extra jobs per module
+MAX_RULES, RULE_TEXT = 20, 200   # the team's rules: what the user asked for again and again, followed in every step (desktop/src/habits.js)
 MAX_ROLES = 10
 ROLE_PROMPT = 4000   # planned parts of a module: what it will consist of (components, interfaces, functions), for the development details
 MAX_MODULES, MAX_CRITERIA, MAX_QUESTIONS, MAX_SUGGESTIONS = 20, 10, 10, 10
@@ -207,7 +208,7 @@ def validate(outline):
     (level normal, no reuse, not handed out, no technical details), so the canonical shape always has every field, except roles:
     a module's `roles` (which of the user's roles writes and checks it) and the outline's `roles` (a copy of every role used, so the
     approved outline fixes their wording) appear only when a role is used, and a role nobody uses is dropped."""
-    if type(outline) is not dict or set(outline) - {'goal', 'modules', 'questions', 'notes', 'technical', 'roles'} or not {'goal', 'modules'} <= set(outline):
+    if type(outline) is not dict or set(outline) - {'goal', 'modules', 'questions', 'notes', 'technical', 'roles', 'rules'} or not {'goal', 'modules'} <= set(outline):
         raise OutlineError('大纲必须有“目标”和“模块”，不能有别的内容')
     known = {r['id']: r for r in roles(outline.get('roles', []))}
     modules = outline['modules']
@@ -271,7 +272,30 @@ def validate(outline):
         result['roles'] = [r for r in known.values() if r['id'] in used]
     if 'notes' in outline:
         result['notes'] = _text(outline['notes'], LIMITS['notes'], '备注', allow_empty=True)
+    kept = rules(outline.get('rules', []))
+    if kept:   # left out when there are none, like roles, so older outlines keep their fingerprint
+        result['rules'] = kept
     return result
+
+
+def rules(value):
+    """The team's rules (the user's, never an AI's): short sentences every step follows, frozen with the outline like the roles."""
+    if type(value) is not list or len(value) > MAX_RULES:
+        raise OutlineError('团队规矩最多 %d 条' % MAX_RULES)
+    clean = []
+    for item in value:
+        item = _text(item, RULE_TEXT, '团队规矩')
+        if item not in clean:
+            clean.append(item)
+    return clean
+
+
+def role_id(item):
+    """A role's id: the first 16 hex digits of the sha256 of its content, the same as desktop/src/custom-roles.js (idOf)."""
+    ai = item['ai'] and {'model': item['ai']['model'], 'provider': item['ai']['provider']}
+    canonical_role = json.dumps({'ai': ai, 'name': item['name'], 'prompt': item['prompt'], 'steps': item['steps'], 'summary': item['summary']},
+                                ensure_ascii=False, separators=(',', ':'))
+    return 'r-' + hashlib.sha256(canonical_role.encode('utf-8')).hexdigest()[:16]
 
 
 NO_ROLES = {'write': None, 'review': None}

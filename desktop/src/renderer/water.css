@@ -508,3 +508,37 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .team-cell .team-job-what { grid-row: 1; grid-column: 2; }
 .team-cell .team-job-who, .team-cell .team-job-calls { grid-column: 1 / -1; }
 .team-cell .team-job-what, .team-cell .team-job-who, .team-cell .team-job-calls { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+
+/* ===================================================================================================================
+   A team that grows (2026-11-24): a wish the user repeats becomes a rule with one click; roles the planning AI made are
+   marked "AI 建" and can be kept; a few common roles to start from.
+   =================================================================================================================== */
+.habit-card { flex-shrink: 0; margin: 0 0 12px; padding: 12px 14px; border-radius: var(--r-l); border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line));
+  background: color-mix(in srgb, var(--accent) 5%, var(--glass-strong)); display: flex; flex-direction: column; gap: 6px;
+  animation: rise-in var(--motion-base) var(--ease-flow) both; }
+.habit-title { font-weight: 600; }
+.habit-said { font-size: var(--fs-s); color: var(--ink-soft); }
+.habit-card input { font: inherit; padding: 7px 10px; border: 1px solid var(--line); border-radius: var(--r-s); background: var(--panel); color: var(--text); }
+.habit-card input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--focus); }
+.habit-card .actions { display: flex; gap: 8px; justify-content: flex-end; }
+.habit-card .error:empty { display: none; }
+.team-rule-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
+.rule-chip { font-size: var(--fs-xs); padding: 3px 10px; border-radius: var(--r-pill); background: color-mix(in srgb, var(--ok) 10%, var(--panel)); color: var(--ink-soft); }
+.team-rules { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
+.rule-row { display: flex; align-items: center; gap: 10px; justify-content: space-between; }
+.starter-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.starter-chip { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 8px 12px; font: inherit; font-size: var(--fs-s); font-weight: 600;
+  text-align: left; color: var(--text); background: var(--panel); border: 1px dashed color-mix(in srgb, var(--accent) 40%, var(--line)); border-radius: var(--r-s);
+  cursor: pointer; transition: transform var(--motion-fast) var(--ease-flow), border-color var(--motion-fast) var(--ease-flow); max-width: 230px; }
+.starter-chip:hover:not(:disabled) { transform: translateY(-1px); border-color: var(--accent); }
+.starter-chip.mine { border-style: solid; color: var(--ok); cursor: default; }
+.starter-what { font-weight: 400; font-size: var(--fs-xs); color: var(--muted); }
+.ai-made { font-size: 11px; padding: 1px 7px; margin-left: 4px; border-radius: var(--r-pill); color: var(--wait); background: color-mix(in srgb, var(--wait) 12%, var(--panel)); }
+.card.grown { display: flex; flex-direction: column; gap: 8px; }
+.grown-role { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: 8px 0; border-top: 1px solid var(--line); }
+.grown-role .who { min-width: 0; flex: 1; display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; }
+.grown-role .name { font-weight: 600; }
+.grown-role .sub { flex-basis: 100%; color: var(--muted); font-size: var(--fs-s); }
+.grown-role .actions { display: flex; gap: 12px; align-items: center; }
+.team-focus-duty .link { margin-left: 6px; }
+@media (prefers-reduced-motion: reduce) { .habit-card { animation: none; } }

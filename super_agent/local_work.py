@@ -154,6 +154,8 @@ def _context(request_text, outline, idx, done=None):
         parts.append('备注：' + outline['notes'])
     if outline.get('technical'):
         parts.append('整个项目的技术规则（必须遵守）：\n' + outline['technical'])
+    if outline.get('rules'):   # what the user asked for again and again (desktop/src/habits.js), frozen with the outline
+        parts.append('用户定的团队规矩（每一步都要遵守；如果和本说明里的其他要求冲突，以本说明为准）：\n' + '\n'.join('- ' + r for r in outline['rules']))
     return parts
 
 
