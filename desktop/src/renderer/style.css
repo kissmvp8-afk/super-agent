@@ -591,3 +591,29 @@ body { background: var(--bg); letter-spacing: .1px; }
 .opinion-from { flex: none; margin-top: 3px; font-size: 11px; color: var(--bird); white-space: nowrap; }
 .opinion-from::before { content: '● '; }
 .opinion-more { margin-top: 4px; font-size: 13px; }
+
+/* ---- several AI programs updating at once: a line above the list, and each row's own step, bar and outcome (updates.js) ---- */
+.update-all { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 8px 0 2px; padding: 10px 14px; border-radius: var(--r-m);
+  background: var(--soft); font-size: var(--fs-s); }
+.update-all .update-all-text { flex: 1; min-width: 12em; }
+.update-all.bad { background: var(--fail-bg); }
+.update-track { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 6px; padding-top: 4px; }
+.track-head { display: flex; justify-content: space-between; gap: 12px; font-size: var(--fs-s); color: var(--ink-soft); }
+.track-versions { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.track-bar { height: 6px; border-radius: var(--r-pill); background: var(--line); overflow: hidden; }
+.track-fill { height: 100%; width: 0; border-radius: inherit; background: var(--accent); transition: width var(--motion-base) var(--ease), background-color var(--motion-fast) var(--ease); }
+.update-track.is-queued .track-fill { background: var(--off); }
+.update-track.is-running .track-fill { animation: breathe-fill var(--motion-tide) var(--ease-flow) infinite; }
+.update-track.is-slow .track-fill { background: var(--todo-line); }
+.update-track.is-slow .track-text { color: var(--wait); }
+.update-track.is-done .track-fill { background: var(--done-line); }
+.update-track.is-done .track-text { color: var(--ok); }
+.update-track.is-failed .track-fill { background: var(--fail-line); }
+.update-track.is-failed .track-text { color: var(--danger); }
+.track-foot { display: flex; align-items: flex-start; gap: 12px; }
+.track-log { flex: 1; min-width: 0; font-size: var(--fs-xs); color: var(--muted); }
+.track-log summary { cursor: pointer; width: max-content; }
+.track-log pre { margin: 6px 0 0; max-height: 160px; overflow: auto; padding: 8px 10px; border-radius: var(--r-s); background: var(--soft);
+  font-family: var(--font-mono); font-size: 11px; line-height: 1.5; white-space: pre-wrap; word-break: break-all; }
+@keyframes breathe-fill { 50% { opacity: .62; } }
+@media (prefers-reduced-motion: reduce) { .update-track.is-running .track-fill { animation: none; } }
