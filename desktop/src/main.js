@@ -821,6 +821,7 @@ function registerActions() {
     try {
       const saved = roleStore.save(input, replaces);
       if (replaces && settings.planRole === replaces) settings.setPlanRole(saved.steps.includes('plan') ? saved.id : null);
+      if (saved.steps.includes('plan') && !planningRole()) settings.setPlanRole(saved.id);   // the first planning role is used without asking
       return { saved, state: appState() };
     } catch (error) {
       if (error instanceof customRoles.RoleError) throw new Error(error.message);
@@ -838,7 +839,7 @@ function registerActions() {
     });
     if (answer.response !== 0) return appState();
     roleStore.remove(id);
-    if (settings.planRole === id) settings.setPlanRole(null);
+    if (settings.planRole === id) settings.setPlanRole((roleStore.list().find(r => r.steps.includes('plan')) || { id: null }).id);
     return appState();
   });
 
@@ -848,51 +849,41 @@ function registerActions() {
     return appState();
   });
 
-  // Importing a team: the user's own agent prompts (pasted, or files picked in a native dialog) are split by the planning AI into
-  // roles, each fitted to one of the three jobs or made an extra job (docs/desktop-roles.md). Nothing is saved here: the page shows
-  // the drafts and the user changes and saves them.
+  // Importing roles, the one way in (docs/desktop-roles.md): pasted text, or any number of files picked in a native dialog. A file
+  // that already is a role (the role file format, e.g. one exported from this app) is read directly; everything else (someone's own
+  // agent prompts in any shape) is split by the planning AI into roles, each fitted to one of the three jobs or made an extra job.
+  // Nothing is saved here: the page shows the drafts and the user changes and saves them.
   handle('roles:import-team', async pasted => {
-    let text = typeof pasted === 'string' ? pasted : '';
-    if (!text.trim()) {
+    const direct = [];
+    const parts = [];
+    if (typeof pasted === 'string' && pasted.trim()) {
+      const role = customRoles.roleFile(pasted);
+      if (role) direct.push(role); else parts.push(pasted);
+    } else {
       const result = await dialog.showOpenDialog(window, {
-        title: '导入一套 AI 助手的提示词', buttonLabel: '导入', properties: ['openFile', 'multiSelections'],
+        title: '导入角色', buttonLabel: '导入', properties: ['openFile', 'multiSelections'],
         filters: [{ name: '文字文件', extensions: ['md', 'txt', 'json', 'yaml', 'yml', 'mdc', 'prompt'] }],
       });
       if (result.canceled || !result.filePaths.length) return null;
       if (result.filePaths.length > 20) throw new Error('一次最多导入 20 个文件');
-      const parts = [];
       for (const file of result.filePaths) {
         const stat = fs.statSync(file);
         if (!stat.isFile()) continue;
         if (stat.size > 100 * 1024) throw new Error('「' + path.basename(file) + '」太大了（每个最多 100 KB）');
-        parts.push('=== 文件：' + path.basename(file) + ' ===\n' + fs.readFileSync(file, 'utf8'));
+        const content = fs.readFileSync(file, 'utf8');
+        const role = customRoles.roleFile(content, file);
+        if (role) direct.push(role); else parts.push('=== 文件：' + path.basename(file) + ' ===\n' + content);
       }
-      text = parts.join('\n\n');
     }
+    const read = direct.map(r => ({ ...r, why: '是现成的角色文件，直接读出来的' }));
+    if (!parts.length) return { roles: read, by: null };
+    const text = parts.join('\n\n');
     if (text.length > 60000) throw new Error('内容太长了（最多 60000 个字），请分几次导入');
     const id = roleProvider('plan', '做规划');
     const ask = await requireBackend().request('team.prompt', { text });
     const result = await runAI(id, ask.prompt, { secret: secretOf(id), model: providers.modelFor(id, 'hard') });
     const parsed = await requireBackend().request('team.parse', { output: result.tail });
-    return { roles: parsed.roles, by: providers.provider(id).name };
-  });
-
-  // A role file the user picks (native dialog): read and returned as a draft for the page's form; saved only when the user saves.
-  handle('roles:import', async () => {
-    const result = await dialog.showOpenDialog(window, {
-      title: '导入角色', buttonLabel: '导入', properties: ['openFile'],
-      filters: [{ name: '角色文件', extensions: ['md', 'txt'] }],
-    });
-    if (result.canceled || !result.filePaths.length) return null;
-    const file = result.filePaths[0];
-    const stat = fs.statSync(file);
-    if (!stat.isFile() || stat.size > 64 * 1024) throw new Error('这个文件太大了（最多 64 KB）');
-    try {
-      return customRoles.parse(fs.readFileSync(file, 'utf8'), file);
-    } catch (error) {
-      if (error instanceof customRoles.RoleError) throw new Error(error.message);
-      throw error;
-    }
+    return { roles: read.concat(parsed.roles), by: providers.provider(id).name };
   });
 
   handle('roles:export', async id => {
