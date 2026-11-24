@@ -813,11 +813,12 @@
     if (!state.project) return;
     const head = el('div', 'team-card-head');
     if (!roles.length && !rules.length) {   // nobody yet: say what happens anyway, and offer a few common roles to start from
-      ui.teamCard.classList.add('folded');
+      ui.teamCard.classList.remove('folded');
       head.append(el('span', 'team-card-title', '你的团队'),
-        el('span', 'note', '还没有自己的角色：每个模块用内置的写代码和检查，规划时 AI 会按需求自己加角色'),
+        el('span', 'note', '还没有自己的角色：用内置的规划、写代码和检查，规划时 AI 会按需求自己加角色'),
         link(startersOpen ? '收起' : '挑几个常用的', () => { startersOpen = !startersOpen; renderTeamCard(); }));
-      ui.teamCard.replaceChildren(head, ...(startersOpen ? [starterChips()] : []));
+      const { working, planning } = chatActivity();
+      ui.teamCard.replaceChildren(head, ...(startersOpen ? [starterChips()] : []), officeView('chat', officeRooms([], { working, planning }), working));
       return;
     }
     const fold = link(teamFolded ? '展开' : '收起', () => { teamFolded = !teamFolded; remember('team.folded', teamFolded); renderTeamCard(); });
@@ -827,68 +828,14 @@
       fold, link('管理', () => openHelpers().then(() => ui.customStep.scrollIntoView({ block: 'start', behavior: 'smooth' }))));
     ui.teamCard.classList.toggle('folded', teamFolded);
     if (teamFolded) { ui.teamCard.replaceChildren(head); return; }
-    const face = job => {
-      const f = el('span', 'part-face');
-      f.style.setProperty('--bird', AI_COLOURS[job.provider] || 'var(--muted)');
-      f.append(mascotPicture(job.provider) || birdPicture());
-      return f;
-    };
-    const whoLine = (r, step) => {
-      const job = roleAi(r, step), gap = gapOf(r, step);
-      const who = el('div', 'member-who' + (gap ? ' gap' : ''));
-      if (job) who.append(face(job));
-      who.append(document.createTextNode(!job ? (step === 'plan' ? '' : '规划时分给合适的 AI')
-        : gap ? shortAi(job) + ' 还没连上，先自动安排' : shortAi(job) + ' 担任'));
-      return who;
-    };
-    // 1. The whole outline: one planning AI writes all of it (every module, front end and back end alike); a planning role only
-    // adds its requirements to that AI, as an adviser.
-    const planRole = roles.find(r => r.id === state.planRole && r.steps.includes('plan'));
-    const planned = planRole && roleAi(planRole, 'plan') && !gapOf(planRole, 'plan') ? roleAi(planRole, 'plan')
-      : ((state.roles || []).find(x => x.id === 'plan') || {}).provider ? { provider: state.roles.find(x => x.id === 'plan').provider, model: null } : null;
-    const plan = el('div', 'team-plan');
-    const lead = el('div', 'plan-lead');
-    if (planned) lead.append(face(planned));
-    const leadWords = el('div', 'plan-lead-words');
-    leadWords.append(el('div', 'plan-lead-title', (planned ? shortAi(planned) : '做规划的 AI') + ' 写整份大纲'),
-      el('div', 'member-duty', '把需求拆成模块（前端、后端、数据都在里面），写清每个模块怎么设计、怎么算做好，再给每个模块派 AI 和角色'));
-    lead.append(leadWords);
-    const advisers = el('div', 'plan-advisers');
-    advisers.append(el('span', 'map-step', '规划时听谁的要求'));
-    if (planRole) {
-      const chip = el('span', 'adviser');
-      chip.dataset.role = planRole.id;
-      chip.append(el('b', null, planRole.name), document.createTextNode(' · ' + (roleTask(planRole, 'plan') || planRole.summary)));
-      advisers.append(chip);
-    } else advisers.append(el('span', 'note', '没有，按内置要求规划'));
-    plan.append(el('div', 'team-layer', '① 整份大纲'), lead, advisers,
-      el('div', 'note team-pick', '项目比较大时，大纲上会提示你；你同意后，前端、后端等各部分再由负责写它的 AI 各自细化设计。'));
-    // 2. Each module, after the outline is approved: the same line of jobs; roles sit on the jobs they can be given, and the planning
-    // AI picks them per module (not every module uses every role).
-    const line = el('div', 'team-map');
-    FLOW.filter(step => step !== 'plan' && (!STEP_HINTS[step] || roles.some(r => r.steps.includes(step)))).forEach((step, i) => {
-      if (i) line.append(el('span', 'map-arrow', '→'));
-      const col = el('div', 'map-station' + (STEP_HINTS[step] ? ' extra' : ''));
-      col.dataset.step = step;
-      col.append(el('div', 'map-step', STEP_NAMES[step]));
-      const here = roles.filter(r => r.steps.includes(step));
-      if (!here.length) {
-        const builtIn = el('div', 'member builtin');
-        builtIn.append(el('div', 'member-name', '内置'), el('div', 'member-duty', BUILT_IN[step]));
-        col.append(builtIn);
-      }
-      for (const r of here) {
-        const card = el('div', 'member');
-        card.dataset.role = r.id;
-        card.append(el('div', 'member-name', r.name), el('div', 'member-duty', roleTask(r, step) || r.summary), whoLine(r, step));
-        col.append(card);
-      }
-      line.append(col);
-    });
-    const modules = el('div', 'team-modules');
-    modules.append(el('div', 'team-layer', '② 每个模块各走一遍'), line,
-      el('div', 'note team-pick', '岗位上的角色由规划 AI 按模块内容挑着用，比如审核前端只派给前端模块；没派到角色的模块按内置要求做。'));
-    const parts = [head, plan, modules];
+    // The office: a room per job; the legend under it says, in two lines, who plans and how a module goes through the rooms.
+    const { working, planning } = chatActivity();
+    const rooms = officeRooms(roles, { working, planning });
+    const parts = [head, officeView('chat', rooms, working)];
+    const planner = rooms[0].planner;
+    parts.push(el('div', 'office-legend', '① ' + (planner ? planner.name : '做规划的 AI') + ' 写整份大纲（前端、后端都在里面），'
+      + (rooms[0].figures.length ? '会议桌旁的专家给它提要求；' : '') + '项目大时你同意后各部分再细化设计。'
+      + '② 大纲确认后，每个模块依次经过后面的房间；房间里的角色由规划 AI 按模块挑着用。点小人看它负责什么。'));
     for (const g of state.teamGaps || []) parts.push(el('div', 'team-gap', g.text));
     if (rules.length) {
       const list = el('div', 'team-rule-line');
@@ -896,6 +843,100 @@
       parts.push(list);
     }
     ui.teamCard.replaceChildren(...parts);
+  }
+
+  // What the AIs are doing now, in any request: the steps running (by job) and whether a request is being planned.
+  function chatActivity() {
+    const working = [];
+    for (const a of state.working || []) {
+      const item = requestsById.get(a.request);
+      for (const st of a.steps || []) working.push({ step: st.kind, provider: st.provider, key: a.request + ':' + st.module,
+        text: '正在' + (st.kind === 'write' ? '写' : '检查') + '模块 ' + (st.module + 1) + (item ? '（' + item.text.slice(0, 16) + '）' : '') });
+    }
+    return { working, planning: (state.planningNow || []).length > 0 };
+  }
+
+  // ---- the office (office.js) -----------------------------------------------------------------------------------------------------
+  const ROOM_NAMES = { plan: '规划室', write: '写代码', act: '写完后补充', review: '检查代码', check: '再查一遍' };
+  const defaultAi = step => {
+    const id = { plan: 'plan', write: 'write', act: 'write', review: 'review', check: 'review' }[step];
+    const r = (state.roles || []).find(x => x.id === id);
+    return r && r.provider ? r.provider : null;
+  };
+  // The rooms of the user's team: the planning room (the experts, the planning AI) and a room for each job that has someone in it.
+  // activity: {working: [{step, provider, role?, text}], planning, marks: [{step, role?, provider, state, text}]}
+  function officeRooms(roles, activity = {}) {
+    const planRole = roles.find(r => r.id === state.planRole && r.steps.includes('plan'));
+    const planFixed = planRole && roleAi(planRole, 'plan') && !gapOf(planRole, 'plan') ? roleAi(planRole, 'plan').provider : null;
+    const plannerId = planFixed || defaultAi('plan');
+    const rooms = [{ step: 'plan', name: ROOM_NAMES.plan, walking: Boolean(activity.planning),
+      figures: roles.filter(r => r.steps.includes('plan')).map(r => ({ key: r.id + ':plan', kind: 'person', name: r.name,
+        duty: roleTask(r, 'plan') || r.summary, who: r.id === state.planRole ? '规划时给规划 AI 提要求' : '在团队里，现在规划时没用它' })),
+      planner: plannerId ? { key: 'planner', kind: 'ai', provider: plannerId, name: shortAi({ provider: plannerId }),
+        colour: AI_COLOURS[plannerId], duty: '写整份大纲：拆模块（前端、后端都在里面）、定验收标准、给每个模块派 AI 和角色',
+        who: shortAi({ provider: plannerId }) + ' 担任' + (planRole ? '，照「' + planRole.name + '」的要求' : ''),
+        state: activity.planning ? 'working' : null, recent: activity.planning ? '正在写大纲，边写边想要问你的问题' : '' } : null }];
+    for (const step of FLOW.filter(x => x !== 'plan' && (!STEP_HINTS[x] || roles.some(r => r.steps.includes(x))))) {
+      const here = roles.filter(r => r.steps.includes(step)).map(r => {
+        const fixed = roleAi(r, step), gap = gapOf(r, step), provider = (fixed && !gap ? fixed.provider : null) || defaultAi(step);
+        return { key: r.id + ':' + step, kind: 'ai', provider, role: r.name, name: r.name, colour: AI_COLOURS[provider],
+          duty: roleTask(r, step) || r.summary,
+          who: fixed ? (gap ? shortAi(fixed) + ' 还没连上，先由 ' + shortAi({ provider }) + ' 做' : shortAi(fixed) + ' 担任')
+            : '规划时分给合适的 AI' + (provider ? '（平时是 ' + shortAi({ provider }) + '）' : '') };
+      });
+      if (!here.length) {
+        const provider = defaultAi(step);
+        here.push({ key: 'builtin:' + step, kind: 'ai', provider, name: '内置', colour: AI_COLOURS[provider], duty: BUILT_IN[step] || '',
+          who: provider ? shortAi({ provider }) + ' 担任（可以按模块换）' : '还没安排 AI' });
+      }
+      rooms.push({ step, name: ROOM_NAMES[step], extra: Boolean(STEP_HINTS[step]), figures: here });
+    }
+    // what is happening, drawn on the figures: the one doing it types; waiting for the user, a "!"; sent back, a red card
+    const place = (mark, state) => {
+      const room = rooms.find(r => r.step === mark.step);
+      if (!room) return;
+      const f = room.figures.find(x => mark.role && x.role === mark.role) || room.figures.find(x => x.provider === mark.provider) || room.figures[0];
+      if (!f) return;
+      if (!f.state || state === 'working' || (state === 'alert' && f.state === 'red')) f.state = state;
+      f.recent = (f.recent ? f.recent.split('；') : []).concat(mark.text).slice(-3).join('；');   // the last three things
+    };
+    for (const m of activity.marks || []) place(m, m.state);
+    for (const w of activity.working || []) place(w, 'working');
+    return rooms;
+  }
+
+  // One office per place (the conversation, a request's page), kept while nothing changed, so a redraw never restarts what moves;
+  // a module that went on to another room sends a paper plane there.
+  const offices = new Map();   // place -> {key, node, picked, at: Map(module key -> room)}
+  function officeView(place, rooms, moving) {
+    const seen = offices.get(place) || { key: '', node: null, picked: null, at: new Map() };
+    const key = JSON.stringify([rooms, seen.picked]);
+    if (seen.key !== key || !seen.node) {
+      const wrap = el('div', 'office-wrap');
+      wrap.append(window.Office.render({ rooms, picked: seen.picked, picture: mascotPicture,
+        onPick: k => { seen.picked = seen.picked === k ? null : k; seen.key = ''; place === 'chat' ? renderTeamCard() : renderWorkTeam(); } }));
+      const f = seen.picked && rooms.flatMap(r => r.figures.concat(r.planner ? [r.planner] : [])).find(x => x.key === seen.picked);
+      if (f) {
+        const pop = el('div', 'office-pop');
+        const head = el('div', 'office-pop-head');
+        head.append(el('span', 'name', f.name), el('span', 'note', (rooms.find(r => r.figures.includes(f) || r.planner === f) || {}).name || ''),
+          link('关上', () => { seen.picked = null; seen.key = ''; place === 'chat' ? renderTeamCard() : renderWorkTeam(); }));
+        pop.append(head, el('div', 'member-duty', '负责：' + (f.duty || '')), el('div', 'note', '由谁来做：' + (f.who || '')),
+          el('div', 'note', '最近：' + (f.recent || '没在做事')));
+        wrap.append(pop);
+      } else if (seen.picked) seen.picked = null;
+      seen.node = wrap;
+      seen.key = key;
+    }
+    const next = new Map((moving || []).map(m => [m.key, m.step]));
+    const office = seen.node.querySelector('.office');
+    for (const [k, step] of next) {
+      const before = seen.at.get(k);
+      if (before && before !== step) requestAnimationFrame(() => window.Office.fly(office, before, step));
+    }
+    seen.at = next;
+    offices.set(place, seen);
+    return seen.node;
   }
 
   // A few common roles to start from: one click adds one to the team (it is then the user's own to change).
@@ -1036,7 +1077,20 @@
         grid.append(cell);
       }
     }
-    const parts = [head];
+    // The same office as in the conversation, with this request's team and what is happening in it.
+    const working = [], marks = [];
+    for (const { m, jobs } of rows) {
+      const label = '模块 ' + (m.index + 1) + '「' + m.name + '」';
+      for (const j of jobs.filter(x => x.running)) working.push({ step: j.step, role: j.role, provider: j.job.provider, key: 'm' + m.index, text: '正在做' + label });
+      const check = jobs.filter(x => x.step === 'review' || x.step === 'check').reverse().find(x => x.calls);
+      const writer = jobs.find(x => x.step === 'write');
+      if (m.state === 'accepting' && check) marks.push({ step: check.step, role: check.role, provider: check.job.provider, state: 'alert', text: label + '检查完了，等你验收' });
+      else if (m.state === 'failed' && writer) marks.push({ step: 'write', role: writer.role, provider: writer.job.provider, state: 'alert', text: label + '没做成，需要你看一下' });
+      else if (!m.done && check && check.last && check.last.outcome === 'changes') marks.push({ step: check.step, role: check.role, provider: check.job.provider, state: 'red', text: label + '检查没过，退回重写' });
+      for (const j of jobs.filter(x => x.calls && !x.running)) marks.push({ step: j.step, role: j.role, provider: j.job.provider, state: null, text: label + ' ' + stepOutcome(j.last) });
+    }
+    const team = outlineRoles.filter(r => used.has(r.name));
+    const parts = [head, officeView('work', officeRooms(team, { working, marks }), working)];
     if (used.size) parts.push(legend);
     if (focus) {
       const duty = el('div', 'team-focus-duty', '「' + focus.name + '」的职责：' + focus.summary);
@@ -1533,6 +1587,15 @@
     const approved = Boolean(s.approval);
     const plannerName = nameOf(s.planner) || '负责规划的 AI';
     show(ui.outlineRunning, s.running);
+    // While planning: the planning room, its AI walking round the experts' table (still with "reduce motion").
+    const scene = ui.outlineRunning.querySelector('.office-wrap');
+    const planningNow = s.running && /规划|整理|细化/.test(ui.outlineRunningText.textContent);
+    if (planningNow && !scene) {
+      const room = officeRooms(state.customRoles || [], { planning: true })[0];
+      const wrap = el('div', 'office-wrap running-office');
+      wrap.append(window.Office.render({ rooms: [room], picked: null, picture: mascotPicture, onPick: () => {} }));
+      ui.outlineRunning.append(wrap);
+    } else if (!planningNow && scene) scene.remove();
     show(ui.outlineEmpty, !latest && !s.running);
     ui.outlineEmptyText.textContent = s.planner
       ? '还没有大纲。点下面的按钮，' + plannerName + ' 会根据你的需求写一份：拆成模块，写清每个模块“怎么算做好了”。'

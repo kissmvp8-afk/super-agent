@@ -222,6 +222,7 @@ function appState() {
     rules: habitStore ? [...habitStore.rules] : [],
     habit: habitStore ? habitStore.suggestion() : null,
     teamGaps: teamGaps(),
+    planningNow: [...planning.keys()].filter(k => !k.includes('\u0000') || k.includes('\u0000refine:')).map(k => k.split('\u0000')[0]),
   };
 }
 

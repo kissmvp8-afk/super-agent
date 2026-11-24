@@ -254,7 +254,9 @@ read answer
     await shot('2-request.png');
     // No roles yet: the team card says what happens anyway and offers a few common roles to start from.
     const emptyTeam = page.locator('#team-card');
-    await emptyTeam.getByText('还没有自己的角色：每个模块用内置的写代码和检查，规划时 AI 会按需求自己加角色').waitFor();
+    await emptyTeam.getByText('还没有自己的角色：用内置的规划、写代码和检查，规划时 AI 会按需求自己加角色').waitFor();
+    // The team is a small pixel office: from the start a planning room, a room for writing and one for checking.
+    assert.deepEqual(await emptyTeam.locator('.office-room').evaluateAll(rs => rs.map(r => r.dataset.step)), ['plan', 'write', 'review']);
     await emptyTeam.getByRole('button', { name: '挑几个常用的' }).click();
     await emptyTeam.locator('.starter-chip', { hasText: '界面设计师' }).waitFor();
     assert.equal(await emptyTeam.locator('.starter-chip').count(), 6);
@@ -373,17 +375,20 @@ read answer
     await page.getByRole('button', { name: '关闭', exact: true }).click();
     // The main conversation shows the team as a picture: each member's duty on its job.
     const teamCard = page.locator('#team-card');
-    await teamCard.locator('.map-station[data-step="write"] .member[data-role="' + FRONT_ID + '"]', { hasText: '做页面：无障碍、配色统一' }).waitFor();
-    await teamCard.locator('.map-station[data-step="act"] .member[data-role="' + TESTER_ID + '"]', { hasText: '写完代码后补自动测试' }).waitFor();
-    // ① one AI writes the whole outline; the planning role is an adviser to it, not a step every module goes through
-    await teamCard.locator('.team-plan .plan-lead-title', { hasText: 'Claude 写整份大纲' }).waitFor();
-    await teamCard.locator('.team-plan .adviser', { hasText: '架构师' }).waitFor();
-    assert.equal(await teamCard.locator('.map-station[data-step="plan"]').count(), 0);
-    await teamCard.locator('.map-station[data-step="review"] .member.builtin', { hasText: '逐条对照验收标准检查' }).waitFor();
+    // A room per job: the experts sit at the planning room's table with the planning AI; each desk is one who does that job.
+    const room = step => teamCard.locator('.office-room[data-step="' + step + '"]');
+    await room('plan').locator('.office-fig', { hasText: '架构师' }).waitFor();
+    await room('plan').locator('.office-walker .office-fig', { hasText: 'Claude' }).waitFor();
+    assert.equal(await room('plan').locator('.office-walker.walking').count(), 0, 'still unless it is planning');
+    await room('act').locator('.office-fig', { hasText: '测试员' }).waitFor();
+    await room('review').locator('.office-fig', { hasText: '内置' }).waitFor();
+    await room('write').locator('.office-fig', { hasText: '前端设计师' }).click();   // a click says what it is for
+    await teamCard.locator('.office-pop', { hasText: '负责：做页面：无障碍、配色统一' }).waitFor();
+    await teamCard.locator('.office-legend', { hasText: '① Claude 写整份大纲（前端、后端都在里面）' }).waitFor();
     await shot('2b-team-card.png');
     await teamCard.getByRole('button', { name: '收起' }).click();   // folds to one line (remembered)
     await teamCard.getByRole('button', { name: '展开' }).waitFor();
-    assert.equal(await teamCard.locator('.team-map').count(), 0);
+    assert.equal(await teamCard.locator('.office').count(), 0);
     await teamCard.getByRole('button', { name: '展开' }).click();
     await page.locator('.message .plan button', { hasText: '开始规划' }).click();
     await page.getByText('还没有大纲。点下面的按钮，Claude 会根据你的需求写一份').waitFor();
@@ -640,6 +645,9 @@ read answer
     await team.locator('.team-legend .role-chip', { hasText: '前端设计师' }).click();
     await team.getByText('「前端设计师」的职责：做页面：无障碍、配色统一').waitFor();
     assert.deepEqual(await team.locator('.team-row-name.lit').evaluateAll(rows => rows.map(r => r.dataset.index)), ['2']);
+    // The request's own office: its team (the role the planning AI made is at a checking desk), what each did last.
+    await team.locator('.office-room[data-step="review"] .office-fig', { hasText: '账目核对员' }).click();
+    await team.locator('.office-pop', { hasText: '最近：' }).getByText(/模块 1「记一笔账（含删除）」 检查通过/).waitFor();
     await team.scrollIntoViewIfNeeded();
     await shot('9a-work-team.png');
     assert.deepEqual(fs.readdirSync(project), [], 'nothing is in the project folder before the user says so');
@@ -816,10 +824,12 @@ read answer
     await page.getByRole('button', { name: '关闭', exact: true }).click();
     // The main conversation's team card shows the split role on each of its jobs, with its own AI.
     if (await teamCard.getByRole('button', { name: '展开' }).count()) await teamCard.getByRole('button', { name: '展开' }).click();
-    const split = teamCard.locator('.member', { hasText: '前端规划师' });
-    assert.equal(await split.count(), 2, 'on 检查代码 and 再查一遍 (planning is the top layer)');
-    await teamCard.locator('.map-station[data-step="review"] .member', { hasText: '审核前端' }).locator('.member-who.gap', { hasText: '还没连上' }).waitFor();
-    await teamCard.locator('.map-station[data-step="check"] .member', { hasText: '检查接口' }).locator('.member-who', { hasText: 'ChatGPT 担任' }).waitFor();
+    const split = teamCard.locator('.office-fig', { hasText: '前端规划师' });
+    assert.equal(await split.count(), 3, 'at the planning table, in 检查代码 and in 再查一遍');
+    await teamCard.locator('.office-room[data-step="review"] .office-fig', { hasText: '前端规划师' }).click();
+    await teamCard.locator('.office-pop', { hasText: '负责：审核前端' }).getByText(/Antigravity 还没连上，先由 .+ 做/).waitFor();
+    await teamCard.locator('.office-room[data-step="check"] .office-fig', { hasText: '前端规划师' }).click();
+    await teamCard.locator('.office-pop', { hasText: '负责：检查接口' }).getByText('由谁来做：ChatGPT 担任').waitFor();
     await teamCard.locator('.team-gap', { hasText: '「前端规划师」“审核前端”指定了 Antigravity' }).waitFor();
     await shot('2c-team-card-split.png');
     await teamCard.getByRole('button', { name: '收起' }).click();
