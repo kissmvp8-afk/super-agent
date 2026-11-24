@@ -41,6 +41,9 @@ const SECURITY_HEADERS = Object.freeze({
 });
 
 const sha = text => crypto.createHash('sha256').update(text).digest('hex');
+// a project folder as the phone knows it: a short id, never the path
+const projectId = folder => sha('project\u0000' + String(folder)).slice(0, 16);
+const PROJECT_ID = /^[0-9a-f]{16}$/;
 const token = bytes => crypto.randomBytes(bytes).toString('base64url');
 
 // ---- who may call -----------------------------------------------------------------------------------------------------------
@@ -405,21 +408,41 @@ class PhoneLink {
       if (!Number.isInteger(b[key]) || b[key] < 0 || b[key] > 100) throw new PhoneLinkError(400, '请求格式不对');
       return b[key];
     };
+    // a project the phone picked (by its id), or null for the one open on the computer
+    const folderOf = async () => {
+      if (b.project === undefined || b.project === null) return null;
+      if (typeof b.project !== 'string' || !PROJECT_ID.test(b.project)) throw new PhoneLinkError(400, '请求格式不对');
+      const found = a.listProjects && (await a.listProjects()).find(p => projectId(p.folder) === b.project);
+      if (!found) throw new PhoneLinkError(404, '这个项目在电脑上找不到了');
+      return found.folder;
+    };
     switch (name) {
       case 'state': {
         const s = await a.appState();
         const working = (Array.isArray(s.working) ? s.working : s.working ? [s.working] : []).map(w => String(w.request));
-        return { project: s.project ? s.project.name : null, working, allowStart: this.allowStart };
+        return { project: s.project ? s.project.name : null, projectId: s.project ? projectId(s.project.folder) : null, working,
+          allowStart: this.allowStart };
+      }
+      case 'projects': {   // the folders by name and a short id only: the phone never sees a path
+        if (!a.listProjects) return [];
+        const s = await a.appState();
+        const working = new Set((Array.isArray(s.working) ? s.working : s.working ? [s.working] : []).map(w => String(w.request)));
+        return (await a.listProjects()).map(p => {
+          const views = (p.items || []).map(requestView);
+          return { id: projectId(p.folder), name: String(p.name || ''), current: Boolean(p.current), total: views.length,
+            done: views.filter(v => v.stage === 'finished' || v.stage === 'applied').length,
+            waiting: views.filter(v => v.stage === 'outline').length, working: views.filter(v => working.has(v.id)).length };
+        });
       }
       case 'requests':
-        return (await a.listRequests()).map(requestView).reverse();
+        return (await a.listRequests(await folderOf())).map(requestView).reverse();
       case 'submit': {
         const text = typeof b.text === 'string' ? b.text.trim() : '';
         if (!text) throw new PhoneLinkError(400, '请先写下你想做什么');
         if (text.length > MAX_TEXT) throw new PhoneLinkError(400, '内容太长了（最多 ' + MAX_TEXT + ' 个字），请分几次发');
         const draft = typeof b.draft === 'string' && /^[A-Za-z0-9_-]{8,40}$/.test(b.draft) ? b.draft : null;
         if (draft && this.submitted.has(draft)) return this.submitted.get(draft);
-        const view = requestView(await a.submitRequest(text));
+        const view = requestView(await a.submitRequest(text, await folderOf()));
         if (draft) {
           this.submitted.set(draft, view);
           if (this.submitted.size > 200) this.submitted.delete(this.submitted.keys().next().value);

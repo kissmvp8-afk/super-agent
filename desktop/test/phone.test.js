@@ -175,7 +175,8 @@ test('the phone sees a slim view: the project name, never its folder', async () 
   try {
     const token = await t.pair();
     const state = await t.call('POST', '/api/state', { body: {}, token });
-    assert.deepEqual(state.json, { project: '记账', working: [], allowStart: true });
+    assert.deepEqual({ ...state.json, projectId: undefined }, { project: '记账', projectId: undefined, working: [], allowStart: true });
+    assert.match(state.json.projectId, /^[0-9a-f]{16}$/);
     assert.ok(!state.text.includes('/Users/'));
     const list = await t.call('POST', '/api/requests', { body: {}, token });
     assert.deepEqual(list.json, [{ id: 'r1', text: '做一个记账小工具', stage: 'outline', words: '大纲等你确认', done: 0, total: 0 }]);
@@ -323,4 +324,36 @@ test('views: request stages in plain words, module colours as on the computer', 
   assert.deepEqual(w.modules.map(m => m.tone), ['done', 'wait', 'need']);
   assert.deepEqual(w.modules[2].problems, ['p']);
   assert.ok(!JSON.stringify(w).includes('secret') && !JSON.stringify(w).includes('abc'));
+});
+
+test('projects: the phone sees every project by name and a short id (never a path), and looks into any of them', async () => {
+  const other = [{ id: 'q1', text: '做个番茄钟', outline: { versions: 1, approved: false }, work: null },
+    { id: 'q2', text: '加深色模式', outline: { versions: 1, approved: true }, work: { done: 2, total: 2, finished: true, applied: true } }];
+  const asked = [];
+  const t = await setup();
+  try {
+    const a = t.actions;
+    a.listProjects = async () => [
+      { folder: '/Users/someone/secret/记账', name: '记账', current: true, items: a.requests },
+      { folder: '/Users/someone/secret/番茄钟', name: '番茄钟', current: false, items: other },
+    ];
+    a.listRequests = async folder => { asked.push(folder); return folder === '/Users/someone/secret/番茄钟' ? other : a.requests; };
+    const submit = a.submitRequest;
+    a.submitRequest = async (text, folder) => { asked.push(['submit', folder]); return submit(text); };
+    const token = await t.pair();
+    const list = await t.call('POST', '/api/projects', { token, body: {} });
+    assert.equal(list.status, 200, list.text);
+    assert.doesNotMatch(list.text, /secret|Users/);
+    assert.deepEqual(list.json.map(p => [p.name, p.current, p.total, p.done, p.waiting]), [['记账', true, 1, 0, 1], ['番茄钟', false, 2, 1, 1]]);
+    const state = await t.call('POST', '/api/state', { token, body: {} });
+    assert.equal(state.json.projectId, list.json[0].id);
+    const tomato = list.json[1].id;
+    assert.match(tomato, /^[0-9a-f]{16}$/);
+    const there = await t.call('POST', '/api/requests', { token, body: { project: tomato } });
+    assert.deepEqual(there.json.map(r => r.id), ['q2', 'q1']);
+    await t.call('POST', '/api/submit', { token, body: { project: tomato, text: '加个提示音' } });
+    assert.deepEqual(asked, ['/Users/someone/secret/番茄钟', ['submit', '/Users/someone/secret/番茄钟']]);
+    assert.equal((await t.call('POST', '/api/requests', { token, body: { project: 'ffffffffffffffff' } })).status, 404);
+    assert.equal((await t.call('POST', '/api/requests', { token, body: { project: '../etc' } })).status, 400);
+  } finally { await t.cleanup(); }
 });

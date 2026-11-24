@@ -15,7 +15,9 @@
   let token = store.get('token', null);
   let online = null;
   let state = store.get('state', null);           // { project, working, allowStart }
-  let requests = store.get('requests', []);
+  let projects = store.get('projects', []);         // [{ id, name, current, total, done, waiting, working }]
+  let viewing = null;                             // the project whose requests are shown (its id), null on the project list
+  let requests = [];
   let seenAt = store.get('seenAt', null);
   let open = null;                                // the request shown in the detail page
   const known = new Set(requests.map(r => r.id));
@@ -45,7 +47,7 @@
   function setOnline(yes) {
     if (online === yes) return;
     online = yes;
-    for (const el of [$('link')]) {
+    for (const el of [$('link'), $('link-p')]) {
       el.classList.toggle('on', yes);
       el.classList.toggle('off', !yes);
       el.querySelector('span').textContent = yes ? '已连上电脑' : awayWords();
@@ -90,25 +92,69 @@
 
   function show(view) {
     $('pair').hidden = view !== 'pair';
+    $('projects').hidden = view !== 'projects';
     $('home').hidden = view !== 'home';
     $('composer').hidden = view !== 'home';
   }
 
   async function refresh() {
+    const at = viewing;
     try {
-      const [s, list] = await Promise.all([api('state'), api('requests')]);
+      const [s, list] = await Promise.all([api('state'), at ? api('requests', { project: at }) : api('projects')]);
       state = s;
-      requests = list;
       seenAt = Date.now();
       store.set('state', state);
-      store.set('requests', requests);
       store.set('seenAt', seenAt);
+      if (!at) { projects = list; store.set('projects', projects); }
+      else if (viewing === at) { requests = list; store.set('requests.' + at, requests); }
     } catch (error) {
       if (!(error instanceof Away)) toast(error.message);
+      if (at && /找不到/.test(error.message)) return leaveProject();
     }
-    drawHome();
+    if (viewing) drawHome(); else drawProjects();
     if (open) loadDetail();
   }
+
+  // ---- the first page: every project folder chosen on the computer --------------------------------------------------------
+
+  function drawProjects() {
+    $('project-list').innerHTML = projects.map(p => {
+      const words = [p.total ? p.total + ' 条需求' : '还没有需求'];
+      if (p.waiting) words.push(p.waiting + ' 条等你确认');
+      const live = p.working ? '<span class="live">' + p.working + ' 条在做</span>' : '';
+      return '<button class="card" type="button" data-project="' + esc(p.id) + '"><span class="folder" aria-hidden="true">' + esc(Array.from(p.name)[0] || '·') + '</span>'
+        + '<span class="body"><div class="text">' + esc(p.name) + (p.current ? '<span class="here">电脑上打开的</span>' : '') + '</div>'
+        + '<div class="words">' + (live ? live + ' · ' : '') + esc(words.join(' · ')) + '</div></span></button>';
+    }).join('');
+    $('projects-empty').hidden = projects.length > 0;
+  }
+
+  $('project-list').addEventListener('click', event => {
+    const b = event.target.closest('[data-project]');
+    if (b) enterProject(b.dataset.project);
+  });
+
+  function enterProject(id) {
+    viewing = id;
+    requests = store.get('requests.' + id, []);
+    for (const r of requests) known.add(r.id);
+    show('home');
+    drawHome();
+    history.pushState({ project: id }, '');
+    refresh();
+  }
+
+  function leaveProject(fromHistory) {
+    if (!viewing) return;
+    viewing = null;
+    requests = [];
+    show('projects');
+    drawProjects();
+    if (!fromHistory) history.back();
+    refresh();
+  }
+
+  $('to-projects').addEventListener('click', () => leaveProject());
 
   const isLive = id => Boolean(state && Array.isArray(state.working) && state.working.includes(id));
   function iconOf(r) {
@@ -119,8 +165,9 @@
   }
 
   function drawHome() {
-    $('project').textContent = state && state.project ? state.project : 'Super Agent';
-    const queued = store.get('queue', []);
+    const p = projects.find(x => x.id === viewing);
+    $('project').textContent = p ? p.name : state && state.projectId === viewing && state.project ? state.project : '项目';
+    const queued = store.get('queue', []).filter(q => q.project === viewing);
     $('list').innerHTML = queued.map(q => '<div class="card"><span class="ring"></span><span class="body"><div class="text">' + esc(q.text)
         + '</div><div class="words">等电脑上线后发送</div></span></div>').join('')
       + requests.map(r => '<button class="card' + (known.has(r.id) ? '' : ' new') + '" type="button" data-open="' + esc(r.id) + '">'
@@ -151,7 +198,7 @@
     event.preventDefault();
     const text = ask.value.trim();
     if (!text) return;
-    const draft = { draft: 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8), text };
+    const draft = { draft: 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8), text, project: viewing };
     ask.value = '';
     ask.dispatchEvent(new Event('input'));
     try {
@@ -209,13 +256,13 @@
   function closeRequest(fromHistory) {
     if (!open) return;
     togglePlan(false);
-    toggleMenu(false);
     open = null;
     if (moduleOpen !== null) { moduleOpen = null; $('module').classList.remove('open'); }
+    if (overviewOpen) { overviewOpen = false; $('overview').classList.remove('open'); }
     $('detail').classList.remove('open');
     $('detail').setAttribute('aria-hidden', 'true');
     $('reply').hidden = true;
-    if (!fromHistory) history.back();
+    if (!fromHistory) { skipPop = true; history.back(); }   // that back is ours: it must not leave the project too
   }
 
   async function loadDetail() {
@@ -256,7 +303,6 @@
       c.textContent = list.length ? (work ? done + '/' + list.length : list.length + ' 个模块') : '';
     }
     $('plan-list').innerHTML = list.length ? stepRows(list) : '<li><span class="ring turning"></span><span class="t"><div class="n">正在规划</div></span></li>';
-    $('more').classList.toggle('ghost', !live);
 
     const stream = $('stream');
     const page = $('detail');
@@ -272,6 +318,67 @@
     composerFor();
     if (first || (atBottom && stream.children.length > before && $('confirm').hidden)) page.scrollTop = page.scrollHeight;
     drawModule();
+    drawOverview();
+  }
+
+  // ---- the overview: every module of this request by where it stands (needs you, working, not started, done) ---------------
+
+  let overviewOpen = false;
+  const shut = new Set();   // groups the user folded
+
+  function openOverview() {
+    togglePlan(false);
+    overviewOpen = true;
+    drawOverview();
+    $('overview').classList.add('open');
+    $('overview').setAttribute('aria-hidden', 'false');
+    $('overview').scrollTop = 0;
+    history.pushState({ overview: true }, '');
+  }
+
+  function closeOverview(fromHistory) {
+    if (!overviewOpen) return;
+    overviewOpen = false;
+    $('overview').classList.remove('open');
+    $('overview').setAttribute('aria-hidden', 'true');
+    if (!fromHistory) { skipPop = true; history.back(); }
+  }
+
+  function ago(seconds) {
+    const m = Math.max(0, Math.round((Date.now() / 1000 - seconds) / 60));
+    return m < 1 ? '刚刚' : m < 60 ? m + ' 分钟' : m < 1440 ? Math.round(m / 60) + ' 小时' : Math.round(m / 1440) + ' 天';
+  }
+
+  function drawOverview() {
+    if (!overviewOpen) return;
+    const { outline, work } = detail;
+    const live = isLive(open) || Boolean(work && work.live);
+    let html = live ? '<button class="ostop" type="button" data-act="stop">停下这条需求</button>' : '';
+    const row = (m, kind, words, at, extra = '') => '<li><button class="orow' + extra + '" type="button" data-module="' + m.index + '">'
+      + '<span class="ring ' + kind + '"></span><span class="t"><div class="n"><b>' + esc(m.name) + '</b>' + (at ? '<time>' + ago(at) + '</time>' : '') + '</div>'
+      + '<div class="s">' + esc(words) + '</div></span></button></li>';
+    const groups = [['need', '等你处理', []], ['work', '正在做', []], ['todo', '还没开始', []], ['done', '已完成', []]];
+    const put = (key, html) => groups.find(g => g[0] === key)[2].push(html);
+    if (work) {
+      for (const m of work.modules) {
+        const last = m.steps[m.steps.length - 1];
+        const at = last && last.at;
+        if (m.state === 'accepting') put('need', row(m, 'ask', '做好了，等你验收', at));
+        else if (m.state === 'failed') put('need', row(m, 'need', m.reason || '遇到了问题', at, ' is-need'));
+        else if (m.working) put('work', row(m, 'turning', last && !last.outcome ? (KIND[last.kind] || '正在做') + (aiName(last) ? ' · ' + aiName(last) : '') : '正在做', at));
+        else if (m.state === 'done') put('done', row(m, 'done', last && last.summary ? last.summary : '已完成', at, ' is-done'));
+        else put('todo', row(m, '', m.round ? m.words : m.what, at));
+      }
+    } else if (outline) {
+      for (const m of outline.modules) put('todo', row(m, '', m.what, null));
+    }
+    for (const [key, title, rows] of groups) {
+      if (!rows.length) continue;
+      html += '<section class="ogroup' + (shut.has(key) ? ' shut' : '') + '"><button class="ghead" type="button" data-group="' + key + '">' + title + ' · ' + rows.length
+        + '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button><ul class="orows">' + rows.join('') + '</ul></section>';
+    }
+    if (!groups.some(g => g[2].length)) html += '<p class="muted">大纲出来后，模块会列在这里。</p>';
+    $('overview-body').innerHTML = html;
   }
 
   function conversation(r) {
@@ -454,12 +561,11 @@
     else await act(() => api('retry', { request: id, module: sayAction.module, note }), '在重新做了');
   });
 
-  // the progress card that drops down from the pill, and the "…" menu
+  // the progress card that drops down from the pill
   function togglePlan(yes = $('plan').hidden) {
     const plan = $('plan');
     $('pill').setAttribute('aria-expanded', String(yes));
     if (yes) {
-      toggleMenu(false);
       plan.hidden = false;
       // the card grows out of the pill (like the Claude app): it starts clipped to the pill's shape and opens to its full size
       plan.style.transition = 'none';
@@ -484,20 +590,6 @@
     return 'inset(' + [p.top - c.top, c.right - p.right, c.bottom - p.bottom, p.left - c.left].map(px).join(' ') + ' round ' + px(p.height / 2) + ')';
   }
 
-  function toggleMenu(yes = $('menu').hidden) {
-    const menu = $('menu');
-    if (yes) {
-      menu.innerHTML = '<button class="danger" type="button" data-act="stop">停下</button>';
-      menu.hidden = false;
-      requestAnimationFrame(() => requestAnimationFrame(() => menu.classList.add('show')));
-      addShade(() => toggleMenu(false));
-    } else if (!menu.hidden) {
-      menu.classList.remove('show');
-      dropShade();
-      setTimeout(() => { if (!menu.classList.contains('show')) menu.hidden = true; }, 320);
-    }
-  }
-
   let shade = null;
   function addShade(onTap) {
     dropShade();
@@ -513,7 +605,8 @@
 
   $('pill').addEventListener('click', () => togglePlan());
   $('plan-close').addEventListener('click', () => togglePlan(false));
-  $('more').addEventListener('click', () => toggleMenu());
+  $('more').addEventListener('click', () => openOverview());
+  $('overview-back').addEventListener('click', () => closeOverview(false));
 
   // ---- confirm sheet -------------------------------------------------------------------------------------------------------
 
@@ -607,15 +700,24 @@
     if (!t) return;
     const d = t.dataset;
     if (d.open) return openRequest(d.open);
+    if (d.group) {
+      if (shut.has(d.group)) shut.delete(d.group); else shut.add(d.group);
+      return drawOverview();
+    }
     if (d.module !== undefined) return openModule(Number(d.module));
     if (d.go !== undefined) {   // back to the request's page, at the card that needs the user
-      closeModule(false);
+      if (overviewOpen) {   // came through the overview: both pages close, in one step back
+        moduleOpen = null;
+        overviewOpen = false;
+        for (const id of ['module', 'overview']) { $(id).classList.remove('open'); $(id).setAttribute('aria-hidden', 'true'); }
+        skipPop = true;
+        history.go(-2);
+      } else closeModule(false);
       const target = $('card-m' + d.go);
       if (target) setTimeout(() => target.scrollIntoView({ behavior: 'smooth', block: 'center' }), 380);
       return;
     }
     if (d.act === 'stop') {
-      toggleMenu(false);
       const answer = await confirmSheet({ title: '停下这条需求？', words: '正在进行的这一步做完就停，不会留下做了一半的东西。之后可以接着做。', yes: '停下' });
       if (answer.ok) act(() => api('stop', { request: open }), '会在这一步做完后停下');
       return;
@@ -635,7 +737,9 @@
   window.addEventListener('popstate', () => {
     if (skipPop) { skipPop = false; return; }
     if (moduleOpen !== null) closeModule(true);
-    else closeRequest(true);
+    else if (overviewOpen) closeOverview(true);
+    else if (open) closeRequest(true);
+    else leaveProject(true);
   });
 
   let toastTimer = null;
@@ -689,8 +793,8 @@
   setInterval(() => { if (token && !document.hidden) refresh(); }, 30000);
 
   function start() {
-    show('home');
-    drawHome();
+    show('projects');
+    drawProjects();
     refresh();
     listen();
   }

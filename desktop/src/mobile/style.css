@@ -61,6 +61,16 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 /* ---- the top of the list ---- */
 .top { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 2px 18px; }
 .project { font-size: 26px; font-weight: 600; letter-spacing: .01em; }
+/* the way back up to the project list, above the project's name */
+.crumb { display: inline-flex; align-items: center; gap: 2px; margin: -4px 0 4px -8px; padding: 6px 10px 6px 4px; border-radius: var(--r-pill);
+  color: var(--muted); font-size: 14px; transition: background var(--motion-fast) var(--ease); }
+.crumb svg { width: 18px; height: 18px; }
+.crumb:active { background: var(--soft); }
+.card .folder { width: 36px; height: 36px; flex: none; display: grid; place-items: center; border-radius: var(--r-m); background: var(--soft); color: var(--ink-soft);
+  font-weight: 600; font-size: 16px; }
+.card .here { display: inline-block; margin-left: 8px; padding: 1px 8px; border-radius: var(--r-pill); background: var(--soft); color: var(--muted);
+  font-size: 12px; font-weight: 500; vertical-align: 2px; }
+.card .words .live { color: var(--accent); }
 .link { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 13px; margin-top: 2px; transition: color var(--motion-base) var(--ease); }
 .link i { width: 7px; height: 7px; border-radius: 50%; background: var(--off); transition: background var(--motion-base) var(--ease); }
 .link.on i { background: var(--ok); }
@@ -146,13 +156,6 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .steps li.is-done .n { color: var(--muted); text-decoration: line-through; text-decoration-color: var(--muted); text-decoration-thickness: 1.5px; }
 .steps li.is-need .s { color: var(--danger); }
 
-.menu { position: fixed; right: 14px; top: calc(var(--safe-t) + 64px); z-index: 6; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-l);
-  box-shadow: var(--shadow-3); padding: 6px; min-width: 160px; opacity: 0; transform: translateY(-6px) scale(.97); transform-origin: 100% 0;
-  transition: opacity var(--motion-base) var(--ease), transform var(--motion-base) var(--ease-out); }
-.menu.show { opacity: 1; transform: none; }
-.menu button { display: block; width: 100%; text-align: left; padding: 11px 14px; border-radius: var(--r-m); }
-.menu button:active { background: var(--soft); }
-.menu .danger { color: var(--danger); }
 .shade { position: fixed; inset: 0; z-index: 5; }
 
 /* the conversation */
@@ -243,6 +246,28 @@ li.open > .fold, .open > .fold { grid-template-rows: 1fr; }
 .dcard.checklist .steps { padding-top: 4px; }
 
 .module-page { z-index: 12; }
+/* the overview: modules grouped by where they stand */
+.overview-page { z-index: 11; }
+.otitle { font-weight: 600; font-size: 17px; }
+.obody { gap: 0; padding-top: 4px; }
+.ostop { align-self: flex-start; margin: 2px 0 10px; padding: 8px 14px; border-radius: var(--r-pill); background: var(--soft); color: var(--danger); font-size: 14px; }
+.ogroup { padding: 6px 0 4px; }
+.ogroup > .ghead { display: flex; align-items: center; gap: 4px; padding: 10px 0 6px; color: var(--muted); font-size: 14px; }
+.ogroup > .ghead svg { width: 16px; height: 16px; transition: transform var(--motion-base) var(--ease); }
+.ogroup.shut > .ghead svg { transform: rotate(-90deg); }
+.ogroup.shut > .orows { display: none; }
+.orows { list-style: none; margin: 0; padding: 0; }
+.orow { display: flex; width: 100%; gap: 14px; align-items: flex-start; text-align: left; padding: 12px 6px; margin: 0 -6px; border-radius: var(--r-m);
+  transition: background var(--motion-fast) var(--ease); }
+.orow:active { background: var(--soft); }
+.orow .ring { width: 22px; height: 22px; margin-top: 1px; flex: none; }
+.orow .t { flex: 1; min-width: 0; }
+.orow .n { display: flex; justify-content: space-between; gap: 12px; font-size: 16px; font-weight: 500; }
+.orow .n b { font-weight: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.orow .n time { flex: none; color: var(--muted); font-size: 13px; font-weight: 400; padding-top: 2px; }
+.orow .s { margin-top: 2px; color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.orow.is-done b { color: var(--muted); text-decoration: line-through; text-decoration-thickness: 1.5px; }
+.orow.is-need .s { color: var(--danger); }
 .pill-top.static:active { transform: none; }
 .mdetail { gap: 0; padding-top: 4px; }
 .mdetail > * { animation: none; }

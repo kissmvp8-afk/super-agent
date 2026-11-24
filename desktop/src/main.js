@@ -769,9 +769,25 @@ function registerActions() {
   // native dialogs. Off until the user first asks for a QR code; then on at every start while a phone is paired.
   const phoneActions = {
     appState: async () => appState(),
-    listRequests: async () => (projectInfo() ? requireBackend().request('request.list', { folder: projectInfo().folder }) : []),
-    submitRequest: async text => {
-      const project = projectInfo();
+    // every project folder chosen before, the one open on the computer first; the phone looks into any of them without switching
+    // the computer's own page
+    listProjects: async () => {
+      const open = projectInfo();
+      const list = [];
+      for (const folder of settings.projects) {
+        if (!knownFolder(folder)) continue;
+        let items = [];
+        try { items = await requireBackend().request('request.list', { folder }); } catch { items = []; }
+        list.push({ folder, name: path.basename(folder) || folder, current: Boolean(open && open.folder === folder), items });
+      }
+      return list.sort((a, b) => Number(b.current) - Number(a.current));
+    },
+    listRequests: async folder => {
+      const at = folder || (projectInfo() && projectInfo().folder);
+      return at ? requireBackend().request('request.list', { folder: at }) : [];
+    },
+    submitRequest: async (text, folder) => {
+      const project = folder ? { folder } : projectInfo();
       if (!project) throw new Error('电脑上还没有选项目文件夹，请先在电脑上选一个');
       const item = await requireBackend().request('request.submit', { folder: project.folder, text });
       send('phone:changed', { kind: 'requests', request: item.id });

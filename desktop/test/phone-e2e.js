@@ -34,6 +34,8 @@ function fakeApp() {
   const app = {
     log,
     appState: async () => ({ project: { name: '记账小工具', folder: '/tmp/x' }, working: work && work.live ? [{ request: 'r1' }] : [] }),
+    listProjects: async () => [{ folder: '/tmp/x', name: '记账小工具', current: true, items: requests },
+      { folder: '/tmp/y', name: '番茄钟', current: false, items: [{ id: 'q1', text: '做个番茄钟', outline: { versions: 1, approved: false }, work: null }] }],
     listRequests: async () => requests.slice().reverse(),
     submitRequest: async text => {
       const item = { id: 'r' + (requests.length + 1), text, outline: { versions: 0, approved: false }, work: null };
@@ -98,10 +100,16 @@ async function main() {
       const snap = async name => { if (shots) { await page.waitForTimeout(650); await page.screenshot({ path: path.join(shots, scheme + '-' + name + '.png') }); } };
 
       await page.goto(link.pairing().url);
-      await page.locator('#home').waitFor();
+      await page.locator('#projects').waitFor();   // first every project on the computer, like the Claude app's project list
       assert.ok(!page.url().includes('pair='), 'the one-time code leaves the address bar');
+      await page.locator('#link-p.on').waitFor();
+      await page.locator('#project-list .card', { hasText: '番茄钟' }).waitFor();
+      assert.match(await page.locator('#project-list .card').first().textContent(), /记账小工具电脑上打开的/);
+      await snap('0-projects');
+      await page.locator('#project-list .card', { hasText: '记账小工具' }).click();
+      await page.locator('#home').waitFor();
       await page.locator('#link.on').waitFor();
-      await page.locator('.card', { hasText: '记账小工具' }).waitFor();
+      await page.locator('#list .card', { hasText: '记账小工具' }).waitFor();
       assert.equal(await page.locator('#project').textContent(), '记账小工具');
       await snap('1-home');
 
@@ -112,7 +120,7 @@ async function main() {
         assert.deepEqual(app.log.at(-1), ['submit', '加一个导出 Excel 的按钮']);
       }
 
-      await page.locator('.card', { hasText: '记账小工具' }).click();
+      await page.locator('#list .card', { hasText: '记账小工具' }).click();
       await page.locator('#detail.open').waitFor();
       await page.locator('.dcard .q', { hasText: '按第 2 版大纲开工？' }).waitFor();
       if (scheme === 'light') assert.equal((await page.locator('#pill-count').textContent()).trim(), '3 个模块');
@@ -182,10 +190,31 @@ async function main() {
       await page.click('#module .go');
       await page.waitForFunction(() => !document.querySelector('#module').classList.contains('open'));
 
+      // the round button at the top right: the overview, every module grouped by where it stands; a module opens from there, and
+      // "回到主页面处理" closes both pages at once
+      await page.click('#more');
+      await page.locator('#overview.open').waitFor();
+      const heads = await page.locator('#overview-body .ghead').allTextContents();
+      assert.ok(heads.some(h => /^已完成 · 1/.test(h)), heads.join('|'));
+      assert.ok(heads.some(h => /^(等你处理|正在做|还没开始) · /.test(h)), heads.join('|'));
+      await snap('9-overview');
+      await page.locator('#overview-body .orow', { hasText: '账本列表' }).click();
+      await page.locator('#module.open').waitFor();
+      await page.locator('#module-back').click();
+      await page.waitForFunction(() => !document.querySelector('#module').classList.contains('open'));
+      assert.ok(await page.locator('#overview.open').count(), 'back from a module lands on the overview');
+      await page.locator('#overview-back').click();
+      await page.waitForFunction(() => !document.querySelector('#overview').classList.contains('open'));
+      assert.ok(await page.locator('#detail.open').count(), 'and back again on the request');
+
       // the computer goes away: the page keeps what it last saw and says so
       if (scheme === 'light') {
         await page.click('#back');
         await page.locator('#detail.open').waitFor({ state: 'detached' }).catch(() => {});
+        await page.click('#to-projects');   // back up to every project, and into one again
+        await page.locator('#projects:not([hidden])').waitFor();
+        await page.locator('#project-list .card', { hasText: '记账小工具' }).click();
+        await page.locator('#home:not([hidden])').waitFor();
         await link.stop();
         await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
         await page.locator('#link.off').waitFor();
