@@ -246,7 +246,7 @@ read answer
     await emptyTeam.getByText('还没有自己的角色：每个模块用内置的写代码和检查，规划时 AI 会按需求自己加角色').waitFor();
     await emptyTeam.getByRole('button', { name: '挑几个常用的' }).click();
     await emptyTeam.locator('.starter-chip', { hasText: '界面设计师' }).waitFor();
-    assert.equal(await emptyTeam.locator('.starter-chip').count(), 5);
+    assert.equal(await emptyTeam.locator('.starter-chip').count(), 6);
     await shot('2a-starters.png');
     await emptyTeam.getByRole('button', { name: '收起' }).click();
 

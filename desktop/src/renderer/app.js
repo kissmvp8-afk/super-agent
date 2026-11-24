@@ -740,7 +740,7 @@
         const row = el('div', 'public-role');
         row.dataset.role = r.id;
         const text = el('div', 'who');
-        text.append(el('span', 'name', r.name), el('span', 'pill role-step', STEP_NAMES[r.steps[0]]), el('div', 'sub', r.summary));
+        text.append(el('span', 'name', r.name), ...r.steps.map(step => el('span', 'pill role-step', STEP_NAMES[step])), el('div', 'sub', r.summary));
         row.append(text, r.mine ? el('span', 'note', '已在你的团队里') : button('加进团队', 'secondary small', () => addStarter(r)));
         return row;
       }), link('收起', () => { drawerStarters = false; renderCustomRoles(); }));
@@ -841,9 +841,10 @@
       const chip = el('button', 'starter-chip' + (r.mine ? ' mine' : ''), (r.mine ? '✓ ' : '＋ ') + r.name);
       chip.type = 'button';
       chip.dataset.role = r.id;
-      chip.title = STEP_NAMES[r.steps[0]] + '：' + r.summary;
+      const jobs = r.steps.map(step => STEP_NAMES[step]).join(' + ');
+      chip.title = jobs + '：' + r.summary;
       chip.disabled = r.mine;
-      chip.append(el('span', 'starter-what', STEP_NAMES[r.steps[0]] + ' · ' + r.summary));
+      chip.append(el('span', 'starter-what', jobs + ' · ' + r.summary));
       chip.addEventListener('click', () => addStarter(r));
       row.append(chip);
     }
