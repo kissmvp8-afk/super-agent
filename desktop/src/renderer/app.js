@@ -279,7 +279,8 @@
     show(ui.editor, open);
     show(ui.summary, !open);
     ui.summaryText.textContent = '你有：' + have.map(p => p.name).join('、');
-    ui.choices.replaceChildren(...state.providers.map(p => {
+    const order = [...state.providers].sort((a, b) => Number(foundHere(b.id)) - Number(foundHere(a.id)));   // found here first
+    ui.choices.replaceChildren(...order.map(p => {
       const label = el('label', 'choice' + (picked.has(p.id) ? ' on' : ''));
       label.dataset.id = p.id;
       const box = document.createElement('input');
@@ -291,7 +292,7 @@
         ui.saveChoices.disabled = sameAsSaved();
       });
       const text = el('div');
-      text.append(el('div', 'name', p.name), el('div', 'account', p.account));
+      text.append(el('div', 'name', p.name), el('div', 'account', foundHere(p.id) ? '在你电脑上找到了 · ' + p.account : p.account));
       label.append(box, text);
       return label;
     }));
@@ -1416,14 +1417,28 @@
     words.append(...status);
     row.append(words);
     if (main) row.append(main);
-    if (w.live) row.append(link(ui.workLog.hidden ? '查看过程' : '收起过程', () => { ui.workLog.hidden = !ui.workLog.hidden; renderWork(); }));
-    ui.workStatus.replaceChildren(progressBar(w), row,
+    if (w.live || ui.workLog.textContent) {
+      row.append(link(ui.workLog.hidden ? '看详细过程' : '收起详细过程', () => { ui.workLog.hidden = !ui.workLog.hidden; renderWork(); }));
+    }
+    ui.workStatus.replaceChildren(progressBar(w), row, ...activityBox(w),
       el('div', 'note', '进度 ' + done + ' / ' + w.modules.length + scopeWords(w) +
         (w.others ? ' · 另外还有 ' + w.others + ' 条需求在同时做' : '') + (rightOpen ? '' : ' · 点右上角「进度树」看每个模块')));
     renderDelivery(w);
     renderDecisions();
     treeFromCurrent();
     renderDetail();
+  }
+
+  // What the AIs did so far, folded into a line and the last few steps (activity.js); the raw output is behind "看详细过程".
+  function activityBox(w) {
+    const nameOf = id => { const p = state.providers.find(x => x.id === id); return p ? p.name : id; };
+    const a = window.Activity.summary(w, nameOf);
+    if (!a) return [];
+    const box = el('div', 'activity' + (a.trouble ? ' trouble' : ''));
+    const list = el('ul', 'activity-lines');
+    for (const line of a.lines) list.append(el('li', line.bad ? 'bad' : null, line.text));
+    box.append(el('div', 'activity-head', a.headline), list);
+    return [box];
   }
 
   // How far the approval behind this work reaches (the scope the user picked when starting it).
@@ -1864,7 +1879,10 @@
       }
       return;
     }
-    if (message.kind === 'error' && current && message.request === current.id) ui.outlineError.textContent = message.message;
+    if (message.kind === 'error' && current && message.request === current.id) {
+      ui.outlineError.textContent = message.message;
+      if (ui.workLog.textContent) ui.workLog.hidden = false;   // something went wrong: the details open by themselves
+    }
     if (current && message.request === current.id && outlineState && outlineState.approval) {
       try {
         workState = await api.workState(current.id);
@@ -1880,6 +1898,14 @@
     if (message.kind !== 'step') loadProjects();
   });
   api.onWorkClosing(() => show(ui.workClosing, true));
+  // Clicking a system notification (notify.js): open that request where it needs the person.
+  api.onNotifyOpen(async message => {
+    try {
+      if (!requestsById.has(message.request)) await refresh();
+      const item = requestsById.get(message.request);
+      if (item) await openOutline(item);
+    } catch (error) { ui.error.textContent = plainError(error); }
+  });
   ui.outlineToggle.addEventListener('click', () => { showFullOutline = !showFullOutline; renderOutline(); });
   ui.working.addEventListener('click', async () => {
     const first = (state.working || [])[0];
@@ -2324,17 +2350,41 @@
     await refresh();
   });
 
+  // ---- the first look around: which AIs are already on this computer (discover.js) -------------------------------------------
+  // Once, when the page opens: what is installed and signed in is ticked and connected by itself, so a newcomer usually only presses
+  // the next button. What is installed but not signed in is named, with "去登录".
+  let looked = null;   // null: still looking; then {found, firstRun, connected}
+  const foundHere = id => Boolean(looked && looked.found.some(f => f.id === id && (f.installed || f.signedIn === true)));
+  async function lookAround() {
+    try {
+      looked = await api.discoverProviders();
+      state = looked.state;
+      renderAll();
+      if (looked.firstRun || looked.connected.length) {
+        detected = await api.detectProviders();
+        renderHelpers();
+        refreshRings();
+      }
+    } catch { looked = { found: [], firstRun: false, connected: [] }; }
+    renderGuide();
+  }
+
   // ---- the first-use guide: three steps on the welcome page ---------------------------------------------------------------------
   function renderGuide() {
     const ready = state.providers.filter(p => p.chosen && p.ready);
+    const waiting = state.providers.filter(p => !p.ready && foundHere(p.id));
     const steps = [[ui.guideAi, ready.length > 0], [ui.guideFolder, Boolean(state.project)], [ui.guideAsk, false]];
     const now = steps.find(([, done]) => !done)[0];
     for (const [li, done] of steps) {
       li.classList.toggle('done', done);
       li.classList.toggle('now', li === now);
     }
-    ui.guideAiSub.textContent = ready.length ? '已连接：' + ready.map(p => p.name).join('、') : '它来帮你写代码，用你已有的 Claude、ChatGPT 账号登录就行。';
-    ui.guideAiGo.textContent = ready.length ? '管理' : '去连接';
+    const names = list => list.map(p => p.name).join('、');
+    ui.guideAiSub.textContent = ready.length
+      ? (looked && looked.connected.some(id => ready.some(p => p.id === id)) ? '在你电脑上找到了，已经可以用：' : '已连接：') + names(ready)
+      : waiting.length ? '你电脑上已经有 ' + names(waiting) + '，登录一下就能用。'
+        : looked ? '它来帮你写代码，用你已有的 Claude、ChatGPT 账号登录就行。' : '正在看看你电脑上已经有哪些 AI……';
+    ui.guideAiGo.textContent = ready.length ? '管理' : waiting.length ? '去登录' : '去连接';
     ui.guideFolderSub.textContent = state.project ? '已选好：' + state.project.name : '做好的东西会放在这里。新建一个空文件夹就行。';
     ui.choose.textContent = state.project ? '换一个' : '选择文件夹';
     for (const [b, done] of [[ui.guideAiGo, ready.length > 0], [ui.choose, Boolean(state.project)]]) {
@@ -2525,6 +2575,6 @@
     }
   });
 
-  refresh().catch(error => { ui.error.textContent = plainError(error); });
+  refresh().catch(error => { ui.error.textContent = plainError(error); }).then(lookAround);
   setInterval(() => { refreshRings(); }, 5 * 60 * 1000);   // the app reads again once its 5-minute copy is old
 })();

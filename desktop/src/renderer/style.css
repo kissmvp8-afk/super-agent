@@ -692,3 +692,14 @@ button:active:not(:disabled) { transform: translateY(1px) scale(.99); }
 .opinion-from { flex: none; margin-top: 3px; font-size: 11px; color: var(--bird); white-space: nowrap; }
 .opinion-from::before { content: '● '; }
 .opinion-more { margin-top: 4px; font-size: 13px; }
+
+/* ---- what the AIs did, folded into a line (activity.js) ---- */
+.activity { margin: 10px 0 6px; padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, var(--soft) 45%, transparent);
+  animation: activity-in .4s ease both; }
+.activity-head { font-size: 13px; font-weight: 600; color: var(--text); }
+.activity-lines { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; color: var(--muted); }
+.activity-lines li::before { content: "·"; margin-right: 6px; color: var(--ok); }
+.activity-lines li.bad { color: var(--danger); }
+.activity-lines li.bad::before { color: var(--danger); }
+@keyframes activity-in { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .activity { animation: none; } }
