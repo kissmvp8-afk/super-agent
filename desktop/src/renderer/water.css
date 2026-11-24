@@ -662,3 +662,32 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 @media (prefers-reduced-motion: reduce) { .office-walker.walking, .office-alert, .office-red, .office-pop { animation: none; } }
 .running-office { flex-basis: 100%; max-width: 420px; }
 .running-office .office { grid-template-columns: 1fr; margin-top: 6px; }
+/* each room an office with its own name; the job beside it */
+.office-room-name { display: flex; align-items: baseline; gap: 6px; white-space: nowrap; overflow: hidden; }
+.office-room-name b { font-weight: 600; color: var(--text); }
+.office-room-job { font-weight: 400; color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; }
+.office-room.extra .office-room-name b { color: var(--accent); }
+/* a role at its desk: the expert, the AI doing the job beside it */
+.office-body.with-ai { width: 62px; grid-auto-flow: column; place-items: end center; gap: 1px; }
+.office-ai { display: grid; place-items: end center; }
+.office-ai .mascot.pixel { width: 32px; height: 24px; }
+.office-ai .bird-pic:not(.mascot) { width: 28px; height: 21px; }
+.office-desk-top { width: 72px; }
+/* the experts sit on chairs at the planning table */
+.office-seats .office-body::before { content: ''; position: absolute; left: 50%; bottom: 0; width: 34px; height: 12px; translate: -50% 0;
+  border-radius: 3px 3px 1px 1px; background: #c9b49a; box-shadow: inset 0 -3px 0 #a7906f; z-index: -1; }
+.office-seats .office-body { z-index: 0; }
+/* the planning AI's notepad: out only while it stops beside an expert, the pen writing */
+.office-notes { position: absolute; right: -6px; top: 0; width: 16px; height: 16px; opacity: 0;
+  animation: office-notes 16s linear infinite; animation-delay: inherit; }
+.office-notes .note-paper { fill: #f4efe6; }
+.office-notes .note-line { fill: #b8afa3; }
+.office-notes .note-pen-body { fill: var(--accent); }
+.office-notes .note-pen-tip { fill: #4a453f; }
+.office-notes .note-pen { animation: office-pen .5s steps(2, jump-none) infinite alternate; }
+@keyframes office-notes {
+  0%, 16.5% { opacity: 0; } 17.5%, 25.5% { opacity: 1; } 26.5%, 40.5% { opacity: 0; } 41.5%, 49.5% { opacity: 1; } 50.5%, 70.5% { opacity: 0; }
+  71.5%, 79.5% { opacity: 1; } 80.5%, 92.5% { opacity: 0; } 93%, 95.5% { opacity: 1; } 96.5%, 100% { opacity: 0; }
+}
+@keyframes office-pen { from { transform: translate(0, 0); } to { transform: translate(-2px, 2px); } }
+@media (prefers-reduced-motion: reduce) { .office-notes, .office-notes .note-pen { animation: none; } }

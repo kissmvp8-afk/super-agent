@@ -39,6 +39,18 @@
     return pic;
   }
 
+  // A little notepad with a pen that writes, shown while the planning AI stops beside an expert.
+  function notes() {
+    const pic = document.createElementNS(SVG, 'svg');
+    pic.setAttribute('viewBox', '0 0 10 10');
+    pic.setAttribute('class', 'office-notes');
+    pic.setAttribute('shape-rendering', 'crispEdges');
+    pic.setAttribute('aria-hidden', 'true');
+    pic.innerHTML = '<path class="note-paper" d="M0 1h7v9h-7z"/><path class="note-line" d="M1 3h5v1h-5zM1 5h4v1h-4zM1 7h5v1h-5z"/>'
+      + '<g class="note-pen"><path class="note-pen-body" d="M7 2h1v1h-1zM8 1h1v1h-1zM9 0h1v1h-1z"/><path class="note-pen-tip" d="M6 3h1v1h-1z"/></g>';
+    return pic;
+  }
+
   function plane() {
     const pic = document.createElementNS(SVG, 'svg');
     pic.setAttribute('viewBox', '0 0 10 8');
@@ -58,7 +70,13 @@
     b.setAttribute('aria-label', f.name + (f.state === 'working' ? '，正在做' : f.state === 'alert' ? '，等你处理' : f.state === 'red' ? '，检查没过' : ''));
     const body = el('span', 'bird office-body' + (f.state === 'working' ? ' active' : ''));
     if (f.colour) body.style.setProperty('--bird', f.colour);
-    body.append(f.kind === 'person' ? person(f.name) : (picture(f.provider) || person(f.name)));
+    if (f.kind === 'person') body.append(person(f.name));
+    else if (f.person) {   // a role at its desk: the expert, with the AI doing the job beside it
+      body.classList.add('with-ai');
+      const ai = el('span', 'office-ai');
+      ai.append(picture(f.provider) || person(f.provider || ''));
+      body.append(person(f.name), ai);
+    } else body.append(picture(f.provider) || person(f.name));
     if (f.state === 'alert') body.append(el('span', 'office-alert', '!'));
     if (f.state === 'red') body.append(el('span', 'office-red'));
     b.append(body, el('span', 'office-tag', f.name));
@@ -74,7 +92,9 @@
     for (const room of rooms) {
       const box = el('div', 'office-room' + (room.extra ? ' extra' : '') + ' room-' + room.step);
       box.dataset.step = room.step;
-      box.append(el('div', 'office-room-name', room.name));
+      const title = el('div', 'office-room-name');
+      title.append(el('b', null, room.name), el('span', 'office-room-job', room.job || ''));
+      box.append(title);
       const floor = el('div', 'office-floor');
       if (room.step === 'plan') {
         const top = el('div', 'office-seats top'), bottom = el('div', 'office-seats bottom');
@@ -85,6 +105,7 @@
           const walker = el('div', 'office-walker' + (room.walking && !calm() ? ' walking' : ''));
           if (room.walking && !calm()) walker.style.animationDelay = -(Date.now() % WALK) + 'ms';   // the same place after a redraw
           walker.append(figure(room.planner, picture, onPick));
+          if (room.walking && !calm()) walker.append(notes());   // at each expert it stops and takes notes
           floor.append(walker);
         }
       } else {

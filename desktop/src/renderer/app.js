@@ -857,7 +857,8 @@
   }
 
   // ---- the office (office.js) -----------------------------------------------------------------------------------------------------
-  const ROOM_NAMES = { plan: '规划室', write: '写代码', act: '写完后补充', review: '检查代码', check: '再查一遍' };
+  // Each room is an office with its own name; the job it is for goes beside the name.
+  const ROOM_NAMES = { plan: '规划室', write: '开发室', act: '补充工坊', review: '检查室', check: '复查室' };
   const defaultAi = step => {
     const id = { plan: 'plan', write: 'write', act: 'write', review: 'review', check: 'review' }[step];
     const r = (state.roles || []).find(x => x.id === id);
@@ -869,7 +870,7 @@
     const planRole = roles.find(r => r.id === state.planRole && r.steps.includes('plan'));
     const planFixed = planRole && roleAi(planRole, 'plan') && !gapOf(planRole, 'plan') ? roleAi(planRole, 'plan').provider : null;
     const plannerId = planFixed || defaultAi('plan');
-    const rooms = [{ step: 'plan', name: ROOM_NAMES.plan, walking: Boolean(activity.planning),
+    const rooms = [{ step: 'plan', name: ROOM_NAMES.plan, job: '做规划', walking: Boolean(activity.planning),
       figures: roles.filter(r => r.steps.includes('plan')).map(r => ({ key: r.id + ':plan', kind: 'person', name: r.name,
         duty: roleTask(r, 'plan') || r.summary, who: r.id === state.planRole ? '规划时给规划 AI 提要求' : '在团队里，现在规划时没用它' })),
       planner: plannerId ? { key: 'planner', kind: 'ai', provider: plannerId, name: shortAi({ provider: plannerId }),
@@ -879,7 +880,7 @@
     for (const step of FLOW.filter(x => x !== 'plan' && (!STEP_HINTS[x] || roles.some(r => r.steps.includes(x))))) {
       const here = roles.filter(r => r.steps.includes(step)).map(r => {
         const fixed = roleAi(r, step), gap = gapOf(r, step), provider = (fixed && !gap ? fixed.provider : null) || defaultAi(step);
-        return { key: r.id + ':' + step, kind: 'ai', provider, role: r.name, name: r.name, colour: AI_COLOURS[provider],
+        return { key: r.id + ':' + step, kind: 'ai', person: true, provider, role: r.name, name: r.name, colour: AI_COLOURS[provider],
           duty: roleTask(r, step) || r.summary,
           who: fixed ? (gap ? shortAi(fixed) + ' 还没连上，先由 ' + shortAi({ provider }) + ' 做' : shortAi(fixed) + ' 担任')
             : '规划时分给合适的 AI' + (provider ? '（平时是 ' + shortAi({ provider }) + '）' : '') };
@@ -889,7 +890,7 @@
         here.push({ key: 'builtin:' + step, kind: 'ai', provider, name: '内置', colour: AI_COLOURS[provider], duty: BUILT_IN[step] || '',
           who: provider ? shortAi({ provider }) + ' 担任（可以按模块换）' : '还没安排 AI' });
       }
-      rooms.push({ step, name: ROOM_NAMES[step], extra: Boolean(STEP_HINTS[step]), figures: here });
+      rooms.push({ step, name: ROOM_NAMES[step], job: STEP_NAMES[step], extra: Boolean(STEP_HINTS[step]), figures: here });
     }
     // what is happening, drawn on the figures: the one doing it types; waiting for the user, a "!"; sent back, a red card
     const place = (mark, state) => {
