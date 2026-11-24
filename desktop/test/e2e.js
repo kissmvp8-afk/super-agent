@@ -578,6 +578,13 @@ read answer
     await branch(2).click();   // module 3 is not written yet: what it is planned to consist of
     await detail.getByText('计划的组成（还没写）').waitFor();
     await detail.getByText('exportMonth() 函数').waitFor();
+    // in the request's office the checker has a "!" over the head: a click opens the module it is waiting on
+    const waiting = page.locator('#work-team .office-room[data-step="review"] .office-fig.is-alert');
+    await waiting.click();
+    await detail.getByText('模块 2：按月看总数').waitFor();
+    assert.match(await branch(1).getAttribute('class'), /selected/);
+    await page.locator('#work-team .office-pop').getByText('已经在下面打开了模块 2').waitFor();
+    await waiting.click();   // closed again
     await branch(0).click();   // module 1's progress: written, sent back once, written again, passed
     await detail.getByText('模块 1：记一笔账（含删除）').waitFor();
     await detail.getByText(/第 1 轮 · 检查（ChatGPT（Codex） · gpt-test-codex · 思考强度 很高）：发现问题，退回修改/).waitFor();
@@ -631,28 +638,29 @@ read answer
     await page.getByText('模块 3「导出 Excel」等你验收，请在下面验收。').waitFor();
     await detail.locator('li[data-criterion="1"]').getByRole('button', { name: '通过', exact: true }).click();
     await page.getByText('✓ 全部 3 个模块都验收通过了。').waitFor();
-    // The request's page shows who did what in each module: role or built-in, which AI, how many calls.
+    // The request's page: the office says who does what, the tree how far each module is. No table repeats either of them.
     const team = page.locator('#work-team');
-    const job = (i, step) => team.locator('.team-cell[data-index="' + i + '"][data-step="' + step + '"]');
-    await job(2, 'write').getByText('前端设计师', { exact: true }).waitFor();
-    await job(2, 'write').getByText('2 次 · 写好了').waitFor();   // sent back once by the user
-    await job(2, 'act').getByText('测试员', { exact: true }).waitFor();
-    await job(0, 'write').getByText('内置').waitFor();
-    await job(0, 'act').getByText('—').waitFor();   // the tester works only in module 3
-    const checker = team.locator('.team-legend .role-chip', { hasText: '账目核对员' });
-    await checker.locator('.ai-made').waitFor();
-    await job(0, 'review').getByText('账目核对员', { exact: true }).waitFor();
-    await checker.click();
-    await team.locator('.team-focus-duty').getByRole('button', { name: '留在团队' }).click();   // kept: now one of the user's roles
-    await checker.locator('.ai-made').waitFor({ state: 'detached' });
+    const office = step => team.locator('.office-room[data-step="' + step + '"]');
+    assert.equal(await team.locator('.work-team-grid, .team-legend').count(), 0, 'no table beside the office');
+    const lit = () => page.locator('#tree .branch.lit').evaluateAll(rows => rows.map(r => r.dataset.index));
+    // a role the planning AI made for this request sits at a checking desk; a click says what it did and lights its modules
+    await office('review').locator('.office-fig', { hasText: '账目核对员' }).click();
+    const pop = team.locator('.office-pop');
+    await pop.getByText(/模块 1「记一笔账（含删除）」 检查通过/).waitFor();
+    await pop.getByText('这次在 模块 1 里做事，调用 2 次（进度树上已经亮起来）').waitFor();
+    assert.deepEqual(await lit(), ['0']);
+    await pop.getByRole('button', { name: '留在团队' }).click();   // kept: now one of the user's roles
+    await pop.getByText('这是规划 AI 为这次需求建的。').waitFor({ state: 'detached' });
     assert.ok((await page.evaluate(() => window.superAgent.state())).customRoles.some(r => r.name === '账目核对员'));
-    await checker.click();
-    await team.locator('.team-legend .role-chip', { hasText: '前端设计师' }).click();
-    await team.getByText('「前端设计师」的职责：做页面：无障碍、配色统一').waitFor();
-    assert.deepEqual(await team.locator('.team-row-name.lit').evaluateAll(rows => rows.map(r => r.dataset.index)), ['2']);
-    // The request's own office: its team (the role the planning AI made is at a checking desk), what each did last.
-    await team.locator('.office-room[data-step="review"] .office-fig', { hasText: '账目核对员' }).click();
-    await team.locator('.office-pop', { hasText: '最近：' }).getByText(/模块 1「记一笔账（含删除）」 检查通过/).waitFor();
+    // the front-end designer works only in module 3: only that branch lights up; a second click closes it and the tree goes plain
+    await office('write').locator('.office-fig', { hasText: '前端设计师' }).click();
+    await pop.getByText('负责：做页面：无障碍、配色统一').waitFor();
+    await pop.getByText(/这次在 模块 3 里做事/).waitFor();
+    assert.deepEqual(await lit(), ['2']);
+    await office('write').locator('.office-fig', { hasText: '前端设计师' }).click();
+    await pop.waitFor({ state: 'detached' });
+    assert.deepEqual(await lit(), []);
+    await office('write').locator('.office-fig', { hasText: '前端设计师' }).click();
     await team.scrollIntoViewIfNeeded();
     await shot('9a-work-team.png');
     assert.deepEqual(fs.readdirSync(project), [], 'nothing is in the project folder before the user says so');

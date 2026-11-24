@@ -900,14 +900,17 @@
     // what is happening, drawn on the figures: the one doing it types; waiting for the user, a "!"; sent back, a red card
     // the state goes on the room's AI (it does the work); what happened is also noted on the expert it worked for
     const note = (f, text) => { f.recent = (f.recent ? f.recent.split('；') : []).concat(text).slice(-3).join('；'); };   // the last three things
-    const place = (mark, state) => {
+    const place = (mark, state) => {   // a "!" or red card also remembers its module, so a click can open it
       const room = rooms.find(r => r.step === mark.step);
       if (!room || room.step === 'plan') return;
       const ai = room.ais.find(x => x.provider === mark.provider) || room.ais[0];
       const expert = mark.role && room.figures.find(x => x.role === mark.role);
       if (expert) note(expert, mark.text);
       if (!ai) return;
-      if (state && (!ai.state || state === 'working' || (state === 'alert' && ai.state === 'red'))) ai.state = state;
+      if (state && (!ai.state || state === 'working' || (state === 'alert' && ai.state === 'red'))) {
+        ai.state = state;
+        if (mark.module !== undefined && state !== 'working') ai.module = mark.module;
+      }
       note(ai, mark.text);
     };
     for (const m of activity.marks || []) place(m, m.state);
@@ -918,25 +921,31 @@
   // One office per place (the conversation, a request's page), kept while nothing changed, so a redraw never restarts what moves;
   // a module that went on to another room sends a paper plane there.
   const offices = new Map();   // place -> {key, node, picked, at: Map(module key -> room)}
-  function officeView(place, rooms, moving) {
+  // hooks (a request's page): pick(figure or null) after a click, more(figure) the popover's extra lines.
+  function officeView(place, rooms, moving, hooks = {}) {
     const seen = offices.get(place) || { key: '', node: null, picked: null, at: new Map() };
-    const key = JSON.stringify([rooms, seen.picked]);
+    const key = JSON.stringify([rooms, seen.picked, hooks.key || '']);
+    const everyone = r => r.figures.concat(r.ais || [], r.planner ? [r.planner] : []);
+    const redraw = () => { seen.key = ''; place === 'chat' ? renderTeamCard() : renderWorkTeam(); };
     if (seen.key !== key || !seen.node) {
       const wrap = el('div', 'office-wrap');
       wrap.append(window.Office.render({ rooms, picked: seen.picked, picture: mascotPicture,
-        onPick: k => { seen.picked = seen.picked === k ? null : k; seen.key = ''; place === 'chat' ? renderTeamCard() : renderWorkTeam(); } }));
-      const everyone = r => r.figures.concat(r.ais || [], r.planner ? [r.planner] : []);
+        onPick: k => {
+          seen.picked = seen.picked === k ? null : k;
+          if (hooks.pick) hooks.pick(seen.picked && rooms.flatMap(everyone).find(x => x.key === seen.picked) || null);
+          redraw();
+        } }));
       const f = seen.picked && rooms.flatMap(everyone).find(x => x.key === seen.picked);
       if (f) {
         const pop = el('div', 'office-pop');
         const head = el('div', 'office-pop-head');
         const where = rooms.find(r => everyone(r).includes(f)) || {};
         head.append(el('span', 'name', f.name), el('span', 'note', (where.name || '') + (where.job ? ' · ' + where.job : '')),
-          link('关上', () => { seen.picked = null; seen.key = ''; place === 'chat' ? renderTeamCard() : renderWorkTeam(); }));
+          link('关上', () => { seen.picked = null; if (hooks.pick) hooks.pick(null); redraw(); }));
         pop.append(head, el('div', 'member-duty', '负责：' + (f.duty || '')), el('div', 'note', '由谁来做：' + (f.who || '')),
-          el('div', 'note', '最近：' + (f.recent || '没在做事')));
+          el('div', 'note', '最近：' + (f.recent || '没在做事')), ...(hooks.more ? hooks.more(f) : []));
         wrap.append(pop);
-      } else if (seen.picked) seen.picked = null;
+      } else if (seen.picked) { seen.picked = null; if (hooks.pick) hooks.pick(null); }
       seen.node = wrap;
       seen.key = key;
     }
@@ -1005,9 +1014,9 @@
     }
   }
 
-  // A request's page: which job each module goes through, who does it (role or built-in, and which AI), how many times it was
-  // called and how the last call went. A click on a role lights up the modules it works in.
-  let teamFocus = null;   // a role name
+  // A request's page: the office of this request's team, with what is happening in it. The tree (renderTree) shows the progress.
+  let teamFocus = null;   // a role name: the expert open in the office
+  let litModules = null;   // the modules that role works in, lit on the tree
   function renderWorkTeam() {
     const w = workState;
     const outlineRoles = (outlineState && outlineState.latest && outlineState.latest.outline && outlineState.latest.outline.roles) || [];
@@ -1035,83 +1044,56 @@
       return { m, jobs };
     });
     if (teamFocus && !used.has(teamFocus)) teamFocus = null;
+    litModules = teamFocus ? used.get(teamFocus).modules : null;
     const head = el('div', 'work-team-head');
-    head.append(el('div', 'tag', '团队分工'), el('span', 'note', used.size ? '点一个角色，看它在哪些模块里做事' : '这次没有用你的角色，每个模块用内置的要求'));
-    const legend = el('div', 'team-legend');
-    for (const [name, info] of used) {
-      const copy = outlineRoles.find(r => r.name === name) || (state.customRoles || []).find(r => r.name === name);
-      const made = copy && !(state.customRoles || []).some(x => x.id === copy.id || x.name === copy.name);
-      const chip = el('button', 'role-chip' + (teamFocus === name ? ' open' : ''), name);
-      chip.type = 'button';
-      chip.dataset.role = name;
-      if (made) chip.append(el('span', 'ai-made', 'AI 建'));
-      chip.setAttribute('aria-pressed', String(teamFocus === name));
-      chip.append(el('span', 'chip-mark-plain', info.modules.size + ' 个模块 · 调用 ' + info.calls + ' 次'));
-      if (copy) chip.title = copy.summary;
-      chip.addEventListener('click', () => { teamFocus = teamFocus === name ? null : name; renderWorkTeam(); });
-      legend.append(chip);
-    }
-    const focus = teamFocus && (outlineRoles.find(r => r.name === teamFocus) || (state.customRoles || []).find(r => r.name === teamFocus));
-    // A grid: one row per module, one column per job any module has, in the order a module goes through them.
-    const columns = FLOW.filter(step => step !== 'plan' && rows.some(r => r.jobs.some(j => j.step === step)));
-    const grid = el('div', 'work-team-grid' + (teamFocus ? ' focusing' : ''));
-    grid.style.setProperty('--cols', String(columns.length));
-    grid.append(el('div', 'grid-corner'), ...columns.map((step, i) => el('div', 'grid-step' + (STEP_HINTS[step] ? ' extra' : ''),
-      (i ? '→ ' : '') + STEP_NAMES[step])));
-    for (const { m, jobs } of rows) {
-      const lit = teamFocus && jobs.some(j => j.role === teamFocus);
-      const label = el('button', 'team-row-name' + (lit ? ' lit' : ''), '模块 ' + (m.index + 1) + ' ' + m.name);
-      label.type = 'button';
-      label.dataset.index = String(m.index);
-      label.addEventListener('click', () => { selected = m.index; userChose = true; renderDetail(); ui.detail.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); });
-      grid.append(label);
-      for (const step of columns) {
-        const cell = el('div', 'team-cell' + (lit ? ' lit' : ''));
-        cell.dataset.index = String(m.index);
-        cell.dataset.step = step;
-        const here = jobs.filter(j => j.step === step);
-        if (!here.length) cell.append(el('span', 'team-none', '—'));
-        for (const j of here) {
-          const box = el('div', 'team-job' + (j.role ? ' has-role' : '') + (j.running ? ' running' : '') + (teamFocus && j.role === teamFocus ? ' lit' : ''));
-          box.style.setProperty('--bird', AI_COLOURS[j.job.provider] || 'var(--muted)');
-          box.title = STEP_NAMES[step] + '：' + (j.role ? '角色「' + j.role + '」' : '内置要求') + '，' + nameOf(j.job.provider) + ' · ' + modelLabel(j.job.provider, j.job.model);
-          const face = el('span', 'team-face');
-          face.append(mascotPicture(j.job.provider) || birdPicture());
-          const words = el('div', 'team-job-words');
-          const copy = j.role && (outlineRoles.find(r => r.name === j.role) || (state.customRoles || []).find(r => r.name === j.role));
-          const task = copy ? roleTask(copy, step) : '';
-          words.append(el('div', 'team-job-what', (j.role || '内置') + (task ? ' · ' + task : '')),
-            el('div', 'team-job-who', (nameOf(j.job.provider) || j.job.provider).replace(/（.*）/, '') + ' · ' + modelLabel(j.job.provider, j.job.model).split(' · ')[0]),
-            el('div', 'team-job-calls', j.running ? '正在做……' : j.calls ? j.calls + ' 次 · ' + stepOutcome(j.last) : '还没轮到'));
-          box.append(face, words);
-          cell.append(box);
-        }
-        grid.append(cell);
-      }
-    }
+    head.append(el('div', 'tag', '团队分工'), el('span', 'note', used.size ? '点一个人，看它负责什么；它做事的模块会在进度树上亮起来' : '这次没有用你的角色，每个模块用内置的要求'));
     // The same office as in the conversation, with this request's team and what is happening in it.
     const working = [], marks = [];
     for (const { m, jobs } of rows) {
       const label = '模块 ' + (m.index + 1) + '「' + m.name + '」';
-      for (const j of jobs.filter(x => x.running)) working.push({ step: j.step, role: j.role, provider: j.job.provider, key: 'm' + m.index, text: '正在做' + label });
+      for (const j of jobs.filter(x => x.running)) working.push({ step: j.step, role: j.role, provider: j.job.provider, key: 'm' + m.index, module: m.index, text: '正在做' + label });
       const check = jobs.filter(x => x.step === 'review' || x.step === 'check').reverse().find(x => x.calls);
       const writer = jobs.find(x => x.step === 'write');
-      if (m.state === 'accepting' && check) marks.push({ step: check.step, role: check.role, provider: check.job.provider, state: 'alert', text: label + '检查完了，等你验收' });
-      else if (m.state === 'failed' && writer) marks.push({ step: 'write', role: writer.role, provider: writer.job.provider, state: 'alert', text: label + '没做成，需要你看一下' });
-      else if (!m.done && check && check.last && check.last.outcome === 'changes') marks.push({ step: check.step, role: check.role, provider: check.job.provider, state: 'red', text: label + '检查没过，退回重写' });
+      if (m.state === 'accepting' && check) marks.push({ step: check.step, role: check.role, provider: check.job.provider, module: m.index, state: 'alert', text: label + '检查完了，等你验收' });
+      else if (m.state === 'failed' && writer) marks.push({ step: 'write', role: writer.role, provider: writer.job.provider, module: m.index, state: 'alert', text: label + '没做成，需要你看一下' });
+      else if (!m.done && check && check.last && check.last.outcome === 'changes') marks.push({ step: check.step, role: check.role, provider: check.job.provider, module: m.index, state: 'red', text: label + '检查没过，退回重写' });
       for (const j of jobs.filter(x => x.calls && !x.running)) marks.push({ step: j.step, role: j.role, provider: j.job.provider, state: null, text: label + ' ' + stepOutcome(j.last) });
     }
     const team = outlineRoles.filter(r => used.has(r.name));
-    const parts = [head, officeView('work', officeRooms(team, { working, marks }), working)];
-    if (used.size) parts.push(legend);
-    if (focus) {
-      const duty = el('div', 'team-focus-duty', '「' + focus.name + '」的职责：' + focus.summary);
-      if (!(state.customRoles || []).some(x => x.id === focus.id || x.name === focus.name)) {
-        duty.append(document.createTextNode('　这是规划 AI 为这次需求建的。'), link('留在团队', () => keepGrown(focus)));
-      }
-      parts.push(duty);
-    }
-    parts.push(grid);
+    // The office says who does what; the tree says how far each module is. A click on an expert lights its modules on the tree;
+    // a click on one with a "!" or a red card opens the module it is about.
+    const roleOf = name => outlineRoles.find(r => r.name === name) || (state.customRoles || []).find(r => r.name === name);
+    const hooks = {
+      key: (teamFocus || '') + '|' + (state.customRoles || []).map(r => r.name).join(','),   // a kept role redraws the popover
+      pick: f => {
+        teamFocus = f && f.role && used.has(f.role) ? f.role : null;
+        litModules = teamFocus ? used.get(teamFocus).modules : null;
+        if (f && (f.state === 'alert' || f.state === 'red') && f.module !== undefined && workState.modules[f.module]) {
+          selected = f.module;
+          userChose = true;
+          renderDetail();
+          requestAnimationFrame(() => ui.detail.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+        }
+        renderTree();
+      },
+      more: f => {
+        const lines = [];
+        const info = f.role && used.get(f.role);
+        if (info) {
+          lines.push(el('div', 'note office-pop-modules', '这次在 ' + [...info.modules].sort((x, y) => x - y).map(i => '模块 ' + (i + 1)).join('、')
+            + ' 里做事，调用 ' + info.calls + ' 次（进度树上已经亮起来）'));
+          const copy = roleOf(f.role);
+          if (copy && !(state.customRoles || []).some(x => x.id === copy.id || x.name === copy.name)) {
+            const made = el('div', 'note team-focus-duty', '这是规划 AI 为这次需求建的。');
+            made.append(link('留在团队', () => keepGrown(copy)));
+            lines.push(made);
+          }
+        }
+        if ((f.state === 'alert' || f.state === 'red') && f.module !== undefined) lines.push(el('div', 'note', '已经在下面打开了模块 ' + (f.module + 1)));
+        return lines;
+      },
+    };
+    const parts = [head, officeView('work', officeRooms(team, { working, marks }), working, hooks)];
     show(ui.workTeam, true);
     ui.workTeam.replaceChildren(...parts);
   }
@@ -1993,7 +1975,8 @@
       const li = el('li', 'tree-row');
       const kind = moduleKind(m);
       const picked = isOpen && selected === m.index;
-      const branch = el('button', 'branch ' + kind + (m.working ? ' working' : '') + (picked ? ' selected' : ''));
+      const lit = isOpen && litModules && litModules.has(m.index);   // the expert open in the office works here
+      const branch = el('button', 'branch ' + kind + (m.working ? ' working' : '') + (picked ? ' selected' : '') + (lit ? ' lit' : ''));
       branch.dataset.index = String(m.index);
       branch.setAttribute('aria-pressed', String(picked));
       branch.append(el('span', 'leaf'), el('span', 'branch-name', '模块 ' + (m.index + 1) + '：' + m.name),

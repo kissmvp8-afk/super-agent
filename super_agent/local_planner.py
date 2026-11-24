@@ -45,8 +45,9 @@ RULES = '''规则：
    parts：这个模块打算由哪些部分组成（组件、接口、函数、数据表等），每项写专业名称和一句说明，最多 12 项。
 5. questions：你不确定、需要用户拿主意的问题，0 到 10 个；每个 2 到 5 个选项；answer 一律写 null。
 6. dispatch：给每个模块分配由谁写代码（write）、由谁检查（review）。provider 和 model 只能从下面“可以分配的 AI”里选（model 写 null
-   表示它自己的默认模型）。按每个模块的内容挑模型：需要仔细设计、容易出错的用质量高的模型，照常见做法就能做好的用省额度的模型；
-   review 尽量用和 write 不同的一家，只有一家时两项都用它。
+   表示它自己的默认模型）。按每个模块的内容挑模型：需要仔细设计、容易出错的用质量高的模型，照常见做法就能做好的用省额度的模型。
+   连上的 AI 不止一家时：review 必须用和 write 不同的一家（换一双眼睛才查得出问题），write 也按各家擅长的分给不同的家，不要因为
+   你自己是哪一家就都派给它；只有一家时两项都用它。
 7. reuse：如果下面“可以复用的现成模块”里有合适的，写进对应模块（id 照抄）；没有合适的就写空列表，不要编造。
 8. technical 和 tech：写给 AI 看的技术规则（用什么技术、目录结构、接口约定、数据格式），可以用技术语言，用户默认看不到；technical
    管整个项目，tech 管这个模块。其余部分（goal、name、what、criteria、questions）用大白话，用户不是程序员。
@@ -61,7 +62,8 @@ RULES = '''规则：
    check（再查一遍，只读），prompt 写具体、能照做的要求（不超过 600 字）。在 modules 的 roles 里用 "new:n1" 引用它（act、check
    放进 roles.extra，并在 dispatch.extra 里用 "new:n1" 分配 AI）。能用用户的角色就不要新建，不需要就写空列表或不写。
    一个角色也可以由几家 AI 分工：不写 step，改写 parts（最多 4 项，每项一个 step，额外工作 act、check 最多一项），task 写这一项
-   负责什么（不超过 80 字），ai 写由哪家来做（只能从“可以分配的 AI”里选，null 表示按模块分配）；模块里用到它的那几步，dispatch
+   负责什么（不超过 80 字），ai 写由哪家来做（只能从“可以分配的 AI”里选，null 表示按模块分配；连上的不止一家时，按各家擅长的
+   让不同的家分管不同的项，检查的那一项不要和写的那一项同一家）；模块里用到它的那几步，dispatch
    必须照 parts 写。用户的角色标着“分工”的也一样：哪一步固定了哪家 AI，就按它分配。
 10. after：这个模块要等哪些模块先做完才能开始（写那些模块的 folder）。软件会让没有前置的模块同时开工，前置一做完就自动接上，
    所以只写真正需要的前置（要用到对方的代码或数据），不需要就写空列表或不写，不能互相等待转成圈。如果只是要用对方的一小部分
@@ -208,11 +210,21 @@ def check_against(outline, agents, candidates):
             chosen = module['dispatch'][kind]
             if chosen['provider'] not in offered or chosen['model'] not in offered[chosen['provider']]:
                 raise OutlineError('AI 给模块 %d 分配了你没有的 AI 或模型，请再试一次' % n)
+        if len(offered) > 1 and module['dispatch']['write']['provider'] == module['dispatch']['review']['provider'] \
+                and not _pinned_review(outline, module):
+            raise OutlineError('AI 让同一家既写又检查模块 %d，连上的 AI 不止一家时要换一家来检查，请再试一次' % n)
         for item in module['reuse']:
             if item['id'] not in library:
                 raise OutlineError('AI 写了一个不存在的现成模块，请再试一次')
             item['name'], item['source'] = library[item['id']]['name'], library[item['id']]['source']
     return validate(outline)
+
+
+def _pinned_review(outline, module):
+    """Whether the module's checking AI was fixed by a role the user (or the planning AI) gave it; then the same AI may also write."""
+    rid = (module.get('roles') or {}).get('review')
+    chosen = next((r for r in outline.get('roles', []) if r['id'] == rid), None) if rid else None
+    return chosen is not None and role_ai(chosen, 'review') is not None
 
 
 def _ending(start, end):

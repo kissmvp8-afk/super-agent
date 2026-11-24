@@ -184,6 +184,8 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .branch.working .leaf { animation: ripple 2s var(--ease-out) infinite; }
 @keyframes ripple { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--todo-line) 55%, transparent); }
   100% { box-shadow: 0 0 0 9px color-mix(in srgb, var(--todo-line) 0%, transparent); } }
+/* the expert open in the office works in this module */
+.branch.lit { border-color: var(--accent); box-shadow: 0 0 0 3px var(--focus); transition: box-shadow var(--motion-base) var(--ease-flow); }
 .branch.selected { outline: 0; box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 60%, transparent), var(--shadow-2); }
 .legend { color: var(--muted); }
 .key::before { box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 0%, transparent); }
@@ -463,51 +465,8 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .work-team { display: flex; flex-direction: column; gap: 10px; }
 .work-team-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
 .work-team-head .note { font-size: var(--fs-s); }
-.team-legend { display: flex; flex-wrap: wrap; gap: 6px; }
-.team-legend .role-chip { border-radius: var(--r-pill); }
-.chip-mark-plain { font-size: 11px; color: var(--muted); }
 .team-focus-duty { font-size: var(--fs-s); color: var(--ink-soft); animation: rise-in var(--motion-base) var(--ease-flow) both; }
-.work-team-rows { display: flex; flex-direction: column; gap: 10px; }
-.team-row { display: flex; flex-direction: column; gap: 6px; transition: opacity var(--motion-base) var(--ease-flow); }
-.work-team-rows.focusing .team-row:not(.lit) { opacity: .4; }
-.team-row-name { align-self: flex-start; background: none; border: 0; padding: 0; font: inherit; font-size: var(--fs-s); font-weight: 600; color: var(--text); cursor: pointer; }
-.team-row-name:hover { color: var(--accent); }
-.team-chain { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.team-job { display: flex; align-items: center; gap: 8px; padding: 6px 10px 6px 6px; border-radius: var(--r-s); border: 1px solid var(--line); background: var(--panel);
-  transition: box-shadow var(--motion-base) var(--ease-flow), border-color var(--motion-base) var(--ease-flow); }
-.team-job.has-role { border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); }
-.team-job.lit { border-color: var(--accent); box-shadow: 0 0 0 3px var(--focus); }
-.team-job.running { border-color: var(--todo-line); background: var(--todo-bg); }
-.team-face { width: 34px; height: 28px; display: grid; place-items: center; border-radius: var(--r-xs); background: color-mix(in srgb, var(--bird) 12%, var(--panel)); flex-shrink: 0; }
-.team-face svg { width: 30px; height: 24px; }
-.team-job.running .team-face svg { animation: hop 1.8s var(--ease-flow) infinite; }
-.team-job-words { display: flex; flex-direction: column; min-width: 0; }
-.team-job-what { font-size: var(--fs-s); font-weight: 600; }
-.team-job-who, .team-job-calls { font-size: 11px; color: var(--muted); }
-.team-job.running .team-job-calls { color: var(--wait); }
-@media (prefers-reduced-motion: reduce) { .team-card, .team-focus-duty, .team-job.running .team-face svg { animation: none; } }
-.work-team-grid { display: grid; grid-template-columns: minmax(84px, auto) repeat(var(--cols), minmax(0, 1fr)); gap: 6px 8px; align-items: stretch; }
-.grid-step { font-size: var(--fs-xs); color: var(--muted); padding: 0 2px; }
-.grid-step.extra { color: var(--accent); }
-.work-team-grid .team-row-name { align-self: center; text-align: left; font-size: var(--fs-xs); line-height: 1.4; transition: opacity var(--motion-base) var(--ease-flow); }
-.team-cell { display: flex; flex-direction: column; gap: 4px; min-width: 0; transition: opacity var(--motion-base) var(--ease-flow); }
-.work-team-grid.focusing .team-cell:not(.lit), .work-team-grid.focusing .team-row-name:not(.lit) { opacity: .38; }
-.team-cell .team-job { padding: 5px 8px 5px 5px; gap: 6px; min-width: 0; }
-.team-cell .team-face { width: 28px; height: 24px; }
-.team-cell .team-face svg { width: 24px; height: 20px; }
-.team-cell .team-job-what { font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.team-cell .team-job-words { overflow: hidden; }
-.team-cell .team-job-who, .team-cell .team-job-calls { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.team-none { align-self: center; margin: auto; color: var(--off); }
-/* the grid is narrow (the middle column): a job is drawn as its AI's figure beside the role, then the AI and the calls under it */
-.work-team-grid { grid-template-columns: minmax(56px, 92px) repeat(var(--cols), minmax(0, 1fr)); }
-.team-cell .team-job { display: grid; grid-template-columns: 22px minmax(0, 1fr); align-items: center; gap: 2px 6px; padding: 6px 8px; }
-.team-cell .team-job-words { display: contents; }
-.team-cell .team-face { width: 22px; height: 20px; grid-row: 1; }
-.team-cell .team-face svg { width: 20px; height: 16px; }
-.team-cell .team-job-what { grid-row: 1; grid-column: 2; }
-.team-cell .team-job-who, .team-cell .team-job-calls { grid-column: 1 / -1; }
-.team-cell .team-job-what, .team-cell .team-job-who, .team-cell .team-job-calls { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+@media (prefers-reduced-motion: reduce) { .team-card, .team-focus-duty, .branch.lit { animation: none; } }
 
 /* ===================================================================================================================
    A team that grows (2026-11-24): a wish the user repeats becomes a rule with one click; roles the planning AI made are
