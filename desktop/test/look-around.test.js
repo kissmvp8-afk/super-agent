@@ -2,11 +2,14 @@
 // T3 Code-inspired changes (2026-11-24): the first look around (discover.js), notifications (notify.js), folded activity (activity.js).
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const path = require('node:path');
 const discover = require('../src/discover');
 const notify = require('../src/notify');
 const activity = require('../src/renderer/activity');
 
-const files = map => file => (file in map ? Promise.resolve(map[file]) : Promise.reject(new Error('ENOENT')));
+// Paths as this platform joins them (backslashes on Windows).
+const files = map => file => (path.normalize(file) in Object.fromEntries(Object.entries(map).map(([k, v]) => [path.normalize(k), v]))
+  ? Promise.resolve(map[Object.keys(map).find(k => path.normalize(k) === path.normalize(file))]) : Promise.reject(new Error('ENOENT')));
 const base = { env: {}, home: '/h', platform: 'linux', hasKeychainItem: async () => false };
 
 test('a sign-in is found where the vendor keeps it, and only Claude and Codex can be told', async () => {
