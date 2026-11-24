@@ -644,34 +644,51 @@ button:active:not(:disabled) { transform: translateY(1px) scale(.99); }
   30% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 18%, transparent); } 100% { box-shadow: 0 0 0 0 transparent; } }
 .module-body { animation: unfold .4s var(--ease); }
 @keyframes unfold { from { opacity: 0; transform: translateY(-4px); } }
-.critique .suggestion, .adopted-list li { transition: color .4s var(--ease), opacity .4s var(--ease); }
-@media (prefers-reduced-motion: reduce) { .board-line, .board-node, .module-body { animation: none; } .adopted-body, .adopted-chevron { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .board-line, .board-node, .module-body { animation: none; } }
 
 /* ---- second opinions: pick the AIs, adopt suggestions ---- */
 .critique-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .critique-head .tag { flex: 1; }
-.critique .suggestion { display: flex; align-items: flex-start; gap: 12px; margin: 8px 0 0; padding-top: 8px; border-top: 1px solid var(--line); }
-.critique .suggestion p { margin: 0; flex: 1; }
-.critique .suggestion.taken p { color: var(--muted); }
-.critique .suggestion > button { flex: none; }
-.critic-picker, .adopted { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+.critic-picker { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
 .critic-row { display: flex; flex-wrap: wrap; gap: 8px; }
 .critic-choice { display: flex; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; cursor: pointer; }
 .critic-choice.on { border-color: var(--accent); }
 .critic-picker .actions { display: flex; gap: 8px; justify-content: flex-end; }
-.adopted { gap: 0; padding: 0; overflow: hidden; }
-.adopted-head { display: flex; align-items: center; gap: 8px; width: 100%; border: 0; background: none; color: var(--text); padding: 8px 12px; text-align: left; }
-.adopted-head:hover .adopted-toggle { text-decoration: underline; }
-.adopted-chevron { color: var(--muted); font-size: 12px; transition: transform var(--motion-float, .4s) var(--ease); }
-.adopted.open .adopted-chevron { transform: rotate(90deg); }
-.adopted-title { font-weight: 600; }
-.adopted-note { color: var(--muted); font-size: 13px; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.adopted-toggle { color: var(--accent); font-size: 13px; flex: none; }
-.adopted-body { display: grid; grid-template-rows: 0fr; transition: grid-template-rows var(--motion-float, .4s) var(--ease); }
-.adopted.open .adopted-body { grid-template-rows: 1fr; }
-.adopted-inner { min-height: 0; overflow: hidden; display: flex; flex-direction: column; gap: 6px; padding: 0 12px; opacity: 0; transition: opacity var(--motion-float, .4s) var(--ease), padding var(--motion-float, .4s) var(--ease); }
-.adopted.open .adopted-inner { opacity: 1; padding: 0 12px 10px; }
-.adopted-clear { align-self: flex-end; font-size: 12px; }
-.adopted-list { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; max-height: 30vh; overflow-y: auto; }
-.adopted-list li span { margin-right: 8px; }
 .outline-buttons #critic-change { align-self: center; }
+
+
+/* ---- the outline, kept light: the whiteboard is the module list; one module open under it; one list of the other AIs' ideas ---- */
+:root { --pick-ring: color-mix(in srgb, var(--accent) 55%, transparent); --opinion-gap: 10px; }
+.board-top { display: flex; align-items: center; gap: 12px; }
+.board-top .tag { flex: 1; }
+.board-add { font-size: 13px; }
+.board-node.picked { border-color: var(--pick-ring); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent), 0 10px 26px -14px rgba(60, 45, 30, .35);
+  transform: translateY(-2px); }
+.board-flag { position: absolute; top: 8px; right: 10px; width: 16px; height: 16px; border-radius: 50%; font-size: 11px; line-height: 16px; text-align: center;
+  font-weight: 700; color: #fff; background: var(--wait, #c99a00); }
+.card.module { animation: rise var(--motion-float, .4s) var(--ease) both; }
+.module-top { display: flex; align-items: baseline; gap: 12px; }
+.module-top .module-head { flex: 1; margin: 0; cursor: default; }
+.module-top .edit-link { float: none; }
+.module-close { font-size: 13px; color: var(--muted); }
+.card.module .module-body { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.card.module .who-does { font-size: 12px; color: var(--muted); padding-top: 6px; border-top: 1px dashed var(--line); }
+
+.opinions .critique-head { margin-bottom: 4px; }
+.opinion-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.opinion-list .suggestion { display: flex; align-items: flex-start; gap: 12px; padding: var(--opinion-gap) 0; border-top: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+  transition: opacity .35s var(--ease); }
+.opinion-list .suggestion:first-child { border-top: 0; }
+.opinion-list .suggestion.extra { display: none; }
+.opinion-list .adopt { flex: none; min-width: 64px; border-radius: 999px; padding: 3px 12px; font-size: 13px; border: 1px solid var(--line); background: transparent; color: var(--text);
+  transition: background-color .3s var(--ease), color .3s var(--ease), border-color .3s var(--ease); }
+.opinion-list .adopt:hover { border-color: var(--accent); }
+.opinion-list .suggestion.taken .adopt { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+.opinion-words { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.opinion-main { line-height: 1.5; }
+.opinion-about { display: inline-block; font-size: 12px; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 0 6px; margin-right: 6px; }
+.opinion-why { font-size: 12px; color: var(--muted); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; }
+.opinion-why:hover { -webkit-line-clamp: unset; }
+.opinion-from { flex: none; margin-top: 3px; font-size: 11px; color: var(--bird); white-space: nowrap; }
+.opinion-from::before { content: '● '; }
+.opinion-more { margin-top: 4px; font-size: 13px; }

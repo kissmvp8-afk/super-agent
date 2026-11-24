@@ -18,7 +18,7 @@
     outlineRunning: $('outline-running'), outlineRunningText: $('outline-running-text'), outlineLog: $('outline-log'),
     outlineLogToggle: $('outline-log-toggle'), outlineCancel: $('outline-cancel'), outlineError: $('outline-error'),
     outlineBody: $('outline-body'), outlineApproved: $('outline-approved'), outlineBar: $('outline-bar'), outlineNote: $('outline-note'),
-    adopted: $('adopted'), criticPicker: $('critic-picker'), criticChange: $('critic-change'),
+    criticPicker: $('critic-picker'), criticChange: $('critic-change'),
     outlineCritique: $('outline-critique'), outlineRevise: $('outline-revise'), outlineApprove: $('outline-approve'),
     working: $('working-chip'),
     work: $('work'), workClosing: $('work-closing'), workStatus: $('work-status'), workLog: $('work-log'), tree: $('tree'),
@@ -66,8 +66,8 @@
   let agentList = [];        // the AIs the user has connected, with their models (for labels and for changing who does a module)
   let editingWho = null;     // the module whose "由谁来做" is being changed
   let showTech = false;
-  let expandAll = false;     // module cards are folded by default; the user opens one, or all
-  const expanded = new Set();
+  let boardPick = null;        // the module open under the whiteboard (one at a time), or null
+  let showAllOpinions = false;   // the other AIs' suggestions: the first few, or all
   const shares = new Map();  // module index -> the desensitized preview being reviewed, or the result of sharing
 
   const show = (el, yes) => { el.hidden = !yes; };
@@ -1103,8 +1103,8 @@
     workState = null;
     selected = null;
     userChose = false;
-    expandAll = false;
-    expanded.clear();
+    boardPick = null;
+    showAllOpinions = false;
     showFullOutline = false;
     ui.workLog.textContent = '';
     ui.outlineRequest.textContent = item.text;
@@ -1159,12 +1159,6 @@
     show(ui.outlineBody, bodyVisible);
     ui.outlineToggle.textContent = showFullOutline ? '收起大纲全文' : '查看确认的大纲全文';
     const cards = latest && bodyVisible ? outlineCards(latest, approved, s.critiques || (s.critique ? [s.critique] : [])) : [];
-    if (cards.length) {
-      const all = latest.outline.modules.every((_, i) => expandAll || expanded.has(i));
-      const toggle = link(all ? '全部收起' : '全部展开', () => { expandAll = !all; expanded.clear(); renderOutline(); });
-      toggle.classList.add('expand-all');
-      cards.splice(1, 0, toggle);
-    }
     // The cards rise in once per version; after that a change (adopting a suggestion, opening a card) redraws them in place, still.
     const shown = current.id + '|' + (latest ? latest.version : 0);
     ui.outlineBody.classList.toggle('settled', ui.outlineBody.dataset.shown === shown);
@@ -1851,6 +1845,8 @@
     if (item) await openOutline(item);
   });
 
+  // The outline, kept light: the goal, the whiteboard (which is the list of modules), the one module picked on it, the questions,
+  // and the other AIs' suggestions in one list.
   function outlineCards(latest, approved, critiques) {
     const o = latest.outline;
     const vague = new Set((latest.vague || []).map(([m, c]) => m + '\u0000' + c));
@@ -1861,63 +1857,50 @@
       card.append(el('div', 'tag', '一句话目标'), el('div', 'goal', o.goal));
       return card;
     })());
-    if (o.modules.length) cards.push(whiteboard(o));
-    o.modules.forEach((m, index) => {
-      if (editingCard === index) { cards.push(moduleForm(o, index)); return; }
-      const card = el('div', 'card module');
-      card.dataset.index = String(index);
-      if (!approved) card.append(editLink(() => { editingCard = index; renderOutline(); }));
-      const open = expandAll || expanded.has(index);
-      const title = el('h3', 'module-head');
-      const chevron = el('span', 'chevron', '▸');
-      if (open) chevron.style.transform = 'rotate(90deg)';
-      title.append(chevron, document.createTextNode('模块 ' + (index + 1) + '：' + m.name));
-      title.title = open ? '收起' : '展开看详细功能';
-      title.addEventListener('click', () => {
-        if (open) { expanded.delete(index); if (expandAll) { expandAll = false; o.modules.forEach((_, i) => { if (i !== index) expanded.add(i); }); } }
-        else expanded.add(index);
-        renderOutline();
-      });
-      const body = el('div', 'module-body');
-      body.hidden = !open;
-      card.append(title, body);
-      body.append(el('div', 'text', m.what));
-      if (m.folder) body.append(el('div', 'folder', '文件夹：modules/' + m.folder + '/'));
-      if (m.after && m.after.length) {
-        const names = m.after.map(f => (o.modules.find(x => x.folder === f) || { name: f }).name);
-        body.append(el('div', 'after', '要等「' + names.join('」「') + '」先做完（没有先后关系的模块会同时做）'));
-      }
-      body.append(el('div', 'tag', '怎么算做好了'));
-      const list = el('ul', 'crit');
-      for (const c of m.criteria) {
-        const li = el('li');
-        li.append(el('span', null, c.text), el('span', 'how', CHECKS[c.check]));
-        if (vague.has(m.name + '\u0000' + c.text)) li.append(el('span', 'vague', '这条不好检查，建议写得更具体'));
-        list.append(li);
-      }
-      body.append(list);
-      for (const r of m.reuse || []) {
-        body.append(el('div', 'reuse', '复用现成模块：' + r.name + '（' + (r.source === 'local' ? '你的模块库' : '公共模块库') + '）—— ' + r.why));
-      }
-      body.append(editingWho === index ? whoForm(o, index) : whoLine(m, index, approved, o));
-      cards.push(card);
-    });
+    if (boardPick !== null && boardPick >= o.modules.length) boardPick = null;
+    if (o.modules.length) cards.push(whiteboard(o, latest, approved));
     if (editingCard === 'new') cards.push(moduleForm(o, o.modules.length));
-    else if (!approved) {
-      const add = el('div', 'card');
-      add.append(link('＋ 加一个模块', () => { editingCard = 'new'; renderOutline(); }));
-      cards.push(add);
-    }
+    else if (typeof editingCard === 'number') cards.push(moduleForm(o, editingCard));
+    else if (boardPick !== null) cards.push(moduleCard(o, boardPick, approved, vague));
     o.questions.forEach((q, index) => cards.push(questionCard(o, q, index, approved)));
-    for (const critique of critiques) cards.push(critiqueCard(latest, critique, approved));
+    const opinions = opinionsCard(latest, critiques, approved);
+    if (opinions) cards.push(opinions);
     return cards;
+  }
+
+  // One module, as boardPick on the whiteboard: what it does, how it counts as done, who does it. No folder names or order
+  // (the whiteboard shows the order; the folder is in the technical details).
+  function moduleCard(o, index, approved, vague) {
+    const m = o.modules[index];
+    const card = el('div', 'card module');
+    card.dataset.index = String(index);
+    const head = el('div', 'module-top');
+    head.append(el('h3', 'module-head', '模块 ' + (index + 1) + '：' + m.name));
+    if (!approved) head.append(editLink(() => { editingCard = index; renderOutline(); }));
+    head.append(button('收起', 'link module-close', () => { boardPick = null; renderOutline(); }));
+    const body = el('div', 'module-body');
+    body.append(el('div', 'text', m.what));
+    const list = el('ul', 'crit');
+    for (const c of m.criteria) {
+      const li = el('li');
+      li.append(el('span', null, c.text), el('span', 'how', CHECKS[c.check]));
+      if (vague.has(m.name + '\u0000' + c.text)) li.append(el('span', 'vague', '这条不好检查，建议写得更具体'));
+      list.append(li);
+    }
+    body.append(el('div', 'tag', '怎么算做好了'), list);
+    for (const r of m.reuse || []) {
+      body.append(el('div', 'reuse', '复用现成模块：' + r.name + '（' + (r.source === 'local' ? '你的模块库' : '公共模块库') + '）—— ' + r.why));
+    }
+    body.append(editingWho === index ? whoForm(o, index) : whoLine(m, index, approved, o));
+    card.append(head, body);
+    return card;
   }
 
   // ---- the whiteboard: every module a card, a line from each module to the ones that wait for it --------------------------------
   // Columns left to right by how many modules come before (a module with nothing before it is in the first column; modules in the
   // same column are done at the same time); a click opens that module's full card below.
   const BOARD = { w: 180, h: 84, gapX: 52, gapY: 18, pad: 14 };
-  function whiteboard(o) {
+  function whiteboard(o, latest, approved) {
     const byFolder = new Map(o.modules.map((m, i) => [m.folder, i]));
     const before = o.modules.map(m => (m.after || []).map(f => byFolder.get(f)).filter(i => i !== undefined));
     const depth = [];
@@ -1936,7 +1919,12 @@
     const width = BOARD.pad * 2 + columns.length * BOARD.w + (columns.length - 1) * BOARD.gapX;
     const height = BOARD.pad * 2 + Math.max(...columns.map(c => c.length)) * (BOARD.h + BOARD.gapY) - BOARD.gapY;
     const wrap = el('div', 'card board-card');
-    wrap.append(el('div', 'tag', '白板' + (columns.length > 1 ? '：顺着箭头一步步做，上下排在一列的会同时做。点一个模块看详细' : '：这些模块没有先后，会同时做。点一个模块看详细')));
+    const top = el('div', 'board-top');
+    top.append(el('div', 'tag', o.modules.length + ' 个模块' + (columns.length > 1 ? '，顺着箭头做，同一列的同时做' : '，同时做') + '。点一个看详细'));
+    if (!approved) top.append(button('＋ 加模块', 'link board-add', () => { editingCard = 'new'; boardPick = null; renderOutline(); }));
+    wrap.append(top);
+    const unclear = new Map();
+    for (const [name] of latest.vague || []) unclear.set(name, (unclear.get(name) || 0) + 1);
     const board = el('div', 'board');
     board.style.width = width + 'px';
     board.style.height = height + 'px';
@@ -1969,8 +1957,9 @@
     }));
     board.append(lines);
     o.modules.forEach((m, i) => {
-      const node = el('button', 'board-node');
+      const node = el('button', 'board-node' + (boardPick === i ? ' picked' : ''));
       node.dataset.index = String(i);
+      node.setAttribute('aria-pressed', String(boardPick === i));
       node.style.left = pos[i].x + 'px';
       node.style.top = pos[i].y + 'px';
       node.style.width = BOARD.w + 'px';
@@ -1978,20 +1967,18 @@
       node.style.setProperty('--delay', (depth[i] * 140 + i * 30) + 'ms');
       const who = m.dispatch ? nameOf(m.dispatch.write.provider).replace(/（.*）/, '') + ' 写 · ' + nameOf(m.dispatch.review.provider).replace(/（.*）/, '') + ' 检查' : '还没分配';
       node.append(el('span', 'board-num', '模块 ' + (i + 1)), el('span', 'board-name', m.name), el('span', 'board-who', who));
+      if (unclear.get(m.name)) {
+        const flag = el('span', 'board-flag', '!');
+        flag.title = unclear.get(m.name) + ' 条标准不好检查';
+        node.append(flag);
+      }
       node.title = m.what;
       node.addEventListener('click', () => {
-        // Open that module's card where it is (no redraw), glide to it, and let it glow once.
-        expanded.add(i);
+        boardPick = boardPick === i ? null : i;
+        editingCard = null;
+        renderOutline();
         const card = ui.outlineBody.querySelector('.card.module[data-index="' + i + '"]');
-        if (!card) return;
-        const body = card.querySelector('.module-body');
-        const chevron = card.querySelector('.chevron');
-        if (body) body.hidden = false;
-        if (chevron) chevron.style.transform = 'rotate(90deg)';
-        card.scrollIntoView({ block: 'center', behavior: 'smooth' });
-        card.classList.remove('flash');
-        void card.offsetWidth;
-        card.classList.add('flash');
+        if (card) card.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
       });
       board.append(node);
     });
@@ -2003,70 +1990,63 @@
 
   // ---- second opinions: pick the AIs, adopt their suggestions one by one or all at once ---------------------------------------------
   const suggestionWords = s => '「' + s.about + '」' + s.problem + ' 建议：' + s.suggestion;
-  function critiqueCard(latest, critique, approved) {
-    const card = el('div', 'card critique');
-    card.dataset.provider = critique.provider;
-    const keyOf = i => latest.version + '|' + critique.provider + '|' + i;
+  const shortName = id => nameOf(id).replace(/（.*）/, '');
+  const OPINIONS_SHOWN = 4;
+
+  // Every AI's suggestions in one list: each line what to change (the problem below it, quieter) and who said it; a tap on the
+  // circle adopts it. "全部采纳并让 AI 改好" does everything in one click. Long lists show the first few.
+  function opinionsCard(latest, critiques, approved) {
+    const rows = [];
+    for (const c of critiques) c.suggestions.forEach((sg, i) => rows.push({ provider: c.provider, sg, key: latest.version + '|' + c.provider + '|' + i }));
+    if (!critiques.length) return null;
+    const card = el('div', 'card critique opinions');
     const head = el('div', 'critique-head');
-    head.append(el('div', 'tag', nameOf(critique.provider) + ' 挑的毛病'));
-    const open = critique.suggestions.map((_, i) => i).filter(i => !adopted.has(keyOf(i)));
-    if (!approved && open.length > 1) {
-      head.append(button('全部采纳（' + open.length + ' 条）', 'secondary small', () => {
-        open.forEach(i => adopted.set(keyOf(i), suggestionWords(critique.suggestions[i])));
+    const who = critiques.map(c => shortName(c.provider) + ' ' + c.suggestions.length).join('、');
+    head.append(el('div', 'tag', rows.length ? '其他 AI 的意见 · ' + rows.length + ' 条（' + who + '）' : '其他 AI 看过了：' + critiques.map(c => shortName(c.provider)).join('、') + '，没发现问题'));
+    if (!approved && rows.length) {
+      const all = rows.every(r => adopted.has(r.key));
+      head.append(button(all ? '全不选' : '全选', 'link', () => {
+        for (const r of rows) { if (all) adopted.delete(r.key); else adopted.set(r.key, suggestionWords(r.sg)); }
         renderOutline();
       }));
-    }
-    if (!approved && critique.suggestions.length) {
       head.append(button('全部采纳并让 AI 改好', 'primary small', () => {
-        critique.suggestions.forEach((sg, i) => adopted.set(keyOf(i), suggestionWords(sg)));
+        for (const r of rows) adopted.set(r.key, suggestionWords(r.sg));
         runPlanner('revise');
       }));
     }
     card.append(head);
-    if (!critique.suggestions.length) card.append(el('div', null, '没有发现问题。'));
-    critique.suggestions.forEach((sg, i) => {
-      const row = el('div', 'suggestion' + (adopted.has(keyOf(i)) ? ' taken' : ''));
-      const words = el('p');
-      words.append(el('b', null, sg.about + '：'), document.createTextNode(sg.problem + ' 建议：' + sg.suggestion));
-      row.append(words);
+    const list = el('ol', 'opinion-list');
+    rows.forEach((r, n) => {
+      const taken = adopted.has(r.key);
+      const li = el('li', 'suggestion' + (taken ? ' taken' : '') + (!showAllOpinions && n >= OPINIONS_SHOWN ? ' extra' : ''));
+      li.dataset.provider = r.provider;
       if (!approved) {
-        row.append(adopted.has(keyOf(i))
-          ? button('✓ 已采纳（撤销）', 'link', () => { adopted.delete(keyOf(i)); renderOutline(); })
-          : button('采纳', 'primary small', () => { adopted.set(keyOf(i), suggestionWords(sg)); renderOutline(); }));
+        const pick = button(taken ? '已采纳' : '采纳', 'adopt', () => {
+          if (adopted.has(r.key)) adopted.delete(r.key); else adopted.set(r.key, suggestionWords(r.sg));
+          renderOutline();
+        });
+        pick.setAttribute('aria-pressed', String(taken));
+        li.append(pick);
       }
-      card.append(row);
+      const words = el('div', 'opinion-words');
+      const line = el('div', 'opinion-main');
+      line.append(el('span', 'opinion-about', r.sg.about), document.createTextNode(r.sg.suggestion));
+      const from = el('span', 'opinion-from', shortName(r.provider));
+      from.style.setProperty('--bird', AI_COLOURS[r.provider] || 'var(--muted)');
+      words.append(line, el('div', 'opinion-why', r.sg.problem));
+      li.append(words, from);
+      list.append(li);
     });
+    card.append(list);
+    if (rows.length > OPINIONS_SHOWN) {
+      card.append(button(showAllOpinions ? '收起' : '再看 ' + (rows.length - OPINIONS_SHOWN) + ' 条', 'link opinion-more', () => { showAllOpinions = !showAllOpinions; renderOutline(); }));
+    }
     return card;
   }
 
-  // The adopted suggestions: folded into one line by default (they would hide the outline); a click on that line opens the list.
-  let adoptedOpen = false;
+  // What the "整理" button says: how many suggestions go with the note.
   function renderAdopted() {
-    show(ui.adopted, adopted.size > 0);
     ui.outlineRevise.textContent = adopted.size ? '让 AI 按采纳的 ' + adopted.size + ' 条建议' + '和我的补充整理一遍' : '让 AI 按我的修改再整理一遍';
-    if (!adopted.size) { adoptedOpen = false; ui.adopted.classList.remove('open'); ui.adopted.replaceChildren(); return; }
-    const list = el('ol', 'adopted-list');
-    for (const [key, words] of adopted) {
-      const li = el('li');
-      li.append(el('span', null, words), button('撤销', 'link', () => { adopted.delete(key); renderOutline(); }));
-      list.append(li);
-    }
-    const head = el('button', 'adopted-head');
-    head.setAttribute('aria-expanded', String(adoptedOpen));
-    head.append(el('span', 'adopted-chevron', '▸'), el('span', 'adopted-title', '已采纳 ' + adopted.size + ' 条建议'),
-      el('span', 'adopted-note', '会连同你的补充一起交给 AI'), el('span', 'adopted-toggle', adoptedOpen ? '收起' : '查看'));
-    head.addEventListener('click', () => {
-      adoptedOpen = !adoptedOpen;
-      ui.adopted.classList.toggle('open', adoptedOpen);
-      head.setAttribute('aria-expanded', String(adoptedOpen));
-      head.querySelector('.adopted-toggle').textContent = adoptedOpen ? '收起' : '查看';
-    });
-    const inner = el('div', 'adopted-inner');
-    inner.append(list, button('全部撤销', 'link adopted-clear', () => { adopted.clear(); renderOutline(); }));
-    const body = el('div', 'adopted-body');
-    body.append(inner);
-    ui.adopted.classList.toggle('open', adoptedOpen);
-    ui.adopted.replaceChildren(head, body);
   }
 
   function revisionNote() {
