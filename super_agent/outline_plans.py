@@ -35,6 +35,7 @@ ROLE_ID = re.compile(r'r-[0-9a-f]{16}\Z')   # a role the user wrote (desktop/src
 ROLE_STEPS = ('plan', 'write', 'review', 'act', 'check')
 EXTRA_STEPS = ('act', 'check')
 ROLE_STEP_WORDS = {'plan': '做规划', 'write': '写代码', 'review': '检查代码', 'act': '额外岗位·动手', 'check': '额外岗位·检查'}
+PART_TASK = 80   # a role's part: what this one of its jobs is about ("审核前端"), and who does it
 MAX_EXTRA = 3   # extra jobs per module
 MAX_RULES, RULE_TEXT = 20, 200   # the team's rules: what the user asked for again and again, followed in every step (desktop/src/habits.js)
 MAX_ROLES = 10
@@ -106,20 +107,62 @@ def _reuse(value):
 
 
 def role(item):
-    """One of the user's roles: {id, name, summary, steps, prompt, ai}. The prompt is the user's own requirements for that step; it is
-    added to the app's fixed instructions and never replaces them. ai (optional, {provider, model}) fixes who does a step with this
-    role; None leaves it to the planning AI."""
-    if type(item) is not dict or set(item) != {'id', 'name', 'summary', 'steps', 'prompt', 'ai'} or type(item['id']) is not str \
-            or not ROLE_ID.match(item['id']):
+    """One of the user's roles: {id, name, summary, steps, prompt, ai[, parts]}. The prompt is the user's own requirements for its
+    steps; it is added to the app's fixed instructions and never replaces them. ai (optional, {provider, model}) fixes who does every
+    step with this role; None leaves it to the planning AI. parts (optional) splits the role among several AIs, one entry per step:
+    {step: {task, ai}}, task what that step is about ("审核前端", may be empty) and ai who does it (None: ai, or the planning AI).
+    A role may have at most one extra job (act or check), besides its fixed jobs."""
+    if type(item) is not dict or not {'id', 'name', 'summary', 'steps', 'prompt', 'ai'} <= set(item) <= {'id', 'name', 'summary', 'steps',
+            'prompt', 'ai', 'parts'} or type(item['id']) is not str or not ROLE_ID.match(item['id']):
         raise OutlineError('角色写得不对')
     steps = item['steps']
     if type(steps) is not list or not steps or len(set(steps)) != len(steps) or any(s not in ROLE_STEPS for s in steps):
         raise OutlineError('角色要写明用在哪些步骤（做规划、写代码、检查代码，或额外岗位）')
-    if set(steps) & set(EXTRA_STEPS) and len(steps) != 1:
-        raise OutlineError('额外岗位只能是“动手”或“检查”中的一种，不能同时用在别的步骤')
-    return {'id': item['id'], 'name': _text(item['name'], LIMITS['name'], '角色名称'),
-            'summary': _text(item['summary'], 300, '角色说明'), 'steps': [s for s in ROLE_STEPS if s in steps],
-            'prompt': _text(item['prompt'], ROLE_PROMPT, '角色的要求'), 'ai': None if item['ai'] is None else job(item['ai'])}
+    if len(set(steps) & set(EXTRA_STEPS)) > 1:
+        raise OutlineError('一个角色的额外工作只能是“写完后补充”或“再查一遍”中的一种')
+    steps = [s for s in ROLE_STEPS if s in steps]
+    clean = {'id': item['id'], 'name': _text(item['name'], LIMITS['name'], '角色名称'),
+             'summary': _text(item['summary'], 300, '角色说明'), 'steps': steps,
+             'prompt': _text(item['prompt'], ROLE_PROMPT, '角色的要求'), 'ai': None if item['ai'] is None else job(item['ai'])}
+    parts = _role_parts(item.get('parts'), steps)
+    if parts:
+        clean['parts'] = parts
+    return clean
+
+
+def _role_parts(value, steps):
+    if value is None:
+        return {}
+    if type(value) is not dict or any(k not in steps for k in value):
+        raise OutlineError('角色的分工写得不对')
+    clean = {}
+    for which in steps:
+        part = value.get(which)
+        if part is None:
+            continue
+        if type(part) is not dict or set(part) != {'task', 'ai'}:
+            raise OutlineError('角色的分工写得不对')
+        task = _text(part['task'], PART_TASK, '分工', allow_empty=True)
+        ai = None if part['ai'] is None else job(part['ai'])
+        if task or ai:
+            clean[which] = {'task': task, 'ai': ai}
+    return clean
+
+
+def extra_step(item):
+    """The extra job of a role ('act' or 'check'), or None."""
+    return next((s for s in item['steps'] if s in EXTRA_STEPS), None)
+
+
+def role_ai(item, which):
+    """Who does this which of a role ({provider, model}), or None (the planning AI chooses)."""
+    part = item.get('parts', {}).get(which)
+    return part['ai'] if part and part['ai'] else item['ai']
+
+
+def role_task(item, which):
+    part = item.get('parts', {}).get(which)
+    return part['task'] if part else ''
 
 
 def roles(value):
@@ -292,9 +335,12 @@ def rules(value):
 
 def role_id(item):
     """A role's id: the first 16 hex digits of the sha256 of its content, the same as desktop/src/custom-roles.js (idOf)."""
-    ai = item['ai'] and {'model': item['ai']['model'], 'provider': item['ai']['provider']}
-    canonical_role = json.dumps({'ai': ai, 'name': item['name'], 'prompt': item['prompt'], 'steps': item['steps'], 'summary': item['summary']},
-                                ensure_ascii=False, separators=(',', ':'))
+    pick = lambda j: j and {'model': j['model'], 'provider': j['provider']}
+    content = {'ai': pick(item['ai']), 'name': item['name']}
+    if item.get('parts'):   # left out when the role is not split, so older roles keep their ids
+        content['parts'] = {s: {'ai': pick(p['ai']), 'task': p['task']} for s, p in item['parts'].items()}
+    content.update({'prompt': item['prompt'], 'steps': item['steps'], 'summary': item['summary']})
+    canonical_role = json.dumps(content, ensure_ascii=False, separators=(',', ':'))
     return 'r-' + hashlib.sha256(canonical_role.encode('utf-8')).hexdigest()[:16]
 
 
@@ -318,7 +364,7 @@ def module_extras(outline, idx):
     ids = module_roles(module).get('extra', [])
     jobs = (module['dispatch'] or {}).get('extra', {})
     found = [(outline_role(outline, rid), jobs.get(rid)) for rid in ids]
-    return [x for x in found if x[0]['steps'] == ['act']] + [x for x in found if x[0]['steps'] == ['check']]
+    return [x for x in found if extra_step(x[0]) == 'act'] + [x for x in found if extra_step(x[0]) == 'check']
 
 
 def outline_role(outline, rid):
@@ -337,19 +383,21 @@ def _check_roles(module, assigned, known):
         chosen = known[rid]
         if kind not in chosen['steps']:
             raise OutlineError('角色“%s”不能用来%s' % (chosen['name'], ROLE_STEP_WORDS[kind]))
-        if chosen['ai'] is not None and module['dispatch'] is not None and module['dispatch'][kind] != chosen['ai']:
+        fixed = role_ai(chosen, kind)
+        if fixed is not None and module['dispatch'] is not None and module['dispatch'][kind] != fixed:
             raise OutlineError('角色“%s”指定了由哪个 AI 来做，模块“%s”要按它分配' % (chosen['name'], module['name']))
     for rid in assigned.get('extra', []):
         if rid not in known:
             raise OutlineError('模块“%s”用了一个不存在的角色' % module['name'])
         chosen = known[rid]
-        if chosen['steps'][0] not in EXTRA_STEPS:
+        if extra_step(chosen) is None:
             raise OutlineError('角色“%s”不是额外岗位' % chosen['name'])
         if module['dispatch'] is not None:
             given = module['dispatch'].get('extra', {}).get(rid)
             if given is None:
                 raise OutlineError('模块“%s”的额外岗位“%s”还没分配由谁来做' % (module['name'], chosen['name']))
-            if chosen['ai'] is not None and given != chosen['ai']:
+            fixed = role_ai(chosen, extra_step(chosen))
+            if fixed is not None and given != fixed:
                 raise OutlineError('角色“%s”指定了由哪个 AI 来做，模块“%s”要按它分配' % (chosen['name'], module['name']))
     if module['dispatch'] is not None and set(module['dispatch'].get('extra', {})) - set(assigned.get('extra', [])):
         raise OutlineError('模块“%s”给不存在的额外岗位分配了 AI' % module['name'])

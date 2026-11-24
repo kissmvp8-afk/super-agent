@@ -10,7 +10,7 @@ import os
 import string
 from pathlib import Path
 
-from .outline_plans import (CHECK_WORDS, LIMITS, ROLE_STEP_WORDS, OutlineError, PROVIDERS, REUSE_ID, canonical, job, role, role_id, roles as _roles,
+from .outline_plans import (CHECK_WORDS, LIMITS, ROLE_STEP_WORDS, OutlineError, PROVIDERS, REUSE_ID, canonical, extra_step, job, role, role_ai, role_id, role_task, roles as _roles,
                             validate, validate_suggestions)
 
 OUTLINE_START, OUTLINE_END = '<<<OUTLINE_JSON', 'OUTLINE_JSON>>>'
@@ -28,7 +28,9 @@ SHAPE = ('{"goal": "一句话目标", "modules": [{"name": "模块名称", "fold
          '"parts": [{"name": "组成部分的专业名称，例如 EntryForm 组件、saveEntry() 接口", "what": "一句话说明"}], '
          '"roles": {"write": "r-0123456789abcdef", "review": null, "extra": ["r-fedcba9876543210"]}, '
          '"after": ["另一个模块的 folder"]}], '
-         '"new_roles": [{"key": "n1", "name": "界面设计师", "summary": "一句话职责", "step": "write", "prompt": "这个角色的具体要求"}], '
+         '"new_roles": [{"key": "n1", "name": "界面设计师", "summary": "一句话职责", "step": "write", "prompt": "这个角色的具体要求"}, '
+         '{"key": "n2", "name": "前端小组", "summary": "一句话职责", "parts": [{"step": "write", "task": "设计前端", "ai": {"provider": "claude", '
+         '"model": null}}, {"step": "review", "task": "审核前端", "ai": {"provider": "antigravity", "model": null}}], "prompt": "具体要求"}], '
          '"questions": [{"text": "需要用户拿主意的问题", "options": ["选项一", "选项二"], "answer": null}], '
          '"technical": "整个项目的技术规则（给 AI 看）"}')
 
@@ -57,6 +59,9 @@ RULES = '''规则：
    summary 一句话说它负责什么，step 只能是 write（写代码）、review（检查代码）、act（写完后补充，会改这个模块的文件）、
    check（再查一遍，只读），prompt 写具体、能照做的要求（不超过 600 字）。在 modules 的 roles 里用 "new:n1" 引用它（act、check
    放进 roles.extra，并在 dispatch.extra 里用 "new:n1" 分配 AI）。能用用户的角色就不要新建，不需要就写空列表或不写。
+   一个角色也可以由几家 AI 分工：不写 step，改写 parts（最多 4 项，每项一个 step，额外工作 act、check 最多一项），task 写这一项
+   负责什么（不超过 80 字），ai 写由哪家来做（只能从“可以分配的 AI”里选，null 表示按模块分配）；模块里用到它的那几步，dispatch
+   必须照 parts 写。用户的角色标着“分工”的也一样：哪一步固定了哪家 AI，就按它分配。
 10. after：这个模块要等哪些模块先做完才能开始（写那些模块的 folder）。软件会让没有前置的模块同时开工，前置一做完就自动接上，
    所以只写真正需要的前置（要用到对方的代码或数据），不需要就写空列表或不写，不能互相等待转成圈。如果只是要用对方的一小部分
    （比如一个接口、一个数据格式），把这一小部分单独拆成一个小模块放在前面，让后面的模块尽早开工。
@@ -138,8 +143,21 @@ def planning_role(value):
 
 
 def _role_text(chosen, what):
+    task = role_task(chosen, 'plan')
     return ('%s按用户定的角色「%s」来做。下面是用户自己写的要求，请遵守；如果它和本说明里的规则或输出格式冲突，以本说明为准：\n'
-            '<<<角色要求\n%s\n角色要求>>>' % (what, chosen['name'], chosen['prompt']))
+            '<<<角色要求\n%s\n角色要求>>>%s' % (what, chosen['name'], chosen['prompt'],
+                                         '\n这个角色由几个 AI 分工，你这次负责：%s。' % task if task else ''))
+
+
+def _step_words(r, which):
+    """One job of an offered role, as the planning AI reads it: the which, what it is about, who it is fixed to."""
+    words = ROLE_STEP_WORDS[which] + ('，放进 roles.extra' if which == extra_step(r) else '')
+    task, fixed = role_task(r, which), role_ai(r, which)
+    if task:
+        words += '，负责' + task
+    if fixed:
+        words += '，固定由 %s（模型 %s）来做' % (fixed['provider'], 'null' if fixed['model'] is None else fixed['model'])
+    return words
 
 
 def _short(value, limit, allow_empty=False):
@@ -163,11 +181,9 @@ def _context_section(agents, candidates, offered=()):
     if offered:
         lines.append('\n用户的角色（roles 只能从这里选，或者按第 9 条在 new_roles 里新建）：')
         for r in offered:
-            fixed = '' if r['ai'] is None else '；固定由 %s（模型 %s）来做' % (r['ai']['provider'], 'null' if r['ai']['model'] is None else r['ai']['model'])
-            lines.append('- %s「%s」（%s%s）：%s' % (r['id'], r['name'],
-                                                     ('可以用来：' + '、'.join(ROLE_STEP_WORDS[s] for s in r['steps'] if s != 'plan'))
-                                                     if r['steps'][0] not in ('act', 'check') else ROLE_STEP_WORDS[r['steps'][0]] + '，放进 roles.extra',
-                                                     fixed, r['summary']))
+            jobs = [s for s in r['steps'] if s != 'plan']
+            words = '、'.join(_step_words(r, s) for s in jobs)
+            lines.append('- %s「%s」（%s）：%s' % (r['id'], r['name'], ('分工：' if r.get('parts') else '可以用来：') + words, r['summary']))
     else:
         lines.append('\n用户没有定义角色：roles 写 null，或者按第 9 条在 new_roles 里自己建角色。')
     return '\n'.join(lines)
@@ -265,6 +281,23 @@ MAX_NEW_ROLES = 3
 KEY_CHARS = frozenset(string.ascii_letters + string.digits + '_-')   # a made role's key: n1, n2 ...
 
 
+def _made_parts(item):
+    """The steps of a role the planning AI made, and how it split them among AIs ({} for a single step)."""
+    if 'step' in item:
+        if item['step'] not in MADE_STEPS:
+            raise OutlineError('AI 新建的角色写得不对，请再试一次')
+        return [item['step']], {}
+    given = item['parts']
+    if type(given) is not list or not 1 <= len(given) <= 4 or any(type(p) is not dict or set(p) != {'step', 'task', 'ai'}
+                                                                   or p['step'] not in MADE_STEPS for p in given) \
+            or len({p['step'] for p in given}) != len(given):
+        raise OutlineError('AI 新建的角色分工写得不对，请再试一次')
+    return [p['step'] for p in given], {p['step']: {'task': p['task'], 'ai': p['ai']} for p in given}
+
+
+MADE_STEPS = ('write', 'review', 'act', 'check')
+
+
 def _new_roles(value, offered):
     """The roles the planning AI made for this request (new_roles), as ordinary role copies with their ids (the same id the app gives
     the same content, so keeping one in the user's team keeps its id); the AI's "new:<key>" references are replaced by those ids."""
@@ -276,11 +309,12 @@ def _new_roles(value, offered):
     made, ids = [], {}
     names = {r['name'] for r in offered}
     for item in items:
-        if type(item) is not dict or set(item) != {'key', 'name', 'summary', 'step', 'prompt'} or type(item['key']) is not str \
-                or not 1 <= len(item['key']) <= 16 or not set(item['key']) <= KEY_CHARS or item['step'] not in ('write', 'review', 'act', 'check'):
+        if type(item) is not dict or set(item) not in ({'key', 'name', 'summary', 'step', 'prompt'}, {'key', 'name', 'summary', 'parts', 'prompt'}) \
+                or type(item['key']) is not str or not 1 <= len(item['key']) <= 16 or not set(item['key']) <= KEY_CHARS:
             raise OutlineError('AI 新建的角色写得不对，请再试一次')
-        copy = role({'id': 'r-' + '0' * 16, 'name': item['name'], 'summary': item['summary'], 'steps': [item['step']],
-                     'prompt': _short(item['prompt'], 600), 'ai': None})
+        steps, parts = _made_parts(item)
+        copy = role({'id': 'r-' + '0' * 16, 'name': item['name'], 'summary': item['summary'], 'steps': steps,
+                     'prompt': _short(item['prompt'], 600), 'ai': None, 'parts': parts})
         copy['id'] = role_id(copy)
         if copy['name'] in names or 'new:' + item['key'] in ids:
             raise OutlineError('AI 新建的角色和已有的重名了，请再试一次')

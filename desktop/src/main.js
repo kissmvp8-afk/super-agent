@@ -221,6 +221,7 @@ function appState() {
     starters: customRoles.STARTERS.map(r => ({ ...r, mine: Boolean(roleStore && roleStore.list().some(x => x.id === r.id || x.name === r.name)) })),
     rules: habitStore ? [...habitStore.rules] : [],
     habit: habitStore ? habitStore.suggestion() : null,
+    teamGaps: teamGaps(),
   };
 }
 
@@ -236,8 +237,10 @@ function agents() {
     const models = providers.MODELS[p.id] ? providers.MODELS[p.id].options.map(([model, label]) => ({ model, label }))
       : [{ model: null, label: '默认模型' }];
     for (const r of roleStore ? roleStore.list() : []) {
-      if (r.ai && r.ai.provider === p.id && !models.some(m => m.model === r.ai.model) && models.length < 6) {
-        models.push({ model: r.ai.model, label: r.ai.model === null ? '默认模型' : r.ai.model + '（角色「' + r.name + '」指定）' });
+      for (const fixed of r.steps.map(s => customRoles.roleAi(r, s))) {
+        if (fixed && fixed.provider === p.id && !models.some(m => m.model === fixed.model) && models.length < 6) {
+          models.push({ model: fixed.model, label: fixed.model === null ? '默认模型' : fixed.model + '（角色「' + r.name + '」指定）' });
+        }
       }
     }
     return { id: p.id, name: p.name, strengths: providers.strengths(p.id), models };
@@ -259,10 +262,34 @@ function codexDefaults() {
   return codexSeen.value;
 }
 
-// The roles offered to the planning AI for writing, checking and the extra jobs: those whose fixed AI (if any) is connected now.
+// The roles offered to the planning AI for writing, checking and the extra jobs. A step fixed to an AI that is not connected now is
+// left to the planning AI for this outline (the copy the outline keeps says so); the page shows which (teamGaps).
 function offeredRoles() {
+  return roleStore.list().filter(r => r.steps.some(s => s !== 'plan')).map(r => withConnected(r).role);
+}
+
+// A role as it can be followed now: {role, gaps: [{step, provider}]}, every step whose AI is not connected handed to the app instead.
+function withConnected(r) {
   const have = new Set(agents().map(a => a.id));
-  return roleStore.list().filter(r => r.steps.some(s => s !== 'plan') && (!r.ai || have.has(r.ai.provider)));
+  const gaps = r.steps.map(step => ({ step, fixed: customRoles.roleAi(r, step) })).filter(g => g.fixed && !have.has(g.fixed.provider))
+    .map(g => ({ step: g.step, provider: providers.provider(g.fixed.provider).name }));
+  if (!gaps.length) return { role: r, gaps };
+  const parts = {};
+  for (const step of r.steps) {
+    const fixed = customRoles.roleAi(r, step);
+    parts[step] = { task: customRoles.roleTask(r, step), ai: fixed && have.has(fixed.provider) ? fixed : null };
+  }
+  return { role: customRoles.normalize({ ...r, ai: null, parts }), gaps };
+}
+
+// For the page: the user's roles with a step fixed to an AI that is not connected, said in words.
+function teamGaps() {
+  if (!roleStore) return [];
+  return roleStore.list().map(r => ({ r, gaps: withConnected(r).gaps })).filter(x => x.gaps.length).map(({ r, gaps }) => ({
+    role: r.name, steps: gaps.map(g => g.step),
+    text: '「' + r.name + '」' + gaps.map(g => '“' + (customRoles.roleTask(r, g.step) || customRoles.STEP_WORDS[g.step]) + '”').join('、')
+      + '指定了 ' + [...new Set(gaps.map(g => g.provider))].join('、') + '，还没连上：先由软件安排别的 AI 来做，连上后自动换回来',
+  }));
 }
 
 // The role the user chose for planning, if it still exists and is meant for planning.
@@ -348,7 +375,7 @@ function dispatchWords(outline) {
   };
   const extras = m => ((m.roles && m.roles.extra) || []).map(id => {
     const role = (outline.roles || []).find(r => r.id === id);
-    return role ? '，「' + role.name + '」' + (role.steps[0] === 'act' ? '补充' : '也检查') + '（' + whoWords(m.dispatch.extra[id]) + '）' : '';
+    return role ? '，「' + role.name + '」' + (customRoles.extraStep(role) === 'act' ? '补充' : '也检查') + '（' + whoWords(m.dispatch.extra[id]) + '）' : '';
   }).join('');
   return outline.modules.map((m, i) => '模块 ' + (i + 1) + ' ' + m.name + '：' +
     whoWords(m.dispatch.write) + roleOf(m, 'write') + ' 写，' + whoWords(m.dispatch.review) + roleOf(m, 'review') + ' 检查' + extras(m) +
@@ -567,11 +594,11 @@ function registerActions() {
     if (kind === 'critique' && who !== undefined && who !== null && !agents().some(a => a.id === who)) throw new Error('这个 AI 还没连接');
     const planRole = kind === 'critique' ? null : planningRole();
     let planId, planModel;
-    if (planRole && planRole.ai) {   // the planning role fixes who plans
-      planId = planRole.ai.provider;
-      if (!settings.available.includes(planId) || !ready(planId)) throw new Error('规划角色「' + planRole.name + '」指定了 ' + providers.provider(planId).name + '，请先连接它');
-      planModel = planRole.ai.model;
-    } else {
+    const planFixed = planRole && customRoles.roleAi(planRole, 'plan');
+    if (planFixed && settings.available.includes(planFixed.provider) && ready(planFixed.provider)) {   // the planning role fixes who plans
+      planId = planFixed.provider;
+      planModel = planFixed.model;
+    } else {   // not fixed, or fixed to an AI that is not connected now (the team card says so): the usual planner
       planId = roleProvider('plan', '做规划');
       planModel = providers.modelFor(planId, 'hard');
     }

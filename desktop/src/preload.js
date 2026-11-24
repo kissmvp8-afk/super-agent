@@ -2,6 +2,10 @@
 // The only things the page can ask the app to do. Each is checked again in main.js. No call ever returns an API key.
 const { contextBridge, ipcRenderer } = require('electron');
 
+// Who does a job, as plain data: {provider, model} or null.
+const job = value => value && typeof value === 'object'
+  ? { provider: String(value.provider), model: value.model === null || value.model === undefined ? null : String(value.model) } : null;
+
 contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   state: () => ipcRenderer.invoke('app:state'),
   chooseProject: () => ipcRenderer.invoke('project:choose'),
@@ -14,7 +18,9 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   saveRole: (role, replaces) => ipcRenderer.invoke('roles:save', role && typeof role === 'object' ? {
     name: String(role.name || ''), summary: String(role.summary || ''), prompt: String(role.prompt || ''),
     steps: Array.isArray(role.steps) ? role.steps.map(String) : [],
-    ai: role.ai ? { provider: String(role.ai.provider), model: role.ai.model === null || role.ai.model === undefined ? null : String(role.ai.model) } : null,
+    ai: job(role.ai),
+    parts: role.parts && typeof role.parts === 'object' ? Object.fromEntries(Object.entries(role.parts).slice(0, 5).map(([step, part]) =>
+      [String(step), part && typeof part === 'object' ? { task: String(part.task || ''), ai: job(part.ai) } : null])) : null,
   } : null, replaces ? String(replaces) : null),
   removeRole: id => ipcRenderer.invoke('roles:remove', String(id)),
   keepRule: (text, key) => ipcRenderer.invoke('habits:keep', String(text), key ? String(key) : null),

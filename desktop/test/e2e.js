@@ -743,6 +743,27 @@ read answer
     await page.locator('#team-rules .rule-chip', { hasText: '数据只存在这台电脑上，不上传' }).waitFor();
     await page.locator('#custom-roles-step').scrollIntoViewIfNeeded();
     await shot('12a-team-grown.png');
+    // A role split among several AIs: 前端规划师 (Claude designs, Gemini reviews, ChatGPT checks the interfaces). Each job shows its
+    // own AI; one that is not connected says so and is left to the app for now.
+    await page.locator('#starter-roles .public-role', { hasText: '前端规划师' }).getByRole('button', { name: '加进团队' }).click();
+    const planner = page.locator('.station[data-step="check"] .role-chip', { hasText: '前端规划师' });
+    await planner.waitFor();
+    if (await planner.getAttribute('aria-expanded') !== 'true') await planner.click();
+    const plannerCard = page.locator('#role-detail .custom-role');
+    assert.deepEqual(await plannerCard.locator('.role-part .part-task').allTextContents(), ['设计前端', '审核前端', '检查接口']);
+    const who = await plannerCard.locator('.role-part .part-who').allTextContents();
+    assert.match(who[0], /^Claude/);
+    assert.match(who[1], /^Antigravity|没连上/);
+    await plannerCard.getByRole('button', { name: '改' }).click();
+    assert.equal(await page.locator('#custom-role-form .part-row').count(), 3);
+    assert.equal(await page.locator('#custom-role-form .part-row[data-step="review"] input').inputValue(), '审核前端');
+    await page.locator('#custom-role-form').scrollIntoViewIfNeeded();
+    await shot('12b-split-form.png');
+    await page.locator('#custom-role-form').getByRole('button', { name: '取消' }).click();
+    if (await planner.getAttribute('aria-expanded') !== 'true') await planner.click();
+    await plannerCard.scrollIntoViewIfNeeded();
+    await shot('12c-split-role.png');
+    await planner.click();   // closed again
     await page.getByRole('button', { name: '从公共库找' }).click();
     const publicRow = page.locator('.public-role[data-role="' + PUBLIC_ROLE.id + '"]');
     await publicRow.getByText('检查时补测试、看边界情况').waitFor();
@@ -765,6 +786,15 @@ read answer
     assert.ok(!roleShared.match(/gh argv:.*(前端设计师|无障碍)/), 'nothing the user wrote is on a command line');
     assert.equal((await app.evaluate(() => globalThis.__asked)).pop(), '把角色「前端设计师」提交到公共库？');
     await page.getByRole('button', { name: '关闭', exact: true }).click();
+    // The main conversation's team card shows the split role on each of its jobs, with its own AI.
+    if (await teamCard.getByRole('button', { name: '展开' }).count()) await teamCard.getByRole('button', { name: '展开' }).click();
+    const split = teamCard.locator('.member', { hasText: '前端规划师' });
+    assert.equal(await split.count(), 2, 'on 检查代码 and 再查一遍 (做规划 shows the role in use)');
+    await teamCard.locator('.map-station[data-step="review"] .member', { hasText: '审核前端' }).locator('.member-who.gap', { hasText: '还没连上' }).waitFor();
+    await teamCard.locator('.map-station[data-step="check"] .member', { hasText: '检查接口' }).locator('.member-who', { hasText: 'ChatGPT 担任' }).waitFor();
+    await teamCard.locator('.team-gap', { hasText: '「前端规划师」“审核前端”指定了 Antigravity' }).waitFor();
+    await shot('2c-team-card-split.png');
+    await teamCard.getByRole('button', { name: '收起' }).click();
 
     // The rings under the message box: Claude's tightest window (this week, 8% left), the details on hover; a click opens the drawer.
     const ring = page.locator('#quota-rings .ring[data-id="claude"]');

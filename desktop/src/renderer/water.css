@@ -542,3 +542,27 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .grown-role .actions { display: flex; gap: 12px; align-items: center; }
 .team-focus-duty .link { margin-left: 6px; }
 @media (prefers-reduced-motion: reduce) { .habit-card { animation: none; } }
+
+/* A role split among several AIs: one line per job, with who does it (custom-roles.js parts) */
+.role-parts { display: flex; flex-direction: column; gap: 4px; margin: 6px 0 2px; }
+.role-part { display: grid; grid-template-columns: 28px auto minmax(0, 1fr) auto; align-items: center; gap: 8px; font-size: var(--fs-xs); }
+.part-face { width: 28px; height: 22px; display: inline-grid; place-items: center; border-radius: var(--r-xs);
+  background: color-mix(in srgb, var(--bird, var(--muted)) 12%, var(--panel)); flex-shrink: 0; }
+.part-face svg, .part-face svg.mascot.pixel { width: 24px; height: 18px; }
+.role-part:not([style]) .part-face { background: var(--soft); }
+.part-task { color: var(--ink-soft); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.part-who { color: var(--muted); white-space: nowrap; }
+.part-who.gap, .member-who.gap { color: var(--wait); }
+.member-who { display: flex; align-items: center; gap: 6px; }
+.member-who .part-face svg, .member-who .part-face svg.mascot.pixel { width: 20px; height: 15px; }
+.member-who .part-face { width: 24px; height: 18px; }
+.team-gap { font-size: var(--fs-xs); color: var(--wait); background: color-mix(in srgb, var(--wait) 8%, var(--panel)); border-radius: var(--r-s); padding: 6px 10px; }
+.part-rows { display: flex; flex-direction: column; gap: 6px; }
+.part-row { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 14em); align-items: center; gap: 8px; }
+.part-row input, .part-row select { min-width: 0; }
+@media (max-width: 560px) {
+  .part-row { grid-template-columns: auto minmax(0, 1fr); }
+  .part-row select { grid-column: 1 / -1; }
+  .role-part { grid-template-columns: 28px auto minmax(0, 1fr); }
+  .role-part .part-who { grid-column: 2 / -1; white-space: normal; }
+}
