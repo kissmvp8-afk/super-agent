@@ -30,10 +30,12 @@ COMMIT = 'a' * 40
 T0 = 1_800_000_000.0
 
 
-def result(summary='做好了', how='打开就能用', parts=None):
+def result(summary='做好了', how='打开就能用', parts=None, messages=None):
     value = {'summary': summary, 'how_to_try': how}
     if parts is not None:
         value['parts'] = parts
+    if messages is not None:
+        value['messages'] = messages
     return '过程……\n%s\n%s\n%s\n' % (local_work.RESULT_START, json.dumps(value, ensure_ascii=False), local_work.RESULT_END)
 
 
@@ -275,6 +277,62 @@ class LedgerTests(unittest.TestCase):
 
 
 # Three modules: a page and a store side by side; a report that needs the store (outline `after`).
+
+    def test_a_message_waits_in_the_recipients_inbox_and_is_read_in_its_next_write(self):
+        self.start()
+        first = self.begin()
+        self.assertIn('"messages": [{"to": "那个模块的 folder"', first['prompt'])
+        sent = [{'to': 'monthly-total', 'text': 'saveEntry 现在多存一个 category 字段'}, {'to': 'nowhere', 'text': '没有这个模块，丢掉'},
+                {'to': 'ledger-entry', 'text': '发给自己，丢掉'}]
+        self.ledger.finish('r1', first['step'], 'ok', output=result(messages=sent), commit=COMMIT, now=T0 + 2)
+        messages = self.ledger.state('r1', now=T0 + 2)['messages']
+        self.assertEqual([(m['from_name'], m['to_name'], m['text'], m['read'], m['effect']) for m in messages],
+                         [('记一笔账', '按月看总数', 'saveEntry 现在多存一个 category 字段', False, 'inbox')])
+        check = self.begin(T0 + 3)
+        self.ledger.finish('r1', check['step'], 'ok', output=review(), now=T0 + 3)
+        self.merge(0, T0 + 3)
+        second = self.begin(T0 + 4)
+        self.assertEqual(second['module'], 1)
+        self.assertIn('其他模块发来的消息', second['prompt'])
+        self.assertIn('- 来自「记一笔账」：saveEntry 现在多存一个 category 字段', second['prompt'])
+        self.ledger.finish('r1', second['step'], 'failed', message='没跑完', now=T0 + 5)   # not read yet: a failed step read nothing
+        self.assertFalse(self.ledger.state('r1', now=T0 + 5)['messages'][0]['read'])
+        again = self.begin(T0 + 6)
+        self.assertIn('saveEntry 现在多存一个 category 字段', again['prompt'])
+        self.ledger.finish('r1', again['step'], 'ok', output=result(), commit=COMMIT, now=T0 + 7)
+        self.assertTrue(self.ledger.state('r1', now=T0 + 7)['messages'][0]['read'])
+        check = self.begin(T0 + 8)
+        self.assertNotIn('其他模块发来的消息', check['prompt'])
+
+    def test_a_message_to_a_finished_module_sends_it_back_a_limited_number_of_times(self):
+        self.start()
+        self.finish_module(0)
+        for n in range(local_work.MAX_REOPENS + 1):
+            write = self.begin(T0 + 10 * n + 4)
+            self.assertEqual((write['action'], write['module']), ('write', 1))
+            self.ledger.finish('r1', write['step'], 'ok', commit=COMMIT, now=T0 + 10 * n + 5,
+                               output=result(messages=[{'to': 'ledger-entry', 'text': '第 %d 次：请把金额存成分' % (n + 1)}]))
+            step = self.begin(T0 + 10 * n + 6)
+            if n == local_work.MAX_REOPENS:   # past the limit: module 1 stays done; the message is only shown to the user
+                self.assertEqual((step['action'], step['module']), ('review', 1))
+                break
+            self.assertEqual((step['action'], step['module']), ('write', 0))   # module 1 is back with its writer
+            self.assertIn('第 %d 次：请把金额存成分' % (n + 1), step['prompt'])
+            self.assertIn('别的模块后来发来了消息', step['prompt'])
+            self.ledger.finish('r1', step['step'], 'ok', output=result(), commit=COMMIT, now=T0 + 10 * n + 7)
+            # module 2 is checked only after module 1 is checked and merged again, so it builds on the new version
+            check = self.begin(T0 + 10 * n + 7)
+            self.assertEqual((check['action'], check['module']), ('review', 0))
+            self.ledger.finish('r1', check['step'], 'ok', output=review(), now=T0 + 10 * n + 8)
+            self.merge(0, T0 + 10 * n + 8)
+            check = self.begin(T0 + 10 * n + 8)
+            self.assertEqual((check['action'], check['module']), ('review', 1))
+            self.ledger.finish('r1', check['step'], 'ok', output=review('changes', ['再改一下'], ('pass', 'pass')), now=T0 + 10 * n + 9)
+        state = self.ledger.state('r1', now=T0 + 100)
+        self.assertEqual([m['effect'] for m in state['messages']], ['reopened'] * local_work.MAX_REOPENS + ['over'])
+        self.assertEqual(state['modules'][0]['state'], 'done')
+
+
 PARALLEL = validate({
     'goal': '记账小工具。',
     'modules': [
@@ -439,7 +497,11 @@ class ParallelTests(unittest.TestCase):
 
 class ParsingTests(unittest.TestCase):
     def test_reports_are_parsed_strictly(self):
-        self.assertEqual(parse_result(result('a', 'b')), {'summary': 'a', 'how_to_try': 'b', 'parts': [], 'waiting_for': []})
+        self.assertEqual(parse_result(result('a', 'b')), {'summary': 'a', 'how_to_try': 'b', 'parts': [], 'waiting_for': [], 'messages': []})
+        for bad in ([{'to': 'x'}], [{'to': '../up', 'text': 'a'}], [{'to': 'x', 'text': 'a' * 301}],
+                    [{'to': 'x', 'text': 'a'}] * (local_work.MAX_MESSAGES + 1), {'to': 'x', 'text': 'a'}):
+            with self.assertRaisesRegex(WorkError, '消息'):
+                parse_result(result(messages=bad))
         bad = [
             '没有标记',
             '%s\n{"summary": "a", "summary": "b", "how_to_try": "c"}\n%s' % (local_work.RESULT_START, local_work.RESULT_END),

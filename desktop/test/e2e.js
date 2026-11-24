@@ -95,7 +95,13 @@ function fakeCli(bin, name, version, log, work) {
       echo "模块 $n 做好了" > "$d/index.txt"
       if [ "$n" = "1" ]; then printf 'const password = "hunter2hunter2";\\n' > "$d/config.js"; fi
       echo "claude reuse:$(ls .super-agent-reuse 2>/dev/null | tr '\\n' ',')" >> '${log}'
-      printf '<<<RESULT_JSON\n{"summary": "做好了这个模块", "how_to_try": "打开页面看看", "parts": [{"name": "Module%sView 组件", "what": "演示用的组成部分", "file": "%s/index.txt", "start": 1, "end": 1}]}\nRESULT_JSON>>>\n' "$n" "$d" ;;
+      case "$input" in *其他模块发来的消息*) echo "claude inbox:$n:$(printf '%s\n' "$input" | grep -c '^- 来自「')" >> '${log}' ;; esac
+      msgs=''   # modules talk through the work ledger: module 1 tells module 3 once, module 2 asks the finished module 1 once
+      if [ "$n" = "1" ] && [ ! -f '${work}/told-1' ]; then : > '${work}/told-1'
+        msgs=', "messages": [{"to": "excel-export", "text": "金额统一按“分”存成整数，比如 12.50 元存成 1250；导出时请除以 100 再写进表格"}]'; fi
+      if [ "$n" = "2" ] && [ ! -f '${work}/told-2' ]; then : > '${work}/told-2'
+        msgs=', "messages": [{"to": "ledger-entry", "text": "我要按用途分组算总数，请在 saveEntry 里把用途去掉首尾空格再存"}]'; fi
+      printf '<<<RESULT_JSON\n{"summary": "做好了这个模块", "how_to_try": "打开页面看看", "parts": [{"name": "Module%sView 组件", "what": "演示用的组成部分", "file": "%s/index.txt", "start": 1, "end": 1}]%s}\nRESULT_JSON>>>\n' "$n" "$d" "$msgs" ;;
     *) if [ -f '${work}/fail-plan' ]; then echo "API Error: 429 rate limit reached for requests" >&2; exit 1; fi
        case "$input" in *认真的审查员*) ${marked('<<<SUGGESTIONS_JSON', CLAUDE_SUGGESTIONS, 'SUGGESTIONS_JSON>>>')} ;; *整理助手*) ${marked('<<<TEAM_JSON', TEAM, 'TEAM_JSON>>>')} ;; *做了修改*) ${marked('<<<OUTLINE_JSON', REVISED, 'OUTLINE_JSON>>>')} ;; *) ${marked('<<<OUTLINE_JSON', DRAFT, 'OUTLINE_JSON>>>')} ;; esac ;;
   esac
@@ -645,6 +651,13 @@ read answer
     assert.deepEqual(await team.locator('.team-row-name.lit').evaluateAll(rows => rows.map(r => r.dataset.index)), ['2']);
     await team.scrollIntoViewIfNeeded();
     await shot('9a-work-team.png');
+    const talk = team.locator('.talk');
+    await talk.getByText('2 条 · 经中台转交，对方下次开工时读到').waitFor();
+    await talk.locator('.talk-item', { hasText: '金额统一按“分”存成整数' }).getByText('已读').waitFor();
+    await talk.locator('.talk-item', { hasText: '按用途分组算总数' }).getByText('已读 · 「记一笔账（含删除）」本来已经做好，为这条消息又改了一轮').waitFor();
+    await team.locator('.team-row-name[data-index="0"] .talk-count').getByText('✉ 2').waitFor();
+    await talk.scrollIntoViewIfNeeded();
+    await shot('9d-messages.png');
     assert.deepEqual(fs.readdirSync(project), [], 'nothing is in the project folder before the user says so');
     await shot('9-finished.png');
 
@@ -690,8 +703,12 @@ read answer
     const runs = fs.readFileSync(plannerLog, 'utf8');
     assert.match(runs, /claude argv: \[--model\] \[sonnet\] \[--effort\] \[medium\] \[-p\] \[--permission-mode\] \[acceptEdits\]/, 'normal modules: Sonnet');
     assert.match(runs, /claude argv: \[--model\] \[opus\] \[--effort\] \[high\] \[-p\] \[--permission-mode\] \[acceptEdits\]/, 'modules 2 and 3: Opus, as dispatched');
-    assert.equal((runs.match(/claude argv: \[--model\] \[sonnet\] \[--effort\] \[medium\] \[-p\] \[--permission-mode\] \[acceptEdits\]/g) || []).length, 4,
-      'Sonnet: module 1 (written twice) and the tester on module 3 (twice: the user sent it back once)');
+    assert.equal((runs.match(/claude argv: \[--model\] \[sonnet\] \[--effort\] \[medium\] \[-p\] \[--permission-mode\] \[acceptEdits\]/g) || []).length, 5,
+      'Sonnet: module 1 (written twice, then once more for module 2\'s message) and the tester on module 3 (twice: the user sent it back once)');
+    // Modules talked through the work ledger: module 1 told module 3 (read in its first write), module 2 asked the finished module 1
+    // (which went back to its writer once and read it there).
+    assert.match(runs, /claude inbox:3:1/);
+    assert.match(runs, /claude inbox:1:1/);
     assert.equal((runs.match(/你是这个开发团队里的「测试员」/g) || []).length, 2, 'the new job worked on module 3 after each write');
     assert.match(runs, /你是这个开发团队里的「测试员」[\s\S]*给每条验收标准补一个自动测试。/);
     assert.match(runs, /codex argv: \[exec\] \[--skip-git-repo-check\] \[-s\] \[read-only\] \[-\]/);

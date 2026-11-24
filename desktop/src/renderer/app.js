@@ -1014,6 +1014,8 @@
       const lit = teamFocus && jobs.some(j => j.role === teamFocus);
       const label = el('button', 'team-row-name' + (lit ? ' lit' : ''), '模块 ' + (m.index + 1) + ' ' + m.name);
       label.type = 'button';
+      const talk = (w.messages || []).filter(x => x.from === m.index || x.to === m.index).length;
+      if (talk) label.append(el('span', 'talk-count', '✉ ' + talk));
       label.dataset.index = String(m.index);
       label.addEventListener('click', () => { selected = m.index; userChose = true; renderDetail(); ui.detail.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); });
       grid.append(label);
@@ -1051,8 +1053,42 @@
       parts.push(duty);
     }
     parts.push(grid);
+    if ((w.messages || []).length) parts.push(messageList(w.messages, null));
     show(ui.workTeam, true);
     ui.workTeam.replaceChildren(...parts);
+  }
+
+  // Who told whom what (super_agent/local_work.py, work_messages): each message goes through the work ledger, which checks it, keeps
+  // it and hands it to the other module's writer the next time it works. only: a module index, to list only what it sent or got.
+  const MESSAGE_WORDS = { inbox: '还没读', reopened: x => '「' + x.to_name + '」本来已经做好，为这条消息又改了一轮',
+    over: x => '「' + x.to_name + '」被叫回改的次数到上限了，没再让它改，请你看一下' };
+  let messagesOpen = false;
+  function messageList(messages, only) {
+    const mine = only === null ? messages : messages.filter(x => x.from === only || x.to === only);
+    const box = el('div', 'talk');
+    if (only === null) {
+      const head = el('div', 'talk-head');
+      head.append(el('div', 'tag', '模块之间的消息'), el('span', 'note', mine.length + ' 条 · 经中台转交，对方下次开工时读到'));
+      box.append(head);
+    }
+    const list = el('ol', 'talk-list');
+    const shown = only === null && !messagesOpen ? mine.slice(-4) : mine;
+    for (const x of shown) {
+      const li = el('li', 'talk-item' + (x.effect === 'over' ? ' over' : x.read ? ' read' : ''));
+      li.dataset.id = String(x.number);
+      const route = el('div', 'talk-route');
+      route.append(el('span', 'talk-who', x.from_name), el('span', 'talk-arrow', '→'), el('span', 'talk-who', x.to_name),
+        el('span', 'talk-when', clock(x.sent_at)));
+      const state = x.effect === 'over' ? MESSAGE_WORDS.over(x) : x.read ? '已读' + (x.effect === 'reopened' ? ' · ' + MESSAGE_WORDS.reopened(x) : '')
+        : x.effect === 'reopened' ? MESSAGE_WORDS.reopened(x) : MESSAGE_WORDS.inbox;
+      li.append(route, el('div', 'talk-text', x.text), el('div', 'talk-state', state));
+      list.append(li);
+    }
+    box.append(list);
+    if (only === null && mine.length > 4) {
+      box.append(link(messagesOpen ? '只看最近 4 条' : '看全部 ' + mine.length + ' 条', () => { messagesOpen = !messagesOpen; renderWorkTeam(); }));
+    }
+    return box;
   }
 
   function stepOutcome(st) {
@@ -2046,7 +2082,10 @@
         ...(steps ? [el('div', 'tag', '过程'), steps] : []));
       parts.push(more);
     } else {
-      parts.push(...facts, dev, el('div', 'tag', '验收标准'), criteriaList(m), ...(steps ? [el('div', 'tag', '过程'), steps] : []));
+      const talk = (workState.messages || []).some(x => x.from === m.index || x.to === m.index);
+      parts.push(...facts, dev, el('div', 'tag', '验收标准'), criteriaList(m),
+        ...(talk ? [el('div', 'tag', '和别的模块的消息'), messageList(workState.messages, m.index)] : []),
+        ...(steps ? [el('div', 'tag', '过程'), steps] : []));
     }
     if (m.done) parts.push(shareBox(m));
     ui.detail.replaceChildren(...parts);
