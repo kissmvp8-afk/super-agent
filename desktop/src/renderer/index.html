@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="tokens.css">
   <link rel="stylesheet" href="water.css">
+  <link rel="stylesheet" href="newcomer.css">
 </head>
 <body>
   <header class="bar">
@@ -35,10 +36,35 @@
     <span id="projects-error" class="error" role="alert"></span>
   </aside>
   <main>
-    <section id="welcome" class="welcome" hidden>
+    <section id="welcome" class="welcome guide" hidden>
       <h1>你好，想做点什么？</h1>
-      <p>先选一个文件夹，用来存放这个项目的文件。可以是一个新建的空文件夹。</p>
-      <button id="choose-project" class="primary big">选择文件夹</button>
+      <p>三步就能开始，大约 30 秒。不懂编程也没关系。</p>
+      <ol class="guide-steps">
+        <li id="guide-ai" class="guide-step">
+          <span class="guide-mark" aria-hidden="true"><span class="guide-num">1</span></span>
+          <div class="guide-words"><div class="guide-title">连上一个 AI</div><div id="guide-ai-sub" class="guide-sub">它来帮你写代码，用你已有的 Claude、ChatGPT 账号登录就行。</div></div>
+          <button id="guide-ai-go" class="secondary">去连接</button>
+        </li>
+        <li id="guide-folder" class="guide-step">
+          <span class="guide-mark" aria-hidden="true"><span class="guide-num">2</span></span>
+          <div class="guide-words"><div class="guide-title">选一个放东西的文件夹</div><div id="guide-folder-sub" class="guide-sub">做好的东西会放在这里。新建一个空文件夹就行。</div></div>
+          <button id="choose-project" class="secondary">选择文件夹</button>
+        </li>
+        <li id="guide-ask" class="guide-step">
+          <span class="guide-mark" aria-hidden="true"><span class="guide-num">3</span></span>
+          <div class="guide-words"><div class="guide-title">说说你想做什么</div><div id="guide-ask-sub" class="guide-sub">用大白话，像跟朋友说话一样。</div></div>
+          <form id="guide-form" class="guide-form">
+            <textarea id="guide-input" rows="2" maxlength="20000" placeholder="比如：做一个记录每天花销的小工具，能按月份看总数"></textarea>
+            <div class="guide-examples">
+              <button type="button" class="guide-example">记录每天花销，能按月看总数</button>
+              <button type="button" class="guide-example">一个家庭相册网页，按年份分好</button>
+              <button type="button" class="guide-example">每天提醒我喝水的小程序</button>
+            </div>
+            <div class="guide-send-row"><span id="guide-error" class="error" role="alert"></span><button id="guide-send" class="primary" type="submit" disabled>发送</button></div>
+          </form>
+        </li>
+      </ol>
+      <button id="guide-skip" class="link guide-skip">我先自己看看</button>
     </section>
 
     <section id="chat" class="chat" hidden>
@@ -76,7 +102,7 @@
         <button id="outline-cancel" class="link">取消</button>
         <pre id="outline-log" class="log" hidden></pre>
       </div>
-      <p id="outline-error" class="error" role="alert"></p>
+      <div id="outline-error" class="error" role="alert"></div>
       <div id="outline-body" class="outline-body"></div>
       <div id="tech-box" class="card tech" hidden>
         <button id="tech-toggle" class="link">查看技术细节（给 AI 看的，一般不用看）</button>
@@ -86,6 +112,7 @@
       <div id="work" class="work" hidden>
         <p id="work-closing" class="hint" hidden>正在做完当前这一步，做完就关闭软件。</p>
         <div id="work-status" class="card work-status"></div>
+        <div id="delivery" class="card delivery" hidden></div>
         <pre id="work-log" class="log" hidden></pre>
         <div id="decisions" class="decisions" hidden></div>
         <div id="module-detail" class="card detail" hidden></div>
@@ -201,6 +228,7 @@
   <script src="../../node_modules/@xterm/xterm/lib/xterm.js"></script>
   <script src="../../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
   <script src="mascots.js"></script>
+  <script src="friendly.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

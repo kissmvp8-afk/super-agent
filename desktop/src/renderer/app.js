@@ -32,6 +32,9 @@
     rightToggle: $('right-toggle'), rightClose: $('right-close'), sideTreeEmpty: $('side-tree-empty'), decisions: $('decisions'),
     permitsButton: $('permits-button'), permits: $('permits'), permitsClose: $('permits-close'), permitsError: $('permits-error'),
     permitsBody: $('permits-body'),
+    guideAi: $('guide-ai'), guideAiSub: $('guide-ai-sub'), guideAiGo: $('guide-ai-go'), guideFolder: $('guide-folder'), guideFolderSub: $('guide-folder-sub'),
+    guideAsk: $('guide-ask'), guideAskSub: $('guide-ask-sub'), guideForm: $('guide-form'), guideInput: $('guide-input'), guideSend: $('guide-send'),
+    guideError: $('guide-error'), guideSkip: $('guide-skip'), delivery: $('delivery'),
   };
   // The two side panels: projects on the left, the progress tree on the right; each can be folded away (remembered on this computer).
   const remembered = (key, fallback) => { try { const v = localStorage.getItem(key); return v === null ? fallback : v === '1'; } catch { return fallback; } };
@@ -68,6 +71,14 @@
   let boardPick = null;        // the module open under the whiteboard (one at a time), or null
   let showAllOpinions = false;   // the other AIs' suggestions: the first few, or all
   const shares = new Map();  // module index -> the desensitized preview being reviewed, or the result of sharing
+  // The first-use guide (the welcome page): connect an AI, choose a folder, say the first request. Shown until the first request is
+  // sent (or the user skips it); a computer that already has requests never sees it again.
+  let guideDone = remembered('guide.done', false);
+  let requestCount = 0;      // requests in the open project (from the last refresh)
+  const finishGuide = () => { guideDone = true; remember('guide.done', true); };
+  const guideOn = () => !state.project || (!guideDone && requestCount === 0);
+  // "帮我解决": retries the app arranged for later (a used-up quota), by what they retry: key -> {timer, at}.
+  const laters = new Map();
 
   const show = (el, yes) => { el.hidden = !yes; };
   // Pages, side panels, drawers and the code view leave the way they arrive: a class plays the leaving animation (water.css),
@@ -111,8 +122,9 @@
   }
 
   function renderMain() {
-    glide(ui.welcome, !state.project);
-    glide(ui.chat, Boolean(state.project) && !current);
+    const guide = guideOn() && !current;
+    glide(ui.welcome, guide);
+    glide(ui.chat, Boolean(state.project) && !current && !guide);
     glide(ui.outline, Boolean(state.project) && Boolean(current));
     renderSides();
   }
@@ -235,11 +247,17 @@
 
   async function refresh() {
     state = await api.state();
-    renderMain();
-    refreshRings();
+    let items = null;
     if (state.project) {
+      try { items = await api.listRequests(); } catch (error) { ui.error.textContent = plainError(error); }
+    }
+    requestCount = items ? items.length : 0;
+    if (requestCount && !guideDone) finishGuide();
+    renderMain();
+    renderGuide();
+    refreshRings();
+    if (state.project && items) {
       try {
-        const items = await api.listRequests();
         requestsById = new Map(items.map(i => [i.id, i]));
         renderHeader();
         renderMessages(items);
@@ -644,6 +662,7 @@
 
   function renderAll() {
     renderHeader();
+    renderGuide();
     renderChoices();
     renderHelpers();
     renderRoles();
@@ -1456,6 +1475,7 @@
     ui.workStatus.replaceChildren(progressBar(w), row,
       el('div', 'note', '进度 ' + done + ' / ' + w.modules.length + scopeWords(w) +
         (w.others ? ' · 另外还有 ' + w.others + ' 条需求在同时做' : '') + (rightOpen ? '' : ' · 点右上角「进度树」看每个模块')));
+    renderDelivery(w);
     renderDecisions();
     treeFromCurrent();
     renderDetail();
@@ -1670,8 +1690,13 @@
       const note = document.createElement('textarea');
       note.rows = 2;
       note.placeholder = '想对写代码的 AI 补充点什么？（可以不填）';
-      retry.append(el('div', 'warning', m.reason || '需要你看一下'), note,
-        button('再试一次', 'primary', () => act(() => api.retryModule(current.id, m.index, note.value))));
+      const request = current.id;
+      const last = [...m.steps].reverse().find(st => st.outcome === 'failed');
+      const card = troubleCard(m.reason || '这一步没做成', {
+        provider: last ? last.provider : m.dispatch.write.provider, key: 'module|' + request + '|' + m.index, always: true,
+        retry: async () => { await api.retryModule(request, m.index, note.value); if (current && current.id === request) { await loadOutline(); await refreshHeader(); } },
+      });
+      retry.append(card, el('div', 'note', '也可以先补充几句，再点上面的按钮：'), note);
     }
     const dev = developmentDetails(m);
     let steps = null;
@@ -2303,9 +2328,25 @@
       await api.runPlanner(current.id, kind, kind === 'revise' ? revisionNote() : '');
       if (kind === 'revise') { ui.outlineNote.value = ''; adopted.clear(); }
     } catch (error) {
-      ui.outlineError.textContent = plainError(error);
+      if (error && /已取消/.test(plainError(error))) { await loadOutline(); return; }
+      await loadOutline();
+      showTrouble(ui.outlineError, plainError(error), plannerHelp(kind));
+      return;
     }
     await loadOutline();
+  }
+
+  // What "帮我解决" may do when planning failed: try again, or let another connected AI plan (when the planner's quota is used up).
+  function plannerHelp(kind) {
+    const request = current.id;
+    const planner = outlineState && outlineState.planner;
+    const other = agentList.find(a => a.id !== planner && state.providers.some(p => p.id === a.id && p.ready));
+    return {
+      provider: planner, key: 'plan|' + request + '|' + kind,
+      alternative: other ? { id: other.id, name: nameOf(other.id) } : null,
+      retry: async () => { if (current && current.id === request) await runPlanner(kind); },
+      switchTo: async id => { await api.setRole('plan', id); state = await api.state(); if (current && current.id === request) await runPlanner(kind); },
+    };
   }
 
   api.onPlannerProgress(({ request, text }) => {
@@ -2337,6 +2378,179 @@
     renderMain();
     await refresh();
   });
+
+  // ---- the first-use guide: three steps on the welcome page ---------------------------------------------------------------------
+  function renderGuide() {
+    const ready = state.providers.filter(p => p.chosen && p.ready);
+    const steps = [[ui.guideAi, ready.length > 0], [ui.guideFolder, Boolean(state.project)], [ui.guideAsk, false]];
+    const now = steps.find(([, done]) => !done)[0];
+    for (const [li, done] of steps) {
+      li.classList.toggle('done', done);
+      li.classList.toggle('now', li === now);
+    }
+    ui.guideAiSub.textContent = ready.length ? '已连接：' + ready.map(p => p.name).join('、') : '它来帮你写代码，用你已有的 Claude、ChatGPT 账号登录就行。';
+    ui.guideAiGo.textContent = ready.length ? '管理' : '去连接';
+    ui.guideFolderSub.textContent = state.project ? '已选好：' + state.project.name : '做好的东西会放在这里。新建一个空文件夹就行。';
+    ui.choose.textContent = state.project ? '换一个' : '选择文件夹';
+    for (const [b, done] of [[ui.guideAiGo, ready.length > 0], [ui.choose, Boolean(state.project)]]) {
+      b.className = done ? 'secondary small' : now.contains(b) ? 'primary' : 'secondary';
+    }
+    show(ui.guideForm, Boolean(state.project));
+    ui.guideAskSub.textContent = state.project
+      ? (ready.length ? '用大白话，像跟朋友说话一样。发出去后，AI 会先写一份大纲给你过目。' : '用大白话，像跟朋友说话一样。可以先写下来，连好 AI 再开始。')
+      : '选好文件夹后，就在这里说。';
+    show(ui.guideSkip, Boolean(state.project));
+  }
+  ui.guideAiGo.addEventListener('click', openHelpers);
+  ui.guideSkip.addEventListener('click', () => { finishGuide(); renderMain(); refresh(); });
+  ui.guideInput.addEventListener('input', () => { ui.guideSend.disabled = !ui.guideInput.value.trim(); ui.guideError.textContent = ''; });
+  ui.guideInput.addEventListener('keydown', event => {
+    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) { event.preventDefault(); ui.guideForm.requestSubmit(); }
+  });
+  for (const example of document.querySelectorAll('.guide-example')) {
+    example.addEventListener('click', () => {
+      ui.guideInput.value = example.textContent;
+      ui.guideSend.disabled = false;
+      ui.guideInput.focus();
+    });
+  }
+  // Sending the first request ends the guide. With an AI connected the outline opens and planning starts right away (planning only
+  // reads; nothing is written before the user approves the outline).
+  ui.guideForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    const text = ui.guideInput.value;
+    if (!text.trim()) return;
+    ui.guideSend.disabled = true;
+    let sent;
+    try {
+      sent = await api.submitRequest(text);
+    } catch (error) {
+      ui.guideError.textContent = plainError(error);
+      ui.guideSend.disabled = false;
+      return;
+    }
+    ui.guideInput.value = '';
+    finishGuide();
+    await refresh();
+    const item = sent && requestsById.get(sent.id);
+    if (!item || !state.providers.some(p => p.chosen && p.ready)) return;
+    await openOutline(item);
+    if (outlineState && outlineState.planner && !outlineState.latest && !outlineState.running) await runPlanner('draft');
+  });
+
+  // ---- when something goes wrong: one plain sentence and a "帮我解决" button (friendly.js says what it is and what the button does) --
+  // ctx: {provider, key, retry, alternative, switchTo, always}. Messages that are not about an AI failing stay as they are, unless
+  // `always` (a module that did not get done).
+  function diagnoseIn(message, ctx) {
+    return window.Friendly.diagnose(message, { providers: state.providers, quota: Object.fromEntries(liveQuota), provider: ctx.provider,
+      alternative: ctx.switchTo ? ctx.alternative : null });
+  }
+
+  function showTrouble(box, message, ctx) {
+    const card = troubleCard(message, ctx);
+    box.replaceChildren(card || document.createTextNode(message));
+  }
+
+  function troubleCard(message, ctx) {
+    const d = diagnoseIn(message, ctx);
+    if (!d.known && !ctx.always) return null;
+    const box = el('div', 'trouble');
+    const say = el('div', 'trouble-say', d.say);
+    const row = el('div', 'trouble-row');
+    const later = laters.get(ctx.key);
+    if (later) {
+      row.append(el('span', 'trouble-plan', '已安排：' + window.Friendly.backWords(later.at) + ' 自动再试（软件要开着）。'),
+        link('取消', () => { clearTimeout(later.timer); laters.delete(ctx.key); box.replaceWith(troubleCard(message, ctx) || ''); }));
+    } else if (d.kind !== 'none') {
+      const go = button('帮我解决', 'primary', async () => {
+        go.disabled = true;
+        go.textContent = '正在处理……';
+        try {
+          await fix(d, ctx, plan);
+        } catch (error) {
+          plan.textContent = '没解决：' + plainError(error);
+          go.disabled = false;
+          go.textContent = '再试一次';
+          return;
+        }
+        if (box.isConnected) box.replaceWith(troubleCard(message, ctx) || '');
+      });
+      const plan = el('span', 'trouble-plan', '点了会：' + d.plan);
+      row.append(go, plan);
+      // fixed by hand (signed in, installed): go on without asking the button again
+      if (ctx.retry && !['retry', 'quota'].includes(d.kind)) row.append(link('已经弄好了，接着做', async () => { await ctx.retry(); }));
+    }
+    const raw = document.createElement('details');
+    raw.className = 'trouble-raw';
+    raw.append(el('summary', null, '原始信息'), el('div', 'trouble-raw-text', message));
+    box.append(say, row, raw);
+    return box;
+  }
+
+  async function fix(d, ctx, plan) {
+    const p = state.providers.find(x => x.id === d.provider);
+    const helper = async kind => {
+      if (!p) { await openHelpers(); return; }
+      await openHelpers();
+      await openTerminal(p, kind);
+    };
+    if (d.kind === 'install') return helper('install');
+    if (d.kind === 'repair') return helper('update');
+    if (d.kind === 'login') return helper('connect');
+    if (d.kind === 'unsure') {   // look at the quota first: used up -> wait for it; otherwise most likely the sign-in
+      plan.textContent = '正在查 ' + (p ? p.name : 'AI') + ' 的额度……';
+      let q = null;
+      if (p && LIVE_QUOTA.has(p.id)) {
+        try { q = await api.liveQuota(p.id, true); } catch { q = null; }
+        if (q) { liveQuota.set(p.id, q); renderRings(); }
+      }
+      const back = window.Friendly.quotaBack(q);
+      if (back) return fix({ ...d, kind: 'quota', back }, ctx, plan);
+      return helper('connect');
+    }
+    if (d.kind === 'quota') {
+      if (ctx.switchTo && ctx.alternative) return ctx.switchTo(ctx.alternative.id);
+      const at = d.back > 0 ? d.back + 60e3 : Date.now() + 30 * 60e3;
+      const timer = setTimeout(async () => { laters.delete(ctx.key); try { await ctx.retry(); } catch { /* the card shows again */ } },
+        Math.min(Math.max(at - Date.now(), 1000), 2 ** 31 - 1));
+      laters.set(ctx.key, { timer, at });
+      return;
+    }
+    return ctx.retry();
+  }
+
+  // ---- after the work is in the project folder: what changed and how to try it ------------------------------------------------------
+  function renderDelivery(w) {
+    show(ui.delivery, Boolean(w.applied));
+    if (!w.applied) return;
+    const goal = w.goal || current.text;
+    const sum = window.Friendly.delivery(w.applied_files, w.modules);
+    const changed = el('ul', 'delivery-list');
+    for (const m of sum.modules) {
+      const li = el('li');
+      li.append(el('span', 'delivery-check', '✓'), el('span', 'delivery-name', m.name), el('span', 'delivery-what', m.what || ''),
+        ...(m.files ? [el('span', 'delivery-files', m.files + ' 个文件')] : []));
+      changed.append(li);
+    }
+    if (sum.others) changed.append(el('li', 'delivery-others', '另外还有 ' + sum.others + ' 个公共文件（比如入口页面、说明）'));
+    const tries = el('ol', 'delivery-tries');
+    if (sum.openWords) tries.append(el('li', null, sum.openWords));
+    for (const t of sum.tries) tries.append(el('li', null, t));
+    if (!tries.children.length) tries.append(el('li', null, '点上面的「打开项目文件夹」，看看新放进去的文件。'));
+    const buttons = el('div', 'delivery-buttons');
+    if (sum.open) {   // the folder itself is one click away already, in the status above
+      const file = sum.open;
+      buttons.append(button('打开看看', 'primary', async () => {
+        try { await api.tryFinished(state.project.folder, current.id, file); } catch (error) { ui.outlineError.textContent = plainError(error); }
+      }));
+    }
+    const all = document.createElement('details');
+    all.className = 'delivery-all';
+    all.append(el('summary', null, '全部 ' + w.applied_files.length + ' 个文件'), el('div', 'delivery-paths', w.applied_files.join('\n')));
+    ui.delivery.replaceChildren(el('h3', null, '这次做好了什么'), el('div', 'delivery-goal', goal),
+      el('div', 'tag', '改了什么'), changed, el('div', 'tag', '怎么试'), tries, ...(buttons.children.length ? [buttons] : []), all,
+      el('div', 'note', '如果替换了你原来的文件，原文件已经先备份好了。哪里不满意，回到对话里再提一条需求就行。'));
+  }
 
   // ---- project and requests ---------------------------------------------------------------------------------------------------
   async function chooseProject() {

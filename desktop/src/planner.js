@@ -128,6 +128,16 @@ function killTree(child, platform) {
   }
 }
 
+// Why a program ended badly, in plain words, when its own output says so (the page turns these into one sentence and a "帮我解决"
+// button: renderer/friendly.js). Quota first: a used-up quota is often reported with an HTTP status that looks like a sign-in problem.
+const QUOTA_SIGNS = /usage limit|rate.?limit|quota|too many requests|\b429\b|credit balance|limit reached|resource.?exhausted|insufficient.?quota/i;
+const LOGIN_SIGNS = /not logged in|log ?in again|please (run )?\/?log ?in|login required|unauthori[sz]ed|\b401\b|invalid api key|authentication (failed|error|required)|token (has )?expired/i;
+function failureWords(name, said) {
+  if (QUOTA_SIGNS.test(said)) return name + ' 的额度用完了';
+  if (LOGIN_SIGNS.test(said)) return name + ' 需要重新登录';
+  return name + ' 没有正常完成（可能需要重新登录，或额度用完了）';
+}
+
 // Run once. Returns {output, tail} (tail: what to hand to the backend). PlannerError with a plain message otherwise; `aborted` is
 // true on it when the run was cancelled (signal), so the caller can tell a stop from a failure.
 async function run(id, prompt, { mode = 'plan', cwd = null, model = null, secret = null, env = process.env, platform = process.platform,
@@ -152,6 +162,7 @@ async function run(id, prompt, { mode = 'plan', cwd = null, model = null, secret
         cwd: dir, env: childEnv, shell: where.shell, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], detached: platform !== 'win32',
       });
       let output = '';
+      let errors = '';     // the end of what it said on stderr: why it failed, when it says so
       let tooLong = false;
       let finished = false;
       const timer = setTimeout(() => stop('AI 太久没有完成（超过 ' + Math.round(limit / 60000) + ' 分钟），已停止'), limit);
@@ -176,7 +187,7 @@ async function run(id, prompt, { mode = 'plan', cwd = null, model = null, secret
         if (output.length > MAX_OUTPUT && !tooLong) { tooLong = true; stop('AI 返回的内容太长了'); }
         onProgress(chunk);
       });
-      child.stderr.on('data', chunk => onProgress(chunk));
+      child.stderr.on('data', chunk => { errors = (errors + chunk).slice(-4000); onProgress(chunk); });
       child.stdin.on('error', () => {});   // a program that does not read its input must not crash the app
       child.on('error', () => stop('没能启动 ' + providers.provider(id).name + ' 的程序'));
       child.on('close', code => {
@@ -185,7 +196,7 @@ async function run(id, prompt, { mode = 'plan', cwd = null, model = null, secret
         clearTimeout(timer);
         if (signal) signal.removeEventListener('abort', abort);
         if (code !== 0) {
-          reject(new PlannerError(providers.provider(id).name + ' 没有正常完成（可能需要重新登录，或额度用完了）'));
+          reject(new PlannerError(failureWords(providers.provider(id).name, output.slice(-600) + '\n' + errors)));
           return;
         }
         resolvePromise({ output, tail: output.slice(-SEND_TAIL) });
@@ -199,4 +210,4 @@ async function run(id, prompt, { mode = 'plan', cwd = null, model = null, secret
   }
 }
 
-module.exports = { HEADLESS, WRITE, REVIEW, MODES, MODEL, PROMPT_FILE, TASK_FILE, argsFor, run, resolve, PlannerError };
+module.exports = { failureWords, HEADLESS, WRITE, REVIEW, MODES, MODEL, PROMPT_FILE, TASK_FILE, argsFor, run, resolve, PlannerError };
