@@ -207,9 +207,13 @@ read answer
     });
     const page = await app.firstWindow();
     if (process.env.SUPER_AGENT_E2E_DARK) await page.emulateMedia({ colorScheme: 'dark' });   // the same walk-through in dark mode
+    if (process.env.SUPER_AGENT_E2E_CALM) await page.emulateMedia({ reducedMotion: 'reduce' });   // and with the system asking for less motion
     page.on('console', message => consoleLines.push(message.type() + ': ' + message.text()));
     page.on('pageerror', error => consoleLines.push('pageerror: ' + error.message));
-    await page.setViewportSize({ width: 1120, height: 760 });
+    const [width, height] = (process.env.SUPER_AGENT_E2E_SIZE || '1120x760').split('x').map(Number);   // a narrow window or a wide screen
+    await page.setViewportSize({ width, height });
+    const motion = process.env.SUPER_AGENT_E2E_MOTION ? require('./motion-probe') : null;
+    if (motion) await motion.install(page);
     // Nothing on screen may be squeezed shorter than its own content (a card cut off and overlapping the next one).
     const notClipped = async where => {
       const clipped = await page.evaluate(() => [...document.querySelectorAll('.card, .hint, .message, .composer, .decision-link, .helper, .permit, .project-item, .branch, .step, .outline-bar, .work-status')]
@@ -218,7 +222,10 @@ read answer
         .map(e => (e.id ? '#' + e.id : '.' + [...e.classList].join('.')) + ' ' + e.clientHeight + '<' + e.scrollHeight));
       assert.deepEqual(clipped, [], 'squeezed shorter than its content at ' + where);
     };
-    const shot = async name => { await notClipped(name); if (shots) { await page.waitForTimeout(700); await page.screenshot({ path: path.join(shots, name) }); } };   // let the motion settle first
+    // Let what is moving finish (a fold opening, a card arriving) before measuring or taking a picture; loops never finish.
+    const settled = () => page.evaluate(() => Promise.all(document.getAnimations().filter(a => a.effect && a.effect.getTiming().iterations !== Infinity)
+      .map(a => a.finished.catch(() => {}))));
+    const shot = async name => { await settled(); await notClipped(name); if (shots) { await page.waitForTimeout(700); await page.screenshot({ path: path.join(shots, name) }); } };   // let the motion settle first
 
     // 1. First start: a guide of three steps (connect an AI, choose a folder, say what you want); the first one not done is lifted.
     await page.getByText('你好，想做点什么？').waitFor();
@@ -528,6 +535,19 @@ read answer
     await detail.locator('li[data-criterion="2"]').getByText('等你验收').waitFor();
     await detail.getByText('怎么试：打开页面，最上面能看到本月总数').waitFor();
     await shot('7-tree.png');
+    if (motion) {
+      const report = await motion.bench(page, [['still (birds at work)', null], ['open AI 助手', '#helpers-button'], ['close AI 助手', '#helpers-close'],
+        ['open 项目栏', '#left-toggle'], ['close 项目栏', '#left-close'], ['close 进度树', '#right-close'], ['open 进度树', '#right-toggle'],
+        ['to the conversation', '#outline-back'], ['back to the request', '#messages .message:last-child .plan button']]);
+      for (const [name, css] of Object.entries(JSON.parse(process.env.SUPER_AGENT_E2E_VARIANTS || '{}'))) {   // the same steps with one change
+        await page.evaluate(([name, css]) => { const s = document.createElement('style'); s.id = 'variant'; s.textContent = css; document.head.append(s); }, [name, css]);
+        report.push({ variant: name }, ...await motion.bench(page, [['still', null], ['open AI 助手', '#helpers-button'], ['close AI 助手', '#helpers-close'],
+          ['open 项目栏', '#left-toggle'], ['close 项目栏', '#left-close']]));
+        await page.evaluate(() => document.getElementById('variant').remove());
+      }
+      fs.writeFileSync(process.env.SUPER_AGENT_E2E_MOTION + '.bench.json', JSON.stringify(report, null, 1));
+      await page.locator('#outline').waitFor();
+    }
     await detail.scrollIntoViewIfNeeded();
     await shot('7b-accept.png');
     await branch(2).click();   // module 3 is not written yet: what it is planned to consist of
@@ -660,8 +680,10 @@ read answer
     await page.getByRole('button', { name: '发送' }).click();
     await page.locator('.message .text', { hasText: later }).waitFor();
     // The left panel folds away and comes back.
-    await page.getByRole('button', { name: '项目：记账小工具' }).click();
-    await page.locator('#side-left').waitFor({ state: 'hidden' });   // it folds away first
+    if (width >= 1000) {
+      await page.getByRole('button', { name: '项目：记账小工具' }).click();
+      await page.locator('#side-left').waitFor({ state: 'hidden' });   // it folds away first
+    } else assert.equal(await page.locator('#side-left').isVisible(), false, 'a narrow window keeps the page: the panel comes when asked');
     await page.getByRole('button', { name: '项目：记账小工具' }).click();
     const group = page.locator('.project-group', { hasText: '项目「记账小工具」' });
     await group.getByText('当前项目').waitFor();
@@ -798,6 +820,7 @@ read answer
     assert.ok(url.startsWith('file://') && url.endsWith('/renderer/index.html'), url);
     // After "我已登录好了" the terminal is gone from the screen.
     assert.equal(await page.locator('#terminal-box').isVisible(), false);
+    if (motion) await motion.dump(page, process.env.SUPER_AGENT_E2E_MOTION);
   } catch (error) {
     const page = app.windows()[0];
     if (shots && page) await page.screenshot({ path: path.join(shots, 'failure.png') }).catch(() => {});

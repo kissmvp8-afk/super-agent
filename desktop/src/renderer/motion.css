@@ -1,0 +1,198 @@
+/* ===================================================================================================================
+   Motion (2026-11-24): one language for every change on screen. Loaded last; every transition and animation of the app lives
+   here (the pixel figures in mascots.js and the AI 助手 drawer's pixel steps keep their own). Curves and times: tokens.css.
+
+   How to read a change, and how it moves:
+     arrives    (shown, opened, new)          --ease-out, --motion-slow for a page / drawer / dialog, --motion-base for a part
+     leaves     (hidden, closed)              --ease-in,  --motion-exit: quicker than it came, and the way it came
+     changes    (colour, size, place, value)  --ease,     --motion-base (--motion-fast for hover and small toggles)
+     lands      (a press let go, a tick)      --ease-spring
+     is worked on (a slow breath)             --ease-flow, --motion-tide; all breaths share one rhythm (settle.js)
+   Rules:
+     - Showing and hiding is a CSS transition on [hidden] (with @starting-style for the way in), never a timer: doing it again
+       halfway simply turns it round.
+     - A redraw is not an arrival: settle.js matches each redrawn element with the one it replaces, skips its entrance and
+       animates only what changed on it.
+     - Only opacity and transforms move during a page or drawer change; a panel's width and a fold's height are the only layout
+       that animates, and only while it opens or closes.
+     - Nothing blurs over moving content; nothing bounces; loops are slow and quiet.
+     - With "reduce motion" everything below is off and changes are instant.
+   =================================================================================================================== */
+
+:root { interpolate-size: allow-keywords; }        /* lets a fold animate to and from its natural height */
+
+/* ---- 1. feedback: hover, focus, press ------------------------------------------------------------------------------ */
+:root {
+  --t-feedback: background-color var(--motion-fast) var(--ease), border-color var(--motion-fast) var(--ease), color var(--motion-fast) var(--ease),
+    box-shadow var(--motion-base) var(--ease), filter var(--motion-fast) var(--ease), transform var(--motion-base) var(--ease),
+    scale var(--motion-base) var(--ease-spring), background-size var(--motion-base) var(--ease);
+}
+button, .chip, .icon-btn, .link, .tab, .ring, .choice, .permit, .helper, .part, .card, .branch, .tree-root, .project-item, .decision-link,
+.message, .composer, .critic-choice, .guide-example, .guide-step, .guide-mark, .role-chip, .step-chip, .team-draft, .team-job,
+.opinion-list .adopt, .opinion-list .suggestion, input, select, textarea {
+  transition: var(--t-feedback), opacity var(--motion-base) var(--ease);
+}
+/* a press sinks at once and springs back when let go (the AI 助手 drawer presses its pixel buttons in steps, its own way) */
+:is(button, .chip, .ring, .choice, .critic-choice, .role-chip, .step-chip):not(:disabled):not(#helpers *):active {
+  scale: .97; transition-duration: var(--motion-press); transition-timing-function: var(--ease-out); }
+.chevron, .more > summary::after, .trouble-raw summary::after { display: inline-block; transition: transform var(--motion-base) var(--ease); }
+.ring-tip { transition: opacity var(--motion-fast) var(--ease-in), transform var(--motion-fast) var(--ease-in), visibility 0s linear var(--motion-fast); }
+.ring:hover .ring-tip, .ring:focus-visible .ring-tip { transition: opacity var(--motion-base) var(--ease-out), transform var(--motion-base) var(--ease-out), visibility 0s; }
+
+/* ---- 2. arrive and leave: [hidden] in both directions ---------------------------------------------------------------- */
+[hidden] { pointer-events: none; }
+
+/* the pages in the middle: the new one rises a little, the old one lifts away over it */
+.welcome, .chat, .outline {
+  transition: opacity var(--motion-slow) var(--ease-out), translate var(--motion-slow) var(--ease-out), display var(--motion-slow) allow-discrete; }
+@starting-style { .welcome, .chat, .outline { opacity: 0; translate: 0 10px; } }
+.welcome[hidden], .chat[hidden], .outline[hidden] { position: absolute; inset: 0; margin: 0 auto; opacity: 0; translate: 0 -6px;
+  transition-duration: var(--motion-exit); transition-timing-function: var(--ease-in); }
+
+/* the side panels open from their edge: the width grows, the content keeps its width and is uncovered */
+.side { transition: width var(--motion-slow) var(--ease), padding var(--motion-slow) var(--ease), opacity var(--motion-base) var(--ease),
+  display var(--motion-slow) allow-discrete; }
+@starting-style { .side { width: 0; padding-inline: 0; opacity: 0; } }
+.side[hidden] { width: 0; padding-inline: 0; opacity: 0;
+  transition-duration: var(--motion-base), var(--motion-base), var(--motion-exit), var(--motion-base); }
+
+/* a narrow window: the projects panel slides over the page from the left edge instead of squeezing it (app.js adds .over) */
+@media (max-width: 999px) {
+  .shell { position: relative; }
+  .side-left.over { position: absolute; top: 0; bottom: 0; left: 0; z-index: 7; background: var(--panel); box-shadow: var(--shadow-3); }
+  .side-right { --side-w: 260px; }
+}
+
+/* drawers slide in from the right over a veil, and slide back */
+.scrim { transition: opacity var(--motion-slow) var(--ease-out), display var(--motion-slow) allow-discrete; }
+@starting-style { .scrim { opacity: 0; } }
+.scrim[hidden] { opacity: 0; transition-duration: var(--motion-exit); transition-timing-function: var(--ease-in); }
+.drawer { transition: translate var(--motion-slow) var(--ease-out), opacity var(--motion-slow) var(--ease-out), display var(--motion-slow) allow-discrete; }
+@starting-style { .drawer { translate: 48px 0; opacity: 0; } }
+.drawer[hidden] { translate: 48px 0; opacity: 0; transition-duration: var(--motion-exit); transition-timing-function: var(--ease-in); }
+
+/* the code view: a veil, and a pane that rises from where you clicked (roughly: the lower middle) */
+.code-view { transition: opacity var(--motion-base) var(--ease-out), display var(--motion-slow) allow-discrete; }
+.code-panel { transform-origin: 50% 70%;
+  transition: opacity var(--motion-slow) var(--ease-out), translate var(--motion-slow) var(--ease-out), scale var(--motion-slow) var(--ease-out); }
+@starting-style { .code-view { opacity: 0; } .code-view .code-panel { opacity: 0; translate: 0 14px; scale: .98; } }
+.code-view[hidden] { opacity: 0; transition-duration: var(--motion-exit), var(--motion-exit); transition-timing-function: var(--ease-in); }
+.code-view[hidden] .code-panel { opacity: 0; translate: 0 8px; scale: .985; transition-duration: var(--motion-exit); transition-timing-function: var(--ease-in); }
+
+/* the parts of a page that come and go (the elements the app shows and hides): a card fades in place; a line, a form or a fold
+   unfolds to its height and folds away again. Things the app builds afresh arrive by section 3 instead. */
+:is(#team-card, #empty, #outline-empty, #outline-running, #tech-box, #outline-approved, #work, #delivery, #decisions, #work-team, #module-detail, #outline-bar,
+  #right-toggle, #working-chip, #projects-empty, #choices-summary, #choices-editor, #connect-step, #roles-step, #custom-roles-step, #custom-role-form, #team-box,
+  #public-roles, #terminal-box, #terminal-done, #guide-skip, #outline-log, #work-log) {
+  transition: var(--t-feedback), opacity var(--motion-base) var(--ease-out), translate var(--motion-base) var(--ease-out), display var(--motion-base) allow-discrete; }
+@starting-style { :is(#team-card, #empty, #outline-empty, #outline-running, #tech-box, #outline-approved, #work, #delivery, #decisions, #work-team, #module-detail, #outline-bar,
+  #right-toggle, #working-chip, #projects-empty, #choices-summary, #choices-editor, #connect-step, #roles-step, #custom-roles-step, #custom-role-form, #team-box,
+  #public-roles, #terminal-box, #terminal-done, #guide-skip, #outline-log, #work-log) { opacity: 0; translate: 0 6px; } }
+:is(#team-card, #empty, #outline-empty, #outline-running, #tech-box, #outline-approved, #work, #delivery, #decisions, #work-team, #module-detail, #outline-bar,
+  #right-toggle, #working-chip, #projects-empty, #choices-summary, #choices-editor, #connect-step, #roles-step, #custom-roles-step, #custom-role-form, #team-box,
+  #public-roles, #terminal-box, #terminal-done, #guide-skip, #outline-log, #work-log)[hidden] { opacity: 0; transition-duration: var(--motion-exit); transition-timing-function: var(--ease-in); }
+:is(#connect-hint, #work-closing, #npm-missing, #critic-picker, #role-detail, #guide-form, #terminal-progress, #tech-body, .module-body, .decide input) { overflow: clip; overflow-clip-margin: 6px;
+  transition: var(--t-feedback), height var(--motion-base) var(--ease), padding-block var(--motion-base) var(--ease), margin-block var(--motion-base) var(--ease),
+    opacity var(--motion-base) var(--ease-out), display var(--motion-base) allow-discrete; }
+@starting-style { :is(#connect-hint, #work-closing, #npm-missing, #critic-picker, #role-detail, #guide-form, #terminal-progress, #tech-body, .module-body, .decide input) { height: 0; padding-block: 0; margin-block: 0; opacity: 0; } }
+:is(#connect-hint, #work-closing, #npm-missing, #critic-picker, #role-detail, #guide-form, #terminal-progress, #tech-body, .module-body, .decide input)[hidden] { height: 0; padding-block: 0; margin-block: 0; opacity: 0; transition-timing-function: var(--ease-in); }
+
+/* folds (「更多细节」 and the like) open to their height and close the same way */
+details::details-content { height: 0; overflow: clip; opacity: 0;
+  transition: height var(--motion-base) var(--ease), opacity var(--motion-base) var(--ease), content-visibility var(--motion-base) allow-discrete; }
+details[open]::details-content { height: auto; opacity: 1; }
+
+/* an error says so gently: it fades in where it is; it is never shaken */
+.error:not(:empty) { animation: arrive-soft var(--motion-base) var(--ease-out); }
+
+/* ---- 3. what arrives inside a page: once, a little after one another ------------------------------------------------ */
+@keyframes arrive { from { opacity: 0; translate: 0 8px; } }
+@keyframes arrive-soft { from { opacity: 0; } }
+@keyframes arrive-left { from { opacity: 0; translate: 10px 0; } }
+@keyframes arrive-right { from { opacity: 0; translate: -10px 0; } }
+@keyframes grow-down { from { scale: 1 0; } }
+.message.fresh { animation: arrive var(--motion-slow) var(--ease-out) both; }
+.welcome h1, .welcome > p, .guide-step { animation: arrive var(--motion-slow) var(--ease-out) both; }
+.welcome > p { animation-delay: calc(var(--stagger) * 1); }
+.guide-step:nth-child(1) { animation-delay: calc(var(--stagger) * 2); }
+.guide-step:nth-child(2) { animation-delay: calc(var(--stagger) * 3); }
+.guide-step:nth-child(3) { animation-delay: calc(var(--stagger) * 4); }
+.outline-body > .card, .tree, .helper, .permits-body > *, .team-focus-duty, .trouble, .who-form, .form:not([id]) {
+  animation: arrive var(--motion-base) var(--ease-out) both; }
+.outline-body > :nth-child(2) { animation-delay: calc(var(--stagger) * 1); }
+.outline-body > :nth-child(3) { animation-delay: calc(var(--stagger) * 2); }
+.outline-body > :nth-child(4) { animation-delay: calc(var(--stagger) * 3); }
+.outline-body > :nth-child(n+5) { animation-delay: calc(var(--stagger) * 4); }
+.outline-body.settled > .card, .drawer .helper, #role-detail, #team-card { animation: none; }
+
+/* the progress tree grows: the trunk first, then the branches out of it */
+.tree-rows::before { transform-origin: top; animation: grow-down var(--motion-slow) var(--ease-out) both; }
+.tree-row::before { animation: arrive-soft var(--motion-base) var(--ease-out) var(--motion-fast) both; }
+.tree-row.left { --enter: arrive-left; } .tree-row.right { --enter: arrive-right; } .side-right .tree-row { --enter: arrive-soft; }
+.tree-row .branch { animation: var(--enter, arrive-soft) var(--motion-base) var(--ease-out) both; }
+/* the one being worked on arrives the same way, then breathes (section 5) */
+.tree-row .branch.working { animation: var(--enter, arrive-soft) var(--motion-base) var(--ease-out) both, tide-yellow var(--motion-tide) var(--ease-flow) infinite; }
+.tree-row:nth-child(1) .branch { animation-delay: calc(var(--motion-fast) + var(--stagger) * 0); }
+.tree-row:nth-child(2) .branch { animation-delay: calc(var(--motion-fast) + var(--stagger) * 1); }
+.tree-row:nth-child(3) .branch { animation-delay: calc(var(--motion-fast) + var(--stagger) * 2); }
+.tree-row:nth-child(4) .branch { animation-delay: calc(var(--motion-fast) + var(--stagger) * 3); }
+.tree-row:nth-child(n+5) .branch { animation-delay: calc(var(--motion-fast) + var(--stagger) * 4); }
+
+/* the whiteboard draws itself once; afterwards a card that moves glides to its new place and its lines follow */
+@keyframes float-in { from { opacity: 0; translate: 0 10px; scale: .98; } }
+@keyframes line-in { from { opacity: 0; } }
+@keyframes flow { to { stroke-dashoffset: -28; } }
+.board-node { animation: float-in var(--motion-float) var(--ease-out) var(--delay, 0s) both;
+  transition: left var(--motion-slow) var(--ease), top var(--motion-slow) var(--ease), transform var(--motion-base) var(--ease),
+    box-shadow var(--motion-base) var(--ease), border-color var(--motion-fast) var(--ease); }
+.board-line { transition: d var(--motion-slow) var(--ease);
+  animation: line-in var(--motion-draw) var(--ease-out) var(--delay, 0s) both, flow var(--motion-flow) linear infinite; }
+/* the card you were taken to glows once, so you can see where you landed */
+@keyframes glow { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 40%, transparent); }
+  35% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 16%, transparent); } 100% { box-shadow: 0 0 0 0 transparent; } }
+.card.module.flash { animation: glow 1.2s var(--ease-out); }
+
+/* a result lands: each state has its own tick, so a change of state plays it again, a redraw does not */
+@keyframes tick-pass { from { opacity: 0; scale: .7; } }
+@keyframes tick-fail { from { opacity: 0; scale: .7; } }
+@keyframes tick-wait { from { opacity: 0; scale: .85; } }
+.result.pass, .pill.ok { animation: tick-pass var(--motion-base) var(--ease-spring) both; }
+.result.fail { animation: tick-fail var(--motion-base) var(--ease-spring) both; }
+.result.wait { animation: tick-wait var(--motion-base) var(--ease-out) both; }
+
+/* a short text that changed in place (a number, a status word; settle.js marks it): the new one rises into place */
+@keyframes swap { from { opacity: .15; translate: 0 .35em; } }
+@keyframes swap-soft { from { opacity: .15; } }
+.changed { animation: swap var(--motion-base) var(--ease-out); }
+:is(span, a, b, strong, em).changed { animation-name: swap-soft; }   /* text in a line cannot move on its own; it only fades */
+
+/* ---- 4. values move instead of jumping (a redraw keeps the old value first: settle.js) ------------------------------- */
+.ring-fill { transition: stroke-dashoffset var(--motion-slow) var(--ease), stroke var(--motion-base) var(--ease); }
+.meter-fill { transition: width var(--motion-slow) var(--ease), background-color var(--motion-base) var(--ease); }
+.big-progress-bar .seg { transition: background-color var(--motion-slow) var(--ease); }
+.branch .leaf, .key::before { transition: background-color var(--motion-slow) var(--ease), box-shadow var(--motion-slow) var(--ease); }
+.code-line.marked { transition: background-color var(--motion-slow) var(--ease); }
+
+/* ---- 5. being worked on: one slow breath, shared ----------------------------------------------------------------- */
+@keyframes breathe { 50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 12%, transparent); } }
+@keyframes breathe-seg { 50% { opacity: .5; } }
+@keyframes ripple { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--todo-line) 50%, transparent); }
+  100% { box-shadow: 0 0 0 8px color-mix(in srgb, var(--todo-line) 0%, transparent); } }
+@keyframes shimmer { from { background-position: -260px 0; } to { background-position: calc(100% + 260px) 0; } }
+@keyframes flap { from { transform: rotate(8deg) scaleY(.6); } to { transform: rotate(-22deg) scaleY(1.1); } }
+@keyframes hop { 0%, 70%, 100% { transform: translateY(0); } 80% { transform: translateY(-3px); } }
+.branch.working .leaf { animation: ripple var(--motion-tide) var(--ease-out) infinite; }
+.big-progress-bar .seg.working { animation: breathe-seg var(--motion-tide) var(--ease-flow) infinite; }
+.chip.working { animation: breathe var(--motion-tide) var(--ease-flow) infinite; }
+.running::after { animation: shimmer var(--motion-tide) var(--ease-flow) infinite; }
+.bird.active .bird-wing { animation: flap calc(var(--motion-tide) / 6) var(--ease-flow) infinite alternate; }
+.bird.active .bird-pic:not(.mascot) { animation: hop calc(var(--motion-tide) * .75) var(--ease-flow) infinite; }
+.team-job.running .team-face svg:not(.mascot) { animation: hop calc(var(--motion-tide) * .75) var(--ease-flow) infinite; }
+
+/* ---- 6. the AI 助手 drawer and the team cards keep their own looks, on the shared clock ----------------------------- */
+.role-chip, .step-chip { transition-property: background-color, border-color, color, box-shadow, transform, scale; }
+
+/* ---- reduce motion: no movement at all; changes are instant ---------------------------------------------------------- */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after, ::details-content { animation: none !important; transition: none !important; }
+}

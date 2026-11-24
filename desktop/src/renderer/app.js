@@ -81,18 +81,10 @@
   const laters = new Map();
 
   const show = (el, yes) => { el.hidden = !yes; };
-  // Pages, side panels, drawers and the code view leave the way they arrive: a class plays the leaving animation (water.css),
-  // then the element is hidden. Showing it again at any moment cancels the leaving. No animation when the system asks for less motion.
-  const LEAVE_MS = 300;
-  const calm = () => window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const glide = (node, yes) => {
-    clearTimeout(node.leaveTimer);
-    if (yes) { node.classList.remove('leaving'); node.hidden = false; return; }
-    if (node.hidden) { node.classList.remove('leaving'); return; }
-    if (calm()) { node.classList.remove('leaving'); node.hidden = true; return; }
-    node.classList.add('leaving');
-    node.leaveTimer = setTimeout(() => { node.classList.remove('leaving'); node.hidden = true; }, LEAVE_MS);
-  };
+  // Pages, side panels, drawers and the code view arrive and leave by themselves: motion.css gives each a way in and a way out
+  // (CSS transitions on [hidden], so showing it again halfway through simply turns it round). Kept as a name for the places
+  // that mean "this one moves".
+  const glide = (node, yes) => { node.hidden = !yes; };
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
   const plainError = error => String(error && error.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
   const chosen = () => state.providers.filter(p => p.chosen);
@@ -130,17 +122,32 @@
     renderSides();
   }
 
+  // In a narrow window the projects panel would squeeze the page to a strip: there it slides over the page instead, only when
+  // asked for, and goes away again when the user turns back to the page (a click beside it, Esc, or going to a project).
+  const narrow = window.matchMedia('(max-width: 999px)');
+  let leftOver = false;
+  const leftShown = () => (narrow.matches ? leftOver : leftOpen);
   function renderSides() {
-    glide(ui.sideLeft, leftOpen);
-    ui.leftToggle.setAttribute('aria-expanded', String(leftOpen));
-    ui.project.setAttribute('aria-expanded', String(leftOpen));
+    const left = leftShown();
+    glide(ui.sideLeft, left);
+    ui.sideLeft.classList.toggle('over', narrow.matches);
+    ui.leftToggle.setAttribute('aria-expanded', String(left));
+    ui.project.setAttribute('aria-expanded', String(left));
     const hasTree = Boolean(treeFor);
     glide(ui.sideRight, rightOpen && hasTree);
     show(ui.rightToggle, hasTree && !rightOpen);
     show(ui.tree, hasTree);
     show(ui.sideTreeEmpty, !hasTree);
   }
-  const toggleLeft = () => { leftOpen = !leftOpen; remember('side.left', leftOpen); renderSides(); if (leftOpen) loadProjects(); };
+  const toggleLeft = () => {
+    if (narrow.matches) leftOver = !leftOver; else { leftOpen = !leftOpen; remember('side.left', leftOpen); }
+    renderSides();
+    if (leftShown()) loadProjects();
+  };
+  const closeOver = () => { if (narrow.matches && leftOver) { leftOver = false; renderSides(); } };
+  narrow.addEventListener('change', () => { leftOver = false; renderSides(); if (leftShown()) loadProjects(); });
+  document.querySelector('.shell > main').addEventListener('pointerdown', closeOver);
+  document.addEventListener('keydown', event => { if (event.key === 'Escape' && narrow.matches && leftOver) closeOver(); });
   ui.leftToggle.addEventListener('click', toggleLeft);
   ui.project.addEventListener('click', toggleLeft);
   ui.leftClose.addEventListener('click', toggleLeft);
@@ -162,6 +169,7 @@
     try {
       if (!state.project || state.project.folder !== folder) await api.switchProject(folder);
       current = null;
+      closeOver();
       await refresh();
       const found = request && requestsById.get(request);
       if (found) await openOutline(found);
@@ -220,14 +228,17 @@
   }
 
   async function loadProjects() {
-    if (!leftOpen) return;
+    if (!leftShown()) return;
     try { renderProjects(await api.listProjects()); ui.projectsError.textContent = ''; }
     catch (error) { ui.projectsError.textContent = plainError(error); }
   }
 
   const seenMessages = new Set();   // only a message that is new rises in; redrawing the list must not replay it (no flicker)
   function renderMessages(items) {
+    const firstDraw = seenMessages.size === 0;
+    let arrived = false;
     ui.messages.replaceChildren(...items.map(item => {
+      if (!seenMessages.has(item.id)) arrived = true;
       const li = el('li', 'message' + (seenMessages.has(item.id) ? '' : ' fresh'));
       seenMessages.add(item.id);
       li.dataset.id = item.id;
@@ -243,7 +254,13 @@
       return li;
     }));
     show(ui.empty, items.length === 0);
-    ui.messages.scrollTop = ui.messages.scrollHeight;
+    // A new message is brought into view (gliding, unless the system asks for less motion); a redraw leaves the reader where
+    // they were, even when they scrolled up to read an older one.
+    if (firstDraw) ui.messages.scrollTop = ui.messages.scrollHeight;
+    else if (arrived) {
+      const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      ui.messages.scrollTo({ top: ui.messages.scrollHeight, behavior: calm ? 'auto' : 'smooth' });
+    }
   }
 
   async function refresh() {
@@ -1305,14 +1322,14 @@
   // A soft veil behind an open drawer: clicking beside the drawer closes it, and so does Esc (also for the code view).
   // Esc inside the AI's own terminal stays with the terminal.
   const scrim = $('scrim');
-  const openDrawer = () => [ui.helpers, ui.permits].find(d => !d.hidden && !d.classList.contains('leaving'));
+  const openDrawer = () => [ui.helpers, ui.permits].find(d => !d.hidden);
   const syncScrim = () => glide(scrim, Boolean(openDrawer()));
-  for (const d of [ui.helpers, ui.permits]) new MutationObserver(syncScrim).observe(d, { attributes: true, attributeFilter: ['hidden', 'class'] });
+  for (const d of [ui.helpers, ui.permits]) new MutationObserver(syncScrim).observe(d, { attributes: true, attributeFilter: ['hidden'] });
   scrim.addEventListener('click', () => { const d = openDrawer(); if (d) (d === ui.helpers ? ui.helpersClose : ui.permitsClose).click(); });
   document.addEventListener('keydown', event => {
     if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
     if (event.target && event.target.closest && event.target.closest('.terminal')) return;
-    if (!code.view.hidden && !code.view.classList.contains('leaving')) { code.close.click(); return; }
+    if (!code.view.hidden) { code.close.click(); return; }
     const d = openDrawer();
     if (d) (d === ui.helpers ? ui.helpersClose : ui.permitsClose).click();
   });
