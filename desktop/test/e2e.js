@@ -658,6 +658,35 @@ read answer
     await team.locator('.team-row-name[data-index="0"] .talk-count').getByText('✉ 2').waitFor();
     await talk.scrollIntoViewIfNeeded();
     await shot('9d-messages.png');
+    // A message that arrives while the page is open flies over as a paper plane; one already seen never flies again on a redraw.
+    const replay = async (dir, scheme) => {   // the last message "arrives" again: forget it was seen, then redraw
+      await page.emulateMedia({ colorScheme: scheme });
+      await team.locator('.team-row-name[data-index="0"]').scrollIntoViewIfNeeded();
+      if (!await team.locator('.team-legend .role-chip.open').count()) await team.locator('.team-legend .role-chip').first().click();
+      await page.evaluate(() => { const c = document.getElementById('work-team'); c.dataset.seen = c.dataset.seen.replace(/,?\d+$/, ''); });
+      await team.locator('.team-legend .role-chip.open').click();   // the redraw: no role in focus, so every row is clear
+      const flying = await team.locator('.paper-plane').count();
+      const frames = [];
+      if (shots && dir) {
+        const clip = await team.boundingBox();
+        const at = t => page.evaluate(t => document.getElementById('work-team').getAnimations({ subtree: true })
+          .forEach(a => { a.pause(); a.currentTime = t; }), t);
+        for (let t = 0; t <= 1160; t += 40) {   // step the motion frame by frame (a screenshot is slower than a frame)
+          await at(t);
+          frames.push(await page.screenshot({ clip: { x: clip.x, y: clip.y, width: clip.width, height: Math.min(clip.height, 470) } }));
+        }
+        await page.evaluate(() => document.getElementById('work-team').getAnimations({ subtree: true }).forEach(a => { try { a.finish(); } catch { a.play(); } }));   // endless loops cannot finish: they just go on
+        fs.mkdirSync(path.join(shots, dir), { recursive: true });
+        frames.forEach((f, i) => fs.writeFileSync(path.join(shots, dir, String(i).padStart(3, '0') + '.png'), f));
+      }
+      await team.locator('.paper-plane').waitFor({ state: 'detached' });
+      return flying;
+    };
+    assert.equal(await replay('plane-light', 'light'), 1, 'a new message flies');
+    await replay('plane-dark', 'dark');
+    await page.emulateMedia({ colorScheme: 'light' });
+    await team.locator('.team-legend .role-chip').first().click();
+    assert.equal(await team.locator('.paper-plane').count(), 0, 'a redraw never replays a flight');
     assert.deepEqual(fs.readdirSync(project), [], 'nothing is in the project folder before the user says so');
     await shot('9-finished.png');
 

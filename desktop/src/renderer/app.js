@@ -1056,6 +1056,7 @@
     if ((w.messages || []).length) parts.push(messageList(w.messages, null));
     show(ui.workTeam, true);
     ui.workTeam.replaceChildren(...parts);
+    flyNewMessages(w);
   }
 
   // Who told whom what (super_agent/local_work.py, work_messages): each message goes through the work ledger, which checks it, keeps
@@ -1089,6 +1090,56 @@
       box.append(link(messagesOpen ? '只看最近 4 条' : '看全部 ' + mine.length + ' 条', () => { messagesOpen = !messagesOpen; renderWorkTeam(); }));
     }
     return box;
+  }
+
+  // A new message flies as a paper plane from the module that wrote it to the module that gets it (in the team grid), and lands
+  // with a small nod of the recipient's ✉; its line in the list arrives right after. What was already there when the page opened
+  // never flies. The messages already seen are kept on the card itself (data-seen = "request:1,2,..."), so a redraw never replays
+  // a flight. Nothing flies when the system asks for less motion.
+  const FLIGHT_MS = 720;
+  function flyNewMessages(w) {
+    const card = ui.workTeam;
+    const messages = w.messages || [];
+    const [owner, list] = (card.dataset.seen || '').split(':');
+    const seen = new Set(owner === String(current && current.id) && list ? list.split(',').map(Number) : []);
+    const fresh = owner === String(current && current.id) ? messages.filter(x => !seen.has(x.number)) : [];
+    card.dataset.seen = (current && current.id) + ':' + messages.map(x => x.number).join(',');
+    if (!fresh.length || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const box = card.getBoundingClientRect();
+    fresh.slice(-3).forEach((x, n) => {
+      const from = card.querySelector('.work-team-grid .team-row-name[data-index="' + x.from + '"]');
+      const to = card.querySelector('.work-team-grid .team-row-name[data-index="' + x.to + '"]');
+      const item = card.querySelector('.talk-item[data-id="' + x.number + '"]');
+      const delay = n * 160;
+      if (item) item.style.animationDelay = (delay + FLIGHT_MS - 120) + 'ms';
+      if (!from || !to) return;
+      // from the sender's ✉ to the recipient's ✉
+      const a = (from.querySelector('.talk-count') || from).getBoundingClientRect(), b = (to.querySelector('.talk-count') || to).getBoundingClientRect();
+      const start = { x: a.left - box.left + a.width / 2, y: a.top - box.top + a.height / 2 };
+      const end = { x: b.left - box.left + b.width / 2, y: b.top - box.top + b.height / 2 };
+      // a gentle arc out into the grid and back: the further apart, the wider
+      const bend = 48 + Math.abs(end.y - start.y) * 0.35;
+      const ctrl = { x: (start.x + end.x) / 2 + bend, y: (start.y + end.y) / 2 };
+      const at = t => ({ x: (1 - t) ** 2 * start.x + 2 * (1 - t) * t * ctrl.x + t * t * end.x,
+        y: (1 - t) ** 2 * start.y + 2 * (1 - t) * t * ctrl.y + t * t * end.y });
+      const frames = [];
+      for (let i = 0; i <= 16; i++) {
+        const t = i / 16, p = at(t), q = at(Math.min(1, t + 0.02)), r = at(Math.max(0, t - 0.02));
+        const angle = Math.atan2(q.y - r.y, q.x - r.x) * 180 / Math.PI + 43;   // the drawing's nose points up and to the right
+        frames.push({ offset: t, transform: 'translate(' + p.x.toFixed(1) + 'px,' + p.y.toFixed(1) + 'px) rotate(' + angle.toFixed(1) + 'deg) scale(' +
+          (t < 0.15 ? 0.6 + t / 0.15 * 0.4 : t > 0.85 ? 1 - (t - 0.85) / 0.15 * 0.35 : 1) + ')', opacity: t < 0.08 ? t / 0.08 : t > 0.88 ? (1 - t) / 0.12 : 1 });
+      }
+      const plane = el('span', 'paper-plane');
+      plane.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 9.2 18 2.5 12.4 17.5 9.6 11.2Z"/><path class="fold" d="M18 2.5 9.6 11.2"/></svg>';
+      card.append(plane);
+      const flight = plane.animate(frames, { duration: FLIGHT_MS, delay, easing: 'cubic-bezier(.45, .05, .35, 1)', fill: 'both' });
+      flight.finished.then(() => {
+        plane.remove();
+        const target = card.querySelector('.work-team-grid .team-row-name[data-index="' + x.to + '"] .talk-count');
+        if (target) target.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.25)', color: 'var(--accent)' }, { transform: 'scale(1)' }],
+          { duration: 360, easing: 'cubic-bezier(.16, 1, .3, 1)' });
+      }, () => plane.remove());
+    });
   }
 
   function stepOutcome(st) {
