@@ -96,7 +96,8 @@ function fakeCli(bin, name, version, log, work) {
       if [ "$n" = "1" ]; then printf 'const password = "hunter2hunter2";\\n' > "$d/config.js"; fi
       echo "claude reuse:$(ls .super-agent-reuse 2>/dev/null | tr '\\n' ',')" >> '${log}'
       printf '<<<RESULT_JSON\n{"summary": "做好了这个模块", "how_to_try": "打开页面看看", "parts": [{"name": "Module%sView 组件", "what": "演示用的组成部分", "file": "%s/index.txt", "start": 1, "end": 1}]}\nRESULT_JSON>>>\n' "$n" "$d" ;;
-    *) case "$input" in *认真的审查员*) ${marked('<<<SUGGESTIONS_JSON', CLAUDE_SUGGESTIONS, 'SUGGESTIONS_JSON>>>')} ;; *整理助手*) ${marked('<<<TEAM_JSON', TEAM, 'TEAM_JSON>>>')} ;; *做了修改*) ${marked('<<<OUTLINE_JSON', REVISED, 'OUTLINE_JSON>>>')} ;; *) ${marked('<<<OUTLINE_JSON', DRAFT, 'OUTLINE_JSON>>>')} ;; esac ;;
+    *) if [ -f '${work}/fail-plan' ]; then echo "API Error: 429 rate limit reached for requests" >&2; exit 1; fi
+       case "$input" in *认真的审查员*) ${marked('<<<SUGGESTIONS_JSON', CLAUDE_SUGGESTIONS, 'SUGGESTIONS_JSON>>>')} ;; *整理助手*) ${marked('<<<TEAM_JSON', TEAM, 'TEAM_JSON>>>')} ;; *做了修改*) ${marked('<<<OUTLINE_JSON', REVISED, 'OUTLINE_JSON>>>')} ;; *) ${marked('<<<OUTLINE_JSON', DRAFT, 'OUTLINE_JSON>>>')} ;; esac ;;
   esac
   exit 0 ;; esac`
     : `if [ "$1" = "exec" ]; then ${argv}; input=$(cat); { echo "codex cwd:$(pwd) files:$(ls | tr '\n' ',')"; printf '%s\n' "$input"; } >> '${log}'
@@ -208,9 +209,13 @@ read answer
     });
     const page = await app.firstWindow();
     if (process.env.SUPER_AGENT_E2E_DARK) await page.emulateMedia({ colorScheme: 'dark' });   // the same walk-through in dark mode
+    if (process.env.SUPER_AGENT_E2E_CALM) await page.emulateMedia({ reducedMotion: 'reduce' });   // and with the system asking for less motion
     page.on('console', message => consoleLines.push(message.type() + ': ' + message.text()));
     page.on('pageerror', error => consoleLines.push('pageerror: ' + error.message));
-    await page.setViewportSize({ width: 1120, height: 760 });
+    const [width, height] = (process.env.SUPER_AGENT_E2E_SIZE || '1120x760').split('x').map(Number);   // a narrow window or a wide screen
+    await page.setViewportSize({ width, height });
+    const motion = process.env.SUPER_AGENT_E2E_MOTION ? require('./motion-probe') : null;
+    if (motion) await motion.install(page);
     // Nothing on screen may be squeezed shorter than its own content (a card cut off and overlapping the next one).
     const notClipped = async where => {
       const clipped = await page.evaluate(() => [...document.querySelectorAll('.card, .hint, .message, .composer, .decision-link, .helper, .permit, .project-item, .branch, .step, .outline-bar, .work-status')]
@@ -219,10 +224,16 @@ read answer
         .map(e => (e.id ? '#' + e.id : '.' + [...e.classList].join('.')) + ' ' + e.clientHeight + '<' + e.scrollHeight));
       assert.deepEqual(clipped, [], 'squeezed shorter than its content at ' + where);
     };
-    const shot = async name => { await notClipped(name); if (shots) { await page.waitForTimeout(700); await page.screenshot({ path: path.join(shots, name) }); } };   // let the motion settle first
+    // Let what is moving finish (a fold opening, a card arriving) before measuring or taking a picture; loops never finish.
+    const settled = () => page.evaluate(() => Promise.all(document.getAnimations().filter(a => a.effect && a.effect.getTiming().iterations !== Infinity)
+      .map(a => a.finished.catch(() => {}))));
+    const shot = async name => { await settled(); await notClipped(name); if (shots) { await page.waitForTimeout(700); await page.screenshot({ path: path.join(shots, name) }); } };   // let the motion settle first
 
-    // 1. First start: one friendly step.
+    // 1. First start: a guide of three steps (connect an AI, choose a folder, say what you want); the first one not done is lifted.
     await page.getByText('你好，想做点什么？').waitFor();
+    await page.locator('#guide-ai.now').waitFor();
+    assert.equal(await page.locator('#guide-form').isVisible(), false, 'the request box comes once there is a folder');
+    assert.equal(await page.locator('#guide-skip').isVisible(), false);
     await shot('1-welcome.png');
 
     // 2. The folder dialog is the operating system's; the test answers it.
@@ -231,14 +242,21 @@ read answer
     }, project);
     await page.getByRole('button', { name: '选择文件夹' }).click();
     await page.getByRole('button', { name: '项目：记账小工具' }).waitFor();
+    await page.locator('#guide-folder.done').getByText('已选好：记账小工具').waitFor();
+    await page.locator('#guide-form').waitFor();
+    // An example fills the box with one click.
+    await page.locator('.guide-example').first().click();
+    assert.equal(await page.locator('#guide-input').inputValue(), '记录每天花销，能按月看总数');
+    await shot('1b-guide-ask.png');
+
+    // 3. A request in plain words (sent from the guide, which then ends) is recorded, and only recorded: no AI is connected yet.
+    const words = '做一个记录每天花销的小工具，能按月份看总数。';
+    await page.locator('#guide-input').fill(words);
+    await page.locator('#guide-send').click();
+    await page.locator('.message .text', { hasText: words }).waitFor();
     await page.getByText('还没有连接 AI 助手。').waitFor();
     await page.getByText('每条需求先规划：你确认大纲、同意开工后，AI 才会动手；随时可以停下。').waitFor();
-
-    // 3. A request in plain words is recorded, and only recorded.
-    const words = '做一个记录每天花销的小工具，能按月份看总数。';
-    await page.locator('#input').fill(words);
-    await page.getByRole('button', { name: '发送' }).click();
-    await page.locator('.message .text', { hasText: words }).waitFor();
+    await page.locator('#welcome').waitFor({ state: 'hidden' });
     assert.equal(await page.locator('.message .state').first().textContent(), '已记下');
     await shot('2-request.png');
     // No roles yet: the team card says what happens anyway and offers a few common roles to start from.
@@ -535,6 +553,19 @@ read answer
     await detail.locator('li[data-criterion="2"]').getByText('等你验收').waitFor();
     await detail.getByText('怎么试：打开页面，最上面能看到本月总数').waitFor();
     await shot('7-tree.png');
+    if (motion) {
+      const report = await motion.bench(page, [['still (birds at work)', null], ['open AI 助手', '#helpers-button'], ['close AI 助手', '#helpers-close'],
+        ['open 项目栏', '#left-toggle'], ['close 项目栏', '#left-close'], ['close 进度树', '#right-close'], ['open 进度树', '#right-toggle'],
+        ['to the conversation', '#outline-back'], ['back to the request', '#messages .message:last-child .plan button']]);
+      for (const [name, css] of Object.entries(JSON.parse(process.env.SUPER_AGENT_E2E_VARIANTS || '{}'))) {   // the same steps with one change
+        await page.evaluate(([name, css]) => { const s = document.createElement('style'); s.id = 'variant'; s.textContent = css; document.head.append(s); }, [name, css]);
+        report.push({ variant: name }, ...await motion.bench(page, [['still', null], ['open AI 助手', '#helpers-button'], ['close AI 助手', '#helpers-close'],
+          ['open 项目栏', '#left-toggle'], ['close 项目栏', '#left-close']]));
+        await page.evaluate(() => document.getElementById('variant').remove());
+      }
+      fs.writeFileSync(process.env.SUPER_AGENT_E2E_MOTION + '.bench.json', JSON.stringify(report, null, 1));
+      await page.locator('#outline').waitFor();
+    }
     await detail.scrollIntoViewIfNeeded();
     await shot('7b-accept.png');
     await branch(2).click();   // module 3 is not written yet: what it is planned to consist of
@@ -637,6 +668,16 @@ read answer
     assert.ok(!shared.match(/gh argv:.*(hunter2|记一笔账)/), 'nothing the user or the AI wrote is on a command line');
     await page.getByRole('button', { name: '放进我的项目文件夹' }).click();
     await page.getByText(/全部完成，已经放进你的项目文件夹（4 个文件）/).waitFor();
+    // The summary for someone who does not read code: what each module does, how many files, and how to try it (the writing AI's words).
+    const delivered = page.locator('#delivery');
+    await delivered.getByText('这次做好了什么').waitFor();
+    await delivered.getByText('一个记录每天花销的小工具，能按月份看总数。').waitFor();
+    assert.equal(await delivered.locator('.delivery-list li').count(), 3);
+    await delivered.locator('.delivery-list li', { hasText: '记一笔账（含删除）' }).getByText('2 个文件').waitFor();
+    await delivered.locator('.delivery-tries li', { hasText: '「记一笔账（含删除）」打开页面看看' }).waitFor();
+    assert.equal(await delivered.getByRole('button', { name: '打开看看' }).count(), 0, 'no web page or README among these files');
+    await delivered.scrollIntoViewIfNeeded();
+    await shot('9-delivered.png');
     dialogs.push(...await app.evaluate(() => globalThis.__asked));
     // The fake usage endpoint says Claude has 8% of its week left: below half, so it is throttled and the user is told once (when
     // depends on the background quota refresh, so it is checked apart from the order of the others).
@@ -675,8 +716,10 @@ read answer
     await page.getByRole('button', { name: '发送' }).click();
     await page.locator('.message .text', { hasText: later }).waitFor();
     // The left panel folds away and comes back.
-    await page.getByRole('button', { name: '项目：记账小工具' }).click();
-    await page.locator('#side-left').waitFor({ state: 'hidden' });   // it folds away first
+    if (width >= 1000) {
+      await page.getByRole('button', { name: '项目：记账小工具' }).click();
+      await page.locator('#side-left').waitFor({ state: 'hidden' });   // it folds away first
+    } else assert.equal(await page.locator('#side-left').isVisible(), false, 'a narrow window keeps the page: the panel comes when asked');
     await page.getByRole('button', { name: '项目：记账小工具' }).click();
     const group = page.locator('.project-group', { hasText: '项目「记账小工具」' });
     await group.getByText('当前项目').waitFor();
@@ -704,6 +747,21 @@ read answer
     await page.getByText(/全部完成，已经放进你的项目文件夹（4 个文件）/).waitFor();
     await page.getByRole('button', { name: '← 返回对话' }).click();
     await page.locator('.message .plan button', { hasText: '已完成，已放进项目 ✓' }).waitFor();
+
+    // 8c. When an AI fails, one plain sentence and "帮我解决" (with what it will do): Claude's quota is used up while planning, and
+    //     ChatGPT (Codex) is connected, so the button would let it plan instead. The original words are folded away.
+    fs.writeFileSync(path.join(work, 'fail-plan'), '');
+    await page.locator('.message', { hasText: later }).getByRole('button', { name: '开始规划' }).click();
+    await page.locator('#outline-start').click();
+    const trouble = page.locator('#outline-error .trouble');
+    await trouble.locator('.trouble-say', { hasText: /^Claude 这段时间的额度用完了/ }).waitFor();
+    await trouble.getByText('点了会：换 ChatGPT（Codex） 来做，马上接着做。').waitFor();
+    await trouble.getByRole('button', { name: '帮我解决' }).waitFor();
+    assert.equal(await trouble.locator('.trouble-raw-text').isVisible(), false);
+    assert.equal(await trouble.locator('.trouble-raw-text').textContent(), 'Claude 的额度用完了');
+    await shot('9c-trouble.png');
+    fs.rmSync(path.join(work, 'fail-plan'));
+    await page.getByRole('button', { name: '← 返回对话' }).click();
 
     // 9. Usage: the drawer says how much the app used each AI; "查看额度" opens Claude's own program where it shows the quota.
     await page.getByRole('button', { name: /AI 助手/ }).click();
@@ -827,7 +885,7 @@ read answer
       'onTerminalProgress', 'onWorkClosing', 'onWorkEvent', 'openFinished', 'openInEditor', 'openLink', 'openTerminal', 'outlineState',
       'permitsList', 'publicRoles', 'removeKey', 'removeOldCopy', 'removeRole', 'removeRule', 'resize', 'restoreThrottle', 'retryModule', 'revokePermit',
       'revokeRule', 'runPlanner', 'saveKey', 'saveRole', 'setConnected', 'setPlanRole', 'setRole', 'sharePrepare', 'shareRolePrepare',
-      'shareRoleUpload', 'shareUpload', 'state', 'status', 'stopAllWork', 'stopWork', 'submitRequest', 'switchProject', 'viewCode', 'widenRule',
+      'shareRoleUpload', 'shareUpload', 'state', 'status', 'stopAllWork', 'stopWork', 'submitRequest', 'switchProject', 'tryFinished', 'viewCode', 'widenRule',
       'workState']);
     // No call returns a key: the full state the page can see carries none.
     assert.ok(!JSON.stringify(await page.evaluate(() => window.superAgent.state())).includes('sk-e2e'));
@@ -836,6 +894,7 @@ read answer
     assert.ok(url.startsWith('file://') && url.endsWith('/renderer/index.html'), url);
     // After "我已登录好了" the terminal is gone from the screen.
     assert.equal(await page.locator('#terminal-box').isVisible(), false);
+    if (motion) await motion.dump(page, process.env.SUPER_AGENT_E2E_MOTION);
   } catch (error) {
     const page = app.windows()[0];
     if (shots && page) await page.screenshot({ path: path.join(shots, 'failure.png') }).catch(() => {});

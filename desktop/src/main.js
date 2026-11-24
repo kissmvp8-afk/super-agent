@@ -1189,6 +1189,21 @@ function registerActions() {
     return true;
   });
 
+  // "打开看看" on the summary after the work is put into the project: one file the work put there (a web page, a README, a picture),
+  // opened with the computer's own program for it. Only files of this request, inside the project folder, of a kind that only shows.
+  handle('finished:try', async (folder, request, file) => {
+    if (!knownFolder(folder) || typeof request !== 'string' || typeof file !== 'string' || !/\.(html?|md|txt|pdf|png|jpe?g|gif|svg)$/i.test(file)) {
+      throw new Error('refused');
+    }
+    const work = await callIn(folder, 'work.state', { request });
+    if (!work || !work.applied || !work.applied_files.includes(file)) throw new Error('refused');
+    const target = path.resolve(folder, file);
+    if (!target.startsWith(path.resolve(folder) + path.sep) || !fs.existsSync(target) || !fs.lstatSync(target).isFile()) throw new Error('这个文件已经不在了');
+    const failed = await shell.openPath(target);
+    if (failed) throw new Error('没能打开：' + failed);
+    return true;
+  });
+
   // Switch to a project folder chosen before (to open a finished request from the list).
   handle('project:switch', async folder => {
     if (!knownFolder(folder)) throw new Error('这个项目文件夹已经不在了');
