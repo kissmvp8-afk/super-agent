@@ -35,18 +35,20 @@
     <p id="projects-empty" class="empty" hidden>还没有项目。先在电脑上的 Super Agent 里选一个项目文件夹。</p>
   </main>
 
-  <!-- one project's requests -->
+  <!-- one project: one conversation that keeps everything together, like a project in the Claude app (the user asked for its
+       structure, 2026-11-24): what you asked for, each with a card for its own thread (tap it: the request's page). The round
+       button at the top right is the overview: every request by where it stands. -->
   <main id="home" class="view home" hidden>
-    <button id="to-projects" class="crumb" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>所有项目</button>
-    <header class="top">
-      <div>
-        <div class="project" id="project">Super Agent</div>
+    <header class="tbar hbar">
+      <button id="to-projects" class="round" type="button" aria-label="所有项目"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <div class="htitle">
+        <div class="hname" id="project">项目</div>
         <div class="link" id="link"><i></i><span>正在连接电脑…</span></div>
       </div>
+      <button id="home-overview" class="round" type="button" aria-label="概览"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1.2"/><circle cx="4.5" cy="12" r="1.2"/><circle cx="4.5" cy="18" r="1.2"/></svg></button>
     </header>
-    <section id="list" class="list" aria-label="需求"></section>
-    <p id="empty" class="empty" hidden>还没有需求。在下面用大白话写一句你想做的事。</p>
-    <div class="spacer"></div>
+    <section id="list" class="stream feed" aria-label="需求"></section>
+    <p id="empty" class="empty" hidden>还没有需求。在下面用大白话写一句你想做的事，每条需求会有自己的讨论串。</p>
   </main>
 
   <form id="composer" class="composer" hidden autocomplete="off">
@@ -85,7 +87,7 @@
   <section id="overview" class="thread overview-page" aria-hidden="true">
     <header class="tbar">
       <button id="overview-back" class="round" type="button" aria-label="返回"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
-      <div class="otitle">概览</div>
+      <div class="otitle" id="overview-title">概览</div>
       <span class="round ghost" aria-hidden="true"></span>
     </header>
     <div id="overview-body" class="stream obody"></div>

@@ -57,7 +57,15 @@ textarea { font: inherit; color: inherit; }
 svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
 .view { padding: calc(var(--safe-t) + 20px) 18px 0; max-width: 640px; margin: 0 auto; animation: rise var(--motion-slow) var(--ease-out) both; }
-@keyframes rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes rise { from { opacity: 0; translate: 0 8px; } to { opacity: 1; translate: none; } }
+/* into a project the page comes from the right, back out from the left: the way you went */
+:root[data-way="forward"] .view { animation-name: from-right; }
+:root[data-way="back"] .view { animation-name: from-left; }
+@keyframes from-right { from { opacity: 0; translate: 24px 0; } to { opacity: 1; translate: none; } }
+@keyframes from-left { from { opacity: 0; translate: -24px 0; } to { opacity: 1; translate: none; } }
+/* a short text that changed (a number, a status word) swaps in; settle.js adds .changed */
+.changed { animation: swap var(--motion-base) var(--ease-out); }
+@keyframes swap { from { opacity: 0; translate: 0 3px; } to { opacity: 1; translate: none; } }
 
 /* ---- pairing ---- */
 .pair { min-height: 100dvh; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; padding-bottom: 12vh; }
@@ -111,7 +119,8 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .card .words.need { color: var(--danger); }
 .card .bar { margin-top: 10px; }
 .bar { height: 4px; border-radius: var(--r-pill); background: var(--soft); overflow: hidden; }
-.bar b { display: block; width: 0; height: 100%; border-radius: inherit; background: var(--done-line); transition: width var(--motion-slow) var(--ease); }
+.bar b { display: block; width: 100%; height: 100%; border-radius: inherit; background: var(--done-line); transform-origin: 0 50%; scale: 0 1;
+  transition: scale var(--motion-slow) var(--ease); }
 .empty { color: var(--muted); text-align: center; padding: 40px 20px; }
 .spacer { height: calc(120px + var(--safe-b)); }
 
@@ -126,7 +135,10 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
   transition: opacity var(--motion-base) var(--ease), scale var(--motion-base) var(--ease-spring); }
 .send:disabled { opacity: .3; }
 .send:active { scale: .92; }
-.queued { max-width: 640px; margin: 0 auto 8px; font-size: 12px; color: var(--wait); text-align: center; }
+.queued { max-width: 640px; margin: 0 auto 8px; font-size: 12px; color: var(--wait); text-align: center;
+  transition: opacity var(--motion-base) var(--ease-out), translate var(--motion-base) var(--ease-out), display var(--motion-base) allow-discrete; }
+@starting-style { .queued { opacity: 0; translate: 0 4px; } }
+.queued[hidden] { display: none; opacity: 0; transition-duration: var(--motion-exit); transition-timing-function: var(--ease-in); }
 
 /* ---- one request: a thread ---- */
 .thread { position: fixed; inset: 0; background: var(--bg); z-index: 10; overflow-y: auto; scroll-padding: 64px 0 calc(110px + var(--safe-b)); -webkit-overflow-scrolling: touch;
@@ -167,7 +179,11 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .steps .t { flex: 1; min-width: 0; }
 .steps .n { font-size: 16px; }
 .steps .s { font-size: 12px; color: var(--muted); margin-top: 1px; }
-.steps li.is-done .n { color: var(--muted); text-decoration: line-through; text-decoration-color: var(--muted); text-decoration-thickness: 1.5px; }
+/* done: the line is drawn across the name, left to right (a background, so it can grow), and the name goes quiet */
+.steps .n span, .orow .n b, .mtitle span { background: linear-gradient(currentColor, currentColor) 0 58% / 0 1.5px no-repeat;
+  transition: background-size var(--motion-base) var(--ease), color var(--motion-base) var(--ease); }
+.steps li.is-done .n { color: var(--muted); }
+.steps li.is-done .n span, .orow.is-done .n b, .mtitle.struck span { background-size: 100% 1.5px; }
 .steps li.is-need .s { color: var(--danger); }
 
 .shade { position: fixed; inset: 0; z-index: 5; }
@@ -271,7 +287,8 @@ li.open > .fold, .open > .fold { grid-template-rows: 1fr; }
 .ogroup > .ghead { display: flex; align-items: center; gap: 4px; padding: 10px 0 6px; color: var(--muted); font-size: 14px; }
 .ogroup > .ghead svg { width: 16px; height: 16px; transition: transform var(--motion-base) var(--ease); }
 .ogroup.shut > .ghead svg { transform: rotate(-90deg); }
-.ogroup.shut > .orows { display: none; }
+.ofold { height: auto; overflow: clip; transition: height var(--motion-base) var(--ease), opacity var(--motion-base) var(--ease); }
+.ogroup.shut > .ofold { height: 0; opacity: 0; }
 .orows { list-style: none; margin: 0; padding: 0; }
 .orow { display: flex; width: 100%; gap: 14px; align-items: flex-start; text-align: left; padding: 12px 6px; margin: 0 -6px; border-radius: var(--r-m);
   transition: background var(--motion-fast) var(--ease); }
@@ -282,13 +299,13 @@ li.open > .fold, .open > .fold { grid-template-rows: 1fr; }
 .orow .n b { font-weight: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .orow .n time { flex: none; color: var(--muted); font-size: 13px; font-weight: 400; padding-top: 2px; }
 .orow .s { margin-top: 2px; color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.orow.is-done b { color: var(--muted); text-decoration: line-through; text-decoration-thickness: 1.5px; }
+.orow.is-done b { color: var(--muted); }
 .orow.is-need .s { color: var(--danger); }
 .pill-top.static:active { scale: none; }
 .mdetail { gap: 0; padding-top: 4px; }
 .mdetail > * { animation: none; }
 .mtitle { font-size: 24px; font-weight: 600; line-height: 1.35; margin: 6px 0 4px; }
-.mtitle.struck { color: var(--muted); text-decoration: line-through; text-decoration-thickness: 1.5px; }
+.mtitle.struck { color: var(--muted); }
 .mstate { color: var(--muted); font-size: 14px; margin-bottom: 14px; }
 .mdetail .go { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; text-align: left; padding: 13px 16px; margin-bottom: 10px;
   border-radius: var(--r-l); background: var(--wait-bg); color: var(--text); font-weight: 600; }
@@ -322,3 +339,45 @@ li.open > .fold, .open > .fold { grid-template-rows: 1fr; }
 
 /* a press sinks at once; let go, it springs back (--ease-spring on each element's own scale transition) */
 :is(.card, .send, .round, .pill-top, .opt, .primary, .secondary):not(:disabled):active { transition-duration: var(--motion-press); transition-timing-function: var(--ease-out); }
+
+/* ---- the project page: one conversation, a card for each request's own thread ---- */
+.hbar { margin: calc(-1 * (var(--safe-t) + 20px)) -18px 0; padding-left: 14px; padding-right: 14px; }
+.htitle { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; }
+.hname { font-weight: 600; font-size: 17px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.htitle .link { margin-top: 0; font-size: 12px; }
+.feed { padding: 8px 0 calc(130px + var(--safe-b)); }
+.turn { display: flex; flex-direction: column; gap: 10px; }
+.tcard { align-items: center; }
+.tcard .ring { margin-top: 0; align-self: flex-start; margin-top: 2px; }
+.tcard .text { -webkit-line-clamp: 1; }
+.tcard .chev { width: 16px; height: 16px; color: var(--off); flex: none; }
+
+/* things arriving together come one after another, a beat apart (the first drawing of a thread, the pill's card) */
+.stream > :nth-child(2) { animation-delay: var(--stagger); }
+.stream > :nth-child(3) { animation-delay: calc(2 * var(--stagger)); }
+.stream > :nth-child(4) { animation-delay: calc(3 * var(--stagger)); }
+.stream > :nth-child(5) { animation-delay: calc(4 * var(--stagger)); }
+.stream > :nth-child(n+6) { animation-delay: calc(5 * var(--stagger)); }
+.plan .steps li { transition: opacity var(--motion-base) var(--ease-out), translate var(--motion-base) var(--ease-out); }
+@starting-style { .plan .steps li { opacity: 0; translate: 0 -4px; } }
+.plan .steps li:nth-child(2) { transition-delay: var(--stagger); }
+.plan .steps li:nth-child(3) { transition-delay: calc(2 * var(--stagger)); }
+.plan .steps li:nth-child(n+4) { transition-delay: calc(3 * var(--stagger)); }
+
+/* a tick or a verdict lands: it springs into place */
+.ring.done::after, .opt .tick, .crow .yes, .crow .no, .clist .cm { animation: land var(--motion-base) var(--ease-spring) both; }
+@keyframes land { from { opacity: 0; scale: .6; } to { opacity: 1; scale: 1; } }
+.ring { transition: border-color var(--motion-base) var(--ease), background-color var(--motion-base) var(--ease); }
+
+/* back on the request's page at the card that needs you: it glows once so you see where it is */
+.dcard.here { animation: here 1.2s var(--ease-flow); }
+@keyframes here { 0%, 100% { box-shadow: var(--shadow-1); } 35% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--wait-line) 45%, transparent), var(--shadow-2); } }
+
+/* the box grows with what you write */
+.composer textarea { transition: height var(--motion-fast) var(--ease); }
+
+/* following a finger: a page being swiped back moves with it, nothing eases until it is let go */
+.thread.dragging { transition: none !important; }
+
+/* on a wide screen the bar keeps to the reading column */
+.thread > .tbar { max-width: 680px; margin: 0 auto; }

@@ -215,6 +215,16 @@ async function main() {
         await page.locator('#projects:not([hidden])').waitFor();
         await page.locator('#project-list .card', { hasText: '记账小工具' }).click();
         await page.locator('#home:not([hidden])').waitFor();
+        // the project's overview: every request by where it stands; one opens in the overview's place
+        await page.click('#home-overview');
+        await page.locator('#overview.open').waitFor();
+        assert.match(await page.locator('#overview-body').textContent(), /正在做 · \d/);
+        await page.locator('#overview-body .orow', { hasText: '记账小工具' }).click();
+        await page.locator('#detail.open').waitFor();
+        await page.waitForFunction(() => !document.querySelector('#overview').classList.contains('open'));
+        await page.click('#back');
+        await page.waitForFunction(() => !document.querySelector('#detail').classList.contains('open'));
+        assert.ok(await page.locator('#home:not([hidden])').count(), 'back from it lands on the project, not the overview');
         await link.stop();
         await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
         await page.locator('#link.off').waitFor();

@@ -90,7 +90,9 @@
 
   // ---- the home page: the requests, like the threads of a project ----------------------------------------------------------
 
-  function show(view) {
+  // which way the pages go: into a project the new page comes from the right, back out it comes from the left
+  function show(view, way = '') {
+    document.documentElement.dataset.way = way;
     $('pair').hidden = view !== 'pair';
     $('projects').hidden = view !== 'projects';
     $('home').hidden = view !== 'home';
@@ -118,14 +120,14 @@
   // ---- the first page: every project folder chosen on the computer --------------------------------------------------------
 
   function drawProjects() {
-    $('project-list').innerHTML = projects.map(p => {
+    paint($('project-list'), projects.map(p => {
       const words = [p.total ? p.total + ' 条需求' : '还没有需求'];
       if (p.waiting) words.push(p.waiting + ' 条等你确认');
       const live = p.working ? '<span class="live">' + p.working + ' 条在做</span>' : '';
       return '<button class="card" type="button" data-project="' + esc(p.id) + '"><span class="folder" aria-hidden="true">' + esc(Array.from(p.name)[0] || '·') + '</span>'
         + '<span class="body"><div class="text">' + esc(p.name) + (p.current ? '<span class="here">电脑上打开的</span>' : '') + '</div>'
         + '<div class="words">' + (live ? live + ' · ' : '') + esc(words.join(' · ')) + '</div></span></button>';
-    }).join('');
+    }).join(''));
     $('projects-empty').hidden = projects.length > 0;
   }
 
@@ -138,7 +140,8 @@
     viewing = id;
     requests = store.get('requests.' + id, []);
     for (const r of requests) known.add(r.id);
-    show('home');
+    homeFirst = true;
+    show('home', 'forward');
     drawHome();
     history.pushState({ project: id }, '');
     refresh();
@@ -148,7 +151,8 @@
     if (!viewing) return;
     viewing = null;
     requests = [];
-    show('projects');
+    if (overviewOpen) { overviewOpen = false; $('overview').classList.remove('open'); $('overview').setAttribute('aria-hidden', 'true'); }
+    show('projects', 'back');
     drawProjects();
     if (!fromHistory) history.back();
     refresh();
@@ -164,26 +168,46 @@
     return '';
   }
 
+  // One conversation per project: oldest first, each request as what you said and the card of its own thread under it, so the
+  // latest is at the bottom by the box, as in a chat. Each turn keeps its request's id (data-id), so a redraw moves nothing.
   function drawHome() {
     const p = projects.find(x => x.id === viewing);
     $('project').textContent = p ? p.name : state && state.projectId === viewing && state.project ? state.project : '项目';
     const queued = store.get('queue', []).filter(q => q.project === viewing);
-    $('list').innerHTML = queued.map(q => '<div class="card"><span class="ring"></span><span class="body"><div class="text">' + esc(q.text)
-        + '</div><div class="words">等电脑上线后发送</div></span></div>').join('')
-      + requests.map(r => '<button class="card' + (known.has(r.id) ? '' : ' new') + '" type="button" data-open="' + esc(r.id) + '">'
+    const atBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 120;
+    const before = $('list').children.length;
+    paint($('list'), requests.slice().reverse().map(r => '<div class="turn" data-id="' + esc(r.id) + '"><div class="me">' + esc(r.text) + '</div>'
+        + '<button class="card tcard" type="button" data-open="' + esc(r.id) + '">'
         + '<span class="ring ' + iconOf(r) + '"></span><span class="body"><div class="text">' + esc(r.text) + '</div>'
         + '<div class="words">' + esc(isLive(r.id) ? '正在做 · ' + r.words : r.words) + '</div>'
-        + (r.total ? '<div class="bar"><b data-pct="' + Math.round(r.done / r.total * 100) + '"></b></div>' : '') + '</span></button>').join('');
-    fill($('list'));
+        + (r.total ? '<div class="bar"><b data-pct="' + Math.round(r.done / r.total * 100) + '"></b></div>' : '') + '</span>' + CHEV + '</button></div>').join('')
+      + queued.map(q => '<div class="turn" data-id="' + esc(q.draft) + '"><div class="me">' + esc(q.text) + '</div><div class="event">等电脑上线后发送</div></div>').join(''));
     for (const r of requests) known.add(r.id);
     $('empty').hidden = Boolean(requests.length || queued.length);
     $('queued').hidden = !queued.length;
     $('queued').textContent = queued.length ? queued.length + ' 条需求等电脑上线后自动发送' : '';
+    if (homeFirst || (atBottom && $('list').children.length > before)) {
+      homeFirst = false;
+      requestAnimationFrame(() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' }));
+    }
+    drawOverview();
+  }
+  let homeFirst = false;
+
+  // Draw only what changed: the same drawing again (most refreshes) touches nothing, so nothing moves and nothing is laid out.
+  const drawn = new WeakMap();
+  function paint(el, html) {
+    if (drawn.get(el) === html) return false;
+    drawn.set(el, html);
+    el.innerHTML = html;
+    fill(el);
+    return true;
   }
 
-  // progress widths are set from script: the page's rules allow no inline styles
+  // progress is a bar scaled from its left edge (a transform: it never moves the layout), set from script since the page's
+  // rules allow no inline styles; set at once, so a redraw carries the old value to the new one (settle.js)
   function fill(root) {
-    for (const el of root.querySelectorAll('[data-pct]')) requestAnimationFrame(() => { el.style.width = el.dataset.pct + '%'; });
+    for (const el of root.querySelectorAll('[data-pct]')) el.style.scale = (Number(el.dataset.pct) / 100) + ' 1';
   }
 
   // ---- sending a request ---------------------------------------------------------------------------------------------------
@@ -243,13 +267,19 @@
   let drawnFor = null;
 
   async function openRequest(id) {
+    const fromOverview = overviewOpen;
     open = id;
     detail = store.get('detail.' + id, { outline: null, work: null });
     drawnFor = null;
     drawDetail();
     $('detail').classList.add('open');
     $('detail').setAttribute('aria-hidden', 'false');
-    history.pushState({ open: id }, '');
+    if (fromOverview) {   // the request takes the overview's place: back from it returns to the project's conversation
+      overviewOpen = false;
+      $('overview').classList.remove('open');
+      $('overview').setAttribute('aria-hidden', 'true');
+      history.replaceState({ open: id }, '');
+    } else history.pushState({ open: id }, '');
     await loadDetail();
   }
 
@@ -302,7 +332,7 @@
       t.textContent = title;
       c.textContent = list.length ? (work ? done + '/' + list.length : list.length + ' 个模块') : '';
     }
-    $('plan-list').innerHTML = list.length ? stepRows(list) : '<li><span class="ring turning"></span><span class="t"><div class="n">正在规划</div></span></li>';
+    paint($('plan-list'), list.length ? stepRows(list) : '<li><span class="ring turning"></span><span class="t"><div class="n">正在规划</div></span></li>');
 
     const stream = $('stream');
     const page = $('detail');
@@ -312,8 +342,7 @@
     const atBottom = page.scrollHeight - page.scrollTop - page.clientHeight < 120;
     const before = stream.children.length;
     drawnFor = open;
-    stream.innerHTML = conversation(r);
-    fill(stream);
+    paint(stream, conversation(r));
     composerFor();
     if (first || (atBottom && stream.children.length > before && $('confirm').hidden)) page.scrollTop = page.scrollHeight;
     drawModule();
@@ -348,8 +377,38 @@
     return m < 1 ? '刚刚' : m < 60 ? m + ' 分钟' : m < 1440 ? Math.round(m / 60) + ' 小时' : Math.round(m / 1440) + ' 天';
   }
 
+  // the project's overview: every request by where it stands; tap one for its thread
+  function drawRequestsOverview() {
+    const row = (r, kind, words, extra = '') => '<li><button class="orow' + extra + '" type="button" data-open="' + esc(r.id) + '">'
+      + '<span class="ring ' + kind + '"></span><span class="t"><div class="n"><b>' + esc(r.text) + '</b></div>'
+      + '<div class="s">' + esc(words) + '</div></span></button></li>';
+    const groups = [['need', '等你处理', []], ['work', '正在做', []], ['done', '已完成', []]];
+    const put = (key, html) => groups.find(g => g[0] === key)[2].push(html);
+    for (const r of requests) {
+      if (r.stage === 'finished' || r.stage === 'applied') put('done', row(r, 'done', r.words, ' is-done'));
+      else if (r.stage === 'outline') put('need', row(r, 'ask', '大纲等你确认'));
+      else if (r.stage === 'working' && !isLive(r.id)) put('need', row(r, '', '停下了 · ' + r.words));
+      else put('work', row(r, 'turning', isLive(r.id) ? '正在做 · ' + r.words : r.words));
+    }
+    return groupsHtml(groups) || '<p class="muted">还没有需求。</p>';
+  }
+
+  function groupsHtml(groups) {
+    let html = '';
+    for (const [key, title, rows] of groups) {
+      if (!rows.length) continue;
+      html += '<section class="ogroup' + (shut.has(key) ? ' shut' : '') + '" data-id="' + key + '"><button class="ghead" type="button" data-group="' + key + '">'
+        + title + ' · ' + rows.length + '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>'
+        + '<div class="ofold"><ul class="orows">' + rows.join('') + '</ul></div></section>';
+    }
+    return html;
+  }
+
+  // one request's overview: every module by where it stands (needs you, working, not started, done); tap one for its page
   function drawOverview() {
     if (!overviewOpen) return;
+    $('overview-title').textContent = open ? '这条需求的模块' : '概览';
+    if (!open) { paint($('overview-body'), drawRequestsOverview()); return; }
     const { outline, work } = detail;
     const live = isLive(open) || Boolean(work && work.live);
     let html = live ? '<button class="ostop" type="button" data-act="stop">停下这条需求</button>' : '';
@@ -371,13 +430,9 @@
     } else if (outline) {
       for (const m of outline.modules) put('todo', row(m, '', m.what, null));
     }
-    for (const [key, title, rows] of groups) {
-      if (!rows.length) continue;
-      html += '<section class="ogroup' + (shut.has(key) ? ' shut' : '') + '"><button class="ghead" type="button" data-group="' + key + '">' + title + ' · ' + rows.length
-        + '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button><ul class="orows">' + rows.join('') + '</ul></section>';
-    }
+    html += groupsHtml(groups);
     if (!groups.some(g => g[2].length)) html += '<p class="muted">大纲出来后，模块会列在这里。</p>';
-    $('overview-body').innerHTML = html;
+    paint($('overview-body'), html);
   }
 
   function conversation(r) {
@@ -452,7 +507,7 @@
   // the module checklist (the pill's card and the progress card in the conversation): done ones struck through, tap one for its page
   function stepRows(list) {
     return list.map(s => '<li class="' + (s.done ? 'is-done' : '') + (s.need ? ' is-need' : '') + '"><button type="button" data-module="' + s.index + '">'
-      + '<span class="ring ' + s.kind + '"></span><span class="t"><div class="n">' + esc(s.name) + '</div>'
+      + '<span class="ring ' + s.kind + '"></span><span class="t"><div class="n"><span>' + esc(s.name) + '</span></div>'
       + (s.done ? '' : '<div class="s">' + esc(s.words) + '</div>') + '</span>' + CHEV + '</button></li>').join('');
   }
 
@@ -496,7 +551,7 @@
     $('module-title').textContent = m.name;
     $('module-count').textContent = (moduleOpen + 1) + '/' + total;
 
-    let html = '<h1 class="mtitle' + (w && w.state === 'done' ? ' struck' : '') + '">' + esc(m.name) + '</h1>'
+    let html = '<h1 class="mtitle' + (w && w.state === 'done' ? ' struck' : '') + '"><span>' + esc(m.name) + '</span></h1>'
       + '<div class="mstate">' + esc(w ? (w.working ? '正在做' : w.words) : '还没开始') + (w && w.round > 1 ? ' · 第 ' + w.round + ' 轮' : '') + '</div>';
     if (w && (w.state === 'accepting' || w.state === 'failed')) {
       html += '<button class="go" type="button" data-go="' + w.index + '">' + (w.state === 'accepting' ? '等你验收，回到主页面处理' : '需要你看一下，回到主页面处理') + CHEV + '</button>';
@@ -520,7 +575,7 @@
         + '<div class="s">' + esc(st.outcome ? OUTCOME[st.outcome] || st.outcome : '正在进行') + (st.at ? ' · ' + when(st.at) : '') + '</div>'
         + (st.summary ? '<p>' + esc(st.summary) + '</p>' : '') + '</span></div></li>').join('') + '</ol></section>';
     }
-    $('module-body').innerHTML = html;
+    paint($('module-body'), html);
   }
 
   function when(seconds) {
@@ -605,6 +660,7 @@
   $('plan-close').addEventListener('click', () => togglePlan(false));
   $('more').addEventListener('click', () => openOverview());
   $('overview-back').addEventListener('click', () => closeOverview(false));
+  $('home-overview').addEventListener('click', () => openOverview());
 
   // ---- confirm sheet -------------------------------------------------------------------------------------------------------
 
@@ -697,7 +753,8 @@
     if (d.open) return openRequest(d.open);
     if (d.group) {
       if (shut.has(d.group)) shut.delete(d.group); else shut.add(d.group);
-      return drawOverview();
+      t.closest('.ogroup').classList.toggle('shut', shut.has(d.group));   // only the fold moves; nothing is drawn again
+      return;
     }
     if (d.module !== undefined) return openModule(Number(d.module));
     if (d.go !== undefined) {   // back to the request's page, at the card that needs the user
@@ -709,7 +766,13 @@
         history.go(-2);
       } else closeModule(false);
       const target = $('card-m' + d.go);
-      if (target) setTimeout(() => target.scrollIntoView({ behavior: 'smooth', block: 'center' }), 380);
+      if (target) {   // once the page is back: bring the card into view, then let it glow once so the eye finds it
+        target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        target.classList.remove('here');
+        void target.offsetWidth;
+        target.classList.add('here');
+        target.addEventListener('animationend', () => target.classList.remove('here'), { once: true });
+      }
       return;
     }
     if (d.act === 'stop') {
@@ -729,6 +792,48 @@
     }
   });
   $('back').addEventListener('click', () => closeRequest(false));
+
+  // ---- swiping back: from the left edge, the page on top follows the finger; let go past a third (or with a flick) and it goes,
+  // otherwise it springs back. Halfway, it is always the finger that decides.
+  let drag = null;
+  const topPage = () => (moduleOpen !== null ? $('module') : overviewOpen ? $('overview') : open ? $('detail') : null);
+  document.addEventListener('touchstart', event => {
+    const page = topPage();
+    const t = event.touches[0];
+    if (!page || event.touches.length !== 1 || t.clientX > 24 || !$('confirm').hidden) return;
+    drag = { page, x: t.clientX, y: t.clientY, at: performance.now(), dx: 0, on: false };
+  }, { passive: true });
+  document.addEventListener('touchmove', event => {
+    if (!drag) return;
+    const t = event.touches[0];
+    const dx = t.clientX - drag.x, dy = t.clientY - drag.y;
+    if (!drag.on) {
+      if (Math.abs(dy) > Math.abs(dx) && Math.abs(dy) > 8) { drag = null; return; }   // a scroll, not a swipe
+      if (dx < 8) return;
+      drag.on = true;
+      drag.page.classList.add('dragging');
+    }
+    drag.dx = Math.max(0, dx);
+    drag.page.style.transform = 'translateX(' + drag.dx + 'px)';
+  }, { passive: true });
+  const letGo = () => {
+    if (!drag) return;
+    const { page, dx, at, on } = drag;
+    drag = null;
+    if (!on) return;
+    const speed = dx / Math.max(1, performance.now() - at);   // px per ms
+    page.classList.remove('dragging');
+    if (dx > page.clientWidth / 3 || speed > 0.5) {
+      page.style.transform = '';   // from where the finger left it, the page goes the rest of the way
+      if (page === $('module')) closeModule(false); else if (page === $('overview')) closeOverview(false); else closeRequest(false);
+    } else {
+      page.style.transition = 'transform var(--motion-base) var(--ease-spring)';   // not far enough: it springs back
+      page.style.transform = '';
+      page.addEventListener('transitionend', () => { page.style.transition = ''; }, { once: true });
+    }
+  };
+  document.addEventListener('touchend', letGo);
+  document.addEventListener('touchcancel', letGo);
   window.addEventListener('popstate', () => {
     if (skipPop) { skipPop = false; return; }
     if (moduleOpen !== null) closeModule(true);
