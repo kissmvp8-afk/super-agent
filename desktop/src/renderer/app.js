@@ -492,6 +492,19 @@
     renderRings();
   }
 
+  // The AI's own little figure pops out of the corner of its card (the comic-style drawer); it acts out its routine while the
+  // pointer rests on the card, and waves from the corner otherwise.
+  function helperFace(p) {
+    const face = el('span', 'helper-face bird');
+    face.style.setProperty('--bird', AI_COLOURS[p.id] || 'var(--muted)');
+    face.append(mascotPicture(p.id) || birdPicture());
+    return face;
+  }
+  ui.list.addEventListener('pointerover', event => { const li = event.target.closest && event.target.closest('.helper'); if (li) li.querySelector('.helper-face')?.classList.add('active'); });
+  ui.list.addEventListener('pointerout', event => {
+    const li = event.target.closest && event.target.closest('.helper');
+    if (li && !li.contains(event.relatedTarget)) li.querySelector('.helper-face')?.classList.remove('active');
+  });
   function renderHelpers() {
     const list = chosen();
     show(ui.connectStep, list.length > 0);
@@ -499,8 +512,9 @@
     show(ui.npmMissing, Boolean(detected) && !detected.npm && detected.providers.some(d => (!d.installed || d.outdated) && npmFor(d.id)));
     ui.list.replaceChildren(...list.map(p => {
       const s = statusOf(p);
-      const li = el('li', 'helper');
+      const li = el('li', 'helper' + (p.ready ? ' ready' : ''));
       li.dataset.id = p.id;
+      li.append(helperFace(p));
       const d = detected && detected.providers.find(x => x.id === p.id);
       if (d && d.version) { li.dataset.version = d.version; li.title = p.name + ' ' + d.version; }
       const blocked = Boolean(detected) && !detected.npm && p.needsNpm !== false;
@@ -1438,7 +1452,7 @@
 
   // ---- the right panel: the progress tree, with the AIs at work drawn as birds on the module they work on ----------------------
   const moduleKind = m => m.done ? 'done' : m.state === 'accepting' ? 'accepting' : m.state === 'failed' ? 'failed' : m.working ? 'working' : 'todo';
-  const AI_COLOURS = { claude: '#d97757', codex: '#10a37f', antigravity: '#4285f4', deepseek: '#7c5cff' };
+  const AI_COLOURS = { claude: '#d97757', codex: '#10a37f', antigravity: '#4285f4', deepseek: '#7c5cff', kimi: '#5b6b8a', grok: '#5a554e', glm: '#2e6fd8' };
   const SVG = 'http://www.w3.org/2000/svg';
   function birdPicture() {
     const pic = document.createElementNS(SVG, 'svg');
@@ -1461,66 +1475,9 @@
     add('line', { x1: '17', y1: '20', x2: '18', y2: '23.5', class: 'bird-leg' });
     return pic;
   }
-  // Claude, ChatGPT (Codex) and Antigravity (Gemini) get a little cartoon figure of their own, drawn here in our own simple style:
-  // a blocky critter for Claude, a round little dot for ChatGPT, a four-pointed star for Gemini. While one works it acts out a
-  // 12-second routine (water.css): Claude types, thinks, sips some tea and stretches; the dot looks through a magnifier, ticks
-  // a clipboard and cheers; the star reads, waves a wand and spins. The other AIs keep the bird.
-  const MASCOT_LOOP = 12;   // seconds; every animation inside divides it
-  const KEYS = [8, 12, 16, 20, 24, 28, 32, 36].map(x => '<rect x="' + x + '" y="28.6" width="2.6" height="1.4" rx=".3" class="m-key"/>').join('');
-  const MASCOTS = {
-    claude: '<g class="m-all">'
-      + '<rect x="16" y="21" width="2.4" height="6" rx=".5" class="m-body"/><rect x="20.3" y="21" width="2.4" height="6" rx=".5" class="m-body"/>'
-      + '<rect x="25.3" y="21" width="2.4" height="6" rx=".5" class="m-body"/><rect x="29.6" y="21" width="2.4" height="6" rx=".5" class="m-body"/>'
-      + '<rect x="14" y="8" width="20" height="14" rx="2" class="m-body"/>'
-      + '<g class="m-eyes"><rect x="18.6" y="12" width="2" height="3.8" rx=".6" class="m-eye"/><rect x="27.4" y="12" width="2" height="3.8" rx=".6" class="m-eye"/></g>'
-      + '<g class="act-idle"><rect x="10.5" y="13" width="3.5" height="4" rx=".6" class="m-body"/><rect x="34" y="13" width="3.5" height="4" rx=".6" class="m-body"/></g>'
-      + '<g class="act act-a"><rect x="5" y="27.5" width="38" height="5.5" rx="1.2" class="m-kbd"/>' + KEYS
-      + '<rect x="11" y="18" width="3.5" height="5" rx=".6" class="m-body tap-l"/><rect x="33.5" y="18" width="3.5" height="5" rx=".6" class="m-body tap-r"/></g>'
-      + '<g class="act act-b"><rect x="10.5" y="13" width="3.5" height="4" rx=".6" class="m-body"/><rect x="34" y="13" width="3.5" height="4" rx=".6" class="m-body"/>'
-      + '<circle cx="37" cy="7" r="1" class="m-bubble"/><circle cx="39.5" cy="4.6" r="1.4" class="m-bubble"/>'
-      + '<rect x="35" y="-6" width="13" height="8" rx="4" class="m-bubble"/>'
-      + '<circle cx="38.3" cy="-2" r=".9" class="m-dots d1"/><circle cx="41.5" cy="-2" r=".9" class="m-dots d2"/><circle cx="44.7" cy="-2" r=".9" class="m-dots d3"/></g>'
-      + '<g class="act act-c"><rect x="10.5" y="13" width="3.5" height="4" rx=".6" class="m-body"/><rect x="33" y="10" width="4" height="3.5" rx=".6" class="m-body"/>'
-      + '<path d="M36.5 7.5 h6 l-.8 6.5 h-4.4 z" class="m-cup"/><path d="M42.3 9 q2.2 .3 1.6 2.4 q-.4 1 -1.9 1" class="m-cup-h"/>'
-      + '<path d="M38.6 5.5 q-1 -1.5 0 -3 q1 -1.5 0 -3" class="m-steam s1"/><path d="M40.8 5.5 q-1 -1.5 0 -3 q1 -1.5 0 -3" class="m-steam s2"/></g>'
-      + '<g class="act act-d"><rect x="10" y="1" width="3.5" height="8" rx=".6" class="m-body"/><rect x="34.5" y="1" width="3.5" height="8" rx=".6" class="m-body"/></g>'
-      + '</g>',
-    codex: '<g class="m-all">'
-      + '<ellipse cx="19.5" cy="29" rx="3" ry="1.8" class="m-foot"/><ellipse cx="28.5" cy="29" rx="3" ry="1.8" class="m-foot"/>'
-      + '<circle cx="24" cy="17" r="11" class="m-body"/><circle cx="19.5" cy="11.5" r="2.6" class="m-shine"/>'
-      + '<g class="m-eyes-round"><circle cx="20" cy="16" r="2.6" class="m-white"/><circle cx="28" cy="16" r="2.6" class="m-white"/>'
-      + '<g class="m-pupils"><circle cx="20.4" cy="16.4" r="1.3" class="m-eye"/><circle cx="28.4" cy="16.4" r="1.3" class="m-eye"/></g></g>'
-      + '<g class="act act-c m-eyes-happy"><path d="M17.6 17 q2.4 -3 4.8 0" class="m-arc"/><path d="M25.6 17 q2.4 -3 4.8 0" class="m-arc"/>'
-      + '<path d="M21 21.5 q3 2.6 6 0" class="m-arc"/></g>'
-      + '<g class="act act-a"><g class="m-glass"><circle cx="34" cy="20" r="4.6" class="m-lens"/><path d="M37.3 23.3 l4.2 4.2" class="m-handle"/></g></g>'
-      + '<g class="act act-b"><rect x="3" y="15" width="11" height="14" rx="1.2" class="m-board"/><rect x="6" y="13.8" width="5" height="2.4" rx=".6" class="m-clip"/>'
-      + '<path d="M5 19.5 l1.2 1.2 l2.2 -2.4" class="m-tick t1"/><path d="M5 23.5 l1.2 1.2 l2.2 -2.4" class="m-tick t2"/><path d="M5 27.3 l1.2 1.2 l2.2 -2.4" class="m-tick t3"/>'
-      + '<path d="M9.5 20 h3 M9.5 24 h3 M9.5 27.8 h3" class="m-line"/><path d="M13 26 l3 -6 l1.4 .7 l-3 6 z" class="m-pencil"/></g>'
-      + '</g>',
-    antigravity: '<g class="m-all"><g class="m-spin">'
-      + '<path d="M24 1 C25.6 11 27.5 13.4 39 16 C27.5 18.6 25.6 21 24 31 C22.4 21 20.5 18.6 9 16 C20.5 13.4 22.4 11 24 1 Z" class="m-body"/>'
-      + '<g class="m-face"><circle cx="21.6" cy="15" r="1.25" class="m-eye"/><circle cx="26.4" cy="15" r="1.25" class="m-eye"/>'
-      + '<path d="M22.2 18.2 q1.8 1.6 3.6 0" class="m-arc"/></g></g>'
-      + '<g class="act act-a"><path d="M14 26 q5 -2.4 10 0 v6 q-5 -2.4 -10 0 z" class="m-page"/><path d="M24 26 q5 -2.4 10 0 v6 q-5 -2.4 -10 0 z" class="m-page"/>'
-      + '<path d="M16 28 q3 -1.2 6 0 M26 28 q3 -1.2 6 0" class="m-text"/></g>'
-      + '<g class="act act-b"><path d="M34 24 l8 -12" class="m-wand"/>'
-      + '<path d="M42 8 C42.4 10.6 43 11.2 45.6 11.6 C43 12 42.4 12.6 42 15.2 C41.6 12.6 41 12 38.4 11.6 C41 11.2 41.6 10.6 42 8 Z" class="m-tip"/>'
-      + '<circle cx="46" cy="5" r="1" class="m-spark s1"/><circle cx="37" cy="5" r=".8" class="m-spark s2"/><circle cx="47" cy="16" r=".8" class="m-spark s3"/></g>'
-      + '<g class="act act-c"><path d="M6 6 C6.3 7.7 6.7 8.1 8.4 8.4 C6.7 8.7 6.3 9.1 6 10.8 C5.7 9.1 5.3 8.7 3.6 8.4 C5.3 8.1 5.7 7.7 6 6 Z" class="m-body m-twinkle w1"/>'
-      + '<path d="M42 22 C42.3 23.7 42.7 24.1 44.4 24.4 C42.7 24.7 42.3 25.1 42 26.8 C41.7 25.1 41.3 24.7 39.6 24.4 C41.3 24.1 41.7 23.7 42 22 Z" class="m-body m-twinkle w2"/></g>'
-      + '</g>',
-  };
-  function mascotPicture(provider) {
-    if (!MASCOTS[provider]) return null;
-    const pic = document.createElementNS(SVG, 'svg');
-    pic.setAttribute('viewBox', '0 -7 48 41');
-    pic.setAttribute('class', 'bird-pic mascot mascot-' + provider);
-    pic.setAttribute('aria-hidden', 'true');
-    pic.innerHTML = MASCOTS[provider];   // constant markup written here, never anything from outside
-    // The routine follows the wall clock, so redrawing the tree every few seconds never restarts it from the first act.
-    pic.style.setProperty('--phase', -((Date.now() / 1000) % MASCOT_LOOP).toFixed(2) + 's');
-    return pic;
-  }
+  // Claude, ChatGPT (Codex) and Antigravity (Gemini) are drawn as little pixel figures that act out a routine while they work
+  // (mascots.js); the other AIs keep the bird.
+  const mascotPicture = provider => window.Mascots.picture(provider);
   function bird(job, doing, active) {
     const b = el('span', 'bird' + (active ? ' active' : ''));
     b.dataset.ai = job.provider;

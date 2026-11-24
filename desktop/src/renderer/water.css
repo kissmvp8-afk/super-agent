@@ -286,111 +286,100 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
    in the conversation is meant to give way. */
 .outline > *, .work > *, .drawer > *, .side > *, .chat > :not(.messages), .decisions > *, .permits-body > * { flex-shrink: 0; }
 
-/* ---- the AIs at work: cartoon figures for Claude, ChatGPT and Gemini (other AIs keep the bird) ----
-   While one works it acts out a 12 s routine in four acts (a b c d); each prop group fades in for its act. Every animation
-   lasts a divisor of 12 s and starts at --phase (set from the clock in app.js), so redrawing the tree never restarts it. */
-.mascot { width: 56px; height: 48px; overflow: visible; }
-.mascot * { transform-box: fill-box; transform-origin: center; }
-.mascot .m-body { fill: var(--bird); }
-.mascot .m-eye { fill: #2b2926; }
-.mascot .m-white { fill: #fff; }
-.mascot .m-shine { fill: rgba(255, 255, 255, .35); }
-.mascot .m-foot { fill: color-mix(in srgb, var(--bird) 70%, #000); }
-.mascot .m-arc { fill: none; stroke: #2b2926; stroke-width: 1.4; stroke-linecap: round; }
-.mascot .m-kbd { fill: #3d3934; } .mascot .m-key { fill: #a9a196; }
-.mascot .m-bubble { fill: var(--panel); stroke: var(--muted); stroke-width: .7; }
-.mascot .m-dots { fill: var(--muted); }
-.mascot .m-cup { fill: #f4efe6; stroke: #9a9083; stroke-width: .7; } .mascot .m-cup-h { fill: none; stroke: #9a9083; stroke-width: .8; }
-.mascot .m-steam { fill: none; stroke: var(--muted); stroke-width: .8; stroke-linecap: round; opacity: .6; }
-.mascot .m-lens { fill: rgba(255, 255, 255, .45); stroke: #5b5550; stroke-width: 1.4; } .mascot .m-handle { stroke: #5b5550; stroke-width: 2.2; stroke-linecap: round; }
-.mascot .m-board { fill: #f4efe6; stroke: #9a9083; stroke-width: .7; } .mascot .m-clip { fill: #8a8178; }
-.mascot .m-tick { fill: none; stroke: var(--ok); stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
-.mascot .m-line { stroke: #b8afa3; stroke-width: .9; stroke-linecap: round; }
-.mascot .m-pencil { fill: #e2b04a; }
-.mascot .m-page { fill: #f6f2ea; stroke: #a59b8e; stroke-width: .6; } .mascot .m-text { fill: none; stroke: #b8afa3; stroke-width: .7; }
-.mascot .m-wand { stroke: #6b625a; stroke-width: 1.6; stroke-linecap: round; } .mascot .m-tip { fill: #f2c14e; }
-.mascot .m-spark { fill: #f2c14e; }
-.mascot .m-leg-a, .mascot .m-leg-b, .mascot .m-steam { transform-origin: bottom; }
+/* ---- the AIs at work: pixel figures for Claude, ChatGPT and Gemini (mascots.js; other AIs keep the bird) ---- */
+.mascot.pixel { width: 48px; height: 36px; overflow: visible; image-rendering: pixelated; }
+.mascot .frames { opacity: 0; }
+.bird.active .mascot .frames { opacity: 1; }
+.bird.active .mascot .idle { opacity: 0; }
+.bird.active .mascot.pixel { animation: none; }
+.mascot .px-b { fill: var(--bird); }
+.mascot .px-d { fill: color-mix(in srgb, var(--bird) 72%, #000); }
+.mascot .px-l { fill: color-mix(in srgb, var(--bird) 55%, #fff); }
+.mascot .px-e { fill: #1f1d1a; }
+.mascot .px-white { fill: #fff; }
+.mascot .px-k { fill: #4a453f; }
+.mascot .px-kl { fill: #b8afa3; }
+.mascot .px-w { fill: #f4efe6; }
+.mascot .px-s { fill: #a39e95; }
+.mascot .px-y { fill: #f2c14e; }
+.mascot .px-g { fill: #4f9a62; }
+.mascot .px-r { fill: #8a6a4a; }
+@media (prefers-color-scheme: dark) { .mascot .px-k { fill: #6b645b; } .mascot .px-s { fill: #8d877d; } }
 
-/* waiting: a calm pose, no props */
-.mascot .act { opacity: 0; }
-.mascot .m-eyes-round { opacity: 1; }
+/* ===================================================================================================================
+   The AI 助手 drawer, pixel-comic style (2026-11-24): like an old game screen. Square ink outlines with notched pixel
+   corners, hard offset shadows, caption boxes for the steps, pixel speech bubbles for the status, and each AI's own pixel
+   figure in a little frame on its card (it plays its routine while the pointer rests on the card). Same warm colours.
+   =================================================================================================================== */
+#helpers { --ink: #2b2926; --paper: #fffdf8; --caption: #fbe7a6; --px: 3px;
+  --notch: polygon(0 var(--px), var(--px) var(--px), var(--px) 0, calc(100% - var(--px)) 0, calc(100% - var(--px)) var(--px), 100% var(--px),
+    100% calc(100% - var(--px)), calc(100% - var(--px)) calc(100% - var(--px)), calc(100% - var(--px)) 100%, var(--px) 100%, var(--px) calc(100% - var(--px)), 0 calc(100% - var(--px)));
+  --pixel-font: ui-monospace, "SF Mono", Menlo, Consolas, "PingFang SC", monospace;
+  background-color: var(--paper);
+  background-image: linear-gradient(color-mix(in srgb, var(--ink) 5%, transparent) 1px, transparent 1px),
+    linear-gradient(90deg, color-mix(in srgb, var(--ink) 5%, transparent) 1px, transparent 1px);
+  background-size: 12px 12px; border-left: 4px solid var(--ink); border-radius: 0; }
+@media (prefers-color-scheme: dark) { #helpers { --ink: #ece7de; --paper: #23211e; --caption: #5a4a1e; } }
 
-/* working: the acts (a 0–44 %, b 46–61 %, c 63–79 %, d 81–90 %, then a again) */
-.bird.active .mascot .act-idle { opacity: 0; }
-.bird.active .mascot .act-a { animation: act-a 12s linear infinite; }
-.bird.active .mascot .act-b { animation: act-b 12s linear infinite; }
-.bird.active .mascot .act-c { animation: act-c 12s linear infinite; }
-.bird.active .mascot .act-d { animation: act-d 12s linear infinite; }
-@keyframes act-a { 0%, 44% { opacity: 1; } 45.5%, 90.5% { opacity: 0; } 92%, 100% { opacity: 1; } }
-@keyframes act-b { 0%, 44.5% { opacity: 0; } 46%, 61% { opacity: 1; } 62.5%, 100% { opacity: 0; } }
-@keyframes act-c { 0%, 62% { opacity: 0; } 63.5%, 79% { opacity: 1; } 80.5%, 100% { opacity: 0; } }
-@keyframes act-d { 0%, 79.5% { opacity: 0; } 81%, 90% { opacity: 1; } 91.5%, 100% { opacity: 0; } }
+/* a pixel panel: square, notched corners, an inked edge drawn inside, a hard shadow block */
+#helpers .helper, #helpers .choice, #helpers .custom-role, #helpers .public-role, #helpers .team-draft, #helpers .primary, #helpers .secondary,
+#helpers .step h3, #helpers .drawer-head h2 {
+  border: 0; border-radius: 0; clip-path: var(--notch); box-shadow: inset 0 0 0 var(--px) var(--ink); }
+/* the shadow block sits behind, offset, so a filter (not box-shadow, which clip-path would cut) draws it */
+#helpers .helper, #helpers .choice, #helpers .primary, #helpers .secondary, #helpers .step h3, #helpers .drawer-head h2 {
+  filter: drop-shadow(var(--px) var(--px) 0 var(--ink)); clip-path: none;
+  border-image: none; }
+#helpers .helper, #helpers .choice, #helpers .primary, #helpers .secondary, #helpers .step h3, #helpers .drawer-head h2 { box-shadow: inset 0 0 0 var(--px) var(--ink); }
 
-/* Claude: types (the hands tap), thinks (eyes up, a bubble of dots), sips tea (eyes closed, steam), stretches (a little hop) */
-.bird.active .mascot-claude .tap-l { animation: tap .4s var(--ease-flow) infinite alternate; }
-.bird.active .mascot-claude .tap-r { animation: tap .4s var(--ease-flow) infinite alternate-reverse; }
-@keyframes tap { from { transform: translateY(0); } to { transform: translateY(1.8px); } }
-.bird.active .mascot-claude .m-eyes { animation: claude-eyes 12s linear infinite; }
-@keyframes claude-eyes { 0%, 18% { transform: none; } 19% { transform: scaleY(.15); } 20%, 45% { transform: none; }
-  47%, 61% { transform: translate(1.5px, -2px); } 63%, 79% { transform: translateY(1px) scaleY(.25); } 81%, 100% { transform: none; } }
-.bird.active .mascot-claude .m-dots { animation: dot-wave 1.2s var(--ease-flow) infinite; }
-.bird.active .mascot-claude .m-dots.d2 { animation-name: dot-wave-2; } .bird.active .mascot-claude .m-dots.d3 { animation-name: dot-wave-3; }
-@keyframes dot-wave { 0%, 30%, 100% { opacity: .35; } 15% { opacity: 1; } }
-@keyframes dot-wave-2 { 0%, 30%, 60%, 100% { opacity: .35; } 45% { opacity: 1; } }
-@keyframes dot-wave-3 { 0%, 60%, 90%, 100% { opacity: .35; } 75% { opacity: 1; } }
-.bird.active .mascot-claude .m-steam { animation: steam 2s var(--ease-flow) infinite; }
-.bird.active .mascot-claude .m-steam.s2 { animation-name: steam-2; }
-@keyframes steam { 0% { opacity: 0; transform: translateY(2px); } 40% { opacity: .7; } 100% { opacity: 0; transform: translateY(-3px); } }
-@keyframes steam-2 { 0%, 30% { opacity: 0; transform: translateY(2px); } 70% { opacity: .7; } 100% { opacity: 0; transform: translateY(-3px); } }
-.bird.active .mascot-claude .m-all { animation: claude-body 12s var(--ease-flow) infinite; }
-@keyframes claude-body { 0%, 81% { transform: none; } 83.5% { transform: translateY(-2.5px) scaleY(1.04); } 86% { transform: none; }
-  88% { transform: translateY(-2px); } 90%, 100% { transform: none; } }
+/* the title: a pixel speech bubble */
+#helpers .drawer-head h2 { position: relative; display: inline-block; padding: 7px 16px 8px; font: 800 19px/1.3 var(--pixel-font); letter-spacing: 2px;
+  background: var(--panel); }
+#helpers .drawer-head h2::after { content: ''; position: absolute; left: 18px; bottom: -9px; width: 12px; height: 9px; background: var(--ink);
+  clip-path: polygon(0 0, 100% 0, 0 100%); }
+#helpers .drawer-head .link { font: 700 var(--fs-s) var(--pixel-font); color: var(--ink); }
 
-/* ChatGPT: looks through a magnifier (it sweeps, the eyes follow), ticks a clipboard, then cheers with a bounce */
-.bird.active .mascot-codex .m-glass { animation: sweep 2s var(--ease-flow) infinite alternate; }
-@keyframes sweep { from { transform: translate(-9px, -3px) rotate(-8deg); } to { transform: translate(0, 0) rotate(6deg); } }
-.bird.active .mascot-codex .m-pupils { animation: codex-look 12s linear infinite; }
-@keyframes codex-look { 0% { transform: translateX(-1px); } 8.3% { transform: translateX(1px); } 16.7% { transform: translateX(-1px); }
-  25% { transform: translateX(1px); } 33.3% { transform: translateX(-1px); } 41.7% { transform: translateX(1px); }
-  46%, 61% { transform: translate(-1.6px, 1px); } 63%, 100% { transform: none; } }
-.bird.active .mascot-codex .m-eyes-round { animation: codex-round 12s linear infinite; }
-@keyframes codex-round { 0%, 62% { opacity: 1; } 63.5%, 79% { opacity: 0; } 80.5%, 100% { opacity: 1; } }
-.bird.active .mascot-codex .m-tick { stroke-dasharray: 8; animation: tick 12s linear infinite; }
-.bird.active .mascot-codex .m-tick.t2 { animation-name: tick-2; } .bird.active .mascot-codex .m-tick.t3 { animation-name: tick-3; }
-@keyframes tick { 0%, 48% { stroke-dashoffset: 8; } 51%, 100% { stroke-dashoffset: 0; } }
-@keyframes tick-2 { 0%, 53% { stroke-dashoffset: 8; } 56%, 100% { stroke-dashoffset: 0; } }
-@keyframes tick-3 { 0%, 58% { stroke-dashoffset: 8; } 61%, 100% { stroke-dashoffset: 0; } }
-.bird.active .mascot-codex .m-pencil { animation: scribble .4s var(--ease-flow) infinite alternate; }
-@keyframes scribble { from { transform: translate(0, 0) rotate(-6deg); } to { transform: translate(-1.2px, 1px) rotate(6deg); } }
-.bird.active .mascot-codex .m-all { animation: codex-body 12s var(--ease-flow) infinite; }
-@keyframes codex-body { 0%, 64% { transform: none; } 66.5% { transform: translateY(-3px) scale(1.03, .97); } 69% { transform: none; }
-  71.5% { transform: translateY(-3px) scale(1.03, .97); } 74%, 100% { transform: none; } }
+/* each step: a caption box */
+#helpers .step { border-bottom: 0; padding: 18px 0 8px; }
+#helpers .step h3 { align-self: flex-start; padding: 4px 12px; font: 800 14px/1.4 var(--pixel-font); letter-spacing: 1px; color: #2b2926; background: var(--caption); }
+@media (prefers-color-scheme: dark) { #helpers .step h3 { color: var(--ink); } }
+#helpers .step > .muted { font-size: var(--fs-s); }
 
-/* Gemini: reads a book (eyes down, a gentle sway), waves a wand (sparks), spins round once with twinkles */
-.bird.active .mascot-antigravity .m-face { animation: star-face 12s linear infinite; }
-@keyframes star-face { 0%, 44% { transform: translateY(1.2px); } 46%, 100% { transform: none; } }
-.bird.active .mascot-antigravity .m-spin { animation: star-spin 12s var(--ease-flow) infinite; }
-@keyframes star-spin { 0% { transform: rotate(-4deg); } 8.3% { transform: rotate(4deg); } 16.7% { transform: rotate(-4deg); }
-  25% { transform: rotate(4deg); } 33.3% { transform: rotate(-4deg); } 44% { transform: none; }
-  63% { transform: rotate(0); } 75% { transform: rotate(360deg); } 79%, 100% { transform: rotate(360deg); } }
-.bird.active .mascot-antigravity .m-wand, .bird.active .mascot-antigravity .m-tip { transform-origin: 34px 24px; transform-box: view-box;
-  animation: wave .6s var(--ease-flow) infinite alternate; }
-@keyframes wave { from { transform: rotate(-14deg); } to { transform: rotate(10deg); } }
-.bird.active .mascot-antigravity .m-spark { animation: spark 1.2s var(--ease-out) infinite; }
-.bird.active .mascot-antigravity .m-spark.s2 { animation-name: spark-2; } .bird.active .mascot-antigravity .m-spark.s3 { animation-name: spark-3; }
-@keyframes spark { 0% { opacity: 0; transform: scale(.2); } 30% { opacity: 1; transform: scale(1.4); } 60%, 100% { opacity: 0; transform: scale(.4); } }
-@keyframes spark-2 { 0%, 30% { opacity: 0; transform: scale(.2); } 60% { opacity: 1; transform: scale(1.4); } 90%, 100% { opacity: 0; transform: scale(.4); } }
-@keyframes spark-3 { 0%, 50% { opacity: 0; transform: scale(.2); } 80% { opacity: 1; transform: scale(1.4); } 100% { opacity: 0; } }
-.bird.active .mascot-antigravity .m-twinkle { animation: twinkle 1.2s var(--ease-flow) infinite; }
-.bird.active .mascot-antigravity .m-twinkle.w2 { animation-name: twinkle-2; }
-@keyframes twinkle { 50% { opacity: .2; transform: scale(.5); } }
-@keyframes twinkle-2 { 0%, 100% { opacity: .2; transform: scale(.5); } 50% { opacity: 1; transform: none; } }
+/* buttons: pressed in steps, like a game */
+#helpers .primary, #helpers .secondary { padding: 7px 14px; font: 700 13px/1.3 var(--pixel-font); letter-spacing: .5px;
+  transition: transform 80ms steps(2), filter 80ms steps(2); }
+#helpers .secondary { background: var(--panel); color: var(--ink); }
+#helpers .primary { background: var(--accent); }
+#helpers .primary:hover:not(:disabled), #helpers .secondary:hover:not(:disabled) { transform: translate(-1px, -1px); filter: drop-shadow(4px 4px 0 var(--ink)); }
+#helpers .primary:active:not(:disabled), #helpers .secondary:active:not(:disabled) { transform: translate(var(--px), var(--px)); filter: none; }
+#helpers .primary:disabled, #helpers .secondary:disabled { filter: none; opacity: .45; }
 
-/* the routine runs on the clock, not from when the picture was drawn */
-.bird.active .mascot, .bird.active .mascot * { animation-delay: var(--phase, 0s) !important; }
-.bird.active .mascot-claude, .bird.active .mascot-codex, .bird.active .mascot-antigravity { animation: none; }
-@media (prefers-reduced-motion: reduce) {
-  .bird.active .mascot, .bird.active .mascot * { animation: none !important; }
-  .bird.active .mascot .act-a { opacity: 1; }
-}
+/* ① the AIs you have: game cartridges */
+#helpers .choice { background: var(--panel); padding: 10px 12px; }
+#helpers .choice .name { font-family: var(--pixel-font); }
+#helpers .choice:hover { transform: translateY(-2px); }
+#helpers .choice.on { background: color-mix(in srgb, var(--caption) 75%, var(--panel)); }
+
+/* ② each AI: a panel with its pixel figure in a little frame */
+#helpers .helper-list { gap: 18px; margin-top: 14px; }
+#helpers .helper { position: relative; padding: 16px 18px 16px 86px; background: var(--panel); transition: transform var(--motion-base) steps(3); }
+#helpers .helper:hover { transform: translateY(-2px); }
+#helpers .helper .name { font: 800 16px/1.4 var(--pixel-font); letter-spacing: .5px; }
+#helpers .helper-face { position: absolute; left: 14px; top: 16px; width: 60px; height: 52px; display: grid; place-items: center;
+  background: color-mix(in srgb, var(--bird) 14%, var(--paper)); box-shadow: inset 0 0 0 var(--px) var(--ink); clip-path: var(--notch); }
+#helpers .helper-face .bird-pic { width: 48px; height: 36px; }
+#helpers .helper-face:not(.active) { opacity: 1; }
+#helpers .helper:not(.ready) .helper-face .bird-pic { filter: grayscale(.6); opacity: .75; }
+
+/* the status: a pixel speech bubble */
+#helpers .pill { position: relative; font: 800 12px/1.4 var(--pixel-font); border: 0; border-radius: 0; padding: 3px 10px;
+  background: var(--panel); box-shadow: inset 0 0 0 2px currentColor; clip-path: polygon(0 2px, 2px 2px, 2px 0, calc(100% - 2px) 0, calc(100% - 2px) 2px, 100% 2px,
+    100% calc(100% - 2px), calc(100% - 2px) calc(100% - 2px), calc(100% - 2px) 100%, 2px 100%, 2px calc(100% - 2px), 0 calc(100% - 2px)); }
+#helpers .pill.ok { background: color-mix(in srgb, var(--ok) 14%, var(--panel)); }
+#helpers .pill.ok::before { content: '✓ '; }
+
+/* the quota meters, the terminal and the inputs, inked */
+#helpers .meter-bar { height: 9px; border: 0; border-radius: 0; box-shadow: inset 0 0 0 2px var(--ink); background: var(--paper); padding: 2px; }
+#helpers .meter-fill { border-radius: 0; background-image: repeating-linear-gradient(90deg, transparent 0 5px, color-mix(in srgb, var(--paper) 55%, transparent) 5px 6px); }
+#helpers .terminal { border-radius: 0; box-shadow: inset 0 0 0 var(--px) var(--ink), 5px 5px 0 var(--ink); }
+#helpers .role-list select, #helpers .plan-role select, #helpers .key-row input, #helpers textarea { border: 2px solid var(--ink); border-radius: 0; }
+#helpers .custom-role, #helpers .public-role, #helpers .team-draft { background: var(--panel); }
