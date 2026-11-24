@@ -546,8 +546,11 @@ read answer
     await person.getByRole('button', { name: '不通过' }).click();
     await person.locator('input').waitFor();
     await person.locator('input').fill('打开以后金额少了一位');
+    const checksBefore = await page.evaluate(() => (document.getElementById('module-detail').textContent.match(/检查通过/g) || []).length);
     await person.getByRole('button', { name: '不通过' }).click();   // back to writing with the user's reason, then checked again
     await detail.getByText(/第 2 轮|第 1 轮 · 写代码（Claude · Opus · 思考强度 高）/).first().waitFor();
+    // Wait for the new check to finish: the old "等你验收" line can still be on screen for a moment right after 不通过.
+    await page.waitForFunction(n => (document.getElementById('module-detail').textContent.match(/检查通过/g) || []).length > n, checksBefore);
     await page.getByText('模块 3「导出 Excel」等你验收，请在下面验收。').waitFor();
     await detail.locator('li[data-criterion="1"]').getByRole('button', { name: '通过', exact: true }).click();
     await page.getByText('✓ 全部 3 个模块都验收通过了。').waitFor();
