@@ -205,10 +205,19 @@ read answer
       };
     });
     const page = await app.firstWindow();
+    if (process.env.SUPER_AGENT_E2E_DARK) await page.emulateMedia({ colorScheme: 'dark' });   // the same walk-through in dark mode
     page.on('console', message => consoleLines.push(message.type() + ': ' + message.text()));
     page.on('pageerror', error => consoleLines.push('pageerror: ' + error.message));
     await page.setViewportSize({ width: 1120, height: 760 });
-    const shot = async name => { if (shots) { await page.waitForTimeout(700); await page.screenshot({ path: path.join(shots, name) }); } };   // let the motion settle first
+    // Nothing on screen may be squeezed shorter than its own content (a card cut off and overlapping the next one).
+    const notClipped = async where => {
+      const clipped = await page.evaluate(() => [...document.querySelectorAll('.card, .hint, .message, .composer, .decision-link, .helper, .permit, .project-item, .branch, .step, .outline-bar, .work-status')]
+        .filter(e => e.offsetParent !== null && !e.closest('[hidden]'))
+        .filter(e => { const o = getComputedStyle(e).overflowY; return o !== 'auto' && o !== 'scroll' && e.scrollHeight > e.clientHeight + 2; })
+        .map(e => (e.id ? '#' + e.id : '.' + [...e.classList].join('.')) + ' ' + e.clientHeight + '<' + e.scrollHeight));
+      assert.deepEqual(clipped, [], 'squeezed shorter than its content at ' + where);
+    };
+    const shot = async name => { await notClipped(name); if (shots) { await page.waitForTimeout(700); await page.screenshot({ path: path.join(shots, name) }); } };   // let the motion settle first
 
     // 1. First start: one friendly step.
     await page.getByText('你好，想做点什么？').waitFor();
@@ -374,6 +383,8 @@ read answer
     await page.getByRole('button', { name: '换几家' }).click();
     await page.locator('.critic-choice[data-id="claude"] input').check();
     await page.getByRole('button', { name: '开始挑毛病（2 家）' }).click();
+    await page.locator('#outline-running').waitFor();
+    await notClipped('second opinions running');
     // All opinions in one list, one line each, with a small tag for the AI that said it.
     const codexSays = page.locator('.critique .suggestion[data-provider="codex"]');
     const claudeSays = page.locator('.critique .suggestion[data-provider="claude"]');

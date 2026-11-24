@@ -492,6 +492,19 @@
     renderRings();
   }
 
+  // The AI's own little figure, seen from the front, sits in the corner of its card (the pixel-comic drawer); it blinks and
+  // waves while the pointer rests on the card.
+  function helperFace(p) {
+    const face = el('span', 'helper-face bird');
+    face.style.setProperty('--bird', AI_COLOURS[p.id] || 'var(--muted)');
+    face.append(window.Mascots.picture(p.id, 'front') || birdPicture());
+    return face;
+  }
+  ui.list.addEventListener('pointerover', event => { const li = event.target.closest && event.target.closest('.helper'); if (li) li.querySelector('.helper-face')?.classList.add('active'); });
+  ui.list.addEventListener('pointerout', event => {
+    const li = event.target.closest && event.target.closest('.helper');
+    if (li && !li.contains(event.relatedTarget)) li.querySelector('.helper-face')?.classList.remove('active');
+  });
   function renderHelpers() {
     const list = chosen();
     show(ui.connectStep, list.length > 0);
@@ -499,8 +512,9 @@
     show(ui.npmMissing, Boolean(detected) && !detected.npm && detected.providers.some(d => (!d.installed || d.outdated) && npmFor(d.id)));
     ui.list.replaceChildren(...list.map(p => {
       const s = statusOf(p);
-      const li = el('li', 'helper');
+      const li = el('li', 'helper' + (p.ready ? ' ready' : ''));
       li.dataset.id = p.id;
+      li.append(helperFace(p));
       const d = detected && detected.providers.find(x => x.id === p.id);
       if (d && d.version) { li.dataset.version = d.version; li.title = p.name + ' ' + d.version; }
       const blocked = Boolean(detected) && !detected.npm && p.needsNpm !== false;
@@ -1438,7 +1452,7 @@
 
   // ---- the right panel: the progress tree, with the AIs at work drawn as birds on the module they work on ----------------------
   const moduleKind = m => m.done ? 'done' : m.state === 'accepting' ? 'accepting' : m.state === 'failed' ? 'failed' : m.working ? 'working' : 'todo';
-  const AI_COLOURS = { claude: '#d97757', codex: '#10a37f', antigravity: '#4285f4', deepseek: '#7c5cff' };
+  const AI_COLOURS = { claude: '#d97757', codex: '#10a37f', antigravity: '#4285f4', deepseek: '#7c5cff', kimi: '#5b6b8a', grok: '#5a554e', glm: '#2e6fd8' };
   const SVG = 'http://www.w3.org/2000/svg';
   function birdPicture() {
     const pic = document.createElementNS(SVG, 'svg');
@@ -1461,13 +1475,16 @@
     add('line', { x1: '17', y1: '20', x2: '18', y2: '23.5', class: 'bird-leg' });
     return pic;
   }
+  // Claude, ChatGPT (Codex) and Antigravity (Gemini) are drawn as little pixel figures that act out a routine while they work
+  // (mascots.js); the other AIs keep the bird.
+  const mascotPicture = provider => window.Mascots.picture(provider);
   function bird(job, doing, active) {
     const b = el('span', 'bird' + (active ? ' active' : ''));
     b.dataset.ai = job.provider;
     b.style.setProperty('--bird', AI_COLOURS[job.provider] || 'var(--muted)');
     const who = nameOf(job.provider) || job.provider;
     b.title = who + (job.model ? ' · ' + modelLabel(job.provider, job.model) : '') + '：' + doing + (active ? '（正在做）' : '（等着接手）');
-    b.append(birdPicture(), el('span', 'bird-name', who.replace(/（.*）/, '') + ' · ' + doing));
+    b.append(mascotPicture(job.provider) || birdPicture(), el('span', 'bird-name', who.replace(/（.*）/, '') + ' · ' + doing));
     return b;
   }
   // The birds on one module: the AI working now flaps its wings; the module's other AIs wait on the branch.
