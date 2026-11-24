@@ -74,7 +74,25 @@ test('an extra job (a team member beyond the three fixed jobs) is its only step,
   assert.deepEqual(roles.normalize({ ...FRONT, steps: ['check'] }).steps, ['check']);
   assert.throws(() => roles.normalize({ ...FRONT, steps: ['act', 'write'] }), /额外岗位只能是/);
   assert.throws(() => roles.normalize({ ...FRONT, steps: ['act', 'check'] }), /额外岗位只能是/);
-  assert.match(roles.format(tester), /\nsteps: 额外岗位·动手\n/);
+  assert.match(roles.format(tester), /\nsteps: 写完后补充\n/);
+  assert.deepEqual(roles.parse('---\nsteps: 额外岗位·动手\n---\nx').steps, ['act']);   // the old words are still read
   assert.equal(roles.normalize(roles.parse(roles.format(tester), 'x.md')).id, tester.id);
   assert.deepEqual(roles.parse('---\nsteps: check\n---\nx').steps, ['check']);
+});
+
+test('a file that already is a role is read directly; anything else is left for the planning AI', () => {
+  const role = roles.normalize({ ...FRONT, steps: ['review'] });
+  const read = roles.roleFile(roles.format(role), '/x/a.md');
+  assert.equal(roles.normalize(read).id, role.id);
+  assert.equal(roles.roleFile('# 程序员\n按需求写代码。'), null);                // someone's own prompt
+  assert.equal(roles.roleFile('---\nname: A\n---\n要求'), null);                 // no steps: the AI decides
+  assert.equal(roles.roleFile('---\nname: A\nsteps: deploy\n---\n要求'), null);
+  assert.equal(roles.roleFile('---\nname: A\nsteps: 写代码\n---\n## 页面要好看\n按钮要大').summary, '页面要好看');
+});
+
+test('the one-line description is optional: the first line of the requirements stands in', () => {
+  assert.equal(roles.normalize({ ...FRONT, summary: '' }).summary, '页面要符合 WCAG AA；');
+  assert.equal(roles.normalize({ ...FRONT, summary: undefined, prompt: '- 第一条\n第二条' }).summary, '第一条');
+  assert.equal(roles.summaryFrom('x'.repeat(80)).length, 60);
+  assert.throws(() => roles.normalize({ ...FRONT, summary: '', prompt: ' ' }), /要求不能是空的/);
 });

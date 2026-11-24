@@ -24,7 +24,8 @@ const PROVIDERS = ['claude', 'codex', 'antigravity', 'kimi', 'grok', 'deepseek',
 // before the checker; check checks it with the checker (read only). An extra-job role is only that one kind.
 const STEPS = ['plan', 'write', 'review', 'act', 'check'];
 const EXTRA = ['act', 'check'];
-const STEP_WORDS = { plan: '做规划', write: '写代码', review: '检查代码', act: '额外岗位·动手', check: '额外岗位·检查' };
+// How the steps are called on screen and in role files. The two extra jobs got plainer names (2026-11-24); the old ones are still read.
+const STEP_WORDS = { plan: '做规划', write: '写代码', review: '检查代码', act: '写完后补充', check: '再查一遍' };
 const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$/;           // the same rule as super_agent/outline_plans.py
 const OPENCODE_PREFIX = { deepseek: 'deepseek/', glm: 'zhipuai/' };
 const ROLE_ID = /^r-[0-9a-f]{16}$/;
@@ -59,14 +60,22 @@ function ai(value) {
 // every computer (and a changed role is a new one; outlines keep the copy they were approved with).
 function normalize(input) {
   if (!input || typeof input !== 'object') throw new RoleError('角色写得不对');
+  // The one-line description is optional for the user: left empty, it is the first line of the requirements.
+  if ((input.summary === undefined || input.summary === null || (typeof input.summary === 'string' && !input.summary.trim()))
+    && typeof input.prompt === 'string' && input.prompt.trim()) input = { ...input, summary: summaryFrom(input.prompt) };
   const steps = Array.isArray(input.steps) ? STEPS.filter(s => input.steps.includes(s)) : [];
   if (!steps.length || input.steps.length !== steps.length) throw new RoleError('请选这个角色用在哪些步骤（做规划、写代码、检查代码，或额外岗位）');
   if (steps.some(s => EXTRA.includes(s)) && steps.length !== 1) throw new RoleError('额外岗位只能是“动手”或“检查”中的一种，不能同时用在别的步骤');
-  const role = {
-    name: text(input.name, LIMITS.name, '角色名称'), summary: text(input.summary, LIMITS.summary, '角色说明'), steps,
-    prompt: text(input.prompt, LIMITS.prompt, '角色的要求'), ai: ai(input.ai),
-  };
+  const name = text(input.name, LIMITS.name, '角色名称');
+  const prompt = text(input.prompt, LIMITS.prompt, '角色的要求');
+  const role = { name, summary: text(input.summary, LIMITS.summary, '角色说明'), steps, prompt, ai: ai(input.ai) };
   return { id: idOf(role), ...role };
+}
+
+// The first line of the requirements, without Markdown marks, as a one-line description.
+function summaryFrom(prompt) {
+  const line = String(prompt).replace(/\r\n?/g, '\n').split('\n').map(l => l.replace(/^[\s#>*\-+\d.、)）]+/, '').trim()).find(Boolean) || '';
+  return line.length > 60 ? line.slice(0, 59) + '…' : line;
 }
 
 function idOf(role) {
@@ -84,7 +93,8 @@ function format(role) {
 }
 
 const STEP_NAMES = { plan: 'plan', write: 'write', review: 'review', act: 'act', check: 'check', 做规划: 'plan', 规划: 'plan',
-  写代码: 'write', 写: 'write', 检查代码: 'review', 检查: 'review', '额外岗位·动手': 'act', 动手: 'act', '额外岗位·检查': 'check', 额外检查: 'check' };
+  写代码: 'write', 写: 'write', 检查代码: 'review', 检查: 'review', '额外岗位·动手': 'act', 动手: 'act', '额外岗位·检查': 'check', 额外检查: 'check',
+  写完后补充: 'act', 补充: 'act', 再查一遍: 'check' };
 
 // A file's content as a draft for the page to show (never saved without the user): {name, summary, steps, prompt, ai}.
 function parse(content, fileName = '') {
@@ -114,6 +124,17 @@ function parse(content, fileName = '') {
     } else throw new RoleError('不认识的设置：' + key);
   }
   return draft;
+}
+
+// A file (or pasted text) that already is a role, written in the format above with its steps: read directly, no AI needed. Anything
+// else (someone's own prompts in any shape) returns null and goes to the planning AI to be split (main.js, roles:import-team).
+function roleFile(content, fileName = '') {
+  if (typeof content !== 'string' || !/^\uFEFF?---\r?\n/.test(content)) return null;
+  let draft;
+  try { draft = parse(content, fileName); } catch { return null; }
+  if (!draft.steps.length || !draft.prompt || !draft.name) return null;
+  try { normalize(draft); } catch { return null; }
+  return { ...draft, summary: draft.summary || summaryFrom(draft.prompt) };
 }
 
 // ---- the store ------------------------------------------------------------------------------------------------------------------
@@ -169,4 +190,4 @@ function load(file) {
   return out;
 }
 
-module.exports = { RoleStore, RoleError, normalize, parse, format, idOf, STEPS, EXTRA, STEP_WORDS, ROLE_ID, MAX_ROLES, LIMITS };
+module.exports = { RoleStore, RoleError, normalize, parse, roleFile, summaryFrom, format, idOf, STEPS, EXTRA, STEP_WORDS, ROLE_ID, MAX_ROLES, LIMITS };

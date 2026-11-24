@@ -280,3 +280,231 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .more > summary:hover { color: var(--accent); }
 .more[open] > :not(summary) { animation: unfold var(--motion-base) var(--ease) both; }
 .more > :not(summary) { margin-top: 8px; }
+
+/* Columns that scroll (the outline page, the work area, drawers, side panels) must never squeeze their rows: a card with
+   overflow hidden (the "正在…" bar) would otherwise be shrunk below its text and overlap the next one. Only the message list
+   in the conversation is meant to give way. */
+.outline > *, .work > *, .drawer > *, .side > *, .chat > :not(.messages), .decisions > *, .permits-body > * { flex-shrink: 0; }
+
+/* ---- the AIs at work: pixel figures for Claude, ChatGPT and Gemini (mascots.js; other AIs keep the bird) ---- */
+.mascot.pixel { width: 48px; height: 36px; overflow: visible; image-rendering: pixelated; }
+.mascot .frames { opacity: 0; }
+.bird.active .mascot .frames { opacity: 1; }
+.bird.active .mascot .idle { opacity: 0; }
+.bird.active .mascot.pixel { animation: none; }
+.mascot .px-b { fill: var(--bird); }
+.mascot .px-d { fill: color-mix(in srgb, var(--bird) 72%, #000); }
+.mascot .px-l { fill: color-mix(in srgb, var(--bird) 45%, #fff); }
+.mascot .px-e { fill: #1f1d1a; }
+.mascot .px-white { fill: #fff; }
+.mascot .px-k { fill: #4a453f; }
+.mascot .px-kl { fill: #b8afa3; }
+.mascot .px-w { fill: #f4efe6; }
+.mascot .px-s { fill: #a39e95; }
+.mascot .px-y { fill: #f2c14e; }
+.mascot .px-g { fill: #4f9a62; }
+.mascot .px-r { fill: #8a6a4a; }
+.mascot .px-p { fill: #9b72e0; }
+.mascot .px-pd { fill: #6f4fb0; }
+.mascot .px-glow { fill: #8ff5cf; }
+@media (prefers-color-scheme: dark) { .mascot .px-k { fill: #6b645b; } .mascot .px-s { fill: #8d877d; } }
+
+/* ===================================================================================================================
+   The AI 助手 drawer, pixel-comic style (2026-11-24): like an old game screen. Square ink outlines with notched pixel
+   corners, hard offset shadows, caption boxes for the steps, pixel speech bubbles for the status, and each AI's own pixel
+   figure in a little frame on its card (it plays its routine while the pointer rests on the card). Same warm colours.
+   =================================================================================================================== */
+#helpers { --ink: #2b2926; --paper: #fffdf8; --caption: #fbe7a6; --px: 3px;
+  --notch: polygon(0 var(--px), var(--px) var(--px), var(--px) 0, calc(100% - var(--px)) 0, calc(100% - var(--px)) var(--px), 100% var(--px),
+    100% calc(100% - var(--px)), calc(100% - var(--px)) calc(100% - var(--px)), calc(100% - var(--px)) 100%, var(--px) 100%, var(--px) calc(100% - var(--px)), 0 calc(100% - var(--px)));
+  --pixel-font: ui-monospace, "SF Mono", Menlo, Consolas, "PingFang SC", monospace;
+  background-color: var(--paper);
+  background-image: linear-gradient(color-mix(in srgb, var(--ink) 5%, transparent) 1px, transparent 1px),
+    linear-gradient(90deg, color-mix(in srgb, var(--ink) 5%, transparent) 1px, transparent 1px);
+  background-size: 12px 12px; border-left: 4px solid var(--ink); border-radius: 0; }
+@media (prefers-color-scheme: dark) { #helpers { --ink: #ece7de; --paper: #23211e; --caption: #5a4a1e; } }
+
+/* a pixel panel: square, notched corners, an inked edge drawn inside, a hard shadow block */
+#helpers .helper, #helpers .choice, #helpers .custom-role, #helpers .public-role, #helpers .team-draft, #helpers .primary, #helpers .secondary,
+#helpers .step h3, #helpers .drawer-head h2 {
+  border: 0; border-radius: 0; clip-path: var(--notch); box-shadow: inset 0 0 0 var(--px) var(--ink); }
+/* the shadow block sits behind, offset, so a filter (not box-shadow, which clip-path would cut) draws it */
+#helpers .helper, #helpers .choice, #helpers .primary, #helpers .secondary, #helpers .step h3, #helpers .drawer-head h2 {
+  filter: drop-shadow(var(--px) var(--px) 0 var(--ink)); clip-path: none;
+  border-image: none; }
+#helpers .helper, #helpers .choice, #helpers .primary, #helpers .secondary, #helpers .step h3, #helpers .drawer-head h2 { box-shadow: inset 0 0 0 var(--px) var(--ink); }
+
+/* the title: a pixel speech bubble */
+#helpers .drawer-head h2 { position: relative; display: inline-block; padding: 7px 16px 8px; font: 800 19px/1.3 var(--pixel-font); letter-spacing: 2px;
+  background: var(--panel); }
+#helpers .drawer-head h2::after { content: ''; position: absolute; left: 18px; bottom: -9px; width: 12px; height: 9px; background: var(--ink);
+  clip-path: polygon(0 0, 100% 0, 0 100%); }
+#helpers .drawer-head .link { font: 700 var(--fs-s) var(--pixel-font); color: var(--ink); }
+
+/* each step: a caption box */
+#helpers .step { border-bottom: 0; padding: 18px 0 8px; }
+#helpers .step h3 { align-self: flex-start; padding: 4px 12px; font: 800 14px/1.4 var(--pixel-font); letter-spacing: 1px; color: #2b2926; background: var(--caption); }
+@media (prefers-color-scheme: dark) { #helpers .step h3 { color: var(--ink); } }
+#helpers .step > .muted { font-size: var(--fs-s); }
+
+/* buttons: pressed in steps, like a game */
+#helpers .primary, #helpers .secondary { padding: 7px 14px; font: 700 13px/1.3 var(--pixel-font); letter-spacing: .5px;
+  transition: transform 80ms steps(2), filter 80ms steps(2); }
+#helpers .secondary { background: var(--panel); color: var(--ink); }
+#helpers .primary { background: var(--accent); }
+#helpers .primary:hover:not(:disabled), #helpers .secondary:hover:not(:disabled) { transform: translate(-1px, -1px); filter: drop-shadow(4px 4px 0 var(--ink)); }
+#helpers .primary:active:not(:disabled), #helpers .secondary:active:not(:disabled) { transform: translate(var(--px), var(--px)); filter: none; }
+#helpers .primary:disabled, #helpers .secondary:disabled { filter: none; opacity: .45; }
+
+/* ① the AIs you have: game cartridges */
+#helpers .choice { background: var(--panel); padding: 10px 12px; }
+#helpers .choice .name { font-family: var(--pixel-font); }
+#helpers .choice:hover { transform: translateY(-2px); }
+#helpers .choice.on { background: color-mix(in srgb, var(--caption) 75%, var(--panel)); }
+
+/* ② each AI: a panel with its pixel figure in a little frame */
+#helpers .helper-list { gap: 18px; margin-top: 14px; }
+#helpers .helper { position: relative; padding: 16px 18px 16px 86px; background: var(--panel); transition: transform var(--motion-base) steps(3); }
+#helpers .helper:hover { transform: translateY(-2px); }
+#helpers .helper .name { font: 800 16px/1.4 var(--pixel-font); letter-spacing: .5px; }
+#helpers .helper-face { position: absolute; left: 14px; top: 16px; width: 60px; height: 52px; display: grid; place-items: center;
+  background: color-mix(in srgb, var(--bird) 14%, var(--paper)); box-shadow: inset 0 0 0 var(--px) var(--ink); clip-path: var(--notch); }
+#helpers .helper-face .bird-pic { width: 48px; height: 36px; }
+#helpers .helper-face:not(.active) { opacity: 1; }
+#helpers .helper:not(.ready) .helper-face .bird-pic { filter: grayscale(.6); opacity: .75; }
+
+/* the status: a pixel speech bubble */
+#helpers .pill { position: relative; font: 800 12px/1.4 var(--pixel-font); border: 0; border-radius: 0; padding: 3px 10px;
+  background: var(--panel); box-shadow: inset 0 0 0 2px currentColor; clip-path: polygon(0 2px, 2px 2px, 2px 0, calc(100% - 2px) 0, calc(100% - 2px) 2px, 100% 2px,
+    100% calc(100% - 2px), calc(100% - 2px) calc(100% - 2px), calc(100% - 2px) 100%, 2px 100%, 2px calc(100% - 2px), 0 calc(100% - 2px)); }
+#helpers .pill.ok { background: color-mix(in srgb, var(--ok) 14%, var(--panel)); }
+#helpers .pill.ok::before { content: '✓ '; }
+
+/* the quota meters, the terminal and the inputs, inked */
+#helpers .meter-bar { height: 9px; border: 0; border-radius: 0; box-shadow: inset 0 0 0 2px var(--ink); background: var(--paper); padding: 2px; }
+#helpers .meter-fill { border-radius: 0; background-image: repeating-linear-gradient(90deg, transparent 0 5px, color-mix(in srgb, var(--paper) 55%, transparent) 5px 6px); }
+#helpers .terminal { border-radius: 0; box-shadow: inset 0 0 0 var(--px) var(--ink), 5px 5px 0 var(--ink); }
+#helpers .role-list select, #helpers .plan-role select, #helpers .key-row input, #helpers textarea { border: 2px solid var(--ink); border-radius: 0; }
+#helpers .custom-role, #helpers .public-role, #helpers .team-draft { background: var(--panel); }
+
+/* ===================================================================================================================
+   ④ Your team (2026-11-24): one picture of how a module goes, the user's roles as chips on their jobs; one row of job chips
+   wherever a role's place is chosen (importing, writing, changing). Quiet: built-in jobs read as plain text, the open chip lifts.
+   =================================================================================================================== */
+.team-flow { display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px 0; margin: 10px 0 12px; }
+.station { display: flex; align-items: flex-start; }
+.flow-arrow { color: var(--off); padding: 8px 8px 0; font-size: var(--fs-s); }
+.station-body { display: flex; flex-direction: column; gap: 6px; min-width: 84px; padding: 8px 10px; background: var(--panel); }
+.station-name { font-size: var(--fs-s); font-weight: 700; color: var(--text); }
+.station.extra .station-name { color: var(--accent); }
+.station-default { font-size: var(--fs-xs, 12px); color: var(--muted); }
+.role-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; font: inherit; font-size: var(--fs-s); text-align: left;
+  color: var(--text); background: color-mix(in srgb, var(--accent) 8%, var(--panel)); border: 0; cursor: pointer;
+  transition: transform var(--motion-fast, .15s) var(--ease-flow, ease), background var(--motion-fast, .15s) var(--ease-flow, ease); }
+.role-chip:hover { transform: translateY(-1px); background: color-mix(in srgb, var(--accent) 14%, var(--panel)); }
+.role-chip.open { background: color-mix(in srgb, var(--accent) 20%, var(--panel)); }
+.role-chip.idle { color: var(--muted); background: transparent; }
+.chip-mark { font-size: 11px; color: var(--ok); }
+.chip-mark::before { content: '✓ '; }
+.role-detail { margin-bottom: 10px; animation: rise-in var(--motion-base, .26s) var(--ease-flow, ease) both; }
+.custom-role .plan-use { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.custom-role details summary, .team-draft details summary, .role-form details summary { cursor: pointer; color: var(--muted); font-size: var(--fs-s); }
+.custom-role details pre { white-space: pre-wrap; max-height: 220px; overflow: auto; }
+.custom-role-actions { align-items: center; gap: 16px; }
+.step-pick { display: flex; flex-wrap: wrap; gap: 6px; }
+.step-chip { padding: 4px 10px; font: inherit; font-size: var(--fs-s); color: var(--muted); background: transparent; border: 1px dashed var(--line);
+  border-radius: var(--r-pill); cursor: pointer; transition: all var(--motion-fast, .15s) var(--ease-flow, ease); }
+.step-chip[aria-pressed="true"] { color: var(--accent-text); background: var(--accent); border-style: solid; border-color: var(--accent); }
+.step-chip.extra[aria-pressed="false"] { border-style: dotted; }
+.team-draft { gap: 8px; transition: opacity var(--motion-base, .26s) var(--ease-flow, ease); }
+.team-draft.skipped { opacity: .5; }
+.team-head { justify-content: flex-start; gap: 4px 10px; }
+.team-head .sub { font-size: 13px; color: var(--muted); }
+.team-box .actions .muted { margin-right: auto; font-size: var(--fs-s); }
+.role-form .more { display: flex; flex-direction: column; gap: 8px; }
+.role-form .more[open] > summary { margin-bottom: 6px; }
+@keyframes rise-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .role-detail, .role-chip, .step-chip, .team-draft { animation: none; transition: none; } }
+
+/* in the pixel-comic drawer: the jobs are little inked panels, the chips pixel tags */
+#helpers .station-body { box-shadow: inset 0 0 0 2px var(--ink); clip-path: var(--notch); }
+#helpers .station.extra .station-body { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 70%, var(--ink)); }
+#helpers .station-name { font-family: var(--pixel-font); }
+#helpers .flow-arrow { font-family: var(--pixel-font); color: var(--ink); font-weight: 800; }
+#helpers .role-chip { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent); }
+#helpers .role-chip.open { box-shadow: inset 0 0 0 2px var(--accent); }
+#helpers .role-chip.idle { box-shadow: inset 0 0 0 2px var(--line); }
+#helpers .step-chip { border-radius: 0; font-family: var(--pixel-font); font-weight: 700; font-size: 12px; }
+#helpers .custom-role-actions .link { font: 700 var(--fs-s) var(--pixel-font); }
+
+/* ===================================================================================================================
+   The team as a picture (2026-11-24). In the main conversation: the way a module goes, and each member's duty on its job.
+   On a request's page: every module's chain of jobs, who does each (role or built-in, and which AI), and how often it was called.
+   =================================================================================================================== */
+.team-card { flex-shrink: 0; margin: 0 0 14px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r-l);
+  background: var(--glass-strong); box-shadow: var(--shadow-1); animation: rise-in var(--motion-base) var(--ease-flow) both; }
+.team-card-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.team-card-head .note { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-s); }
+.team-card-title { font-weight: 600; }
+.team-card-head .link { font-size: var(--fs-s); }
+.team-map { display: flex; align-items: stretch; gap: 6px; margin-top: 10px; overflow-x: auto; padding-bottom: 2px; }
+.map-arrow { align-self: center; color: var(--off); font-size: var(--fs-s); flex-shrink: 0; }
+.map-station { flex: 1 1 0; min-width: 118px; display: flex; flex-direction: column; gap: 6px; }
+.map-step { font-size: var(--fs-xs); color: var(--muted); letter-spacing: .5px; }
+.map-station.extra .map-step { color: var(--accent); }
+.member { padding: 8px 10px; border-radius: var(--r-s); background: color-mix(in srgb, var(--accent) 7%, var(--panel)); display: flex; flex-direction: column; gap: 2px; }
+.member.builtin { background: transparent; border: 1px dashed var(--line); }
+.member-name { font-weight: 600; font-size: var(--fs-s); }
+.member.builtin .member-name { color: var(--muted); font-weight: 500; }
+.member-duty { font-size: var(--fs-xs); color: var(--ink-soft); line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.member.builtin .member-duty { color: var(--muted); }
+.member-who { font-size: 11px; color: var(--muted); margin-top: 2px; }
+
+.work-team { display: flex; flex-direction: column; gap: 10px; }
+.work-team-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.work-team-head .note { font-size: var(--fs-s); }
+.team-legend { display: flex; flex-wrap: wrap; gap: 6px; }
+.team-legend .role-chip { border-radius: var(--r-pill); }
+.chip-mark-plain { font-size: 11px; color: var(--muted); }
+.team-focus-duty { font-size: var(--fs-s); color: var(--ink-soft); animation: rise-in var(--motion-base) var(--ease-flow) both; }
+.work-team-rows { display: flex; flex-direction: column; gap: 10px; }
+.team-row { display: flex; flex-direction: column; gap: 6px; transition: opacity var(--motion-base) var(--ease-flow); }
+.work-team-rows.focusing .team-row:not(.lit) { opacity: .4; }
+.team-row-name { align-self: flex-start; background: none; border: 0; padding: 0; font: inherit; font-size: var(--fs-s); font-weight: 600; color: var(--text); cursor: pointer; }
+.team-row-name:hover { color: var(--accent); }
+.team-chain { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.team-job { display: flex; align-items: center; gap: 8px; padding: 6px 10px 6px 6px; border-radius: var(--r-s); border: 1px solid var(--line); background: var(--panel);
+  transition: box-shadow var(--motion-base) var(--ease-flow), border-color var(--motion-base) var(--ease-flow); }
+.team-job.has-role { border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); }
+.team-job.lit { border-color: var(--accent); box-shadow: 0 0 0 3px var(--focus); }
+.team-job.running { border-color: var(--todo-line); background: var(--todo-bg); }
+.team-face { width: 34px; height: 28px; display: grid; place-items: center; border-radius: var(--r-xs); background: color-mix(in srgb, var(--bird) 12%, var(--panel)); flex-shrink: 0; }
+.team-face svg { width: 30px; height: 24px; }
+.team-job.running .team-face svg { animation: hop 1.8s var(--ease-flow) infinite; }
+.team-job-words { display: flex; flex-direction: column; min-width: 0; }
+.team-job-what { font-size: var(--fs-s); font-weight: 600; }
+.team-job-who, .team-job-calls { font-size: 11px; color: var(--muted); }
+.team-job.running .team-job-calls { color: var(--wait); }
+@media (prefers-reduced-motion: reduce) { .team-card, .team-focus-duty, .team-job.running .team-face svg { animation: none; } }
+.work-team-grid { display: grid; grid-template-columns: minmax(84px, auto) repeat(var(--cols), minmax(0, 1fr)); gap: 6px 8px; align-items: stretch; }
+.grid-step { font-size: var(--fs-xs); color: var(--muted); padding: 0 2px; }
+.grid-step.extra { color: var(--accent); }
+.work-team-grid .team-row-name { align-self: center; text-align: left; font-size: var(--fs-xs); line-height: 1.4; transition: opacity var(--motion-base) var(--ease-flow); }
+.team-cell { display: flex; flex-direction: column; gap: 4px; min-width: 0; transition: opacity var(--motion-base) var(--ease-flow); }
+.work-team-grid.focusing .team-cell:not(.lit), .work-team-grid.focusing .team-row-name:not(.lit) { opacity: .38; }
+.team-cell .team-job { padding: 5px 8px 5px 5px; gap: 6px; min-width: 0; }
+.team-cell .team-face { width: 28px; height: 24px; }
+.team-cell .team-face svg { width: 24px; height: 20px; }
+.team-cell .team-job-what { font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.team-cell .team-job-words { overflow: hidden; }
+.team-cell .team-job-who, .team-cell .team-job-calls { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.team-none { align-self: center; margin: auto; color: var(--off); }
+/* the grid is narrow (the middle column): a job is drawn as its AI's figure beside the role, then the AI and the calls under it */
+.work-team-grid { grid-template-columns: minmax(56px, 92px) repeat(var(--cols), minmax(0, 1fr)); }
+.team-cell .team-job { display: grid; grid-template-columns: 22px minmax(0, 1fr); align-items: center; gap: 2px 6px; padding: 6px 8px; }
+.team-cell .team-job-words { display: contents; }
+.team-cell .team-face { width: 22px; height: 20px; grid-row: 1; }
+.team-cell .team-face svg { width: 20px; height: 16px; }
+.team-cell .team-job-what { grid-row: 1; grid-column: 2; }
+.team-cell .team-job-who, .team-cell .team-job-calls { grid-column: 1 / -1; }
+.team-cell .team-job-what, .team-cell .team-job-who, .team-cell .team-job-calls { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
