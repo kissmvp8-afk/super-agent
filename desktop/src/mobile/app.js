@@ -202,7 +202,6 @@
     drawDetail();
     $('detail').classList.add('open');
     $('detail').setAttribute('aria-hidden', 'false');
-    $('detail').scrollTop = 0;
     history.pushState({ open: id }, '');
     await loadDetail();
   }
@@ -257,15 +256,21 @@
       c.textContent = list.length ? (work ? done + '/' + list.length : list.length + ' 个模块') : '';
     }
     $('plan-list').innerHTML = list.length ? stepRows(list) : '<li><span class="ring turning"></span><span class="t"><div class="n">正在规划</div></span></li>';
-    for (const [n, li] of [...$('plan-list').children].entries()) li.style.transitionDelay = Math.min(n * 30, 300) + 'ms';
     $('more').classList.toggle('ghost', !live);
 
     const stream = $('stream');
-    stream.classList.toggle('quiet', drawnFor === open);   // only the first drawing glides in; refreshes stay still
+    const page = $('detail');
+    // like a chat: it opens at the latest (the card waiting for the user sits just above the box), and follows something new
+    // only while the user is at the bottom; otherwise nothing moves under their finger
+    const first = drawnFor !== open;
+    const atBottom = page.scrollHeight - page.scrollTop - page.clientHeight < 120;
+    const before = stream.children.length;
+    stream.classList.toggle('still', !first);   // only the first drawing glides in; refreshes stay still
     drawnFor = open;
     stream.innerHTML = conversation(r);
     fill(stream);
     composerFor();
+    if (first || (atBottom && stream.children.length > before && $('confirm').hidden)) page.scrollTop = page.scrollHeight;
     drawModule();
   }
 
@@ -456,13 +461,27 @@
     if (yes) {
       toggleMenu(false);
       plan.hidden = false;
-      requestAnimationFrame(() => requestAnimationFrame(() => plan.classList.add('show')));
+      // the card grows out of the pill (like the Claude app): it starts clipped to the pill's shape and opens to its full size
+      plan.style.transition = 'none';
+      plan.style.clipPath = pillShape();
+      void plan.offsetHeight;
+      plan.style.transition = '';
+      plan.style.clipPath = '';
+      plan.classList.add('show');
       addShade(() => togglePlan(false));
     } else if (!plan.hidden) {
       plan.classList.remove('show');
+      plan.style.clipPath = pillShape();
       dropShade();
-      setTimeout(() => { if (!plan.classList.contains('show')) plan.hidden = true; }, 420);
+      setTimeout(() => { if (!plan.classList.contains('show')) { plan.hidden = true; plan.style.clipPath = ''; } }, 460);
     }
+  }
+
+  function pillShape() {
+    const p = $('pill').getBoundingClientRect();
+    const c = $('plan').getBoundingClientRect();
+    const px = n => Math.round(n) + 'px';
+    return 'inset(' + [p.top - c.top, c.right - p.right, c.bottom - p.bottom, p.left - c.left].map(px).join(' ') + ' round ' + px(p.height / 2) + ')';
   }
 
   function toggleMenu(yes = $('menu').hidden) {
@@ -499,7 +518,9 @@
   // ---- confirm sheet -------------------------------------------------------------------------------------------------------
 
   // choices: [{ value, label }] shows one button each (the first stands out) in place of the single yes; the answer carries the value
+  let sheets = 0;   // which sheet is showing: a closing one must not hide the next (the scope sheet is followed by another at once)
   function confirmSheet({ title, words, yes, note, no = '先不了', choices = null }) {
+    const mine = ++sheets;
     return new Promise(resolve => {
       $('confirm-title').textContent = title;
       $('confirm-words').textContent = words || '';
@@ -525,7 +546,7 @@
       const done = answer => {
         $('veil').classList.remove('show');
         $('confirm').classList.remove('show');
-        setTimeout(() => { $('veil').hidden = true; $('confirm').hidden = true; }, 320);
+        setTimeout(() => { if (sheets === mine) { $('veil').hidden = true; $('confirm').hidden = true; } }, 320);
         $('confirm-yes').onclick = $('confirm-no').onclick = $('veil').onclick = null;
         resolve(answer);
       };
