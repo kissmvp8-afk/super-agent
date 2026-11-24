@@ -22,6 +22,7 @@ const PAGE_DIR = path.join(__dirname, 'mobile');
 const PAGE_FILES = Object.freeze({
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
+  '/settle.js': ['settle.js', 'text/javascript; charset=utf-8'],   // a redraw keeps the screen still (the computer's page has the same)
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
   '/manifest.webmanifest': ['manifest.webmanifest', 'application/manifest+json'],
   '/icon.svg': ['icon.svg', 'image/svg+xml'],

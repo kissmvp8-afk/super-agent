@@ -311,7 +311,6 @@
     const first = drawnFor !== open;
     const atBottom = page.scrollHeight - page.scrollTop - page.clientHeight < 120;
     const before = stream.children.length;
-    stream.classList.toggle('still', !first);   // only the first drawing glides in; refreshes stay still
     drawnFor = open;
     stream.innerHTML = conversation(r);
     fill(stream);
@@ -565,29 +564,28 @@
   function togglePlan(yes = $('plan').hidden) {
     const plan = $('plan');
     $('pill').setAttribute('aria-expanded', String(yes));
+    // the card grows out of the pill (like the Claude app) and goes back into it: style.css moves it between the pill's shape
+    // (--from) and its own on [hidden], so tapping again halfway simply turns it round
+    plan.style.setProperty('--from', pillShape());
     if (yes) {
       plan.hidden = false;
-      // the card grows out of the pill (like the Claude app): it starts clipped to the pill's shape and opens to its full size
-      plan.style.transition = 'none';
-      plan.style.clipPath = pillShape();
-      void plan.offsetHeight;
-      plan.style.transition = '';
-      plan.style.clipPath = '';
-      plan.classList.add('show');
       addShade(() => togglePlan(false));
     } else if (!plan.hidden) {
-      plan.classList.remove('show');
-      plan.style.clipPath = pillShape();
+      plan.hidden = true;
       dropShade();
-      setTimeout(() => { if (!plan.classList.contains('show')) { plan.hidden = true; plan.style.clipPath = ''; } }, 460);
     }
   }
 
+  // The pill's shape as a clip of the card, worked out without the card on screen: the card spans the page less 12px a side (at
+  // most 620px, centred) and its top is 2px above the pill's (style.css: .plan top and .tbar padding).
   function pillShape() {
     const p = $('pill').getBoundingClientRect();
-    const c = $('plan').getBoundingClientRect();
+    const width = Math.min(document.documentElement.clientWidth - 24, 620);
+    const left = (document.documentElement.clientWidth - width) / 2;
+    const top = p.top - 2;
     const px = n => Math.round(n) + 'px';
-    return 'inset(' + [p.top - c.top, c.right - p.right, c.bottom - p.bottom, p.left - c.left].map(px).join(' ') + ' round ' + px(p.height / 2) + ')';
+    return 'inset(' + px(p.top - top) + ' ' + px(left + width - p.right) + ' calc(100% - ' + px(p.bottom - top) + ') ' + px(p.left - left)
+      + ' round ' + px(p.height / 2) + ')';
   }
 
   let shade = null;
@@ -633,13 +631,10 @@
       area.hidden = !note;
       area.value = '';
       area.placeholder = note || '';
-      $('veil').hidden = false;
+      $('veil').hidden = false;      // style.css slides it in on [hidden] and out again
       $('confirm').hidden = false;
-      requestAnimationFrame(() => requestAnimationFrame(() => { $('veil').classList.add('show'); $('confirm').classList.add('show'); }));
       const done = answer => {
-        $('veil').classList.remove('show');
-        $('confirm').classList.remove('show');
-        setTimeout(() => { if (sheets === mine) { $('veil').hidden = true; $('confirm').hidden = true; } }, 320);
+        if (sheets === mine) { $('veil').hidden = true; $('confirm').hidden = true; }   // a sheet opened right after this one stays
         $('confirm-yes').onclick = $('confirm-no').onclick = $('veil').onclick = null;
         resolve(answer);
       };

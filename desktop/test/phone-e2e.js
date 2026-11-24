@@ -137,7 +137,7 @@ async function main() {
       await page.waitForFunction(() => !document.querySelector('#module').classList.contains('open'));
 
       await page.click('#pill');
-      await page.locator('#plan.show').waitFor();
+      await page.locator('#plan:not([hidden])').waitFor();
       await snap('3-plan-open');
       await page.click('#plan-close');
       await page.locator('#plan').waitFor({ state: 'hidden' });
@@ -149,7 +149,7 @@ async function main() {
         assert.deepEqual(app.log.at(-1), ['revise', 'r1', '图表改成柱状图']);
 
         await page.locator('.opt', { hasText: '确认，按这一版开工' }).click();
-        await page.locator('#confirm.show').waitFor();
+        await page.locator('#confirm:not([hidden])').waitFor();
         assert.match(await page.locator('#confirm-words').textContent(), /Claude 写代码/);
         // the same three scopes as the computer's dialog; "until done" is explained once more, as on the computer
         assert.deepEqual(await page.locator('#confirm-choices button').allTextContents(),
@@ -157,7 +157,7 @@ async function main() {
         await snap('4-confirm');
         await page.locator('#confirm-choices button', { hasText: '这条需求做完为止' }).click();
         await page.locator('#confirm-title', { hasText: '这条需求做完为止' }).waitFor();
-        await page.locator('#confirm.show').waitFor();
+        await page.locator('#confirm:not([hidden])').waitFor();
         await page.click('#confirm-yes');
         await page.locator('.dcard .q', { hasText: '做好了，按这几条验收一下' }).waitFor();
         assert.deepEqual(app.log.find(l => l[0] === 'approve'), ['approve', 'r1', 2, 'request']);
@@ -167,7 +167,7 @@ async function main() {
         await page.locator('.judge .ok').first().click();
         await page.locator('.crow .yes').first().waitFor();
         await page.locator('.judge button', { hasText: '不对' }).first().click();
-        await page.locator('#confirm.show').waitFor();
+        await page.locator('#confirm:not([hidden])').waitFor();
         await page.fill('#confirm-note', '左滑没反应');
         await page.click('#confirm-yes');
         await page.locator('.crow .no').first().waitFor();
@@ -175,7 +175,7 @@ async function main() {
       }
       await snap('5-work');
       await page.click('#pill');
-      await page.locator('#plan.show').waitFor();
+      await page.locator('#plan:not([hidden])').waitFor();
       await snap('6-plan-work');
       // from the pill's card into a done module: what happened, step by step
       await page.locator('#plan-list button', { hasText: '记一笔' }).click();
