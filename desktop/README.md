@@ -37,6 +37,9 @@ approved outline: `super_agent/local_work.py`, `docs/desktop-local-approval-desi
 | `src/usage.js` | what the app used of each AI (counts and times per provider, model and purpose; never content), and where each vendor's own quota can be read |
 | `src/share.js` | sharing a module or a role: desensitize (automatic, the checking AI, automatic again), preview, upload as a pull request with GitHub's own program `gh` |
 | `src/custom-roles.js` | the user's own roles (docs/desktop-roles.md): requirements for planning, writing or checking, optionally a fixed AI; kept on this computer; import and export as a small `.md` file |
+| `src/phone.js` | the phone link (docs/mobile.md): a small local-network server for the phone's page; one-time QR pairing, a fixed list of actions, slim views |
+| `src/mobile/` | the phone's page, laid out like a project thread in the Claude app |
+| `src/tailnet.js`, `tailnet/` | 在外面也能用: the app's own Tailscale program (Go, tsnet) giving the phone link a fixed public https address (Funnel); built by `build/build-tailnet.js` |
 | `src/renderer/` | the page: welcome, conversation, the outline (plan, edit, revise, second opinion, approve), the outline as a whiteboard (module cards, flowing lines from each module to the ones that wait for it), second opinions from several AIs at once with each suggestion adoptable in one click, the "AI 助手" drawer with its terminal, a left panel of projects (every project folder chosen on this computer with all its requests, unfinished in yellow and finished in green; folds away), a right panel with the progress tree (done green, being worked on blinking yellow, the AIs at work drawn as birds labelled with their names; folds away), and in the middle a big progress bar and what waits for the user |
 
 ## Entry points

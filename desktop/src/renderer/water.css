@@ -281,6 +281,20 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .more[open] > :not(summary) { animation: unfold var(--motion-base) var(--ease) both; }
 .more > :not(summary) { margin-top: 8px; }
 
+/* 用手机连接 (docs/mobile.md) */
+.phone-qr-box { display: flex; flex-direction: column; align-items: center; gap: var(--sp-2); padding: var(--sp-4); margin: var(--sp-3) 0;
+  background: var(--panel); border-radius: var(--r-l); box-shadow: var(--shadow-1); }
+.phone-qr { width: 220px; height: 220px; border-radius: var(--r-s); background: #fff; padding: 6px; animation: rise-soft var(--motion-slow) var(--ease-out) both; }
+.phone-devices h3 { margin: var(--sp-4) 0 var(--sp-2); font-size: var(--fs-m); }
+.phone-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-2); }
+.phone-list li { display: flex; justify-content: space-between; align-items: center; gap: var(--sp-3); padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-m); background: var(--soft); }
+@keyframes rise-soft { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.phone-remote { margin: var(--sp-2) 0 var(--sp-3); padding: var(--sp-3) var(--sp-4); border-radius: var(--r-l); background: var(--soft);
+  display: flex; flex-direction: column; gap: var(--sp-2); }
+.phone-remote-row { display: flex; justify-content: space-between; align-items: center; gap: var(--sp-4); cursor: pointer; }
+.phone-remote-row input { width: 40px; height: 22px; flex: none; accent-color: var(--accent); }
+
 /* Columns that scroll (the outline page, the work area, drawers, side panels) must never squeeze their rows: a card with
    overflow hidden (the "正在…" bar) would otherwise be shrunk below its text and overlap the next one. Only the message list
    in the conversation is meant to give way. */

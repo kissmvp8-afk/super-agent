@@ -6,7 +6,7 @@
 // Sign-ins stay with each vendor's program; API keys stay in the system keychain (secrets.js) and only ever go into the environment
 // of the one program that needs them. No key is ever returned to the page.
 
-const { app, BrowserWindow, Menu, dialog, ipcMain, net, safeStorage, session, shell } = require('electron');
+const { app, BrowserWindow, Menu, dialog, ipcMain, net, powerSaveBlocker, safeStorage, session, shell } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
@@ -27,6 +27,8 @@ const { Usage, QUOTA, IN_SESSION } = require('./usage');
 const quota = require('./quota');
 const modelInfo = require('./model-info');
 const { PermitStore, KINDS: PERMIT_KINDS, LEARNABLE: PERMIT_LEARNABLE } = require('./permits');
+const { PhoneLink } = require('./phone');
+const { Tailnet, LOGIN_PREFIX: TAILSCALE_LOGIN } = require('./tailnet');
 const { execFile } = require('node:child_process');
 
 if (process.env.SUPER_AGENT_USER_DATA) app.setPath('userData', process.env.SUPER_AGENT_USER_DATA);   // tests and portable use
@@ -71,6 +73,9 @@ const terminalOf = new Map();   // provider id -> terminal id (one terminal per 
 const planning = new Map();     // request id (or request id + NUL + AI id, for a second opinion) -> AbortController of the AI running for it
 let worker = null;              // the requests being worked on (worker.js), each with its modules side by side
 let permits = null;             // what the user approved, their habits and the quota throttle (permits.js)
+let phone = null;               // the phone link (phone.js, docs/mobile.md): off until the user first connects a phone
+let tailnet = null;             // 在外面也能用: the app's own Tailscale node giving the phone link a public https address (tailnet.js)
+let awake = null;               // the power save blocker held while work runs, so the computer does not fall asleep under it
 let closing = false;            // the user closed the app while a step runs: it finishes, then the app quits
 let closeNow = false;
 const liveQuota = new Map();    // provider → {at, result, pending}: the vendor's quota as last read (quota.js)
@@ -531,7 +536,9 @@ function registerActions() {
     const project = projectInfo();
     if (!project) throw new Error('请先选择一个项目文件夹');
     if (typeof text !== 'string') throw new Error('请先写下你想做什么');
-    return requireBackend().request('request.submit', { folder: project.folder, text });
+    const item = await requireBackend().request('request.submit', { folder: project.folder, text });
+    tellPhone('requests', item.id);
+    return item;
   });
 
   handle('status:get', async () => requireBackend().request('status'));
@@ -554,7 +561,7 @@ function registerActions() {
   });
 
   // Planning runs one at a time per request; second opinions ("挑毛病") can be asked of several AIs at once, each under its own key.
-  handle('outline:run', async (request, kind, note, who) => {
+  async function runOutline(request, kind, note, who) {
     if (typeof request !== 'string' || !['draft', 'revise', 'critique'].includes(kind)) throw new Error('refused');
     const busy = planning.has(request) || [...planning.keys()].some(k => k.startsWith(request + '\u0000'));
     if (kind !== 'critique' && busy) throw new Error('这条需求正在规划中，请稍等');
@@ -585,13 +592,15 @@ function registerActions() {
     try {
       const result = await runAI(id, ask.prompt, {
         secret: secretOf(id), signal: controller.signal, model: kind === 'critique' ? providers.modelFor(id, 'hard') : planModel,
-        onProgress: text => send('outline:progress', { request, text: String(text).slice(-4000) }),
+        onProgress: text => { send('outline:progress', { request, text: String(text).slice(-4000) }); tellPhone('outline', request); },
       });
       return await backendCall('outline.store', { request, kind, provider: id, output: result.tail, version: ask.version, ...lists });
     } finally {
       planning.delete(key);
+      tellPhone('outline', request);
     }
-  });
+  }
+  handle('outline:run', runOutline);
 
   handle('outline:cancel', async request => {
     const keys = [...planning.keys()].filter(k => k === request || k.startsWith(request + '\u0000'));
@@ -646,33 +655,41 @@ function registerActions() {
   async function begin(folder, request, permit) {
     await startUnder(folder, request, permit);
     worker.begin(folder, request);
+    stayAwake();
   }
 
-  handle('outline:approve', async request => {
+  // Confirming an outline starts its work. decide({ folder, message, detail, covering }) returns the approval to start under, or null:
+  // at the computer, its native dialogs; from the phone, the scope picked there (docs/mobile.md). version: the version the phone
+  // showed, which must still be the latest.
+  async function approveWith(request, decide, version) {
     if (typeof request !== 'string') throw new Error('refused');
     const project = projectInfo();
     if (!project) throw new Error('请先选择一个项目文件夹');
     const state = await backendCall('outline.state', { request });
     if (!state.latest) throw new Error('还没有大纲');
+    if (version !== undefined && version !== state.latest.version) throw new Error('大纲刚改过，请先看一眼新的这一版');
+    if (state.approval) throw new Error('这一版大纲已经确认过了');
     checkDispatch(state.latest.outline);   // every module handed out to a connected AI before anything is confirmed
     if (worker.busy(request)) throw new Error('这条需求正在做');
     const message = '按第 ' + state.latest.version + ' 版大纲开工？';
     const detail = '确认后这一版大纲就定下来了，之后的开发和验收都按它来。\n\n' + dispatchWords(state.latest.outline) + '\n\n' + START_RULES;
-    let permit = permits.covering(project.folder, request);
-    if (permit) {   // the project's 7 days: the outline is still confirmed by the person, with no second question about starting
+    const permit = await decide({ folder: project.folder, message, detail, covering: permits.covering(project.folder, request) });
+    if (!permit) return { approved: false };
+    const approval = await backendCall('outline.approve', { request, version: state.latest.version, digest: state.latest.digest });
+    await begin(project.folder, request, permit);
+    return { approved: true, approval };
+  }
+
+  handle('outline:approve', async request => approveWith(request, async ({ folder, message, detail, covering }) => {
+    if (covering) {   // the project's 7 days: the outline is still confirmed by the person, with no second question about starting
       const answer = await dialog.showMessageBox(window, {
         type: 'question', buttons: ['确认，按这一版开工', '再看看'], defaultId: 1, cancelId: 1, noLink: true, message,
         detail: detail + '\n\n这个项目在“这个项目 7 天内”的批准范围里，确认后直接开工。',
       });
-      if (answer.response !== 0) return { approved: false };
-    } else {
-      permit = await askScope(project.folder, request, message, detail);
-      if (!permit) return { approved: false };
+      return answer.response === 0 ? covering : null;
     }
-    const approval = await backendCall('outline.approve', { request, version: state.latest.version, digest: state.latest.digest });
-    await begin(project.folder, request, permit);
-    return { approved: true, approval };
-  });
+    return askScope(folder, request, message, detail);
+  }));
 
   // ---- the work (docs/desktop-planning-design.md steps 5-6; super_agent/local_work.py) ----------------------------------------
   handle('work:state', async request => {
@@ -691,7 +708,8 @@ function registerActions() {
       permit: permit && { id: permit.id, kind: permit.kind, until: permit.until } };
   });
 
-  handle('work:start', async request => {
+  // Going on with an approved request. decide({ folder, message, detail }) is asked only when no approval covers it.
+  async function startWith(request, decide) {
     if (typeof request !== 'string') throw new Error('refused');
     const project = projectInfo();
     if (!project) throw new Error('请先选择一个项目文件夹');
@@ -711,13 +729,162 @@ function registerActions() {
       permits.save();
     } else {
       const done = state ? state.modules.filter(m => m.done).length : 0;
-      permit = await askScope(project.folder, request,
-        state ? '继续做这条需求？（已完成 ' + done + ' / ' + state.modules.length + ' 个模块）' : '按确认的大纲开工？',
-        dispatchWords(approved.outline) + '\n\n' + START_RULES);
+      permit = await decide({ folder: project.folder,
+        message: state ? '继续做这条需求？（已完成 ' + done + ' / ' + state.modules.length + ' 个模块）' : '按确认的大纲开工？',
+        detail: dispatchWords(approved.outline) + '\n\n' + START_RULES });
       if (!permit) return { started: false };
     }
     await begin(project.folder, request, permit);
     return { started: true };
+  }
+
+  handle('work:start', async request => startWith(request, ({ folder, message, detail }) => askScope(folder, request, message, detail)));
+
+  // What the phone's confirm sheet says before a start: the same words as the dialogs above, and whether an approval already covers it.
+  async function startWords(request) {
+    const project = projectInfo();
+    if (!project) throw new Error('请先选择一个项目文件夹');
+    const outline = await backendCall('outline.state', { request });
+    if (!outline.latest) throw new Error('还没有大纲');
+    const covering = permits.covering(project.folder, request);
+    if (!outline.approval) {
+      return { title: '按第 ' + outline.latest.version + ' 版大纲开工？', covered: Boolean(covering), requestWords: REQUEST_SCOPE_WORDS,
+        detail: '确认后这一版大纲就定下来了，之后的开发和验收都按它来。\n\n' + dispatchWords(outline.latest.outline) + '\n\n' + START_RULES };
+    }
+    const state = await backendCall('work.state', { request });
+    const done = state ? state.modules.filter(m => m.done).length : 0;
+    return { title: state ? '继续做这条需求？（已完成 ' + done + ' / ' + state.modules.length + ' 个模块）' : '按确认的大纲开工？',
+      covered: Boolean(covering) || Boolean(state && state.grant.active), requestWords: REQUEST_SCOPE_WORDS,
+      detail: dispatchWords(outline.latest.outline) + '\n\n' + START_RULES };
+  }
+
+  // The phone's start: the scope the person picked on the phone after reading the same words (or the approval that covers it).
+  const phoneDecides = (request, scope) => async ({ folder, covering }) => {
+    if (covering) return covering;
+    if (!scope || !SCOPE_KINDS.includes(scope)) throw new Error('请先选一个批准范围');
+    return permits.grant(scope, folder, request);
+  };
+
+  // ---- the phone link (phone.js, docs/mobile.md): the same actions as the page above, with the phone's own confirm in place of the
+  // native dialogs. Off until the user first asks for a QR code; then on at every start while a phone is paired.
+  const phoneActions = {
+    appState: async () => appState(),
+    // every project folder chosen before, the one open on the computer first; the phone looks into any of them without switching
+    // the computer's own page
+    listProjects: async () => {
+      const open = projectInfo();
+      const list = [];
+      for (const folder of settings.projects) {
+        if (!knownFolder(folder)) continue;
+        let items = [];
+        try { items = await requireBackend().request('request.list', { folder }); } catch { items = []; }
+        list.push({ folder, name: path.basename(folder) || folder, current: Boolean(open && open.folder === folder), items });
+      }
+      return list.sort((a, b) => Number(b.current) - Number(a.current));
+    },
+    listRequests: async folder => {
+      const at = folder || (projectInfo() && projectInfo().folder);
+      return at ? requireBackend().request('request.list', { folder: at }) : [];
+    },
+    submitRequest: async (text, folder) => {
+      const project = folder ? { folder } : projectInfo();
+      if (!project) throw new Error('电脑上还没有选项目文件夹，请先在电脑上选一个');
+      const item = await requireBackend().request('request.submit', { folder: project.folder, text });
+      send('phone:changed', { kind: 'requests', request: item.id });
+      return item;
+    },
+    outlineState: async request => {
+      const state = await backendCall('outline.state', { request });
+      const critics = [...planning.keys()].some(k => k.startsWith(request + '\u0000'));
+      return { ...state, running: planning.has(request) || critics };
+    },
+    startWords,
+    approveOutline: async (request, { version, scope }) => {
+      const result = await approveWith(request, phoneDecides(request, scope), version);
+      send('phone:changed', { kind: 'outline', request });
+      return result;
+    },
+    workState: async request => {
+      const live = worker.current(request);
+      const state = await backendCall('work.state', { request });
+      return state && { ...state, live };
+    },
+    startWork: async (request, { scope }) => {
+      const result = await startWith(request, phoneDecides(request, scope));
+      send('phone:changed', { kind: 'work', request });
+      return result;
+    },
+    stopWork: async request => worker.stop(request, 'stopped', projectInfo() ? projectInfo().folder : null),
+    decide: async (request, module, criterion, passed, reason) => {
+      await backendCall('work.decide', { request, module, criterion, passed, reason });
+      const state = await goOn(request);
+      send('phone:changed', { kind: 'work', request });
+      return state;
+    },
+    retry: async (request, module, note) => {
+      await backendCall('work.retry', { request, module, note: note && note.trim() ? note : null });
+      const state = await goOn(request);
+      send('phone:changed', { kind: 'work', request });
+      return state;
+    },
+    reviseOutline: async (request, note) => {
+      send('phone:changed', { kind: 'outline', request });
+      try {
+        return await runOutline(request, 'revise', note);
+      } finally {
+        send('phone:changed', { kind: 'outline', request });
+      }
+    },
+  };
+  phone = new PhoneLink({ dataDir: app.getPath('userData'), actions: phoneActions });
+  tailnet = new Tailnet({
+    dir: path.join(app.getPath('userData'), 'tailnet'),
+    onChange: st => {
+      phone.setPublic(st.state === 'public' ? st.url : null);
+      send('phone:remote', st);
+    },
+  });
+
+  async function phoneOn() {
+    if (!phone.running()) {
+      await phone.start(settings.phonePort || PHONE_PORT);
+      if (phone.address().port !== settings.phonePort) settings.setPhonePort(phone.address().port);
+    }
+    if (settings.remote) tailnet.start(phone.address().port);
+  }
+  async function phoneOff() {   // no phone left: no port open, nothing public
+    tailnet.stop();
+    await phone.stop();
+  }
+  if (phone.devices().length) phoneOn().catch(() => {});
+
+  const phoneView = () => ({ on: phone.running(), devices: phone.devices(), remote: { wanted: settings.remote, ...tailnet.state() } });
+  handle('phone:pair', async () => {
+    await phoneOn();
+    return { ...phone.pairing(), ...phoneView() };
+  });
+  handle('phone:devices', async () => phoneView());
+  handle('phone:forget', async id => {
+    if (typeof id !== 'string') throw new Error('refused');
+    phone.forget(id);
+    if (!phone.devices().length) await phoneOff();
+    return phoneView();
+  });
+  // 在外面也能用: on starts the app's own Tailscale node (sign in once in the browser); off stops it at once
+  handle('phone:remote', async yes => {
+    if (typeof yes !== 'boolean') throw new Error('refused');
+    settings.setRemote(yes);
+    if (yes) await phoneOn();
+    else tailnet.stop();
+    return phoneView();
+  });
+  // Tailscale's own pages, and only those: signing in, and allowing Funnel on the tailnet
+  handle('phone:remote-open', async () => {
+    const st = tailnet.state();
+    const url = (st.state === 'login' || st.state === 'no-funnel') && st.url.startsWith(TAILSCALE_LOGIN) ? st.url : null;
+    if (!url) throw new Error('refused');
+    await shell.openExternal(url);
+    return true;
   });
 
   handle('work:stop', async request => {
@@ -1196,6 +1363,22 @@ function resumeWork() {
   }
 }
 
+const PHONE_PORT = 47613;   // the phone link's usual port (another free one when it is taken; remembered in settings)
+
+function tellPhone(kind, request) {
+  if (phone) phone.notify(kind, request);
+}
+
+// While any request is being worked on, the computer is kept from sleeping (the screen may still turn off); released when all stop.
+function stayAwake() {
+  const busy = Boolean(worker && worker.busy());
+  if (busy && awake === null) awake = powerSaveBlocker.start('prevent-app-suspension');
+  else if (!busy && awake !== null) {
+    powerSaveBlocker.stop(awake);
+    awake = null;
+  }
+}
+
 function requireBackend() {
   if (!backend) throw new Error('没有找到 Python 3.10 或更新版本，请先安装 Python');
   return backend;
@@ -1268,6 +1451,8 @@ app.whenReady().then(() => {
       if (kind === 'changed' || kind === 'paused') saveAccepted(payload.request, folder);
       if (kind === 'paused' && payload.action === 'finished') permits.finished(payload.request);
       send('work:event', { kind, ...payload });
+      tellPhone('work', payload.request);
+      stayAwake();
     },
     // The approval ran out (2 hours, or the project's 7 days): go on by itself when another approval still covers it, else ask.
     askAgain: async (request, folder) => {
@@ -1291,5 +1476,7 @@ app.on('before-quit', event => {
   if (holdClose(event)) return;
   for (const controller of planning.values()) controller.abort();
   if (terminals) terminals.closeAll();
+  if (tailnet) tailnet.stop();
+  if (phone) phone.stop().catch(() => {});
   if (backend) backend.stop();
 });
