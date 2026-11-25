@@ -607,6 +607,8 @@ read answer
     await flock.locator('.bird:not(.active)[data-ai="codex"]', { hasText: '检查' }).waitFor();
     assert.equal(await page.locator('.side-right .bird').count(), 2, 'birds only on the module being worked on');
     assert.equal(await page.locator('.big-progress-bar .seg.working').count(), 1);
+    await page.locator('#work-status .activity-box').waitFor();
+    await page.locator('#work-elapsed').waitFor();
     await shot('7a-birds.png');
     fs.writeFileSync(path.join(work, 'go-2'), '');
     await page.getByText('模块 2「按月看总数」等你验收，请在下面验收。').waitFor();
@@ -657,6 +659,11 @@ read answer
     await page.locator('.code-line.marked').first().waitFor();   // the code is drawn after the file name: wait for it, then count
     assert.equal(await page.locator('.code-line.marked').count(), 1);
     assert.match(await page.locator('.code-line.marked').textContent(), /^1模块 1 做好了$/);
+    await page.locator('#code-stats .stat-add', { hasText: '+1' }).waitFor();
+    await page.locator('#code-files .code-file-btn', { hasText: 'config.js' }).click();
+    await page.locator('#code-file', { hasText: 'modules/ledger-entry/config.js' }).waitFor();
+    await page.locator('#code-files .code-file-btn', { hasText: 'index.txt' }).click();
+    await page.locator('#code-file', { hasText: 'modules/ledger-entry/index.txt · 第 1–1 行' }).waitFor();
     await shot('8b-code.png');
     await page.getByRole('button', { name: '这次改了什么' }).click();
     await page.locator('.code-line.added', { hasText: '+模块 1 做好了' }).waitFor();
@@ -884,6 +891,27 @@ read answer
     await group.getByText('1 条未完成，1 条已完成').waitFor();
     const colors = await page.evaluate(() => [...document.querySelectorAll('.project-item')].map(e => getComputedStyle(e).backgroundColor));
     assert.equal(new Set(colors).size, 2, 'unfinished and finished look different');
+    // Workbench UX: sidebar filter & search, Quick Switcher (Ctrl/Cmd+K), and theme toggle
+    await page.locator('#projects-filters .filter-pill[data-filter="done"]').click();
+    assert.equal(await group.locator('.project-item').count(), 1);
+    await page.locator('#projects-filters .filter-pill[data-filter="all"]').click();
+    assert.equal(await group.locator('.project-item').count(), 2);
+    await page.locator('#projects-search').fill('导出 PDF');
+    assert.equal(await group.locator('.project-item').count(), 1);
+    await page.locator('#projects-search').fill('');
+    assert.equal(await group.locator('.project-item').count(), 2);
+    await page.locator('#palette-button').click();
+    await page.locator('#palette').waitFor();
+    await page.locator('#palette-input').fill('导出 PDF');
+    await page.locator('#palette-list .palette-item', { hasText: '导出 PDF' }).waitFor();
+    await page.keyboard.press('Escape');
+    await page.locator('#palette').waitFor({ state: 'hidden' });
+    await page.locator('#theme-button').click();   // auto -> light
+    assert.equal(await page.evaluate(() => document.documentElement.getAttribute('data-theme')), 'light');
+    await page.locator('#theme-button').click();   // light -> dark
+    assert.equal(await page.evaluate(() => document.documentElement.getAttribute('data-theme')), 'dark');
+    await page.locator('#theme-button').click();   // dark -> auto
+    assert.equal(await page.evaluate(() => document.documentElement.getAttribute('data-theme')), null);
     await shot('9b-finished-projects.png');
     await finishedItem.getByRole('button', { name: '打开项目文件夹' }).click();
     await finishedItem.getByRole('button', { name: '打开做好的文件（工作副本）' }).click();
@@ -1043,11 +1071,11 @@ read answer
       'adoptRole', 'applyWork', 'approveOutline', 'cancelPlanner', 'cancelUpdate', 'checkQuota', 'chooseProject', 'chooseProviders',
       'clearUpdates', 'closeTerminal', 'continueWork', 'decide', 'detectProviders', 'dismissHabit', 'editOutline', 'exportRole', 'forgetPreference',
       'importTeam', 'input', 'keepRule', 'launchFinished', 'liftThrottle', 'listFinished', 'listProjects', 'listRequests', 'listUpdates', 'liveQuota',
-      'onLaunchChanged', 'onPermitsChanged', 'onPhoneChanged', 'onPhoneRemote', 'onPlannerProgress', 'onTerminalData', 'onTerminalExit', 'onTerminalProgress',
+      'onLaunchChanged', 'onNotifyOpen', 'onPermitsChanged', 'onPhoneChanged', 'onPhoneRemote', 'onPlannerProgress', 'onTerminalData', 'onTerminalExit', 'onTerminalProgress',
       'onUpdates', 'onWorkClosing', 'onWorkEvent', 'openFinished', 'openInEditor', 'openLink', 'openTerminal', 'outlineState',
       'permitsList', 'phoneDevices', 'phoneForget', 'phonePair', 'phoneRemote', 'phoneRemoteOpen', 'publicRoles', 'removeKey',
       'removeOldCopy', 'removeRole', 'removeRule', 'resize', 'restoreThrottle', 'retryModule', 'revokePermit', 'revokeRule', 'runPlanner',
-      'saveKey', 'saveRole', 'setConnected', 'setCritics', 'setPlanRole', 'setRole', 'sharePrepare', 'shareRolePrepare', 'shareRoleUpload',
+      'saveKey', 'saveRole', 'sendModuleMessage', 'setConnected', 'setCritics', 'setPlanRole', 'setRole', 'sharePrepare', 'shareRolePrepare', 'shareRoleUpload',
       'shareUpload', 'startUpdates', 'state', 'status', 'stopAllWork', 'stopLaunch', 'stopWork', 'submitRequest', 'switchProject', 'tryFinished', 'tweak',
       'viewCode', 'widenRule', 'workState']);
     // No call returns a key: the full state the page can see carries none.

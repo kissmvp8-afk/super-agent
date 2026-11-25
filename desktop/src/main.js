@@ -6,7 +6,7 @@
 // Sign-ins stay with each vendor's program; API keys stay in the system keychain (secrets.js) and only ever go into the environment
 // of the one program that needs them. No key is ever returned to the page.
 
-const { app, BrowserWindow, Menu, dialog, ipcMain, net, powerSaveBlocker, safeStorage, session, shell } = require('electron');
+const { app, BrowserWindow, Menu, Notification, dialog, ipcMain, net, powerSaveBlocker, safeStorage, session, shell } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
@@ -33,6 +33,7 @@ const { PhoneLink } = require('./phone');
 const { Tailnet, LOGIN_PREFIX: TAILSCALE_LOGIN } = require('./tailnet');
 const launch = require('./launch');
 const { Memory, PreferenceError } = require('./memory');
+const { Notifier } = require('./notify');
 const { execFile } = require('node:child_process');
 
 if (process.env.SUPER_AGENT_USER_DATA) app.setPath('userData', process.env.SUPER_AGENT_USER_DATA);   // tests and portable use
@@ -274,8 +275,34 @@ function appState() {
   };
 }
 
+let notifier = null;            // background OS notifications when work finishes or needs the user (notify.js)
+const progressPending = new Map();   // key -> { timer, channel, payload } for coalescing high-frequency stdout progress chunks
+const PROGRESS_COALESCE_MS = 80;
+
 function send(channel, payload) {
   if (window && !window.isDestroyed()) window.webContents.send(channel, payload);
+}
+
+function sendProgress(channel, key, payload) {
+  const entry = progressPending.get(key);
+  if (entry) {
+    entry.channel = channel;
+    entry.payload = payload;
+    return;
+  }
+  const next = { channel, payload, timer: null };
+  next.timer = setTimeout(() => {
+    progressPending.delete(key);
+    send(next.channel, next.payload);
+  }, PROGRESS_COALESCE_MS);
+  progressPending.set(key, next);
+}
+
+function clearProgress(key) {
+  const entry = progressPending.get(key);
+  if (!entry) return;
+  clearTimeout(entry.timer);
+  progressPending.delete(key);
 }
 
 // The AIs the planning AI may hand modules to: those the user has and has connected, each with the models it can use (the verified
@@ -727,10 +754,11 @@ function registerActions() {
     try {
       const result = await runAI(job.provider, ask.prompt, {
         secret: secretOf(job.provider), signal: controller.signal, model: job.model,
-        onProgress: text => send('outline:progress', { request, text: String(text).slice(-4000) }),
+        onProgress: text => sendProgress('outline:progress', 'outline:' + request, { request, text: String(text).slice(-4000) }),
       });
       return await backendCall('outline.store', { request, kind: 'refine', area, provider: job.provider, output: result.tail });
     } finally {
+      clearProgress('outline:' + request);
       planning.delete(key);
     }
   }
@@ -768,13 +796,18 @@ function registerActions() {
       ...(preferences.length ? { preferences } : {}) });
     const controller = new AbortController();
     planning.set(key, controller);
+    const project = projectInfo();
+    tellPhone('outline', request);
     try {
       const result = await runAI(id, ask.prompt, {
         secret: secretOf(id), signal: controller.signal, model: kind === 'critique' ? providers.modelFor(id, 'hard') : planModel,
-        onProgress: text => { send('outline:progress', { request, text: String(text).slice(-4000) }); tellPhone('outline', request); },
+        onProgress: text => sendProgress('outline:progress', 'outline:' + request, { request, text: String(text).slice(-4000) }),
       });
-      return await backendCall('outline.store', { request, kind, provider: id, output: result.tail, version: ask.version, ...lists });
+      const stored = await backendCall('outline.store', { request, kind, provider: id, output: result.tail, version: ask.version, ...lists });
+      if (notifier) notifier.tell(kind === 'critique' ? 'critique' : 'outline', { folder: project ? project.folder : null, request });
+      return stored;
     } finally {
+      clearProgress('outline:' + request);
       planning.delete(key);
       tellPhone('outline', request);
     }
@@ -1100,10 +1133,36 @@ function registerActions() {
     return goOn(request);
   });
 
-  handle('work:retry', async (request, module, note) => {
+  handle('work:retry', async (request, module, note, handoff) => {
     if (typeof request !== 'string' || !Number.isInteger(module)) throw new Error('refused');
-    await backendCall('work.retry', { request, module, note: typeof note === 'string' && note.trim() ? note : null });
+    let cleanHandoff = null;
+    if (handoff !== undefined && handoff !== null) {
+      if (typeof handoff !== 'object' || typeof handoff.provider !== 'string') throw new Error('refused');
+      providers.provider(handoff.provider);
+      if (!settings.available.includes(handoff.provider) || !ready(handoff.provider)) {
+        throw new Error(providers.provider(handoff.provider).name + ' 现在没连上，请先在「AI 助手」里连上它');
+      }
+      cleanHandoff = {
+        provider: handoff.provider,
+        model: handoff.model === undefined || handoff.model === null ? null : String(handoff.model),
+      };
+    }
+    await backendCall('work.retry', {
+      request, module,
+      note: typeof note === 'string' && note.trim() ? note : null,
+      ...(cleanHandoff ? { handoff: cleanHandoff } : {}),
+    });
     return goOn(request);
+  });
+
+  handle('work:message', async (request, module, text) => {
+    if (typeof request !== 'string' || (module !== null && !Number.isInteger(module)) || typeof text !== 'string' || !text.trim()) {
+      throw new Error('refused');
+    }
+    await backendCall('work.message', { request, module, text });
+    const state = await goOn(request);
+    tellPhone('work', request);
+    return state;
   });
 
   // ---- 授权记录: what the user approved, the habits the app learned, the red lines, the quota throttle ---------------------------
@@ -1471,12 +1530,14 @@ function registerActions() {
     const items = await requireBackend().request('request.list', { folder });
     return items.map(item => {
       const w = item.work;
+      const attn = item.attention || { accepting: 0, failed: 0 };
       const files = worker.workspace(item.id).files;
       return {
         request: item.id, text: item.text, plain: item.plain || '', folder, project: path.basename(folder) || folder,
         running: Boolean(worker.current(item.id)),
         finished: Boolean(w && w.finished), started: Boolean(w),
         done: w ? w.done : 0, total: w ? w.total : 0, applied: Boolean(w && w.applied),
+        accepting: attn.accepting || 0, failed: attn.failed || 0,
         finishedAt: w ? w.finished_at : null, appliedAt: w ? w.applied_at : null,
         workCopy: fs.existsSync(files) && !fs.lstatSync(files).isSymbolicLink() ? files : null,
       };
@@ -1485,22 +1546,21 @@ function registerActions() {
   const finishedIn = async folder => (await requestsIn(folder)).filter(item => item.finished);
 
   handle('finished:list', async () => {
-    const list = [];
-    for (const folder of settings.projects) if (knownFolder(folder)) list.push(...await finishedIn(folder));
-    return list.sort((a, b) => (b.appliedAt || b.finishedAt || 0) - (a.appliedAt || a.finishedAt || 0));
+    const folders = settings.projects.filter(knownFolder);
+    const groups = await Promise.all(folders.map(folder => finishedIn(folder).catch(() => [])));
+    return groups.flat().sort((a, b) => (b.appliedAt || b.finishedAt || 0) - (a.appliedAt || a.finishedAt || 0));
   });
 
   // The one "项目" list: every project folder chosen on this computer (the open one first), each with all its requests,
   // finished or not.
   handle('projects:list', async () => {
     const open = projectInfo();
-    const list = [];
-    for (const folder of settings.projects) {
-      if (!knownFolder(folder)) continue;
+    const folders = settings.projects.filter(knownFolder);
+    const list = await Promise.all(folders.map(async folder => {
       let items = [], error = null;
       try { items = await requestsIn(folder); } catch (e) { error = String(e && e.message || e); }
-      list.push({ folder, name: path.basename(folder) || folder, current: Boolean(open && open.folder === folder), items, error });
-    }
+      return { folder, name: path.basename(folder) || folder, current: Boolean(open && open.folder === folder), items, error };
+    }));
     return list.sort((a, b) => Number(b.current) - Number(a.current));
   });
 
@@ -1735,6 +1795,17 @@ app.whenReady().then(() => {
   const offline = process.env.SUPER_AGENT_OFFLINE === '1' ? { fetch: async () => { throw new Error('offline'); } } : {};
   catalog = new library.PublicCatalog(path.join(app.getPath('userData'), 'catalog'), offline);
   permits = new PermitStore(path.join(app.getPath('userData'), 'permits.json'));
+  notifier = new Notifier({
+    Notification,
+    isFocused: () => Boolean(window && !window.isDestroyed() && window.isFocused()),
+    onOpen: ({ folder, request }) => {
+      if (!window || window.isDestroyed()) return;
+      if (window.isMinimized()) window.restore();
+      window.show();
+      window.focus();
+      send('notify:open', { folder, request });
+    },
+  });
   worker = new Worker({
     call: (method, params) => {
       if (params && params.folder) return requireBackend().request(method, params);
@@ -1744,10 +1815,18 @@ app.whenReady().then(() => {
     held: throttledProviders,
     helpers: rescueHelpers,
     onEvent: (kind, payload) => {
+      if (kind === 'progress') {
+        sendProgress('work:event', 'work:' + payload.request, { kind, ...payload });
+        return;
+      }
+      clearProgress('work:' + payload.request);
       const active = worker.current(payload.request);
       const folder = active ? active.folder : projectInfo() && projectInfo().folder;
       if (kind === 'changed' || kind === 'paused') saveAccepted(payload.request, folder);
       if (kind === 'paused' && payload.action === 'finished') permits.finished(payload.request);
+      if (kind === 'paused' || kind === 'error') {
+        notifier.tell(kind, { folder, request: payload.request, action: payload.action, reason: payload.reason || payload.message });
+      }
       send('work:event', { kind, ...payload });
       tellPhone('work', payload.request);
       stayAwake();
@@ -1772,6 +1851,7 @@ app.whenReady().then(() => {
 app.on('window-all-closed', () => app.quit());
 app.on('before-quit', event => {
   if (holdClose(event)) return;
+  for (const key of [...progressPending.keys()]) clearProgress(key);
   for (const controller of planning.values()) controller.abort();
   if (terminals) terminals.closeAll();
   if (launches) launches.stopAll();

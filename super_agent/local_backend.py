@@ -33,7 +33,8 @@ Methods (all of them record or read; none runs an AI, claims, sends or writes a 
     work.merged {folder, request, module, commit | conflict, files} -> a finished module went into the main work copy, or conflicted
     work.finish {folder, request, step, outcome[, output, commit, files, message]} -> the result of a step
     work.decide {folder, request, module, criterion, passed[, reason]}      -> the user's own acceptance of one criterion
-    work.retry  {folder, request, module[, note]}                          -> try a module that needs the user again
+    work.retry  {folder, request, module[, note, handoff]}                 -> try a module that needs the user again (optionally handing off to another AI)
+    work.message {folder, request, text[, module]}                         -> user leaves a steering message for one module (or all unfinished modules)
     work.abandon {folder, request}          -> steps whose program is gone are recorded as stopped
     work.applied {folder, request, files}   -> the finished work was copied into the project folder
     work.tweak  {folder, request, module, text} -> after delivery: one sentence of what to change, for that module's AI (说一句话就能改)
@@ -69,13 +70,15 @@ def handle(channel, request):
             result = channel.submit(params.get('folder'), params.get('text'))
         elif method == 'request.list':
             result = channel.requests(params.get('folder'))
+            ids = [item['id'] for item in result]
             with _ledger(channel) as ledger:
-                for item in result:
-                    latest = ledger.version(item['id'])
-                    item['outline'] = {'versions': latest['version'] if latest else 0, 'approved': ledger.approval(item['id']) is not None}
+                outlines = ledger.summaries(ids)
             with _ledger(channel, WorkLedger, 'work.sqlite') as work:
-                for item in result:
-                    item['work'] = work.summary(item['id'])
+                works, attention = work.summaries(ids)
+            for item in result:
+                item['outline'] = outlines[item['id']]
+                item['work'] = works[item['id']]
+                item['attention'] = attention[item['id']]
         elif method == 'team.prompt':   # importing a team of agent prompts: the prompt for the planning AI (docs/desktop-roles.md)
             result = {'prompt': local_planner.team_prompt(params.get('text'))}
         elif method == 'team.parse':    # ... and its answer, checked; nothing is saved (the user confirms in the app)
@@ -216,7 +219,10 @@ def _work(channel, method, params):
         if method == 'work.decide':
             return work.decide(rid, _int(params.get('module')), _int(params.get('criterion')), params.get('passed'), params.get('reason'))
         if method == 'work.retry':
-            return work.retry(rid, _int(params.get('module')), note=params.get('note'))
+            return work.retry(rid, _int(params.get('module')), note=params.get('note'), handoff=params.get('handoff'))
+        if method == 'work.message':
+            to = params.get('module')
+            return work.post_message(rid, None if to is None else _int(to), params.get('text'))
         if method == 'work.abandon':
             return work.abandon_running(rid)
         if method == 'work.applied':

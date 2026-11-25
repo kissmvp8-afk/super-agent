@@ -14,7 +14,7 @@
 // An element without a match is new and arrives normally. Nothing here runs when the system asks for less motion: motion.css
 // switches the motion off and a match is then simply left as it is.
 (() => {
-  const OWN = '.terminal, .xterm, .mascot';              // these move by themselves (the AI's terminal, the pixel figures)
+  const OWN = '.terminal, .xterm, .mascot, .log, .code-lines, .palette-list, .toast, .activity-list';   // these move or stream by themselves
   const KEYS = ['id', 'index', 'ai', 'criterion', 'provider', 'role', 'step', 'request', 'pool', 'folder', 'version', 'line'];
   const CARRY = ['class', 'style', 'hidden', 'stroke-dashoffset', 'd'];   // what a match starts from, so the change is animated
   const SHORT = 40;                                      // a text up to this long that changes plays the swap
@@ -65,7 +65,7 @@
     const byParent = new Map();
     for (const r of records) {
       if (r.type !== 'childList' || !r.target.isConnected) continue;
-      if (r.target.nodeType === 1 && r.target.closest(OWN)) continue;
+      if (r.target.nodeType === 1 && (r.target.closest(OWN) || r.target.closest('[hidden]'))) continue;
       let g = byParent.get(r.target);
       if (!g) byParent.set(r.target, g = { removed: [], added: [] });
       g.removed.push(...r.removedNodes);
