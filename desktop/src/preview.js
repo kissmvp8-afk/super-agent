@@ -87,34 +87,38 @@ function startStaticServer(folder) {
   });
 }
 
-// Capture screenshots and runtime health using Electron's offscreen BrowserWindow (isolated partition, external hosts blocked).
-async function captureWithElectron(folder, entry, { BrowserWindow, session }) {
-  const srv = await startStaticServer(folder);
+// Capture screenshots and runtime health for any loopback URL using Electron's offscreen BrowserWindow (external hosts blocked).
+async function captureUrlWithElectron(targetUrl, allowedPort, entry, { BrowserWindow, session }) {
   const partition = 'sa-preview-' + crypto.randomBytes(6).toString('hex');
   const ses = session.fromPartition(partition, { cache: false });
   ses.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
   ses.webRequest.onBeforeRequest((details, callback) => {
     try {
       const u = new URL(details.url);
-      const allowed = (u.protocol === 'http:' && u.hostname === '127.0.0.1' && Number(u.port) === srv.port) || u.protocol === 'data:' || u.protocol === 'blob:';
+      const isLoopback = u.hostname === '127.0.0.1' || u.hostname === 'localhost';
+      const allowed = (u.protocol === 'http:' && isLoopback && Number(u.port || 80) === Number(allowedPort)) || u.protocol === 'data:' || u.protocol === 'blob:';
       callback({ cancel: !allowed });
     } catch {
       callback({ cancel: true });
+    }
+  });
+  const errors = [];
+  ses.webRequest.onCompleted(details => {
+    if (details.statusCode >= 500 && errors.length < 10) {
+      errors.push('接口或页面返回 HTTP ' + details.statusCode + '（' + String(details.url || '').slice(0, 120) + '）');
     }
   });
   const win = new BrowserWindow({
     show: false, width: DESKTOP_SIZE.width, height: DESKTOP_SIZE.height, backgroundColor: '#ffffff',
     webPreferences: { partition, sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, backgroundThrottling: false },
   });
-  const errors = [];
   win.webContents.on('console-message', (_e, level, message) => {
     if (level >= 3 && message && errors.length < 10) errors.push(String(message).slice(0, 260));
   });
   win.webContents.on('render-process-gone', () => errors.push('页面渲染进程意外崩溃'));
   try {
-    const target = srv.url + '/' + entry.split('/').map(encodeURIComponent).join('/');
     await Promise.race([
-      win.loadURL(target),
+      win.loadURL(targetUrl),
       new Promise((_, reject) => setTimeout(() => reject(new Error('页面加载超时')), LOAD_TIMEOUT_MS)),
     ]);
     await new Promise(r => setTimeout(r, SETTLE_MS));
@@ -135,7 +139,82 @@ async function captureWithElectron(folder, entry, { BrowserWindow, session }) {
   } finally {
     if (!win.isDestroyed()) win.destroy();
     await ses.clearStorageData().catch(() => {});
+  }
+}
+
+async function captureWithElectron(folder, entry, electron) {
+  const srv = await startStaticServer(folder);
+  try {
+    const target = srv.url + '/' + entry.split('/').map(encodeURIComponent).join('/');
+    return await captureUrlWithElectron(target, srv.port, entry, electron);
+  } finally {
     await srv.close();
+  }
+}
+
+function waitForHttp(url, timeoutMs = 8000) {
+  const deadline = Date.now() + timeoutMs;
+  return new Promise(resolve => {
+    const attempt = () => {
+      const req = http.get(url, res => { res.resume(); resolve(true); });
+      req.setTimeout(1000, () => { req.destroy(); retry(); });
+      req.on('error', () => retry());
+    };
+    const retry = () => {
+      if (Date.now() >= deadline) resolve(false);
+      else setTimeout(attempt, 250);
+    };
+    attempt();
+  });
+}
+
+// Briefly start a whitelisted launch.json recipe server for smoke verification, then tear it down cleanly.
+async function captureRecipeWithElectron(folder, plan, electron, { spawnImpl = require('node:child_process').spawn, platform = process.platform } = {}) {
+  if (!plan || !plan.recipe || !plan.recipe.port) return { captured: false };
+  const port = plan.recipe.port;
+  const healthPath = plan.recipe.healthPath || '/';
+  const targetUrl = `http://127.0.0.1:${port}${healthPath}`;
+  let cmd, args;
+  if (plan.kind === 'node') {
+    cmd = platform === 'win32' ? 'npm.cmd' : 'npm';
+    args = ['run', plan.script];
+  } else if (plan.kind === 'python') {
+    cmd = platform === 'win32' ? 'python' : 'python3';
+    args = plan.streamlit ? ['-m', 'streamlit', 'run', plan.file, '--server.port', String(port), '--server.headless', 'true'] : [plan.file];
+  } else {
+    return { captured: false };
+  }
+  const child = spawnImpl(cmd, args, {
+    cwd: folder,
+    env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', BROWSER: 'none', CI: '1' },
+    windowsHide: true,
+    stdio: ['ignore', 'pipe', 'pipe'],
+    detached: platform !== 'win32',
+  });
+  let stderr = '';
+  child.stderr.on('data', d => { stderr = (stderr + String(d)).slice(-1000); });
+  const stopChild = () => {
+    try {
+      if (platform !== 'win32') process.kill(-child.pid, 'SIGTERM');
+      else child.kill();
+    } catch { try { child.kill(); } catch { /* gone */ } }
+  };
+  try {
+    const ready = await waitForHttp(targetUrl, 8000);
+    if (!ready) {
+      return {
+        captured: true,
+        entry: plan.recipe.source + ' (' + plan.recipe.name + ')',
+        title: '',
+        blank: false,
+        errors: ['按项目启动配方启动服务超时（端口 ' + port + ' 未就绪）' + (stderr ? '：' + stderr.split('\n').pop() : '')],
+        desktopPng: null,
+        mobilePng: null,
+      };
+    }
+    return await captureUrlWithElectron(targetUrl, port, plan.recipe.source + ' (' + plan.recipe.name + ')', electron);
+  } finally {
+    stopChild();
   }
 }
 
@@ -163,13 +242,17 @@ class ArtifactStore {
 
   // Capture web preview for a module (or candidate tag) and save PNGs + report on disk.
   async capture(request, moduleIdx, folder, files = [], { tag = 'main', commit = '' } = {}) {
+    const plan = launch.detect(folder, files);
     const entry = detectHtmlEntry(folder, files);
-    if (!entry) return { captured: false };
+    const hasRecipeServer = Boolean(plan && plan.recipe && plan.recipe.port && (plan.kind === 'node' || plan.kind === 'python'));
+    if (!entry && !hasRecipeServer) return { captured: false };
     let res = null;
     if (typeof this.captureImpl === 'function') {
-      res = await this.captureImpl(folder, entry);
+      res = await this.captureImpl(folder, entry || (plan.recipe && plan.recipe.source) || 'index.html', plan);
     } else if (this.electron && this.electron.BrowserWindow && this.electron.session) {
-      res = await captureWithElectron(folder, entry, this.electron);
+      res = hasRecipeServer
+        ? await captureRecipeWithElectron(folder, plan, this.electron)
+        : await captureWithElectron(folder, entry, this.electron);
     } else {
       return { captured: false };
     }
@@ -189,7 +272,7 @@ class ArtifactStore {
       fs.writeFileSync(path.join(dir, mobileFile), res.mobilePng, { mode: 0o600 });
     }
     const record = {
-      captured: true, entry: res.entry || entry, title: res.title || '', blank: Boolean(res.blank),
+      captured: true, entry: res.entry || entry || (plan.recipe && plan.recipe.source) || '', title: res.title || '', blank: Boolean(res.blank),
       errors: Array.isArray(res.errors) ? res.errors.slice(0, 10) : [],
       desktopFile, mobileFile, commit: String(commit || '').slice(0, 12), at: stamp,
     };
@@ -243,4 +326,4 @@ class ArtifactStore {
   }
 }
 
-module.exports = { ArtifactStore, detectHtmlEntry, startStaticServer, captureWithElectron };
+module.exports = { ArtifactStore, detectHtmlEntry, startStaticServer, captureWithElectron, captureUrlWithElectron, captureRecipeWithElectron };

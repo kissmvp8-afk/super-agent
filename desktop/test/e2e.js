@@ -1063,7 +1063,7 @@ read answer
     assert.equal(locked.process, 'undefined');
     assert.ok(locked.opened);
     assert.deepEqual(locked.api, [
-      'addAttachments', 'adoptRole', 'applyWork', 'approveOutline', 'arenaAdopt', 'arenaStart', 'cancelPlanner', 'cancelUpdate', 'checkQuota',
+      'addAttachments', 'adoptRole', 'applyWork', 'approveInclude', 'approveOutline', 'arenaAdopt', 'arenaStart', 'cancelPlanner', 'cancelUpdate', 'checkQuota',
       'chooseProject', 'chooseProviders', 'clearUpdates', 'closeTerminal', 'continueWork', 'decide', 'decideAll', 'detectProviders', 'dismissHabit',
       'editOutline', 'exportRole', 'fastStart', 'forgetGotcha', 'forgetPreference', 'importTeam', 'input', 'keepRule', 'launchFinished',
       'launchSuggestions', 'liftThrottle', 'listAttachments', 'listFinished', 'listProjects', 'listRequests', 'listUpdates', 'liveQuota',
@@ -1075,7 +1075,8 @@ read answer
       'rollbackWork', 'runPlanner', 'saveKey', 'saveProjectBrief', 'saveProjectMemory', 'saveProjectPacing', 'saveRole', 'sendCoordinator',
       'sendModuleMessage', 'setAutopilot', 'setConnected', 'setCritics', 'setDeferPerson', 'setPlanRole', 'setRole', 'sharePrepare',
       'shareRolePrepare', 'shareRoleUpload', 'shareUpload', 'startUpdates', 'state', 'status', 'stopAllWork', 'stopLaunch', 'stopWork',
-      'submitRequest', 'switchProject', 'tryFinished', 'tweak', 'upgradeProject', 'viewCode', 'widenRule', 'workState']);
+      'submitFeedback', 'submitRequest', 'switchProject', 'tryFinished', 'tweak', 'upgradeProject', 'vaultAdd', 'vaultList', 'vaultRemove', 'vaultTogglePin',
+      'viewCode', 'widenRule', 'workState']);
     // Module 1 was sent back once for 保存以后没有任何提示 and then passed: a one-off problem is not learned as a project gotcha
     // (only one that came back in two rounds is).
     assert.equal(await page.locator('.gotcha-chip').count(), 0);
@@ -1088,6 +1089,13 @@ read answer
     await page.locator('#project-hub .hub-chip', { hasText: '并发上限 2' }).waitFor();
     await page.locator('#project-hub .hub-tab[data-tab="brief"]').click();
     await page.locator('#project-hub .hub-meter', { hasText: /200 行/ }).waitFor();
+    // Phase 2: Shared Project Context Vault, layered rules status badges & recorded delivery artifacts
+    await page.locator('#project-hub .hub-tab[data-tab="vault"]').click();
+    await page.locator('#project-hub .vault-badge', { hasText: '目录条件规则：0 条' }).waitFor();
+    await page.locator('#vault-doc-name').fill('设计约定.md');
+    await page.locator('#vault-doc-text').fill('所有金额字段保留两位小数。');
+    await page.locator('#project-hub').getByRole('button', { name: '保存资料' }).click();
+    await page.locator('#project-hub .vault-item', { hasText: '设计约定.md' }).waitFor();
     await shot('12-project-coordinator.png');
     await page.locator('#project-hub').getByRole('button', { name: '收起' }).click();
     // No call returns a key: the full state the page can see carries none.

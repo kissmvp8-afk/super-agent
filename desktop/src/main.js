@@ -39,6 +39,10 @@ const launch = require('./launch');
 const { Memory, PreferenceError } = require('./memory');
 const { ProjectStore, ProjectStoreError } = require('./project-store');
 const coordinator = require('./coordinator');
+const contextRules = require('./context-rules');
+const { ContextVault, VaultError } = require('./context-vault');
+const riskClassifier = require('./risk-classifier');
+const researchPass = require('./research-pass');
 const { Notifier } = require('./notify');
 const { execFile } = require('node:child_process');
 
@@ -99,6 +103,8 @@ let catalog = null;             // the public module library, downloaded from Gi
 let habitStore = null;        // the team's rules, grown from what the user keeps asking for (habits.js)
 let memory = null;              // 项目记忆: what the user likes, carried into the next project (memory.js)
 let projectStore = null;        // 持续项目总管、常驻简报、有上限项目记忆与协作节奏 (project-store.js)
+let contextVault = null;        // 项目共享资料与制品库 (context-vault.js)
+const skippedIncludesByFolder = new Map();   // folder -> Set of sensitive .worktreeinclude paths skipped pending confirmation
 const coordRunning = new Set(); // project folders currently running a Coordinator triage turn
 let launches = null;            // 做完能直接用: the projects opened from the delivery card (launch.js)
 let previewLaunches = null;     // 沙盒先试玩: isolated preview launcher before applying to project folder
@@ -853,10 +859,12 @@ function registerActions() {
       if (controller.signal.aborted) throw new Error('已取消');
       let usedId = id;
       let result;
+      const stageForPlan = dir => (attachments ? attachments.stageInto(request, dir) : '')
+        + (contextVault && project ? contextVault.stageInto(project.folder, dir) : '');
       try {
         result = await runAI(id, ask.prompt, {
           secret: secretOf(id), signal: controller.signal, model: kind === 'critique' ? providers.modelFor(id, 'hard') : planModel,
-          stageRefs: dir => attachments ? attachments.stageInto(request, dir) : '',
+          stageRefs: stageForPlan,
           onProgress: text => sendProgress('outline:progress', 'outline:' + request, { request, text: String(text).slice(-4000) }),
         });
       } catch (err) {
@@ -867,7 +875,7 @@ function registerActions() {
         usedId = fallback.id;
         result = await runAI(fallback.id, ask.prompt, {
           secret: secretOf(fallback.id), signal: controller.signal, model: providers.modelFor(fallback.id, 'hard'),
-          stageRefs: dir => attachments ? attachments.stageInto(request, dir) : '',
+          stageRefs: stageForPlan,
           onProgress: text => sendProgress('outline:progress', 'outline:' + request, { request, text: String(text).slice(-4000) }),
         });
       }
@@ -1633,23 +1641,24 @@ function registerActions() {
     const ws = worker.workspace(request);
     const { files } = await ws.changes();
     const words = { A: '新增', M: '修改', D: '删除' };
-    const deletes = files.filter(f => f.status === 'D').length;
-    const what = '放进「' + project.name + '」：' + files.length + ' 个文件' + (deletes ? '（其中删除 ' + deletes + ' 个）' : '');
-    const category = deletes ? 'delete' : 'apply';
+    const risk = riskClassifier.classifyDelivery(files);
+    const deletes = risk.counts.deleted;
+    const what = '放进「' + project.name + '」：' + files.length + ' 个文件（' + risk.summary + '）';
+    const category = risk.permitCategory;
     const decision = permits.decide(category, project.folder);
     let learned = null;
     if (decision.ask) {
       const lines = files.slice(0, 15).map(f => words[f.status] + '  ' + f.path);
       const answer = await dialog.showMessageBox(window, {
-        type: deletes ? 'warning' : 'question', buttons: ['放进去', '先不了'], defaultId: 1, cancelId: 1, noLink: true,
+        type: risk.level === 'redline' ? 'warning' : 'question', buttons: ['放进去', '先不了'], defaultId: 1, cancelId: 1, noLink: true,
         message: '把做好的东西放进「' + project.name + '」文件夹？',
-        detail: '会改动 ' + files.length + ' 个文件：\n' + lines.join('\n') + (files.length > 15 ? '\n……' : '') +
-          '\n\n被替换或删除的原文件会先备份到软件自己的文件夹里。' + (deletes ? '\n\n里面有删除文件，这类操作每次都会问你。' : ''),
+        detail: '安全分级：' + risk.summary + '\n\n会改动 ' + files.length + ' 个文件：\n' + lines.join('\n') + (files.length > 15 ? '\n……' : '') +
+          '\n\n被替换或删除的原文件会先备份到软件自己的文件夹里。' + (risk.level === 'redline' ? '\n\n命中高风险红线，这类操作每次都会问你。' : ''),
       });
       learned = permits.record(category, project.folder, request, answer.response === 0, what).learned;
       if (answer.response !== 0) return { applied: false };
     } else {
-      permits.used(decision.rule, project.folder, request, what + '（按你的习惯自动放行）');
+      permits.used(decision.rule, project.folder, request, what + '（安全分级通过，按你的习惯自动放行）');
     }
     if (previewLaunches) previewLaunches.stop(request);
     const pendingTweak = (state.tweaks || []).find(t => !t.applied);
@@ -1659,6 +1668,15 @@ function registerActions() {
     memory.noteProject(project.folder);
     // 做完能直接用: a file to double-click next time, next to the project's own files
     launch.writeLauncher(project.folder, launch.detect(project.folder, (await backendCall('work.state', { request })).applied_files));
+    if (contextVault) {
+      contextVault.recordArtifact(project.folder, {
+        title: (state.goal || applyLabel).slice(0, 60),
+        kind: 'delivery',
+        requestId: request,
+        summary: '已交付 ' + result.files.length + ' 个文件（' + risk.summary + '）',
+        content: '# 交付摘要\n\n- 目标：' + (state.goal || '') + '\n- 风险分级：' + risk.summary + '\n- 变更文件：\n' + result.files.map(f => '- ' + f).join('\n'),
+      });
+    }
     if (projectStore) {
       projectStore.appendMessage(project.folder, {
         role: 'report',
@@ -1670,6 +1688,7 @@ function registerActions() {
       send('coordinator:changed', { folder: project.folder });
     }
     return { applied: true, files: result.files, backedUp: Boolean(result.backup), restoreId: result.restoreId, auto: !decision.ask,
+      risk: { level: risk.level, summary: risk.summary },
       learned: learned ? PERMIT_LEARNABLE[learned.category] : null };
   });
 
@@ -2249,6 +2268,85 @@ function registerActions() {
     send('coordinator:changed', { folder: project.folder });
     return { created, hub: await projectHubView(project.folder) };
   });
+
+  // ---- 第 2 期：项目共享资料库、三层规则/门禁状态与 .worktreeinclude 敏感文件授权 -------------------------------------------
+  function vaultView(folder) {
+    if (!folder || !contextVault) return null;
+    const base = contextVault.list(folder);
+    const repoFacts = contextRules.readRepoFacts(folder);
+    const pathRules = contextRules.readPathRules(folder);
+    const gates = contextRules.readProjectGates(folder);
+    const launchRecipe = launch.readLaunchRecipe(folder);
+    const approvedIncludes = contextVault.approvedIncludes(folder);
+    const skipped = [...(skippedIncludesByFolder.get(folder) || [])].filter(p => !approvedIncludes.includes(p));
+    return {
+      ...base,
+      repoFacts: repoFacts ? { source: repoFacts.source, chars: repoFacts.text.length } : null,
+      pathRules: pathRules.map(r => ({ name: r.name, source: r.source, paths: r.paths })),
+      gatesCount: gates.forbidPatterns.length + gates.requireFiles.length + gates.npmScripts.length,
+      launchRecipe: launchRecipe && launchRecipe.recipe ? launchRecipe.recipe : null,
+      approvedIncludes,
+      skippedSensitive: skipped,
+    };
+  }
+
+  handle('vault:list', async () => {
+    const project = projectInfo();
+    return project ? vaultView(project.folder) : null;
+  });
+
+  handle('vault:add', async item => {
+    const project = projectInfo();
+    if (!project) throw new Error('请先选择一个项目文件夹');
+    try { contextVault.addUpload(project.folder, item); } catch (error) {
+      if (error instanceof VaultError) throw new Error(error.message);
+      throw error;
+    }
+    send('coordinator:changed', { folder: project.folder });
+    return vaultView(project.folder);
+  });
+
+  handle('vault:toggle-pin', async (id, pinned) => {
+    const project = projectInfo();
+    if (!project) throw new Error('请先选择一个项目文件夹');
+    try { contextVault.togglePin(project.folder, id, pinned); } catch (error) {
+      if (error instanceof VaultError) throw new Error(error.message);
+      throw error;
+    }
+    return vaultView(project.folder);
+  });
+
+  handle('vault:remove', async id => {
+    const project = projectInfo();
+    if (!project) throw new Error('请先选择一个项目文件夹');
+    try { contextVault.remove(project.folder, id); } catch (error) {
+      if (error instanceof VaultError) throw new Error(error.message);
+      throw error;
+    }
+    return vaultView(project.folder);
+  });
+
+  // Sensitive `.worktreeinclude` files (e.g. `.env.local`) require an explicit native confirmation before copying into sandboxes.
+  handle('project:approve-include', async rel => {
+    const project = projectInfo();
+    if (!project) throw new Error('请先选择一个项目文件夹');
+    const cleanRel = String(rel || '').replace(/\\/g, '/').replace(/^\/+/, '').trim();
+    if (!cleanRel || cleanRel.includes('..')) throw new Error('文件路径不对');
+    const answer = await dialog.showMessageBox(window, {
+      type: 'warning', buttons: ['允许带入隔离副本', '先不了'], defaultId: 1, cancelId: 1, noLink: true,
+      message: '允许把「' + cleanRel + '」拷贝进本项目的隔离工作副本？',
+      detail: '这个文件看起来可能包含环境变量或密钥（位于 .worktreeinclude 清单中）。\n\n'
+        + '允许后，它只会被复制到软件的隔离沙盒里供测试和运行使用，绝不会提交进版本记录，也绝不会反写覆盖你的原文件。',
+    });
+    if (answer.response !== 0) return { approved: false, vault: vaultView(project.folder) };
+    contextVault.approveInclude(project.folder, cleanRel);
+    const set = skippedIncludesByFolder.get(project.folder);
+    if (set) set.delete(cleanRel);
+    permits.note({ category: 'secrets', folder: project.folder, request: null, decision: 'approved',
+      words: '允许工作副本继承敏感本地文件：' + cleanRel });
+    permits.save();
+    return { approved: true, vault: vaultView(project.folder) };
+  });
 }
 
 // Calm native notification: never interrupts while the user is already focused on the window or in quiet mode.
@@ -2443,6 +2541,7 @@ app.whenReady().then(() => {
   habitStore = new habits.HabitStore(path.join(app.getPath('userData'), 'habits.json'));
   memory = new Memory(path.join(app.getPath('userData'), 'memory.json'));
   projectStore = new ProjectStore(path.join(app.getPath('userData'), 'projects-coord.json'));
+  contextVault = new ContextVault(path.join(app.getPath('userData'), 'project-context'));
   quotaStarts = { file: path.join(app.getPath('userData'), 'quota-start.json'), data: {} };
   try { quotaStarts.data = JSON.parse(fs.readFileSync(quotaStarts.file, 'utf8')) || {}; } catch { quotaStarts.data = {}; }
   launches = new launch.Launches({
@@ -2486,11 +2585,48 @@ app.whenReady().then(() => {
       webCheck: (folder, touched) => artifacts.capture(request, module, folder, touched, { commit }),
     }),
     stageRefs: (request, cwd) => attachments.stageInto(request, cwd),
+    stageContext: (folder, cwd) => contextVault ? contextVault.stageInto(folder, cwd) : '',
+    syncIncludes: (ws, folder, targetDir) => {
+      const allowSensitive = contextVault ? contextVault.approvedIncludes(folder) : [];
+      const res = ws.syncLocalIncludes(folder, targetDir, { allowSensitive });
+      if (res.skippedSensitive && res.skippedSensitive.length) {
+        let set = skippedIncludesByFolder.get(folder);
+        if (!set) { set = new Set(); skippedIncludesByFolder.set(folder, set); }
+        for (const rel of res.skippedSensitive) set.add(rel);
+        send('coordinator:changed', { folder });
+      }
+      return res;
+    },
     placeReviewPreview: (request, module, snapshotDir) => artifacts.placeForReview(request, module, snapshotDir),
     gotchasFor: folder => memory.listGotchas(folder).slice(0, 4).map(g => g.text),   // the newest few, so prompts stay short
     // A project gotcha is learned only from a problem that came back in two rounds and was then fixed and passed: a one-off remark
     // of a checker is not a lesson, and every gotcha is added to every later write of this project.
     briefFor: (folder, query) => projectStore ? projectStore.workerBrief(folder, query) : '',
+    layeredContextFor: ({ folder, query, targetPaths }) => {
+      const repoFacts = contextRules.readRepoFacts(folder);
+      const pathRules = contextRules.matchPathRules(contextRules.readPathRules(folder), targetPaths);
+      const projectBrief = projectStore ? projectStore.workerBrief(folder, query) : '';
+      const gotchas = memory ? memory.listGotchas(folder).slice(0, 4).map(g => g.text) : [];
+      return contextRules.composeLayeredContext({ repoFacts, matchedRules: pathRules, projectBrief, gotchas });
+    },
+    researchPass: async ({ folder, request, name, prompt, snapshotDir, signal }) => {
+      const fileCount = researchPass.countProjectFiles(folder);
+      if (!researchPass.shouldRunResearch({ projectFileCount: fileCount, round: 1 })) return '';
+      const avail = agents();
+      const pref = projectStore ? projectStore.get(folder).coordinatorModel : null;
+      const job = coordinator.pickCoordinatorJob(avail, pref, settings.roles.plan);
+      if (!job) return '';
+      const folderMatch = /^这个模块的文件夹：modules\/([a-z0-9-]+)\/$/m.exec(prompt || '');
+      const rp = researchPass.buildResearchPrompt({ moduleName: name, moduleFolder: folderMatch ? folderMatch[1] : null, taskSummary: prompt });
+      const res = await runAI(job.provider, rp, {
+        mode: 'review', cwd: snapshotDir, model: job.model, secret: secretOf(job.provider), signal, timeout: 90 * 1000,
+      });
+      const brief = researchPass.parseResearchBrief(res.tail);
+      if (brief && contextVault) {
+        contextVault.recordArtifact(folder, { title: '调研简报：' + name, kind: 'research', requestId: request, summary: brief.slice(0, 140), content: brief });
+      }
+      return brief;
+    },
     maxParallelFor: folder => (projectStore ? projectStore.get(folder).pacing.maxParallel : null),
     onModuleVerified: async ({ request, folder, module: idx }) => {
       if (!folder || !memory) return;

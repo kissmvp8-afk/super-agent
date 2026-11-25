@@ -20,10 +20,16 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
+const { globMatch } = require('./context-rules');
+const { isSensitivePath } = require('./risk-classifier');
+
 const SKIP_DIRS = new Set(['.git', 'node_modules', '.venv', 'venv', '__pycache__', '.super-agent']);
 const SKIP_FILES = new Set(['.DS_Store', 'Thumbs.db', 'desktop.ini']);
-const EXCLUDE = ['/.super-agent-task.md', '/.super-agent-reuse/', '/.super-agent-refs/', '/.super-agent-preview/', 'node_modules', '.venv', 'venv', '__pycache__/', '.DS_Store'];
+const EXCLUDE = ['/.super-agent-task.md', '/.super-agent-reuse/', '/.super-agent-refs/', '/.super-agent-preview/', '/.super-agent-context/', 'node_modules', '.venv', 'venv', '__pycache__/', '.DS_Store'];
 const SHAREABLE_DEPS = Object.freeze(['node_modules', '.venv', 'venv']);
+const MAX_INCLUDE_FILE_BYTES = 10 * 1024 * 1024;
+const MAX_INCLUDE_TOTAL_BYTES = 30 * 1024 * 1024;
+const MAX_INCLUDE_FILES = 40;
 const BACKUP_MANIFEST = '.super-agent-backup.json';
 const MAX_FILES = 20000;
 const MAX_BYTES = 500 * 1024 * 1024;
@@ -358,6 +364,66 @@ class Workspace {
     })();
   }
 
+  // Copy local gitignored files listed in `.worktreeinclude` into a lane or preview copy (#19).
+  // Safety invariants: ALWAYS copies (never symlinks to the user's real folder), dynamically adds copied paths to
+  // `<gitDir>/info/exclude` so git never commits or applies them back, and refuses sensitive files (.env*, *.pem, *secret*)
+  // unless explicitly approved in `allowSensitive`.
+  syncLocalIncludes(project, targetDir = this.files, { allowSensitive = [] } = {}) {
+    if (!project || !targetDir || !fs.existsSync(project) || !fs.existsSync(targetDir)) {
+      return { copied: [], skippedSensitive: [] };
+    }
+    const patterns = parseWorktreeInclude(project);
+    if (!patterns.length) return { copied: [], skippedSensitive: [] };
+    const allowedSet = new Set((Array.isArray(allowSensitive) ? allowSensitive : []).map(s => String(s).replace(/\\/g, '/').replace(/^\/+/, '')));
+    const candidates = [];
+    const walk = (dir, prefix, depth) => {
+      if (depth > 4 || candidates.length >= 2000) return;
+      let entries;
+      try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+      for (const e of entries) {
+        if (e.isSymbolicLink() || SKIP_DIRS.has(e.name) || SKIP_FILES.has(e.name)) continue;
+        const rel = prefix ? prefix + '/' + e.name : e.name;
+        const full = path.join(dir, e.name);
+        if (e.isDirectory()) walk(full, rel, depth + 1);
+        else if (e.isFile() && patterns.some(p => globMatch(p, rel))) candidates.push({ rel, full });
+      }
+    };
+    walk(project, '', 0);
+
+    const copied = [];
+    const skippedSensitive = [];
+    let totalBytes = 0;
+    for (const c of candidates) {
+      if (copied.length >= MAX_INCLUDE_FILES) break;
+      const parts = safeRelative(c.rel);
+      if (!parts) continue;
+      if (isSensitivePath(c.rel) && !allowedSet.has(c.rel)) {
+        skippedSensitive.push(c.rel);
+        continue;
+      }
+      let st;
+      try { st = fs.lstatSync(c.full); } catch { continue; }
+      if (!st.isFile() || st.isSymbolicLink() || st.size > MAX_INCLUDE_FILE_BYTES || totalBytes + st.size > MAX_INCLUDE_TOTAL_BYTES) continue;
+      const dst = path.join(targetDir, ...parts);
+      if (fs.existsSync(dst)) continue;   // never overwrite a tracked project file already in the work copy
+      try {
+        fs.mkdirSync(path.dirname(dst), { recursive: true, mode: 0o700 });
+        fs.copyFileSync(c.full, dst);
+        copied.push(c.rel);
+        totalBytes += st.size;
+      } catch { /* best-effort */ }
+    }
+    if (copied.length && fs.existsSync(path.join(this.gitDir, 'info', 'exclude'))) {
+      const excludeFile = path.join(this.gitDir, 'info', 'exclude');
+      try {
+        const existing = new Set(fs.readFileSync(excludeFile, 'utf8').split(/\r?\n/).filter(Boolean));
+        const toAdd = copied.map(rel => '/' + rel).filter(line => !existing.has(line));
+        if (toAdd.length) fs.appendFileSync(excludeFile, toAdd.join('\n') + '\n');
+      } catch { /* ignore */ }
+    }
+    return { copied, skippedSensitive };
+  }
+
   // ---- candidate lanes for Best-of-N arena (arena.js) ---------------------------------------------------------------------------
   candidateKey(module, tag) {
     const n = laneNumber(module);
@@ -574,4 +640,25 @@ class Workspace {
   }
 }
 
-module.exports = { Workspace, WorkspaceError, key, safeRelative, SKIP_DIRS, SHAREABLE_DEPS, BACKUP_MANIFEST };
+// Parse project-root `.worktreeinclude` (one relative path or glob per line; ignores comments `#` and unsafe `..` escapes).
+function parseWorktreeInclude(project) {
+  if (!project || typeof project !== 'string') return [];
+  const file = path.join(project, '.worktreeinclude');
+  try {
+    const st = fs.lstatSync(file);
+    if (!st.isFile() || st.isSymbolicLink() || st.size > 32 * 1024) return [];
+    const lines = fs.readFileSync(file, 'utf8').split(/\r?\n/);
+    const out = [];
+    for (const raw of lines) {
+      const line = raw.trim().replace(/\\/g, '/').replace(/^\/+/, '');
+      if (!line || line.startsWith('#') || line.includes('..') || line.length > 160) continue;
+      out.push(line);
+      if (out.length >= 60) break;
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+module.exports = { Workspace, WorkspaceError, key, safeRelative, parseWorktreeInclude, SKIP_DIRS, SHAREABLE_DEPS, BACKUP_MANIFEST };

@@ -4943,9 +4943,10 @@
 
   // ---- Phase 1: Project Overview (attention buckets) & Project Coordinator Hub (standing brief, bounded memory, pacing) ----
   let projectHub = null;
+  let projectVault = null;
   let overviewBucket = null;   // null = pills only (compact), or 'waiting' | 'review' | 'working' | 'done' | 'archived'
   let hubOpen = false;
-  let hubTab = 'chat';         // 'chat' | 'brief' | 'pacing'
+  let hubTab = 'chat';         // 'chat' | 'brief' | 'vault' | 'pacing'
   let hubBusy = false;
   let hubError = '';
   let hubNote = '';
@@ -4959,12 +4960,18 @@
   async function loadProjectHub() {
     if (!state.project || !api.projectHub) {
       projectHub = null;
+      projectVault = null;
       renderProjectOverview();
       renderProjectHub();
       return;
     }
     try {
-      projectHub = await api.projectHub();
+      const [hub, vault] = await Promise.all([
+        api.projectHub(),
+        api.vaultList ? api.vaultList().catch(() => null) : Promise.resolve(null),
+      ]);
+      projectHub = hub;
+      projectVault = vault;
       renderProjectOverview();
       renderProjectHub();
     } catch { /* non-blocking */ }
@@ -5167,7 +5174,7 @@
     const titleRow = el('div', 'hub-title-row');
     titleRow.append(el('span', 'hub-title', '项目总管'));
     const tabs = el('div', 'hub-tabs');
-    for (const [id, label] of [['chat', '总管对话'], ['brief', '简报与记忆'], ['pacing', '节奏与模型']]) {
+    for (const [id, label] of [['chat', '总管对话'], ['brief', '简报与记忆'], ['vault', '资料与规则'], ['pacing', '节奏与模型']]) {
       const t = el('button', 'hub-tab' + (hubTab === id ? ' on' : ''), label);
       t.type = 'button';
       t.dataset.tab = id;
@@ -5302,6 +5309,136 @@
         }
         box.append(topicsBox);
       }
+      nodes.push(box);
+      ui.projectHub.replaceChildren(...nodes);
+      return;
+    }
+
+    if (hubTab === 'vault') {
+      const box = el('div', 'hub-form');
+      const v = projectVault || { uploads: [], artifacts: [], repoFacts: null, pathRules: [], gatesCount: 0, launchRecipe: null, skippedSensitive: [] };
+
+      // Layer 1 & 2 status chips: repo facts, path-scoped rules, hard gates, launch recipe
+      const statusChips = el('div', 'hub-chips');
+      statusChips.append(
+        el('span', 'hub-chip vault-badge', v.repoFacts ? '仓库事实：' + v.repoFacts.source : '未发现 CLAUDE.md'),
+        el('span', 'hub-chip vault-badge', '目录条件规则：' + (v.pathRules ? v.pathRules.length : 0) + ' 条'),
+        el('span', 'hub-chip vault-badge', '项目硬门禁：' + (v.gatesCount || 0) + ' 条'),
+        ...(v.launchRecipe ? [el('span', 'hub-chip vault-badge', '启动配方：' + v.launchRecipe.source)] : []),
+      );
+      box.append(statusChips);
+
+      // Skipped sensitive .worktreeinclude files (explicit native confirmation required)
+      if (v.skippedSensitive && v.skippedSensitive.length) {
+        const warnBox = el('div', 'hub-topics');
+        warnBox.append(el('span', 'note', '以下 .worktreeinclude 里的本地文件含敏感信息，默认已跳过：'));
+        for (const rel of v.skippedSensitive) {
+          const row = el('div', 'hub-topic-row');
+          row.append(el('span', null, rel), button('允许带入隔离副本', 'secondary', async () => {
+            try {
+              const res = await api.approveInclude(rel);
+              if (res && res.vault) projectVault = res.vault;
+              hubNote = res && res.approved ? '已授权「' + rel + '」仅拷贝进隔离沙盒使用。' : '';
+              renderProjectHub();
+            } catch (error) { hubError = plainError(error); renderProjectHub(); }
+          }));
+          warnBox.append(row);
+        }
+        box.append(warnBox);
+      }
+
+      // Quick add shared project doc or pick file (PNG/JPG/WebP/MD/TXT/JSON/CSV)
+      const addRow = el('div', 'hub-compose');
+      const docName = document.createElement('input');
+      docName.id = 'vault-doc-name';
+      docName.placeholder = '资料名称（如：接口规范.md）';
+      docName.maxLength = 60;
+      const docText = document.createElement('input');
+      docText.id = 'vault-doc-text';
+      docText.placeholder = '粘贴一段跨需求共享的规范或说明…';
+      docText.maxLength = 4000;
+      const filePicker = document.createElement('input');
+      filePicker.type = 'file';
+      filePicker.accept = '.md,.txt,.json,.csv,image/png,image/jpeg,image/webp';
+      filePicker.hidden = true;
+      filePicker.addEventListener('change', async () => {
+        const f = filePicker.files && filePicker.files[0];
+        filePicker.value = '';
+        if (!f) return;
+        hubError = '';
+        hubNote = '';
+        try {
+          if (/^image\//.test(f.type)) {
+            const dataUrl = await new Promise((resolve, reject) => {
+              const r = new FileReader();
+              r.onload = () => resolve(String(r.result || ''));
+              r.onerror = () => reject(new Error('读取图片失败'));
+              r.readAsDataURL(f);
+            });
+            projectVault = await api.vaultAdd({ name: f.name, dataUrl, pinned: true });
+          } else {
+            const text = await f.text();
+            projectVault = await api.vaultAdd({ name: f.name, text, pinned: true });
+          }
+          hubNote = '已加入项目共享资料库，后续所有任务自动可读。';
+          renderProjectHub();
+        } catch (error) { hubError = plainError(error); renderProjectHub(); }
+      });
+      const addBtn = button('保存资料', 'primary', async () => {
+        if (!docText.value.trim()) { hubError = '请先输入或上传资料内容'; renderProjectHub(); return; }
+        hubError = '';
+        hubNote = '';
+        try {
+          projectVault = await api.vaultAdd({ name: docName.value.trim() || '项目参考.md', text: docText.value, pinned: true });
+          hubNote = '已加入项目共享资料库。';
+          renderProjectHub();
+        } catch (error) { hubError = plainError(error); renderProjectHub(); }
+      });
+      const pickBtn = button('＋ 选文件', 'secondary', () => filePicker.click());
+      addRow.append(docName, docText, addBtn, pickBtn, filePicker);
+      box.append(addRow);
+
+      // Shared uploads list
+      if (v.uploads && v.uploads.length) {
+        const upBox = el('div', 'hub-topics');
+        upBox.append(el('span', 'note', '项目共享资料（共 ' + v.uploads.length + ' 份，标记「常驻」的会自动带入所有任务）：'));
+        for (const u of v.uploads) {
+          const row = el('div', 'hub-topic-row vault-item');
+          const right = el('div', 'hub-chips');
+          right.append(
+            link(u.pinned ? '已常驻（取消）' : '设为常驻', async () => {
+              try { projectVault = await api.vaultTogglePin(u.id, !u.pinned); renderProjectHub(); }
+              catch (error) { hubError = plainError(error); renderProjectHub(); }
+            }),
+            link('删除', async () => {
+              try { projectVault = await api.vaultRemove(u.id); renderProjectHub(); }
+              catch (error) { hubError = plainError(error); renderProjectHub(); }
+            }),
+          );
+          row.append(el('span', null, (u.kind === 'image' ? '🖼 ' : '📄 ') + u.name + (u.pinned ? ' · 常驻' : '')), right);
+          upBox.append(row);
+        }
+        box.append(upBox);
+      } else {
+        box.append(el('div', 'note', '还没有共享资料。上传一次参考图或设计文档，本项目所有新任务都能直接看，不用重复贴图。'));
+      }
+
+      // Agent-produced artifacts list
+      if (v.artifacts && v.artifacts.length) {
+        const artBox = el('div', 'hub-topics');
+        artBox.append(el('span', 'note', 'Agent 自动沉淀的交付与调研制品（共 ' + v.artifacts.length + ' 份）：'));
+        for (const a of v.artifacts.slice(0, 8)) {
+          const row = el('div', 'hub-topic-row');
+          row.append(el('span', null, a.title + (a.summary ? ' — ' + a.summary.slice(0, 50) : '')),
+            link('删除', async () => {
+              try { projectVault = await api.vaultRemove(a.id); renderProjectHub(); }
+              catch (error) { hubError = plainError(error); renderProjectHub(); }
+            }));
+          artBox.append(row);
+        }
+        box.append(artBox);
+      }
+
       nodes.push(box);
       ui.projectHub.replaceChildren(...nodes);
       return;

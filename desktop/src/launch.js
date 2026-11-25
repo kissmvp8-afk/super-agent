@@ -35,8 +35,74 @@ function plainName(folder) {
   return base || '项目';
 }
 
+// Read project-level launch recipe from .claude/launch.json or .super-agent/launch.json (whitelisted runners only; never arbitrary shell).
+function readLaunchRecipe(folder) {
+  if (!folder || typeof folder !== 'string') return null;
+  let raw = null;
+  let source = null;
+  for (const rel of [['.claude', 'launch.json'], ['.super-agent', 'launch.json']]) {
+    let cur = folder;
+    let safe = true;
+    for (const part of rel) {
+      cur = path.join(cur, part);
+      try { if (fs.lstatSync(cur).isSymbolicLink()) { safe = false; break; } } catch { safe = false; break; }
+    }
+    if (!safe) continue;
+    const parsed = readJson(cur);
+    if (parsed && typeof parsed === 'object') { raw = parsed; source = rel.join('/'); break; }
+  }
+  if (!raw) return null;
+  const cfg = Array.isArray(raw.configurations) ? raw.configurations.find(c => c && typeof c === 'object') : raw;
+  if (!cfg || typeof cfg !== 'object') return null;
+
+  const port = Number.isInteger(cfg.port) && cfg.port >= 1024 && cfg.port <= 65535 ? cfg.port : null;
+  const healthPath = typeof cfg.healthPath === 'string' && /^\/[A-Za-z0-9._/?=&-]{0,120}$/.test(cfg.healthPath) ? cfg.healthPath : '/';
+  const name = typeof cfg.name === 'string' && cfg.name.trim() ? cfg.name.trim().slice(0, 40) : '项目启动配方';
+  const pkg = readJson(path.join(folder, 'package.json'));
+
+  // Case 1: explicit npm script (verified against package.json)
+  const runtime = typeof cfg.runtimeExecutable === 'string' ? cfg.runtimeExecutable.trim().toLowerCase() : '';
+  const args = Array.isArray(cfg.runtimeArgs) ? cfg.runtimeArgs.filter(a => typeof a === 'string').map(a => a.trim()) : [];
+  let npmScript = typeof cfg.script === 'string' && SCRIPT_NAME.test(cfg.script) ? cfg.script : null;
+  if (!npmScript && runtime === 'npm' && args.length >= 2 && args[0] === 'run' && SCRIPT_NAME.test(args[1])) npmScript = args[1];
+  if (!npmScript && runtime === 'npm' && args.length >= 1 && SCRIPTS.includes(args[0])) npmScript = args[0];
+  if (npmScript && pkg && pkg.scripts && typeof pkg.scripts[npmScript] === 'string' && pkg.scripts[npmScript].trim()) {
+    return {
+      kind: 'node', script: npmScript, words: '网页程序',
+      how: '按项目启动配方（' + source + '）启动并在浏览器里打开。',
+      recipe: { source, name, port, healthPath },
+    };
+  }
+
+  // Case 2: local python entry file inside folder (no path traversal)
+  if ((runtime === 'python' || runtime === 'python3') && args.length >= 1) {
+    const isStreamlit = args[0] === '-m' && args[1] === 'streamlit' && args[2] === 'run' && typeof args[3] === 'string';
+    const pyFile = isStreamlit ? args[3] : args[0];
+    if (/^[A-Za-z0-9._/-]{1,120}\.py$/i.test(pyFile) && !pyFile.includes('..') && isFile(path.join(folder, ...pyFile.split('/')))) {
+      return {
+        kind: 'python', file: pyFile, streamlit: isStreamlit, words: '网页程序',
+        how: '按项目启动配方（' + source + '）用 Python 启动。',
+        recipe: { source, name, port, healthPath },
+      };
+    }
+  }
+
+  // Case 3: static HTML entry specified in recipe
+  if (typeof cfg.file === 'string' && /^[A-Za-z0-9._/-]{1,120}\.html?$/i.test(cfg.file) && !cfg.file.includes('..')
+      && isFile(path.join(folder, ...cfg.file.split('/')))) {
+    return {
+      kind: 'page', file: cfg.file, words: '网页',
+      how: '按项目启动配方（' + source + '）在浏览器里打开。',
+      recipe: { source, name, port, healthPath },
+    };
+  }
+  return null;
+}
+
 // What the project is and how it opens. files: what the work put there (the shallowest web page among them is preferred).
 function detect(folder, files = []) {
+  const recipePlan = readLaunchRecipe(folder);
+  if (recipePlan) return recipePlan;
   const pkg = readJson(path.join(folder, 'package.json'));
   if (pkg && pkg.scripts && typeof pkg.scripts === 'object') {
     const script = SCRIPTS.find(s => typeof pkg.scripts[s] === 'string' && pkg.scripts[s].trim());
@@ -211,4 +277,4 @@ class Launches {
   stopAll() { for (const request of this.running.keys()) this.stop(request); }
 }
 
-module.exports = { detect, launcherFor, writeLauncher, Launches, plainName, ADDRESS };
+module.exports = { detect, readLaunchRecipe, launcherFor, writeLauncher, Launches, plainName, ADDRESS };
