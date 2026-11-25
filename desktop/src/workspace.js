@@ -319,22 +319,43 @@ class Workspace {
 
   // Share existing project dependencies (node_modules, .venv, venv) into a lane or snapshot via directory symlink/junction so tests
   // and previews run without copying gigabytes. Ignored by git (EXCLUDE) and strictly refused by apply().
-  shareDeps(project, targetDir = this.files) {
-    if (!project || !targetDir || !fs.existsSync(project) || !fs.existsSync(targetDir)) return [];
-    const linked = [];
+  // The project's installed dependencies, so checks and previews run without installing again. A folder an AI writes in (a lane, an
+  // arena candidate) gets its own copy (a cheap clone where the disk supports it): a link there would let the AI change or delete
+  // the user's real node_modules or .venv, with no backup. Read-only places (a review snapshot, a preview) get a link.
+  shareDeps(project, targetDir = this.files, { copy = false } = {}) {
+    if (!project || !targetDir || !fs.existsSync(project) || !fs.existsSync(targetDir)) return copy ? Promise.resolve([]) : [];
     const type = process.platform === 'win32' ? 'junction' : 'dir';
+    const wanted = [];
     for (const name of SHAREABLE_DEPS) {
       const src = path.join(project, name);
       const dst = path.join(targetDir, name);
       try {
         const st = fs.lstatSync(src);
         if (!st.isDirectory() || st.isSymbolicLink()) continue;
-        if (fs.existsSync(dst) || (() => { try { fs.lstatSync(dst); return true; } catch { return false; } })()) continue;
-        fs.symlinkSync(src, dst, type);
-        linked.push(name);
+        let there = null;
+        try { there = fs.lstatSync(dst); } catch { /* not there yet */ }
+        if (there && copy && there.isSymbolicLink()) { fs.unlinkSync(dst); there = null; }   // an old link to the real folder: replace it
+        if (there) continue;
+        wanted.push([name, src, dst]);
       } catch { /* sharing deps is a convenience; never blocks work */ }
     }
-    return linked;
+    if (!copy) {
+      const linked = [];
+      for (const [name, src, dst] of wanted) {
+        try { fs.symlinkSync(src, dst, type); linked.push(name); } catch { /* convenience only */ }
+      }
+      return linked;
+    }
+    return (async () => {   // async, so a large node_modules does not freeze the window
+      const copied = [];
+      for (const [name, src, dst] of wanted) {
+        try {
+          await fs.promises.cp(src, dst, { recursive: true, verbatimSymlinks: true, mode: fs.constants.COPYFILE_FICLONE });
+          copied.push(name);
+        } catch { fs.rmSync(dst, { recursive: true, force: true }); }   // half a copy is worse than none
+      }
+      return copied;
+    })();
   }
 
   // ---- candidate lanes for Best-of-N arena (arena.js) ---------------------------------------------------------------------------

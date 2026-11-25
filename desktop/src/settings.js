@@ -92,6 +92,14 @@ class Settings {
     this._save();
   }
 
+  // 省心托管: hands-free autopilot (auto-polish outlines, zero mid-flight acceptance stops, silent throttle, auto planner failover)
+  get autopilot() { return this.value.autopilot === true; }
+
+  setAutopilot(yes) {
+    this.value.autopilot = yes === true;
+    this._save();
+  }
+
   _save() {
     fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
     const temporary = this.file + '.new';
@@ -121,7 +129,7 @@ function load(file) {
   }
   const phonePort = Number.isInteger(raw.phonePort) && raw.phonePort >= 1024 && raw.phonePort <= 65535 ? raw.phonePort : null;
   const critics = Array.isArray(raw.critics) ? [...new Set(raw.critics.map(renamed))].filter(id => available.includes(id)).slice(0, 6) : [];
-  return { project, available, connected, roles, planRole, critics, projects, phonePort, remote: raw.remote === true };
+  return { project, available, connected, roles, planRole, critics, projects, phonePort, remote: raw.remote === true, autopilot: raw.autopilot === true };
 }
 
 module.exports = { Settings, ROLE_IDS };

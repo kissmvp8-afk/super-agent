@@ -39,6 +39,7 @@ const launch = require('./launch');
 const { Memory, PreferenceError } = require('./memory');
 const { ProjectStore, ProjectStoreError } = require('./project-store');
 const coordinator = require('./coordinator');
+const { Notifier } = require('./notify');
 const { execFile } = require('node:child_process');
 
 if (process.env.SUPER_AGENT_USER_DATA) app.setPath('userData', process.env.SUPER_AGENT_USER_DATA);   // tests and portable use
@@ -192,8 +193,15 @@ function throttledProviders() {
 }
 
 function tellThrottled(id, low) {
-  if (!window || window.isDestroyed()) return;
   const name = providers.provider(id).name;
+  if (settings && settings.autopilot) {
+    permits.note({ category: 'throttle', folder: null, request: null, decision: 'auto',
+      words: name + ' 额度剩 ' + Math.round(low.left) + '%（' + low.label + '），省心托管已静默降为一次一步' });
+    permits.save();
+    send('permits:changed', { quietThrottle: { provider: id, name, left: Math.round(low.left), label: low.label } });
+    return;
+  }
+  if (!window || window.isDestroyed()) return;
   dialog.showMessageBox(window, {
     type: 'info', buttons: ['知道了', '解除限流'], defaultId: 0, cancelId: 0, noLink: true,
     message: name + ' 的额度只剩 ' + Math.round(low.left) + '%（' + low.label + '），已改为一次只做一个模块',
@@ -264,6 +272,7 @@ function appState() {
   const available = settings.available;
   return {
     project: projectInfo(),
+    autopilot: settings.autopilot,
     providers: providers.PROVIDERS.map(p => ({
       id: p.id, name: p.name, vendor: p.vendor, account: p.account, method: p.method, vision: p.vision, note: p.note || null, needsNpm: providers.needsNpm(p.id),
       chosen: available.includes(p.id), ready: ready(p.id), strengths: providers.strengths(p.id),
@@ -288,8 +297,34 @@ function appState() {
   };
 }
 
+let notifier = null;            // background OS notifications when work finishes or needs the user (notify.js)
+const progressPending = new Map();   // key -> { timer, channel, payload } for coalescing high-frequency stdout progress chunks
+const PROGRESS_COALESCE_MS = 80;
+
 function send(channel, payload) {
   if (window && !window.isDestroyed()) window.webContents.send(channel, payload);
+}
+
+function sendProgress(channel, key, payload) {
+  const entry = progressPending.get(key);
+  if (entry) {
+    entry.channel = channel;
+    entry.payload = payload;
+    return;
+  }
+  const next = { channel, payload, timer: null };
+  next.timer = setTimeout(() => {
+    progressPending.delete(key);
+    send(next.channel, next.payload);
+  }, PROGRESS_COALESCE_MS);
+  progressPending.set(key, next);
+}
+
+function clearProgress(key) {
+  const entry = progressPending.get(key);
+  if (!entry) return;
+  clearTimeout(entry.timer);
+  progressPending.delete(key);
 }
 
 // The AIs the planning AI may hand modules to: those the user has and has connected, each with the models it can use (the verified
@@ -689,7 +724,8 @@ function registerActions() {
   handle('requests:list', async () => {
     const project = projectInfo();
     if (!project) return [];
-    return requireBackend().request('request.list', { folder: project.folder });
+    const items = await requireBackend().request('request.list', { folder: project.folder });
+    return items.map(item => ({ ...item, planning: planning.has(item.id) }));
   });
 
   handle('requests:submit', async (text, images) => {
@@ -738,8 +774,11 @@ function registerActions() {
     if (typeof request !== 'string') throw new Error('refused');
     const state = await backendCall('outline.state', { request });
     const plan = settings.roles.plan;
+    const planRole = planningRole();
+    const fixed = planRole && customRoles.roleAi(planRole, 'plan');   // the AI that will plan, as runOutline picks it
+    const planner = fixed && settings.available.includes(fixed.provider) && ready(fixed.provider) ? fixed.provider : plan;
     const critics = [...planning.keys()].filter(k => k.startsWith(request + '\u0000')).map(k => k.split('\u0000')[1]);
-    return { ...state, running: planning.has(request) || critics.length > 0, critics, planner: plan, reviewer: plan ? critic(plan) : null,
+    return { ...state, running: planning.has(request) || critics.length > 0, critics, planner, reviewer: plan ? critic(plan) : null,
       agents: agentsShown(), attachments: attachments ? attachments.list(request) : [] };
   });
 
@@ -764,10 +803,11 @@ function registerActions() {
       const result = await runAI(job.provider, ask.prompt, {
         secret: secretOf(job.provider), signal: controller.signal, model: job.model,
         stageRefs: dir => attachments ? attachments.stageInto(request, dir) : '',
-        onProgress: text => send('outline:progress', { request, text: String(text).slice(-4000) }),
+        onProgress: text => sendProgress('outline:progress', 'outline:' + request, { request, text: String(text).slice(-4000) }),
       });
       return await backendCall('outline.store', { request, kind: 'refine', area, provider: job.provider, output: result.tail });
     } finally {
+      clearProgress('outline:' + request);
       planning.delete(key);
     }
   }
@@ -799,22 +839,46 @@ function registerActions() {
     const preferences = kind === 'draft' || kind === 'revise' ? memory.forPlanning(project && project.folder, standingLines) : [];
     if (kind === 'revise' && typeof note === 'string') noteWishes(note, request);
     if (!lists.agents.length) throw new Error('请先在“AI 助手”里连接至少一个 AI');
-    if (kind !== 'critique') {
-      const item = (await backendCall('request.list', {})).find(r => r.id === request);
-      lists.candidates = item ? await candidatesFor(item.text).catch(() => []) : [];
-    }
-    const ask = await backendCall('outline.prompt', { request, kind, note: typeof note === 'string' ? note : '', plan_role: planRole, ...lists,
-      ...(preferences.length ? { preferences } : {}) });
     const controller = new AbortController();
-    planning.set(key, controller);
+    planning.set(key, controller);   // taken before the preparation, so a second click cannot start a second planner
+    tellPhone('outline', request);
+    const QUOTA_ERR = /额度用完|usage limit|rate.?limit|quota|too many requests|\b429\b|credit balance|limit reached|resource.?exhausted|insufficient.?quota/i;
     try {
-      const result = await runAI(id, ask.prompt, {
-        secret: secretOf(id), signal: controller.signal, model: kind === 'critique' ? providers.modelFor(id, 'hard') : planModel,
-        stageRefs: dir => attachments ? attachments.stageInto(request, dir) : '',
-        onProgress: text => { send('outline:progress', { request, text: String(text).slice(-4000) }); tellPhone('outline', request); },
-      });
-      return await backendCall('outline.store', { request, kind, provider: id, output: result.tail, version: ask.version, ...lists });
+      if (kind !== 'critique') {
+        const item = await backendCall('request.get', { request });
+        lists.candidates = await candidatesFor(item.text).catch(() => []);
+      }
+      const ask = await backendCall('outline.prompt', { request, kind, note: typeof note === 'string' ? note : '', plan_role: planRole, ...lists,
+        ...(preferences.length ? { preferences } : {}) });
+      if (controller.signal.aborted) throw new Error('已取消');
+      let usedId = id;
+      let result;
+      try {
+        result = await runAI(id, ask.prompt, {
+          secret: secretOf(id), signal: controller.signal, model: kind === 'critique' ? providers.modelFor(id, 'hard') : planModel,
+          stageRefs: dir => attachments ? attachments.stageInto(request, dir) : '',
+          onProgress: text => sendProgress('outline:progress', 'outline:' + request, { request, text: String(text).slice(-4000) }),
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        const fallback = settings.autopilot && (kind === 'draft' || kind === 'revise') && !controller.signal.aborted && QUOTA_ERR.test(msg)
+          ? lists.agents.find(a => a.id !== id) : null;
+        if (!fallback) throw err;
+        usedId = fallback.id;
+        result = await runAI(fallback.id, ask.prompt, {
+          secret: secretOf(fallback.id), signal: controller.signal, model: providers.modelFor(fallback.id, 'hard'),
+          stageRefs: dir => attachments ? attachments.stageInto(request, dir) : '',
+          onProgress: text => sendProgress('outline:progress', 'outline:' + request, { request, text: String(text).slice(-4000) }),
+        });
+      }
+      const stored = await backendCall('outline.store', { request, kind, provider: usedId, output: result.tail, version: ask.version, ...lists });
+      if (notifier) {
+        notifier.tell(kind === 'critique' ? 'critique' : (settings.autopilot ? 'outline_ready' : 'outline'),
+          { folder: project ? project.folder : null, request, quiet: settings.autopilot });
+      }
+      return usedId !== id ? { ...stored, switchedFrom: id, switchedTo: usedId } : stored;
     } finally {
+      clearProgress('outline:' + request);
       planning.delete(key);
       tellPhone('outline', request);
     }
@@ -831,7 +895,8 @@ function registerActions() {
     const writerAgent = pick(settings.roles.write) || providers.RANKING.write.map(pick).find(Boolean) || list[0];
     const reviewerAgent = (pick(settings.roles.review) && settings.roles.review !== writerAgent.id ? pick(settings.roles.review) : null)
       || providers.RANKING.review.map(pick).find(a => a && a.id !== writerAgent.id)
-      || writerAgent;
+      || list.find(a => a.id !== writerAgent.id);
+    if (!reviewerAgent) throw new Error('小改动也要由另一家 AI 检查，请在“AI 助手”里再连一家');
     const writeJob = { provider: writerAgent.id, model: providers.modelFor(writerAgent.id, 'normal') };
     const reviewJob = { provider: reviewerAgent.id, model: providers.modelFor(reviewerAgent.id, 'normal') };
     await backendCall('outline.fast', { request, agents: list, write: writeJob, review: reviewJob, rules: [...habitStore.rules] });
@@ -888,8 +953,11 @@ function registerActions() {
   askAgainScope = (folder, request) => askScope(folder, request, '这次批准的时间到了，要继续做吗？', START_RULES);
 
   // A grant in the work ledger under the permit (the ledger keeps its own time limit for it).
-  const startUnder = (folder, request, permit) => callIn(folder, 'work.start',
-    { request, scope: permit.kind, ...(permit.kind === 'project' ? { seconds: PermitStore.seconds(permit) } : {}) });
+  const startUnder = (folder, request, permit) => callIn(folder, 'work.start', {
+    request, scope: permit.kind,
+    ...(permit.kind === 'project' ? { seconds: PermitStore.seconds(permit) } : {}),
+    ...(settings && settings.autopilot ? { defer_person: true } : {}),
+  });
 
   async function begin(folder, request, permit) {
     await startUnder(folder, request, permit);
@@ -1167,6 +1235,12 @@ function registerActions() {
     return state;
   }
 
+  handle('settings:autopilot', async yes => {
+    if (typeof yes !== 'boolean') throw new Error('refused');
+    settings.setAutopilot(yes);
+    return appState();
+  });
+
   handle('work:decide', async (request, module, criterion, passed, reason) => {
     if (typeof request !== 'string' || !Number.isInteger(module) || !Number.isInteger(criterion) || typeof passed !== 'boolean') throw new Error('refused');
     await backendCall('work.decide', { request, module, criterion, passed, reason: typeof reason === 'string' ? reason : null });
@@ -1174,10 +1248,60 @@ function registerActions() {
     return goOn(request);
   });
 
-  handle('work:retry', async (request, module, note) => {
-    if (typeof request !== 'string' || !Number.isInteger(module)) throw new Error('refused');
-    await backendCall('work.retry', { request, module, note: typeof note === 'string' && note.trim() ? note : null });
+  // Several criteria of one version at once: each 不通过 with its own reason, all sent back to the AI in one round.
+  handle('work:feedback', async (request, module, reviewStep, decisions) => {
+    if (typeof request !== 'string' || !Number.isInteger(module) || !Number.isInteger(reviewStep) || !Array.isArray(decisions)) throw new Error('refused');
+    await backendCall('work.feedback', { request, module, review_step: reviewStep, decisions });
+    for (const d of decisions) if (d && d.passed === false && typeof d.reason === 'string') habitStore.note(d.reason, 'reject', request);
     return goOn(request);
+  });
+
+  handle('work:decide-all', async (request, module) => {
+    if (typeof request !== 'string' || (module !== null && !Number.isInteger(module))) throw new Error('refused');
+    await backendCall('work.decide_all', { request, module });
+    const state = await goOn(request);
+    tellPhone('work', request);
+    return state;
+  });
+
+  handle('work:defer-person', async (request, enabled, promote) => {
+    if (typeof request !== 'string' || typeof enabled !== 'boolean' || typeof promote !== 'boolean') throw new Error('refused');
+    await backendCall('work.defer_person', { request, enabled, promote });
+    const state = await goOn(request);
+    tellPhone('work', request);
+    return state;
+  });
+
+  handle('work:retry', async (request, module, note, handoff) => {
+    if (typeof request !== 'string' || !Number.isInteger(module)) throw new Error('refused');
+    let cleanHandoff = null;
+    if (handoff !== undefined && handoff !== null) {
+      if (typeof handoff !== 'object' || typeof handoff.provider !== 'string') throw new Error('refused');
+      providers.provider(handoff.provider);
+      if (!settings.available.includes(handoff.provider) || !ready(handoff.provider)) {
+        throw new Error(providers.provider(handoff.provider).name + ' 现在没连上，请先在「AI 助手」里连上它');
+      }
+      cleanHandoff = {
+        provider: handoff.provider,
+        model: handoff.model === undefined || handoff.model === null ? null : String(handoff.model),
+      };
+    }
+    await backendCall('work.retry', {
+      request, module,
+      note: typeof note === 'string' && note.trim() ? note : null,
+      ...(cleanHandoff ? { handoff: cleanHandoff } : {}),
+    });
+    return goOn(request);
+  });
+
+  handle('work:message', async (request, module, text) => {
+    if (typeof request !== 'string' || (module !== null && !Number.isInteger(module)) || typeof text !== 'string' || !text.trim()) {
+      throw new Error('refused');
+    }
+    await backendCall('work.message', { request, module, text });
+    const state = await goOn(request);
+    tellPhone('work', request);
+    return state;
   });
 
   // ---- 授权记录: what the user approved, the habits the app learned, the red lines, the quota throttle ---------------------------
@@ -1631,9 +1755,13 @@ function registerActions() {
     if (worker.busy(request)) throw new Error('这条需求正在运行中，请先点「停下」再发起双 AI 比选');
     const raceKey = request + ':' + moduleIdx;
     if (arenaControllers.has(raceKey)) throw new Error('这个模块正在比选中，请稍等');
-    const firstId = list.some(a => a.id === mod.dispatch.write.provider) ? mod.dispatch.write.provider : list[0].id;
-    const secondId = providers.RANKING.write.find(id => id !== firstId && list.some(a => a.id === id))
-      || list.find(a => a.id !== firstId).id;
+    // The module's checker never writes a candidate: whichever version is picked, another AI checks it.
+    const checkerId = mod.dispatch.review.provider;
+    const writers = list.filter(a => a.id !== checkerId);
+    if (writers.length < 2) throw new Error('双 AI 比选需要除了负责检查的 AI 之外，再连上两家 AI');
+    const firstId = writers.some(a => a.id === mod.dispatch.write.provider) ? mod.dispatch.write.provider : writers[0].id;
+    const secondId = providers.RANKING.write.find(id => id !== firstId && writers.some(a => a.id === id))
+      || writers.find(a => a.id !== firstId).id;
     const contestants = [
       { provider: firstId, model: mod.dispatch.write.provider === firstId ? mod.dispatch.write.model : providers.modelFor(firstId, 'normal'),
         name: providers.provider(firstId).name },
@@ -1674,6 +1802,13 @@ function registerActions() {
     const rec = arenaStore.get(request, moduleIdx);
     const cand = rec && rec.candidates.find(c => c.tag === tag && c.status === 'ready' && c.commit);
     if (!cand) throw new Error('这个候选方案还没准备好');
+    // Adopting starts work again: without a covering approval the person is asked first, like any start.
+    let permit = permits.covering(project.folder, request);
+    if (!permit && !worker.busy(request)) {
+      permit = await askScope(project.folder, request, '用方案 ' + tag.toUpperCase() + '（' + cand.name + '）接着做？',
+        '选中的这一版会交给另一家 AI 检查，通过后照常等你验收。\n\n' + START_RULES);
+      if (!permit) return { adopted: false };
+    }
     if (previewLaunches) previewLaunches.stop(request + ':' + moduleIdx + '-' + tag);
     const ws = worker.workspace(request);
     await ws.adoptCandidate(moduleIdx, cand.commit);
@@ -1690,8 +1825,7 @@ function registerActions() {
       allArt[String(moduleIdx)] = { ...allArt[candKey], at: Date.now() };
       artifacts.writeAll(request, allArt);
     }
-    const permit = permits.covering(project.folder, request) || permits.grant('request', project.folder, request);
-    if (!worker.busy(request)) await begin(project.folder, request, permit);
+    if (!worker.busy(request) && permit) await begin(project.folder, request, permit);
     return { adopted: true, tag };
   });
 
@@ -1704,12 +1838,14 @@ function registerActions() {
     const items = await requireBackend().request('request.list', { folder });
     return items.map(item => {
       const w = item.work;
+      const attn = item.attention || { accepting: 0, failed: 0 };
       const files = worker.workspace(item.id).files;
       return {
         request: item.id, text: item.text, plain: item.plain || '', folder, project: path.basename(folder) || folder,
         running: Boolean(worker.current(item.id)),
         finished: Boolean(w && w.finished), started: Boolean(w),
         done: w ? w.done : 0, total: w ? w.total : 0, applied: Boolean(w && w.applied),
+        accepting: attn.accepting || 0, failed: attn.failed || 0,
         finishedAt: w ? w.finished_at : null, appliedAt: w ? w.applied_at : null,
         workCopy: fs.existsSync(files) && !fs.lstatSync(files).isSymbolicLink() ? files : null,
       };
@@ -1718,22 +1854,21 @@ function registerActions() {
   const finishedIn = async folder => (await requestsIn(folder)).filter(item => item.finished);
 
   handle('finished:list', async () => {
-    const list = [];
-    for (const folder of settings.projects) if (knownFolder(folder)) list.push(...await finishedIn(folder));
-    return list.sort((a, b) => (b.appliedAt || b.finishedAt || 0) - (a.appliedAt || a.finishedAt || 0));
+    const folders = settings.projects.filter(knownFolder);
+    const groups = await Promise.all(folders.map(folder => finishedIn(folder).catch(() => [])));
+    return groups.flat().sort((a, b) => (b.appliedAt || b.finishedAt || 0) - (a.appliedAt || a.finishedAt || 0));
   });
 
   // The one "项目" list: every project folder chosen on this computer (the open one first), each with all its requests,
   // finished or not.
   handle('projects:list', async () => {
     const open = projectInfo();
-    const list = [];
-    for (const folder of settings.projects) {
-      if (!knownFolder(folder)) continue;
+    const folders = settings.projects.filter(knownFolder);
+    const list = await Promise.all(folders.map(async folder => {
       let items = [], error = null;
       try { items = await requestsIn(folder); } catch (e) { error = String(e && e.message || e); }
-      list.push({ folder, name: path.basename(folder) || folder, current: Boolean(open && open.folder === folder), items, error });
-    }
+      return { folder, name: path.basename(folder) || folder, current: Boolean(open && open.folder === folder), items, error };
+    }));
     return list.sort((a, b) => Number(b.current) - Number(a.current));
   });
 
@@ -1963,7 +2098,10 @@ function registerActions() {
     projectStore.appendMessage(project.folder, { role: 'user', text: cleanText });
 
     // 1. Instant natural-language orchestration tuning (zero AI latency).
-    const tuning = coordinator.parseTuning(cleanText);
+    // A setting changes only when the whole message is a short setting command. A sentence that is mostly a task
+    // ("做个页面，最多同时显示 3 个商品") goes to the coordinator as it is and changes nothing.
+    const parsed = coordinator.parseTuning(cleanText);
+    const tuning = parsed.pureCommand ? parsed : { ...parsed, patch: {}, rules: [], memoryDecisions: [], descriptions: [] };
     if (Object.keys(tuning.patch).length) {
       projectStore.setPacing(project.folder, tuning.patch);
       if (worker) worker.wake();
@@ -2023,9 +2161,9 @@ function registerActions() {
     if (!decision) {
       decision = coordinator.heuristicTriage({ text: cleanText, overview, proposeFirst: pState.pacing.proposeFirst });
     }
-    if (decision.memoryNote) {
-      projectStore.saveMemory(project.folder, { addDecision: decision.memoryNote });
-    }
+    // What the AI thinks is worth remembering goes into every later prompt of this project, so it is never saved on its own:
+    // the person sees it and keeps it with one line.
+    const memoryAsk = decision.memoryNote ? '\n\n要我记住这条吗？「' + decision.memoryNote + '」需要的话回我一句：记住：' + decision.memoryNote : '';
 
     // 3. Execute the routed action cleanly.
     const tuningPrefix = tuning.descriptions.length ? '（已同步调整习惯：' + tuning.descriptions.join('；') + '）\n' : '';
@@ -2037,7 +2175,7 @@ function registerActions() {
           role: 'coordinator',
           kind: 'route',
           requestId: target.id,
-          text: tuningPrefix + decision.reply,
+          text: tuningPrefix + decision.reply + memoryAsk,
           route: { requestId: target.id, title: target.text.slice(0, 60), instruction: decision.instruction || cleanText },
           tuningApplied: tuning.descriptions,
         });
@@ -2047,7 +2185,7 @@ function registerActions() {
       replyMsg = projectStore.appendMessage(project.folder, {
         role: 'coordinator',
         kind: 'propose',
-        text: tuningPrefix + decision.reply,
+        text: tuningPrefix + decision.reply + memoryAsk,
         suggestions: decision.suggestions,
         tuningApplied: tuning.descriptions,
       });
@@ -2061,7 +2199,7 @@ function registerActions() {
         role: 'coordinator',
         kind: 'created',
         requestId: item.id,
-        text: tuningPrefix + decision.reply,
+        text: tuningPrefix + decision.reply + memoryAsk,
         route: { requestId: item.id, title: item.text.slice(0, 60), mode: decision.mode || 'plan' },
         tuningApplied: tuning.descriptions,
       });
@@ -2070,7 +2208,7 @@ function registerActions() {
       replyMsg = projectStore.appendMessage(project.folder, {
         role: 'coordinator',
         kind: 'answer',
-        text: tuningPrefix + decision.reply,
+        text: tuningPrefix + decision.reply + memoryAsk,
         tuningApplied: tuning.descriptions,
       });
     }
@@ -2144,7 +2282,6 @@ function recordWorkerSummary(folder, kind, payload) {
       text: '一条需求的全部模块都已做好并体检通过，可以点开先试玩或放进项目文件夹了。',
       dedupeKey: 'finished:' + reqId,
     });
-    calmNotify(folder, 'finished_ready', '全部模块已完成', '可以试玩预览或放进项目文件夹了');
     send('coordinator:changed', { folder });
   } else if (kind === 'paused' && payload.action === 'wait_person') {
     projectStore.appendMessage(folder, {
@@ -2152,7 +2289,6 @@ function recordWorkerSummary(folder, kind, payload) {
       text: '有模块正在等你验收或拍板，点开即可处理。',
       dedupeKey: 'wait:' + reqId + ':' + Math.floor(Date.now() / 60000),
     });
-    calmNotify(folder, 'wait_person', '有任务等你拍板', '一个模块需要你验收或确认下一步');
     send('coordinator:changed', { folder });
   } else if (kind === 'paused' && payload.action === 'blocked') {
     projectStore.appendMessage(folder, {
@@ -2160,7 +2296,6 @@ function recordWorkerSummary(folder, kind, payload) {
       text: '有模块自动尝试后仍卡住，等你点开看一下。',
       dedupeKey: 'blocked:' + reqId + ':' + Math.floor(Date.now() / 60000),
     });
-    calmNotify(folder, 'failed', '有任务卡住了', '需要你点开看一下并决定下一步');
     send('coordinator:changed', { folder });
   } else if (kind === 'error' && payload.message) {
     projectStore.appendMessage(folder, {
@@ -2168,7 +2303,6 @@ function recordWorkerSummary(folder, kind, payload) {
       text: '执行遇到问题：' + String(payload.message).slice(0, 120),
       dedupeKey: 'err:' + reqId + ':' + String(payload.message).slice(0, 40),
     });
-    calmNotify(folder, 'failed', '任务执行出错', String(payload.message).slice(0, 100));
     send('coordinator:changed', { folder });
   }
 }
@@ -2328,6 +2462,17 @@ app.whenReady().then(() => {
   const offline = process.env.SUPER_AGENT_OFFLINE === '1' ? { fetch: async () => { throw new Error('offline'); } } : {};
   catalog = new library.PublicCatalog(path.join(app.getPath('userData'), 'catalog'), offline);
   permits = new PermitStore(path.join(app.getPath('userData'), 'permits.json'));
+  notifier = new Notifier({
+    Notification,
+    isFocused: () => Boolean(window && !window.isDestroyed() && window.isFocused()),
+    onOpen: ({ folder, request }) => {
+      if (!window || window.isDestroyed()) return;
+      if (window.isMinimized()) window.restore();
+      window.show();
+      window.focus();
+      send('notify:open', { folder, request });
+    },
+  });
   worker = new Worker({
     call: (method, params) => {
       if (params && params.folder) return requireBackend().request(method, params);
@@ -2342,26 +2487,44 @@ app.whenReady().then(() => {
     }),
     stageRefs: (request, cwd) => attachments.stageInto(request, cwd),
     placeReviewPreview: (request, module, snapshotDir) => artifacts.placeForReview(request, module, snapshotDir),
-    gotchasFor: folder => memory.listGotchas(folder).map(g => g.text),
+    gotchasFor: folder => memory.listGotchas(folder).slice(0, 4).map(g => g.text),   // the newest few, so prompts stay short
+    // A project gotcha is learned only from a problem that came back in two rounds and was then fixed and passed: a one-off remark
+    // of a checker is not a lesson, and every gotcha is added to every later write of this project.
     briefFor: (folder, query) => projectStore ? projectStore.workerBrief(folder, query) : '',
     maxParallelFor: folder => (projectStore ? projectStore.get(folder).pacing.maxParallel : null),
     onModuleVerified: async ({ request, folder, module: idx }) => {
       if (!folder || !memory) return;
       const st = await requireBackend().request('work.state', { folder, request }).catch(() => null);
       const m = st && st.modules && st.modules[idx];
-      if (!m || !m.steps || m.steps.length < 3) return;
-      // Only record a compact, verified gotcha when an earlier round failed review/gate and a later round PASSED.
-      const priorFail = [...m.steps].reverse().find(s => s.outcome === 'changes' && s.summary);
-      if (!priorFail) return;
-      const firstLine = String(priorFail.summary).split(/\r?\n/).map(l => l.trim()).find(l => l && !/^自动体检未通过/.test(l));
-      if (firstLine) memory.noteGotcha(folder, '「' + m.name + '」曾踩坑：' + firstLine.slice(0, 90), 'verified');
+      if (!m || !m.steps || !['accepting', 'done'].includes(m.state)) return;
+      const firstLine = text => String(text || '').split(/\r?\n/).map(l => l.trim()).find(l => l && !/^自动体检未通过/.test(l)) || '';
+      const seen = new Map();
+      for (const s of m.steps) {
+        if (s.outcome !== 'changes') continue;
+        const line = firstLine(s.summary);
+        const key = line.replace(/\s+/g, '').toLowerCase().slice(0, 60);
+        if (key.length >= 6) seen.set(key, { line, rounds: (seen.get(key) || { rounds: new Set() }).rounds.add(s.round) });
+      }
+      for (const { line, rounds } of seen.values()) {
+        if (rounds.size >= 2) memory.noteGotcha(folder, '「' + m.name + '」曾踩坑：' + line.slice(0, 90), 'verified');
+      }
     },
     onEvent: (kind, payload) => {
+      if (kind === 'progress') {
+        sendProgress('work:event', 'work:' + payload.request, { kind, ...payload });
+        return;
+      }
+      clearProgress('work:' + payload.request);
       const active = worker.current(payload.request);
       const folder = active ? active.folder : projectInfo() && projectInfo().folder;
       if (kind === 'changed' || kind === 'paused') saveAccepted(payload.request, folder);
+      // Finished: the user looks once and puts it into the project folder with one click (also with 省心托管), never by itself.
       if (kind === 'paused' && payload.action === 'finished') permits.finished(payload.request);
-      recordWorkerSummary(folder, kind, payload);
+      const muted = projectStore && folder && projectStore.get(folder).pacing.notifyMode === 'quiet';   // 「免打扰」 in the project coordinator
+      if ((kind === 'paused' || kind === 'error') && !muted) {
+        notifier.tell(kind, { folder, request: payload.request, action: payload.action, reason: payload.reason || payload.message });
+      }
+      recordWorkerSummary(folder, kind, payload);   // the project coordinator's log only; the notifier above already told the person
       send('work:event', { kind, ...payload });
       tellPhone('work', payload.request);
       stayAwake();
@@ -2386,6 +2549,7 @@ app.whenReady().then(() => {
 app.on('window-all-closed', () => app.quit());
 app.on('before-quit', event => {
   if (holdClose(event)) return;
+  for (const key of [...progressPending.keys()]) clearProgress(key);
   for (const controller of planning.values()) controller.abort();
   for (const controller of arenaControllers.values()) controller.abort();
   if (terminals) terminals.closeAll();

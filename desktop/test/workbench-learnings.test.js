@@ -141,9 +141,14 @@ test('workspace: rollback restores replaced/deleted files, removes newly added f
     const ws = new Workspace(path.join(dir, 'work'));
     await ws.create(project);
     const lane = await ws.lane(0);
-    const linked = ws.shareDeps(project, lane);
+    const linked = await ws.shareDeps(project, lane, { copy: true });
     assert.deepEqual(linked, ['node_modules']);
     assert.ok(fs.existsSync(path.join(lane, 'node_modules', 'demo-pkg', 'index.js')));
+    // a lane gets its own copy: what an AI does to it never reaches the user's real node_modules
+    assert.ok(!fs.lstatSync(path.join(lane, 'node_modules')).isSymbolicLink());
+    fs.rmSync(path.join(lane, 'node_modules', 'demo-pkg'), { recursive: true });
+    assert.ok(fs.existsSync(path.join(project, 'node_modules', 'demo-pkg', 'index.js')));
+    fs.cpSync(path.join(project, 'node_modules'), path.join(lane, 'node_modules'), { recursive: true });
 
     fs.writeFileSync(path.join(lane, 'keep.txt'), 'modified\n');
     fs.rmSync(path.join(lane, 'gone.txt'));

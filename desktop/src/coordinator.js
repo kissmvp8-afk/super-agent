@@ -97,7 +97,7 @@ function parseTuning(text) {
 
   // Decide if the entire user message was purely an orchestration tuning command (short & no other task requested).
   const hasChange = Object.keys(patch).length > 0 || rules.length > 0 || memoryDecisions.length > 0;
-  const looksLikeTask = /(?:帮我|请做|做一个|新增|修复|修改|实现|开发|排查|看看|为什么|怎么|加一个|改成|优化)/.test(input) && !memMatch && !ruleMatch;
+  const looksLikeTask = /(?:帮我|请做|做一个|新增|修复|修改|实现|开发|排查|看看|为什么|怎么|加一个|改成|优化|页面|界面|按钮|功能|显示|网站)/.test(input) && !memMatch && !ruleMatch;
   const pureCommand = hasChange && (Boolean(memMatch) || Boolean(ruleMatch) || (!looksLikeTask && input.length <= 70));
 
   return { patch, rules, memoryDecisions, descriptions, pureCommand };

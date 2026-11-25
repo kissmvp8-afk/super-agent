@@ -124,6 +124,10 @@ test('coordinator.parseTuning parses natural-language concurrency, notification,
   const t5 = coordinator.parseTuning('最多同时跑 2 个，帮我修复登录页按钮点击无反应的问题');
   assert.equal(t5.patch.maxParallel, 2);
   assert.equal(t5.pureCommand, false);
+
+  // A task that happens to read like a setting is not a setting (the coordinator only applies pure commands).
+  const t6 = coordinator.parseTuning('做个商品页面，最多同时做 3 个按钮');
+  assert.equal(t6.pureCommand, false);
 });
 
 test('coordinator.buildOverview classifies requests by human attention priority and auto-archives applied items after 7 days', () => {
@@ -254,5 +258,40 @@ test('Worker enforces maxParallelFor concurrency limit and injects standing brie
   assert.equal(maxConcurrent, 1, 'maxParallelFor=1 must serialize module writes');
   assert.equal(seenPrompts.length, 2);
   assert.ok(seenPrompts.every(p => p.includes('禁止自己 mock 接口')));
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('Worker: the concurrency cap counts every request of the same project', async () => {
+  const dir = tmpDir();
+  const project = path.join(dir, 'proj');
+  fs.mkdirSync(project);
+  fs.writeFileSync(path.join(project, 'app.txt'), 'hello\n');
+  let activeRuns = 0;
+  let maxConcurrent = 0;
+  const queues = {
+    r1: [{ action: 'write', step: 1, module: 0, name: 'A', round: 1, provider: 'claude', model: 'sonnet', prompt: 'A', reuse: [] }, { action: 'finished' }],
+    r2: [{ action: 'write', step: 1, module: 0, name: 'B', round: 1, provider: 'codex', model: null, prompt: 'B', reuse: [] }, { action: 'finished' }],
+  };
+  const worker = new Worker({
+    workRoot: path.join(dir, 'work'),
+    secretOf: () => null,
+    maxParallelFor: () => 1,
+    call: async (method, params) => {
+      if (method === 'work.abandon') return { abandoned: 0 };
+      if (method === 'work.next') { const q = queues[params.request]; return q.length > 1 ? q.shift() : q[0]; }
+      if (method === 'work.finish') return { outcome: 'ok' };
+      return {};
+    },
+    run: async (_provider, _prompt, opts) => {
+      activeRuns += 1;
+      maxConcurrent = Math.max(maxConcurrent, activeRuns);
+      fs.writeFileSync(path.join(opts.cwd, 'out.txt'), 'ok');
+      await new Promise(r => setTimeout(r, 40));
+      activeRuns -= 1;
+      return { output: 'done', tail: 'done' };
+    },
+  });
+  await Promise.all([worker.begin(project, 'r1'), worker.begin(project, 'r2')]);
+  assert.equal(maxConcurrent, 1, 'two requests of one project with a cap of 1 never run two steps at once');
   fs.rmSync(dir, { recursive: true, force: true });
 });

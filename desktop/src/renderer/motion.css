@@ -67,17 +67,28 @@ button, .chip, .icon-btn, .link, .tab, .ring, .choice, .permit, .helper, .part, 
 .scrim { transition: opacity var(--motion-slow) var(--ease-out), display var(--motion-slow) allow-discrete; }
 @starting-style { .scrim { opacity: 0; } }
 .scrim[hidden] { opacity: 0; transition-duration: var(--motion-exit); transition-timing-function: var(--ease-in); }
-.drawer { transition: translate var(--motion-slow) var(--ease-out), opacity var(--motion-slow) var(--ease-out), display var(--motion-slow) allow-discrete; }
+.drawer { will-change: translate, opacity; transition: translate var(--motion-slow) var(--ease-out), opacity var(--motion-slow) var(--ease-out), display var(--motion-slow) allow-discrete; }
 @starting-style { .drawer { translate: 48px 0; opacity: 0; } }
 .drawer[hidden] { translate: 48px 0; opacity: 0; transition-duration: var(--motion-exit); transition-timing-function: var(--ease-in); }
 
 /* the code view: a veil, and a pane that rises from where you clicked (roughly: the lower middle) */
 .code-view { transition: opacity var(--motion-base) var(--ease-out), display var(--motion-slow) allow-discrete; }
-.code-panel { transform-origin: 50% 70%;
+.code-panel { will-change: translate, opacity; transform-origin: 50% 70%;
   transition: opacity var(--motion-slow) var(--ease-out), translate var(--motion-slow) var(--ease-out), scale var(--motion-slow) var(--ease-out); }
 @starting-style { .code-view { opacity: 0; } .code-view .code-panel { opacity: 0; translate: 0 14px; scale: .98; } }
 .code-view[hidden] { opacity: 0; transition-duration: var(--motion-exit), var(--motion-exit); transition-timing-function: var(--ease-in); }
 .code-view[hidden] .code-panel { opacity: 0; translate: 0 8px; scale: .985; transition-duration: var(--motion-exit); transition-timing-function: var(--ease-in); }
+
+/* quick switcher palette, attention popover, and calm toast */
+.palette { transition: opacity var(--motion-fast) var(--ease-out), display var(--motion-base) allow-discrete; }
+.palette-panel { transition: opacity var(--motion-base) var(--ease-out), translate var(--motion-base) var(--ease-out), scale var(--motion-base) var(--ease-out); }
+@starting-style { .palette { opacity: 0; } .palette .palette-panel { opacity: 0; translate: 0 -8px; scale: .985; } }
+.palette[hidden] { opacity: 0; transition-duration: var(--motion-exit); transition-timing-function: var(--ease-in); }
+.palette[hidden] .palette-panel { opacity: 0; translate: 0 -6px; scale: .99; transition-duration: var(--motion-exit); transition-timing-function: var(--ease-in); }
+.attention-pop, .toast { transition: opacity var(--motion-fast) var(--ease-out), translate var(--motion-fast) var(--ease-out), display var(--motion-fast) allow-discrete; }
+@starting-style { .attention-pop { opacity: 0; translate: 0 -4px; } .toast { opacity: 0; translate: -50% 8px; } }
+.attention-pop[hidden] { opacity: 0; translate: 0 -4px; transition-timing-function: var(--ease-in); }
+.toast[hidden] { opacity: 0; translate: -50% 8px; transition-timing-function: var(--ease-in); }
 
 /* the parts of a page that come and go (the elements the app shows and hides): a card fades in place; a line, a form or a fold
    unfolds to its height and folds away again. Things the app builds afresh arrive by section 3 instead. */

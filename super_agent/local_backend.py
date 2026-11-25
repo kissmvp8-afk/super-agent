@@ -10,6 +10,7 @@ Methods (all of them record or read; none runs an AI, claims, sends or writes a 
     hello                          -> {"version", "data_dir"}
     status                         -> the control state in plain words (always paused while the code gates are off)
     request.submit {folder, text}  -> records one development request as pending in the command inbox
+    request.get    {folder, request} -> the recorded request in that project folder
     request.list   {folder}        -> the requests of that project folder, oldest first, each with its outline status
     team.prompt    {text}                                  -> the prompt for the planning AI to split the user's own agent prompts
     team.parse     {output}                                -> its answer as role drafts (plan / write / review / act / check)
@@ -33,7 +34,9 @@ Methods (all of them record or read; none runs an AI, claims, sends or writes a 
     work.merged {folder, request, module, commit | conflict, files} -> a finished module went into the main work copy, or conflicted
     work.finish {folder, request, step, outcome[, output, commit, files, message]} -> the result of a step
     work.decide {folder, request, module, criterion, passed[, reason]}      -> the user's own acceptance of one criterion
-    work.retry  {folder, request, module[, note]}                          -> try a module that needs the user again
+    work.feedback {folder, request, module, review_step, decisions}        -> record one review's human decisions together
+    work.retry  {folder, request, module[, note, handoff]}                 -> try a module that needs the user again (optionally handing off to another AI)
+    work.message {folder, request, text[, module]}                         -> user leaves a steering message for one module (or all unfinished modules)
     work.abandon {folder, request}          -> steps whose program is gone are recorded as stopped
     work.applied {folder, request, files}   -> the finished work was copied into the project folder
     work.tweak  {folder, request, module, text} -> after delivery: one sentence of what to change, for that module's AI (说一句话就能改)
@@ -67,15 +70,21 @@ def handle(channel, request):
             result = channel.status()
         elif method == 'request.submit':
             result = channel.submit(params.get('folder'), params.get('text'))
+        elif method == 'request.get':
+            result = channel.request(params.get('folder'), params.get('request'))
         elif method == 'request.list':
             result = channel.requests(params.get('folder'))
-            with _ledger(channel) as ledger:
+            if result:
+                ids = [item['id'] for item in result]
+                with _ledger(channel) as ledger:
+                    outlines = ledger.list_statuses(ids)
+                with _ledger(channel, WorkLedger, 'work.sqlite') as work:
+                    progress = work.summaries(ids)
+                    attention = work.attention(ids)
                 for item in result:
-                    latest = ledger.version(item['id'])
-                    item['outline'] = {'versions': latest['version'] if latest else 0, 'approved': ledger.approval(item['id']) is not None}
-            with _ledger(channel, WorkLedger, 'work.sqlite') as work:
-                for item in result:
-                    item['work'] = work.summary(item['id'])
+                    item['outline'] = outlines[item['id']]
+                    item['work'] = progress.get(item['id'])
+                    item['attention'] = attention.get(item['id'], {'accepting': 0, 'failed': 0})
         elif method == 'team.prompt':   # importing a team of agent prompts: the prompt for the planning AI (docs/desktop-roles.md)
             result = {'prompt': local_planner.team_prompt(params.get('text'))}
         elif method == 'team.parse':    # ... and its answer, checked; nothing is saved (the user confirms in the app)
@@ -180,6 +189,8 @@ def _outline(channel, method, params):
             writer_job = params.get('write') or {'provider': agents[0]['id'], 'model': agents[0]['models'][0]['model']}
             other = next((a for a in agents if a['id'] != writer_job['provider']), agents[0])
             reviewer_job = params.get('review') or {'provider': other['id'], 'model': other['models'][0]['model']}
+            if reviewer_job.get('provider') == writer_job.get('provider'):   # the one who writes never checks its own work
+                raise OutlineError('小改动也要由另一家 AI 检查，请再连一家')
             text = request['text'].strip()
             goal = text.splitlines()[0][:280] or '完成这次小改动'
             outline = {
@@ -225,7 +236,8 @@ def _work(channel, method, params):
                 raise OutlineError('请先确认大纲')
             version = outlines.version(rid, approval['version'])
         with _ledger(channel, WorkLedger, 'work.sqlite') as work:
-            return work.start(rid, approval, version['outline'], scope=params.get('scope', 'hours'), seconds=params.get('seconds'))
+            return work.start(rid, approval, version['outline'], scope=params.get('scope', 'hours'), seconds=params.get('seconds'),
+                              defer_person=params.get('defer_person') if 'defer_person' in params else None)
     with _ledger(channel, WorkLedger, 'work.sqlite') as work:
         if method == 'work.state':
             return work.state(rid)
@@ -250,8 +262,18 @@ def _work(channel, method, params):
             return work.unapplied(rid)
         if method == 'work.decide':
             return work.decide(rid, _int(params.get('module')), _int(params.get('criterion')), params.get('passed'), params.get('reason'))
+        if method == 'work.decide_all':
+            mod = params.get('module')
+            return work.decide_all(rid, None if mod is None else _int(mod))
+        if method == 'work.defer_person':
+            return work.set_defer_person(rid, params.get('enabled'), promote=params.get('promote', True))
+        if method == 'work.feedback':
+            return work.decide_many(rid, _int(params.get('module')), params.get('decisions'), review_step=_int(params.get('review_step')))
         if method == 'work.retry':
-            return work.retry(rid, _int(params.get('module')), note=params.get('note'))
+            return work.retry(rid, _int(params.get('module')), note=params.get('note'), handoff=params.get('handoff'))
+        if method == 'work.message':
+            to = params.get('module')
+            return work.post_message(rid, None if to is None else _int(to), params.get('text'))
         if method == 'work.abandon':
             return work.abandon_running(rid)
         if method == 'work.applied':

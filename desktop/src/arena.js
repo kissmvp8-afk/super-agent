@@ -82,7 +82,7 @@ async function runRace({ request, moduleIdx, moduleName, prompt, ws, projectFold
     const cand = record.candidates[i];
     try {
       const dir = await ws.candidateLane(moduleIdx, tag, baseCommit);
-      if (projectFolder) ws.shareDeps(projectFolder, dir);
+      if (projectFolder) await ws.shareDeps(projectFolder, dir, { copy: true });
       if (reusePackages && reusePackages.length) ws.placeReuse(reusePackages, dir);
       const refAdd = attachments ? attachments.stageInto(request, dir) : '';
       const result = await runAI(c.provider, prompt + refAdd, {

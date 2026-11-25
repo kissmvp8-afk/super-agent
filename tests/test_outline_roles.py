@@ -219,7 +219,11 @@ class ExtraJobTests(unittest.TestCase):
         r = step(lambda b: review())
         self.assertEqual(r['commit'], 'b' * 40, 'the checker sees the version after the acting extra job')
         self.assertIn('「测试工程师」：好了', r['prompt'])
+        ambiguous = step(lambda b: check('ok', ['确认手机号是否写进日志']))
         s1 = step(lambda b: check('changes', ['把手机号写进了日志']))
+        for field in ('role', 'provider', 'model', 'round', 'commit'):
+            self.assertEqual(s1[field], ambiguous[field], field)
+        self.assertIn('确认手机号是否写进日志', s1['prompt'])
         self.assertIn('你是这个开发团队里的「安全审查员」', s1['prompt'])
         self.assertIn(local_work.CHECK_START, s1['prompt'])
         module = ledger.state('r', now=4)['modules'][0]
@@ -228,10 +232,11 @@ class ExtraJobTests(unittest.TestCase):
         self.assertEqual(ledger.state('r', now=4)['modules'][0]['stage'], '轮到「测试工程师」补充')
         step(lambda b: result(), 'd' * 40, [])
         step(lambda b: review())
-        step(lambda b: check('ok', []))
+        final_check = step(lambda b: check('ok', []))
+        self.assertNotIn('确认手机号是否写进日志', final_check['prompt'])
         module = ledger.state('r', now=4)['modules'][0]
         self.assertEqual(module['state'], 'accepting')   # criterion 2 of module 1 waits for the user
-        self.assertEqual([x[:2] for x in seen], [('write', None), ('write', '测试工程师'), ('review', None), ('review', '安全审查员'),
+        self.assertEqual([x[:2] for x in seen], [('write', None), ('write', '测试工程师'), ('review', None), ('review', '安全审查员'), ('review', '安全审查员'),
                                                  ('write', None), ('write', '测试工程师'), ('review', None), ('review', '安全审查员')])
         self.assertEqual(seen[3][2], 'codex')
         self.assertEqual([e['name'] for e in module['extras']], ['测试工程师', '安全审查员'])
