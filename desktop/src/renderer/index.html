@@ -82,10 +82,13 @@
         <p class="example">“做一个记录每天花销的小工具，能按月份看总数。”</p>
       </div>
       <form id="composer" class="composer">
-        <textarea id="input" rows="3" maxlength="20000" placeholder="告诉我你想做什么……"></textarea>
+        <textarea id="input" rows="3" maxlength="20000" placeholder="告诉我你想做什么……（可直接粘贴或拖入参考截图）"></textarea>
+        <div id="composer-refs" class="ref-strip" hidden aria-label="附带的参考图"></div>
         <div id="memory-line" class="memory-line" hidden aria-label="记得你的习惯"></div>
         <div class="composer-row">
           <div id="quota-rings" class="quota-rings" aria-label="各家 AI 的剩余额度" hidden></div>
+          <input id="ref-picker" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
+          <button id="ref-add" class="link ref-add" type="button" title="附带参考图或报错截图（最多 4 张，也可直接粘贴）">＋ 贴图</button>
           <span id="error" class="error" role="alert"></span>
           <button id="send" class="primary" type="submit" disabled>发送</button>
         </div>
@@ -96,10 +99,17 @@
         <button id="outline-back" class="link">← 返回对话</button>
         <span id="outline-meta" class="note"></span>
       </div>
-      <div class="card request-echo"><div class="tag">你的需求</div><div id="outline-request" class="text"></div></div>
+      <div class="card request-echo">
+        <div class="tag">你的需求</div>
+        <div id="outline-request" class="text"></div>
+        <div id="outline-refs" class="ref-strip" hidden aria-label="这条需求的参考图"></div>
+      </div>
       <div id="outline-empty" class="card" hidden>
         <p id="outline-empty-text" class="muted"></p>
-        <button id="outline-start" class="primary">开始规划</button>
+        <div class="outline-empty-actions">
+          <button id="outline-start" class="primary">开始规划</button>
+          <button id="outline-fast" class="secondary" title="小改动不用走多模块大纲，直接在隔离沙盒里改好、自动体检并可先试玩">小改动，直接动手</button>
+        </div>
       </div>
       <div id="outline-running" class="card running" hidden>
         <span id="outline-running-text">正在规划……通常需要一到几分钟。</span>
@@ -260,6 +270,16 @@
       </div>
       <p id="code-error" class="error"></p>
       <div id="code-body" class="code-body"></div>
+    </div>
+  </div>
+
+  <div id="shot-modal" class="shot-modal" hidden role="dialog" aria-label="界面截图预览">
+    <div class="shot-panel">
+      <div class="shot-head">
+        <span id="shot-title" class="note"></span>
+        <button id="shot-close" class="link" type="button">关闭</button>
+      </div>
+      <img id="shot-img" class="shot-img" alt="预览截图">
     </div>
   </div>
 

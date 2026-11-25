@@ -141,7 +141,7 @@ function failureWords(name, said) {
 // Run once. Returns {output, tail} (tail: what to hand to the backend). PlannerError with a plain message otherwise; `aborted` is
 // true on it when the run was cancelled (signal), so the caller can tell a stop from a failure.
 async function run(id, prompt, { mode = 'plan', cwd = null, model = null, secret = null, env = process.env, platform = process.platform,
-  timeout = null, onProgress = () => {}, signal = null } = {}) {
+  timeout = null, onProgress = () => {}, signal = null, stageRefs = null } = {}) {
   id = providers.canonical(id);
   const spec = MODES[mode] && MODES[mode][id];
   if (!spec) throw new PlannerError(mode === 'plan' ? '这一家暂时不能用来做规划，请在“AI 助手”里换一家' : '这一家暂时不能用来写代码或检查');
@@ -155,7 +155,12 @@ async function run(id, prompt, { mode = 'plan', cwd = null, model = null, secret
   const file = path.join(dir, mode === 'plan' ? PROMPT_FILE : TASK_FILE);
   const limit = timeout || (mode === 'write' ? WRITE_TIMEOUT_MS : TIMEOUT_MS);
   try {
-    fs.writeFileSync(file, prompt, { mode: 0o600 });
+    let finalPrompt = prompt;
+    if (typeof stageRefs === 'function') {
+      const add = stageRefs(dir);
+      if (typeof add === 'string' && add) finalPrompt += add;
+    }
+    fs.writeFileSync(file, finalPrompt, { mode: 0o600 });
     return await new Promise((resolvePromise, reject) => {
       // Its own process group (Unix), so stopping it also stops whatever it started (a test run, a dev server).
       const child = spawn(where.file, args, {
@@ -201,7 +206,7 @@ async function run(id, prompt, { mode = 'plan', cwd = null, model = null, secret
         }
         resolvePromise({ output, tail: output.slice(-SEND_TAIL) });
       });
-      if (spec.input === 'stdin') child.stdin.end(prompt);
+      if (spec.input === 'stdin') child.stdin.end(finalPrompt);
       else child.stdin.end();
     });
   } finally {

@@ -175,6 +175,32 @@ def _outline(channel, method, params):
             raise OutlineError('不支持的操作')
         if method == 'outline.edit':
             return ledger.add_version(request['id'], params.get('outline'), author='user')
+        if method == 'outline.fast':
+            agents, _ = local_planner.context(params.get('agents'), [])
+            writer_job = params.get('write') or {'provider': agents[0]['id'], 'model': agents[0]['models'][0]['model']}
+            other = next((a for a in agents if a['id'] != writer_job['provider']), agents[0])
+            reviewer_job = params.get('review') or {'provider': other['id'], 'model': other['models'][0]['model']}
+            text = request['text'].strip()
+            goal = text.splitlines()[0][:280] or '完成这次小改动'
+            outline = {
+                'goal': goal,
+                'modules': [{
+                    'name': '快速改动',
+                    'folder': None,
+                    'what': text[:480],
+                    'criteria': [
+                        {'text': '完成用户描述的改动，代码没有语法或运行错误，且不破坏项目现有功能', 'check': 'auto'},
+                        {'text': '在沙盒里打开或查看实际效果，确认符合预期', 'check': 'screenshot'},
+                    ],
+                    'reuse': [],
+                    'dispatch': {'write': writer_job, 'review': reviewer_job},
+                    'tech': '小改动快车道：直接在现有项目结构上做最小必要改动，不顺手大重构；写好或跑通相关检查。',
+                }],
+                'questions': [],
+                'notes': '小改动直达模式（免除多模块规划审批，仍经沙盒隔离、自动体检与跨 AI 复查）',
+                'rules': outline_rules(params.get('rules') or []),
+            }
+            return ledger.add_version(request['id'], outline, author='user')
         if method == 'outline.approve':
             version, digest = params.get('version'), params.get('digest')
             if type(version) is not int or type(digest) is not str:
@@ -212,7 +238,16 @@ def _work(channel, method, params):
                                files=params.get('files'))
         if method == 'work.finish':
             return work.finish(rid, _int(params.get('step')), params.get('outcome'), output=params.get('output'),
-                               commit=params.get('commit'), files=params.get('files'), message=params.get('message'))
+                               commit=params.get('commit'), files=params.get('files'), message=params.get('message'),
+                               gate_problems=params.get('gate_problems'), gate_evidence=params.get('gate_evidence'))
+        if method == 'work.prompt':
+            return work.prompt_for(rid, _int(params.get('module')), request['text'])
+        if method == 'work.adopt':
+            return work.adopt(rid, _int(params.get('module')), params.get('commit'), params.get('provider'),
+                              model=params.get('model'), summary=params.get('summary') or '', files=params.get('files') or (),
+                              gate_evidence=params.get('gate_evidence'))
+        if method == 'work.unapplied':
+            return work.unapplied(rid)
         if method == 'work.decide':
             return work.decide(rid, _int(params.get('module')), _int(params.get('criterion')), params.get('passed'), params.get('reason'))
         if method == 'work.retry':

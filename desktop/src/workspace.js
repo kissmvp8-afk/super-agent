@@ -22,7 +22,9 @@ const path = require('node:path');
 
 const SKIP_DIRS = new Set(['.git', 'node_modules', '.venv', 'venv', '__pycache__', '.super-agent']);
 const SKIP_FILES = new Set(['.DS_Store', 'Thumbs.db', 'desktop.ini']);
-const EXCLUDE = ['/.super-agent-task.md', '/.super-agent-reuse/', 'node_modules/', '.venv/', 'venv/', '__pycache__/', '.DS_Store'];
+const EXCLUDE = ['/.super-agent-task.md', '/.super-agent-reuse/', '/.super-agent-refs/', '/.super-agent-preview/', 'node_modules', '.venv', 'venv', '__pycache__/', '.DS_Store'];
+const SHAREABLE_DEPS = Object.freeze(['node_modules', '.venv', 'venv']);
+const BACKUP_MANIFEST = '.super-agent-backup.json';
 const MAX_FILES = 20000;
 const MAX_BYTES = 500 * 1024 * 1024;
 const IDENTITY = ['-c', 'user.name=Super Agent', '-c', 'user.email=super-agent@localhost', '-c', 'commit.gpgsign=false',
@@ -315,9 +317,77 @@ class Workspace {
     return { head, files: list };
   }
 
+  // Share existing project dependencies (node_modules, .venv, venv) into a lane or snapshot via directory symlink/junction so tests
+  // and previews run without copying gigabytes. Ignored by git (EXCLUDE) and strictly refused by apply().
+  shareDeps(project, targetDir = this.files) {
+    if (!project || !targetDir || !fs.existsSync(project) || !fs.existsSync(targetDir)) return [];
+    const linked = [];
+    const type = process.platform === 'win32' ? 'junction' : 'dir';
+    for (const name of SHAREABLE_DEPS) {
+      const src = path.join(project, name);
+      const dst = path.join(targetDir, name);
+      try {
+        const st = fs.lstatSync(src);
+        if (!st.isDirectory() || st.isSymbolicLink()) continue;
+        if (fs.existsSync(dst) || (() => { try { fs.lstatSync(dst); return true; } catch { return false; } })()) continue;
+        fs.symlinkSync(src, dst, type);
+        linked.push(name);
+      } catch { /* sharing deps is a convenience; never blocks work */ }
+    }
+    return linked;
+  }
+
+  // ---- candidate lanes for Best-of-N arena (arena.js) ---------------------------------------------------------------------------
+  candidateKey(module, tag) {
+    const n = laneNumber(module);
+    if (typeof tag !== 'string' || !/^[a-z0-9]{1,8}$/.test(tag)) throw new WorkspaceError('候选编号不对');
+    return n + '-' + tag;
+  }
+
+  candidateDir(module, tag) { return path.join(this.root, 'candidates', this.candidateKey(module, tag)); }
+
+  candidateGit(module, tag, args, options = {}) {
+    const k = this.candidateKey(module, tag);
+    return this.git(args, { ...options, workTree: this.candidateDir(module, tag),
+      env: { ...(options.env || {}), GIT_INDEX_FILE: path.join(this.root, 'candidates', k + '.index') } });
+  }
+
+  async candidateLane(module, tag, baseCommit = null) {
+    const k = this.candidateKey(module, tag);
+    const dir = this.candidateDir(module, tag);
+    const base = baseCommit || (await this.laneHead(module)) || (await this.head());
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    await this.git(['update-ref', 'refs/candidates/' + k, base]);
+    await this.candidateGit(module, tag, ['read-tree', '--reset', '-u', base]);
+    return dir;
+  }
+
+  async candidateCommit(module, tag, message) {
+    const k = this.candidateKey(module, tag);
+    const parent = (await this.git(['rev-parse', 'refs/candidates/' + k])).trim();
+    await this.candidateGit(module, tag, ['add', '-A']);
+    const tree = (await this.candidateGit(module, tag, ['write-tree'])).trim();
+    const commit = (await this.git(['commit-tree', tree, '-p', parent, '-m', message])).trim();
+    await this.git(['update-ref', 'refs/candidates/' + k, commit, parent]);
+    return commit;
+  }
+
+  // Adopt a winning candidate commit into the module's real lane.
+  async adoptCandidate(module, commit) {
+    if (!/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(String(commit))) throw new WorkspaceError('候选版本不对');
+    const dir = this.laneDir(module);
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    await this.git(['update-ref', 'refs/lanes/' + laneNumber(module), commit]);
+    await this.laneGit(module, ['read-tree', '--reset', '-u', commit]);
+    await this.laneGit(module, ['clean', '-q', '-f', '-d']);
+    return commit;
+  }
+
   // Copy the changes into the project folder. Refused, changing nothing, if the user changed any of these files since the copy, or
-  // if a target path goes through a link. Every replaced or deleted file is first copied to `backupRoot`.
-  async apply(project, backupRoot) {
+  // if a target path goes through a link. Every replaced or deleted file is first copied to `backupRoot`, and a manifest is written
+  // so the user can roll back any delivery (including newly added files) with one click.
+  async apply(project, backupRoot, { label = '放进项目' } = {}) {
     const { head, files } = await this.changes();
     const { files: base } = this.base();
     const conflicts = [];
@@ -337,7 +407,7 @@ class Workspace {
       const was = Object.prototype.hasOwnProperty.call(base, item.path) ? base[item.path] : null;
       const is = now ? sha256(fs.readFileSync(target)) : null;
       if (was !== is) conflicts.push(item.path);
-      targets.push({ ...item, target, exists: Boolean(now) });
+      targets.push({ ...item, target, exists: Boolean(now), prevSha256: was });
     }
     if (conflicts.length) {
       const e = new WorkspaceError('在 AI 开发期间，你的项目文件夹里有 ' + conflicts.length + ' 个相关文件被改过（' +
@@ -345,7 +415,7 @@ class Workspace {
       e.conflicts = conflicts;
       throw e;
     }
-    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-') + '-' + crypto.randomBytes(2).toString('hex');
     const backup = path.join(backupRoot, stamp);
     for (const t of targets) {
       if (t.exists) {
@@ -355,21 +425,132 @@ class Workspace {
       }
     }
     const now = { ...base };   // what the project folder holds of these files from now on
+    const manifestFiles = [];
     for (const t of targets) {
-      if (t.status === 'D') { fs.rmSync(t.target, { force: true }); delete now[t.path]; continue; }
+      if (t.status === 'D') {
+        fs.rmSync(t.target, { force: true });
+        delete now[t.path];
+        manifestFiles.push({ path: t.path, status: 'D', existed: true, prevSha256: t.prevSha256, appliedSha256: null });
+        continue;
+      }
       const data = await this.blob(head, t.path);
       fs.mkdirSync(path.dirname(t.target), { recursive: true });
       const temporary = t.target + '.super-agent-new';
       fs.writeFileSync(temporary, data);
       fs.renameSync(temporary, t.target);
-      now[t.path] = sha256(data);
+      const nextHash = sha256(data);
+      now[t.path] = nextHash;
+      manifestFiles.push({ path: t.path, status: t.status, existed: t.exists, prevSha256: t.prevSha256, appliedSha256: nextHash });
+    }
+    const before = this.base();
+    if (targets.length) {
+      fs.mkdirSync(backup, { recursive: true, mode: 0o700 });
+      fs.writeFileSync(path.join(backup, BACKUP_MANIFEST), JSON.stringify({
+        id: stamp, at: Date.now(), label: String(label || '放进项目').slice(0, 120),
+        prevCommit: before.commit, appliedCommit: head, files: manifestFiles,
+      }, null, 2), { mode: 0o600 });
     }
     // 说一句话就能改: a later change to this request starts from what was just put there, so applying it again only carries what changed
     // and only stops for files the user changed since. `first` stays the version before any work.
-    const before = this.base();
     fs.writeFileSync(path.join(this.root, 'base.json'), JSON.stringify({ commit: head, files: now, first: before.first || before.commit }));
-    return { files: targets.map(t => t.path), backup: targets.some(t => t.exists) ? backup : null };
+    return { files: targets.map(t => t.path), backup: targets.some(t => t.exists) ? backup : null, restoreId: targets.length ? stamp : null };
+  }
+
+  // List available rollback checkpoints for a request, newest first.
+  static listBackups(backupRoot) {
+    if (!backupRoot || !fs.existsSync(backupRoot)) return [];
+    const out = [];
+    for (const entry of fs.readdirSync(backupRoot, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const manifestPath = path.join(backupRoot, entry.name, BACKUP_MANIFEST);
+      if (!fs.existsSync(manifestPath)) continue;
+      try {
+        const m = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+        if (!m || !Array.isArray(m.files)) continue;
+        out.push({
+          id: entry.name, at: Number(m.at) || 0, label: String(m.label || '放进项目'),
+          fileCount: m.files.length,
+          restoredCount: m.files.filter(f => f.existed).length,
+          removedCount: m.files.filter(f => !f.existed).length,
+          files: m.files.map(f => f.path).slice(0, 20),
+          rolledBackAt: m.rolledBackAt || null,
+        });
+      } catch { /* ignore unreadable manifest */ }
+    }
+    return out.sort((a, b) => b.at - a.at);
+  }
+
+  // Safely roll back a previous apply (GitButler-inspired undo): checks every target path for symlinks and user hand-edits since
+  // that apply, saves a safety snapshot before restoring, restores replaced/deleted files, removes newly added files, and updates base.json.
+  async rollback(project, backupRoot, backupId) {
+    if (typeof backupId !== 'string' || !/^[A-Za-z0-9_.-]{4,80}$/.test(backupId)) throw new WorkspaceError('要退回的版本不对');
+    const dir = path.join(backupRoot, backupId);
+    const manifestPath = path.join(dir, BACKUP_MANIFEST);
+    if (!fs.existsSync(manifestPath)) throw new WorkspaceError('找不到这个版本的备份记录');
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    if (!manifest || !Array.isArray(manifest.files)) throw new WorkspaceError('备份记录格式不对');
+    const conflicts = [];
+    const plan = [];
+    for (const item of manifest.files) {
+      const parts = safeRelative(item.path);
+      if (!parts) throw new WorkspaceError('备份里有不安全的路径');
+      let cur = project;
+      for (const part of parts.slice(0, -1)) {
+        cur = path.join(cur, part);
+        if (fs.existsSync(cur) && (fs.lstatSync(cur).isSymbolicLink() || !fs.lstatSync(cur).isDirectory())) {
+          throw new WorkspaceError('项目里 ' + parts.slice(0, -1).join('/') + ' 不是普通文件夹，不能自动退回');
+        }
+      }
+      const target = path.join(project, ...parts);
+      const now = fs.existsSync(target) ? fs.lstatSync(target) : null;
+      if (now && !now.isFile()) throw new WorkspaceError('项目里 ' + item.path + ' 不是普通文件，不能自动退回');
+      const curHash = now ? sha256(fs.readFileSync(target)) : null;
+      if (item.appliedSha256 !== curHash) conflicts.push(item.path);
+      const src = item.existed ? path.join(dir, ...parts) : null;
+      if (item.existed && !fs.existsSync(src)) throw new WorkspaceError('备份文件不完整，缺少：' + item.path);
+      plan.push({ ...item, target, src, parts });
+    }
+    if (conflicts.length) {
+      throw new WorkspaceError('放进项目以后，你有手动改过 ' + conflicts.length + ' 个文件（' + conflicts.slice(0, 5).join('、') +
+        (conflicts.length > 5 ? ' 等' : '') + '），为了不覆盖你的修改，没有自动退回');
+    }
+    const base = this.exists() ? this.base() : { commit: manifest.prevCommit, files: {}, first: manifest.prevCommit };
+    const nextFiles = { ...(base.files || {}) };
+    const restored = [];
+    const removed = [];
+    for (const p of plan) {
+      if (p.existed) {
+        const data = fs.readFileSync(p.src);
+        fs.mkdirSync(path.dirname(p.target), { recursive: true });
+        const tmp = p.target + '.super-agent-new';
+        fs.writeFileSync(tmp, data);
+        fs.renameSync(tmp, p.target);
+        nextFiles[p.path] = sha256(data);
+        restored.push(p.path);
+      } else {
+        fs.rmSync(p.target, { force: true });
+        delete nextFiles[p.path];
+        removed.push(p.path);
+        // Clean up empty parent directories we created, staying strictly inside project
+        let parent = path.dirname(p.target);
+        const rootResolved = path.resolve(project);
+        while (parent.startsWith(rootResolved + path.sep)) {
+          try {
+            if (fs.readdirSync(parent).length === 0) { fs.rmdirSync(parent); parent = path.dirname(parent); }
+            else break;
+          } catch { break; }
+        }
+      }
+    }
+    manifest.rolledBackAt = Date.now();
+    fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), { mode: 0o600 });
+    if (this.exists()) {
+      fs.writeFileSync(path.join(this.root, 'base.json'), JSON.stringify({
+        commit: manifest.prevCommit || base.commit, files: nextFiles, first: base.first || base.commit,
+      }));
+    }
+    return { restored, removed, id: backupId, label: manifest.label };
   }
 }
 
-module.exports = { Workspace, WorkspaceError, key, safeRelative, SKIP_DIRS };
+module.exports = { Workspace, WorkspaceError, key, safeRelative, SKIP_DIRS, SHAREABLE_DEPS, BACKUP_MANIFEST };

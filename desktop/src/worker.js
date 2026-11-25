@@ -25,8 +25,12 @@ class Worker {
   // native question when the approval ran out, which starts a new approval itself (true) or not (false); held(): the providers held back
   // now (a Set or array of ids); helpers(): [{provider, model}] the AIs that may take over a module the checks keep failing (出错先自救).
   constructor({ call, run, workRoot, secretOf, reuse = async () => [], onEvent = () => {}, askAgain = async () => false,
-    held = () => [], helpers = () => [], workspaceOptions = {} }) {
-    Object.assign(this, { call, run, workRoot, secretOf, reuse, onEvent, askAgain, held, helpers, workspaceOptions });
+    held = () => [], helpers = () => [], preflight = null, stageRefs = null, placeReviewPreview = null,
+    gotchasFor = null, onModuleVerified = null, workspaceOptions = {} }) {
+    Object.assign(this, {
+      call, run, workRoot, secretOf, reuse, onEvent, askAgain, held, helpers,
+      preflight, stageRefs, placeReviewPreview, gotchasFor, onModuleVerified, workspaceOptions,
+    });
     this.actives = new Map();   // request -> {request, folder, controller, stopping, steps: Map(step -> {module, provider, kind}), done}
     this.wakers = new Set();    // loops waiting for any step anywhere to finish
   }
@@ -196,23 +200,51 @@ class Worker {
         mode: step.action, model: step.model, secret: this.secretOf(step.provider), signal: active.controller.signal,
         onProgress: text => this.onEvent('progress', { request, module: step.module, kind: step.action, text: String(text).slice(-4000) }),
       };
+      let prompt = step.prompt;
       let before = null;
       if (step.action === 'write') {
         options.cwd = await ws.lane(step.module);
         await ws.laneRefresh(step.module).catch(() => false);   // other modules' merged work, when it merges cleanly
+        ws.shareDeps(folder, options.cwd);
         before = await ws.laneHead(step.module);
         ws.placeReuse(step.reuse && step.reuse.length ? await this.reuse(step.reuse) : [], options.cwd);   // read-only reference, never recorded
+        if (typeof this.stageRefs === 'function') {
+          const add = this.stageRefs(request, options.cwd);
+          if (typeof add === 'string' && add) prompt += add;
+        }
+        if (typeof this.gotchasFor === 'function') {
+          const tips = this.gotchasFor(folder) || [];
+          if (tips.length) {
+            prompt += '\n\n本项目之前踩过并已验证的避坑经验（写代码时请避开这些坑）：\n' + tips.map(t => '- ' + t).join('\n');
+          }
+        }
       } else {
         snapshot = await ws.snapshot(step.commit);
+        ws.shareDeps(folder, snapshot);
+        if (typeof this.placeReviewPreview === 'function') this.placeReviewPreview(request, step.module, snapshot);
         options.cwd = snapshot;
       }
-      const result = await this.run(step.provider, step.prompt, options);
+      const result = await this.run(step.provider, prompt, options);
       if (step.action === 'write') {
         const commit = await ws.laneCommit(step.module, '模块 ' + (step.module + 1) + '：' + step.name + '（第 ' + step.round + ' 轮）');
         const files = (await ws.changesBetween(before, commit)).files.map(f => f.path);   // the ledger checks they stay in the module's folder
-        await report('ok', { output: result.tail, commit, files });
+        let gateExtra = {};
+        if (typeof this.preflight === 'function') {
+          const gate = await this.preflight({ request, module: step.module, cwd: options.cwd, files, commit }).catch(() => null);
+          if (gate) {
+            if (!gate.ok && Array.isArray(gate.problems) && gate.problems.length) {
+              gateExtra = { gate_problems: gate.problems };
+            } else if (gate.summary) {
+              gateExtra = { gate_evidence: gate.summary };
+            }
+          }
+        }
+        await report('ok', { output: result.tail, commit, files, ...gateExtra });
       } else {
-        await report('ok', { output: result.tail });
+        const finished = await report('ok', { output: result.tail });
+        if (finished && finished.outcome === 'ok' && typeof this.onModuleVerified === 'function') {
+          Promise.resolve(this.onModuleVerified({ request, folder, module: step.module })).catch(() => {});
+        }
       }
     } catch (error) {
       if (step.action === 'write') await ws.laneReset(step.module).catch(() => {});

@@ -206,13 +206,19 @@ RESCUE_HINT = ('前面负责这个模块的 AI 已经改了好几轮，检查一
 TWEAK_HINT = '这个模块已经交付给用户用了。用户试用以后说了一句要改的地方（见下面），只改和这句话有关的部分，别的保持原样，也不要顺手重构。'
 
 
-def write_prompt(request_text, outline, idx, problems, done=None, inbox=(), rescue=False, tweak=None):
+STAGNANT_HINT = ('注意：上一轮和再上一轮遇到了几乎相同的问题，说明沿用之前的写法行不通。'
+                 '请先停下来重新分析根本原因，换一种不同的实现思路，不要在原地小修小补。')
+
+
+def write_prompt(request_text, outline, idx, problems, done=None, inbox=(), rescue=False, tweak=None, stagnant=False):
     parts = ['你是一个写代码的助手，正在按用户确认过的大纲开发一个软件项目。当前文件夹是这个项目的工作副本（不是用户原来的文件夹），'
              '只在当前文件夹里改文件。']
     if tweak:
         parts.append(TWEAK_HINT)
     if rescue:
         parts.append(RESCUE_HINT)
+    if stagnant and not rescue:
+        parts.append(STAGNANT_HINT)
     parts += _context(request_text, outline, idx, done)
     parts.append(_module_section(outline, idx))
     if _reuse_section(outline, idx):
@@ -314,11 +320,16 @@ def outside_folder(outline, idx, files):
     return others, elsewhere
 
 
-def review_prompt(request_text, outline, idx, summary, files=(), done=None):
+def review_prompt(request_text, outline, idx, summary, files=(), done=None, gate_evidence=None):
     parts = ['你是一个认真的代码检查员。当前文件夹是项目在一个固定版本的副本。只看、只运行检查，不要修改、创建或删除任何文件。']
     parts += _context(request_text, outline, idx, done)
     parts.append(_module_section(outline, idx))
     parts.append('写代码的 AI 说它做了：\n' + (summary or '（没有说明）'))
+    if gate_evidence:
+        parts.append('自动体检与试跑证据（软件在调用你之前已确定性运行验证，请基于这些真实证据重点审查逻辑、安全与验收标准）：\n'
+                     + gate_evidence
+                     + '\n如果当前文件夹里有 .super-agent-preview/desktop.png 或 mobile.png，那是软件自动打开网页拍下的真实界面截图；'
+                       '如果你的工具支持看图，请一并查看核对页面布局和文字是否正确。')
     _, elsewhere = outside_folder(outline, idx, files)
     if outline['modules'][idx]['folder']:
         parts.append('这个模块的代码应该只在 modules/%s/ 里，接入时只改根目录的入口文件或 shared/。' % outline['modules'][idx]['folder']
@@ -474,6 +485,10 @@ class WorkLedger:
             self.db.execute('ALTER TABLE work_modules ADD COLUMN question TEXT')
         if 'tweak' not in module_columns:
             self.db.execute('ALTER TABLE work_modules ADD COLUMN tweak TEXT')
+        if 'gate_evidence' not in module_columns:
+            self.db.execute('ALTER TABLE work_modules ADD COLUMN gate_evidence TEXT')
+        if 'last_problem_sig' not in module_columns:
+            self.db.execute('ALTER TABLE work_modules ADD COLUMN last_problem_sig TEXT')
         if 'tweaks' not in {r['name'] for r in self.db.execute('PRAGMA table_info(work_plans)')}:
             self.db.execute("ALTER TABLE work_plans ADD COLUMN tweaks TEXT NOT NULL DEFAULT '[]'")
         if 'scope' not in {r['name'] for r in self.db.execute('PRAGMA table_info(work_grants)')}:
@@ -640,11 +655,14 @@ class WorkLedger:
             done = {m['idx'] for m in modules if m['state'] == 'done'}
             if chosen is None and kind == 'write':
                 inbox = self._inbox(request_id, outline, module['idx'], number)
-                prompt = write_prompt(request_text, outline, module['idx'], json.loads(module['problems']), done=done, inbox=inbox,
+                problems = json.loads(module['problems'])
+                stagnant = bool(problems and module['last_problem_sig'] and self._problem_sig(problems) == module['last_problem_sig'])
+                prompt = write_prompt(request_text, outline, module['idx'], problems, done=done, inbox=inbox,
                                       rescue=module['rescues'] > 0,
-                                      tweak=module['tweak'])
+                                      tweak=module['tweak'], stagnant=stagnant)
             elif chosen is None:
-                prompt = review_prompt(request_text, outline, module['idx'], summaries, files, done=done)
+                prompt = review_prompt(request_text, outline, module['idx'], summaries, files, done=done,
+                                       gate_evidence=module['gate_evidence'])
             elif kind == 'write':
                 prompt = act_prompt(request_text, outline, module['idx'], chosen, summaries, done=done)
             else:
@@ -717,12 +735,19 @@ class WorkLedger:
             files += [f for f in json.loads(r['files'] or '[]') if f not in files]
         return '\n\n'.join(summaries), files
 
-    def finish(self, request_id, step_no, outcome, *, output=None, commit=None, files=None, message=None, now=None):
+    def finish(self, request_id, step_no, outcome, *, output=None, commit=None, files=None, message=None,
+               gate_problems=None, gate_evidence=None, now=None):
         """The app's report of a step that began: outcome 'ok' (with the program's output; for a write, the commit of the work copy
         after it and the files that step changed), 'failed' (the program did not finish; message: why, in plain words) or 'stopped'
-        (the app stopped it). A write that changed another module's folder is sent back, like a check that found problems."""
+        (the app stopped it). A write that changed another module's folder or failed the zero-token preflight gate is sent back
+        straight to the writer without spending review AI quota."""
         if files is not None and (type(files) is not list or len(files) > 5000
                                   or any(type(f) is not str or not 0 < len(f) <= 1000 for f in files)):
+            raise WorkError('不支持的操作')
+        if gate_problems is not None and (type(gate_problems) is not list or len(gate_problems) > 20
+                                          or any(type(p) is not str or not 0 < len(p) <= 1000 for p in gate_problems)):
+            raise WorkError('不支持的操作')
+        if gate_evidence is not None and (type(gate_evidence) is not str or len(gate_evidence) > 4000):
             raise WorkError('不支持的操作')
         now = time.time() if now is None else now
         if outcome not in ('ok', 'failed', 'stopped'):
@@ -776,6 +801,15 @@ class WorkLedger:
                         self._module(request_id, begun['idx'], now, state='waiting', failures=0, round=module['round'] + 1,
                                      problems=problems, last_commit=commit, phase=0)
                     return self._step_result(request_id, step_no)
+                if gate_problems:   # zero-token deterministic preflight gate failed: return directly to writer, save review AI quota
+                    cleaned_gate = [p.strip()[:500] for p in gate_problems if p.strip()][:8]
+                    summary_text = '自动体检未通过（已直接退回修改，未消耗检查 AI 额度）：\n' + '\n'.join(cleaned_gate)
+                    self._close_step(request_id, step_no, 'changes', summary_text[:2000], commit, now)
+                    self.db.execute('UPDATE work_steps SET parts=?, files=? WHERE request_id=? AND step_no=?',
+                                    (json.dumps(parsed['parts'], ensure_ascii=False) if begun['role_id'] is None else None,
+                                     json.dumps(files or [], ensure_ascii=False), request_id, step_no))
+                    self._send_back(request_id, module, cleaned_gate, now, last_commit=commit)
+                    return self._step_result(request_id, step_no)
                 self._deliver(request_id, outline, begun, parsed['messages'], now)
                 if parsed['waiting_for']:   # the writer did what it could and needs a module that is not done yet
                     names = {m['folder']: m['name'] for m in outline['modules'] if m['folder']}
@@ -797,10 +831,13 @@ class WorkLedger:
                                 (json.dumps(parsed['parts'], ensure_ascii=False) if begun['role_id'] is None else None,
                                  json.dumps(files or [], ensure_ascii=False), request_id, step_no))
                 acts, _ = self._extras(outline, begun['idx'])
+                ev = gate_evidence.strip() if isinstance(gate_evidence, str) and gate_evidence.strip() else None
                 if module['phase'] < len(acts):   # the next acting extra job takes the module
-                    self._module(request_id, begun['idx'], now, state='waiting', failures=0, last_commit=commit, phase=module['phase'] + 1)
+                    self._module(request_id, begun['idx'], now, state='waiting', failures=0, last_commit=commit, phase=module['phase'] + 1,
+                                 gate_evidence=ev)
                 else:
-                    self._module(request_id, begun['idx'], now, state='reviewing', failures=0, last_commit=commit, phase=0)
+                    self._module(request_id, begun['idx'], now, state='reviewing', failures=0, last_commit=commit, phase=0,
+                                 gate_evidence=ev)
                 return self._step_result(request_id, step_no)
             if begun['role_id'] is not None:   # a checking extra job
                 _, checks = self._extras(outline, begun['idx'])
@@ -913,27 +950,38 @@ class WorkLedger:
             changed = True
         return changed
 
-    def _send_back(self, request_id, module, problems, now):
-        """A check found problems: back to the writer for another round; after MAX_ROUNDS another AI takes it over for at most
-        MAX_RESCUES rounds (出错先自救); only then the user."""
+    @staticmethod
+    def _problem_sig(problems):
+        """Compact normalized fingerprint of a problem list to detect consecutive identical failures (stagnation)."""
+        joined = '|'.join(re.sub(r'\s+', ' ', str(p)).strip().lower()[:120] for p in (problems or []))
+        return joined[:360]
+
+    def _send_back(self, request_id, module, problems, now, *, last_commit=None):
+        """A check or preflight gate found problems: back to the writer for another round; after MAX_ROUNDS another AI takes it over
+        for at most MAX_RESCUES rounds (出错先自救); only then the user."""
+        extra = {'last_commit': last_commit} if last_commit is not None else {}
+        prev_problems = json.loads(module['problems'])
+        prev_sig = self._problem_sig(prev_problems) if prev_problems else None
+        extra['last_problem_sig'] = prev_sig
+        extra['gate_evidence'] = None
         if module['rescues'] > 0 and module['rescues'] < MAX_RESCUES:   # the rescuer's next try
             self._module(request_id, module['idx'], now, state='waiting', failures=0, round=module['round'] + 1, problems=problems, phase=0,
-                         rescues=module['rescues'] + 1)
+                         rescues=module['rescues'] + 1, **extra)
         elif module['rescues'] == 0 and module['round'] >= MAX_ROUNDS:   # first rescue: next() picks who takes it over
             self._module(request_id, module['idx'], now, state='waiting', failures=0, round=module['round'] + 1, problems=problems, phase=0,
-                         rescues=1, rescue_provider=None, rescue_model=None, question=None)
+                         rescues=1, rescue_provider=None, rescue_model=None, question=None, **extra)
         elif module['rescues'] >= MAX_RESCUES:
             question = module['question']
             self._module(request_id, module['idx'], now, state='failed', failures=0, problems=problems, phase=0,
                          reason=('换了一家 AI 换思路修了 %d 次还是没通过，想问你：%s' % (MAX_RESCUES, question)) if question else
-                         '换了一家 AI 换思路修了 %d 次还是没通过：%s' % (MAX_RESCUES, '；'.join(problems)[:600]))
+                         '换了一家 AI 换思路修了 %d 次还是没通过：%s' % (MAX_RESCUES, '；'.join(problems)[:600]), **extra)
         else:
-            self._module(request_id, module['idx'], now, state='waiting', failures=0, round=module['round'] + 1, problems=problems, phase=0)
+            self._module(request_id, module['idx'], now, state='waiting', failures=0, round=module['round'] + 1, problems=problems, phase=0, **extra)
 
     def _accepting_or_done(self, request_id, idx, now):
         pending = self.db.execute("SELECT count(*) FROM work_checks WHERE request_id=? AND idx=? AND result='pending'", (request_id, idx)).fetchone()[0]
         self._module(request_id, idx, now, state='accepting' if pending else 'done', failures=0, problems=[], phase=0,
-                     **({} if pending else {'tweak': None, 'question': None}))
+                     **({} if pending else {'tweak': None, 'question': None, 'last_problem_sig': None}))
 
     def _rescuers(self, request_id, modules, helpers, now):
         """A module that needs rescuing and has nobody yet gets the first helper that is not its writer (and, if possible, not its
@@ -955,7 +1003,55 @@ class WorkLedger:
                         (outcome, summary, commit, now, request_id, step_no))
 
     MODULE_FIELDS = frozenset({'state', 'round', 'failures', 'problems', 'reason', 'last_commit', 'phase', 'waits', 'merged_commit', 'reopens',
-                               'rescues', 'rescue_provider', 'rescue_model', 'question', 'tweak'})
+                               'rescues', 'rescue_provider', 'rescue_model', 'question', 'tweak', 'gate_evidence', 'last_problem_sig'})
+
+    def prompt_for(self, request_id, idx, request_text):
+        """Build the authoritative write prompt for one module (used by Best-of-N arena)."""
+        if type(idx) is not int:
+            raise WorkError('不支持的操作')
+        _, outline = self._plan(request_id)
+        modules = self.db.execute('SELECT * FROM work_modules WHERE request_id=? ORDER BY idx', (request_id,)).fetchall()
+        module = next((m for m in modules if m['idx'] == idx), None)
+        if module is None:
+            raise WorkError('找不到这个模块')
+        done = {m['idx'] for m in modules if m['state'] == 'done'}
+        return {'name': module['name'], 'prompt': write_prompt(request_text, outline, idx, json.loads(module['problems']), done=done),
+                'reuse': [r['id'] for r in outline['modules'][idx]['reuse']]}
+
+    def adopt(self, request_id, idx, commit, provider, *, model=None, summary='', files=(), gate_evidence=None, now=None):
+        """Adopt a winning Best-of-N arena candidate commit for module `idx` and hand it to the checking AI."""
+        now = time.time() if now is None else now
+        if type(idx) is not int or type(commit) is not str or not COMMIT.match(commit) or type(provider) is not str or not provider:
+            raise WorkError('不支持的操作')
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            plan, _ = self._plan(request_id)
+            module = self.db.execute('SELECT * FROM work_modules WHERE request_id=? AND idx=?', (request_id, idx)).fetchone()
+            if module is None:
+                raise WorkError('找不到这个模块')
+            grant = self.db.execute('SELECT grant_no FROM work_grants WHERE request_id=? ORDER BY grant_no DESC LIMIT 1', (request_id,)).fetchone()
+            grant_no = grant['grant_no'] if grant else 1
+            number = self.db.execute('SELECT coalesce(max(step_no), 0) + 1 FROM work_steps WHERE request_id=?', (request_id,)).fetchone()[0]
+            text = ('双 AI 比选采用方案：' + str(summary or '已选用该版本')).strip()[:1800]
+            self.db.execute('INSERT INTO work_steps (request_id, step_no, idx, kind, round, grant_no, provider, model, started_at, finished_at, outcome, summary, commit_id, files) '
+                            'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                            (request_id, number, idx, 'write', module['round'], grant_no, provider, model, now, now, 'ok', text, commit,
+                             json.dumps(list(files or [])[:5000], ensure_ascii=False)))
+            ev = gate_evidence.strip() if isinstance(gate_evidence, str) and gate_evidence.strip() else None
+            self._module(request_id, idx, now, state='reviewing', failures=0, problems=[], last_commit=commit, phase=0,
+                         merged_commit=None, gate_evidence=ev, last_problem_sig=None)
+            if plan['finished_at'] is not None:
+                self.db.execute('UPDATE work_plans SET finished_at=NULL, applied_at=NULL WHERE request_id=?', (request_id,))
+        return self.state(request_id, now=now)
+
+    def unapplied(self, request_id, *, now=None):
+        """Mark a rolled-back initial delivery as not yet applied so the user can inspect or apply again."""
+        now = time.time() if now is None else now
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            self._plan(request_id)
+            self.db.execute('UPDATE work_plans SET applied_at=NULL WHERE request_id=?', (request_id,))
+        return self.state(request_id, now=now)
 
     def _module(self, request_id, idx, now, **fields):
         if not fields or not set(fields) <= self.MODULE_FIELDS:   # column names only from this constant set, values always bound

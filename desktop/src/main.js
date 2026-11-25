@@ -20,7 +20,11 @@ const { Secrets, SecretError } = require('./secrets');
 const { Settings } = require('./settings');
 const { Terminals } = require('./terminals');
 const { Worker } = require('./worker');
-const { key: workKey } = require('./workspace');
+const { Workspace, key: workKey } = require('./workspace');
+const preflight = require('./preflight');
+const preview = require('./preview');
+const attachmentsMod = require('./attachments');
+const arena = require('./arena');
 const library = require('./library');
 const customRoles = require('./custom-roles');
 const habits = require('./habits');
@@ -92,6 +96,11 @@ let catalog = null;             // the public module library, downloaded from Gi
 let habitStore = null;        // the team's rules, grown from what the user keeps asking for (habits.js)
 let memory = null;              // 项目记忆: what the user likes, carried into the next project (memory.js)
 let launches = null;            // 做完能直接用: the projects opened from the delivery card (launch.js)
+let previewLaunches = null;     // 沙盒先试玩: isolated preview launcher before applying to project folder
+let artifacts = null;           // 自动截图与页面报错体检制品 (preview.js)
+let attachments = null;         // 用户贴入的参考图与截图反馈 (attachments.js)
+let arenaStore = null;          // 双 AI 赛马比选记录 (arena.js)
+const arenaControllers = new Map();
 let quotaStarts = null;         // 花了多少: each request's quota readings from when its work started ({file, data: {request: {at, readings}}})
 let roleStore = null;           // the user's own roles (custom-roles.js)
 const shareDrafts = new Map();  // "request/module" -> the desensitized package the user is looking at (share.js)
@@ -269,6 +278,7 @@ function appState() {
     rules: habitStore ? [...habitStore.rules] : [],
     habit: habitStore ? habitStore.suggestion() : null,
     preferences: memory ? memory.list() : [],
+    gotchas: memory && projectInfo() ? memory.listGotchas(projectInfo().folder) : [],
     teamGaps: teamGaps(),
     planningNow: [...planning.keys()].filter(k => !k.includes('\u0000') || k.includes('\u0000refine:')).map(k => k.split('\u0000')[0]),
   };
@@ -678,14 +688,36 @@ function registerActions() {
     return requireBackend().request('request.list', { folder: project.folder });
   });
 
-  handle('requests:submit', async text => {
+  handle('requests:submit', async (text, images) => {
     const project = projectInfo();
     if (!project) throw new Error('请先选择一个项目文件夹');
     if (typeof text !== 'string') throw new Error('请先写下你想做什么');
     const item = await requireBackend().request('request.submit', { folder: project.folder, text });
+    if (Array.isArray(images) && images.length && attachments) {
+      try { attachments.save(item.id, images); } catch (error) {
+        if (error instanceof attachmentsMod.AttachmentError) throw new Error(error.message);
+        throw error;
+      }
+    }
     memory.noteRequest(text);
     tellPhone('requests', item.id);
     return item;
+  });
+
+  handle('attachments:list', async request => {
+    if (typeof request !== 'string') throw new Error('refused');
+    return attachments ? attachments.list(request) : [];
+  });
+  handle('attachments:add', async (request, images) => {
+    if (typeof request !== 'string' || !Array.isArray(images)) throw new Error('refused');
+    try { return attachments.save(request, images); } catch (error) {
+      if (error instanceof attachmentsMod.AttachmentError) throw new Error(error.message);
+      throw error;
+    }
+  });
+  handle('attachments:remove', async (request, id) => {
+    if (typeof request !== 'string' || typeof id !== 'string') throw new Error('refused');
+    return attachments ? attachments.remove(request, id) : [];
   });
 
   handle('status:get', async () => requireBackend().request('status'));
@@ -704,7 +736,7 @@ function registerActions() {
     const plan = settings.roles.plan;
     const critics = [...planning.keys()].filter(k => k.startsWith(request + '\u0000')).map(k => k.split('\u0000')[1]);
     return { ...state, running: planning.has(request) || critics.length > 0, critics, planner: plan, reviewer: plan ? critic(plan) : null,
-      agents: agentsShown() };
+      agents: agentsShown(), attachments: attachments ? attachments.list(request) : [] };
   });
 
   // A big project, after the user agreed (the outline page's suggestion): one area (前端, 后端...) designed in more detail by the AI that
@@ -727,6 +759,7 @@ function registerActions() {
     try {
       const result = await runAI(job.provider, ask.prompt, {
         secret: secretOf(job.provider), signal: controller.signal, model: job.model,
+        stageRefs: dir => attachments ? attachments.stageInto(request, dir) : '',
         onProgress: text => send('outline:progress', { request, text: String(text).slice(-4000) }),
       });
       return await backendCall('outline.store', { request, kind: 'refine', area, provider: job.provider, output: result.tail });
@@ -757,7 +790,8 @@ function registerActions() {
     const key = kind === 'critique' ? request + '\u0000' + id : request;
     if (planning.has(key)) throw new Error(providers.provider(id).name + ' 正在挑毛病，请稍等');
     const lists = { agents: agents(), candidates: [], roles: offeredRoles(), rules: [...habitStore.rules] };
-    const preferences = kind === 'draft' || kind === 'revise' ? memory.forPlanning() : [];
+    const project = projectInfo();
+    const preferences = kind === 'draft' || kind === 'revise' ? memory.forPlanning(project && project.folder) : [];
     if (kind === 'revise' && typeof note === 'string') noteWishes(note, request);
     if (!lists.agents.length) throw new Error('请先在“AI 助手”里连接至少一个 AI');
     if (kind !== 'critique') {
@@ -771,6 +805,7 @@ function registerActions() {
     try {
       const result = await runAI(id, ask.prompt, {
         secret: secretOf(id), signal: controller.signal, model: kind === 'critique' ? providers.modelFor(id, 'hard') : planModel,
+        stageRefs: dir => attachments ? attachments.stageInto(request, dir) : '',
         onProgress: text => { send('outline:progress', { request, text: String(text).slice(-4000) }); tellPhone('outline', request); },
       });
       return await backendCall('outline.store', { request, kind, provider: id, output: result.tail, version: ask.version, ...lists });
@@ -780,6 +815,26 @@ function registerActions() {
     }
   }
   handle('outline:run', runOutline);
+
+  // 小改动快车道 (Warp-style adaptive ceremony): skips heavyweight multi-module planning while keeping full sandbox isolation,
+  // zero-token preflight checks, cross-AI review, native confirmation, and rollback.
+  handle('outline:fast', async request => {
+    if (typeof request !== 'string') throw new Error('refused');
+    const list = agents();
+    if (!list.length) throw new Error('请先在“AI 助手”里连接至少一个 AI');
+    const pick = id => list.find(a => a.id === id) || null;
+    const writerAgent = pick(settings.roles.write) || providers.RANKING.write.map(pick).find(Boolean) || list[0];
+    const reviewerAgent = (pick(settings.roles.review) && settings.roles.review !== writerAgent.id ? pick(settings.roles.review) : null)
+      || providers.RANKING.review.map(pick).find(a => a && a.id !== writerAgent.id)
+      || writerAgent;
+    const writeJob = { provider: writerAgent.id, model: providers.modelFor(writerAgent.id, 'normal') };
+    const reviewJob = { provider: reviewerAgent.id, model: providers.modelFor(reviewerAgent.id, 'normal') };
+    await backendCall('outline.fast', { request, agents: list, write: writeJob, review: reviewJob, rules: [...habitStore.rules] });
+    return approveWith(request, async ({ folder, message, detail, covering }) => {
+      if (covering) return covering;
+      return askScope(folder, request, '小改动快车道：直接开工？', detail);
+    });
+  });
 
   handle('outline:cancel', async request => {
     const keys = [...planning.keys()].filter(k => k === request || k.startsWith(request + '\u0000'));
@@ -885,10 +940,24 @@ function registerActions() {
     }
     const project = projectInfo();
     const permit = project ? permits.covering(project.folder, request) : null;
+    const ws = worker.workspace(request);
+    let previewOpener = null;
+    if (!state.applied && ws.exists() && fs.existsSync(ws.files)) {
+      const plan = launch.detect(ws.files, []);
+      if (plan.kind !== 'none') {
+        previewOpener = { kind: plan.kind, words: plan.words, how: plan.how, running: previewLaunches ? previewLaunches.view(request) : null };
+      }
+    }
+    const backupDir = path.join(app.getPath('userData'), 'backups', workKey(request));
     return { ...state, live, others: worker.current().filter(a => a.request !== request).length,
       permit: permit && { id: permit.id, kind: permit.kind, until: permit.until },
       quotaStart: quotaStarts.data[request] ? quotaStarts.data[request].readings : {},
-      opener: state.applied && project ? openerOf(project.folder, request, state.applied_files) : null };
+      opener: state.applied && project ? openerOf(project.folder, request, state.applied_files) : null,
+      previewOpener,
+      artifacts: artifacts ? artifacts.viewFor(request) : {},
+      backups: Workspace.listBackups(backupDir),
+      arenas: arenaStore ? arenaStore.read(request) : {},
+      attachments: attachments ? attachments.list(request) : [] };
   });
 
   // Going on with an approved request. decide({ folder, message, detail }) is asked only when no approval covers it.
@@ -1453,13 +1522,162 @@ function registerActions() {
     } else {
       permits.used(decision.rule, project.folder, request, what + '（按你的习惯自动放行）');
     }
-    const result = await ws.apply(project.folder, path.join(app.getPath('userData'), 'backups', workKey(request)));
+    if (previewLaunches) previewLaunches.stop(request);
+    const pendingTweak = (state.tweaks || []).find(t => !t.applied);
+    const applyLabel = pendingTweak ? '一句话修改：' + pendingTweak.text.slice(0, 60) : '放进项目';
+    const result = await ws.apply(project.folder, path.join(app.getPath('userData'), 'backups', workKey(request)), { label: applyLabel });
     await backendCall('work.applied', { request, files: result.files });
     memory.noteProject(project.folder);
     // 做完能直接用: a file to double-click next time, next to the project's own files
     launch.writeLauncher(project.folder, launch.detect(project.folder, (await backendCall('work.state', { request })).applied_files));
-    return { applied: true, files: result.files, backedUp: Boolean(result.backup), auto: !decision.ask,
+    return { applied: true, files: result.files, backedUp: Boolean(result.backup), restoreId: result.restoreId, auto: !decision.ask,
       learned: learned ? PERMIT_LEARNABLE[learned.category] : null };
+  });
+
+  // 一键退回上一版 (GitButler-inspired undo): native confirmation, safe conflict check, restores original files & removes newly added files.
+  handle('work:rollback', async (request, backupId) => {
+    if (typeof request !== 'string' || typeof backupId !== 'string') throw new Error('refused');
+    const project = projectInfo();
+    if (!project) throw new Error('请先选择一个项目文件夹');
+    const backupDir = path.join(app.getPath('userData'), 'backups', workKey(request));
+    const list = Workspace.listBackups(backupDir);
+    const item = list.find(b => b.id === backupId);
+    if (!item) throw new Error('找不到这个历史版本');
+    const answer = await dialog.showMessageBox(window, {
+      type: 'warning', buttons: ['确认退回', '先不了'], defaultId: 1, cancelId: 1, noLink: true,
+      message: '退回到「' + item.label + '」之前的版本？',
+      detail: '将恢复 ' + item.restoredCount + ' 个原文件' + (item.removedCount ? '，并移除这次新增的 ' + item.removedCount + ' 个文件' : '') + '。\n\n'
+        + '如果你后来手动改过这些文件，软件会拒绝覆盖，不会弄丢你的修改。',
+    });
+    if (answer.response !== 0) return { rolledBack: false };
+    const ws = worker.workspace(request);
+    const result = await ws.rollback(project.folder, backupDir, backupId);
+    const remaining = Workspace.listBackups(backupDir).filter(b => !b.rolledBackAt);
+    if (!remaining.length) {
+      await backendCall('work.unapplied', { request }).catch(() => {});
+    }
+    return { rolledBack: true, ...result };
+  });
+
+  // ---- 沙盒先试玩 & 离屏自动截图 (Sculptor Pairing + Antigravity Artifacts) -----------------------------------------------------
+  handle('preview:launch', async (request, moduleIdx, tag) => {
+    if (typeof request !== 'string') throw new Error('refused');
+    const project = projectInfo();
+    if (!project) throw new Error('请先选择一个项目文件夹');
+    const ws = worker.workspace(request);
+    if (!ws.exists()) throw new Error('还没有可以试玩的工作副本');
+    let dir = ws.files;
+    let key = request;
+    if (Number.isInteger(moduleIdx)) {
+      if (typeof tag === 'string' && /^[a-z0-9]{1,8}$/.test(tag)) {
+        dir = ws.candidateDir(moduleIdx, tag);
+        key = request + ':' + moduleIdx + '-' + tag;
+      } else {
+        const lane = ws.laneDir(moduleIdx);
+        dir = fs.existsSync(lane) ? lane : ws.files;
+        key = request + ':' + moduleIdx;
+      }
+    }
+    if (!fs.existsSync(dir)) throw new Error('这一版的工作副本已经不在了');
+    ws.shareDeps(project.folder, dir);
+    const plan = launch.detect(dir, []);
+    if (plan.kind === 'none') throw new Error('这一版里没有找到可以直接打开的网页或程序');
+    return previewLaunches.open(key, dir, plan);
+  });
+
+  handle('preview:stop', async (request, moduleIdx, tag) => {
+    if (typeof request !== 'string') throw new Error('refused');
+    const key = Number.isInteger(moduleIdx)
+      ? (typeof tag === 'string' && /^[a-z0-9]{1,8}$/.test(tag) ? request + ':' + moduleIdx + '-' + tag : request + ':' + moduleIdx)
+      : request;
+    return previewLaunches.stop(key);
+  });
+
+  handle('preview:capture', async (request, moduleIdx) => {
+    if (typeof request !== 'string' || !Number.isInteger(moduleIdx)) throw new Error('refused');
+    const ws = worker.workspace(request);
+    if (!ws.exists()) throw new Error('还没有工作副本');
+    const lane = ws.laneDir(moduleIdx);
+    const dir = fs.existsSync(lane) ? lane : ws.files;
+    const res = await artifacts.capture(request, moduleIdx, dir, []);
+    return { captured: Boolean(res && res.captured), artifacts: artifacts.viewFor(request) };
+  });
+
+  // ---- 双 AI 赛马比选 (Cursor 2.0 Best-of-N Arena) ------------------------------------------------------------------------------
+  handle('arena:start', async (request, moduleIdx) => {
+    if (typeof request !== 'string' || !Number.isInteger(moduleIdx)) throw new Error('refused');
+    const project = projectInfo();
+    if (!project) throw new Error('请先选择一个项目文件夹');
+    const list = agents();
+    if (list.length < 2) throw new Error('双 AI 比选需要至少连上两家不同的 AI，请先在「AI 助手」里多连一家');
+    const state = await backendCall('work.state', { request });
+    if (!state || !state.modules[moduleIdx]) throw new Error('找不到这个模块');
+    const mod = state.modules[moduleIdx];
+    if (worker.busy(request)) throw new Error('这条需求正在运行中，请先点「停下」再发起双 AI 比选');
+    const raceKey = request + ':' + moduleIdx;
+    if (arenaControllers.has(raceKey)) throw new Error('这个模块正在比选中，请稍等');
+    const firstId = list.some(a => a.id === mod.dispatch.write.provider) ? mod.dispatch.write.provider : list[0].id;
+    const secondId = providers.RANKING.write.find(id => id !== firstId && list.some(a => a.id === id))
+      || list.find(a => a.id !== firstId).id;
+    const contestants = [
+      { provider: firstId, model: mod.dispatch.write.provider === firstId ? mod.dispatch.write.model : providers.modelFor(firstId, 'normal'),
+        name: providers.provider(firstId).name },
+      { provider: secondId, model: providers.modelFor(secondId, 'normal'), name: providers.provider(secondId).name },
+    ];
+    let permit = permits.covering(project.folder, request);
+    if (!permit) {
+      const answer = await dialog.showMessageBox(window, {
+        type: 'question', buttons: ['开始比选', '先不了'], defaultId: 0, cancelId: 1, noLink: true,
+        message: '让两家 AI 各做一版「' + mod.name + '」供你挑选？',
+        detail: '方案 A：' + contestants[0].name + '\n方案 B：' + contestants[1].name + '\n\n'
+          + '两家会在各自隔离的沙盒里同时开发，做完自动体检并截好电脑/手机预览图，你挑中哪一版再用哪一版。',
+      });
+      if (answer.response !== 0) return { started: false };
+    }
+    const ws = worker.workspace(request);
+    await ws.create(project.folder);
+    const info = await backendCall('work.prompt', { request, module: moduleIdx });
+    const reuse = info.reuse && info.reuse.length ? await reusePackages(info.reuse) : [];
+    const controller = new AbortController();
+    arenaControllers.set(raceKey, controller);
+    arena.runRace({
+      request, moduleIdx, moduleName: info.name, prompt: info.prompt, ws, projectFolder: project.folder,
+      contestants, runAI, secretOf, artifacts, attachments, reusePackages: reuse, store: arenaStore,
+      signal: controller.signal,
+      onUpdate: rec => send('arena:changed', { request, module: moduleIdx, arena: rec }),
+    }).finally(() => {
+      arenaControllers.delete(raceKey);
+      send('arena:changed', { request, module: moduleIdx, arena: arenaStore.get(request, moduleIdx) });
+    });
+    return { started: true, contestants };
+  });
+
+  handle('arena:adopt', async (request, moduleIdx, tag) => {
+    if (typeof request !== 'string' || !Number.isInteger(moduleIdx) || !['a', 'b'].includes(tag)) throw new Error('refused');
+    const project = projectInfo();
+    if (!project) throw new Error('请先选择一个项目文件夹');
+    const rec = arenaStore.get(request, moduleIdx);
+    const cand = rec && rec.candidates.find(c => c.tag === tag && c.status === 'ready' && c.commit);
+    if (!cand) throw new Error('这个候选方案还没准备好');
+    if (previewLaunches) previewLaunches.stop(request + ':' + moduleIdx + '-' + tag);
+    const ws = worker.workspace(request);
+    await ws.adoptCandidate(moduleIdx, cand.commit);
+    await backendCall('work.adopt', {
+      request, module: moduleIdx, commit: cand.commit, provider: cand.provider, model: cand.model,
+      summary: cand.summary, files: cand.files, gate_evidence: cand.gateOk ? cand.gateSummary : null,
+    });
+    rec.picked = tag;
+    arenaStore.set(request, moduleIdx, rec);
+    // Copy winning candidate screenshot to main module slot if present
+    const allArt = artifacts.readAll(request);
+    const candKey = String(moduleIdx) + '-' + tag;
+    if (allArt[candKey]) {
+      allArt[String(moduleIdx)] = { ...allArt[candKey], at: Date.now() };
+      artifacts.writeAll(request, allArt);
+    }
+    const permit = permits.covering(project.folder, request) || permits.grant('request', project.folder, request);
+    if (!worker.busy(request)) await begin(project.folder, request, permit);
+    return { adopted: true, tag };
   });
 
   // ---- projects: every request (finished or not) of every project folder the user has chosen, and their folders ------------------
@@ -1579,6 +1797,13 @@ function registerActions() {
   handle('memory:forget', async text => {
     if (typeof text !== 'string') throw new Error('refused');
     try { memory.forget(text); } catch (error) { if (error instanceof PreferenceError) throw new Error(error.message); throw error; }
+    return appState();
+  });
+  handle('memory:forget-gotcha', async text => {
+    if (typeof text !== 'string') throw new Error('refused');
+    const project = projectInfo();
+    if (!project) throw new Error('请先选择一个项目文件夹');
+    try { memory.forgetGotcha(project.folder, text); } catch (error) { if (error instanceof PreferenceError) throw new Error(error.message); throw error; }
     return appState();
   });
 
@@ -1731,6 +1956,15 @@ app.whenReady().then(() => {
     openUrl: url => shell.openExternal(url), openFile: file => shell.openPath(file),
     onChange: (request, view) => send('launch:changed', { request, view }),
   });
+  previewLaunches = new launch.Launches({
+    openUrl: url => shell.openExternal(url), openFile: file => shell.openPath(file),
+    onChange: (key, view) => send('preview:changed', { key, view }),
+  });
+  artifacts = new preview.ArtifactStore(path.join(app.getPath('userData'), 'artifacts'), {
+    electron: { BrowserWindow, session },
+  });
+  attachments = new attachmentsMod.AttachmentStore(path.join(app.getPath('userData'), 'attachments'));
+  arenaStore = new arena.ArenaStore(path.join(app.getPath('userData'), 'arenas'));
   // SUPER_AGENT_OFFLINE=1 (tests): the public library is never downloaded; only what is already cached is used.
   const offline = process.env.SUPER_AGENT_OFFLINE === '1' ? { fetch: async () => { throw new Error('offline'); } } : {};
   catalog = new library.PublicCatalog(path.join(app.getPath('userData'), 'catalog'), offline);
@@ -1743,6 +1977,24 @@ app.whenReady().then(() => {
     run: runAI, workRoot: path.join(app.getPath('userData'), 'work'), secretOf, reuse: reusePackages,
     held: throttledProviders,
     helpers: rescueHelpers,
+    preflight: ({ request, module, cwd, files, commit }) => preflight.run({
+      cwd, files, python,
+      webCheck: (folder, touched) => artifacts.capture(request, module, folder, touched, { commit }),
+    }),
+    stageRefs: (request, cwd) => attachments.stageInto(request, cwd),
+    placeReviewPreview: (request, module, snapshotDir) => artifacts.placeForReview(request, module, snapshotDir),
+    gotchasFor: folder => memory.listGotchas(folder).map(g => g.text),
+    onModuleVerified: async ({ request, folder, module: idx }) => {
+      if (!folder || !memory) return;
+      const st = await requireBackend().request('work.state', { folder, request }).catch(() => null);
+      const m = st && st.modules && st.modules[idx];
+      if (!m || !m.steps || m.steps.length < 3) return;
+      // Only record a compact, verified gotcha when an earlier round failed review/gate and a later round PASSED.
+      const priorFail = [...m.steps].reverse().find(s => s.outcome === 'changes' && s.summary);
+      if (!priorFail) return;
+      const firstLine = String(priorFail.summary).split(/\r?\n/).map(l => l.trim()).find(l => l && !/^自动体检未通过/.test(l));
+      if (firstLine) memory.noteGotcha(folder, '「' + m.name + '」曾踩坑：' + firstLine.slice(0, 90), 'verified');
+    },
     onEvent: (kind, payload) => {
       const active = worker.current(payload.request);
       const folder = active ? active.folder : projectInfo() && projectInfo().folder;
@@ -1773,8 +2025,10 @@ app.on('window-all-closed', () => app.quit());
 app.on('before-quit', event => {
   if (holdClose(event)) return;
   for (const controller of planning.values()) controller.abort();
+  for (const controller of arenaControllers.values()) controller.abort();
   if (terminals) terminals.closeAll();
   if (launches) launches.stopAll();
+  if (previewLaunches) previewLaunches.stopAll();
   if (tailnet) tailnet.stop();
   if (phone) phone.stop().catch(() => {});
   if (backend) backend.stop();
