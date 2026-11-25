@@ -56,6 +56,9 @@ approved outline: `super_agent/local_work.py`, `docs/desktop-local-approval-desi
 
 ## Windows installer
 
+The app icon (a pixel water drop falling into water, chosen by the owner 2026-11-25) is in `build/resources/`: `icon.svg` is the
+source, `icon.png` (1024), `icon.ico` (Windows, 16 to 256) and `icon.icns` (macOS) are made from it; electron-builder picks them up.
+
     npm run dist:win     # on Windows: fetch the pinned runtimes (build/runtimes.json), then build dist/SuperAgent-Setup-<version>.exe
 
 The installer carries its own Python, Node.js (with npm) and Git (docs/desktop-installer.md); the installed app uses only those.
