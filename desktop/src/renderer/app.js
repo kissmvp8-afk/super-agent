@@ -539,6 +539,7 @@
 
   // The AI's own little figure, seen from the front, sits in the corner of its card (the pixel-comic drawer); it blinks and
   // waves while the pointer rests on the card.
+  const factsOpen = new Set();   // the AI 助手 cards whose 「详情」 the user opened: kept open across redraws
   function helperFace(p) {
     const face = el('span', 'helper-face bird');
     face.style.setProperty('--bird', AI_COLOURS[p.id] || 'var(--muted)');
@@ -567,25 +568,36 @@
       let meters = null;
       const who = el('div', 'who');
       who.append(el('div', 'name', p.name), el('div', 'sub', p.method === 'apikey' ? 'API Key · 用 OpenCode 打开' : '账号登录'));
-      if (p.note) who.append(el('div', 'note', p.note));
+      // One line in colour, only when there is something to do (a newer version, an old copy to remove); everything else
+      // (the installed version, why this program, which copy is in use) folds into 「详情」.
+      const facts = [];
+      if (p.note) facts.push(p.note);
       if (d && d.installed && d.version) {
-        who.append(el('div', 'note', '已装版本：' + d.version + (d.outdated && d.latest ? '，最新是 ' + d.latest + '，建议点“更新”' : d.latest ? '（已是最新）' : '')));
-        // A second, older copy earlier on PATH is not replaced by updating: say which copy is in use.
+        facts.push('已装版本 ' + d.version + (d.outdated && d.latest ? '，最新 ' + d.latest : d.latest ? '（已是最新）' : ''));
         if (d.leftovers && d.leftovers.length) {
           const mb = Math.round(d.leftovers.reduce((n, b) => n + b.bytes, 0) / 1024 / 1024);
-          who.append(el('div', 'note', '更新时留下了旧版本的备份，占 ' + mb + ' MB。确认新版本能用之后，可以删掉。'));
+          who.append(el('div', 'note', '有更新时留下的旧版本备份（' + mb + ' MB），确认新版本能用后可以删掉'));
         }
         if (d.removable && d.removable.length) {
-          who.append(el('div', 'note', '电脑上装了不止一份，下面这份比较旧：' + d.removable.join('、')));
-        } else if (d.outdated && d.path && !updating.has(p.id)) {
-          who.append(el('div', 'note', '正在用的是 ' + d.path + '。如果更新后还是旧版本，可能还有别的旧版本在电脑里。'));
+          who.append(el('div', 'note', '电脑上有一份旧的，可以删掉'));
+          facts.push('比较旧的那份：' + d.removable.join('、'));
+        } else if (d.outdated && !updating.has(p.id)) {
+          who.append(el('div', 'note', d.latest ? '有新版本 ' + d.latest : '有新版本'));
+          if (d.path) facts.push('正在用的是 ' + d.path + '；如果更新后还是旧版本，可能电脑里还有别的旧版本');
         }
       }
       const used = (state.usage || {})[p.id];
       if (used) {
         const top = Object.entries(used.models).sort((a, b) => b[1] - a[1]).map(([m, n]) => m + ' ' + n + ' 次').join('、');
-        who.append(el('div', 'usage', '软件用它：今天 ' + used.today.runs + ' 次 · 最近 7 天 ' + used.week.runs + ' 次（' +
-          used.week.minutes + ' 分钟' + (top ? '；' + top : '') + '）· 最近 30 天 ' + used.month.runs + ' 次'));
+        facts.push(['usage', '软件用它：今天 ' + used.today.runs + ' 次 · 最近 7 天 ' + used.week.runs + ' 次（' +
+          used.week.minutes + ' 分钟' + (top ? '；' + top : '') + '）· 最近 30 天 ' + used.month.runs + ' 次']);
+      }
+      if (facts.length) {
+        const more = el('details', 'more helper-facts');
+        more.open = factsOpen.has(p.id);
+        more.addEventListener('toggle', () => { if (more.open) factsOpen.add(p.id); else factsOpen.delete(p.id); });
+        more.append(el('summary', null, '详情'), ...facts.map(f => (Array.isArray(f) ? el('div', 'fact ' + f[0], f[1]) : el('div', 'fact', f))));
+        who.append(more);
       }
       const actions = el('div', 'actions');
       if (s.busy) {
@@ -3537,7 +3549,7 @@
         pick.append(option);
       }
       pick.addEventListener('change', () => { tweakDraft.module = Number(pick.value); tweakDraft.picked = true; draw(); });
-      who.append(el('span', null, '交给 '), helperFace(writer.provider), el('span', 'tweak-name', nameOf(writer.provider)), el('span', null, ' 改'), pick,
+      who.append(el('span', null, '交给 '), tweakFace(writer.provider), el('span', 'tweak-name', nameOf(writer.provider)), el('span', null, ' 改'), pick,
         el('span', 'note', '只改这一处，别的不动'));
     };
     input.addEventListener('input', () => { tweakDraft.text = input.value; send.disabled = !input.value.trim(); draw(); });
@@ -3561,7 +3573,8 @@
   }
 
   // A small face of the AI (the pixel figure from the helpers drawer), or nothing when it has none.
-  function helperFace(provider) {
+  // (not helperFace: that name is the AI 助手 card's figure; a second function of the same name replaced it and broke those cards)
+  function tweakFace(provider) {
     const face = el('span', 'tweak-face');
     try {
       const pic = window.Mascots && window.Mascots.picture ? window.Mascots.picture(provider, 'front') : null;
@@ -3581,7 +3594,7 @@
     const list = el('ul', 'cost-list');
     for (const r of rows) {
       const li = el('li');
-      li.append(helperFace(r.provider), el('span', 'cost-name', r.name), el('span', 'cost-words', r.words),
+      li.append(tweakFace(r.provider), el('span', 'cost-name', r.name), el('span', 'cost-words', r.words),
         el('span', 'cost-quota', r.quota || ''));
       list.append(li);
     }

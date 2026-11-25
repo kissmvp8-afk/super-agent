@@ -343,6 +343,9 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 #helpers .helper-face .bird-pic { width: 48px; height: 36px; }
 #helpers .helper-face:not(.active) { opacity: 1; }
 #helpers .helper:not(.ready) .helper-face .bird-pic { filter: grayscale(.6); opacity: .75; }
+#helpers .helper .actions button { white-space: nowrap; }      /* a button keeps its words on one line, whatever else is in the card */
+.helper-facts { border-top: 0; padding-top: 2px; }
+.helper-facts .fact { font-size: var(--fs-xs); color: var(--muted); line-height: 1.6; margin-top: 4px; }
 
 /* the status: a pixel speech bubble */
 #helpers .pill { position: relative; font: 800 12px/1.4 var(--pixel-font); border: 0; border-radius: 0; padding: 3px 10px;

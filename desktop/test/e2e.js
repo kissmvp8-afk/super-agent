@@ -754,7 +754,7 @@ read answer
     };
     assert.equal(await replay('plane-light', 'light'), 1, 'a new message flies');
     await replay('plane-dark', 'dark');
-    await page.emulateMedia({ colorScheme: 'light' });
+    await page.emulateMedia({ colorScheme: process.env.SUPER_AGENT_E2E_DARK ? 'dark' : 'light' });   // back to the scheme this run is in
     await designer.click();
     assert.equal(await page.locator('.message-plane').count(), 0, 'a redraw never replays a flight');
     if (await team.locator('.office-pop').count()) await designer.click();
@@ -917,6 +917,12 @@ read answer
 
     // 9. Usage: the drawer says how much the app used each AI; "查看额度" opens Claude's own program where it shows the quota.
     await page.getByRole('button', { name: /AI 助手/ }).click();
+    // Each card: its figure in the frame, one line of buttons (never squeezed into a column), the rest folded into 「详情」.
+    const cards = await page.evaluate(() => [...document.querySelectorAll('#helper-list .helper')].map(li => ({
+      face: getComputedStyle(li.querySelector(':scope > .helper-face') || li).position,
+      tall: [...li.querySelectorAll('.actions button')].filter(b => b.getBoundingClientRect().height > 48).map(b => b.textContent) })));
+    assert.ok(cards.length && cards.every(c => c.face === 'absolute' && c.tall.length === 0), JSON.stringify(cards));
+    await row('claude').locator('.helper-facts > summary').click();
     await row('claude').locator('.usage', { hasText: /软件用它：今天 \d+ 次 · 最近 7 天 \d+ 次/ }).waitFor();
     assert.match(await row('claude').locator('.usage').textContent(), /opus \d+ 次/);
     await shot('11-usage.png');
