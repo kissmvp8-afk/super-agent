@@ -29,6 +29,7 @@
     customForm: $('custom-role-form'), customNew: $('custom-role-new'), customError: $('custom-role-error'), customPublic: $('custom-role-public'),
     publicRoles: $('public-roles'), teamImport: $('team-import'), teamBox: $('team-box'),
     projectsChoose: $('projects-choose'), projectsList: $('projects-list'), projectsEmpty: $('projects-empty'), projectsError: $('projects-error'),
+    projectsSearch: $('projects-search'), projectsFilters: $('projects-filters'),
     sideLeft: $('side-left'), sideRight: $('side-right'), leftToggle: $('left-toggle'), leftClose: $('left-close'),
     rightToggle: $('right-toggle'), rightClose: $('right-close'), sideTreeEmpty: $('side-tree-empty'), decisions: $('decisions'),
     permitsButton: $('permits-button'), permits: $('permits'), permitsClose: $('permits-close'), permitsError: $('permits-error'),
@@ -39,10 +40,16 @@
     phoneButton: $('phone-button'), phone: $('phone'), phoneClose: $('phone-close'), phoneQr: $('phone-qr'), phoneQrNote: $('phone-qr-note'),
     phoneRemote: $('phone-remote'), phoneRemoteNote: $('phone-remote-note'), phoneRemoteGo: $('phone-remote-go'),
     phoneQrAgain: $('phone-qr-again'), phoneError: $('phone-error'), phoneList: $('phone-list'), phoneNone: $('phone-none'),
+    attentionButton: $('attention-button'), attentionPop: $('attention-pop'), attentionSub: $('attention-sub'), attentionList: $('attention-list'),
+    autopilotButton: $('autopilot-button'),
+    paletteButton: $('palette-button'), palette: $('palette'), paletteInput: $('palette-input'), paletteClose: $('palette-close'), paletteList: $('palette-list'),
+    toast: $('toast'),
   };
   // The two side panels: projects on the left, the progress tree on the right; each can be folded away (remembered on this computer).
   const remembered = (key, fallback) => { try { const v = localStorage.getItem(key); return v === null ? fallback : v === '1'; } catch { return fallback; } };
   const remember = (key, yes) => { try { localStorage.setItem(key, yes ? '1' : '0'); } catch { /* only a convenience */ } };
+  const rememberedText = (key, fallback) => { try { const v = localStorage.getItem(key); return v === null ? fallback : v; } catch { return fallback; } };
+  const rememberText = (key, value) => { try { localStorage.setItem(key, value); } catch { /* only a convenience */ } };
   let leftOpen = remembered('side.left', true);
   let rightOpen = remembered('side.right', true);
   // Second opinions: which AIs to ask (several at once), and the suggestions the user adopted (sent with the next revision).
@@ -51,7 +58,7 @@
   const adopted = new Map(); // 'version|provider|index' -> the suggestion's words
   let adoptedVersion = null;
   let treeFor = null;        // {item, work}: the request whose tree is on the right (the open one, else the one being worked on)
-  let state = { project: null, providers: [], roles: [], recommendation: {}, keychain: false, customRoles: [], planRole: null, starters: [], rules: [], habit: null };
+  let state = { project: null, autopilot: false, providers: [], roles: [], recommendation: {}, keychain: false, customRoles: [], planRole: null, starters: [], rules: [], habit: null };
   let roleDraft = null;      // the role being written or changed in ④: {draft, replaces}
   const roleShares = new Map();   // role id -> {busy} | {preview} | {error} | {url}: sharing a role
   let publicRoles = null;    // the roles other people shared (public library), when the user asked to see them
@@ -85,6 +92,23 @@
   // "帮我解决": retries the app arranged for later (a used-up quota), by what they retry: key -> {timer, at}.
   const laters = new Map();
 
+  // Workbench comfort & smoothness state: cached projects, filter/search, draft preservation, streaming log buffers, toast, theme.
+  let projectsCache = [];
+  let projectsLoaded = false;
+  let projectsSig = '';
+  let messagesSig = '';
+  let projectQuery = '';
+  let projectFilter = 'all';
+  const SEARCH_FROM = 6;     // more projects than this: the projects panel shows its search box
+  const retryDrafts = new Map();   // 'req|mod' -> { note, handoff }
+  const talkDraft = { to: 'all', text: '' };
+  let workLogBuffer = '';
+  let outlineLogBuffer = '';
+  let workLogRaf = 0;
+  let outlineLogRaf = 0;
+  const autopilotNotice = new Map();   // request id -> plain summary of what autopilot auto-polished
+  let toastTimer = null;
+
   const show = (el, yes) => { el.hidden = !yes; };
   // Pages, side panels, drawers and the code view arrive and leave by themselves: motion.css gives each a way in and a way out
   // (CSS transitions on [hidden], so showing it again halfway through simply turns it round). Kept as a name for the places
@@ -94,9 +118,54 @@
   const plainError = error => String(error && error.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
   const chosen = () => state.providers.filter(p => p.chosen);
   const nameOf = id => (state.providers.find(p => p.id === id) || {}).name || '';
+  const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const afterMotion = (node, ms = 360) => reducedMotion() ? Promise.resolve() : new Promise(resolve => {
+    let done = false;
+    const finish = () => { if (done) return; done = true; clearTimeout(timer); node.removeEventListener('transitionend', onEnd); resolve(); };
+    const onEnd = e => { if (e.target === node) finish(); };
+    const timer = setTimeout(finish, ms);
+    node.addEventListener('transitionend', onEnd);
+  });
+  function showToast(message) {
+    if (!ui.toast || !message) return;
+    clearTimeout(toastTimer);
+    ui.toast.textContent = message;
+    ui.toast.hidden = false;
+    toastTimer = setTimeout(() => { ui.toast.hidden = true; }, 2600);
+  }
+  function autoGrow(ta, maxHeight = 200) {
+    if (!ta) return;
+    ta.style.height = 'auto';
+    ta.style.height = Math.min(maxHeight, Math.max(ta.scrollHeight, 44)) + 'px';
+  }
+
+
+  function renderAutopilot() {
+    if (!ui.autopilotButton) return;
+    const on = Boolean(state && state.autopilot);
+    ui.autopilotButton.classList.toggle('on', on);
+    ui.autopilotButton.setAttribute('aria-pressed', String(on));
+  }
+  if (ui.autopilotButton) {
+    ui.autopilotButton.addEventListener('click', async () => {
+      const next = !Boolean(state && state.autopilot);
+      try {
+        state = await api.setAutopilot(next);
+        renderAutopilot();
+        if (current && workState && !workState.finished && next && !workState.defer_person) {
+          await api.setDeferPerson(current.id, true, false);
+          await loadOutline();
+        }
+        showToast(next ? '省心托管已开启：自动规划打磨、途中免打断、出错自动换 AI（红线仍每次问你）' : '已切回逐项把关模式');
+      } catch (error) {
+        showToast(plainError(error));
+      }
+    });
+  }
 
   // ---- header and main ------------------------------------------------------------------------------------------------------
   function renderHeader() {
+    renderAutopilot();
     renderHabits();
     renderMemory();
     renderTeamCard();
@@ -119,6 +188,7 @@
         : (first.stopping ? '做完这一步就停：' : '正在做：') + (item ? item.text.slice(0, 16) : '一条需求');
       ui.working.title = working.map(a => { const i = requestsById.get(a.request); return (i ? i.text.slice(0, 30) : '一条需求') + (a.stopping ? '（做完这一步就停）' : ''); }).join('\n');
     }
+    renderAttention();
   }
 
   function renderMain() {
@@ -150,18 +220,92 @@
   const toggleLeft = () => {
     if (narrow.matches) leftOver = !leftOver; else { leftOpen = !leftOpen; remember('side.left', leftOpen); }
     renderSides();
-    if (leftShown()) loadProjects();
+    if (leftShown()) {
+      if (projectsLoaded) afterMotion(ui.sideLeft, 380).then(() => { if (leftShown()) loadProjects(); });
+      else loadProjects();
+    }
   };
   const closeOver = () => { if (narrow.matches && leftOver) { leftOver = false; renderSides(); } };
   narrow.addEventListener('change', () => { leftOver = false; renderSides(); if (leftShown()) loadProjects(); });
   document.querySelector('.shell > main').addEventListener('pointerdown', closeOver);
-  document.addEventListener('keydown', event => { if (event.key === 'Escape' && narrow.matches && leftOver) closeOver(); });
   ui.leftToggle.addEventListener('click', toggleLeft);
   ui.project.addEventListener('click', toggleLeft);
   ui.leftClose.addEventListener('click', toggleLeft);
   const toggleRight = () => { rightOpen = !rightOpen; remember('side.right', rightOpen); renderSides(); };
   ui.rightToggle.addEventListener('click', toggleRight);
   ui.rightClose.addEventListener('click', toggleRight);
+
+  // ---- cross-project attention queue: everything waiting for user acceptance, blocked, or ready to apply ----------------------
+  function collectAttention() {
+    const out = [];
+    const seen = new Set();
+    if (current && workState && state.project) {
+      const accepting = workState.modules.filter(m => m.state === 'accepting').length;
+      const failed = workState.modules.filter(m => m.state === 'failed').length;
+      if (accepting || failed || (workState.finished && !workState.applied)) {
+        seen.add(current.id);
+        out.push({
+          folder: state.project.folder, project: state.project.name, request: current.id, text: current.text,
+          kind: failed ? 'failed' : accepting ? 'accepting' : 'finished',
+          label: failed ? failed + ' 个模块需要你看一下' : accepting ? accepting + ' 个模块等你验收' : '全部做好了，待放进项目',
+          rank: failed ? 0 : accepting ? 1 : 2,
+        });
+      }
+    }
+    for (const p of projectsCache) {
+      for (const item of p.items || []) {
+        if (seen.has(item.request)) continue;
+        const accepting = item.accepting || 0;
+        const failed = item.failed || 0;
+        if (!accepting && !failed && !(item.finished && !item.applied)) continue;
+        seen.add(item.request);
+        out.push({
+          folder: p.folder, project: p.name, request: item.request, text: item.text,
+          kind: failed ? 'failed' : accepting ? 'accepting' : 'finished',
+          label: failed ? failed + ' 个模块需要你看一下' : accepting ? accepting + ' 个模块等你验收' : '全部做好了，待放进项目',
+          rank: failed ? 0 : accepting ? 1 : 2,
+        });
+      }
+    }
+    return out.sort((a, b) => a.rank - b.rank);
+  }
+
+  function closeAttention() {
+    if (!ui.attentionPop || ui.attentionPop.hidden) return;
+    glide(ui.attentionPop, false);
+    if (ui.attentionButton) ui.attentionButton.setAttribute('aria-expanded', 'false');
+  }
+
+  function renderAttention() {
+    if (!ui.attentionButton || !ui.attentionPop) return;
+    const items = collectAttention();
+    show(ui.attentionButton, items.length > 0);
+    if (!items.length) { closeAttention(); return; }
+    ui.attentionButton.textContent = '待你处理 ' + items.length;
+    ui.attentionSub.textContent = items.length + ' 项';
+    ui.attentionList.replaceChildren(...items.map(it => {
+      const li = el('li');
+      const b = el('button', 'attention-item ' + it.kind);
+      b.type = 'button';
+      b.append(el('span', 'attention-title', it.text), el('span', 'attention-meta', '项目「' + it.project + '」· ' + it.label));
+      b.addEventListener('click', () => { closeAttention(); goTo(it.folder, it.request); });
+      li.append(b);
+      return li;
+    }));
+  }
+
+  if (ui.attentionButton) {
+    ui.attentionButton.addEventListener('click', event => {
+      event.stopPropagation();
+      const open = ui.attentionPop.hidden;
+      glide(ui.attentionPop, open);
+      ui.attentionButton.setAttribute('aria-expanded', String(open));
+      if (open) renderAttention();
+    });
+    document.addEventListener('pointerdown', event => {
+      if (!ui.attentionPop.hidden && !event.target.closest('.attention-wrap')) closeAttention();
+    });
+  }
 
   // ---- the left panel: every project folder and its requests; yellow = not finished yet, green = finished ---------------------
   const day = t => new Date(t * 1000).toLocaleString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
@@ -195,6 +339,9 @@
     const title = el('button', 'item-open');
     title.title = item.text;
     title.append(el('span', 'text', item.text), el('span', 'badge', badge));
+    if (!item.finished && (item.failed || item.accepting)) {
+      title.append(el('span', 'project-item-alert', item.failed ? '● 需要你看一下' : '● 等你验收'));
+    }
     if (item.finished) title.append(el('span', 'where', item.done + ' / ' + item.total + ' 个模块' + (when ? ' · ' + day(when) : '')));
     title.addEventListener('click', () => goTo(item.folder, item.request));
     li.append(title);
@@ -206,8 +353,34 @@
     return li;
   }
 
-  function renderProjects(projects) {
-    ui.projectsList.replaceChildren(...projects.map(p => {
+  function renderProjects(projects, force = false) {
+    projectsCache = projects || [];
+    projectsLoaded = true;
+    // The search box only appears once there are enough projects to need it; with a few, the panel stays plain.
+    const many = projectsCache.length > SEARCH_FROM;
+    if (ui.projectsSearch) {
+      ui.projectsSearch.closest('.projects-tools').hidden = !many;
+      if (!many && projectQuery) { projectQuery = ''; ui.projectsSearch.value = ''; }
+    }
+    renderAttention();
+    const q = projectQuery.trim().toLowerCase();
+    const openId = current ? current.id : '';
+    const sig = openId + '|' + q + '|' + projectFilter + '|' + JSON.stringify(projectsCache.map(p => [
+      p.folder, p.current, p.error || '',
+      (p.items || []).map(i => [i.request, i.text, i.finished, i.started, i.done, i.total, i.applied, i.accepting || 0, i.failed || 0, i.plain, Boolean(i.workCopy)]),
+    ]));
+    if (!force && sig === projectsSig) return;
+    projectsSig = sig;
+    const groups = [];
+    for (const p of projectsCache) {
+      const nameMatch = !q || p.name.toLowerCase().includes(q) || p.folder.toLowerCase().includes(q);
+      const filteredItems = (p.items || []).filter(i => {
+        if (projectFilter === 'todo' && i.finished) return false;
+        if (projectFilter === 'done' && !i.finished) return false;
+        if (!q) return true;
+        return nameMatch || (i.text || '').toLowerCase().includes(q);
+      });
+      if ((q || projectFilter !== 'all') && !filteredItems.length && !(q && nameMatch && projectFilter === 'all')) continue;
       const group = el('li', 'project-group' + (p.current ? ' current' : ''));
       group.dataset.folder = p.folder;
       const head = el('div', 'project-head');
@@ -222,7 +395,7 @@
       if (!p.current) group.append(button('切换到这个项目', 'link', () => goTo(p.folder)));
       if (p.error) group.append(el('span', 'error', p.error));
       // Unfinished first (newest first), then finished (most recently finished first).
-      const items = [...p.items].reverse();
+      const items = [...filteredItems].reverse();
       const sorted = [...items.filter(i => !i.finished),
         ...items.filter(i => i.finished).sort((a, b) => (b.appliedAt || b.finishedAt || 0) - (a.appliedAt || a.finishedAt || 0))];
       if (sorted.length) {
@@ -230,19 +403,50 @@
         list.append(...sorted.map(projectItem));
         group.append(list);
       }
-      return group;
-    }));
-    show(ui.projectsEmpty, projects.length === 0);
+      groups.push(group);
+    }
+    ui.projectsList.replaceChildren(...groups);
+    if (projectsCache.length === 0) {
+      ui.projectsEmpty.textContent = '还没有项目。点上面的「选择其他文件夹…」选一个文件夹开始。';
+      show(ui.projectsEmpty, true);
+    } else if (groups.length === 0) {
+      ui.projectsEmpty.textContent = '没有匹配的项目或需求，换个关键词或筛选条件试试。';
+      show(ui.projectsEmpty, true);
+    } else {
+      show(ui.projectsEmpty, false);
+    }
+  }
+
+  if (ui.projectsSearch) {
+    ui.projectsSearch.addEventListener('input', () => {
+      projectQuery = ui.projectsSearch.value;
+      renderProjects(projectsCache, true);
+    });
+  }
+  if (ui.projectsFilters) {
+    ui.projectsFilters.addEventListener('click', event => {
+      const btn = event.target.closest('.filter-pill');
+      if (!btn) return;
+      projectFilter = btn.dataset.filter || 'all';
+      for (const pill of ui.projectsFilters.querySelectorAll('.filter-pill')) {
+        const on = pill === btn;
+        pill.classList.toggle('on', on);
+        pill.setAttribute('aria-pressed', String(on));
+      }
+      renderProjects(projectsCache, true);
+    });
   }
 
   async function loadProjects() {
-    if (!leftShown()) return;
     try { renderProjects(await api.listProjects()); ui.projectsError.textContent = ''; }
     catch (error) { ui.projectsError.textContent = plainError(error); }
   }
 
   const seenMessages = new Set();   // only a message that is new rises in; redrawing the list must not replay it (no flicker)
   function renderMessages(items) {
+    const sig = JSON.stringify(items.map(i => [i.id, i.text, i.plain, i.outline, i.work]));
+    if (sig === messagesSig) return;
+    messagesSig = sig;
     const firstDraw = seenMessages.size === 0;
     let arrived = false;
     ui.messages.replaceChildren(...items.map(item => {
@@ -267,8 +471,7 @@
     // they were, even when they scrolled up to read an older one.
     if (firstDraw) ui.messages.scrollTop = ui.messages.scrollHeight;
     else if (arrived) {
-      const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      ui.messages.scrollTo({ top: ui.messages.scrollHeight, behavior: calm ? 'auto' : 'smooth' });
+      ui.messages.scrollTo({ top: ui.messages.scrollHeight, behavior: reducedMotion() ? 'auto' : 'smooth' });
     }
   }
 
@@ -713,6 +916,7 @@
     renderHelpers();
     renderRoles();
     renderCustomRoles();
+    helpersDrawerSig = drawerSig();
   }
 
   // ---- ④ your team: the user's own roles (desktop/src/custom-roles.js, docs/desktop-roles.md) -------------------------------------
@@ -868,11 +1072,21 @@
   let teamFolded = remembered('team.folded', false);
 
   // The main conversation: who is on the team and what each one is for, along the way a module goes. Shown once the user has a role.
+  let teamCardSig = '';
   function renderTeamCard() {
     const roles = state.customRoles || [];
     const rules = state.rules || [];
     show(ui.teamCard, Boolean(state.project));
-    if (!state.project) return;
+    if (!state.project) { teamCardSig = ''; return; }
+    const sig = JSON.stringify([
+      state.project.folder, teamFolded, startersOpen, state.planRole, state.critics, state.rules, state.teamGaps,
+      state.planningNow, state.critiquingNow, state.working, state.roles,
+      (offices.get('chat') || {}).picked || null,
+      (state.providers || []).map(p => [p.id, p.chosen, p.ready]),
+      roles.map(r => [r.id, r.name, r.steps, r.ai, r.parts]),
+    ]);
+    if (sig === teamCardSig && ui.teamCard.childElementCount) return;
+    teamCardSig = sig;
     const head = el('div', 'team-card-head');
     if (!roles.length && !rules.length) {   // nobody yet: say what happens anyway, and offer a few common roles to start from
       ui.teamCard.classList.remove('folded');
@@ -1204,9 +1418,31 @@
       },
     };
     const parts = [head, officeView('work', officeRooms(team, { working, marks }), working, hooks)];
-    if ((w.messages || []).length) parts.push(messageList(w.messages, null));
+    const hasMessages = (w.messages || []).length > 0;
+    const canSteer = !w.applied && (w.modules || []).length > 0;
+    if (hasMessages || canSteer) parts.push(messageList(w.messages || [], null, canSteer ? w : null));
+    const hadFocus = document.activeElement && ui.workTeam.contains(document.activeElement)
+      ? { key: document.activeElement.dataset && document.activeElement.dataset.draftKey,
+        start: document.activeElement.selectionStart, end: document.activeElement.selectionEnd } : null;
     show(ui.workTeam, true);
     ui.workTeam.replaceChildren(...parts);
+    if (hadFocus && hadFocus.key) {
+      const next = ui.workTeam.querySelector('[data-draft-key="' + hadFocus.key + '"]');
+      if (next) {
+        next.focus();
+        if (typeof hadFocus.start === 'number' && typeof next.setSelectionRange === 'function') {
+          try { next.setSelectionRange(hadFocus.start, hadFocus.end); } catch { /* ignore */ }
+        }
+      }
+    }
+  }
+
+  function jumpToModule(idx) {
+    if (!workState || !workState.modules[idx]) return;
+    selected = idx;
+    userChose = true;
+    renderWork();
+    requestAnimationFrame(() => ui.detail.scrollIntoView({ block: 'nearest', behavior: reducedMotion() ? 'auto' : 'smooth' }));
   }
 
   // Who told whom what (super_agent/local_work.py, work_messages): each message goes through the work ledger, which checks it, keeps
@@ -1214,36 +1450,96 @@
   const MESSAGE_WORDS = { inbox: '还没读', reopened: x => '「' + x.to_name + '」本来已经做好，为这条消息又改了一轮',
     over: x => '「' + x.to_name + '」被叫回改的次数到上限了，没再让它改，请你看一下' };
   let messagesOpen = false;
-  function messageList(messages, only) {
+  function messageList(messages, only, steerWork = null) {
     const mine = only === null ? messages : messages.filter(x => x.from === only || x.to === only);
     const box = el('div', 'talk');
     if (only === null) {
       const head = el('div', 'talk-head');
-      head.append(el('div', 'tag', '模块之间的消息'), el('span', 'note', mine.length + ' 条 · 经中台转交，对方下次开工时读到'));
+      head.append(el('div', 'tag', '模块之间的消息'),
+        el('span', 'note', mine.length ? mine.length + ' 条 · 经中台转交，对方下次开工时读到' : '经中台转交，对方下次开工时读到；你也可以中途给模块留句话'));
       box.append(head);
     }
-    const list = el('ol', 'talk-list');
-    const shown = only === null && !messagesOpen ? mine.slice(-4) : mine;
-    for (const x of shown) {
-      const li = el('li', 'talk-item' + (x.effect === 'over' ? ' over' : x.read ? ' read' : ''));
-      li.dataset.id = String(x.number);
-      const route = el('div', 'talk-route');
-      route.append(el('span', 'talk-who', x.from_name), el('span', 'talk-arrow', '→'), el('span', 'talk-who', x.to_name),
-        el('span', 'talk-when', clock(x.sent_at)));
-      const state = x.effect === 'over' ? MESSAGE_WORDS.over(x) : x.read ? '已读' + (x.effect === 'reopened' ? ' · ' + MESSAGE_WORDS.reopened(x) : '')
-        : x.effect === 'reopened' ? MESSAGE_WORDS.reopened(x) : MESSAGE_WORDS.inbox;
-      li.append(route, el('div', 'talk-text', x.text), el('div', 'talk-state', state));
-      list.append(li);
+    if (mine.length) {
+      const list = el('ol', 'talk-list');
+      const shown = only === null && !messagesOpen ? mine.slice(-4) : mine;
+      const whoNode = (idx, label) => {
+        if (typeof idx === 'number' && idx >= 0 && workState && workState.modules[idx]) {
+          const b = el('button', 'talk-who-btn', label);
+          b.type = 'button';
+          b.title = '查看模块「' + label + '」';
+          b.addEventListener('click', () => jumpToModule(idx));
+          return b;
+        }
+        return el('span', 'talk-who', label);
+      };
+      for (const x of shown) {
+        const li = el('li', 'talk-item' + (x.from < 0 ? ' from-user' : '') + (x.effect === 'over' ? ' over' : x.read ? ' read' : ''));
+        li.dataset.id = String(x.number);
+        const route = el('div', 'talk-route');
+        route.append(whoNode(x.from, x.from_name), el('span', 'talk-arrow', '→'), whoNode(x.to, x.to_name),
+          el('span', 'talk-when', clock(x.sent_at)));
+        const st = x.effect === 'over' ? MESSAGE_WORDS.over(x) : x.read ? '已读' + (x.effect === 'reopened' ? ' · ' + MESSAGE_WORDS.reopened(x) : '')
+          : x.effect === 'reopened' ? MESSAGE_WORDS.reopened(x) : MESSAGE_WORDS.inbox;
+        li.append(route, el('div', 'talk-text', x.text), el('div', 'talk-state', st));
+        list.append(li);
+      }
+      box.append(list);
+      if (only === null && mine.length > 4) {
+        box.append(link(messagesOpen ? '只看最近 4 条' : '看全部 ' + mine.length + ' 条', () => { messagesOpen = !messagesOpen; renderWorkTeam(); }));
+      }
     }
-    box.append(list);
-    if (only === null && mine.length > 4) {
-      box.append(link(messagesOpen ? '只看最近 4 条' : '看全部 ' + mine.length + ' 条', () => { messagesOpen = !messagesOpen; renderWorkTeam(); }));
+    if (only === null && steerWork && current) {
+      const form = el('form', 'talk-compose');
+      const target = document.createElement('select');
+      target.setAttribute('aria-label', '发给哪个模块');
+      const unfinished = steerWork.modules.filter(m => !m.done);
+      if (unfinished.length) target.append(new Option('发给：所有未完成模块', 'all'));
+      for (const m of steerWork.modules) {
+        target.append(new Option('发给：模块 ' + (m.index + 1) + ' ' + m.name + (m.done ? '（已完成）' : ''), String(m.index)));
+      }
+      if ([...target.options].some(o => o.value === talkDraft.to)) target.value = talkDraft.to;
+      else if (target.options.length) { target.value = target.options[0].value; talkDraft.to = target.value; }
+      target.addEventListener('change', () => { talkDraft.to = target.value; });
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.maxLength = 300;
+      input.placeholder = '中途给模块补充一句（经中台转交，对方下次开工时读到）…';
+      input.value = talkDraft.text;
+      input.dataset.draftKey = 'talk-input';
+      input.addEventListener('input', () => { talkDraft.text = input.value; sendBtn.disabled = !input.value.trim(); err.textContent = ''; });
+      const sendBtn = el('button', 'secondary small', '转告模块');
+      sendBtn.type = 'submit';
+      sendBtn.disabled = !input.value.trim();
+      const err = el('span', 'error');
+      err.setAttribute('role', 'alert');
+      form.addEventListener('submit', async event => {
+        event.preventDefault();
+        const text = input.value.trim();
+        if (!text || !current) return;
+        sendBtn.disabled = true;
+        err.textContent = '';
+        const to = target.value === 'all' ? null : Number(target.value);
+        try {
+          await api.sendModuleMessage(current.id, to, text);
+          talkDraft.text = '';
+          workState = await api.workState(current.id);
+          renderOutline();
+          showToast(to === null ? '已转告所有未完成模块' : '已转告模块「' + workState.modules[to].name + '」');
+        } catch (error) {
+          err.textContent = plainError(error);
+          sendBtn.disabled = false;
+        }
+      });
+      const controls = el('div', 'talk-compose-row');
+      controls.append(target, sendBtn);
+      form.append(input, controls, err);
+      box.append(form);
     }
     return box;
   }
 
-  // A new message flies as a paper plane (the office's own, office.js) on the progress tree, from the module that wrote it to the
-  // module that gets it, and lands with a small nod of the recipient's ✉; its line in the list under the office arrives right after.
+  // A new message flies as a paper plane (the office's own, office.js) on the progress tree, from module to module,
+  // and lands with a small nod of the recipient's ✉; its line in the list under the office arrives right after.
   // What was already there when the page opened never flies. The messages already seen are kept on the tree itself (data-seen =
   // "request:1,2,..."), so a redraw never replays a flight. Nothing flies with the tree folded away or with "reduce motion".
   const FLIGHT_MS = 720;
@@ -1255,14 +1551,19 @@
     const seen = new Set(same && list ? list.split(',').map(Number) : []);
     const fresh = same ? messages.filter(x => !seen.has(x.number)) : [];
     tree.dataset.seen = request + ':' + messages.map(x => x.number).join(',');
-    if (!fresh.length || window.matchMedia('(prefers-reduced-motion: reduce)').matches || !rightOpen || !ui.tree.getClientRects().length) return;
+    if (!fresh.length || reducedMotion() || !rightOpen || !ui.tree.getClientRects().length) return;
     fresh.slice(-3).forEach((x, n) => {
-      const mark = i => tree.querySelector('.branch[data-index="' + i + '"] .talk-count');
+      const mark = i => (typeof i === 'number' && i >= 0) ? tree.querySelector('.branch[data-index="' + i + '"] .talk-count') : null;
       const from = mark(x.from), to = mark(x.to);
       const item = document.querySelector('#work-team .talk-item[data-id="' + x.number + '"]');
       const delay = n * 160;
-      if (item) item.style.animationDelay = (delay + FLIGHT_MS - 120) + 'ms';
-      if (!from || !to) return;
+      if (item && from && to) item.style.animationDelay = (delay + FLIGHT_MS - 120) + 'ms';
+      if (!to) return;
+      if (!from) {
+        to.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.3)', color: 'var(--accent)' }, { transform: 'scale(1)' }],
+          { duration: 360, delay, easing: 'cubic-bezier(.16, 1, .3, 1)' });
+        return;
+      }
       const a = from.getBoundingClientRect(), b = to.getBoundingClientRect();
       const start = { x: a.left + a.width / 2, y: a.top + a.height / 2 };
       const end = { x: b.left + b.width / 2, y: b.top + b.height / 2 };
@@ -1542,17 +1843,46 @@
 
   function whoLabel(job) { return nameOf(job.provider) + '（' + modelLabel(job.provider, job.model) + '）'; }
 
+  let helpersOpenSeq = 0;
+  let helpersDrawerSig = '';
+  function drawerSig() {
+    return JSON.stringify([
+      editing, detected, [...updating.entries()],
+      (state.providers || []).map(p => [p.id, p.chosen, p.ready]),
+      state.roles, state.recommendation, state.keychain, state.usage,
+      state.customRoles, state.planRole, state.rules, state.teamGaps,
+    ]);
+  }
+  function renderDrawer(force = false) {
+    const sig = drawerSig();
+    if (!force && sig === helpersDrawerSig && ui.list.childElementCount) return;
+    helpersDrawerSig = sig;
+    renderChoices();
+    renderHelpers();
+    renderRoles();
+    renderCustomRoles();
+  }
   async function openHelpers() {
-    glide(ui.helpers, true);
-    state = await api.state();
+    const seq = ++helpersOpenSeq;
     picked = new Set(chosen().map(p => p.id));
-    detected = null;
+    renderDrawer();   // instant skip if already rendered with current state; otherwise paints before glide starts
+    glide(ui.helpers, true);
+    const [freshState, updateList] = await Promise.all([api.state(), api.listUpdates(), afterMotion(ui.helpers, 360)]);
+    if (seq !== helpersOpenSeq || ui.helpers.hidden) return;
+    state = freshState;
+    picked = new Set(chosen().map(p => p.id));
     updating.clear();
-    for (const u of await api.listUpdates()) updating.set(u.id, u);
-    renderAll();
+    for (const u of updateList) updating.set(u.id, u);
+    renderDrawer();
     if (chosen().length) {
-      detected = await api.detectProviders();
-      renderHelpers();
+      const found = await api.detectProviders();
+      if (seq !== helpersOpenSeq || ui.helpers.hidden) return;
+      const before = JSON.stringify(detected);
+      detected = found;
+      if (JSON.stringify(found) !== before) {
+        helpersDrawerSig = '';
+        renderHelpers();
+      }
     }
   }
 
@@ -1727,7 +2057,11 @@
       renderHelpers();
     }
   });
-  window.addEventListener('resize', () => { if (fit) fit.fit(); });
+  let fitRaf = 0;
+  window.addEventListener('resize', () => {
+    if (!fit || fitRaf) return;
+    fitRaf = requestAnimationFrame(() => { fitRaf = 0; if (fit) fit.fit(); });
+  });
 
   ui.done.addEventListener('click', async () => {
     if (!terminalFor) return;
@@ -1738,7 +2072,15 @@
   ui.closeTerminal.addEventListener('click', closeTerminal);
   ui.helpersButton.addEventListener('click', openHelpers);
   ui.connectNow.addEventListener('click', openHelpers);
-  ui.helpersClose.addEventListener('click', async () => { await closeTerminal(); glide(ui.helpers, false); await refresh(); });
+  ui.helpersClose.addEventListener('click', async () => {
+    helpersOpenSeq++;
+    glide(ui.helpers, false);
+    await Promise.all([closeTerminal(), afterMotion(ui.helpers, 220)]);
+    state = await api.state();
+    renderHeader();
+    renderGuide();
+    refreshRings();
+  });
 
   // ---- 授权记录: what the user approved, the habits learned from them, the red lines and the quota throttle --------------------------
   // The page can only take things back (or ask the app to widen a habit, which the app confirms in its own dialog); it never grants.
@@ -1823,7 +2165,13 @@
   }
   ui.permitsButton.addEventListener('click', openPermits);
   ui.permitsClose.addEventListener('click', () => glide(ui.permits, false));
-  api.onPermitsChanged(() => { if (!ui.permits.hidden) loadPermits(); });
+  api.onPermitsChanged(payload => {
+    if (!ui.permits.hidden) loadPermits();
+    if (payload && payload.quietThrottle) {
+      const q = payload.quietThrottle;
+      showToast(q.name + ' 额度剩 ' + q.left + '%，已静默限流为一次一步，其他 AI 照常并行');
+    }
+  });
 
   // ---- 用手机连接 (docs/mobile.md): a QR code with a one-time code (5 minutes), and the phones already connected -----------------
   let phoneTimer = null;
@@ -1913,7 +2261,7 @@
     await refresh();
   });
 
-  // A soft veil behind an open drawer: clicking beside the drawer closes it, and so does Esc (also for the code view).
+  // A soft veil behind an open drawer: clicking beside the drawer closes it, and so does Esc (also for the code view & palette).
   // Esc inside the AI's own terminal stays with the terminal.
   const scrim = $('scrim');
   const openDrawer = () => [ui.helpers, ui.permits, ui.phone].find(d => !d.hidden);
@@ -1921,18 +2269,183 @@
   const syncScrim = () => glide(scrim, Boolean(openDrawer()));
   for (const d of [ui.helpers, ui.permits, ui.phone]) new MutationObserver(syncScrim).observe(d, { attributes: true, attributeFilter: ['hidden'] });
   scrim.addEventListener('click', () => { const d = openDrawer(); if (d) closerOf(d).click(); });
+
+  // ---- Global Quick Switcher (Cmd/Ctrl + K) & keyboard shortcuts ---------------------------------------------------------------
+  let paletteItems = [];
+  let paletteIndex = 0;
+
+  function buildPaletteItems() {
+    const items = [];
+    if (current && workState) {
+      for (const m of workState.modules || []) {
+        items.push({
+          cat: '模块', label: '模块 ' + (m.index + 1) + '：' + m.name,
+          hint: m.working ? '正在做' : m.plain,
+          keywords: m.name + ' ' + (m.folder || '') + ' ' + m.what,
+          run: () => jumpToModule(m.index),
+        });
+      }
+      items.push({ cat: '导航', label: '返回对话', hint: '←', keywords: 'back chat conversation', run: () => ui.outlineBack.click() });
+    }
+    const seenReq = new Set();
+    for (const p of projectsCache) {
+      items.push({
+        cat: '项目', label: '项目「' + p.name + '」', hint: p.current ? '当前' : '切换',
+        keywords: p.name + ' ' + p.folder,
+        run: () => goTo(p.folder),
+      });
+      for (const it of [...(p.items || [])].reverse()) {
+        if (seenReq.has(it.request)) continue;
+        seenReq.add(it.request);
+        items.push({
+          cat: it.finished ? '已完成' : '需求', label: it.text,
+          hint: p.name + (it.failed ? ' · 需处理' : it.accepting ? ' · 待验收' : it.started ? ' · ' + it.done + '/' + it.total : ''),
+          keywords: it.text + ' ' + p.name,
+          run: () => goTo(p.folder, it.request),
+        });
+      }
+    }
+    for (const it of requestsById.values()) {
+      if (seenReq.has(it.id) || !state.project) continue;
+      items.push({ cat: '需求', label: it.text, hint: state.project.name, keywords: it.text, run: () => openOutline(it) });
+    }
+    items.push(
+      { cat: '操作', label: leftShown() ? '收起项目栏' : '展开项目栏', hint: '⌘B', keywords: 'sidebar left projects', run: () => toggleLeft() },
+      ...(treeFor ? [{ cat: '操作', label: rightOpen ? '收起进度树' : '展开进度树', hint: '⌘\\', keywords: 'tree right progress', run: () => toggleRight() }] : []),
+      { cat: '操作', label: '打开 AI 助手', hint: '⌘,', keywords: 'ai helpers providers roles', run: () => openHelpers() },
+      { cat: '操作', label: '打开授权记录', hint: '', keywords: 'permits rules throttle', run: () => openPermits() },
+      { cat: '操作', label: '用手机连接', hint: '', keywords: 'phone qr mobile', run: () => openPhone() },
+      { cat: '托管', label: state.autopilot ? '关闭省心托管（切回逐项把关）' : '开启省心托管（自动规划、途中免打断）',
+        hint: state.autopilot ? '已开启' : '未开启', keywords: 'autopilot handsfree auto 省心 托管 免打扰',
+        run: () => ui.autopilotButton && ui.autopilotButton.click() },
+    );
+    return items;
+  }
+
+  function renderPalette() {
+    if (!ui.paletteList) return;
+    const q = (ui.paletteInput.value || '').trim().toLowerCase();
+    const all = buildPaletteItems();
+    paletteItems = q ? all.filter(it => (it.label + ' ' + it.cat + ' ' + it.hint + ' ' + (it.keywords || '')).toLowerCase().includes(q)) : all;
+    paletteIndex = Math.max(0, Math.min(paletteIndex, Math.max(0, paletteItems.length - 1)));
+    if (!paletteItems.length) {
+      ui.paletteList.replaceChildren(el('li', 'palette-empty', '没有找到匹配的项目、需求或操作'));
+      return;
+    }
+    const frag = document.createDocumentFragment();
+    paletteItems.slice(0, 30).forEach((it, idx) => {
+      const li = el('li');
+      const b = el('button', 'palette-item' + (idx === paletteIndex ? ' on' : ''));
+      b.type = 'button';
+      b.setAttribute('role', 'option');
+      b.setAttribute('aria-selected', String(idx === paletteIndex));
+      b.append(el('span', 'palette-cat', it.cat), el('span', 'palette-label', it.label));
+      if (it.hint) b.append(el('span', 'palette-hint', it.hint));
+      b.addEventListener('click', () => { closePalette(); it.run(); });
+      b.addEventListener('pointerenter', () => {
+        if (paletteIndex === idx) return;
+        paletteIndex = idx;
+        for (const [n, node] of [...ui.paletteList.querySelectorAll('.palette-item')].entries()) {
+          node.classList.toggle('on', n === paletteIndex);
+          node.setAttribute('aria-selected', String(n === paletteIndex));
+        }
+      });
+      li.append(b);
+      frag.append(li);
+    });
+    ui.paletteList.replaceChildren(frag);
+  }
+
+  function openPalette() {
+    if (!ui.palette) return;
+    closeAttention();
+    ui.paletteInput.value = '';
+    paletteIndex = 0;
+    renderPalette();
+    glide(ui.palette, true);
+    requestAnimationFrame(() => ui.paletteInput.focus());
+    if (!projectsLoaded) loadProjects().then(() => { if (!ui.palette.hidden) renderPalette(); });
+  }
+
+  function closePalette() {
+    if (!ui.palette || ui.palette.hidden) return;
+    glide(ui.palette, false);
+  }
+
+  if (ui.paletteButton) ui.paletteButton.addEventListener('click', openPalette);
+  if (ui.paletteClose) ui.paletteClose.addEventListener('click', closePalette);
+  if (ui.palette) ui.palette.addEventListener('click', event => { if (event.target === ui.palette) closePalette(); });
+  if (ui.paletteInput) {
+    ui.paletteInput.addEventListener('input', () => { paletteIndex = 0; renderPalette(); });
+    ui.paletteInput.addEventListener('keydown', event => {
+      if (event.isComposing) return;
+      if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        if (paletteItems.length) { paletteIndex = (paletteIndex + 1) % Math.min(paletteItems.length, 30); renderPalette(); }
+      } else if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        const count = Math.min(paletteItems.length, 30);
+        if (count) { paletteIndex = (paletteIndex - 1 + count) % count; renderPalette(); }
+      } else if (event.key === 'Enter') {
+        event.preventDefault();
+        const pickedItem = paletteItems[paletteIndex];
+        if (pickedItem) { closePalette(); pickedItem.run(); }
+      }
+    });
+  }
+
+  const isTyping = target => Boolean(target && (target.matches && target.matches('input, textarea, select') || target.isContentEditable || (target.closest && target.closest('.terminal'))));
   document.addEventListener('keydown', event => {
-    if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
-    if (event.target && event.target.closest && event.target.closest('.terminal')) return;
-    if (!code.view.hidden) { code.close.click(); return; }
-    const d = openDrawer();
-    if (d) closerOf(d).click();
+    if (event.defaultPrevented || event.isComposing) return;
+    const mod = event.metaKey || event.ctrlKey;
+    const inTerminal = Boolean(event.target && event.target.closest && event.target.closest('.terminal'));
+    if (mod && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'k' && !inTerminal) {
+      event.preventDefault();
+      if (ui.palette && !ui.palette.hidden) closePalette(); else openPalette();
+      return;
+    }
+    if (event.key === 'Escape') {
+      if (inTerminal) return;
+      if (ui.palette && !ui.palette.hidden) { closePalette(); return; }
+      if (ui.attentionPop && !ui.attentionPop.hidden) { closeAttention(); return; }
+      if (!code.view.hidden) { code.close.click(); return; }
+      const d = openDrawer();
+      if (d) { closerOf(d).click(); return; }
+      if (narrow.matches && leftOver) closeOver();
+      return;
+    }
+    if (isTyping(event.target)) return;
+    if (mod && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'b') { event.preventDefault(); toggleLeft(); return; }
+    if (mod && !event.altKey && !event.shiftKey && event.key === '\\' && treeFor) { event.preventDefault(); toggleRight(); return; }
+    if (mod && !event.altKey && !event.shiftKey && event.key === ',') {
+      event.preventDefault();
+      if (ui.helpers.hidden) openHelpers(); else ui.helpersClose.click();
+      return;
+    }
+    if (event.altKey && !mod && current && workState && workState.modules.length && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+      event.preventDefault();
+      const total = workState.modules.length;
+      const next = selected === null ? 0 : (selected + (event.key === 'ArrowDown' ? 1 : -1) + total) % total;
+      jumpToModule(next);
+    }
   });
+
+  // Clicking a background OS notification brings the user straight to that project and request.
+  if (api.onNotifyOpen) {
+    api.onNotifyOpen(({ folder, request }) => {
+      closePalette();
+      closeAttention();
+      if (folder) goTo(folder, request);
+      else if (request && requestsById.has(request)) openOutline(requestsById.get(request));
+    });
+  }
 
   // ---- the outline (docs/desktop-planning-design.md) ---------------------------------------------------------------------------
   const CHECKS = { auto: '自动检查', screenshot: '截图给你看', person: '需要你亲自试' };
 
+  let openOutlineSeq = 0;
   async function openOutline(item, startDraft = false) {
+    const seq = ++openOutlineSeq;
     current = item;
     outlineState = null;
     editingCard = null;
@@ -1942,6 +2455,8 @@
     boardPick = null;
     showAllOpinions = false;
     showFullOutline = false;
+    workLogBuffer = '';
+    outlineLogBuffer = '';
     ui.workLog.textContent = '';
     ui.outlineRequest.textContent = item.text;
     ui.outlineError.textContent = '';
@@ -1952,8 +2467,9 @@
     }
     renderMain();
     const s = await loadOutline();
+    if (seq !== openOutlineSeq) return;
     if (startDraft && current === item && s && !s.latest && !s.approval && !s.running && plannerConnected(s)) {
-      await runPlanner('draft');
+      await (state.autopilot ? runAutopilotPlan() : runPlanner('draft'));
     }
   }
 
@@ -2197,6 +2713,73 @@
     renderHeader();
   }
 
+  function flushWorkLog() {
+    workLogRaf = 0;
+    if (ui.workLog.hidden) return;
+    if (ui.workLog.textContent !== workLogBuffer) {
+      ui.workLog.textContent = workLogBuffer;
+      ui.workLog.scrollTop = ui.workLog.scrollHeight;
+    }
+  }
+  function flushOutlineLog() {
+    outlineLogRaf = 0;
+    if (ui.outlineLog.hidden) return;
+    if (ui.outlineLog.textContent !== outlineLogBuffer) {
+      ui.outlineLog.textContent = outlineLogBuffer;
+      ui.outlineLog.scrollTop = ui.outlineLog.scrollHeight;
+    }
+  }
+
+  let elapsedTimer = null;
+  function syncElapsedTimer() {
+    const runs = workState && workState.live ? (workState.runs || (workState.running ? [workState.running] : [])) : [];
+    const earliest = runs.map(r => r.started_at).filter(t => typeof t === 'number').sort((a, b) => a - b)[0];
+    const tick = () => {
+      const pill = $('work-elapsed');
+      if (!pill || typeof earliest !== 'number') return;
+      const words = window.Activity ? window.Activity.elapsedWords(Math.max(0, Date.now() / 1000 - earliest)) : '';
+      if (words) pill.textContent = '已用 ' + words;
+    };
+    if (elapsedTimer) { clearInterval(elapsedTimer); elapsedTimer = null; }
+    if (typeof earliest === 'number') {
+      tick();
+      elapsedTimer = setInterval(tick, 1000);
+    }
+  }
+
+  function activityBlock(w) {
+    if (!window.Activity) return null;
+    const feed = window.Activity.summary(w, { providerName: nameOf });
+    if (!feed.recent.length && !feed.running.length) return null;
+    const box = el('div', 'activity-box');
+    const head = el('div', 'activity-head');
+    head.append(el('span', null, '动态摘要'), el('span', null, feed.headline));
+    const list = el('ul', 'activity-list');
+    for (const r of feed.running.slice(0, 3)) {
+      const li = el('li', 'activity-row');
+      const mod = el('button', 'activity-mod', '「' + r.name + '」');
+      mod.type = 'button';
+      mod.addEventListener('click', () => jumpToModule(r.module));
+      li.append(el('span', 'activity-badge live', '进行中'), mod, el('span', 'activity-summary', r.who + ' 正在' + (r.kind === 'review' ? '检查' : '写')));
+      if (r.elapsed) li.append(el('span', 'activity-meta', r.elapsed));
+      list.append(li);
+    }
+    for (const st of feed.recent.slice(0, 3)) {
+      const li = el('li', 'activity-row');
+      const mod = el('button', 'activity-mod', '「' + st.name + '」');
+      mod.type = 'button';
+      mod.addEventListener('click', () => jumpToModule(st.module));
+      const badgeCls = st.outcome === 'ok' ? 'ok' : st.outcome === 'changes' ? 'changes' : st.outcome === 'failed' ? 'failed' : '';
+      const meta = [st.who, st.fileCount ? '改了 ' + st.fileCount + ' 个文件' : '', st.duration].filter(Boolean).join(' · ');
+      li.append(el('span', 'activity-badge ' + badgeCls, st.badge), mod);
+      if (st.summary) li.append(el('span', 'activity-summary', st.summary));
+      if (meta) li.append(el('span', 'activity-meta', meta));
+      list.append(li);
+    }
+    box.append(head, list);
+    return box;
+  }
+
   function renderWork() {
     const w = workState;
     if (selected === null && !userChose) {
@@ -2210,8 +2793,15 @@
     if (w.live) {
       const runWords = r => '模块 ' + (r.module + 1) + '「' + w.modules[r.module].name + '」' + (r.kind === 'write' ? '写代码' : '检查') + '（' +
         nameOf(r.provider) + ' · ' + modelLabel(r.provider, r.model) + '）';
-      status.push(el('div', 'goal', w.live.stopping ? '正在做的这几步做完就停下……'
-        : runs.length > 1 ? '正在同时做 ' + runs.length + ' 个模块：' : runs.length ? '正在做' + runWords(runs[0]) : '正在准备……'));
+      const goal = el('div', 'goal', w.live.stopping ? '正在做的这几步做完就停下……'
+        : runs.length > 1 ? '正在同时做 ' + runs.length + ' 个模块：' : runs.length ? '正在做' + runWords(runs[0]) : '正在准备……');
+      const earliest = runs.map(r => r.started_at).filter(t => typeof t === 'number').sort((a, b) => a - b)[0];
+      if (typeof earliest === 'number' && window.Activity) {
+        const pill = el('span', 'elapsed-pill', '已用 ' + window.Activity.elapsedWords(Math.max(0, Date.now() / 1000 - earliest)));
+        pill.id = 'work-elapsed';
+        goal.append(pill);
+      }
+      status.push(goal);
       if (runs.length > 1) {
         const list = el('ul', 'work-runs');
         for (const r of runs) list.append(el('li', null, runWords(r)));
@@ -2235,6 +2825,7 @@
       main = button('放进我的项目文件夹', 'primary', () => act(async () => {
         const result = await api.applyWork(current.id);
         if (result.applied) {
+          workLogBuffer = '';
           ui.workLog.textContent = '';
           applyNote = result.auto ? '这次按你的习惯自动放行，没有再问你（可以在「授权记录」里撤销）。'
             : result.learned ? '你已经连续 ' + PERMIT_LEARN_AFTER + ' 次同意「' + result.learned + '」，这个项目以后自动放行。不想这样可以在「授权记录」里撤销。' : '';
@@ -2254,10 +2845,22 @@
     words.append(...status);
     row.append(words);
     if (main) row.append(main);
-    if (w.live) row.append(link(ui.workLog.hidden ? '查看过程' : '收起过程', () => { ui.workLog.hidden = !ui.workLog.hidden; renderWork(); }));
-    ui.workStatus.replaceChildren(progressBar(w), row,
-      el('div', 'note', '进度 ' + done + ' / ' + w.modules.length + scopeWords(w) +
-        (w.others ? ' · 另外还有 ' + w.others + ' 条需求在同时做' : '') + (rightOpen ? '' : ' · 点右上角「进度树」看每个模块')));
+    if (w.live) row.append(link(ui.workLog.hidden ? '查看过程' : '收起过程', () => {
+      ui.workLog.hidden = !ui.workLog.hidden;
+      if (!ui.workLog.hidden) flushWorkLog();
+      renderWork();
+    }));
+    const feed = !w.applied ? activityBlock(w) : null;
+    const progressNote = el('div', 'note', '进度 ' + done + ' / ' + w.modules.length + scopeWords(w) +
+      (w.others ? ' · 另外还有 ' + w.others + ' 条需求在同时做' : '') + (rightOpen ? '' : ' · 点右上角「进度树」看每个模块'));
+    if (w.defer_person && !w.finished) {
+      const pill = el('span', 'defer-pill');
+      pill.append(document.createTextNode('省心托管中 · 途中免打断 '), link('改为逐项验收', () => act(() => api.setDeferPerson(current.id, false, false))));
+      progressNote.append(pill);
+    }
+    ui.workStatus.replaceChildren(progressBar(w), row, progressNote, ...(feed ? [feed] : []));
+    syncElapsedTimer();
+    renderAttention();
     renderDelivery(w);
     renderDecisions();
     renderWorkTeam();
@@ -2300,8 +2903,15 @@
   // What waits for the user, besides the module shown below: each one a big button that opens it.
   function renderDecisions() {
     const waiting = workState.modules.filter(m => (m.state === 'accepting' || m.state === 'failed') && m.index !== selected);
+    const allAccepting = workState.modules.filter(m => m.state === 'accepting');
     show(ui.decisions, waiting.length > 0);
-    ui.decisions.replaceChildren(...(waiting.length ? [el('div', 'tag', '还有 ' + waiting.length + ' 处等你决定')] : []), ...waiting.map(m => {
+    if (!waiting.length) { ui.decisions.replaceChildren(); return; }
+    const head = el('div', 'decisions-head');
+    head.append(el('div', 'tag', '还有 ' + waiting.length + ' 处等你决定'));
+    if (allAccepting.length >= 2) {
+      head.append(button('全部待验收一键通过（' + allAccepting.length + ' 个模块）', 'primary small', () => act(() => api.decideAll(current.id, null))));
+    }
+    ui.decisions.replaceChildren(head, ...waiting.map(m => {
       const b = el('button', 'decision-link ' + m.state);
       b.append(el('span', 'name', '模块 ' + (m.index + 1) + '「' + m.name + '」'), el('span', 'what', m.state === 'accepting' ? '等你验收' : '需要你看一下'));
       b.addEventListener('click', () => { selected = m.index; userChose = true; renderWork(); });
@@ -2460,17 +3070,18 @@
         li.append(el('span', 'result wait', '等你验收'));
         if (c.evidence) li.append(el('div', 'evidence', '怎么试：' + c.evidence));
         // 通过 is one click; 不通过 first opens a box for the reason, the second click sends it (with several waiting: all reasons at once).
+        // What is typed stays across redraws (the draft, per version), as does an opened box.
         const why = document.createElement('input');
         why.placeholder = '哪里不行？说一句就好';
         why.maxLength = 500;
         why.setAttribute('aria-label', '验收标准 ' + c.index + ' 哪里不行');
-        const kept = draft && draft.notes.get(c.index);
-        why.value = kept || '';
-        why.hidden = !kept;
+        why.dataset.draftKey = 'why:' + key + '|' + c.index;
+        why.value = (draft && draft.notes.get(c.index)) || '';
+        why.hidden = !(draft && draft.notes.has(c.index));
         if (draft) why.addEventListener('input', () => { draft.notes.set(c.index, why.value); refreshFooter(); });
         const row = el('div', 'decide');
         const no = button('不通过', 'secondary', () => {
-          if (why.hidden) { why.hidden = false; why.focus(); return; }
+          if (why.hidden) { why.hidden = false; if (draft) draft.notes.set(c.index, why.value); why.focus(); return; }
           if (draft && why.value.trim()) sendAll();
           else act(() => api.decide(request, m.index, c.index, false, why.value));   // says what is missing
         });
@@ -2490,10 +3101,29 @@
     return box;
   }
 
+  function handoffChoices() {
+    const out = [];
+    if (agentList && agentList.length) {
+      for (const a of agentList) {
+        for (const mod of a.models || [{ model: null, label: '默认模型' }]) {
+          out.push({ provider: a.id, model: mod.model, label: a.name + ' · ' + (mod.label || (mod.model === null ? '默认模型' : mod.model)) });
+        }
+      }
+      return out;
+    }
+    for (const p of (state.providers || []).filter(x => x.chosen && x.ready)) {
+      out.push({ provider: p.id, model: null, label: p.name + ' · 默认模型' });
+    }
+    return out;
+  }
+
   function renderDetail() {
     const m = selected === null ? null : workState.modules[selected];
     show(ui.detail, Boolean(m));
     if (!m) return;
+    const hadFocus = document.activeElement && ui.detail.contains(document.activeElement)
+      ? { key: document.activeElement.dataset && document.activeElement.dataset.draftKey,
+        start: document.activeElement.selectionStart, end: document.activeElement.selectionEnd } : null;
     const deciding = m.state === 'accepting' || m.state === 'failed';
     ui.detail.classList.toggle('decision', deciding);
     const parts = [];
@@ -2507,29 +3137,64 @@
       ...(!m.done && m.waiting_for && m.waiting_for.length ? [el('div', 'note', '现在在等「' + m.waiting_for.join('」「') + '」做完，做完后自动接着做。')] : []),
       ...(m.extras && m.extras.length ? [el('div', 'who-does', '新岗位：' + m.extras.map(x => '「' + x.name + '」' + (x.kind === 'act' ? '补充' : '也检查') +
         '（' + whoLabel(x) + '）').join('，'))] : []),
-      ...(m.rescuer ? [el('div', 'who-does rescue-line', '检查连着几轮没过，' + (m.rescuer.provider === m.dispatch.write.provider ? '让 ' + nameOf(m.rescuer.provider) + ' 换个思路重做'
-        : '换 ' + whoLabel(m.rescuer) + ' 换个思路来修') + '（第 ' + Math.min(m.rescues, 2) + ' / 2 次）')] : []),
+      ...(m.rescuer && m.failovers > 0 && !m.rescues ? [el('div', 'who-does rescue-line', '原 AI 连续出错，已自动切换由 ' + whoLabel(m.rescuer) + ' 接管（未打扰你）')]
+        : m.rescuer ? [el('div', 'who-does rescue-line', '检查连着几轮没过，' + (m.rescuer.provider === m.dispatch.write.provider ? '让 ' + nameOf(m.rescuer.provider) + ' 换个思路重做'
+          : '换 ' + whoLabel(m.rescuer) + ' 换个思路来修') + '（第 ' + Math.min(m.rescues, 2) + ' / 2 次）')] : []),
+      ...(m.rescue_reviewer ? [el('div', 'who-does rescue-line', '原检查 AI 连续出错，已自动切换由 ' + whoLabel(m.rescue_reviewer) + ' 检查（未打扰你）')] : []),
       ...(m.tweak ? [el('div', 'who-does', '你说：“' + m.tweak + '”，' + nameOf((m.rescuer || m.dispatch.write).provider) + ' 正在照这句话改')] : []),
       el('div', 'note', '现在：' + (m.stage || (m.working ? '正在做' : m.plain)) + (m.round > 1 ? ' · 第 ' + m.round + ' 轮' : ''))];
     let retry = null;
     if (m.state === 'failed') {
       retry = el('div', 'form');
+      const request = current.id;
+      const rKey = request + '|' + m.index;
+      const savedRetry = retryDrafts.get(rKey) || { note: '', handoff: '' };
       const note = document.createElement('textarea');
       note.rows = 2;
+      note.value = savedRetry.note;
+      note.dataset.draftKey = 'retry:' + rKey;
       const asking = Boolean(m.rescues) && /换思路修了/.test(m.reason || '');
       note.placeholder = asking ? (m.question ? '在这里回答一句，比如“可以”或“不行，要……”' : '说说你想要它怎么做（不说也行）') : '想对写代码的 AI 补充点什么？（可以不填）';
-      const request = current.id;
+      note.addEventListener('input', () => { retryDrafts.set(rKey, { ...savedRetry, note: note.value, handoff: handoffSelect ? handoffSelect.value : '' }); });
+      const choices = handoffChoices();
+      let handoffSelect = null;
+      let handoffRow = null;
+      if (choices.length > 1) {
+        handoffRow = el('label', 'handoff-row');
+        handoffSelect = document.createElement('select');
+        handoffSelect.setAttribute('aria-label', '改派给别的 AI 接手');
+        const curWriter = m.rescuer || m.dispatch.write;
+        handoffSelect.append(new Option('保持原 AI（' + whoLabel(curWriter) + '）', ''));
+        for (const ch of choices) {
+          handoffSelect.append(new Option('改派给：' + ch.label, JSON.stringify({ provider: ch.provider, model: ch.model })));
+        }
+        if ([...handoffSelect.options].some(o => o.value === savedRetry.handoff)) handoffSelect.value = savedRetry.handoff;
+        handoffSelect.addEventListener('change', () => { retryDrafts.set(rKey, { note: note.value, handoff: handoffSelect.value }); });
+        handoffRow.append(el('span', null, '接手 AI：'), handoffSelect);
+      }
       const last = [...m.steps].reverse().find(st => st.outcome === 'failed');
       const card = troubleCard(m.reason || '这一步没做成', {
         provider: last ? last.provider : m.dispatch.write.provider, key: 'module|' + request + '|' + m.index, always: true,
-        retry: async () => { await api.retryModule(request, m.index, note.value); if (current && current.id === request) { await loadOutline(); await refreshHeader(); } },
+        retry: async () => {
+          const pickedHandoff = handoffSelect && handoffSelect.value ? JSON.parse(handoffSelect.value) : null;
+          retryDrafts.delete(rKey);
+          await api.retryModule(request, m.index, note.value, pickedHandoff);
+          if (pickedHandoff) showToast('已改派给 ' + nameOf(pickedHandoff.provider) + ' 接手');
+          if (current && current.id === request) { await loadOutline(); await refreshHeader(); }
+        },
       });
       if (asking && card && card.querySelector('.trouble-row')) {   // the question, then the answer, then the button
         note.className = 'trouble-answer';
         card.insertBefore(note, card.querySelector('.trouble-row'));
+        if (handoffRow) card.insertBefore(handoffRow, card.querySelector('.trouble-row'));
         retry.append(card);
-      } else if (asking) retry.append(card, note);
-      else retry.append(card, el('div', 'note', '也可以先补充几句，再点上面的按钮：'), note);
+      } else if (asking) {
+        retry.append(card, note);
+        if (handoffRow) retry.append(handoffRow);
+      } else {
+        retry.append(card, el('div', 'note', '也可以先补充几句，再点上面的按钮：'), note);
+        if (handoffRow) retry.append(handoffRow);
+      }
     }
     const dev = developmentDetails(m);
     let steps = null;
@@ -2539,8 +3204,9 @@
         const li = el('li');
         const who = nameOf(st.provider) + ' · ' + modelLabel(st.provider, st.model);
         const doing = st.role ? '「' + st.role + '」' + (st.extra === 'act' ? '补充' : '检查') : st.kind === 'write' ? '写代码' : '检查';
+        const filesNote = st.file_count ? ' · 改了 ' + st.file_count + ' 个文件' : '';
         li.append(el('span', 'when', clock(st.started_at)), el('span', null, '第 ' + st.round + ' 轮 · ' + doing +
-          '（' + who + '）：' + STEP_WORDS[st.kind][String(st.outcome)]));
+          '（' + who + '）：' + STEP_WORDS[st.kind][String(st.outcome)] + filesNote));
         if (st.summary) li.append(el('div', 'evidence', st.summary));
         steps.append(li);
       }
@@ -2548,7 +3214,14 @@
     if (deciding) {
       if (retry) parts.push(retry);
       const pending = m.criteria.filter(c => c.result === 'pending');
-      if (pending.length) parts.push(criteriaList(m, c => c.result === 'pending'));
+      if (pending.length) {
+        const bar = el('div', 'batch-bar');   // passing several at once is under the list (criteriaList), with their reasons
+        bar.append(button('剩余全部交给 AI 托管做完', 'secondary small', () => act(async () => {
+          await api.setDeferPerson(current.id, true, true);
+          showToast('已交给 AI 托管做完剩余模块，全部做好后统一试看');
+        })));
+        parts.push(bar, criteriaList(m, c => c.result === 'pending'));
+      }
       const passed = m.criteria.filter(c => c.result === 'pass').length;
       if (passed) parts.push(el('div', 'passed-note', '✓ 另外 ' + passed + ' 条已经检查通过'));
       const more = document.createElement('details');
@@ -2566,6 +3239,15 @@
     }
     if (m.done) parts.push(shareBox(m));
     ui.detail.replaceChildren(...parts);
+    if (hadFocus && hadFocus.key) {
+      const next = ui.detail.querySelector('[data-draft-key="' + hadFocus.key + '"]');
+      if (next && !next.hidden) {
+        next.focus();
+        if (typeof hadFocus.start === 'number' && typeof next.setSelectionRange === 'function') {
+          try { next.setSelectionRange(hadFocus.start, hadFocus.end); } catch { /* ignore */ }
+        }
+      }
+    }
   }
 
   // Development details: what the module consists of (as the writing AI reported it, each part with its file and lines; a click
@@ -2599,8 +3281,10 @@
 
   // ---- the code view: read only, line numbers, simple colouring, the part's lines marked; or what changed --------------------
   const code = { view: $('code-view'), part: $('code-part'), file: $('code-file'), body: $('code-body'), error: $('code-error'),
-    tabCode: $('code-tab-code'), tabDiff: $('code-tab-diff'), editor: $('code-editor'), close: $('code-close') };
+    tabCode: $('code-tab-code'), tabDiff: $('code-tab-diff'), editor: $('code-editor'), close: $('code-close'),
+    subbar: $('code-subbar'), files: $('code-files'), stats: $('code-stats'), copy: $('code-copy') };
   let codeOpen = null;
+  let codeMode = 'code';
   const KEYWORDS = new Set(('const let var function return if else for while do switch case break continue new class extends import ' +
     'export from default async await try catch finally throw typeof instanceof in of this null undefined true false def lambda ' +
     'elif pass None True False self with as yield not and or is public private static void int string bool').split(' '));
@@ -2624,22 +3308,63 @@
     return out;
   }
 
+  function diffCounts(diff) {
+    let added = 0, removed = 0;
+    for (const line of String(diff || '').split('\n')) {
+      if (line.startsWith('+') && !line.startsWith('+++')) added++;
+      else if (line.startsWith('-') && !line.startsWith('---')) removed++;
+    }
+    return { added, removed };
+  }
+
+  function renderCodeSubbar(m, activeFile) {
+    if (!code.subbar) return;
+    const entries = [];
+    const seen = new Set();
+    for (const p of (m && m.parts) || []) {
+      if (seen.has(p.file)) continue;
+      seen.add(p.file);
+      entries.push({ file: p.file, part: p });
+    }
+    for (const f of (m && m.files) || []) {
+      if (seen.has(f)) continue;
+      seen.add(f);
+      entries.push({ file: f, part: { name: f.split('/').pop(), file: f, start: 1, end: 0 } });
+    }
+    const counts = codeOpen ? diffCounts(codeOpen.diff) : { added: 0, removed: 0 };
+    const hasStats = counts.added > 0 || counts.removed > 0;
+    show(code.subbar, entries.length > 1 || hasStats);
+    code.files.replaceChildren(...entries.map(entry => {
+      const b = el('button', 'code-file-btn' + (entry.file === activeFile ? ' on' : ''), entry.file.split('/').pop());
+      b.type = 'button';
+      b.title = entry.file;
+      b.addEventListener('click', () => openCode(m, entry.part));
+      return b;
+    }));
+    const stats = [];
+    if (counts.added) stats.push(el('span', 'stat-add', '+' + counts.added));
+    if (counts.removed) stats.push(el('span', 'stat-del', '-' + counts.removed));
+    code.stats.replaceChildren(...stats);
+  }
+
   function renderCode(mode) {
     const v = codeOpen;
+    codeMode = mode;
     code.tabCode.classList.toggle('on', mode === 'code');
     code.tabDiff.classList.toggle('on', mode === 'diff');
     const table = el('div', 'code-lines');
+    const frag = document.createDocumentFragment();
     let mark = null;
     if (mode === 'code') {
       v.text.split('\n').forEach((line, i) => {
         const n = i + 1;
-        const row = el('div', 'code-line' + (n >= v.part.start && n <= v.part.end ? ' marked' : ''));
+        const row = el('div', 'code-line' + (v.part.end >= v.part.start && n >= v.part.start && n <= v.part.end ? ' marked' : ''));
         row.dataset.line = String(n);
         const text = el('span', 'code-text');
         text.append(...colour(line));
         row.append(el('span', 'code-no', String(n)), text);
-        table.append(row);
-        if (n === v.part.start) mark = row;
+        frag.append(row);
+        if (n === v.part.start && v.part.end >= v.part.start) mark = row;
       });
     } else {
       const lines = v.diff ? v.diff.split('\n').filter(l => !/^(diff --git|index |--- |\+\+\+ )/.test(l)) : ['（这个模块没有改动这个文件）'];
@@ -2647,9 +3372,10 @@
         const kind = line.startsWith('+') ? ' added' : line.startsWith('-') ? ' removed' : line.startsWith('@@') ? ' hunk' : '';
         const row = el('div', 'code-line' + kind);
         row.append(el('span', 'code-text', line));
-        table.append(row);
+        frag.append(row);
       }
     }
+    table.append(frag);
     code.body.replaceChildren(table);
     if (mark) mark.scrollIntoView({ block: 'center' });
   }
@@ -2658,14 +3384,16 @@
     glide(code.view, true);
     code.error.textContent = '';
     code.part.textContent = p.name;
-    code.file.textContent = p.file + ' · 第 ' + p.start + '–' + p.end + ' 行';
+    code.file.textContent = p.end >= p.start ? p.file + ' · 第 ' + p.start + '–' + p.end + ' 行' : p.file;
     code.body.replaceChildren(el('div', 'note', '正在读取……'));
     try {
       const v = await api.viewCode(current.id, m.index, p.file);
-      codeOpen = { ...v, part: p, module: m.index };
+      codeOpen = { ...v, part: p, module: m.index, mod: m };
+      renderCodeSubbar(m, p.file);
       renderCode('code');
     } catch (error) {
       codeOpen = null;
+      if (code.subbar) show(code.subbar, false);
       code.body.replaceChildren();
       code.error.textContent = plainError(error);
     }
@@ -2674,6 +3402,18 @@
   code.tabCode.addEventListener('click', () => { if (codeOpen) renderCode('code'); });
   code.tabDiff.addEventListener('click', () => { if (codeOpen) renderCode('diff'); });
   code.close.addEventListener('click', () => { glide(code.view, false); codeOpen = null; });
+  if (code.copy) {
+    code.copy.addEventListener('click', async () => {
+      if (!codeOpen) return;
+      const payload = codeMode === 'diff' ? (codeOpen.diff || '') : (codeOpen.text || '');
+      try {
+        await navigator.clipboard.writeText(payload);
+        showToast(codeMode === 'diff' ? '已复制这次改动的内容' : '已复制代码到剪贴板');
+      } catch {
+        showToast('没能复制到剪贴板');
+      }
+    });
+  }
   code.editor.addEventListener('click', async () => {
     if (!codeOpen) return;
     try { await api.openInEditor(current.id, codeOpen.module, codeOpen.file, codeOpen.part.start); }
@@ -2753,28 +3493,51 @@
     if (current && message.request === current.id && workState && workState.applied) renderWork();
   });
 
-  api.onWorkEvent(async message => {
+  // Single-flight coalesced sync for work events: prevents overlapping IPC + DOM rebuild storms when parallel modules tick rapidly.
+  let workSyncBusy = false;
+  let workSyncQueued = null;
+  async function drainWorkSync() {
+    if (workSyncBusy) return;
+    workSyncBusy = true;
+    try {
+      while (workSyncQueued) {
+        const batch = workSyncQueued;
+        workSyncQueued = null;
+        if (batch.error && current && batch.request === current.id) ui.outlineError.textContent = batch.error;
+        if (current && batch.request === current.id && outlineState && outlineState.approval) {
+          try {
+            workState = await api.workState(current.id);
+            // A module that needs the user is always opened; otherwise only what the user picked in the tree.
+            const needs = workState.modules.find(m => m.state === 'accepting' || m.state === 'failed');
+            if (batch.paused && needs) { selected = needs.index; userChose = false; }
+            else if (!userChose) selected = needs ? needs.index : null;
+            renderOutline();
+          } catch (error) { ui.outlineError.textContent = plainError(error); }
+        }
+        await refreshHeader();
+        if (!current) await loadSideTree();
+        if (batch.reloadProjects) loadProjects();
+      }
+    } finally {
+      workSyncBusy = false;
+    }
+  }
+
+  api.onWorkEvent(message => {
     if (message.kind === 'progress') {
       if (current && message.request === current.id) {
-        ui.workLog.textContent = (ui.workLog.textContent + message.text).slice(-20000);
-        ui.workLog.scrollTop = ui.workLog.scrollHeight;
+        workLogBuffer = (workLogBuffer + message.text).slice(-20000);
+        if (!ui.workLog.hidden && !workLogRaf) workLogRaf = requestAnimationFrame(flushWorkLog);
       }
       return;
     }
-    if (message.kind === 'error' && current && message.request === current.id) ui.outlineError.textContent = message.message;
-    if (current && message.request === current.id && outlineState && outlineState.approval) {
-      try {
-        workState = await api.workState(current.id);
-        // A module that needs the user is always opened; otherwise only what the user picked in the tree.
-        const needs = workState.modules.find(m => m.state === 'accepting' || m.state === 'failed');
-        if (message.kind === 'paused' && needs) { selected = needs.index; userChose = false; }
-        else if (!userChose) selected = needs ? needs.index : null;   // the middle shows the progress and what needs the user; the rest is in the tree
-        renderOutline();
-      } catch (error) { ui.outlineError.textContent = plainError(error); }
-    }
-    await refreshHeader();
-    if (!current) await loadSideTree();
-    if (message.kind !== 'step') loadProjects();
+    const prev = workSyncQueued || { request: message.request, paused: false, reloadProjects: false, error: null };
+    if (message.kind === 'error') prev.error = message.message;
+    if (message.kind === 'paused') prev.paused = true;
+    if (message.kind !== 'step') prev.reloadProjects = true;
+    if (current && message.request === current.id) prev.request = message.request;
+    workSyncQueued = prev;
+    drainWorkSync();
   });
   api.onWorkClosing(() => show(ui.workClosing, true));
   ui.outlineToggle.addEventListener('click', () => { showFullOutline = !showFullOutline; renderOutline(); });
@@ -2790,6 +3553,14 @@
     const o = latest.outline;
     const vague = new Set((latest.vague || []).map(([m, c]) => m + '\u0000' + c));
     const cards = [];
+    const autoSummary = current && !approved ? autopilotNotice.get(current.id) : null;
+    if (autoSummary) {
+      const banner = el('div', 'autopilot-banner');
+      const left = el('div');
+      left.append(el('b', null, '省心托管已打磨好大纲'), document.createTextNode('：' + autoSummary + '。确认无误直接点下方「开工」即可（仍可修改任何一项）。'));
+      banner.append(left);
+      cards.push(banner);
+    }
     cards.push(editingCard === 'goal' ? goalForm(o) : (() => {
       const card = el('div', 'card');
       if (!approved) card.append(editLink(() => { editingCard = 'goal'; renderOutline(); }));
@@ -2805,6 +3576,17 @@
     if (editingCard === 'new') cards.push(moduleForm(o, o.modules.length));
     else if (typeof editingCard === 'number') cards.push(moduleForm(o, editingCard));
     else if (boardPick !== null) cards.push(moduleCard(o, boardPick, approved, vague));
+    const unanswered = o.questions.filter(q => q.answer === null && q.options && q.options.length);
+    if (!approved && unanswered.length >= 2) {
+      const qBar = el('div', 'batch-bar');
+      qBar.append(el('span', 'note', '有 ' + unanswered.length + ' 个问题待选，想省时间可以直接按推荐默认填好：'),
+        button('按推荐选项一键全选', 'secondary small', () => {
+          const next = clone(o);
+          for (const q of next.questions) if (q.answer === null && q.options && q.options.length) q.answer = q.options[0];
+          saveOutline(next);
+        }));
+      cards.push(qBar);
+    }
     o.questions.forEach((q, index) => cards.push(questionCard(o, q, index, approved)));
     const opinions = opinionsCard(latest, critiques, approved);
     if (opinions) cards.push(opinions);
@@ -3302,6 +4084,97 @@
     if (bench.length) await runCritics(bench);
   }
 
+  async function runAutopilotPlan() {
+    if (!current) return;
+    const reqId = current.id;
+    const stillHere = () => Boolean(current && current.id === reqId);
+    const stepsDone = [];
+    ui.outlineError.textContent = '';
+    ui.outlineLog.textContent = '';
+    outlineLogBuffer = '';
+    const markBusy = text => {
+      outlineState = { ...outlineState, running: true };
+      ui.outlineRunningText.textContent = text;
+      renderOutline();
+    };
+    try {
+      // 1. Draft outline
+      markBusy('省心托管（1/4）：正在生成大纲……');
+      const draftRes = await api.runPlanner(reqId, 'draft', '');
+      if (!stillHere()) return;
+      stepsDone.push(draftRes && draftRes.switchedTo ? '自动切至 ' + nameOf(draftRes.switchedTo) + ' 生成大纲' : '生成大纲');
+      await loadOutline();
+      if (!stillHere() || !outlineState || !outlineState.latest || outlineState.approval) return;
+
+      // 2. Cross-AI critique (all other connected AIs, in parallel)
+      // the AIs the user seated on the 点评席; with nobody seated, the one usual second opinion (not every connected AI: quota)
+      const bench = autoCritics(outlineState.planner);
+      const critics = bench.length ? bench : [outlineState.reviewer].filter(id => id && id !== outlineState.planner);
+      if (critics.length) {
+        markBusy('省心托管（2/4）：正在请 ' + critics.map(nameOf).join('、') + ' 交叉挑毛病……');
+        await Promise.allSettled(critics.map(id => api.runPlanner(reqId, 'critique', '', id)));
+        if (!stillHere()) return;
+        await loadOutline();
+        if (!stillHere() || !outlineState || !outlineState.latest || outlineState.approval) return;
+      }
+
+      // 3. Auto-adopt all suggestions & fix vague criteria in one revision pass
+      const latestCritiques = (outlineState.critiques || []).filter(c => c.version === outlineState.latest.version);
+      const suggestions = [];
+      for (const c of latestCritiques) for (const sg of c.suggestions || []) suggestions.push(suggestionWords(sg));
+      const vagueCount = (outlineState.latest.vague || []).length;
+      if (suggestions.length || vagueCount) {
+        markBusy('省心托管（3/4）：正在自动采纳建议并打磨大纲……');
+        const noteLines = [];
+        if (suggestions.length) {
+          noteLines.push('请按下面这些采纳的建议修改大纲：', ...suggestions.map((w, i) => (i + 1) + '. ' + w));
+        }
+        if (vagueCount) {
+          noteLines.push('另外：请把不好检查的模糊验收标准改写成具体、能用 auto 自动测试检查的标准，减少开发途中打断用户。');
+        }
+        const revRes = await api.runPlanner(reqId, 'revise', noteLines.join('\n'));
+        if (!stillHere()) return;
+        stepsDone.push(suggestions.length ? '自动采纳 ' + suggestions.length + ' 条建议修订' : '细化模糊验收标准');
+        if (revRes && revRes.switchedTo) stepsDone.push('切至 ' + nameOf(revRes.switchedTo));
+        await loadOutline();
+        if (!stillHere() || !outlineState || !outlineState.latest || outlineState.approval) return;
+      }
+
+      // 4. Auto-refine big-project areas in parallel
+      const o = outlineState.latest.outline;
+      const areas = scaleAdvice(o).length ? (o.scale && o.scale.areas || []) : [];
+      const refined = (o.scale && o.scale.refined) || [];
+      const todoAreas = areas.filter(a => !refined.includes(a.name)).map(a => a.name);
+      if (todoAreas.length) {
+        markBusy('省心托管（4/4）：正在请 ' + todoAreas.join('、') + ' 负责人细化设计……');
+        await Promise.allSettled(todoAreas.map(name => api.runPlanner(reqId, 'refine', '', name)));
+        if (!stillHere()) return;
+        stepsDone.push('细化 ' + todoAreas.join('、') + ' 设计');
+        await loadOutline();
+        if (!stillHere() || !outlineState || !outlineState.latest || outlineState.approval) return;
+      }
+
+      // 5. Auto-fill any remaining unanswered questions with the first (recommended) option so user can approve in 1 click
+      const finalOutline = outlineState.latest.outline;
+      const openQs = (finalOutline.questions || []).filter(q => q.answer === null && q.options && q.options.length);
+      if (openQs.length) {
+        const next = clone(finalOutline);
+        for (const q of next.questions) if (q.answer === null && q.options && q.options.length) q.answer = q.options[0];
+        await api.editOutline(reqId, next);
+        if (!stillHere()) return;
+        stepsDone.push('按推荐预填 ' + openQs.length + ' 个默认项');
+        await loadOutline();
+      }
+      autopilotNotice.set(reqId, stepsDone.join(' → '));
+      renderOutline();
+      showToast('省心托管已打磨好大纲，确认无误点「开工」即可');
+    } catch (error) {
+      if (error && /已取消/.test(plainError(error))) { await loadOutline(); return; }
+      await loadOutline();
+      showTrouble(ui.outlineError, plainError(error), plannerHelp('draft'));
+    }
+  }
+
   // What "帮我解决" may do when planning failed: try again, or let another connected AI plan (when the planner's quota is used up).
   function plannerHelp(kind) {
     const request = current.id;
@@ -3317,18 +4190,21 @@
 
   api.onPlannerProgress(({ request, text }) => {
     if (!current || request !== current.id) return;
-    ui.outlineLog.textContent = (ui.outlineLog.textContent + text).slice(-20000);
-    ui.outlineLog.scrollTop = ui.outlineLog.scrollHeight;
+    outlineLogBuffer = (outlineLogBuffer + text).slice(-20000);
+    if (!ui.outlineLog.hidden && !outlineLogRaf) outlineLogRaf = requestAnimationFrame(flushOutlineLog);
   });
-  ui.outlineStart.addEventListener('click', () => plannerConnected(outlineState) ? runPlanner('draft') : openHelpers());
+  ui.outlineStart.addEventListener('click', () => !plannerConnected(outlineState) ? openHelpers()
+    : state.autopilot ? runAutopilotPlan() : runPlanner('draft'));
   ui.outlineRevise.addEventListener('click', () => runPlanner('revise'));
   ui.outlineCritique.addEventListener('click', () => runCritics(defaultCritics()));
   ui.criticChange.addEventListener('click', () => { pickingCritics = true; renderOutline(); });
   ui.outlineCancel.addEventListener('click', () => api.cancelPlanner(current.id));
   ui.outlineLogToggle.addEventListener('click', () => {
     ui.outlineLog.hidden = !ui.outlineLog.hidden;
+    if (!ui.outlineLog.hidden) flushOutlineLog();
     ui.outlineLogToggle.textContent = ui.outlineLog.hidden ? '查看过程' : '收起过程';
   });
+  ui.outlineNote.addEventListener('input', () => autoGrow(ui.outlineNote, 160));
   ui.outlineApprove.addEventListener('click', async () => {
     ui.outlineError.textContent = '';
     try {
@@ -3340,9 +4216,12 @@
     await refreshHeader();
   });
   ui.outlineBack.addEventListener('click', async () => {
+    openOutlineSeq++;
+    if (elapsedTimer) { clearInterval(elapsedTimer); elapsedTimer = null; }
     current = null;
     renderMain();
-    await refresh();
+    await afterMotion(ui.outline, 220);
+    if (!current) await refresh();
   });
 
   // ---- the first-use guide: three steps on the welcome page ---------------------------------------------------------------------
@@ -3369,7 +4248,7 @@
   }
   ui.guideAiGo.addEventListener('click', openHelpers);
   ui.guideSkip.addEventListener('click', () => { finishGuide(); renderMain(); refresh(); });
-  ui.guideInput.addEventListener('input', () => { ui.guideSend.disabled = !ui.guideInput.value.trim(); ui.guideError.textContent = ''; });
+  ui.guideInput.addEventListener('input', () => { ui.guideSend.disabled = !ui.guideInput.value.trim(); ui.guideError.textContent = ''; autoGrow(ui.guideInput, 180); });
   ui.guideInput.addEventListener('keydown', event => {
     if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) { event.preventDefault(); ui.guideForm.requestSubmit(); }
   });
@@ -3401,7 +4280,9 @@
     const item = sent && requestsById.get(sent.id);
     if (!item || !state.providers.some(p => p.chosen && p.ready)) return;
     await openOutline(item);
-    if (outlineState && outlineState.planner && !outlineState.latest && !outlineState.running) await runPlanner('draft');
+    if (outlineState && outlineState.planner && !outlineState.latest && !outlineState.running) {
+      await (state.autopilot ? runAutopilotPlan() : runPlanner('draft'));
+    }
   });
 
   // ---- when something goes wrong: one plain sentence and a "帮我解决" button (friendly.js says what it is and what the button does) --
@@ -3692,7 +4573,7 @@
   ui.choose.addEventListener('click', chooseProject);
   ui.projectsChoose.addEventListener('click', chooseProject);
 
-  ui.input.addEventListener('input', () => { ui.send.disabled = !ui.input.value.trim(); ui.error.textContent = ''; });
+  ui.input.addEventListener('input', () => { ui.send.disabled = !ui.input.value.trim(); ui.error.textContent = ''; autoGrow(ui.input, 220); });
   ui.input.addEventListener('keydown', event => {
     if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) { event.preventDefault(); ui.composer.requestSubmit(); }
   });
@@ -3701,13 +4582,23 @@
     const text = ui.input.value;
     if (!text.trim()) return;
     ui.send.disabled = true;
+    let sent = null;
     try {
-      await api.submitRequest(text);
+      sent = await api.submitRequest(text);
       ui.input.value = '';
+      ui.input.style.height = '';
       await refresh();
     } catch (error) {
       ui.error.textContent = plainError(error);
       ui.send.disabled = false;
+      return;
+    }
+    if (state.autopilot && sent && state.providers.some(p => p.chosen && p.ready)) {
+      const item = requestsById.get(sent.id);
+      if (item) {
+        await openOutline(item);
+        if (outlineState && outlineState.planner && !outlineState.latest && !outlineState.running) await runAutopilotPlan();
+      }
     }
   });
 
