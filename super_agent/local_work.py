@@ -1090,12 +1090,21 @@ class WorkLedger:
     def summary(self, request_id):
         """{done, total, finished, applied, finished_at, applied_at} for the conversation list and the finished projects (None when the
         work never started)."""
-        plan = self.db.execute('SELECT finished_at, applied_at FROM work_plans WHERE request_id=?', (request_id,)).fetchone()
-        if plan is None:
-            return None
-        rows = self.db.execute('SELECT state FROM work_modules WHERE request_id=?', (request_id,)).fetchall()
-        return {'done': sum(r['state'] == 'done' for r in rows), 'total': len(rows), 'finished': plan['finished_at'] is not None,
-                'applied': plan['applied_at'] is not None, 'finished_at': plan['finished_at'], 'applied_at': plan['applied_at']}
+        return self.summaries([request_id]).get(request_id)
+
+    def summaries(self, request_ids):
+        """summary() of several requests in one query (the request list); a request has no entry until its work starts."""
+        if not request_ids:
+            return {}
+        rows = self.db.execute('''
+            SELECT p.request_id, p.finished_at, p.applied_at, COUNT(m.idx) AS total,
+                   COUNT(CASE WHEN m.state = 'done' THEN 1 END) AS done
+            FROM work_plans p LEFT JOIN work_modules m ON m.request_id = p.request_id
+            WHERE p.request_id IN (SELECT value FROM json_each(?))
+            GROUP BY p.request_id''', (json.dumps(request_ids),))
+        return {r['request_id']: {'done': r['done'], 'total': r['total'], 'finished': r['finished_at'] is not None,
+                                  'applied': r['applied_at'] is not None, 'finished_at': r['finished_at'], 'applied_at': r['applied_at']}
+                for r in rows}
 
     def state(self, request_id, *, now=None):
         """Everything the page shows for the tree and the module details. None when the work never started."""

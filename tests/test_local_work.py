@@ -697,9 +697,18 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(error, {'message': '不支持的操作'})
         done, _ = self.call('work.finish', request=rid, step=begun['step'], outcome='ok', output=result(), commit=COMMIT)
         self.assertEqual(done['outcome'], 'ok')
+        draft, _ = self.call('request.submit', text='另一份大纲')
+        self.call('outline.edit', request=draft['id'], outline=OUTLINE)
+        pending, _ = self.call('request.submit', text='只登记')
         listed, _ = self.call('request.list')
+        self.assertEqual([row['id'] for row in listed], [rid, draft['id'], pending['id']])
+        self.assertEqual([row['outline'] for row in listed], [{'versions': 1, 'approved': True},
+                                                               {'versions': 1, 'approved': False},
+                                                               {'versions': 0, 'approved': False}])
         self.assertEqual(listed[0]['work'], {'done': 0, 'total': 2, 'finished': False, 'applied': False,
                                              'finished_at': None, 'applied_at': None})
+        self.assertIsNone(listed[1]['work'])
+        self.assertIsNone(listed[2]['work'])
         stopped, _ = self.call('work.stop', request=rid)
         self.assertEqual(stopped, {'stopped': True, 'running': False})
         self.assertEqual(self.call('work.next', request=rid)[0], {'action': 'stopped'})
