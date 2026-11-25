@@ -2710,7 +2710,7 @@
 
   // ---- the work: tree, status, module details (super_agent/local_work.py) --------------------------------------------------------
   const STEP_WORDS = {
-    write: { ok: '写好了', failed: '没完成', stopped: '停下了，这一步的改动没有保留', null: '正在写……' },
+    write: { ok: '写好了', changes: '没过自动检查，退回修改', failed: '没完成', stopped: '停下了，这一步的改动没有保留', null: '正在写……' },
     review: { ok: '检查通过', changes: '发现问题，退回修改', recheck: '前后说法不一，请它再核对一遍', failed: '没完成', stopped: '停下了', null: '正在检查……' },
   };
 

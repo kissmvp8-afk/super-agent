@@ -131,7 +131,9 @@ async function run({ cwd, files = [], env = process.env, platform = process.plat
       }
     } else if (JS_EXT.test(rel)) {
       checkedFiles += 1;
-      const r = await runCmd(node, ['--check', full], { cwd, env, timeout: SYNTAX_TIMEOUT_MS });
+      // In the app, process.execPath is the app itself: without ELECTRON_RUN_AS_NODE it would start another copy of the app
+      // instead of checking the file (plain Node ignores the variable).
+      const r = await runCmd(node, ['--check', full], { cwd, env: { ...env, ELECTRON_RUN_AS_NODE: '1' }, timeout: SYNTAX_TIMEOUT_MS });
       if (!r.ok && !r.missing) {
         problems.push('脚本 ' + rel + ' 有语法错误：' + shortError(r.stderr || r.stdout));
       }
