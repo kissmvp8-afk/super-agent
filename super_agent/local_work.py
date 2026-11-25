@@ -202,8 +202,9 @@ def check_prompt(request_text, outline, idx, chosen, summaries):
     parts.append(_module_section(outline, idx))
     parts.append('这一轮团队已经做了：\n' + (summaries or '（没有说明）'))
     parts.append(_job_prompt_head(outline, idx, chosen, '检查员已经检查过验收标准，现在请你按你的职责再检查一遍。'))
-    parts.append('有要改的写进 problems，verdict 写 changes；没有就写 ok。用大白话，用户不是程序员。只输出一个 JSON 对象，放在下面两行标记之间：'
-                 '\n%s\n%s\n%s' % (CHECK_START, '{"verdict": "ok", "problems": ["要改的问题"]}', CHECK_END))
+    parts.append('有必须修改的事项就写 changes，在 problems 逐条列出。通过时写 ok，problems 必须是空列表。'
+                 '用大白话，用户不是程序员。只输出一个 JSON 对象，放在下面两行标记之间：'
+                 '\n%s\n%s\n%s' % (CHECK_START, '{"verdict": "ok", "problems": []}', CHECK_END))
     return '\n\n'.join(parts)
 
 
@@ -248,12 +249,12 @@ def review_prompt(request_text, outline, idx, summary, files=()):
     if _role_section(outline, idx, 'review'):
         parts.append(_role_section(outline, idx, 'review'))
     parts.append('''请检查：
-1. 这个模块做完了没有，有没有明显的错误或安全问题；有要改的写进 problems，verdict 写 changes；没有就写 ok。
+1. 这个模块做完了没有，有没有明显的错误或安全问题？有必须修改的事项就写 changes，在 problems 逐条列出。通过时写 ok，problems 必须是空列表。
 2. 逐条判断每一条验收标准（index 是编号），result 写 pass（满足）或 fail（不满足），evidence 写证据：看了哪个文件、运行了什么、
    结果如何。写着“截图给你看”或“需要你亲自试”的标准，evidence 写清楚用户该怎么试、应该看到什么。
 3. 用大白话，用户不是程序员。''')
     parts.append('只输出一个 JSON 对象，放在下面两行标记之间：\n%s\n%s\n%s' % (
-        REVIEW_START, '{"verdict": "ok", "problems": ["要改的问题"], "criteria": [{"index": 1, "result": "pass", "evidence": "证据"}]}',
+        REVIEW_START, '{"verdict": "ok", "problems": [], "criteria": [{"index": 1, "result": "pass", "evidence": "证据"}]}',
         REVIEW_END))
     return '\n\n'.join(parts)
 
@@ -460,6 +461,8 @@ class WorkLedger:
                 prompt = act_prompt(request_text, outline, module['idx'], chosen, summaries)
             else:
                 prompt = check_prompt(request_text, outline, module['idx'], chosen, summaries)
+            if kind == 'review' and module['reason']:
+                prompt += '\n\n' + module['reason']
         return {'action': kind, 'step': number, 'module': module['idx'], 'name': module['name'], 'level': module['level'],
                 'round': module['round'], 'provider': job['provider'], 'model': model, 'commit': module['last_commit'],
                 'role': chosen and chosen['name'],
@@ -518,27 +521,38 @@ class WorkLedger:
                 self._close_step(request_id, step_no, 'stopped', '已停下，这一步的改动没有保留', None, now)
                 return self._step_result(request_id, step_no)
             parsed = None
+            failed_auto = []
+            review_note = None
             if outcome == 'ok':
                 try:
                     if begun['kind'] == 'write':
                         if type(commit) is not str or not COMMIT.match(commit):
                             raise WorkError('没能保存这一步的改动')
                         parsed = parse_result(output)
-                    elif begun['role_id'] is None:
-                        parsed = parse_review(output, len(criteria))
                     else:
-                        parsed = parse_check(output)
+                        if begun['role_id'] is None:
+                            parsed = parse_review(output, len(criteria))
+                            failed_auto = ['验收标准 %d 没有满足：%s' % (n, item['evidence'])
+                                           for n, (c, item) in enumerate(zip(criteria, parsed['criteria']), 1)
+                                           if c['check'] == 'auto' and item['result'] == 'fail']
+                        else:
+                            parsed = parse_check(output)
+                        # A failed automatic criterion already goes to the writer. Otherwise let this reviewer resolve its own conflicting report.
+                        if parsed['verdict'] == 'ok' and parsed['problems'] and not failed_auto:
+                            review_note = ('上次报告同时写了通过和待修改项。请在同一版本上逐项复核以下内容，再按检查格式给出结论。\n'
+                                           + '\n'.join('- ' + p for p in parsed['problems']))
+                            outcome = 'failed'
                 except WorkError as error:
                     outcome, message = 'failed', str(error)
             if outcome == 'failed':
-                text = message if isinstance(message, str) and message.strip() else 'AI 没有正常完成'
-                self._close_step(request_id, step_no, 'failed', text[:300], None, now)
+                text = review_note or (message[:300] if isinstance(message, str) and message.strip() else 'AI 没有正常完成')
+                self._close_step(request_id, step_no, 'failed', text, None, now)
                 failures = module['failures'] + 1
                 if failures >= MAX_FAILURES:
                     self._module(request_id, begun['idx'], now, failures=failures, state='failed',
-                                 reason='AI 连续 %d 次没能完成这一步：%s' % (failures, text[:300]))
+                                 reason='AI 连续 %d 次没能完成这一步：%s' % (failures, text))
                 else:
-                    self._module(request_id, begun['idx'], now, failures=failures)
+                    self._module(request_id, begun['idx'], now, failures=failures, reason=review_note)
                 return self._step_result(request_id, step_no)
             if begun['kind'] == 'write':
                 others, _ = outside_folder(outline, begun['idx'], files or [])
@@ -582,8 +596,6 @@ class WorkLedger:
                     self._accepting_or_done(request_id, begun['idx'], now)
                 return self._step_result(request_id, step_no)
             # a review of the module's last written version
-            failed_auto = ['验收标准 %d 没有满足：%s' % (n, item['evidence']) for n, (c, item) in enumerate(zip(criteria, parsed['criteria']), 1)
-                           if c['check'] == 'auto' and item['result'] == 'fail']
             problems = parsed['problems'] + failed_auto
             if parsed['verdict'] == 'changes' or failed_auto:
                 self._close_step(request_id, step_no, 'changes', '\n'.join(problems)[:2000], None, now)

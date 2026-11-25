@@ -102,6 +102,8 @@ function fakeCli(bin, name, version, log, work) {
       while [ "$i" -le "$count" ]; do items="$items{\\"index\\": $i, \\"result\\": \\"pass\\", \\"evidence\\": \\"打开页面，最上面能看到本月总数\\"}"; [ "$i" -lt "$count" ] && items="$items, "; i=$((i+1)); done
       if [ "$n" = "1" ] && [ ! -f '${work}/changed-once' ]; then : > '${work}/changed-once'
         printf '<<<REVIEW_JSON\n{"verdict": "changes", "problems": ["保存以后没有任何提示"], "criteria": [%s]}\nREVIEW_JSON>>>\n' "$items"
+      elif [ "$n" = "2" ] && [ ! -f '${work}/ambiguous-once' ]; then : > '${work}/ambiguous-once'
+        printf '<<<REVIEW_JSON\n{"verdict": "ok", "problems": ["请核对月末最后一笔是否计入"], "criteria": [%s]}\nREVIEW_JSON>>>\n' "$items"
       else printf '<<<REVIEW_JSON\n{"verdict": "ok", "problems": [], "criteria": [%s]}\nREVIEW_JSON>>>\n' "$items"; fi ;;
     *) ${marked('<<<SUGGESTIONS_JSON', SUGGESTIONS, 'SUGGESTIONS_JSON>>>')} ;;
   esac
@@ -474,6 +476,7 @@ read answer
     assert.deepEqual(listFiles(project), ['modules/excel-export/index.txt', 'modules/ledger-entry/config.js', 'modules/ledger-entry/index.txt',
       'modules/monthly-total/index.txt'], 'each module in its own folder');
     const runs = fs.readFileSync(plannerLog, 'utf8');
+    assert.ok(runs.includes('\n- 请核对月末最后一笔是否计入'), 'the reviewer received its unresolved finding on the automatic recheck');
     assert.match(runs, /claude argv: \[--model\] \[sonnet\] \[-p\] \[--permission-mode\] \[acceptEdits\]/, 'normal modules: Sonnet');
     assert.match(runs, /claude argv: \[--model\] \[opus\] \[-p\] \[--permission-mode\] \[acceptEdits\]/, 'modules 2 and 3: Opus, as dispatched');
     assert.equal((runs.match(/claude argv: \[--model\] \[sonnet\] \[-p\] \[--permission-mode\] \[acceptEdits\]/g) || []).length, 4,
