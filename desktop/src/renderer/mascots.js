@@ -3,6 +3,7 @@
 //   ChatGPT (Codex) — a quick little terminal robot with a screen for a face: it types fast, chats away, zooms about.
 //   Gemini (Antigravity) — twins (Gemini is the twins), one blue and one purple, who see and read: one snaps a picture
 //     while the other reads, they hop in turn, high-five, and circle round each other like a constellation.
+//   DeepSeek — a whale; Kimi — a moon child; Grok — an owl; GLM — a panda (see below).
 // Each has a front view (the AI 助手 cards: a calm look, a blink, a wave) and a working routine (the progress tree; Claude
 // is seen from the side there, at its keyboard). Each picture is 24×18 pixels; a routine lasts 12 s and is played frame by
 // frame. It follows the wall clock, so redrawing the page every few seconds never restarts it. With "reduce motion" the
@@ -219,7 +220,169 @@
     },
   };
 
-  const FIGURES = { claude, codex, antigravity: gemini };
+  // ---- four more, so every AI is told apart at a glance (2026-11-25) ------------------------------------------------------
+  //   DeepSeek — a small whale from the deep sea: it types with its fins, blows a spout while it thinks, dives and comes back up.
+  //   Kimi — a moon child with a crescent on its head: it reads a long scroll (a long memory), nods off, and the moon glows.
+  //   Grok — an owl who sees things through: it types, turns its head right round, blinks big eyes, flaps.
+  //   GLM — a panda with a notebook: it writes, nibbles bamboo, rolls over, writes again.
+  // Each is built from its body plus a pose; the same front routine (look, blink, wave) as the others.
+  const kbd = [[16, 15, ['kKkKkKkK', 'KKKKKKKK']]];
+  function figureOf(build) {
+    return pose => draw(build(pose || {}));
+  }
+
+  // DeepSeek: a whale, side on, facing right
+  const whale = figureOf(({ eye = 'open', fin = 'down', dy = 0, spout = 0, extra = [] }) => {
+    const body = ['......BBBBBBB.....', '...BBBBBBBBBBBB...', '.BBBBBBBBBBBBBBBB.', 'BBBBBBBBBBBBBBBBBB', 'BBLLLLLLLLLLLLLLBB',
+      '.BBLLLLLLLLLLLLB..', '...BBBBBBBBBBB....'];
+    const EYE = { open: [[16, 9]], shut: [[15, 9], [16, 9]], happy: [[15, 9], [17, 9]] };
+    const FIN = { down: [[10, 13, ['DD', '.D']]], up: [[10, 10, ['.D', 'DD']]], mid: [[11, 12, ['DDD']]] };
+    const SPOUT = [[], [[14, 4, ['L']], [14, 5, ['L']]], [[13, 2, ['L.L']], [12, 3, ['L.L.L']], [14, 4, ['L']], [14, 5, ['L']]]];
+    return shift([
+      [0, 6, ['D..', 'DD.', '.DD', '..D']],   // the tail's flukes
+      [2, 7, body],
+      ...EYE[eye].map(([x, y]) => [x, y, ['E']]),
+      ...FIN[fin], ...SPOUT[spout],
+    ], 0, dy).concat(extra);
+  });
+  const bubbles = a => (a ? [[21, 4, ['L']], [22, 1, ['L']]] : [[22, 3, ['L']], [20, 0, ['L']]]);
+  const deepseek = {
+    side: {
+      idle: whale(),
+      frames: {
+        typeA: whale({ fin: 'mid', extra: kbd }), typeB: whale({ fin: 'down', extra: kbd }),
+        spout1: whale({ eye: 'shut', spout: 1 }), spout2: whale({ eye: 'shut', spout: 2 }),
+        dive1: whale({ dy: 3, eye: 'happy', extra: bubbles(true) }), dive2: whale({ dy: 4, eye: 'happy', extra: bubbles(false) }),
+        up: whale({ dy: -1, eye: 'happy', fin: 'up' }), blink: whale({ eye: 'shut' }),
+      },
+      timeline: [
+        ...repeat([['typeA', 200], ['typeB', 200]], 10),
+        ...repeat([['spout1', 400], ['spout2', 400]], 3), ['blink', 200],
+        ...repeat([['dive1', 300], ['dive2', 300]], 4), ['up', 400],
+        ...repeat([['typeA', 200], ['typeB', 200]], 5), ['blink', 150], ['typeB', 450],
+      ],
+    },
+    front: {
+      idle: whale(),
+      frames: { ahead: whale(), blink: whale({ eye: 'shut' }), wave1: whale({ eye: 'happy', fin: 'up' }), wave2: whale({ eye: 'happy', fin: 'mid', spout: 1 }) },
+      timeline: frontTimeline,
+    },
+  };
+
+  // Kimi: a round moon child with a crescent on its head
+  const moonKid = figureOf(({ eyes = 'open', arms = 'down', dy = 0, glow = false, extra = [] }) => {
+    const head = ['..BBBBBB..', '.BBBBBBBB.', 'BBWWWWWWBB', 'BWWWWWWWWB', 'BWWWWWWWWB', 'BBWWWWWWBB', '.BBBBBBBB.'];
+    const EY = { open: [[9, 7], [12, 7]], shut: [[8, 8], [9, 8], [12, 8], [13, 8]], happy: [[8, 7], [9, 6], [12, 6], [13, 7]] };
+    const ARMS = { down: [[6, 12, ['D', 'D']], [15, 12, ['D', 'D']]], read: [[6, 11, ['DD']], [14, 11, ['DD']]],
+      up: [[6, 8, ['D', 'D', 'D']], [15, 8, ['D', 'D', 'D']]], wave: [[6, 12, ['D', 'D']], [15, 7, ['D', 'D', 'D', 'D']]] };
+    return shift([
+      [9, 0, glow ? ['.YY', 'YY.', 'YY.', '.YY'] : ['.Y.', 'Y..', 'Y..', '.Y.']],   // the crescent
+      [6, 3, head], ...EY[eyes].map(([x, y]) => [x, y, ['E']]),
+      [7, 10, ['.DDDDDD.', 'DDDDDDDD', 'DDDDDDDD', '.DD..DD.']], ...ARMS[arms],
+    ], 0, dy).concat(extra);
+  });
+  const scroll = n => [[3, 12, ['WWWWWWWWWWWWWWWWWW'.slice(0, 18), 'WkWkkWkWkkWkWkkWkW'.slice(0, 18)]], [3 + n, 14, ['S']]];
+  const zz = a => (a ? [[18, 2, ['SSS', '.S.', 'SSS']]] : [[19, 0, ['SS', 'S.', 'SS']], [17, 4, ['S']]]);
+  const kimi = {
+    side: {
+      idle: moonKid(),
+      frames: {
+        read1: moonKid({ arms: 'read', eyes: 'shut', extra: scroll(2) }), read2: moonKid({ arms: 'read', extra: scroll(8) }),
+        read3: moonKid({ arms: 'read', extra: scroll(14) }),
+        doze1: moonKid({ eyes: 'shut', dy: 1, extra: zz(true) }), doze2: moonKid({ eyes: 'shut', dy: 1, extra: zz(false) }),
+        glow1: moonKid({ eyes: 'happy', arms: 'up', glow: true }), glow2: moonKid({ eyes: 'happy', glow: false }),
+        blink: moonKid({ eyes: 'shut' }),
+      },
+      timeline: [
+        ...repeat([['read1', 350], ['read2', 350], ['read3', 350]], 5), ['blink', 150],
+        ...repeat([['doze1', 500], ['doze2', 500]], 3),
+        ...repeat([['glow1', 300], ['glow2', 300]], 3),
+        ...repeat([['read1', 350], ['read2', 350], ['read3', 350]], 1), ['blink', 150], ['read2', 600],
+      ],
+    },
+    front: {
+      idle: moonKid(),
+      frames: { ahead: moonKid(), blink: moonKid({ eyes: 'shut' }), wave1: moonKid({ eyes: 'happy', arms: 'wave' }), wave2: moonKid({ eyes: 'happy', arms: 'up', glow: true }) },
+      timeline: frontTimeline,
+    },
+  };
+
+  // Grok: an owl, big round eyes, ear tufts
+  const owl = figureOf(({ eyes = 'open', look = 0, wings = 'down', dy = 0, extra = [] }) => {
+    const body = ['B......B', 'BB....BB', 'BBBBBBBB', 'BBBBBBBB', 'BBBBBBBB', 'BBLLLLBB', 'BLLLLLLB', 'BLLLLLLB', 'BBLLLLBB', '.BBBBBB.'];
+    const EYES = {
+      open: [[8, 3, ['WW.WW', 'WE.WE']]], left: [[8, 3, ['WW.WW', 'EW.EW']]], shut: [[8, 3, ['...', 'EE.EE'].map(r => r.padEnd(5, '.'))]],
+      big: [[8, 2, ['WW.WW', 'WE.WE', 'WW.WW']]], back: [[8, 3, ['BB.BB', 'BB.BB']]],
+    };
+    const WINGS = { down: [[6, 5, ['D', 'D', 'D', 'D']], [15, 5, ['D', 'D', 'D', 'D']]], type: [[6, 7, ['DD']], [14, 7, ['DD']]],
+      up: [[4, 3, ['DD', '.D', '.D']], [15, 3, ['DD', 'D.', 'D.']]], flap: [[4, 6, ['DDD']], [15, 6, ['DDD']]] };
+    return shift([
+      [7, 1, body], ...EYES[eyes === 'open' && look ? 'left' : eyes], [11, 5, ['Y']], ...WINGS[wings],
+      [9, 11, ['Y..Y']],
+    ], 0, dy + 3).concat(extra);
+  });
+  const grok = {
+    side: {
+      idle: owl(),
+      frames: {
+        typeA: owl({ wings: 'type', extra: kbd }), typeB: owl({ wings: 'down', extra: kbd }),
+        turn1: owl({ look: 1 }), turn2: owl({ eyes: 'back' }), turn3: owl({ look: 1 }),
+        big: owl({ eyes: 'big' }), blink: owl({ eyes: 'shut' }),
+        flapA: owl({ wings: 'up', dy: -2 }), flapB: owl({ wings: 'flap', dy: -1 }),
+      },
+      timeline: [
+        ...repeat([['typeA', 180], ['typeB', 180]], 10),
+        ['turn1', 400], ['turn2', 600], ['turn3', 400], ['big', 800], ['blink', 200], ['big', 400],
+        ...repeat([['flapA', 200], ['flapB', 200]], 6),
+        ...repeat([['typeA', 180], ['typeB', 180]], 5), ['blink', 200], ['typeB', 1200],
+      ],
+    },
+    front: {
+      idle: owl(),
+      frames: { ahead: owl(), blink: owl({ eyes: 'shut' }), wave1: owl({ eyes: 'big', wings: 'up' }), wave2: owl({ eyes: 'big', wings: 'flap' }) },
+      timeline: frontTimeline,
+    },
+  };
+
+  // GLM: a panda (black and cream, the AI's colour on its notebook and scarf)
+  const panda = figureOf(({ eyes = 'open', arms = 'down', dy = 0, roll = false, extra = [] }) => {
+    if (roll) return [[5, 9, ['..EESSSSEE..', '.SWWWWWWWWS.', 'SWWWWWWWWWWS', 'SWWEWWWWEWWS', '.SWWWWWWWWS.', '..EE....EE..']]].concat(extra);
+    const EY = { open: [[9, 5, ['EE..EE', 'Ew..wE']]], shut: [[9, 5, ['......', 'EE..EE']]], happy: [[9, 5, ['.E..E.', 'E.EE.E'].map(r => r)]] };
+    const ARMS = { down: [[7, 10, ['E', 'E']], [16, 10, ['E', 'E']]], write: [[7, 11, ['EE']], [15, 11, ['EE']]],
+      eat: [[7, 8, ['E', 'E', 'E']], [16, 10, ['E', 'E']]], up: [[7, 7, ['E', 'E', 'E']], [16, 7, ['E', 'E', 'E']]],
+      wave: [[7, 10, ['E', 'E']], [16, 6, ['E', 'E', 'E', 'E']]] };
+    return shift([
+      [7, 2, ['EE......EE', 'EESSSSSSEE', 'SWWWWWWWWS', 'SWWWWWWWWS', 'SWWWWWWWWS', 'SWWWEEWWWS', '.SWWWWWWS.']],
+      ...EY[eyes],
+      [8, 9, ['BBBBBBBB']], [8, 10, ['SWWWWWWS', 'SWWWWWWS', 'SWWWWWWS', '.EE..EE.']], ...ARMS[arms],
+    ], 0, dy).concat(extra);
+  });
+  const notebook = a => [[3, 14, ['BBBBBBB', 'BWWWWWB'.replace(a ? 'WW' : 'xx', 'kW')]], [a ? 6 : 8, 13, ['k']]];
+  const bamboo = a => [[5, a ? 5 : 6, ['g', 'G', 'g', 'G', 'g']], [4, a ? 5 : 6, ['G']]];
+  const glm = {
+    side: {
+      idle: panda(),
+      frames: {
+        writeA: panda({ arms: 'write', extra: notebook(true) }), writeB: panda({ arms: 'write', eyes: 'shut', extra: notebook(false) }),
+        eatA: panda({ arms: 'eat', extra: bamboo(true) }), eatB: panda({ arms: 'eat', eyes: 'happy', extra: bamboo(false) }),
+        roll1: panda({ roll: true }), roll2: panda({ eyes: 'happy', arms: 'up', dy: -1 }),
+        blink: panda({ eyes: 'shut' }),
+      },
+      timeline: [
+        ...repeat([['writeA', 300], ['writeB', 300]], 7),
+        ...repeat([['eatA', 400], ['eatB', 400]], 3), ['blink', 200],
+        ['roll1', 600], ['roll2', 600], ['roll1', 600], ['roll2', 600],
+        ...repeat([['writeA', 300], ['writeB', 300]], 2), ['blink', 200], ['writeA', 1400],
+      ],
+    },
+    front: {
+      idle: panda(),
+      frames: { ahead: panda(), blink: panda({ eyes: 'shut' }), wave1: panda({ eyes: 'happy', arms: 'wave' }), wave2: panda({ eyes: 'happy', arms: 'up' }) },
+      timeline: frontTimeline,
+    },
+  };
+
+  const FIGURES = { claude, codex, antigravity: gemini, deepseek, kimi, grok, glm };
   for (const [id, f] of Object.entries(FIGURES)) {
     for (const view of ['side', 'front']) {
       const total = f[view].timeline.reduce((n, [, ms]) => n + ms, 0);
