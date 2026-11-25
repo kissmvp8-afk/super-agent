@@ -87,6 +87,20 @@ class WorkbenchLearningsBackendTests(unittest.TestCase):
         self.assertIn('无控制台报错', rev['prompt'])
         self._call('work.finish', request=req['id'], step=rev['step'], outcome='ok', output=_review('ok'))
 
+        # Best-of-N arena: while the user has not accepted yet, another version can be adopted; it goes back to the checker
+        prompt_info = self._call('work.prompt', request=req['id'], module=0)
+        self.assertIn('把首页按钮改成圆角蓝色', prompt_info['prompt'])
+        own = handle(self.channel, {'id': 1, 'method': 'work.adopt', 'params': {'folder': str(self.project), 'request': req['id'], 'module': 0,
+                                                                                 'commit': COMMIT_B, 'provider': 'codex'}})
+        self.assertIn('不能检查自己', own['error']['message'], 'the checker never checks a version it wrote')
+        adopted = self._call('work.adopt', request=req['id'], module=0, commit=COMMIT_B, provider='gemini',
+                             summary='方案 B 样式更清晰', files=['index.html'], gate_evidence='自动体检通过')
+        self.assertEqual(adopted['modules'][0]['state'], 'reviewing')
+        self.assertEqual(adopted['modules'][0]['commit'], COMMIT_B)
+        rev = self._call('work.next', request=req['id'])
+        self.assertEqual((rev['action'], rev['provider'], rev['commit']), ('review', 'codex', COMMIT_B))
+        self._call('work.finish', request=req['id'], step=rev['step'], outcome='ok', output=_review('ok'))
+
         # User accepts screenshot criterion -> merges -> applied -> unapplied (rollback)
         self._call('work.decide', request=req['id'], module=0, criterion=2, passed=True)
         merge = self._call('work.next', request=req['id'])
@@ -100,14 +114,10 @@ class WorkbenchLearningsBackendTests(unittest.TestCase):
         unapplied = self._call('work.unapplied', request=req['id'])
         self.assertFalse(unapplied['applied'])
 
-        # Best-of-N arena prompt + adopt transitions module cleanly back to reviewing
-        prompt_info = self._call('work.prompt', request=req['id'], module=0)
-        self.assertIn('把首页按钮改成圆角蓝色', prompt_info['prompt'])
-        adopted = self._call('work.adopt', request=req['id'], module=0, commit=COMMIT_B, provider='codex',
-                             summary='方案 B 样式更清晰', files=['index.html'], gate_evidence='自动体检通过')
-        self.assertEqual(adopted['modules'][0]['state'], 'reviewing')
-        self.assertEqual(adopted['modules'][0]['commit'], COMMIT_B)
-
+        # a delivered module is not swapped for another version
+        late = handle(self.channel, {'id': 1, 'method': 'work.adopt', 'params': {'folder': str(self.project), 'request': req['id'], 'module': 0,
+                                                                                  'commit': COMMIT_A, 'provider': 'gemini'}})
+        self.assertIn('不能换方案', late['error']['message'])
 
 if __name__ == '__main__':
     unittest.main()

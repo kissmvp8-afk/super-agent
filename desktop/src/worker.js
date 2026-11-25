@@ -18,6 +18,7 @@ const { Workspace } = require('./workspace');
 
 const STOPPING_ACTIONS = new Set(['finished', 'stopped', 'wait_person', 'blocked']);
 const IDLE_WAIT_MS = 30 * 1000;   // nothing can begin only because a held-back provider is busy elsewhere: look again at the latest then
+const TRANSIENT_ERROR = /ETIMEDOUT|ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|fetch failed|socket hang up|\b502\b|\b503\b|\b504\b/i;
 
 class Worker {
   // call(method, params): the backend (params carry the request's project folder); run: planner.run; workRoot: where work copies live;
@@ -26,10 +27,10 @@ class Worker {
   // now (a Set or array of ids); helpers(): [{provider, model}] the AIs that may take over a module the checks keep failing (出错先自救).
   constructor({ call, run, workRoot, secretOf, reuse = async () => [], onEvent = () => {}, askAgain = async () => false,
     held = () => [], helpers = () => [], preflight = null, stageRefs = null, placeReviewPreview = null,
-    gotchasFor = null, onModuleVerified = null, workspaceOptions = {} }) {
+    gotchasFor = null, onModuleVerified = null, workspaceOptions = {}, retryDelayMs = 1500 }) {
     Object.assign(this, {
       call, run, workRoot, secretOf, reuse, onEvent, askAgain, held, helpers,
-      preflight, stageRefs, placeReviewPreview, gotchasFor, onModuleVerified, workspaceOptions,
+      preflight, stageRefs, placeReviewPreview, gotchasFor, onModuleVerified, workspaceOptions, retryDelayMs,
     });
     this.actives = new Map();   // request -> {request, folder, controller, stopping, steps: Map(step -> {module, provider, kind}), done}
     this.wakers = new Set();    // loops waiting for any step anywhere to finish
@@ -205,7 +206,7 @@ class Worker {
       if (step.action === 'write') {
         options.cwd = await ws.lane(step.module);
         await ws.laneRefresh(step.module).catch(() => false);   // other modules' merged work, when it merges cleanly
-        ws.shareDeps(folder, options.cwd);
+        await ws.shareDeps(folder, options.cwd, { copy: true });
         before = await ws.laneHead(step.module);
         ws.placeReuse(step.reuse && step.reuse.length ? await this.reuse(step.reuse) : [], options.cwd);   // read-only reference, never recorded
         if (typeof this.stageRefs === 'function') {
@@ -224,7 +225,23 @@ class Worker {
         if (typeof this.placeReviewPreview === 'function') this.placeReviewPreview(request, step.module, snapshot);
         options.cwd = snapshot;
       }
-      const result = await this.run(step.provider, prompt, options);
+      const runWithTransientRetry = async () => {
+        try {
+          return await this.run(step.provider, prompt, options);
+        } catch (error) {
+          const msg = error instanceof Error ? error.message : String(error);
+          if ((error instanceof PlannerError && error.aborted) || active.controller.signal.aborted || !TRANSIENT_ERROR.test(msg)) throw error;
+          if (step.action === 'write') {
+            await ws.laneReset(step.module).catch(() => {});
+            ws.placeReuse(step.reuse && step.reuse.length ? await this.reuse(step.reuse) : [], options.cwd);
+            if (typeof this.stageRefs === 'function') this.stageRefs(request, options.cwd);   // the reset removed the reference images
+          }
+          if (this.retryDelayMs > 0) await new Promise(resolve => setTimeout(resolve, this.retryDelayMs));
+          if (active.controller.signal.aborted) throw error;
+          return this.run(step.provider, prompt, options);
+        }
+      };
+      const result = await runWithTransientRetry();
       if (step.action === 'write') {
         const commit = await ws.laneCommit(step.module, '模块 ' + (step.module + 1) + '：' + step.name + '（第 ' + step.round + ' 轮）');
         const files = (await ws.changesBetween(before, commit)).files.map(f => f.path);   // the ledger checks they stay in the module's folder
@@ -256,4 +273,4 @@ class Worker {
   }
 }
 
-module.exports = { Worker };
+module.exports = { Worker, TRANSIENT_ERROR };

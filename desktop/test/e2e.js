@@ -100,6 +100,7 @@ function fakeCli(bin, name, version, log, work) {
   //          desensitizing a module before it is shared.
   const headless = name === 'claude'
     ? `case " $* " in *" -p "*) ${argv}; input=$(cat); { echo "claude cwd:$(pwd)"; printf '%s\n' "$input"; } >> '${log}'
+  while [ -f '${work}/hold-planner' ]; do sleep 0.05; done
   case " $* " in
     *" acceptEdits "*) n=$(printf '%s\n' "$input" | sed -n 's/^这次只做模块 \\([0-9]*\\)：.*/\\1/p')
       d=$(printf '%s\n' "$input" | sed -n 's/^这个模块的文件夹：\\(modules\\/[a-z0-9-]*\\)\\/$/\\1/p'); mkdir -p "$d"
@@ -438,9 +439,7 @@ read answer
     await teamCard.getByRole('button', { name: '展开' }).waitFor();
     assert.equal(await teamCard.locator('.office').count(), 0);
     await teamCard.getByRole('button', { name: '展开' }).click();
-    await page.locator('.message .plan button', { hasText: '开始规划' }).click();
-    await page.getByText('还没有大纲。点下面的按钮，Claude 会根据你的需求写一份').waitFor();
-    await page.locator('#outline-start').click();
+    await page.locator('.message .plan button', { hasText: '开始规划' }).click();   // one click: the outline page opens and planning starts
     await page.locator('.board-node[data-index="0"]', { hasText: '记一笔账' }).waitFor();
     await page.getByText('大纲 · 第 1 版 · 由 Claude 整理').waitFor();
     // ChatGPT sits on the 点评席: right after the outline is written it is asked for its opinion, without a click
@@ -607,6 +606,8 @@ read answer
     await flock.locator('.bird:not(.active)[data-ai="codex"]', { hasText: '检查' }).waitFor();
     assert.equal(await page.locator('.side-right .bird').count(), 2, 'birds only on the module being worked on');
     assert.equal(await page.locator('.big-progress-bar .seg.working').count(), 1);
+    await page.locator('#work-status .activity-box').waitFor();
+    await page.locator('#work-elapsed').waitFor();
     await shot('7a-birds.png');
     fs.writeFileSync(path.join(work, 'go-2'), '');
     await page.getByText('模块 2「按月看总数」等你验收，请在下面验收。').waitFor();
@@ -657,6 +658,11 @@ read answer
     await page.locator('.code-line.marked').first().waitFor();   // the code is drawn after the file name: wait for it, then count
     assert.equal(await page.locator('.code-line.marked').count(), 1);
     assert.match(await page.locator('.code-line.marked').textContent(), /^1模块 1 做好了$/);
+    await page.locator('#code-stats .stat-add', { hasText: '+1' }).waitFor();
+    await page.locator('#code-files .code-file-btn', { hasText: 'config.js' }).click();
+    await page.locator('#code-file', { hasText: 'modules/ledger-entry/config.js' }).waitFor();
+    await page.locator('#code-files .code-file-btn', { hasText: 'index.txt' }).click();
+    await page.locator('#code-file', { hasText: 'modules/ledger-entry/index.txt · 第 1–1 行' }).waitFor();
     await shot('8b-code.png');
     await page.getByRole('button', { name: '这次改了什么' }).click();
     await page.locator('.code-line.added', { hasText: '+模块 1 做好了' }).waitFor();
@@ -884,6 +890,21 @@ read answer
     await group.getByText('1 条未完成，1 条已完成').waitFor();
     const colors = await page.evaluate(() => [...document.querySelectorAll('.project-item')].map(e => getComputedStyle(e).backgroundColor));
     assert.equal(new Set(colors).size, 2, 'unfinished and finished look different');
+    // Workbench UX: with only a few projects the panel has no search box; the quick switcher opens from the keyboard (Ctrl/Cmd+K)
+    assert.equal(await page.locator('#projects-search').isVisible(), false, 'no search box for a few projects');
+    assert.equal(await page.locator('#palette-button, #theme-button, #projects-filters').count(), 0, 'no extra buttons');
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+K' : 'Control+K');
+    await page.locator('#palette').waitFor();
+    await page.locator('#palette-input').fill('导出 PDF');
+    await page.locator('#palette-list .palette-item', { hasText: '导出 PDF' }).waitFor();
+    await page.keyboard.press('Escape');
+    await page.locator('#palette').waitFor({ state: 'hidden' });
+    await page.locator('#autopilot-button').click();   // off -> on
+    assert.equal(await page.locator('#autopilot-button').getAttribute('aria-pressed'), 'true');
+    assert.equal((await page.evaluate(() => window.superAgent.state())).autopilot, true);
+    await page.locator('#autopilot-button').click();   // on -> off (so step 8c tests manual trouble card)
+    assert.equal(await page.locator('#autopilot-button').getAttribute('aria-pressed'), 'false');
+    assert.equal((await page.evaluate(() => window.superAgent.state())).autopilot, false);
     await shot('9b-finished-projects.png');
     await finishedItem.getByRole('button', { name: '打开项目文件夹' }).click();
     await finishedItem.getByRole('button', { name: '打开做好的文件（工作副本）' }).click();
@@ -904,7 +925,6 @@ read answer
     //     ChatGPT (Codex) is connected, so the button would let it plan instead. The original words are folded away.
     fs.writeFileSync(path.join(work, 'fail-plan'), '');
     await page.locator('.message', { hasText: later }).getByRole('button', { name: '开始规划' }).click();
-    await page.locator('#outline-start').click();
     const trouble = page.locator('#outline-error .trouble');
     await trouble.locator('.trouble-say', { hasText: /^Claude 这段时间的额度用完了/ }).waitFor();
     await trouble.getByText('点了会：换 ChatGPT（Codex） 来做，马上接着做。').waitFor();
@@ -1040,18 +1060,22 @@ read answer
     assert.equal(locked.process, 'undefined');
     assert.ok(locked.opened);
     assert.deepEqual(locked.api, [
-      'addAttachments', 'adoptRole', 'applyWork', 'approveOutline', 'arenaAdopt', 'arenaStart', 'cancelPlanner', 'cancelUpdate', 'checkQuota', 'chooseProject', 'chooseProviders',
-      'clearUpdates', 'closeTerminal', 'continueWork', 'decide', 'detectProviders', 'dismissHabit', 'editOutline', 'exportRole', 'fastStart', 'forgetGotcha', 'forgetPreference',
-      'importTeam', 'input', 'keepRule', 'launchFinished', 'liftThrottle', 'listAttachments', 'listFinished', 'listProjects', 'listRequests', 'listUpdates', 'liveQuota',
-      'onArenaChanged', 'onLaunchChanged', 'onPermitsChanged', 'onPhoneChanged', 'onPhoneRemote', 'onPlannerProgress', 'onPreviewChanged', 'onTerminalData', 'onTerminalExit', 'onTerminalProgress',
-      'onUpdates', 'onWorkClosing', 'onWorkEvent', 'openFinished', 'openInEditor', 'openLink', 'openTerminal', 'outlineState',
-      'permitsList', 'phoneDevices', 'phoneForget', 'phonePair', 'phoneRemote', 'phoneRemoteOpen', 'previewCapture', 'previewLaunch', 'previewStop', 'publicRoles',
-      'removeAttachment', 'removeKey', 'removeOldCopy', 'removeRole', 'removeRule', 'resize', 'restoreThrottle', 'retryModule', 'revokePermit', 'revokeRule', 'rollbackWork', 'runPlanner',
-      'saveKey', 'saveRole', 'setConnected', 'setCritics', 'setPlanRole', 'setRole', 'sharePrepare', 'shareRolePrepare', 'shareRoleUpload',
+      'addAttachments', 'adoptRole', 'applyWork', 'approveOutline', 'arenaAdopt', 'arenaStart', 'cancelPlanner', 'cancelUpdate', 'checkQuota',
+      'chooseProject', 'chooseProviders', 'clearUpdates', 'closeTerminal', 'continueWork', 'decide', 'decideAll', 'detectProviders', 'dismissHabit',
+      'editOutline', 'exportRole', 'fastStart', 'forgetGotcha', 'forgetPreference', 'importTeam', 'input', 'keepRule', 'launchFinished',
+      'liftThrottle', 'listAttachments', 'listFinished', 'listProjects', 'listRequests', 'listUpdates', 'liveQuota', 'onArenaChanged',
+      'onLaunchChanged', 'onNotifyOpen', 'onPermitsChanged', 'onPhoneChanged', 'onPhoneRemote', 'onPlannerProgress', 'onPreviewChanged',
+      'onTerminalData', 'onTerminalExit', 'onTerminalProgress', 'onUpdates', 'onWorkClosing', 'onWorkEvent', 'openFinished', 'openInEditor',
+      'openLink', 'openTerminal', 'outlineState', 'permitsList', 'phoneDevices', 'phoneForget', 'phonePair', 'phoneRemote', 'phoneRemoteOpen',
+      'previewCapture', 'previewLaunch', 'previewStop', 'publicRoles', 'removeAttachment', 'removeKey', 'removeOldCopy', 'removeRole', 'removeRule',
+      'resize', 'restoreThrottle', 'retryModule', 'revokePermit', 'revokeRule', 'rollbackWork', 'runPlanner', 'saveKey', 'saveRole',
+      'sendModuleMessage', 'setAutopilot', 'setConnected', 'setCritics', 'setDeferPerson', 'setPlanRole', 'setRole', 'sharePrepare',
+      'shareRolePrepare', 'shareRoleUpload',
       'shareUpload', 'startUpdates', 'state', 'status', 'stopAllWork', 'stopLaunch', 'stopWork', 'submitRequest', 'switchProject', 'tryFinished', 'tweak',
       'viewCode', 'widenRule', 'workState']);
-    // Verified project gotcha chip automatically learned after module 1's review-fail -> fix pass
-    await page.locator('.gotcha-chip', { hasText: '保存以后没有任何提示' }).waitFor();
+    // Module 1 was sent back once for 保存以后没有任何提示 and then passed: a one-off problem is not learned as a project gotcha
+    // (only one that came back in two rounds is).
+    assert.equal(await page.locator('.gotcha-chip').count(), 0);
     // No call returns a key: the full state the page can see carries none.
     assert.ok(!JSON.stringify(await page.evaluate(() => window.superAgent.state())).includes('sk-e2e'));
     await page.evaluate(() => { location.href = 'https://example.com'; });

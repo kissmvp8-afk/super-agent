@@ -20,6 +20,17 @@
     <div class="spacer"></div>
     <button id="right-toggle" class="chip" aria-controls="side-right" hidden>进度树</button>
     <button id="working-chip" class="chip working" hidden></button>
+    <div class="attention-wrap">
+      <button id="attention-button" class="chip attention" aria-expanded="false" aria-controls="attention-pop" title="跨项目等待你验收或处理的事项" hidden></button>
+      <div id="attention-pop" class="attention-pop" hidden role="dialog" aria-label="待你处理">
+        <div class="attention-head">
+          <span class="tag">待你处理</span>
+          <span id="attention-sub" class="note"></span>
+        </div>
+        <ul id="attention-list" class="attention-list"></ul>
+      </div>
+    </div>
+    <button id="autopilot-button" class="chip compact autopilot" aria-pressed="false" title="省心托管：开启后发需求自动规划打磨、开发零中途打断、出错自动换 AI；删除/越界/付费/密钥红线仍每次问你"><span class="auto-dot" aria-hidden="true">●</span> 省心托管</button>
     <button id="phone-button" class="chip" title="用手机扫一下，就能在手机上发需求、看进度、做决定">用手机连接</button>
     <button id="permits-button" class="chip" title="你批准过什么、软件学到了哪些习惯、哪些操作始终问你">授权记录</button>
     <button id="helpers-button" class="chip">AI 助手 <span id="helpers-dots" class="dots"></span></button>
@@ -32,6 +43,9 @@
       <button id="left-close" class="icon-btn" title="收起项目栏" aria-label="收起项目栏">«</button>
     </div>
     <p class="note side-key"><span class="key-todo">黄色</span>还没做完，<span class="key-done">绿色</span>已完成</p>
+    <div class="projects-tools" hidden>
+      <input id="projects-search" class="projects-search" type="search" placeholder="搜索项目或需求…" aria-label="搜索项目或需求">
+    </div>
     <button id="projects-choose" class="secondary small">＋ 选择其他文件夹…</button>
     <ol id="projects-list" class="projects-list"></ol>
     <p id="projects-empty" class="muted" hidden>还没有项目。点上面的「选择其他文件夹…」选一个文件夹开始。</p>
@@ -265,8 +279,13 @@
           <button id="code-tab-code" class="tab on">代码</button>
           <button id="code-tab-diff" class="tab">这次改了什么</button>
         </div>
+        <button id="code-copy" class="secondary small" title="复制当前显示的全部内容">复制</button>
         <button id="code-editor" class="secondary small">用编辑器打开</button>
         <button id="code-close" class="link">关闭</button>
+      </div>
+      <div id="code-subbar" class="code-subbar" hidden>
+        <div id="code-files" class="code-files" aria-label="本模块改动的文件"></div>
+        <div id="code-stats" class="code-stats"></div>
       </div>
       <p id="code-error" class="error"></p>
       <div id="code-body" class="code-body"></div>
@@ -283,12 +302,30 @@
     </div>
   </div>
 
+  <div id="palette" class="palette" hidden role="dialog" aria-modal="true" aria-label="快速跳转">
+    <div class="palette-panel">
+      <div class="palette-head">
+        <input id="palette-input" class="palette-input" type="search" placeholder="输入项目名、需求、模块或操作…" autocomplete="off" spellcheck="false">
+        <button id="palette-close" class="icon-btn" type="button" aria-label="收起搜索">×</button>
+      </div>
+      <ul id="palette-list" class="palette-list" role="listbox"></ul>
+      <div class="palette-foot">
+        <span>↑↓ 选择</span>
+        <span>Enter 打开</span>
+        <span>Esc 返回</span>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" hidden role="status" aria-live="polite"></div>
+
   <script src="../../node_modules/@xterm/xterm/lib/xterm.js"></script>
   <script src="../../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
   <script src="mascots.js"></script>
   <script src="settle.js"></script>
   <script src="friendly.js"></script>
   <script src="office.js"></script>
+  <script src="activity.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
