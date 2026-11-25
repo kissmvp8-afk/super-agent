@@ -100,6 +100,7 @@ function fakeCli(bin, name, version, log, work) {
   //          desensitizing a module before it is shared.
   const headless = name === 'claude'
     ? `case " $* " in *" -p "*) ${argv}; input=$(cat); { echo "claude cwd:$(pwd)"; printf '%s\n' "$input"; } >> '${log}'
+  while [ -f '${work}/hold-planner' ]; do sleep 0.05; done
   case " $* " in
     *" acceptEdits "*) n=$(printf '%s\n' "$input" | sed -n 's/^这次只做模块 \\([0-9]*\\)：.*/\\1/p')
       d=$(printf '%s\n' "$input" | sed -n 's/^这个模块的文件夹：\\(modules\\/[a-z0-9-]*\\)\\/$/\\1/p'); mkdir -p "$d"
@@ -438,9 +439,7 @@ read answer
     await teamCard.getByRole('button', { name: '展开' }).waitFor();
     assert.equal(await teamCard.locator('.office').count(), 0);
     await teamCard.getByRole('button', { name: '展开' }).click();
-    await page.locator('.message .plan button', { hasText: '开始规划' }).click();
-    await page.getByText('还没有大纲。点下面的按钮，Claude 会根据你的需求写一份').waitFor();
-    await page.locator('#outline-start').click();
+    await page.locator('.message .plan button', { hasText: '开始规划' }).click();   // one click: the outline page opens and planning starts
     await page.locator('.board-node[data-index="0"]', { hasText: '记一笔账' }).waitFor();
     await page.getByText('大纲 · 第 1 版 · 由 Claude 整理').waitFor();
     // ChatGPT sits on the 点评席: right after the outline is written it is asked for its opinion, without a click
@@ -926,7 +925,6 @@ read answer
     //     ChatGPT (Codex) is connected, so the button would let it plan instead. The original words are folded away.
     fs.writeFileSync(path.join(work, 'fail-plan'), '');
     await page.locator('.message', { hasText: later }).getByRole('button', { name: '开始规划' }).click();
-    await page.locator('#outline-start').click();
     const trouble = page.locator('#outline-error .trouble');
     await trouble.locator('.trouble-say', { hasText: /^Claude 这段时间的额度用完了/ }).waitFor();
     await trouble.getByText('点了会：换 ChatGPT（Codex） 来做，马上接着做。').waitFor();

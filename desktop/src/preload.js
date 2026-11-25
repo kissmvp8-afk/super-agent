@@ -77,6 +77,7 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   retryModule: (request, module, note, handoff) => ipcRenderer.invoke('work:retry', String(request), module | 0, String(note || ''), job(handoff)),
   sendModuleMessage: (request, module, text) => ipcRenderer.invoke('work:message', String(request),
     module === null || module === undefined ? null : (module | 0), String(text)),
+  submitFeedback: (request, module, reviewStep, decisions) => ipcRenderer.invoke('work:feedback', request, module, reviewStep, decisions),
   applyWork: request => ipcRenderer.invoke('work:apply', String(request)),
   listFinished: () => ipcRenderer.invoke('finished:list'),
   listProjects: () => ipcRenderer.invoke('projects:list'),

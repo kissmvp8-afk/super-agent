@@ -72,6 +72,7 @@
   let workState = null;
   let applyNote = '';        // after putting the work in the project folder: whether a learned habit let it through, or a habit was just learned
   const PERMIT_LEARN_AFTER = 3;      // the work on the open request (after its outline is approved)
+  const reviewDrafts = new Map();   // reasons typed for several pending criteria of one version, kept across redraws until sent
   let selected = null;       // the module whose details are shown under the tree
   let userChose = false;     // the user clicked a module: stop following the work
   let showFullOutline = false;
@@ -99,7 +100,6 @@
   let projectQuery = '';
   let projectFilter = 'all';
   const SEARCH_FROM = 6;     // more projects than this: the projects panel shows its search box
-  const whyDrafts = new Map();     // 'req|mod|crit' -> { open, value }
   const retryDrafts = new Map();   // 'req|mod' -> { note, handoff }
   const talkDraft = { to: 'all', text: '' };
   let workLogBuffer = '';
@@ -457,10 +457,11 @@
       const o = item.outline || { versions: 0, approved: false };
       const w = item.work;
       const label = w ? (w.applied ? '已完成，已放进项目 ✓' : w.finished ? '已完成 ✓ 查看' : '进度 ' + w.done + ' / ' + w.total)
-        : o.approved ? '大纲已确认（第 ' + o.versions + ' 版）' : o.versions ? '查看大纲（第 ' + o.versions + ' 版）' : '开始规划';
+        : item.planning ? '查看规划进度' : o.approved ? '大纲已确认（第 ' + o.versions + ' 版）'
+        : o.versions ? '查看大纲（第 ' + o.versions + ' 版）' : '开始规划';
       const planRow = el('div', 'plan');
       const button = el('button', (o.versions ? 'secondary small' : 'primary small') + (w && w.finished ? ' finished' : ''), label);
-      button.addEventListener('click', () => openOutline(item));
+      button.addEventListener('click', () => openOutline(item, !item.planning && !w && !o.versions && !o.approved));
       planRow.append(button);
       li.append(el('div', 'text', item.text), el('div', 'state', item.plain), planRow);
       return li;
@@ -2443,9 +2444,10 @@
   const CHECKS = { auto: '自动检查', screenshot: '截图给你看', person: '需要你亲自试' };
 
   let openOutlineSeq = 0;
-  async function openOutline(item) {
+  async function openOutline(item, startDraft = false) {
     const seq = ++openOutlineSeq;
     current = item;
+    outlineState = null;
     editingCard = null;
     workState = null;
     selected = null;
@@ -2459,33 +2461,40 @@
     ui.outlineRequest.textContent = item.text;
     ui.outlineError.textContent = '';
     ui.outlineLog.textContent = '';
-    try {
-      const nextOutline = await api.outlineState(item.id);
-      const nextWork = nextOutline.approval ? await api.workState(item.id) : null;
-      if (seq !== openOutlineSeq || !current || current.id !== item.id) return;
-      outlineState = nextOutline;
-      agentList = outlineState.agents || [];
-      workState = nextWork;
-      renderMain();
-      renderOutline();
-    } catch (error) {
-      if (seq !== openOutlineSeq) return;
-      renderMain();
-      ui.outlineError.textContent = plainError(error);
+    ui.outlineMeta.textContent = '正在读取大纲…';
+    for (const section of [ui.outlineEmpty, ui.outlineRunning, ui.outlineBody, ui.techBox, ui.outlineApproved, ui.work, ui.outlineBar]) {
+      show(section, false);
+    }
+    renderMain();
+    const s = await loadOutline();
+    if (seq !== openOutlineSeq) return;
+    if (startDraft && current === item && s && !s.latest && !s.approval && !s.running && plannerConnected(s)) {
+      await (state.autopilot ? runAutopilotPlan() : runPlanner('draft'));
     }
   }
 
   async function loadOutline() {
-    if (!current) return;
+    const item = current;
+    if (!item) return;
     try {
-      outlineState = await api.outlineState(current.id);
-      agentList = outlineState.agents || [];
-      workState = outlineState.approval ? await api.workState(current.id) : null;
+      const s = await api.outlineState(item.id);
+      const work = s.approval ? await api.workState(item.id) : null;
+      if (current !== item) return;
+      outlineState = s;
+      agentList = s.agents || [];
+      workState = work;
+      renderOutline();
+      return s;
     } catch (error) {
-      ui.outlineError.textContent = plainError(error);
-      return;
+      if (current === item) {
+        if (!outlineState) ui.outlineMeta.textContent = '';
+        ui.outlineError.textContent = plainError(error);
+      }
     }
-    renderOutline();
+  }
+
+  function plannerConnected(s) {
+    return s.agents.some(agent => agent.id === s.planner);
   }
 
   function clone(value) { return JSON.parse(JSON.stringify(value)); }
@@ -2506,10 +2515,10 @@
       ui.outlineRunning.append(wrap);
     } else if (!planningNow && scene) scene.remove();
     show(ui.outlineEmpty, !latest && !s.running);
-    ui.outlineEmptyText.textContent = s.planner
-      ? '还没有大纲。点下面的按钮，' + plannerName + ' 会根据你的需求写一份：拆成模块，写清每个模块“怎么算做好了”。'
-      : '还没有大纲。请先在“AI 助手 → 分工”里安排谁来做规划。';
-    ui.outlineStart.disabled = !s.planner;
+    const connected = plannerConnected(s);
+    ui.outlineEmptyText.textContent = connected ? plannerName + ' 会把你的需求拆成模块，并列出每个模块的验收标准。'
+      : s.planner ? '请先连接负责规划的 ' + plannerName + '。' : '先选择并连接一个负责规划的 AI 助手。';
+    ui.outlineStart.textContent = connected ? '开始规划' : '设置规划助手';
     ui.outlineMeta.textContent = latest
       ? '大纲 · 第 ' + latest.version + ' 版 · ' + (latest.author === 'ai' ? '由 ' + nameOf(latest.provider) + ' 整理' : '你修改的') +
         (approved ? ' · 已确认' : ' · 你可以直接改任何一处')
@@ -3021,7 +3030,32 @@
   let moreOpen = false;
   function criteriaList(m, only) {
     const crit = el('ul', 'crit accept');
-    const reqId = current ? current.id : '';
+    const request = current.id;
+    // Several criteria waiting at once: reasons are collected per criterion and sent back together, in one round for the AI.
+    const pending = m.state === 'accepting' ? m.criteria.filter(c => c.result === 'pending') : [];
+    const batch = pending.length > 1;
+    const step = m.steps.length ? m.steps[m.steps.length - 1].step_no : null;
+    const key = request + '|' + m.index;
+    let draft = reviewDrafts.get(key);
+    if (!pending.length || !draft || draft.step !== step) { reviewDrafts.delete(key); draft = null; }
+    if (pending.length && !draft) reviewDrafts.set(key, draft = { step, notes: new Map() });
+    let footer = null;
+    const sendAll = () => act(async () => {
+      const decisions = pending.filter(c => (draft.notes.get(c.index) || '').trim())
+        .map(c => ({ criterion: c.index, passed: false, reason: draft.notes.get(c.index) }));
+      await api.submitFeedback(request, m.index, step, decisions);
+      reviewDrafts.delete(key);
+    });
+    const refreshFooter = () => {
+      if (!footer) return;
+      const n = [...draft.notes.values()].filter(v => v.trim()).length;
+      footer.replaceChildren(n
+        ? button('一起提交 ' + n + ' 条修改意见', 'primary', sendAll)
+        : button('确认这 ' + pending.length + ' 项都通过', 'secondary', () => act(async () => {
+          await api.submitFeedback(request, m.index, step, pending.map(c => ({ criterion: c.index, passed: true })));
+          reviewDrafts.delete(key);
+        })));
+    };
     for (const c of m.criteria) {
       if (only && !only(c)) continue;
       const li = el('li');
@@ -3035,37 +3069,36 @@
       } else if (c.result === 'pending') {
         li.append(el('span', 'result wait', '等你验收'));
         if (c.evidence) li.append(el('div', 'evidence', '怎么试：' + c.evidence));
-        // 通过 is one click; 不通过 first opens a box for the reason, the second click sends it.
-        const draftKey = reqId + '|' + m.index + '|' + c.index;
-        const saved = whyDrafts.get(draftKey);
+        // 通过 is one click; 不通过 first opens a box for the reason, the second click sends it (with several waiting: all reasons at once).
+        // What is typed stays across redraws (the draft, per version), as does an opened box.
         const why = document.createElement('input');
         why.placeholder = '哪里不行？说一句就好';
         why.maxLength = 500;
-        why.hidden = !(saved && saved.open);
-        why.value = saved ? saved.value : '';
-        why.dataset.draftKey = 'why:' + draftKey;
-        why.addEventListener('input', () => { whyDrafts.set(draftKey, { open: true, value: why.value }); });
+        why.setAttribute('aria-label', '验收标准 ' + c.index + ' 哪里不行');
+        why.dataset.draftKey = 'why:' + key + '|' + c.index;
+        why.value = (draft && draft.notes.get(c.index)) || '';
+        why.hidden = !(draft && draft.notes.has(c.index));
+        if (draft) why.addEventListener('input', () => { draft.notes.set(c.index, why.value); refreshFooter(); });
         const row = el('div', 'decide');
         const no = button('不通过', 'secondary', () => {
-          if (why.hidden) {
-            why.hidden = false;
-            whyDrafts.set(draftKey, { open: true, value: why.value });
-            why.focus();
-            return;
-          }
-          const text = why.value;
-          whyDrafts.delete(draftKey);
-          act(() => api.decide(current.id, m.index, c.index, false, text));
+          if (why.hidden) { why.hidden = false; if (draft) draft.notes.set(c.index, why.value); why.focus(); return; }
+          if (draft && why.value.trim()) sendAll();
+          else act(() => api.decide(request, m.index, c.index, false, why.value));   // says what is missing
         });
         why.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.isComposing) no.click(); });
-        row.append(button('通过', 'primary', () => { whyDrafts.delete(draftKey); act(() => api.decide(current.id, m.index, c.index, true)); }), no, why);
+        row.append(button('通过', 'primary', () => act(() => api.decide(request, m.index, c.index, true))), no, why);
         li.append(row);
       } else {
         li.append(el('span', 'result none', '还没检查'));
       }
       crit.append(li);
     }
-    return crit;
+    if (!batch || !crit.querySelector('.decide')) return crit;
+    const box = el('div', 'crit-box');
+    footer = el('div', 'decide batch');
+    refreshFooter();
+    box.append(crit, footer);
+    return box;
   }
 
   function handoffChoices() {
@@ -3182,10 +3215,7 @@
       if (retry) parts.push(retry);
       const pending = m.criteria.filter(c => c.result === 'pending');
       if (pending.length) {
-        const bar = el('div', 'batch-bar');
-        if (pending.length >= 2) {
-          bar.append(button('本模块全部通过（' + pending.length + ' 条）', 'primary small', () => act(() => api.decideAll(current.id, m.index))));
-        }
+        const bar = el('div', 'batch-bar');   // passing several at once is under the list (criteriaList), with their reasons
         bar.append(button('剩余全部交给 AI 托管做完', 'secondary small', () => act(async () => {
           await api.setDeferPerson(current.id, true, true);
           showToast('已交给 AI 托管做完剩余模块，全部做好后统一试看');
@@ -4029,6 +4059,8 @@
   }
 
   async function runPlanner(kind) {
+    if (!current || !outlineState || outlineState.running) return;
+    const request = current.id;
     ui.outlineError.textContent = '';
     ui.outlineLog.textContent = '';
     outlineState = { ...outlineState, running: true };
@@ -4036,14 +4068,16 @@
       : '正在规划……通常需要一到几分钟。';
     renderOutline();
     try {
-      await api.runPlanner(current.id, kind, kind === 'revise' ? revisionNote() : '');
-      if (kind === 'revise') { ui.outlineNote.value = ''; adopted.clear(); }
+      await api.runPlanner(request, kind, kind === 'revise' ? revisionNote() : '');
+      if (current && current.id === request && kind === 'revise') { ui.outlineNote.value = ''; adopted.clear(); }
     } catch (error) {
+      if (!current || current.id !== request) return;   // the user went on to another request meanwhile
       if (error && /已取消/.test(plainError(error))) { await loadOutline(); return; }
       await loadOutline();
       showTrouble(ui.outlineError, plainError(error), plannerHelp(kind));
       return;
     }
+    if (!current || current.id !== request) return;
     await loadOutline();
     // the 点评席: each new version is looked at right away by the AIs the user seated there
     const bench = (kind === 'draft' || kind === 'revise') ? autoCritics(outlineState.planner) : [];
@@ -4159,7 +4193,8 @@
     outlineLogBuffer = (outlineLogBuffer + text).slice(-20000);
     if (!ui.outlineLog.hidden && !outlineLogRaf) outlineLogRaf = requestAnimationFrame(flushOutlineLog);
   });
-  ui.outlineStart.addEventListener('click', () => (state.autopilot ? runAutopilotPlan() : runPlanner('draft')));
+  ui.outlineStart.addEventListener('click', () => !plannerConnected(outlineState) ? openHelpers()
+    : state.autopilot ? runAutopilotPlan() : runPlanner('draft'));
   ui.outlineRevise.addEventListener('click', () => runPlanner('revise'));
   ui.outlineCritique.addEventListener('click', () => runCritics(defaultCritics()));
   ui.criticChange.addEventListener('click', () => { pickingCritics = true; renderOutline(); });

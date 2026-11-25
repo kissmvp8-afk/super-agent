@@ -573,15 +573,14 @@ class OutlineLedger:
         row = self.db.execute('SELECT version, digest, approved_at FROM outline_approvals WHERE request_id=?', (request_id,)).fetchone()
         return None if row is None else dict(row)
 
-    def summaries(self, request_ids):
-        """Batched {request_id: {versions, approved}} for request listing (two constant queries instead of 2*N)."""
-        wanted = set(request_ids)
-        if not wanted:
-            return {}
-        versions = {r['request_id']: r['versions'] for r in self.db.execute(
-            'SELECT request_id, max(version) AS versions FROM outline_versions GROUP BY request_id')}
-        approved = {r['request_id'] for r in self.db.execute('SELECT request_id FROM outline_approvals')}
-        return {rid: {'versions': versions.get(rid, 0), 'approved': rid in approved} for rid in wanted}
+    def list_statuses(self, request_ids):
+        """Only the version number and approval flag are needed on the conversation page."""
+        rows = self.db.execute('''
+            SELECT requested.value AS id,
+                   (SELECT MAX(version) FROM outline_versions WHERE request_id = requested.value) AS version,
+                   EXISTS(SELECT 1 FROM outline_approvals WHERE request_id = requested.value) AS approved
+            FROM json_each(?) AS requested''', (json.dumps(request_ids),))
+        return {r['id']: {'versions': r['version'] or 0, 'approved': bool(r['approved'])} for r in rows}
 
     def summary(self, request_id):
         """What the page shows: the latest version, how many there are, its second opinion, and the approval."""

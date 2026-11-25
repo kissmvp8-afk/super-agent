@@ -276,7 +276,8 @@ test('backend round trip: work.decide_all and work.defer_person mid-flight hando
     assert.deepEqual(afterM1.modules.map(m => m.state), ['done', 'accepting']);
     const afterDefer = await backend.request('work.defer_person', { folder: project, request: req.id, enabled: true, promote: true });
     assert.equal(afterDefer.defer_person, true);
-    assert.deepEqual(afterDefer.modules.map(m => m.state), ['done', 'done']);
+    // never simply passed: the module waiting for the user is checked again by its checker under the hands-free rules
+    assert.deepEqual(afterDefer.modules.map(m => m.state), ['done', 'reviewing']);
   } finally {
     backend.stop();
     fs.rmSync(tmp, { recursive: true, force: true });

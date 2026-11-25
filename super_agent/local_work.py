@@ -42,7 +42,7 @@ import sqlite3
 import time
 
 from .confined_sqlite import connect as connect_database
-from .outline_plans import (CHECK_WORDS, FOLDER, OutlineError, canonical, extra_step, fingerprint, job as validate_job,
+from .outline_plans import (CHECK_WORDS, FOLDER, MAX_CRITERIA, OutlineError, canonical, extra_step, fingerprint, job as validate_job,
                             module_after, module_extras, module_roles, outline_role, role_task, validate)
 
 WINDOW_SECONDS = 2 * 3600
@@ -1169,27 +1169,45 @@ class WorkLedger:
     def decide(self, request_id, idx, criterion, passed, reason=None, *, now=None):
         """The user's own pass / fail of a "screenshot" or "person" criterion of a module waiting for acceptance. A fail (with the reason)
         sends the module back to write; the last pass makes it done."""
+        decision = {'criterion': criterion, 'passed': passed, 'reason': reason}
+        return self.decide_many(request_id, idx, [decision], review_step=None, now=now)
+
+    def decide_many(self, request_id, idx, decisions, *, review_step, now=None):
+        """Several of the user's decisions on one version at once (all or none are recorded): every 不通过 reason goes back to the writer
+        in a single round; criteria left out stay pending. review_step, when given, must be the module's latest step (no stale version)."""
         now = time.time() if now is None else now
-        if type(passed) is not bool or type(idx) is not int or type(criterion) is not int:
+        if type(idx) is not int or type(decisions) is not list or not 1 <= len(decisions) <= MAX_CRITERIA:
             raise WorkError('不支持的操作')
-        if not passed:
-            if not isinstance(reason, str) or not reason.strip() or len(reason) > 500:
-                raise WorkError('请写一下哪里不行（最多 500 字）')
-            reason = reason.strip()
         with self.db:
             self.db.execute('BEGIN IMMEDIATE')
-            module = self.db.execute('SELECT * FROM work_modules WHERE request_id=? AND idx=?', (request_id, idx)).fetchone()
-            check = self.db.execute('SELECT * FROM work_checks WHERE request_id=? AND idx=? AND criterion=?',
-                                    (request_id, idx, criterion)).fetchone()
-            if module is None or module['state'] != 'accepting' or check is None or check['result'] != 'pending':
+            module = self.db.execute('SELECT state FROM work_modules WHERE request_id=? AND idx=?', (request_id, idx)).fetchone()
+            if module is None or module['state'] != 'accepting':
                 raise WorkError('这一条现在不需要你验收')
-            self.db.execute("UPDATE work_checks SET result=?, decided_by='user', reason=?, decided_at=? WHERE request_id=? AND idx=? AND criterion=?",
-                            ('pass' if passed else 'fail', None if passed else reason, now, request_id, idx, criterion))
-            if not passed:
+            if review_step is not None:
+                latest = self.db.execute('SELECT MAX(step_no) FROM work_steps WHERE request_id=? AND idx=?', (request_id, idx)).fetchone()[0]
+                if type(review_step) is not int or review_step != latest:
+                    raise WorkError('验收版本已更新，请查看本轮结果')
+            problems = []
+            for decision in decisions:
+                if type(decision) is not dict or type(decision.get('criterion')) is not int or type(decision.get('passed')) is not bool:
+                    raise WorkError('不支持的操作')
+                criterion, passed = decision['criterion'], decision['passed']
+                reason = None if passed else decision.get('reason')
+                if not passed:
+                    if not isinstance(reason, str) or not reason.strip() or len(reason) > 500:
+                        raise WorkError('请写一下哪里不行（最多 500 字）')
+                    reason = reason.strip()
+                    problems.append('你验收时说验收标准 %d 不行：%s' % (criterion, reason))
+                changed = self.db.execute("UPDATE work_checks SET result=?, decided_by='user', reason=?, decided_at=? "
+                                          "WHERE request_id=? AND idx=? AND criterion=? AND result='pending'",
+                                          ('pass' if passed else 'fail', reason, now, request_id, idx, criterion))
+                if changed.rowcount != 1:
+                    raise WorkError('这一条现在不需要你验收')
+            if problems:
                 self._module(request_id, idx, now, state='waiting', round=1, failures=0, phase=0,
-                             problems=['你验收时说验收标准 %d 不行：%s' % (criterion, reason)])
-            elif not self.db.execute("SELECT 1 FROM work_checks WHERE request_id=? AND idx=? AND result='pending'", (request_id, idx)).fetchone():
-                self._module(request_id, idx, now, state='done')
+                             problems=problems)
+            else:
+                self._accepting_or_done(request_id, idx, now)
         return self.state(request_id, now=now)
 
     def decide_all(self, request_id, idx=None, *, now=None):
@@ -1325,40 +1343,29 @@ class WorkLedger:
     def summary(self, request_id):
         """{done, total, finished, applied, finished_at, applied_at} for the conversation list and the finished projects (None when the
         work never started)."""
-        plan = self.db.execute('SELECT finished_at, applied_at FROM work_plans WHERE request_id=?', (request_id,)).fetchone()
-        if plan is None:
-            return None
-        rows = self.db.execute('SELECT state FROM work_modules WHERE request_id=?', (request_id,)).fetchall()
-        return {'done': sum(r['state'] == 'done' for r in rows), 'total': len(rows), 'finished': plan['finished_at'] is not None,
-                'applied': plan['applied_at'] is not None, 'finished_at': plan['finished_at'], 'applied_at': plan['applied_at']}
+        return self.summaries([request_id]).get(request_id)
 
     def summaries(self, request_ids):
-        """Batched {request_id: summary} for request.list in two constant queries (exact same shape as summary())."""
+        """summary() of several requests in one query (the request list); a request has no entry until its work starts."""
         if not request_ids:
-            return {}, {}
-        plans = {r['request_id']: r for r in self.db.execute('SELECT request_id, finished_at, applied_at FROM work_plans')}
-        counts = {r['request_id']: r for r in self.db.execute(
-            "SELECT request_id, sum(state='done') AS done, count(*) AS total, "
-            "sum(state='accepting') AS accepting, sum(state='failed') AS failed "
-            "FROM work_modules GROUP BY request_id")}
-        works, attention = {}, {}
-        for rid in request_ids:
-            plan = plans.get(rid)
-            if plan is None:
-                works[rid] = None
-                attention[rid] = {'accepting': 0, 'failed': 0}
-                continue
-            c = counts.get(rid)
-            works[rid] = {
-                'done': int(c['done'] or 0) if c else 0, 'total': int(c['total'] or 0) if c else 0,
-                'finished': plan['finished_at'] is not None, 'applied': plan['applied_at'] is not None,
-                'finished_at': plan['finished_at'], 'applied_at': plan['applied_at'],
-            }
-            attention[rid] = {
-                'accepting': int(c['accepting'] or 0) if c else 0,
-                'failed': int(c['failed'] or 0) if c else 0,
-            }
-        return works, attention
+            return {}
+        rows = self.db.execute('''
+            SELECT p.request_id, p.finished_at, p.applied_at, COUNT(m.idx) AS total,
+                   COUNT(CASE WHEN m.state = 'done' THEN 1 END) AS done
+            FROM work_plans p LEFT JOIN work_modules m ON m.request_id = p.request_id
+            WHERE p.request_id IN (SELECT value FROM json_each(?))
+            GROUP BY p.request_id''', (json.dumps(request_ids),))
+        return {r['request_id']: {'done': r['done'], 'total': r['total'], 'finished': r['finished_at'] is not None,
+                                  'applied': r['applied_at'] is not None, 'finished_at': r['finished_at'], 'applied_at': r['applied_at']}
+                for r in rows}
+
+    def attention(self, request_ids):
+        """{request_id: {accepting, failed}}: how many modules of each request wait for the user (the 待你处理 list), in one query."""
+        rows = self.db.execute('''
+            SELECT request_id, COUNT(CASE WHEN state = 'accepting' THEN 1 END) AS accepting,
+                   COUNT(CASE WHEN state = 'failed' THEN 1 END) AS failed
+            FROM work_modules WHERE request_id IN (SELECT value FROM json_each(?)) GROUP BY request_id''', (json.dumps(request_ids),))
+        return {r['request_id']: {'accepting': r['accepting'], 'failed': r['failed']} for r in rows}
 
     def state(self, request_id, *, now=None):
         """Everything the page shows for the tree and the module details. None when the work never started."""

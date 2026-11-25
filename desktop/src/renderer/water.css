@@ -688,8 +688,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .branch .talk-count { position: absolute; right: 10px; top: 8px; margin: 0; display: inline-block; }
 @media (prefers-reduced-motion: reduce) { .office-plane.message-plane { display: none; } }
 
-/* ===================================================================================================================
-   Workbench comfort, fluidity & collaboration UI (2026-11-25)
+/* ============================================================================================================   Workbench comfort, fluidity & collaboration UI (2026-11-25)
    =================================================================================================================== */
 .drawer { contain: layout style paint; }
 .code-panel { contain: layout style paint; }
@@ -812,3 +811,5 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .defer-pill { display: inline-flex; align-items: center; gap: 6px; margin-left: 8px; padding: 1px 8px; border-radius: var(--r-pill);
   font-size: var(--fs-xs); color: var(--ok); background: color-mix(in srgb, var(--done-bg) 75%, var(--panel)); }
 
+/* several criteria waiting at once: one row under them to send every reason together, or pass them all */
+.decide.batch { justify-content: flex-end; margin-top: 8px; }
