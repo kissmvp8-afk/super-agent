@@ -14,8 +14,9 @@ Methods (all of them record or read; none runs an AI, claims, sends or writes a 
     team.prompt    {text}                                  -> the prompt for the planning AI to split the user's own agent prompts
     team.parse     {output}                                -> its answer as role drafts (plan / write / review / act / check)
     outline.state  {folder, request}                      -> latest outline version, version count, second opinion, approval
-    outline.prompt {folder, request, kind, agents, candidates[, roles, plan_role, note]} -> the prompt for the planning AI (kind:
-                                                     draft, revise, critique); agents: the AIs it may hand modules to; candidates:
+    outline.prompt {folder, request, kind, agents, candidates[, roles, plan_role, note, area]} -> the prompt for the planning AI (kind:
+                                                     draft, revise, critique, refine: one area of a big project designed in
+                                                     more detail by the AI that writes it); agents: the AIs it may hand modules to; candidates:
                                                      modules to reuse; roles: the user's roles it may give modules; plan_role: the
                                                      user's role for planning itself
     outline.store  {folder, request, kind, provider, output, agents, candidates[, roles]} -> parse the AI's answer (checked
@@ -44,7 +45,7 @@ from . import __version__
 from . import local_planner
 from .local_channel import LocalChannel, LocalChannelError
 from .local_work import WorkLedger
-from .outline_plans import MAX_ROLES, OutlineError, OutlineLedger
+from .outline_plans import MAX_ROLES, OutlineError, OutlineLedger, rules as outline_rules
 
 MAX_LINE = 256 * 1024
 MAX_NOTE = 8000      # what the user adds when asking for a revision, with the suggestions they adopted
@@ -142,6 +143,9 @@ def _outline(channel, method, params):
                         'version': latest['version']}
             if kind == 'critique':
                 return {'prompt': local_planner.critique_prompt(request['text'], latest['outline']), 'version': latest['version']}
+            if kind == 'refine':
+                return {'prompt': local_planner.refine_prompt(request['text'], latest['outline'], params.get('area')),
+                        'version': latest['version']}
             raise OutlineError('不支持的操作')
         if method == 'outline.store':
             kind, provider, output = params.get('kind'), params.get('provider'), params.get('output')
@@ -151,8 +155,15 @@ def _outline(channel, method, params):
                 agents, candidates = local_planner.context(params.get('agents'), params.get('candidates'))
                 latest = ledger.version(request['id']) if kind == 'revise' else None
                 offered = _offered(params, latest['outline'] if latest else None)
-                outline = local_planner.check_against(local_planner.parse_outline(output, offered), agents, candidates)
+                outline = local_planner.check_against(local_planner.parse_outline(output, offered, outline_rules(params.get('rules') or [])),
+                                                      agents, candidates)
                 return ledger.add_version(request['id'], outline, author='ai', provider=provider)
+            if kind == 'refine':   # applied to the latest version (another area may have been refined meanwhile)
+                latest = ledger.version(request['id'])
+                if latest is None:
+                    raise OutlineError('还没有大纲')
+                return ledger.add_version(request['id'], local_planner.apply_refine(latest['outline'], params.get('area'), output),
+                                          author='ai', provider=provider)
             if kind == 'critique':
                 version = params.get('version')
                 if type(version) is not int:

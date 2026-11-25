@@ -230,6 +230,18 @@ class TwoLayerTests(unittest.TestCase):
             with self.assertRaises(OutlineError):
                 local_planner.check_against(outline, agents, candidates)
 
+    def test_with_more_than_one_ai_another_one_checks(self):
+        # the planning AI must not hand both writing and checking of a module to one AI (often itself) when others are connected
+        agents, candidates = local_planner.context(AGENTS, CANDIDATES)
+        same = {'write': SONNET_CODEX['write'], 'review': SONNET_CODEX['write']}
+        with self.assertRaisesRegex(OutlineError, '同一家既写又检查模块 2'):
+            local_planner.check_against(validate(dispatched(GOOD, [SONNET_CODEX, same])), agents, candidates)
+        only, _ = local_planner.context([a for a in AGENTS if a['id'] == SONNET_CODEX['write']['provider']], CANDIDATES)
+        local_planner.check_against(validate(dispatched(GOOD, [same, same])), only, candidates)   # one AI: it does both
+        prompt = local_planner.draft_prompt('记账', '/nonexistent', agents, candidates)
+        self.assertIn('review 必须用和 write 不同的一家', prompt)
+        self.assertIn('不要因为\n   你自己是哪一家就都派给它', prompt)
+
     def test_each_module_gets_its_own_folder(self):
         good = dispatched(GOOD)
         self.assertEqual([m['folder'] for m in validate(good)['modules']], ['module-1', 'module-2'])

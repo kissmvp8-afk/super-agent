@@ -30,7 +30,7 @@ import sqlite3
 import time
 
 from .confined_sqlite import connect as connect_database
-from .outline_plans import (CHECK_WORDS, FOLDER, OutlineError, canonical, fingerprint, module_after, module_extras, module_roles, outline_role,
+from .outline_plans import (CHECK_WORDS, FOLDER, OutlineError, canonical, extra_step, fingerprint, module_after, module_extras, module_roles, outline_role, role_task,
                             validate)
 
 WINDOW_SECONDS = 2 * 3600
@@ -133,7 +133,13 @@ def _role_section(outline, idx, kind):
     if chosen is None:
         return None
     return ('这一步按用户定的角色「%s」来做。下面是用户自己写的要求，请遵守；如果它和本说明里的其他要求（只做这个模块、文件夹约定、'
-            '不改文件或汇报格式）冲突，以本说明为准：\n<<<角色要求\n%s\n角色要求>>>' % (chosen['name'], chosen['prompt']))
+            '不改文件或汇报格式）冲突，以本说明为准：\n<<<角色要求\n%s\n角色要求>>>%s' % (chosen['name'], chosen['prompt'], _task(chosen, kind)))
+
+
+def _task(chosen, which):
+    """The part of a role that is this step's, when the role is split among several AIs (\"审核前端\")."""
+    task = role_task(chosen, which)
+    return '\n这个角色由几个 AI 分工，你这一步负责：%s。只做这一项，其余的由同角色的其他 AI 负责。' % task if task else ''
 
 
 def _context(request_text, outline, idx, done=None):
@@ -154,6 +160,8 @@ def _context(request_text, outline, idx, done=None):
         parts.append('备注：' + outline['notes'])
     if outline.get('technical'):
         parts.append('整个项目的技术规则（必须遵守）：\n' + outline['technical'])
+    if outline.get('rules'):   # what the user asked for again and again (desktop/src/habits.js), frozen with the outline
+        parts.append('用户定的团队规矩（每一步都要遵守；如果和本说明里的其他要求冲突，以本说明为准）：\n' + '\n'.join('- ' + r for r in outline['rules']))
     return parts
 
 
@@ -188,7 +196,8 @@ def write_prompt(request_text, outline, idx, problems, done=None):
 
 def _job_prompt_head(outline, idx, chosen, what):
     return ('你是这个开发团队里的「%s」。%s下面是用户为这个岗位写的要求，请照做；如果它和本说明里的其他要求（只做这个模块、文件夹约定、'
-            '不改文件或汇报格式）冲突，以本说明为准：\n<<<角色要求\n%s\n角色要求>>>' % (chosen['name'], what, chosen['prompt']))
+            '不改文件或汇报格式）冲突，以本说明为准：\n<<<角色要求\n%s\n角色要求>>>%s' % (chosen['name'], what, chosen['prompt'],
+                                                                     _task(chosen, extra_step(chosen))))
 
 
 def act_prompt(request_text, outline, idx, chosen, summaries, done=None):
@@ -899,7 +908,7 @@ class WorkLedger:
             for st in steps:   # an extra job's step says which role did it
                 role = outline_role(outline, st.pop('role_id'))
                 st['role'] = role and role['name']
-                st['extra'] = role and role['steps'][0]
+                st['extra'] = role and extra_step(role)
             source = outline['modules'][row['idx']]
             modules.append({
                 'index': row['idx'], 'name': row['name'], 'what': source['what'], 'level': row['level'], 'state': row['state'],
@@ -911,7 +920,7 @@ class WorkLedger:
                 'dispatch': {kind: {'provider': row[kind + '_provider'], 'model': row[kind + '_model']} for kind in ('write', 'review')},
                 'reuse': source['reuse'], 'commit': row['last_commit'],
                 'roles': {kind: (lambda r: r and r['name'])(outline_role(outline, module_roles(source)[kind])) for kind in ('write', 'review')},
-                'extras': [{'name': r['name'], 'kind': r['steps'][0], 'provider': j['provider'], 'model': j['model']}
+                'extras': [{'name': r['name'], 'kind': extra_step(r), 'provider': j['provider'], 'model': j['model']}
                            for r, j in module_extras(outline, row['idx'])],
                 'stage': self._stage(outline, row), 'planned': source['parts'], 'folder': source['folder'],
                 'parts': self._parts(request_id, row['idx']),

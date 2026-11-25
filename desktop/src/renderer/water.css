@@ -184,6 +184,8 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .branch.working .leaf { animation: ripple 2s var(--ease-out) infinite; }
 @keyframes ripple { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--todo-line) 55%, transparent); }
   100% { box-shadow: 0 0 0 9px color-mix(in srgb, var(--todo-line) 0%, transparent); } }
+/* the expert open in the office works in this module */
+.branch.lit { border-color: var(--accent); box-shadow: 0 0 0 3px var(--focus); transition: box-shadow var(--motion-base) var(--ease-flow); }
 .branch.selected { outline: 0; box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 60%, transparent), var(--shadow-2); }
 .legend { color: var(--muted); }
 .key::before { box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 0%, transparent); }
@@ -477,48 +479,208 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .work-team { display: flex; flex-direction: column; gap: 10px; }
 .work-team-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
 .work-team-head .note { font-size: var(--fs-s); }
-.team-legend { display: flex; flex-wrap: wrap; gap: 6px; }
-.team-legend .role-chip { border-radius: var(--r-pill); }
-.chip-mark-plain { font-size: 11px; color: var(--muted); }
 .team-focus-duty { font-size: var(--fs-s); color: var(--ink-soft); animation: rise-in var(--motion-base) var(--ease-flow) both; }
-.work-team-rows { display: flex; flex-direction: column; gap: 10px; }
-.team-row { display: flex; flex-direction: column; gap: 6px; transition: opacity var(--motion-base) var(--ease-flow); }
-.work-team-rows.focusing .team-row:not(.lit) { opacity: .4; }
-.team-row-name { align-self: flex-start; background: none; border: 0; padding: 0; font: inherit; font-size: var(--fs-s); font-weight: 600; color: var(--text); cursor: pointer; }
-.team-row-name:hover { color: var(--accent); }
-.team-chain { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.team-job { display: flex; align-items: center; gap: 8px; padding: 6px 10px 6px 6px; border-radius: var(--r-s); border: 1px solid var(--line); background: var(--panel);
-  transition: box-shadow var(--motion-base) var(--ease-flow), border-color var(--motion-base) var(--ease-flow); }
-.team-job.has-role { border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); }
-.team-job.lit { border-color: var(--accent); box-shadow: 0 0 0 3px var(--focus); }
-.team-job.running { border-color: var(--todo-line); background: var(--todo-bg); }
-.team-face { width: 34px; height: 28px; display: grid; place-items: center; border-radius: var(--r-xs); background: color-mix(in srgb, var(--bird) 12%, var(--panel)); flex-shrink: 0; }
-.team-face svg { width: 30px; height: 24px; }
-.team-job.running .team-face svg { animation: hop 1.8s var(--ease-flow) infinite; }
-.team-job-words { display: flex; flex-direction: column; min-width: 0; }
-.team-job-what { font-size: var(--fs-s); font-weight: 600; }
-.team-job-who, .team-job-calls { font-size: 11px; color: var(--muted); }
-.team-job.running .team-job-calls { color: var(--wait); }
-@media (prefers-reduced-motion: reduce) { .team-card, .team-focus-duty, .team-job.running .team-face svg { animation: none; } }
-.work-team-grid { display: grid; grid-template-columns: minmax(84px, auto) repeat(var(--cols), minmax(0, 1fr)); gap: 6px 8px; align-items: stretch; }
-.grid-step { font-size: var(--fs-xs); color: var(--muted); padding: 0 2px; }
-.grid-step.extra { color: var(--accent); }
-.work-team-grid .team-row-name { align-self: center; text-align: left; font-size: var(--fs-xs); line-height: 1.4; transition: opacity var(--motion-base) var(--ease-flow); }
-.team-cell { display: flex; flex-direction: column; gap: 4px; min-width: 0; transition: opacity var(--motion-base) var(--ease-flow); }
-.work-team-grid.focusing .team-cell:not(.lit), .work-team-grid.focusing .team-row-name:not(.lit) { opacity: .38; }
-.team-cell .team-job { padding: 5px 8px 5px 5px; gap: 6px; min-width: 0; }
-.team-cell .team-face { width: 28px; height: 24px; }
-.team-cell .team-face svg { width: 24px; height: 20px; }
-.team-cell .team-job-what { font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.team-cell .team-job-words { overflow: hidden; }
-.team-cell .team-job-who, .team-cell .team-job-calls { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.team-none { align-self: center; margin: auto; color: var(--off); }
-/* the grid is narrow (the middle column): a job is drawn as its AI's figure beside the role, then the AI and the calls under it */
-.work-team-grid { grid-template-columns: minmax(56px, 92px) repeat(var(--cols), minmax(0, 1fr)); }
-.team-cell .team-job { display: grid; grid-template-columns: 22px minmax(0, 1fr); align-items: center; gap: 2px 6px; padding: 6px 8px; }
-.team-cell .team-job-words { display: contents; }
-.team-cell .team-face { width: 22px; height: 20px; grid-row: 1; }
-.team-cell .team-face svg { width: 20px; height: 16px; }
-.team-cell .team-job-what { grid-row: 1; grid-column: 2; }
-.team-cell .team-job-who, .team-cell .team-job-calls { grid-column: 1 / -1; }
-.team-cell .team-job-what, .team-cell .team-job-who, .team-cell .team-job-calls { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+@media (prefers-reduced-motion: reduce) { .team-card, .team-focus-duty, .branch.lit { animation: none; } }
+
+/* ===================================================================================================================
+   A team that grows (2026-11-24): a wish the user repeats becomes a rule with one click; roles the planning AI made are
+   marked "AI 建" and can be kept; a few common roles to start from.
+   =================================================================================================================== */
+.habit-card { flex-shrink: 0; margin: 0 0 12px; padding: 12px 14px; border-radius: var(--r-l); border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line));
+  background: color-mix(in srgb, var(--accent) 5%, var(--glass-strong)); display: flex; flex-direction: column; gap: 6px;
+  animation: rise-in var(--motion-base) var(--ease-flow) both; }
+.habit-title { font-weight: 600; }
+.habit-said { font-size: var(--fs-s); color: var(--ink-soft); }
+.habit-card input { font: inherit; padding: 7px 10px; border: 1px solid var(--line); border-radius: var(--r-s); background: var(--panel); color: var(--text); }
+.habit-card input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--focus); }
+.habit-card .actions { display: flex; gap: 8px; justify-content: flex-end; }
+.habit-card .error:empty { display: none; }
+.team-rule-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
+.rule-chip { font-size: var(--fs-xs); padding: 3px 10px; border-radius: var(--r-pill); background: color-mix(in srgb, var(--ok) 10%, var(--panel)); color: var(--ink-soft); }
+.team-rules { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
+.rule-row { display: flex; align-items: center; gap: 10px; justify-content: space-between; }
+.starter-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.starter-chip { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 8px 12px; font: inherit; font-size: var(--fs-s); font-weight: 600;
+  text-align: left; color: var(--text); background: var(--panel); border: 1px dashed color-mix(in srgb, var(--accent) 40%, var(--line)); border-radius: var(--r-s);
+  cursor: pointer; transition: transform var(--motion-fast) var(--ease-flow), border-color var(--motion-fast) var(--ease-flow); max-width: 230px; }
+.starter-chip:hover:not(:disabled) { transform: translateY(-1px); border-color: var(--accent); }
+.starter-chip.mine { border-style: solid; color: var(--ok); cursor: default; }
+.starter-what { font-weight: 400; font-size: var(--fs-xs); color: var(--muted); }
+.ai-made { font-size: 11px; padding: 1px 7px; margin-left: 4px; border-radius: var(--r-pill); color: var(--wait); background: color-mix(in srgb, var(--wait) 12%, var(--panel)); }
+.card.grown { display: flex; flex-direction: column; gap: 8px; }
+.grown-role { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: 8px 0; border-top: 1px solid var(--line); }
+.grown-role .who { min-width: 0; flex: 1; display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; }
+.grown-role .name { font-weight: 600; }
+.grown-role .sub { flex-basis: 100%; color: var(--muted); font-size: var(--fs-s); }
+.grown-role .actions { display: flex; gap: 12px; align-items: center; }
+.team-focus-duty .link { margin-left: 6px; }
+@media (prefers-reduced-motion: reduce) { .habit-card { animation: none; } }
+
+/* A role split among several AIs: one line per job, with who does it (custom-roles.js parts) */
+.role-parts { display: flex; flex-direction: column; gap: 4px; margin: 6px 0 2px; }
+.role-part { display: grid; grid-template-columns: 28px auto minmax(0, 1fr) auto; align-items: center; gap: 8px; font-size: var(--fs-xs); }
+.part-face { width: 28px; height: 22px; display: inline-grid; place-items: center; border-radius: var(--r-xs);
+  background: color-mix(in srgb, var(--bird, var(--muted)) 12%, var(--panel)); flex-shrink: 0; }
+.part-face svg, .part-face svg.mascot.pixel { width: 24px; height: 18px; }
+.role-part:not([style]) .part-face { background: var(--soft); }
+.part-task { color: var(--ink-soft); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.part-who { color: var(--muted); white-space: nowrap; }
+.part-who.gap, .member-who.gap { color: var(--wait); }
+.member-who { display: flex; align-items: center; gap: 6px; }
+.member-who .part-face svg, .member-who .part-face svg.mascot.pixel { width: 20px; height: 15px; }
+.member-who .part-face { width: 24px; height: 18px; }
+.team-gap { font-size: var(--fs-xs); color: var(--wait); background: color-mix(in srgb, var(--wait) 8%, var(--panel)); border-radius: var(--r-s); padding: 6px 10px; }
+.part-rows { display: flex; flex-direction: column; gap: 6px; }
+.part-row { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 14em); align-items: center; gap: 8px; }
+.part-row input, .part-row select { min-width: 0; }
+@media (max-width: 560px) {
+  .part-row { grid-template-columns: auto minmax(0, 1fr); }
+  .part-row select { grid-column: 1 / -1; }
+  .role-part { grid-template-columns: 28px auto minmax(0, 1fr); }
+  .role-part .part-who { grid-column: 2 / -1; white-space: normal; }
+}
+
+/* The team card in two layers: ① one AI writes the whole outline (advisers add requirements), ② every module goes down one line */
+.team-layer { font-size: var(--fs-xs); font-weight: 600; color: var(--ink-soft); letter-spacing: .5px; }
+.team-plan, .team-modules { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.team-modules { padding-top: 12px; border-top: 1px solid var(--line); }
+.team-modules .team-map { margin-top: 0; }
+.plan-lead { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: var(--r-s);
+  background: color-mix(in srgb, var(--accent) 7%, var(--panel)); }
+.plan-lead .part-face { width: 34px; height: 28px; }
+.plan-lead .part-face svg, .plan-lead .part-face svg.mascot.pixel { width: 30px; height: 22px; }
+.plan-lead-words { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.plan-lead-title { font-weight: 600; font-size: var(--fs-s); }
+.plan-lead .member-duty { -webkit-line-clamp: 2; }
+.plan-advisers { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; }
+.adviser { font-size: var(--fs-xs); color: var(--ink-soft); padding: 3px 10px; border-radius: var(--r-pill); border: 1px solid var(--line); }
+.adviser b { font-weight: 600; color: var(--text); }
+.team-pick { font-size: var(--fs-xs); }
+
+/* A big project: the outline page suggests designing each area in more detail first */
+.card.scale { display: flex; flex-direction: column; gap: 8px; }
+.scale-why { font-size: var(--fs-s); color: var(--ink-soft); }
+.scale-areas { display: flex; flex-wrap: wrap; gap: 8px; }
+.scale-area { display: flex; align-items: center; gap: 8px; padding: 6px 12px 6px 6px; border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--accent) 6%, var(--panel)); font-size: var(--fs-s); }
+.scale-area .name { font-weight: 600; }
+.scale-area .note { font-size: var(--fs-xs); }
+.scale-area.done { background: color-mix(in srgb, var(--ok) 10%, var(--panel)); }
+.card.scale .actions { gap: 14px; align-items: center; }
+.card.scale .actions .link { margin-right: 14px; }
+
+/* ---- the team as a pixel office (office.js): a room per job; still unless something happens ---- */
+.office { position: relative; display: grid; grid-template-columns: repeat(auto-fit, minmax(136px, 1fr)); gap: 8px; margin-top: 10px; }
+.office-room { position: relative; border-radius: var(--r-s); overflow: hidden; border: 1px solid var(--line); container-type: inline-size;
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--accent) 9%, var(--panel)) 0 22px, transparent 22px),
+    repeating-conic-gradient(color-mix(in srgb, var(--soft) 45%, var(--panel)) 0 25%, var(--panel) 0 50%) 0 22px / 16px 16px; }
+.office-room.extra { border-style: dashed; }
+.office-room-name { height: 22px; line-height: 22px; padding: 0 8px; font-size: var(--fs-xs); font-weight: 600; color: var(--ink-soft); letter-spacing: .5px; }
+.office-room.extra .office-room-name { color: var(--accent); }
+.office-floor { position: relative; display: flex; flex-wrap: wrap; justify-content: center; align-content: center; gap: 4px 10px;
+  min-height: 112px; padding: 8px 6px 6px; row-gap: 12px; }
+.office-fig { display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 2px 4px; border: 0; background: none; font: inherit;
+  color: inherit; cursor: pointer; border-radius: var(--r-xs); transition: background var(--motion-base) var(--ease); }
+.office-fig:hover, .office-fig.picked { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.office-fig:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.office-body { position: relative; display: grid; place-items: end center; width: 46px; height: 36px; }
+.office-body .mascot.pixel { width: 46px; height: 34px; }
+.office-body .bird-pic:not(.mascot) { width: 36px; height: 27px; }
+.office-person { width: 27px; height: 32px; }
+.office-tag { max-width: 84px; font-size: 11px; line-height: 1.3; color: var(--ink-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  padding: 0 5px; border-radius: 3px; background: color-mix(in srgb, var(--panel) 85%, transparent); }
+.office-fig.is-working .office-tag { color: var(--wait); }
+.office-alert { position: absolute; top: -10px; right: 0; width: 14px; height: 14px; border-radius: 3px; display: grid; place-items: center;
+  font-size: 11px; font-weight: 700; color: #fff; background: var(--wait); animation: office-pop 360ms var(--ease-out) 2; }
+.office-red { position: absolute; top: -6px; right: -2px; width: 9px; height: 12px; background: var(--danger); border-radius: 1px;
+  box-shadow: -2px 6px 0 -1px #f1c9a5; transform: rotate(8deg); animation: office-pop 360ms var(--ease-out) 1; }
+@keyframes office-pop { 0% { transform: translateY(3px) scale(.6); opacity: 0; } 60% { transform: translateY(-2px) scale(1.08); opacity: 1; } 100% { transform: none; } }
+.office-desk { display: flex; flex-direction: column; align-items: center; }
+.office-desk-top { width: 62px; height: 8px; margin-top: -16px; border-radius: 2px; background: #a77f5b; box-shadow: 0 2px 0 #8a6a4a; pointer-events: none; order: 0; }
+.office-desk .office-fig { position: relative; z-index: 1; }
+.office-desk .office-tag { position: relative; top: 10px; }
+.office-desk { padding-bottom: 10px; }
+/* the planning room: the experts on both sides of a meeting table, the planning AI walking round them */
+.room-plan .office-floor { flex-direction: column; flex-wrap: nowrap; align-items: center; container-type: size; height: 150px; gap: 2px; }
+.office-seats { display: flex; justify-content: center; gap: 6px; max-width: max(40px, calc(100% - 112px)); min-height: 50px; }
+.office-chair { align-self: flex-end; width: 14px; height: 10px; margin: 0 6px 2px; border-radius: 2px; background: #c9b49a; box-shadow: 0 2px 0 #a7906f; }
+.office-seats.bottom .office-chair { align-self: flex-start; margin-top: 2px; }
+.office-seats.bottom { align-items: flex-start; }
+.office-table { width: max(40px, calc(100% - 112px)); height: 20px; flex-shrink: 0; border-radius: 3px; background: #a77f5b; box-shadow: inset 0 -3px 0 #8a6a4a, 0 2px 0 rgba(0, 0, 0, .12); }
+.office-empty { align-self: flex-end; font-size: 11px; color: var(--muted); }
+.office-walker { position: absolute; left: 0; top: 0; translate: calc(100cqw - 42px) calc(50cqh - 30px); z-index: 2; }
+.office-walker .office-fig { padding: 2px 0; }
+.office-walker.walking { animation: office-walk 16s linear infinite; }
+.office-walker.walking .bird .mascot .frames { opacity: 1; }
+.office-walker.walking .bird .mascot .idle { opacity: 0; }
+@keyframes office-walk {   /* round the table: a pause beside each corner of it, as if asking whoever sits there */
+  0%, 8% { translate: calc(100cqw - 42px) calc(50cqh - 30px); }
+  16%, 26% { translate: calc(100cqw - 42px) 0; }
+  40%, 50% { translate: 2px 0; }
+  58%, 62% { translate: 2px calc(50cqh - 30px); }
+  70%, 80% { translate: 2px calc(100cqh - 56px); }
+  92%, 96% { translate: calc(100cqw - 42px) calc(100cqh - 56px); }
+  100% { translate: calc(100cqw - 42px) calc(50cqh - 30px); }
+}
+.office-plane { position: absolute; left: -14px; top: -11px; width: 28px; height: 22px; z-index: 3; pointer-events: none; filter: drop-shadow(0 2px 2px rgba(60, 45, 30, .18)); }
+.office-plane .plane-w { fill: color-mix(in srgb, var(--accent) 22%, #fff); }
+.office-plane .plane-d { fill: var(--accent); }
+.office-pop { margin-top: 8px; padding: 10px 12px; border-radius: var(--r-s); background: color-mix(in srgb, var(--accent) 6%, var(--panel));
+  display: flex; flex-direction: column; gap: 3px; animation: unfold var(--motion-base) var(--ease) both; }
+.office-pop .office-pop-head { display: flex; align-items: baseline; gap: 10px; }
+.office-pop .name { font-weight: 600; }
+.office-pop .member-duty { -webkit-line-clamp: 4; }
+.office-legend { margin-top: 8px; font-size: var(--fs-xs); color: var(--muted); line-height: 1.6; }
+@media (prefers-reduced-motion: reduce) { .office-walker.walking, .office-alert, .office-red, .office-pop { animation: none; } }
+.running-office { flex-basis: 100%; max-width: 420px; }
+.running-office .office { grid-template-columns: 1fr; margin-top: 6px; }
+/* each room an office with its own name; the job beside it */
+.office-room-name { display: flex; align-items: baseline; gap: 6px; white-space: nowrap; overflow: hidden; }
+.office-room-name b { font-weight: 600; color: var(--text); }
+.office-room-job { font-weight: 400; color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; }
+.office-room.extra .office-room-name b { color: var(--accent); }
+/* a role at its desk: the expert, the AI doing the job beside it */
+.office-body.with-ai { width: 62px; grid-auto-flow: column; place-items: end center; gap: 1px; }
+.office-ai { display: grid; place-items: end center; }
+.office-ai .mascot.pixel { width: 32px; height: 24px; }
+.office-ai .bird-pic:not(.mascot) { width: 28px; height: 21px; }
+.office-desk-top { width: 72px; }
+/* the experts sit on chairs at the planning table */
+.office-seats .office-body::before { content: ''; position: absolute; left: 50%; bottom: 0; width: 34px; height: 12px; translate: -50% 0;
+  border-radius: 3px 3px 1px 1px; background: #c9b49a; box-shadow: inset 0 -3px 0 #a7906f; z-index: -1; }
+.office-seats .office-body { z-index: 0; }
+/* the planning AI's notepad: out only while it stops beside an expert, the pen writing */
+.office-notes { position: absolute; right: -6px; top: 0; width: 16px; height: 16px; opacity: 0;
+  animation: office-notes 16s linear infinite; animation-delay: inherit; }
+.office-notes .note-paper { fill: #f4efe6; }
+.office-notes .note-line { fill: #b8afa3; }
+.office-notes .note-pen-body { fill: var(--accent); }
+.office-notes .note-pen-tip { fill: #4a453f; }
+.office-notes .note-pen { animation: office-pen .5s steps(2, jump-none) infinite alternate; }
+@keyframes office-notes {
+  0%, 16.5% { opacity: 0; } 17.5%, 25.5% { opacity: 1; } 26.5%, 40.5% { opacity: 0; } 41.5%, 49.5% { opacity: 1; } 50.5%, 70.5% { opacity: 0; }
+  71.5%, 79.5% { opacity: 1; } 80.5%, 92.5% { opacity: 0; } 93%, 95.5% { opacity: 1; } 96.5%, 100% { opacity: 0; }
+}
+@keyframes office-pen { from { transform: translate(0, 0); } to { transform: translate(-2px, 2px); } }
+@media (prefers-reduced-motion: reduce) { .office-notes, .office-notes .note-pen { animation: none; } }
+/* a work room: the experts at their desks, the room's AI in the aisle in front (one figure per AI) */
+.office-floor.workroom { container-type: inline-size; padding-bottom: 60px; align-content: flex-start; min-height: 150px; }
+.office-desk.empty { opacity: .7; padding-top: 30px; }
+.office-desk.empty .office-tag { position: relative; top: 10px; }
+.office-aisle { position: absolute; left: 0; right: 0; bottom: 2px; height: 56px; display: flex; gap: 2px; padding: 0 4px; }
+.office-pacer { position: relative; }
+.office-pacer.walking { position: absolute; left: 0; bottom: 0; animation: office-pace 12s linear infinite; }
+.office-pacer .office-notes { animation-name: office-pace-notes; animation-duration: 12s; }
+@keyframes office-pace {   /* along the desks and back, a pause at each end and in the middle, as if asking whoever sits there */
+  0%, 12% { translate: 4px 0; } 30%, 42% { translate: calc(50cqw - 25px) 0; } 60%, 72% { translate: calc(100cqw - 54px) 0; }
+  86%, 92% { translate: calc(50cqw - 25px) 0; } 100% { translate: 4px 0; }
+}
+@keyframes office-pace-notes {
+  0%, 1% { opacity: 0; } 2%, 11% { opacity: 1; } 12.5%, 30.5% { opacity: 0; } 31.5%, 41% { opacity: 1; } 42.5%, 60.5% { opacity: 0; }
+  61.5%, 71% { opacity: 1; } 72.5%, 100% { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) { .office-pacer.walking { animation: none; } }
+.workroom .office-desk-top { width: 56px; }
+.workroom .office-tag { max-width: 66px; }
+.office-floor.workroom { column-gap: 8px; }

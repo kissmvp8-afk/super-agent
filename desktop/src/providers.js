@@ -66,7 +66,8 @@ const ROLES = Object.freeze([
 // score within a few points of each other, so this is a hint, never a rule; the user decides.
 const RANKING = Object.freeze({
   plan: ['claude', 'codex', 'antigravity', 'deepseek', 'glm', 'kimi', 'grok'],
-  write: ['claude', 'codex', 'deepseek', 'grok', 'glm', 'kimi', 'antigravity'],
+  // writing: Gemini 4 Neon (High) through Antigravity first, as the user chose (2026-11-25)
+  write: ['antigravity', 'claude', 'codex', 'deepseek', 'grok', 'glm', 'kimi'],
   review: ['codex', 'claude', 'antigravity', 'grok', 'deepseek', 'glm', 'kimi'],
   ui: ['antigravity', 'claude', 'codex', 'kimi', 'grok', 'deepseek', 'glm'],
 });
@@ -80,6 +81,7 @@ const REASONS = Object.freeze({
     glm: '推理能力强，费用低',
   },
   write: {
+    antigravity: 'Gemini 4 Neon（High）写代码能力强，你定的开发室默认',
     claude: '在近期写代码和做网页的公开排名里都在最前面',
     codex: '写代码的公开排名紧随第一',
     deepseek: '写代码分数接近第一梯队，费用低',
@@ -108,6 +110,10 @@ const MODELS = Object.freeze({
     options: Object.freeze([['sonnet', 'Sonnet（省额度）'], ['opus', 'Opus（质量高）']]) }),
   deepseek: Object.freeze({ normal: 'deepseek/deepseek-v4-flash', hard: 'deepseek/deepseek-v4-pro',
     options: Object.freeze([['deepseek/deepseek-v4-flash', 'V4 Flash（便宜）'], ['deepseek/deepseek-v4-pro', 'V4 Pro（质量高）']]) }),
+  // Antigravity: Gemini 4 Neon at the High thinking level (the level is part of the id; antigravity.google/docs/models, `agy models`);
+  // 难 modules use the Extra level. Neon needs a paid Google plan.
+  antigravity: Object.freeze({ normal: 'gemini-4-neon-high', hard: 'gemini-4-neon-xhigh',
+    options: Object.freeze([['gemini-4-neon-high', 'Gemini 4 Neon High'], ['gemini-4-neon-xhigh', 'Gemini 4 Neon Extra（质量最高）']]) }),
   glm: Object.freeze({ normal: 'zhipuai/glm-5.3-flash', hard: 'zhipuai/glm-5.3',
     options: Object.freeze([['zhipuai/glm-5.3-flash', 'GLM-5.3 Flash（便宜）'], ['zhipuai/glm-5.3', 'GLM-5.3（质量高）']]) }),
 });

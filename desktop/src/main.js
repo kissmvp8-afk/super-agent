@@ -22,6 +22,7 @@ const { Worker } = require('./worker');
 const { key: workKey } = require('./workspace');
 const library = require('./library');
 const customRoles = require('./custom-roles');
+const habits = require('./habits');
 const share = require('./share');
 const { Usage, QUOTA, IN_SESSION } = require('./usage');
 const quota = require('./quota');
@@ -83,6 +84,7 @@ const LIVE_QUOTA_TTL_MS = 5 * 60 * 1000;
 let usage = null;               // how much the app has used each AI (usage.js)
 let localLibrary = null;        // your module library, on this computer only (library.js)
 let catalog = null;             // the public module library, downloaded from GitHub and checked (library.js)
+let habitStore = null;        // the team's rules, grown from what the user keeps asking for (habits.js)
 let roleStore = null;           // the user's own roles (custom-roles.js)
 const shareDrafts = new Map();  // "request/module" -> the desensitized package the user is looking at (share.js)
 const roleDrafts = new Map();   // role id -> the desensitized role the user is looking at before sharing it
@@ -212,7 +214,7 @@ function appState() {
     project: projectInfo(),
     providers: providers.PROVIDERS.map(p => ({
       id: p.id, name: p.name, vendor: p.vendor, account: p.account, method: p.method, vision: p.vision, note: p.note || null, needsNpm: providers.needsNpm(p.id),
-      chosen: available.includes(p.id), ready: ready(p.id),
+      chosen: available.includes(p.id), ready: ready(p.id), strengths: providers.strengths(p.id),
     })),
     roles: providers.ROLES.map(r => ({ id: r.id, name: r.name, provider: settings.roles[r.id] })),
     recommendation: providers.recommend(available),
@@ -221,6 +223,11 @@ function appState() {
     usage: usage ? usage.summary() : {},
     customRoles: roleStore ? roleStore.list() : [],
     planRole: planningRole() ? settings.planRole : null,
+    starters: customRoles.STARTERS.map(r => ({ ...r, mine: Boolean(roleStore && roleStore.list().some(x => x.id === r.id || x.name === r.name)) })),
+    rules: habitStore ? [...habitStore.rules] : [],
+    habit: habitStore ? habitStore.suggestion() : null,
+    teamGaps: teamGaps(),
+    planningNow: [...planning.keys()].filter(k => !k.includes('\u0000') || k.includes('\u0000refine:')).map(k => k.split('\u0000')[0]),
   };
 }
 
@@ -236,8 +243,10 @@ function agents() {
     const models = providers.MODELS[p.id] ? providers.MODELS[p.id].options.map(([model, label]) => ({ model, label }))
       : [{ model: null, label: '默认模型' }];
     for (const r of roleStore ? roleStore.list() : []) {
-      if (r.ai && r.ai.provider === p.id && !models.some(m => m.model === r.ai.model) && models.length < 6) {
-        models.push({ model: r.ai.model, label: r.ai.model === null ? '默认模型' : r.ai.model + '（角色「' + r.name + '」指定）' });
+      for (const fixed of r.steps.map(s => customRoles.roleAi(r, s))) {
+        if (fixed && fixed.provider === p.id && !models.some(m => m.model === fixed.model) && models.length < 6) {
+          models.push({ model: fixed.model, label: fixed.model === null ? '默认模型' : fixed.model + '（角色「' + r.name + '」指定）' });
+        }
       }
     }
     return { id: p.id, name: p.name, strengths: providers.strengths(p.id), models };
@@ -259,10 +268,34 @@ function codexDefaults() {
   return codexSeen.value;
 }
 
-// The roles offered to the planning AI for writing, checking and the extra jobs: those whose fixed AI (if any) is connected now.
+// The roles offered to the planning AI for writing, checking and the extra jobs. A step fixed to an AI that is not connected now is
+// left to the planning AI for this outline (the copy the outline keeps says so); the page shows which (teamGaps).
 function offeredRoles() {
+  return roleStore.list().filter(r => r.steps.some(s => s !== 'plan')).map(r => withConnected(r).role);
+}
+
+// A role as it can be followed now: {role, gaps: [{step, provider}]}, every step whose AI is not connected handed to the app instead.
+function withConnected(r) {
   const have = new Set(agents().map(a => a.id));
-  return roleStore.list().filter(r => r.steps.some(s => s !== 'plan') && (!r.ai || have.has(r.ai.provider)));
+  const gaps = r.steps.map(step => ({ step, fixed: customRoles.roleAi(r, step) })).filter(g => g.fixed && !have.has(g.fixed.provider))
+    .map(g => ({ step: g.step, provider: providers.provider(g.fixed.provider).name }));
+  if (!gaps.length) return { role: r, gaps };
+  const parts = {};
+  for (const step of r.steps) {
+    const fixed = customRoles.roleAi(r, step);
+    parts[step] = { task: customRoles.roleTask(r, step), ai: fixed && have.has(fixed.provider) ? fixed : null };
+  }
+  return { role: customRoles.normalize({ ...r, ai: null, parts }), gaps };
+}
+
+// For the page: the user's roles with a step fixed to an AI that is not connected, said in words.
+function teamGaps() {
+  if (!roleStore) return [];
+  return roleStore.list().map(r => ({ r, gaps: withConnected(r).gaps })).filter(x => x.gaps.length).map(({ r, gaps }) => ({
+    role: r.name, steps: gaps.map(g => g.step),
+    text: '「' + r.name + '」' + gaps.map(g => '“' + (customRoles.roleTask(r, g.step) || customRoles.STEP_WORDS[g.step]) + '”').join('、')
+      + '指定了 ' + [...new Set(gaps.map(g => g.provider))].join('、') + '，还没连上：先由软件安排别的 AI 来做，连上后自动换回来',
+  }));
 }
 
 // The role the user chose for planning, if it still exists and is meant for planning.
@@ -348,7 +381,7 @@ function dispatchWords(outline) {
   };
   const extras = m => ((m.roles && m.roles.extra) || []).map(id => {
     const role = (outline.roles || []).find(r => r.id === id);
-    return role ? '，「' + role.name + '」' + (role.steps[0] === 'act' ? '补充' : '也检查') + '（' + whoWords(m.dispatch.extra[id]) + '）' : '';
+    return role ? '，「' + role.name + '」' + (customRoles.extraStep(role) === 'act' ? '补充' : '也检查') + '（' + whoWords(m.dispatch.extra[id]) + '）' : '';
   }).join('');
   return outline.modules.map((m, i) => '模块 ' + (i + 1) + ' ' + m.name + '：' +
     whoWords(m.dispatch.write) + roleOf(m, 'write') + ' 写，' + whoWords(m.dispatch.review) + roleOf(m, 'review') + ' 检查' + extras(m) +
@@ -560,27 +593,57 @@ function registerActions() {
       agents: agentsShown() };
   });
 
+  // A big project, after the user agreed (the outline page's suggestion): one area (前端, 后端...) designed in more detail by the AI that
+  // writes its first module. Several areas run side by side, each under its own key; each result is a new outline version.
+  async function refineArea(request, area) {
+    if (typeof area !== 'string' || !area || area.length > 20) throw new Error('refused');
+    if (planning.has(request)) throw new Error('这条需求正在规划中，请稍等');
+    const key = request + '\u0000refine:' + area;
+    if (planning.has(key)) throw new Error('「' + area + '」正在细化，请稍等');
+    const state = await backendCall('outline.state', { request });
+    const outline = state && state.latest && state.latest.outline;
+    const part = outline && outline.scale && outline.scale.areas.find(a => a.name === area);
+    const first = part && outline.modules.find(m => m.folder === part.folders[0]);
+    if (!first || !first.dispatch) throw new Error('这部分还没分配由谁来写');
+    let job = first.dispatch.write;
+    if (!agents().some(a => a.id === job.provider)) job = { provider: roleProvider('plan', '做规划'), model: null };   // not connected now
+    const ask = await backendCall('outline.prompt', { request, kind: 'refine', area });
+    const controller = new AbortController();
+    planning.set(key, controller);
+    try {
+      const result = await runAI(job.provider, ask.prompt, {
+        secret: secretOf(job.provider), signal: controller.signal, model: job.model,
+        onProgress: text => send('outline:progress', { request, text: String(text).slice(-4000) }),
+      });
+      return await backendCall('outline.store', { request, kind: 'refine', area, provider: job.provider, output: result.tail });
+    } finally {
+      planning.delete(key);
+    }
+  }
+
   // Planning runs one at a time per request; second opinions ("挑毛病") can be asked of several AIs at once, each under its own key.
   async function runOutline(request, kind, note, who) {
-    if (typeof request !== 'string' || !['draft', 'revise', 'critique'].includes(kind)) throw new Error('refused');
+    if (typeof request !== 'string' || !['draft', 'revise', 'critique', 'refine'].includes(kind)) throw new Error('refused');
+    if (kind === 'refine') return refineArea(request, who);
     const busy = planning.has(request) || [...planning.keys()].some(k => k.startsWith(request + '\u0000'));
     if (kind !== 'critique' && busy) throw new Error('这条需求正在规划中，请稍等');
     if (kind === 'critique' && planning.has(request)) throw new Error('这条需求正在规划中，请稍等');
     if (kind === 'critique' && who !== undefined && who !== null && !agents().some(a => a.id === who)) throw new Error('这个 AI 还没连接');
     const planRole = kind === 'critique' ? null : planningRole();
     let planId, planModel;
-    if (planRole && planRole.ai) {   // the planning role fixes who plans
-      planId = planRole.ai.provider;
-      if (!settings.available.includes(planId) || !ready(planId)) throw new Error('规划角色「' + planRole.name + '」指定了 ' + providers.provider(planId).name + '，请先连接它');
-      planModel = planRole.ai.model;
-    } else {
+    const planFixed = planRole && customRoles.roleAi(planRole, 'plan');
+    if (planFixed && settings.available.includes(planFixed.provider) && ready(planFixed.provider)) {   // the planning role fixes who plans
+      planId = planFixed.provider;
+      planModel = planFixed.model;
+    } else {   // not fixed, or fixed to an AI that is not connected now (the team card says so): the usual planner
       planId = roleProvider('plan', '做规划');
       planModel = providers.modelFor(planId, 'hard');
     }
     const id = kind === 'critique' ? (who || critic(planId)) : planId;
     const key = kind === 'critique' ? request + '\u0000' + id : request;
     if (planning.has(key)) throw new Error(providers.provider(id).name + ' 正在挑毛病，请稍等');
-    const lists = { agents: agents(), candidates: [], roles: offeredRoles() };
+    const lists = { agents: agents(), candidates: [], roles: offeredRoles(), rules: [...habitStore.rules] };
+    if (kind === 'revise' && typeof note === 'string') noteWishes(note, request);
     if (!lists.agents.length) throw new Error('请先在“AI 助手”里连接至少一个 AI');
     if (kind !== 'critique') {
       const item = (await backendCall('request.list', {})).find(r => r.id === request);
@@ -913,6 +976,7 @@ function registerActions() {
   handle('work:decide', async (request, module, criterion, passed, reason) => {
     if (typeof request !== 'string' || !Number.isInteger(module) || !Number.isInteger(criterion) || typeof passed !== 'boolean') throw new Error('refused');
     await backendCall('work.decide', { request, module, criterion, passed, reason: typeof reason === 'string' ? reason : null });
+    if (!passed && typeof reason === 'string') habitStore.note(reason, 'reject', request);
     return goOn(request);
   });
 
@@ -980,6 +1044,33 @@ function registerActions() {
     providers.provider(id);
     permits.unlift(id);
     return permitsView();
+  });
+
+  // ---- the team's rules, grown from what the user keeps asking for (habits.js) -------------------------------------------------
+  // The words of a revision request: the adopted suggestions ("1. ...") and the user's own words ("另外：..." or the whole note).
+  function noteWishes(note, request) {
+    for (const line of note.split('\n')) {
+      const adopted = /^\d+\.\s*(.+)$/.exec(line.trim());
+      if (adopted) habitStore.note(adopted[1].split('建议：').pop(), 'adopt', request);   // the suggestion itself, not what it was about
+      else if (line.trim() && !line.startsWith('请按下面这些采纳的建议')) habitStore.note(line.replace(/^另外：/, ''), 'revise', request);
+    }
+  }
+
+  const habitCall = fn => {
+    try { fn(); } catch (error) { if (error instanceof habits.HabitError) throw new Error(error.message); throw error; }
+    return appState();
+  };
+  handle('habits:keep', async (text, key) => {
+    if (typeof text !== 'string' || (key !== null && typeof key !== 'string')) throw new Error('refused');
+    return habitCall(() => habitStore.keep(text, key));
+  });
+  handle('habits:dismiss', async key => {
+    if (typeof key !== 'string') throw new Error('refused');
+    return habitCall(() => habitStore.dismiss(key));
+  });
+  handle('habits:remove', async text => {
+    if (typeof text !== 'string') throw new Error('refused');
+    return habitCall(() => habitStore.removeRule(text));
   });
 
   // ---- the user's own roles (custom-roles.js, docs/desktop-roles.md) ----------------------------------------------------------
@@ -1434,6 +1525,7 @@ app.whenReady().then(() => {
   usage = new Usage(path.join(app.getPath('userData'), 'usage.json'));
   localLibrary = new library.LocalLibrary(path.join(app.getPath('userData'), 'modules'));
   roleStore = new customRoles.RoleStore(path.join(app.getPath('userData'), 'custom-roles.json'));
+  habitStore = new habits.HabitStore(path.join(app.getPath('userData'), 'habits.json'));
   // SUPER_AGENT_OFFLINE=1 (tests): the public library is never downloaded; only what is already cached is used.
   const offline = process.env.SUPER_AGENT_OFFLINE === '1' ? { fetch: async () => { throw new Error('offline'); } } : {};
   catalog = new library.PublicCatalog(path.join(app.getPath('userData'), 'catalog'), offline);
