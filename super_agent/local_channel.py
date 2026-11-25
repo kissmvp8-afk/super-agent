@@ -13,6 +13,7 @@ Source(TENANT, APP_ID, <project key>, <OS user>), so each project folder is its 
 """
 import getpass
 import hashlib
+import json
 import os
 from pathlib import Path
 import stat
@@ -24,6 +25,7 @@ from .command_inbox import CommandError, CommandInbox, Source, VerifiedIntent
 TENANT = 'local'
 APP_ID = 'super-agent-desktop'
 MAX_TEXT = 20000
+MAX_SUGGESTIONS = 5
 INBOX_NAME = 'command-inbox.sqlite'
 CONTROL_NAME = 'control'
 
@@ -65,8 +67,14 @@ class LocalVerifier:
         self._issued = {}
         self._lock = threading.Lock()
 
-    def issue(self, source, text):
-        envelope = LocalEnvelope(source, 'local-' + uuid4().hex, text)
+    def issue(self, source, text, *, suggestion=None):
+        if suggestion is None:
+            message_id = 'local-' + uuid4().hex
+        else:
+            # The same card and position can be retried after a lost reply or an app restart.
+            identity = json.dumps([source.conversation_id, source.actor_id, *suggestion])
+            message_id = 'local-suggestion-' + hashlib.sha256(identity.encode('ascii')).hexdigest()
+        envelope = LocalEnvelope(source, message_id, text)
         with self._lock:
             self._issued[id(envelope)] = envelope
         return envelope
@@ -126,22 +134,45 @@ class LocalChannel:
 
     def submit(self, folder, text):
         """Record one request as pending. Returns {id, text, state, plain}."""
-        if type(text) is not str or not text.strip():
-            raise LocalChannelError('请先写下你想做什么')
-        if len(text) > MAX_TEXT:
-            raise LocalChannelError('内容太长了（最多 %d 个字），请分几次发' % MAX_TEXT)
+        return self._record(folder, [(None, text)])[0]
+
+    def submit_suggestions(self, folder, message_id, suggestions):
+        """Record the selected positions on one coordinator card, with stable request IDs for retries."""
+        if type(message_id) is not str or not message_id.strip() or len(message_id) > 120:
+            raise LocalChannelError('找不到这组建议任务')
+        if type(suggestions) is not list or not 1 <= len(suggestions) <= MAX_SUGGESTIONS:
+            raise LocalChannelError('请选择这组建议中的任务')
+        entries = []
+        indices = set()
+        for suggestion in suggestions:
+            index = suggestion.get('index') if type(suggestion) is dict else None
+            if type(index) is not int or not 0 <= index < MAX_SUGGESTIONS or index in indices:
+                raise LocalChannelError('建议任务的选择有误')
+            indices.add(index)
+            entries.append(((message_id, index), suggestion.get('text')))
+        return self._record(folder, entries)
+
+    def _record(self, folder, entries):
+        for _, text in entries:
+            if type(text) is not str or not text.strip():
+                raise LocalChannelError('请先写下你想做什么')
+            if len(text) > MAX_TEXT:
+                raise LocalChannelError('内容太长了（最多 %d 个字），请分几次发' % MAX_TEXT)
         source = self.source(folder)
-        envelope = self.verifier.issue(source, text)
         inbox = self._inbox(source)
+        envelopes = [self.verifier.issue(source, text, suggestion=key) for key, text in entries]
         try:
-            intent = inbox.receive(envelope)
-            state = inbox.state(intent.command_id)
+            result = []
+            for intent in inbox.receive_batch(envelopes):
+                state = inbox.state(intent.command_id)
+                result.append({'id': intent.command_id, 'text': intent.text, 'state': state, 'plain': PLAIN_STATES[state]})
+            return result
         except CommandError:
             raise LocalChannelError('这条需求没能记下来，请再试一次') from None
         finally:
-            self.verifier.withdraw(envelope)
+            for envelope in envelopes:
+                self.verifier.withdraw(envelope)
             inbox.close()
-        return {'id': intent.command_id, 'text': intent.text, 'state': state, 'plain': PLAIN_STATES[state]}
 
     def requests(self, folder, limit=100):
         """The requests of this project, oldest first: [{id, text, state, plain}]. Read only."""

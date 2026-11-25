@@ -1986,22 +1986,13 @@ function registerActions() {
   }
 
   async function projectOverview(folder) {
-    let requests = [];
-    try { requests = await requireBackend().request('request.list', { folder }); } catch { requests = []; }
-    const workByRequest = {};
-    for (const item of requests) {
-      if (item.work && !item.work.applied) {
-        try {
-          const st = await requireBackend().request('work.state', { folder, request: item.id });
-          if (st) workByRequest[item.id] = st;
-        } catch { /* fallback to summary */ }
-      }
-    }
+    let requests;
+    try { requests = await requireBackend().request('request.list', { folder }); } catch { return { requests: [], overview: null }; }
     const runningSet = new Set(worker ? worker.current().map(a => a.request) : []);
     const planningSet = new Set([...planning.keys()].map(k => k.split('\u0000')[0]));
     return {
       requests,
-      overview: coordinator.buildOverview(requests, { workByRequest, runningSet, planningSet }),
+      overview: coordinator.buildOverview(requests, { runningSet, planningSet }),
     };
   }
 
@@ -2123,10 +2114,10 @@ function registerActions() {
 
     // 2. Smart 3-way routing: fast local status / decoupled Coordinator AI triage / safe heuristic fallback.
     const { requests, overview } = await projectOverview(project.folder);
+    if (!overview) throw new Error('暂时读不到这个项目的任务记录，请稍后重试');
     const pState = projectStore.get(project.folder);
-    const isQuickStatus = /(?:进度|状态|现在怎么样|哪些在等我|还有什么没做|做完了吗|卡在哪)/.test(cleanText) && cleanText.length <= 40;
     const avail = agents();
-    const job = isQuickStatus ? null : coordinator.pickCoordinatorJob(avail, pState.coordinatorModel, settings.roles.plan);
+    const job = coordinator.statusQueryScope(cleanText) === 'project' ? null : coordinator.pickCoordinatorJob(avail, pState.coordinatorModel, settings.roles.plan);
 
     let decision = null;
     if (job) {
@@ -2224,21 +2215,24 @@ function registerActions() {
     const p = projectStore.get(project.folder);
     const msg = p.messages.find(m => m.id === messageId);
     if (!msg || !Array.isArray(msg.suggestions) || !msg.suggestions.length) throw new Error('找不到这组建议任务');
-    const chosenIndices = [...new Set((Array.isArray(indices) ? indices : []).filter(i => Number.isInteger(i) && i >= 0 && i < msg.suggestions.length))];
-    if (!chosenIndices.length) throw new Error('请先勾选至少一条建议任务');
-    const created = [];
-    const createdIds = {};
-    for (const idx of chosenIndices) {
-      const s = msg.suggestions[idx];
-      if (s.launched && s.requestId) continue;
-      const item = await requireBackend().request('request.submit', { folder: project.folder, text: s.text });
-      memory.noteRequest(s.text);
-      tellPhone('requests', item.id);
-      created.push({ ...item, mode: fast ? 'fast' : s.mode });
-      createdIds[idx] = item.id;
-    }
-    projectStore.markSuggestionLaunched(project.folder, messageId, chosenIndices, createdIds);
+    if (!Array.isArray(indices) || !indices.length) throw new Error('请先勾选至少一条建议任务');
+    if (indices.some(i => !Number.isInteger(i) || i < 0 || i >= msg.suggestions.length)) throw new Error('建议任务的选择有误');
+    const chosenIndices = [...new Set(indices)];
+    const pending = chosenIndices.filter(i => !(msg.suggestions[i].launched && msg.suggestions[i].requestId));
+    if (!pending.length) return { created: [], hub: await projectHubView(project.folder) };
+    const items = await requireBackend().request('request.submit_suggestions', {
+      folder: project.folder, message_id: messageId,
+      suggestions: pending.map(index => ({ index, text: msg.suggestions[index].text })),
+    });
+    const created = projectStore.markSuggestionsLaunched(project.folder, messageId, items.map((item, position) => {
+      const index = pending[position];
+      return { ...item, index, mode: fast ? 'fast' : msg.suggestions[index].mode };
+    }));
     if (created.length) {
+      for (const item of created) {
+        memory.noteRequest(item.text);
+        tellPhone('requests', item.id);
+      }
       projectStore.appendMessage(project.folder, {
         role: 'report',
         kind: 'batch_launched',

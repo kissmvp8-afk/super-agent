@@ -87,6 +87,32 @@ class ChannelTests(Base):
         b = self.channel.submit(str(self.project), '同样的话')
         self.assertNotEqual(a['id'], b['id'])
 
+    def test_suggestions_survive_restarts_and_are_scoped_to_card_position_project_and_owner(self):
+        folder = str(self.project)
+        picks = [{'index': 2, 'text': '同样的话'}, {'index': 0, 'text': '同样的话'}]
+        first, second = self.channel.submit_suggestions(folder, 'card-a', picks)
+        self.assertNotEqual(first['id'], second['id'])
+        reopened = LocalChannel(str(self.data))
+        self.assertEqual(reopened.submit_suggestions(folder, 'card-a', picks[::-1]), [second, first])
+        other_card = reopened.submit_suggestions(folder, 'card-b', picks[:1])[0]
+        other_project = reopened.submit_suggestions(str(self.other), 'card-a', picks[:1])[0]
+        reopened.owner = 'another-owner'
+        other_owner = reopened.submit_suggestions(folder, 'card-a', picks[:1])[0]
+        self.assertEqual(len({item['id'] for item in [first, second, other_card, other_project, other_owner]}), 5)
+        self.assertEqual(self.channel.requests(folder), [first, second, other_card])
+
+    def test_conflict_in_later_suggestion_rolls_back_new_rows_and_allows_retry(self):
+        folder = str(self.project)
+        first = {'index': 0, 'text': '增加按月导出'}
+        second = {'index': 1, 'text': '保留两位小数'}
+        existing, = self.channel.submit_suggestions(folder, 'card', [second])
+        with self.assertRaises(LocalChannelError):
+            self.channel.submit_suggestions(folder, 'card', [first, {**second, 'text': '另一条需求'}])
+        self.assertEqual(self.channel.requests(folder), [existing])
+        added, replayed = self.channel.submit_suggestions(folder, 'card', [first, second])
+        self.assertEqual(replayed, existing)
+        self.assertEqual(self.channel.requests(folder), [existing, added])
+
     def test_request_get_finds_an_older_request_only_in_its_project_and_account(self):
         folder = str(self.project)
         first = self.channel.submit(folder, '保留我的原文\n')

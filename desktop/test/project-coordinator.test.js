@@ -180,6 +180,39 @@ test('coordinator.shouldNotify respects focus and calm notifyMode, and pickCoord
   assert.equal(hardJob.model, 'deepseek/deepseek-v4-pro');
 });
 
+test('the project list summary supplies progress and prioritizes modules needing attention even while others run', () => {
+  const work = { done: 1, total: 3, applied: false, finished: false };
+  const requests = [
+    { id: 'partly-done', work, attention: { accepting: 0, failed: 0 } },
+    { id: 'needs-person', work, attention: { accepting: 1, failed: 1 } },
+  ];
+  const { buckets } = coordinator.buildOverview(requests, { runningSet: new Set(requests.map(r => r.id)) });
+  assert.equal(buckets.working[0].badge, '后台推进中 · 1/3 个模块');
+  assert.equal(buckets.waiting[0].waitingCount, 2);
+  assert.equal(buckets.waiting[0].badge, '1 个等你验收，1 个卡住需看');
+});
+
+test('only a whole project-status question gets a local progress answer', () => {
+  const overview = coordinator.buildOverview([{ id: 'r', text: '记账工具' }]);
+  for (const text of ['请问目前项目的进度怎么样？', '请帮我看看项目现在的进度', '查一下状态', '现在怎么样', '现在有哪些任务在等我拍板？', '还有什么没做', '做完了吗', '卡在哪']) {
+    assert.equal(coordinator.statusQueryScope(text), 'project', text);
+    const reply = coordinator.heuristicTriage({ text, overview });
+    assert.equal(reply.action, 'answer');
+    assert.match(reply.reply, /记账工具/);
+  }
+  for (const text of ['给订单页加一个状态筛选', '修复导出进度条卡在 99% 的问题', '进度怎么样？顺便把按钮改大']) {
+    assert.equal(coordinator.statusQueryScope(text), null, text);
+    assert.equal(coordinator.heuristicTriage({ text, overview }).requestText, text);
+    assert.equal(coordinator.heuristicTriage({ text, overview, proposeFirst: true }).action, 'propose');
+  }
+  const scoped = '导出任务的进度如何？';
+  assert.equal(coordinator.statusQueryScope(scoped), 'specific');
+  assert.equal(coordinator.statusQueryScope('请查一下导出任务的状态'), 'specific');
+  const offline = coordinator.heuristicTriage({ text: scoped, overview });
+  assert.equal(offline.action, 'answer');
+  assert.match(offline.reply, /项目整体进度/);
+});
+
 test('coordinator.parseCoordinatorOutput parses 3-way routing JSON and heuristicTriage splits multi-line tasks', () => {
   const raw = '分析中...\n<<<COORD_JSON\n' + JSON.stringify({
     action: 'propose',
