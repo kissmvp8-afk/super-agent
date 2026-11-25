@@ -1861,15 +1861,15 @@
   // A soft veil behind an open drawer: clicking beside the drawer closes it, and so does Esc (also for the code view).
   // Esc inside the AI's own terminal stays with the terminal.
   const scrim = $('scrim');
-  const openDrawer = () => [ui.helpers, ui.permits, ui.phone].find(d => !d.hidden && !d.classList.contains('leaving'));
+  const openDrawer = () => [ui.helpers, ui.permits, ui.phone].find(d => !d.hidden);
   const closerOf = d => (d === ui.helpers ? ui.helpersClose : d === ui.phone ? ui.phoneClose : ui.permitsClose);
   const syncScrim = () => glide(scrim, Boolean(openDrawer()));
-  for (const d of [ui.helpers, ui.permits, ui.phone]) new MutationObserver(syncScrim).observe(d, { attributes: true, attributeFilter: ['hidden', 'class'] });
+  for (const d of [ui.helpers, ui.permits, ui.phone]) new MutationObserver(syncScrim).observe(d, { attributes: true, attributeFilter: ['hidden'] });
   scrim.addEventListener('click', () => { const d = openDrawer(); if (d) closerOf(d).click(); });
   document.addEventListener('keydown', event => {
     if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
     if (event.target && event.target.closest && event.target.closest('.terminal')) return;
-    if (!code.view.hidden && !code.view.classList.contains('leaving')) { code.close.click(); return; }
+    if (!code.view.hidden) { code.close.click(); return; }
     const d = openDrawer();
     if (d) closerOf(d).click();
   });
