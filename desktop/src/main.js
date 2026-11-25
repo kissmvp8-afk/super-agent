@@ -14,6 +14,7 @@ const { pathToFileURL } = require('node:url');
 const planner = require('./planner');
 const providers = require('./providers');
 const progress = require('./progress');
+const updates = require('./updates');
 const { Backend, findPython, repositoryRoot } = require('./backend');
 const { Secrets, SecretError } = require('./secrets');
 const { Settings } = require('./settings');
@@ -71,6 +72,8 @@ const updateFetch = (url, init) => (process.env.SUPER_AGENT_OFFLINE === '1' ? Pr
 const watchDownloads = new Map();   // terminal id -> the watcher of its download (progress.js)
 function stopWatching(id) { const w = watchDownloads.get(id); if (w) { w.stop(); watchDownloads.delete(id); } }
 const terminalOf = new Map();   // provider id -> terminal id (one terminal per provider)
+const followed = new Map();     // terminal id -> { feed(data), exit(code) }: an install or update the app follows (updates.js)
+let updateQueue = null;         // several installs and updates, at most three at once (updates.js)
 const planning = new Map();     // request id (or request id + NUL + AI id, for a second opinion) -> AbortController of the AI running for it
 let worker = null;              // the requests being worked on (worker.js), each with its modules side by side
 let permits = null;             // what the user approved, their habits and the quota throttle (permits.js)
@@ -553,6 +556,76 @@ function registerActions() {
 
   handle('terminal:input', async (terminal, data) => terminals.input(terminal, data));
   handle('terminal:resize', async (terminal, cols, rows) => terminals.resize(terminal, cols, rows));
+  // ---- updating several AI programs at once, each followed to the end (updates.js) ------------------------------------------------
+  // Each runs its own install or update command in its own hidden terminal (the same commands as the single "更新" button); npm is
+  // asked to print every request, so the page can say what step it is at. Three at a time, the rest wait. When one ends, the program
+  // is looked for again: only the new version actually in use counts as updated.
+  const runUpdate = id => new Promise(resolve => {
+    (async () => {
+      const before = await providers.detect(id, { fetch: updateFetch });
+      const kind = before.installed ? 'update' : 'install';
+      const line = updates.followable(kind === 'update' ? providers.updateLine(id, before.path) : providers.installOf(id));
+      const launched = providers.launch(id, 'update', { line });
+      const env = { ...launched.env, ...(await providers.systemProxyEnv()), NO_COLOR: '1' };
+      const tracker = updates.npmTracker();
+      const npm = /^npm /.test(line);
+      const from = before.installed ? updates.shortVersion(before.version) : null;
+      updateQueue.update(id, { kind, from, to: before.latest || null, text: kind === 'update' ? '开始更新……' : '开始安装……', percent: 3 });
+      const terminal = terminals.open({ file: launched.file, args: launched.args, cols: 160, rows: 40, cwd: app.getPath('home'), env });
+      let cancelled = false;
+      let tail = [];
+      const report = () => {
+        const v = tracker.view();
+        tail = v.tail;
+        const quiet = tracker.stalledFor();
+        const text = quiet >= updates.STALLED_MS && v.step !== 'finish'
+          ? v.text + '。已经 ' + Math.round(quiet / 1000) + ' 秒没有动静了，可能是网络卡住了，可以再等等，或者取消后重试。'
+          : v.text;
+        if (npm) updateQueue.update(id, { step: v.step, percent: v.percent, text, slow: quiet >= updates.STALLED_MS, tail: v.tail.slice(-12) });
+        else updateQueue.update(id, { tail: v.tail.slice(-12) });
+      };
+      const timer = setInterval(report, 1000);
+      // Antigravity's updater prints little: the size of its download file says how far it is (progress.js).
+      let watcher = null;
+      if (!npm) {
+        updateQueue.update(id, { step: 'download', text: '正在下载……', percent: 10 });
+        watcher = progress.watchDownload({ onUpdate: u => updateQueue.update(id, { step: u.level === 'done' ? 'setup' : 'download',
+          percent: u.percent === null ? undefined : Math.max(10, Math.min(90, u.percent)), text: u.text, slow: u.level === 'slow' || u.level === 'stalled' }) });
+        if (providers.provider(id).id === 'antigravity') progress.agyTotalBytes(updateFetch).then(n => watcher.setTotal(n));
+      }
+      followed.set(terminal, {
+        feed: data => tracker.feed(data),
+        exit: async code => {
+          clearInterval(timer);
+          if (watcher) watcher.stop();
+          tracker.end();
+          const view = tracker.view();
+          if (cancelled) { resolve({ status: 'cancelled', text: '已取消', tail: view.tail.slice(-12) }); return; }
+          const after = await providers.detect(id, { fetch: updateFetch }).catch(() => null);
+          resolve({ ...updates.outcome({ exitCode: code, after, before, view }), tail: view.tail.slice(-12), step: 'end' });
+        },
+        cancel: () => { cancelled = true; terminals.close(terminal); },
+      });
+      updateCancel.set(id, () => { const f = followed.get(terminal); if (f) f.cancel(); });
+    })().catch(error => resolve({ status: 'failed', text: plainMessage(error) }));
+  }).finally(() => updateCancel.delete(id));
+  const updateCancel = new Map();   // provider id -> stop its running update
+  const plainMessage = error => String(error && error.message || error).slice(0, 200);
+  updateQueue = updates.updateQueue({ run: runUpdate, onChange: list => send('updates:changed', list) });
+
+  handle('updates:start', async ids => {
+    if (!Array.isArray(ids) || ids.length === 0 || ids.length > 12) throw new Error('refused');
+    const chosen = [...new Set(ids.map(String))].filter(id => settings.available.includes(id));
+    chosen.forEach(id => providers.provider(id));
+    return updateQueue.add(chosen);
+  });
+  handle('updates:cancel', async id => {
+    if (updateQueue.cancel(String(id))) { const stop = updateCancel.get(String(id)); if (stop) stop(); }
+    return updateQueue.list();
+  });
+  handle('updates:list', async () => updateQueue.list());
+  handle('updates:clear', async () => { updateQueue.clear(); return updateQueue.list(); });
+
   handle('terminal:close', async terminal => {
     for (const [id, t] of terminalOf) if (t === terminal) terminalOf.delete(id);
     stopWatching(terminal);
@@ -1386,6 +1459,21 @@ function registerActions() {
     return true;
   });
 
+  // "打开看看" on the summary after the work is put into the project: one file the work put there (a web page, a README, a picture),
+  // opened with the computer's own program for it. Only files of this request, inside the project folder, of a kind that only shows.
+  handle('finished:try', async (folder, request, file) => {
+    if (!knownFolder(folder) || typeof request !== 'string' || typeof file !== 'string' || !/\.(html?|md|txt|pdf|png|jpe?g|gif|svg)$/i.test(file)) {
+      throw new Error('refused');
+    }
+    const work = await callIn(folder, 'work.state', { request });
+    if (!work || !work.applied || !work.applied_files.includes(file)) throw new Error('refused');
+    const target = path.resolve(folder, file);
+    if (!target.startsWith(path.resolve(folder) + path.sep) || !fs.existsSync(target) || !fs.lstatSync(target).isFile()) throw new Error('这个文件已经不在了');
+    const failed = await shell.openPath(target);
+    if (failed) throw new Error('没能打开：' + failed);
+    return true;
+  });
+
   // Switch to a project folder chosen before (to open a finished request from the list).
   handle('project:switch', async folder => {
     if (!knownFolder(folder)) throw new Error('这个项目文件夹已经不在了');
@@ -1510,10 +1598,12 @@ app.whenReady().then(() => {
     dataDir: path.join(app.getPath('userData'), 'data') }) : null;
   const pty = require('node-pty');
   terminals = new Terminals(pty, {
-    onData: (id, data) => send('terminal:data', { id, data }),
+    onData: (id, data) => { const f = followed.get(id); if (f) f.feed(data); else send('terminal:data', { id, data }); },
     onExit: (id, code) => {
       for (const [p, t] of terminalOf) if (t === id) terminalOf.delete(p);
       stopWatching(id);
+      const f = followed.get(id);
+      if (f) { followed.delete(id); f.exit(code); return; }
       send('terminal:exit', { id, code });
     },
   });

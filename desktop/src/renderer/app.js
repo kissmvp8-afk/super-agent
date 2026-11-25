@@ -11,7 +11,7 @@
     composer: $('composer'), rings: $('quota-rings'), input: $('input'), send: $('send'), error: $('error'),
     choices: $('provider-choices'), saveChoices: $('providers-save'), summary: $('choices-summary'), summaryText: $('choices-text'),
     editChoices: $('choices-edit'), editor: $('choices-editor'), connectStep: $('connect-step'), rolesStep: $('roles-step'),
-    npmMissing: $('npm-missing'), list: $('helper-list'), roleList: $('role-list'),
+    npmMissing: $('npm-missing'), updateAll: $('update-all'), list: $('helper-list'), roleList: $('role-list'),
     box: $('terminal-box'), tip: $('terminal-tip'), progress: $('terminal-progress'), bar: $('terminal-bar'), screen: $('terminal'), done: $('terminal-done'), closeTerminal: $('terminal-close'),
     outline: $('outline'), outlineBack: $('outline-back'), outlineMeta: $('outline-meta'), outlineRequest: $('outline-request'),
     outlineEmpty: $('outline-empty'), outlineEmptyText: $('outline-empty-text'), outlineStart: $('outline-start'),
@@ -33,6 +33,9 @@
     rightToggle: $('right-toggle'), rightClose: $('right-close'), sideTreeEmpty: $('side-tree-empty'), decisions: $('decisions'),
     permitsButton: $('permits-button'), permits: $('permits'), permitsClose: $('permits-close'), permitsError: $('permits-error'),
     permitsBody: $('permits-body'),
+    guideAi: $('guide-ai'), guideAiSub: $('guide-ai-sub'), guideAiGo: $('guide-ai-go'), guideFolder: $('guide-folder'), guideFolderSub: $('guide-folder-sub'),
+    guideAsk: $('guide-ask'), guideAskSub: $('guide-ask-sub'), guideForm: $('guide-form'), guideInput: $('guide-input'), guideSend: $('guide-send'),
+    guideError: $('guide-error'), guideSkip: $('guide-skip'), delivery: $('delivery'),
     phoneButton: $('phone-button'), phone: $('phone'), phoneClose: $('phone-close'), phoneQr: $('phone-qr'), phoneQrNote: $('phone-qr-note'),
     phoneRemote: $('phone-remote'), phoneRemoteNote: $('phone-remote-note'), phoneRemoteGo: $('phone-remote-go'),
     phoneQrAgain: $('phone-qr-again'), phoneError: $('phone-error'), phoneList: $('phone-list'), phoneNone: $('phone-none'),
@@ -72,20 +75,20 @@
   let boardPick = null;        // the module open under the whiteboard (one at a time), or null
   let showAllOpinions = false;   // the other AIs' suggestions: the first few, or all
   const shares = new Map();  // module index -> the desensitized preview being reviewed, or the result of sharing
+  // The first-use guide (the welcome page): connect an AI, choose a folder, say the first request. Shown until the first request is
+  // sent (or the user skips it); a computer that already has requests never sees it again.
+  let guideDone = remembered('guide.done', false);
+  let requestCount = 0;      // requests in the open project (from the last refresh)
+  const finishGuide = () => { guideDone = true; remember('guide.done', true); };
+  const guideOn = () => !state.project || (!guideDone && requestCount === 0);
+  // "帮我解决": retries the app arranged for later (a used-up quota), by what they retry: key -> {timer, at}.
+  const laters = new Map();
 
   const show = (el, yes) => { el.hidden = !yes; };
-  // Pages, side panels, drawers and the code view leave the way they arrive: a class plays the leaving animation (water.css),
-  // then the element is hidden. Showing it again at any moment cancels the leaving. No animation when the system asks for less motion.
-  const LEAVE_MS = 300;
-  const calm = () => window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const glide = (node, yes) => {
-    clearTimeout(node.leaveTimer);
-    if (yes) { node.classList.remove('leaving'); node.hidden = false; return; }
-    if (node.hidden) { node.classList.remove('leaving'); return; }
-    if (calm()) { node.classList.remove('leaving'); node.hidden = true; return; }
-    node.classList.add('leaving');
-    node.leaveTimer = setTimeout(() => { node.classList.remove('leaving'); node.hidden = true; }, LEAVE_MS);
-  };
+  // Pages, side panels, drawers and the code view arrive and leave by themselves: motion.css gives each a way in and a way out
+  // (CSS transitions on [hidden], so showing it again halfway through simply turns it round). Kept as a name for the places
+  // that mean "this one moves".
+  const glide = (node, yes) => { node.hidden = !yes; };
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
   const plainError = error => String(error && error.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
   const chosen = () => state.providers.filter(p => p.chosen);
@@ -118,23 +121,39 @@
 
   function renderMain() {
     renderTeamCard();
-    glide(ui.welcome, !state.project);
-    glide(ui.chat, Boolean(state.project) && !current);
+    const guide = guideOn() && !current;
+    glide(ui.welcome, guide);
+    glide(ui.chat, Boolean(state.project) && !current && !guide);
     glide(ui.outline, Boolean(state.project) && Boolean(current));
     renderSides();
   }
 
+  // In a narrow window the projects panel would squeeze the page to a strip: there it slides over the page instead, only when
+  // asked for, and goes away again when the user turns back to the page (a click beside it, Esc, or going to a project).
+  const narrow = window.matchMedia('(max-width: 999px)');
+  let leftOver = false;
+  const leftShown = () => (narrow.matches ? leftOver : leftOpen);
   function renderSides() {
-    glide(ui.sideLeft, leftOpen);
-    ui.leftToggle.setAttribute('aria-expanded', String(leftOpen));
-    ui.project.setAttribute('aria-expanded', String(leftOpen));
+    const left = leftShown();
+    glide(ui.sideLeft, left);
+    ui.sideLeft.classList.toggle('over', narrow.matches);
+    ui.leftToggle.setAttribute('aria-expanded', String(left));
+    ui.project.setAttribute('aria-expanded', String(left));
     const hasTree = Boolean(treeFor);
     glide(ui.sideRight, rightOpen && hasTree);
     show(ui.rightToggle, hasTree && !rightOpen);
     show(ui.tree, hasTree);
     show(ui.sideTreeEmpty, !hasTree);
   }
-  const toggleLeft = () => { leftOpen = !leftOpen; remember('side.left', leftOpen); renderSides(); if (leftOpen) loadProjects(); };
+  const toggleLeft = () => {
+    if (narrow.matches) leftOver = !leftOver; else { leftOpen = !leftOpen; remember('side.left', leftOpen); }
+    renderSides();
+    if (leftShown()) loadProjects();
+  };
+  const closeOver = () => { if (narrow.matches && leftOver) { leftOver = false; renderSides(); } };
+  narrow.addEventListener('change', () => { leftOver = false; renderSides(); if (leftShown()) loadProjects(); });
+  document.querySelector('.shell > main').addEventListener('pointerdown', closeOver);
+  document.addEventListener('keydown', event => { if (event.key === 'Escape' && narrow.matches && leftOver) closeOver(); });
   ui.leftToggle.addEventListener('click', toggleLeft);
   ui.project.addEventListener('click', toggleLeft);
   ui.leftClose.addEventListener('click', toggleLeft);
@@ -156,6 +175,7 @@
     try {
       if (!state.project || state.project.folder !== folder) await api.switchProject(folder);
       current = null;
+      closeOver();
       await refresh();
       const found = request && requestsById.get(request);
       if (found) await openOutline(found);
@@ -214,14 +234,17 @@
   }
 
   async function loadProjects() {
-    if (!leftOpen) return;
+    if (!leftShown()) return;
     try { renderProjects(await api.listProjects()); ui.projectsError.textContent = ''; }
     catch (error) { ui.projectsError.textContent = plainError(error); }
   }
 
   const seenMessages = new Set();   // only a message that is new rises in; redrawing the list must not replay it (no flicker)
   function renderMessages(items) {
+    const firstDraw = seenMessages.size === 0;
+    let arrived = false;
     ui.messages.replaceChildren(...items.map(item => {
+      if (!seenMessages.has(item.id)) arrived = true;
       const li = el('li', 'message' + (seenMessages.has(item.id) ? '' : ' fresh'));
       seenMessages.add(item.id);
       li.dataset.id = item.id;
@@ -237,16 +260,28 @@
       return li;
     }));
     show(ui.empty, items.length === 0);
-    ui.messages.scrollTop = ui.messages.scrollHeight;
+    // A new message is brought into view (gliding, unless the system asks for less motion); a redraw leaves the reader where
+    // they were, even when they scrolled up to read an older one.
+    if (firstDraw) ui.messages.scrollTop = ui.messages.scrollHeight;
+    else if (arrived) {
+      const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      ui.messages.scrollTo({ top: ui.messages.scrollHeight, behavior: calm ? 'auto' : 'smooth' });
+    }
   }
 
   async function refresh() {
     state = await api.state();
-    renderMain();
-    refreshRings();
+    let items = null;
     if (state.project) {
+      try { items = await api.listRequests(); } catch (error) { ui.error.textContent = plainError(error); }
+    }
+    requestCount = items ? items.length : 0;
+    if (requestCount && !guideDone) finishGuide();
+    renderMain();
+    renderGuide();
+    refreshRings();
+    if (state.project && items) {
       try {
-        const items = await api.listRequests();
         requestsById = new Map(items.map(i => [i.id, i]));
         renderHeader();
         renderMessages(items);
@@ -304,6 +339,9 @@
   function statusOf(p) {
     const d = detected && detected.providers.find(x => x.id === p.id);
     if (!d) return { text: '检查中…', cls: 'off' };
+    const u = updating.get(p.id);
+    if (u && u.status === 'queued') return { text: '排队中', cls: 'wait', installed: d.installed, busy: true };
+    if (u && u.status === 'running') return { text: u.kind === 'install' ? '安装中' : '更新中', cls: 'wait', installed: d.installed, busy: true };
     if (!d.installed) return { text: '未安装', cls: 'off', installed: false };
     if (d.outdated) return { text: '版本过旧', cls: 'wait', installed: true, outdated: true };
     if (!p.ready) return { text: p.method === 'apikey' ? '待填写 Key' : '待登录', cls: 'wait', installed: true };
@@ -516,6 +554,7 @@
     show(ui.connectStep, list.length > 0);
     const npmFor = id => { const p = state.providers.find(x => x.id === id); return !p || p.needsNpm !== false; };
     show(ui.npmMissing, Boolean(detected) && !detected.npm && detected.providers.some(d => (!d.installed || d.outdated) && npmFor(d.id)));
+    renderUpdateAll(list);
     ui.list.replaceChildren(...list.map(p => {
       const s = statusOf(p);
       const li = el('li', 'helper' + (p.ready ? ' ready' : ''));
@@ -537,7 +576,7 @@
         }
         if (d.removable && d.removable.length) {
           who.append(el('div', 'note', '电脑上装了不止一份，下面这份比较旧：' + d.removable.join('、')));
-        } else if (d.outdated && d.path) {
+        } else if (d.outdated && d.path && !updating.has(p.id)) {
           who.append(el('div', 'note', '正在用的是 ' + d.path + '。如果更新后还是旧版本，可能还有别的旧版本在电脑里。'));
         }
       }
@@ -548,10 +587,12 @@
           used.week.minutes + ' 分钟' + (top ? '；' + top : '') + '）· 最近 30 天 ' + used.month.runs + ' 次'));
       }
       const actions = el('div', 'actions');
-      if (s.installed === false) {
-        actions.append(button(p.method === 'apikey' ? '安装 OpenCode' : '安装', 'primary', () => openTerminal(p, 'install'), blocked));
+      if (s.busy) {
+        actions.append(button('取消', 'secondary', () => api.cancelUpdate(p.id)));
+      } else if (s.installed === false) {
+        actions.append(button(p.method === 'apikey' ? '安装 OpenCode' : '安装', 'primary', () => startUpdates([p.id]), blocked));
       } else if (s.outdated) {
-        actions.append(button('更新', 'primary', () => openTerminal(p, 'update'), blocked));
+        actions.append(button('更新', 'primary', () => startUpdates([p.id]), blocked));
       }
       if (d && ((d.removable && d.removable.length) || (d.leftovers && d.leftovers.length))) {
         actions.append(button(d.removable && d.removable.length ? '删除旧的那份' : '删除旧版本备份', 'primary', async () => {
@@ -562,8 +603,8 @@
         }));
       }
       // Already the newest: no Update button. Only when the newest version could not be looked up (offline) is it offered anyway.
-      if (s.installed && !s.outdated && p.method === 'login' && !(d && d.latest)) {
-        actions.append(button('更新', 'secondary', () => openTerminal(p, 'update'), blocked));
+      if (s.installed && !s.busy && !s.outdated && p.method === 'login' && !(d && d.latest)) {
+        actions.append(button('更新', 'secondary', () => startUpdates([p.id]), blocked));
       }
       if (s.installed && p.method === 'login') {
         actions.append(button(p.ready ? '重新登录' : '连接', p.ready ? 'secondary' : 'primary', () => openTerminal(p, 'connect')));
@@ -593,6 +634,7 @@
         }));
       }
       li.append(who, el('span', 'pill ' + s.cls, s.text), actions);
+      if (updating.has(p.id)) li.append(updateTrack(updating.get(p.id)));
       if (meters) li.append(meters);
       if (s.installed && p.method === 'apikey' && !p.ready && !state.keychain) {
         li.append(el('div', 'note', '这台电脑没有可用的系统钥匙串，不能安全保存 Key。'));
@@ -651,6 +693,7 @@
 
   function renderAll() {
     renderHeader();
+    renderGuide();
     renderChoices();
     renderHelpers();
     renderRoles();
@@ -1106,8 +1149,90 @@
       },
     };
     const parts = [head, officeView('work', officeRooms(team, { working, marks }), working, hooks)];
+    if ((w.messages || []).length) parts.push(messageList(w.messages, null));
     show(ui.workTeam, true);
     ui.workTeam.replaceChildren(...parts);
+  }
+
+  // Who told whom what (super_agent/local_work.py, work_messages): each message goes through the work ledger, which checks it, keeps
+  // it and hands it to the other module's writer the next time it works. only: a module index, to list only what it sent or got.
+  const MESSAGE_WORDS = { inbox: '还没读', reopened: x => '「' + x.to_name + '」本来已经做好，为这条消息又改了一轮',
+    over: x => '「' + x.to_name + '」被叫回改的次数到上限了，没再让它改，请你看一下' };
+  let messagesOpen = false;
+  function messageList(messages, only) {
+    const mine = only === null ? messages : messages.filter(x => x.from === only || x.to === only);
+    const box = el('div', 'talk');
+    if (only === null) {
+      const head = el('div', 'talk-head');
+      head.append(el('div', 'tag', '模块之间的消息'), el('span', 'note', mine.length + ' 条 · 经中台转交，对方下次开工时读到'));
+      box.append(head);
+    }
+    const list = el('ol', 'talk-list');
+    const shown = only === null && !messagesOpen ? mine.slice(-4) : mine;
+    for (const x of shown) {
+      const li = el('li', 'talk-item' + (x.effect === 'over' ? ' over' : x.read ? ' read' : ''));
+      li.dataset.id = String(x.number);
+      const route = el('div', 'talk-route');
+      route.append(el('span', 'talk-who', x.from_name), el('span', 'talk-arrow', '→'), el('span', 'talk-who', x.to_name),
+        el('span', 'talk-when', clock(x.sent_at)));
+      const state = x.effect === 'over' ? MESSAGE_WORDS.over(x) : x.read ? '已读' + (x.effect === 'reopened' ? ' · ' + MESSAGE_WORDS.reopened(x) : '')
+        : x.effect === 'reopened' ? MESSAGE_WORDS.reopened(x) : MESSAGE_WORDS.inbox;
+      li.append(route, el('div', 'talk-text', x.text), el('div', 'talk-state', state));
+      list.append(li);
+    }
+    box.append(list);
+    if (only === null && mine.length > 4) {
+      box.append(link(messagesOpen ? '只看最近 4 条' : '看全部 ' + mine.length + ' 条', () => { messagesOpen = !messagesOpen; renderWorkTeam(); }));
+    }
+    return box;
+  }
+
+  // A new message flies as a paper plane (the office's own, office.js) on the progress tree, from the module that wrote it to the
+  // module that gets it, and lands with a small nod of the recipient's ✉; its line in the list under the office arrives right after.
+  // What was already there when the page opened never flies. The messages already seen are kept on the tree itself (data-seen =
+  // "request:1,2,..."), so a redraw never replays a flight. Nothing flies with the tree folded away or with "reduce motion".
+  const FLIGHT_MS = 720;
+  function flyNewMessages(w, request) {
+    const tree = ui.tree;
+    const messages = w.messages || [];
+    const [owner, list] = (tree.dataset.seen || '').split(':');
+    const same = owner === String(request);
+    const seen = new Set(same && list ? list.split(',').map(Number) : []);
+    const fresh = same ? messages.filter(x => !seen.has(x.number)) : [];
+    tree.dataset.seen = request + ':' + messages.map(x => x.number).join(',');
+    if (!fresh.length || window.matchMedia('(prefers-reduced-motion: reduce)').matches || !rightOpen || !ui.tree.getClientRects().length) return;
+    fresh.slice(-3).forEach((x, n) => {
+      const mark = i => tree.querySelector('.branch[data-index="' + i + '"] .talk-count');
+      const from = mark(x.from), to = mark(x.to);
+      const item = document.querySelector('#work-team .talk-item[data-id="' + x.number + '"]');
+      const delay = n * 160;
+      if (item) item.style.animationDelay = (delay + FLIGHT_MS - 120) + 'ms';
+      if (!from || !to) return;
+      const a = from.getBoundingClientRect(), b = to.getBoundingClientRect();
+      const start = { x: a.left + a.width / 2, y: a.top + a.height / 2 };
+      const end = { x: b.left + b.width / 2, y: b.top + b.height / 2 };
+      // a gentle arc out over the tree (to the left, where the branches are) and back: the further apart, the wider
+      const bend = -(40 + Math.abs(end.y - start.y) * 0.35);
+      const ctrl = { x: (start.x + end.x) / 2 + bend, y: (start.y + end.y) / 2 };
+      const at = t => ({ x: (1 - t) ** 2 * start.x + 2 * (1 - t) * t * ctrl.x + t * t * end.x,
+        y: (1 - t) ** 2 * start.y + 2 * (1 - t) * t * ctrl.y + t * t * end.y });
+      const frames = [];
+      for (let i = 0; i <= 16; i++) {
+        const t = i / 16, p = at(t);   // not turned: a pixel drawing stays crisp only upright (like the office's own planes)
+        frames.push({ offset: t, transform: 'translate(' + p.x.toFixed(1) + 'px,' + p.y.toFixed(1) + 'px) scale(' +
+          (t < 0.15 ? 0.6 + t / 0.15 * 0.4 : t > 0.85 ? 1 - (t - 0.85) / 0.15 * 0.35 : 1) + ')', opacity: t < 0.08 ? t / 0.08 : t > 0.88 ? (1 - t) / 0.12 : 1 });
+      }
+      const plane = window.Office.plane();
+      plane.classList.add('message-plane');
+      document.body.append(plane);
+      const flight = plane.animate(frames, { duration: FLIGHT_MS, delay, easing: 'cubic-bezier(.45, .05, .35, 1)', fill: 'both' });
+      flight.finished.then(() => {
+        plane.remove();
+        const target = mark(x.to);
+        if (target) target.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.3)', color: 'var(--accent)' }, { transform: 'scale(1)' }],
+          { duration: 360, easing: 'cubic-bezier(.16, 1, .3, 1)' });
+      }, () => plane.remove());
+    });
   }
 
   function stepOutcome(st) {
@@ -1367,12 +1492,120 @@
     state = await api.state();
     picked = new Set(chosen().map(p => p.id));
     detected = null;
+    updating.clear();
+    for (const u of await api.listUpdates()) updating.set(u.id, u);
     renderAll();
     if (chosen().length) {
       detected = await api.detectProviders();
       renderHelpers();
     }
   }
+
+
+  // ---- updating several AI programs at once (updates.js in the main process) -----------------------------------------------------
+  // Each install or update runs on its own, three at a time; its row shows the step it is at, a bar, and how it ended. The raw output
+  // is folded under "看过程".
+  const updating = new Map();   // provider id -> { status, kind, from, to, step, percent, text, slow, tail }
+
+  async function startUpdates(ids) {
+    await closeTerminal();
+    applyUpdates(await api.startUpdates(ids));
+  }
+
+  function updateTrack(u) {
+    const box = el('div', 'update-track is-' + u.status + (u.slow ? ' is-slow' : ''));
+    box.dataset.status = u.status;
+    const head = el('div', 'track-head');
+    head.append(el('span', 'track-text', trackText(u)));
+    if (u.from && u.to && u.status !== 'done') head.append(el('span', 'track-versions', u.from + ' → ' + u.to));
+    const bar = el('div', 'track-bar');
+    const fill = el('div', 'track-fill');
+    fill.style.width = Math.max(0, Math.min(100, u.percent || 0)) + '%';
+    bar.append(fill);
+    box.append(head);
+    if (u.status !== 'cancelled') box.append(bar);
+    const foot = el('div', 'track-foot');
+    if (u.tail && u.tail.length) {
+      const log = document.createElement('details');
+      log.className = 'track-log';
+      log.open = openLogs.has(u.id);
+      log.addEventListener('toggle', () => { if (log.open) openLogs.add(u.id); else openLogs.delete(u.id); });
+      const pre = el('pre', '', u.tail.join('\n'));
+      log.append(el('summary', '', '看过程'), pre);
+      requestAnimationFrame(() => { pre.scrollTop = pre.scrollHeight; });
+      foot.append(log);
+    }
+    if (foot.childNodes.length) box.append(foot);
+    return box;
+  }
+  const openLogs = new Set();
+  const trackText = u => (u.status === 'done' ? '✓ ' : u.status === 'failed' ? '✗ ' : '') + (u.text || '');
+
+  // The line above the list: one button for every update there is, then how the batch is going, then how it ended.
+  function renderUpdateAll(list) {
+    const items = list.map(p => updating.get(p.id)).filter(Boolean);
+    const going = items.filter(u => u.status === 'queued' || u.status === 'running');
+    const blocked = Boolean(detected) && !detected.npm;
+    const old = detected ? list.filter(p => { const s = statusOf(p); return s.outdated && !s.busy && !(blocked && p.needsNpm !== false); }) : [];
+    const box = ui.updateAll;
+    if (going.length) {
+      const running = going.filter(u => u.status === 'running').length;
+      const waiting = going.length - running;
+      const done = items.filter(u => u.status === 'done').length;
+      box.replaceChildren(el('span', 'update-all-text', '正在更新 ' + running + ' 个' + (waiting ? '，还有 ' + waiting + ' 个在排队' : '') +
+        (done ? '，已好 ' + done + ' 个' : '') + '。可以关掉这个窗口，更新会在后台继续。'));
+    } else if (items.length) {
+      const done = items.filter(u => u.status === 'done').length;
+      const failed = items.filter(u => u.status === 'failed').length;
+      const text = failed ? (done ? done + ' 个更新好了，' : '') + failed + ' 个没成功，原因写在下面。' : (items.length > 1 ? '全部 ' + done + ' 个都更新好了。' : '更新好了。');
+      const again = items.filter(u => u.status === 'failed').map(u => u.id);
+      box.replaceChildren(el('span', 'update-all-text', text));
+      if (again.length > 1) box.append(button('全部重试', 'secondary', () => startUpdates(again)));
+      box.append(button('知道了', 'link', async () => applyUpdates(await api.clearUpdates())));
+      box.classList.toggle('bad', failed > 0);
+    } else if (old.length >= 2) {
+      box.replaceChildren(el('span', 'update-all-text', old.length + ' 个 AI 有新版本：' + old.map(p => p.name).join('、')),
+        button('全部更新', 'primary', () => startUpdates(old.map(p => p.id))));
+    } else {
+      box.replaceChildren();
+    }
+    if (!items.length || going.length) box.classList.remove('bad');
+    show(box, box.childNodes.length > 0);
+  }
+
+  // A change from the main process: a step or a percentage is drawn in place (nothing re-plays); when one ends, the programs are
+  // looked for again and the list is drawn anew.
+  let redetecting = null;
+  function applyUpdates(list) {
+    const before = new Map(updating);
+    updating.clear();
+    for (const u of list) updating.set(u.id, u);
+    const ended = list.some(u => ['done', 'failed', 'cancelled'].includes(u.status) && (!before.get(u.id) || before.get(u.id).status !== u.status));
+    const shape = u => u ? u.status + '|' + Boolean(u.tail && u.tail.length) : '';
+    const sameShape = list.length === before.size && list.every(u => shape(before.get(u.id)) === shape(u));
+    if (ended) {
+      if (!redetecting) redetecting = api.detectProviders().then(found => { detected = found; }).finally(() => { redetecting = null; renderHelpers(); });
+      return;
+    }
+    if (!sameShape || ui.helpers.hidden) { if (!ui.helpers.hidden) renderHelpers(); return; }
+    for (const u of list) patchTrack(u);
+    renderUpdateAll(chosen());
+  }
+
+  function patchTrack(u) {
+    const row = ui.list.querySelector('.helper[data-id="' + u.id + '"]');
+    const old = row && row.querySelector('.update-track');
+    if (!old) return;
+    old.classList.toggle('is-slow', Boolean(u.slow));
+    old.querySelector('.track-text').textContent = trackText(u);
+    const fill = old.querySelector('.track-fill');
+    if (fill) fill.style.width = Math.max(0, Math.min(100, u.percent || 0)) + '%';
+    const versions = old.querySelector('.track-versions');
+    if (!versions && u.from && u.to) old.querySelector('.track-head').append(el('span', 'track-versions', u.from + ' → ' + u.to));
+    const pre = old.querySelector('.track-log pre');
+    if (pre && u.tail) { pre.textContent = u.tail.join('\n'); pre.scrollTop = pre.scrollHeight; }
+  }
+  api.onUpdates(applyUpdates);
 
   // ---- terminal --------------------------------------------------------------------------------------------------------------
   async function openTerminal(p, kind) {
@@ -1947,6 +2180,7 @@
     ui.workStatus.replaceChildren(progressBar(w), row,
       el('div', 'note', '进度 ' + done + ' / ' + w.modules.length + scopeWords(w) +
         (w.others ? ' · 另外还有 ' + w.others + ' 条需求在同时做' : '') + (rightOpen ? '' : ' · 点右上角「进度树」看每个模块')));
+    renderDelivery(w);
     renderDecisions();
     renderWorkTeam();
     treeFromCurrent();
@@ -2083,6 +2317,8 @@
       branch.append(el('span', 'leaf'), el('span', 'branch-name', '模块 ' + (m.index + 1) + '：' + m.name),
         el('span', 'branch-state', m.working ? '正在做' : !m.done && m.waiting_for && m.waiting_for.length ? '等「' + m.waiting_for[0] + '」完成' : m.plain));
       if (!m.done && !m.working && m.waiting_for && m.waiting_for.length) branch.classList.add('branch-wait');
+      const talk = (w.messages || []).filter(x => x.from === m.index || x.to === m.index).length;
+      if (talk) branch.append(el('span', 'talk-count', '✉ ' + talk));
       branch.addEventListener('click', async () => {
         if (!isOpen) { await openOutline(treeFor.item); selected = m.index; userChose = true; if (workState) renderWork(); return; }
         selected = selected === m.index ? null : m.index;
@@ -2098,6 +2334,7 @@
     legend.append(el('span', 'key done', '已完成'), el('span', 'key working', '正在做'), el('span', 'key accepting', '等你验收'),
       el('span', 'key failed', '需要你看一下'), el('span', 'key todo', '还没开始'));
     ui.tree.replaceChildren(root, rows, legend, el('div', 'note tree-tip', '点一个模块，在中间看它的详情'));
+    flyNewMessages(w, treeFor.item.id);
   }
 
   // When a module waits for the user, the card shows only what to do: the pending checks, each with how to try it and two buttons.
@@ -2163,8 +2400,13 @@
       const note = document.createElement('textarea');
       note.rows = 2;
       note.placeholder = '想对写代码的 AI 补充点什么？（可以不填）';
-      retry.append(el('div', 'warning', m.reason || '需要你看一下'), note,
-        button('再试一次', 'primary', () => act(() => api.retryModule(current.id, m.index, note.value))));
+      const request = current.id;
+      const last = [...m.steps].reverse().find(st => st.outcome === 'failed');
+      const card = troubleCard(m.reason || '这一步没做成', {
+        provider: last ? last.provider : m.dispatch.write.provider, key: 'module|' + request + '|' + m.index, always: true,
+        retry: async () => { await api.retryModule(request, m.index, note.value); if (current && current.id === request) { await loadOutline(); await refreshHeader(); } },
+      });
+      retry.append(card, el('div', 'note', '也可以先补充几句，再点上面的按钮：'), note);
     }
     const dev = developmentDetails(m);
     let steps = null;
@@ -2194,7 +2436,10 @@
         ...(steps ? [el('div', 'tag', '过程'), steps] : []));
       parts.push(more);
     } else {
-      parts.push(...facts, dev, el('div', 'tag', '验收标准'), criteriaList(m), ...(steps ? [el('div', 'tag', '过程'), steps] : []));
+      const talk = (workState.messages || []).some(x => x.from === m.index || x.to === m.index);
+      parts.push(...facts, dev, el('div', 'tag', '验收标准'), criteriaList(m),
+        ...(talk ? [el('div', 'tag', '和别的模块的消息'), messageList(workState.messages, m.index)] : []),
+        ...(steps ? [el('div', 'tag', '过程'), steps] : []));
     }
     if (m.done) parts.push(shareBox(m));
     ui.detail.replaceChildren(...parts);
@@ -2912,9 +3157,25 @@
       await api.runPlanner(current.id, kind, kind === 'revise' ? revisionNote() : '');
       if (kind === 'revise') { ui.outlineNote.value = ''; adopted.clear(); }
     } catch (error) {
-      ui.outlineError.textContent = plainError(error);
+      if (error && /已取消/.test(plainError(error))) { await loadOutline(); return; }
+      await loadOutline();
+      showTrouble(ui.outlineError, plainError(error), plannerHelp(kind));
+      return;
     }
     await loadOutline();
+  }
+
+  // What "帮我解决" may do when planning failed: try again, or let another connected AI plan (when the planner's quota is used up).
+  function plannerHelp(kind) {
+    const request = current.id;
+    const planner = outlineState && outlineState.planner;
+    const other = agentList.find(a => a.id !== planner && state.providers.some(p => p.id === a.id && p.ready));
+    return {
+      provider: planner, key: 'plan|' + request + '|' + kind,
+      alternative: other ? { id: other.id, name: nameOf(other.id) } : null,
+      retry: async () => { if (current && current.id === request) await runPlanner(kind); },
+      switchTo: async id => { await api.setRole('plan', id); state = await api.state(); if (current && current.id === request) await runPlanner(kind); },
+    };
   }
 
   api.onPlannerProgress(({ request, text }) => {
@@ -2946,6 +3207,179 @@
     renderMain();
     await refresh();
   });
+
+  // ---- the first-use guide: three steps on the welcome page ---------------------------------------------------------------------
+  function renderGuide() {
+    const ready = state.providers.filter(p => p.chosen && p.ready);
+    const steps = [[ui.guideAi, ready.length > 0], [ui.guideFolder, Boolean(state.project)], [ui.guideAsk, false]];
+    const now = steps.find(([, done]) => !done)[0];
+    for (const [li, done] of steps) {
+      li.classList.toggle('done', done);
+      li.classList.toggle('now', li === now);
+    }
+    ui.guideAiSub.textContent = ready.length ? '已连接：' + ready.map(p => p.name).join('、') : '它来帮你写代码，用你已有的 Claude、ChatGPT 账号登录就行。';
+    ui.guideAiGo.textContent = ready.length ? '管理' : '去连接';
+    ui.guideFolderSub.textContent = state.project ? '已选好：' + state.project.name : '做好的东西会放在这里。新建一个空文件夹就行。';
+    ui.choose.textContent = state.project ? '换一个' : '选择文件夹';
+    for (const [b, done] of [[ui.guideAiGo, ready.length > 0], [ui.choose, Boolean(state.project)]]) {
+      b.className = done ? 'secondary small' : now.contains(b) ? 'primary' : 'secondary';
+    }
+    show(ui.guideForm, Boolean(state.project));
+    ui.guideAskSub.textContent = state.project
+      ? (ready.length ? '用大白话，像跟朋友说话一样。发出去后，AI 会先写一份大纲给你过目。' : '用大白话，像跟朋友说话一样。可以先写下来，连好 AI 再开始。')
+      : '选好文件夹后，就在这里说。';
+    show(ui.guideSkip, Boolean(state.project));
+  }
+  ui.guideAiGo.addEventListener('click', openHelpers);
+  ui.guideSkip.addEventListener('click', () => { finishGuide(); renderMain(); refresh(); });
+  ui.guideInput.addEventListener('input', () => { ui.guideSend.disabled = !ui.guideInput.value.trim(); ui.guideError.textContent = ''; });
+  ui.guideInput.addEventListener('keydown', event => {
+    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) { event.preventDefault(); ui.guideForm.requestSubmit(); }
+  });
+  for (const example of document.querySelectorAll('.guide-example')) {
+    example.addEventListener('click', () => {
+      ui.guideInput.value = example.textContent;
+      ui.guideSend.disabled = false;
+      ui.guideInput.focus();
+    });
+  }
+  // Sending the first request ends the guide. With an AI connected the outline opens and planning starts right away (planning only
+  // reads; nothing is written before the user approves the outline).
+  ui.guideForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    const text = ui.guideInput.value;
+    if (!text.trim()) return;
+    ui.guideSend.disabled = true;
+    let sent;
+    try {
+      sent = await api.submitRequest(text);
+    } catch (error) {
+      ui.guideError.textContent = plainError(error);
+      ui.guideSend.disabled = false;
+      return;
+    }
+    ui.guideInput.value = '';
+    finishGuide();
+    await refresh();
+    const item = sent && requestsById.get(sent.id);
+    if (!item || !state.providers.some(p => p.chosen && p.ready)) return;
+    await openOutline(item);
+    if (outlineState && outlineState.planner && !outlineState.latest && !outlineState.running) await runPlanner('draft');
+  });
+
+  // ---- when something goes wrong: one plain sentence and a "帮我解决" button (friendly.js says what it is and what the button does) --
+  // ctx: {provider, key, retry, alternative, switchTo, always}. Messages that are not about an AI failing stay as they are, unless
+  // `always` (a module that did not get done).
+  function diagnoseIn(message, ctx) {
+    return window.Friendly.diagnose(message, { providers: state.providers, quota: Object.fromEntries(liveQuota), provider: ctx.provider,
+      alternative: ctx.switchTo ? ctx.alternative : null });
+  }
+
+  function showTrouble(box, message, ctx) {
+    const card = troubleCard(message, ctx);
+    box.replaceChildren(card || document.createTextNode(message));
+  }
+
+  function troubleCard(message, ctx) {
+    const d = diagnoseIn(message, ctx);
+    if (!d.known && !ctx.always) return null;
+    const box = el('div', 'trouble');
+    const say = el('div', 'trouble-say', d.say);
+    const row = el('div', 'trouble-row');
+    const later = laters.get(ctx.key);
+    if (later) {
+      row.append(el('span', 'trouble-plan', '已安排：' + window.Friendly.backWords(later.at) + ' 自动再试（软件要开着）。'),
+        link('取消', () => { clearTimeout(later.timer); laters.delete(ctx.key); box.replaceWith(troubleCard(message, ctx) || ''); }));
+    } else if (d.kind !== 'none') {
+      const go = button('帮我解决', 'primary', async () => {
+        go.disabled = true;
+        go.textContent = '正在处理……';
+        try {
+          await fix(d, ctx, plan);
+        } catch (error) {
+          plan.textContent = '没解决：' + plainError(error);
+          go.disabled = false;
+          go.textContent = '再试一次';
+          return;
+        }
+        if (box.isConnected) box.replaceWith(troubleCard(message, ctx) || '');
+      });
+      const plan = el('span', 'trouble-plan', '点了会：' + d.plan);
+      row.append(go, plan);
+      // fixed by hand (signed in, installed): go on without asking the button again
+      if (ctx.retry && !['retry', 'quota'].includes(d.kind)) row.append(link('已经弄好了，接着做', async () => { await ctx.retry(); }));
+    }
+    const raw = document.createElement('details');
+    raw.className = 'trouble-raw';
+    raw.append(el('summary', null, '原始信息'), el('div', 'trouble-raw-text', message));
+    box.append(say, row, raw);
+    return box;
+  }
+
+  async function fix(d, ctx, plan) {
+    const p = state.providers.find(x => x.id === d.provider);
+    const helper = async kind => {
+      if (!p) { await openHelpers(); return; }
+      await openHelpers();
+      await openTerminal(p, kind);
+    };
+    if (d.kind === 'install') return helper('install');
+    if (d.kind === 'repair') return helper('update');
+    if (d.kind === 'login') return helper('connect');
+    if (d.kind === 'unsure') {   // look at the quota first: used up -> wait for it; otherwise most likely the sign-in
+      plan.textContent = '正在查 ' + (p ? p.name : 'AI') + ' 的额度……';
+      let q = null;
+      if (p && LIVE_QUOTA.has(p.id)) {
+        try { q = await api.liveQuota(p.id, true); } catch { q = null; }
+        if (q) { liveQuota.set(p.id, q); renderRings(); }
+      }
+      const back = window.Friendly.quotaBack(q);
+      if (back) return fix({ ...d, kind: 'quota', back }, ctx, plan);
+      return helper('connect');
+    }
+    if (d.kind === 'quota') {
+      if (ctx.switchTo && ctx.alternative) return ctx.switchTo(ctx.alternative.id);
+      const at = d.back > 0 ? d.back + 60e3 : Date.now() + 30 * 60e3;
+      const timer = setTimeout(async () => { laters.delete(ctx.key); try { await ctx.retry(); } catch { /* the card shows again */ } },
+        Math.min(Math.max(at - Date.now(), 1000), 2 ** 31 - 1));
+      laters.set(ctx.key, { timer, at });
+      return;
+    }
+    return ctx.retry();
+  }
+
+  // ---- after the work is in the project folder: what changed and how to try it ------------------------------------------------------
+  function renderDelivery(w) {
+    show(ui.delivery, Boolean(w.applied));
+    if (!w.applied) return;
+    const goal = w.goal || current.text;
+    const sum = window.Friendly.delivery(w.applied_files, w.modules);
+    const changed = el('ul', 'delivery-list');
+    for (const m of sum.modules) {
+      const li = el('li');
+      li.append(el('span', 'delivery-check', '✓'), el('span', 'delivery-name', m.name), el('span', 'delivery-what', m.what || ''),
+        ...(m.files ? [el('span', 'delivery-files', m.files + ' 个文件')] : []));
+      changed.append(li);
+    }
+    if (sum.others) changed.append(el('li', 'delivery-others', '另外还有 ' + sum.others + ' 个公共文件（比如入口页面、说明）'));
+    const tries = el('ol', 'delivery-tries');
+    if (sum.openWords) tries.append(el('li', null, sum.openWords));
+    for (const t of sum.tries) tries.append(el('li', null, t));
+    if (!tries.children.length) tries.append(el('li', null, '点上面的「打开项目文件夹」，看看新放进去的文件。'));
+    const buttons = el('div', 'delivery-buttons');
+    if (sum.open) {   // the folder itself is one click away already, in the status above
+      const file = sum.open;
+      buttons.append(button('打开看看', 'primary', async () => {
+        try { await api.tryFinished(state.project.folder, current.id, file); } catch (error) { ui.outlineError.textContent = plainError(error); }
+      }));
+    }
+    const all = document.createElement('details');
+    all.className = 'delivery-all';
+    all.append(el('summary', null, '全部 ' + w.applied_files.length + ' 个文件'), el('div', 'delivery-paths', w.applied_files.join('\n')));
+    ui.delivery.replaceChildren(el('h3', null, '这次做好了什么'), el('div', 'delivery-goal', goal),
+      el('div', 'tag', '改了什么'), changed, el('div', 'tag', '怎么试'), tries, ...(buttons.children.length ? [buttons] : []), all,
+      el('div', 'note', '如果替换了你原来的文件，原文件已经先备份好了。哪里不满意，回到对话里再提一条需求就行。'));
+  }
 
   // ---- project and requests ---------------------------------------------------------------------------------------------------
   async function chooseProject() {
