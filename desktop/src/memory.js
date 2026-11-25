@@ -103,10 +103,15 @@ class Memory {
 
   list() { return this.items.map(({ kind, text, source, times }) => ({ kind, text, source, times })); }
 
-  // The words the planning AI reads: "配色：蓝色系" and the like, newest first.
-  forPlanning(folder = null) {
+  // The words the planning AI reads: standing project brief/decisions (when present), then "配色：蓝色系" and project gotchas.
+  forPlanning(folder = null, extraLines = []) {
     const label = { colour: '配色', look: '风格', platform: '平台', tech: '常用技术', answer: '以前回答过' };
-    const out = this.items.map(i => label[i.kind] + '：' + i.text);
+    const out = [];
+    for (const line of Array.isArray(extraLines) ? extraLines : []) {
+      const cleaned = clean(line, 190);
+      if (cleaned) out.push(cleaned);
+    }
+    for (const i of this.items) out.push(label[i.kind] + '：' + i.text);
     if (folder) {
       for (const g of this.listGotchas(folder)) out.push('本项目避坑经验：' + g.text);
     }

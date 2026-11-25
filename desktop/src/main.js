@@ -37,6 +37,8 @@ const { PhoneLink } = require('./phone');
 const { Tailnet, LOGIN_PREFIX: TAILSCALE_LOGIN } = require('./tailnet');
 const launch = require('./launch');
 const { Memory, PreferenceError } = require('./memory');
+const { ProjectStore, ProjectStoreError } = require('./project-store');
+const coordinator = require('./coordinator');
 const { Notifier } = require('./notify');
 const { execFile } = require('node:child_process');
 
@@ -96,6 +98,8 @@ let localLibrary = null;        // your module library, on this computer only (l
 let catalog = null;             // the public module library, downloaded from GitHub and checked (library.js)
 let habitStore = null;        // the team's rules, grown from what the user keeps asking for (habits.js)
 let memory = null;              // 项目记忆: what the user likes, carried into the next project (memory.js)
+let projectStore = null;        // 持续项目总管、常驻简报、有上限项目记忆与协作节奏 (project-store.js)
+const coordRunning = new Set(); // project folders currently running a Coordinator triage turn
 let launches = null;            // 做完能直接用: the projects opened from the delivery card (launch.js)
 let previewLaunches = null;     // 沙盒先试玩: isolated preview launcher before applying to project folder
 let artifacts = null;           // 自动截图与页面报错体检制品 (preview.js)
@@ -831,7 +835,8 @@ function registerActions() {
     if (planning.has(key)) throw new Error(providers.provider(id).name + ' 正在挑毛病，请稍等');
     const lists = { agents: agents(), candidates: [], roles: offeredRoles(), rules: [...habitStore.rules] };
     const project = projectInfo();
-    const preferences = kind === 'draft' || kind === 'revise' ? memory.forPlanning(project && project.folder) : [];
+    const standingLines = projectStore && project ? projectStore.planningLines(project.folder) : [];
+    const preferences = kind === 'draft' || kind === 'revise' ? memory.forPlanning(project && project.folder, standingLines) : [];
     if (kind === 'revise' && typeof note === 'string') noteWishes(note, request);
     if (!lists.agents.length) throw new Error('请先在“AI 助手”里连接至少一个 AI');
     const controller = new AbortController();
@@ -1654,6 +1659,16 @@ function registerActions() {
     memory.noteProject(project.folder);
     // 做完能直接用: a file to double-click next time, next to the project's own files
     launch.writeLauncher(project.folder, launch.detect(project.folder, (await backendCall('work.state', { request })).applied_files));
+    if (projectStore) {
+      projectStore.appendMessage(project.folder, {
+        role: 'report',
+        kind: 'applied',
+        requestId: request,
+        text: '已把做好的成果放进「' + project.name + '」文件夹（共 ' + result.files.length + ' 个文件）。',
+        dedupeKey: 'applied:' + request + ':' + (result.restoreId || result.files.length),
+      });
+      send('coordinator:changed', { folder: project.folder });
+    }
     return { applied: true, files: result.files, backedUp: Boolean(result.backup), restoreId: result.restoreId, auto: !decision.ask,
       learned: learned ? PERMIT_LEARNABLE[learned.category] : null };
   });
@@ -1948,6 +1963,348 @@ function registerActions() {
     settings.setProject(folder);
     return projectInfo();
   });
+
+  // ---- 持续项目总管、常驻简报、防膨胀项目记忆与 Overview 分桶 (project-store.js + coordinator.js) ---------------------------------
+  function listProjectFilesShallow(folder, limit = 40) {
+    const out = [];
+    const skip = new Set(['node_modules', '__pycache__', '.venv', 'venv', 'dist', 'build', 'target']);
+    function walk(dir, depth) {
+      if (out.length >= limit || depth > 2) return;
+      let entries;
+      try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+      for (const e of entries) {
+        if (out.length >= limit) break;
+        if (e.name.startsWith('.') || skip.has(e.name) || e.isSymbolicLink()) continue;
+        const full = path.join(dir, e.name);
+        const rel = path.relative(folder, full);
+        if (e.isDirectory()) walk(full, depth + 1);
+        else out.push(rel);
+      }
+    }
+    walk(folder, 0);
+    return out;
+  }
+
+  async function projectOverview(folder) {
+    let requests = [];
+    try { requests = await requireBackend().request('request.list', { folder }); } catch { requests = []; }
+    const workByRequest = {};
+    for (const item of requests) {
+      if (item.work && !item.work.applied) {
+        try {
+          const st = await requireBackend().request('work.state', { folder, request: item.id });
+          if (st) workByRequest[item.id] = st;
+        } catch { /* fallback to summary */ }
+      }
+    }
+    const runningSet = new Set(worker ? worker.current().map(a => a.request) : []);
+    const planningSet = new Set([...planning.keys()].map(k => k.split('\u0000')[0]));
+    return {
+      requests,
+      overview: coordinator.buildOverview(requests, { workByRequest, runningSet, planningSet }),
+    };
+  }
+
+  async function projectHubView(folder) {
+    if (!folder || !projectStore) return null;
+    const p = projectStore.get(folder);
+    const { overview } = await projectOverview(folder);
+    const avail = agents();
+    const coordinatorJob = coordinator.pickCoordinatorJob(avail, p.coordinatorModel, settings.roles.plan);
+    return {
+      folder,
+      name: path.basename(folder) || folder,
+      ...p,
+      busy: coordRunning.has(folder),
+      overview,
+      coordinatorJob,
+      agents: agentsShown(),
+    };
+  }
+
+  handle('project:hub', async () => {
+    const project = projectInfo();
+    if (!project) return null;
+    return projectHubView(project.folder);
+  });
+
+  handle('project:upgrade', async (opts = {}) => {
+    const project = projectInfo();
+    if (!project) throw new Error('请先选择一个项目文件夹');
+    let res;
+    try { res = projectStore.upgrade(project.folder, opts || {}); } catch (error) {
+      if (error instanceof ProjectStoreError) throw new Error(error.message);
+      throw error;
+    }
+    if (res.firstTime) {
+      const { requests } = await projectOverview(project.folder);
+      const files = listProjectFilesShallow(project.folder);
+      const setup = coordinator.buildSetupRecommendations({ projectName: project.name, requests, projectFiles: files });
+      projectStore.appendMessage(project.folder, {
+        role: 'coordinator',
+        kind: 'setup',
+        text: '已将「' + project.name + '」升格为持续项目。以后零散需求、Bug、追改或问题都可以直接发给我，我会帮你分流。下面是我为你准备的开局建议，勾选想做的即可一键启动：',
+        suggestions: setup,
+        dedupeKey: 'setup:' + project.folder,
+      });
+    }
+    send('coordinator:changed', { folder: project.folder });
+    return projectHubView(project.folder);
+  });
+
+  handle('project:brief-save', async brief => {
+    const project = projectInfo();
+    if (!project) throw new Error('请先选择一个项目文件夹');
+    try { projectStore.setBrief(project.folder, brief); } catch (error) {
+      if (error instanceof ProjectStoreError) throw new Error(error.message);
+      throw error;
+    }
+    send('coordinator:changed', { folder: project.folder });
+    return projectHubView(project.folder);
+  });
+
+  handle('project:memory-save', async data => {
+    const project = projectInfo();
+    if (!project) throw new Error('请先选择一个项目文件夹');
+    let saved;
+    try { saved = projectStore.saveMemory(project.folder, data || {}); } catch (error) {
+      if (error instanceof ProjectStoreError) throw new Error(error.message);
+      throw error;
+    }
+    send('coordinator:changed', { folder: project.folder });
+    return { ...(await projectHubView(project.folder)), compacted: saved.compacted, archivedTopic: saved.archivedTopic };
+  });
+
+  handle('project:pacing-save', async patch => {
+    const project = projectInfo();
+    if (!project) throw new Error('请先选择一个项目文件夹');
+    try { projectStore.setPacing(project.folder, patch); } catch (error) {
+      if (error instanceof ProjectStoreError) throw new Error(error.message);
+      throw error;
+    }
+    if (worker) worker.wake();
+    send('coordinator:changed', { folder: project.folder });
+    return projectHubView(project.folder);
+  });
+
+  handle('coordinator:send', async text => {
+    const project = projectInfo();
+    if (!project) throw new Error('请先选择一个项目文件夹');
+    const cleanText = typeof text === 'string' ? text.trim() : '';
+    if (!cleanText) throw new Error('请先输入想对项目总管说的话');
+    if (coordRunning.has(project.folder)) throw new Error('项目总管正在整理上一条消息，请稍等几秒');
+
+    projectStore.upgrade(project.folder);
+    projectStore.appendMessage(project.folder, { role: 'user', text: cleanText });
+
+    // 1. Instant natural-language orchestration tuning (zero AI latency).
+    // A setting changes only when the whole message is a short setting command. A sentence that is mostly a task
+    // ("做个页面，最多同时显示 3 个商品") goes to the coordinator as it is and changes nothing.
+    const parsed = coordinator.parseTuning(cleanText);
+    const tuning = parsed.pureCommand ? parsed : { ...parsed, patch: {}, rules: [], memoryDecisions: [], descriptions: [] };
+    if (Object.keys(tuning.patch).length) {
+      projectStore.setPacing(project.folder, tuning.patch);
+      if (worker) worker.wake();
+    }
+    for (const dec of tuning.memoryDecisions) projectStore.saveMemory(project.folder, { addDecision: dec });
+    for (const rule of tuning.rules) {
+      try { habitStore.keep(rule, null); } catch { /* duplicate or max rules reached */ }
+    }
+    if (tuning.pureCommand) {
+      const replyMsg = projectStore.appendMessage(project.folder, {
+        role: 'coordinator',
+        kind: 'tuning',
+        text: '记住了，以后按这个节奏来：' + tuning.descriptions.join('；') + '。',
+        tuningApplied: tuning.descriptions,
+      });
+      send('coordinator:changed', { folder: project.folder });
+      return { hub: await projectHubView(project.folder), reply: replyMsg, state: appState() };
+    }
+
+    // 2. Smart 3-way routing: fast local status / decoupled Coordinator AI triage / safe heuristic fallback.
+    const { requests, overview } = await projectOverview(project.folder);
+    const pState = projectStore.get(project.folder);
+    const isQuickStatus = /(?:进度|状态|现在怎么样|哪些在等我|还有什么没做|做完了吗|卡在哪)/.test(cleanText) && cleanText.length <= 40;
+    const avail = agents();
+    const job = isQuickStatus ? null : coordinator.pickCoordinatorJob(avail, pState.coordinatorModel, settings.roles.plan);
+
+    let decision = null;
+    if (job) {
+      coordRunning.add(project.folder);
+      send('coordinator:changed', { folder: project.folder, busy: true });
+      try {
+        const rollingContext = projectStore.buildRollingContext(project.folder, {
+          query: cleanText,
+          overview,
+          rules: habitStore ? [...habitStore.rules] : [],
+          projectFiles: listProjectFilesShallow(project.folder),
+        });
+        const prompt = coordinator.coordinatorPrompt({
+          projectName: project.name,
+          rollingContext,
+          userMessage: cleanText,
+          proposeFirst: pState.pacing.proposeFirst,
+        });
+        const result = await runAI(job.provider, prompt, {
+          mode: 'plan',
+          model: job.model,
+          secret: secretOf(job.provider),
+          timeout: 90 * 1000,
+        });
+        decision = coordinator.parseCoordinatorOutput(result.tail);
+      } catch {
+        decision = null;
+      } finally {
+        coordRunning.delete(project.folder);
+      }
+    }
+    if (!decision) {
+      decision = coordinator.heuristicTriage({ text: cleanText, overview, proposeFirst: pState.pacing.proposeFirst });
+    }
+    // What the AI thinks is worth remembering goes into every later prompt of this project, so it is never saved on its own:
+    // the person sees it and keeps it with one line.
+    const memoryAsk = decision.memoryNote ? '\n\n要我记住这条吗？「' + decision.memoryNote + '」需要的话回我一句：记住：' + decision.memoryNote : '';
+
+    // 3. Execute the routed action cleanly.
+    const tuningPrefix = tuning.descriptions.length ? '（已同步调整习惯：' + tuning.descriptions.join('；') + '）\n' : '';
+    let replyMsg = null;
+    if (decision.action === 'route_existing' && decision.targetRequestId) {
+      const target = requests.find(r => r.id === decision.targetRequestId);
+      if (target) {
+        replyMsg = projectStore.appendMessage(project.folder, {
+          role: 'coordinator',
+          kind: 'route',
+          requestId: target.id,
+          text: tuningPrefix + decision.reply + memoryAsk,
+          route: { requestId: target.id, title: target.text.slice(0, 60), instruction: decision.instruction || cleanText },
+          tuningApplied: tuning.descriptions,
+        });
+      }
+    }
+    if (!replyMsg && decision.action === 'propose' && decision.suggestions && decision.suggestions.length) {
+      replyMsg = projectStore.appendMessage(project.folder, {
+        role: 'coordinator',
+        kind: 'propose',
+        text: tuningPrefix + decision.reply + memoryAsk,
+        suggestions: decision.suggestions,
+        tuningApplied: tuning.descriptions,
+      });
+    }
+    if (!replyMsg && decision.action === 'create_request') {
+      const reqText = decision.requestText || cleanText;
+      const item = await requireBackend().request('request.submit', { folder: project.folder, text: reqText });
+      memory.noteRequest(reqText);
+      tellPhone('requests', item.id);
+      replyMsg = projectStore.appendMessage(project.folder, {
+        role: 'coordinator',
+        kind: 'created',
+        requestId: item.id,
+        text: tuningPrefix + decision.reply + memoryAsk,
+        route: { requestId: item.id, title: item.text.slice(0, 60), mode: decision.mode || 'plan' },
+        tuningApplied: tuning.descriptions,
+      });
+    }
+    if (!replyMsg) {
+      replyMsg = projectStore.appendMessage(project.folder, {
+        role: 'coordinator',
+        kind: 'answer',
+        text: tuningPrefix + decision.reply + memoryAsk,
+        tuningApplied: tuning.descriptions,
+      });
+    }
+
+    calmNotify(project.folder, 'coordinator_reply', '项目总管回复了你', replyMsg.text.slice(0, 90));
+    send('coordinator:changed', { folder: project.folder });
+    return { hub: await projectHubView(project.folder), reply: replyMsg, state: appState() };
+  });
+
+  handle('coordinator:launch-suggestions', async (messageId, indices, fast = false) => {
+    const project = projectInfo();
+    if (!project) throw new Error('请先选择一个项目文件夹');
+    const p = projectStore.get(project.folder);
+    const msg = p.messages.find(m => m.id === messageId);
+    if (!msg || !Array.isArray(msg.suggestions) || !msg.suggestions.length) throw new Error('找不到这组建议任务');
+    const chosenIndices = [...new Set((Array.isArray(indices) ? indices : []).filter(i => Number.isInteger(i) && i >= 0 && i < msg.suggestions.length))];
+    if (!chosenIndices.length) throw new Error('请先勾选至少一条建议任务');
+    const created = [];
+    const createdIds = {};
+    for (const idx of chosenIndices) {
+      const s = msg.suggestions[idx];
+      if (s.launched && s.requestId) continue;
+      const item = await requireBackend().request('request.submit', { folder: project.folder, text: s.text });
+      memory.noteRequest(s.text);
+      tellPhone('requests', item.id);
+      created.push({ ...item, mode: fast ? 'fast' : s.mode });
+      createdIds[idx] = item.id;
+    }
+    projectStore.markSuggestionLaunched(project.folder, messageId, chosenIndices, createdIds);
+    if (created.length) {
+      projectStore.appendMessage(project.folder, {
+        role: 'report',
+        kind: 'batch_launched',
+        requestId: created[0].id,
+        text: '已根据你的勾选创建 ' + created.length + ' 条任务：' + created.map(c => '「' + c.text.slice(0, 22) + '」').join('、') + '。',
+      });
+    }
+    send('coordinator:changed', { folder: project.folder });
+    return { created, hub: await projectHubView(project.folder) };
+  });
+}
+
+// Calm native notification: never interrupts while the user is already focused on the window or in quiet mode.
+function calmNotify(folder, eventKind, title, body) {
+  try {
+    const notifyMode = projectStore && folder ? projectStore.get(folder).pacing.notifyMode : 'action_only';
+    const focused = Boolean(window && !window.isDestroyed() && window.isFocused());
+    if (!coordinator.shouldNotify({ eventKind, notifyMode, windowFocused: focused })) return false;
+    if (!Notification.isSupported()) return false;
+    const n = new Notification({ title, body: String(body || '').slice(0, 140), silent: false });
+    n.on('click', () => {
+      if (window && !window.isDestroyed()) {
+        if (window.isMinimized()) window.restore();
+        window.focus();
+      }
+    });
+    n.show();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Concise hierarchical worker summary report into the Project Coordinator stream (never dumps raw step logs).
+function recordWorkerSummary(folder, kind, payload) {
+  if (!projectStore || !folder) return;
+  const reqId = payload && payload.request;
+  if (kind === 'paused' && payload.action === 'finished') {
+    projectStore.appendMessage(folder, {
+      role: 'report', kind: 'finished', requestId: reqId,
+      text: '一条需求的全部模块都已做好并体检通过，可以点开先试玩或放进项目文件夹了。',
+      dedupeKey: 'finished:' + reqId,
+    });
+    send('coordinator:changed', { folder });
+  } else if (kind === 'paused' && payload.action === 'wait_person') {
+    projectStore.appendMessage(folder, {
+      role: 'report', kind: 'wait_person', requestId: reqId,
+      text: '有模块正在等你验收或拍板，点开即可处理。',
+      dedupeKey: 'wait:' + reqId + ':' + Math.floor(Date.now() / 60000),
+    });
+    send('coordinator:changed', { folder });
+  } else if (kind === 'paused' && payload.action === 'blocked') {
+    projectStore.appendMessage(folder, {
+      role: 'report', kind: 'blocked', requestId: reqId,
+      text: '有模块自动尝试后仍卡住，等你点开看一下。',
+      dedupeKey: 'blocked:' + reqId + ':' + Math.floor(Date.now() / 60000),
+    });
+    send('coordinator:changed', { folder });
+  } else if (kind === 'error' && payload.message) {
+    projectStore.appendMessage(folder, {
+      role: 'report', kind: 'error', requestId: reqId,
+      text: '执行遇到问题：' + String(payload.message).slice(0, 120),
+      dedupeKey: 'err:' + reqId + ':' + String(payload.message).slice(0, 40),
+    });
+    send('coordinator:changed', { folder });
+  }
 }
 
 // Every accepted module goes into your library (this computer only), once: the files that module added or changed, from the
@@ -2085,6 +2442,7 @@ app.whenReady().then(() => {
   roleStore = new customRoles.RoleStore(path.join(app.getPath('userData'), 'custom-roles.json'));
   habitStore = new habits.HabitStore(path.join(app.getPath('userData'), 'habits.json'));
   memory = new Memory(path.join(app.getPath('userData'), 'memory.json'));
+  projectStore = new ProjectStore(path.join(app.getPath('userData'), 'projects-coord.json'));
   quotaStarts = { file: path.join(app.getPath('userData'), 'quota-start.json'), data: {} };
   try { quotaStarts.data = JSON.parse(fs.readFileSync(quotaStarts.file, 'utf8')) || {}; } catch { quotaStarts.data = {}; }
   launches = new launch.Launches({
@@ -2132,6 +2490,8 @@ app.whenReady().then(() => {
     gotchasFor: folder => memory.listGotchas(folder).slice(0, 4).map(g => g.text),   // the newest few, so prompts stay short
     // A project gotcha is learned only from a problem that came back in two rounds and was then fixed and passed: a one-off remark
     // of a checker is not a lesson, and every gotcha is added to every later write of this project.
+    briefFor: (folder, query) => projectStore ? projectStore.workerBrief(folder, query) : '',
+    maxParallelFor: folder => (projectStore ? projectStore.get(folder).pacing.maxParallel : null),
     onModuleVerified: async ({ request, folder, module: idx }) => {
       if (!folder || !memory) return;
       const st = await requireBackend().request('work.state', { folder, request }).catch(() => null);
@@ -2160,9 +2520,11 @@ app.whenReady().then(() => {
       if (kind === 'changed' || kind === 'paused') saveAccepted(payload.request, folder);
       // Finished: the user looks once and puts it into the project folder with one click (also with 省心托管), never by itself.
       if (kind === 'paused' && payload.action === 'finished') permits.finished(payload.request);
-      if (kind === 'paused' || kind === 'error') {
+      const muted = projectStore && folder && projectStore.get(folder).pacing.notifyMode === 'quiet';   // 「免打扰」 in the project coordinator
+      if ((kind === 'paused' || kind === 'error') && !muted) {
         notifier.tell(kind, { folder, request: payload.request, action: payload.action, reason: payload.reason || payload.message });
       }
+      recordWorkerSummary(folder, kind, payload);   // the project coordinator's log only; the notifier above already told the person
       send('work:event', { kind, ...payload });
       tellPhone('work', payload.request);
       stayAwake();

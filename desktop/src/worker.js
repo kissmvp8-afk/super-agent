@@ -27,10 +27,10 @@ class Worker {
   // now (a Set or array of ids); helpers(): [{provider, model}] the AIs that may take over a module the checks keep failing (出错先自救).
   constructor({ call, run, workRoot, secretOf, reuse = async () => [], onEvent = () => {}, askAgain = async () => false,
     held = () => [], helpers = () => [], preflight = null, stageRefs = null, placeReviewPreview = null,
-    gotchasFor = null, onModuleVerified = null, workspaceOptions = {}, retryDelayMs = 1500 }) {
+    gotchasFor = null, briefFor = null, maxParallelFor = null, onModuleVerified = null, workspaceOptions = {}, retryDelayMs = 1500 }) {
     Object.assign(this, {
       call, run, workRoot, secretOf, reuse, onEvent, askAgain, held, helpers,
-      preflight, stageRefs, placeReviewPreview, gotchasFor, onModuleVerified, workspaceOptions, retryDelayMs,
+      preflight, stageRefs, placeReviewPreview, gotchasFor, briefFor, maxParallelFor, onModuleVerified, workspaceOptions, retryDelayMs,
     });
     this.actives = new Map();   // request -> {request, folder, controller, stopping, steps: Map(step -> {module, provider, kind}), done}
     this.wakers = new Set();    // loops waiting for any step anywhere to finish
@@ -146,6 +146,15 @@ class Worker {
     const running = new Map();   // step -> its promise
     for (;;) {
       if (active.controller.signal.aborted && !running.size) return;
+      const cap = typeof this.maxParallelFor === 'function' ? this.maxParallelFor(folder) : null;
+      // 「最多同时跑 N 个」 counts every step of this project, across all of its requests, not only this one's.
+      const inProject = Number.isInteger(cap) && cap >= 1
+        ? [...this.actives.values()].filter(a => a.folder === folder).reduce((n, a) => n + a.steps.size, 0) : 0;
+      if (Number.isInteger(cap) && cap >= 1 && inProject >= cap) {
+        if (running.size) await Promise.race(running.values());
+        else await this.idle();   // another request of this project holds the slots; woken when any step ends
+        continue;
+      }
       const step = await this.call('work.next', { folder, request, skip: this.skipped(), helpers: this.helpers() || [] });
       this.onEvent('changed', { request, running: true, stopping: active.stopping });
       if (step.action === 'merge') {
@@ -212,6 +221,10 @@ class Worker {
         if (typeof this.stageRefs === 'function') {
           const add = this.stageRefs(request, options.cwd);
           if (typeof add === 'string' && add) prompt += add;
+        }
+        if (typeof this.briefFor === 'function') {
+          const briefText = this.briefFor(folder, step.prompt);
+          if (typeof briefText === 'string' && briefText) prompt += briefText;
         }
         if (typeof this.gotchasFor === 'function') {
           const tips = this.gotchasFor(folder) || [];

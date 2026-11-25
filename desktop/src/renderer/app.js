@@ -43,6 +43,7 @@
     phoneButton: $('phone-button'), phone: $('phone'), phoneClose: $('phone-close'), phoneQr: $('phone-qr'), phoneQrNote: $('phone-qr-note'),
     phoneRemote: $('phone-remote'), phoneRemoteNote: $('phone-remote-note'), phoneRemoteGo: $('phone-remote-go'),
     phoneQrAgain: $('phone-qr-again'), phoneError: $('phone-error'), phoneList: $('phone-list'), phoneNone: $('phone-none'),
+    projectOverview: $('project-overview'), projectHub: $('project-hub'),
     attentionButton: $('attention-button'), attentionPop: $('attention-pop'), attentionSub: $('attention-sub'), attentionList: $('attention-list'),
     autopilotButton: $('autopilot-button'),
     paletteButton: $('palette-button'), palette: $('palette'), paletteInput: $('palette-input'), paletteClose: $('palette-close'), paletteList: $('palette-list'),
@@ -502,6 +503,7 @@
     }
     renderHeader();
     loadProjects();
+    loadProjectHub();
   }
 
   // ---- ① which AI services ---------------------------------------------------------------------------------------------------
@@ -4938,6 +4940,424 @@
       }
     }
   });
+
+  // ---- Phase 1: Project Overview (attention buckets) & Project Coordinator Hub (standing brief, bounded memory, pacing) ----
+  let projectHub = null;
+  let overviewBucket = null;   // null = pills only (compact), or 'waiting' | 'review' | 'working' | 'done' | 'archived'
+  let hubOpen = false;
+  let hubTab = 'chat';         // 'chat' | 'brief' | 'pacing'
+  let hubBusy = false;
+  let hubError = '';
+  let hubNote = '';
+
+  function openById(requestId) {
+    const found = requestsById.get(requestId);
+    if (found) { openOutline(found); return; }
+    refresh().then(() => { const item = requestsById.get(requestId); if (item) openOutline(item); });
+  }
+
+  async function loadProjectHub() {
+    if (!state.project || !api.projectHub) {
+      projectHub = null;
+      renderProjectOverview();
+      renderProjectHub();
+      return;
+    }
+    try {
+      projectHub = await api.projectHub();
+      renderProjectOverview();
+      renderProjectHub();
+    } catch { /* non-blocking */ }
+  }
+
+  function renderProjectOverview() {
+    const ov = projectHub && projectHub.overview;
+    const attention = ov ? ov.attentionCount : 0;
+    if (ui.project) {
+      if (attention > 0) ui.project.dataset.attention = '1';
+      else delete ui.project.dataset.attention;
+    }
+    if (!ui.projectOverview) return;
+    if (!state.project || !ov || ov.totalCount === 0) {
+      show(ui.projectOverview, false);
+      ui.projectOverview.replaceChildren();
+      return;
+    }
+    show(ui.projectOverview, true);
+    const b = ov.buckets;
+    const specs = [
+      { key: 'waiting', cls: 'waiting', label: '等你拍板', count: b.waiting.length },
+      { key: 'review', cls: 'review', label: '待试玩验收', count: b.review.length },
+      { key: 'working', cls: 'working', label: '后台推进', count: b.working.length },
+      { key: 'done', cls: 'done', label: '已完成', count: b.done.length },
+      ...(b.archived.length ? [{ key: 'archived', cls: 'done', label: '已归档', count: b.archived.length }] : []),
+    ];
+    if (overviewBucket && (!b[overviewBucket] || !b[overviewBucket].length)) overviewBucket = null;
+    const pills = el('div', 'overview-pills');
+    pills.append(el('span', 'hub-title', '项目总览'));
+    for (const s of specs) {
+      if (!s.count && s.key !== 'waiting' && s.key !== 'review') continue;
+      const p = el('button', 'overview-pill ' + s.cls + (overviewBucket === s.key ? ' on' : ''), s.label + ' ' + s.count);
+      p.type = 'button';
+      p.dataset.bucket = s.key;
+      p.addEventListener('click', () => {
+        overviewBucket = overviewBucket === s.key ? null : (s.count ? s.key : null);
+        renderProjectOverview();
+      });
+      pills.append(p);
+    }
+    const nodes = [pills];
+    if (overviewBucket && b[overviewBucket] && b[overviewBucket].length) {
+      const list = el('ul', 'overview-list');
+      for (const item of b[overviewBucket]) {
+        const li = el('li', 'overview-row');
+        const btn = el('button', 'overview-row-btn');
+        btn.type = 'button';
+        btn.append(el('span', 'overview-row-text', item.text), el('span', 'overview-row-badge', item.badge));
+        btn.addEventListener('click', () => openById(item.id));
+        li.append(btn);
+        list.append(li);
+      }
+      nodes.push(list);
+    }
+    ui.projectOverview.replaceChildren(...nodes);
+  }
+
+  function pacingChips(hub) {
+    const chips = el('div', 'hub-chips');
+    const p = hub.pacing || {};
+    if (p.maxParallel) {
+      const c = el('span', 'hub-chip', '并发上限 ' + p.maxParallel);
+      c.append(link('×', () => updatePacing({ maxParallel: null })));
+      chips.append(c);
+    }
+    const notifyLabel = { action_only: '仅需介入时提醒', all: '关键节点都提醒', quiet: '免打扰静音' }[p.notifyMode || 'action_only'];
+    chips.append(el('span', 'hub-chip', notifyLabel));
+    if (p.proposeFirst) {
+      const c = el('span', 'hub-chip', '先列建议再开工');
+      c.append(link('×', () => updatePacing({ proposeFirst: false })));
+      chips.append(c);
+    }
+    if (hub.coordinatorJob) {
+      const who = nameOf(hub.coordinatorJob.provider) || hub.coordinatorJob.provider;
+      const mod = hub.coordinatorJob.model ? ' · ' + hub.coordinatorJob.model : '';
+      chips.append(el('span', 'hub-chip', '总管模型：' + who.replace(/（.*）/, '') + mod));
+    }
+    return chips;
+  }
+
+  async function updatePacing(patch) {
+    hubError = '';
+    hubNote = '';
+    try {
+      projectHub = await api.saveProjectPacing(patch);
+      hubNote = '已更新项目协作节奏。';
+      renderProjectOverview();
+      renderProjectHub();
+    } catch (error) {
+      hubError = plainError(error);
+      renderProjectHub();
+    }
+  }
+
+  function renderCoordinatorMessage(m) {
+    const box = el('div', 'hub-msg ' + m.role);
+    box.dataset.id = m.id;
+    const who = m.role === 'user' ? '你' : m.role === 'report' ? '进展简报' : '项目总管';
+    const head = el('div', 'hub-msg-head');
+    head.append(el('span', null, who));
+    box.append(head, el('div', 'hub-msg-text', m.text));
+
+    if (m.route && m.route.requestId) {
+      const row = el('div', 'hub-suggest-actions');
+      row.append(button(m.kind === 'route' ? '打开原任务处理' : '打开这条任务', 'secondary', () => openById(m.route.requestId)));
+      box.append(row);
+    } else if (m.role === 'report' && m.requestId) {
+      const row = el('div', 'hub-suggest-actions');
+      row.append(button('查看这条任务', 'secondary', () => openById(m.requestId)));
+      box.append(row);
+    }
+
+    if (Array.isArray(m.suggestions) && m.suggestions.length) {
+      const list = el('div', 'hub-suggest-list');
+      const boxes = [];
+      m.suggestions.forEach((s, idx) => {
+        const label = el('label', 'hub-suggest-item' + (s.launched ? ' launched' : ''));
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.checked = !s.launched;
+        cb.disabled = Boolean(s.launched);
+        boxes.push({ idx, cb });
+        const meta = el('div', 'hub-suggest-meta');
+        meta.append(el('strong', null, s.title + (s.launched ? '（已启动）' : '') + (s.mode === 'fast' ? ' · 快车道' : ' · 规划')),
+          el('span', 'note', s.reason || s.text));
+        label.append(cb, meta);
+        list.append(label);
+      });
+      box.append(list);
+      const hasPending = m.suggestions.some(s => !s.launched);
+      if (hasPending) {
+        const actions = el('div', 'hub-suggest-actions');
+        actions.append(button('一键创建已选任务', 'primary', async () => {
+          const pickedIdx = boxes.filter(b => b.cb.checked && !b.cb.disabled).map(b => b.idx);
+          if (!pickedIdx.length) { hubError = '请先勾选至少一条建议任务'; renderProjectHub(); return; }
+          hubError = '';
+          hubNote = '';
+          try {
+            const res = await api.launchSuggestions(m.id, pickedIdx, false);
+            projectHub = res.hub;
+            hubNote = '已创建 ' + res.created.length + ' 条任务。';
+            await refresh();
+          } catch (error) {
+            hubError = plainError(error);
+            renderProjectHub();
+          }
+        }));
+        box.append(actions);
+      }
+    }
+    return box;
+  }
+
+  function renderProjectHub() {
+    if (!ui.projectHub) return;
+    if (!state.project || !projectHub) {
+      show(ui.projectHub, false);
+      ui.projectHub.replaceChildren();
+      return;
+    }
+    show(ui.projectHub, true);
+    const upgraded = projectHub.mode === 'project';
+
+    // Gentle one-line progressive upgrade banner for light/simple projects (Continue in Project).
+    if (!upgraded && !hubOpen) {
+      ui.projectHub.className = 'project-hub compact';
+      ui.projectHub.replaceChildren(
+        el('span', 'note', '项目总管：把零散想法、追改和项目简报收口到一个持续项目里'),
+        button('升格为持续项目', 'secondary', async () => {
+          hubError = '';
+          try {
+            projectHub = await api.upgradeProject({});
+            hubOpen = true;
+            hubTab = 'chat';
+            renderProjectOverview();
+            renderProjectHub();
+          } catch (error) {
+            hubError = plainError(error);
+            hubOpen = true;
+            renderProjectHub();
+          }
+        })
+      );
+      return;
+    }
+
+    // Compact folded header when upgraded but folded by the user.
+    if (!hubOpen) {
+      ui.projectHub.className = 'project-hub compact';
+      const left = el('div', 'hub-title-row');
+      left.append(el('span', 'hub-title', '项目总管'),
+        el('span', 'note', projectHub.brief.goal ? projectHub.brief.goal.slice(0, 36) : '总管已就绪 · 可随时派活或调教习惯'));
+      ui.projectHub.replaceChildren(left, button('展开总管', 'secondary', () => { hubOpen = true; renderProjectHub(); }));
+      return;
+    }
+
+    ui.projectHub.className = 'project-hub';
+    const head = el('div', 'hub-head');
+    const titleRow = el('div', 'hub-title-row');
+    titleRow.append(el('span', 'hub-title', '项目总管'));
+    const tabs = el('div', 'hub-tabs');
+    for (const [id, label] of [['chat', '总管对话'], ['brief', '简报与记忆'], ['pacing', '节奏与模型']]) {
+      const t = el('button', 'hub-tab' + (hubTab === id ? ' on' : ''), label);
+      t.type = 'button';
+      t.dataset.tab = id;
+      t.addEventListener('click', () => { hubTab = id; hubError = ''; hubNote = ''; renderProjectHub(); });
+      tabs.append(t);
+    }
+    titleRow.append(tabs);
+    head.append(titleRow, link('收起', () => { hubOpen = false; renderProjectHub(); }));
+
+    const nodes = [head, pacingChips(projectHub)];
+    if (hubError) nodes.push(el('div', 'error', hubError));
+    if (hubNote) nodes.push(el('div', 'note', hubNote));
+
+    if (hubTab === 'chat') {
+      const stream = el('div', 'hub-stream');
+      const msgs = projectHub.messages || [];
+      if (!msgs.length) {
+        stream.append(el('div', 'note', '可以随口问进度、扔一串待办、或者直接说“最多同时跑 2 个”“只在卡住或完工时叫我”。'));
+      } else {
+        for (const m of msgs.slice(-20)) stream.append(renderCoordinatorMessage(m));
+      }
+      const form = el('form', 'hub-compose');
+      const input = document.createElement('input');
+      input.id = 'coord-input';
+      input.type = 'text';
+      input.maxLength = 2000;
+      input.disabled = hubBusy || projectHub.busy;
+      input.placeholder = hubBusy || projectHub.busy ? '项目总管正在整理……' : '对总管说：问进度 / 扔多项待办 / “最多同时跑 2 个”……';
+      const sendBtn = el('button', 'primary small', hubBusy || projectHub.busy ? '处理中…' : '发给总管');
+      sendBtn.type = 'submit';
+      sendBtn.disabled = hubBusy || projectHub.busy;
+      form.addEventListener('submit', async event => {
+        event.preventDefault();
+        const text = input.value.trim();
+        if (!text || hubBusy) return;
+        hubBusy = true;
+        hubError = '';
+        hubNote = '';
+        renderProjectHub();
+        try {
+          const res = await api.sendCoordinator(text);
+          projectHub = res.hub;
+          if (res.state) { state = res.state; renderHeader(); }
+          hubBusy = false;
+          await refresh();
+        } catch (error) {
+          hubBusy = false;
+          hubError = plainError(error);
+          renderProjectHub();
+        }
+      });
+      form.append(input, sendBtn);
+      nodes.push(stream, form);
+      ui.projectHub.replaceChildren(...nodes);
+      stream.scrollTop = stream.scrollHeight;
+      return;
+    }
+
+    if (hubTab === 'brief') {
+      const box = el('div', 'hub-form');
+      const goalIn = document.createElement('input');
+      goalIn.value = projectHub.brief.goal || '';
+      goalIn.maxLength = 300;
+      goalIn.placeholder = '一句话说明这个项目的长期目标（所有新任务自动继承）';
+      const verifyIn = document.createElement('input');
+      verifyIn.value = projectHub.brief.verify || '';
+      verifyIn.maxLength = 1000;
+      verifyIn.placeholder = '完工自检要求，例如：每次交工前跑完测试并确保无报错';
+      const redIn = document.createElement('textarea');
+      redIn.rows = 2;
+      redIn.value = projectHub.brief.redlines || '';
+      redIn.maxLength = 3000;
+      redIn.placeholder = '防瞎猜红线：缺密钥或依赖时必须停下说明，禁止 mock 或猜测';
+      const briefSave = button('保存项目简报', 'primary', async () => {
+        hubError = '';
+        hubNote = '';
+        try {
+          projectHub = await api.saveProjectBrief({
+            goal: goalIn.value, verify: verifyIn.value, redlines: redIn.value, extra: projectHub.brief.extra || '',
+          });
+          hubNote = '项目简报已保存，所有后续规划和开发都会自动遵守。';
+          renderProjectHub();
+        } catch (error) { hubError = plainError(error); renderProjectHub(); }
+      });
+
+      const mem = projectHub.memory || { index: '', lines: 0, bytes: 0, maxLines: 200, maxBytes: 25600, topics: [] };
+      const nearLimit = mem.lines >= 160 || mem.bytes >= 20000;
+      const meter = el('div', 'hub-meter' + (nearLimit ? ' warn' : ''),
+        `项目记忆索引 MEMORY.md（硬上限防膨胀：${mem.lines} / ${mem.maxLines} 行 · ${(mem.bytes / 1024).toFixed(1)} / ${(mem.maxBytes / 1024).toFixed(0)} KB）`);
+      const memIn = document.createElement('textarea');
+      memIn.rows = 4;
+      memIn.value = mem.index || '';
+      memIn.placeholder = '- 记录这个项目的关键决策与长期约定，超限时会自动压缩归档到历史主题';
+      const memSave = button('保存项目记忆', 'secondary', async () => {
+        hubError = '';
+        hubNote = '';
+        try {
+          const res = await api.saveProjectMemory({ index: memIn.value });
+          projectHub = res;
+          hubNote = res.compacted ? '记忆超出上限，已自动将较早记录压缩归档为主题文件。' : '项目记忆已保存。';
+          renderProjectHub();
+        } catch (error) { hubError = plainError(error); renderProjectHub(); }
+      });
+
+      const field = (labelText, control) => {
+        const f = el('label', 'hub-field');
+        f.append(el('span', null, labelText), control);
+        return f;
+      };
+      box.append(
+        field('项目目标（总简报 ' + (projectHub.briefChars || 0) + ' / ' + (projectHub.maxBriefChars || 16000) + ' 字）', goalIn),
+        field('完工自检要求', verifyIn),
+        field('禁止瞎猜红线', redIn),
+        el('div', 'hub-suggest-actions'),
+        meter,
+        memIn,
+        el('div', 'hub-suggest-actions'),
+      );
+      box.querySelectorAll('.hub-suggest-actions')[0].append(briefSave);
+      box.querySelectorAll('.hub-suggest-actions')[1].append(memSave);
+
+      if (mem.topics && mem.topics.length) {
+        const topicsBox = el('div', 'hub-topics');
+        topicsBox.append(el('span', 'note', '已自动归档的历史记忆主题（按需匹配加载，共 ' + mem.topics.length + ' 条）：'));
+        for (const t of mem.topics) {
+          const row = el('div', 'hub-topic-row');
+          row.append(el('span', null, t.title), link('删除', async () => {
+            try { projectHub = await api.saveProjectMemory({ removeTopicId: t.id }); renderProjectHub(); }
+            catch (error) { hubError = plainError(error); renderProjectHub(); }
+          }));
+          topicsBox.append(row);
+        }
+        box.append(topicsBox);
+      }
+      nodes.push(box);
+      ui.projectHub.replaceChildren(...nodes);
+      return;
+    }
+
+    // Pacing & decoupled Coordinator model tab
+    const box = el('div', 'hub-form');
+    const p = projectHub.pacing || {};
+    const cm = projectHub.coordinatorModel || {};
+    const parSel = document.createElement('select');
+    parSel.append(new Option('不限（自动并行）', ''));
+    for (let i = 1; i <= 6; i++) parSel.append(new Option('最多同时跑 ' + i + ' 个模块', String(i)));
+    parSel.value = p.maxParallel ? String(p.maxParallel) : '';
+
+    const notifySel = document.createElement('select');
+    for (const [v, t] of [['action_only', '仅在需我拍板/出错/完工时提醒（推荐）'], ['all', '关键节点都提醒'], ['quiet', '静默免打扰']]) {
+      notifySel.append(new Option(t, v));
+    }
+    notifySel.value = p.notifyMode || 'action_only';
+
+    const proposeSel = document.createElement('select');
+    proposeSel.append(new Option('单条清晰任务直接记下，多条先列建议', '0'), new Option('一律先列建议清单，等我勾选确认', '1'));
+    proposeSel.value = p.proposeFirst ? '1' : '0';
+
+    const provSel = document.createElement('select');
+    provSel.append(new Option('自动选择（跟随规划助手，默认省额度快模型）', ''));
+    for (const a of projectHub.agents || []) provSel.append(new Option(a.name, a.id));
+    provSel.value = cm.provider || '';
+
+    const lvlSel = document.createElement('select');
+    lvlSel.append(new Option('省额度快模型（推荐：总管只做路由与问答）', 'fast'), new Option('标准模型', 'normal'), new Option('高思考强模型', 'hard'));
+    lvlSel.value = cm.level || 'fast';
+
+    const saveBtn = button('保存协作与模型设置', 'primary', () => updatePacing({
+      maxParallel: parSel.value ? Number(parSel.value) : null,
+      notifyMode: notifySel.value,
+      proposeFirst: proposeSel.value === '1',
+      coordinatorModel: { provider: provSel.value || null, model: null, level: lvlSel.value },
+    }));
+    const field = (labelText, control) => { const f = el('label', 'hub-field'); f.append(el('span', null, labelText), control); return f; };
+    box.append(
+      field('并行模块上限（也可以直接在总管对话说“最多同时跑 2 个”）', parSel),
+      field('桌面提醒策略', notifySel),
+      field('总管派活方式', proposeSel),
+      field('项目总管 AI（与底层写代码工人解耦）', provSel),
+      field('项目总管思考强度', lvlSel),
+      el('div', 'hub-suggest-actions')
+    );
+    box.querySelector('.hub-suggest-actions').append(saveBtn);
+    nodes.push(box);
+    ui.projectHub.replaceChildren(...nodes);
+  }
+
+  if (api.onCoordinatorChanged) {
+    api.onCoordinatorChanged(() => { loadProjectHub(); });
+  }
 
   refresh().catch(error => { ui.error.textContent = plainError(error); });
   setInterval(() => { refreshRings(); }, 5 * 60 * 1000);   // the app reads again once its 5-minute copy is old
