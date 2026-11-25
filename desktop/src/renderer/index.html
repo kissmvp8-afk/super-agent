@@ -18,6 +18,7 @@
     <div class="spacer"></div>
     <button id="right-toggle" class="chip" aria-controls="side-right" hidden>进度树</button>
     <button id="working-chip" class="chip working" hidden></button>
+    <button id="phone-button" class="chip" title="用手机扫一下，就能在手机上发需求、看进度、做决定">用手机连接</button>
     <button id="permits-button" class="chip" title="你批准过什么、软件学到了哪些习惯、哪些操作始终问你">授权记录</button>
     <button id="helpers-button" class="chip">AI 助手 <span id="helpers-dots" class="dots"></span></button>
   </header>
@@ -127,6 +128,33 @@
     <p class="muted">你批准过什么、软件按你的习惯自动放行了什么、哪些操作始终问你。撤销立即生效：正在做的那一步做完，下一次同类操作会重新问你。</p>
     <span id="permits-error" class="error" role="alert"></span>
     <div id="permits-body" class="permits-body"></div>
+  </aside>
+
+  <aside id="phone" class="drawer" hidden aria-label="用手机连接">
+    <div class="drawer-head">
+      <h2>用手机连接</h2>
+      <button id="phone-close" class="link">关闭</button>
+    </div>
+    <p class="muted">用手机相机扫一下这个二维码，就能在手机上发需求、看进度、确认大纲、验收。AI 还是在这台电脑上干活，所以电脑要开着；手机和电脑要连同一个 Wi‑Fi。</p>
+    <div class="phone-qr-box">
+      <img id="phone-qr" class="phone-qr" alt="连接手机的二维码" hidden>
+      <p id="phone-qr-note" class="note"></p>
+      <button id="phone-qr-again" class="link" hidden>换一个二维码</button>
+    </div>
+    <span id="phone-error" class="error" role="alert"></span>
+    <section class="phone-remote">
+      <label class="phone-remote-row">
+        <span><b>在外面也能用</b><br><span id="phone-remote-note" class="muted">现在只能在同一个 Wi‑Fi 下用。打开后，手机在哪都能连这台电脑，手机不用装任何东西。</span></span>
+        <input id="phone-remote" type="checkbox" role="switch">
+      </label>
+      <button id="phone-remote-go" class="secondary small" hidden></button>
+    </section>
+    <section class="phone-devices">
+      <h3>已连上的手机</h3>
+      <ol id="phone-list" class="phone-list"></ol>
+      <p id="phone-none" class="muted">还没有。扫码后会出现在这里。</p>
+    </section>
+    <p class="muted small">提示：扫码后在手机浏览器里选「添加到主屏幕」，以后点图标就能打开。把结果放进项目文件夹、登录 AI 这类操作只能在电脑上做。</p>
   </aside>
 
   <aside id="helpers" class="drawer" hidden aria-label="AI 助手">

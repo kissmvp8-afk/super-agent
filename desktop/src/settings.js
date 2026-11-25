@@ -66,6 +66,23 @@ class Settings {
     this._save();
   }
 
+  // the phone link's port (phone.js): the same every time, so a phone's saved page keeps working
+  get phonePort() { return this.value.phonePort; }
+
+  setPhonePort(port) {
+    if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('bad port');
+    this.value.phonePort = port;
+    this._save();
+  }
+
+  // 在外面也能用: the phone link also through the app's own Tailscale node (tailnet.js); off until the user turns it on
+  get remote() { return this.value.remote === true; }
+
+  setRemote(yes) {
+    this.value.remote = yes === true;
+    this._save();
+  }
+
   _save() {
     fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
     const temporary = this.file + '.new';
@@ -93,7 +110,8 @@ function load(file) {
   for (const f of [project, ...(Array.isArray(raw.projects) ? raw.projects : [])]) {
     if (typeof f === 'string' && path.isAbsolute(f) && !projects.includes(f) && projects.length < MAX_RECENT) projects.push(f);
   }
-  return { project, available, connected, roles, planRole, projects };
+  const phonePort = Number.isInteger(raw.phonePort) && raw.phonePort >= 1024 && raw.phonePort <= 65535 ? raw.phonePort : null;
+  return { project, available, connected, roles, planRole, projects, phonePort, remote: raw.remote === true };
 }
 
 module.exports = { Settings, ROLE_IDS };
