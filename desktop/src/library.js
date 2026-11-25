@@ -165,7 +165,7 @@ function validateRole(value) {
 }
 
 function roleFile(role) {
-  const clean = customRoles.normalize({ ...role, ai: null });
+  const clean = customRoles.normalize({ ...role, ai: null, parts: null });   // a shared role is not split: who does it is each user's
   return { format: FORMAT, ...clean };
 }
 

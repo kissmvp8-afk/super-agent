@@ -74,6 +74,7 @@
         还没有连接 AI 助手。<button id="connect-now" class="link">去连接</button>
       </div>
       <div id="status-note" class="note"></div>
+      <div id="habit-chat" class="habit-card" hidden role="status"></div>
       <div id="team-card" class="team-card" hidden aria-label="你的团队"></div>
       <ol id="messages" class="messages" aria-live="polite"></ol>
       <div id="empty" class="empty" hidden>
@@ -118,6 +119,7 @@
         <div id="delivery" class="card delivery" hidden></div>
         <pre id="work-log" class="log" hidden></pre>
         <div id="decisions" class="decisions" hidden></div>
+        <div id="habit-work" class="habit-card" hidden role="status"></div>
         <div id="work-team" class="card work-team" hidden aria-label="团队分工"></div>
         <div id="module-detail" class="card detail" hidden></div>
         <button id="outline-toggle" class="link">查看确认的大纲全文</button>
@@ -203,6 +205,7 @@
       <h3>② 连接</h3>
       <p class="muted">每个只需要连接一次。账号在它自己的程序里登录；Key 存进这台电脑的系统钥匙串。</p>
       <p id="npm-missing" class="warning" hidden>安装需要先装好 Node.js（在 nodejs.org 下载“LTS”版本，装完重新打开本软件）。</p>
+      <div id="update-all" class="update-all" role="status" hidden></div>
       <ul id="helper-list" class="helper-list"></ul>
     </section>
 
@@ -216,14 +219,17 @@
       <h3>④ 你的团队（可选）</h3>
       <p class="muted">每个模块本来就有两个岗位：写代码、检查，用内置的要求，不导入也能直接用。想让 AI 按你的习惯做，就把你的提示词导入进来，会自动放到合适的岗位上。</p>
       <div id="team-flow" class="team-flow" aria-label="每个模块怎么走"></div>
+      <div id="team-rules" class="team-rules" hidden></div>
       <div id="role-detail" class="role-detail" hidden></div>
       <div id="custom-role-form" class="card form" hidden></div>
       <div id="team-box" class="card form team-box" hidden></div>
       <div id="custom-role-actions" class="custom-role-actions">
         <button id="team-import" class="primary small">导入角色…</button>
+        <button id="custom-role-starters" class="link">从常用角色挑</button>
         <button id="custom-role-new" class="link">自己写一个</button>
         <button id="custom-role-public" class="link">从公共库找</button>
       </div>
+      <div id="starter-roles" class="public-roles" hidden></div>
       <div id="public-roles" class="public-roles" hidden></div>
       <p id="custom-role-error" class="error" role="alert"></p>
     </section>
@@ -261,6 +267,7 @@
   <script src="mascots.js"></script>
   <script src="settle.js"></script>
   <script src="friendly.js"></script>
+  <script src="office.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

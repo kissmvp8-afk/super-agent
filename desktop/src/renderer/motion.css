@@ -111,6 +111,10 @@ details[open]::details-content { height: auto; opacity: 1; }
 @keyframes arrive-left { from { opacity: 0; translate: 10px 0; } }
 @keyframes arrive-right { from { opacity: 0; translate: -10px 0; } }
 @keyframes grow-down { from { scale: 1 0; } }
+/* older names other stylesheets still use: the same arrivals */
+@keyframes rise { from { opacity: 0; translate: 0 8px; } }
+@keyframes surface { from { opacity: 0; translate: 0 8px; } }
+@keyframes unfold { from { opacity: 0; translate: 0 -4px; } }
 .message.fresh { animation: arrive var(--motion-slow) var(--ease-out) both; }
 .welcome h1, .welcome > p, .guide-step { animation: arrive var(--motion-slow) var(--ease-out) both; }
 .welcome > p { animation-delay: calc(var(--stagger) * 1); }

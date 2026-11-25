@@ -37,6 +37,8 @@ approved outline: `super_agent/local_work.py`, `docs/desktop-local-approval-desi
 | `src/usage.js` | what the app used of each AI (counts and times per provider, model and purpose; never content), and where each vendor's own quota can be read |
 | `src/share.js` | sharing a module or a role: desensitize (automatic, the checking AI, automatic again), preview, upload as a pull request with GitHub's own program `gh` |
 | `src/custom-roles.js` | the user's own roles (docs/desktop-roles.md): requirements for planning, writing or checking, optionally a fixed AI; kept on this computer; import and export as a small `.md` file |
+| (backend) messages between modules | a writer may tell other modules something ("the API changed"); the work ledger checks and keeps each message, hands it to the other module's next write, and sends a finished module back for it at most twice (docs/desktop-module-messages.md); shown under 团队分工 |
+| `src/habits.js` | the team's rules grown from what the user keeps asking for (docs/desktop-roles.md): notes the reasons for 不通过, revision notes and adopted suggestions; a wish seen on two occasions is offered once as a rule that every new outline carries |
 | `src/renderer/friendly.js` | plain words for newcomers: what went wrong in one sentence and what "帮我解决" does about it (sign in again, install, wait for the quota or let another AI plan, try again); after the work is put into the project, what changed per module and how to try it |
 | `src/phone.js` | the phone link (docs/mobile.md): a small local-network server for the phone's page; one-time QR pairing, a fixed list of actions, slim views |
 | `src/mobile/` | the phone's page, laid out like a project thread in the Claude app |
