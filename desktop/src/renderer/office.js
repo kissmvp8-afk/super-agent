@@ -165,5 +165,5 @@
     ], { duration: 1100, easing: 'cubic-bezier(.45, .05, .25, 1)' }).finished.then(() => p.remove(), () => p.remove());
   }
 
-  window.Office = Object.freeze({ render, fly, person });
+  window.Office = Object.freeze({ render, fly, person, plane });   // plane: also carries messages between modules (app.js)
 })();
