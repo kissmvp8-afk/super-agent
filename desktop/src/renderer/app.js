@@ -859,11 +859,17 @@
   // ---- the office (office.js) -----------------------------------------------------------------------------------------------------
   // Each room is an office with its own name; the job it is for goes beside the name.
   const ROOM_NAMES = { plan: '规划室', write: '开发室', act: '补充工坊', review: '检查室', check: '复查室' };
+  // Who does a job by default: the AI set for planning, writing or checking; the extra jobs (补充, 复查) go to another AI than the one
+  // that writes (a second pair of eyes), the checking AI when it is another, else any other connected one.
+  const setAi = id => { const r = (state.roles || []).find(x => x.id === id); return r && r.provider ? r.provider : null; };
   const defaultAi = step => {
-    const id = { plan: 'plan', write: 'write', act: 'write', review: 'review', check: 'review' }[step];
-    const r = (state.roles || []).find(x => x.id === id);
-    return r && r.provider ? r.provider : null;
+    if (step !== 'act' && step !== 'check') return setAi({ plan: 'plan', write: 'write', review: 'review' }[step]);
+    const writer = setAi('write'), checker = setAi('review');
+    if (checker && checker !== writer) return checker;
+    const other = state.providers.find(p => p.chosen && p.ready && p.id !== writer);
+    return other ? other.id : writer || checker;
   };
+  const strengthsOf = id => ((state.providers || []).find(p => p.id === id) || {}).strengths || '';
   // The rooms of the user's team: the planning room (the experts, the planning AI) and a room for each job that has someone in it.
   // activity: {working: [{step, provider, role?, text}], planning, marks: [{step, role?, provider, state, text}]}
   function officeRooms(roles, activity = {}) {
@@ -893,7 +899,8 @@
         return { key: step + ':' + provider, kind: 'ai', provider, name: shortAi({ provider }), colour: AI_COLOURS[provider],
           duty: mine.length ? '在' + ROOM_NAMES[step] + '按' + mine.map(f => '「' + f.name + '」').join('、') + '的要求' + STEP_NAMES[step]
             : '按内置要求' + STEP_NAMES[step] + '：' + (BUILT_IN[step] || ''),
-          who: shortAi({ provider }) + (mine.length ? ' 担任' : ' 担任（可以按模块换）') };
+          who: shortAi({ provider }) + (mine.length ? ' 担任' : ' 担任（可以按模块换）')
+            + ((step === 'act' || step === 'check') && provider !== defaultAi('write') ? '；和写代码的不是同一家，换一双眼睛' : '') };
       });
       rooms.push({ step, name: ROOM_NAMES[step], job: STEP_NAMES[step], extra: Boolean(STEP_HINTS[step]), figures: here, ais });
     }
@@ -943,6 +950,7 @@
         head.append(el('span', 'name', f.name), el('span', 'note', (where.name || '') + (where.job ? ' · ' + where.job : '')),
           link('关上', () => { seen.picked = null; if (hooks.pick) hooks.pick(null); redraw(); }));
         pop.append(head, el('div', 'member-duty', '负责：' + (f.duty || '')), el('div', 'note', '由谁来做：' + (f.who || '')),
+          ...(f.kind === 'ai' && strengthsOf(f.provider) ? [el('div', 'note office-pop-strengths', '擅长：' + strengthsOf(f.provider))] : []),
           el('div', 'note', '最近：' + (f.recent || '没在做事')), ...(hooks.more ? hooks.more(f) : []));
         wrap.append(pop);
       } else if (seen.picked) { seen.picked = null; if (hooks.pick) hooks.pick(null); }

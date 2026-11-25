@@ -62,7 +62,7 @@ const REVISED = {
       tech: 'saveEntry({date, amount, use}) -> id；removeEntry(id)' },
     DRAFT.modules[1],
     { name: '导出 Excel', folder: 'excel-export', after: ['monthly-total'], what: '把一个月的账导出成 Excel 文件。', criteria: [{ text: '导出的文件用 Excel 能打开，金额和页面一致', check: 'person' }],
-      level: 'hard', dispatch: { ...OPUS, extra: { [TESTER_ID]: SONNET.write } }, parts: [{ name: 'exportMonth() 函数', what: '把一个月的账生成 Excel 文件' }],
+      level: 'hard', dispatch: { ...OPUS, extra: { [TESTER_ID]: OPUS.review } }, parts: [{ name: 'exportMonth() 函数', what: '把一个月的账生成 Excel 文件' }],   // the tests are added by another AI than the one that wrote
       roles: { write: FRONT_ID, review: null, extra: [TESTER_ID] } },   // the planning AI gave module 3 the user's role and the new job
   ],
   questions: [{ text: '要不要在几台设备之间同步？', options: ['不用，只在这台电脑上', '要，手机和电脑同步'], answer: '不用，只在这台电脑上' }],
@@ -95,7 +95,8 @@ function fakeCli(bin, name, version, log, work) {
   // Non-interactive modes: log the command line, where it ran and what arrived on stdin, then answer in the marked format.
   //   claude: planning (plan mode) or writing a module (acceptEdits: it writes moduleN.txt in its working folder, module 1 also a
   //           config.js with a password in it; it logs which reused modules it could read);
-  //   codex: a second opinion on the outline, checking a module (the first check of module 1 asks for a change, once), or
+  //   codex: a second opinion on the outline, checking a module (the first check of module 1 asks for a change, once), the tester's
+  //          extra job on module 3 (workspace-write: it adds a line to the module), or
   //          desensitizing a module before it is shared.
   const headless = name === 'claude'
     ? `case " $* " in *" -p "*) ${argv}; input=$(cat); { echo "claude cwd:$(pwd)"; printf '%s\n' "$input"; } >> '${log}'
@@ -111,6 +112,9 @@ function fakeCli(bin, name, version, log, work) {
   esac
   exit 0 ;; esac`
     : `if [ "$1" = "exec" ]; then ${argv}; input=$(cat); { echo "codex cwd:$(pwd) files:$(ls | tr '\n' ',')"; printf '%s\n' "$input"; } >> '${log}'
+  case " $* " in *" workspace-write "*)   # an extra job that changes the module (the tester adds its tests)
+    d=$(printf '%s\n' "$input" | sed -n 's/^这个模块的文件夹：\\(modules\\/[a-z0-9-]*\\)\\/$/\\1/p'); mkdir -p "$d"; echo "测试" >> "$d/index.txt"
+    printf '<<<RESULT_JSON\n{"summary": "补好了测试", "how_to_try": "运行测试", "parts": []}\nRESULT_JSON>>>\n'; exit 0 ;; esac
   case "$input" in
     *负责“脱敏”*) printf '<<<REDACT_JSON\n{"replacements": [{"file": "modules/ledger-entry/index.txt", "find": "做好了", "replace": "完成了", "why": "演示：AI 找出的业务用语"}]}\nREDACT_JSON>>>\n' ;;
     *代码检查员*) count=$(printf '%s\n' "$input" | grep -c '（检查方式：')
@@ -381,6 +385,11 @@ read answer
     await room('plan').locator('.office-walker .office-fig', { hasText: 'Claude' }).waitFor();
     assert.equal(await room('plan').locator('.office-walker.walking').count(), 0, 'still unless it is planning');
     await room('act').locator('.office-fig', { hasText: '测试员' }).waitFor();
+    // the extra job goes to another AI than the one that writes; a click on it says what it is good at
+    await room('act').locator('.office-aisle .office-fig', { hasText: 'ChatGPT' }).click();
+    await teamCard.locator('.office-pop', { hasText: '和写代码的不是同一家，换一双眼睛' }).locator('.office-pop-strengths', { hasText: '擅长：' }).waitFor();
+    await shot('2a-office-act.png');
+    await room('act').locator('.office-aisle .office-fig', { hasText: 'ChatGPT' }).click();
     await room('review').locator('.office-desk.empty', { hasText: '内置要求' }).waitFor();   // no expert: the built-in checks
     assert.equal(await room('review').locator('.office-aisle .office-fig').count(), 1, 'one figure for the checking AI');
     for (const which of ['write', 'act', 'review']) {   // each AI is drawn once in a room, however many experts it works for
@@ -513,7 +522,7 @@ read answer
     const whoDoes = async i => { await pick(i); return page.locator(`.card.module[data-index="${i}"] .who-does`).textContent(); };
     assert.match(await whoDoes(0), /^由谁来做：Claude（Sonnet · 思考强度 中） 写，ChatGPT（Codex）（gpt-test-codex · 思考强度 很高）（按角色「账目核对员」） 检查/);
     assert.match(await whoDoes(2), /^由谁来做：Claude（Opus · 思考强度 高）（按角色「前端设计师」） 写，ChatGPT（Codex）（gpt-test-codex · 思考强度 很高） 检查/);
-    assert.match(await whoDoes(2), /＋「测试员」补充（Claude（Sonnet · 思考强度 中））/);
+    assert.match(await whoDoes(2), /＋「测试员」补充（ChatGPT（Codex）（gpt-test-codex · 思考强度 很高））/);
     await pick(0);
     await page.locator('.card.module[data-index="0"] .reuse', { hasText: '复用现成模块：记账表格（公共模块库）—— 表格现成，直接改' }).waitFor();
     assert.equal(await page.locator('#tech-body').isVisible(), false);
@@ -698,8 +707,10 @@ read answer
     const runs = fs.readFileSync(plannerLog, 'utf8');
     assert.match(runs, /claude argv: \[--model\] \[sonnet\] \[--effort\] \[medium\] \[-p\] \[--permission-mode\] \[acceptEdits\]/, 'normal modules: Sonnet');
     assert.match(runs, /claude argv: \[--model\] \[opus\] \[--effort\] \[high\] \[-p\] \[--permission-mode\] \[acceptEdits\]/, 'modules 2 and 3: Opus, as dispatched');
-    assert.equal((runs.match(/claude argv: \[--model\] \[sonnet\] \[--effort\] \[medium\] \[-p\] \[--permission-mode\] \[acceptEdits\]/g) || []).length, 4,
-      'Sonnet: module 1 (written twice) and the tester on module 3 (twice: the user sent it back once)');
+    assert.equal((runs.match(/claude argv: \[--model\] \[sonnet\] \[--effort\] \[medium\] \[-p\] \[--permission-mode\] \[acceptEdits\]/g) || []).length, 2,
+      'Sonnet: module 1 (written twice)');
+    assert.equal((runs.match(/codex argv: \[exec\] \[--skip-git-repo-check\] \[-s\] \[workspace-write\] \[-\]/g) || []).length, 2,
+      'the tester on module 3 is another AI than the writer (twice: the user sent it back once)');
     assert.equal((runs.match(/你是这个开发团队里的「测试员」/g) || []).length, 2, 'the new job worked on module 3 after each write');
     assert.match(runs, /你是这个开发团队里的「测试员」[\s\S]*给每条验收标准补一个自动测试。/);
     assert.match(runs, /codex argv: \[exec\] \[--skip-git-repo-check\] \[-s\] \[read-only\] \[-\]/);
@@ -927,7 +938,7 @@ print(json.dumps(d.execute("SELECT state,count(*) FROM command_intents GROUP BY 
   assert.equal(settings.models, undefined);
   const runs = JSON.parse(fs.readFileSync(path.join(userData, 'usage.json'), 'utf8'));
   assert.deepEqual([...new Set(runs.map(r => r.provider + ':' + r.mode))].sort(),
-    ['claude:plan', 'claude:write', 'codex:plan', 'codex:review'], 'every AI run is counted, with its purpose');
+    ['claude:plan', 'claude:write', 'codex:plan', 'codex:review', 'codex:write'], 'every AI run is counted, with its purpose');
   assert.ok(runs.every(r => Object.keys(r).sort().join() === 'at,mode,model,ms,ok,provider'), 'only counts and times, never content');
   const kept = fs.readdirSync(path.join(userData, 'modules')).map(n => JSON.parse(fs.readFileSync(path.join(userData, 'modules', n), 'utf8')));
   assert.deepEqual(kept.map(r => r.meta.module).sort(), [0, 1, 2], 'every accepted module is in the user\'s own library');

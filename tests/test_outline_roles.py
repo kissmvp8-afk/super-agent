@@ -149,7 +149,7 @@ def with_extras(extra_jobs=None):
     value['roles'] = [copy.deepcopy(TESTER), copy.deepcopy(SECURITY)]
     value['modules'][0]['roles'] = {'write': None, 'review': None, 'extra': [SECURITY['id'], TESTER['id']]}
     value['modules'][0]['dispatch']['extra'] = extra_jobs if extra_jobs is not None else {
-        TESTER['id']: {'provider': 'claude', 'model': 'sonnet'}, SECURITY['id']: CODEX}
+        TESTER['id']: CODEX, SECURITY['id']: CODEX}   # not the AI that wrote it
     return value
 
 

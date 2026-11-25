@@ -55,7 +55,8 @@ RULES = '''规则：
    没有合适的就写 null；没有角色时两项都写 null。角色固定了由哪个 AI 来做的，这个模块 dispatch 的那一项必须照它写。
    用户的角色里标着“额外岗位”的，是三个固定岗位以外的团队成员：“动手”的在写代码之后、检查之前接手这个模块（比如补测试、写说明），
    “检查”的和检查员一起只读检查。只给真正需要的模块加（roles.extra 列出 id，每个模块最多 3 个，不需要就写空列表或不写），
-   并在 dispatch.extra 里给每个额外岗位分配 AI 和模型（id 对应，规则和 write、review 一样）。
+   并在 dispatch.extra 里给每个额外岗位分配 AI 和模型（id 对应，规则和 write、review 一样；连上的 AI 不止一家时，额外岗位也必须
+   用和这个模块 write 不同的一家：补充、复查都是给写好的代码换一双眼睛，按各家擅长的挑，角色固定了由谁做的除外）。
    new_roles：如果某个模块需要一个专门的分工，而用户的角色里没有合适的（例如做网页需要“界面设计师”写代码、涉及付款或登录需要
    “安全员”再查一遍、要给别人用需要“文档员”写完后补使用说明），可以自己建角色，最多 3 个：key 随便起（n1、n2……），name 用大白话，
    summary 一句话说它负责什么，step 只能是 write（写代码）、review（检查代码）、act（写完后补充，会改这个模块的文件）、
@@ -213,6 +214,9 @@ def check_against(outline, agents, candidates):
         if len(offered) > 1 and module['dispatch']['write']['provider'] == module['dispatch']['review']['provider'] \
                 and not _pinned_review(outline, module):
             raise OutlineError('AI 让同一家既写又检查模块 %d，连上的 AI 不止一家时要换一家来检查，请再试一次' % n)
+        for rid, given in (module['dispatch'].get('extra') or {}).items():
+            if len(offered) > 1 and given['provider'] == module['dispatch']['write']['provider'] and not _pinned(outline, rid):
+                raise OutlineError('AI 让写模块 %d 的同一家来补充或复查，连上的 AI 不止一家时要换一家，请再试一次' % n)
         for item in module['reuse']:
             if item['id'] not in library:
                 raise OutlineError('AI 写了一个不存在的现成模块，请再试一次')
@@ -220,11 +224,15 @@ def check_against(outline, agents, candidates):
     return validate(outline)
 
 
-def _pinned_review(outline, module):
-    """Whether the module's checking AI was fixed by a role the user (or the planning AI) gave it; then the same AI may also write."""
-    rid = (module.get('roles') or {}).get('review')
+def _pinned(outline, rid, which=None):
+    """Whether a role (the user's, or one the planning AI made) fixed which AI does its step (the review, or its extra job); then that
+    AI may be the one that also writes."""
     chosen = next((r for r in outline.get('roles', []) if r['id'] == rid), None) if rid else None
-    return chosen is not None and role_ai(chosen, 'review') is not None
+    return chosen is not None and role_ai(chosen, which or extra_step(chosen)) is not None
+
+
+def _pinned_review(outline, module):
+    return _pinned(outline, (module.get('roles') or {}).get('review'), 'review')
 
 
 def _ending(start, end):
