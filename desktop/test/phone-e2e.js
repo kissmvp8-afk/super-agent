@@ -33,7 +33,9 @@ function fakeApp() {
   let work = null;
   const app = {
     log,
-    appState: async () => ({ project: { name: '记账小工具', folder: '/tmp/x' }, working: work && work.live ? { request: 'r1' } : null }),
+    appState: async () => ({ project: { name: '记账小工具', folder: '/tmp/x' }, working: work && work.live ? [{ request: 'r1' }] : [] }),
+    listProjects: async () => [{ folder: '/tmp/x', name: '记账小工具', current: true, items: requests },
+      { folder: '/tmp/y', name: '番茄钟', current: false, items: [{ id: 'q1', text: '做个番茄钟', outline: { versions: 1, approved: false }, work: null }] }],
     listRequests: async () => requests.slice().reverse(),
     submitRequest: async text => {
       const item = { id: 'r' + (requests.length + 1), text, outline: { versions: 0, approved: false }, work: null };
@@ -43,9 +45,10 @@ function fakeApp() {
     },
     outlineState: async id => id === 'r1' ? { latest: { version: 2, outline }, approval: approved ? {} : null, running: false }
       : { latest: null, approval: null, running: false },
-    startWords: async () => ({ title: '按第 2 版大纲开工？', detail: 'Claude 写代码，Codex 检查。\n\n一个模块一个模块地做；最多 2 小时，随时可以停下。' }),
-    approveOutline: async (id, { version }) => {
-      log.push(['approve', id, version]);
+    startWords: async () => ({ title: '按第 2 版大纲开工？', covered: false, requestWords: '从现在到这条需求的所有模块完成，软件不再问你“要不要继续”。',
+      detail: 'Claude 写代码，Codex 检查。\n\n没有前置的模块同时开工；随时可以点“停下”。' }),
+    approveOutline: async (id, { version, scope }) => {
+      log.push(['approve', id, version, scope]);
       approved = true;
       requests[0].outline.approved = true;
       work = {
@@ -97,10 +100,16 @@ async function main() {
       const snap = async name => { if (shots) { await page.waitForTimeout(650); await page.screenshot({ path: path.join(shots, scheme + '-' + name + '.png') }); } };
 
       await page.goto(link.pairing().url);
-      await page.locator('#home').waitFor();
+      await page.locator('#projects').waitFor();   // first every project on the computer, like the Claude app's project list
       assert.ok(!page.url().includes('pair='), 'the one-time code leaves the address bar');
+      await page.locator('#link-p.on').waitFor();
+      await page.locator('#project-list .card', { hasText: '番茄钟' }).waitFor();
+      assert.match(await page.locator('#project-list .card').first().textContent(), /记账小工具电脑上打开的/);
+      await snap('0-projects');
+      await page.locator('#project-list .card', { hasText: '记账小工具' }).click();
+      await page.locator('#home').waitFor();
       await page.locator('#link.on').waitFor();
-      await page.locator('.card', { hasText: '记账小工具' }).waitFor();
+      await page.locator('#list .card', { hasText: '记账小工具' }).waitFor();
       assert.equal(await page.locator('#project').textContent(), '记账小工具');
       await snap('1-home');
 
@@ -111,7 +120,7 @@ async function main() {
         assert.deepEqual(app.log.at(-1), ['submit', '加一个导出 Excel 的按钮']);
       }
 
-      await page.locator('.card', { hasText: '记账小工具' }).click();
+      await page.locator('#list .card', { hasText: '记账小工具' }).click();
       await page.locator('#detail.open').waitFor();
       await page.locator('.dcard .q', { hasText: '按第 2 版大纲开工？' }).waitFor();
       if (scheme === 'light') assert.equal((await page.locator('#pill-count').textContent()).trim(), '3 个模块');
@@ -128,7 +137,7 @@ async function main() {
       await page.waitForFunction(() => !document.querySelector('#module').classList.contains('open'));
 
       await page.click('#pill');
-      await page.locator('#plan.show').waitFor();
+      await page.locator('#plan:not([hidden])').waitFor();
       await snap('3-plan-open');
       await page.click('#plan-close');
       await page.locator('#plan').waitFor({ state: 'hidden' });
@@ -140,19 +149,25 @@ async function main() {
         assert.deepEqual(app.log.at(-1), ['revise', 'r1', '图表改成柱状图']);
 
         await page.locator('.opt', { hasText: '确认，按这一版开工' }).click();
-        await page.locator('#confirm.show').waitFor();
-        assert.match(await page.locator('#confirm-words').textContent(), /最多 2 小时/);
+        await page.locator('#confirm:not([hidden])').waitFor();
+        assert.match(await page.locator('#confirm-words').textContent(), /Claude 写代码/);
+        // the same three scopes as the computer's dialog; "until done" is explained once more, as on the computer
+        assert.deepEqual(await page.locator('#confirm-choices button').allTextContents(),
+          ['开工（这个项目 7 天内不再问）', '开工（这条需求做完为止）', '开工（先做 2 小时）']);
         await snap('4-confirm');
+        await page.locator('#confirm-choices button', { hasText: '这条需求做完为止' }).click();
+        await page.locator('#confirm-title', { hasText: '这条需求做完为止' }).waitFor();
+        await page.locator('#confirm:not([hidden])').waitFor();
         await page.click('#confirm-yes');
         await page.locator('.dcard .q', { hasText: '做好了，按这几条验收一下' }).waitFor();
-        assert.deepEqual(app.log.find(l => l[0] === 'approve'), ['approve', 'r1', 2]);
+        assert.deepEqual(app.log.find(l => l[0] === 'approve'), ['approve', 'r1', 2, 'request']);
         assert.equal((await page.locator('#pill-count').textContent()).trim(), '1/3');
         assert.equal(await page.locator('.checklist li.is-done').count(), 1, 'done modules are struck through');
 
         await page.locator('.judge .ok').first().click();
         await page.locator('.crow .yes').first().waitFor();
         await page.locator('.judge button', { hasText: '不对' }).first().click();
-        await page.locator('#confirm.show').waitFor();
+        await page.locator('#confirm:not([hidden])').waitFor();
         await page.fill('#confirm-note', '左滑没反应');
         await page.click('#confirm-yes');
         await page.locator('.crow .no').first().waitFor();
@@ -160,7 +175,7 @@ async function main() {
       }
       await snap('5-work');
       await page.click('#pill');
-      await page.locator('#plan.show').waitFor();
+      await page.locator('#plan:not([hidden])').waitFor();
       await snap('6-plan-work');
       // from the pill's card into a done module: what happened, step by step
       await page.locator('#plan-list button', { hasText: '记一笔' }).click();
@@ -175,10 +190,41 @@ async function main() {
       await page.click('#module .go');
       await page.waitForFunction(() => !document.querySelector('#module').classList.contains('open'));
 
+      // the round button at the top right: the overview, every module grouped by where it stands; a module opens from there, and
+      // "回到主页面处理" closes both pages at once
+      await page.click('#more');
+      await page.locator('#overview.open').waitFor();
+      const heads = await page.locator('#overview-body .ghead').allTextContents();
+      assert.ok(heads.some(h => /^已完成 · 1/.test(h)), heads.join('|'));
+      assert.ok(heads.some(h => /^(等你处理|正在做|还没开始) · /.test(h)), heads.join('|'));
+      await snap('9-overview');
+      await page.locator('#overview-body .orow', { hasText: '账本列表' }).click();
+      await page.locator('#module.open').waitFor();
+      await page.locator('#module-back').click();
+      await page.waitForFunction(() => !document.querySelector('#module').classList.contains('open'));
+      assert.ok(await page.locator('#overview.open').count(), 'back from a module lands on the overview');
+      await page.locator('#overview-back').click();
+      await page.waitForFunction(() => !document.querySelector('#overview').classList.contains('open'));
+      assert.ok(await page.locator('#detail.open').count(), 'and back again on the request');
+
       // the computer goes away: the page keeps what it last saw and says so
       if (scheme === 'light') {
         await page.click('#back');
         await page.locator('#detail.open').waitFor({ state: 'detached' }).catch(() => {});
+        await page.click('#to-projects');   // back up to every project, and into one again
+        await page.locator('#projects:not([hidden])').waitFor();
+        await page.locator('#project-list .card', { hasText: '记账小工具' }).click();
+        await page.locator('#home:not([hidden])').waitFor();
+        // the project's overview: every request by where it stands; one opens in the overview's place
+        await page.click('#home-overview');
+        await page.locator('#overview.open').waitFor();
+        assert.match(await page.locator('#overview-body').textContent(), /正在做 · \d/);
+        await page.locator('#overview-body .orow', { hasText: '记账小工具' }).click();
+        await page.locator('#detail.open').waitFor();
+        await page.waitForFunction(() => !document.querySelector('#overview').classList.contains('open'));
+        await page.click('#back');
+        await page.waitForFunction(() => !document.querySelector('#detail').classList.contains('open'));
+        assert.ok(await page.locator('#home:not([hidden])').count(), 'back from it lands on the project, not the overview');
         await link.stop();
         await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
         await page.locator('#link.off').waitFor();

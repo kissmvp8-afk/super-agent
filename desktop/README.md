@@ -6,7 +6,7 @@ A plain, minimal desktop app for people who are not developers:
 
 * choose a project folder;
 * say what you want in everyday words;
-* tell it which AI services you have (Claude, ChatGPT/Codex, Gemini, Kimi, Grok, DeepSeek, GLM), connect them (sign in to the vendor's
+* tell it which AI services you have (Claude, ChatGPT/Codex, Google Antigravity (agy, which replaced Gemini CLI for personal accounts), Kimi, Grok, DeepSeek, GLM), connect them (sign in to the vendor's
   own program in a terminal inside the app, or paste an API key that goes to the system keychain), and choose who writes code, who
   checks it and who looks at the screens, with a recommendation for each, and which model each one uses for "普通" and "难" modules;
 * plan a request into an outline, approve it, and let the AIs build it module by module in the app's own work copy, checking and
@@ -33,12 +33,22 @@ approved outline: `super_agent/local_work.py`, `docs/desktop-local-approval-desi
 | `src/backend.js` | the Python backend (`python -m super_agent.local_backend`) over stdio pipes: no port; a broken pipe fails requests instead of crashing the app |
 | `src/settings.js` | the app's own settings: the project folder, the chosen services, sign-in marks and who plans; never a credential |
 | `src/library.js` | the module library: yours (this computer, every accepted module) and the public one (the owner's GitHub repository, read only, every file checked against its sha256); search for planning; packages from the work copy |
+| `src/model-info.js` | what model each AI really uses and how hard it thinks, in words ("Opus · 思考强度 高"): Claude's is set by the app (`--model`, `--effort`); Codex's default is read from its own settings or its last session on this computer |
 | `src/usage.js` | what the app used of each AI (counts and times per provider, model and purpose; never content), and where each vendor's own quota can be read |
 | `src/share.js` | sharing a module or a role: desensitize (automatic, the checking AI, automatic again), preview, upload as a pull request with GitHub's own program `gh` |
 | `src/custom-roles.js` | the user's own roles (docs/desktop-roles.md): requirements for planning, writing or checking, optionally a fixed AI; kept on this computer; import and export as a small `.md` file |
-| `src/phone.js` | the phone link (docs/mobile.md): a small local-network server for the phone's page; one-time QR pairing, a fixed list of actions, slim views; not wired into main.js yet |
+| (backend) messages between modules & living contracts | a writer may tell other modules something ("the API changed"), and the user can also send mid-flight steering messages to one module or all unfinished modules (`work.message`); the work ledger checks and keeps each message, hands it to the recipient's next write and checker review, and automatically shares completed modules' actual outputs/parts/files as living contracts with downstream writers and checkers (`docs/desktop-module-messages.md`) |
+| `src/habits.js` | the team's rules grown from what the user keeps asking for (docs/desktop-roles.md): notes the reasons for 不通过, revision notes and adopted suggestions; a wish seen on two occasions is offered once as a rule that every new outline carries |
+| `src/launch.js` | 做完能直接用: what a delivered project is (a web page, an npm project with a dev/start script, a Python app) and how it opens; writes 「打开<项目>」(.command/.bat/.sh) into the project folder to double-click next time; the delivery card's 「打开」 starts it and opens its local address |
+| `src/memory.js` | 项目记忆: what the user likes (colours, look, platform, technology), learned from requests, outline answers and delivered projects; shown under the request box, one click forgets; the planning AI reads it as a default |
+| `src/notify.js` | calm OS notifications when the window is in the background (outline ready, auto-polished outline ready, waiting for acceptance, blocked, finished), with quiet-mode noise suppression, cooldown deduplication, and click-to-focus routing |
+| (backend) rescue, failover, handoff and hands-free mode | 出错先自救 & 自动接管: after 3 failed check rounds another AI rescues with a different approach, and after repeated provider/program failures another healthy AI automatically fails over for writer or reviewer steps without interrupting the user; explicit cross-AI `handoff` on retry (`work.retry`), batch acceptance (`work.decide_all`), and hands-free deferred acceptance (`defer_person` / `work.defer_person`) where AI reviewers verify all criteria end-to-end so the user inspects everything once at delivery; 说一句话就能改 & 花了多少 (`super_agent/local_work.py`) |
+| `src/renderer/friendly.js` | plain words for newcomers: what went wrong in one sentence and what "帮我解决" does about it (sign in again, install, wait for the quota or let another AI plan, try again); after the work is put into the project, what changed per module and how to try it |
+| `src/renderer/activity.js` | plain-Chinese live activity summary and elapsed time formatting for running and recently finished module steps |
+| `src/phone.js` | the phone link (docs/mobile.md): a small local-network server for the phone's page; one-time QR pairing, a fixed list of actions, slim views |
 | `src/mobile/` | the phone's page, laid out like a project thread in the Claude app |
-| `src/renderer/` | the page: welcome, conversation, the outline (plan, edit, revise, second opinion, approve), the "AI 助手" drawer with its terminal |
+| `src/tailnet.js`, `tailnet/` | 在外面也能用: the app's own Tailscale program (Go, tsnet) giving the phone link a fixed public https address (Funnel); built by `build/build-tailnet.js` |
+| `src/renderer/` | the page: welcome (three-step first-use guide), conversation, outline whiteboard, "AI 助手" drawer, left projects panel (a search box appears once there are more than 6 projects), cross-project attention popover ("待你处理"), one-click "省心托管" hands-free toggle (auto-plan, critique by the seated 点评席 or the one usual second opinion, revise, refine, default answers, zero mid-flight acceptance stops, silent quota throttle, planner quota failover; the finished work is never put into the project folder by itself: the user looks once and puts it in with one click), `Cmd/Ctrl+K` quick switcher (keyboard only) & shortcuts, right progress tree, live activity summary & elapsed timer, mid-flight steering message bar, cross-AI handoff selector, batch acceptance/question actions, and multi-file code/diff viewer with copy; light/dark follows the system |
 
 ## Entry points
 
@@ -47,6 +57,9 @@ approved outline: `super_agent/local_work.py`, `docs/desktop-local-approval-desi
     npm start         # needs Python 3.10+ on PATH (or SUPER_AGENT_PYTHON)
 
 ## Windows installer
+
+The app icon (a pixel water drop falling into water, chosen by the owner 2026-11-25) is in `build/resources/`: `icon.svg` is the
+source, `icon.png` (1024), `icon.ico` (Windows, 16 to 256) and `icon.icns` (macOS) are made from it; electron-builder picks them up.
 
     npm run dist:win     # on Windows: fetch the pinned runtimes (build/runtimes.json), then build dist/SuperAgent-Setup-<version>.exe
 
