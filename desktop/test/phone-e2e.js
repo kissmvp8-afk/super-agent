@@ -89,7 +89,7 @@ async function main() {
   const app = fakeApp();
   const link = new PhoneLink({ dataDir: dir, actions: app, interfaces: { lo: [{ family: 'IPv4', internal: false, address: '127.0.0.1' }] } });
   await link.start(0, '127.0.0.1');
-  const browser = await chromium.launch();
+  const browser = await chromium.launch(process.env.PW_CHROMIUM ? { executablePath: process.env.PW_CHROMIUM } : {});
   try {
     for (const scheme of shots ? ['light', 'dark'] : ['light']) {
       const context = await browser.newContext({ ...devices['iPhone 13'], colorScheme: scheme });

@@ -1133,6 +1133,15 @@ function registerActions() {
       send('phone:changed', { kind: 'requests', request: item.id });
       return item;
     },
+    // The phone's input box is the same as the computer's: a plain new request is written down, a question or a setting is
+    // answered by the project coordinator.
+    sendCoordinator: async (text, folder) => {
+      const project = folder ? { folder, name: path.basename(folder) || folder } : projectInfo();
+      if (!project) throw new Error('电脑上还没有选项目文件夹，请先在电脑上选一个');
+      const res = await coordinatorTurn(project, text, null);
+      if (res.created) send('phone:changed', { kind: 'requests', request: res.created.id });
+      return { created: res.created || null, reply: res.reply ? String(res.reply.text || '') : '' };
+    },
     outlineState: async request => {
       const state = await backendCall('outline.state', { request });
       const critics = [...planning.keys()].some(k => k.startsWith(request + '\u0000'));
@@ -2077,6 +2086,11 @@ function registerActions() {
   handle('coordinator:send', async (text, images) => {
     const project = projectInfo();
     if (!project) throw new Error('请先选择一个项目文件夹');
+    return coordinatorTurn(project, text, images);
+  });
+
+  // One turn of the one input box, for the computer and for the phone alike (the phone may be looking at another project folder).
+  async function coordinatorTurn(project, text, images) {
     const cleanText = typeof text === 'string' ? text.trim() : '';
     if (!cleanText) throw new Error('请先写下你想做什么');
     if (coordRunning.has(project.folder)) throw new Error('正在理解上一句话，请稍等几秒');
@@ -2210,7 +2224,7 @@ function registerActions() {
     calmNotify(project.folder, 'coordinator_reply', '项目总管回复了你', replyMsg.text.slice(0, 90));
     send('coordinator:changed', { folder: project.folder });
     return { created, hub: await projectHubView(project.folder), reply: replyMsg, state: appState() };
-  });
+  }
 
   handle('coordinator:launch-suggestions', async (messageId, indices, fast = false) => {
     const project = projectInfo();

@@ -443,12 +443,19 @@ class PhoneLink {
         if (text.length > MAX_TEXT) throw new PhoneLinkError(400, '内容太长了（最多 ' + MAX_TEXT + ' 个字），请分几次发');
         const draft = typeof b.draft === 'string' && /^[A-Za-z0-9_-]{8,40}$/.test(b.draft) ? b.draft : null;
         if (draft && this.submitted.has(draft)) return this.submitted.get(draft);
-        const view = requestView(await a.submitRequest(text, await folderOf()));
+        let view;
+        if (typeof a.sendCoordinator === 'function') {
+          const res = await a.sendCoordinator(text, await folderOf());
+          // A question or a setting gets the coordinator's answer, in plain words and without any path; nothing is written down.
+          view = res.created ? requestView(res.created) : { reply: String(res.reply || '').slice(0, 1000) };
+        } else {
+          view = requestView(await a.submitRequest(text, await folderOf()));
+        }
         if (draft) {
           this.submitted.set(draft, view);
           if (this.submitted.size > 200) this.submitted.delete(this.submitted.keys().next().value);
         }
-        this.notify('requests', view.id);
+        if (view.id) this.notify('requests', view.id);
         return view;
       }
       case 'outline':

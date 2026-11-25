@@ -226,8 +226,8 @@
     ask.value = '';
     ask.dispatchEvent(new Event('input'));
     try {
-      await api('submit', draft);
-      toast('记下了，电脑会开始规划');
+      const res = await api('submit', draft);
+      toast(res && res.reply ? res.reply.slice(0, 140) : '记下了，电脑会开始规划');
       refresh();
     } catch (error) {
       if (error instanceof Away) {
@@ -848,7 +848,7 @@
     el.textContent = text;
     el.classList.add('show');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.remove('show'), 2400);
+    toastTimer = setTimeout(() => el.classList.remove('show'), Math.min(9000, Math.max(2400, text.length * 110)));   // a longer answer stays longer
   }
 
   // ---- live updates --------------------------------------------------------------------------------------------------------
