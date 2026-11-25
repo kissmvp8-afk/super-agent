@@ -31,11 +31,9 @@
       </div>
     </div>
     <button id="autopilot-button" class="chip compact autopilot" aria-pressed="false" title="省心托管：开启后发需求自动规划打磨、开发零中途打断、出错自动换 AI；删除/越界/付费/密钥红线仍每次问你"><span class="auto-dot" aria-hidden="true">●</span> 省心托管</button>
-    <button id="palette-button" class="chip compact" title="快速跳转项目、需求、模块或面板（Ctrl/⌘ + K）">搜索 <kbd class="kbd-hint">⌘K</kbd></button>
     <button id="phone-button" class="chip" title="用手机扫一下，就能在手机上发需求、看进度、做决定">用手机连接</button>
     <button id="permits-button" class="chip" title="你批准过什么、软件学到了哪些习惯、哪些操作始终问你">授权记录</button>
     <button id="helpers-button" class="chip">AI 助手 <span id="helpers-dots" class="dots"></span></button>
-    <button id="theme-button" class="icon-btn" title="切换外观主题（跟随系统 / 浅色 / 深色）" aria-label="切换外观主题">◐</button>
   </header>
 
   <div class="shell">
@@ -45,13 +43,8 @@
       <button id="left-close" class="icon-btn" title="收起项目栏" aria-label="收起项目栏">«</button>
     </div>
     <p class="note side-key"><span class="key-todo">黄色</span>还没做完，<span class="key-done">绿色</span>已完成</p>
-    <div class="projects-tools">
+    <div class="projects-tools" hidden>
       <input id="projects-search" class="projects-search" type="search" placeholder="搜索项目或需求…" aria-label="搜索项目或需求">
-      <div id="projects-filters" class="projects-filters" role="group" aria-label="按状态筛选">
-        <button type="button" class="filter-pill on" data-filter="all" aria-pressed="true">全部</button>
-        <button type="button" class="filter-pill" data-filter="todo" aria-pressed="false">未完成</button>
-        <button type="button" class="filter-pill" data-filter="done" aria-pressed="false">已完成</button>
-      </div>
     </div>
     <button id="projects-choose" class="secondary small">＋ 选择其他文件夹…</button>
     <ol id="projects-list" class="projects-list"></ol>

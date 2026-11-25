@@ -1857,29 +1857,6 @@ app.whenReady().then(() => {
       send('notify:open', { folder, request });
     },
   });
-  async function maybeAutoApply(folder, request) {
-    if (!folder || !fs.existsSync(folder)) return null;
-    const decision = permits.decide('apply', folder);
-    if (decision.ask) return null;
-    try {
-      const st = await requireBackend().request('work.state', { folder, request });
-      if (!st || !st.finished || st.applied) return null;
-      const ws = worker.workspace(request);
-      const { files } = await ws.changes();
-      if (files.some(f => f.status === 'D')) return null;   // red line: deletions always ask
-      const result = await ws.apply(folder, path.join(app.getPath('userData'), 'backups', workKey(request)));
-      const what = '放进「' + (path.basename(folder) || folder) + '」：' + files.length + ' 个文件';
-      permits.used(decision.rule, folder, request, what + '（按你的习惯自动放行并自动放进项目）');
-      await requireBackend().request('work.applied', { folder, request, files: result.files });
-      memory.noteProject(folder);
-      const after = await requireBackend().request('work.state', { folder, request });
-      launch.writeLauncher(folder, launch.detect(folder, after.applied_files));
-      return { applied: true, files: result.files };
-    } catch {
-      return null;
-    }
-  }
-
   worker = new Worker({
     call: (method, params) => {
       if (params && params.folder) return requireBackend().request(method, params);
@@ -1897,24 +1874,8 @@ app.whenReady().then(() => {
       const active = worker.current(payload.request);
       const folder = active ? active.folder : projectInfo() && projectInfo().folder;
       if (kind === 'changed' || kind === 'paused') saveAccepted(payload.request, folder);
-      if (kind === 'paused' && payload.action === 'finished') {
-        permits.finished(payload.request);
-        if (folder && !permits.decide('apply', folder).ask) {
-          send('work:event', { kind: 'changed', ...payload });
-          maybeAutoApply(folder, payload.request).then(auto => {
-            if (auto && auto.applied) {
-              notifier.tell('applied', { folder, request: payload.request, name: path.basename(folder) || folder });
-              send('work:event', { kind: 'applied', request: payload.request, files: auto.files, auto: true });
-            } else {
-              notifier.tell(kind, { folder, request: payload.request, action: payload.action, reason: payload.reason || payload.message });
-              send('work:event', { kind, ...payload });
-            }
-            tellPhone('work', payload.request);
-          });
-          stayAwake();
-          return;
-        }
-      }
+      // Finished: the user looks once and puts it into the project folder with one click (also with 省心托管), never by itself.
+      if (kind === 'paused' && payload.action === 'finished') permits.finished(payload.request);
       if (kind === 'paused' || kind === 'error') {
         notifier.tell(kind, { folder, request: payload.request, action: payload.action, reason: payload.reason || payload.message });
       }

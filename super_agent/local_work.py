@@ -1055,12 +1055,12 @@ class WorkLedger:
         for module in modules:
             if module['state'] != 'failed' or module['failures'] < MAX_FAILURES or module['failovers'] >= MAX_FAILOVERS:
                 continue
-            step = self.db.execute("SELECT kind, provider, role_id FROM work_steps WHERE request_id=? AND idx=? AND outcome='failed' "
+            last = self.db.execute("SELECT kind, provider, role_id FROM work_steps WHERE request_id=? AND idx=? AND outcome='failed' "
                                    'ORDER BY step_no DESC LIMIT 1', (request_id, module['idx'])).fetchone()
-            if step is None or step['role_id'] is not None:
+            if last is None or last['role_id'] is not None:
                 continue
-            failed_p = step['provider']
-            if step['kind'] == 'write':
+            failed_p = last['provider']
+            if last['kind'] == 'write':
                 rev_p = module['rescue_review_provider'] or module['review_provider']
                 chosen = next((h for h in helpers if h['provider'] not in (failed_p, rev_p)), None) \
                     or next((h for h in helpers if h['provider'] != failed_p), None)
@@ -1073,7 +1073,7 @@ class WorkLedger:
                 self._module(request_id, module['idx'], now, state='waiting', failures=0, failovers=module['failovers'] + 1,
                              rescue_provider=chosen['provider'], rescue_model=chosen['model'], problems=problems[-12:], reason=None)
                 changed = True
-            elif step['kind'] == 'review':
+            elif last['kind'] == 'review':
                 writer_p = module['rescue_provider'] or module['write_provider']
                 chosen = next((h for h in helpers if h['provider'] not in (failed_p, writer_p)), None)
                 if chosen is None:
@@ -1213,8 +1213,10 @@ class WorkLedger:
         return self.state(request_id, now=now)
 
     def set_defer_person(self, request_id, enabled, *, promote=True, now=None):
-        """Toggle hands-free deferred acceptance (省心托管) for a started request; when enabling with promote=True, any currently
-        accepting modules are promoted using the AI reviewer's passing checks so downstream modules resume immediately."""
+        """Toggle hands-free deferred acceptance (省心托管) for a started request; when enabling with promote=True, any module waiting
+        for the user's acceptance is checked again by its checking AI under the hands-free rules (every criterion, a fail goes back to
+        the writer), so the work goes on without the user. The criteria are not simply marked passed: the checker may have found a
+        problem with one of them that only the user was asked about."""
         now = time.time() if now is None else now
         if type(enabled) is not bool or type(promote) is not bool:
             raise WorkError('不支持的操作')
@@ -1225,9 +1227,7 @@ class WorkLedger:
             if enabled and promote:
                 rows = self.db.execute("SELECT * FROM work_modules WHERE request_id=? AND state='accepting' ORDER BY idx", (request_id,)).fetchall()
                 for row in rows:
-                    self.db.execute("UPDATE work_checks SET result='pass', decided_by='ai', reason=NULL, decided_at=? "
-                                    "WHERE request_id=? AND idx=? AND result='pending'", (now, request_id, row['idx']))
-                    self._module(request_id, row['idx'], now, state='done', failures=0, problems=[], phase=0, tweak=None, question=None)
+                    self._module(request_id, row['idx'], now, state='reviewing', failures=0, phase=0)
         return self.state(request_id, now=now)
 
     def retry(self, request_id, idx, *, note=None, handoff=None, now=None):

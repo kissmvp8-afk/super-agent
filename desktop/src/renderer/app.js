@@ -43,7 +43,7 @@
     attentionButton: $('attention-button'), attentionPop: $('attention-pop'), attentionSub: $('attention-sub'), attentionList: $('attention-list'),
     autopilotButton: $('autopilot-button'),
     paletteButton: $('palette-button'), palette: $('palette'), paletteInput: $('palette-input'), paletteClose: $('palette-close'), paletteList: $('palette-list'),
-    themeButton: $('theme-button'), toast: $('toast'),
+    toast: $('toast'),
   };
   // The two side panels: projects on the left, the progress tree on the right; each can be folded away (remembered on this computer).
   const remembered = (key, fallback) => { try { const v = localStorage.getItem(key); return v === null ? fallback : v === '1'; } catch { return fallback; } };
@@ -98,6 +98,7 @@
   let messagesSig = '';
   let projectQuery = '';
   let projectFilter = 'all';
+  const SEARCH_FROM = 6;     // more projects than this: the projects panel shows its search box
   const whyDrafts = new Map();     // 'req|mod|crit' -> { open, value }
   const retryDrafts = new Map();   // 'req|mod' -> { note, handoff }
   const talkDraft = { to: 'all', text: '' };
@@ -138,35 +139,6 @@
     ta.style.height = Math.min(maxHeight, Math.max(ta.scrollHeight, 44)) + 'px';
   }
 
-  // Appearance theme: auto (follows OS, default), light, dark — persisted locally on this computer.
-  const THEME_MODES = ['auto', 'light', 'dark'];
-  const THEME_META = {
-    auto: { icon: '◐', label: '跟随系统', title: '主题：跟随系统（点击切换为浅色）' },
-    light: { icon: '☀', label: '浅色纸面', title: '主题：浅色纸面（点击切换为深色）' },
-    dark: { icon: '☾', label: '夜间深色', title: '主题：夜间深色（点击恢复跟随系统）' },
-  };
-  let themeMode = rememberedText('theme.mode', 'auto');
-  if (!THEME_MODES.includes(themeMode)) themeMode = 'auto';
-  function applyTheme(mode, announce = false) {
-    themeMode = THEME_MODES.includes(mode) ? mode : 'auto';
-    if (themeMode === 'auto') document.documentElement.removeAttribute('data-theme');
-    else document.documentElement.setAttribute('data-theme', themeMode);
-    rememberText('theme.mode', themeMode);
-    if (ui.themeButton) {
-      const m = THEME_META[themeMode];
-      ui.themeButton.textContent = m.icon;
-      ui.themeButton.title = m.title;
-      ui.themeButton.setAttribute('aria-label', m.title);
-    }
-    if (announce) showToast('外观已切换：' + THEME_META[themeMode].label);
-  }
-  applyTheme(themeMode, false);
-  if (ui.themeButton) {
-    ui.themeButton.addEventListener('click', () => {
-      const next = THEME_MODES[(THEME_MODES.indexOf(themeMode) + 1) % THEME_MODES.length];
-      applyTheme(next, true);
-    });
-  }
 
   function renderAutopilot() {
     if (!ui.autopilotButton) return;
@@ -384,6 +356,12 @@
   function renderProjects(projects, force = false) {
     projectsCache = projects || [];
     projectsLoaded = true;
+    // The search box only appears once there are enough projects to need it; with a few, the panel stays plain.
+    const many = projectsCache.length > SEARCH_FROM;
+    if (ui.projectsSearch) {
+      ui.projectsSearch.closest('.projects-tools').hidden = !many;
+      if (!many && projectQuery) { projectQuery = ''; ui.projectsSearch.value = ''; }
+    }
     renderAttention();
     const q = projectQuery.trim().toLowerCase();
     const openId = current ? current.id : '';
@@ -2339,7 +2317,6 @@
       { cat: '托管', label: state.autopilot ? '关闭省心托管（切回逐项把关）' : '开启省心托管（自动规划、途中免打断）',
         hint: state.autopilot ? '已开启' : '未开启', keywords: 'autopilot handsfree auto 省心 托管 免打扰',
         run: () => ui.autopilotButton && ui.autopilotButton.click() },
-      { cat: '主题', label: '切换外观主题（当前：' + THEME_META[themeMode].label + '）', hint: THEME_META[themeMode].icon, keywords: 'theme dark light', run: () => ui.themeButton && ui.themeButton.click() },
     );
     return items;
   }
@@ -3524,14 +3501,6 @@
       }
       return;
     }
-    if (message.kind === 'applied' && message.auto) {
-      if (current && message.request === current.id) {
-        workLogBuffer = '';
-        ui.workLog.textContent = '';
-        applyNote = '全部做好后已按你的习惯自动放进项目文件夹（未打扰你；可在「授权记录」里撤销）。';
-      }
-      showToast('已全部做好并自动放进项目文件夹，打开就能用！');
-    }
     const prev = workSyncQueued || { request: message.request, paused: false, reloadProjects: false, error: null };
     if (message.kind === 'error') prev.error = message.message;
     if (message.kind === 'paused') prev.paused = true;
@@ -4104,7 +4073,9 @@
       if (!stillHere() || !outlineState || !outlineState.latest || outlineState.approval) return;
 
       // 2. Cross-AI critique (all other connected AIs, in parallel)
-      const critics = agentList.map(a => a.id).filter(id => id !== outlineState.planner);
+      // the AIs the user seated on the 点评席; with nobody seated, the one usual second opinion (not every connected AI: quota)
+      const bench = autoCritics(outlineState.planner);
+      const critics = bench.length ? bench : [outlineState.reviewer].filter(id => id && id !== outlineState.planner);
       if (critics.length) {
         markBusy('省心托管（2/4）：正在请 ' + critics.map(nameOf).join('、') + ' 交叉挑毛病……');
         await Promise.allSettled(critics.map(id => api.runPlanner(reqId, 'critique', '', id)));

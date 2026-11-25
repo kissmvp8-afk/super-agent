@@ -931,11 +931,32 @@ class CollaborationWorkbenchTests(unittest.TestCase):
         st = self.ledger.decide_all('r2', 0, now=T0 + 21)
         self.assertEqual([m['state'] for m in st['modules']], ['done', 'accepting'])
         self.assertEqual([c['decided_by'] for c in st['modules'][0]['criteria']], ['user', 'user'])
-        # set_defer_person(True, promote=True) promotes module 1 and enables defer_person for future rounds
+        # set_defer_person(True, promote=True): module 1 is not simply passed; its checker looks again under the hands-free rules
         st2 = self.ledger.set_defer_person('r2', True, promote=True, now=T0 + 22)
         self.assertTrue(st2['defer_person'])
-        self.assertEqual([m['state'] for m in st2['modules']], ['done', 'done'])
-        self.assertEqual(st2['modules'][1]['criteria'][0]['decided_by'], 'ai')
+        self.assertEqual([m['state'] for m in st2['modules']], ['done', 'reviewing'])
+        again = self.ledger.next('r2', '测试', now=T0 + 23)
+        while again['action'] == 'merge':   # module 0 goes into the main work copy first
+            self.ledger.merged('r2', again['module'], commit='e' * 40, now=T0 + 23)
+            again = self.ledger.next('r2', '测试', now=T0 + 23)
+        self.assertEqual((again['action'], again['module']), ('review', 1))
+        # the checker finds the person criterion fails: back to the writer, never passed for the user
+        self.ledger.finish('r2', again['step'], 'ok', output=review('ok', [], ('fail',)), now=T0 + 24)
+        self.assertEqual(self.ledger.state('r2', now=T0 + 25)['modules'][1]['state'], 'waiting')
+
+    def test_turning_hands_free_on_mid_flight_passes_only_what_the_checker_passes(self):
+        one = validate({'goal': '一个模块', 'modules': [{'name': 'B', 'folder': 'mod-b', 'what': 'B', 'dispatch': DISPATCH[1],
+                                                       'criteria': [{'text': '手试B', 'check': 'person'}]}]})
+        self.ledger.start('r3', {'version': 1, 'digest': fingerprint(one)}, one, now=T0)
+        w = self.ledger.next('r3', '测试', now=T0 + 1)
+        self.ledger.finish('r3', w['step'], 'ok', output=result(), commit=COMMIT, now=T0 + 2)
+        r = self.ledger.next('r3', '测试', now=T0 + 3)
+        self.ledger.finish('r3', r['step'], 'ok', output=review('ok', [], ('pass',)), now=T0 + 4)
+        self.ledger.set_defer_person('r3', True, promote=True, now=T0 + 5)
+        again = self.ledger.next('r3', '测试', now=T0 + 6)
+        self.ledger.finish('r3', again['step'], 'ok', output=review('ok', [], ('pass',)), now=T0 + 7)
+        module = self.ledger.state('r3', now=T0 + 8)['modules'][0]
+        self.assertEqual((module['state'], module['criteria'][0]['decided_by']), ('done', 'ai'))
 
 
 if __name__ == '__main__':

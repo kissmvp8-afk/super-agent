@@ -891,27 +891,15 @@ read answer
     await group.getByText('1 条未完成，1 条已完成').waitFor();
     const colors = await page.evaluate(() => [...document.querySelectorAll('.project-item')].map(e => getComputedStyle(e).backgroundColor));
     assert.equal(new Set(colors).size, 2, 'unfinished and finished look different');
-    // Workbench UX: sidebar filter & search, Quick Switcher (Ctrl/Cmd+K), and theme toggle
-    await page.locator('#projects-filters .filter-pill[data-filter="done"]').click();
-    assert.equal(await group.locator('.project-item').count(), 1);
-    await page.locator('#projects-filters .filter-pill[data-filter="all"]').click();
-    assert.equal(await group.locator('.project-item').count(), 2);
-    await page.locator('#projects-search').fill('导出 PDF');
-    assert.equal(await group.locator('.project-item').count(), 1);
-    await page.locator('#projects-search').fill('');
-    assert.equal(await group.locator('.project-item').count(), 2);
-    await page.locator('#palette-button').click();
+    // Workbench UX: with only a few projects the panel has no search box; the quick switcher opens from the keyboard (Ctrl/Cmd+K)
+    assert.equal(await page.locator('#projects-search').isVisible(), false, 'no search box for a few projects');
+    assert.equal(await page.locator('#palette-button, #theme-button, #projects-filters').count(), 0, 'no extra buttons');
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+K' : 'Control+K');
     await page.locator('#palette').waitFor();
     await page.locator('#palette-input').fill('导出 PDF');
     await page.locator('#palette-list .palette-item', { hasText: '导出 PDF' }).waitFor();
     await page.keyboard.press('Escape');
     await page.locator('#palette').waitFor({ state: 'hidden' });
-    await page.locator('#theme-button').click();   // auto -> light
-    assert.equal(await page.evaluate(() => document.documentElement.getAttribute('data-theme')), 'light');
-    await page.locator('#theme-button').click();   // light -> dark
-    assert.equal(await page.evaluate(() => document.documentElement.getAttribute('data-theme')), 'dark');
-    await page.locator('#theme-button').click();   // dark -> auto
-    assert.equal(await page.evaluate(() => document.documentElement.getAttribute('data-theme')), null);
     await page.locator('#autopilot-button').click();   // off -> on
     assert.equal(await page.locator('#autopilot-button').getAttribute('aria-pressed'), 'true');
     assert.equal((await page.evaluate(() => window.superAgent.state())).autopilot, true);

@@ -162,9 +162,10 @@ test('attention-first autonomy: quiet notifications, settings.autopilot persiste
   const { Settings } = require('../src/settings');
   const { Worker } = require('../src/worker');
 
-  // 1. Quiet mode suppresses intermediate critique noise while notifying on applied & outline_ready
+  // 1. Quiet mode suppresses intermediate critique noise while notifying when the outline is ready and when all is done
   assert.equal(messageFor('critique', { name: '记账', quiet: true }), null);
-  assert.match(messageFor('applied', { name: '记账' }).body, /自动放进项目文件夹/);
+  assert.equal(messageFor('applied', { name: '记账' }), null, 'nothing is ever put into the project folder by itself');
+  assert.match(messageFor('paused', { name: '记账', action: 'finished' }).body, /回来看一眼/);
   assert.match(messageFor('outline_ready', { name: '记账' }).body, /大纲已自动打磨完毕/);
 
   // 2. Settings.autopilot persists cleanly across restarts
