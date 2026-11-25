@@ -103,6 +103,23 @@ function parseTuning(text) {
   return { patch, rules, memoryDecisions, descriptions, pureCommand };
 }
 
+// The main input box: is this simply a new request, to be written down at once with no AI call? Not when it is a setting
+// command, a question about progress, a list of several things, or (while other work of the project is still open) reads like a
+// follow-up on it or a question.
+const STATUS_RE = /(?:进度|状态|现在怎么样|哪些在等我|还有什么没做|做完了吗|卡在哪)/;
+const FOLLOW_UP_RE = /(?:刚才|上次|之前那个|前面那个|那个需求|那条|继续|接着|再改|改一下|改回|还是不行|没生效|怎么回事|为什么|是不是|能不能|行不行|吗[？?]?$|[？?]$)/;
+function plainNewRequest(text, { tuning = null, openCount = 0 } = {}) {
+  const input = String(text || '').trim();
+  if (!input) return false;
+  const t = tuning || parseTuning(input);
+  if (t.pureCommand) return false;
+  if (STATUS_RE.test(input) && input.length <= 40) return false;
+  const lines = input.split(/\r?\n/).map(l => l.replace(/^\s*(?:[-*•]|\d+[.、)])\s*/, '').trim()).filter(l => l.length >= 2);
+  if (lines.length >= 2 && input.split(/\r?\n/).filter(l => /^\s*(?:[-*•]|\d+[.、)])/.test(l)).length >= 2) return false;   // a list
+  if (openCount > 0 && FOLLOW_UP_RE.test(input)) return false;
+  return true;
+}
+
 // Group every request in the project into 4 human-attention Overview buckets (with 7-day auto-archive for applied items).
 function buildOverview(requests, { workByRequest = {}, runningSet = new Set(), planningSet = new Set(), now = Date.now() } = {}) {
   const buckets = { waiting: [], review: [], working: [], done: [], archived: [] };
@@ -284,7 +301,7 @@ function heuristicTriage({ text, overview, proposeFirst }) {
     };
   }
   // Multi-line bullet list -> split directly into checkable suggestions.
-  const lines = input.split(/\r?\n/).map(l => l.replace(/^\s*(?:[-*•]|\d+[.、)])\s*/, '').trim()).filter(l => l.length >= 4);
+  const lines = input.split(/\r?\n/).map(l => l.replace(/^\s*(?:[-*•]|\d+[.、)])\s*/, '').trim()).filter(l => l.length >= 2);
   if (lines.length >= 2) {
     return {
       action: 'propose',
@@ -354,5 +371,6 @@ module.exports = {
   coordinatorPrompt,
   parseCoordinatorOutput,
   heuristicTriage,
+  plainNewRequest,
   buildSetupRecommendations,
 };

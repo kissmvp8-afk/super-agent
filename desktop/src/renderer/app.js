@@ -45,7 +45,7 @@
     phoneQrAgain: $('phone-qr-again'), phoneError: $('phone-error'), phoneList: $('phone-list'), phoneNone: $('phone-none'),
     projectOverview: $('project-overview'), projectHub: $('project-hub'),
     attentionButton: $('attention-button'), attentionPop: $('attention-pop'), attentionSub: $('attention-sub'), attentionList: $('attention-list'),
-    autopilotButton: $('autopilot-button'),
+    autopilotButton: $('autopilot-button'), handsMenu: $('hands-menu'), handsLabel: $('hands-label'),
     paletteButton: $('palette-button'), palette: $('palette'), paletteInput: $('palette-input'), paletteClose: $('palette-close'), paletteList: $('palette-list'),
     toast: $('toast'),
   };
@@ -62,7 +62,7 @@
   const adopted = new Map(); // 'version|provider|index' -> the suggestion's words
   let adoptedVersion = null;
   let treeFor = null;        // {item, work}: the request whose tree is on the right (the open one, else the one being worked on)
-  let state = { project: null, autopilot: false, providers: [], roles: [], recommendation: {}, keychain: false, customRoles: [], planRole: null, starters: [], rules: [], habit: null };
+  let state = { project: null, autopilot: false, handsOff: 'watch', providers: [], roles: [], recommendation: {}, keychain: false, customRoles: [], planRole: null, starters: [], rules: [], habit: null };
   let roleDraft = null;      // the role being written or changed in ④: {draft, replaces}
   const roleShares = new Map();   // role id -> {busy} | {preview} | {error} | {url}: sharing a role
   let publicRoles = null;    // the roles other people shared (public library), when the user asked to see them
@@ -144,26 +144,61 @@
   }
 
 
+  // 要你管多少: one switch, three levels (settings.js HANDS_OFF). The red lines are asked at every level, and every level stops once
+  // at the end before anything goes into the project folder.
+  const HANDS = [
+    { id: 'watch', name: '我盯着', words: '大纲你来确认，截图和要你亲自试的标准你来验收。' },
+    { id: 'easy', name: '省心托管', words: 'AI 自己打磨大纲、自己验收，中途不打扰你；做完停一次给你看。' },
+    { id: 'full', name: '全交给 AI', words: '在省心托管之上，打磨好的大纲在这个项目的 7 天授权内直接开工。' },
+  ];
+  const handsOf = () => HANDS.find(h => h.id === (state && state.handsOff)) || HANDS[0];
   function renderAutopilot() {
     if (!ui.autopilotButton) return;
-    const on = Boolean(state && state.autopilot);
-    ui.autopilotButton.classList.toggle('on', on);
-    ui.autopilotButton.setAttribute('aria-pressed', String(on));
+    const level = handsOf();
+    ui.autopilotButton.classList.toggle('on', level.id !== 'watch');
+    ui.autopilotButton.setAttribute('aria-pressed', String(level.id !== 'watch'));
+    if (ui.handsLabel) ui.handsLabel.textContent = level.name;
   }
-  if (ui.autopilotButton) {
-    ui.autopilotButton.addEventListener('click', async () => {
-      const next = !Boolean(state && state.autopilot);
-      try {
-        state = await api.setAutopilot(next);
-        renderAutopilot();
-        if (current && workState && !workState.finished && next && !workState.defer_person) {
-          await api.setDeferPerson(current.id, true, false);
-          await loadOutline();
-        }
-        showToast(next ? '省心托管已开启：自动规划打磨、途中免打断、出错自动换 AI（红线仍每次问你）' : '已切回逐项把关模式');
-      } catch (error) {
-        showToast(plainError(error));
+  function closeHands() {
+    if (!ui.handsMenu || ui.handsMenu.hidden) return;
+    ui.handsMenu.hidden = true;
+    ui.autopilotButton.setAttribute('aria-expanded', 'false');
+  }
+  async function setHands(level) {
+    closeHands();
+    if (level === handsOf().id) return;
+    try {
+      state = await api.setHandsOff(level);
+      renderAutopilot();
+      if (level !== 'watch' && current && workState && !workState.finished && !workState.defer_person) {
+        await api.setDeferPerson(current.id, true, false);
+        await loadOutline();
       }
+      showToast('已切换到「' + handsOf().name + '」：' + handsOf().words);
+    } catch (error) {
+      showToast(plainError(error));
+    }
+  }
+  if (ui.autopilotButton && ui.handsMenu) {
+    ui.autopilotButton.addEventListener('click', event => {
+      event.stopPropagation();
+      if (!ui.handsMenu.hidden) { closeHands(); return; }
+      const now = handsOf().id;
+      ui.handsMenu.replaceChildren(...HANDS.map(h => {
+        const b = el('button', 'hands-item' + (h.id === now ? ' on' : ''));
+        b.type = 'button';
+        b.setAttribute('role', 'menuitemradio');
+        b.setAttribute('aria-checked', String(h.id === now));
+        b.dataset.level = h.id;
+        b.append(el('b', null, h.name), el('span', null, h.words));
+        b.addEventListener('click', () => setHands(h.id));
+        return b;
+      }), el('div', 'hands-foot', '删文件、写到项目外、花钱联网、碰账号密钥：哪一档都会先问你。'));
+      ui.handsMenu.hidden = false;
+      ui.autopilotButton.setAttribute('aria-expanded', 'true');
+    });
+    document.addEventListener('pointerdown', event => {
+      if (!event.target.closest('.hands-wrap')) closeHands();
     });
   }
 
@@ -261,6 +296,12 @@
         if (seen.has(item.request)) continue;
         const accepting = item.accepting || 0;
         const failed = item.failed || 0;
+        if (item.outlineReady) {   // the one place for what waits on you: an outline to confirm is here too
+          seen.add(item.request);
+          out.push({ folder: p.folder, project: p.name, request: item.request, text: item.text, kind: 'accepting',
+            label: '大纲写好了，等你确认开工', rank: 1 });
+          continue;
+        }
         if (!accepting && !failed && !(item.finished && !item.applied)) continue;
         seen.add(item.request);
         out.push({
@@ -2320,9 +2361,8 @@
       { cat: '操作', label: '打开 AI 助手', hint: '⌘,', keywords: 'ai helpers providers roles', run: () => openHelpers() },
       { cat: '操作', label: '打开授权记录', hint: '', keywords: 'permits rules throttle', run: () => openPermits() },
       { cat: '操作', label: '用手机连接', hint: '', keywords: 'phone qr mobile', run: () => openPhone() },
-      { cat: '托管', label: state.autopilot ? '关闭省心托管（切回逐项把关）' : '开启省心托管（自动规划、途中免打断）',
-        hint: state.autopilot ? '已开启' : '未开启', keywords: 'autopilot handsfree auto 省心 托管 免打扰',
-        run: () => ui.autopilotButton && ui.autopilotButton.click() },
+      ...HANDS.map(h => ({ cat: '托管', label: '切到「' + h.name + '」', hint: h.id === handsOf().id ? '现在' : '',
+        keywords: 'autopilot handsfree auto 省心 托管 免打扰 盯着 全交给 ' + h.name, run: () => setHands(h.id) })),
     );
     return items;
   }
@@ -2414,6 +2454,7 @@
       if (ui.shotModal && !ui.shotModal.hidden) { ui.shotModal.hidden = true; return; }
       if (ui.palette && !ui.palette.hidden) { closePalette(); return; }
       if (ui.attentionPop && !ui.attentionPop.hidden) { closeAttention(); return; }
+      if (ui.handsMenu && !ui.handsMenu.hidden) { closeHands(); return; }
       if (!code.view.hidden) { code.close.click(); return; }
       const d = openDrawer();
       if (d) { closerOf(d).click(); return; }
@@ -4348,6 +4389,17 @@
       }
       autopilotNotice.set(reqId, stepsDone.join(' → '));
       renderOutline();
+      if (state.handsOff === 'full') {   // inside the project's 7-day approval it starts by itself; otherwise 开工 asks once
+        const started = await api.autoStartOutline(reqId).catch(() => null);
+        if (!stillHere()) return;
+        if (started && started.approved) {
+          await loadOutline();
+          showToast('大纲打磨好了，已在这个项目的授权内直接开工。做完会停下来给你看一眼');
+          return;
+        }
+        showToast('大纲打磨好了。点「开工」时选「这个项目 7 天内」，以后就能直接开工');
+        return;
+      }
       showToast('省心托管已打磨好大纲，确认无误点「开工」即可');
     } catch (error) {
       if (error && /已取消/.test(plainError(error))) { await loadOutline(); return; }
@@ -4756,8 +4808,11 @@
     if (!ui.memoryLine) return;
     const prefs = state.preferences || [];
     const gotchas = state.gotchas || [];
-    show(ui.memoryLine, prefs.length > 0 || gotchas.length > 0);
-    if (!prefs.length && !gotchas.length) { ui.memoryLine.replaceChildren(); return; }
+    // the project brief (goal, what to check before handing over) is one click from here
+    const briefLink = state.project ? link('项目简报', () => { hubOpen = true; hubTab = 'brief'; renderProjectHub(); }) : null;
+    if (briefLink) briefLink.classList.add('memory-brief');
+    show(ui.memoryLine, prefs.length > 0 || gotchas.length > 0 || Boolean(briefLink));
+    if (!prefs.length && !gotchas.length) { ui.memoryLine.replaceChildren(...(briefLink ? [briefLink] : [])); return; }
     const nodes = [];
     if (prefs.length) {
       nodes.push(el('span', 'memory-title', '记得你的习惯'), ...prefs.slice(0, 6).map(p => {
@@ -4788,6 +4843,7 @@
       }));
     }
     nodes.push(el('span', 'note memory-note', '后续规划和开发会自动参考，点 × 随时忘掉'));
+    if (briefLink) nodes.push(briefLink);
     ui.memoryLine.replaceChildren(...nodes);
   }
 
@@ -4910,6 +4966,7 @@
   ui.choose.addEventListener('click', chooseProject);
   ui.projectsChoose.addEventListener('click', chooseProject);
 
+  const composerPlaceholder = ui.input.placeholder;
   ui.input.addEventListener('input', () => { ui.send.disabled = !ui.input.value.trim(); ui.error.textContent = ''; autoGrow(ui.input, 220); });
   ui.input.addEventListener('keydown', event => {
     if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) { event.preventDefault(); ui.composer.requestSubmit(); }
@@ -4920,17 +4977,28 @@
     if (!text.trim()) return;
     ui.send.disabled = true;
     let sent = null;
+    // The one input box is the project coordinator: a new request is written down at once; a setting, a question about progress,
+    // a list of things or a follow-up on earlier work gets its answer in the coordinator's conversation above.
+    const thinking = setTimeout(() => { ui.error.textContent = ''; ui.input.placeholder = '正在理解你的意思……'; }, 400);
     try {
-      sent = await api.submitRequest(text, pendingRefs.length ? pendingRefs : null);
+      const res = await api.sendCoordinator(text, pendingRefs.length ? pendingRefs : null);
+      sent = res.created || null;
+      if (res.state) state = res.state;
+      if (res.hub) projectHub = res.hub;
       ui.input.value = '';
       ui.input.style.height = '';
       pendingRefs = [];
       renderComposerRefs();
+      if (!sent) { hubOpen = true; hubTab = 'chat'; }
       await refresh();
+      renderProjectHub();
     } catch (error) {
       ui.error.textContent = plainError(error);
       ui.send.disabled = false;
       return;
+    } finally {
+      clearTimeout(thinking);
+      ui.input.placeholder = composerPlaceholder;
     }
     if (state.autopilot && sent && state.providers.some(p => p.chosen && p.ready)) {
       const item = requestsById.get(sent.id);
@@ -4945,8 +5013,7 @@
   let projectHub = null;
   let overviewBucket = null;   // null = pills only (compact), or 'waiting' | 'review' | 'working' | 'done' | 'archived'
   let hubOpen = false;
-  let hubTab = 'chat';         // 'chat' | 'brief' | 'pacing'
-  let hubBusy = false;
+  let hubTab = 'chat';         // 'chat' | 'brief'
   let hubError = '';
   let hubNote = '';
 
@@ -4970,78 +5037,34 @@
     } catch { /* non-blocking */ }
   }
 
+  // What waits for the person is in one place, 待你处理 in the header; here only the project button's dot.
   function renderProjectOverview() {
     const ov = projectHub && projectHub.overview;
-    const attention = ov ? ov.attentionCount : 0;
     if (ui.project) {
-      if (attention > 0) ui.project.dataset.attention = '1';
+      if (ov && ov.attentionCount > 0) ui.project.dataset.attention = '1';
       else delete ui.project.dataset.attention;
     }
-    if (!ui.projectOverview) return;
-    if (!state.project || !ov || ov.totalCount === 0) {
-      show(ui.projectOverview, false);
-      ui.projectOverview.replaceChildren();
-      return;
-    }
-    show(ui.projectOverview, true);
-    const b = ov.buckets;
-    const specs = [
-      { key: 'waiting', cls: 'waiting', label: '等你拍板', count: b.waiting.length },
-      { key: 'review', cls: 'review', label: '待试玩验收', count: b.review.length },
-      { key: 'working', cls: 'working', label: '后台推进', count: b.working.length },
-      { key: 'done', cls: 'done', label: '已完成', count: b.done.length },
-      ...(b.archived.length ? [{ key: 'archived', cls: 'done', label: '已归档', count: b.archived.length }] : []),
-    ];
-    if (overviewBucket && (!b[overviewBucket] || !b[overviewBucket].length)) overviewBucket = null;
-    const pills = el('div', 'overview-pills');
-    pills.append(el('span', 'hub-title', '项目总览'));
-    for (const s of specs) {
-      if (!s.count && s.key !== 'waiting' && s.key !== 'review') continue;
-      const p = el('button', 'overview-pill ' + s.cls + (overviewBucket === s.key ? ' on' : ''), s.label + ' ' + s.count);
-      p.type = 'button';
-      p.dataset.bucket = s.key;
-      p.addEventListener('click', () => {
-        overviewBucket = overviewBucket === s.key ? null : (s.count ? s.key : null);
-        renderProjectOverview();
-      });
-      pills.append(p);
-    }
-    const nodes = [pills];
-    if (overviewBucket && b[overviewBucket] && b[overviewBucket].length) {
-      const list = el('ul', 'overview-list');
-      for (const item of b[overviewBucket]) {
-        const li = el('li', 'overview-row');
-        const btn = el('button', 'overview-row-btn');
-        btn.type = 'button';
-        btn.append(el('span', 'overview-row-text', item.text), el('span', 'overview-row-badge', item.badge));
-        btn.addEventListener('click', () => openById(item.id));
-        li.append(btn);
-        list.append(li);
-      }
-      nodes.push(list);
-    }
-    ui.projectOverview.replaceChildren(...nodes);
+    if (ui.projectOverview) { show(ui.projectOverview, false); ui.projectOverview.replaceChildren(); }
   }
 
+  // Only what the person set by saying it in the input box, each with × to undo; nothing to set here by hand.
   function pacingChips(hub) {
     const chips = el('div', 'hub-chips');
     const p = hub.pacing || {};
     if (p.maxParallel) {
-      const c = el('span', 'hub-chip', '并发上限 ' + p.maxParallel);
+      const c = el('span', 'hub-chip', '最多同时做 ' + p.maxParallel + ' 个');
       c.append(link('×', () => updatePacing({ maxParallel: null })));
       chips.append(c);
     }
-    const notifyLabel = { action_only: '仅需介入时提醒', all: '关键节点都提醒', quiet: '免打扰静音' }[p.notifyMode || 'action_only'];
-    chips.append(el('span', 'hub-chip', notifyLabel));
+    if (p.notifyMode === 'quiet') {
+      const c = el('span', 'hub-chip', '不弹提醒');
+      c.append(link('×', () => updatePacing({ notifyMode: 'action_only' })));
+      chips.append(c);
+    }
     if (p.proposeFirst) {
       const c = el('span', 'hub-chip', '先列建议再开工');
       c.append(link('×', () => updatePacing({ proposeFirst: false })));
       chips.append(c);
-    }
-    if (hub.coordinatorJob) {
-      const who = nameOf(hub.coordinatorJob.provider) || hub.coordinatorJob.provider;
-      const mod = hub.coordinatorJob.model ? ' · ' + hub.coordinatorJob.model : '';
-      chips.append(el('span', 'hub-chip', '总管模型：' + who.replace(/（.*）/, '') + mod));
     }
     return chips;
   }
@@ -5051,7 +5074,7 @@
     hubNote = '';
     try {
       projectHub = await api.saveProjectPacing(patch);
-      hubNote = '已更新项目协作节奏。';
+      hubNote = '改好了。';
       renderProjectOverview();
       renderProjectHub();
     } catch (error) {
@@ -5121,44 +5144,21 @@
 
   function renderProjectHub() {
     if (!ui.projectHub) return;
-    if (!state.project || !projectHub) {
+    const msgs = (projectHub && projectHub.messages) || [];
+    // Shown once there is something to say: an answer, a list to pick from, or a progress report. What to type goes in the one
+    // input box below; the project brief is one click away.
+    if (!state.project || !projectHub || (!msgs.length && !hubOpen)) {
       show(ui.projectHub, false);
       ui.projectHub.replaceChildren();
       return;
     }
     show(ui.projectHub, true);
-    const upgraded = projectHub.mode === 'project';
-
-    // Gentle one-line progressive upgrade banner for light/simple projects (Continue in Project).
-    if (!upgraded && !hubOpen) {
-      ui.projectHub.className = 'project-hub compact';
-      ui.projectHub.replaceChildren(
-        el('span', 'note', '项目总管：把零散想法、追改和项目简报收口到一个持续项目里'),
-        button('升格为持续项目', 'secondary', async () => {
-          hubError = '';
-          try {
-            projectHub = await api.upgradeProject({});
-            hubOpen = true;
-            hubTab = 'chat';
-            renderProjectOverview();
-            renderProjectHub();
-          } catch (error) {
-            hubError = plainError(error);
-            hubOpen = true;
-            renderProjectHub();
-          }
-        })
-      );
-      return;
-    }
-
-    // Compact folded header when upgraded but folded by the user.
     if (!hubOpen) {
       ui.projectHub.className = 'project-hub compact';
+      const last = msgs[msgs.length - 1];
       const left = el('div', 'hub-title-row');
-      left.append(el('span', 'hub-title', '项目总管'),
-        el('span', 'note', projectHub.brief.goal ? projectHub.brief.goal.slice(0, 36) : '总管已就绪 · 可随时派活或调教习惯'));
-      ui.projectHub.replaceChildren(left, button('展开总管', 'secondary', () => { hubOpen = true; renderProjectHub(); }));
+      left.append(el('span', 'hub-title', '项目总管'), el('span', 'note', last ? last.text.slice(0, 40) : ''));
+      ui.projectHub.replaceChildren(left, button('展开', 'secondary', () => { hubOpen = true; renderProjectHub(); }));
       return;
     }
 
@@ -5167,7 +5167,7 @@
     const titleRow = el('div', 'hub-title-row');
     titleRow.append(el('span', 'hub-title', '项目总管'));
     const tabs = el('div', 'hub-tabs');
-    for (const [id, label] of [['chat', '总管对话'], ['brief', '简报与记忆'], ['pacing', '节奏与模型']]) {
+    for (const [id, label] of [['chat', '对话'], ['brief', '项目简报']]) {
       const t = el('button', 'hub-tab' + (hubTab === id ? ' on' : ''), label);
       t.type = 'button';
       t.dataset.tab = id;
@@ -5183,44 +5183,12 @@
 
     if (hubTab === 'chat') {
       const stream = el('div', 'hub-stream');
-      const msgs = projectHub.messages || [];
       if (!msgs.length) {
-        stream.append(el('div', 'note', '可以随口问进度、扔一串待办、或者直接说“最多同时跑 2 个”“只在卡住或完工时叫我”。'));
+        stream.append(el('div', 'note', '在下面的输入框里说就行：新需求会直接记下；问进度、列一串待办、说“最多同时做 2 个”，会在这里回你。'));
       } else {
         for (const m of msgs.slice(-20)) stream.append(renderCoordinatorMessage(m));
       }
-      const form = el('form', 'hub-compose');
-      const input = document.createElement('input');
-      input.id = 'coord-input';
-      input.type = 'text';
-      input.maxLength = 2000;
-      input.disabled = hubBusy || projectHub.busy;
-      input.placeholder = hubBusy || projectHub.busy ? '项目总管正在整理……' : '对总管说：问进度 / 扔多项待办 / “最多同时跑 2 个”……';
-      const sendBtn = el('button', 'primary small', hubBusy || projectHub.busy ? '处理中…' : '发给总管');
-      sendBtn.type = 'submit';
-      sendBtn.disabled = hubBusy || projectHub.busy;
-      form.addEventListener('submit', async event => {
-        event.preventDefault();
-        const text = input.value.trim();
-        if (!text || hubBusy) return;
-        hubBusy = true;
-        hubError = '';
-        hubNote = '';
-        renderProjectHub();
-        try {
-          const res = await api.sendCoordinator(text);
-          projectHub = res.hub;
-          if (res.state) { state = res.state; renderHeader(); }
-          hubBusy = false;
-          await refresh();
-        } catch (error) {
-          hubBusy = false;
-          hubError = plainError(error);
-          renderProjectHub();
-        }
-      });
-      form.append(input, sendBtn);
-      nodes.push(stream, form);
+      nodes.push(stream);
       ui.projectHub.replaceChildren(...nodes);
       stream.scrollTop = stream.scrollHeight;
       return;
@@ -5231,24 +5199,24 @@
       const goalIn = document.createElement('input');
       goalIn.value = projectHub.brief.goal || '';
       goalIn.maxLength = 300;
-      goalIn.placeholder = '一句话说明这个项目的长期目标（所有新任务自动继承）';
+      goalIn.placeholder = '一句话说说这个项目要做成什么样（以后每个需求都会带上）';
       const verifyIn = document.createElement('input');
       verifyIn.value = projectHub.brief.verify || '';
       verifyIn.maxLength = 1000;
-      verifyIn.placeholder = '完工自检要求，例如：每次交工前跑完测试并确保无报错';
+      verifyIn.placeholder = '比如：每次交工前把测试跑一遍，确保没有报错';
       const redIn = document.createElement('textarea');
       redIn.rows = 2;
       redIn.value = projectHub.brief.redlines || '';
       redIn.maxLength = 3000;
-      redIn.placeholder = '防瞎猜红线：缺密钥或依赖时必须停下说明，禁止 mock 或猜测';
-      const briefSave = button('保存项目简报', 'primary', async () => {
+      redIn.placeholder = '比如：缺密钥或缺文件时先停下说明缺什么，不要自己编';
+      const briefSave = button('保存', 'primary', async () => {
         hubError = '';
         hubNote = '';
         try {
           projectHub = await api.saveProjectBrief({
             goal: goalIn.value, verify: verifyIn.value, redlines: redIn.value, extra: projectHub.brief.extra || '',
           });
-          hubNote = '项目简报已保存，所有后续规划和开发都会自动遵守。';
+          hubNote = '存好了，以后的规划和开发都会照着做。';
           renderProjectHub();
         } catch (error) { hubError = plainError(error); renderProjectHub(); }
       });
@@ -5256,18 +5224,18 @@
       const mem = projectHub.memory || { index: '', lines: 0, bytes: 0, maxLines: 200, maxBytes: 25600, topics: [] };
       const nearLimit = mem.lines >= 160 || mem.bytes >= 20000;
       const meter = el('div', 'hub-meter' + (nearLimit ? ' warn' : ''),
-        `项目记忆索引 MEMORY.md（硬上限防膨胀：${mem.lines} / ${mem.maxLines} 行 · ${(mem.bytes / 1024).toFixed(1)} / ${(mem.maxBytes / 1024).toFixed(0)} KB）`);
+        `项目记忆（已用 ${mem.lines} / ${mem.maxLines} 行，写满会自动把旧的收起来）`);
       const memIn = document.createElement('textarea');
       memIn.rows = 4;
       memIn.value = mem.index || '';
-      memIn.placeholder = '- 记录这个项目的关键决策与长期约定，超限时会自动压缩归档到历史主题';
-      const memSave = button('保存项目记忆', 'secondary', async () => {
+      memIn.placeholder = '- 这个项目定下来的事，比如：金额一律按分存';
+      const memSave = button('保存记忆', 'secondary', async () => {
         hubError = '';
         hubNote = '';
         try {
           const res = await api.saveProjectMemory({ index: memIn.value });
           projectHub = res;
-          hubNote = res.compacted ? '记忆超出上限，已自动将较早记录压缩归档为主题文件。' : '项目记忆已保存。';
+          hubNote = res.compacted ? '写满了，旧的已经自动收起来。' : '存好了。';
           renderProjectHub();
         } catch (error) { hubError = plainError(error); renderProjectHub(); }
       });
@@ -5278,9 +5246,9 @@
         return f;
       };
       box.append(
-        field('项目目标（总简报 ' + (projectHub.briefChars || 0) + ' / ' + (projectHub.maxBriefChars || 16000) + ' 字）', goalIn),
-        field('完工自检要求', verifyIn),
-        field('禁止瞎猜红线', redIn),
+        field('项目目标', goalIn),
+        field('交工前要自己检查什么', verifyIn),
+        field('缺东西时怎么办', redIn),
         el('div', 'hub-suggest-actions'),
         meter,
         memIn,
@@ -5291,7 +5259,7 @@
 
       if (mem.topics && mem.topics.length) {
         const topicsBox = el('div', 'hub-topics');
-        topicsBox.append(el('span', 'note', '已自动归档的历史记忆主题（按需匹配加载，共 ' + mem.topics.length + ' 条）：'));
+        topicsBox.append(el('span', 'note', '收起来的旧记忆（用到时会自动带上，共 ' + mem.topics.length + ' 条）：'));
         for (const t of mem.topics) {
           const row = el('div', 'hub-topic-row');
           row.append(el('span', null, t.title), link('删除', async () => {
@@ -5307,52 +5275,6 @@
       return;
     }
 
-    // Pacing & decoupled Coordinator model tab
-    const box = el('div', 'hub-form');
-    const p = projectHub.pacing || {};
-    const cm = projectHub.coordinatorModel || {};
-    const parSel = document.createElement('select');
-    parSel.append(new Option('不限（自动并行）', ''));
-    for (let i = 1; i <= 6; i++) parSel.append(new Option('最多同时跑 ' + i + ' 个模块', String(i)));
-    parSel.value = p.maxParallel ? String(p.maxParallel) : '';
-
-    const notifySel = document.createElement('select');
-    for (const [v, t] of [['action_only', '仅在需我拍板/出错/完工时提醒（推荐）'], ['all', '关键节点都提醒'], ['quiet', '静默免打扰']]) {
-      notifySel.append(new Option(t, v));
-    }
-    notifySel.value = p.notifyMode || 'action_only';
-
-    const proposeSel = document.createElement('select');
-    proposeSel.append(new Option('单条清晰任务直接记下，多条先列建议', '0'), new Option('一律先列建议清单，等我勾选确认', '1'));
-    proposeSel.value = p.proposeFirst ? '1' : '0';
-
-    const provSel = document.createElement('select');
-    provSel.append(new Option('自动选择（跟随规划助手，默认省额度快模型）', ''));
-    for (const a of projectHub.agents || []) provSel.append(new Option(a.name, a.id));
-    provSel.value = cm.provider || '';
-
-    const lvlSel = document.createElement('select');
-    lvlSel.append(new Option('省额度快模型（推荐：总管只做路由与问答）', 'fast'), new Option('标准模型', 'normal'), new Option('高思考强模型', 'hard'));
-    lvlSel.value = cm.level || 'fast';
-
-    const saveBtn = button('保存协作与模型设置', 'primary', () => updatePacing({
-      maxParallel: parSel.value ? Number(parSel.value) : null,
-      notifyMode: notifySel.value,
-      proposeFirst: proposeSel.value === '1',
-      coordinatorModel: { provider: provSel.value || null, model: null, level: lvlSel.value },
-    }));
-    const field = (labelText, control) => { const f = el('label', 'hub-field'); f.append(el('span', null, labelText), control); return f; };
-    box.append(
-      field('并行模块上限（也可以直接在总管对话说“最多同时跑 2 个”）', parSel),
-      field('桌面提醒策略', notifySel),
-      field('总管派活方式', proposeSel),
-      field('项目总管 AI（与底层写代码工人解耦）', provSel),
-      field('项目总管思考强度', lvlSel),
-      el('div', 'hub-suggest-actions')
-    );
-    box.querySelector('.hub-suggest-actions').append(saveBtn);
-    nodes.push(box);
-    ui.projectHub.replaceChildren(...nodes);
   }
 
   if (api.onCoordinatorChanged) {

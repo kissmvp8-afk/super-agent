@@ -902,12 +902,20 @@ read answer
     await page.locator('#palette-list .palette-item', { hasText: '导出 PDF' }).waitFor();
     await page.keyboard.press('Escape');
     await page.locator('#palette').waitFor({ state: 'hidden' });
-    await page.locator('#autopilot-button').click();   // off -> on
+    // 要你管多少: one switch, three levels; every level says the red lines are always asked
+    await page.locator('#autopilot-button').click();
+    await page.locator('#hands-menu .hands-foot', { hasText: '哪一档都会先问你' }).waitFor();
+    assert.equal(await page.locator('#hands-menu .hands-item').count(), 3);
+    await shot('9c-hands-menu.png');
+    await page.locator('#hands-menu .hands-item[data-level="easy"]').click();
     assert.equal(await page.locator('#autopilot-button').getAttribute('aria-pressed'), 'true');
-    assert.equal((await page.evaluate(() => window.superAgent.state())).autopilot, true);
-    await page.locator('#autopilot-button').click();   // on -> off (so step 8c tests manual trouble card)
+    await page.locator('#hands-label', { hasText: '省心托管' }).waitFor();
+    const handsState = await page.evaluate(() => window.superAgent.state());
+    assert.deepEqual([handsState.handsOff, handsState.autopilot], ['easy', true]);
+    await page.locator('#autopilot-button').click();   // back to 我盯着 (so step 8c tests the manual trouble card)
+    await page.locator('#hands-menu .hands-item[data-level="watch"]').click();
     assert.equal(await page.locator('#autopilot-button').getAttribute('aria-pressed'), 'false');
-    assert.equal((await page.evaluate(() => window.superAgent.state())).autopilot, false);
+    assert.equal((await page.evaluate(() => window.superAgent.state())).handsOff, 'watch');
     await shot('9b-finished-projects.png');
     await finishedItem.getByRole('button', { name: '打开项目文件夹' }).click();
     await finishedItem.getByRole('button', { name: '打开做好的文件（工作副本）' }).click();
@@ -1063,7 +1071,7 @@ read answer
     assert.equal(locked.process, 'undefined');
     assert.ok(locked.opened);
     assert.deepEqual(locked.api, [
-      'addAttachments', 'adoptRole', 'applyWork', 'approveOutline', 'arenaAdopt', 'arenaStart', 'cancelPlanner', 'cancelUpdate', 'checkQuota',
+      'addAttachments', 'adoptRole', 'applyWork', 'approveOutline', 'arenaAdopt', 'arenaStart', 'autoStartOutline', 'cancelPlanner', 'cancelUpdate', 'checkQuota',
       'chooseProject', 'chooseProviders', 'clearUpdates', 'closeTerminal', 'continueWork', 'decide', 'decideAll', 'detectProviders', 'dismissHabit',
       'editOutline', 'exportRole', 'fastStart', 'forgetGotcha', 'forgetPreference', 'importTeam', 'input', 'keepRule', 'launchFinished',
       'launchSuggestions', 'liftThrottle', 'listAttachments', 'listFinished', 'listProjects', 'listRequests', 'listUpdates', 'liveQuota',
@@ -1073,19 +1081,23 @@ read answer
       'phoneRemote', 'phoneRemoteOpen', 'previewCapture', 'previewLaunch', 'previewStop', 'projectHub', 'publicRoles', 'removeAttachment',
       'removeKey', 'removeOldCopy', 'removeRole', 'removeRule', 'resize', 'restoreThrottle', 'retryModule', 'revokePermit', 'revokeRule',
       'rollbackWork', 'runPlanner', 'saveKey', 'saveProjectBrief', 'saveProjectMemory', 'saveProjectPacing', 'saveRole', 'sendCoordinator',
-      'sendModuleMessage', 'setAutopilot', 'setConnected', 'setCritics', 'setDeferPerson', 'setPlanRole', 'setRole', 'sharePrepare',
+      'sendModuleMessage', 'setConnected', 'setCritics', 'setDeferPerson', 'setHandsOff', 'setPlanRole', 'setRole', 'sharePrepare',
       'shareRolePrepare', 'shareRoleUpload', 'shareUpload', 'startUpdates', 'state', 'status', 'stopAllWork', 'stopLaunch', 'stopWork',
-      'submitFeedback', 'submitRequest', 'switchProject', 'tryFinished', 'tweak', 'upgradeProject', 'viewCode', 'widenRule', 'workState']);
+      'submitFeedback', 'submitRequest', 'switchProject', 'tryFinished', 'tweak', 'viewCode', 'widenRule', 'workState']);
     // Module 1 was sent back once for 保存以后没有任何提示 and then passed: a one-off problem is not learned as a project gotcha
     // (only one that came back in two rounds is).
     assert.equal(await page.locator('.gotcha-chip').count(), 0);
-    // Phase 1: Project Overview attention buckets + Upgrade to Ongoing Project + Natural-language tuning + Standing Brief/Memory
-    await page.locator('#project-overview .overview-pill[data-bucket="done"]').waitFor();
-    await page.locator('#project-hub').getByRole('button', { name: '升格为持续项目' }).click();
-    await page.locator('#project-hub .hub-suggest-item').first().waitFor();
-    await page.locator('#coord-input').fill('最多同时跑 2 个模块，只在卡住或完工时叫我');
-    await page.locator('#project-hub').getByRole('button', { name: '发给总管' }).click();
-    await page.locator('#project-hub .hub-chip', { hasText: '并发上限 2' }).waitFor();
+    // The one input box is also the project coordinator: a setting said in a sentence is applied (and shown with × to undo),
+    // a question about progress is answered in the coordinator's conversation, and nothing new is written down for either.
+    const requestsBefore = (await page.evaluate(() => window.superAgent.listRequests())).length;
+    await page.locator('#input').fill('最多同时跑 2 个模块，只在卡住或完工时叫我');
+    await page.getByRole('button', { name: '发送' }).click();
+    await page.locator('#project-hub .hub-chip', { hasText: '最多同时做 2 个' }).waitFor();
+    await page.locator('#input').fill('现在进度怎么样');
+    await page.getByRole('button', { name: '发送' }).click();
+    await page.locator('#project-hub .hub-msg.coordinator', { hasText: '当前项目' }).waitFor();
+    assert.equal((await page.evaluate(() => window.superAgent.listRequests())).length, requestsBefore, 'no request was made of either');
+    assert.equal(await page.locator('#project-overview').isVisible(), false, 'what waits on you is only in 待你处理');
     await page.locator('#project-hub .hub-tab[data-tab="brief"]').click();
     await page.locator('#project-hub .hub-meter', { hasText: /200 行/ }).waitFor();
     await shot('12-project-coordinator.png');

@@ -179,6 +179,15 @@ test('attention-first autonomy: quiet notifications, settings.autopilot persiste
     assert.equal(s2.autopilot, true);
     s2.setAutopilot(false);
     assert.equal(new Settings(file).autopilot, false);
+    // one switch, three levels; the earlier on/off switch reads as the middle level
+    const s3 = new Settings(file);
+    assert.equal(s3.handsOff, 'watch');
+    s3.setHandsOff('full');
+    assert.equal(new Settings(file).handsOff, 'full');
+    assert.equal(new Settings(file).autopilot, true);
+    assert.throws(() => s3.setHandsOff('max'));
+    fs.writeFileSync(file, JSON.stringify({ autopilot: true }));
+    assert.equal(new Settings(file).handsOff, 'easy');
 
     // 3. Worker silently retries once on a transient network blip without reporting failure to backend
     const project = path.join(tmp, 'proj');

@@ -17,7 +17,7 @@ const progress = require('./progress');
 const updates = require('./updates');
 const { Backend, findPython, repositoryRoot } = require('./backend');
 const { Secrets, SecretError } = require('./secrets');
-const { Settings } = require('./settings');
+const { Settings, HANDS_OFF } = require('./settings');
 const { Terminals } = require('./terminals');
 const { Worker } = require('./worker');
 const { Workspace, key: workKey } = require('./workspace');
@@ -273,6 +273,7 @@ function appState() {
   return {
     project: projectInfo(),
     autopilot: settings.autopilot,
+    handsOff: settings.handsOff,
     providers: providers.PROVIDERS.map(p => ({
       id: p.id, name: p.name, vendor: p.vendor, account: p.account, method: p.method, vision: p.vision, note: p.note || null, needsNpm: providers.needsNpm(p.id),
       chosen: available.includes(p.id), ready: ready(p.id), strengths: providers.strengths(p.id),
@@ -732,7 +733,11 @@ function registerActions() {
     const project = projectInfo();
     if (!project) throw new Error('请先选择一个项目文件夹');
     if (typeof text !== 'string') throw new Error('请先写下你想做什么');
-    const item = await requireBackend().request('request.submit', { folder: project.folder, text });
+    return submitRequest(project.folder, text, images);
+  });
+
+  async function submitRequest(folder, text, images) {
+    const item = await requireBackend().request('request.submit', { folder, text });
     if (Array.isArray(images) && images.length && attachments) {
       try { attachments.save(item.id, images); } catch (error) {
         if (error instanceof attachmentsMod.AttachmentError) throw new Error(error.message);
@@ -742,7 +747,7 @@ function registerActions() {
     memory.noteRequest(text);
     tellPhone('requests', item.id);
     return item;
-  });
+  }
 
   handle('attachments:list', async request => {
     if (typeof request !== 'string') throw new Error('refused');
@@ -988,6 +993,13 @@ function registerActions() {
     await begin(project.folder, request, permit);
     return { approved: true, approval };
   }
+
+  // 全交给 AI: a polished outline starts by itself, but only inside an approval the person already gave for this project (its 7 days).
+  // Without one nothing starts: the outline waits for 开工 like at the other levels, and that question offers the 7 days.
+  handle('outline:auto-start', async request => {
+    if (settings.handsOff !== 'full') return { approved: false };
+    return approveWith(request, async ({ covering }) => covering || null);
+  });
 
   handle('outline:approve', async request => approveWith(request, async ({ folder, message, detail, covering }) => {
     if (covering) {   // the project's 7 days: the outline is still confirmed by the person, with no second question about starting
@@ -1235,9 +1247,9 @@ function registerActions() {
     return state;
   }
 
-  handle('settings:autopilot', async yes => {
-    if (typeof yes !== 'boolean') throw new Error('refused');
-    settings.setAutopilot(yes);
+  handle('settings:hands-off', async level => {
+    if (!HANDS_OFF.includes(level)) throw new Error('refused');
+    settings.setHandsOff(level);
     return appState();
   });
 
@@ -1846,6 +1858,7 @@ function registerActions() {
         finished: Boolean(w && w.finished), started: Boolean(w),
         done: w ? w.done : 0, total: w ? w.total : 0, applied: Boolean(w && w.applied),
         accepting: attn.accepting || 0, failed: attn.failed || 0,
+        outlineReady: Boolean(!w && item.outline && item.outline.versions > 0 && !item.outline.approved && !planning.has(item.id)),
         finishedAt: w ? w.finished_at : null, appliedAt: w ? w.applied_at : null,
         workCopy: fs.existsSync(files) && !fs.lstatSync(files).isSymbolicLink() ? files : null,
       };
@@ -2028,30 +2041,6 @@ function registerActions() {
     return projectHubView(project.folder);
   });
 
-  handle('project:upgrade', async (opts = {}) => {
-    const project = projectInfo();
-    if (!project) throw new Error('请先选择一个项目文件夹');
-    let res;
-    try { res = projectStore.upgrade(project.folder, opts || {}); } catch (error) {
-      if (error instanceof ProjectStoreError) throw new Error(error.message);
-      throw error;
-    }
-    if (res.firstTime) {
-      const { requests } = await projectOverview(project.folder);
-      const files = listProjectFilesShallow(project.folder);
-      const setup = coordinator.buildSetupRecommendations({ projectName: project.name, requests, projectFiles: files });
-      projectStore.appendMessage(project.folder, {
-        role: 'coordinator',
-        kind: 'setup',
-        text: '已将「' + project.name + '」升格为持续项目。以后零散需求、Bug、追改或问题都可以直接发给我，我会帮你分流。下面是我为你准备的开局建议，勾选想做的即可一键启动：',
-        suggestions: setup,
-        dedupeKey: 'setup:' + project.folder,
-      });
-    }
-    send('coordinator:changed', { folder: project.folder });
-    return projectHubView(project.folder);
-  });
-
   handle('project:brief-save', async brief => {
     const project = projectInfo();
     if (!project) throw new Error('请先选择一个项目文件夹');
@@ -2087,20 +2076,29 @@ function registerActions() {
     return projectHubView(project.folder);
   });
 
-  handle('coordinator:send', async text => {
+  // The one input box: what the person types goes here. A new request is written down at once (no AI call); a setting command,
+  // a question about progress, a list of things to do or what reads like a follow-up on earlier work is sorted out first.
+  handle('coordinator:send', async (text, images) => {
     const project = projectInfo();
     if (!project) throw new Error('请先选择一个项目文件夹');
     const cleanText = typeof text === 'string' ? text.trim() : '';
-    if (!cleanText) throw new Error('请先输入想对项目总管说的话');
-    if (coordRunning.has(project.folder)) throw new Error('项目总管正在整理上一条消息，请稍等几秒');
-
+    if (!cleanText) throw new Error('请先写下你想做什么');
+    if (coordRunning.has(project.folder)) throw new Error('正在理解上一句话，请稍等几秒');
     projectStore.upgrade(project.folder);
+    const withImages = Array.isArray(images) && images.length > 0;
+    const quickTuning = coordinator.parseTuning(cleanText);
+    const { requests: before } = await projectOverview(project.folder);
+    const open = before.filter(r => !(r.work && r.work.applied));
+    if (withImages || coordinator.plainNewRequest(cleanText, { tuning: quickTuning, openCount: open.length })) {
+      const item = await submitRequest(project.folder, cleanText, withImages ? images : null);
+      return { created: item, hub: await projectHubView(project.folder), reply: null, state: appState() };
+    }
     projectStore.appendMessage(project.folder, { role: 'user', text: cleanText });
 
     // 1. Instant natural-language orchestration tuning (zero AI latency).
     // A setting changes only when the whole message is a short setting command. A sentence that is mostly a task
     // ("做个页面，最多同时显示 3 个商品") goes to the coordinator as it is and changes nothing.
-    const parsed = coordinator.parseTuning(cleanText);
+    const parsed = quickTuning;
     const tuning = parsed.pureCommand ? parsed : { ...parsed, patch: {}, rules: [], memoryDecisions: [], descriptions: [] };
     if (Object.keys(tuning.patch).length) {
       projectStore.setPacing(project.folder, tuning.patch);
@@ -2190,11 +2188,11 @@ function registerActions() {
         tuningApplied: tuning.descriptions,
       });
     }
+    let created = null;
     if (!replyMsg && decision.action === 'create_request') {
       const reqText = decision.requestText || cleanText;
-      const item = await requireBackend().request('request.submit', { folder: project.folder, text: reqText });
-      memory.noteRequest(reqText);
-      tellPhone('requests', item.id);
+      const item = await submitRequest(project.folder, reqText, null);
+      created = item;
       replyMsg = projectStore.appendMessage(project.folder, {
         role: 'coordinator',
         kind: 'created',
@@ -2215,7 +2213,7 @@ function registerActions() {
 
     calmNotify(project.folder, 'coordinator_reply', '项目总管回复了你', replyMsg.text.slice(0, 90));
     send('coordinator:changed', { folder: project.folder });
-    return { hub: await projectHubView(project.folder), reply: replyMsg, state: appState() };
+    return { created, hub: await projectHubView(project.folder), reply: replyMsg, state: appState() };
   });
 
   handle('coordinator:launch-suggestions', async (messageId, indices, fast = false) => {
