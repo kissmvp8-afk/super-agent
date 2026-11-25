@@ -180,8 +180,15 @@ function throttledProviders() {
 }
 
 function tellThrottled(id, low) {
-  if (!window || window.isDestroyed()) return;
   const name = providers.provider(id).name;
+  if (settings && settings.autopilot) {
+    permits.note({ category: 'throttle', folder: null, request: null, decision: 'auto',
+      words: name + ' 额度剩 ' + Math.round(low.left) + '%（' + low.label + '），省心托管已静默降为一次一步' });
+    permits.save();
+    send('permits:changed', { quietThrottle: { provider: id, name, left: Math.round(low.left), label: low.label } });
+    return;
+  }
+  if (!window || window.isDestroyed()) return;
   dialog.showMessageBox(window, {
     type: 'info', buttons: ['知道了', '解除限流'], defaultId: 0, cancelId: 0, noLink: true,
     message: name + ' 的额度只剩 ' + Math.round(low.left) + '%（' + low.label + '），已改为一次只做一个模块',
@@ -252,6 +259,7 @@ function appState() {
   const available = settings.available;
   return {
     project: projectInfo(),
+    autopilot: settings.autopilot,
     providers: providers.PROVIDERS.map(p => ({
       id: p.id, name: p.name, vendor: p.vendor, account: p.account, method: p.method, vision: p.vision, note: p.note || null, needsNpm: providers.needsNpm(p.id),
       chosen: available.includes(p.id), ready: ready(p.id), strengths: providers.strengths(p.id),
@@ -798,14 +806,32 @@ function registerActions() {
     planning.set(key, controller);
     const project = projectInfo();
     tellPhone('outline', request);
+    const QUOTA_ERR = /额度用完|usage limit|rate.?limit|quota|too many requests|\b429\b|credit balance|limit reached|resource.?exhausted|insufficient.?quota/i;
     try {
-      const result = await runAI(id, ask.prompt, {
-        secret: secretOf(id), signal: controller.signal, model: kind === 'critique' ? providers.modelFor(id, 'hard') : planModel,
-        onProgress: text => sendProgress('outline:progress', 'outline:' + request, { request, text: String(text).slice(-4000) }),
-      });
-      const stored = await backendCall('outline.store', { request, kind, provider: id, output: result.tail, version: ask.version, ...lists });
-      if (notifier) notifier.tell(kind === 'critique' ? 'critique' : 'outline', { folder: project ? project.folder : null, request });
-      return stored;
+      let usedId = id;
+      let result;
+      try {
+        result = await runAI(id, ask.prompt, {
+          secret: secretOf(id), signal: controller.signal, model: kind === 'critique' ? providers.modelFor(id, 'hard') : planModel,
+          onProgress: text => sendProgress('outline:progress', 'outline:' + request, { request, text: String(text).slice(-4000) }),
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        const fallback = settings.autopilot && (kind === 'draft' || kind === 'revise') && !controller.signal.aborted && QUOTA_ERR.test(msg)
+          ? lists.agents.find(a => a.id !== id) : null;
+        if (!fallback) throw err;
+        usedId = fallback.id;
+        result = await runAI(fallback.id, ask.prompt, {
+          secret: secretOf(fallback.id), signal: controller.signal, model: providers.modelFor(fallback.id, 'hard'),
+          onProgress: text => sendProgress('outline:progress', 'outline:' + request, { request, text: String(text).slice(-4000) }),
+        });
+      }
+      const stored = await backendCall('outline.store', { request, kind, provider: usedId, output: result.tail, version: ask.version, ...lists });
+      if (notifier) {
+        notifier.tell(kind === 'critique' ? 'critique' : (settings.autopilot ? 'outline_ready' : 'outline'),
+          { folder: project ? project.folder : null, request, quiet: settings.autopilot });
+      }
+      return usedId !== id ? { ...stored, switchedFrom: id, switchedTo: usedId } : stored;
     } finally {
       clearProgress('outline:' + request);
       planning.delete(key);
@@ -861,8 +887,11 @@ function registerActions() {
   askAgainScope = (folder, request) => askScope(folder, request, '这次批准的时间到了，要继续做吗？', START_RULES);
 
   // A grant in the work ledger under the permit (the ledger keeps its own time limit for it).
-  const startUnder = (folder, request, permit) => callIn(folder, 'work.start',
-    { request, scope: permit.kind, ...(permit.kind === 'project' ? { seconds: PermitStore.seconds(permit) } : {}) });
+  const startUnder = (folder, request, permit) => callIn(folder, 'work.start', {
+    request, scope: permit.kind,
+    ...(permit.kind === 'project' ? { seconds: PermitStore.seconds(permit) } : {}),
+    ...(settings && settings.autopilot ? { defer_person: true } : {}),
+  });
 
   async function begin(folder, request, permit) {
     await startUnder(folder, request, permit);
@@ -1126,11 +1155,33 @@ function registerActions() {
     return state;
   }
 
+  handle('settings:autopilot', async yes => {
+    if (typeof yes !== 'boolean') throw new Error('refused');
+    settings.setAutopilot(yes);
+    return appState();
+  });
+
   handle('work:decide', async (request, module, criterion, passed, reason) => {
     if (typeof request !== 'string' || !Number.isInteger(module) || !Number.isInteger(criterion) || typeof passed !== 'boolean') throw new Error('refused');
     await backendCall('work.decide', { request, module, criterion, passed, reason: typeof reason === 'string' ? reason : null });
     if (!passed && typeof reason === 'string') habitStore.note(reason, 'reject', request);
     return goOn(request);
+  });
+
+  handle('work:decide-all', async (request, module) => {
+    if (typeof request !== 'string' || (module !== null && !Number.isInteger(module))) throw new Error('refused');
+    await backendCall('work.decide_all', { request, module });
+    const state = await goOn(request);
+    tellPhone('work', request);
+    return state;
+  });
+
+  handle('work:defer-person', async (request, enabled, promote) => {
+    if (typeof request !== 'string' || typeof enabled !== 'boolean' || typeof promote !== 'boolean') throw new Error('refused');
+    await backendCall('work.defer_person', { request, enabled, promote });
+    const state = await goOn(request);
+    tellPhone('work', request);
+    return state;
   });
 
   handle('work:retry', async (request, module, note, handoff) => {
@@ -1806,6 +1857,29 @@ app.whenReady().then(() => {
       send('notify:open', { folder, request });
     },
   });
+  async function maybeAutoApply(folder, request) {
+    if (!folder || !fs.existsSync(folder)) return null;
+    const decision = permits.decide('apply', folder);
+    if (decision.ask) return null;
+    try {
+      const st = await requireBackend().request('work.state', { folder, request });
+      if (!st || !st.finished || st.applied) return null;
+      const ws = worker.workspace(request);
+      const { files } = await ws.changes();
+      if (files.some(f => f.status === 'D')) return null;   // red line: deletions always ask
+      const result = await ws.apply(folder, path.join(app.getPath('userData'), 'backups', workKey(request)));
+      const what = '放进「' + (path.basename(folder) || folder) + '」：' + files.length + ' 个文件';
+      permits.used(decision.rule, folder, request, what + '（按你的习惯自动放行并自动放进项目）');
+      await requireBackend().request('work.applied', { folder, request, files: result.files });
+      memory.noteProject(folder);
+      const after = await requireBackend().request('work.state', { folder, request });
+      launch.writeLauncher(folder, launch.detect(folder, after.applied_files));
+      return { applied: true, files: result.files };
+    } catch {
+      return null;
+    }
+  }
+
   worker = new Worker({
     call: (method, params) => {
       if (params && params.folder) return requireBackend().request(method, params);
@@ -1823,7 +1897,24 @@ app.whenReady().then(() => {
       const active = worker.current(payload.request);
       const folder = active ? active.folder : projectInfo() && projectInfo().folder;
       if (kind === 'changed' || kind === 'paused') saveAccepted(payload.request, folder);
-      if (kind === 'paused' && payload.action === 'finished') permits.finished(payload.request);
+      if (kind === 'paused' && payload.action === 'finished') {
+        permits.finished(payload.request);
+        if (folder && !permits.decide('apply', folder).ask) {
+          send('work:event', { kind: 'changed', ...payload });
+          maybeAutoApply(folder, payload.request).then(auto => {
+            if (auto && auto.applied) {
+              notifier.tell('applied', { folder, request: payload.request, name: path.basename(folder) || folder });
+              send('work:event', { kind: 'applied', request: payload.request, files: auto.files, auto: true });
+            } else {
+              notifier.tell(kind, { folder, request: payload.request, action: payload.action, reason: payload.reason || payload.message });
+              send('work:event', { kind, ...payload });
+            }
+            tellPhone('work', payload.request);
+          });
+          stayAwake();
+          return;
+        }
+      }
       if (kind === 'paused' || kind === 'error') {
         notifier.tell(kind, { folder, request: payload.request, action: payload.action, reason: payload.reason || payload.message });
       }

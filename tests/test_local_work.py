@@ -844,6 +844,99 @@ class CollaborationWorkbenchTests(unittest.TestCase):
         with self.assertRaisesRegex(WorkError, '说一句话就能改'):
             self.ledger.post_message('r1', 0, '还要改', now=T0 + 42)
 
+    def test_automatic_cross_ai_failover_on_writer_and_reviewer_failures(self):
+        clean = validate(OUTLINE)
+        approval = {'version': 1, 'digest': fingerprint(clean)}
+        self.ledger.start('r1', approval, clean, now=T0)
+        helpers = [{'provider': 'claude', 'model': 'opus'}, {'provider': 'codex', 'model': None}, {'provider': 'antigravity', 'model': 'g'}]
+        # Module 0 writer (claude) fails MAX_FAILURES times -> automatically fails over to antigravity without blocking
+        for n in range(local_work.MAX_FAILURES):
+            w = self.ledger.next('r1', '记账', helpers=helpers, now=T0 + n + 1)
+            self.assertEqual((w['action'], w['provider']), ('write', 'claude'))
+            self.ledger.finish('r1', w['step'], 'failed', message='额度用完了', now=T0 + n + 1.5)
+        takeover = self.ledger.next('r1', '记账', helpers=helpers, now=T0 + 5)
+        self.assertEqual((takeover['action'], takeover['provider'], takeover['model']), ('write', 'antigravity', 'g'))
+        self.assertIn('前面负责的 AI 连续出错，已自动改由你接手', takeover['prompt'])
+        st = self.ledger.state('r1', now=T0 + 5)
+        self.assertEqual(st['modules'][0]['failovers'], 1)
+        self.assertEqual(st['modules'][0]['rescuer']['provider'], 'antigravity')
+        # If the failover AI ALSO fails twice, failovers cap is hit and user is cleanly asked
+        self.ledger.finish('r1', takeover['step'], 'failed', message='也挂了', now=T0 + 6)
+        retry_takeover = self.ledger.next('r1', '记账', helpers=helpers, now=T0 + 7)
+        self.ledger.finish('r1', retry_takeover['step'], 'failed', message='还是挂了', now=T0 + 8)
+        self.assertEqual(self.ledger.next('r1', '记账', helpers=helpers, now=T0 + 9)['action'], 'blocked')
+        # Manual retry resets failovers budget; now test reviewer automatic failover on module 1
+        self.ledger.retry('r1', 0, now=T0 + 10)
+        w0 = self.ledger.next('r1', '记账', helpers=helpers, now=T0 + 11)
+        self.ledger.finish('r1', w0['step'], 'ok', output=result(), commit=COMMIT, now=T0 + 12)
+        # Reviewer (codex) fails twice -> antigravity cannot review its own write, so claude (not failed_p, not writer) takes over review!
+        for n in range(local_work.MAX_FAILURES):
+            rv = self.ledger.next('r1', '记账', helpers=helpers, now=T0 + 13 + n)
+            self.assertEqual((rv['action'], rv['provider']), ('review', 'codex'))
+            self.ledger.finish('r1', rv['step'], 'failed', message='codex 限流', now=T0 + 13.5 + n)
+        rev_takeover = self.ledger.next('r1', '记账', helpers=helpers, now=T0 + 20)
+        self.assertEqual((rev_takeover['action'], rev_takeover['provider']), ('review', 'claude'))
+        self.assertEqual(self.ledger.state('r1', now=T0 + 20)['modules'][0]['rescue_reviewer']['provider'], 'claude')
+
+    def test_defer_person_autopilot_verifies_and_finishes_without_mid_flight_stops(self):
+        clean = validate(OUTLINE)
+        approval = {'version': 1, 'digest': fingerprint(clean)}
+        self.ledger.start('r1', approval, clean, defer_person=True, now=T0)
+        self.assertTrue(self.ledger.state('r1', now=T0)['defer_person'])
+        # Finish module 0
+        w0 = self.ledger.next('r1', '记账', now=T0 + 1)
+        self.ledger.finish('r1', w0['step'], 'ok', output=result(), commit=COMMIT, now=T0 + 2)
+        r0 = self.ledger.next('r1', '记账', now=T0 + 3)
+        self.ledger.finish('r1', r0['step'], 'ok', output=review('ok', [], ('pass',)), now=T0 + 4)
+        self.ledger.merged('r1', 0, commit='c' * 40, now=T0 + 5)
+        # Module 1 has a screenshot criterion: in defer_person mode, AI failing it sends it back for auto-fix
+        w1 = self.ledger.next('r1', '记账', now=T0 + 6)
+        self.ledger.finish('r1', w1['step'], 'ok', output=result(), commit='b' * 40, now=T0 + 7)
+        r1 = self.ledger.next('r1', '记账', now=T0 + 8)
+        self.assertEqual(self.ledger.finish('r1', r1['step'], 'ok', output=review('ok', [], ('pass', 'fail')), now=T0 + 9)['outcome'], 'changes')
+        # Round 2 passes all criteria -> directly done without pausing for wait_person!
+        w1_b = self.ledger.next('r1', '记账', now=T0 + 10)
+        self.assertEqual((w1_b['action'], w1_b['round']), ('write', 2))
+        self.ledger.finish('r1', w1_b['step'], 'ok', output=result(), commit='d' * 40, now=T0 + 11)
+        r1_b = self.ledger.next('r1', '记账', now=T0 + 12)
+        self.ledger.finish('r1', r1_b['step'], 'ok', output=review('ok', [], ('pass', 'pass')), now=T0 + 13)
+        st = self.ledger.state('r1', now=T0 + 13)
+        self.assertEqual(st['modules'][1]['state'], 'done')
+        self.assertEqual([(c['result'], c['decided_by']) for c in st['modules'][1]['criteria']], [('pass', 'ai'), ('pass', 'ai')])
+        m1 = self.ledger.next('r1', '记账', now=T0 + 14)
+        self.assertEqual((m1['action'], m1['module']), ('merge', 1))
+        self.ledger.merged('r1', 1, commit='e' * 40, now=T0 + 15)
+        self.assertEqual(self.ledger.next('r1', '记账', now=T0 + 16)['action'], 'finished')
+
+    def test_decide_all_and_mid_flight_set_defer_person_promote_accepting_modules(self):
+        # Outline with 2 parallel modules both needing person checks
+        multi = validate({
+            'goal': '双模块并行验收测试',
+            'modules': [
+                {'name': 'A', 'folder': 'mod-a', 'what': 'A', 'dispatch': DISPATCH[0],
+                 'criteria': [{'text': '视觉1', 'check': 'screenshot'}, {'text': '手试2', 'check': 'person'}]},
+                {'name': 'B', 'folder': 'mod-b', 'what': 'B', 'dispatch': DISPATCH[1],
+                 'criteria': [{'text': '手试B', 'check': 'person'}]},
+            ],
+        })
+        approval = {'version': 1, 'digest': fingerprint(multi)}
+        self.ledger.start('r2', approval, multi, now=T0)
+        for idx, count in [(0, 2), (1, 1)]:
+            w = self.ledger.next('r2', '测试', now=T0 + idx * 5 + 1)
+            self.ledger.finish('r2', w['step'], 'ok', output=result(), commit=COMMIT, now=T0 + idx * 5 + 2)
+            r = self.ledger.next('r2', '测试', now=T0 + idx * 5 + 3)
+            self.ledger.finish('r2', r['step'], 'ok', output=review('ok', [], ('pass',) * count), now=T0 + idx * 5 + 4)
+        self.assertEqual([m['state'] for m in self.ledger.state('r2', now=T0 + 20)['modules']], ['accepting', 'accepting'])
+        # decide_all on module 0 passes both criteria in one call
+        st = self.ledger.decide_all('r2', 0, now=T0 + 21)
+        self.assertEqual([m['state'] for m in st['modules']], ['done', 'accepting'])
+        self.assertEqual([c['decided_by'] for c in st['modules'][0]['criteria']], ['user', 'user'])
+        # set_defer_person(True, promote=True) promotes module 1 and enables defer_person for future rounds
+        st2 = self.ledger.set_defer_person('r2', True, promote=True, now=T0 + 22)
+        self.assertTrue(st2['defer_person'])
+        self.assertEqual([m['state'] for m in st2['modules']], ['done', 'done'])
+        self.assertEqual(st2['modules'][1]['criteria'][0]['decided_by'], 'ai')
+
 
 if __name__ == '__main__':
     unittest.main()

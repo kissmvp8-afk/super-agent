@@ -813,6 +813,21 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
   border-radius: var(--r-pill); background: var(--text); color: var(--panel); font-size: var(--fs-s);
   box-shadow: var(--shadow-3); pointer-events: none; max-width: min(440px, calc(100vw - 32px)); text-align: center; }
 
+/* Hands-free 省心托管 toggle, quiet status banners & batch actions */
+.chip.autopilot .auto-dot { font-size: 9px; color: var(--off); transition: color var(--motion-fast) var(--ease); }
+.chip.autopilot.on { color: var(--ok); border-color: color-mix(in srgb, var(--done-line) 55%, var(--line));
+  background: color-mix(in srgb, var(--done-bg) 70%, var(--glass-strong)); font-weight: 550; }
+.chip.autopilot.on .auto-dot { color: var(--ok); }
+.autopilot-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 10px 14px; border-radius: var(--r-l); border: 1px solid color-mix(in srgb, var(--done-line) 45%, var(--line));
+  background: color-mix(in srgb, var(--done-bg) 55%, var(--panel)); font-size: var(--fs-s); color: var(--ink-soft); }
+.autopilot-banner b { color: var(--ok); font-weight: 600; }
+.batch-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0 10px; }
+.batch-bar .note { font-size: var(--fs-xs); }
+.decisions-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; width: 100%; }
+.defer-pill { display: inline-flex; align-items: center; gap: 6px; margin-left: 8px; padding: 1px 8px; border-radius: var(--r-pill);
+  font-size: var(--fs-xs); color: var(--ok); background: color-mix(in srgb, var(--done-bg) 75%, var(--panel)); }
+
 @media (max-width: 960px) {
   #palette-button .kbd-hint { display: none; }
 }

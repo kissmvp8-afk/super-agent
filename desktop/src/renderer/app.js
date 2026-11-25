@@ -41,6 +41,7 @@
     phoneRemote: $('phone-remote'), phoneRemoteNote: $('phone-remote-note'), phoneRemoteGo: $('phone-remote-go'),
     phoneQrAgain: $('phone-qr-again'), phoneError: $('phone-error'), phoneList: $('phone-list'), phoneNone: $('phone-none'),
     attentionButton: $('attention-button'), attentionPop: $('attention-pop'), attentionSub: $('attention-sub'), attentionList: $('attention-list'),
+    autopilotButton: $('autopilot-button'),
     paletteButton: $('palette-button'), palette: $('palette'), paletteInput: $('palette-input'), paletteClose: $('palette-close'), paletteList: $('palette-list'),
     themeButton: $('theme-button'), toast: $('toast'),
   };
@@ -57,7 +58,7 @@
   const adopted = new Map(); // 'version|provider|index' -> the suggestion's words
   let adoptedVersion = null;
   let treeFor = null;        // {item, work}: the request whose tree is on the right (the open one, else the one being worked on)
-  let state = { project: null, providers: [], roles: [], recommendation: {}, keychain: false, customRoles: [], planRole: null, starters: [], rules: [], habit: null };
+  let state = { project: null, autopilot: false, providers: [], roles: [], recommendation: {}, keychain: false, customRoles: [], planRole: null, starters: [], rules: [], habit: null };
   let roleDraft = null;      // the role being written or changed in ④: {draft, replaces}
   const roleShares = new Map();   // role id -> {busy} | {preview} | {error} | {url}: sharing a role
   let publicRoles = null;    // the roles other people shared (public library), when the user asked to see them
@@ -104,6 +105,7 @@
   let outlineLogBuffer = '';
   let workLogRaf = 0;
   let outlineLogRaf = 0;
+  const autopilotNotice = new Map();   // request id -> plain summary of what autopilot auto-polished
   let toastTimer = null;
 
   const show = (el, yes) => { el.hidden = !yes; };
@@ -128,7 +130,7 @@
     clearTimeout(toastTimer);
     ui.toast.textContent = message;
     ui.toast.hidden = false;
-    toastTimer = setTimeout(() => { ui.toast.hidden = true; }, 2400);
+    toastTimer = setTimeout(() => { ui.toast.hidden = true; }, 2600);
   }
   function autoGrow(ta, maxHeight = 200) {
     if (!ta) return;
@@ -166,8 +168,32 @@
     });
   }
 
+  function renderAutopilot() {
+    if (!ui.autopilotButton) return;
+    const on = Boolean(state && state.autopilot);
+    ui.autopilotButton.classList.toggle('on', on);
+    ui.autopilotButton.setAttribute('aria-pressed', String(on));
+  }
+  if (ui.autopilotButton) {
+    ui.autopilotButton.addEventListener('click', async () => {
+      const next = !Boolean(state && state.autopilot);
+      try {
+        state = await api.setAutopilot(next);
+        renderAutopilot();
+        if (current && workState && !workState.finished && next && !workState.defer_person) {
+          await api.setDeferPerson(current.id, true, false);
+          await loadOutline();
+        }
+        showToast(next ? '省心托管已开启：自动规划打磨、途中免打断、出错自动换 AI（红线仍每次问你）' : '已切回逐项把关模式');
+      } catch (error) {
+        showToast(plainError(error));
+      }
+    });
+  }
+
   // ---- header and main ------------------------------------------------------------------------------------------------------
   function renderHeader() {
+    renderAutopilot();
     renderHabits();
     renderMemory();
     renderTeamCard();
@@ -2160,7 +2186,13 @@
   }
   ui.permitsButton.addEventListener('click', openPermits);
   ui.permitsClose.addEventListener('click', () => glide(ui.permits, false));
-  api.onPermitsChanged(() => { if (!ui.permits.hidden) loadPermits(); });
+  api.onPermitsChanged(payload => {
+    if (!ui.permits.hidden) loadPermits();
+    if (payload && payload.quietThrottle) {
+      const q = payload.quietThrottle;
+      showToast(q.name + ' 额度剩 ' + q.left + '%，已静默限流为一次一步，其他 AI 照常并行');
+    }
+  });
 
   // ---- 用手机连接 (docs/mobile.md): a QR code with a one-time code (5 minutes), and the phones already connected -----------------
   let phoneTimer = null;
@@ -2304,6 +2336,9 @@
       { cat: '操作', label: '打开 AI 助手', hint: '⌘,', keywords: 'ai helpers providers roles', run: () => openHelpers() },
       { cat: '操作', label: '打开授权记录', hint: '', keywords: 'permits rules throttle', run: () => openPermits() },
       { cat: '操作', label: '用手机连接', hint: '', keywords: 'phone qr mobile', run: () => openPhone() },
+      { cat: '托管', label: state.autopilot ? '关闭省心托管（切回逐项把关）' : '开启省心托管（自动规划、途中免打断）',
+        hint: state.autopilot ? '已开启' : '未开启', keywords: 'autopilot handsfree auto 省心 托管 免打扰',
+        run: () => ui.autopilotButton && ui.autopilotButton.click() },
       { cat: '主题', label: '切换外观主题（当前：' + THEME_META[themeMode].label + '）', hint: THEME_META[themeMode].icon, keywords: 'theme dark light', run: () => ui.themeButton && ui.themeButton.click() },
     );
     return items;
@@ -2830,10 +2865,14 @@
       renderWork();
     }));
     const feed = !w.applied ? activityBlock(w) : null;
-    ui.workStatus.replaceChildren(progressBar(w), row,
-      el('div', 'note', '进度 ' + done + ' / ' + w.modules.length + scopeWords(w) +
-        (w.others ? ' · 另外还有 ' + w.others + ' 条需求在同时做' : '') + (rightOpen ? '' : ' · 点右上角「进度树」看每个模块')),
-      ...(feed ? [feed] : []));
+    const progressNote = el('div', 'note', '进度 ' + done + ' / ' + w.modules.length + scopeWords(w) +
+      (w.others ? ' · 另外还有 ' + w.others + ' 条需求在同时做' : '') + (rightOpen ? '' : ' · 点右上角「进度树」看每个模块'));
+    if (w.defer_person && !w.finished) {
+      const pill = el('span', 'defer-pill');
+      pill.append(document.createTextNode('省心托管中 · 途中免打断 '), link('改为逐项验收', () => act(() => api.setDeferPerson(current.id, false, false))));
+      progressNote.append(pill);
+    }
+    ui.workStatus.replaceChildren(progressBar(w), row, progressNote, ...(feed ? [feed] : []));
     syncElapsedTimer();
     renderAttention();
     renderDelivery(w);
@@ -2878,8 +2917,15 @@
   // What waits for the user, besides the module shown below: each one a big button that opens it.
   function renderDecisions() {
     const waiting = workState.modules.filter(m => (m.state === 'accepting' || m.state === 'failed') && m.index !== selected);
+    const allAccepting = workState.modules.filter(m => m.state === 'accepting');
     show(ui.decisions, waiting.length > 0);
-    ui.decisions.replaceChildren(...(waiting.length ? [el('div', 'tag', '还有 ' + waiting.length + ' 处等你决定')] : []), ...waiting.map(m => {
+    if (!waiting.length) { ui.decisions.replaceChildren(); return; }
+    const head = el('div', 'decisions-head');
+    head.append(el('div', 'tag', '还有 ' + waiting.length + ' 处等你决定'));
+    if (allAccepting.length >= 2) {
+      head.append(button('全部待验收一键通过（' + allAccepting.length + ' 个模块）', 'primary small', () => act(() => api.decideAll(current.id, null))));
+    }
+    ui.decisions.replaceChildren(head, ...waiting.map(m => {
       const b = el('button', 'decision-link ' + m.state);
       b.append(el('span', 'name', '模块 ' + (m.index + 1) + '「' + m.name + '」'), el('span', 'what', m.state === 'accepting' ? '等你验收' : '需要你看一下'));
       b.addEventListener('click', () => { selected = m.index; userChose = true; renderWork(); });
@@ -3081,8 +3127,10 @@
       ...(!m.done && m.waiting_for && m.waiting_for.length ? [el('div', 'note', '现在在等「' + m.waiting_for.join('」「') + '」做完，做完后自动接着做。')] : []),
       ...(m.extras && m.extras.length ? [el('div', 'who-does', '新岗位：' + m.extras.map(x => '「' + x.name + '」' + (x.kind === 'act' ? '补充' : '也检查') +
         '（' + whoLabel(x) + '）').join('，'))] : []),
-      ...(m.rescuer ? [el('div', 'who-does rescue-line', '检查连着几轮没过，' + (m.rescuer.provider === m.dispatch.write.provider ? '让 ' + nameOf(m.rescuer.provider) + ' 换个思路重做'
-        : '换 ' + whoLabel(m.rescuer) + ' 换个思路来修') + '（第 ' + Math.min(m.rescues, 2) + ' / 2 次）')] : []),
+      ...(m.rescuer && m.failovers > 0 && !m.rescues ? [el('div', 'who-does rescue-line', '原 AI 连续出错，已自动切换由 ' + whoLabel(m.rescuer) + ' 接管（未打扰你）')]
+        : m.rescuer ? [el('div', 'who-does rescue-line', '检查连着几轮没过，' + (m.rescuer.provider === m.dispatch.write.provider ? '让 ' + nameOf(m.rescuer.provider) + ' 换个思路重做'
+          : '换 ' + whoLabel(m.rescuer) + ' 换个思路来修') + '（第 ' + Math.min(m.rescues, 2) + ' / 2 次）')] : []),
+      ...(m.rescue_reviewer ? [el('div', 'who-does rescue-line', '原检查 AI 连续出错，已自动切换由 ' + whoLabel(m.rescue_reviewer) + ' 检查（未打扰你）')] : []),
       ...(m.tweak ? [el('div', 'who-does', '你说：“' + m.tweak + '”，' + nameOf((m.rescuer || m.dispatch.write).provider) + ' 正在照这句话改')] : []),
       el('div', 'note', '现在：' + (m.stage || (m.working ? '正在做' : m.plain)) + (m.round > 1 ? ' · 第 ' + m.round + ' 轮' : ''))];
     let retry = null;
@@ -3156,7 +3204,17 @@
     if (deciding) {
       if (retry) parts.push(retry);
       const pending = m.criteria.filter(c => c.result === 'pending');
-      if (pending.length) parts.push(criteriaList(m, c => c.result === 'pending'));
+      if (pending.length) {
+        const bar = el('div', 'batch-bar');
+        if (pending.length >= 2) {
+          bar.append(button('本模块全部通过（' + pending.length + ' 条）', 'primary small', () => act(() => api.decideAll(current.id, m.index))));
+        }
+        bar.append(button('剩余全部交给 AI 托管做完', 'secondary small', () => act(async () => {
+          await api.setDeferPerson(current.id, true, true);
+          showToast('已交给 AI 托管做完剩余模块，全部做好后统一试看');
+        })));
+        parts.push(bar, criteriaList(m, c => c.result === 'pending'));
+      }
       const passed = m.criteria.filter(c => c.result === 'pass').length;
       if (passed) parts.push(el('div', 'passed-note', '✓ 另外 ' + passed + ' 条已经检查通过'));
       const more = document.createElement('details');
@@ -3466,6 +3524,14 @@
       }
       return;
     }
+    if (message.kind === 'applied' && message.auto) {
+      if (current && message.request === current.id) {
+        workLogBuffer = '';
+        ui.workLog.textContent = '';
+        applyNote = '全部做好后已按你的习惯自动放进项目文件夹（未打扰你；可在「授权记录」里撤销）。';
+      }
+      showToast('已全部做好并自动放进项目文件夹，打开就能用！');
+    }
     const prev = workSyncQueued || { request: message.request, paused: false, reloadProjects: false, error: null };
     if (message.kind === 'error') prev.error = message.message;
     if (message.kind === 'paused') prev.paused = true;
@@ -3488,6 +3554,14 @@
     const o = latest.outline;
     const vague = new Set((latest.vague || []).map(([m, c]) => m + '\u0000' + c));
     const cards = [];
+    const autoSummary = current && !approved ? autopilotNotice.get(current.id) : null;
+    if (autoSummary) {
+      const banner = el('div', 'autopilot-banner');
+      const left = el('div');
+      left.append(el('b', null, '省心托管已打磨好大纲'), document.createTextNode('：' + autoSummary + '。确认无误直接点下方「开工」即可（仍可修改任何一项）。'));
+      banner.append(left);
+      cards.push(banner);
+    }
     cards.push(editingCard === 'goal' ? goalForm(o) : (() => {
       const card = el('div', 'card');
       if (!approved) card.append(editLink(() => { editingCard = 'goal'; renderOutline(); }));
@@ -3503,6 +3577,17 @@
     if (editingCard === 'new') cards.push(moduleForm(o, o.modules.length));
     else if (typeof editingCard === 'number') cards.push(moduleForm(o, editingCard));
     else if (boardPick !== null) cards.push(moduleCard(o, boardPick, approved, vague));
+    const unanswered = o.questions.filter(q => q.answer === null && q.options && q.options.length);
+    if (!approved && unanswered.length >= 2) {
+      const qBar = el('div', 'batch-bar');
+      qBar.append(el('span', 'note', '有 ' + unanswered.length + ' 个问题待选，想省时间可以直接按推荐默认填好：'),
+        button('按推荐选项一键全选', 'secondary small', () => {
+          const next = clone(o);
+          for (const q of next.questions) if (q.answer === null && q.options && q.options.length) q.answer = q.options[0];
+          saveOutline(next);
+        }));
+      cards.push(qBar);
+    }
     o.questions.forEach((q, index) => cards.push(questionCard(o, q, index, approved)));
     const opinions = opinionsCard(latest, critiques, approved);
     if (opinions) cards.push(opinions);
@@ -3996,6 +4081,95 @@
     if (bench.length) await runCritics(bench);
   }
 
+  async function runAutopilotPlan() {
+    if (!current) return;
+    const reqId = current.id;
+    const stillHere = () => Boolean(current && current.id === reqId);
+    const stepsDone = [];
+    ui.outlineError.textContent = '';
+    ui.outlineLog.textContent = '';
+    outlineLogBuffer = '';
+    const markBusy = text => {
+      outlineState = { ...outlineState, running: true };
+      ui.outlineRunningText.textContent = text;
+      renderOutline();
+    };
+    try {
+      // 1. Draft outline
+      markBusy('省心托管（1/4）：正在生成大纲……');
+      const draftRes = await api.runPlanner(reqId, 'draft', '');
+      if (!stillHere()) return;
+      stepsDone.push(draftRes && draftRes.switchedTo ? '自动切至 ' + nameOf(draftRes.switchedTo) + ' 生成大纲' : '生成大纲');
+      await loadOutline();
+      if (!stillHere() || !outlineState || !outlineState.latest || outlineState.approval) return;
+
+      // 2. Cross-AI critique (all other connected AIs, in parallel)
+      const critics = agentList.map(a => a.id).filter(id => id !== outlineState.planner);
+      if (critics.length) {
+        markBusy('省心托管（2/4）：正在请 ' + critics.map(nameOf).join('、') + ' 交叉挑毛病……');
+        await Promise.allSettled(critics.map(id => api.runPlanner(reqId, 'critique', '', id)));
+        if (!stillHere()) return;
+        await loadOutline();
+        if (!stillHere() || !outlineState || !outlineState.latest || outlineState.approval) return;
+      }
+
+      // 3. Auto-adopt all suggestions & fix vague criteria in one revision pass
+      const latestCritiques = (outlineState.critiques || []).filter(c => c.version === outlineState.latest.version);
+      const suggestions = [];
+      for (const c of latestCritiques) for (const sg of c.suggestions || []) suggestions.push(suggestionWords(sg));
+      const vagueCount = (outlineState.latest.vague || []).length;
+      if (suggestions.length || vagueCount) {
+        markBusy('省心托管（3/4）：正在自动采纳建议并打磨大纲……');
+        const noteLines = [];
+        if (suggestions.length) {
+          noteLines.push('请按下面这些采纳的建议修改大纲：', ...suggestions.map((w, i) => (i + 1) + '. ' + w));
+        }
+        if (vagueCount) {
+          noteLines.push('另外：请把不好检查的模糊验收标准改写成具体、能用 auto 自动测试检查的标准，减少开发途中打断用户。');
+        }
+        const revRes = await api.runPlanner(reqId, 'revise', noteLines.join('\n'));
+        if (!stillHere()) return;
+        stepsDone.push(suggestions.length ? '自动采纳 ' + suggestions.length + ' 条建议修订' : '细化模糊验收标准');
+        if (revRes && revRes.switchedTo) stepsDone.push('切至 ' + nameOf(revRes.switchedTo));
+        await loadOutline();
+        if (!stillHere() || !outlineState || !outlineState.latest || outlineState.approval) return;
+      }
+
+      // 4. Auto-refine big-project areas in parallel
+      const o = outlineState.latest.outline;
+      const areas = scaleAdvice(o).length ? (o.scale && o.scale.areas || []) : [];
+      const refined = (o.scale && o.scale.refined) || [];
+      const todoAreas = areas.filter(a => !refined.includes(a.name)).map(a => a.name);
+      if (todoAreas.length) {
+        markBusy('省心托管（4/4）：正在请 ' + todoAreas.join('、') + ' 负责人细化设计……');
+        await Promise.allSettled(todoAreas.map(name => api.runPlanner(reqId, 'refine', '', name)));
+        if (!stillHere()) return;
+        stepsDone.push('细化 ' + todoAreas.join('、') + ' 设计');
+        await loadOutline();
+        if (!stillHere() || !outlineState || !outlineState.latest || outlineState.approval) return;
+      }
+
+      // 5. Auto-fill any remaining unanswered questions with the first (recommended) option so user can approve in 1 click
+      const finalOutline = outlineState.latest.outline;
+      const openQs = (finalOutline.questions || []).filter(q => q.answer === null && q.options && q.options.length);
+      if (openQs.length) {
+        const next = clone(finalOutline);
+        for (const q of next.questions) if (q.answer === null && q.options && q.options.length) q.answer = q.options[0];
+        await api.editOutline(reqId, next);
+        if (!stillHere()) return;
+        stepsDone.push('按推荐预填 ' + openQs.length + ' 个默认项');
+        await loadOutline();
+      }
+      autopilotNotice.set(reqId, stepsDone.join(' → '));
+      renderOutline();
+      showToast('省心托管已打磨好大纲，确认无误点「开工」即可');
+    } catch (error) {
+      if (error && /已取消/.test(plainError(error))) { await loadOutline(); return; }
+      await loadOutline();
+      showTrouble(ui.outlineError, plainError(error), plannerHelp('draft'));
+    }
+  }
+
   // What "帮我解决" may do when planning failed: try again, or let another connected AI plan (when the planner's quota is used up).
   function plannerHelp(kind) {
     const request = current.id;
@@ -4014,7 +4188,7 @@
     outlineLogBuffer = (outlineLogBuffer + text).slice(-20000);
     if (!ui.outlineLog.hidden && !outlineLogRaf) outlineLogRaf = requestAnimationFrame(flushOutlineLog);
   });
-  ui.outlineStart.addEventListener('click', () => runPlanner('draft'));
+  ui.outlineStart.addEventListener('click', () => (state.autopilot ? runAutopilotPlan() : runPlanner('draft')));
   ui.outlineRevise.addEventListener('click', () => runPlanner('revise'));
   ui.outlineCritique.addEventListener('click', () => runCritics(defaultCritics()));
   ui.criticChange.addEventListener('click', () => { pickingCritics = true; renderOutline(); });
@@ -4100,7 +4274,9 @@
     const item = sent && requestsById.get(sent.id);
     if (!item || !state.providers.some(p => p.chosen && p.ready)) return;
     await openOutline(item);
-    if (outlineState && outlineState.planner && !outlineState.latest && !outlineState.running) await runPlanner('draft');
+    if (outlineState && outlineState.planner && !outlineState.latest && !outlineState.running) {
+      await (state.autopilot ? runAutopilotPlan() : runPlanner('draft'));
+    }
   });
 
   // ---- when something goes wrong: one plain sentence and a "帮我解决" button (friendly.js says what it is and what the button does) --
@@ -4400,14 +4576,23 @@
     const text = ui.input.value;
     if (!text.trim()) return;
     ui.send.disabled = true;
+    let sent = null;
     try {
-      await api.submitRequest(text);
+      sent = await api.submitRequest(text);
       ui.input.value = '';
       ui.input.style.height = '';
       await refresh();
     } catch (error) {
       ui.error.textContent = plainError(error);
       ui.send.disabled = false;
+      return;
+    }
+    if (state.autopilot && sent && state.providers.some(p => p.chosen && p.ready)) {
+      const item = requestsById.get(sent.id);
+      if (item) {
+        await openOutline(item);
+        if (outlineState && outlineState.planner && !outlineState.latest && !outlineState.running) await runAutopilotPlan();
+      }
     }
   });
 

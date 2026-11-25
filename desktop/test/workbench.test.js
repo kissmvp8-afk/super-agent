@@ -154,3 +154,130 @@ test('backend round trip: work.message and work.retry with handoff through real 
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('attention-first autonomy: quiet notifications, settings.autopilot persistence, and Worker silent transient retry', async () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { Settings } = require('../src/settings');
+  const { Worker } = require('../src/worker');
+
+  // 1. Quiet mode suppresses intermediate critique noise while notifying on applied & outline_ready
+  assert.equal(messageFor('critique', { name: '记账', quiet: true }), null);
+  assert.match(messageFor('applied', { name: '记账' }).body, /自动放进项目文件夹/);
+  assert.match(messageFor('outline_ready', { name: '记账' }).body, /大纲已自动打磨完毕/);
+
+  // 2. Settings.autopilot persists cleanly across restarts
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-auto-'));
+  try {
+    const file = path.join(tmp, 'settings.json');
+    const s1 = new Settings(file);
+    assert.equal(s1.autopilot, false);
+    s1.setAutopilot(true);
+    const s2 = new Settings(file);
+    assert.equal(s2.autopilot, true);
+    s2.setAutopilot(false);
+    assert.equal(new Settings(file).autopilot, false);
+
+    // 3. Worker silently retries once on a transient network blip without reporting failure to backend
+    const project = path.join(tmp, 'proj');
+    fs.mkdirSync(project);
+    const { Backend, findPython, repositoryRoot } = require('../src/backend');
+    const backend = new Backend({ python: findPython(), repository: repositoryRoot(), dataDir: path.join(tmp, 'data') });
+    try {
+      const req = await backend.request('request.submit', { folder: project, text: '测试自动恢复' });
+      const outline = {
+        goal: '测试自动恢复',
+        modules: [{
+          name: '核心', what: '核心逻辑', folder: 'core', level: 'normal',
+          criteria: [{ text: '视觉清晰', check: 'screenshot' }],
+          dispatch: { write: { provider: 'claude', model: null }, review: { provider: 'codex', model: null } },
+        }],
+      };
+      const v = await backend.request('outline.edit', { folder: project, request: req.id, outline });
+      await backend.request('outline.approve', { folder: project, request: req.id, version: v.version, digest: v.digest });
+      // Start with defer_person=true (hands-free mode)
+      await backend.request('work.start', { folder: project, request: req.id, defer_person: true });
+      let writeCalls = 0;
+      const worker = new Worker({
+        call: (method, params) => backend.request(method, { folder: project, ...params }),
+        workRoot: path.join(tmp, 'work'),
+        secretOf: () => null,
+        retryDelayMs: 10,
+        run: async (provider, _prompt, options) => {
+          if (options.mode === 'write') {
+            writeCalls += 1;
+            if (writeCalls === 1) throw new Error('fetch failed: ECONNRESET');
+            fs.mkdirSync(path.join(options.cwd, 'modules', 'core'), { recursive: true });
+            fs.writeFileSync(path.join(options.cwd, 'modules', 'core', 'app.js'), 'export const ok = true;\n');
+            return { tail: '<<<RESULT_JSON\n{"summary":"做好了","how_to_try":"直接跑"}\nRESULT_JSON>>>' };
+          }
+          return { tail: '<<<REVIEW_JSON\n{"verdict":"ok","problems":[],"criteria":[{"index":1,"result":"pass","evidence":"检查通过"}]}\nREVIEW_JSON>>>' };
+        },
+      });
+      await worker.begin(project, req.id);
+      const st = await backend.request('work.state', { folder: project, request: req.id });
+      assert.equal(writeCalls, 2, 'transient network error retried once silently');
+      assert.equal(st.finished, true, 'defer_person finished end-to-end without stopping for wait_person');
+      assert.equal(st.modules[0].steps.filter(x => x.outcome === 'failed').length, 0, 'no failed step recorded for transient blip');
+      assert.equal(st.modules[0].criteria[0].decided_by, 'ai');
+    } finally {
+      backend.stop();
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('backend round trip: work.decide_all and work.defer_person mid-flight handover', async () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { Backend, findPython, repositoryRoot } = require('../src/backend');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-auto-rpc-'));
+  const project = path.join(tmp, 'proj');
+  fs.mkdirSync(project);
+  const backend = new Backend({ python: findPython(), repository: repositoryRoot(), dataDir: path.join(tmp, 'data') });
+  try {
+    const req = await backend.request('request.submit', { folder: project, text: '测试一键验收' });
+    const outline = {
+      goal: '测试一键验收',
+      modules: [
+        {
+          name: 'M1', what: 'M1', folder: 'm1', level: 'normal',
+          criteria: [{ text: 'C1', check: 'screenshot' }, { text: 'C2', check: 'person' }],
+          dispatch: { write: { provider: 'claude', model: null }, review: { provider: 'codex', model: null } },
+        },
+        {
+          name: 'M2', what: 'M2', folder: 'm2', level: 'normal',
+          criteria: [{ text: 'C3', check: 'person' }],
+          dispatch: { write: { provider: 'claude', model: null }, review: { provider: 'codex', model: null } },
+        },
+      ],
+    };
+    const v = await backend.request('outline.edit', { folder: project, request: req.id, outline });
+    await backend.request('outline.approve', { folder: project, request: req.id, version: v.version, digest: v.digest });
+    await backend.request('work.start', { folder: project, request: req.id });
+    for (const count of [2, 1]) {
+      const w = await backend.request('work.next', { folder: project, request: req.id });
+      await backend.request('work.finish', {
+        folder: project, request: req.id, step: w.step, outcome: 'ok', commit: 'a'.repeat(40),
+        output: '<<<RESULT_JSON\n{"summary":"ok","how_to_try":"try"}\nRESULT_JSON>>>',
+      });
+      const r = await backend.request('work.next', { folder: project, request: req.id });
+      const items = Array.from({ length: count }, (_, i) => ({ index: i + 1, result: 'pass', evidence: 'ok' }));
+      await backend.request('work.finish', {
+        folder: project, request: req.id, step: r.step, outcome: 'ok',
+        output: '<<<REVIEW_JSON\n' + JSON.stringify({ verdict: 'ok', problems: [], criteria: items }) + '\nREVIEW_JSON>>>',
+      });
+    }
+    const afterM1 = await backend.request('work.decide_all', { folder: project, request: req.id, module: 0 });
+    assert.deepEqual(afterM1.modules.map(m => m.state), ['done', 'accepting']);
+    const afterDefer = await backend.request('work.defer_person', { folder: project, request: req.id, enabled: true, promote: true });
+    assert.equal(afterDefer.defer_person, true);
+    assert.deepEqual(afterDefer.modules.map(m => m.state), ['done', 'done']);
+  } finally {
+    backend.stop();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

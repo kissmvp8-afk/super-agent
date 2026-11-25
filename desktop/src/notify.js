@@ -6,8 +6,13 @@ const COOLDOWN_MS = 8000;
 
 function messageFor(kind, info = {}) {
   const label = info.name ? '「' + String(info.name).slice(0, 28) + '」' : '';
+  if (kind === 'outline_ready') return { title: 'Super Agent', body: (label ? label + '的' : '') + '大纲已自动打磨完毕，回来确认即可开工' };
   if (kind === 'outline') return { title: 'Super Agent', body: (label ? label + '的' : '') + '大纲写好了，回来确认后就能开工' };
-  if (kind === 'critique') return { title: 'Super Agent', body: (label ? label + '的' : '') + '挑毛病有结果了，回来看看建议' };
+  if (kind === 'critique') {
+    if (info.quiet) return null;
+    return { title: 'Super Agent', body: (label ? label + '的' : '') + '挑毛病有结果了，回来看看建议' };
+  }
+  if (kind === 'applied') return { title: 'Super Agent', body: (label || '项目') + '已全部做好并自动放进项目文件夹，打开就能用' };
   if (kind === 'paused') {
     if (info.action === 'finished') return { title: 'Super Agent', body: (label || '所有模块') + '全部做好了，回来放进项目文件夹吧' };
     if (info.action === 'wait_person') return { title: 'Super Agent', body: '有模块等你验收，回来看一眼' };

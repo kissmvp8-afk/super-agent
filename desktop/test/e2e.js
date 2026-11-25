@@ -912,6 +912,12 @@ read answer
     assert.equal(await page.evaluate(() => document.documentElement.getAttribute('data-theme')), 'dark');
     await page.locator('#theme-button').click();   // dark -> auto
     assert.equal(await page.evaluate(() => document.documentElement.getAttribute('data-theme')), null);
+    await page.locator('#autopilot-button').click();   // off -> on
+    assert.equal(await page.locator('#autopilot-button').getAttribute('aria-pressed'), 'true');
+    assert.equal((await page.evaluate(() => window.superAgent.state())).autopilot, true);
+    await page.locator('#autopilot-button').click();   // on -> off (so step 8c tests manual trouble card)
+    assert.equal(await page.locator('#autopilot-button').getAttribute('aria-pressed'), 'false');
+    assert.equal((await page.evaluate(() => window.superAgent.state())).autopilot, false);
     await shot('9b-finished-projects.png');
     await finishedItem.getByRole('button', { name: '打开项目文件夹' }).click();
     await finishedItem.getByRole('button', { name: '打开做好的文件（工作副本）' }).click();
@@ -1069,13 +1075,13 @@ read answer
     assert.ok(locked.opened);
     assert.deepEqual(locked.api, [
       'adoptRole', 'applyWork', 'approveOutline', 'cancelPlanner', 'cancelUpdate', 'checkQuota', 'chooseProject', 'chooseProviders',
-      'clearUpdates', 'closeTerminal', 'continueWork', 'decide', 'detectProviders', 'dismissHabit', 'editOutline', 'exportRole', 'forgetPreference',
+      'clearUpdates', 'closeTerminal', 'continueWork', 'decide', 'decideAll', 'detectProviders', 'dismissHabit', 'editOutline', 'exportRole', 'forgetPreference',
       'importTeam', 'input', 'keepRule', 'launchFinished', 'liftThrottle', 'listFinished', 'listProjects', 'listRequests', 'listUpdates', 'liveQuota',
       'onLaunchChanged', 'onNotifyOpen', 'onPermitsChanged', 'onPhoneChanged', 'onPhoneRemote', 'onPlannerProgress', 'onTerminalData', 'onTerminalExit', 'onTerminalProgress',
       'onUpdates', 'onWorkClosing', 'onWorkEvent', 'openFinished', 'openInEditor', 'openLink', 'openTerminal', 'outlineState',
       'permitsList', 'phoneDevices', 'phoneForget', 'phonePair', 'phoneRemote', 'phoneRemoteOpen', 'publicRoles', 'removeKey',
       'removeOldCopy', 'removeRole', 'removeRule', 'resize', 'restoreThrottle', 'retryModule', 'revokePermit', 'revokeRule', 'runPlanner',
-      'saveKey', 'saveRole', 'sendModuleMessage', 'setConnected', 'setCritics', 'setPlanRole', 'setRole', 'sharePrepare', 'shareRolePrepare', 'shareRoleUpload',
+      'saveKey', 'saveRole', 'sendModuleMessage', 'setAutopilot', 'setConnected', 'setCritics', 'setDeferPerson', 'setPlanRole', 'setRole', 'sharePrepare', 'shareRolePrepare', 'shareRoleUpload',
       'shareUpload', 'startUpdates', 'state', 'status', 'stopAllWork', 'stopLaunch', 'stopWork', 'submitRequest', 'switchProject', 'tryFinished', 'tweak',
       'viewCode', 'widenRule', 'workState']);
     // No call returns a key: the full state the page can see carries none.

@@ -202,7 +202,8 @@ def _work(channel, method, params):
                 raise OutlineError('请先确认大纲')
             version = outlines.version(rid, approval['version'])
         with _ledger(channel, WorkLedger, 'work.sqlite') as work:
-            return work.start(rid, approval, version['outline'], scope=params.get('scope', 'hours'), seconds=params.get('seconds'))
+            return work.start(rid, approval, version['outline'], scope=params.get('scope', 'hours'), seconds=params.get('seconds'),
+                              defer_person=params.get('defer_person') if 'defer_person' in params else None)
     with _ledger(channel, WorkLedger, 'work.sqlite') as work:
         if method == 'work.state':
             return work.state(rid)
@@ -218,6 +219,11 @@ def _work(channel, method, params):
                                commit=params.get('commit'), files=params.get('files'), message=params.get('message'))
         if method == 'work.decide':
             return work.decide(rid, _int(params.get('module')), _int(params.get('criterion')), params.get('passed'), params.get('reason'))
+        if method == 'work.decide_all':
+            mod = params.get('module')
+            return work.decide_all(rid, None if mod is None else _int(mod))
+        if method == 'work.defer_person':
+            return work.set_defer_person(rid, params.get('enabled'), promote=params.get('promote', True))
         if method == 'work.retry':
             return work.retry(rid, _int(params.get('module')), note=params.get('note'), handoff=params.get('handoff'))
         if method == 'work.message':
