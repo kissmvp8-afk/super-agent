@@ -813,7 +813,7 @@ read answer
     assert.deepEqual(await plannerCard.locator('.role-part .part-task').allTextContents(), ['设计前端', '审核前端', '检查接口']);
     const who = await plannerCard.locator('.role-part .part-who').allTextContents();
     assert.match(who[0], /^Claude/);
-    assert.match(who[1], /^Antigravity|没连上/);
+    assert.match(who[1], /^Gemini|没连上/);
     await plannerCard.getByRole('button', { name: '改' }).click();
     assert.equal(await page.locator('#custom-role-form .part-row').count(), 3);
     assert.equal(await page.locator('#custom-role-form .part-row[data-step="review"] input').inputValue(), '审核前端');
@@ -851,7 +851,7 @@ read answer
     const split = teamCard.locator('.office-fig', { hasText: '前端规划师' });
     assert.equal(await split.count(), 3, 'at the planning table, in 检查代码 and in 再查一遍');
     await teamCard.locator('.office-room[data-step="review"] .office-fig', { hasText: '前端规划师' }).click();
-    await teamCard.locator('.office-pop', { hasText: '负责：审核前端' }).getByText(/Antigravity 还没连上，先由 .+ 做/).waitFor();
+    await teamCard.locator('.office-pop', { hasText: '负责：审核前端' }).getByText(/Gemini 还没连上，先由 .+ 做/).waitFor();
     await teamCard.locator('.office-room[data-step="check"] .office-fig', { hasText: '前端规划师' }).click();
     await teamCard.locator('.office-pop', { hasText: '负责：检查接口' }).getByText('由谁来做：ChatGPT 担任').waitFor();
     await teamCard.locator('.team-gap', { hasText: '「前端规划师」“审核前端”指定了 Antigravity' }).waitFor();
@@ -929,7 +929,7 @@ print(json.dumps(d.execute("SELECT state,count(*) FROM command_intents GROUP BY 
   assert.equal(settings.project, project);
   assert.deepEqual(settings.connected, { claude: true, codex: true });
   assert.deepEqual(settings.available, ['claude', 'codex', 'antigravity', 'deepseek']);
-  assert.deepEqual(settings.roles, { plan: 'claude', write: 'claude', review: 'codex', ui: 'antigravity' });
+  assert.deepEqual(settings.roles, { plan: 'claude', write: 'antigravity', review: 'codex', ui: 'antigravity' });   // Gemini 4 Neon writes by default
   const keysFile = path.join(userData, 'keys.json');
   if (keyStored) assert.ok(!fs.readFileSync(keysFile, 'utf8').includes('sk-e2e'), 'the key is stored encrypted only');
   else assert.equal(fs.existsSync(keysFile), false);

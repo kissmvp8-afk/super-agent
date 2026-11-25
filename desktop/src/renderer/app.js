@@ -671,7 +671,8 @@
   const roleAi = (r, step) => (r.parts && r.parts[step] && r.parts[step].ai) || r.ai || null;
   const roleTask = (r, step) => (r.parts && r.parts[step] && r.parts[step].task) || '';
   const extraOf = r => r.steps.find(s => STEP_HINTS[s]) || null;
-  const shortAi = job => (nameOf(job.provider) || job.provider).replace(/（.*）/, '');
+  // the short name people know: ChatGPT for ChatGPT（Codex）, Gemini for Antigravity（Gemini）
+  const shortAi = job => job.provider === 'antigravity' ? 'Gemini' : (nameOf(job.provider) || job.provider).replace(/（.*）/, '');
   const gapOf = (r, step) => (state.teamGaps || []).some(g => g.role === r.name && g.steps.includes(step));
   // The role's jobs, one line each: 做规划 · 设计前端 · Claude.
   function partList(r) {
