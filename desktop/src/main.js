@@ -223,6 +223,9 @@ function appState() {
     usage: usage ? usage.summary() : {},
     customRoles: roleStore ? roleStore.list() : [],
     planRole: planningRole() ? settings.planRole : null,
+    critics: settings.critics.filter(id => ready(id)),
+    critiquingNow: [...planning.keys()].filter(k => k.includes('\u0000') && !k.includes('\u0000refine:'))
+      .map(k => ({ request: k.split('\u0000')[0], provider: k.split('\u0000')[1] })),
     starters: customRoles.STARTERS.map(r => ({ ...r, mine: Boolean(roleStore && roleStore.list().some(x => x.id === r.id || x.name === r.name)) })),
     rules: habitStore ? [...habitStore.rules] : [],
     habit: habitStore ? habitStore.suggestion() : null,
@@ -1098,6 +1101,13 @@ function registerActions() {
     if (answer.response !== 0) return appState();
     roleStore.remove(id);
     if (settings.planRole === id) settings.setPlanRole((roleStore.list().find(r => r.steps.includes('plan')) || { id: null }).id);
+    return appState();
+  });
+
+  // 规划室的点评席: who gives a second opinion each time an outline is written (the page asks them right after)
+  handle('team:critics', async ids => {
+    if (!Array.isArray(ids) || ids.some(id => typeof id !== 'string')) throw new Error('refused');
+    settings.setCritics(ids);
     return appState();
   });
 

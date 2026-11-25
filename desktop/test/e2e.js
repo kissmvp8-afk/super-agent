@@ -385,6 +385,15 @@ read answer
     await room('plan').locator('.office-walker .office-fig', { hasText: 'Claude' }).waitFor();
     assert.equal(await room('plan').locator('.office-walker.walking').count(), 0, 'still unless it is planning');
     await room('act').locator('.office-fig', { hasText: '测试员' }).waitFor();
+    // The planning room's 点评席: empty until the user seats an AI there; the planning AI itself is never offered.
+    await room('plan').locator('.office-bench.empty', { hasText: '空着' }).waitFor();
+    assert.equal(await teamCard.locator('.critic-chip[data-id="claude"]').count(), 0, 'the planning AI does not review itself');
+    await teamCard.locator('.critic-chip[data-id="codex"]').click();
+    await room('plan').locator('.office-bench .office-fig', { hasText: 'ChatGPT' }).click();
+    await teamCard.locator('.office-pop', { hasText: '每写完一版大纲，它马上看一遍' }).waitFor();
+    assert.deepEqual((await page.evaluate(() => window.superAgent.state())).critics, ['codex']);
+    await shot('2c-office-bench.png');
+    await room('plan').locator('.office-bench .office-fig', { hasText: 'ChatGPT' }).click();
     // the extra job goes to another AI than the one that writes; a click on it says what it is good at
     await room('act').locator('.office-aisle .office-fig', { hasText: 'ChatGPT' }).click();
     await teamCard.locator('.office-pop', { hasText: '和写代码的不是同一家，换一双眼睛' }).locator('.office-pop-strengths', { hasText: '擅长：' }).waitFor();
@@ -409,6 +418,8 @@ read answer
     await page.locator('#outline-start').click();
     await page.locator('.board-node[data-index="0"]', { hasText: '记一笔账' }).waitFor();
     await page.getByText('大纲 · 第 1 版 · 由 Claude 整理').waitFor();
+    // ChatGPT sits on the 点评席: right after the outline is written it is asked for its opinion, without a click
+    await page.locator('.critique .suggestion[data-provider="codex"]', { hasText: '“页面要美观好用”没法检查' }).waitFor();
     // Only the whiteboard shows at first; a click on a module opens its card under it (one at a time).
     assert.equal(await page.locator('.card.module').count(), 0);
     await page.locator('.board-node[data-index="1"] .board-flag').waitFor();   // module 2 has a vague criterion
@@ -890,7 +901,7 @@ read answer
       'onPlannerProgress', 'onTerminalData', 'onTerminalExit', 'onTerminalProgress', 'onWorkClosing', 'onWorkEvent', 'openFinished',
       'openInEditor', 'openLink', 'openTerminal', 'outlineState', 'permitsList', 'phoneDevices', 'phoneForget', 'phonePair', 'phoneRemote',
       'phoneRemoteOpen', 'publicRoles', 'removeKey', 'removeOldCopy', 'removeRole', 'removeRule', 'resize', 'restoreThrottle',
-      'retryModule', 'revokePermit', 'revokeRule', 'runPlanner', 'saveKey', 'saveRole', 'setConnected', 'setPlanRole', 'setRole',
+      'retryModule', 'revokePermit', 'revokeRule', 'runPlanner', 'saveKey', 'saveRole', 'setConnected', 'setCritics', 'setPlanRole', 'setRole',
       'sharePrepare', 'shareRolePrepare', 'shareRoleUpload', 'shareUpload', 'state', 'status', 'stopAllWork', 'stopWork', 'submitRequest',
       'switchProject', 'viewCode', 'widenRule', 'workState']);
     // No call returns a key: the full state the page can see carries none.
