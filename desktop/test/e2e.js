@@ -1042,16 +1042,27 @@ read answer
     assert.deepEqual(locked.api, [
       'addAttachments', 'adoptRole', 'applyWork', 'approveOutline', 'arenaAdopt', 'arenaStart', 'cancelPlanner', 'cancelUpdate', 'checkQuota', 'chooseProject', 'chooseProviders',
       'clearUpdates', 'closeTerminal', 'continueWork', 'decide', 'detectProviders', 'dismissHabit', 'editOutline', 'exportRole', 'fastStart', 'forgetGotcha', 'forgetPreference',
-      'importTeam', 'input', 'keepRule', 'launchFinished', 'liftThrottle', 'listAttachments', 'listFinished', 'listProjects', 'listRequests', 'listUpdates', 'liveQuota',
-      'onArenaChanged', 'onLaunchChanged', 'onPermitsChanged', 'onPhoneChanged', 'onPhoneRemote', 'onPlannerProgress', 'onPreviewChanged', 'onTerminalData', 'onTerminalExit', 'onTerminalProgress',
+      'importTeam', 'input', 'keepRule', 'launchFinished', 'launchSuggestions', 'liftThrottle', 'listAttachments', 'listFinished', 'listProjects', 'listRequests', 'listUpdates', 'liveQuota',
+      'onArenaChanged', 'onCoordinatorChanged', 'onLaunchChanged', 'onPermitsChanged', 'onPhoneChanged', 'onPhoneRemote', 'onPlannerProgress', 'onPreviewChanged', 'onTerminalData', 'onTerminalExit', 'onTerminalProgress',
       'onUpdates', 'onWorkClosing', 'onWorkEvent', 'openFinished', 'openInEditor', 'openLink', 'openTerminal', 'outlineState',
-      'permitsList', 'phoneDevices', 'phoneForget', 'phonePair', 'phoneRemote', 'phoneRemoteOpen', 'previewCapture', 'previewLaunch', 'previewStop', 'publicRoles',
+      'permitsList', 'phoneDevices', 'phoneForget', 'phonePair', 'phoneRemote', 'phoneRemoteOpen', 'previewCapture', 'previewLaunch', 'previewStop', 'projectHub', 'publicRoles',
       'removeAttachment', 'removeKey', 'removeOldCopy', 'removeRole', 'removeRule', 'resize', 'restoreThrottle', 'retryModule', 'revokePermit', 'revokeRule', 'rollbackWork', 'runPlanner',
-      'saveKey', 'saveRole', 'setConnected', 'setCritics', 'setPlanRole', 'setRole', 'sharePrepare', 'shareRolePrepare', 'shareRoleUpload',
-      'shareUpload', 'startUpdates', 'state', 'status', 'stopAllWork', 'stopLaunch', 'stopWork', 'submitRequest', 'switchProject', 'tryFinished', 'tweak',
+      'saveKey', 'saveProjectBrief', 'saveProjectMemory', 'saveProjectPacing', 'saveRole', 'sendCoordinator', 'setConnected', 'setCritics', 'setPlanRole', 'setRole', 'sharePrepare', 'shareRolePrepare', 'shareRoleUpload',
+      'shareUpload', 'startUpdates', 'state', 'status', 'stopAllWork', 'stopLaunch', 'stopWork', 'submitRequest', 'switchProject', 'tryFinished', 'tweak', 'upgradeProject',
       'viewCode', 'widenRule', 'workState']);
     // Verified project gotcha chip automatically learned after module 1's review-fail -> fix pass
     await page.locator('.gotcha-chip', { hasText: '保存以后没有任何提示' }).waitFor();
+    // Phase 1: Project Overview attention buckets + Upgrade to Ongoing Project + Natural-language tuning + Standing Brief/Memory
+    await page.locator('#project-overview .overview-pill[data-bucket="done"]').waitFor();
+    await page.locator('#project-hub').getByRole('button', { name: '升格为持续项目' }).click();
+    await page.locator('#project-hub .hub-suggest-item').first().waitFor();
+    await page.locator('#coord-input').fill('最多同时跑 2 个模块，只在卡住或完工时叫我');
+    await page.locator('#project-hub').getByRole('button', { name: '发给总管' }).click();
+    await page.locator('#project-hub .hub-chip', { hasText: '并发上限 2' }).waitFor();
+    await page.locator('#project-hub .hub-tab[data-tab="brief"]').click();
+    await page.locator('#project-hub .hub-meter', { hasText: /200 行/ }).waitFor();
+    await shot('12-project-coordinator.png');
+    await page.locator('#project-hub').getByRole('button', { name: '收起' }).click();
     // No call returns a key: the full state the page can see carries none.
     assert.ok(!JSON.stringify(await page.evaluate(() => window.superAgent.state())).includes('sk-e2e'));
     await page.evaluate(() => { location.href = 'https://example.com'; });

@@ -1,0 +1,358 @@
+'use strict';
+// Project Coordinator logic (Claude Code Projects inspired):
+//   - Natural-language orchestration tuning (concurrency limits, notification/reporting cadence, propose-first)
+//   - Overview bucketing by human attention priority (waiting -> review -> working -> done, with 7-day auto-archive)
+//   - Calm notification policy (no spam while focused, respects notifyMode)
+//   - Decoupled Coordinator model selection (fast/quota-saving by default while workers keep strong models)
+//   - 3-way Coordinator triage prompt & strict JSON parser (answer / route_existing / propose / create_request)
+
+const providers = require('./providers');
+
+const COORD_START = '<<<COORD_JSON';
+const COORD_END = 'COORD_JSON>>>';
+const AUTO_ARCHIVE_MS = 7 * 24 * 60 * 60 * 1000;
+
+const CN_NUMS = { 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6 };
+
+function parseNum(raw) {
+  if (!raw) return null;
+  if (/^\d+$/.test(raw)) return Number(raw);
+  return CN_NUMS[raw] || null;
+}
+
+// Parse natural-language collaboration preferences typed into the Project Coordinator.
+// Returns { patch, rules, memoryDecisions, descriptions, pureCommand }.
+function parseTuning(text) {
+  const input = String(text || '').trim();
+  const patch = {};
+  const rules = [];
+  const memoryDecisions = [];
+  const descriptions = [];
+  if (!input) return { patch, rules, memoryDecisions, descriptions, pureCommand: false };
+
+  // 1. Concurrency cap: "最多同时跑 2 个" / "并发限制 3 个" / "一次只跑一个" / "取消并发限制"
+  if (/(?:取消|不限|放开|解除).{0,6}(?:并发|同时)/.test(input)) {
+    patch.maxParallel = null;
+    descriptions.push('取消同时运行上限（恢复自动并行）');
+  } else {
+    const cap = /(?:最多|至多|限制|只允许|每次最多)\s*(?:同时)?\s*(?:跑|开|执行|做|并行)?\s*([1-6一二两三四五六])\s*个/.exec(input)
+      || /(?:一次|每次)\s*只\s*(?:跑|做|开)\s*([1-6一二两三四五六])\s*个/.exec(input)
+      || /(?:并发|同时运行)(?:上限|限制|设为|改成|调成)?\s*([1-6一二两三四五六])/.exec(input);
+    if (cap) {
+      const n = parseNum(cap[1]);
+      if (n && n >= 1 && n <= 6) {
+        patch.maxParallel = n;
+        descriptions.push(`最多同时运行 ${n} 个模块`);
+      }
+    }
+  }
+
+  // 2. Notification cadence: "只在卡住或完工时叫我" / "别打扰我" / "每步都通知我"
+  if (/(?:完全静音|别弹窗|不要通知|关闭通知|免打扰|静默模式)/.test(input)) {
+    patch.notifyMode = 'quiet';
+    descriptions.push('静默模式（不弹桌面通知）');
+  } else if (/(?:只在|只有).{0,12}(?:卡住|阻塞|出错|完工|完成|验收|拍板|需要我).{0,6}(?:叫我|提醒|通知|告诉我)/.test(input)
+      || /(?:别老打扰|少打扰|非必要别叫我)/.test(input)) {
+    patch.notifyMode = 'action_only';
+    descriptions.push('仅在需要你拍板、出错或完工时提醒');
+  } else if (/(?:每一步|所有进展|全部进展|随时).{0,6}(?:提醒|通知)/.test(input)) {
+    patch.notifyMode = 'all';
+    descriptions.push('关键进展都发提醒');
+  }
+
+  // 3. Report style: "汇报简短点" / "详细汇报"
+  if (/(?:汇报|更新|总结).{0,6}(?:简短|简洁|短一点|精简)|(?:简短|简洁)(?:一点)?(?:汇报|说)/.test(input)) {
+    patch.reportStyle = 'brief';
+    descriptions.push('总管保持简短汇报');
+  } else if (/(?:汇报|更新|总结).{0,6}(?:详细|细一点)|(?:详细)(?:一点)?(?:汇报|说明)/.test(input)) {
+    patch.reportStyle = 'detailed';
+    descriptions.push('总管提供详细汇报');
+  }
+
+  // 4. Propose-first vs direct start: "以后开工前先给我看建议" / "以后直接开干别问我"
+  if (/(?:先给我看|先列|先提|先出).{0,8}(?:建议|清单|方案|计划).{0,8}(?:再开工|再动手|再启动|等我确认|让我勾)/.test(input)
+      || /(?:开工前|动手前).{0,6}(?:先问我|先给我看|先确认)/.test(input)) {
+    patch.proposeFirst = true;
+    descriptions.push('新任务先出建议清单，等你勾选确认再开工');
+  } else if (/(?:直接开干|直接开始|直接创建|不用先列清单|不用问我确认)/.test(input)) {
+    patch.proposeFirst = false;
+    descriptions.push('单条清晰任务直接记下，不再多问一步');
+  }
+
+  // 5. Explicit durable project memory decision: "记住：..." / "记进项目记忆：..." / "项目决策：..."
+  const memMatch = /^(?:记住|记进项目记忆|项目决策|记下来)[：:]\s*(.+)$/.exec(input);
+  if (memMatch && memMatch[1].trim().length >= 3) {
+    const decision = memMatch[1].trim().slice(0, 180);
+    memoryDecisions.push(decision);
+    descriptions.push('已记入项目记忆：' + decision);
+  }
+
+  // 6. Explicit team habit rule: "团队规矩：..." / "以后所有任务都..."
+  const ruleMatch = /^(?:团队规矩|规矩)[：:]\s*(.+)$/.exec(input);
+  if (ruleMatch && ruleMatch[1].trim().length >= 4) {
+    const rule = ruleMatch[1].trim().slice(0, 180);
+    rules.push(rule);
+    descriptions.push('已记入团队规矩：' + rule);
+  }
+
+  // Decide if the entire user message was purely an orchestration tuning command (short & no other task requested).
+  const hasChange = Object.keys(patch).length > 0 || rules.length > 0 || memoryDecisions.length > 0;
+  const looksLikeTask = /(?:帮我|请做|做一个|新增|修复|修改|实现|开发|排查|看看|为什么|怎么|加一个|改成|优化)/.test(input) && !memMatch && !ruleMatch;
+  const pureCommand = hasChange && (Boolean(memMatch) || Boolean(ruleMatch) || (!looksLikeTask && input.length <= 70));
+
+  return { patch, rules, memoryDecisions, descriptions, pureCommand };
+}
+
+// Group every request in the project into 4 human-attention Overview buckets (with 7-day auto-archive for applied items).
+function buildOverview(requests, { workByRequest = {}, runningSet = new Set(), planningSet = new Set(), now = Date.now() } = {}) {
+  const buckets = { waiting: [], review: [], working: [], done: [], archived: [] };
+
+  for (const item of requests || []) {
+    const id = item.id || item.request;
+    const w = workByRequest[id] || item.work || null;
+    const o = item.outline || { versions: 0, approved: false };
+    const isRunning = runningSet.has(id);
+    const isPlanning = planningSet.has(id);
+    const modules = Array.isArray(w && w.modules) ? w.modules : [];
+    const accepting = modules.filter(m => m.state === 'accepting');
+    const failed = modules.filter(m => m.state === 'failed');
+
+    const base = {
+      id,
+      text: item.text || '',
+      plain: item.plain || '',
+      done: w ? (w.done || 0) : 0,
+      total: w ? (w.total || modules.length || 0) : 0,
+      applied: Boolean(w && w.applied),
+      finished: Boolean(w && w.finished),
+      running: isRunning,
+      planning: isPlanning,
+      waitingCount: accepting.length + failed.length,
+      appliedAt: w ? (w.applied_at || w.appliedAt || null) : null,
+      finishedAt: w ? (w.finished_at || w.finishedAt || null) : null,
+    };
+
+    if (accepting.length || failed.length) {
+      const detail = accepting.length && failed.length
+        ? `${accepting.length} 个等你验收，${failed.length} 个卡住需看`
+        : accepting.length ? `${accepting.length} 个模块等你验收`
+        : `${failed.length} 个模块没做成，等你看一下`;
+      buckets.waiting.push({ ...base, kind: failed.length ? 'failed' : 'accepting', badge: detail });
+    } else if (base.finished && !base.applied) {
+      buckets.review.push({ ...base, kind: 'ready_apply', badge: '全部模块已完成 · 待试玩/放进项目' });
+    } else if (isRunning || isPlanning) {
+      buckets.working.push({
+        ...base,
+        kind: isPlanning ? 'planning' : 'running',
+        badge: isPlanning ? '正在规划大纲…' : (base.total ? `后台推进中 · ${base.done}/${base.total} 个模块` : '后台推进中…'),
+      });
+    } else if (base.applied) {
+      const doneMs = (base.appliedAt || base.finishedAt || 0) * 1000;
+      const archived = doneMs > 0 && (now - doneMs) > AUTO_ARCHIVE_MS;
+      const entry = { ...base, kind: 'applied', badge: '已完成并放进项目' };
+      if (archived) buckets.archived.push(entry);
+      else buckets.done.push(entry);
+    } else if (o.versions > 0 && !o.approved) {
+      buckets.waiting.push({ ...base, kind: 'outline_ready', badge: `第 ${o.versions} 版大纲好了，等你确认开工` });
+    } else if (w && !base.finished) {
+      buckets.waiting.push({ ...base, kind: 'paused', badge: `已暂停 · ${base.done}/${base.total} 个模块，等你继续` });
+    } else {
+      buckets.waiting.push({ ...base, kind: 'queued', badge: '刚记下，待规划或快速动手' });
+    }
+  }
+
+  return {
+    buckets,
+    attentionCount: buckets.waiting.length + buckets.review.length,
+    activeCount: buckets.working.length,
+    doneCount: buckets.done.length,
+    archivedCount: buckets.archived.length,
+    totalCount: (requests || []).length,
+  };
+}
+
+// Calm notification policy: never spam when window is focused or quiet mode is on.
+function shouldNotify({ eventKind, notifyMode = 'action_only', windowFocused = false }) {
+  if (notifyMode === 'quiet') return false;
+  if (windowFocused) return false;
+  if (notifyMode === 'all') return true;
+  // action_only (default): only notify when the human genuinely needs to look or act.
+  return ['wait_person', 'failed', 'finished_ready', 'coordinator_reply'].includes(eventKind);
+}
+
+// Decoupled Coordinator model selection: defaults to a fast / quota-saving model (e.g. Sonnet / Flash)
+// while workers continue using their own module-dispatched models.
+function pickCoordinatorJob(availableAgents, preference = null, plannerId = null) {
+  if (!Array.isArray(availableAgents) || !availableAgents.length) return null;
+  const pref = preference && typeof preference === 'object' ? preference : {};
+  const byId = id => availableAgents.find(a => a.id === id) || null;
+  const chosenAgent = (pref.provider && byId(pref.provider))
+    || (plannerId && byId(plannerId))
+    || providers.RANKING.plan.map(byId).find(Boolean)
+    || availableAgents[0];
+
+  if (pref.model !== undefined && pref.model !== null && pref.model !== '') {
+    const valid = (chosenAgent.models || []).some(m => m.model === pref.model);
+    if (valid) return { provider: chosenAgent.id, model: pref.model, level: pref.level || 'fast' };
+  }
+
+  const level = pref.level === 'hard' ? 'hard' : 'normal';
+  const model = providers.modelFor(chosenAgent.id, level);
+  return { provider: chosenAgent.id, model, level: pref.level || 'fast' };
+}
+
+function coordinatorPrompt({ projectName, rollingContext, userMessage, proposeFirst }) {
+  return [
+    `你是项目「${projectName}」的长驻项目总管（Coordinator / 幕僚长）。用户会随时把零散想法、报错、问题或多项待办扔给你。`,
+    '你的职责是保护用户的注意力，替用户把输入精准分流为以下 4 种动作之一（只选最合适的一个）：',
+    '1. "answer"：用户在问简单问题、查项目进度、聊方案思路，不需要改代码或新开任务——直接在 reply 里简明回答，不要建新任务。',
+    '2. "route_existing"：用户是在追改、补充或反馈某个已有任务（见总览里带 [id] 的任务）——给出 target_request_id 和简明改动说明 instruction，不要重复新开任务。',
+    '3. "propose"：用户一次给了多项待办、或者任务比较大/有拆分空间、或者当前协作习惯要求「先列建议清单等确认」——在 suggestions 里列出 1 到 5 条可直接勾选启动的具体子任务（每条标明 mode："fast" 适合小改动，"plan" 适合多模块开发）。',
+    '4. "create_request"：用户给了 1 条清晰明确的独立新需求，且不需要先列清单确认——给出 request_text 与推荐 mode（"fast" 或 "plan"）。',
+    proposeFirst ? '【重要】用户当前设置了「先列建议清单，等勾选确认再开工」，凡是涉及动工的任务一律优先用 "propose"！' : '',
+    rollingContext,
+    `用户刚刚对总管说：\n<<<用户输入\n${String(userMessage || '').trim()}\n用户输入>>>`,
+    '请严格只输出一个 JSON 对象，放在下面两行标记之间，不要在标记外写任何文字：',
+    COORD_START,
+    JSON.stringify({
+      action: 'answer | route_existing | propose | create_request',
+      reply: '用大白话简短回复用户（2-4 句，不要堆砌技术术语）',
+      target_request_id: '仅 route_existing 时填写已有任务 id，否则 null',
+      instruction: '仅 route_existing 时填写转交给该任务的修改说明，否则 null',
+      request_text: '仅 create_request 时填写整理后的清晰需求文本，否则 null',
+      mode: 'fast | plan（仅 create_request 时有效）',
+      suggestions: [{ title: '简短标题（<=24字）', text: '具体可执行的需求描述', mode: 'fast | plan', reason: '一句话原因' }],
+      memory_note: '如果这次对话产生了必须长期记住的项目决策，写一句简短结论；没有就写 null',
+    }),
+    COORD_END,
+  ].filter(Boolean).join('\n\n');
+}
+
+function parseCoordinatorOutput(output) {
+  const text = String(output || '');
+  const s = text.lastIndexOf(COORD_START);
+  const e = s >= 0 ? text.indexOf(COORD_END, s + COORD_START.length) : -1;
+  if (s < 0 || e < 0) return null;
+  let parsed;
+  try {
+    parsed = JSON.parse(text.slice(s + COORD_START.length, e).trim());
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== 'object') return null;
+  const action = ['answer', 'route_existing', 'propose', 'create_request'].includes(parsed.action) ? parsed.action : 'answer';
+  const reply = typeof parsed.reply === 'string' && parsed.reply.trim() ? parsed.reply.trim().slice(0, 2000) : '';
+  if (!reply) return null;
+  const suggestions = Array.isArray(parsed.suggestions)
+    ? parsed.suggestions
+      .filter(x => x && typeof x.text === 'string' && x.text.trim())
+      .slice(0, 5)
+      .map(x => ({
+        title: String(x.title || x.text).trim().slice(0, 40),
+        text: String(x.text).trim().slice(0, 500),
+        mode: x.mode === 'fast' ? 'fast' : 'plan',
+        reason: typeof x.reason === 'string' ? x.reason.trim().slice(0, 120) : '',
+      }))
+    : [];
+  return {
+    action,
+    reply,
+    targetRequestId: typeof parsed.target_request_id === 'string' && parsed.target_request_id.trim() ? parsed.target_request_id.trim() : null,
+    instruction: typeof parsed.instruction === 'string' && parsed.instruction.trim() ? parsed.instruction.trim().slice(0, 500) : null,
+    requestText: typeof parsed.request_text === 'string' && parsed.request_text.trim() ? parsed.request_text.trim().slice(0, 2000) : null,
+    mode: parsed.mode === 'fast' ? 'fast' : 'plan',
+    suggestions,
+    memoryNote: typeof parsed.memory_note === 'string' && parsed.memory_note.trim() ? parsed.memory_note.trim().slice(0, 200) : null,
+  };
+}
+
+// Fast zero-token local fallback when user asks for status or no AI is connected yet.
+function heuristicTriage({ text, overview, proposeFirst }) {
+  const input = String(text || '').trim();
+  const isStatusQuestion = /(?:进度|状态|现在怎么样|哪些在等我|还有什么没做|做完了吗|卡在哪)/.test(input) && input.length <= 40;
+  if (isStatusQuestion && overview) {
+    const b = overview.buckets;
+    const parts = [];
+    if (b.waiting.length) parts.push(`等你拍板/处理 ${b.waiting.length} 条（${b.waiting.slice(0, 2).map(x => x.text.slice(0, 18)).join('、')}）`);
+    if (b.review.length) parts.push(`已完工待试玩/放进项目 ${b.review.length} 条`);
+    if (b.working.length) parts.push(`后台正在推进 ${b.working.length} 条`);
+    if (b.done.length) parts.push(`近期已完成 ${b.done.length} 条`);
+    return {
+      action: 'answer',
+      reply: parts.length ? '当前项目总览：' + parts.join('；') + '。' : '当前项目里还没有正在跑的任务，直接把想做的事发给我就行。',
+      suggestions: [],
+    };
+  }
+  // Multi-line bullet list -> split directly into checkable suggestions.
+  const lines = input.split(/\r?\n/).map(l => l.replace(/^\s*(?:[-*•]|\d+[.、)])\s*/, '').trim()).filter(l => l.length >= 4);
+  if (lines.length >= 2) {
+    return {
+      action: 'propose',
+      reply: `我把你说的拆成了 ${Math.min(lines.length, 5)} 条待办建议，勾选想先做的，点一键启动就行：`,
+      suggestions: lines.slice(0, 5).map(l => ({
+        title: l.slice(0, 24),
+        text: l,
+        mode: l.length <= 35 ? 'fast' : 'plan',
+        reason: l.length <= 35 ? '改动小，适合快车道' : '适合先出大纲再做',
+      })),
+    };
+  }
+  if (proposeFirst) {
+    return {
+      action: 'propose',
+      reply: '按你的习惯，我先把这条整理成建议任务，你勾选确认后再开跑：',
+      suggestions: [{ title: input.slice(0, 24), text: input, mode: input.length <= 35 ? 'fast' : 'plan', reason: '按你定的「先看建议再动手」规矩' }],
+    };
+  }
+  return {
+    action: 'create_request',
+    reply: '收到，这条是独立的新任务，我已经记进项目需求里了。',
+    requestText: input,
+    mode: input.length <= 30 ? 'fast' : 'plan',
+    suggestions: [],
+  };
+}
+
+// Initial Setup Recommendations when upgrading an existing folder/session to an ongoing Project.
+function buildSetupRecommendations({ projectName, requests = [], projectFiles = [] }) {
+  const suggestions = [];
+  const hasFiles = projectFiles.length > 0;
+  const unfinished = requests.filter(r => !(r.work && r.work.applied));
+  if (hasFiles && !requests.length) {
+    suggestions.push({
+      title: '只读摸底现有项目结构',
+      text: `先全面浏览「${projectName}」现有代码结构，梳理核心功能、潜在问题和下一步最值得优化的 3 件事（暂不修改代码）。`,
+      mode: 'plan',
+      reason: '已有代码目录，先摸底再动手最稳',
+    });
+  }
+  if (unfinished.length) {
+    suggestions.push({
+      title: '梳理未完成需求的衔接关系',
+      text: `检查当前项目里未完成的 ${unfinished.length} 条需求，补齐共用接口和验收体验。`,
+      mode: 'plan',
+      reason: '把零散需求收拢成连贯交付',
+    });
+  }
+  suggestions.push({
+    title: '补齐一键启动与验收自检',
+    text: `为「${projectName}」确认入口启动方式与基础自动检查，确保后续每次改动都能一键试玩验证。`,
+    mode: 'fast',
+    reason: '让后续每个任务交工前都能自动体检',
+  });
+  return suggestions.slice(0, 3);
+}
+
+module.exports = {
+  COORD_START,
+  COORD_END,
+  AUTO_ARCHIVE_MS,
+  parseTuning,
+  buildOverview,
+  shouldNotify,
+  pickCoordinatorJob,
+  coordinatorPrompt,
+  parseCoordinatorOutput,
+  heuristicTriage,
+  buildSetupRecommendations,
+};
