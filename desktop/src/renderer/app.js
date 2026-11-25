@@ -40,6 +40,7 @@
   let outlineState = null;   // what the app last said about it
   let editingCard = null;    // which outline card is being edited: 'goal', a module index, or 'new'
   let workState = null;      // the work on the open request (after its outline is approved)
+  const reviewDrafts = new Map();   // unsubmitted notes for a module, scoped to the reviewed step
   let selected = null;       // the module whose details are shown under the tree
   let userChose = false;     // the user clicked a module: stop following the work
   let showFullOutline = false;
@@ -953,31 +954,7 @@
     }
     parts.push(developmentDetails(m));
     parts.push(el('div', 'tag', '验收标准'));
-    const crit = el('ul', 'crit accept');
-    for (const c of m.criteria) {
-      const li = el('li');
-      li.dataset.criterion = String(c.index);
-      li.append(el('span', null, c.index + '. ' + c.text), el('span', 'how', CHECKS[c.check]));
-      if (c.result === 'pass') {
-        li.append(el('span', 'result pass', c.decided_by === 'user' ? '✓ 你验收通过' : '✓ 通过'));
-        if (c.evidence && c.decided_by === 'ai') li.append(el('div', 'evidence', '检查的 AI：' + c.evidence));
-      } else if (c.result === 'fail') {
-        li.append(el('span', 'result fail', '✗ 你说不行：' + (c.reason || '')));
-      } else if (c.result === 'pending') {
-        li.append(el('span', 'result wait', '等你验收'));
-        if (c.evidence) li.append(el('div', 'evidence', '怎么试：' + c.evidence));
-        const why = document.createElement('input');
-        why.placeholder = '不行的话，说一下哪里不行';
-        const row = el('div', 'decide');
-        row.append(button('通过', 'primary', () => act(() => api.decide(current.id, m.index, c.index, true))), why,
-          button('不通过', 'secondary', () => act(() => api.decide(current.id, m.index, c.index, false, why.value))));
-        li.append(row);
-      } else {
-        li.append(el('span', 'result none', '还没检查'));
-      }
-      crit.append(li);
-    }
-    parts.push(crit);
+    parts.push(acceptanceCriteria(current.id, m));
     if (m.steps.length) {
       parts.push(el('div', 'tag', '过程'));
       const steps = el('ol', 'steps');
@@ -994,6 +971,94 @@
     }
     if (m.done) parts.push(shareBox(m));
     ui.detail.replaceChildren(...parts);
+  }
+
+  function acceptanceCriteria(request, m) {
+    const box = el('div');
+    const list = el('ul', 'crit accept');
+    box.append(list);
+    const pending = m.criteria.filter(c => m.state === 'accepting' && c.result === 'pending');
+    const step = m.steps.at(-1)?.step_no;
+    const key = JSON.stringify([state.project.folder, request, m.index]);
+    let draft = reviewDrafts.get(key);
+    if (!pending.length || draft?.step !== step) {
+      reviewDrafts.delete(key);
+      draft = null;
+    }
+    if (pending.length && !draft) {
+      draft = { step, notes: new Map(), sending: false };
+      reviewDrafts.set(key, draft);
+    }
+
+    const passButtons = [];
+    let sendNotes;
+    function updateButtons() {
+      for (const b of passButtons) b.disabled = draft.sending || draft.notes.size > 0;
+      if (sendNotes) sendNotes.disabled = draft.sending || (pending.length > 1 && !draft.notes.size);
+      for (const input of list.querySelectorAll('input')) input.disabled = draft.sending;
+    }
+    async function submit(decisions) {
+      if (draft.sending) return;
+      draft.sending = true;
+      updateButtons();
+      await act(async () => {
+        try {
+          await api.submitFeedback(request, m.index, step, decisions);
+          if (reviewDrafts.get(key) === draft) reviewDrafts.delete(key);
+        } catch (error) {
+          draft.sending = false;
+          updateButtons();
+          throw error;
+        }
+      });
+    }
+    for (const c of m.criteria) {
+      const li = el('li');
+      li.dataset.criterion = String(c.index);
+      li.append(el('span', null, c.index + '. ' + c.text), el('span', 'how', CHECKS[c.check]));
+      if (c.result === 'pass') {
+        li.append(el('span', 'result pass', c.decided_by === 'user' ? '✓ 你验收通过' : '✓ 通过'));
+        if (c.evidence && c.decided_by === 'ai') li.append(el('div', 'evidence', '检查的 AI：' + c.evidence));
+      } else if (c.result === 'fail') {
+        li.append(el('span', 'result fail', '✗ 你说不行：' + (c.reason || '')));
+      } else if (c.result === 'pending' && m.state === 'accepting') {
+        li.append(el('span', 'result wait', '等你验收'));
+        if (c.evidence) li.append(el('div', 'evidence', '怎么试：' + c.evidence));
+        const why = document.createElement('input');
+        why.placeholder = '需要修改时，在这里写原因';
+        why.setAttribute('aria-label', '验收标准 ' + c.index + ' 的修改意见');
+        why.maxLength = 500;
+        why.value = draft.notes.get(c.index) || '';
+        why.addEventListener('input', () => {
+          if (why.value) draft.notes.set(c.index, why.value);
+          else draft.notes.delete(c.index);
+          updateButtons();
+        });
+        const row = el('div', 'decide');
+        const pass = button('通过', pending.length === 1 ? 'primary' : 'secondary', () => submit([{ criterion: c.index, passed: true }]));
+        passButtons.push(pass);
+        row.append(pass, why);
+        if (pending.length === 1) {
+          sendNotes = button('不通过', 'secondary', () => submit([{ criterion: c.index, passed: false, reason: why.value }]));
+          row.append(sendNotes);
+        }
+        li.append(row);
+      } else {
+        li.append(el('span', 'result none', c.result === 'pending' ? '等本轮检查' : '还没检查'));
+      }
+      list.append(li);
+    }
+    if (pending.length > 1) {
+      const actions = el('div', 'opts');
+      const passAll = button('确认这 ' + pending.length + ' 项都通过', 'primary', () => submit(pending.map(c => ({ criterion: c.index, passed: true }))));
+      passButtons.push(passAll);
+      sendNotes = button('一起提交修改意见', 'secondary', () => submit(
+        pending.filter(c => draft.notes.has(c.index)).map(c => ({ criterion: c.index, passed: false, reason: draft.notes.get(c.index) }))));
+      actions.append(passAll, sendNotes);
+      box.append(actions);
+    }
+    if (pending.length) updateButtons();
+    return box;
   }
 
   // Development details: what the module consists of (as the writing AI reported it, each part with its file and lines; a click

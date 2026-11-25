@@ -493,22 +493,28 @@ function registerActions() {
   });
 
   // The user's own acceptance, and "try again": the work goes on by itself while the start approval is still live.
-  async function goOn(request) {
-    const state = await backendCall('work.state', { request });
-    if (state && state.grant.active && !worker.busy() && projectInfo()) worker.begin(projectInfo().folder, request);
+  async function updateWork(method, params) {
+    const project = projectInfo();
+    const state = await backendCall(method, params);
+    if (state.grant.active && state.modules[params.module].state !== 'accepting' && !worker.busy() && project.folder === projectInfo()?.folder) {
+      worker.begin(project.folder, params.request);
+    }
     return state;
   }
 
   handle('work:decide', async (request, module, criterion, passed, reason) => {
     if (typeof request !== 'string' || !Number.isInteger(module) || !Number.isInteger(criterion) || typeof passed !== 'boolean') throw new Error('refused');
-    await backendCall('work.decide', { request, module, criterion, passed, reason: typeof reason === 'string' ? reason : null });
-    return goOn(request);
+    return updateWork('work.decide', { request, module, criterion, passed, reason: typeof reason === 'string' ? reason : null });
+  });
+
+  handle('work:feedback', async (request, module, reviewStep, decisions) => {
+    if (typeof request !== 'string' || !Number.isInteger(module) || !Number.isInteger(reviewStep) || !Array.isArray(decisions)) throw new Error('refused');
+    return updateWork('work.feedback', { request, module, review_step: reviewStep, decisions });
   });
 
   handle('work:retry', async (request, module, note) => {
     if (typeof request !== 'string' || !Number.isInteger(module)) throw new Error('refused');
-    await backendCall('work.retry', { request, module, note: typeof note === 'string' && note.trim() ? note : null });
-    return goOn(request);
+    return updateWork('work.retry', { request, module, note: typeof note === 'string' && note.trim() ? note : null });
   });
 
   // ---- the user's own roles (custom-roles.js, docs/desktop-roles.md) ----------------------------------------------------------

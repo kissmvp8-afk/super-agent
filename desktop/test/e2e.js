@@ -60,7 +60,8 @@ const REVISED = {
       criteria: [{ text: '填好后保存，关掉再打开还在', check: 'auto' }, { text: '删掉一笔后，总数跟着变', check: 'auto' }],
       tech: 'saveEntry({date, amount, use}) -> id；removeEntry(id)' },
     DRAFT.modules[1],
-    { name: '导出 Excel', folder: 'excel-export', what: '把一个月的账导出成 Excel 文件。', criteria: [{ text: '导出的文件用 Excel 能打开，金额和页面一致', check: 'person' }],
+    { name: '导出 Excel', folder: 'excel-export', what: '把一个月的账导出成 Excel 文件。',
+      criteria: [{ text: '导出的文件用 Excel 能打开，金额和页面一致', check: 'person' }, { text: '窄屏预览能看全表头', check: 'screenshot' }],
       level: 'hard', dispatch: { ...OPUS, extra: { [TESTER_ID]: SONNET.write } }, parts: [{ name: 'exportMonth() 函数', what: '把一个月的账生成 Excel 文件' }],
       roles: { write: FRONT_ID, review: null, extra: [TESTER_ID] } },   // the planning AI gave module 3 the user's role and the new job
   ],
@@ -432,19 +433,27 @@ read answer
     await page.locator('#code-close').click();
     assert.equal(await page.locator('#code-view').isVisible(), false);
     await branch(1).click();
+    await detail.locator('li[data-criterion="2"]').getByRole('button', { name: '不通过' }).click();
+    await page.getByText('请写一下哪里不行（最多 500 字）').waitFor();
     await detail.locator('li[data-criterion="2"]').getByRole('button', { name: '通过', exact: true }).click();
     await page.locator('.branch.done[data-index="1"]').waitFor();
     await page.getByText('模块 3「导出 Excel」等你验收：点下面这个模块看看。').waitFor();
     await detail.getByText('模块 3：导出 Excel').waitFor();   // opened by itself: it waits for the user
     await detail.getByText('开工时分给：Claude（Opus）（按角色「前端设计师」） 写，ChatGPT（Codex）（默认模型） 检查').waitFor();
-    const person = detail.locator('li[data-criterion="1"]');
-    await person.getByRole('button', { name: '不通过' }).click();
-    await page.getByText('请写一下哪里不行（最多 500 字）').waitFor();
-    await person.locator('input').fill('打开以后金额少了一位');
-    await person.getByRole('button', { name: '不通过' }).click();   // back to writing with the user's reason, then checked again
-    await detail.getByText(/第 2 轮|第 1 轮 · 写代码（Claude · Opus）/).first().waitFor();
-    await page.getByText('模块 3「导出 Excel」等你验收：点下面这个模块看看。').waitFor();
-    await detail.locator('li[data-criterion="1"]').getByRole('button', { name: '通过', exact: true }).click();
+    const amount = detail.getByRole('textbox', { name: '验收标准 1 的修改意见' });
+    const heading = detail.getByRole('textbox', { name: '验收标准 2 的修改意见' });
+    const sendNotes = detail.getByRole('button', { name: '一起提交修改意见' });
+    const passAll = detail.getByRole('button', { name: '确认这 2 项都通过' });
+    assert.equal(await sendNotes.isDisabled(), true);
+    await amount.fill('打开以后金额少了一位');
+    await heading.fill('窄屏表头被截断了');
+    assert.equal(await passAll.isDisabled(), true);
+    await branch(0).click();
+    await branch(2).click();
+    assert.equal(await amount.inputValue(), '打开以后金额少了一位');
+    assert.equal(await heading.inputValue(), '窄屏表头被截断了');
+    await sendNotes.click();
+    await passAll.click();   // enabled again only after both issues have gone through the writer and checker
     await page.getByText('✓ 全部 3 个模块都验收通过了。').waitFor();
     assert.deepEqual(fs.readdirSync(project), [], 'nothing is in the project folder before the user says so');
     await shot('9-finished.png');
@@ -482,7 +491,8 @@ read answer
     assert.match(runs, /你是这个开发团队里的「测试员」[\s\S]*给每条验收标准补一个自动测试。/);
     assert.match(runs, /codex argv: \[exec\] \[--skip-git-repo-check\] \[-s\] \[read-only\] \[-\]/);
     assert.match(runs, new RegExp('claude reuse:' + PUBLIC_MODULE.id + ','), 'the reused module was there to read while module 1 was written');
-    assert.match(runs, /你验收时说验收标准 1 不行：打开以后金额少了一位/, 'the user\'s reason went to the writer');
+    assert.ok(runs.includes('你验收时说验收标准 1 不行：打开以后金额少了一位\n- 你验收时说验收标准 2 不行：窄屏表头被截断了'),
+      'both reasons reached the writer in a single prompt');
     assert.match(runs, /这一步按用户定的角色「前端设计师」来做[\s\S]*页面要符合无障碍标准（WCAG AA），按钮文字至少 16px。/,
       'module 3 was written with the role\'s requirements');
     assert.equal((runs.match(/角色「前端设计师」来做/g) || []).length, 2, 'only module 3 has the role, only for writing (written twice: the user sent it back once)');
@@ -534,7 +544,7 @@ read answer
       'continueWork', 'decide', 'detectProviders', 'editOutline', 'exportRole', 'importRole', 'importTeam', 'input', 'listRequests', 'onPlannerProgress',
       'onTerminalData', 'onTerminalExit', 'onWorkClosing', 'onWorkEvent', 'openInEditor', 'openLink', 'openTerminal', 'outlineState', 'publicRoles',
       'removeKey', 'removeRole', 'resize', 'retryModule', 'runPlanner', 'saveKey', 'saveRole', 'setConnected', 'setPlanRole', 'setRole', 'sharePrepare',
-      'shareRolePrepare', 'shareRoleUpload', 'shareUpload', 'state', 'status', 'stopWork', 'submitRequest', 'viewCode', 'workState']);
+      'shareRolePrepare', 'shareRoleUpload', 'shareUpload', 'state', 'status', 'stopWork', 'submitFeedback', 'submitRequest', 'viewCode', 'workState']);
     // No call returns a key: the full state the page can see carries none.
     assert.ok(!JSON.stringify(await page.evaluate(() => window.superAgent.state())).includes('sk-e2e'));
     await page.evaluate(() => { location.href = 'https://example.com'; });
@@ -560,7 +570,7 @@ read answer
 print(json.dumps([d.execute("SELECT group_concat(state) FROM work_modules").fetchone()[0], d.execute("SELECT count(*) FROM work_grants").fetchone()[0],
   d.execute("SELECT applied_files IS NOT NULL FROM work_plans").fetchone()[0], d.execute("SELECT count(*) FROM work_checks WHERE decided_by='user'").fetchone()[0]]))`,
     path.join(data, 'work.sqlite')]).toString();
-  assert.deepEqual(JSON.parse(worked), ['done,done,done', 1, 1, 2]);
+  assert.deepEqual(JSON.parse(worked), ['done,done,done', 1, 1, 3]);
   const outlines = execFileSync('python3', ['-c', `import sqlite3,sys,json; d=sqlite3.connect(sys.argv[1]);
 print(json.dumps([d.execute("SELECT count(*) FROM outline_versions").fetchone()[0], d.execute("SELECT version FROM outline_approvals").fetchall()]))`,
     path.join(data, 'outlines.sqlite')]).toString();
