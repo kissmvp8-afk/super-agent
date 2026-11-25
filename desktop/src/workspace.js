@@ -354,14 +354,20 @@ class Workspace {
         fs.copyFileSync(t.target, copy);
       }
     }
+    const now = { ...base };   // what the project folder holds of these files from now on
     for (const t of targets) {
-      if (t.status === 'D') { fs.rmSync(t.target, { force: true }); continue; }
+      if (t.status === 'D') { fs.rmSync(t.target, { force: true }); delete now[t.path]; continue; }
       const data = await this.blob(head, t.path);
       fs.mkdirSync(path.dirname(t.target), { recursive: true });
       const temporary = t.target + '.super-agent-new';
       fs.writeFileSync(temporary, data);
       fs.renameSync(temporary, t.target);
+      now[t.path] = sha256(data);
     }
+    // 说一句话就能改: a later change to this request starts from what was just put there, so applying it again only carries what changed
+    // and only stops for files the user changed since. `first` stays the version before any work.
+    const before = this.base();
+    fs.writeFileSync(path.join(this.root, 'base.json'), JSON.stringify({ commit: head, files: now, first: before.first || before.commit }));
     return { files: targets.map(t => t.path), backup: targets.some(t => t.exists) ? backup : null };
   }
 }

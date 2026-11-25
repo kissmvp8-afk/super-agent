@@ -110,6 +110,14 @@ test('the work copy: the project is copied, versions are recorded outside it, a 
       assert.equal(fs.readFileSync(path.join(applied.backup, 'old.txt'), 'utf8'), 'old\n');
       assert.equal(fs.existsSync(path.join(project, '.super-agent-task.md')), false);
       assert.equal(fs.readFileSync(path.join(project, '.git', 'config'), 'utf8'), '[core]\n', 'the project\'s own git is untouched');
+      // 说一句话就能改: a later change starts from what was put there; applying again carries only that change
+      fs.writeFileSync(path.join(ws.files, 'new.txt'), 'bigger\n');
+      await ws.commit('一句话改：再大一点');
+      assert.deepEqual((await ws.changes()).files, [{ status: 'M', path: 'new.txt' }]);
+      const again = await ws.apply(project, path.join(dir, 'backups'));
+      assert.deepEqual(again.files, ['new.txt']);
+      assert.equal(fs.readFileSync(path.join(project, 'new.txt'), 'utf8'), 'bigger\n');
+      assert.equal(ws.base().first, first, 'the version before any work is kept');
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
 

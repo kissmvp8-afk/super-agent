@@ -14,7 +14,7 @@ Methods (all of them record or read; none runs an AI, claims, sends or writes a 
     team.prompt    {text}                                  -> the prompt for the planning AI to split the user's own agent prompts
     team.parse     {output}                                -> its answer as role drafts (plan / write / review / act / check)
     outline.state  {folder, request}                      -> latest outline version, version count, second opinion, approval
-    outline.prompt {folder, request, kind, agents, candidates[, roles, plan_role, note, area]} -> the prompt for the planning AI (kind:
+    outline.prompt {folder, request, kind, agents, candidates[, roles, plan_role, note, area, preferences]} -> the prompt for the planning AI (kind:
                                                      draft, revise, critique, refine: one area of a big project designed in
                                                      more detail by the AI that writes it); agents: the AIs it may hand modules to; candidates:
                                                      modules to reuse; roles: the user's roles it may give modules; plan_role: the
@@ -28,7 +28,7 @@ Methods (all of them record or read; none runs an AI, claims, sends or writes a 
                                                until the request is finished, or the project's days); the
                                                first one also records who does each module, as the outline says
     work.stop   {folder, request, reason}   -> end the grant; a running step may finish
-    work.next   {folder, request[, skip]}   -> begin the next step under the grant (with its prompt and dispatched model), a finished
+    work.next   {folder, request[, skip, helpers]} -> begin the next step under the grant (with its prompt and dispatched model), a finished
                                                module to merge into the main work copy, or why not; skip: providers held back
     work.merged {folder, request, module, commit | conflict, files} -> a finished module went into the main work copy, or conflicted
     work.finish {folder, request, step, outcome[, output, commit, files, message]} -> the result of a step
@@ -36,6 +36,7 @@ Methods (all of them record or read; none runs an AI, claims, sends or writes a 
     work.retry  {folder, request, module[, note]}                          -> try a module that needs the user again
     work.abandon {folder, request}          -> steps whose program is gone are recorded as stopped
     work.applied {folder, request, files}   -> the finished work was copied into the project folder
+    work.tweak  {folder, request, module, text} -> after delivery: one sentence of what to change, for that module's AI (说一句话就能改)
 """
 import argparse
 import json
@@ -128,7 +129,8 @@ def _outline(channel, method, params):
             if kind == 'draft':
                 agents, candidates = local_planner.context(params.get('agents'), params.get('candidates'))
                 return {'prompt': local_planner.draft_prompt(request['text'], folder, agents, candidates, _offered(params),
-                                                             local_planner.planning_role(params.get('plan_role')))}
+                                                             local_planner.planning_role(params.get('plan_role')),
+                                                             params.get('preferences'))}
             latest = ledger.version(request['id'])
             if latest is None:
                 raise OutlineError('还没有大纲')
@@ -139,7 +141,8 @@ def _outline(channel, method, params):
                 agents, candidates = local_planner.context(params.get('agents'), params.get('candidates'))
                 return {'prompt': local_planner.revise_prompt(request['text'], folder, latest['outline'], agents, candidates, note,
                                                               _offered(params, latest['outline']),
-                                                              local_planner.planning_role(params.get('plan_role'))),
+                                                              local_planner.planning_role(params.get('plan_role')),
+                                                              params.get('preferences')),
                         'version': latest['version']}
             if kind == 'critique':
                 return {'prompt': local_planner.critique_prompt(request['text'], latest['outline']), 'version': latest['version']}
@@ -203,7 +206,7 @@ def _work(channel, method, params):
         if method == 'work.stop':
             return work.stop(rid, reason=params.get('reason', 'stopped'))
         if method == 'work.next':
-            return work.next(rid, request['text'], skip=params.get('skip', []))
+            return work.next(rid, request['text'], skip=params.get('skip', []), helpers=params.get('helpers', []))
         if method == 'work.merged':
             return work.merged(rid, _int(params.get('module')), commit=params.get('commit'), conflict=params.get('conflict'),
                                files=params.get('files'))
@@ -218,6 +221,8 @@ def _work(channel, method, params):
             return work.abandon_running(rid)
         if method == 'work.applied':
             return work.applied(rid, params.get('files'))
+        if method == 'work.tweak':
+            return work.tweak(rid, _int(params.get('module')), params.get('text'))
     raise OutlineError('不支持的操作')
 
 

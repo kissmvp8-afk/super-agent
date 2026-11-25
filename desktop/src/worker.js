@@ -23,10 +23,10 @@ class Worker {
   // call(method, params): the backend (params carry the request's project folder); run: planner.run; workRoot: where work copies live;
   // secretOf(id); reuse(ids): the checked packages of reused modules (library.js); onEvent(kind, payload); askAgain(request, folder): the
   // native question when the approval ran out, which starts a new approval itself (true) or not (false); held(): the providers held back
-  // now (a Set or array of ids).
+  // now (a Set or array of ids); helpers(): [{provider, model}] the AIs that may take over a module the checks keep failing (出错先自救).
   constructor({ call, run, workRoot, secretOf, reuse = async () => [], onEvent = () => {}, askAgain = async () => false,
-    held = () => [], workspaceOptions = {} }) {
-    Object.assign(this, { call, run, workRoot, secretOf, reuse, onEvent, askAgain, held, workspaceOptions });
+    held = () => [], helpers = () => [], workspaceOptions = {} }) {
+    Object.assign(this, { call, run, workRoot, secretOf, reuse, onEvent, askAgain, held, helpers, workspaceOptions });
     this.actives = new Map();   // request -> {request, folder, controller, stopping, steps: Map(step -> {module, provider, kind}), done}
     this.wakers = new Set();    // loops waiting for any step anywhere to finish
   }
@@ -141,7 +141,7 @@ class Worker {
     const running = new Map();   // step -> its promise
     for (;;) {
       if (active.controller.signal.aborted && !running.size) return;
-      const step = await this.call('work.next', { folder, request, skip: this.skipped() });
+      const step = await this.call('work.next', { folder, request, skip: this.skipped(), helpers: this.helpers() || [] });
       this.onEvent('changed', { request, running: true, stopping: active.stopping });
       if (step.action === 'merge') {
         await this.merge(ws, active, step);

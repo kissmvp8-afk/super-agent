@@ -240,18 +240,35 @@ def _ending(start, end):
         '{"suggestions": [{"about": "涉及哪个模块或哪一部分", "problem": "问题是什么", "suggestion": "建议怎么改"}]}', end)
 
 
-def draft_prompt(request_text, folder, agents, candidates, offered=(), plan_role=None):
+MAX_PREFERENCES, PREFERENCE_TEXT = 12, 200
+
+
+def preferences_section(value):
+    """项目记忆: what the user liked in earlier projects (desktop/src/memory.js), as short lines; only a default below the request."""
+    if value is None:
+        return None
+    if type(value) is not list or len(value) > MAX_PREFERENCES:
+        raise OutlineError('列表里有一项格式不对')
+    lines = [_short(v, PREFERENCE_TEXT) for v in value]
+    if not lines:
+        return None
+    return ('用户以往项目里的偏好（软件记下的）。这次的需求没有提到的地方，按这些来，并写进 technical 或 notes；需求里说了不一样的，'
+            '以需求为准；和这次的需求无关的就不用管：\n' + '\n'.join('- ' + v for v in lines))
+
+
+def draft_prompt(request_text, folder, agents, candidates, offered=(), plan_role=None, preferences=None):
     return '\n\n'.join(filter(None, [
         '你是一个软件项目的规划助手。请把用户的需求拆成模块，写出一份大纲，给每个模块分配由哪个 AI、哪个模型来做，让用户确认后再开工。',
         '用户的需求：\n<<<需求\n%s\n需求>>>' % request_text.strip(),
         _files_section(folder),
         _context_section(agents, candidates, offered),
+        preferences_section(preferences),
         plan_role and _role_text(plan_role, '这次规划'),
         RULES,
         _ending(OUTLINE_START, OUTLINE_END)]))
 
 
-def revise_prompt(request_text, folder, outline, agents, candidates, note='', offered=(), plan_role=None):
+def revise_prompt(request_text, folder, outline, agents, candidates, note='', offered=(), plan_role=None, preferences=None):
     current = validate(outline)
     current.pop('roles', None)   # the roles are offered below; the AI refers to them by id only
     return '\n\n'.join(filter(None, [
@@ -263,6 +280,7 @@ def revise_prompt(request_text, folder, outline, agents, candidates, note='', of
         ('用户补充的话：\n%s' % note.strip()) if note and note.strip() else '用户没有补充别的话。',
         _files_section(folder),
         _context_section(agents, candidates, offered),
+        preferences_section(preferences),
         plan_role and _role_text(plan_role, '这次整理'),
         RULES,
         _ending(OUTLINE_START, OUTLINE_END)]))

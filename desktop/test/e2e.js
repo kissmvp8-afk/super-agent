@@ -105,7 +105,8 @@ function fakeCli(bin, name, version, log, work) {
       d=$(printf '%s\n' "$input" | sed -n 's/^这个模块的文件夹：\\(modules\\/[a-z0-9-]*\\)\\/$/\\1/p'); mkdir -p "$d"
       if [ "$n" = "2" ]; then i=0; while [ ! -f '${work}/go-2' ] && [ $i -lt 150 ]; do sleep 0.1; i=$((i+1)); done; fi
       echo "模块 $n 做好了" > "$d/index.txt"
-      if [ "$n" = "1" ]; then printf 'const password = "hunter2hunter2";\\n' > "$d/config.js"; fi
+      case "$input" in *已经交付给用户用了*) echo "照用户的话改了一处" >> "$d/index.txt" ;; esac
+      if [ "$n" = "1" ]; then printf 'const password = "hunter2hunter2";\\n' > "$d/config.js"; printf '<!doctype html><title>记账</title>\\n' > index.html; fi
       echo "claude reuse:$(ls .super-agent-reuse 2>/dev/null | tr '\\n' ',')" >> '${log}'
       case "$input" in *其他模块发来的消息*) echo "claude inbox:$n:$(printf '%s\n' "$input" | grep -c '^- 来自「')" >> '${log}' ;; esac
       msgs=''   # modules talk through the work ledger: module 1 tells module 3 once, module 2 asks the finished module 1 once
@@ -517,7 +518,7 @@ read answer
     assert.match(revised, /请按下面这些采纳的建议修改大纲：\n1\. 「模块 2：按月看总数」“页面要美观好用”没法检查 建议：改成“总数用大号字显示在最上面”\n2\. 「整体」没说数据存在哪里/);
     assert.match(revised, /另外：再加一个导出 Excel/);
     assert.ok(!revised.includes('金额不是数字时提示一下'), 'the one taken back is not sent');
-    assert.equal(await page.locator('.critique').count(), 0, 'a new version starts with no opinions');
+    assert.equal(await page.locator('.critique', { hasText: '金额填错了没有提示' }).count(), 0, 'a new version starts with no opinions (Codex may already be looking at it again)');
     // The planning AI made a role for this request: marked, with what it is for and where it works; it can be kept or not used.
     const grown = page.locator('.grown-role', { hasText: '账目核对员' });
     await grown.locator('.ai-made').waitFor();
@@ -753,7 +754,7 @@ read answer
     };
     assert.equal(await replay('plane-light', 'light'), 1, 'a new message flies');
     await replay('plane-dark', 'dark');
-    await page.emulateMedia({ colorScheme: 'light' });
+    await page.emulateMedia({ colorScheme: process.env.SUPER_AGENT_E2E_DARK ? 'dark' : 'light' });   // back to the scheme this run is in
     await designer.click();
     assert.equal(await page.locator('.message-plane').count(), 0, 'a redraw never replays a flight');
     if (await team.locator('.office-pop').count()) await designer.click();
@@ -779,17 +780,24 @@ read answer
     assert.match(shared, /gh argv: \[pr\] \[create\] \[--repo\] \[kissmvp8-afk\/Yu-Gong\]/);
     assert.ok(!shared.match(/gh argv:.*(hunter2|记一笔账)/), 'nothing the user or the AI wrote is on a command line');
     await page.getByRole('button', { name: '放进我的项目文件夹' }).click();
-    await page.getByText(/全部完成，已经放进你的项目文件夹（4 个文件）/).waitFor();
+    await page.getByText(/全部完成，已经放进你的项目文件夹（5 个文件）/).waitFor();
     // The summary for someone who does not read code: what each module does, how many files, and how to try it (the writing AI's words).
     const delivered = page.locator('#delivery');
-    await delivered.getByText('这次做好了什么').waitFor();
+    await delivered.getByText('做好了，可以用了').waitFor();
     await delivered.getByText('一个记录每天花销的小工具，能按月份看总数。').waitFor();
-    assert.equal(await delivered.locator('.delivery-list li').count(), 3);
-    await delivered.locator('.delivery-list li', { hasText: '记一笔账（含删除）' }).getByText('2 个文件').waitFor();
-    await delivered.locator('.delivery-tries li', { hasText: '「记一笔账（含删除）」打开页面看看' }).waitFor();
-    assert.equal(await delivered.getByRole('button', { name: '打开看看' }).count(), 0, 'no web page or README among these files');
+    // 做完能直接用: one button opens it; a file to double-click next time is in the project folder
+    await delivered.getByRole('button', { name: '打开网页' }).waitFor();
+    await delivered.getByText('以后不开这个软件，也可以双击项目文件夹里的「打开记账小工具.sh」。').waitFor();
+    // 花了多少: what each AI did for this request
+    await delivered.locator('.cost-list li', { hasText: 'Claude' }).getByText(/^写了 \d+ 次/).waitFor();
+    await delivered.locator('.cost-list li', { hasText: 'ChatGPT（Codex）' }).getByText(/检查了 \d+ 次/).waitFor();
     await delivered.scrollIntoViewIfNeeded();
     await shot('9-delivered.png');
+    await delivered.locator('.delivery-more summary').click();
+    assert.equal(await delivered.locator('.delivery-list li:not(.delivery-others)').count(), 3);
+    await delivered.locator('.delivery-list li', { hasText: '记一笔账（含删除）' }).getByText('2 个文件').waitFor();
+    await delivered.locator('.delivery-tries li', { hasText: '「记一笔账（含删除）」打开页面看看' }).waitFor();
+    await delivered.locator('.delivery-more summary').click();
     dialogs.push(...await app.evaluate(() => globalThis.__asked));
     // The fake usage endpoint says Claude has 8% of its week left: below half, so it is throttled and the user is told once (when
     // depends on the background quota refresh, so it is checked apart from the order of the others).
@@ -797,7 +805,7 @@ read answer
     assert.equal(throttled.length, 1, 'the quota throttle is announced once');
     assert.deepEqual(dialogs.filter(d => !throttled.includes(d)),
       ['按第 7 版大纲开工？', '把「记一笔账（含删除）」提交到公共模块库？', '把做好的东西放进「记账小工具」文件夹？']);
-    assert.deepEqual(listFiles(project), ['modules/excel-export/index.txt', 'modules/ledger-entry/config.js', 'modules/ledger-entry/index.txt',
+    assert.deepEqual(listFiles(project).filter(f => !f.startsWith('打开')), ['index.html', 'modules/excel-export/index.txt', 'modules/ledger-entry/config.js', 'modules/ledger-entry/index.txt',
       'modules/monthly-total/index.txt'], 'each module in its own folder');
     const runs = fs.readFileSync(plannerLog, 'utf8');
     assert.match(runs, /claude argv: \[--model\] \[sonnet\] \[--effort\] \[medium\] \[-p\] \[--permission-mode\] \[acceptEdits\]/, 'normal modules: Sonnet');
@@ -820,6 +828,28 @@ read answer
     assert.equal((runs.match(/角色「前端设计师」来做/g) || []).length, 2, 'only module 3 has the role, only for writing (written twice: the user sent it back once)');
     assert.ok(!runs.match(/claude cwd:.*记账小工具/), 'no AI ever ran in the project folder');
     assert.ok(!runs.match(/argv:.*记一笔账/), 'nothing from the outline is on a command line');
+    assert.match(fs.readFileSync(path.join(project, '打开记账小工具.sh'), 'utf8'), /xdg-open "index\.html"/);
+
+    // 8a. 说一句话就能改: one sentence after delivery; the app finds the module and the AI that wrote it, only that module is redone
+    const tweakInput = delivered.locator('.tweak input');
+    await tweakInput.fill('导出的表格再加一列备注');
+    const pickModule = delivered.locator('.tweak-who select');
+    await pickModule.waitFor();
+    assert.equal(await pickModule.inputValue(), '2', 'the sentence is about 导出 Excel');
+    await delivered.locator('.tweak-who', { hasText: '交给' }).getByText('Claude', { exact: true }).waitFor();
+    await shot('9b-tweak.png');
+    await delivered.getByRole('button', { name: '去改' }).click();
+    await page.getByText('✓ 改好了：“导出的表格再加一列备注”').waitFor({ timeout: 60000 });
+    await page.locator('#work-status .cost-list li').first().waitFor();
+    await shot('9c-tweaked.png');
+    await page.getByRole('button', { name: '放进我的项目文件夹' }).click();
+    await delivered.getByText('改好了，可以用了').waitFor();
+    assert.match(fs.readFileSync(path.join(project, 'modules', 'excel-export', 'index.txt'), 'utf8'), /照用户的话改了一处/);
+    const tweakRuns = fs.readFileSync(plannerLog, 'utf8').split('已经交付给用户用了');
+    assert.equal(tweakRuns.length, 2, 'one write for the sentence');
+    assert.match(tweakRuns[1], /导出的表格再加一列备注/);
+    assert.match(tweakRuns[0].slice(-3000), /这次只做模块 3：导出 Excel/, 'only module 3 was redone');
+    await delivered.locator('.delivery-more summary', { hasText: '后来改过 1 次' }).waitFor();
     await page.getByRole('button', { name: '← 返回对话' }).click();
     await page.locator('.message .plan button', { hasText: '已完成，已放进项目 ✓' }).waitFor();
 
@@ -829,10 +859,14 @@ read answer
       globalThis.__opened = [];
       shell.openPath = async target => { globalThis.__opened.push(target); return ''; };
     });
-    const later = '再加一个导出 PDF 的功能。';
+    const later = '再加一个导出 PDF 的功能，按钮用蓝色，手机上也要好用。';
     await page.locator('#input').fill(later);
     await page.getByRole('button', { name: '发送' }).click();
     await page.locator('.message .text', { hasText: later }).waitFor();
+    // 项目记忆: what the user likes is remembered for the next project, shown under the box, forgotten with one click
+    await page.locator('#memory-line .memory-chip', { hasText: '蓝色系' }).waitFor();
+    await page.locator('#memory-line .memory-chip', { hasText: '手机上也要好用' }).waitFor();
+    await shot('9d-memory.png');
     // The left panel folds away and comes back.
     if (width >= 1000) {
       await page.getByRole('button', { name: '项目：记账小工具' }).click();
@@ -862,7 +896,7 @@ read answer
     assert.equal(opened[0], project);
     assert.match(opened[1], /[\\/]work[\\/][0-9a-f]{24}[\\/]files$/);
     await finishedItem.getByRole('button', { name: '查看详情' }).click();
-    await page.getByText(/全部完成，已经放进你的项目文件夹（4 个文件）/).waitFor();
+    await page.getByText(/全部完成，已经放进你的项目文件夹（5 个文件）/).waitFor();
     await page.getByRole('button', { name: '← 返回对话' }).click();
     await page.locator('.message .plan button', { hasText: '已完成，已放进项目 ✓' }).waitFor();
 
@@ -883,6 +917,12 @@ read answer
 
     // 9. Usage: the drawer says how much the app used each AI; "查看额度" opens Claude's own program where it shows the quota.
     await page.getByRole('button', { name: /AI 助手/ }).click();
+    // Each card: its figure in the frame, one line of buttons (never squeezed into a column), the rest folded into 「详情」.
+    const cards = await page.evaluate(() => [...document.querySelectorAll('#helper-list .helper')].map(li => ({
+      face: getComputedStyle(li.querySelector(':scope > .helper-face') || li).position,
+      tall: [...li.querySelectorAll('.actions button')].filter(b => b.getBoundingClientRect().height > 48).map(b => b.textContent) })));
+    assert.ok(cards.length && cards.every(c => c.face === 'absolute' && c.tall.length === 0), JSON.stringify(cards));
+    await row('claude').locator('.helper-facts > summary').click();
     await row('claude').locator('.usage', { hasText: /软件用它：今天 \d+ 次 · 最近 7 天 \d+ 次/ }).waitFor();
     assert.match(await row('claude').locator('.usage').textContent(), /opus \d+ 次/);
     await shot('11-usage.png');
@@ -1001,14 +1041,14 @@ read answer
     assert.ok(locked.opened);
     assert.deepEqual(locked.api, [
       'adoptRole', 'applyWork', 'approveOutline', 'cancelPlanner', 'cancelUpdate', 'checkQuota', 'chooseProject', 'chooseProviders',
-      'clearUpdates', 'closeTerminal', 'continueWork', 'decide', 'detectProviders', 'dismissHabit', 'editOutline', 'exportRole',
-      'importTeam', 'input', 'keepRule', 'liftThrottle', 'listFinished', 'listProjects', 'listRequests', 'listUpdates', 'liveQuota',
-      'onPermitsChanged', 'onPhoneChanged', 'onPhoneRemote', 'onPlannerProgress', 'onTerminalData', 'onTerminalExit', 'onTerminalProgress',
+      'clearUpdates', 'closeTerminal', 'continueWork', 'decide', 'detectProviders', 'dismissHabit', 'editOutline', 'exportRole', 'forgetPreference',
+      'importTeam', 'input', 'keepRule', 'launchFinished', 'liftThrottle', 'listFinished', 'listProjects', 'listRequests', 'listUpdates', 'liveQuota',
+      'onLaunchChanged', 'onPermitsChanged', 'onPhoneChanged', 'onPhoneRemote', 'onPlannerProgress', 'onTerminalData', 'onTerminalExit', 'onTerminalProgress',
       'onUpdates', 'onWorkClosing', 'onWorkEvent', 'openFinished', 'openInEditor', 'openLink', 'openTerminal', 'outlineState',
       'permitsList', 'phoneDevices', 'phoneForget', 'phonePair', 'phoneRemote', 'phoneRemoteOpen', 'publicRoles', 'removeKey',
       'removeOldCopy', 'removeRole', 'removeRule', 'resize', 'restoreThrottle', 'retryModule', 'revokePermit', 'revokeRule', 'runPlanner',
       'saveKey', 'saveRole', 'setConnected', 'setCritics', 'setPlanRole', 'setRole', 'sharePrepare', 'shareRolePrepare', 'shareRoleUpload',
-      'shareUpload', 'startUpdates', 'state', 'status', 'stopAllWork', 'stopWork', 'submitRequest', 'switchProject', 'tryFinished',
+      'shareUpload', 'startUpdates', 'state', 'status', 'stopAllWork', 'stopLaunch', 'stopWork', 'submitRequest', 'switchProject', 'tryFinished', 'tweak',
       'viewCode', 'widenRule', 'workState']);
     // No call returns a key: the full state the page can see carries none.
     assert.ok(!JSON.stringify(await page.evaluate(() => window.superAgent.state())).includes('sk-e2e'));
@@ -1036,7 +1076,7 @@ read answer
 print(json.dumps([d.execute("SELECT group_concat(state) FROM work_modules").fetchone()[0], d.execute("SELECT count(*) FROM work_grants").fetchone()[0],
   d.execute("SELECT applied_files IS NOT NULL FROM work_plans").fetchone()[0], d.execute("SELECT count(*) FROM work_checks WHERE decided_by='user'").fetchone()[0]]))`,
     path.join(data, 'work.sqlite')]).toString();
-  assert.deepEqual(JSON.parse(worked), ['done,done,done', 1, 1, 2]);
+  assert.deepEqual(JSON.parse(worked), ['done,done,done', 2, 1, 2]);   // two grants: the work, then the one-sentence change
   const outlines = execFileSync('python3', ['-c', `import sqlite3,sys,json; d=sqlite3.connect(sys.argv[1]);
 print(json.dumps([d.execute("SELECT count(*) FROM outline_versions").fetchone()[0], d.execute("SELECT version FROM outline_approvals").fetchall()]))`,
     path.join(data, 'outlines.sqlite')]).toString();
@@ -1053,7 +1093,7 @@ print(json.dumps(d.execute("SELECT state,count(*) FROM command_intents GROUP BY 
   const keysFile = path.join(userData, 'keys.json');
   if (keyStored) assert.ok(!fs.readFileSync(keysFile, 'utf8').includes('sk-e2e'), 'the key is stored encrypted only');
   else assert.equal(fs.existsSync(keysFile), false);
-  assert.deepEqual(listFiles(project), ['modules/excel-export/index.txt', 'modules/ledger-entry/config.js', 'modules/ledger-entry/index.txt',
+  assert.deepEqual(listFiles(project).filter(f => !f.startsWith("打开")), ["index.html", 'modules/excel-export/index.txt', 'modules/ledger-entry/config.js', 'modules/ledger-entry/index.txt',
       'modules/monthly-total/index.txt'], 'each module in its own folder');
   assert.equal(settings.models, undefined);
   const runs = JSON.parse(fs.readFileSync(path.join(userData, 'usage.json'), 'utf8'));

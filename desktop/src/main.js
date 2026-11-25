@@ -31,6 +31,8 @@ const modelInfo = require('./model-info');
 const { PermitStore, KINDS: PERMIT_KINDS, LEARNABLE: PERMIT_LEARNABLE } = require('./permits');
 const { PhoneLink } = require('./phone');
 const { Tailnet, LOGIN_PREFIX: TAILSCALE_LOGIN } = require('./tailnet');
+const launch = require('./launch');
+const { Memory, PreferenceError } = require('./memory');
 const { execFile } = require('node:child_process');
 
 if (process.env.SUPER_AGENT_USER_DATA) app.setPath('userData', process.env.SUPER_AGENT_USER_DATA);   // tests and portable use
@@ -88,6 +90,9 @@ let usage = null;               // how much the app has used each AI (usage.js)
 let localLibrary = null;        // your module library, on this computer only (library.js)
 let catalog = null;             // the public module library, downloaded from GitHub and checked (library.js)
 let habitStore = null;        // the team's rules, grown from what the user keeps asking for (habits.js)
+let memory = null;              // 项目记忆: what the user likes, carried into the next project (memory.js)
+let launches = null;            // 做完能直接用: the projects opened from the delivery card (launch.js)
+let quotaStarts = null;         // 花了多少: each request's quota readings from when its work started ({file, data: {request: {at, readings}}})
 let roleStore = null;           // the user's own roles (custom-roles.js)
 const shareDrafts = new Map();  // "request/module" -> the desensitized package the user is looking at (share.js)
 const roleDrafts = new Map();   // role id -> the desensitized role the user is looking at before sharing it
@@ -119,6 +124,37 @@ function quotaLow(id) {
   for (const w of cached.result.windows) if (!worst || w.usedPercent > worst.usedPercent) worst = w;
   if (!worst || 100 - worst.usedPercent >= THROTTLE_BELOW) return null;
   return { left: 100 - worst.usedPercent, resetsAt: worst.resetsAt, label: worst.label };
+}
+
+// 出错先自救: the AIs that may take over a module whose checks keep failing, best writer first (connected, not held back).
+function rescueHelpers() {
+  if (!settings) return [];
+  const held = new Set(throttledProviders());
+  return providers.RANKING.write.filter(id => settings.available.includes(id) && ready(id) && !held.has(id))
+    .map(id => ({ provider: id, model: providers.modelFor(id, 'hard') }));
+}
+
+// 花了多少: the quota readings when a request's work first started (kept on this computer; compared with the readings at the end).
+function noteQuotaStart(request) {
+  if (!quotaStarts || quotaStarts.data[request]) return;
+  const entry = { at: Date.now(), readings: {} };
+  quotaStarts.data[request] = entry;
+  const ids = quota.LIVE.filter(id => settings.available.includes(id) && ready(id));
+  Promise.all(ids.map(id => readQuota(id).then(r => { if (r && r.status === 'ok') entry.readings[id] = r; }).catch(() => {})))
+    .then(() => {
+      const keep = Object.entries(quotaStarts.data).sort((a, b) => b[1].at - a[1].at).slice(0, 200);
+      quotaStarts.data = Object.fromEntries(keep);
+      try { fs.writeFileSync(quotaStarts.file, JSON.stringify(quotaStarts.data), { mode: 0o600 }); } catch { /* a convenience */ }
+    });
+}
+
+// 做完能直接用: how the delivered project opens, and the file to double-click next time (when the app wrote it).
+function openerOf(folder, request, files) {
+  const plan = launch.detect(folder, files);
+  if (plan.kind === 'none') return null;
+  const made = launch.launcherFor(folder, plan);
+  const launcher = made && fs.existsSync(path.join(folder, made.file)) ? made.file : null;
+  return { kind: plan.kind, words: plan.words, how: plan.how, file: plan.file || null, launcher, running: launches ? launches.view(request) : null };
 }
 
 // The providers held back now (worker.js asks before every step). Readings older than 5 minutes are refreshed in the background for the
@@ -232,6 +268,7 @@ function appState() {
     starters: customRoles.STARTERS.map(r => ({ ...r, mine: Boolean(roleStore && roleStore.list().some(x => x.id === r.id || x.name === r.name)) })),
     rules: habitStore ? [...habitStore.rules] : [],
     habit: habitStore ? habitStore.suggestion() : null,
+    preferences: memory ? memory.list() : [],
     teamGaps: teamGaps(),
     planningNow: [...planning.keys()].filter(k => !k.includes('\u0000') || k.includes('\u0000refine:')).map(k => k.split('\u0000')[0]),
   };
@@ -646,6 +683,7 @@ function registerActions() {
     if (!project) throw new Error('请先选择一个项目文件夹');
     if (typeof text !== 'string') throw new Error('请先写下你想做什么');
     const item = await requireBackend().request('request.submit', { folder: project.folder, text });
+    memory.noteRequest(text);
     tellPhone('requests', item.id);
     return item;
   });
@@ -719,13 +757,15 @@ function registerActions() {
     const key = kind === 'critique' ? request + '\u0000' + id : request;
     if (planning.has(key)) throw new Error(providers.provider(id).name + ' 正在挑毛病，请稍等');
     const lists = { agents: agents(), candidates: [], roles: offeredRoles(), rules: [...habitStore.rules] };
+    const preferences = kind === 'draft' || kind === 'revise' ? memory.forPlanning() : [];
     if (kind === 'revise' && typeof note === 'string') noteWishes(note, request);
     if (!lists.agents.length) throw new Error('请先在“AI 助手”里连接至少一个 AI');
     if (kind !== 'critique') {
       const item = (await backendCall('request.list', {})).find(r => r.id === request);
       lists.candidates = item ? await candidatesFor(item.text).catch(() => []) : [];
     }
-    const ask = await backendCall('outline.prompt', { request, kind, note: typeof note === 'string' ? note : '', plan_role: planRole, ...lists });
+    const ask = await backendCall('outline.prompt', { request, kind, note: typeof note === 'string' ? note : '', plan_role: planRole, ...lists,
+      ...(preferences.length ? { preferences } : {}) });
     const controller = new AbortController();
     planning.set(key, controller);
     try {
@@ -793,6 +833,7 @@ function registerActions() {
 
   async function begin(folder, request, permit) {
     await startUnder(folder, request, permit);
+    noteQuotaStart(request);
     worker.begin(folder, request);
     stayAwake();
   }
@@ -815,6 +856,7 @@ function registerActions() {
     const permit = await decide({ folder: project.folder, message, detail, covering: permits.covering(project.folder, request) });
     if (!permit) return { approved: false };
     const approval = await backendCall('outline.approve', { request, version: state.latest.version, digest: state.latest.digest });
+    memory.noteAnswers(state.latest.outline.questions);
     await begin(project.folder, request, permit);
     return { approved: true, approval };
   }
@@ -844,7 +886,9 @@ function registerActions() {
     const project = projectInfo();
     const permit = project ? permits.covering(project.folder, request) : null;
     return { ...state, live, others: worker.current().filter(a => a.request !== request).length,
-      permit: permit && { id: permit.id, kind: permit.kind, until: permit.until } };
+      permit: permit && { id: permit.id, kind: permit.kind, until: permit.until },
+      quotaStart: quotaStarts.data[request] ? quotaStarts.data[request].readings : {},
+      opener: state.applied && project ? openerOf(project.folder, request, state.applied_files) : null };
   });
 
   // Going on with an approved request. decide({ folder, message, detail }) is asked only when no approval covers it.
@@ -1411,6 +1455,9 @@ function registerActions() {
     }
     const result = await ws.apply(project.folder, path.join(app.getPath('userData'), 'backups', workKey(request)));
     await backendCall('work.applied', { request, files: result.files });
+    memory.noteProject(project.folder);
+    // 做完能直接用: a file to double-click next time, next to the project's own files
+    launch.writeLauncher(project.folder, launch.detect(project.folder, (await backendCall('work.state', { request })).applied_files));
     return { applied: true, files: result.files, backedUp: Boolean(result.backup), auto: !decision.ask,
       learned: learned ? PERMIT_LEARNABLE[learned.category] : null };
   });
@@ -1484,6 +1531,57 @@ function registerActions() {
     return true;
   });
 
+  // ---- 做完能直接用: open the delivered project for the user (launch.js) ---------------------------------------------------------
+  handle('finished:launch', async request => {
+    if (typeof request !== 'string') throw new Error('refused');
+    const project = projectInfo();
+    const state = project && await backendCall('work.state', { request });
+    if (!state || !state.applied) throw new Error('做好的东西还没放进项目文件夹');
+    return launches.open(request, project.folder, launch.detect(project.folder, state.applied_files));
+  });
+  handle('finished:launch-stop', async request => {
+    if (typeof request !== 'string') throw new Error('refused');
+    return launches.stop(request);
+  });
+
+  // ---- 说一句话就能改: one sentence after delivery goes to the AI that wrote that module (super_agent/local_work.py, tweak) --------
+  handle('work:tweak', async (request, module, text) => {
+    if (typeof request !== 'string' || !Number.isInteger(module) || typeof text !== 'string' || !text.trim()) throw new Error('refused');
+    const project = projectInfo();
+    if (!project) throw new Error('请先选择一个项目文件夹');
+    const state = await backendCall('work.state', { request });
+    if (!state || !state.applied) throw new Error('做好的东西放进项目文件夹以后，才能这样一句话改');
+    const m = state.modules[module];
+    if (!m || !m.done) throw new Error('找不到这个模块');
+    if (worker.busy(request)) throw new Error('这条需求正在做');
+    const who = m.rescuer || m.dispatch.write;
+    const name = providers.provider(who.provider).name;
+    if (!settings.available.includes(who.provider) || !ready(who.provider)) throw new Error(name + ' 现在没连上，请先在「AI 助手」里连上它');
+    let permit = permits.covering(project.folder, request);
+    if (!permit) {
+      const answer = await dialog.showMessageBox(window, {
+        type: 'question', buttons: ['改吧', '先不了'], defaultId: 0, cancelId: 1, noLink: true,
+        message: '让 ' + name + ' 改「' + m.name + '」？',
+        detail: '你说：“' + text.trim().slice(0, 200) + '”\n\n只改这个模块里和这句话有关的地方，别的不动；改好后照常检查一遍，'
+          + '再问你要不要放进项目文件夹。\n\n随时可以点“停下”。',
+      });
+      if (answer.response !== 0) return { started: false };
+      permit = permits.grant('request', project.folder, request);
+    }
+    await backendCall('work.tweak', { request, module, text });
+    habitStore.note(text, 'revise', request);
+    memory.noteRequest(text);
+    await begin(project.folder, request, permit);
+    return { started: true, who: name };
+  });
+
+  // ---- 项目记忆 (memory.js) -------------------------------------------------------------------------------------------------
+  handle('memory:forget', async text => {
+    if (typeof text !== 'string') throw new Error('refused');
+    try { memory.forget(text); } catch (error) { if (error instanceof PreferenceError) throw new Error(error.message); throw error; }
+    return appState();
+  });
+
   // Switch to a project folder chosen before (to open a finished request from the list).
   handle('project:switch', async folder => {
     if (!knownFolder(folder)) throw new Error('这个项目文件夹已经不在了');
@@ -1506,7 +1604,7 @@ async function saveAccepted(request, folder) {
       if (!m.done || !m.commit || localLibrary.find(request, m.index)) continue;
       // a module with its own folder: its files from the copy of the project to its last version (only its folder is kept); an older
       // module without one: what changed since the module before it (modules were done one after another then)
-      const from = outline.modules[m.index].folder || m.index === 0 ? ws.base().commit : state.modules[m.index - 1].commit;
+      const from = outline.modules[m.index].folder || m.index === 0 ? (ws.base().first || ws.base().commit) : state.modules[m.index - 1].commit;
       if (!from) continue;
       try {
         localLibrary.save(await library.packageFromModule(ws, from, m.commit, outline.modules[m.index]), { request, module: m.index });
@@ -1626,6 +1724,13 @@ app.whenReady().then(() => {
   localLibrary = new library.LocalLibrary(path.join(app.getPath('userData'), 'modules'));
   roleStore = new customRoles.RoleStore(path.join(app.getPath('userData'), 'custom-roles.json'));
   habitStore = new habits.HabitStore(path.join(app.getPath('userData'), 'habits.json'));
+  memory = new Memory(path.join(app.getPath('userData'), 'memory.json'));
+  quotaStarts = { file: path.join(app.getPath('userData'), 'quota-start.json'), data: {} };
+  try { quotaStarts.data = JSON.parse(fs.readFileSync(quotaStarts.file, 'utf8')) || {}; } catch { quotaStarts.data = {}; }
+  launches = new launch.Launches({
+    openUrl: url => shell.openExternal(url), openFile: file => shell.openPath(file),
+    onChange: (request, view) => send('launch:changed', { request, view }),
+  });
   // SUPER_AGENT_OFFLINE=1 (tests): the public library is never downloaded; only what is already cached is used.
   const offline = process.env.SUPER_AGENT_OFFLINE === '1' ? { fetch: async () => { throw new Error('offline'); } } : {};
   catalog = new library.PublicCatalog(path.join(app.getPath('userData'), 'catalog'), offline);
@@ -1637,6 +1742,7 @@ app.whenReady().then(() => {
     },
     run: runAI, workRoot: path.join(app.getPath('userData'), 'work'), secretOf, reuse: reusePackages,
     held: throttledProviders,
+    helpers: rescueHelpers,
     onEvent: (kind, payload) => {
       const active = worker.current(payload.request);
       const folder = active ? active.folder : projectInfo() && projectInfo().folder;
@@ -1668,6 +1774,7 @@ app.on('before-quit', event => {
   if (holdClose(event)) return;
   for (const controller of planning.values()) controller.abort();
   if (terminals) terminals.closeAll();
+  if (launches) launches.stopAll();
   if (tailnet) tailnet.stop();
   if (phone) phone.stop().catch(() => {});
   if (backend) backend.stop();

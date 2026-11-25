@@ -175,13 +175,64 @@ class LedgerTests(unittest.TestCase):
             self.ledger.finish('r1', write['step'], 'ok', output=result(), commit=COMMIT)
             check = self.begin()
             self.ledger.finish('r1', check['step'], 'ok', output=review('changes', ['保存后不会提示'], ('pass',)))
+        # 出错先自救: no other AI offered, so its own writer tries twice more with a different approach before the user is asked
+        for round_ in (4, 5):
+            write = self.begin()
+            self.assertEqual((write['action'], write['round'], write['provider']), ('write', round_, 'claude'))
+            self.assertIn('换一种思路', write['prompt'])
+            self.ledger.finish('r1', write['step'], 'ok', output=result(), commit=COMMIT)
+            check = self.begin()
+            self.ledger.finish('r1', check['step'], 'ok', output=review('changes', ['保存后不会提示'], ('pass',)))
         blocked = self.begin()
         self.assertEqual(blocked['action'], 'blocked')
-        self.assertIn('检查了 3 轮还有问题', blocked['reason'])
+        self.assertIn('换思路修了 2 次还是没通过', blocked['reason'])
         self.ledger.retry('r1', 0, note='提示用绿色')
         again = self.begin()
         self.assertEqual((again['action'], again['round']), ('write', 1))
         self.assertIn('用户补充：提示用绿色', again['prompt'])
+
+    def fail_three_rounds(self, helpers=()):
+        for _ in range(3):
+            write = self.ledger.next('r1', '做一个记账小工具', helpers=helpers, now=T0 + 1)
+            self.ledger.finish('r1', write['step'], 'ok', output=result(), commit=COMMIT, now=T0 + 2)
+            check = self.ledger.next('r1', '做一个记账小工具', helpers=helpers, now=T0 + 3)
+            self.ledger.finish('r1', check['step'], 'ok', output=review('changes', ['金额是负数时没提示'], ('pass',)), now=T0 + 4)
+
+    def test_another_ai_rescues_with_a_new_approach_and_then_asks_in_plain_words(self):
+        self.start()
+        helpers = [{'provider': 'claude', 'model': 'opus'}, {'provider': 'codex', 'model': None}, {'provider': 'antigravity', 'model': 'g'}]
+        self.fail_three_rounds(helpers)
+        # neither the writer (claude) nor the checker (codex): Antigravity takes it over, with the problems and a new approach
+        rescue = self.ledger.next('r1', '做一个记账小工具', helpers=helpers, now=T0 + 5)
+        self.assertEqual((rescue['action'], rescue['provider'], rescue['model'], rescue['round']), ('write', 'antigravity', 'g', 4))
+        self.assertIn('换一种思路', rescue['prompt'])
+        self.assertIn('金额是负数时没提示', rescue['prompt'])
+        self.ledger.finish('r1', rescue['step'], 'ok', commit=COMMIT, now=T0 + 6, output='%s\n%s\n%s' % (
+            local_work.RESULT_START, json.dumps({'summary': '换了校验写法', 'how_to_try': '输入 -5', 'question': '金额能不能是负数（比如退款）？'},
+                                                ensure_ascii=False), local_work.RESULT_END))
+        check = self.ledger.next('r1', '做一个记账小工具', helpers=helpers, now=T0 + 7)
+        self.assertEqual((check['action'], check['provider']), ('review', 'codex'))   # still checked by the checker, not the rescuer
+        self.ledger.finish('r1', check['step'], 'ok', output=review('changes', ['还是没提示'], ('pass',)), now=T0 + 8)
+        second = self.ledger.next('r1', '做一个记账小工具', helpers=helpers, now=T0 + 9)
+        self.assertEqual((second['action'], second['provider'], second['round']), ('write', 'antigravity', 5))
+        self.ledger.finish('r1', second['step'], 'ok', output=result(), commit=COMMIT, now=T0 + 10)
+        check = self.ledger.next('r1', '做一个记账小工具', helpers=helpers, now=T0 + 11)
+        self.ledger.finish('r1', check['step'], 'ok', output=review('changes', ['还是没提示'], ('pass',)), now=T0 + 12)
+        blocked = self.ledger.next('r1', '做一个记账小工具', helpers=helpers, now=T0 + 13)
+        self.assertEqual(blocked['action'], 'blocked')
+        self.assertIn('想问你：金额能不能是负数（比如退款）？', blocked['reason'])
+        module = self.ledger.state('r1', now=T0 + 13)['modules'][0]
+        self.assertEqual((module['rescues'], module['rescuer']['provider']), (2, 'antigravity'))
+
+    def test_a_rescuer_that_is_also_the_checker_is_checked_by_the_original_writer(self):
+        self.start()
+        helpers = [{'provider': 'claude', 'model': 'opus'}, {'provider': 'codex', 'model': 'gpt-x'}]
+        self.fail_three_rounds(helpers)
+        rescue = self.ledger.next('r1', '做一个记账小工具', helpers=helpers, now=T0 + 5)
+        self.assertEqual(rescue['provider'], 'codex')
+        self.ledger.finish('r1', rescue['step'], 'ok', output=result(), commit=COMMIT, now=T0 + 6)
+        check = self.ledger.next('r1', '做一个记账小工具', helpers=helpers, now=T0 + 7)
+        self.assertEqual((check['action'], check['provider'], check['model']), ('review', 'claude', 'sonnet'))
 
     def test_a_module_stays_in_its_own_folder(self):
         self.start()
@@ -252,6 +303,51 @@ class LedgerTests(unittest.TestCase):
         self.assertIsInstance(self.ledger.summary('r1')['applied_at'], float)
         with self.assertRaisesRegex(WorkError, '已经放进'):
             self.ledger.applied('r1', ['app.js'])
+
+    def deliver(self):
+        self.start()
+        self.finish_module(0)
+        self.finish_module(1, criteria=('pass', 'pass'))
+        self.ledger.decide('r1', 1, 2, True)
+        self.merge(1, T0 + 4)
+        self.assertEqual(self.begin(T0 + 5), {'action': 'finished'})
+        self.ledger.applied('r1', ['index.html', 'modules/monthly-total/sum.js'], now=T0 + 6)
+
+    def test_one_sentence_after_delivery_goes_to_that_modules_ai_and_is_delivered_again(self):
+        with self.assertRaisesRegex(WorkError, '放进项目文件夹以后'):
+            self.start()
+            self.ledger.tweak('r1', 1, '数字再大一点')
+        self.ledger.close()
+        self.ledger = WorkLedger(Path(self.dir.name) / 'other.sqlite')
+        self.deliver()
+        with self.assertRaisesRegex(WorkError, '一句话'):
+            self.ledger.tweak('r1', 1, '  ')
+        state = self.ledger.tweak('r1', 1, '总数的数字再大一点', now=T0 + 7)
+        self.assertEqual((state['finished'], state['applied']), (False, False))
+        self.assertEqual(state['tweaks'][0]['text'], '总数的数字再大一点')
+        self.assertEqual([m['state'] for m in state['modules']], ['done', 'waiting'])
+        self.ledger.start('r1', APPROVAL, OUTLINE, scope='request', now=T0 + 8)
+        write = self.begin(T0 + 9)
+        self.assertEqual((write['action'], write['module'], write['provider'], write['model'], write['round']), ('write', 1, 'claude', 'opus', 1))
+        self.assertIn('已经交付给用户用了', write['prompt'])
+        self.assertIn('总数的数字再大一点', write['prompt'])
+        self.ledger.finish('r1', write['step'], 'ok', output=result(), commit='d' * 40, now=T0 + 10)
+        check = self.begin(T0 + 11)
+        self.ledger.finish('r1', check['step'], 'ok', output=review(results=('pass', 'pass')), now=T0 + 12)
+        module = self.ledger.state('r1')['modules'][1]
+        self.assertEqual(module['state'], 'done')   # the user's acceptance before stands: no second acceptance for a tweak
+        self.assertIsNone(module['tweak'])
+        self.merge(1, T0 + 13)
+        self.assertEqual(self.begin(T0 + 14), {'action': 'finished'})
+        state = self.ledger.applied('r1', ['modules/monthly-total/sum.js', 'modules/monthly-total/style.css'], now=T0 + 15)
+        self.assertEqual(state['applied_files'], ['index.html', 'modules/monthly-total/sum.js', 'modules/monthly-total/style.css'])
+        self.assertEqual((state['tweaks'][0]['applied'], len(state['tweaks'][0]['files'])), (T0 + 15, 2))
+
+    def test_what_each_ai_spent_on_the_request(self):
+        self.deliver()
+        spent = {p['provider']: p for p in self.ledger.state('r1')['spent']}
+        self.assertEqual((spent['claude']['writes'], spent['claude']['reviews'], spent['claude']['models']), (2, 0, ['sonnet', 'opus']))
+        self.assertEqual((spent['codex']['writes'], spent['codex']['reviews']), (0, 2))
 
     def test_applying_before_everything_is_done_is_refused(self):
         self.start()
@@ -497,7 +593,8 @@ class ParallelTests(unittest.TestCase):
 
 class ParsingTests(unittest.TestCase):
     def test_reports_are_parsed_strictly(self):
-        self.assertEqual(parse_result(result('a', 'b')), {'summary': 'a', 'how_to_try': 'b', 'parts': [], 'waiting_for': [], 'messages': []})
+        self.assertEqual(parse_result(result('a', 'b')), {'summary': 'a', 'how_to_try': 'b', 'question': None, 'parts': [], 'waiting_for': [],
+                                                       'messages': []})
         for bad in ([{'to': 'x'}], [{'to': '../up', 'text': 'a'}], [{'to': 'x', 'text': 'a' * 301}],
                     [{'to': 'x', 'text': 'a'}] * (local_work.MAX_MESSAGES + 1), {'to': 'x', 'text': 'a'}):
             with self.assertRaisesRegex(WorkError, '消息'):
