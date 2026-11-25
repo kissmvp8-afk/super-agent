@@ -251,7 +251,8 @@ def validate(outline):
     (level normal, no reuse, not handed out, no technical details), so the canonical shape always has every field, except roles:
     a module's `roles` (which of the user's roles writes and checks it) and the outline's `roles` (a copy of every role used, so the
     approved outline fixes their wording) appear only when a role is used, and a role nobody uses is dropped."""
-    if type(outline) is not dict or set(outline) - {'goal', 'modules', 'questions', 'notes', 'technical', 'roles', 'rules'} or not {'goal', 'modules'} <= set(outline):
+    if type(outline) is not dict or set(outline) - {'goal', 'modules', 'questions', 'notes', 'technical', 'roles', 'rules', 'scale'} \
+            or not {'goal', 'modules'} <= set(outline):
         raise OutlineError('大纲必须有“目标”和“模块”，不能有别的内容')
     known = {r['id']: r for r in roles(outline.get('roles', []))}
     modules = outline['modules']
@@ -318,7 +319,60 @@ def validate(outline):
     kept = rules(outline.get('rules', []))
     if kept:   # left out when there are none, like roles, so older outlines keep their fingerprint
         result['rules'] = kept
+    size = scale(outline.get('scale'), folders)
+    if size:   # left out when the AI said nothing about it
+        result['scale'] = size
     return result
+
+
+# ---- how big a project is (docs/desktop-roles.md, "大项目分管设计") -------------------------------------------------------------
+# The planning AI says which of a few signals the request has, and how its modules group into areas (前端, 后端...). The app counts
+# them (more than BIG_MODULES modules is one more): two or more, with at least two areas, and the outline page suggests that each area
+# be designed in more detail by the AI that will write it. Only when the user agrees ("refined" lists the areas done since).
+SIGNALS = {'ui': '有界面', 'api': '有接口', 'db': '有数据库', 'sensitive': '涉及登录、付款或个人信息', 'existing': '改的是已有的大项目'}
+BIG_MODULES = 6
+MAX_AREAS, AREA_NAME = 4, 20
+
+
+def scale(value, folders=()):
+    """{signals: [...], areas: [{name, folders}], refined: [area name...]}, or {} when the AI said nothing."""
+    if value is None or value == {}:
+        return {}
+    if type(value) is not dict or not {'signals', 'areas'} <= set(value) <= {'signals', 'areas', 'refined'}:
+        raise OutlineError('项目大小写得不对')
+    signals = value['signals']
+    if type(signals) is not list or any(s not in SIGNALS for s in signals):
+        raise OutlineError('项目大小的信号写得不对')
+    areas, seen, names = value['areas'], set(), []
+    if type(areas) is not list or len(areas) > MAX_AREAS:
+        raise OutlineError('项目最多分 %d 个部分' % MAX_AREAS)
+    clean_areas = []
+    for area in areas:
+        if type(area) is not dict or set(area) != {'name', 'folders'} or type(area['folders']) is not list or not area['folders'] \
+                or any(f not in folders or f in seen for f in area['folders']):
+            raise OutlineError('项目的部分写得不对（每个模块最多属于一个部分）')
+        seen.update(area['folders'])
+        name = _text(area['name'], AREA_NAME, '部分的名称')
+        if name in names:
+            raise OutlineError('项目的部分重名了')
+        names.append(name)
+        clean_areas.append({'name': name, 'folders': list(area['folders'])})
+    refined = value.get('refined', [])
+    if type(refined) is not list or any(r not in names for r in refined) or len(set(refined)) != len(refined):
+        raise OutlineError('项目大小写得不对')
+    clean = {'signals': [s for s in SIGNALS if s in signals], 'areas': clean_areas}
+    if refined:
+        clean['refined'] = [n for n in names if n in refined]
+    return clean
+
+
+def scale_advice(outline):
+    """Why this project is big, in words (empty: not big enough to suggest designing each area in more detail)."""
+    size = outline.get('scale') or {}
+    reasons = [SIGNALS[s] for s in size.get('signals', [])]
+    if len(outline['modules']) > BIG_MODULES:
+        reasons.insert(0, '模块有 %d 个' % len(outline['modules']))
+    return reasons if len(reasons) >= 2 and len(size.get('areas', [])) >= 2 else []
 
 
 def rules(value):

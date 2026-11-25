@@ -217,7 +217,7 @@ function appState() {
     project: projectInfo(),
     providers: providers.PROVIDERS.map(p => ({
       id: p.id, name: p.name, vendor: p.vendor, account: p.account, method: p.method, vision: p.vision, note: p.note || null, needsNpm: providers.needsNpm(p.id),
-      chosen: available.includes(p.id), ready: ready(p.id),
+      chosen: available.includes(p.id), ready: ready(p.id), strengths: providers.strengths(p.id),
     })),
     roles: providers.ROLES.map(r => ({ id: r.id, name: r.name, provider: settings.roles[r.id] })),
     recommendation: providers.recommend(available),
@@ -230,6 +230,7 @@ function appState() {
     rules: habitStore ? [...habitStore.rules] : [],
     habit: habitStore ? habitStore.suggestion() : null,
     teamGaps: teamGaps(),
+    planningNow: [...planning.keys()].filter(k => !k.includes('\u0000') || k.includes('\u0000refine:')).map(k => k.split('\u0000')[0]),
   };
 }
 
@@ -665,9 +666,38 @@ function registerActions() {
       agents: agentsShown() };
   });
 
+  // A big project, after the user agreed (the outline page's suggestion): one area (前端, 后端...) designed in more detail by the AI that
+  // writes its first module. Several areas run side by side, each under its own key; each result is a new outline version.
+  async function refineArea(request, area) {
+    if (typeof area !== 'string' || !area || area.length > 20) throw new Error('refused');
+    if (planning.has(request)) throw new Error('这条需求正在规划中，请稍等');
+    const key = request + '\u0000refine:' + area;
+    if (planning.has(key)) throw new Error('「' + area + '」正在细化，请稍等');
+    const state = await backendCall('outline.state', { request });
+    const outline = state && state.latest && state.latest.outline;
+    const part = outline && outline.scale && outline.scale.areas.find(a => a.name === area);
+    const first = part && outline.modules.find(m => m.folder === part.folders[0]);
+    if (!first || !first.dispatch) throw new Error('这部分还没分配由谁来写');
+    let job = first.dispatch.write;
+    if (!agents().some(a => a.id === job.provider)) job = { provider: roleProvider('plan', '做规划'), model: null };   // not connected now
+    const ask = await backendCall('outline.prompt', { request, kind: 'refine', area });
+    const controller = new AbortController();
+    planning.set(key, controller);
+    try {
+      const result = await runAI(job.provider, ask.prompt, {
+        secret: secretOf(job.provider), signal: controller.signal, model: job.model,
+        onProgress: text => send('outline:progress', { request, text: String(text).slice(-4000) }),
+      });
+      return await backendCall('outline.store', { request, kind: 'refine', area, provider: job.provider, output: result.tail });
+    } finally {
+      planning.delete(key);
+    }
+  }
+
   // Planning runs one at a time per request; second opinions ("挑毛病") can be asked of several AIs at once, each under its own key.
   async function runOutline(request, kind, note, who) {
-    if (typeof request !== 'string' || !['draft', 'revise', 'critique'].includes(kind)) throw new Error('refused');
+    if (typeof request !== 'string' || !['draft', 'revise', 'critique', 'refine'].includes(kind)) throw new Error('refused');
+    if (kind === 'refine') return refineArea(request, who);
     const busy = planning.has(request) || [...planning.keys()].some(k => k.startsWith(request + '\u0000'));
     if (kind !== 'critique' && busy) throw new Error('这条需求正在规划中，请稍等');
     if (kind === 'critique' && planning.has(request)) throw new Error('这条需求正在规划中，请稍等');

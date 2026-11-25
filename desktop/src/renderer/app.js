@@ -717,7 +717,8 @@
   const roleAi = (r, step) => (r.parts && r.parts[step] && r.parts[step].ai) || r.ai || null;
   const roleTask = (r, step) => (r.parts && r.parts[step] && r.parts[step].task) || '';
   const extraOf = r => r.steps.find(s => STEP_HINTS[s]) || null;
-  const shortAi = job => (nameOf(job.provider) || job.provider).replace(/（.*）/, '');
+  // the short name people know: ChatGPT for ChatGPT（Codex）, Gemini for Antigravity（Gemini）
+  const shortAi = job => job.provider === 'antigravity' ? 'Gemini' : (nameOf(job.provider) || job.provider).replace(/（.*）/, '');
   const gapOf = (r, step) => (state.teamGaps || []).some(g => g.role === r.name && g.steps.includes(step));
   // The role's jobs, one line each: 做规划 · 设计前端 · Claude.
   function partList(r) {
@@ -859,51 +860,29 @@
     if (!state.project) return;
     const head = el('div', 'team-card-head');
     if (!roles.length && !rules.length) {   // nobody yet: say what happens anyway, and offer a few common roles to start from
-      ui.teamCard.classList.add('folded');
+      ui.teamCard.classList.remove('folded');
       head.append(el('span', 'team-card-title', '你的团队'),
-        el('span', 'note', '还没有自己的角色：每个模块用内置的写代码和检查，规划时 AI 会按需求自己加角色'),
+        el('span', 'note', '还没有自己的角色：用内置的规划、写代码和检查，规划时 AI 会按需求自己加角色'),
         link(startersOpen ? '收起' : '挑几个常用的', () => { startersOpen = !startersOpen; renderTeamCard(); }));
-      ui.teamCard.replaceChildren(head, ...(startersOpen ? [starterChips()] : []));
+      const { working, planning } = chatActivity();
+      ui.teamCard.replaceChildren(head, ...(startersOpen ? [starterChips()] : []), officeView('chat', officeRooms([], { working, planning }), working));
       return;
     }
     const fold = link(teamFolded ? '展开' : '收起', () => { teamFolded = !teamFolded; remember('team.folded', teamFolded); renderTeamCard(); });
     head.append(el('span', 'team-card-title', '你的团队'),
       el('span', 'note', teamFolded ? roles.map(r => r.name).concat(rules.length ? ['规矩 ' + rules.length + ' 条'] : []).join('、')
-        : '每个模块按这个顺序走，你的角色在对应的岗位上做事'),
+        : '先由一个 AI 写整份大纲，再让每个模块走同一条流水线'),
       fold, link('管理', () => openHelpers().then(() => ui.customStep.scrollIntoView({ block: 'start', behavior: 'smooth' }))));
     ui.teamCard.classList.toggle('folded', teamFolded);
     if (teamFolded) { ui.teamCard.replaceChildren(head); return; }
-    const flow = el('div', 'team-map');
-    FLOW.filter(step => !STEP_HINTS[step] || roles.some(r => r.steps.includes(step))).forEach((step, i) => {
-      if (i) flow.append(el('span', 'map-arrow', '→'));
-      const col = el('div', 'map-station' + (STEP_HINTS[step] ? ' extra' : ''));
-      col.dataset.step = step;
-      col.append(el('div', 'map-step', STEP_NAMES[step]));
-      const here = roles.filter(r => r.steps.includes(step) && (step !== 'plan' || state.planRole === r.id));
-      if (!here.length) {
-        const builtIn = el('div', 'member builtin');
-        builtIn.append(el('div', 'member-name', '内置'), el('div', 'member-duty', BUILT_IN[step]));
-        col.append(builtIn);
-      }
-      for (const r of here) {
-        const card = el('div', 'member');
-        card.dataset.role = r.id;
-        const job = roleAi(r, step), gap = gapOf(r, step);
-        const who = el('div', 'member-who' + (gap ? ' gap' : ''));
-        if (job) {
-          const face = el('span', 'part-face');
-          face.style.setProperty('--bird', AI_COLOURS[job.provider] || 'var(--muted)');
-          face.append(mascotPicture(job.provider) || birdPicture());
-          who.append(face);
-        }
-        who.append(document.createTextNode(!job ? (step === 'plan' ? '由做规划的 AI 照着做' : '做规划时分给合适的 AI')
-          : gap ? shortAi(job) + ' 还没连上，先自动安排' : shortAi(job) + ' 担任'));
-        card.append(el('div', 'member-name', r.name), el('div', 'member-duty', roleTask(r, step) || r.summary), who);
-        col.append(card);
-      }
-      flow.append(col);
-    });
-    const parts = [head, flow];
+    // The office: a room per job; the legend under it says, in two lines, who plans and how a module goes through the rooms.
+    const { working, planning } = chatActivity();
+    const rooms = officeRooms(roles, { working, planning });
+    const parts = [head, officeView('chat', rooms, working)];
+    const planner = rooms[0].planner;
+    parts.push(el('div', 'office-legend', '① ' + (planner ? planner.name : '做规划的 AI') + ' 写整份大纲（前端、后端都在里面），'
+      + (rooms[0].figures.length ? '会议桌旁的专家给它提要求；' : '') + '项目大时你同意后各部分再细化设计。'
+      + '② 大纲确认后，每个模块依次经过后面的房间；房间里的角色由规划 AI 按模块挑着用。点小人看它负责什么。'));
     for (const g of state.teamGaps || []) parts.push(el('div', 'team-gap', g.text));
     if (rules.length) {
       const list = el('div', 'team-rule-line');
@@ -911,6 +890,129 @@
       parts.push(list);
     }
     ui.teamCard.replaceChildren(...parts);
+  }
+
+  // What the AIs are doing now, in any request: the steps running (by job) and whether a request is being planned.
+  function chatActivity() {
+    const working = [];
+    for (const a of state.working || []) {
+      const item = requestsById.get(a.request);
+      for (const st of a.steps || []) working.push({ step: st.kind, provider: st.provider, key: a.request + ':' + st.module,
+        text: '正在' + (st.kind === 'write' ? '写' : '检查') + '模块 ' + (st.module + 1) + (item ? '（' + item.text.slice(0, 16) + '）' : '') });
+    }
+    return { working, planning: (state.planningNow || []).length > 0 };
+  }
+
+  // ---- the office (office.js) -----------------------------------------------------------------------------------------------------
+  // Each room is an office with its own name; the job it is for goes beside the name.
+  const ROOM_NAMES = { plan: '规划室', write: '开发室', act: '补充工坊', review: '检查室', check: '复查室' };
+  // Who does a job by default: the AI set for planning, writing or checking; the extra jobs (补充, 复查) go to another AI than the one
+  // that writes (a second pair of eyes), the checking AI when it is another, else any other connected one.
+  const setAi = id => { const r = (state.roles || []).find(x => x.id === id); return r && r.provider ? r.provider : null; };
+  const defaultAi = step => {
+    if (step !== 'act' && step !== 'check') return setAi({ plan: 'plan', write: 'write', review: 'review' }[step]);
+    const writer = setAi('write'), checker = setAi('review');
+    if (checker && checker !== writer) return checker;
+    const other = state.providers.find(p => p.chosen && p.ready && p.id !== writer);
+    return other ? other.id : writer || checker;
+  };
+  const strengthsOf = id => ((state.providers || []).find(p => p.id === id) || {}).strengths || '';
+  // The rooms of the user's team: the planning room (the experts, the planning AI) and a room for each job that has someone in it.
+  // activity: {working: [{step, provider, role?, text}], planning, marks: [{step, role?, provider, state, text}]}
+  function officeRooms(roles, activity = {}) {
+    const planRole = roles.find(r => r.id === state.planRole && r.steps.includes('plan'));
+    const planFixed = planRole && roleAi(planRole, 'plan') && !gapOf(planRole, 'plan') ? roleAi(planRole, 'plan').provider : null;
+    const plannerId = planFixed || defaultAi('plan');
+    const rooms = [{ step: 'plan', name: ROOM_NAMES.plan, job: '做规划', walking: Boolean(activity.planning),
+      figures: roles.filter(r => r.steps.includes('plan')).map(r => ({ key: r.id + ':plan', kind: 'person', name: r.name,
+        duty: roleTask(r, 'plan') || r.summary, who: r.id === state.planRole ? '规划时给规划 AI 提要求' : '在团队里，现在规划时没用它' })),
+      planner: plannerId ? { key: 'planner', kind: 'ai', provider: plannerId, name: shortAi({ provider: plannerId }),
+        colour: AI_COLOURS[plannerId], duty: '写整份大纲：拆模块（前端、后端都在里面）、定验收标准、给每个模块派 AI 和角色',
+        who: shortAi({ provider: plannerId }) + ' 担任' + (planRole ? '，照「' + planRole.name + '」的要求' : ''),
+        state: activity.planning ? 'working' : null, recent: activity.planning ? '正在写大纲，边写边想要问你的问题' : '' } : null }];
+    for (const step of FLOW.filter(x => x !== 'plan' && (!STEP_HINTS[x] || roles.some(r => r.steps.includes(x))))) {
+      // the experts (roles) sit at desks; the room's AIs are drawn once each, however many experts they work for
+      const here = roles.filter(r => r.steps.includes(step)).map(r => {
+        const fixed = roleAi(r, step), gap = gapOf(r, step), provider = (fixed && !gap ? fixed.provider : null) || defaultAi(step);
+        return { key: r.id + ':' + step, kind: 'person', provider, role: r.name, name: r.name,
+          duty: roleTask(r, step) || r.summary,
+          who: fixed ? (gap ? shortAi(fixed) + ' 还没连上，先由 ' + shortAi({ provider }) + ' 做' : shortAi(fixed) + ' 担任')
+            : '规划时分给合适的 AI' + (provider ? '（平时是 ' + shortAi({ provider }) + '）' : '') };
+      });
+      const providers = [...new Set(here.map(f => f.provider).filter(Boolean))];
+      if (!providers.length && defaultAi(step)) providers.push(defaultAi(step));
+      const ais = providers.map(provider => {
+        const mine = here.filter(f => f.provider === provider);
+        return { key: step + ':' + provider, kind: 'ai', provider, name: shortAi({ provider }), colour: AI_COLOURS[provider],
+          duty: mine.length ? '在' + ROOM_NAMES[step] + '按' + mine.map(f => '「' + f.name + '」').join('、') + '的要求' + STEP_NAMES[step]
+            : '按内置要求' + STEP_NAMES[step] + '：' + (BUILT_IN[step] || ''),
+          who: shortAi({ provider }) + (mine.length ? ' 担任' : ' 担任（可以按模块换）')
+            + ((step === 'act' || step === 'check') && provider !== defaultAi('write') ? '；和写代码的不是同一家，换一双眼睛' : '') };
+      });
+      rooms.push({ step, name: ROOM_NAMES[step], job: STEP_NAMES[step], extra: Boolean(STEP_HINTS[step]), figures: here, ais });
+    }
+    // what is happening, drawn on the figures: the one doing it types; waiting for the user, a "!"; sent back, a red card
+    // the state goes on the room's AI (it does the work); what happened is also noted on the expert it worked for
+    const note = (f, text) => { f.recent = (f.recent ? f.recent.split('；') : []).concat(text).slice(-3).join('；'); };   // the last three things
+    const place = (mark, state) => {   // a "!" or red card also remembers its module, so a click can open it
+      const room = rooms.find(r => r.step === mark.step);
+      if (!room || room.step === 'plan') return;
+      const ai = room.ais.find(x => x.provider === mark.provider) || room.ais[0];
+      const expert = mark.role && room.figures.find(x => x.role === mark.role);
+      if (expert) note(expert, mark.text);
+      if (!ai) return;
+      if (state && (!ai.state || state === 'working' || (state === 'alert' && ai.state === 'red'))) {
+        ai.state = state;
+        if (mark.module !== undefined && state !== 'working') ai.module = mark.module;
+      }
+      note(ai, mark.text);
+    };
+    for (const m of activity.marks || []) place(m, m.state);
+    for (const w of activity.working || []) place(w, 'working');
+    return rooms;
+  }
+
+  // One office per place (the conversation, a request's page), kept while nothing changed, so a redraw never restarts what moves;
+  // a module that went on to another room sends a paper plane there.
+  const offices = new Map();   // place -> {key, node, picked, at: Map(module key -> room)}
+  // hooks (a request's page): pick(figure or null) after a click, more(figure) the popover's extra lines.
+  function officeView(place, rooms, moving, hooks = {}) {
+    const seen = offices.get(place) || { key: '', node: null, picked: null, at: new Map() };
+    const key = JSON.stringify([rooms, seen.picked, hooks.key || '']);
+    const everyone = r => r.figures.concat(r.ais || [], r.planner ? [r.planner] : []);
+    const redraw = () => { seen.key = ''; place === 'chat' ? renderTeamCard() : renderWorkTeam(); };
+    if (seen.key !== key || !seen.node) {
+      const wrap = el('div', 'office-wrap');
+      wrap.append(window.Office.render({ rooms, picked: seen.picked, picture: mascotPicture,
+        onPick: k => {
+          seen.picked = seen.picked === k ? null : k;
+          if (hooks.pick) hooks.pick(seen.picked && rooms.flatMap(everyone).find(x => x.key === seen.picked) || null);
+          redraw();
+        } }));
+      const f = seen.picked && rooms.flatMap(everyone).find(x => x.key === seen.picked);
+      if (f) {
+        const pop = el('div', 'office-pop');
+        const head = el('div', 'office-pop-head');
+        const where = rooms.find(r => everyone(r).includes(f)) || {};
+        head.append(el('span', 'name', f.name), el('span', 'note', (where.name || '') + (where.job ? ' · ' + where.job : '')),
+          link('关上', () => { seen.picked = null; if (hooks.pick) hooks.pick(null); redraw(); }));
+        pop.append(head, el('div', 'member-duty', '负责：' + (f.duty || '')), el('div', 'note', '由谁来做：' + (f.who || '')),
+          ...(f.kind === 'ai' && strengthsOf(f.provider) ? [el('div', 'note office-pop-strengths', '擅长：' + strengthsOf(f.provider))] : []),
+          el('div', 'note', '最近：' + (f.recent || '没在做事')), ...(hooks.more ? hooks.more(f) : []));
+        wrap.append(pop);
+      } else if (seen.picked) { seen.picked = null; if (hooks.pick) hooks.pick(null); }
+      seen.node = wrap;
+      seen.key = key;
+    }
+    const next = new Map((moving || []).map(m => [m.key, m.step]));
+    const office = seen.node.querySelector('.office');
+    for (const [k, step] of next) {
+      const before = seen.at.get(k);
+      if (before && before !== step) requestAnimationFrame(() => window.Office.fly(office, before, step));
+    }
+    seen.at = next;
+    offices.set(place, seen);
+    return seen.node;
   }
 
   // A few common roles to start from: one click adds one to the team (it is then the user's own to change).
@@ -967,9 +1069,9 @@
     }
   }
 
-  // A request's page: which job each module goes through, who does it (role or built-in, and which AI), how many times it was
-  // called and how the last call went. A click on a role lights up the modules it works in.
-  let teamFocus = null;   // a role name
+  // A request's page: the office of this request's team, with what is happening in it. The tree (renderTree) shows the progress.
+  let teamFocus = null;   // a role name: the expert open in the office
+  let litModules = null;   // the modules that role works in, lit on the tree
   function renderWorkTeam() {
     const w = workState;
     const outlineRoles = (outlineState && outlineState.latest && outlineState.latest.outline && outlineState.latest.outline.roles) || [];
@@ -997,76 +1099,59 @@
       return { m, jobs };
     });
     if (teamFocus && !used.has(teamFocus)) teamFocus = null;
+    litModules = teamFocus ? used.get(teamFocus).modules : null;
     const head = el('div', 'work-team-head');
-    head.append(el('div', 'tag', '团队分工'), el('span', 'note', used.size ? '点一个角色，看它在哪些模块里做事' : '这次没有用你的角色，每个模块用内置的要求'));
-    const legend = el('div', 'team-legend');
-    for (const [name, info] of used) {
-      const copy = outlineRoles.find(r => r.name === name) || (state.customRoles || []).find(r => r.name === name);
-      const made = copy && !(state.customRoles || []).some(x => x.id === copy.id || x.name === copy.name);
-      const chip = el('button', 'role-chip' + (teamFocus === name ? ' open' : ''), name);
-      chip.type = 'button';
-      chip.dataset.role = name;
-      if (made) chip.append(el('span', 'ai-made', 'AI 建'));
-      chip.setAttribute('aria-pressed', String(teamFocus === name));
-      chip.append(el('span', 'chip-mark-plain', info.modules.size + ' 个模块 · 调用 ' + info.calls + ' 次'));
-      if (copy) chip.title = copy.summary;
-      chip.addEventListener('click', () => { teamFocus = teamFocus === name ? null : name; renderWorkTeam(); });
-      legend.append(chip);
-    }
-    const focus = teamFocus && (outlineRoles.find(r => r.name === teamFocus) || (state.customRoles || []).find(r => r.name === teamFocus));
-    // A grid: one row per module, one column per job any module has, in the order a module goes through them.
-    const columns = FLOW.filter(step => step !== 'plan' && rows.some(r => r.jobs.some(j => j.step === step)));
-    const grid = el('div', 'work-team-grid' + (teamFocus ? ' focusing' : ''));
-    grid.style.setProperty('--cols', String(columns.length));
-    grid.append(el('div', 'grid-corner'), ...columns.map((step, i) => el('div', 'grid-step' + (STEP_HINTS[step] ? ' extra' : ''),
-      (i ? '→ ' : '') + STEP_NAMES[step])));
+    head.append(el('div', 'tag', '团队分工'), el('span', 'note', used.size ? '点一个人，看它负责什么；它做事的模块会在进度树上亮起来' : '这次没有用你的角色，每个模块用内置的要求'));
+    // The same office as in the conversation, with this request's team and what is happening in it.
+    const working = [], marks = [];
     for (const { m, jobs } of rows) {
-      const lit = teamFocus && jobs.some(j => j.role === teamFocus);
-      const label = el('button', 'team-row-name' + (lit ? ' lit' : ''), '模块 ' + (m.index + 1) + ' ' + m.name);
-      label.type = 'button';
-      const talk = (w.messages || []).filter(x => x.from === m.index || x.to === m.index).length;
-      if (talk) label.append(el('span', 'talk-count', '✉ ' + talk));
-      label.dataset.index = String(m.index);
-      label.addEventListener('click', () => { selected = m.index; userChose = true; renderDetail(); ui.detail.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); });
-      grid.append(label);
-      for (const step of columns) {
-        const cell = el('div', 'team-cell' + (lit ? ' lit' : ''));
-        cell.dataset.index = String(m.index);
-        cell.dataset.step = step;
-        const here = jobs.filter(j => j.step === step);
-        if (!here.length) cell.append(el('span', 'team-none', '—'));
-        for (const j of here) {
-          const box = el('div', 'team-job' + (j.role ? ' has-role' : '') + (j.running ? ' running' : '') + (teamFocus && j.role === teamFocus ? ' lit' : ''));
-          box.style.setProperty('--bird', AI_COLOURS[j.job.provider] || 'var(--muted)');
-          box.title = STEP_NAMES[step] + '：' + (j.role ? '角色「' + j.role + '」' : '内置要求') + '，' + nameOf(j.job.provider) + ' · ' + modelLabel(j.job.provider, j.job.model);
-          const face = el('span', 'team-face');
-          face.append(mascotPicture(j.job.provider) || birdPicture());
-          const words = el('div', 'team-job-words');
-          const copy = j.role && (outlineRoles.find(r => r.name === j.role) || (state.customRoles || []).find(r => r.name === j.role));
-          const task = copy ? roleTask(copy, step) : '';
-          words.append(el('div', 'team-job-what', (j.role || '内置') + (task ? ' · ' + task : '')),
-            el('div', 'team-job-who', (nameOf(j.job.provider) || j.job.provider).replace(/（.*）/, '') + ' · ' + modelLabel(j.job.provider, j.job.model).split(' · ')[0]),
-            el('div', 'team-job-calls', j.running ? '正在做……' : j.calls ? j.calls + ' 次 · ' + stepOutcome(j.last) : '还没轮到'));
-          box.append(face, words);
-          cell.append(box);
+      const label = '模块 ' + (m.index + 1) + '「' + m.name + '」';
+      for (const j of jobs.filter(x => x.running)) working.push({ step: j.step, role: j.role, provider: j.job.provider, key: 'm' + m.index, module: m.index, text: '正在做' + label });
+      const check = jobs.filter(x => x.step === 'review' || x.step === 'check').reverse().find(x => x.calls);
+      const writer = jobs.find(x => x.step === 'write');
+      if (m.state === 'accepting' && check) marks.push({ step: check.step, role: check.role, provider: check.job.provider, module: m.index, state: 'alert', text: label + '检查完了，等你验收' });
+      else if (m.state === 'failed' && writer) marks.push({ step: 'write', role: writer.role, provider: writer.job.provider, module: m.index, state: 'alert', text: label + '没做成，需要你看一下' });
+      else if (!m.done && check && check.last && check.last.outcome === 'changes') marks.push({ step: check.step, role: check.role, provider: check.job.provider, module: m.index, state: 'red', text: label + '检查没过，退回重写' });
+      for (const j of jobs.filter(x => x.calls && !x.running)) marks.push({ step: j.step, role: j.role, provider: j.job.provider, state: null, text: label + ' ' + stepOutcome(j.last) });
+    }
+    const team = outlineRoles.filter(r => used.has(r.name));
+    // The office says who does what; the tree says how far each module is. A click on an expert lights its modules on the tree;
+    // a click on one with a "!" or a red card opens the module it is about.
+    const roleOf = name => outlineRoles.find(r => r.name === name) || (state.customRoles || []).find(r => r.name === name);
+    const hooks = {
+      key: (teamFocus || '') + '|' + (state.customRoles || []).map(r => r.name).join(','),   // a kept role redraws the popover
+      pick: f => {
+        teamFocus = f && f.role && used.has(f.role) ? f.role : null;
+        litModules = teamFocus ? used.get(teamFocus).modules : null;
+        if (f && (f.state === 'alert' || f.state === 'red') && f.module !== undefined && workState.modules[f.module]) {
+          selected = f.module;
+          userChose = true;
+          renderDetail();
+          requestAnimationFrame(() => ui.detail.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
         }
-        grid.append(cell);
-      }
-    }
-    const parts = [head];
-    if (used.size) parts.push(legend);
-    if (focus) {
-      const duty = el('div', 'team-focus-duty', '「' + focus.name + '」的职责：' + focus.summary);
-      if (!(state.customRoles || []).some(x => x.id === focus.id || x.name === focus.name)) {
-        duty.append(document.createTextNode('　这是规划 AI 为这次需求建的。'), link('留在团队', () => keepGrown(focus)));
-      }
-      parts.push(duty);
-    }
-    parts.push(grid);
+        renderTree();
+      },
+      more: f => {
+        const lines = [];
+        const info = f.role && used.get(f.role);
+        if (info) {
+          lines.push(el('div', 'note office-pop-modules', '这次在 ' + [...info.modules].sort((x, y) => x - y).map(i => '模块 ' + (i + 1)).join('、')
+            + ' 里做事，调用 ' + info.calls + ' 次（进度树上已经亮起来）'));
+          const copy = roleOf(f.role);
+          if (copy && !(state.customRoles || []).some(x => x.id === copy.id || x.name === copy.name)) {
+            const made = el('div', 'note team-focus-duty', '这是规划 AI 为这次需求建的。');
+            made.append(link('留在团队', () => keepGrown(copy)));
+            lines.push(made);
+          }
+        }
+        if ((f.state === 'alert' || f.state === 'red') && f.module !== undefined) lines.push(el('div', 'note', '已经在下面打开了模块 ' + (f.module + 1)));
+        return lines;
+      },
+    };
+    const parts = [head, officeView('work', officeRooms(team, { working, marks }), working, hooks)];
     if ((w.messages || []).length) parts.push(messageList(w.messages, null));
     show(ui.workTeam, true);
     ui.workTeam.replaceChildren(...parts);
-    flyNewMessages(w);
   }
 
   // Who told whom what (super_agent/local_work.py, work_messages): each message goes through the work ledger, which checks it, keeps
@@ -1102,51 +1187,49 @@
     return box;
   }
 
-  // A new message flies as a paper plane from the module that wrote it to the module that gets it (in the team grid), and lands
-  // with a small nod of the recipient's ✉; its line in the list arrives right after. What was already there when the page opened
-  // never flies. The messages already seen are kept on the card itself (data-seen = "request:1,2,..."), so a redraw never replays
-  // a flight. Nothing flies when the system asks for less motion.
+  // A new message flies as a paper plane (the office's own, office.js) on the progress tree, from the module that wrote it to the
+  // module that gets it, and lands with a small nod of the recipient's ✉; its line in the list under the office arrives right after.
+  // What was already there when the page opened never flies. The messages already seen are kept on the tree itself (data-seen =
+  // "request:1,2,..."), so a redraw never replays a flight. Nothing flies with the tree folded away or with "reduce motion".
   const FLIGHT_MS = 720;
-  function flyNewMessages(w) {
-    const card = ui.workTeam;
+  function flyNewMessages(w, request) {
+    const tree = ui.tree;
     const messages = w.messages || [];
-    const [owner, list] = (card.dataset.seen || '').split(':');
-    const seen = new Set(owner === String(current && current.id) && list ? list.split(',').map(Number) : []);
-    const fresh = owner === String(current && current.id) ? messages.filter(x => !seen.has(x.number)) : [];
-    card.dataset.seen = (current && current.id) + ':' + messages.map(x => x.number).join(',');
-    if (!fresh.length || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    const box = card.getBoundingClientRect();
+    const [owner, list] = (tree.dataset.seen || '').split(':');
+    const same = owner === String(request);
+    const seen = new Set(same && list ? list.split(',').map(Number) : []);
+    const fresh = same ? messages.filter(x => !seen.has(x.number)) : [];
+    tree.dataset.seen = request + ':' + messages.map(x => x.number).join(',');
+    if (!fresh.length || window.matchMedia('(prefers-reduced-motion: reduce)').matches || !rightOpen || !ui.tree.getClientRects().length) return;
     fresh.slice(-3).forEach((x, n) => {
-      const from = card.querySelector('.work-team-grid .team-row-name[data-index="' + x.from + '"]');
-      const to = card.querySelector('.work-team-grid .team-row-name[data-index="' + x.to + '"]');
-      const item = card.querySelector('.talk-item[data-id="' + x.number + '"]');
+      const mark = i => tree.querySelector('.branch[data-index="' + i + '"] .talk-count');
+      const from = mark(x.from), to = mark(x.to);
+      const item = document.querySelector('#work-team .talk-item[data-id="' + x.number + '"]');
       const delay = n * 160;
       if (item) item.style.animationDelay = (delay + FLIGHT_MS - 120) + 'ms';
       if (!from || !to) return;
-      // from the sender's ✉ to the recipient's ✉
-      const a = (from.querySelector('.talk-count') || from).getBoundingClientRect(), b = (to.querySelector('.talk-count') || to).getBoundingClientRect();
-      const start = { x: a.left - box.left + a.width / 2, y: a.top - box.top + a.height / 2 };
-      const end = { x: b.left - box.left + b.width / 2, y: b.top - box.top + b.height / 2 };
-      // a gentle arc out into the grid and back: the further apart, the wider
-      const bend = 48 + Math.abs(end.y - start.y) * 0.35;
+      const a = from.getBoundingClientRect(), b = to.getBoundingClientRect();
+      const start = { x: a.left + a.width / 2, y: a.top + a.height / 2 };
+      const end = { x: b.left + b.width / 2, y: b.top + b.height / 2 };
+      // a gentle arc out over the tree (to the left, where the branches are) and back: the further apart, the wider
+      const bend = -(40 + Math.abs(end.y - start.y) * 0.35);
       const ctrl = { x: (start.x + end.x) / 2 + bend, y: (start.y + end.y) / 2 };
       const at = t => ({ x: (1 - t) ** 2 * start.x + 2 * (1 - t) * t * ctrl.x + t * t * end.x,
         y: (1 - t) ** 2 * start.y + 2 * (1 - t) * t * ctrl.y + t * t * end.y });
       const frames = [];
       for (let i = 0; i <= 16; i++) {
-        const t = i / 16, p = at(t), q = at(Math.min(1, t + 0.02)), r = at(Math.max(0, t - 0.02));
-        const angle = Math.atan2(q.y - r.y, q.x - r.x) * 180 / Math.PI + 43;   // the drawing's nose points up and to the right
-        frames.push({ offset: t, transform: 'translate(' + p.x.toFixed(1) + 'px,' + p.y.toFixed(1) + 'px) rotate(' + angle.toFixed(1) + 'deg) scale(' +
+        const t = i / 16, p = at(t);   // not turned: a pixel drawing stays crisp only upright (like the office's own planes)
+        frames.push({ offset: t, transform: 'translate(' + p.x.toFixed(1) + 'px,' + p.y.toFixed(1) + 'px) scale(' +
           (t < 0.15 ? 0.6 + t / 0.15 * 0.4 : t > 0.85 ? 1 - (t - 0.85) / 0.15 * 0.35 : 1) + ')', opacity: t < 0.08 ? t / 0.08 : t > 0.88 ? (1 - t) / 0.12 : 1 });
       }
-      const plane = el('span', 'paper-plane');
-      plane.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 9.2 18 2.5 12.4 17.5 9.6 11.2Z"/><path class="fold" d="M18 2.5 9.6 11.2"/></svg>';
-      card.append(plane);
+      const plane = window.Office.plane();
+      plane.classList.add('message-plane');
+      document.body.append(plane);
       const flight = plane.animate(frames, { duration: FLIGHT_MS, delay, easing: 'cubic-bezier(.45, .05, .35, 1)', fill: 'both' });
       flight.finished.then(() => {
         plane.remove();
-        const target = card.querySelector('.work-team-grid .team-row-name[data-index="' + x.to + '"] .talk-count');
-        if (target) target.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.25)', color: 'var(--accent)' }, { transform: 'scale(1)' }],
+        const target = mark(x.to);
+        if (target) target.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.3)', color: 'var(--accent)' }, { transform: 'scale(1)' }],
           { duration: 360, easing: 'cubic-bezier(.16, 1, .3, 1)' });
       }, () => plane.remove());
     });
@@ -1832,6 +1915,15 @@
     const approved = Boolean(s.approval);
     const plannerName = nameOf(s.planner) || '负责规划的 AI';
     show(ui.outlineRunning, s.running);
+    // While planning: the planning room, its AI walking round the experts' table (still with "reduce motion").
+    const scene = ui.outlineRunning.querySelector('.office-wrap');
+    const planningNow = s.running && /规划|整理|细化/.test(ui.outlineRunningText.textContent);
+    if (planningNow && !scene) {
+      const room = officeRooms(state.customRoles || [], { planning: true })[0];
+      const wrap = el('div', 'office-wrap running-office');
+      wrap.append(window.Office.render({ rooms: [room], picked: null, picture: mascotPicture, onPick: () => {} }));
+      ui.outlineRunning.append(wrap);
+    } else if (!planningNow && scene) scene.remove();
     show(ui.outlineEmpty, !latest && !s.running);
     ui.outlineEmptyText.textContent = s.planner
       ? '还没有大纲。点下面的按钮，' + plannerName + ' 会根据你的需求写一份：拆成模块，写清每个模块“怎么算做好了”。'
@@ -2218,12 +2310,15 @@
       const li = el('li', 'tree-row');
       const kind = moduleKind(m);
       const picked = isOpen && selected === m.index;
-      const branch = el('button', 'branch ' + kind + (m.working ? ' working' : '') + (picked ? ' selected' : ''));
+      const lit = isOpen && litModules && litModules.has(m.index);   // the expert open in the office works here
+      const branch = el('button', 'branch ' + kind + (m.working ? ' working' : '') + (picked ? ' selected' : '') + (lit ? ' lit' : ''));
       branch.dataset.index = String(m.index);
       branch.setAttribute('aria-pressed', String(picked));
       branch.append(el('span', 'leaf'), el('span', 'branch-name', '模块 ' + (m.index + 1) + '：' + m.name),
         el('span', 'branch-state', m.working ? '正在做' : !m.done && m.waiting_for && m.waiting_for.length ? '等「' + m.waiting_for[0] + '」完成' : m.plain));
       if (!m.done && !m.working && m.waiting_for && m.waiting_for.length) branch.classList.add('branch-wait');
+      const talk = (w.messages || []).filter(x => x.from === m.index || x.to === m.index).length;
+      if (talk) branch.append(el('span', 'talk-count', '✉ ' + talk));
       branch.addEventListener('click', async () => {
         if (!isOpen) { await openOutline(treeFor.item); selected = m.index; userChose = true; if (workState) renderWork(); return; }
         selected = selected === m.index ? null : m.index;
@@ -2239,6 +2334,7 @@
     legend.append(el('span', 'key done', '已完成'), el('span', 'key working', '正在做'), el('span', 'key accepting', '等你验收'),
       el('span', 'key failed', '需要你看一下'), el('span', 'key todo', '还没开始'));
     ui.tree.replaceChildren(root, rows, legend, el('div', 'note tree-tip', '点一个模块，在中间看它的详情'));
+    flyNewMessages(w, treeFor.item.id);
   }
 
   // When a module waits for the user, the card shows only what to do: the pending checks, each with how to try it and two buttons.
@@ -2572,6 +2668,8 @@
       return card;
     })());
     if (boardPick !== null && boardPick >= o.modules.length) boardPick = null;
+    const big = scaleCard(o, approved);
+    if (big) cards.push(big);
     if (o.modules.length) cards.push(whiteboard(o, latest, approved));
     const grown = grownCard(o, approved);
     if (grown) cards.push(grown);
@@ -2582,6 +2680,65 @@
     const opinions = opinionsCard(latest, critiques, approved);
     if (opinions) cards.push(opinions);
     return cards;
+  }
+
+  // A big project (outline_plans.scale_advice: two or more signals, two or more areas): the page suggests that each area be designed
+  // in more detail by the AI that will write it. Nothing runs until the user agrees; "不用" is remembered for this request.
+  const SIGNAL_WORDS = { ui: '有界面', api: '有接口', db: '有数据库', sensitive: '涉及登录、付款或个人信息', existing: '改的是已有的大项目' };
+  function scaleAdvice(o) {
+    const size = o.scale || {};
+    const reasons = (size.signals || []).map(x => SIGNAL_WORDS[x]);
+    if (o.modules.length > 6) reasons.unshift('模块有 ' + o.modules.length + ' 个');
+    return reasons.length >= 2 && (size.areas || []).length >= 2 ? reasons : [];
+  }
+  function scaleCard(o, approved) {
+    const reasons = scaleAdvice(o);
+    if (!reasons.length) return null;
+    const areas = o.scale.areas, refined = o.scale.refined || [];
+    const writer = a => { const m = o.modules.find(x => x.folder === a.folders[0]); return m && m.dispatch ? m.dispatch.write : null; };
+    const card = el('div', 'card scale');
+    const asked = 'scale.no.' + current.id;
+    if (refined.length === areas.length) {
+      card.append(el('div', 'tag', '各部分已经细化过设计'), el('div', 'note', areas.map(a => a.name + '（' + (writer(a) ? shortAi(writer(a)) : '') + '，' + a.folders.length + ' 个模块）').join('、')
+        + '的负责人各自补全了接口、数据和页面状态，展开模块看“组成部分”和技术细节。'));
+      return card;
+    }
+    if (approved || remembered(asked, false)) return null;
+    card.append(el('div', 'tag', '这个项目比较大'),
+      el('div', 'scale-why', reasons.join(' · ')),
+      el('div', 'note', '建议让各部分的负责人先各自细化设计，再开工：'));
+    const list = el('div', 'scale-areas');
+    for (const a of areas) {
+      const job = writer(a);
+      const row = el('div', 'scale-area' + (refined.includes(a.name) ? ' done' : ''));
+      row.dataset.area = a.name;
+      if (job) {
+        const f = el('span', 'part-face');
+        f.style.setProperty('--bird', AI_COLOURS[job.provider] || 'var(--muted)');
+        f.append(mascotPicture(job.provider) || birdPicture());
+        row.append(f);
+      }
+      row.append(el('span', 'name', a.name), el('span', 'note', (job ? shortAi(job) + ' 负责，' : '') + a.folders.length + ' 个模块' + (refined.includes(a.name) ? '，已细化' : '')));
+      list.append(row);
+    }
+    const todo = areas.filter(a => !refined.includes(a.name));
+    const actions = el('div', 'actions');
+    actions.append(link('不用，直接按大纲做', () => { remember(asked, true); renderOutline(); }),
+      button('同意，各自细化', 'primary small', () => runRefine(todo.map(a => a.name)), outlineState.running));
+    card.append(list, el('div', 'note', '每个部分多用 1 次 AI，细化完你再看一遍大纲、确认开工。'), actions);
+    return card;
+  }
+
+  async function runRefine(names) {
+    ui.outlineError.textContent = '';
+    ui.outlineLog.textContent = '';
+    outlineState = { ...outlineState, running: true };
+    ui.outlineRunningText.textContent = '正在请' + names.join('、') + '的负责人细化设计……';
+    renderOutline();
+    const results = await Promise.allSettled(names.map(name => api.runPlanner(current.id, 'refine', '', name)));
+    const failed = results.map((r, i) => r.status === 'rejected' ? names[i] + '：' + plainError(r.reason) : null).filter(Boolean);
+    await loadOutline();
+    if (failed.length) ui.outlineError.textContent = failed.join('；');
   }
 
   // The roles the planning AI made for this request (not in the user's team), and the team's rules this outline follows. A made role

@@ -10,8 +10,8 @@ import os
 import string
 from pathlib import Path
 
-from .outline_plans import (CHECK_WORDS, LIMITS, ROLE_STEP_WORDS, OutlineError, PROVIDERS, REUSE_ID, canonical, extra_step, job, role, role_ai, role_id, role_task, roles as _roles,
-                            validate, validate_suggestions)
+from .outline_plans import (CHECK_WORDS, LIMITS, MAX_PARTS, ROLE_STEP_WORDS, OutlineError, PROVIDERS, REUSE_ID, canonical, extra_step, job, role, role_ai, role_id, role_task, roles as _roles,
+                            scale as _scale, validate, validate_suggestions)
 
 OUTLINE_START, OUTLINE_END = '<<<OUTLINE_JSON', 'OUTLINE_JSON>>>'
 SUGGESTIONS_START, SUGGESTIONS_END = '<<<SUGGESTIONS_JSON', 'SUGGESTIONS_JSON>>>'
@@ -32,6 +32,7 @@ SHAPE = ('{"goal": "一句话目标", "modules": [{"name": "模块名称", "fold
          '{"key": "n2", "name": "前端小组", "summary": "一句话职责", "parts": [{"step": "write", "task": "设计前端", "ai": {"provider": "claude", '
          '"model": null}}, {"step": "review", "task": "审核前端", "ai": {"provider": "antigravity", "model": null}}], "prompt": "具体要求"}], '
          '"questions": [{"text": "需要用户拿主意的问题", "options": ["选项一", "选项二"], "answer": null}], '
+         '"scale": {"signals": ["ui", "api", "db"], "areas": [{"name": "前端", "folders": ["ledger-entry"]}, {"name": "后端", "folders": ["ledger-api"]}]}, '
          '"technical": "整个项目的技术规则（给 AI 看）"}')
 
 RULES = '''规则：
@@ -44,8 +45,9 @@ RULES = '''规则：
    parts：这个模块打算由哪些部分组成（组件、接口、函数、数据表等），每项写专业名称和一句说明，最多 12 项。
 5. questions：你不确定、需要用户拿主意的问题，0 到 10 个；每个 2 到 5 个选项；answer 一律写 null。
 6. dispatch：给每个模块分配由谁写代码（write）、由谁检查（review）。provider 和 model 只能从下面“可以分配的 AI”里选（model 写 null
-   表示它自己的默认模型）。按每个模块的内容挑模型：需要仔细设计、容易出错的用质量高的模型，照常见做法就能做好的用省额度的模型；
-   review 尽量用和 write 不同的一家，只有一家时两项都用它。
+   表示它自己的默认模型）。按每个模块的内容挑模型：需要仔细设计、容易出错的用质量高的模型，照常见做法就能做好的用省额度的模型。
+   连上的 AI 不止一家时：review 必须用和 write 不同的一家（换一双眼睛才查得出问题），write 也按各家擅长的分给不同的家，不要因为
+   你自己是哪一家就都派给它；只有一家时两项都用它。
 7. reuse：如果下面“可以复用的现成模块”里有合适的，写进对应模块（id 照抄）；没有合适的就写空列表，不要编造。
 8. technical 和 tech：写给 AI 看的技术规则（用什么技术、目录结构、接口约定、数据格式），可以用技术语言，用户默认看不到；technical
    管整个项目，tech 管这个模块。其余部分（goal、name、what、criteria、questions）用大白话，用户不是程序员。
@@ -53,19 +55,25 @@ RULES = '''规则：
    没有合适的就写 null；没有角色时两项都写 null。角色固定了由哪个 AI 来做的，这个模块 dispatch 的那一项必须照它写。
    用户的角色里标着“额外岗位”的，是三个固定岗位以外的团队成员：“动手”的在写代码之后、检查之前接手这个模块（比如补测试、写说明），
    “检查”的和检查员一起只读检查。只给真正需要的模块加（roles.extra 列出 id，每个模块最多 3 个，不需要就写空列表或不写），
-   并在 dispatch.extra 里给每个额外岗位分配 AI 和模型（id 对应，规则和 write、review 一样）。
+   并在 dispatch.extra 里给每个额外岗位分配 AI 和模型（id 对应，规则和 write、review 一样；连上的 AI 不止一家时，额外岗位也必须
+   用和这个模块 write 不同的一家：补充、复查都是给写好的代码换一双眼睛，按各家擅长的挑，角色固定了由谁做的除外）。
    new_roles：如果某个模块需要一个专门的分工，而用户的角色里没有合适的（例如做网页需要“界面设计师”写代码、涉及付款或登录需要
    “安全员”再查一遍、要给别人用需要“文档员”写完后补使用说明），可以自己建角色，最多 3 个：key 随便起（n1、n2……），name 用大白话，
    summary 一句话说它负责什么，step 只能是 write（写代码）、review（检查代码）、act（写完后补充，会改这个模块的文件）、
    check（再查一遍，只读），prompt 写具体、能照做的要求（不超过 600 字）。在 modules 的 roles 里用 "new:n1" 引用它（act、check
    放进 roles.extra，并在 dispatch.extra 里用 "new:n1" 分配 AI）。能用用户的角色就不要新建，不需要就写空列表或不写。
    一个角色也可以由几家 AI 分工：不写 step，改写 parts（最多 4 项，每项一个 step，额外工作 act、check 最多一项），task 写这一项
-   负责什么（不超过 80 字），ai 写由哪家来做（只能从“可以分配的 AI”里选，null 表示按模块分配）；模块里用到它的那几步，dispatch
+   负责什么（不超过 80 字），ai 写由哪家来做（只能从“可以分配的 AI”里选，null 表示按模块分配；连上的不止一家时，按各家擅长的
+   让不同的家分管不同的项，检查的那一项不要和写的那一项同一家）；模块里用到它的那几步，dispatch
    必须照 parts 写。用户的角色标着“分工”的也一样：哪一步固定了哪家 AI，就按它分配。
 10. after：这个模块要等哪些模块先做完才能开始（写那些模块的 folder）。软件会让没有前置的模块同时开工，前置一做完就自动接上，
    所以只写真正需要的前置（要用到对方的代码或数据），不需要就写空列表或不写，不能互相等待转成圈。如果只是要用对方的一小部分
    （比如一个接口、一个数据格式），把这一小部分单独拆成一个小模块放在前面，让后面的模块尽早开工。
-11. 不要写代码，不要修改、创建或删除任何文件。'''
+11. scale：说明这个项目有多大。signals 列出符合的（没有就写空列表）：ui（有界面）、api（有前后端之间或对外的接口）、db（有数据库或
+   要长期保存的数据）、sensitive（涉及登录、付款或个人信息）、existing（改的是已有的大项目）。areas 把模块按负责的部分分组，
+   例如“前端”“后端”“数据”，每组写 name（不超过 20 字）和 folders（这组模块的 folder），最多 4 组，每个模块最多在一组里；
+   只有一个部分时写一组。软件会据此判断要不要建议用户让各部分分别细化设计，你不用自己判断。
+12. 不要写代码，不要修改、创建或删除任何文件。'''
 
 
 def project_files(folder):
@@ -203,11 +211,28 @@ def check_against(outline, agents, candidates):
             chosen = module['dispatch'][kind]
             if chosen['provider'] not in offered or chosen['model'] not in offered[chosen['provider']]:
                 raise OutlineError('AI 给模块 %d 分配了你没有的 AI 或模型，请再试一次' % n)
+        if len(offered) > 1 and module['dispatch']['write']['provider'] == module['dispatch']['review']['provider'] \
+                and not _pinned_review(outline, module):
+            raise OutlineError('AI 让同一家既写又检查模块 %d，连上的 AI 不止一家时要换一家来检查，请再试一次' % n)
+        for rid, given in (module['dispatch'].get('extra') or {}).items():
+            if len(offered) > 1 and given['provider'] == module['dispatch']['write']['provider'] and not _pinned(outline, rid):
+                raise OutlineError('AI 让写模块 %d 的同一家来补充或复查，连上的 AI 不止一家时要换一家，请再试一次' % n)
         for item in module['reuse']:
             if item['id'] not in library:
                 raise OutlineError('AI 写了一个不存在的现成模块，请再试一次')
             item['name'], item['source'] = library[item['id']]['name'], library[item['id']]['source']
     return validate(outline)
+
+
+def _pinned(outline, rid, which=None):
+    """Whether a role (the user's, or one the planning AI made) fixed which AI does its step (the review, or its extra job); then that
+    AI may be the one that also writes."""
+    chosen = next((r for r in outline.get('roles', []) if r['id'] == rid), None) if rid else None
+    return chosen is not None and role_ai(chosen, which or extra_step(chosen)) is not None
+
+
+def _pinned_review(outline, module):
+    return _pinned(outline, (module.get('roles') or {}).get('review'), 'review')
 
 
 def _ending(start, end):
@@ -241,6 +266,55 @@ def revise_prompt(request_text, folder, outline, agents, candidates, note='', of
         plan_role and _role_text(plan_role, '这次整理'),
         RULES,
         _ending(OUTLINE_START, OUTLINE_END)]))
+
+
+def refine_prompt(request_text, outline, area_name):
+    """A big project, after the user agreed: the AI that will write one area (前端, 后端...) designs its modules in more detail."""
+    current = validate(outline)
+    area = _area(current, area_name)
+    return '\n\n'.join([
+        '你是这个软件项目里「%s」这部分的负责人，接下来这部分的代码由你来写。整份大纲已经由规划 AI 写好，用户觉得项目比较大，'
+        '同意让各部分的负责人先把自己那部分的设计细化一遍，再开工。' % area['name'],
+        '用户的需求：\n<<<需求\n%s\n需求>>>' % request_text.strip(),
+        '整份大纲（JSON）：\n%s' % canonical(current),
+        '请只细化这几个模块的设计（folder）：%s。每个模块写：\n'
+        '- tech：给 AI 看的设计（不超过 %d 字）：接口和数据格式、页面或数据会有哪些状态（加载中、空、出错……）、出错时怎么办、'
+        '和其他部分怎么对接（按大纲 technical 的约定；需要新约定的写清楚，别的部分会照着做）。\n'
+        '- parts：这个模块由哪些部分组成（组件、接口、函数、数据表等），每项写专业名称和一句说明，最多 %d 项。\n'
+        '不要改别的模块，不要改名称、做什么、验收标准和分配；不要写代码，不要修改、创建或删除任何文件。'
+        % ('、'.join(area['folders']), LIMITS['tech'], MAX_PARTS),
+        '只输出一个 JSON 对象，放在下面两行标记之间，标记外面不要写任何别的内容：\n%s\n%s\n%s' % (
+            OUTLINE_START, '{"modules": [{"folder": "ledger-entry", "tech": "细化后的设计", "parts": [{"name": "EntryForm 组件", "what": "一句话说明"}]}]}',
+            OUTLINE_END)])
+
+
+def apply_refine(outline, area_name, output):
+    """The outline with one area's modules designed in more detail (their tech and parts only), and that area marked refined."""
+    current = validate(outline)
+    area = _area(current, area_name)
+    value = _between(output, OUTLINE_START, OUTLINE_END)
+    if type(value) is not dict or set(value) != {'modules'} or type(value['modules']) is not list or not value['modules']:
+        raise OutlineError('AI 返回的设计格式不对，请再试一次')
+    given = {}
+    for item in value['modules']:
+        if type(item) is not dict or set(item) != {'folder', 'tech', 'parts'} or item['folder'] not in area['folders'] \
+                or item['folder'] in given:
+            raise OutlineError('AI 细化了不属于这部分的模块，请再试一次')
+        given[item['folder']] = item
+    for module in current['modules']:
+        if module['folder'] in given:
+            module['tech'], module['parts'] = given[module['folder']]['tech'], given[module['folder']]['parts']
+    current['scale']['refined'] = current['scale'].get('refined', []) + [area['name']]
+    return validate(current)
+
+
+def _area(outline, name):
+    area = next((a for a in (outline.get('scale') or {}).get('areas', []) if a['name'] == name), None)
+    if area is None:
+        raise OutlineError('大纲里没有“%s”这部分' % name)
+    if name in outline['scale'].get('refined', []):
+        raise OutlineError('“%s”已经细化过了' % name)
+    return area
 
 
 def critique_prompt(request_text, outline):
@@ -353,6 +427,11 @@ def parse_outline(output, offered=(), rules=()):
         value['rules'] = list(rules)
     else:
         value.pop('rules', None)
+    folders = {m.get('folder') for m in value.get('modules') or [] if type(m) is dict and type(m.get('folder')) is str}
+    try:   # how big the project is only feeds a suggestion: a wrong answer is dropped, never a reason to plan again
+        _scale(value.get('scale'), folders)
+    except OutlineError:
+        value.pop('scale', None)
     try:
         return validate(value)
     except OutlineError as error:
