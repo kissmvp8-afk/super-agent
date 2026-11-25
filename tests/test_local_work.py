@@ -349,6 +349,34 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual((spent['claude']['writes'], spent['claude']['reviews'], spent['claude']['models']), (2, 0, ['sonnet', 'opus']))
         self.assertEqual((spent['codex']['writes'], spent['codex']['reviews']), (0, 2))
 
+    def test_feedback_is_atomic_and_bound_to_one_review_even_if_the_commit_is_reused(self):
+        criteria = [{'text': '金额对齐', 'check': 'screenshot'}, {'text': '能用键盘打开', 'check': 'person'},
+                    {'text': '能保存', 'check': 'auto'}]
+        outline = {**OUTLINE, 'modules': [{**OUTLINE['modules'][0], 'criteria': criteria}]}
+        self.ledger.start('r1', {'version': 1, 'digest': fingerprint(outline)}, outline, now=T0)
+        self.finish_module(0, criteria=('pass',) * 3)
+        state = self.ledger.state('r1')['modules'][0]
+        first_review = state['steps'][-1]['step_no']
+        feedback = [{'criterion': 1, 'passed': False, 'reason': '小数点没有对齐'},
+                    {'criterion': 2, 'passed': False, 'reason': '回车没有反应'}]
+        for invalid in [feedback[0], {'criterion': 3, 'passed': True}, {'criterion': 2, 'passed': False, 'reason': ' '}]:
+            with self.subTest(invalid=invalid), self.assertRaises(WorkError):
+                self.ledger.decide_many('r1', 0, [feedback[0], invalid], review_step=first_review)
+            self.assertEqual(self.ledger.state('r1')['modules'][0], state)
+        self.ledger.decide_many('r1', 0, feedback, review_step=first_review)
+        write = self.begin()
+        for item in feedback:
+            self.assertIn(item['reason'], write['prompt'])
+        self.ledger.finish('r1', write['step'], 'ok', output=result(), commit=COMMIT)
+        next_review = self.begin()['step']
+        self.ledger.finish('r1', next_review, 'ok', output=review(results=('pass',) * 3))
+        passes = [{'criterion': n, 'passed': True} for n in (1, 2)]
+        with self.assertRaisesRegex(WorkError, '验收版本已更新'):
+            self.ledger.decide_many('r1', 0, passes, review_step=first_review)
+        self.assertEqual(self.begin()['action'], 'wait_person')
+        self.ledger.decide_many('r1', 0, passes, review_step=next_review)
+        self.assertEqual(self.begin()['action'], 'merge')   # done: next it goes into the main work copy
+
     def test_applying_before_everything_is_done_is_refused(self):
         self.start()
         with self.assertRaisesRegex(WorkError, '还有模块没做完'):

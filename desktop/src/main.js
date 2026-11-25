@@ -1105,6 +1105,14 @@ function registerActions() {
     return goOn(request);
   });
 
+  // Several criteria of one version at once: each 不通过 with its own reason, all sent back to the AI in one round.
+  handle('work:feedback', async (request, module, reviewStep, decisions) => {
+    if (typeof request !== 'string' || !Number.isInteger(module) || !Number.isInteger(reviewStep) || !Array.isArray(decisions)) throw new Error('refused');
+    await backendCall('work.feedback', { request, module, review_step: reviewStep, decisions });
+    for (const d of decisions) if (d && d.passed === false && typeof d.reason === 'string') habitStore.note(d.reason, 'reject', request);
+    return goOn(request);
+  });
+
   handle('work:retry', async (request, module, note) => {
     if (typeof request !== 'string' || !Number.isInteger(module)) throw new Error('refused');
     await backendCall('work.retry', { request, module, note: typeof note === 'string' && note.trim() ? note : null });

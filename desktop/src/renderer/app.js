@@ -65,6 +65,7 @@
   let workState = null;
   let applyNote = '';        // after putting the work in the project folder: whether a learned habit let it through, or a habit was just learned
   const PERMIT_LEARN_AFTER = 3;      // the work on the open request (after its outline is approved)
+  const reviewDrafts = new Map();   // reasons typed for several pending criteria of one version, kept across redraws until sent
   let selected = null;       // the module whose details are shown under the tree
   let userChose = false;     // the user clicked a module: stop following the work
   let showFullOutline = false;
@@ -2419,6 +2420,32 @@
   let moreOpen = false;
   function criteriaList(m, only) {
     const crit = el('ul', 'crit accept');
+    const request = current.id;
+    // Several criteria waiting at once: reasons are collected per criterion and sent back together, in one round for the AI.
+    const pending = m.state === 'accepting' ? m.criteria.filter(c => c.result === 'pending') : [];
+    const batch = pending.length > 1;
+    const step = m.steps.length ? m.steps[m.steps.length - 1].step_no : null;
+    const key = request + '|' + m.index;
+    let draft = reviewDrafts.get(key);
+    if (!pending.length || !draft || draft.step !== step) { reviewDrafts.delete(key); draft = null; }
+    if (pending.length && !draft) reviewDrafts.set(key, draft = { step, notes: new Map() });
+    let footer = null;
+    const sendAll = () => act(async () => {
+      const decisions = pending.filter(c => (draft.notes.get(c.index) || '').trim())
+        .map(c => ({ criterion: c.index, passed: false, reason: draft.notes.get(c.index) }));
+      await api.submitFeedback(request, m.index, step, decisions);
+      reviewDrafts.delete(key);
+    });
+    const refreshFooter = () => {
+      if (!footer) return;
+      const n = [...draft.notes.values()].filter(v => v.trim()).length;
+      footer.replaceChildren(n
+        ? button('一起提交 ' + n + ' 条修改意见', 'primary', sendAll)
+        : button('确认这 ' + pending.length + ' 项都通过', 'secondary', () => act(async () => {
+          await api.submitFeedback(request, m.index, step, pending.map(c => ({ criterion: c.index, passed: true })));
+          reviewDrafts.delete(key);
+        })));
+    };
     for (const c of m.criteria) {
       if (only && !only(c)) continue;
       const li = el('li');
@@ -2432,25 +2459,35 @@
       } else if (c.result === 'pending') {
         li.append(el('span', 'result wait', '等你验收'));
         if (c.evidence) li.append(el('div', 'evidence', '怎么试：' + c.evidence));
-        // 通过 is one click; 不通过 first opens a box for the reason, the second click sends it.
+        // 通过 is one click; 不通过 first opens a box for the reason, the second click sends it (with several waiting: all reasons at once).
         const why = document.createElement('input');
         why.placeholder = '哪里不行？说一句就好';
         why.maxLength = 500;
-        why.hidden = true;
+        why.setAttribute('aria-label', '验收标准 ' + c.index + ' 哪里不行');
+        const kept = draft && draft.notes.get(c.index);
+        why.value = kept || '';
+        why.hidden = !kept;
+        if (draft) why.addEventListener('input', () => { draft.notes.set(c.index, why.value); refreshFooter(); });
         const row = el('div', 'decide');
         const no = button('不通过', 'secondary', () => {
           if (why.hidden) { why.hidden = false; why.focus(); return; }
-          act(() => api.decide(current.id, m.index, c.index, false, why.value));
+          if (draft && why.value.trim()) sendAll();
+          else act(() => api.decide(request, m.index, c.index, false, why.value));   // says what is missing
         });
         why.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.isComposing) no.click(); });
-        row.append(button('通过', 'primary', () => act(() => api.decide(current.id, m.index, c.index, true))), no, why);
+        row.append(button('通过', 'primary', () => act(() => api.decide(request, m.index, c.index, true))), no, why);
         li.append(row);
       } else {
         li.append(el('span', 'result none', '还没检查'));
       }
       crit.append(li);
     }
-    return crit;
+    if (!batch || !crit.querySelector('.decide')) return crit;
+    const box = el('div', 'crit-box');
+    footer = el('div', 'decide batch');
+    refreshFooter();
+    box.append(crit, footer);
+    return box;
   }
 
   function renderDetail() {

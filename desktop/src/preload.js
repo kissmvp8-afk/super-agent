@@ -70,6 +70,7 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   restoreThrottle: id => ipcRenderer.invoke('throttle:restore', String(id)),
   decide: (request, module, criterion, passed, reason) => ipcRenderer.invoke('work:decide', String(request), module | 0, criterion | 0,
     passed === true, reason === undefined || reason === null ? null : String(reason)),
+  submitFeedback: (request, module, reviewStep, decisions) => ipcRenderer.invoke('work:feedback', request, module, reviewStep, decisions),
   retryModule: (request, module, note) => ipcRenderer.invoke('work:retry', String(request), module | 0, String(note || '')),
   applyWork: request => ipcRenderer.invoke('work:apply', String(request)),
   listFinished: () => ipcRenderer.invoke('finished:list'),

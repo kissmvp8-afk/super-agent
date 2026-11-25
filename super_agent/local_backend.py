@@ -34,6 +34,7 @@ Methods (all of them record or read; none runs an AI, claims, sends or writes a 
     work.merged {folder, request, module, commit | conflict, files} -> a finished module went into the main work copy, or conflicted
     work.finish {folder, request, step, outcome[, output, commit, files, message]} -> the result of a step
     work.decide {folder, request, module, criterion, passed[, reason]}      -> the user's own acceptance of one criterion
+    work.feedback {folder, request, module, review_step, decisions}        -> record one review's human decisions together
     work.retry  {folder, request, module[, note]}                          -> try a module that needs the user again
     work.abandon {folder, request}          -> steps whose program is gone are recorded as stopped
     work.applied {folder, request, files}   -> the finished work was copied into the project folder
@@ -220,6 +221,8 @@ def _work(channel, method, params):
                                commit=params.get('commit'), files=params.get('files'), message=params.get('message'))
         if method == 'work.decide':
             return work.decide(rid, _int(params.get('module')), _int(params.get('criterion')), params.get('passed'), params.get('reason'))
+        if method == 'work.feedback':
+            return work.decide_many(rid, _int(params.get('module')), params.get('decisions'), review_step=_int(params.get('review_step')))
         if method == 'work.retry':
             return work.retry(rid, _int(params.get('module')), note=params.get('note'))
         if method == 'work.abandon':
