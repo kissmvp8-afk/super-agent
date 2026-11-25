@@ -83,6 +83,7 @@ function fakeCli(bin, name, version, log, work) {
   //          desensitizing a module before it is shared.
   const headless = name === 'claude'
     ? `case " $* " in *" -p "*) ${argv}; input=$(cat); { echo "claude cwd:$(pwd)"; printf '%s\n' "$input"; } >> '${log}'
+  while [ -f '${work}/hold-planner' ]; do sleep 0.05; done
   case " $* " in
     *" acceptEdits "*) n=$(printf '%s\n' "$input" | sed -n 's/^这次只做模块 \\([0-9]*\\)：.*/\\1/p')
       d=$(printf '%s\n' "$input" | sed -n 's/^这个模块的文件夹：\\(modules\\/[a-z0-9-]*\\)\\/$/\\1/p'); mkdir -p "$d"
@@ -212,7 +213,9 @@ read answer
     await shot('2-request.png');
 
     // 4. ① Which AI services the user has: Claude, DeepSeek and Gemini.
-    await page.getByRole('button', { name: /AI 助手/ }).click();
+    await page.getByRole('button', { name: '开始规划', exact: true }).click();
+    await page.getByRole('button', { name: '设置规划助手' }).click();
+    assert.ok(!fs.existsSync(plannerLog), 'no planning without a connected assistant');
     await page.getByText('① 你有哪些 AI？').waitFor();
     for (const id of ['claude', 'codex', 'deepseek', 'gemini']) await page.locator(`.choice[data-id="${id}"] input`).check();
     await page.getByRole('button', { name: '好了' }).click();
@@ -303,9 +306,21 @@ read answer
     // 6. Planning: the request gets an outline written by the planning AI (fake Claude), in an empty temporary folder.
     await page.evaluate(() => window.superAgent.setConnected('codex', true));   // Codex signed in the same way (shown above for Claude)
     await page.getByRole('button', { name: '关闭', exact: true }).click();
-    await page.locator('.message .plan button', { hasText: '开始规划' }).click();
-    await page.getByText('还没有大纲。点下面的按钮，Claude 会根据你的需求写一份').waitFor();
-    await page.locator('#outline-start').click();
+    await page.locator('#outline-start', { hasText: '开始规划' }).waitFor();
+    await page.locator('#outline-back').click();
+    const planRow = page.locator('.message .plan');
+    const holdPlanner = path.join(work, 'hold-planner');
+    fs.writeFileSync(holdPlanner, '');
+    try {
+      await planRow.getByRole('button', { name: '开始规划' }).click();
+      await page.locator('#outline-running').waitFor();
+      await page.locator('#outline-back').click();
+      await planRow.getByRole('button', { name: '查看规划进度' }).click();
+      await page.locator('#outline-running').waitFor();
+      await page.locator('#outline-back').click();
+      await planRow.getByRole('button', { name: '查看规划进度' }).waitFor();
+    } finally { fs.rmSync(holdPlanner, { force: true }); }
+    await planRow.getByRole('button', { name: '查看大纲（第 1 版）' }).click();
     await page.getByText('模块 1：记一笔账').waitFor();
     await page.getByText('大纲 · 第 1 版 · 由 Claude 整理').waitFor();
     // Module cards are folded: only the name and difficulty show until opened.

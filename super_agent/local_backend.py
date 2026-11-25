@@ -10,6 +10,7 @@ Methods (all of them record or read; none runs an AI, claims, sends or writes a 
     hello                          -> {"version", "data_dir"}
     status                         -> the control state in plain words (always paused while the code gates are off)
     request.submit {folder, text}  -> records one development request as pending in the command inbox
+    request.get    {folder, request} -> the recorded request in that project folder
     request.list   {folder}        -> the requests of that project folder, oldest first, each with its outline status
     team.prompt    {text}                                  -> the prompt for the planning AI to split the user's own agent prompts
     team.parse     {output}                                -> its answer as role drafts (plan / write / review / act / check)
@@ -61,15 +62,19 @@ def handle(channel, request):
             result = channel.status()
         elif method == 'request.submit':
             result = channel.submit(params.get('folder'), params.get('text'))
+        elif method == 'request.get':
+            result = channel.request(params.get('folder'), params.get('request'))
         elif method == 'request.list':
             result = channel.requests(params.get('folder'))
-            with _ledger(channel) as ledger:
+            if result:
+                ids = [item['id'] for item in result]
+                with _ledger(channel) as ledger:
+                    outlines = ledger.list_statuses(ids)
+                with _ledger(channel, WorkLedger, 'work.sqlite') as work:
+                    progress = work.summaries(ids)
                 for item in result:
-                    latest = ledger.version(item['id'])
-                    item['outline'] = {'versions': latest['version'] if latest else 0, 'approved': ledger.approval(item['id']) is not None}
-            with _ledger(channel, WorkLedger, 'work.sqlite') as work:
-                for item in result:
-                    item['work'] = work.summary(item['id'])
+                    item['outline'] = outlines[item['id']]
+                    item['work'] = progress.get(item['id'])
         elif method == 'team.prompt':   # importing a team of agent prompts: the prompt for the planning AI (docs/desktop-roles.md)
             result = {'prompt': local_planner.team_prompt(params.get('text'))}
         elif method == 'team.parse':    # ... and its answer, checked; nothing is saved (the user confirms in the app)

@@ -92,10 +92,11 @@
       const o = item.outline || { versions: 0, approved: false };
       const w = item.work;
       const label = w ? (w.applied ? '已完成，已放进项目 ✓' : w.finished ? '已完成 ✓ 查看' : '进度 ' + w.done + ' / ' + w.total)
-        : o.approved ? '大纲已确认（第 ' + o.versions + ' 版）' : o.versions ? '查看大纲（第 ' + o.versions + ' 版）' : '开始规划';
+        : item.planning ? '查看规划进度' : o.approved ? '大纲已确认（第 ' + o.versions + ' 版）'
+        : o.versions ? '查看大纲（第 ' + o.versions + ' 版）' : '开始规划';
       const planRow = el('div', 'plan');
       const button = el('button', (o.versions ? 'secondary small' : 'primary small') + (w && w.finished ? ' finished' : ''), label);
-      button.addEventListener('click', () => openOutline(item));
+      button.addEventListener('click', () => openOutline(item, !item.planning && !w && !o.versions && !o.approved));
       planRow.append(button);
       li.append(el('div', 'text', item.text), el('div', 'state', item.plain), planRow);
       return li;
@@ -107,6 +108,11 @@
   async function refresh() {
     state = await api.state();
     renderMain();
+    if (current) {
+      renderHeader();
+      if (outlineState && !outlineState.latest && !outlineState.running) await loadOutline();
+      return;
+    }
     if (state.project) {
       try {
         const items = await api.listRequests();
@@ -626,8 +632,9 @@
   // ---- the outline (docs/desktop-planning-design.md) ---------------------------------------------------------------------------
   const CHECKS = { auto: '自动检查', screenshot: '截图给你看', person: '需要你亲自试' };
 
-  async function openOutline(item) {
+  async function openOutline(item, startDraft = false) {
     current = item;
+    outlineState = null;
     editingCard = null;
     workState = null;
     selected = null;
@@ -639,21 +646,39 @@
     ui.outlineRequest.textContent = item.text;
     ui.outlineError.textContent = '';
     ui.outlineLog.textContent = '';
+    ui.outlineMeta.textContent = '正在读取大纲…';
+    for (const section of [ui.outlineEmpty, ui.outlineRunning, ui.outlineBody, ui.techBox, ui.outlineApproved, ui.work, ui.outlineBar]) {
+      show(section, false);
+    }
     renderMain();
-    await loadOutline();
+    const s = await loadOutline();
+    if (startDraft && current === item && s && !s.latest && !s.approval && !s.running && plannerConnected(s)) {
+      await runPlanner('draft');
+    }
   }
 
   async function loadOutline() {
-    if (!current) return;
+    const item = current;
+    if (!item) return;
     try {
-      outlineState = await api.outlineState(current.id);
-      agentList = outlineState.agents || [];
-      workState = outlineState.approval ? await api.workState(current.id) : null;
+      const s = await api.outlineState(item.id);
+      const work = s.approval ? await api.workState(item.id) : null;
+      if (current !== item) return;
+      outlineState = s;
+      agentList = s.agents || [];
+      workState = work;
+      renderOutline();
+      return s;
     } catch (error) {
-      ui.outlineError.textContent = plainError(error);
-      return;
+      if (current === item) {
+        if (!outlineState) ui.outlineMeta.textContent = '';
+        ui.outlineError.textContent = plainError(error);
+      }
     }
-    renderOutline();
+  }
+
+  function plannerConnected(s) {
+    return s.agents.some(agent => agent.id === s.planner);
   }
 
   function clone(value) { return JSON.parse(JSON.stringify(value)); }
@@ -665,10 +690,10 @@
     const plannerName = nameOf(s.planner) || '负责规划的 AI';
     show(ui.outlineRunning, s.running);
     show(ui.outlineEmpty, !latest && !s.running);
-    ui.outlineEmptyText.textContent = s.planner
-      ? '还没有大纲。点下面的按钮，' + plannerName + ' 会根据你的需求写一份：拆成模块，写清每个模块“怎么算做好了”。'
-      : '还没有大纲。请先在“AI 助手 → 分工”里安排谁来做规划。';
-    ui.outlineStart.disabled = !s.planner;
+    const connected = plannerConnected(s);
+    ui.outlineEmptyText.textContent = connected ? plannerName + ' 会把你的需求拆成模块，并列出每个模块的验收标准。'
+      : s.planner ? '请先连接负责规划的 ' + plannerName + '。' : '先选择并连接一个负责规划的 AI 助手。';
+    ui.outlineStart.textContent = connected ? '开始规划' : '设置规划助手';
     ui.outlineMeta.textContent = latest
       ? '大纲 · 第 ' + latest.version + ' 版 · ' + (latest.author === 'ai' ? '由 ' + nameOf(latest.provider) + ' 整理' : '你修改的') +
         (approved ? ' · 已确认' : ' · 你可以直接改任何一处')
@@ -1388,6 +1413,9 @@
   }
 
   async function runPlanner(kind) {
+    if (!current || !outlineState || outlineState.running) return;
+    const request = current.id;
+    const folder = state.project.folder;
     ui.outlineError.textContent = '';
     ui.outlineLog.textContent = '';
     outlineState = { ...outlineState, running: true };
@@ -1395,12 +1423,13 @@
       : '正在规划……通常需要一到几分钟。';
     renderOutline();
     try {
-      await api.runPlanner(current.id, kind, kind === 'revise' ? ui.outlineNote.value : '');
-      if (kind === 'revise') ui.outlineNote.value = '';
+      await api.runPlanner(request, kind, kind === 'revise' ? ui.outlineNote.value : '');
+      if (current?.id === request && kind === 'revise') ui.outlineNote.value = '';
     } catch (error) {
-      ui.outlineError.textContent = plainError(error);
+      if (current?.id === request) ui.outlineError.textContent = plainError(error);
     }
-    await loadOutline();
+    if (current?.id === request) await loadOutline();
+    else if (!current && state.project?.folder === folder) await refresh();
   }
 
   api.onPlannerProgress(({ request, text }) => {
@@ -1408,7 +1437,7 @@
     ui.outlineLog.textContent = (ui.outlineLog.textContent + text).slice(-20000);
     ui.outlineLog.scrollTop = ui.outlineLog.scrollHeight;
   });
-  ui.outlineStart.addEventListener('click', () => runPlanner('draft'));
+  ui.outlineStart.addEventListener('click', () => plannerConnected(outlineState) ? runPlanner('draft') : openHelpers());
   ui.outlineRevise.addEventListener('click', () => runPlanner('revise'));
   ui.outlineCritique.addEventListener('click', () => runPlanner('critique'));
   ui.outlineCancel.addEventListener('click', () => api.cancelPlanner(current.id));

@@ -95,6 +95,9 @@ class CommandInbox:
           message_id TEXT NOT NULL, text TEXT NOT NULL,
           state TEXT NOT NULL CHECK(state IN ('pending','claimed','accepted','uncertain')),
           UNIQUE(tenant_id, app_id, message_id))''')
+        # Within one conversation SQLite can walk this index backwards by rowid for the latest requests.
+        self.db.execute('''CREATE INDEX IF NOT EXISTS command_intents_by_source
+                           ON command_intents(tenant_id, app_id, conversation_id, actor_id)''')
         # Delivery ledger for the hand-off to the first module (docs/delivery-outbox.md). Additive: code
         # that does not know it ignores it. 'prepared' = claimed here, outcome in the module unknown;
         # 'delivered' = the module accepted and this inbox says accepted; 'conflict' = the module refused.

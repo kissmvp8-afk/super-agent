@@ -73,6 +73,24 @@ class ChannelTests(Base):
         b = self.channel.submit(str(self.project), '同样的话')
         self.assertNotEqual(a['id'], b['id'])
 
+    def test_request_get_finds_an_older_request_only_in_its_project_and_account(self):
+        folder = str(self.project)
+        first = self.channel.submit(folder, '保留我的原文\n')
+        source = self.channel.source(folder)
+        with sqlite3.connect(self.channel.inbox_path) as db:
+            db.executemany(
+                'INSERT INTO command_intents (command_id, message_id, tenant_id, app_id, conversation_id, actor_id, text, state) '
+                "VALUES (?, ?, ?, ?, ?, ?, '更新的需求', 'pending')",
+                ((str(i), str(i), source.tenant_id, source.app_id, source.conversation_id, source.actor_id) for i in range(10000)))
+
+        def get(project):
+            return handle(self.channel, {'id': 1, 'method': 'request.get', 'params': {'folder': project, 'request': first['id']}})
+
+        self.assertEqual(get(folder)['result'], first)
+        self.assertEqual(get(str(self.other))['error']['message'], '找不到这条需求')
+        self.channel.owner = 'another-owner'
+        self.assertEqual(get(folder)['error']['message'], '找不到这条需求')
+
     def test_bad_input_is_refused_in_plain_words(self):
         cases = [(str(self.project), ''), (str(self.project), '   '), (str(self.project), 'x' * 20001), (str(self.project), None),
                  (str(self.root / 'gone'), '需求'), ('', '需求'), (None, '需求')]

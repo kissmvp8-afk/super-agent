@@ -353,7 +353,8 @@ function registerActions() {
   handle('requests:list', async () => {
     const project = projectInfo();
     if (!project) return [];
-    return requireBackend().request('request.list', { folder: project.folder });
+    const items = await requireBackend().request('request.list', { folder: project.folder });
+    return items.map(item => ({ ...item, planning: planning.has(item.id) }));
   });
 
   handle('requests:submit', async text => {
@@ -376,7 +377,8 @@ function registerActions() {
     if (typeof request !== 'string') throw new Error('refused');
     const state = await backendCall('outline.state', { request });
     const plan = settings.roles.plan;
-    return { ...state, running: planning.has(request), planner: plan, reviewer: plan ? critic(plan) : null, agents: agents() };
+    return { ...state, running: planning.has(request), planner: planningRole()?.ai?.provider || plan,
+      reviewer: plan ? critic(plan) : null, agents: agents() };
   });
 
   handle('outline:run', async (request, kind, note) => {
@@ -395,14 +397,15 @@ function registerActions() {
     const id = kind === 'critique' ? critic(planId) : planId;
     const lists = { agents: agents(), candidates: [], roles: offeredRoles() };
     if (!lists.agents.length) throw new Error('请先在“AI 助手”里连接至少一个 AI');
-    if (kind !== 'critique') {
-      const item = (await backendCall('request.list', {})).find(r => r.id === request);
-      lists.candidates = item ? await candidatesFor(item.text).catch(() => []) : [];
-    }
-    const ask = await backendCall('outline.prompt', { request, kind, note: typeof note === 'string' ? note : '', plan_role: planRole, ...lists });
     const controller = new AbortController();
-    planning.set(request, controller);
+    planning.set(request, controller);   // include preparation so a second click cannot launch a second planner
     try {
+      if (kind !== 'critique') {
+        const item = await backendCall('request.get', { request });
+        lists.candidates = await candidatesFor(item.text).catch(() => []);
+      }
+      const ask = await backendCall('outline.prompt', { request, kind, note: typeof note === 'string' ? note : '', plan_role: planRole, ...lists });
+      if (controller.signal.aborted) throw new Error('已取消');
       const result = await runAI(id, ask.prompt, {
         secret: secretOf(id), signal: controller.signal, model: kind === 'critique' ? providers.modelFor(id, 'hard') : planModel,
         onProgress: text => send('outline:progress', { request, text: String(text).slice(-4000) }),

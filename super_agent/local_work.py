@@ -721,13 +721,21 @@ class WorkLedger:
         return '轮到「%s」%s' % (role['name'], '补充' if row['state'] == 'waiting' else '检查')
 
     def summary(self, request_id):
-        """{started, done, total, finished, applied} for the conversation list (None when the work never started)."""
-        plan = self.db.execute('SELECT finished_at, applied_at FROM work_plans WHERE request_id=?', (request_id,)).fetchone()
-        if plan is None:
-            return None
-        rows = self.db.execute('SELECT state FROM work_modules WHERE request_id=?', (request_id,)).fetchall()
-        return {'done': sum(r['state'] == 'done' for r in rows), 'total': len(rows), 'finished': plan['finished_at'] is not None,
-                'applied': plan['applied_at'] is not None}
+        return self.summaries([request_id]).get(request_id)
+
+    def summaries(self, request_ids):
+        """Progress for the requested conversation rows. A request has no entry until its work starts."""
+        if not request_ids:
+            return {}
+        placeholders = ','.join('?' for _ in request_ids)
+        rows = self.db.execute(f'''
+            SELECT p.request_id, p.finished_at, p.applied_at, COUNT(m.idx) AS total,
+                   COUNT(CASE WHEN m.state = 'done' THEN 1 END) AS done
+            FROM work_plans p LEFT JOIN work_modules m ON m.request_id = p.request_id
+            WHERE p.request_id IN ({placeholders})
+            GROUP BY p.request_id''', request_ids)
+        return {r['request_id']: {'done': r['done'], 'total': r['total'], 'finished': r['finished_at'] is not None,
+                                  'applied': r['applied_at'] is not None} for r in rows}
 
     def state(self, request_id, *, now=None):
         """Everything the page shows for the tree and the module details. None when the work never started."""
