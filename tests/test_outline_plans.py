@@ -157,6 +157,17 @@ class PlannerTests(unittest.TestCase):
         self.assertIn('- codex（ChatGPT（Codex））：模型 null = 默认模型。', prompt)
         self.assertIn('- m-0123456789abcdef「记账表格」（公共模块库，source=public）：一张能增删改的记账表', prompt)
         self.assertIn('没有找到可以复用的现成模块', local_planner.draft_prompt('x', str(empty), AGENTS, []))
+        self.assertNotIn('以往项目里的偏好', prompt)
+
+    def test_preferences_from_earlier_projects_go_below_the_request(self):
+        prompt = local_planner.draft_prompt('做一个记账小工具', str(self.folder), AGENTS, CANDIDATES, preferences=['配色：蓝色系', '常用技术：React'])
+        self.assertIn('用户以往项目里的偏好', prompt)
+        self.assertIn('- 配色：蓝色系\n- 常用技术：React', prompt)
+        self.assertLess(prompt.index('做一个记账小工具'), prompt.index('以往项目里的偏好'))
+        with self.assertRaises(OutlineError):
+            local_planner.draft_prompt('x', str(self.folder), AGENTS, [], preferences=['x'] * 13)
+        with self.assertRaises(OutlineError):
+            local_planner.draft_prompt('x', str(self.folder), AGENTS, [], preferences='配色：蓝')
 
     def test_revise_and_critique_prompts_carry_the_current_outline(self):
         edited = copy.deepcopy(GOOD)

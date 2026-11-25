@@ -35,7 +35,7 @@
     permitsBody: $('permits-body'),
     guideAi: $('guide-ai'), guideAiSub: $('guide-ai-sub'), guideAiGo: $('guide-ai-go'), guideFolder: $('guide-folder'), guideFolderSub: $('guide-folder-sub'),
     guideAsk: $('guide-ask'), guideAskSub: $('guide-ask-sub'), guideForm: $('guide-form'), guideInput: $('guide-input'), guideSend: $('guide-send'),
-    guideError: $('guide-error'), guideSkip: $('guide-skip'), delivery: $('delivery'),
+    guideError: $('guide-error'), guideSkip: $('guide-skip'), delivery: $('delivery'), memoryLine: $('memory-line'),
     phoneButton: $('phone-button'), phone: $('phone'), phoneClose: $('phone-close'), phoneQr: $('phone-qr'), phoneQrNote: $('phone-qr-note'),
     phoneRemote: $('phone-remote'), phoneRemoteNote: $('phone-remote-note'), phoneRemoteGo: $('phone-remote-go'),
     phoneQrAgain: $('phone-qr-again'), phoneError: $('phone-error'), phoneList: $('phone-list'), phoneNone: $('phone-none'),
@@ -97,6 +97,7 @@
   // ---- header and main ------------------------------------------------------------------------------------------------------
   function renderHeader() {
     renderHabits();
+    renderMemory();
     renderTeamCard();
     ui.project.textContent = state.project ? '项目：' + state.project.name : '项目';
     ui.project.title = state.project ? state.project.folder + '\n点开看所有项目，或换一个' : '所有项目';
@@ -2191,9 +2192,13 @@
       if (applyNote) status.push(el('div', 'note', applyNote));
       main = button('打开项目文件夹', 'secondary', () => openProjectFolder(state.project.folder, current.id, 'project', ui.outlineError));
     } else if (w.finished) {
-      status.push(el('div', 'goal', '✓ 全部 ' + w.modules.length + ' 个模块都验收通过了。'),
-        el('div', 'note', '做好的东西现在在软件自己的工作副本里。放进你的项目文件夹前会列出改动的文件，再问你一次。'),
+      const tweak = (w.tweaks || []).find(t => !t.applied);
+      status.push(el('div', 'goal', tweak ? '✓ 改好了：“' + tweak.text + '”' : '✓ 全部 ' + w.modules.length + ' 个模块都验收通过了。'),
+        el('div', 'note', tweak ? '改动现在在软件自己的工作副本里，放进你的项目文件夹就能用了。'
+          : '做好的东西现在在软件自己的工作副本里。放进你的项目文件夹前会列出改动的文件，再问你一次。'),
         link('打开做好的文件（工作副本）', () => openProjectFolder(state.project.folder, current.id, 'work', ui.outlineError)));
+      const spent = costBlock(w);
+      if (spent) status.push(spent);
       main = button('放进我的项目文件夹', 'primary', () => act(async () => {
         const result = await api.applyWork(current.id);
         if (result.applied) {
@@ -2433,20 +2438,29 @@
       ...(!m.done && m.waiting_for && m.waiting_for.length ? [el('div', 'note', '现在在等「' + m.waiting_for.join('」「') + '」做完，做完后自动接着做。')] : []),
       ...(m.extras && m.extras.length ? [el('div', 'who-does', '新岗位：' + m.extras.map(x => '「' + x.name + '」' + (x.kind === 'act' ? '补充' : '也检查') +
         '（' + whoLabel(x) + '）').join('，'))] : []),
+      ...(m.rescuer ? [el('div', 'who-does rescue-line', '检查连着几轮没过，' + (m.rescuer.provider === m.dispatch.write.provider ? '让 ' + nameOf(m.rescuer.provider) + ' 换个思路重做'
+        : '换 ' + whoLabel(m.rescuer) + ' 换个思路来修') + '（第 ' + Math.min(m.rescues, 2) + ' / 2 次）')] : []),
+      ...(m.tweak ? [el('div', 'who-does', '你说：“' + m.tweak + '”，' + nameOf((m.rescuer || m.dispatch.write).provider) + ' 正在照这句话改')] : []),
       el('div', 'note', '现在：' + (m.stage || (m.working ? '正在做' : m.plain)) + (m.round > 1 ? ' · 第 ' + m.round + ' 轮' : ''))];
     let retry = null;
     if (m.state === 'failed') {
       retry = el('div', 'form');
       const note = document.createElement('textarea');
       note.rows = 2;
-      note.placeholder = '想对写代码的 AI 补充点什么？（可以不填）';
+      const asking = Boolean(m.rescues) && /换思路修了/.test(m.reason || '');
+      note.placeholder = asking ? (m.question ? '在这里回答一句，比如“可以”或“不行，要……”' : '说说你想要它怎么做（不说也行）') : '想对写代码的 AI 补充点什么？（可以不填）';
       const request = current.id;
       const last = [...m.steps].reverse().find(st => st.outcome === 'failed');
       const card = troubleCard(m.reason || '这一步没做成', {
         provider: last ? last.provider : m.dispatch.write.provider, key: 'module|' + request + '|' + m.index, always: true,
         retry: async () => { await api.retryModule(request, m.index, note.value); if (current && current.id === request) { await loadOutline(); await refreshHeader(); } },
       });
-      retry.append(card, el('div', 'note', '也可以先补充几句，再点上面的按钮：'), note);
+      if (asking && card && card.querySelector('.trouble-row')) {   // the question, then the answer, then the button
+        note.className = 'trouble-answer';
+        card.insertBefore(note, card.querySelector('.trouble-row'));
+        retry.append(card);
+      } else if (asking) retry.append(card, note);
+      else retry.append(card, el('div', 'note', '也可以先补充几句，再点上面的按钮：'), note);
     }
     const dev = developmentDetails(m);
     let steps = null;
@@ -2663,6 +2677,12 @@
     ui.tip.textContent = '在下面的窗口里按提示登录 GitHub（会打开浏览器）。登录好了关掉这个窗口就行。';
     show(ui.done, false);
   }
+
+  api.onLaunchChanged(message => {
+    if (message.view) launchView.set(message.request, message.view);
+    else launchView.delete(message.request);
+    if (current && message.request === current.id && workState && workState.applied) renderWork();
+  });
 
   api.onWorkEvent(async message => {
     if (message.kind === 'progress') {
@@ -3335,7 +3355,7 @@
       row.append(el('span', 'trouble-plan', '已安排：' + window.Friendly.backWords(later.at) + ' 自动再试（软件要开着）。'),
         link('取消', () => { clearTimeout(later.timer); laters.delete(ctx.key); box.replaceWith(troubleCard(message, ctx) || ''); }));
     } else if (d.kind !== 'none') {
-      const go = button('帮我解决', 'primary', async () => {
+      const go = button(d.kind === 'ask' ? '照我说的再改' : '帮我解决', 'primary', async () => {
         go.disabled = true;
         go.textContent = '正在处理……';
         try {
@@ -3351,7 +3371,7 @@
       const plan = el('span', 'trouble-plan', '点了会：' + d.plan);
       row.append(go, plan);
       // fixed by hand (signed in, installed): go on without asking the button again
-      if (ctx.retry && !['retry', 'quota'].includes(d.kind)) row.append(link('已经弄好了，接着做', async () => { await ctx.retry(); }));
+      if (ctx.retry && !['retry', 'quota', 'ask'].includes(d.kind)) row.append(link('已经弄好了，接着做', async () => { await ctx.retry(); }));
     }
     const raw = document.createElement('details');
     raw.className = 'trouble-raw';
@@ -3392,12 +3412,22 @@
     return ctx.retry();
   }
 
-  // ---- after the work is in the project folder: what changed and how to try it ------------------------------------------------------
+  // ---- after the work is in the project folder: open it, change it with one sentence, what it cost, what changed --------------------
+  let tweakDraft = { request: null, text: '', module: null, picked: false };   // 说一句话就能改: what the user is typing, and the module
+  let launchView = new Map();   // request -> the program opened from the card (launch.js view)
+
   function renderDelivery(w) {
     show(ui.delivery, Boolean(w.applied));
     if (!w.applied) return;
     const goal = w.goal || current.text;
     const sum = window.Friendly.delivery(w.applied_files, w.modules);
+    const lastTweak = (w.tweaks || []).filter(t => t.applied).slice(-1)[0];
+    const parts = [el('h3', null, lastTweak && lastTweak.applied > (Date.now() / 1000) - 3600 ? '改好了，可以用了' : '做好了，可以用了'),
+      el('div', 'delivery-goal', goal)];
+    parts.push(openRow(w, sum));
+    parts.push(tweakBox(w));
+    const spent = costBlock(w);
+    if (spent) parts.push(spent);
     const changed = el('ul', 'delivery-list');
     for (const m of sum.modules) {
       const li = el('li');
@@ -3407,22 +3437,176 @@
     }
     if (sum.others) changed.append(el('li', 'delivery-others', '另外还有 ' + sum.others + ' 个公共文件（比如入口页面、说明）'));
     const tries = el('ol', 'delivery-tries');
-    if (sum.openWords) tries.append(el('li', null, sum.openWords));
     for (const t of sum.tries) tries.append(el('li', null, t));
-    if (!tries.children.length) tries.append(el('li', null, '点上面的「打开项目文件夹」，看看新放进去的文件。'));
-    const buttons = el('div', 'delivery-buttons');
-    if (sum.open) {   // the folder itself is one click away already, in the status above
-      const file = sum.open;
-      buttons.append(button('打开看看', 'primary', async () => {
-        try { await api.tryFinished(state.project.folder, current.id, file); } catch (error) { ui.outlineError.textContent = plainError(error); }
-      }));
+    const more = document.createElement('details');
+    more.className = 'delivery-more';
+    const tweaks = (w.tweaks || []).filter(t => t.applied);
+    const history = el('ul', 'delivery-list tweak-history');
+    for (const t of tweaks.slice(-5)) {
+      const li = el('li');
+      li.append(el('span', 'delivery-check', '✓'), el('span', 'delivery-name', '“' + t.text + '”'),
+        el('span', 'delivery-what', w.modules[t.module] ? '「' + w.modules[t.module].name + '」' : ''), el('span', 'delivery-files', t.files.length + ' 个文件'));
+      history.append(li);
     }
-    const all = document.createElement('details');
-    all.className = 'delivery-all';
-    all.append(el('summary', null, '全部 ' + w.applied_files.length + ' 个文件'), el('div', 'delivery-paths', w.applied_files.join('\n')));
-    ui.delivery.replaceChildren(el('h3', null, '这次做好了什么'), el('div', 'delivery-goal', goal),
-      el('div', 'tag', '改了什么'), changed, el('div', 'tag', '怎么试'), tries, ...(buttons.children.length ? [buttons] : []), all,
-      el('div', 'note', '如果替换了你原来的文件，原文件已经先备份好了。哪里不满意，回到对话里再提一条需求就行。'));
+    more.append(el('summary', null, '改了什么、怎么试' + (tweaks.length ? ' · 后来改过 ' + tweaks.length + ' 次' : '')),
+      el('div', 'tag', '改了什么'), changed,
+      ...(tries.children.length ? [el('div', 'tag', '怎么试'), tries] : []),
+      ...(tweaks.length ? [el('div', 'tag', '后来一句话改的'), history] : []),
+      el('div', 'delivery-paths', w.applied_files.join('\n')),
+      el('div', 'note', '如果替换了你原来的文件，原文件已经先备份好了。'));
+    parts.push(more);
+    ui.delivery.replaceChildren(...parts);
+  }
+
+  // 做完能直接用: one button that opens it (a web page in the browser; a program is started and its address opened), and the file the
+  // app put in the project folder to double-click next time.
+  function openRow(w, sum) {
+    const o = w.opener;
+    const row = el('div', 'open-row');
+    const request = current.id;
+    const live = launchView.get(request) || (o && o.running) || null;
+    if (o) {
+      const label = live && live.state === 'starting' ? '正在打开……' : live && live.state === 'running' ? '再打开一次' : '打开' + (o.words || '');
+      const go = button(label, 'primary big', async () => {
+        go.disabled = true;
+        try {
+          const view = await api.launchFinished(request);
+          if (view) launchView.set(request, view);
+        } catch (error) { ui.outlineError.textContent = plainError(error); }
+        renderWork();
+      }, Boolean(live && live.state === 'starting'));
+      row.append(go);
+      const words = el('div', 'open-words');
+      if (live && live.state === 'running' && live.url) {
+        words.append(el('div', null, '已经在浏览器里打开：'), link(live.url, () => api.launchFinished(request).catch(() => {})),
+          el('span', 'note', ' · '), link('停下', async () => { await api.stopLaunch(request); launchView.delete(request); renderWork(); }));
+      } else if (live && live.state === 'starting') {
+        words.append(el('div', null, o.kind === 'node' ? '第一次打开要先装好需要的东西，可能要几分钟，好了会自动打开浏览器。' : '正在打开，好了会自动打开浏览器。'));
+      } else if (live && live.state === 'ended' && live.log && o.kind !== 'page') {
+        const raw = document.createElement('details');
+        raw.className = 'trouble-raw';
+        raw.append(el('summary', null, '没能打开，看看它说了什么'), el('div', 'trouble-raw-text', live.log.slice(-1200)));
+        words.append(raw);
+      } else {
+        words.append(el('div', null, o.how || ''));
+      }
+      if (o.launcher) words.append(el('div', 'note', '以后不开这个软件，也可以双击项目文件夹里的「' + o.launcher + '」。'));
+      row.append(words);
+    } else if (sum.open) {
+      const file = sum.open;
+      row.append(button('打开看看', 'primary big', async () => {
+        try { await api.tryFinished(state.project.folder, request, file); } catch (error) { ui.outlineError.textContent = plainError(error); }
+      }), el('div', 'open-words', sum.openWords));
+    } else {
+      row.append(button('打开项目文件夹', 'secondary', () => openProjectFolder(state.project.folder, request, 'project', ui.outlineError)),
+        el('div', 'open-words', '这次做的东西没有可以直接打开的页面，新放进去的文件都在项目文件夹里。'));
+    }
+    return row;
+  }
+
+  // 说一句话就能改: the sentence, and who it goes to (the module found from the words; the user can pick another).
+  function tweakBox(w) {
+    const request = current.id;
+    if (tweakDraft.request !== request) tweakDraft = { request, text: '', module: null, picked: false };
+    const box = el('form', 'tweak');
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.maxLength = 500;
+    input.placeholder = '哪里不满意？说一句就行，比如“按钮再大一点”';
+    input.value = tweakDraft.text;
+    input.setAttribute('aria-label', '说一句要改的地方');
+    const send = button('去改', 'primary', null, !tweakDraft.text.trim());
+    send.type = 'submit';
+    const who = el('div', 'tweak-who');
+    const done = w.modules.filter(m => m.done);
+    const draw = () => {
+      who.replaceChildren();
+      if (!tweakDraft.text.trim() || !done.length) return;
+      if (!tweakDraft.picked) {
+        const found = window.Friendly.locate(tweakDraft.text, done);
+        tweakDraft.module = found ? found.index : done[0].index;
+      }
+      const m = w.modules[tweakDraft.module];
+      const writer = m.rescuer || m.dispatch.write;
+      const pick = document.createElement('select');
+      pick.setAttribute('aria-label', '改哪一部分');
+      for (const x of done) {
+        const option = el('option', null, x.name);
+        option.value = String(x.index);
+        option.selected = x.index === tweakDraft.module;
+        pick.append(option);
+      }
+      pick.addEventListener('change', () => { tweakDraft.module = Number(pick.value); tweakDraft.picked = true; draw(); });
+      who.append(el('span', null, '交给 '), helperFace(writer.provider), el('span', 'tweak-name', nameOf(writer.provider)), el('span', null, ' 改'), pick,
+        el('span', 'note', '只改这一处，别的不动'));
+    };
+    input.addEventListener('input', () => { tweakDraft.text = input.value; send.disabled = !input.value.trim(); draw(); });
+    box.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (!tweakDraft.text.trim() || tweakDraft.module === null) return;
+      send.disabled = true;
+      send.textContent = '正在交给它……';
+      try {
+        const result = await api.tweak(request, tweakDraft.module, tweakDraft.text);
+        if (result && result.started) tweakDraft = { request, text: '', module: null, picked: false };
+      } catch (error) { ui.outlineError.textContent = plainError(error); }
+      await loadOutline();
+      await refreshHeader();
+    });
+    const line = el('div', 'tweak-line');
+    line.append(input, send);
+    box.append(line, who);
+    draw();
+    return box;
+  }
+
+  // A small face of the AI (the pixel figure from the helpers drawer), or nothing when it has none.
+  function helperFace(provider) {
+    const face = el('span', 'tweak-face');
+    try {
+      const pic = window.Mascots && window.Mascots.picture ? window.Mascots.picture(provider, 'front') : null;
+      if (pic) face.append(pic);
+    } catch { /* no picture */ }
+    return face;
+  }
+
+  // 花了多少: each AI, what it did for this request, and how much of its quota went (when the app could read it before and now).
+  function costBlock(w) {
+    const names = Object.fromEntries((state.providers || []).map(p => [p.id, p.name]));
+    const now = Object.fromEntries([...liveQuota.entries()]);
+    const rows = window.Friendly.cost(w.spent, names, w.quotaStart || {}, now);
+    if (!rows.length) return null;
+    const box = el('div', 'cost');
+    box.append(el('div', 'tag', '这次花了多少'));
+    const list = el('ul', 'cost-list');
+    for (const r of rows) {
+      const li = el('li');
+      li.append(helperFace(r.provider), el('span', 'cost-name', r.name), el('span', 'cost-words', r.words),
+        el('span', 'cost-quota', r.quota || ''));
+      list.append(li);
+    }
+    box.append(list);
+    return box;
+  }
+
+  // 项目记忆: what the app remembers the user likes, under the composer; one click forgets one.
+  function renderMemory() {
+    if (!ui.memoryLine) return;
+    const prefs = state.preferences || [];
+    show(ui.memoryLine, prefs.length > 0);
+    if (!prefs.length) { ui.memoryLine.replaceChildren(); return; }
+    ui.memoryLine.replaceChildren(el('span', 'memory-title', '记得你的习惯'), ...prefs.slice(0, 6).map(p => {
+      const chip = el('span', 'memory-chip');
+      const x = el('button', 'memory-x', '×');
+      x.type = 'button';
+      x.title = '忘掉这一条';
+      x.setAttribute('aria-label', '忘掉「' + p.text + '」');
+      x.addEventListener('click', async () => {
+        try { state = await api.forgetPreference(p.text); renderMemory(); } catch (error) { ui.error.textContent = plainError(error); }
+      });
+      chip.append(el('span', null, p.text), x);
+      return chip;
+    }), el('span', 'note memory-note', '新项目规划时会照这些来，你说了不一样的就按你说的'));
   }
 
   // ---- project and requests ---------------------------------------------------------------------------------------------------

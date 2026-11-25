@@ -1,7 +1,9 @@
 'use strict';
 // Plain words for people who are not developers (2026-11-24):
 //   * diagnose(): what went wrong, in one sentence, and what "帮我解决" will do about it (the page carries it out);
-//   * delivery(): after the work is put into the project folder, what changed (per module) and how to try it.
+//   * delivery(): after the work is put into the project folder, what changed (per module) and how to try it;
+//   * locate(): which module a sentence after delivery is about ("按钮再大一点"), for 说一句话就能改;
+//   * cost(): what each AI did for a request and how much of its quota went (花了多少).
 // Pure functions, no page access: the page (app.js) uses them as window.Friendly; the tests require this file.
 (root => {
   const QUOTA = /额度用完|usage limit|rate.?limit|quota|too many requests|\b429\b|credit balance|limit reached|resource.?exhausted|insufficient.?quota/i;
@@ -65,6 +67,11 @@
     }
     if (/太久没有完成/.test(text)) return result('retry', 'AI 想得太久，超时停下了。', again);
     if (/返回的内容太长/.test(text)) return result('retry', 'AI 一次说得太多，没收住。', again);
+    const asked = text.match(/换思路修了 \d+ 次还是没通过，想问你：([\s\S]+)$/);
+    if (asked) return result('ask', '换了一家 AI 换思路又修了两次，还是没过。它想问你一句：' + asked[1].trim(), '照你的回答再改一轮。', { question: asked[1].trim() });
+    const tried = text.match(/换思路修了 \d+ 次还是没通过：([^；]+)/);
+    if (tried) return result('ask', '换了一家 AI 换思路又修了两次，还是有一处没过：' + tried[1].trim().replace(/[。.]$/, '') + '。你想要它怎么做？',
+      '照你说的再改一轮（不说也行，会再试一次）。');
     if (/检查了 \d+ 轮还有问题/.test(text)) return result('retry', '检查的 AI 觉得还有地方没改好，来回改了几轮都没通过。', '把检查意见交给写代码的 AI，再改一轮。');
     if (/动了别的模块的文件夹/.test(text)) return result('retry', '写代码的 AI 改到了别的模块，这是不允许的。', '提醒它只改自己的部分，再试一次。');
     if (/ENOTFOUND|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|fetch failed|network|网络/i.test(text)) return result('retry', '网络好像断了一下。', again);
@@ -108,7 +115,63 @@
     return { modules: parts, others, open, openWords, tries };
   }
 
-  const api = { diagnose, delivery, quotaBack, backWords, providerIn, OPENABLE };
+  // ---- 说一句话就能改: which module a sentence after delivery is about ----------------------------------------------------------
+  // Character pairs of the meaningful words (the same idea as habits.js), and a few everyday words that point at the look of a page.
+  const pairsOf = t => {
+    const s = String(t || '').toLowerCase().replace(/[\s，。、；：！？,.;:!?“”"'‘’（）()【】\[\]{}<>《》—\-_/\\|]+/g, '');
+    const out = new Set();
+    for (let i = 0; i < s.length - 1; i++) out.add(s.slice(i, i + 2));
+    return out;
+  };
+  const LOOK = /按钮|颜色|字|大一点|小一点|好看|页面|界面|布局|图标|样式|显示|对齐|间距|背景|动画/;
+  const LOOK_MODULE = /界面|页面|首页|显示|展示|样式|前端|外观|布局|图表/;
+
+  // text: what the user said; modules: [{index, name, what, folder, parts: [{name, what, file}], done}]. Returns {index, sure, others}:
+  // the module it most likely is about (sure: clearly more than the others), and the rest in order, for the user to pick another.
+  function locate(text, modules) {
+    const said = pairsOf(text);
+    const scored = (modules || []).map(m => {
+      const words = [m.name, m.what, m.folder, ...(m.parts || []).flatMap(p => [p.name, p.what, p.file])].filter(Boolean).join(' ');
+      const theirs = pairsOf(words);
+      let both = 0;
+      for (const p of said) if (theirs.has(p)) both += 1;
+      let score = said.size ? both / said.size : 0;
+      if (LOOK.test(text) && LOOK_MODULE.test(m.name + m.what)) score += 0.25;
+      for (const p of m.parts || []) if (p.name && String(text).toLowerCase().includes(String(p.name).toLowerCase())) score += 0.5;
+      if (m.name && String(text).includes(m.name)) score += 1;
+      return { index: m.index, score };
+    }).sort((a, b) => b.score - a.score || a.index - b.index);
+    if (!scored.length) return null;
+    const [first, second] = scored;
+    return { index: first.index, sure: first.score > 0 && (!second || first.score >= second.score + 0.15), others: scored.slice(1).map(s => s.index) };
+  }
+
+  // ---- 花了多少: what each AI did for one request, and how much of its quota went ----------------------------------------------------
+  // spent: [{provider, writes, reviews, seconds, models}] (the work ledger); names: id -> name; before / after: id -> a quota reading
+  // ({status, windows: [{label, usedPercent}]}) from when the work started and now. Returns [{provider, name, words, quota}].
+  function cost(spent, names = {}, before = {}, after = {}) {
+    return (spent || []).map(p => {
+      const jobs = [p.writes ? '写了 ' + p.writes + ' 次' : '', p.reviews ? '检查了 ' + p.reviews + ' 次' : ''].filter(Boolean).join('、');
+      const minutes = Math.round((p.seconds || 0) / 60);
+      const words = jobs + (minutes ? '，用了约 ' + minutes + ' 分钟' : p.seconds ? '，不到 1 分钟' : '');
+      let quota = '';
+      const a = before[p.provider], b = after[p.provider];
+      if (a && b && a.status === 'ok' && b.status === 'ok') {
+        const deltas = (b.windows || []).map(w => {
+          const old = (a.windows || []).find(x => x.label === w.label);
+          return old ? { label: w.label, used: w.usedPercent - old.usedPercent, left: 100 - w.usedPercent } : null;
+        }).filter(d => d && d.used >= 0).sort((x, y) => y.used - x.used);
+        const d = deltas[0];
+        if (d) quota = d.used > 0 ? d.label + '额度用了 ' + d.used + '%，还剩 ' + d.left + '%' : d.label + '额度几乎没动，还剩 ' + d.left + '%';
+      } else if (b && b.status === 'ok' && (b.windows || []).length) {
+        const w = [...b.windows].sort((x, y) => y.usedPercent - x.usedPercent)[0];
+        quota = w.label + '额度还剩 ' + (100 - w.usedPercent) + '%';
+      }
+      return { provider: p.provider, name: names[p.provider] || p.provider, words, quota, writes: p.writes, reviews: p.reviews, seconds: p.seconds };
+    });
+  }
+
+  const api = { diagnose, delivery, quotaBack, backWords, providerIn, OPENABLE, locate, cost };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.Friendly = Object.freeze(api);
 })(typeof window === 'undefined' ? globalThis : window);
