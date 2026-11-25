@@ -39,6 +39,8 @@ const launch = require('./launch');
 const { Memory, PreferenceError } = require('./memory');
 const { ProjectStore, ProjectStoreError } = require('./project-store');
 const coordinator = require('./coordinator');
+const contextRules = require('./context-rules');
+const riskClassifier = require('./risk-classifier');
 const { Notifier } = require('./notify');
 const { execFile } = require('node:child_process');
 
@@ -858,10 +860,11 @@ function registerActions() {
       if (controller.signal.aborted) throw new Error('已取消');
       let usedId = id;
       let result;
+      const stageForPlan = dir => (attachments ? attachments.stageInto(request, dir) : '');
       try {
         result = await runAI(id, ask.prompt, {
           secret: secretOf(id), signal: controller.signal, model: kind === 'critique' ? providers.modelFor(id, 'hard') : planModel,
-          stageRefs: dir => attachments ? attachments.stageInto(request, dir) : '',
+          stageRefs: stageForPlan,
           onProgress: text => sendProgress('outline:progress', 'outline:' + request, { request, text: String(text).slice(-4000) }),
         });
       } catch (err) {
@@ -872,7 +875,7 @@ function registerActions() {
         usedId = fallback.id;
         result = await runAI(fallback.id, ask.prompt, {
           secret: secretOf(fallback.id), signal: controller.signal, model: providers.modelFor(fallback.id, 'hard'),
-          stageRefs: dir => attachments ? attachments.stageInto(request, dir) : '',
+          stageRefs: stageForPlan,
           onProgress: text => sendProgress('outline:progress', 'outline:' + request, { request, text: String(text).slice(-4000) }),
         });
       }
@@ -1645,23 +1648,24 @@ function registerActions() {
     const ws = worker.workspace(request);
     const { files } = await ws.changes();
     const words = { A: '新增', M: '修改', D: '删除' };
-    const deletes = files.filter(f => f.status === 'D').length;
-    const what = '放进「' + project.name + '」：' + files.length + ' 个文件' + (deletes ? '（其中删除 ' + deletes + ' 个）' : '');
-    const category = deletes ? 'delete' : 'apply';
+    const risk = riskClassifier.classifyDelivery(files);
+    const deletes = risk.counts.deleted;
+    const what = '放进「' + project.name + '」：' + files.length + ' 个文件（' + risk.summary + '）';
+    const category = risk.permitCategory;
     const decision = permits.decide(category, project.folder);
     let learned = null;
     if (decision.ask) {
       const lines = files.slice(0, 15).map(f => words[f.status] + '  ' + f.path);
       const answer = await dialog.showMessageBox(window, {
-        type: deletes ? 'warning' : 'question', buttons: ['放进去', '先不了'], defaultId: 1, cancelId: 1, noLink: true,
+        type: risk.level === 'redline' ? 'warning' : 'question', buttons: ['放进去', '先不了'], defaultId: 1, cancelId: 1, noLink: true,
         message: '把做好的东西放进「' + project.name + '」文件夹？',
-        detail: '会改动 ' + files.length + ' 个文件：\n' + lines.join('\n') + (files.length > 15 ? '\n……' : '') +
-          '\n\n被替换或删除的原文件会先备份到软件自己的文件夹里。' + (deletes ? '\n\n里面有删除文件，这类操作每次都会问你。' : ''),
+        detail: '安全分级：' + risk.summary + '\n\n会改动 ' + files.length + ' 个文件：\n' + lines.join('\n') + (files.length > 15 ? '\n……' : '') +
+          '\n\n被替换或删除的原文件会先备份到软件自己的文件夹里。' + (risk.level === 'redline' ? '\n\n命中高风险红线，这类操作每次都会问你。' : ''),
       });
       learned = permits.record(category, project.folder, request, answer.response === 0, what).learned;
       if (answer.response !== 0) return { applied: false };
     } else {
-      permits.used(decision.rule, project.folder, request, what + '（按你的习惯自动放行）');
+      permits.used(decision.rule, project.folder, request, what + '（安全分级通过，按你的习惯自动放行）');
     }
     if (previewLaunches) previewLaunches.stop(request);
     const pendingTweak = (state.tweaks || []).find(t => !t.applied);
@@ -1682,6 +1686,7 @@ function registerActions() {
       send('coordinator:changed', { folder: project.folder });
     }
     return { applied: true, files: result.files, backedUp: Boolean(result.backup), restoreId: result.restoreId, auto: !decision.ask,
+      risk: { level: risk.level, summary: risk.summary },
       learned: learned ? PERMIT_LEARNABLE[learned.category] : null };
   });
 
@@ -2473,16 +2478,25 @@ app.whenReady().then(() => {
     run: runAI, workRoot: path.join(app.getPath('userData'), 'work'), secretOf, reuse: reusePackages,
     held: throttledProviders,
     helpers: rescueHelpers,
-    preflight: ({ request, module, cwd, files, commit }) => preflight.run({
-      cwd, files, python,
+    preflight: ({ request, module, cwd, files, commit, folder }) => preflight.run({
+      cwd, files, python, gatesFrom: folder,
       webCheck: (folder, touched) => artifacts.capture(request, module, folder, touched, { commit }),
     }),
     stageRefs: (request, cwd) => attachments.stageInto(request, cwd),
+    // Local files the project lists in .worktreeinclude are copied into the AI's work copy. Keys and passwords never are.
+    syncIncludes: (ws, folder, targetDir) => ws.syncLocalIncludes(folder, targetDir),
     placeReviewPreview: (request, module, snapshotDir) => artifacts.placeForReview(request, module, snapshotDir),
     gotchasFor: folder => memory.listGotchas(folder).slice(0, 4).map(g => g.text),   // the newest few, so prompts stay short
     // A project gotcha is learned only from a problem that came back in two rounds and was then fixed and passed: a one-off remark
     // of a checker is not a lesson, and every gotcha is added to every later write of this project.
     briefFor: (folder, query) => projectStore ? projectStore.workerBrief(folder, query) : '',
+    layeredContextFor: ({ folder, query, targetPaths }) => {
+      const repoFacts = contextRules.readRepoFacts(folder);
+      const pathRules = contextRules.matchPathRules(contextRules.readPathRules(folder), targetPaths);
+      const projectBrief = projectStore ? projectStore.workerBrief(folder, query) : '';
+      const gotchas = memory ? memory.listGotchas(folder).slice(0, 4).map(g => g.text) : [];
+      return contextRules.composeLayeredContext({ repoFacts, matchedRules: pathRules, projectBrief, gotchas });
+    },
     maxParallelFor: folder => (projectStore ? projectStore.get(folder).pacing.maxParallel : null),
     onModuleVerified: async ({ request, folder, module: idx }) => {
       if (!folder || !memory) return;

@@ -96,7 +96,7 @@ function detectTestRunner(cwd, { platform = process.platform, python = null } = 
 }
 
 async function run({ cwd, files = [], env = process.env, platform = process.platform, node = process.execPath, python = null,
-  runTests = true, testTimeout = DEFAULT_TEST_TIMEOUT_MS, webCheck = null } = {}) {
+  runTests = true, testTimeout = DEFAULT_TEST_TIMEOUT_MS, webCheck = null, gatesFrom = null } = {}) {
   const problems = [];
   const evidence = [];
   let preview = null;
@@ -154,11 +154,44 @@ async function run({ cwd, files = [], env = process.env, platform = process.plat
     }
   }
 
+  // Project-level declared hard gates (.super-agent/gates.json): strictly whitelisted patterns, required files & npm scripts.
+  // They are read from the user's own project folder, never from the work copy: the AI being checked must not write its own gates
+  // (and the work copy does not carry .super-agent/ at all).
+  const { readProjectGates, globMatch } = require('./context-rules');
+  const projectGates = readProjectGates(gatesFrom || cwd);
+  const reportGate = (sev, msg) => {
+    if (sev === 'warn') evidence.push('软提示：' + msg);
+    else problems.push('项目硬门禁拦截：' + msg);
+  };
+  for (const rf of projectGates.requireFiles) {
+    if (!resolveInside(cwd, rf.path)) reportGate(rf.severity, rf.message);
+  }
+  if (projectGates.forbidPatterns.length) {
+    for (const rel of uniqueFiles) {
+      const full = resolveInside(cwd, rel);
+      if (!full) continue;
+      let text = '';
+      try {
+        const st = fs.lstatSync(full);
+        if (!st.isFile() || st.size > MAX_SCAN_BYTES) continue;
+        const buf = fs.readFileSync(full);
+        if (buf.includes(0)) continue;
+        text = buf.toString('utf8');
+      } catch { continue; }
+      for (const fp of projectGates.forbidPatterns) {
+        if (fp.glob && !globMatch(fp.glob, rel)) continue;
+        try {
+          if (new RegExp(fp.pattern).test(text)) reportGate(fp.severity, rel + ' — ' + fp.message);
+        } catch { /* invalid regex already filtered */ }
+      }
+    }
+  }
+
   if (checkedFiles > 0 && problems.length === 0) {
     evidence.push('基础语法和冲突检查通过（检查了 ' + checkedFiles + ' 个代码/配置文件）');
   }
 
-  // Only run automated tests when syntax itself is clean.
+  // Only run automated tests & whitelisted npm gate scripts when syntax and static gates are clean.
   if (runTests && problems.length === 0) {
     const runner = detectTestRunner(cwd, { platform, python });
     if (runner) {
@@ -171,6 +204,18 @@ async function run({ cwd, files = [], env = process.env, platform = process.plat
         problems.push('自动测试（' + runner.label + '）没有通过：' + shortError(r.stderr || r.stdout, 320));
       } else {
         evidence.push('自动测试（' + runner.label + '）运行通过');
+      }
+    }
+    if (projectGates.npmScripts.length && problems.length === 0) {
+      const pkg = readJsonSafe(path.join(cwd, 'package.json'));
+      const npmBin = platform === 'win32' ? 'npm.cmd' : 'npm';
+      for (const g of projectGates.npmScripts) {
+        if (!pkg || !pkg.scripts || typeof pkg.scripts[g.script] !== 'string') continue;
+        const r = await runCmd(npmBin, ['run', g.script, '--silent'], { cwd, env: { ...env, CI: '1', FORCE_COLOR: '0' }, timeout: testTimeout });
+        if (r.missing) break;
+        if (r.timedOut) reportGate(g.severity, g.label + ' 运行超时');
+        else if (!r.ok) reportGate(g.severity, g.label + ' 失败：' + shortError(r.stderr || r.stdout, 260));
+        else evidence.push('项目硬门禁（' + g.label + '）通过');
       }
     }
   }

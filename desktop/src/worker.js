@@ -26,14 +26,17 @@ class Worker {
   // native question when the approval ran out, which starts a new approval itself (true) or not (false); held(): the providers held back
   // now (a Set or array of ids); helpers(): [{provider, model}] the AIs that may take over a module the checks keep failing (出错先自救).
   constructor({ call, run, workRoot, secretOf, reuse = async () => [], onEvent = () => {}, askAgain = async () => false,
-    held = () => [], helpers = () => [], preflight = null, stageRefs = null, placeReviewPreview = null,
-    gotchasFor = null, briefFor = null, maxParallelFor = null, onModuleVerified = null, workspaceOptions = {}, retryDelayMs = 1500 }) {
+    held = () => [], helpers = () => [], preflight = null, stageRefs = null, syncIncludes = null,
+    placeReviewPreview = null, gotchasFor = null, briefFor = null, layeredContextFor = null,
+    maxParallelFor = null, onModuleVerified = null, workspaceOptions = {}, retryDelayMs = 1500 }) {
     Object.assign(this, {
       call, run, workRoot, secretOf, reuse, onEvent, askAgain, held, helpers,
-      preflight, stageRefs, placeReviewPreview, gotchasFor, briefFor, maxParallelFor, onModuleVerified, workspaceOptions, retryDelayMs,
+      preflight, stageRefs, syncIncludes, placeReviewPreview,
+      gotchasFor, briefFor, layeredContextFor, maxParallelFor, onModuleVerified, workspaceOptions, retryDelayMs,
     });
     this.actives = new Map();   // request -> {request, folder, controller, stopping, steps: Map(step -> {module, provider, kind}), done}
     this.wakers = new Set();    // loops waiting for any step anywhere to finish
+    this.gateFingerprints = new Map();   // "request:module" -> { fp, count } for Auto-fix loop dedupe (#21)
   }
 
   // busy(): is anything being worked on; busy(request): is this request.
@@ -216,25 +219,33 @@ class Worker {
         options.cwd = await ws.lane(step.module);
         await ws.laneRefresh(step.module).catch(() => false);   // other modules' merged work, when it merges cleanly
         await ws.shareDeps(folder, options.cwd, { copy: true });
+        if (typeof this.syncIncludes === 'function') this.syncIncludes(ws, folder, options.cwd);
         before = await ws.laneHead(step.module);
         ws.placeReuse(step.reuse && step.reuse.length ? await this.reuse(step.reuse) : [], options.cwd);   // read-only reference, never recorded
         if (typeof this.stageRefs === 'function') {
           const add = this.stageRefs(request, options.cwd);
           if (typeof add === 'string' && add) prompt += add;
         }
-        if (typeof this.briefFor === 'function') {
-          const briefText = this.briefFor(folder, step.prompt);
-          if (typeof briefText === 'string' && briefText) prompt += briefText;
-        }
-        if (typeof this.gotchasFor === 'function') {
-          const tips = this.gotchasFor(folder) || [];
-          if (tips.length) {
-            prompt += '\n\n本项目之前踩过并已验证的避坑经验（写代码时请避开这些坑）：\n' + tips.map(t => '- ' + t).join('\n');
+        if (typeof this.layeredContextFor === 'function') {
+          const folderMatch = /^这个模块的文件夹：(modules\/[a-z0-9-]+)\/$/m.exec(step.prompt || '');
+          const layered = this.layeredContextFor({ folder, query: step.prompt, targetPaths: folderMatch ? [folderMatch[1]] : [] });
+          if (typeof layered === 'string' && layered) prompt += layered;
+        } else {
+          if (typeof this.briefFor === 'function') {
+            const briefText = this.briefFor(folder, step.prompt);
+            if (typeof briefText === 'string' && briefText) prompt += briefText;
+          }
+          if (typeof this.gotchasFor === 'function') {
+            const tips = this.gotchasFor(folder) || [];
+            if (tips.length) {
+              prompt += '\n\n本项目之前踩过并已验证的避坑经验（写代码时请避开这些坑）：\n' + tips.map(t => '- ' + t).join('\n');
+            }
           }
         }
       } else {
         snapshot = await ws.snapshot(step.commit);
         ws.shareDeps(folder, snapshot);
+        if (typeof this.syncIncludes === 'function') this.syncIncludes(ws, folder, snapshot);
         if (typeof this.placeReviewPreview === 'function') this.placeReviewPreview(request, step.module, snapshot);
         options.cwd = snapshot;
       }
@@ -247,6 +258,7 @@ class Worker {
           if (step.action === 'write') {
             await ws.laneReset(step.module).catch(() => {});
             ws.placeReuse(step.reuse && step.reuse.length ? await this.reuse(step.reuse) : [], options.cwd);
+            if (typeof this.syncIncludes === 'function') this.syncIncludes(ws, folder, options.cwd);
             if (typeof this.stageRefs === 'function') this.stageRefs(request, options.cwd);   // the reset removed the reference images
           }
           if (this.retryDelayMs > 0) await new Promise(resolve => setTimeout(resolve, this.retryDelayMs));
@@ -260,12 +272,22 @@ class Worker {
         const files = (await ws.changesBetween(before, commit)).files.map(f => f.path);   // the ledger checks they stay in the module's folder
         let gateExtra = {};
         if (typeof this.preflight === 'function') {
-          const gate = await this.preflight({ request, module: step.module, cwd: options.cwd, files, commit }).catch(() => null);
+          const gate = await this.preflight({ request, module: step.module, cwd: options.cwd, files, commit, folder }).catch(() => null);
+          const fpKey = request + ':' + step.module;
           if (gate) {
             if (!gate.ok && Array.isArray(gate.problems) && gate.problems.length) {
-              gateExtra = { gate_problems: gate.problems };
-            } else if (gate.summary) {
-              gateExtra = { gate_evidence: gate.summary };
+              // Auto-fix failure fingerprint dedupe (#21): stop spinning on identical repeated gate errors after 2 rounds.
+              const fp = gate.problems.slice(0, 3).join('|').slice(0, 240);
+              const prev = this.gateFingerprints.get(fpKey);
+              const count = prev && prev.fp === fp ? prev.count + 1 : 1;
+              this.gateFingerprints.set(fpKey, { fp, count });
+              const problems = count >= 2
+                ? [...gate.problems, `（相同体检报错已连续出现 ${count} 轮未消解，请换思路彻底定位根因，切勿重复相同改法）`]
+                : gate.problems;
+              gateExtra = { gate_problems: problems };
+            } else {
+              this.gateFingerprints.delete(fpKey);
+              if (gate.summary) gateExtra = { gate_evidence: gate.summary };
             }
           }
         }
