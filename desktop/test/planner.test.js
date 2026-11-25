@@ -32,7 +32,7 @@ echo "<<<OUTLINE_JSON"
 echo '{"goal": "ok"}'
 echo "OUTLINE_JSON>>>"
 `, { mode: 0o755 });
-  ['claude', 'codex', 'gemini', 'kimi', 'grok', 'opencode'].forEach(fake);
+  ['claude', 'codex', 'agy', 'kimi', 'grok', 'opencode'].forEach(fake);
   const env = { PATH: '/usr/bin:/bin', HOME: home, SHELL: '/bin/sh', DEEPSEEK_API_KEY: 'stray-key', ZHIPU_API_KEY: 'stray-key-2' };
   return { dir, bin, log, env, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
 }
@@ -41,7 +41,7 @@ test('each provider gets its constant command line, the prompt through stdin or 
   const box = sandbox();
   const prompt = '用户的需求：做一个记账小工具 $(rm -rf /) `x` "quoted"';
   try {
-    for (const id of ['claude', 'codex', 'gemini', 'kimi', 'grok', 'deepseek', 'glm']) {
+    for (const id of ['claude', 'codex', 'antigravity', 'kimi', 'grok', 'deepseek', 'glm']) {
       fs.writeFileSync(box.log, '');
       const secret = ['deepseek', 'glm'].includes(id) ? 'sk-planner-test-1' : null;
       const result = await planner.run(id, prompt, { env: box.env, secret });
@@ -65,8 +65,8 @@ test('a failing, missing, slow or cancelled program ends with a plain message an
   const box = sandbox();
   try {
     await assert.rejects(planner.run('claude', 'x', { env: { ...box.env, FAKE_FAIL: '1' } }), /没有正常完成/);
-    fs.rmSync(path.join(box.bin, 'gemini'));
-    await assert.rejects(planner.run('gemini', 'x', { env: box.env }), /没有找到 Gemini 的程序/);
+    fs.rmSync(path.join(box.bin, 'agy'));
+    await assert.rejects(planner.run('antigravity', 'x', { env: box.env }), /没有找到 Antigravity（Gemini） 的程序/);
     await assert.rejects(planner.run('claude', 'x', { env: { ...box.env, FAKE_SLEEP: '30' }, timeout: 1500 }), /太久没有完成/);
     const controller = new AbortController();
     const running = planner.run('codex', 'x', { env: { ...box.env, FAKE_SLEEP: '30' }, signal: controller.signal,

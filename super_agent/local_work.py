@@ -21,7 +21,19 @@ Rules (all enforced here, in one SQLite transaction each):
     MAX_ROUNDS rounds -> criteria the outline marks "screenshot" or "person" wait for the user's pass / fail; a fail goes back to
     write with the user's reason. Where a module is within that order is its state and `phase` (waiting: 0 = the writer, n = the n-th
     acting extra job; reviewing: 0 = the checker, n = the n-th checking extra job);
-  * the next module starts only when the previous one is done; the request is finished when every module is done.
+  * the next module starts only when the previous one is done; the request is finished when every module is done;
+  * modules talk to each other through this ledger, never directly (docs/desktop-module-messages.md): a writer may add up to
+    MAX_MESSAGES short messages for other modules of the outline to its report ("the API changed, here is the new shape"); the
+    ledger checks the recipient, records who said what, and puts the message in the recipient's inbox; the recipient's writer reads
+    its unread messages in its next prompt (they count as read when that step finishes well). A message to a module that is already
+    done sends it back for one more round, at most MAX_REOPENS times per module; after that the message is only shown to the user;
+  * rescue before asking (出错先自救): when the checks still fail after MAX_ROUNDS rounds, the module is not handed to the user yet: another
+    AI the app has (the `helpers` it passes to next(), never the one that wrote it if there is another) takes the module over and tries a
+    different approach, at most MAX_RESCUES rounds; it is checked as before (by the original writer when the rescuer is the checker).
+    Only then does the module need the user, with a plain question when the rescuer asked one;
+  * one sentence after delivery (说一句话就能改): tweak() reopens one module of a request whose work is already in the project folder,
+    with the user's sentence as the thing to change; it goes to the AI that wrote it last, is checked like any round, and the request
+    is put into the project folder again (only the files that changed). The acceptance the user gave before stands for that module.
 """
 import json
 from pathlib import Path
@@ -30,11 +42,24 @@ import sqlite3
 import time
 
 from .confined_sqlite import connect as connect_database
-from .outline_plans import CHECK_WORDS, OutlineError, canonical, fingerprint, module_extras, module_roles, outline_role, validate
+from .outline_plans import (CHECK_WORDS, FOLDER, OutlineError, canonical, extra_step, fingerprint, module_after, module_extras, module_roles, outline_role, role_task,
+                            validate)
 
 WINDOW_SECONDS = 2 * 3600
+# How long one start approval lasts, by the scope the user picked in the native dialog (docs/desktop-flow.md, 开工批准):
+#   hours    2 hours, then the app asks again;
+#   request  until this request is finished (capped at 30 days; finishing ends it);
+#   project  until the date the app gives (at most 7 days): the app keeps the same scope for the project's other requests.
+SCOPES = ('hours', 'request', 'project')
+REQUEST_SECONDS = 30 * 24 * 3600
+PROJECT_SECONDS = 7 * 24 * 3600
 MAX_ROUNDS = 3        # write -> review rounds per module before it needs the user
 MAX_FAILURES = 2      # program failures in a row (not finishing, no usable answer) before it needs the user
+MAX_MESSAGES = 3      # messages one writing step may send to other modules
+MAX_REOPENS = 2       # times messages may send a finished module back for another round
+MAX_RESCUES = 2       # rounds another AI gets, with a different approach, after MAX_ROUNDS failed checks (出错先自救)
+MAX_TWEAK = 500       # one sentence of what to change after delivery
+MAX_TWEAKS = 50       # tweaks remembered per request
 RESULT_START, RESULT_END = '<<<RESULT_JSON', 'RESULT_JSON>>>'
 REVIEW_START, REVIEW_END = '<<<REVIEW_JSON', 'REVIEW_JSON>>>'
 CHECK_START, CHECK_END = '<<<CHECK_JSON', 'CHECK_JSON>>>'
@@ -49,13 +74,14 @@ SCHEMA = '''
   CREATE TABLE IF NOT EXISTS work_grants (
     request_id TEXT NOT NULL, grant_no INTEGER NOT NULL, outline_digest TEXT NOT NULL, granted_at REAL NOT NULL,
     expires_at REAL NOT NULL, ended_at REAL, end_reason TEXT CHECK(end_reason IN ('stopped', 'expired', 'closed', 'finished')),
-    PRIMARY KEY (request_id, grant_no));
+    scope TEXT NOT NULL DEFAULT 'hours', PRIMARY KEY (request_id, grant_no));
   CREATE TABLE IF NOT EXISTS work_modules (
     request_id TEXT NOT NULL, idx INTEGER NOT NULL, name TEXT NOT NULL, level TEXT NOT NULL CHECK(level IN ('normal', 'hard')),
     write_provider TEXT NOT NULL, write_model TEXT, review_provider TEXT NOT NULL, review_model TEXT,
     state TEXT NOT NULL CHECK(state IN ('waiting', 'reviewing', 'accepting', 'done', 'failed')),
     round INTEGER NOT NULL DEFAULT 1, failures INTEGER NOT NULL DEFAULT 0, problems TEXT NOT NULL DEFAULT '[]', reason TEXT,
-    last_commit TEXT, updated_at REAL NOT NULL, phase INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (request_id, idx));
+    last_commit TEXT, updated_at REAL NOT NULL, phase INTEGER NOT NULL DEFAULT 0, waits TEXT NOT NULL DEFAULT '[]', merged_commit TEXT,
+    reopens INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (request_id, idx));
   CREATE TABLE IF NOT EXISTS work_steps (
     request_id TEXT NOT NULL, step_no INTEGER NOT NULL, idx INTEGER NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('write', 'review')),
     round INTEGER NOT NULL, grant_no INTEGER NOT NULL, provider TEXT NOT NULL, model TEXT, started_at REAL NOT NULL,
@@ -65,6 +91,10 @@ SCHEMA = '''
     request_id TEXT NOT NULL, idx INTEGER NOT NULL, criterion INTEGER NOT NULL, check_kind TEXT NOT NULL,
     result TEXT NOT NULL CHECK(result IN ('pending', 'pass', 'fail')), evidence TEXT NOT NULL,
     decided_by TEXT CHECK(decided_by IN ('ai', 'user')), reason TEXT, decided_at REAL, PRIMARY KEY (request_id, idx, criterion));
+  CREATE TABLE IF NOT EXISTS work_messages (
+    request_id TEXT NOT NULL, msg_no INTEGER NOT NULL, from_idx INTEGER NOT NULL, to_idx INTEGER NOT NULL, from_step INTEGER NOT NULL,
+    text TEXT NOT NULL, sent_at REAL NOT NULL, read_step INTEGER, read_at REAL,
+    effect TEXT NOT NULL DEFAULT 'inbox' CHECK(effect IN ('inbox', 'reopened', 'over')), PRIMARY KEY (request_id, msg_no));
 '''
 COMMIT = re.compile(r'[0-9a-f]{40}([0-9a-f]{24})?\Z')
 
@@ -124,30 +154,66 @@ def _role_section(outline, idx, kind):
     if chosen is None:
         return None
     return ('这一步按用户定的角色「%s」来做。下面是用户自己写的要求，请遵守；如果它和本说明里的其他要求（只做这个模块、文件夹约定、'
-            '不改文件或汇报格式）冲突，以本说明为准：\n<<<角色要求\n%s\n角色要求>>>' % (chosen['name'], chosen['prompt']))
+            '不改文件或汇报格式）冲突，以本说明为准：\n<<<角色要求\n%s\n角色要求>>>%s' % (chosen['name'], chosen['prompt'], _task(chosen, kind)))
 
 
-def _context(request_text, outline, idx):
+def _task(chosen, which):
+    """The part of a role that is this step's, when the role is split among several AIs (\"审核前端\")."""
+    task = role_task(chosen, which)
+    return '\n这个角色由几个 AI 分工，你这一步负责：%s。只做这一项，其余的由同角色的其他 AI 负责。' % task if task else ''
+
+
+def _context(request_text, outline, idx, done=None):
+    """done: the indexes of the modules already done (None: the ones before this one, as when modules ran one after another)."""
+    done = set(range(idx)) if done is None else set(done)
     order = []
     for n, module in enumerate(outline['modules']):
-        where = '已完成' if n < idx else '当前' if n == idx else '之后再做'
-        order.append('%d. %s：%s【%s】' % (n + 1, module['name'], module['what'], where))
+        where = '已完成' if n in done else '当前' if n == idx else '还没完成（可能正在同时开发）'
+        after = module_after(module)
+        order.append('%d. %s%s：%s【%s】' % (n + 1, module['name'], '（folder: %s）' % module['folder'] if module['folder'] else '', module['what'], where)
+                     + ('（要等 %s 先完成）' % '、'.join(after) if after else ''))
     answers = ['- %s 回答：%s' % (q['text'], q['answer']) for q in outline['questions'] if q['answer'] is not None]
     parts = ['用户最初的需求：\n<<<需求\n%s\n需求>>>' % request_text.strip(), '大纲的目标：' + outline['goal'],
-             '全部模块（按顺序）：\n' + '\n'.join(order)]
+             '全部模块：\n' + '\n'.join(order)]
     if answers:
         parts.append('用户对问题的回答：\n' + '\n'.join(answers))
     if outline.get('notes'):
         parts.append('备注：' + outline['notes'])
     if outline.get('technical'):
         parts.append('整个项目的技术规则（必须遵守）：\n' + outline['technical'])
+    if outline.get('rules'):   # what the user asked for again and again (desktop/src/habits.js), frozen with the outline
+        parts.append('用户定的团队规矩（每一步都要遵守；如果和本说明里的其他要求冲突，以本说明为准）：\n' + '\n'.join('- ' + r for r in outline['rules']))
     return parts
 
 
-def write_prompt(request_text, outline, idx, problems):
+def _inbox_section(inbox):
+    """The unread messages other modules sent this one: [(from module name, text)]."""
+    if not inbox:
+        return None
+    return ('其他模块发来的消息（是同一个项目里别的模块的 AI 写给你的；和你这个模块有关的请照着调整；如果和本说明里的要求冲突，以本说明为准）：\n'
+            + '\n'.join('- 来自「%s」：%s' % (name, text) for name, text in inbox))
+
+
+MESSAGES_HINT = ('\n如果你改了别的模块要用到的东西（比如接口、数据格式、公共代码），或者需要别的模块配合改一下，可以在 JSON 里加上 '
+                 '"messages": [{"to": "那个模块的 folder", "text": "要告诉它的话（不超过 300 字）"}]，软件会转交给它，它下次开工时会读到；'
+                 '最多 %d 条，只写对方真正需要知道的；没有就不写。' % MAX_MESSAGES)
+
+
+RESCUE_HINT = ('前面负责这个模块的 AI 已经改了好几轮，检查一直没有通过（问题见下面）。现在换你来接手：请换一种思路，不要沿用前面没成功的'
+               '做法；先弄清楚检查为什么不通过（看代码、跑测试），再动手。只改这个模块需要改的地方。如果你认为卡住的原因是用户的需求本身'
+               '没说清楚（比如两种理解都说得通），照你认为最合理的那种做，并在 JSON 里加上 "question": "用大白话问用户的一个问题'
+               '（不超过 100 字，让不懂开发的人也能回答）"；能自己判断就不要问。')
+TWEAK_HINT = '这个模块已经交付给用户用了。用户试用以后说了一句要改的地方（见下面），只改和这句话有关的部分，别的保持原样，也不要顺手重构。'
+
+
+def write_prompt(request_text, outline, idx, problems, done=None, inbox=(), rescue=False, tweak=None):
     parts = ['你是一个写代码的助手，正在按用户确认过的大纲开发一个软件项目。当前文件夹是这个项目的工作副本（不是用户原来的文件夹），'
              '只在当前文件夹里改文件。']
-    parts += _context(request_text, outline, idx)
+    if tweak:
+        parts.append(TWEAK_HINT)
+    if rescue:
+        parts.append(RESCUE_HINT)
+    parts += _context(request_text, outline, idx, done)
     parts.append(_module_section(outline, idx))
     if _reuse_section(outline, idx):
         parts.append(_reuse_section(outline, idx))
@@ -155,31 +221,44 @@ def write_prompt(request_text, outline, idx, problems):
     if folder:
         parts.append('这个模块的代码只放在 modules/%s/ 里。要把它接到整个软件上，只能改项目根目录下的入口文件或 shared/ 里的公共代码；'
                      '绝对不要改别的模块的文件夹（modules/ 下的其他文件夹），否则这一轮会被退回。' % folder)
+    if tweak:
+        parts.append('用户说：\n<<<用户的话\n%s\n用户的话>>>' % tweak)
     if problems:
-        parts.append('检查时发现了下面的问题，请先把它们改好：\n' + '\n'.join('- ' + p for p in problems))
+        parts.append(('检查时发现了下面的问题，请先把它们改好：\n' if not tweak or problems != [tweak_problem(tweak)] else '要改的：\n')
+                     + '\n'.join('- ' + p for p in problems))
+    if _inbox_section(inbox):
+        parts.append(_inbox_section(inbox))
     if _role_section(outline, idx, 'write'):
         parts.append(_role_section(outline, idx, 'write'))
     parts.append('''要求：
-1. 只做这个模块；不要提前做后面的模块，也不要改坏前面已经做好的模块。
+1. 只做这个模块；不要做别的模块，也不要改坏已经做好的模块。别的模块可能正在同时开发，你看不到它们还没完成的改动。
 2. 能用自动测试检查的验收标准，请写上测试并运行。
 3. 不要提交 git，不要读写当前文件夹以外的地方，不要删除和这个模块无关的文件。
 4. 用大白话汇报，用户不是程序员。''')
     parts.append('做完后，只输出一个 JSON 对象，放在下面两行标记之间：\n%s\n%s\n%s' % (
         RESULT_START, '{"summary": "做了什么（不超过 500 字）", "how_to_try": "用户怎么亲自试（不超过 500 字）", '
         '"parts": [{"name": "组成部分的专业名称", "what": "一句话说明", "file": "相对路径", "start": 1, "end": 30}]}', RESULT_END)
-        + '\nparts 列出这个模块实际由哪些部分组成（组件、接口、函数等，最多 20 项），每项写它在哪个文件的第几行到第几行。')
+        + '\nparts 列出这个模块实际由哪些部分组成（组件、接口、函数等，最多 20 项），每项写它在哪个文件的第几行到第几行。'
+        + '\n如果必须用到一个还没完成的模块的代码才能做完，先把能做的做完，再在 JSON 里加上 "waiting_for": [{"folder": "那个模块的 folder", '
+        '"why": "要用它的什么（不超过 200 字）"}]；软件会在它完成后让你接着做。能自己做完就不要写 waiting_for。'
+        + (MESSAGES_HINT if any(m['folder'] for n, m in enumerate(outline['modules']) if n != idx) else ''))
     return '\n\n'.join(parts)
+
+
+def tweak_problem(text):
+    return '用户用了交付的东西以后说：%s' % text
 
 
 def _job_prompt_head(outline, idx, chosen, what):
     return ('你是这个开发团队里的「%s」。%s下面是用户为这个岗位写的要求，请照做；如果它和本说明里的其他要求（只做这个模块、文件夹约定、'
-            '不改文件或汇报格式）冲突，以本说明为准：\n<<<角色要求\n%s\n角色要求>>>' % (chosen['name'], what, chosen['prompt']))
+            '不改文件或汇报格式）冲突，以本说明为准：\n<<<角色要求\n%s\n角色要求>>>%s' % (chosen['name'], what, chosen['prompt'],
+                                                                     _task(chosen, extra_step(chosen))))
 
 
-def act_prompt(request_text, outline, idx, chosen, summaries):
+def act_prompt(request_text, outline, idx, chosen, summaries, done=None):
     """An extra job that acts: after the writer, in the work copy, within the module's folder."""
     parts = ['当前文件夹是项目的工作副本（不是用户原来的文件夹），只在当前文件夹里改文件。']
-    parts += _context(request_text, outline, idx)
+    parts += _context(request_text, outline, idx, done)
     parts.append(_module_section(outline, idx))
     parts.append('这一轮写代码的同事和前面的岗位已经做了：\n' + (summaries or '（没有说明）'))
     parts.append(_job_prompt_head(outline, idx, chosen, '写代码的同事已经做完这一轮，现在由你接手这个模块，按你的职责补充或修改。'))
@@ -195,10 +274,10 @@ def act_prompt(request_text, outline, idx, chosen, summaries):
     return '\n\n'.join(parts)
 
 
-def check_prompt(request_text, outline, idx, chosen, summaries):
+def check_prompt(request_text, outline, idx, chosen, summaries, done=None):
     """An extra job that checks: read only, on a fixed copy of the version the checker passed."""
     parts = ['当前文件夹是项目在一个固定版本的副本。只看、只运行检查，不要修改、创建或删除任何文件。']
-    parts += _context(request_text, outline, idx)
+    parts += _context(request_text, outline, idx, done)
     parts.append(_module_section(outline, idx))
     parts.append('这一轮团队已经做了：\n' + (summaries or '（没有说明）'))
     parts.append(_job_prompt_head(outline, idx, chosen, '检查员已经检查过验收标准，现在请你按你的职责再检查一遍。'))
@@ -235,9 +314,9 @@ def outside_folder(outline, idx, files):
     return others, elsewhere
 
 
-def review_prompt(request_text, outline, idx, summary, files=()):
+def review_prompt(request_text, outline, idx, summary, files=(), done=None):
     parts = ['你是一个认真的代码检查员。当前文件夹是项目在一个固定版本的副本。只看、只运行检查，不要修改、创建或删除任何文件。']
-    parts += _context(request_text, outline, idx)
+    parts += _context(request_text, outline, idx, done)
     parts.append(_module_section(outline, idx))
     parts.append('写代码的 AI 说它做了：\n' + (summary or '（没有说明）'))
     _, elsewhere = outside_folder(outline, idx, files)
@@ -304,13 +383,27 @@ def parse_result(output):
     """The writing AI's report: {summary, how_to_try, parts}; parts (what the module consists of, each with its file and lines) may
     be left out by an AI that does not report them."""
     value = _between(output, RESULT_START, RESULT_END)
-    if type(value) is not dict or not {'summary', 'how_to_try'} <= set(value) <= {'summary', 'how_to_try', 'parts'}:
+    if type(value) is not dict or not {'summary', 'how_to_try'} <= set(value) <= {'summary', 'how_to_try', 'parts', 'waiting_for', 'messages',
+                                                                                   'question'}:
         raise WorkError('AI 的汇报格式不对')
     parts = value.get('parts', [])
     if type(parts) is not list or len(parts) > 20:
         raise WorkError('AI 汇报的组成部分格式不对')
-    return {'summary': _text(value['summary'], 1000, '说明'), 'how_to_try': _text(value['how_to_try'], 1000, '试用方法'),
-            'parts': [_part(p) for p in parts]}
+    waits = value.get('waiting_for', [])
+    if type(waits) is not list or len(waits) > 5 or any(type(w) is not dict or set(w) != {'folder', 'why'} or type(w['folder']) is not str
+                                                         or not FOLDER.match(w['folder']) for w in waits):
+        raise WorkError('AI 说要等的模块写得不对')
+    messages = value.get('messages', [])
+    if type(messages) is not list or len(messages) > MAX_MESSAGES or any(
+            type(m) is not dict or set(m) != {'to', 'text'} or type(m['to']) is not str or not FOLDER.match(m['to']) for m in messages):
+        raise WorkError('AI 给别的模块的消息写得不对')
+    question = value.get('question')
+    if question is not None and (type(question) is not str or len(question) > 200):
+        raise WorkError('AI 想问你的话写得不对')
+    question = question.strip() if question and question.strip() and not any(ord(c) < 32 for c in question) else None
+    return {'summary': _text(value['summary'], 1000, '说明'), 'how_to_try': _text(value['how_to_try'], 1000, '试用方法'), 'question': question,
+            'parts': [_part(p) for p in parts], 'waiting_for': [{'folder': w['folder'], 'why': _text(w['why'], 200, '原因')} for w in waits],
+            'messages': [{'to': m['to'], 'text': _text(m['text'], 300, '消息')} for m in messages]}
 
 
 def parse_review(output, criteria_count):
@@ -335,6 +428,19 @@ def parse_review(output, criteria_count):
     return {'verdict': value['verdict'], 'problems': problems, 'criteria': [seen[n] for n in range(1, criteria_count + 1)]}
 
 
+def _helpers(value):
+    """The AIs the app offers for a rescue: [{provider, model}], best first (checked shape only; the app decides who is connected)."""
+    if type(value) not in (list, tuple) or len(value) > 20:
+        raise WorkError('不支持的操作')
+    out = []
+    for h in value:
+        if type(h) is not dict or set(h) != {'provider', 'model'} or type(h['provider']) is not str or not 0 < len(h['provider']) <= 40 \
+                or (h['model'] is not None and (type(h['model']) is not str or not 0 < len(h['model']) <= 100)):
+            raise WorkError('不支持的操作')
+        out.append({'provider': h['provider'], 'model': h['model']})
+    return out
+
+
 # ---- the ledger -------------------------------------------------------------------------------------------------------------
 class WorkLedger:
     def __init__(self, path):
@@ -346,6 +452,32 @@ class WorkLedger:
             self.db.execute('ALTER TABLE work_modules ADD COLUMN phase INTEGER NOT NULL DEFAULT 0')
         if 'role_id' not in {r['name'] for r in self.db.execute('PRAGMA table_info(work_steps)')}:
             self.db.execute('ALTER TABLE work_steps ADD COLUMN role_id TEXT')
+        # a work.sqlite made before modules ran side by side: what a module found it must wait for, the version of it that went into
+        # the main work copy (modules done back then were developed in the main work copy itself, so they count as merged), the
+        # start approval's scope
+        module_columns = {r['name'] for r in self.db.execute('PRAGMA table_info(work_modules)')}
+        if 'waits' not in module_columns:
+            self.db.execute("ALTER TABLE work_modules ADD COLUMN waits TEXT NOT NULL DEFAULT '[]'")
+        if 'merged_commit' not in module_columns:
+            self.db.execute('ALTER TABLE work_modules ADD COLUMN merged_commit TEXT')
+            self.db.execute("UPDATE work_modules SET merged_commit=coalesce(last_commit, 'none') WHERE state='done'")
+        if 'reopens' not in module_columns:   # made before modules sent each other messages
+            self.db.execute('ALTER TABLE work_modules ADD COLUMN reopens INTEGER NOT NULL DEFAULT 0')
+        # rescue by another AI (出错先自救) and one-sentence tweaks after delivery (说一句话就能改)
+        if 'rescues' not in module_columns:
+            self.db.execute('ALTER TABLE work_modules ADD COLUMN rescues INTEGER NOT NULL DEFAULT 0')
+        if 'rescue_provider' not in module_columns:
+            self.db.execute('ALTER TABLE work_modules ADD COLUMN rescue_provider TEXT')
+        if 'rescue_model' not in module_columns:
+            self.db.execute('ALTER TABLE work_modules ADD COLUMN rescue_model TEXT')
+        if 'question' not in module_columns:
+            self.db.execute('ALTER TABLE work_modules ADD COLUMN question TEXT')
+        if 'tweak' not in module_columns:
+            self.db.execute('ALTER TABLE work_modules ADD COLUMN tweak TEXT')
+        if 'tweaks' not in {r['name'] for r in self.db.execute('PRAGMA table_info(work_plans)')}:
+            self.db.execute("ALTER TABLE work_plans ADD COLUMN tweaks TEXT NOT NULL DEFAULT '[]'")
+        if 'scope' not in {r['name'] for r in self.db.execute('PRAGMA table_info(work_grants)')}:
+            self.db.execute("ALTER TABLE work_grants ADD COLUMN scope TEXT NOT NULL DEFAULT 'hours'")
         self.db.commit()
 
     def close(self):
@@ -362,13 +494,33 @@ class WorkLedger:
                                'ORDER BY grant_no DESC LIMIT 1', (request_id, now)).fetchone()
 
     def _running(self, request_id):
-        return self.db.execute('SELECT * FROM work_steps WHERE request_id=? AND outcome IS NULL', (request_id,)).fetchone()
+        """The steps that began and have not finished (one per module at most; several modules may run side by side)."""
+        return self.db.execute('SELECT * FROM work_steps WHERE request_id=? AND outcome IS NULL ORDER BY step_no', (request_id,)).fetchall()
 
-    def start(self, request_id, approval, outline, *, now=None):
+    @staticmethod
+    def _needs(outline, row):
+        """The folders a module waits for: its prerequisites in the outline and what its writer found it needs while working."""
+        return set(module_after(outline['modules'][row['idx']])) | set(json.loads(row['waits']))
+
+    @staticmethod
+    def _merged(outline, modules):
+        """The folders of the modules that are done and whose version is in the main work copy: what other modules may build on."""
+        return {outline['modules'][m['idx']]['folder'] for m in modules if m['state'] == 'done' and m['merged_commit'] is not None}
+
+    def start(self, request_id, approval, outline, *, scope='hours', seconds=None, now=None):
         """A new grant for this request, bound to its approved outline (approval: {version, digest} from the outline ledger; outline:
         that version's body). The first grant also lays out the modules and records who does each one, as the outline says
-        (dispatch_table); the approved outline is frozen, so that is fixed. Refused while a grant is live or the outline differs."""
+        (dispatch_table); the approved outline is frozen, so that is fixed. Refused while a grant is live or the outline differs.
+        scope (SCOPES) is what the user picked: 2 hours, until the request is finished, or for the project until `seconds` from now."""
         now = time.time() if now is None else now
+        if scope == 'hours':
+            window = WINDOW_SECONDS
+        elif scope == 'request':
+            window = REQUEST_SECONDS
+        elif scope == 'project' and type(seconds) in (int, float) and 60 <= seconds <= PROJECT_SECONDS:
+            window = seconds
+        else:
+            raise WorkError('不支持的批准范围')
         clean = validate(outline)
         if type(approval) is not dict or fingerprint(clean) != approval.get('digest'):
             raise WorkError('大纲和你确认的那一版对不上，不能开工')
@@ -392,8 +544,8 @@ class WorkLedger:
                 raise WorkError('这条需求正在做')
             self._expire(request_id, now)
             number = self.db.execute('SELECT coalesce(max(grant_no), 0) + 1 FROM work_grants WHERE request_id=?', (request_id,)).fetchone()[0]
-            self.db.execute('INSERT INTO work_grants (request_id, grant_no, outline_digest, granted_at, expires_at) VALUES (?,?,?,?,?)',
-                            (request_id, number, approval['digest'], now, now + WINDOW_SECONDS))
+            self.db.execute('INSERT INTO work_grants (request_id, grant_no, outline_digest, granted_at, expires_at, scope) VALUES (?,?,?,?,?,?)',
+                            (request_id, number, approval['digest'], now, now + window, scope))
         return self.state(request_id, now=now)
 
     def _expire(self, request_id, now):
@@ -410,61 +562,125 @@ class WorkLedger:
             self._expire(request_id, now)
             ended = self.db.execute('UPDATE work_grants SET ended_at=?, end_reason=? WHERE request_id=? AND ended_at IS NULL',
                                     (now, reason, request_id)).rowcount
-        return {'stopped': bool(ended), 'running': self._running(request_id) is not None}
+        return {'stopped': bool(ended), 'running': bool(self._running(request_id))}
 
-    def next(self, request_id, request_text, *, now=None):
-        """What to do now. Begins a step (and returns it with its prompt, and the provider and model the module was dispatched to)
-        only under a live grant; otherwise says why not."""
+    def next(self, request_id, request_text, *, skip=(), helpers=(), now=None):
+        """What to do now, one thing per call (call again to begin the next one; several modules may run side by side):
+          merge     a module that is done: put its version into the main work copy (the app does it, then calls merged());
+          write / review   a new step of a module that can begin, with its prompt and the provider and model the module was
+                    dispatched to; begun only under a live grant. A module can begin when every module it waits for (its outline
+                    `after`, and what its writer found it needs) is done and merged, and it has no step running;
+          busy      steps are running (or a module waits for a provider the app holds back) and nothing else can begin now;
+          finished / wait_person / blocked / ask_again / stopped   why nothing can begin.
+        skip: the providers the app holds back for now (their quota is low and they already run a step): their modules wait.
+        helpers: [{provider, model}] the AIs the app can hand a module to now for a rescue, best writer first (出错先自救)."""
+        if type(skip) not in (list, tuple) or len(skip) > 20 or any(type(p) is not str for p in skip):
+            raise WorkError('不支持的操作')
+        helpers = _helpers(helpers)
         now = time.time() if now is None else now
         with self.db:
             self.db.execute('BEGIN IMMEDIATE')
             plan, outline = self._plan(request_id)
-            running = self._running(request_id)
-            if running is not None:
-                return {'action': 'busy', 'step': running['step_no']}
             modules = self.db.execute('SELECT * FROM work_modules WHERE request_id=? ORDER BY idx', (request_id,)).fetchall()
-            module = next((m for m in modules if m['state'] != 'done'), None)
-            if module is None:
+            running = self._running(request_id)
+            busy = {r['idx'] for r in running}
+            merge = next((m for m in modules if m['state'] == 'done' and m['merged_commit'] is None), None)
+            if merge is not None:
+                return {'action': 'merge', 'module': merge['idx'], 'name': merge['name'], 'commit': merge['last_commit']}
+            reopened = self._reopen(request_id, modules, busy, now)   # a finished module got a message: one more round for it
+            if self._rescuers(request_id, modules, helpers, now) or reopened:   # who takes over a module that needs rescuing
+                modules = self.db.execute('SELECT * FROM work_modules WHERE request_id=? ORDER BY idx', (request_id,)).fetchall()
+            if all(m['state'] == 'done' for m in modules) and not running:
                 if plan['finished_at'] is None:
                     self.db.execute('UPDATE work_plans SET finished_at=? WHERE request_id=?', (now, request_id))
                     self.db.execute("UPDATE work_grants SET ended_at=?, end_reason='finished' WHERE request_id=? AND ended_at IS NULL",
                                     (now, request_id))
                 return {'action': 'finished'}
-            if module['state'] == 'failed':
-                return {'action': 'blocked', 'module': module['idx'], 'reason': module['reason']}
-            if module['state'] == 'accepting':
-                return {'action': 'wait_person', 'module': module['idx']}
+            merged = self._merged(outline, modules)
+            ready, held = [], False
+            for module in modules:
+                if module['state'] not in ('waiting', 'reviewing') or module['idx'] in busy or not self._needs(outline, module) <= merged:
+                    continue
+                kind = 'write' if module['state'] == 'waiting' else 'review'
+                if kind == 'review' and module['last_commit'] is None:
+                    raise WorkError('还没有可以检查的版本')
+                chosen, job = self._job(outline, module, kind)
+                if job['provider'] in skip:
+                    held = True
+                    continue
+                ready.append((module, kind, chosen, job))
+            if not ready:
+                if running or held:
+                    return {'action': 'busy', 'steps': [r['step_no'] for r in running]}
+                waiting = next((m for m in modules if m['state'] == 'accepting'), None)
+                if waiting is not None:
+                    return {'action': 'wait_person', 'module': waiting['idx']}
+                failed = next((m for m in modules if m['state'] == 'failed'), None)
+                if failed is not None:
+                    return {'action': 'blocked', 'module': failed['idx'], 'reason': failed['reason']}
+                stuck = next(m for m in modules if m['state'] != 'done')
+                return {'action': 'blocked', 'module': stuck['idx'], 'reason': '模块之间互相等待，没有能开始的模块'}
             grant = self._live_grant(request_id, now)
-            if grant is None:   # the 2 hours are over (ask again) or the user stopped
+            if grant is None:   # the approval is over (ask again) or the user stopped; what is running may finish
+                if running:
+                    return {'action': 'busy', 'steps': [r['step_no'] for r in running]}
                 self._expire(request_id, now)
                 last = self.db.execute('SELECT end_reason FROM work_grants WHERE request_id=? ORDER BY grant_no DESC LIMIT 1',
                                        (request_id,)).fetchone()
                 return {'action': 'ask_again' if last and last['end_reason'] == 'expired' else 'stopped'}
             if grant['outline_digest'] != plan['outline_digest']:
                 raise WorkError('大纲和开工批准对不上，已停下')
-            kind = 'write' if module['state'] == 'waiting' else 'review'
-            if kind == 'review' and module['last_commit'] is None:
-                raise WorkError('还没有可以检查的版本')
-            chosen, job = self._job(outline, module, kind)
+            module, kind, chosen, job = ready[0]
             model = job['model']
             number = self.db.execute('SELECT coalesce(max(step_no), 0) + 1 FROM work_steps WHERE request_id=?', (request_id,)).fetchone()[0]
             self.db.execute('INSERT INTO work_steps (request_id, step_no, idx, kind, round, grant_no, provider, model, started_at, role_id) '
                             'VALUES (?,?,?,?,?,?,?,?,?,?)', (request_id, number, module['idx'], kind, module['round'], grant['grant_no'],
                                                              job['provider'], model, now, chosen and chosen['id']))
             summaries, files = self._round_work(request_id, module['idx'])
+            done = {m['idx'] for m in modules if m['state'] == 'done'}
             if chosen is None and kind == 'write':
-                prompt = write_prompt(request_text, outline, module['idx'], json.loads(module['problems']))
+                inbox = self._inbox(request_id, outline, module['idx'], number)
+                prompt = write_prompt(request_text, outline, module['idx'], json.loads(module['problems']), done=done, inbox=inbox,
+                                      rescue=module['rescues'] > 0,
+                                      tweak=module['tweak'])
             elif chosen is None:
-                prompt = review_prompt(request_text, outline, module['idx'], summaries, files)
+                prompt = review_prompt(request_text, outline, module['idx'], summaries, files, done=done)
             elif kind == 'write':
-                prompt = act_prompt(request_text, outline, module['idx'], chosen, summaries)
+                prompt = act_prompt(request_text, outline, module['idx'], chosen, summaries, done=done)
             else:
-                prompt = check_prompt(request_text, outline, module['idx'], chosen, summaries)
+                prompt = check_prompt(request_text, outline, module['idx'], chosen, summaries, done=done)
         return {'action': kind, 'step': number, 'module': module['idx'], 'name': module['name'], 'level': module['level'],
                 'round': module['round'], 'provider': job['provider'], 'model': model, 'commit': module['last_commit'],
                 'role': chosen and chosen['name'],
                 'reuse': [r['id'] for r in outline['modules'][module['idx']]['reuse']] if chosen is None else [],
                 'prompt': prompt, 'expires_at': grant['expires_at']}
+
+    def merged(self, request_id, idx, *, commit=None, conflict=None, files=None, now=None):
+        """The app put a finished module's version into the main work copy (commit: the main work copy's version after it), or could
+        not because another module changed the same lines (conflict: a version of the module with both sides' changes and conflict
+        marks in `files`): the module goes back to its writer to resolve them, without counting a round, and is checked again."""
+        now = time.time() if now is None else now
+        if type(idx) is not int or (commit is None) == (conflict is None):
+            raise WorkError('不支持的操作')
+        for value in (commit, conflict):
+            if value is not None and (type(value) is not str or not COMMIT.match(value)):
+                raise WorkError('不支持的操作')
+        if conflict is not None and (type(files) is not list or not 0 < len(files) <= 5000
+                                     or any(type(f) is not str or not 0 < len(f) <= 1000 for f in files)):
+            raise WorkError('不支持的操作')
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            module = self.db.execute('SELECT * FROM work_modules WHERE request_id=? AND idx=?', (request_id, idx)).fetchone()
+            if module is None or module['state'] != 'done' or module['merged_commit'] is not None:
+                raise WorkError('这个模块现在不需要合并')
+            if commit is not None:
+                self.db.execute('UPDATE work_modules SET merged_commit=?, updated_at=? WHERE request_id=? AND idx=?', (commit, now, request_id, idx))
+            else:
+                listed = '、'.join(files[:20]) + (' 等' if len(files) > 20 else '')
+                self._module(request_id, idx, now, state='waiting', phase=0, failures=0, last_commit=conflict, problems=[
+                    '这个模块已经做好，但把它并进整个项目时，和同时在做的别的模块改到了同一处：%s。这些文件里有 <<<<<<< 、======= 和 >>>>>>> '
+                    '标记，请保留两边的改动、去掉标记，让整个软件能正常运行。' % listed])
+        return self.state(request_id, now=now)
 
     @staticmethod
     def _extras(outline, idx):
@@ -476,6 +692,11 @@ class WorkLedger:
         """(role or None, {provider, model}) of the module's current step: phase 0 is the writer or the checker, phase n the n-th
         acting or checking extra job."""
         if module['phase'] == 0:
+            if module['rescue_provider'] is not None:   # another AI took the module over (出错先自救) and writes it from now on
+                if kind == 'write':
+                    return None, {'provider': module['rescue_provider'], 'model': module['rescue_model']}
+                if module['rescue_provider'] == module['review_provider'] != module['write_provider']:   # never checks its own work
+                    return None, {'provider': module['write_provider'], 'model': module['write_model']}
             return None, {'provider': module[kind + '_provider'], 'model': module[kind + '_model']}
         acts, checks = self._extras(outline, module['idx'])
         jobs = acts if kind == 'write' else checks
@@ -524,6 +745,7 @@ class WorkLedger:
                         if type(commit) is not str or not COMMIT.match(commit):
                             raise WorkError('没能保存这一步的改动')
                         parsed = parse_result(output)
+                        parsed['waiting_for'] = self._wanted(request_id, outline, begun, parsed['waiting_for'])
                     elif begun['role_id'] is None:
                         parsed = parse_review(output, len(criteria))
                     else:
@@ -554,6 +776,19 @@ class WorkLedger:
                         self._module(request_id, begun['idx'], now, state='waiting', failures=0, round=module['round'] + 1,
                                      problems=problems, last_commit=commit, phase=0)
                     return self._step_result(request_id, step_no)
+                self._deliver(request_id, outline, begun, parsed['messages'], now)
+                if parsed['waiting_for']:   # the writer did what it could and needs a module that is not done yet
+                    names = {m['folder']: m['name'] for m in outline['modules'] if m['folder']}
+                    wants = '；'.join('「%s」（%s）' % (names[w['folder']], w['why']) for w in parsed['waiting_for'])
+                    self._close_step(request_id, step_no, 'ok', ('先做到这里，要等 %s 完成后接着做。\n' % wants + parsed['summary'])[:2000], commit, now)
+                    self.db.execute('UPDATE work_steps SET parts=?, files=? WHERE request_id=? AND step_no=?',
+                                    (json.dumps(parsed['parts'], ensure_ascii=False), json.dumps(files or [], ensure_ascii=False), request_id, step_no))
+                    waits = sorted(set(json.loads(module['waits'])) | {w['folder'] for w in parsed['waiting_for']})
+                    self._module(request_id, begun['idx'], now, state='waiting', failures=0, last_commit=commit, phase=0, waits=waits,
+                                 problems=json.loads(module['problems']) + ['上一轮你先做到这里，说要等 %s。现在它已经完成，请接着把这个模块做完。' % wants])
+                    return self._step_result(request_id, step_no)
+                if parsed['question'] and begun['role_id'] is None and module['rescues'] > 0:
+                    self._module(request_id, begun['idx'], now, question=parsed['question'])
                 summary = parsed['summary'] + '\n怎么试：' + parsed['how_to_try']
                 if begun['role_id'] is not None:
                     summary = '「%s」：%s' % (outline_role(outline, begun['role_id'])['name'], summary)
@@ -593,11 +828,12 @@ class WorkLedger:
             self.db.execute('DELETE FROM work_checks WHERE request_id=? AND idx=?', (request_id, begun['idx']))
             pending = 0
             for n, (c, item) in enumerate(zip(criteria, parsed['criteria']), 1):
-                person = c['check'] in ('screenshot', 'person')
+                person = c['check'] in ('screenshot', 'person') and not module['tweak']   # a tweak: the user's acceptance before stands
                 pending += person
                 self.db.execute('INSERT INTO work_checks (request_id, idx, criterion, check_kind, result, evidence, decided_by, decided_at) '
                                 'VALUES (?,?,?,?,?,?,?,?)', (request_id, begun['idx'], n, c['check'], 'pending' if person else 'pass',
-                                                            item['evidence'], None if person else 'ai', None if person else now))
+                                                            item['evidence'], None if person else 'user' if c['check'] in ('screenshot', 'person') else 'ai',
+                                                            None if person else now))
             _, checks = self._extras(outline, begun['idx'])
             if checks:   # the checking extra jobs look at the same version next; the criteria results above stand unless one sends it back
                 self._module(request_id, begun['idx'], now, failures=0, phase=1)
@@ -605,29 +841,128 @@ class WorkLedger:
                 self._accepting_or_done(request_id, begun['idx'], now)
         return self._step_result(request_id, step_no)
 
+    def _wanted(self, request_id, outline, begun, waits):
+        """What a writer says it must wait for, checked: only the main writer may wait; each must be another module of the outline;
+        one already done is dropped; one that (through its own prerequisites) waits for this module would never come, so refused."""
+        if begun['role_id'] is not None or not waits:
+            return []
+        rows = self.db.execute('SELECT * FROM work_modules WHERE request_id=? ORDER BY idx', (request_id,)).fetchall()
+        by_folder = {outline['modules'][m['idx']]['folder']: m for m in rows if outline['modules'][m['idx']]['folder']}
+        own = outline['modules'][begun['idx']]['folder']
+        merged = self._merged(outline, rows)
+        wanted = []
+        for w in waits:
+            if w['folder'] not in by_folder or w['folder'] == own:
+                raise WorkError('AI 说要等的模块“%s”不在大纲里' % w['folder'])
+            if w['folder'] in merged or any(x['folder'] == w['folder'] for x in wanted):
+                continue
+            seen, todo = set(), [w['folder']]
+            while todo:   # everything that module waits for, all the way down
+                folder = todo.pop()
+                if folder in seen or folder not in by_folder:
+                    continue
+                seen.add(folder)
+                todo += list(self._needs(outline, by_folder[folder]))
+            if own in seen:
+                raise WorkError('AI 说要等「%s」，但「%s」也在等这个模块' % ((by_folder[w['folder']]['name'],) * 2))
+            wanted.append(w)
+        return wanted
+
+    def _deliver(self, request_id, outline, begun, messages, now):
+        """A writing step finished well: what it read counts as read, and what it sends goes into the recipients' inboxes. A message
+        to a module that is not in the outline (or to itself) is dropped, not delivered: it never fails the step."""
+        self.db.execute('UPDATE work_messages SET read_at=? WHERE request_id=? AND read_step=? AND read_at IS NULL',
+                        (now, request_id, begun['step_no']))
+        by_folder = {m['folder']: n for n, m in enumerate(outline['modules']) if m['folder']}
+        for message in messages:
+            to = by_folder.get(message['to'])
+            if to is None or to == begun['idx']:
+                continue
+            number = self.db.execute('SELECT coalesce(max(msg_no), 0) + 1 FROM work_messages WHERE request_id=?', (request_id,)).fetchone()[0]
+            self.db.execute('INSERT INTO work_messages (request_id, msg_no, from_idx, to_idx, from_step, text, sent_at) VALUES (?,?,?,?,?,?,?)',
+                            (request_id, number, begun['idx'], to, begun['step_no'], message['text'], now))
+
+    def _inbox(self, request_id, outline, idx, step_no):
+        """The unread messages of a module, handed to the writing step `step_no` (they count as read when it finishes well)."""
+        rows = self.db.execute("SELECT * FROM work_messages WHERE request_id=? AND to_idx=? AND read_at IS NULL AND effect!='over' "
+                               'ORDER BY msg_no LIMIT 12', (request_id, idx)).fetchall()
+        for r in rows:
+            self.db.execute('UPDATE work_messages SET read_step=? WHERE request_id=? AND msg_no=?', (step_no, request_id, r['msg_no']))
+        return [(outline['modules'][r['from_idx']]['name'], r['text']) for r in rows]
+
+    def _reopen(self, request_id, modules, busy, now):
+        """Finished (and merged) modules with unread messages go back to their writer for one more round, at most MAX_REOPENS
+        times each; past that the messages are only shown to the user. True when a module was sent back."""
+        changed = False
+        for module in modules:
+            if module['state'] != 'done' or module['merged_commit'] is None or module['idx'] in busy:
+                continue
+            unread = self.db.execute("SELECT * FROM work_messages WHERE request_id=? AND to_idx=? AND read_at IS NULL AND effect='inbox' "
+                                     'ORDER BY msg_no', (request_id, module['idx'])).fetchall()
+            if not unread:
+                continue
+            effect = 'over' if module['reopens'] >= MAX_REOPENS else 'reopened'
+            for r in unread:
+                self.db.execute('UPDATE work_messages SET effect=? WHERE request_id=? AND msg_no=?', (effect, request_id, r['msg_no']))
+            if effect == 'over':
+                continue
+            self._module(request_id, module['idx'], now, state='waiting', round=1, failures=0, phase=0, merged_commit=None,
+                         reopens=module['reopens'] + 1,
+                         problems=['这个模块已经做好了，但别的模块后来发来了消息（见下面「其他模块发来的消息」）。请按消息把这个模块调整好；'
+                                   '如果不需要改，就不要改文件，直接汇报。'])
+            changed = True
+        return changed
+
     def _send_back(self, request_id, module, problems, now):
-        """A check found problems: back to the writer for another round, or to the user after MAX_ROUNDS."""
-        if module['round'] >= MAX_ROUNDS:
+        """A check found problems: back to the writer for another round; after MAX_ROUNDS another AI takes it over for at most
+        MAX_RESCUES rounds (出错先自救); only then the user."""
+        if module['rescues'] > 0 and module['rescues'] < MAX_RESCUES:   # the rescuer's next try
+            self._module(request_id, module['idx'], now, state='waiting', failures=0, round=module['round'] + 1, problems=problems, phase=0,
+                         rescues=module['rescues'] + 1)
+        elif module['rescues'] == 0 and module['round'] >= MAX_ROUNDS:   # first rescue: next() picks who takes it over
+            self._module(request_id, module['idx'], now, state='waiting', failures=0, round=module['round'] + 1, problems=problems, phase=0,
+                         rescues=1, rescue_provider=None, rescue_model=None, question=None)
+        elif module['rescues'] >= MAX_RESCUES:
+            question = module['question']
             self._module(request_id, module['idx'], now, state='failed', failures=0, problems=problems, phase=0,
-                         reason='检查了 %d 轮还有问题：%s' % (module['round'], '；'.join(problems)[:600]))
+                         reason=('换了一家 AI 换思路修了 %d 次还是没通过，想问你：%s' % (MAX_RESCUES, question)) if question else
+                         '换了一家 AI 换思路修了 %d 次还是没通过：%s' % (MAX_RESCUES, '；'.join(problems)[:600]))
         else:
             self._module(request_id, module['idx'], now, state='waiting', failures=0, round=module['round'] + 1, problems=problems, phase=0)
 
     def _accepting_or_done(self, request_id, idx, now):
         pending = self.db.execute("SELECT count(*) FROM work_checks WHERE request_id=? AND idx=? AND result='pending'", (request_id, idx)).fetchone()[0]
-        self._module(request_id, idx, now, state='accepting' if pending else 'done', failures=0, problems=[], phase=0)
+        self._module(request_id, idx, now, state='accepting' if pending else 'done', failures=0, problems=[], phase=0,
+                     **({} if pending else {'tweak': None, 'question': None}))
+
+    def _rescuers(self, request_id, modules, helpers, now):
+        """A module that needs rescuing and has nobody yet gets the first helper that is not its writer (and, if possible, not its
+        checker either); with no other AI, its own writer tries again with a different approach."""
+        changed = False
+        for module in modules:
+            if module['rescues'] == 0 or module['rescue_provider'] is not None or module['state'] != 'waiting':
+                continue
+            writer, checker = module['write_provider'], module['review_provider']
+            chosen = next((h for h in helpers if h['provider'] not in (writer, checker)), None) \
+                or next((h for h in helpers if h['provider'] != writer), None) \
+                or {'provider': writer, 'model': module['write_model']}
+            self._module(request_id, module['idx'], now, rescue_provider=chosen['provider'], rescue_model=chosen['model'])
+            changed = True
+        return changed
 
     def _close_step(self, request_id, step_no, outcome, summary, commit, now):
         self.db.execute('UPDATE work_steps SET outcome=?, summary=?, commit_id=?, finished_at=? WHERE request_id=? AND step_no=?',
                         (outcome, summary, commit, now, request_id, step_no))
 
-    MODULE_FIELDS = frozenset({'state', 'round', 'failures', 'problems', 'reason', 'last_commit', 'phase'})
+    MODULE_FIELDS = frozenset({'state', 'round', 'failures', 'problems', 'reason', 'last_commit', 'phase', 'waits', 'merged_commit', 'reopens',
+                               'rescues', 'rescue_provider', 'rescue_model', 'question', 'tweak'})
 
     def _module(self, request_id, idx, now, **fields):
         if not fields or not set(fields) <= self.MODULE_FIELDS:   # column names only from this constant set, values always bound
             raise WorkError('不支持的操作')
-        if 'problems' in fields:
-            fields['problems'] = json.dumps(fields['problems'], ensure_ascii=False)
+        for name in ('problems', 'waits'):
+            if name in fields:
+                fields[name] = json.dumps(fields[name], ensure_ascii=False)
         if fields.get('state') not in (None, 'failed'):
             fields.setdefault('reason', None)
         names = sorted(fields)
@@ -682,7 +1017,7 @@ class WorkLedger:
                 raise WorkError('这个模块现在不需要重试')
             problems = json.loads(module['problems']) + (['用户补充：' + note.strip()] if note and note.strip() else [])
             self._module(request_id, idx, now, state='waiting' if module['last_commit'] is None or problems else 'reviewing',
-                         round=1, failures=0, problems=problems[-12:], phase=0)
+                         round=1, failures=0, problems=problems[-12:], phase=0, question=None)
         return self.state(request_id, now=now)
 
     def abandon_running(self, request_id, *, now=None):
@@ -706,8 +1041,40 @@ class WorkLedger:
                 raise WorkError('还有模块没做完，不能放进项目文件夹')
             if plan['applied_at'] is not None:
                 raise WorkError('已经放进项目文件夹了')
-            self.db.execute('UPDATE work_plans SET applied_at=?, applied_files=? WHERE request_id=?',
-                            (now, json.dumps(files, ensure_ascii=False), request_id))
+            before = json.loads(plan['applied_files']) if plan['applied_files'] else []
+            together = before + [f for f in files if f not in before]   # after a tweak: what was put there before, and what changed now
+            tweaks = json.loads(plan['tweaks'])
+            for t in tweaks:
+                if t['applied'] is None:
+                    t['applied'], t['files'] = now, files[:200]
+            self.db.execute('UPDATE work_plans SET applied_at=?, applied_files=?, tweaks=? WHERE request_id=?',
+                            (now, json.dumps(together[:20000], ensure_ascii=False), json.dumps(tweaks, ensure_ascii=False), request_id))
+        return self.state(request_id, now=now)
+
+    def tweak(self, request_id, idx, text, *, now=None):
+        """说一句话就能改: the work is in the project folder and the user says what to change ("按钮再大一点"); the app found which module
+        it is about (the user may pick another). That module goes back to the AI that wrote it last, with the sentence; the rest stays
+        done. The request is finished again when the module is, and is put into the project folder again (a new start approval)."""
+        now = time.time() if now is None else now
+        if type(idx) is not int or not isinstance(text, str) or not text.strip() or len(text) > MAX_TWEAK \
+                or any(ord(c) < 32 and c not in '\n\t' for c in text):
+            raise WorkError('请用一句话说说要改哪里（最多 %d 字）' % MAX_TWEAK)
+        text = text.strip()
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            plan, _ = self._plan(request_id)
+            if plan['applied_at'] is None:
+                raise WorkError('做好的东西放进项目文件夹以后，才能这样一句话改')
+            module = self.db.execute('SELECT * FROM work_modules WHERE request_id=? AND idx=?', (request_id, idx)).fetchone()
+            if module is None or module['state'] != 'done':
+                raise WorkError('找不到这个模块')
+            if self._running(request_id):
+                raise WorkError('这条需求正在做')
+            tweaks = json.loads(plan['tweaks'])[-(MAX_TWEAKS - 1):] + [{'text': text, 'module': idx, 'at': now, 'applied': None, 'files': []}]
+            self.db.execute('UPDATE work_plans SET finished_at=NULL, applied_at=NULL, tweaks=? WHERE request_id=?',
+                            (json.dumps(tweaks, ensure_ascii=False), request_id))
+            self._module(request_id, idx, now, state='waiting', round=1, failures=0, phase=0, problems=[tweak_problem(text)],
+                         merged_commit=None, tweak=text, rescues=0, question=None)
         return self.state(request_id, now=now)
 
     def _stage(self, outline, row):
@@ -721,13 +1088,14 @@ class WorkLedger:
         return '轮到「%s」%s' % (role['name'], '补充' if row['state'] == 'waiting' else '检查')
 
     def summary(self, request_id):
-        """{started, done, total, finished, applied} for the conversation list (None when the work never started)."""
+        """{done, total, finished, applied, finished_at, applied_at} for the conversation list and the finished projects (None when the
+        work never started)."""
         plan = self.db.execute('SELECT finished_at, applied_at FROM work_plans WHERE request_id=?', (request_id,)).fetchone()
         if plan is None:
             return None
         rows = self.db.execute('SELECT state FROM work_modules WHERE request_id=?', (request_id,)).fetchall()
         return {'done': sum(r['state'] == 'done' for r in rows), 'total': len(rows), 'finished': plan['finished_at'] is not None,
-                'applied': plan['applied_at'] is not None}
+                'applied': plan['applied_at'] is not None, 'finished_at': plan['finished_at'], 'applied_at': plan['applied_at']}
 
     def state(self, request_id, *, now=None):
         """Everything the page shows for the tree and the module details. None when the work never started."""
@@ -739,8 +1107,12 @@ class WorkLedger:
         grant = self._live_grant(request_id, now)
         last = self.db.execute('SELECT * FROM work_grants WHERE request_id=? ORDER BY grant_no DESC LIMIT 1', (request_id,)).fetchone()
         running = self._running(request_id)
+        busy = {r['idx']: r for r in running}
+        rows = self.db.execute('SELECT * FROM work_modules WHERE request_id=? ORDER BY idx', (request_id,)).fetchall()
+        merged = self._merged(outline, rows)
+        names = {m['folder']: m['name'] for m in outline['modules'] if m['folder']}
         modules = []
-        for row in self.db.execute('SELECT * FROM work_modules WHERE request_id=? ORDER BY idx', (request_id,)):
+        for row in rows:
             checks = {r['criterion']: dict(r) for r in self.db.execute('SELECT * FROM work_checks WHERE request_id=? AND idx=?',
                                                                        (request_id, row['idx']))}
             steps = [dict(r) for r in self.db.execute('SELECT step_no, kind, round, provider, model, started_at, finished_at, outcome, summary, '
@@ -749,16 +1121,19 @@ class WorkLedger:
             for st in steps:   # an extra job's step says which role did it
                 role = outline_role(outline, st.pop('role_id'))
                 st['role'] = role and role['name']
-                st['extra'] = role and role['steps'][0]
+                st['extra'] = role and extra_step(role)
             source = outline['modules'][row['idx']]
             modules.append({
                 'index': row['idx'], 'name': row['name'], 'what': source['what'], 'level': row['level'], 'state': row['state'],
                 'plain': STATE_WORDS[row['state']], 'done': row['state'] == 'done', 'round': row['round'], 'reason': row['reason'],
-                'problems': json.loads(row['problems']), 'working': bool(running and running['idx'] == row['idx']),
+                'problems': json.loads(row['problems']), 'working': row['idx'] in busy,
+                'after': [names[f] for f in module_after(source)],
+                'waiting_for': [names.get(f, f) for f in sorted(self._needs(outline, row) - merged)] if row['state'] in ('waiting', 'reviewing') else [],
+                'merged': row['merged_commit'] is not None,
                 'dispatch': {kind: {'provider': row[kind + '_provider'], 'model': row[kind + '_model']} for kind in ('write', 'review')},
                 'reuse': source['reuse'], 'commit': row['last_commit'],
                 'roles': {kind: (lambda r: r and r['name'])(outline_role(outline, module_roles(source)[kind])) for kind in ('write', 'review')},
-                'extras': [{'name': r['name'], 'kind': r['steps'][0], 'provider': j['provider'], 'model': j['model']}
+                'extras': [{'name': r['name'], 'kind': extra_step(r), 'provider': j['provider'], 'model': j['model']}
                            for r, j in module_extras(outline, row['idx'])],
                 'stage': self._stage(outline, row), 'planned': source['parts'], 'folder': source['folder'],
                 'parts': self._parts(request_id, row['idx']),
@@ -767,13 +1142,45 @@ class WorkLedger:
                                  {'result': None, 'evidence': None, 'decided_by': None, 'reason': None})}
                              for n, c in enumerate(source['criteria'], 1)],
                 'steps': steps[-30:],
+                'rescues': row['rescues'], 'question': row['question'], 'tweak': row['tweak'],
+                'rescuer': {'provider': row['rescue_provider'], 'model': row['rescue_model']} if row['rescue_provider'] else None,
             })
         return {
             'outline_version': plan['outline_version'], 'goal': outline['goal'], 'modules': modules,
-            'grant': {'active': grant is not None, 'expires_at': grant['expires_at'] if grant else None,
+            'grant': {'active': grant is not None, 'expires_at': grant['expires_at'] if grant else None, 'scope': grant['scope'] if grant else None,
                       'ended': None if last is None or grant is not None else (last['end_reason'] or 'expired')},
-            'running': None if running is None else {'step': running['step_no'], 'module': running['idx'], 'kind': running['kind'],
-                                                     'provider': running['provider'], 'model': running['model']},
+            'running': None if not running else {'step': running[0]['step_no'], 'module': running[0]['idx'], 'kind': running[0]['kind'],
+                                                 'provider': running[0]['provider'], 'model': running[0]['model']},
+            'runs': [{'step': r['step_no'], 'module': r['idx'], 'kind': r['kind'], 'provider': r['provider'], 'model': r['model']} for r in running],
             'finished': plan['finished_at'] is not None, 'applied': plan['applied_at'] is not None,
             'applied_files': json.loads(plan['applied_files']) if plan['applied_files'] else [],
+            'messages': self._messages(request_id, outline),
+            'tweaks': json.loads(plan['tweaks']),
+            'spent': self._spent(request_id),
         }
+
+    def _spent(self, request_id):
+        """花了多少: per AI, how many times it wrote and checked for this request and for how long (every step, not only the last 30
+        shown per module), with the models it used; in the order the AIs first worked."""
+        out = {}
+        for r in self.db.execute('SELECT provider, model, kind, started_at, finished_at, outcome FROM work_steps WHERE request_id=? '
+                                 'ORDER BY step_no', (request_id,)):
+            p = out.setdefault(r['provider'], {'provider': r['provider'], 'writes': 0, 'reviews': 0, 'seconds': 0, 'models': [],
+                                               'from': r['started_at'], 'to': r['started_at']})
+            p['writes' if r['kind'] == 'write' else 'reviews'] += 1
+            if r['finished_at'] is not None:
+                p['seconds'] += max(0, round(r['finished_at'] - r['started_at']))
+                p['to'] = max(p['to'], r['finished_at'])
+            if r['model'] not in p['models']:
+                p['models'].append(r['model'])
+        return list(out.values())
+
+    def _messages(self, request_id, outline):
+        """Who told whom what, newest last (the last 50): read (the recipient's writer read it in a step that finished), what it did
+        (inbox: waits to be read; reopened: sent a finished module back for another round; over: too many rounds, shown to the user)."""
+        rows = self.db.execute('SELECT * FROM (SELECT * FROM work_messages WHERE request_id=? ORDER BY msg_no DESC LIMIT 50) ORDER BY msg_no',
+                               (request_id,)).fetchall()
+        name = lambda idx: outline['modules'][idx]['name']
+        return [{'number': r['msg_no'], 'from': r['from_idx'], 'to': r['to_idx'], 'from_name': name(r['from_idx']), 'to_name': name(r['to_idx']),
+                 'text': r['text'], 'sent_at': r['sent_at'], 'read': r['read_at'] is not None, 'read_at': r['read_at'],
+                 'effect': r['effect']} for r in rows]

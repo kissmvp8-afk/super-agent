@@ -68,13 +68,60 @@ test('a role file round-trips, and a plain text file becomes a draft to fill in'
   assert.throws(() => roles.parse('x'.repeat(70 * 1024)), /太大/);
 });
 
-test('an extra job (a team member beyond the three fixed jobs) is its only step, and its file round-trips', () => {
+test('an extra job (a team member beyond the three fixed jobs) can go with the fixed jobs, one of the two at most, and its file round-trips', () => {
   const tester = roles.normalize({ ...FRONT, name: '测试员', steps: ['act'] });
   assert.deepEqual(tester.steps, ['act']);
   assert.deepEqual(roles.normalize({ ...FRONT, steps: ['check'] }).steps, ['check']);
-  assert.throws(() => roles.normalize({ ...FRONT, steps: ['act', 'write'] }), /额外岗位只能是/);
-  assert.throws(() => roles.normalize({ ...FRONT, steps: ['act', 'check'] }), /额外岗位只能是/);
-  assert.match(roles.format(tester), /\nsteps: 额外岗位·动手\n/);
+  assert.deepEqual(roles.normalize({ ...FRONT, steps: ['act', 'write'] }).steps, ['write', 'act']);
+  assert.throws(() => roles.normalize({ ...FRONT, steps: ['act', 'check'] }), /额外工作只能是/);
+  assert.match(roles.format(tester), /\nsteps: 写完后补充\n/);
+  assert.deepEqual(roles.parse('---\nsteps: 额外岗位·动手\n---\nx').steps, ['act']);   // the old words are still read
   assert.equal(roles.normalize(roles.parse(roles.format(tester), 'x.md')).id, tester.id);
   assert.deepEqual(roles.parse('---\nsteps: check\n---\nx').steps, ['check']);
+});
+
+test('a file that already is a role is read directly; anything else is left for the planning AI', () => {
+  const role = roles.normalize({ ...FRONT, steps: ['review'] });
+  const read = roles.roleFile(roles.format(role), '/x/a.md');
+  assert.equal(roles.normalize(read).id, role.id);
+  assert.equal(roles.roleFile('# 程序员\n按需求写代码。'), null);                // someone's own prompt
+  assert.equal(roles.roleFile('---\nname: A\n---\n要求'), null);                 // no steps: the AI decides
+  assert.equal(roles.roleFile('---\nname: A\nsteps: deploy\n---\n要求'), null);
+  assert.equal(roles.roleFile('---\nname: A\nsteps: 写代码\n---\n## 页面要好看\n按钮要大').summary, '页面要好看');
+});
+
+test('the one-line description is optional: the first line of the requirements stands in', () => {
+  assert.equal(roles.normalize({ ...FRONT, summary: '' }).summary, '页面要符合 WCAG AA；');
+  assert.equal(roles.normalize({ ...FRONT, summary: undefined, prompt: '- 第一条\n第二条' }).summary, '第一条');
+  assert.equal(roles.summaryFrom('x'.repeat(80)).length, 60);
+  assert.throws(() => roles.normalize({ ...FRONT, summary: '', prompt: ' ' }), /要求不能是空的/);
+});
+
+test('a few common roles to start from: each a valid role for one job', () => {
+  assert.ok(roles.STARTERS.length >= 4);
+  for (const r of roles.STARTERS) {
+    assert.equal(roles.normalize(r).id, r.id);
+    assert.equal(r.ai, null);
+  }
+  assert.equal(new Set(roles.STARTERS.map(r => r.name)).size, roles.STARTERS.length);
+  const fp = roles.STARTERS.find(r => r.name === '前端规划师');
+  assert.deepEqual(fp.steps, ['plan', 'review', 'check']);
+  assert.deepEqual(fp.steps.map(s => roles.roleAi(fp, s).provider), ['claude', 'antigravity', 'codex']);
+  assert.deepEqual(fp.steps.map(s => roles.roleTask(fp, s)), ['设计前端', '审核前端', '检查接口']);
+});
+
+test('a role can be split among several AIs: each job its own AI and what it is about', () => {
+  const split = roles.normalize({ ...FRONT, steps: ['write', 'review', 'check'], parts: {
+    write: { task: '设计前端', ai: { provider: 'claude', model: null } },
+    review: { task: '审核前端', ai: { provider: 'antigravity', model: null } },
+    check: { task: '', ai: null } } });   // an empty part is left out
+  assert.deepEqual(Object.keys(split.parts), ['write', 'review']);
+  assert.equal(roles.roleAi(split, 'review').provider, 'antigravity');
+  assert.equal(roles.roleAi(split, 'check'), null);
+  assert.equal(roles.extraStep(split), 'check');
+  assert.equal(roles.normalize(roles.parse(roles.format(split), 'x.md')).id, split.id);
+  assert.match(roles.format(split), /\nreview: antigravity \| 审核前端\n/);
+  // a role that is not split keeps the id it had before parts existed
+  assert.equal(roles.normalize({ ...FRONT, parts: {} }).id, roles.normalize(FRONT).id);
+  assert.throws(() => roles.normalize({ ...FRONT, steps: ['write'], parts: { review: { task: 'x', ai: null } } }), /分工/);
 });

@@ -30,6 +30,11 @@ const IDENTITY = ['-c', 'user.name=Super Agent', '-c', 'user.email=super-agent@l
 
 class WorkspaceError extends Error {}
 
+function laneNumber(module) {
+  if (!Number.isInteger(module) || module < 0 || module > 99) throw new WorkspaceError('模块编号不对');
+  return module;
+}
+
 function sha256(buffer) { return crypto.createHash('sha256').update(buffer).digest('hex'); }
 
 function key(requestId) { return crypto.createHash('sha256').update(String(requestId)).digest('hex').slice(0, 24); }
@@ -61,13 +66,17 @@ class Workspace {
 
   exists() { return fs.existsSync(path.join(this.root, 'base.json')); }
 
-  git(args, { env = {}, buffer = false } = {}) {
+  // Run git on this work copy (or, with workTree, on a module's lane). raw: resolve {code, stdout} instead of failing on a non-zero exit
+  // (merge-tree says "conflict" that way).
+  git(args, { env = {}, buffer = false, workTree = this.files, raw = false } = {}) {
     fs.mkdirSync(this.hooks, { recursive: true, mode: 0o700 });
     fs.writeFileSync(this.gitConfig, '', { mode: 0o600 });   // always empty, whatever was there
-    const full = ['--git-dir=' + this.gitDir, '--work-tree=' + this.files, '-c', 'core.hooksPath=' + this.hooks, ...IDENTITY, ...args];
+    const full = ['--git-dir=' + this.gitDir, '--work-tree=' + workTree, '-c', 'core.hooksPath=' + this.hooks, ...IDENTITY, ...args];
     return new Promise((resolve, reject) => {
       execFile(this.gitPath, full, { env: { ...this.env, ...env }, cwd: this.root, windowsHide: true, maxBuffer: 256 * 1024 * 1024,
         encoding: buffer ? 'buffer' : 'utf8', timeout: 5 * 60 * 1000 }, (error, stdout, stderr) => {
+        if (raw && error && typeof error.code === 'number') { resolve({ code: error.code, stdout, stderr }); return; }
+        if (raw && !error) { resolve({ code: 0, stdout, stderr }); return; }
         if (error) {
           const e = new WorkspaceError(error.code === 'ENOENT' ? '没有找到 Git，请先安装 Git（git-scm.com，免费）' : '保存工作副本时出错了');
           e.detail = String(stderr || '').slice(0, 2000);
@@ -133,6 +142,105 @@ class Workspace {
     await this.git(['clean', '-q', '-f', '-d']);
   }
 
+  // ---- lanes: each module is developed in a work copy of its own, so several modules can be worked on side by side ------------------
+  // <root>/lanes/<module>       the module's work copy (the writing AI's working folder)
+  // <root>/lanes/<module>.index its own git index; its versions are on refs/lanes/<module> in the same git records (outside every work copy)
+  // A lane starts from the main work copy as it is then; before each write it takes in what other modules merged since (when that merges
+  // cleanly); a finished module is merged into the main work copy (integrate), which only ever changes there, one merge at a time.
+  laneDir(module) { return path.join(this.root, 'lanes', String(laneNumber(module))); }
+
+  laneGit(module, args, options = {}) {
+    return this.git(args, { ...options, workTree: this.laneDir(module),
+      env: { ...(options.env || {}), GIT_INDEX_FILE: path.join(this.root, 'lanes', laneNumber(module) + '.index') } });
+  }
+
+  async laneHead(module) {
+    const r = await this.git(['rev-parse', '-q', '--verify', 'refs/lanes/' + laneNumber(module) + '^{commit}'], { raw: true });
+    return r.code === 0 ? r.stdout.trim() : null;
+  }
+
+  // The module's lane, made from the main work copy the first time. Returns its folder.
+  async lane(module) {
+    const dir = this.laneDir(module);
+    let head = await this.laneHead(module);
+    if (!head || !fs.existsSync(dir)) {
+      fs.rmSync(dir, { recursive: true, force: true });
+      fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+      if (!head) {
+        head = await this.head();
+        await this.git(['update-ref', 'refs/lanes/' + laneNumber(module), head]);
+      }
+      await this.laneGit(module, ['read-tree', '--reset', '-u', head]);
+    }
+    return dir;
+  }
+
+  // Record the lane as it is now; returns the commit id.
+  async laneCommit(module, message) {
+    const parent = await this.laneHead(module);
+    await this.laneGit(module, ['add', '-A']);
+    const tree = (await this.laneGit(module, ['write-tree'])).trim();
+    const commit = (await this.git(['commit-tree', tree, '-p', parent, '-m', message])).trim();
+    await this.git(['update-ref', 'refs/lanes/' + laneNumber(module), commit, parent]);
+    return commit;
+  }
+
+  // Throw away what a stopped step left in the lane: back to its last recorded version (ignored files such as installed dependencies stay).
+  async laneReset(module) {
+    const head = await this.laneHead(module);
+    if (!head || !fs.existsSync(this.laneDir(module))) return;
+    await this.laneGit(module, ['read-tree', '--reset', '-u', head]);
+    await this.laneGit(module, ['clean', '-q', '-f', '-d']);
+  }
+
+  // Take what other modules merged into the main work copy since into the lane (only when it merges cleanly; a conflict is left for
+  // the merge of this module, where its writer resolves it). The lane must have nothing unrecorded (no step running in it).
+  async laneRefresh(module) {
+    const lane = await this.laneHead(module);
+    const main = await this.head();
+    if (!lane || (await this.git(['merge-base', '--is-ancestor', main, lane], { raw: true })).code === 0) return false;
+    const merged = await this.git(['merge-tree', '--write-tree', lane, main], { raw: true });
+    if (merged.code !== 0) return false;
+    const commit = (await this.git(['commit-tree', merged.stdout.split('\n')[0].trim(), '-p', lane, '-p', main, '-m', '接上别的模块的新进展'])).trim();
+    await this.git(['update-ref', 'refs/lanes/' + laneNumber(module), commit, lane]);
+    await this.laneGit(module, ['read-tree', '--reset', '-u', commit]);
+    return true;
+  }
+
+  // Merge a finished module into the main work copy. {commit}: the main work copy's new version; or {conflict, files}: the lane now holds
+  // both sides with conflict marks in those files (a version of the lane, for its writer to resolve), and the main work copy is unchanged.
+  async integrate(module, message) {
+    const lane = await this.laneHead(module);
+    const main = await this.head();
+    if (!lane) throw new WorkspaceError('这个模块还没有自己的工作副本');
+    let commit;
+    if ((await this.git(['merge-base', '--is-ancestor', main, lane], { raw: true })).code === 0) {
+      commit = lane;   // nothing new in the main work copy since the lane began (or took it in): the module's version as it is
+    } else {
+      const merged = await this.git(['merge-tree', '--write-tree', '--name-only', '--no-messages', lane, main], { raw: true });
+      if (merged.code > 1) throw new WorkspaceError('合并模块时出错了（需要 Git 2.38 或更新的版本）');
+      const lines = merged.stdout.split('\n');
+      const tree = lines[0].trim();
+      if (merged.code === 1) {
+        const files = lines.slice(1).map(l => l.trim()).filter(Boolean).filter((f, i, all) => all.indexOf(f) === i);
+        const conflict = (await this.git(['commit-tree', tree, '-p', lane, '-p', main, '-m', '并入时和别的模块冲突，待处理'])).trim();
+        await this.git(['update-ref', 'refs/lanes/' + laneNumber(module), conflict, lane]);
+        await this.laneReset(module);
+        return { conflict, files: files.length ? files : ['（未知文件）'] };
+      }
+      commit = (await this.git(['commit-tree', tree, '-p', main, '-p', lane, '-m', message])).trim();
+    }
+    await this.git(['reset', '-q', '--hard', commit]);
+    return { commit };
+  }
+
+  // Every lane back to its last recorded version (after the app closed or crashed mid-step).
+  async resetLanes() {
+    const dir = path.join(this.root, 'lanes');
+    if (!fs.existsSync(dir)) return;
+    for (const name of fs.readdirSync(dir)) if (/^\d+$/.test(name)) await this.laneReset(Number(name));
+  }
+
   // Exactly the files of one version, in a new temporary folder (for the checking AI). The caller removes it with discard().
   async snapshot(commit) {
     if (!/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(String(commit))) throw new WorkspaceError('要检查的版本不对');
@@ -150,9 +258,10 @@ class Workspace {
     }
   }
 
-  // Put the files of reused modules where the writing AI can read them (never recorded, never applied: see EXCLUDE).
-  placeReuse(packages) {
-    const root = path.join(this.files, '.super-agent-reuse');
+  // Put the files of reused modules where the writing AI can read them (never recorded, never applied: see EXCLUDE). folder: the lane
+  // the AI works in (the main work copy when left out).
+  placeReuse(packages, folder = this.files) {
+    const root = path.join(folder, '.super-agent-reuse');
     fs.rmSync(root, { recursive: true, force: true });
     for (const pkg of packages) {
       for (const [rel, data] of Object.entries(pkg.files)) {
@@ -245,14 +354,20 @@ class Workspace {
         fs.copyFileSync(t.target, copy);
       }
     }
+    const now = { ...base };   // what the project folder holds of these files from now on
     for (const t of targets) {
-      if (t.status === 'D') { fs.rmSync(t.target, { force: true }); continue; }
+      if (t.status === 'D') { fs.rmSync(t.target, { force: true }); delete now[t.path]; continue; }
       const data = await this.blob(head, t.path);
       fs.mkdirSync(path.dirname(t.target), { recursive: true });
       const temporary = t.target + '.super-agent-new';
       fs.writeFileSync(temporary, data);
       fs.renameSync(temporary, t.target);
+      now[t.path] = sha256(data);
     }
+    // 说一句话就能改: a later change to this request starts from what was just put there, so applying it again only carries what changed
+    // and only stops for files the user changed since. `first` stays the version before any work.
+    const before = this.base();
+    fs.writeFileSync(path.join(this.root, 'base.json'), JSON.stringify({ commit: head, files: now, first: before.first || before.commit }));
     return { files: targets.map(t => t.path), backup: targets.some(t => t.exists) ? backup : null };
   }
 }

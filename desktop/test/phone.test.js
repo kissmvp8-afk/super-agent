@@ -7,7 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
 
-const { PhoneLink, isLocalAddress, isAddressHost, lanAddress, requestView, workView, PAIR_MINUTES } = require('../src/phone');
+const { PhoneLink, isLocalAddress, isAddressHost, isTailnetAddress, tailnetAddress, lanAddress, requestView, workView, PAIR_MINUTES } = require('../src/phone');
 
 const LAN = { en0: [{ family: 'IPv4', internal: false, address: '192.168.1.20' }] };
 
@@ -17,7 +17,7 @@ function fakeActions(log = []) {
   return {
     log,
     requests,
-    appState: async () => ({ project: { name: '记账', folder: '/Users/someone/secret/记账' }, working: null }),
+    appState: async () => ({ project: { name: '记账', folder: '/Users/someone/secret/记账' }, working: [] }),
     listRequests: async () => requests,
     submitRequest: async text => {
       const item = { id: 'r' + (requests.length + 1), text, state: 'pending', outline: { versions: 0, approved: false }, work: null };
@@ -27,7 +27,7 @@ function fakeActions(log = []) {
     },
     outlineState: async () => ({ latest: { version: 2, digest: 'x', outline: { goal: '记账', modules: [{ name: '录入', what: '记一笔', folder: 'entry',
       criteria: [{ text: '能记一笔', check: 'auto' }] }], questions: [] } }, approval: null, running: false }),
-    startWords: async () => ({ title: '按第 2 版大纲开工？', detail: 'Claude 写，Codex 检查。最多 2 小时。' }),
+    startWords: async () => ({ title: '按第 2 版大纲开工？', detail: 'Claude 写，Codex 检查。', covered: false, requestWords: '只管这一条需求。' }),
     approveOutline: async (...a) => { record('approve')(...a); return { approved: true }; },
     workState: async () => null,
     startWork: async (...a) => { record('start')(...a); return { started: true }; },
@@ -81,6 +81,29 @@ test('who may call: private and link-local addresses only; the Host header must 
   for (const h of ['evil.example', 'localhost:80', '192.168.1.20.evil.example', undefined]) assert.equal(isAddressHost(h), false, String(h));
   assert.equal(lanAddress(LAN), '192.168.1.20');
   assert.equal(lanAddress({ lo: [{ family: 'IPv4', internal: true, address: '127.0.0.1' }] }), null);
+});
+
+test('Tailscale: its addresses are known, and the QR code carries the Tailscale address when the computer has one', async () => {
+  for (const a of ['100.64.0.1', '100.101.102.103', '100.127.255.254', '::ffff:100.100.1.1', 'fd7a:115c:a1e0::1']) assert.equal(isTailnetAddress(a), true, a);
+  for (const a of ['100.63.0.1', '100.128.0.1', '192.168.1.2', 'fd7a:115c:a1e1::1', null]) assert.equal(isTailnetAddress(a), false, String(a));
+  assert.equal(isLocalAddress('100.101.102.103'), false, 'not the local network: let in only while the computer is on a tailnet');
+  const both = { en0: LAN.en0, tailscale0: [{ family: 'IPv4', internal: false, address: '100.101.102.103' }] };
+  assert.equal(tailnetAddress(both), '100.101.102.103');
+  assert.equal(tailnetAddress(LAN), null);
+  const t = await setup({ interfaces: both });
+  try {
+    const pair = t.link.pairing();
+    assert.equal(pair.via, 'tailscale');
+    assert.match(pair.url, /^http:\/\/100\.101\.102\.103:\d+\/#pair=/);
+  } finally {
+    await t.cleanup();
+  }
+  const lanOnly = await setup();
+  try {
+    assert.equal(lanOnly.link.pairing().via, 'lan');
+  } finally {
+    await lanOnly.cleanup();
+  }
 });
 
 test('the page is served with strict headers; a name in the Host header is refused (DNS rebinding)', async () => {
@@ -152,7 +175,8 @@ test('the phone sees a slim view: the project name, never its folder', async () 
   try {
     const token = await t.pair();
     const state = await t.call('POST', '/api/state', { body: {}, token });
-    assert.deepEqual(state.json, { project: '记账', working: null, allowStart: true });
+    assert.deepEqual({ ...state.json, projectId: undefined }, { project: '记账', projectId: undefined, working: [], allowStart: true });
+    assert.match(state.json.projectId, /^[0-9a-f]{16}$/);
     assert.ok(!state.text.includes('/Users/'));
     const list = await t.call('POST', '/api/requests', { body: {}, token });
     assert.deepEqual(list.json, [{ id: 'r1', text: '做一个记账小工具', stage: 'outline', words: '大纲等你确认', done: 0, total: 0 }]);
@@ -190,21 +214,25 @@ test('actions: only the fixed list, arguments checked; a "not right" needs a rea
   try {
     const token = await t.pair();
     const ok = async (name, body) => { const r = await t.call('POST', '/api/' + name, { body, token }); assert.equal(r.status, 200, name + ' ' + r.text); return r.json; };
-    assert.deepEqual(await ok('start-words', { request: 'r1' }), { title: '按第 2 版大纲开工？', detail: 'Claude 写，Codex 检查。最多 2 小时。' });
-    await ok('approve', { request: 'r1', version: 2 });
-    await ok('start', { request: 'r1' });
-    await ok('stop', { request: 'r1' });
+    const words = await ok('start-words', { request: 'r1' });
+    assert.equal(words.title, '按第 2 版大纲开工？');
+    assert.deepEqual(words.scopes.map(s => s.kind), ['project', 'request', 'hours'], 'the same three scopes as the computer');
+    assert.equal(words.requestWords, '只管这一条需求。');
+    assert.deepEqual(await ok('approve', { request: 'r1', version: 2, scope: 'request' }), { approved: true });
+    assert.deepEqual(await ok('start', { request: 'r1' }), { started: true });
+    assert.deepEqual(await ok('stop', { request: 'r1' }), { stopping: true });
     await ok('decide', { request: 'r1', module: 0, criterion: 1, passed: true });
     await ok('decide', { request: 'r1', module: 0, criterion: 1, passed: false, reason: '按钮没反应' });
     await ok('retry', { request: 'r1', module: 0, note: '' });
     assert.deepEqual(t.actions.log, [
-      ['approve', 'r1', { version: 2 }], ['start', 'r1'], ['stop', 'r1'],
+      ['approve', 'r1', { version: 2, scope: 'request' }], ['start', 'r1', { scope: null }], ['stop', 'r1'],
       ['decide', 'r1', 0, 1, true, null], ['decide', 'r1', 0, 1, false, '按钮没反应'], ['retry', 'r1', 0, ''],
     ]);
     const refused = async (name, body, status) => assert.equal((await t.call('POST', '/api/' + name, { body, token })).status, status, name);
     await refused('decide', { request: 'r1', module: 0, criterion: 1, passed: false }, 400);
     await refused('decide', { request: 'r1', module: -1, criterion: 1, passed: true }, 400);
     await refused('approve', { request: 'r1' }, 400);
+    await refused('approve', { request: 'r1', version: 2, scope: 'forever' }, 400);
     await refused('stop', { request: 5 }, 400);
     await refused('apply', { request: 'r1' }, 404);   // putting the result into the project folder: only on the computer
     await refused('terminal', {}, 404);
@@ -262,6 +290,27 @@ test('live updates: a paired phone gets an event when something changes', async 
   }
 });
 
+test('the QR code is drawn here, as an SVG of the pairing address', () => {
+  const svg = require('../src/phone').qrSvg('http://192.168.1.20:47613/#pair=abc');
+  assert.match(svg, /^<svg[^>]*viewBox/);
+  assert.ok(!svg.includes('<script'));
+});
+
+test('a taken port: the link moves to a free one', async () => {
+  const a = await setup();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-phone-'));
+  const b = new PhoneLink({ dataDir: dir, actions: fakeActions(), interfaces: LAN });
+  try {
+    const { port } = await b.start(a.port, '127.0.0.1');
+    assert.notEqual(port, a.port);
+    assert.ok(b.running());
+  } finally {
+    await b.stop();
+    await a.cleanup();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('views: request stages in plain words, module colours as on the computer', () => {
   assert.equal(requestView({ id: 'a', text: 't', outline: { versions: 0, approved: false }, work: null }).words, '还在规划');
   assert.equal(requestView({ id: 'a', text: 't', outline: { versions: 1, approved: true }, work: null }).stage, 'approved');
@@ -275,4 +324,36 @@ test('views: request stages in plain words, module colours as on the computer', 
   assert.deepEqual(w.modules.map(m => m.tone), ['done', 'wait', 'need']);
   assert.deepEqual(w.modules[2].problems, ['p']);
   assert.ok(!JSON.stringify(w).includes('secret') && !JSON.stringify(w).includes('abc'));
+});
+
+test('projects: the phone sees every project by name and a short id (never a path), and looks into any of them', async () => {
+  const other = [{ id: 'q1', text: '做个番茄钟', outline: { versions: 1, approved: false }, work: null },
+    { id: 'q2', text: '加深色模式', outline: { versions: 1, approved: true }, work: { done: 2, total: 2, finished: true, applied: true } }];
+  const asked = [];
+  const t = await setup();
+  try {
+    const a = t.actions;
+    a.listProjects = async () => [
+      { folder: '/Users/someone/secret/记账', name: '记账', current: true, items: a.requests },
+      { folder: '/Users/someone/secret/番茄钟', name: '番茄钟', current: false, items: other },
+    ];
+    a.listRequests = async folder => { asked.push(folder); return folder === '/Users/someone/secret/番茄钟' ? other : a.requests; };
+    const submit = a.submitRequest;
+    a.submitRequest = async (text, folder) => { asked.push(['submit', folder]); return submit(text); };
+    const token = await t.pair();
+    const list = await t.call('POST', '/api/projects', { token, body: {} });
+    assert.equal(list.status, 200, list.text);
+    assert.doesNotMatch(list.text, /secret|Users/);
+    assert.deepEqual(list.json.map(p => [p.name, p.current, p.total, p.done, p.waiting]), [['记账', true, 1, 0, 1], ['番茄钟', false, 2, 1, 1]]);
+    const state = await t.call('POST', '/api/state', { token, body: {} });
+    assert.equal(state.json.projectId, list.json[0].id);
+    const tomato = list.json[1].id;
+    assert.match(tomato, /^[0-9a-f]{16}$/);
+    const there = await t.call('POST', '/api/requests', { token, body: { project: tomato } });
+    assert.deepEqual(there.json.map(r => r.id), ['q2', 'q1']);
+    await t.call('POST', '/api/submit', { token, body: { project: tomato, text: '加个提示音' } });
+    assert.deepEqual(asked, ['/Users/someone/secret/番茄钟', ['submit', '/Users/someone/secret/番茄钟']]);
+    assert.equal((await t.call('POST', '/api/requests', { token, body: { project: 'ffffffffffffffff' } })).status, 404);
+    assert.equal((await t.call('POST', '/api/requests', { token, body: { project: '../etc' } })).status, 400);
+  } finally { await t.cleanup(); }
 });

@@ -9,16 +9,19 @@
     "node": ">=24"
   },
   "scripts": {
+    "postinstall": "node build/fix-node-pty.js",
     "start": "electron .",
     "test": "node --test \"test/*.test.js\"",
     "e2e": "node test/e2e.js",
-    "dist:win": "node build/fetch-runtimes.js && electron-builder --win --publish never",
-    "dist:mac": "electron-builder --mac --publish never"
+    "tailnet": "node build/build-tailnet.js",
+    "dist:win": "node build/fetch-runtimes.js && node build/build-tailnet.js && electron-builder --win --publish never",
+    "dist:mac": "node build/build-tailnet.js && electron-builder --mac --publish never"
   },
   "dependencies": {
     "@xterm/addon-fit": "0.11.0",
     "@xterm/xterm": "6.0.0",
-    "node-pty": "1.1.0"
+    "node-pty": "1.1.0",
+    "qrcode-generator": "1.4.4"
   },
   "devDependencies": {
     "electron": "45.2.3",
@@ -44,6 +47,10 @@
       "node_modules/node-pty/**"
     ],
     "extraResources": [
+      {
+        "from": "tailnet/bin",
+        "to": "tailnet"
+      },
       {
         "from": "../super_agent",
         "to": "backend/super_agent",

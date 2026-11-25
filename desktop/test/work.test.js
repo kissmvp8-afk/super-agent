@@ -25,9 +25,12 @@ test('models: the presets per level, and names that are refused on the command l
   assert.equal(providers.modelFor('deepseek', 'normal'), 'deepseek/deepseek-v4-flash');
   assert.equal(providers.modelFor('codex', 'hard'), null);   // not verified: the program's own default
   assert.match(providers.strengths('claude'), /写代码/);
-  assert.deepEqual(planner.argsFor('claude', 'write', 'opus'), ['--model', 'opus', '-p', '--permission-mode', 'acceptEdits']);
+  assert.deepEqual(planner.argsFor('claude', 'write', 'opus'), ['--model', 'opus', '--effort', 'high', '-p', '--permission-mode', 'acceptEdits']);
   assert.deepEqual(planner.argsFor('codex', 'review', 'gpt-x'), ['exec', '-m', 'gpt-x', '--skip-git-repo-check', '-s', 'read-only', '-']);
-  assert.deepEqual(planner.argsFor('gemini', 'plan', null), planner.HEADLESS.gemini.args);
+  assert.deepEqual(planner.argsFor('antigravity', 'plan', null), planner.HEADLESS.antigravity.args);
+  assert.deepEqual(planner.argsFor('gemini', 'plan', null), planner.HEADLESS.antigravity.args);   // an older outline
+  assert.deepEqual(planner.argsFor('antigravity', 'write', 'gemini-3.8-flash'), ['--model', 'gemini-3.8-flash', '--mode', 'accept-edits', '-p',
+    planner.WRITE.antigravity.args[3]]);
   const deepseek = planner.argsFor('deepseek', 'write', 'deepseek/deepseek-v4-flash');
   assert.equal(deepseek[deepseek.indexOf('-m') + 1], 'deepseek/deepseek-v4-flash');
   for (const bad of ['opus 5', 'a&b', '"x"', '-rf', 'x'.repeat(81), 'a|b', '%PATH%', 'a;b']) {
@@ -107,6 +110,14 @@ test('the work copy: the project is copied, versions are recorded outside it, a 
       assert.equal(fs.readFileSync(path.join(applied.backup, 'old.txt'), 'utf8'), 'old\n');
       assert.equal(fs.existsSync(path.join(project, '.super-agent-task.md')), false);
       assert.equal(fs.readFileSync(path.join(project, '.git', 'config'), 'utf8'), '[core]\n', 'the project\'s own git is untouched');
+      // 说一句话就能改: a later change starts from what was put there; applying again carries only that change
+      fs.writeFileSync(path.join(ws.files, 'new.txt'), 'bigger\n');
+      await ws.commit('一句话改：再大一点');
+      assert.deepEqual((await ws.changes()).files, [{ status: 'M', path: 'new.txt' }]);
+      const again = await ws.apply(project, path.join(dir, 'backups'));
+      assert.deepEqual(again.files, ['new.txt']);
+      assert.equal(fs.readFileSync(path.join(project, 'new.txt'), 'utf8'), 'bigger\n');
+      assert.equal(ws.base().first, first, 'the version before any work is kept');
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
 
@@ -129,10 +140,10 @@ test('a link made in the work copy is never put into the project', { skip: !hasG
 const OUTLINE = {
   goal: '记账小工具',
   modules: [
-    { name: '记一笔账', what: '记下来', criteria: [{ text: '保存后还在', check: 'auto' }], level: 'normal',
+    { name: '记一笔账', folder: 'entry', what: '记下来', criteria: [{ text: '保存后还在', check: 'auto' }], level: 'normal',
       dispatch: { write: { provider: 'claude', model: 'sonnet' }, review: { provider: 'codex', model: null } },
       reuse: [{ id: 'm-0123456789abcdef', name: '记账表格', source: 'local', why: '表格现成' }] },
-    { name: '按月看总数', what: '看总数', criteria: [{ text: '总数正确', check: 'auto' }, { text: '一眼能看清', check: 'screenshot' }], level: 'hard',
+    { name: '按月看总数', folder: 'total', after: ['entry'], what: '看总数', criteria: [{ text: '总数正确', check: 'auto' }, { text: '一眼能看清', check: 'screenshot' }], level: 'hard',
       dispatch: { write: { provider: 'claude', model: 'opus' }, review: { provider: 'codex', model: 'gpt-x' } } },
   ],
   questions: [],
@@ -145,6 +156,7 @@ function fakes(bin, log) {
 input=$(cat)
 n=$(printf '%s' "$input" | sed -n 's/^这次只做模块 \\([0-9]*\\)：.*/\\1/p')
 echo "第 $n 个模块开始" > "module$n.txt"
+if [ -n "$FAKE_SHARED" ]; then echo "模块 $n 的入口" > index.html; fi
 echo "reuse:$(cat .super-agent-reuse/*/table.js 2>/dev/null)" >> '${log}.reuse'
 if [ -n "$FAKE_SLEEP" ]; then sleep "$FAKE_SLEEP"; fi
 echo "<<<RESULT_JSON"
@@ -165,7 +177,7 @@ echo "REVIEW_JSON>>>"
 `, { mode: 0o755 });
 }
 
-async function setup() {
+async function setup(outline = OUTLINE) {
   const dir = temp('sa-worker-');
   const home = path.join(dir, 'home');
   const bin = path.join(dir, 'bin');
@@ -178,7 +190,7 @@ async function setup() {
   const backend = new Backend({ python: findPython(), repository: repositoryRoot(), dataDir: path.join(dir, 'data') });
   const call = (method, params) => backend.request(method, { folder: project, ...params });
   const request = (await call('request.submit', { text: '做一个记账小工具' })).id;
-  const version = await call('outline.edit', { request, outline: OUTLINE });
+  const version = await call('outline.edit', { request, outline });
   await call('outline.approve', { request, version: version.version, digest: version.digest });
   await call('work.start', { request });
   const env = { PATH: '/usr/bin:/bin', HOME: home, SHELL: '/bin/sh' };
@@ -203,7 +215,7 @@ test('the worker does each module in turn, each step with the model the module w
       assert.deepEqual(state.modules[1].criteria.map(c => c.result), ['pass', 'pending']);
       const log = fs.readFileSync(box.log, 'utf8').trim().split('\n');
       assert.equal(log.length, 4);
-      assert.match(log[0], /^claude \[--model\] \[sonnet\] \[-p\] \[--permission-mode\] \[acceptEdits\] cwd:.*\/files$/);
+      assert.match(log[0], /^claude \[--model\] \[sonnet\] \[--effort\] \[medium\] \[-p\] \[--permission-mode\] \[acceptEdits\] cwd:.*\/lanes\/0$/);
       assert.match(log[1], /^codex \[exec\] \[--skip-git-repo-check\] \[-s\] \[read-only\] \[-\] cwd:.*super-agent-check-.* files:README.md,module1.txt,$/);
       assert.match(log[2], /^claude \[--model\] \[opus\] /, 'the hard module was dispatched to the hard model');
       assert.match(log[3], /^codex \[exec\] \[-m\] \[gpt-x\] /, 'and its check to the model chosen for it');
@@ -239,9 +251,9 @@ test('stop: the running step finishes and nothing new begins', { skip: !unix || 
     const state = await box.call('work.state', { request: box.request });
     assert.deepEqual(state.modules[0].steps.map(s => [s.kind, s.outcome]), [['write', 'ok']]);
     assert.equal(state.modules[0].state, 'reviewing');
-    assert.deepEqual(state.grant, { active: false, expires_at: null, ended: 'stopped' });
+    assert.deepEqual(state.grant, { active: false, expires_at: null, ended: 'stopped', scope: null });
     assert.equal(fs.readFileSync(box.log, 'utf8').trim().split('\n').length, 1, 'no second step began');
-    assert.ok(fs.existsSync(path.join(worker.workspace(box.request).files, 'module1.txt')), 'the finished step is kept');
+    assert.ok(fs.existsSync(path.join(worker.workspace(box.request).laneDir(0), 'module1.txt')), 'the finished step is kept');
   } finally { box.cleanup(); }
 });
 
@@ -250,7 +262,7 @@ test('kill: the running program is cancelled and its half-done changes are throw
   try {
     const worker = box.make({ FAKE_SLEEP: '20' });
     const done = worker.begin(box.project, box.request);
-    const files = worker.workspace(box.request).files;
+    const files = worker.workspace(box.request).laneDir(0);
     for (let i = 0; i < 100 && !fs.existsSync(path.join(files, 'module1.txt')); i++) await new Promise(r => setTimeout(r, 100));
     await worker.kill(box.request);
     await done;
@@ -262,5 +274,40 @@ test('kill: the running program is cancelled and its half-done changes are throw
     await new Promise(r => setTimeout(r, 300));
     const left = execFileSync('ps', ['-eo', 'args']).toString().split('\n').filter(l => /^sleep 20$/.test(l.trim()));
     assert.deepEqual(left, [], 'what the program started is stopped too');
+  } finally { box.cleanup(); }
+});
+
+// Two modules with no prerequisites: both run at once, each in its own lane; both write the same entry file, so the second merge
+// conflicts and goes back to its writer, who resolves it; then everything is in the main work copy.
+const SIDE_BY_SIDE = {
+  goal: '记账小工具',
+  modules: [0, 1].map(n => ({ name: '模块' + n, folder: 'm' + n, what: '做' + n, criteria: [{ text: '能用', check: 'auto' }],
+    dispatch: { write: { provider: 'claude', model: 'sonnet' }, review: { provider: 'codex', model: null } } })),
+  questions: [],
+};
+
+test('modules without prerequisites run side by side; a merge conflict goes back to its writer', { skip: !unix || !hasGit }, async () => {
+  const box = await setup(SIDE_BY_SIDE);
+  try {
+    const worker = box.make({ FAKE_SLEEP: '1', FAKE_SHARED: '1' });
+    const done = worker.begin(box.project, box.request);
+    let most = 0;
+    for (let i = 0; i < 60 && worker.busy(box.request); i++) {
+      const now = worker.current(box.request);
+      if (now) most = Math.max(most, now.steps.length);
+      await new Promise(r => setTimeout(r, 50));
+    }
+    await done;
+    assert.equal(most, 2, 'both modules were written at the same time');
+    const state = await box.call('work.state', { request: box.request });
+    assert.equal(state.finished, true);
+    assert.ok(state.modules.every(m => m.merged));
+    const conflicted = state.modules.find(m => m.steps.filter(s => s.kind === 'write').length === 2);
+    assert.ok(conflicted, 'one module was sent back once to resolve the conflict');
+    assert.equal(conflicted.steps.filter(s => s.kind === 'write')[1].round, 1, 'resolving a conflict is not a round');
+    const ws = worker.workspace(box.request);
+    assert.deepEqual(fs.readdirSync(ws.files).filter(f => !f.startsWith('.')).sort(), ['README.md', 'index.html', 'module1.txt', 'module2.txt']);
+    assert.doesNotMatch(fs.readFileSync(path.join(ws.files, 'index.html'), 'utf8'), /<<<<<<<|>>>>>>>/);
+    assert.ok(box.events.some(e => e.kind === 'merged' && e.conflict));
   } finally { box.cleanup(); }
 });

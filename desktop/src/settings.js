@@ -1,5 +1,6 @@
 'use strict';
-// The app's own small settings file (in the app's user-data folder, never in a project): the project folder, which AI services the
+// The app's own small settings file (in the app's user-data folder, never in a project): the project folder (and the ones used
+// before, for the list of finished projects), which AI services the
 // user has, which ones they said they signed in to, who does the planning, and which of the user's own roles (custom-roles.js) the
 // planning follows. Never a credential (keys live in secrets.js).
 // Who does each module, with which model, is written in the outline by the planning AI (docs/desktop-planning-design.md).
@@ -7,9 +8,13 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-const PROVIDER_IDS = new Set(['claude', 'codex', 'gemini', 'kimi', 'grok', 'deepseek', 'glm']);
+const PROVIDER_IDS = new Set(['claude', 'codex', 'antigravity', 'kimi', 'grok', 'deepseek', 'glm']);
+// Gemini CLI no longer serves personal Google accounts; a saved 'gemini' now means Google's Antigravity CLI.
+const RENAMED = Object.freeze({ gemini: 'antigravity' });
+const renamed = id => (typeof id === 'string' && Object.prototype.hasOwnProperty.call(RENAMED, id) ? RENAMED[id] : id);
 const ROLE_IDS = ['plan', 'write', 'review', 'ui'];
 const CUSTOM_ROLE_ID = /^r-[0-9a-f]{16}$/;
+const MAX_RECENT = 30;
 class Settings {
   constructor(file) {
     this.file = file;
@@ -20,8 +25,12 @@ class Settings {
 
   setProject(folder) {
     this.value.project = folder;
+    this.value.projects = [folder, ...this.value.projects.filter(f => f !== folder)].slice(0, MAX_RECENT);
     this._save();
   }
+
+  // Every project folder the user has chosen, the newest first (the current one included).
+  get projects() { return [...this.value.projects]; }
 
   get available() { return [...this.value.available]; }
 
@@ -57,6 +66,32 @@ class Settings {
     this._save();
   }
 
+  // 规划室的点评席: the AIs asked for their opinion (挑毛病) each time an outline is written; [] = nobody
+  get critics() { return this.value.critics; }
+
+  setCritics(ids) {
+    if (!Array.isArray(ids) || ids.length > 6 || ids.some(id => !this.value.available.includes(id))) throw new Error('unknown provider');
+    this.value.critics = [...new Set(ids)];
+    this._save();
+  }
+
+  // the phone link's port (phone.js): the same every time, so a phone's saved page keeps working
+  get phonePort() { return this.value.phonePort; }
+
+  setPhonePort(port) {
+    if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('bad port');
+    this.value.phonePort = port;
+    this._save();
+  }
+
+  // 在外面也能用: the phone link also through the app's own Tailscale node (tailnet.js); off until the user turns it on
+  get remote() { return this.value.remote === true; }
+
+  setRemote(yes) {
+    this.value.remote = yes === true;
+    this._save();
+  }
+
   _save() {
     fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
     const temporary = this.file + '.new';
@@ -69,16 +104,24 @@ function load(file) {
   let raw = {};
   try { raw = JSON.parse(fs.readFileSync(file, 'utf8')) || {}; } catch { raw = {}; }
   const project = typeof raw.project === 'string' && path.isAbsolute(raw.project) ? raw.project : null;
-  const available = Array.isArray(raw.available) ? [...PROVIDER_IDS].filter(id => raw.available.includes(id)) : [];
+  const had = Array.isArray(raw.available) ? raw.available.map(renamed) : [];
+  const available = [...PROVIDER_IDS].filter(id => had.includes(id));
   const connected = {};
+  // A renamed provider is a different program: the user signs in to it again, so it is not carried over as connected.
   for (const id of PROVIDER_IDS) if (raw.connected && raw.connected[id] === true) connected[id] = true;
   const roles = {};
   for (const r of ROLE_IDS) {
-    const chosen = raw.roles && raw.roles[r];
+    const chosen = renamed(raw.roles && raw.roles[r]);
     roles[r] = typeof chosen === 'string' && available.includes(chosen) ? chosen : null;
   }
   const planRole = typeof raw.planRole === 'string' && CUSTOM_ROLE_ID.test(raw.planRole) ? raw.planRole : null;
-  return { project, available, connected, roles, planRole };
+  const projects = [];
+  for (const f of [project, ...(Array.isArray(raw.projects) ? raw.projects : [])]) {
+    if (typeof f === 'string' && path.isAbsolute(f) && !projects.includes(f) && projects.length < MAX_RECENT) projects.push(f);
+  }
+  const phonePort = Number.isInteger(raw.phonePort) && raw.phonePort >= 1024 && raw.phonePort <= 65535 ? raw.phonePort : null;
+  const critics = Array.isArray(raw.critics) ? [...new Set(raw.critics.map(renamed))].filter(id => available.includes(id)).slice(0, 6) : [];
+  return { project, available, connected, roles, planRole, critics, projects, phonePort, remote: raw.remote === true };
 }
 
 module.exports = { Settings, ROLE_IDS };

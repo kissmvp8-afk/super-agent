@@ -21,7 +21,7 @@ LEVEL_WORDS = {'normal': '普通', 'hard': '难'}
 LIMITS = {'goal': 300, 'name': 60, 'what': 500, 'criterion': 300, 'question': 300, 'option': 80, 'answer': 300, 'notes': 1000,
           'tech': 2000, 'technical': 4000, 'why': 200}
 # Who does a module (the dispatch, written into the outline by the planning AI and editable by the user): a provider and a model.
-PROVIDERS = ('claude', 'codex', 'gemini', 'kimi', 'grok', 'deepseek', 'glm')
+PROVIDERS = ('claude', 'codex', 'antigravity', 'kimi', 'grok', 'deepseek', 'glm', 'gemini')   # gemini: older outlines (now Antigravity)
 MODEL = re.compile(r'[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}\Z')   # a model name: no spaces or shell characters (Windows cmd.exe safe)
 OPENCODE_PREFIX = {'deepseek': 'deepseek/', 'glm': 'zhipuai/'}  # an API-key provider's model must be that provider's
 REUSE_ID = re.compile(r'm-[0-9a-f]{16}\Z')
@@ -35,7 +35,9 @@ ROLE_ID = re.compile(r'r-[0-9a-f]{16}\Z')   # a role the user wrote (desktop/src
 ROLE_STEPS = ('plan', 'write', 'review', 'act', 'check')
 EXTRA_STEPS = ('act', 'check')
 ROLE_STEP_WORDS = {'plan': '做规划', 'write': '写代码', 'review': '检查代码', 'act': '额外岗位·动手', 'check': '额外岗位·检查'}
+PART_TASK = 80   # a role's part: what this one of its jobs is about ("审核前端"), and who does it
 MAX_EXTRA = 3   # extra jobs per module
+MAX_RULES, RULE_TEXT = 20, 200   # the team's rules: what the user asked for again and again, followed in every step (desktop/src/habits.js)
 MAX_ROLES = 10
 ROLE_PROMPT = 4000   # planned parts of a module: what it will consist of (components, interfaces, functions), for the development details
 MAX_MODULES, MAX_CRITERIA, MAX_QUESTIONS, MAX_SUGGESTIONS = 20, 10, 10, 10
@@ -105,20 +107,62 @@ def _reuse(value):
 
 
 def role(item):
-    """One of the user's roles: {id, name, summary, steps, prompt, ai}. The prompt is the user's own requirements for that step; it is
-    added to the app's fixed instructions and never replaces them. ai (optional, {provider, model}) fixes who does a step with this
-    role; None leaves it to the planning AI."""
-    if type(item) is not dict or set(item) != {'id', 'name', 'summary', 'steps', 'prompt', 'ai'} or type(item['id']) is not str \
-            or not ROLE_ID.match(item['id']):
+    """One of the user's roles: {id, name, summary, steps, prompt, ai[, parts]}. The prompt is the user's own requirements for its
+    steps; it is added to the app's fixed instructions and never replaces them. ai (optional, {provider, model}) fixes who does every
+    step with this role; None leaves it to the planning AI. parts (optional) splits the role among several AIs, one entry per step:
+    {step: {task, ai}}, task what that step is about ("审核前端", may be empty) and ai who does it (None: ai, or the planning AI).
+    A role may have at most one extra job (act or check), besides its fixed jobs."""
+    if type(item) is not dict or not {'id', 'name', 'summary', 'steps', 'prompt', 'ai'} <= set(item) <= {'id', 'name', 'summary', 'steps',
+            'prompt', 'ai', 'parts'} or type(item['id']) is not str or not ROLE_ID.match(item['id']):
         raise OutlineError('角色写得不对')
     steps = item['steps']
     if type(steps) is not list or not steps or len(set(steps)) != len(steps) or any(s not in ROLE_STEPS for s in steps):
         raise OutlineError('角色要写明用在哪些步骤（做规划、写代码、检查代码，或额外岗位）')
-    if set(steps) & set(EXTRA_STEPS) and len(steps) != 1:
-        raise OutlineError('额外岗位只能是“动手”或“检查”中的一种，不能同时用在别的步骤')
-    return {'id': item['id'], 'name': _text(item['name'], LIMITS['name'], '角色名称'),
-            'summary': _text(item['summary'], 300, '角色说明'), 'steps': [s for s in ROLE_STEPS if s in steps],
-            'prompt': _text(item['prompt'], ROLE_PROMPT, '角色的要求'), 'ai': None if item['ai'] is None else job(item['ai'])}
+    if len(set(steps) & set(EXTRA_STEPS)) > 1:
+        raise OutlineError('一个角色的额外工作只能是“写完后补充”或“再查一遍”中的一种')
+    steps = [s for s in ROLE_STEPS if s in steps]
+    clean = {'id': item['id'], 'name': _text(item['name'], LIMITS['name'], '角色名称'),
+             'summary': _text(item['summary'], 300, '角色说明'), 'steps': steps,
+             'prompt': _text(item['prompt'], ROLE_PROMPT, '角色的要求'), 'ai': None if item['ai'] is None else job(item['ai'])}
+    parts = _role_parts(item.get('parts'), steps)
+    if parts:
+        clean['parts'] = parts
+    return clean
+
+
+def _role_parts(value, steps):
+    if value is None:
+        return {}
+    if type(value) is not dict or any(k not in steps for k in value):
+        raise OutlineError('角色的分工写得不对')
+    clean = {}
+    for which in steps:
+        part = value.get(which)
+        if part is None:
+            continue
+        if type(part) is not dict or set(part) != {'task', 'ai'}:
+            raise OutlineError('角色的分工写得不对')
+        task = _text(part['task'], PART_TASK, '分工', allow_empty=True)
+        ai = None if part['ai'] is None else job(part['ai'])
+        if task or ai:
+            clean[which] = {'task': task, 'ai': ai}
+    return clean
+
+
+def extra_step(item):
+    """The extra job of a role ('act' or 'check'), or None."""
+    return next((s for s in item['steps'] if s in EXTRA_STEPS), None)
+
+
+def role_ai(item, which):
+    """Who does this which of a role ({provider, model}), or None (the planning AI chooses)."""
+    part = item.get('parts', {}).get(which)
+    return part['ai'] if part and part['ai'] else item['ai']
+
+
+def role_task(item, which):
+    part = item.get('parts', {}).get(which)
+    return part['task'] if part else ''
 
 
 def roles(value):
@@ -150,7 +194,41 @@ def _module_roles(value):
     return clean
 
 
-MODULE_KEYS = {'name', 'what', 'criteria', 'level', 'reuse', 'dispatch', 'tech', 'parts', 'folder', 'roles'}
+MODULE_KEYS = {'name', 'what', 'criteria', 'level', 'reuse', 'dispatch', 'tech', 'parts', 'folder', 'roles', 'after'}
+
+
+def module_after(module):
+    """The folders of the modules this one waits for (its prerequisites); empty when it can start at once."""
+    return module.get('after', [])
+
+
+def _after(modules, raw):
+    """Each module's prerequisites (`after`: the folders of the modules it waits for) checked against the whole outline: every one
+    names another module's folder and nothing waits for itself in a circle.
+    Left out of a module with none, so outlines approved before prerequisites existed keep their fingerprint."""
+    folders = {m['folder']: n for n, m in enumerate(modules) if m['folder']}
+    for module, source in zip(modules, raw):
+        after = source.get('after', [])
+        if type(after) is not list or len(after) > MAX_MODULES or any(type(f) is not str for f in after) or len(set(after)) != len(after):
+            raise OutlineError('模块“%s”要等的模块写得不对' % module['name'])
+        for folder in after:
+            if folder not in folders or folder == module['folder']:
+                raise OutlineError('模块“%s”要等的模块“%s”不在大纲里' % (module['name'], folder))
+        if after:
+            module['after'] = sorted(after, key=folders.get)
+    state = {}
+
+    def visit(n):   # depth-first: 1 = on the current path (seeing it again is a circle), 2 = checked
+        if state.get(n) == 1:
+            raise OutlineError('模块之间互相等待，转成了一个圈（例如“%s”）' % modules[n]['name'])
+        if state.get(n) == 2:
+            return
+        state[n] = 1
+        for folder in module_after(modules[n]):
+            visit(folders[folder])
+        state[n] = 2
+    for n in range(len(modules)):
+        visit(n)
 
 
 def _parts(value):
@@ -173,7 +251,8 @@ def validate(outline):
     (level normal, no reuse, not handed out, no technical details), so the canonical shape always has every field, except roles:
     a module's `roles` (which of the user's roles writes and checks it) and the outline's `roles` (a copy of every role used, so the
     approved outline fixes their wording) appear only when a role is used, and a role nobody uses is dropped."""
-    if type(outline) is not dict or set(outline) - {'goal', 'modules', 'questions', 'notes', 'technical', 'roles'} or not {'goal', 'modules'} <= set(outline):
+    if type(outline) is not dict or set(outline) - {'goal', 'modules', 'questions', 'notes', 'technical', 'roles', 'rules', 'scale'} \
+            or not {'goal', 'modules'} <= set(outline):
         raise OutlineError('大纲必须有“目标”和“模块”，不能有别的内容')
     known = {r['id']: r for r in roles(outline.get('roles', []))}
     modules = outline['modules']
@@ -213,6 +292,7 @@ def validate(outline):
         _check_roles(clean_modules[-1], assigned, known)
         if assigned != NO_ROLES:   # left out when unused, so outlines approved before roles existed keep their fingerprint
             clean_modules[-1]['roles'] = assigned
+    _after(clean_modules, modules)
     questions = outline.get('questions', [])
     if type(questions) is not list or len(questions) > MAX_QUESTIONS:
         raise OutlineError('问题最多 %d 个' % MAX_QUESTIONS)
@@ -236,7 +316,86 @@ def validate(outline):
         result['roles'] = [r for r in known.values() if r['id'] in used]
     if 'notes' in outline:
         result['notes'] = _text(outline['notes'], LIMITS['notes'], '备注', allow_empty=True)
+    kept = rules(outline.get('rules', []))
+    if kept:   # left out when there are none, like roles, so older outlines keep their fingerprint
+        result['rules'] = kept
+    size = scale(outline.get('scale'), folders)
+    if size:   # left out when the AI said nothing about it
+        result['scale'] = size
     return result
+
+
+# ---- how big a project is (docs/desktop-roles.md, "大项目分管设计") -------------------------------------------------------------
+# The planning AI says which of a few signals the request has, and how its modules group into areas (前端, 后端...). The app counts
+# them (more than BIG_MODULES modules is one more): two or more, with at least two areas, and the outline page suggests that each area
+# be designed in more detail by the AI that will write it. Only when the user agrees ("refined" lists the areas done since).
+SIGNALS = {'ui': '有界面', 'api': '有接口', 'db': '有数据库', 'sensitive': '涉及登录、付款或个人信息', 'existing': '改的是已有的大项目'}
+BIG_MODULES = 6
+MAX_AREAS, AREA_NAME = 4, 20
+
+
+def scale(value, folders=()):
+    """{signals: [...], areas: [{name, folders}], refined: [area name...]}, or {} when the AI said nothing."""
+    if value is None or value == {}:
+        return {}
+    if type(value) is not dict or not {'signals', 'areas'} <= set(value) <= {'signals', 'areas', 'refined'}:
+        raise OutlineError('项目大小写得不对')
+    signals = value['signals']
+    if type(signals) is not list or any(s not in SIGNALS for s in signals):
+        raise OutlineError('项目大小的信号写得不对')
+    areas, seen, names = value['areas'], set(), []
+    if type(areas) is not list or len(areas) > MAX_AREAS:
+        raise OutlineError('项目最多分 %d 个部分' % MAX_AREAS)
+    clean_areas = []
+    for area in areas:
+        if type(area) is not dict or set(area) != {'name', 'folders'} or type(area['folders']) is not list or not area['folders'] \
+                or any(f not in folders or f in seen for f in area['folders']):
+            raise OutlineError('项目的部分写得不对（每个模块最多属于一个部分）')
+        seen.update(area['folders'])
+        name = _text(area['name'], AREA_NAME, '部分的名称')
+        if name in names:
+            raise OutlineError('项目的部分重名了')
+        names.append(name)
+        clean_areas.append({'name': name, 'folders': list(area['folders'])})
+    refined = value.get('refined', [])
+    if type(refined) is not list or any(r not in names for r in refined) or len(set(refined)) != len(refined):
+        raise OutlineError('项目大小写得不对')
+    clean = {'signals': [s for s in SIGNALS if s in signals], 'areas': clean_areas}
+    if refined:
+        clean['refined'] = [n for n in names if n in refined]
+    return clean
+
+
+def scale_advice(outline):
+    """Why this project is big, in words (empty: not big enough to suggest designing each area in more detail)."""
+    size = outline.get('scale') or {}
+    reasons = [SIGNALS[s] for s in size.get('signals', [])]
+    if len(outline['modules']) > BIG_MODULES:
+        reasons.insert(0, '模块有 %d 个' % len(outline['modules']))
+    return reasons if len(reasons) >= 2 and len(size.get('areas', [])) >= 2 else []
+
+
+def rules(value):
+    """The team's rules (the user's, never an AI's): short sentences every step follows, frozen with the outline like the roles."""
+    if type(value) is not list or len(value) > MAX_RULES:
+        raise OutlineError('团队规矩最多 %d 条' % MAX_RULES)
+    clean = []
+    for item in value:
+        item = _text(item, RULE_TEXT, '团队规矩')
+        if item not in clean:
+            clean.append(item)
+    return clean
+
+
+def role_id(item):
+    """A role's id: the first 16 hex digits of the sha256 of its content, the same as desktop/src/custom-roles.js (idOf)."""
+    pick = lambda j: j and {'model': j['model'], 'provider': j['provider']}
+    content = {'ai': pick(item['ai']), 'name': item['name']}
+    if item.get('parts'):   # left out when the role is not split, so older roles keep their ids
+        content['parts'] = {s: {'ai': pick(p['ai']), 'task': p['task']} for s, p in item['parts'].items()}
+    content.update({'prompt': item['prompt'], 'steps': item['steps'], 'summary': item['summary']})
+    canonical_role = json.dumps(content, ensure_ascii=False, separators=(',', ':'))
+    return 'r-' + hashlib.sha256(canonical_role.encode('utf-8')).hexdigest()[:16]
 
 
 NO_ROLES = {'write': None, 'review': None}
@@ -259,7 +418,7 @@ def module_extras(outline, idx):
     ids = module_roles(module).get('extra', [])
     jobs = (module['dispatch'] or {}).get('extra', {})
     found = [(outline_role(outline, rid), jobs.get(rid)) for rid in ids]
-    return [x for x in found if x[0]['steps'] == ['act']] + [x for x in found if x[0]['steps'] == ['check']]
+    return [x for x in found if extra_step(x[0]) == 'act'] + [x for x in found if extra_step(x[0]) == 'check']
 
 
 def outline_role(outline, rid):
@@ -278,19 +437,21 @@ def _check_roles(module, assigned, known):
         chosen = known[rid]
         if kind not in chosen['steps']:
             raise OutlineError('角色“%s”不能用来%s' % (chosen['name'], ROLE_STEP_WORDS[kind]))
-        if chosen['ai'] is not None and module['dispatch'] is not None and module['dispatch'][kind] != chosen['ai']:
+        fixed = role_ai(chosen, kind)
+        if fixed is not None and module['dispatch'] is not None and module['dispatch'][kind] != fixed:
             raise OutlineError('角色“%s”指定了由哪个 AI 来做，模块“%s”要按它分配' % (chosen['name'], module['name']))
     for rid in assigned.get('extra', []):
         if rid not in known:
             raise OutlineError('模块“%s”用了一个不存在的角色' % module['name'])
         chosen = known[rid]
-        if chosen['steps'][0] not in EXTRA_STEPS:
+        if extra_step(chosen) is None:
             raise OutlineError('角色“%s”不是额外岗位' % chosen['name'])
         if module['dispatch'] is not None:
             given = module['dispatch'].get('extra', {}).get(rid)
             if given is None:
                 raise OutlineError('模块“%s”的额外岗位“%s”还没分配由谁来做' % (module['name'], chosen['name']))
-            if chosen['ai'] is not None and given != chosen['ai']:
+            fixed = role_ai(chosen, extra_step(chosen))
+            if fixed is not None and given != fixed:
                 raise OutlineError('角色“%s”指定了由哪个 AI 来做，模块“%s”要按它分配' % (chosen['name'], module['name']))
     if module['dispatch'] is not None and set(module['dispatch'].get('extra', {})) - set(assigned.get('extra', [])):
         raise OutlineError('模块“%s”给不存在的额外岗位分配了 AI' % module['name'])
@@ -386,6 +547,12 @@ class OutlineLedger:
                               (request_id, version)).fetchone()
         return None if row is None else {'provider': row['provider'], **json.loads(row['body'])}
 
+    def critiques(self, request_id, version):
+        """Every AI's latest second opinion on this version, in the order they arrived (several AIs can be asked at once)."""
+        rows = self.db.execute('SELECT provider, body, max(rowid) AS last FROM outline_critiques WHERE request_id=? AND version=? '
+                               'GROUP BY provider ORDER BY last', (request_id, version)).fetchall()
+        return [{'provider': row['provider'], **json.loads(row['body'])} for row in rows]
+
     def approve(self, request_id, version, digest, *, now=None):
         """Freeze exactly this version: it must be the latest, its fingerprint must match, and every question must be answered."""
         with self.db:
@@ -411,4 +578,5 @@ class OutlineLedger:
         latest = self.version(request_id)
         count = self.db.execute('SELECT count(*) FROM outline_versions WHERE request_id=?', (request_id,)).fetchone()[0]
         return {'latest': latest, 'versions': count, 'approval': self.approval(request_id),
-                'critique': self.critique(request_id, latest['version']) if latest else None}
+                'critique': self.critique(request_id, latest['version']) if latest else None,
+                'critiques': self.critiques(request_id, latest['version']) if latest else []}

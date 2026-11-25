@@ -26,14 +26,23 @@ function sandbox() {
 }
 
 test('seven providers: five sign in to their own program, two use an API key through OpenCode', () => {
-  assert.deepEqual(providers.PROVIDERS.map(p => [p.id, p.method]), [['claude', 'login'], ['codex', 'login'], ['gemini', 'login'],
+  assert.deepEqual(providers.PROVIDERS.map(p => [p.id, p.method]), [['claude', 'login'], ['codex', 'login'], ['antigravity', 'login'],
     ['kimi', 'login'], ['grok', 'login'], ['deepseek', 'apikey'], ['glm', 'apikey']]);
   assert.deepEqual(providers.PROVIDERS.filter(p => p.keyVar).map(p => p.keyVar), ['DEEPSEEK_API_KEY', 'ZHIPU_API_KEY']);
   assert.equal(providers.commandOf('deepseek'), 'opencode');
-  assert.equal(providers.installOf('glm'), 'npm install -g --allow-scripts=opencode-ai opencode-ai');
-  assert.match(providers.installOf('claude'), /--allow-scripts=@anthropic-ai\/claude-code @anthropic-ai\/claude-code$/);
-  assert.match(providers.installOf('kimi'), /@moonshot-ai\/kimi-code$/);
-  assert.match(providers.installOf('grok'), /@xai-official\/grok$/);
+  assert.equal(providers.installOf('glm'), 'npm install -g --allow-scripts=opencode-ai opencode-ai@latest');
+  assert.match(providers.installOf('claude'), /--allow-scripts=@anthropic-ai\/claude-code @anthropic-ai\/claude-code@latest$/);
+  assert.match(providers.installOf('kimi'), /@moonshot-ai\/kimi-code@latest$/);
+  assert.match(providers.installOf('grok'), /@xai-official\/grok@latest$/);
+  assert.equal(providers.installOf('codex'), 'npm install -g @openai/codex@latest');
+  assert.equal(providers.updateOf('codex'), 'npm install -g @openai/codex@latest');
+  assert.equal(providers.commandOf('antigravity'), 'agy');
+  assert.equal(providers.installOf('antigravity', 'darwin'), 'curl -fsSL https://antigravity.google/cli/install.sh | bash');
+  assert.match(providers.installOf('antigravity', 'win32'), /^powershell .*install\.ps1 \| iex"$/);
+  assert.equal(providers.updateOf('antigravity'), 'agy update');
+  assert.equal(providers.needsNpm('antigravity'), false);
+  assert.equal(providers.needsNpm('codex'), true);
+  assert.equal(providers.provider('gemini').id, 'antigravity');   // older settings and outlines
   assert.throws(() => providers.provider('rm -rf /'), /unknown provider/);
   assert.throws(() => providers.role('deploy'), /unknown role/);
   assert.throws(() => providers.launch('claude', 'shell'), /unknown terminal kind/);
@@ -51,13 +60,15 @@ test('launches: login shell on Unix, cmd.exe on Windows; an API key goes only in
   assert.equal(deepseek.env.DEEPSEEK_API_KEY, 'sk-test-1234');
   assert.equal(deepseek.env.ZHIPU_API_KEY, undefined);
   assert.throws(() => providers.launch('glm', 'connect', { platform: 'linux', env }), /missing key/);
-  const win = providers.launch('gemini', 'install', { platform: 'win32', env: {} });
-  assert.deepEqual([win.file, win.args], ['cmd.exe', ['/d', '/s', '/c', 'npm install -g @google/gemini-cli']]);
+  const win = providers.launch('codex', 'install', { platform: 'win32', env: {} });
+  assert.deepEqual([win.file, win.args], ['cmd.exe', ['/d', '/s', '/c', 'npm install -g @openai/codex@latest']]);
+  const update = providers.launch('antigravity', 'update', { platform: 'darwin', env });
+  assert.deepEqual([update.file, update.args], ['/bin/zsh', ['-ilc', 'agy update']]);
 });
 
 test('recommendations: best available per job, a different checker when possible, only image-capable for screens', () => {
   const all = providers.recommend(providers.PROVIDERS.map(p => p.id));
-  assert.deepEqual([all.plan.provider, all.write.provider, all.review.provider, all.ui.provider], ['claude', 'claude', 'codex', 'gemini']);
+  assert.deepEqual([all.plan.provider, all.write.provider, all.review.provider, all.ui.provider], ['claude', 'antigravity', 'codex', 'antigravity']);
   assert.equal(providers.recommend(['deepseek', 'kimi']).plan.provider, 'deepseek');
   const cheap = providers.recommend(['deepseek', 'glm']);
   assert.deepEqual([cheap.write.provider, cheap.review.provider, cheap.ui.provider], ['deepseek', 'glm', null]);
@@ -67,8 +78,9 @@ test('recommendations: best available per job, a different checker when possible
   assert.match(one.review.reason, /检查自己写的代码/);
   const none = providers.recommend([]);
   assert.deepEqual([none.write, none.review, none.ui.provider], [null, null, null]);
-  const gemini = providers.recommend(['gemini', 'claude']);
-  assert.deepEqual([gemini.write.provider, gemini.review.provider, gemini.ui.provider], ['claude', 'gemini', 'gemini']);
+  const agy = providers.recommend(['antigravity', 'claude']);
+  assert.deepEqual([agy.write.provider, agy.review.provider, agy.ui.provider], ['antigravity', 'claude', 'antigravity']);   // the user's choice
+  assert.equal(providers.modelFor('antigravity', 'normal'), 'gemini-4-neon-high');
 });
 
 test('detection finds an installed program and its version, and nothing else', { skip: !unix }, async () => {
@@ -76,10 +88,206 @@ test('detection finds an installed program and its version, and nothing else', {
   try {
     fs.writeFileSync(path.join(box.bin, 'claude'), '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "1.2.3 (Claude Code)"; exit 0; fi\nexit 9\n', { mode: 0o755 });
     fs.writeFileSync(path.join(box.bin, 'opencode'), '#!/bin/sh\necho "1.19.6"\n', { mode: 0o755 });
-    assert.deepEqual(await providers.detect('claude', { env: box.env }), { id: 'claude', installed: true, version: '1.2.3 (Claude Code)' });
-    assert.deepEqual(await providers.detect('deepseek', { env: box.env }), { id: 'deepseek', installed: true, version: '1.19.6' });
-    assert.deepEqual(await providers.detect('gemini', { env: box.env }), { id: 'gemini', installed: false, version: null });
+    // A stand-in npm that knows only Codex's newest version: for the others the newest version is unknown.
+    fs.writeFileSync(path.join(box.bin, 'npm'), '#!/bin/sh\n[ "$1 $2 $3" = "view @openai/codex version" ] && echo "0.171.0"\n', { mode: 0o755 });
+    const none = { latest: null, outdated: false };
+    const only = async id => { const d = await providers.detect(id, { env: box.env }); return { ...d, copies: d.copies.filter(c => c.path.startsWith(box.bin)), removable: [] }; };
+    assert.deepEqual(await only('claude'), { id: 'claude', installed: true, version: '1.2.3 (Claude Code)', path: path.join(box.bin, 'claude'), copies: [{ path: path.join(box.bin, 'claude'), version: '1.2.3' }], removable: [], leftovers: [], ...none });
+    assert.deepEqual(await only('deepseek'), { id: 'deepseek', installed: true, version: '1.19.6', path: path.join(box.bin, 'opencode'), copies: [{ path: path.join(box.bin, 'opencode'), version: '1.19.6' }], removable: [], leftovers: [], ...none });
+    assert.deepEqual(await providers.detect('antigravity', { env: box.env }), { id: 'antigravity', installed: false, version: null, path: null, copies: [], removable: [], leftovers: [], ...none });
+    // npm says a newer version of Codex is out: the installed one is reported as old.
+    fs.writeFileSync(path.join(box.bin, 'codex'), '#!/bin/sh\necho "codex-cli 0.98.0"\n', { mode: 0o755 });
+    assert.deepEqual(await only('codex'),
+      { id: 'codex', installed: true, version: 'codex-cli 0.98.0', path: path.join(box.bin, 'codex'), copies: [{ path: path.join(box.bin, 'codex'), version: '0.98.0' }], removable: [], leftovers: [], latest: '0.171.0', outdated: true });
   } finally { box.cleanup(); }
+});
+
+test('two copies of one program: only an older copy inside the home folder may be deleted', { skip: !unix }, async () => {
+  const box = sandbox();
+  try {
+    const old = path.join(box.home, '.local', 'bin');
+    const system = path.join(box.dir, 'system-bin');   // outside the home folder, like /opt/homebrew/bin
+    fs.mkdirSync(old, { recursive: true });
+    fs.mkdirSync(system);
+    fs.writeFileSync(path.join(old, 'codex'), '#!/bin/sh\necho "codex-cli 0.163.0"\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(system, 'codex'), '#!/bin/sh\necho "codex-cli 0.171.0"\n', { mode: 0o755 });
+    fs.symlinkSync(path.join(old, 'codex'), path.join(box.dir, 'alias-codex'));   // the same file by another name: one copy
+    const env = { ...box.env, PATH: [old, system, '/usr/bin', '/bin'].join(path.delimiter) };
+    const copies = await providers.copiesOf('codex', env.PATH, { env });
+    assert.deepEqual(copies, [{ path: path.join(old, 'codex'), version: '0.163.0' }, { path: path.join(system, 'codex'), version: '0.171.0' }]);
+    assert.deepEqual(providers.removable(copies, box.home).map(c => c.path), [path.join(old, 'codex')]);
+    assert.deepEqual(providers.removable(copies, path.join(box.dir, 'elsewhere')), []);   // not in the user's home: never offered
+    assert.deepEqual(providers.removable([copies[0]], box.home), []);                     // a single copy is never removable
+    assert.deepEqual(providers.removable([{ ...copies[0], version: '0.171.0' }, copies[1]], box.home), []);   // equal: nothing older
+    assert.deepEqual(await providers.copiesOf('codex', env.PATH, { env, platform: 'win32' }), []);
+  } finally { box.cleanup(); }
+});
+
+test('updates go where the running copy lives; npm-installed older copies are removed with npm', { skip: !unix }, () => {
+  const box = sandbox();
+  try {
+    const prefix = path.join(box.home, '.local');
+    const pkg = path.join(prefix, 'lib', 'node_modules', '@openai', 'codex', 'bin');
+    fs.mkdirSync(pkg, { recursive: true });
+    fs.mkdirSync(path.join(prefix, 'bin'), { recursive: true });
+    fs.writeFileSync(path.join(pkg, 'codex.js'), '#!/bin/sh\n', { mode: 0o755 });
+    fs.symlinkSync(path.join(pkg, 'codex.js'), path.join(prefix, 'bin', 'codex'));
+    const real = fs.realpathSync(prefix);
+    assert.deepEqual(providers.npmInstallOf(path.join(prefix, 'bin', 'codex')), { prefix: real, package: '@openai/codex' });
+    assert.equal(providers.updateLine('codex', path.join(prefix, 'bin', 'codex')), `npm install -g --prefix '${real}' @openai/codex@latest`);
+    assert.equal(providers.removeLine('codex', path.join(prefix, 'bin', 'codex')), `npm uninstall -g --prefix '${real}' @openai/codex`);
+    assert.equal(providers.removeLine('claude', path.join(prefix, 'bin', 'codex')), null);   // a different package: never
+    assert.equal(providers.updateLine('codex', null), 'npm install -g @openai/codex@latest');
+    assert.equal(providers.updateLine('codex', '/usr/bin/nothing-here'), 'npm install -g @openai/codex@latest');
+    assert.equal(providers.updateLine('antigravity', null), 'agy update');
+    assert.equal(providers.npmInstallOf(path.join(box.bin, 'claude')), null);   // not installed by npm
+    const quoted = path.join(box.dir, "it's", 'lib', 'node_modules', 'codex');   // a quote in the folder name: refused, never put on a command line
+    fs.mkdirSync(quoted, { recursive: true });
+    fs.writeFileSync(path.join(quoted, 'x'), '');
+    assert.equal(providers.npmInstallOf(path.join(quoted, 'x')), null);
+  } finally { box.cleanup(); }
+});
+
+const SCUTIL = `<dictionary> {
+  ExceptionsList : <array> {
+    0 : *.local
+  }
+  HTTPEnable : 1
+  HTTPPort : 7890
+  HTTPProxy : 127.0.0.1
+  HTTPSEnable : 1
+  HTTPSPort : 7891
+  HTTPSProxy : 127.0.0.1
+  SOCKSEnable : 0
+}`;
+
+test('system proxy: filled in for installers only when the person has set none, and only from sane values', () => {
+  assert.deepEqual(providers.proxyEnv({}, SCUTIL), {
+    https_proxy: 'http://127.0.0.1:7891', HTTPS_PROXY: 'http://127.0.0.1:7891',
+    http_proxy: 'http://127.0.0.1:7890', HTTP_PROXY: 'http://127.0.0.1:7890',
+  });
+  assert.deepEqual(providers.proxyEnv({ https_proxy: 'http://mine:1' }, SCUTIL), {});   // the person's own setting wins
+  assert.deepEqual(providers.proxyEnv({ ALL_PROXY: 'socks5://mine:1' }, SCUTIL), {});
+  assert.deepEqual(providers.proxyEnv({}, 'SOCKSEnable : 1\nSOCKSProxy : 10.0.0.2\nSOCKSPort : 1080'),
+    { all_proxy: 'socks5h://10.0.0.2:1080', ALL_PROXY: 'socks5h://10.0.0.2:1080' });
+  assert.deepEqual(providers.proxyEnv({}, 'HTTPEnable : 0\nHTTPProxy : 127.0.0.1\nHTTPPort : 1'), {});   // not enabled
+  assert.deepEqual(providers.proxyEnv({}, 'HTTPEnable : 1\nHTTPProxy : a;b\nHTTPPort : 1'), {});          // odd host: ignored
+  assert.deepEqual(providers.proxyEnv({}, ''), {});
+});
+
+test('download progress: size and speed while it grows, a percentage when the total is known, a warning when slow or still', () => {
+  const progress = require('../src/progress');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-progress-'));
+  const MB = 1024 * 1024;
+  try {
+    const file = path.join(dir, '.new.tar.gz');
+    fs.writeFileSync(path.join(dir, 'agy'), 'x'.repeat(10));   // not a download file: ignored
+    const base = Date.now();
+    let clock = base;
+    const seen = [];
+    const watch = progress.watchDownload({ dirs: [dir, path.join(dir, 'missing')], onUpdate: u => seen.push(u), now: () => clock, intervalMs: 3600000 });
+    watch.tick();
+    assert.deepEqual(seen, []);   // nothing downloading yet
+    const put = (seconds, bytes) => {
+      clock = base + seconds * 1000;
+      fs.writeFileSync(file, Buffer.alloc(bytes));
+      fs.utimesSync(file, clock / 1000, clock / 1000);   // the file's time follows the test's clock
+      watch.tick();
+      return seen[seen.length - 1];
+    };
+    const first = put(0, MB);
+    assert.match(first.text, /^已下载 1\.0 MB。$/);                 // the first look: no speed yet, total unknown
+    assert.equal(first.percent, null);
+    const fast = put(5, 6 * MB);                                      // +5 MB in 5 s
+    assert.equal(fast.level, 'ok');
+    assert.match(fast.text, /已下载 6\.0 MB，速度约 1\.0 MB\/s。$/);
+    // the total becomes known: a percentage, and the time left at the current speed
+    watch.setTotal(86 * MB);
+    const known = put(10, 11 * MB);
+    assert.equal(known.percent, 12);
+    assert.equal(known.total, 86 * MB);
+    assert.match(known.text, /已下载 11\.0 MB \/ 86\.0 MB（12%），速度约 1\.0 MB\/s，还剩约 1 分钟。$/);
+    // a slow connection: 100 KB/s
+    for (let i = 1; i <= 8; i++) put(10 + i * 5, 11 * MB + i * 500 * 1024);
+    assert.equal(seen[seen.length - 1].level, 'slow');
+    assert.match(seen[seen.length - 1].text, /速度约 100 KB\/s，还剩约 \d+ 分钟，很慢/);
+    // nothing new for a minute: stalled
+    for (let i = 1; i <= 10; i++) { clock += 5000; watch.tick(); }
+    assert.equal(seen[seen.length - 1].level, 'stalled');
+    assert.match(seen[seen.length - 1].text, /没有新数据/);
+    // the file reaching (nearly) the full size and then vanishing is "done"; vanishing early (cancelled) says nothing
+    put(200, 86 * MB - 1000);
+    fs.rmSync(file);
+    clock += 3000;
+    watch.tick();
+    assert.equal(seen[seen.length - 1].level, 'done');
+    assert.equal(seen[seen.length - 1].percent, 100);
+    const count = seen.length;
+    put(300, 5 * MB);
+    fs.rmSync(file);
+    clock += 3000;
+    watch.tick();
+    assert.equal(seen.length, count + 1);   // only the 5 MB report, nothing for the cancelled one
+    watch.stop();
+    assert.equal(progress.formatBytes(1536 * 1024), '1.5 MB');
+    assert.equal(progress.formatSpeed(65 * 1024), '65 KB/s');
+    assert.equal(progress.formatEta(30), '不到 1 分钟');
+    assert.equal(progress.formatEta(17 * 60), '17 分钟');
+    assert.equal(progress.formatEta(3 * 3600 + 120), '3 小时 2 分钟');
+    // a download file nobody has touched for ages is not "the download in progress"
+    assert.equal(progress.findDownload([dir], base + 10 * 60 * 1000), null);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('the size of the Antigravity download comes from its manifest and a HEAD request, and only from Google\'s package store', async () => {
+  const progress = require('../src/progress');
+  const calls = [];
+  const good = async (url, options = {}) => {
+    calls.push([url, options.method || 'GET']);
+    if (url.endsWith('/manifests/darwin_arm64.json')) {
+      return { ok: true, json: async () => ({ version: '1.5.15', url: 'https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.15-1/darwin-arm/cli_mac_arm64.tar.gz', sha512: 'x' }) };
+    }
+    return { ok: true, headers: { get: name => (name === 'content-length' ? '86166538' : null) } };
+  };
+  assert.equal(await progress.agyTotalBytes(good, { platform: 'darwin', arch: 'arm64' }), 86166538);
+  assert.deepEqual(calls.map(c => c[1]), ['GET', 'HEAD']);
+  assert.match(calls[0][0], /^https:\/\/antigravity-cli-auto-updater-974169037036\.us-central1\.run\.app\/manifests\/darwin_arm64\.json$/);
+  const intel = [];
+  await progress.agyTotalBytes(async url => { intel.push(url); return { ok: false }; }, { platform: 'darwin', arch: 'x64' });
+  assert.match(intel[0], /\/manifests\/darwin_amd64\.json$/);   // the manifest calls Intel "amd64"
+  // anything odd: no total, and no request to a foreign address
+  const foreign = [];
+  const evil = async url => { foreign.push(url); return { ok: true, json: async () => ({ url: 'https://evil.example/x.tar.gz' }), headers: { get: () => '99999999' } }; };
+  assert.equal(await progress.agyTotalBytes(evil, { platform: 'darwin', arch: 'arm64' }), null);
+  assert.equal(foreign.length, 1);
+  assert.equal(await progress.agyTotalBytes(async () => { throw new Error('offline'); }, { platform: 'darwin', arch: 'arm64' }), null);
+  assert.equal(await progress.agyTotalBytes(good, { platform: 'win32', arch: 'x64' }), null);
+});
+
+test('what an Antigravity update leaves beside the program: only agy.<number>.old, in the home folder, as a plain file', { skip: !unix }, () => {
+  const box = sandbox();
+  try {
+    const bin = path.join(box.home, '.local', 'bin');
+    fs.mkdirSync(bin, { recursive: true });
+    fs.writeFileSync(path.join(bin, 'agy'), 'new');
+    fs.writeFileSync(path.join(bin, 'agy.1795432508601567000.old'), 'x'.repeat(2048));
+    fs.writeFileSync(path.join(bin, 'agy.old'), 'no number: not ours');
+    fs.writeFileSync(path.join(bin, 'agyx.12.old'), 'a different program');
+    fs.writeFileSync(path.join(bin, '.new.tar.gz'), 'a download in progress is not a backup');
+    fs.mkdirSync(path.join(bin, 'agy.5.old'));   // a folder: never
+    assert.deepEqual(providers.backupsOf('agy', path.join(bin, 'agy'), box.home), [{ path: path.join(bin, 'agy.1795432508601567000.old'), bytes: 2048 }]);
+    assert.deepEqual(providers.backupsOf('agy', path.join(bin, 'agy'), path.join(box.dir, 'elsewhere')), []);   // not in the user's home
+    assert.deepEqual(providers.backupsOf('agy', null, box.home), []);
+  } finally { box.cleanup(); }
+});
+
+test('versions: the first a.b.c of --version, compared number by number', () => {
+  assert.deepEqual(providers.parseVersion('codex-cli 0.98.0'), [0, 98, 0]);
+  assert.equal(providers.parseVersion('dev build'), null);
+  assert.equal(providers.outdated('0.98.0', '0.171.0'), true);
+  assert.equal(providers.outdated('0.171.0', '0.171.0'), false);
+  assert.equal(providers.outdated('1.0.0', '0.171.0'), false);
+  assert.equal(providers.outdated('0.98.0', null), false);
 });
 
 function fakeSafeStorage({ available = true, backend = 'gnome_libsecret' } = {}) {
@@ -174,6 +382,22 @@ test('settings keep the project, the chosen services, sign-in marks and jobs; ne
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('settings remember every project folder chosen, newest first, for the finished projects list', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-settings-'));
+  try {
+    const file = path.join(dir, 'settings.json');
+    fs.writeFileSync(file, JSON.stringify({ project: '/old' }));   // settings from before this list existed
+    const settings = new Settings(file);
+    assert.deepEqual(settings.projects, ['/old']);
+    settings.setProject('/a');
+    settings.setProject('/b');
+    settings.setProject('/a');
+    assert.deepEqual(new Settings(file).projects, ['/a', '/b', '/old']);
+    fs.writeFileSync(file, JSON.stringify({ project: '/a', projects: ['relative', 7, '/a', '/c'] }));
+    assert.deepEqual(new Settings(file).projects, ['/a', '/c']);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('the backend round trip: submit and list through the real Python backend', async () => {
   const python = findPython();
   assert.ok(python, 'Python 3.10+ is needed for this test');
@@ -199,7 +423,9 @@ test('the backend round trip: submit and list through the real Python backend', 
 test('if the backend process dies, waiting requests fail plainly and the next one restarts it', async () => {
   const { once } = require('node:events');
   const python = findPython();
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-backend-'));
+  // The backend resolves symlinked folders above its data folder (macOS: /var/folders is /private/var/folders), so start from the real path.
+  const made = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-backend-'));
+  const dir = process.platform === 'win32' ? made : fs.realpathSync(made);
   const backend = new Backend({ python, repository: repositoryRoot(), dataDir: path.join(dir, 'data') });
   try {
     await backend.request('hello');
