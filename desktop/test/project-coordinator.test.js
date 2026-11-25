@@ -328,3 +328,14 @@ test('Worker: the concurrency cap counts every request of the same project', asy
   assert.equal(maxConcurrent, 1, 'two requests of one project with a cap of 1 never run two steps at once');
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('the one input box writes a plain new request down without asking a model', () => {
+  const c = require('../src/coordinator');
+  assert.equal(c.plainNewRequest('给订单页加一个状态筛选', { openCount: 3 }), true);   // "状态" here is a feature, not a question
+  assert.equal(c.plainNewRequest('做一个登录页'), true);
+  assert.equal(c.plainNewRequest('现在进度怎么样'), false);
+  assert.equal(c.plainNewRequest('能不能加个导出？'), false);
+  assert.equal(c.plainNewRequest('- 加导出\n- 加筛选'), false);
+  assert.equal(c.plainNewRequest('刚才那个按钮再改一下颜色', { openCount: 1 }), false);
+  assert.equal(c.plainNewRequest('最多同时跑 2 个模块'), false);
+});
