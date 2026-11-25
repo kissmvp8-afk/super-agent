@@ -90,19 +90,27 @@ function fromProject(folder) {
   return [...new Set(out)].map(text => ({ kind: 'tech', text }));
 }
 
+const MAX_GOTCHAS = 8;
+
 class Memory {
   constructor(file, { now = () => Date.now() } = {}) {
     this.file = file;
     this.now = now;
-    this.items = load(file);   // [{kind, text, source, at, times}]
+    const loaded = load(file);
+    this.items = loaded.items;     // [{kind, text, source, at, times}]
+    this.gotchas = loaded.gotchas; // { [projectFolder]: [{ text, at, source }] }
   }
 
   list() { return this.items.map(({ kind, text, source, times }) => ({ kind, text, source, times })); }
 
   // The words the planning AI reads: "配色：蓝色系" and the like, newest first.
-  forPlanning() {
+  forPlanning(folder = null) {
     const label = { colour: '配色', look: '风格', platform: '平台', tech: '常用技术', answer: '以前回答过' };
-    return this.items.map(i => label[i.kind] + '：' + i.text).slice(0, MAX);
+    const out = this.items.map(i => label[i.kind] + '：' + i.text);
+    if (folder) {
+      for (const g of this.listGotchas(folder)) out.push('本项目避坑经验：' + g.text);
+    }
+    return out.slice(0, MAX);
   }
 
   // Learn: [{kind, text}] from a source ('request', 'answer', 'project'). One colour and one platform at a time; tech and looks add up.
@@ -146,6 +154,39 @@ class Memory {
 
   noteProject(folder) { return this.learn(fromProject(folder), 'project'); }
 
+  // Verified project gotchas (Beads-inspired): only compact facts learned after a real check/rescue failure was later verified fixed.
+  listGotchas(folder) {
+    if (!folder || typeof folder !== 'string') return [];
+    const list = this.gotchas[folder];
+    return Array.isArray(list) ? list.map(({ text, at, source }) => ({ text, at, source })) : [];
+  }
+
+  noteGotcha(folder, text, source = 'verified') {
+    if (!folder || typeof folder !== 'string') return false;
+    const cleaned = clean(text, 120);
+    if (!cleaned || cleaned.length < 6) return false;
+    const list = Array.isArray(this.gotchas[folder]) ? [...this.gotchas[folder]] : [];
+    const exists = list.find(g => g.text === cleaned);
+    if (exists) {
+      exists.at = this.now();
+    } else {
+      list.unshift({ text: cleaned, at: this.now(), source: String(source || 'verified').slice(0, 32) });
+    }
+    list.sort((a, b) => b.at - a.at);
+    this.gotchas[folder] = list.slice(0, MAX_GOTCHAS);
+    this.save();
+    return true;
+  }
+
+  forgetGotcha(folder, text) {
+    const list = Array.isArray(this.gotchas[folder]) ? this.gotchas[folder] : [];
+    const next = list.filter(g => g.text !== text);
+    if (next.length === list.length) throw new PreferenceError('没有这一条避坑经验');
+    if (next.length) this.gotchas[folder] = next;
+    else delete this.gotchas[folder];
+    this.save();
+  }
+
   forget(text) {
     const before = this.items.length;
     this.items = this.items.filter(i => i.text !== text);
@@ -156,7 +197,7 @@ class Memory {
   save() {
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
-      fs.writeFileSync(this.file + '.new', JSON.stringify({ items: this.items }), { mode: 0o600 });
+      fs.writeFileSync(this.file + '.new', JSON.stringify({ items: this.items, gotchas: this.gotchas }), { mode: 0o600 });
       fs.renameSync(this.file + '.new', this.file);
     } catch { /* remembering is a convenience; it never stops the work */ }
   }
@@ -171,10 +212,22 @@ function exclusive(oldText, newText) {
 function load(file) {
   try {
     const value = JSON.parse(fs.readFileSync(file, 'utf8'));
-    return (Array.isArray(value.items) ? value.items : []).filter(i => i && typeof i.text === 'string' && typeof i.kind === 'string')
+    const items = (Array.isArray(value.items) ? value.items : []).filter(i => i && typeof i.text === 'string' && typeof i.kind === 'string')
       .map(i => ({ kind: i.kind, text: clean(i.text, 120), source: String(i.source || ''), at: Number(i.at) || 0, times: Number(i.times) || 1 }))
       .slice(0, MAX);
-  } catch { return []; }
+    const gotchas = {};
+    if (value.gotchas && typeof value.gotchas === 'object') {
+      for (const [folder, list] of Object.entries(value.gotchas)) {
+        if (!Array.isArray(list)) continue;
+        const cleaned = list.filter(g => g && typeof g.text === 'string')
+          .map(g => ({ text: clean(g.text, 120), at: Number(g.at) || 0, source: String(g.source || 'verified') }))
+          .filter(g => g.text)
+          .slice(0, MAX_GOTCHAS);
+        if (cleaned.length) gotchas[folder] = cleaned;
+      }
+    }
+    return { items, gotchas };
+  } catch { return { items: [], gotchas: {} }; }
 }
 
-module.exports = { Memory, PreferenceError, fromWords, fromProject, MAX };
+module.exports = { Memory, PreferenceError, fromWords, fromProject, MAX, MAX_GOTCHAS };

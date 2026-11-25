@@ -1063,16 +1063,22 @@ read answer
     assert.equal(locked.process, 'undefined');
     assert.ok(locked.opened);
     assert.deepEqual(locked.api, [
-      'adoptRole', 'applyWork', 'approveOutline', 'cancelPlanner', 'cancelUpdate', 'checkQuota', 'chooseProject', 'chooseProviders',
-      'clearUpdates', 'closeTerminal', 'continueWork', 'decide', 'decideAll', 'detectProviders', 'dismissHabit', 'editOutline', 'exportRole', 'forgetPreference',
-      'importTeam', 'input', 'keepRule', 'launchFinished', 'liftThrottle', 'listFinished', 'listProjects', 'listRequests', 'listUpdates', 'liveQuota',
-      'onLaunchChanged', 'onNotifyOpen', 'onPermitsChanged', 'onPhoneChanged', 'onPhoneRemote', 'onPlannerProgress', 'onTerminalData', 'onTerminalExit', 'onTerminalProgress',
-      'onUpdates', 'onWorkClosing', 'onWorkEvent', 'openFinished', 'openInEditor', 'openLink', 'openTerminal', 'outlineState',
-      'permitsList', 'phoneDevices', 'phoneForget', 'phonePair', 'phoneRemote', 'phoneRemoteOpen', 'publicRoles', 'removeKey',
-      'removeOldCopy', 'removeRole', 'removeRule', 'resize', 'restoreThrottle', 'retryModule', 'revokePermit', 'revokeRule', 'runPlanner',
-      'saveKey', 'saveRole', 'sendModuleMessage', 'setAutopilot', 'setConnected', 'setCritics', 'setDeferPerson', 'setPlanRole', 'setRole', 'sharePrepare', 'shareRolePrepare', 'shareRoleUpload',
+      'addAttachments', 'adoptRole', 'applyWork', 'approveOutline', 'arenaAdopt', 'arenaStart', 'cancelPlanner', 'cancelUpdate', 'checkQuota',
+      'chooseProject', 'chooseProviders', 'clearUpdates', 'closeTerminal', 'continueWork', 'decide', 'decideAll', 'detectProviders', 'dismissHabit',
+      'editOutline', 'exportRole', 'fastStart', 'forgetGotcha', 'forgetPreference', 'importTeam', 'input', 'keepRule', 'launchFinished',
+      'liftThrottle', 'listAttachments', 'listFinished', 'listProjects', 'listRequests', 'listUpdates', 'liveQuota', 'onArenaChanged',
+      'onLaunchChanged', 'onNotifyOpen', 'onPermitsChanged', 'onPhoneChanged', 'onPhoneRemote', 'onPlannerProgress', 'onPreviewChanged',
+      'onTerminalData', 'onTerminalExit', 'onTerminalProgress', 'onUpdates', 'onWorkClosing', 'onWorkEvent', 'openFinished', 'openInEditor',
+      'openLink', 'openTerminal', 'outlineState', 'permitsList', 'phoneDevices', 'phoneForget', 'phonePair', 'phoneRemote', 'phoneRemoteOpen',
+      'previewCapture', 'previewLaunch', 'previewStop', 'publicRoles', 'removeAttachment', 'removeKey', 'removeOldCopy', 'removeRole', 'removeRule',
+      'resize', 'restoreThrottle', 'retryModule', 'revokePermit', 'revokeRule', 'rollbackWork', 'runPlanner', 'saveKey', 'saveRole',
+      'sendModuleMessage', 'setAutopilot', 'setConnected', 'setCritics', 'setDeferPerson', 'setPlanRole', 'setRole', 'sharePrepare',
+      'shareRolePrepare', 'shareRoleUpload',
       'shareUpload', 'startUpdates', 'state', 'status', 'stopAllWork', 'stopLaunch', 'stopWork', 'submitRequest', 'switchProject', 'tryFinished', 'tweak',
       'viewCode', 'widenRule', 'workState']);
+    // Module 1 was sent back once for 保存以后没有任何提示 and then passed: a one-off problem is not learned as a project gotcha
+    // (only one that came back in two rounds is).
+    assert.equal(await page.locator('.gotcha-chip').count(), 0);
     // No call returns a key: the full state the page can see carries none.
     assert.ok(!JSON.stringify(await page.evaluate(() => window.superAgent.state())).includes('sk-e2e'));
     await page.evaluate(() => { location.href = 'https://example.com'; });

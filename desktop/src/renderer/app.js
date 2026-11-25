@@ -37,6 +37,9 @@
     guideAi: $('guide-ai'), guideAiSub: $('guide-ai-sub'), guideAiGo: $('guide-ai-go'), guideFolder: $('guide-folder'), guideFolderSub: $('guide-folder-sub'),
     guideAsk: $('guide-ask'), guideAskSub: $('guide-ask-sub'), guideForm: $('guide-form'), guideInput: $('guide-input'), guideSend: $('guide-send'),
     guideError: $('guide-error'), guideSkip: $('guide-skip'), delivery: $('delivery'), memoryLine: $('memory-line'),
+    composerRefs: $('composer-refs'), refPicker: $('ref-picker'), refAdd: $('ref-add'),
+    outlineRefs: $('outline-refs'), outlineFast: $('outline-fast'),
+    shotModal: $('shot-modal'), shotTitle: $('shot-title'), shotImg: $('shot-img'), shotClose: $('shot-close'),
     phoneButton: $('phone-button'), phone: $('phone'), phoneClose: $('phone-close'), phoneQr: $('phone-qr'), phoneQrNote: $('phone-qr-note'),
     phoneRemote: $('phone-remote'), phoneRemoteNote: $('phone-remote-note'), phoneRemoteGo: $('phone-remote-go'),
     phoneQrAgain: $('phone-qr-again'), phoneError: $('phone-error'), phoneList: $('phone-list'), phoneNone: $('phone-none'),
@@ -2406,6 +2409,7 @@
     }
     if (event.key === 'Escape') {
       if (inTerminal) return;
+      if (ui.shotModal && !ui.shotModal.hidden) { ui.shotModal.hidden = true; return; }
       if (ui.palette && !ui.palette.hidden) { closePalette(); return; }
       if (ui.attentionPop && !ui.attentionPop.hidden) { closeAttention(); return; }
       if (!code.view.hidden) { code.close.click(); return; }
@@ -2429,6 +2433,14 @@
       jumpToModule(next);
     }
   });
+  if (ui.shotClose) ui.shotClose.addEventListener('click', () => { ui.shotModal.hidden = true; });
+  if (ui.shotModal) ui.shotModal.addEventListener('click', event => { if (event.target === ui.shotModal) ui.shotModal.hidden = true; });
+  function openShot(src, title) {
+    if (!ui.shotModal || !src) return;
+    ui.shotImg.src = src;
+    ui.shotTitle.textContent = title || '界面截图预览';
+    ui.shotModal.hidden = false;
+  }
 
   // Clicking a background OS notification brings the user straight to that project and request.
   if (api.onNotifyOpen) {
@@ -2519,6 +2531,8 @@
     ui.outlineEmptyText.textContent = connected ? plannerName + ' 会把你的需求拆成模块，并列出每个模块的验收标准。'
       : s.planner ? '请先连接负责规划的 ' + plannerName + '。' : '先选择并连接一个负责规划的 AI 助手。';
     ui.outlineStart.textContent = connected ? '开始规划' : '设置规划助手';
+    if (ui.outlineFast) ui.outlineFast.disabled = !(agentList && agentList.length);
+    renderOutlineRefs((workState && workState.attachments) || s.attachments || []);
     ui.outlineMeta.textContent = latest
       ? '大纲 · 第 ' + latest.version + ' 版 · ' + (latest.author === 'ai' ? '由 ' + nameOf(latest.provider) + ' 整理' : '你修改的') +
         (approved ? ' · 已确认' : ' · 你可以直接改任何一处')
@@ -2817,9 +2831,11 @@
     } else if (w.finished) {
       const tweak = (w.tweaks || []).find(t => !t.applied);
       status.push(el('div', 'goal', tweak ? '✓ 改好了：“' + tweak.text + '”' : '✓ 全部 ' + w.modules.length + ' 个模块都验收通过了。'),
-        el('div', 'note', tweak ? '改动现在在软件自己的工作副本里，放进你的项目文件夹就能用了。'
-          : '做好的东西现在在软件自己的工作副本里。放进你的项目文件夹前会列出改动的文件，再问你一次。'),
+        el('div', 'note', tweak ? '改动现在在软件自己的工作副本里，可以先在沙盒里试玩，满意再放进你的项目文件夹。'
+          : '做好的东西现在在软件自己的工作副本里，可以先在沙盒里打开试试；放进项目文件夹前会列出改动的文件，再问你一次。'),
         link('打开做好的文件（工作副本）', () => openProjectFolder(state.project.folder, current.id, 'work', ui.outlineError)));
+      const pBar = previewBar(current.id, null, null, w.previewOpener);
+      if (pBar) status.push(pBar);
       const spent = costBlock(w);
       if (spent) status.push(spent);
       main = button('放进我的项目文件夹', 'primary', () => act(async () => {
@@ -3211,7 +3227,13 @@
         steps.append(li);
       }
     }
+    const art = artifactBox(m);
+    const modPreview = m.commit && !workState.applied ? previewBar(current.id, m.index, null, null, { compact: true }) : null;
+    const race = arenaBox(m);
     if (deciding) {
+      if (art) parts.push(art);
+      if (modPreview) parts.push(modPreview);
+      if (race) parts.push(race);
       if (retry) parts.push(retry);
       const pending = m.criteria.filter(c => c.result === 'pending');
       if (pending.length) {
@@ -3233,7 +3255,7 @@
       parts.push(more);
     } else {
       const talk = (workState.messages || []).some(x => x.from === m.index || x.to === m.index);
-      parts.push(...facts, dev, el('div', 'tag', '验收标准'), criteriaList(m),
+      parts.push(...facts, ...(art ? [art] : []), ...(modPreview ? [modPreview] : []), ...(race ? [race] : []), dev, el('div', 'tag', '验收标准'), criteriaList(m),
         ...(talk ? [el('div', 'tag', '和别的模块的消息'), messageList(workState.messages, m.index)] : []),
         ...(steps ? [el('div', 'tag', '过程'), steps] : []));
     }
@@ -3487,11 +3509,168 @@
     show(ui.done, false);
   }
 
+  const previewView = new Map();   // key -> launch view for sandbox preview
   api.onLaunchChanged(message => {
     if (message.view) launchView.set(message.request, message.view);
     else launchView.delete(message.request);
     if (current && message.request === current.id && workState && workState.applied) renderWork();
   });
+  api.onPreviewChanged(message => {
+    if (message.view) previewView.set(message.key, message.view);
+    else previewView.delete(message.key);
+    if (current && workState && (message.key === current.id || message.key.startsWith(current.id + ':'))) renderWork();
+  });
+  api.onArenaChanged(async message => {
+    if (current && message.request === current.id && workState) {
+      workState = await api.workState(current.id).catch(() => workState);
+      renderWork();
+    }
+  });
+
+  // ---- 沙盒先试玩 (Sculptor Pairing) + 自动截图制品 (Antigravity) + 双 AI 赛马比选 (Cursor 2.0) --------------------------------
+  function previewKeyOf(request, moduleIdx, tag) {
+    if (!Number.isInteger(moduleIdx)) return request;
+    return tag ? request + ':' + moduleIdx + '-' + tag : request + ':' + moduleIdx;
+  }
+
+  function previewBar(request, moduleIdx, tag, opener, { compact = false } = {}) {
+    if (!Number.isInteger(moduleIdx) && !opener) return null;
+    const key = previewKeyOf(request, moduleIdx, tag);
+    const live = previewView.get(key) || (opener && opener.running) || null;
+    const box = el('div', 'preview-bar');
+    const label = live && live.state === 'starting' ? '正在沙盒里启动……'
+      : live && live.state === 'running' ? '再次打开沙盒预览'
+        : compact ? '先在沙盒里试玩' : '先在沙盒里打开试试' + (opener && opener.words ? '（' + opener.words + '）' : '');
+    const go = button(label, 'secondary small', async () => {
+      go.disabled = true;
+      ui.outlineError.textContent = '';
+      try {
+        const view = await api.previewLaunch(request, moduleIdx, tag);
+        if (view) previewView.set(key, view);
+      } catch (error) { ui.outlineError.textContent = plainError(error); }
+      renderWork();
+    }, Boolean(live && live.state === 'starting'));
+    box.append(go);
+    if (live && live.state === 'running' && live.url) {
+      box.append(el('span', 'note', '沙盒预览已运行：'), link(live.url, () => api.previewLaunch(request, moduleIdx, tag).catch(() => {})),
+        link('停下预览', async () => { await api.previewStop(request, moduleIdx, tag); previewView.delete(key); renderWork(); }));
+    } else if (live && live.state === 'ended' && live.log) {
+      box.append(el('span', 'note', '沙盒预览已停止'));
+    } else if (!compact) {
+      box.append(el('span', 'note', '在隔离副本里直接试玩，不会改动你的项目文件夹'));
+    }
+    if (Number.isInteger(moduleIdx) && !tag) {
+      box.append(link('刷新截图', async () => {
+        ui.outlineError.textContent = '';
+        try {
+          const r = await api.previewCapture(request, moduleIdx);
+          if (r && r.artifacts && workState) workState.artifacts = r.artifacts;
+          if (!r || !r.captured) ui.outlineError.textContent = '这个模块没有可直接截图的静态网页入口';
+          renderWork();
+        } catch (error) { ui.outlineError.textContent = plainError(error); }
+      }));
+    }
+    return box;
+  }
+
+  function artifactBox(m) {
+    const art = workState && workState.artifacts && workState.artifacts[String(m.index)];
+    if (!art || (!art.desktop && !art.mobile && !(art.errors && art.errors.length))) return null;
+    const box = el('div', 'artifact-box');
+    const head = el('div', 'artifact-head');
+    const hasErr = Boolean((art.errors && art.errors.length) || art.blank);
+    head.append(
+      el('span', 'tag', '真实界面截图（自动试跑留证）'),
+      el('span', 'artifact-badge ' + (hasErr ? 'warn' : 'ok'),
+        art.blank ? '⚠ 页面为空白' : hasErr ? '⚠ 发现 ' + art.errors.length + ' 条页面报错' : '✓ 自动试跑无报错'),
+      el('span', 'note', art.entry || '')
+    );
+    box.append(head);
+    if (art.desktop || art.mobile) {
+      const shots = el('div', 'artifact-shots');
+      const addFig = (src, caption) => {
+        const fig = el('figure', 'artifact-figure');
+        const img = document.createElement('img');
+        img.src = src;
+        img.alt = caption;
+        img.addEventListener('click', () => openShot(src, '模块 ' + (m.index + 1) + '「' + m.name + '」· ' + caption));
+        fig.append(img, el('figcaption', null, caption + '（点开放大）'));
+        shots.append(fig);
+      };
+      if (art.desktop) addFig(art.desktop, '电脑宽屏 (1280×800)');
+      if (art.mobile) addFig(art.mobile, '手机窄屏 (390×844)');
+      box.append(shots);
+    }
+    if (art.errors && art.errors.length) {
+      const det = document.createElement('details');
+      det.className = 'trouble-raw';
+      det.append(el('summary', null, '查看页面报错详情'), el('div', 'trouble-raw-text', art.errors.join('\n')));
+      box.append(det);
+    }
+    return box;
+  }
+
+  function arenaBox(m) {
+    if (!workState || workState.applied) return null;
+    const race = workState.arenas && workState.arenas[String(m.index)];
+    const writers = agentList.filter(a => !m.dispatch || a.id !== m.dispatch.review.provider);   // the checker never writes a version
+    const canStart = !m.done && writers.length >= 2 && !workState.live && (!race || race.status !== 'running');
+    if (!race && !canStart) return null;
+    const box = el('div', 'arena-box');
+    const head = el('div', 'arena-head');
+    head.append(el('div', 'tag', '双 AI 赛马比选（各做一版，挑你最顺眼的）'));
+    if (canStart) {
+      head.append(button(race ? '重新比选一次' : '让两家 AI 各做一版让我挑', 'secondary small', async () => {
+        ui.outlineError.textContent = '';
+        try {
+          const r = await api.arenaStart(current.id, m.index);
+          if (r && r.started) { workState = await api.workState(current.id); renderWork(); }
+        } catch (error) { ui.outlineError.textContent = plainError(error); }
+      }));
+    }
+    box.append(head);
+    if (!race) {
+      box.append(el('div', 'note', '界面设计或关键功能不确定哪家做得更好时，可以让两家已连接的 AI 同时在独立沙盒里各出一版对比挑选。'));
+      return box;
+    }
+    const grid = el('div', 'arena-grid');
+    for (const c of race.candidates || []) {
+      const card = el('div', 'arena-card' + (race.picked === c.tag ? ' picked' : ''));
+      const chead = el('div', 'arena-card-head');
+      chead.append(tweakFace(c.provider), el('strong', null, '方案 ' + c.tag.toUpperCase() + ' · ' + c.name));
+      if (race.picked === c.tag) chead.append(el('span', 'artifact-badge ok', '✓ 已采用'));
+      else if (c.status === 'running') chead.append(el('span', 'note', '正在制作……'));
+      else if (c.status === 'failed') chead.append(el('span', 'artifact-badge warn', '未完成'));
+      else if (c.gateOk === true) chead.append(el('span', 'artifact-badge ok', '✓ 自动体检通过'));
+      else if (c.gateOk === false) chead.append(el('span', 'artifact-badge warn', '⚠ 体检发现问题'));
+      card.append(chead);
+      const shot = workState.artifacts && workState.artifacts[String(m.index) + '-' + c.tag];
+      if (shot && shot.desktop) {
+        const img = document.createElement('img');
+        img.className = 'arena-shot';
+        img.src = shot.desktop;
+        img.alt = '方案 ' + c.tag.toUpperCase() + ' 截图';
+        img.addEventListener('click', () => openShot(shot.desktop, '方案 ' + c.tag.toUpperCase() + '（' + c.name + '）'));
+        card.append(img);
+      }
+      if (c.summary) card.append(el('div', 'text', c.summary));
+      if (c.error) card.append(el('div', 'error', c.error));
+      if (c.files && c.files.length) card.append(el('div', 'note', '改动 ' + c.files.length + ' 个文件'));
+      if (c.status === 'ready') {
+        const actions = el('div', 'arena-actions');
+        actions.append(button('先试玩这版', 'secondary small', async () => {
+          try { await api.previewLaunch(current.id, m.index, c.tag); } catch (error) { ui.outlineError.textContent = plainError(error); }
+        }));
+        if (race.picked !== c.tag) {
+          actions.append(button('就用这版', 'primary small', () => act(() => api.arenaAdopt(current.id, m.index, c.tag))));
+        }
+        card.append(actions);
+      }
+      grid.append(card);
+    }
+    box.append(grid);
+    return box;
+  }
 
   // Single-flight coalesced sync for work events: prevents overlapping IPC + DOM rebuild storms when parallel modules tick rapidly.
   let workSyncBusy = false;
@@ -4195,6 +4374,10 @@
   });
   ui.outlineStart.addEventListener('click', () => !plannerConnected(outlineState) ? openHelpers()
     : state.autopilot ? runAutopilotPlan() : runPlanner('draft'));
+  if (ui.outlineFast) ui.outlineFast.addEventListener('click', () => act(async () => {
+    const res = await api.fastStart(current.id);
+    if (res && res.approved) ui.outlineError.textContent = '';
+  }));
   ui.outlineRevise.addEventListener('click', () => runPlanner('revise'));
   ui.outlineCritique.addEventListener('click', () => runCritics(defaultCritics()));
   ui.criticChange.addEventListener('click', () => { pickingCritics = true; renderOutline(); });
@@ -4380,6 +4563,19 @@
       el('div', 'delivery-goal', goal)];
     parts.push(openRow(w, sum));
     parts.push(tweakBox(w));
+    const backups = w.backups || [];
+    const latestBackup = backups.find(b => !b.rolledBackAt);
+    if (latestBackup) {
+      const rb = el('div', 'rollback-bar');
+      rb.append(
+        button('退回上一版', 'secondary small', () => act(async () => {
+          const r = await api.rollbackWork(current.id, latestBackup.id);
+          if (r && r.rolledBack) applyNote = '已退回到「' + r.label + '」之前的版本。';
+        })),
+        el('span', 'note', '不满意刚才的「' + latestBackup.label + '」？一键恢复原文件，不会覆盖你手动改过的文件')
+      );
+      parts.push(rb);
+    }
     const spent = costBlock(w);
     if (spent) parts.push(spent);
     const changed = el('ul', 'delivery-list');
@@ -4402,12 +4598,21 @@
         el('span', 'delivery-what', w.modules[t.module] ? '「' + w.modules[t.module].name + '」' : ''), el('span', 'delivery-files', t.files.length + ' 个文件'));
       history.append(li);
     }
-    more.append(el('summary', null, '改了什么、怎么试' + (tweaks.length ? ' · 后来改过 ' + tweaks.length + ' 次' : '')),
+    const backupList = el('ul', 'backup-list');
+    for (const b of backups.slice(0, 8)) {
+      const li = el('li');
+      li.append(el('span', null, dayTime(b.at) + ' · ' + b.label + '（' + b.fileCount + ' 个文件）'));
+      if (b.rolledBackAt) li.append(el('span', 'note', '已退回'));
+      else li.append(link('退回这版之前', () => act(() => api.rollbackWork(current.id, b.id))));
+      backupList.append(li);
+    }
+    more.append(el('summary', null, '改了什么、怎么试' + (tweaks.length ? ' · 后来改过 ' + tweaks.length + ' 次' : '') + (backups.length ? ' · 可退回版本 ' + backups.length + ' 个' : '')),
       el('div', 'tag', '改了什么'), changed,
       ...(tries.children.length ? [el('div', 'tag', '怎么试'), tries] : []),
       ...(tweaks.length ? [el('div', 'tag', '后来一句话改的'), history] : []),
+      ...(backups.length ? [el('div', 'tag', '版本记录（可随时退回）'), backupList] : []),
       el('div', 'delivery-paths', w.applied_files.join('\n')),
-      el('div', 'note', '如果替换了你原来的文件，原文件已经先备份好了。'));
+      el('div', 'note', '每次放进项目前软件都会记下快照，随时可以一键退回。'));
     parts.push(more);
     ui.delivery.replaceChildren(...parts);
   }
@@ -4544,25 +4749,155 @@
     return box;
   }
 
-  // 项目记忆: what the app remembers the user likes, under the composer; one click forgets one.
+  // 项目记忆 + 经验证的项目避坑账本: what the app remembers the user likes & project gotchas; one click forgets one.
   function renderMemory() {
     if (!ui.memoryLine) return;
     const prefs = state.preferences || [];
-    show(ui.memoryLine, prefs.length > 0);
-    if (!prefs.length) { ui.memoryLine.replaceChildren(); return; }
-    ui.memoryLine.replaceChildren(el('span', 'memory-title', '记得你的习惯'), ...prefs.slice(0, 6).map(p => {
-      const chip = el('span', 'memory-chip');
+    const gotchas = state.gotchas || [];
+    show(ui.memoryLine, prefs.length > 0 || gotchas.length > 0);
+    if (!prefs.length && !gotchas.length) { ui.memoryLine.replaceChildren(); return; }
+    const nodes = [];
+    if (prefs.length) {
+      nodes.push(el('span', 'memory-title', '记得你的习惯'), ...prefs.slice(0, 6).map(p => {
+        const chip = el('span', 'memory-chip');
+        const x = el('button', 'memory-x', '×');
+        x.type = 'button';
+        x.title = '忘掉这一条';
+        x.setAttribute('aria-label', '忘掉「' + p.text + '」');
+        x.addEventListener('click', async () => {
+          try { state = await api.forgetPreference(p.text); renderMemory(); } catch (error) { ui.error.textContent = plainError(error); }
+        });
+        chip.append(el('span', null, p.text), x);
+        return chip;
+      }));
+    }
+    if (gotchas.length) {
+      nodes.push(el('span', 'memory-title', '本项目避坑'), ...gotchas.slice(0, 4).map(g => {
+        const chip = el('span', 'memory-chip gotcha-chip');
+        const x = el('button', 'memory-x', '×');
+        x.type = 'button';
+        x.title = '删掉这条避坑经验';
+        x.setAttribute('aria-label', '删掉「' + g.text + '」');
+        x.addEventListener('click', async () => {
+          try { state = await api.forgetGotcha(g.text); renderMemory(); } catch (error) { ui.error.textContent = plainError(error); }
+        });
+        chip.append(el('span', null, g.text), x);
+        return chip;
+      }));
+    }
+    nodes.push(el('span', 'note memory-note', '后续规划和开发会自动参考，点 × 随时忘掉'));
+    ui.memoryLine.replaceChildren(...nodes);
+  }
+
+  // ---- 多模态参考图 (paste / drop / pick, max 4 images, <=5MB each) -----------------------------------------------------------
+  let pendingRefs = [];   // [{ dataUrl, name }]
+  function readImageFiles(fileList) {
+    const files = [...(fileList || [])].filter(f => f && /^image\/(?:png|jpeg|jpg|webp)$/i.test(f.type)).slice(0, 4);
+    return Promise.all(files.map(file => new Promise((resolve, reject) => {
+      if (file.size > 5 * 1024 * 1024) { reject(new Error('单张图片不能超过 5 MB')); return; }
+      const reader = new FileReader();
+      reader.onload = () => resolve({ dataUrl: String(reader.result || ''), name: file.name || '截图.png' });
+      reader.onerror = () => reject(new Error('读取图片失败'));
+      reader.readAsDataURL(file);
+    })));
+  }
+
+  function renderComposerRefs() {
+    if (!ui.composerRefs) return;
+    show(ui.composerRefs, pendingRefs.length > 0);
+    ui.composerRefs.replaceChildren(...pendingRefs.map((item, idx) => {
+      const box = el('span', 'ref-thumb');
+      const img = document.createElement('img');
+      img.src = item.dataUrl;
+      img.alt = item.name;
+      img.addEventListener('click', () => openShot(item.dataUrl, item.name));
       const x = el('button', 'memory-x', '×');
       x.type = 'button';
-      x.title = '忘掉这一条';
-      x.setAttribute('aria-label', '忘掉「' + p.text + '」');
-      x.addEventListener('click', async () => {
-        try { state = await api.forgetPreference(p.text); renderMemory(); } catch (error) { ui.error.textContent = plainError(error); }
-      });
-      chip.append(el('span', null, p.text), x);
-      return chip;
-    }), el('span', 'note memory-note', '新项目规划时会照这些来，你说了不一样的就按你说的'));
+      x.title = '移除这张图';
+      x.addEventListener('click', () => { pendingRefs.splice(idx, 1); renderComposerRefs(); });
+      box.append(img, el('span', 'ref-name', item.name), x);
+      return box;
+    }));
   }
+
+  function renderOutlineRefs(list) {
+    if (!ui.outlineRefs) return;
+    const items = Array.isArray(list) ? list : [];
+    show(ui.outlineRefs, items.length > 0 || Boolean(current));
+    const nodes = items.map(item => {
+      const box = el('span', 'ref-thumb');
+      const img = document.createElement('img');
+      img.src = item.dataUrl;
+      img.alt = item.name;
+      img.addEventListener('click', () => openShot(item.dataUrl, item.name));
+      const x = el('button', 'memory-x', '×');
+      x.type = 'button';
+      x.title = '移除这张图';
+      x.addEventListener('click', async () => {
+        try {
+          const next = await api.removeAttachment(current.id, item.id);
+          if (outlineState) outlineState.attachments = next;
+          if (workState) workState.attachments = next;
+          renderOutlineRefs(next);
+        } catch (error) { ui.outlineError.textContent = plainError(error); }
+      });
+      box.append(img, el('span', 'ref-name', item.name), x);
+      return box;
+    });
+    if (current && items.length < 4) {
+      const add = button('＋ 补充参考图/报错截图', 'link ref-add', () => {
+        const picker = document.createElement('input');
+        picker.type = 'file';
+        picker.accept = 'image/png,image/jpeg,image/webp';
+        picker.multiple = true;
+        picker.addEventListener('change', async () => {
+          try {
+            const imgs = await readImageFiles(picker.files);
+            if (!imgs.length) return;
+            const next = await api.addAttachments(current.id, imgs);
+            if (outlineState) outlineState.attachments = next;
+            if (workState) workState.attachments = next;
+            renderOutlineRefs(next);
+          } catch (error) { ui.outlineError.textContent = plainError(error); }
+        });
+        picker.click();
+      });
+      add.type = 'button';
+      nodes.push(add);
+    }
+    ui.outlineRefs.replaceChildren(...nodes);
+  }
+
+  async function addComposerImages(files) {
+    try {
+      const imgs = await readImageFiles(files);
+      if (!imgs.length) return;
+      pendingRefs = [...pendingRefs, ...imgs].slice(-4);
+      renderComposerRefs();
+    } catch (error) { ui.error.textContent = plainError(error); }
+  }
+  if (ui.refAdd && ui.refPicker) {
+    ui.refAdd.addEventListener('click', () => ui.refPicker.click());
+    ui.refPicker.addEventListener('change', async () => {
+      await addComposerImages(ui.refPicker.files);
+      ui.refPicker.value = '';
+    });
+  }
+  ui.input.addEventListener('paste', event => {
+    const items = event.clipboardData && event.clipboardData.files;
+    if (items && items.length) {
+      const imgs = [...items].filter(f => /^image\/(?:png|jpeg|jpg|webp)$/i.test(f.type));
+      if (imgs.length) { event.preventDefault(); addComposerImages(imgs); }
+    }
+  });
+  ui.composer.addEventListener('dragover', event => { event.preventDefault(); });
+  ui.composer.addEventListener('drop', event => {
+    const files = event.dataTransfer && event.dataTransfer.files;
+    if (files && files.length) {
+      const imgs = [...files].filter(f => /^image\/(?:png|jpeg|jpg|webp)$/i.test(f.type));
+      if (imgs.length) { event.preventDefault(); addComposerImages(imgs); }
+    }
+  });
 
   // ---- project and requests ---------------------------------------------------------------------------------------------------
   async function chooseProject() {
@@ -4584,9 +4919,11 @@
     ui.send.disabled = true;
     let sent = null;
     try {
-      sent = await api.submitRequest(text);
+      sent = await api.submitRequest(text, pendingRefs.length ? pendingRefs : null);
       ui.input.value = '';
       ui.input.style.height = '';
+      pendingRefs = [];
+      renderComposerRefs();
       await refresh();
     } catch (error) {
       ui.error.textContent = plainError(error);
