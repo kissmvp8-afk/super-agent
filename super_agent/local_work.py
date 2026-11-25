@@ -54,6 +54,7 @@ SCOPES = ('hours', 'request', 'project')
 REQUEST_SECONDS = 30 * 24 * 3600
 PROJECT_SECONDS = 7 * 24 * 3600
 MAX_ROUNDS = 3        # write -> review rounds per module before it needs the user
+RECHECK = '上次报告写了“通过”，却还列了要改的地方。请在同一版本上逐条核对下面几项：真要改就写 changes；确认没问题就写 ok，problems 留空。'
 MAX_FAILURES = 2      # program failures in a row (not finishing, no usable answer) before it needs the user
 MAX_MESSAGES = 3      # messages one writing step may send to other modules
 MAX_REOPENS = 2       # times messages may send a finished module back for another round
@@ -319,8 +320,9 @@ def check_prompt(request_text, outline, idx, chosen, summaries, done=None, contr
     if _review_messages_section(messages):
         parts.append(_review_messages_section(messages))
     parts.append(_job_prompt_head(outline, idx, chosen, '检查员已经检查过验收标准，现在请你按你的职责再检查一遍。'))
-    parts.append('有要改的写进 problems，verdict 写 changes；没有就写 ok。用大白话，用户不是程序员。只输出一个 JSON 对象，放在下面两行标记之间：'
-                 '\n%s\n%s\n%s' % (CHECK_START, '{"verdict": "ok", "problems": ["要改的问题"]}', CHECK_END))
+    parts.append('有必须修改的事项就写 changes，在 problems 逐条列出。通过时写 ok，problems 必须是空列表。'
+                 '用大白话，用户不是程序员。只输出一个 JSON 对象，放在下面两行标记之间：'
+                 '\n%s\n%s\n%s' % (CHECK_START, '{"verdict": "ok", "problems": []}', CHECK_END))
     return '\n\n'.join(parts)
 
 
@@ -369,12 +371,12 @@ def review_prompt(request_text, outline, idx, summary, files=(), done=None, cont
     if _role_section(outline, idx, 'review'):
         parts.append(_role_section(outline, idx, 'review'))
     parts.append('''请检查：
-1. 这个模块做完了没有，有没有明显的错误或安全问题；有要改的写进 problems，verdict 写 changes；没有就写 ok。
+1. 这个模块做完了没有，有没有明显的错误或安全问题？有必须修改的事项就写 changes，在 problems 逐条列出。通过时写 ok，problems 必须是空列表。
 2. 逐条判断每一条验收标准（index 是编号），result 写 pass（满足）或 fail（不满足），evidence 写证据：看了哪个文件、运行了什么、
    结果如何。写着“截图给你看”或“需要你亲自试”的标准，evidence 写清楚用户该怎么试、应该看到什么。
 3. 用大白话，用户不是程序员。''')
     parts.append('只输出一个 JSON 对象，放在下面两行标记之间：\n%s\n%s\n%s' % (
-        REVIEW_START, '{"verdict": "ok", "problems": ["要改的问题"], "criteria": [{"index": 1, "result": "pass", "evidence": "证据"}]}',
+        REVIEW_START, '{"verdict": "ok", "problems": [], "criteria": [{"index": 1, "result": "pass", "evidence": "证据"}]}',
         REVIEW_END))
     return '\n\n'.join(parts)
 
@@ -743,6 +745,8 @@ class WorkLedger:
                 mod_messages = self._module_messages(request_id, outline, module['idx'])
                 prompt = check_prompt(request_text, outline, module['idx'], chosen, summaries, done=done, contracts=contracts,
                                       messages=mod_messages)
+            if kind == 'review' and (module['reason'] or '').startswith(RECHECK):   # only the note this reviewer left itself
+                prompt += '\n\n' + module['reason']
         return {'action': kind, 'step': number, 'module': module['idx'], 'name': module['name'], 'level': module['level'],
                 'round': module['round'], 'provider': job['provider'], 'model': model, 'commit': module['last_commit'],
                 'role': chosen and chosen['name'],
@@ -836,6 +840,8 @@ class WorkLedger:
                 self._close_step(request_id, step_no, 'stopped', '已停下，这一步的改动没有保留', None, now)
                 return self._step_result(request_id, step_no)
             parsed = None
+            failed_auto = []
+            defer = bool(plan['defer_person'])
             if outcome == 'ok':
                 try:
                     if begun['kind'] == 'write':
@@ -843,19 +849,35 @@ class WorkLedger:
                             raise WorkError('没能保存这一步的改动')
                         parsed = parse_result(output)
                         parsed['waiting_for'] = self._wanted(request_id, outline, begun, parsed['waiting_for'])
-                    elif begun['role_id'] is None:
-                        parsed = parse_review(output, len(criteria))
                     else:
-                        parsed = parse_check(output)
+                        if begun['role_id'] is None:
+                            parsed = parse_review(output, len(criteria))
+                            failed_auto = ['验收标准 %d 没有满足：%s' % (n, item['evidence'])
+                                           for n, (c, item) in enumerate(zip(criteria, parsed['criteria']), 1)
+                                           if (defer or c['check'] == 'auto') and item['result'] == 'fail']
+                        else:
+                            parsed = parse_check(output)
                 except WorkError as error:
                     outcome, message = 'failed', str(error)
+            if outcome == 'ok' and begun['kind'] == 'review':
+                rechecked = (module['reason'] or '').startswith(RECHECK)
+                if parsed['verdict'] == 'ok' and parsed['problems'] and not failed_auto:
+                    if not rechecked:
+                        # "Passed" with things still to fix: the same reviewer looks once more at the same version. Not an AI failure.
+                        note = RECHECK + '\n' + '\n'.join('- ' + p for p in parsed['problems'])
+                        self._close_step(request_id, step_no, 'failed', note[:2000], None, now)
+                        self._module(request_id, begun['idx'], now, reason=note[:4000])
+                        return self._step_result(request_id, step_no)
+                    parsed['verdict'] = 'changes'   # contradicted itself twice: the listed items go to the writer, to be safe
+                if rechecked:
+                    self._module(request_id, begun['idx'], now, reason=None)
             if outcome == 'failed':
-                text = message if isinstance(message, str) and message.strip() else 'AI 没有正常完成'
-                self._close_step(request_id, step_no, 'failed', text[:300], None, now)
+                text = message[:300] if isinstance(message, str) and message.strip() else 'AI 没有正常完成'
+                self._close_step(request_id, step_no, 'failed', text, None, now)
                 failures = module['failures'] + 1
                 if failures >= MAX_FAILURES:
                     self._module(request_id, begun['idx'], now, failures=failures, state='failed',
-                                 reason='AI 连续 %d 次没能完成这一步：%s' % (failures, text[:300]))
+                                 reason='AI 连续 %d 次没能完成这一步：%s' % (failures, text))
                 else:
                     self._module(request_id, begun['idx'], now, failures=failures)
                 return self._step_result(request_id, step_no)
@@ -909,9 +931,6 @@ class WorkLedger:
                     self._accepting_or_done(request_id, begun['idx'], now)
                 return self._step_result(request_id, step_no)
             # a review of the module's last written version
-            defer = bool(plan['defer_person'])
-            failed_auto = ['验收标准 %d 没有满足：%s' % (n, item['evidence']) for n, (c, item) in enumerate(zip(criteria, parsed['criteria']), 1)
-                           if (defer or c['check'] == 'auto') and item['result'] == 'fail']
             problems = parsed['problems'] + failed_auto
             if parsed['verdict'] == 'changes' or failed_auto:
                 self._close_step(request_id, step_no, 'changes', '\n'.join(problems)[:2000], None, now)
@@ -1393,6 +1412,8 @@ class WorkLedger:
                 st['role'] = role and role['name']
                 st['extra'] = role and extra_step(role)
                 st['file_count'] = len(json.loads(st.pop('files') or '[]'))
+                if st['kind'] == 'review' and st['outcome'] == 'failed' and (st['summary'] or '').startswith(RECHECK):
+                    st['outcome'] = 'recheck'   # not an AI error: the same reviewer looks again
             source = outline['modules'][row['idx']]
             parts, mod_files = self._parts_and_files(request_id, row['idx'])
             modules.append({

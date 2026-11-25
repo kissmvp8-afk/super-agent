@@ -260,12 +260,45 @@ class LedgerTests(unittest.TestCase):
     def test_an_automatic_criterion_judged_failed_is_a_change_even_if_the_verdict_says_ok(self):
         self.start()
         write = self.begin()
-        self.ledger.finish('r1', write['step'], 'ok', output=result(), commit=COMMIT)
-        check = self.begin()
-        self.assertEqual(self.ledger.finish('r1', check['step'], 'ok', output=review('ok', [], ('fail',)))['outcome'], 'changes')
-        again = self.begin()
+        for next_round, problems in [(2, []), (3, ['保存后提示不对'])]:
+            self.ledger.finish('r1', write['step'], 'ok', output=result(), commit=COMMIT)
+            check = self.begin()
+            report = self.ledger.finish('r1', check['step'], 'ok', output=review('ok', problems, ('fail',)))
+            self.assertEqual(report['outcome'], 'changes')
+            write = self.begin()
+            self.assertEqual((write['action'], write['round']), ('write', next_round))
+            self.assertIn('验收标准 1 没有满足', write['prompt'])
+            for problem in problems:
+                self.assertIn(problem, write['prompt'])
+
+    def test_conflicting_pass_stays_with_the_same_reviewer_across_restart_and_grant_expiry(self):
+        self.start()
+        write = self.begin()
+        self.ledger.finish('r1', write['step'], 'ok', output=result(), commit=COMMIT, now=T0 + 2)
+        first = self.begin(T0 + 3)
+        findings = ['导出首行重复。' + '甲' * 275, '第二处是金额未对齐。' + '乙' * 275]
+        conflict = review('ok', findings)
+        self.assertEqual(self.ledger.finish('r1', first['step'], 'ok', output=conflict, now=T0 + 4)['outcome'], 'failed')
+
+        self.ledger.close()
+        self.ledger = WorkLedger(Path(self.dir.name) / 'work.sqlite')
+        later = T0 + local_work.WINDOW_SECONDS + 1
+        self.assertEqual(self.begin(later)['action'], 'ask_again')
+        self.start(later + 1)
+        retry = self.begin(later + 2)
+        for field in ('action', 'provider', 'model', 'commit', 'round', 'role'):
+            self.assertEqual(retry[field], first[field], field)
+        for finding in findings:
+            self.assertIn(finding, retry['prompt'])
+        self.assertEqual(self.ledger.state('r1', now=later + 2)['modules'][0]['steps'][-2]['outcome'], 'recheck')
+        self.assertEqual(self.ledger.state('r1', now=later + 2)['modules'][0]['state'], 'reviewing', 'not counted as an AI failure')
+        # contradicting itself a second time: to be safe, the listed items go back to the writer
+        self.assertEqual(self.ledger.finish('r1', retry['step'], 'ok', output=conflict, now=later + 3)['outcome'], 'changes')
+        again = self.begin(later + 4)
         self.assertEqual((again['action'], again['round']), ('write', 2))
-        self.assertIn('验收标准 1 没有满足', again['prompt'])
+        self.assertIn(findings[-1][:20], again['prompt'])
+        self.ledger.finish('r1', again['step'], 'ok', output=result(), commit=COMMIT, now=later + 5)
+        self.assertNotIn(local_work.RECHECK, self.begin(later + 6)['prompt'], 'the old note does not follow the next review')
 
     def test_screenshot_and_person_criteria_wait_for_the_user(self):
         self.start()
