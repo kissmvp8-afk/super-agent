@@ -4,7 +4,8 @@
 // that job: the AI's own figure (mascots.js) with the role's name tag. The office is still unless something happens: whoever is
 // working types at the keyboard, one waiting for the user has a "!" over the head, a checker who sent a module back holds up a
 // red card, and a paper plane flies from one room to the next when a module is handed on. A click on a figure says what it is for,
-// which AI does it and what it did last. With "reduce motion" nothing moves. Everything is built from constant markup and text.
+// which AI does it and what it did last. A room has one lead per AI doing its job, walking; AIs asked only for their opinion sit on
+// the room's 点评席 and raise a hand while they speak. With "reduce motion" nothing moves. Everything is built from constant markup and text.
 (() => {
   const SVG = 'http://www.w3.org/2000/svg';
   const WALK = 16000;   // one round of the meeting table
@@ -74,13 +75,15 @@
     if (f.kind === 'person') body.append(person(f.name));
     else body.append(picture(f.provider) || person(f.name));
     if (f.state === 'alert') body.append(el('span', 'office-alert', '!'));
+    if (f.seat === 'critic' && f.state === 'working') body.append(el('span', 'office-hand'));   // a reviewer speaking up raises a hand
     if (f.state === 'red') body.append(el('span', 'office-red'));
     b.append(body, el('span', 'office-tag', f.name));
     b.addEventListener('click', () => onPick(f.key));
     return b;
   }
 
-  // rooms: [{step, name, job, extra, figures: the experts, ais: the room's AIs (not the planning room), planner: figure | null, walking}]; picked: the key of the open figure;
+  // rooms: [{step, name, job, extra, figures: the experts, ais: the room's AIs (not the planning room), planner: figure | null, walking,
+//          critics: the 点评席 (figures with seat 'critic'), or undefined for a room without one}]; picked: the key of the open figure;
   // picture(provider): the AI's own figure; onPick(key): a figure was clicked (the same key again closes it).
   function render({ rooms, picked, picture, onPick }) {
     const office = el('div', 'office');
@@ -130,6 +133,14 @@
         floor.append(aisle);
       }
       box.append(floor);
+      // the 点评席: AIs that look at what the room's lead made and say what they would change; seated, a hand up while they speak
+      if (room.critics) {
+        const bench = el('div', 'office-bench' + (room.critics.length ? '' : ' empty'));
+        bench.append(el('span', 'office-bench-name', '点评席'));
+        if (room.critics.length) room.critics.forEach(f => bench.append(figure(f, picture, onPick)));
+        else bench.append(el('span', 'office-chair'), el('span', 'office-chair'), el('span', 'office-bench-hint', '空着'));
+        box.append(bench);
+      }
       office.append(box);
     }
     if (picked) for (const b of office.querySelectorAll('.office-fig')) b.classList.toggle('picked', b.dataset.key === picked);

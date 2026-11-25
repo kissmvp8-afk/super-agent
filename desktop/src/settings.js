@@ -66,6 +66,15 @@ class Settings {
     this._save();
   }
 
+  // 规划室的点评席: the AIs asked for their opinion (挑毛病) each time an outline is written; [] = nobody
+  get critics() { return this.value.critics; }
+
+  setCritics(ids) {
+    if (!Array.isArray(ids) || ids.length > 6 || ids.some(id => !this.value.available.includes(id))) throw new Error('unknown provider');
+    this.value.critics = [...new Set(ids)];
+    this._save();
+  }
+
   // the phone link's port (phone.js): the same every time, so a phone's saved page keeps working
   get phonePort() { return this.value.phonePort; }
 
@@ -111,7 +120,8 @@ function load(file) {
     if (typeof f === 'string' && path.isAbsolute(f) && !projects.includes(f) && projects.length < MAX_RECENT) projects.push(f);
   }
   const phonePort = Number.isInteger(raw.phonePort) && raw.phonePort >= 1024 && raw.phonePort <= 65535 ? raw.phonePort : null;
-  return { project, available, connected, roles, planRole, projects, phonePort, remote: raw.remote === true };
+  const critics = Array.isArray(raw.critics) ? [...new Set(raw.critics.map(renamed))].filter(id => available.includes(id)).slice(0, 6) : [];
+  return { project, available, connected, roles, planRole, critics, projects, phonePort, remote: raw.remote === true };
 }
 
 module.exports = { Settings, ROLE_IDS };

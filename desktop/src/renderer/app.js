@@ -864,8 +864,10 @@
       head.append(el('span', 'team-card-title', '你的团队'),
         el('span', 'note', '还没有自己的角色：用内置的规划、写代码和检查，规划时 AI 会按需求自己加角色'),
         link(startersOpen ? '收起' : '挑几个常用的', () => { startersOpen = !startersOpen; renderTeamCard(); }));
-      const { working, planning } = chatActivity();
-      ui.teamCard.replaceChildren(head, ...(startersOpen ? [starterChips()] : []), officeView('chat', officeRooms([], { working, planning }), working));
+      const activity = chatActivity();
+      const rooms = officeRooms([], activity);
+      ui.teamCard.replaceChildren(head, ...(startersOpen ? [starterChips()] : []), officeView('chat', rooms, activity.working),
+        criticLine(rooms[0].planner && rooms[0].planner.provider));
       return;
     }
     const fold = link(teamFolded ? '展开' : '收起', () => { teamFolded = !teamFolded; remember('team.folded', teamFolded); renderTeamCard(); });
@@ -876,13 +878,14 @@
     ui.teamCard.classList.toggle('folded', teamFolded);
     if (teamFolded) { ui.teamCard.replaceChildren(head); return; }
     // The office: a room per job; the legend under it says, in two lines, who plans and how a module goes through the rooms.
-    const { working, planning } = chatActivity();
-    const rooms = officeRooms(roles, { working, planning });
-    const parts = [head, officeView('chat', rooms, working)];
+    const activity = chatActivity();
+    const rooms = officeRooms(roles, activity);
+    const parts = [head, officeView('chat', rooms, activity.working)];
     const planner = rooms[0].planner;
     parts.push(el('div', 'office-legend', '① ' + (planner ? planner.name : '做规划的 AI') + ' 写整份大纲（前端、后端都在里面），'
       + (rooms[0].figures.length ? '会议桌旁的专家给它提要求；' : '') + '项目大时你同意后各部分再细化设计。'
       + '② 大纲确认后，每个模块依次经过后面的房间；房间里的角色由规划 AI 按模块挑着用。点小人看它负责什么。'));
+    parts.push(criticLine(planner && planner.provider));
     for (const g of state.teamGaps || []) parts.push(el('div', 'team-gap', g.text));
     if (rules.length) {
       const list = el('div', 'team-rule-line');
@@ -900,7 +903,37 @@
       for (const st of a.steps || []) working.push({ step: st.kind, provider: st.provider, key: a.request + ':' + st.module,
         text: '正在' + (st.kind === 'write' ? '写' : '检查') + '模块 ' + (st.module + 1) + (item ? '（' + item.text.slice(0, 16) + '）' : '') });
     }
-    return { working, planning: (state.planningNow || []).length > 0 };
+    return { working, planning: (state.planningNow || []).length > 0, critiquing: (state.critiquingNow || []).map(c => c.provider) };
+  }
+
+  // ---- the 点评席 ------------------------------------------------------------------------------------------------------------------
+  // In a room the lead AI does the job (it walks, asks, writes); AIs on the 点评席 look at what it made and say what they would change.
+  // The planning room's 点评席: connected AIs the user seated there, never the planning AI itself.
+  const autoCritics = planner => (state.critics || []).filter(id => id !== planner && state.providers.some(p => p.id === id && p.chosen && p.ready));
+  function criticLine(planner) {
+    const line = el('div', 'critic-line');
+    const others = state.providers.filter(p => p.chosen && p.ready && p.id !== planner);
+    line.append(el('span', 'map-step', '规划室点评席'));
+    if (!others.length) {
+      line.append(el('span', 'note', '只连了一家 AI：连上第二家后，可以请它在每版大纲写完后点评'));
+      return line;
+    }
+    const seated = new Set(autoCritics(planner));
+    for (const p of others) {
+      const chip = el('button', 'critic-chip' + (seated.has(p.id) ? ' on' : ''), (seated.has(p.id) ? '✓ ' : '＋ ') + shortAi({ provider: p.id }));
+      chip.type = 'button';
+      chip.dataset.id = p.id;
+      chip.setAttribute('aria-pressed', String(seated.has(p.id)));
+      chip.addEventListener('click', async () => {
+        const next = new Set(state.critics || []);
+        if (next.has(p.id)) next.delete(p.id); else next.add(p.id);
+        try { state = await api.setCritics([...next]); } catch (error) { ui.error.textContent = plainError(error); }
+        renderTeamCard();
+      });
+      line.append(chip);
+    }
+    line.append(el('span', 'note', seated.size ? '每版大纲写完，它们马上挑毛病' : '点一家，请它在每版大纲写完后挑毛病'));
+    return line;
   }
 
   // ---- the office (office.js) -----------------------------------------------------------------------------------------------------
@@ -929,7 +962,14 @@
       planner: plannerId ? { key: 'planner', kind: 'ai', provider: plannerId, name: shortAi({ provider: plannerId }),
         colour: AI_COLOURS[plannerId], duty: '写整份大纲：拆模块（前端、后端都在里面）、定验收标准、给每个模块派 AI 和角色',
         who: shortAi({ provider: plannerId }) + ' 担任' + (planRole ? '，照「' + planRole.name + '」的要求' : ''),
-        state: activity.planning ? 'working' : null, recent: activity.planning ? '正在写大纲，边写边想要问你的问题' : '' } : null }];
+        state: activity.planning ? 'working' : null, recent: activity.planning ? '正在写大纲，边写边想要问你的问题' : '' } : null,
+      // the 点评席: the AIs that give a second opinion on each outline (one room may have a lead and reviewers; docs/desktop-roles.md)
+      critics: autoCritics(plannerId).map(provider => ({ key: 'critic:' + provider, kind: 'ai', seat: 'critic', provider,
+        name: shortAi({ provider }), colour: AI_COLOURS[provider],
+        duty: '点评：' + shortAi({ provider: plannerId }) + ' 每写完一版大纲，它马上看一遍，挑出问题和建议，你在大纲页一条条决定采不采纳',
+        who: shortAi({ provider }) + ' 坐点评席（在团队卡片下面可以换人）',
+        state: (activity.critiquing || []).includes(provider) ? 'working' : null,
+        recent: (activity.critiquing || []).includes(provider) ? '正在给大纲挑毛病' : '' })) }];
     for (const step of FLOW.filter(x => x !== 'plan' && (!STEP_HINTS[x] || roles.some(r => r.steps.includes(x))))) {
       // the experts (roles) sit at desks; the room's AIs are drawn once each, however many experts they work for
       const here = roles.filter(r => r.steps.includes(step)).map(r => {
@@ -979,7 +1019,7 @@
   function officeView(place, rooms, moving, hooks = {}) {
     const seen = offices.get(place) || { key: '', node: null, picked: null, at: new Map() };
     const key = JSON.stringify([rooms, seen.picked, hooks.key || '']);
-    const everyone = r => r.figures.concat(r.ais || [], r.planner ? [r.planner] : []);
+    const everyone = r => r.figures.concat(r.ais || [], r.planner ? [r.planner] : [], r.critics || []);
     const redraw = () => { seen.key = ''; place === 'chat' ? renderTeamCard() : renderWorkTeam(); };
     if (seen.key !== key || !seen.node) {
       const wrap = el('div', 'office-wrap');
@@ -3007,6 +3047,7 @@
   // Who gives a second opinion by default: every connected AI except the one that wrote the outline (or, with only one AI, that one).
   function defaultCritics() {
     if (criticChoice && criticChoice.size) return [...criticChoice];
+    if (autoCritics(outlineState.planner).length) return autoCritics(outlineState.planner);
     const others = agentList.map(a => a.id).filter(id => id !== outlineState.planner);
     return others.length ? others : outlineState.reviewer ? [outlineState.reviewer] : [];
   }
@@ -3163,6 +3204,9 @@
       return;
     }
     await loadOutline();
+    // the 点评席: each new version is looked at right away by the AIs the user seated there
+    const bench = (kind === 'draft' || kind === 'revise') ? autoCritics(outlineState.planner) : [];
+    if (bench.length) await runCritics(bench);
   }
 
   // What "帮我解决" may do when planning failed: try again, or let another connected AI plan (when the planner's quota is used up).

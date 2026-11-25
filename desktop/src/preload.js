@@ -26,6 +26,7 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   keepRule: (text, key) => ipcRenderer.invoke('habits:keep', String(text), key ? String(key) : null),
   dismissHabit: key => ipcRenderer.invoke('habits:dismiss', String(key)),
   removeRule: text => ipcRenderer.invoke('habits:remove', String(text)),
+  setCritics: ids => ipcRenderer.invoke('team:critics', Array.isArray(ids) ? ids.map(String) : []),
   setPlanRole: id => ipcRenderer.invoke('roles:plan', id ? String(id) : null),
   importTeam: text => ipcRenderer.invoke('roles:import-team', text ? String(text) : null),
   exportRole: id => ipcRenderer.invoke('roles:export', String(id)),
