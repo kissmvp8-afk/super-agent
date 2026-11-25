@@ -688,3 +688,6 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .office-plane.message-plane .plane-w { fill: color-mix(in srgb, var(--accent) 40%, #fff); }
 .branch .talk-count { position: absolute; right: 10px; top: 8px; margin: 0; display: inline-block; }
 @media (prefers-reduced-motion: reduce) { .office-plane.message-plane { display: none; } }
+
+/* several criteria waiting at once: one row under them to send every reason together, or pass them all */
+.decide.batch { justify-content: flex-end; margin-top: 8px; }

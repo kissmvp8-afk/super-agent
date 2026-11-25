@@ -573,6 +573,15 @@ class OutlineLedger:
         row = self.db.execute('SELECT version, digest, approved_at FROM outline_approvals WHERE request_id=?', (request_id,)).fetchone()
         return None if row is None else dict(row)
 
+    def list_statuses(self, request_ids):
+        """Only the version number and approval flag are needed on the conversation page."""
+        rows = self.db.execute('''
+            SELECT requested.value AS id,
+                   (SELECT MAX(version) FROM outline_versions WHERE request_id = requested.value) AS version,
+                   EXISTS(SELECT 1 FROM outline_approvals WHERE request_id = requested.value) AS approved
+            FROM json_each(?) AS requested''', (json.dumps(request_ids),))
+        return {r['id']: {'versions': r['version'] or 0, 'approved': bool(r['approved'])} for r in rows}
+
     def summary(self, request_id):
         """What the page shows: the latest version, how many there are, its second opinion, and the approval."""
         latest = self.version(request_id)

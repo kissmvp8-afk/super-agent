@@ -675,7 +675,8 @@ function registerActions() {
   handle('requests:list', async () => {
     const project = projectInfo();
     if (!project) return [];
-    return requireBackend().request('request.list', { folder: project.folder });
+    const items = await requireBackend().request('request.list', { folder: project.folder });
+    return items.map(item => ({ ...item, planning: planning.has(item.id) }));
   });
 
   handle('requests:submit', async text => {
@@ -702,8 +703,11 @@ function registerActions() {
     if (typeof request !== 'string') throw new Error('refused');
     const state = await backendCall('outline.state', { request });
     const plan = settings.roles.plan;
+    const planRole = planningRole();
+    const fixed = planRole && customRoles.roleAi(planRole, 'plan');   // the AI that will plan, as runOutline picks it
+    const planner = fixed && settings.available.includes(fixed.provider) && ready(fixed.provider) ? fixed.provider : plan;
     const critics = [...planning.keys()].filter(k => k.startsWith(request + '\u0000')).map(k => k.split('\u0000')[1]);
-    return { ...state, running: planning.has(request) || critics.length > 0, critics, planner: plan, reviewer: plan ? critic(plan) : null,
+    return { ...state, running: planning.has(request) || critics.length > 0, critics, planner, reviewer: plan ? critic(plan) : null,
       agents: agentsShown() };
   });
 
@@ -760,15 +764,16 @@ function registerActions() {
     const preferences = kind === 'draft' || kind === 'revise' ? memory.forPlanning() : [];
     if (kind === 'revise' && typeof note === 'string') noteWishes(note, request);
     if (!lists.agents.length) throw new Error('请先在“AI 助手”里连接至少一个 AI');
-    if (kind !== 'critique') {
-      const item = (await backendCall('request.list', {})).find(r => r.id === request);
-      lists.candidates = item ? await candidatesFor(item.text).catch(() => []) : [];
-    }
-    const ask = await backendCall('outline.prompt', { request, kind, note: typeof note === 'string' ? note : '', plan_role: planRole, ...lists,
-      ...(preferences.length ? { preferences } : {}) });
     const controller = new AbortController();
-    planning.set(key, controller);
+    planning.set(key, controller);   // taken before the preparation, so a second click cannot start a second planner
     try {
+      if (kind !== 'critique') {
+        const item = await backendCall('request.get', { request });
+        lists.candidates = await candidatesFor(item.text).catch(() => []);
+      }
+      const ask = await backendCall('outline.prompt', { request, kind, note: typeof note === 'string' ? note : '', plan_role: planRole, ...lists,
+        ...(preferences.length ? { preferences } : {}) });
+      if (controller.signal.aborted) throw new Error('已取消');
       const result = await runAI(id, ask.prompt, {
         secret: secretOf(id), signal: controller.signal, model: kind === 'critique' ? providers.modelFor(id, 'hard') : planModel,
         onProgress: text => { send('outline:progress', { request, text: String(text).slice(-4000) }); tellPhone('outline', request); },
@@ -1097,6 +1102,14 @@ function registerActions() {
     if (typeof request !== 'string' || !Number.isInteger(module) || !Number.isInteger(criterion) || typeof passed !== 'boolean') throw new Error('refused');
     await backendCall('work.decide', { request, module, criterion, passed, reason: typeof reason === 'string' ? reason : null });
     if (!passed && typeof reason === 'string') habitStore.note(reason, 'reject', request);
+    return goOn(request);
+  });
+
+  // Several criteria of one version at once: each 不通过 with its own reason, all sent back to the AI in one round.
+  handle('work:feedback', async (request, module, reviewStep, decisions) => {
+    if (typeof request !== 'string' || !Number.isInteger(module) || !Number.isInteger(reviewStep) || !Array.isArray(decisions)) throw new Error('refused');
+    await backendCall('work.feedback', { request, module, review_step: reviewStep, decisions });
+    for (const d of decisions) if (d && d.passed === false && typeof d.reason === 'string') habitStore.note(d.reason, 'reject', request);
     return goOn(request);
   });
 

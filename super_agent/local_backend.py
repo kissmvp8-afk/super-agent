@@ -10,6 +10,7 @@ Methods (all of them record or read; none runs an AI, claims, sends or writes a 
     hello                          -> {"version", "data_dir"}
     status                         -> the control state in plain words (always paused while the code gates are off)
     request.submit {folder, text}  -> records one development request as pending in the command inbox
+    request.get    {folder, request} -> the recorded request in that project folder
     request.list   {folder}        -> the requests of that project folder, oldest first, each with its outline status
     team.prompt    {text}                                  -> the prompt for the planning AI to split the user's own agent prompts
     team.parse     {output}                                -> its answer as role drafts (plan / write / review / act / check)
@@ -33,6 +34,7 @@ Methods (all of them record or read; none runs an AI, claims, sends or writes a 
     work.merged {folder, request, module, commit | conflict, files} -> a finished module went into the main work copy, or conflicted
     work.finish {folder, request, step, outcome[, output, commit, files, message]} -> the result of a step
     work.decide {folder, request, module, criterion, passed[, reason]}      -> the user's own acceptance of one criterion
+    work.feedback {folder, request, module, review_step, decisions}        -> record one review's human decisions together
     work.retry  {folder, request, module[, note]}                          -> try a module that needs the user again
     work.abandon {folder, request}          -> steps whose program is gone are recorded as stopped
     work.applied {folder, request, files}   -> the finished work was copied into the project folder
@@ -67,15 +69,19 @@ def handle(channel, request):
             result = channel.status()
         elif method == 'request.submit':
             result = channel.submit(params.get('folder'), params.get('text'))
+        elif method == 'request.get':
+            result = channel.request(params.get('folder'), params.get('request'))
         elif method == 'request.list':
             result = channel.requests(params.get('folder'))
-            with _ledger(channel) as ledger:
+            if result:
+                ids = [item['id'] for item in result]
+                with _ledger(channel) as ledger:
+                    outlines = ledger.list_statuses(ids)
+                with _ledger(channel, WorkLedger, 'work.sqlite') as work:
+                    progress = work.summaries(ids)
                 for item in result:
-                    latest = ledger.version(item['id'])
-                    item['outline'] = {'versions': latest['version'] if latest else 0, 'approved': ledger.approval(item['id']) is not None}
-            with _ledger(channel, WorkLedger, 'work.sqlite') as work:
-                for item in result:
-                    item['work'] = work.summary(item['id'])
+                    item['outline'] = outlines[item['id']]
+                    item['work'] = progress.get(item['id'])
         elif method == 'team.prompt':   # importing a team of agent prompts: the prompt for the planning AI (docs/desktop-roles.md)
             result = {'prompt': local_planner.team_prompt(params.get('text'))}
         elif method == 'team.parse':    # ... and its answer, checked; nothing is saved (the user confirms in the app)
@@ -215,6 +221,8 @@ def _work(channel, method, params):
                                commit=params.get('commit'), files=params.get('files'), message=params.get('message'))
         if method == 'work.decide':
             return work.decide(rid, _int(params.get('module')), _int(params.get('criterion')), params.get('passed'), params.get('reason'))
+        if method == 'work.feedback':
+            return work.decide_many(rid, _int(params.get('module')), params.get('decisions'), review_step=_int(params.get('review_step')))
         if method == 'work.retry':
             return work.retry(rid, _int(params.get('module')), note=params.get('note'))
         if method == 'work.abandon':
