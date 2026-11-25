@@ -118,7 +118,7 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   sendCoordinator: (text, images) => ipcRenderer.invoke('coordinator:send', String(text || ''),
     Array.isArray(images) ? images.slice(0, 4).map(i => ({ dataUrl: String(i.dataUrl || ''), name: String(i.name || ''), note: String(i.note || '') })) : null),
   launchSuggestions: (messageId, indices, fast) => ipcRenderer.invoke('coordinator:launch-suggestions',
-    String(messageId || ''), Array.isArray(indices) ? indices.map(n => n | 0) : [], fast === true),
+    String(messageId || ''), indices, fast === true),
   onCoordinatorChanged: callback => ipcRenderer.on('coordinator:changed', (_event, message) => callback(message)),
   onLaunchChanged: callback => ipcRenderer.on('launch:changed', (_event, message) => callback(message)),
   onPreviewChanged: callback => ipcRenderer.on('preview:changed', (_event, message) => callback(message)),

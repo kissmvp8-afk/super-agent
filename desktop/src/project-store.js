@@ -295,14 +295,20 @@ class ProjectStore {
     return msg;
   }
 
-  markSuggestionLaunched(folder, messageId, launchedIndices, createdIds) {
+  markSuggestionsLaunched(folder, messageId, requests) {
     const p = this._ensure(folder);
     const msg = p.messages.find(m => m.id === messageId);
-    if (!msg || !Array.isArray(msg.suggestions)) return false;
-    const set = new Set(launchedIndices);
-    msg.suggestions = msg.suggestions.map((s, idx) => (set.has(idx) ? { ...s, launched: true, requestId: createdIds[idx] || s.requestId || null } : s));
-    this.save();
-    return true;
+    if (!msg || !Array.isArray(msg.suggestions)) return [];
+    // Overlapping IPC calls may both have read this card before either submission finished.
+    const added = requests.filter(({ index }) => {
+      const s = msg.suggestions[index];
+      return s && !(s.launched && s.requestId);
+    });
+    for (const { index, id } of added) {
+      msg.suggestions[index] = { ...msg.suggestions[index], launched: true, requestId: id };
+    }
+    if (added.length) this.save();
+    return added;
   }
 
   // Concise lines for local_planner.py preferences injection (each <= 190 chars, total compact).

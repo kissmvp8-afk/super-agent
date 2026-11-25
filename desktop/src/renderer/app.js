@@ -5016,6 +5016,8 @@
   let hubTab = 'chat';         // 'chat' | 'brief'
   let hubError = '';
   let hubNote = '';
+  const uncheckedSuggestions = new Set();   // preserve the person's choices when a background report redraws the hub
+  const submittingSuggestions = new Set();
 
   function openById(requestId) {
     const found = requestsById.get(requestId);
@@ -5102,17 +5104,26 @@
     }
 
     if (Array.isArray(m.suggestions) && m.suggestions.length) {
+      const folder = projectHub.folder;
+      const card = JSON.stringify([folder, m.id]);
+      const submitting = submittingSuggestions.has(card);
       const list = el('div', 'hub-suggest-list');
       const boxes = [];
       m.suggestions.forEach((s, idx) => {
         const label = el('label', 'hub-suggest-item' + (s.launched ? ' launched' : ''));
         const cb = document.createElement('input');
         cb.type = 'checkbox';
-        cb.checked = !s.launched;
-        cb.disabled = Boolean(s.launched);
+        const key = JSON.stringify([folder, m.id, idx]);
+        if (s.launched) uncheckedSuggestions.delete(key);
+        cb.checked = !s.launched && !uncheckedSuggestions.has(key);
+        cb.disabled = Boolean(s.launched || submitting);
+        cb.addEventListener('change', () => {
+          if (cb.checked) uncheckedSuggestions.delete(key);
+          else uncheckedSuggestions.add(key);
+        });
         boxes.push({ idx, cb });
         const meta = el('div', 'hub-suggest-meta');
-        meta.append(el('strong', null, s.title + (s.launched ? '（已启动）' : '') + (s.mode === 'fast' ? ' · 快车道' : ' · 规划')),
+        meta.append(el('strong', null, s.title + (s.launched ? '（已创建）' : '') + (s.mode === 'fast' ? ' · 快车道' : ' · 规划')),
           el('span', 'note', s.reason || s.text));
         label.append(cb, meta);
         list.append(label);
@@ -5121,21 +5132,27 @@
       const hasPending = m.suggestions.some(s => !s.launched);
       if (hasPending) {
         const actions = el('div', 'hub-suggest-actions');
-        actions.append(button('一键创建已选任务', 'primary', async () => {
+        actions.append(button(submitting ? '正在创建…' : '一键创建已选任务', 'primary', async () => {
+          if (submittingSuggestions.has(card)) return;
           const pickedIdx = boxes.filter(b => b.cb.checked && !b.cb.disabled).map(b => b.idx);
           if (!pickedIdx.length) { hubError = '请先勾选至少一条建议任务'; renderProjectHub(); return; }
+          submittingSuggestions.add(card);
           hubError = '';
           hubNote = '';
+          renderProjectHub();
           try {
             const res = await api.launchSuggestions(m.id, pickedIdx, false);
+            if (state.project?.folder !== folder) return;
             projectHub = res.hub;
-            hubNote = '已创建 ' + res.created.length + ' 条任务。';
+            hubNote = res.created.length ? '已创建 ' + res.created.length + ' 条任务。' : '所选任务已创建。';
             await refresh();
           } catch (error) {
-            hubError = plainError(error);
-            renderProjectHub();
+            if (state.project?.folder === folder) hubError = plainError(error);
+          } finally {
+            submittingSuggestions.delete(card);
+            if (state.project?.folder === folder) renderProjectHub();
           }
-        }));
+        }, submitting));
         box.append(actions);
       }
     }
