@@ -381,3 +381,13 @@ li.open > .fold, .open > .fold { grid-template-rows: 1fr; }
 
 /* on a wide screen the bar keeps to the reading column */
 .thread > .tbar { max-width: 680px; margin: 0 auto; }
+
+/* ---- Phase 3: Phone Coordinator dispatch mode (#26) ---- */
+.mode-bar { display: flex; gap: 6px; padding: 6px 14px 2px; max-width: 680px; margin: 0 auto; }
+.mode-btn { flex: 1; padding: 7px 10px; border-radius: 999px; border: 1px solid var(--line, rgba(0,0,0,.1));
+  background: transparent; color: var(--muted, #777); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; }
+.mode-btn.on { background: var(--card, #fff); color: var(--ink, #222); border-color: var(--accent, #2c6e9b); }
+.coord-card { padding: 10px 12px; border-radius: 14px; background: var(--card, #fff); border: 1px solid var(--line, rgba(0,0,0,.08));
+  font-size: 14px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.coord-card.report { font-size: 13px; opacity: .88; border-style: dashed; }
+.coord-who { font-size: 11px; color: var(--muted, #777); margin-bottom: 3px; }

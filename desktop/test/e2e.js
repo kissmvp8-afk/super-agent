@@ -1066,15 +1066,16 @@ read answer
       'addAttachments', 'adoptRole', 'applyWork', 'approveOutline', 'arenaAdopt', 'arenaStart', 'cancelPlanner', 'cancelUpdate', 'checkQuota',
       'chooseProject', 'chooseProviders', 'clearUpdates', 'closeTerminal', 'continueWork', 'decide', 'decideAll', 'detectProviders', 'dismissHabit',
       'editOutline', 'exportRole', 'fastStart', 'forgetGotcha', 'forgetPreference', 'importTeam', 'input', 'keepRule', 'launchFinished',
-      'launchSuggestions', 'liftThrottle', 'listAttachments', 'listFinished', 'listProjects', 'listRequests', 'listUpdates', 'liveQuota',
+      'launchSuggestions', 'lazyRefList', 'lazyRefPick', 'lazyRefRemove', 'liftThrottle', 'listAttachments', 'listFinished', 'listProjects', 'listRequests', 'listUpdates', 'liveQuota',
       'onArenaChanged', 'onCoordinatorChanged', 'onLaunchChanged', 'onNotifyOpen', 'onPermitsChanged', 'onPhoneChanged', 'onPhoneRemote',
-      'onPlannerProgress', 'onPreviewChanged', 'onTerminalData', 'onTerminalExit', 'onTerminalProgress', 'onUpdates', 'onWorkClosing', 'onWorkEvent',
+      'onPlannerProgress', 'onPreviewChanged', 'onSchedulesChanged', 'onTerminalData', 'onTerminalExit', 'onTerminalProgress', 'onUpdates', 'onWorkClosing', 'onWorkEvent',
       'openFinished', 'openInEditor', 'openLink', 'openTerminal', 'outlineState', 'permitsList', 'phoneDevices', 'phoneForget', 'phonePair',
       'phoneRemote', 'phoneRemoteOpen', 'previewCapture', 'previewLaunch', 'previewStop', 'projectHub', 'publicRoles', 'removeAttachment',
       'removeKey', 'removeOldCopy', 'removeRole', 'removeRule', 'resize', 'restoreThrottle', 'retryModule', 'revokePermit', 'revokeRule',
-      'rollbackWork', 'runPlanner', 'saveKey', 'saveProjectBrief', 'saveProjectMemory', 'saveProjectPacing', 'saveRole', 'sendCoordinator',
+      'rollbackWork', 'runPlanner', 'saveKey', 'saveProjectBrief', 'saveProjectMemory', 'saveProjectPacing', 'saveRole',
+      'scheduleAdd', 'scheduleList', 'scheduleRemove', 'scheduleRun', 'scheduleToggle', 'sendCoordinator',
       'sendModuleMessage', 'setAutopilot', 'setConnected', 'setCritics', 'setDeferPerson', 'setPlanRole', 'setRole', 'sharePrepare',
-      'shareRolePrepare', 'shareRoleUpload', 'shareUpload', 'startUpdates', 'state', 'status', 'stopAllWork', 'stopLaunch', 'stopWork',
+      'shareRolePrepare', 'shareRoleUpload', 'shareUpload', 'sideChatClear', 'sideChatList', 'sideChatSend', 'startUpdates', 'state', 'status', 'stopAllWork', 'stopLaunch', 'stopWork',
       'submitFeedback', 'submitRequest', 'switchProject', 'tryFinished', 'tweak', 'upgradeProject', 'viewCode', 'widenRule', 'workState']);
     // Module 1 was sent back once for 保存以后没有任何提示 and then passed: a one-off problem is not learned as a project gotcha
     // (only one that came back in two rounds is).
@@ -1088,6 +1089,18 @@ read answer
     await page.locator('#project-hub .hub-chip', { hasText: '并发上限 2' }).waitFor();
     await page.locator('#project-hub .hub-tab[data-tab="brief"]').click();
     await page.locator('#project-hub .hub-meter', { hasText: /200 行/ }).waitFor();
+    // Phase 3: Scheduled Tasks & Lazy Companion Directories tab (#18, #24) + Non-blocking Side Chat drawer (#9)
+    await page.locator('#project-hub .hub-tab[data-tab="auto"]').click();
+    await page.locator('#sched-name').fill('每日健康体检');
+    await page.locator('#sched-add').click();
+    await page.locator('#schedule-list .hub-item-row', { hasText: '每日健康体检' }).waitFor();
+    await page.locator('#schedule-list').getByRole('button', { name: '立即运行' }).click();
+    await page.locator('#schedule-list .hub-badge.ok', { hasText: '正常' }).waitFor();
+    await page.locator('#lazyref-pick').waitFor();
+    await page.locator('#side-chat-button').click();
+    await page.locator('#side-chat').waitFor({ state: 'visible' });
+    await page.locator('#side-chat-close').click();
+    await page.locator('#side-chat').waitFor({ state: 'hidden' });
     await shot('12-project-coordinator.png');
     await page.locator('#project-hub').getByRole('button', { name: '收起' }).click();
     // No call returns a key: the full state the page can see carries none.

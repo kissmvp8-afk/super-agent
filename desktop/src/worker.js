@@ -26,11 +26,11 @@ class Worker {
   // native question when the approval ran out, which starts a new approval itself (true) or not (false); held(): the providers held back
   // now (a Set or array of ids); helpers(): [{provider, model}] the AIs that may take over a module the checks keep failing (出错先自救).
   constructor({ call, run, workRoot, secretOf, reuse = async () => [], onEvent = () => {}, askAgain = async () => false,
-    held = () => [], helpers = () => [], preflight = null, stageRefs = null, placeReviewPreview = null,
+    held = () => [], helpers = () => [], preflight = null, stageRefs = null, stageLazyRefs = null, placeReviewPreview = null,
     gotchasFor = null, briefFor = null, maxParallelFor = null, onModuleVerified = null, workspaceOptions = {}, retryDelayMs = 1500 }) {
     Object.assign(this, {
       call, run, workRoot, secretOf, reuse, onEvent, askAgain, held, helpers,
-      preflight, stageRefs, placeReviewPreview, gotchasFor, briefFor, maxParallelFor, onModuleVerified, workspaceOptions, retryDelayMs,
+      preflight, stageRefs, stageLazyRefs, placeReviewPreview, gotchasFor, briefFor, maxParallelFor, onModuleVerified, workspaceOptions, retryDelayMs,
     });
     this.actives = new Map();   // request -> {request, folder, controller, stopping, steps: Map(step -> {module, provider, kind}), done}
     this.wakers = new Set();    // loops waiting for any step anywhere to finish
@@ -222,6 +222,10 @@ class Worker {
           const add = this.stageRefs(request, options.cwd);
           if (typeof add === 'string' && add) prompt += add;
         }
+        if (typeof this.stageLazyRefs === 'function') {
+          const lazyAdd = this.stageLazyRefs(folder, step.prompt, options.cwd);
+          if (typeof lazyAdd === 'string' && lazyAdd) prompt += lazyAdd;
+        }
         if (typeof this.briefFor === 'function') {
           const briefText = this.briefFor(folder, step.prompt);
           if (typeof briefText === 'string' && briefText) prompt += briefText;
@@ -248,6 +252,7 @@ class Worker {
             await ws.laneReset(step.module).catch(() => {});
             ws.placeReuse(step.reuse && step.reuse.length ? await this.reuse(step.reuse) : [], options.cwd);
             if (typeof this.stageRefs === 'function') this.stageRefs(request, options.cwd);   // the reset removed the reference images
+            if (typeof this.stageLazyRefs === 'function') this.stageLazyRefs(folder, step.prompt, options.cwd);
           }
           if (this.retryDelayMs > 0) await new Promise(resolve => setTimeout(resolve, this.retryDelayMs));
           if (active.controller.signal.aborted) throw error;

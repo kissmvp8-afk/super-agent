@@ -39,6 +39,9 @@ const launch = require('./launch');
 const { Memory, PreferenceError } = require('./memory');
 const { ProjectStore, ProjectStoreError } = require('./project-store');
 const coordinator = require('./coordinator');
+const { SideChatStore, SideChatError } = require('./side-chat');
+const { ScheduleStore, ScheduleError } = require('./scheduler');
+const { LazyRefStore, LazyRefError } = require('./lazy-refs');
 const { Notifier } = require('./notify');
 const { execFile } = require('node:child_process');
 
@@ -99,6 +102,9 @@ let catalog = null;             // the public module library, downloaded from Gi
 let habitStore = null;        // the team's rules, grown from what the user keeps asking for (habits.js)
 let memory = null;              // 项目记忆: what the user likes, carried into the next project (memory.js)
 let projectStore = null;        // 持续项目总管、常驻简报、有上限项目记忆与协作节奏 (project-store.js)
+let sideChat = null;            // 不打断主线的项目旁路问答 (side-chat.js)
+let schedules = null;           // 项目级定时巡检任务 (scheduler.js)
+let lazyRefs = null;            // 低频关联目录按需只读挂载 (lazy-refs.js)
 const coordRunning = new Set(); // project folders currently running a Coordinator triage turn
 let launches = null;            // 做完能直接用: the projects opened from the delivery card (launch.js)
 let previewLaunches = null;     // 沙盒先试玩: isolated preview launcher before applying to project folder
@@ -802,7 +808,12 @@ function registerActions() {
     try {
       const result = await runAI(job.provider, ask.prompt, {
         secret: secretOf(job.provider), signal: controller.signal, model: job.model,
-        stageRefs: dir => attachments ? attachments.stageInto(request, dir) : '',
+        stageRefs: dir => {
+          const a = attachments ? attachments.stageInto(request, dir) : '';
+          const proj = projectInfo();
+          const l = lazyRefs && proj ? lazyRefs.stageMatched(proj.folder, String(area || ''), dir) : '';
+          return a + l;
+        },
         onProgress: text => sendProgress('outline:progress', 'outline:' + request, { request, text: String(text).slice(-4000) }),
       });
       return await backendCall('outline.store', { request, kind: 'refine', area, provider: job.provider, output: result.tail });
@@ -844,8 +855,10 @@ function registerActions() {
     tellPhone('outline', request);
     const QUOTA_ERR = /额度用完|usage limit|rate.?limit|quota|too many requests|\b429\b|credit balance|limit reached|resource.?exhausted|insufficient.?quota/i;
     try {
+      let reqQuery = typeof note === 'string' ? note : '';
       if (kind !== 'critique') {
         const item = await backendCall('request.get', { request });
+        reqQuery = ((item && item.text) || '') + ' ' + reqQuery;
         lists.candidates = await candidatesFor(item.text).catch(() => []);
       }
       const ask = await backendCall('outline.prompt', { request, kind, note: typeof note === 'string' ? note : '', plan_role: planRole, ...lists,
@@ -853,10 +866,15 @@ function registerActions() {
       if (controller.signal.aborted) throw new Error('已取消');
       let usedId = id;
       let result;
+      const stageForOutline = dir => {
+        const a = attachments ? attachments.stageInto(request, dir) : '';
+        const l = lazyRefs && project ? lazyRefs.stageMatched(project.folder, reqQuery, dir) : '';
+        return a + l;
+      };
       try {
         result = await runAI(id, ask.prompt, {
           secret: secretOf(id), signal: controller.signal, model: kind === 'critique' ? providers.modelFor(id, 'hard') : planModel,
-          stageRefs: dir => attachments ? attachments.stageInto(request, dir) : '',
+          stageRefs: stageForOutline,
           onProgress: text => sendProgress('outline:progress', 'outline:' + request, { request, text: String(text).slice(-4000) }),
         });
       } catch (err) {
@@ -867,7 +885,7 @@ function registerActions() {
         usedId = fallback.id;
         result = await runAI(fallback.id, ask.prompt, {
           secret: secretOf(fallback.id), signal: controller.signal, model: providers.modelFor(fallback.id, 'hard'),
-          stageRefs: dir => attachments ? attachments.stageInto(request, dir) : '',
+          stageRefs: stageForOutline,
           onProgress: text => sendProgress('outline:progress', 'outline:' + request, { request, text: String(text).slice(-4000) }),
         });
       }
@@ -1159,6 +1177,17 @@ function registerActions() {
       } finally {
         send('phone:changed', { kind: 'outline', request });
       }
+    },
+    coordinatorState: async folder => {
+      const at = folder || (projectInfo() && projectInfo().folder);
+      return at ? projectHubView(at) : null;
+    },
+    sendCoordinator: async (text, folder) => {
+      const at = folder || (projectInfo() && projectInfo().folder);
+      if (!at) throw new Error('电脑上还没有选项目文件夹，请先在电脑上选一个');
+      const res = await runCoordinatorTurn(at, text);
+      send('phone:changed', { kind: 'coordinator', folder: at });
+      return res;
     },
   };
   phone = new PhoneLink({ dataDir: app.getPath('userData'), actions: phoneActions });
@@ -2087,15 +2116,15 @@ function registerActions() {
     return projectHubView(project.folder);
   });
 
-  handle('coordinator:send', async text => {
-    const project = projectInfo();
-    if (!project) throw new Error('请先选择一个项目文件夹');
+  async function runCoordinatorTurn(folder, text) {
+    if (!folder || typeof folder !== 'string') throw new Error('请先选择一个项目文件夹');
     const cleanText = typeof text === 'string' ? text.trim() : '';
     if (!cleanText) throw new Error('请先输入想对项目总管说的话');
-    if (coordRunning.has(project.folder)) throw new Error('项目总管正在整理上一条消息，请稍等几秒');
+    if (coordRunning.has(folder)) throw new Error('项目总管正在整理上一条消息，请稍等几秒');
+    const projectName = path.basename(folder) || folder;
 
-    projectStore.upgrade(project.folder);
-    projectStore.appendMessage(project.folder, { role: 'user', text: cleanText });
+    projectStore.upgrade(folder);
+    projectStore.appendMessage(folder, { role: 'user', text: cleanText });
 
     // 1. Instant natural-language orchestration tuning (zero AI latency).
     // A setting changes only when the whole message is a short setting command. A sentence that is mostly a task
@@ -2103,44 +2132,45 @@ function registerActions() {
     const parsed = coordinator.parseTuning(cleanText);
     const tuning = parsed.pureCommand ? parsed : { ...parsed, patch: {}, rules: [], memoryDecisions: [], descriptions: [] };
     if (Object.keys(tuning.patch).length) {
-      projectStore.setPacing(project.folder, tuning.patch);
+      projectStore.setPacing(folder, tuning.patch);
       if (worker) worker.wake();
     }
-    for (const dec of tuning.memoryDecisions) projectStore.saveMemory(project.folder, { addDecision: dec });
+    for (const dec of tuning.memoryDecisions) projectStore.saveMemory(folder, { addDecision: dec });
     for (const rule of tuning.rules) {
       try { habitStore.keep(rule, null); } catch { /* duplicate or max rules reached */ }
     }
     if (tuning.pureCommand) {
-      const replyMsg = projectStore.appendMessage(project.folder, {
+      const replyMsg = projectStore.appendMessage(folder, {
         role: 'coordinator',
         kind: 'tuning',
         text: '记住了，以后按这个节奏来：' + tuning.descriptions.join('；') + '。',
         tuningApplied: tuning.descriptions,
       });
-      send('coordinator:changed', { folder: project.folder });
-      return { hub: await projectHubView(project.folder), reply: replyMsg, state: appState() };
+      send('coordinator:changed', { folder });
+      tellPhone('coordinator', null);
+      return { hub: await projectHubView(folder), reply: replyMsg, state: appState() };
     }
 
     // 2. Smart 3-way routing: fast local status / decoupled Coordinator AI triage / safe heuristic fallback.
-    const { requests, overview } = await projectOverview(project.folder);
-    const pState = projectStore.get(project.folder);
+    const { requests, overview } = await projectOverview(folder);
+    const pState = projectStore.get(folder);
     const isQuickStatus = /(?:进度|状态|现在怎么样|哪些在等我|还有什么没做|做完了吗|卡在哪)/.test(cleanText) && cleanText.length <= 40;
     const avail = agents();
     const job = isQuickStatus ? null : coordinator.pickCoordinatorJob(avail, pState.coordinatorModel, settings.roles.plan);
 
     let decision = null;
     if (job) {
-      coordRunning.add(project.folder);
-      send('coordinator:changed', { folder: project.folder, busy: true });
+      coordRunning.add(folder);
+      send('coordinator:changed', { folder, busy: true });
       try {
-        const rollingContext = projectStore.buildRollingContext(project.folder, {
+        const rollingContext = projectStore.buildRollingContext(folder, {
           query: cleanText,
           overview,
           rules: habitStore ? [...habitStore.rules] : [],
-          projectFiles: listProjectFilesShallow(project.folder),
+          projectFiles: listProjectFilesShallow(folder),
         });
         const prompt = coordinator.coordinatorPrompt({
-          projectName: project.name,
+          projectName,
           rollingContext,
           userMessage: cleanText,
           proposeFirst: pState.pacing.proposeFirst,
@@ -2155,7 +2185,7 @@ function registerActions() {
       } catch {
         decision = null;
       } finally {
-        coordRunning.delete(project.folder);
+        coordRunning.delete(folder);
       }
     }
     if (!decision) {
@@ -2171,7 +2201,7 @@ function registerActions() {
     if (decision.action === 'route_existing' && decision.targetRequestId) {
       const target = requests.find(r => r.id === decision.targetRequestId);
       if (target) {
-        replyMsg = projectStore.appendMessage(project.folder, {
+        replyMsg = projectStore.appendMessage(folder, {
           role: 'coordinator',
           kind: 'route',
           requestId: target.id,
@@ -2182,7 +2212,7 @@ function registerActions() {
       }
     }
     if (!replyMsg && decision.action === 'propose' && decision.suggestions && decision.suggestions.length) {
-      replyMsg = projectStore.appendMessage(project.folder, {
+      replyMsg = projectStore.appendMessage(folder, {
         role: 'coordinator',
         kind: 'propose',
         text: tuningPrefix + decision.reply + memoryAsk,
@@ -2192,10 +2222,10 @@ function registerActions() {
     }
     if (!replyMsg && decision.action === 'create_request') {
       const reqText = decision.requestText || cleanText;
-      const item = await requireBackend().request('request.submit', { folder: project.folder, text: reqText });
+      const item = await requireBackend().request('request.submit', { folder, text: reqText });
       memory.noteRequest(reqText);
       tellPhone('requests', item.id);
-      replyMsg = projectStore.appendMessage(project.folder, {
+      replyMsg = projectStore.appendMessage(folder, {
         role: 'coordinator',
         kind: 'created',
         requestId: item.id,
@@ -2205,7 +2235,7 @@ function registerActions() {
       });
     }
     if (!replyMsg) {
-      replyMsg = projectStore.appendMessage(project.folder, {
+      replyMsg = projectStore.appendMessage(folder, {
         role: 'coordinator',
         kind: 'answer',
         text: tuningPrefix + decision.reply + memoryAsk,
@@ -2213,9 +2243,16 @@ function registerActions() {
       });
     }
 
-    calmNotify(project.folder, 'coordinator_reply', '项目总管回复了你', replyMsg.text.slice(0, 90));
-    send('coordinator:changed', { folder: project.folder });
-    return { hub: await projectHubView(project.folder), reply: replyMsg, state: appState() };
+    calmNotify(folder, 'coordinator_reply', '项目总管回复了你', replyMsg.text.slice(0, 90));
+    send('coordinator:changed', { folder });
+    tellPhone('coordinator', null);
+    return { hub: await projectHubView(folder), reply: replyMsg, state: appState() };
+  }
+
+  handle('coordinator:send', async text => {
+    const project = projectInfo();
+    if (!project) throw new Error('请先选择一个项目文件夹');
+    return runCoordinatorTurn(project.folder, text);
   });
 
   handle('coordinator:launch-suggestions', async (messageId, indices, fast = false) => {
@@ -2247,7 +2284,226 @@ function registerActions() {
       });
     }
     send('coordinator:changed', { folder: project.folder });
+    tellPhone('coordinator', null);
     return { created, hub: await projectHubView(project.folder) };
+  });
+
+  // ---- Phase 3 (#9): Non-blocking Side Chat (isolated read-only advisor, never interrupts workers) ----
+  handle('sidechat:list', () => {
+    const project = projectInfo();
+    return project && sideChat ? sideChat.list(project.folder) : [];
+  });
+
+  handle('sidechat:clear', () => {
+    const project = projectInfo();
+    return project && sideChat ? sideChat.clear(project.folder) : [];
+  });
+
+  handle('sidechat:send', async text => {
+    const project = projectInfo();
+    if (!project) throw new Error('请先选择一个项目文件夹');
+    let userMsg;
+    try { userMsg = sideChat.append(project.folder, 'user', text); } catch (e) {
+      if (e instanceof SideChatError) throw new Error(e.message);
+      throw e;
+    }
+    const pState = projectStore ? projectStore.get(project.folder) : null;
+    const avail = agents();
+    const job = coordinator.pickCoordinatorJob(avail, pState && pState.coordinatorModel, settings.roles.plan);
+    let replyText = '';
+    if (job) {
+      try {
+        const { overview } = await projectOverview(project.folder);
+        const activeSummary = `共 ${overview.total} 条需求，${overview.running.length} 条运行中，${overview.attentionCount} 条待确认。`;
+        const prompt = sideChat.buildPrompt(project.folder, {
+          projectName: project.name,
+          question: userMsg.text,
+          briefGoal: pState && pState.brief ? pState.brief.goal : '',
+          projectFiles: listProjectFilesShallow(project.folder, 30),
+          activeSummary,
+        });
+        const res = await runAI(job.provider, prompt, {
+          mode: 'plan',
+          model: job.model,
+          secret: secretOf(job.provider),
+          timeout: 60 * 1000,
+        });
+        replyText = String(res && res.tail || '').trim().slice(0, 1800);
+      } catch (err) {
+        replyText = '这次旁路查询没能连通 AI（' + (err && err.message || '请稍后再试') + '），主线开发不受影响。';
+      }
+    }
+    if (!replyText) {
+      const files = listProjectFilesShallow(project.folder, 12);
+      replyText = '当前还没有连接可用的 AI 助手，所以我先给你一个本地参考：项目「' + project.name + '」目前包含 ' + files.length
+        + ' 个主要文件' + (files.length ? '（如 ' + files.slice(0, 4).join('、') + '）' : '')
+        + '。连上任意 AI 助手后，这里可以随时在不打断主线的情况下回答你的方案与代码问题。';
+    }
+    const reply = sideChat.append(project.folder, 'assistant', replyText);
+    return { messages: sideChat.list(project.folder), reply };
+  });
+
+  // ---- Phase 3 (#24): Project-level Scheduled Routine Tasks (safe read-only/preflight checks) ----
+  async function runScheduledTask(task) {
+    const folder = task.folder;
+    const projectName = path.basename(folder) || folder;
+    let status = 'ok';
+    let summary = '巡检通过';
+    if (task.kind === 'health_check') {
+      const files = listProjectFilesShallow(folder, 60);
+      const check = await preflight.run({ cwd: folder, files, python: (backend && backend.python) || findPython() });
+      if (check.ok) {
+        status = 'ok';
+        summary = check.checks && check.checks.length
+          ? '体检通过（' + check.checks.map(c => c.name).join('、') + '）'
+          : '项目文件完整，未发现语法或测试问题';
+      } else {
+        status = 'failed';
+        summary = (check.summary || '项目体检未通过').split(/\r?\n/)[0].slice(0, 220);
+      }
+    } else if (task.kind === 'dependency_audit') {
+      const files = listProjectFilesShallow(folder, 120);
+      const notes = [];
+      let warns = 0;
+      const pkgPath = path.join(folder, 'package.json');
+      if (fs.existsSync(pkgPath)) {
+        try {
+          const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+          const depCount = Object.keys(pkg.dependencies || {}).length + Object.keys(pkg.devDependencies || {}).length;
+          const hasLock = fs.existsSync(path.join(folder, 'package-lock.json'))
+            || fs.existsSync(path.join(folder, 'pnpm-lock.yaml'))
+            || fs.existsSync(path.join(folder, 'yarn.lock'));
+          notes.push(`Node 依赖 ${depCount} 项${hasLock ? '（已锁定版本）' : '（缺少 lockfile）'}`);
+          if (depCount > 0 && !hasLock) warns++;
+        } catch {
+          notes.push('package.json 解析失败');
+          warns++;
+        }
+      }
+      if (fs.existsSync(path.join(folder, 'requirements.txt')) || fs.existsSync(path.join(folder, 'pyproject.toml'))) {
+        notes.push('检测到 Python 依赖清单');
+      }
+      notes.push(`扫描 ${files.length} 个源码文件`);
+      status = warns > 0 ? 'warn' : 'ok';
+      summary = notes.join('；');
+    } else if (task.kind === 'coordinator_prompt') {
+      const { overview } = await projectOverview(folder);
+      const pState = projectStore ? projectStore.get(folder) : null;
+      const job = coordinator.pickCoordinatorJob(agents(), pState && pState.coordinatorModel, settings.roles.plan);
+      if (job) {
+        const prompt = [
+          `你是项目「${projectName}」的定时巡检助手，只读不修改文件。请用 2-3 句大白话给出简报。`,
+          `当前进度：共 ${overview.total} 条需求，${overview.running.length} 条运行中，${overview.attentionCount} 条待确认。`,
+          '本次定时巡检要求：' + task.prompt,
+        ].join('\n\n');
+        const res = await runAI(job.provider, prompt, { mode: 'plan', model: job.model, secret: secretOf(job.provider), timeout: 60 * 1000 });
+        summary = String(res && res.tail || '').trim().split(/\r?\n/).slice(0, 3).join(' ').slice(0, 240) || '定时巡检已完成';
+      } else {
+        summary = `离线简报：共 ${overview.total} 条需求，${overview.running.length} 条进行中，${overview.attentionCount} 条等你确认。`;
+      }
+    }
+    if (projectStore) {
+      const tag = status === 'ok' ? '正常' : status === 'warn' ? '需留意' : '发现问题';
+      projectStore.appendMessage(folder, {
+        role: 'report',
+        kind: 'schedule',
+        text: `定时巡检「${task.name}」[${tag}]：${summary}`,
+      });
+      send('coordinator:changed', { folder });
+      tellPhone('coordinator', null);
+    }
+    const muted = projectStore && projectStore.get(folder).pacing.notifyMode === 'quiet';
+    if ((status === 'failed' || status === 'warn') && !muted && notifier) {
+      notifier.tell('schedule_alert', { folder, name: task.name, reason: summary });
+    }
+    return { status, summary };
+  }
+  if (schedules) schedules.executor = runScheduledTask;
+
+  handle('schedule:list', () => {
+    const project = projectInfo();
+    return project && schedules ? schedules.list(project.folder) : [];
+  });
+
+  handle('schedule:add', task => {
+    const project = projectInfo();
+    if (!project) throw new Error('请先选择一个项目文件夹');
+    try { schedules.add(project.folder, task || {}); } catch (e) {
+      if (e instanceof ScheduleError) throw new Error(e.message);
+      throw e;
+    }
+    return schedules.list(project.folder);
+  });
+
+  handle('schedule:toggle', (id, enabled) => {
+    const project = projectInfo();
+    if (!project) throw new Error('请先选择一个项目文件夹');
+    try { schedules.toggle(project.folder, id, enabled); } catch (e) {
+      if (e instanceof ScheduleError) throw new Error(e.message);
+      throw e;
+    }
+    return schedules.list(project.folder);
+  });
+
+  handle('schedule:remove', id => {
+    const project = projectInfo();
+    if (!project) throw new Error('请先选择一个项目文件夹');
+    try { schedules.remove(project.folder, id); } catch (e) {
+      if (e instanceof ScheduleError) throw new Error(e.message);
+      throw e;
+    }
+    return schedules.list(project.folder);
+  });
+
+  handle('schedule:run', async id => {
+    const project = projectInfo();
+    if (!project) throw new Error('请先选择一个项目文件夹');
+    try {
+      const res = await schedules.runNow(project.folder, id);
+      return { ...res, tasks: schedules.list(project.folder) };
+    } catch (e) {
+      if (e instanceof ScheduleError) throw new Error(e.message);
+      throw e;
+    }
+  });
+
+  // ---- Phase 3 (#18): Lazy-Attach Companion Directories (chosen via native picker only, staged read-only on match) ----
+  handle('lazyref:list', () => {
+    const project = projectInfo();
+    return project && lazyRefs ? lazyRefs.list(project.folder) : [];
+  });
+
+  handle('lazyref:pick', async (opts = {}) => {
+    const project = projectInfo();
+    if (!project) throw new Error('请先选择一个项目文件夹');
+    const picked = await dialog.showOpenDialog(window, {
+      title: '选择按需挂载的只读关联目录',
+      properties: ['openDirectory'],
+    });
+    if (picked.canceled || !picked.filePaths.length) {
+      return { canceled: true, items: lazyRefs.list(project.folder) };
+    }
+    try {
+      lazyRefs.add(project.folder, {
+        folder: picked.filePaths[0],
+        keywords: opts && opts.keywords ? opts.keywords : '',
+        note: opts && opts.note ? opts.note : '',
+      });
+    } catch (e) {
+      if (e instanceof LazyRefError) throw new Error(e.message);
+      throw e;
+    }
+    return { canceled: false, items: lazyRefs.list(project.folder) };
+  });
+
+  handle('lazyref:remove', id => {
+    const project = projectInfo();
+    if (!project) throw new Error('请先选择一个项目文件夹');
+    try { lazyRefs.remove(project.folder, id); } catch (e) {
+      if (e instanceof LazyRefError) throw new Error(e.message);
+      throw e;
+    }
+    return lazyRefs.list(project.folder);
   });
 }
 
@@ -2443,6 +2699,11 @@ app.whenReady().then(() => {
   habitStore = new habits.HabitStore(path.join(app.getPath('userData'), 'habits.json'));
   memory = new Memory(path.join(app.getPath('userData'), 'memory.json'));
   projectStore = new ProjectStore(path.join(app.getPath('userData'), 'projects-coord.json'));
+  sideChat = new SideChatStore(path.join(app.getPath('userData'), 'side-chat.json'));
+  lazyRefs = new LazyRefStore(path.join(app.getPath('userData'), 'lazy-refs.json'));
+  schedules = new ScheduleStore(path.join(app.getPath('userData'), 'schedules.json'), {
+    onChanged: folder => send('schedules:changed', { folder }),
+  });
   quotaStarts = { file: path.join(app.getPath('userData'), 'quota-start.json'), data: {} };
   try { quotaStarts.data = JSON.parse(fs.readFileSync(quotaStarts.file, 'utf8')) || {}; } catch { quotaStarts.data = {}; }
   launches = new launch.Launches({
@@ -2486,6 +2747,7 @@ app.whenReady().then(() => {
       webCheck: (folder, touched) => artifacts.capture(request, module, folder, touched, { commit }),
     }),
     stageRefs: (request, cwd) => attachments.stageInto(request, cwd),
+    stageLazyRefs: (folder, query, cwd) => lazyRefs ? lazyRefs.stageMatched(folder, query, cwd) : '',
     placeReviewPreview: (request, module, snapshotDir) => artifacts.placeForReview(request, module, snapshotDir),
     gotchasFor: folder => memory.listGotchas(folder).slice(0, 4).map(g => g.text),   // the newest few, so prompts stay short
     // A project gotcha is learned only from a problem that came back in two rounds and was then fixed and passed: a one-off remark
@@ -2542,6 +2804,7 @@ app.whenReady().then(() => {
     },
   });
   registerActions();
+  schedules.start();
   createWindow();
   resumeWork();
 });
@@ -2552,6 +2815,7 @@ app.on('before-quit', event => {
   for (const key of [...progressPending.keys()]) clearProgress(key);
   for (const controller of planning.values()) controller.abort();
   for (const controller of arenaControllers.values()) controller.abort();
+  if (schedules) schedules.stop();
   if (terminals) terminals.closeAll();
   if (launches) launches.stopAll();
   if (previewLaunches) previewLaunches.stopAll();

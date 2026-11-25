@@ -485,6 +485,26 @@ class PhoneLink {
         if (!b.passed && !(reason && reason.trim())) throw new PhoneLinkError(400, '请说一句哪里不对');
         return workView(await a.decide(request(), index('module'), index('criterion'), b.passed, reason));
       }
+      case 'coordinator': {
+        if (typeof a.coordinatorState !== 'function') return { mode: 'simple', goal: '', messages: [], attentionCount: 0 };
+        return coordinatorView(await a.coordinatorState(await folderOf()));
+      }
+      case 'coordinator-send': {
+        if (typeof a.sendCoordinator !== 'function') throw new PhoneLinkError(404, '这台电脑暂不支持手机发给项目总管');
+        const text = typeof b.text === 'string' ? b.text.trim() : '';
+        if (!text) throw new PhoneLinkError(400, '请先写下想对项目总管说的话');
+        if (text.length > MAX_TEXT) throw new PhoneLinkError(400, '内容太长了（最多 ' + MAX_TEXT + ' 个字），请分几次发');
+        const draft = typeof b.draft === 'string' && /^[A-Za-z0-9_-]{8,40}$/.test(b.draft) ? b.draft : null;
+        if (draft && this.submitted.has('coord:' + draft)) return this.submitted.get('coord:' + draft);
+        const res = await a.sendCoordinator(text, await folderOf());
+        const view = coordinatorView(res && res.hub ? res.hub : res);
+        if (draft) {
+          this.submitted.set('coord:' + draft, view);
+          if (this.submitted.size > 200) this.submitted.delete(this.submitted.keys().next().value);
+        }
+        this.notify('coordinator', null);
+        return view;
+      }
       case 'retry':
         return workView(await a.retry(request(), index('module'), typeof b.note === 'string' ? b.note.slice(0, 1000) : ''));
       default:
@@ -493,4 +513,22 @@ class PhoneLink {
   }
 }
 
-module.exports = { PhoneLink, PhoneLinkError, SCOPES, qrSvg, isLocalAddress, isAddressHost, isTailnetAddress, tailnetAddress, lanAddress, requestView, outlineView, workView, PAIR_MINUTES };
+// Slim coordinator view for the phone: never includes any local file path or API key.
+function coordinatorView(hub) {
+  if (!hub || typeof hub !== 'object') return { mode: 'simple', goal: '', attentionCount: 0, messages: [] };
+  const msgs = (Array.isArray(hub.messages) ? hub.messages : []).slice(-15).map(m => ({
+    id: String(m.id || ''),
+    role: ['user', 'coordinator', 'report'].includes(m.role) ? m.role : 'coordinator',
+    text: String(m.text || '').slice(0, 1000),
+    at: Number(m.at) || 0,
+    requestId: m.requestId ? String(m.requestId) : null,
+  }));
+  return {
+    mode: hub.mode === 'project' ? 'project' : 'simple',
+    goal: hub.brief && typeof hub.brief.goal === 'string' ? hub.brief.goal.slice(0, 200) : '',
+    attentionCount: hub.overview && Number.isInteger(hub.overview.attentionCount) ? hub.overview.attentionCount : 0,
+    messages: msgs,
+  };
+}
+
+module.exports = { PhoneLink, PhoneLinkError, SCOPES, qrSvg, isLocalAddress, isAddressHost, isTailnetAddress, tailnetAddress, lanAddress, requestView, outlineView, workView, coordinatorView, PAIR_MINUTES };

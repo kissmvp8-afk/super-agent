@@ -18,6 +18,8 @@
   let projects = store.get('projects', []);         // [{ id, name, current, total, done, waiting, working }]
   let viewing = null;                             // the project whose requests are shown (its id), null on the project list
   let requests = [];
+  let homeMode = 'requests';                      // 'requests' | 'coordinator' (#26)
+  let coordinator = null;                         // { mode, goal, attentionCount, messages }
   let seenAt = store.get('seenAt', null);
   let open = null;                                // the request shown in the detail page
   const known = new Set(requests.map(r => r.id));
@@ -102,13 +104,21 @@
   async function refresh() {
     const at = viewing;
     try {
-      const [s, list] = await Promise.all([api('state'), at ? api('requests', { project: at }) : api('projects')]);
+      const [s, list, coord] = await Promise.all([
+        api('state'),
+        at ? api('requests', { project: at }) : api('projects'),
+        at ? api('coordinator', { project: at }).catch(() => null) : Promise.resolve(null),
+      ]);
       state = s;
       seenAt = Date.now();
       store.set('state', state);
       store.set('seenAt', seenAt);
       if (!at) { projects = list; store.set('projects', projects); }
-      else if (viewing === at) { requests = list; store.set('requests.' + at, requests); }
+      else if (viewing === at) {
+        requests = list;
+        store.set('requests.' + at, requests);
+        if (coord) { coordinator = coord; store.set('coord.' + at, coord); }
+      }
     } catch (error) {
       if (!(error instanceof Away)) toast(error.message);
       if (at && /找不到/.test(error.message)) return leaveProject();
@@ -136,9 +146,21 @@
     if (b) enterProject(b.dataset.project);
   });
 
+  function setHomeMode(mode) {
+    homeMode = mode === 'coordinator' ? 'coordinator' : 'requests';
+    const isCoord = homeMode === 'coordinator';
+    if ($('mode-req')) { $('mode-req').classList.toggle('on', !isCoord); $('mode-req').setAttribute('aria-selected', String(!isCoord)); }
+    if ($('mode-coord')) { $('mode-coord').classList.toggle('on', isCoord); $('mode-coord').setAttribute('aria-selected', String(isCoord)); }
+    $('ask').placeholder = isCoord ? '跟项目总管说一句，比如：接下来先做什么？' : '想做点什么？用大白话说就行';
+    drawHome();
+  }
+  if ($('mode-req')) $('mode-req').addEventListener('click', () => setHomeMode('requests'));
+  if ($('mode-coord')) $('mode-coord').addEventListener('click', () => setHomeMode('coordinator'));
+
   function enterProject(id) {
     viewing = id;
     requests = store.get('requests.' + id, []);
+    coordinator = store.get('coord.' + id, null);
     for (const r of requests) known.add(r.id);
     homeFirst = true;
     show('home', 'forward');
@@ -151,6 +173,11 @@
     if (!viewing) return;
     viewing = null;
     requests = [];
+    coordinator = null;
+    homeMode = 'requests';
+    if ($('mode-req')) { $('mode-req').classList.add('on'); $('mode-req').setAttribute('aria-selected', 'true'); }
+    if ($('mode-coord')) { $('mode-coord').classList.remove('on'); $('mode-coord').setAttribute('aria-selected', 'false'); }
+    $('ask').placeholder = '想做点什么？用大白话说就行';
     if (overviewOpen) { overviewOpen = false; $('overview').classList.remove('open'); $('overview').setAttribute('aria-hidden', 'true'); }
     show('projects', 'back');
     drawProjects();
@@ -173,8 +200,34 @@
   function drawHome() {
     const p = projects.find(x => x.id === viewing);
     $('project').textContent = p ? p.name : state && state.projectId === viewing && state.project ? state.project : '项目';
-    const queued = store.get('queue', []).filter(q => q.project === viewing);
+    const isCoord = homeMode === 'coordinator';
+    const allQueued = store.get('queue', []).filter(q => q.project === viewing);
+    const queued = allQueued.filter(q => (q.target === 'coordinator') === isCoord);
     const atBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 120;
+    $('list').hidden = isCoord;
+    if ($('coord-list')) $('coord-list').hidden = !isCoord;
+    if (isCoord && $('coord-list')) {
+      const msgs = (coordinator && Array.isArray(coordinator.messages) ? coordinator.messages : []);
+      const before = $('coord-list').children.length;
+      const html = (coordinator && coordinator.goal ? '<div class="event">长期目标：' + esc(coordinator.goal) + '</div>' : '')
+        + msgs.map(m => {
+          if (m.role === 'user') return '<div class="turn" data-id="' + esc(m.id) + '"><div class="me">' + esc(m.text) + '</div></div>';
+          const who = m.role === 'report' ? '进度汇报' : '项目总管';
+          return '<div class="turn" data-id="' + esc(m.id) + '"><div class="coord-card"><div class="coord-who">' + esc(who) + '</div><div>' + esc(m.text) + '</div></div></div>';
+        }).join('')
+        + queued.map(q => '<div class="turn" data-id="' + esc(q.draft) + '"><div class="me">' + esc(q.text) + '</div><div class="event">等电脑上线后发给项目总管</div></div>').join('');
+      paint($('coord-list'), html);
+      $('empty').hidden = Boolean(msgs.length || queued.length || (coordinator && coordinator.goal));
+      $('empty').textContent = '跟项目总管随便聊两句，比如询问进展、安排下一步，或直接派活。';
+      $('queued').hidden = !queued.length;
+      $('queued').textContent = queued.length ? queued.length + ' 条总管消息等电脑上线后自动发送' : '';
+      if (homeFirst || (atBottom && $('coord-list').children.length > before)) {
+        homeFirst = false;
+        requestAnimationFrame(() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' }));
+      }
+      drawOverview();
+      return;
+    }
     const before = $('list').children.length;
     paint($('list'), requests.slice().reverse().map(r => '<div class="turn" data-id="' + esc(r.id) + '"><div class="me">' + esc(r.text) + '</div>'
         + '<button class="card tcard" type="button" data-open="' + esc(r.id) + '">'
@@ -184,6 +237,7 @@
       + queued.map(q => '<div class="turn" data-id="' + esc(q.draft) + '"><div class="me">' + esc(q.text) + '</div><div class="event">等电脑上线后发送</div></div>').join(''));
     for (const r of requests) known.add(r.id);
     $('empty').hidden = Boolean(requests.length || queued.length);
+    $('empty').textContent = '还没有需求。在下面用大白话写一句你想做的事，每条需求会有自己的讨论串。';
     $('queued').hidden = !queued.length;
     $('queued').textContent = queued.length ? queued.length + ' 条需求等电脑上线后自动发送' : '';
     if (homeFirst || (atBottom && $('list').children.length > before)) {
@@ -222,13 +276,30 @@
     event.preventDefault();
     const text = ask.value.trim();
     if (!text) return;
-    const draft = { draft: 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8), text, project: viewing };
+    const isCoord = homeMode === 'coordinator';
+    const draft = {
+      draft: 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
+      text,
+      project: viewing,
+      ...(isCoord ? { target: 'coordinator' } : {}),
+    };
     ask.value = '';
     ask.dispatchEvent(new Event('input'));
     try {
-      await api('submit', draft);
-      toast('记下了，电脑会开始规划');
-      refresh();
+      if (isCoord) {
+        const res = await api('coordinator-send', draft);
+        if (res && typeof res === 'object') {
+          coordinator = res;
+          if (viewing) store.set('coord.' + viewing, res);
+        }
+        toast('已发给项目总管');
+        drawHome();
+        refresh();
+      } else {
+        await api('submit', draft);
+        toast('记下了，电脑会开始规划');
+        refresh();
+      }
     } catch (error) {
       if (error instanceof Away) {
         store.set('queue', [...store.get('queue', []), draft]);
@@ -248,7 +319,9 @@
     sending = true;
     try {
       for (let queue = store.get('queue', []); queue.length; queue = store.get('queue', [])) {
-        await api('submit', queue[0]);   // the same draft id is safe to send again: the computer keeps it once
+        const item = queue[0];
+        if (item && item.target === 'coordinator') await api('coordinator-send', item);
+        else await api('submit', item);   // the same draft id is safe to send again: the computer keeps it once
         store.set('queue', store.get('queue', []).slice(1));
       }
     } catch (error) {

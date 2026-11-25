@@ -46,6 +46,9 @@
     projectOverview: $('project-overview'), projectHub: $('project-hub'),
     attentionButton: $('attention-button'), attentionPop: $('attention-pop'), attentionSub: $('attention-sub'), attentionList: $('attention-list'),
     autopilotButton: $('autopilot-button'),
+    sideChatButton: $('side-chat-button'), sideChat: $('side-chat'), sideChatClose: $('side-chat-close'), sideChatClear: $('side-chat-clear'),
+    sideChatStream: $('side-chat-stream'), sideChatError: $('side-chat-error'), sideChatForm: $('side-chat-form'),
+    sideChatInput: $('side-chat-input'), sideChatSend: $('side-chat-send'),
     paletteButton: $('palette-button'), palette: $('palette'), paletteInput: $('palette-input'), paletteClose: $('palette-close'), paletteList: $('palette-list'),
     toast: $('toast'),
   };
@@ -4945,10 +4948,12 @@
   let projectHub = null;
   let overviewBucket = null;   // null = pills only (compact), or 'waiting' | 'review' | 'working' | 'done' | 'archived'
   let hubOpen = false;
-  let hubTab = 'chat';         // 'chat' | 'brief' | 'pacing'
+  let hubTab = 'chat';         // 'chat' | 'brief' | 'pacing' | 'auto'
   let hubBusy = false;
   let hubError = '';
   let hubNote = '';
+  let hubSchedules = [];
+  let hubLazyRefs = [];
 
   function openById(requestId) {
     const found = requestsById.get(requestId);
@@ -4957,14 +4962,25 @@
   }
 
   async function loadProjectHub() {
+    if (ui.sideChatButton) show(ui.sideChatButton, Boolean(state.project));
     if (!state.project || !api.projectHub) {
       projectHub = null;
+      hubSchedules = [];
+      hubLazyRefs = [];
+      if (ui.sideChat) show(ui.sideChat, false);
       renderProjectOverview();
       renderProjectHub();
       return;
     }
     try {
-      projectHub = await api.projectHub();
+      const [hub, scheds, refs] = await Promise.all([
+        api.projectHub(),
+        api.scheduleList ? api.scheduleList().catch(() => []) : Promise.resolve([]),
+        api.lazyRefList ? api.lazyRefList().catch(() => []) : Promise.resolve([]),
+      ]);
+      projectHub = hub;
+      hubSchedules = Array.isArray(scheds) ? scheds : [];
+      hubLazyRefs = Array.isArray(refs) ? refs : [];
       renderProjectOverview();
       renderProjectHub();
     } catch { /* non-blocking */ }
@@ -5167,7 +5183,7 @@
     const titleRow = el('div', 'hub-title-row');
     titleRow.append(el('span', 'hub-title', '项目总管'));
     const tabs = el('div', 'hub-tabs');
-    for (const [id, label] of [['chat', '总管对话'], ['brief', '简报与记忆'], ['pacing', '节奏与模型']]) {
+    for (const [id, label] of [['chat', '总管对话'], ['brief', '简报与记忆'], ['pacing', '节奏与模型'], ['auto', '巡检与关联']]) {
       const t = el('button', 'hub-tab' + (hubTab === id ? ' on' : ''), label);
       t.type = 'button';
       t.dataset.tab = id;
@@ -5307,6 +5323,167 @@
       return;
     }
 
+    if (hubTab === 'auto') {
+      const box = el('div', 'hub-form');
+      // 1. Scheduled routine tasks (#24)
+      box.append(el('div', 'hub-sec-title', '定时例行巡检（静默在后台跑，出问题才提醒）'));
+      const addRow = el('div', 'hub-inline-row');
+      const nameIn = document.createElement('input');
+      nameIn.id = 'sched-name';
+      nameIn.type = 'text';
+      nameIn.maxLength = 60;
+      nameIn.placeholder = '任务名，例如：每日健康体检';
+      const kindSel = document.createElement('select');
+      kindSel.id = 'sched-kind';
+      kindSel.append(
+        new Option('健康体检（语法+测试）', 'health_check'),
+        new Option('结构与依赖巡检', 'dependency_audit'),
+        new Option('总管定期简报', 'coordinator_prompt'),
+      );
+      const cadSel = document.createElement('select');
+      cadSel.id = 'sched-cadence';
+      cadSel.append(
+        new Option('每天', 'daily'),
+        new Option('每 6 小时', '6h'),
+        new Option('每小时', 'hourly'),
+        new Option('每周', 'weekly'),
+        new Option('仅手动', 'manual'),
+      );
+      const promptIn = document.createElement('input');
+      promptIn.id = 'sched-prompt';
+      promptIn.type = 'text';
+      promptIn.maxLength = 500;
+      promptIn.placeholder = '让总管定时检查什么？（仅“总管定期简报”需要填）';
+      promptIn.hidden = true;
+      kindSel.addEventListener('change', () => { promptIn.hidden = kindSel.value !== 'coordinator_prompt'; });
+      const addBtn = button('添加定时任务', 'primary', async () => {
+        hubError = '';
+        hubNote = '';
+        try {
+          hubSchedules = await api.scheduleAdd({
+            name: nameIn.value,
+            kind: kindSel.value,
+            cadence: cadSel.value,
+            prompt: promptIn.value,
+          });
+          hubNote = '定时巡检已建好。';
+          renderProjectHub();
+        } catch (error) { hubError = plainError(error); renderProjectHub(); }
+      });
+      addBtn.id = 'sched-add';
+      addRow.append(nameIn, kindSel, cadSel, addBtn);
+      box.append(addRow, promptIn);
+
+      const schedList = el('div', 'hub-item-list');
+      schedList.id = 'schedule-list';
+      if (!hubSchedules.length) {
+        schedList.append(el('div', 'note', '还没有定时巡检。建议加一个“每天健康体检”，平常不用管，有问题再叫你。'));
+      } else {
+        for (const t of hubSchedules) {
+          const row = el('div', 'hub-item-row');
+          const main = el('div', 'hub-item-main');
+          const top = el('div', 'hub-inline-row');
+          const statusText = t.running ? '运行中…'
+            : t.lastStatus === 'ok' ? '正常'
+            : t.lastStatus === 'warn' ? '需留意'
+            : t.lastStatus === 'failed' ? '发现问题'
+            : '未运行';
+          top.append(
+            el('strong', null, t.name),
+            el('span', 'hub-badge', t.cadenceLabel || t.cadence),
+            el('span', 'hub-badge' + (t.lastStatus ? ' ' + t.lastStatus : ''), statusText),
+            ...(!t.enabled ? [el('span', 'hub-badge', '已暂停')] : []),
+          );
+          main.append(top);
+          if (t.lastSummary) main.append(el('div', 'note', t.lastSummary));
+          const acts = el('div', 'hub-item-actions');
+          acts.append(
+            link(t.running ? '运行中…' : '立即运行', async () => {
+              if (t.running) return;
+              hubError = '';
+              hubNote = '';
+              try {
+                const res = await api.scheduleRun(t.id);
+                hubSchedules = res.tasks || hubSchedules;
+                hubNote = '巡检完成：' + (res.result && res.result.summary || '已记录到总管汇报');
+                await loadProjectHub();
+              } catch (error) { hubError = plainError(error); renderProjectHub(); }
+            }),
+            link(t.enabled ? '暂停' : '启用', async () => {
+              try { hubSchedules = await api.scheduleToggle(t.id, !t.enabled); renderProjectHub(); }
+              catch (error) { hubError = plainError(error); renderProjectHub(); }
+            }),
+            link('删除', async () => {
+              try { hubSchedules = await api.scheduleRemove(t.id); renderProjectHub(); }
+              catch (error) { hubError = plainError(error); renderProjectHub(); }
+            }),
+          );
+          row.append(main, acts);
+          schedList.append(row);
+        }
+      }
+      box.append(schedList);
+
+      // 2. Lazy-attach companion directories (#18)
+      box.append(el('div', 'hub-sec-title', '低频关联目录（按需只读挂载，平时零开销）'));
+      box.append(el('div', 'note', '只有当需求提到目录名或关键词时，才会把该目录的结构与接口文档生成只读摘要，绝不改动原目录。'));
+      const refRow = el('div', 'hub-inline-row');
+      const kwIn = document.createElement('input');
+      kwIn.id = 'lazyref-keywords';
+      kwIn.type = 'text';
+      kwIn.maxLength = 120;
+      kwIn.placeholder = '触发关键词（逗号隔开，如：后端, api, schema）';
+      const noteIn = document.createElement('input');
+      noteIn.id = 'lazyref-note';
+      noteIn.type = 'text';
+      noteIn.maxLength = 120;
+      noteIn.placeholder = '简短说明（可选，如：服务端接口仓库）';
+      const pickBtn = button('＋ 选关联目录…', 'secondary', async () => {
+        hubError = '';
+        hubNote = '';
+        try {
+          const res = await api.lazyRefPick({ keywords: kwIn.value, note: noteIn.value });
+          if (res && !res.canceled) {
+            hubLazyRefs = res.items || [];
+            hubNote = '已关联只读参考目录，匹配关键词时自动按需挂载。';
+            renderProjectHub();
+          }
+        } catch (error) { hubError = plainError(error); renderProjectHub(); }
+      });
+      pickBtn.id = 'lazyref-pick';
+      refRow.append(kwIn, noteIn, pickBtn);
+      box.append(refRow);
+
+      const refList = el('div', 'hub-item-list');
+      refList.id = 'lazy-ref-list';
+      if (!hubLazyRefs.length) {
+        refList.append(el('div', 'note', '还没有关联目录。如果你有配套的后端/设计稿/文档目录，可以点上面按需挂载。'));
+      } else {
+        for (const r of hubLazyRefs) {
+          const row = el('div', 'hub-item-row');
+          const main = el('div', 'hub-item-main');
+          const top = el('div', 'hub-inline-row');
+          top.append(el('strong', null, r.name));
+          for (const k of (r.keywords || [])) top.append(el('span', 'hub-badge', k));
+          if (r.exists === false) top.append(el('span', 'hub-badge failed', '目录不存在'));
+          main.append(top);
+          if (r.note) main.append(el('div', 'note', r.note));
+          const acts = el('div', 'hub-item-actions');
+          acts.append(link('移除', async () => {
+            try { hubLazyRefs = await api.lazyRefRemove(r.id); renderProjectHub(); }
+            catch (error) { hubError = plainError(error); renderProjectHub(); }
+          }));
+          row.append(main, acts);
+          refList.append(row);
+        }
+      }
+      box.append(refList);
+
+      nodes.push(box);
+      ui.projectHub.replaceChildren(...nodes);
+      return;
+    }
+
     // Pacing & decoupled Coordinator model tab
     const box = el('div', 'hub-form');
     const p = projectHub.pacing || {};
@@ -5355,8 +5532,97 @@
     ui.projectHub.replaceChildren(...nodes);
   }
 
+  // ---- Phase 3 (#9): Non-blocking Side Chat drawer ----
+  let sideChatMsgs = [];
+  let sideChatBusy = false;
+
+  function renderSideChat() {
+    if (!ui.sideChatStream) return;
+    if (!sideChatMsgs.length) {
+      ui.sideChatStream.replaceChildren(el('div', 'note', '后台开发照常运行，这里可以随时问架构、代码位置或下一步想法，聊完点「清空」也不留痕迹。'));
+    } else {
+      const items = sideChatMsgs.map(m => {
+        const box = el('div', 'sc-msg ' + (m.role === 'user' ? 'user' : 'assistant'));
+        box.append(el('div', null, m.text));
+        if (m.role !== 'user') {
+          const foot = el('div', 'sc-msg-foot');
+          foot.append(link('转给项目总管', async () => {
+            try {
+              const res = await api.sendCoordinator(m.text.slice(0, 600));
+              projectHub = res.hub;
+              hubOpen = true;
+              hubTab = 'chat';
+              show(ui.sideChat, false);
+              renderProjectHub();
+            } catch (error) {
+              if (ui.sideChatError) ui.sideChatError.textContent = plainError(error);
+            }
+          }));
+          box.append(foot);
+        }
+        return box;
+      });
+      ui.sideChatStream.replaceChildren(...items);
+      ui.sideChatStream.scrollTop = ui.sideChatStream.scrollHeight;
+    }
+    if (ui.sideChatInput) ui.sideChatInput.disabled = sideChatBusy;
+    if (ui.sideChatSend) {
+      ui.sideChatSend.disabled = sideChatBusy;
+      ui.sideChatSend.textContent = sideChatBusy ? '思考中…' : '提问';
+    }
+  }
+
+  async function openSideChat() {
+    if (!ui.sideChat || !state.project) return;
+    show(ui.sideChat, true);
+    if (ui.sideChatError) ui.sideChatError.textContent = '';
+    try {
+      sideChatMsgs = api.sideChatList ? await api.sideChatList() : [];
+    } catch { sideChatMsgs = []; }
+    renderSideChat();
+    if (ui.sideChatInput) ui.sideChatInput.focus();
+  }
+
+  if (ui.sideChatButton) {
+    ui.sideChatButton.addEventListener('click', () => {
+      if (ui.sideChat && !ui.sideChat.hidden) show(ui.sideChat, false);
+      else openSideChat();
+    });
+  }
+  if (ui.sideChatClose) ui.sideChatClose.addEventListener('click', () => show(ui.sideChat, false));
+  if (ui.sideChatClear) {
+    ui.sideChatClear.addEventListener('click', async () => {
+      if (!api.sideChatClear) return;
+      try { sideChatMsgs = await api.sideChatClear(); renderSideChat(); } catch { /* ignore */ }
+    });
+  }
+  if (ui.sideChatForm) {
+    ui.sideChatForm.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (sideChatBusy || !ui.sideChatInput || !api.sideChatSend) return;
+      const text = ui.sideChatInput.value.trim();
+      if (!text) return;
+      ui.sideChatInput.value = '';
+      if (ui.sideChatError) ui.sideChatError.textContent = '';
+      sideChatBusy = true;
+      renderSideChat();
+      try {
+        const res = await api.sideChatSend(text);
+        sideChatMsgs = res && Array.isArray(res.messages) ? res.messages : sideChatMsgs;
+      } catch (error) {
+        if (ui.sideChatError) ui.sideChatError.textContent = plainError(error);
+      } finally {
+        sideChatBusy = false;
+        renderSideChat();
+      }
+    });
+  }
+
   if (api.onCoordinatorChanged) {
     api.onCoordinatorChanged(() => { loadProjectHub(); });
+  }
+  if (api.onSchedulesChanged) {
+    api.onSchedulesChanged(() => { loadProjectHub(); });
   }
 
   refresh().catch(error => { ui.error.textContent = plainError(error); });

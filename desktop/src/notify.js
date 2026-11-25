@@ -26,6 +26,10 @@ function messageFor(kind, info = {}) {
     const reason = info.reason ? '：' + String(info.reason).slice(0, 80) : '';
     return { title: 'Super Agent', body: '开发暂停了' + reason };
   }
+  if (kind === 'schedule_alert') {
+    const reason = info.reason ? '：' + String(info.reason).slice(0, 80) : '';
+    return { title: 'Super Agent', body: '定时巡检' + label + '发现问题' + reason };
+  }
   return null;
 }
 
