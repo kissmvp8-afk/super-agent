@@ -85,7 +85,7 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   sendModuleMessage: (request, module, text, replyTo) => ipcRenderer.invoke('work:message', String(request),
     module === null || module === undefined ? null : (module | 0), String(text),
     replyTo === null || replyTo === undefined ? null : (replyTo | 0)),
-  exportNotes: (request, title) => ipcRenderer.invoke('work:export-notes', String(request), String(title || '')),
+  syncNotes: (request, title, mode) => ipcRenderer.invoke('work:notes', String(request), String(title || ''), String(mode || 'sync')),
   submitFeedback: (request, module, reviewStep, decisions) => ipcRenderer.invoke('work:feedback', request, module, reviewStep, decisions),
   applyWork: request => ipcRenderer.invoke('work:apply', String(request)),
   rollbackWork: (request, backupId) => ipcRenderer.invoke('work:rollback', String(request), String(backupId)),

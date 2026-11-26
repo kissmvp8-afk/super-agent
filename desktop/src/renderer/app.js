@@ -1580,12 +1580,25 @@
       head.append(el('div', 'tag', '模块之间的消息'),
         el('span', 'note', mine.length ? mine.length + ' 条 · 经中台转交，对方正在干活就马上收到' : '经中台转交，对方正在干活就马上收到；你也可以中途给模块留句话'));
       if (current && workState && (workState.modules || []).length) {
-        head.append(link('导出到 Obsidian', async () => {
+        const title = String(current.title || current.text || workState.goal || '').slice(0, 40);
+        const notes = async mode => {
           try {
-            const done = await api.exportNotes(current.id, String(current.title || current.text || workState.goal || '').slice(0, 40));
-            if (done) showToast('已导出 ' + done.count + ' 篇笔记到 ' + done.dir);
+            const done = await api.syncNotes(current.id, title, mode);
+            if (done && done.vault) showToast('已同步 ' + done.count + ' 篇笔记到 ' + done.dir + '，之后每一步做完会自动更新');
+            else if (done) showToast('不再自动同步，已写的笔记都还在');
+            workState = await api.workState(current.id);
+            renderWorkTeam();
           } catch (error) { showToast(plainError(error)); }
-        }));
+        };
+        const syncBox = el('span', 'notes-sync');
+        if (workState.notesVault) {
+          syncBox.title = '同步到 ' + workState.notesVault + '：每一步做完自动更新；你在笔记「我的笔记」里写的不会被覆盖';
+          syncBox.append(el('span', 'notes-on', '● 已同步到 Obsidian'), link('改位置', () => notes('again')), link('停止同步', () => notes('off')));
+        } else {
+          syncBox.append(link('同步到 Obsidian', () => notes('sync')));
+          syncBox.title = '把模块、真实接口、接口约定和消息写成 Obsidian 笔记，之后自动跟着项目更新，方便以后接手维护';
+        }
+        head.append(syncBox);
       }
       box.append(head);
     }

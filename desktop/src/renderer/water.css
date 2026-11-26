@@ -675,6 +675,8 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .talk-count { margin-left: 6px; font-size: 11px; font-weight: 500; color: var(--muted); white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) { .talk-item { animation: none; } }
 .talk-state { display: flex; align-items: center; gap: 8px; }
+.notes-sync { margin-left: auto; display: inline-flex; align-items: baseline; gap: 10px; font-size: var(--fs-xs); }
+.notes-on { color: var(--done-line); }
 .talk-answer, .talk-reply-chip { border: 0; background: none; padding: 0 2px; font: inherit; font-size: 11px; color: var(--accent); cursor: pointer;
   border-radius: 4px; transition: background var(--motion-fast, .15s) var(--ease-flow, ease); }
 .talk-answer { margin-left: auto; opacity: 0; }

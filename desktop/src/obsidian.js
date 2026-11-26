@@ -1,12 +1,25 @@
 'use strict';
-// 导出到 Obsidian: the project's modules, what each really built, the interface agreements and the messages between modules, as
-// plain Markdown notes with [[links]] plus one canvas (项目地图.canvas) that draws the modules and who uses whose interface. Written
-// into a folder the user picks (their Obsidian vault, or any folder: the notes are ordinary Markdown). Only ever writes inside
-// <picked>/Super Agent/<project title>/, and only files it names itself; nothing is read back.
+// 同步到 Obsidian: a project's long-lived maintenance notes. The point is that someone (you in half a year, another person, another
+// AI) can pick the project up and keep it working: what each module is for, where its code is, what it really offers (read from the
+// code), what the modules agreed with each other and why it changed, what was said between them, what is still open.
+//
+// Layout, in the folder the user picked once per project (their vault):
+//   Super Agent/<project>/项目首页.md                 every request synced so far, newest first, with its state
+//   Super Agent/<project>/需求/<request>/总览.md       goal, modules, 接手指南 (how to try, where things are, what is open)
+//                                    /模块/<n name>.md  one per module
+//                                    /接口约定.md       current agreements and every change, with the reason
+//                                    /消息.md           what modules (and you) told each other
+//                                    /项目地图.canvas   modules as cards, "after" and agreements as lines
+// The app keeps the notes up to date while the work goes on (main.js syncs after each step). It owns only the part of a note between
+// the two marks below: whatever the user writes outside them (the 我的笔记 section, links, tags) is kept on every sync. In the canvas
+// it owns only its own cards and lines (ids starting with sa-): cards the user moved keep their place, cards and lines the user added
+// stay. Nothing outside Super Agent/<project>/ is ever written, and nothing is deleted.
 
 const fs = require('node:fs');
 const path = require('node:path');
 
+const START = '<!-- super-agent:start（这一段由 Super Agent 自动更新，请在下面的「我的笔记」里写自己的内容） -->';
+const END = '<!-- super-agent:end -->';
 const STATE = { waiting: '还没开始', reviewing: '写好了，等检查', accepting: '等你验收', done: '已完成', failed: '需要你看一下' };
 
 // A name that is safe as a file name everywhere and inside [[...]] links.
@@ -17,14 +30,31 @@ function noteName(text, fallback = '未命名') {
 
 const moduleNote = m => noteName(`模块 ${m.index + 1} ${m.name}`);
 const quote = text => String(text || '').split('\n').map(l => '> ' + l).join('\n');
-const yaml = text => JSON.stringify(String(text == null ? '' : text));
+const day = at => (at ? new Date(at * 1000).toISOString().slice(0, 16).replace('T', ' ') : '');
+
+// Put `managed` between the marks of the note at `file`, keeping everything the user wrote outside them.
+function merged(file, managed, frontmatter = '') {
+  const block = START + '\n' + managed.trim() + '\n' + END;
+  let old = null;
+  try { old = fs.readFileSync(file, 'utf8'); } catch { /* new note */ }
+  if (old !== null) {
+    const a = old.indexOf('<!-- super-agent:start'), b = old.indexOf(END);
+    if (a >= 0 && b > a) return old.slice(0, a) + block + old.slice(b + END.length);
+    return old.replace(/\s*$/, '\n\n') + block + '\n';   // the user removed the marks: add the app's part at the end, change nothing else
+  }
+  return (frontmatter ? frontmatter + '\n' : '') + block + '\n\n## 我的笔记\n\n';
+}
 
 function moduleText(m, state, byFolder) {
-  const lines = ['---', 'super-agent: module', 'state: ' + yaml(STATE[m.state] || m.state), 'folder: ' + yaml(m.folder || ''),
-    'writer: ' + yaml(m.dispatch && m.dispatch.write ? m.dispatch.write.provider : ''), '---', '', `# ${m.name}`, '', m.what || '', ''];
-  lines.push(`状态：**${STATE[m.state] || m.state}**　·　回到 [[总览]]`, '');
-  const lastWrite = [...(m.steps || [])].reverse().find(s => s.kind === 'write' && s.outcome === 'ok' && !s.role);
-  if (lastWrite && lastWrite.summary) lines.push('## 做了什么', '', quote(lastWrite.summary), '');
+  const lines = [`# ${m.name}`, '', m.what || '', '', `状态：**${STATE[m.state] || m.state}**　·　所属：[[总览]]`, ''];
+  if (m.folder) lines.push(`代码位置：\`modules/${m.folder}/\``, '');
+  const writes = (m.steps || []).filter(s => s.kind === 'write' && s.outcome === 'ok' && !s.role);
+  const last = writes[writes.length - 1];
+  if (last && last.summary) {
+    const [did, how] = String(last.summary).split('\n怎么试：');
+    lines.push('## 做了什么', '', quote(did), '');
+    if (how) lines.push('## 怎么试', '', quote(how), '');
+  }
   if (m.exports && m.exports.length) {
     lines.push('## 真实接口（软件从代码里读出来的）', '');
     for (const e of m.exports) lines.push(`- \`${e.signature || e.name}\` · ${e.kind} · \`${e.file}:${e.line}\``);
@@ -38,7 +68,10 @@ function moduleText(m, state, byFolder) {
   const mine = (state.contracts || []).filter(c => c.owner === m.folder || (c.users || []).includes(m.folder));
   if (mine.length) {
     lines.push('## 接口约定', '');
-    for (const c of mine) lines.push(`- [[接口约定#${noteName(c.name)}|${c.name}]]（${c.owner === m.folder ? '我提供' : '我使用，由 [[' + moduleNote(byFolder[c.owner] || { index: 0, name: c.owner }) + ']] 提供'}）`);
+    for (const c of mine) {
+      const owner = byFolder[c.owner] ? '[[' + moduleNote(byFolder[c.owner]) + ']]' : c.owner;
+      lines.push(`- [[接口约定#${noteName(c.name)}|${c.name}]]（第 ${c.version} 版，${c.owner === m.folder ? '我提供' : '我使用，由 ' + owner + ' 提供'}）`);
+    }
     lines.push('');
   }
   if (m.criteria && m.criteria.length) {
@@ -46,30 +79,50 @@ function moduleText(m, state, byFolder) {
     for (const c of m.criteria) lines.push(`- [${c.result === 'pass' ? 'x' : ' '}] ${c.text}`);
     lines.push('');
   }
+  const open = [...(m.problems || [])];
+  if (m.reason && m.state === 'failed') open.unshift(m.reason);
+  if (open.length) lines.push('## 还没解决的', '', ...open.map(p => '- ' + p), '');
+  const history = writes.map(s => `- ${day(s.finished_at || s.started_at)} 第 ${s.round} 轮 · ${s.provider}${s.model ? '（' + s.model + '）' : ''}`);
+  if (history.length) lines.push('## 开发记录', '', ...history.slice(-15), '');
   const talk = (state.messages || []).filter(x => x.from === m.index || x.to === m.index);
   if (talk.length) {
-    lines.push('## 消息', '');
-    for (const x of talk) lines.push(`- #${x.number} ${x.from_name} → ${x.to_name}${x.reply_to ? `（回复 #${x.reply_to}）` : ''}：${x.text}`);
+    lines.push('## 相关消息', '');
+    for (const x of talk.slice(-20)) lines.push(`- #${x.number} ${x.from_name} → ${x.to_name}${x.reply_to ? `（回复 #${x.reply_to}）` : ''}：${x.text}`);
     lines.push('');
   }
   return lines.join('\n');
 }
 
 function overviewText(title, state) {
-  const lines = ['---', 'super-agent: project', '---', '', `# ${title}`, '', state.goal || '', '', '## 模块', ''];
-  for (const m of state.modules) lines.push(`- [[${moduleNote(m)}]] · ${STATE[m.state] || m.state}`);
-  lines.push('', '另见：[[接口约定]] · [[消息]] · 画布 `项目地图.canvas`', '');
+  const lines = [`# ${title}`, '', state.goal || '', '', '## 模块', ''];
+  for (const m of state.modules) lines.push(`- [[${moduleNote(m)}]] · ${STATE[m.state] || m.state}${m.folder ? ' · `modules/' + m.folder + '/`' : ''}`);
+  lines.push('', '## 接手指南', '');
+  lines.push(state.applied ? `- 做好的东西已经放进项目文件夹（${(state.applied_files || []).length} 个文件）。` : state.finished
+    ? '- 所有模块都已做完，还没放进项目文件夹。' : '- 还在开发中，这些笔记会随着每一步自动更新。');
+  lines.push('- 每个模块的代码在 `modules/<文件夹>/` 里，接入只改根目录入口和 `shared/`；模块笔记里有它的真实接口（带文件和行号）和怎么试。');
+  lines.push('- 模块之间怎么对接见 [[接口约定]]，改约定要由提供方改，并通知用到它的模块；沟通记录见 [[消息]]。');
+  const open = state.modules.filter(m => m.state === 'failed' || (m.problems || []).length || m.state === 'accepting');
+  if (open.length) lines.push('- 还没了结的：' + open.map(m => `[[${moduleNote(m)}]]（${STATE[m.state] || m.state}）`).join('、'));
+  if ((state.tweaks || []).length) {
+    lines.push('', '## 交付以后改过的', '');
+    for (const t of state.tweaks.slice(-20)) lines.push('- ' + (typeof t === 'string' ? t : t.text || JSON.stringify(t)));
+  }
+  lines.push('', '画布：`项目地图.canvas`', '');
   return lines.join('\n');
 }
 
 function contractsText(state, byFolder) {
   const lines = ['# 接口约定', '', '开工前定好的、模块之间怎么对接；只有提供它的模块能改，改了会通知用到它的模块。', ''];
-  if (!(state.contracts || []).length) lines.push('（这个项目没有接口约定）');
+  if (!(state.contracts || []).length) lines.push('（这个需求没有接口约定）');
+  const name = f => (byFolder[f] ? `[[${moduleNote(byFolder[f])}]]` : f);
   for (const c of state.contracts || []) {
-    const name = f => byFolder[f] ? `[[${moduleNote(byFolder[f])}]]` : f;
-    lines.push(`## ${noteName(c.name)}`, '', `第 ${c.version} 版 · ${name(c.owner)} 提供 · ${(c.users || []).map(name).join('、')} 使用`, '',
-      quote(c.text), '');
-    if (c.why) lines.push(`上次改动的原因：${c.why}`, '');
+    lines.push(`## ${noteName(c.name)}`, '', `第 ${c.version} 版 · ${name(c.owner)} 提供 · ${(c.users || []).map(name).join('、')} 使用`, '', quote(c.text), '');
+    const changes = (state.contract_history || []).filter(h => h.name === c.name);
+    if (changes.length) {
+      lines.push('改动记录：', '');
+      for (const h of changes) lines.push(`- ${day(h.at)} 第 ${h.version} 版，${h.by} 改：${h.why || '（没写原因）'}`);
+      lines.push('');
+    }
   }
   return lines.join('\n');
 }
@@ -78,49 +131,106 @@ function messagesText(state) {
   const lines = ['# 消息', '', '模块之间（还有你）通过中台传的话，最新的在最后。', ''];
   if (!(state.messages || []).length) lines.push('（还没有消息）');
   for (const x of state.messages || []) {
-    lines.push(`- #${x.number} **${x.from_name}** → **${x.to_name}**${x.reply_to ? `（回复 #${x.reply_to}）` : ''}：${x.text}${x.read ? '' : '（未读）'}`);
+    lines.push(`- #${x.number} ${day(x.sent_at)} **${x.from_name}** → **${x.to_name}**${x.reply_to ? `（回复 #${x.reply_to}）` : ''}：${x.text}${x.read ? '' : '（未读）'}`);
   }
-  return lines.join('\n') + '\n';
+  return lines.join('\n');
 }
 
-// Obsidian's JSON Canvas: one file node per module (laid out in a grid), edges for "after" (waits for) and agreements (offers to).
-function canvasText(base, state, byFolder) {
-  const nodes = state.modules.map((m, i) => ({ id: 'm' + m.index, type: 'file', file: `${base}/模块/${moduleNote(m)}.md`,
-    x: (i % 3) * 460, y: Math.floor(i / 3) * 340, width: 400, height: 260, color: m.state === 'done' ? '4' : m.state === 'failed' ? '1' : undefined }));
+// Obsidian's JSON Canvas: the app's cards and lines (ids sa-*) are redrawn, a card the user moved keeps its place, the user's own
+// cards and lines stay.
+function canvasText(file, base, state, byFolder) {
+  let old = { nodes: [], edges: [] };
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (parsed && Array.isArray(parsed.nodes) && Array.isArray(parsed.edges)) old = parsed;
+  } catch { /* new canvas, or not one we can read: start over */ }
+  const placed = new Map(old.nodes.filter(n => n && typeof n.id === 'string').map(n => [n.id, n]));
+  const nodes = state.modules.map((m, i) => {
+    const id = 'sa-m' + m.index, was = placed.get(id) || {};
+    const at = k => (Number.isFinite(was[k]) ? was[k] : { x: (i % 3) * 460, y: Math.floor(i / 3) * 340, width: 400, height: 260 }[k]);
+    const node = { id, type: 'file', file: `${base}/模块/${moduleNote(m)}.md`, x: at('x'), y: at('y'), width: at('width'), height: at('height') };
+    if (m.state === 'done') node.color = '4';
+    else if (m.state === 'failed') node.color = '1';
+    return node;
+  });
   const edges = [];
   for (const m of state.modules) {
     for (const name of m.after || []) {
       const from = state.modules.find(x => x.name === name);
-      if (from) edges.push({ id: `a${from.index}-${m.index}`, fromNode: 'm' + from.index, toNode: 'm' + m.index, toEnd: 'arrow', label: '先做' });
+      if (from) edges.push({ id: `sa-a${from.index}-${m.index}`, fromNode: 'sa-m' + from.index, toNode: 'sa-m' + m.index, toEnd: 'arrow', label: '先做' });
     }
   }
   (state.contracts || []).forEach((c, n) => {
     const owner = byFolder[c.owner];
     for (const u of c.users || []) {
-      if (owner && byFolder[u]) edges.push({ id: `c${n}-${byFolder[u].index}`, fromNode: 'm' + owner.index, toNode: 'm' + byFolder[u].index,
+      if (owner && byFolder[u]) edges.push({ id: `sa-c${n}-${byFolder[u].index}`, fromNode: 'sa-m' + owner.index, toNode: 'sa-m' + byFolder[u].index,
         toEnd: 'arrow', color: '5', label: c.name });
     }
   });
-  return JSON.stringify({ nodes, edges }, null, 2) + '\n';
+  const mine = id => typeof id === 'string' && id.startsWith('sa-');
+  const keptNodes = old.nodes.filter(n => n && !mine(n.id));
+  const ids = new Set([...nodes, ...keptNodes].map(n => n.id));
+  const keptEdges = old.edges.filter(e => e && !mine(e.id) && ids.has(e.fromNode) && ids.has(e.toNode));
+  return JSON.stringify({ ...old, nodes: [...nodes, ...keptNodes], edges: [...edges, ...keptEdges] }, null, 2) + '\n';
 }
 
-// Write the notes; returns {dir, files} (files relative to dir).
-function writeNotes(root, { title, state }) {
-  if (typeof root !== 'string' || !path.isAbsolute(root) || !state || !Array.isArray(state.modules)) throw new Error('导出的位置不对');
-  const name = noteName(title, '项目');
-  const base = 'Super Agent/' + name;
-  const dir = path.join(root, 'Super Agent', name);
+// 项目首页: every request synced so far (one line each, newest first), rebuilt from the request folders and their 总览 notes.
+function homeText(projectDir, project) {
+  const dir = path.join(projectDir, '需求');
+  let rows = [];
+  try {
+    rows = fs.readdirSync(dir, { withFileTypes: true }).filter(d => d.isDirectory()).map(d => {
+      const overview = path.join(dir, d.name, '总览.md');
+      let when = 0, line = '';
+      try {
+        when = fs.statSync(overview).mtimeMs;
+        line = (/^synced: "?([^"\n]*)"?$/m.exec(fs.readFileSync(overview, 'utf8')) || [])[1] || '';
+      } catch { /* not ours */ }
+      return { name: d.name, when, line };
+    }).filter(r => r.when);
+  } catch { /* none yet */ }
+  rows.sort((a, b) => b.when - a.when);
+  return [`# ${project}`, '', 'Super Agent 为这个项目做过的需求（最新的在前）。每个需求一个文件夹，进去先看「总览」。', '',
+    ...rows.map(r => `- [[需求/${r.name}/总览|${r.name}]]${r.line ? ' · ' + r.line : ''}`), ''].join('\n');
+}
+
+// Sync one request's notes; returns {dir, files} (files relative to dir).
+function writeNotes(root, { project, title, state, now = Date.now() }) {
+  if (typeof root !== 'string' || !path.isAbsolute(root) || !state || !Array.isArray(state.modules)) throw new Error('同步的位置不对');
+  const projectName = noteName(project, '项目');
+  const name = noteName(title, '需求');
+  const projectDir = path.join(root, 'Super Agent', projectName);
+  const dir = path.join(projectDir, '需求', name);
+  const base = `Super Agent/${projectName}/需求/${name}`;
   const byFolder = Object.fromEntries(state.modules.filter(m => m.folder).map(m => [m.folder, m]));
-  const notes = { '总览.md': overviewText(title || name, state), '接口约定.md': contractsText(state, byFolder), '消息.md': messagesText(state),
-    '项目地图.canvas': canvasText(base, state, byFolder) };
-  for (const m of state.modules) notes['模块/' + moduleNote(m) + '.md'] = moduleText(m, state, byFolder);
-  for (const [rel, text] of Object.entries(notes)) {
-    const target = path.join(dir, ...rel.split('/'));
-    if (!target.startsWith(dir + path.sep)) throw new Error('导出的位置不对');
-    fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.writeFileSync(target, text);
+  const done = state.modules.filter(m => m.state === 'done').length;
+  const progress = state.applied ? '已交付' : state.finished ? '已做完，待放入项目' : `进行中 ${done}/${state.modules.length}`;
+  const front = ['---', 'super-agent: request', 'synced: ' + JSON.stringify(progress + ' · ' + new Date(now).toISOString().slice(0, 16).replace('T', ' ')),
+    'tags: [super-agent]', '---'].join('\n');
+  const notes = { '总览.md': [overviewText(title || name, state), front], '接口约定.md': [contractsText(state, byFolder)],
+    '消息.md': [messagesText(state)] };
+  for (const m of state.modules) {
+    notes['模块/' + moduleNote(m) + '.md'] = [moduleText(m, state, byFolder),
+      ['---', 'super-agent: module', 'folder: ' + JSON.stringify(m.folder || ''), 'tags: [super-agent]', '---'].join('\n')];
   }
-  return { dir, files: Object.keys(notes) };
+  const write = (target, text) => {
+    if (!target.startsWith(projectDir + path.sep)) throw new Error('同步的位置不对');
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    const temp = target + '.super-agent-tmp';
+    fs.writeFileSync(temp, text);
+    fs.renameSync(temp, target);
+  };
+  for (const [rel, [text, frontmatter]] of Object.entries(notes)) {
+    const target = path.join(dir, ...rel.split('/'));
+    let out = merged(target, text, frontmatter);
+    if (rel === '总览.md') out = out.replace(/^synced: .*$/m, front.split('\n')[2]);   // the header line the app owns
+    write(target, out);
+  }
+  const canvas = path.join(dir, '项目地图.canvas');
+  write(canvas, canvasText(canvas, base, state, byFolder));
+  const home = path.join(projectDir, '项目首页.md');
+  write(home, merged(home, homeText(projectDir, projectName), '---\nsuper-agent: project\ntags: [super-agent]\n---'));
+  return { dir, files: [...Object.keys(notes), '项目地图.canvas', '../../项目首页.md'] };
 }
 
-module.exports = { writeNotes, noteName };
+module.exports = { writeNotes, noteName, START, END };

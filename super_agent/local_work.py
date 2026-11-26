@@ -1824,6 +1824,10 @@ class WorkLedger:
             'applied_files': json.loads(plan['applied_files']) if plan['applied_files'] else [],
             'messages': self._messages(request_id, outline),
             'contracts': self._agreements(request_id, outline),
+            'contract_history': [{'name': r['name'], 'version': r['version'], 'text': r['text'], 'why': r['why'],
+                                  'by': outline['modules'][r['changed_by']]['name'], 'at': r['changed_at']}
+                                 for r in self.db.execute('SELECT * FROM work_contracts WHERE request_id=? ORDER BY changed_at, name, version',
+                                                          (request_id,))],
             'tweaks': json.loads(plan['tweaks']),
             'spent': self._spent(request_id),
         }

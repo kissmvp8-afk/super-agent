@@ -762,14 +762,26 @@ read answer
     await replyChip.click();
     await replyChip.waitFor({ state: 'detached' });
     await team.locator('.talk-compose input').fill('');
-    // 导出到 Obsidian: notes and a canvas into the folder the user picks (the folder dialog is the operating system's; the test answers it)
+    // 同步到 Obsidian: the project's maintenance notes go into the folder the user picks once (the folder dialog is the operating
+    // system's; the test answers it); what the user writes under 我的笔记 survives the next sync; 停止同步 leaves the notes there.
     const vault = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-vault-'));
     await app.evaluate(({ dialog }, folder) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] }); }, vault);
-    await talk.getByRole('button', { name: '导出到 Obsidian' }).click();
-    await page.getByText(/^已导出 \d+ 篇笔记到 /).waitFor();
-    const notesDir = path.join(vault, 'Super Agent', fs.readdirSync(path.join(vault, 'Super Agent'))[0]);
+    await talk.getByRole('button', { name: '同步到 Obsidian' }).click();
+    await page.getByText(/^已同步 \d+ 篇笔记到 .*之后每一步做完会自动更新$/).waitFor();
+    await team.getByText('● 已同步到 Obsidian').waitFor();
+    const projectNotes = path.join(vault, 'Super Agent', fs.readdirSync(path.join(vault, 'Super Agent'))[0]);
+    assert.ok(fs.existsSync(path.join(projectNotes, '项目首页.md')));
+    const notesDir = path.join(projectNotes, '需求', fs.readdirSync(path.join(projectNotes, '需求'))[0]);
     assert.ok(fs.existsSync(path.join(notesDir, '总览.md')) && fs.existsSync(path.join(notesDir, '项目地图.canvas')));
     assert.ok(fs.readdirSync(path.join(notesDir, '模块')).length >= 3);
+    const overview = path.join(notesDir, '总览.md');
+    fs.appendFileSync(overview, '我自己记的：月底要对账\n');
+    await team.getByRole('button', { name: '改位置' }).click();   // the same folder again: a second sync
+    await page.getByText(/^已同步 \d+ 篇笔记到 /).nth(0).waitFor();
+    assert.match(fs.readFileSync(overview, 'utf8'), /## 接手指南[\s\S]*## 我的笔记\s+我自己记的：月底要对账/);
+    await team.getByRole('button', { name: '停止同步' }).click();
+    await talk.getByRole('button', { name: '同步到 Obsidian' }).waitFor();
+    assert.ok(fs.existsSync(overview));
     fs.rmSync(vault, { recursive: true, force: true });
     // A message that arrives while the page is open flies along the corridor as a paper plane, from the room that wrote it to the
     // one that gets it; one already seen never flies again on a redraw.
@@ -1123,7 +1135,7 @@ read answer
     assert.deepEqual(locked.api, [
       'addAttachments', 'adoptRole', 'applyWork', 'approveOutline', 'arenaAdopt', 'arenaStart', 'askAssistant', 'autoStartOutline', 'cancelPlanner', 'cancelUpdate', 'checkQuota',
       'chooseProject', 'chooseProviders', 'clearUpdates', 'closeTerminal', 'continueWork', 'decide', 'decideAll', 'detectProviders', 'dismissHabit',
-      'editOutline', 'exportNotes', 'exportRole', 'fastStart', 'forgetGotcha', 'forgetPreference', 'foundProject', 'importTeam', 'input', 'keepRule', 'launchFinished',
+      'editOutline', 'exportRole', 'fastStart', 'forgetGotcha', 'forgetPreference', 'foundProject', 'importTeam', 'input', 'keepRule', 'launchFinished',
       'launchSuggestions', 'liftThrottle', 'listAttachments', 'listFinished', 'listProjects', 'listRequests', 'listUpdates', 'liveQuota',
       'onArenaChanged', 'onCoordinatorChanged', 'onLaunchChanged', 'onNotifyOpen', 'onPermitsChanged', 'onPhoneChanged', 'onPhoneRemote',
       'onPlannerProgress', 'onPreviewChanged', 'onTerminalData', 'onTerminalExit', 'onTerminalProgress', 'onUpdates', 'onWorkClosing', 'onWorkEvent',
@@ -1133,7 +1145,7 @@ read answer
       'rollbackWork', 'runPlanner', 'saveKey', 'saveProjectBrief', 'saveProjectMemory', 'saveProjectPacing', 'saveRole', 'sendCoordinator',
       'sendModuleMessage', 'setConnected', 'setCritics', 'setDeferPerson', 'setHandsOff', 'setPlanRole', 'setRole', 'sharePrepare',
       'shareRolePrepare', 'shareRoleUpload', 'shareUpload', 'startUpdates', 'state', 'status', 'stopAllWork', 'stopLaunch', 'stopWork',
-      'submitFeedback', 'submitRequest', 'switchProject', 'tryFinished', 'tweak', 'viewCode', 'widenRule', 'workState']);
+      'submitFeedback', 'submitRequest', 'switchProject', 'syncNotes', 'tryFinished', 'tweak', 'viewCode', 'widenRule', 'workState']);
     // Module 1 was sent back once for 保存以后没有任何提示 and then passed: a one-off problem is not learned as a project gotcha
     // (only one that came back in two rounds is).
     assert.equal(await page.locator('.gotcha-chip').count(), 0);

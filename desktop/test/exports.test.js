@@ -46,33 +46,55 @@ test('a module is scanned in its own folder, tests and dependencies left out, at
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('导出到 Obsidian writes linked notes and a canvas, only inside Super Agent/<title>/', () => {
+test('同步到 Obsidian keeps maintenance notes up to date, keeps what the user wrote and where they moved cards', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vault-'));
   try {
     const state = {
-      goal: '记账小工具',
+      goal: '记账小工具', finished: false, applied: false,
       modules: [
-        { index: 0, name: '存储', folder: 'store', what: '存账目', state: 'done', after: [], dispatch: { write: { provider: 'claude' } },
-          steps: [{ kind: 'write', outcome: 'ok', role: null, summary: '做好了存储' }], parts: [],
+        { index: 0, name: '存储', folder: 'store', what: '存账目', state: 'done', after: [], problems: [],
+          steps: [{ kind: 'write', outcome: 'ok', role: null, round: 1, provider: 'claude', started_at: 1, summary: '做好了存储\n怎么试：打开看看' }], parts: [],
           exports: [{ kind: 'function', name: 'save', signature: 'save(entry)', file: 'modules/store/store.js', line: 3 }],
           criteria: [{ text: '能存', result: 'pass' }] },
-        { index: 1, name: '页面/首页', folder: 'page', what: '页面', state: 'waiting', after: ['存储'], steps: [], parts: [], exports: [], criteria: [] },
+        { index: 1, name: '页面/首页', folder: 'page', what: '页面', state: 'failed', reason: '按钮点不动', problems: [], after: ['存储'], steps: [],
+          parts: [], exports: [], criteria: [] },
       ],
       contracts: [{ name: '存储接口', owner: 'store', users: ['page'], text: 'save(entry)', version: 2, why: '要记时间' }],
-      messages: [{ number: 1, from: 0, to: 1, from_name: '存储', to_name: '页面/首页', text: '保存要传时间', reply_to: null, read: false }],
+      contract_history: [{ name: '存储接口', version: 2, text: 'save(entry)', why: '要记时间', by: '存储', at: 1800000000 }],
+      messages: [{ number: 1, from: 0, to: 1, from_name: '存储', to_name: '页面/首页', text: '保存要传时间', reply_to: null, read: false, sent_at: 1800000000 }],
     };
-    const out = writeNotes(dir, { title: '记账 ../ 小工具', state });
-    assert.strictEqual(out.dir, path.join(dir, 'Super Agent', '记账 .. 小工具'));
-    assert.deepStrictEqual(out.files.sort(), ['总览.md', '接口约定.md', '模块/模块 1 存储.md', '模块/模块 2 页面 首页.md', '消息.md', '项目地图.canvas'].sort());
-    const store = fs.readFileSync(path.join(out.dir, '模块', '模块 1 存储.md'), 'utf8');
-    assert.match(store, /`save\(entry\)` · function · `modules\/store\/store.js:3`/);
-    assert.match(store, /\[\[接口约定#存储接口\|存储接口\]\]（我提供）/);
-    assert.match(fs.readFileSync(path.join(out.dir, '总览.md'), 'utf8'), /\[\[模块 2 页面 首页\]\]/);
-    assert.match(fs.readFileSync(path.join(out.dir, '接口约定.md'), 'utf8'), /第 2 版 · \[\[模块 1 存储\]\] 提供/);
-    const canvas = JSON.parse(fs.readFileSync(path.join(out.dir, '项目地图.canvas'), 'utf8'));
-    assert.strictEqual(canvas.nodes.length, 2);
-    assert.deepStrictEqual(canvas.edges.map(e => e.label), ['先做', '存储接口']);
+    const out = writeNotes(dir, { project: '我的记账', title: '记账 ../ 小工具', state });
+    assert.strictEqual(out.dir, path.join(dir, 'Super Agent', '我的记账', '需求', '记账 .. 小工具'));
+    const store = path.join(out.dir, '模块', '模块 1 存储.md');
+    const text = fs.readFileSync(store, 'utf8');
+    assert.match(text, /^---\nsuper-agent: module/);
+    assert.match(text, /`save\(entry\)` · function · `modules\/store\/store.js:3`/);
+    assert.match(text, /## 怎么试\n\n> 打开看看/);
+    assert.match(text, /\[\[接口约定#存储接口\|存储接口\]\]（第 2 版，我提供）/);
+    assert.match(fs.readFileSync(path.join(out.dir, '接口约定.md'), 'utf8'), /第 2 版，存储 改：要记时间/);
+    const overview = fs.readFileSync(path.join(out.dir, '总览.md'), 'utf8');
+    assert.match(overview, /还没了结的：\[\[模块 2 页面 首页\]\]（需要你看一下）/);
+    assert.match(overview, /^synced: "进行中 1\/2 · /m);
+    assert.match(fs.readFileSync(path.join(dir, 'Super Agent', '我的记账', '项目首页.md'), 'utf8'), /\[\[需求\/记账 .. 小工具\/总览\|记账 .. 小工具\]\] · 进行中 1\/2/);
+    // the user writes in the note and moves a card, adds their own card; the next sync keeps all of it
+    fs.appendFileSync(store, '我的想法：以后换数据库\n');
+    const canvasFile = path.join(out.dir, '项目地图.canvas');
+    const canvas = JSON.parse(fs.readFileSync(canvasFile, 'utf8'));
+    canvas.nodes[0].x = 999;
+    canvas.nodes.push({ id: 'mine', type: 'text', text: '我的卡片', x: 0, y: 900, width: 200, height: 80 });
+    fs.writeFileSync(canvasFile, JSON.stringify(canvas));
+    state.modules[1].state = 'done';
+    state.modules[1].reason = null;
+    writeNotes(dir, { project: '我的记账', title: '记账 ../ 小工具', state });
+    const again = fs.readFileSync(store, 'utf8');
+    assert.match(again, /## 我的笔记\n\n我的想法：以后换数据库/);
+    assert.strictEqual(again.split('super-agent:start').length, 2, 'one managed part, replaced in place');
+    assert.doesNotMatch(fs.readFileSync(path.join(out.dir, '总览.md'), 'utf8'), /还没了结的/);
+    const redrawn = JSON.parse(fs.readFileSync(canvasFile, 'utf8'));
+    assert.strictEqual(redrawn.nodes.find(n => n.id === 'sa-m0').x, 999);
+    assert.ok(redrawn.nodes.some(n => n.id === 'mine'));
+    assert.deepStrictEqual(redrawn.edges.map(e => e.label), ['先做', '存储接口']);
     assert.strictEqual(noteName(''), '未命名');
-    assert.throws(() => writeNotes('relative', { title: 'x', state }));
+    assert.throws(() => writeNotes('relative', { project: 'x', title: 'x', state }));
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

@@ -1093,6 +1093,7 @@ class AgreementTests(unittest.TestCase):
         state = self.ledger.state('p', now=T0 + 2)
         self.assertEqual([(c['name'], c['version'], c['why']) for c in state['contracts']], [('存储接口', 2, '要记时间')])
         self.assertEqual(state['modules'][1]['exports'], EXPORTS)
+        self.assertEqual([(h['name'], h['version'], h['by'], h['why']) for h in state['contract_history']], [('存储接口', 2, '存储', '要记时间')])
         self.assertEqual([(m['to_name'], m['role'], m['seen']) for m in state['messages']],
                          [('页面', 'write', True), ('页面', 'contract', True), ('报表', 'contract', False)])
         # the page handled the agreement change it saw while it worked, answers the store, and asks to change an agreement it uses

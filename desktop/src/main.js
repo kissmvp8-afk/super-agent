@@ -503,6 +503,29 @@ function secretOf(id) {
   return providers.provider(id).method === 'apikey' ? secrets.get(id) : null;
 }
 
+// 同步到 Obsidian: after the work changed, the project's notes follow (a few seconds later, once for a burst of changes). Only for a
+// project whose vault the user picked, and only while that folder is there (a vault that was moved or deleted is not recreated).
+const notesTitles = new Map();   // request -> the title its notes are under (what the page called it when the user synced)
+const notesTimers = new Map();
+async function syncNotes(folder, request, asked = false) {
+  const vault = settings.notesVault(folder);
+  if (!vault || (!asked && !fs.existsSync(vault))) return null;
+  const state = await requireBackend().request('work.state', { folder, request });
+  if (!state) return null;
+  const title = notesTitles.get(request) || String(state.goal || '需求').slice(0, 40);
+  return obsidian.writeNotes(vault, { project: path.basename(folder), title, state });
+}
+function scheduleNotes(request) {
+  const active = worker && worker.current(request);
+  const folder = active ? active.folder : projectInfo() && projectInfo().folder;
+  if (!folder || !settings.notesVault(folder)) return;
+  clearTimeout(notesTimers.get(request));
+  notesTimers.set(request, setTimeout(() => {
+    notesTimers.delete(request);
+    syncNotes(folder, request).catch(() => {});
+  }, 3000));
+}
+
 function registerActions() {
   handle('app:state', async () => appState());
 
@@ -1041,6 +1064,7 @@ function registerActions() {
     }
     const backupDir = path.join(app.getPath('userData'), 'backups', workKey(request));
     return { ...state, live, others: worker.current().filter(a => a.request !== request).length,
+      notesVault: project ? settings.notesVault(project.folder) : null,
       permit: permit && { id: permit.id, kind: permit.kind, until: permit.until },
       quotaStart: quotaStarts.data[request] ? quotaStarts.data[request].readings : {},
       opener: state.applied && project ? openerOf(project.folder, request, state.applied_files) : null,
@@ -1387,18 +1411,25 @@ function registerActions() {
     return state;
   });
 
-  // 导出到 Obsidian: the modules, what they really built, the agreements and the messages, as Markdown notes and a canvas, into a
-  // folder the user picks (their vault). Writes only <folder>/Super Agent/<title>/.
-  handle('work:export-notes', async (request, title) => {
-    if (typeof request !== 'string' || typeof title !== 'string') throw new Error('refused');
-    const state = await backendCall('work.state', { request });
-    if (!state) throw new Error('这条需求还没有开工');
-    const picked = await dialog.showOpenDialog(window, {
-      title: '导出到 Obsidian：选你的仓库（Vault）文件夹', buttonLabel: '导出到这里', properties: ['openDirectory', 'createDirectory'],
-    });
-    if (picked.canceled || !picked.filePaths.length) return null;
-    const written = obsidian.writeNotes(picked.filePaths[0], { title: title.slice(0, 80) || state.goal, state });
-    return { dir: written.dir, count: written.files.length };
+  // 同步到 Obsidian (obsidian.js): the project's maintenance notes, kept up to date while the work goes on. The first time asks for the
+  // folder (the user's vault) and remembers it for the project; `again` asks again (改位置); `off` stops syncing (the notes stay).
+  handle('work:notes', async (request, title, mode = 'sync') => {
+    if (typeof request !== 'string' || typeof title !== 'string' || !['sync', 'again', 'off'].includes(mode)) throw new Error('refused');
+    const project = projectInfo();
+    if (!project) throw new Error('先选一个项目');
+    if (mode === 'off') { settings.setNotesVault(project.folder, null); return { vault: null }; }
+    let vault = settings.notesVault(project.folder);
+    if (!vault || mode === 'again' || !fs.existsSync(vault)) {
+      const picked = await dialog.showOpenDialog(window, {
+        title: '同步到 Obsidian：选你的仓库（Vault）文件夹', buttonLabel: '同步到这里', properties: ['openDirectory', 'createDirectory'],
+      });
+      if (picked.canceled || !picked.filePaths.length) return null;
+      vault = picked.filePaths[0];
+      settings.setNotesVault(project.folder, vault);
+    }
+    notesTitles.set(request, title.slice(0, 40));
+    const written = await syncNotes(project.folder, request, true);
+    return { vault, dir: written.dir, count: written.files.length };
   });
 
   // ---- 授权记录: what the user approved, the habits the app learned, the red lines, the quota throttle ---------------------------
@@ -2616,6 +2647,7 @@ app.whenReady().then(() => {
       }
     },
     onEvent: (kind, payload) => {
+      if (kind !== 'progress') scheduleNotes(payload.request);
       if (kind === 'progress') {
         sendProgress('work:event', 'work:' + payload.request, { kind, ...payload });
         return;
