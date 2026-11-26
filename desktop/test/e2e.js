@@ -906,7 +906,7 @@ read answer
     const tweakRuns = fs.readFileSync(plannerLog, 'utf8').split('已经交付给用户用了');
     assert.equal(tweakRuns.length, 2, 'one write for the sentence');
     assert.match(tweakRuns[1], /导出的表格再加一列备注/);
-    assert.match(tweakRuns[0].slice(-3000), /这次只做模块 3：导出 Excel/, 'only module 3 was redone');
+    assert.match(tweakRuns[1].split(/^(?:claude|codex) (?:argv|cwd):/m)[0], /这次只做模块 3：导出 Excel/, 'only module 3 was redone');
     await delivered.locator('.delivery-more summary', { hasText: '后来改过 1 次' }).waitFor();
     await page.getByRole('button', { name: '← 返回对话' }).click();
     await page.locator('.message .plan button', { hasText: '已完成，已放进项目 ✓' }).waitFor();
@@ -1158,8 +1158,8 @@ read answer
       'sendCoordinator', 'sendModuleMessage', 'setBudget', 'setConnected', 'setCritics', 'setDeferPerson', 'setDispatchMode', 'setHandsOff', 'setPlanRole', 'setRole',
       'shareLesson', 'sharePrepare', 'shareRolePrepare', 'shareRoleUpload', 'shareUpload', 'startUpdates', 'state', 'status', 'stopAllWork', 'stopLaunch',
       'stopWork', 'submitFeedback', 'submitRequest', 'switchProject', 'syncNotes', 'tryFinished', 'tweak', 'viewCode', 'widenRule',
-      'workState',
-    ]);
+      'workState', 'researchTopic', 'expertOffice',
+    ].sort());
     // Module 1 was sent back once for 保存以后没有任何提示 and then passed: a one-off problem is not learned as a project gotcha
     // (only one that came back in two rounds is).
     assert.equal(await page.locator('.gotcha-chip').count(), 0);

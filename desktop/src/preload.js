@@ -48,9 +48,11 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
     Array.isArray(images) ? images.slice(0, 4).map(i => ({ dataUrl: String(i.dataUrl || ''), name: String(i.name || ''), note: String(i.note || '') })) : null,
     typeof floor === 'string' ? floor : null),
   // the building (floor-actions.js): floors, research floors, training machines
+  researchTopic: (action, input) => ipcRenderer.invoke('floors:topic', action, input),
+  expertOffice: (action, input = {}) => ipcRenderer.invoke('experts:office', action, input),
   listFloors: () => ipcRenderer.invoke('floors:list'),
-  addFloors: items => ipcRenderer.invoke('floors:add', Array.isArray(items) ? items.slice(0, 12).map(i => ({ template: String(i.template || ''),
-    name: i.name ? String(i.name) : undefined, goal: String(i.goal || '') })) : []),
+  addFloors: (items, before = null) => ipcRenderer.invoke('floors:add', Array.isArray(items) ? items.slice(0, 12).map(i => ({ template: String(i.template || ''),
+    name: i.name ? String(i.name) : undefined, goal: String(i.goal || '') })) : [], before),
   activateFloor: id => ipcRenderer.invoke('floors:activate', String(id)),
   removeFloor: id => ipcRenderer.invoke('floors:remove', String(id)),
   renameFloor: (id, patch) => ipcRenderer.invoke('floors:rename', String(id), { name: patch && patch.name !== undefined ? String(patch.name) : undefined,
@@ -70,7 +72,7 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   researchStop: request => ipcRenderer.invoke('research:stop', String(request)),
   researchChoose: (request, pick) => ipcRenderer.invoke('research:choose', String(request), typeof pick === 'number' ? pick | 0
     : { title: String((pick && pick.title) || ''), what: String((pick && pick.what) || '') }),
-  floorDocument: (request, action = 'view') => ipcRenderer.invoke('floors:document', String(request), action),
+  floorDocument: (request, action = 'view', input = null) => ipcRenderer.invoke('floors:document', String(request), action, input),
   researchApproveRun: (request, version) => ipcRenderer.invoke('research:approve-run', String(request), version),
   researchRetry: request => ipcRenderer.invoke('research:retry', String(request)),
   researchEnd: request => ipcRenderer.invoke('research:end', String(request)),
@@ -171,9 +173,9 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   onNotifyOpen: callback => ipcRenderer.on('notify:open', (_event, message) => callback(message)),
   askAssistant: (text, folder, history) => ipcRenderer.invoke('assistant:ask', String(text), typeof folder === 'string' ? folder : null,
     Array.isArray(history) ? history.slice(-10).map(m => ({ role: m && m.role === 'me' ? 'me' : 'ai', text: String((m && m.text) || '').slice(0, 1000), idea: Boolean(m && m.idea) })) : []),
-  foundProject: (seed, repo) => ipcRenderer.invoke('assistant:found', seed && typeof seed === 'object' ? {
+  foundProject: (seed, repo, topic = null) => ipcRenderer.invoke('assistant:found', seed && typeof seed === 'object' ? {
     name: String(seed.name || ''), who: String(seed.who || ''), core: String(seed.core || ''), skip: String(seed.skip || ''), size: String(seed.size || ''),
-    repo: String(seed.repo || '') } : null, typeof repo === 'string' ? repo : null),
+    repo: String(seed.repo || '') } : null, typeof repo === 'string' ? repo : null, topic),
   // 项目放在 GitHub 上 (github.js)
   githubView: () => ipcRenderer.invoke('github:view'),
   githubProject: () => ipcRenderer.invoke('github:project'),

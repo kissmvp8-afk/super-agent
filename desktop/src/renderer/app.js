@@ -412,9 +412,20 @@
     } else {
       const repo = repoRow(m);
       if (repo) card.append(repo);
-      const make = button(founding ? '正在建…' : '建成项目', 'primary small', () => foundSeed(m));
+      if (m.topic) {
+        for (const [i,t] of m.topic.tasks.entries()) card.append(el('p','note',(i+1)+' 楼 · '+t.name+'　'+t.text));
+        card.append(window.FloorsView.paperOptions(m.topic));
+      }
+      const topic = button(m.topic?'返回普通项目':'研究课题','link',async()=>{
+        try {
+          m.topic=m.topic?null:{...await api.researchTopic('preview',{goal:m.seed.core}),chapters:'摘要、引言、相关工作、方法、实验、结论',format:'article'};
+          drawTalk();
+        } catch(err) { showToast(plainError(err)); }
+      });
+      topic.disabled=founding;
+      const make = button(founding ? '正在建…' : m.topic?'确认建课题并开始调研':'建成项目', 'primary small', () => foundSeed(m));
       make.disabled = founding;
-      act.append(make, button('再聊聊', 'secondary small', () => { helperUi.input.focus(); }),
+      act.append(make, topic, button('再聊聊', 'secondary small', () => { helperUi.input.focus(); }),
         el('span', 'seed-note', '建好后，具体怎么做在项目里和你规划'));
     }
     card.append(act);
@@ -516,15 +527,16 @@
     drawTalk();
     try {
       const wantRepo = ghView && ghView.login && m.repo && m.repo.on;
-      const made = await api.foundProject(m.seed, wantRepo ? m.repo.name.replace(/^-+|-+$/g, '') : null);
+      const made = await api.foundProject(m.seed, wantRepo ? m.repo.name.replace(/^-+|-+$/g, '') : null, m.topic ? {format:m.topic.format,chapters:m.topic.chapters.split(/[、,，\n]/)} : null);
       m.founded = { folder: made.folder, request: made.request };
       const where = made.github ? '代码放在 GitHub 的 ' + made.github.owner + '/' + made.github.repo + '（私有）。以后每做好一件事，我会开一个合并请求，你看一眼点「合并」就行。'
         : made.githubError || '';
-      talk.push({ role: 'ai', id: 'a' + Date.now().toString(36), text: '建好了：「' + made.name + '」。' + where + '接下来在项目里和你一起规划怎么做。', links: [], choices: [] });
+      talk.push({ role: 'ai', id: 'a' + Date.now().toString(36), text: '建好了：「' + made.name + '」。' + where + (m.topic?'调研层已经开工，研究和写作会接着做。':'接下来在项目里和你一起规划怎么做。'), links: [], choices: [] });
       founding = false;
       keepTalk();
       drawTalk();
-      await goTo(made.folder, made.request);
+      await goTo(made.folder, m.topic ? null : made.request);
+      if(m.topic) return;
       if (outlineState && outlineState.planner && !outlineState.latest && !outlineState.running && state.providers.some(p => p.chosen && p.ready)) {
         await (state.autopilot ? runAutopilotPlan() : runPlanner('draft'));
       }
@@ -824,6 +836,10 @@
       const planRow = el('div', 'plan');
       const fl = floorOf.get(item.id);
       const rs = fl && fl.template === 'research' && fl.research ? fl.research[item.id] : null;
+      if (fl?.seed === item.id && fl.state === 'shell') {
+        planRow.append(el('span', 'note', '下层交付后自动开始'));
+        li.append(el('div', 'text', item.text), el('div', 'state', fl.name), planRow); return li;
+      }
       if (fl?.template === 'survey' || fl?.template === 'writing') {
         const go = el('button', 'secondary small', '查看' + fl.templateName);
         go.addEventListener('click', () => openOutline(item)); planRow.append(go);
@@ -872,7 +888,9 @@
     if (!floorsView) {
       floorsView = window.FloorsView.mount(slot, {
         onSelect: id => { selectedFloor = id; renderFloors(); messagesSig = null; if (lastItems) renderMessages(floorItems(lastItems)); },
-        onAdd: async items => { await api.addFloors(items); await loadFloors(); },
+        onTopic: async (action, input) => { const result = await api.researchTopic(action, input); if (action === 'confirm') { selectedFloor = result.floors[0]; await loadFloors(); await refresh(); } return result; },
+        onExperts: () => openExperts(),
+        onAdd: async (items, before) => { await api.addFloors(items, before); await loadFloors(); },
         onRemove: async id => { try { await api.removeFloor(id); } catch (error) { ui.error.textContent = plainError(error); } await loadFloors(); },
         onUseRelay: async f => {
           if (!f || !f.relayDraft || !f.relayDraft.prompt) return;
@@ -895,7 +913,7 @@
       floorNote.hidden = true;
       slot.append(floorNote);
     }
-    floorsView.update({ floors: floorsData.floors, templates: floorsData.templates, selected: selectedFloor });
+    floorsView.update({ folder: state.project.folder, floors: floorsData.floors, templates: floorsData.templates, selected: selectedFloor });
     const f = selectedFloor && floorsData.floors.find(x => x.id === selectedFloor);
     const base = ui.input.dataset.base || (ui.input.dataset.base = ui.input.placeholder);
     ui.input.placeholder = f ? '在「' + f.name + '」说说要做什么……' + (f.template === 'research' ? '（比如：让刹车距离小于 0.5 米）' : '') : base;
@@ -920,16 +938,42 @@
     floorNote.hidden = false;
   }
 
-  async function renderDocument(action = 'view') {
+  function openExperts(tab = 'lobby') { return window.ExpertOffice.open(api.expertOffice,tab,()=>loadFloors()); }
+  $('expert-apartment').onclick = () => openExperts('all');
+
+  async function renderDocument(action = 'view', input) {
     const id = documentOpen;
     if (!id) return;
     try {
-      const d = await api.floorDocument(id, action);
+      const d = await api.floorDocument(id, action, input);
       if (documentOpen !== id) return;
       const box = $('document-page');
       box.replaceChildren(button('返回项目', 'link', () => { documentOpen = null; current = null; renderMain(); refresh(); }),
-        el('h2', '', d.goal), el('p', 'muted', d.status === 'done' ? '已完成独立复核' : d.error || (d.step === 'review' ? '另一家 AI 正在复核' : '正在整理资料')));
-      if (d.handoff) box.append(el('div', 'document-text', d.handoff));
+        el('h2', '', d.goal), el('p', 'muted', d.status === 'setup' ? '确认目录后开始分章写作' : d.status === 'queued' ? '等下层交付后自动开工' : d.status === 'done' ? '已完成独立复核' : d.error || (d.step === 'review' ? '另一家 AI 正在复核' : '正在整理资料')));
+      if (d.status === 'setup') {
+        const chapters=el('textarea'); chapters.value=d.paper.chapters.join('\n'); chapters.setAttribute('aria-label','论文章节，每行一章');
+        const format=el('select'); format.setAttribute('aria-label','论文模板');
+        for(const [value,label] of Object.entries({article:'通用论文',ieee:'IEEE 会议',acm:'ACM 会议',markdown:'仅 Markdown'})) format.add(new Option(label,value));
+        format.value=d.paper.format;
+        box.append(chapters,format,button('按这个目录写作','primary',()=>renderDocument('configure',{chapters:chapters.value.split(/\n/),format:format.value})));
+      }
+      if (d.paper) {
+        for (const c of d.paper.sections) {
+          const row=el('details'); row.append(el('summary','',c.title+' · '+(c.reviewer?'已复核':c.body?'待独立复核':'待写作')));
+          if(c.body) row.append(el('p','document-text',c.body.replace(/\{\{(F\d+)\}\}/g,(_,id)=>d.paper.evidence.facts[id]).replace(/\[\[(S\d+)\]\]/g,'[$1]')));
+          if(c.reviewer) row.append(el('small','note',nameOf(c.author)+' 起草 · '+nameOf(c.reviewer)+' 复核'));
+          for(const check of c.sourceChecks||[]) row.append(el('p','note',check.id+' · '+check.evidence));
+          box.append(row);
+        }
+        const bundle=d.paper.bundle;
+        if(bundle) {
+          if(bundle.pdf) box.append(button('预览 PDF','primary',()=>renderDocument('pdf')));
+          box.append(button('打开论文文件','secondary',()=>renderDocument('files')));
+          if(bundle.reason) box.append(el('p','note',bundle.reason),button('重新生成 PDF','link',()=>renderDocument('retry-pdf')));
+        }
+      }
+      for(const advice of d.advice||[]) box.append(el('p','note','交付建议 · '+advice));
+      if (d.handoff && !d.paper) box.append(el('div', 'document-text', d.handoff));
       if (d.reviewer) box.append(el('p', 'note', nameOf(d.author) + ' 起草 · ' + nameOf(d.reviewer) + ' 复核 · ' + d.feedback));
       if (['waiting', 'idle'].includes(d.status)) box.append(button('继续这一步', 'primary', () => renderDocument('start')));
       if (d.status === 'done') box.append(button(d.vault ? '同步到 Obsidian' : '存到我的 Obsidian', 'link', () => renderDocument('sync')));
@@ -3516,7 +3560,7 @@
   let building = null;
   function officeExperts() {
     const outlineRoles = (outlineState && outlineState.latest && outlineState.latest.outline && outlineState.latest.outline.roles) || [];
-    return [...new Set(outlineRoles.map(r => r.name).concat((state.customRoles || []).map(r => r.name)).filter(Boolean))];
+    return [...new Set(outlineRoles.map(r => r.name).concat((floorsData.lobby || [])).filter(Boolean))];
   }
   function officeInfo(f) {
     const lines = [];

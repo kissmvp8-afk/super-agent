@@ -1,0 +1,184 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { FloorStore } = require('../src/floors');
+const { topicPlan, topicManager } = require('../src/research-topic');
+const paper = require('../src/paper');
+const { resolveSources } = require('../src/paper-sources');
+
+function temp(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-topic-test-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+test('one confirmation is replayable after a backend interruption; an inserted floor controls the next handoff', async (t) => {
+  const folder = temp(t),
+    file = path.join(folder, 'floors.json'),
+    calls = [],
+    starts = [];
+  let interrupted = true;
+  const backend = () => ({
+    request: async (method, input) => {
+      if (method === 'request.list') return calls.length ? [{ id: 'first' }] : [];
+      calls.push(input);
+      if (interrupted) {
+        interrupted = false;
+        throw new Error('interrupted');
+      }
+      return ['first', 'second', 'third'].map((id) => ({ id }));
+    },
+  });
+  function reopen() {
+    const floors = new FloorStore(file);
+    const topics = topicManager({
+      floors,
+      backend,
+      startFloor: (_f, fl, item) => starts.push([fl.template, item.id]),
+      notify: () => {},
+    });
+    return { floors, topics };
+  }
+  let { floors, topics } = reopen();
+  const plan = topicPlan('缩短 tita 的刹车距离，并写成论文');
+  await assert.rejects(topics.confirm(folder, plan, paper.options()), /interrupted/);
+  ({ floors, topics } = reopen());
+  await Promise.all([topics.resume(folder), topics.resume(folder)]);
+  assert.equal(calls[0].message_id, calls[1].message_id);
+  assert.equal(calls.length, 2);
+  assert.deepEqual(starts, [['survey', 'first']]);
+  const [survey, research, writing] = floors.list(folder);
+  assert.deepEqual(
+    [survey, research, writing].map((f) => f.requests.length),
+    [1, 1, 1],
+  );
+  const [inserted] = floors.add(folder, [{ template: 'build', goal: '整理评估脚本' }], { before: writing.id });
+  floors.finish(folder, survey.id, { chosen: '方向甲' }, '推荐方向甲');
+  await topics.advance(folder);
+  assert.match(floors.stairs(folder, research.id), /方向甲/);
+  floors.finish(folder, research.id, {}, '实测数据');
+  await topics.advance(folder);
+  assert.equal(floors.floor(folder, inserted).state, 'active');
+  assert.equal(starts.length, 2);
+  floors.remove(folder, writing.id);
+  assert.ok(!floors.list(folder, ['third']).some((f) => f.requests.includes('third')));
+  await assert.rejects(topics.confirm(folder, topicPlan('另一个研究课题'), paper.options()), /空项目/);
+});
+
+test('real source text is required for every citation; only reviewed measured rounds provide paper facts', async (t) => {
+  const folder = temp(t);
+  fs.writeFileSync(path.join(folder, '制动周报.md'), '控制初速度以后再测量制动距离。');
+  const data = paper.evidence(
+    {
+      room: () => [
+        { floor: 's', template: 'survey', package: { sources: ['制动周报', '未找到的出处'] } },
+        { floor: 'r', template: 'research', name: '实测' },
+      ],
+      floor: () => ({ requests: ['lab'] }),
+    },
+    folder,
+    'p',
+    {
+      get: () => ({
+        status: 'done',
+        goal: '制动实验',
+        roadmap: { thresholds: [{ key: 'distance', label: '距离', op: '<=', target: 0.5, unit: '米' }] },
+        rounds: [
+          {
+            step: 'decided',
+            n: 0,
+            verdict: [{}],
+            data: {
+              metrics: { distance: 0.45 },
+              curves: {
+                reward: [
+                  [0, 12],
+                  [10, 23],
+                ],
+              },
+            },
+          },
+          { step: 'stuck', n: 1, expertProblems: ['未复核'], verdict: [{}], data: { metrics: { distance: 99 } } },
+        ],
+      }),
+    },
+  );
+  data.texts = await resolveSources(data, [folder], null);
+  assert.deepEqual(Object.keys(data.texts), ['S1']);
+  assert.equal(data.experiments[0].rounds.length, 1);
+  assert.match(paper.readable('{{F1}}', data), /0\.45米/);
+  for (const text of ['距离为 0.90 米', '距离为零点九厘米', '距离为９９米', '详见 {{F9}}', '见 [[S3]]', '见[额外论文]']) {
+    assert.throws(() => paper.checkBody(text + '。[[S1]]', data));
+  }
+  const body = '按同样的条件评估，{{F1}}。[[S1]]';
+  assert.equal(paper.checkBody(body, data), body);
+  const review = {
+    pass: true,
+    note: '核查原文',
+    sourceChecks: [{ id: 'S1', supported: true, evidence: '控制初速度以后再测量制动距离' }],
+  };
+  assert.equal(paper.checkReview(review, body, data), '');
+  assert.ok(
+    paper.checkReview(
+      { ...review, sourceChecks: [{ id: 'S1', supported: true, evidence: '杜撰的原文证据从未出现在记录中' }] },
+      body,
+      data,
+    ),
+  );
+  assert.ok(paper.checkReview(review, body + '[[S2]]', data));
+  const state = {
+    request: 'paper',
+    folder,
+    goal: 'tita 制动',
+    paper: {
+      format: 'article',
+      evidence: data,
+      sections: [{ title: '实验', body, author: 'one', reviewer: 'two', review: review.note, sourceChecks: review.sourceChecks }],
+    },
+  };
+  const root = path.join(folder, 'private');
+  const missing = async () => {
+    throw Object.assign(new Error(), { code: 'ENOENT' });
+  };
+  const first = await paper.build(root, state, missing);
+  assert.equal(first.pdf, false);
+  assert.match(first.reason, /MacTeX/);
+  const compiled = await paper.build(
+    root,
+    state,
+    async (file, args, opts) => {
+      assert.equal(file, 'xelatex');
+      assert.ok(args.includes('-no-shell-escape'));
+      fs.writeFileSync(path.join(opts.cwd, 'main.pdf'), '%PDF-fake');
+    },
+    true,
+  );
+  assert.ok(compiled.pdf);
+  assert.equal(compiled.revision, first.revision);
+  state.paper.bundle = compiled;
+  const vault = path.join(folder, 'vault');
+  fs.mkdirSync(vault);
+  paper.sync(root, vault, state);
+  const section = path.join(
+    vault,
+    'Super Agent',
+    path.basename(folder),
+    '论文',
+    'paper',
+    compiled.revision,
+    'chapters',
+    '01.tex',
+  );
+  const result = fs.readFileSync(section, 'utf8');
+  assert.match(result, /0\.45/);
+  assert.doesNotMatch(result, /99/);
+  assert.match(result, /includegraphics/);
+  assert.match(result, /\\cite\{S1\}/);
+  state.paper.format = 'markdown';
+  assert.deepEqual(
+    [...paper.filesFor(state).keys()].filter((f) => !/\.(md|svg)$/.test(f)),
+    [],
+  );
+});

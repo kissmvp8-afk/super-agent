@@ -1,0 +1,403 @@
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const { createHash, randomUUID } = require('node:crypto');
+const { noteName, START, END } = require('./obsidian');
+const vaultFiles = require('./vault-files');
+const { lessonText } = require('./share');
+
+const hash = (value) => createHash('sha256').update(String(value)).digest('hex').slice(0, 16);
+const checklist = (level, text, rule) => ({ level, text, rule });
+const SEEDS = [
+  {
+    id: 'survey-sources',
+    name: '调研取证',
+    templates: ['survey'],
+    triggers: [],
+    checks: [checklist('must', '列出至少两个可比较的方案及可核查的出处', 'options')],
+  },
+  {
+    id: 'experiment-rigor',
+    name: '实验严谨性',
+    templates: ['research'],
+    triggers: [],
+    checks: [
+      checklist('must', '指标来自实际完成的评估', 'measured'),
+      checklist('advice', '保留基线或对照组', 'baseline'),
+      checklist('advice', '用多个随机种子复核结论', 'seeds'),
+    ],
+  },
+  {
+    id: 'reward-design',
+    name: '强化学习奖励设计',
+    templates: ['research'],
+    triggers: ['tita', '强化学习', '奖励', 'reward', 'Isaac Lab', 'IsaacLab'],
+    checks: [
+      checklist('must', '提供奖励指标或训练曲线', 'reward'),
+      checklist('advice', '把奖励变化与任务指标一起比较', 'comparison'),
+    ],
+  },
+  {
+    id: 'paper-standards',
+    name: '论文规范',
+    templates: ['writing'],
+    triggers: [],
+    checks: [checklist('must', '结论标明出处，交由另一家 AI 核查', 'sources')],
+  },
+  {
+    id: 'delivery-review',
+    name: '软件验收',
+    templates: ['build'],
+    triggers: [],
+    checks: [checklist('must', '交付先经过模块检查', 'review')],
+  },
+];
+const sections = ['知识', '出场条件', '验收清单', '口味', '履历'];
+const short = (v, max = 400) => {
+  if (typeof v !== 'string' || !v.trim() || v.length > max || /[\r\n\0]/.test(v)) throw new Error('专家卡片的文字为空或过长');
+  return v.trim();
+};
+function profile(v) {
+  const list = (a, f, max = 32) => {
+    if (!Array.isArray(a) || a.length > max) throw new Error('专家卡片的条目不完整');
+    return a.map(f);
+  };
+  const templates = list(
+    v.templates,
+    (t) => {
+      if (!['research', 'writing', 'survey', 'build', 'ops'].includes(t)) throw new Error('专家模板不对');
+      return t;
+    },
+    5,
+  );
+  const checks = list(v.checks, (c) => {
+    if (!['must', 'advice'].includes(c?.level)) throw new Error('请标明必须或建议');
+    const text = short(c.text);
+    // Built-in checks retain a rule only while their criterion still says what that rule measures.
+    const seed = SEEDS.flatMap((x) => x.checks).find((s) => s.text === text);
+    return { level: c.level, text, ...(seed ? { rule: seed.rule } : {}) };
+  });
+  if (!checks.length || !templates.length) throw new Error('专家需要出场模板和至少一条验收标准');
+  return {
+    name: short(v.name, 60),
+    templates,
+    triggers: list(v.triggers || [], (t) => short(t, 100)),
+    checks,
+    knowledge: list(v.knowledge || [], (k) => ({ text: short(k.text), source: short(k.source || '私人经验', 80) }), 96),
+    tastes: list(v.tastes || [], (t) => short(t)),
+    ...(v.origin ? { origin: v.origin } : {}),
+  };
+}
+function lines(text) {
+  return String(text)
+    .split(/\r?\n/)
+    .map((l) => l.match(/^\s*[-*]\s+(.+?)\s*$/)?.[1])
+    .filter(Boolean);
+}
+function measured(rule, d) {
+  switch (rule) {
+    case 'options':
+      return d.options >= 2 && d.sources?.length > 0;
+    case 'measured':
+      return d.measured === true;
+    case 'baseline':
+      return d.baseline === true;
+    case 'seeds':
+      return d.seeds >= 2;
+    case 'reward':
+      return d.reward === true;
+    case 'comparison':
+      return d.metrics >= 2;
+    case 'sources':
+      return d.independent === true && d.sources?.length > 0;
+    case 'review':
+      return d.reviewed === true;
+    default:
+      return null;
+  }
+}
+class Experts {
+  constructor(file, { defaultVault = () => null } = {}) {
+    Object.assign(this, { file, defaultVault });
+    this.data = { profiles: {}, ledger: {}, dismissed: {}, drafts: {}, known: {}, vault: null };
+    try {
+      Object.assign(this.data, JSON.parse(fs.readFileSync(file, 'utf8')));
+    } catch (e) {
+      if (e.code !== 'ENOENT') throw e;
+    }
+  }
+  save() {
+    fs.mkdirSync(path.dirname(this.file), { recursive: true });
+    fs.writeFileSync(this.file + '.tmp', JSON.stringify(this.data), { mode: 0o600 });
+    fs.renameSync(this.file + '.tmp', this.file);
+  }
+  vault() {
+    return this.data.vault || this.defaultVault() || null;
+  }
+  folder(id, name) {
+    return ['Super Agent', '专家公寓', noteName(name).slice(0, 46) + '-' + id];
+  }
+  get(id) {
+    const base = this.data.profiles[id] || SEEDS.find((s) => s.id === id);
+    if (!base) return null;
+    const p = { ...profile(base), id, source: base.source },
+      vault = this.vault();
+    const content = {};
+    if (vault && fs.existsSync(vault))
+      for (const k of sections.slice(0, 4)) {
+        const file = vaultFiles.locate(vault, [...this.folder(id, base.name), k + '.md']);
+        if (!fs.existsSync(file) || this.data.refresh?.[id]) continue;
+        if (fs.statSync(file).size >= 256 * 1024) {
+          p.problem = '「' + p.name + '」的' + k + '笔记过大，请精简后继续';
+          continue;
+        }
+        const source = fs.readFileSync(file, 'utf8');
+        content[k] = lines(source);
+        if (k === '验收清单') {
+          const a = source.indexOf(START),
+            b = source.indexOf(END);
+          const managed = lines(a >= 0 && b > a ? source.slice(a + START.length, b) : source);
+          if (
+            !content[k].some((line) => /^(必须|建议)[：: ]+\S/.test(line)) ||
+            managed.some((line) => !/^(必须|建议)[：: ]+\S/.test(line))
+          ) {
+            p.problem = '「' + p.name + '」的验收清单需要至少一条「必须」或「建议」标准，请在 Obsidian 核对';
+          }
+        }
+      }
+    if (content['出场条件']) {
+      const templates = content['出场条件'].filter((t) => t.startsWith('模板 ')).map((t) => t.slice(3));
+      p.templates = templates;
+      p.triggers = content['出场条件'].filter((t) => !t.startsWith('模板 '));
+    }
+    if (content['验收清单'])
+      p.checks = content['验收清单']
+        .filter((t) => /^(必须|建议)[：: ]+\S/.test(t))
+        .map((t) => {
+          const m = /^(必须|建议)[：: ]+(.+)/.exec(t);
+          return checklist(
+            m[1] === '必须' ? 'must' : 'advice',
+            m[2],
+            SEEDS.flatMap((s) => s.checks).find((c) => c.text === m[2])?.rule,
+          );
+        });
+    if (content['知识'])
+      p.knowledge = content['知识'].map((t) => {
+        const m = /^【([^】]+)】(.*)/.exec(t);
+        return { text: m ? m[2] : t, source: m ? m[1] : '手写知识' };
+      });
+    const ledger = this.data.ledger[id] || {};
+    for (const k of ledger.learned || []) {
+      if (content['知识'] && ledger.exported?.includes(hash(k.text))) continue;
+      if (!p.knowledge.some((x) => x.text === k.text)) p.knowledge.push(k);
+    }
+    if (content['口味']) p.tastes = content['口味'];
+    p.used = Object.keys(ledger.uses || {}).length;
+    p.blocked = Object.keys(ledger.blocks || {}).length;
+    return p;
+  }
+  ids() {
+    return [...new Set([...SEEDS.map((s) => s.id), ...Object.keys(this.data.profiles)])];
+  }
+  match(folder, request, template, goal) {
+    const scope = hash(folder + '\\0' + request),
+      list = [];
+    for (const id of this.ids()) {
+      if (this.data.dismissed[hash(folder)]?.includes(id)) continue;
+      const p = this.get(id);
+      if (
+        !p.templates.includes(template) ||
+        (p.triggers.length && !p.triggers.some((t) => String(goal).toLowerCase().includes(t.toLowerCase())))
+      )
+        continue;
+      const ledger = (this.data.ledger[id] ??= { uses: {}, blocks: {}, learned: [], pending: {} });
+      if (!ledger.uses[scope]) {
+        ledger.uses[scope] = hash(folder);
+        this.save();
+      }
+      list.push(p);
+    }
+    return list;
+  }
+  prompt(folder, req, template, goal) {
+    const list = this.match(folder, req, template, goal);
+    if (!list.length) return '';
+    const problem = list.find((p) => p.problem)?.problem;
+    if (problem) throw new Error(problem);
+    return (
+      '\n大堂专家的开工要求。复核时自定义清单须逐项返回 expertChecks 数组，每项为 {id,pass,note}。' +
+      list
+        .map(
+          (p) =>
+            '\n【' +
+            p.name +
+            '】\n' +
+            p.checks
+              .map((c) => p.id + '.' + hash(c.text) + ' ' + (c.level === 'must' ? '必须' : '建议') + ' ' + c.text)
+              .join('\n') +
+            '\n' +
+            p.knowledge
+              .slice(-6)
+              .map((k) => k.text)
+              .join('\n') +
+            '\n' +
+            p.tastes.slice(-6).join('\n'),
+        )
+        .join('')
+    );
+  }
+  inspect({ folder, request, template, goal, scope, attempt, evidence, checks = [] }) {
+    const problems = [],
+      advice = [];
+    let needsRun = false;
+    for (const p of this.match(folder, request, template, goal)) {
+      if (p.problem) throw new Error(p.problem);
+      const ledger = this.data.ledger[p.id],
+        exercise = hash(folder + '\\0' + request + '\\0' + scope);
+      const pending = ledger.pending[exercise] || [];
+      const suggestions = [];
+      for (const c of p.checks) {
+        const id = p.id + '.' + hash(c.text),
+          reply = Array.isArray(checks) && checks.find((a) => a?.id === id);
+        const result = measured(c.rule, evidence);
+        if (result === true || (result === null && reply?.pass === true && typeof reply.note === 'string' && reply.note.trim()))
+          continue;
+        const why = p.name + ' · ' + c.text;
+        if (c.level === 'advice') {
+          advice.push(why);
+          suggestions.push(why);
+          continue;
+        }
+        problems.push(why);
+        if (['measured', 'baseline', 'seeds', 'reward', 'comparison'].includes(c.rule)) needsRun = true;
+        const incident = hash(exercise + '\\0' + id);
+        ledger.blocks[incident] ??= { attempt };
+        const detail = typeof reply?.note === 'string' ? lessonText(reply.note).slice(0, 160) : '';
+        const lesson = detail ? c.text + '：' + detail : c.text;
+        if (!pending.includes(lesson)) pending.push(lesson);
+      }
+      (ledger.advice ??= {})[exercise] = { folder: hash(folder), notes: suggestions };
+      if (pending.length) ledger.pending[exercise] = pending;
+      if (!problems.some((s) => s.startsWith(p.name + ' · ')) && pending.length) {
+        for (const text of pending) this.learn(p.id, '交付前复查「' + text + '」。这条问题曾在返工后通过验收。');
+        delete ledger.pending[exercise];
+      }
+    }
+    this.save();
+    return { problems, advice, needsRun };
+  }
+  learn(id, text) {
+    const ledger = this.data.ledger[id];
+    if (!ledger) return;
+    const clean = lessonText(text).slice(0, 400);
+    if (clean && !ledger.learned.some((k) => k.text === clean)) {
+      ledger.learned.push({ text: clean, source: '项目验证' });
+      this.save();
+    }
+  }
+  residents(folder) {
+    const key = hash(folder),
+      dismissed = this.data.dismissed[key] || [];
+    return this.ids()
+      .filter((id) => !dismissed.includes(id) && Object.values(this.data.ledger[id]?.uses || {}).includes(key))
+      .map((id) => (this.data.profiles[id] || SEEDS.find((s) => s.id === id)).name);
+  }
+  list(folder) {
+    const cards = this.ids().map((id) => this.get(id));
+    const dismissed = this.data.dismissed[hash(folder)] || [];
+    return {
+      cards: cards.map((p) => ({
+        ...p,
+        advice: [
+          ...new Set(
+            Object.values(this.data.ledger[p.id]?.advice || {})
+              .filter((x) => x.folder === hash(folder))
+              .flatMap((x) => x.notes),
+          ),
+        ],
+        present: !dismissed.includes(p.id) && Object.values(this.data.ledger[p.id]?.uses || {}).includes(hash(folder)),
+        dismissed: dismissed.includes(p.id),
+      })),
+      drafts: Object.entries(this.data.drafts).map(([id, p]) => ({ id, ...p })),
+      vault: this.vault(),
+    };
+  }
+  dismiss(folder, id, restore = false) {
+    if (!this.get(id)) throw new Error('找不到这位专家');
+    const key = hash(folder),
+      set = new Set(this.data.dismissed[key] || []);
+    if (restore) set.delete(id);
+    else set.add(id);
+    this.data.dismissed[key] = [...set];
+    this.save();
+  }
+  propose(v, source, key = randomUUID()) {
+    const draft = profile(v),
+      id = 'x-' + hash(key);
+    if (this.data.profiles[id] || this.data.known[id]) return id;
+    this.data.drafts[id] = { ...draft, source };
+    this.save();
+    return id;
+  }
+  keep(id, yes) {
+    const p = this.data.drafts[id];
+    if (!p) throw new Error('这份专家草稿已处理');
+    if (yes) this.data.profiles[id] = p;
+    this.data.known[id] = true;
+    delete this.data.drafts[id];
+    this.save();
+    return id;
+  }
+  sync(vault) {
+    // Read direct edits from the previously selected vault before switching its location.
+    const profiles = this.ids().map((id) => this.get(id));
+    for (const p of profiles) {
+      const dir = this.folder(p.id, p.name);
+      const learned = p.knowledge.filter((k) => k.source === '项目验证');
+      const stats = ['请过 ' + p.used + ' 次，挡下 ' + p.blocked + ' 个问题。', ...learned.map((k) => '- ' + k.text)].join('\n');
+      const body = [
+        p.knowledge.map((k) => '【' + k.source + '】' + k.text),
+        [...p.templates.map((t) => '模板 ' + t), ...p.triggers],
+        p.checks.map((c) => (c.level === 'must' ? '必须：' : '建议：') + c.text),
+        p.tastes,
+        [],
+      ];
+      for (const [i, k] of sections.entries()) {
+        const parts = [...dir, k + '.md'];
+        if (this.data.refresh?.[p.id] && k !== '履历') {
+          const file = vaultFiles.locate(vault, parts);
+          const old = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+          const a = old.indexOf(START),
+            b = old.indexOf(END);
+          const personal = lines(a < 0 || b < a ? old : old.slice(0, a) + old.slice(b + END.length));
+          const rows = body[i].filter((t) => !personal.includes(t) && !personal.includes(t.replace(/^【[^】]+】/, '')));
+          vaultFiles.write(vault, parts, rows.map((t) => '- ' + t).join('\n'), { managed: true });
+        } else if (k === '知识') {
+          const file = vaultFiles.locate(vault, parts);
+          const written = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+          // Only write learned entries to the managed block; handwritten bullets outside stay where they are.
+          const start = written.indexOf(START),
+            end = written.indexOf(END);
+          const existing = lines(start >= 0 && end > start ? written.slice(start + START.length, end) : '');
+          const added = body[i].filter(
+            (line) => !lines(written).some((v) => v === line || v === line.replace(/^【[^】]+】/, '')),
+          );
+          vaultFiles.write(vault, parts, [...existing, ...added].map((v) => '- ' + v).join('\n'), { managed: true });
+        } else
+          vaultFiles.write(vault, parts, k === '履历' ? stats : body[i].map((v) => '- ' + v).join('\n'), {
+            managed: true,
+            onlyMissing: k !== '履历',
+          });
+      }
+      const ledger = this.data.ledger[p.id];
+      if (ledger) {
+        ledger.learned = ledger.learned.filter((k) => p.knowledge.some((row) => row.text === k.text));
+        ledger.exported = ledger.learned.map((k) => hash(k.text));
+      }
+    }
+    this.data.vault = vault;
+    this.data.refresh = {};
+    this.save();
+  }
+}
+module.exports = { Experts, SEEDS, profile, hash };

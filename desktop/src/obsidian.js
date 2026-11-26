@@ -365,4 +365,4 @@ function readLessons(root, project) {
   return lessons;
 }
 
-module.exports = { lessonDir, writeLesson, readLessons, writeNotes, writeExperiment, writePackage, writeBoard, noteName, START, END };
+module.exports = { merged, lessonDir, writeLesson, readLessons, writeNotes, writeExperiment, writePackage, writeBoard, noteName, START, END };

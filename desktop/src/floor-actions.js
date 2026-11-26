@@ -22,6 +22,10 @@ const { Workspace } = require('./workspace');
 const obsidian = require('./obsidian');
 const { Documents, isDocument } = require('./documents');
 const floorMail = require('./floor-mail');
+const { topicPlan, topicManager } = require('./research-topic');
+const paper = require('./paper');
+const { Experts } = require('./experts');
+const { expertActions } = require('./expert-actions');
 
 const RESEARCHY = /训练|实验|调参|超参|奖励函数|奖励曲线|reward|收敛|强化学习|\bRL\b|仿真|isaac|\bppo\b|消融|ablation|sim2real|策略网络/i;
 const looksLikeResearch = text => RESEARCHY.test(String(text || ''));
@@ -31,7 +35,7 @@ function plain(error) {
   return error;
 }
 
-function register({ handle, dataDir, projectInfo, backend, settings, runAI, secretOf, agents, critic, send, notify, budget, planRequest = () => {}, briefFor = () => '', chooseVault, onBusy = () => {} }) {
+function register({ handle, dataDir, projectInfo, backend, settings, runAI, secretOf, agents, critic, send, notify, budget, planRequest = () => {}, briefFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {} }) {
   const floors = new FloorStore(path.join(dataDir, 'floors.json'));
   const machineStore = new MachineStore(path.join(dataDir, 'machines.json'));
   const machines = new Machines();
@@ -65,8 +69,41 @@ function register({ handle, dataDir, projectInfo, backend, settings, runAI, secr
     }, 15000));
   }
 
+  const topics = topicManager({ floors, backend, startFloor, notify: folder => send('floors:changed', { folder }) });
+  const experts = new Experts(path.join(dataDir,'experts.json'), {defaultVault:() => (settings.projects || []).map(vaultOf).find(Boolean) || null});
+  const paperRoot = path.join(dataDir,'papers');
+  const identity = (folder,req,goal) => {
+    const f=floors.floorOf(folder,req);
+    return { template:f?.template || 'build', goal:[f?.goal,goal].filter(Boolean).join(' ') };
+  };
+  const office=expertActions({experts, services:expertServices, runAI, who, secretOf, notify});
   const manager = {
-    context: (folder, req) => floorMail.instructions(floors, folder, req),
+    context: (folder, req, goal='') => {
+      const type=identity(folder,req,goal);
+      return floorMail.instructions(floors, folder, req)+experts.prompt(folder,req,type.template,type.goal)
+        +'\n首次需要陌生领域知识时，可随汇报附 expertCandidate:{name,url}，url 填对应工具的官方文档。';
+    },
+    inspect: (folder,request,scope,attempt,evidence,checks,goal='') => experts.inspect({folder,request,...identity(folder,request,goal),scope,attempt,evidence,checks}),
+    buildReport(folder, request, step, output) {
+      return output.replace(/<<<(RESULT_JSON|CHECK_JSON|REVIEW_JSON)\s*([\s\S]*?)\s*\1>>>/g, (original, tag, text) => {
+        let result;
+        try { result = JSON.parse(text); } catch { return original; }
+        if (!result || typeof result !== 'object') return original;
+        if (result.expertCandidate) manager.suggest(folder, request, result.expertCandidate);
+        if (tag === 'REVIEW_JSON' && ['ok','changes'].includes(result.verdict) && Array.isArray(result.problems)) {
+          const gate = manager.inspect(folder,request,'module-'+step.module,step.round || 1,
+            {reviewed:true},result.expertChecks,step.name);
+          if (gate.problems.length) {
+            result.verdict = 'changes';
+            result.problems = [...new Set([...result.problems,...gate.problems])].slice(0,10).map(v=>String(v).slice(0,300));
+          }
+        }
+        delete result.expertCandidate;
+        delete result.expertChecks;
+        return '<<<'+tag+'\n'+JSON.stringify(result)+'\n'+tag+'>>>';
+      });
+    },
+    suggest: (folder,id,candidate) => office.suggest(folder,id,candidate).catch(()=>{}),
     deliver: (folder, req, messages) => floorMail.deliver({ floors, folder, request: req, messages, reopen,
       brief: (folder, f) => [f.goal, briefFor(folder, f)].filter(Boolean).join('\n') }),
   };
@@ -77,12 +114,32 @@ function register({ handle, dataDir, projectInfo, backend, settings, runAI, secr
     if (floor?.template !== s.template) throw new Error('这条需求已经移到另一层');
     if (vault) obsidian.writePackage(vault, { project: path.basename(s.folder), floor: floor.name, text: s.handoff, pkg: s.draft });
   }
+  async function syncDelivery(s, explicit = false) {
+    const vault = vaultOf(s.folder);
+    if (!vault) return;
+    const includePaper = Boolean(s.paper?.bundle);
+    // A topic delivers its expert notes with the paper, in the same vault confirmation.
+    if (!includePaper && (floors.data.projects[s.folder]?.topic || !experts.vault())) return;
+    const apartment=experts.vault() || vault;
+    const roots=[...new Set([...(includePaper?[vault]:[]),apartment])];
+    if (!explicit && s.syncDecision) return;
+    const outside=roots.filter(r=>{const rel=path.relative(fs.realpathSync(s.folder),fs.realpathSync(r));return rel.startsWith('..'+path.sep)||rel==='..'||path.isAbsolute(rel);});
+    if (outside.length && !(await confirmExternal('同步本次交付到 Obsidian？',roots.join('\n')+'\n'+(includePaper?'论文、工程文件和':'')+'本次专家卡片。'))) {s.syncDecision='later';return;}
+    if (includePaper) {paper.sync(paperRoot,vault,s);syncDocument(s);}
+    experts.sync(apartment); s.syncDecision='synced';
+  }
+  async function finishFloor(folder, floor, pkg, text) {
+    floors.finish(folder, floor, pkg, text);
+    await topics.advance(folder);
+  }
   const documents = new Documents({
-    dir: path.join(dataDir, 'documents'), manager,
+    dir: path.join(dataDir, 'documents'), manager, paperRoot,
+    paperSources:(folder,data)=>require('./paper-sources').resolveSources(data,[folder,vaultOf(folder)],expertServices.offline?.()?null:undefined),
+    paperEvidence:(folder,id)=>paper.evidence(floors,folder,floors.floorOf(folder,id).id,research),
     who: author => { const w = who(); return { ...w, checker: author ? critic(author) : w.checker }; },
     runAI: (id, prompt, options) => runAI(id, prompt, { ...options, secret: secretOf(id) }),
     context: (folder, id) => floors.stairs(folder, floors.floorOf(folder, id)?.id),
-    publish: s => { syncDocument(s); floors.finish(s.folder, floors.floorOf(s.folder, s.request).id, s.draft, s.handoff); },
+    publish: async s => { if (!s.paper) syncDocument(s); await syncDelivery(s); await finishFloor(s.folder, floors.floorOf(s.folder, s.request).id, s.draft, s.handoff); },
     changed: s => { send('floors:changed', { folder: s.folder, request: s.request });
       if (s.status === 'waiting') notify(s.folder, '楼层需要你看一下', s.error); },
   });
@@ -91,7 +148,7 @@ function register({ handle, dataDir, projectInfo, backend, settings, runAI, secr
     dir: path.join(dataDir, 'research'),
     pollMs: Number(process.env.SUPER_AGENT_RESEARCH_POLL_MS) > 0 ? Number(process.env.SUPER_AGENT_RESEARCH_POLL_MS) : 20000,
     runAI: (id, prompt, options) => runAI(id, prompt, { ...options, secret: secretOf(id) }),
-    who,
+    who: author => {const w=who();return {...w,checker:author?critic(author):w.checker};},
     workspaceFor: request => Workspace.for(workRoot, request),
     discard: dir => Workspace.discard(dir),
     machines, machineStore, budget,
@@ -119,7 +176,8 @@ function register({ handle, dataDir, projectInfo, backend, settings, runAI, secr
       const state = research.get(request);
       const f = state && floors.floorOf(state.folder, request);
       if (f?.template !== 'research') return;
-      floors.finish(state.folder, f.id, pkg, text);
+      await syncDelivery(state); research.save(state);
+      await finishFloor(state.folder, f.id, pkg, text);
       const vault = vaultOf(state.folder);
       if (vault) obsidian.writePackage(vault, { project: path.basename(state.folder), floor: f.name, text, pkg });
       send('floors:changed', { folder: state.folder });
@@ -133,6 +191,7 @@ function register({ handle, dataDir, projectInfo, backend, settings, runAI, secr
     for (const name of fs.existsSync(research.dir) ? fs.readdirSync(research.dir) : []) {
       if (!name.endsWith('.json')) continue;
       const state = research.get(name.slice(0, -5));
+      if (state?.publicationPending) { research.end(state.request).catch(e => notify(state.folder,'研究交接等待恢复',e.message)); continue; }
       if (!state || state.status !== 'running') continue;
       const last = state.rounds[state.rounds.length - 1];
       if (last && last.step === 'run' && last.run && last.run.job) research.start(state.request);
@@ -157,19 +216,44 @@ function register({ handle, dataDir, projectInfo, backend, settings, runAI, secr
       step: last ? last.step : v.roadmap ? null : 'roadmap', passed: Boolean(last && last.passed) };
   }
 
+  handle('experts:office',guard(async(action,input={})=>{
+    const folder = projectInfo()?.folder || '';
+    if (!folder && ['dismiss','restore','sync','personal'].includes(action)) throw new Error('请先打开一个项目');
+    if(action==='sync') { const root=experts.vault() || vaultOf(folder) || (await expertServices.chooseVault?.()); if(root && await confirmExternal('同步专家公寓到此笔记库？',root)) experts.sync(root); }
+    else if(action==='choose-vault') {
+      const root=await expertServices.chooseVault?.();
+      if(root && await confirmExternal('将专家公寓同步到这个 Obsidian 笔记库？',root)) experts.sync(root);
+    }
+    else if(action==='open') {const p=experts.get(input.id), root=experts.vault();
+      if(!p || !root) throw new Error('请先同步专家公寓'); const dir=require('./vault-files').locate(root,experts.folder(p.id,p.name)); await openArtifact(dir); }
+    else return office.action(folder,action,input);
+    return experts.list(folder);
+  }));
+  handle('floors:topic', guard(async (action, input) => {
+    const plan = topicPlan(input?.goal);
+    if (action === 'preview') return { ...plan, folder:projectInfo()?.folder || null };
+    const { folder } = project();
+    if (action !== 'confirm' || input.folder !== folder) throw new Error('项目已经切换，请重新确认课题');
+    return topics.confirm(folder, plan, paper.options(input.paper));
+  }));
   handle('floors:list', guard(async () => {
     const p = projectInfo();
     if (!p) return { floors: [], templates: TEMPLATES };
     const list = floors.list(p.folder, await requestIds(p.folder));
-    return { templates: TEMPLATES, floors: list.map(f => ({ ...f, research: f.template === 'research' ? Object.fromEntries(f.requests.map(r => [r, summary(r)])) : null })) };
+    return { templates: TEMPLATES, lobby: experts.residents(p.folder), floors: list.map(f => ({ ...f, research: f.template === 'research' ? Object.fromEntries(f.requests.map(r => [r, summary(r)])) : null })) };
   }));
-  handle('floors:add', guard(async items => {
+  handle('floors:add', guard(async (items, before) => {
     const p = project();
-    const made = floors.add(p.folder, items, { requestIds: await requestIds(p.folder) });
+    const made = floors.add(p.folder, items, { requestIds: await requestIds(p.folder), before });
     send('floors:changed', { folder: p.folder });
     return made;
   }));
-  handle('floors:activate', guard(async floor => { const p = project(); floors.activate(p.folder, id(floor)); send('floors:changed', { folder: p.folder }); }));
+  function checkFloor(folder, floor) {
+    if (!floor || floor==='f-default') return;
+    const f=floors.floor(folder,id(floor));
+    if (f.seed && f.state==='shell' && !f.dispatched) throw new Error('这一层已有首条需求，下层交付后会自动开工');
+  }
+  handle('floors:activate', guard(async floor => { const p = project(); checkFloor(p.folder,floor); floors.activate(p.folder, id(floor)); send('floors:changed', { folder: p.folder }); }));
   handle('floors:remove', guard(async floor => { const p = project(); floors.remove(p.folder, id(floor)); send('floors:changed', { folder: p.folder }); }));
   handle('floors:rename', guard(async (floor, patch) => { const p = project(); floors.rename(p.folder, id(floor), patch || {}); send('floors:changed', { folder: p.folder }); }));
   handle('floors:room', guard(async floor => floors.room(project().folder, typeof floor === 'string' ? floor : null)));
@@ -230,6 +314,7 @@ function register({ handle, dataDir, projectInfo, backend, settings, runAI, secr
   // which is simply no longer shown.
   handle('floors:move', guard(async (request, floor) => {
     const p = project(), dest = floors.floor(p.folder, id(floor));
+    checkFloor(p.folder,dest.id);
     const item = await backend().request('request.get', { folder: p.folder, request: id(request) });
     const source = floors.floorOf(p.folder, request);
     if (isDocument(source?.template) && source.template !== dest.template) await documents.pause(request);
@@ -257,6 +342,7 @@ function register({ handle, dataDir, projectInfo, backend, settings, runAI, secr
     const ids = await requestIds(folder);
     let floor = null, auto = false;
     if (floorId) floor = floors.floor(folder, id(floorId));
+    else if (floors.data.projects[folder]?.topic) floor = floors.data.projects[folder].floors.find(f=>f.state==='active');
     else if (looksLikeResearch(item.text)) {
       const all = floors.list(folder, ids);
       floor = all.find(f => f.template === 'research' && f.state !== 'done' && !f.virtual) || null;
@@ -268,8 +354,15 @@ function register({ handle, dataDir, projectInfo, backend, settings, runAI, secr
     }
     if (!floor) return { floor: null, template: 'build', auto: false };
     floors.assign(folder, floor.id, item.id, { requestIds: ids.filter(r => r !== item.id) });
+    startFloor(folder, floor, item);
+    send('floors:changed', { folder });
+    return { floor: floor.id, template: floor.template, auto };
+  }
+
+  function startFloor(folder, floor, item) {
+    experts.match(folder,item.id,floor.template,[floor.goal,item.text].join(' '));
     if (isDocument(floor.template)) {
-      documents.create(folder, item.id, floor.template, item.text);
+      documents.create(folder, item.id, floor.template, item.text, floor.paper);
       documents.start(item.id);
     }
     if (floor.template === 'research') {
@@ -278,23 +371,39 @@ function register({ handle, dataDir, projectInfo, backend, settings, runAI, secr
       if (stairs && !state.stairs) { state.stairs = '下面几层交上来的：\n' + stairs; research.save(state); }
       if (who().maker) research.start(item.id);   // the roadmap is drafted at once; nothing runs on a machine before the user confirms
     }
-    send('floors:changed', { folder });
-    return { floor: floor.id, template: floor.template, auto };
   }
 
-  handle('floors:document', guard(async (request, action) => {
+  for (const [folder, p] of Object.entries(floors.data.projects)) {
+    if (p.topic && fs.existsSync(folder)) topics.resume(folder).catch(err => notify(folder, '研究课题等待恢复', err.message));
+  }
+  handle('floors:document', guard(async (request, action, input) => {
     const p = project(), f = floors.floorOf(p.folder, id(request));
     if (!f || !isDocument(f.template)) throw new Error('这里没有这份报告');
+    if (f.seed===request && !f.dispatched && f.state==='shell') {
+      if (action==='view') return {goal:f.goal,status:'queued',step:'queued'};
+      throw new Error('下层交付后再开工');
+    }
     if (!documents.get(request)) {
       const item = await backend().request('request.get', { folder: p.folder, request });
       documents.create(p.folder, request, f.template, item.text);
     }
-    if (action === 'start') documents.start(request);
+    if (action === 'configure') { documents.configure(request,input); documents.start(request); }
+    else if (action === 'retry-pdf') {
+      const s=documents.get(request);
+      if (s.status!=='done' || !s.paper?.bundle) throw new Error('请等论文交付后再生成 PDF');
+      s.paper.bundle=await paper.build(paperRoot,s,undefined,true); documents.save(s);
+    }
+    else if (action === 'pdf' || action === 'files') {
+      const s=documents.get(request), bundle=s.paper?.bundle;
+      if (!bundle || (action==='pdf'&&!bundle.pdf)) throw new Error('这份论文还没有可用的文件');
+      await openArtifact(path.join(paperRoot,request,bundle.revision,...(action==='pdf'?['main.pdf']:[])));
+    } else if (action === 'start') documents.start(request);
     else if (action === 'sync') {
       const s = documents.get(request);
       if (!s.handoff) throw new Error('这份报告还没有定稿');
       if (!vaultOf(p.folder) && !(await chooseVault(p.folder))) return s;
-      syncDocument(s);
+      if (!s.paper) syncDocument(s);
+      await syncDelivery(s,true); documents.save(s);
     } else if (action !== 'view') throw new Error('操作不对');
     return { ...documents.get(request), vault: Boolean(vaultOf(p.folder)) };
   }));
@@ -318,7 +427,25 @@ function register({ handle, dataDir, projectInfo, backend, settings, runAI, secr
     return machines.check(m, { workCopy: ws && ws.exists() ? ws.files : null });
   }));
 
-  return { floors, research, documents, machines, manager, placed, busy: () => research.actives.size > 0 || documents.active.size > 0, looksLikeResearch };
+  async function buildApplied(folder, request) {
+    const f = floors.floorOf(folder, request);
+    if (!f || f.template==='build') {
+      const record=experts.data.deliveries??={};
+      if (!record[request] && experts.vault() && experts.residents(folder).length) {
+        const delivery={folder, request};
+        await syncDelivery(delivery);
+        if (delivery.syncDecision) {record[request]=delivery.syncDecision;experts.save();}
+      }
+    }
+    if (f?.template !== 'build' || f.state !== 'active' || !floors.data.projects[folder]?.topic) return;
+    const items = await backend().request('request.list', { folder, all: true });
+    if (f.requests.every(id => items.find(r => r.id === id)?.work?.applied)) {
+      const text = items.filter(r => f.requests.includes(r.id)).map(r => r.text).join('\n');
+      await finishFloor(folder, f.id, { template: 'build', work: text }, text);
+      send('floors:changed', { folder });
+    }
+  }
+  return { floors, research, documents, machines, manager, experts, topics, checkFloor, placed, buildApplied, checkExpertUpdates: office.updates, busy: () => research.actives.size > 0 || documents.active.size > 0, looksLikeResearch };
 }
 
 module.exports = { register, looksLikeResearch };

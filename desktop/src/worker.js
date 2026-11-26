@@ -215,6 +215,7 @@ class Worker {
     const manager = this.floorManager?.();
     const report = async (outcome, extra = {}) => {
       const mail = manager && extra.output ? splitReport(extra.output) : null;
+      if (mail && manager.buildReport) mail.clean = manager.buildReport(folder, request, step, mail.clean);
       const done = await this.call('work.finish', { folder, request, step: step.step, outcome, ...extra, ...(mail ? { output: mail.clean } : {}) });
       if (mail?.messages.length && ['ok', 'changes'].includes(done?.outcome)) {
         await manager.deliver(folder, request, mail.messages).catch(e => this.onEvent('error', { request, message: e.message }));
@@ -231,7 +232,7 @@ class Worker {
           this.onEvent('progress', { request, module: step.module, kind: step.action, text: String(text).slice(-4000) });
         },
       };
-      let prompt = step.prompt + (manager ? manager.context(folder, request) : '');
+      let prompt = step.prompt + (manager ? manager.context(folder, request, step.name) : '');
       let before = null;
       if (step.action === 'write') {
         options.cwd = await ws.lane(step.module);

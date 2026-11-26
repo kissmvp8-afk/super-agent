@@ -1,6 +1,7 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
+const paperWork = require('./paper-work');
 const templates = require('./templates');
 const { splitReport } = require('./floor-mail');
 
@@ -24,8 +25,8 @@ function handoff(template, data) {
 }
 
 class Documents {
-  constructor({ dir, who, runAI, context, publish, changed, manager }) {
-    Object.assign(this, { dir, who, runAI, context, publish, changed, manager });
+  constructor({ dir, who, runAI, context, publish, changed, manager, paperEvidence, paperSources, paperRoot }) {
+    Object.assign(this, { dir, who, runAI, context, publish, changed, manager, paperEvidence, paperSources, paperRoot });
     this.active = new Map();
   }
   file(id) {
@@ -42,16 +43,19 @@ class Documents {
     fs.renameSync(this.file(s.request) + '.tmp', this.file(s.request));
     this.changed(s);
   }
-  create(folder, request, template, goal) {
+  create(folder, request, template, goal, options) {
     if (!isDocument(template)) throw new Error('不支持这一种楼层');
     const previous = this.get(request);
     if (previous?.template === template) return;
     const file = this.file(request);
     if (previous) fs.copyFileSync(file, file + '.' + previous.template);
     const archived = file + '.' + template;
-    this.save(fs.existsSync(archived) ? JSON.parse(fs.readFileSync(archived, 'utf8')) :
-      { folder, request, template, goal, step: 'draft', drafts: 0, feedback: '', status: 'idle' });
+    const fresh = fs.existsSync(archived) ? JSON.parse(fs.readFileSync(archived, 'utf8')) :
+      { folder, request, template, goal, step: 'draft', drafts: 0, feedback: '', status: 'idle' };
+    if (template === 'writing' && !fresh.paper && (options || /论文|research paper/i.test(goal))) { paperWork.configure(fresh,options); if (!options) fresh.status='setup'; }
+    this.save(fresh);
   }
+  configure(id, options) { const s=this.get(id); paperWork.configure(s,options); s.status='idle'; this.save(s); }
   start(id) {
     if (this.active.has(id)) return this.active.get(id).job;
     const controller = new AbortController();
@@ -66,9 +70,10 @@ class Documents {
   }
   async advance(id, signal) {
     const s = this.get(id);
-    if (!s || s.status === 'done') return;
+    if (!s || s.status === 'done' || s.status === 'setup') return;
     try {
       s.status = 'running'; s.error = null; this.save(s);
+      if (s.paper) return await paperWork.advance(this,s,signal);
       const t = templates.load(s.template);
       while (s.step !== 'publish') {
         const { maker, checker } = this.who(s.author);
@@ -88,10 +93,13 @@ class Documents {
           s.draft = packageOf(s.template, parsed); s.author = provider; s.drafts++; s.step = 'review';
         } else {
           if (typeof parsed.pass !== 'boolean') throw new Error('复核缺少明确结论');
+          const gate=this.manager.inspect?.(s.folder,id,'document',s.drafts,{sources:s.draft.sources,options:s.draft.options?.length,independent:provider!==s.author},parsed.expertChecks);
+          if (gate) { s.advice=gate.advice; if (gate.problems.length) { parsed.pass=false; parsed.note=gate.problems.join('；'); } }
           s.feedback = words(parsed.note); s.reviewer = provider;
           s.step = parsed.pass ? 'publish' : 'draft';
           if (!parsed.pass && s.drafts >= 3) { s.drafts = 0; throw new Error('三稿仍未通过复核：' + s.feedback); }
         }
+        if (parsed.expertCandidate) this.manager.suggest?.(s.folder, id, parsed.expertCandidate);
         this.save(s);
         if (report.messages.length) await this.manager.deliver(s.folder, id, report.messages);
       }
