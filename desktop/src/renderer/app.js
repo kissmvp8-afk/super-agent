@@ -720,6 +720,7 @@
   // The left panel only finds the way (2026-11-26): every project in one line, a dot for how it stands (waits for you, being made,
   // all done) and how many things wait for you. What a project holds is in the project.
   function projectStanding(p) {
+    if (p.brief?.folderMissing) return { kind: 'idle', waits: 0, words: '文件夹暂未连接' };
     const items = p.items || [];
     const waits = p.brief?.waiting ?? items.filter(i => i.outlineReady || i.accepting || i.failed || (i.finished && !i.applied)
       || (i.pr && i.pr.state === 'open' && i.applied)).length;
@@ -752,6 +753,7 @@
       li.dataset.folder = p.folder;
       const open = el('button', 'project-open');
       open.type = 'button';
+      open.disabled = Boolean(p.brief?.folderMissing);
       open.title = p.folder + '\n' + st.words;
       if (p.current && !atHome) open.setAttribute('aria-current', 'page');
       const dot = el('span', 'project-dot ' + st.kind);

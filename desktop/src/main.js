@@ -1199,9 +1199,11 @@ function registerActions() {
     // the computer's own page
     listProjects: async ({ withItems = true } = {}) => {
       const open = projectInfo();
-      return Promise.all(settings.projects.filter(directoryExists).map(async folder => {
+      const folders = withItems ? settings.projects : settings.projects.filter(directoryExists);
+      return Promise.all(folders.map(async folder => {
         const p = { folder, name: path.basename(folder) || folder, current: open?.folder === folder };
         if (!withItems) return p;
+        if (!directoryExists(folder)) return { ...p, items: [], brief: { ...projectBrief(folder, [], true), dim: true, folderMissing: true } };
         try {
           const items = await phoneActions.listRequests(folder);
           return { ...p, items, brief: districtBrief(projectBrief(folder, items)) };

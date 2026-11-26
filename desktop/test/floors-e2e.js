@@ -65,7 +65,7 @@ async function main() {
   fs.writeFileSync(path.join(home, '.profile'), `export PATH='${bin}':"$PATH"\n`);
   fakeCli(bin, 'claude', log);
   fakeCli(bin, 'codex', log);
-  fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ project, projects: [project], available: ['claude', 'codex'],
+  fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ project, projects: [project, path.join(work, '离线项目')], available: ['claude', 'codex'],
     connected: { claude: true, codex: true }, roles: { plan: 'claude' }, notesVaults: { [project]: vault } }));
   const shots = process.env.SUPER_AGENT_E2E_SHOTS || null;
   if (shots) fs.mkdirSync(shots, { recursive: true });
@@ -152,10 +152,14 @@ async function main() {
       headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) }, body: JSON.stringify(body) });
     const { token } = await (await post('pair', { code: pairing.hash.slice('#pair='.length), name: '测试手机' })).json();
     assert.ok(token);
-    const [building] = await (await post('projects', {}, token)).json();
+    const buildings = await (await post('projects', {}, token)).json();
+    const building = buildings.find(b => b.current);
+    const offline = buildings.find(b => b.name === '离线项目');
+    assert.ok(offline.brief.dim && offline.brief.folderMissing);
     const lab = building.brief.floors.find(f => f.template === 'research');
     assert.equal(lab.rooms[0].need.kind, 'choose');
     const target = { project: building.id, request: lab.rooms[0].id };
+    assert.equal((await post('research', { ...target, project: offline.id }, token)).status, 404);
     const card = await (await post('research', target, token)).json();
     assert.equal(card.kind, 'choose');
     assert.equal((await post('research-choice', { ...target, version: card.version, option: card.recommended }, token)).status, 200);

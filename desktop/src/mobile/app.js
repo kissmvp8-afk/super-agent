@@ -151,10 +151,11 @@
     drawNotify();
     drawNow();
     paint($('project-list'), projects.map(p => {
+      const missing = p.brief?.folderMissing;
       const live = p.working ? '<span class="live">' + p.working + ' 条在做</span> · ' : '';
-      return '<button class="card" type="button" data-project="' + esc(p.id) + '"><span class="folder" aria-hidden="true">' + esc(Array.from(p.name)[0] || '·') + '</span>'
+      return '<button class="card" type="button" ' + (missing ? 'disabled ' : '') + 'data-project="' + esc(p.id) + '"><span class="folder" aria-hidden="true">' + esc(Array.from(p.name)[0] || '·') + '</span>'
         + '<span class="body"><div class="text">' + esc(p.name) + (p.current ? '<span class="here">电脑上打开的</span>' : '') + '</div>'
-        + '<div class="words">' + live + esc(p.total ? p.total + ' 条需求' : '还没有需求')
+        + '<div class="words">' + live + esc(missing ? '文件夹暂未连接' : p.total ? p.total + ' 条需求' : '还没有需求')
         + (p.waiting ? '<span class="wait-tag">' + p.waiting + ' 件等你</span>' : '') + '</div></span></button>';
     }).join(''));
     $('projects-empty').hidden = projects.length > 0;

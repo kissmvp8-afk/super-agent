@@ -321,6 +321,7 @@ async function askAssistant(a, body, { fail = (status, words) => Object.assign(n
       choices: (route.choices || []).map(c => ({ ...c, folder: folderOf(c.project) })) };
   }
   const p = route.project;
+  if (p.brief?.folderMissing) return { reply: '「' + p.name + '」的文件夹暂未连接，接上后就能继续。', links: [], choices: [] };
   const noted = made => ({ reply: '记下了，交给「' + p.name + '」的总管去规划。', made: made.id, choices: [],
     links: [{ project: p.id, folder: p.folder, request: made.id, name: p.name, words: made.words, text: made.text.slice(0, 40) }] });
   if (typeof a.sendCoordinator !== 'function') return noted(requestView(await a.submitRequest(text, p.folder)));

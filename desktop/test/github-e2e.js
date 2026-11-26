@@ -131,7 +131,6 @@ async function main() {
     await page.locator('#home-nudge', { hasText: '「慢慢杯小店」GitHub 上的改动等你合并' }).click();
     const status = page.locator('#work-status');
     await status.locator('.goal', { hasText: '已在 GitHub 上开好合并请求 #1' }).waitFor();
-    await page.locator('#repo-strip .repo-pill', { hasText: 'mvp/slow-cup' }).waitFor();
     await shot('gh-1-pr-open.png');
     await darkShot('gh-1-pr-open-dark.png');
     await status.getByRole('button', { name: '合并' }).click();
@@ -144,6 +143,8 @@ async function main() {
     assert.ok(!fs.existsSync(path.join(project, 'draft.txt')));
     assert.throws(() => execFileSync('git', ['--git-dir=' + bare, 'rev-parse', '--verify', 'refs/heads/' + pr.branch], { stdio: 'ignore' }), 'its branch is gone');
     await shot('gh-2-merged.png');
+    await page.getByText('返回对话').click();
+    await page.locator('#repo-strip .repo-pill', { hasText: 'mvp/slow-cup' }).waitFor();
 
     // 2. The first page's seed card: one question, ticked, with the suggested name.
     await page.evaluate(seed => localStorage.setItem('assistant.talk', JSON.stringify([

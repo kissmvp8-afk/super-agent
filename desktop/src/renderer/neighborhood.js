@@ -35,6 +35,7 @@ window.Neighborhood = (() => {
     const full = window.CityModel.view(scene, ({ project, floor }) => visit(project, floor));
     let projects = [], page = 0, signature = '', last = new Map(), lights = new Map();
     function visit(p, id) {
+      if (p.brief.folderMissing) return;
       const f = id ? p.brief.floors.find(f => f.id === id) : null;
       dismiss(true); onVisit(p, f);
     }
@@ -67,14 +68,14 @@ window.Neighborhood = (() => {
       const rows = [];
       for (const p of visible) {
         const row = node('section', 'city-address'), b = p.brief;
-        const status = b.unavailable ? '进度暂不可用' : b.waiting ? b.waiting + ' 件等你' : b.working ? '正在做' : b.complete ? '已交付' : '';
-        const open = button('city-name', '', () => visit(p, null)); open.dataset.key = p.id;
+        const status = b.folderMissing ? '文件夹暂未连接' : b.unavailable ? '进度暂不可用' : b.waiting ? b.waiting + ' 件等你' : b.working ? '正在做' : b.complete ? '已交付' : '';
+        const open = button('city-name', '', () => visit(p, null)); open.dataset.key = p.id; open.disabled = Boolean(b.folderMissing);
         open.append(node('strong', '', p.name), node('span', b.waiting ? 'city-wait' : '', status));
         const floors = node('details', 'city-levels'); floors.dataset.project = p.id;
         const summary = node('summary', '', b.floors.length + ' 层'); summary.dataset.key = p.id + '-levels';
         floors.append(summary); floors.open = expanded.has(p.id);
         for (const f of b.floors) {
-          const level = button('city-level', '', () => visit(p, f.id)); level.dataset.key = p.id + '/' + f.id;
+          const level = button('city-level', '', () => visit(p, f.id)); level.dataset.key = p.id + '/' + f.id; level.disabled = Boolean(b.folderMissing);
           const need = f.rooms.find(r => r.need);
           const words = need?.need.words || (f.state === 'done' ? '已完成' : f.state === 'shell' ? '待开工' : f.rooms.some(r => r.running) ? '正在做' : f.goal);
           level.append(node('span', '', f.level + ' 楼 · ' + f.name), node('small', need ? 'city-wait' : '', words));
