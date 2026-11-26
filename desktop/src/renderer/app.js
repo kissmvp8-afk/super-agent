@@ -98,7 +98,7 @@
   let projectQuery = '';
   const SEARCH_FROM = 6;     // more projects than this: the projects panel shows its search box
   const retryDrafts = new Map();   // 'req|mod' -> { note, handoff }
-  const talkDraft = { to: 'all', text: '' };
+  const talkDraft = { to: 'all', text: '', reply: null };
   let workLogBuffer = '';
   let outlineLogBuffer = '';
   let workLogRaf = 0;
@@ -1519,8 +1519,8 @@
     const w = workState;
     const hasMessages = (w.messages || []).length > 0;
     const canSteer = !w.applied && (w.modules || []).length > 0;
-    if (!hasMessages && !canSteer) { show(ui.workTeam, false); ui.workTeam.replaceChildren(); return; }
-    const parts = [messageList(w.messages || [], null, canSteer ? w : null)];
+    if (!hasMessages && !canSteer && !(w.contracts || []).length) { show(ui.workTeam, false); ui.workTeam.replaceChildren(); return; }
+    const parts = [...((w.contracts || []).length ? [contractList(w)] : []), messageList(w.messages || [], null, canSteer ? w : null)];
     const hadFocus = document.activeElement && ui.workTeam.contains(document.activeElement)
       ? { key: document.activeElement.dataset && document.activeElement.dataset.draftKey,
         start: document.activeElement.selectionStart, end: document.activeElement.selectionEnd } : null;
@@ -1547,16 +1547,46 @@
 
   // Who told whom what (super_agent/local_work.py, work_messages): each message goes through the work ledger, which checks it, keeps
   // it and hands it to the other module's writer the next time it works. only: a module index, to list only what it sent or got.
+  // 接口约定 (outline `contracts`, as their owners changed them since): what one module offers the others, fixed before they start.
+  function contractList(w) {
+    const box = el('div', 'talk contracts');
+    const head = el('div', 'talk-head');
+    head.append(el('div', 'tag', '接口约定'), el('span', 'note', '开工前定好，只有提供它的模块能改，改了会通知用到它的模块'));
+    const names = Object.fromEntries((w.modules || []).filter(m => m.folder).map(m => [m.folder, m.name]));
+    const list = el('ul', 'contract-list');
+    for (const c of w.contracts) {
+      const li = el('li', 'contract-item' + (c.version > 1 ? ' changed' : ''));
+      const top = el('div', 'contract-top');
+      top.append(el('span', 'contract-name', c.name), el('span', 'contract-version', '第 ' + c.version + ' 版'),
+        el('span', 'contract-who', (names[c.owner] || c.owner) + ' 提供 → ' + c.users.map(u => names[u] || u).join('、')));
+      const details = document.createElement('details');
+      details.append(el('summary', null, c.version > 1 && c.why ? '改过：' + c.why : '看约定内容'), el('pre', 'contract-text', c.text));
+      li.append(top, details);
+      list.append(li);
+    }
+    box.append(head, list);
+    return box;
+  }
+
   const MESSAGE_WORDS = { inbox: '还没读', reopened: x => '「' + x.to_name + '」本来已经做好，为这条消息又改了一轮',
     over: x => '「' + x.to_name + '」被叫回改的次数到上限了，没再让它改，请你看一下' };
   let messagesOpen = false;
+  const ROLE_WORDS = { review: ' 的检查员', check: ' 的检查岗位', contract: '（接口约定）' };
   function messageList(messages, only, steerWork = null) {
     const mine = only === null ? messages : messages.filter(x => x.from === only || x.to === only);
     const box = el('div', 'talk');
     if (only === null) {
       const head = el('div', 'talk-head');
       head.append(el('div', 'tag', '模块之间的消息'),
-        el('span', 'note', mine.length ? mine.length + ' 条 · 经中台转交，对方下次开工时读到' : '经中台转交，对方下次开工时读到；你也可以中途给模块留句话'));
+        el('span', 'note', mine.length ? mine.length + ' 条 · 经中台转交，对方正在干活就马上收到' : '经中台转交，对方正在干活就马上收到；你也可以中途给模块留句话'));
+      if (current && workState && (workState.modules || []).length) {
+        head.append(link('导出到 Obsidian', async () => {
+          try {
+            const done = await api.exportNotes(current.id, String(current.title || current.text || workState.goal || '').slice(0, 40));
+            if (done) showToast('已导出 ' + done.count + ' 篇笔记到 ' + done.dir);
+          } catch (error) { showToast(plainError(error)); }
+        }));
+      }
       box.append(head);
     }
     if (mine.length) {
@@ -1576,11 +1606,24 @@
         const li = el('li', 'talk-item' + (x.from < 0 ? ' from-user' : '') + (x.effect === 'over' ? ' over' : x.read ? ' read' : ''));
         li.dataset.id = String(x.number);
         const route = el('div', 'talk-route');
-        route.append(whoNode(x.from, x.from_name), el('span', 'talk-arrow', '→'), whoNode(x.to, x.to_name),
-          el('span', 'talk-when', clock(x.sent_at)));
-        const st = x.effect === 'over' ? MESSAGE_WORDS.over(x) : x.read ? '已读' + (x.effect === 'reopened' ? ' · ' + MESSAGE_WORDS.reopened(x) : '')
-          : x.effect === 'reopened' ? MESSAGE_WORDS.reopened(x) : MESSAGE_WORDS.inbox;
-        li.append(route, el('div', 'talk-text', x.text), el('div', 'talk-state', st));
+        route.append(whoNode(x.from, x.from_name + (ROLE_WORDS[x.role] || '')), el('span', 'talk-arrow', '→'), whoNode(x.to, x.to_name),
+          ...(x.reply_to ? [el('span', 'talk-reply-to', '回复 #' + x.reply_to)] : []), el('span', 'talk-when', '#' + x.number + ' · ' + clock(x.sent_at)));
+        const st = x.to < 0 ? '给你的回复' : x.effect === 'over' ? MESSAGE_WORDS.over(x) : x.read ? '已读' + (x.effect === 'reopened' ? ' · ' + MESSAGE_WORDS.reopened(x) : '')
+          : x.effect === 'reopened' ? MESSAGE_WORDS.reopened(x) : x.seen ? '对方正在干活，已经看到' : MESSAGE_WORDS.inbox;
+        const stateRow = el('div', 'talk-state', st);
+        if (steerWork && current && x.from >= 0) {
+          const answer = el('button', 'talk-answer', '回复');
+          answer.type = 'button';
+          answer.addEventListener('click', () => {
+            talkDraft.reply = x.number;
+            talkDraft.to = String(x.from);
+            renderWorkTeam();
+            const box = ui.workTeam.querySelector('[data-draft-key="talk-input"]');
+            if (box) box.focus();
+          });
+          stateRow.append(answer);
+        }
+        li.append(route, el('div', 'talk-text', x.text), stateRow);
         list.append(li);
       }
       box.append(list);
@@ -1603,7 +1646,7 @@
       const input = document.createElement('input');
       input.type = 'text';
       input.maxLength = 300;
-      input.placeholder = '中途给模块补充一句（经中台转交，对方下次开工时读到）…';
+      input.placeholder = talkDraft.reply ? '回复 #' + talkDraft.reply + '…' : '中途给模块补充一句（经中台转交，对方正在干活就马上收到）…';
       input.value = talkDraft.text;
       input.dataset.draftKey = 'talk-input';
       input.addEventListener('input', () => { talkDraft.text = input.value; sendBtn.disabled = !input.value.trim(); err.textContent = ''; });
@@ -1620,8 +1663,9 @@
         err.textContent = '';
         const to = target.value === 'all' ? null : Number(target.value);
         try {
-          await api.sendModuleMessage(current.id, to, text);
+          await api.sendModuleMessage(current.id, to, text, talkDraft.reply);
           talkDraft.text = '';
+          talkDraft.reply = null;
           workState = await api.workState(current.id);
           renderOutline();
           showToast(to === null ? '已转告所有未完成模块' : '已转告模块「' + workState.modules[to].name + '」');
@@ -1631,6 +1675,13 @@
         }
       });
       const controls = el('div', 'talk-compose-row');
+      if (talkDraft.reply) {
+        const chip = el('button', 'talk-reply-chip', '回复 #' + talkDraft.reply + ' ×');
+        chip.type = 'button';
+        chip.title = '不回复了，改成新消息';
+        chip.addEventListener('click', () => { talkDraft.reply = null; renderWorkTeam(); });
+        controls.append(chip);
+      }
       controls.append(target, sendBtn);
       form.append(input, controls, err);
       box.append(form);
@@ -3303,7 +3354,7 @@
         list.append(li);
       }
       box.append(list);
-    } else if (m.planned && m.planned.length) {
+    } else if (m.planned && m.planned.length && !(m.exports && m.exports.length)) {
       box.append(el('div', 'tag', '计划的组成（还没写）'));
       const list = el('ul', 'parts planned');
       for (const p of m.planned) {
@@ -3313,8 +3364,24 @@
       }
       box.append(list);
     }
+    if (m.exports && m.exports.length) {   // read by the app from the real code (desktop/src/exports.js), not the AI's own account
+      box.append(el('div', 'tag', '真实接口（软件从代码里读出来的，别的模块照这个对接）'));
+      const list = el('ul', 'parts exports');
+      for (const e of m.exports) {
+        const li = el('li');
+        const open = el('button', 'part');
+        open.append(el('span', 'part-name', e.signature || e.name), el('span', 'part-what', EXPORT_WORDS[e.kind] || e.kind),
+          el('span', 'part-where', e.file + ' · 第 ' + e.line + ' 行'));
+        open.addEventListener('click', () => openCode(m, { name: e.name, what: EXPORT_WORDS[e.kind] || e.kind, file: e.file, start: e.line, end: e.line }));
+        li.append(open);
+        list.append(li);
+      }
+      box.append(list);
+    }
     return box;
   }
+  const EXPORT_WORDS = { function: '函数', class: '类', const: '常量', type: '类型', interface: '接口类型', route: '网络接口', component: '界面组件',
+    variable: '导出项', method: '方法', struct: '数据结构', enum: '枚举' };
 
   // ---- the code view: read only, line numbers, simple colouring, the part's lines marked; or what changed --------------------
   const code = { view: $('code-view'), part: $('code-part'), file: $('code-file'), body: $('code-body'), error: $('code-error'),

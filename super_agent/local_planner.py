@@ -33,6 +33,8 @@ SHAPE = ('{"goal": "一句话目标", "modules": [{"name": "模块名称", "fold
          '"model": null}}, {"step": "review", "task": "审核前端", "ai": {"provider": "antigravity", "model": null}}], "prompt": "具体要求"}], '
          '"questions": [{"text": "需要用户拿主意的问题", "options": ["选项一", "选项二"], "answer": null}], '
          '"scale": {"signals": ["ui", "api", "db"], "areas": [{"name": "前端", "folders": ["ledger-entry"]}, {"name": "后端", "folders": ["ledger-api"]}]}, '
+         '"contracts": [{"name": "记账数据格式", "owner": "ledger-entry", "users": ["monthly-total"], "text": "localStorage 键 entries，'
+         '数组，每项 {id, date: \'YYYY-MM-DD\', amount: 整数（分）, use}；saveEntry(entry) -> id"}], '
          '"technical": "整个项目的技术规则（给 AI 看）"}')
 
 RULES = '''规则：
@@ -75,7 +77,11 @@ RULES = '''规则：
    要长期保存的数据）、sensitive（涉及登录、付款或个人信息）、existing（改的是已有的大项目）。areas 把模块按负责的部分分组，
    例如“前端”“后端”“数据”，每组写 name（不超过 20 字）和 folders（这组模块的 folder），最多 4 组，每个模块最多在一组里；
    只有一个部分时写一组。软件会据此判断要不要建议用户让各部分分别细化设计，你不用自己判断。
-12. 不要写代码，不要修改、创建或删除任何文件。'''
+12. contracts：接口约定。模块会同时开发，彼此看不到对方还没写完的代码，所以凡是一个模块要用另一个模块的东西（函数、接口地址、
+   数据格式、文件、事件名），都在开工前写成一条约定：name 用简短名称，owner 是提供它的模块的 folder，users 是用到它的模块的
+   folder，text 用技术语言写清楚到能直接照着写代码的程度（函数名和参数、返回值、字段名和类型、错误时怎么办，不超过 800 字）。
+   每对要对接的模块都要有约定；没有任何对接就写空列表。
+13. 不要写代码，不要修改、创建或删除任何文件。'''
 
 
 def project_files(folder):
@@ -299,7 +305,7 @@ def refine_prompt(request_text, outline, area_name):
         '整份大纲（JSON）：\n%s' % canonical(current),
         '请只细化这几个模块的设计（folder）：%s。每个模块写：\n'
         '- tech：给 AI 看的设计（不超过 %d 字）：接口和数据格式、页面或数据会有哪些状态（加载中、空、出错……）、出错时怎么办、'
-        '和其他部分怎么对接（按大纲 technical 的约定；需要新约定的写清楚，别的部分会照着做）。\n'
+        '和其他部分怎么对接（按大纲 contracts 里的接口约定和 technical；需要新约定的写清楚，别的部分会照着做）。\n'
         '- parts：这个模块由哪些部分组成（组件、接口、函数、数据表等），每项写专业名称和一句说明，最多 %d 项。\n'
         '不要改别的模块，不要改名称、做什么、验收标准和分配；不要写代码，不要修改、创建或删除任何文件。'
         % ('、'.join(area['folders']), LIMITS['tech'], MAX_PARTS),

@@ -15,6 +15,7 @@
 
 const { PlannerError } = require('./planner');
 const { Workspace } = require('./workspace');
+const { scanExports } = require('./exports');
 
 const STOPPING_ACTIONS = new Set(['finished', 'stopped', 'wait_person', 'blocked']);
 const IDLE_WAIT_MS = 30 * 1000;   // nothing can begin only because a held-back provider is busy elsewhere: look again at the latest then
@@ -202,6 +203,7 @@ class Worker {
     if (result.commit) await this.call('work.merged', { folder, request, module: step.module, commit: result.commit });
     else await this.call('work.merged', { folder, request, module: step.module, conflict: result.conflict, files: result.files });
     this.onEvent('merged', { request, module: step.module, conflict: Boolean(result.conflict) });
+    this.refreshBoards(request).catch(() => {});
   }
 
   async perform(ws, active, step) {
@@ -222,6 +224,10 @@ class Worker {
         if (typeof this.syncIncludes === 'function') this.syncIncludes(ws, folder, options.cwd);
         before = await ws.laneHead(step.module);
         ws.placeReuse(step.reuse && step.reuse.length ? await this.reuse(step.reuse) : [], options.cwd);   // read-only reference, never recorded
+        if (step.live) {   // the notice board and inbox, kept up to date while it works (refreshBoards)
+          ws.placeBoard(options.cwd, step.live);
+          (active.boards || (active.boards = new Map())).set(step.step, options.cwd);
+        }
         if (typeof this.stageRefs === 'function') {
           const add = this.stageRefs(request, options.cwd);
           if (typeof add === 'string' && add) prompt += add;
@@ -291,7 +297,9 @@ class Worker {
             }
           }
         }
-        await report('ok', { output: result.tail, commit, files, ...gateExtra });
+        // what the module's code really offers, read by the app (not the AI's own account): for the board and the next prompts
+        const exports = step.live ? scanExports(options.cwd, { folder: step.folder, files }) : null;
+        await report('ok', { output: result.tail, commit, files, ...gateExtra, ...(exports ? { exports } : {}) });
       } else {
         const finished = await report('ok', { output: result.tail });
         if (finished && finished.outcome === 'ok' && typeof this.onModuleVerified === 'function') {
@@ -304,6 +312,21 @@ class Worker {
       else await report('failed', { message: error instanceof Error ? error.message : String(error) }).catch(() => {});
     } finally {
       if (snapshot) Workspace.discard(snapshot);
+      if (active.boards) active.boards.delete(step.step);
+      this.refreshBoards(request).catch(() => {});   // the others' boards and inboxes now show this step
+    }
+  }
+
+  // Rewrite the notice board and inbox of every writing step of `request` that is running (after a step finished, a module was
+  // merged, or the user sent a message), so the AIs see it while they work.
+  async refreshBoards(request) {
+    const active = this.actives.get(request);
+    if (!active || !active.boards || !active.boards.size) return;
+    const lives = await this.call('work.live', { folder: active.folder, request });
+    const ws = this.workspace(request);
+    for (const live of Array.isArray(lives) ? lives : []) {
+      const cwd = active.boards.get(live.step);
+      if (cwd) { try { ws.placeBoard(cwd, live); } catch { /* the step just ended */ } }
     }
   }
 }

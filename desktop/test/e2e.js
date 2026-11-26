@@ -114,7 +114,7 @@ function fakeCli(bin, name, version, log, work) {
       case "$input" in *已经交付给用户用了*) echo "照用户的话改了一处" >> "$d/index.txt" ;; esac
       if [ "$n" = "1" ]; then printf 'const password = "hunter2hunter2";\\n' > "$d/config.js"; printf '<!doctype html><title>记账</title>\\n' > index.html; fi
       echo "claude reuse:$(ls .super-agent-reuse 2>/dev/null | tr '\\n' ',')" >> '${log}'
-      case "$input" in *其他模块发来的消息*) echo "claude inbox:$n:$(printf '%s\n' "$input" | grep -c '^- 来自「')" >> '${log}' ;; esac
+      case "$input" in *其他模块发来的消息*) echo "claude inbox:$n:$(printf '%s\n' "$input" | grep -c '^- #[0-9]* 来自「')" >> '${log}' ;; esac
       msgs=''   # modules talk through the work ledger: module 1 tells module 3 once, module 2 asks the finished module 1 once
       if [ "$n" = "1" ] && [ ! -f '${work}/told-1' ]; then : > '${work}/told-1'
         msgs=', "messages": [{"to": "excel-export", "text": "金额统一按“分”存成整数，比如 12.50 元存成 1250；导出时请除以 100 再写进表格"}]'; fi
@@ -746,11 +746,31 @@ read answer
     await shot('9a-work-team.png');
     await designer.click();
     const talk = team.locator('.talk');
-    await talk.getByText('2 条 · 经中台转交，对方下次开工时读到').waitFor();
+    await talk.getByText('2 条 · 经中台转交，对方正在干活就马上收到').waitFor();
     await talk.locator('.talk-item', { hasText: '金额统一按“分”存成整数' }).getByText('已读').waitFor();
     await talk.locator('.talk-item', { hasText: '按用途分组算总数' }).getByText('已读 · 「记一笔账（含删除）」本来已经做好，为这条消息又改了一轮').waitFor();
+    // a module's message can be answered: 回复 puts its number on the message being written, × takes it off again
+    const answered = talk.locator('.talk-item', { hasText: '金额统一按“分”存成整数' });
+    await answered.hover();
+    await answered.getByRole('button', { name: '回复' }).click();
+    const replyChip = team.locator('.talk-reply-chip');
+    await replyChip.waitFor();
+    assert.match(await replyChip.textContent(), /^回复 #\d+ ×$/);
+    await team.locator('.talk-compose input').fill('收到，按分存');
     await talk.scrollIntoViewIfNeeded();
     await shot('9d-messages.png');
+    await replyChip.click();
+    await replyChip.waitFor({ state: 'detached' });
+    await team.locator('.talk-compose input').fill('');
+    // 导出到 Obsidian: notes and a canvas into the folder the user picks (the folder dialog is the operating system's; the test answers it)
+    const vault = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-vault-'));
+    await app.evaluate(({ dialog }, folder) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] }); }, vault);
+    await talk.getByRole('button', { name: '导出到 Obsidian' }).click();
+    await page.getByText(/^已导出 \d+ 篇笔记到 /).waitFor();
+    const notesDir = path.join(vault, 'Super Agent', fs.readdirSync(path.join(vault, 'Super Agent'))[0]);
+    assert.ok(fs.existsSync(path.join(notesDir, '总览.md')) && fs.existsSync(path.join(notesDir, '项目地图.canvas')));
+    assert.ok(fs.readdirSync(path.join(notesDir, '模块')).length >= 3);
+    fs.rmSync(vault, { recursive: true, force: true });
     // A message that arrives while the page is open flies along the corridor as a paper plane, from the room that wrote it to the
     // one that gets it; one already seen never flies again on a redraw.
     const replay = async (dir, scheme) => {   // the last message "arrives" again: draw the building without it, then with it
@@ -1103,7 +1123,7 @@ read answer
     assert.deepEqual(locked.api, [
       'addAttachments', 'adoptRole', 'applyWork', 'approveOutline', 'arenaAdopt', 'arenaStart', 'askAssistant', 'autoStartOutline', 'cancelPlanner', 'cancelUpdate', 'checkQuota',
       'chooseProject', 'chooseProviders', 'clearUpdates', 'closeTerminal', 'continueWork', 'decide', 'decideAll', 'detectProviders', 'dismissHabit',
-      'editOutline', 'exportRole', 'fastStart', 'forgetGotcha', 'forgetPreference', 'foundProject', 'importTeam', 'input', 'keepRule', 'launchFinished',
+      'editOutline', 'exportNotes', 'exportRole', 'fastStart', 'forgetGotcha', 'forgetPreference', 'foundProject', 'importTeam', 'input', 'keepRule', 'launchFinished',
       'launchSuggestions', 'liftThrottle', 'listAttachments', 'listFinished', 'listProjects', 'listRequests', 'listUpdates', 'liveQuota',
       'onArenaChanged', 'onCoordinatorChanged', 'onLaunchChanged', 'onNotifyOpen', 'onPermitsChanged', 'onPhoneChanged', 'onPhoneRemote',
       'onPlannerProgress', 'onPreviewChanged', 'onTerminalData', 'onTerminalExit', 'onTerminalProgress', 'onUpdates', 'onWorkClosing', 'onWorkEvent',

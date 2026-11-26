@@ -37,7 +37,9 @@ Methods (all of them record or read; none runs an AI, claims, sends or writes a 
     work.decide {folder, request, module, criterion, passed[, reason]}      -> the user's own acceptance of one criterion
     work.feedback {folder, request, module, review_step, decisions}        -> record one review's human decisions together
     work.retry  {folder, request, module[, note, handoff]}                 -> try a module that needs the user again (optionally handing off to another AI)
-    work.message {folder, request, text[, module]}                         -> user leaves a steering message for one module (or all unfinished modules)
+    work.message {folder, request, text[, module, reply_to]}               -> user leaves a steering message for one module (or all unfinished
+                                               modules), or answers a module's message (reply_to: its number)
+    work.live   {folder, request[, step]}   -> the notice board and inbox of a running writing step (or of each one when step is left out)
     work.abandon {folder, request}          -> steps whose program is gone are recorded as stopped
     work.applied {folder, request, files}   -> the finished work was copied into the project folder
     work.tweak  {folder, request, module, text} -> after delivery: one sentence of what to change, for that module's AI (说一句话就能改)
@@ -254,7 +256,12 @@ def _work(channel, method, params):
         if method == 'work.finish':
             return work.finish(rid, _int(params.get('step')), params.get('outcome'), output=params.get('output'),
                                commit=params.get('commit'), files=params.get('files'), message=params.get('message'),
-                               gate_problems=params.get('gate_problems'), gate_evidence=params.get('gate_evidence'))
+                               gate_problems=params.get('gate_problems'), gate_evidence=params.get('gate_evidence'),
+                               exports=params.get('exports'))
+        if method == 'work.live':
+            if params.get('step') is not None:
+                return work.live(rid, _int(params.get('step')))
+            return [v for v in (work.live(rid, n) for n in work.running_writes(rid)) if v]
         if method == 'work.prompt':
             return work.prompt_for(rid, _int(params.get('module')), request['text'])
         if method == 'work.adopt':
@@ -276,7 +283,9 @@ def _work(channel, method, params):
             return work.retry(rid, _int(params.get('module')), note=params.get('note'), handoff=params.get('handoff'))
         if method == 'work.message':
             to = params.get('module')
-            return work.post_message(rid, None if to is None else _int(to), params.get('text'))
+            reply = params.get('reply_to')
+            return work.post_message(rid, None if to is None else _int(to), params.get('text'),
+                                     reply_to=None if reply is None else _int(reply))
         if method == 'work.abandon':
             return work.abandon_running(rid)
         if method == 'work.applied':

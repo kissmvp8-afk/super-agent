@@ -36,6 +36,7 @@ const { PermitStore, KINDS: PERMIT_KINDS, LEARNABLE: PERMIT_LEARNABLE } = requir
 const { PhoneLink, askAssistant, foundProject } = require('./phone');
 const { Tailnet, LOGIN_PREFIX: TAILSCALE_LOGIN } = require('./tailnet');
 const launch = require('./launch');
+const obsidian = require('./obsidian');
 const { Memory, PreferenceError } = require('./memory');
 const { ProjectStore, ProjectStoreError } = require('./project-store');
 const coordinator = require('./coordinator');
@@ -1374,14 +1375,30 @@ function registerActions() {
     return goOn(request);
   });
 
-  handle('work:message', async (request, module, text) => {
-    if (typeof request !== 'string' || (module !== null && !Number.isInteger(module)) || typeof text !== 'string' || !text.trim()) {
+  handle('work:message', async (request, module, text, replyTo = null) => {
+    if (typeof request !== 'string' || (module !== null && !Number.isInteger(module)) || typeof text !== 'string' || !text.trim()
+        || (replyTo !== null && !Number.isInteger(replyTo))) {
       throw new Error('refused');
     }
-    await backendCall('work.message', { request, module, text });
+    await backendCall('work.message', { request, module, text, ...(replyTo !== null ? { reply_to: replyTo } : {}) });
+    worker.refreshBoards(request).catch(() => {});   // a module working now finds it in its inbox at once
     const state = await goOn(request);
     tellPhone('work', request);
     return state;
+  });
+
+  // 导出到 Obsidian: the modules, what they really built, the agreements and the messages, as Markdown notes and a canvas, into a
+  // folder the user picks (their vault). Writes only <folder>/Super Agent/<title>/.
+  handle('work:export-notes', async (request, title) => {
+    if (typeof request !== 'string' || typeof title !== 'string') throw new Error('refused');
+    const state = await backendCall('work.state', { request });
+    if (!state) throw new Error('这条需求还没有开工');
+    const picked = await dialog.showOpenDialog(window, {
+      title: '导出到 Obsidian：选你的仓库（Vault）文件夹', buttonLabel: '导出到这里', properties: ['openDirectory', 'createDirectory'],
+    });
+    if (picked.canceled || !picked.filePaths.length) return null;
+    const written = obsidian.writeNotes(picked.filePaths[0], { title: title.slice(0, 80) || state.goal, state });
+    return { dir: written.dir, count: written.files.length };
   });
 
   // ---- 授权记录: what the user approved, the habits the app learned, the red lines, the quota throttle ---------------------------

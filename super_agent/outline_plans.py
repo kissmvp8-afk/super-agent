@@ -251,7 +251,7 @@ def validate(outline):
     (level normal, no reuse, not handed out, no technical details), so the canonical shape always has every field, except roles:
     a module's `roles` (which of the user's roles writes and checks it) and the outline's `roles` (a copy of every role used, so the
     approved outline fixes their wording) appear only when a role is used, and a role nobody uses is dropped."""
-    if type(outline) is not dict or set(outline) - {'goal', 'modules', 'questions', 'notes', 'technical', 'roles', 'rules', 'scale'} \
+    if type(outline) is not dict or set(outline) - {'goal', 'modules', 'questions', 'notes', 'technical', 'roles', 'rules', 'scale', 'contracts'} \
             or not {'goal', 'modules'} <= set(outline):
         raise OutlineError('大纲必须有“目标”和“模块”，不能有别的内容')
     known = {r['id']: r for r in roles(outline.get('roles', []))}
@@ -322,7 +322,41 @@ def validate(outline):
     size = scale(outline.get('scale'), folders)
     if size:   # left out when the AI said nothing about it
         result['scale'] = size
+    agreed = contracts(outline.get('contracts', []), folders)
+    if agreed:   # left out when there are none, so older outlines keep their fingerprint
+        result['contracts'] = agreed
     return result
+
+
+# ---- interface agreements between modules (docs/desktop-module-messages.md, "接口约定") -------------------------------------------
+# Written by the planning AI before any module starts: what one module (the owner) offers and which modules use it (a function, an
+# API route, a data format, a file), in technical words for the AIs. Frozen with the outline; during the work only the owner may
+# change one, and the work ledger then tells every user of it. A contract that names a module no longer in the outline (the user
+# removed or renamed it) loses that user, or is dropped with its owner, rather than making the outline invalid.
+MAX_CONTRACTS, CONTRACT_NAME, CONTRACT_TEXT = 20, 60, 800
+
+
+def contracts(value, folders=()):
+    if value is None:
+        return []
+    if type(value) is not list or len(value) > MAX_CONTRACTS:
+        raise OutlineError('接口约定最多 %d 条' % MAX_CONTRACTS)
+    clean, names = [], set()
+    for item in value:
+        if type(item) is not dict or set(item) != {'name', 'owner', 'users', 'text'} or type(item['users']) is not list \
+                or type(item['owner']) is not str or any(type(u) is not str for u in item['users']):
+            raise OutlineError('每条接口约定要写名称、由哪个模块提供、哪些模块使用和具体内容')
+        name = _text(item['name'], CONTRACT_NAME, '接口约定的名称')
+        if name in names:
+            raise OutlineError('有两条接口约定都叫“%s”' % name)
+        if item['owner'] not in folders:
+            continue
+        users = sorted({u for u in item['users'] if u in folders and u != item['owner']})
+        if not users:
+            continue
+        names.add(name)
+        clean.append({'name': name, 'owner': item['owner'], 'users': users, 'text': _text(item['text'], CONTRACT_TEXT, '接口约定的内容')})
+    return clean
 
 
 # ---- how big a project is (docs/desktop-roles.md, "大项目分管设计") -------------------------------------------------------------

@@ -158,6 +158,21 @@ n=$(printf '%s' "$input" | sed -n 's/^这次只做模块 \\([0-9]*\\)：.*/\\1/p
 echo "第 $n 个模块开始" > "module$n.txt"
 if [ -n "$FAKE_SHARED" ]; then echo "模块 $n 的入口" > index.html; fi
 echo "reuse:$(cat .super-agent-reuse/*/table.js 2>/dev/null)" >> '${log}.reuse'
+if [ -n "$FAKE_BOARD" ] && [ "$n" = 1 ]; then
+  mkdir -p modules/m0 && echo 'export function save(entry, when) {}' > modules/m0/store.js
+  echo "<<<RESULT_JSON"
+  echo '{"summary": "做好了存储", "how_to_try": "看", "messages": [{"to": "m1", "text": "save 要传时间"}]}'
+  echo "RESULT_JSON>>>"
+  exit 0
+fi
+if [ -n "$FAKE_BOARD" ]; then
+  sleep 3
+  cat .super-agent-board/inbox.md > '${log}.inbox'; cat .super-agent-board/board.md > '${log}.board'
+  echo "<<<RESULT_JSON"
+  echo '{"summary": "做好了页面", "how_to_try": "看", "handled": [1]}'
+  echo "RESULT_JSON>>>"
+  exit 0
+fi
 if [ -n "$FAKE_SLEEP" ]; then sleep "$FAKE_SLEEP"; fi
 echo "<<<RESULT_JSON"
 echo '{"summary": "做好了模块'$n'", "how_to_try": "打开看看"}'
@@ -311,3 +326,24 @@ test('modules without prerequisites run side by side; a merge conflict goes back
     assert.ok(box.events.some(e => e.kind === 'merged' && e.conflict));
   } finally { box.cleanup(); }
 });
+
+test('a module working now sees the notice board and its inbox change while it works; the code is read for what it offers',
+  { skip: !unix || !hasGit }, async () => {
+    const box = await setup(SIDE_BY_SIDE);
+    try {
+      const worker = box.make({ FAKE_BOARD: '1' });
+      await worker.begin(box.project, box.request);
+      const inbox = fs.readFileSync(box.log + '.inbox', 'utf8');
+      const board = fs.readFileSync(box.log + '.board', 'utf8');
+      assert.match(inbox, /- #1 来自「模块0」：save 要传时间/, 'the message arrived while module 2 was still working');
+      assert.match(board, /模块 1「模块0」（modules\/m0\/）【(进行中|已并入)】/);
+      assert.match(board, /function save\(entry, when\)（modules\/m0\/store\.js:1）/);
+      const state = await box.call('work.state', { request: box.request });
+      assert.equal(state.finished, true);
+      assert.deepEqual(state.modules[0].exports, [{ kind: 'function', name: 'save', signature: 'save(entry, when)', file: 'modules/m0/store.js', line: 1 }]);
+      assert.equal(state.messages[0].read, true, 'handled while it worked');
+      const ws = worker.workspace(box.request);
+      assert.ok(!fs.existsSync(path.join(ws.files, '.super-agent-board')) || !(await ws.changes()).files.some(f => f.path.startsWith('.super-agent-board')),
+        'the board is never recorded');
+    } finally { box.cleanup(); }
+  });

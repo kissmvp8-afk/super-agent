@@ -451,7 +451,7 @@ class LedgerTests(unittest.TestCase):
         second = self.begin(T0 + 4)
         self.assertEqual(second['module'], 1)
         self.assertIn('其他模块发来的消息', second['prompt'])
-        self.assertIn('- 来自「记一笔账」：saveEntry 现在多存一个 category 字段', second['prompt'])
+        self.assertIn('- #1 来自「记一笔账」：saveEntry 现在多存一个 category 字段', second['prompt'])
         self.ledger.finish('r1', second['step'], 'failed', message='没跑完', now=T0 + 5)   # not read yet: a failed step read nothing
         self.assertFalse(self.ledger.state('r1', now=T0 + 5)['messages'][0]['read'])
         again = self.begin(T0 + 6)
@@ -655,7 +655,7 @@ class ParallelTests(unittest.TestCase):
 class ParsingTests(unittest.TestCase):
     def test_reports_are_parsed_strictly(self):
         self.assertEqual(parse_result(result('a', 'b')), {'summary': 'a', 'how_to_try': 'b', 'question': None, 'parts': [], 'waiting_for': [],
-                                                       'messages': []})
+                                                       'messages': [], 'handled': [], 'contract_changes': []})
         for bad in ([{'to': 'x'}], [{'to': '../up', 'text': 'a'}], [{'to': 'x', 'text': 'a' * 301}],
                     [{'to': 'x', 'text': 'a'}] * (local_work.MAX_MESSAGES + 1), {'to': 'x', 'text': 'a'}):
             with self.assertRaisesRegex(WorkError, '消息'):
@@ -843,10 +843,10 @@ class CollaborationWorkbenchTests(unittest.TestCase):
         # Module 1 starts: its write prompt gets module 0's actual living contract + inbox message
         w1 = self.ledger.next('r1', '记账', now=T0 + 7)
         self.assertEqual((w1['action'], w1['module']), ('write', 1))
-        self.assertIn('已完成模块的实际产出（项目共享契约', w1['prompt'])
+        self.assertIn('别的模块的实际产出（项目公告板', w1['prompt'])
         self.assertIn('saveEntry() 接口（modules/ledger-entry/store.js:1-24）', w1['prompt'])
-        self.assertIn('- 来自「记一笔账」：请调用 saveEntry 的分值字段', w1['prompt'])
-        self.assertEqual(w1['prompt'].count('- 来自「'), 1)   # contracts section must not spoof inbox line format
+        self.assertIn('- #1 来自「记一笔账」：请调用 saveEntry 的分值字段', w1['prompt'])
+        self.assertEqual(w1['prompt'].count('来自「'), 1)   # contracts section must not spoof inbox line format
         # State exposes step file_count and module files list for the multi-file code viewer
         st = self.ledger.state('r1', now=T0 + 7)
         self.assertEqual(st['modules'][0]['steps'][0]['file_count'], 2)
@@ -856,7 +856,7 @@ class CollaborationWorkbenchTests(unittest.TestCase):
                            files=['modules/monthly-total/index.js'], now=T0 + 8)
         r1 = self.ledger.next('r1', '记账', now=T0 + 9)
         self.assertEqual((r1['action'], r1['module']), ('review', 1))
-        self.assertIn('已完成模块的实际产出（项目共享契约', r1['prompt'])
+        self.assertIn('别的模块的实际产出（项目公告板', r1['prompt'])
         self.assertIn('和这个模块有关的协作消息', r1['prompt'])
         self.assertIn('请调用 saveEntry 的分值字段', r1['prompt'])
 
@@ -1031,3 +1031,113 @@ class CollaborationWorkbenchTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+AGREED = validate({**PARALLEL, 'contracts': [
+    {'name': '存储接口', 'owner': 'store', 'users': ['page', 'report', 'nowhere'], 'text': 'save(entry) 存一笔；list() 取全部'},
+    {'name': '没人用', 'owner': 'store', 'users': ['store'], 'text': '被丢掉'},
+    {'name': '没主人', 'owner': 'gone', 'users': ['page'], 'text': '被丢掉'}]})
+EXPORTS = [{'kind': 'function', 'name': 'save', 'signature': 'save(entry)', 'file': 'modules/store/store.js', 'line': 3}]
+
+
+def written(**extra):
+    value = {'summary': '做好了', 'how_to_try': '打开就能用', **extra}
+    return '%s\n%s\n%s' % (local_work.RESULT_START, json.dumps(value, ensure_ascii=False), local_work.RESULT_END)
+
+
+class AgreementTests(unittest.TestCase):
+    """接口约定, the notice board, the live inbox, replies, and messages from checkers."""
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.ledger = WorkLedger(Path(self.dir.name) / 'work.sqlite')
+        self.ledger.start('p', {'version': 1, 'digest': fingerprint(AGREED)}, AGREED, now=T0)
+
+    def tearDown(self):
+        self.ledger.close()
+        self.dir.cleanup()
+
+    def next(self, now=T0 + 1):
+        return self.ledger.next('p', '记账', now=now)
+
+    def test_the_outline_keeps_only_agreements_between_real_modules(self):
+        self.assertEqual(AGREED['contracts'], [{'name': '存储接口', 'owner': 'store', 'users': ['page', 'report'],
+                                                'text': 'save(entry) 存一笔；list() 取全部'}])
+        self.assertEqual(fingerprint(validate({**PARALLEL, 'contracts': []})), fingerprint(PARALLEL))   # old outlines keep their print
+        for bad in ([{'name': 'a', 'owner': 'store', 'users': ['page'], 'text': 'x'}] * 2,
+                    [{'name': 'a', 'owner': 'store', 'users': 'page', 'text': 'x'}], 'x'):
+            with self.assertRaises(OutlineError):
+                validate({**PARALLEL, 'contracts': bad})
+
+    def test_agreements_board_live_inbox_and_replies(self):
+        page, store = self.next(), self.next()
+        self.assertEqual([page['module'], store['module']], [0, 1])
+        self.assertIn('「存储接口」（第 1 版，「存储」提供，「页面」、「报表」 使用）【你要用的】', page['prompt'])
+        self.assertIn('save(entry) 存一笔', page['prompt'])
+        self.assertNotIn('contract_changes', page['prompt'])   # only the owner may change it
+        self.assertIn('contract_changes', store['prompt'])
+        self.assertIn('.super-agent-board/', page['prompt'])
+        self.assertEqual((page['live']['dir'], page['folder']), ('.super-agent-board', 'page'))
+        self.assertIn('（别的模块还没有做完任何一步）', page['live']['board'])
+        self.assertIn('（暂时没有消息）', page['live']['inbox'])
+        # the store's writer changes the agreement it offers, tells the page something, and the app read its real exports
+        self.ledger.finish('p', store['step'], 'ok', commit=COMMIT, exports=EXPORTS, now=T0 + 2, output=written(
+            contract_changes=[{'name': '存储接口', 'text': 'save(entry, when) 存一笔；list() 取全部', 'why': '要记时间'}],
+            messages=[{'to': 'page', 'text': '保存按钮要传时间'}]))
+        self.assertEqual(self.ledger.running_writes('p'), [page['step']])
+        live = self.ledger.live('p', page['step'])
+        self.assertIn('模块 2「存储」（modules/store/）【进行中】', live['board'])
+        self.assertIn('function save(entry)（modules/store/store.js:3）', live['board'])
+        self.assertIn('第 2 版', live['board'])
+        self.assertIn('#2 来自「存储（接口约定）」：接口约定「存储接口」改成了第 2 版（要记时间）', live['inbox'])
+        self.assertIn('#1 来自「存储」：保存按钮要传时间', live['inbox'])
+        state = self.ledger.state('p', now=T0 + 2)
+        self.assertEqual([(c['name'], c['version'], c['why']) for c in state['contracts']], [('存储接口', 2, '要记时间')])
+        self.assertEqual(state['modules'][1]['exports'], EXPORTS)
+        self.assertEqual([(m['to_name'], m['role'], m['seen']) for m in state['messages']],
+                         [('页面', 'write', True), ('页面', 'contract', True), ('报表', 'contract', False)])
+        # the page handled the agreement change it saw while it worked, answers the store, and asks to change an agreement it uses
+        self.ledger.finish('p', page['step'], 'ok', commit=COMMIT, now=T0 + 3, output=written(
+            handled=[1, 2, 99], messages=[{'reply_to': 1, 'text': '已经传了'}],
+            contract_changes=[{'name': '存储接口', 'text': '别的写法', 'why': '想要 Promise'}]))
+        messages = self.ledger.state('p', now=T0 + 3)['messages']
+        self.assertEqual([m['read'] for m in messages[:3]], [True, True, False])   # #3 is the report's
+        self.assertEqual([(m['from_name'], m['to_name'], m['reply_to'], m['text']) for m in messages[3:]],
+                         [('页面', '存储', 1, '已经传了'), ('页面', '存储', None, '建议改接口约定「存储接口」：想要 Promise')])
+        self.assertEqual(self.ledger.state('p', now=T0 + 3)['contracts'][0]['version'], 2)
+        self.assertIsNone(self.ledger.live('p', page['step']))   # over
+        # the page's checker tells the store something; the user answers the store's message
+        check = self.next(T0 + 4)
+        self.assertEqual((check['action'], check['module']), ('review', 0))
+        self.assertIn('请核对这个模块是否照约定实现', check['prompt'])
+        value = {'verdict': 'ok', 'problems': [], 'criteria': [{'index': 1, 'result': 'pass', 'evidence': '看了'}],
+                 'messages': [{'to': 'store', 'text': 'list() 没有按时间排序'}]}
+        self.ledger.finish('p', check['step'], 'ok', now=T0 + 5, output='%s\n%s\n%s' % (
+            local_work.REVIEW_START, json.dumps(value, ensure_ascii=False), local_work.REVIEW_END))
+        self.ledger.post_message('p', None, '时间用 ISO 格式', reply_to=1, now=T0 + 6)
+        messages = self.ledger.state('p', now=T0 + 6)['messages']
+        self.assertEqual([(m['from_name'], m['to_name'], m['role'], m['reply_to']) for m in messages[5:]],
+                         [('页面', '存储', 'review', None), ('你', '存储', 'user', 1)])
+        with self.assertRaises(WorkError):
+            self.ledger.post_message('p', None, '回复不存在的', reply_to=99, now=T0 + 6)
+        # the store's next round reads everything addressed to it, numbered, with what it answers
+        merge = self.next(T0 + 7)
+        self.assertEqual((merge['action'], merge['module']), ('merge', 0))
+        self.ledger.merged('p', 0, commit='c' * 40, now=T0 + 7)
+        review_store = self.next(T0 + 7)
+        self.assertEqual((review_store['action'], review_store['module']), ('review', 1))
+        self.ledger.finish('p', review_store['step'], 'ok', output=review('changes', ['再改改']), now=T0 + 7)
+        again = self.next(T0 + 8)
+        self.assertEqual((again['action'], again['module']), ('write', 1))
+        self.assertIn('#4 来自「页面」（回复 #1）：已经传了', again['prompt'])
+        self.assertIn('#6 来自「页面 的检查员」：list() 没有按时间排序', again['prompt'])
+        self.assertIn('#7 来自「你（用户补充）」（回复 #1）：时间用 ISO 格式', again['prompt'])
+
+    def test_bad_reports_and_exports_are_refused(self):
+        for extra in ({'contract_changes': [{'name': 'a'}]}, {'handled': ['1']}, {'messages': [{'text': '没写给谁'}]},
+                      {'messages': [{'reply_to': 0, 'text': 'x'}]}):
+            with self.assertRaises(WorkError):
+                parse_result(written(**extra))
+        page = self.next()
+        for bad in ([{**EXPORTS[0], 'file': '../x'}], [{**EXPORTS[0], 'kind': 'weird'}], [EXPORTS[0]] * 41, 'x'):
+            with self.assertRaises(WorkError):
+                self.ledger.finish('p', page['step'], 'ok', output=written(), commit=COMMIT, exports=bad, now=T0 + 2)
