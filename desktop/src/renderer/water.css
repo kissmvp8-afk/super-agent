@@ -1034,3 +1034,36 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .team-card.folded .note { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; margin: 0; }
 .message .plan { flex-wrap: wrap; }
 .message .plan .link { font-size: var(--fs-xs); }
+
+/* ---- 项目放在 GitHub 上 (github.js): the seed card's one question, the project's repository line, taking over a repository ---- */
+.seed-repo { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; margin-top: 10px; font-size: var(--fs-s); color: var(--ink-soft); }
+.seed-repo input[type="checkbox"] { width: 15px; height: 15px; margin: 0; accent-color: var(--accent); }
+.seed-repo-words { color: var(--ink-soft); cursor: default; }
+.seed-repo label.seed-repo-words { cursor: pointer; }
+.seed-repo-owner { margin-left: auto; color: var(--muted); font-family: var(--font-mono); font-size: var(--fs-xs); }
+.seed-repo-name { width: 150px; padding: 3px 8px; border: 1px solid var(--line); border-radius: var(--r-pill); background: var(--bg);
+  color: var(--text); font-family: var(--font-mono); font-size: var(--fs-xs); }
+.seed-repo-name:disabled { opacity: .45; }
+.repo-strip { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; margin: 2px 0 10px; font-size: var(--fs-s); color: var(--muted); }
+.repo-strip[hidden] { display: none; }
+.repo-strip .seed-repo-owner { margin-left: 0; }
+.repo-pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border: 1px solid var(--line); border-radius: var(--r-pill);
+  background: var(--panel); color: var(--ink-soft); font-size: var(--fs-xs); cursor: pointer; }
+.repo-pill:hover { border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); color: var(--accent); }
+.repo-mark { font-weight: 650; letter-spacing: .02em; }
+.repo-name { font-family: var(--font-mono); }
+.repo-private { padding: 0 6px; border-radius: var(--r-pill); background: var(--soft); color: var(--muted); font-size: 11px; }
+.repo-words { font-size: var(--fs-xs); }
+.repo-take { display: block; margin: -4px auto 0; border: 0; background: none; color: var(--muted); font-size: var(--fs-xs); cursor: pointer; }
+.repo-take:hover { color: var(--accent); }
+.repo-take[hidden] { display: none; }
+.repo-picker { margin: 0 auto; width: min(520px, 100%); box-sizing: border-box; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-l); background: var(--panel);
+  box-shadow: var(--shadow-1); }
+.repo-picker[hidden] { display: none; }
+.repo-find { width: 100%; box-sizing: border-box; margin-bottom: 6px; padding: 6px 12px; border: 1px solid var(--line); border-radius: var(--r-pill);
+  background: var(--bg); color: var(--text); font-size: var(--fs-s); }
+.repo-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; max-height: 300px; overflow-y: auto; }
+.repo-row { display: grid; grid-template-columns: auto auto 1fr; align-items: baseline; gap: 8px; width: 100%; padding: 6px 8px; border: 0;
+  border-radius: var(--r-m); background: none; color: var(--text); text-align: left; cursor: pointer; }
+.repo-row:hover { background: color-mix(in srgb, var(--accent) 6%, transparent); }
+.repo-row .repo-desc { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); font-size: var(--fs-xs); }

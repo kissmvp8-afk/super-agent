@@ -114,6 +114,7 @@ function needOf(item, planning = false) {
   const w = item.work || null;
   const attn = item.attention || {};
   const o = item.outline || {};
+  if (w && w.applied && item.pr && item.pr.state === 'open') return { kind: 'merge', words: 'GitHub 上的改动等你合并' };
   if (w && w.applied) return null;
   if (attn.failed > 0) return { kind: 'failed', words: attn.failed + ' 个模块需要你看一下' };
   if (attn.accepting > 0) return { kind: 'accepting', words: attn.accepting > 1 ? attn.accepting + ' 个模块等你验收' : '做好了，等你验收' };
@@ -126,7 +127,10 @@ function requestView(item, { planning = false, at = 0 } = {}) {
   const work = item.work || null;
   const outline = item.outline || { versions: 0, approved: false };
   let stage = 'planning', words = '还在规划';
-  if (work && work.applied) [stage, words] = ['applied', '已放进项目文件夹'];
+  const pr = item.pr || null;
+  if (work && work.applied && pr && pr.state === 'open') [stage, words] = ['merge', '在 GitHub 上等你合并'];
+  else if (work && work.applied && pr && pr.state === 'merged') [stage, words] = ['applied', '已合并进 GitHub'];
+  else if (work && work.applied) [stage, words] = ['applied', '已放进项目文件夹'];
   else if (work && work.finished) [stage, words] = ['finished', '全部做完了'];
   else if (work) [stage, words] = ['working', '做了 ' + work.done + ' / ' + work.total + ' 个模块'];
   else if (outline.approved) [stage, words] = ['approved', '大纲已确认'];
@@ -164,6 +168,27 @@ function shotsView(records) {
   return out;
 }
 
+// Whether 「在 GitHub 上建个私有仓库放代码」 can be offered on the phone's seed card: signed in on the computer, and the last answer.
+async function githubAccount(a) {
+  if (typeof a.githubView !== 'function') return null;
+  const v = await a.githubView().catch(() => null);
+  return v && v.login ? { login: String(v.login), repoDefault: v.repoDefault !== false } : null;
+}
+
+// A project on GitHub, as the phone sees it: the repository's name and the request's pull request (no folder, no paths beyond the
+// changed files' names).
+function githubView(g) {
+  if (!g || !g.link) return null;
+  const pr = g.pr || null;
+  const url = u => (typeof u === 'string' && /^https:\/\/github\.com\/[A-Za-z0-9-]+\/[A-Za-z0-9._-]+(\/pull\/\d+)?$/.test(u) ? u : null);
+  return {
+    repo: String(g.link.owner) + '/' + String(g.link.repo), branch: String(g.link.branch || 'main'), url: url(g.link.url), delivering: Boolean(g.delivering),
+    pr: pr ? { state: ['open', 'merged', 'closed', 'empty', 'none'].includes(pr.state) ? pr.state : 'none', number: Number.isInteger(pr.number) ? pr.number : null,
+      url: url(pr.url), files: (pr.files || []).slice(0, 40).map(f => ({ status: ['A', 'M', 'D'].includes(f.status) ? f.status : 'M', path: String(f.path || '').slice(0, 300) })),
+      count: (pr.files || []).length, error: pr.error ? String(pr.error).slice(0, 300) : null, synced: pr.synced !== false } : null,
+  };
+}
+
 function workView(state, shots = {}) {
   if (!state) return null;
   return {
@@ -173,6 +198,7 @@ function workView(state, shots = {}) {
     runs: (state.runs || []).slice(0, 20).map(r => ({ module: r.module, kind: r.kind === 'write' ? 'write' : 'review', provider: typeof r.provider === 'string' ? r.provider : null })),
     messages: (state.messages || []).slice(-50).map(x => ({ number: x.number, from: x.from, to: x.to })),
     assistant: typeof state.assistant === 'string' ? state.assistant : null,   // the gatekeeper: the project assistant's AI
+    github: githubView(state.github),
     modules: (state.modules || []).map(m => ({
       index: m.index, name: String(m.name || ''), what: String(m.what || ''), state: m.state, tone: MODULE_TONE[m.state] || 'todo',
       words: String(m.plain || ''), working: Boolean(m.working), reason: m.reason ? String(m.reason) : null,
@@ -280,13 +306,16 @@ async function askAssistant(a, body, { fail = (status, words) => Object.assign(n
 
 // A seed the person agreed to turn into a project: a new folder (the computer's own place for them), the seed as its first request.
 // Gives { folder, project, name, request }.
-async function foundProject(a, seed, { fail = (status, words) => Object.assign(new Error(words), { status }) } = {}) {
+// repo: the person ticked 「在 GitHub 上建个私有仓库放代码」, with this name ('' = the suggested one); null = no repository.
+async function foundProject(a, seed, { repo = null, fail = (status, words) => Object.assign(new Error(words), { status }) } = {}) {
   const { cleanSeed } = require('./coordinator');
   const clean = cleanSeed(seed);
   if (!clean) throw fail(400, '这个雏形还缺名字或最核心的一件事');
   if (typeof a.foundProject !== 'function') throw fail(404, '不支持的操作');
-  const made = await a.foundProject(clean);
-  return { folder: made.folder, project: projectId(made.folder), name: made.name, request: made.request };
+  if (repo !== null && (typeof repo !== 'string' || !/^[A-Za-z0-9._-]{0,100}$/.test(repo))) throw fail(400, '仓库名只能用英文字母、数字和横线');
+  const made = await a.foundProject(clean, { repo });
+  return { folder: made.folder, project: projectId(made.folder), name: made.name, request: made.request,
+    github: made.github ? { url: made.github.url, repo: made.github.owner + '/' + made.github.repo } : null, githubError: made.githubError || null };
 }
 
 // ---- the server ---------------------------------------------------------------------------------------------------------------
@@ -672,10 +701,11 @@ class PhoneLink {
     };
     switch (name) {
       case 'state': {
-        const s = await a.appState();
+        const [s, gh] = await Promise.all([a.appState(), githubAccount(a)]);
         const working = (Array.isArray(s.working) ? s.working : s.working ? [s.working] : []).map(w => String(w.request));
         return { project: s.project ? s.project.name : null, projectId: s.project ? projectId(s.project.folder) : null, working,
-          allowStart: this.allowStart, handsOff: HANDS_OFF.includes(s.handsOff) ? s.handsOff : 'watch', canHandsOff: typeof a.setHandsOff === 'function' };
+          allowStart: this.allowStart, handsOff: HANDS_OFF.includes(s.handsOff) ? s.handsOff : 'watch', canHandsOff: typeof a.setHandsOff === 'function',
+          ...(gh ? { github: gh } : {}) };
       }
       case 'projects': {   // the folders by name and a short id only: the phone never sees a path
         if (!a.listProjects) return [];
@@ -728,9 +758,10 @@ class PhoneLink {
           links: out.links.map(({ folder, ...l }) => l), choices: out.choices.map(({ folder, ...c }) => c) };
       }
       case 'assistant-found': {   // { seed }: the person agreed to make the seed a project
-        const made = await foundProject(a, b.seed, { fail: (status, words) => new PhoneLinkError(status, words) });
+        const repo = b.repo === undefined || b.repo === null ? null : b.repo;
+        const made = await foundProject(a, b.seed, { repo, fail: (status, words) => new PhoneLinkError(status, words) });
         this.notify('requests', made.request);
-        return { project: made.project, name: made.name, request: made.request };
+        return { project: made.project, name: made.name, request: made.request, github: made.github, githubError: made.githubError };
       }
       case 'hands-off': {   // the computer's one switch, 我盯着 / 省心托管 / 全交给 AI
         if (typeof a.setHandsOff !== 'function') throw new PhoneLinkError(404, '不支持的操作');
@@ -820,6 +851,14 @@ class PhoneLink {
         const reason = typeof b.reason === 'string' ? b.reason.slice(0, 1000) : null;
         if (!b.passed && !(reason && reason.trim())) throw new PhoneLinkError(400, '请说一句哪里不对');
         return workView(await a.decide(request(), index('module'), index('criterion'), b.passed, reason));
+      }
+      case 'merge': {   // 「合并」 on the phone: its own confirm card asked first (like the start approval)
+        if (!this.allowStart) throw new PhoneLinkError(403, '合并请在电脑上确认');
+        if (typeof a.mergePr !== 'function') throw new PhoneLinkError(404, '不支持的操作');
+        const id = request();
+        const out = await a.mergePr(id);
+        this.notify('work', id);
+        return { merged: Boolean(out && out.merged), synced: Boolean(out && out.synced), words: out && out.words ? String(out.words).slice(0, 300) : null };
       }
       case 'retry':
         return workView(await a.retry(request(), index('module'), typeof b.note === 'string' ? b.note.slice(0, 1000) : ''));

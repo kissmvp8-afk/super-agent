@@ -111,6 +111,14 @@ class Settings {
 
   setAutopilot(yes) { this.setHandsOff(yes === true ? 'easy' : 'watch'); }
 
+  // 项目放在 GitHub 上: whether 「在 GitHub 上建个私有仓库放代码」 starts ticked on a new project's card (the user's last answer; yes at first)
+  get githubRepo() { return this.value.githubRepo !== false; }
+
+  setGithubRepo(yes) {
+    this.value.githubRepo = yes === true;
+    this._save();
+  }
+
   _save() {
     fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
     const temporary = this.file + '.new';
@@ -142,7 +150,8 @@ function load(file) {
   const critics = Array.isArray(raw.critics) ? [...new Set(raw.critics.map(renamed))].filter(id => available.includes(id)).slice(0, 6) : [];
   // the earlier on/off 省心托管 switch is the middle level
   const handsOff = HANDS_OFF.includes(raw.handsOff) ? raw.handsOff : raw.autopilot === true ? 'easy' : 'watch';
-  return { project, available, connected, roles, planRole, critics, projects, phonePort, remote: raw.remote === true, handsOff };
+  return { project, available, connected, roles, planRole, critics, projects, phonePort, remote: raw.remote === true, handsOff,
+    ...(typeof raw.githubRepo === 'boolean' ? { githubRepo: raw.githubRepo } : {}) };
 }
 
 module.exports = { Settings, ROLE_IDS, HANDS_OFF };

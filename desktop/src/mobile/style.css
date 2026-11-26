@@ -535,3 +535,8 @@ li.open > .fold, .open > .fold { grid-template-rows: 1fr; }
 .achat .seed dd { margin: 0; overflow-wrap: anywhere; }
 .achat .seed .found { margin-top: 12px; border: 0; border-radius: 999px; padding: 8px 18px; background: var(--text); color: var(--bg); font: inherit; font-size: 14px; }
 .achat .seed .found:disabled { opacity: .5; }
+/* 项目放在 GitHub 上: the seed card's one question, and the pull request's link */
+.achat .seed .seed-repo { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; margin: 10px 0 2px; font-size: 13px; color: var(--muted); }
+.achat .seed .seed-repo input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+.achat .seed .seed-repo em { font-style: normal; font-family: ui-monospace, Menlo, monospace; font-size: 11.5px; opacity: .8; }
+.ghlink { color: var(--accent); text-decoration: none; }

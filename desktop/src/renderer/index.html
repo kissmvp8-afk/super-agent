@@ -71,6 +71,7 @@
       </div>
       <ol id="assistant-thread" class="assistant-thread" aria-live="polite"></ol>
       <div class="home-bottom">
+        <div id="repo-picker" class="repo-picker" hidden></div>
         <form id="assistant-form" class="assistant-form">
           <textarea id="assistant-input" rows="2" maxlength="4000" placeholder="说个灵感，或者问问项目进度…"></textarea>
           <button id="assistant-send" class="assistant-send" type="submit" aria-label="问项目助手" disabled>↑</button>
@@ -80,6 +81,7 @@
           <button type="button" class="assistant-hint">各个项目怎么样了？</button>
           <button type="button" class="assistant-hint">有什么要我看的？</button>
         </div>
+        <button id="repo-take" class="repo-take" type="button">接手 GitHub 上已有的仓库</button>
       </div>
     </section>
 
@@ -88,6 +90,7 @@
         还没有连接 AI 助手。<button id="connect-now" class="link">去连接</button>
       </div>
       <div id="status-note" class="note"></div>
+      <div id="repo-strip" class="repo-strip" hidden></div>
       <div id="habit-chat" class="habit-card" hidden role="status"></div>
       <div id="team-card" class="team-card" hidden aria-label="你的团队"></div>
       <div id="project-overview" class="project-overview" hidden aria-label="项目总览"></div>

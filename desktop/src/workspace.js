@@ -125,7 +125,8 @@ class Workspace {
       fs.mkdirSync(path.join(this.gitDir, 'info'), { recursive: true });
       fs.writeFileSync(path.join(this.gitDir, 'info', 'exclude'), EXCLUDE.join('\n') + '\n');
       const first = await this.commit('开始之前（你的项目原样）');
-      fs.writeFileSync(path.join(this.root, 'base.json'), JSON.stringify({ commit: first, files: base }));
+      const projectHead = await this.projectHead(project);   // a project on GitHub: the version its change is put on top of (github.js)
+      fs.writeFileSync(path.join(this.root, 'base.json'), JSON.stringify({ commit: first, files: base, ...(projectHead ? { projectHead } : {}) }));
       return first;
     } catch (error) {
       fs.rmSync(this.root, { recursive: true, force: true });
@@ -134,6 +135,39 @@ class Workspace {
   }
 
   base() { return JSON.parse(fs.readFileSync(path.join(this.root, 'base.json'), 'utf8')); }
+
+  // The version the project's own git is at (a project kept in git, for example on GitHub), or null. Read only: no hook runs.
+  async projectHead(project) {
+    if (!fs.existsSync(path.join(project, '.git'))) return null;
+    const out = await new Promise(resolve => execFile(this.gitPath, ['--git-dir=' + path.join(project, '.git'), 'rev-parse', '-q', '--verify', 'HEAD^{commit}'],
+      { env: this.env, cwd: this.root, windowsHide: true, timeout: 30000 }, (error, stdout) => resolve(error ? '' : String(stdout).trim())));
+    return /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(out) ? out : null;
+  }
+
+  // What this request changed, with each file's contents and mode, for putting it on a branch of the project's repository
+  // (github.js deliver). { head, base: the project's version it was made from (or null), files: [{status, path, mode, data}] }.
+  async deliverable() {
+    const { head, files } = await this.changes();
+    const tree = await this.git(['ls-tree', '-r', '-z', head]);
+    const modes = new Map(tree.split('\0').filter(Boolean).map(line => [line.slice(line.indexOf('\t') + 1), line.split(' ')[0]]));
+    const out = [];
+    for (const f of files) out.push({ ...f, mode: modes.get(f.path) || null, data: f.status === 'D' ? null : await this.blob(head, f.path) });
+    return { head, base: this.base().projectHead || null, files: out };
+  }
+
+  // The change went into the project another way (merged on GitHub and brought down into the folder): later changes of this
+  // request (说一句话就能改) start from here, as after apply.
+  async markDelivered(project, head, projectHead = null) {
+    const before = this.base();
+    const now = { ...before.files };
+    for (const item of (await this.changesBetween(before.commit, head)).files) {
+      const target = path.join(project, ...safeRelative(item.path));
+      if (fs.existsSync(target) && fs.lstatSync(target).isFile()) now[item.path] = sha256(fs.readFileSync(target));
+      else delete now[item.path];
+    }
+    fs.writeFileSync(path.join(this.root, 'base.json'), JSON.stringify({ commit: head, files: now, first: before.first || before.commit,
+      ...(projectHead || before.projectHead ? { projectHead: projectHead || before.projectHead } : {}) }));
+  }
 
   async head() { return (await this.git(['rev-parse', 'HEAD'])).trim(); }
 
@@ -538,7 +572,8 @@ class Workspace {
     }
     // 说一句话就能改: a later change to this request starts from what was just put there, so applying it again only carries what changed
     // and only stops for files the user changed since. `first` stays the version before any work.
-    fs.writeFileSync(path.join(this.root, 'base.json'), JSON.stringify({ commit: head, files: now, first: before.first || before.commit }));
+    fs.writeFileSync(path.join(this.root, 'base.json'), JSON.stringify({ commit: head, files: now, first: before.first || before.commit,
+      ...(before.projectHead ? { projectHead: before.projectHead } : {}) }));
     return { files: targets.map(t => t.path), backup: targets.some(t => t.exists) ? backup : null, restoreId: targets.length ? stamp : null };
   }
 

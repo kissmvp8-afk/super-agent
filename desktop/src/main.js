@@ -29,6 +29,7 @@ const library = require('./library');
 const customRoles = require('./custom-roles');
 const habits = require('./habits');
 const share = require('./share');
+const { GitHub } = require('./github');
 const { Usage, QUOTA, IN_SESSION } = require('./usage');
 const quota = require('./quota');
 const modelInfo = require('./model-info');
@@ -110,6 +111,7 @@ let arenaStore = null;          // 双 AI 赛马比选记录 (arena.js)
 const arenaControllers = new Map();
 let quotaStarts = null;         // 花了多少: each request's quota readings from when its work started ({file, data: {request: {at, readings}}})
 let roleStore = null;           // the user's own roles (custom-roles.js)
+let github = null;              // 项目放在 GitHub 上: repositories, pull requests and 合并 (github.js)
 const shareDrafts = new Map();  // "request/module" -> the desensitized package the user is looking at (share.js)
 const roleDrafts = new Map();   // role id -> the desensitized role the user is looking at before sharing it
 
@@ -616,7 +618,7 @@ function registerActions() {
       if (kind !== 'connect') throw new Error('refused');
       const existing = terminalOf.get(id);
       if (existing !== undefined) terminals.close(existing);
-      const { file, args } = providers.shellFor('gh auth login --web --git-protocol https');
+      const { file, args } = providers.shellFor(await github.loginCommand());   // installs GitHub's own program first when there is none
       const terminal = terminals.open({ file, args, cols, rows, cwd: app.getPath('home'), env: { ...process.env } });
       terminalOf.set(id, terminal);
       return terminal;
@@ -730,7 +732,7 @@ function registerActions() {
     const project = projectInfo();
     if (!project) return [];
     const items = await requireBackend().request('request.list', { folder: project.folder });
-    return items.map(item => ({ ...item, planning: planning.has(item.id) }));
+    return items.map(item => ({ ...item, planning: planning.has(item.id), pr: prState(item.id) }));
   });
 
   handle('requests:submit', async (text, images) => {
@@ -970,6 +972,8 @@ function registerActions() {
   });
 
   async function begin(folder, request, permit) {
+    // a project on GitHub starts from GitHub's newest version (only a plain fast-forward; the user's own changes are never touched)
+    if (github.link(folder) && !worker.workspace(request).exists()) await github.sync(folder).catch(() => null);
     await startUnder(folder, request, permit);
     noteQuotaStart(request);
     worker.begin(folder, request);
@@ -1032,7 +1036,8 @@ function registerActions() {
     const permit = project ? permits.covering(project.folder, request) : null;
     const ws = worker.workspace(request);
     let previewOpener = null;
-    if (!state.applied && ws.exists() && fs.existsSync(ws.files)) {
+    const gh = project ? await githubOf(project.folder, request) : null;
+    if ((!state.applied || (gh && gh.pr && gh.pr.state === 'open')) && ws.exists() && fs.existsSync(ws.files)) {
       const plan = launch.detect(ws.files, []);
       if (plan.kind !== 'none') {
         previewOpener = { kind: plan.kind, words: plan.words, how: plan.how, running: previewLaunches ? previewLaunches.view(request) : null };
@@ -1047,7 +1052,8 @@ function registerActions() {
       artifacts: artifacts ? artifacts.viewFor(request) : {},
       backups: Workspace.listBackups(backupDir),
       arenas: arenaStore ? arenaStore.read(request) : {},
-      attachments: attachments ? attachments.list(request) : [] };
+      attachments: attachments ? attachments.list(request) : [],
+      github: gh };
   });
 
   // Going on with an approved request. decide({ folder, message, detail }) is asked only when no approval covers it.
@@ -1120,7 +1126,7 @@ function registerActions() {
         if (!knownFolder(folder)) continue;
         let items = [];
         if (withItems) {
-          try { items = await requireBackend().request('request.list', { folder }); } catch { items = []; }
+          try { items = (await requireBackend().request('request.list', { folder })).map(item => ({ ...item, pr: prState(item.id) })); } catch { items = []; }
         }
         list.push({ folder, name: path.basename(folder) || folder, current: Boolean(open && open.folder === folder), items });
       }
@@ -1128,7 +1134,8 @@ function registerActions() {
     },
     listRequests: async folder => {
       const at = folder || (projectInfo() && projectInfo().folder);
-      return at ? requireBackend().request('request.list', { folder: at }) : [];
+      const items = at ? await requireBackend().request('request.list', { folder: at }) : [];
+      return items.map(item => ({ ...item, pr: prState(item.id) }));
     },
     submitRequest: async (text, folder) => {
       const project = folder ? { folder } : projectInfo();
@@ -1163,7 +1170,8 @@ function registerActions() {
       // the office building's gatekeeper is the project assistant: the AI that answers for this project now
       const p = projectInfo() && projectStore ? projectStore.get(projectInfo().folder) : null;
       const job = coordinator.pickCoordinatorJob(agents(), p && p.coordinatorModel, settings.roles.plan, { held: throttledProviders() });
-      return state && { ...state, live, assistant: job ? job.provider : null };
+      const gh = projectInfo() ? await githubOf(projectInfo().folder, request) : null;
+      return state && { ...state, live, assistant: job ? job.provider : null, github: gh };
     },
     startWork: async (request, { scope }) => {
       const result = await startWith(request, phoneDecides(request, scope));
@@ -1215,17 +1223,31 @@ function registerActions() {
     },
     // A seed made a project: a new folder under 文稿/Super Agent 项目 (the user's choice, 2026-11-26), opened, with the seed as its
     // first request; the planning happens there.
-    foundProject: async seed => {
+    // repo: the user said yes to 「在 GitHub 上建个私有仓库放代码」, with this name (null: no). A repository that could not be made does
+    // not stop the project; it says why, and 「放到 GitHub」 on the project page tries again.
+    foundProject: async (seed, { repo = null } = {}) => {
       const home = path.join(app.getPath('documents'), 'Super Agent 项目');
       fs.mkdirSync(home, { recursive: true });
       let folder = path.join(home, seed.name);
       for (let n = 2; fs.existsSync(folder); n++) folder = path.join(home, seed.name + ' ' + n);
       fs.mkdirSync(folder);
       settings.setProject(folder);
+      if (repo !== null) settings.setGithubRepo(true);
+      let link = null, githubError = null;
+      if (repo !== null) {
+        try {
+          link = (await github.publish(folder, { name: repo || seed.repo || seed.name, description: seed.core,
+            readme: '# ' + seed.name + '\n\n' + seed.core + '\n' + (seed.who ? '\n给谁用：' + seed.who + '\n' : '') + '\n由 Super Agent 建立。\n' })).link;
+        } catch (error) {
+          githubError = 'GitHub 仓库没建成：' + (error.message || error) + '。可以稍后在项目里点「放到 GitHub」再试。';
+        }
+      }
       const item = await submitRequest(folder, coordinator.seedRequest(seed), null);
       send('phone:changed', { kind: 'requests', request: item.id });
-      return { folder, name: path.basename(folder), request: item.id };
+      return { folder, name: path.basename(folder), request: item.id, github: link, githubError };
     },
+    githubView: async () => ({ ...(await github.view()), repoDefault: settings.githubRepo }),
+    mergePr: async request => mergeWith(request, async () => true),
     reviseOutline: async (request, note) => {
       send('phone:changed', { kind: 'outline', request });
       try {
@@ -1262,7 +1284,7 @@ function registerActions() {
   // link carrying the folder so the page can go straight there. folder: the project picked after "放进哪个项目？".
   handle('assistant:ask', async (text, folder, history) => askAssistant(phoneActions,
     { text: String(text || ''), folder: typeof folder === 'string' ? folder : null, history: Array.isArray(history) ? history : [] }));
-  handle('assistant:found', async seed => foundProject(phoneActions, seed));
+  handle('assistant:found', async (seed, repo) => foundProject(phoneActions, seed, { repo: typeof repo === 'string' ? repo : null }));
   handle('phone:pair', async () => {
     await phoneOn();
     return { ...phone.pairing(), ...phoneView() };
@@ -1710,6 +1732,7 @@ function registerActions() {
     const state = await backendCall('work.state', { request });
     if (!project || !state || !state.finished) throw new Error('还有模块没做完');
     if (state.applied) throw new Error('已经放进项目文件夹了');
+    if (github.link(project.folder)) throw new Error('这个项目在 GitHub 上：做好的改动会开成合并请求，你点「合并」就放进去了');
     const ws = worker.workspace(request);
     const { files } = await ws.changes();
     const words = { A: '新增', M: '修改', D: '删除' };
@@ -1753,6 +1776,70 @@ function registerActions() {
     return { applied: true, files: result.files, backedUp: Boolean(result.backup), restoreId: result.restoreId, auto: !decision.ask,
       risk: { level: risk.level, summary: risk.summary },
       learned: learned ? PERMIT_LEARNABLE[learned.category] : null };
+  });
+
+  // ---- 项目放在 GitHub 上 -------------------------------------------------------------------------------------------------------
+  handle('github:view', async () => ({ ...(await github.view()), repoDefault: settings.githubRepo }));
+  handle('github:project', async () => {
+    const project = projectInfo();
+    return { ...(await github.view()), link: project ? await github.detect(project.folder).catch(() => null) : null,
+      suggested: project ? require('./github').repoName(path.basename(project.folder)) : null };
+  });
+  // 「放到 GitHub」 on the project page: the user typed or kept the name and pressed the button (that is the yes).
+  handle('github:publish', async name => {
+    if (typeof name !== 'string' || !/^[A-Za-z0-9._-]{1,100}$/.test(name)) throw new Error('仓库名只能用英文字母、数字和横线');
+    const project = projectInfo();
+    if (!project) throw new Error('请先选择一个项目文件夹');
+    const made = await github.publish(project.folder, { name, readme: '# ' + project.name + '\n\n由 Super Agent 放到 GitHub 上。\n' });
+    settings.setGithubRepo(true);
+    return made;
+  });
+  // 「接手 GitHub 上已有的仓库」: the user's repositories; one picked is downloaded into 文稿/Super Agent 项目 and opened.
+  handle('github:repos', async () => github.repos());
+  handle('github:take', async fullName => {
+    if (typeof fullName !== 'string') throw new Error('refused');
+    const repo = (await github.repos()).find(r => r.fullName === fullName);
+    if (!repo) throw new Error('找不到这个仓库');
+    const home = path.join(app.getPath('documents'), 'Super Agent 项目');
+    fs.mkdirSync(home, { recursive: true });
+    let folder = path.join(home, repo.repo);
+    for (let n = 2; fs.existsSync(folder); n++) folder = path.join(home, repo.repo + ' ' + n);
+    await github.clone(repo, folder);
+    settings.setProject(folder);
+    return { folder, name: path.basename(folder) };
+  });
+  handle('github:deliver', async request => {
+    if (typeof request !== 'string') throw new Error('refused');
+    const project = projectInfo();
+    if (!project || !github.link(project.folder)) throw new Error('这个项目还没有放到 GitHub 上');
+    return deliverToGitHub(project.folder, request);
+  });
+  // 合并 is always asked: what goes into the default branch, and that the folder on this computer follows.
+  handle('github:merge', async request => {
+    if (typeof request !== 'string') throw new Error('refused');
+    return mergeWith(request, async (pr, link) => {
+      const words = { A: '新增', M: '修改', D: '删除' };
+      const files = pr.files || [];
+      const deletes = files.filter(f => f.status === 'D').length;
+      const answer = await dialog.showMessageBox(window, {
+        type: deletes ? 'warning' : 'question', buttons: ['合并', '先不了'], defaultId: 0, cancelId: 1, noLink: true,
+        message: '把这次的改动合并进 GitHub 上的「' + ((link && link.branch) || 'main') + '」？',
+        detail: '合并请求 #' + pr.number + '，改动 ' + files.length + ' 个文件' + (deletes ? '（其中删除 ' + deletes + ' 个）' : '') + '：\n'
+          + files.slice(0, 15).map(f => words[f.status] + '  ' + f.path).join('\n') + (files.length > 15 ? '\n……' : '')
+          + '\n\n合并后，电脑上的项目文件夹会跟着更新。以后想退回，GitHub 上每一版都留着。',
+      });
+      return answer.response === 0;
+    });
+  });
+  // GitHub's own pages, and only those: a request's pull request, or the project's repository
+  handle('github:open', async request => {
+    const project = projectInfo();
+    const pr = typeof request === 'string' ? github.pr(request) : null;
+    const link = project ? github.link(project.folder) : null;
+    const url = pr && pr.url ? pr.url : link ? link.url : null;
+    if (!url || !/^https:\/\/github\.com\/[A-Za-z0-9-]+\/[A-Za-z0-9._-]+(\/pull\/\d+)?$/.test(url)) throw new Error('refused');
+    await shell.openExternal(url);
+    return true;
   });
 
   // 一键退回上一版 (GitButler-inspired undo): native confirmation, safe conflict check, restores original files & removes newly added files.
@@ -1930,6 +2017,7 @@ function registerActions() {
         accepting: attn.accepting || 0, failed: attn.failed || 0,
         outlineReady: Boolean(!w && item.outline && item.outline.versions > 0 && !item.outline.approved && !planning.has(item.id)),
         finishedAt: w ? w.finished_at : null, appliedAt: w ? w.applied_at : null,
+        pr: prState(item.id),
         workCopy: fs.existsSync(files) && !fs.lstatSync(files).isSymbolicLink() ? files : null,
       };
     });
@@ -2463,6 +2551,112 @@ function stayAwake() {
   }
 }
 
+// ---- 项目放在 GitHub 上 (github.js, docs/desktop-github.md) -----------------------------------------------------------------------
+const delivering = new Set();    // requests whose change is being put on GitHub right now
+const prChecked = new Map();     // request -> when its pull request was last read from GitHub
+const firstLine = text => String(text || '').split(/\r?\n/).map(l => l.trim()).find(Boolean) || '';
+const prState = request => {
+  const pr = github ? github.pr(request) : null;
+  return pr ? { state: pr.state, number: pr.number || null, error: pr.error || null } : null;
+};
+
+// What the page shows of a project on GitHub for one request: the repository, its pull request (read again at most every 30 s).
+// A pull request merged on GitHub's own page is finished here the same way as the app's own 「合并」.
+async function githubOf(folder, request) {
+  const link = await github.detect(folder).catch(() => null);
+  if (!link) return null;
+  let pr = github.pr(request);
+  if (pr && pr.state === 'open' && Date.now() - (prChecked.get(request) || 0) > 30000) {
+    prChecked.set(request, Date.now());
+    pr = await github.refresh(request).catch(() => pr);
+    if (pr && pr.state === 'merged') pr = (await afterMerge(request).catch(() => null)) || github.pr(request);
+  }
+  return { link, pr, delivering: delivering.has(request) };
+}
+
+// Put a finished request on GitHub: its own branch and a pull request (or more on the one still open for it). Done by itself when
+// the work finishes; 「再试一次」 calls it again.
+async function deliverToGitHub(folder, request) {
+  if (delivering.has(request)) return github.pr(request);
+  delivering.add(request);
+  send('work:event', { kind: 'changed', request });
+  const call = (method, params) => requireBackend().request(method, { ...params, folder });
+  try {
+    const state = await call('work.state', { request });
+    if (!state || !state.finished) throw new Error('还有模块没做完');
+    const ws = worker.workspace(request);
+    const d = await ws.deliverable();
+    const items = await call('request.list', {}).catch(() => []);
+    const item = items.find(i => i.id === request);
+    const said = firstLine((item && (item.plain || item.text)) || state.goal);
+    const tweak = (state.tweaks || []).find(t => !t.applied);
+    const title = ((tweak ? '一句话修改：' + tweak.text : said) || 'Super Agent 做的改动').slice(0, 80);
+    const words = { A: '新增', M: '修改', D: '删除' };
+    const body = ['由 Super Agent 自动开的合并请求。', '', '**需求**：' + String((item && item.text) || state.goal || '').slice(0, 2000),
+      ...(tweak ? ['', '**这次的修改**：' + tweak.text] : []),
+      '', '**做了哪些模块**', ...state.modules.map(m => '- ' + m.name + (m.what ? '：' + m.what : '')),
+      '', '**改动的文件**（' + d.files.length + ' 个）', ...d.files.slice(0, 60).map(f => '- ' + words[f.status] + ' `' + f.path + '`'),
+      ...(d.files.length > 60 ? ['- ……'] : []),
+      '', '看过没问题，在 Super Agent 里点「合并」就好，也可以直接在这里合并。'].join('\n');
+    const pr = await github.deliver(folder, request, { changes: d.files, base: d.base, title, body });
+    github._setPr(request, { ...pr, work: d.head });
+    await call('work.applied', { request, files: (pr.files || []).map(f => f.path) });
+    if (projectStore && pr.state === 'open') {
+      projectStore.appendMessage(folder, {
+        role: 'report', kind: 'applied', requestId: request,
+        text: '已在 GitHub 上开好合并请求（#' + pr.number + '），看一眼没问题就点「合并」。',
+        dedupeKey: 'pr:' + request + ':' + pr.head,
+      });
+      send('coordinator:changed', { folder });
+    }
+    return github.pr(request);
+  } catch (error) {
+    github.notePrError(request, folder, error.message || String(error));
+    throw error;
+  } finally {
+    delivering.delete(request);
+    send('work:event', { kind: 'changed', request });
+    tellPhone('work', request);
+  }
+}
+
+// 「合并」: confirm(pr) is the computer's dialog, or the phone's own confirm card (it already asked).
+async function mergeWith(request, confirm) {
+  const pr = await github.refresh(request).catch(() => github.pr(request));
+  if (pr && pr.state === 'merged') return { merged: true, ...(await afterMerge(request)) };
+  if (!pr || pr.state !== 'open') throw new Error('没有等你合并的改动');
+  if (!(await confirm(pr, github.link(pr.folder)))) return { merged: false };
+  await github.merge(request);
+  return { merged: true, ...(await afterMerge(request)) };
+}
+
+// After a merge (here or on GitHub's page): the folder brought down from GitHub, later changes of this request start from it.
+async function afterMerge(request) {
+  const { pr, synced } = await github.merge(request);   // already merged: only brings the folder up to date
+  const ws = worker.workspace(request);
+  if (ws.exists() && pr.work) await ws.markDelivered(pr.folder, pr.work, pr.mergedSha || (synced.updated ? await github.head(pr.folder) : null)).catch(() => {});
+  if (!pr.after) {
+    github._setPr(request, { ...pr, after: Date.now(), synced: synced.updated, syncWords: synced.words || null });
+    memory.noteProject(pr.folder);
+    if (synced.updated) {
+      const st = await requireBackend().request('work.state', { folder: pr.folder, request }).catch(() => null);
+      if (st) launch.writeLauncher(pr.folder, launch.detect(pr.folder, st.applied_files || []));
+    }
+    if (projectStore) {
+      projectStore.appendMessage(pr.folder, {
+        role: 'report', kind: 'applied', requestId: request,
+        text: '已合并进 GitHub 上的「' + ((github.link(pr.folder) || {}).branch || 'main') + '」' +
+          (synced.updated ? '，电脑上的项目文件夹也更新好了。' : '。' + (synced.words || '')),
+        dedupeKey: 'merged:' + request + ':' + pr.number,
+      });
+      send('coordinator:changed', { folder: pr.folder });
+    }
+    send('work:event', { kind: 'changed', request });
+    tellPhone('work', request);
+  }
+  return { synced: synced.updated, words: synced.words || null };
+}
+
 function requireBackend() {
   if (!backend) throw new Error('没有找到 Python 3.10 或更新版本，请先安装 Python');
   return backend;
@@ -2523,6 +2717,13 @@ app.whenReady().then(() => {
   habitStore = new habits.HabitStore(path.join(app.getPath('userData'), 'habits.json'));
   memory = new Memory(path.join(app.getPath('userData'), 'memory.json'));
   projectStore = new ProjectStore(path.join(app.getPath('userData'), 'projects-coord.json'));
+  github = new GitHub({ toolsDir: path.join(app.getPath('userData'), 'tools'), store: path.join(app.getPath('userData'), 'github.json'),
+    resolve: command => planner.resolve(command),
+    download: async url => {
+      const res = await net.fetch(url);
+      if (!res.ok) throw new Error('下载没有成功');
+      return Buffer.from(await res.arrayBuffer());
+    } });
   quotaStarts = { file: path.join(app.getPath('userData'), 'quota-start.json'), data: {} };
   try { quotaStarts.data = JSON.parse(fs.readFileSync(quotaStarts.file, 'utf8')) || {}; } catch { quotaStarts.data = {}; }
   launches = new launch.Launches({
@@ -2609,6 +2810,10 @@ app.whenReady().then(() => {
       if (kind === 'changed' || kind === 'paused') saveAccepted(payload.request, folder);
       // Finished: the user looks once and puts it into the project folder with one click (also with 省心托管), never by itself.
       if (kind === 'paused' && payload.action === 'finished') permits.finished(payload.request);
+      // a project on GitHub: the finished change goes on its own branch as a pull request by itself; 合并 is the user's
+      if (kind === 'paused' && payload.action === 'finished' && folder && github.link(folder)) {
+        deliverToGitHub(folder, payload.request).catch(() => {});
+      }
       const muted = projectStore && folder && projectStore.get(folder).pacing.notifyMode === 'quiet';   // 「免打扰」 in the project coordinator
       if ((kind === 'paused' || kind === 'error') && !muted) {
         notifier.tell(kind, { folder, request: payload.request, action: payload.action, reason: payload.reason || payload.message });

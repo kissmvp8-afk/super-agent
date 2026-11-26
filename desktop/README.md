@@ -36,6 +36,7 @@ approved outline: `super_agent/local_work.py`, `docs/desktop-local-approval-desi
 | `src/model-info.js` | what model each AI really uses and how hard it thinks, in words ("Opus · 思考强度 高"): Claude's is set by the app (`--model`, `--effort`); Codex's default is read from its own settings or its last session on this computer |
 | `src/usage.js` | what the app used of each AI (counts and times per provider, model and purpose; never content), and where each vendor's own quota can be read |
 | `src/share.js` | sharing a module or a role: desensitize (automatic, the checking AI, automatic again), preview, upload as a pull request with GitHub's own program `gh` |
+| `src/github.js` | 项目放在 GitHub 上 (`docs/desktop-github.md`): a private repository made when a project is made (asked once on the seed card), or an existing one taken over; each finished request goes on its own branch as a pull request by itself; 「合并」 (always confirmed) merges it and brings the project folder up to date; the app pushes, never an AI, nothing is force-pushed, key-like files never leave the computer |
 | `src/custom-roles.js` | the user's own roles (docs/desktop-roles.md): requirements for planning, writing or checking, optionally a fixed AI; kept on this computer; import and export as a small `.md` file |
 | (backend) messages between modules & living contracts | a writer may tell other modules something ("the API changed"), and the user can also send mid-flight steering messages to one module or all unfinished modules (`work.message`); the work ledger checks and keeps each message, hands it to the recipient's next write and checker review, and automatically shares completed modules' actual outputs/parts/files as living contracts with downstream writers and checkers (`docs/desktop-module-messages.md`) |
 | `src/habits.js` | the team's rules grown from what the user keeps asking for (docs/desktop-roles.md): notes the reasons for 不通过, revision notes and adopted suggestions; a wish seen on two occasions is offered once as a rule that every new outline carries |
@@ -75,7 +76,8 @@ Letting an AI assistant install it from the repository: `docs/install-for-agents
 
 Network: the app itself only downloads the public module library's index and modules (GET, raw.githubusercontent.com, at most once
 an hour, every module checked against its sha256). Everything else that talks to the network is a program the user signed in to: the
-AIs' own programs, and `gh` when the user shares a module.
+AIs' own programs, and `gh` when the user shares a module or keeps a project on GitHub. When the computer has no `gh`, the app downloads
+GitHub's pinned release once and checks its sha256 before using it.
 
 There is no switch that starts work: only the native dialogs do (see the local approval design). Work needs Git on the computer.
 

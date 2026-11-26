@@ -408,7 +408,8 @@ function ideaPrompt({ text, history = [], projects = [] }) {
     IDEA_START,
     JSON.stringify({
       reply: '用大白话回用户，1-3 句：追问，或者说「我把它理成一个雏形，你看看方向对不对」',
-      seed: { name: '项目名（2-8 个字）', who: '给谁用', core: '最核心的一件事', skip: '先不做的', size: '大概多大（小项目 / 中等 / 大项目，加半句说明）' },
+      seed: { name: '项目名（2-8 个字）', who: '给谁用', core: '最核心的一件事', skip: '先不做的', size: '大概多大（小项目 / 中等 / 大项目，加半句说明）',
+        repo: '放代码的仓库用的英文短名（小写字母、数字和横线，比如 bookkeeping-app）' },
       project: '是给已有项目的就写它的名字，否则 null',
     }),
     '还在追问时 seed 写 null。',
@@ -422,6 +423,8 @@ function cleanSeed(seed) {
   if (!name) return null;
   const out = { name };
   for (const k of SEED_FIELDS) out[k] = typeof seed[k] === 'string' ? seed[k].trim().slice(0, 160) : '';
+  const repo = typeof seed.repo === 'string' ? seed.repo.trim().toLowerCase() : '';
+  if (/^[a-z0-9][a-z0-9-]{1,39}$/.test(repo)) out.repo = repo;   // the GitHub repository's suggested name (github.js)
   return out.core ? out : null;
 }
 
