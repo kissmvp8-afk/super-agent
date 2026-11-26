@@ -305,6 +305,8 @@ li.open > .fold, .open > .fold { grid-template-rows: 1fr; }
 .overview-page { z-index: 11; }
 .otitle { font-weight: 600; font-size: 17px; }
 .obody { gap: 0; padding-top: 4px; }
+/* the request's office building (renderer/building.css draws it), above the module list */
+.ooffice { max-width: 640px; margin: 0 auto; padding: 8px 18px 4px; }
 .ostop { align-self: flex-start; margin: 2px 0 10px; padding: 8px 14px; border-radius: var(--r-pill); background: var(--soft); color: var(--danger); font-size: 14px; }
 .ogroup { padding: 6px 0 4px; }
 .ogroup > .ghead { display: flex; align-items: center; gap: 4px; padding: 10px 0 6px; color: var(--muted); font-size: 14px; }

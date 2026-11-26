@@ -13,6 +13,7 @@
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon.svg">
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="building.css">
 </head>
 <body>
   <!-- not paired yet -->
@@ -111,6 +112,8 @@
       <div class="otitle" id="overview-title">概览</div>
       <span class="round ghost" aria-hidden="true"></span>
     </header>
+    <!-- the request's office building (renderer/building.js), smaller; a tap on a room zooms into it -->
+    <div id="overview-office" class="ooffice" hidden></div>
     <div id="overview-body" class="stream obody"></div>
   </section>
 
@@ -138,6 +141,8 @@
   </section>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="mascots.js"></script>
+  <script src="building.js"></script>
   <script src="settle.js"></script>
   <script src="app.js"></script>
 </body>

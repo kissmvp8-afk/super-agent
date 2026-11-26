@@ -31,8 +31,7 @@
     publicRoles: $('public-roles'), teamImport: $('team-import'), teamBox: $('team-box'),
     projectsChoose: $('projects-choose'), projectsList: $('projects-list'), projectsEmpty: $('projects-empty'), projectsError: $('projects-error'),
     projectsSearch: $('projects-search'),
-    sideLeft: $('side-left'), sideRight: $('side-right'), leftToggle: $('left-toggle'), leftClose: $('left-close'),
-    rightToggle: $('right-toggle'), rightClose: $('right-close'), sideTreeEmpty: $('side-tree-empty'), decisions: $('decisions'),
+    sideLeft: $('side-left'), leftToggle: $('left-toggle'), leftClose: $('left-close'), decisions: $('decisions'), officeSlot: $('office-slot'),
     permitsButton: $('permits-button'), permits: $('permits'), permitsClose: $('permits-close'), permitsError: $('permits-error'),
     permitsBody: $('permits-body'),
     delivery: $('delivery'), memoryLine: $('memory-line'),
@@ -48,19 +47,18 @@
     paletteButton: $('palette-button'), palette: $('palette'), paletteInput: $('palette-input'), paletteClose: $('palette-close'), paletteList: $('palette-list'),
     toast: $('toast'),
   };
-  // The two side panels: projects on the left, the progress tree on the right; each can be folded away (remembered on this computer).
+  // The projects panel on the left can be folded away (remembered on this computer). The progress tree that was on the right is now
+  // the office building on the request's page (building.js).
   const remembered = (key, fallback) => { try { const v = localStorage.getItem(key); return v === null ? fallback : v === '1'; } catch { return fallback; } };
   const remember = (key, yes) => { try { localStorage.setItem(key, yes ? '1' : '0'); } catch { /* only a convenience */ } };
   const rememberedText = (key, fallback) => { try { const v = localStorage.getItem(key); return v === null ? fallback : v; } catch { return fallback; } };
   const rememberText = (key, value) => { try { localStorage.setItem(key, value); } catch { /* only a convenience */ } };
   let leftOpen = remembered('side.left', true);
-  let rightOpen = remembered('side.right', true);
   // Second opinions: which AIs to ask (several at once), and the suggestions the user adopted (sent with the next revision).
   let pickingCritics = false;
   let criticChoice = null;   // Set of AI ids, or null for "the suggested one"
   const adopted = new Map(); // 'version|provider|index' -> the suggestion's words
   let adoptedVersion = null;
-  let treeFor = null;        // {item, work}: the request whose tree is on the right (the open one, else the one being worked on)
   let state = { project: null, autopilot: false, handsOff: 'watch', providers: [], roles: [], recommendation: {}, keychain: false, customRoles: [], planRole: null, starters: [], rules: [], habit: null };
   let roleDraft = null;      // the role being written or changed in ④: {draft, replaces}
   const roleShares = new Map();   // role id -> {busy} | {preview} | {error} | {url}: sharing a role
@@ -251,11 +249,6 @@
     glide(ui.sideLeft, left);
     ui.sideLeft.classList.toggle('over', narrow.matches);
     ui.leftToggle.setAttribute('aria-expanded', String(left));
-    const hasTree = Boolean(treeFor);
-    glide(ui.sideRight, rightOpen && hasTree);
-    show(ui.rightToggle, hasTree && !rightOpen);
-    show(ui.tree, hasTree);
-    show(ui.sideTreeEmpty, !hasTree);
   }
   const toggleLeft = () => {
     if (narrow.matches) leftOver = !leftOver; else { leftOpen = !leftOpen; remember('side.left', leftOpen); }
@@ -270,9 +263,6 @@
   document.querySelector('.shell > main').addEventListener('pointerdown', closeOver);
   ui.leftToggle.addEventListener('click', toggleLeft);
   ui.leftClose.addEventListener('click', toggleLeft);
-  const toggleRight = () => { rightOpen = !rightOpen; remember('side.right', rightOpen); renderSides(); };
-  ui.rightToggle.addEventListener('click', toggleRight);
-  ui.rightClose.addEventListener('click', toggleRight);
 
   // ---- cross-project attention queue: everything waiting for user acceptance, blocked, or ready to apply ----------------------
   function collectAttention() {
@@ -667,7 +657,6 @@
         renderHeader();
         renderMessages(items);
         ui.note.textContent = (await api.status()).plain;
-        await loadSideTree();
       } catch (error) {
         ui.error.textContent = plainError(error);
       }
@@ -1525,89 +1514,13 @@
     }
   }
 
-  // A request's page: the office of this request's team, with what is happening in it. The tree (renderTree) shows the progress.
-  let teamFocus = null;   // a role name: the expert open in the office
-  let litModules = null;   // the modules that role works in, lit on the tree
+  // A request's page: who told whom what between modules (the office itself is the building above it, renderOffice).
   function renderWorkTeam() {
     const w = workState;
-    const outlineRoles = (outlineState && outlineState.latest && outlineState.latest.outline && outlineState.latest.outline.roles) || [];
-    const runs = w.runs || (w.running ? [w.running] : []);
-    const used = new Map();   // role name -> {summary, modules:Set, calls}
-    const rows = w.modules.map(m => {
-      const jobs = [];
-      const steps = m.steps || [];
-      const add = (step, role, job, mine) => {
-        const last = mine[mine.length - 1];
-        const running = runs.some(r => r.module === m.index && r.provider === job.provider && (r.kind === 'write') === (step === 'write' || step === 'act'))
-          && last && last.outcome === null;
-        jobs.push({ step, role, job, calls: mine.length, last, running });
-        if (role) {
-          const entry = used.get(role) || { modules: new Set(), calls: 0 };
-          entry.modules.add(m.index);
-          entry.calls += mine.length;
-          used.set(role, entry);
-        }
-      };
-      add('write', m.roles && m.roles.write, m.dispatch.write, steps.filter(st => st.kind === 'write' && !st.extra));
-      for (const x of (m.extras || []).filter(x => x.kind === 'act')) add('act', x.name, x, steps.filter(st => st.role === x.name));
-      add('review', m.roles && m.roles.review, m.dispatch.review, steps.filter(st => st.kind !== 'write' && !st.extra));
-      for (const x of (m.extras || []).filter(x => x.kind === 'check')) add('check', x.name, x, steps.filter(st => st.role === x.name));
-      return { m, jobs };
-    });
-    if (teamFocus && !used.has(teamFocus)) teamFocus = null;
-    litModules = teamFocus ? used.get(teamFocus).modules : null;
-    const head = el('div', 'work-team-head');
-    head.append(el('div', 'tag', '团队分工'), el('span', 'note', used.size ? '点一个人，看它负责什么；它做事的模块会在进度树上亮起来' : '这次没有用你的角色，每个模块用内置的要求'));
-    // The same office as in the conversation, with this request's team and what is happening in it.
-    const working = [], marks = [];
-    for (const { m, jobs } of rows) {
-      const label = '模块 ' + (m.index + 1) + '「' + m.name + '」';
-      for (const j of jobs.filter(x => x.running)) working.push({ step: j.step, role: j.role, provider: j.job.provider, key: 'm' + m.index, module: m.index, text: '正在做' + label });
-      const check = jobs.filter(x => x.step === 'review' || x.step === 'check').reverse().find(x => x.calls);
-      const writer = jobs.find(x => x.step === 'write');
-      if (m.state === 'accepting' && check) marks.push({ step: check.step, role: check.role, provider: check.job.provider, module: m.index, state: 'alert', text: label + '检查完了，等你验收' });
-      else if (m.state === 'failed' && writer) marks.push({ step: 'write', role: writer.role, provider: writer.job.provider, module: m.index, state: 'alert', text: label + '没做成，需要你看一下' });
-      else if (!m.done && check && check.last && check.last.outcome === 'changes') marks.push({ step: check.step, role: check.role, provider: check.job.provider, module: m.index, state: 'red', text: label + '检查没过，退回重写' });
-      for (const j of jobs.filter(x => x.calls && !x.running)) marks.push({ step: j.step, role: j.role, provider: j.job.provider, state: null, text: label + ' ' + stepOutcome(j.last) });
-    }
-    const team = outlineRoles.filter(r => used.has(r.name));
-    // The office says who does what; the tree says how far each module is. A click on an expert lights its modules on the tree;
-    // a click on one with a "!" or a red card opens the module it is about.
-    const roleOf = name => outlineRoles.find(r => r.name === name) || (state.customRoles || []).find(r => r.name === name);
-    const hooks = {
-      key: (teamFocus || '') + '|' + (state.customRoles || []).map(r => r.name).join(','),   // a kept role redraws the popover
-      pick: f => {
-        teamFocus = f && f.role && used.has(f.role) ? f.role : null;
-        litModules = teamFocus ? used.get(teamFocus).modules : null;
-        if (f && (f.state === 'alert' || f.state === 'red') && f.module !== undefined && workState.modules[f.module]) {
-          selected = f.module;
-          userChose = true;
-          renderDetail();
-          requestAnimationFrame(() => ui.detail.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
-        }
-        renderTree();
-      },
-      more: f => {
-        const lines = [];
-        const info = f.role && used.get(f.role);
-        if (info) {
-          lines.push(el('div', 'note office-pop-modules', '这次在 ' + [...info.modules].sort((x, y) => x - y).map(i => '模块 ' + (i + 1)).join('、')
-            + ' 里做事，调用 ' + info.calls + ' 次（进度树上已经亮起来）'));
-          const copy = roleOf(f.role);
-          if (copy && !(state.customRoles || []).some(x => x.id === copy.id || x.name === copy.name)) {
-            const made = el('div', 'note team-focus-duty', '这是规划 AI 为这次需求建的。');
-            made.append(link('留在团队', () => keepGrown(copy)));
-            lines.push(made);
-          }
-        }
-        if ((f.state === 'alert' || f.state === 'red') && f.module !== undefined) lines.push(el('div', 'note', '已经在下面打开了模块 ' + (f.module + 1)));
-        return lines;
-      },
-    };
-    const parts = [head, officeView('work', officeRooms(team, { working, marks }), working, hooks)];
     const hasMessages = (w.messages || []).length > 0;
     const canSteer = !w.applied && (w.modules || []).length > 0;
-    if (hasMessages || canSteer) parts.push(messageList(w.messages || [], null, canSteer ? w : null));
+    if (!hasMessages && !canSteer) { show(ui.workTeam, false); ui.workTeam.replaceChildren(); return; }
+    const parts = [messageList(w.messages || [], null, canSteer ? w : null)];
     const hadFocus = document.activeElement && ui.workTeam.contains(document.activeElement)
       ? { key: document.activeElement.dataset && document.activeElement.dataset.draftKey,
         start: document.activeElement.selectionStart, end: document.activeElement.selectionEnd } : null;
@@ -1723,59 +1636,6 @@
       box.append(form);
     }
     return box;
-  }
-
-  // A new message flies as a paper plane (the office's own, office.js) on the progress tree, from module to module,
-  // and lands with a small nod of the recipient's ✉; its line in the list under the office arrives right after.
-  // What was already there when the page opened never flies. The messages already seen are kept on the tree itself (data-seen =
-  // "request:1,2,..."), so a redraw never replays a flight. Nothing flies with the tree folded away or with "reduce motion".
-  const FLIGHT_MS = 720;
-  function flyNewMessages(w, request) {
-    const tree = ui.tree;
-    const messages = w.messages || [];
-    const [owner, list] = (tree.dataset.seen || '').split(':');
-    const same = owner === String(request);
-    const seen = new Set(same && list ? list.split(',').map(Number) : []);
-    const fresh = same ? messages.filter(x => !seen.has(x.number)) : [];
-    tree.dataset.seen = request + ':' + messages.map(x => x.number).join(',');
-    if (!fresh.length || reducedMotion() || !rightOpen || !ui.tree.getClientRects().length) return;
-    fresh.slice(-3).forEach((x, n) => {
-      const mark = i => (typeof i === 'number' && i >= 0) ? tree.querySelector('.branch[data-index="' + i + '"] .talk-count') : null;
-      const from = mark(x.from), to = mark(x.to);
-      const item = document.querySelector('#work-team .talk-item[data-id="' + x.number + '"]');
-      const delay = n * 160;
-      if (item && from && to) item.style.animationDelay = (delay + FLIGHT_MS - 120) + 'ms';
-      if (!to) return;
-      if (!from) {
-        to.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.3)', color: 'var(--accent)' }, { transform: 'scale(1)' }],
-          { duration: 360, delay, easing: 'cubic-bezier(.16, 1, .3, 1)' });
-        return;
-      }
-      const a = from.getBoundingClientRect(), b = to.getBoundingClientRect();
-      const start = { x: a.left + a.width / 2, y: a.top + a.height / 2 };
-      const end = { x: b.left + b.width / 2, y: b.top + b.height / 2 };
-      // a gentle arc out over the tree (to the left, where the branches are) and back: the further apart, the wider
-      const bend = -(40 + Math.abs(end.y - start.y) * 0.35);
-      const ctrl = { x: (start.x + end.x) / 2 + bend, y: (start.y + end.y) / 2 };
-      const at = t => ({ x: (1 - t) ** 2 * start.x + 2 * (1 - t) * t * ctrl.x + t * t * end.x,
-        y: (1 - t) ** 2 * start.y + 2 * (1 - t) * t * ctrl.y + t * t * end.y });
-      const frames = [];
-      for (let i = 0; i <= 16; i++) {
-        const t = i / 16, p = at(t);   // not turned: a pixel drawing stays crisp only upright (like the office's own planes)
-        frames.push({ offset: t, transform: 'translate(' + p.x.toFixed(1) + 'px,' + p.y.toFixed(1) + 'px) scale(' +
-          (t < 0.15 ? 0.6 + t / 0.15 * 0.4 : t > 0.85 ? 1 - (t - 0.85) / 0.15 * 0.35 : 1) + ')', opacity: t < 0.08 ? t / 0.08 : t > 0.88 ? (1 - t) / 0.12 : 1 });
-      }
-      const plane = window.Office.plane();
-      plane.classList.add('message-plane');
-      document.body.append(plane);
-      const flight = plane.animate(frames, { duration: FLIGHT_MS, delay, easing: 'cubic-bezier(.45, .05, .35, 1)', fill: 'both' });
-      flight.finished.then(() => {
-        plane.remove();
-        const target = mark(x.to);
-        if (target) target.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.3)', color: 'var(--accent)' }, { transform: 'scale(1)' }],
-          { duration: 360, easing: 'cubic-bezier(.16, 1, .3, 1)' });
-      }, () => plane.remove());
-    });
   }
 
   function stepOutcome(st) {
@@ -2497,7 +2357,6 @@
     }
     items.push(
       { cat: '操作', label: leftShown() ? '收起项目栏' : '展开项目栏', hint: '⌘B', keywords: 'sidebar left projects', run: () => toggleLeft() },
-      ...(treeFor ? [{ cat: '操作', label: rightOpen ? '收起进度树' : '展开进度树', hint: '⌘\\', keywords: 'tree right progress', run: () => toggleRight() }] : []),
       { cat: '操作', label: '打开 AI 助手', hint: '⌘,', keywords: 'ai helpers providers roles', run: () => openHelpers() },
       { cat: '操作', label: '打开授权记录', hint: '', keywords: 'permits rules throttle', run: () => openPermits() },
       { cat: '操作', label: '用手机连接', hint: '', keywords: 'phone qr mobile', run: () => openPhone() },
@@ -2603,7 +2462,6 @@
     }
     if (isTyping(event.target)) return;
     if (mod && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'b') { event.preventDefault(); toggleLeft(); return; }
-    if (mod && !event.altKey && !event.shiftKey && event.key === '\\' && treeFor) { event.preventDefault(); toggleRight(); return; }
     if (mod && !event.altKey && !event.shiftKey && event.key === ',') {
       event.preventDefault();
       if (ui.helpers.hidden) openHelpers(); else ui.helpersClose.click();
@@ -2700,15 +2558,6 @@
     const approved = Boolean(s.approval);
     const plannerName = nameOf(s.planner) || '负责规划的 AI';
     show(ui.outlineRunning, s.running);
-    // While planning: the planning room, its AI walking round the experts' table (still with "reduce motion").
-    const scene = ui.outlineRunning.querySelector('.office-wrap');
-    const planningNow = s.running && /规划|整理|细化/.test(ui.outlineRunningText.textContent);
-    if (planningNow && !scene) {
-      const room = officeRooms(state.customRoles || [], { planning: true })[0];
-      const wrap = el('div', 'office-wrap running-office');
-      wrap.append(window.Office.render({ rooms: [room], picked: null, picture: mascotPicture, onPick: () => {} }));
-      ui.outlineRunning.append(wrap);
-    } else if (!planningNow && scene) scene.remove();
     show(ui.outlineEmpty, !latest && !s.running);
     const connected = plannerConnected(s);
     ui.outlineEmptyText.textContent = connected ? plannerName + ' 会把你的需求拆成模块，并列出每个模块的验收标准。'
@@ -2730,7 +2579,7 @@
     renderCriticPicker();
     renderAdopted();
     show(ui.work, Boolean(workState));
-    if (workState) renderWork(); else treeFromCurrent();
+    if (workState) renderWork(); else renderOffice();
     const bodyVisible = !workState || showFullOutline;
     show(ui.outlineBody, bodyVisible);
     ui.outlineToggle.textContent = showFullOutline ? '收起大纲全文' : '查看确认的大纲全文';
@@ -3051,7 +2900,7 @@
     }));
     const feed = !w.applied ? activityBlock(w) : null;
     const progressNote = el('div', 'note', '进度 ' + done + ' / ' + w.modules.length + scopeWords(w) +
-      (w.others ? ' · 另外还有 ' + w.others + ' 条需求在同时做' : '') + (rightOpen ? '' : ' · 点右上角「进度树」看每个模块'));
+      (w.others ? ' · 另外还有 ' + w.others + ' 条需求在同时做' : '') + ' · 点下面的房间看每个模块');
     if (w.defer_person && !w.finished) {
       const pill = el('span', 'defer-pill');
       pill.append(document.createTextNode('省心托管中 · 途中免打断 '), link('改为逐项验收', () => act(() => api.setDeferPerson(current.id, false, false))));
@@ -3063,7 +2912,7 @@
     renderDelivery(w);
     renderDecisions();
     renderWorkTeam();
-    treeFromCurrent();
+    renderOffice();
     renderDetail();
   }
 
@@ -3146,82 +2995,65 @@
   // Claude, ChatGPT (Codex) and Antigravity (Gemini) are drawn as little pixel figures that act out a routine while they work
   // (mascots.js); the other AIs keep the bird.
   const mascotPicture = provider => window.Mascots.picture(provider);
-  function bird(job, doing, active) {
-    const b = el('span', 'bird' + (active ? ' active' : ''));
-    b.dataset.ai = job.provider;
-    b.style.setProperty('--bird', AI_COLOURS[job.provider] || 'var(--muted)');
-    const who = nameOf(job.provider) || job.provider;
-    b.title = who + (job.model ? ' · ' + modelLabel(job.provider, job.model) : '') + '：' + doing + (active ? '（正在做）' : '（等着接手）');
-    b.append(mascotPicture(job.provider) || birdPicture(), el('span', 'bird-name', who.replace(/（.*）/, '') + ' · ' + doing));
-    return b;
+  // ---- the office building (building.js): a room for each module, the experts' room, the project assistant at the gate -----------
+  // While the request is being planned it is one meeting room (on the planning card); once the work starts, the building sits on the
+  // request's page under the status. A click on a room opens that module below; a click on someone says what they do.
+  const officeHost = el('div', 'office-host');
+  let building = null;
+  function officeExperts() {
+    const outlineRoles = (outlineState && outlineState.latest && outlineState.latest.outline && outlineState.latest.outline.roles) || [];
+    return [...new Set(outlineRoles.map(r => r.name).concat((state.customRoles || []).map(r => r.name)).filter(Boolean))];
   }
-  // The birds on one module: the AI working now flaps its wings; the module's other AIs wait on the branch.
-  function birdsOn(w, m) {
-    const runs = w.runs || (w.running ? [w.running] : []);
-    const running = runs.find(r => r.module === m.index) || null;
-    if (!m.working && !running) return null;
-    const flock = el('div', 'birds');
-    if (running) flock.append(bird(running, running.kind === 'write' ? '写代码' : '检查', true));
-    const jobs = [['write', '写代码'], ['review', '检查']];
-    for (const [kind, doing] of jobs) {
-      const job = m.dispatch && m.dispatch[kind];
-      if (job && !(running && running.kind === kind)) flock.append(bird(job, doing, false));
+  function officeInfo(f) {
+    const lines = [];
+    const head = el('div', 'office-pop-head');
+    head.append(el('span', 'name', f.name), link('关上', () => { if (building) building.unpick(); }));
+    lines.push(head);
+    if (f.gate) {
+      lines.push(el('div', 'member-duty', f.text));
+      const waiting = workState && workState.modules.find(m => m.state === 'accepting' || m.state === 'failed');
+      if (waiting) lines.push(link('去处理「' + waiting.name + '」', () => jumpToModule(waiting.index)));
+    } else if (f.expert) {
+      const outlineRoles = (outlineState && outlineState.latest && outlineState.latest.outline && outlineState.latest.outline.roles) || [];
+      const r = outlineRoles.find(x => x.name === f.name) || (state.customRoles || []).find(x => x.name === f.name);
+      if (r && r.summary) lines.push(el('div', 'member-duty', '负责：' + r.summary));
+      lines.push(el('div', 'note', f.modules && f.modules.length ? '这次在 ' + f.modules.map(i => '模块 ' + (i + 1)).join('、') + ' 里用到它（房间亮起来了）' : '这次还没有模块用到它'));
+      if (r && outlineRoles.includes(r) && !(state.customRoles || []).some(x => x.id === r.id || x.name === r.name)) {
+        const made = el('div', 'note team-focus-duty', '这是规划 AI 为这次需求建的。');
+        made.append(link('留在团队', () => keepGrown(r)));
+        lines.push(made);
+      }
+    } else {
+      lines.push(el('div', 'member-duty', f.text));
+      if (strengthsOf(f.provider)) lines.push(el('div', 'note office-pop-strengths', '擅长：' + strengthsOf(f.provider)));
+      const m = workState && workState.modules[f.module];
+      const last = m && [...(m.steps || [])].reverse().find(st => st.provider === f.provider);
+      lines.push(el('div', 'note', '最近：' + (f.working ? '正在做' : last ? stepOutcome(last) : '还没轮到它')));
     }
-    return flock.childElementCount ? flock : null;
+    const pop = el('div', 'office-pop');
+    pop.append(...lines);
+    return [pop];
   }
-
-  function treeFromCurrent() {
-    treeFor = current && workState ? { item: current, work: workState } : null;
-    renderTree();
-    renderSides();
-  }
-
-  async function loadSideTree() {
-    if (current) { treeFromCurrent(); return; }
-    const first = (state.working || [])[0];
-    const item = first && requestsById.get(first.request);
-    try { treeFor = item ? { item, work: await api.workState(item.id) } : null; } catch { treeFor = null; }
-    renderTree();
-    renderSides();
-  }
-
-  function renderTree() {
-    if (!treeFor) { ui.tree.replaceChildren(); return; }
-    const w = treeFor.work;
-    const isOpen = current && treeFor.item.id === current.id;
-    const root = el('div', 'tree-root');
-    root.append(el('div', 'tag', '大纲 · 第 ' + w.outline_version + ' 版'), el('div', null, w.goal));
-    if (!isOpen) root.append(el('div', 'note', '正在做：' + treeFor.item.text.slice(0, 30)));
-    const rows = el('ol', 'tree-rows');
-    w.modules.forEach(m => {
-      const li = el('li', 'tree-row');
-      const kind = moduleKind(m);
-      const picked = isOpen && selected === m.index;
-      const lit = isOpen && litModules && litModules.has(m.index);   // the expert open in the office works here
-      const branch = el('button', 'branch ' + kind + (m.working ? ' working' : '') + (picked ? ' selected' : '') + (lit ? ' lit' : ''));
-      branch.dataset.index = String(m.index);
-      branch.setAttribute('aria-pressed', String(picked));
-      branch.append(el('span', 'leaf'), el('span', 'branch-name', '模块 ' + (m.index + 1) + '：' + m.name),
-        el('span', 'branch-state', m.working ? '正在做' : !m.done && m.waiting_for && m.waiting_for.length ? '等「' + m.waiting_for[0] + '」完成' : m.plain));
-      if (!m.done && !m.working && m.waiting_for && m.waiting_for.length) branch.classList.add('branch-wait');
-      const talk = (w.messages || []).filter(x => x.from === m.index || x.to === m.index).length;
-      if (talk) branch.append(el('span', 'talk-count', '✉ ' + talk));
-      branch.addEventListener('click', async () => {
-        if (!isOpen) { await openOutline(treeFor.item); selected = m.index; userChose = true; if (workState) renderWork(); return; }
-        selected = selected === m.index ? null : m.index;
-        userChose = true;
-        renderWork();
+  function renderOffice() {
+    const s = outlineState;
+    const w = current ? workState : null;
+    const planningNow = Boolean(current && s && s.running && !w && /规划|整理|细化/.test(ui.outlineRunningText.textContent));
+    const place = w && w.modules && w.modules.length ? ui.officeSlot : planningNow ? ui.outlineRunning : null;
+    show(ui.officeSlot, place === ui.officeSlot);
+    if (!place || !window.Building) { officeHost.remove(); return; }
+    if (!building) {
+      building = window.Building.mount(officeHost, {
+        picture: mascotPicture,
+        onRoom: index => { selected = selected === index ? null : index; userChose = true; if (workState) renderWork();
+          if (selected !== null) requestAnimationFrame(() => ui.detail.scrollIntoView({ block: 'nearest', behavior: reducedMotion() ? 'auto' : 'smooth' })); },
+        info: officeInfo,
       });
-      const flock = birdsOn(w, m);
-      if (flock) li.append(flock);
-      li.append(branch);
-      rows.append(li);
-    });
-    const legend = el('div', 'legend');
-    legend.append(el('span', 'key done', '已完成'), el('span', 'key working', '正在做'), el('span', 'key accepting', '等你验收'),
-      el('span', 'key failed', '需要你看一下'), el('span', 'key todo', '还没开始'));
-    ui.tree.replaceChildren(root, rows, legend, el('div', 'note tree-tip', '点一个模块，在中间看它的详情'));
-    flyNewMessages(w, treeFor.item.id);
+    }
+    if (officeHost.parentNode !== place) place.append(officeHost);
+    const assistant = projectHub && projectHub.coordinatorJob ? projectHub.coordinatorJob.provider : null;
+    const planner = s && s.planner;
+    building.update(window.Building.model(w, { assistant, experts: officeExperts(), selected: w ? selected : null,
+      planning: planningNow ? { planner, critics: autoCritics(planner) } : null }), { key: current ? current.id : null });
   }
 
   // When a module waits for the user, the card shows only what to do: the pending checks, each with how to try it and two buttons.
@@ -3877,7 +3709,6 @@
           } catch (error) { ui.outlineError.textContent = plainError(error); }
         }
         await refreshHeader();
-        if (!current) await loadSideTree();
         if (batch.reloadProjects) loadProjects();
       }
     } finally {

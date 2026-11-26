@@ -28,6 +28,10 @@ const PAGE_FILES = Object.freeze({
   '/manifest.webmanifest': ['manifest.webmanifest', 'application/manifest+json'],
   '/icon.svg': ['icon.svg', 'image/svg+xml'],
   '/sw.js': ['sw.js', 'text/javascript; charset=utf-8'],   // shows a notification when one arrives (push.js); nothing else
+  // the request's office building, the same drawing as on the computer (renderer/building.js, its pixel figures in mascots.js)
+  '/building.js': ['../renderer/building.js', 'text/javascript; charset=utf-8'],
+  '/building.css': ['../renderer/building.css', 'text/css; charset=utf-8'],
+  '/mascots.js': ['../renderer/mascots.js', 'text/javascript; charset=utf-8'],
 });
 const PAIR_MINUTES = 5;
 const MAX_BODY = 16 * 1024;
@@ -166,6 +170,9 @@ function workView(state, shots = {}) {
     goal: String(state.goal || ''), finished: Boolean(state.finished), applied: Boolean(state.applied),
     active: Boolean(state.grant && state.grant.active), expiresAt: state.grant ? state.grant.expires_at : null,
     live: Boolean(state.live), other: false,   // several requests may be worked on at once now
+    runs: (state.runs || []).slice(0, 20).map(r => ({ module: r.module, kind: r.kind === 'write' ? 'write' : 'review', provider: typeof r.provider === 'string' ? r.provider : null })),
+    messages: (state.messages || []).slice(-50).map(x => ({ number: x.number, from: x.from, to: x.to })),
+    assistant: typeof state.assistant === 'string' ? state.assistant : null,   // the gatekeeper: the project assistant's AI
     modules: (state.modules || []).map(m => ({
       index: m.index, name: String(m.name || ''), what: String(m.what || ''), state: m.state, tone: MODULE_TONE[m.state] || 'todo',
       words: String(m.plain || ''), working: Boolean(m.working), reason: m.reason ? String(m.reason) : null,
@@ -174,6 +181,10 @@ function workView(state, shots = {}) {
         decidedBy: c.decided_by || null })),
       who: { write: who(m.dispatch && m.dispatch.write), review: who(m.dispatch && m.dispatch.review) }, round: m.round || 0,
       parts: parts(m.planned), shot: shots[String(m.index)] || null,
+      // for the office building: who waits for whom, which expert each job follows, the extra jobs
+      after: (m.after || []).slice(0, 20).map(String), waiting_for: (m.waiting_for || []).slice(0, 20).map(String),
+      roles: { write: m.roles && m.roles.write ? String(m.roles.write) : null, review: m.roles && m.roles.review ? String(m.roles.review) : null },
+      extras: (m.extras || []).slice(0, 6).map(x => ({ name: String(x.name || ''), kind: x.kind === 'check' ? 'check' : 'act', provider: typeof x.provider === 'string' ? x.provider : null })),
       steps: (m.steps || []).slice(-12).map(st => ({ kind: st.kind === 'review' ? 'review' : st.extra || 'write', role: st.role ? String(st.role) : null,
         provider: typeof st.provider === 'string' ? st.provider : null, model: typeof st.model === 'string' ? st.model : null,
         outcome: st.outcome || null, summary: st.summary ? String(st.summary).slice(0, 400) : null,

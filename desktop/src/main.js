@@ -1160,7 +1160,10 @@ function registerActions() {
     workState: async request => {
       const live = worker.current(request);
       const state = await backendCall('work.state', { request });
-      return state && { ...state, live };
+      // the office building's gatekeeper is the project assistant: the AI that answers for this project now
+      const p = projectInfo() && projectStore ? projectStore.get(projectInfo().folder) : null;
+      const job = coordinator.pickCoordinatorJob(agents(), p && p.coordinatorModel, settings.roles.plan, { held: throttledProviders() });
+      return state && { ...state, live, assistant: job ? job.provider : null };
     },
     startWork: async (request, { scope }) => {
       const result = await startWith(request, phoneDecides(request, scope));
