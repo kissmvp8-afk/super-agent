@@ -149,6 +149,12 @@ class ProjectStore {
     return this.projects[folder];
   }
 
+  // Read just what the neighborhood needs without copying conversation history or private memory.
+  standing(folder) {
+    const p = this.projects[folder];
+    return { goal: p?.brief?.goal || '', at: p?.messages?.at(-1)?.at || p?.upgradedAt || 0 };
+  }
+
   get(folder) {
     if (typeof folder !== 'string' || !folder.trim()) return defaultProject();
     const p = this.projects[folder] || defaultProject();

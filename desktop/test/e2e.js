@@ -963,7 +963,7 @@ read answer
     assert.equal(await page.locator('#page-title').textContent(), '首页');
     assert.equal(await page.locator('#hands-wrap').isVisible(), false);
     await page.locator('#home .assistant-hint', { hasText: '有什么要我看的？' }).click();
-    await page.locator('#assistant-thread .assistant-turn.ai', { hasText: /\d+ 个项目，\d+ 条需求里做完了 \d+ 条/ }).waitFor();
+    await page.locator('#assistant-thread .assistant-turn.ai', { hasText: /\d+ 个项目，\d+ 条需求里已交付 \d+ 条/ }).waitFor();
     assert.equal(await page.locator('#assistant-hints').isVisible(), false, 'the examples go once you have asked');
     assert.equal(await page.locator('#home-hero').isVisible(), false, 'the conversation takes the page');
     await page.locator('#assistant-input').fill('加一个深色模式');
@@ -1148,7 +1148,7 @@ read answer
       'removeRule', 'renameFloor', 'researchApproveRun', 'researchChoose', 'researchConfirm', 'researchEnd', 'researchRetry',
       'researchStart', 'researchStop', 'researchView', 'resize', 'restoreThrottle', 'retryModule', 'revokePermit', 'revokeRule',
       'rollbackWork', 'runPlanner', 'saveKey', 'saveMachine', 'saveProjectBrief', 'saveProjectMemory', 'saveProjectPacing', 'saveRole',
-      'sendCoordinator', 'sendModuleMessage', 'setConnected', 'setCritics', 'setDeferPerson', 'setHandsOff', 'setPlanRole', 'setRole',
+      'sendCoordinator', 'sendModuleMessage', 'setConnected', 'setCritics', 'setDeferPerson', 'setDispatchMode', 'setHandsOff', 'setPlanRole', 'setRole',
       'sharePrepare', 'shareRolePrepare', 'shareRoleUpload', 'shareUpload', 'startUpdates', 'state', 'status', 'stopAllWork', 'stopLaunch',
       'stopWork', 'submitFeedback', 'submitRequest', 'switchProject', 'syncNotes', 'tryFinished', 'tweak', 'viewCode', 'widenRule',
       'workState',

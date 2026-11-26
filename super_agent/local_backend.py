@@ -78,7 +78,8 @@ def handle(channel, request):
         elif method == 'request.get':
             result = channel.request(params.get('folder'), params.get('request'))
         elif method == 'request.list':
-            result = channel.requests(params.get('folder'))
+            list_args = {'limit': -1} if params.get('all') is True else {}
+            result = channel.requests(params.get('folder'), **list_args)
             if result:
                 ids = [item['id'] for item in result]
                 with _ledger(channel) as ledger:

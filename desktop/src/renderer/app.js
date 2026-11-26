@@ -92,6 +92,10 @@
   const laters = new Map();
 
   // Workbench comfort & smoothness state: cached projects, filter/search, draft preservation, streaming log buffers, toast, theme.
+  const neighborhood = window.Neighborhood.mount($('neighborhood'), { onVisit(p, f) {
+    const room = (f?.roomCount ?? f?.rooms.length) === 1 ? f.rooms[0] : null;
+    goTo(p.id, room?.id, f?.id);
+  } });
   let projectsCache = [];
   let projectsLoaded = false;
   let projectsSig = '';
@@ -291,6 +295,15 @@
       }
     }
     for (const p of projectsCache) {
+      for (const f of p.brief?.floors || []) {
+        if (f.template !== 'research') continue;
+        for (const r of f.rooms) {
+          if (!r.need || seen.has(r.id)) continue;
+          seen.add(r.id);
+          out.push({ folder: p.folder, project: p.name, floor: f.id, request: r.id, text: r.text,
+            kind: r.need.kind === 'stuck' ? 'failed' : 'accepting', label: r.need.words, rank: 1 });
+        }
+      }
       for (const item of p.items || []) {
         if (seen.has(item.request)) continue;
         const accepting = item.accepting || 0;
@@ -333,7 +346,7 @@
       const b = el('button', 'attention-item ' + it.kind);
       b.type = 'button';
       b.append(el('span', 'attention-title', it.text), el('span', 'attention-meta', '项目「' + it.project + '」· ' + it.label));
-      b.addEventListener('click', () => { closeAttention(); goTo(it.folder, it.request); });
+      b.addEventListener('click', () => { closeAttention(); goTo(it.folder, it.request, it.floor); });
       li.append(b);
       return li;
     }));
@@ -445,8 +458,8 @@
         for (const l of m.links) {
           const b = el('button', 'assistant-link');
           b.type = 'button';
-          b.append(el('span', 'assistant-link-name', l.name), el('span', 'assistant-link-words', l.text ? l.text + ' · ' + l.words : l.words));
-          b.addEventListener('click', () => goTo(l.folder, l.request || null));
+          b.append(el('span', 'assistant-link-name', l.floorName ? l.name + ' · ' + l.floorName : l.name), el('span', 'assistant-link-words', l.text ? l.text + ' · ' + l.words : l.words));
+          b.addEventListener('click', () => goTo(l.folder, l.request || null, l.floor));
           links.append(b);
         }
         li.append(links);
@@ -660,11 +673,11 @@
     if (!ready) { words = '先连上一个 AI，我才能陪你聊 · 去连接'; go = openHelpers; }
     else {
       const waits = collectAttention();
-      const busy = projectsCache.filter(p => (p.items || []).some(i => i.running));
+      const busy = projectsCache.filter(p => p.brief?.working || (p.items || []).some(i => i.running));
       if (waits.length) {
         const first = waits[0];
         words = '「' + first.project + '」' + first.label + (waits.length > 1 ? '，还有 ' + (waits.length - 1) + ' 件' : '') + ' ›';
-        go = () => goTo(first.folder, first.request);
+        go = () => goTo(first.folder, first.request, first.floor);
       } else if (busy.length) {
         words = busy.map(p => '「' + p.name + '」正在做').join(' · ');
         go = () => goTo(busy[0].folder);
@@ -690,10 +703,11 @@
   ui.navHome.addEventListener('click', goHome);
 
   // Go to a project (and, given one, to one of its requests).
-  async function goTo(folder, request) {
+  async function goTo(folder, request, floor = null) {
     ui.projectsError.textContent = '';
     try {
       if (!state.project || state.project.folder !== folder) await api.switchProject(folder);
+      selectedFloor = floor;
       atHome = false;
       current = null;
       closeOver();
@@ -707,15 +721,16 @@
   // all done) and how many things wait for you. What a project holds is in the project.
   function projectStanding(p) {
     const items = p.items || [];
-    const waits = items.filter(i => i.outlineReady || i.accepting || i.failed || (i.finished && !i.applied)
+    const waits = p.brief?.waiting ?? items.filter(i => i.outlineReady || i.accepting || i.failed || (i.finished && !i.applied)
       || (i.pr && i.pr.state === 'open' && i.applied)).length;
-    const kind = waits ? 'ask' : items.some(i => i.running) ? 'work' : items.length && items.every(i => i.finished) ? 'done'
+    const kind = waits ? 'ask' : (p.brief?.working || items.some(i => i.running)) ? 'work' : items.length && items.every(i => i.finished) ? 'done'
       : items.some(i => !i.finished) ? 'todo' : 'idle';
     const words = { ask: waits + ' 件等你处理', work: '正在做', done: '都做完了', todo: items.filter(i => !i.finished).length + ' 条还没做完', idle: '还没有需求' }[kind];
     return { kind, waits, words };
   }
   function renderProjects(projects, force = false) {
     projectsCache = projects || [];
+    neighborhood.update(projectsCache);
     projectsLoaded = true;
     // The search box only appears once there are enough projects to need it; with a few, the panel stays plain.
     const many = projectsCache.length > SEARCH_FROM;
@@ -4142,7 +4157,7 @@
   }
 
   let floorsTimer = null;
-  const floorsSoon = () => { clearTimeout(floorsTimer); floorsTimer = setTimeout(() => { if (state.project && !current) loadFloors(); }, 400); };
+  const floorsSoon = () => { clearTimeout(floorsTimer); floorsTimer = setTimeout(() => { if (!atHome && state.project && !current) loadFloors(); loadProjects(); }, 400); };
   if (api.onFloorsChanged) api.onFloorsChanged(() => floorsSoon());
   if (api.onResearchChanged) api.onResearchChanged(message => {
     if (researchOpen && researchView && message && message.request === researchView.request) researchView.refresh();

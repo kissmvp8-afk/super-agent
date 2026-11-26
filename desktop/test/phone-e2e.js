@@ -9,7 +9,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { chromium, devices } = require('playwright');
-const { PhoneLink, projectId } = require('../src/phone');
+const { buildingBrief } = require('../src/neighborhood');
+const { PhoneLink, projectId, requestView } = require('../src/phone');
 // a 2 x 2 grey picture, for the trial run's screenshots
 const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADklEQVR4nGO4c+cOAwMAEYgDsTlFrIsAAAAASUVORK5CYII=';
 
@@ -39,13 +40,25 @@ function fakeApp() {
   const tomato = { id: 'q1', text: '做个番茄钟', work: { done: 1, total: 3 }, attention: { accepting: 1 } };
   const tomatoCard = { id: 'c-tomato', role: 'coordinator', kind: 'propose', at: 1, text: '接下来可以做这两项。',
     suggestions: [{ text: '加上休息提示' }, { text: '记录专注时长' }] };
+  const experiment = { id: 'q2', text: '比较两种专注时长', work: null };
+  const experimentState = { request: 'q2', status: 'waiting', ask: { kind: 'choose' }, rounds: [{ n: 2, step: 'decided' }] };
+  function briefFor(folder, items) {
+    const floors = [{ id: 'ground', level: 1, name: '建造层', template: 'build', state: 'active', requests: items.filter(r => r !== experiment).map(r => r.id) }];
+    if (folder === '/tmp/y') floors.push({ id: 'lab', level: 2, name: '实验室', template: 'research', state: 'active', requests: ['q2'], goal: '比较两种专注时长' },
+      { id: 'later', level: 3, name: '实验报告', template: 'build', state: 'shell', requests: [], goal: '整理结论' });
+    return buildingBrief({ floors, views: items.map(item => requestView(item)), research: () => experimentState,
+      running: id => id === 'q1' || (id === 'r1' && work?.live) });
+  }
   const app = {
-    log,
+    log, briefFor,
+    researchRoom: () => ({ goal: experiment.text, round: 2, kind: experimentState.ask?.kind, version: 'a'.repeat(64), options: experimentState.ask ? [{ title: '试 20 分钟', what: '缩短专注时长' }] : [], recommended: 0 }),
+    answerResearch: (folder, id, version, option) => { assert.equal(version, 'a'.repeat(64)); log.push(['experiment', folder, id, option]); experimentState.ask = null; },
+    ownsRequest: async (folder, id) => (await app.listRequests(folder)).some(r => r.id === id),
     appState: async () => ({ project: { name: '记账小工具', folder: '/tmp/x' },
       working: [{ request: 'q1' }, ...(work && work.live ? [{ request: 'r1' }] : [])], handsOff }),
-    listProjects: async () => [{ folder: '/tmp/x', name: '记账小工具', current: true, items: requests },
-      { folder: '/tmp/y', name: '番茄钟', current: false, items: [tomato] }],
-    listRequests: async folder => folder === '/tmp/y' ? [tomato] : requests.slice().reverse(),
+    listProjects: async () => [{ folder: '/tmp/x', name: '记账小工具', current: true, items: requests, brief: briefFor('/tmp/x', requests) },
+      { folder: '/tmp/y', name: '番茄钟', current: false, items: [tomato, experiment], brief: briefFor('/tmp/y', [tomato, experiment]) }],
+    listRequests: async folder => folder === '/tmp/y' ? [tomato, experiment] : requests.slice().reverse(),
     submitRequest: async text => {
       const item = { id: 'r' + (requests.length + 1), text, outline: { versions: 0, approved: false }, work: null };
       requests.push(item);
@@ -160,6 +173,14 @@ async function main() {
   try {
     for (const scheme of shots ? ['light', 'dark'] : ['light']) {
       const context = await browser.newContext({ ...devices['iPhone 13'], colorScheme: scheme });
+      await context.addInitScript(() => {
+        const clear = CanvasRenderingContext2D.prototype.clearRect;
+        window.cityDraws = 0;
+        CanvasRenderingContext2D.prototype.clearRect = function (...args) {
+          if (this.canvas.closest('.city-dialog,.city-host')) window.cityDraws++;
+          return clear.apply(this, args);
+        };
+      });
       const page = await context.newPage();
       const errors = [];
       page.on('pageerror', e => errors.push(e.message));
@@ -167,16 +188,64 @@ async function main() {
       const snap = async (name, target = page) => { if (shots) { await target.waitForTimeout(650); await target.screenshot({ path: path.join(shots, scheme + '-' + name + '.png') }); } };
 
       await page.goto(link.pairing().url);
-      // the first page: a sentence, one quiet line for what waits, and the box (the project assistant); the projects are in a drawer
-      await page.locator('#start:not([hidden]) .quote .q').waitFor();
+      // the first page: the neighborhood, one quiet line for what waits, and the box (the project assistant); the projects are in a drawer
+      await page.locator('#start:not([hidden]) .city-preview').waitFor();
       assert.ok(!page.url().includes('pair='), 'the one-time code leaves the address bar');
       await page.locator('#link-s.on').waitFor();
       await page.locator('#nudge:not([hidden])', { hasText: /有 \d+ 件事等你看一眼/ }).waitFor();
       await snap('0-start');
       if (scheme === 'light') {
-        const before = await page.locator('#quote .q').textContent();
-        await page.click('#quote');   // tap it: the next one
-        await page.waitForFunction(b => document.querySelector('#quote .q').textContent !== b, before);
+        await page.click('.city-preview');
+        const city = page.getByRole('dialog', { name: '我的小区' });
+        await city.waitFor();
+        const address = city.locator('.city-address', { hasText: '番茄钟' });
+        await address.locator('summary').click();
+        const canvas = city.locator('canvas'), rect = await canvas.boundingBox();
+        const frame = () => canvas.evaluate(c => c.toDataURL());
+        const before = await frame();
+        await page.mouse.move(rect.x + 10, rect.y + 60);
+        await page.mouse.down(); await page.mouse.move(rect.x + 100, rect.y + 60, { steps: 6 }); await page.mouse.up();
+        await page.waitForFunction(frame => document.querySelector('dialog canvas').toDataURL() !== frame, before);
+        assert.equal(await city.isVisible(), true, 'orbiting does not open a building');
+        await page.emulateMedia({ reducedMotion: 'reduce' });
+        await page.waitForFunction(() => !document.querySelector('.city-hint').textContent.includes('旋转'));
+        const staticFrame = await frame();
+        await page.mouse.move(rect.x + 10, rect.y + 60); await page.mouse.down();
+        await page.mouse.move(rect.x + 80, rect.y + 60); await page.mouse.up();
+        assert.equal(await frame(), staticFrame, 'reduced motion keeps the view still during a drag');
+        const draws = await page.evaluate(() => window.cityDraws);
+        await page.waitForTimeout(250);
+        assert.equal(await page.evaluate(() => window.cityDraws), draws, 'idle map draws no frames');
+        await page.emulateMedia({ reducedMotion: 'no-preference' });
+        await page.mouse.move(rect.x + 100, rect.y + 60); await page.mouse.down();
+        await page.mouse.move(rect.x + 10, rect.y + 60, { steps: 4 }); await page.mouse.up();
+        await snap('0a-neighborhood');
+        await address.getByRole('button', { name: /2 楼 · 实验室/ }).click();
+        await page.getByRole('button', { name: /试 20 分钟/ }).click();
+        await page.waitForFunction(() => !document.querySelector('[data-experiment]'));
+        assert.deepEqual(app.log.at(-1), ['experiment', '/tmp/y', 'q2', 0]);
+        await page.click('#back'); await page.locator('#detail.open').waitFor({ state: 'hidden' });
+        await page.click('#to-projects'); await city.waitFor();
+        // Tap the front of the lit office in the model itself, after rotating it. Only the tomato project's ground floor is running.
+        await city.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+        const litWindow = await canvas.evaluate(c => {
+          const bytes = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+          const r = c.getBoundingClientRect();
+          const lit = (x,y) => { const i = 4 * (y*c.width+x); return bytes[i] === 246 && bytes[i+1] === 211 && bytes[i+2] === 140; };
+          for (let y = 3; y < c.height-3; y++) for (let x = 3; x < c.width-3; x++) {
+            if (lit(x,y) && lit(x-3,y) && lit(x+3,y) && lit(x,y-3) && lit(x,y+3)) {
+              return { x: r.x + (x+.5)*r.width/c.width, y: r.y + (y+.5)*r.height/c.height };
+            }
+          }
+        });
+        assert.ok(litWindow, 'an active floor has lit windows');
+        await page.mouse.click(litWindow.x, litWindow.y);
+        assert.match(await page.locator('#floor-office').textContent(), /1 楼 · 建造层/, await page.locator('body').innerText());
+        await page.locator('#detail.open').waitFor();
+        assert.match(await page.locator('#project').textContent(), /番茄钟/);
+        await page.click('#back'); await page.locator('#detail.open').waitFor({ state: 'hidden' });
+        await page.click('#to-projects'); await city.waitFor();
+        await city.getByRole('button', { name: '收起' }).click();
         // the assistant: a question about everything is answered at once, each thing with the way to it
         await page.fill('#ask', '有什么要我看的？');
         await page.click('#send');
@@ -186,7 +255,7 @@ async function main() {
         // a word naming a project goes to that project's coordinator
         await page.fill('#ask', '番茄钟怎么样了？');
         await page.click('#send');
-        await page.locator('#chat .from', { hasText: '「番茄钟」的总管' }).waitFor();
+        await page.locator('#chat .ai', { hasText: /「番茄钟」.*2 楼 · 实验室/ }).waitFor();
         // something to do, with no project named: which project?
         await page.fill('#ask', '做一个记录喝水的小程序');
         await page.click('#send');
@@ -195,7 +264,7 @@ async function main() {
         assert.deepEqual(app.log.at(-1), ['submit', '做一个记录喝水的小程序']);
         await snap('0b-assistant');
         await page.click('#new-chat');
-        await page.locator('#start:not(.chatting) .quote').waitFor();
+        await page.locator('#start:not(.chatting) .city-preview').waitFor();
       }
       await page.click('#menu');
       await page.locator('#drawer:not([hidden])').waitFor();
@@ -242,6 +311,21 @@ async function main() {
       await page.locator('.dcard .q', { hasText: '按第 2 版大纲开工？' }).waitFor();
       if (scheme === 'light') assert.equal((await page.locator('#pill-count').textContent()).trim(), '3 个模块');
       assert.ok(!(await page.locator('#stream').textContent()).includes('[object'), 'questions read as words');
+      if (scheme === 'light') {
+        await page.evaluate(() => {
+          const swipe = (type, x) => {
+            const touch = new Touch({ identifier: 1, target: document.querySelector('#detail'), clientX: x, clientY: 200 });
+            document.dispatchEvent(new TouchEvent(type, { touches: [touch], changedTouches: [touch], bubbles: true }));
+          };
+          swipe('touchstart', 4); swipe('touchmove', 160); swipe('touchcancel', 160);
+        });
+        assert.equal(await page.locator('#detail.open').count(), 1, 'an interrupted edge swipe stays in the request');
+        await page.click('#back');
+        await receipt('做一个记账小工具').evaluate(b => b.click());
+        await page.waitForTimeout(330);
+        assert.equal(await page.locator('#detail.open').count(), 1, 'an earlier exit cannot hide the reopened request');
+        assert.equal(await page.locator('.morph-ghost').count(), 0);
+      }
       await snap('2-outline');
       // a module opens its own page (read only), like a thread in a Claude app project
       await page.locator(scheme === 'light' ? '.mods .head' : '.checklist button', { hasText: '记一笔' }).click();

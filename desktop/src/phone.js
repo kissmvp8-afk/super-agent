@@ -17,6 +17,8 @@ const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
+const { briefAnswer } = require('./neighborhood');
+const { statusQueryScope } = require('./coordinator');
 const { Push, checkSubscription } = require('./push');
 
 const PAGE_DIR = path.join(__dirname, 'mobile');
@@ -31,6 +33,9 @@ const PAGE_FILES = Object.freeze({
   // the request's office building, the same drawing as on the computer (renderer/building.js, its pixel figures in mascots.js)
   '/building.js': ['../renderer/building.js', 'text/javascript; charset=utf-8'],
   '/building.css': ['../renderer/building.css', 'text/css; charset=utf-8'],
+  '/neighborhood.js': ['../renderer/neighborhood.js', 'text/javascript; charset=utf-8'],
+  '/city-model.js': ['../renderer/city-model.js', 'text/javascript; charset=utf-8'],
+  '/neighborhood.css': ['../renderer/neighborhood.css', 'text/css; charset=utf-8'],
   '/mascots.js': ['../renderer/mascots.js', 'text/javascript; charset=utf-8'],
 });
 const PAIR_MINUTES = 5;
@@ -224,12 +229,26 @@ function workView(state, shots = {}) {
 // project named, is answered here from every project's state, at once and without an AI, each line with the way to that project.
 // Anything else (something to do) asks which project it is for. projects: [{ id, name, views: [requestView] , working }].
 const ASKING = /[？?吗呢]\s*$|进度|做到|怎么样|多少|哪些|几个|几条|什么时候|有没有|还要|完成了|做完|卡住|等我|在做什么|在忙/;
+function statusQuestion(text) {
+  const q = text.trim().replace(/[？?。！!]+$/, '').replace(/^(请|帮我|请帮我)?(看一下|看看|查一下|汇报一下)?/, '').trim();
+  if (statusQueryScope(q)) return true;
+  return /^(?:(?:我|我的|现在|各个|各|所有|这个|这些|小区|项目|的|楼层|研究层|目前|最近)\s*)*(?:做到哪(?:一步|里)?了?|怎么样了?|有哪些进展|要我(?:看|处理|确认|决定)的(?:事)?|有什么(?:事)?(?:需要|要|等)我(?:看|处理|确认|决定|拍板)的?|哪些(?:事|项目)?(?:需要|要|等)我(?:看|处理|确认|决定|拍板)?|楼况|交接包|实验结果|几层|卡在哪(?:里|一步)?了?)$/.test(q);
+}
 function assistantRoute(text, projects) {
-  const named = projects.filter(p => p.name && text.includes(p.name)).sort((a, b) => b.name.length - a.name.length)[0];
+  const matches = projects.filter(p => p.name && text.includes(p.name)).sort((a, b) => b.name.length - a.name.length);
+  const named = matches[0], sameName = named && matches.filter(p => p.name === named.name);
+  if (sameName?.length > 1) {
+    return { kind: 'select', reply: '有几个项目都叫「' + named.name + '」，你指的是哪一个？',
+      choices: sameName.map((p, i) => ({ project: p.id, name: p.name + ' · ' + (p.brief?.goal || (p.current ? '电脑上打开的' : '项目 ' + (i+1))) })) };
+  }
+  const explicit = statusQuestion(named ? text.replace(named.name, '') : text);
+  if (named?.brief && explicit) return { ...briefAnswer([named], true), explicit };
   if (named) return { kind: 'project', project: named };
-  if (!ASKING.test(text)) {
+  const instruction = /^(请|帮我|给|做一个|做个|把|加|实现|新增|修改|开发|设计)/.test(text);
+  if (!explicit && (!ASKING.test(text) || instruction)) {
     return { kind: 'ask', reply: '这件事要放进哪个项目？点一个，我交给那个项目的总管。', choices: projects.map(p => ({ project: p.id, name: p.name })) };
   }
+  if (projects.length && projects.every(p => p.brief)) return { ...briefAnswer(projects, false), explicit };
   const links = [];
   let waits = 0, live = 0;
   for (const p of projects) {
@@ -247,6 +266,19 @@ function assistantRoute(text, projects) {
   return { kind: 'summary', reply, links: links.slice(0, 12) };
 }
 
+async function projectViews(a) {
+  const projects = await a.listProjects();
+  const state = projects.some(p => !p.brief) ? await a.appState() : {};
+  const live = Array.isArray(state.working) ? state.working : state.working ? [state.working] : [];
+  const working = new Set(live.map(w => String(w.request))), planning = new Set((state.planningNow || []).map(String));
+  return projects.map(p => {
+    const project = { id: projectId(p.folder), folder: p.folder, name: String(p.name || ''), current: Boolean(p.current) };
+    if (p.brief) return { ...project, brief: p.brief };
+    const views = (p.items || []).map(item => requestView(item, { planning: planning.has(String(item.id)) }));
+    return { ...project, views, working: views.filter(v => working.has(v.id)).length };
+  });
+}
+
 // The project assistant's answer, the same on the phone and on the computer (the box above the computer's projects list):
 // actions as for PhoneLink (appState, listProjects, sendCoordinator or submitRequest). body: { text, project? | folder? } where a
 // project (the phone, by its short id) or a folder (the computer) is the one the user picked after "放进哪个项目？".
@@ -255,20 +287,14 @@ async function askAssistant(a, body, { fail = (status, words) => Object.assign(n
   const text = typeof body.text === 'string' ? body.text.trim() : '';
   if (!text) throw fail(400, '请先写下你想问什么');
   if (text.length > MAX_TEXT) throw fail(400, '内容太长了（最多 ' + MAX_TEXT + ' 个字），请分几次发');
-  const s = await a.appState();
-  const working = new Set((Array.isArray(s.working) ? s.working : s.working ? [s.working] : []).map(w => String(w.request)));
-  const planning = new Set((s.planningNow || []).map(String));
-  const list = (await a.listProjects()).map(p => {
-    const views = (p.items || []).map(item => requestView(item, { planning: planning.has(String(item.id)) }));
-    return { id: projectId(p.folder), name: String(p.name || ''), folder: p.folder, views, working: views.filter(v => working.has(v.id)).length };
-  });
+  const list = await projectViews(a);
   const folderOf = id => (list.find(p => p.id === id) || {}).folder;
   let route;
   const byId = body.project !== undefined && body.project !== null, byFolder = body.folder !== undefined && body.folder !== null;
   if (byId || byFolder) {
     const chosen = list.find(p => (byId ? typeof body.project === 'string' && p.id === body.project : p.folder === body.folder));
     if (!chosen) throw fail(404, '这个项目在电脑上找不到了');
-    route = { kind: 'project', project: chosen };
+    route = chosen.brief && statusQuestion(text.replace(chosen.name, '')) ? briefAnswer([chosen], true) : { kind: 'project', project: chosen };
   } else route = assistantRoute(text, list);
   // Anything that is not a question about how things stand, and every answer in a conversation about an idea, goes to the idea
   // assistant (an AI): it asks, sums the idea up as a seed, or says which project it belongs to. Without an AI, or when its answer
@@ -276,7 +302,7 @@ async function askAssistant(a, body, { fail = (status, words) => Object.assign(n
   const history = (Array.isArray(body.history) ? body.history : []).filter(m => m && (m.role === 'me' || m.role === 'ai') && typeof m.text === 'string')
     .slice(-10).map(m => ({ role: m.role, text: m.text.slice(0, 1000), idea: Boolean(m.idea) }));
   const inIdea = history.length > 0 && history[history.length - 1].idea;
-  if (typeof a.ideaTurn === 'function' && !byId && !byFolder && (route.kind === 'ask' || (inIdea && route.kind === 'summary'))) {
+  if (typeof a.ideaTurn === 'function' && !byId && !byFolder && (route.kind === 'ask' || (inIdea && route.kind === 'summary' && !route.explicit && !statusQuestion(text)))) {
     let idea = null;
     try { idea = await a.ideaTurn({ text, history, projects: list.map(p => p.name) }); } catch { idea = null; }
     if (idea) {
@@ -544,10 +570,12 @@ class PhoneLink {
       for (const p of await a.listProjects()) {
         if (a.muted && a.muted(p.folder)) continue;
         const pid = projectId(p.folder);
+        const rooms = new Map((p.brief?.floors || []).flatMap(f => f.rooms.map(r => [r.id, r])));
         for (const item of p.items || []) {
-          const need = needOf(item, planning.has(String(item.id)));
+          const room = rooms.get(String(item.id));
+          const need = room ? room.need : needOf(item, planning.has(String(item.id)));
           if (!need) continue;
-          const count = need.kind === 'failed' ? item.attention.failed : need.kind === 'accepting' ? item.attention.accepting : 1;
+          const count = need.kind === 'failed' ? item.attention.failed : need.kind === 'accepting' ? item.attention.accepting : need.round ?? 1;
           const key = pid + ':' + item.id + ':' + need.kind + ':' + count;
           now.add(key);
           if (this.alerted && !this.alerted.has(key)) fresh.push({ pid, project: String(p.name || ''), id: String(item.id), text: String(item.text || ''), need });
@@ -695,9 +723,18 @@ class PhoneLink {
     const folderOf = async () => {
       if (b.project === undefined || b.project === null) return null;
       if (typeof b.project !== 'string' || !PROJECT_ID.test(b.project)) throw new PhoneLinkError(400, '请求格式不对');
-      const found = a.listProjects && (await a.listProjects({ withItems: false })).find(p => projectId(p.folder) === b.project);
-      if (!found) throw new PhoneLinkError(404, '这个项目在电脑上找不到了');
-      return found.folder;
+      const folder = a.folderFor ? await a.folderFor(b.project)
+        : (await a.listProjects?.({ withItems: false }))?.find(p => projectId(p.folder) === b.project)?.folder;
+      if (!folder) throw new PhoneLinkError(404, '这个项目在电脑上找不到了');
+      return folder;
+    };
+    // A deep link keeps its project even while the desktop switches to another one.
+    const scoped = async (action, ...args) => {
+      const folder = await folderOf();
+      if (!folder) return action(...args);
+      // Ledger operations check ownership in Python. These three live outside that ledger.
+      if ([a.shot, a.stopWork, a.mergePr].includes(action) && a.ownsRequest && !(await a.ownsRequest(folder, args[0]))) throw new PhoneLinkError(404, '这个项目里找不到这条需求');
+      return action(...args, folder);
     };
     switch (name) {
       case 'state': {
@@ -709,21 +746,28 @@ class PhoneLink {
       }
       case 'projects': {   // the folders by name and a short id only: the phone never sees a path
         if (!a.listProjects) return [];
-        const s = await a.appState();
-        const working = new Set((Array.isArray(s.working) ? s.working : s.working ? [s.working] : []).map(w => String(w.request)));
-        const planning = new Set((s.planningNow || []).map(String));
-        return (await a.listProjects()).map(p => {
-          const views = (p.items || []).map(item => requestView(item, { planning: planning.has(String(item.id)) }));
-          return { id: projectId(p.folder), name: String(p.name || ''), current: Boolean(p.current), total: views.length,
-            done: views.filter(v => v.stage === 'finished' || v.stage === 'applied').length,
-            waiting: views.filter(v => v.need).length, working: views.filter(v => working.has(v.id)).length };
+        return (await projectViews(a)).map(({ id, name, current, brief, views, working }) => {
+          if (brief) return { id, name, current, total: brief.total, done: brief.done, waiting: brief.waiting, working: brief.working, brief };
+          return { id, name, current, total: views.length, done: views.filter(v => v.stage === 'finished' || v.stage === 'applied').length,
+            waiting: views.filter(v => v.need).length, working };
         });
       }
       case 'requests': {
-        const [items, s] = await Promise.all([folderOf().then(folder => a.listRequests(folder)), a.appState()]);
+        const folder = await folderOf();
+        const [items, s] = await Promise.all([a.listRequests(folder), a.appState()]);
+        const floors = a.briefFor?.(folder || s.project?.folder, items)?.floors || [];
+        const levels = new Map(floors
+          .flatMap(f => f.rooms.map(r => [r.id, { floor: f.id, research: f.template === 'research' ? r : null }])));
         const planning = new Set((s.planningNow || []).map(String));
         this._stamp(items.map(item => String(item.id)));
-        return items.map(item => requestView(item, { planning: planning.has(String(item.id)), at: this.seen[String(item.id)] || 0 })).reverse();
+        const views = items.map(item => {
+          const view = requestView(item, { planning: planning.has(String(item.id)), at: this.seen[String(item.id)] || 0 });
+          const level = levels.get(view.id);
+          if (level) view.floor = level.floor;
+          const room = level?.research;
+          return room ? { ...view, stage: 'research', words: room.words, need: room.need } : view;
+        }).reverse();
+        return b.floor ? { items: views, floor: floors.find(f => f.id === b.floor) || null } : views;
       }
       case 'messages': {   // the project coordinator's side of the conversation: what was asked and its answers (no reports, no paths)
         if (!a.listMessages) return [];
@@ -796,7 +840,9 @@ class PhoneLink {
         if (draft && this.submitted.has(draft)) return this.submitted.get(draft);
         let view;
         if (typeof a.sendCoordinator === 'function') {
-          const res = await a.sendCoordinator(text, await folderOf());
+          const target = await folderOf();
+          if (b.floor != null && (!target || typeof b.floor !== 'string' || b.floor.length > 80)) throw new PhoneLinkError(400, '楼层不对');
+          const res = b.floor ? await a.sendCoordinator(text, target, b.floor) : await a.sendCoordinator(text, target);
           // A question or a setting gets the coordinator's answer, in plain words and without any path; nothing is written down.
           view = res.created ? requestView(res.created) : { reply: String(res.reply || '').slice(0, 1000) };
         } else {
@@ -809,59 +855,73 @@ class PhoneLink {
         if (view.id) this.notify('requests', view.id);
         return view;
       }
+      case 'research':
+      case 'research-choice': {
+        const folder = await folderOf(), id = request();
+        if (!folder || !a.researchRoom) throw new PhoneLinkError(404, '找不到这个项目的实验');
+        if (name === 'research-choice') {
+          if (!this.allowStart) throw new PhoneLinkError(403, '继续实验请在电脑上确认');
+          if (typeof b.version !== 'string' || !/^[a-f0-9]{64}$/.test(b.version)) throw new PhoneLinkError(400, '请选择这一轮的方案');
+          a.answerResearch(folder, id, b.version, b.option === 'pay' ? 'pay' : index('option'));
+        }
+        return a.researchRoom(folder, id);
+      }
       case 'outline':
-        return outlineView(await a.outlineState(request()));
+        return outlineView(await scoped(a.outlineState, request()));
       case 'work': {
         const id = request();
-        const [state, shots] = await Promise.all([a.workState(id), a.shots ? Promise.resolve(a.shots(id)).catch(() => ({})) : {}]);
+        const state = await scoped(a.workState, id);
+        const shots = a.shots ? await Promise.resolve(a.shots(id)).catch(() => ({})) : {};
         return workView(state, shotsView(shots));
       }
       case 'shot': {   // one picture of a module's page, as the trial run took it (on a phone-sized screen, or a computer's)
         if (!a.shot) throw new PhoneLinkError(404, '不支持的操作');
         if (b.which !== 'mobile' && b.which !== 'desktop') throw new PhoneLinkError(400, '请求格式不对');
-        const src = await a.shot(request(), index('module'), b.which);
+        const src = await scoped(a.shot, request(), index('module'), b.which);
         return { src: typeof src === 'string' && src.startsWith('data:image/png;base64,') ? src : null };
       }
       case 'start-words': {   // what the confirm sheet says, the same words as the computer's dialog
         if (!this.allowStart) throw new PhoneLinkError(403, '开工请在电脑上确认');
-        const w = await a.startWords(request());
+        const w = await scoped(a.startWords, request());
         return { title: String(w.title || '').slice(0, 200), detail: String(w.detail || '').slice(0, 4000), covered: Boolean(w.covered),
           scopes: w.covered ? [] : SCOPES, requestWords: String(w.requestWords || '').slice(0, 2000) };
       }
       case 'approve':   // confirming the outline starts the work: the phone's own confirm sheet stands in for the native dialog
         if (!this.allowStart) throw new PhoneLinkError(403, '开工请在电脑上确认');
-        return pick(await a.approveOutline(request(), { version: index('version'), scope: scope() }), ['approved']);
+        return pick(await scoped(a.approveOutline, request(), { version: index('version'), scope: scope() }), ['approved']);
       case 'start':
         if (!this.allowStart) throw new PhoneLinkError(403, '开工请在电脑上确认');
-        return pick(await a.startWork(request(), { scope: scope() }), ['started']);
+        return pick(await scoped(a.startWork, request(), { scope: scope() }), ['started']);
       case 'revise': {   // "想改哪里" in plain words: the planning AI revises the outline (nothing starts)
         const note = typeof b.note === 'string' ? b.note.trim() : '';
         if (!note) throw new PhoneLinkError(400, '请说一句想改哪里');
         if (note.length > 2000) throw new PhoneLinkError(400, '补充的话太长了（最多 2000 个字）');
         const id = request();
-        a.reviseOutline(id, note).then(() => this.notify('outline', id), () => this.notify('outline', id));
+        const folder = await folderOf();
+        if (folder && a.ownsRequest && !(await a.ownsRequest(folder, id))) throw new PhoneLinkError(404, '这个项目里找不到这条需求');
+        (folder ? a.reviseOutline(id, note, folder) : a.reviseOutline(id, note)).then(() => this.notify('outline', id), () => this.notify('outline', id));
         this.notify('outline', id);
         return { revising: true };
       }
       case 'stop':
-        await a.stopWork(request());
+        await scoped(a.stopWork, request());
         return { stopping: true };
       case 'decide': {
         if (typeof b.passed !== 'boolean') throw new PhoneLinkError(400, '请求格式不对');
         const reason = typeof b.reason === 'string' ? b.reason.slice(0, 1000) : null;
         if (!b.passed && !(reason && reason.trim())) throw new PhoneLinkError(400, '请说一句哪里不对');
-        return workView(await a.decide(request(), index('module'), index('criterion'), b.passed, reason));
+        return workView(await scoped(a.decide, request(), index('module'), index('criterion'), b.passed, reason));
       }
       case 'merge': {   // 「合并」 on the phone: its own confirm card asked first (like the start approval)
         if (!this.allowStart) throw new PhoneLinkError(403, '合并请在电脑上确认');
         if (typeof a.mergePr !== 'function') throw new PhoneLinkError(404, '不支持的操作');
         const id = request();
-        const out = await a.mergePr(id);
+        const out = await scoped(a.mergePr, id);
         this.notify('work', id);
         return { merged: Boolean(out && out.merged), synced: Boolean(out && out.synced), words: out && out.words ? String(out.words).slice(0, 300) : null };
       }
       case 'retry':
-        return workView(await a.retry(request(), index('module'), typeof b.note === 'string' ? b.note.slice(0, 1000) : ''));
+        return workView(await scoped(a.retry, request(), index('module'), typeof b.note === 'string' ? b.note.slice(0, 1000) : ''));
       default:
         throw new PhoneLinkError(404, '不支持的操作');
     }

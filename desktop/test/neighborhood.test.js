@@ -1,0 +1,86 @@
+'use strict';
+const assert = require('node:assert/strict');
+const { test } = require('node:test');
+const { buildingBrief, districtBrief, experimentCard, answerExperiment } = require('../src/neighborhood');
+const { assistantRoute, askAssistant, requestView } = require('../src/phone');
+const { FloorStore } = require('../src/floors');
+
+const old = Date.UTC(2025, 0, 1);
+const build = { id: 'book', text: '导出报告', work: { applied: true, finished: true, done: 1, total: 1 } };
+const research = { id: 'training', text: '测刹车距离' };
+const state = { request: 'training', folder: '/a', goal: '减小刹车距离', status: 'waiting', machine: 'gpu1',
+  rounds: [{ n: 3, step: 'decided', conclusion: { text: '第三轮最稳', recommended: 0, options: [{ title: '降低速度', what: '减小步长' }] } }],
+  ask: { kind: 'choose', words: 'raw ssh path /private/machine' }, log: ['private output'], roadmap: { train: 'private command' } };
+function brief(overrides) {
+  return buildingBrief({ floors: [
+    { id: 'one', level: 1, name: '开发层', state: 'active', template: 'build', requests: ['book'] },
+    { id: 'two', level: 2, name: '研究层', state: 'active', template: 'research', requests: ['training'], goal: state.goal },
+    { id: 'three', level: 3, name: '报告', state: 'shell', template: 'build', requests: [], goal: '整理结论' },
+  ], views: [build, research].map(r => requestView(r)), running: () => false, research: () => state, ...overrides });
+}
+
+test('the neighborhood reads each floor, keeps legacy and inactive buildings, and exposes only the brief', () => {
+  const b = brief();
+  assert.deepEqual(b.floors.map(f => f.state), ['done', 'active', 'shell']);
+  assert.deepEqual([b.total,b.done,b.waiting,b.working,b.complete], [2,1,1,0,false]);
+  assert.equal(b.floors[1].rooms[0].need.kind, 'choose');
+  const many = Array.from({ length: 120 }, (_, i) => ({ ...b.floors[0].rooms[0], id: String(i) }));
+  const waiting = b.floors[1].rooms[0];
+  const street = districtBrief({ ...b, floors: [{ ...b.floors[1], rooms: [...many, waiting] }] });
+  assert.equal(street.floors[0].roomCount, 121);
+  assert.deepEqual(street.floors[0].rooms, [waiting]);
+  assert.doesNotMatch(JSON.stringify(b), /private|machine|gpu1|\/a"/);
+  const legacy = new FloorStore('').list('/old', ['book']);
+  const delivered = brief({ floors: legacy, views: [requestView(build, { at: old })], now: old + 40*86400000 });
+  assert.equal(delivered.floors[0].id, 'f-default');
+  assert.equal(delivered.complete, true);
+  assert.equal(delivered.dim, true);
+  const pending = brief({ floors: legacy, views: [requestView({ ...build, pr: { state: 'open' } }, { at: old })] });
+  assert.equal(pending.dim, false);
+  assert.equal(pending.floors[0].rooms[0].need.kind, 'merge');
+});
+
+test('the supervisor answers directly, leaves instructions with the project, and links all decisions to their floors', async () => {
+  const b = brief(), p = { folder: '/a', name: '刹车', brief: b, items: [build,research] };
+  let calls = 0;
+  const actions = { appState: () => assert.fail('the brief is already loaded'), listProjects: async () => [p],
+    ideaTurn: () => { calls++; return { reply: '这是一条新想法' }; },
+    sendCoordinator: async (message, folder) => ({ reply: folder + ' ' + message }) };
+  const reply = await askAssistant(actions, { text: '刹车做到哪了？', history: [{ role: 'ai', text: '想做什么？', idea: true }] });
+  assert.equal(calls, 0);
+  assert.match(reply.reply, /2 楼 · 研究层/);
+  assert.equal(reply.links[0].request, 'training'); assert.equal(reply.links[0].floor, 'two');
+  const duplicate = assistantRoute('给刹车加个按钮', [{ ...p, id: 'a' }, { ...p, id: 'b' }]);
+  assert.deepEqual(duplicate.choices.map(c => c.project), ['a','b']);
+  assert.equal(assistantRoute('新增进度条', [{ ...p, id: 'a' }]).kind, 'ask');
+  assert.match((await askAssistant(actions, { text: '给刹车加一个进度条' })).reply, /\/a 给刹车加一个进度条/);
+  const list = Array.from({ length: 16 }, (_, i) => ({ ...p, id: String(i), name: String(i) }));
+  assert.equal(assistantRoute('什么事等我？', list).links.filter(l => l.request === 'training').length, 16);
+  const missing = assistantRoute('有什么要我看的？', [{ ...p, id: 'a', brief: brief({ unavailable: true }) }]);
+  assert.match(missing.reply, /暂时读不到/); assert.doesNotMatch(missing.reply, /没有要你/);
+});
+
+test('research answers are scoped to the displayed options, rental terms and round; replay cannot approve a later round', () => {
+  const data = structuredClone(state), machine = { name: '云训练机', paid: true, price: 8, maxHours: 2, host: 'private-host' };
+  const calls = [];
+  const engine = { get: () => data, machineStore: { get: () => machine },
+    choose: (_, i) => { calls.push(i); data.ask = null; }, approveRun: () => { calls.push('paid'); data.ask = null; }, start: () => calls.push('start') };
+  const card = () => experimentCard(data, machine);
+  const version = card().version;
+  assert.throws(() => answerExperiment(engine, '/other', 'training', version, 0), /找不到/);
+  assert.throws(() => answerExperiment(engine, '/a', 'training', version, 'pay'), /没有这个选项/);
+  assert.throws(() => answerExperiment(engine, '/a', 'training', version, 7), /没有这个选项/);
+  answerExperiment(engine, '/a', 'training', version, 0);
+  assert.deepEqual(calls, [0,'start']);
+  assert.throws(() => answerExperiment(engine, '/a', 'training', version, 0), /更新/);
+  data.ask = { kind: 'paid' };
+  const quote = card();
+  assert.match(quote.quote, /云训练机.*2 小时.*¥16.*这一轮/);
+  assert.doesNotMatch(JSON.stringify(quote), /private|private-host/);
+  machine.price = 10;
+  assert.throws(() => answerExperiment(engine, '/a', 'training', quote.version, 'pay'), /更新/);
+  answerExperiment(engine, '/a', 'training', card().version, 'pay');
+  data.ask = { kind: 'paid' }; data.rounds[0].n++;
+  assert.throws(() => answerExperiment(engine, '/a', 'training', quote.version, 'pay'), /更新/);
+  assert.deepEqual(calls, [0,'start','paid','start']);
+});

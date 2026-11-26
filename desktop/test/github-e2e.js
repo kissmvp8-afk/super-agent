@@ -158,13 +158,13 @@ async function main() {
     assert.equal(await card.locator('input[type="checkbox"]').isChecked(), true);
     await shot('gh-3-seed.png');
     await card.getByRole('button', { name: '建成项目' }).click();
-    await page.locator('#repo-strip .repo-pill', { hasText: 'mvp/pocket-ledger' }).waitFor();
+    await page.getByText('返回对话').waitFor();
     const founded = (await page.evaluate(() => window.superAgent.state())).project.folder;
     assert.match(execFileSync('git', ['--git-dir=' + path.join(ghDir, 'repos', 'pocket-ledger.git'), 'show', 'main:README.md'], { encoding: 'utf8' }), /记账小程序/);
     assert.ok(fs.existsSync(path.join(founded, '.git')));
     assert.ok(JSON.parse(fs.readFileSync(path.join(ghDir, 'state.json'), 'utf8')).calls.some(c => c.includes('name=pocket-ledger') && c.includes('private=true')));
     await page.getByText('返回对话').click();
-    await page.locator('#repo-strip .repo-pill').waitFor();
+    await page.locator('#repo-strip .repo-pill', { hasText: 'mvp/pocket-ledger' }).waitFor();
     await shot('gh-4-project.png');
 
     // 3. Taking over a repository already on GitHub.
