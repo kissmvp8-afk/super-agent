@@ -19,10 +19,11 @@
 .trouble-raw-text { margin-top: 4px; color: var(--muted); font-size: var(--fs-xs); white-space: pre-wrap; word-break: break-word; }
 
 /* ---- the summary after delivery ---- */
-.delivery { border-color: color-mix(in srgb, var(--ok) 30%, var(--line)); padding: 18px 22px; display: flex; flex-direction: column; gap: var(--sp-2);
+.delivery { border-color: color-mix(in srgb, var(--ok) 32%, var(--line)); padding: 20px 24px; display: flex; flex-direction: column; gap: var(--sp-2);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--done-bg) 34%, var(--panel)) 0%, var(--panel) 54%);
   animation: surface var(--motion-slow) var(--ease) both; }
 .delivery[hidden] { display: none; }
-.delivery h3 { margin: 0; font-size: var(--fs-l); }
+.delivery h3 { margin: 0; font-family: var(--font-serif); font-size: 20px; font-weight: 600; letter-spacing: .015em; }
 .delivery-goal { color: var(--ink-soft); line-height: 1.7; margin-bottom: var(--sp-1); }
 .delivery .tag { margin-top: var(--sp-2); }
 .delivery-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
@@ -40,7 +41,8 @@
 
 /* 做完能直接用: one button that opens it */
 .open-row { display: flex; align-items: center; gap: var(--sp-3, 14px); flex-wrap: wrap; padding: 14px 16px; border-radius: var(--r-l);
-  background: color-mix(in srgb, var(--ok) 7%, var(--panel)); border: 1px solid color-mix(in srgb, var(--ok) 18%, var(--line)); }
+  background: color-mix(in srgb, var(--ok) 8%, var(--panel)); border: 1px solid color-mix(in srgb, var(--ok) 22%, var(--line));
+  box-shadow: var(--rim), var(--shadow-1); }
 .open-row button.big { font-size: var(--fs-m); padding: 10px 22px; border-radius: var(--r-pill); }
 .open-words { flex: 1; min-width: 200px; color: var(--ink-soft); font-size: var(--fs-s); line-height: 1.7; }
 .open-words .note { display: block; margin-top: 2px; }
@@ -48,8 +50,9 @@
 /* 说一句话就能改 */
 .tweak { display: flex; flex-direction: column; gap: 6px; }
 .tweak-line { display: flex; gap: var(--sp-2); align-items: center; padding: 6px 6px 6px 14px; border: 1px solid var(--line); border-radius: var(--r-pill);
-  background: var(--panel); transition: border-color var(--motion-fast) var(--ease), box-shadow var(--motion-fast) var(--ease); }
-.tweak-line:focus-within { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); box-shadow: 0 0 0 3px var(--focus); }
+  background: var(--panel); box-shadow: var(--rim);
+  transition: border-color var(--motion-base) var(--ease), box-shadow var(--motion-base) var(--ease); }
+.tweak-line:focus-within { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); box-shadow: var(--rim), var(--glow-focus); }
 .tweak-line input { flex: 1; border: 0; outline: none; background: transparent; font: inherit; color: var(--text); min-width: 0; }
 .tweak-line button { border-radius: var(--r-pill); }
 .tweak-who { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-height: 26px; padding-left: 14px; color: var(--ink-soft); font-size: var(--fs-s);

@@ -29,12 +29,16 @@
 }
 button, .chip, .icon-btn, .link, .tab, .ring, .choice, .permit, .helper, .part, .card, .branch, .tree-root, .project-item, .decision-link,
 .message, .composer, .critic-choice, .role-chip, .step-chip, .team-draft, .team-job,
-.opinion-list .adopt, .opinion-list .suggestion, .assistant-link, .assistant-hint, .assistant-send, .assistant-form, .nav-item, .project-open, .home-nudge, input, select, textarea {
+.opinion-list .adopt, .opinion-list .suggestion, .assistant-link, .assistant-hint, .assistant-send, .assistant-form, .nav-item, .project-open, .home-nudge,
+.hub-tab, .overview-pill, .hands-item, .repo-pill, .repo-row, .dial-option, input, select, textarea {
   transition: var(--t-feedback), opacity var(--motion-base) var(--ease);
 }
 /* a press sinks at once and springs back when let go (the AI 助手 drawer presses its pixel buttons in steps, its own way) */
 :is(button, .chip, .ring, .choice, .critic-choice, .role-chip, .step-chip):not(:disabled):not(#helpers *):active {
   scale: .97; transition-duration: var(--motion-press); transition-timing-function: var(--ease-out); }
+/* wide row buttons sink subtly so full-width list items feel crisp instead of squishy */
+:is(.nav-item, .project-open, .hands-item, .repo-row, .assistant-link, .fl-floor-main, .rs-round-head):not(:disabled):not(#helpers *):active {
+  scale: .988; }
 .chevron, .more > summary::after, .trouble-raw summary::after { display: inline-block; transition: transform var(--motion-base) var(--ease); }
 .ring-tip { transition: opacity var(--motion-fast) var(--ease-in), transform var(--motion-fast) var(--ease-in), visibility 0s linear var(--motion-fast); }
 .ring:hover .ring-tip, .ring:focus-visible .ring-tip { transition: opacity var(--motion-base) var(--ease-out), transform var(--motion-base) var(--ease-out), visibility 0s; }
@@ -43,10 +47,10 @@ button, .chip, .icon-btn, .link, .tab, .ring, .choice, .permit, .helper, .part, 
 [hidden] { pointer-events: none; }
 
 /* the pages in the middle: the new one rises a little, the old one lifts away over it */
-.home, .chat, .outline {
+.home, .chat, .outline, .research-page {
   transition: opacity var(--motion-slow) var(--ease-out), translate var(--motion-slow) var(--ease-out), display var(--motion-slow) allow-discrete; }
-@starting-style { .home, .chat, .outline { opacity: 0; translate: 0 10px; } }
-.home[hidden], .chat[hidden], .outline[hidden] { position: absolute; inset: 0; margin: 0 auto; opacity: 0; translate: 0 -6px;
+@starting-style { .home, .chat, .outline, .research-page { opacity: 0; translate: 0 10px; } }
+.home[hidden], .chat[hidden], .outline[hidden], .research-page[hidden] { position: absolute; inset: 0; margin: 0 auto; opacity: 0; translate: 0 -6px;
   transition-duration: var(--motion-exit); transition-timing-function: var(--ease-in); }
 
 /* the side panels open from their edge: the width grows, the content keeps its width and is uncovered */
@@ -79,15 +83,32 @@ button, .chip, .icon-btn, .link, .tab, .ring, .choice, .permit, .helper, .part, 
 .code-view[hidden] { opacity: 0; transition-duration: var(--motion-exit), var(--motion-exit); transition-timing-function: var(--ease-in); }
 .code-view[hidden] .code-panel { opacity: 0; translate: 0 8px; scale: .985; transition-duration: var(--motion-exit); transition-timing-function: var(--ease-in); }
 
-/* quick switcher palette, attention popover, and calm toast */
+/* screenshot lightbox modal: same calm rise as the code view */
+.shot-modal { transition: opacity var(--motion-base) var(--ease-out), display var(--motion-base) allow-discrete; }
+.shot-panel { will-change: translate, opacity;
+  transition: opacity var(--motion-base) var(--ease-out), translate var(--motion-base) var(--ease-out), scale var(--motion-base) var(--ease-out); }
+@starting-style { .shot-modal { opacity: 0; } .shot-modal .shot-panel { opacity: 0; translate: 0 10px; scale: .98; } }
+.shot-modal[hidden] { opacity: 0; transition-duration: var(--motion-exit); transition-timing-function: var(--ease-in); }
+.shot-modal[hidden] .shot-panel { opacity: 0; translate: 0 6px; scale: .985; transition-duration: var(--motion-exit); transition-timing-function: var(--ease-in); }
+
+/* quick switcher palette, attention popover, hands menu, repo picker, and calm toast */
 .palette { transition: opacity var(--motion-fast) var(--ease-out), display var(--motion-base) allow-discrete; }
 .palette-panel { transition: opacity var(--motion-base) var(--ease-out), translate var(--motion-base) var(--ease-out), scale var(--motion-base) var(--ease-out); }
 @starting-style { .palette { opacity: 0; } .palette .palette-panel { opacity: 0; translate: 0 -8px; scale: .985; } }
 .palette[hidden] { opacity: 0; transition-duration: var(--motion-exit); transition-timing-function: var(--ease-in); }
 .palette[hidden] .palette-panel { opacity: 0; translate: 0 -6px; scale: .99; transition-duration: var(--motion-exit); transition-timing-function: var(--ease-in); }
-.attention-pop, .toast { transition: opacity var(--motion-fast) var(--ease-out), translate var(--motion-fast) var(--ease-out), display var(--motion-fast) allow-discrete; }
-@starting-style { .attention-pop { opacity: 0; translate: 0 -4px; } .toast { opacity: 0; translate: -50% 8px; } }
+.attention-pop, .hands-menu, .repo-picker, .toast {
+  transition: opacity var(--motion-fast) var(--ease-out), translate var(--motion-fast) var(--ease-out), scale var(--motion-fast) var(--ease-out), display var(--motion-fast) allow-discrete; }
+.hands-menu { transform-origin: top right; }
+@starting-style {
+  .attention-pop { opacity: 0; translate: 0 -4px; }
+  .hands-menu { opacity: 0; translate: 0 -4px; scale: .98; }
+  .repo-picker { opacity: 0; translate: 0 6px; }
+  .toast { opacity: 0; translate: -50% 8px; }
+}
 .attention-pop[hidden] { opacity: 0; translate: 0 -4px; transition-timing-function: var(--ease-in); }
+.hands-menu[hidden] { opacity: 0; translate: 0 -4px; scale: .98; transition-timing-function: var(--ease-in); }
+.repo-picker[hidden] { opacity: 0; translate: 0 6px; transition-timing-function: var(--ease-in); }
 .toast[hidden] { opacity: 0; translate: -50% 8px; transition-timing-function: var(--ease-in); }
 
 /* the parts of a page that come and go (the elements the app shows and hides): a card fades in place; a line, a form or a fold
