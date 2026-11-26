@@ -470,21 +470,16 @@ li.open > .fold, .open > .fold { grid-template-rows: 1fr; }
 .receipt.is-need { color: var(--danger); }
 
 /* ---- the card becomes the thread's pill: a plain shape flies from one to the other while the page fades in (app.js morph()) ---- */
-.morph-ghost { position: fixed; z-index: 20; pointer-events: none; background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow-1); }
+.morph-ghost { transform-origin: top left; border-radius: 999px; position: fixed; z-index: 20; pointer-events: none; background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow-1); }
 .thread.morphing { transition: none !important; }
 
-/* ---- the first page: a sentence in the middle, one quiet line under it, the box at the bottom (2026-11-26) ---- */
+/* ---- the first page: the neighborhood in the middle, one quiet line under it, the box at the bottom (2026-11-26) ---- */
 .start { min-height: 100dvh; display: flex; flex-direction: column; padding-bottom: calc(110px + var(--safe-b)); }
 .sbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: -10px -4px 0; }
 .sbar .link { margin: 0; font-size: 12px; }
 .hero { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; padding: 0 12px 6vh; text-align: center; }
 .smark { width: 46px; height: 46px; fill: none; stroke: var(--accent); stroke-width: 34; stroke-linecap: round; }
 .smark .far { stroke-opacity: .38; }
-.quote { display: flex; flex-direction: column; align-items: center; gap: 10px; max-width: 22em; padding: 6px; border-radius: var(--r-l); }
-.quote .q { font-family: var(--font-serif); font-size: 23px; line-height: 1.55; letter-spacing: .02em; color: var(--text); }
-.quote .qs { display: inline-block; }   /* a line breaks only after a comma or a full stop, never inside a phrase */
-.quote .by { font-size: 13px; color: var(--muted); letter-spacing: .04em; }
-.quote .by:empty { display: none; }
 /* what waits for you: one line, quiet, never a banner */
 .nudge-line { display: inline-flex; align-items: center; gap: 8px; margin-top: 6px; padding: 7px 10px 7px 12px; border-radius: var(--r-pill); color: var(--muted);
   font-size: 13.5px; transition: background-color var(--motion-fast) var(--ease), opacity var(--motion-base) var(--ease-out), display var(--motion-base) allow-discrete; }
@@ -540,3 +535,9 @@ li.open > .fold, .open > .fold { grid-template-rows: 1fr; }
 .achat .seed .seed-repo input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
 .achat .seed .seed-repo em { font-style: normal; font-family: ui-monospace, Menlo, monospace; font-size: 11.5px; opacity: .8; }
 .ghlink { color: var(--accent); text-decoration: none; }
+
+.floor-office { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 4px; border-bottom: 1px solid var(--line); }
+.floor-office p { margin: 3px 0; font-size: 13px; color: var(--muted); }
+.floor-office button { flex: none; min-height: 44px; color: var(--accent); }
+.picks [data-experiment] { min-height: 44px; text-align: left; }
+.picks [data-experiment] small { display: block; color: var(--muted); }

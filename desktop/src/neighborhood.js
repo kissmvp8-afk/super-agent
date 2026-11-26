@@ -1,0 +1,112 @@
+'use strict';
+
+// A project's public brief is derived from its ledgers. A phone never needs a machine address,
+// a training command, an approval record or an experiment's raw log to draw the neighborhood.
+const { createHash } = require('node:crypto');
+const { paidWords, STEP_WORDS } = require('./research');
+const RESEARCH_NEEDS = {
+  roadmap: '实验路线图等你确认', choose: '等你选下一轮方案',
+  paid: '这轮训练要花钱，等你单独批准', stuck: '实验遇到了问题，等你查看',
+};
+function researchRoom(item, state, running) {
+  const round = state && state.rounds.at(-1);
+  const kind = state && state.ask && state.ask.kind;
+  const done = state?.status === 'done';
+  const need = Object.hasOwn(RESEARCH_NEEDS, kind) ? { kind, words: RESEARCH_NEEDS[kind], round: round?.n ?? null } : null;
+  const words = need?.words || (done ? '实验已结束' : state?.status === 'stopped' ? '实验已暂停' : round ? (round.n ? '第 ' + round.n + ' 轮' : '基线') + ' · ' + (STEP_WORDS[round.step] || '准备下一步')
+    : running ? '在准备实验路线图' : '等待开始实验');
+  return { id: item.id, text: item.text.slice(0, 120), words, need, running, done };
+}
+
+function buildingBrief({ floors, views, goal, research, running, at = 0, unavailable = false, now = Date.now() }) {
+  const byId = new Map(views.map(v => [v.id, v]));
+  let lastActivity = at;
+  const levels = floors.map(f => {
+    lastActivity = Math.max(lastActivity, f.doneAt || f.createdAt || 0);
+    const rooms = f.requests.flatMap(id => {
+      const v = byId.get(id);
+      if (!v) return [];
+      if (f.template === 'research') {
+        const state = research(id);
+        lastActivity = Math.max(lastActivity, state?.updatedAt || 0);
+        return [researchRoom(v, state, running(id))];
+      }
+      lastActivity = Math.max(lastActivity, v.at || 0);
+      return [{ id, text: v.text.slice(0, 120), words: v.words, need: v.need, running: running(id), done: v.stage === 'applied' }];
+    });
+    const state = f.state === 'done' || (rooms.length && rooms.every(r => r.done)) ? 'done' : f.state;
+    return { id: f.id, level: f.level, name: f.name, template: f.template, ready: f.ready, goal: f.goal, handoff: (f.handoff || '').slice(0, 200),
+      state, rooms };
+  });
+  const rooms = levels.flatMap(f => f.rooms);
+  const waiting = rooms.filter(r => r.need).length;
+  const working = rooms.filter(r => r.running).length;
+  const complete = levels.length > 0 && levels.every(f => f.state === 'done');
+  const dim = !working && !waiting && lastActivity > 0 && now - lastActivity > 30 * 86400000;
+  return { goal: (goal || '').slice(0, 180), floors: levels, total: rooms.length, done: rooms.filter(r => r.done).length,
+    waiting, working, complete, dim, unavailable };
+}
+
+// The skyline needs the floor count and all live decisions. Older rooms are loaded when that floor opens.
+function districtBrief(brief) {
+  return { ...brief, floors: brief.floors.map(f => {
+    const active = f.rooms.filter(room => room.need || room.running);
+    return { ...f, roomCount: f.rooms.length, rooms: active.length ? active : f.rooms.slice(0, 1) };
+  }) };
+}
+
+// The supervisor only reports what the project's own floors say. Its links lead back to that decision.
+function briefAnswer(projects, named) {
+  const lines = [], waiting = [], others = [];
+  let total = 0, done = 0, working = 0, unknown = 0;
+  for (const p of projects) {
+    const b = p.brief;
+    if (b.unavailable) { unknown++; lines.push('「' + p.name + '」的进度暂时读不到。'); continue; }
+    total += b.total; done += b.done; working += b.working;
+    if (named && b.goal) lines.push(b.goal);
+    const otherCount = others.length;
+    for (const f of b.floors) {
+      const prefix = f.level + ' 楼 · ' + f.name;
+      const link = { project: p.id, name: p.name, floor: f.id, floorName: prefix };
+      for (const r of f.rooms.filter(r => r.need)) waiting.push({ ...link, request: r.id, text: r.text, words: r.need.words });
+      if (named || (!b.waiting && (f.rooms.some(r => r.running) || f.handoff))) {
+        const live = f.rooms.find(r => r.running);
+        const words = f.handoff || live?.words || f.rooms.find(r => r.need)?.need.words || (f.state === 'done' ? '已完成' : f.state === 'shell' ? '待开工' : f.rooms[0]?.words || '等待开始');
+        if (named) lines.push(prefix + '：' + words + (f.goal && !f.handoff ? '。目标是' + f.goal : ''));
+        if (!f.rooms.some(r => r.need)) others.push({ ...link, request: live?.id || null, text: '', words });
+      }
+    }
+    if (!named && !b.waiting && others.length === otherCount) {
+      const f = b.floors.find(f => f.state === 'active') || b.floors.at(-1);
+      others.push({ project: p.id, name: p.name, floor: f?.id || null, request: null, text: b.goal,
+        words: b.complete ? '已交付' : f?.rooms[0]?.words || '待开工' });
+    }
+  }
+  if (unknown === projects.length) return { kind: 'summary', reply: lines.join('\n'), links: [] };
+  const summary = (named ? '「' + projects[0].name + '」' : projects.length + ' 个项目，') + (unknown ? '已读到的 ' : '') + total + ' 条需求里已交付 ' + done + ' 条。'
+    + (working ? '有 ' + working + ' 条正在做。' : '') + (waiting.length ? '有 ' + waiting.length + ' 件事等你看一眼。' : unknown ? '' : '目前没有要你处理的事。');
+  return { kind: 'summary', reply: [summary, ...lines].join('\n'), links: [...waiting, ...others] };
+}
+function experimentCard(state, machine) {
+  const round = state.rounds.at(-1), kind = state.ask?.kind || null;
+  const options = kind === 'choose' ? (round?.conclusion?.options || []).map(o => ({ title: o.title, what: o.what })) : [];
+  const quote = kind === 'paid' && machine?.paid && round ? paidWords(state, round, machine) : '';
+  const card = { round: round?.n ?? null, title: round?.title || '', goal: state.goal,
+    conclusion: round?.conclusion?.text || '', kind, status: state.status, options, quote,
+    recommended: round?.conclusion?.recommended ?? null };
+  // Bind the person's answer to exactly the options or rental terms displayed, including which machine will run them.
+  const terms = kind === 'paid' ? [machine, state.roadmap?.train, state.roadmap?.eval] : null;
+  card.version = createHash('sha256').update(JSON.stringify([state.request, card, terms])).digest('hex');
+  return card;
+}
+function answerExperiment(engine, folder, request, version, option) {
+  const state = engine.get(request);
+  if (!state || state.folder !== folder) throw new Error('这个项目里找不到这轮实验');
+  const card = experimentCard(state, state.machine && engine.machineStore.get(state.machine));
+  if (version !== card.version) throw new Error('实验已更新，请看一下最新的一轮');
+  if (option === 'pay' && card.kind === 'paid' && card.quote) engine.approveRun(request);
+  else if (card.kind === 'choose' && Number.isInteger(option) && card.options[option]) engine.choose(request, option);
+  else throw new Error('这轮实验现在没有这个选项');
+  engine.start(request);
+}
+module.exports = { buildingBrief, districtBrief, briefAnswer, experimentCard, answerExperiment };

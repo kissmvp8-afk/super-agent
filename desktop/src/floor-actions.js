@@ -121,7 +121,7 @@ function register({ handle, dataDir, projectInfo, backend, settings, runAI, secr
     if (!p) throw new Error('请先选择一个项目文件夹');
     return p;
   };
-  const requestIds = async folder => (await backend().request('request.list', { folder })).map(r => r.id);
+  const requestIds = async folder => (await backend().request('request.list', { folder, all: true })).map(r => r.id);
   const guard = fn => async (...args) => { try { return await fn(...args); } catch (error) { throw plain(error); } };
   const id = value => { if (typeof value !== 'string' || !value || value.length > 80) throw new Error('refused'); return value; };
 
@@ -162,6 +162,8 @@ function register({ handle, dataDir, projectInfo, backend, settings, runAI, secr
 
   // After main.js stored a new request: put it on its floor. Returns {floor, template, auto}.
   async function placed(folder, item, floorId) {
+    // The virtual ground floor already contains every unassigned build request.
+    if (floorId === 'f-default') return { floor: floorId, template: 'build', auto: false };
     const ids = await requestIds(folder);
     let floor = null, auto = false;
     if (floorId) floor = floors.floor(folder, id(floorId));

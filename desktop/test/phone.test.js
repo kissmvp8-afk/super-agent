@@ -643,3 +643,21 @@ test('an idea is read from the AI only between its marks, and a seed needs a nam
   assert.equal(coordinator.seedRequest({ name: '吃药打卡', core: '提醒子女', who: '老人' }), '吃药打卡：提醒子女。\n给谁用：老人。');
   assert.match(coordinator.ideaPrompt({ text: '想法', projects: ['记账'] }), /「记账」[\s\S]*<<<IDEA_JSON/);
 });
+
+
+test('a neighborhood link keeps its project for previews and decisions; a mismatched request cannot stop or merge work', async () => {
+  const t = await setup(), a = '/known/one', b = '/known/two', id = projectId(b);
+  t.actions.listProjects = async () => [{ folder: a }, { folder: b }];
+  t.actions.ownsRequest = async (folder, request) => folder === b && request === 'two';
+  t.actions.outlineState = async (request, folder) => { assert.deepEqual([request,folder], ['two',b]); return {}; };
+  t.actions.mergePr = async (request, folder) => { t.actions.log.push(['merge',request,folder]); return { merged: true }; };
+  try {
+    const token = await t.pair();
+    const call = (name, body) => t.call('POST', '/api/' + name, { token, body: { project: id, request: 'two', ...body } });
+    assert.equal((await call('outline')).status, 200);
+    assert.equal((await call('stop', { project: projectId(a) })).status, 404);
+    assert.equal((await call('merge', { request: 'one' })).status, 404);
+    assert.equal((await call('merge')).json.merged, true);
+    assert.deepEqual(t.actions.log, [['merge','two',b]]);
+  } finally { await t.cleanup(); }
+});

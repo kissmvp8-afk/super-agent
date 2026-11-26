@@ -65,7 +65,7 @@ async function main() {
   fs.writeFileSync(path.join(home, '.profile'), `export PATH='${bin}':"$PATH"\n`);
   fakeCli(bin, 'claude', log);
   fakeCli(bin, 'codex', log);
-  fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ project, projects: [project], available: ['claude', 'codex'],
+  fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ project, projects: [project, path.join(work, '离线项目')], available: ['claude', 'codex'],
     connected: { claude: true, codex: true }, roles: { plan: 'claude' }, notesVaults: { [project]: vault } }));
   const shots = process.env.SUPER_AGENT_E2E_SHOTS || null;
   if (shots) fs.mkdirSync(shots, { recursive: true });
@@ -110,6 +110,16 @@ async function main() {
     await page.locator('.fl-floor.shell.t-build').waitFor();
     assert.deepEqual(await page.locator('.fl-level').allTextContents(), ['2F', '1F']);
     await shot('1-楼层.png');
+    // An unplugged project folder stays in the list, dimmed, without an error under it.
+    const listed = await page.evaluate(() => window.superAgent.listProjects());
+    assert.equal(listed.find(p => p.name === '离线项目').error, null);
+    await page.locator('#nav-home').click();
+    await page.locator('.city-preview').click();
+    const city = page.getByRole('dialog', { name: '我的小区' });
+    await city.locator('summary', { hasText: '2 层' }).click();
+    await shot('小区.png');
+    await city.getByRole('button', { name: /2 楼/ }).click();
+    assert.match(await page.locator('#input').getAttribute('placeholder'), /开发层/);
 
     // 3. On the research floor, the goal in one sentence: the roadmap is drafted at once (no training runs before you confirm).
     await page.locator('.fl-floor.t-research .fl-floor-main').click();
@@ -135,7 +145,28 @@ async function main() {
     assert.equal(await page.locator('.rs-chart').count(), 3);   // two thresholds and the reward curve
     await page.locator('.rs-round-head').first().click();
     await shot('3-两轮之后选方案.png');
-    await page.locator('.rs-option.rec').click();
+    // The same decision is reachable from a paired phone, through the real Electron actions and the real research engine.
+    await page.locator('.rs-option.rec').waitFor();
+    await app.evaluate(() => {
+      process.getBuiltinModule('node:os').networkInterfaces = () => ({ test: [{ family: 'IPv4', address: '127.0.0.1', internal: false }] });
+    });
+    const pairing = new URL((await page.evaluate(() => window.superAgent.phonePair())).url);
+    const post = (endpoint, body, token) => fetch(pairing.origin + '/api/' + endpoint, { method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) }, body: JSON.stringify(body) });
+    const { token } = await (await post('pair', { code: pairing.hash.slice('#pair='.length), name: '测试手机' })).json();
+    assert.ok(token);
+    const buildings = await (await post('projects', {}, token)).json();
+    const building = buildings.find(b => b.current);
+    const offline = buildings.find(b => b.name === '离线项目');
+    assert.ok(offline.brief.dim && offline.brief.folderMissing);
+    const lab = building.brief.floors.find(f => f.template === 'research');
+    assert.equal(lab.rooms[0].need.kind, 'choose');
+    const target = { project: building.id, request: lab.rooms[0].id };
+    assert.equal((await post('research', { ...target, project: offline.id }, token)).status, 404);
+    const card = await (await post('research', target, token)).json();
+    assert.equal(card.kind, 'choose');
+    assert.equal((await post('research-choice', { ...target, version: card.version, option: card.recommended }, token)).status, 200);
+    assert.equal((await post('research-choice', { ...target, version: card.version, option: card.recommended }, token)).status, 409);
     await page.locator('.rs-status', { hasText: '这一层做完了' }).waitFor({ timeout: 60000 });
     assert.match(await page.locator('.rs-round.best .rs-round-n').textContent(), /第 2 轮/);
     await shot('4-达标.png');

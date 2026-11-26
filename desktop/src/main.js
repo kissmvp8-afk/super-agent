@@ -35,7 +35,8 @@ const quota = require('./quota');
 const costs = require('./costs');
 const modelInfo = require('./model-info');
 const { PermitStore, KINDS: PERMIT_KINDS, LEARNABLE: PERMIT_LEARNABLE } = require('./permits');
-const { PhoneLink, askAssistant, foundProject } = require('./phone');
+const { buildingBrief, districtBrief, experimentCard, answerExperiment } = require('./neighborhood');
+const { PhoneLink, askAssistant, foundProject, projectId, requestView } = require('./phone');
 const { Tailnet, LOGIN_PREFIX: TAILSCALE_LOGIN } = require('./tailnet');
 const launch = require('./launch');
 const obsidian = require('./obsidian');
@@ -345,6 +346,7 @@ const PROGRESS_COALESCE_MS = 80;
 
 function send(channel, payload) {
   if (window && !window.isDestroyed()) window.webContents.send(channel, payload);
+  if (channel === 'research:changed' || channel === 'floors:changed') tellPhone('requests', payload && payload.request);
   if (channel === 'coordinator:changed') tellPhone('messages', null);   // the project conversation on the phone too
 }
 
@@ -797,7 +799,7 @@ function registerActions() {
   handle('requests:list', async () => {
     const project = projectInfo();
     if (!project) return [];
-    const items = await requireBackend().request('request.list', { folder: project.folder });
+    const items = await requireBackend().request('request.list', { folder: project.folder, all: true });
     return items.map(item => ({ ...item, planning: planning.has(item.id), pr: prState(item.id) }));
   });
 
@@ -897,7 +899,7 @@ function registerActions() {
   }
 
   // Planning runs one at a time per request; second opinions ("挑毛病") can be asked of several AIs at once, each under its own key.
-  async function runOutline(request, kind, note, who) {
+  async function runOutline(request, kind, note, who, folder) {
     if (typeof request !== 'string' || !['draft', 'revise', 'critique', 'refine'].includes(kind)) throw new Error('refused');
     if (kind === 'refine') return refineArea(request, who);
     const busy = planning.has(request) || [...planning.keys()].some(k => k.startsWith(request + '\u0000'));
@@ -918,7 +920,8 @@ function registerActions() {
     const key = kind === 'critique' ? request + '\u0000' + id : request;
     if (planning.has(key)) throw new Error(providers.provider(id).name + ' 正在挑毛病，请稍等');
     const lists = { agents: agents(), candidates: [], roles: offeredRoles(), rules: [...habitStore.rules] };
-    const project = projectInfo();
+    const project = folder ? { folder } : projectInfo();
+    if (!project) throw new Error('请先选择一个项目文件夹');
     const standingLines = projectStore && project ? projectStore.planningLines(project.folder) : [];
     const preferences = kind === 'draft' || kind === 'revise' ? memory.forPlanning(project && project.folder, standingLines) : [];
     if (kind === 'revise' && typeof note === 'string') noteWishes(note, request);
@@ -929,10 +932,10 @@ function registerActions() {
     const QUOTA_ERR = /额度用完|usage limit|rate.?limit|quota|too many requests|\b429\b|credit balance|limit reached|resource.?exhausted|insufficient.?quota/i;
     try {
       if (kind !== 'critique') {
-        const item = await backendCall('request.get', { request });
+        const item = await callIn(project.folder, 'request.get', { request });
         lists.candidates = await candidatesFor(item.text).catch(() => []);
       }
-      const ask = await backendCall('outline.prompt', { request, kind, note: typeof note === 'string' ? note : '', plan_role: planRole, ...lists,
+      const ask = await callIn(project.folder, 'outline.prompt', { request, kind, note: typeof note === 'string' ? note : '', plan_role: planRole, ...lists,
         ...(preferences.length ? { preferences } : {}), ...(kind === 'draft' || kind === 'revise' ? { policy: dispatchPolicy() } : {}) });
       if (controller.signal.aborted) throw new Error('已取消');
       let usedId = id;
@@ -956,7 +959,7 @@ function registerActions() {
           onProgress: text => sendProgress('outline:progress', 'outline:' + request, { request, text: String(text).slice(-4000) }),
         });
       }
-      const stored = await backendCall('outline.store', { request, kind, provider: usedId, output: result.tail, version: ask.version, ...lists });
+      const stored = await callIn(project.folder, 'outline.store', { request, kind, provider: usedId, output: result.tail, version: ask.version, ...lists });
       if (notifier) {
         notifier.tell(kind === 'critique' ? 'critique' : (settings.autopilot ? 'outline_ready' : 'outline'),
           { folder: project ? project.folder : null, request, quiet: settings.autopilot });
@@ -968,7 +971,7 @@ function registerActions() {
       tellPhone('outline', request);
     }
   }
-  handle('outline:run', runOutline);
+  handle('outline:run', (request, kind, note, who) => runOutline(request, kind, note, who));
 
   // 小改动快车道 (Warp-style adaptive ceremony): skips heavyweight multi-module planning while keeping full sandbox isolation,
   // zero-token preflight checks, cross-AI review, native confirmation, and rollback.
@@ -1057,11 +1060,11 @@ function registerActions() {
   // Confirming an outline starts its work. decide({ folder, message, detail, covering }) returns the approval to start under, or null:
   // at the computer, its native dialogs; from the phone, the scope picked there (docs/mobile.md). version: the version the phone
   // showed, which must still be the latest.
-  async function approveWith(request, decide, version) {
+  async function approveWith(request, decide, version, folder) {
     if (typeof request !== 'string') throw new Error('refused');
-    const project = projectInfo();
+    const project = folder ? { folder } : projectInfo();
     if (!project) throw new Error('请先选择一个项目文件夹');
-    const state = await backendCall('outline.state', { request });
+    const state = await callIn(project.folder, 'outline.state', { request });
     if (!state.latest) throw new Error('还没有大纲');
     if (version !== undefined && version !== state.latest.version) throw new Error('大纲刚改过，请先看一眼新的这一版');
     if (state.approval) throw new Error('这一版大纲已经确认过了');
@@ -1071,7 +1074,7 @@ function registerActions() {
     const detail = '确认后这一版大纲就定下来了，之后的开发和验收都按它来。\n\n' + dispatchWords(state.latest.outline) + '\n\n' + START_RULES;
     const permit = await decide({ folder: project.folder, message, detail, covering: permits.covering(project.folder, request) });
     if (!permit) return { approved: false };
-    const approval = await backendCall('outline.approve', { request, version: state.latest.version, digest: state.latest.digest });
+    const approval = await callIn(project.folder, 'outline.approve', { request, version: state.latest.version, digest: state.latest.digest });
     memory.noteAnswers(state.latest.outline.questions);
     await begin(project.folder, request, permit);
     return { approved: true, approval };
@@ -1132,13 +1135,13 @@ function registerActions() {
   });
 
   // Going on with an approved request. decide({ folder, message, detail }) is asked only when no approval covers it.
-  async function startWith(request, decide) {
+  async function startWith(request, decide, folder) {
     if (typeof request !== 'string') throw new Error('refused');
-    const project = projectInfo();
+    const project = folder ? { folder } : projectInfo();
     if (!project) throw new Error('请先选择一个项目文件夹');
-    const outline = await backendCall('outline.state', { request });
+    const outline = await callIn(project.folder, 'outline.state', { request });
     if (!outline.approval) throw new Error('请先确认大纲');
-    const state = await backendCall('work.state', { request });
+    const state = await callIn(project.folder, 'work.state', { request });
     const approved = outline.latest;   // the approved version is the latest (frozen)
     checkDispatch(approved.outline);
     if (worker.busy(request)) throw new Error('这条需求正在做');
@@ -1164,17 +1167,17 @@ function registerActions() {
   handle('work:start', async request => startWith(request, ({ folder, message, detail }) => askScope(folder, request, message, detail)));
 
   // What the phone's confirm sheet says before a start: the same words as the dialogs above, and whether an approval already covers it.
-  async function startWords(request) {
-    const project = projectInfo();
+  async function startWords(request, folder) {
+    const project = folder ? { folder } : projectInfo();
     if (!project) throw new Error('请先选择一个项目文件夹');
-    const outline = await backendCall('outline.state', { request });
+    const outline = await callIn(project.folder, 'outline.state', { request });
     if (!outline.latest) throw new Error('还没有大纲');
     const covering = permits.covering(project.folder, request);
     if (!outline.approval) {
       return { title: '按第 ' + outline.latest.version + ' 版大纲开工？', covered: Boolean(covering), requestWords: REQUEST_SCOPE_WORDS,
         detail: '确认后这一版大纲就定下来了，之后的开发和验收都按它来。\n\n' + dispatchWords(outline.latest.outline) + '\n\n' + START_RULES };
     }
-    const state = await backendCall('work.state', { request });
+    const state = await callIn(project.folder, 'work.state', { request });
     const done = state ? state.modules.filter(m => m.done).length : 0;
     return { title: state ? '继续做这条需求？（已完成 ' + done + ' / ' + state.modules.length + ' 个模块）' : '按确认的大纲开工？',
       covered: Boolean(covering) || Boolean(state && state.grant.active), requestWords: REQUEST_SCOPE_WORDS,
@@ -1196,20 +1199,26 @@ function registerActions() {
     // the computer's own page
     listProjects: async ({ withItems = true } = {}) => {
       const open = projectInfo();
-      const list = [];
-      for (const folder of settings.projects) {
-        if (!knownFolder(folder)) continue;
-        let items = [];
-        if (withItems) {
-          try { items = (await requireBackend().request('request.list', { folder })).map(item => ({ ...item, pr: prState(item.id) })); } catch { items = []; }
+      const folders = withItems ? settings.projects : settings.projects.filter(directoryExists);
+      return Promise.all(folders.map(async folder => {
+        const p = { folder, name: path.basename(folder) || folder, current: open?.folder === folder };
+        if (!withItems) return p;
+        if (!directoryExists(folder)) return { ...p, items: [], brief: { ...projectBrief(folder, [], true), dim: true, folderMissing: true } };
+        try {
+          const items = await phoneActions.listRequests(folder);
+          return { ...p, items, brief: districtBrief(projectBrief(folder, items)) };
+        } catch {
+          return { ...p, items: [], brief: projectBrief(folder, [], true) };
         }
-        list.push({ folder, name: path.basename(folder) || folder, current: Boolean(open && open.folder === folder), items });
-      }
-      return list.sort((a, b) => Number(b.current) - Number(a.current));
+      }));
+    },
+    folderFor: id => {
+      const folder = settings.projects.find(f => projectId(f) === id);
+      return folder && directoryExists(folder) ? folder : null;
     },
     listRequests: async folder => {
       const at = folder || (projectInfo() && projectInfo().folder);
-      const items = at ? await requireBackend().request('request.list', { folder: at }) : [];
+      const items = at ? await requireBackend().request('request.list', { folder: at, all: true }) : [];
       return items.map(item => ({ ...item, pr: prState(item.id) }));
     },
     submitRequest: async (text, folder) => {
@@ -1221,48 +1230,63 @@ function registerActions() {
     },
     // The phone's input box is the same as the computer's: a plain new request is written down, a question or a setting is
     // answered by the project coordinator.
-    sendCoordinator: async (text, folder) => {
+    sendCoordinator: async (text, folder, floor = null) => {
       const project = folder ? { folder, name: path.basename(folder) || folder } : projectInfo();
       if (!project) throw new Error('电脑上还没有选项目文件夹，请先在电脑上选一个');
-      const res = await coordinatorTurn(project, text, null);
+      if (floor) {
+        const ids = floor === 'f-default' ? (await phoneActions.listRequests(project.folder)).map(item => item.id) : [];
+        if (!building.floors.list(project.folder, ids).some(f => f.id === floor && f.ready && f.state !== 'done')) throw new Error('这层楼已经变化，请重新打开');
+      }
+      const res = await coordinatorTurn(project, text, null, floor);
       if (res.created) send('phone:changed', { kind: 'requests', request: res.created.id });
       return { created: res.created || null, reply: res.reply ? String(res.reply.text || '') : '' };
     },
-    outlineState: async request => {
-      const state = await backendCall('outline.state', { request });
+    briefFor: (folder, items) => folder ? projectBrief(folder, items) : null,
+    ownsRequest: async (folder, request) => Boolean(await callIn(folder, 'request.get', { request }).catch(() => null)),
+    researchRoom: (folder, request) => {
+      const state = building.research.get(request);
+      if (!state || state.folder !== folder) throw new Error('这个项目里找不到这轮实验');
+      return experimentCard(state, state.machine && building.research.machineStore.get(state.machine));
+    },
+    answerResearch: (...args) => answerExperiment(building.research, ...args),
+    outlineState: async (request, folder) => {
+      const state = await callIn(folder || projectInfo()?.folder, 'outline.state', { request });
       const critics = [...planning.keys()].some(k => k.startsWith(request + '\u0000'));
       return { ...state, running: planning.has(request) || critics };
     },
     startWords,
-    approveOutline: async (request, { version, scope }) => {
-      const result = await approveWith(request, phoneDecides(request, scope), version);
+    approveOutline: async (request, { version, scope }, folder) => {
+      const result = await approveWith(request, phoneDecides(request, scope), version, folder);
       send('phone:changed', { kind: 'outline', request });
       return result;
     },
-    workState: async request => {
+    workState: async (request, folder) => {
+      folder ||= projectInfo()?.folder;
       const live = worker.current(request);
-      const state = await backendCall('work.state', { request });
+      const state = await callIn(folder, 'work.state', { request });
       // the office building's gatekeeper is the project assistant: the AI that answers for this project now
-      const p = projectInfo() && projectStore ? projectStore.get(projectInfo().folder) : null;
+      const p = folder && projectStore ? projectStore.get(folder) : null;
       const job = coordinator.pickCoordinatorJob(agents(), p && p.coordinatorModel, settings.roles.plan, { held: throttledProviders() });
-      const gh = projectInfo() ? await githubOf(projectInfo().folder, request) : null;
+      const gh = folder ? await githubOf(folder, request) : null;
       return state && { ...state, live, assistant: job ? job.provider : null, github: gh };
     },
-    startWork: async (request, { scope }) => {
-      const result = await startWith(request, phoneDecides(request, scope));
+    startWork: async (request, { scope }, folder) => {
+      const result = await startWith(request, phoneDecides(request, scope), folder);
       send('phone:changed', { kind: 'work', request });
       return result;
     },
-    stopWork: async request => worker.stop(request, 'stopped', projectInfo() ? projectInfo().folder : null),
-    decide: async (request, module, criterion, passed, reason) => {
-      await backendCall('work.decide', { request, module, criterion, passed, reason });
-      const state = await goOn(request);
+    stopWork: async (request, folder) => worker.stop(request, 'stopped', folder || projectInfo()?.folder),
+    decide: async (request, module, criterion, passed, reason, folder) => {
+      folder ||= projectInfo()?.folder;
+      await callIn(folder, 'work.decide', { request, module, criterion, passed, reason });
+      const state = await goOn(request, folder);
       send('phone:changed', { kind: 'work', request });
       return state;
     },
-    retry: async (request, module, note) => {
-      await backendCall('work.retry', { request, module, note: note && note.trim() ? note : null });
-      const state = await goOn(request);
+    retry: async (request, module, note, folder) => {
+      folder ||= projectInfo()?.folder;
+      await callIn(folder, 'work.retry', { request, module, note: note && note.trim() ? note : null });
+      const state = await goOn(request, folder);
       send('phone:changed', { kind: 'work', request });
       return state;
     },
@@ -1323,10 +1347,10 @@ function registerActions() {
     },
     githubView: async () => ({ ...(await github.view()), repoDefault: settings.githubRepo }),
     mergePr: async request => mergeWith(request, async () => true),
-    reviseOutline: async (request, note) => {
+    reviseOutline: async (request, note, folder) => {
       send('phone:changed', { kind: 'outline', request });
       try {
-        return await runOutline(request, 'revise', note);
+        return await runOutline(request, 'revise', note, null, folder);
       } finally {
         send('phone:changed', { kind: 'outline', request });
       }
@@ -1399,9 +1423,10 @@ function registerActions() {
   });
 
   // The user's own acceptance, and "try again": the work goes on by itself while the request is approved.
-  async function goOn(request) {
-    const project = projectInfo();
-    const state = await backendCall('work.state', { request });
+  async function goOn(request, folder) {
+    const project = folder ? { folder } : projectInfo();
+    if (!project) throw new Error('请先选择一个项目文件夹');
+    const state = await callIn(project.folder, 'work.state', { request });
     if (!state || !project || worker.busy(request) || state.finished) return state;
     if (state.grant.active) worker.begin(project.folder, request);
     else {
@@ -2104,12 +2129,23 @@ function registerActions() {
   });
 
   // ---- projects: every request (finished or not) of every project folder the user has chosen, and their folders ------------------
-  const knownFolder = folder => typeof folder === 'string' && settings.projects.includes(folder) && fs.existsSync(folder) &&
-    fs.statSync(folder).isDirectory();
+  function directoryExists(folder) {
+    try { return Boolean(fs.statSync(folder, { throwIfNoEntry: false })?.isDirectory()); } catch { return false; }
+  }
+  const knownFolder = folder => typeof folder === 'string' && settings.projects.includes(folder) && directoryExists(folder);
 
   // Every request of a project folder, finished or not, with what the projects list shows of it.
-  async function requestsIn(folder) {
-    const items = await requireBackend().request('request.list', { folder });
+  function projectBrief(folder, items, unavailable = false) {
+    const views = items.map(item => requestView(item, { planning: planning.has(item.id),
+      at: (item.work?.applied_at || item.work?.finished_at || 0) * 1000 }));
+    return buildingBrief({ floors: building.floors.list(folder, views.map(v => v.id)), views, unavailable,
+      ...projectStore.standing(folder), research: id => {
+        const state = building.research.get(id);
+        return state?.folder === folder ? state : null;
+      }, running: id => Boolean(worker.current(id) || planning.has(id) || building.research.running(id)) });
+  }
+  async function requestsIn(folder, items = null) {
+    items ??= await phoneActions.listRequests(folder);
     return items.map(item => {
       const w = item.work;
       const attn = item.attention || { accepting: 0, failed: 0 };
@@ -2122,7 +2158,7 @@ function registerActions() {
         accepting: attn.accepting || 0, failed: attn.failed || 0,
         outlineReady: Boolean(!w && item.outline && item.outline.versions > 0 && !item.outline.approved && !planning.has(item.id)),
         finishedAt: w ? w.finished_at : null, appliedAt: w ? w.applied_at : null,
-        pr: prState(item.id),
+        pr: item.pr,
         workCopy: fs.existsSync(files) && !fs.lstatSync(files).isSymbolicLink() ? files : null,
       };
     });
@@ -2130,23 +2166,18 @@ function registerActions() {
   const finishedIn = async folder => (await requestsIn(folder)).filter(item => item.finished);
 
   handle('finished:list', async () => {
-    const folders = settings.projects.filter(knownFolder);
+    const folders = settings.projects.filter(directoryExists);
     const groups = await Promise.all(folders.map(folder => finishedIn(folder).catch(() => [])));
     return groups.flat().sort((a, b) => (b.appliedAt || b.finishedAt || 0) - (a.appliedAt || a.finishedAt || 0));
   });
 
   // The one "项目" list: every project folder chosen on this computer (the open one first), each with all its requests,
   // finished or not.
-  handle('projects:list', async () => {
-    const open = projectInfo();
-    const folders = settings.projects.filter(knownFolder);
-    const list = await Promise.all(folders.map(async folder => {
-      let items = [], error = null;
-      try { items = await requestsIn(folder); } catch (e) { error = String(e && e.message || e); }
-      return { folder, name: path.basename(folder) || folder, current: Boolean(open && open.folder === folder), items, error };
-    }));
-    return list.sort((a, b) => Number(b.current) - Number(a.current));
-  });
+  handle('projects:list', async () => Promise.all((await phoneActions.listProjects()).map(async p => ({
+    folder: p.folder, name: p.name, current: p.current, brief: p.brief, items: await requestsIn(p.folder, p.items),
+    // A folder that is only disconnected (an unplugged drive) is shown dimmed, not as an error.
+    error: p.brief.unavailable && !p.brief.folderMissing ? '暂时读不到项目进度' : null,
+  }))));
 
   // Open a request's folder in the system's file manager: the project folder, or the app's work copy of it.
   handle('finished:open', async (folder, request, which) => {

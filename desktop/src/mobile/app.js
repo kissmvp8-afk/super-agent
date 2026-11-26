@@ -17,6 +17,7 @@
   let state = store.get('state', null);           // { project, working, allowStart }
   let projects = store.get('projects', []);         // [{ id, name, current, total, done, waiting, working }]
   let viewing = null;                             // the project whose requests are shown (its id), null on the project list
+  let floorOffice = null;
   let requests = [];
   let messages = [];                              // the project coordinator's conversation: what you asked and its answers
   let asking = null;                              // what you just asked, while its answer is on the way
@@ -120,17 +121,18 @@
   }
 
   async function refresh() {
-    const at = viewing;
+    const at = viewing, level = floorOffice?.id;
     try {
-      const [s, list, said] = await Promise.all([api('state'), at ? api('requests', { project: at }) : api('projects'),
+      const [s, list, said] = await Promise.all([api('state'), at ? api('requests', { project: at, floor: level }) : api('projects'),
         at ? api('messages', { project: at }) : null]);
       state = s;
       seenAt = Date.now();
       store.set('state', state);
       store.set('seenAt', seenAt);
       if (!at) { projects = list; store.set('projects', projects); }
-      else if (viewing === at) {
-        requests = list;
+      else if (viewing === at && floorOffice?.id === level) {
+        requests = level ? list.items : list;
+        if (level) floorOffice = list.floor;
         messages = said || [];
         store.set('requests.' + at, requests);
         store.set('messages.' + at, messages);
@@ -149,10 +151,11 @@
     drawNotify();
     drawNow();
     paint($('project-list'), projects.map(p => {
+      const missing = p.brief?.folderMissing;
       const live = p.working ? '<span class="live">' + p.working + ' 条在做</span> · ' : '';
-      return '<button class="card" type="button" data-project="' + esc(p.id) + '"><span class="folder" aria-hidden="true">' + esc(Array.from(p.name)[0] || '·') + '</span>'
+      return '<button class="card" type="button" ' + (missing ? 'disabled ' : '') + 'data-project="' + esc(p.id) + '"><span class="folder" aria-hidden="true">' + esc(Array.from(p.name)[0] || '·') + '</span>'
         + '<span class="body"><div class="text">' + esc(p.name) + (p.current ? '<span class="here">电脑上打开的</span>' : '') + '</div>'
-        + '<div class="words">' + live + esc(p.total ? p.total + ' 条需求' : '还没有需求')
+        + '<div class="words">' + live + esc(missing ? '文件夹暂未连接' : p.total ? p.total + ' 条需求' : '还没有需求')
         + (p.waiting ? '<span class="wait-tag">' + p.waiting + ' 件等你</span>' : '') + '</div></span></button>';
     }).join(''));
     $('projects-empty').hidden = projects.length > 0;
@@ -163,10 +166,11 @@
     const waiting = projects.filter(p => p.waiting);
     const n = waiting.reduce((sum, p) => sum + p.waiting, 0);
     const live = projects.reduce((sum, p) => sum + (p.working || 0), 0);
+    const unread = projects.filter(p => p.brief?.unavailable);
     $('now').hidden = !projects.length;
     if (!projects.length) return;
-    paint($('now'), '<div class="big">' + (n ? '有 <b>' + n + ' 件事</b>等你看一眼' : live ? live + ' 条需求正在做' : '都安顿好了') + '</div>'
-      + '<div class="small">' + esc(n ? waiting.map(p => p.name).join('、') : live ? '电脑上的 AI 在做，你可以放心走开' : '想做新东西，点进一个项目说一句就行') + '</div>');
+    paint($('now'), '<div class="big">' + (n ? '有 <b>' + n + ' 件事</b>等你看一眼' : live ? live + ' 条需求正在做' : unread.length ? '暂时读不到部分项目的进度' : '都安顿好了') + '</div>'
+      + '<div class="small">' + esc(n ? waiting.map(p => p.name).join('、') : live ? '电脑上的 AI 在做，你可以放心走开' : unread.length ? unread.map(p => p.name).join('、') : '想做新东西，点进一个项目说一句就行') + '</div>');
   }
 
   $('project-list').addEventListener('click', event => {
@@ -174,7 +178,8 @@
     if (b) enterProject(b.dataset.project);
   });
 
-  function enterProject(id) {
+  function enterProject(id, floor = null) {
+    floorOffice = floor;
     const fromDrawer = drawerOpen;   // the drawer's place in the history becomes the project's
     drawer(false, true);
     viewing = id;
@@ -192,6 +197,7 @@
   function leaveProject(fromHistory) {
     if (!viewing) return;
     viewing = null;
+    floorOffice = null;
     requests = [];
     messages = [];
     if (overviewOpen) { overviewOpen = false; $('overview').classList.remove('open'); $('overview').setAttribute('aria-hidden', 'true'); }
@@ -222,19 +228,29 @@
   // you comes right under its answer (your words are already above it).
   function drawHome() {
     const p = projects.find(x => x.id === viewing);
+    const floor = floorOffice;
+    const office = $('floor-office');
+    office.hidden = !floor;
+    if (viewing) $('composer').hidden = Boolean(floor && (floor.state === 'done' || floor.ready === false));
+    if (floor) {
+      paint(office, '<div><b>' + esc(floor.level + ' 楼 · ' + floor.name) + '</b><p>' + esc(floor.handoff || floor.goal || (floor.state === 'shell' ? '这一层还没开工' : '')) + '</p></div><button type="button" data-whole>整个项目</button>');
+      ask.placeholder = '告诉楼总管，这一层想做什么';
+    }
+    const visible = floor ? requests.filter(r => r.floor === floor.id || floor.rooms.some(room => room.id === r.id)) : requests;
+    const thread = floor ? messages.filter(m => visible.some(r => r.id === m.request)) : messages;
     $('project').textContent = p ? p.name : state && state.projectId === viewing && state.project ? state.project : '项目';
-    const queued = store.get('queue', []).filter(q => q.project === viewing);
+    const queued = store.get('queue', []).filter(q => q.project === viewing && (!floor || q.floor === floor.id));
     const atBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 120;
     const before = $('list').children.length;
-    const byId = new Map(requests.map(r => [r.id, r]));
+    const byId = new Map(visible.map(r => [r.id, r]));
     const placed = new Set();
     const items = [];
-    for (const m of messages) {
+    for (const m of thread) {
       const r = m.kind === 'created' && m.request && byId.get(m.request);
       if (r) placed.add(r.id);
       items.push({ at: m.at, html: said(m) + (r ? requestTurn(r, false) : '') });
     }
-    for (const r of requests.slice().reverse()) if (!placed.has(r.id)) items.push({ at: r.at || 0, html: requestTurn(r, true) });
+    for (const r of visible.slice().reverse()) if (!placed.has(r.id)) items.push({ at: r.at || 0, html: requestTurn(r, true) });
     items.sort((x, y) => x.at - y.at);   // stable: what came together keeps its order
     // the computer may already show what you asked (a live update came first): then only the dots wait under it
     const echoed = asking && messages.some(m => m.role === 'user' && !asking.known.has(m.id) && m.text === asking.text);
@@ -242,7 +258,7 @@
       + (asking ? '<div class="turn" data-id="asking">' + (echoed ? '' : '<div class="me">' + esc(asking.text) + '</div>') + typing() + '</div>' : '')
       + queued.map(q => '<div class="turn" data-id="' + esc(q.draft) + '"><div class="me">' + esc(q.text) + '</div><div class="event">等电脑上线后发送</div></div>').join(''));
     for (const r of requests) known.add(r.id);
-    $('empty').hidden = Boolean(requests.length || messages.length || queued.length || asking);
+    $('empty').hidden = Boolean(floor || visible.length || thread.length || queued.length || asking);
     $('queued').hidden = !queued.length;
     $('queued').textContent = queued.length ? queued.length + ' 条需求等电脑上线后自动发送' : '';
     if (homeFirst || (atBottom && $('list').children.length > before)) {
@@ -347,46 +363,25 @@
     for (const el of root.querySelectorAll('[data-pct]')) el.style.scale = (Number(el.dataset.pct) / 100) + ' 1';
   }
 
-  // ---- the first page: a sentence, one quiet line when something waits for you, and the box ----------------------------------
+  // ---- the first page: the neighborhood, one quiet line when something waits for you, and the box ----------------------------------
 
-  // Sayings and small jokes, one at a time (a new one on each visit; tap it for the next). Our own words, or old Chinese sayings.
-  const SAYINGS = [
-    ['上善若水，水善利万物而不争。', '老子'],
-    ['千里之行，始于足下。', '老子'],
-    ['不积跬步，无以至千里。', '荀子'],
-    ['工欲善其事，必先利其器。', '孔子'],
-    ['知之者不如好之者，好之者不如乐之者。', '孔子'],
-    ['水滴石穿，不是力气大，是没停过。', ''],
-    ['慢慢来，比较快。', ''],
-    ['AI 在加班，你可以去泡杯茶。', ''],
-    ['今天的 bug，是明天的经验。', ''],
-    ['说清楚想要什么，事情就成了一半。', ''],
-    ['能跑起来的代码，先别急着夸它。让检查的 AI 先看看。', ''],
-    ['电脑在干活，手机只管发号施令。', ''],
-    ['好的软件像水：你感觉不到它，但处处都是它。', ''],
-    ['一次只想一件事，也是一种高级感。', ''],
-    ['需求没有大小，说出来就有人做。', ''],
-    ['先做出来，再做好看；先做好看，再做到惊艳。', ''],
-  ];
-  let saying = (store.get('saying', -1) + 1) % SAYINGS.length;
-  store.set('saying', saying);
-  function drawSaying() {
-    const [q, by] = SAYINGS[saying];
-    $('quote').querySelector('.q').innerHTML = (q.match(/[^，。；：！？、]+[，。；：！？、]?/g) || [q]).map(seg => '<span class="qs">' + esc(seg) + '</span>').join('');
-    $('quote').querySelector('.by').textContent = by ? '—— ' + by : '';
+  function visitFloor(p, f, request) {
+    enterProject(p.id, f);
+    const id = request || ((f?.roomCount ?? f?.rooms.length) === 1 ? f.rooms[0].id : null);
+    if (id) openRequest(id);
   }
-  $('quote').addEventListener('click', () => {
-    const el = $('quote');
-    const next = () => { saying = (saying + 1) % SAYINGS.length; store.set('saying', saying); drawSaying(); };
-    if (calm()) return next();
-    el.animate([{ opacity: 1 }, { opacity: 0, translate: '0 -4px' }], { duration: 160, easing: 'cubic-bezier(.4, 0, 1, 1)' }).onfinish = () => {
-      next();
-      el.animate([{ opacity: 0, translate: '0 6px' }, { opacity: 1, translate: '0 0' }], { duration: 320, easing: 'cubic-bezier(.16, 1, .3, 1)' });
-    };
+  const neighborhood = window.Neighborhood.mount($('neighborhood'), {
+    onVisit: visitFloor,
+    onOpen() { if (!history.state?.city) history.pushState({ city: true }, ''); },
+    onDismiss(navigating) { if (!navigating && history.state?.city) history.back(); },
+  });
+  $('floor-office').addEventListener('click', e => {
+    if (!e.target.closest('[data-whole]')) return;
+    floorOffice = null; ask.placeholder = '想做点什么？用大白话说就行'; drawHome();
   });
 
   function drawStart() {
-    drawSaying();
+    neighborhood.update(projects);
     const waiting = projects.filter(p => p.waiting);
     const n = waiting.reduce((sum, p) => sum + p.waiting, 0);
     const live = projects.reduce((sum, p) => sum + (p.working || 0), 0);
@@ -404,6 +399,7 @@
   let chat = store.get('assistant', []);
   let thinking = false;
   function saveChat() { chat = chat.slice(-40); store.set('assistant', chat); }
+  let lastChatTurn = '';
   function drawChat() {
     const on = chat.length > 0 || thinking;
     $('start').classList.toggle('chatting', on);
@@ -417,13 +413,15 @@
       const seed = m.seed ? '<div class="seed"><div class="sh"><b>' + esc(m.seed.name) + '</b><span>' + (m.founded ? '已建成项目' : '雏形') + '</span></div><dl>'
         + [['who', '给谁用'], ['core', '最核心'], ['skip', '先不做'], ['size', '大概多大']].filter(([k]) => m.seed[k]).map(([k, w]) => '<dt>' + w + '</dt><dd>' + esc(m.seed[k]) + '</dd>').join('')
         + '</dl>' + (m.founded ? '' : repoRow(m) + '<button class="found" type="button" data-found="' + esc(m.id) + '">建成项目</button>') + '</div>' : '';
-      const links = (m.links || []).map(l => '<button class="golink" type="button" data-goto="' + esc(l.project) + '"' + (l.request ? ' data-req="' + esc(l.request) + '"' : '') + '>'
-        + '<span class="gn">' + esc(l.name) + '</span><span class="gw">' + esc(l.text ? l.text + ' · ' + l.words : l.words) + '</span>' + CHEV + '</button>').join('');
+      const links = (m.links || []).map(l => '<button class="golink" type="button" data-goto="' + esc(l.project) + '"' + (l.floor ? ' data-floor="' + esc(l.floor) + '"' : '') + (l.request ? ' data-req="' + esc(l.request) + '"' : '') + '>'
+        + '<span class="gn">' + esc(l.floorName ? l.name + ' · ' + l.floorName : l.name) + '</span><span class="gw">' + esc(l.text ? l.text + ' · ' + l.words : l.words) + '</span>' + CHEV + '</button>').join('');
       const choices = (m.choices || []).map(c => '<button class="pick" type="button" data-pick="' + esc(c.project) + '" data-for="' + esc(m.id) + '">' + esc(c.name) + '</button>').join('');
       return '<div class="turn" data-id="' + esc(m.id) + '"><div class="ai">' + from + lines + seed + '</div>'
         + (links ? '<div class="golinks">' + links + '</div>' : '') + (choices ? '<div class="picks">' + choices + '</div>' : '') + '</div>';
     }).join('') + (thinking ? '<div class="turn" data-id="thinking">' + typing() + '</div>' : ''));
-    if (on) requestAnimationFrame(() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: calm() ? 'instant' : 'smooth' }));
+    const turn = (chat.at(-1)?.id || '') + String(thinking);
+    const changed = turn !== lastChatTurn; lastChatTurn = turn;
+    if (on && changed && !viewing) requestAnimationFrame(() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: calm() ? 'instant' : 'smooth' }));
   }
 
   // 「在 GitHub 上建个私有仓库放代码？」 (signed in on the computer): ticked as last time; the assistant's English name is used.
@@ -464,8 +462,8 @@
     const b = event.target.closest('button');
     if (!b) return;
     if (b.dataset.goto) {
-      enterProject(b.dataset.goto);
-      if (b.dataset.req) openRequest(b.dataset.req);
+      const p = projects.find(x => x.id === b.dataset.goto);
+      if (p) visitFloor(p, p.brief?.floors.find(f => f.id === b.dataset.floor), b.dataset.req);
     } else if (b.dataset.found) {   // the seed made a project on the computer; its planning starts there
       const m = chat.find(x => x.id === b.dataset.found);
       if (!m || !m.seed || b.disabled) return;
@@ -492,8 +490,12 @@
   // what waits, in one tap: the project it is in, or the drawer when it is in several
   $('nudge').addEventListener('click', () => {
     const waiting = projects.filter(p => p.waiting);
-    if (waiting.length === 1) enterProject(waiting[0].id);
-    else if (waiting.length) drawer(true);
+    if (waiting.length === 1) {
+      const p = waiting[0], floors = p.brief?.floors.filter(f => f.rooms.some(r => r.need));
+      const f = floors?.length === 1 ? floors[0] : null;
+      visitFloor(p, f, p.waiting === 1 && f?.rooms.find(r => r.need)?.id);
+    }
+    else if (waiting.length) askAssistant('有什么要我看的？');
   });
 
   // ---- the drawer: every project, from the left; the page stays where it is under a veil -----------------------------------
@@ -527,7 +529,7 @@
       ask.dispatchEvent(new Event('input'));
       return askAssistant(text);
     }
-    const draft = { draft: 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8), text, project: viewing };
+    const draft = { draft: 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8), text, project: viewing, ...(floorOffice ? { floor: floorOffice.id } : {}) };
     ask.value = '';
     ask.dispatchEvent(new Event('input'));
     asking = { text, known: new Set(messages.map(m => m.id)) };   // your words show at once, and the dots until the answer (or the new request's card) is there
@@ -573,6 +575,7 @@
     }
   }
 
+  const requestApi = (name, body, project = viewing) => api(name, { ...body, project });
   // ---- one request, laid out like a project thread in the Claude app --------------------------------------------------------
   // Top: back, a pill with the progress (tap it: the module list drops down), and "…". Below: the conversation, with decision
   // cards where the user is needed. At the bottom, a box to say something when there is something to say.
@@ -581,9 +584,11 @@
   let drawnFor = null;
 
   async function openRequest(id, from = null) {
+    if (open === id) return;
+    stopThreadMotion();
     const fromOverview = overviewOpen;
     open = id;
-    detail = store.get('detail.' + id, { outline: null, work: null });
+    detail = store.get('detail.' + viewing + '.' + id, { outline: null, work: null });
     drawnFor = null;
     drawDetail();
     // from its card in the conversation: the card becomes the thread's pill while the page fades in over it (no slide)
@@ -592,8 +597,8 @@
       page.classList.add('morphing');
       page.classList.add('open');
       morph(from, $('pill'));
-      page.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 300, easing: EASE_OUT });
-      $('pill').animate([{ opacity: 0 }, { opacity: 0, offset: .7 }, { opacity: 1 }], { duration: MORPH_MS });
+      animateThread(page, [{ opacity: 0 }, { opacity: 1 }], { duration: 240, easing: EASE_OUT });
+      animateThread($('pill'), [{ opacity: 0 }, { opacity: 0, offset: .7 }, { opacity: 1 }], { duration: MORPH_MS });
       requestAnimationFrame(() => requestAnimationFrame(() => page.classList.remove('morphing')));
     }
     $('detail').classList.add('open');
@@ -609,6 +614,7 @@
 
   function closeRequest(fromHistory, morphBack = false) {
     if (!open) return;
+    stopThreadMotion();
     togglePlan(false);
     const id = open;
     open = null;
@@ -621,7 +627,7 @@
     if (seen && seen.bottom > 0 && seen.top < window.innerHeight) {
       page.classList.add('morphing');
       morph($('pill'), card);
-      const fade = page.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 220, easing: EASE_IN, fill: 'forwards' });
+      const fade = animateThread(page, [{ opacity: 1 }, { opacity: 0 }], { duration: 180, easing: EASE_IN, fill: 'forwards' });
       fade.onfinish = () => {
         if (open === null) page.classList.remove('open');
         fade.cancel();
@@ -634,13 +640,21 @@
   }
 
   async function loadDetail() {
-    const id = open;
-    if (!id) return;
+    const id = open, project = viewing;
+    if (!id || !project) return;
+    const room = requests.find(r => r.id === id);
+    const floor = projects.find(p => p.id === project)?.brief?.floors.find(f => f.rooms.some(r => r.id === id));
+    if (!room && !floor) return;   // a notification may arrive before the project's requests
     try {
-      const [outline, work] = await Promise.all([api('outline', { request: id }), api('work', { request: id })]);
-      if (open !== id) return;
-      detail = { outline, work };
-      store.set('detail.' + id, detail);
+      let next;
+      if (room?.stage === 'research' || floor?.template === 'research') next = { research: await requestApi('research', { request: id }, project) };
+      else {
+        const [outline, work] = await Promise.all([requestApi('outline', { request: id }, project), requestApi('work', { request: id }, project)]);
+        next = { outline, work };
+      }
+      if (open !== id || viewing !== project) return;
+      detail = next;
+      store.set('detail.' + project + '.' + id, detail);
     } catch (error) {
       if (!(error instanceof Away)) toast(error.message);
     }
@@ -659,6 +673,24 @@
   function drawDetail() {
     const r = requests.find(x => x.id === open);
     if (!r) return;
+    const experiment = detail.research || r.stage === 'research';
+    $('more').hidden = Boolean(experiment); $('pill').disabled = Boolean(experiment);
+    if (experiment) {
+      const card = detail.research;
+      $('pill-title').textContent = '研究办公室';
+      $('pill-count').textContent = card?.round == null ? '' : card.round ? '第 ' + card.round + ' 轮' : '基线';
+      $('pill-icon').className = 'ring ' + (card?.kind ? 'ask' : card?.status === 'done' ? 'done' : '');
+      $('reply').hidden = true;
+      const options = (state?.allowStart ? card?.options || [] : []).map((o, i) => '<button type="button" class="pick" data-experiment="' + i + '">'
+        + esc(o.title) + (i === card.recommended ? '（推荐）' : '') + '<small>' + esc(o.what) + '</small></button>').join('');
+      const pay = card?.quote && state?.allowStart ? '<button type="button" class="pick" data-experiment="pay">查看本轮费用并决定</button>' : '';
+      const desktop = card?.kind === 'roadmap' ? '请在电脑的研究办公室核对训练机、命令和指标门槛。'
+        : card?.kind === 'stuck' ? '请在电脑的研究办公室查看训练记录。' : '';
+      paint($('stream'), '<div class="turn"><div class="me">' + esc(card?.goal || r.text) + '</div><div class="ai"><p>' + esc(r.words)
+        + '</p>' + [card?.title, card?.conclusion, desktop].filter(Boolean).map(w => '<p>' + esc(w) + '</p>').join('')
+        + '</div><div class="picks">' + options + pay + '</div></div>');
+      return;
+    }
     const { outline, work } = detail;
     const list = steps();
     const done = list.filter(s => s.done).length;
@@ -993,7 +1025,7 @@
       if (shots.has(key)) { put(img, shots.get(key)); continue; }
       const [module, which] = img.dataset.shot.split(':');
       shots.set(key, null);
-      api('shot', { request: req, module: Number(module), which }).then(res => {
+      requestApi('shot', { request: req, module: Number(module), which }).then(res => {
         if (!res || !res.src) { shots.delete(key); return; }
         shots.set(key, res.src);
         if (shots.size > 24) shots.delete(shots.keys().next().value);
@@ -1040,8 +1072,8 @@
     const id = open;
     say.value = '';
     say.dispatchEvent(new Event('input'));
-    if (sayAction.kind === 'revise') await act(() => api('revise', { request: id, note }), '收到，正在改大纲');
-    else await act(() => api('retry', { request: id, module: sayAction.module, note }), '在重新做了');
+    if (sayAction.kind === 'revise') await act(() => requestApi('revise', { request: id, note }), '收到，正在改大纲');
+    else await act(() => requestApi('retry', { request: id, module: sayAction.module, note }), '在重新做了');
   });
 
   // the progress card that drops down from the pill
@@ -1146,9 +1178,11 @@
   // 7 days, until this request is done, or 2 hours), with "until done" explained once more. Already covered: one confirm.
   async function startFlow(kind) {
     const id = open;
+    const project = viewing, version = detail.outline?.version;
     let words;
     try {
-      words = await api('start-words', { request: id });
+      words = await requestApi('start-words', { request: id }, project);
+      if (id !== open || project !== viewing) return;
     } catch (error) {
       return toast(error instanceof Away ? '电脑不在线，稍后再试' : error.message);
     }
@@ -1169,8 +1203,9 @@
         break;
       }
     }
-    if (kind === 'outline') await act(() => api('approve', { request: id, version: detail.outline.version, scope }), '开工了');
-    else await act(() => api('start', { request: id, scope }), '接着做了');
+    if (id !== open || project !== viewing) return;
+    if (kind === 'outline') await act(() => requestApi('approve', { request: id, version, scope }, project), '开工了');
+    else await act(() => requestApi('start', { request: id, scope }), '接着做了');
   }
 
   // ---- taps ----------------------------------------------------------------------------------------------------------------
@@ -1178,7 +1213,16 @@
   document.addEventListener('click', async event => {
     const t = event.target.closest('button');
     if (!t) return;
-    const d = t.dataset;
+    const d = t.dataset, targetRequest = open, targetProject = viewing;
+    if (d.experiment !== undefined && detail.research) {
+      const card = detail.research, request = open, project = viewing;
+      const option = d.experiment === 'pay' ? 'pay' : Number(d.experiment);
+      if (option === 'pay') {
+        const answer = await confirmSheet({ title: '同意这轮付费训练？', words: card.quote, yes: '只批准这一轮' });
+        if (!answer.ok || open !== request || viewing !== project) return;
+      }
+      return act(() => requestApi('research-choice', { request, version: card.version, option }, project), '已交给研究层');
+    }
     if (d.open) return openRequest(d.open, t);
     if (d.hands) return setHands(d.hands);
     if (t.id === 'notify') return turnOnNotify();
@@ -1199,7 +1243,7 @@
       } else closeModule(false);
       const target = $('card-m' + d.go);
       if (target) {   // once the page is back: bring the card into view, then let it glow once so the eye finds it
-        target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        target.scrollIntoView({ behavior: calm() ? 'instant' : 'smooth', block: 'center' });
         target.classList.remove('here');
         void target.offsetWidth;
         target.classList.add('here');
@@ -1209,7 +1253,7 @@
     }
     if (d.act === 'stop') {
       const answer = await confirmSheet({ title: '停下这条需求？', words: '正在进行的这一步做完就停，不会留下做了一半的东西。之后可以接着做。', yes: '停下' });
-      if (answer.ok) act(() => api('stop', { request: open }), '会在这一步做完后停下');
+      if (answer.ok && open === targetRequest && viewing === targetProject) act(() => requestApi('stop', { request: targetRequest }, targetProject), '会在这一步做完后停下');
       return;
     }
     if (d.act === 'merge') {
@@ -1219,88 +1263,115 @@
       const answer = await confirmSheet({ title: '合并进 GitHub 上的「' + (g ? g.branch : 'main') + '」？',
         words: (pr ? pr.files.slice(0, 8).map(f => words[f.status] + ' ' + f.path).join('\n') + (pr.count > 8 ? '\n……' : '') + '\n\n' : '')
           + '合并后电脑上的项目文件夹会跟着更新；GitHub 上每一版都留着，以后想退回也可以。', yes: '合并' });
-      if (answer.ok) act(() => api('merge', { request: open }), '合并好了');
+      if (answer.ok && open === targetRequest && viewing === targetProject) act(() => requestApi('merge', { request: targetRequest }, targetProject), '合并好了');
       return;
     }
     if (d.act === 'start-outline') return startFlow('outline');
     if (d.act === 'start-work') return startFlow('work');
     if (d.act === 'say') { say.focus(); return; }
-    if (d.act && d.act.startsWith('retry:')) return act(() => api('retry', { request: open, module: Number(d.act.slice(6)), note: '' }), '在重新做了');
+    if (d.act && d.act.startsWith('retry:')) return act(() => requestApi('retry', { request: open, module: Number(d.act.slice(6)), note: '' }), '在重新做了');
     if (d.pass || d.fail) {
       const [module, criterion] = (d.pass || d.fail).split(':').map(Number);
-      if (d.pass) return act(() => api('decide', { request: open, module, criterion, passed: true }));
+      if (d.pass) return act(() => requestApi('decide', { request: open, module, criterion, passed: true }));
       const answer = await confirmSheet({ title: '哪里不对？', words: '说一句就行，会让 AI 照着改。', yes: '让它改', note: '比如：按钮点了没反应' });
-      if (answer.ok) act(() => api('decide', { request: open, module, criterion, passed: false, reason: answer.note }), '已经告诉它了');
+      if (answer.ok && open === targetRequest && viewing === targetProject) act(() => requestApi('decide', { request: targetRequest, module, criterion, passed: false, reason: answer.note }, targetProject), '已经告诉它了');
     }
   });
   $('back').addEventListener('click', () => closeRequest(false, true));
 
   // ---- the card and the pill: a plain shape of the one flies to the other (only opacity and a small fixed box move) ---------
-  const MORPH_MS = 380;
+  const MORPH_MS = 300;
   const EASE_OUT = 'cubic-bezier(.16, 1, .3, 1)';
   const EASE_IN = 'cubic-bezier(.4, 0, 1, 1)';
-  const calm = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const calm = () => reducedMotion.matches;
+  const threadAnimations = new Set();
+  let ghost = null;
+  function animateThread(el, frames, timing) {
+    const animation = el.animate(frames, timing);
+    threadAnimations.add(animation);
+    const forget = () => threadAnimations.delete(animation);
+    animation.finished.then(forget, forget);
+    return animation;
+  }
+  function stopThreadMotion() {
+    for (const animation of threadAnimations) animation.cancel();
+    threadAnimations.clear(); ghost?.remove(); ghost = null;
+    $('detail').classList.remove('morphing');
+  }
+  reducedMotion.addEventListener('change', () => {
+    if (calm()) {
+      stopThreadMotion();
+      $('detail').classList.toggle('open', open !== null);
+    }
+  });
   function morph(fromEl, toEl) {
     const a = fromEl.getBoundingClientRect(), b = toEl.getBoundingClientRect();
-    if (!a.width || !b.width) return;
-    const shape = (r, el) => ({ left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px',
-      borderRadius: Math.min(parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0, r.height / 2) + 'px' });
-    const ghost = document.createElement('div');
-    ghost.className = 'morph-ghost';
-    document.body.appendChild(ghost);
-    const go = ghost.animate([{ ...shape(a, fromEl), opacity: 1 }, { ...shape(b, toEl), opacity: 1, offset: .8 }, { ...shape(b, toEl), opacity: 0 }],
-      { duration: MORPH_MS, easing: EASE_OUT, fill: 'forwards' });
-    go.onfinish = go.oncancel = () => ghost.remove();
+    if (!a.width || !b.width || !b.height) return;
+    const shape = document.createElement('div');
+    shape.className = 'morph-ghost'; shape.setAttribute('aria-hidden', 'true');
+    Object.assign(shape.style, { left: b.left + 'px', top: b.top + 'px', width: b.width + 'px', height: b.height + 'px' });
+    document.body.appendChild(shape); ghost = shape;
+    // Measure the two endpoints once. Only the compositor moves and resizes the snapshot.
+    const from = 'translate(' + (a.left-b.left) + 'px,' + (a.top-b.top) + 'px) scale(' + a.width/b.width + ',' + a.height/b.height + ')';
+    const go = animateThread(shape, [{ transform: from, opacity: 1 }, { transform: 'none', opacity: 1, offset: .8 },
+      { transform: 'none', opacity: 0 }], { duration: MORPH_MS, easing: EASE_OUT });
+    go.onfinish = go.oncancel = () => { shape.remove(); if (ghost === shape) ghost = null; };
   }
 
-  // ---- swiping back: from the left edge, the page on top follows the finger; let go past a third (or with a flick) and it goes,
-  // otherwise it springs back. Halfway, it is always the finger that decides.
-  let drag = null;
+  // Only a horizontal edge gesture takes the page. Touch samples coalesce to one visual update per display frame.
+  let drag = null, dragFrame = 0;
   const topPage = () => (moduleOpen !== null ? $('module') : overviewOpen ? $('overview') : open ? $('detail') : null);
   document.addEventListener('touchstart', event => {
-    const page = topPage();
-    const t = event.touches[0];
-    if (!page || event.touches.length !== 1 || t.clientX > 24 || !$('confirm').hidden) return;
-    drag = { page, x: t.clientX, y: t.clientY, at: performance.now(), dx: 0, on: false };
+    const page = topPage(), t = event.touches[0];
+    if (drag) { letGo(false); return; }
+    if (!page || event.touches.length !== 1 || t.clientX > 24 || !$('confirm').hidden || neighborhood.open) return;
+    drag = { page, x: t.clientX, y: t.clientY, dx: 0, last: performance.now(), speed: 0, on: false };
   }, { passive: true });
   document.addEventListener('touchmove', event => {
-    if (!drag) return;
-    const t = event.touches[0];
-    const dx = t.clientX - drag.x, dy = t.clientY - drag.y;
+    if (!drag || event.touches.length !== 1) return;
+    const t = event.touches[0], dx = t.clientX - drag.x, dy = t.clientY - drag.y;
     if (!drag.on) {
-      if (Math.abs(dy) > Math.abs(dx) && Math.abs(dy) > 8) { drag = null; return; }   // a scroll, not a swipe
+      if (Math.abs(dy) > Math.abs(dx) && Math.abs(dy) > 8) { drag = null; return; }
       if (dx < 8) return;
+      stopThreadMotion();
       drag.on = true;
       drag.page.classList.add('dragging');
     }
+    const now = performance.now();
+    drag.speed = (dx - drag.dx) / Math.max(1, now - drag.last); drag.last = now;
     drag.dx = Math.max(0, dx);
-    drag.page.style.transform = 'translateX(' + drag.dx + 'px)';
+    if (!dragFrame && !calm()) dragFrame = requestAnimationFrame(() => {
+      dragFrame = 0;
+      if (drag) drag.page.style.transform = 'translateX(' + drag.dx + 'px)';
+    });
   }, { passive: true });
-  const letGo = () => {
+  function letGo(ended) {
     if (!drag) return;
-    const { page, dx, at, on } = drag;
-    drag = null;
+    const { page, dx, last, speed, on } = drag;
+    cancelAnimationFrame(dragFrame); dragFrame = 0; drag = null;
     if (!on) return;
-    const speed = dx / Math.max(1, performance.now() - at);   // px per ms
+    const finish = ended && page === topPage() && (dx > page.clientWidth / 3 || (dx > 24 && performance.now() - last < 90 && speed > .5));
     page.classList.remove('dragging');
-    if (dx > page.clientWidth / 3 || speed > 0.5) {
-      page.style.transform = '';   // from where the finger left it, the page goes the rest of the way
+    page.style.transform = '';
+    if (finish) {
       if (page === $('module')) closeModule(false); else if (page === $('overview')) closeOverview(false); else closeRequest(false);
-    } else {
-      page.style.transition = 'transform var(--motion-base) var(--ease-spring)';   // not far enough: it springs back
-      page.style.transform = '';
-      page.addEventListener('transitionend', () => { page.style.transition = ''; }, { once: true });
+    } else if (!calm()) {
+      animateThread(page, [{ transform: 'translateX(' + dx + 'px)' }, { transform: 'none' }],
+        { duration: 210, easing: EASE_OUT });
     }
-  };
-  document.addEventListener('touchend', letGo);
-  document.addEventListener('touchcancel', letGo);
-  window.addEventListener('popstate', () => {
+  }
+  document.addEventListener('touchend', () => letGo(true));
+  document.addEventListener('touchcancel', () => letGo(false));
+  window.addEventListener('popstate', event => {
     if (skipPop) { skipPop = false; return; }
-    if (drawerOpen) drawer(false, true);
+    if (neighborhood.open) neighborhood.dismiss(false, true);
+    else if (drawerOpen) drawer(false, true);
     else if (moduleOpen !== null) closeModule(true);
     else if (overviewOpen) closeOverview(true);
     else if (open) closeRequest(true);
     else leaveProject(true);
+    if (!viewing && event.state?.city) neighborhood.show();
   });
 
   let toastTimer = null;

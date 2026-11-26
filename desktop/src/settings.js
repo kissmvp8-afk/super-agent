@@ -16,7 +16,6 @@ const ROLE_IDS = ['plan', 'write', 'review', 'ui'];
 const HANDS_OFF = ['watch', 'easy', 'full'];
 const DISPATCH_MODES = ['save', 'balanced', 'quality'];   // 派活旋钮 (costs.js): 省钱 / 均衡 / 质量优先
 const CUSTOM_ROLE_ID = /^r-[0-9a-f]{16}$/;
-const MAX_RECENT = 30;
 class Settings {
   constructor(file) {
     this.file = file;
@@ -27,7 +26,7 @@ class Settings {
 
   setProject(folder) {
     this.value.project = folder;
-    this.value.projects = [folder, ...this.value.projects.filter(f => f !== folder)].slice(0, MAX_RECENT);
+    this.value.projects = [folder, ...this.value.projects.filter(f => f !== folder)];
     this._save();
   }
 
@@ -164,10 +163,8 @@ function load(file) {
     roles[r] = typeof chosen === 'string' && available.includes(chosen) ? chosen : null;
   }
   const planRole = typeof raw.planRole === 'string' && CUSTOM_ROLE_ID.test(raw.planRole) ? raw.planRole : null;
-  const projects = [];
-  for (const f of [project, ...(Array.isArray(raw.projects) ? raw.projects : [])]) {
-    if (typeof f === 'string' && path.isAbsolute(f) && !projects.includes(f) && projects.length < MAX_RECENT) projects.push(f);
-  }
+  const projects = [...new Set([project, ...(Array.isArray(raw.projects) ? raw.projects : [])]
+    .filter(f => typeof f === 'string' && path.isAbsolute(f)))];
   const phonePort = Number.isInteger(raw.phonePort) && raw.phonePort >= 1024 && raw.phonePort <= 65535 ? raw.phonePort : null;
   const critics = Array.isArray(raw.critics) ? [...new Set(raw.critics.map(renamed))].filter(id => available.includes(id)).slice(0, 6) : [];
   // the earlier on/off 省心托管 switch is the middle level

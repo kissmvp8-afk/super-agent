@@ -126,6 +126,11 @@ class ChannelTests(Base):
         def get(project):
             return handle(self.channel, {'id': 1, 'method': 'request.get', 'params': {'folder': project, 'request': first['id']}})
 
+        # A neighborhood brief must still find the earliest pending request. The ordinary list remains recent.
+        recent = handle(self.channel, {'id': 1, 'method': 'request.list', 'params': {'folder': folder}})['result']
+        whole = handle(self.channel, {'id': 2, 'method': 'request.list', 'params': {'folder': folder, 'all': True}})['result']
+        self.assertEqual(len(recent), 100)
+        self.assertEqual((len(whole), whole[0]['id']), (10001, first['id']))
         self.assertEqual(get(folder)['result'], first)
         self.assertEqual(get(str(self.other))['error']['message'], '找不到这条需求')
         self.channel.owner = 'another-owner'

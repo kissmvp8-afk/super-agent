@@ -393,6 +393,8 @@ test('settings remember every project folder chosen, newest first, for the finis
     settings.setProject('/b');
     settings.setProject('/a');
     assert.deepEqual(new Settings(file).projects, ['/a', '/b', '/old']);
+    for (let i = 0; i < 35; i++) settings.setProject('/p' + i);
+    assert.equal(new Settings(file).projects.at(-1), '/old');
     fs.writeFileSync(file, JSON.stringify({ project: '/a', projects: ['relative', 7, '/a', '/c'] }));
     assert.deepEqual(new Settings(file).projects, ['/a', '/c']);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
