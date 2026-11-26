@@ -149,6 +149,39 @@ function register({ handle, dataDir, projectInfo, backend, settings, runAI, secr
   handle('floors:remove', guard(async floor => { const p = project(); floors.remove(p.folder, id(floor)); send('floors:changed', { folder: p.folder }); }));
   handle('floors:rename', guard(async (floor, patch) => { const p = project(); floors.rename(p.folder, id(floor), patch || {}); send('floors:changed', { folder: p.folder }); }));
   handle('floors:room', guard(async floor => floors.room(project().folder, typeof floor === 'string' ? floor : null)));
+  handle('floors:dismiss-relay', guard(async floor => {
+    const p = project();
+    floors.dismissRelay(p.folder, id(floor));
+    send('floors:changed', { folder: p.folder });
+  }));
+  // Downstairs Escalation (跨层电梯补单): enforce paid-machine red line automatically on research floors.
+  handle('floors:reopen', guard(async (targetFloor, opts = {}) => {
+    const p = project();
+    const target = floors.floor(p.folder, id(targetFloor));
+    let paid = Boolean(opts && opts.paid);
+    if (!paid && target.template === 'research') {
+      for (const reqId of target.requests || []) {
+        const st = research.get(reqId);
+        const m = st && st.machine ? machineStore.get(st.machine) : null;
+        if (m && m.paid) { paid = true; break; }
+      }
+    }
+    const res = floors.requestReopen(p.folder, target.id, {
+      fromFloorId: opts && typeof opts.fromFloor === 'string' ? opts.fromFloor : null,
+      note: opts && typeof opts.note === 'string' ? opts.note : '',
+      paid,
+      large: Boolean(opts && opts.large),
+    });
+    if (res.needsApproval) notify(p.folder, '下楼补单等你确认', res.ticket && res.ticket.reason);
+    send('floors:changed', { folder: p.folder });
+    return res;
+  }));
+  handle('floors:resolve-reopen', guard(async (targetFloor, approve = true) => {
+    const p = project();
+    const res = floors.resolveReopen(p.folder, id(targetFloor), approve === true);
+    send('floors:changed', { folder: p.folder });
+    return res;
+  }));
   // Move a request to another floor (undo the automatic choice): a research request moved off a research floor keeps its state,
   // which is simply no longer shown.
   handle('floors:move', guard(async (request, floor) => {

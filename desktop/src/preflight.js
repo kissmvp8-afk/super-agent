@@ -218,6 +218,45 @@ async function run({ cwd, files = [], env = process.env, platform = process.plat
         else evidence.push('项目硬门禁（' + g.label + '）通过');
       }
     }
+
+    // Micro-Benchmark Probe (开发层微实验探针): user-declared numeric thresholds in <project>/.super-agent/probes.json,
+    // evaluated deterministically against super_agent_metrics.json (reusing research floor's numeric verdict semantics).
+    if (problems.length === 0) {
+      const probes = readProjectProbes(gatesFrom || cwd);
+      const pkg = probes.length ? readJsonSafe(path.join(cwd, 'package.json')) : null;
+      const npmBin = platform === 'win32' ? 'npm.cmd' : 'npm';
+      for (const probe of probes) {
+        if (probe.npmScript && pkg && pkg.scripts && typeof pkg.scripts[probe.npmScript] === 'string') {
+          const r = await runCmd(npmBin, ['run', probe.npmScript, '--silent'], { cwd, env: { ...env, CI: '1', FORCE_COLOR: '0' }, timeout: testTimeout });
+          if (r.timedOut) { problems.push(`微实验探针「${probe.name}」运行超时`); continue; }
+          if (!r.ok && !r.missing) { problems.push(`微实验探针「${probe.name}」执行失败：${shortError(r.stderr || r.stdout, 220)}`); continue; }
+        }
+        const mPath = resolveInside(cwd, probe.metricsFile);
+        if (!mPath) continue;
+        const metrics = readJsonSafe(mPath);
+        if (!metrics || typeof metrics !== 'object') {
+          problems.push(`微实验探针「${probe.name}」指标文件 ${probe.metricsFile} 格式无法解析`);
+          continue;
+        }
+        const bag = metrics.metrics && typeof metrics.metrics === 'object' ? metrics.metrics : metrics;
+        const passedParts = [];
+        for (const t of probe.thresholds) {
+          const raw = bag[t.key];
+          if (typeof raw !== 'number' || !Number.isFinite(raw)) {
+            problems.push(`微实验探针「${probe.name}」缺少数值指标 ${t.label}（${t.key}）`);
+            continue;
+          }
+          const okNum = t.op === '<=' ? raw <= t.target : raw >= t.target;
+          const opSym = t.op === '<=' ? '≤' : '≥';
+          const unit = t.unit ? ' ' + t.unit : '';
+          if (okNum) passedParts.push(`${t.label}=${raw}${unit} (${opSym} ${t.target}${unit})`);
+          else problems.push(`微实验探针「${probe.name}」未达标：${t.label} 当前 ${raw}${unit}（要求 ${opSym} ${t.target}${unit}）`);
+        }
+        if (passedParts.length && problems.length === 0) {
+          evidence.push(`微实验探针「${probe.name}」通过：${passedParts.join('，')}`);
+        }
+      }
+    }
   }
 
   // Optional headless web smoke check & screenshot capture (preview.js).
@@ -243,4 +282,33 @@ async function run({ cwd, files = [], env = process.env, platform = process.plat
   return { ok, problems: problems.slice(0, 8), evidence, summary, preview };
 }
 
-module.exports = { run, detectTestRunner, CONFLICT_RE, shortError };
+function readProjectProbes(projectFolder) {
+  if (!projectFolder) return [];
+  const file = path.join(projectFolder, '.super-agent', 'probes.json');
+  try {
+    const st = fs.lstatSync(file);
+    if (!st.isFile() || st.isSymbolicLink() || st.size > 32 * 1024) return [];
+  } catch { return []; }
+  const raw = readJsonSafe(file);
+  const list = Array.isArray(raw) ? raw : (raw && Array.isArray(raw.probes) ? raw.probes : []);
+  const out = [];
+  for (const p of list.slice(0, 4)) {
+    if (!p || typeof p !== 'object') continue;
+    const name = typeof p.name === 'string' && p.name.trim() ? p.name.trim().slice(0, 40) : '指标探针';
+    const metricsFile = typeof p.metricsFile === 'string' && p.metricsFile.trim() ? p.metricsFile.trim() : 'super_agent_metrics.json';
+    const npmScript = typeof p.npmScript === 'string' && /^[A-Za-z0-9:_-]{1,40}$/.test(p.npmScript) ? p.npmScript : null;
+    const thresholds = (Array.isArray(p.thresholds) ? p.thresholds : []).slice(0, 6)
+      .filter(t => t && typeof t.key === 'string' && t.key.trim() && ['<=', '>='].includes(t.op) && typeof t.target === 'number' && Number.isFinite(t.target))
+      .map(t => ({
+        key: t.key.trim().slice(0, 40),
+        label: typeof t.label === 'string' && t.label.trim() ? t.label.trim().slice(0, 30) : t.key.trim(),
+        op: t.op,
+        target: t.target,
+        unit: typeof t.unit === 'string' ? t.unit.trim().slice(0, 12) : '',
+      }));
+    if (thresholds.length) out.push({ name, metricsFile, npmScript, thresholds });
+  }
+  return out;
+}
+
+module.exports = { run, detectTestRunner, readProjectProbes, CONFLICT_RE, shortError };

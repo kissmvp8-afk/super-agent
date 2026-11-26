@@ -39,7 +39,12 @@
       const lab = svg('text', { x: L - 4, y: y(v) + 3, class: 'rs-tick', 'text-anchor': 'end' }); lab.textContent = num(v); s.append(lab);
     }
     s.append(svg('line', { x1: L, x2: W - R, y1: y(t.target), y2: y(t.target), class: 'rs-target' }));
-    if (pts.length > 1) s.append(svg('polyline', { points: pts.map(p => x(p.n) + ',' + y(p.v)).join(' '), class: 'rs-line' }));
+    if (pts.length > 1) {
+      const polyPts = pts.map(p => x(p.n) + ',' + y(p.v)).join(' ');
+      const areaPts = `${x(pts[0].n)},${H - B} ${polyPts} ${x(pts[pts.length - 1].n)},${H - B}`;
+      s.append(svg('polygon', { points: areaPts, class: 'rs-area', fill: 'var(--rs-s1)' }));
+      s.append(svg('polyline', { points: polyPts, class: 'rs-line' }));
+    }
     for (const p of pts) {
       const pass = t.op === '<=' ? p.v <= t.target : p.v >= t.target;
       const g = svg('g', { class: 'rs-pt' });

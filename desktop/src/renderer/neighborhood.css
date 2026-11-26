@@ -1,17 +1,21 @@
 /* The little neighborhood uses the paper, clay and type of its host. */
 .city-host { width: min(100%, 390px); margin-inline: auto; }
-.city-preview { display: grid; justify-items: center; width: 100%; min-height: 44px; padding: 4px 10px; border: 0; background: transparent; color: var(--muted); cursor: pointer; border-radius: 16px; }
+.city-preview { display: grid; justify-items: center; width: 100%; min-height: 44px; padding: 4px 10px; border: 0; background: transparent; color: var(--muted); cursor: pointer; border-radius: 16px;
+  transition: transform var(--motion-fast, 150ms) var(--ease-spring, ease), background-color var(--motion-fast, 150ms) ease; }
+.city-preview:hover { background: color-mix(in srgb, var(--soft, #f1ebe2) 55%, transparent); }
 .city-preview:active { transform: scale(.985); }
 .city-mini { width: 100%; height: 118px; }
 .city-caption { font: 13px/1.55 var(--font-sans, system-ui); padding: 4px; }
 .city-dialog { box-sizing: border-box; position: fixed; inset: 0; margin: auto; padding: 16px 22px 20px; width: min(620px, calc(100% - 28px)); max-height: 86dvh;
-  border: 1px solid var(--line); border-radius: 22px; background: var(--panel, var(--bg)); color: var(--text); box-shadow: var(--shadow-3); overflow: auto; overscroll-behavior: contain; }
+  border: 1px solid var(--line); border-radius: 22px; background: var(--panel, var(--bg)); color: var(--text);
+  box-shadow: var(--rim, inset 0 1px 0 rgba(255,255,255,.5)), var(--shadow-3); overflow: auto; overscroll-behavior: contain; }
 .city-dialog::backdrop { background: rgba(42,38,34,.32); }
 .city-dialog[open] { animation: city-arrive 230ms cubic-bezier(.2,.8,.2,1); }
 @keyframes city-arrive { from { opacity: 0; transform: translateY(12px) scale(.985); } to { opacity: 1; transform: none; } }
 .city-bar,.city-pages { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.city-bar h2 { font: 500 23px/1.3 var(--font-serif, serif); margin: 0; }
-.city-dialog button,.city-levels summary { min-height: 44px; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; border-radius: 9px; }
+.city-bar h2 { font: 500 23px/1.3 var(--font-serif, serif); margin: 0; letter-spacing: .015em; }
+.city-dialog button,.city-levels summary { min-height: 44px; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; border-radius: 9px;
+  transition: background-color var(--motion-fast, 150ms) ease, color var(--motion-fast, 150ms) ease; }
 .city-dialog button:focus-visible,.city-preview:focus-visible,.city-levels summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .city-close,.city-pages button { padding: 4px 12px; color: var(--accent) !important; }
 .city-scene { display: block; width: 100%; height: clamp(180px, 35dvh, 300px); cursor: grab; touch-action: pan-y pinch-zoom; }
@@ -21,7 +25,8 @@
 .city-address { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 12px; align-items: start; border-bottom: 1px solid var(--line); padding: 3px 0; }
 .city-address:has(details[open]) { display: block; }
 .city-name,.city-level { display: flex; align-items: center; gap: 12px; text-align: start; min-width: 0; }
-.city-name { justify-content: space-between; padding: 6px 4px; }
+.city-name:hover,.city-level:hover { background: color-mix(in srgb, var(--soft, #f1ebe2) 65%, transparent); }
+.city-name { justify-content: space-between; padding: 6px 8px; }
 .city-name strong { color: var(--text); font-weight: 550; overflow-wrap: anywhere; }
 .city-name span,.city-level small,.city-pages span { color: var(--muted); font-size: 12px; }
 .city-wait { color: var(--accent) !important; }
