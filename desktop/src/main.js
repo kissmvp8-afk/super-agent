@@ -1112,13 +1112,15 @@ function registerActions() {
     appState: async () => appState(),
     // every project folder chosen before, the one open on the computer first; the phone looks into any of them without switching
     // the computer's own page
-    listProjects: async () => {
+    listProjects: async ({ withItems = true } = {}) => {
       const open = projectInfo();
       const list = [];
       for (const folder of settings.projects) {
         if (!knownFolder(folder)) continue;
         let items = [];
-        try { items = await requireBackend().request('request.list', { folder }); } catch { items = []; }
+        if (withItems) {
+          try { items = await requireBackend().request('request.list', { folder }); } catch { items = []; }
+        }
         list.push({ folder, name: path.basename(folder) || folder, current: Boolean(open && open.folder === folder), items });
       }
       return list.sort((a, b) => Number(b.current) - Number(a.current));
@@ -1182,6 +1184,11 @@ function registerActions() {
     listMessages: async folder => {
       const at = folder || (projectInfo() && projectInfo().folder);
       return at && projectStore ? projectStore.get(at).messages : [];
+    },
+    launchSuggestions: async (folder, messageId, indices) => {
+      const created = await launchSuggestions(folder, messageId, indices);
+      if (created.length) send('phone:changed', { kind: 'requests', request: created[0].id });
+      return created.length;
     },
     setHandsOff: async level => {
       if (!HANDS_OFF.includes(level)) throw new Error('refused');
@@ -2242,22 +2249,20 @@ function registerActions() {
     return { created, hub: await projectHubView(project.folder), reply: replyMsg, state: appState() };
   }
 
-  handle('coordinator:launch-suggestions', async (messageId, indices, fast = false) => {
-    const project = projectInfo();
-    if (!project) throw new Error('请先选择一个项目文件夹');
-    const p = projectStore.get(project.folder);
+  async function launchSuggestions(folder, messageId, indices, fast = false) {
+    const p = projectStore.get(folder);
     const msg = p.messages.find(m => m.id === messageId);
     if (!msg || !Array.isArray(msg.suggestions) || !msg.suggestions.length) throw new Error('找不到这组建议任务');
     if (!Array.isArray(indices) || !indices.length) throw new Error('请先勾选至少一条建议任务');
     if (indices.some(i => !Number.isInteger(i) || i < 0 || i >= msg.suggestions.length)) throw new Error('建议任务的选择有误');
     const chosenIndices = [...new Set(indices)];
     const pending = chosenIndices.filter(i => !(msg.suggestions[i].launched && msg.suggestions[i].requestId));
-    if (!pending.length) return { created: [], hub: await projectHubView(project.folder) };
+    if (!pending.length) return [];
     const items = await requireBackend().request('request.submit_suggestions', {
-      folder: project.folder, message_id: messageId,
+      folder, message_id: messageId,
       suggestions: pending.map(index => ({ index, text: msg.suggestions[index].text })),
     });
-    const created = projectStore.markSuggestionsLaunched(project.folder, messageId, items.map((item, position) => {
+    const created = projectStore.markSuggestionsLaunched(folder, messageId, items.map((item, position) => {
       const index = pending[position];
       return { ...item, index, mode: fast ? 'fast' : msg.suggestions[index].mode };
     }));
@@ -2266,14 +2271,21 @@ function registerActions() {
         memory.noteRequest(item.text);
         tellPhone('requests', item.id);
       }
-      projectStore.appendMessage(project.folder, {
+      projectStore.appendMessage(folder, {
         role: 'report',
         kind: 'batch_launched',
         requestId: created[0].id,
         text: '已根据你的勾选创建 ' + created.length + ' 条任务：' + created.map(c => '「' + c.text.slice(0, 22) + '」').join('、') + '。',
       });
     }
-    send('coordinator:changed', { folder: project.folder });
+    send('coordinator:changed', { folder });
+    return created;
+  }
+
+  handle('coordinator:launch-suggestions', async (messageId, indices, fast = false) => {
+    const project = projectInfo();
+    if (!project) throw new Error('请先选择一个项目文件夹');
+    const created = await launchSuggestions(project.folder, messageId, indices, fast);
     return { created, hub: await projectHubView(project.folder) };
   });
 }

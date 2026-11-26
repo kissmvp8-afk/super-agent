@@ -386,6 +386,14 @@ li.open > .fold, .open > .fold { grid-template-rows: 1fr; }
 .feed .ai { padding: 0 2px; }
 .ai .said { margin: 0 0 8px; padding-left: 1.2em; }
 .ai .said li { margin: 2px 0; }
+.suggestions { margin: 0; padding: 0; border: 0; min-width: 0; }
+.suggestions label { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 8px 0; cursor: pointer; }
+.suggestions label + label { border-top: 1px solid var(--line); }
+.suggestions input { flex: none; width: 20px; height: 20px; margin: 0; accent-color: var(--accent); }
+.suggestions label span { overflow-wrap: anywhere; }
+.suggestions small { margin-left: 6px; color: var(--muted); white-space: nowrap; }
+.suggestions button { margin-top: 6px; }
+.suggestions button:disabled { background: var(--soft); color: var(--muted); cursor: default; }
 
 /* ---- 托管: the computer's one switch, at the top of the project's overview; the thumb slides to what you picked ---- */
 .hands { padding: 4px 0 14px; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
