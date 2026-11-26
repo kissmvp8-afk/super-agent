@@ -65,6 +65,7 @@ function register({ handle, dataDir, projectInfo, backend, settings, runAI, secr
 
   const research = new Research({
     dir: path.join(dataDir, 'research'),
+    pollMs: Number(process.env.SUPER_AGENT_RESEARCH_POLL_MS) > 0 ? Number(process.env.SUPER_AGENT_RESEARCH_POLL_MS) : 20000,
     runAI: (id, prompt, options) => runAI(id, prompt, { ...options, secret: secretOf(id) }),
     who,
     workspaceFor: request => Workspace.for(workRoot, request),

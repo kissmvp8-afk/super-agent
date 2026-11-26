@@ -276,7 +276,7 @@ class Research {
     const machine = state.machine ? this.machineStore.get(state.machine) : null;
     const next = nextAction(state, { paid: Boolean(machine && machine.paid) });
     const top = best(state);
-    return { ...state, running: this.running(request), next, best: top ? top.n : null, machineInfo: machine, machines: this.machineStore.list(),
+    return { ...state, running: this.running(request), next, best: top ? top.n : null, machineInfo: machine, machines: this.machineStore.list(), who: this.who(),
       steps: this.template.steps.map(s => ({ id: s.id, kind: s.kind, name: s.name })), stepWords: STEP_WORDS };
   }
 
