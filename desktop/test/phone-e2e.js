@@ -121,18 +121,22 @@ async function main() {
       await page.locator('#link-p.on').waitFor();
       await page.locator('#project-list .card', { hasText: '番茄钟' }).waitFor();
       assert.match(await page.locator('#project-list .card').first().textContent(), /记账小工具电脑上打开的/);
+      assert.match(await page.locator('#now').textContent(), /有 \d+ 件事等你看一眼/);
       await snap('0-projects');
       await page.locator('#project-list .card', { hasText: '记账小工具' }).click();
       await page.locator('#home').waitFor();
       await page.locator('#link.on').waitFor();
-      await page.locator('#list .card', { hasText: '记账小工具' }).waitFor();
+      // each request: your words, and under them a thin receipt of where it stands (the request is not said twice)
+      const receipt = text => page.locator('#list .turn', { has: page.locator('.me', { hasText: text }) }).locator('.receipt');
+      await receipt('做一个记账小工具').waitFor();
+      assert.equal(await page.locator('#list .tcard').count(), 0);
       assert.equal(await page.locator('#project').textContent(), '记账小工具');
       await snap('1-home');
 
       if (scheme === 'light') {
         await page.fill('#ask', '加一个导出 Excel 的按钮');
         await page.click('#send');
-        await page.locator('.card', { hasText: '导出 Excel' }).waitFor();
+        await receipt('导出 Excel').waitFor();
         assert.deepEqual(app.log.at(-1), ['submit', '加一个导出 Excel 的按钮']);
         // a question: what you asked shows at once with the dots, then the coordinator's answer under it, in the conversation
         await page.fill('#ask', '现在做到哪了？');
@@ -144,11 +148,11 @@ async function main() {
         const order = await page.locator('#list .turn').evaluateAll(t => t.map(x => x.textContent));
         assert.ok(order.findIndex(t => t.includes('导出 Excel')) < order.findIndex(t => t.includes('现在做到哪了')), order.join('|'));
         assert.ok(!(await page.locator('#toast').textContent()).includes('大纲写好了'), 'not a toast');
-        assert.match(await page.locator('#list .card', { hasText: '记账小工具，能记' }).textContent(), /大纲写好了，等你确认开工/);
+        assert.match(await receipt('记账小工具，能记').textContent(), /大纲写好了，等你确认开工/);
         await snap('1b-asked');
       }
 
-      await page.locator('#list .card', { hasText: '记账小工具' }).click();
+      await receipt('做一个记账小工具').click();   // the receipt becomes the thread's pill
       await page.locator('#detail.open').waitFor();
       await page.locator('.dcard .q', { hasText: '按第 2 版大纲开工？' }).waitFor();
       if (scheme === 'light') assert.equal((await page.locator('#pill-count').textContent()).trim(), '3 个模块');

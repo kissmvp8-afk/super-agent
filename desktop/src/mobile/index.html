@@ -25,12 +25,14 @@
 
   <!-- every project on the computer: the first page, like the project list in the Claude app -->
   <main id="projects" class="view home" hidden>
+    <div class="ptbar" aria-hidden="true"><span class="small-name">项目</span></div>
     <header class="top">
       <div>
         <div class="project">项目</div>
         <div class="link" id="link-p"><i></i><span>正在连接电脑…</span></div>
       </div>
     </header>
+    <div id="now" class="now" hidden></div>
     <section id="project-list" class="list" aria-label="项目"></section>
     <button id="notify" class="card nudge" type="button" hidden></button>
     <p id="projects-empty" class="empty" hidden>还没有项目。先在电脑上的 Super Agent 里选一个项目文件夹。</p>

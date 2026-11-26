@@ -99,6 +99,18 @@
     $('projects').hidden = view !== 'projects';
     $('home').hidden = view !== 'home';
     $('composer').hidden = view !== 'home';
+    scrolled();
+  }
+
+  // the bars know when something has gone under them: a hairline then, and on the projects page the big title moves into the bar
+  const root = document.documentElement;
+  function scrolled() {
+    root.classList.toggle('scrolled', window.scrollY > 4);
+    root.classList.toggle('past-title', window.scrollY > 44);
+  }
+  window.addEventListener('scroll', scrolled, { passive: true });
+  for (const id of ['detail', 'overview', 'module']) {
+    $(id).addEventListener('scroll', event => event.currentTarget.classList.toggle('scrolled', event.currentTarget.scrollTop > 4), { passive: true });
   }
 
   async function refresh() {
@@ -129,15 +141,26 @@
 
   function drawProjects() {
     drawNotify();
+    drawNow();
     paint($('project-list'), projects.map(p => {
-      const words = [p.total ? p.total + ' 条需求' : '还没有需求'];
-      if (p.waiting) words.push(p.waiting + ' 件等你处理');
-      const live = p.working ? '<span class="live">' + p.working + ' 条在做</span>' : '';
+      const live = p.working ? '<span class="live">' + p.working + ' 条在做</span> · ' : '';
       return '<button class="card" type="button" data-project="' + esc(p.id) + '"><span class="folder" aria-hidden="true">' + esc(Array.from(p.name)[0] || '·') + '</span>'
         + '<span class="body"><div class="text">' + esc(p.name) + (p.current ? '<span class="here">电脑上打开的</span>' : '') + '</div>'
-        + '<div class="words">' + (live ? live + ' · ' : '') + esc(words.join(' · ')) + '</div></span></button>';
+        + '<div class="words">' + live + esc(p.total ? p.total + ' 条需求' : '还没有需求')
+        + (p.waiting ? '<span class="wait-tag">' + p.waiting + ' 件等你</span>' : '') + '</div></span></button>';
     }).join(''));
     $('projects-empty').hidden = projects.length > 0;
+  }
+
+  // one sentence above the projects: what waits for you, or that all is well
+  function drawNow() {
+    const waiting = projects.filter(p => p.waiting);
+    const n = waiting.reduce((sum, p) => sum + p.waiting, 0);
+    const live = projects.reduce((sum, p) => sum + (p.working || 0), 0);
+    $('now').hidden = !projects.length;
+    if (!projects.length) return;
+    paint($('now'), '<div class="big">' + (n ? '有 <b>' + n + ' 件事</b>等你看一眼' : live ? live + ' 条需求正在做' : '都安顿好了') + '</div>'
+      + '<div class="small">' + esc(n ? waiting.map(p => p.name).join('、') : live ? '电脑上的 AI 在做，你可以放心走开' : '想做新东西，点进一个项目说一句就行') + '</div>');
   }
 
   $('project-list').addEventListener('click', event => {
@@ -218,8 +241,16 @@
   }
   let homeFirst = false;
 
+  // what you asked, and under it a thin receipt of where it stands (tap it: the request's thread). A request the coordinator wrote
+  // down for you has no words of yours right above it: it shows as a card with its own text.
   function requestTurn(r, withWords) {
-    return '<div class="turn" data-id="' + esc(r.id) + '">' + (withWords ? '<div class="me">' + esc(r.text) + '</div>' : '')
+    if (withWords) {
+      const pct = r.total && r.done < r.total ? '<span class="mini"><b data-pct="' + Math.round(r.done / r.total * 100) + '"></b></span>' : '';
+      return '<div class="turn" data-id="' + esc(r.id) + '"><div class="me">' + esc(r.text) + '</div>'
+        + '<button class="receipt' + (r.need && r.need.kind === 'failed' ? ' is-need' : '') + '" type="button" data-open="' + esc(r.id) + '" aria-label="' + esc(r.text) + '">'
+        + '<span class="ring ' + iconOf(r) + '"></span><span class="rw">' + esc(wordsOf(r)) + '</span>' + pct + CHEV + '</button></div>';
+    }
+    return '<div class="turn" data-id="' + esc(r.id) + '">'
       + '<button class="card tcard" type="button" data-open="' + esc(r.id) + '">'
       + '<span class="ring ' + iconOf(r) + '"></span><span class="body"><div class="text">' + esc(r.text) + '</div>'
       + '<div class="words">' + esc(wordsOf(r)) + '</div>'
@@ -316,12 +347,22 @@
   let detail = { outline: null, work: null };
   let drawnFor = null;
 
-  async function openRequest(id) {
+  async function openRequest(id, from = null) {
     const fromOverview = overviewOpen;
     open = id;
     detail = store.get('detail.' + id, { outline: null, work: null });
     drawnFor = null;
     drawDetail();
+    // from its card in the conversation: the card becomes the thread's pill while the page fades in over it (no slide)
+    const page = $('detail');
+    if (from && !fromOverview && !calm() && from.isConnected) {
+      page.classList.add('morphing');
+      page.classList.add('open');
+      morph(from, $('pill'));
+      page.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 300, easing: EASE_OUT });
+      $('pill').animate([{ opacity: 0 }, { opacity: 0, offset: .7 }, { opacity: 1 }], { duration: MORPH_MS });
+      requestAnimationFrame(() => requestAnimationFrame(() => page.classList.remove('morphing')));
+    }
     $('detail').classList.add('open');
     $('detail').setAttribute('aria-hidden', 'false');
     if (fromOverview) {   // the request takes the overview's place: back from it returns to the project's conversation
@@ -333,13 +374,27 @@
     await loadDetail();
   }
 
-  function closeRequest(fromHistory) {
+  function closeRequest(fromHistory, morphBack = false) {
     if (!open) return;
     togglePlan(false);
+    const id = open;
     open = null;
     if (moduleOpen !== null) { moduleOpen = null; $('module').classList.remove('open'); }
     if (overviewOpen) { overviewOpen = false; $('overview').classList.remove('open'); }
-    $('detail').classList.remove('open');
+    // back with the button: the pill goes back into its card in the conversation, the page fades (a swipe keeps its slide)
+    const page = $('detail');
+    const card = morphBack && !calm() && [...$('list').querySelectorAll('[data-open]')].find(b => b.dataset.open === id);
+    const seen = card && card.getBoundingClientRect();
+    if (seen && seen.bottom > 0 && seen.top < window.innerHeight) {
+      page.classList.add('morphing');
+      morph($('pill'), card);
+      const fade = page.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 220, easing: EASE_IN, fill: 'forwards' });
+      fade.onfinish = () => {
+        if (open === null) page.classList.remove('open');
+        fade.cancel();
+        requestAnimationFrame(() => requestAnimationFrame(() => page.classList.remove('morphing')));
+      };
+    } else page.classList.remove('open');
     $('detail').setAttribute('aria-hidden', 'true');
     $('reply').hidden = true;
     if (!fromHistory) { skipPop = true; history.back(); }   // that back is ours: it must not leave the project too
@@ -860,7 +915,7 @@
     const t = event.target.closest('button');
     if (!t) return;
     const d = t.dataset;
-    if (d.open) return openRequest(d.open);
+    if (d.open) return openRequest(d.open, t);
     if (d.hands) return setHands(d.hands);
     if (t.id === 'notify') return turnOnNotify();
     if (d.group) {
@@ -903,7 +958,25 @@
       if (answer.ok) act(() => api('decide', { request: open, module, criterion, passed: false, reason: answer.note }), '已经告诉它了');
     }
   });
-  $('back').addEventListener('click', () => closeRequest(false));
+  $('back').addEventListener('click', () => closeRequest(false, true));
+
+  // ---- the card and the pill: a plain shape of the one flies to the other (only opacity and a small fixed box move) ---------
+  const MORPH_MS = 380;
+  const EASE_OUT = 'cubic-bezier(.16, 1, .3, 1)';
+  const EASE_IN = 'cubic-bezier(.4, 0, 1, 1)';
+  const calm = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function morph(fromEl, toEl) {
+    const a = fromEl.getBoundingClientRect(), b = toEl.getBoundingClientRect();
+    if (!a.width || !b.width) return;
+    const shape = (r, el) => ({ left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px',
+      borderRadius: Math.min(parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0, r.height / 2) + 'px' });
+    const ghost = document.createElement('div');
+    ghost.className = 'morph-ghost';
+    document.body.appendChild(ghost);
+    const go = ghost.animate([{ ...shape(a, fromEl), opacity: 1 }, { ...shape(b, toEl), opacity: 1, offset: .8 }, { ...shape(b, toEl), opacity: 0 }],
+      { duration: MORPH_MS, easing: EASE_OUT, fill: 'forwards' });
+    go.onfinish = go.oncancel = () => ghost.remove();
+  }
 
   // ---- swiping back: from the left edge, the page on top follows the finger; let go past a third (or with a flick) and it goes,
   // otherwise it springs back. Halfway, it is always the finger that decides.
