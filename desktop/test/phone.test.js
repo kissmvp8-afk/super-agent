@@ -395,6 +395,37 @@ test('待你处理: the same four things the computer lists', () => {
   assert.equal(requestView(item({})).need.kind, 'outline');
 });
 
+test('a paired phone picks stored suggestions in the selected project, with no project-wide request scans', async () => {
+  const t = await setup();
+  const folder = '/tmp/番茄钟';
+  const project = projectId(folder);
+  const scans = [], calls = [];
+  const card = { id: 'c-pick', role: 'coordinator', text: '选接下来要做的事', suggestions: [
+    { text: '提示音', launched: true, requestId: 'q-old' }, { text: '休息计时' }] };
+  t.actions.listProjects = async options => { scans.push(options); return [{ folder }]; };
+  t.actions.listMessages = async at => { assert.equal(at, folder); return [card]; };
+  try {
+    const token = await t.pair();
+    const post = (name, body) => t.call('POST', '/api/' + name, { token, body });
+    const pick = { project, message: card.id, indices: [1] };
+    assert.equal((await post('launch-suggestions', pick)).status, 404);
+    assert.equal((await post('messages', { project })).json[0].createdIndices, undefined);
+    t.actions.launchSuggestions = async (...args) => { calls.push(args); return 1; };
+    const [message] = (await post('messages', { project })).json;
+    assert.deepEqual(message.choices, ['提示音', '休息计时']);
+    assert.deepEqual(message.createdIndices, [0]);
+    for (const indices of [[], [null], ['1'], [-1], [5]]) {
+      assert.equal((await post('launch-suggestions', { ...pick, indices })).status, 400);
+    }
+    assert.equal((await post('launch-suggestions', { ...pick, project: null })).status, 400);
+    assert.equal((await post('launch-suggestions', { ...pick, project: projectId('/other') })).status, 404);
+    assert.equal((await post('launch-suggestions', { ...pick, message: '' })).status, 400);
+    assert.deepEqual((await post('launch-suggestions', { ...pick, indices: [1, 1] })).json, { created: 1 });
+    assert.deepEqual(calls, [[folder, card.id, [1]]]);
+    assert.ok(scans.every(options => options.withItems === false));
+  } finally { await t.cleanup(); }
+});
+
 test('the conversation: the coordinator answers in order with the requests; the switch of 托管 is the computer one', async () => {
   const t = await setup();
   const level = [];
