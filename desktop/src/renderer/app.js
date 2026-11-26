@@ -399,6 +399,23 @@
   let founding = false;
   const keepTalk = () => { talk = talk.slice(-30); try { localStorage.setItem('assistant.talk', JSON.stringify(talk)); } catch { /* not kept */ } };
   const SEED_ROWS = [['who', '给谁用'], ['core', '最核心'], ['skip', '先不做'], ['size', '大概多大']];
+  const TOPIC_HINT_RE = /论文|课题|研究|实验|调研|消融|训练|奖励函数|强化学习|\bRL\b|isaac|sim2real/i;
+  function presetRow(m) {
+    if (m.topicPreset === undefined) {
+      const sample = [m.seed.name, m.seed.core, m.seed.who].filter(Boolean).join(' ');
+      m.topicPreset = TOPIC_HINT_RE.test(sample);
+    }
+    const row = el('div', 'seed-repo');
+    row.append(el('span', 'seed-repo-words', '建楼方式：'));
+    for (const [isTopic, label] of [[false, '普通项目'], [true, '研究课题（调研 → 研究 → 写作）']]) {
+      const b = el('button', 'fl-template' + (Boolean(m.topicPreset) === isTopic ? ' on' : ''), label);
+      b.type = 'button';
+      b.setAttribute('aria-pressed', String(Boolean(m.topicPreset) === isTopic));
+      b.addEventListener('click', () => { m.topicPreset = isTopic; keepTalk(); drawTalk(); });
+      row.append(b);
+    }
+    return row;
+  }
   function seedCard(m) {
     const card = el('div', 'seed-card' + (m.founded ? ' founded' : ''));
     const head = el('div', 'seed-head');
@@ -410,6 +427,7 @@
     if (m.founded) {
       act.append(button('打开项目', 'secondary small', () => goTo(m.founded.folder, m.founded.request)));
     } else {
+      card.append(presetRow(m));
       const repo = repoRow(m);
       if (repo) card.append(repo);
       const make = button(founding ? '正在建…' : '建成项目', 'primary small', () => foundSeed(m));
@@ -457,6 +475,8 @@
     show(helperUi.clear, (atHome || !state.project) && talk.length > 0);
     show(helperUi.hints, !on);
     if ($('repo-take')) show($('repo-take'), !on);
+    if ($('topic-new')) show($('topic-new'), !on);
+    if (on && $('topic-picker')) show($('topic-picker'), false);
     ui.home.classList.toggle('talking', on);
     helperUi.thread.replaceChildren(...talk.map(m => {
       const li = el('li', 'assistant-turn ' + (m.role === 'me' ? 'me' : 'ai'));
@@ -516,16 +536,20 @@
     drawTalk();
     try {
       const wantRepo = ghView && ghView.login && m.repo && m.repo.on;
-      const made = await api.foundProject(m.seed, wantRepo ? m.repo.name.replace(/^-+|-+$/g, '') : null);
+      const preset = m.topicPreset ? 'research_topic' : null;
+      const made = await api.foundProject(m.seed, wantRepo ? m.repo.name.replace(/^-+|-+$/g, '') : null, preset);
       m.founded = { folder: made.folder, request: made.request };
       const where = made.github ? '代码放在 GitHub 的 ' + made.github.owner + '/' + made.github.repo + '（私有）。以后每做好一件事，我会开一个合并请求，你看一眼点「合并」就行。'
         : made.githubError || '';
-      talk.push({ role: 'ai', id: 'a' + Date.now().toString(36), text: '建好了：「' + made.name + '」。' + where + '接下来在项目里和你一起规划怎么做。', links: [], choices: [] });
+      const nextNote = made.preset === 'research_topic'
+        ? '已按「研究课题」盖好三层楼并拆出首条需求，确认一下就从 1 楼调研层开工。'
+        : '接下来在项目里和你一起规划怎么做。';
+      talk.push({ role: 'ai', id: 'a' + Date.now().toString(36), text: '建好了：「' + made.name + '」。' + where + nextNote, links: [], choices: [] });
       founding = false;
       keepTalk();
       drawTalk();
-      await goTo(made.folder, made.request);
-      if (outlineState && outlineState.planner && !outlineState.latest && !outlineState.running && state.providers.some(p => p.chosen && p.ready)) {
+      await goTo(made.folder, made.request || null);
+      if (made.preset !== 'research_topic' && outlineState && outlineState.planner && !outlineState.latest && !outlineState.running && state.providers.some(p => p.chosen && p.ready)) {
         await (state.autopilot ? runAutopilotPlan() : runPlanner('draft'));
       }
     } catch (error) {
@@ -561,6 +585,61 @@
     } else askHelper(b.textContent);
   });
   helperUi.clear.addEventListener('click', () => { talk = []; keepTalk(); drawTalk(); helperUi.input.focus(); });
+  // One-click 「新建研究课题」 from the home page: create folder, build 3 floors, split 1-sentence goal, open to confirm.
+  const topicUi = { open: $('topic-new'), picker: $('topic-picker') };
+  let topicPickerBusy = false, topicPickerError = '';
+  function drawTopicPicker() {
+    if (!topicUi.picker || topicUi.picker.hidden) return;
+    const form = el('form', 'topic-picker-form');
+    const nameIn = document.createElement('input');
+    nameIn.placeholder = '课题名字（选填，比如 tita-刹车）';
+    nameIn.maxLength = 24;
+    nameIn.disabled = topicPickerBusy;
+    const goalIn = document.createElement('input');
+    goalIn.placeholder = '一句话目标，例如：让 tita 在 1 米/秒下刹车距离小于 0.5 米，并写成论文';
+    goalIn.maxLength = 600;
+    goalIn.disabled = topicPickerBusy;
+    const go = button(topicPickerBusy ? '正在建三层楼…' : '建三层楼并拆解需求', 'primary small', () => {});
+    go.type = 'submit';
+    go.disabled = topicPickerBusy;
+    const cancel = link('取消', () => { show(topicUi.picker, false); topicPickerError = ''; });
+    const bar = el('div', 'fl-add-bar');
+    bar.append(go, cancel);
+    form.append(
+      el('div', 'fl-topic-head', '新建研究课题（1F 调研层 → 2F 研究层 → 3F 写作层）'),
+      nameIn,
+      goalIn,
+      bar,
+      ...(topicPickerError ? [el('div', 'error', topicPickerError)] : [])
+    );
+    form.addEventListener('submit', async e => {
+      e.preventDefault();
+      const goal = goalIn.value.trim();
+      if (!goal) { topicPickerError = '请先说一句课题目标'; drawTopicPicker(); return; }
+      topicPickerBusy = true; topicPickerError = ''; drawTopicPicker();
+      try {
+        const made = await api.foundResearchTopic({ name: nameIn.value.trim(), goal });
+        topicPickerBusy = false;
+        show(topicUi.picker, false);
+        await goTo(made.folder, null);
+      } catch (err) {
+        topicPickerBusy = false;
+        topicPickerError = plainError(err);
+        drawTopicPicker();
+      }
+    });
+    topicUi.picker.replaceChildren(form);
+    requestAnimationFrame(() => goalIn.focus({ preventScroll: true }));
+  }
+  if (topicUi.open && topicUi.picker) {
+    topicUi.open.addEventListener('click', () => {
+      const opening = topicUi.picker.hidden;
+      if ($('repo-picker')) show($('repo-picker'), false);
+      show(topicUi.picker, opening);
+      topicPickerError = '';
+      if (opening) drawTopicPicker();
+    });
+  }
   drawTalk();
   loadGithub().then(drawTalk);
 
@@ -848,7 +927,7 @@
       li.append(el('div', 'text', item.text), el('div', 'state', item.plain), planRow);
       return li;
     }));
-    show(ui.empty, items.length === 0);
+    show(ui.empty, items.length === 0 && !floorsData.topicPending);
     // A new message is brought into view (gliding, unless the system asks for less motion); a redraw leaves the reader where
     // they were, even when they scrolled up to read an older one.
     if (firstDraw) ui.messages.scrollTop = ui.messages.scrollHeight;
@@ -859,11 +938,12 @@
 
   // The floors of the open project; with more than one floor, the requests shown are those of the picked floor.
   async function loadFloors() {
-    try { floorsData = state.project ? await api.listFloors() : { floors: [], templates: {} }; } catch { floorsData = { floors: [], templates: {} }; }
+    try { floorsData = state.project ? await api.listFloors() : { floors: [], templates: {}, topicPending: null }; } catch { floorsData = { floors: [], templates: {}, topicPending: null }; }
     floorOf.clear();
     for (const f of floorsData.floors) for (const r of f.requests) floorOf.set(r, f);
     if (selectedFloor && !floorsData.floors.some(f => f.id === selectedFloor)) selectedFloor = null;
     renderFloors();
+    if (lastItems) show(ui.empty, floorItems(lastItems).length === 0 && !floorsData.topicPending);
   }
   function renderFloors() {
     const slot = $('floors-slot');
@@ -872,8 +952,22 @@
     if (!floorsView) {
       floorsView = window.FloorsView.mount(slot, {
         onSelect: id => { selectedFloor = id; renderFloors(); messagesSig = null; if (lastItems) renderMessages(floorItems(lastItems)); },
-        onAdd: async items => { await api.addFloors(items); await loadFloors(); },
+        onAdd: async (items, opts) => { await api.addFloors(items, opts); await loadFloors(); },
         onRemove: async id => { try { await api.removeFloor(id); } catch (error) { ui.error.textContent = plainError(error); } await loadFloors(); },
+        onPlanTopic: async goal => {
+          await api.planResearchTopic(goal);
+          await loadFloors();
+        },
+        onConfirmTopic: async overrides => {
+          const res = await api.confirmResearchTopic(overrides);
+          if (res && res.firstFloorId) selectedFloor = null;
+          await Promise.all([loadFloors(), refresh()]);
+        },
+        onCancelTopic: async () => {
+          await api.cancelResearchTopic();
+          selectedFloor = null;
+          await loadFloors();
+        },
         onUseRelay: async f => {
           if (!f || !f.relayDraft || !f.relayDraft.prompt) return;
           try {
@@ -895,7 +989,7 @@
       floorNote.hidden = true;
       slot.append(floorNote);
     }
-    floorsView.update({ floors: floorsData.floors, templates: floorsData.templates, selected: selectedFloor });
+    floorsView.update({ floors: floorsData.floors, templates: floorsData.templates, topicPending: floorsData.topicPending || null, selected: selectedFloor });
     const f = selectedFloor && floorsData.floors.find(x => x.id === selectedFloor);
     const base = ui.input.dataset.base || (ui.input.dataset.base = ui.input.placeholder);
     ui.input.placeholder = f ? '在「' + f.name + '」说说要做什么……' + (f.template === 'research' ? '（比如：让刹车距离小于 0.5 米）' : '') : base;
@@ -4248,7 +4342,16 @@
   }
 
   let floorsTimer = null;
-  const floorsSoon = () => { clearTimeout(floorsTimer); floorsTimer = setTimeout(() => { if (!atHome && state.project && !current) loadFloors(); loadProjects(); }, 400); };
+  const floorsSoon = () => {
+    clearTimeout(floorsTimer);
+    floorsTimer = setTimeout(async () => {
+      if (!atHome && state.project && !current) {
+        await loadFloors();
+        if (floorsData.floors.some(f => f.requests.some(r => !requestsById.has(r)))) await refresh();
+      }
+      loadProjects();
+    }, 400);
+  };
   if (api.onFloorsChanged) api.onFloorsChanged(message => {
     floorsSoon(); if (documentOpen && message?.request === documentOpen) renderDocument();
   });

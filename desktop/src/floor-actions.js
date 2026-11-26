@@ -15,13 +15,14 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { FloorStore, FloorError, TEMPLATES } = require('./floors');
+const { FloorStore, FloorError, TEMPLATES, BUILDING_PRESETS } = require('./floors');
 const { Research, ResearchError } = require('./research');
 const { Machines, MachineStore, MachineError } = require('./machine');
 const { Workspace } = require('./workspace');
 const obsidian = require('./obsidian');
 const { Documents, isDocument } = require('./documents');
 const floorMail = require('./floor-mail');
+const { planResearchTopic } = require('./topic-plan');
 
 const RESEARCHY = /训练|实验|调参|超参|奖励函数|奖励曲线|reward|收敛|强化学习|\bRL\b|仿真|isaac|\bppo\b|消融|ablation|sim2real|策略网络/i;
 const looksLikeResearch = text => RESEARCHY.test(String(text || ''));
@@ -52,7 +53,7 @@ function register({ handle, dataDir, projectInfo, backend, settings, runAI, secr
   const boards = new Map();
   function board(request) {
     if (boards.has(request)) return;
-    boards.set(request, setTimeout(() => {
+    const timer = setTimeout(() => {
       boards.delete(request);
       try {
         const state = research.get(request);
@@ -62,7 +63,9 @@ function register({ handle, dataDir, projectInfo, backend, settings, runAI, secr
         obsidian.writeBoard(vault, { project: path.basename(state.folder), title: (f && f.name ? f.name + ' · ' : '') + state.goal.slice(0, 30), state,
           running: research.running(request) });
       } catch { /* the notes are a convenience */ }
-    }, 15000));
+    }, 15000);
+    if (typeof timer.unref === 'function') timer.unref();
+    boards.set(request, timer);
   }
 
   const manager = {
@@ -82,7 +85,11 @@ function register({ handle, dataDir, projectInfo, backend, settings, runAI, secr
     who: author => { const w = who(); return { ...w, checker: author ? critic(author) : w.checker }; },
     runAI: (id, prompt, options) => runAI(id, prompt, { ...options, secret: secretOf(id) }),
     context: (folder, id) => floors.stairs(folder, floors.floorOf(folder, id)?.id),
-    publish: s => { syncDocument(s); floors.finish(s.folder, floors.floorOf(s.folder, s.request).id, s.draft, s.handoff); },
+    publish: async s => {
+      syncDocument(s);
+      const nextId = floors.finish(s.folder, floors.floorOf(s.folder, s.request).id, s.draft, s.handoff);
+      if (nextId) autoLaunchQueued(s.folder, nextId).catch(e => notify(s.folder, '上层接棒待恢复', e.message));
+    },
     changed: s => { send('floors:changed', { folder: s.folder, request: s.request });
       if (s.status === 'waiting') notify(s.folder, '楼层需要你看一下', s.error); },
   });
@@ -119,9 +126,10 @@ function register({ handle, dataDir, projectInfo, backend, settings, runAI, secr
       const state = research.get(request);
       const f = state && floors.floorOf(state.folder, request);
       if (f?.template !== 'research') return;
-      floors.finish(state.folder, f.id, pkg, text);
+      const nextId = floors.finish(state.folder, f.id, pkg, text);
       const vault = vaultOf(state.folder);
       if (vault) obsidian.writePackage(vault, { project: path.basename(state.folder), floor: f.name, text, pkg });
+      if (nextId) autoLaunchQueued(state.folder, nextId).catch(e => notify(state.folder, '上层接棒待恢复', e.message));
       send('floors:changed', { folder: state.folder });
     },
     remind: (title, body) => notify(null, title, body),
@@ -159,16 +167,68 @@ function register({ handle, dataDir, projectInfo, backend, settings, runAI, secr
 
   handle('floors:list', guard(async () => {
     const p = projectInfo();
-    if (!p) return { floors: [], templates: TEMPLATES };
+    if (!p) return { floors: [], templates: TEMPLATES, presets: BUILDING_PRESETS, topicPending: null };
     const list = floors.list(p.folder, await requestIds(p.folder));
-    return { templates: TEMPLATES, floors: list.map(f => ({ ...f, research: f.template === 'research' ? Object.fromEntries(f.requests.map(r => [r, summary(r)])) : null })) };
+    return {
+      templates: TEMPLATES,
+      presets: BUILDING_PRESETS,
+      topicPending: floors.topicPending(p.folder),
+      floors: list.map(f => ({ ...f, research: f.template === 'research' ? Object.fromEntries(f.requests.map(r => [r, summary(r)])) : null })),
+    };
   }));
-  handle('floors:add', guard(async items => {
+  handle('floors:add', guard(async (items, opts) => {
     const p = project();
-    const made = floors.add(p.folder, items, { requestIds: await requestIds(p.folder) });
+    const after = opts && typeof opts.after === 'string' && opts.after ? id(opts.after) : null;
+    const at = opts && Number.isInteger(opts.at) ? opts.at : null;
+    const made = floors.add(p.folder, items, { requestIds: await requestIds(p.folder), after, at });
     send('floors:changed', { folder: p.folder });
     return made;
   }));
+  const launching = new Map();
+  function autoLaunchQueued(folder, floorId) {
+    const key = folder + '\u0000' + floorId;
+    if (launching.has(key)) return launching.get(key);
+    const action = (async () => {
+      const f = floors.floor(folder, floorId);
+      if (f.state !== 'active' || !f.autoStart || !f.queuedRequest || f.requests.length) return null;
+      const text = f.queuedRequest;
+      const [item] = await backend().request('request.submit_suggestions', {
+        folder, message_id: 'floor-queue:' + f.id, suggestions: [{ index: 0, text }],
+      });
+      await placed(folder, item, f.id);
+      if (f.template === 'build') planRequest(folder, item.id);
+      send('floors:changed', { folder, request: item.id });
+      return item.id;
+    })().finally(() => launching.delete(key));
+    launching.set(key, action);
+    return action;
+  }
+  async function planTopic(folder, goal) {
+    const ids = await requestIds(folder);
+    const planned = await planResearchTopic({
+      goal,
+      folder,
+      who,
+      runAI: (provider, prompt, options) => runAI(provider, prompt, { ...options, secret: secretOf(provider) }),
+    });
+    const created = floors.setTopicDraft(folder, planned.goal, planned.floors, { requestIds: ids });
+    send('floors:changed', { folder });
+    return { goal: planned.goal, by: planned.by, floors: created };
+  }
+  async function confirmTopic(folder, overrides = {}) {
+    const res = floors.confirmTopic(folder, overrides);
+    const firstItemId = await autoLaunchQueued(folder, res.firstFloorId);
+    send('floors:changed', { folder, request: firstItemId });
+    return { ...res, request: firstItemId };
+  }
+  function cancelTopic(folder) {
+    const ok = floors.cancelTopic(folder);
+    send('floors:changed', { folder });
+    return { cancelled: ok };
+  }
+  handle('floors:plan-topic', guard(async goal => planTopic(project().folder, goal)));
+  handle('floors:confirm-topic', guard(async overrides => confirmTopic(project().folder, overrides)));
+  handle('floors:cancel-topic', guard(async () => cancelTopic(project().folder)));
   handle('floors:activate', guard(async floor => { const p = project(); floors.activate(p.folder, id(floor)); send('floors:changed', { folder: p.folder }); }));
   handle('floors:remove', guard(async floor => { const p = project(); floors.remove(p.folder, id(floor)); send('floors:changed', { folder: p.folder }); }));
   handle('floors:rename', guard(async (floor, patch) => { const p = project(); floors.rename(p.folder, id(floor), patch || {}); send('floors:changed', { folder: p.folder }); }));
@@ -221,9 +281,15 @@ function register({ handle, dataDir, projectInfo, backend, settings, runAI, secr
     return res;
   }));
   // The ticket precedes the backend insert. Its stable identifier recovers either side of a restart.
-  for (const [folder, project] of Object.entries(floors.data.projects)) {
-    for (const f of project.floors) for (const t of f.followups || []) {
-      if (!t.request && fs.existsSync(folder)) materialize(folder, f.id, t).catch(e => notify(folder, '补充需求等待恢复', e.message));
+  for (const [folder, proj] of Object.entries(floors.data.projects)) {
+    if (!fs.existsSync(folder)) continue;
+    for (const f of proj.floors) {
+      for (const t of f.followups || []) {
+        if (!t.request) materialize(folder, f.id, t).catch(e => notify(folder, '补充需求等待恢复', e.message));
+      }
+      if (f.state === 'active' && f.autoStart && f.queuedRequest && !f.requests.length) {
+        autoLaunchQueued(folder, f.id).catch(e => notify(folder, '楼层接棒等待恢复', e.message));
+      }
     }
   }
   // Move a request to another floor (undo the automatic choice): a research request moved off a research floor keeps its state,
@@ -318,7 +384,8 @@ function register({ handle, dataDir, projectInfo, backend, settings, runAI, secr
     return machines.check(m, { workCopy: ws && ws.exists() ? ws.files : null });
   }));
 
-  return { floors, research, documents, machines, manager, placed, busy: () => research.actives.size > 0 || documents.active.size > 0, looksLikeResearch };
+  return { floors, research, documents, machines, manager, placed, planTopic, confirmTopic, cancelTopic, autoLaunchQueued,
+    busy: () => research.actives.size > 0 || documents.active.size > 0, looksLikeResearch };
 }
 
 module.exports = { register, looksLikeResearch };

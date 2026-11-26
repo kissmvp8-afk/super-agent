@@ -27,9 +27,21 @@ const TEMPLATES = Object.freeze({
   writing: { name: '写作', floor: '写作层', engine: 'writing', ready: true },
   ops: { name: '例行运营', floor: '运营层', engine: null, ready: false },
 });
+const BUILDING_PRESETS = Object.freeze({
+  research_topic: Object.freeze({
+    id: 'research_topic',
+    name: '研究课题',
+    summary: '1 楼调研层 → 2 楼研究层 → 3 楼写作层，从调研、实验到论文一栋楼做完',
+    floors: Object.freeze([
+      Object.freeze({ template: 'survey', name: '调研层' }),
+      Object.freeze({ template: 'research', name: '研究层' }),
+      Object.freeze({ template: 'writing', name: '写作层' }),
+    ]),
+  }),
+});
 const STATES = ['shell', 'active', 'done'];
 const MAX_FLOORS = 12;
-const LIMITS = { name: 30, goal: 300, handoff: 4000, package: 60000 };
+const LIMITS = { name: 30, goal: 300, request: 1200, handoff: 4000, package: 60000 };
 
 function clean(text, limit, what, { allowEmpty = false } = {}) {
   if (typeof text !== 'string') throw new FloorError(what + '必须是文字');
@@ -106,8 +118,9 @@ class FloorStore {
     return p;
   }
 
-  // Add floors on top (加高): [{name?, template, goal}]. The first floor of a building with nothing active starts active.
-  add(folder, items, { requestIds = [] } = {}) {
+  // Add floors on top (加高) or inserted between existing floors (after / at): [{name?, template, goal}].
+  // The first floor of a building with nothing active starts active (unless awaiting topic confirmation).
+  add(folder, items, { requestIds = [], after = null, at = null } = {}) {
     if (!Array.isArray(items) || !items.length) throw new FloorError('至少要有一层');
     const p = this._materialise(folder, requestIds);
     if (p.floors.length + items.length > MAX_FLOORS) throw new FloorError('一栋楼最多 ' + MAX_FLOORS + ' 层');
@@ -118,13 +131,91 @@ class FloorStore {
         goal: clean(item.goal || '', LIMITS.goal, '这一层的目标', { allowEmpty: true }), state: 'shell', requests: [], handoff: '',
         createdAt: Date.now() };
     });
-    p.floors.push(...made);
-    if (!p.floors.some(f => f.state === 'active')) {
+    if (typeof after === 'string' && after) {
+      const idx = p.floors.findIndex(f => f.id === after);
+      if (idx < 0) throw new FloorError('找不到要插在后面的楼层');
+      p.floors.splice(idx + 1, 0, ...made);
+    } else if (Number.isInteger(at)) {
+      if (at < 0 || at > p.floors.length) throw new FloorError('插层的位置不对');
+      p.floors.splice(at, 0, ...made);
+    } else {
+      p.floors.push(...made);
+    }
+    if (!p.topicPending && !p.floors.some(f => f.state === 'active')) {
       const first = p.floors.find(f => f.state === 'shell');
       if (first) first.state = 'active';
     }
     this.save();
     return made.map(f => f.id);
+  }
+
+  topicPending(folder) {
+    const p = this._project(folder);
+    return (p && p.topicPending) || null;
+  }
+
+  // Create (or replace an unconfirmed) one-click Research Topic three-floor blueprint on an empty project.
+  setTopicDraft(folder, goal, items, { requestIds = [] } = {}) {
+    if (!Array.isArray(items) || !items.length) throw new FloorError('至少要有一层');
+    if (requestIds.length) throw new FloorError('这个项目已经有需求了，可以直接用「加高一层」');
+    const p = this._project(folder, true);
+    if (p.floors.length && !p.topicPending) throw new FloorError('这栋楼已经盖好楼层了，可以用「加高一层」调整');
+    if (p.floors.some(f => f.requests.length || f.state !== 'shell')) throw new FloorError('已有楼层开工，不能覆盖整栋楼');
+    const cleanGoal = clean(goal, LIMITS.request, '课题目标');
+    const made = items.map(item => {
+      if (!item || typeof item !== 'object') throw new FloorError('楼层写得不对');
+      const t = template(item.template);
+      return {
+        id: newId(),
+        name: clean(item.name || TEMPLATES[t].floor, LIMITS.name, '楼层名称'),
+        template: t,
+        goal: clean(item.goal || '', LIMITS.goal, '这一层的目标', { allowEmpty: true }),
+        queuedRequest: clean(item.request || item.goal || cleanGoal, LIMITS.request, '这一层的第一条需求'),
+        autoStart: false,
+        state: 'shell',
+        requests: [],
+        handoff: '',
+        createdAt: Date.now(),
+      };
+    });
+    p.floors = made;
+    p.topicPending = { preset: 'research_topic', goal: cleanGoal, createdAt: Date.now() };
+    this.save();
+    return made.map(f => ({ ...f, requests: [] }));
+  }
+
+  // User glanced at the 3 floors and their first requests and confirmed: activate 1F and arm 2F/3F for automatic relay.
+  confirmTopic(folder, overrides = {}) {
+    const p = this._project(folder);
+    if (!p || !p.topicPending || !p.floors.length) throw new FloorError('没有待确认的研究课题方案');
+    const edits = overrides && typeof overrides === 'object' ? overrides : {};
+    for (const f of p.floors) {
+      if (typeof edits[f.id] === 'string' && edits[f.id].trim()) {
+        f.queuedRequest = clean(edits[f.id], LIMITS.request, f.name + '的第一条需求');
+      }
+    }
+    const first = p.floors[0];
+    const firstRequest = first.queuedRequest || first.goal || p.topicPending.goal;
+    if (!firstRequest) throw new FloorError('第一层还没有需求内容');
+    p.topicPending = null;
+    first.state = 'active';
+    first.autoStart = true;
+    for (const f of p.floors.slice(1)) {
+      if (f.queuedRequest) f.autoStart = true;
+    }
+    this.save();
+    return { firstFloorId: first.id, firstRequest, floors: p.floors.map(f => f.id) };
+  }
+
+  // Discard an unconfirmed one-click blueprint cleanly, returning the empty project to its default state.
+  cancelTopic(folder) {
+    const p = this._project(folder);
+    if (!p || !p.topicPending) return false;
+    if (p.floors.some(f => f.requests.length)) throw new FloorError('已经有楼层开工，不能撤销整栋楼');
+    p.floors = [];
+    p.topicPending = null;
+    this.save();
+    return true;
   }
 
   // Put a request on a floor (a new requirement typed while that floor is open).
@@ -136,6 +227,8 @@ class FloorStore {
     f.requests.push(String(requestId));
     if (f.state === 'shell') f.state = 'active';
     if (f.relayDraft) f.relayDraft = null;
+    if (f.queuedRequest) f.queuedRequest = null;
+    if (f.autoStart) f.autoStart = false;
     this.save();
   }
 
@@ -168,7 +261,7 @@ class FloorStore {
     const next = p.floors.slice(p.floors.indexOf(f) + 1).find(x => x.state === 'shell');
     if (next && !p.floors.some(x => x.state === 'active')) {
       next.state = 'active';
-      if (!next.requests.length && (next.goal || f.handoff)) {
+      if (!next.requests.length && !(next.autoStart && next.queuedRequest) && (next.goal || f.handoff)) {
         next.relayDraft = {
           fromFloorId: f.id,
           fromFloorName: f.name,
@@ -283,10 +376,11 @@ class FloorStore {
     const f = this.floor(folder, id);
     if (f.state !== 'shell' || f.requests.length) throw new FloorError('只能拆掉还没开工的毛坯层');
     p.floors = p.floors.filter(x => x !== f);
+    if (!p.floors.length) p.topicPending = null;
     this.save();
   }
 }
 
 const MAX_AUTO_REOPENS = 2;
 
-module.exports = { FloorStore, FloorError, TEMPLATES, STATES, MAX_FLOORS, MAX_AUTO_REOPENS };
+module.exports = { FloorStore, FloorError, TEMPLATES, BUILDING_PRESETS, STATES, MAX_FLOORS, MAX_AUTO_REOPENS };

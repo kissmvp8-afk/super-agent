@@ -336,14 +336,16 @@ async function askAssistant(a, body, { fail = (status, words) => Object.assign(n
 // A seed the person agreed to turn into a project: a new folder (the computer's own place for them), the seed as its first request.
 // Gives { folder, project, name, request }.
 // repo: the person ticked 「在 GitHub 上建个私有仓库放代码」, with this name ('' = the suggested one); null = no repository.
-async function foundProject(a, seed, { repo = null, fail = (status, words) => Object.assign(new Error(words), { status }) } = {}) {
+async function foundProject(a, seed, { repo = null, preset = null, fail = (status, words) => Object.assign(new Error(words), { status }) } = {}) {
   const { cleanSeed } = require('./coordinator');
   const clean = cleanSeed(seed);
   if (!clean) throw fail(400, '这个雏形还缺名字或最核心的一件事');
   if (typeof a.foundProject !== 'function') throw fail(404, '不支持的操作');
   if (repo !== null && (typeof repo !== 'string' || !/^[A-Za-z0-9._-]{0,100}$/.test(repo))) throw fail(400, '仓库名只能用英文字母、数字和横线');
-  const made = await a.foundProject(clean, { repo });
+  const safePreset = preset === 'research_topic' ? 'research_topic' : null;
+  const made = await a.foundProject(clean, safePreset ? { repo, preset: safePreset } : { repo });
   return { folder: made.folder, project: projectId(made.folder), name: made.name, request: made.request,
+    ...(made.preset ? { preset: made.preset } : {}),
     github: made.github ? { url: made.github.url, repo: made.github.owner + '/' + made.github.repo } : null, githubError: made.githubError || null };
 }
 

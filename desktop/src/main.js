@@ -1365,7 +1365,7 @@ function registerActions() {
     // first request; the planning happens there.
     // repo: the user said yes to 「在 GitHub 上建个私有仓库放代码」, with this name (null: no). A repository that could not be made does
     // not stop the project; it says why, and 「放到 GitHub」 on the project page tries again.
-    foundProject: async (seed, { repo = null } = {}) => {
+    foundProject: async (seed, { repo = null, preset = null } = {}) => {
       const home = path.join(app.getPath('documents'), 'Super Agent 项目');
       fs.mkdirSync(home, { recursive: true });
       let folder = path.join(home, seed.name);
@@ -1382,9 +1382,14 @@ function registerActions() {
           githubError = 'GitHub 仓库没建成：' + (error.message || error) + '。可以稍后在项目里点「放到 GitHub」再试。';
         }
       }
+      if (preset === 'research_topic' && building) {
+        await building.planTopic(folder, coordinator.seedRequest(seed));
+        send('phone:changed', { kind: 'requests' });
+        return { folder, name: path.basename(folder), request: null, preset: 'research_topic', github: link, githubError };
+      }
       const item = await submitRequest(folder, coordinator.seedRequest(seed), null);
       send('phone:changed', { kind: 'requests', request: item.id });
-      return { folder, name: path.basename(folder), request: item.id, github: link, githubError };
+      return { folder, name: path.basename(folder), request: item.id, preset: null, github: link, githubError };
     },
     githubView: async () => ({ ...(await github.view()), repoDefault: settings.githubRepo }),
     mergePr: async request => mergeWith(request, async () => true),
@@ -1424,7 +1429,27 @@ function registerActions() {
   // link carrying the folder so the page can go straight there. folder: the project picked after "放进哪个项目？".
   handle('assistant:ask', async (text, folder, history) => askAssistant(phoneActions,
     { text: String(text || ''), folder: typeof folder === 'string' ? folder : null, history: Array.isArray(history) ? history : [] }));
-  handle('assistant:found', async (seed, repo) => foundProject(phoneActions, seed, { repo: typeof repo === 'string' ? repo : null }));
+  handle('assistant:found', async (seed, repo, preset) => foundProject(phoneActions, seed, {
+    repo: typeof repo === 'string' ? repo : null,
+    preset: preset === 'research_topic' ? 'research_topic' : null,
+  }));
+  // One-click new 「研究课题」 project from the home page: create folder, open it, build 3 starter floors & split 1-sentence goal.
+  handle('topic:found', async input => {
+    const { inferTopicName } = require('./topic-plan');
+    const goal = String((input && input.goal) || '').trim();
+    if (!goal) throw new Error('请先说一句课题目标');
+    const rawName = String((input && input.name) || '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '').trim().slice(0, 24);
+    const baseName = rawName || inferTopicName(goal);
+    const home = path.join(app.getPath('documents'), 'Super Agent 项目');
+    fs.mkdirSync(home, { recursive: true });
+    let folder = path.join(home, baseName);
+    for (let n = 2; fs.existsSync(folder); n++) folder = path.join(home, baseName + ' ' + n);
+    fs.mkdirSync(folder);
+    settings.setProject(folder);
+    const plan = await building.planTopic(folder, goal);
+    send('phone:changed', { kind: 'requests' });
+    return { folder, name: path.basename(folder), plan };
+  });
   handle('phone:pair', async () => {
     await phoneOn();
     return { ...phone.pairing(), ...phoneView() };

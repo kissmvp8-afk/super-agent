@@ -13,6 +13,7 @@ const path = require('node:path');
 
 const DESKTOP = path.resolve(__dirname, '..');
 const M = {
+  topic: ['<<<TOPIC_JSON', 'TOPIC_JSON>>>'],
   document: ['<<<DOCUMENT_JSON', 'DOCUMENT_JSON>>>'],
   roadmap: ['<<<ROADMAP_JSON', 'ROADMAP_JSON>>>'], change: ['<<<RESULT_JSON', 'RESULT_JSON>>>'], review: ['<<<REVIEW_JSON', 'REVIEW_JSON>>>'],
   analyze: ['<<<CONCLUSION_JSON', 'CONCLUSION_JSON>>>'], critique: ['<<<CRITIQUE_JSON', 'CRITIQUE_JSON>>>'],
@@ -37,11 +38,19 @@ case " $* " in *" -p "*) input=$(cat); echo "claude $*" >> '${log}'
           ${say(M.change, { summary: '把刹车奖励的权重加大 0.5（rewards.py 的 BRAKE），其他不动。' })} ;;
       esac ;;
     *) case "$input" in
+        *TOPIC_JSON*) ${say(M.topic, { floors: [
+          { template: 'survey', name: '调研层', goal: '调研 tita 1 米/秒刹车方案与出处', request: '调研 tita 在 1 米/秒下的主流刹车策略与奖励设计，整理可复核出处' },
+          { template: 'research', name: '研究层', goal: '让 tita 刹车距离小于 0.5 米', request: '按调研层结论设计 tita 刹车实验路线图并迭代调优' },
+          { template: 'writing', name: '写作层', goal: '基于实验记录撰写 tita 刹车论文', request: '结合调研出处与研究层真实数据撰写 tita 刹车论文' },
+        ] })} ;;
         *DOCUMENT_JSON*) case "$input" in
           *为目标的读者*) ${say(M.document, { title: '刹车试验报告', document: '试验控制初速度后测量制动距离。', sources: ['制动周报'] })} ;;
+          *主流刹车策略*) ${say(M.document, { chosen: '分段速度衰减刹车', options: [{ title: '分段速度衰减刹车', tradeoff: '刹车平稳且稳定低于 0.5 米' }, { title: '最大反向力矩', tradeoff: '容易打滑' }], reason: '多组实测数据可复核', sources: ['Tita刹车调研2026'] })} ;;
           *) ${say(M.document, { chosen: '控制初速度', options: [{ title: '控制初速度', tradeoff: '便于复现实验' }, { title: '提高力矩', tradeoff: '设备限制' }], reason: '已有测量可复核', sources: ['制动周报'] })} ;;
           esac ;;
-        *ROADMAP_JSON*) case "$input" in *制动周报*) echo "read survey handoff" >> '${log}' ;; esac
+        *ROADMAP_JSON*)
+          case "$input" in *制动周报*) echo "read survey handoff" >> '${log}' ;; esac
+          case "$input" in *Tita刹车调研2026*) echo "topic survey handoff" >> '${log}' ;; esac
           ${say(M.roadmap, ROADMAP)} ;;
         *CONCLUSION_JSON*) ${say(M.analyze, { conclusion: '刹车距离比上一轮短了，平均奖励也在涨，但还没到门槛。只跑了一个随机种子，下一轮最好换两个种子确认。',
           options: [{ title: '再加大刹车奖励', what: '把 BRAKE 再加 0.5，预计刹车距离再短 20% 左右' }, { title: '加一个侧翻惩罚', what: '防止刹车太猛翻车，刹车距离可能略变长' }], recommended: 0 })} ;;
@@ -71,13 +80,15 @@ async function main() {
   const bin = path.join(work, 'bin'); fs.mkdirSync(bin);
   const project = path.join(work, 'tita-刹车'); fs.mkdirSync(project);
   fs.writeFileSync(path.join(project, 'rewards.py'), 'BRAKE = 1.0\n');
+  const topicProject = path.join(work, 'tita-课题'); fs.mkdirSync(topicProject);
+  fs.writeFileSync(path.join(topicProject, 'rewards.py'), 'BRAKE = 1.0\n');
   const vault = path.join(work, 'vault'); fs.mkdirSync(vault);
   const userData = path.join(work, 'user-data'); fs.mkdirSync(userData);
   const log = path.join(work, 'ai.log');
   fs.writeFileSync(path.join(home, '.profile'), `export PATH='${bin}':"$PATH"\n`);
   fakeCli(bin, 'claude', log);
   fakeCli(bin, 'codex', log);
-  fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ project, projects: [project, path.join(work, '离线项目')], available: ['claude', 'codex'],
+  fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ project, projects: [project, topicProject, path.join(work, '离线项目')], available: ['claude', 'codex'],
     connected: { claude: true, codex: true }, roles: { plan: 'claude' }, notesVaults: { [project]: vault } }));
   const shots = process.env.SUPER_AGENT_E2E_SHOTS || null;
   if (shots) fs.mkdirSync(shots, { recursive: true });
@@ -228,6 +239,41 @@ async function main() {
     assert.match(fs.readFileSync(path.join(notes, '资料室', '写作层.md'), 'utf8'), /制动周报/);
     const supplements = await page.evaluate(async () => (await window.superAgent.listRequests()).filter(r => r.text === '补充制动数据的采样条件'));
     assert.equal(supplements.length, 1, 'a report to the manager became one real downstairs request');
+
+    // 7. One-click 「研究课题」 on an empty project: one sentence -> 3 floors & each floor's first request -> insert/remove floor
+    //    between research and writing -> confirm -> 1F survey conclusion automatically becomes 2F research roadmap input.
+    await doc.getByRole('button', { name: '返回项目' }).click();
+    const topicItem = page.locator('#projects-list').getByText('tita-课题');
+    if (!(await topicItem.isVisible())) { await page.locator('#left-toggle').click(); await page.waitForTimeout(400); }
+    await topicItem.click();
+    await page.locator('.fl-topic-btn').waitFor();
+    await page.locator('.fl-topic-btn').click();
+    await page.locator('.fl-topic-goal').fill('让 tita 在 1 米/秒下刹车距离小于 0.5 米，并写成论文');
+    await page.locator('.fl-topic-form button[type=submit]').click();
+    await page.locator('.fl-topic-confirm').waitFor({ timeout: 20000 });
+    assert.deepEqual(await page.locator('.fl-level').allTextContents(), ['3F', '2F', '1F']);
+    assert.equal(await page.locator('.fl-topic-confirm .fl-topic-req').count(), 3);
+    // Insert a 开发层 between 2F 研究层 and 3F 写作层, then remove it cleanly.
+    await page.locator('.fl-up').click();
+    await page.locator('.fl-template', { hasText: '造东西' }).click();
+    const betweenVal = await page.locator('.fl-pos option', { hasText: '插在 2F 研究层 和 3F 写作层 之间' }).getAttribute('value');
+    assert.ok(betweenVal, 'can choose inserting between 2F 研究层 and 3F 写作层');
+    await page.locator('.fl-pos').selectOption(betweenVal);
+    await page.locator('.fl-goal').fill('把调好的刹车接上真机遥控器');
+    await page.locator('.fl-add button[type=submit]').click();
+    await page.locator('.fl-floor.t-build').waitFor();
+    assert.deepEqual(await page.locator('.fl-level').allTextContents(), ['4F', '3F', '2F', '1F']);
+    await page.locator('.fl-floor.t-build .fl-remove').click();
+    await page.locator('.fl-floor.t-build').waitFor({ state: 'hidden' });
+    assert.deepEqual(await page.locator('.fl-level').allTextContents(), ['3F', '2F', '1F']);
+    // Confirm -> 1F survey runs, finishes, and automatically launches 2F research with 1F's conclusion in its roadmap prompt.
+    await page.locator('.fl-topic-confirm button[type=submit]', { hasText: '确认开工' }).click();
+    await page.locator('.fl-floor.t-survey.done').waitFor({ timeout: 30000 });
+    await page.locator('.fl-floor.t-research.active .fl-floor-main').click();
+    await page.locator('.message', { hasText: '按调研层结论设计 tita 刹车实验路线图' }).waitFor({ timeout: 20000 });
+    await page.locator('.message', { hasText: '按调研层结论设计 tita 刹车实验路线图' }).getByRole('button').first().click();
+    await page.locator('.rs-ask .tag', { hasText: '实验路线图' }).waitFor({ timeout: 30000 });
+    assert.ok(fs.readFileSync(log, 'utf8').includes('topic survey handoff'), '1F survey conclusion automatically became 2F research roadmap input');
     assert.deepEqual(errors, []);
     console.log('floors e2e: ok');
   } catch (error) {
