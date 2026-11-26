@@ -110,6 +110,9 @@ async function main() {
     await page.locator('.fl-floor.shell.t-build').waitFor();
     assert.deepEqual(await page.locator('.fl-level').allTextContents(), ['2F', '1F']);
     await shot('1-楼层.png');
+    // An unplugged project folder stays in the list, dimmed, without an error under it.
+    const listed = await page.evaluate(() => window.superAgent.listProjects());
+    assert.equal(listed.find(p => p.name === '离线项目').error, null);
     await page.locator('#nav-home').click();
     await page.locator('.city-preview').click();
     const city = page.getByRole('dialog', { name: '我的小区' });

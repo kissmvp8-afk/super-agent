@@ -2175,7 +2175,8 @@ function registerActions() {
   // finished or not.
   handle('projects:list', async () => Promise.all((await phoneActions.listProjects()).map(async p => ({
     folder: p.folder, name: p.name, current: p.current, brief: p.brief, items: await requestsIn(p.folder, p.items),
-    error: p.brief.unavailable ? '暂时读不到项目进度' : null,
+    // A folder that is only disconnected (an unplugged drive) is shown dimmed, not as an error.
+    error: p.brief.unavailable && !p.brief.folderMissing ? '暂时读不到项目进度' : null,
   }))));
 
   // Open a request's folder in the system's file manager: the project folder, or the app's work copy of it.
