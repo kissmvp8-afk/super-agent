@@ -169,6 +169,20 @@ class PlannerTests(unittest.TestCase):
         with self.assertRaises(OutlineError):
             local_planner.draft_prompt('x', str(self.folder), AGENTS, [], preferences='配色：蓝')
 
+    def test_dispatch_policy_from_the_app_goes_into_draft_and_revise(self):
+        lines = ['用户选了「均衡」：杂活用便宜的模型写', '便宜的干、贵的审：review 一律用质量高的模型']
+        prompt = local_planner.draft_prompt('做一个记账小工具', str(self.folder), AGENTS, CANDIDATES, policy=lines)
+        self.assertIn('派活原则', prompt)
+        self.assertIn('- 便宜的干、贵的审', prompt)
+        self.assertLess(prompt.index('可以分配的 AI'), prompt.index('派活原则'))
+        revise = local_planner.revise_prompt('做一个记账小工具', str(self.folder), copy.deepcopy(GOOD), AGENTS, CANDIDATES, '', policy=lines)
+        self.assertIn('派活原则', revise)
+        self.assertNotIn('派活原则', local_planner.draft_prompt('x', str(self.folder), AGENTS, []))
+        with self.assertRaises(OutlineError):
+            local_planner.draft_prompt('x', str(self.folder), AGENTS, [], policy=['x'] * 11)
+        with self.assertRaises(OutlineError):
+            local_planner.draft_prompt('x', str(self.folder), AGENTS, [], policy='省钱')
+
     def test_revise_and_critique_prompts_carry_the_current_outline(self):
         edited = copy.deepcopy(GOOD)
         edited['questions'][0]['answer'] = '不用'

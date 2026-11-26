@@ -1,0 +1,291 @@
+'use strict';
+// 派活和成本: the least money for the best result, without asking the user anything (docs/desktop-costs.md).
+//
+//   * the money goes into judgement: chores (config, formatting, scripts, simple pages) are written by cheap models; planning, the
+//     final check and second opinions use the strongest. Cheap ones do, expensive ones check;
+//   * cheap first, then up: a module whose checks keep failing is taken over by a STRONGER AI (rescue order below);
+//   * two kinds of cost: a subscription's quota comes back at a set time, so one that resets soon and still has a lot left is used
+//     first (and the work rotates between subscriptions); pay-as-you-go (DeepSeek, GLM) is real money but cheap, the workhorse
+//     for chores;
+//   * the user's own scorecard: how each AI did on each kind of work HERE (passed the first check, rounds, cost) gradually replaces
+//     the public rankings in providers.js; a kind of work nobody has a record for yet gets one try-out by an AI without a record.
+//
+// The user sees only a weekly bill (spent, saved, who did best) and one dial: 省钱 / 均衡 / 质量优先, default 均衡.
+//
+// Prices are ESTIMATES: a rough API-equivalent price per minute of an agent run, from public list prices (Nov 2026), used to compare
+// models and to show "about ¥x". The app never sees the real invoice; subscriptions cost nothing extra per run, only quota.
+
+const fs = require('node:fs');
+const path = require('node:path');
+
+const MODES = Object.freeze(['save', 'balanced', 'quality']);
+const MODE_WORDS = Object.freeze({ save: '省钱', balanced: '均衡', quality: '质量优先' });
+const DEFAULT_MODE = 'balanced';
+
+const BILLING = Object.freeze({
+  claude: 'subscription', codex: 'subscription', antigravity: 'subscription', kimi: 'subscription', grok: 'subscription',
+  deepseek: 'metered', glm: 'metered',
+});
+
+// tier: 1 cheap, 2 middle, 3 strong. rate: about how many yuan one minute of an agent run would cost at API prices.
+const PRICES = Object.freeze({
+  claude: { sonnet: { tier: 2, rate: 1.0 }, opus: { tier: 3, rate: 2.5 }, null: { tier: 2, rate: 1.0 } },
+  codex: { null: { tier: 3, rate: 1.5 } },
+  antigravity: { 'gemini-4-neon-high': { tier: 2, rate: 0.8 }, 'gemini-4-neon-xhigh': { tier: 3, rate: 1.6 }, null: { tier: 2, rate: 0.8 } },
+  kimi: { null: { tier: 2, rate: 0.3 } },
+  grok: { null: { tier: 2, rate: 0.8 } },
+  deepseek: { 'deepseek/deepseek-v4-flash': { tier: 1, rate: 0.05 }, 'deepseek/deepseek-v4-pro': { tier: 2, rate: 0.2 }, null: { tier: 2, rate: 0.2 } },
+  glm: { 'zhipuai/glm-5.3-flash': { tier: 1, rate: 0.03 }, 'zhipuai/glm-5.3': { tier: 2, rate: 0.15 }, null: { tier: 2, rate: 0.15 } },
+});
+const UNKNOWN_PRICE = Object.freeze({ tier: 2, rate: 1.0 });
+const TOP_RATE = 2.5;   // the most expensive model above: "saved" compares with running everything on it
+
+function priceOf(provider, model) {
+  const table = PRICES[provider];
+  if (!table) return UNKNOWN_PRICE;
+  return table[model === undefined || model === null ? 'null' : model] || table.null || UNKNOWN_PRICE;
+}
+const tierOf = (provider, model) => priceOf(provider, model).tier;
+const rateOf = (provider, model) => priceOf(provider, model).rate;
+const billingOf = provider => BILLING[provider] || 'subscription';
+
+// ---- kinds of work ---------------------------------------------------------------------------------------------------------------
+// What a module is, from its name and what it does, by plain keywords (the outline is written in Chinese, sometimes with English).
+const KINDS = Object.freeze([
+  { id: 'ui', name: '界面', words: /界面|页面|前端|样式|布局|按钮|弹窗|网页|组件|动画|图表|\bui\b|css|html|react|vue|frontend|screen|page/i },
+  { id: 'test', name: '测试', words: /测试|单测|用例|断言|\btests?\b|e2e|spec/i },
+  { id: 'data', name: '数据', words: /数据库|数据表|存储|导入|导出|统计|报表|爬|采集|清洗|迁移|\bsql\b|csv|excel|database|schema|etl/i },
+  { id: 'docs', name: '文档', words: /文档|说明|教程|readme|注释|手册|docs?\b/i },
+  { id: 'chore', name: '杂活', words: /配置|格式|整理|脚本|打包|部署|安装|日志|重命名|config|lint|format|script|build|deploy|ci\b/i },
+  { id: 'logic', name: '功能逻辑', words: /./ },
+]);
+const KIND_NAME = Object.fromEntries(KINDS.map(k => [k.id, k.name]));
+
+function classify(name, what = '') {
+  const text = String(name || '') + ' ' + String(what || '');
+  // the name says most about the module; what it does decides only when the name says nothing
+  for (const source of [String(name || ''), text]) {
+    const found = KINDS.find(k => k.id !== 'logic' && k.words.test(source));
+    if (found) return found.id;
+  }
+  return 'logic';
+}
+
+// ---- the scorecard ------------------------------------------------------------------------------------------------------------
+const KEEP_DAYS = 90;
+const MAX_SAMPLES = 3000;
+const DAY = 24 * 3600 * 1000;
+const WRITE_KINDS = new Set(['write', 'do']);     // 'do' / 'check': the step names of the templates (做/查)
+const CHECK_KINDS = new Set(['review', 'check']);
+
+// One finished module as a sample: who wrote it (the AI it was dispatched to), what kind of work, whether its first check passed,
+// how many rounds it took, whether another AI had to take it over, and the estimated cost of every step. null when it is not done.
+function sampleOf(request, m, now = Date.now()) {
+  if (!m || !Array.isArray(m.steps) || !['accepting', 'done'].includes(m.state)) return null;
+  const writer = m.dispatch && m.dispatch.write;
+  if (!writer || typeof writer.provider !== 'string') return null;
+  const checks = m.steps.filter(s => CHECK_KINDS.has(s.kind) && !s.extra && ['ok', 'changes'].includes(s.outcome));
+  const writes = m.steps.filter(s => WRITE_KINDS.has(s.kind));
+  let minutes = 0;
+  let cost = 0;
+  for (const s of m.steps) {
+    if (typeof s.started_at !== 'number' || typeof s.finished_at !== 'number') continue;
+    const min = Math.max(0, s.finished_at - s.started_at) / 60;
+    minutes += min;
+    cost += min * rateOf(s.provider, s.model);
+  }
+  const rescued = Boolean(m.rescuer) || Number(m.rescues) > 0;
+  return {
+    id: String(request) + ':' + m.index, at: now, provider: writer.provider, model: writer.model === undefined ? null : writer.model,
+    kind: classify(m.name, m.what), level: m.level === 'hard' ? 'hard' : 'normal',
+    firstPass: !rescued && checks.length > 0 && checks[0].outcome === 'ok',
+    rounds: Math.max(1, Number(m.round) || writes.length || 1), rescued,
+    minutes: Math.round(minutes * 10) / 10, cost: Math.round(cost * 100) / 100,
+  };
+}
+
+class Scorecard {
+  constructor(file, { now = () => Date.now() } = {}) {
+    this.file = file;
+    this.now = now;
+    this.samples = loadSamples(file);
+  }
+
+  // A module counts once: a later sample for the same module (a tweak, another round) replaces the earlier one.
+  record(sample) {
+    if (!sample || typeof sample.id !== 'string' || typeof sample.provider !== 'string') return;
+    const oldest = this.now() - KEEP_DAYS * DAY;
+    this.samples = this.samples.filter(s => s.id !== sample.id && s.at >= oldest);
+    this.samples.push(sample);
+    if (this.samples.length > MAX_SAMPLES) this.samples = this.samples.slice(-MAX_SAMPLES);
+    try {
+      fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
+      fs.writeFileSync(this.file + '.new', JSON.stringify(this.samples), { mode: 0o600 });
+      fs.renameSync(this.file + '.new', this.file);
+    } catch { /* the scorecard is a help; it never stops the work */ }
+  }
+
+  // {n, firstPass (0..1), rounds (average), cost (average)} of one AI on one kind of work (any kind when kind is null); since: ms.
+  stats(provider, kind = null, since = 0) {
+    const list = this.samples.filter(s => s.provider === provider && (!kind || s.kind === kind) && s.at >= since);
+    if (!list.length) return { n: 0, firstPass: null, rounds: null, cost: null };
+    const sum = key => list.reduce((a, s) => a + (Number(s[key]) || 0), 0);
+    return { n: list.length, firstPass: list.filter(s => s.firstPass).length / list.length, rounds: sum('rounds') / list.length,
+      cost: sum('cost') / list.length };
+  }
+
+  kindsOf(provider) { return [...new Set(this.samples.filter(s => s.provider === provider).map(s => s.kind))]; }
+
+  // The kinds of work the connected AIs have too few records on to judge (fewer than MIN_SAMPLES modules between them): worth an
+  // occasional try-out. Nothing to try out with a single AI.
+  untried(providerIds) {
+    if (providerIds.length < 2) return [];
+    return KINDS.map(k => k.id).filter(kind => providerIds.reduce((n, id) => n + this.stats(id, kind).n, 0) < MIN_SAMPLES);
+  }
+
+  // One short line for the planning AI: how this AI did here, by kind (only kinds with at least MIN_SAMPLES).
+  line(provider) {
+    const parts = this.kindsOf(provider).map(kind => ({ kind, ...this.stats(provider, kind) })).filter(s => s.n >= MIN_SAMPLES)
+      .sort((a, b) => b.n - a.n).slice(0, 3)
+      .map(s => KIND_NAME[s.kind] + ' ' + s.n + ' 个，一次过审 ' + Math.round(s.firstPass * 100) + '%，平均 ' + s.rounds.toFixed(1) + ' 轮');
+    return parts.length ? '在你这里的成绩：' + parts.join('；') + '。' : '';
+  }
+}
+const MIN_SAMPLES = 3;
+
+function loadSamples(file) {
+  try {
+    const value = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return Array.isArray(value) ? value.filter(s => s && typeof s.id === 'string' && typeof s.provider === 'string' && typeof s.at === 'number') : [];
+  } catch { return []; }
+}
+
+// ---- quota: what is left of a subscription, and how soon it comes back -----------------------------------------------------------
+// {left (percent), hours (until it resets; null when unknown), label} of the tightest window of a reading (quota.js); null when none.
+function quotaOf(reading, now = Date.now()) {
+  if (!reading || reading.status !== 'ok' || !Array.isArray(reading.windows) || !reading.windows.length) return null;
+  const worst = reading.windows.reduce((a, w) => (w.usedPercent > a.usedPercent ? w : a));
+  return { left: 100 - worst.usedPercent, hours: worst.resetsAt ? Math.max(0, (worst.resetsAt - now) / 3600000) : null, label: worst.label };
+}
+
+// How much using this AI now is worth, from its quota alone: a subscription with a lot left that resets soon is "use it or lose it"
+// (positive); one nearly used up is to be spared (negative); pay-as-you-go and unknown quota are neutral (0).
+function quotaUrgency(q) {
+  if (!q) return 0;
+  if (q.left < 15) return -2;
+  if (q.left < 50) return -1;
+  if (q.hours !== null && q.hours <= 24 && q.left >= 50) return 1;
+  return 0;
+}
+
+// ---- ordering AIs -------------------------------------------------------------------------------------------------------------
+// The prior: how high the public ranking puts this AI for writing (providers.RANKING.write), 0 (last) .. 1 (first).
+function prior(provider, ranking) {
+  const at = ranking.indexOf(provider);
+  return at < 0 ? 0 : 1 - at / Math.max(1, ranking.length - 1);
+}
+
+// How good an AI is at writing, 0..1: the public ranking at first, the user's own first-pass rate more and more with every sample.
+function quality(provider, model, { ranking = [], scorecard = null, kind = null } = {}) {
+  const base = 0.6 * prior(provider, ranking) + 0.4 * (tierOf(provider, model) - 1) / 2;
+  const own = scorecard ? scorecard.stats(provider, kind) : { n: 0 };
+  if (!own.n) return base;
+  const weight = own.n / (own.n + MIN_SAMPLES);
+  return (1 - weight) * base + weight * own.firstPass;
+}
+
+// 出错先自救, cheap first then up: the AIs that may take a module over, in the order to try them. Every one is offered with its strong
+// model, so taking over is always a step up. 质量优先 and 均衡 try the best first (均衡 prefers a subscription that resets soon among
+// near equals); 省钱 the cheapest of them first.
+function orderHelpers(helpers, { mode = DEFAULT_MODE, ranking = [], scorecard = null, quotas = {} } = {}) {
+  const scored = helpers.map((h, i) => {
+    const q = quality(h.provider, h.model, { ranking, scorecard });
+    const urgency = quotaUrgency(quotas[h.provider]);
+    const rate = billingOf(h.provider) === 'metered' ? rateOf(h.provider, h.model) : rateOf(h.provider, h.model) * 0.3 + urgency * -0.2;
+    return { h, i, q, urgency, rate };
+  });
+  const key = mode === 'save' ? s => s.rate - s.q * 0.5 : mode === 'quality' ? s => -s.q : s => -(s.q + 0.08 * s.urgency);
+  return scored.sort((a, b) => key(a) - key(b) || a.i - b.i).map(s => s.h);
+}
+
+// 小改动快车道: which preset level writes and which checks, by the dial. Cheap ones do, expensive ones check.
+function fastLevels(mode = DEFAULT_MODE) {
+  if (mode === 'save') return { write: 'normal', review: 'normal' };
+  if (mode === 'quality') return { write: 'hard', review: 'hard' };
+  return { write: 'normal', review: 'hard' };
+}
+
+// What the planning AI is told about an AI's cost (appended to its strengths): how it is paid for and, for a subscription, what is left.
+function costNote(provider, q) {
+  if (billingOf(provider) === 'metered') return '费用：按量付费，便宜，适合多干杂活。';
+  if (!q) return '费用：订阅制（额度用完要等重置）。';
+  const back = q.hours === null ? '' : q.hours < 1 ? '，不到 1 小时后重置' : q.hours < 48 ? '，约 ' + Math.round(q.hours) + ' 小时后重置'
+    : '，约 ' + Math.round(q.hours / 24) + ' 天后重置';
+  const advice = quotaUrgency(q) > 0 ? '，快重置了，优先多用' : quotaUrgency(q) < 0 ? '，少派一些' : '';
+  return '费用：订阅制，额度剩 ' + Math.round(q.left) + '%' + back + advice + '。';
+}
+
+// The planning AI's rules for handing modules out, by the dial; untried: kinds of work worth one try-out (Scorecard.untried).
+function policy(mode = DEFAULT_MODE, { untried = [], metered = false } = {}) {
+  const lines = [];
+  if (mode === 'save') {
+    lines.push('用户选了「省钱」：能用便宜的模型就用便宜的，按量付费的便宜模型优先写代码；只有容易出错、需要仔细设计的模块才用质量高的模型。');
+    lines.push('检查（review）用质量中等以上的模型，不必用最贵的。');
+  } else if (mode === 'quality') {
+    lines.push('用户选了「质量优先」：写代码和检查都用质量高的模型，花费不是首要考虑。');
+  } else {
+    lines.push('用户选了「均衡」：钱花在判断上。杂活（改配置、整理格式、写脚本、照常见做法就能做的简单页面）用便宜的模型写；难的、容易出错的模块用质量高的模型写。');
+    lines.push('便宜的干、贵的审：review 一律用质量高的模型，即使写的是便宜模型。');
+  }
+  lines.push('订阅制的 AI 额度会定时重置：快重置、还剩很多的优先多派；额度快用完的少派。几家订阅轮着用，不要都压在一家。');
+  if (metered && mode !== 'quality') lines.push('按量付费的 AI（DeepSeek、智谱）便宜，适合当主力干杂活。');
+  lines.push('标了「在你这里的成绩」的，以这个成绩为准，比公开排名更可信。');
+  if (untried.length) {
+    lines.push('这几类活还缺成绩：' + untried.map(k => KIND_NAME[k] || k).join('、') + '。这次大纲里可以挑其中一个不难的模块，交给一家还没做过这类活的 AI 写'
+      + '（仍由质量高的模型检查），用来积累成绩；最多一个模块。');
+  }
+  return lines;
+}
+
+// ---- the weekly bill --------------------------------------------------------------------------------------------------------------
+// From the runs the app counted (usage.js) and the scorecard, the last 7 days: what pay-as-you-go cost (about), how many runs went on
+// subscriptions, what it would have cost on the most expensive model throughout (saved), and who did best (first-pass rate, >= 2 samples).
+function weeklyBill(runs, scorecard, { now = Date.now(), names = {} } = {}) {
+  const since = now - 7 * DAY;
+  const week = (runs || []).filter(r => r && r.at >= since);
+  let metered = 0;
+  let equivalent = 0;
+  let baseline = 0;
+  const subs = {};
+  for (const r of week) {
+    const min = (Number(r.ms) || 0) / 60000;
+    const cost = min * rateOf(r.provider, r.model);
+    equivalent += cost;
+    baseline += min * TOP_RATE;
+    if (billingOf(r.provider) === 'metered') {
+      metered += cost;
+    } else {
+      const s = subs[r.provider] || (subs[r.provider] = { runs: 0, minutes: 0 });
+      s.runs += 1;
+      s.minutes += min;
+    }
+  }
+  let best = null;
+  if (scorecard) {
+    for (const id of new Set(scorecard.samples.filter(s => s.at >= since).map(s => s.provider))) {
+      const s = scorecard.stats(id, null, since);
+      if (s.n < 2) continue;
+      if (!best || s.firstPass > best.firstPass || (s.firstPass === best.firstPass && s.n > best.n)) best = { provider: id, ...s };
+    }
+  }
+  const round = n => Math.round(n * 100) / 100;
+  return {
+    runs: week.length, spent: round(metered), equivalent: round(equivalent), saved: round(Math.max(0, baseline - equivalent)),
+    subscriptions: Object.entries(subs).map(([provider, s]) => ({ provider, name: names[provider] || provider, runs: s.runs, minutes: Math.round(s.minutes) })),
+    best: best && { provider: best.provider, name: names[best.provider] || best.provider, modules: best.n,
+      firstPass: Math.round(best.firstPass * 100), rounds: Math.round(best.rounds * 10) / 10 },
+  };
+}
+
+module.exports = { MODES, MODE_WORDS, DEFAULT_MODE, BILLING, PRICES, KINDS, KIND_NAME, TOP_RATE, MIN_SAMPLES, priceOf, tierOf, rateOf, billingOf,
+  classify, sampleOf, Scorecard, quotaOf, quotaUrgency, quality, orderHelpers, fastLevels, costNote, policy, weeklyBill };
