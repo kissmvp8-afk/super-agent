@@ -14,6 +14,7 @@ const RENAMED = Object.freeze({ gemini: 'antigravity' });
 const renamed = id => (typeof id === 'string' && Object.prototype.hasOwnProperty.call(RENAMED, id) ? RENAMED[id] : id);
 const ROLE_IDS = ['plan', 'write', 'review', 'ui'];
 const HANDS_OFF = ['watch', 'easy', 'full'];
+const DISPATCH_MODES = ['save', 'balanced', 'quality'];   // 派活旋钮 (costs.js): 省钱 / 均衡 / 质量优先
 const CUSTOM_ROLE_ID = /^r-[0-9a-f]{16}$/;
 const MAX_RECENT = 30;
 class Settings {
@@ -111,6 +112,15 @@ class Settings {
 
   setAutopilot(yes) { this.setHandsOff(yes === true ? 'easy' : 'watch'); }
 
+  // 派活旋钮: how modules are handed out by cost (costs.js); 均衡 until the user turns it
+  get dispatchMode() { return DISPATCH_MODES.includes(this.value.dispatchMode) ? this.value.dispatchMode : 'balanced'; }
+
+  setDispatchMode(mode) {
+    if (!DISPATCH_MODES.includes(mode)) throw new Error('refused');
+    this.value.dispatchMode = mode;
+    this._save();
+  }
+
   // 同步到 Obsidian: the folder (the user's vault) a project's maintenance notes are kept in, picked once (obsidian.js); null: off.
   notesVault(folder) { return Object.prototype.hasOwnProperty.call(this.value.notesVaults, folder) ? this.value.notesVaults[folder] : null; }
 
@@ -167,7 +177,8 @@ function load(file) {
     if (path.isAbsolute(f) && typeof v === 'string' && path.isAbsolute(v)) notesVaults[f] = v;
   }
   return { project, available, connected, roles, planRole, critics, projects, phonePort, remote: raw.remote === true, handsOff, notesVaults,
-    ...(typeof raw.githubRepo === 'boolean' ? { githubRepo: raw.githubRepo } : {}) };
+    ...(typeof raw.githubRepo === 'boolean' ? { githubRepo: raw.githubRepo } : {}),
+    ...(DISPATCH_MODES.includes(raw.dispatchMode) ? { dispatchMode: raw.dispatchMode } : {}) };
 }
 
-module.exports = { Settings, ROLE_IDS, HANDS_OFF };
+module.exports = { Settings, ROLE_IDS, HANDS_OFF, DISPATCH_MODES };

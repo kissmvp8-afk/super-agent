@@ -81,6 +81,7 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
     module === null || module === undefined ? null : (module | 0)),
   setDeferPerson: (request, enabled, promote = true) => ipcRenderer.invoke('work:defer-person', String(request), enabled === true, promote !== false),
   setHandsOff: level => ipcRenderer.invoke('settings:hands-off', String(level)),
+  setDispatchMode: mode => ipcRenderer.invoke('settings:dispatch-mode', String(mode)),
   retryModule: (request, module, note, handoff) => ipcRenderer.invoke('work:retry', String(request), module | 0, String(note || ''), job(handoff)),
   sendModuleMessage: (request, module, text, replyTo) => ipcRenderer.invoke('work:message', String(request),
     module === null || module === undefined ? null : (module | 0), String(text),

@@ -16,7 +16,7 @@ Methods (all of them record or read; none runs an AI, claims, sends or writes a 
     team.prompt    {text}                                  -> the prompt for the planning AI to split the user's own agent prompts
     team.parse     {output}                                -> its answer as role drafts (plan / write / review / act / check)
     outline.state  {folder, request}                      -> latest outline version, version count, second opinion, approval
-    outline.prompt {folder, request, kind, agents, candidates[, roles, plan_role, note, area, preferences]} -> the prompt for the planning AI (kind:
+    outline.prompt {folder, request, kind, agents, candidates[, roles, plan_role, note, area, preferences, policy]} -> the prompt for the planning AI (kind:
                                                      draft, revise, critique, refine: one area of a big project designed in
                                                      more detail by the AI that writes it); agents: the AIs it may hand modules to; candidates:
                                                      modules to reuse; roles: the user's roles it may give modules; plan_role: the
@@ -144,7 +144,7 @@ def _outline(channel, method, params):
                 agents, candidates = local_planner.context(params.get('agents'), params.get('candidates'))
                 return {'prompt': local_planner.draft_prompt(request['text'], folder, agents, candidates, _offered(params),
                                                              local_planner.planning_role(params.get('plan_role')),
-                                                             params.get('preferences'))}
+                                                             params.get('preferences'), params.get('policy'))}
             latest = ledger.version(request['id'])
             if latest is None:
                 raise OutlineError('还没有大纲')
@@ -156,7 +156,7 @@ def _outline(channel, method, params):
                 return {'prompt': local_planner.revise_prompt(request['text'], folder, latest['outline'], agents, candidates, note,
                                                               _offered(params, latest['outline']),
                                                               local_planner.planning_role(params.get('plan_role')),
-                                                              params.get('preferences')),
+                                                              params.get('preferences'), params.get('policy')),
                         'version': latest['version']}
             if kind == 'critique':
                 return {'prompt': local_planner.critique_prompt(request['text'], latest['outline']), 'version': latest['version']}

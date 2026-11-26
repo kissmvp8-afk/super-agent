@@ -32,6 +32,7 @@ const share = require('./share');
 const { GitHub } = require('./github');
 const { Usage, QUOTA, IN_SESSION } = require('./usage');
 const quota = require('./quota');
+const costs = require('./costs');
 const modelInfo = require('./model-info');
 const { PermitStore, KINDS: PERMIT_KINDS, LEARNABLE: PERMIT_LEARNABLE } = require('./permits');
 const { PhoneLink, askAssistant, foundProject } = require('./phone');
@@ -98,6 +99,7 @@ let closeNow = false;
 const liveQuota = new Map();    // provider → {at, result, pending}: the vendor's quota as last read (quota.js)
 const LIVE_QUOTA_TTL_MS = 5 * 60 * 1000;
 let usage = null;               // how much the app has used each AI (usage.js)
+let scorecard = null;           // how each AI did on each kind of work here (costs.js)
 let localLibrary = null;        // your module library, on this computer only (library.js)
 let catalog = null;             // the public module library, downloaded from GitHub and checked (library.js)
 let habitStore = null;        // the team's rules, grown from what the user keeps asking for (habits.js)
@@ -149,8 +151,38 @@ function quotaLow(id) {
 function rescueHelpers() {
   if (!settings) return [];
   const held = new Set(throttledProviders());
-  return providers.RANKING.write.filter(id => settings.available.includes(id) && ready(id) && !held.has(id))
+  const list = providers.RANKING.write.filter(id => settings.available.includes(id) && ready(id) && !held.has(id))
     .map(id => ({ provider: id, model: providers.modelFor(id, 'hard') }));
+  return costs.orderHelpers(list, { mode: settings.dispatchMode, ranking: providers.RANKING.write, scorecard, quotas: quotaNow() });
+}
+
+// 派活和成本 (costs.js): the tightest window of each subscription, from the last reading (no new reading is started here).
+function quotaNow() {
+  const out = {};
+  for (const id of quota.LIVE) {
+    const cached = liveQuota.get(id);
+    const q = cached && costs.quotaOf(cached.result);
+    if (q) out[id] = q;
+  }
+  return out;
+}
+
+// What the planning AI reads about an AI besides its strengths: how it is paid for, what is left, how it did here.
+function costWords(id) {
+  return costs.costNote(id, quotaNow()[id] || null) + (scorecard ? scorecard.line(id) : '');
+}
+
+// The rules for handing out modules by cost, for the planning AI (the dial, try-outs of kinds of work with too few records).
+function dispatchPolicy() {
+  const ids = agents().map(a => a.id);
+  return costs.policy(settings.dispatchMode, { untried: scorecard ? scorecard.untried(ids) : [],
+    metered: ids.some(id => costs.billingOf(id) === 'metered') });
+}
+
+// 每周账单: what the last 7 days cost (about), what that saved, who did best.
+function weeklyBill() {
+  const names = Object.fromEntries(providers.PROVIDERS.map(p => [p.id, p.name]));
+  return costs.weeklyBill(usage ? usage.runs : [], scorecard, { names });
 }
 
 // 花了多少: the quota readings when a request's work first started (kept on this computer; compared with the readings at the end).
@@ -288,6 +320,8 @@ function appState() {
     keychain: secrets.available(),
     working: worker ? worker.current() : [],
     usage: usage ? usage.summary() : {},
+    dispatchMode: settings.dispatchMode,
+    bill: weeklyBill(),
     customRoles: roleStore ? roleStore.list() : [],
     planRole: planningRole() ? settings.planRole : null,
     critics: settings.critics.filter(id => ready(id)),
@@ -348,7 +382,7 @@ function agents() {
         }
       }
     }
-    return { id: p.id, name: p.name, strengths: providers.strengths(p.id), models };
+    return { id: p.id, name: p.name, strengths: (providers.strengths(p.id) + costWords(p.id)).slice(0, 300), models };
   });
 }
 
@@ -884,7 +918,7 @@ function registerActions() {
         lists.candidates = await candidatesFor(item.text).catch(() => []);
       }
       const ask = await backendCall('outline.prompt', { request, kind, note: typeof note === 'string' ? note : '', plan_role: planRole, ...lists,
-        ...(preferences.length ? { preferences } : {}) });
+        ...(preferences.length ? { preferences } : {}), ...(kind === 'draft' || kind === 'revise' ? { policy: dispatchPolicy() } : {}) });
       if (controller.signal.aborted) throw new Error('已取消');
       let usedId = id;
       let result;
@@ -933,8 +967,9 @@ function registerActions() {
       || providers.RANKING.review.map(pick).find(a => a && a.id !== writerAgent.id)
       || list.find(a => a.id !== writerAgent.id);
     if (!reviewerAgent) throw new Error('小改动也要由另一家 AI 检查，请在“AI 助手”里再连一家');
-    const writeJob = { provider: writerAgent.id, model: providers.modelFor(writerAgent.id, 'normal') };
-    const reviewJob = { provider: reviewerAgent.id, model: providers.modelFor(reviewerAgent.id, 'normal') };
+    const levels = costs.fastLevels(settings.dispatchMode);   // cheap ones do, expensive ones check (均衡)
+    const writeJob = { provider: writerAgent.id, model: providers.modelFor(writerAgent.id, levels.write) };
+    const reviewJob = { provider: reviewerAgent.id, model: providers.modelFor(reviewerAgent.id, levels.review) };
     await backendCall('outline.fast', { request, agents: list, write: writeJob, review: reviewJob, rules: [...habitStore.rules] });
     return approveWith(request, async ({ folder, message, detail, covering }) => {
       if (covering) return covering;
@@ -1360,6 +1395,13 @@ function registerActions() {
     }
     return state;
   }
+
+  // 派活旋钮: 省钱 / 均衡 / 质量优先 (costs.js)
+  handle('settings:dispatch-mode', async mode => {
+    if (!costs.MODES.includes(mode)) throw new Error('refused');
+    settings.setDispatchMode(mode);
+    return appState();
+  });
 
   handle('settings:hands-off', async level => {
     if (!HANDS_OFF.includes(level)) throw new Error('refused');
@@ -2760,6 +2802,7 @@ app.whenReady().then(() => {
     return requireBackend().request(method, { folder: project.folder, ...params });
   };
   usage = new Usage(path.join(app.getPath('userData'), 'usage.json'));
+  scorecard = new costs.Scorecard(path.join(app.getPath('userData'), 'scorecard.json'));
   localLibrary = new library.LocalLibrary(path.join(app.getPath('userData'), 'modules'));
   roleStore = new customRoles.RoleStore(path.join(app.getPath('userData'), 'custom-roles.json'));
   habitStore = new habits.HabitStore(path.join(app.getPath('userData'), 'habits.json'));
@@ -2831,10 +2874,12 @@ app.whenReady().then(() => {
     },
     maxParallelFor: folder => (projectStore ? projectStore.get(folder).pacing.maxParallel : null),
     onModuleVerified: async ({ request, folder, module: idx }) => {
-      if (!folder || !memory) return;
+      if (!folder) return;
       const st = await requireBackend().request('work.state', { folder, request }).catch(() => null);
       const m = st && st.modules && st.modules[idx];
       if (!m || !m.steps || !['accepting', 'done'].includes(m.state)) return;
+      if (scorecard) scorecard.record(costs.sampleOf(request, m));   // 成绩单: who wrote it, how it went
+      if (!memory) return;
       const firstLine = text => String(text || '').split(/\r?\n/).map(l => l.trim()).find(l => l && !/^自动体检未通过/.test(l)) || '';
       const seen = new Map();
       for (const s of m.steps) {

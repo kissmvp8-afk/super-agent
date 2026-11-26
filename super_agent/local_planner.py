@@ -264,19 +264,37 @@ def preferences_section(value):
             '以需求为准；和这次的需求无关的就不用管：\n' + '\n'.join('- ' + v for v in lines))
 
 
-def draft_prompt(request_text, folder, agents, candidates, offered=(), plan_role=None, preferences=None):
+MAX_POLICY, POLICY_TEXT = 10, 300
+
+
+def policy_section(value):
+    """派活原则: how the app wants modules handed out by cost (desktop/src/costs.js policy: the user's dial, quota, try-outs), as short
+    lines; applies to dispatch only, and the roles that fix an AI still win."""
+    if value is None:
+        return None
+    if type(value) is not list or len(value) > MAX_POLICY:
+        raise OutlineError('列表里有一项格式不对')
+    lines = [_short(v, POLICY_TEXT) for v in value]
+    if not lines:
+        return None
+    return '派活原则（关于 dispatch 选哪家、哪个模型；角色固定了由谁做的照角色）：\n' + '\n'.join('- ' + v for v in lines)
+
+
+def draft_prompt(request_text, folder, agents, candidates, offered=(), plan_role=None, preferences=None, policy=None):
     return '\n\n'.join(filter(None, [
         '你是一个软件项目的规划助手。请把用户的需求拆成模块，写出一份大纲，给每个模块分配由哪个 AI、哪个模型来做，让用户确认后再开工。',
         '用户的需求：\n<<<需求\n%s\n需求>>>' % request_text.strip(),
         _files_section(folder),
         _context_section(agents, candidates, offered),
+        policy_section(policy),
         preferences_section(preferences),
         plan_role and _role_text(plan_role, '这次规划'),
         RULES,
         _ending(OUTLINE_START, OUTLINE_END)]))
 
 
-def revise_prompt(request_text, folder, outline, agents, candidates, note='', offered=(), plan_role=None, preferences=None):
+def revise_prompt(request_text, folder, outline, agents, candidates, note='', offered=(), plan_role=None, preferences=None,
+                  policy=None):
     current = validate(outline)
     current.pop('roles', None)   # the roles are offered below; the AI refers to them by id only
     return '\n\n'.join(filter(None, [
@@ -288,6 +306,7 @@ def revise_prompt(request_text, folder, outline, agents, candidates, note='', of
         ('用户补充的话：\n%s' % note.strip()) if note and note.strip() else '用户没有补充别的话。',
         _files_section(folder),
         _context_section(agents, candidates, offered),
+        policy_section(policy),
         preferences_section(preferences),
         plan_role and _role_text(plan_role, '这次整理'),
         RULES,

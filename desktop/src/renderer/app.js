@@ -12,6 +12,7 @@
     composer: $('composer'), rings: $('quota-rings'), input: $('input'), send: $('send'), error: $('error'),
     choices: $('provider-choices'), saveChoices: $('providers-save'), summary: $('choices-summary'), summaryText: $('choices-text'),
     editChoices: $('choices-edit'), editor: $('choices-editor'), connectStep: $('connect-step'), rolesStep: $('roles-step'),
+    costStep: $('cost-step'), dial: $('dispatch-dial'), dialWords: $('dispatch-words'), bill: $('weekly-bill'),
     npmMissing: $('npm-missing'), updateAll: $('update-all'), list: $('helper-list'), roleList: $('role-list'),
     box: $('terminal-box'), tip: $('terminal-tip'), progress: $('terminal-progress'), bar: $('terminal-bar'), screen: $('terminal'), done: $('terminal-done'), closeTerminal: $('terminal-close'),
     outline: $('outline'), outlineBack: $('outline-back'), outlineMeta: $('outline-meta'), outlineRequest: $('outline-request'),
@@ -1234,10 +1235,57 @@
     }));
   }
 
+  // ---- 派活: one dial (省钱 / 均衡 / 质量优先) and the weekly bill (costs.js in the main process) ------------------------------------
+  const DIAL = [
+    { id: 'save', name: '省钱', words: '能用便宜的就用便宜的，检查也不用最贵的。' },
+    { id: 'balanced', name: '均衡', words: '杂活给便宜的 AI，难的和所有检查给最强的；检查不过就换更强的接手。' },
+    { id: 'quality', name: '质量优先', words: '写和查都用最强的，不太在意花费。' },
+  ];
+  const yuan = n => (n >= 100 ? Math.round(n) : n >= 10 ? n.toFixed(1) : n.toFixed(2));
+  function renderCost() {
+    show(ui.costStep, chosen().length > 0);
+    if (!ui.dial) return;
+    const mode = state.dispatchMode || 'balanced';
+    ui.dial.replaceChildren(...DIAL.map(d => {
+      const b = button(d.name, 'dial-option' + (d.id === mode ? ' on' : ''), async () => {
+        if (d.id === mode) return;
+        state = await api.setDispatchMode(d.id);
+        renderCost();
+      });
+      b.setAttribute('role', 'radio');
+      b.setAttribute('aria-checked', String(d.id === mode));
+      return b;
+    }));
+    ui.dialWords.textContent = (DIAL.find(d => d.id === mode) || DIAL[1]).words;
+    const bill = state.bill;
+    if (!bill || !bill.runs) {
+      ui.bill.replaceChildren(el('div', 'bill-empty muted', '这周还没有派过活。做完一些之后，这里会写花了多少、省了多少、谁表现最好。'));
+      return;
+    }
+    const rows = [el('div', 'bill-head', '这周')];
+    const money = el('div', 'bill-row');
+    money.append(el('span', 'bill-label', '花了'), el('span', 'bill-value', bill.spent > 0 ? '约 ¥' + yuan(bill.spent) : '¥0'),
+      el('span', 'bill-note', bill.subscriptions.length ? '另用了订阅额度：' + bill.subscriptions.map(s => s.name + ' ' + s.runs + ' 次').join('、') : '按量付费的部分'));
+    rows.push(money);
+    if (bill.saved > 0) {
+      const saved = el('div', 'bill-row');
+      saved.append(el('span', 'bill-label', '省了'), el('span', 'bill-value ok', '约 ¥' + yuan(bill.saved)), el('span', 'bill-note', '比全部交给最贵的模型'));
+      rows.push(saved);
+    }
+    if (bill.best) {
+      const best = el('div', 'bill-row');
+      best.append(el('span', 'bill-label', '最好'), el('span', 'bill-value', bill.best.name),
+        el('span', 'bill-note', bill.best.modules + ' 个模块，' + bill.best.firstPass + '% 一次过审'));
+      rows.push(best);
+    }
+    ui.bill.replaceChildren(...rows);
+  }
+
   function renderAll() {
     renderHeader();
     renderChoices();
     renderHelpers();
+    renderCost();
     renderRoles();
     renderCustomRoles();
     helpersDrawerSig = drawerSig();
