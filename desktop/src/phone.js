@@ -37,6 +37,7 @@ const PAIR_MINUTES = 5;
 const MAX_BODY = 16 * 1024;
 const MAX_PHONES = 8;
 const MAX_STREAMS = 16;
+const MAX_SUGGESTIONS = 5;   // coordinator.js and the backend accept up to five tasks on a card
 const MAX_TEXT = 4000;
 const MAX_SEEN = 3000;
 const PUSH_DELAY = 4000;   // a change is looked at for notifications this long after it settles
@@ -665,7 +666,7 @@ class PhoneLink {
     const folderOf = async () => {
       if (b.project === undefined || b.project === null) return null;
       if (typeof b.project !== 'string' || !PROJECT_ID.test(b.project)) throw new PhoneLinkError(400, '请求格式不对');
-      const found = a.listProjects && (await a.listProjects()).find(p => projectId(p.folder) === b.project);
+      const found = a.listProjects && (await a.listProjects({ withItems: false })).find(p => projectId(p.folder) === b.project);
       if (!found) throw new PhoneLinkError(404, '这个项目在电脑上找不到了');
       return found.folder;
     };
@@ -698,11 +699,25 @@ class PhoneLink {
         if (!a.listMessages) return [];
         const folder = await folderOf();
         const list = await a.listMessages(folder);
-        return (list || []).filter(m => m && (m.role === 'user' || m.role === 'coordinator') && m.text).slice(-80).map(m => ({
-          id: String(m.id), role: m.role, text: String(m.text).slice(0, 2000), at: Number(m.at) || 0,
-          kind: typeof m.kind === 'string' ? m.kind.slice(0, 20) : null, request: typeof m.requestId === 'string' ? m.requestId : null,
-          choices: Array.isArray(m.suggestions) ? m.suggestions.slice(0, 8).map(x => String((x && (x.text || x.title)) || x || '').slice(0, 200)).filter(Boolean) : [],
-        }));
+        return (list || []).filter(m => m && (m.role === 'user' || m.role === 'coordinator') && m.text).slice(-80).map(m => {
+          const suggestions = Array.isArray(m.suggestions) ? m.suggestions : [];
+          const actionable = a.launchSuggestions && m.role === 'coordinator' && suggestions.length > 0 && suggestions.length <= MAX_SUGGESTIONS
+            && suggestions.every(s => s && typeof s.text === 'string' && s.text.trim());
+          return {
+            id: String(m.id), role: m.role, text: String(m.text).slice(0, 2000), at: Number(m.at) || 0,
+            kind: typeof m.kind === 'string' ? m.kind.slice(0, 20) : null, request: typeof m.requestId === 'string' ? m.requestId : null,
+            choices: suggestions.slice(0, 8).map(x => String((x && (x.text || x.title)) || x || '').slice(0, 500)).filter(Boolean),
+            ...(actionable ? { createdIndices: suggestions.flatMap((s, i) => s.launched && s.requestId ? [i] : []) } : {}),
+          };
+        });
+      }
+      case 'launch-suggestions': {
+        if (!a.launchSuggestions) throw new PhoneLinkError(404, '不支持的操作');
+        if (!b.project || typeof b.message !== 'string' || !b.message.trim() || b.message.length > 120
+          || !Array.isArray(b.indices) || !b.indices.length || b.indices.length > MAX_SUGGESTIONS
+          || b.indices.some(i => !Number.isInteger(i) || i < 0 || i >= MAX_SUGGESTIONS)) throw new PhoneLinkError(400, '请选择要创建的建议任务');
+        const folder = await folderOf();
+        return { created: await a.launchSuggestions(folder, b.message, [...new Set(b.indices)]) };
       }
       case 'assistant': {   // the first page's box: { text, project? } (project: the one picked after "放进哪个项目？")
         if (!a.listProjects) throw new PhoneLinkError(404, '不支持的操作');

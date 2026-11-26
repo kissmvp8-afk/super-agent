@@ -23,6 +23,8 @@
   let seenAt = store.get('seenAt', null);
   let open = null;                                // the request shown in the detail page
   const known = new Set(requests.map(r => r.id));
+  const uncheckedChoices = new Set();
+  const creatingChoices = new Set();
 
   // ---- talking to the computer -------------------------------------------------------------------------------------------
 
@@ -54,6 +56,7 @@
       el.classList.toggle('off', !yes);
       el.querySelector('span').textContent = yes ? '已连上电脑' : awayWords();
     }
+    $('list').querySelectorAll('[data-suggestions]').forEach(updateCreateButton);
     if (yes) sendQueued();
   }
 
@@ -202,13 +205,16 @@
 
   const isLive = id => Boolean(state && Array.isArray(state.working) && state.working.includes(id));
   function iconOf(r) {
-    if (isLive(r.id)) return 'turning';
     if (r.need) return r.need.kind === 'failed' ? 'need' : r.need.kind === 'finished' ? 'done' : 'ask';
+    if (isLive(r.id)) return 'turning';
     if (r.stage === 'finished' || r.stage === 'applied') return 'done';
     return '';
   }
   // what a request's card says: what it waits for from you first, as on the computer
-  const wordsOf = r => (isLive(r.id) ? '正在做 · ' + r.words : r.need ? r.need.words : r.words);
+  function wordsOf(r) {
+    if (r.need) return r.need.words + (isLive(r.id) ? ' · 后台仍在运行' : '');
+    return isLive(r.id) ? '正在做 · ' + r.words : r.words;
+  }
 
   // One conversation per project: oldest first, each request as what you said and the card of its own thread under it, so the
   // latest is at the bottom by the box, as in a chat. Each turn keeps its request's id (data-id), so a redraw moves nothing.
@@ -267,9 +273,62 @@
   function said(m) {
     if (m.role === 'user') return '<div class="turn" data-id="' + esc(m.id) + '"><div class="me">' + esc(m.text) + '</div></div>';
     const lines = m.text.split(/\n+/).filter(Boolean).map(l => '<p>' + esc(l) + '</p>').join('');
-    const choices = m.choices && m.choices.length ? '<ul class="said">' + m.choices.map(c => '<li>' + esc(c) + '</li>').join('') + '</ul>'
-      + '<p class="muted">要做哪几条，在电脑上点选。</p>' : '';
-    return '<div class="turn" data-id="' + esc(m.id) + '"><div class="ai">' + lines + choices + '</div></div>';
+    return '<div class="turn" data-id="' + esc(m.id) + '"><div class="ai">' + lines + suggestionChoices(m) + '</div></div>';
+  }
+
+  function suggestionChoices(m) {
+    if (!m.choices || !m.choices.length) return '';
+    if (!Array.isArray(m.createdIndices)) {
+      return '<ul class="said">' + m.choices.map(c => '<li>' + esc(c) + '</li>').join('') + '</ul><p class="muted">可在电脑上选择这些建议。</p>';
+    }
+    const card = viewing + ':' + m.id;
+    const busy = creatingChoices.has(card);
+    let selected = 0;
+    const rows = m.choices.map((text, i) => {
+      const created = m.createdIndices.includes(i);
+      const checked = !created && !uncheckedChoices.has(card + ':' + i);
+      if (checked) selected++;
+      return '<label><input type="checkbox" value="' + i + '"' + (checked ? ' checked' : '') + (created || busy ? ' disabled' : '') + '>'
+        + '<span>' + esc(text) + (created ? '<small>已创建</small>' : '') + '</span></label>';
+    });
+    const button = m.createdIndices.length < rows.length ? '<button type="button" class="primary" data-create' + (!online || busy || !selected ? ' disabled' : '')
+      + '>' + (busy ? '正在创建…' : '创建所选任务') + '</button>' : '';
+    return '<fieldset class="suggestions" data-suggestions="' + esc(m.id) + '" aria-label="建议任务">' + rows.join('') + button + '</fieldset>';
+  }
+
+  function updateCreateButton(group) {
+    const button = group.querySelector('[data-create]');
+    if (button) button.disabled = !online || !group.querySelector('input:checked:enabled');
+  }
+
+  $('list').addEventListener('change', event => {
+    const group = event.target.closest('[data-suggestions]');
+    if (!group) return;
+    const key = viewing + ':' + group.dataset.suggestions + ':' + event.target.value;
+    if (event.target.checked) uncheckedChoices.delete(key); else uncheckedChoices.add(key);
+    updateCreateButton(group);
+  });
+
+  async function createSuggestions(group) {
+    const project = viewing;
+    const message = group.dataset.suggestions;
+    const card = project + ':' + message;
+    const indices = [...group.querySelectorAll('input:checked:enabled')].map(input => Number(input.value));
+    if (!online || creatingChoices.has(card) || !indices.length) return;
+    creatingChoices.add(card);
+    drawHome();
+    try {
+      const result = await api('launch-suggestions', { project, message, indices });
+      if (viewing === project) {
+        toast(result.created ? '已创建 ' + result.created + ' 条任务' : '所选任务已创建');
+        await refresh();
+      }
+    } catch (error) {
+      if (viewing === project) toast(error.message);
+    } finally {
+      creatingChoices.delete(card);
+      if (viewing === project) drawHome();
+    }
   }
 
   // Draw only what changed: the same drawing again (most refreshes) touches nothing, so nothing moves and nothing is laid out.
@@ -648,7 +707,7 @@
     const groups = [['need', '等你处理', []], ['work', '正在做', []], ['done', '已完成', []]];
     const put = (key, html) => groups.find(g => g[0] === key)[2].push(html);
     for (const r of requests) {
-      if (r.need && !isLive(r.id)) put('need', row(r, iconOf(r), r.need.words, r.need.kind === 'failed' ? ' is-need' : ''));
+      if (r.need) put('need', row(r, iconOf(r), wordsOf(r), r.need.kind === 'failed' ? ' is-need' : ''));
       else if (r.stage === 'finished' || r.stage === 'applied') put('done', row(r, 'done', r.words, ' is-done'));
       else if (r.stage === 'working' && !isLive(r.id)) put('need', row(r, '', '停下了 · ' + r.words));
       else put('work', row(r, 'turning', isLive(r.id) ? '正在做 · ' + r.words : r.words));
@@ -1090,6 +1149,7 @@
     if (d.open) return openRequest(d.open, t);
     if (d.hands) return setHands(d.hands);
     if (t.id === 'notify') return turnOnNotify();
+    if (d.create !== undefined) return createSuggestions(t.closest('[data-suggestions]'));
     if (d.group) {
       if (shut.has(d.group)) shut.delete(d.group); else shut.add(d.group);
       t.closest('.ogroup').classList.toggle('shut', shut.has(d.group));   // only the fold moves; nothing is drawn again

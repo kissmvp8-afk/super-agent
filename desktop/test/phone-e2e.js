@@ -9,7 +9,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { chromium, devices } = require('playwright');
-const { PhoneLink } = require('../src/phone');
+const { PhoneLink, projectId } = require('../src/phone');
 // a 2 x 2 grey picture, for the trial run's screenshots
 const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADklEQVR4nGO4c+cOAwMAEYgDsTlFrIsAAAAASUVORK5CYII=';
 
@@ -35,12 +35,16 @@ function fakeApp() {
   let work = null;
   let handsOff = 'watch';
   const messages = [];
+  const tomato = { id: 'q1', text: '做个番茄钟', work: { done: 1, total: 3 }, attention: { accepting: 1 } };
+  const tomatoCard = { id: 'c-tomato', role: 'coordinator', kind: 'propose', at: 1, text: '接下来可以做这两项。',
+    suggestions: [{ text: '加上休息提示' }, { text: '记录专注时长' }] };
   const app = {
     log,
-    appState: async () => ({ project: { name: '记账小工具', folder: '/tmp/x' }, working: work && work.live ? [{ request: 'r1' }] : [], handsOff }),
+    appState: async () => ({ project: { name: '记账小工具', folder: '/tmp/x' },
+      working: [{ request: 'q1' }, ...(work && work.live ? [{ request: 'r1' }] : [])], handsOff }),
     listProjects: async () => [{ folder: '/tmp/x', name: '记账小工具', current: true, items: requests },
-      { folder: '/tmp/y', name: '番茄钟', current: false, items: [{ id: 'q1', text: '做个番茄钟', outline: { versions: 1, approved: false }, work: null }] }],
-    listRequests: async () => requests.slice().reverse(),
+      { folder: '/tmp/y', name: '番茄钟', current: false, items: [tomato] }],
+    listRequests: async folder => folder === '/tmp/y' ? [tomato] : requests.slice().reverse(),
     submitRequest: async text => {
       const item = { id: 'r' + (requests.length + 1), text, outline: { versions: 0, approved: false }, work: null };
       requests.push(item);
@@ -84,7 +88,12 @@ function fakeApp() {
     retry: async () => work,
     reviseOutline: async (id, note) => { log.push(['revise', id, note]); },
     // the phone input box is the computer's: a question is answered by the project coordinator, in the conversation
-    listMessages: async () => messages,
+    listMessages: async folder => folder === '/tmp/y' ? [tomatoCard] : messages,
+    launchSuggestions: async (folder, id, indices) => {
+      log.push(['suggestions', folder, id, indices]);
+      for (const index of indices) Object.assign(tomatoCard.suggestions[index], { launched: true, requestId: 'q-pick-' + index });
+      return indices.length;
+    },
     sendCoordinator: async text => {
       if (!/[？?]$/.test(text)) return { created: await app.submitRequest(text), reply: '' };
       messages.push({ id: 'c-' + messages.length, role: 'user', text, at: Date.now() });
@@ -97,6 +106,41 @@ function fakeApp() {
     shot: async () => PNG,
   };
   return app;
+}
+
+// Open a project's pending item from a notification on a second tab of the paired phone.
+async function checkProjectChoices(page, origin, link, app, scheme, snap) {
+  await page.goto(origin + '/#open=' + projectId('/tmp/y') + ':q1');
+  await page.locator('#detail.open').waitFor();
+  await page.click('#back');
+  const group = page.getByRole('group', { name: '建议任务' });
+  await group.waitFor();
+  await snap('0b-suggestions', page);
+  if (scheme === 'light') {
+    const first = group.getByRole('checkbox', { name: '加上休息提示' });
+    const second = group.getByRole('checkbox', { name: '记录专注时长' });
+    const create = group.getByRole('button', { name: '创建所选任务' });
+    assert.ok((await group.locator('label').first().boundingBox()).height >= 44);
+    await first.uncheck();
+    await second.uncheck();
+    assert.equal(await create.isEnabled(), false);
+    await second.check();
+    const [card] = await app.listMessages('/tmp/y');
+    card.text = '两项建议已更新。';
+    link.notify('messages', null);
+    await page.getByText(card.text, { exact: true }).waitFor();
+    assert.equal(await first.isChecked(), false, 'a live redraw keeps the user’s picks');
+    await create.click();
+    await group.getByText('已创建', { exact: true }).waitFor();
+    assert.deepEqual(app.log.filter(l => l[0] === 'suggestions'), [['suggestions', '/tmp/y', 'c-tomato', [1]]]);
+    assert.equal(await first.isEnabled(), true);
+    assert.equal(await group.getByRole('checkbox', { name: /记录专注时长/ }).isEnabled(), false);
+  }
+  const mixed = page.locator('#list [data-open="q1"]');
+  assert.match(await mixed.textContent(), /等你验收.*后台仍在运行/);
+  await page.click('#home-overview');
+  await page.locator('#overview-body [data-id="need"] [data-open="q1"]').waitFor();
+  assert.equal(await page.locator('#overview-body [data-open="q1"]').count(), 1);
 }
 
 async function main() {
@@ -113,7 +157,7 @@ async function main() {
       const errors = [];
       page.on('pageerror', e => errors.push(e.message));
       page.on('console', m => { if (m.type() === 'error' && !/ERR_CONNECTION_REFUSED/.test(m.text())) errors.push(m.text()); });   // the computer away on purpose
-      const snap = async name => { if (shots) { await page.waitForTimeout(650); await page.screenshot({ path: path.join(shots, scheme + '-' + name + '.png') }); } };
+      const snap = async (name, target = page) => { if (shots) { await target.waitForTimeout(650); await target.screenshot({ path: path.join(shots, scheme + '-' + name + '.png') }); } };
 
       await page.goto(link.pairing().url);
       // the first page: a sentence, one quiet line for what waits, and the box (the project assistant); the projects are in a drawer
@@ -161,6 +205,10 @@ async function main() {
       assert.equal(await page.locator('#list .tcard').count(), 0);
       assert.equal(await page.locator('#project').textContent(), '记账小工具');
       await snap('1-home');
+      const other = await context.newPage();
+      other.on('pageerror', e => errors.push(e.message));
+      await checkProjectChoices(other, new URL(page.url()).origin, link, app, scheme, snap);
+      await other.close();
 
       if (scheme === 'light') {
         await page.fill('#ask', '加一个导出 Excel 的按钮');
