@@ -7,7 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
 
-const { PhoneLink, isLocalAddress, isAddressHost, isTailnetAddress, tailnetAddress, lanAddress, requestView, workView, needOf, projectId, PAIR_MINUTES } = require('../src/phone');
+const { PhoneLink, isLocalAddress, isAddressHost, isTailnetAddress, tailnetAddress, lanAddress, requestView, workView, needOf, projectId, assistantRoute, PAIR_MINUTES } = require('../src/phone');
 
 const LAN = { en0: [{ family: 'IPv4', internal: false, address: '192.168.1.20' }] };
 
@@ -488,6 +488,43 @@ test('the trial run pictures: which modules have them, then one picture at a tim
     assert.equal((await t.call('POST', '/api/shot', { token, body: { request: 'r1', module: 0, which: 'mobile' } })).json.src, 'data:image/png;base64,AAAAmobile');
     assert.equal((await t.call('POST', '/api/shot', { token, body: { request: 'r1', module: 1, which: 'mobile' } })).json.src, null);
     assert.equal((await t.call('POST', '/api/shot', { token, body: { request: 'r1', module: 0, which: 'raw' } })).status, 400);
+  } finally {
+    await t.cleanup();
+  }
+});
+
+test('the project assistant: a project named goes to its coordinator; a question about all is answered here; anything else asks where', async () => {
+  const v = (id, need, stage = 'outline') => ({ id, text: '需求' + id, stage, words: '', need: need ? { kind: 'outline', words: need } : null });
+  const list = [{ id: 'a', name: '记账', views: [v('r1', '大纲写好了，等你确认开工'), v('r2', null, 'finished')], working: 0 },
+    { id: 'b', name: '记账小工具', views: [], working: 1 }];
+  assert.equal(assistantRoute('记账小工具做到哪了？', list).project.id, 'b', 'the longest name that fits');
+  const sum = assistantRoute('有什么要我看的？', list);
+  assert.equal(sum.kind, 'summary');
+  assert.match(sum.reply, /2 个项目，2 条需求里做完了 1 条。现在有 1 条正在做。有 1 件事等你看一眼/);
+  assert.deepEqual(sum.links.map(l => [l.project, l.request]), [['a', 'r1'], ['b', null]]);
+  const where = assistantRoute('做一个记录喝水的小程序', list);
+  assert.equal(where.kind, 'ask');
+  assert.deepEqual(where.choices.map(c => c.name), ['记账', '记账小工具']);
+
+  const t = await setup();
+  const folder = '/Users/someone/secret/记账';
+  const sent = [];
+  Object.assign(t.actions, {
+    listProjects: async () => [{ folder, name: '记账', current: true, items: t.actions.requests }],
+    sendCoordinator: async (text, at) => { sent.push([text, at]); return { created: null, reply: '大纲等你确认。' }; },
+  });
+  try {
+    const token = await t.pair();
+    const named = await t.call('POST', '/api/assistant', { token, body: { text: '记账怎么样了' } });
+    assert.deepEqual(named.json, { reply: '大纲等你确认。', from: '记账', links: [{ project: projectId(folder), request: null, name: '记账', words: '打开这个项目', text: '' }], choices: [] });
+    assert.deepEqual(sent, [['记账怎么样了', folder]]);
+    const all = await t.call('POST', '/api/assistant', { token, body: { text: '现在进度如何？' } });
+    assert.equal(all.json.links[0].request, 'r1');
+    assert.ok(!all.text.includes('/Users/'), 'never a path');
+    const picked = await t.call('POST', '/api/assistant', { token, body: { text: '加个导出', project: projectId(folder) } });
+    assert.equal(picked.json.from, '记账');
+    assert.equal((await t.call('POST', '/api/assistant', { token, body: { text: 'x', project: 'ffffffffffffffff' } })).status, 404);
+    assert.equal((await t.call('POST', '/api/assistant', { token, body: { text: ' ' } })).status, 400);
   } finally {
     await t.cleanup();
   }

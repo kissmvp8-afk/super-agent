@@ -94,12 +94,6 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 #project-list .card .text { font-size: 16.5px; }
 .wait-tag { display: inline-block; margin-left: 6px; padding: 0 8px; border-radius: var(--r-pill); background: color-mix(in srgb, var(--accent) 12%, transparent);
   color: var(--accent); font-size: 12px; line-height: 20px; }
-/* scrolled: the big title has gone up, a small one stands in the bar (like iOS); nothing blurs, the bar is near-opaque */
-.ptbar { position: fixed; top: 0; left: 0; right: 0; z-index: 4; padding: calc(var(--safe-t) + 12px) 18px 11px; text-align: center; font-weight: 600; font-size: 17px;
-  background: color-mix(in srgb, var(--bg) 97%, transparent); border-bottom: .5px solid var(--line); opacity: 0; translate: 0 -4px; pointer-events: none;
-  transition: opacity var(--motion-fast) var(--ease), translate var(--motion-base) var(--ease-out); }
-.ptbar .small-name { font-family: var(--font-serif); }
-:root.past-title #projects .ptbar { opacity: 1; translate: none; }
 /* the way back up to the project list, above the project's name */
 .crumb { display: inline-flex; align-items: center; gap: 2px; margin: -4px 0 4px -8px; padding: 6px 10px 6px 4px; border-radius: var(--r-pill);
   color: var(--muted); font-size: 14px; transition: background var(--motion-fast) var(--ease); }
@@ -468,3 +462,55 @@ li.open > .fold, .open > .fold { grid-template-rows: 1fr; }
 /* ---- the card becomes the thread's pill: a plain shape flies from one to the other while the page fades in (app.js morph()) ---- */
 .morph-ghost { position: fixed; z-index: 20; pointer-events: none; background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow-1); }
 .thread.morphing { transition: none !important; }
+
+/* ---- the first page: a sentence in the middle, one quiet line under it, the box at the bottom (2026-11-26) ---- */
+.start { min-height: 100dvh; display: flex; flex-direction: column; padding-bottom: calc(110px + var(--safe-b)); }
+.sbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: -10px -4px 0; }
+.sbar .link { margin: 0; font-size: 12px; }
+.hero { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; padding: 0 12px 6vh; text-align: center; }
+.smark { width: 46px; height: 46px; fill: none; stroke: var(--accent); stroke-width: 34; stroke-linecap: round; }
+.smark .far { stroke-opacity: .38; }
+.quote { display: flex; flex-direction: column; align-items: center; gap: 10px; max-width: 22em; padding: 6px; border-radius: var(--r-l); }
+.quote .q { font-family: var(--font-serif); font-size: 23px; line-height: 1.55; letter-spacing: .02em; color: var(--text); }
+.quote .qs { display: inline-block; }   /* a line breaks only after a comma or a full stop, never inside a phrase */
+.quote .by { font-size: 13px; color: var(--muted); letter-spacing: .04em; }
+.quote .by:empty { display: none; }
+/* what waits for you: one line, quiet, never a banner */
+.nudge-line { display: inline-flex; align-items: center; gap: 8px; margin-top: 6px; padding: 7px 10px 7px 12px; border-radius: var(--r-pill); color: var(--muted);
+  font-size: 13.5px; transition: background-color var(--motion-fast) var(--ease), opacity var(--motion-base) var(--ease-out), display var(--motion-base) allow-discrete; }
+@starting-style { .nudge-line { opacity: 0; } }
+.nudge-line.waits { color: var(--text); border: 1px solid var(--line); background: var(--panel); }
+.nudge-line .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.nudge-line .ring { width: 14px; height: 14px; }
+.nudge-line .chev { width: 14px; height: 14px; color: var(--off); }
+.nudge-line:active { background: var(--soft); }
+
+/* ---- the drawer: the projects, from the left over a veil; it slides in and back out ---- */
+.dveil { z-index: 30; }
+.drawer { position: fixed; top: 0; bottom: 0; left: 0; z-index: 31; width: min(86vw, 380px); overflow-y: auto; background: var(--bg);
+  padding: calc(var(--safe-t) + 22px) 16px calc(24px + var(--safe-b)); box-shadow: var(--shadow-3); border-radius: 0 26px 26px 0;
+  transition: translate var(--motion-slow) var(--ease-out), display var(--motion-slow) allow-discrete; }
+@starting-style { .drawer { translate: -100% 0; } }
+.drawer[hidden] { display: none; translate: -100% 0; transition: translate var(--motion-exit) var(--ease-in), display var(--motion-exit) allow-discrete; }
+.drawer .top { padding-left: 4px; }
+.drawer .now { margin: 18px 4px 20px; }
+
+/* ---- the project assistant on the first page: once you ask, the sentence gives way to the conversation ---- */
+.achat { padding: 8px 0 0; min-width: 0; width: 100%; }   /* a flex child: never wider than the page, whatever a long line wants */
+.achat:empty { display: none; }
+.start.chatting .hero { display: none; }
+.start.chatting { padding-bottom: calc(130px + var(--safe-b)); }
+.sbar { position: sticky; top: 0; z-index: 3; background: color-mix(in srgb, var(--bg) 97%, transparent); padding: calc(var(--safe-t) + 10px) 4px 10px;
+  margin: calc(-1 * (var(--safe-t) + 20px)) -4px 0; }
+.achat .from { font-size: 12px; color: var(--muted); margin-bottom: 4px; letter-spacing: .02em; }
+.golinks { display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-l); overflow: hidden; }
+.golink { display: flex; align-items: center; gap: 10px; padding: 12px 12px 12px 14px; text-align: left; transition: background-color var(--motion-fast) var(--ease); }
+.golink + .golink { border-top: 1px solid var(--line); }
+.golink:active { background: var(--soft); }
+.golink .gn { flex: none; font-weight: 600; font-size: 14px; }
+.golink .gw { flex: 1; min-width: 0; color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.golink .chev { width: 14px; height: 14px; color: var(--off); flex: none; }
+.picks { display: flex; flex-wrap: wrap; gap: 8px; }
+.pick { padding: 8px 14px; border-radius: var(--r-pill); border: 1px solid var(--line); background: var(--panel); font-size: 14px;
+  transition: background-color var(--motion-fast) var(--ease), scale var(--motion-base) var(--ease-spring); }
+.pick:active { background: var(--soft); scale: .96; transition-duration: var(--motion-press); }

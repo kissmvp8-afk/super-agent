@@ -181,6 +181,34 @@ function workView(state, shots = {}) {
   };
 }
 
+// ---- the project assistant (2026-11-26): the first page's box, for every project at once ---------------------------------------
+// A word that names a project goes to that project's coordinator (its own AI answer). A question about how things stand, with no
+// project named, is answered here from every project's state, at once and without an AI, each line with the way to that project.
+// Anything else (something to do) asks which project it is for. projects: [{ id, name, views: [requestView] , working }].
+const ASKING = /[？?吗呢]\s*$|进度|做到|怎么样|多少|哪些|几个|几条|什么时候|有没有|还要|完成了|做完|卡住|等我|在做什么|在忙/;
+function assistantRoute(text, projects) {
+  const named = projects.filter(p => p.name && text.includes(p.name)).sort((a, b) => b.name.length - a.name.length)[0];
+  if (named) return { kind: 'project', project: named };
+  if (!ASKING.test(text)) {
+    return { kind: 'ask', reply: '这件事要放进哪个项目？点一个，我交给那个项目的总管。', choices: projects.map(p => ({ project: p.id, name: p.name })) };
+  }
+  const links = [];
+  let waits = 0, live = 0;
+  for (const p of projects) {
+    const need = p.views.filter(v => v.need);
+    waits += need.length;
+    live += p.working || 0;
+    for (const v of need) links.push({ project: p.id, request: v.id, name: p.name, words: v.need.words, text: v.text.slice(0, 40) });
+    if (!need.length && p.working) links.push({ project: p.id, request: null, name: p.name, words: p.working + ' 条正在做', text: '' });
+  }
+  const done = projects.reduce((sum, p) => sum + p.views.filter(v => v.stage === 'finished' || v.stage === 'applied').length, 0);
+  const total = projects.reduce((sum, p) => sum + p.views.length, 0);
+  let reply = projects.length + ' 个项目，' + total + ' 条需求里做完了 ' + done + ' 条。';
+  reply += live ? '现在有 ' + live + ' 条正在做。' : '现在没有在做的。';
+  reply += waits ? '有 ' + waits + ' 件事等你看一眼：' : '没有要你处理的事，可以放心走开。';
+  return { kind: 'summary', reply, links: links.slice(0, 12) };
+}
+
 // ---- the server ---------------------------------------------------------------------------------------------------------------
 
 // The scopes of a start approval, the same three the computer's dialog offers (permits.js, main.js).
@@ -597,6 +625,39 @@ class PhoneLink {
           choices: Array.isArray(m.suggestions) ? m.suggestions.slice(0, 8).map(x => String((x && (x.text || x.title)) || x || '').slice(0, 200)).filter(Boolean) : [],
         }));
       }
+      case 'assistant': {   // the first page's box: { text, project? } (project: the one picked after "放进哪个项目？")
+        const text = typeof b.text === 'string' ? b.text.trim() : '';
+        if (!text) throw new PhoneLinkError(400, '请先写下你想问什么');
+        if (text.length > MAX_TEXT) throw new PhoneLinkError(400, '内容太长了（最多 ' + MAX_TEXT + ' 个字），请分几次发');
+        if (!a.listProjects) throw new PhoneLinkError(404, '不支持的操作');
+        const s = await a.appState();
+        const working = new Set((Array.isArray(s.working) ? s.working : s.working ? [s.working] : []).map(w => String(w.request)));
+        const planning = new Set((s.planningNow || []).map(String));
+        const list = (await a.listProjects()).map(p => {
+          const views = (p.items || []).map(item => requestView(item, { planning: planning.has(String(item.id)) }));
+          return { id: projectId(p.folder), name: String(p.name || ''), folder: p.folder, views, working: views.filter(v => working.has(v.id)).length };
+        });
+        let route;
+        if (b.project !== undefined && b.project !== null) {
+          const picked = typeof b.project === 'string' && list.find(p => p.id === b.project);
+          if (!picked) throw new PhoneLinkError(404, '这个项目在电脑上找不到了');
+          route = { kind: 'project', project: picked };
+        } else route = assistantRoute(text, list);
+        if (route.kind !== 'project') return { reply: route.reply, links: route.links || [], choices: route.choices || [] };
+        const p = route.project;
+        if (typeof a.sendCoordinator !== 'function') {
+          const made = requestView(await a.submitRequest(text, p.folder));
+          this.notify('requests', made.id);
+          return { reply: '记下了，交给「' + p.name + '」的总管去规划。', links: [{ project: p.id, request: made.id, name: p.name, words: made.words, text: made.text.slice(0, 40) }], choices: [] };
+        }
+        const res = await a.sendCoordinator(text, p.folder);
+        if (res.created) {
+          const made = requestView(res.created);
+          this.notify('requests', made.id);
+          return { reply: '记下了，交给「' + p.name + '」的总管去规划。', links: [{ project: p.id, request: made.id, name: p.name, words: made.words, text: made.text.slice(0, 40) }], choices: [] };
+        }
+        return { reply: String(res.reply || '').slice(0, 1000), from: p.name, links: [{ project: p.id, request: null, name: p.name, words: '打开这个项目', text: '' }], choices: [] };
+      }
       case 'hands-off': {   // the computer's one switch, 我盯着 / 省心托管 / 全交给 AI
         if (typeof a.setHandsOff !== 'function') throw new PhoneLinkError(404, '不支持的操作');
         if (!HANDS_OFF.includes(b.level)) throw new PhoneLinkError(400, '请求格式不对');
@@ -694,5 +755,5 @@ class PhoneLink {
   }
 }
 
-module.exports = { PhoneLink, PhoneLinkError, SCOPES, HANDS_OFF, qrSvg, isLocalAddress, isAddressHost, isTailnetAddress, tailnetAddress, lanAddress, requestView, needOf,
+module.exports = { PhoneLink, PhoneLinkError, SCOPES, HANDS_OFF, qrSvg, isLocalAddress, isAddressHost, isTailnetAddress, tailnetAddress, lanAddress, requestView, needOf, assistantRoute,
   outlineView, workView, shotsView, projectId, PAIR_MINUTES };

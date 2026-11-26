@@ -116,8 +116,37 @@ async function main() {
       const snap = async name => { if (shots) { await page.waitForTimeout(650); await page.screenshot({ path: path.join(shots, scheme + '-' + name + '.png') }); } };
 
       await page.goto(link.pairing().url);
-      await page.locator('#projects').waitFor();   // first every project on the computer, like the Claude app's project list
+      // the first page: a sentence, one quiet line for what waits, and the box (the project assistant); the projects are in a drawer
+      await page.locator('#start:not([hidden]) .quote .q').waitFor();
       assert.ok(!page.url().includes('pair='), 'the one-time code leaves the address bar');
+      await page.locator('#link-s.on').waitFor();
+      await page.locator('#nudge:not([hidden])', { hasText: /有 \d+ 件事等你看一眼/ }).waitFor();
+      await snap('0-start');
+      if (scheme === 'light') {
+        const before = await page.locator('#quote .q').textContent();
+        await page.click('#quote');   // tap it: the next one
+        await page.waitForFunction(b => document.querySelector('#quote .q').textContent !== b, before);
+        // the assistant: a question about everything is answered at once, each thing with the way to it
+        await page.fill('#ask', '有什么要我看的？');
+        await page.click('#send');
+        await page.locator('#chat .golink', { hasText: '记账小工具' }).waitFor();
+        assert.match(await page.locator('#chat .ai').last().textContent(), /2 个项目.*件事等你看一眼/);
+        // a word naming a project goes to that project's coordinator
+        await page.fill('#ask', '番茄钟怎么样了？');
+        await page.click('#send');
+        await page.locator('#chat .from', { hasText: '「番茄钟」的总管' }).waitFor();
+        // something to do, with no project named: which project?
+        await page.fill('#ask', '做一个记录喝水的小程序');
+        await page.click('#send');
+        await page.locator('#chat .pick', { hasText: '番茄钟' }).click();
+        await page.locator('#chat .golink', { hasText: '记录喝水' }).waitFor();
+        assert.deepEqual(app.log.at(-1), ['submit', '做一个记录喝水的小程序']);
+        await snap('0b-assistant');
+        await page.click('#new-chat');
+        await page.locator('#start:not(.chatting) .quote').waitFor();
+      }
+      await page.click('#menu');
+      await page.locator('#drawer:not([hidden])').waitFor();
       await page.locator('#link-p.on').waitFor();
       await page.locator('#project-list .card', { hasText: '番茄钟' }).waitFor();
       assert.match(await page.locator('#project-list .card').first().textContent(), /记账小工具电脑上打开的/);
@@ -246,9 +275,11 @@ async function main() {
       if (scheme === 'light') {
         await page.click('#back');
         await page.locator('#detail.open').waitFor({ state: 'detached' }).catch(() => {});
-        await page.click('#to-projects');   // back up to every project, and into one again
-        await page.locator('#projects:not([hidden])').waitFor();
+        await page.click('#to-projects');   // back to the first page, and through the drawer into the project again
+        await page.locator('#start:not([hidden])').waitFor();
+        await page.click('#menu');
         await page.locator('#project-list .card', { hasText: '记账小工具' }).click();
+        await page.locator('#drawer').waitFor({ state: 'hidden' });
         await page.locator('#home:not([hidden])').waitFor();
         // the project's overview: every request by where it stands; one opens in the overview's place
         await page.click('#home-overview');
