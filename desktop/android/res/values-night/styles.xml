@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- a dark parent so the page's prefers-color-scheme follows the phone -->
+    <style name="Shell" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/paper</item>
+        <item name="android:colorBackground">@color/paper</item>
+        <item name="android:statusBarColor">@color/paper</item>
+        <item name="android:navigationBarColor">@color/paper</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:colorAccent">@color/clay</item>
+    </style>
+    <color name="paper">#1c1b19</color>
+    <color name="clay">#d07455</color>
+</resources>
