@@ -674,6 +674,26 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .talk-item:not(.read):not(.over) .talk-state { color: var(--wait); }
 .talk-count { margin-left: 6px; font-size: 11px; font-weight: 500; color: var(--muted); white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) { .talk-item { animation: none; } }
+.talk-state { display: flex; align-items: center; gap: 8px; }
+.notes-sync { margin-left: auto; display: inline-flex; align-items: baseline; gap: 10px; font-size: var(--fs-xs); }
+.notes-on { color: var(--done-line); }
+.talk-answer, .talk-reply-chip { border: 0; background: none; padding: 0 2px; font: inherit; font-size: 11px; color: var(--accent); cursor: pointer;
+  border-radius: 4px; transition: background var(--motion-fast, .15s) var(--ease-flow, ease); }
+.talk-answer { margin-left: auto; opacity: 0; }
+.talk-item:hover .talk-answer, .talk-answer:focus-visible { opacity: 1; }
+.talk-answer:hover, .talk-reply-chip:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.talk-reply-to { font-size: 11px; color: var(--muted); padding: 0 6px; border-radius: 999px; background: var(--soft); }
+.talk-reply-chip { padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 8%, transparent); white-space: nowrap; }
+/* 接口约定: what one module offers the others, fixed before they start; a changed one keeps its reason */
+.contract-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.contract-item { padding: 8px 10px; border-radius: var(--r-s); border: 1px solid var(--line); background: var(--panel); }
+.contract-item.changed { border-left: 3px solid var(--wait); }
+.contract-top { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; font-size: var(--fs-xs); }
+.contract-name { font-weight: 600; color: var(--text); }
+.contract-version { color: var(--muted); }
+.contract-who { margin-left: auto; color: var(--ink-soft); }
+.contract-item summary { cursor: pointer; font-size: 11px; color: var(--muted); margin-top: 4px; }
+.contract-text { margin: 6px 0 0; white-space: pre-wrap; font-family: var(--font-mono); font-size: 11.5px; color: var(--ink-soft); line-height: 1.5; }
 
 /* a message's paper plane (the office's pixel plane) flying over the progress tree, from module to module (app.js flyNewMessages) */
 .office-plane.message-plane { position: fixed; z-index: 30; left: -16px; top: -13px; width: 32px; height: 26px; }

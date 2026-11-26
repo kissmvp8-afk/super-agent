@@ -25,7 +25,7 @@ const { isSensitivePath } = require('./risk-classifier');
 
 const SKIP_DIRS = new Set(['.git', 'node_modules', '.venv', 'venv', '__pycache__', '.super-agent']);
 const SKIP_FILES = new Set(['.DS_Store', 'Thumbs.db', 'desktop.ini']);
-const EXCLUDE = ['/.super-agent-task.md', '/.super-agent-reuse/', '/.super-agent-refs/', '/.super-agent-preview/', '/.super-agent-context/', 'node_modules', '.venv', 'venv', '__pycache__/', '.DS_Store'];
+const EXCLUDE = ['/.super-agent-task.md', '/.super-agent-board/', '/.super-agent-reuse/', '/.super-agent-refs/', '/.super-agent-preview/', '/.super-agent-context/', 'node_modules', '.venv', 'venv', '__pycache__/', '.DS_Store'];
 const SHAREABLE_DEPS = Object.freeze(['node_modules', '.venv', 'venv']);
 const MAX_INCLUDE_FILE_BYTES = 10 * 1024 * 1024;
 const MAX_INCLUDE_TOTAL_BYTES = 30 * 1024 * 1024;
@@ -311,6 +311,26 @@ class Workspace {
         fs.mkdirSync(path.dirname(target), { recursive: true });
         fs.writeFileSync(target, Buffer.from(data, 'base64'), { mode: 0o600 });
       }
+    }
+  }
+
+  // The project's notice board and the step's inbox (work.next / work.live `board`, `inbox`), where a writing AI reads them while it
+  // works; rewritten whenever another step finishes or a message arrives. Never recorded (EXCLUDE; added to a work copy made before
+  // it was there) and never applied.
+  placeBoard(folder, live) {
+    if (!live || typeof live.board !== 'string' || typeof live.inbox !== 'string') return;
+    const exclude = path.join(this.gitDir, 'info', 'exclude');
+    try {
+      const lines = fs.readFileSync(exclude, 'utf8').split(/\r?\n/);
+      if (!lines.includes('/.super-agent-board/')) fs.appendFileSync(exclude, '/.super-agent-board/\n');
+    } catch { /* made with EXCLUDE already, or no work copy yet */ }
+    const root = path.join(folder, '.super-agent-board');
+    fs.mkdirSync(root, { recursive: true });
+    for (const [name, text] of [['board.md', live.board], ['inbox.md', live.inbox]]) {
+      const target = path.join(root, name);
+      const temp = target + '.tmp';
+      fs.writeFileSync(temp, text, { mode: 0o600 });
+      fs.renameSync(temp, target);   // the AI never reads half a file
     }
   }
 

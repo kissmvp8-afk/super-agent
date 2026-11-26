@@ -114,7 +114,7 @@ function fakeCli(bin, name, version, log, work) {
       case "$input" in *已经交付给用户用了*) echo "照用户的话改了一处" >> "$d/index.txt" ;; esac
       if [ "$n" = "1" ]; then printf 'const password = "hunter2hunter2";\\n' > "$d/config.js"; printf '<!doctype html><title>记账</title>\\n' > index.html; fi
       echo "claude reuse:$(ls .super-agent-reuse 2>/dev/null | tr '\\n' ',')" >> '${log}'
-      case "$input" in *其他模块发来的消息*) echo "claude inbox:$n:$(printf '%s\n' "$input" | grep -c '^- 来自「')" >> '${log}' ;; esac
+      case "$input" in *其他模块发来的消息*) echo "claude inbox:$n:$(printf '%s\n' "$input" | grep -c '^- #[0-9]* 来自「')" >> '${log}' ;; esac
       msgs=''   # modules talk through the work ledger: module 1 tells module 3 once, module 2 asks the finished module 1 once
       if [ "$n" = "1" ] && [ ! -f '${work}/told-1' ]; then : > '${work}/told-1'
         msgs=', "messages": [{"to": "excel-export", "text": "金额统一按“分”存成整数，比如 12.50 元存成 1250；导出时请除以 100 再写进表格"}]'; fi
@@ -746,11 +746,43 @@ read answer
     await shot('9a-work-team.png');
     await designer.click();
     const talk = team.locator('.talk');
-    await talk.getByText('2 条 · 经中台转交，对方下次开工时读到').waitFor();
+    await talk.getByText('2 条 · 经中台转交，对方正在干活就马上收到').waitFor();
     await talk.locator('.talk-item', { hasText: '金额统一按“分”存成整数' }).getByText('已读').waitFor();
     await talk.locator('.talk-item', { hasText: '按用途分组算总数' }).getByText('已读 · 「记一笔账（含删除）」本来已经做好，为这条消息又改了一轮').waitFor();
+    // a module's message can be answered: 回复 puts its number on the message being written, × takes it off again
+    const answered = talk.locator('.talk-item', { hasText: '金额统一按“分”存成整数' });
+    await answered.hover();
+    await answered.getByRole('button', { name: '回复' }).click();
+    const replyChip = team.locator('.talk-reply-chip');
+    await replyChip.waitFor();
+    assert.match(await replyChip.textContent(), /^回复 #\d+ ×$/);
+    await team.locator('.talk-compose input').fill('收到，按分存');
     await talk.scrollIntoViewIfNeeded();
     await shot('9d-messages.png');
+    await replyChip.click();
+    await replyChip.waitFor({ state: 'detached' });
+    await team.locator('.talk-compose input').fill('');
+    // 同步到 Obsidian: the project's maintenance notes go into the folder the user picks once (the folder dialog is the operating
+    // system's; the test answers it); what the user writes under 我的笔记 survives the next sync; 停止同步 leaves the notes there.
+    const vault = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-vault-'));
+    await app.evaluate(({ dialog }, folder) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] }); }, vault);
+    await talk.getByRole('button', { name: '同步到 Obsidian' }).click();
+    await page.getByText(/^已同步 \d+ 篇笔记到 .*之后每一步做完会自动更新$/).waitFor();
+    await team.getByText('● 已同步到 Obsidian').waitFor();
+    const projectNotes = path.join(vault, 'Super Agent', fs.readdirSync(path.join(vault, 'Super Agent'))[0]);
+    assert.ok(fs.existsSync(path.join(projectNotes, '项目首页.md')));
+    const notesDir = path.join(projectNotes, '需求', fs.readdirSync(path.join(projectNotes, '需求'))[0]);
+    assert.ok(fs.existsSync(path.join(notesDir, '总览.md')) && fs.existsSync(path.join(notesDir, '项目地图.canvas')));
+    assert.ok(fs.readdirSync(path.join(notesDir, '模块')).length >= 3);
+    const overview = path.join(notesDir, '总览.md');
+    fs.appendFileSync(overview, '我自己记的：月底要对账\n');
+    await team.getByRole('button', { name: '改位置' }).click();   // the same folder again: a second sync
+    await page.getByText(/^已同步 \d+ 篇笔记到 /).nth(0).waitFor();
+    assert.match(fs.readFileSync(overview, 'utf8'), /## 接手指南[\s\S]*## 我的笔记\s+我自己记的：月底要对账/);
+    await team.getByRole('button', { name: '停止同步' }).click();
+    await talk.getByRole('button', { name: '同步到 Obsidian' }).waitFor();
+    assert.ok(fs.existsSync(overview));
+    fs.rmSync(vault, { recursive: true, force: true });
     // A message that arrives while the page is open flies along the corridor as a paper plane, from the room that wrote it to the
     // one that gets it; one already seen never flies again on a redraw.
     const replay = async (dir, scheme) => {   // the last message "arrives" again: draw the building without it, then with it
@@ -1113,7 +1145,7 @@ read answer
       'rollbackWork', 'runPlanner', 'saveKey', 'saveProjectBrief', 'saveProjectMemory', 'saveProjectPacing', 'saveRole', 'sendCoordinator',
       'sendModuleMessage', 'setConnected', 'setCritics', 'setDeferPerson', 'setHandsOff', 'setPlanRole', 'setRole', 'sharePrepare',
       'shareRolePrepare', 'shareRoleUpload', 'shareUpload', 'startUpdates', 'state', 'status', 'stopAllWork', 'stopLaunch', 'stopWork',
-      'submitFeedback', 'submitRequest', 'switchProject', 'tryFinished', 'tweak', 'viewCode', 'widenRule', 'workState']);
+      'submitFeedback', 'submitRequest', 'switchProject', 'syncNotes', 'tryFinished', 'tweak', 'viewCode', 'widenRule', 'workState']);
     // Module 1 was sent back once for 保存以后没有任何提示 and then passed: a one-off problem is not learned as a project gotcha
     // (only one that came back in two rounds is).
     assert.equal(await page.locator('.gotcha-chip').count(), 0);
