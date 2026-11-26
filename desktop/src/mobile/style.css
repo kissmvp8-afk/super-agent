@@ -514,3 +514,14 @@ li.open > .fold, .open > .fold { grid-template-rows: 1fr; }
 .pick { padding: 8px 14px; border-radius: var(--r-pill); border: 1px solid var(--line); background: var(--panel); font-size: 14px;
   transition: background-color var(--motion-fast) var(--ease), scale var(--motion-base) var(--ease-spring); }
 .pick:active { background: var(--soft); scale: .96; transition-duration: var(--motion-press); }
+
+/* the seed of a project, from the first page's idea assistant (the computer's first page has the same card) */
+.achat .seed { margin-top: 10px; padding: 14px 16px 14px; border: 1px solid var(--line); border-radius: 18px; background: var(--panel); }
+.achat .seed .sh { display: flex; align-items: baseline; gap: 8px; margin-bottom: 8px; }
+.achat .seed .sh b { font-size: 17px; font-weight: 650; }
+.achat .seed .sh span { font-size: 11.5px; color: var(--wait); background: var(--todo-bg); border-radius: 999px; padding: 1px 8px; }
+.achat .seed dl { margin: 0; display: grid; grid-template-columns: 64px 1fr; row-gap: 5px; font-size: 14px; }
+.achat .seed dt { color: var(--muted); }
+.achat .seed dd { margin: 0; overflow-wrap: anywhere; }
+.achat .seed .found { margin-top: 12px; border: 0; border-radius: 999px; padding: 8px 18px; background: var(--text); color: var(--bg); font: inherit; font-size: 14px; }
+.achat .seed .found:disabled { opacity: .5; }

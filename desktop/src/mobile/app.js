@@ -353,11 +353,15 @@
     paint($('chat'), chat.map(m => {
       if (m.role === 'me') return '<div class="turn" data-id="' + esc(m.id) + '"><div class="me">' + esc(m.text) + '</div></div>';
       const lines = String(m.text).split(/\n+/).filter(Boolean).map(l => '<p>' + esc(l) + '</p>').join('');
-      const from = m.from ? '<div class="from">「' + esc(m.from) + '」的总管</div>' : '';
+      const from = m.from ? '<div class="from">「' + esc(m.from) + '」的总管</div>' : m.by ? '<div class="from">项目助手 · ' + esc(m.by) + '</div>' : '';
+      // the seed of a project (the computer's first page has the same card): what it is, and the one decision
+      const seed = m.seed ? '<div class="seed"><div class="sh"><b>' + esc(m.seed.name) + '</b><span>' + (m.founded ? '已建成项目' : '雏形') + '</span></div><dl>'
+        + [['who', '给谁用'], ['core', '最核心'], ['skip', '先不做'], ['size', '大概多大']].filter(([k]) => m.seed[k]).map(([k, w]) => '<dt>' + w + '</dt><dd>' + esc(m.seed[k]) + '</dd>').join('')
+        + '</dl>' + (m.founded ? '' : '<button class="found" type="button" data-found="' + esc(m.id) + '">建成项目</button>') + '</div>' : '';
       const links = (m.links || []).map(l => '<button class="golink" type="button" data-goto="' + esc(l.project) + '"' + (l.request ? ' data-req="' + esc(l.request) + '"' : '') + '>'
         + '<span class="gn">' + esc(l.name) + '</span><span class="gw">' + esc(l.text ? l.text + ' · ' + l.words : l.words) + '</span>' + CHEV + '</button>').join('');
       const choices = (m.choices || []).map(c => '<button class="pick" type="button" data-pick="' + esc(c.project) + '" data-for="' + esc(m.id) + '">' + esc(c.name) + '</button>').join('');
-      return '<div class="turn" data-id="' + esc(m.id) + '"><div class="ai">' + from + lines + '</div>'
+      return '<div class="turn" data-id="' + esc(m.id) + '"><div class="ai">' + from + lines + seed + '</div>'
         + (links ? '<div class="golinks">' + links + '</div>' : '') + (choices ? '<div class="picks">' + choices + '</div>' : '') + '</div>';
     }).join('') + (thinking ? '<div class="turn" data-id="thinking">' + typing() + '</div>' : ''));
     if (on) requestAnimationFrame(() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: calm() ? 'instant' : 'smooth' }));
@@ -370,8 +374,10 @@
     saveChat();
     drawChat();
     try {
-      const res = await api('assistant', project ? { text, project } : { text });
-      chat.push({ role: 'ai', id: 'a' + Date.now().toString(36), text: res.reply, from: res.from || null, links: res.links || [], choices: res.choices || [], asked: text });
+      const history = chat.slice(0, -1).slice(-10).map(m => ({ role: m.role, text: m.text, idea: Boolean(m.idea) }));
+      const res = await api('assistant', project ? { text, project } : { text, history });
+      chat.push({ role: 'ai', id: 'a' + Date.now().toString(36), text: res.reply, from: res.from || null, by: res.by || null, idea: Boolean(res.idea),
+        seed: res.seed || null, links: res.links || [], choices: res.choices || [], asked: text });
       if (res.links && res.links.some(l => l.request)) refresh();
     } catch (error) {
       chat.push({ role: 'ai', id: 'a' + Date.now().toString(36), text: error instanceof Away ? '电脑不在线，等它上线再问我。' : error.message, links: [], choices: [] });
@@ -387,6 +393,18 @@
     if (b.dataset.goto) {
       enterProject(b.dataset.goto);
       if (b.dataset.req) openRequest(b.dataset.req);
+    } else if (b.dataset.found) {   // the seed made a project on the computer; its planning starts there
+      const m = chat.find(x => x.id === b.dataset.found);
+      if (!m || !m.seed || b.disabled) return;
+      b.disabled = true;
+      api('assistant-found', { seed: m.seed }).then(res => {
+        m.founded = true;
+        chat.push({ role: 'ai', id: 'a' + Date.now().toString(36), text: '建好了：「' + res.name + '」。接下来在项目里规划怎么做。', links: [], choices: [] });
+        saveChat();
+        drawChat();
+        enterProject(res.project);
+        openRequest(res.request);
+      }, error => { b.disabled = false; chat.push({ role: 'ai', id: 'a' + Date.now().toString(36), text: error.message, links: [], choices: [] }); saveChat(); drawChat(); });
     } else if (b.dataset.pick) {
       const m = chat.find(x => x.id === b.dataset.for);
       if (!m || !m.asked) return;

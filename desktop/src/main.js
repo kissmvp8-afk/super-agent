@@ -33,7 +33,7 @@ const { Usage, QUOTA, IN_SESSION } = require('./usage');
 const quota = require('./quota');
 const modelInfo = require('./model-info');
 const { PermitStore, KINDS: PERMIT_KINDS, LEARNABLE: PERMIT_LEARNABLE } = require('./permits');
-const { PhoneLink, askAssistant } = require('./phone');
+const { PhoneLink, askAssistant, foundProject } = require('./phone');
 const { Tailnet, LOGIN_PREFIX: TAILSCALE_LOGIN } = require('./tailnet');
 const launch = require('./launch');
 const { Memory, PreferenceError } = require('./memory');
@@ -1192,6 +1192,30 @@ function registerActions() {
     shots: async request => (artifacts ? artifacts.readAll(request) : {}),
     shot: async (request, module, which) => (artifacts ? artifacts.image(request, module, which) : null),
     muted: folder => Boolean(projectStore && folder && projectStore.get(folder).pacing.notifyMode === 'quiet'),
+    // The first page's idea assistant: one turn of talking an idea through (coordinator.ideaPrompt), by the coordinator's AI
+    // (Gemini by default, another one standing in). null without an AI or when its answer cannot be read.
+    ideaTurn: async ({ text, history, projects }) => {
+      const job = coordinator.pickCoordinatorJob(agents(), null, settings.roles.plan, { held: throttledProviders() });
+      if (!job) return null;
+      const result = await runAI(job.provider, coordinator.ideaPrompt({ text, history, projects }), {
+        mode: 'plan', model: job.model, secret: secretOf(job.provider), timeout: 90 * 1000,
+      });
+      const idea = coordinator.parseIdeaOutput(result.tail);
+      return idea && { ...idea, by: (providers.PROVIDERS.find(x => x.id === job.provider) || { name: job.provider }).name };
+    },
+    // A seed made a project: a new folder under 文稿/Super Agent 项目 (the user's choice, 2026-11-26), opened, with the seed as its
+    // first request; the planning happens there.
+    foundProject: async seed => {
+      const home = path.join(app.getPath('documents'), 'Super Agent 项目');
+      fs.mkdirSync(home, { recursive: true });
+      let folder = path.join(home, seed.name);
+      for (let n = 2; fs.existsSync(folder); n++) folder = path.join(home, seed.name + ' ' + n);
+      fs.mkdirSync(folder);
+      settings.setProject(folder);
+      const item = await submitRequest(folder, coordinator.seedRequest(seed), null);
+      send('phone:changed', { kind: 'requests', request: item.id });
+      return { folder, name: path.basename(folder), request: item.id };
+    },
     reviseOutline: async (request, note) => {
       send('phone:changed', { kind: 'outline', request });
       try {
@@ -1226,7 +1250,9 @@ function registerActions() {
   const phoneView = () => ({ on: phone.running(), devices: phone.devices(), remote: { wanted: settings.remote, ...tailnet.state() } });
   // The project assistant above the projects list: the same answer as the phone's first page (phone.js askAssistant), with each
   // link carrying the folder so the page can go straight there. folder: the project picked after "放进哪个项目？".
-  handle('assistant:ask', async (text, folder) => askAssistant(phoneActions, { text: String(text || ''), folder: typeof folder === 'string' ? folder : null }));
+  handle('assistant:ask', async (text, folder, history) => askAssistant(phoneActions,
+    { text: String(text || ''), folder: typeof folder === 'string' ? folder : null, history: Array.isArray(history) ? history : [] }));
+  handle('assistant:found', async seed => foundProject(phoneActions, seed));
   handle('phone:pair', async () => {
     await phoneOn();
     return { ...phone.pairing(), ...phoneView() };

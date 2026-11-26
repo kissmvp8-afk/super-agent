@@ -387,6 +387,65 @@ function buildSetupRecommendations({ projectName, requests = [], projectFiles = 
   return suggestions.slice(0, 3);
 }
 
+// ---- the project assistant's ideas (2026-11-26): a passing thought, talked through until it is the seed of a project --------------
+// The first page's assistant asks one or two key questions at a time and, once the idea is clear enough, sums it up as a seed (only
+// that: who it is for, the one thing at its heart, what waits, how big). The person decides whether it becomes a project; how it is
+// built is planned in the project. A thought that is plainly for one of the existing projects is pointed there instead.
+const IDEA_START = '<<<IDEA_JSON';
+const IDEA_END = 'IDEA_JSON>>>';
+const SEED_FIELDS = Object.freeze(['who', 'core', 'skip', 'size']);
+function ideaPrompt({ text, history = [], projects = [] }) {
+  const said = history.slice(-10).map(m => (m.role === 'me' ? '用户：' : '你：') + String(m.text || '').slice(0, 600)).join('\n');
+  return [
+    '你是 Super Agent 首页的项目助手（灵感助手），陪不懂开发的用户把一个碎片化的灵感想清楚。',
+    '做法：每次只追问一两个最关键的问题（给谁用、最想解决什么、在哪儿用）；想法够清楚了，就把它理成一个「雏形」。',
+    '只到雏形为止：不要写技术方案、不要拆模块、不要写代码，那些等它成了项目再在项目里规划。',
+    '如果这句话明显是给已有的某个项目加功能或改东西，就在 project 里写那个项目的名字，不要出雏形。',
+    projects.length ? '用户已有的项目：' + projects.map(n => '「' + n + '」').join('、') : '用户还没有项目。',
+    said ? '之前的对话：\n' + said : '',
+    `用户刚刚说：\n<<<用户输入\n${String(text || '').trim()}\n用户输入>>>`,
+    '请严格只输出一个 JSON 对象，放在下面两行标记之间，不要在标记外写任何文字：',
+    IDEA_START,
+    JSON.stringify({
+      reply: '用大白话回用户，1-3 句：追问，或者说「我把它理成一个雏形，你看看方向对不对」',
+      seed: { name: '项目名（2-8 个字）', who: '给谁用', core: '最核心的一件事', skip: '先不做的', size: '大概多大（小项目 / 中等 / 大项目，加半句说明）' },
+      project: '是给已有项目的就写它的名字，否则 null',
+    }),
+    '还在追问时 seed 写 null。',
+    IDEA_END,
+  ].filter(Boolean).join('\n\n');
+}
+
+function cleanSeed(seed) {
+  if (!seed || typeof seed !== 'object') return null;
+  const name = typeof seed.name === 'string' ? seed.name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '').trim().slice(0, 24) : '';
+  if (!name) return null;
+  const out = { name };
+  for (const k of SEED_FIELDS) out[k] = typeof seed[k] === 'string' ? seed[k].trim().slice(0, 160) : '';
+  return out.core ? out : null;
+}
+
+function parseIdeaOutput(output) {
+  const text = String(output || '');
+  const s = text.lastIndexOf(IDEA_START);
+  const e = s >= 0 ? text.indexOf(IDEA_END, s + IDEA_START.length) : -1;
+  if (s < 0 || e < 0) return null;
+  let parsed;
+  try { parsed = JSON.parse(text.slice(s + IDEA_START.length, e).trim()); } catch { return null; }
+  if (!parsed || typeof parsed !== 'object') return null;
+  const reply = typeof parsed.reply === 'string' ? parsed.reply.trim().slice(0, 1200) : '';
+  if (!reply) return null;
+  return { reply, seed: cleanSeed(parsed.seed), project: typeof parsed.project === 'string' && parsed.project.trim() ? parsed.project.trim().slice(0, 80) : null };
+}
+
+// The first request of a project made from a seed: what the project's planning starts from.
+function seedRequest(seed) {
+  const s = cleanSeed(seed);
+  if (!s) return null;
+  return [s.name + '：' + s.core + '。', s.who && '给谁用：' + s.who + '。', s.skip && '先不做：' + s.skip + '。', s.size && '大概多大：' + s.size + '。']
+    .filter(Boolean).join('\n');
+}
+
 module.exports = {
   COORD_START,
   COORD_END,
@@ -396,6 +455,10 @@ module.exports = {
   shouldNotify,
   pickCoordinatorJob,
   COORDINATOR_DEFAULT,
+  ideaPrompt,
+  parseIdeaOutput,
+  cleanSeed,
+  seedRequest,
   coordinatorPrompt,
   parseCoordinatorOutput,
   statusQueryScope,
