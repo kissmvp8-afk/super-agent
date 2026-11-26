@@ -66,6 +66,9 @@ jobs:
       - name: Window test (Linux)
         if: runner.os == 'Linux'
         run: xvfb-run -a node test/e2e.js
+      - name: GitHub window test (Linux; a fake gh, nothing goes online)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a node test/github-e2e.js
       - name: Window test (macOS)
         if: runner.os == 'macOS'
         run: node test/e2e.js
@@ -91,6 +94,8 @@ jobs:
         run: npm ci --no-audit --no-fund
       - name: Fetch the runtimes it carries (each checked against its pinned sha256)
         run: node build/fetch-runtimes.js
+      - name: Build the Tailscale program it carries (docs/mobile.md; Go is on the runner, go.sum pins every module)
+        run: node build/build-tailnet.js
       - name: Build the installer
         run: npx electron-builder --win --publish never
         env:

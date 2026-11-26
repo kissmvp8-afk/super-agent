@@ -33,6 +33,20 @@ class Base(unittest.TestCase):
         self.channel = LocalChannel(str(self.data))
 
 
+class DataDirTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == 'posix', 'POSIX only')
+    def test_a_symlinked_folder_above_the_data_dir_is_resolved(self):
+        # macOS: /tmp, /var and the default TMPDIR are symlinks to /private/...; the locks refuse a symlink at any level.
+        with tempfile.TemporaryDirectory() as tmp:
+            real = Path(os.path.realpath(tmp)) / 'real'
+            real.mkdir()
+            link = Path(tmp) / 'link'
+            link.symlink_to(real, target_is_directory=True)
+            channel = LocalChannel(str(link / 'data'))
+            self.assertEqual(channel.data_dir, real / 'data')
+            self.assertFalse(any(p.is_symlink() for p in [channel.data_dir, *channel.data_dir.parents]))
+
+
 class VerifierTests(Base):
     def test_only_an_envelope_issued_here_is_accepted_and_only_once(self):
         verifier = LocalVerifier()
@@ -72,6 +86,50 @@ class ChannelTests(Base):
         a = self.channel.submit(str(self.project), '同样的话')
         b = self.channel.submit(str(self.project), '同样的话')
         self.assertNotEqual(a['id'], b['id'])
+
+    def test_suggestions_survive_restarts_and_are_scoped_to_card_position_project_and_owner(self):
+        folder = str(self.project)
+        picks = [{'index': 2, 'text': '同样的话'}, {'index': 0, 'text': '同样的话'}]
+        first, second = self.channel.submit_suggestions(folder, 'card-a', picks)
+        self.assertNotEqual(first['id'], second['id'])
+        reopened = LocalChannel(str(self.data))
+        self.assertEqual(reopened.submit_suggestions(folder, 'card-a', picks[::-1]), [second, first])
+        other_card = reopened.submit_suggestions(folder, 'card-b', picks[:1])[0]
+        other_project = reopened.submit_suggestions(str(self.other), 'card-a', picks[:1])[0]
+        reopened.owner = 'another-owner'
+        other_owner = reopened.submit_suggestions(folder, 'card-a', picks[:1])[0]
+        self.assertEqual(len({item['id'] for item in [first, second, other_card, other_project, other_owner]}), 5)
+        self.assertEqual(self.channel.requests(folder), [first, second, other_card])
+
+    def test_conflict_in_later_suggestion_rolls_back_new_rows_and_allows_retry(self):
+        folder = str(self.project)
+        first = {'index': 0, 'text': '增加按月导出'}
+        second = {'index': 1, 'text': '保留两位小数'}
+        existing, = self.channel.submit_suggestions(folder, 'card', [second])
+        with self.assertRaises(LocalChannelError):
+            self.channel.submit_suggestions(folder, 'card', [first, {**second, 'text': '另一条需求'}])
+        self.assertEqual(self.channel.requests(folder), [existing])
+        added, replayed = self.channel.submit_suggestions(folder, 'card', [first, second])
+        self.assertEqual(replayed, existing)
+        self.assertEqual(self.channel.requests(folder), [existing, added])
+
+    def test_request_get_finds_an_older_request_only_in_its_project_and_account(self):
+        folder = str(self.project)
+        first = self.channel.submit(folder, '保留我的原文\n')
+        source = self.channel.source(folder)
+        with sqlite3.connect(self.channel.inbox_path) as db:
+            db.executemany(
+                'INSERT INTO command_intents (command_id, message_id, tenant_id, app_id, conversation_id, actor_id, text, state) '
+                "VALUES (?, ?, ?, ?, ?, ?, '更新的需求', 'pending')",
+                ((str(i), str(i), source.tenant_id, source.app_id, source.conversation_id, source.actor_id) for i in range(10000)))
+
+        def get(project):
+            return handle(self.channel, {'id': 1, 'method': 'request.get', 'params': {'folder': project, 'request': first['id']}})
+
+        self.assertEqual(get(folder)['result'], first)
+        self.assertEqual(get(str(self.other))['error']['message'], '找不到这条需求')
+        self.channel.owner = 'another-owner'
+        self.assertEqual(get(folder)['error']['message'], '找不到这条需求')
 
     def test_bad_input_is_refused_in_plain_words(self):
         cases = [(str(self.project), ''), (str(self.project), '   '), (str(self.project), 'x' * 20001), (str(self.project), None),

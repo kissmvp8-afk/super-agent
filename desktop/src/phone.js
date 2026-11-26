@@ -5,7 +5,7 @@
 // A small HTTP server on the local network serves the phone's page (src/mobile/) and a narrow JSON API. Rules:
 //   * pairing: the computer shows a QR code with a one-time code (5 minutes, one use). The phone trades it for its own token;
 //     only the token's SHA-256 is kept (phones.json). Every API call needs the token. A phone can be forgotten on the computer.
-//   * only the local network: callers outside private / link-local addresses are refused, and the Host header must be an IP
+//   * only the local network, or the user's own tailnet (Tailscale, when this computer is on one): other callers are refused, and the Host header must be an IP
 //     address (no DNS rebinding through a name).
 //   * only a fixed list of actions, each argument checked here and again by the app (actions passed in by main.js).
 //     Nothing that cannot be undone (putting the result into the project folder) is on the list.
@@ -17,23 +17,34 @@ const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
+const { Push, checkSubscription } = require('./push');
 
 const PAGE_DIR = path.join(__dirname, 'mobile');
 const PAGE_FILES = Object.freeze({
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
+  '/settle.js': ['settle.js', 'text/javascript; charset=utf-8'],   // a redraw keeps the screen still (the computer's page has the same)
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
   '/manifest.webmanifest': ['manifest.webmanifest', 'application/manifest+json'],
   '/icon.svg': ['icon.svg', 'image/svg+xml'],
+  '/sw.js': ['sw.js', 'text/javascript; charset=utf-8'],   // shows a notification when one arrives (push.js); nothing else
+  // the request's office building, the same drawing as on the computer (renderer/building.js, its pixel figures in mascots.js)
+  '/building.js': ['../renderer/building.js', 'text/javascript; charset=utf-8'],
+  '/building.css': ['../renderer/building.css', 'text/css; charset=utf-8'],
+  '/mascots.js': ['../renderer/mascots.js', 'text/javascript; charset=utf-8'],
 });
 const PAIR_MINUTES = 5;
 const MAX_BODY = 16 * 1024;
 const MAX_PHONES = 8;
 const MAX_STREAMS = 16;
+const MAX_SUGGESTIONS = 5;   // coordinator.js and the backend accept up to five tasks on a card
 const MAX_TEXT = 4000;
+const MAX_SEEN = 3000;
+const PUSH_DELAY = 4000;   // a change is looked at for notifications this long after it settles
+const HANDS_OFF = Object.freeze(['watch', 'easy', 'full']);   // 我盯着 / 省心托管 / 全交给 AI (settings.js)
 const SECURITY_HEADERS = Object.freeze({
   'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; "
-    + "manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    + "manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'no-referrer',
   'Cache-Control': 'no-store',
@@ -41,6 +52,9 @@ const SECURITY_HEADERS = Object.freeze({
 });
 
 const sha = text => crypto.createHash('sha256').update(text).digest('hex');
+// a project folder as the phone knows it: a short id, never the path
+const projectId = folder => sha('project\u0000' + String(folder)).slice(0, 16);
+const PROJECT_ID = /^[0-9a-f]{16}$/;
 const token = bytes => crypto.randomBytes(bytes).toString('base64url');
 
 // ---- who may call -----------------------------------------------------------------------------------------------------------
@@ -63,6 +77,24 @@ function isAddressHost(host) {
 }
 
 // The computer's address on the local network, for the QR code: the first private IPv4 address of a real interface.
+// Tailscale (the user's choice for reaching the computer from outside, 2026-11-24): its addresses are 100.64.0.0/10 and
+// fd7a:115c:a1e0::/48. They are let in only while this computer has one of them itself, i.e. it is on a tailnet.
+function isTailnetAddress(address) {
+  if (typeof address !== 'string') return false;
+  let a = address.toLowerCase();
+  if (a.startsWith('::ffff:')) a = a.slice(7);
+  const v4 = a.match(/^(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/);
+  if (v4) return Number(v4[1]) === 100 && Number(v4[2]) >= 64 && Number(v4[2]) <= 127;
+  return /^fd7a:115c:a1e0:/.test(a);
+}
+
+function tailnetAddress(interfaces = os.networkInterfaces()) {
+  for (const list of Object.values(interfaces)) {
+    for (const item of list || []) if (item.family === 'IPv4' && isTailnetAddress(item.address)) return item.address;
+  }
+  return null;
+}
+
 function lanAddress(interfaces = os.networkInterfaces()) {
   for (const list of Object.values(interfaces)) {
     for (const item of list || []) {
@@ -76,16 +108,35 @@ function lanAddress(interfaces = os.networkInterfaces()) {
 
 const MODULE_TONE = { waiting: 'todo', reviewing: 'todo', accepting: 'wait', done: 'done', failed: 'need' };
 
-function requestView(item) {
+// What a request waits for from the user, the same four the computer's page lists under 「待你处理」 (renderer collectAttention):
+// modules that need a look, modules to accept, all done but not yet put into the project, an outline to confirm.
+function needOf(item, planning = false) {
+  const w = item.work || null;
+  const attn = item.attention || {};
+  const o = item.outline || {};
+  if (w && w.applied && item.pr && item.pr.state === 'open') return { kind: 'merge', words: 'GitHub 上的改动等你合并' };
+  if (w && w.applied) return null;
+  if (attn.failed > 0) return { kind: 'failed', words: attn.failed + ' 个模块需要你看一下' };
+  if (attn.accepting > 0) return { kind: 'accepting', words: attn.accepting > 1 ? attn.accepting + ' 个模块等你验收' : '做好了，等你验收' };
+  if (w && w.finished) return { kind: 'finished', words: '全部做好了，在电脑上放进项目' };
+  if (!w && o.versions > 0 && !o.approved && !planning) return { kind: 'outline', words: '大纲写好了，等你确认开工' };
+  return null;
+}
+
+function requestView(item, { planning = false, at = 0 } = {}) {
   const work = item.work || null;
   const outline = item.outline || { versions: 0, approved: false };
   let stage = 'planning', words = '还在规划';
-  if (work && work.applied) [stage, words] = ['applied', '已放进项目文件夹'];
+  const pr = item.pr || null;
+  if (work && work.applied && pr && pr.state === 'open') [stage, words] = ['merge', '在 GitHub 上等你合并'];
+  else if (work && work.applied && pr && pr.state === 'merged') [stage, words] = ['applied', '已合并进 GitHub'];
+  else if (work && work.applied) [stage, words] = ['applied', '已放进项目文件夹'];
   else if (work && work.finished) [stage, words] = ['finished', '全部做完了'];
   else if (work) [stage, words] = ['working', '做了 ' + work.done + ' / ' + work.total + ' 个模块'];
   else if (outline.approved) [stage, words] = ['approved', '大纲已确认'];
   else if (outline.versions > 0) [stage, words] = ['outline', '大纲等你确认'];
-  return { id: String(item.id), text: String(item.text || '').slice(0, 2000), stage, words, done: work ? work.done : 0, total: work ? work.total : 0 };
+  return { id: String(item.id), text: String(item.text || '').slice(0, 2000), stage, words, done: work ? work.done : 0, total: work ? work.total : 0,
+    need: needOf(item, planning), at };
 }
 
 const who = d => (d && typeof d.provider === 'string' ? { provider: d.provider, model: typeof d.model === 'string' ? d.model : null } : null);
@@ -106,12 +157,48 @@ function outlineView(state) {
   };
 }
 
-function workView(state) {
+// The pictures the trial run took of a module's page (preview.js), by module: which exist, not the pictures themselves.
+function shotsView(records) {
+  const out = {};
+  for (const [key, r] of Object.entries(records || {})) {
+    if (!/^\d{1,3}$/.test(key) || !r || !r.captured || !(r.mobileFile || r.desktopFile)) continue;
+    out[key] = { mobile: Boolean(r.mobileFile), desktop: Boolean(r.desktopFile), blank: Boolean(r.blank),
+      errors: Array.isArray(r.errors) ? r.errors.length : 0, at: Number(r.at) || 0 };
+  }
+  return out;
+}
+
+// Whether 「在 GitHub 上建个私有仓库放代码」 can be offered on the phone's seed card: signed in on the computer, and the last answer.
+async function githubAccount(a) {
+  if (typeof a.githubView !== 'function') return null;
+  const v = await a.githubView().catch(() => null);
+  return v && v.login ? { login: String(v.login), repoDefault: v.repoDefault !== false } : null;
+}
+
+// A project on GitHub, as the phone sees it: the repository's name and the request's pull request (no folder, no paths beyond the
+// changed files' names).
+function githubView(g) {
+  if (!g || !g.link) return null;
+  const pr = g.pr || null;
+  const url = u => (typeof u === 'string' && /^https:\/\/github\.com\/[A-Za-z0-9-]+\/[A-Za-z0-9._-]+(\/pull\/\d+)?$/.test(u) ? u : null);
+  return {
+    repo: String(g.link.owner) + '/' + String(g.link.repo), branch: String(g.link.branch || 'main'), url: url(g.link.url), delivering: Boolean(g.delivering),
+    pr: pr ? { state: ['open', 'merged', 'closed', 'empty', 'none'].includes(pr.state) ? pr.state : 'none', number: Number.isInteger(pr.number) ? pr.number : null,
+      url: url(pr.url), files: (pr.files || []).slice(0, 40).map(f => ({ status: ['A', 'M', 'D'].includes(f.status) ? f.status : 'M', path: String(f.path || '').slice(0, 300) })),
+      count: (pr.files || []).length, error: pr.error ? String(pr.error).slice(0, 300) : null, synced: pr.synced !== false } : null,
+  };
+}
+
+function workView(state, shots = {}) {
   if (!state) return null;
   return {
     goal: String(state.goal || ''), finished: Boolean(state.finished), applied: Boolean(state.applied),
     active: Boolean(state.grant && state.grant.active), expiresAt: state.grant ? state.grant.expires_at : null,
-    live: Boolean(state.live), other: Boolean(state.other),
+    live: Boolean(state.live), other: false,   // several requests may be worked on at once now
+    runs: (state.runs || []).slice(0, 20).map(r => ({ module: r.module, kind: r.kind === 'write' ? 'write' : 'review', provider: typeof r.provider === 'string' ? r.provider : null })),
+    messages: (state.messages || []).slice(-50).map(x => ({ number: x.number, from: x.from, to: x.to })),
+    assistant: typeof state.assistant === 'string' ? state.assistant : null,   // the gatekeeper: the project assistant's AI
+    github: githubView(state.github),
     modules: (state.modules || []).map(m => ({
       index: m.index, name: String(m.name || ''), what: String(m.what || ''), state: m.state, tone: MODULE_TONE[m.state] || 'todo',
       words: String(m.plain || ''), working: Boolean(m.working), reason: m.reason ? String(m.reason) : null,
@@ -119,7 +206,11 @@ function workView(state) {
       criteria: (m.criteria || []).map(c => ({ index: c.index, text: String(c.text || ''), result: c.result === undefined ? null : c.result,
         decidedBy: c.decided_by || null })),
       who: { write: who(m.dispatch && m.dispatch.write), review: who(m.dispatch && m.dispatch.review) }, round: m.round || 0,
-      parts: parts(m.planned),
+      parts: parts(m.planned), shot: shots[String(m.index)] || null,
+      // for the office building: who waits for whom, which expert each job follows, the extra jobs
+      after: (m.after || []).slice(0, 20).map(String), waiting_for: (m.waiting_for || []).slice(0, 20).map(String),
+      roles: { write: m.roles && m.roles.write ? String(m.roles.write) : null, review: m.roles && m.roles.review ? String(m.roles.review) : null },
+      extras: (m.extras || []).slice(0, 6).map(x => ({ name: String(x.name || ''), kind: x.kind === 'check' ? 'check' : 'act', provider: typeof x.provider === 'string' ? x.provider : null })),
       steps: (m.steps || []).slice(-12).map(st => ({ kind: st.kind === 'review' ? 'review' : st.extra || 'write', role: st.role ? String(st.role) : null,
         provider: typeof st.provider === 'string' ? st.provider : null, model: typeof st.model === 'string' ? st.model : null,
         outcome: st.outcome || null, summary: st.summary ? String(st.summary).slice(0, 400) : null,
@@ -128,7 +219,124 @@ function workView(state) {
   };
 }
 
+// ---- the project assistant (2026-11-26): the first page's box, for every project at once ---------------------------------------
+// A word that names a project goes to that project's coordinator (its own AI answer). A question about how things stand, with no
+// project named, is answered here from every project's state, at once and without an AI, each line with the way to that project.
+// Anything else (something to do) asks which project it is for. projects: [{ id, name, views: [requestView] , working }].
+const ASKING = /[？?吗呢]\s*$|进度|做到|怎么样|多少|哪些|几个|几条|什么时候|有没有|还要|完成了|做完|卡住|等我|在做什么|在忙/;
+function assistantRoute(text, projects) {
+  const named = projects.filter(p => p.name && text.includes(p.name)).sort((a, b) => b.name.length - a.name.length)[0];
+  if (named) return { kind: 'project', project: named };
+  if (!ASKING.test(text)) {
+    return { kind: 'ask', reply: '这件事要放进哪个项目？点一个，我交给那个项目的总管。', choices: projects.map(p => ({ project: p.id, name: p.name })) };
+  }
+  const links = [];
+  let waits = 0, live = 0;
+  for (const p of projects) {
+    const need = p.views.filter(v => v.need);
+    waits += need.length;
+    live += p.working || 0;
+    for (const v of need) links.push({ project: p.id, request: v.id, name: p.name, words: v.need.words, text: v.text.slice(0, 40) });
+    if (!need.length && p.working) links.push({ project: p.id, request: null, name: p.name, words: p.working + ' 条正在做', text: '' });
+  }
+  const done = projects.reduce((sum, p) => sum + p.views.filter(v => v.stage === 'finished' || v.stage === 'applied').length, 0);
+  const total = projects.reduce((sum, p) => sum + p.views.length, 0);
+  let reply = projects.length + ' 个项目，' + total + ' 条需求里做完了 ' + done + ' 条。';
+  reply += live ? '现在有 ' + live + ' 条正在做。' : '现在没有在做的。';
+  reply += waits ? '有 ' + waits + ' 件事等你看一眼：' : '没有要你处理的事，可以放心走开。';
+  return { kind: 'summary', reply, links: links.slice(0, 12) };
+}
+
+// The project assistant's answer, the same on the phone and on the computer (the box above the computer's projects list):
+// actions as for PhoneLink (appState, listProjects, sendCoordinator or submitRequest). body: { text, project? | folder? } where a
+// project (the phone, by its short id) or a folder (the computer) is the one the user picked after "放进哪个项目？".
+// Gives { reply, from?, links: [{ project, folder, request, name, words, text }], choices: [{ project, folder, name }], made? }.
+async function askAssistant(a, body, { fail = (status, words) => Object.assign(new Error(words), { status }) } = {}) {
+  const text = typeof body.text === 'string' ? body.text.trim() : '';
+  if (!text) throw fail(400, '请先写下你想问什么');
+  if (text.length > MAX_TEXT) throw fail(400, '内容太长了（最多 ' + MAX_TEXT + ' 个字），请分几次发');
+  const s = await a.appState();
+  const working = new Set((Array.isArray(s.working) ? s.working : s.working ? [s.working] : []).map(w => String(w.request)));
+  const planning = new Set((s.planningNow || []).map(String));
+  const list = (await a.listProjects()).map(p => {
+    const views = (p.items || []).map(item => requestView(item, { planning: planning.has(String(item.id)) }));
+    return { id: projectId(p.folder), name: String(p.name || ''), folder: p.folder, views, working: views.filter(v => working.has(v.id)).length };
+  });
+  const folderOf = id => (list.find(p => p.id === id) || {}).folder;
+  let route;
+  const byId = body.project !== undefined && body.project !== null, byFolder = body.folder !== undefined && body.folder !== null;
+  if (byId || byFolder) {
+    const chosen = list.find(p => (byId ? typeof body.project === 'string' && p.id === body.project : p.folder === body.folder));
+    if (!chosen) throw fail(404, '这个项目在电脑上找不到了');
+    route = { kind: 'project', project: chosen };
+  } else route = assistantRoute(text, list);
+  // Anything that is not a question about how things stand, and every answer in a conversation about an idea, goes to the idea
+  // assistant (an AI): it asks, sums the idea up as a seed, or says which project it belongs to. Without an AI, or when its answer
+  // cannot be read, the old way stays: which project is it for?
+  const history = (Array.isArray(body.history) ? body.history : []).filter(m => m && (m.role === 'me' || m.role === 'ai') && typeof m.text === 'string')
+    .slice(-10).map(m => ({ role: m.role, text: m.text.slice(0, 1000), idea: Boolean(m.idea) }));
+  const inIdea = history.length > 0 && history[history.length - 1].idea;
+  if (typeof a.ideaTurn === 'function' && !byId && !byFolder && (route.kind === 'ask' || (inIdea && route.kind === 'summary'))) {
+    let idea = null;
+    try { idea = await a.ideaTurn({ text, history, projects: list.map(p => p.name) }); } catch { idea = null; }
+    if (idea) {
+      const target = idea.project && list.find(p => p.name === idea.project || idea.project.includes(p.name));
+      const out = { reply: idea.reply, idea: true, by: idea.by || null, seed: idea.seed || null, links: [], choices: [] };
+      if (target) {
+        out.seed = null;
+        out.choices = [target, ...list.filter(p => p !== target)].map(p => ({ project: p.id, folder: p.folder, name: p.name }));
+      }
+      return out;
+    }
+    if (!list.length) return { reply: '先在「AI 助手」里连上一个 AI，我就能陪你把这个想法聊清楚，再帮你建成项目。', links: [], choices: [] };
+  }
+  if (route.kind !== 'project') {
+    return { reply: route.reply, links: (route.links || []).map(l => ({ ...l, folder: folderOf(l.project) })),
+      choices: (route.choices || []).map(c => ({ ...c, folder: folderOf(c.project) })) };
+  }
+  const p = route.project;
+  const noted = made => ({ reply: '记下了，交给「' + p.name + '」的总管去规划。', made: made.id, choices: [],
+    links: [{ project: p.id, folder: p.folder, request: made.id, name: p.name, words: made.words, text: made.text.slice(0, 40) }] });
+  if (typeof a.sendCoordinator !== 'function') return noted(requestView(await a.submitRequest(text, p.folder)));
+  const res = await a.sendCoordinator(text, p.folder);
+  if (res.created) return noted(requestView(res.created));
+  return { reply: String(res.reply || '').slice(0, 1000), from: p.name, choices: [],
+    links: [{ project: p.id, folder: p.folder, request: null, name: p.name, words: '打开这个项目', text: '' }] };
+}
+
+// A seed the person agreed to turn into a project: a new folder (the computer's own place for them), the seed as its first request.
+// Gives { folder, project, name, request }.
+// repo: the person ticked 「在 GitHub 上建个私有仓库放代码」, with this name ('' = the suggested one); null = no repository.
+async function foundProject(a, seed, { repo = null, fail = (status, words) => Object.assign(new Error(words), { status }) } = {}) {
+  const { cleanSeed } = require('./coordinator');
+  const clean = cleanSeed(seed);
+  if (!clean) throw fail(400, '这个雏形还缺名字或最核心的一件事');
+  if (typeof a.foundProject !== 'function') throw fail(404, '不支持的操作');
+  if (repo !== null && (typeof repo !== 'string' || !/^[A-Za-z0-9._-]{0,100}$/.test(repo))) throw fail(400, '仓库名只能用英文字母、数字和横线');
+  const made = await a.foundProject(clean, { repo });
+  return { folder: made.folder, project: projectId(made.folder), name: made.name, request: made.request,
+    github: made.github ? { url: made.github.url, repo: made.github.owner + '/' + made.github.repo } : null, githubError: made.githubError || null };
+}
+
 // ---- the server ---------------------------------------------------------------------------------------------------------------
+
+// The scopes of a start approval, the same three the computer's dialog offers (permits.js, main.js).
+const SCOPES = Object.freeze([
+  Object.freeze({ kind: 'project', label: '开工（这个项目 7 天内不再问）' }),
+  Object.freeze({ kind: 'request', label: '开工（这条需求做完为止）' }),
+  Object.freeze({ kind: 'hours', label: '开工（先做 2 小时）' }),
+]);
+
+const pick = (value, keys) => Object.fromEntries(keys.map(k => [k, Boolean(value && value[k])]));
+
+// The QR code for the pairing address, as an SVG (qrcode-generator, MIT; made here, nothing goes over the network).
+function qrSvg(text) {
+  const qrcode = require('qrcode-generator');
+  const code = qrcode(0, 'M');
+  code.addData(text);
+  code.make();
+  return code.createSvgTag({ cellSize: 6, margin: 4, scalable: true });
+}
 
 class PhoneLinkError extends Error {
   constructor(status, message) { super(message); this.status = status; }
@@ -137,11 +345,17 @@ class PhoneLinkError extends Error {
 class PhoneLink {
   // actions: { appState, listRequests, submitRequest, outlineState, startWords, approveOutline, workState, startWork, stopWork,
   //   decide, retry, reviseOutline }, each async. startWords(request) gives the same explanation the computer's start dialog shows
-  //   ({ title, detail }); the phone shows it in its own confirm sheet before approveOutline / startWork. The user chose
-  //   (2026-11-24) that the phone may approve the start too; allowStart: false turns that off.
-  constructor({ dataDir, actions, allowStart = true, now = () => Date.now(), interfaces } = {}) {
+  //   ({ title, detail, covered, requestWords }): covered = an approval already covers it (one confirm, no scope to pick); otherwise
+  //   the phone asks for the scope with the computer's own choices (SCOPES) and passes it to approveOutline / startWork.
+  //   The user chose (2026-11-24) that the phone may approve the start too; allowStart: false turns that off.
+  // Optional actions: listMessages(folder) (the project coordinator's conversation), setHandsOff(level), shots(request) /
+  //   shot(request, module, which) (the trial run's pictures), muted(folder) (免打扰: no notifications for that project).
+  // push: a Push (push.js) or a fake for tests; made on first use otherwise.
+  constructor({ dataDir, actions, allowStart = true, now = () => Date.now(), interfaces, push = null } = {}) {
     if (!dataDir || !actions) throw new Error('dataDir and actions are required');
+    this.dataDir = dataDir;
     this.file = path.join(dataDir, 'phones.json');
+    this.stateFile = path.join(dataDir, 'phone-state.json');
     this.actions = actions;
     this.allowStart = allowStart === true;
     this.now = now;
@@ -151,7 +365,53 @@ class PhoneLink {
     this.submitted = new Map();      // phone-made id -> the stored request (a draft sent again after the computer was away)
     this.failures = 0;
     this.server = null;
+    this.pending = null;             // notify(): changes coalesced, at most one push a second
+    this.publicUrl = null;           // https://name.tailnet.ts.net while 在外面也能用 is on (tailnet.js): the QR code uses it
     this.phones = this._load();
+    this.pusher = push;
+    this.pushTimer = null;
+    this.checking = null;
+    // seen: request id -> when this computer first saw it (requests carry no time; the phone's conversation is put in order by
+    // it). alerted: what the phone has been told about already ("project:request:kind:count"), so each thing is told once.
+    const kept = this._loadState();
+    this.seen = kept.seen;
+    this.alerted = kept.alerted;
+  }
+
+  _loadState() {
+    try {
+      const v = JSON.parse(fs.readFileSync(this.stateFile, 'utf8'));
+      const seen = v && v.seen && typeof v.seen === 'object' ? v.seen : {};
+      return { seen, alerted: Array.isArray(v.alerted) ? new Set(v.alerted.filter(k => typeof k === 'string')) : null };
+    } catch {
+      return { seen: {}, alerted: null };
+    }
+  }
+
+  _saveState() {
+    const ids = Object.keys(this.seen);
+    if (ids.length > MAX_SEEN) for (const id of ids.slice(0, ids.length - MAX_SEEN)) delete this.seen[id];
+    try {
+      fs.mkdirSync(this.dataDir, { recursive: true });
+      const temp = this.stateFile + '.tmp';
+      fs.writeFileSync(temp, JSON.stringify({ seen: this.seen, alerted: this.alerted ? [...this.alerted] : null }), { mode: 0o600 });
+      fs.renameSync(temp, this.stateFile);
+    } catch { /* only the order and the notifications suffer */ }
+  }
+
+  // When each request was first seen. The ones there before this was kept at all count as older than any conversation.
+  _stamp(ids) {
+    const first = Object.keys(this.seen).length === 0;
+    let changed = false;
+    for (const id of ids) {
+      if (!Object.prototype.hasOwnProperty.call(this.seen, id)) { this.seen[id] = first ? 0 : this.now(); changed = true; }
+    }
+    if (changed) this._saveState();
+  }
+
+  _push() {
+    if (!this.pusher) this.pusher = new Push({ dir: this.dataDir });
+    return this.pusher;
   }
 
   _load() {
@@ -170,24 +430,48 @@ class PhoneLink {
     fs.renameSync(temp, this.file);
   }
 
+  // Listens on the given port (the same one every time, so a page saved to the phone's home screen keeps working); when that port is
+  // taken, on any free port.
   async start(port = 0, host = '0.0.0.0') {
     if (this.server) return this.address();
-    this.server = http.createServer((req, res) => this._serve(req, res).catch(error => this._fail(res, error)));
-    this.server.headersTimeout = 10000;
-    this.server.requestTimeout = 15000;
-    await new Promise((resolve, reject) => {
-      this.server.once('error', reject);
-      this.server.listen(port, host, () => { this.server.off('error', reject); resolve(); });
+    const listen = at => new Promise((resolve, reject) => {
+      const server = http.createServer((req, res) => this._serve(req, res).catch(error => this._fail(res, error)));
+      server.headersTimeout = 10000;
+      server.requestTimeout = 15000;
+      server.once('error', reject);
+      server.listen(at, host, () => { server.off('error', reject); resolve(server); });
     });
+    try {
+      this.server = await listen(port);
+    } catch (error) {
+      if (!port || error.code !== 'EADDRINUSE') throw error;
+      this.server = await listen(0);
+    }
+    this._checkSoon();   // what came to wait while the link was off is told now
     return this.address();
+  }
+
+  running() { return Boolean(this.server); }
+
+  // The fixed public address (Tailscale Funnel, tailnet.js) or null. Requests through it come from the Tailscale program on this
+  // computer (127.0.0.1) with this exact host name; nothing else changes: every call still needs the pairing code or a token.
+  setPublic(url) {
+    this.publicUrl = typeof url === 'string' && /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*\.ts\.net$/.test(url) ? url : null;
   }
 
   address() {
     if (!this.server) return null;
-    return { port: this.server.address().port, host: lanAddress(this.interfaces) };
+    // the QR code carries the Tailscale address when there is one: it works at home and away alike, so one code is enough
+    const tailscale = tailnetAddress(this.interfaces);
+    const lan = lanAddress(this.interfaces);
+    return { port: this.server.address().port, host: tailscale || lan, via: tailscale ? 'tailscale' : lan ? 'lan' : null, tailscale, lan };
   }
 
   async stop() {
+    clearTimeout(this.pending);
+    this.pending = null;
+    clearTimeout(this.pushTimer);
+    this.pushTimer = null;
     for (const s of this.streams) s.end();
     this.streams.clear();
     if (!this.server) return;
@@ -200,11 +484,12 @@ class PhoneLink {
   pairing() {
     const at = this.address();
     if (!at) throw new Error('phone link is not running');
-    if (!at.host) throw new PhoneLinkError(503, '这台电脑没有连上 Wi-Fi 或局域网');
+    if (!at.host && !this.publicUrl) throw new PhoneLinkError(503, '这台电脑没有连上 Wi-Fi 或局域网，也没有打开 Tailscale');
     const code = token(16);
     this.failures = 0;
     this.pairCode = { hash: sha(code), expires: this.now() + PAIR_MINUTES * 60000 };
-    return { url: 'http://' + at.host + ':' + at.port + '/#pair=' + code, expiresAt: this.pairCode.expires };
+    const url = (this.publicUrl ? this.publicUrl : 'http://' + at.host + ':' + at.port) + '/#pair=' + code;
+    return { url, svg: qrSvg(url), expiresAt: this.pairCode.expires, via: this.publicUrl ? 'public' : at.via };
   }
 
   devices() {
@@ -222,9 +507,77 @@ class PhoneLink {
   }
 
   // Something changed on the computer (work:event, outline:progress, a new request): tell every phone to refresh what it shows.
+  // Planning reports progress many times a second: the pushes are coalesced, at most one a second (the phone reloads on each).
   notify(kind, request = null) {
-    const line = 'data: ' + JSON.stringify({ kind: String(kind), request: request === null ? null : String(request), at: this.now() }) + '\n\n';
-    for (const s of this.streams) s.write(line);
+    if (kind === 'requests' && typeof request === 'string' && request) this._stamp([request]);
+    this._checkSoon();
+    if (!this.server || !this.streams.size || this.pending) return;
+    this.pending = setTimeout(() => {
+      this.pending = null;
+      const line = 'data: ' + JSON.stringify({ kind: String(kind), request: request === null ? null : String(request), at: this.now() }) + '\n\n';
+      for (const s of this.streams) s.write(line);
+    }, 1000);
+    if (this.pending.unref) this.pending.unref();
+  }
+
+  // ---- notifications on the phone (push.js) ----------------------------------------------------------------------------------
+  // After things settle, every project is looked at; what newly waits for the user is told to each phone that turned
+  // notifications on. Runs whether or not the phone's page is open, while the phone link is on.
+
+  _checkSoon() {
+    if (!this.server || this.pushTimer || !this.phones.some(p => p.push)) return;
+    this.pushTimer = setTimeout(() => {
+      this.pushTimer = null;
+      this.checkNow().catch(() => {});
+    }, PUSH_DELAY);
+    if (this.pushTimer.unref) this.pushTimer.unref();
+  }
+
+  async checkNow() {
+    if (this.checking) return this.checking;
+    this.checking = (async () => {
+      const a = this.actions;
+      if (!a.listProjects) return [];
+      const s = await a.appState();
+      const planning = new Set((s.planningNow || []).map(String));
+      const now = new Set(), fresh = [];
+      for (const p of await a.listProjects()) {
+        if (a.muted && a.muted(p.folder)) continue;
+        const pid = projectId(p.folder);
+        for (const item of p.items || []) {
+          const need = needOf(item, planning.has(String(item.id)));
+          if (!need) continue;
+          const count = need.kind === 'failed' ? item.attention.failed : need.kind === 'accepting' ? item.attention.accepting : 1;
+          const key = pid + ':' + item.id + ':' + need.kind + ':' + count;
+          now.add(key);
+          if (this.alerted && !this.alerted.has(key)) fresh.push({ pid, project: String(p.name || ''), id: String(item.id), text: String(item.text || ''), need });
+        }
+      }
+      const first = this.alerted === null;   // the very first look only learns what already waits
+      this.alerted = now;
+      this._saveState();
+      if (first || !fresh.length) return [];
+      const short = t => (Array.from(t).length > 40 ? Array.from(t).slice(0, 39).join('') + '…' : t);
+      const messages = fresh.length > 3
+        ? [{ title: '有 ' + fresh.length + ' 件事等你处理', body: [...new Set(fresh.map(f => f.project))].join('、'), url: '/', tag: 'many' }]
+        : fresh.map(f => ({ title: f.need.words, body: f.project + ' · ' + short(f.text), url: '/#open=' + f.pid + ':' + f.id, tag: f.pid + f.id }));
+      for (const m of messages) await this._tell(m);
+      return messages;
+    })();
+    try { return await this.checking; } finally { this.checking = null; }
+  }
+
+  // one message to every phone that turned notifications on; a phone whose subscription is gone is forgotten for this
+  async _tell(message) {
+    let changed = false;
+    const results = [];
+    for (const phone of this.phones.filter(p => p.push)) {
+      const result = await this._push().notify(phone.push, message);
+      if (result === 'gone') { delete phone.push; changed = true; }
+      results.push(result);
+    }
+    if (changed) this._save();
+    return results;
   }
 
   _fail(res, error) {
@@ -269,7 +622,10 @@ class PhoneLink {
   }
 
   async _serve(req, res) {
-    if (!isLocalAddress(req.socket.remoteAddress) || !isAddressHost(req.headers.host)) {
+    const from = req.socket.remoteAddress;
+    const allowed = isLocalAddress(from) || (isTailnetAddress(from) && Boolean(tailnetAddress(this.interfaces)));
+    const publicHost = this.publicUrl && from && isLocalAddress(from) && /^(::ffff:)?127\./.test(from) ? new URL(this.publicUrl).host : null;
+    if (!allowed || !(isAddressHost(req.headers.host) || (publicHost && req.headers.host === publicHost))) {
       res.writeHead(403, SECURITY_HEADERS);
       return res.end();
     }
@@ -288,7 +644,7 @@ class PhoneLink {
     if (url.pathname === '/api/events' && req.method === 'GET') return this._stream(req, res, phone);
     if (req.method !== 'POST') throw new PhoneLinkError(405, '不支持的操作');
     const body = await this._body(req);
-    const result = await this._act(url.pathname.slice(5), body);
+    const result = await this._act(url.pathname.slice(5), body, phone);
     return this._json(res, 200, result === undefined ? null : result);
   }
 
@@ -320,53 +676,164 @@ class PhoneLink {
     req.on('close', () => { clearInterval(beat); this.streams.delete(res); });
   }
 
-  async _act(name, b) {
+  async _act(name, b, phone = null) {
     const a = this.actions;
     const request = () => {
       if (typeof b.request !== 'string' || !b.request || b.request.length > 200) throw new PhoneLinkError(400, '请求格式不对');
       return b.request;
     };
+    const scope = () => {   // null: an approval already covers it (the app checks again and refuses when none does)
+      if (b.scope === undefined || b.scope === null) return null;
+      if (!SCOPES.some(s => s.kind === b.scope)) throw new PhoneLinkError(400, '请求格式不对');
+      return b.scope;
+    };
     const index = key => {
       if (!Number.isInteger(b[key]) || b[key] < 0 || b[key] > 100) throw new PhoneLinkError(400, '请求格式不对');
       return b[key];
     };
+    // a project the phone picked (by its id), or null for the one open on the computer
+    const folderOf = async () => {
+      if (b.project === undefined || b.project === null) return null;
+      if (typeof b.project !== 'string' || !PROJECT_ID.test(b.project)) throw new PhoneLinkError(400, '请求格式不对');
+      const found = a.listProjects && (await a.listProjects({ withItems: false })).find(p => projectId(p.folder) === b.project);
+      if (!found) throw new PhoneLinkError(404, '这个项目在电脑上找不到了');
+      return found.folder;
+    };
     switch (name) {
       case 'state': {
-        const s = await a.appState();
-        return { project: s.project ? s.project.name : null, working: s.working ? { request: String(s.working.request) } : null,
-          allowStart: this.allowStart };
+        const [s, gh] = await Promise.all([a.appState(), githubAccount(a)]);
+        const working = (Array.isArray(s.working) ? s.working : s.working ? [s.working] : []).map(w => String(w.request));
+        return { project: s.project ? s.project.name : null, projectId: s.project ? projectId(s.project.folder) : null, working,
+          allowStart: this.allowStart, handsOff: HANDS_OFF.includes(s.handsOff) ? s.handsOff : 'watch', canHandsOff: typeof a.setHandsOff === 'function',
+          ...(gh ? { github: gh } : {}) };
       }
-      case 'requests':
-        return (await a.listRequests()).map(requestView).reverse();
+      case 'projects': {   // the folders by name and a short id only: the phone never sees a path
+        if (!a.listProjects) return [];
+        const s = await a.appState();
+        const working = new Set((Array.isArray(s.working) ? s.working : s.working ? [s.working] : []).map(w => String(w.request)));
+        const planning = new Set((s.planningNow || []).map(String));
+        return (await a.listProjects()).map(p => {
+          const views = (p.items || []).map(item => requestView(item, { planning: planning.has(String(item.id)) }));
+          return { id: projectId(p.folder), name: String(p.name || ''), current: Boolean(p.current), total: views.length,
+            done: views.filter(v => v.stage === 'finished' || v.stage === 'applied').length,
+            waiting: views.filter(v => v.need).length, working: views.filter(v => working.has(v.id)).length };
+        });
+      }
+      case 'requests': {
+        const [items, s] = await Promise.all([folderOf().then(folder => a.listRequests(folder)), a.appState()]);
+        const planning = new Set((s.planningNow || []).map(String));
+        this._stamp(items.map(item => String(item.id)));
+        return items.map(item => requestView(item, { planning: planning.has(String(item.id)), at: this.seen[String(item.id)] || 0 })).reverse();
+      }
+      case 'messages': {   // the project coordinator's side of the conversation: what was asked and its answers (no reports, no paths)
+        if (!a.listMessages) return [];
+        const folder = await folderOf();
+        const list = await a.listMessages(folder);
+        return (list || []).filter(m => m && (m.role === 'user' || m.role === 'coordinator') && m.text).slice(-80).map(m => {
+          const suggestions = Array.isArray(m.suggestions) ? m.suggestions : [];
+          const actionable = a.launchSuggestions && m.role === 'coordinator' && suggestions.length > 0 && suggestions.length <= MAX_SUGGESTIONS
+            && suggestions.every(s => s && typeof s.text === 'string' && s.text.trim());
+          return {
+            id: String(m.id), role: m.role, text: String(m.text).slice(0, 2000), at: Number(m.at) || 0,
+            kind: typeof m.kind === 'string' ? m.kind.slice(0, 20) : null, request: typeof m.requestId === 'string' ? m.requestId : null,
+            choices: suggestions.slice(0, 8).map(x => String((x && (x.text || x.title)) || x || '').slice(0, 500)).filter(Boolean),
+            ...(actionable ? { createdIndices: suggestions.flatMap((s, i) => s.launched && s.requestId ? [i] : []) } : {}),
+          };
+        });
+      }
+      case 'launch-suggestions': {
+        if (!a.launchSuggestions) throw new PhoneLinkError(404, '不支持的操作');
+        if (!b.project || typeof b.message !== 'string' || !b.message.trim() || b.message.length > 120
+          || !Array.isArray(b.indices) || !b.indices.length || b.indices.length > MAX_SUGGESTIONS
+          || b.indices.some(i => !Number.isInteger(i) || i < 0 || i >= MAX_SUGGESTIONS)) throw new PhoneLinkError(400, '请选择要创建的建议任务');
+        const folder = await folderOf();
+        return { created: await a.launchSuggestions(folder, b.message, [...new Set(b.indices)]) };
+      }
+      case 'assistant': {   // the first page's box: { text, project? } (project: the one picked after "放进哪个项目？")
+        if (!a.listProjects) throw new PhoneLinkError(404, '不支持的操作');
+        const out = await askAssistant(a, { text: b.text, project: b.project, history: b.history }, { fail: (status, words) => new PhoneLinkError(status, words) });
+        if (out.made) this.notify('requests', out.made);
+        // the phone never sees a folder
+        return { reply: out.reply, ...(out.from ? { from: out.from } : {}), ...(out.idea ? { idea: true, by: out.by, seed: out.seed } : {}),
+          links: out.links.map(({ folder, ...l }) => l), choices: out.choices.map(({ folder, ...c }) => c) };
+      }
+      case 'assistant-found': {   // { seed }: the person agreed to make the seed a project
+        const repo = b.repo === undefined || b.repo === null ? null : b.repo;
+        const made = await foundProject(a, b.seed, { repo, fail: (status, words) => new PhoneLinkError(status, words) });
+        this.notify('requests', made.request);
+        return { project: made.project, name: made.name, request: made.request, github: made.github, githubError: made.githubError };
+      }
+      case 'hands-off': {   // the computer's one switch, 我盯着 / 省心托管 / 全交给 AI
+        if (typeof a.setHandsOff !== 'function') throw new PhoneLinkError(404, '不支持的操作');
+        if (!HANDS_OFF.includes(b.level)) throw new PhoneLinkError(400, '请求格式不对');
+        await a.setHandsOff(b.level);
+        return { handsOff: b.level };
+      }
+      case 'push-key': {   // what the page needs to turn notifications on, and whether this phone has them on
+        return { key: this._push().publicKey, on: Boolean(phone && phone.push) };
+      }
+      case 'push-subscribe': {   // { subscription } turns them on for this phone (and says so once); { subscription: null } off
+        if (!phone) throw new PhoneLinkError(401, '需要重新连接');
+        if (b.subscription === null) {
+          delete phone.push;
+          this._save();
+          return { on: false };
+        }
+        const sub = checkSubscription(b.subscription);
+        if (!sub) throw new PhoneLinkError(400, '这个浏览器的通知地址用不了');
+        phone.push = sub;
+        this._save();
+        if (this.alerted === null) this.checkNow().catch(() => {});   // learn what already waits, so only new things are told
+        const result = await this._push().notify(sub, { title: '通知开好了', body: '有事等你处理时，会在这里提醒你', url: '/', tag: 'hello' });
+        if (result === 'gone') { delete phone.push; this._save(); }
+        return { on: result !== 'gone', sent: result === 'sent' };
+      }
       case 'submit': {
         const text = typeof b.text === 'string' ? b.text.trim() : '';
         if (!text) throw new PhoneLinkError(400, '请先写下你想做什么');
         if (text.length > MAX_TEXT) throw new PhoneLinkError(400, '内容太长了（最多 ' + MAX_TEXT + ' 个字），请分几次发');
         const draft = typeof b.draft === 'string' && /^[A-Za-z0-9_-]{8,40}$/.test(b.draft) ? b.draft : null;
         if (draft && this.submitted.has(draft)) return this.submitted.get(draft);
-        const view = requestView(await a.submitRequest(text));
+        let view;
+        if (typeof a.sendCoordinator === 'function') {
+          const res = await a.sendCoordinator(text, await folderOf());
+          // A question or a setting gets the coordinator's answer, in plain words and without any path; nothing is written down.
+          view = res.created ? requestView(res.created) : { reply: String(res.reply || '').slice(0, 1000) };
+        } else {
+          view = requestView(await a.submitRequest(text, await folderOf()));
+        }
         if (draft) {
           this.submitted.set(draft, view);
           if (this.submitted.size > 200) this.submitted.delete(this.submitted.keys().next().value);
         }
-        this.notify('requests', view.id);
+        if (view.id) this.notify('requests', view.id);
         return view;
       }
       case 'outline':
         return outlineView(await a.outlineState(request()));
-      case 'work':
-        return workView(await a.workState(request()));
+      case 'work': {
+        const id = request();
+        const [state, shots] = await Promise.all([a.workState(id), a.shots ? Promise.resolve(a.shots(id)).catch(() => ({})) : {}]);
+        return workView(state, shotsView(shots));
+      }
+      case 'shot': {   // one picture of a module's page, as the trial run took it (on a phone-sized screen, or a computer's)
+        if (!a.shot) throw new PhoneLinkError(404, '不支持的操作');
+        if (b.which !== 'mobile' && b.which !== 'desktop') throw new PhoneLinkError(400, '请求格式不对');
+        const src = await a.shot(request(), index('module'), b.which);
+        return { src: typeof src === 'string' && src.startsWith('data:image/png;base64,') ? src : null };
+      }
       case 'start-words': {   // what the confirm sheet says, the same words as the computer's dialog
         if (!this.allowStart) throw new PhoneLinkError(403, '开工请在电脑上确认');
         const w = await a.startWords(request());
-        return { title: String(w.title || '').slice(0, 200), detail: String(w.detail || '').slice(0, 4000) };
+        return { title: String(w.title || '').slice(0, 200), detail: String(w.detail || '').slice(0, 4000), covered: Boolean(w.covered),
+          scopes: w.covered ? [] : SCOPES, requestWords: String(w.requestWords || '').slice(0, 2000) };
       }
       case 'approve':   // confirming the outline starts the work: the phone's own confirm sheet stands in for the native dialog
         if (!this.allowStart) throw new PhoneLinkError(403, '开工请在电脑上确认');
-        return a.approveOutline(request(), { version: index('version') });
+        return pick(await a.approveOutline(request(), { version: index('version'), scope: scope() }), ['approved']);
       case 'start':
         if (!this.allowStart) throw new PhoneLinkError(403, '开工请在电脑上确认');
-        return a.startWork(request());
+        return pick(await a.startWork(request(), { scope: scope() }), ['started']);
       case 'revise': {   // "想改哪里" in plain words: the planning AI revises the outline (nothing starts)
         const note = typeof b.note === 'string' ? b.note.trim() : '';
         if (!note) throw new PhoneLinkError(400, '请说一句想改哪里');
@@ -377,12 +844,21 @@ class PhoneLink {
         return { revising: true };
       }
       case 'stop':
-        return a.stopWork(request());
+        await a.stopWork(request());
+        return { stopping: true };
       case 'decide': {
         if (typeof b.passed !== 'boolean') throw new PhoneLinkError(400, '请求格式不对');
         const reason = typeof b.reason === 'string' ? b.reason.slice(0, 1000) : null;
         if (!b.passed && !(reason && reason.trim())) throw new PhoneLinkError(400, '请说一句哪里不对');
         return workView(await a.decide(request(), index('module'), index('criterion'), b.passed, reason));
+      }
+      case 'merge': {   // 「合并」 on the phone: its own confirm card asked first (like the start approval)
+        if (!this.allowStart) throw new PhoneLinkError(403, '合并请在电脑上确认');
+        if (typeof a.mergePr !== 'function') throw new PhoneLinkError(404, '不支持的操作');
+        const id = request();
+        const out = await a.mergePr(id);
+        this.notify('work', id);
+        return { merged: Boolean(out && out.merged), synced: Boolean(out && out.synced), words: out && out.words ? String(out.words).slice(0, 300) : null };
       }
       case 'retry':
         return workView(await a.retry(request(), index('module'), typeof b.note === 'string' ? b.note.slice(0, 1000) : ''));
@@ -392,4 +868,5 @@ class PhoneLink {
   }
 }
 
-module.exports = { PhoneLink, PhoneLinkError, isLocalAddress, isAddressHost, lanAddress, requestView, outlineView, workView, PAIR_MINUTES };
+module.exports = { PhoneLink, PhoneLinkError, SCOPES, HANDS_OFF, qrSvg, isLocalAddress, isAddressHost, isTailnetAddress, tailnetAddress, lanAddress, requestView, needOf, assistantRoute, askAssistant, foundProject,
+  outlineView, workView, shotsView, projectId, PAIR_MINUTES };

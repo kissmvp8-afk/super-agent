@@ -7,21 +7,82 @@
   <title>Super Agent</title>
   <link rel="stylesheet" href="../../node_modules/@xterm/xterm/css/xterm.css">
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="water.css">
+  <link rel="stylesheet" href="newcomer.css">
+  <link rel="stylesheet" href="motion.css">
+  <link rel="stylesheet" href="building.css">
 </head>
 <body>
   <header class="bar">
+    <button id="left-toggle" class="icon-btn" aria-controls="side-left" title="展开或收起左栏" aria-label="展开或收起左栏">☰</button>
     <div class="brand">Super Agent</div>
-    <button id="project-button" class="chip" hidden></button>
+    <div id="page-title" class="page-title" aria-live="polite">首页</div>
     <div class="spacer"></div>
+    <button id="assistant-clear" class="chip" type="button" hidden>新的对话</button>
     <button id="working-chip" class="chip working" hidden></button>
-    <button id="helpers-button" class="chip">AI 助手 <span id="helpers-dots" class="dots"></span></button>
+    <div class="attention-wrap">
+      <button id="attention-button" class="chip attention" aria-expanded="false" aria-controls="attention-pop" title="跨项目等待你验收或处理的事项" hidden></button>
+      <div id="attention-pop" class="attention-pop" hidden role="dialog" aria-label="待你处理">
+        <div class="attention-head">
+          <span class="tag">待你处理</span>
+          <span id="attention-sub" class="note"></span>
+        </div>
+        <ul id="attention-list" class="attention-list"></ul>
+      </div>
+    </div>
+    <div id="hands-wrap" class="hands-wrap" hidden>
+      <button id="autopilot-button" class="chip compact autopilot" aria-pressed="false" aria-expanded="false" aria-controls="hands-menu"
+        title="要你管多少：三档任选。删文件、写到项目外、花钱联网、碰账号密钥，任何一档都会先问你"><span class="auto-dot" aria-hidden="true">●</span> <span id="hands-label">我盯着</span></button>
+      <div id="hands-menu" class="hands-menu" hidden role="menu" aria-label="要你管多少"></div>
+    </div>
   </header>
 
+  <div class="shell">
+  <aside id="side-left" class="side side-left" aria-label="首页和项目">
+    <div class="side-head">
+      <button id="nav-home" class="nav-item on" type="button" aria-current="page"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-6 8 6v8H4z"/></svg>首页</button>
+      <button id="left-close" class="icon-btn" title="收起左栏" aria-label="收起左栏">«</button>
+    </div>
+    <div class="side-label">
+      <span>项目</span>
+      <button id="projects-choose" class="icon-btn" type="button" title="添加一个已有的文件夹" aria-label="添加一个已有的文件夹">＋</button>
+    </div>
+    <div class="projects-tools" hidden>
+      <input id="projects-search" class="projects-search" type="search" placeholder="搜索项目…" aria-label="搜索项目">
+    </div>
+    <ol id="projects-list" class="projects-list"></ol>
+    <p id="projects-empty" class="muted projects-empty" hidden>还没有项目。在首页说说你的想法，聊清楚了我帮你建一个。</p>
+    <span id="projects-error" class="error" role="alert"></span>
+    <div class="side-foot">
+      <button id="helpers-button" class="nav-item" type="button"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="9" r="3"/><circle cx="16.5" cy="10" r="2.3"/><path d="M3.5 19c.8-3 3-4.5 5.5-4.5s4.7 1.5 5.5 4.5M14 15.4c2.6-.6 5 .6 6 3.6"/></svg>AI 助手 <span id="helpers-dots" class="dots"></span></button>
+      <button id="phone-button" class="nav-item" type="button" title="用手机扫一下，就能在手机上发需求、看进度、做决定"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="3" width="10" height="18" rx="2.5"/><path d="M11 18h2"/></svg>用手机连接</button>
+      <button id="permits-button" class="nav-item" type="button" title="你批准过什么、软件学到了哪些习惯、哪些操作始终问你"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg>授权记录</button>
+    </div>
+  </aside>
   <main>
-    <section id="welcome" class="welcome" hidden>
-      <h1>你好，想做点什么？</h1>
-      <p>先选一个文件夹，用来存放这个项目的文件。可以是一个新建的空文件夹。</p>
-      <button id="choose-project" class="primary big">选择文件夹</button>
+    <!-- the first page (2026-11-26): a conversation with the project assistant. A passing idea is talked through until it is the
+         seed of a project; the person decides whether it becomes one. It also says how any project stands. -->
+    <section id="home" class="home" aria-label="首页">
+      <div id="home-hero" class="home-hero">
+        <h1>有什么新想法？</h1>
+        <p>随口说一句也行，我陪你把它想清楚；也可以问我任何项目做到哪了。</p>
+        <button id="home-nudge" class="home-nudge" type="button" hidden></button>
+      </div>
+      <ol id="assistant-thread" class="assistant-thread" aria-live="polite"></ol>
+      <div class="home-bottom">
+        <div id="repo-picker" class="repo-picker" hidden></div>
+        <form id="assistant-form" class="assistant-form">
+          <textarea id="assistant-input" rows="2" maxlength="4000" placeholder="说个灵感，或者问问项目进度…"></textarea>
+          <button id="assistant-send" class="assistant-send" type="submit" aria-label="问项目助手" disabled>↑</button>
+        </form>
+        <div id="assistant-hints" class="assistant-hints">
+          <button type="button" class="assistant-hint" data-say="我有个点子：">我有个点子</button>
+          <button type="button" class="assistant-hint">各个项目怎么样了？</button>
+          <button type="button" class="assistant-hint">有什么要我看的？</button>
+        </div>
+        <button id="repo-take" class="repo-take" type="button">接手 GitHub 上已有的仓库</button>
+      </div>
     </section>
 
     <section id="chat" class="chat" hidden>
@@ -29,14 +90,24 @@
         还没有连接 AI 助手。<button id="connect-now" class="link">去连接</button>
       </div>
       <div id="status-note" class="note"></div>
+      <div id="repo-strip" class="repo-strip" hidden></div>
+      <div id="habit-chat" class="habit-card" hidden role="status"></div>
+      <div id="team-card" class="team-card" hidden aria-label="你的团队"></div>
+      <div id="project-overview" class="project-overview" hidden aria-label="项目总览"></div>
+      <section id="project-hub" class="project-hub" hidden aria-label="项目总管"></section>
       <ol id="messages" class="messages" aria-live="polite"></ol>
       <div id="empty" class="empty" hidden>
         <p>用大白话说说你想做的东西就行，比如：</p>
         <p class="example">“做一个记录每天花销的小工具，能按月份看总数。”</p>
       </div>
       <form id="composer" class="composer">
-        <textarea id="input" rows="3" maxlength="20000" placeholder="告诉我你想做什么……"></textarea>
+        <textarea id="input" rows="3" maxlength="20000" placeholder="告诉我你想做什么……（可直接粘贴或拖入参考截图）"></textarea>
+        <div id="composer-refs" class="ref-strip" hidden aria-label="附带的参考图"></div>
+        <div id="memory-line" class="memory-line" hidden aria-label="记得你的习惯"></div>
         <div class="composer-row">
+          <div id="quota-rings" class="quota-rings" aria-label="各家 AI 的剩余额度" hidden></div>
+          <input id="ref-picker" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
+          <button id="ref-add" class="link ref-add" type="button" title="附带参考图或报错截图（最多 4 张，也可直接粘贴）">＋ 贴图</button>
           <span id="error" class="error" role="alert"></span>
           <button id="send" class="primary" type="submit" disabled>发送</button>
         </div>
@@ -47,10 +118,17 @@
         <button id="outline-back" class="link">← 返回对话</button>
         <span id="outline-meta" class="note"></span>
       </div>
-      <div class="card request-echo"><div class="tag">你的需求</div><div id="outline-request" class="text"></div></div>
+      <div class="card request-echo">
+        <div class="tag">你的需求</div>
+        <div id="outline-request" class="text"></div>
+        <div id="outline-refs" class="ref-strip" hidden aria-label="这条需求的参考图"></div>
+      </div>
       <div id="outline-empty" class="card" hidden>
         <p id="outline-empty-text" class="muted"></p>
-        <button id="outline-start" class="primary">开始规划</button>
+        <div class="outline-empty-actions">
+          <button id="outline-start" class="primary">开始规划</button>
+          <button id="outline-fast" class="secondary" title="小改动不用走多模块大纲，直接在隔离沙盒里改好、自动体检并可先试玩">小改动，直接动手</button>
+        </div>
       </div>
       <div id="outline-running" class="card running" hidden>
         <span id="outline-running-text">正在规划……通常需要一到几分钟。</span>
@@ -58,7 +136,7 @@
         <button id="outline-cancel" class="link">取消</button>
         <pre id="outline-log" class="log" hidden></pre>
       </div>
-      <p id="outline-error" class="error" role="alert"></p>
+      <div id="outline-error" class="error" role="alert"></div>
       <div id="outline-body" class="outline-body"></div>
       <div id="tech-box" class="card tech" hidden>
         <button id="tech-toggle" class="link">查看技术细节（给 AI 看的，一般不用看）</button>
@@ -68,21 +146,69 @@
       <div id="work" class="work" hidden>
         <p id="work-closing" class="hint" hidden>正在做完当前这一步，做完就关闭软件。</p>
         <div id="work-status" class="card work-status"></div>
+        <!-- the office building (each module a room, the experts' room, the project assistant at the door): drawn by building.js,
+             in the place of the old progress tree; app.js renderOffice decides when it shows -->
+        <section id="office-slot" class="office-slot" hidden aria-label="办公室"></section>
+        <div id="delivery" class="card delivery" hidden></div>
         <pre id="work-log" class="log" hidden></pre>
-        <div id="tree" class="tree" aria-label="进度树"></div>
+        <div id="decisions" class="decisions" hidden></div>
+        <div id="habit-work" class="habit-card" hidden role="status"></div>
+        <div id="work-team" class="card work-team" hidden aria-label="团队分工"></div>
         <div id="module-detail" class="card detail" hidden></div>
         <button id="outline-toggle" class="link">查看确认的大纲全文</button>
       </div>
       <div id="outline-bar" class="outline-bar" hidden>
+        <div id="critic-picker" class="critic-picker" hidden></div>
         <textarea id="outline-note" rows="2" maxlength="2000" placeholder="还想补充什么？（可以不填）"></textarea>
         <div class="outline-buttons">
           <button id="outline-critique" class="secondary"></button>
+          <button id="critic-change" class="link">换几家</button>
           <button id="outline-revise" class="secondary">让 AI 按我的修改再整理一遍</button>
           <button id="outline-approve" class="primary">大纲没问题，开工</button>
         </div>
       </div>
     </section>
   </main>
+  </div>
+
+  <div id="scrim" class="scrim" hidden></div>
+
+  <aside id="permits" class="drawer" hidden aria-label="授权记录">
+    <div class="drawer-head">
+      <h2>授权记录</h2>
+      <button id="permits-close" class="link">关闭</button>
+    </div>
+    <p class="muted">你批准过什么、软件按你的习惯自动放行了什么、哪些操作始终问你。撤销立即生效：正在做的那一步做完，下一次同类操作会重新问你。</p>
+    <span id="permits-error" class="error" role="alert"></span>
+    <div id="permits-body" class="permits-body"></div>
+  </aside>
+
+  <aside id="phone" class="drawer" hidden aria-label="用手机连接">
+    <div class="drawer-head">
+      <h2>用手机连接</h2>
+      <button id="phone-close" class="link">关闭</button>
+    </div>
+    <p class="muted">用手机相机扫一下这个二维码，就能在手机上发需求、看进度、确认大纲、验收。AI 还是在这台电脑上干活，所以电脑要开着；手机和电脑要连同一个 Wi‑Fi。</p>
+    <div class="phone-qr-box">
+      <img id="phone-qr" class="phone-qr" alt="连接手机的二维码" hidden>
+      <p id="phone-qr-note" class="note"></p>
+      <button id="phone-qr-again" class="link" hidden>换一个二维码</button>
+    </div>
+    <span id="phone-error" class="error" role="alert"></span>
+    <section class="phone-remote">
+      <label class="phone-remote-row">
+        <span><b>在外面也能用</b><br><span id="phone-remote-note" class="muted">现在只能在同一个 Wi‑Fi 下用。打开后，手机在哪都能连这台电脑，手机不用装任何东西。</span></span>
+        <input id="phone-remote" type="checkbox" role="switch">
+      </label>
+      <button id="phone-remote-go" class="secondary small" hidden></button>
+    </section>
+    <section class="phone-devices">
+      <h3>已连上的手机</h3>
+      <ol id="phone-list" class="phone-list"></ol>
+      <p id="phone-none" class="muted">还没有。扫码后会出现在这里。</p>
+    </section>
+    <p class="muted small">提示：扫码后在手机浏览器里选「添加到主屏幕」，以后点图标就能打开。把结果放进项目文件夹、登录 AI 这类操作只能在电脑上做。</p>
+  </aside>
 
   <aside id="helpers" class="drawer" hidden aria-label="AI 助手">
     <div class="drawer-head">
@@ -104,6 +230,7 @@
       <h3>② 连接</h3>
       <p class="muted">每个只需要连接一次。账号在它自己的程序里登录；Key 存进这台电脑的系统钥匙串。</p>
       <p id="npm-missing" class="warning" hidden>安装需要先装好 Node.js（在 nodejs.org 下载“LTS”版本，装完重新打开本软件）。</p>
+      <div id="update-all" class="update-all" role="status" hidden></div>
       <ul id="helper-list" class="helper-list"></ul>
     </section>
 
@@ -111,27 +238,31 @@
       <h3>③ 谁来做规划</h3>
       <p class="muted">做规划的 AI 会把每个模块分给你已连接的 AI 和合适的模型，写在大纲里，你在大纲里可以改。标了“推荐”的是我们根据近期公开排名给的建议。</p>
       <ul id="role-list" class="role-list"></ul>
-      <label id="plan-role" class="plan-role" hidden><span class="label">规划时按哪个角色</span><select id="plan-role-select"></select></label>
     </section>
 
     <section id="custom-roles-step" class="step" hidden>
-      <h3>④ 你的角色（可选）</h3>
-      <p class="muted">写下你希望 AI 怎么做，比如“页面要符合无障碍标准”“检查时重点看安全”。做规划的 AI 会按每个模块的内容挑合适的角色，写在大纲里，你可以改。角色只是额外要求，改不了软件的规则：只改自己模块的文件夹、检查时不改文件、开工要你同意。</p>
-      <ul id="custom-role-list" class="custom-role-list"></ul>
+      <h3>④ 你的团队（可选）</h3>
+      <p class="muted">每个模块本来就有两个岗位：写代码、检查，用内置的要求，不导入也能直接用。想让 AI 按你的习惯做，就把你的提示词导入进来，会自动放到合适的岗位上。</p>
+      <div id="team-flow" class="team-flow" aria-label="每个模块怎么走"></div>
+      <div id="team-rules" class="team-rules" hidden></div>
+      <div id="role-detail" class="role-detail" hidden></div>
       <div id="custom-role-form" class="card form" hidden></div>
-      <div class="custom-role-actions">
-        <button id="custom-role-new" class="secondary small">＋ 新建角色</button>
-        <button id="custom-role-import" class="secondary small">从文件导入</button>
-        <button id="custom-role-public" class="secondary small">从公共库找角色</button>
-        <button id="team-import" class="secondary small">导入一整套 AI 助手提示词</button>
-      </div>
       <div id="team-box" class="card form team-box" hidden></div>
+      <div id="custom-role-actions" class="custom-role-actions">
+        <button id="team-import" class="primary small">导入角色…</button>
+        <button id="custom-role-starters" class="link">从常用角色挑</button>
+        <button id="custom-role-new" class="link">自己写一个</button>
+        <button id="custom-role-public" class="link">从公共库找</button>
+      </div>
+      <div id="starter-roles" class="public-roles" hidden></div>
       <div id="public-roles" class="public-roles" hidden></div>
       <p id="custom-role-error" class="error" role="alert"></p>
     </section>
 
     <div id="terminal-box" class="terminal-box" hidden>
       <p id="terminal-tip" class="muted"></p>
+      <progress id="terminal-bar" max="100" hidden></progress>
+      <p id="terminal-progress" class="muted" role="status" hidden></p>
       <div id="terminal" class="terminal"></div>
       <div class="terminal-actions">
         <button id="terminal-done" class="primary" hidden>我已登录好了</button>
@@ -148,16 +279,54 @@
           <button id="code-tab-code" class="tab on">代码</button>
           <button id="code-tab-diff" class="tab">这次改了什么</button>
         </div>
+        <button id="code-copy" class="secondary small" title="复制当前显示的全部内容">复制</button>
         <button id="code-editor" class="secondary small">用编辑器打开</button>
         <button id="code-close" class="link">关闭</button>
+      </div>
+      <div id="code-subbar" class="code-subbar" hidden>
+        <div id="code-files" class="code-files" aria-label="本模块改动的文件"></div>
+        <div id="code-stats" class="code-stats"></div>
       </div>
       <p id="code-error" class="error"></p>
       <div id="code-body" class="code-body"></div>
     </div>
   </div>
 
+  <div id="shot-modal" class="shot-modal" hidden role="dialog" aria-label="界面截图预览">
+    <div class="shot-panel">
+      <div class="shot-head">
+        <span id="shot-title" class="note"></span>
+        <button id="shot-close" class="link" type="button">关闭</button>
+      </div>
+      <img id="shot-img" class="shot-img" alt="预览截图">
+    </div>
+  </div>
+
+  <div id="palette" class="palette" hidden role="dialog" aria-modal="true" aria-label="快速跳转">
+    <div class="palette-panel">
+      <div class="palette-head">
+        <input id="palette-input" class="palette-input" type="search" placeholder="输入项目名、需求、模块或操作…" autocomplete="off" spellcheck="false">
+        <button id="palette-close" class="icon-btn" type="button" aria-label="收起搜索">×</button>
+      </div>
+      <ul id="palette-list" class="palette-list" role="listbox"></ul>
+      <div class="palette-foot">
+        <span>↑↓ 选择</span>
+        <span>Enter 打开</span>
+        <span>Esc 返回</span>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" hidden role="status" aria-live="polite"></div>
+
   <script src="../../node_modules/@xterm/xterm/lib/xterm.js"></script>
   <script src="../../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
+  <script src="mascots.js"></script>
+  <script src="settle.js"></script>
+  <script src="friendly.js"></script>
+  <script src="office.js"></script>
+  <script src="building.js"></script>
+  <script src="activity.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

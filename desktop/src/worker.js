@@ -1,132 +1,334 @@
 'use strict';
-// Works through an approved outline, module by module (docs/desktop-planning-design.md, steps 5-6). The rules live in the backend's
-// work ledger (super_agent/local_work.py): before every step the worker asks it what to do, and a step can only BEGIN under the
-// user's live start approval, and each step goes to the provider and model its module was dispatched to when the work was handed
-// out (recorded in the ledger; the worker never chooses one). The worker only runs what the ledger hands out:
-//   write   the writing AI in the work copy (workspace.js); afterwards the work copy is recorded as a version;
-//   review  the checking AI on a throwaway copy of exactly that version; it judges every acceptance criterion with evidence.
-// Stop ends the approval in the ledger: the step that is running finishes, nothing new begins. kill() also cancels the running
-// program; its half-done changes are thrown away (the work copy goes back to the last recorded version) and the step counts for
-// nothing. One request at a time.
+// Works through approved outlines (docs/desktop-planning-design.md, steps 5-6; docs/desktop-flow.md). The rules live in the backend's
+// work ledger (super_agent/local_work.py): the worker asks it what to do, again and again, and runs what it hands out. A step can only
+// BEGIN under the user's live start approval, and each step goes to the provider and model its module was dispatched to (recorded in the
+// ledger; the worker never chooses one).
+//   write   the writing AI in the module's own lane (workspace.js); afterwards the lane is recorded as a version;
+//   review  the checking AI on a throwaway copy of exactly that version; it judges every acceptance criterion with evidence;
+//   merge   a finished module goes into the main work copy (a conflict goes back to its writer, through the ledger).
+// Modules run side by side: the ledger hands out a step for every module that can begin (its prerequisites are done and merged), and
+// the worker keeps asking while steps run. Several requests can be worked on at once, each with its own loop and work copy.
+// A provider the app holds back (its quota is low: main.js) runs one step at a time across all requests: while it has a step running,
+// its modules wait.
+// Stop ends a request's approval in the ledger: the steps that are running finish, nothing new begins. kill() also cancels the running
+// programs; their half-done changes are thrown away (each lane goes back to its last recorded version) and the steps count for nothing.
 
 const { PlannerError } = require('./planner');
 const { Workspace } = require('./workspace');
+const { scanExports } = require('./exports');
 
-const STOPPING_ACTIONS = new Set(['finished', 'stopped', 'wait_person', 'blocked', 'busy']);
+const STOPPING_ACTIONS = new Set(['finished', 'stopped', 'wait_person', 'blocked']);
+const IDLE_WAIT_MS = 30 * 1000;   // nothing can begin only because a held-back provider is busy elsewhere: look again at the latest then
+const TRANSIENT_ERROR = /ETIMEDOUT|ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|fetch failed|socket hang up|\b502\b|\b503\b|\b504\b/i;
 
 class Worker {
-  // call(method, params): the backend (params get the project folder added by the caller); run: planner.run; workRoot: where work
-  // copies live; secretOf(id); reuse(ids): the checked packages of reused modules (library.js); onEvent(kind, payload);
-  // askAgain(): the native "another 2 hours?" question (true to continue).
+  // call(method, params): the backend (params carry the request's project folder); run: planner.run; workRoot: where work copies live;
+  // secretOf(id); reuse(ids): the checked packages of reused modules (library.js); onEvent(kind, payload); askAgain(request, folder): the
+  // native question when the approval ran out, which starts a new approval itself (true) or not (false); held(): the providers held back
+  // now (a Set or array of ids); helpers(): [{provider, model}] the AIs that may take over a module the checks keep failing (出错先自救).
   constructor({ call, run, workRoot, secretOf, reuse = async () => [], onEvent = () => {}, askAgain = async () => false,
-    workspaceOptions = {} }) {
-    Object.assign(this, { call, run, workRoot, secretOf, reuse, onEvent, askAgain, workspaceOptions });
-    this.active = null;   // {request, controller, stopping, done: Promise}
+    held = () => [], helpers = () => [], preflight = null, stageRefs = null, syncIncludes = null,
+    placeReviewPreview = null, gotchasFor = null, briefFor = null, layeredContextFor = null,
+    maxParallelFor = null, onModuleVerified = null, workspaceOptions = {}, retryDelayMs = 1500 }) {
+    Object.assign(this, {
+      call, run, workRoot, secretOf, reuse, onEvent, askAgain, held, helpers,
+      preflight, stageRefs, syncIncludes, placeReviewPreview,
+      gotchasFor, briefFor, layeredContextFor, maxParallelFor, onModuleVerified, workspaceOptions, retryDelayMs,
+    });
+    this.actives = new Map();   // request -> {request, folder, controller, stopping, steps: Map(step -> {module, provider, kind}), done}
+    this.wakers = new Set();    // loops waiting for any step anywhere to finish
+    this.gateFingerprints = new Map();   // "request:module" -> { fp, count } for Auto-fix loop dedupe (#21)
   }
 
-  busy() { return Boolean(this.active); }
+  // busy(): is anything being worked on; busy(request): is this request.
+  busy(request) { return request === undefined ? this.actives.size > 0 : this.actives.has(request); }
 
-  current() { return this.active && { request: this.active.request, stopping: this.active.stopping }; }
+  // current(request): {request, folder, stopping, steps} of that request, or null; current(): every request being worked on.
+  current(request) {
+    const view = a => ({ request: a.request, folder: a.folder, stopping: a.stopping,
+      steps: [...a.steps.entries()].map(([step, s]) => ({ step, ...s })) });
+    if (request !== undefined) return this.actives.has(request) ? view(this.actives.get(request)) : null;
+    return [...this.actives.values()].map(view);
+  }
+
+  // The providers with a step running now, in any request.
+  runningProviders() {
+    const out = new Set();
+    for (const a of this.actives.values()) for (const s of a.steps.values()) out.add(s.provider);
+    return out;
+  }
 
   workspace(request) { return Workspace.for(this.workRoot, request, this.workspaceOptions); }
 
-  // Steps a previous run of the app began but could not finish count for nothing; the work copy goes back to the last version.
-  async recover(request) {
-    if (this.active && this.active.request === request) return;
-    const { abandoned } = await this.call('work.abandon', { request });
+  // Steps a previous run of the app began but could not finish count for nothing; every lane goes back to its last version.
+  async recover(request, folder) {
+    if (this.actives.has(request)) return;
+    const { abandoned } = await this.call('work.abandon', { folder, request });
     const ws = this.workspace(request);
-    if (abandoned && ws.exists()) await ws.reset();
+    if (abandoned && ws.exists()) {
+      await ws.reset();
+      await ws.resetLanes();
+    }
   }
 
-  // Begin working (the caller already has the user's approval and called work.start). Returns at once; the loop runs on.
-  begin(project, request) {
-    if (this.active) throw new Error(this.active.request === request ? '这条需求正在做' : '另一条需求正在做，请等它停下');
-    const active = { request, controller: new AbortController(), stopping: false };
-    this.active = active;
-    active.done = this.loop(project, active).catch(async error => {
-      await this.call('work.stop', { request, reason: 'stopped' }).catch(() => {});   // nothing can go on; the approval ends
+  // Begin working on a request (the caller already has the user's approval and called work.start). Returns at once; the loop runs on.
+  begin(folder, request) {
+    if (this.actives.has(request)) throw new Error('这条需求正在做');
+    const active = { request, folder, controller: new AbortController(), stopping: false, steps: new Map() };
+    this.actives.set(request, active);
+    active.done = this.loop(active).catch(async error => {
+      await this.call('work.stop', { folder, request, reason: 'stopped' }).catch(() => {});   // nothing can go on; the approval ends
       this.onEvent('error', { request, message: error.message || String(error) });
     }).finally(() => {
-      this.active = null;
+      this.actives.delete(request);
+      this.wake();
       this.onEvent('changed', { request, running: false });
     });
     this.onEvent('changed', { request, running: true });
     return active.done;
   }
 
-  async stop(request, reason = 'stopped') {
-    const result = await this.call('work.stop', { request, reason });
-    if (this.active && this.active.request === request) {
-      this.active.stopping = true;
+  async stop(request, reason = 'stopped', folder = null) {
+    const active = this.actives.get(request);
+    const result = await this.call('work.stop', { folder: active ? active.folder : folder, request, reason });
+    if (active) {
+      active.stopping = true;
+      this.wake();
       this.onEvent('changed', { request, running: true, stopping: true });
     }
     return result;
   }
 
-  // Stop now: end the approval and cancel the running program (its unfinished changes are discarded).
-  async kill(request, reason = 'closed') {
-    await this.stop(request, reason);
-    if (this.active && this.active.request === request) this.active.controller.abort();
+  async stopAll(reason = 'stopped') {
+    await Promise.all([...this.actives.keys()].map(r => this.stop(r, reason).catch(() => {})));
   }
 
-  async wait() { if (this.active) await this.active.done; }
+  // Stop now: end the approval and cancel the running programs (their unfinished changes are discarded).
+  async kill(request, reason = 'closed') {
+    await this.stop(request, reason);
+    const active = this.actives.get(request);
+    if (active) active.controller.abort();
+  }
 
-  async loop(project, active) {
-    const { request } = active;
-    await this.recover(request);
+  async killAll(reason = 'closed') {
+    await Promise.all([...this.actives.keys()].map(r => this.kill(r, reason).catch(() => {})));
+  }
+
+  async wait(request) {
+    if (request !== undefined) {
+      const active = this.actives.get(request);
+      if (active) await active.done;
+      return;
+    }
+    await Promise.all([...this.actives.values()].map(a => a.done));
+  }
+
+  wake() {
+    for (const resolve of this.wakers) resolve();
+    this.wakers.clear();
+  }
+
+  idle(ms = IDLE_WAIT_MS) {
+    return new Promise(resolve => {
+      const done = () => { clearTimeout(timer); this.wakers.delete(done); resolve(); };
+      const timer = setTimeout(done, ms);
+      this.wakers.add(done);
+    });
+  }
+
+  // Held-back providers that already run a step somewhere: their modules wait for now.
+  skipped() {
+    const running = this.runningProviders();
+    return [...new Set(this.held() || [])].filter(p => running.has(p));
+  }
+
+  async loop(active) {
+    const { request, folder } = active;
+    await this.recover(request, folder);
     const ws = this.workspace(request);
-    await ws.create(project);
+    await ws.create(folder);
+    const running = new Map();   // step -> its promise
     for (;;) {
-      const step = await this.call('work.next', { request });
+      if (active.controller.signal.aborted && !running.size) return;
+      const cap = typeof this.maxParallelFor === 'function' ? this.maxParallelFor(folder) : null;
+      // 「最多同时跑 N 个」 counts every step of this project, across all of its requests, not only this one's.
+      const inProject = Number.isInteger(cap) && cap >= 1
+        ? [...this.actives.values()].filter(a => a.folder === folder).reduce((n, a) => n + a.steps.size, 0) : 0;
+      if (Number.isInteger(cap) && cap >= 1 && inProject >= cap) {
+        if (running.size) await Promise.race(running.values());
+        else await this.idle();   // another request of this project holds the slots; woken when any step ends
+        continue;
+      }
+      const step = await this.call('work.next', { folder, request, skip: this.skipped(), helpers: this.helpers() || [] });
       this.onEvent('changed', { request, running: true, stopping: active.stopping });
+      if (step.action === 'merge') {
+        await this.merge(ws, active, step);
+        continue;
+      }
+      if (step.action === 'write' || step.action === 'review') {
+        active.steps.set(step.step, { module: step.module, provider: step.provider, kind: step.action });
+        const promise = this.perform(ws, active, step).finally(() => {
+          running.delete(step.step);
+          active.steps.delete(step.step);
+          this.wake();
+        });
+        running.set(step.step, promise);
+        continue;
+      }
+      // nothing new can begin now
+      if (running.size) {
+        await Promise.race(running.values());
+        continue;
+      }
+      if (step.action === 'busy') {   // only held-back providers that are busy in another request
+        if (active.stopping) return;
+        await this.idle();
+        continue;
+      }
       if (step.action === 'ask_again') {
-        if (active.stopping || !(await this.askAgain(request))) return;
-        await this.call('work.start', { request });
+        if (active.stopping || !(await this.askAgain(request, folder))) return;
         continue;
       }
       if (STOPPING_ACTIONS.has(step.action)) {
         this.onEvent('paused', { request, action: step.action });
         return;
       }
-      await this.perform(ws, active, step);
-      if (active.controller.signal.aborted) return;
+      throw new Error('不认识的下一步：' + step.action);
     }
   }
 
+  async merge(ws, active, step) {
+    const { request, folder } = active;
+    const result = await ws.integrate(step.module, '并入模块 ' + (step.module + 1) + '：' + step.name);
+    if (result.commit) await this.call('work.merged', { folder, request, module: step.module, commit: result.commit });
+    else await this.call('work.merged', { folder, request, module: step.module, conflict: result.conflict, files: result.files });
+    this.onEvent('merged', { request, module: step.module, conflict: Boolean(result.conflict) });
+    this.refreshBoards(request).catch(() => {});
+  }
+
   async perform(ws, active, step) {
-    const { request } = active;
+    const { request, folder } = active;
     let snapshot = null;
-    const report = (outcome, extra = {}) => this.call('work.finish', { request, step: step.step, outcome, ...extra });
+    const report = (outcome, extra = {}) => this.call('work.finish', { folder, request, step: step.step, outcome, ...extra });
     try {
       const options = {
         mode: step.action, model: step.model, secret: this.secretOf(step.provider), signal: active.controller.signal,
         onProgress: text => this.onEvent('progress', { request, module: step.module, kind: step.action, text: String(text).slice(-4000) }),
       };
+      let prompt = step.prompt;
       let before = null;
       if (step.action === 'write') {
-        options.cwd = ws.files;
-        before = await ws.head();
-        ws.placeReuse(step.reuse && step.reuse.length ? await this.reuse(step.reuse) : []);   // read-only reference, never recorded
+        options.cwd = await ws.lane(step.module);
+        await ws.laneRefresh(step.module).catch(() => false);   // other modules' merged work, when it merges cleanly
+        await ws.shareDeps(folder, options.cwd, { copy: true });
+        if (typeof this.syncIncludes === 'function') this.syncIncludes(ws, folder, options.cwd);
+        before = await ws.laneHead(step.module);
+        ws.placeReuse(step.reuse && step.reuse.length ? await this.reuse(step.reuse) : [], options.cwd);   // read-only reference, never recorded
+        if (step.live) {   // the notice board and inbox, kept up to date while it works (refreshBoards)
+          ws.placeBoard(options.cwd, step.live);
+          (active.boards || (active.boards = new Map())).set(step.step, options.cwd);
+        }
+        if (typeof this.stageRefs === 'function') {
+          const add = this.stageRefs(request, options.cwd);
+          if (typeof add === 'string' && add) prompt += add;
+        }
+        if (typeof this.layeredContextFor === 'function') {
+          const folderMatch = /^这个模块的文件夹：(modules\/[a-z0-9-]+)\/$/m.exec(step.prompt || '');
+          const layered = this.layeredContextFor({ folder, query: step.prompt, targetPaths: folderMatch ? [folderMatch[1]] : [] });
+          if (typeof layered === 'string' && layered) prompt += layered;
+        } else {
+          if (typeof this.briefFor === 'function') {
+            const briefText = this.briefFor(folder, step.prompt);
+            if (typeof briefText === 'string' && briefText) prompt += briefText;
+          }
+          if (typeof this.gotchasFor === 'function') {
+            const tips = this.gotchasFor(folder) || [];
+            if (tips.length) {
+              prompt += '\n\n本项目之前踩过并已验证的避坑经验（写代码时请避开这些坑）：\n' + tips.map(t => '- ' + t).join('\n');
+            }
+          }
+        }
       } else {
         snapshot = await ws.snapshot(step.commit);
+        ws.shareDeps(folder, snapshot);
+        if (typeof this.syncIncludes === 'function') this.syncIncludes(ws, folder, snapshot);
+        if (typeof this.placeReviewPreview === 'function') this.placeReviewPreview(request, step.module, snapshot);
         options.cwd = snapshot;
       }
-      const result = await this.run(step.provider, step.prompt, options);
+      const runWithTransientRetry = async () => {
+        try {
+          return await this.run(step.provider, prompt, options);
+        } catch (error) {
+          const msg = error instanceof Error ? error.message : String(error);
+          if ((error instanceof PlannerError && error.aborted) || active.controller.signal.aborted || !TRANSIENT_ERROR.test(msg)) throw error;
+          if (step.action === 'write') {
+            await ws.laneReset(step.module).catch(() => {});
+            ws.placeReuse(step.reuse && step.reuse.length ? await this.reuse(step.reuse) : [], options.cwd);
+            if (typeof this.syncIncludes === 'function') this.syncIncludes(ws, folder, options.cwd);
+            if (typeof this.stageRefs === 'function') this.stageRefs(request, options.cwd);   // the reset removed the reference images
+          }
+          if (this.retryDelayMs > 0) await new Promise(resolve => setTimeout(resolve, this.retryDelayMs));
+          if (active.controller.signal.aborted) throw error;
+          return this.run(step.provider, prompt, options);
+        }
+      };
+      const result = await runWithTransientRetry();
       if (step.action === 'write') {
-        const commit = await ws.commit('模块 ' + (step.module + 1) + '：' + step.name + '（第 ' + step.round + ' 轮）');
+        const commit = await ws.laneCommit(step.module, '模块 ' + (step.module + 1) + '：' + step.name + '（第 ' + step.round + ' 轮）');
         const files = (await ws.changesBetween(before, commit)).files.map(f => f.path);   // the ledger checks they stay in the module's folder
-        await report('ok', { output: result.tail, commit, files });
+        let gateExtra = {};
+        if (typeof this.preflight === 'function') {
+          const gate = await this.preflight({ request, module: step.module, cwd: options.cwd, files, commit, folder }).catch(() => null);
+          const fpKey = request + ':' + step.module;
+          if (gate) {
+            if (!gate.ok && Array.isArray(gate.problems) && gate.problems.length) {
+              // Auto-fix failure fingerprint dedupe (#21): stop spinning on identical repeated gate errors after 2 rounds.
+              const fp = gate.problems.slice(0, 3).join('|').slice(0, 240);
+              const prev = this.gateFingerprints.get(fpKey);
+              const count = prev && prev.fp === fp ? prev.count + 1 : 1;
+              this.gateFingerprints.set(fpKey, { fp, count });
+              const problems = count >= 2
+                ? [...gate.problems, `（相同体检报错已连续出现 ${count} 轮未消解，请换思路彻底定位根因，切勿重复相同改法）`]
+                : gate.problems;
+              gateExtra = { gate_problems: problems };
+            } else {
+              this.gateFingerprints.delete(fpKey);
+              if (gate.summary) gateExtra = { gate_evidence: gate.summary };
+            }
+          }
+        }
+        // what the module's code really offers, read by the app (not the AI's own account): for the board and the next prompts
+        const exports = step.live ? scanExports(options.cwd, { folder: step.folder, files }) : null;
+        await report('ok', { output: result.tail, commit, files, ...gateExtra, ...(exports ? { exports } : {}) });
       } else {
-        await report('ok', { output: result.tail });
+        const finished = await report('ok', { output: result.tail });
+        if (finished && finished.outcome === 'ok' && typeof this.onModuleVerified === 'function') {
+          Promise.resolve(this.onModuleVerified({ request, folder, module: step.module })).catch(() => {});
+        }
       }
     } catch (error) {
-      if (step.action === 'write') await ws.reset().catch(() => {});
-      if (error instanceof PlannerError && error.aborted) await report('stopped');
-      else await report('failed', { message: error instanceof Error ? error.message : String(error) });
+      if (step.action === 'write') await ws.laneReset(step.module).catch(() => {});
+      if (error instanceof PlannerError && error.aborted) await report('stopped').catch(() => {});
+      else await report('failed', { message: error instanceof Error ? error.message : String(error) }).catch(() => {});
     } finally {
       if (snapshot) Workspace.discard(snapshot);
+      if (active.boards) active.boards.delete(step.step);
+      this.refreshBoards(request).catch(() => {});   // the others' boards and inboxes now show this step
+    }
+  }
+
+  // Rewrite the notice board and inbox of every writing step of `request` that is running (after a step finished, a module was
+  // merged, or the user sent a message), so the AIs see it while they work.
+  async refreshBoards(request) {
+    const active = this.actives.get(request);
+    if (!active || !active.boards || !active.boards.size) return;
+    const lives = await this.call('work.live', { folder: active.folder, request });
+    const ws = this.workspace(request);
+    for (const live of Array.isArray(lives) ? lives : []) {
+      const cwd = active.boards.get(live.step);
+      if (cwd) { try { ws.placeBoard(cwd, live); } catch { /* the step just ended */ } }
     }
   }
 }
 
-module.exports = { Worker };
+module.exports = { Worker, TRANSIENT_ERROR };

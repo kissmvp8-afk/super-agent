@@ -15,10 +15,16 @@
   let token = store.get('token', null);
   let online = null;
   let state = store.get('state', null);           // { project, working, allowStart }
-  let requests = store.get('requests', []);
+  let projects = store.get('projects', []);         // [{ id, name, current, total, done, waiting, working }]
+  let viewing = null;                             // the project whose requests are shown (its id), null on the project list
+  let requests = [];
+  let messages = [];                              // the project coordinator's conversation: what you asked and its answers
+  let asking = null;                              // what you just asked, while its answer is on the way
   let seenAt = store.get('seenAt', null);
   let open = null;                                // the request shown in the detail page
   const known = new Set(requests.map(r => r.id));
+  const uncheckedChoices = new Set();
+  const creatingChoices = new Set();
 
   // ---- talking to the computer -------------------------------------------------------------------------------------------
 
@@ -45,11 +51,12 @@
   function setOnline(yes) {
     if (online === yes) return;
     online = yes;
-    for (const el of [$('link')]) {
+    for (const el of [$('link'), $('link-p'), $('link-s')]) {
       el.classList.toggle('on', yes);
       el.classList.toggle('off', !yes);
       el.querySelector('span').textContent = yes ? '已连上电脑' : awayWords();
     }
+    $('list').querySelectorAll('[data-suggestions]').forEach(updateCreateButton);
     if (yes) sendQueued();
   }
 
@@ -88,56 +95,420 @@
 
   // ---- the home page: the requests, like the threads of a project ----------------------------------------------------------
 
-  function show(view) {
+  // which way the pages go: into a project the new page comes from the right, back out it comes from the left
+  function show(view, way = '') {
+    document.documentElement.dataset.way = way;
     $('pair').hidden = view !== 'pair';
+    $('start').hidden = view !== 'start';
     $('home').hidden = view !== 'home';
-    $('composer').hidden = view !== 'home';
+    $('composer').hidden = view !== 'home' && view !== 'start';
+    $('composer').classList.toggle('on-start', view === 'start');
+    ask.placeholder = view === 'start' ? '问问各个项目做到哪了' : '想做点什么？用大白话说就行';
+    if (view !== 'start') drawer(false, true);
+    scrolled();
+    if (view === 'start') drawStart();
+  }
+
+  // the bars know when something has gone under them: a hairline then, and on the projects page the big title moves into the bar
+  const root = document.documentElement;
+  function scrolled() {
+    root.classList.toggle('scrolled', window.scrollY > 4);
+  }
+  window.addEventListener('scroll', scrolled, { passive: true });
+  for (const id of ['detail', 'overview', 'module']) {
+    $(id).addEventListener('scroll', event => event.currentTarget.classList.toggle('scrolled', event.currentTarget.scrollTop > 4), { passive: true });
   }
 
   async function refresh() {
+    const at = viewing;
     try {
-      const [s, list] = await Promise.all([api('state'), api('requests')]);
+      const [s, list, said] = await Promise.all([api('state'), at ? api('requests', { project: at }) : api('projects'),
+        at ? api('messages', { project: at }) : null]);
       state = s;
-      requests = list;
       seenAt = Date.now();
       store.set('state', state);
-      store.set('requests', requests);
       store.set('seenAt', seenAt);
+      if (!at) { projects = list; store.set('projects', projects); }
+      else if (viewing === at) {
+        requests = list;
+        messages = said || [];
+        store.set('requests.' + at, requests);
+        store.set('messages.' + at, messages);
+      }
     } catch (error) {
       if (!(error instanceof Away)) toast(error.message);
+      if (at && /找不到/.test(error.message)) return leaveProject();
     }
-    drawHome();
+    if (viewing) drawHome(); else { drawProjects(); drawStart(); }
     if (open) loadDetail();
   }
 
-  const isLive = id => Boolean(state && state.working && state.working.request === id);
+  // ---- the first page: every project folder chosen on the computer --------------------------------------------------------
+
+  function drawProjects() {
+    drawNotify();
+    drawNow();
+    paint($('project-list'), projects.map(p => {
+      const live = p.working ? '<span class="live">' + p.working + ' 条在做</span> · ' : '';
+      return '<button class="card" type="button" data-project="' + esc(p.id) + '"><span class="folder" aria-hidden="true">' + esc(Array.from(p.name)[0] || '·') + '</span>'
+        + '<span class="body"><div class="text">' + esc(p.name) + (p.current ? '<span class="here">电脑上打开的</span>' : '') + '</div>'
+        + '<div class="words">' + live + esc(p.total ? p.total + ' 条需求' : '还没有需求')
+        + (p.waiting ? '<span class="wait-tag">' + p.waiting + ' 件等你</span>' : '') + '</div></span></button>';
+    }).join(''));
+    $('projects-empty').hidden = projects.length > 0;
+  }
+
+  // one sentence above the projects: what waits for you, or that all is well
+  function drawNow() {
+    const waiting = projects.filter(p => p.waiting);
+    const n = waiting.reduce((sum, p) => sum + p.waiting, 0);
+    const live = projects.reduce((sum, p) => sum + (p.working || 0), 0);
+    $('now').hidden = !projects.length;
+    if (!projects.length) return;
+    paint($('now'), '<div class="big">' + (n ? '有 <b>' + n + ' 件事</b>等你看一眼' : live ? live + ' 条需求正在做' : '都安顿好了') + '</div>'
+      + '<div class="small">' + esc(n ? waiting.map(p => p.name).join('、') : live ? '电脑上的 AI 在做，你可以放心走开' : '想做新东西，点进一个项目说一句就行') + '</div>');
+  }
+
+  $('project-list').addEventListener('click', event => {
+    const b = event.target.closest('[data-project]');
+    if (b) enterProject(b.dataset.project);
+  });
+
+  function enterProject(id) {
+    const fromDrawer = drawerOpen;   // the drawer's place in the history becomes the project's
+    drawer(false, true);
+    viewing = id;
+    store.set('lastProject', id);
+    requests = store.get('requests.' + id, []);
+    messages = store.get('messages.' + id, []);
+    for (const r of requests) known.add(r.id);
+    homeFirst = true;
+    show('home', 'forward');
+    drawHome();
+    if (fromDrawer) history.replaceState({ project: id }, ''); else history.pushState({ project: id }, '');
+    refresh();
+  }
+
+  function leaveProject(fromHistory) {
+    if (!viewing) return;
+    viewing = null;
+    requests = [];
+    messages = [];
+    if (overviewOpen) { overviewOpen = false; $('overview').classList.remove('open'); $('overview').setAttribute('aria-hidden', 'true'); }
+    show('start', 'back');
+    drawProjects();
+    if (!fromHistory) history.back();
+    refresh();
+  }
+
+  $('to-projects').addEventListener('click', () => leaveProject());
+
+  const isLive = id => Boolean(state && Array.isArray(state.working) && state.working.includes(id));
   function iconOf(r) {
+    if (r.need) return r.need.kind === 'failed' ? 'need' : r.need.kind === 'finished' ? 'done' : 'ask';
     if (isLive(r.id)) return 'turning';
     if (r.stage === 'finished' || r.stage === 'applied') return 'done';
-    if (r.stage === 'outline') return 'ask';
     return '';
   }
+  // what a request's card says: what it waits for from you first, as on the computer
+  function wordsOf(r) {
+    if (r.need) return r.need.words + (isLive(r.id) ? ' · 后台仍在运行' : '');
+    return isLive(r.id) ? '正在做 · ' + r.words : r.words;
+  }
 
+  // One conversation per project: oldest first, each request as what you said and the card of its own thread under it, so the
+  // latest is at the bottom by the box, as in a chat. Each turn keeps its request's id (data-id), so a redraw moves nothing.
+  // The project coordinator's answers sit in the same conversation, in the order things were said: a request it wrote down for
+  // you comes right under its answer (your words are already above it).
   function drawHome() {
-    $('project').textContent = state && state.project ? state.project : 'Super Agent';
-    const queued = store.get('queue', []);
-    $('list').innerHTML = queued.map(q => '<div class="card"><span class="ring"></span><span class="body"><div class="text">' + esc(q.text)
-        + '</div><div class="words">等电脑上线后发送</div></span></div>').join('')
-      + requests.map(r => '<button class="card' + (known.has(r.id) ? '' : ' new') + '" type="button" data-open="' + esc(r.id) + '">'
-        + '<span class="ring ' + iconOf(r) + '"></span><span class="body"><div class="text">' + esc(r.text) + '</div>'
-        + '<div class="words">' + esc(isLive(r.id) ? '正在做 · ' + r.words : r.words) + '</div>'
-        + (r.total ? '<div class="bar"><b data-pct="' + Math.round(r.done / r.total * 100) + '"></b></div>' : '') + '</span></button>').join('');
-    fill($('list'));
+    const p = projects.find(x => x.id === viewing);
+    $('project').textContent = p ? p.name : state && state.projectId === viewing && state.project ? state.project : '项目';
+    const queued = store.get('queue', []).filter(q => q.project === viewing);
+    const atBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 120;
+    const before = $('list').children.length;
+    const byId = new Map(requests.map(r => [r.id, r]));
+    const placed = new Set();
+    const items = [];
+    for (const m of messages) {
+      const r = m.kind === 'created' && m.request && byId.get(m.request);
+      if (r) placed.add(r.id);
+      items.push({ at: m.at, html: said(m) + (r ? requestTurn(r, false) : '') });
+    }
+    for (const r of requests.slice().reverse()) if (!placed.has(r.id)) items.push({ at: r.at || 0, html: requestTurn(r, true) });
+    items.sort((x, y) => x.at - y.at);   // stable: what came together keeps its order
+    // the computer may already show what you asked (a live update came first): then only the dots wait under it
+    const echoed = asking && messages.some(m => m.role === 'user' && !asking.known.has(m.id) && m.text === asking.text);
+    paint($('list'), items.map(x => x.html).join('')
+      + (asking ? '<div class="turn" data-id="asking">' + (echoed ? '' : '<div class="me">' + esc(asking.text) + '</div>') + typing() + '</div>' : '')
+      + queued.map(q => '<div class="turn" data-id="' + esc(q.draft) + '"><div class="me">' + esc(q.text) + '</div><div class="event">等电脑上线后发送</div></div>').join(''));
     for (const r of requests) known.add(r.id);
-    $('empty').hidden = Boolean(requests.length || queued.length);
+    $('empty').hidden = Boolean(requests.length || messages.length || queued.length || asking);
     $('queued').hidden = !queued.length;
     $('queued').textContent = queued.length ? queued.length + ' 条需求等电脑上线后自动发送' : '';
+    if (homeFirst || (atBottom && $('list').children.length > before)) {
+      homeFirst = false;
+      requestAnimationFrame(() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' }));
+    }
+    drawOverview();
+  }
+  let homeFirst = false;
+
+  // what you asked, and under it a thin receipt of where it stands (tap it: the request's thread). A request the coordinator wrote
+  // down for you has no words of yours right above it: it shows as a card with its own text.
+  function requestTurn(r, withWords) {
+    if (withWords) {
+      const pct = r.total && r.done < r.total ? '<span class="mini"><b data-pct="' + Math.round(r.done / r.total * 100) + '"></b></span>' : '';
+      return '<div class="turn" data-id="' + esc(r.id) + '"><div class="me">' + esc(r.text) + '</div>'
+        + '<button class="receipt' + (r.need && r.need.kind === 'failed' ? ' is-need' : '') + '" type="button" data-open="' + esc(r.id) + '" aria-label="' + esc(r.text) + '">'
+        + '<span class="ring ' + iconOf(r) + '"></span><span class="rw">' + esc(wordsOf(r)) + '</span>' + pct + CHEV + '</button></div>';
+    }
+    return '<div class="turn" data-id="' + esc(r.id) + '">'
+      + '<button class="card tcard" type="button" data-open="' + esc(r.id) + '">'
+      + '<span class="ring ' + iconOf(r) + '"></span><span class="body"><div class="text">' + esc(r.text) + '</div>'
+      + '<div class="words">' + esc(wordsOf(r)) + '</div>'
+      + (r.total ? '<div class="bar"><b data-pct="' + Math.round(r.done / r.total * 100) + '"></b></div>' : '') + '</span>' + CHEV + '</button></div>';
   }
 
-  // progress widths are set from script: the page's rules allow no inline styles
-  function fill(root) {
-    for (const el of root.querySelectorAll('[data-pct]')) requestAnimationFrame(() => { el.style.width = el.dataset.pct + '%'; });
+  // one thing said in the project's conversation: yours on the right, the coordinator's as plain text
+  function said(m) {
+    if (m.role === 'user') return '<div class="turn" data-id="' + esc(m.id) + '"><div class="me">' + esc(m.text) + '</div></div>';
+    const lines = m.text.split(/\n+/).filter(Boolean).map(l => '<p>' + esc(l) + '</p>').join('');
+    return '<div class="turn" data-id="' + esc(m.id) + '"><div class="ai">' + lines + suggestionChoices(m) + '</div></div>';
   }
+
+  function suggestionChoices(m) {
+    if (!m.choices || !m.choices.length) return '';
+    if (!Array.isArray(m.createdIndices)) {
+      return '<ul class="said">' + m.choices.map(c => '<li>' + esc(c) + '</li>').join('') + '</ul><p class="muted">可在电脑上选择这些建议。</p>';
+    }
+    const card = viewing + ':' + m.id;
+    const busy = creatingChoices.has(card);
+    let selected = 0;
+    const rows = m.choices.map((text, i) => {
+      const created = m.createdIndices.includes(i);
+      const checked = !created && !uncheckedChoices.has(card + ':' + i);
+      if (checked) selected++;
+      return '<label><input type="checkbox" value="' + i + '"' + (checked ? ' checked' : '') + (created || busy ? ' disabled' : '') + '>'
+        + '<span>' + esc(text) + (created ? '<small>已创建</small>' : '') + '</span></label>';
+    });
+    const button = m.createdIndices.length < rows.length ? '<button type="button" class="primary" data-create' + (!online || busy || !selected ? ' disabled' : '')
+      + '>' + (busy ? '正在创建…' : '创建所选任务') + '</button>' : '';
+    return '<fieldset class="suggestions" data-suggestions="' + esc(m.id) + '" aria-label="建议任务">' + rows.join('') + button + '</fieldset>';
+  }
+
+  function updateCreateButton(group) {
+    const button = group.querySelector('[data-create]');
+    if (button) button.disabled = !online || !group.querySelector('input:checked:enabled');
+  }
+
+  $('list').addEventListener('change', event => {
+    const group = event.target.closest('[data-suggestions]');
+    if (!group) return;
+    const key = viewing + ':' + group.dataset.suggestions + ':' + event.target.value;
+    if (event.target.checked) uncheckedChoices.delete(key); else uncheckedChoices.add(key);
+    updateCreateButton(group);
+  });
+
+  async function createSuggestions(group) {
+    const project = viewing;
+    const message = group.dataset.suggestions;
+    const card = project + ':' + message;
+    const indices = [...group.querySelectorAll('input:checked:enabled')].map(input => Number(input.value));
+    if (!online || creatingChoices.has(card) || !indices.length) return;
+    creatingChoices.add(card);
+    drawHome();
+    try {
+      const result = await api('launch-suggestions', { project, message, indices });
+      if (viewing === project) {
+        toast(result.created ? '已创建 ' + result.created + ' 条任务' : '所选任务已创建');
+        await refresh();
+      }
+    } catch (error) {
+      if (viewing === project) toast(error.message);
+    } finally {
+      creatingChoices.delete(card);
+      if (viewing === project) drawHome();
+    }
+  }
+
+  // Draw only what changed: the same drawing again (most refreshes) touches nothing, so nothing moves and nothing is laid out.
+  const drawn = new WeakMap();
+  function paint(el, html) {
+    if (drawn.get(el) === html) return false;
+    drawn.set(el, html);
+    el.innerHTML = html;
+    fill(el);
+    return true;
+  }
+
+  // progress is a bar scaled from its left edge (a transform: it never moves the layout), set from script since the page's
+  // rules allow no inline styles; set at once, so a redraw carries the old value to the new one (settle.js)
+  function fill(root) {
+    for (const el of root.querySelectorAll('[data-pct]')) el.style.scale = (Number(el.dataset.pct) / 100) + ' 1';
+  }
+
+  // ---- the first page: a sentence, one quiet line when something waits for you, and the box ----------------------------------
+
+  // Sayings and small jokes, one at a time (a new one on each visit; tap it for the next). Our own words, or old Chinese sayings.
+  const SAYINGS = [
+    ['上善若水，水善利万物而不争。', '老子'],
+    ['千里之行，始于足下。', '老子'],
+    ['不积跬步，无以至千里。', '荀子'],
+    ['工欲善其事，必先利其器。', '孔子'],
+    ['知之者不如好之者，好之者不如乐之者。', '孔子'],
+    ['水滴石穿，不是力气大，是没停过。', ''],
+    ['慢慢来，比较快。', ''],
+    ['AI 在加班，你可以去泡杯茶。', ''],
+    ['今天的 bug，是明天的经验。', ''],
+    ['说清楚想要什么，事情就成了一半。', ''],
+    ['能跑起来的代码，先别急着夸它。让检查的 AI 先看看。', ''],
+    ['电脑在干活，手机只管发号施令。', ''],
+    ['好的软件像水：你感觉不到它，但处处都是它。', ''],
+    ['一次只想一件事，也是一种高级感。', ''],
+    ['需求没有大小，说出来就有人做。', ''],
+    ['先做出来，再做好看；先做好看，再做到惊艳。', ''],
+  ];
+  let saying = (store.get('saying', -1) + 1) % SAYINGS.length;
+  store.set('saying', saying);
+  function drawSaying() {
+    const [q, by] = SAYINGS[saying];
+    $('quote').querySelector('.q').innerHTML = (q.match(/[^，。；：！？、]+[，。；：！？、]?/g) || [q]).map(seg => '<span class="qs">' + esc(seg) + '</span>').join('');
+    $('quote').querySelector('.by').textContent = by ? '—— ' + by : '';
+  }
+  $('quote').addEventListener('click', () => {
+    const el = $('quote');
+    const next = () => { saying = (saying + 1) % SAYINGS.length; store.set('saying', saying); drawSaying(); };
+    if (calm()) return next();
+    el.animate([{ opacity: 1 }, { opacity: 0, translate: '0 -4px' }], { duration: 160, easing: 'cubic-bezier(.4, 0, 1, 1)' }).onfinish = () => {
+      next();
+      el.animate([{ opacity: 0, translate: '0 6px' }, { opacity: 1, translate: '0 0' }], { duration: 320, easing: 'cubic-bezier(.16, 1, .3, 1)' });
+    };
+  });
+
+  function drawStart() {
+    drawSaying();
+    const waiting = projects.filter(p => p.waiting);
+    const n = waiting.reduce((sum, p) => sum + p.waiting, 0);
+    const live = projects.reduce((sum, p) => sum + (p.working || 0), 0);
+    const line = $('nudge');
+    line.hidden = !n && !live;
+    line.classList.toggle('waits', Boolean(n));
+    if (n) paint(line, '<span class="dot"></span>有 ' + n + ' 件事等你看一眼' + CHEV);
+    else if (live) paint(line, '<span class="ring turning"></span>电脑上的 AI 正在做 ' + live + ' 条需求');
+    drawChat();
+  }
+
+  // ---- the project assistant: the first page's box. Ask how any project stands ("记账小工具做到哪了？", "有什么要我看的？");
+  // the computer answers from every project at once, or hands a word that names a project to that project's coordinator. The
+  // conversation stays on this phone (the last 40 lines); 「+」 starts a new one.
+  let chat = store.get('assistant', []);
+  let thinking = false;
+  function saveChat() { chat = chat.slice(-40); store.set('assistant', chat); }
+  function drawChat() {
+    const on = chat.length > 0 || thinking;
+    $('start').classList.toggle('chatting', on);
+    $('new-chat').hidden = !on;
+    $('new-ghost').hidden = on;
+    paint($('chat'), chat.map(m => {
+      if (m.role === 'me') return '<div class="turn" data-id="' + esc(m.id) + '"><div class="me">' + esc(m.text) + '</div></div>';
+      const lines = String(m.text).split(/\n+/).filter(Boolean).map(l => '<p>' + esc(l) + '</p>').join('');
+      const from = m.from ? '<div class="from">「' + esc(m.from) + '」的总管</div>' : m.by ? '<div class="from">项目助手 · ' + esc(m.by) + '</div>' : '';
+      // the seed of a project (the computer's first page has the same card): what it is, and the one decision
+      const seed = m.seed ? '<div class="seed"><div class="sh"><b>' + esc(m.seed.name) + '</b><span>' + (m.founded ? '已建成项目' : '雏形') + '</span></div><dl>'
+        + [['who', '给谁用'], ['core', '最核心'], ['skip', '先不做'], ['size', '大概多大']].filter(([k]) => m.seed[k]).map(([k, w]) => '<dt>' + w + '</dt><dd>' + esc(m.seed[k]) + '</dd>').join('')
+        + '</dl>' + (m.founded ? '' : repoRow(m) + '<button class="found" type="button" data-found="' + esc(m.id) + '">建成项目</button>') + '</div>' : '';
+      const links = (m.links || []).map(l => '<button class="golink" type="button" data-goto="' + esc(l.project) + '"' + (l.request ? ' data-req="' + esc(l.request) + '"' : '') + '>'
+        + '<span class="gn">' + esc(l.name) + '</span><span class="gw">' + esc(l.text ? l.text + ' · ' + l.words : l.words) + '</span>' + CHEV + '</button>').join('');
+      const choices = (m.choices || []).map(c => '<button class="pick" type="button" data-pick="' + esc(c.project) + '" data-for="' + esc(m.id) + '">' + esc(c.name) + '</button>').join('');
+      return '<div class="turn" data-id="' + esc(m.id) + '"><div class="ai">' + from + lines + seed + '</div>'
+        + (links ? '<div class="golinks">' + links + '</div>' : '') + (choices ? '<div class="picks">' + choices + '</div>' : '') + '</div>';
+    }).join('') + (thinking ? '<div class="turn" data-id="thinking">' + typing() + '</div>' : ''));
+    if (on) requestAnimationFrame(() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: calm() ? 'instant' : 'smooth' }));
+  }
+
+  // 「在 GitHub 上建个私有仓库放代码？」 (signed in on the computer): ticked as last time; the assistant's English name is used.
+  function repoRow(m) {
+    const g = state && state.github;
+    if (!g) return '';
+    if (m.repo === undefined) m.repo = g.repoDefault !== false;
+    return '<label class="seed-repo"><input type="checkbox" data-repo="' + esc(m.id) + '"' + (m.repo ? ' checked' : '') + '>'
+      + '<span>在 GitHub 上建个私有仓库放代码</span><em>' + esc(g.login + '/' + (m.seed.repo || '…')) + '</em></label>';
+  }
+  $('chat').addEventListener('change', event => {
+    const box = event.target.closest('input[data-repo]');
+    const m = box && chat.find(x => x.id === box.dataset.repo);
+    if (m) { m.repo = box.checked; saveChat(); }
+  });
+
+  async function askAssistant(text, project = null) {
+    if (thinking) return;
+    if (!project) chat.push({ role: 'me', id: 'm' + Date.now().toString(36), text });
+    thinking = true;
+    saveChat();
+    drawChat();
+    try {
+      const history = chat.slice(0, -1).slice(-10).map(m => ({ role: m.role, text: m.text, idea: Boolean(m.idea) }));
+      const res = await api('assistant', project ? { text, project } : { text, history });
+      chat.push({ role: 'ai', id: 'a' + Date.now().toString(36), text: res.reply, from: res.from || null, by: res.by || null, idea: Boolean(res.idea),
+        seed: res.seed || null, links: res.links || [], choices: res.choices || [], asked: text });
+      if (res.links && res.links.some(l => l.request)) refresh();
+    } catch (error) {
+      chat.push({ role: 'ai', id: 'a' + Date.now().toString(36), text: error instanceof Away ? '电脑不在线，等它上线再问我。' : error.message, links: [], choices: [] });
+    }
+    thinking = false;
+    saveChat();
+    drawChat();
+  }
+
+  $('chat').addEventListener('click', event => {
+    const b = event.target.closest('button');
+    if (!b) return;
+    if (b.dataset.goto) {
+      enterProject(b.dataset.goto);
+      if (b.dataset.req) openRequest(b.dataset.req);
+    } else if (b.dataset.found) {   // the seed made a project on the computer; its planning starts there
+      const m = chat.find(x => x.id === b.dataset.found);
+      if (!m || !m.seed || b.disabled) return;
+      b.disabled = true;
+      const repo = state && state.github && m.repo !== false ? (m.seed.repo || '') : null;
+      api('assistant-found', { seed: m.seed, repo }).then(res => {
+        m.founded = true;
+        const where = res.github ? '代码放在 GitHub 的 ' + res.github.repo + '（私有），做好的改动会开成合并请求等你点「合并」。' : res.githubError || '';
+        chat.push({ role: 'ai', id: 'a' + Date.now().toString(36), text: '建好了：「' + res.name + '」。' + where + '接下来在项目里规划怎么做。', links: [], choices: [] });
+        saveChat();
+        drawChat();
+        enterProject(res.project);
+        openRequest(res.request);
+      }, error => { b.disabled = false; chat.push({ role: 'ai', id: 'a' + Date.now().toString(36), text: error.message, links: [], choices: [] }); saveChat(); drawChat(); });
+    } else if (b.dataset.pick) {
+      const m = chat.find(x => x.id === b.dataset.for);
+      if (!m || !m.asked) return;
+      m.choices = [];   // answered: the choice goes, the project's own answer follows
+      askAssistant(m.asked, b.dataset.pick);
+    }
+  });
+  $('new-chat').addEventListener('click', () => { chat = []; saveChat(); drawChat(); window.scrollTo({ top: 0 }); });
+
+  // what waits, in one tap: the project it is in, or the drawer when it is in several
+  $('nudge').addEventListener('click', () => {
+    const waiting = projects.filter(p => p.waiting);
+    if (waiting.length === 1) enterProject(waiting[0].id);
+    else if (waiting.length) drawer(true);
+  });
+
+  // ---- the drawer: every project, from the left; the page stays where it is under a veil -----------------------------------
+  let drawerOpen = false;
+  function drawer(yes, fromHistory = false) {
+    if (yes === drawerOpen) return;
+    drawerOpen = yes;
+    $('drawer').hidden = !yes;
+    $('dveil').hidden = !yes;
+    $('menu').setAttribute('aria-expanded', String(yes));
+    if (yes) { drawProjects(); $('drawer').scrollTop = 0; history.pushState({ drawer: true }, ''); }
+    else if (!fromHistory) { skipPop = true; history.back(); }
+  }
+  $('menu').addEventListener('click', () => drawer(true));
+  $('dveil').addEventListener('click', () => drawer(false));
 
   // ---- sending a request ---------------------------------------------------------------------------------------------------
 
@@ -151,14 +522,27 @@
     event.preventDefault();
     const text = ask.value.trim();
     if (!text) return;
-    const draft = { draft: 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8), text };
+    if (!viewing) {   // the first page: the project assistant
+      ask.value = '';
+      ask.dispatchEvent(new Event('input'));
+      return askAssistant(text);
+    }
+    const draft = { draft: 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8), text, project: viewing };
     ask.value = '';
     ask.dispatchEvent(new Event('input'));
+    asking = { text, known: new Set(messages.map(m => m.id)) };   // your words show at once, and the dots until the answer (or the new request's card) is there
+    drawHome();
     try {
       await api('submit', draft);
-      toast('记下了，电脑会开始规划');
+      if (viewing === draft.project) {
+        const [list, said2] = await Promise.all([api('requests', { project: viewing }), api('messages', { project: viewing })]).catch(() => [requests, messages]);
+        if (viewing === draft.project) { requests = list; messages = said2; }
+      }
+      asking = null;
+      drawHome();
       refresh();
     } catch (error) {
+      asking = null;
       if (error instanceof Away) {
         store.set('queue', [...store.get('queue', []), draft]);
         toast('电脑不在线，等它上线后自动发送');
@@ -166,6 +550,7 @@
       } else {
         ask.value = text;
         ask.dispatchEvent(new Event('input'));
+        drawHome();
         toast(error.message);
       }
     }
@@ -195,28 +580,57 @@
   let detail = { outline: null, work: null };
   let drawnFor = null;
 
-  async function openRequest(id) {
+  async function openRequest(id, from = null) {
+    const fromOverview = overviewOpen;
     open = id;
     detail = store.get('detail.' + id, { outline: null, work: null });
     drawnFor = null;
     drawDetail();
+    // from its card in the conversation: the card becomes the thread's pill while the page fades in over it (no slide)
+    const page = $('detail');
+    if (from && !fromOverview && !calm() && from.isConnected) {
+      page.classList.add('morphing');
+      page.classList.add('open');
+      morph(from, $('pill'));
+      page.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 300, easing: EASE_OUT });
+      $('pill').animate([{ opacity: 0 }, { opacity: 0, offset: .7 }, { opacity: 1 }], { duration: MORPH_MS });
+      requestAnimationFrame(() => requestAnimationFrame(() => page.classList.remove('morphing')));
+    }
     $('detail').classList.add('open');
     $('detail').setAttribute('aria-hidden', 'false');
-    $('detail').scrollTop = 0;
-    history.pushState({ open: id }, '');
+    if (fromOverview) {   // the request takes the overview's place: back from it returns to the project's conversation
+      overviewOpen = false;
+      $('overview').classList.remove('open');
+      $('overview').setAttribute('aria-hidden', 'true');
+      history.replaceState({ open: id }, '');
+    } else history.pushState({ open: id }, '');
     await loadDetail();
   }
 
-  function closeRequest(fromHistory) {
+  function closeRequest(fromHistory, morphBack = false) {
     if (!open) return;
     togglePlan(false);
-    toggleMenu(false);
+    const id = open;
     open = null;
     if (moduleOpen !== null) { moduleOpen = null; $('module').classList.remove('open'); }
-    $('detail').classList.remove('open');
+    if (overviewOpen) { overviewOpen = false; $('overview').classList.remove('open'); }
+    // back with the button: the pill goes back into its card in the conversation, the page fades (a swipe keeps its slide)
+    const page = $('detail');
+    const card = morphBack && !calm() && [...$('list').querySelectorAll('[data-open]')].find(b => b.dataset.open === id);
+    const seen = card && card.getBoundingClientRect();
+    if (seen && seen.bottom > 0 && seen.top < window.innerHeight) {
+      page.classList.add('morphing');
+      morph($('pill'), card);
+      const fade = page.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 220, easing: EASE_IN, fill: 'forwards' });
+      fade.onfinish = () => {
+        if (open === null) page.classList.remove('open');
+        fade.cancel();
+        requestAnimationFrame(() => requestAnimationFrame(() => page.classList.remove('morphing')));
+      };
+    } else page.classList.remove('open');
     $('detail').setAttribute('aria-hidden', 'true');
     $('reply').hidden = true;
-    if (!fromHistory) history.back();
+    if (!fromHistory) { skipPop = true; history.back(); }   // that back is ours: it must not leave the project too
   }
 
   async function loadDetail() {
@@ -256,17 +670,149 @@
       t.textContent = title;
       c.textContent = list.length ? (work ? done + '/' + list.length : list.length + ' 个模块') : '';
     }
-    $('plan-list').innerHTML = list.length ? stepRows(list) : '<li><span class="ring turning"></span><span class="t"><div class="n">正在规划</div></span></li>';
-    for (const [n, li] of [...$('plan-list').children].entries()) li.style.transitionDelay = Math.min(n * 30, 300) + 'ms';
-    $('more').classList.toggle('ghost', !live);
+    paint($('plan-list'), list.length ? stepRows(list) : '<li><span class="ring turning"></span><span class="t"><div class="n">正在规划</div></span></li>');
 
     const stream = $('stream');
-    stream.classList.toggle('quiet', drawnFor === open);   // only the first drawing glides in; refreshes stay still
+    const page = $('detail');
+    // like a chat: it opens at the latest (the card waiting for the user sits just above the box), and follows something new
+    // only while the user is at the bottom; otherwise nothing moves under their finger
+    const first = drawnFor !== open;
+    const atBottom = page.scrollHeight - page.scrollTop - page.clientHeight < 120;
+    const before = stream.children.length;
     drawnFor = open;
-    stream.innerHTML = conversation(r);
-    fill(stream);
+    paint(stream, conversation(r));
     composerFor();
+    if (first || (atBottom && stream.children.length > before && $('confirm').hidden)) page.scrollTop = page.scrollHeight;
     drawModule();
+    drawOverview();
+  }
+
+  // ---- the overview: every module of this request by where it stands (needs you, working, not started, done) ---------------
+
+  let overviewOpen = false;
+  const shut = new Set();   // groups the user folded
+
+  function openOverview() {
+    togglePlan(false);
+    overviewOpen = true;
+    drawOverview();
+    $('overview').classList.add('open');
+    $('overview').setAttribute('aria-hidden', 'false');
+    $('overview').scrollTop = 0;
+    history.pushState({ overview: true }, '');
+  }
+
+  function closeOverview(fromHistory) {
+    if (!overviewOpen) return;
+    overviewOpen = false;
+    $('overview').classList.remove('open');
+    $('overview').setAttribute('aria-hidden', 'true');
+    if (!fromHistory) { skipPop = true; history.back(); }
+  }
+
+  function ago(seconds) {
+    const m = Math.max(0, Math.round((Date.now() / 1000 - seconds) / 60));
+    return m < 1 ? '刚刚' : m < 60 ? m + ' 分钟' : m < 1440 ? Math.round(m / 60) + ' 小时' : Math.round(m / 1440) + ' 天';
+  }
+
+  // the project's overview: every request by where it stands; tap one for its thread
+  function drawRequestsOverview() {
+    const row = (r, kind, words, extra = '') => '<li><button class="orow' + extra + '" type="button" data-open="' + esc(r.id) + '">'
+      + '<span class="ring ' + kind + '"></span><span class="t"><div class="n"><b>' + esc(r.text) + '</b></div>'
+      + '<div class="s">' + esc(words) + '</div></span></button></li>';
+    const groups = [['need', '等你处理', []], ['work', '正在做', []], ['done', '已完成', []]];
+    const put = (key, html) => groups.find(g => g[0] === key)[2].push(html);
+    for (const r of requests) {
+      if (r.need) put('need', row(r, iconOf(r), wordsOf(r), r.need.kind === 'failed' ? ' is-need' : ''));
+      else if (r.stage === 'finished' || r.stage === 'applied') put('done', row(r, 'done', r.words, ' is-done'));
+      else if (r.stage === 'working' && !isLive(r.id)) put('need', row(r, '', '停下了 · ' + r.words));
+      else put('work', row(r, 'turning', isLive(r.id) ? '正在做 · ' + r.words : r.words));
+    }
+    return handsOffHtml() + (groupsHtml(groups) || '<p class="muted">还没有需求。</p>');
+  }
+
+  // the computer's one switch: how much the AIs do before they come to you (it holds for every project)
+  const HANDS = [
+    { id: 'watch', name: '我盯着', words: '大纲你来确认，截图和要你亲自试的标准你来验收。' },
+    { id: 'easy', name: '省心托管', words: 'AI 自己打磨大纲、自己验收，中途不打扰你；做完停一次给你看。' },
+    { id: 'full', name: '全交给 AI', words: '在省心托管之上，打磨好的大纲在这个项目的 7 天授权内直接开工。' },
+  ];
+  function handsOffHtml() {
+    if (!state || !state.canHandsOff) return '';
+    const now = HANDS.find(h => h.id === state.handsOff) || HANDS[0];
+    return '<section class="hands" data-id="hands"><div class="hhead">托管 <span>所有项目都按这个来</span></div>'
+      + '<div class="seg at-' + HANDS.indexOf(now) + '" role="radiogroup" aria-label="托管">' + HANDS.map(h => '<button type="button" role="radio" aria-checked="' + (h === now) + '" data-hands="' + h.id + '"'
+        + (h === now ? ' class="on"' : '') + '>' + h.name + '</button>').join('') + '</div><p class="hwords">' + esc(now.words) + '</p></section>';
+  }
+
+  async function setHands(level) {
+    if (!state || state.handsOff === level) return;
+    const before = state.handsOff;
+    state = { ...state, handsOff: level };   // the switch moves under the finger at once; back if the computer says no
+    drawOverview();
+    try {
+      await api('hands-off', { level });
+    } catch (error) {
+      state = { ...state, handsOff: before };
+      drawOverview();
+      toast(error instanceof Away ? '电脑不在线，稍后再试' : error.message);
+    }
+  }
+
+  function groupsHtml(groups) {
+    let html = '';
+    for (const [key, title, rows] of groups) {
+      if (!rows.length) continue;
+      html += '<section class="ogroup' + (shut.has(key) ? ' shut' : '') + '" data-id="' + key + '"><button class="ghead" type="button" data-group="' + key + '">'
+        + title + ' · ' + rows.length + '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>'
+        + '<div class="ofold"><ul class="orows">' + rows.join('') + '</ul></div></section>';
+    }
+    return html;
+  }
+
+  // one request's overview: every module by where it stands (needs you, working, not started, done); tap one for its page
+  function drawOverview() {
+    if (!overviewOpen) return;
+    $('overview-title').textContent = open ? '这条需求的模块' : '概览';
+    if (!open) { $('overview-office').hidden = true; paint($('overview-body'), drawRequestsOverview()); return; }
+    const { outline, work } = detail;
+    const live = isLive(open) || Boolean(work && work.live);
+    let html = live ? '<button class="ostop" type="button" data-act="stop">停下这条需求</button>' : '';
+    const row = (m, kind, words, at, extra = '') => '<li><button class="orow' + extra + '" type="button" data-module="' + m.index + '">'
+      + '<span class="ring ' + kind + '"></span><span class="t"><div class="n"><b>' + esc(m.name) + '</b>' + (at ? '<time>' + ago(at) + '</time>' : '') + '</div>'
+      + '<div class="s">' + esc(words) + '</div></span></button></li>';
+    const groups = [['need', '等你处理', []], ['work', '正在做', []], ['todo', '还没开始', []], ['done', '已完成', []]];
+    const put = (key, html) => groups.find(g => g[0] === key)[2].push(html);
+    if (work) {
+      for (const m of work.modules) {
+        const last = m.steps[m.steps.length - 1];
+        const at = last && last.at;
+        if (m.state === 'accepting') put('need', row(m, 'ask', '做好了，等你验收', at));
+        else if (m.state === 'failed') put('need', row(m, 'need', m.reason || '遇到了问题', at, ' is-need'));
+        else if (m.working) put('work', row(m, 'turning', last && !last.outcome ? (KIND[last.kind] || '正在做') + (aiName(last) ? ' · ' + aiName(last) : '') : '正在做', at));
+        else if (m.state === 'done') put('done', row(m, 'done', last && last.summary ? last.summary : '已完成', at, ' is-done'));
+        else put('todo', row(m, '', m.round ? m.words : m.what, at));
+      }
+    } else if (outline) {
+      for (const m of outline.modules) put('todo', row(m, '', m.what, null));
+    }
+    html += groupsHtml(groups);
+    if (!groups.some(g => g[2].length)) html += '<p class="muted">大纲出来后，模块会列在这里。</p>';
+    paint($('overview-body'), html);
+    drawOffice();
+  }
+
+  // The request's office building, the same as on the computer (renderer/building.js), scaled to the phone: a room for each module,
+  // the experts' room, the project assistant at the gate. A tap on a room zooms into it; there, 「打开这个模块」 opens its page.
+  let office = null;
+  function drawOffice() {
+    const box = $('overview-office');
+    const { outline, work } = detail;
+    const planning = !work && (!outline || outline.running);
+    if (!overviewOpen || !open || !window.Building || !(work && work.modules.length) && !planning) { box.hidden = true; return; }
+    box.hidden = false;
+    if (!office) office = window.Building.mount(box, { zoomable: true, onRoom: index => openModule(index) });
+    office.update(window.Building.model(work, { assistant: work && work.assistant, planning: planning ? { planner: null, critics: [] } : null }), { key: open });
   }
 
   function conversation(r) {
@@ -283,7 +829,7 @@
       if (!outline.approved && !work) {
         if (!allow) return html + '<div class="event">在电脑上确认这一版大纲后就会开工</div>';
         return html + card('按第 ' + outline.version + ' 版大纲开工？', '', [
-          ['start-outline', '确认，按这一版开工', '最多先做 2 小时，随时可以停下', true],
+          ['start-outline', '确认，按这一版开工', '开工前选批准范围，随时可以停下', true],
           ['say', '想改一改', '在下面说一句哪里要改', false],
         ]);
       }
@@ -298,7 +844,24 @@
       if (m.state === 'accepting') html += acceptCard(m);
       else if (m.state === 'failed') html += card('「' + m.name + '」遇到了问题', m.reason, [['retry:' + m.index, '再试一次', '也可以在下面补一句提示', true]], false, 'card-m' + m.index);
     }
-    if (work.finished) {
+    const g = work.github;
+    if (work.finished && g) {   // a project on GitHub: the change goes up as a pull request by itself; 合并 can be pressed here
+      const pr = g.pr;
+      const see = pr && pr.url ? ' <a class="ghlink" href="' + esc(pr.url) + '" target="_blank" rel="noopener">在 GitHub 上看改动</a>' : '';
+      html += '<div class="ai"><p>' + work.modules.length + ' 个模块全部做完了。</p></div>';
+      if (g.delivering) html += '<div class="event">正在放到 GitHub 上……</div>';
+      else if (pr && pr.state === 'open' && work.applied) {
+        html += allow ? card('GitHub 上开好了合并请求 #' + pr.number, pr.count + ' 个文件改动，看一眼没问题就合并。', [['merge', '合并', '合并进「' + g.branch + '」，电脑上的项目文件夹也会跟着更新', true]])
+          : '<div class="event">合并请在电脑上确认</div>';
+        if (see) html += '<div class="ai"><p class="muted">' + see + '</p></div>';
+      } else if (pr && pr.state === 'merged' && work.applied) {
+        html += '<div class="ai"><p>已合并进 GitHub 上的「' + esc(g.branch) + '」。</p><p class="muted">' + (pr.synced ? '电脑上的项目文件夹也更新好了。' : '电脑上的项目文件夹没能自动更新，回到电脑上看一眼。') + see + '</p></div>';
+      } else if (work.applied) {
+        html += '<div class="ai"><p class="muted">这次没有需要放到 GitHub 上的改动。</p></div>';
+      } else {
+        html += '<div class="ai"><p class="muted">' + (pr && pr.error ? '放到 GitHub 上没有成功：' + esc(pr.error) + '。' : '还没放到 GitHub 上。') + '请在电脑上点「再提交一次」。</p></div>';
+      }
+    } else if (work.finished) {
       html += '<div class="ai"><p>' + work.modules.length + ' 个模块全部做完了。</p><p class="muted">'
         + (work.applied ? '已经放进项目文件夹。' : '放进项目文件夹这一步，请在电脑上确认。') + '</p></div>';
     } else if (work.live || isLive(open)) {
@@ -307,7 +870,7 @@
     } else if (work.other) {
       html += '<div class="event">电脑正在做另一条需求，等它停下再继续</div>';
     } else if (!work.modules.some(m => m.state === 'accepting' || m.state === 'failed')) {
-      html += allow ? card('暂停了，做了 ' + done + ' / ' + work.modules.length + ' 个模块。要接着做吗？', '', [['start-work', '继续做', '最多再做 2 小时，随时可以停下', true]])
+      html += allow ? card('暂停了，做了 ' + done + ' / ' + work.modules.length + ' 个模块。要接着做吗？', '', [['start-work', '继续做', '随时可以停下', true]])
         : '<div class="event">在电脑上点「继续做」就能接着做</div>';
     }
     return html;
@@ -341,7 +904,7 @@
   // the module checklist (the pill's card and the progress card in the conversation): done ones struck through, tap one for its page
   function stepRows(list) {
     return list.map(s => '<li class="' + (s.done ? 'is-done' : '') + (s.need ? ' is-need' : '') + '"><button type="button" data-module="' + s.index + '">'
-      + '<span class="ring ' + s.kind + '"></span><span class="t"><div class="n">' + esc(s.name) + '</div>'
+      + '<span class="ring ' + s.kind + '"></span><span class="t"><div class="n"><span>' + esc(s.name) + '</span></div>'
       + (s.done ? '' : '<div class="s">' + esc(s.words) + '</div>') + '</span>' + CHEV + '</button></li>').join('');
   }
 
@@ -385,12 +948,20 @@
     $('module-title').textContent = m.name;
     $('module-count').textContent = (moduleOpen + 1) + '/' + total;
 
-    let html = '<h1 class="mtitle' + (w && w.state === 'done' ? ' struck' : '') + '">' + esc(m.name) + '</h1>'
+    let html = '<h1 class="mtitle' + (w && w.state === 'done' ? ' struck' : '') + '"><span>' + esc(m.name) + '</span></h1>'
       + '<div class="mstate">' + esc(w ? (w.working ? '正在做' : w.words) : '还没开始') + (w && w.round > 1 ? ' · 第 ' + w.round + ' 轮' : '') + '</div>';
     if (w && (w.state === 'accepting' || w.state === 'failed')) {
       html += '<button class="go" type="button" data-go="' + w.index + '">' + (w.state === 'accepting' ? '等你验收，回到主页面处理' : '需要你看一下，回到主页面处理') + CHEV + '</button>';
     }
     if (w && w.reason) html += '<div class="reason">' + esc(w.reason) + '</div>';
+    if (w && w.shot) {   // what the trial run saw: a phone-sized screen first, then a computer's; each picture comes when it is fetched
+      const sh = w.shot;
+      const fig = (which, label) => '<figure class="shot ' + which + '"><div class="frame"><img data-shot="' + w.index + ':' + which + ':' + sh.at + '" alt="' + label + '的样子"></div><figcaption>' + label + '</figcaption></figure>';
+      html += '<section><h2>试玩截图</h2><div class="shots">' + (sh.mobile ? fig('mobile', '手机上') : '') + (sh.desktop ? fig('desktop', '电脑上') : '') + '</div>'
+        + (sh.blank ? '<p class="muted">截到的是一片空白，可能页面还没做好。</p>' : '')
+        + (sh.errors ? '<p class="muted">打开时页面报了 ' + sh.errors + ' 个错误。</p>' : '')
+        + '<p class="muted">想亲手试一试，请在电脑上打开。</p></section>';
+    }
     html += '<section><h2>做什么</h2><p>' + esc(m.what) + '</p></section>';
     const crit = w ? w.criteria : o.criteria.map(text => ({ text, result: null }));
     html += '<section><h2>怎么算做好了</h2><ul class="clist">' + crit.map(c => '<li class="' + (c.result === true ? 'yes' : c.result === false ? 'no' : '') + '">'
@@ -409,7 +980,31 @@
         + '<div class="s">' + esc(st.outcome ? OUTCOME[st.outcome] || st.outcome : '正在进行') + (st.at ? ' · ' + when(st.at) : '') + '</div>'
         + (st.summary ? '<p>' + esc(st.summary) + '</p>' : '') + '</span></div></li>').join('') + '</ol></section>';
     }
-    $('module-body').innerHTML = html;
+    paint($('module-body'), html);
+    showShots();
+  }
+
+  // the pictures, fetched one at a time and kept for this visit; the frame holds its shape until a picture is in, so nothing moves
+  const shots = new Map();
+  function showShots() {
+    const req = open;
+    for (const img of $('module-body').querySelectorAll('img[data-shot]')) {
+      const key = req + ':' + img.dataset.shot;
+      if (shots.has(key)) { put(img, shots.get(key)); continue; }
+      const [module, which] = img.dataset.shot.split(':');
+      shots.set(key, null);
+      api('shot', { request: req, module: Number(module), which }).then(res => {
+        if (!res || !res.src) { shots.delete(key); return; }
+        shots.set(key, res.src);
+        if (shots.size > 24) shots.delete(shots.keys().next().value);
+        for (const el of $('module-body').querySelectorAll('img[data-shot]')) if (open === req && req + ':' + el.dataset.shot === key) put(el, res.src);
+      }, () => shots.delete(key));
+    }
+    function put(img, src) {
+      if (!src || img.src === src) return;
+      img.addEventListener('load', () => img.classList.add('in'), { once: true });
+      img.src = src;
+    }
   }
 
   function when(seconds) {
@@ -449,34 +1044,32 @@
     else await act(() => api('retry', { request: id, module: sayAction.module, note }), '在重新做了');
   });
 
-  // the progress card that drops down from the pill, and the "…" menu
+  // the progress card that drops down from the pill
   function togglePlan(yes = $('plan').hidden) {
     const plan = $('plan');
     $('pill').setAttribute('aria-expanded', String(yes));
+    // the card grows out of the pill (like the Claude app) and goes back into it: style.css moves it between the pill's shape
+    // (--from) and its own on [hidden], so tapping again halfway simply turns it round
+    plan.style.setProperty('--from', pillShape());
     if (yes) {
-      toggleMenu(false);
       plan.hidden = false;
-      requestAnimationFrame(() => requestAnimationFrame(() => plan.classList.add('show')));
       addShade(() => togglePlan(false));
     } else if (!plan.hidden) {
-      plan.classList.remove('show');
+      plan.hidden = true;
       dropShade();
-      setTimeout(() => { if (!plan.classList.contains('show')) plan.hidden = true; }, 420);
     }
   }
 
-  function toggleMenu(yes = $('menu').hidden) {
-    const menu = $('menu');
-    if (yes) {
-      menu.innerHTML = '<button class="danger" type="button" data-act="stop">停下</button>';
-      menu.hidden = false;
-      requestAnimationFrame(() => requestAnimationFrame(() => menu.classList.add('show')));
-      addShade(() => toggleMenu(false));
-    } else if (!menu.hidden) {
-      menu.classList.remove('show');
-      dropShade();
-      setTimeout(() => { if (!menu.classList.contains('show')) menu.hidden = true; }, 320);
-    }
+  // The pill's shape as a clip of the card, worked out without the card on screen: the card spans the page less 12px a side (at
+  // most 620px, centred) and its top is 2px above the pill's (style.css: .plan top and .tbar padding).
+  function pillShape() {
+    const p = $('pill').getBoundingClientRect();
+    const width = Math.min(document.documentElement.clientWidth - 24, 620);
+    const left = (document.documentElement.clientWidth - width) / 2;
+    const top = p.top - 2;
+    const px = n => Math.round(n) + 'px';
+    return 'inset(' + px(p.top - top) + ' ' + px(left + width - p.right) + ' calc(100% - ' + px(p.bottom - top) + ') ' + px(p.left - left)
+      + ' round ' + px(p.height / 2) + ')';
   }
 
   let shade = null;
@@ -494,26 +1087,39 @@
 
   $('pill').addEventListener('click', () => togglePlan());
   $('plan-close').addEventListener('click', () => togglePlan(false));
-  $('more').addEventListener('click', () => toggleMenu());
+  $('more').addEventListener('click', () => openOverview());
+  $('overview-back').addEventListener('click', () => closeOverview(false));
+  $('home-overview').addEventListener('click', () => openOverview());
 
   // ---- confirm sheet -------------------------------------------------------------------------------------------------------
 
-  function confirmSheet({ title, words, yes, note }) {
+  // choices: [{ value, label }] shows one button each (the first stands out) in place of the single yes; the answer carries the value
+  let sheets = 0;   // which sheet is showing: a closing one must not hide the next (the scope sheet is followed by another at once)
+  function confirmSheet({ title, words, yes, note, no = '先不了', choices = null }) {
+    const mine = ++sheets;
     return new Promise(resolve => {
       $('confirm-title').textContent = title;
       $('confirm-words').textContent = words || '';
-      $('confirm-yes').textContent = yes;
+      $('confirm-yes').textContent = yes || '';
+      $('confirm-yes').hidden = Boolean(choices);
+      $('confirm-no').textContent = no;
+      const box = $('confirm-choices');
+      box.replaceChildren(...(choices || []).map((c, i) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = i === 0 ? 'primary' : 'secondary';
+        b.textContent = c.label;
+        b.onclick = () => done({ ok: true, value: c.value });
+        return b;
+      }));
       const area = $('confirm-note');
       area.hidden = !note;
       area.value = '';
       area.placeholder = note || '';
-      $('veil').hidden = false;
+      $('veil').hidden = false;      // style.css slides it in on [hidden] and out again
       $('confirm').hidden = false;
-      requestAnimationFrame(() => requestAnimationFrame(() => { $('veil').classList.add('show'); $('confirm').classList.add('show'); }));
       const done = answer => {
-        $('veil').classList.remove('show');
-        $('confirm').classList.remove('show');
-        setTimeout(() => { $('veil').hidden = true; $('confirm').hidden = true; }, 320);
+        if (sheets === mine) { $('veil').hidden = true; $('confirm').hidden = true; }   // a sheet opened right after this one stays
         $('confirm-yes').onclick = $('confirm-no').onclick = $('veil').onclick = null;
         resolve(answer);
       };
@@ -536,6 +1142,8 @@
     refresh();
   }
 
+  // The start, as on the computer: the same explanation, then the same choice of how far the approval reaches (this project for
+  // 7 days, until this request is done, or 2 hours), with "until done" explained once more. Already covered: one confirm.
   async function startFlow(kind) {
     const id = open;
     let words;
@@ -544,10 +1152,25 @@
     } catch (error) {
       return toast(error instanceof Away ? '电脑不在线，稍后再试' : error.message);
     }
-    const answer = await confirmSheet({ title: words.title, words: words.detail, yes: kind === 'outline' ? '确认，按这一版开工' : '继续做' });
-    if (!answer.ok) return;
-    if (kind === 'outline') await act(() => api('approve', { request: id, version: detail.outline.version }), '开工了');
-    else await act(() => api('start', { request: id }), '接着做了');
+    let scope = null;
+    if (words.covered) {
+      const answer = await confirmSheet({ title: words.title, words: words.detail + '\n\n在你之前批准的范围里，确认后直接开工。',
+        yes: kind === 'outline' ? '确认，按这一版开工' : '继续做', no: '再看看' });
+      if (!answer.ok) return;
+    } else {
+      for (;;) {
+        const answer = await confirmSheet({ title: words.title, words: words.detail, choices: words.scopes.map(s => ({ value: s.kind, label: s.label })) });
+        if (!answer.ok) return;
+        if (answer.value === 'request' && words.requestWords) {
+          const sure = await confirmSheet({ title: '“这条需求做完为止”管什么', words: words.requestWords, yes: '明白了，开工', no: '换一个范围' });
+          if (!sure.ok) continue;
+        }
+        scope = answer.value;
+        break;
+      }
+    }
+    if (kind === 'outline') await act(() => api('approve', { request: id, version: detail.outline.version, scope }), '开工了');
+    else await act(() => api('start', { request: id, scope }), '接着做了');
   }
 
   // ---- taps ----------------------------------------------------------------------------------------------------------------
@@ -556,18 +1179,47 @@
     const t = event.target.closest('button');
     if (!t) return;
     const d = t.dataset;
-    if (d.open) return openRequest(d.open);
+    if (d.open) return openRequest(d.open, t);
+    if (d.hands) return setHands(d.hands);
+    if (t.id === 'notify') return turnOnNotify();
+    if (d.create !== undefined) return createSuggestions(t.closest('[data-suggestions]'));
+    if (d.group) {
+      if (shut.has(d.group)) shut.delete(d.group); else shut.add(d.group);
+      t.closest('.ogroup').classList.toggle('shut', shut.has(d.group));   // only the fold moves; nothing is drawn again
+      return;
+    }
     if (d.module !== undefined) return openModule(Number(d.module));
     if (d.go !== undefined) {   // back to the request's page, at the card that needs the user
-      closeModule(false);
+      if (overviewOpen) {   // came through the overview: both pages close, in one step back
+        moduleOpen = null;
+        overviewOpen = false;
+        for (const id of ['module', 'overview']) { $(id).classList.remove('open'); $(id).setAttribute('aria-hidden', 'true'); }
+        skipPop = true;
+        history.go(-2);
+      } else closeModule(false);
       const target = $('card-m' + d.go);
-      if (target) setTimeout(() => target.scrollIntoView({ behavior: 'smooth', block: 'center' }), 380);
+      if (target) {   // once the page is back: bring the card into view, then let it glow once so the eye finds it
+        target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        target.classList.remove('here');
+        void target.offsetWidth;
+        target.classList.add('here');
+        target.addEventListener('animationend', () => target.classList.remove('here'), { once: true });
+      }
       return;
     }
     if (d.act === 'stop') {
-      toggleMenu(false);
       const answer = await confirmSheet({ title: '停下这条需求？', words: '正在进行的这一步做完就停，不会留下做了一半的东西。之后可以接着做。', yes: '停下' });
       if (answer.ok) act(() => api('stop', { request: open }), '会在这一步做完后停下');
+      return;
+    }
+    if (d.act === 'merge') {
+      const g = detail && detail.work && detail.work.github;
+      const pr = g && g.pr;
+      const words = { A: '新增', M: '修改', D: '删除' };
+      const answer = await confirmSheet({ title: '合并进 GitHub 上的「' + (g ? g.branch : 'main') + '」？',
+        words: (pr ? pr.files.slice(0, 8).map(f => words[f.status] + ' ' + f.path).join('\n') + (pr.count > 8 ? '\n……' : '') + '\n\n' : '')
+          + '合并后电脑上的项目文件夹会跟着更新；GitHub 上每一版都留着，以后想退回也可以。', yes: '合并' });
+      if (answer.ok) act(() => api('merge', { request: open }), '合并好了');
       return;
     }
     if (d.act === 'start-outline') return startFlow('outline');
@@ -581,11 +1233,74 @@
       if (answer.ok) act(() => api('decide', { request: open, module, criterion, passed: false, reason: answer.note }), '已经告诉它了');
     }
   });
-  $('back').addEventListener('click', () => closeRequest(false));
+  $('back').addEventListener('click', () => closeRequest(false, true));
+
+  // ---- the card and the pill: a plain shape of the one flies to the other (only opacity and a small fixed box move) ---------
+  const MORPH_MS = 380;
+  const EASE_OUT = 'cubic-bezier(.16, 1, .3, 1)';
+  const EASE_IN = 'cubic-bezier(.4, 0, 1, 1)';
+  const calm = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function morph(fromEl, toEl) {
+    const a = fromEl.getBoundingClientRect(), b = toEl.getBoundingClientRect();
+    if (!a.width || !b.width) return;
+    const shape = (r, el) => ({ left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px',
+      borderRadius: Math.min(parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0, r.height / 2) + 'px' });
+    const ghost = document.createElement('div');
+    ghost.className = 'morph-ghost';
+    document.body.appendChild(ghost);
+    const go = ghost.animate([{ ...shape(a, fromEl), opacity: 1 }, { ...shape(b, toEl), opacity: 1, offset: .8 }, { ...shape(b, toEl), opacity: 0 }],
+      { duration: MORPH_MS, easing: EASE_OUT, fill: 'forwards' });
+    go.onfinish = go.oncancel = () => ghost.remove();
+  }
+
+  // ---- swiping back: from the left edge, the page on top follows the finger; let go past a third (or with a flick) and it goes,
+  // otherwise it springs back. Halfway, it is always the finger that decides.
+  let drag = null;
+  const topPage = () => (moduleOpen !== null ? $('module') : overviewOpen ? $('overview') : open ? $('detail') : null);
+  document.addEventListener('touchstart', event => {
+    const page = topPage();
+    const t = event.touches[0];
+    if (!page || event.touches.length !== 1 || t.clientX > 24 || !$('confirm').hidden) return;
+    drag = { page, x: t.clientX, y: t.clientY, at: performance.now(), dx: 0, on: false };
+  }, { passive: true });
+  document.addEventListener('touchmove', event => {
+    if (!drag) return;
+    const t = event.touches[0];
+    const dx = t.clientX - drag.x, dy = t.clientY - drag.y;
+    if (!drag.on) {
+      if (Math.abs(dy) > Math.abs(dx) && Math.abs(dy) > 8) { drag = null; return; }   // a scroll, not a swipe
+      if (dx < 8) return;
+      drag.on = true;
+      drag.page.classList.add('dragging');
+    }
+    drag.dx = Math.max(0, dx);
+    drag.page.style.transform = 'translateX(' + drag.dx + 'px)';
+  }, { passive: true });
+  const letGo = () => {
+    if (!drag) return;
+    const { page, dx, at, on } = drag;
+    drag = null;
+    if (!on) return;
+    const speed = dx / Math.max(1, performance.now() - at);   // px per ms
+    page.classList.remove('dragging');
+    if (dx > page.clientWidth / 3 || speed > 0.5) {
+      page.style.transform = '';   // from where the finger left it, the page goes the rest of the way
+      if (page === $('module')) closeModule(false); else if (page === $('overview')) closeOverview(false); else closeRequest(false);
+    } else {
+      page.style.transition = 'transform var(--motion-base) var(--ease-spring)';   // not far enough: it springs back
+      page.style.transform = '';
+      page.addEventListener('transitionend', () => { page.style.transition = ''; }, { once: true });
+    }
+  };
+  document.addEventListener('touchend', letGo);
+  document.addEventListener('touchcancel', letGo);
   window.addEventListener('popstate', () => {
     if (skipPop) { skipPop = false; return; }
-    if (moduleOpen !== null) closeModule(true);
-    else closeRequest(true);
+    if (drawerOpen) drawer(false, true);
+    else if (moduleOpen !== null) closeModule(true);
+    else if (overviewOpen) closeOverview(true);
+    else if (open) closeRequest(true);
+    else leaveProject(true);
   });
 
   let toastTimer = null;
@@ -594,8 +1309,72 @@
     el.textContent = text;
     el.classList.add('show');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.remove('show'), 2400);
+    toastTimer = setTimeout(() => el.classList.remove('show'), Math.min(9000, Math.max(2400, text.length * 110)));   // a longer answer stays longer
   }
+
+  // ---- notifications: when something waits for you, the phone says so even with this page closed (the computer sends it) ----
+  // Only over the https address (在外面也能用); on an iPhone only once the page is on the home screen (iOS 16.4 and later).
+
+  const pushable = () => window.isSecureContext && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  const standalone = () => navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+  const appleTab = () => /iPhone|iPad/.test(navigator.userAgent) && window.isSecureContext && !standalone();
+  let notifyOn = store.get('notifyOn', false);
+
+  function drawNotify() {
+    const el = $('notify');
+    let words = null;
+    if (pushable() && Notification.permission !== 'denied' && !(notifyOn && Notification.permission === 'granted')) words = ['有事等你时通知我', '大纲写好、要你验收、做完了，都会提醒你'];
+    else if (appleTab() && !pushable()) words = ['想收到通知？', '点 Safari 下方的分享，选「添加到主屏幕」，再从主屏幕打开'];
+    el.hidden = !words;
+    el.disabled = !pushable();
+    if (words) paint(el, '<span class="bell" aria-hidden="true"></span><span class="body"><div class="text">' + words[0] + '</div><div class="words">' + words[1] + '</div></span>');
+  }
+
+  async function turnOnNotify() {
+    if (!pushable()) return;
+    try {
+      const reg = await navigator.serviceWorker.register('/sw.js');
+      if (await Notification.requestPermission() !== 'granted') { drawNotify(); return; }
+      const { key } = await api('push-key');
+      const raw = Uint8Array.from(atob(key.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+      const sub = (await reg.pushManager.getSubscription()) || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: raw });
+      const res = await api('push-subscribe', { subscription: sub.toJSON() });
+      notifyOn = Boolean(res && res.on);
+      store.set('notifyOn', notifyOn);
+      if (!notifyOn) toast('没能开通知，请再试一次');
+    } catch (error) {
+      toast(error instanceof Away ? '电脑不在线，稍后再试' : error.message || '没能开通知');
+    }
+    drawNotify();
+  }
+
+  // the computer may have forgotten this phone's address (it was paired again): give it once more, quietly
+  async function keepNotify() {
+    if (!pushable() || Notification.permission !== 'granted') return;
+    try {
+      const reg = await navigator.serviceWorker.register('/sw.js');
+      const sub = await reg.pushManager.getSubscription();
+      const { on } = await api('push-key');
+      notifyOn = on;
+      if (!on && sub) notifyOn = Boolean((await api('push-subscribe', { subscription: sub.toJSON() })).on);
+      store.set('notifyOn', notifyOn);
+    } catch { /* later */ }
+    drawNotify();
+  }
+
+  // a tapped notification opens the request it is about
+  function openLink(hash) {
+    const m = String(hash || '').match(/#open=([0-9a-f]{16}):([A-Za-z0-9_.:-]{1,200})$/);
+    if (!m) return false;
+    history.replaceState(null, '', location.pathname);
+    if (open) closeRequest(true);
+    if (viewing !== m[1]) { if (viewing) leaveProject(true); enterProject(m[1]); }
+    openRequest(m[2]);
+    return true;
+  }
+  if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', event => {
+    if (event.data && typeof event.data.open === 'string') openLink(new URL(event.data.open, location.href).hash);
+  });
 
   // ---- live updates --------------------------------------------------------------------------------------------------------
   // A fetch stream of server-sent events (the token goes in a header, which EventSource cannot do). Any event: refresh.
@@ -638,15 +1417,16 @@
   document.addEventListener('visibilitychange', () => { if (!document.hidden && token) refresh(); });
   setInterval(() => { if (token && !document.hidden) refresh(); }, 30000);
 
-  function start() {
-    show('home');
-    drawHome();
-    refresh();
+  function start(link = '') {
+    show('start');
+    drawProjects();
+    if (!openLink(link)) refresh();
     listen();
+    keepNotify();
   }
 
   const code = (location.hash.match(/^#pair=([A-Za-z0-9_-]{10,60})$/) || [])[1];
   if (code) pair(code);
-  else if (token) start();
+  else if (token) start(location.hash);
   else show('pair');
 })();

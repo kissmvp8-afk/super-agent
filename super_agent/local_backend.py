@@ -10,12 +10,15 @@ Methods (all of them record or read; none runs an AI, claims, sends or writes a 
     hello                          -> {"version", "data_dir"}
     status                         -> the control state in plain words (always paused while the code gates are off)
     request.submit {folder, text}  -> records one development request as pending in the command inbox
+    request.submit_suggestions {folder, message_id, suggestions: [{index, text}]} -> records a coordinator selection atomically, in order
+    request.get    {folder, request} -> the recorded request in that project folder
     request.list   {folder}        -> the requests of that project folder, oldest first, each with its outline status
     team.prompt    {text}                                  -> the prompt for the planning AI to split the user's own agent prompts
     team.parse     {output}                                -> its answer as role drafts (plan / write / review / act / check)
     outline.state  {folder, request}                      -> latest outline version, version count, second opinion, approval
-    outline.prompt {folder, request, kind, agents, candidates[, roles, plan_role, note]} -> the prompt for the planning AI (kind:
-                                                     draft, revise, critique); agents: the AIs it may hand modules to; candidates:
+    outline.prompt {folder, request, kind, agents, candidates[, roles, plan_role, note, area, preferences]} -> the prompt for the planning AI (kind:
+                                                     draft, revise, critique, refine: one area of a big project designed in
+                                                     more detail by the AI that writes it); agents: the AIs it may hand modules to; candidates:
                                                      modules to reuse; roles: the user's roles it may give modules; plan_role: the
                                                      user's role for planning itself
     outline.store  {folder, request, kind, provider, output, agents, candidates[, roles]} -> parse the AI's answer (checked
@@ -23,15 +26,23 @@ Methods (all of them record or read; none runs an AI, claims, sends or writes a 
     outline.edit   {folder, request, outline}             -> the user's own edit as a new version
     outline.approve {folder, request, version, digest}    -> freeze exactly that version (docs/desktop-planning-design.md)
     work.state  {folder, request}           -> the modules, their steps and acceptance, the grant (super_agent/local_work.py)
-    work.start  {folder, request}           -> a 2-hour grant bound to the approved outline (the app asks the person first); the
+    work.start  {folder, request[, scope, seconds]} -> a grant bound to the approved outline, for the scope the person picked (2 hours,
+                                               until the request is finished, or the project's days); the
                                                first one also records who does each module, as the outline says
     work.stop   {folder, request, reason}   -> end the grant; a running step may finish
-    work.next   {folder, request}           -> begin the next step under the grant (with its prompt and dispatched model), or why not
+    work.next   {folder, request[, skip, helpers]} -> begin the next step under the grant (with its prompt and dispatched model), a finished
+                                               module to merge into the main work copy, or why not; skip: providers held back
+    work.merged {folder, request, module, commit | conflict, files} -> a finished module went into the main work copy, or conflicted
     work.finish {folder, request, step, outcome[, output, commit, files, message]} -> the result of a step
     work.decide {folder, request, module, criterion, passed[, reason]}      -> the user's own acceptance of one criterion
-    work.retry  {folder, request, module[, note]}                          -> try a module that needs the user again
+    work.feedback {folder, request, module, review_step, decisions}        -> record one review's human decisions together
+    work.retry  {folder, request, module[, note, handoff]}                 -> try a module that needs the user again (optionally handing off to another AI)
+    work.message {folder, request, text[, module, reply_to]}               -> user leaves a steering message for one module (or all unfinished
+                                               modules), or answers a module's message (reply_to: its number)
+    work.live   {folder, request[, step]}   -> the notice board and inbox of a running writing step (or of each one when step is left out)
     work.abandon {folder, request}          -> steps whose program is gone are recorded as stopped
     work.applied {folder, request, files}   -> the finished work was copied into the project folder
+    work.tweak  {folder, request, module, text} -> after delivery: one sentence of what to change, for that module's AI (说一句话就能改)
 """
 import argparse
 import json
@@ -41,9 +52,10 @@ from . import __version__
 from . import local_planner
 from .local_channel import LocalChannel, LocalChannelError
 from .local_work import WorkLedger
-from .outline_plans import MAX_ROLES, OutlineError, OutlineLedger
+from .outline_plans import MAX_ROLES, OutlineError, OutlineLedger, rules as outline_rules
 
 MAX_LINE = 256 * 1024
+MAX_NOTE = 8000      # what the user adds when asking for a revision, with the suggestions they adopted
 GENERIC_ERROR = '出了点问题，请重试；如果一直这样，请重启软件'
 
 
@@ -61,15 +73,23 @@ def handle(channel, request):
             result = channel.status()
         elif method == 'request.submit':
             result = channel.submit(params.get('folder'), params.get('text'))
+        elif method == 'request.submit_suggestions':
+            result = channel.submit_suggestions(params.get('folder'), params.get('message_id'), params.get('suggestions'))
+        elif method == 'request.get':
+            result = channel.request(params.get('folder'), params.get('request'))
         elif method == 'request.list':
             result = channel.requests(params.get('folder'))
-            with _ledger(channel) as ledger:
+            if result:
+                ids = [item['id'] for item in result]
+                with _ledger(channel) as ledger:
+                    outlines = ledger.list_statuses(ids)
+                with _ledger(channel, WorkLedger, 'work.sqlite') as work:
+                    progress = work.summaries(ids)
+                    attention = work.attention(ids)
                 for item in result:
-                    latest = ledger.version(item['id'])
-                    item['outline'] = {'versions': latest['version'] if latest else 0, 'approved': ledger.approval(item['id']) is not None}
-            with _ledger(channel, WorkLedger, 'work.sqlite') as work:
-                for item in result:
-                    item['work'] = work.summary(item['id'])
+                    item['outline'] = outlines[item['id']]
+                    item['work'] = progress.get(item['id'])
+                    item['attention'] = attention.get(item['id'], {'accepting': 0, 'failed': 0})
         elif method == 'team.prompt':   # importing a team of agent prompts: the prompt for the planning AI (docs/desktop-roles.md)
             result = {'prompt': local_planner.team_prompt(params.get('text'))}
         elif method == 'team.parse':    # ... and its answer, checked; nothing is saved (the user confirms in the app)
@@ -123,21 +143,26 @@ def _outline(channel, method, params):
             if kind == 'draft':
                 agents, candidates = local_planner.context(params.get('agents'), params.get('candidates'))
                 return {'prompt': local_planner.draft_prompt(request['text'], folder, agents, candidates, _offered(params),
-                                                             local_planner.planning_role(params.get('plan_role')))}
+                                                             local_planner.planning_role(params.get('plan_role')),
+                                                             params.get('preferences'))}
             latest = ledger.version(request['id'])
             if latest is None:
                 raise OutlineError('还没有大纲')
             if kind == 'revise':
                 note = params.get('note') or ''
-                if type(note) is not str or len(note) > 2000:
-                    raise OutlineError('补充的话太长了（最多 2000 个字）')
+                if type(note) is not str or len(note) > MAX_NOTE:
+                    raise OutlineError('补充的话太长了（最多 %d 个字）' % MAX_NOTE)
                 agents, candidates = local_planner.context(params.get('agents'), params.get('candidates'))
                 return {'prompt': local_planner.revise_prompt(request['text'], folder, latest['outline'], agents, candidates, note,
                                                               _offered(params, latest['outline']),
-                                                              local_planner.planning_role(params.get('plan_role'))),
+                                                              local_planner.planning_role(params.get('plan_role')),
+                                                              params.get('preferences')),
                         'version': latest['version']}
             if kind == 'critique':
                 return {'prompt': local_planner.critique_prompt(request['text'], latest['outline']), 'version': latest['version']}
+            if kind == 'refine':
+                return {'prompt': local_planner.refine_prompt(request['text'], latest['outline'], params.get('area')),
+                        'version': latest['version']}
             raise OutlineError('不支持的操作')
         if method == 'outline.store':
             kind, provider, output = params.get('kind'), params.get('provider'), params.get('output')
@@ -147,8 +172,15 @@ def _outline(channel, method, params):
                 agents, candidates = local_planner.context(params.get('agents'), params.get('candidates'))
                 latest = ledger.version(request['id']) if kind == 'revise' else None
                 offered = _offered(params, latest['outline'] if latest else None)
-                outline = local_planner.check_against(local_planner.parse_outline(output, offered), agents, candidates)
+                outline = local_planner.check_against(local_planner.parse_outline(output, offered, outline_rules(params.get('rules') or [])),
+                                                      agents, candidates)
                 return ledger.add_version(request['id'], outline, author='ai', provider=provider)
+            if kind == 'refine':   # applied to the latest version (another area may have been refined meanwhile)
+                latest = ledger.version(request['id'])
+                if latest is None:
+                    raise OutlineError('还没有大纲')
+                return ledger.add_version(request['id'], local_planner.apply_refine(latest['outline'], params.get('area'), output),
+                                          author='ai', provider=provider)
             if kind == 'critique':
                 version = params.get('version')
                 if type(version) is not int:
@@ -157,6 +189,34 @@ def _outline(channel, method, params):
             raise OutlineError('不支持的操作')
         if method == 'outline.edit':
             return ledger.add_version(request['id'], params.get('outline'), author='user')
+        if method == 'outline.fast':
+            agents, _ = local_planner.context(params.get('agents'), [])
+            writer_job = params.get('write') or {'provider': agents[0]['id'], 'model': agents[0]['models'][0]['model']}
+            other = next((a for a in agents if a['id'] != writer_job['provider']), agents[0])
+            reviewer_job = params.get('review') or {'provider': other['id'], 'model': other['models'][0]['model']}
+            if reviewer_job.get('provider') == writer_job.get('provider'):   # the one who writes never checks its own work
+                raise OutlineError('小改动也要由另一家 AI 检查，请再连一家')
+            text = request['text'].strip()
+            goal = text.splitlines()[0][:280] or '完成这次小改动'
+            outline = {
+                'goal': goal,
+                'modules': [{
+                    'name': '快速改动',
+                    'folder': None,
+                    'what': text[:480],
+                    'criteria': [
+                        {'text': '完成用户描述的改动，代码没有语法或运行错误，且不破坏项目现有功能', 'check': 'auto'},
+                        {'text': '在沙盒里打开或查看实际效果，确认符合预期', 'check': 'screenshot'},
+                    ],
+                    'reuse': [],
+                    'dispatch': {'write': writer_job, 'review': reviewer_job},
+                    'tech': '小改动快车道：直接在现有项目结构上做最小必要改动，不顺手大重构；写好或跑通相关检查。',
+                }],
+                'questions': [],
+                'notes': '小改动直达模式（免除多模块规划审批，仍经沙盒隔离、自动体检与跨 AI 复查）',
+                'rules': outline_rules(params.get('rules') or []),
+            }
+            return ledger.add_version(request['id'], outline, author='user')
         if method == 'outline.approve':
             version, digest = params.get('version'), params.get('digest')
             if type(version) is not int or type(digest) is not str:
@@ -181,25 +241,57 @@ def _work(channel, method, params):
                 raise OutlineError('请先确认大纲')
             version = outlines.version(rid, approval['version'])
         with _ledger(channel, WorkLedger, 'work.sqlite') as work:
-            return work.start(rid, approval, version['outline'])
+            return work.start(rid, approval, version['outline'], scope=params.get('scope', 'hours'), seconds=params.get('seconds'),
+                              defer_person=params.get('defer_person') if 'defer_person' in params else None)
     with _ledger(channel, WorkLedger, 'work.sqlite') as work:
         if method == 'work.state':
             return work.state(rid)
         if method == 'work.stop':
             return work.stop(rid, reason=params.get('reason', 'stopped'))
         if method == 'work.next':
-            return work.next(rid, request['text'])
+            return work.next(rid, request['text'], skip=params.get('skip', []), helpers=params.get('helpers', []))
+        if method == 'work.merged':
+            return work.merged(rid, _int(params.get('module')), commit=params.get('commit'), conflict=params.get('conflict'),
+                               files=params.get('files'))
         if method == 'work.finish':
             return work.finish(rid, _int(params.get('step')), params.get('outcome'), output=params.get('output'),
-                               commit=params.get('commit'), files=params.get('files'), message=params.get('message'))
+                               commit=params.get('commit'), files=params.get('files'), message=params.get('message'),
+                               gate_problems=params.get('gate_problems'), gate_evidence=params.get('gate_evidence'),
+                               exports=params.get('exports'))
+        if method == 'work.live':
+            if params.get('step') is not None:
+                return work.live(rid, _int(params.get('step')))
+            return [v for v in (work.live(rid, n) for n in work.running_writes(rid)) if v]
+        if method == 'work.prompt':
+            return work.prompt_for(rid, _int(params.get('module')), request['text'])
+        if method == 'work.adopt':
+            return work.adopt(rid, _int(params.get('module')), params.get('commit'), params.get('provider'),
+                              model=params.get('model'), summary=params.get('summary') or '', files=params.get('files') or (),
+                              gate_evidence=params.get('gate_evidence'))
+        if method == 'work.unapplied':
+            return work.unapplied(rid)
         if method == 'work.decide':
             return work.decide(rid, _int(params.get('module')), _int(params.get('criterion')), params.get('passed'), params.get('reason'))
+        if method == 'work.decide_all':
+            mod = params.get('module')
+            return work.decide_all(rid, None if mod is None else _int(mod))
+        if method == 'work.defer_person':
+            return work.set_defer_person(rid, params.get('enabled'), promote=params.get('promote', True))
+        if method == 'work.feedback':
+            return work.decide_many(rid, _int(params.get('module')), params.get('decisions'), review_step=_int(params.get('review_step')))
         if method == 'work.retry':
-            return work.retry(rid, _int(params.get('module')), note=params.get('note'))
+            return work.retry(rid, _int(params.get('module')), note=params.get('note'), handoff=params.get('handoff'))
+        if method == 'work.message':
+            to = params.get('module')
+            reply = params.get('reply_to')
+            return work.post_message(rid, None if to is None else _int(to), params.get('text'),
+                                     reply_to=None if reply is None else _int(reply))
         if method == 'work.abandon':
             return work.abandon_running(rid)
         if method == 'work.applied':
             return work.applied(rid, params.get('files'))
+        if method == 'work.tweak':
+            return work.tweak(rid, _int(params.get('module')), params.get('text'))
     raise OutlineError('不支持的操作')
 
 

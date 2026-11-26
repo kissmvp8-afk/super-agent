@@ -149,7 +149,7 @@ def with_extras(extra_jobs=None):
     value['roles'] = [copy.deepcopy(TESTER), copy.deepcopy(SECURITY)]
     value['modules'][0]['roles'] = {'write': None, 'review': None, 'extra': [SECURITY['id'], TESTER['id']]}
     value['modules'][0]['dispatch']['extra'] = extra_jobs if extra_jobs is not None else {
-        TESTER['id']: {'provider': 'claude', 'model': 'sonnet'}, SECURITY['id']: CODEX}
+        TESTER['id']: CODEX, SECURITY['id']: CODEX}   # not the AI that wrote it
     return value
 
 
@@ -170,8 +170,8 @@ class ExtraJobTests(unittest.TestCase):
         not_extra['modules'][0]['roles']['extra'].append(FRONT['id'])
         cases['a fixed job as extra'] = not_extra
         mixed = with_extras()
-        mixed['roles'][0]['steps'] = ['act', 'write']
-        cases['act and write at once'] = mixed
+        mixed['roles'][0]['steps'] = ['act', 'check']
+        cases['two extra jobs at once'] = mixed
         twice = with_extras()
         twice['modules'][0]['roles']['extra'].append(TESTER['id'])
         cases['twice'] = twice
@@ -183,7 +183,7 @@ class ExtraJobTests(unittest.TestCase):
         agents, candidates = local_planner.context(AGENTS, CANDIDATES)
         offered = local_planner.offered_roles([TESTER, SECURITY])
         prompt = local_planner.draft_prompt('x', tempfile.gettempdir(), agents, candidates, offered)
-        self.assertIn('r-00000000000000e5「测试工程师」（额外岗位·动手，放进 roles.extra）', prompt)
+        self.assertIn('r-00000000000000e5「测试工程师」（可以用来：额外岗位·动手，放进 roles.extra）', prompt)
         self.assertIn('只给真正需要的模块加', prompt)
         answer = with_extras()
         answer.pop('roles')
@@ -219,7 +219,11 @@ class ExtraJobTests(unittest.TestCase):
         r = step(lambda b: review())
         self.assertEqual(r['commit'], 'b' * 40, 'the checker sees the version after the acting extra job')
         self.assertIn('「测试工程师」：好了', r['prompt'])
+        ambiguous = step(lambda b: check('ok', ['确认手机号是否写进日志']))
         s1 = step(lambda b: check('changes', ['把手机号写进了日志']))
+        for field in ('role', 'provider', 'model', 'round', 'commit'):
+            self.assertEqual(s1[field], ambiguous[field], field)
+        self.assertIn('确认手机号是否写进日志', s1['prompt'])
         self.assertIn('你是这个开发团队里的「安全审查员」', s1['prompt'])
         self.assertIn(local_work.CHECK_START, s1['prompt'])
         module = ledger.state('r', now=4)['modules'][0]
@@ -228,10 +232,11 @@ class ExtraJobTests(unittest.TestCase):
         self.assertEqual(ledger.state('r', now=4)['modules'][0]['stage'], '轮到「测试工程师」补充')
         step(lambda b: result(), 'd' * 40, [])
         step(lambda b: review())
-        step(lambda b: check('ok', []))
+        final_check = step(lambda b: check('ok', []))
+        self.assertNotIn('确认手机号是否写进日志', final_check['prompt'])
         module = ledger.state('r', now=4)['modules'][0]
         self.assertEqual(module['state'], 'accepting')   # criterion 2 of module 1 waits for the user
-        self.assertEqual([x[:2] for x in seen], [('write', None), ('write', '测试工程师'), ('review', None), ('review', '安全审查员'),
+        self.assertEqual([x[:2] for x in seen], [('write', None), ('write', '测试工程师'), ('review', None), ('review', '安全审查员'), ('review', '安全审查员'),
                                                  ('write', None), ('write', '测试工程师'), ('review', None), ('review', '安全审查员')])
         self.assertEqual(seen[3][2], 'codex')
         self.assertEqual([e['name'] for e in module['extras']], ['测试工程师', '安全审查员'])
@@ -343,3 +348,165 @@ class BackendRoleTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class GrownRoleTests(unittest.TestCase):
+    """Roles the planning AI makes for one request, and the team's rules (docs/desktop-roles.md, "角色自己长出来")."""
+    def setUp(self):
+        self.agents, self.candidates = local_planner.context(AGENTS, CANDIDATES)
+
+    def test_the_planning_ai_may_make_roles_for_a_request(self):
+        answer = dispatched(GOOD)
+        answer['new_roles'] = [{'key': 'n1', 'name': '界面设计师', 'summary': '页面清爽、手机也好用', 'step': 'write', 'prompt': '按钮至少 44px 高。'},
+                               {'key': 'n2', 'name': '安全员', 'summary': '只读查安全问题', 'step': 'check', 'prompt': '看输入有没有校验。'}]
+        answer['modules'][0]['roles'] = {'write': 'new:n1', 'review': AUDIT['id'], 'extra': ['new:n2']}
+        answer['modules'][0]['dispatch']['extra'] = {'new:n2': CODEX}
+        parsed = local_planner.check_against(local_planner.parse_outline(wrapped(answer), local_planner.offered_roles([FRONT, AUDIT])),
+                                             self.agents, self.candidates)
+        made = {r['name']: r for r in parsed['roles']}
+        self.assertEqual(set(made), {'界面设计师', '安全员', '安全审查员'})   # FRONT is unused, so it is dropped
+        designer = made['界面设计师']
+        self.assertEqual(designer['ai'], None)
+        self.assertEqual(designer['id'], local_planner.role_id(designer))   # the same id the app gives the same content
+        self.assertEqual(parsed['modules'][0]['roles'], {'write': designer['id'], 'review': AUDIT['id'], 'extra': [made['安全员']['id']]})
+        self.assertEqual(parsed['modules'][0]['dispatch']['extra'], {made['安全员']['id']: CODEX})
+        for bad in ([{'key': 'n1', 'name': '前端设计师', 'summary': 's', 'step': 'write', 'prompt': 'p'}],   # the name of a user's role
+                    [{'key': 'n1', 'name': 'A', 'summary': 's', 'step': 'plan', 'prompt': 'p'}],
+                    [{'key': 'n1', 'name': 'A', 'summary': 's', 'step': 'write', 'prompt': 'p', 'ai': CODEX}],
+                    [{'key': 'n%d' % i, 'name': 'A%d' % i, 'summary': 's', 'step': 'write', 'prompt': 'p'} for i in range(4)]):
+            value = dispatched(GOOD)
+            value['new_roles'] = bad
+            with self.assertRaises(OutlineError):
+                local_planner.parse_outline(wrapped(value), local_planner.offered_roles([FRONT]))
+        unknown = dispatched(GOOD)
+        unknown['modules'][0]['roles'] = {'write': 'new:n9', 'review': None}
+        with self.assertRaisesRegex(OutlineError, 'AI 分配的角色不对'):
+            local_planner.parse_outline(wrapped(unknown))
+
+    def test_the_planner_is_told_it_may_make_roles(self):
+        prompt = local_planner.draft_prompt('做一个记账小工具', tempfile.mkdtemp(), self.agents, self.candidates)
+        self.assertIn('new_roles', prompt)
+        self.assertIn('能用用户的角色就不要新建', prompt)
+
+    def test_the_teams_rules_are_the_apps_frozen_with_the_outline_and_given_to_every_step(self):
+        answer = dispatched(GOOD)
+        answer['rules'] = ['AI 自己写的规矩']   # replaced by the app's
+        parsed = local_planner.parse_outline(wrapped(answer), (), ['金额保留两位小数', '金额保留两位小数', '日期写成 2026-11-24 这样'])
+        self.assertEqual(parsed['rules'], ['金额保留两位小数', '日期写成 2026-11-24 这样'])
+        self.assertNotIn('rules', local_planner.parse_outline(wrapped(dispatched(GOOD))))   # none: left out (older fingerprints hold)
+        with self.assertRaises(OutlineError):
+            validate(dict(dispatched(GOOD), rules=['x' * 201]))
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        ledger = WorkLedger(Path(tmp.name) / 'work.sqlite')
+        self.addCleanup(ledger.close)
+        ledger.start('r1', {'version': 1, 'digest': fingerprint(parsed)}, parsed, now=1000)
+        write = ledger.next('r1', '做一个记账小工具', now=1001)
+        self.assertIn('用户定的团队规矩', write['prompt'])
+        self.assertIn('- 金额保留两位小数', write['prompt'])
+
+
+class SplitRoleTests(unittest.TestCase):
+    """A role split among several AIs (custom-roles.js parts): each job its own AI and what it is about."""
+    CREW = {'id': 'r-0000000000000000', 'name': '前端小组', 'summary': '页面和接口', 'steps': ['write', 'review', 'check'],
+            'prompt': '动效细腻。', 'ai': None,
+            'parts': {'write': {'task': '设计前端', 'ai': {'provider': 'claude', 'model': 'sonnet'}},
+                      'review': {'task': '审核前端', 'ai': {'provider': 'codex', 'model': None}},
+                      'check': {'task': '检查接口', 'ai': {'provider': 'codex', 'model': None}}}}
+
+    def crew(self):
+        crew = copy.deepcopy(self.CREW)
+        crew['id'] = local_planner.role_id(crew)
+        return crew
+
+    def outline(self, crew, review=None):
+        value = dispatched(GOOD, None)
+        value['roles'] = [crew]
+        value['modules'][0]['roles'] = {'write': crew['id'], 'review': crew['id'], 'extra': [crew['id']]}
+        value['modules'][0]['dispatch'] = {'write': SONNET_CODEX['write'], 'review': review or SONNET_CODEX['review'],
+                                           'extra': {crew['id']: CODEX}}
+        return value
+
+    def test_a_split_role_is_frozen_and_each_job_follows_its_own_ai(self):
+        crew = self.crew()
+        clean = validate(self.outline(crew))
+        self.assertEqual(clean['roles'][0]['parts']['review']['task'], '审核前端')
+        self.assertEqual(validate(clean), clean)
+        with self.assertRaises(OutlineError):   # the review is fixed to codex
+            validate(self.outline(crew, review={'provider': 'claude', 'model': 'opus'}))
+        plain = copy.deepcopy(FRONT)
+        self.assertEqual(local_planner.role_id({**plain, 'parts': {}}), local_planner.role_id(plain))
+        extras = local_work.module_extras(clean, 0)
+        self.assertEqual([(r['name'], j) for r, j in extras], [('前端小组', CODEX)])
+
+    def test_each_ai_is_told_its_own_part(self):
+        clean = validate(self.outline(self.crew()))
+        self.assertIn('你这一步负责：设计前端', local_work.write_prompt('x', clean, 0, []))
+        self.assertIn('你这一步负责：审核前端', local_work.review_prompt('x', clean, 0, '做好了'))
+        role = clean['roles'][0]
+        self.assertIn('你这一步负责：检查接口', local_work.check_prompt('x', clean, 0, role, '做好了'))
+        agents, candidates = local_planner.context(AGENTS, CANDIDATES)
+        prompt = local_planner.draft_prompt('x', tempfile.gettempdir(), agents, candidates, local_planner.offered_roles([role]))
+        self.assertIn('分工：写代码，负责设计前端，固定由 claude（模型 sonnet）来做', prompt)
+
+    def test_the_planning_ai_may_make_a_split_role(self):
+        agents, candidates = local_planner.context(AGENTS, CANDIDATES)
+        answer = dispatched(GOOD)
+        answer['new_roles'] = [{'key': 'n1', 'name': '前端小组', 'summary': '页面', 'prompt': '动效细腻。', 'parts': [
+            {'step': 'write', 'task': '设计前端', 'ai': SONNET_CODEX['write']},
+            {'step': 'review', 'task': '审核前端', 'ai': None}]}]
+        answer['modules'][0]['roles'] = {'write': 'new:n1', 'review': 'new:n1'}
+        parsed = local_planner.check_against(local_planner.parse_outline(wrapped(answer)), agents, candidates)
+        made = parsed['roles'][0]
+        self.assertEqual(made['steps'], ['write', 'review'])
+        self.assertEqual(made['parts']['write'], {'task': '设计前端', 'ai': SONNET_CODEX['write']})
+        self.assertEqual(made['id'], local_planner.role_id(made))
+        bad = copy.deepcopy(answer)
+        bad['new_roles'][0]['parts'].append({'step': 'write', 'task': '又一次', 'ai': None})
+        with self.assertRaises(OutlineError):
+            local_planner.parse_outline(wrapped(bad))
+
+
+class ScaleTests(unittest.TestCase):
+    """A big project: the planning AI says which signals it has and its areas; the app suggests designing each area in more detail,
+    and only when the user agrees, the AI that writes an area refines its modules' tech and parts."""
+    def big(self):
+        value = dispatched(GOOD)
+        folders = [m['folder'] for m in value['modules']]
+        value['scale'] = {'signals': ['db', 'ui'], 'areas': [{'name': '前端', 'folders': folders[:1]}, {'name': '后端', 'folders': folders[1:]}]}
+        return value, folders
+
+    def test_scale_is_kept_and_counted(self):
+        from super_agent.outline_plans import scale_advice
+        value, folders = self.big()
+        clean = validate(value)
+        self.assertEqual(clean['scale']['signals'], ['ui', 'db'])
+        self.assertEqual(scale_advice(clean), ['有界面', '有数据库'])
+        small = copy.deepcopy(value)
+        small['scale']['signals'] = ['ui']
+        self.assertEqual(scale_advice(validate(small)), [])
+        self.assertEqual(fingerprint(validate(dispatched(GOOD))), fingerprint(validate({**dispatched(GOOD), 'scale': {}})))
+        for bad in ({'signals': ['huge'], 'areas': []}, {'signals': [], 'areas': [{'name': 'x', 'folders': ['nope']}]},
+                    {'signals': [], 'areas': [{'name': 'x', 'folders': folders[:1]}, {'name': 'y', 'folders': folders[:1]}]}):
+            with self.assertRaises(OutlineError):
+                validate({**value, 'scale': bad})
+        wrong = copy.deepcopy(value)
+        wrong['scale'] = {'signals': ['ui'], 'areas': [{'name': 'x', 'folders': ['nope']}]}
+        self.assertNotIn('scale', local_planner.parse_outline(wrapped(wrong)))   # a wrong answer only loses the suggestion
+
+    def test_an_area_is_refined_by_its_writer_only_in_its_own_modules(self):
+        value, folders = self.big()
+        clean = validate(value)
+        prompt = local_planner.refine_prompt('x', clean, '后端')
+        self.assertIn('「后端」这部分的负责人', prompt)
+        self.assertIn('、'.join(folders[1:]), prompt)
+        answer = {'modules': [{'folder': f, 'tech': 'api(%s)' % f, 'parts': [{'name': 'P', 'what': 'w'}]} for f in folders[1:]]}
+        done = local_planner.apply_refine(clean, '后端', '<<<OUTLINE_JSON\n%s\nOUTLINE_JSON>>>' % json.dumps(answer))
+        self.assertEqual(done['scale']['refined'], ['后端'])
+        self.assertEqual([m['tech'] for m in done['modules'][1:]], ['api(%s)' % f for f in folders[1:]])
+        self.assertEqual(done['modules'][0]['tech'], clean['modules'][0]['tech'])
+        with self.assertRaises(OutlineError):   # already refined
+            local_planner.refine_prompt('x', done, '后端')
+        outside = {'modules': [{'folder': folders[0], 'tech': 't', 'parts': []}]}
+        with self.assertRaises(OutlineError):
+            local_planner.apply_refine(clean, '后端', '<<<OUTLINE_JSON\n%s\nOUTLINE_JSON>>>' % json.dumps(outside))

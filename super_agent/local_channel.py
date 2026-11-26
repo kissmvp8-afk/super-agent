@@ -13,6 +13,7 @@ Source(TENANT, APP_ID, <project key>, <OS user>), so each project folder is its 
 """
 import getpass
 import hashlib
+import json
 import os
 from pathlib import Path
 import stat
@@ -24,6 +25,7 @@ from .command_inbox import CommandError, CommandInbox, Source, VerifiedIntent
 TENANT = 'local'
 APP_ID = 'super-agent-desktop'
 MAX_TEXT = 20000
+MAX_SUGGESTIONS = 5
 INBOX_NAME = 'command-inbox.sqlite'
 CONTROL_NAME = 'control'
 
@@ -65,8 +67,14 @@ class LocalVerifier:
         self._issued = {}
         self._lock = threading.Lock()
 
-    def issue(self, source, text):
-        envelope = LocalEnvelope(source, 'local-' + uuid4().hex, text)
+    def issue(self, source, text, *, suggestion=None):
+        if suggestion is None:
+            message_id = 'local-' + uuid4().hex
+        else:
+            # The same card and position can be retried after a lost reply or an app restart.
+            identity = json.dumps([source.conversation_id, source.actor_id, *suggestion])
+            message_id = 'local-suggestion-' + hashlib.sha256(identity.encode('ascii')).hexdigest()
+        envelope = LocalEnvelope(source, message_id, text)
         with self._lock:
             self._issued[id(envelope)] = envelope
         return envelope
@@ -91,6 +99,11 @@ PLAIN_STATES = {
 }
 
 
+def _request_item(row):
+    return {'id': row['command_id'], 'text': row['text'], 'state': row['state'],
+            'plain': PLAIN_STATES.get(row['state'], row['state'])}
+
+
 class LocalChannel:
     def __init__(self, data_dir):
         self.data_dir = Path(data_dir)
@@ -98,6 +111,11 @@ class LocalChannel:
             raise LocalChannelError('数据目录必须是绝对路径')
         if self.data_dir.is_symlink():
             raise LocalChannelError('数据目录不能是链接')
+        # The folders above it are resolved once, here, from the app's own setting: on macOS /tmp, /var and the default TMPDIR
+        # (/var/folders/...) are symlinks to /private/..., and the locks (super_agent/stable_lock.py) refuse a symlink at any level.
+        # (POSIX only: the locks are POSIX locks, and on Windows realpath would only expand short names like RUNNER~1.)
+        if os.name == 'posix':
+            self.data_dir = Path(os.path.realpath(self.data_dir.parent)) / self.data_dir.name
         self.data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         if os.name == 'posix':
             info = self.data_dir.stat()
@@ -116,22 +134,45 @@ class LocalChannel:
 
     def submit(self, folder, text):
         """Record one request as pending. Returns {id, text, state, plain}."""
-        if type(text) is not str or not text.strip():
-            raise LocalChannelError('请先写下你想做什么')
-        if len(text) > MAX_TEXT:
-            raise LocalChannelError('内容太长了（最多 %d 个字），请分几次发' % MAX_TEXT)
+        return self._record(folder, [(None, text)])[0]
+
+    def submit_suggestions(self, folder, message_id, suggestions):
+        """Record the selected positions on one coordinator card, with stable request IDs for retries."""
+        if type(message_id) is not str or not message_id.strip() or len(message_id) > 120:
+            raise LocalChannelError('找不到这组建议任务')
+        if type(suggestions) is not list or not 1 <= len(suggestions) <= MAX_SUGGESTIONS:
+            raise LocalChannelError('请选择这组建议中的任务')
+        entries = []
+        indices = set()
+        for suggestion in suggestions:
+            index = suggestion.get('index') if type(suggestion) is dict else None
+            if type(index) is not int or not 0 <= index < MAX_SUGGESTIONS or index in indices:
+                raise LocalChannelError('建议任务的选择有误')
+            indices.add(index)
+            entries.append(((message_id, index), suggestion.get('text')))
+        return self._record(folder, entries)
+
+    def _record(self, folder, entries):
+        for _, text in entries:
+            if type(text) is not str or not text.strip():
+                raise LocalChannelError('请先写下你想做什么')
+            if len(text) > MAX_TEXT:
+                raise LocalChannelError('内容太长了（最多 %d 个字），请分几次发' % MAX_TEXT)
         source = self.source(folder)
-        envelope = self.verifier.issue(source, text)
         inbox = self._inbox(source)
+        envelopes = [self.verifier.issue(source, text, suggestion=key) for key, text in entries]
         try:
-            intent = inbox.receive(envelope)
-            state = inbox.state(intent.command_id)
+            result = []
+            for intent in inbox.receive_batch(envelopes):
+                state = inbox.state(intent.command_id)
+                result.append({'id': intent.command_id, 'text': intent.text, 'state': state, 'plain': PLAIN_STATES[state]})
+            return result
         except CommandError:
             raise LocalChannelError('这条需求没能记下来，请再试一次') from None
         finally:
-            self.verifier.withdraw(envelope)
+            for envelope in envelopes:
+                self.verifier.withdraw(envelope)
             inbox.close()
-        return {'id': intent.command_id, 'text': intent.text, 'state': state, 'plain': PLAIN_STATES[state]}
 
     def requests(self, folder, limit=100):
         """The requests of this project, oldest first: [{id, text, state, plain}]. Read only."""
@@ -146,16 +187,24 @@ class LocalChannel:
                 (source.tenant_id, source.app_id, source.conversation_id, source.actor_id, int(limit))).fetchall()
         finally:
             inbox.close()
-        return [{'id': r['command_id'], 'text': r['text'], 'state': r['state'], 'plain': PLAIN_STATES.get(r['state'], r['state'])}
-                for r in reversed(rows)]
+        return [_request_item(row) for row in reversed(rows)]
 
     def request(self, folder, request_id):
         """One request of this project, or LocalChannelError (a request of another project is not found)."""
         if type(request_id) is not str or not request_id or len(request_id) > 256:
             raise LocalChannelError('找不到这条需求')
-        for item in self.requests(folder, limit=10000):
-            if item['id'] == request_id:
-                return item
+        source = self.source(folder)
+        if self.inbox_path.exists():
+            inbox = self._inbox(source)
+            try:
+                row = inbox.db.execute(
+                    'SELECT command_id, text, state FROM command_intents WHERE command_id=? AND tenant_id=? AND app_id=? '
+                    'AND conversation_id=? AND actor_id=?',
+                    (request_id, source.tenant_id, source.app_id, source.conversation_id, source.actor_id)).fetchone()
+                if row is not None:
+                    return _request_item(row)
+            finally:
+                inbox.close()
         raise LocalChannelError('找不到这条需求')
 
     def status(self):

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- the same warm paper as the phone page (desktop/src/mobile/style.css), so nothing flashes white while it loads -->
+    <style name="Shell" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/paper</item>
+        <item name="android:colorBackground">@color/paper</item>
+        <item name="android:statusBarColor">@color/paper</item>
+        <item name="android:navigationBarColor">@color/paper</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:colorAccent">@color/clay</item>
+    </style>
+    <color name="paper">#f7f5f0</color>
+    <color name="clay">#b5583a</color>
+    <color name="icon_bg">#f4f0e8</color>
+</resources>

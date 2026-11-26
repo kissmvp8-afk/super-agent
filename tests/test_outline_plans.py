@@ -100,6 +100,12 @@ class LedgerTests(unittest.TestCase):
                                  provider='codex')
         summary = self.ledger.summary('r1')
         self.assertEqual((summary['versions'], summary['critique']['provider'], summary['approval']), (2, 'codex', None))
+        # Several AIs can give a second opinion on the same version: each one's latest is kept, in the order they arrived.
+        self.ledger.add_critique('r1', 2, {'suggestions': []}, provider='antigravity')
+        self.ledger.add_critique('r1', 2, {'suggestions': [{'about': '模块 1', 'problem': '没写导出', 'suggestion': '加导出'}]},
+                                 provider='codex')
+        self.assertEqual([(c['provider'], len(c['suggestions'])) for c in self.ledger.summary('r1')['critiques']],
+                         [('antigravity', 0), ('codex', 1)])
         with self.assertRaises(OutlineError):   # an older version, or a wrong fingerprint, is never approved
             self.ledger.approve('r1', 1, first['digest'])
         with self.assertRaises(OutlineError):
@@ -121,7 +127,7 @@ class LedgerTests(unittest.TestCase):
     def test_requests_are_separate(self):
         self.ledger.add_version('a', GOOD, author='ai', provider='claude')
         self.assertIsNone(self.ledger.version('b'))
-        self.assertEqual(self.ledger.summary('b'), {'latest': None, 'versions': 0, 'approval': None, 'critique': None})
+        self.assertEqual(self.ledger.summary('b'), {'latest': None, 'versions': 0, 'approval': None, 'critique': None, 'critiques': []})
 
 
 class PlannerTests(unittest.TestCase):
@@ -151,6 +157,17 @@ class PlannerTests(unittest.TestCase):
         self.assertIn('- codex（ChatGPT（Codex））：模型 null = 默认模型。', prompt)
         self.assertIn('- m-0123456789abcdef「记账表格」（公共模块库，source=public）：一张能增删改的记账表', prompt)
         self.assertIn('没有找到可以复用的现成模块', local_planner.draft_prompt('x', str(empty), AGENTS, []))
+        self.assertNotIn('以往项目里的偏好', prompt)
+
+    def test_preferences_from_earlier_projects_go_below_the_request(self):
+        prompt = local_planner.draft_prompt('做一个记账小工具', str(self.folder), AGENTS, CANDIDATES, preferences=['配色：蓝色系', '常用技术：React'])
+        self.assertIn('用户以往项目里的偏好', prompt)
+        self.assertIn('- 配色：蓝色系\n- 常用技术：React', prompt)
+        self.assertLess(prompt.index('做一个记账小工具'), prompt.index('以往项目里的偏好'))
+        with self.assertRaises(OutlineError):
+            local_planner.draft_prompt('x', str(self.folder), AGENTS, [], preferences=['x'] * 13)
+        with self.assertRaises(OutlineError):
+            local_planner.draft_prompt('x', str(self.folder), AGENTS, [], preferences='配色：蓝')
 
     def test_revise_and_critique_prompts_carry_the_current_outline(self):
         edited = copy.deepcopy(GOOD)
@@ -223,6 +240,18 @@ class TwoLayerTests(unittest.TestCase):
         for outline in refused:
             with self.assertRaises(OutlineError):
                 local_planner.check_against(outline, agents, candidates)
+
+    def test_with_more_than_one_ai_another_one_checks(self):
+        # the planning AI must not hand both writing and checking of a module to one AI (often itself) when others are connected
+        agents, candidates = local_planner.context(AGENTS, CANDIDATES)
+        same = {'write': SONNET_CODEX['write'], 'review': SONNET_CODEX['write']}
+        with self.assertRaisesRegex(OutlineError, '同一家既写又检查模块 2'):
+            local_planner.check_against(validate(dispatched(GOOD, [SONNET_CODEX, same])), agents, candidates)
+        only, _ = local_planner.context([a for a in AGENTS if a['id'] == SONNET_CODEX['write']['provider']], CANDIDATES)
+        local_planner.check_against(validate(dispatched(GOOD, [same, same])), only, candidates)   # one AI: it does both
+        prompt = local_planner.draft_prompt('记账', '/nonexistent', agents, candidates)
+        self.assertIn('review 必须用和 write 不同的一家', prompt)
+        self.assertIn('不要因为\n   你自己是哪一家就都派给它', prompt)
 
     def test_each_module_gets_its_own_folder(self):
         good = dispatched(GOOD)

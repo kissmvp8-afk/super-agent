@@ -1,0 +1,246 @@
+'use strict';
+// 零 Token 确定性前置门禁 (2026-11-25): runs right after a write step finishes and BEFORE spending quota on the checking AI.
+// Inspired by Sculptor Vet, Claude Code lifecycle hooks, and OpenAI Codex verifiable evidence:
+//   1. Conflict-marker & empty-code scan on files this step touched;
+//   2. Fast syntax checks: JSON.parse (.json), `node --check` (.js/.mjs/.cjs), `python3 -m py_compile` (.py);
+//   3. Bounded auto-test run when the project defines a real test script (package.json scripts.test or Python unittest);
+//   4. Optional web runtime smoke check (console errors / blank page) passed in via `webCheck`.
+// Never modifies project files, never invokes a shell with user text, and never throws out of `run()` — returns a structured verdict:
+//   { ok, problems: [plain Chinese], evidence: [short verifiable lines], summary: string, preview: object | null }.
+
+const { execFile } = require('node:child_process');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const { safeRelative } = require('./workspace');
+
+const CONFLICT_RE = /^(?:<{7}(?: .+)?|={7}|>{7}(?: .+)?)$/m;
+const CODE_EXT = /\.(?:js|mjs|cjs|ts|tsx|jsx|py|html?|css|json)$/i;
+const JS_EXT = /\.(?:js|mjs|cjs)$/i;
+const MAX_SCAN_BYTES = 2 * 1024 * 1024;
+const DEFAULT_TEST_TIMEOUT_MS = 30 * 1000;
+const SYNTAX_TIMEOUT_MS = 10 * 1000;
+const NO_TEST_PLACEHOLDER = /no test specified/i;
+
+function runCmd(file, args, { cwd, env, timeout }) {
+  return new Promise(resolve => {
+    execFile(file, args, { cwd, env, timeout, windowsHide: true, maxBuffer: 2 * 1024 * 1024 }, (error, stdout, stderr) => {
+      resolve({
+        ok: !error,
+        code: error ? (typeof error.code === 'number' ? error.code : 1) : 0,
+        timedOut: Boolean(error && error.killed),
+        missing: Boolean(error && error.code === 'ENOENT'),
+        stdout: String(stdout || ''),
+        stderr: String(stderr || ''),
+      });
+    });
+  });
+}
+
+function shortError(text, limit = 260) {
+  const clean = String(text || '').replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '').trim();
+  if (!clean) return '';
+  const lines = clean.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  const picked = lines.slice(0, 4).join(' | ');
+  return picked.length > limit ? picked.slice(0, limit) + '…' : picked;
+}
+
+function readJsonSafe(file) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
+}
+
+// Resolve a safe relative path inside `cwd`, refusing symlinks and escapes.
+function resolveInside(cwd, rel) {
+  const parts = safeRelative(rel);
+  if (!parts) return null;
+  let cur = cwd;
+  for (const part of parts) {
+    cur = path.join(cur, part);
+    try {
+      const st = fs.lstatSync(cur);
+      if (st.isSymbolicLink()) return null;
+    } catch {
+      return null;
+    }
+  }
+  try { return fs.lstatSync(cur).isFile() ? cur : null; } catch { return null; }
+}
+
+function normalizePython(python, platform = process.platform) {
+  if (python && typeof python === 'object' && typeof python.command === 'string') {
+    return { file: python.command, pre: Array.isArray(python.args) ? python.args : [] };
+  }
+  if (typeof python === 'string' && python) return { file: python, pre: [] };
+  return { file: platform === 'win32' ? 'py' : 'python3', pre: platform === 'win32' ? ['-3'] : [] };
+}
+
+// Detect whether the folder has a real automated test command we can run safely (constant args only).
+function detectTestRunner(cwd, { platform = process.platform, python = null } = {}) {
+  const pkg = readJsonSafe(path.join(cwd, 'package.json'));
+  const script = pkg && pkg.scripts && typeof pkg.scripts.test === 'string' ? pkg.scripts.test.trim() : '';
+  if (script && !NO_TEST_PLACEHOLDER.test(script)) {
+    const hasDeps = !pkg.dependencies && !pkg.devDependencies ? true : fs.existsSync(path.join(cwd, 'node_modules'));
+    if (hasDeps) return { kind: 'npm', file: platform === 'win32' ? 'npm.cmd' : 'npm', args: ['test', '--silent'], label: 'npm test' };
+  }
+  const hasPyTests = fs.existsSync(path.join(cwd, 'tests')) && (() => {
+    try { return fs.readdirSync(path.join(cwd, 'tests')).some(f => /^test_.*\.py$/i.test(f)); } catch { return false; }
+  })();
+  const rootPyTests = (() => {
+    try { return fs.readdirSync(cwd).some(f => /^test_.*\.py$/i.test(f)); } catch { return false; }
+  })();
+  if (hasPyTests || rootPyTests) {
+    const py = normalizePython(python, platform);
+    return { kind: 'python', file: py.file, args: [...py.pre, '-m', 'unittest', 'discover', '-q'], label: 'python unittest' };
+  }
+  return null;
+}
+
+async function run({ cwd, files = [], env = process.env, platform = process.platform, node = process.execPath, python = null,
+  runTests = true, testTimeout = DEFAULT_TEST_TIMEOUT_MS, webCheck = null, gatesFrom = null } = {}) {
+  const problems = [];
+  const evidence = [];
+  let preview = null;
+  let checkedFiles = 0;
+
+  if (!cwd || !fs.existsSync(cwd)) return { ok: true, problems, evidence, summary: '', preview: null };
+
+  const uniqueFiles = [...new Set(Array.isArray(files) ? files : [])].slice(0, 200);
+  const pyFiles = [];
+
+  for (const rel of uniqueFiles) {
+    const full = resolveInside(cwd, rel);
+    if (!full) continue;
+    const stat = fs.lstatSync(full);
+    if (stat.size === 0 && CODE_EXT.test(rel)) {
+      problems.push('文件 ' + rel + ' 是空的，像是没写完，请补全后再提交');
+      continue;
+    }
+    if (stat.size > MAX_SCAN_BYTES) continue;
+    let buf;
+    try { buf = fs.readFileSync(full); } catch { continue; }
+    if (buf.includes(0)) continue;   // binary file
+    const text = buf.toString('utf8');
+    if (CONFLICT_RE.test(text)) {
+      problems.push('文件 ' + rel + ' 里还留着合并冲突标记（<<<<<<< / ======= / >>>>>>>），请清理并保留正确内容');
+      continue;
+    }
+    if (/\.json$/i.test(rel)) {
+      checkedFiles += 1;
+      try { JSON.parse(text); } catch (error) {
+        problems.push('JSON 文件 ' + rel + ' 格式有语法错误：' + shortError(error.message, 160));
+      }
+    } else if (JS_EXT.test(rel)) {
+      checkedFiles += 1;
+      // In the app, process.execPath is the app itself: without ELECTRON_RUN_AS_NODE it would start another copy of the app
+      // instead of checking the file (plain Node ignores the variable).
+      const r = await runCmd(node, ['--check', full], { cwd, env: { ...env, ELECTRON_RUN_AS_NODE: '1' }, timeout: SYNTAX_TIMEOUT_MS });
+      if (!r.ok && !r.missing) {
+        problems.push('脚本 ' + rel + ' 有语法错误：' + shortError(r.stderr || r.stdout));
+      }
+    } else if (/\.py$/i.test(rel)) {
+      checkedFiles += 1;
+      pyFiles.push(rel);
+    }
+  }
+
+  if (pyFiles.length) {
+    const py = normalizePython(python, platform);
+    for (const rel of pyFiles.slice(0, 40)) {
+      const full = resolveInside(cwd, rel);
+      if (!full) continue;
+      const r = await runCmd(py.file, [...py.pre, '-m', 'py_compile', full], { cwd, env, timeout: SYNTAX_TIMEOUT_MS });
+      if (r.missing) break;
+      if (!r.ok) problems.push('Python 文件 ' + rel + ' 有语法错误：' + shortError(r.stderr || r.stdout));
+    }
+  }
+
+  // Project-level declared hard gates (.super-agent/gates.json): strictly whitelisted patterns, required files & npm scripts.
+  // They are read from the user's own project folder, never from the work copy: the AI being checked must not write its own gates
+  // (and the work copy does not carry .super-agent/ at all).
+  const { readProjectGates, globMatch } = require('./context-rules');
+  const projectGates = readProjectGates(gatesFrom || cwd);
+  const reportGate = (sev, msg) => {
+    if (sev === 'warn') evidence.push('软提示：' + msg);
+    else problems.push('项目硬门禁拦截：' + msg);
+  };
+  for (const rf of projectGates.requireFiles) {
+    if (!resolveInside(cwd, rf.path)) reportGate(rf.severity, rf.message);
+  }
+  if (projectGates.forbidPatterns.length) {
+    for (const rel of uniqueFiles) {
+      const full = resolveInside(cwd, rel);
+      if (!full) continue;
+      let text = '';
+      try {
+        const st = fs.lstatSync(full);
+        if (!st.isFile() || st.size > MAX_SCAN_BYTES) continue;
+        const buf = fs.readFileSync(full);
+        if (buf.includes(0)) continue;
+        text = buf.toString('utf8');
+      } catch { continue; }
+      for (const fp of projectGates.forbidPatterns) {
+        if (fp.glob && !globMatch(fp.glob, rel)) continue;
+        try {
+          if (new RegExp(fp.pattern).test(text)) reportGate(fp.severity, rel + ' — ' + fp.message);
+        } catch { /* invalid regex already filtered */ }
+      }
+    }
+  }
+
+  if (checkedFiles > 0 && problems.length === 0) {
+    evidence.push('基础语法和冲突检查通过（检查了 ' + checkedFiles + ' 个代码/配置文件）');
+  }
+
+  // Only run automated tests & whitelisted npm gate scripts when syntax and static gates are clean.
+  if (runTests && problems.length === 0) {
+    const runner = detectTestRunner(cwd, { platform, python });
+    if (runner) {
+      const r = await runCmd(runner.file, runner.args, { cwd, env: { ...env, CI: '1', FORCE_COLOR: '0' }, timeout: testTimeout });
+      if (r.missing) {
+        // environment doesn't have the runner binary: skip quietly
+      } else if (r.timedOut) {
+        problems.push('自动测试（' + runner.label + '）运行超时（超过 ' + Math.round(testTimeout / 1000) + ' 秒），请检查是否有死循环或未关闭的服务');
+      } else if (!r.ok) {
+        problems.push('自动测试（' + runner.label + '）没有通过：' + shortError(r.stderr || r.stdout, 320));
+      } else {
+        evidence.push('自动测试（' + runner.label + '）运行通过');
+      }
+    }
+    if (projectGates.npmScripts.length && problems.length === 0) {
+      const pkg = readJsonSafe(path.join(cwd, 'package.json'));
+      const npmBin = platform === 'win32' ? 'npm.cmd' : 'npm';
+      for (const g of projectGates.npmScripts) {
+        if (!pkg || !pkg.scripts || typeof pkg.scripts[g.script] !== 'string') continue;
+        const r = await runCmd(npmBin, ['run', g.script, '--silent'], { cwd, env: { ...env, CI: '1', FORCE_COLOR: '0' }, timeout: testTimeout });
+        if (r.missing) break;
+        if (r.timedOut) reportGate(g.severity, g.label + ' 运行超时');
+        else if (!r.ok) reportGate(g.severity, g.label + ' 失败：' + shortError(r.stderr || r.stdout, 260));
+        else evidence.push('项目硬门禁（' + g.label + '）通过');
+      }
+    }
+  }
+
+  // Optional headless web smoke check & screenshot capture (preview.js).
+  if (typeof webCheck === 'function' && problems.length === 0) {
+    try {
+      preview = await webCheck(cwd, uniqueFiles);
+      if (preview && preview.captured) {
+        if (preview.errors && preview.errors.length) {
+          problems.push('自动打开网页试跑时出现报错：' + preview.errors.slice(0, 3).join('；'));
+        } else if (preview.blank) {
+          evidence.push('网页已自动离屏打开试跑（无控制台报错，目前页面没有可见文字或元素，截图已保存）');
+        } else {
+          evidence.push('网页已自动离屏打开试跑，无控制台报错，已自动保存电脑与手机截图');
+        }
+      }
+    } catch {
+      // preview failure is non-fatal when no browser runtime exists
+    }
+  }
+
+  const ok = problems.length === 0;
+  const summary = ok ? evidence.join('；') : problems.join('\n');
+  return { ok, problems: problems.slice(0, 8), evidence, summary, preview };
+}
+
+module.exports = { run, detectTestRunner, CONFLICT_RE, shortError };

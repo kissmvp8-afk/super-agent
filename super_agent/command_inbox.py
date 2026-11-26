@@ -95,6 +95,9 @@ class CommandInbox:
           message_id TEXT NOT NULL, text TEXT NOT NULL,
           state TEXT NOT NULL CHECK(state IN ('pending','claimed','accepted','uncertain')),
           UNIQUE(tenant_id, app_id, message_id))''')
+        # Within one conversation SQLite can walk this index backwards by rowid for the latest requests.
+        self.db.execute('''CREATE INDEX IF NOT EXISTS command_intents_by_source
+                           ON command_intents(tenant_id, app_id, conversation_id, actor_id)''')
         # Delivery ledger for the hand-off to the first module (docs/delivery-outbox.md). Additive: code
         # that does not know it ignores it. 'prepared' = claimed here, outcome in the module unknown;
         # 'delivered' = the module accepted and this inbox says accepted; 'conflict' = the module refused.
@@ -110,6 +113,15 @@ class CommandInbox:
         self.db.close()
 
     def receive(self, envelope):
+        with self.db:
+            return self._receive(envelope)
+
+    def receive_batch(self, envelopes):
+        """Record the entire selection in one transaction. A replay returns the original intents in selection order."""
+        with self.db:
+            return [self._receive(envelope) for envelope in envelopes]
+
+    def _receive(self, envelope):
         try:
             event = self.verifier.verify(envelope)
         except Exception:
@@ -127,14 +139,13 @@ class CommandInbox:
         _utf8(event.message_id)
         _utf8(event.text)
         s = event.source
-        with self.db:
-            self.db.execute('INSERT OR IGNORE INTO command_intents VALUES (?,?,?,?,?,?,?,?)',
-                            (uuid4().hex, s.tenant_id, s.app_id, s.conversation_id,
-                             s.actor_id, event.message_id, event.text, 'pending'))
-            row = self.db.execute('SELECT * FROM command_intents WHERE tenant_id=? AND app_id=? AND message_id=?',
-                                  (s.tenant_id, s.app_id, event.message_id)).fetchone()
-            if (row['conversation_id'], row['actor_id'], row['text']) != (s.conversation_id, s.actor_id, event.text):
-                raise CommandError('platform identity reused with changed content or source')
+        self.db.execute('INSERT OR IGNORE INTO command_intents VALUES (?,?,?,?,?,?,?,?)',
+                        (uuid4().hex, s.tenant_id, s.app_id, s.conversation_id,
+                         s.actor_id, event.message_id, event.text, 'pending'))
+        row = self.db.execute('SELECT * FROM command_intents WHERE tenant_id=? AND app_id=? AND message_id=?',
+                              (s.tenant_id, s.app_id, event.message_id)).fetchone()
+        if (row['conversation_id'], row['actor_id'], row['text']) != (s.conversation_id, s.actor_id, event.text):
+            raise CommandError('platform identity reused with changed content or source')
         return self._intent(row)
 
     @staticmethod

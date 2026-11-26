@@ -5,30 +5,61 @@
   const api = window.superAgent;
   const $ = id => document.getElementById(id);
   const ui = {
-    welcome: $('welcome'), chat: $('chat'), project: $('project-button'), choose: $('choose-project'),
+    home: $('home'), homeHero: $('home-hero'), homeNudge: $('home-nudge'), chat: $('chat'), pageTitle: $('page-title'), navHome: $('nav-home'),
+    handsWrap: $('hands-wrap'),
     helpersButton: $('helpers-button'), dots: $('helpers-dots'), helpers: $('helpers'), helpersClose: $('helpers-close'),
     connectHint: $('connect-hint'), connectNow: $('connect-now'), note: $('status-note'), messages: $('messages'), empty: $('empty'),
-    composer: $('composer'), input: $('input'), send: $('send'), error: $('error'),
+    composer: $('composer'), rings: $('quota-rings'), input: $('input'), send: $('send'), error: $('error'),
     choices: $('provider-choices'), saveChoices: $('providers-save'), summary: $('choices-summary'), summaryText: $('choices-text'),
     editChoices: $('choices-edit'), editor: $('choices-editor'), connectStep: $('connect-step'), rolesStep: $('roles-step'),
-    npmMissing: $('npm-missing'), list: $('helper-list'), roleList: $('role-list'),
-    box: $('terminal-box'), tip: $('terminal-tip'), screen: $('terminal'), done: $('terminal-done'), closeTerminal: $('terminal-close'),
+    npmMissing: $('npm-missing'), updateAll: $('update-all'), list: $('helper-list'), roleList: $('role-list'),
+    box: $('terminal-box'), tip: $('terminal-tip'), progress: $('terminal-progress'), bar: $('terminal-bar'), screen: $('terminal'), done: $('terminal-done'), closeTerminal: $('terminal-close'),
     outline: $('outline'), outlineBack: $('outline-back'), outlineMeta: $('outline-meta'), outlineRequest: $('outline-request'),
     outlineEmpty: $('outline-empty'), outlineEmptyText: $('outline-empty-text'), outlineStart: $('outline-start'),
     outlineRunning: $('outline-running'), outlineRunningText: $('outline-running-text'), outlineLog: $('outline-log'),
     outlineLogToggle: $('outline-log-toggle'), outlineCancel: $('outline-cancel'), outlineError: $('outline-error'),
     outlineBody: $('outline-body'), outlineApproved: $('outline-approved'), outlineBar: $('outline-bar'), outlineNote: $('outline-note'),
+    criticPicker: $('critic-picker'), criticChange: $('critic-change'),
     outlineCritique: $('outline-critique'), outlineRevise: $('outline-revise'), outlineApprove: $('outline-approve'),
     working: $('working-chip'),
     work: $('work'), workClosing: $('work-closing'), workStatus: $('work-status'), workLog: $('work-log'), tree: $('tree'),
     detail: $('module-detail'), outlineToggle: $('outline-toggle'),
     techBox: $('tech-box'), techToggle: $('tech-toggle'), techBody: $('tech-body'),
-    planRole: $('plan-role'), planRoleSelect: $('plan-role-select'), customStep: $('custom-roles-step'),
-    customList: $('custom-role-list'), customForm: $('custom-role-form'), customNew: $('custom-role-new'),
-    customImport: $('custom-role-import'), customError: $('custom-role-error'), customPublic: $('custom-role-public'),
+    teamCard: $('team-card'), workTeam: $('work-team'), habitChat: $('habit-chat'), habitWork: $('habit-work'), teamRules: $('team-rules'),
+    customStarters: $('custom-role-starters'), starterRoles: $('starter-roles'), customStep: $('custom-roles-step'), teamFlow: $('team-flow'), roleDetail: $('role-detail'), customActions: $('custom-role-actions'),
+    customForm: $('custom-role-form'), customNew: $('custom-role-new'), customError: $('custom-role-error'), customPublic: $('custom-role-public'),
     publicRoles: $('public-roles'), teamImport: $('team-import'), teamBox: $('team-box'),
+    projectsChoose: $('projects-choose'), projectsList: $('projects-list'), projectsEmpty: $('projects-empty'), projectsError: $('projects-error'),
+    projectsSearch: $('projects-search'),
+    sideLeft: $('side-left'), leftToggle: $('left-toggle'), leftClose: $('left-close'), decisions: $('decisions'), officeSlot: $('office-slot'),
+    permitsButton: $('permits-button'), permits: $('permits'), permitsClose: $('permits-close'), permitsError: $('permits-error'),
+    permitsBody: $('permits-body'),
+    delivery: $('delivery'), memoryLine: $('memory-line'),
+    composerRefs: $('composer-refs'), refPicker: $('ref-picker'), refAdd: $('ref-add'),
+    outlineRefs: $('outline-refs'), outlineFast: $('outline-fast'),
+    shotModal: $('shot-modal'), shotTitle: $('shot-title'), shotImg: $('shot-img'), shotClose: $('shot-close'),
+    phoneButton: $('phone-button'), phone: $('phone'), phoneClose: $('phone-close'), phoneQr: $('phone-qr'), phoneQrNote: $('phone-qr-note'),
+    phoneRemote: $('phone-remote'), phoneRemoteNote: $('phone-remote-note'), phoneRemoteGo: $('phone-remote-go'),
+    phoneQrAgain: $('phone-qr-again'), phoneError: $('phone-error'), phoneList: $('phone-list'), phoneNone: $('phone-none'),
+    projectOverview: $('project-overview'), projectHub: $('project-hub'),
+    attentionButton: $('attention-button'), attentionPop: $('attention-pop'), attentionSub: $('attention-sub'), attentionList: $('attention-list'),
+    autopilotButton: $('autopilot-button'), handsMenu: $('hands-menu'), handsLabel: $('hands-label'),
+    paletteButton: $('palette-button'), palette: $('palette'), paletteInput: $('palette-input'), paletteClose: $('palette-close'), paletteList: $('palette-list'),
+    toast: $('toast'),
   };
-  let state = { project: null, providers: [], roles: [], recommendation: {}, keychain: false, customRoles: [], planRole: null };
+  // The projects panel on the left can be folded away (remembered on this computer). The progress tree that was on the right is now
+  // the office building on the request's page (building.js).
+  const remembered = (key, fallback) => { try { const v = localStorage.getItem(key); return v === null ? fallback : v === '1'; } catch { return fallback; } };
+  const remember = (key, yes) => { try { localStorage.setItem(key, yes ? '1' : '0'); } catch { /* only a convenience */ } };
+  const rememberedText = (key, fallback) => { try { const v = localStorage.getItem(key); return v === null ? fallback : v; } catch { return fallback; } };
+  const rememberText = (key, value) => { try { localStorage.setItem(key, value); } catch { /* only a convenience */ } };
+  let leftOpen = remembered('side.left', true);
+  // Second opinions: which AIs to ask (several at once), and the suggestions the user adopted (sent with the next revision).
+  let pickingCritics = false;
+  let criticChoice = null;   // Set of AI ids, or null for "the suggested one"
+  const adopted = new Map(); // 'version|provider|index' -> the suggestion's words
+  let adoptedVersion = null;
+  let state = { project: null, autopilot: false, handsOff: 'watch', providers: [], roles: [], recommendation: {}, keychain: false, customRoles: [], planRole: null, starters: [], rules: [], habit: null };
   let roleDraft = null;      // the role being written or changed in ④: {draft, replaces}
   const roleShares = new Map();   // role id -> {busy} | {preview} | {error} | {url}: sharing a role
   let publicRoles = null;    // the roles other people shared (public library), when the user asked to see them
@@ -39,7 +70,10 @@
   let current = null;        // the request whose outline is open
   let outlineState = null;   // what the app last said about it
   let editingCard = null;    // which outline card is being edited: 'goal', a module index, or 'new'
-  let workState = null;      // the work on the open request (after its outline is approved)
+  let workState = null;
+  let applyNote = '';        // after putting the work in the project folder: whether a learned habit let it through, or a habit was just learned
+  const PERMIT_LEARN_AFTER = 3;      // the work on the open request (after its outline is approved)
+  const reviewDrafts = new Map();   // reasons typed for several pending criteria of one version, kept across redraws until sent
   let selected = null;       // the module whose details are shown under the tree
   let userChose = false;     // the user clicked a module: stop following the work
   let showFullOutline = false;
@@ -47,23 +81,129 @@
   let agentList = [];        // the AIs the user has connected, with their models (for labels and for changing who does a module)
   let editingWho = null;     // the module whose "由谁来做" is being changed
   let showTech = false;
-  let expandAll = false;     // module cards are folded by default; the user opens one, or all
-  const expanded = new Set();
+  let boardPick = null;        // the module open under the whiteboard (one at a time), or null
+  let showAllOpinions = false;   // the other AIs' suggestions: the first few, or all
   const shares = new Map();  // module index -> the desensitized preview being reviewed, or the result of sharing
+  // Where the person is (2026-11-26): the first page (a conversation with the project assistant) or a project. The app opens on
+  // the first page; going into a project, or to one of its requests, leaves it.
+  let atHome = true;
+  // "帮我解决": retries the app arranged for later (a used-up quota), by what they retry: key -> {timer, at}.
+  const laters = new Map();
+
+  // Workbench comfort & smoothness state: cached projects, filter/search, draft preservation, streaming log buffers, toast, theme.
+  let projectsCache = [];
+  let projectsLoaded = false;
+  let projectsSig = '';
+  let messagesSig = '';
+  let projectQuery = '';
+  const SEARCH_FROM = 6;     // more projects than this: the projects panel shows its search box
+  const retryDrafts = new Map();   // 'req|mod' -> { note, handoff }
+  const talkDraft = { to: 'all', text: '', reply: null };
+  let workLogBuffer = '';
+  let outlineLogBuffer = '';
+  let workLogRaf = 0;
+  let outlineLogRaf = 0;
+  const autopilotNotice = new Map();   // request id -> plain summary of what autopilot auto-polished
+  let toastTimer = null;
 
   const show = (el, yes) => { el.hidden = !yes; };
+  // Pages, side panels, drawers and the code view arrive and leave by themselves: motion.css gives each a way in and a way out
+  // (CSS transitions on [hidden], so showing it again halfway through simply turns it round). Kept as a name for the places
+  // that mean "this one moves".
+  const glide = (node, yes) => { node.hidden = !yes; };
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
   const plainError = error => String(error && error.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
   const chosen = () => state.providers.filter(p => p.chosen);
   const nameOf = id => (state.providers.find(p => p.id === id) || {}).name || '';
+  const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const afterMotion = (node, ms = 360) => reducedMotion() ? Promise.resolve() : new Promise(resolve => {
+    let done = false;
+    const finish = () => { if (done) return; done = true; clearTimeout(timer); node.removeEventListener('transitionend', onEnd); resolve(); };
+    const onEnd = e => { if (e.target === node) finish(); };
+    const timer = setTimeout(finish, ms);
+    node.addEventListener('transitionend', onEnd);
+  });
+  function showToast(message) {
+    if (!ui.toast || !message) return;
+    clearTimeout(toastTimer);
+    ui.toast.textContent = message;
+    ui.toast.hidden = false;
+    toastTimer = setTimeout(() => { ui.toast.hidden = true; }, 2600);
+  }
+  function autoGrow(ta, maxHeight = 200) {
+    if (!ta) return;
+    ta.style.height = 'auto';
+    ta.style.height = Math.min(maxHeight, Math.max(ta.scrollHeight, 44)) + 'px';
+  }
+
+
+  // 要你管多少: one switch, three levels (settings.js HANDS_OFF). The red lines are asked at every level, and every level stops once
+  // at the end before anything goes into the project folder.
+  const HANDS = [
+    { id: 'watch', name: '我盯着', words: '大纲你来确认，截图和要你亲自试的标准你来验收。' },
+    { id: 'easy', name: '省心托管', words: 'AI 自己打磨大纲、自己验收，中途不打扰你；做完停一次给你看。' },
+    { id: 'full', name: '全交给 AI', words: '在省心托管之上，打磨好的大纲在这个项目的 7 天授权内直接开工。' },
+  ];
+  const handsOf = () => HANDS.find(h => h.id === (state && state.handsOff)) || HANDS[0];
+  function renderAutopilot() {
+    if (!ui.autopilotButton) return;
+    const level = handsOf();
+    ui.autopilotButton.classList.toggle('on', level.id !== 'watch');
+    ui.autopilotButton.setAttribute('aria-pressed', String(level.id !== 'watch'));
+    if (ui.handsLabel) ui.handsLabel.textContent = level.name;
+  }
+  function closeHands() {
+    if (!ui.handsMenu || ui.handsMenu.hidden) return;
+    ui.handsMenu.hidden = true;
+    ui.autopilotButton.setAttribute('aria-expanded', 'false');
+  }
+  async function setHands(level) {
+    closeHands();
+    if (level === handsOf().id) return;
+    try {
+      state = await api.setHandsOff(level);
+      renderAutopilot();
+      if (level !== 'watch' && current && workState && !workState.finished && !workState.defer_person) {
+        await api.setDeferPerson(current.id, true, false);
+        await loadOutline();
+      }
+      showToast('已切换到「' + handsOf().name + '」：' + handsOf().words);
+    } catch (error) {
+      showToast(plainError(error));
+    }
+  }
+  if (ui.autopilotButton && ui.handsMenu) {
+    ui.autopilotButton.addEventListener('click', event => {
+      event.stopPropagation();
+      if (!ui.handsMenu.hidden) { closeHands(); return; }
+      const now = handsOf().id;
+      ui.handsMenu.replaceChildren(...HANDS.map(h => {
+        const b = el('button', 'hands-item' + (h.id === now ? ' on' : ''));
+        b.type = 'button';
+        b.setAttribute('role', 'menuitemradio');
+        b.setAttribute('aria-checked', String(h.id === now));
+        b.dataset.level = h.id;
+        b.append(el('b', null, h.name), el('span', null, h.words));
+        b.addEventListener('click', () => setHands(h.id));
+        return b;
+      }), el('div', 'hands-foot', '删文件、写到项目外、花钱联网、碰账号密钥：哪一档都会先问你。'));
+      ui.handsMenu.hidden = false;
+      ui.autopilotButton.setAttribute('aria-expanded', 'true');
+    });
+    document.addEventListener('pointerdown', event => {
+      if (!event.target.closest('.hands-wrap')) closeHands();
+    });
+  }
 
   // ---- header and main ------------------------------------------------------------------------------------------------------
   function renderHeader() {
-    show(ui.project, Boolean(state.project));
-    if (state.project) {
-      ui.project.textContent = '项目：' + state.project.name + '（换一个）';
-      ui.project.title = state.project.folder;
-    }
+    renderAutopilot();
+    renderHabits();
+    renderMemory();
+    renderTeamCard();
+    const home = atHome || !state.project;
+    ui.pageTitle.textContent = home ? '首页' : state.project.name;
+    ui.pageTitle.title = home ? '' : state.project.folder;
     ui.dots.replaceChildren(...state.roles.map(r => {
       const p = state.providers.find(x => x.id === r.provider);
       const on = Boolean(p && p.ready);
@@ -72,44 +212,607 @@
       return dot;
     }));
     show(ui.connectHint, Boolean(state.project) && !state.providers.some(p => p.chosen && p.ready));
-    show(ui.working, Boolean(state.working));
-    if (state.working) {
-      const item = requestsById.get(state.working.request);
-      ui.working.textContent = (state.working.stopping ? '做完这一步就停：' : '正在做：') + (item ? item.text.slice(0, 16) : '一条需求');
+    const working = state.working || [];
+    show(ui.working, working.length > 0);
+    if (working.length) {
+      const first = working[0];
+      const item = requestsById.get(first.request);
+      ui.working.textContent = working.length > 1 ? '正在同时做 ' + working.length + ' 条需求'
+        : (first.stopping ? '做完这一步就停：' : '正在做：') + (item ? item.text.slice(0, 16) : '一条需求');
+      ui.working.title = working.map(a => { const i = requestsById.get(a.request); return (i ? i.text.slice(0, 30) : '一条需求') + (a.stopping ? '（做完这一步就停）' : ''); }).join('\n');
     }
+    renderAttention();
   }
 
   function renderMain() {
-    show(ui.welcome, !state.project);
-    show(ui.chat, Boolean(state.project) && !current);
-    show(ui.outline, Boolean(state.project) && Boolean(current));
+    renderTeamCard();
+    const home = atHome || !state.project;
+    glide(ui.home, home);
+    glide(ui.chat, !home && !current);
+    glide(ui.outline, !home && Boolean(current));
+    show(ui.handsWrap, !home);
+    ui.navHome.classList.toggle('on', home);
+    if (home) ui.navHome.setAttribute('aria-current', 'page'); else ui.navHome.removeAttribute('aria-current');
+    ui.pageTitle.textContent = home ? '首页' : state.project.name;
+    show(helperUi.clear, home && talk.length > 0);
+    renderNudge();
+    renderSides();
   }
 
+  // In a narrow window the projects panel would squeeze the page to a strip: there it slides over the page instead, only when
+  // asked for, and goes away again when the user turns back to the page (a click beside it, Esc, or going to a project).
+  const narrow = window.matchMedia('(max-width: 999px)');
+  let leftOver = false;
+  const leftShown = () => (narrow.matches ? leftOver : leftOpen);
+  function renderSides() {
+    const left = leftShown();
+    glide(ui.sideLeft, left);
+    ui.sideLeft.classList.toggle('over', narrow.matches);
+    ui.leftToggle.setAttribute('aria-expanded', String(left));
+  }
+  const toggleLeft = () => {
+    if (narrow.matches) leftOver = !leftOver; else { leftOpen = !leftOpen; remember('side.left', leftOpen); }
+    renderSides();
+    if (leftShown()) {
+      if (projectsLoaded) afterMotion(ui.sideLeft, 380).then(() => { if (leftShown()) loadProjects(); });
+      else loadProjects();
+    }
+  };
+  const closeOver = () => { if (narrow.matches && leftOver) { leftOver = false; renderSides(); } };
+  narrow.addEventListener('change', () => { leftOver = false; renderSides(); if (leftShown()) loadProjects(); });
+  document.querySelector('.shell > main').addEventListener('pointerdown', closeOver);
+  ui.leftToggle.addEventListener('click', toggleLeft);
+  ui.leftClose.addEventListener('click', toggleLeft);
+
+  // ---- cross-project attention queue: everything waiting for user acceptance, blocked, or ready to apply ----------------------
+  function collectAttention() {
+    const out = [];
+    const seen = new Set();
+    if (current && workState && state.project) {
+      const accepting = workState.modules.filter(m => m.state === 'accepting').length;
+      const failed = workState.modules.filter(m => m.state === 'failed').length;
+      const merge = Boolean(workState.github && workState.github.pr && workState.github.pr.state === 'open' && workState.applied);
+      if (accepting || failed || (workState.finished && !workState.applied) || merge) {
+        seen.add(current.id);
+        out.push({
+          folder: state.project.folder, project: state.project.name, request: current.id, text: current.text,
+          kind: failed ? 'failed' : accepting ? 'accepting' : 'finished',
+          label: failed ? failed + ' 个模块需要你看一下' : accepting ? accepting + ' 个模块等你验收' : merge ? 'GitHub 上的改动等你合并' : '全部做好了，待放进项目',
+          rank: failed ? 0 : accepting ? 1 : 2,
+        });
+      }
+    }
+    for (const p of projectsCache) {
+      for (const item of p.items || []) {
+        if (seen.has(item.request)) continue;
+        const accepting = item.accepting || 0;
+        const failed = item.failed || 0;
+        if (item.outlineReady) {   // the one place for what waits on you: an outline to confirm is here too
+          seen.add(item.request);
+          out.push({ folder: p.folder, project: p.name, request: item.request, text: item.text, kind: 'accepting',
+            label: '大纲写好了，等你确认开工', rank: 1 });
+          continue;
+        }
+        const merge = Boolean(item.pr && item.pr.state === 'open' && item.applied);
+        if (!accepting && !failed && !(item.finished && !item.applied) && !merge) continue;
+        seen.add(item.request);
+        out.push({
+          folder: p.folder, project: p.name, request: item.request, text: item.text,
+          kind: failed ? 'failed' : accepting ? 'accepting' : 'finished',
+          label: failed ? failed + ' 个模块需要你看一下' : accepting ? accepting + ' 个模块等你验收' : merge ? 'GitHub 上的改动等你合并' : '全部做好了，待放进项目',
+          rank: failed ? 0 : accepting ? 1 : 2,
+        });
+      }
+    }
+    return out.sort((a, b) => a.rank - b.rank);
+  }
+
+  function closeAttention() {
+    if (!ui.attentionPop || ui.attentionPop.hidden) return;
+    glide(ui.attentionPop, false);
+    if (ui.attentionButton) ui.attentionButton.setAttribute('aria-expanded', 'false');
+  }
+
+  function renderAttention() {
+    if (!ui.attentionButton || !ui.attentionPop) return;
+    const items = collectAttention();
+    show(ui.attentionButton, items.length > 0);
+    if (!items.length) { closeAttention(); return; }
+    ui.attentionButton.textContent = '待你处理 ' + items.length;
+    ui.attentionSub.textContent = items.length + ' 项';
+    ui.attentionList.replaceChildren(...items.map(it => {
+      const li = el('li');
+      const b = el('button', 'attention-item ' + it.kind);
+      b.type = 'button';
+      b.append(el('span', 'attention-title', it.text), el('span', 'attention-meta', '项目「' + it.project + '」· ' + it.label));
+      b.addEventListener('click', () => { closeAttention(); goTo(it.folder, it.request); });
+      li.append(b);
+      return li;
+    }));
+  }
+
+  if (ui.attentionButton) {
+    ui.attentionButton.addEventListener('click', event => {
+      event.stopPropagation();
+      const open = ui.attentionPop.hidden;
+      glide(ui.attentionPop, open);
+      ui.attentionButton.setAttribute('aria-expanded', String(open));
+      if (open) renderAttention();
+    });
+    document.addEventListener('pointerdown', event => {
+      if (!ui.attentionPop.hidden && !event.target.closest('.attention-wrap')) closeAttention();
+    });
+  }
+
+  // ---- the left panel: every project folder and its requests; yellow = not finished yet, green = finished ---------------------
+  const day = t => new Date(t * 1000).toLocaleString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+
+  async function openProjectFolder(folder, request, which, errorBox = ui.projectsError) {
+    errorBox.textContent = '';
+    try { await api.openFinished(folder, request, which); } catch (error) { errorBox.textContent = plainError(error); }
+  }
+
+  // ---- the first page: the project assistant (the same answers as the phone's first page: phone.js askAssistant) ------------------
+  // A passing idea is talked through (the idea assistant asks one or two things at a time) until it is a seed: who it is for, the
+  // one thing at its heart, what waits, how big. 「建成项目」 makes it a project (a new folder under 文稿/Super Agent 项目, the seed
+  // as its first request) and goes there; how it is built is planned in the project. "各个项目怎么样了？" is answered at once from
+  // every project, each with a line that goes straight there; a word that names a project goes to that project's coordinator.
+  // The last exchanges stay on this computer; 「新的对话」 starts again.
+  const helperUi = { thread: $('assistant-thread'), form: $('assistant-form'), input: $('assistant-input'), send: $('assistant-send'),
+    clear: $('assistant-clear'), hints: $('assistant-hints') };
+  let talk = (() => { try { return JSON.parse(localStorage.getItem('assistant.talk') || '[]'); } catch { return []; } })();
+  let thinking = false;
+  let founding = false;
+  const keepTalk = () => { talk = talk.slice(-30); try { localStorage.setItem('assistant.talk', JSON.stringify(talk)); } catch { /* not kept */ } };
+  const SEED_ROWS = [['who', '给谁用'], ['core', '最核心'], ['skip', '先不做'], ['size', '大概多大']];
+  function seedCard(m) {
+    const card = el('div', 'seed-card' + (m.founded ? ' founded' : ''));
+    const head = el('div', 'seed-head');
+    head.append(el('span', 'seed-name', m.seed.name), el('span', 'seed-tag', m.founded ? '已建成项目' : '雏形'));
+    const rows = el('dl', 'seed-rows');
+    for (const [key, label] of SEED_ROWS) if (m.seed[key]) rows.append(el('dt', null, label), el('dd', null, m.seed[key]));
+    card.append(head, rows);
+    const act = el('div', 'seed-actions');
+    if (m.founded) {
+      act.append(button('打开项目', 'secondary small', () => goTo(m.founded.folder, m.founded.request)));
+    } else {
+      const repo = repoRow(m);
+      if (repo) card.append(repo);
+      const make = button(founding ? '正在建…' : '建成项目', 'primary small', () => foundSeed(m));
+      make.disabled = founding;
+      act.append(make, button('再聊聊', 'secondary small', () => { helperUi.input.focus(); }),
+        el('span', 'seed-note', '建好后，具体怎么做在项目里和你规划'));
+    }
+    card.append(act);
+    return card;
+  }
+  // 「在 GitHub 上建个私有仓库放代码？」: asked once on the seed card. Ticked (the user's last answer, yes at first) once signed in;
+  // the English name the assistant suggested can be changed. From then on the work goes to GitHub as pull requests by itself.
+  let ghView = null;
+  const loadGithub = async () => { try { ghView = await api.githubView(); } catch { ghView = null; } };
+  function repoRow(m) {
+    if (!ghView) return null;
+    const row = el('div', 'seed-repo');
+    if (!ghView.login) {
+      row.append(el('span', 'seed-repo-words', '代码也放到 GitHub 上？'),
+        link(ghView.installed ? '登录 GitHub' : '登录 GitHub（会先装好 GitHub 的小程序）', () => openGithub(true)));
+      return row;
+    }
+    if (!m.repo) m.repo = { on: ghView.repoDefault !== false, name: m.seed.repo || '' };
+    const tick = document.createElement('input');
+    tick.type = 'checkbox';
+    tick.checked = m.repo.on;
+    tick.id = 'seed-repo-' + m.id;
+    const words = el('label', 'seed-repo-words', '在 GitHub 上建个私有仓库放代码');
+    words.htmlFor = tick.id;
+    const name = document.createElement('input');
+    name.className = 'seed-repo-name';
+    name.value = m.repo.name;
+    name.placeholder = 'my-project';
+    name.maxLength = 40;
+    name.spellcheck = false;
+    name.setAttribute('aria-label', '仓库名');
+    name.disabled = !m.repo.on;
+    tick.addEventListener('change', () => { m.repo.on = tick.checked; name.disabled = !tick.checked; keepTalk(); });
+    name.addEventListener('input', () => { m.repo.name = name.value.toLowerCase().replace(/[^a-z0-9-]/g, '-'); keepTalk(); });
+    row.append(tick, words, el('span', 'seed-repo-owner', ghView.login + ' /'), name);
+    return row;
+  }
+  function drawTalk() {
+    const on = talk.length > 0 || thinking;
+    show(helperUi.clear, (atHome || !state.project) && talk.length > 0);
+    show(helperUi.hints, !on);
+    if ($('repo-take')) show($('repo-take'), !on);
+    ui.home.classList.toggle('talking', on);
+    helperUi.thread.replaceChildren(...talk.map(m => {
+      const li = el('li', 'assistant-turn ' + (m.role === 'me' ? 'me' : 'ai'));
+      li.dataset.id = m.id;
+      if (m.role === 'me') { li.append(el('div', 'assistant-words', m.text)); return li; }
+      if (m.from) li.append(el('div', 'assistant-from', '「' + m.from + '」的总管'));
+      else if (m.by) li.append(el('div', 'assistant-from', '项目助手 · ' + m.by));
+      li.append(el('div', 'assistant-words', m.text));
+      if (m.seed) li.append(seedCard(m));
+      if (m.links && m.links.length) {
+        const links = el('div', 'assistant-links');
+        for (const l of m.links) {
+          const b = el('button', 'assistant-link');
+          b.type = 'button';
+          b.append(el('span', 'assistant-link-name', l.name), el('span', 'assistant-link-words', l.text ? l.text + ' · ' + l.words : l.words));
+          b.addEventListener('click', () => goTo(l.folder, l.request || null));
+          links.append(b);
+        }
+        li.append(links);
+      }
+      if (m.choices && m.choices.length) {
+        const picks = el('div', 'assistant-picks');
+        for (const c of m.choices) {
+          const b = el('button', 'chip', c.name);
+          b.type = 'button';
+          b.addEventListener('click', () => { m.choices = []; askHelper(m.asked, c.folder); });
+          picks.append(b);
+        }
+        li.append(picks);
+      }
+      return li;
+    }), ...(thinking ? [el('li', 'assistant-turn ai thinking', '…')] : []));
+    helperUi.thread.scrollTo({ top: helperUi.thread.scrollHeight, behavior: reducedMotion() ? 'auto' : 'smooth' });
+  }
+  async function askHelper(text, folder = null) {
+    if (thinking || !text) return;
+    const history = talk.map(m => ({ role: m.role, text: m.text, idea: Boolean(m.idea) }));
+    if (!folder) talk.push({ role: 'me', id: 'm' + Date.now().toString(36), text });
+    thinking = true;
+    keepTalk();
+    drawTalk();
+    try {
+      const res = await api.askAssistant(text, folder, history);
+      talk.push({ role: 'ai', id: 'a' + Date.now().toString(36), text: res.reply, from: res.from || null, by: res.by || null, idea: Boolean(res.idea),
+        seed: res.seed || null, links: res.links || [], choices: res.choices || [], asked: text });
+      if ((res.links || []).some(l => l.request)) refresh();
+    } catch (error) {
+      talk.push({ role: 'ai', id: 'a' + Date.now().toString(36), text: plainError(error), links: [], choices: [] });
+    }
+    thinking = false;
+    keepTalk();
+    drawTalk();
+  }
+  async function foundSeed(m) {
+    if (founding) return;
+    founding = true;
+    drawTalk();
+    try {
+      const wantRepo = ghView && ghView.login && m.repo && m.repo.on;
+      const made = await api.foundProject(m.seed, wantRepo ? m.repo.name.replace(/^-+|-+$/g, '') : null);
+      m.founded = { folder: made.folder, request: made.request };
+      const where = made.github ? '代码放在 GitHub 的 ' + made.github.owner + '/' + made.github.repo + '（私有）。以后每做好一件事，我会开一个合并请求，你看一眼点「合并」就行。'
+        : made.githubError || '';
+      talk.push({ role: 'ai', id: 'a' + Date.now().toString(36), text: '建好了：「' + made.name + '」。' + where + '接下来在项目里和你一起规划怎么做。', links: [], choices: [] });
+      founding = false;
+      keepTalk();
+      drawTalk();
+      await goTo(made.folder, made.request);
+      if (outlineState && outlineState.planner && !outlineState.latest && !outlineState.running && state.providers.some(p => p.chosen && p.ready)) {
+        await (state.autopilot ? runAutopilotPlan() : runPlanner('draft'));
+      }
+    } catch (error) {
+      founding = false;
+      talk.push({ role: 'ai', id: 'a' + Date.now().toString(36), text: plainError(error), links: [], choices: [] });
+      keepTalk();
+      drawTalk();
+    }
+  }
+  helperUi.input.addEventListener('input', () => {
+    helperUi.send.disabled = !helperUi.input.value.trim();
+    autoGrow(helperUi.input, 200);
+  });
+  helperUi.input.addEventListener('keydown', event => {
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); helperUi.form.requestSubmit(); }
+  });
+  helperUi.form.addEventListener('submit', event => {
+    event.preventDefault();
+    const text = helperUi.input.value.trim();
+    if (!text) return;
+    helperUi.input.value = '';
+    helperUi.input.dispatchEvent(new Event('input'));
+    askHelper(text);
+  });
+  helperUi.hints.addEventListener('click', event => {
+    const b = event.target.closest('.assistant-hint');
+    if (!b) return;
+    if (b.dataset.say) {   // 「我有个点子」 starts the sentence; the person finishes it
+      helperUi.input.value = b.dataset.say;
+      helperUi.input.dispatchEvent(new Event('input'));
+      helperUi.input.focus();
+      helperUi.input.setSelectionRange(b.dataset.say.length, b.dataset.say.length);
+    } else askHelper(b.textContent);
+  });
+  helperUi.clear.addEventListener('click', () => { talk = []; keepTalk(); drawTalk(); helperUi.input.focus(); });
+  drawTalk();
+  loadGithub().then(drawTalk);
+
+  // ---- 项目放在 GitHub 上 (github.js) -------------------------------------------------------------------------------------------
+  // On the project page, one quiet line: the repository it is in (click: GitHub's page), or 「放到 GitHub 上」 with the name to use.
+  // On the first page, 「接手 GitHub 上已有的仓库」 lists the user's repositories; one picked is downloaded and opened as a project.
+  const repoUi = { strip: $('repo-strip'), take: $('repo-take'), picker: $('repo-picker') };
+  let ghProject = null;
+  let repoForm = null;
+  let githubLoginWatch = false;
+  async function loadRepoStrip() {
+    try { ghProject = state.project ? await api.githubProject() : null; } catch { ghProject = null; }
+    renderRepoStrip();
+  }
+  function renderRepoStrip() {
+    const box = repoUi.strip;
+    if (!box) return;
+    if (!state.project || !ghProject || atHome) { show(box, false); return; }
+    const nodes = [];
+    if (ghProject.link) {
+      const pill = el('button', 'repo-pill');
+      pill.type = 'button';
+      pill.append(el('span', 'repo-mark', 'GitHub'), el('span', 'repo-name', ghProject.link.owner + '/' + ghProject.link.repo),
+        ...(ghProject.link.private ? [el('span', 'repo-private', '私有')] : []));
+      pill.addEventListener('click', () => api.githubOpen(null).catch(() => {}));
+      nodes.push(pill, el('span', 'repo-words', '做好的改动会开成合并请求，你点「合并」才放进去'));
+    } else if (!repoForm) {
+      nodes.push(link('放到 GitHub 上', () => { repoForm = { name: ghProject.suggested || '', busy: false, error: '' }; renderRepoStrip(); }));
+    } else if (!ghProject.login) {
+      nodes.push(el('span', 'repo-words', '先登录 GitHub，再建仓库。'), button('登录 GitHub', 'secondary small', () => openGithub(true)),
+        link('先不了', () => { repoForm = null; renderRepoStrip(); }));
+    } else {
+      const name = document.createElement('input');
+      name.className = 'seed-repo-name';
+      name.value = repoForm.name;
+      name.maxLength = 40;
+      name.spellcheck = false;
+      name.setAttribute('aria-label', '仓库名');
+      name.addEventListener('input', () => { repoForm.name = name.value.toLowerCase().replace(/[^a-z0-9-]/g, '-'); });
+      const make = button(repoForm.busy ? '正在建…' : '建私有仓库', 'primary small', async () => {
+        repoForm.busy = true;
+        repoForm.error = '';
+        renderRepoStrip();
+        try {
+          const made = await api.githubPublish(repoForm.name.replace(/^-+|-+$/g, '') || ghProject.suggested);
+          repoForm = null;
+          await loadRepoStrip();
+          if (made.left && made.left.length) ui.note.textContent = '已放到 GitHub 上。有 ' + made.left.length + ' 个像密钥的文件留在电脑上没上传。';
+          refresh();
+        } catch (error) {
+          repoForm.busy = false;
+          repoForm.error = plainError(error);
+          renderRepoStrip();
+        }
+      });
+      make.disabled = repoForm.busy;
+      nodes.push(el('span', 'repo-words', '在 GitHub 上建个私有仓库：'), el('span', 'seed-repo-owner', ghProject.login + ' /'), name, make,
+        link('先不了', () => { repoForm = null; renderRepoStrip(); }));
+      if (repoForm.error) nodes.push(el('span', 'error', repoForm.error));
+    }
+    box.replaceChildren(...nodes);
+    show(box, true);
+  }
+  let repoList = null;
+  async function openRepoPicker() {
+    const box = repoUi.picker;
+    if (!box.hidden) { show(box, false); return; }
+    await loadGithub();
+    show(box, true);
+    if (!ghView || !ghView.login) {
+      box.replaceChildren(el('div', 'note', '先登录 GitHub，就能看到你的仓库。'), button('登录 GitHub', 'secondary small', () => openGithub(true)));
+      return;
+    }
+    box.replaceChildren(el('div', 'note', '正在读你的仓库……'));
+    try { repoList = await api.githubRepos(); } catch (error) { box.replaceChildren(el('div', 'error', plainError(error))); return; }
+    drawRepoPicker('');
+  }
+  function drawRepoPicker(query) {
+    const box = repoUi.picker;
+    const find = document.createElement('input');
+    find.type = 'search';
+    find.className = 'repo-find';
+    find.placeholder = '搜索仓库…';
+    find.value = query;
+    const list = el('ol', 'repo-list');
+    const q = query.trim().toLowerCase();
+    const shown = (repoList || []).filter(r => !q || r.fullName.toLowerCase().includes(q) || r.description.toLowerCase().includes(q)).slice(0, 8);
+    for (const r of shown) {
+      const li = el('li');
+      const b = el('button', 'repo-row');
+      b.type = 'button';
+      b.append(el('span', 'repo-name', r.fullName), ...(r.private ? [el('span', 'repo-private', '私有')] : []),
+        el('span', 'repo-desc', r.description || ''));
+      b.addEventListener('click', async () => {
+        box.replaceChildren(el('div', 'note', '正在把「' + r.repo + '」下载到「文稿/Super Agent 项目」……'));
+        try {
+          const made = await api.githubTake(r.fullName);
+          show(box, false);
+          await goTo(made.folder);
+        } catch (error) { box.replaceChildren(el('div', 'error', plainError(error))); }
+      });
+      li.append(b);
+      list.append(li);
+    }
+    if (!shown.length) list.append(el('li', 'note', repoList && repoList.length ? '没有找到' : '你的 GitHub 上还没有仓库'));
+    find.addEventListener('input', () => { drawRepoPicker(find.value); const f = box.querySelector('.repo-find'); f.focus(); f.setSelectionRange(f.value.length, f.value.length); });
+    box.replaceChildren(find, list);
+  }
+  if (repoUi.take) repoUi.take.addEventListener('click', () => openRepoPicker());
+  async function githubLoggedIn() {
+    if (!githubLoginWatch) return;
+    githubLoginWatch = false;
+    await loadGithub();
+    drawTalk();
+    if (!repoUi.picker.hidden) { show(repoUi.picker, false); openRepoPicker(); }
+    loadRepoStrip();
+  }
+
+  // Under the question, one quiet line: an AI to connect first, else what waits for the person, else what is being made.
+  function renderNudge() {
+    const ready = state.providers.some(p => p.chosen && p.ready);
+    let words = '', go = null;
+    if (!ready) { words = '先连上一个 AI，我才能陪你聊 · 去连接'; go = openHelpers; }
+    else {
+      const waits = collectAttention();
+      const busy = projectsCache.filter(p => (p.items || []).some(i => i.running));
+      if (waits.length) {
+        const first = waits[0];
+        words = '「' + first.project + '」' + first.label + (waits.length > 1 ? '，还有 ' + (waits.length - 1) + ' 件' : '') + ' ›';
+        go = () => goTo(first.folder, first.request);
+      } else if (busy.length) {
+        words = busy.map(p => '「' + p.name + '」正在做').join(' · ');
+        go = () => goTo(busy[0].folder);
+      }
+    }
+    ui.homeNudge.textContent = words;
+    ui.homeNudge.onclick = go;
+    show(ui.homeNudge, Boolean(words));
+  }
+
+  // The first page, from the left panel.
+  function goHome() {
+    atHome = true;
+    current = null;
+    closeOver();
+    renderMain();
+    renderHeader();
+    drawTalk();
+    renderRepoStrip();
+    loadProjects();
+    helperUi.input.focus({ preventScroll: true });
+  }
+  ui.navHome.addEventListener('click', goHome);
+
+  // Go to a project (and, given one, to one of its requests).
+  async function goTo(folder, request) {
+    ui.projectsError.textContent = '';
+    try {
+      if (!state.project || state.project.folder !== folder) await api.switchProject(folder);
+      atHome = false;
+      current = null;
+      closeOver();
+      await refresh();
+      const found = request && requestsById.get(request);
+      if (found) await openOutline(found);
+    } catch (error) { ui.projectsError.textContent = plainError(error); }
+  }
+
+  // The left panel only finds the way (2026-11-26): every project in one line, a dot for how it stands (waits for you, being made,
+  // all done) and how many things wait for you. What a project holds is in the project.
+  function projectStanding(p) {
+    const items = p.items || [];
+    const waits = items.filter(i => i.outlineReady || i.accepting || i.failed || (i.finished && !i.applied)
+      || (i.pr && i.pr.state === 'open' && i.applied)).length;
+    const kind = waits ? 'ask' : items.some(i => i.running) ? 'work' : items.length && items.every(i => i.finished) ? 'done'
+      : items.some(i => !i.finished) ? 'todo' : 'idle';
+    const words = { ask: waits + ' 件等你处理', work: '正在做', done: '都做完了', todo: items.filter(i => !i.finished).length + ' 条还没做完', idle: '还没有需求' }[kind];
+    return { kind, waits, words };
+  }
+  function renderProjects(projects, force = false) {
+    projectsCache = projects || [];
+    projectsLoaded = true;
+    // The search box only appears once there are enough projects to need it; with a few, the panel stays plain.
+    const many = projectsCache.length > SEARCH_FROM;
+    if (ui.projectsSearch) {
+      ui.projectsSearch.closest('.projects-tools').hidden = !many;
+      if (!many && projectQuery) { projectQuery = ''; ui.projectsSearch.value = ''; }
+    }
+    renderAttention();
+    if (atHome || !state.project) renderNudge();
+    const q = projectQuery.trim().toLowerCase();
+    const sig = String(atHome) + '|' + q + '|' + JSON.stringify(projectsCache.map(p => [p.folder, p.name, p.current, p.error || '', projectStanding(p)]));
+    if (!force && sig === projectsSig) return;
+    projectsSig = sig;
+    const rows = [];
+    for (const p of projectsCache) {
+      if (q && !p.name.toLowerCase().includes(q) && !p.folder.toLowerCase().includes(q)) continue;
+      const st = projectStanding(p);
+      const li = el('li', 'project-row' + (p.current && !atHome ? ' on' : ''));
+      li.dataset.folder = p.folder;
+      const open = el('button', 'project-open');
+      open.type = 'button';
+      open.title = p.folder + '\n' + st.words;
+      if (p.current && !atHome) open.setAttribute('aria-current', 'page');
+      const dot = el('span', 'project-dot ' + st.kind);
+      dot.setAttribute('aria-hidden', 'true');
+      open.append(dot, el('span', 'project-name', p.name));
+      if (st.waits) open.append(el('span', 'project-count', String(st.waits)));
+      open.setAttribute('aria-label', p.name + '，' + st.words);
+      open.addEventListener('click', () => goTo(p.folder));
+      li.append(open);
+      if (p.error) li.append(el('span', 'error', p.error));
+      rows.push(li);
+    }
+    ui.projectsList.replaceChildren(...rows);
+    if (projectsCache.length === 0) {
+      ui.projectsEmpty.textContent = '还没有项目。在首页说说你的想法，聊清楚了我帮你建一个。';
+      show(ui.projectsEmpty, true);
+    } else if (rows.length === 0) {
+      ui.projectsEmpty.textContent = '没有匹配的项目，换个关键词试试。';
+      show(ui.projectsEmpty, true);
+    } else {
+      show(ui.projectsEmpty, false);
+    }
+  }
+
+  if (ui.projectsSearch) {
+    ui.projectsSearch.addEventListener('input', () => {
+      projectQuery = ui.projectsSearch.value;
+      renderProjects(projectsCache, true);
+    });
+  }
+  async function loadProjects() {
+    try { renderProjects(await api.listProjects()); ui.projectsError.textContent = ''; }
+    catch (error) { ui.projectsError.textContent = plainError(error); }
+  }
+
+  const seenMessages = new Set();   // only a message that is new rises in; redrawing the list must not replay it (no flicker)
   function renderMessages(items) {
+    const sig = JSON.stringify(items.map(i => [i.id, i.text, i.plain, i.outline, i.work]));
+    if (sig === messagesSig) return;
+    messagesSig = sig;
+    const firstDraw = seenMessages.size === 0;
+    let arrived = false;
     ui.messages.replaceChildren(...items.map(item => {
-      const li = el('li', 'message');
+      if (!seenMessages.has(item.id)) arrived = true;
+      const li = el('li', 'message' + (seenMessages.has(item.id) ? '' : ' fresh'));
+      seenMessages.add(item.id);
       li.dataset.id = item.id;
       const o = item.outline || { versions: 0, approved: false };
       const w = item.work;
-      const label = w ? (w.applied ? '已完成，已放进项目 ✓' : w.finished ? '已完成 ✓ 查看' : '进度 ' + w.done + ' / ' + w.total)
-        : o.approved ? '大纲已确认（第 ' + o.versions + ' 版）' : o.versions ? '查看大纲（第 ' + o.versions + ' 版）' : '开始规划';
+      const pr = item.pr;
+      const label = w ? (pr && pr.state === 'open' && w.applied ? '在 GitHub 上等你合并' : pr && pr.state === 'merged' && w.applied ? '已完成，已合并 ✓'
+        : w.applied ? '已完成，已放进项目 ✓' : w.finished ? '已完成 ✓ 查看' : '进度 ' + w.done + ' / ' + w.total)
+        : item.planning ? '查看规划进度' : o.approved ? '大纲已确认（第 ' + o.versions + ' 版）'
+        : o.versions ? '查看大纲（第 ' + o.versions + ' 版）' : '开始规划';
       const planRow = el('div', 'plan');
       const button = el('button', (o.versions ? 'secondary small' : 'primary small') + (w && w.finished ? ' finished' : ''), label);
-      button.addEventListener('click', () => openOutline(item));
+      button.addEventListener('click', () => openOutline(item, !item.planning && !w && !o.versions && !o.approved));
       planRow.append(button);
+      if (w && w.finished) {   // what was made, where it is: the project folder, and the work copy it was made in
+        planRow.append(link('打开项目文件夹', () => openProjectFolder(state.project.folder, item.id, 'project', ui.error)),
+          link('打开做好的文件（工作副本）', () => openProjectFolder(state.project.folder, item.id, 'work', ui.error)));
+      }
       li.append(el('div', 'text', item.text), el('div', 'state', item.plain), planRow);
       return li;
     }));
     show(ui.empty, items.length === 0);
-    ui.messages.scrollTop = ui.messages.scrollHeight;
+    // A new message is brought into view (gliding, unless the system asks for less motion); a redraw leaves the reader where
+    // they were, even when they scrolled up to read an older one.
+    if (firstDraw) ui.messages.scrollTop = ui.messages.scrollHeight;
+    else if (arrived) {
+      ui.messages.scrollTo({ top: ui.messages.scrollHeight, behavior: reducedMotion() ? 'auto' : 'smooth' });
+    }
   }
 
   async function refresh() {
     state = await api.state();
-    renderMain();
+    let items = null;
     if (state.project) {
+      try { items = await api.listRequests(); } catch (error) { ui.error.textContent = plainError(error); }
+    }
+    renderMain();
+    refreshRings();
+    if (state.project && items) {
       try {
-        const items = await api.listRequests();
         requestsById = new Map(items.map(i => [i.id, i]));
         renderHeader();
         renderMessages(items);
@@ -119,6 +822,8 @@
       }
     }
     renderHeader();
+    loadProjects();
+    loadProjectHub();
   }
 
   // ---- ① which AI services ---------------------------------------------------------------------------------------------------
@@ -165,7 +870,11 @@
   function statusOf(p) {
     const d = detected && detected.providers.find(x => x.id === p.id);
     if (!d) return { text: '检查中…', cls: 'off' };
+    const u = updating.get(p.id);
+    if (u && u.status === 'queued') return { text: '排队中', cls: 'wait', installed: d.installed, busy: true };
+    if (u && u.status === 'running') return { text: u.kind === 'install' ? '安装中' : '更新中', cls: 'wait', installed: d.installed, busy: true };
     if (!d.installed) return { text: '未安装', cls: 'off', installed: false };
+    if (d.outdated) return { text: '版本过旧', cls: 'wait', installed: true, outdated: true };
     if (!p.ready) return { text: p.method === 'apikey' ? '待填写 Key' : '待登录', cls: 'wait', installed: true };
     return { text: '已连接', cls: 'ok', installed: true };
   }
@@ -177,29 +886,270 @@
     return b;
   }
 
+  // ---- what is left of each subscription (quota.js in the main process) ----------------------------------------------------------
+  const LIVE_QUOTA = new Set(['claude', 'codex', 'antigravity']);
+  const liveQuota = new Map();      // provider → last result
+  const quotaLoading = new Set();
+
+  function resetText(ms) {
+    if (!ms) return '';
+    const d = new Date(ms);
+    const now = new Date();
+    const hm = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+    if (d.toDateString() === now.toDateString()) return '今天 ' + hm + ' 恢复';
+    if (ms - now.getTime() < 6 * 24 * 3600 * 1000) return '周' + '日一二三四五六'[d.getDay()] + ' ' + hm + ' 恢复';
+    return (d.getMonth() + 1) + ' 月 ' + d.getDate() + ' 日恢复';
+  }
+
+  function quotaView(q) {
+    const box = el('div', 'meters');
+    if (q.status !== 'ok') { box.append(el('div', 'note', q.message || '暂时读不到剩余额度')); return box; }
+    if (q.plan) box.append(el('div', 'meters-plan', '套餐：' + q.plan));
+    const pools = [...new Set(q.windows.map(w => w.group).filter(Boolean))];   // same colours as the circles of the ring
+    for (const w of byGroupThenLength(q.windows)) {
+      const left = 100 - w.usedPercent;
+      const row = el('div', 'meter' + levelOf(left));
+      const head = el('div', 'meter-head');
+      const label = el('span', 'meter-label', w.label);
+      label.title = w.label;   // a long Antigravity pool name is cut short; the whole name shows on hover
+      const at = pools.indexOf(w.group);
+      if (at >= 0 && at < 4) label.prepend(el('span', 'pool-key pool-' + (at + 1)));
+      head.append(label, el('span', 'meter-left', '剩 ' + left + '%'));
+      const bar = el('div', 'meter-bar');
+      const fill = el('span', 'meter-fill');
+      fill.style.width = left + '%';
+      bar.append(fill);
+      row.append(head, bar);
+      if (w.resetsAt) row.append(el('div', 'meter-reset', resetText(w.resetsAt)));
+      box.append(row);
+    }
+    return box;
+  }
+
+  function levelOf(left) { return left <= 10 ? ' low' : left <= 30 ? ' mid' : ''; }
+
+  async function loadQuota(id, force) {
+    if (quotaLoading.has(id)) return;
+    quotaLoading.add(id);
+    const place = () => ui.list.querySelector('li[data-id="' + id + '"] .meters');
+    if (force && place()) place().replaceWith(el('div', 'meters note', '正在读取剩余额度……'));
+    let q;
+    try { q = await api.liveQuota(id, force); } catch (error) { q = { status: 'error', message: plainError(error) }; }
+    quotaLoading.delete(id);
+    if (!q) return;
+    liveQuota.set(id, q);
+    const shown = place();
+    if (shown) shown.replaceWith(quotaView(q));
+    renderRings();
+  }
+
+  // ---- the rings under the message box: one per connected AI with a quota, showing its tightest window ------------------------
+  const RING_R = 9;
+  const RING_C = 2 * Math.PI * RING_R;
+  const RING_SVG_NS = 'http://www.w3.org/2000/svg';
+
+  function ringSvg(tag, attrs) {
+    const e = document.createElementNS(RING_SVG_NS, tag);
+    for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v));
+    return e;
+  }
+
+  function ringProviders() {
+    return (state && state.providers || []).filter(p => p.ready && LIVE_QUOTA.has(p.id));
+  }
+
+  // One ring per AI; an AI whose quota comes in separate pools (Antigravity: one per group of models) gets one ring per pool.
+  function ringsOf(p, q) {
+    const short = p.name.replace(/（.*）$/, '');
+    if (q.status !== 'ok' || !q.windows.length) return [{ id: p.id, name: short, who: short, windows: [], message: q.message }];
+    const groups = new Map();
+    for (const w of q.windows) {
+      const key = w.group || '';
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(w);
+    }
+    if (groups.size === 1 && groups.has('')) return [{ id: p.id, name: short, who: short, windows: q.windows }];
+    // Separate pools: one ring with a circle of its own colour per pool, inside one another.
+    const pools = [...groups].map(([group, windows]) => ({ name: group || short, windows }));
+    return [{ id: p.id, name: short, who: short, windows: q.windows, pools }];
+  }
+
+  function tightest(windows) { return windows.reduce((a, b) => (b.usedPercent > a.usedPercent ? b : a)); }
+
+  // 5 hours first, then the week, then anything longer or per model (the order the user reads them in).
+  function lengthRank(label) {
+    const tail = label.split(' · ').pop();
+    if (tail === '5 小时') return 0;
+    if (label === '本周' || tail === '本周') return label.startsWith('本周 · ') ? 2 : 1;
+    return label.startsWith('本周 · ') ? 2 : 3;
+  }
+  function byGroupThenLength(windows) {
+    const groups = [...new Set(windows.map(w => w.group || ''))];
+    return groups.flatMap(g => byLength(windows.filter(w => (w.group || '') === g)));
+  }
+  function byLength(windows) { return windows.map((w, i) => [w, i]).sort((a, b) => lengthRank(a[0].label) - lengthRank(b[0].label) || a[1] - b[1]).map(x => x[0]); }
+
+  function ringView(r) {
+    const ring = el('button', 'ring');
+    ring.type = 'button';
+    ring.dataset.id = r.id;
+    if (r.pool) ring.dataset.pool = r.pool;
+    const pic = ringSvg('svg', { viewBox: '0 0 24 24', width: r.pools ? 24 : 22, height: r.pools ? 24 : 22, 'aria-hidden': 'true' });
+    pic.append(ringSvg('circle', { cx: 12, cy: 12, r: RING_R, class: 'ring-track' }));
+    const keys = [];
+    let text;
+    // The details on hover are drawn here (a system tooltip cannot be coloured): each line in the colour of its circle.
+    const tip = el('span', 'ring-tip');
+    tip.setAttribute('role', 'tooltip');
+    const tipLine = (w, cls, label = w.label) => el('span', 'tip-line ' + cls,
+      label + '：剩 ' + (100 - w.usedPercent) + '%' + (w.resetsAt ? '，' + resetText(w.resetsAt) : ''));
+    if (r.pools) {
+      pic.replaceChildren();
+      const step = 8 / Math.max(1, r.pools.length);
+      tip.append(el('span', 'tip-head', r.who + ' 剩余额度 · 每圈一个额度池，从外到内'));
+      r.pools.slice(0, 4).forEach((pool, i) => {
+        const radius = 10 - i * Math.max(2.6, step);
+        const c = 2 * Math.PI * radius;
+        const left = 100 - tightest(pool.windows).usedPercent;
+        pic.append(ringSvg('circle', { cx: 12, cy: 12, r: radius.toFixed(2), class: 'ring-track pool' }),
+          ringSvg('circle', { cx: 12, cy: 12, r: radius.toFixed(2), class: 'ring-fill pool pool-' + (i + 1), transform: 'rotate(-90 12 12)',
+            'stroke-dasharray': c.toFixed(2), 'stroke-dashoffset': (c * (1 - left / 100)).toFixed(2) }));
+        const key = el('span', 'pool-key pool-' + (i + 1));
+        key.dataset.pool = pool.name;
+        keys.push(key);
+        const head = el('span', 'tip-pool pool-text-' + (i + 1));
+        head.append(el('span', 'pool-key pool-' + (i + 1)), document.createTextNode(['外圈', '第二圈', '第三圈', '内圈'][i] + ' · ' + pool.name));
+        tip.append(head, ...byLength(pool.windows).map(w => tipLine(w, 'pool-text-' + (i + 1),
+          w.label.startsWith(pool.name + ' · ') ? w.label.slice(pool.name.length + 3) : w.label)));
+      });
+      const tight = tightest(r.windows);
+      const left = 100 - tight.usedPercent;
+      ring.className = 'ring pools' + levelOf(left);
+      text = left + '%';
+      ring.setAttribute('aria-label', r.who + ' 剩余额度：' + r.pools.map(pool => pool.name + ' ' + (100 - tightest(pool.windows).usedPercent) + '%').join('，'));
+    } else if (r.windows.length) {
+      const tight = tightest(r.windows);
+      const left = 100 - tight.usedPercent;
+      ring.className = 'ring' + levelOf(left);
+      pic.append(ringSvg('circle', { cx: 12, cy: 12, r: RING_R, class: 'ring-fill', transform: 'rotate(-90 12 12)',
+        'stroke-dasharray': RING_C.toFixed(2), 'stroke-dashoffset': (RING_C * (1 - left / 100)).toFixed(2) }));
+      text = left + '%';
+      // One circle: each line in the colour its own ring would have (green, yellow when under 30%, red under 10%).
+      tip.append(el('span', 'tip-head', r.who + ' 剩余额度'), ...byLength(r.windows).map(w => tipLine(w, 'lvl' + (levelOf(100 - w.usedPercent) || ' ok'))));
+      ring.setAttribute('aria-label', r.who + ' 剩余额度 ' + left + '%（' + tight.label + '）');
+    } else {
+      ring.className = 'ring off';
+      text = '—';
+      tip.append(el('span', 'tip-head', r.who), el('span', 'tip-line', r.message || '暂时读不到剩余额度'));
+      ring.setAttribute('aria-label', r.who + ' 剩余额度读不到');
+    }
+    tip.append(el('span', 'tip-foot', '点一下查看详情'));
+    ring.append(pic, el('span', 'ring-name', r.name), ...(keys.length ? [el('span', 'pool-keys')] : []), el('span', 'ring-text', text), tip);
+    if (keys.length) ring.querySelector('.pool-keys').append(...keys);
+    ring.addEventListener('click', () => openHelpers());
+    return ring;
+  }
+
+  function renderRings() {
+    const shown = ringProviders().filter(p => liveQuota.has(p.id));
+    show(ui.rings, shown.length > 0);
+    ui.rings.replaceChildren(...shown.flatMap(p => ringsOf(p, liveQuota.get(p.id)).map(ringView)));
+  }
+
+  // Read each connected AI's quota (the app keeps it 5 minutes; a failed read waits for "刷新额度"), then draw the rings.
+  async function refreshRings() {
+    await Promise.all(ringProviders().map(async p => {
+      try {
+        const q = await api.liveQuota(p.id, false);
+        if (q) liveQuota.set(p.id, q);
+      } catch { /* the drawer shows why */ }
+    }));
+    renderRings();
+  }
+
+  // The AI's own little figure, seen from the front, sits in the corner of its card (the pixel-comic drawer); it blinks and
+  // waves while the pointer rests on the card.
+  const factsOpen = new Set();   // the AI 助手 cards whose 「详情」 the user opened: kept open across redraws
+  function helperFace(p) {
+    const face = el('span', 'helper-face bird');
+    face.style.setProperty('--bird', AI_COLOURS[p.id] || 'var(--muted)');
+    face.append(window.Mascots.picture(p.id, 'front') || birdPicture());
+    return face;
+  }
+  ui.list.addEventListener('pointerover', event => { const li = event.target.closest && event.target.closest('.helper'); if (li) li.querySelector('.helper-face')?.classList.add('active'); });
+  ui.list.addEventListener('pointerout', event => {
+    const li = event.target.closest && event.target.closest('.helper');
+    if (li && !li.contains(event.relatedTarget)) li.querySelector('.helper-face')?.classList.remove('active');
+  });
   function renderHelpers() {
     const list = chosen();
     show(ui.connectStep, list.length > 0);
-    show(ui.npmMissing, Boolean(detected) && !detected.npm && detected.providers.some(d => !d.installed));
+    const npmFor = id => { const p = state.providers.find(x => x.id === id); return !p || p.needsNpm !== false; };
+    show(ui.npmMissing, Boolean(detected) && !detected.npm && detected.providers.some(d => (!d.installed || d.outdated) && npmFor(d.id)));
+    renderUpdateAll(list);
     ui.list.replaceChildren(...list.map(p => {
       const s = statusOf(p);
-      const li = el('li', 'helper');
+      const li = el('li', 'helper' + (p.ready ? ' ready' : ''));
       li.dataset.id = p.id;
+      li.append(helperFace(p));
       const d = detected && detected.providers.find(x => x.id === p.id);
       if (d && d.version) { li.dataset.version = d.version; li.title = p.name + ' ' + d.version; }
+      const blocked = Boolean(detected) && !detected.npm && p.needsNpm !== false;
+      let meters = null;
       const who = el('div', 'who');
       who.append(el('div', 'name', p.name), el('div', 'sub', p.method === 'apikey' ? 'API Key · 用 OpenCode 打开' : '账号登录'));
-      if (p.note) who.append(el('div', 'note', p.note));
+      // One line in colour, only when there is something to do (a newer version, an old copy to remove); everything else
+      // (the installed version, why this program, which copy is in use) folds into 「详情」.
+      const facts = [];
+      if (p.note) facts.push(p.note);
+      if (d && d.installed && d.version) {
+        facts.push('已装版本 ' + d.version + (d.outdated && d.latest ? '，最新 ' + d.latest : d.latest ? '（已是最新）' : ''));
+        if (d.leftovers && d.leftovers.length) {
+          const mb = Math.round(d.leftovers.reduce((n, b) => n + b.bytes, 0) / 1024 / 1024);
+          who.append(el('div', 'note', '有更新时留下的旧版本备份（' + mb + ' MB），确认新版本能用后可以删掉'));
+        }
+        if (d.removable && d.removable.length) {
+          who.append(el('div', 'note', '电脑上有一份旧的，可以删掉'));
+          facts.push('比较旧的那份：' + d.removable.join('、'));
+        } else if (d.outdated && !updating.has(p.id)) {
+          who.append(el('div', 'note', d.latest ? '有新版本 ' + d.latest : '有新版本'));
+          if (d.path) facts.push('正在用的是 ' + d.path + '；如果更新后还是旧版本，可能电脑里还有别的旧版本');
+        }
+      }
       const used = (state.usage || {})[p.id];
       if (used) {
         const top = Object.entries(used.models).sort((a, b) => b[1] - a[1]).map(([m, n]) => m + ' ' + n + ' 次').join('、');
-        who.append(el('div', 'usage', '软件用它：今天 ' + used.today.runs + ' 次 · 最近 7 天 ' + used.week.runs + ' 次（' +
-          used.week.minutes + ' 分钟' + (top ? '；' + top : '') + '）· 最近 30 天 ' + used.month.runs + ' 次'));
+        facts.push(['usage', '软件用它：今天 ' + used.today.runs + ' 次 · 最近 7 天 ' + used.week.runs + ' 次（' +
+          used.week.minutes + ' 分钟' + (top ? '；' + top : '') + '）· 最近 30 天 ' + used.month.runs + ' 次']);
+      }
+      if (facts.length) {
+        const more = el('details', 'more helper-facts');
+        more.open = factsOpen.has(p.id);
+        more.addEventListener('toggle', () => { if (more.open) factsOpen.add(p.id); else factsOpen.delete(p.id); });
+        more.append(el('summary', null, '详情'), ...facts.map(f => (Array.isArray(f) ? el('div', 'fact ' + f[0], f[1]) : el('div', 'fact', f))));
+        who.append(more);
       }
       const actions = el('div', 'actions');
-      if (s.installed === false) {
-        actions.append(button(p.method === 'apikey' ? '安装 OpenCode' : '安装', 'primary', () => openTerminal(p, 'install'), detected && !detected.npm));
-      } else if (s.installed && p.method === 'login') {
+      if (s.busy) {
+        actions.append(button('取消', 'secondary', () => api.cancelUpdate(p.id)));
+      } else if (s.installed === false) {
+        actions.append(button(p.method === 'apikey' ? '安装 OpenCode' : '安装', 'primary', () => startUpdates([p.id]), blocked));
+      } else if (s.outdated) {
+        actions.append(button('更新', 'primary', () => startUpdates([p.id]), blocked));
+      }
+      if (d && ((d.removable && d.removable.length) || (d.leftovers && d.leftovers.length))) {
+        actions.append(button(d.removable && d.removable.length ? '删除旧的那份' : '删除旧版本备份', 'primary', async () => {
+          const result = await api.removeOldCopy(p.id);
+          if (result.message) ui.tip.textContent = result.message;
+          detected = await api.detectProviders();
+          renderHelpers();
+        }));
+      }
+      // Already the newest: no Update button. Only when the newest version could not be looked up (offline) is it offered anyway.
+      if (s.installed && !s.busy && !s.outdated && p.method === 'login' && !(d && d.latest)) {
+        actions.append(button('更新', 'secondary', () => startUpdates([p.id]), blocked));
+      }
+      if (s.installed && p.method === 'login') {
         actions.append(button(p.ready ? '重新登录' : '连接', p.ready ? 'secondary' : 'primary', () => openTerminal(p, 'connect')));
       } else if (s.installed && p.method === 'apikey') {
         if (p.ready) {
@@ -209,7 +1159,11 @@
           actions.append(button('填写 Key', 'primary', () => showKeyRow(li, p), !state.keychain));
         }
       }
-      if (p.ready) {
+      if (p.ready && LIVE_QUOTA.has(p.id)) {
+        meters = liveQuota.get(p.id) ? quotaView(liveQuota.get(p.id)) : el('div', 'meters note', '正在读取剩余额度……');
+        if (!liveQuota.has(p.id)) loadQuota(p.id, false);
+        actions.append(button('刷新额度', 'secondary', () => loadQuota(p.id, true)));
+      } else if (p.ready) {
         actions.append(button('查看额度', 'secondary', async () => {
           const shown = li.querySelector('.quota');
           if (shown) { shown.remove(); return; }
@@ -223,6 +1177,8 @@
         }));
       }
       li.append(who, el('span', 'pill ' + s.cls, s.text), actions);
+      if (updating.has(p.id)) li.append(updateTrack(updating.get(p.id)));
+      if (meters) li.append(meters);
       if (s.installed && p.method === 'apikey' && !p.ready && !state.keychain) {
         li.append(el('div', 'note', '这台电脑没有可用的系统钥匙串，不能安全保存 Key。'));
       }
@@ -284,104 +1240,696 @@
     renderHelpers();
     renderRoles();
     renderCustomRoles();
+    helpersDrawerSig = drawerSig();
   }
 
-  // ---- ④ the user's own roles (desktop/src/custom-roles.js) -----------------------------------------------------------------
-  const STEP_NAMES = { plan: '做规划', write: '写代码', review: '检查代码', act: '额外·动手', check: '额外·检查' };
-  let team = null;   // importing a team: {text} while writing, {busy}, or {drafts, by} to confirm
+  // ---- ④ your team: the user's own roles (desktop/src/custom-roles.js, docs/desktop-roles.md) -------------------------------------
+  // One picture of how a module goes (做规划 → 写代码 → 写完后补充 → 检查代码 → 再查一遍), with the user's roles as chips on the
+  // jobs they are for. Without any role the two built-in jobs are still there, with the built-in requirements. One way in (导入角色…),
+  // and one way to say where a role goes (the same row of job chips when importing, writing or changing a role).
+  const STEP_NAMES = { plan: '做规划', write: '写代码', review: '检查代码', act: '写完后补充', check: '再查一遍' };
+  const FLOW = ['plan', 'write', 'act', 'review', 'check'];
+  const STEP_HINTS = { act: '写完代码后接手，会改这个模块的文件', check: '和检查一起只读检查，有问题就退回重写' };
+  let team = null;      // importing: {text} while writing, {busy}, or {drafts, by} to confirm
+  let openRole = null;  // the role whose card is open under the picture
 
   function aiWords(job) {
     return job ? nameOf(job.provider) + '（' + (job.model === null ? '默认模型' : job.model) + '）' : '由做规划的 AI 分配';
   }
+  // A role may be split among several AIs (custom-roles.js parts): who does one of its steps, and what that step is about.
+  const roleAi = (r, step) => (r.parts && r.parts[step] && r.parts[step].ai) || r.ai || null;
+  const roleTask = (r, step) => (r.parts && r.parts[step] && r.parts[step].task) || '';
+  const extraOf = r => r.steps.find(s => STEP_HINTS[s]) || null;
+  // the short name people know: ChatGPT for ChatGPT（Codex）, Gemini for Antigravity（Gemini）
+  const shortAi = job => job.provider === 'antigravity' ? 'Gemini' : (nameOf(job.provider) || job.provider).replace(/（.*）/, '');
+  const gapOf = (r, step) => (state.teamGaps || []).some(g => g.role === r.name && g.steps.includes(step));
+  // The role's jobs, one line each: 做规划 · 设计前端 · Claude.
+  function partList(r) {
+    const list = el('div', 'role-parts');
+    for (const step of r.steps) {
+      const job = roleAi(r, step), task = roleTask(r, step);
+      const row = el('div', 'role-part');
+      row.dataset.step = step;
+      if (job) row.style.setProperty('--bird', AI_COLOURS[job.provider] || 'var(--muted)');
+      const face = el('span', 'part-face');
+      if (job) face.append(mascotPicture(job.provider) || birdPicture());
+      row.append(face, el('span', 'pill role-step', STEP_NAMES[step]), el('span', 'part-task', task || r.summary),
+        el('span', 'part-who' + (gapOf(r, step) ? ' gap' : ''), !job ? '自动安排' : gapOf(r, step) ? shortAi(job) + ' 没连上，先自动安排' : shortAi(job)));
+      list.append(row);
+    }
+    return list;
+  }
+
+  // The job chips: any together, except 写完后补充 and 再查一遍 (a role does at most one of the two).
+  function stepPicker(steps, onChange) {
+    const row = el('div', 'step-pick');
+    row.setAttribute('role', 'group');
+    const draw = () => {
+      for (const chip of row.children) chip.setAttribute('aria-pressed', String(steps.includes(chip.dataset.step)));
+    };
+    for (const step of FLOW) {
+      const chip = el('button', 'step-chip' + (STEP_HINTS[step] ? ' extra' : ''), STEP_NAMES[step]);
+      chip.type = 'button';
+      chip.dataset.step = step;
+      if (STEP_HINTS[step]) chip.title = STEP_HINTS[step];
+      chip.addEventListener('click', () => {
+        const on = steps.includes(step);
+        const next = on ? steps.filter(s => s !== step) : STEP_HINTS[step] ? steps.filter(s => !STEP_HINTS[s]).concat(step) : steps.concat(step);
+        steps.splice(0, steps.length, ...FLOW.filter(s => next.includes(s)));
+        draw();
+        onChange(steps);
+      });
+      row.append(chip);
+    }
+    draw();
+    return row;
+  }
 
   function renderCustomRoles() {
     show(ui.customStep, chosen().length > 0);
-    const planners = state.customRoles.filter(r => r.steps.includes('plan'));
-    show(ui.planRole, planners.length > 0);
-    ui.planRoleSelect.replaceChildren(new Option('不用角色', ''), ...planners.map(r => new Option(r.name, r.id, false, r.id === state.planRole)));
-    ui.customList.replaceChildren(...state.customRoles.map(r => {
-      const li = el('li', 'custom-role');
-      li.dataset.role = r.id;
-      const head = el('div', 'custom-role-head');
-      head.append(el('span', 'name', r.name), ...r.steps.map(step => el('span', 'pill role-step', STEP_NAMES[step])));
-      const actions = el('div', 'actions');
-      actions.append(link('改', () => { roleDraft = { draft: { ...r }, replaces: r.id }; renderCustomRoles(); }),
-        link('导出', () => customAction(() => api.exportRole(r.id))),
-        link('分享', () => shareRole(r.id)),
-        link('删除', () => customAction(async () => { state = await api.removeRole(r.id); })));
-      li.append(head, el('div', 'sub', r.summary), el('div', 'note', '谁来做：' + aiWords(r.ai)), actions);
-      if (roleShares.has(r.id)) li.append(roleShareBox(r.id));
-      return li;
+    const roles = state.customRoles;
+    if (openRole && !roles.some(r => r.id === openRole)) openRole = null;
+    ui.teamFlow.replaceChildren(...FLOW.filter(step => !STEP_HINTS[step] || roles.some(r => r.steps.includes(step))).map((step, i) => {
+      const station = el('div', 'station' + (STEP_HINTS[step] ? ' extra' : ''));
+      station.dataset.step = step;
+      if (i) station.append(el('span', 'flow-arrow', '→'));
+      const body = el('div', 'station-body');
+      body.append(el('div', 'station-name', STEP_NAMES[step]));
+      const here = roles.filter(r => r.steps.includes(step));
+      if (!here.length) body.append(el('div', 'station-default', step === 'plan' ? 'AI 自己判断' : '内置要求'));
+      for (const r of here) {
+        const used = step === 'plan' && state.planRole === r.id;
+        const chip = el('button', 'role-chip' + (openRole === r.id ? ' open' : '') + (step === 'plan' && !used ? ' idle' : ''), r.name);
+        chip.type = 'button';
+        chip.dataset.role = r.id;
+        chip.setAttribute('aria-expanded', String(openRole === r.id));
+        if (used) chip.append(el('span', 'chip-mark', '在用'));
+        chip.addEventListener('click', () => { openRole = openRole === r.id ? null : r.id; roleDraft = null; renderCustomRoles(); });
+        body.append(chip);
+      }
+      station.append(body);
+      return station;
     }));
-    if (!state.customRoles.length) ui.customList.replaceChildren(el('li', 'muted', '还没有角色。'));
+    const role = roles.find(r => r.id === openRole);
+    const card = Boolean(role) && !roleDraft && !team;   // one thing open at a time
+    show(ui.roleDetail, card);
+    ui.roleDetail.replaceChildren(...(card ? [roleCard(role)] : []));
     show(ui.customForm, Boolean(roleDraft));
     ui.customForm.replaceChildren(...(roleDraft ? [roleForm(roleDraft.draft, roleDraft.replaces)] : []));
-    show(ui.publicRoles, Boolean(publicRoles));
-    if (publicRoles) ui.publicRoles.replaceChildren(...publicRoleList());
     show(ui.teamBox, Boolean(team));
     if (team) ui.teamBox.replaceChildren(...teamParts());
+    show(ui.customActions, !team && !roleDraft);
+    const rules = state.rules || [];
+    show(ui.teamRules, rules.length > 0);
+    ui.teamRules.replaceChildren(...(rules.length ? [el('div', 'tag', '团队规矩（你反复提过的要求，每个岗位都照做）'), ...rules.map(r => {
+      const row = el('div', 'rule-row');
+      row.append(el('span', 'rule-chip', r), link('去掉', () => customAction(async () => { state = await api.removeRule(r); })));
+      return row;
+    })] : []));
+    show(ui.starterRoles, drawerStarters);
+    if (drawerStarters) {
+      ui.starterRoles.replaceChildren(el('div', 'tag', '常用角色（加进来以后就是你自己的，可以改）'), ...(state.starters || []).map(r => {
+        const row = el('div', 'public-role');
+        row.dataset.role = r.id;
+        const text = el('div', 'who');
+        text.append(el('span', 'name', r.name), ...(r.parts ? [el('div', 'sub', r.summary), partList(r)]
+          : [...r.steps.map(step => el('span', 'pill role-step', STEP_NAMES[step])), el('div', 'sub', r.summary)]));
+        row.append(text, r.mine ? el('span', 'note', '已在你的团队里') : button('加进团队', 'secondary small', () => addStarter(r)));
+        return row;
+      }), link('收起', () => { drawerStarters = false; renderCustomRoles(); }));
+    }
+    show(ui.publicRoles, Boolean(publicRoles));
+    if (publicRoles) ui.publicRoles.replaceChildren(...publicRoleList());
   }
 
-  // ---- importing a whole team of agent prompts ----------------------------------------------------------------------------------
-  const SLOTS = [['plan', '做规划'], ['write', '写代码'], ['review', '检查代码'], ['act', '新岗位·动手（写完代码后接手，会改文件）'],
-    ['check', '新岗位·检查（和检查员一起只读检查）'], ['', '不导入']];
+  // One role, opened from its chip: what it is, and what can be done with it.
+  function roleCard(r) {
+    const card = el('div', 'custom-role');
+    card.dataset.role = r.id;
+    const head = el('div', 'custom-role-head');
+    head.append(el('span', 'name', r.name), ...(r.parts ? [] : r.steps.map(step => el('span', 'pill role-step', STEP_NAMES[step]))));
+    const prompt = document.createElement('details');
+    prompt.append(el('summary', null, '看看要求'), el('pre', 'tech-text', r.prompt));
+    card.append(head, el('div', 'sub', r.summary));
+    if (r.steps.includes('plan')) {
+      const used = state.planRole === r.id;
+      const row = el('div', 'plan-use');
+      row.append(el('span', 'note', used ? '规划时按它的要求来做。' : '现在规划时没用它。'),
+        link(used ? '规划时不用它' : '规划时用它', () => customAction(async () => { state = await api.setPlanRole(used ? null : r.id); })));
+      card.append(row);
+    }
+    if (r.parts) card.append(partList(r));
+    else if (r.ai) card.append(el('div', 'note', '固定由 ' + aiWords(r.ai) + ' 来做'));
+    const actions = el('div', 'actions');
+    actions.append(link('改', () => { roleDraft = { draft: clone(r), replaces: r.id }; renderCustomRoles(); }),
+      link('导出', () => customAction(() => api.exportRole(r.id))),
+      link('分享', () => shareRole(r.id)),
+      link('删除', () => customAction(async () => { state = await api.removeRole(r.id); })));
+    card.append(prompt, actions);
+    if (roleShares.has(r.id)) card.append(roleShareBox(r.id));
+    return card;
+  }
 
+  // ---- the team as a picture, outside the drawer --------------------------------------------------------------------------------
+  // What each job does when no role is given (the app's built-in requirements), in the user's words.
+  const BUILT_IN = { plan: '把需求拆成模块，写清每个模块怎么算做好', write: '按大纲写这个模块', review: '逐条对照验收标准检查，有问题就退回重写' };
+  let teamFolded = remembered('team.folded', true);   // one line until the person opens it (2026-11-26: the page was crowded)
+
+  // The main conversation: who is on the team and what each one is for, along the way a module goes. Shown once the user has a role.
+  let teamCardSig = '';
+  // The folded team in words: who plans, writes and checks (the AIs set for them), and the person's own roles.
+  function teamLine(roles) {
+    const who = [['plan', '规划'], ['write', '写代码'], ['review', '检查']].map(([id, words]) => {
+      const ai = setAi(id);
+      return ai ? words + ' ' + shortAi({ provider: ai }) : null;
+    }).filter(Boolean);
+    const mine = roles.length ? ['角色 ' + roles.map(r => r.name).slice(0, 3).join('、') + (roles.length > 3 ? ' 等 ' + roles.length + ' 个' : '')] : [];
+    return [...who, ...mine].join(' · ') || '用内置的规划、写代码和检查';
+  }
+  function renderTeamCard() {
+    const roles = state.customRoles || [];
+    const rules = state.rules || [];
+    show(ui.teamCard, Boolean(state.project));
+    if (!state.project) { teamCardSig = ''; return; }
+    const sig = JSON.stringify([
+      state.project.folder, teamFolded, startersOpen, state.planRole, state.critics, state.rules, state.teamGaps,
+      state.planningNow, state.critiquingNow, state.working, state.roles,
+      (offices.get('chat') || {}).picked || null,
+      (state.providers || []).map(p => [p.id, p.chosen, p.ready]),
+      roles.map(r => [r.id, r.name, r.steps, r.ai, r.parts]),
+    ]);
+    if (sig === teamCardSig && ui.teamCard.childElementCount) return;
+    teamCardSig = sig;
+    const head = el('div', 'team-card-head');
+    const openFold = () => { teamFolded = !teamFolded; remember('team.folded', teamFolded); renderTeamCard(); };
+    if (teamFolded) {   // one line: who does what; 「看看」 opens the office
+      ui.teamCard.classList.add('folded');
+      head.append(el('span', 'team-card-title', '你的团队'), el('span', 'note', teamLine(roles)), link('看看', openFold));
+      ui.teamCard.replaceChildren(head);
+      return;
+    }
+    if (!roles.length && !rules.length) {   // nobody yet: say what happens anyway, and offer a few common roles to start from
+      ui.teamCard.classList.remove('folded');
+      head.append(el('span', 'team-card-title', '你的团队'),
+        el('span', 'note', '还没有自己的角色：用内置的规划、写代码和检查，规划时 AI 会按需求自己加角色'),
+        link(startersOpen ? '收起' : '挑几个常用的', () => { startersOpen = !startersOpen; renderTeamCard(); }), link('收拢', openFold));
+      const activity = chatActivity();
+      const rooms = officeRooms([], activity);
+      ui.teamCard.replaceChildren(head, ...(startersOpen ? [starterChips()] : []), officeView('chat', rooms, activity.working),
+        criticLine(rooms[0].planner && rooms[0].planner.provider));
+      return;
+    }
+    head.append(el('span', 'team-card-title', '你的团队'), el('span', 'note', '先由一个 AI 写整份大纲，再让每个模块走同一条流水线'),
+      link('收拢', openFold), link('管理', () => openHelpers().then(() => ui.customStep.scrollIntoView({ block: 'start', behavior: 'smooth' }))));
+    ui.teamCard.classList.remove('folded');
+    // The office: a room per job; the legend under it says, in two lines, who plans and how a module goes through the rooms.
+    const activity = chatActivity();
+    const rooms = officeRooms(roles, activity);
+    const parts = [head, officeView('chat', rooms, activity.working)];
+    const planner = rooms[0].planner;
+    parts.push(el('div', 'office-legend', '① ' + (planner ? planner.name : '做规划的 AI') + ' 写整份大纲（前端、后端都在里面），'
+      + (rooms[0].figures.length ? '会议桌旁的专家给它提要求；' : '') + '项目大时你同意后各部分再细化设计。'
+      + '② 大纲确认后，每个模块依次经过后面的房间；房间里的角色由规划 AI 按模块挑着用。点小人看它负责什么。'));
+    parts.push(criticLine(planner && planner.provider));
+    for (const g of state.teamGaps || []) parts.push(el('div', 'team-gap', g.text));
+    if (rules.length) {
+      const list = el('div', 'team-rule-line');
+      list.append(el('span', 'map-step', '团队规矩（每个岗位都照做）'), ...rules.map(r => el('span', 'rule-chip', r)));
+      parts.push(list);
+    }
+    ui.teamCard.replaceChildren(...parts);
+  }
+
+  // What the AIs are doing now, in any request: the steps running (by job) and whether a request is being planned.
+  function chatActivity() {
+    const working = [];
+    for (const a of state.working || []) {
+      const item = requestsById.get(a.request);
+      for (const st of a.steps || []) working.push({ step: st.kind, provider: st.provider, key: a.request + ':' + st.module,
+        text: '正在' + (st.kind === 'write' ? '写' : '检查') + '模块 ' + (st.module + 1) + (item ? '（' + item.text.slice(0, 16) + '）' : '') });
+    }
+    return { working, planning: (state.planningNow || []).length > 0, critiquing: (state.critiquingNow || []).map(c => c.provider) };
+  }
+
+  // ---- the 点评席 ------------------------------------------------------------------------------------------------------------------
+  // In a room the lead AI does the job (it walks, asks, writes); AIs on the 点评席 look at what it made and say what they would change.
+  // The planning room's 点评席: connected AIs the user seated there, never the planning AI itself.
+  const autoCritics = planner => (state.critics || []).filter(id => id !== planner && state.providers.some(p => p.id === id && p.chosen && p.ready));
+  function criticLine(planner) {
+    const line = el('div', 'critic-line');
+    const others = state.providers.filter(p => p.chosen && p.ready && p.id !== planner);
+    line.append(el('span', 'map-step', '规划室点评席'));
+    if (!others.length) {
+      line.append(el('span', 'note', '只连了一家 AI：连上第二家后，可以请它在每版大纲写完后点评'));
+      return line;
+    }
+    const seated = new Set(autoCritics(planner));
+    for (const p of others) {
+      const chip = el('button', 'critic-chip' + (seated.has(p.id) ? ' on' : ''), (seated.has(p.id) ? '✓ ' : '＋ ') + shortAi({ provider: p.id }));
+      chip.type = 'button';
+      chip.dataset.id = p.id;
+      chip.setAttribute('aria-pressed', String(seated.has(p.id)));
+      chip.addEventListener('click', async () => {
+        const next = new Set(state.critics || []);
+        if (next.has(p.id)) next.delete(p.id); else next.add(p.id);
+        try { state = await api.setCritics([...next]); } catch (error) { ui.error.textContent = plainError(error); }
+        renderTeamCard();
+      });
+      line.append(chip);
+    }
+    line.append(el('span', 'note', seated.size ? '每版大纲写完，它们马上挑毛病' : '点一家，请它在每版大纲写完后挑毛病'));
+    return line;
+  }
+
+  // ---- the office (office.js) -----------------------------------------------------------------------------------------------------
+  // Each room is an office with its own name; the job it is for goes beside the name.
+  const ROOM_NAMES = { plan: '规划室', write: '开发室', act: '补充工坊', review: '检查室', check: '复查室' };
+  // Who does a job by default: the AI set for planning, writing or checking; the extra jobs (补充, 复查) go to another AI than the one
+  // that writes (a second pair of eyes), the checking AI when it is another, else any other connected one.
+  const setAi = id => { const r = (state.roles || []).find(x => x.id === id); return r && r.provider ? r.provider : null; };
+  const defaultAi = step => {
+    if (step !== 'act' && step !== 'check') return setAi({ plan: 'plan', write: 'write', review: 'review' }[step]);
+    const writer = setAi('write'), checker = setAi('review');
+    if (checker && checker !== writer) return checker;
+    const other = state.providers.find(p => p.chosen && p.ready && p.id !== writer);
+    return other ? other.id : writer || checker;
+  };
+  const strengthsOf = id => ((state.providers || []).find(p => p.id === id) || {}).strengths || '';
+  // The rooms of the user's team: the planning room (the experts, the planning AI) and a room for each job that has someone in it.
+  // activity: {working: [{step, provider, role?, text}], planning, marks: [{step, role?, provider, state, text}]}
+  function officeRooms(roles, activity = {}) {
+    const planRole = roles.find(r => r.id === state.planRole && r.steps.includes('plan'));
+    const planFixed = planRole && roleAi(planRole, 'plan') && !gapOf(planRole, 'plan') ? roleAi(planRole, 'plan').provider : null;
+    const plannerId = planFixed || defaultAi('plan');
+    const rooms = [{ step: 'plan', name: ROOM_NAMES.plan, job: '做规划', walking: Boolean(activity.planning),
+      figures: roles.filter(r => r.steps.includes('plan')).map(r => ({ key: r.id + ':plan', kind: 'person', name: r.name,
+        duty: roleTask(r, 'plan') || r.summary, who: r.id === state.planRole ? '规划时给规划 AI 提要求' : '在团队里，现在规划时没用它' })),
+      planner: plannerId ? { key: 'planner', kind: 'ai', provider: plannerId, name: shortAi({ provider: plannerId }),
+        colour: AI_COLOURS[plannerId], duty: '写整份大纲：拆模块（前端、后端都在里面）、定验收标准、给每个模块派 AI 和角色',
+        who: shortAi({ provider: plannerId }) + ' 担任' + (planRole ? '，照「' + planRole.name + '」的要求' : ''),
+        state: activity.planning ? 'working' : null, recent: activity.planning ? '正在写大纲，边写边想要问你的问题' : '' } : null,
+      // the 点评席: the AIs that give a second opinion on each outline (one room may have a lead and reviewers; docs/desktop-roles.md)
+      critics: autoCritics(plannerId).map(provider => ({ key: 'critic:' + provider, kind: 'ai', seat: 'critic', provider,
+        name: shortAi({ provider }), colour: AI_COLOURS[provider],
+        duty: '点评：' + shortAi({ provider: plannerId }) + ' 每写完一版大纲，它马上看一遍，挑出问题和建议，你在大纲页一条条决定采不采纳',
+        who: shortAi({ provider }) + ' 坐点评席（在团队卡片下面可以换人）',
+        state: (activity.critiquing || []).includes(provider) ? 'working' : null,
+        recent: (activity.critiquing || []).includes(provider) ? '正在给大纲挑毛病' : '' })) }];
+    for (const step of FLOW.filter(x => x !== 'plan' && (!STEP_HINTS[x] || roles.some(r => r.steps.includes(x))))) {
+      // the experts (roles) sit at desks; the room's AIs are drawn once each, however many experts they work for
+      const here = roles.filter(r => r.steps.includes(step)).map(r => {
+        const fixed = roleAi(r, step), gap = gapOf(r, step), provider = (fixed && !gap ? fixed.provider : null) || defaultAi(step);
+        return { key: r.id + ':' + step, kind: 'person', provider, role: r.name, name: r.name,
+          duty: roleTask(r, step) || r.summary,
+          who: fixed ? (gap ? shortAi(fixed) + ' 还没连上，先由 ' + shortAi({ provider }) + ' 做' : shortAi(fixed) + ' 担任')
+            : '规划时分给合适的 AI' + (provider ? '（平时是 ' + shortAi({ provider }) + '）' : '') };
+      });
+      const providers = [...new Set(here.map(f => f.provider).filter(Boolean))];
+      if (!providers.length && defaultAi(step)) providers.push(defaultAi(step));
+      const ais = providers.map(provider => {
+        const mine = here.filter(f => f.provider === provider);
+        return { key: step + ':' + provider, kind: 'ai', provider, name: shortAi({ provider }), colour: AI_COLOURS[provider],
+          duty: mine.length ? '在' + ROOM_NAMES[step] + '按' + mine.map(f => '「' + f.name + '」').join('、') + '的要求' + STEP_NAMES[step]
+            : '按内置要求' + STEP_NAMES[step] + '：' + (BUILT_IN[step] || ''),
+          who: shortAi({ provider }) + (mine.length ? ' 担任' : ' 担任（可以按模块换）')
+            + ((step === 'act' || step === 'check') && provider !== defaultAi('write') ? '；和写代码的不是同一家，换一双眼睛' : '') };
+      });
+      rooms.push({ step, name: ROOM_NAMES[step], job: STEP_NAMES[step], extra: Boolean(STEP_HINTS[step]), figures: here, ais });
+    }
+    // what is happening, drawn on the figures: the one doing it types; waiting for the user, a "!"; sent back, a red card
+    // the state goes on the room's AI (it does the work); what happened is also noted on the expert it worked for
+    const note = (f, text) => { f.recent = (f.recent ? f.recent.split('；') : []).concat(text).slice(-3).join('；'); };   // the last three things
+    const place = (mark, state) => {   // a "!" or red card also remembers its module, so a click can open it
+      const room = rooms.find(r => r.step === mark.step);
+      if (!room || room.step === 'plan') return;
+      const ai = room.ais.find(x => x.provider === mark.provider) || room.ais[0];
+      const expert = mark.role && room.figures.find(x => x.role === mark.role);
+      if (expert) note(expert, mark.text);
+      if (!ai) return;
+      if (state && (!ai.state || state === 'working' || (state === 'alert' && ai.state === 'red'))) {
+        ai.state = state;
+        if (mark.module !== undefined && state !== 'working') ai.module = mark.module;
+      }
+      note(ai, mark.text);
+    };
+    for (const m of activity.marks || []) place(m, m.state);
+    for (const w of activity.working || []) place(w, 'working');
+    return rooms;
+  }
+
+  // One office per place (the conversation, a request's page), kept while nothing changed, so a redraw never restarts what moves;
+  // a module that went on to another room sends a paper plane there.
+  const offices = new Map();   // place -> {key, node, picked, at: Map(module key -> room)}
+  // hooks (a request's page): pick(figure or null) after a click, more(figure) the popover's extra lines.
+  function officeView(place, rooms, moving, hooks = {}) {
+    const seen = offices.get(place) || { key: '', node: null, picked: null, at: new Map() };
+    const key = JSON.stringify([rooms, seen.picked, hooks.key || '']);
+    const everyone = r => r.figures.concat(r.ais || [], r.planner ? [r.planner] : [], r.critics || []);
+    const redraw = () => { seen.key = ''; place === 'chat' ? renderTeamCard() : renderWorkTeam(); };
+    if (seen.key !== key || !seen.node) {
+      const wrap = el('div', 'office-wrap');
+      wrap.append(window.Office.render({ rooms, picked: seen.picked, picture: mascotPicture,
+        onPick: k => {
+          seen.picked = seen.picked === k ? null : k;
+          if (hooks.pick) hooks.pick(seen.picked && rooms.flatMap(everyone).find(x => x.key === seen.picked) || null);
+          redraw();
+        } }));
+      const f = seen.picked && rooms.flatMap(everyone).find(x => x.key === seen.picked);
+      if (f) {
+        const pop = el('div', 'office-pop');
+        const head = el('div', 'office-pop-head');
+        const where = rooms.find(r => everyone(r).includes(f)) || {};
+        head.append(el('span', 'name', f.name), el('span', 'note', (where.name || '') + (where.job ? ' · ' + where.job : '')),
+          link('关上', () => { seen.picked = null; if (hooks.pick) hooks.pick(null); redraw(); }));
+        pop.append(head, el('div', 'member-duty', '负责：' + (f.duty || '')), el('div', 'note', '由谁来做：' + (f.who || '')),
+          ...(f.kind === 'ai' && strengthsOf(f.provider) ? [el('div', 'note office-pop-strengths', '擅长：' + strengthsOf(f.provider))] : []),
+          el('div', 'note', '最近：' + (f.recent || '没在做事')), ...(hooks.more ? hooks.more(f) : []));
+        wrap.append(pop);
+      } else if (seen.picked) { seen.picked = null; if (hooks.pick) hooks.pick(null); }
+      seen.node = wrap;
+      seen.key = key;
+    }
+    const next = new Map((moving || []).map(m => [m.key, m.step]));
+    const office = seen.node.querySelector('.office');
+    for (const [k, step] of next) {
+      const before = seen.at.get(k);
+      if (before && before !== step) requestAnimationFrame(() => window.Office.fly(office, before, step));
+    }
+    seen.at = next;
+    offices.set(place, seen);
+    return seen.node;
+  }
+
+  // A few common roles to start from: one click adds one to the team (it is then the user's own to change).
+  let startersOpen = false;
+  function starterChips() {
+    const row = el('div', 'starter-chips');
+    for (const r of state.starters || []) {
+      const chip = el('button', 'starter-chip' + (r.mine ? ' mine' : ''), (r.mine ? '✓ ' : '＋ ') + r.name);
+      chip.type = 'button';
+      chip.dataset.role = r.id;
+      const jobs = r.steps.map(step => STEP_NAMES[step] + (roleAi(r, step) ? '（' + shortAi(roleAi(r, step)) + '）' : '')).join(' + ');
+      chip.title = jobs + '：' + r.summary;
+      chip.disabled = r.mine;
+      chip.append(el('span', 'starter-what', jobs + ' · ' + r.summary));
+      chip.addEventListener('click', () => addStarter(r));
+      row.append(chip);
+    }
+    return row;
+  }
+
+  async function addStarter(r) {
+    try {
+      const result = await api.saveRole({ name: r.name, summary: r.summary, steps: r.steps, prompt: r.prompt, ai: null, parts: r.parts || null }, null);
+      state = result.state;
+    } catch (error) { ui.error.textContent = plainError(error); }
+    renderAll();
+    renderHeader();
+  }
+
+  // ---- habits: something the user asked for again and again becomes a team rule with one click (desktop/src/habits.js) -----------
+  function renderHabits() {
+    const h = state.habit;
+    for (const box of [ui.habitChat, ui.habitWork]) {
+      show(box, Boolean(h));
+      if (!h) { box.replaceChildren(); delete box.dataset.key; continue; }
+      if (box.dataset.key === h.key) continue;   // keep what the user is typing
+      box.dataset.key = h.key;
+      const input = document.createElement('input');
+      input.maxLength = 200;
+      input.value = h.text;
+      input.setAttribute('aria-label', '要记下的规矩');
+      const message = el('div', 'error');
+      const run = fn => async () => {
+        try { state = await fn(); } catch (error) { message.textContent = plainError(error); return; }
+        renderHeader();
+        renderAll();
+      };
+      const row = el('div', 'actions');
+      row.append(button('不用', 'secondary small', run(() => api.dismissHabit(h.key))),
+        button('记进团队规矩', 'primary small', run(() => api.keepRule(input.value, h.key))));
+      box.replaceChildren(el('div', 'habit-title', '你已经 ' + h.times + ' 次提到类似的要求'),
+        el('div', 'habit-said', h.said.map(t => '“' + t + '”').join('  ')),
+        el('div', 'note', '记进团队规矩，以后新的大纲里每个岗位都照这个做（可以先改改字）：'), input, row, message);
+    }
+  }
+
+  // A request's page: who told whom what between modules (the office itself is the building above it, renderOffice).
+  function renderWorkTeam() {
+    const w = workState;
+    const hasMessages = (w.messages || []).length > 0;
+    const canSteer = !w.applied && (w.modules || []).length > 0;
+    if (!hasMessages && !canSteer && !(w.contracts || []).length) { show(ui.workTeam, false); ui.workTeam.replaceChildren(); return; }
+    const parts = [...((w.contracts || []).length ? [contractList(w)] : []), messageList(w.messages || [], null, canSteer ? w : null)];
+    const hadFocus = document.activeElement && ui.workTeam.contains(document.activeElement)
+      ? { key: document.activeElement.dataset && document.activeElement.dataset.draftKey,
+        start: document.activeElement.selectionStart, end: document.activeElement.selectionEnd } : null;
+    show(ui.workTeam, true);
+    ui.workTeam.replaceChildren(...parts);
+    if (hadFocus && hadFocus.key) {
+      const next = ui.workTeam.querySelector('[data-draft-key="' + hadFocus.key + '"]');
+      if (next) {
+        next.focus();
+        if (typeof hadFocus.start === 'number' && typeof next.setSelectionRange === 'function') {
+          try { next.setSelectionRange(hadFocus.start, hadFocus.end); } catch { /* ignore */ }
+        }
+      }
+    }
+  }
+
+  function jumpToModule(idx) {
+    if (!workState || !workState.modules[idx]) return;
+    selected = idx;
+    userChose = true;
+    renderWork();
+    requestAnimationFrame(() => ui.detail.scrollIntoView({ block: 'nearest', behavior: reducedMotion() ? 'auto' : 'smooth' }));
+  }
+
+  // Who told whom what (super_agent/local_work.py, work_messages): each message goes through the work ledger, which checks it, keeps
+  // it and hands it to the other module's writer the next time it works. only: a module index, to list only what it sent or got.
+  // 接口约定 (outline `contracts`, as their owners changed them since): what one module offers the others, fixed before they start.
+  function contractList(w) {
+    const box = el('div', 'talk contracts');
+    const head = el('div', 'talk-head');
+    head.append(el('div', 'tag', '接口约定'), el('span', 'note', '开工前定好，只有提供它的模块能改，改了会通知用到它的模块'));
+    const names = Object.fromEntries((w.modules || []).filter(m => m.folder).map(m => [m.folder, m.name]));
+    const list = el('ul', 'contract-list');
+    for (const c of w.contracts) {
+      const li = el('li', 'contract-item' + (c.version > 1 ? ' changed' : ''));
+      const top = el('div', 'contract-top');
+      top.append(el('span', 'contract-name', c.name), el('span', 'contract-version', '第 ' + c.version + ' 版'),
+        el('span', 'contract-who', (names[c.owner] || c.owner) + ' 提供 → ' + c.users.map(u => names[u] || u).join('、')));
+      const details = document.createElement('details');
+      details.append(el('summary', null, c.version > 1 && c.why ? '改过：' + c.why : '看约定内容'), el('pre', 'contract-text', c.text));
+      li.append(top, details);
+      list.append(li);
+    }
+    box.append(head, list);
+    return box;
+  }
+
+  const MESSAGE_WORDS = { inbox: '还没读', reopened: x => '「' + x.to_name + '」本来已经做好，为这条消息又改了一轮',
+    over: x => '「' + x.to_name + '」被叫回改的次数到上限了，没再让它改，请你看一下' };
+  let messagesOpen = false;
+  const ROLE_WORDS = { review: ' 的检查员', check: ' 的检查岗位', contract: '（接口约定）' };
+  function messageList(messages, only, steerWork = null) {
+    const mine = only === null ? messages : messages.filter(x => x.from === only || x.to === only);
+    const box = el('div', 'talk');
+    if (only === null) {
+      const head = el('div', 'talk-head');
+      head.append(el('div', 'tag', '模块之间的消息'),
+        el('span', 'note', mine.length ? mine.length + ' 条 · 经中台转交，对方正在干活就马上收到' : '经中台转交，对方正在干活就马上收到；你也可以中途给模块留句话'));
+      if (current && workState && (workState.modules || []).length) {
+        const title = String(current.title || current.text || workState.goal || '').slice(0, 40);
+        const notes = async mode => {
+          try {
+            const done = await api.syncNotes(current.id, title, mode);
+            if (done && done.vault) showToast('已同步 ' + done.count + ' 篇笔记到 ' + done.dir + '，之后每一步做完会自动更新');
+            else if (done) showToast('不再自动同步，已写的笔记都还在');
+            workState = await api.workState(current.id);
+            renderWorkTeam();
+          } catch (error) { showToast(plainError(error)); }
+        };
+        const syncBox = el('span', 'notes-sync');
+        if (workState.notesVault) {
+          syncBox.title = '同步到 ' + workState.notesVault + '：每一步做完自动更新；你在笔记「我的笔记」里写的不会被覆盖';
+          syncBox.append(el('span', 'notes-on', '● 已同步到 Obsidian'), link('改位置', () => notes('again')), link('停止同步', () => notes('off')));
+        } else {
+          syncBox.append(link('同步到 Obsidian', () => notes('sync')));
+          syncBox.title = '把模块、真实接口、接口约定和消息写成 Obsidian 笔记，之后自动跟着项目更新，方便以后接手维护';
+        }
+        head.append(syncBox);
+      }
+      box.append(head);
+    }
+    if (mine.length) {
+      const list = el('ol', 'talk-list');
+      const shown = only === null && !messagesOpen ? mine.slice(-4) : mine;
+      const whoNode = (idx, label) => {
+        if (typeof idx === 'number' && idx >= 0 && workState && workState.modules[idx]) {
+          const b = el('button', 'talk-who-btn', label);
+          b.type = 'button';
+          b.title = '查看模块「' + label + '」';
+          b.addEventListener('click', () => jumpToModule(idx));
+          return b;
+        }
+        return el('span', 'talk-who', label);
+      };
+      for (const x of shown) {
+        const li = el('li', 'talk-item' + (x.from < 0 ? ' from-user' : '') + (x.effect === 'over' ? ' over' : x.read ? ' read' : ''));
+        li.dataset.id = String(x.number);
+        const route = el('div', 'talk-route');
+        route.append(whoNode(x.from, x.from_name + (ROLE_WORDS[x.role] || '')), el('span', 'talk-arrow', '→'), whoNode(x.to, x.to_name),
+          ...(x.reply_to ? [el('span', 'talk-reply-to', '回复 #' + x.reply_to)] : []), el('span', 'talk-when', '#' + x.number + ' · ' + clock(x.sent_at)));
+        const st = x.to < 0 ? '给你的回复' : x.effect === 'over' ? MESSAGE_WORDS.over(x) : x.read ? '已读' + (x.effect === 'reopened' ? ' · ' + MESSAGE_WORDS.reopened(x) : '')
+          : x.effect === 'reopened' ? MESSAGE_WORDS.reopened(x) : x.seen ? '对方正在干活，已经看到' : MESSAGE_WORDS.inbox;
+        const stateRow = el('div', 'talk-state', st);
+        if (steerWork && current && x.from >= 0) {
+          const answer = el('button', 'talk-answer', '回复');
+          answer.type = 'button';
+          answer.addEventListener('click', () => {
+            talkDraft.reply = x.number;
+            talkDraft.to = String(x.from);
+            renderWorkTeam();
+            const box = ui.workTeam.querySelector('[data-draft-key="talk-input"]');
+            if (box) box.focus();
+          });
+          stateRow.append(answer);
+        }
+        li.append(route, el('div', 'talk-text', x.text), stateRow);
+        list.append(li);
+      }
+      box.append(list);
+      if (only === null && mine.length > 4) {
+        box.append(link(messagesOpen ? '只看最近 4 条' : '看全部 ' + mine.length + ' 条', () => { messagesOpen = !messagesOpen; renderWorkTeam(); }));
+      }
+    }
+    if (only === null && steerWork && current) {
+      const form = el('form', 'talk-compose');
+      const target = document.createElement('select');
+      target.setAttribute('aria-label', '发给哪个模块');
+      const unfinished = steerWork.modules.filter(m => !m.done);
+      if (unfinished.length) target.append(new Option('发给：所有未完成模块', 'all'));
+      for (const m of steerWork.modules) {
+        target.append(new Option('发给：模块 ' + (m.index + 1) + ' ' + m.name + (m.done ? '（已完成）' : ''), String(m.index)));
+      }
+      if ([...target.options].some(o => o.value === talkDraft.to)) target.value = talkDraft.to;
+      else if (target.options.length) { target.value = target.options[0].value; talkDraft.to = target.value; }
+      target.addEventListener('change', () => { talkDraft.to = target.value; });
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.maxLength = 300;
+      input.placeholder = talkDraft.reply ? '回复 #' + talkDraft.reply + '…' : '中途给模块补充一句（经中台转交，对方正在干活就马上收到）…';
+      input.value = talkDraft.text;
+      input.dataset.draftKey = 'talk-input';
+      input.addEventListener('input', () => { talkDraft.text = input.value; sendBtn.disabled = !input.value.trim(); err.textContent = ''; });
+      const sendBtn = el('button', 'secondary small', '转告模块');
+      sendBtn.type = 'submit';
+      sendBtn.disabled = !input.value.trim();
+      const err = el('span', 'error');
+      err.setAttribute('role', 'alert');
+      form.addEventListener('submit', async event => {
+        event.preventDefault();
+        const text = input.value.trim();
+        if (!text || !current) return;
+        sendBtn.disabled = true;
+        err.textContent = '';
+        const to = target.value === 'all' ? null : Number(target.value);
+        try {
+          await api.sendModuleMessage(current.id, to, text, talkDraft.reply);
+          talkDraft.text = '';
+          talkDraft.reply = null;
+          workState = await api.workState(current.id);
+          renderOutline();
+          showToast(to === null ? '已转告所有未完成模块' : '已转告模块「' + workState.modules[to].name + '」');
+        } catch (error) {
+          err.textContent = plainError(error);
+          sendBtn.disabled = false;
+        }
+      });
+      const controls = el('div', 'talk-compose-row');
+      if (talkDraft.reply) {
+        const chip = el('button', 'talk-reply-chip', '回复 #' + talkDraft.reply + ' ×');
+        chip.type = 'button';
+        chip.title = '不回复了，改成新消息';
+        chip.addEventListener('click', () => { talkDraft.reply = null; renderWorkTeam(); });
+        controls.append(chip);
+      }
+      controls.append(target, sendBtn);
+      form.append(input, controls, err);
+      box.append(form);
+    }
+    return box;
+  }
+
+  function stepOutcome(st) {
+    const words = STEP_WORDS[st.kind === 'write' ? 'write' : 'review'];
+    return words[String(st.outcome)] || '做完了';
+  }
+
+  // ---- importing: pasted text or files; role files are read directly, anything else the planning AI sorts into jobs -------------
   function teamParts() {
-    if (team.busy) return [el('div', 'note', '正在请做规划的 AI 读你的提示词，拆成一个个角色……通常一两分钟。')];
+    if (team.busy) return [el('div', 'note', '正在请做规划的 AI 读你的提示词，放到合适的岗位上……通常一两分钟。')];
     if (!team.drafts) {
       const text = document.createElement('textarea');
-      text.rows = 8;
+      text.rows = 7;
       text.maxLength = 60000;
-      text.placeholder = '把你给 AI 助手写的提示词粘贴在这里（可以是好几个角色写在一起），或者点“选择文件”。';
+      text.placeholder = '把你给 AI 写的提示词粘贴在这里，一段或一整套都行。也可以直接选文件。';
       text.value = team.text || '';
-      text.addEventListener('input', () => { team.text = text.value; });
       const run = async pasted => {
         team = { busy: true };
         renderCustomRoles();
         try {
           const result = await api.importTeam(pasted);
-          team = result ? { drafts: result.roles.map(d => ({ ...d, slot: d.steps[0], open: false })), by: result.by } : null;
+          team = result ? { drafts: result.roles.map(d => ({ ...d, steps: [...d.steps] })), by: result.by } : { text: pasted || '' };
+          if (team.drafts && !team.drafts.length) { team = { text: pasted || '' }; ui.customError.textContent = '没有从里面读出角色。'; }
         } catch (error) { team = { text: pasted || '' }; ui.customError.textContent = plainError(error); }
         renderCustomRoles();
       };
+      const go = button('整理', 'primary small', () => run(text.value), !text.value.trim());
+      text.addEventListener('input', () => { team.text = text.value; go.disabled = !text.value.trim(); });
       const row = el('div', 'actions');
-      row.append(button('取消', 'secondary small', () => { team = null; renderCustomRoles(); }),
-        button('选择文件…', 'secondary small', () => run(null)),
-        button('交给 AI 整理', 'primary small', () => run(text.value), false));
-      return [el('div', 'tag', '导入一整套 AI 助手提示词'),
-        el('p', 'muted', 'AI 会把它拆成一个个角色，对应到做规划、写代码、检查代码上；对应不上的会变成新岗位。你看过、改好再保存。'), text, row];
+      row.append(button('取消', 'secondary small', () => { team = null; ui.customError.textContent = ''; renderCustomRoles(); }),
+        button('选择文件…', 'secondary small', () => run(null)), go);
+      return [el('div', 'tag', '导入角色'), text, row];
     }
-    const out = [el('div', 'tag', team.by + ' 拆出了 ' + team.drafts.length + ' 个角色，请确认每个放在哪个岗位')];
+    const count = () => team.drafts.filter(d => d.steps.length).length;
+    const save = button('', 'primary small', () => customAction(async () => {
+      for (const d of team.drafts.filter(x => x.steps.length && !x.saved)) {
+        const result = await api.saveRole({ name: d.name, summary: d.summary, prompt: d.prompt, steps: d.steps, ai: d.ai || null, parts: d.parts || null }, null);
+        state = result.state;
+        d.saved = true;
+      }
+      team = null;
+    }));
+    const label = () => {
+      const n = count();
+      save.textContent = n ? '保存 ' + n + ' 个角色' : '一个都不要';
+      save.disabled = !n;
+    };
+    label();
+    const n = team.drafts.length;
+    const out = [el('div', 'tag', (team.by ? team.by + ' 整理出 ' : '读出了 ') + n + ' 个角色，看看岗位放得对不对')];
     team.drafts.forEach((d, i) => {
-      const box = el('div', 'team-draft');
+      const box = el('div', 'team-draft' + (d.steps.length ? '' : ' skipped'));
       box.dataset.index = String(i);
-      const slot = document.createElement('select');
-      for (const [value, label] of SLOTS) slot.append(new Option(label, value, false, d.slot === value));
-      slot.addEventListener('change', () => { d.slot = slot.value; });
       const head = el('div', 'team-head');
-      head.append(el('span', 'name', d.name), slot);
+      head.append(el('span', 'name', d.name), el('span', 'sub', d.summary));
+      const pick = stepPicker(d.steps, steps => { box.classList.toggle('skipped', !steps.length); label(); });
       const prompt = document.createElement('textarea');
       prompt.rows = 5;
       prompt.maxLength = 4000;
       prompt.value = d.prompt;
       prompt.addEventListener('input', () => { d.prompt = prompt.value; });
       const details = document.createElement('details');
-      details.append(el('summary', null, '查看和修改要求'), prompt);
-      box.append(head, el('div', 'sub', d.summary), ...(d.why ? [el('div', 'note', 'AI 的理由：' + d.why)] : []), details);
+      details.append(el('summary', null, '看看要求' + (d.why ? '，为什么放在这里' : '')), ...(d.why ? [el('div', 'note', d.why)] : []), prompt);
+      box.append(head, pick, details);
       out.push(box);
     });
-    const save = button('保存这些角色', 'primary small', () => customAction(async () => {
-      const chosen = team.drafts.filter(d => d.slot);
-      for (const d of chosen) {
-        const result = await api.saveRole({ name: d.name, summary: d.summary, prompt: d.prompt, steps: [d.slot], ai: null }, null);
-        state = result.state;
-        d.saved = true;
-      }
-      team = null;
-    }));
     const row = el('div', 'actions');
-    row.append(button('取消', 'secondary small', () => { team = null; renderCustomRoles(); }), save);
-    out.push(el('p', 'muted', '保存后，做规划的 AI 会按模块内容决定用哪些角色；新岗位只加给需要它的模块。'), row);
+    row.append(el('span', 'muted', '不想要的，把岗位都点掉就行。'),
+      button('取消', 'secondary small', () => { team = null; renderCustomRoles(); }), save);
+    out.push(row);
     return out;
   }
 
@@ -444,8 +1992,8 @@
       row.dataset.role = r.id;
       const text = el('div', 'who');
       text.append(el('span', 'name', r.name), ...r.steps.map(step => el('span', 'pill role-step', STEP_NAMES[step])), el('div', 'sub', r.summary));
-      row.append(text, r.mine ? el('span', 'note', '已在你的角色里')
-        : button('加到我的角色', 'secondary small', () => customAction(async () => {
+      row.append(text, r.mine ? el('span', 'note', '已在你的团队里')
+        : button('加到我的团队', 'secondary small', () => customAction(async () => {
           state = await api.adoptRole(r.id);
           publicRoles = await api.publicRoles();
         })));
@@ -465,6 +2013,7 @@
     }
   }
 
+  // Writing or changing one role: a name, the jobs, the requirements. The one-line description and a fixed AI are optional.
   function roleForm(draft, replaces) {
     const box = el('div', 'role-form');
     const field = (label, control) => { const wrap = el('label', 'model-pick'); wrap.append(el('span', 'sub', label), control); return wrap; };
@@ -472,107 +2021,261 @@
     name.maxLength = 60;
     name.value = draft.name || '';
     name.placeholder = '例如：前端设计师';
-    const summary = document.createElement('input');
-    summary.maxLength = 300;
-    summary.value = draft.summary || '';
-    summary.placeholder = '一句话说明它适合做什么（做规划的 AI 看这句来挑角色）';
-    const steps = el('div', 'role-steps');
-    const boxes = {};
-    for (const step of ['plan', 'write', 'review']) {
-      const label = el('label', 'check');
-      const box2 = document.createElement('input');
-      box2.type = 'checkbox';
-      box2.checked = (draft.steps || []).includes(step);
-      boxes[step] = box2;
-      label.append(box2, document.createTextNode(' ' + STEP_NAMES[step]));
-      steps.append(label);
-    }
-    const extra = document.createElement('select');   // an extra job is its only step
-    for (const [value, label] of [['', '不是（用在上面勾选的步骤）'], ['act', '新岗位·动手：写完代码后接手，会改文件'], ['check', '新岗位·检查：和检查员一起只读检查']]) {
-      extra.append(new Option(label, value, false, (draft.steps || []).includes(value)));
-    }
-    const syncExtra = () => { for (const b of Object.values(boxes)) b.disabled = Boolean(extra.value); };
-    extra.addEventListener('change', syncExtra);
-    syncExtra();
-    const who = document.createElement('select');
-    who.append(new Option('由做规划的 AI 分配', ''));
-    for (const a of agentList.length ? agentList : chosen().map(p => ({ id: p.id, name: p.name, models: [{ model: null, label: '默认模型' }] }))) {
-      for (const m of a.models) who.append(new Option(a.name + '（' + m.label + '）', a.id + '|' + (m.model || '')));
-    }
-    if (draft.ai) {
-      const value = draft.ai.provider + '|' + (draft.ai.model || '');
-      if (![...who.options].some(o => o.value === value)) who.append(new Option(aiWords(draft.ai), value));
-      who.value = value;
-    }
+    const steps = [...(draft.steps || [])];
     const prompt = document.createElement('textarea');
-    prompt.rows = 8;
+    prompt.rows = 7;
     prompt.maxLength = 4000;
     prompt.value = draft.prompt || '';
     prompt.placeholder = '你的要求，比如：\n页面要符合无障碍标准（WCAG AA）；\n按钮文字至少 16px；\n配色只用品牌色和灰色。';
+    const summary = document.createElement('input');
+    summary.maxLength = 300;
+    summary.value = draft.summary || '';
+    summary.placeholder = '不写就用要求的第一句';
+    // 分工: each job of the role can go to its own AI (自动 = the planning AI chooses), with a few words on what that job is about.
+    const split = {};
+    for (const step of steps) split[step] = { task: roleTask(draft, step), ai: roleAi(draft, step) };
+    const aiChoices = agentList.length ? agentList : chosen().map(p => ({ id: p.id, name: p.name, models: [{ model: null, label: '默认模型' }] }));
+    const partsBox = el('div', 'part-rows');
+    const drawParts = () => {
+      partsBox.replaceChildren(...steps.map(step => {
+        const part = split[step] || (split[step] = { task: '', ai: null });
+        const row = el('div', 'part-row');
+        row.dataset.step = step;
+        const who = document.createElement('select');
+        who.setAttribute('aria-label', STEP_NAMES[step] + '由谁来做');
+        who.append(new Option('自动安排', ''));
+        for (const a of aiChoices) for (const m of a.models) who.append(new Option(a.name.replace(/（.*）/, '') + (m.model ? '（' + m.label + '）' : ''), a.id + '|' + (m.model || '')));
+        if (part.ai) {
+          const value = part.ai.provider + '|' + (part.ai.model || '');
+          if (![...who.options].some(o => o.value === value)) who.append(new Option(aiWords(part.ai), value));
+          who.value = value;
+        }
+        who.addEventListener('change', () => {
+          const [provider, model] = who.value ? who.value.split('|') : [];
+          part.ai = provider ? { provider, model: model || null } : null;
+        });
+        const task = document.createElement('input');
+        task.maxLength = 80;
+        task.value = part.task;
+        task.placeholder = '负责什么（可不写），例如：审核前端';
+        task.setAttribute('aria-label', STEP_NAMES[step] + '负责什么');
+        task.addEventListener('input', () => { part.task = task.value; });
+        row.append(el('span', 'pill role-step', STEP_NAMES[step]), task, who);
+        return row;
+      }));
+    };
+    drawParts();
+    const more = document.createElement('details');
+    more.className = 'more';
+    more.append(el('summary', null, '更多设置'), field('一句话说明（做规划的 AI 看这句来挑角色）', summary));
     const read = () => {
-      const [provider, model] = who.value ? who.value.split('|') : [];
-      return { name: name.value, summary: summary.value, prompt: prompt.value,
-        steps: extra.value ? [extra.value] : Object.keys(boxes).filter(k => boxes[k].checked), ai: provider ? { provider, model: model || null } : null };
+      const parts = {};
+      for (const step of steps) if (split[step]) parts[step] = { task: split[step].task, ai: split[step].ai };
+      return { name: name.value, summary: summary.value, prompt: prompt.value, steps, ai: null, parts };
     };
     const save = el('button', 'primary small', '保存');
     save.addEventListener('click', () => customAction(async () => {
       const result = await api.saveRole(read(), replaces);
       state = result.state;
       roleDraft = null;
+      openRole = result.saved.id;
     }));
     const cancel = el('button', 'secondary small', '取消');
     cancel.addEventListener('click', () => { roleDraft = null; ui.customError.textContent = ''; renderCustomRoles(); });
     const actions = el('div', 'actions');
     actions.append(cancel, save);
-    box.append(field('名称', name), field('说明', summary), field('用在哪些步骤', steps), field('是不是新岗位', extra), field('由谁来做', who),
-      field('要求', prompt), actions);
+    const jobs = el('div', 'model-pick');
+    jobs.append(el('span', 'sub', '放在哪个岗位'), stepPicker(steps, drawParts));
+    const crew = el('div', 'model-pick');
+    crew.append(el('span', 'sub', '分工（每个岗位可以交给不同的 AI，不选就自动安排）'), partsBox);
+    box.append(field('名称', name), jobs, crew, field('要求', prompt), more, actions);
     return box;
   }
 
   ui.customNew.addEventListener('click', () => {
     roleDraft = { draft: { name: '', summary: '', steps: ['write'], prompt: '', ai: null }, replaces: null };
+    publicRoles = null;
     renderCustomRoles();
   });
-  ui.teamImport.addEventListener('click', () => { team = { text: '' }; ui.customError.textContent = ''; renderCustomRoles(); });
+  ui.teamImport.addEventListener('click', () => { team = { text: '' }; roleDraft = null; ui.customError.textContent = ''; renderCustomRoles(); });
+  let drawerStarters = false;
+  ui.customStarters.addEventListener('click', () => { drawerStarters = !drawerStarters; renderCustomRoles(); });
   ui.customPublic.addEventListener('click', () => customAction(async () => { publicRoles = await api.publicRoles(); }));
-  ui.customImport.addEventListener('click', () => customAction(async () => {
-    const draft = await api.importRole();
-    if (draft) roleDraft = { draft, replaces: null };   // shown in the form; saved only when the user clicks 保存
-  }));
-  ui.planRoleSelect.addEventListener('change', () => customAction(async () => { state = await api.setPlanRole(ui.planRoleSelect.value || null); }));
 
   // ---- who does a module ---------------------------------------------------------------------------------------------------
+  // The model and how hard it thinks, as the app knows it (model-info.js): "Opus · 思考强度 高"; Codex's default is named.
   function modelLabel(providerId, model) {
-    if (model === null || model === undefined) return '默认模型';
     const agent = agentList.find(a => a.id === providerId);
-    const option = agent && agent.models.find(m => m.model === model);
+    const option = agent && agent.models.find(m => m.model === (model === undefined ? null : model));
+    if (option && option.detail) return option.detail;
+    if (model === null || model === undefined) return '默认模型';
     return option ? option.label.replace(/（.*）$/, '') : model;
   }
 
   function whoLabel(job) { return nameOf(job.provider) + '（' + modelLabel(job.provider, job.model) + '）'; }
 
+  let helpersOpenSeq = 0;
+  let helpersDrawerSig = '';
+  function drawerSig() {
+    return JSON.stringify([
+      editing, detected, [...updating.entries()],
+      (state.providers || []).map(p => [p.id, p.chosen, p.ready]),
+      state.roles, state.recommendation, state.keychain, state.usage,
+      state.customRoles, state.planRole, state.rules, state.teamGaps,
+    ]);
+  }
+  function renderDrawer(force = false) {
+    const sig = drawerSig();
+    if (!force && sig === helpersDrawerSig && ui.list.childElementCount) return;
+    helpersDrawerSig = sig;
+    renderChoices();
+    renderHelpers();
+    renderRoles();
+    renderCustomRoles();
+  }
   async function openHelpers() {
-    show(ui.helpers, true);
-    state = await api.state();
+    const seq = ++helpersOpenSeq;
     picked = new Set(chosen().map(p => p.id));
-    detected = null;
-    renderAll();
+    renderDrawer();   // instant skip if already rendered with current state; otherwise paints before glide starts
+    glide(ui.helpers, true);
+    const [freshState, updateList] = await Promise.all([api.state(), api.listUpdates(), afterMotion(ui.helpers, 360)]);
+    if (seq !== helpersOpenSeq || ui.helpers.hidden) return;
+    state = freshState;
+    picked = new Set(chosen().map(p => p.id));
+    updating.clear();
+    for (const u of updateList) updating.set(u.id, u);
+    renderDrawer();
     if (chosen().length) {
-      detected = await api.detectProviders();
-      renderHelpers();
+      const found = await api.detectProviders();
+      if (seq !== helpersOpenSeq || ui.helpers.hidden) return;
+      const before = JSON.stringify(detected);
+      detected = found;
+      if (JSON.stringify(found) !== before) {
+        helpersDrawerSig = '';
+        renderHelpers();
+      }
     }
   }
+
+
+  // ---- updating several AI programs at once (updates.js in the main process) -----------------------------------------------------
+  // Each install or update runs on its own, three at a time; its row shows the step it is at, a bar, and how it ended. The raw output
+  // is folded under "看过程".
+  const updating = new Map();   // provider id -> { status, kind, from, to, step, percent, text, slow, tail }
+
+  async function startUpdates(ids) {
+    await closeTerminal();
+    applyUpdates(await api.startUpdates(ids));
+  }
+
+  function updateTrack(u) {
+    const box = el('div', 'update-track is-' + u.status + (u.slow ? ' is-slow' : ''));
+    box.dataset.status = u.status;
+    const head = el('div', 'track-head');
+    head.append(el('span', 'track-text', trackText(u)));
+    if (u.from && u.to && u.status !== 'done') head.append(el('span', 'track-versions', u.from + ' → ' + u.to));
+    const bar = el('div', 'track-bar');
+    const fill = el('div', 'track-fill');
+    fill.style.width = Math.max(0, Math.min(100, u.percent || 0)) + '%';
+    bar.append(fill);
+    box.append(head);
+    if (u.status !== 'cancelled') box.append(bar);
+    const foot = el('div', 'track-foot');
+    if (u.tail && u.tail.length) {
+      const log = document.createElement('details');
+      log.className = 'track-log';
+      log.open = openLogs.has(u.id);
+      log.addEventListener('toggle', () => { if (log.open) openLogs.add(u.id); else openLogs.delete(u.id); });
+      const pre = el('pre', '', u.tail.join('\n'));
+      log.append(el('summary', '', '看过程'), pre);
+      requestAnimationFrame(() => { pre.scrollTop = pre.scrollHeight; });
+      foot.append(log);
+    }
+    if (foot.childNodes.length) box.append(foot);
+    return box;
+  }
+  const openLogs = new Set();
+  const trackText = u => (u.status === 'done' ? '✓ ' : u.status === 'failed' ? '✗ ' : '') + (u.text || '');
+
+  // The line above the list: one button for every update there is, then how the batch is going, then how it ended.
+  function renderUpdateAll(list) {
+    const items = list.map(p => updating.get(p.id)).filter(Boolean);
+    const going = items.filter(u => u.status === 'queued' || u.status === 'running');
+    const blocked = Boolean(detected) && !detected.npm;
+    const old = detected ? list.filter(p => { const s = statusOf(p); return s.outdated && !s.busy && !(blocked && p.needsNpm !== false); }) : [];
+    const box = ui.updateAll;
+    if (going.length) {
+      const running = going.filter(u => u.status === 'running').length;
+      const waiting = going.length - running;
+      const done = items.filter(u => u.status === 'done').length;
+      box.replaceChildren(el('span', 'update-all-text', '正在更新 ' + running + ' 个' + (waiting ? '，还有 ' + waiting + ' 个在排队' : '') +
+        (done ? '，已好 ' + done + ' 个' : '') + '。可以关掉这个窗口，更新会在后台继续。'));
+    } else if (items.length) {
+      const done = items.filter(u => u.status === 'done').length;
+      const failed = items.filter(u => u.status === 'failed').length;
+      const text = failed ? (done ? done + ' 个更新好了，' : '') + failed + ' 个没成功，原因写在下面。' : (items.length > 1 ? '全部 ' + done + ' 个都更新好了。' : '更新好了。');
+      const again = items.filter(u => u.status === 'failed').map(u => u.id);
+      box.replaceChildren(el('span', 'update-all-text', text));
+      if (again.length > 1) box.append(button('全部重试', 'secondary', () => startUpdates(again)));
+      box.append(button('知道了', 'link', async () => applyUpdates(await api.clearUpdates())));
+      box.classList.toggle('bad', failed > 0);
+    } else if (old.length >= 2) {
+      box.replaceChildren(el('span', 'update-all-text', old.length + ' 个 AI 有新版本：' + old.map(p => p.name).join('、')),
+        button('全部更新', 'primary', () => startUpdates(old.map(p => p.id))));
+    } else {
+      box.replaceChildren();
+    }
+    if (!items.length || going.length) box.classList.remove('bad');
+    show(box, box.childNodes.length > 0);
+  }
+
+  // A change from the main process: a step or a percentage is drawn in place (nothing re-plays); when one ends, the programs are
+  // looked for again and the list is drawn anew.
+  let redetecting = null;
+  function applyUpdates(list) {
+    const before = new Map(updating);
+    updating.clear();
+    for (const u of list) updating.set(u.id, u);
+    const ended = list.some(u => ['done', 'failed', 'cancelled'].includes(u.status) && (!before.get(u.id) || before.get(u.id).status !== u.status));
+    const shape = u => u ? u.status + '|' + Boolean(u.tail && u.tail.length) : '';
+    const sameShape = list.length === before.size && list.every(u => shape(before.get(u.id)) === shape(u));
+    if (ended) {
+      if (!redetecting) redetecting = api.detectProviders().then(found => { detected = found; }).finally(() => { redetecting = null; renderHelpers(); });
+      return;
+    }
+    if (!sameShape || ui.helpers.hidden) { if (!ui.helpers.hidden) renderHelpers(); return; }
+    for (const u of list) patchTrack(u);
+    renderUpdateAll(chosen());
+  }
+
+  function patchTrack(u) {
+    const row = ui.list.querySelector('.helper[data-id="' + u.id + '"]');
+    const old = row && row.querySelector('.update-track');
+    if (!old) return;
+    old.classList.toggle('is-slow', Boolean(u.slow));
+    old.querySelector('.track-text').textContent = trackText(u);
+    const fill = old.querySelector('.track-fill');
+    if (fill) fill.style.width = Math.max(0, Math.min(100, u.percent || 0)) + '%';
+    const versions = old.querySelector('.track-versions');
+    if (!versions && u.from && u.to) old.querySelector('.track-head').append(el('span', 'track-versions', u.from + ' → ' + u.to));
+    const pre = old.querySelector('.track-log pre');
+    if (pre && u.tail) { pre.textContent = u.tail.join('\n'); pre.scrollTop = pre.scrollHeight; }
+  }
+  api.onUpdates(applyUpdates);
 
   // ---- terminal --------------------------------------------------------------------------------------------------------------
   async function openTerminal(p, kind) {
     await closeTerminal();
     show(ui.box, true);
-    ui.tip.textContent = kind === 'install'
-      ? '正在安装，下面会显示安装过程。装好后这个窗口会提示结束。'
+    ui.tip.textContent = kind === 'install' || kind === 'update'
+      ? (kind === 'update' ? '正在更新到最新版本' : '正在安装') + '，下面会显示过程。完成后这个窗口会提示结束。'
       : p.method === 'apikey'
         ? '这是通用编程助手 OpenCode，已经用你保存的 ' + p.name + ' Key 打开。第一次用时可以在里面选模型。'
         : '在下面的窗口里按提示登录 ' + p.name + '（可能会打开浏览器）。登录好了，点“我已登录好了”。';
     show(ui.done, kind === 'connect' && p.method === 'login');
+    show(ui.progress, false);
+    show(ui.bar, false);
+    ui.closeTerminal.textContent = kind === 'install' || kind === 'update' ? '取消' : '关闭这个窗口';
     term = new window.Terminal({ cursorBlink: true, fontSize: 13, theme: { background: '#111111' } });
     fit = new window.FitAddon.FitAddon();
     term.loadAddon(fit);
@@ -597,20 +2300,41 @@
     terminalFor = null;
     if (term) term.dispose();
     term = null;
+    show(ui.progress, false);
+    show(ui.bar, false);
     show(ui.box, false);
+    if (githubLoginWatch) githubLoggedIn();
   }
 
   api.onTerminalData(({ id, data }) => { if (id === terminalId && term) term.write(data); });
+  // How far an install or update has come, and a warning when it is slow or still (progress.js).
+  api.onTerminalProgress(({ id, level, text, percent }) => {
+    if (id !== terminalId) return;
+    ui.progress.textContent = text;
+    ui.progress.className = level === 'ok' || level === 'done' ? 'muted' : 'warning';
+    show(ui.progress, true);
+    // A bar that fills when the total is known; otherwise a moving one (a <progress> without a value).
+    if (level === 'done') ui.bar.value = 100;
+    else if (typeof percent === 'number') ui.bar.value = percent;
+    else ui.bar.removeAttribute('value');
+    ui.bar.dataset.level = level;
+    show(ui.bar, true);
+  });
   api.onTerminalExit(async ({ id }) => {
+    if (terminalFor && terminalFor.provider.id === 'github') githubLoggedIn();
     if (id !== terminalId || !term) return;
     terminalId = null;
     term.write('\r\n\x1b[90m（这个窗口里的程序已经结束了，可以关闭）\x1b[0m\r\n');
-    if (terminalFor && terminalFor.kind === 'install') {
+    if (terminalFor && (terminalFor.kind === 'install' || terminalFor.kind === 'update')) {
       detected = await api.detectProviders();
       renderHelpers();
     }
   });
-  window.addEventListener('resize', () => { if (fit) fit.fit(); });
+  let fitRaf = 0;
+  window.addEventListener('resize', () => {
+    if (!fit || fitRaf) return;
+    fitRaf = requestAnimationFrame(() => { fitRaf = 0; if (fit) fit.fit(); });
+  });
 
   ui.done.addEventListener('click', async () => {
     if (!terminalFor) return;
@@ -619,41 +2343,437 @@
     renderAll();
   });
   ui.closeTerminal.addEventListener('click', closeTerminal);
-  ui.helpersButton.addEventListener('click', openHelpers);
+  ui.helpersButton.addEventListener('click', () => { closeOver(); openHelpers(); });
   ui.connectNow.addEventListener('click', openHelpers);
-  ui.helpersClose.addEventListener('click', async () => { await closeTerminal(); show(ui.helpers, false); await refresh(); });
+  ui.helpersClose.addEventListener('click', async () => {
+    helpersOpenSeq++;
+    glide(ui.helpers, false);
+    await Promise.all([closeTerminal(), afterMotion(ui.helpers, 220)]);
+    state = await api.state();
+    renderHeader();
+    refreshRings();
+  });
+
+  // ---- 授权记录: what the user approved, the habits learned from them, the red lines and the quota throttle --------------------------
+  // The page can only take things back (or ask the app to widen a habit, which the app confirms in its own dialog); it never grants.
+  const DECISION_WORDS = { approved: '同意', denied: '拒绝', auto: '自动放行', revoked: '撤销' };
+  let permitsView = null;
+  async function openPermits() {
+    glide(ui.permits, true);
+    await loadPermits();
+  }
+  async function loadPermits() {
+    ui.permitsError.textContent = '';
+    try { permitsView = await api.permitsList(); } catch (error) { ui.permitsError.textContent = plainError(error); return; }
+    renderPermits();
+  }
+  async function permitAct(action) {
+    ui.permitsError.textContent = '';
+    try { permitsView = await action(); renderPermits(); } catch (error) { ui.permitsError.textContent = plainError(error); }
+    await refreshHeader().catch(() => {});
+  }
+  const shortFolder = folder => folder ? folder.split(/[\\/]/).filter(Boolean).pop() || folder : '所有项目';
+  function renderPermits() {
+    const v = permitsView;
+    if (!v) return;
+    const parts = [];
+    const section = (title, note) => { parts.push(el('h3', null, title)); if (note) parts.push(el('div', 'note', note)); };
+
+    section('批准过的开工', '在批准的范围内继续做不会再问你。撤销后，正在做的那一步做完就停下。');
+    if (!v.permits.length) parts.push(el('div', 'muted', '现在没有还在生效的批准。'));
+    for (const p of v.permits) {
+      const row = el('div', 'permit');
+      const item = p.request && requestsById.get(p.request);
+      row.append(el('div', 'name', p.words + ' · ' + shortFolder(p.folder)),
+        el('div', 'note', (item ? '需求：' + item.text.slice(0, 30) + ' · ' : '') + '批准于 ' + dayTime(p.createdAt) +
+          (p.until ? ' · 到 ' + dayTime(p.until) : ' · 到这条需求做完')),
+        button('撤销', 'secondary', () => permitAct(() => api.revokePermit(p.id))));
+      parts.push(row);
+    }
+
+    section('按你的习惯自动放行', '同一个项目里连续同意 ' + v.learnAfter + ' 次的低风险操作，以后自动放行；30 天没用到会自己失效。拒绝一次就会取消。');
+    if (!v.rules.length) parts.push(el('div', 'muted', '还没有学到的习惯。'));
+    for (const r of v.rules) {
+      const row = el('div', 'permit low');
+      row.append(el('div', 'name', r.words + ' · ' + (r.folder ? shortFolder(r.folder) : '所有项目')),
+        el('div', 'note', '学到于 ' + dayTime(r.createdAt) + (r.uses ? ' · 已自动放行 ' + r.uses + ' 次' : '') +
+          (r.lastUsedAt ? ' · 上次 ' + dayTime(r.lastUsedAt) : '')));
+      const actions = el('div', 'actions');
+      if (r.folder) actions.append(button('所有项目都这样', 'secondary', () => permitAct(() => api.widenRule(r.id))));
+      actions.append(button('撤销', 'secondary', () => permitAct(() => api.revokeRule(r.id))));
+      row.append(actions);
+      parts.push(row);
+    }
+    const learning = v.learnable.filter(l => l.streaks && !v.rules.some(r => r.category === l.category));
+    for (const l of learning) parts.push(el('div', 'note', '正在学习：「' + l.words + '」'));
+
+    section('始终问你', '这些操作每一次都会单独问你，不会被任何批准范围或习惯覆盖。');
+    const red = el('ul', 'crit');
+    for (const r of v.red) red.append(el('li', 'permit red', r.words));
+    parts.push(red);
+
+    section('额度限流', '某个 AI 的额度剩不到一半时，它一次只做一步（不会停下），其他 AI 照常同时做。你可以手动解除，到额度刷新为止。');
+    if (!v.throttle.length) parts.push(el('div', 'muted', '没有能读到额度的 AI。'));
+    for (const t of v.throttle) {
+      const row = el('div', 'permit' + (t.throttled ? ' red' : ''));
+      const lift = v.lifts.find(l => l.provider === t.provider);
+      row.append(el('div', 'name', t.name), el('div', 'note', t.throttled ? '已限流：额度剩 ' + Math.round(t.left) + '%，一次只做一步'
+        : lift ? '你已解除限流，到 ' + dayTime(lift.until) + (t.low ? '（额度剩 ' + Math.round(t.left) + '%）' : '')
+          : t.low ? '额度剩 ' + Math.round(t.left) + '%' : '额度充足，不限流'));
+      if (t.throttled) row.append(button('解除限流', 'secondary', () => permitAct(() => api.liftThrottle(t.provider))));
+      else if (lift) row.append(button('恢复限流', 'secondary', () => permitAct(() => api.restoreThrottle(t.provider))));
+      parts.push(row);
+    }
+
+    section('最近的记录');
+    const log = el('ul', 'permit-log');
+    for (const entry of v.log.slice(0, 50)) {
+      log.append(el('li', null, dayTime(entry.at) + ' · ' + (DECISION_WORDS[entry.decision] || entry.decision) + ' · ' + entry.words +
+        (entry.folder ? ' · ' + shortFolder(entry.folder) : '')));
+    }
+    if (!v.log.length) log.append(el('li', 'muted', '还没有记录。'));
+    parts.push(log);
+    ui.permitsBody.replaceChildren(...parts);
+  }
+  ui.permitsButton.addEventListener('click', () => { closeOver(); openPermits(); });
+  ui.permitsClose.addEventListener('click', () => glide(ui.permits, false));
+  api.onPermitsChanged(payload => {
+    if (!ui.permits.hidden) loadPermits();
+    if (payload && payload.quietThrottle) {
+      const q = payload.quietThrottle;
+      showToast(q.name + ' 额度剩 ' + q.left + '%，已静默限流为一次一步，其他 AI 照常并行');
+    }
+  });
+
+  // ---- 用手机连接 (docs/mobile.md): a QR code with a one-time code (5 minutes), and the phones already connected -----------------
+  let phoneTimer = null;
+  async function openPhone() {
+    glide(ui.phone, true);
+    await newPhoneCode();
+  }
+  async function newPhoneCode() {
+    ui.phoneError.textContent = '';
+    clearTimeout(phoneTimer);
+    try {
+      const pair = await api.phonePair();
+      ui.phoneQr.src = 'data:image/svg+xml;base64,' + btoa(pair.svg);
+      ui.phoneQr.hidden = false;
+      ui.phoneQrAgain.hidden = true;
+      ui.phoneQrNote.textContent = '5 分钟内有效，只能用一次。';
+      renderPhones(pair.devices);
+      renderRemote(pair.remote);
+      shownVia = pair.via;
+      phoneTimer = setTimeout(() => {   // the code ran out: say so instead of showing a code that no longer works
+        ui.phoneQr.hidden = true;
+        ui.phoneQrNote.textContent = '二维码过期了。';
+        ui.phoneQrAgain.hidden = false;
+      }, Math.max(0, pair.expiresAt - Date.now()));
+    } catch (error) {
+      ui.phoneQr.hidden = true;
+      ui.phoneError.textContent = plainError(error);
+    }
+  }
+  // 在外面也能用 (tailnet.js): the switch, and the one thing to do next when there is one
+  let shownVia = null;
+  const REMOTE_WORDS = {
+    off: '现在只能在同一个 Wi‑Fi 下用。打开后，手机在哪都能连这台电脑，手机不用装任何东西。',
+    starting: '正在准备……',
+    login: '第一次打开需要登录 Tailscale（免费），用来给这台电脑一个固定的网址。登录一次就行。',
+    'no-funnel': '还差一步：在 Tailscale 里允许这台电脑使用「公开地址」。点下面的按钮，在打开的页面里点同意。',
+    public: '已打开。二维码已经换成固定网址，在家在外都能用；之前连过的手机需要重新扫一次。',
+    missing: '这个版本还没有带上需要的小程序，请更新软件。',
+    error: '没能打开，稍后再试一次（关掉再打开这个开关）。',
+  };
+  function renderRemote(remote) {
+    if (!remote) return;
+    const st = remote.wanted ? remote.state : 'off';
+    ui.phoneRemote.checked = remote.wanted;
+    ui.phoneRemote.disabled = remote.state === 'missing';
+    ui.phoneRemoteNote.textContent = REMOTE_WORDS[st] || REMOTE_WORDS.error;
+    const go = { login: '去登录 Tailscale', 'no-funnel': '去允许公开地址' }[st];
+    ui.phoneRemoteGo.hidden = !go;
+    ui.phoneRemoteGo.textContent = go || '';
+  }
+  ui.phoneRemote.addEventListener('change', async () => {
+    ui.phoneError.textContent = '';
+    try { renderRemote((await api.phoneRemote(ui.phoneRemote.checked)).remote); } catch (error) { ui.phoneError.textContent = plainError(error); }
+  });
+  ui.phoneRemoteGo.addEventListener('click', () => api.phoneRemoteOpen().catch(error => { ui.phoneError.textContent = plainError(error); }));
+  api.onPhoneRemote(async st => {
+    if (ui.phone.hidden) return;
+    const view = await api.phoneDevices().catch(() => null);
+    if (view) renderRemote(view.remote);
+    // the public address came (or went): the QR code on screen must carry the address that works now
+    if ((st.state === 'public') !== (shownVia === 'public')) await newPhoneCode();
+  });
+
+  function renderPhones(devices) {
+    ui.phoneNone.hidden = devices.length > 0;
+    ui.phoneList.replaceChildren(...devices.map(d => {
+      const li = document.createElement('li');
+      const name = document.createElement('span');
+      name.textContent = d.name + (d.lastSeen ? ' · 最近 ' + new Date(d.lastSeen).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '');
+      const forget = document.createElement('button');
+      forget.className = 'link';
+      forget.textContent = '断开';
+      forget.addEventListener('click', async () => {
+        try { renderPhones((await api.phoneForget(d.id)).devices); } catch (error) { ui.phoneError.textContent = plainError(error); }
+      });
+      li.append(name, forget);
+      return li;
+    }));
+  }
+  ui.phoneButton.addEventListener('click', () => { closeOver(); openPhone(); });
+  ui.phoneQrAgain.addEventListener('click', newPhoneCode);
+  ui.phoneClose.addEventListener('click', () => { clearTimeout(phoneTimer); glide(ui.phone, false); });
+  // something done on the phone (a new request, an approval, an acceptance): show it here too
+  api.onPhoneChanged(async message => {
+    if (!ui.phone.hidden) api.phoneDevices().then(v => renderPhones(v.devices)).catch(() => {});
+    if (current && message.request === current.id) await loadOutline();
+    await refresh();
+  });
+
+  // A soft veil behind an open drawer: clicking beside the drawer closes it, and so does Esc (also for the code view & palette).
+  // Esc inside the AI's own terminal stays with the terminal.
+  const scrim = $('scrim');
+  const openDrawer = () => [ui.helpers, ui.permits, ui.phone].find(d => !d.hidden);
+  const closerOf = d => (d === ui.helpers ? ui.helpersClose : d === ui.phone ? ui.phoneClose : ui.permitsClose);
+  const syncScrim = () => glide(scrim, Boolean(openDrawer()));
+  for (const d of [ui.helpers, ui.permits, ui.phone]) new MutationObserver(syncScrim).observe(d, { attributes: true, attributeFilter: ['hidden'] });
+  scrim.addEventListener('click', () => { const d = openDrawer(); if (d) closerOf(d).click(); });
+
+  // ---- Global Quick Switcher (Cmd/Ctrl + K) & keyboard shortcuts ---------------------------------------------------------------
+  let paletteItems = [];
+  let paletteIndex = 0;
+
+  function buildPaletteItems() {
+    const items = [];
+    if (current && workState) {
+      for (const m of workState.modules || []) {
+        items.push({
+          cat: '模块', label: '模块 ' + (m.index + 1) + '：' + m.name,
+          hint: m.working ? '正在做' : m.plain,
+          keywords: m.name + ' ' + (m.folder || '') + ' ' + m.what,
+          run: () => jumpToModule(m.index),
+        });
+      }
+      items.push({ cat: '导航', label: '返回对话', hint: '←', keywords: 'back chat conversation', run: () => ui.outlineBack.click() });
+    }
+    const seenReq = new Set();
+    for (const p of projectsCache) {
+      items.push({
+        cat: '项目', label: '项目「' + p.name + '」', hint: p.current ? '当前' : '切换',
+        keywords: p.name + ' ' + p.folder,
+        run: () => goTo(p.folder),
+      });
+      for (const it of [...(p.items || [])].reverse()) {
+        if (seenReq.has(it.request)) continue;
+        seenReq.add(it.request);
+        items.push({
+          cat: it.finished ? '已完成' : '需求', label: it.text,
+          hint: p.name + (it.failed ? ' · 需处理' : it.accepting ? ' · 待验收' : it.started ? ' · ' + it.done + '/' + it.total : ''),
+          keywords: it.text + ' ' + p.name,
+          run: () => goTo(p.folder, it.request),
+        });
+      }
+    }
+    for (const it of requestsById.values()) {
+      if (seenReq.has(it.id) || !state.project) continue;
+      items.push({ cat: '需求', label: it.text, hint: state.project.name, keywords: it.text, run: () => openOutline(it) });
+    }
+    items.push(
+      { cat: '操作', label: leftShown() ? '收起项目栏' : '展开项目栏', hint: '⌘B', keywords: 'sidebar left projects', run: () => toggleLeft() },
+      { cat: '操作', label: '打开 AI 助手', hint: '⌘,', keywords: 'ai helpers providers roles', run: () => openHelpers() },
+      { cat: '操作', label: '打开授权记录', hint: '', keywords: 'permits rules throttle', run: () => openPermits() },
+      { cat: '操作', label: '用手机连接', hint: '', keywords: 'phone qr mobile', run: () => openPhone() },
+      ...HANDS.map(h => ({ cat: '托管', label: '切到「' + h.name + '」', hint: h.id === handsOf().id ? '现在' : '',
+        keywords: 'autopilot handsfree auto 省心 托管 免打扰 盯着 全交给 ' + h.name, run: () => setHands(h.id) })),
+    );
+    return items;
+  }
+
+  function renderPalette() {
+    if (!ui.paletteList) return;
+    const q = (ui.paletteInput.value || '').trim().toLowerCase();
+    const all = buildPaletteItems();
+    paletteItems = q ? all.filter(it => (it.label + ' ' + it.cat + ' ' + it.hint + ' ' + (it.keywords || '')).toLowerCase().includes(q)) : all;
+    paletteIndex = Math.max(0, Math.min(paletteIndex, Math.max(0, paletteItems.length - 1)));
+    if (!paletteItems.length) {
+      ui.paletteList.replaceChildren(el('li', 'palette-empty', '没有找到匹配的项目、需求或操作'));
+      return;
+    }
+    const frag = document.createDocumentFragment();
+    paletteItems.slice(0, 30).forEach((it, idx) => {
+      const li = el('li');
+      const b = el('button', 'palette-item' + (idx === paletteIndex ? ' on' : ''));
+      b.type = 'button';
+      b.setAttribute('role', 'option');
+      b.setAttribute('aria-selected', String(idx === paletteIndex));
+      b.append(el('span', 'palette-cat', it.cat), el('span', 'palette-label', it.label));
+      if (it.hint) b.append(el('span', 'palette-hint', it.hint));
+      b.addEventListener('click', () => { closePalette(); it.run(); });
+      b.addEventListener('pointerenter', () => {
+        if (paletteIndex === idx) return;
+        paletteIndex = idx;
+        for (const [n, node] of [...ui.paletteList.querySelectorAll('.palette-item')].entries()) {
+          node.classList.toggle('on', n === paletteIndex);
+          node.setAttribute('aria-selected', String(n === paletteIndex));
+        }
+      });
+      li.append(b);
+      frag.append(li);
+    });
+    ui.paletteList.replaceChildren(frag);
+  }
+
+  function openPalette() {
+    if (!ui.palette) return;
+    closeAttention();
+    ui.paletteInput.value = '';
+    paletteIndex = 0;
+    renderPalette();
+    glide(ui.palette, true);
+    requestAnimationFrame(() => ui.paletteInput.focus());
+    if (!projectsLoaded) loadProjects().then(() => { if (!ui.palette.hidden) renderPalette(); });
+  }
+
+  function closePalette() {
+    if (!ui.palette || ui.palette.hidden) return;
+    glide(ui.palette, false);
+  }
+
+  if (ui.paletteButton) ui.paletteButton.addEventListener('click', openPalette);
+  if (ui.paletteClose) ui.paletteClose.addEventListener('click', closePalette);
+  if (ui.palette) ui.palette.addEventListener('click', event => { if (event.target === ui.palette) closePalette(); });
+  if (ui.paletteInput) {
+    ui.paletteInput.addEventListener('input', () => { paletteIndex = 0; renderPalette(); });
+    ui.paletteInput.addEventListener('keydown', event => {
+      if (event.isComposing) return;
+      if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        if (paletteItems.length) { paletteIndex = (paletteIndex + 1) % Math.min(paletteItems.length, 30); renderPalette(); }
+      } else if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        const count = Math.min(paletteItems.length, 30);
+        if (count) { paletteIndex = (paletteIndex - 1 + count) % count; renderPalette(); }
+      } else if (event.key === 'Enter') {
+        event.preventDefault();
+        const pickedItem = paletteItems[paletteIndex];
+        if (pickedItem) { closePalette(); pickedItem.run(); }
+      }
+    });
+  }
+
+  const isTyping = target => Boolean(target && (target.matches && target.matches('input, textarea, select') || target.isContentEditable || (target.closest && target.closest('.terminal'))));
+  document.addEventListener('keydown', event => {
+    if (event.defaultPrevented || event.isComposing) return;
+    const mod = event.metaKey || event.ctrlKey;
+    const inTerminal = Boolean(event.target && event.target.closest && event.target.closest('.terminal'));
+    if (mod && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'k' && !inTerminal) {
+      event.preventDefault();
+      if (ui.palette && !ui.palette.hidden) closePalette(); else openPalette();
+      return;
+    }
+    if (event.key === 'Escape') {
+      if (inTerminal) return;
+      if (ui.shotModal && !ui.shotModal.hidden) { ui.shotModal.hidden = true; return; }
+      if (ui.palette && !ui.palette.hidden) { closePalette(); return; }
+      if (ui.attentionPop && !ui.attentionPop.hidden) { closeAttention(); return; }
+      if (ui.handsMenu && !ui.handsMenu.hidden) { closeHands(); return; }
+      if (!code.view.hidden) { code.close.click(); return; }
+      const d = openDrawer();
+      if (d) { closerOf(d).click(); return; }
+      if (narrow.matches && leftOver) closeOver();
+      return;
+    }
+    if (isTyping(event.target)) return;
+    if (mod && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'b') { event.preventDefault(); toggleLeft(); return; }
+    if (mod && !event.altKey && !event.shiftKey && event.key === ',') {
+      event.preventDefault();
+      if (ui.helpers.hidden) openHelpers(); else ui.helpersClose.click();
+      return;
+    }
+    if (event.altKey && !mod && current && workState && workState.modules.length && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+      event.preventDefault();
+      const total = workState.modules.length;
+      const next = selected === null ? 0 : (selected + (event.key === 'ArrowDown' ? 1 : -1) + total) % total;
+      jumpToModule(next);
+    }
+  });
+  if (ui.shotClose) ui.shotClose.addEventListener('click', () => { ui.shotModal.hidden = true; });
+  if (ui.shotModal) ui.shotModal.addEventListener('click', event => { if (event.target === ui.shotModal) ui.shotModal.hidden = true; });
+  function openShot(src, title) {
+    if (!ui.shotModal || !src) return;
+    ui.shotImg.src = src;
+    ui.shotTitle.textContent = title || '界面截图预览';
+    ui.shotModal.hidden = false;
+  }
+
+  // Clicking a background OS notification brings the user straight to that project and request.
+  if (api.onNotifyOpen) {
+    api.onNotifyOpen(({ folder, request }) => {
+      closePalette();
+      closeAttention();
+      if (folder) goTo(folder, request);
+      else if (request && requestsById.has(request)) openOutline(requestsById.get(request));
+    });
+  }
 
   // ---- the outline (docs/desktop-planning-design.md) ---------------------------------------------------------------------------
   const CHECKS = { auto: '自动检查', screenshot: '截图给你看', person: '需要你亲自试' };
 
-  async function openOutline(item) {
+  let openOutlineSeq = 0;
+  async function openOutline(item, startDraft = false) {
+    const seq = ++openOutlineSeq;
     current = item;
+    outlineState = null;
     editingCard = null;
     workState = null;
     selected = null;
     userChose = false;
-    expandAll = false;
-    expanded.clear();
+    boardPick = null;
+    showAllOpinions = false;
     showFullOutline = false;
+    workLogBuffer = '';
+    outlineLogBuffer = '';
     ui.workLog.textContent = '';
     ui.outlineRequest.textContent = item.text;
     ui.outlineError.textContent = '';
     ui.outlineLog.textContent = '';
+    ui.outlineMeta.textContent = '正在读取大纲…';
+    for (const section of [ui.outlineEmpty, ui.outlineRunning, ui.outlineBody, ui.techBox, ui.outlineApproved, ui.work, ui.outlineBar]) {
+      show(section, false);
+    }
     renderMain();
-    await loadOutline();
+    const s = await loadOutline();
+    if (seq !== openOutlineSeq) return;
+    if (startDraft && current === item && s && !s.latest && !s.approval && !s.running && plannerConnected(s)) {
+      await (state.autopilot ? runAutopilotPlan() : runPlanner('draft'));
+    }
   }
 
   async function loadOutline() {
-    if (!current) return;
+    const item = current;
+    if (!item) return;
     try {
-      outlineState = await api.outlineState(current.id);
-      agentList = outlineState.agents || [];
-      workState = outlineState.approval ? await api.workState(current.id) : null;
+      const s = await api.outlineState(item.id);
+      const work = s.approval ? await api.workState(item.id) : null;
+      if (current !== item) return;
+      outlineState = s;
+      agentList = s.agents || [];
+      workState = work;
+      renderOutline();
+      return s;
     } catch (error) {
-      ui.outlineError.textContent = plainError(error);
-      return;
+      if (current === item) {
+        if (!outlineState) ui.outlineMeta.textContent = '';
+        ui.outlineError.textContent = plainError(error);
+      }
     }
-    renderOutline();
+  }
+
+  function plannerConnected(s) {
+    return s.agents.some(agent => agent.id === s.planner);
   }
 
   function clone(value) { return JSON.parse(JSON.stringify(value)); }
@@ -665,10 +2785,12 @@
     const plannerName = nameOf(s.planner) || '负责规划的 AI';
     show(ui.outlineRunning, s.running);
     show(ui.outlineEmpty, !latest && !s.running);
-    ui.outlineEmptyText.textContent = s.planner
-      ? '还没有大纲。点下面的按钮，' + plannerName + ' 会根据你的需求写一份：拆成模块，写清每个模块“怎么算做好了”。'
-      : '还没有大纲。请先在“AI 助手 → 分工”里安排谁来做规划。';
-    ui.outlineStart.disabled = !s.planner;
+    const connected = plannerConnected(s);
+    ui.outlineEmptyText.textContent = connected ? plannerName + ' 会把你的需求拆成模块，并列出每个模块的验收标准。'
+      : s.planner ? '请先连接负责规划的 ' + plannerName + '。' : '先选择并连接一个负责规划的 AI 助手。';
+    ui.outlineStart.textContent = connected ? '开始规划' : '设置规划助手';
+    if (ui.outlineFast) ui.outlineFast.disabled = !(agentList && agentList.length);
+    renderOutlineRefs((workState && workState.attachments) || s.attachments || []);
     ui.outlineMeta.textContent = latest
       ? '大纲 · 第 ' + latest.version + ' 版 · ' + (latest.author === 'ai' ? '由 ' + nameOf(latest.provider) + ' 整理' : '你修改的') +
         (approved ? ' · 已确认' : ' · 你可以直接改任何一处')
@@ -676,21 +2798,22 @@
     show(ui.outlineApproved, approved && !workState);
     if (approved) ui.outlineApproved.textContent = '✓ 第 ' + s.approval.version + ' 版大纲已确认。之后的开发和验收都按这一版来。';
     show(ui.outlineBar, Boolean(latest) && !approved && !s.running);
-    const reviewerName = nameOf(s.reviewer);
-    show(ui.outlineCritique, Boolean(s.reviewer));
-    ui.outlineCritique.textContent = '请 ' + (reviewerName || '') + ' 挑毛病（可选）';
+    if (latest && adoptedVersion !== latest.version) { adopted.clear(); adoptedVersion = latest.version; }
+    show(ui.outlineCritique, Boolean(s.reviewer) && !pickingCritics);
+    show(ui.criticChange, Boolean(s.reviewer) && !pickingCritics && agentList.length > 1);
+    ui.outlineCritique.textContent = '请 ' + defaultCritics().map(id => nameOf(id).replace(/（.*）/, '')).join('、') + ' 挑毛病（可选）';
+    renderCriticPicker();
+    renderAdopted();
     show(ui.work, Boolean(workState));
-    if (workState) renderWork();
+    if (workState) renderWork(); else renderOffice();
     const bodyVisible = !workState || showFullOutline;
     show(ui.outlineBody, bodyVisible);
     ui.outlineToggle.textContent = showFullOutline ? '收起大纲全文' : '查看确认的大纲全文';
-    const cards = latest && bodyVisible ? outlineCards(latest, approved, s.critique) : [];
-    if (cards.length) {
-      const all = latest.outline.modules.every((_, i) => expandAll || expanded.has(i));
-      const toggle = link(all ? '全部收起' : '全部展开', () => { expandAll = !all; expanded.clear(); renderOutline(); });
-      toggle.classList.add('expand-all');
-      cards.splice(1, 0, toggle);
-    }
+    const cards = latest && bodyVisible ? outlineCards(latest, approved, s.critiques || (s.critique ? [s.critique] : [])) : [];
+    // The cards rise in once per version; after that a change (adopting a suggestion, opening a card) redraws them in place, still.
+    const shown = current.id + '|' + (latest ? latest.version : 0);
+    ui.outlineBody.classList.toggle('settled', ui.outlineBody.dataset.shown === shown);
+    ui.outlineBody.dataset.shown = shown;
     ui.outlineBody.replaceChildren(...cards);
     renderTech(latest);
     if (approved && !workState) {   // confirmed, but the work never started (for example: nobody was arranged to write code yet)
@@ -723,7 +2846,7 @@
       for (const id of (m.roles && m.roles.extra) || []) {
         const role = (o.roles || []).find(r => r.id === id) || state.customRoles.find(r => r.id === id);
         const job = m.dispatch.extra && m.dispatch.extra[id];
-        if (role) row.append(el('span', 'extra-job', '＋「' + role.name + '」' + (role.steps[0] === 'act' ? '补充' : '也检查') + (job ? '（' + whoLabel(job) + '）' : '')));
+        if (role) row.append(el('span', 'extra-job', '＋「' + role.name + '」' + (roleTask(role, extraOf(role)) || (extraOf(role) === 'act' ? '补充' : '也检查')) + (job ? '（' + whoLabel(job) + '）' : '')));
       }
       const missing = [m.dispatch.write, m.dispatch.review].filter(j => !agentList.some(a => a.id === j.provider));
       if (missing.length && !approved) row.append(el('span', 'vague', '（' + nameOf(missing[0].provider) + ' 还没连接）'));
@@ -759,14 +2882,17 @@
       const select = document.createElement('select');
       select.append(new Option('不用角色', ''));
       for (const r of known.filter(r => r.steps.includes(kind))) {
-        select.append(new Option(r.name + (r.ai ? '（固定由 ' + aiWords(r.ai) + ' 做）' : ''), r.id, false, Boolean(m.roles && m.roles[kind] === r.id)));
+        const fixed = roleAi(r, kind);
+        select.append(new Option(r.name + (roleTask(r, kind) ? ' · ' + roleTask(r, kind) : '') + (fixed ? '（固定由 ' + aiWords(fixed) + ' 做）' : ''), r.id, false,
+          Boolean(m.roles && m.roles[kind] === r.id)));
       }
       const sync = () => {
         const role = known.find(r => r.id === select.value);
-        ai.disabled = Boolean(role && role.ai);
-        if (role && role.ai) {
-          const value = role.ai.provider + '|' + (role.ai.model || '');
-          if (![...ai.options].some(x => x.value === value)) ai.append(new Option(aiWords(role.ai), value));
+        const fixed = role && roleAi(role, kind);
+        ai.disabled = Boolean(fixed);
+        if (fixed) {
+          const value = fixed.provider + '|' + (fixed.model || '');
+          if (![...ai.options].some(x => x.value === value)) ai.append(new Option(aiWords(fixed), value));
           ai.value = value;
         }
       };
@@ -779,21 +2905,22 @@
     const writeRole = rolePick('write', write.select);
     const reviewRole = rolePick('review', review.select);
     // The extra jobs (team members beyond the three): ticked ones work on this module, each with its own AI.
-    const extraRows = known.filter(r => r.steps[0] === 'act' || r.steps[0] === 'check').map(r => {
+    const extraRows = known.filter(r => extraOf(r)).map(r => {
+      const kind = extraOf(r), fixed = roleAi(r, kind);
       const tick = document.createElement('input');
       tick.type = 'checkbox';
       tick.checked = Boolean(m.roles && (m.roles.extra || []).includes(r.id));
       const ai = document.createElement('select');
       for (const o2 of options) ai.append(new Option(o2.text, o2.value));
-      const current = (m.dispatch && m.dispatch.extra && m.dispatch.extra[r.id]) || r.ai || (m.dispatch && (r.steps[0] === 'act' ? m.dispatch.write : m.dispatch.review));
+      const current = (m.dispatch && m.dispatch.extra && m.dispatch.extra[r.id]) || fixed || (m.dispatch && (kind === 'act' ? m.dispatch.write : m.dispatch.review));
       if (current) {
         const value = current.provider + '|' + (current.model || '');
         if (![...ai.options].some(x => x.value === value)) ai.append(new Option(aiWords(current), value));
         ai.value = value;
       }
-      ai.disabled = Boolean(r.ai);
+      ai.disabled = Boolean(fixed);
       const wrap = el('label', 'extra-pick');
-      wrap.append(tick, el('span', null, '「' + r.name + '」' + STEP_NAMES[r.steps[0]]), ai);
+      wrap.append(tick, el('span', null, '「' + r.name + '」' + (roleTask(r, kind) || STEP_NAMES[kind])), ai);
       return { role: r, tick, ai, wrap };
     });
     const save = el('button', 'primary small', '保存');
@@ -839,11 +2966,12 @@
 
   // ---- the work: tree, status, module details (super_agent/local_work.py) --------------------------------------------------------
   const STEP_WORDS = {
-    write: { ok: '写好了', failed: '没完成', stopped: '停下了，这一步的改动没有保留', null: '正在写……' },
-    review: { ok: '检查通过', changes: '发现问题，退回修改', failed: '没完成', stopped: '停下了', null: '正在检查……' },
+    write: { ok: '写好了', changes: '没过自动检查，退回修改', failed: '没完成', stopped: '停下了，这一步的改动没有保留', null: '正在写……' },
+    review: { ok: '检查通过', changes: '发现问题，退回修改', recheck: '前后说法不一，请它再核对一遍', failed: '没完成', stopped: '停下了', null: '正在检查……' },
   };
 
   const clock = t => new Date(t * 1000).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+  const dayTime = ms => new Date(ms).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
   async function act(fn) {
     ui.outlineError.textContent = '';
@@ -857,104 +2985,385 @@
     renderHeader();
   }
 
+  function flushWorkLog() {
+    workLogRaf = 0;
+    if (ui.workLog.hidden) return;
+    if (ui.workLog.textContent !== workLogBuffer) {
+      ui.workLog.textContent = workLogBuffer;
+      ui.workLog.scrollTop = ui.workLog.scrollHeight;
+    }
+  }
+  function flushOutlineLog() {
+    outlineLogRaf = 0;
+    if (ui.outlineLog.hidden) return;
+    if (ui.outlineLog.textContent !== outlineLogBuffer) {
+      ui.outlineLog.textContent = outlineLogBuffer;
+      ui.outlineLog.scrollTop = ui.outlineLog.scrollHeight;
+    }
+  }
+
+  let elapsedTimer = null;
+  function syncElapsedTimer() {
+    const runs = workState && workState.live ? (workState.runs || (workState.running ? [workState.running] : [])) : [];
+    const earliest = runs.map(r => r.started_at).filter(t => typeof t === 'number').sort((a, b) => a - b)[0];
+    const tick = () => {
+      const pill = $('work-elapsed');
+      if (!pill || typeof earliest !== 'number') return;
+      const words = window.Activity ? window.Activity.elapsedWords(Math.max(0, Date.now() / 1000 - earliest)) : '';
+      if (words) pill.textContent = '已用 ' + words;
+    };
+    if (elapsedTimer) { clearInterval(elapsedTimer); elapsedTimer = null; }
+    if (typeof earliest === 'number') {
+      tick();
+      elapsedTimer = setInterval(tick, 1000);
+    }
+  }
+
+  function activityBlock(w) {
+    if (!window.Activity) return null;
+    const feed = window.Activity.summary(w, { providerName: nameOf });
+    if (!feed.recent.length && !feed.running.length) return null;
+    const box = el('div', 'activity-box');
+    const head = el('div', 'activity-head');
+    head.append(el('span', null, '动态摘要'), el('span', null, feed.headline));
+    const list = el('ul', 'activity-list');
+    for (const r of feed.running.slice(0, 3)) {
+      const li = el('li', 'activity-row');
+      const mod = el('button', 'activity-mod', '「' + r.name + '」');
+      mod.type = 'button';
+      mod.addEventListener('click', () => jumpToModule(r.module));
+      li.append(el('span', 'activity-badge live', '进行中'), mod, el('span', 'activity-summary', r.who + ' 正在' + (r.kind === 'review' ? '检查' : '写')));
+      if (r.elapsed) li.append(el('span', 'activity-meta', r.elapsed));
+      list.append(li);
+    }
+    for (const st of feed.recent.slice(0, 3)) {
+      const li = el('li', 'activity-row');
+      const mod = el('button', 'activity-mod', '「' + st.name + '」');
+      mod.type = 'button';
+      mod.addEventListener('click', () => jumpToModule(st.module));
+      const badgeCls = st.outcome === 'ok' ? 'ok' : st.outcome === 'changes' ? 'changes' : st.outcome === 'failed' ? 'failed' : '';
+      const meta = [st.who, st.fileCount ? '改了 ' + st.fileCount + ' 个文件' : '', st.duration].filter(Boolean).join(' · ');
+      li.append(el('span', 'activity-badge ' + badgeCls, st.badge), mod);
+      if (st.summary) li.append(el('span', 'activity-summary', st.summary));
+      if (meta) li.append(el('span', 'activity-meta', meta));
+      list.append(li);
+    }
+    box.append(head, list);
+    return box;
+  }
+
   function renderWork() {
     const w = workState;
+    if (selected === null && !userChose) {
+      const needs = w.modules.find(m => m.state === 'accepting' || m.state === 'failed');
+      if (needs) selected = needs.index;
+    }
     const done = w.modules.filter(m => m.done).length;
     const status = [];
     let main = null;
+    const runs = w.runs || (w.running ? [w.running] : []);
     if (w.live) {
-      const running = w.running;
-      const m = running && w.modules[running.module];
-      status.push(el('div', 'goal', w.live.stopping ? '做完这一步就停下……'
-        : running ? '正在做模块 ' + (running.module + 1) + '「' + m.name + '」：' + (running.kind === 'write' ? '写代码' : '检查') + '（' +
-          nameOf(running.provider) + ' · ' + modelLabel(running.provider, running.model) + '）' : '正在准备……'));
+      const runWords = r => '模块 ' + (r.module + 1) + '「' + w.modules[r.module].name + '」' + (r.kind === 'write' ? '写代码' : '检查') + '（' +
+        nameOf(r.provider) + ' · ' + modelLabel(r.provider, r.model) + '）';
+      const goal = el('div', 'goal', w.live.stopping ? '正在做的这几步做完就停下……'
+        : runs.length > 1 ? '正在同时做 ' + runs.length + ' 个模块：' : runs.length ? '正在做' + runWords(runs[0]) : '正在准备……');
+      const earliest = runs.map(r => r.started_at).filter(t => typeof t === 'number').sort((a, b) => a - b)[0];
+      if (typeof earliest === 'number' && window.Activity) {
+        const pill = el('span', 'elapsed-pill', '已用 ' + window.Activity.elapsedWords(Math.max(0, Date.now() / 1000 - earliest)));
+        pill.id = 'work-elapsed';
+        goal.append(pill);
+      }
+      status.push(goal);
+      if (runs.length > 1) {
+        const list = el('ul', 'work-runs');
+        for (const r of runs) list.append(el('li', null, runWords(r)));
+        status.push(list);
+      }
+      const waits = w.modules.filter(m => !m.done && !m.working && m.waiting_for && m.waiting_for.length);
+      for (const m of waits.slice(0, 3)) status.push(el('div', 'note', '模块 ' + (m.index + 1) + '「' + m.name + '」等「' + m.waiting_for.join('」「') + '」做完后自动接着做。'));
       if (!w.live.stopping) main = button('停下', 'secondary', () => act(() => api.stopWork(current.id)));
+    } else if (w.github && (w.finished || w.applied) && githubStatus(w, status)) {
+      main = githubMain(w);
     } else if (w.applied) {
       status.push(el('div', 'goal', '✓ 全部完成，已经放进你的项目文件夹（' + w.applied_files.length + ' 个文件）。'));
+      if (applyNote) status.push(el('div', 'note', applyNote));
+      main = button('打开项目文件夹', 'secondary', () => openProjectFolder(state.project.folder, current.id, 'project', ui.outlineError));
     } else if (w.finished) {
-      status.push(el('div', 'goal', '✓ 全部 ' + w.modules.length + ' 个模块都验收通过了。'),
-        el('div', 'note', '做好的东西现在在软件自己的工作副本里。放进你的项目文件夹前会列出改动的文件，再问你一次。'));
+      const tweak = (w.tweaks || []).find(t => !t.applied);
+      status.push(el('div', 'goal', tweak ? '✓ 改好了：“' + tweak.text + '”' : '✓ 全部 ' + w.modules.length + ' 个模块都验收通过了。'),
+        el('div', 'note', tweak ? '改动现在在软件自己的工作副本里，可以先在沙盒里试玩，满意再放进你的项目文件夹。'
+          : '做好的东西现在在软件自己的工作副本里，可以先在沙盒里打开试试；放进项目文件夹前会列出改动的文件，再问你一次。'),
+        link('打开做好的文件（工作副本）', () => openProjectFolder(state.project.folder, current.id, 'work', ui.outlineError)));
+      const pBar = previewBar(current.id, null, null, w.previewOpener);
+      if (pBar) status.push(pBar);
+      const spent = costBlock(w);
+      if (spent) status.push(spent);
       main = button('放进我的项目文件夹', 'primary', () => act(async () => {
         const result = await api.applyWork(current.id);
-        if (result.applied) ui.workLog.textContent = '';
+        if (result.applied) {
+          workLogBuffer = '';
+          ui.workLog.textContent = '';
+          applyNote = result.auto ? '这次按你的习惯自动放行，没有再问你（可以在「授权记录」里撤销）。'
+            : result.learned ? '你已经连续 ' + PERMIT_LEARN_AFTER + ' 次同意「' + result.learned + '」，这个项目以后自动放行。不想这样可以在「授权记录」里撤销。' : '';
+        }
       }));
     } else {
       const waiting = w.modules.find(m => m.state === 'accepting');
       const blocked = w.modules.find(m => m.state === 'failed');
       const ended = w.grant.ended === 'expired' ? '2 小时到了，已停下。' : w.grant.ended ? '已停下。' : '';
-      status.push(el('div', 'goal', waiting ? '模块 ' + (waiting.index + 1) + '「' + waiting.name + '」等你验收：点下面这个模块看看。'
+      status.push(el('div', 'goal', waiting ? '模块 ' + (waiting.index + 1) + '「' + waiting.name + '」等你验收，请在下面验收。'
         : blocked ? '模块 ' + (blocked.index + 1) + '「' + blocked.name + '」需要你看一下。'
           : ended + '已完成 ' + done + ' / ' + w.modules.length + ' 个模块。'));
-      if (w.other) status.push(el('div', 'note', '另一条需求正在做，等它停下后才能继续这一条。'));
-      else if (!waiting && !blocked) main = button('继续做', 'primary', () => act(() => api.continueWork(current.id)));
+      if (!waiting && !blocked) main = button('继续做', 'primary', () => act(() => api.continueWork(current.id)));
     }
-    status.push(el('div', 'note', '进度 ' + done + ' / ' + w.modules.length + (w.grant.active && w.grant.expires_at
-      ? ' · 这次批准到 ' + clock(w.grant.expires_at) : '')));
     const row = el('div', 'status-row');
     const words = el('div', 'status-words');
     words.append(...status);
     row.append(words);
     if (main) row.append(main);
-    if (w.live) row.append(link(ui.workLog.hidden ? '查看过程' : '收起过程', () => { ui.workLog.hidden = !ui.workLog.hidden; renderWork(); }));
-    ui.workStatus.replaceChildren(row);
-    renderTree();
+    if (w.live) row.append(link(ui.workLog.hidden ? '查看过程' : '收起过程', () => {
+      ui.workLog.hidden = !ui.workLog.hidden;
+      if (!ui.workLog.hidden) flushWorkLog();
+      renderWork();
+    }));
+    const feed = !w.applied ? activityBlock(w) : null;
+    const progressNote = el('div', 'note', '进度 ' + done + ' / ' + w.modules.length + scopeWords(w) +
+      (w.others ? ' · 另外还有 ' + w.others + ' 条需求在同时做' : '') + ' · 点下面的房间看每个模块');
+    if (w.defer_person && !w.finished) {
+      const pill = el('span', 'defer-pill');
+      pill.append(document.createTextNode('省心托管中 · 途中免打断 '), link('改为逐项验收', () => act(() => api.setDeferPerson(current.id, false, false))));
+      progressNote.append(pill);
+    }
+    ui.workStatus.replaceChildren(progressBar(w), row, progressNote, ...(feed ? [feed] : []));
+    syncElapsedTimer();
+    renderAttention();
+    renderDelivery(w);
+    renderDecisions();
+    renderWorkTeam();
+    renderOffice();
     renderDetail();
   }
 
-  function renderTree() {
-    const w = workState;
-    const root = el('div', 'tree-root');
-    root.append(el('div', 'tag', '大纲 · 第 ' + w.outline_version + ' 版'), el('div', null, w.goal));
-    const rows = el('ol', 'tree-rows');
-    w.modules.forEach((m, i) => {
-      const li = el('li', 'tree-row ' + (i % 2 ? 'right' : 'left'));
-      const kind = m.done ? 'done' : m.state === 'accepting' ? 'accepting' : m.state === 'failed' ? 'failed' : 'todo';
-      const branch = el('button', 'branch ' + kind + (m.working ? ' working' : '') + (selected === m.index ? ' selected' : ''));
-      branch.dataset.index = String(m.index);
-      branch.setAttribute('aria-pressed', String(selected === m.index));
-      branch.append(el('span', 'leaf'), el('span', 'branch-name', '模块 ' + (m.index + 1) + '：' + m.name),
-        el('span', 'branch-state', m.working ? '正在做' : m.plain));
-      branch.addEventListener('click', () => {
-        selected = selected === m.index ? null : m.index;
-        userChose = true;
-        renderTree();
-        renderDetail();
-      });
-      li.append(branch);
-      rows.append(li);
-    });
-    const legend = el('div', 'legend');
-    legend.append(el('span', 'key done', '已完成'), el('span', 'key accepting', '等你验收'), el('span', 'key failed', '需要你看一下'),
-      el('span', 'key todo', '未完成'), el('span', 'note', '点一个模块看它的进度'));
-    ui.tree.replaceChildren(root, rows, legend);
+  // A project on GitHub: the finished work goes up as a pull request by itself; 「合并」 is the one step that is the user's.
+  // Fills status and returns true when it has something to say (else the usual words are shown).
+  function githubStatus(w, status) {
+    const pr = w.github.pr;
+    const repo = w.github.link.owner + '/' + w.github.link.repo;
+    const files = pr && pr.files ? pr.files.length : 0;
+    if (w.github.delivering) {
+      status.push(el('div', 'goal', '✓ 全部做好了，正在放到 GitHub 上……'), el('div', 'note', '会在 ' + repo + ' 上开一个合并请求，主分支先不动。'));
+    } else if (pr && pr.state === 'open' && w.applied) {
+      status.push(el('div', 'goal', '✓ 全部做好了，已在 GitHub 上开好合并请求 #' + pr.number + '（' + files + ' 个文件）。'),
+        el('div', 'note', '看一眼改动，没问题就点「合并」；合并后电脑上的项目文件夹也会跟着更新。'),
+        link('在 GitHub 上看改动', () => api.githubOpen(current.id).catch(() => {})));
+      const pBar = previewBar(current.id, null, null, w.previewOpener);
+      if (pBar) status.push(pBar);
+    } else if (pr && pr.state === 'merged' && w.applied) {
+      status.push(el('div', 'goal', '✓ 已合并进 GitHub 上的「' + w.github.link.branch + '」。'),
+        el('div', 'note', pr.synced === false ? (pr.syncWords || '电脑上的项目文件夹没能自动更新。') : '电脑上的项目文件夹也更新好了。'),
+        link('在 GitHub 上看', () => api.githubOpen(current.id).catch(() => {})));
+    } else if (pr && pr.state === 'empty' && w.applied) {
+      status.push(el('div', 'goal', '✓ 全部做好了。这次没有需要放到 GitHub 上的改动。'));
+    } else if (pr && pr.state === 'closed') {
+      status.push(el('div', 'goal', 'GitHub 上的合并请求 #' + pr.number + ' 被关掉了，改动没有合并。'),
+        el('div', 'note', '想要的话可以重新提交一次。'));
+    } else if (w.finished && !w.applied) {
+      status.push(el('div', 'goal', '✓ 全部 ' + w.modules.length + ' 个模块都验收通过了。'),
+        el('div', 'note', pr && pr.error ? '放到 GitHub 上没有成功：' + pr.error : '还没放到 GitHub 上。'));
+    } else return false;
+    if (pr && pr.left && pr.left.length) {
+      status.push(el('div', 'note', '有 ' + pr.left.length + ' 个文件留在电脑上没上传：' + pr.left.slice(0, 3).map(l => l.path + '（' + l.why + '）').join('、')));
+    }
+    return true;
+  }
+  function githubMain(w) {
+    const pr = w.github.pr;
+    if (w.github.delivering) return null;
+    if (pr && pr.state === 'open' && w.applied) {
+      return button('合并', 'primary', () => act(async () => { await api.githubMerge(current.id); }));
+    }
+    if (pr && pr.state === 'merged' && w.applied) {
+      return button('打开项目文件夹', 'secondary', () => openProjectFolder(state.project.folder, current.id, 'project', ui.outlineError));
+    }
+    if ((w.finished && !w.applied) || (pr && pr.state === 'closed')) {
+      return button(pr && (pr.error || pr.state === 'closed') ? '再提交一次' : '提交到 GitHub', 'primary', () => act(async () => { await api.githubDeliver(current.id); }));
+    }
+    return null;
   }
 
-  function renderDetail() {
-    const m = selected === null ? null : workState.modules[selected];
-    show(ui.detail, Boolean(m));
-    if (!m) return;
-    const parts = [];
-    const head = el('h3', null, '模块 ' + (m.index + 1) + '：' + m.name);
-    parts.push(head, el('div', 'text', m.what),
-      el('div', 'who-does', '开工时分给：' + whoLabel(m.dispatch.write) + (m.roles && m.roles.write ? '（按角色「' + m.roles.write + '」）' : '') +
-        ' 写，' + whoLabel(m.dispatch.review) + (m.roles && m.roles.review ? '（按角色「' + m.roles.review + '」）' : '') + ' 检查'),
-      ...(m.folder ? [el('div', 'folder', '文件夹：modules/' + m.folder + '/')] : []),
-      ...(m.extras && m.extras.length ? [el('div', 'who-does', '新岗位：' + m.extras.map(x => '「' + x.name + '」' + (x.kind === 'act' ? '补充' : '也检查') +
-        '（' + whoLabel(x) + '）').join('，'))] : []),
-      el('div', 'note', '现在：' + (m.stage || (m.working ? '正在做' : m.plain)) + (m.round > 1 ? ' · 第 ' + m.round + ' 轮' : '')));
-    if (m.state === 'failed') {
-      const box = el('div', 'form');
-      const note = document.createElement('textarea');
-      note.rows = 2;
-      note.placeholder = '想对写代码的 AI 补充点什么？（可以不填）';
-      box.append(el('div', 'warning', m.reason || '需要你看一下'), note,
-        button('再试一次', 'primary', () => act(() => api.retryModule(current.id, m.index, note.value))));
-      parts.push(box);
+  // How far the approval behind this work reaches (the scope the user picked when starting it).
+  function scopeWords(w) {
+    if (w.permit) {
+      if (w.permit.kind === 'project') return ' · 已批准：这个项目到 ' + dayTime(w.permit.until) + '，期间不再问';
+      if (w.permit.kind === 'request') return ' · 已批准：这条需求做完为止';
     }
-    parts.push(developmentDetails(m));
-    parts.push(el('div', 'tag', '验收标准'));
+    if (w.grant.active && w.grant.expires_at) return ' · 这次批准到 ' + clock(w.grant.expires_at);
+    return '';
+  }
+
+  // The big progress bar: one segment per module, coloured like the tree (green done, blinking yellow being worked on).
+  function progressBar(w) {
+    const done = w.modules.filter(m => m.done).length;
+    const percent = w.modules.length ? Math.round(done * 100 / w.modules.length) : 0;
+    const box = el('div', 'big-progress');
+    const head = el('div', 'big-progress-head');
+    head.append(el('span', 'big-progress-percent', percent + '%'), el('span', 'note', '已完成 ' + done + ' / ' + w.modules.length + ' 个模块'));
+    const bar = el('div', 'big-progress-bar');
+    bar.setAttribute('role', 'progressbar');
+    bar.setAttribute('aria-valuemin', '0');
+    bar.setAttribute('aria-valuemax', String(w.modules.length));
+    bar.setAttribute('aria-valuenow', String(done));
+    bar.setAttribute('aria-label', '进度');
+    for (const m of w.modules) {
+      const seg = el('span', 'seg ' + moduleKind(m));
+      seg.title = '模块 ' + (m.index + 1) + '：' + m.name + '（' + (m.working ? '正在做' : m.plain) + '）';
+      bar.append(seg);
+    }
+    box.append(head, bar);
+    return box;
+  }
+
+  // What waits for the user, besides the module shown below: each one a big button that opens it.
+  function renderDecisions() {
+    const waiting = workState.modules.filter(m => (m.state === 'accepting' || m.state === 'failed') && m.index !== selected);
+    const allAccepting = workState.modules.filter(m => m.state === 'accepting');
+    show(ui.decisions, waiting.length > 0);
+    if (!waiting.length) { ui.decisions.replaceChildren(); return; }
+    const head = el('div', 'decisions-head');
+    head.append(el('div', 'tag', '还有 ' + waiting.length + ' 处等你决定'));
+    if (allAccepting.length >= 2) {
+      head.append(button('全部待验收一键通过（' + allAccepting.length + ' 个模块）', 'primary small', () => act(() => api.decideAll(current.id, null))));
+    }
+    ui.decisions.replaceChildren(head, ...waiting.map(m => {
+      const b = el('button', 'decision-link ' + m.state);
+      b.append(el('span', 'name', '模块 ' + (m.index + 1) + '「' + m.name + '」'), el('span', 'what', m.state === 'accepting' ? '等你验收' : '需要你看一下'));
+      b.addEventListener('click', () => { selected = m.index; userChose = true; renderWork(); });
+      return b;
+    }));
+  }
+
+  // ---- the right panel: the progress tree, with the AIs at work drawn as birds on the module they work on ----------------------
+  const moduleKind = m => m.done ? 'done' : m.state === 'accepting' ? 'accepting' : m.state === 'failed' ? 'failed' : m.working ? 'working' : 'todo';
+  const AI_COLOURS = { claude: '#d97757', codex: '#10a37f', antigravity: '#4285f4', deepseek: '#7c5cff', kimi: '#5b6b8a', grok: '#5a554e', glm: '#2e6fd8' };
+  const SVG = 'http://www.w3.org/2000/svg';
+  function birdPicture() {
+    const pic = document.createElementNS(SVG, 'svg');
+    pic.setAttribute('viewBox', '0 0 32 24');
+    pic.setAttribute('class', 'bird-pic');
+    pic.setAttribute('aria-hidden', 'true');
+    const add = (tag, attrs) => {
+      const e = document.createElementNS(SVG, tag);
+      for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+      pic.append(e);
+      return e;
+    };
+    add('polygon', { points: '9,15 2,11 4,18', class: 'bird-body' });
+    add('ellipse', { cx: '15', cy: '15', rx: '8', ry: '5.5', class: 'bird-body' });
+    add('circle', { cx: '22.5', cy: '10.5', r: '4', class: 'bird-body' });
+    add('polygon', { points: '26,9.5 31,11 26,12.5', class: 'bird-beak' });
+    add('circle', { cx: '23.5', cy: '9.6', r: '0.9', class: 'bird-eye' });
+    add('path', { d: 'M12 14 Q8 3 18 5 Q17 10 15 14 Z', class: 'bird-wing' });
+    add('line', { x1: '13', y1: '20', x2: '12', y2: '23.5', class: 'bird-leg' });
+    add('line', { x1: '17', y1: '20', x2: '18', y2: '23.5', class: 'bird-leg' });
+    return pic;
+  }
+  // Claude, ChatGPT (Codex) and Antigravity (Gemini) are drawn as little pixel figures that act out a routine while they work
+  // (mascots.js); the other AIs keep the bird.
+  const mascotPicture = provider => window.Mascots.picture(provider);
+  // ---- the office building (building.js): a room for each module, the experts' room, the project assistant at the gate -----------
+  // While the request is being planned it is one meeting room (on the planning card); once the work starts, the building sits on the
+  // request's page under the status. A click on a room opens that module below; a click on someone says what they do.
+  const officeHost = el('div', 'office-host');
+  let building = null;
+  function officeExperts() {
+    const outlineRoles = (outlineState && outlineState.latest && outlineState.latest.outline && outlineState.latest.outline.roles) || [];
+    return [...new Set(outlineRoles.map(r => r.name).concat((state.customRoles || []).map(r => r.name)).filter(Boolean))];
+  }
+  function officeInfo(f) {
+    const lines = [];
+    const head = el('div', 'office-pop-head');
+    head.append(el('span', 'name', f.name), link('关上', () => { if (building) building.unpick(); }));
+    lines.push(head);
+    if (f.gate) {
+      lines.push(el('div', 'member-duty', f.text));
+      const waiting = workState && workState.modules.find(m => m.state === 'accepting' || m.state === 'failed');
+      if (waiting) lines.push(link('去处理「' + waiting.name + '」', () => jumpToModule(waiting.index)));
+    } else if (f.expert) {
+      const outlineRoles = (outlineState && outlineState.latest && outlineState.latest.outline && outlineState.latest.outline.roles) || [];
+      const r = outlineRoles.find(x => x.name === f.name) || (state.customRoles || []).find(x => x.name === f.name);
+      if (r && r.summary) lines.push(el('div', 'member-duty', '负责：' + r.summary));
+      lines.push(el('div', 'note', f.modules && f.modules.length ? '这次在 ' + f.modules.map(i => '模块 ' + (i + 1)).join('、') + ' 里用到它（房间亮起来了）' : '这次还没有模块用到它'));
+      if (r && outlineRoles.includes(r) && !(state.customRoles || []).some(x => x.id === r.id || x.name === r.name)) {
+        const made = el('div', 'note team-focus-duty', '这是规划 AI 为这次需求建的。');
+        made.append(link('留在团队', () => keepGrown(r)));
+        lines.push(made);
+      }
+    } else {
+      lines.push(el('div', 'member-duty', f.text));
+      if (strengthsOf(f.provider)) lines.push(el('div', 'note office-pop-strengths', '擅长：' + strengthsOf(f.provider)));
+      const m = workState && workState.modules[f.module];
+      const last = m && [...(m.steps || [])].reverse().find(st => st.provider === f.provider);
+      lines.push(el('div', 'note', '最近：' + (f.working ? '正在做' : last ? stepOutcome(last) : '还没轮到它')));
+    }
+    const pop = el('div', 'office-pop');
+    pop.append(...lines);
+    return [pop];
+  }
+  function renderOffice() {
+    const s = outlineState;
+    const w = current ? workState : null;
+    const planningNow = Boolean(current && s && s.running && !w && /规划|整理|细化/.test(ui.outlineRunningText.textContent));
+    const place = w && w.modules && w.modules.length ? ui.officeSlot : planningNow ? ui.outlineRunning : null;
+    show(ui.officeSlot, place === ui.officeSlot);
+    if (!place || !window.Building) { officeHost.remove(); return; }
+    if (!building) {
+      building = window.Building.mount(officeHost, {
+        picture: mascotPicture,
+        onRoom: index => { selected = selected === index ? null : index; userChose = true; if (workState) renderWork();
+          if (selected !== null) requestAnimationFrame(() => ui.detail.scrollIntoView({ block: 'nearest', behavior: reducedMotion() ? 'auto' : 'smooth' })); },
+        info: officeInfo,
+      });
+    }
+    if (officeHost.parentNode !== place) place.append(officeHost);
+    const assistant = projectHub && projectHub.coordinatorJob ? projectHub.coordinatorJob.provider : null;
+    const planner = s && s.planner;
+    building.update(window.Building.model(w, { assistant, experts: officeExperts(), selected: w ? selected : null,
+      planning: planningNow ? { planner, critics: autoCritics(planner) } : null }), { key: current ? current.id : null });
+  }
+
+  // When a module waits for the user, the card shows only what to do: the pending checks, each with how to try it and two buttons.
+  // Everything else (who does it, folders, every check, the parts, the history) folds into 「更多细节」, which stays open once opened.
+  let moreOpen = false;
+  function criteriaList(m, only) {
     const crit = el('ul', 'crit accept');
+    const request = current.id;
+    // Several criteria waiting at once: reasons are collected per criterion and sent back together, in one round for the AI.
+    const pending = m.state === 'accepting' ? m.criteria.filter(c => c.result === 'pending') : [];
+    const batch = pending.length > 1;
+    const step = m.steps.length ? m.steps[m.steps.length - 1].step_no : null;
+    const key = request + '|' + m.index;
+    let draft = reviewDrafts.get(key);
+    if (!pending.length || !draft || draft.step !== step) { reviewDrafts.delete(key); draft = null; }
+    if (pending.length && !draft) reviewDrafts.set(key, draft = { step, notes: new Map() });
+    let footer = null;
+    const sendAll = () => act(async () => {
+      const decisions = pending.filter(c => (draft.notes.get(c.index) || '').trim())
+        .map(c => ({ criterion: c.index, passed: false, reason: draft.notes.get(c.index) }));
+      await api.submitFeedback(request, m.index, step, decisions);
+      reviewDrafts.delete(key);
+    });
+    const refreshFooter = () => {
+      if (!footer) return;
+      const n = [...draft.notes.values()].filter(v => v.trim()).length;
+      footer.replaceChildren(n
+        ? button('一起提交 ' + n + ' 条修改意见', 'primary', sendAll)
+        : button('确认这 ' + pending.length + ' 项都通过', 'secondary', () => act(async () => {
+          await api.submitFeedback(request, m.index, step, pending.map(c => ({ criterion: c.index, passed: true })));
+          reviewDrafts.delete(key);
+        })));
+    };
     for (const c of m.criteria) {
+      if (only && !only(c)) continue;
       const li = el('li');
       li.dataset.criterion = String(c.index);
       li.append(el('span', null, c.index + '. ' + c.text), el('span', 'how', CHECKS[c.check]));
@@ -966,34 +3375,191 @@
       } else if (c.result === 'pending') {
         li.append(el('span', 'result wait', '等你验收'));
         if (c.evidence) li.append(el('div', 'evidence', '怎么试：' + c.evidence));
+        // 通过 is one click; 不通过 first opens a box for the reason, the second click sends it (with several waiting: all reasons at once).
+        // What is typed stays across redraws (the draft, per version), as does an opened box.
         const why = document.createElement('input');
-        why.placeholder = '不行的话，说一下哪里不行';
+        why.placeholder = '哪里不行？说一句就好';
+        why.maxLength = 500;
+        why.setAttribute('aria-label', '验收标准 ' + c.index + ' 哪里不行');
+        why.dataset.draftKey = 'why:' + key + '|' + c.index;
+        why.value = (draft && draft.notes.get(c.index)) || '';
+        why.hidden = !(draft && draft.notes.has(c.index));
+        if (draft) why.addEventListener('input', () => { draft.notes.set(c.index, why.value); refreshFooter(); });
         const row = el('div', 'decide');
-        row.append(button('通过', 'primary', () => act(() => api.decide(current.id, m.index, c.index, true))), why,
-          button('不通过', 'secondary', () => act(() => api.decide(current.id, m.index, c.index, false, why.value))));
+        const no = button('不通过', 'secondary', () => {
+          if (why.hidden) { why.hidden = false; if (draft) draft.notes.set(c.index, why.value); why.focus(); return; }
+          if (draft && why.value.trim()) sendAll();
+          else act(() => api.decide(request, m.index, c.index, false, why.value));   // says what is missing
+        });
+        why.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.isComposing) no.click(); });
+        row.append(button('通过', 'primary', () => act(() => api.decide(request, m.index, c.index, true))), no, why);
         li.append(row);
       } else {
         li.append(el('span', 'result none', '还没检查'));
       }
       crit.append(li);
     }
-    parts.push(crit);
+    if (!batch || !crit.querySelector('.decide')) return crit;
+    const box = el('div', 'crit-box');
+    footer = el('div', 'decide batch');
+    refreshFooter();
+    box.append(crit, footer);
+    return box;
+  }
+
+  function handoffChoices() {
+    const out = [];
+    if (agentList && agentList.length) {
+      for (const a of agentList) {
+        for (const mod of a.models || [{ model: null, label: '默认模型' }]) {
+          out.push({ provider: a.id, model: mod.model, label: a.name + ' · ' + (mod.label || (mod.model === null ? '默认模型' : mod.model)) });
+        }
+      }
+      return out;
+    }
+    for (const p of (state.providers || []).filter(x => x.chosen && x.ready)) {
+      out.push({ provider: p.id, model: null, label: p.name + ' · 默认模型' });
+    }
+    return out;
+  }
+
+  function renderDetail() {
+    const m = selected === null ? null : workState.modules[selected];
+    show(ui.detail, Boolean(m));
+    if (!m) return;
+    const hadFocus = document.activeElement && ui.detail.contains(document.activeElement)
+      ? { key: document.activeElement.dataset && document.activeElement.dataset.draftKey,
+        start: document.activeElement.selectionStart, end: document.activeElement.selectionEnd } : null;
+    const deciding = m.state === 'accepting' || m.state === 'failed';
+    ui.detail.classList.toggle('decision', deciding);
+    const parts = [];
+    if (deciding) parts.push(el('div', 'decision-banner', m.state === 'accepting' ? '需要你决定：验收这个模块' : '需要你决定：这个模块没做成'));
+    parts.push(el('h3', null, '模块 ' + (m.index + 1) + '：' + m.name), el('div', 'text', m.what));
+    const facts = [
+      el('div', 'who-does', '开工时分给：' + whoLabel(m.dispatch.write) + (m.roles && m.roles.write ? '（按角色「' + m.roles.write + '」）' : '') +
+        ' 写，' + whoLabel(m.dispatch.review) + (m.roles && m.roles.review ? '（按角色「' + m.roles.review + '」）' : '') + ' 检查'),
+      ...(m.folder ? [el('div', 'folder', '文件夹：modules/' + m.folder + '/')] : []),
+      ...(m.after && m.after.length ? [el('div', 'after', '要等「' + m.after.join('」「') + '」先做完')] : []),
+      ...(!m.done && m.waiting_for && m.waiting_for.length ? [el('div', 'note', '现在在等「' + m.waiting_for.join('」「') + '」做完，做完后自动接着做。')] : []),
+      ...(m.extras && m.extras.length ? [el('div', 'who-does', '新岗位：' + m.extras.map(x => '「' + x.name + '」' + (x.kind === 'act' ? '补充' : '也检查') +
+        '（' + whoLabel(x) + '）').join('，'))] : []),
+      ...(m.rescuer && m.failovers > 0 && !m.rescues ? [el('div', 'who-does rescue-line', '原 AI 连续出错，已自动切换由 ' + whoLabel(m.rescuer) + ' 接管（未打扰你）')]
+        : m.rescuer ? [el('div', 'who-does rescue-line', '检查连着几轮没过，' + (m.rescuer.provider === m.dispatch.write.provider ? '让 ' + nameOf(m.rescuer.provider) + ' 换个思路重做'
+          : '换 ' + whoLabel(m.rescuer) + ' 换个思路来修') + '（第 ' + Math.min(m.rescues, 2) + ' / 2 次）')] : []),
+      ...(m.rescue_reviewer ? [el('div', 'who-does rescue-line', '原检查 AI 连续出错，已自动切换由 ' + whoLabel(m.rescue_reviewer) + ' 检查（未打扰你）')] : []),
+      ...(m.tweak ? [el('div', 'who-does', '你说：“' + m.tweak + '”，' + nameOf((m.rescuer || m.dispatch.write).provider) + ' 正在照这句话改')] : []),
+      el('div', 'note', '现在：' + (m.stage || (m.working ? '正在做' : m.plain)) + (m.round > 1 ? ' · 第 ' + m.round + ' 轮' : ''))];
+    let retry = null;
+    if (m.state === 'failed') {
+      retry = el('div', 'form');
+      const request = current.id;
+      const rKey = request + '|' + m.index;
+      const savedRetry = retryDrafts.get(rKey) || { note: '', handoff: '' };
+      const note = document.createElement('textarea');
+      note.rows = 2;
+      note.value = savedRetry.note;
+      note.dataset.draftKey = 'retry:' + rKey;
+      const asking = Boolean(m.rescues) && /换思路修了/.test(m.reason || '');
+      note.placeholder = asking ? (m.question ? '在这里回答一句，比如“可以”或“不行，要……”' : '说说你想要它怎么做（不说也行）') : '想对写代码的 AI 补充点什么？（可以不填）';
+      note.addEventListener('input', () => { retryDrafts.set(rKey, { ...savedRetry, note: note.value, handoff: handoffSelect ? handoffSelect.value : '' }); });
+      const choices = handoffChoices();
+      let handoffSelect = null;
+      let handoffRow = null;
+      if (choices.length > 1) {
+        handoffRow = el('label', 'handoff-row');
+        handoffSelect = document.createElement('select');
+        handoffSelect.setAttribute('aria-label', '改派给别的 AI 接手');
+        const curWriter = m.rescuer || m.dispatch.write;
+        handoffSelect.append(new Option('保持原 AI（' + whoLabel(curWriter) + '）', ''));
+        for (const ch of choices) {
+          handoffSelect.append(new Option('改派给：' + ch.label, JSON.stringify({ provider: ch.provider, model: ch.model })));
+        }
+        if ([...handoffSelect.options].some(o => o.value === savedRetry.handoff)) handoffSelect.value = savedRetry.handoff;
+        handoffSelect.addEventListener('change', () => { retryDrafts.set(rKey, { note: note.value, handoff: handoffSelect.value }); });
+        handoffRow.append(el('span', null, '接手 AI：'), handoffSelect);
+      }
+      const last = [...m.steps].reverse().find(st => st.outcome === 'failed');
+      const card = troubleCard(m.reason || '这一步没做成', {
+        provider: last ? last.provider : m.dispatch.write.provider, key: 'module|' + request + '|' + m.index, always: true,
+        retry: async () => {
+          const pickedHandoff = handoffSelect && handoffSelect.value ? JSON.parse(handoffSelect.value) : null;
+          retryDrafts.delete(rKey);
+          await api.retryModule(request, m.index, note.value, pickedHandoff);
+          if (pickedHandoff) showToast('已改派给 ' + nameOf(pickedHandoff.provider) + ' 接手');
+          if (current && current.id === request) { await loadOutline(); await refreshHeader(); }
+        },
+      });
+      if (asking && card && card.querySelector('.trouble-row')) {   // the question, then the answer, then the button
+        note.className = 'trouble-answer';
+        card.insertBefore(note, card.querySelector('.trouble-row'));
+        if (handoffRow) card.insertBefore(handoffRow, card.querySelector('.trouble-row'));
+        retry.append(card);
+      } else if (asking) {
+        retry.append(card, note);
+        if (handoffRow) retry.append(handoffRow);
+      } else {
+        retry.append(card, el('div', 'note', '也可以先补充几句，再点上面的按钮：'), note);
+        if (handoffRow) retry.append(handoffRow);
+      }
+    }
+    const dev = developmentDetails(m);
+    let steps = null;
     if (m.steps.length) {
-      parts.push(el('div', 'tag', '过程'));
-      const steps = el('ol', 'steps');
+      steps = el('ol', 'steps');
       for (const st of m.steps) {
         const li = el('li');
         const who = nameOf(st.provider) + ' · ' + modelLabel(st.provider, st.model);
         const doing = st.role ? '「' + st.role + '」' + (st.extra === 'act' ? '补充' : '检查') : st.kind === 'write' ? '写代码' : '检查';
+        const filesNote = st.file_count ? ' · 改了 ' + st.file_count + ' 个文件' : '';
         li.append(el('span', 'when', clock(st.started_at)), el('span', null, '第 ' + st.round + ' 轮 · ' + doing +
-          '（' + who + '）：' + STEP_WORDS[st.kind][String(st.outcome)]));
+          '（' + who + '）：' + STEP_WORDS[st.kind][String(st.outcome)] + filesNote));
         if (st.summary) li.append(el('div', 'evidence', st.summary));
         steps.append(li);
       }
-      parts.push(steps);
+    }
+    const art = artifactBox(m);
+    const modPreview = m.commit && !workState.applied ? previewBar(current.id, m.index, null, null, { compact: true }) : null;
+    const race = arenaBox(m);
+    if (deciding) {
+      if (art) parts.push(art);
+      if (modPreview) parts.push(modPreview);
+      if (race) parts.push(race);
+      if (retry) parts.push(retry);
+      const pending = m.criteria.filter(c => c.result === 'pending');
+      if (pending.length) {
+        const bar = el('div', 'batch-bar');   // passing several at once is under the list (criteriaList), with their reasons
+        bar.append(button('剩余全部交给 AI 托管做完', 'secondary small', () => act(async () => {
+          await api.setDeferPerson(current.id, true, true);
+          showToast('已交给 AI 托管做完剩余模块，全部做好后统一试看');
+        })));
+        parts.push(bar, criteriaList(m, c => c.result === 'pending'));
+      }
+      const passed = m.criteria.filter(c => c.result === 'pass').length;
+      if (passed) parts.push(el('div', 'passed-note', '✓ 另外 ' + passed + ' 条已经检查通过'));
+      const more = document.createElement('details');
+      more.className = 'more';
+      more.open = moreOpen;
+      more.addEventListener('toggle', () => { moreOpen = more.open; });
+      more.append(el('summary', null, '更多细节'), ...facts, el('div', 'tag', '验收标准'), criteriaList(m, c => c.result !== 'pending'), dev,
+        ...(steps ? [el('div', 'tag', '过程'), steps] : []));
+      parts.push(more);
+    } else {
+      const talk = (workState.messages || []).some(x => x.from === m.index || x.to === m.index);
+      parts.push(...facts, ...(art ? [art] : []), ...(modPreview ? [modPreview] : []), ...(race ? [race] : []), dev, el('div', 'tag', '验收标准'), criteriaList(m),
+        ...(talk ? [el('div', 'tag', '和别的模块的消息'), messageList(workState.messages, m.index)] : []),
+        ...(steps ? [el('div', 'tag', '过程'), steps] : []));
     }
     if (m.done) parts.push(shareBox(m));
     ui.detail.replaceChildren(...parts);
+    if (hadFocus && hadFocus.key) {
+      const next = ui.detail.querySelector('[data-draft-key="' + hadFocus.key + '"]');
+      if (next && !next.hidden) {
+        next.focus();
+        if (typeof hadFocus.start === 'number' && typeof next.setSelectionRange === 'function') {
+          try { next.setSelectionRange(hadFocus.start, hadFocus.end); } catch { /* ignore */ }
+        }
+      }
+    }
   }
 
   // Development details: what the module consists of (as the writing AI reported it, each part with its file and lines; a click
@@ -1012,7 +3578,7 @@
         list.append(li);
       }
       box.append(list);
-    } else if (m.planned && m.planned.length) {
+    } else if (m.planned && m.planned.length && !(m.exports && m.exports.length)) {
       box.append(el('div', 'tag', '计划的组成（还没写）'));
       const list = el('ul', 'parts planned');
       for (const p of m.planned) {
@@ -1022,13 +3588,31 @@
       }
       box.append(list);
     }
+    if (m.exports && m.exports.length) {   // read by the app from the real code (desktop/src/exports.js), not the AI's own account
+      box.append(el('div', 'tag', '真实接口（软件从代码里读出来的，别的模块照这个对接）'));
+      const list = el('ul', 'parts exports');
+      for (const e of m.exports) {
+        const li = el('li');
+        const open = el('button', 'part');
+        open.append(el('span', 'part-name', e.signature || e.name), el('span', 'part-what', EXPORT_WORDS[e.kind] || e.kind),
+          el('span', 'part-where', e.file + ' · 第 ' + e.line + ' 行'));
+        open.addEventListener('click', () => openCode(m, { name: e.name, what: EXPORT_WORDS[e.kind] || e.kind, file: e.file, start: e.line, end: e.line }));
+        li.append(open);
+        list.append(li);
+      }
+      box.append(list);
+    }
     return box;
   }
+  const EXPORT_WORDS = { function: '函数', class: '类', const: '常量', type: '类型', interface: '接口类型', route: '网络接口', component: '界面组件',
+    variable: '导出项', method: '方法', struct: '数据结构', enum: '枚举' };
 
   // ---- the code view: read only, line numbers, simple colouring, the part's lines marked; or what changed --------------------
   const code = { view: $('code-view'), part: $('code-part'), file: $('code-file'), body: $('code-body'), error: $('code-error'),
-    tabCode: $('code-tab-code'), tabDiff: $('code-tab-diff'), editor: $('code-editor'), close: $('code-close') };
+    tabCode: $('code-tab-code'), tabDiff: $('code-tab-diff'), editor: $('code-editor'), close: $('code-close'),
+    subbar: $('code-subbar'), files: $('code-files'), stats: $('code-stats'), copy: $('code-copy') };
   let codeOpen = null;
+  let codeMode = 'code';
   const KEYWORDS = new Set(('const let var function return if else for while do switch case break continue new class extends import ' +
     'export from default async await try catch finally throw typeof instanceof in of this null undefined true false def lambda ' +
     'elif pass None True False self with as yield not and or is public private static void int string bool').split(' '));
@@ -1052,22 +3636,63 @@
     return out;
   }
 
+  function diffCounts(diff) {
+    let added = 0, removed = 0;
+    for (const line of String(diff || '').split('\n')) {
+      if (line.startsWith('+') && !line.startsWith('+++')) added++;
+      else if (line.startsWith('-') && !line.startsWith('---')) removed++;
+    }
+    return { added, removed };
+  }
+
+  function renderCodeSubbar(m, activeFile) {
+    if (!code.subbar) return;
+    const entries = [];
+    const seen = new Set();
+    for (const p of (m && m.parts) || []) {
+      if (seen.has(p.file)) continue;
+      seen.add(p.file);
+      entries.push({ file: p.file, part: p });
+    }
+    for (const f of (m && m.files) || []) {
+      if (seen.has(f)) continue;
+      seen.add(f);
+      entries.push({ file: f, part: { name: f.split('/').pop(), file: f, start: 1, end: 0 } });
+    }
+    const counts = codeOpen ? diffCounts(codeOpen.diff) : { added: 0, removed: 0 };
+    const hasStats = counts.added > 0 || counts.removed > 0;
+    show(code.subbar, entries.length > 1 || hasStats);
+    code.files.replaceChildren(...entries.map(entry => {
+      const b = el('button', 'code-file-btn' + (entry.file === activeFile ? ' on' : ''), entry.file.split('/').pop());
+      b.type = 'button';
+      b.title = entry.file;
+      b.addEventListener('click', () => openCode(m, entry.part));
+      return b;
+    }));
+    const stats = [];
+    if (counts.added) stats.push(el('span', 'stat-add', '+' + counts.added));
+    if (counts.removed) stats.push(el('span', 'stat-del', '-' + counts.removed));
+    code.stats.replaceChildren(...stats);
+  }
+
   function renderCode(mode) {
     const v = codeOpen;
+    codeMode = mode;
     code.tabCode.classList.toggle('on', mode === 'code');
     code.tabDiff.classList.toggle('on', mode === 'diff');
     const table = el('div', 'code-lines');
+    const frag = document.createDocumentFragment();
     let mark = null;
     if (mode === 'code') {
       v.text.split('\n').forEach((line, i) => {
         const n = i + 1;
-        const row = el('div', 'code-line' + (n >= v.part.start && n <= v.part.end ? ' marked' : ''));
+        const row = el('div', 'code-line' + (v.part.end >= v.part.start && n >= v.part.start && n <= v.part.end ? ' marked' : ''));
         row.dataset.line = String(n);
         const text = el('span', 'code-text');
         text.append(...colour(line));
         row.append(el('span', 'code-no', String(n)), text);
-        table.append(row);
-        if (n === v.part.start) mark = row;
+        frag.append(row);
+        if (n === v.part.start && v.part.end >= v.part.start) mark = row;
       });
     } else {
       const lines = v.diff ? v.diff.split('\n').filter(l => !/^(diff --git|index |--- |\+\+\+ )/.test(l)) : ['（这个模块没有改动这个文件）'];
@@ -1075,25 +3700,28 @@
         const kind = line.startsWith('+') ? ' added' : line.startsWith('-') ? ' removed' : line.startsWith('@@') ? ' hunk' : '';
         const row = el('div', 'code-line' + kind);
         row.append(el('span', 'code-text', line));
-        table.append(row);
+        frag.append(row);
       }
     }
+    table.append(frag);
     code.body.replaceChildren(table);
     if (mark) mark.scrollIntoView({ block: 'center' });
   }
 
   async function openCode(m, p) {
-    show(code.view, true);
+    glide(code.view, true);
     code.error.textContent = '';
     code.part.textContent = p.name;
-    code.file.textContent = p.file + ' · 第 ' + p.start + '–' + p.end + ' 行';
+    code.file.textContent = p.end >= p.start ? p.file + ' · 第 ' + p.start + '–' + p.end + ' 行' : p.file;
     code.body.replaceChildren(el('div', 'note', '正在读取……'));
     try {
       const v = await api.viewCode(current.id, m.index, p.file);
-      codeOpen = { ...v, part: p, module: m.index };
+      codeOpen = { ...v, part: p, module: m.index, mod: m };
+      renderCodeSubbar(m, p.file);
       renderCode('code');
     } catch (error) {
       codeOpen = null;
+      if (code.subbar) show(code.subbar, false);
       code.body.replaceChildren();
       code.error.textContent = plainError(error);
     }
@@ -1101,7 +3729,19 @@
 
   code.tabCode.addEventListener('click', () => { if (codeOpen) renderCode('code'); });
   code.tabDiff.addEventListener('click', () => { if (codeOpen) renderCode('diff'); });
-  code.close.addEventListener('click', () => { show(code.view, false); codeOpen = null; });
+  code.close.addEventListener('click', () => { glide(code.view, false); codeOpen = null; });
+  if (code.copy) {
+    code.copy.addEventListener('click', async () => {
+      if (!codeOpen) return;
+      const payload = codeMode === 'diff' ? (codeOpen.diff || '') : (codeOpen.text || '');
+      try {
+        await navigator.clipboard.writeText(payload);
+        showToast(codeMode === 'diff' ? '已复制这次改动的内容' : '已复制代码到剪贴板');
+      } catch {
+        showToast('没能复制到剪贴板');
+      }
+    });
+  }
   code.editor.addEventListener('click', async () => {
     if (!codeOpen) return;
     try { await api.openInEditor(current.id, codeOpen.module, codeOpen.file, codeOpen.part.start); }
@@ -1168,109 +3808,617 @@
     return box;
   }
 
-  async function openGithub() {
-    show(ui.helpers, true);
+  async function openGithub(thenRefresh = false) {
+    if (thenRefresh) githubLoginWatch = true;
+    glide(ui.helpers, true);
     await openTerminal({ id: 'github', name: 'GitHub', method: 'login' }, 'connect');
     ui.tip.textContent = '在下面的窗口里按提示登录 GitHub（会打开浏览器）。登录好了关掉这个窗口就行。';
     show(ui.done, false);
   }
 
-  api.onWorkEvent(async message => {
+  const previewView = new Map();   // key -> launch view for sandbox preview
+  api.onLaunchChanged(message => {
+    if (message.view) launchView.set(message.request, message.view);
+    else launchView.delete(message.request);
+    if (current && message.request === current.id && workState && workState.applied) renderWork();
+  });
+  api.onPreviewChanged(message => {
+    if (message.view) previewView.set(message.key, message.view);
+    else previewView.delete(message.key);
+    if (current && workState && (message.key === current.id || message.key.startsWith(current.id + ':'))) renderWork();
+  });
+  api.onArenaChanged(async message => {
+    if (current && message.request === current.id && workState) {
+      workState = await api.workState(current.id).catch(() => workState);
+      renderWork();
+    }
+  });
+
+  // ---- 沙盒先试玩 (Sculptor Pairing) + 自动截图制品 (Antigravity) + 双 AI 赛马比选 (Cursor 2.0) --------------------------------
+  function previewKeyOf(request, moduleIdx, tag) {
+    if (!Number.isInteger(moduleIdx)) return request;
+    return tag ? request + ':' + moduleIdx + '-' + tag : request + ':' + moduleIdx;
+  }
+
+  function previewBar(request, moduleIdx, tag, opener, { compact = false } = {}) {
+    if (!Number.isInteger(moduleIdx) && !opener) return null;
+    const key = previewKeyOf(request, moduleIdx, tag);
+    const live = previewView.get(key) || (opener && opener.running) || null;
+    const box = el('div', 'preview-bar');
+    const label = live && live.state === 'starting' ? '正在沙盒里启动……'
+      : live && live.state === 'running' ? '再次打开沙盒预览'
+        : compact ? '先在沙盒里试玩' : '先在沙盒里打开试试' + (opener && opener.words ? '（' + opener.words + '）' : '');
+    const go = button(label, 'secondary small', async () => {
+      go.disabled = true;
+      ui.outlineError.textContent = '';
+      try {
+        const view = await api.previewLaunch(request, moduleIdx, tag);
+        if (view) previewView.set(key, view);
+      } catch (error) { ui.outlineError.textContent = plainError(error); }
+      renderWork();
+    }, Boolean(live && live.state === 'starting'));
+    box.append(go);
+    if (live && live.state === 'running' && live.url) {
+      box.append(el('span', 'note', '沙盒预览已运行：'), link(live.url, () => api.previewLaunch(request, moduleIdx, tag).catch(() => {})),
+        link('停下预览', async () => { await api.previewStop(request, moduleIdx, tag); previewView.delete(key); renderWork(); }));
+    } else if (live && live.state === 'ended' && live.log) {
+      box.append(el('span', 'note', '沙盒预览已停止'));
+    } else if (!compact) {
+      box.append(el('span', 'note', '在隔离副本里直接试玩，不会改动你的项目文件夹'));
+    }
+    if (Number.isInteger(moduleIdx) && !tag) {
+      box.append(link('刷新截图', async () => {
+        ui.outlineError.textContent = '';
+        try {
+          const r = await api.previewCapture(request, moduleIdx);
+          if (r && r.artifacts && workState) workState.artifacts = r.artifacts;
+          if (!r || !r.captured) ui.outlineError.textContent = '这个模块没有可直接截图的静态网页入口';
+          renderWork();
+        } catch (error) { ui.outlineError.textContent = plainError(error); }
+      }));
+    }
+    return box;
+  }
+
+  function artifactBox(m) {
+    const art = workState && workState.artifacts && workState.artifacts[String(m.index)];
+    if (!art || (!art.desktop && !art.mobile && !(art.errors && art.errors.length))) return null;
+    const box = el('div', 'artifact-box');
+    const head = el('div', 'artifact-head');
+    const hasErr = Boolean((art.errors && art.errors.length) || art.blank);
+    head.append(
+      el('span', 'tag', '真实界面截图（自动试跑留证）'),
+      el('span', 'artifact-badge ' + (hasErr ? 'warn' : 'ok'),
+        art.blank ? '⚠ 页面为空白' : hasErr ? '⚠ 发现 ' + art.errors.length + ' 条页面报错' : '✓ 自动试跑无报错'),
+      el('span', 'note', art.entry || '')
+    );
+    box.append(head);
+    if (art.desktop || art.mobile) {
+      const shots = el('div', 'artifact-shots');
+      const addFig = (src, caption) => {
+        const fig = el('figure', 'artifact-figure');
+        const img = document.createElement('img');
+        img.src = src;
+        img.alt = caption;
+        img.addEventListener('click', () => openShot(src, '模块 ' + (m.index + 1) + '「' + m.name + '」· ' + caption));
+        fig.append(img, el('figcaption', null, caption + '（点开放大）'));
+        shots.append(fig);
+      };
+      if (art.desktop) addFig(art.desktop, '电脑宽屏 (1280×800)');
+      if (art.mobile) addFig(art.mobile, '手机窄屏 (390×844)');
+      box.append(shots);
+    }
+    if (art.errors && art.errors.length) {
+      const det = document.createElement('details');
+      det.className = 'trouble-raw';
+      det.append(el('summary', null, '查看页面报错详情'), el('div', 'trouble-raw-text', art.errors.join('\n')));
+      box.append(det);
+    }
+    return box;
+  }
+
+  function arenaBox(m) {
+    if (!workState || workState.applied) return null;
+    const race = workState.arenas && workState.arenas[String(m.index)];
+    const writers = agentList.filter(a => !m.dispatch || a.id !== m.dispatch.review.provider);   // the checker never writes a version
+    const canStart = !m.done && writers.length >= 2 && !workState.live && (!race || race.status !== 'running');
+    if (!race && !canStart) return null;
+    const box = el('div', 'arena-box');
+    const head = el('div', 'arena-head');
+    head.append(el('div', 'tag', '双 AI 赛马比选（各做一版，挑你最顺眼的）'));
+    if (canStart) {
+      head.append(button(race ? '重新比选一次' : '让两家 AI 各做一版让我挑', 'secondary small', async () => {
+        ui.outlineError.textContent = '';
+        try {
+          const r = await api.arenaStart(current.id, m.index);
+          if (r && r.started) { workState = await api.workState(current.id); renderWork(); }
+        } catch (error) { ui.outlineError.textContent = plainError(error); }
+      }));
+    }
+    box.append(head);
+    if (!race) {
+      box.append(el('div', 'note', '界面设计或关键功能不确定哪家做得更好时，可以让两家已连接的 AI 同时在独立沙盒里各出一版对比挑选。'));
+      return box;
+    }
+    const grid = el('div', 'arena-grid');
+    for (const c of race.candidates || []) {
+      const card = el('div', 'arena-card' + (race.picked === c.tag ? ' picked' : ''));
+      const chead = el('div', 'arena-card-head');
+      chead.append(tweakFace(c.provider), el('strong', null, '方案 ' + c.tag.toUpperCase() + ' · ' + c.name));
+      if (race.picked === c.tag) chead.append(el('span', 'artifact-badge ok', '✓ 已采用'));
+      else if (c.status === 'running') chead.append(el('span', 'note', '正在制作……'));
+      else if (c.status === 'failed') chead.append(el('span', 'artifact-badge warn', '未完成'));
+      else if (c.gateOk === true) chead.append(el('span', 'artifact-badge ok', '✓ 自动体检通过'));
+      else if (c.gateOk === false) chead.append(el('span', 'artifact-badge warn', '⚠ 体检发现问题'));
+      card.append(chead);
+      const shot = workState.artifacts && workState.artifacts[String(m.index) + '-' + c.tag];
+      if (shot && shot.desktop) {
+        const img = document.createElement('img');
+        img.className = 'arena-shot';
+        img.src = shot.desktop;
+        img.alt = '方案 ' + c.tag.toUpperCase() + ' 截图';
+        img.addEventListener('click', () => openShot(shot.desktop, '方案 ' + c.tag.toUpperCase() + '（' + c.name + '）'));
+        card.append(img);
+      }
+      if (c.summary) card.append(el('div', 'text', c.summary));
+      if (c.error) card.append(el('div', 'error', c.error));
+      if (c.files && c.files.length) card.append(el('div', 'note', '改动 ' + c.files.length + ' 个文件'));
+      if (c.status === 'ready') {
+        const actions = el('div', 'arena-actions');
+        actions.append(button('先试玩这版', 'secondary small', async () => {
+          try { await api.previewLaunch(current.id, m.index, c.tag); } catch (error) { ui.outlineError.textContent = plainError(error); }
+        }));
+        if (race.picked !== c.tag) {
+          actions.append(button('就用这版', 'primary small', () => act(() => api.arenaAdopt(current.id, m.index, c.tag))));
+        }
+        card.append(actions);
+      }
+      grid.append(card);
+    }
+    box.append(grid);
+    return box;
+  }
+
+  // Single-flight coalesced sync for work events: prevents overlapping IPC + DOM rebuild storms when parallel modules tick rapidly.
+  let workSyncBusy = false;
+  let workSyncQueued = null;
+  async function drainWorkSync() {
+    if (workSyncBusy) return;
+    workSyncBusy = true;
+    try {
+      while (workSyncQueued) {
+        const batch = workSyncQueued;
+        workSyncQueued = null;
+        if (batch.error && current && batch.request === current.id) ui.outlineError.textContent = batch.error;
+        if (current && batch.request === current.id && outlineState && outlineState.approval) {
+          try {
+            workState = await api.workState(current.id);
+            // A module that needs the user is always opened; otherwise only what the user picked in the tree.
+            const needs = workState.modules.find(m => m.state === 'accepting' || m.state === 'failed');
+            if (batch.paused && needs) { selected = needs.index; userChose = false; }
+            else if (!userChose) selected = needs ? needs.index : null;
+            renderOutline();
+          } catch (error) { ui.outlineError.textContent = plainError(error); }
+        }
+        await refreshHeader();
+        if (batch.reloadProjects) loadProjects();
+      }
+    } finally {
+      workSyncBusy = false;
+    }
+  }
+
+  api.onWorkEvent(message => {
     if (message.kind === 'progress') {
       if (current && message.request === current.id) {
-        ui.workLog.textContent = (ui.workLog.textContent + message.text).slice(-20000);
-        ui.workLog.scrollTop = ui.workLog.scrollHeight;
+        workLogBuffer = (workLogBuffer + message.text).slice(-20000);
+        if (!ui.workLog.hidden && !workLogRaf) workLogRaf = requestAnimationFrame(flushWorkLog);
       }
       return;
     }
-    if (message.kind === 'error' && current && message.request === current.id) ui.outlineError.textContent = message.message;
-    if (current && message.request === current.id && outlineState && outlineState.approval) {
-      try {
-        workState = await api.workState(current.id);
-        // Follow the work (the module being worked on), unless the user picked one; a module that needs the user is always opened.
-        const needs = workState.modules.find(m => m.state === 'accepting' || m.state === 'failed');
-        if (message.kind === 'paused' && needs) { selected = needs.index; userChose = false; }
-        else if (!userChose) {
-          const focus = workState.modules.find(m => m.working) || needs;
-          if (focus) selected = focus.index;
-        }
-        renderOutline();
-      } catch (error) { ui.outlineError.textContent = plainError(error); }
-    }
-    await refreshHeader();
+    const prev = workSyncQueued || { request: message.request, paused: false, reloadProjects: false, error: null };
+    if (message.kind === 'error') prev.error = message.message;
+    if (message.kind === 'paused') prev.paused = true;
+    if (message.kind !== 'step') prev.reloadProjects = true;
+    if (current && message.request === current.id) prev.request = message.request;
+    workSyncQueued = prev;
+    drainWorkSync();
   });
   api.onWorkClosing(() => show(ui.workClosing, true));
   ui.outlineToggle.addEventListener('click', () => { showFullOutline = !showFullOutline; renderOutline(); });
   ui.working.addEventListener('click', async () => {
-    const item = state.working && requestsById.get(state.working.request);
+    const first = (state.working || [])[0];
+    const item = first && requestsById.get(first.request);
     if (item) await openOutline(item);
   });
 
-  function outlineCards(latest, approved, critique) {
+  // The outline, kept light: the goal, the whiteboard (which is the list of modules), the one module picked on it, the questions,
+  // and the other AIs' suggestions in one list.
+  function outlineCards(latest, approved, critiques) {
     const o = latest.outline;
     const vague = new Set((latest.vague || []).map(([m, c]) => m + '\u0000' + c));
     const cards = [];
+    const autoSummary = current && !approved ? autopilotNotice.get(current.id) : null;
+    if (autoSummary) {
+      const banner = el('div', 'autopilot-banner');
+      const left = el('div');
+      left.append(el('b', null, '省心托管已打磨好大纲'), document.createTextNode('：' + autoSummary + '。确认无误直接点下方「开工」即可（仍可修改任何一项）。'));
+      banner.append(left);
+      cards.push(banner);
+    }
     cards.push(editingCard === 'goal' ? goalForm(o) : (() => {
       const card = el('div', 'card');
       if (!approved) card.append(editLink(() => { editingCard = 'goal'; renderOutline(); }));
       card.append(el('div', 'tag', '一句话目标'), el('div', 'goal', o.goal));
       return card;
     })());
-    o.modules.forEach((m, index) => {
-      if (editingCard === index) { cards.push(moduleForm(o, index)); return; }
-      const card = el('div', 'card module');
-      card.dataset.index = String(index);
-      if (!approved) card.append(editLink(() => { editingCard = index; renderOutline(); }));
-      const open = expandAll || expanded.has(index);
-      const title = el('h3', 'module-head');
-      const chevron = el('span', 'chevron', '▸');
-      if (open) chevron.style.transform = 'rotate(90deg)';
-      title.append(chevron, document.createTextNode('模块 ' + (index + 1) + '：' + m.name));
-      title.title = open ? '收起' : '展开看详细功能';
-      title.addEventListener('click', () => {
-        if (open) { expanded.delete(index); if (expandAll) { expandAll = false; o.modules.forEach((_, i) => { if (i !== index) expanded.add(i); }); } }
-        else expanded.add(index);
-        renderOutline();
-      });
-      const body = el('div', 'module-body');
-      body.hidden = !open;
-      card.append(title, body);
-      body.append(el('div', 'text', m.what));
-      if (m.folder) body.append(el('div', 'folder', '文件夹：modules/' + m.folder + '/'));
-      body.append(el('div', 'tag', '怎么算做好了'));
-      const list = el('ul', 'crit');
-      for (const c of m.criteria) {
-        const li = el('li');
-        li.append(el('span', null, c.text), el('span', 'how', CHECKS[c.check]));
-        if (vague.has(m.name + '\u0000' + c.text)) li.append(el('span', 'vague', '这条不好检查，建议写得更具体'));
-        list.append(li);
-      }
-      body.append(list);
-      for (const r of m.reuse || []) {
-        body.append(el('div', 'reuse', '复用现成模块：' + r.name + '（' + (r.source === 'local' ? '你的模块库' : '公共模块库') + '）—— ' + r.why));
-      }
-      body.append(editingWho === index ? whoForm(o, index) : whoLine(m, index, approved, o));
-      cards.push(card);
-    });
+    if (boardPick !== null && boardPick >= o.modules.length) boardPick = null;
+    const big = scaleCard(o, approved);
+    if (big) cards.push(big);
+    if (o.modules.length) cards.push(whiteboard(o, latest, approved));
+    const grown = grownCard(o, approved);
+    if (grown) cards.push(grown);
     if (editingCard === 'new') cards.push(moduleForm(o, o.modules.length));
-    else if (!approved) {
-      const add = el('div', 'card');
-      add.append(link('＋ 加一个模块', () => { editingCard = 'new'; renderOutline(); }));
-      cards.push(add);
+    else if (typeof editingCard === 'number') cards.push(moduleForm(o, editingCard));
+    else if (boardPick !== null) cards.push(moduleCard(o, boardPick, approved, vague));
+    const unanswered = o.questions.filter(q => q.answer === null && q.options && q.options.length);
+    if (!approved && unanswered.length >= 2) {
+      const qBar = el('div', 'batch-bar');
+      qBar.append(el('span', 'note', '有 ' + unanswered.length + ' 个问题待选，想省时间可以直接按推荐默认填好：'),
+        button('按推荐选项一键全选', 'secondary small', () => {
+          const next = clone(o);
+          for (const q of next.questions) if (q.answer === null && q.options && q.options.length) q.answer = q.options[0];
+          saveOutline(next);
+        }));
+      cards.push(qBar);
     }
     o.questions.forEach((q, index) => cards.push(questionCard(o, q, index, approved)));
-    if (critique && critique.suggestions) {
-      const card = el('div', 'card critique');
-      card.append(el('div', 'tag', nameOf(critique.provider) + ' 挑的毛病（采纳哪些由你决定：直接在上面改，或写在补充里让 AI 再整理）'));
-      if (!critique.suggestions.length) card.append(el('div', null, '没有发现问题。'));
-      for (const s of critique.suggestions) {
-        const p = el('p', 'suggestion');
-        p.append(el('b', null, s.about + '：'), document.createTextNode(s.problem + ' 建议：' + s.suggestion));
-        card.append(p);
-      }
-      cards.push(card);
-    }
+    const opinions = opinionsCard(latest, critiques, approved);
+    if (opinions) cards.push(opinions);
     return cards;
+  }
+
+  // A big project (outline_plans.scale_advice: two or more signals, two or more areas): the page suggests that each area be designed
+  // in more detail by the AI that will write it. Nothing runs until the user agrees; "不用" is remembered for this request.
+  const SIGNAL_WORDS = { ui: '有界面', api: '有接口', db: '有数据库', sensitive: '涉及登录、付款或个人信息', existing: '改的是已有的大项目' };
+  function scaleAdvice(o) {
+    const size = o.scale || {};
+    const reasons = (size.signals || []).map(x => SIGNAL_WORDS[x]);
+    if (o.modules.length > 6) reasons.unshift('模块有 ' + o.modules.length + ' 个');
+    return reasons.length >= 2 && (size.areas || []).length >= 2 ? reasons : [];
+  }
+  function scaleCard(o, approved) {
+    const reasons = scaleAdvice(o);
+    if (!reasons.length) return null;
+    const areas = o.scale.areas, refined = o.scale.refined || [];
+    const writer = a => { const m = o.modules.find(x => x.folder === a.folders[0]); return m && m.dispatch ? m.dispatch.write : null; };
+    const card = el('div', 'card scale');
+    const asked = 'scale.no.' + current.id;
+    if (refined.length === areas.length) {
+      card.append(el('div', 'tag', '各部分已经细化过设计'), el('div', 'note', areas.map(a => a.name + '（' + (writer(a) ? shortAi(writer(a)) : '') + '，' + a.folders.length + ' 个模块）').join('、')
+        + '的负责人各自补全了接口、数据和页面状态，展开模块看“组成部分”和技术细节。'));
+      return card;
+    }
+    if (approved || remembered(asked, false)) return null;
+    card.append(el('div', 'tag', '这个项目比较大'),
+      el('div', 'scale-why', reasons.join(' · ')),
+      el('div', 'note', '建议让各部分的负责人先各自细化设计，再开工：'));
+    const list = el('div', 'scale-areas');
+    for (const a of areas) {
+      const job = writer(a);
+      const row = el('div', 'scale-area' + (refined.includes(a.name) ? ' done' : ''));
+      row.dataset.area = a.name;
+      if (job) {
+        const f = el('span', 'part-face');
+        f.style.setProperty('--bird', AI_COLOURS[job.provider] || 'var(--muted)');
+        f.append(mascotPicture(job.provider) || birdPicture());
+        row.append(f);
+      }
+      row.append(el('span', 'name', a.name), el('span', 'note', (job ? shortAi(job) + ' 负责，' : '') + a.folders.length + ' 个模块' + (refined.includes(a.name) ? '，已细化' : '')));
+      list.append(row);
+    }
+    const todo = areas.filter(a => !refined.includes(a.name));
+    const actions = el('div', 'actions');
+    actions.append(link('不用，直接按大纲做', () => { remember(asked, true); renderOutline(); }),
+      button('同意，各自细化', 'primary small', () => runRefine(todo.map(a => a.name)), outlineState.running));
+    card.append(list, el('div', 'note', '每个部分多用 1 次 AI，细化完你再看一遍大纲、确认开工。'), actions);
+    return card;
+  }
+
+  async function runRefine(names) {
+    ui.outlineError.textContent = '';
+    ui.outlineLog.textContent = '';
+    outlineState = { ...outlineState, running: true };
+    ui.outlineRunningText.textContent = '正在请' + names.join('、') + '的负责人细化设计……';
+    renderOutline();
+    const results = await Promise.allSettled(names.map(name => api.runPlanner(current.id, 'refine', '', name)));
+    const failed = results.map((r, i) => r.status === 'rejected' ? names[i] + '：' + plainError(r.reason) : null).filter(Boolean);
+    await loadOutline();
+    if (failed.length) ui.outlineError.textContent = failed.join('；');
+  }
+
+  // The roles the planning AI made for this request (not in the user's team), and the team's rules this outline follows. A made role
+  // can be kept in the team with one click, or (before the outline is confirmed) not used this time.
+  const aiMade = (o, r) => !(state.customRoles || []).some(x => x.id === r.id || x.name === r.name);
+  function grownCard(o, approved) {
+    const made = (o.roles || []).filter(r => aiMade(o, r));
+    const rules = o.rules || [];
+    if (!made.length && !rules.length) return null;
+    const card = el('div', 'card grown');
+    if (made.length) {
+      card.append(el('div', 'tag', '规划 AI 为这次需求新建了 ' + made.length + ' 个角色'));
+      for (const r of made) {
+        const where = o.modules.map((m, i) => (m.roles && (m.roles.write === r.id || m.roles.review === r.id || (m.roles.extra || []).includes(r.id))) ? '模块 ' + (i + 1) : null).filter(Boolean);
+        const row = el('div', 'grown-role');
+        row.dataset.role = r.id;
+        const words = el('div', 'who');
+        words.append(el('span', 'name', r.name), el('span', 'ai-made', 'AI 建'),
+          el('div', 'sub', r.summary + (where.length ? '（用在' + where.join('、') + '）' : '')), ...(r.parts ? [partList(r)] : []));
+        if (!r.parts) words.insertBefore(el('span', 'pill role-step', r.steps.map(step => STEP_NAMES[step]).join(' + ')), words.children[1]);
+        const actions = el('div', 'actions');
+        actions.append(button('留在团队', 'secondary small', () => keepGrown(r)));
+        if (!approved) actions.append(link('这次不用', () => saveOutline(withoutRole(o, r.id))));
+        row.append(words, actions);
+        card.append(row);
+      }
+      card.append(el('div', 'note', '留在团队后以后的需求也能用；这次不用，那一步就按内置要求做。'));
+    }
+    if (rules.length) {
+      const line = el('div', 'team-rule-line');
+      line.append(el('span', 'tag', '这次照团队规矩做'), ...rules.map(r => el('span', 'rule-chip', r)));
+      card.append(line);
+    }
+    return card;
+  }
+
+  async function keepGrown(r) {
+    await act(async () => {
+      const result = await api.saveRole({ name: r.name, summary: r.summary, steps: r.steps, prompt: r.prompt, ai: r.ai, parts: r.parts || null }, null);
+      state = result.state;
+    });
+  }
+
+  function withoutRole(o, id) {
+    const next = clone(o);
+    for (const m of next.modules) {
+      if (!m.roles) continue;
+      for (const kind of ['write', 'review']) if (m.roles[kind] === id) m.roles[kind] = null;
+      if (m.roles.extra) m.roles.extra = m.roles.extra.filter(x => x !== id);
+      if (m.dispatch && m.dispatch.extra) delete m.dispatch.extra[id];
+    }
+    next.roles = (next.roles || []).filter(r => r.id !== id);
+    return next;
+  }
+
+  // One module, as boardPick on the whiteboard: what it does, how it counts as done, who does it. No folder names or order
+  // (the whiteboard shows the order; the folder is in the technical details).
+  function moduleCard(o, index, approved, vague) {
+    const m = o.modules[index];
+    const card = el('div', 'card module');
+    card.dataset.index = String(index);
+    const head = el('div', 'module-top');
+    head.append(el('h3', 'module-head', '模块 ' + (index + 1) + '：' + m.name));
+    if (!approved) head.append(editLink(() => { editingCard = index; renderOutline(); }));
+    head.append(button('收起', 'link module-close', () => { boardPick = null; renderOutline(); }));
+    const body = el('div', 'module-body');
+    body.append(el('div', 'text', m.what));
+    const list = el('ul', 'crit');
+    for (const c of m.criteria) {
+      const li = el('li');
+      li.append(el('span', null, c.text), el('span', 'how', CHECKS[c.check]));
+      if (vague.has(m.name + '\u0000' + c.text)) li.append(el('span', 'vague', '这条不好检查，建议写得更具体'));
+      list.append(li);
+    }
+    body.append(el('div', 'tag', '怎么算做好了'), list);
+    for (const r of m.reuse || []) {
+      body.append(el('div', 'reuse', '复用现成模块：' + r.name + '（' + (r.source === 'local' ? '你的模块库' : '公共模块库') + '）—— ' + r.why));
+    }
+    body.append(editingWho === index ? whoForm(o, index) : whoLine(m, index, approved, o));
+    card.append(head, body);
+    return card;
+  }
+
+  // ---- the whiteboard: every module a card, a line from each module to the ones that wait for it --------------------------------
+  // Columns left to right by how many modules come before (a module with nothing before it is in the first column; modules in the
+  // same column are done at the same time); a click opens that module's full card below.
+  const BOARD = { w: 180, h: 84, gapX: 52, gapY: 18, pad: 14 };
+  function whiteboard(o, latest, approved) {
+    const byFolder = new Map(o.modules.map((m, i) => [m.folder, i]));
+    const before = o.modules.map(m => (m.after || []).map(f => byFolder.get(f)).filter(i => i !== undefined));
+    const depth = [];
+    const depthOf = (i, seen = new Set()) => {
+      if (depth[i] !== undefined) return depth[i];
+      if (seen.has(i)) return 0;
+      seen.add(i);
+      depth[i] = before[i].length ? 1 + Math.max(...before[i].map(j => depthOf(j, seen))) : 0;
+      return depth[i];
+    };
+    o.modules.forEach((_, i) => depthOf(i));
+    const columns = [];
+    o.modules.forEach((_, i) => { (columns[depth[i]] = columns[depth[i]] || []).push(i); });
+    const pos = [];
+    columns.forEach((col, c) => col.forEach((i, r) => { pos[i] = { x: BOARD.pad + c * (BOARD.w + BOARD.gapX), y: BOARD.pad + r * (BOARD.h + BOARD.gapY) }; }));
+    const width = BOARD.pad * 2 + columns.length * BOARD.w + (columns.length - 1) * BOARD.gapX;
+    const height = BOARD.pad * 2 + Math.max(...columns.map(c => c.length)) * (BOARD.h + BOARD.gapY) - BOARD.gapY;
+    const wrap = el('div', 'card board-card');
+    const top = el('div', 'board-top');
+    top.append(el('div', 'tag', o.modules.length + ' 个模块' + (columns.length > 1 ? '，顺着箭头做，同一列的同时做' : '，同时做') + '。点一个看详细'));
+    if (!approved) top.append(button('＋ 加模块', 'link board-add', () => { editingCard = 'new'; boardPick = null; renderOutline(); }));
+    wrap.append(top);
+    const unclear = new Map();
+    for (const [name] of latest.vague || []) unclear.set(name, (unclear.get(name) || 0) + 1);
+    const board = el('div', 'board');
+    board.style.width = width + 'px';
+    board.style.height = height + 'px';
+    const lines = document.createElementNS(SVG, 'svg');
+    lines.setAttribute('class', 'board-lines');
+    lines.setAttribute('width', String(width));
+    lines.setAttribute('height', String(height));
+    lines.setAttribute('aria-hidden', 'true');
+    const defs = document.createElementNS(SVG, 'defs');
+    const marker = document.createElementNS(SVG, 'marker');
+    for (const [k, v] of Object.entries({ id: 'board-arrow', viewBox: '0 0 10 10', refX: '9', refY: '5', markerWidth: '7', markerHeight: '7', orient: 'auto-start-reverse' })) marker.setAttribute(k, v);
+    const tip = document.createElementNS(SVG, 'path');
+    tip.setAttribute('d', 'M0,0 L10,5 L0,10 z');
+    tip.setAttribute('class', 'board-arrow');
+    marker.append(tip);
+    defs.append(marker);
+    lines.append(defs);
+    o.modules.forEach((_, i) => before[i].forEach(j => {
+      const a = pos[j], b = pos[i];
+      const x1 = a.x + BOARD.w, y1 = a.y + BOARD.h / 2, x2 = b.x - 2, y2 = b.y + BOARD.h / 2;
+      const path = document.createElementNS(SVG, 'path');
+      const mid = (x1 + x2) / 2;
+      path.setAttribute('d', `M${x1},${y1} C${mid},${y1} ${mid},${y2} ${x2},${y2}`);
+      path.setAttribute('class', 'board-line');
+      path.setAttribute('marker-end', 'url(#board-arrow)');
+      path.dataset.from = String(j);
+      path.dataset.to = String(i);
+      path.style.setProperty('--delay', (depth[i] * 140 + 60) + 'ms');
+      lines.append(path);
+    }));
+    board.append(lines);
+    o.modules.forEach((m, i) => {
+      const node = el('button', 'board-node' + (boardPick === i ? ' picked' : ''));
+      node.dataset.index = String(i);
+      node.setAttribute('aria-pressed', String(boardPick === i));
+      node.style.left = pos[i].x + 'px';
+      node.style.top = pos[i].y + 'px';
+      node.style.width = BOARD.w + 'px';
+      node.style.height = BOARD.h + 'px';
+      node.style.setProperty('--delay', (depth[i] * 140 + i * 30) + 'ms');
+      const who = m.dispatch ? nameOf(m.dispatch.write.provider).replace(/（.*）/, '') + ' 写 · ' + nameOf(m.dispatch.review.provider).replace(/（.*）/, '') + ' 检查' : '还没分配';
+      node.append(el('span', 'board-num', '模块 ' + (i + 1)), el('span', 'board-name', m.name), el('span', 'board-who', who));
+      if (unclear.get(m.name)) {
+        const flag = el('span', 'board-flag', '!');
+        flag.title = unclear.get(m.name) + ' 条标准不好检查';
+        node.append(flag);
+      }
+      node.title = m.what;
+      node.addEventListener('click', () => {
+        boardPick = boardPick === i ? null : i;
+        editingCard = null;
+        renderOutline();
+        const card = ui.outlineBody.querySelector('.card.module[data-index="' + i + '"]');
+        if (card) card.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      });
+      board.append(node);
+    });
+    const scroller = el('div', 'board-scroll');
+    scroller.append(board);
+    wrap.append(scroller);
+    return wrap;
+  }
+
+  // ---- second opinions: pick the AIs, adopt their suggestions one by one or all at once ---------------------------------------------
+  const suggestionWords = s => '「' + s.about + '」' + s.problem + ' 建议：' + s.suggestion;
+  const shortName = id => nameOf(id).replace(/（.*）/, '');
+  const OPINIONS_SHOWN = 4;
+
+  // Every AI's suggestions in one list: each line what to change (the problem below it, quieter) and who said it; a tap on the
+  // circle adopts it. "全部采纳并让 AI 改好" does everything in one click. Long lists show the first few.
+  function opinionsCard(latest, critiques, approved) {
+    const rows = [];
+    for (const c of critiques) c.suggestions.forEach((sg, i) => rows.push({ provider: c.provider, sg, key: latest.version + '|' + c.provider + '|' + i }));
+    if (!critiques.length) return null;
+    const card = el('div', 'card critique opinions');
+    const head = el('div', 'critique-head');
+    const who = critiques.map(c => shortName(c.provider) + ' ' + c.suggestions.length).join('、');
+    head.append(el('div', 'tag', rows.length ? '其他 AI 的意见 · ' + rows.length + ' 条（' + who + '）' : '其他 AI 看过了：' + critiques.map(c => shortName(c.provider)).join('、') + '，没发现问题'));
+    if (!approved && rows.length) {
+      const all = rows.every(r => adopted.has(r.key));
+      head.append(button(all ? '全不选' : '全选', 'link', () => {
+        for (const r of rows) { if (all) adopted.delete(r.key); else adopted.set(r.key, suggestionWords(r.sg)); }
+        renderOutline();
+      }));
+      head.append(button('全部采纳并让 AI 改好', 'primary small', () => {
+        for (const r of rows) adopted.set(r.key, suggestionWords(r.sg));
+        runPlanner('revise');
+      }));
+    }
+    card.append(head);
+    const list = el('ol', 'opinion-list');
+    rows.forEach((r, n) => {
+      const taken = adopted.has(r.key);
+      const li = el('li', 'suggestion' + (taken ? ' taken' : '') + (!showAllOpinions && n >= OPINIONS_SHOWN ? ' extra' : ''));
+      li.dataset.provider = r.provider;
+      if (!approved) {
+        const pick = button(taken ? '已采纳' : '采纳', 'adopt', () => {
+          if (adopted.has(r.key)) adopted.delete(r.key); else adopted.set(r.key, suggestionWords(r.sg));
+          renderOutline();
+        });
+        pick.setAttribute('aria-pressed', String(taken));
+        li.append(pick);
+      }
+      const words = el('div', 'opinion-words');
+      const line = el('div', 'opinion-main');
+      line.append(el('span', 'opinion-about', r.sg.about), document.createTextNode(r.sg.suggestion));
+      const from = el('span', 'opinion-from', shortName(r.provider));
+      from.style.setProperty('--bird', AI_COLOURS[r.provider] || 'var(--muted)');
+      words.append(line, el('div', 'opinion-why', r.sg.problem));
+      li.append(words, from);
+      list.append(li);
+    });
+    card.append(list);
+    if (rows.length > OPINIONS_SHOWN) {
+      card.append(button(showAllOpinions ? '收起' : '再看 ' + (rows.length - OPINIONS_SHOWN) + ' 条', 'link opinion-more', () => { showAllOpinions = !showAllOpinions; renderOutline(); }));
+    }
+    return card;
+  }
+
+  // What the "整理" button says: how many suggestions go with the note.
+  function renderAdopted() {
+    ui.outlineRevise.textContent = adopted.size ? '让 AI 按采纳的 ' + adopted.size + ' 条建议' + '和我的补充整理一遍' : '让 AI 按我的修改再整理一遍';
+  }
+
+  function revisionNote() {
+    const own = ui.outlineNote.value.trim();
+    if (!adopted.size) return ui.outlineNote.value;
+    return ['请按下面这些采纳的建议修改大纲：', ...[...adopted.values()].map((w, i) => (i + 1) + '. ' + w), ...(own ? ['', '另外：' + own] : [])].join('\n');
+  }
+
+  function renderCriticPicker() {
+    show(ui.criticPicker, pickingCritics);
+    if (!pickingCritics) { ui.criticPicker.replaceChildren(); return; }
+    if (!criticChoice) criticChoice = new Set(defaultCritics());
+    const boxes = agentList.map(a => {
+      const label = el('label', 'critic-choice' + (criticChoice.has(a.id) ? ' on' : ''));
+      label.dataset.id = a.id;
+      const box = document.createElement('input');
+      box.type = 'checkbox';
+      box.checked = criticChoice.has(a.id);
+      box.addEventListener('change', () => { if (box.checked) criticChoice.add(a.id); else criticChoice.delete(a.id); renderCriticPicker(); });
+      label.append(box, el('span', null, a.name + (a.id === outlineState.planner ? '（写大纲的）' : '')));
+      return label;
+    });
+    const go = button('开始挑毛病（' + criticChoice.size + ' 家）', 'primary small', () => runCritics([...criticChoice]));
+    go.disabled = criticChoice.size === 0;
+    const row = el('div', 'critic-row');
+    row.append(...boxes);
+    const actions = el('div', 'actions');
+    actions.append(button('取消', 'secondary small', () => { pickingCritics = false; renderOutline(); }), go);
+    ui.criticPicker.replaceChildren(el('div', 'tag', '请哪些 AI 挑毛病？可以选几家，它们同时看，各自列出建议'), row, actions);
+  }
+
+  // Who gives a second opinion by default: every connected AI except the one that wrote the outline (or, with only one AI, that one).
+  function defaultCritics() {
+    if (criticChoice && criticChoice.size) return [...criticChoice];
+    if (autoCritics(outlineState.planner).length) return autoCritics(outlineState.planner);
+    const others = agentList.map(a => a.id).filter(id => id !== outlineState.planner);
+    return others.length ? others : outlineState.reviewer ? [outlineState.reviewer] : [];
+  }
+
+  async function runCritics(ids) {
+    pickingCritics = false;
+    ui.outlineError.textContent = '';
+    ui.outlineLog.textContent = '';
+    outlineState = { ...outlineState, running: true };
+    ui.outlineRunningText.textContent = '正在请 ' + ids.map(nameOf).join('、') + ' 挑毛病……';
+    renderOutline();
+    const results = await Promise.allSettled(ids.map(id => api.runPlanner(current.id, 'critique', '', id)));
+    const failed = results.map((r, i) => r.status === 'rejected' ? nameOf(ids[i]) + '：' + plainError(r.reason) : null).filter(Boolean);
+    await loadOutline();
+    if (failed.length) ui.outlineError.textContent = failed.join('；');
   }
 
   function link(text, onClick) {
@@ -1342,7 +4490,14 @@
     m.criteria.forEach(addRow);
     const extra = isNew ? [] : [link('删除这个模块', () => {
       const next = clone(o);
-      next.modules.splice(index, 1);
+      const [gone] = next.modules.splice(index, 1);
+      if (gone.folder) {   // nobody waits for a module that is no longer there
+        for (const other of next.modules) {
+          if (!other.after) continue;
+          other.after = other.after.filter(f => f !== gone.folder);
+          if (!other.after.length) delete other.after;
+        }
+      }
       saveOutline(next);
     })];
     card.append(el('div', 'tag', isNew ? '新模块' : '模块 ' + (index + 1)), name, what, el('div', 'tag', '怎么算做好了'), rows,
@@ -1352,6 +4507,7 @@
         const edited = {
           name: name.value, what: what.value,
           criteria: [...rows.querySelectorAll('.row')].map(r => ({ text: r.querySelector('input').value, check: r.querySelector('select').value })),
+          ...(m.folder ? { folder: m.folder } : {}), ...(m.after && m.after.length ? { after: m.after } : {}),
         };
         if (isNew) next.modules.push(edited); else next.modules[index] = edited;
         saveOutline(next);
@@ -1388,6 +4544,8 @@
   }
 
   async function runPlanner(kind) {
+    if (!current || !outlineState || outlineState.running) return;
+    const request = current.id;
     ui.outlineError.textContent = '';
     ui.outlineLog.textContent = '';
     outlineState = { ...outlineState, running: true };
@@ -1395,27 +4553,158 @@
       : '正在规划……通常需要一到几分钟。';
     renderOutline();
     try {
-      await api.runPlanner(current.id, kind, kind === 'revise' ? ui.outlineNote.value : '');
-      if (kind === 'revise') ui.outlineNote.value = '';
+      await api.runPlanner(request, kind, kind === 'revise' ? revisionNote() : '');
+      if (current && current.id === request && kind === 'revise') { ui.outlineNote.value = ''; adopted.clear(); }
     } catch (error) {
-      ui.outlineError.textContent = plainError(error);
+      if (!current || current.id !== request) return;   // the user went on to another request meanwhile
+      if (error && /已取消/.test(plainError(error))) { await loadOutline(); return; }
+      await loadOutline();
+      showTrouble(ui.outlineError, plainError(error), plannerHelp(kind));
+      return;
     }
+    if (!current || current.id !== request) return;
     await loadOutline();
+    // the 点评席: each new version is looked at right away by the AIs the user seated there
+    const bench = (kind === 'draft' || kind === 'revise') ? autoCritics(outlineState.planner) : [];
+    if (bench.length) await runCritics(bench);
+  }
+
+  async function runAutopilotPlan() {
+    if (!current) return;
+    const reqId = current.id;
+    const stillHere = () => Boolean(current && current.id === reqId);
+    const stepsDone = [];
+    ui.outlineError.textContent = '';
+    ui.outlineLog.textContent = '';
+    outlineLogBuffer = '';
+    const markBusy = text => {
+      outlineState = { ...outlineState, running: true };
+      ui.outlineRunningText.textContent = text;
+      renderOutline();
+    };
+    try {
+      // 1. Draft outline
+      markBusy('省心托管（1/4）：正在生成大纲……');
+      const draftRes = await api.runPlanner(reqId, 'draft', '');
+      if (!stillHere()) return;
+      stepsDone.push(draftRes && draftRes.switchedTo ? '自动切至 ' + nameOf(draftRes.switchedTo) + ' 生成大纲' : '生成大纲');
+      await loadOutline();
+      if (!stillHere() || !outlineState || !outlineState.latest || outlineState.approval) return;
+
+      // 2. Cross-AI critique (all other connected AIs, in parallel)
+      // the AIs the user seated on the 点评席; with nobody seated, the one usual second opinion (not every connected AI: quota)
+      const bench = autoCritics(outlineState.planner);
+      const critics = bench.length ? bench : [outlineState.reviewer].filter(id => id && id !== outlineState.planner);
+      if (critics.length) {
+        markBusy('省心托管（2/4）：正在请 ' + critics.map(nameOf).join('、') + ' 交叉挑毛病……');
+        await Promise.allSettled(critics.map(id => api.runPlanner(reqId, 'critique', '', id)));
+        if (!stillHere()) return;
+        await loadOutline();
+        if (!stillHere() || !outlineState || !outlineState.latest || outlineState.approval) return;
+      }
+
+      // 3. Auto-adopt all suggestions & fix vague criteria in one revision pass
+      const latestCritiques = (outlineState.critiques || []).filter(c => c.version === outlineState.latest.version);
+      const suggestions = [];
+      for (const c of latestCritiques) for (const sg of c.suggestions || []) suggestions.push(suggestionWords(sg));
+      const vagueCount = (outlineState.latest.vague || []).length;
+      if (suggestions.length || vagueCount) {
+        markBusy('省心托管（3/4）：正在自动采纳建议并打磨大纲……');
+        const noteLines = [];
+        if (suggestions.length) {
+          noteLines.push('请按下面这些采纳的建议修改大纲：', ...suggestions.map((w, i) => (i + 1) + '. ' + w));
+        }
+        if (vagueCount) {
+          noteLines.push('另外：请把不好检查的模糊验收标准改写成具体、能用 auto 自动测试检查的标准，减少开发途中打断用户。');
+        }
+        const revRes = await api.runPlanner(reqId, 'revise', noteLines.join('\n'));
+        if (!stillHere()) return;
+        stepsDone.push(suggestions.length ? '自动采纳 ' + suggestions.length + ' 条建议修订' : '细化模糊验收标准');
+        if (revRes && revRes.switchedTo) stepsDone.push('切至 ' + nameOf(revRes.switchedTo));
+        await loadOutline();
+        if (!stillHere() || !outlineState || !outlineState.latest || outlineState.approval) return;
+      }
+
+      // 4. Auto-refine big-project areas in parallel
+      const o = outlineState.latest.outline;
+      const areas = scaleAdvice(o).length ? (o.scale && o.scale.areas || []) : [];
+      const refined = (o.scale && o.scale.refined) || [];
+      const todoAreas = areas.filter(a => !refined.includes(a.name)).map(a => a.name);
+      if (todoAreas.length) {
+        markBusy('省心托管（4/4）：正在请 ' + todoAreas.join('、') + ' 负责人细化设计……');
+        await Promise.allSettled(todoAreas.map(name => api.runPlanner(reqId, 'refine', '', name)));
+        if (!stillHere()) return;
+        stepsDone.push('细化 ' + todoAreas.join('、') + ' 设计');
+        await loadOutline();
+        if (!stillHere() || !outlineState || !outlineState.latest || outlineState.approval) return;
+      }
+
+      // 5. Auto-fill any remaining unanswered questions with the first (recommended) option so user can approve in 1 click
+      const finalOutline = outlineState.latest.outline;
+      const openQs = (finalOutline.questions || []).filter(q => q.answer === null && q.options && q.options.length);
+      if (openQs.length) {
+        const next = clone(finalOutline);
+        for (const q of next.questions) if (q.answer === null && q.options && q.options.length) q.answer = q.options[0];
+        await api.editOutline(reqId, next);
+        if (!stillHere()) return;
+        stepsDone.push('按推荐预填 ' + openQs.length + ' 个默认项');
+        await loadOutline();
+      }
+      autopilotNotice.set(reqId, stepsDone.join(' → '));
+      renderOutline();
+      if (state.handsOff === 'full') {   // inside the project's 7-day approval it starts by itself; otherwise 开工 asks once
+        const started = await api.autoStartOutline(reqId).catch(() => null);
+        if (!stillHere()) return;
+        if (started && started.approved) {
+          await loadOutline();
+          showToast('大纲打磨好了，已在这个项目的授权内直接开工。做完会停下来给你看一眼');
+          return;
+        }
+        showToast('大纲打磨好了。点「开工」时选「这个项目 7 天内」，以后就能直接开工');
+        return;
+      }
+      showToast('省心托管已打磨好大纲，确认无误点「开工」即可');
+    } catch (error) {
+      if (error && /已取消/.test(plainError(error))) { await loadOutline(); return; }
+      await loadOutline();
+      showTrouble(ui.outlineError, plainError(error), plannerHelp('draft'));
+    }
+  }
+
+  // What "帮我解决" may do when planning failed: try again, or let another connected AI plan (when the planner's quota is used up).
+  function plannerHelp(kind) {
+    const request = current.id;
+    const planner = outlineState && outlineState.planner;
+    const other = agentList.find(a => a.id !== planner && state.providers.some(p => p.id === a.id && p.ready));
+    return {
+      provider: planner, key: 'plan|' + request + '|' + kind,
+      alternative: other ? { id: other.id, name: nameOf(other.id) } : null,
+      retry: async () => { if (current && current.id === request) await runPlanner(kind); },
+      switchTo: async id => { await api.setRole('plan', id); state = await api.state(); if (current && current.id === request) await runPlanner(kind); },
+    };
   }
 
   api.onPlannerProgress(({ request, text }) => {
     if (!current || request !== current.id) return;
-    ui.outlineLog.textContent = (ui.outlineLog.textContent + text).slice(-20000);
-    ui.outlineLog.scrollTop = ui.outlineLog.scrollHeight;
+    outlineLogBuffer = (outlineLogBuffer + text).slice(-20000);
+    if (!ui.outlineLog.hidden && !outlineLogRaf) outlineLogRaf = requestAnimationFrame(flushOutlineLog);
   });
-  ui.outlineStart.addEventListener('click', () => runPlanner('draft'));
+  ui.outlineStart.addEventListener('click', () => !plannerConnected(outlineState) ? openHelpers()
+    : state.autopilot ? runAutopilotPlan() : runPlanner('draft'));
+  if (ui.outlineFast) ui.outlineFast.addEventListener('click', () => act(async () => {
+    const res = await api.fastStart(current.id);
+    if (res && res.approved) ui.outlineError.textContent = '';
+  }));
   ui.outlineRevise.addEventListener('click', () => runPlanner('revise'));
-  ui.outlineCritique.addEventListener('click', () => runPlanner('critique'));
+  ui.outlineCritique.addEventListener('click', () => runCritics(defaultCritics()));
+  ui.criticChange.addEventListener('click', () => { pickingCritics = true; renderOutline(); });
   ui.outlineCancel.addEventListener('click', () => api.cancelPlanner(current.id));
   ui.outlineLogToggle.addEventListener('click', () => {
     ui.outlineLog.hidden = !ui.outlineLog.hidden;
+    if (!ui.outlineLog.hidden) flushOutlineLog();
     ui.outlineLogToggle.textContent = ui.outlineLog.hidden ? '查看过程' : '收起过程';
   });
+  ui.outlineNote.addEventListener('input', () => autoGrow(ui.outlineNote, 160));
   ui.outlineApprove.addEventListener('click', async () => {
     ui.outlineError.textContent = '';
     try {
@@ -1427,21 +4716,462 @@
     await refreshHeader();
   });
   ui.outlineBack.addEventListener('click', async () => {
+    openOutlineSeq++;
+    if (elapsedTimer) { clearInterval(elapsedTimer); elapsedTimer = null; }
     current = null;
     renderMain();
-    await refresh();
+    await afterMotion(ui.outline, 220);
+    if (!current) await refresh();
+  });
+
+  // ---- when something goes wrong: one plain sentence and a "帮我解决" button (friendly.js says what it is and what the button does) --
+  // ctx: {provider, key, retry, alternative, switchTo, always}. Messages that are not about an AI failing stay as they are, unless
+  // `always` (a module that did not get done).
+  function diagnoseIn(message, ctx) {
+    return window.Friendly.diagnose(message, { providers: state.providers, quota: Object.fromEntries(liveQuota), provider: ctx.provider,
+      alternative: ctx.switchTo ? ctx.alternative : null });
+  }
+
+  function showTrouble(box, message, ctx) {
+    const card = troubleCard(message, ctx);
+    box.replaceChildren(card || document.createTextNode(message));
+  }
+
+  function troubleCard(message, ctx) {
+    const d = diagnoseIn(message, ctx);
+    if (!d.known && !ctx.always) return null;
+    const box = el('div', 'trouble');
+    const say = el('div', 'trouble-say', d.say);
+    const row = el('div', 'trouble-row');
+    const later = laters.get(ctx.key);
+    if (later) {
+      row.append(el('span', 'trouble-plan', '已安排：' + window.Friendly.backWords(later.at) + ' 自动再试（软件要开着）。'),
+        link('取消', () => { clearTimeout(later.timer); laters.delete(ctx.key); box.replaceWith(troubleCard(message, ctx) || ''); }));
+    } else if (d.kind !== 'none') {
+      const go = button(d.kind === 'ask' ? '照我说的再改' : '帮我解决', 'primary', async () => {
+        go.disabled = true;
+        go.textContent = '正在处理……';
+        try {
+          await fix(d, ctx, plan);
+        } catch (error) {
+          plan.textContent = '没解决：' + plainError(error);
+          go.disabled = false;
+          go.textContent = '再试一次';
+          return;
+        }
+        if (box.isConnected) box.replaceWith(troubleCard(message, ctx) || '');
+      });
+      const plan = el('span', 'trouble-plan', '点了会：' + d.plan);
+      row.append(go, plan);
+      // fixed by hand (signed in, installed): go on without asking the button again
+      if (ctx.retry && !['retry', 'quota', 'ask'].includes(d.kind)) row.append(link('已经弄好了，接着做', async () => { await ctx.retry(); }));
+    }
+    const raw = document.createElement('details');
+    raw.className = 'trouble-raw';
+    raw.append(el('summary', null, '原始信息'), el('div', 'trouble-raw-text', message));
+    box.append(say, row, raw);
+    return box;
+  }
+
+  async function fix(d, ctx, plan) {
+    const p = state.providers.find(x => x.id === d.provider);
+    const helper = async kind => {
+      if (!p) { await openHelpers(); return; }
+      await openHelpers();
+      await openTerminal(p, kind);
+    };
+    if (d.kind === 'install') return helper('install');
+    if (d.kind === 'repair') return helper('update');
+    if (d.kind === 'login') return helper('connect');
+    if (d.kind === 'unsure') {   // look at the quota first: used up -> wait for it; otherwise most likely the sign-in
+      plan.textContent = '正在查 ' + (p ? p.name : 'AI') + ' 的额度……';
+      let q = null;
+      if (p && LIVE_QUOTA.has(p.id)) {
+        try { q = await api.liveQuota(p.id, true); } catch { q = null; }
+        if (q) { liveQuota.set(p.id, q); renderRings(); }
+      }
+      const back = window.Friendly.quotaBack(q);
+      if (back) return fix({ ...d, kind: 'quota', back }, ctx, plan);
+      return helper('connect');
+    }
+    if (d.kind === 'quota') {
+      if (ctx.switchTo && ctx.alternative) return ctx.switchTo(ctx.alternative.id);
+      const at = d.back > 0 ? d.back + 60e3 : Date.now() + 30 * 60e3;
+      const timer = setTimeout(async () => { laters.delete(ctx.key); try { await ctx.retry(); } catch { /* the card shows again */ } },
+        Math.min(Math.max(at - Date.now(), 1000), 2 ** 31 - 1));
+      laters.set(ctx.key, { timer, at });
+      return;
+    }
+    return ctx.retry();
+  }
+
+  // ---- after the work is in the project folder: open it, change it with one sentence, what it cost, what changed --------------------
+  let tweakDraft = { request: null, text: '', module: null, picked: false };   // 说一句话就能改: what the user is typing, and the module
+  let launchView = new Map();   // request -> the program opened from the card (launch.js view)
+
+  function renderDelivery(w) {
+    show(ui.delivery, Boolean(w.applied));
+    if (!w.applied) return;
+    const goal = w.goal || current.text;
+    const sum = window.Friendly.delivery(w.applied_files, w.modules);
+    const lastTweak = (w.tweaks || []).filter(t => t.applied).slice(-1)[0];
+    const parts = [el('h3', null, lastTweak && lastTweak.applied > (Date.now() / 1000) - 3600 ? '改好了，可以用了' : '做好了，可以用了'),
+      el('div', 'delivery-goal', goal)];
+    parts.push(openRow(w, sum));
+    parts.push(tweakBox(w));
+    const backups = w.backups || [];
+    const latestBackup = backups.find(b => !b.rolledBackAt);
+    if (latestBackup) {
+      const rb = el('div', 'rollback-bar');
+      rb.append(
+        button('退回上一版', 'secondary small', () => act(async () => {
+          const r = await api.rollbackWork(current.id, latestBackup.id);
+          if (r && r.rolledBack) applyNote = '已退回到「' + r.label + '」之前的版本。';
+        })),
+        el('span', 'note', '不满意刚才的「' + latestBackup.label + '」？一键恢复原文件，不会覆盖你手动改过的文件')
+      );
+      parts.push(rb);
+    }
+    const spent = costBlock(w);
+    if (spent) parts.push(spent);
+    const changed = el('ul', 'delivery-list');
+    for (const m of sum.modules) {
+      const li = el('li');
+      li.append(el('span', 'delivery-check', '✓'), el('span', 'delivery-name', m.name), el('span', 'delivery-what', m.what || ''),
+        ...(m.files ? [el('span', 'delivery-files', m.files + ' 个文件')] : []));
+      changed.append(li);
+    }
+    if (sum.others) changed.append(el('li', 'delivery-others', '另外还有 ' + sum.others + ' 个公共文件（比如入口页面、说明）'));
+    const tries = el('ol', 'delivery-tries');
+    for (const t of sum.tries) tries.append(el('li', null, t));
+    const more = document.createElement('details');
+    more.className = 'delivery-more';
+    const tweaks = (w.tweaks || []).filter(t => t.applied);
+    const history = el('ul', 'delivery-list tweak-history');
+    for (const t of tweaks.slice(-5)) {
+      const li = el('li');
+      li.append(el('span', 'delivery-check', '✓'), el('span', 'delivery-name', '“' + t.text + '”'),
+        el('span', 'delivery-what', w.modules[t.module] ? '「' + w.modules[t.module].name + '」' : ''), el('span', 'delivery-files', t.files.length + ' 个文件'));
+      history.append(li);
+    }
+    const backupList = el('ul', 'backup-list');
+    for (const b of backups.slice(0, 8)) {
+      const li = el('li');
+      li.append(el('span', null, dayTime(b.at) + ' · ' + b.label + '（' + b.fileCount + ' 个文件）'));
+      if (b.rolledBackAt) li.append(el('span', 'note', '已退回'));
+      else li.append(link('退回这版之前', () => act(() => api.rollbackWork(current.id, b.id))));
+      backupList.append(li);
+    }
+    more.append(el('summary', null, '改了什么、怎么试' + (tweaks.length ? ' · 后来改过 ' + tweaks.length + ' 次' : '') + (backups.length ? ' · 可退回版本 ' + backups.length + ' 个' : '')),
+      el('div', 'tag', '改了什么'), changed,
+      ...(tries.children.length ? [el('div', 'tag', '怎么试'), tries] : []),
+      ...(tweaks.length ? [el('div', 'tag', '后来一句话改的'), history] : []),
+      ...(backups.length ? [el('div', 'tag', '版本记录（可随时退回）'), backupList] : []),
+      el('div', 'delivery-paths', w.applied_files.join('\n')),
+      el('div', 'note', '每次放进项目前软件都会记下快照，随时可以一键退回。'));
+    parts.push(more);
+    ui.delivery.replaceChildren(...parts);
+  }
+
+  // 做完能直接用: one button that opens it (a web page in the browser; a program is started and its address opened), and the file the
+  // app put in the project folder to double-click next time.
+  function openRow(w, sum) {
+    const o = w.opener;
+    const row = el('div', 'open-row');
+    const request = current.id;
+    const live = launchView.get(request) || (o && o.running) || null;
+    if (o) {
+      const label = live && live.state === 'starting' ? '正在打开……' : live && live.state === 'running' ? '再打开一次' : '打开' + (o.words || '');
+      const go = button(label, 'primary big', async () => {
+        go.disabled = true;
+        try {
+          const view = await api.launchFinished(request);
+          if (view) launchView.set(request, view);
+        } catch (error) { ui.outlineError.textContent = plainError(error); }
+        renderWork();
+      }, Boolean(live && live.state === 'starting'));
+      row.append(go);
+      const words = el('div', 'open-words');
+      if (live && live.state === 'running' && live.url) {
+        words.append(el('div', null, '已经在浏览器里打开：'), link(live.url, () => api.launchFinished(request).catch(() => {})),
+          el('span', 'note', ' · '), link('停下', async () => { await api.stopLaunch(request); launchView.delete(request); renderWork(); }));
+      } else if (live && live.state === 'starting') {
+        words.append(el('div', null, o.kind === 'node' ? '第一次打开要先装好需要的东西，可能要几分钟，好了会自动打开浏览器。' : '正在打开，好了会自动打开浏览器。'));
+      } else if (live && live.state === 'ended' && live.log && o.kind !== 'page') {
+        const raw = document.createElement('details');
+        raw.className = 'trouble-raw';
+        raw.append(el('summary', null, '没能打开，看看它说了什么'), el('div', 'trouble-raw-text', live.log.slice(-1200)));
+        words.append(raw);
+      } else {
+        words.append(el('div', null, o.how || ''));
+      }
+      if (o.launcher) words.append(el('div', 'note', '以后不开这个软件，也可以双击项目文件夹里的「' + o.launcher + '」。'));
+      row.append(words);
+    } else if (sum.open) {
+      const file = sum.open;
+      row.append(button('打开看看', 'primary big', async () => {
+        try { await api.tryFinished(state.project.folder, request, file); } catch (error) { ui.outlineError.textContent = plainError(error); }
+      }), el('div', 'open-words', sum.openWords));
+    } else {
+      row.append(button('打开项目文件夹', 'secondary', () => openProjectFolder(state.project.folder, request, 'project', ui.outlineError)),
+        el('div', 'open-words', '这次做的东西没有可以直接打开的页面，新放进去的文件都在项目文件夹里。'));
+    }
+    return row;
+  }
+
+  // 说一句话就能改: the sentence, and who it goes to (the module found from the words; the user can pick another).
+  function tweakBox(w) {
+    const request = current.id;
+    if (tweakDraft.request !== request) tweakDraft = { request, text: '', module: null, picked: false };
+    const box = el('form', 'tweak');
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.maxLength = 500;
+    input.placeholder = '哪里不满意？说一句就行，比如“按钮再大一点”';
+    input.value = tweakDraft.text;
+    input.setAttribute('aria-label', '说一句要改的地方');
+    const send = button('去改', 'primary', null, !tweakDraft.text.trim());
+    send.type = 'submit';
+    const who = el('div', 'tweak-who');
+    const done = w.modules.filter(m => m.done);
+    const draw = () => {
+      who.replaceChildren();
+      if (!tweakDraft.text.trim() || !done.length) return;
+      if (!tweakDraft.picked) {
+        const found = window.Friendly.locate(tweakDraft.text, done);
+        tweakDraft.module = found ? found.index : done[0].index;
+      }
+      const m = w.modules[tweakDraft.module];
+      const writer = m.rescuer || m.dispatch.write;
+      const pick = document.createElement('select');
+      pick.setAttribute('aria-label', '改哪一部分');
+      for (const x of done) {
+        const option = el('option', null, x.name);
+        option.value = String(x.index);
+        option.selected = x.index === tweakDraft.module;
+        pick.append(option);
+      }
+      pick.addEventListener('change', () => { tweakDraft.module = Number(pick.value); tweakDraft.picked = true; draw(); });
+      who.append(el('span', null, '交给 '), tweakFace(writer.provider), el('span', 'tweak-name', nameOf(writer.provider)), el('span', null, ' 改'), pick,
+        el('span', 'note', '只改这一处，别的不动'));
+    };
+    input.addEventListener('input', () => { tweakDraft.text = input.value; send.disabled = !input.value.trim(); draw(); });
+    box.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (!tweakDraft.text.trim() || tweakDraft.module === null) return;
+      send.disabled = true;
+      send.textContent = '正在交给它……';
+      try {
+        const result = await api.tweak(request, tweakDraft.module, tweakDraft.text);
+        if (result && result.started) tweakDraft = { request, text: '', module: null, picked: false };
+      } catch (error) { ui.outlineError.textContent = plainError(error); }
+      await loadOutline();
+      await refreshHeader();
+    });
+    const line = el('div', 'tweak-line');
+    line.append(input, send);
+    box.append(line, who);
+    draw();
+    return box;
+  }
+
+  // A small face of the AI (the pixel figure from the helpers drawer), or nothing when it has none.
+  // (not helperFace: that name is the AI 助手 card's figure; a second function of the same name replaced it and broke those cards)
+  function tweakFace(provider) {
+    const face = el('span', 'tweak-face');
+    try {
+      const pic = window.Mascots && window.Mascots.picture ? window.Mascots.picture(provider, 'front') : null;
+      if (pic) face.append(pic);
+    } catch { /* no picture */ }
+    return face;
+  }
+
+  // 花了多少: each AI, what it did for this request, and how much of its quota went (when the app could read it before and now).
+  function costBlock(w) {
+    const names = Object.fromEntries((state.providers || []).map(p => [p.id, p.name]));
+    const now = Object.fromEntries([...liveQuota.entries()]);
+    const rows = window.Friendly.cost(w.spent, names, w.quotaStart || {}, now);
+    if (!rows.length) return null;
+    const box = el('div', 'cost');
+    box.append(el('div', 'tag', '这次花了多少'));
+    const list = el('ul', 'cost-list');
+    for (const r of rows) {
+      const li = el('li');
+      li.append(tweakFace(r.provider), el('span', 'cost-name', r.name), el('span', 'cost-words', r.words),
+        el('span', 'cost-quota', r.quota || ''));
+      list.append(li);
+    }
+    box.append(list);
+    return box;
+  }
+
+  // 项目记忆 + 经验证的项目避坑账本: what the app remembers the user likes & project gotchas; one click forgets one.
+  function renderMemory() {
+    if (!ui.memoryLine) return;
+    const prefs = state.preferences || [];
+    const gotchas = state.gotchas || [];
+    // the project brief (goal, what to check before handing over) is one click from here
+    const briefLink = state.project ? link('项目简报', () => { hubOpen = true; hubTab = 'brief'; renderProjectHub(); }) : null;
+    if (briefLink) briefLink.classList.add('memory-brief');
+    show(ui.memoryLine, prefs.length > 0 || gotchas.length > 0 || Boolean(briefLink));
+    if (!prefs.length && !gotchas.length) { ui.memoryLine.replaceChildren(...(briefLink ? [briefLink] : [])); return; }
+    const nodes = [];
+    if (prefs.length) {
+      nodes.push(el('span', 'memory-title', '记得你的习惯'), ...prefs.slice(0, 6).map(p => {
+        const chip = el('span', 'memory-chip');
+        const x = el('button', 'memory-x', '×');
+        x.type = 'button';
+        x.title = '忘掉这一条';
+        x.setAttribute('aria-label', '忘掉「' + p.text + '」');
+        x.addEventListener('click', async () => {
+          try { state = await api.forgetPreference(p.text); renderMemory(); } catch (error) { ui.error.textContent = plainError(error); }
+        });
+        chip.append(el('span', null, p.text), x);
+        return chip;
+      }));
+    }
+    if (gotchas.length) {
+      nodes.push(el('span', 'memory-title', '本项目避坑'), ...gotchas.slice(0, 4).map(g => {
+        const chip = el('span', 'memory-chip gotcha-chip');
+        const x = el('button', 'memory-x', '×');
+        x.type = 'button';
+        x.title = '删掉这条避坑经验';
+        x.setAttribute('aria-label', '删掉「' + g.text + '」');
+        x.addEventListener('click', async () => {
+          try { state = await api.forgetGotcha(g.text); renderMemory(); } catch (error) { ui.error.textContent = plainError(error); }
+        });
+        chip.append(el('span', null, g.text), x);
+        return chip;
+      }));
+    }
+    nodes.push(el('span', 'note memory-note', '后续规划和开发会自动参考，点 × 随时忘掉'));
+    if (briefLink) nodes.push(briefLink);
+    ui.memoryLine.replaceChildren(...nodes);
+  }
+
+  // ---- 多模态参考图 (paste / drop / pick, max 4 images, <=5MB each) -----------------------------------------------------------
+  let pendingRefs = [];   // [{ dataUrl, name }]
+  function readImageFiles(fileList) {
+    const files = [...(fileList || [])].filter(f => f && /^image\/(?:png|jpeg|jpg|webp)$/i.test(f.type)).slice(0, 4);
+    return Promise.all(files.map(file => new Promise((resolve, reject) => {
+      if (file.size > 5 * 1024 * 1024) { reject(new Error('单张图片不能超过 5 MB')); return; }
+      const reader = new FileReader();
+      reader.onload = () => resolve({ dataUrl: String(reader.result || ''), name: file.name || '截图.png' });
+      reader.onerror = () => reject(new Error('读取图片失败'));
+      reader.readAsDataURL(file);
+    })));
+  }
+
+  function renderComposerRefs() {
+    if (!ui.composerRefs) return;
+    show(ui.composerRefs, pendingRefs.length > 0);
+    ui.composerRefs.replaceChildren(...pendingRefs.map((item, idx) => {
+      const box = el('span', 'ref-thumb');
+      const img = document.createElement('img');
+      img.src = item.dataUrl;
+      img.alt = item.name;
+      img.addEventListener('click', () => openShot(item.dataUrl, item.name));
+      const x = el('button', 'memory-x', '×');
+      x.type = 'button';
+      x.title = '移除这张图';
+      x.addEventListener('click', () => { pendingRefs.splice(idx, 1); renderComposerRefs(); });
+      box.append(img, el('span', 'ref-name', item.name), x);
+      return box;
+    }));
+  }
+
+  function renderOutlineRefs(list) {
+    if (!ui.outlineRefs) return;
+    const items = Array.isArray(list) ? list : [];
+    show(ui.outlineRefs, items.length > 0 || Boolean(current));
+    const nodes = items.map(item => {
+      const box = el('span', 'ref-thumb');
+      const img = document.createElement('img');
+      img.src = item.dataUrl;
+      img.alt = item.name;
+      img.addEventListener('click', () => openShot(item.dataUrl, item.name));
+      const x = el('button', 'memory-x', '×');
+      x.type = 'button';
+      x.title = '移除这张图';
+      x.addEventListener('click', async () => {
+        try {
+          const next = await api.removeAttachment(current.id, item.id);
+          if (outlineState) outlineState.attachments = next;
+          if (workState) workState.attachments = next;
+          renderOutlineRefs(next);
+        } catch (error) { ui.outlineError.textContent = plainError(error); }
+      });
+      box.append(img, el('span', 'ref-name', item.name), x);
+      return box;
+    });
+    if (current && items.length < 4) {
+      const add = button('＋ 补充参考图/报错截图', 'link ref-add', () => {
+        const picker = document.createElement('input');
+        picker.type = 'file';
+        picker.accept = 'image/png,image/jpeg,image/webp';
+        picker.multiple = true;
+        picker.addEventListener('change', async () => {
+          try {
+            const imgs = await readImageFiles(picker.files);
+            if (!imgs.length) return;
+            const next = await api.addAttachments(current.id, imgs);
+            if (outlineState) outlineState.attachments = next;
+            if (workState) workState.attachments = next;
+            renderOutlineRefs(next);
+          } catch (error) { ui.outlineError.textContent = plainError(error); }
+        });
+        picker.click();
+      });
+      add.type = 'button';
+      nodes.push(add);
+    }
+    ui.outlineRefs.replaceChildren(...nodes);
+  }
+
+  async function addComposerImages(files) {
+    try {
+      const imgs = await readImageFiles(files);
+      if (!imgs.length) return;
+      pendingRefs = [...pendingRefs, ...imgs].slice(-4);
+      renderComposerRefs();
+    } catch (error) { ui.error.textContent = plainError(error); }
+  }
+  if (ui.refAdd && ui.refPicker) {
+    ui.refAdd.addEventListener('click', () => ui.refPicker.click());
+    ui.refPicker.addEventListener('change', async () => {
+      await addComposerImages(ui.refPicker.files);
+      ui.refPicker.value = '';
+    });
+  }
+  ui.input.addEventListener('paste', event => {
+    const items = event.clipboardData && event.clipboardData.files;
+    if (items && items.length) {
+      const imgs = [...items].filter(f => /^image\/(?:png|jpeg|jpg|webp)$/i.test(f.type));
+      if (imgs.length) { event.preventDefault(); addComposerImages(imgs); }
+    }
+  });
+  ui.composer.addEventListener('dragover', event => { event.preventDefault(); });
+  ui.composer.addEventListener('drop', event => {
+    const files = event.dataTransfer && event.dataTransfer.files;
+    if (files && files.length) {
+      const imgs = [...files].filter(f => /^image\/(?:png|jpeg|jpg|webp)$/i.test(f.type));
+      if (imgs.length) { event.preventDefault(); addComposerImages(imgs); }
+    }
   });
 
   // ---- project and requests ---------------------------------------------------------------------------------------------------
+  // An existing folder made a project: chosen in the system's dialog, then opened.
   async function chooseProject() {
-    current = null;
-    await api.chooseProject();
+    const before = state.project && state.project.folder;
+    const chosen = await api.chooseProject();
+    if (chosen && chosen.folder !== before) { atHome = false; current = null; }
+    else if (chosen && !atHome) current = null;
     await refresh();
   }
-  ui.choose.addEventListener('click', chooseProject);
-  ui.project.addEventListener('click', chooseProject);
+  ui.projectsChoose.addEventListener('click', chooseProject);
 
-  ui.input.addEventListener('input', () => { ui.send.disabled = !ui.input.value.trim(); ui.error.textContent = ''; });
+  const composerPlaceholder = ui.input.placeholder;
+  ui.input.addEventListener('input', () => { ui.send.disabled = !ui.input.value.trim(); ui.error.textContent = ''; autoGrow(ui.input, 220); });
   ui.input.addEventListener('keydown', event => {
     if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) { event.preventDefault(); ui.composer.requestSubmit(); }
   });
@@ -1450,15 +5180,324 @@
     const text = ui.input.value;
     if (!text.trim()) return;
     ui.send.disabled = true;
+    let sent = null;
+    // The one input box is the project coordinator: a new request is written down at once; a setting, a question about progress,
+    // a list of things or a follow-up on earlier work gets its answer in the coordinator's conversation above.
+    const thinking = setTimeout(() => { ui.error.textContent = ''; ui.input.placeholder = '正在理解你的意思……'; }, 400);
     try {
-      await api.submitRequest(text);
+      const res = await api.sendCoordinator(text, pendingRefs.length ? pendingRefs : null);
+      sent = res.created || null;
+      if (res.state) state = res.state;
+      if (res.hub) projectHub = res.hub;
       ui.input.value = '';
-      renderMessages(await api.listRequests());
+      ui.input.style.height = '';
+      pendingRefs = [];
+      renderComposerRefs();
+      if (!sent) { hubOpen = true; hubTab = 'chat'; }
+      await refresh();
+      renderProjectHub();
     } catch (error) {
       ui.error.textContent = plainError(error);
       ui.send.disabled = false;
+      return;
+    } finally {
+      clearTimeout(thinking);
+      ui.input.placeholder = composerPlaceholder;
+    }
+    if (state.autopilot && sent && state.providers.some(p => p.chosen && p.ready)) {
+      const item = requestsById.get(sent.id);
+      if (item) {
+        await openOutline(item);
+        if (outlineState && outlineState.planner && !outlineState.latest && !outlineState.running) await runAutopilotPlan();
+      }
     }
   });
 
+  // ---- Phase 1: Project Overview (attention buckets) & Project Coordinator Hub (standing brief, bounded memory, pacing) ----
+  let projectHub = null;
+  let overviewBucket = null;   // null = pills only (compact), or 'waiting' | 'review' | 'working' | 'done' | 'archived'
+  let hubOpen = false;
+  let hubTab = 'chat';         // 'chat' | 'brief'
+  let hubError = '';
+  let hubNote = '';
+  const uncheckedSuggestions = new Set();   // preserve the person's choices when a background report redraws the hub
+  const submittingSuggestions = new Set();
+
+  function openById(requestId) {
+    const found = requestsById.get(requestId);
+    if (found) { openOutline(found); return; }
+    refresh().then(() => { const item = requestsById.get(requestId); if (item) openOutline(item); });
+  }
+
+  async function loadProjectHub() {
+    loadRepoStrip();
+    if (!state.project || !api.projectHub) {
+      projectHub = null;
+      renderProjectOverview();
+      renderProjectHub();
+      return;
+    }
+    try {
+      projectHub = await api.projectHub();
+      renderProjectOverview();
+      renderProjectHub();
+    } catch { /* non-blocking */ }
+  }
+
+  // What waits for the person is in one place, 待你处理 in the header; here only the project button's dot.
+  function renderProjectOverview() {
+    if (ui.projectOverview) { show(ui.projectOverview, false); ui.projectOverview.replaceChildren(); }
+  }
+
+  // Only what the person set by saying it in the input box, each with × to undo; nothing to set here by hand.
+  function pacingChips(hub) {
+    const chips = el('div', 'hub-chips');
+    const p = hub.pacing || {};
+    if (p.maxParallel) {
+      const c = el('span', 'hub-chip', '最多同时做 ' + p.maxParallel + ' 个');
+      c.append(link('×', () => updatePacing({ maxParallel: null })));
+      chips.append(c);
+    }
+    if (p.notifyMode === 'quiet') {
+      const c = el('span', 'hub-chip', '不弹提醒');
+      c.append(link('×', () => updatePacing({ notifyMode: 'action_only' })));
+      chips.append(c);
+    }
+    if (p.proposeFirst) {
+      const c = el('span', 'hub-chip', '先列建议再开工');
+      c.append(link('×', () => updatePacing({ proposeFirst: false })));
+      chips.append(c);
+    }
+    return chips;
+  }
+
+  async function updatePacing(patch) {
+    hubError = '';
+    hubNote = '';
+    try {
+      projectHub = await api.saveProjectPacing(patch);
+      hubNote = '改好了。';
+      renderProjectOverview();
+      renderProjectHub();
+    } catch (error) {
+      hubError = plainError(error);
+      renderProjectHub();
+    }
+  }
+
+  function renderCoordinatorMessage(m) {
+    const box = el('div', 'hub-msg ' + m.role);
+    box.dataset.id = m.id;
+    const who = m.role === 'user' ? '你' : m.role === 'report' ? '进展简报' : '项目总管';
+    const head = el('div', 'hub-msg-head');
+    head.append(el('span', null, who));
+    box.append(head, el('div', 'hub-msg-text', m.text));
+
+    if (m.route && m.route.requestId) {
+      const row = el('div', 'hub-suggest-actions');
+      row.append(button(m.kind === 'route' ? '打开原任务处理' : '打开这条任务', 'secondary', () => openById(m.route.requestId)));
+      box.append(row);
+    } else if (m.role === 'report' && m.requestId) {
+      const row = el('div', 'hub-suggest-actions');
+      row.append(button('查看这条任务', 'secondary', () => openById(m.requestId)));
+      box.append(row);
+    }
+
+    if (Array.isArray(m.suggestions) && m.suggestions.length) {
+      const folder = projectHub.folder;
+      const card = JSON.stringify([folder, m.id]);
+      const submitting = submittingSuggestions.has(card);
+      const list = el('div', 'hub-suggest-list');
+      const boxes = [];
+      m.suggestions.forEach((s, idx) => {
+        const label = el('label', 'hub-suggest-item' + (s.launched ? ' launched' : ''));
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        const key = JSON.stringify([folder, m.id, idx]);
+        if (s.launched) uncheckedSuggestions.delete(key);
+        cb.checked = !s.launched && !uncheckedSuggestions.has(key);
+        cb.disabled = Boolean(s.launched || submitting);
+        cb.addEventListener('change', () => {
+          if (cb.checked) uncheckedSuggestions.delete(key);
+          else uncheckedSuggestions.add(key);
+        });
+        boxes.push({ idx, cb });
+        const meta = el('div', 'hub-suggest-meta');
+        meta.append(el('strong', null, s.title + (s.launched ? '（已创建）' : '') + (s.mode === 'fast' ? ' · 快车道' : ' · 规划')),
+          el('span', 'note', s.reason || s.text));
+        label.append(cb, meta);
+        list.append(label);
+      });
+      box.append(list);
+      const hasPending = m.suggestions.some(s => !s.launched);
+      if (hasPending) {
+        const actions = el('div', 'hub-suggest-actions');
+        actions.append(button(submitting ? '正在创建…' : '一键创建已选任务', 'primary', async () => {
+          if (submittingSuggestions.has(card)) return;
+          const pickedIdx = boxes.filter(b => b.cb.checked && !b.cb.disabled).map(b => b.idx);
+          if (!pickedIdx.length) { hubError = '请先勾选至少一条建议任务'; renderProjectHub(); return; }
+          submittingSuggestions.add(card);
+          hubError = '';
+          hubNote = '';
+          renderProjectHub();
+          try {
+            const res = await api.launchSuggestions(m.id, pickedIdx, false);
+            if (state.project?.folder !== folder) return;
+            projectHub = res.hub;
+            hubNote = res.created.length ? '已创建 ' + res.created.length + ' 条任务。' : '所选任务已创建。';
+            await refresh();
+          } catch (error) {
+            if (state.project?.folder === folder) hubError = plainError(error);
+          } finally {
+            submittingSuggestions.delete(card);
+            if (state.project?.folder === folder) renderProjectHub();
+          }
+        }, submitting));
+        box.append(actions);
+      }
+    }
+    return box;
+  }
+
+  function renderProjectHub() {
+    if (!ui.projectHub) return;
+    const msgs = (projectHub && projectHub.messages) || [];
+    // Shown once there is something to say: an answer, a list to pick from, or a progress report. What to type goes in the one
+    // input box below; the project brief is one click away.
+    if (!state.project || !projectHub || (!msgs.length && !hubOpen)) {
+      show(ui.projectHub, false);
+      ui.projectHub.replaceChildren();
+      return;
+    }
+    show(ui.projectHub, true);
+    if (!hubOpen) {
+      ui.projectHub.className = 'project-hub compact';
+      const last = msgs[msgs.length - 1];
+      const left = el('div', 'hub-title-row');
+      left.append(el('span', 'hub-title', '项目总管'), el('span', 'note', last ? last.text.slice(0, 40) : ''));
+      ui.projectHub.replaceChildren(left, button('展开', 'secondary', () => { hubOpen = true; renderProjectHub(); }));
+      return;
+    }
+
+    ui.projectHub.className = 'project-hub';
+    const head = el('div', 'hub-head');
+    const titleRow = el('div', 'hub-title-row');
+    titleRow.append(el('span', 'hub-title', '项目总管'));
+    const tabs = el('div', 'hub-tabs');
+    for (const [id, label] of [['chat', '对话'], ['brief', '项目简报']]) {
+      const t = el('button', 'hub-tab' + (hubTab === id ? ' on' : ''), label);
+      t.type = 'button';
+      t.dataset.tab = id;
+      t.addEventListener('click', () => { hubTab = id; hubError = ''; hubNote = ''; renderProjectHub(); });
+      tabs.append(t);
+    }
+    titleRow.append(tabs);
+    head.append(titleRow, link('收起', () => { hubOpen = false; renderProjectHub(); }));
+
+    const nodes = [head, pacingChips(projectHub)];
+    if (hubError) nodes.push(el('div', 'error', hubError));
+    if (hubNote) nodes.push(el('div', 'note', hubNote));
+
+    if (hubTab === 'chat') {
+      const stream = el('div', 'hub-stream');
+      if (!msgs.length) {
+        stream.append(el('div', 'note', '在下面的输入框里说就行：新需求会直接记下；问进度、列一串待办、说“最多同时做 2 个”，会在这里回你。'));
+      } else {
+        for (const m of msgs.slice(-20)) stream.append(renderCoordinatorMessage(m));
+      }
+      nodes.push(stream);
+      ui.projectHub.replaceChildren(...nodes);
+      stream.scrollTop = stream.scrollHeight;
+      return;
+    }
+
+    if (hubTab === 'brief') {
+      const box = el('div', 'hub-form');
+      const goalIn = document.createElement('input');
+      goalIn.value = projectHub.brief.goal || '';
+      goalIn.maxLength = 300;
+      goalIn.placeholder = '一句话说说这个项目要做成什么样（以后每个需求都会带上）';
+      const verifyIn = document.createElement('input');
+      verifyIn.value = projectHub.brief.verify || '';
+      verifyIn.maxLength = 1000;
+      verifyIn.placeholder = '比如：每次交工前把测试跑一遍，确保没有报错';
+      const redIn = document.createElement('textarea');
+      redIn.rows = 2;
+      redIn.value = projectHub.brief.redlines || '';
+      redIn.maxLength = 3000;
+      redIn.placeholder = '比如：缺密钥或缺文件时先停下说明缺什么，不要自己编';
+      const briefSave = button('保存', 'primary', async () => {
+        hubError = '';
+        hubNote = '';
+        try {
+          projectHub = await api.saveProjectBrief({
+            goal: goalIn.value, verify: verifyIn.value, redlines: redIn.value, extra: projectHub.brief.extra || '',
+          });
+          hubNote = '存好了，以后的规划和开发都会照着做。';
+          renderProjectHub();
+        } catch (error) { hubError = plainError(error); renderProjectHub(); }
+      });
+
+      const mem = projectHub.memory || { index: '', lines: 0, bytes: 0, maxLines: 200, maxBytes: 25600, topics: [] };
+      const nearLimit = mem.lines >= 160 || mem.bytes >= 20000;
+      const meter = el('div', 'hub-meter' + (nearLimit ? ' warn' : ''),
+        `项目记忆（已用 ${mem.lines} / ${mem.maxLines} 行，写满会自动把旧的收起来）`);
+      const memIn = document.createElement('textarea');
+      memIn.rows = 4;
+      memIn.value = mem.index || '';
+      memIn.placeholder = '- 这个项目定下来的事，比如：金额一律按分存';
+      const memSave = button('保存记忆', 'secondary', async () => {
+        hubError = '';
+        hubNote = '';
+        try {
+          const res = await api.saveProjectMemory({ index: memIn.value });
+          projectHub = res;
+          hubNote = res.compacted ? '写满了，旧的已经自动收起来。' : '存好了。';
+          renderProjectHub();
+        } catch (error) { hubError = plainError(error); renderProjectHub(); }
+      });
+
+      const field = (labelText, control) => {
+        const f = el('label', 'hub-field');
+        f.append(el('span', null, labelText), control);
+        return f;
+      };
+      box.append(
+        field('项目目标', goalIn),
+        field('交工前要自己检查什么', verifyIn),
+        field('缺东西时怎么办', redIn),
+        el('div', 'hub-suggest-actions'),
+        meter,
+        memIn,
+        el('div', 'hub-suggest-actions'),
+      );
+      box.querySelectorAll('.hub-suggest-actions')[0].append(briefSave);
+      box.querySelectorAll('.hub-suggest-actions')[1].append(memSave);
+
+      if (mem.topics && mem.topics.length) {
+        const topicsBox = el('div', 'hub-topics');
+        topicsBox.append(el('span', 'note', '收起来的旧记忆（用到时会自动带上，共 ' + mem.topics.length + ' 条）：'));
+        for (const t of mem.topics) {
+          const row = el('div', 'hub-topic-row');
+          row.append(el('span', null, t.title), link('删除', async () => {
+            try { projectHub = await api.saveProjectMemory({ removeTopicId: t.id }); renderProjectHub(); }
+            catch (error) { hubError = plainError(error); renderProjectHub(); }
+          }));
+          topicsBox.append(row);
+        }
+        box.append(topicsBox);
+      }
+      nodes.push(box);
+      ui.projectHub.replaceChildren(...nodes);
+      return;
+    }
+
+  }
+
+  if (api.onCoordinatorChanged) {
+    api.onCoordinatorChanged(() => { loadProjectHub(); });
+  }
+
   refresh().catch(error => { ui.error.textContent = plainError(error); });
+  setInterval(() => { refreshRings(); }, 5 * 60 * 1000);   // the app reads again once its 5-minute copy is old
 })();

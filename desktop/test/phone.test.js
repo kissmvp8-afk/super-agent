@@ -7,7 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
 
-const { PhoneLink, isLocalAddress, isAddressHost, lanAddress, requestView, workView, PAIR_MINUTES } = require('../src/phone');
+const { PhoneLink, isLocalAddress, isAddressHost, isTailnetAddress, tailnetAddress, lanAddress, requestView, workView, needOf, projectId, assistantRoute, PAIR_MINUTES } = require('../src/phone');
 
 const LAN = { en0: [{ family: 'IPv4', internal: false, address: '192.168.1.20' }] };
 
@@ -17,7 +17,7 @@ function fakeActions(log = []) {
   return {
     log,
     requests,
-    appState: async () => ({ project: { name: '记账', folder: '/Users/someone/secret/记账' }, working: null }),
+    appState: async () => ({ project: { name: '记账', folder: '/Users/someone/secret/记账' }, working: [] }),
     listRequests: async () => requests,
     submitRequest: async text => {
       const item = { id: 'r' + (requests.length + 1), text, state: 'pending', outline: { versions: 0, approved: false }, work: null };
@@ -27,7 +27,7 @@ function fakeActions(log = []) {
     },
     outlineState: async () => ({ latest: { version: 2, digest: 'x', outline: { goal: '记账', modules: [{ name: '录入', what: '记一笔', folder: 'entry',
       criteria: [{ text: '能记一笔', check: 'auto' }] }], questions: [] } }, approval: null, running: false }),
-    startWords: async () => ({ title: '按第 2 版大纲开工？', detail: 'Claude 写，Codex 检查。最多 2 小时。' }),
+    startWords: async () => ({ title: '按第 2 版大纲开工？', detail: 'Claude 写，Codex 检查。', covered: false, requestWords: '只管这一条需求。' }),
     approveOutline: async (...a) => { record('approve')(...a); return { approved: true }; },
     workState: async () => null,
     startWork: async (...a) => { record('start')(...a); return { started: true }; },
@@ -81,6 +81,29 @@ test('who may call: private and link-local addresses only; the Host header must 
   for (const h of ['evil.example', 'localhost:80', '192.168.1.20.evil.example', undefined]) assert.equal(isAddressHost(h), false, String(h));
   assert.equal(lanAddress(LAN), '192.168.1.20');
   assert.equal(lanAddress({ lo: [{ family: 'IPv4', internal: true, address: '127.0.0.1' }] }), null);
+});
+
+test('Tailscale: its addresses are known, and the QR code carries the Tailscale address when the computer has one', async () => {
+  for (const a of ['100.64.0.1', '100.101.102.103', '100.127.255.254', '::ffff:100.100.1.1', 'fd7a:115c:a1e0::1']) assert.equal(isTailnetAddress(a), true, a);
+  for (const a of ['100.63.0.1', '100.128.0.1', '192.168.1.2', 'fd7a:115c:a1e1::1', null]) assert.equal(isTailnetAddress(a), false, String(a));
+  assert.equal(isLocalAddress('100.101.102.103'), false, 'not the local network: let in only while the computer is on a tailnet');
+  const both = { en0: LAN.en0, tailscale0: [{ family: 'IPv4', internal: false, address: '100.101.102.103' }] };
+  assert.equal(tailnetAddress(both), '100.101.102.103');
+  assert.equal(tailnetAddress(LAN), null);
+  const t = await setup({ interfaces: both });
+  try {
+    const pair = t.link.pairing();
+    assert.equal(pair.via, 'tailscale');
+    assert.match(pair.url, /^http:\/\/100\.101\.102\.103:\d+\/#pair=/);
+  } finally {
+    await t.cleanup();
+  }
+  const lanOnly = await setup();
+  try {
+    assert.equal(lanOnly.link.pairing().via, 'lan');
+  } finally {
+    await lanOnly.cleanup();
+  }
 });
 
 test('the page is served with strict headers; a name in the Host header is refused (DNS rebinding)', async () => {
@@ -152,10 +175,12 @@ test('the phone sees a slim view: the project name, never its folder', async () 
   try {
     const token = await t.pair();
     const state = await t.call('POST', '/api/state', { body: {}, token });
-    assert.deepEqual(state.json, { project: '记账', working: null, allowStart: true });
+    assert.deepEqual({ ...state.json, projectId: undefined }, { project: '记账', projectId: undefined, working: [], allowStart: true, handsOff: 'watch', canHandsOff: false });
+    assert.match(state.json.projectId, /^[0-9a-f]{16}$/);
     assert.ok(!state.text.includes('/Users/'));
     const list = await t.call('POST', '/api/requests', { body: {}, token });
-    assert.deepEqual(list.json, [{ id: 'r1', text: '做一个记账小工具', stage: 'outline', words: '大纲等你确认', done: 0, total: 0 }]);
+    assert.deepEqual(list.json, [{ id: 'r1', text: '做一个记账小工具', stage: 'outline', words: '大纲等你确认', done: 0, total: 0,
+      need: { kind: 'outline', words: '大纲写好了，等你确认开工' }, at: 0 }]);
     const outline = await t.call('POST', '/api/outline', { body: { request: 'r1' }, token });
     assert.equal(outline.json.version, 2);
     assert.deepEqual(outline.json.modules, [{ index: 0, name: '录入', what: '记一笔', criteria: ['能记一笔'],
@@ -190,21 +215,25 @@ test('actions: only the fixed list, arguments checked; a "not right" needs a rea
   try {
     const token = await t.pair();
     const ok = async (name, body) => { const r = await t.call('POST', '/api/' + name, { body, token }); assert.equal(r.status, 200, name + ' ' + r.text); return r.json; };
-    assert.deepEqual(await ok('start-words', { request: 'r1' }), { title: '按第 2 版大纲开工？', detail: 'Claude 写，Codex 检查。最多 2 小时。' });
-    await ok('approve', { request: 'r1', version: 2 });
-    await ok('start', { request: 'r1' });
-    await ok('stop', { request: 'r1' });
+    const words = await ok('start-words', { request: 'r1' });
+    assert.equal(words.title, '按第 2 版大纲开工？');
+    assert.deepEqual(words.scopes.map(s => s.kind), ['project', 'request', 'hours'], 'the same three scopes as the computer');
+    assert.equal(words.requestWords, '只管这一条需求。');
+    assert.deepEqual(await ok('approve', { request: 'r1', version: 2, scope: 'request' }), { approved: true });
+    assert.deepEqual(await ok('start', { request: 'r1' }), { started: true });
+    assert.deepEqual(await ok('stop', { request: 'r1' }), { stopping: true });
     await ok('decide', { request: 'r1', module: 0, criterion: 1, passed: true });
     await ok('decide', { request: 'r1', module: 0, criterion: 1, passed: false, reason: '按钮没反应' });
     await ok('retry', { request: 'r1', module: 0, note: '' });
     assert.deepEqual(t.actions.log, [
-      ['approve', 'r1', { version: 2 }], ['start', 'r1'], ['stop', 'r1'],
+      ['approve', 'r1', { version: 2, scope: 'request' }], ['start', 'r1', { scope: null }], ['stop', 'r1'],
       ['decide', 'r1', 0, 1, true, null], ['decide', 'r1', 0, 1, false, '按钮没反应'], ['retry', 'r1', 0, ''],
     ]);
     const refused = async (name, body, status) => assert.equal((await t.call('POST', '/api/' + name, { body, token })).status, status, name);
     await refused('decide', { request: 'r1', module: 0, criterion: 1, passed: false }, 400);
     await refused('decide', { request: 'r1', module: -1, criterion: 1, passed: true }, 400);
     await refused('approve', { request: 'r1' }, 400);
+    await refused('approve', { request: 'r1', version: 2, scope: 'forever' }, 400);
     await refused('stop', { request: 5 }, 400);
     await refused('apply', { request: 'r1' }, 404);   // putting the result into the project folder: only on the computer
     await refused('terminal', {}, 404);
@@ -262,6 +291,27 @@ test('live updates: a paired phone gets an event when something changes', async 
   }
 });
 
+test('the QR code is drawn here, as an SVG of the pairing address', () => {
+  const svg = require('../src/phone').qrSvg('http://192.168.1.20:47613/#pair=abc');
+  assert.match(svg, /^<svg[^>]*viewBox/);
+  assert.ok(!svg.includes('<script'));
+});
+
+test('a taken port: the link moves to a free one', async () => {
+  const a = await setup();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-phone-'));
+  const b = new PhoneLink({ dataDir: dir, actions: fakeActions(), interfaces: LAN });
+  try {
+    const { port } = await b.start(a.port, '127.0.0.1');
+    assert.notEqual(port, a.port);
+    assert.ok(b.running());
+  } finally {
+    await b.stop();
+    await a.cleanup();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('views: request stages in plain words, module colours as on the computer', () => {
   assert.equal(requestView({ id: 'a', text: 't', outline: { versions: 0, approved: false }, work: null }).words, '还在规划');
   assert.equal(requestView({ id: 'a', text: 't', outline: { versions: 1, approved: true }, work: null }).stage, 'approved');
@@ -275,4 +325,321 @@ test('views: request stages in plain words, module colours as on the computer', 
   assert.deepEqual(w.modules.map(m => m.tone), ['done', 'wait', 'need']);
   assert.deepEqual(w.modules[2].problems, ['p']);
   assert.ok(!JSON.stringify(w).includes('secret') && !JSON.stringify(w).includes('abc'));
+});
+
+test('projects: the phone sees every project by name and a short id (never a path), and looks into any of them', async () => {
+  const other = [{ id: 'q1', text: '做个番茄钟', outline: { versions: 1, approved: false }, work: null },
+    { id: 'q2', text: '加深色模式', outline: { versions: 1, approved: true }, work: { done: 2, total: 2, finished: true, applied: true } }];
+  const asked = [];
+  const t = await setup();
+  try {
+    const a = t.actions;
+    a.listProjects = async () => [
+      { folder: '/Users/someone/secret/记账', name: '记账', current: true, items: a.requests },
+      { folder: '/Users/someone/secret/番茄钟', name: '番茄钟', current: false, items: other },
+    ];
+    a.listRequests = async folder => { asked.push(folder); return folder === '/Users/someone/secret/番茄钟' ? other : a.requests; };
+    const submit = a.submitRequest;
+    a.submitRequest = async (text, folder) => { asked.push(['submit', folder]); return submit(text); };
+    const token = await t.pair();
+    const list = await t.call('POST', '/api/projects', { token, body: {} });
+    assert.equal(list.status, 200, list.text);
+    assert.doesNotMatch(list.text, /secret|Users/);
+    assert.deepEqual(list.json.map(p => [p.name, p.current, p.total, p.done, p.waiting]), [['记账', true, 1, 0, 1], ['番茄钟', false, 2, 1, 1]]);
+    const state = await t.call('POST', '/api/state', { token, body: {} });
+    assert.equal(state.json.projectId, list.json[0].id);
+    const tomato = list.json[1].id;
+    assert.match(tomato, /^[0-9a-f]{16}$/);
+    const there = await t.call('POST', '/api/requests', { token, body: { project: tomato } });
+    assert.deepEqual(there.json.map(r => r.id), ['q2', 'q1']);
+    await t.call('POST', '/api/submit', { token, body: { project: tomato, text: '加个提示音' } });
+    assert.deepEqual(asked, ['/Users/someone/secret/番茄钟', ['submit', '/Users/someone/secret/番茄钟']]);
+    assert.equal((await t.call('POST', '/api/requests', { token, body: { project: 'ffffffffffffffff' } })).status, 404);
+    assert.equal((await t.call('POST', '/api/requests', { token, body: { project: '../etc' } })).status, 400);
+  } finally { await t.cleanup(); }
+});
+
+test('the phone input box is the computer one: a question gets the coordinator answer and nothing is written down', async () => {
+  const t = await setup();
+  try {
+    const asked = [];
+    t.actions.sendCoordinator = async (text, folder) => {
+      asked.push(text);
+      return /进度/.test(text) ? { created: null, reply: '当前项目总览：后台正在推进 1 条。' }
+        : { created: { id: 'r-new', text, state: 'pending', plain: '已记下' }, reply: '' };
+    };
+    const token = await t.pair();
+    const answer = await t.call('POST', '/api/submit', { body: { text: '现在进度怎么样', draft: 'd-q1234567' }, token });
+    assert.deepEqual(answer.json, { reply: '当前项目总览：后台正在推进 1 条。' });
+    const again = await t.call('POST', '/api/submit', { body: { text: '现在进度怎么样', draft: 'd-q1234567' }, token });
+    assert.deepEqual(again.json, answer.json);
+    const made = await t.call('POST', '/api/submit', { body: { text: '加一个导出按钮' }, token });
+    assert.equal(made.json.id, 'r-new');
+    assert.deepEqual(asked, ['现在进度怎么样', '加一个导出按钮']);
+    assert.equal(t.actions.log.filter(l => l[0] === 'submit').length, 0);
+  } finally {
+    await t.cleanup();
+  }
+});
+
+test('待你处理: the same four things the computer lists', () => {
+  const item = (o) => ({ id: 'r', text: 't', outline: { versions: 1, approved: false }, work: null, attention: { accepting: 0, failed: 0 }, ...o });
+  assert.equal(needOf(item({})).kind, 'outline');
+  assert.equal(needOf(item({}), true), null, 'still being planned: not yet');
+  const work = { done: 1, total: 3, finished: false, applied: false };
+  assert.equal(needOf(item({ work })), null);
+  assert.equal(needOf(item({ work, attention: { accepting: 2, failed: 0 } })).words, '2 个模块等你验收');
+  assert.equal(needOf(item({ work, attention: { accepting: 1, failed: 1 } })).kind, 'failed');
+  assert.equal(needOf(item({ work: { ...work, finished: true } })).kind, 'finished');
+  assert.equal(needOf(item({ work: { ...work, finished: true, applied: true } })), null);
+  assert.equal(requestView(item({})).need.kind, 'outline');
+});
+
+test('a paired phone picks stored suggestions in the selected project, with no project-wide request scans', async () => {
+  const t = await setup();
+  const folder = '/tmp/番茄钟';
+  const project = projectId(folder);
+  const scans = [], calls = [];
+  const card = { id: 'c-pick', role: 'coordinator', text: '选接下来要做的事', suggestions: [
+    { text: '提示音', launched: true, requestId: 'q-old' }, { text: '休息计时' }] };
+  t.actions.listProjects = async options => { scans.push(options); return [{ folder }]; };
+  t.actions.listMessages = async at => { assert.equal(at, folder); return [card]; };
+  try {
+    const token = await t.pair();
+    const post = (name, body) => t.call('POST', '/api/' + name, { token, body });
+    const pick = { project, message: card.id, indices: [1] };
+    assert.equal((await post('launch-suggestions', pick)).status, 404);
+    assert.equal((await post('messages', { project })).json[0].createdIndices, undefined);
+    t.actions.launchSuggestions = async (...args) => { calls.push(args); return 1; };
+    const [message] = (await post('messages', { project })).json;
+    assert.deepEqual(message.choices, ['提示音', '休息计时']);
+    assert.deepEqual(message.createdIndices, [0]);
+    for (const indices of [[], [null], ['1'], [-1], [5]]) {
+      assert.equal((await post('launch-suggestions', { ...pick, indices })).status, 400);
+    }
+    assert.equal((await post('launch-suggestions', { ...pick, project: null })).status, 400);
+    assert.equal((await post('launch-suggestions', { ...pick, project: projectId('/other') })).status, 404);
+    assert.equal((await post('launch-suggestions', { ...pick, message: '' })).status, 400);
+    assert.deepEqual((await post('launch-suggestions', { ...pick, indices: [1, 1] })).json, { created: 1 });
+    assert.deepEqual(calls, [[folder, card.id, [1]]]);
+    assert.ok(scans.every(options => options.withItems === false));
+  } finally { await t.cleanup(); }
+});
+
+test('the conversation: the coordinator answers in order with the requests; the switch of 托管 is the computer one', async () => {
+  const t = await setup();
+  const level = [];
+  Object.assign(t.actions, {
+    listMessages: async () => [
+      { id: 'c-1', role: 'user', text: '现在做到哪了', at: 2_000_000 },
+      { id: 'c-2', role: 'coordinator', text: '第一条需求的大纲等你确认。', at: 2_000_001, kind: 'answer' },
+      { id: 'c-3', role: 'report', text: '模块做完了', at: 2_000_002 },
+    ],
+    setHandsOff: async l => { level.push(l); },
+  });
+  try {
+    const token = await t.pair();
+    const first = await t.call('POST', '/api/requests', { token, body: {} });
+    assert.equal(first.json[0].at, 0, 'there before anything was kept: older than the conversation');
+    t.tick(5000);
+    await t.call('POST', '/api/submit', { token, body: { text: '再加个导出' } });
+    const list = await t.call('POST', '/api/requests', { token, body: {} });
+    assert.equal(list.json[0].text, '再加个导出');
+    assert.equal(list.json[0].at, 1_005_000);
+    const messages = await t.call('POST', '/api/messages', { token, body: {} });
+    assert.deepEqual(messages.json.map(m => m.role), ['user', 'coordinator'], 'progress reports stay on the computer');
+    assert.equal(messages.json[1].text, '第一条需求的大纲等你确认。');
+    const state = await t.call('POST', '/api/state', { token, body: {} });
+    assert.equal(state.json.canHandsOff, true);
+    assert.equal((await t.call('POST', '/api/hands-off', { token, body: { level: 'easy' } })).json.handsOff, 'easy');
+    assert.equal((await t.call('POST', '/api/hands-off', { token, body: { level: 'all' } })).status, 400);
+    assert.deepEqual(level, ['easy']);
+  } finally {
+    await t.cleanup();
+  }
+});
+
+test('notifications: a phone turns them on; only what newly waits is told, once, with a link to it', async () => {
+  const sent = [];
+  let answer = 'sent';
+  const push = { publicKey: 'BPUBLIC', notify: async (sub, message) => { sent.push({ sub, message }); return answer; } };
+  const t = await setup({ push });
+  const folder = '/Users/someone/secret/记账';
+  Object.assign(t.actions, { listProjects: async () => [{ folder, name: '记账', current: true, items: t.actions.requests }] });
+  const sub = { endpoint: 'https://web.push.apple.com/QGx', keys: { p256dh: Buffer.concat([Buffer.from([4]), Buffer.alloc(64, 1)]).toString('base64url'), auth: Buffer.alloc(16, 2).toString('base64url') } };
+  try {
+    const token = await t.pair();
+    assert.deepEqual((await t.call('POST', '/api/push-key', { token, body: {} })).json, { key: 'BPUBLIC', on: false });
+    assert.equal((await t.call('POST', '/api/push-subscribe', { token, body: { subscription: { ...sub, endpoint: 'https://evil.example/x' } } })).status, 400);
+    const on = await t.call('POST', '/api/push-subscribe', { token, body: { subscription: sub } });
+    assert.deepEqual(on.json, { on: true, sent: true });
+    assert.equal(sent[0].message.title, '通知开好了');
+    assert.equal((await t.call('POST', '/api/push-key', { token, body: {} })).json.on, true);
+    await t.link.checkNow();   // learns that r1's outline already waits: nothing told again
+    assert.equal(sent.length, 1);
+    t.actions.requests[0].outline.versions = 2;   // same thing, still waiting: told once
+    await t.link.checkNow();
+    assert.equal(sent.length, 1);
+    t.actions.requests.push({ id: 'r2', text: '做一个番茄钟', outline: { versions: 1, approved: true }, work: { done: 2, total: 3, finished: false },
+      attention: { accepting: 1, failed: 0 } });
+    const told = await t.link.checkNow();
+    assert.equal(told.length, 1);
+    assert.deepEqual(sent[1].message, { title: '做好了，等你验收', body: '记账 · 做一个番茄钟', url: '/#open=' + projectId(folder) + ':r2', tag: projectId(folder) + 'r2' });
+    assert.ok(!JSON.stringify(sent).includes('/Users/'), 'never a path');
+    // kept across a restart: nothing told twice
+    const again = new PhoneLink({ dataDir: t.dir, actions: t.actions, interfaces: LAN, push });
+    assert.equal((await again.checkNow()).length, 0);
+    // 免打扰 in that project: nothing
+    t.actions.muted = () => true;
+    t.actions.requests[1].attention = { accepting: 0, failed: 1 };
+    assert.equal((await t.link.checkNow()).length, 0);
+    t.actions.muted = () => false;
+    t.actions.requests[1].attention = { accepting: 0, failed: 2 };
+    answer = 'gone';   // the phone turned them off: forgotten
+    await t.link.checkNow();
+    assert.equal((await t.call('POST', '/api/push-key', { token, body: {} })).json.on, false);
+    assert.ok(!fs.readFileSync(path.join(t.dir, 'phones.json'), 'utf8').includes('push.apple.com'));
+  } finally {
+    await t.cleanup();
+  }
+});
+
+test('the trial run pictures: which modules have them, then one picture at a time', async () => {
+  const t = await setup();
+  Object.assign(t.actions, {
+    workState: async () => ({ goal: 'g', modules: [{ index: 0, name: '录入', state: 'accepting' }, { index: 1, name: '图表', state: 'waiting' }] }),
+    shots: async () => ({ 0: { captured: true, mobileFile: 'm0-mobile.png', desktopFile: 'm0-desktop.png', errors: ['x'], at: 5 }, '0-cand': { captured: true, mobileFile: 'x' } }),
+    shot: async (request, module, which) => (module === 0 ? 'data:image/png;base64,AAAA' + which : 'file:///etc/passwd'),
+  });
+  try {
+    const token = await t.pair();
+    const work = await t.call('POST', '/api/work', { token, body: { request: 'r1' } });
+    assert.deepEqual(work.json.modules[0].shot, { mobile: true, desktop: true, blank: false, errors: 1, at: 5 });
+    assert.equal(work.json.modules[1].shot, null);
+    assert.equal((await t.call('POST', '/api/shot', { token, body: { request: 'r1', module: 0, which: 'mobile' } })).json.src, 'data:image/png;base64,AAAAmobile');
+    assert.equal((await t.call('POST', '/api/shot', { token, body: { request: 'r1', module: 1, which: 'mobile' } })).json.src, null);
+    assert.equal((await t.call('POST', '/api/shot', { token, body: { request: 'r1', module: 0, which: 'raw' } })).status, 400);
+  } finally {
+    await t.cleanup();
+  }
+});
+
+test('a project on GitHub: the phone sees its pull request (never a folder), and 合并 goes through its own confirm', async () => {
+  const t = await setup();
+  const merged = [];
+  Object.assign(t.actions, {
+    workState: async () => ({ goal: 'g', finished: true, applied: true, modules: [{ index: 0, name: '首页', state: 'done' }],
+      github: { link: { owner: 'mvp', repo: 'shop', branch: 'main', url: 'https://github.com/mvp/shop', folder: '/Users/x/shop' }, delivering: false,
+        pr: { folder: '/Users/x/shop', state: 'open', number: 3, url: 'https://github.com/mvp/shop/pull/3', files: [{ status: 'M', path: 'index.html' }], left: [] } } }),
+    mergePr: async request => { merged.push(request); return { merged: true, synced: true, words: null }; },
+    githubView: async () => ({ installed: true, login: 'mvp', repoDefault: true }),
+  });
+  try {
+    const token = await t.pair();
+    const work = await t.call('POST', '/api/work', { token, body: { request: 'r1' } });
+    assert.deepEqual(work.json.github, { repo: 'mvp/shop', branch: 'main', url: 'https://github.com/mvp/shop', delivering: false,
+      pr: { state: 'open', number: 3, url: 'https://github.com/mvp/shop/pull/3', files: [{ status: 'M', path: 'index.html' }], count: 1, error: null, synced: true } });
+    assert.ok(!work.text.includes('/Users/'), 'never a folder');
+    assert.deepEqual((await t.call('POST', '/api/state', { token, body: {} })).json.github, { login: 'mvp', repoDefault: true });
+    assert.deepEqual((await t.call('POST', '/api/merge', { token, body: { request: 'r1' } })).json, { merged: true, synced: true, words: null });
+    assert.deepEqual(merged, ['r1']);
+    const { requestView } = require('../src/phone');
+    const view = requestView({ id: 'r1', text: 't', work: { applied: true, finished: true, done: 1, total: 1 }, pr: { state: 'open', number: 3 } });
+    assert.deepEqual([view.stage, view.need && view.need.kind], ['merge', 'merge']);
+  } finally {
+    await t.cleanup();
+  }
+});
+
+test('the project assistant: a project named goes to its coordinator; a question about all is answered here; anything else asks where', async () => {
+  const v = (id, need, stage = 'outline') => ({ id, text: '需求' + id, stage, words: '', need: need ? { kind: 'outline', words: need } : null });
+  const list = [{ id: 'a', name: '记账', views: [v('r1', '大纲写好了，等你确认开工'), v('r2', null, 'finished')], working: 0 },
+    { id: 'b', name: '记账小工具', views: [], working: 1 }];
+  assert.equal(assistantRoute('记账小工具做到哪了？', list).project.id, 'b', 'the longest name that fits');
+  const sum = assistantRoute('有什么要我看的？', list);
+  assert.equal(sum.kind, 'summary');
+  assert.match(sum.reply, /2 个项目，2 条需求里做完了 1 条。现在有 1 条正在做。有 1 件事等你看一眼/);
+  assert.deepEqual(sum.links.map(l => [l.project, l.request]), [['a', 'r1'], ['b', null]]);
+  const where = assistantRoute('做一个记录喝水的小程序', list);
+  assert.equal(where.kind, 'ask');
+  assert.deepEqual(where.choices.map(c => c.name), ['记账', '记账小工具']);
+
+  const t = await setup();
+  const folder = '/Users/someone/secret/记账';
+  const sent = [];
+  Object.assign(t.actions, {
+    listProjects: async () => [{ folder, name: '记账', current: true, items: t.actions.requests }],
+    sendCoordinator: async (text, at) => { sent.push([text, at]); return { created: null, reply: '大纲等你确认。' }; },
+  });
+  try {
+    const token = await t.pair();
+    const named = await t.call('POST', '/api/assistant', { token, body: { text: '记账怎么样了' } });
+    assert.deepEqual(named.json, { reply: '大纲等你确认。', from: '记账', links: [{ project: projectId(folder), request: null, name: '记账', words: '打开这个项目', text: '' }], choices: [] });
+    assert.deepEqual(sent, [['记账怎么样了', folder]]);
+    const all = await t.call('POST', '/api/assistant', { token, body: { text: '现在进度如何？' } });
+    assert.equal(all.json.links[0].request, 'r1');
+    assert.ok(!all.text.includes('/Users/'), 'never a path');
+    const picked = await t.call('POST', '/api/assistant', { token, body: { text: '加个导出', project: projectId(folder) } });
+    assert.equal(picked.json.from, '记账');
+    assert.equal((await t.call('POST', '/api/assistant', { token, body: { text: 'x', project: 'ffffffffffffffff' } })).status, 404);
+    assert.equal((await t.call('POST', '/api/assistant', { token, body: { text: ' ' } })).status, 400);
+  } finally {
+    await t.cleanup();
+  }
+});
+
+test('the idea assistant: a passing thought is talked into a seed, an idea for a project points there, and a seed becomes a project', async () => {
+  const t = await setup();
+  const folder = '/Users/someone/secret/记账';
+  const asked = [];
+  let answer = { reply: '老人用智能手机吗？', seed: null, project: null };
+  const founded = [];
+  const foundWith = [];
+  Object.assign(t.actions, {
+    listProjects: async () => [{ folder, name: '记账', current: true, items: t.actions.requests }],
+    ideaTurn: async input => { asked.push(input); return { ...answer, by: 'Gemini' }; },
+    foundProject: async (seed, opts) => { founded.push(seed); foundWith.push(opts); return { folder: '/Users/someone/Documents/Super Agent 项目/' + seed.name, name: seed.name, request: 'r9' }; },
+  });
+  try {
+    const token = await t.pair();
+    const first = await t.call('POST', '/api/assistant', { token, body: { text: '想做个吃药提醒' } });
+    assert.deepEqual(first.json, { reply: '老人用智能手机吗？', idea: true, by: 'Gemini', seed: null, links: [], choices: [] });
+    assert.deepEqual(asked[0].projects, ['记账']);
+    // an answer that ends in a question mark still belongs to the idea, not to a status question
+    answer = { reply: '我理成了一个雏形。', seed: { name: '吃药打卡', who: '老人', core: '到点没拍照就提醒子女', skip: '识别药名', size: '小项目' }, project: null };
+    const history = [{ role: 'me', text: '想做个吃药提醒' }, { role: 'ai', text: '老人用智能手机吗？', idea: true }];
+    const second = await t.call('POST', '/api/assistant', { token, body: { text: '用，会微信吗？', history } });
+    assert.equal(second.json.seed.name, '吃药打卡');
+    assert.equal(asked[1].history.length, 2);
+    answer = { reply: '这是给「记账」加的吧？', seed: null, project: '记账' };
+    const third = await t.call('POST', '/api/assistant', { token, body: { text: '加一个深色模式' } });
+    assert.deepEqual(third.json.choices.map(c => c.name), ['记账']);
+    assert.ok(!third.text.includes('/Users/'), 'never a path');
+    const made = await t.call('POST', '/api/assistant-found', { token, body: { seed: second.json.seed } });
+    assert.deepEqual(made.json, { project: projectId('/Users/someone/Documents/Super Agent 项目/吃药打卡'), name: '吃药打卡', request: 'r9',
+      github: null, githubError: null });
+    // 「在 GitHub 上建个私有仓库放代码」 ticked: the name goes along; a name that is not plain letters is refused
+    await t.call('POST', '/api/assistant-found', { token, body: { seed: second.json.seed, repo: 'pill-check' } });
+    assert.deepEqual(foundWith.at(-1), { repo: 'pill-check' });
+    assert.deepEqual(foundWith[0], { repo: null });
+    assert.equal((await t.call('POST', '/api/assistant-found', { token, body: { seed: second.json.seed, repo: '吃药' } })).status, 400);
+    assert.equal(founded[0].core, '到点没拍照就提醒子女');
+    assert.equal((await t.call('POST', '/api/assistant-found', { token, body: { seed: { name: '', core: 'x' } } })).status, 400);
+    // without an AI (or an answer that cannot be read) the old way stays: which project is it for?
+    t.actions.ideaTurn = async () => null;
+    const where = await t.call('POST', '/api/assistant', { token, body: { text: '做一个记录喝水的小程序' } });
+    assert.deepEqual(where.json.choices.map(c => c.name), ['记账']);
+  } finally {
+    await t.cleanup();
+  }
+});
+
+test('an idea is read from the AI only between its marks, and a seed needs a name and its heart', () => {
+  const coordinator = require('../src/coordinator');
+  assert.equal(coordinator.parseIdeaOutput('no marks'), null);
+  const out = coordinator.parseIdeaOutput('blah <<<IDEA_JSON {"reply":"好","seed":{"name":"吃药/打卡","who":"老人","core":"提醒"},"project":null} IDEA_JSON>>>');
+  assert.deepEqual(out, { reply: '好', seed: { name: '吃药打卡', who: '老人', core: '提醒', skip: '', size: '' }, project: null });
+  assert.equal(coordinator.cleanSeed({ name: '名字' }), null);
+  assert.equal(coordinator.seedRequest({ name: '吃药打卡', core: '提醒子女', who: '老人' }), '吃药打卡：提醒子女。\n给谁用：老人。');
+  assert.match(coordinator.ideaPrompt({ text: '想法', projects: ['记账'] }), /「记账」[\s\S]*<<<IDEA_JSON/);
 });
