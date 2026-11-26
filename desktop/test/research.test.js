@@ -1,0 +1,236 @@
+'use strict';
+// Research floors (docs/desktop-floors-research.md): the step machine (nextAction), the app's own judgement of the thresholds, the
+// machine (local, with commands run by sh; ssh lines checked without a network), floors and the whole loop with fake AIs.
+const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { test } = require('node:test');
+
+const research = require('../src/research');
+const machine = require('../src/machine');
+const templates = require('../src/templates');
+const { FloorStore } = require('../src/floors');
+const { Workspace } = require('../src/workspace');
+
+const unix = process.platform !== 'win32';
+const hasGit = (() => { try { execFileSync('git', ['--version']); return true; } catch { return false; } })();
+const temp = prefix => fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+const T = [{ key: 'brake_distance', label: '刹车距离', op: '<=', target: 0.5, unit: '米' }, { key: 'reward', label: '平均奖励', op: '>=', target: 200, unit: '' }];
+
+test('templates: research has do/check/wait steps, every check checks a do; words are filled in and empty lines left out', () => {
+  const t = templates.load('research');
+  assert.deepEqual(t.steps.map(s => s.kind), ['do', 'do', 'check', 'wait', 'do', 'check']);
+  const words = templates.say(t, 'roadmap', { goal: '刹车更稳', stairs: '' });
+  assert.match(words, /刹车更稳/);
+  assert.doesNotMatch(words, /\{\{/);
+  assert.throws(() => templates.load('../x'), /没有这种模板/);
+});
+
+test('judge: numbers decide, a missing metric does not pass; best round = most thresholds met, then closest', () => {
+  const v = research.judge(T, { brake_distance: 0.42, reward: 150 });
+  assert.deepEqual(v.map(x => x.pass), [true, false]);
+  assert.equal(research.judge(T, {})[0].pass, false);
+  const state = { rounds: [{ n: 0, verdict: research.judge(T, { brake_distance: 0.9, reward: 100 }) },
+    { n: 1, verdict: research.judge(T, { brake_distance: 0.45, reward: 120 }) }, { n: 2, verdict: research.judge(T, { brake_distance: 0.6, reward: 190 }) }] };
+  assert.equal(research.best(state).n, 1);
+  assert.match(research.verdictLines(v), /刹车距离：0\.42 米（门槛 ≤ 0\.5），过了/);
+});
+
+test('nextAction: roadmap, confirm, baseline, the steps, auto rounds on an own machine, ask on a paid one', () => {
+  const base = { status: 'idle', roadmap: null, confirmed: false, rounds: [], sinceUser: 0, autoRounds: 3 };
+  assert.deepEqual(research.nextAction(base), { kind: 'ai', step: 'roadmap' });
+  assert.deepEqual(research.nextAction({ ...base, roadmap: {} }), { kind: 'ask', ask: 'roadmap' });
+  const ready = { ...base, roadmap: {}, confirmed: true };
+  assert.equal(research.nextAction(ready).kind, 'begin');
+  assert.equal(research.nextAction(ready).n, 0);
+  const round = step => ({ ...ready, rounds: [{ n: 1, step }] });
+  assert.deepEqual(research.nextAction(round('review')), { kind: 'ai', step: 'review' });
+  assert.deepEqual(research.nextAction(round('run')), { kind: 'run' });
+  assert.deepEqual(research.nextAction(round('run'), { paid: true }), { kind: 'ask', ask: 'paid' });
+  const decided = sinceUser => ({ ...ready, sinceUser, rounds: [{ n: 1, step: 'decided', passed: false,
+    conclusion: { options: [{ title: 'a', what: 'x' }, { title: 'b', what: 'y' }], recommended: 1 } }] });
+  assert.deepEqual(research.nextAction(decided(2)), { kind: 'begin', n: 2, plan: { title: 'b', what: 'y' }, auto: true });
+  assert.deepEqual(research.nextAction(decided(3)), { kind: 'ask', ask: 'choose' });
+  assert.deepEqual(research.nextAction(decided(0), { paid: true }), { kind: 'ask', ask: 'choose' });
+  assert.deepEqual(research.nextAction({ ...ready, rounds: [{ n: 1, step: 'decided', passed: true }] }), { kind: 'finish' });
+});
+
+test('parsers: the roadmap needs thresholds; a conclusion needs options; verdicts are ok or changes with problems', () => {
+  const wrap = (m, v) => m[0] + '\n' + JSON.stringify(v) + '\n' + m[1];
+  const rm = research.parseRoadmap(wrap(research.MARKS.roadmap, { goal: 'g', thresholds: [{ key: 'brake_distance', op: '≤', target: '0.5' }], train: 't', eval: 'e' }));
+  assert.equal(rm.thresholds[0].op, '<=');
+  assert.equal(rm.thresholds[0].target, 0.5);
+  assert.throws(() => research.parseRoadmap(wrap(research.MARKS.roadmap, { goal: 'g', thresholds: [] })), /没有指标门槛/);
+  assert.throws(() => research.parseRoadmap(wrap(research.MARKS.roadmap, { thresholds: [{ key: 'a b', op: '<=', target: 1 }] })), /key/);
+  assert.throws(() => research.parseVerdict(wrap(research.MARKS.review, { verdict: 'changes', problems: [] }), research.MARKS.review), /没有写要改什么/);
+  const c = research.parseConclusion(wrap(research.MARKS.analyze, { conclusion: 'c', options: [{ title: 'a', what: 'x' }], recommended: 5 }));
+  assert.equal(c.recommended, 0);
+});
+
+test('machine: settings are checked; the ssh line is one argument after cd; Windows quotes; metrics are numbers only', () => {
+  assert.throws(() => machine.normalize({ kind: 'ssh', name: 'gpu', host: '-oProxyCommand=x', folder: '/x' }), /地址/);
+  assert.throws(() => machine.normalize({ kind: 'ssh', name: 'gpu', host: 'me@gpu', folder: 'C:\\a"b', os: 'windows' }), /符号/);
+  const linux = machine.normalize({ kind: 'ssh', name: 'gpu', host: 'me@gpu-pc', folder: "/home/me/tita's", port: '2222' });
+  assert.equal(linux.port, 2222);
+  assert.equal(machine.remoteLine(linux, 'python train.py'), "cd '/home/me/tita'\\''s' && python train.py");
+  const win = machine.normalize({ kind: 'ssh', name: 'win', host: 'me@win-gpu', folder: 'C:/Users/me/tita', os: 'windows' });
+  assert.equal(machine.remoteLine(win, 'python train.py'), 'cd /d "C:\\Users\\me\\tita" && python train.py');
+  const m = machine.readMetrics(JSON.stringify({ metrics: { brake_distance: 0.4, bad: 'x', 'a b': 1 }, curves: { reward: Array.from({ length: 1000 }, (_, i) => [i, i * 2]) }, extra: 1 }));
+  assert.deepEqual(m.metrics, { brake_distance: 0.4 });
+  assert.equal(m.curves.reward.length, 240);
+  assert.deepEqual(m.curves.reward[239], [999, 1998]);
+  assert.match(machine.sshWords('me@gpu: Permission denied (publickey).'), /钥匙/);
+});
+
+test('machine (ssh): ssh and scp get BatchMode, the port and the folder; nothing else from the user goes on the command line', { skip: !unix }, async () => {
+  const calls = [];
+  const fakeSpawn = (file, args) => {
+    calls.push([file, ...args]);
+    const { EventEmitter } = require('node:events');
+    const child = new EventEmitter();
+    child.stdout = new EventEmitter(); child.stderr = new EventEmitter();
+    setImmediate(() => { if (file === 'scp' && args[args.length - 1].endsWith('super_agent_metrics.json')) fs.writeFileSync(args[args.length - 1], '{"metrics":{"x":1}}'); child.stdout.emit('data', 'ok\n'); child.emit('close', 0); });
+    return child;
+  };
+  const ms = new machine.Machines({ spawnFn: fakeSpawn });
+  const gpu = machine.normalize({ kind: 'ssh', name: 'gpu', host: 'me@gpu', folder: '/srv/tita', port: 2200 });
+  await ms.send(gpu, [{ path: 'source/rewards.py', data: Buffer.from('x') }]);
+  await ms.run(gpu, 'python train.py --headless');
+  const got = await ms.metrics(gpu);
+  assert.deepEqual(got.metrics, { x: 1 });
+  assert.deepEqual(calls[0].slice(0, 3), ['ssh', '-o', 'BatchMode=yes']);
+  assert.ok(calls[0].includes('2200'));
+  assert.equal(calls[0][calls[0].length - 1], "cd '/srv/tita' && mkdir -p 'source'");
+  assert.equal(calls[1][0], 'scp');
+  assert.ok(calls[1].includes('-P') && calls[1].includes('BatchMode=yes'));
+  assert.equal(calls[1][calls[1].length - 1], 'me@gpu:/srv/tita/source/rewards.py');
+  assert.equal(calls[2][calls[2].length - 1], "cd '/srv/tita' && python train.py --headless");
+  await assert.rejects(() => ms.send(gpu, [{ path: '../x', data: Buffer.from('') }]), /路径不对/);
+});
+
+test('floors: a project without floors has one build floor; add shells on top; finishing hands up a package; only shells can go', () => {
+  const dir = temp('sa-floors-');
+  const store = new FloorStore(path.join(dir, 'floors.json'));
+  const one = store.list('/p', ['r1', 'r2']);
+  assert.equal(one.length, 1);
+  assert.deepEqual(one[0].requests, ['r1', 'r2']);
+  const [survey, lab, paper] = store.add('/p', [{ template: 'survey', goal: '看看别人怎么做刹车' }, { template: 'research', goal: '1 米/秒刹车更稳' }, { template: 'writing' }], { requestIds: ['r1', 'r2'] });
+  let floors = store.list('/p', ['r1', 'r2']);
+  assert.deepEqual(floors.map(f => [f.level, f.template, f.state]), [[1, 'build', 'active'], [2, 'survey', 'shell'], [3, 'research', 'shell'], [4, 'writing', 'shell']]);
+  store.assign('/p', lab, 'r3', { requestIds: ['r1', 'r2'] });
+  assert.equal(store.floorOf('/p', 'r3').id, lab);
+  assert.equal(store.list('/p', ['r1', 'r2', 'r3'])[2].state, 'active');
+  assert.throws(() => store.remove('/p', lab), /毛坯层/);
+  store.finish('/p', lab, { template: 'research', goal: '刹车', best: { n: 2, title: '加大刹车奖励', plan: 'x', metrics: { brake_distance: 0.41 }, curves: [], conclusion: '好' }, deadEnds: [], thresholds: [] }, '最好的一轮：第 2 轮');
+  assert.match(store.stairs('/p', paper), /研究层（研究实验）的结论】\n最好的一轮：第 2 轮/);
+  const room = store.room('/p', paper);
+  assert.equal(room.length, 1);
+  assert.equal(room[0].package.best.metrics.brake_distance, 0.41);
+  store.remove('/p', survey);
+  assert.equal(store.list('/p', ['r1', 'r2', 'r3']).length, 3);
+});
+
+test('the whole loop with fake AIs and a local machine: baseline, two automatic rounds, thresholds met, handoff', { skip: !unix || !hasGit }, async () => {
+  const root = temp('sa-research-');
+  const project = path.join(root, 'tita'); fs.mkdirSync(project);
+  fs.writeFileSync(path.join(project, 'rewards.py'), 'BRAKE = 1.0\n');
+  // The "training" reads BRAKE from rewards.py; the "evaluation" writes the metrics: a bigger brake reward, a shorter distance.
+  const train = 'echo training >> train.log';
+  const evalCmd = "python3 -c \"import re,json;b=float(re.search(r'BRAKE = ([0-9.]+)',open('rewards.py').read()).group(1));"
+    + "json.dump({'metrics':{'brake_distance':round(0.9/b,3),'reward':150+30*b},'curves':{'reward':[[0,10],[100,150+30*b]]}},open('super_agent_metrics.json','w'))\"";
+  const prompts = [];
+  let bump = 1;
+  const runAI = async (provider, prompt, { mode, cwd }) => {
+    prompts.push({ provider, mode, prompt });
+    const m = (marks, v) => marks[0] + '\n' + JSON.stringify(v) + '\n' + marks[1];
+    if (prompt.includes(research.MARKS.roadmap[0])) {
+      assert.ok(fs.existsSync(path.join(cwd, 'rewards.py')));   // a read-only copy of the project
+      return m(research.MARKS.roadmap, { goal: '刹车距离 ≤ 0.5 米', thresholds: T, train, eval: evalCmd, notes: '看懂了' });
+    }
+    if (prompt.includes(research.MARKS.change[0])) {
+      assert.equal(mode, 'write');
+      if (prompt.includes('第 0 轮（基线）')) fs.writeFileSync(path.join(cwd, 'super_agent_eval.py'), '# eval\n');
+      else { bump += 0.5; fs.writeFileSync(path.join(cwd, 'rewards.py'), 'BRAKE = ' + bump + '\n'); }
+      return m(research.MARKS.change, { summary: '把刹车奖励调到 ' + bump });
+    }
+    if (prompt.includes(research.MARKS.review[0])) return m(research.MARKS.review, { verdict: 'ok', problems: [] });
+    if (prompt.includes(research.MARKS.analyze[0])) {
+      assert.match(prompt, /软件按数字判的|按门槛判过了/);
+      return m(research.MARKS.analyze, { conclusion: '刹车距离在变短', options: [{ title: '再加大刹车奖励', what: '奖励 +0.5' }, { title: '换学习率', what: 'lr 减半' }], recommended: 0 });
+    }
+    if (prompt.includes(research.MARKS.critique[0])) return m(research.MARKS.critique, { verdict: 'ok', problems: ['只跑了一个随机种子'] });
+    throw new Error('unexpected prompt');
+  };
+  const store = new machine.MachineStore(path.join(root, 'machines.json'));
+  const local = store.put({ kind: 'local', name: '这台电脑', folder: '' });
+  const finished = [];
+  const notes = [];
+  const r = new research.Research({ dir: path.join(root, 'research'), runAI, who: () => ({ maker: 'claude', checker: 'codex' }),
+    workspaceFor: id => Workspace.for(path.join(root, 'work'), id), discard: d => Workspace.discard(d), machines: new machine.Machines(), machineStore: store,
+    notes: async (req, round) => notes.push(round.n), finished: async (req, h) => finished.push(h) });
+  r.create('q1', project, '让 tita 在 1 米/秒下刹车更稳');
+  await r.start('q1');
+  let v = r.view('q1');
+  assert.equal(v.ask.kind, 'roadmap');
+  assert.equal(v.roadmap.thresholds.length, 2);
+  r.confirm('q1', { machine: local.id, autoRounds: 3 });
+  await r.start('q1');
+  v = r.view('q1');
+  // baseline: 0.9 / 1.0; round 1: 0.6 / 1.5; round 2: 0.45 / 2.0 (reward 210): both met, done after 2 automatic rounds
+  assert.equal(v.status, 'done', JSON.stringify(v.ask));
+  assert.deepEqual(v.rounds.map(x => x.verdict.map(t => t.value)), [[0.9, 180], [0.6, 195], [0.45, 210]]);
+  assert.equal(v.sinceUser, 2);
+  assert.deepEqual(notes, [0, 1, 2]);
+  assert.equal(finished[0].best.n, 2);
+  assert.equal(finished[0].best.metrics.brake_distance, 0.45);
+  assert.deepEqual(prompts.filter(p => p.prompt.includes(research.MARKS.critique[0])).map(p => p.provider), ['codex', 'codex', 'codex']);
+  assert.deepEqual(prompts.filter(p => p.prompt.includes(research.MARKS.analyze[0])).map(p => p.provider), ['claude', 'claude', 'claude']);
+  assert.equal(fs.readFileSync(path.join(project, 'rewards.py'), 'utf8'), 'BRAKE = 1.0\n');   // the user's folder is never changed
+});
+
+test('the loop stops after the automatic rounds, and a crash goes back to the AI once', { skip: !unix || !hasGit }, async () => {
+  const root = temp('sa-research2-');
+  const project = path.join(root, 'tita'); fs.mkdirSync(project);
+  fs.writeFileSync(path.join(project, 'cfg.txt'), 'ok\n');
+  let crashes = 0;
+  const m = (marks, v) => marks[0] + '\n' + JSON.stringify(v) + '\n' + marks[1];
+  const runAI = async (provider, prompt, { cwd }) => {
+    if (prompt.includes(research.MARKS.roadmap[0])) {
+      return m(research.MARKS.roadmap, { goal: 'g', thresholds: [T[0]], train: 'test -f crash && exit 3 || true', eval: "echo '{\"metrics\":{\"brake_distance\":0.8}}' > super_agent_metrics.json" });
+    }
+    if (prompt.includes(research.MARKS.change[0])) {
+      if (prompt.includes('跑崩了')) { crashes += 1; fs.rmSync(path.join(cwd, 'crash'), { force: true }); }
+      else if (prompt.includes('做第 1 轮实验')) fs.writeFileSync(path.join(cwd, 'crash'), '');
+      fs.appendFileSync(path.join(cwd, 'cfg.txt'), 'x\n');
+      return m(research.MARKS.change, { summary: '改了' });
+    }
+    if (prompt.includes(research.MARKS.review[0])) return m(research.MARKS.review, { verdict: 'ok', problems: [] });
+    if (prompt.includes(research.MARKS.analyze[0])) return m(research.MARKS.analyze, { conclusion: '没变', options: [{ title: 'a', what: 'x' }], recommended: 0 });
+    return m(research.MARKS.critique, { verdict: 'ok', problems: [] });
+  };
+  const store = new machine.MachineStore(path.join(root, 'machines.json'));
+  const local = store.put({ kind: 'local', name: '这台电脑', folder: '' });
+  const r = new research.Research({ dir: path.join(root, 'research'), runAI, who: () => ({ maker: 'claude', checker: 'codex' }),
+    workspaceFor: id => Workspace.for(path.join(root, 'work'), id), discard: d => Workspace.discard(d), machines: new machine.Machines(), machineStore: store });
+  r.create('q2', project, 'g');
+  await r.start('q2');
+  r.confirm('q2', { machine: local.id, autoRounds: 2 });
+  await r.start('q2');
+  let v = r.view('q2');
+  assert.equal(v.ask.kind, 'choose');
+  assert.equal(v.rounds.length, 3);   // baseline + 2 automatic rounds
+  assert.equal(crashes, 1);
+  r.choose('q2', { title: '我的想法', what: '把 cfg 改回去' });
+  assert.equal(r.view('q2').next.kind, 'begin');
+  // a paid machine asks before the run
+  const cloud = store.put({ kind: 'local', name: '租的', folder: '', paid: true });
+  r.confirm('q2', { machine: cloud.id });
+  await r.start('q2');
+  v = r.view('q2');
+  assert.equal(v.ask.kind, 'paid');
+  r.approveRun('q2');
+  await r.start('q2');
+  assert.equal(r.view('q2').ask.kind, 'choose');
+});

@@ -4,6 +4,13 @@
 // detail, the ones above are shells (a name, a template, a one-line goal). When a floor is done its conclusions go up the stairs
 // (handoff) to the floors above, whose planning reads them.
 //
+// What goes up the stairs is a 交接包 (handoff package) whose shape the floor's template fixes (research: the best round's change,
+// numbers and curves, the paths that did not work; survey: the chosen direction, why, what was dropped, sources; writing: the final
+// text and where its data came from), plus a short text of it for the planning prompts. Packages are kept in the building's 资料室
+// (reading room): room(folder, id) gives the packages of the finished floors below a floor; main.js also writes them into the
+// project's Obsidian vault when it has one. Floors working side by side only read the reading room (and the floor list), they never
+// wake each other's AIs; anything between floors goes through the building's manager (the project assistant).
+//
 // Stored under <userData>/floors.json, never in the user's project folder. A project without floors has one build floor holding all
 // its requests, so it looks exactly as before.
 
@@ -22,7 +29,7 @@ const TEMPLATES = Object.freeze({
 });
 const STATES = ['shell', 'active', 'done'];
 const MAX_FLOORS = 12;
-const LIMITS = { name: 30, goal: 300, handoff: 4000 };
+const LIMITS = { name: 30, goal: 300, handoff: 4000, package: 60000 };
 
 function clean(text, limit, what, { allowEmpty = false } = {}) {
   if (typeof text !== 'string') throw new FloorError(what + '必须是文字');
@@ -41,7 +48,7 @@ const newId = () => 'f-' + crypto.randomBytes(6).toString('hex');
 
 class FloorStore {
   constructor(file) {
-    this.file = file;
+    this.file = file;   // packages are kept inside it (the reading room of every building)
     this.data = { projects: {} };
     try {
       const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -145,12 +152,16 @@ class FloorStore {
     return f;
   }
 
-  // The floor is done: its conclusions go up the stairs; the next shell floor becomes active.
-  finish(folder, id, handoff) {
+  // The floor is done: its handoff package goes up the stairs (into the reading room); the next shell floor becomes active.
+  // pkg: the template's package (an object) or null; text: a short plain text of it for the planning of the floors above.
+  finish(folder, id, pkg = null, text = '') {
     const p = this._project(folder);
     const f = this.floor(folder, id);
+    if (typeof pkg === 'string' && !text) { text = pkg; pkg = null; }
+    if (pkg !== null && (typeof pkg !== 'object' || JSON.stringify(pkg).length > LIMITS.package)) throw new FloorError('这一层的交接包太大了');
     f.state = 'done';
-    f.handoff = clean(handoff || '', LIMITS.handoff, '这一层的结论', { allowEmpty: true });
+    f.package = pkg ? JSON.parse(JSON.stringify(pkg)) : null;
+    f.handoff = clean(String(text || '').slice(0, LIMITS.handoff), LIMITS.handoff, '这一层的结论', { allowEmpty: true });
     f.doneAt = Date.now();
     const next = p.floors.slice(p.floors.indexOf(f) + 1).find(x => x.state === 'shell');
     if (next && !p.floors.some(x => x.state === 'active')) next.state = 'active';
@@ -165,6 +176,15 @@ class FloorStore {
     const at = p.floors.findIndex(f => f.id === id);
     const below = (at < 0 ? p.floors : p.floors.slice(0, at)).filter(f => f.state === 'done' && f.handoff);
     return below.map(f => '【' + f.name + '（' + TEMPLATES[f.template].name + '）的结论】\n' + f.handoff).join('\n\n');
+  }
+
+  // The reading room as seen from a floor: the packages of the finished floors below it (all finished floors for an unknown id).
+  room(folder, id) {
+    const p = this._project(folder);
+    if (!p) return [];
+    const at = p.floors.findIndex(f => f.id === id);
+    return (at < 0 ? p.floors : p.floors.slice(0, at)).filter(f => f.state === 'done' && (f.package || f.handoff))
+      .map(f => ({ floor: f.id, name: f.name, template: f.template, doneAt: f.doneAt || null, text: f.handoff, package: f.package || null }));
   }
 
   rename(folder, id, { name, goal } = {}) {

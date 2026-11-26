@@ -1,0 +1,605 @@
+'use strict';
+// A research floor (docs/desktop-floors-research.md "研究层"): one experiment roadmap (a goal, a few numeric thresholds, a training
+// machine) and the rounds of experiments under it. The steps come from templates/research.json; this file is the engine that walks
+// them. nextAction(state) is a pure function: from a floor's state it says what happens next; Research.advance() does it, saves,
+// and asks again, until the answer is to wait for the user (or for nothing).
+//
+//   roadmap   the maker AI reads a read-only copy of the training project and proposes the goal, the thresholds and the two commands
+//   (ask)     the user confirms the roadmap: thresholds, commands (they then run exactly as confirmed; no AI can change them) and machine
+//   round 0   the baseline: the maker writes super_agent_eval.py (nothing else changes), then it runs like any other round
+//   change    the maker changes the work copy (write mode, never the user's folder); the version is recorded
+//   review    the checker reads a fixed copy of that version; changes go back to change, at most review_returns times
+//   run       the changed files go to the machine, train then eval run there, super_agent_metrics.json comes back. A machine marked
+//             paid asks the user before every round. A crash goes back to change once with the error; then it waits for the user
+//   analyze   the app judges every threshold itself (numbers, no AI); the maker writes the conclusion and 2-3 next-round options
+//   critique  the checker looks for holes in the conclusion; a real one sends it back to analyze, at most critique_returns times
+//   decide    all thresholds met: the floor is done (its handoff package goes up the stairs). Otherwise, on the user's own machine and
+//             within auto_rounds rounds since the user last decided, the recommended option starts the next round by itself;
+//             else it waits for the user to pick an option (or write their own).
+// Each finished round is written to the project's Obsidian notes (实验日志) when the project has a vault.
+//
+// Stored under <dir>/<request>.json (the app's data folder, never the user's project folder).
+
+const fs = require('node:fs');
+const path = require('node:path');
+
+const templates = require('./templates');
+const { METRICS_FILE } = require('./machine');
+
+class ResearchError extends Error {}
+
+const MARKS = {
+  roadmap: ['<<<ROADMAP_JSON', 'ROADMAP_JSON>>>'],
+  change: ['<<<RESULT_JSON', 'RESULT_JSON>>>'],
+  review: ['<<<REVIEW_JSON', 'REVIEW_JSON>>>'],
+  analyze: ['<<<CONCLUSION_JSON', 'CONCLUSION_JSON>>>'],
+  critique: ['<<<CRITIQUE_JSON', 'CRITIQUE_JSON>>>'],
+};
+const FORMATS = {
+  roadmap: '{"goal": "一句话总目标", "thresholds": [{"key": "brake_distance", "label": "刹车距离", "op": "<=", "target": 0.5, "unit": "米"}], '
+    + '"train": "训练命令", "eval": "python super_agent_eval.py", "notes": "看懂了什么、要用户确认什么"}',
+  change: '{"summary": "改了什么、为什么（不超过 500 字）", "files": ["改过的文件的相对路径"]}',
+  review: '{"verdict": "ok", "problems": []}',
+  analyze: '{"conclusion": "数据支持的结论（不超过 600 字）", "options": [{"title": "方案名（不超过 20 字）", "what": "改什么、预期哪个指标怎么变（不超过 300 字）"}], "recommended": 0}',
+  critique: '{"verdict": "ok", "problems": []}',
+};
+// What the app always adds for each mode, whatever the template says.
+const RULES = {
+  look: '只看，不要修改、创建或删除任何文件，不要运行训练。',
+  write: '不要提交 git，不要读写当前文件夹以外的地方，不要删除和这一轮无关的文件，不要自己运行训练。',
+  think: '只根据上面给出的数据回答，不要编造没给出的数字。',
+};
+const STEP_WORDS = { roadmap: '定路线图', change: '改配置', review: '审改动', run: '跑训练', analyze: '写结论', critique: '挑毛病', decided: '这一轮做完了', stuck: '卡住了' };
+const MAX_OUTPUT = 400000;
+
+// ---- small pure helpers -------------------------------------------------------------------------------------------------------
+function text(value, limit, what) {
+  if (typeof value !== 'string') throw new ResearchError(what + '必须是文字');
+  const v = value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, ' ').trim();
+  if (v.length > limit) return v.slice(0, limit);
+  return v;
+}
+
+function between(output, [start, end]) {
+  if (typeof output !== 'string' || output.length > MAX_OUTPUT) throw new ResearchError('AI 没有给出可用的汇报');
+  const at = output.lastIndexOf(start);
+  const stop = at >= 0 ? output.indexOf(end, at + start.length) : -1;
+  if (at < 0 || stop < 0) throw new ResearchError('AI 没有按要求的格式汇报');
+  try { return JSON.parse(output.slice(at + start.length, stop).trim()); } catch { throw new ResearchError('AI 的汇报格式不对'); }
+}
+
+function threshold(t) {
+  if (!t || typeof t !== 'object') throw new ResearchError('指标门槛写得不对');
+  const key = String(t.key || '').trim();
+  if (!/^[A-Za-z][A-Za-z0-9_.\-/]{0,59}$/.test(key)) throw new ResearchError('指标的 key 只能用英文字母、数字和下划线');
+  const op = t.op === '>=' || t.op === '≥' ? '>=' : t.op === '<=' || t.op === '≤' ? '<=' : null;
+  if (!op) throw new ResearchError('门槛只能是「≤」或「≥」');
+  const target = Number(t.target);
+  if (!Number.isFinite(target)) throw new ResearchError('门槛的数字不对');
+  return { key, label: text(String(t.label || key), 30, '指标名称') || key, op, target, unit: text(String(t.unit || ''), 10, '单位') };
+}
+
+function parseRoadmap(output) {
+  const v = between(output, MARKS.roadmap);
+  if (!v || typeof v !== 'object') throw new ResearchError('路线图的格式不对');
+  const thresholds = (Array.isArray(v.thresholds) ? v.thresholds : []).slice(0, 6).map(threshold);
+  if (!thresholds.length) throw new ResearchError('路线图里没有指标门槛');
+  if (new Set(thresholds.map(t => t.key)).size !== thresholds.length) throw new ResearchError('路线图里有重复的指标');
+  return { goal: text(String(v.goal || ''), 300, '总目标'), thresholds, train: text(String(v.train || ''), 1000, '训练命令'),
+    eval: text(String(v.eval || ''), 1000, '评估命令'), notes: text(String(v.notes || ''), 600, '说明') };
+}
+
+function parseResult(output) {
+  const v = between(output, MARKS.change);
+  if (!v || typeof v.summary !== 'string') throw new ResearchError('AI 的汇报格式不对');
+  return { summary: text(v.summary, 1000, '说明') };
+}
+
+function parseVerdict(output, marks) {
+  const v = between(output, marks);
+  if (!v || !['ok', 'changes'].includes(v.verdict) || !Array.isArray(v.problems)) throw new ResearchError('检查结果的格式不对');
+  const problems = v.problems.slice(0, 10).map(p => text(String(p), 300, '问题')).filter(Boolean);
+  if (v.verdict === 'changes' && !problems.length) throw new ResearchError('要求修改，但没有写要改什么');
+  return { verdict: v.verdict, problems };
+}
+
+function parseConclusion(output) {
+  const v = between(output, MARKS.analyze);
+  if (!v || typeof v.conclusion !== 'string' || !Array.isArray(v.options)) throw new ResearchError('结论的格式不对');
+  const options = v.options.slice(0, 3).map(o => ({ title: text(String((o && o.title) || ''), 30, '方案名'), what: text(String((o && o.what) || ''), 400, '方案') }))
+    .filter(o => o.title && o.what);
+  if (!options.length) throw new ResearchError('结论里没有下一轮的方案');
+  const rec = Number.isInteger(v.recommended) && v.recommended >= 0 && v.recommended < options.length ? v.recommended : 0;
+  return { text: text(v.conclusion, 1200, '结论'), options, recommended: rec };
+}
+
+// The app's own judgement of each threshold: [{...threshold, value, pass}] (a missing number does not pass).
+function judge(thresholds, metrics) {
+  return thresholds.map(t => {
+    const value = metrics && typeof metrics[t.key] === 'number' ? metrics[t.key] : null;
+    const pass = value !== null && (t.op === '<=' ? value <= t.target : value >= t.target);
+    return { ...t, value, pass };
+  });
+}
+
+const fmt = n => (typeof n !== 'number' ? '—' : Math.abs(n) >= 1000 || Number.isInteger(n) ? String(Math.round(n * 100) / 100) : String(Number(n.toPrecision(4))));
+const opWord = op => (op === '<=' ? '≤' : '≥');
+const thresholdLines = ts => ts.map(t => '- ' + t.label + '（' + t.key + '）' + opWord(t.op) + ' ' + fmt(t.target) + (t.unit ? ' ' + t.unit : '')).join('\n');
+const verdictLines = v => v.map(t => '- ' + t.label + '：' + fmt(t.value) + (t.unit ? ' ' + t.unit : '') + '（门槛 ' + opWord(t.op) + ' ' + fmt(t.target) + '）'
+  + (t.value === null ? '，没有数据' : t.pass ? '，过了' : '，没过')).join('\n');
+function curveLines(curves) {
+  return Object.entries(curves || {}).map(([name, pts]) => {
+    if (!pts.length) return null;
+    const first = pts[0][1], last = pts[pts.length - 1][1];
+    const max = Math.max(...pts.map(p => p[1])), min = Math.min(...pts.map(p => p[1]));
+    return '- ' + name + '：从 ' + fmt(first) + ' 到 ' + fmt(last) + '（最高 ' + fmt(max) + '，最低 ' + fmt(min) + '，' + pts.length + ' 个点，最后一步 ' + fmt(pts[pts.length - 1][0]) + '）';
+  }).filter(Boolean).join('\n') || '（没有曲线）';
+}
+
+// How close a round came: the number of thresholds met, then the sum of how far each missed (relative), smaller is better.
+function score(round) {
+  if (!round || !round.verdict) return null;
+  const met = round.verdict.filter(t => t.pass).length;
+  const miss = round.verdict.reduce((s, t) => s + (t.value === null ? 1 : t.pass ? 0 : Math.abs(t.value - t.target) / (Math.abs(t.target) || 1)), 0);
+  return met * 1000 - miss;
+}
+function best(state) {
+  let top = null;
+  for (const r of state.rounds) if (r.verdict && (top === null || score(r) > score(top))) top = r;
+  return top;
+}
+
+function history(state, upTo) {
+  const done = state.rounds.filter(r => r.n < upTo && r.verdict);
+  if (!done.length) return '';
+  return '前面几轮：\n' + done.map(r => '第 ' + r.n + ' 轮「' + r.title + '」：' + r.verdict.map(t => t.label + ' ' + fmt(t.value)).join('，')
+    + (r.conclusion ? '。结论：' + r.conclusion.text.slice(0, 200) : '')).join('\n');
+}
+
+// ---- the next step, from the state alone ------------------------------------------------------------------------------------
+//   {kind: 'ai', step}  {kind: 'run'}  {kind: 'begin', n, plan, auto}  {kind: 'finish'}  {kind: 'ask', ask}  {kind: 'done'}
+function nextAction(state, { paid = false } = {}) {
+  if (state.status === 'done') return { kind: 'done' };
+  if (!state.roadmap) return state.ask && state.ask.kind === 'stuck' ? { kind: 'ask', ask: 'stuck' } : { kind: 'ai', step: 'roadmap' };
+  if (!state.confirmed) return { kind: 'ask', ask: 'roadmap' };
+  const r = state.rounds[state.rounds.length - 1];
+  if (!r) return { kind: 'begin', n: 0, plan: { title: '基线', what: '先不改训练配置，写好评估脚本，跑一次看现在的水平。' }, auto: false };
+  switch (r.step) {
+    case 'change': case 'review': case 'analyze': case 'critique': return { kind: 'ai', step: r.step };
+    case 'run': return paid && !r.approvedRun ? { kind: 'ask', ask: 'paid' } : { kind: 'run' };
+    case 'stuck': return { kind: 'ask', ask: 'stuck' };
+    case 'decided': {
+      if (r.passed) return { kind: 'finish' };
+      if (r.next) return { kind: 'begin', n: r.n + 1, plan: r.next, auto: false };
+      const rec = r.conclusion && r.conclusion.options[r.conclusion.recommended];
+      if (rec && !paid && state.sinceUser < state.autoRounds) return { kind: 'begin', n: r.n + 1, plan: rec, auto: true };
+      return { kind: 'ask', ask: 'choose' };
+    }
+    default: return { kind: 'ask', ask: 'stuck' };
+  }
+}
+
+// The handoff package this floor gives the floors above (docs: 楼梯 / 交接包): the best round's change, its numbers and curves'
+// names, the paths that did not work, and the thresholds.
+function handoff(state) {
+  const top = best(state);
+  return {
+    template: 'research',
+    goal: state.roadmap ? state.roadmap.goal : state.goal,
+    thresholds: state.roadmap ? state.roadmap.thresholds : [],
+    best: top ? { n: top.n, title: top.title, plan: top.plan.what, change: top.change ? top.change.summary : '', metrics: top.data ? top.data.metrics : {},
+      curves: top.data ? Object.keys(top.data.curves) : [], conclusion: top.conclusion ? top.conclusion.text : '' } : null,
+    deadEnds: state.rounds.filter(r => r.verdict && r !== top && r.n > 0).map(r => ({ n: r.n, title: r.title, why: r.conclusion ? r.conclusion.text.slice(0, 200) : '' })),
+    rounds: state.rounds.filter(r => r.verdict).length,
+  };
+}
+function handoffText(h) {
+  const lines = ['研究目标：' + h.goal];
+  if (h.best) {
+    lines.push('最好的一轮：第 ' + h.best.n + ' 轮「' + h.best.title + '」——' + h.best.plan);
+    lines.push('指标：' + Object.entries(h.best.metrics).map(([k, v]) => k + ' = ' + fmt(v)).join('，'));
+    if (h.best.conclusion) lines.push('结论：' + h.best.conclusion);
+  }
+  if (h.deadEnds.length) lines.push('走不通的路：' + h.deadEnds.map(d => '第 ' + d.n + ' 轮「' + d.title + '」').join('、'));
+  return lines.join('\n');
+}
+
+// ---- the engine ------------------------------------------------------------------------------------------------------------
+class Research {
+  // dir: where states are kept. runAI(provider, prompt, {mode, cwd, model, signal}): an AI run. who(): {maker, checker} provider ids.
+  // workspaceFor(request): a Workspace (workspace.js). machines: machine.js Machines; machineStore: MachineStore.
+  // onEvent(kind, payload): to the page (and phone). notes(request, round, state): write the round to Obsidian (or nothing).
+  // finished(request, handoff): the floor is done. remind(title, body): a calm system notice.
+  constructor({ dir, runAI, who, workspaceFor, discard = () => {}, machines, machineStore, onEvent = () => {}, notes = async () => {},
+    finished = async () => {}, remind = () => {}, template = templates.load('research'), now = () => Date.now() }) {
+    Object.assign(this, { dir, runAI, who, workspaceFor, discard, machines, machineStore, onEvent, notes, finished, remind, template, now });
+    this.loop = template.loop || {};
+    this.actives = new Map();   // request -> {controller, done}
+  }
+
+  file(request) {
+    if (typeof request !== 'string' || !/^[A-Za-z0-9_-]{1,80}$/.test(request)) throw new ResearchError('需求不对');
+    return path.join(this.dir, request + '.json');
+  }
+
+  get(request) {
+    try { return JSON.parse(fs.readFileSync(this.file(request), 'utf8')); } catch { return null; }
+  }
+
+  save(state) {
+    state.updatedAt = this.now();
+    fs.mkdirSync(this.dir, { recursive: true });
+    const file = this.file(state.request);
+    fs.writeFileSync(file + '.tmp', JSON.stringify(state, null, 1), { mode: 0o600 });
+    fs.renameSync(file + '.tmp', file);
+    this.onEvent('research:changed', { request: state.request });
+  }
+
+  // A new research floor's request: its state starts empty; the roadmap is the first step.
+  create(request, folder, goal) {
+    const have = this.get(request);
+    if (have) return have;
+    const state = { request, folder, goal: text(String(goal || ''), 4000, '目标'), roadmap: null, confirmed: false, machine: null,
+      autoRounds: Number.isInteger(this.loop.auto_rounds) ? this.loop.auto_rounds : 3, sinceUser: 0, rounds: [], status: 'idle', ask: null,
+      lastSent: null, createdAt: this.now(), log: [] };
+    this.save(state);
+    return state;
+  }
+
+  running(request) { return this.actives.has(request); }
+
+  // What the page shows: the state, what happens next and the machines.
+  view(request) {
+    const state = this.get(request);
+    if (!state) return null;
+    const machine = state.machine ? this.machineStore.get(state.machine) : null;
+    const next = nextAction(state, { paid: Boolean(machine && machine.paid) });
+    const top = best(state);
+    return { ...state, running: this.running(request), next, best: top ? top.n : null, machineInfo: machine, machines: this.machineStore.list(),
+      steps: this.template.steps.map(s => ({ id: s.id, kind: s.kind, name: s.name })), stepWords: STEP_WORDS };
+  }
+
+  _log(state, entry) {
+    state.log = [...(state.log || []), { at: this.now(), ...entry }].slice(-200);
+  }
+
+  // The user confirms (or edits) the roadmap: thresholds, commands, machine, how many rounds run by themselves.
+  confirm(request, patch = {}) {
+    const state = this.get(request);
+    if (!state || !state.roadmap) throw new ResearchError('还没有路线图');
+    const rm = { ...state.roadmap };
+    if (patch.goal !== undefined) rm.goal = text(String(patch.goal), 300, '总目标');
+    if (patch.thresholds !== undefined) {
+      if (!Array.isArray(patch.thresholds) || !patch.thresholds.length || patch.thresholds.length > 6) throw new ResearchError('指标门槛要有 1～6 条');
+      rm.thresholds = patch.thresholds.map(threshold);
+      if (new Set(rm.thresholds.map(t => t.key)).size !== rm.thresholds.length) throw new ResearchError('有重复的指标');
+    }
+    for (const k of ['train', 'eval']) if (patch[k] !== undefined) rm[k] = text(String(patch[k]), 1000, k === 'train' ? '训练命令' : '评估命令');
+    if (!rm.train) throw new ResearchError('请先写好训练命令');
+    if (!rm.eval) throw new ResearchError('请先写好评估命令');
+    const machineId = patch.machine !== undefined ? patch.machine : state.machine;
+    if (!machineId || !this.machineStore.get(machineId)) throw new ResearchError('请先选一台训练机');
+    if (patch.autoRounds !== undefined) {
+      const n = Number(patch.autoRounds);
+      if (!Number.isInteger(n) || n < 0 || n > 10) throw new ResearchError('自动连跑的轮数要在 0～10 之间');
+      state.autoRounds = n;
+    }
+    state.roadmap = rm;
+    state.machine = machineId;
+    state.confirmed = true;
+    state.sinceUser = 0;
+    state.ask = null;
+    this._log(state, { who: 'user', text: '确认了路线图' });
+    this.save(state);
+    return state;
+  }
+
+  // The user picks the next round: an option of the last conclusion (index) or their own words.
+  choose(request, pick) {
+    const state = this.get(request);
+    const r = state && state.rounds[state.rounds.length - 1];
+    if (!r || r.step !== 'decided' || r.passed) throw new ResearchError('现在不用选方案');
+    let plan;
+    if (typeof pick === 'number') {
+      plan = r.conclusion && r.conclusion.options[pick];
+      if (!plan) throw new ResearchError('没有这个方案');
+    } else if (pick && typeof pick.what === 'string' && pick.what.trim()) {
+      plan = { title: text(String(pick.title || '你的方案'), 30, '方案名') || '你的方案', what: text(pick.what, 400, '方案') };
+    } else throw new ResearchError('请选一个方案，或写下你想试的');
+    r.next = plan;
+    state.sinceUser = 0;
+    state.ask = null;
+    this._log(state, { who: 'user', text: '选了下一轮：' + plan.title });
+    this.save(state);
+  }
+
+  // A paid machine: the user agrees to this round's run.
+  approveRun(request) {
+    const state = this.get(request);
+    const r = state && state.rounds[state.rounds.length - 1];
+    if (!r || r.step !== 'run') throw new ResearchError('现在没有要开跑的训练');
+    r.approvedRun = true;
+    state.ask = null;
+    this._log(state, { who: 'user', text: '同意在租的训练机上跑第 ' + r.n + ' 轮' });
+    this.save(state);
+  }
+
+  // Try the step that got stuck again (after the user fixed the machine, the command or the quota).
+  retry(request) {
+    const state = this.get(request);
+    const r = state && state.rounds[state.rounds.length - 1];
+    if (state && !state.roadmap) { state.ask = null; state.status = 'idle'; this.save(state); return; }
+    if (!r || r.step !== 'stuck') throw new ResearchError('现在没有卡住的步骤');
+    r.step = r.stuckAt || 'change';
+    if (r.step === 'change') r.fixes = 0;
+    r.returns = 0;
+    state.ask = null;
+    this.save(state);
+  }
+
+  // The user ends the floor here (good enough, or giving up): it is done with what it has.
+  async end(request) {
+    const state = this.get(request);
+    if (!state) throw new ResearchError('找不到这一层');
+    if (this.running(request)) throw new ResearchError('正在做，请先停下');
+    await this._finish(state, '你决定到这里为止');
+  }
+
+  stop(request) {
+    const a = this.actives.get(request);
+    if (a) a.controller.abort();
+  }
+
+  // Walk the steps until the floor waits for the user. Returns at once; the walk runs on.
+  start(request) {
+    if (this.actives.has(request)) return this.actives.get(request).done;
+    const controller = new AbortController();
+    const active = { controller };
+    this.actives.set(request, active);
+    this.onEvent('research:changed', { request });
+    active.done = this.advance(request, controller.signal).catch(error => {
+      const state = this.get(request);
+      if (state && !controller.signal.aborted) {
+        this._stuck(state, error);
+        this.save(state);
+      }
+    }).finally(() => {
+      this.actives.delete(request);
+      const state = this.get(request);
+      if (state && state.status === 'running') { state.status = 'idle'; this.save(state); }
+      this.onEvent('research:changed', { request });
+    });
+    return active.done;
+  }
+
+  _stuck(state, error) {
+    const words = String((error && error.message) || error || '出错了').slice(0, 600);
+    const r = state.rounds[state.rounds.length - 1];
+    if (r && r.step !== 'stuck' && r.step !== 'decided') { r.stuckAt = r.step; r.step = 'stuck'; r.stuck = words; }
+    state.ask = { kind: 'stuck', words };
+    state.status = 'waiting';
+    this._log(state, { who: 'app', text: '卡住了：' + words });
+  }
+
+  async advance(request, signal) {
+    for (let guard = 0; guard < 200; guard++) {
+      if (signal.aborted) return;
+      const state = this.get(request);
+      if (!state) throw new ResearchError('找不到这一层');
+      const machine = state.machine ? this.machineStore.get(state.machine) : null;
+      const action = nextAction(state, { paid: Boolean(machine && machine.paid) });
+      if (action.kind === 'done') return;
+      if (action.kind === 'ask') {
+        const wasWaiting = state.status === 'waiting' && state.ask && state.ask.kind === action.ask;
+        state.status = 'waiting';
+        if (!state.ask || state.ask.kind !== action.ask) state.ask = { kind: action.ask, words: this._askWords(state, action.ask, machine) };
+        this.save(state);
+        if (!wasWaiting) this.onEvent('research:ask', { request, ask: state.ask });
+        return;
+      }
+      state.status = 'running';
+      state.ask = null;
+      this.save(state);
+      try {
+        if (action.kind === 'begin') this._begin(state, action);
+        else if (action.kind === 'finish') { await this._finish(state, '全部指标达标'); return; }
+        else if (action.kind === 'run') await this._run(state, machine, signal);
+        else await this[action.step === 'roadmap' ? '_roadmap' : '_' + action.step](state, signal);
+      } catch (error) {
+        if (signal.aborted) { const fresh = this.get(request) || state; fresh.status = 'stopped'; this.save(fresh); return; }
+        this._stuck(state, error);
+        this.save(state);
+        this.onEvent('research:ask', { request, ask: state.ask });
+        return;
+      }
+      this.save(state);
+    }
+  }
+
+  _askWords(state, ask, machine) {
+    const r = state.rounds[state.rounds.length - 1];
+    if (ask === 'roadmap') return '路线图拟好了：看一下指标门槛、训练命令和用哪台训练机，没问题就开跑';
+    if (ask === 'paid') return '第 ' + r.n + ' 轮要在「' + (machine ? machine.name : '租的训练机') + '」上跑，这台是花钱的，开跑前先问你';
+    if (ask === 'choose') {
+      return state.sinceUser >= state.autoRounds && state.autoRounds > 0 ? '已经自动连跑了 ' + state.sinceUser + ' 轮还没全部达标，停下来等你选下一步'
+        : machine && machine.paid ? '这一轮跑完了，下一轮要用租的训练机，请你选方案' : '这一轮跑完了，请你选下一轮怎么试';
+    }
+    return (r && r.stuck) || '卡住了';
+  }
+
+  _begin(state, action) {
+    state.rounds.push({ n: action.n, title: action.plan.title, plan: action.plan, step: 'change', returns: 0, critiques: 0, fixes: 0, problems: [],
+      startedAt: this.now(), auto: action.auto });
+    if (action.auto) state.sinceUser += 1;
+    this._log(state, { who: 'app', text: '开始第 ' + action.n + ' 轮：' + action.plan.title + (action.auto ? '（按推荐方案自动接着跑）' : '') });
+  }
+
+  _vars(state, r, extra = {}) {
+    return { goal: (state.roadmap && state.roadmap.goal) || state.goal, n: r ? r.n : 0, thresholds: state.roadmap ? thresholdLines(state.roadmap.thresholds) : '',
+      plan: r ? r.plan.title + '：' + r.plan.what : '', history: r ? history(state, r.n) : '', ...extra };
+  }
+
+  _prompt(stepId, vars, extraLines = null) {
+    const s = templates.step(this.template, stepId);
+    const parts = [templates.say(this.template, stepId, vars)];
+    if (extraLines) parts.push(templates.say(this.template, stepId, vars, { lines: extraLines }));
+    parts.push(RULES[s.mode] || '');
+    parts.push('最后只输出一个 JSON 对象，放在下面两行标记之间：\n' + MARKS[stepId][0] + '\n' + FORMATS[stepId] + '\n' + MARKS[stepId][1]);
+    return parts.filter(Boolean).join('\n\n');
+  }
+
+  async _ai(stepId, prompt, { cwd = null, signal }) {
+    const s = templates.step(this.template, stepId);
+    const { maker, checker } = this.who();
+    const provider = s.who === 'checker' ? checker : maker;
+    if (!provider) throw new ResearchError('还没有连上能用的 AI，请先在「AI 助手」里连接');
+    const mode = s.mode === 'write' ? 'write' : s.mode === 'look' ? 'review' : 'plan';
+    const output = await this.runAI(provider, prompt, { mode, cwd, signal });
+    return { output: typeof output === 'string' ? output : (output && output.output) || '', provider };
+  }
+
+  async _workspace(state) {
+    const ws = this.workspaceFor(state.request);
+    if (!ws.exists()) await ws.create(state.folder);
+    return ws;
+  }
+
+  async _roadmap(state, signal) {
+    const ws = await this._workspace(state);
+    const snap = await ws.snapshot(await ws.head());
+    try {
+      const prompt = this._prompt('roadmap', { goal: state.goal, stairs: state.stairs || '' });
+      const { output, provider } = await this._ai('roadmap', prompt, { cwd: snap, signal });
+      state.roadmap = { ...parseRoadmap(output), by: provider };
+      this._log(state, { who: provider, step: 'roadmap', text: '拟好了路线图' });
+    } finally { this.discard(snap); }
+  }
+
+  async _change(state, signal) {
+    const r = state.rounds[state.rounds.length - 1];
+    const ws = await this._workspace(state);
+    const step = templates.step(this.template, 'change');
+    const problems = r.problems.length ? '上一次发现了下面的问题，请先改好：\n' + r.problems.map(p => '- ' + p).join('\n') : '';
+    const prompt = this._prompt('change', this._vars(state, r, { problems }), r.n === 0 ? step.say_baseline : null);
+    const { output, provider } = await this._ai('change', prompt, { cwd: ws.files, signal });
+    const result = parseResult(output);
+    const commit = await ws.commit('第 ' + r.n + ' 轮：' + r.title);
+    r.change = { ...result, commit, by: provider };
+    r.problems = [];
+    r.step = 'review';
+    this._log(state, { who: provider, step: 'change', text: result.summary.slice(0, 200) });
+  }
+
+  async _review(state, signal) {
+    const r = state.rounds[state.rounds.length - 1];
+    const ws = await this._workspace(state);
+    const from = state.lastSent || ws.base().commit;
+    const changed = await ws.changesBetween(from, r.change.commit);
+    const snap = await ws.snapshot(r.change.commit);
+    try {
+      const prompt = this._prompt('review', this._vars(state, r, { summary: r.change.summary,
+        files: changed.files.map(f => '- ' + f.path + (f.status === 'D' ? '（删除）' : '')).join('\n') || '（没有改文件）' }));
+      const { output, provider } = await this._ai('review', prompt, { cwd: snap, signal });
+      const v = parseVerdict(output, MARKS.review);
+      r.review = { ...v, by: provider };
+      this._log(state, { who: provider, step: 'review', text: v.verdict === 'ok' ? '审过了' : '要改：' + v.problems.join('；').slice(0, 200) });
+      if (v.verdict === 'ok') { r.step = 'run'; return; }
+      r.returns += 1;
+      if (r.returns >= (this.loop.review_returns || 3)) throw new ResearchError('改动审了 ' + r.returns + ' 次还没通过：' + v.problems.join('；').slice(0, 300));
+      r.problems = v.problems;
+      r.step = 'change';
+    } finally { this.discard(snap); }
+  }
+
+  async _run(state, machine, signal) {
+    const r = state.rounds[state.rounds.length - 1];
+    if (!machine) throw new ResearchError('这一层的训练机不见了，请重新选一台');
+    if (!this.machines.claim(machine, state.request)) throw new ResearchError('「' + machine.name + '」正在跑别的训练，一台训练机同时只跑一个');
+    const ws = await this._workspace(state);
+    const onOutput = chunk => this.onEvent('research:output', { request: state.request, chunk });
+    try {
+      r.run = { startedAt: this.now(), machine: machine.name };
+      this.save(state);
+      const from = state.lastSent || ws.base().commit;
+      const changed = await ws.changesBetween(from, r.change.commit);
+      const files = [];
+      for (const f of changed.files.filter(x => x.status !== 'D' && x.path !== METRICS_FILE)) files.push({ path: f.path, data: await ws.blob(r.change.commit, f.path) });
+      await this.machines.send(machine, files, { workCopy: ws.files, signal });
+      r.run.sent = files.map(f => f.path);
+      state.lastSent = r.change.commit;
+      await this.machines.clearMetrics(machine, { workCopy: ws.files, signal });   // a stale file from the last round is never read as this one's
+      for (const [which, command] of [['训练', state.roadmap.train], ['评估', state.roadmap.eval]]) {
+        r.run.phase = which;
+        this.save(state);
+        const out = await this.machines.run(machine, command, { workCopy: ws.files, signal, onOutput });
+        if (out.code !== 0) {
+          r.run.endedAt = this.now();
+          r.run.ok = false;
+          r.run.tail = out.tail.slice(-2000);
+          if (r.fixes < (this.loop.crash_fixes || 1)) {
+            r.fixes += 1;
+            r.problems = [which + '跑崩了（退出码 ' + out.code + '），最后的输出是：\n' + out.tail.slice(-1500)];
+            r.step = 'change';
+            this._log(state, { who: 'machine', step: 'run', text: which + '跑崩了，交给 AI 改一次再试' });
+            return;
+          }
+          throw new ResearchError(which + '又跑崩了（退出码 ' + out.code + '）：' + out.tail.trim().split('\n').slice(-3).join(' ').slice(0, 300));
+        }
+      }
+      r.data = await this.machines.metrics(machine, { workCopy: ws.files, signal });
+      r.run.endedAt = this.now();
+      r.run.ok = true;
+      r.run.phase = null;
+      r.step = 'analyze';
+      this._log(state, { who: 'machine', step: 'run', text: '跑完了，取回了指标' });
+      if (machine.paid) this.remind('训练跑完了', '「' + machine.name + '」是租的训练机，不用的话记得关机，免得空转花钱。');
+    } finally { this.machines.release(machine, state.request); }
+  }
+
+  async _analyze(state, signal) {
+    const r = state.rounds[state.rounds.length - 1];
+    r.verdict = judge(state.roadmap.thresholds, r.data.metrics);
+    r.passed = r.verdict.every(t => t.pass);
+    const problems = r.critique && r.critique.verdict === 'changes' ? '上一版结论被挑出了这些毛病，请改正后重写：\n' + r.critique.problems.map(p => '- ' + p).join('\n') : '';
+    const prompt = this._prompt('analyze', this._vars(state, r, { summary: r.change ? r.change.summary : '', verdict: verdictLines(r.verdict),
+      curves: curveLines(r.data.curves), problems }));
+    const { output, provider } = await this._ai('analyze', prompt, { signal });
+    r.conclusion = { ...parseConclusion(output), by: provider };
+    r.step = 'critique';
+    this._log(state, { who: provider, step: 'analyze', text: r.conclusion.text.slice(0, 200) });
+  }
+
+  async _critique(state, signal) {
+    const r = state.rounds[state.rounds.length - 1];
+    const c = r.conclusion;
+    const prompt = this._prompt('critique', this._vars(state, r, { verdict: verdictLines(r.verdict), curves: curveLines(r.data.curves),
+      conclusion: c.text + '\n下一轮方案：\n' + c.options.map((o, i) => (i + 1) + '. ' + o.title + '：' + o.what + (i === c.recommended ? '（推荐）' : '')).join('\n') }));
+    const { output, provider } = await this._ai('critique', prompt, { signal });
+    const v = parseVerdict(output, MARKS.critique);
+    r.critique = { ...v, by: provider };
+    this._log(state, { who: provider, step: 'critique', text: v.verdict === 'ok' ? '没挑出硬伤' : '挑出：' + v.problems.join('；').slice(0, 200) });
+    if (v.verdict === 'changes' && r.critiques < (this.loop.critique_returns || 2)) {
+      r.critiques += 1;
+      r.step = 'analyze';
+      return;
+    }
+    r.flaws = v.problems;
+    r.step = 'decided';
+    r.endedAt = this.now();
+    await this.notes(state.request, r, state).catch(() => {});
+  }
+
+  async _finish(state, why) {
+    state.status = 'done';
+    state.ask = null;
+    state.doneAt = this.now();
+    state.handoff = handoff(state);
+    this._log(state, { who: 'app', text: '这一层做完了：' + why });
+    this.save(state);
+    await this.finished(state.request, state.handoff, handoffText(state.handoff)).catch(() => {});
+    this.onEvent('research:done', { request: state.request });
+  }
+}
+
+module.exports = { Research, ResearchError, nextAction, judge, best, score, handoff, handoffText, parseRoadmap, parseConclusion, parseVerdict,
+  verdictLines, curveLines, thresholdLines, MARKS, STEP_WORDS };
