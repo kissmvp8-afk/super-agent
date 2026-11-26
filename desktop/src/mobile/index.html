@@ -23,18 +23,38 @@
     <p class="hint">手机和电脑要连同一个 Wi‑Fi。</p>
   </main>
 
-  <!-- every project on the computer: the first page, like the project list in the Claude app -->
-  <main id="projects" class="view home" hidden>
+  <!-- the first page (2026-11-26, the user asked for the Claude app's home): nothing but a sentence and the box. The projects are in
+       the drawer (the round button at the top left); what waits for you shows as one quiet line under the sentence. -->
+  <main id="start" class="view start" hidden>
+    <header class="sbar">
+      <button id="menu" class="round" type="button" aria-label="所有项目" aria-controls="drawer" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h11M4 17h7"/></svg></button>
+      <div class="link" id="link-s"><i></i><span>正在连接电脑…</span></div>
+      <button id="new-chat" class="round" type="button" aria-label="新的对话" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+      <span id="new-ghost" class="round ghost" aria-hidden="true"></span>
+    </header>
+    <section class="hero">
+      <svg class="smark" viewBox="0 0 512 512" aria-hidden="true"><path d="M128 300c48-56 96-56 128 0s80 56 128 0"/><path class="far" d="M128 216c48-56 96-56 128 0s80 56 128 0"/></svg>
+      <button id="quote" class="quote" type="button" aria-label="换一句"><span class="q"></span><span class="by"></span></button>
+      <button id="nudge" class="nudge-line" type="button" hidden></button>
+    </section>
+    <!-- the project assistant: ask how any project stands; each answer carries the way to the project or request it is about -->
+    <section id="chat" class="stream achat" aria-label="项目助手" aria-live="polite"></section>
+  </main>
+
+  <!-- every project on the computer, in a drawer from the left (like the Claude app's) -->
+  <div id="dveil" class="veil dveil" hidden></div>
+  <aside id="drawer" class="drawer" aria-label="项目" hidden>
     <header class="top">
       <div>
         <div class="project">项目</div>
         <div class="link" id="link-p"><i></i><span>正在连接电脑…</span></div>
       </div>
     </header>
+    <div id="now" class="now" hidden></div>
     <section id="project-list" class="list" aria-label="项目"></section>
     <button id="notify" class="card nudge" type="button" hidden></button>
     <p id="projects-empty" class="empty" hidden>还没有项目。先在电脑上的 Super Agent 里选一个项目文件夹。</p>
-  </main>
+  </aside>
 
   <!-- one project: one conversation that keeps everything together, like a project in the Claude app (the user asked for its
        structure, 2026-11-24): what you asked for, each with a card for its own thread (tap it: the request's page). The round

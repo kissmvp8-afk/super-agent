@@ -1,49 +1,8 @@
 /* ===================================================================================================================
-   For people who are new (2026-11-24): the first-use guide on the welcome page, the "帮我解决" card when something goes wrong, and
+   For people who are new (2026-11-24): the "帮我解决" card when something goes wrong, and
    the summary after the work is put into the project. Loaded after water.css; only tokens from tokens.css. Quiet like the rest:
    things settle in, nothing flashes.
    =================================================================================================================== */
-
-/* ---- the guide: three steps, the current one lifted a little ---- */
-.welcome.guide { max-width: 600px; width: 100%; text-align: left; padding: var(--sp-5) var(--sp-4); }
-.welcome.guide h1, .welcome.guide > p { text-align: center; }
-.welcome.guide > p { margin-bottom: var(--sp-5); }
-.guide-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-3); }
-.guide-step { display: grid; grid-template-columns: 32px 1fr auto; align-items: center; column-gap: var(--sp-4); row-gap: var(--sp-3);
-  padding: 14px 18px; border-radius: var(--r-l); border: 1px solid var(--line); background: var(--glass);
-  transition: background-color var(--motion-slow) var(--ease), border-color var(--motion-slow) var(--ease), box-shadow var(--motion-slow) var(--ease),
-    opacity var(--motion-slow) var(--ease);
-  animation: rise var(--motion-slow) var(--ease) both; }
-.guide-step:nth-child(2) { animation-delay: .06s; } .guide-step:nth-child(3) { animation-delay: .12s; }
-.guide-step:not(.now):not(.done) { opacity: .72; }
-.guide-step.now { background: var(--glass-strong); border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); box-shadow: var(--shadow-2); opacity: 1; }
-.guide-mark { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; font-size: var(--fs-s); font-weight: 600;
-  color: var(--muted); border: 1.5px solid var(--line); background: var(--panel);
-  transition: background-color var(--motion-base) var(--ease), border-color var(--motion-base) var(--ease), color var(--motion-base); }
-.guide-step.now .guide-mark { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); }
-.guide-step.done .guide-mark { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, var(--line)); background: var(--done-bg); }
-.guide-step.done .guide-num { font-size: 0; }
-.guide-step.done .guide-num::before { content: '✓'; font-size: var(--fs-m); }
-.guide-title { font-size: var(--fs-m); font-weight: 600; color: var(--text); }
-.guide-sub { margin-top: 2px; font-size: var(--fs-s); line-height: 1.6; color: var(--muted); }
-.guide-step.done .guide-sub { color: var(--ok); }
-.guide-step > button { white-space: nowrap; }
-.guide-form { grid-column: 2 / -1; display: flex; flex-direction: column; gap: var(--sp-2); animation: surface var(--motion-slow) var(--ease) both; }
-.guide-form[hidden] { display: none; }
-.guide-form textarea { width: 100%; box-sizing: border-box; resize: none; font: inherit; font-size: var(--fs-m); line-height: 1.7; color: var(--text);
-  padding: 10px 14px; border-radius: var(--r-m); border: 1px solid var(--line); background: var(--panel);
-  transition: border-color var(--motion-base) var(--ease), box-shadow var(--motion-base) var(--ease); }
-.guide-form textarea:focus { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
-.guide-form textarea::placeholder { color: var(--off); }
-.guide-examples { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
-.guide-example { border: 1px dashed color-mix(in srgb, var(--accent) 30%, var(--line)); background: transparent; color: var(--ink-soft);
-  border-radius: var(--r-pill); padding: 3px 12px; font-size: var(--fs-xs); }
-.guide-example:hover { color: var(--accent); border-style: solid; background: color-mix(in srgb, var(--accent) 6%, transparent); }
-.guide-send-row { display: flex; align-items: center; gap: var(--sp-3); }
-.guide-send-row .primary { margin-left: auto; border-radius: var(--r-pill); padding: 8px 22px; }
-.welcome.guide .guide-skip { display: block; margin: var(--sp-4) auto 0; font-size: var(--fs-s); color: var(--muted); }
-.welcome.guide .guide-skip[hidden] { display: none; }
-.welcome.guide .guide-skip:hover { color: var(--accent); }
 
 /* ---- "帮我解决": one sentence, one button, what the button will do; the original words folded away ---- */
 #outline-error:empty { display: none; }

@@ -85,6 +85,11 @@ const CLAUDE_SUGGESTIONS = { suggestions: [
   { about: '模块 1：记一笔账', problem: '金额填错了没有提示', suggestion: '金额不是数字时提示一下' },
   { about: '整体', problem: '没说数据存在哪里', suggestion: '写明只存在这台电脑上' }] };
 
+// The first page's idea assistant: an idea becomes a seed; a change for a project points to it.
+const IDEA_SEED = { reply: '明白了。我把它理成一个雏形，你看看方向对不对：', seed: { name: '吃药打卡', who: '老人每天拍药盒；子女收提醒',
+  core: '到点没拍照，30 分钟后发微信给子女', skip: '识别药名、多位老人', size: '小项目，一个手机网页加一个提醒' }, project: null };
+const IDEA_FOR_PROJECT = { reply: '这是给「记账小工具」加的吧？点一下，我交给它的总管。', seed: null, project: '记账小工具' };
+
 function marked(start, value, end) {
   return `echo '${start}'\ncat <<'JSON'\n${JSON.stringify(value)}\nJSON\necho '${end}'`;
 }
@@ -117,7 +122,7 @@ function fakeCli(bin, name, version, log, work) {
         msgs=', "messages": [{"to": "ledger-entry", "text": "我要按用途分组算总数，请在 saveEntry 里把用途去掉首尾空格再存"}]'; fi
       printf '<<<RESULT_JSON\n{"summary": "做好了这个模块", "how_to_try": "打开页面看看", "parts": [{"name": "Module%sView 组件", "what": "演示用的组成部分", "file": "%s/index.txt", "start": 1, "end": 1}]%s}\nRESULT_JSON>>>\n' "$n" "$d" "$msgs" ;;
     *) if [ -f '${work}/fail-plan' ]; then echo "API Error: 429 rate limit reached for requests" >&2; exit 1; fi
-       case "$input" in *「页面」这部分的负责人*) ${marked('<<<OUTLINE_JSON', REFINED['页面'], 'OUTLINE_JSON>>>')} ;; *「导出」这部分的负责人*) ${marked('<<<OUTLINE_JSON', REFINED['导出'], 'OUTLINE_JSON>>>')} ;; *认真的审查员*) ${marked('<<<SUGGESTIONS_JSON', CLAUDE_SUGGESTIONS, 'SUGGESTIONS_JSON>>>')} ;; *整理助手*) ${marked('<<<TEAM_JSON', TEAM, 'TEAM_JSON>>>')} ;; *做了修改*) ${marked('<<<OUTLINE_JSON', REVISED, 'OUTLINE_JSON>>>')} ;; *) ${marked('<<<OUTLINE_JSON', DRAFT, 'OUTLINE_JSON>>>')} ;; esac ;;
+       case "$input" in *灵感助手*) case "$input" in *吃药*) ${marked('<<<IDEA_JSON', IDEA_SEED, 'IDEA_JSON>>>')} ;; *) ${marked('<<<IDEA_JSON', IDEA_FOR_PROJECT, 'IDEA_JSON>>>')} ;; esac ;; *「页面」这部分的负责人*) ${marked('<<<OUTLINE_JSON', REFINED['页面'], 'OUTLINE_JSON>>>')} ;; *「导出」这部分的负责人*) ${marked('<<<OUTLINE_JSON', REFINED['导出'], 'OUTLINE_JSON>>>')} ;; *认真的审查员*) ${marked('<<<SUGGESTIONS_JSON', CLAUDE_SUGGESTIONS, 'SUGGESTIONS_JSON>>>')} ;; *整理助手*) ${marked('<<<TEAM_JSON', TEAM, 'TEAM_JSON>>>')} ;; *做了修改*) ${marked('<<<OUTLINE_JSON', REVISED, 'OUTLINE_JSON>>>')} ;; *) ${marked('<<<OUTLINE_JSON', DRAFT, 'OUTLINE_JSON>>>')} ;; esac ;;
   esac
   exit 0 ;; esac`
     : `if [ "$1" = "exec" ]; then ${argv}; input=$(cat); { echo "codex cwd:$(pwd) files:$(ls | tr '\n' ',')"; printf '%s\n' "$input"; } >> '${log}'
@@ -125,6 +130,7 @@ function fakeCli(bin, name, version, log, work) {
     d=$(printf '%s\n' "$input" | sed -n 's/^这个模块的文件夹：\\(modules\\/[a-z0-9-]*\\)\\/$/\\1/p'); mkdir -p "$d"; echo "测试" >> "$d/index.txt"
     printf '<<<RESULT_JSON\n{"summary": "补好了测试", "how_to_try": "运行测试", "parts": []}\nRESULT_JSON>>>\n'; exit 0 ;; esac
   case "$input" in
+    *灵感助手*) case "$input" in *吃药*) ${marked('<<<IDEA_JSON', IDEA_SEED, 'IDEA_JSON>>>')} ;; *) ${marked('<<<IDEA_JSON', IDEA_FOR_PROJECT, 'IDEA_JSON>>>')} ;; esac ;;
     *负责“脱敏”*) printf '<<<REDACT_JSON\n{"replacements": [{"file": "modules/ledger-entry/index.txt", "find": "做好了", "replace": "完成了", "why": "演示：AI 找出的业务用语"}]}\nREDACT_JSON>>>\n' ;;
     *代码检查员*) count=$(printf '%s\n' "$input" | grep -c '（检查方式：')
       n=$(printf '%s\n' "$input" | sed -n 's/^这次只做模块 \\([0-9]*\\)：.*/\\1/p')
@@ -255,36 +261,38 @@ read answer
       .map(a => a.finished.catch(() => {}))));
     const shot = async name => { await settled(); await notClipped(name); if (shots) { await page.waitForTimeout(700); await page.screenshot({ path: path.join(shots, name) }); } };   // let the motion settle first
 
-    // 1. First start: a guide of three steps (connect an AI, choose a folder, say what you want); the first one not done is lifted.
-    await page.getByText('你好，想做点什么？').waitFor();
-    await page.locator('#guide-ai.now').waitFor();
-    assert.equal(await page.locator('#guide-form').isVisible(), false, 'the request box comes once there is a folder');
-    assert.equal(await page.locator('#guide-skip').isVisible(), false);
+    // The app's own things (AI 助手 …) are at the foot of the left panel; in a narrow window the panel comes when asked.
+    const fromSide = async target => { if (!(await target.isVisible())) await page.locator('#left-toggle').click(); await target.click(); };
+
+    // 1. First start: the first page, a conversation with the project assistant; with no AI yet, one line says to connect one.
+    await page.getByText('有什么新想法？').waitFor();
+    await page.locator('#home-nudge', { hasText: '先连上一个 AI' }).waitFor();
+    assert.equal(await page.locator('#hands-wrap').isVisible(), false, 'nothing of a project on the first page');
+    assert.equal(await page.locator('#page-title').textContent(), '首页');
     await shot('1-welcome.png');
 
-    // 2. The folder dialog is the operating system's; the test answers it.
+    // 2. An existing folder made a project with ＋ in the left panel (the folder dialog is the operating system's; the test answers it).
     await app.evaluate(({ dialog }, folder) => {
       dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] });
     }, project);
-    await page.getByRole('button', { name: '选择文件夹' }).click();
-    await page.getByRole('button', { name: '项目：记账小工具' }).waitFor();
-    await page.locator('#guide-folder.done').getByText('已选好：记账小工具').waitFor();
-    await page.locator('#guide-form').waitFor();
-    // An example fills the box with one click.
-    await page.locator('.guide-example').first().click();
-    assert.equal(await page.locator('#guide-input').inputValue(), '记录每天花销，能按月看总数');
-    await shot('1b-guide-ask.png');
+    if (!(await page.locator('#projects-choose').isVisible())) await page.locator('#left-toggle').click();
+    await page.locator('#projects-choose').click();
+    await page.locator('#page-title', { hasText: '记账小工具' }).waitFor();
+    await page.locator('#home').waitFor({ state: 'hidden' });
+    assert.equal(await page.locator('#nav-home').getAttribute('aria-current'), null);
 
-    // 3. A request in plain words (sent from the guide, which then ends) is recorded, and only recorded: no AI is connected yet.
+    // 3. A request in plain words is recorded, and only recorded: no AI is connected yet.
     const words = '做一个记录每天花销的小工具，能按月份看总数。';
-    await page.locator('#guide-input').fill(words);
-    await page.locator('#guide-send').click();
+    await page.locator('#input').fill(words);
+    await page.locator('#send').click();
     await page.locator('.message .text', { hasText: words }).waitFor();
     await page.getByText('还没有连接 AI 助手。').waitFor();
     await page.getByText('每条需求先规划：你确认大纲、同意开工后，AI 才会动手；随时可以停下。').waitFor();
-    await page.locator('#welcome').waitFor({ state: 'hidden' });
     assert.equal(await page.locator('.message .state').first().textContent(), '已记下');
+    // The team is one line until it is opened.
+    await page.locator('#team-card.folded .note', { hasText: '用内置的规划、写代码和检查' }).waitFor();
     await shot('2-request.png');
+    await page.locator('#team-card').getByRole('button', { name: '看看' }).click();
     // No roles yet: the team card says what happens anyway and offers a few common roles to start from.
     const emptyTeam = page.locator('#team-card');
     await emptyTeam.getByText('还没有自己的角色：用内置的规划、写代码和检查，规划时 AI 会按需求自己加角色').waitFor();
@@ -297,7 +305,7 @@ read answer
     await emptyTeam.getByRole('button', { name: '收起' }).click();
 
     // 4. ① Which AI services the user has: Claude, DeepSeek and Antigravity.
-    await page.getByRole('button', { name: /AI 助手/ }).click();
+    await fromSide(page.locator('#helpers-button'));
     await page.getByText('① 你有哪些 AI？').waitFor();
     for (const id of ['claude', 'codex', 'deepseek', 'antigravity']) await page.locator(`.choice[data-id="${id}"] input`).check();
     await page.getByRole('button', { name: '好了' }).click();
@@ -338,7 +346,7 @@ read answer
     assert.equal(await page.locator('.custom-role[data-role="' + FRONT_ID + '"] .pill.role-step').textContent(), '写代码');   // opened
     await page.evaluate(role => window.superAgent.saveRole(role, null), ARCHITECT);
     await page.locator('#helpers-close').click();   // reopening the drawer shows the role saved through the call
-    await page.locator('#helpers-button').click();
+    await fromSide(page.locator('#helpers-button'));
     await station('plan').locator('.role-chip', { hasText: '架构师' }).locator('.chip-mark', { hasText: '在用' }).waitFor();
     await page.locator('#custom-roles-step').scrollIntoViewIfNeeded();
     await shot('3c-roles.png');
@@ -354,7 +362,7 @@ read answer
     await page.locator('.xterm-rows', { hasText: '登录成功' }).waitFor();
     await page.getByRole('button', { name: '我已登录好了' }).click();
     await row('claude').locator('.pill', { hasText: '已连接' }).waitFor();
-    await page.locator('#helpers-dots .dot-on').first().waitFor();
+    await page.locator('#helpers-dots .dot-on').first().waitFor({ state: 'attached' });   // the dots sit in the left panel's foot
 
     // DeepSeek's key: kept only with a real system keychain. Without one (Linux under xvfb has none), saving is refused.
     const keychain = (await page.evaluate(() => window.superAgent.state())).keychain;
@@ -438,10 +446,10 @@ read answer
     await teamCard.locator('.office-pop', { hasText: '负责：做页面：无障碍、配色统一' }).waitFor();
     await teamCard.locator('.office-legend', { hasText: '① Claude 写整份大纲（前端、后端都在里面）' }).waitFor();
     await shot('2b-team-card.png');
-    await teamCard.getByRole('button', { name: '收起' }).click();   // folds to one line (remembered)
-    await teamCard.getByRole('button', { name: '展开' }).waitFor();
+    await teamCard.getByRole('button', { name: '收拢' }).click();   // folds to one line (remembered)
+    await teamCard.getByRole('button', { name: '看看' }).waitFor();
     assert.equal(await teamCard.locator('.office').count(), 0);
-    await teamCard.getByRole('button', { name: '展开' }).click();
+    await teamCard.getByRole('button', { name: '看看' }).click();
     await page.locator('.message .plan button', { hasText: '开始规划' }).click();   // one click: the outline page opens and planning starts
     await page.locator('.board-node[data-index="0"]', { hasText: '记一笔账' }).waitFor();
     await page.getByText('大纲 · 第 1 版 · 由 Claude 整理').waitFor();
@@ -877,23 +885,20 @@ read answer
     await page.locator('#memory-line .memory-chip', { hasText: '蓝色系' }).waitFor();
     await page.locator('#memory-line .memory-chip', { hasText: '手机上也要好用' }).waitFor();
     await shot('9d-memory.png');
-    // The left panel folds away and comes back.
+    // The left panel only finds the way: 首页, each project in one line (a dot for how it stands), the app's own things at its foot.
     if (width >= 1000) {
-      await page.getByRole('button', { name: '项目：记账小工具' }).click();
+      await page.locator('#left-close').click();
       await page.locator('#side-left').waitFor({ state: 'hidden' });   // it folds away first
     } else assert.equal(await page.locator('#side-left').isVisible(), false, 'a narrow window keeps the page: the panel comes when asked');
-    await page.getByRole('button', { name: '项目：记账小工具' }).click();
-    const group = page.locator('.project-group', { hasText: '项目「记账小工具」' });
-    await group.getByText('当前项目').waitFor();
-    const finishedItem = group.locator('.project-item.done').first();
-    await finishedItem.getByText('✓ 已完成，已放进项目文件夹').waitFor();
-    await finishedItem.getByText(/^(\d+) \/ \1 个模块/).waitFor();
-    assert.equal(await finishedItem.evaluate(e => getComputedStyle(e).borderLeftWidth), '4px');
-    const todoItem = group.locator('.project-item.todo', { hasText: later });
-    await todoItem.getByText(/^未完成/).waitFor();
-    await group.getByText('1 条未完成，1 条已完成').waitFor();
-    const colors = await page.evaluate(() => [...document.querySelectorAll('.project-item')].map(e => getComputedStyle(e).backgroundColor));
-    assert.equal(new Set(colors).size, 2, 'unfinished and finished look different');
+    await page.locator('#left-toggle').click();
+    const projectRow = page.locator('.project-row.on', { hasText: '记账小工具' });
+    await projectRow.locator('.project-dot').waitFor();
+    assert.equal(await projectRow.locator('.project-open').getAttribute('aria-current'), 'page');
+    for (const name of [/AI 助手/, '用手机连接', '授权记录']) await page.locator('#side-left .side-foot').getByRole('button', { name }).waitFor();
+    if (width < 1000) await page.keyboard.press('Escape');
+    // What was made, from its request in the conversation: the project folder and the work copy.
+    const finishedItem = page.locator('.message', { hasText: words });
+    await finishedItem.locator('.plan button', { hasText: '已完成，已放进项目 ✓' }).waitFor();
     // Workbench UX: with only a few projects the panel has no search box; the quick switcher opens from the keyboard (Ctrl/Cmd+K)
     assert.equal(await page.locator('#projects-search').isVisible(), false, 'no search box for a few projects');
     assert.equal(await page.locator('#palette-button, #theme-button, #projects-filters').count(), 0, 'no extra buttons');
@@ -918,6 +923,29 @@ read answer
     assert.equal(await page.locator('#autopilot-button').getAttribute('aria-pressed'), 'false');
     assert.equal((await page.evaluate(() => window.superAgent.state())).handsOff, 'watch');
     await shot('9b-finished-projects.png');
+    // The first page: a question about everything is answered at once from every project; a change meant for a project points there.
+    if (!(await page.locator('#nav-home').isVisible())) await page.locator('#left-toggle').click();
+    await page.locator('#nav-home').click();
+    await page.locator('#home').waitFor();
+    assert.equal(await page.locator('#page-title').textContent(), '首页');
+    assert.equal(await page.locator('#hands-wrap').isVisible(), false);
+    await page.locator('#home .assistant-hint', { hasText: '有什么要我看的？' }).click();
+    await page.locator('#assistant-thread .assistant-turn.ai', { hasText: /\d+ 个项目，\d+ 条需求里做完了 \d+ 条/ }).waitFor();
+    assert.equal(await page.locator('#assistant-hints').isVisible(), false, 'the examples go once you have asked');
+    assert.equal(await page.locator('#home-hero').isVisible(), false, 'the conversation takes the page');
+    await page.locator('#assistant-input').fill('加一个深色模式');
+    await page.locator('#assistant-input').press('Enter');
+    const where = page.locator('#assistant-thread .assistant-turn.ai', { hasText: '这是给「记账小工具」加的吧？' });
+    await where.locator('.assistant-picks .chip', { hasText: '记账小工具' }).waitFor();
+    // Gemini is not connected here, and Claude's quota is nearly used up: ChatGPT stands in
+    await where.locator('.assistant-from', { hasText: '项目助手 · ChatGPT' }).waitFor();
+    await shot('9e-assistant.png');
+    await page.locator('#assistant-clear').click();
+    await page.locator('#assistant-hints').waitFor();
+    await page.locator('#home-hero').waitFor();
+    if (!(await page.locator('.project-row', { hasText: '记账小工具' }).isVisible())) await page.locator('#left-toggle').click();
+    await page.locator('.project-row', { hasText: '记账小工具' }).locator('.project-open').click();
+    await page.locator('#page-title', { hasText: '记账小工具' }).waitFor();
     await finishedItem.getByRole('button', { name: '打开项目文件夹' }).click();
     await finishedItem.getByRole('button', { name: '打开做好的文件（工作副本）' }).click();
     let opened = [];
@@ -928,7 +956,7 @@ read answer
     assert.equal(opened.length, 2);
     assert.equal(opened[0], project);
     assert.match(opened[1], /[\\/]work[\\/][0-9a-f]{24}[\\/]files$/);
-    await finishedItem.getByRole('button', { name: '查看详情' }).click();
+    await finishedItem.locator('.plan button', { hasText: '已完成，已放进项目 ✓' }).click();
     await page.getByText(/全部完成，已经放进你的项目文件夹（5 个文件）/).waitFor();
     await page.getByRole('button', { name: '← 返回对话' }).click();
     await page.locator('.message .plan button', { hasText: '已完成，已放进项目 ✓' }).waitFor();
@@ -948,7 +976,7 @@ read answer
     await page.getByRole('button', { name: '← 返回对话' }).click();
 
     // 9. Usage: the drawer says how much the app used each AI; "查看额度" opens Claude's own program where it shows the quota.
-    await page.getByRole('button', { name: /AI 助手/ }).click();
+    await fromSide(page.locator('#helpers-button'));
     // Each card: its figure in the frame, one line of buttons (never squeezed into a column), the rest folded into 「详情」.
     const cards = await page.evaluate(() => [...document.querySelectorAll('#helper-list .helper')].map(li => ({
       face: getComputedStyle(li.querySelector(':scope > .helper-face') || li).position,
@@ -1035,7 +1063,7 @@ read answer
     assert.equal((await app.evaluate(() => globalThis.__asked)).pop(), '把角色「前端设计师」提交到公共库？');
     await page.getByRole('button', { name: '关闭', exact: true }).click();
     // The main conversation's team card shows the split role on each of its jobs, with its own AI.
-    if (await teamCard.getByRole('button', { name: '展开' }).count()) await teamCard.getByRole('button', { name: '展开' }).click();
+    if (await teamCard.getByRole('button', { name: '看看' }).count()) await teamCard.getByRole('button', { name: '看看' }).click();
     const split = teamCard.locator('.office-fig', { hasText: '前端规划师' });
     assert.equal(await split.count(), 3, 'at the planning table, in 检查代码 and in 再查一遍');
     await teamCard.locator('.office-room[data-step="review"] .office-fig', { hasText: '前端规划师' }).click();
@@ -1044,7 +1072,7 @@ read answer
     await teamCard.locator('.office-pop', { hasText: '负责：检查接口' }).getByText('由谁来做：ChatGPT 担任').waitFor();
     await teamCard.locator('.team-gap', { hasText: '「前端规划师」“审核前端”指定了 Antigravity' }).waitFor();
     await shot('2c-team-card-split.png');
-    await teamCard.getByRole('button', { name: '收起' }).click();
+    await teamCard.getByRole('button', { name: '收拢' }).click();
 
     // The rings under the message box: Claude's tightest window (this week, 8% left), the details on hover; a click opens the drawer.
     const ring = page.locator('#quota-rings .ring[data-id="claude"]');
@@ -1072,9 +1100,9 @@ read answer
     assert.equal(locked.process, 'undefined');
     assert.ok(locked.opened);
     assert.deepEqual(locked.api, [
-      'addAttachments', 'adoptRole', 'applyWork', 'approveOutline', 'arenaAdopt', 'arenaStart', 'autoStartOutline', 'cancelPlanner', 'cancelUpdate', 'checkQuota',
+      'addAttachments', 'adoptRole', 'applyWork', 'approveOutline', 'arenaAdopt', 'arenaStart', 'askAssistant', 'autoStartOutline', 'cancelPlanner', 'cancelUpdate', 'checkQuota',
       'chooseProject', 'chooseProviders', 'clearUpdates', 'closeTerminal', 'continueWork', 'decide', 'decideAll', 'detectProviders', 'dismissHabit',
-      'editOutline', 'exportRole', 'fastStart', 'forgetGotcha', 'forgetPreference', 'importTeam', 'input', 'keepRule', 'launchFinished',
+      'editOutline', 'exportRole', 'fastStart', 'forgetGotcha', 'forgetPreference', 'foundProject', 'importTeam', 'input', 'keepRule', 'launchFinished',
       'launchSuggestions', 'liftThrottle', 'listAttachments', 'listFinished', 'listProjects', 'listRequests', 'listUpdates', 'liveQuota',
       'onArenaChanged', 'onCoordinatorChanged', 'onLaunchChanged', 'onNotifyOpen', 'onPermitsChanged', 'onPhoneChanged', 'onPhoneRemote',
       'onPlannerProgress', 'onPreviewChanged', 'onTerminalData', 'onTerminalExit', 'onTerminalProgress', 'onUpdates', 'onWorkClosing', 'onWorkEvent',
@@ -1137,6 +1165,27 @@ read answer
     await page.locator('#project-hub .hub-meter', { hasText: /200 行/ }).waitFor();
     await shot('12-project-coordinator.png');
     await page.locator('#project-hub').getByRole('button', { name: '收起' }).click();
+    // An idea talked into a seed on the first page, then made a project: a new folder under 文稿/Super Agent 项目, opened, with
+    // the seed as its first request, and its planning starts there.
+    if (!(await page.locator('#nav-home').isVisible())) await page.locator('#left-toggle').click();
+    await page.locator('#nav-home').click();
+    await page.locator('#home .assistant-hint', { hasText: '我有个点子' }).click();
+    assert.equal(await page.locator('#assistant-input').inputValue(), '我有个点子：');
+    await page.locator('#assistant-input').fill('我有个点子：让我家老人每天拍一张药盒照片，忘了吃药能提醒子女');
+    await page.locator('#assistant-input').press('Enter');
+    const seed = page.locator('#assistant-thread .seed-card');
+    await seed.locator('.seed-name', { hasText: '吃药打卡' }).waitFor();
+    await seed.locator('dd', { hasText: '到点没拍照，30 分钟后发微信给子女' }).waitFor();
+    await shot('9f-seed.png');
+    await seed.getByRole('button', { name: '建成项目' }).click();
+    await page.locator('#page-title', { hasText: '吃药打卡' }).waitFor();
+    await page.locator('#outline').waitFor();
+    await page.locator('#outline-request', { hasText: '吃药打卡：到点没拍照，30 分钟后发微信给子女。' }).waitFor();
+    const founded = (await page.evaluate(() => window.superAgent.state())).project.folder;
+    assert.match(founded, /[\\/]Super Agent 项目[\\/]吃药打卡$/);
+    assert.ok(fs.statSync(founded).isDirectory());
+    await page.locator('.project-row.on', { hasText: '吃药打卡' }).waitFor({ state: 'attached' });
+    await settled();
     // No call returns a key: the full state the page can see carries none.
     assert.ok(!JSON.stringify(await page.evaluate(() => window.superAgent.state())).includes('sk-e2e'));
     await page.evaluate(() => { location.href = 'https://example.com'; });
@@ -1171,9 +1220,10 @@ print(json.dumps([d.execute("SELECT count(*) FROM outline_versions").fetchone()[
   const rows = execFileSync('python3', ['-c', `import sqlite3,sys,json; d=sqlite3.connect(sys.argv[1]);
 print(json.dumps(d.execute("SELECT state,count(*) FROM command_intents GROUP BY state").fetchall()))`,
     path.join(data, 'command-inbox.sqlite')]).toString();
-  assert.deepEqual(JSON.parse(rows), [['pending', 5]]);   // the original two, two coordinator suggestions, and the status-filter feature
+  assert.deepEqual(JSON.parse(rows), [['pending', 6]]);   // the original two, two coordinator suggestions, the status-filter feature, the seed
   const settings = JSON.parse(fs.readFileSync(path.join(userData, 'settings.json'), 'utf8'));
-  assert.equal(settings.project, project);
+  assert.match(settings.project, /[\\/]Super Agent 项目[\\/]吃药打卡$/);   // the project made from the seed is open
+  assert.ok(settings.projects.includes(project));
   assert.deepEqual(settings.connected, { claude: true, codex: true });
   assert.deepEqual(settings.available, ['claude', 'codex', 'antigravity', 'deepseek']);
   assert.deepEqual(settings.roles, { plan: 'claude', write: 'antigravity', review: 'codex', ui: 'antigravity' });   // Gemini 4 Neon writes by default

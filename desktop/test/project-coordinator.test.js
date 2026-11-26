@@ -180,6 +180,23 @@ test('coordinator.shouldNotify respects focus and calm notifyMode, and pickCoord
   assert.equal(hardJob.model, 'deepseek/deepseek-v4-pro');
 });
 
+test('the coordinator defaults to Gemini 4 Hydrogen High, keeps a chosen AI, and stands in with a reason when Gemini cannot', () => {
+  const avail = [
+    { id: 'claude', models: [{ model: 'sonnet' }, { model: 'opus' }] },
+    { id: 'antigravity', models: [{ model: 'gemini-4-neon-high' }] },
+  ];
+  const job = coordinator.pickCoordinatorJob(avail, null, 'claude');
+  assert.deepEqual([job.provider, job.model, job.switched], ['antigravity', 'gemini-4-hydrogen-high', undefined]);
+  const chosen = coordinator.pickCoordinatorJob(avail, { provider: 'claude', model: null, level: 'fast' }, 'claude');
+  assert.equal(chosen.provider, 'claude');
+  const held = coordinator.pickCoordinatorJob(avail, null, 'claude', { held: ['antigravity'] });
+  assert.equal(held.provider, 'claude');
+  assert.match(held.switched, /额度/);
+  const missing = coordinator.pickCoordinatorJob([avail[0]], null, 'claude');
+  assert.equal(missing.provider, 'claude');
+  assert.match(missing.switched, /没连上/);
+});
+
 test('the project list summary supplies progress and prioritizes modules needing attention even while others run', () => {
   const work = { done: 1, total: 3, applied: false, finished: false };
   const requests = [

@@ -160,16 +160,49 @@ async function main() {
       const snap = async (name, target = page) => { if (shots) { await target.waitForTimeout(650); await target.screenshot({ path: path.join(shots, scheme + '-' + name + '.png') }); } };
 
       await page.goto(link.pairing().url);
-      await page.locator('#projects').waitFor();   // first every project on the computer, like the Claude app's project list
+      // the first page: a sentence, one quiet line for what waits, and the box (the project assistant); the projects are in a drawer
+      await page.locator('#start:not([hidden]) .quote .q').waitFor();
       assert.ok(!page.url().includes('pair='), 'the one-time code leaves the address bar');
+      await page.locator('#link-s.on').waitFor();
+      await page.locator('#nudge:not([hidden])', { hasText: /有 \d+ 件事等你看一眼/ }).waitFor();
+      await snap('0-start');
+      if (scheme === 'light') {
+        const before = await page.locator('#quote .q').textContent();
+        await page.click('#quote');   // tap it: the next one
+        await page.waitForFunction(b => document.querySelector('#quote .q').textContent !== b, before);
+        // the assistant: a question about everything is answered at once, each thing with the way to it
+        await page.fill('#ask', '有什么要我看的？');
+        await page.click('#send');
+        await page.locator('#chat .golink', { hasText: '记账小工具' }).waitFor();
+        assert.match(await page.locator('#chat .ai').last().textContent(), /2 个项目.*件事等你看一眼/);
+        // a word naming a project goes to that project's coordinator
+        await page.fill('#ask', '番茄钟怎么样了？');
+        await page.click('#send');
+        await page.locator('#chat .from', { hasText: '「番茄钟」的总管' }).waitFor();
+        // something to do, with no project named: which project?
+        await page.fill('#ask', '做一个记录喝水的小程序');
+        await page.click('#send');
+        await page.locator('#chat .pick', { hasText: '番茄钟' }).click();
+        await page.locator('#chat .golink', { hasText: '记录喝水' }).waitFor();
+        assert.deepEqual(app.log.at(-1), ['submit', '做一个记录喝水的小程序']);
+        await snap('0b-assistant');
+        await page.click('#new-chat');
+        await page.locator('#start:not(.chatting) .quote').waitFor();
+      }
+      await page.click('#menu');
+      await page.locator('#drawer:not([hidden])').waitFor();
       await page.locator('#link-p.on').waitFor();
       await page.locator('#project-list .card', { hasText: '番茄钟' }).waitFor();
       assert.match(await page.locator('#project-list .card').first().textContent(), /记账小工具电脑上打开的/);
+      assert.match(await page.locator('#now').textContent(), /有 \d+ 件事等你看一眼/);
       await snap('0-projects');
       await page.locator('#project-list .card', { hasText: '记账小工具' }).click();
       await page.locator('#home').waitFor();
       await page.locator('#link.on').waitFor();
-      await page.locator('#list .card', { hasText: '记账小工具' }).waitFor();
+      // each request: your words, and under them a thin receipt of where it stands (the request is not said twice)
+      const receipt = text => page.locator('#list .turn', { has: page.locator('.me', { hasText: text }) }).locator('.receipt');
+      await receipt('做一个记账小工具').waitFor();
+      assert.equal(await page.locator('#list .tcard').count(), 0);
       assert.equal(await page.locator('#project').textContent(), '记账小工具');
       await snap('1-home');
       const other = await context.newPage();
@@ -180,7 +213,7 @@ async function main() {
       if (scheme === 'light') {
         await page.fill('#ask', '加一个导出 Excel 的按钮');
         await page.click('#send');
-        await page.locator('.card', { hasText: '导出 Excel' }).waitFor();
+        await receipt('导出 Excel').waitFor();
         assert.deepEqual(app.log.at(-1), ['submit', '加一个导出 Excel 的按钮']);
         // a question: what you asked shows at once with the dots, then the coordinator's answer under it, in the conversation
         await page.fill('#ask', '现在做到哪了？');
@@ -192,11 +225,11 @@ async function main() {
         const order = await page.locator('#list .turn').evaluateAll(t => t.map(x => x.textContent));
         assert.ok(order.findIndex(t => t.includes('导出 Excel')) < order.findIndex(t => t.includes('现在做到哪了')), order.join('|'));
         assert.ok(!(await page.locator('#toast').textContent()).includes('大纲写好了'), 'not a toast');
-        assert.match(await page.locator('#list .card', { hasText: '记账小工具，能记' }).textContent(), /大纲写好了，等你确认开工/);
+        assert.match(await receipt('记账小工具，能记').textContent(), /大纲写好了，等你确认开工/);
         await snap('1b-asked');
       }
 
-      await page.locator('#list .card', { hasText: '记账小工具' }).click();
+      await receipt('做一个记账小工具').click();   // the receipt becomes the thread's pill
       await page.locator('#detail.open').waitFor();
       await page.locator('.dcard .q', { hasText: '按第 2 版大纲开工？' }).waitFor();
       if (scheme === 'light') assert.equal((await page.locator('#pill-count').textContent()).trim(), '3 个模块');
@@ -290,9 +323,11 @@ async function main() {
       if (scheme === 'light') {
         await page.click('#back');
         await page.locator('#detail.open').waitFor({ state: 'detached' }).catch(() => {});
-        await page.click('#to-projects');   // back up to every project, and into one again
-        await page.locator('#projects:not([hidden])').waitFor();
+        await page.click('#to-projects');   // back to the first page, and through the drawer into the project again
+        await page.locator('#start:not([hidden])').waitFor();
+        await page.click('#menu');
         await page.locator('#project-list .card', { hasText: '记账小工具' }).click();
+        await page.locator('#drawer').waitFor({ state: 'hidden' });
         await page.locator('#home:not([hidden])').waitFor();
         // the project's overview: every request by where it stands; one opens in the overview's place
         await page.click('#home-overview');

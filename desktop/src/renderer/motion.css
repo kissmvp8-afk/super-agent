@@ -28,8 +28,8 @@
     scale var(--motion-base) var(--ease-spring), background-size var(--motion-base) var(--ease);
 }
 button, .chip, .icon-btn, .link, .tab, .ring, .choice, .permit, .helper, .part, .card, .branch, .tree-root, .project-item, .decision-link,
-.message, .composer, .critic-choice, .guide-example, .guide-step, .guide-mark, .role-chip, .step-chip, .team-draft, .team-job,
-.opinion-list .adopt, .opinion-list .suggestion, input, select, textarea {
+.message, .composer, .critic-choice, .role-chip, .step-chip, .team-draft, .team-job,
+.opinion-list .adopt, .opinion-list .suggestion, .assistant-link, .assistant-hint, .assistant-send, .assistant-form, .nav-item, .project-open, .home-nudge, input, select, textarea {
   transition: var(--t-feedback), opacity var(--motion-base) var(--ease);
 }
 /* a press sinks at once and springs back when let go (the AI 助手 drawer presses its pixel buttons in steps, its own way) */
@@ -43,10 +43,10 @@ button, .chip, .icon-btn, .link, .tab, .ring, .choice, .permit, .helper, .part, 
 [hidden] { pointer-events: none; }
 
 /* the pages in the middle: the new one rises a little, the old one lifts away over it */
-.welcome, .chat, .outline {
+.home, .chat, .outline {
   transition: opacity var(--motion-slow) var(--ease-out), translate var(--motion-slow) var(--ease-out), display var(--motion-slow) allow-discrete; }
-@starting-style { .welcome, .chat, .outline { opacity: 0; translate: 0 10px; } }
-.welcome[hidden], .chat[hidden], .outline[hidden] { position: absolute; inset: 0; margin: 0 auto; opacity: 0; translate: 0 -6px;
+@starting-style { .home, .chat, .outline { opacity: 0; translate: 0 10px; } }
+.home[hidden], .chat[hidden], .outline[hidden] { position: absolute; inset: 0; margin: 0 auto; opacity: 0; translate: 0 -6px;
   transition-duration: var(--motion-exit); transition-timing-function: var(--ease-in); }
 
 /* the side panels open from their edge: the width grows, the content keeps its width and is uncovered */
@@ -94,19 +94,19 @@ button, .chip, .icon-btn, .link, .tab, .ring, .choice, .permit, .helper, .part, 
    unfolds to its height and folds away again. Things the app builds afresh arrive by section 3 instead. */
 :is(#team-card, #empty, #outline-empty, #outline-running, #tech-box, #outline-approved, #work, #delivery, #decisions, #work-team, #module-detail, #outline-bar,
   #right-toggle, #working-chip, #projects-empty, #choices-summary, #choices-editor, #connect-step, #roles-step, #custom-roles-step, #custom-role-form, #team-box,
-  #public-roles, #terminal-box, #terminal-done, #guide-skip, #outline-log, #work-log) {
+  #public-roles, #terminal-box, #terminal-done, #outline-log, #work-log) {
   transition: var(--t-feedback), opacity var(--motion-base) var(--ease-out), translate var(--motion-base) var(--ease-out), display var(--motion-base) allow-discrete; }
 @starting-style { :is(#team-card, #empty, #outline-empty, #outline-running, #tech-box, #outline-approved, #work, #delivery, #decisions, #work-team, #module-detail, #outline-bar,
   #right-toggle, #working-chip, #projects-empty, #choices-summary, #choices-editor, #connect-step, #roles-step, #custom-roles-step, #custom-role-form, #team-box,
-  #public-roles, #terminal-box, #terminal-done, #guide-skip, #outline-log, #work-log) { opacity: 0; translate: 0 6px; } }
+  #public-roles, #terminal-box, #terminal-done, #outline-log, #work-log) { opacity: 0; translate: 0 6px; } }
 :is(#team-card, #empty, #outline-empty, #outline-running, #tech-box, #outline-approved, #work, #delivery, #decisions, #work-team, #module-detail, #outline-bar,
   #right-toggle, #working-chip, #projects-empty, #choices-summary, #choices-editor, #connect-step, #roles-step, #custom-roles-step, #custom-role-form, #team-box,
-  #public-roles, #terminal-box, #terminal-done, #guide-skip, #outline-log, #work-log)[hidden] { opacity: 0; transition-duration: var(--motion-exit); transition-timing-function: var(--ease-in); }
-:is(#connect-hint, #work-closing, #npm-missing, #critic-picker, #role-detail, #guide-form, #terminal-progress, #tech-body, .module-body, .decide input) { overflow: clip; overflow-clip-margin: 6px;
+  #public-roles, #terminal-box, #terminal-done, #outline-log, #work-log)[hidden] { opacity: 0; transition-duration: var(--motion-exit); transition-timing-function: var(--ease-in); }
+:is(#connect-hint, #work-closing, #npm-missing, #critic-picker, #role-detail, #terminal-progress, #tech-body, .module-body, .decide input) { overflow: clip; overflow-clip-margin: 6px;
   transition: var(--t-feedback), height var(--motion-base) var(--ease), padding-block var(--motion-base) var(--ease), margin-block var(--motion-base) var(--ease),
     opacity var(--motion-base) var(--ease-out), display var(--motion-base) allow-discrete; }
-@starting-style { :is(#connect-hint, #work-closing, #npm-missing, #critic-picker, #role-detail, #guide-form, #terminal-progress, #tech-body, .module-body, .decide input) { height: 0; padding-block: 0; margin-block: 0; opacity: 0; } }
-:is(#connect-hint, #work-closing, #npm-missing, #critic-picker, #role-detail, #guide-form, #terminal-progress, #tech-body, .module-body, .decide input)[hidden] { height: 0; padding-block: 0; margin-block: 0; opacity: 0; transition-timing-function: var(--ease-in); }
+@starting-style { :is(#connect-hint, #work-closing, #npm-missing, #critic-picker, #role-detail, #terminal-progress, #tech-body, .module-body, .decide input) { height: 0; padding-block: 0; margin-block: 0; opacity: 0; } }
+:is(#connect-hint, #work-closing, #npm-missing, #critic-picker, #role-detail, #terminal-progress, #tech-body, .module-body, .decide input)[hidden] { height: 0; padding-block: 0; margin-block: 0; opacity: 0; transition-timing-function: var(--ease-in); }
 
 /* folds (「更多细节」 and the like) open to their height and close the same way */
 details::details-content { height: 0; overflow: clip; opacity: 0;
@@ -127,17 +127,18 @@ details[open]::details-content { height: auto; opacity: 1; }
 @keyframes surface { from { opacity: 0; translate: 0 8px; } }
 @keyframes unfold { from { opacity: 0; translate: 0 -4px; } }
 .message.fresh { animation: arrive var(--motion-slow) var(--ease-out) both; }
-.welcome h1, .welcome > p, .guide-step { animation: arrive var(--motion-slow) var(--ease-out) both; }
-.welcome > p { animation-delay: calc(var(--stagger) * 1); }
-.guide-step:nth-child(1) { animation-delay: calc(var(--stagger) * 2); }
-.guide-step:nth-child(2) { animation-delay: calc(var(--stagger) * 3); }
-.guide-step:nth-child(3) { animation-delay: calc(var(--stagger) * 4); }
+.home-hero > * { animation: arrive var(--motion-slow) var(--ease-out) both; }
+.home-hero > p { animation-delay: calc(var(--stagger) * 1); }
+.home-hero > .home-nudge { animation-delay: calc(var(--stagger) * 2); }
+.seed-card { animation: arrive var(--motion-base) var(--ease-out) both; animation-delay: calc(var(--stagger) * 2); }
 .outline-body > .card, .tree, .helper, .permits-body > *, .team-focus-duty, .trouble, .who-form, .form:not([id]) {
   animation: arrive var(--motion-base) var(--ease-out) both; }
 .outline-body > :nth-child(2) { animation-delay: calc(var(--stagger) * 1); }
 .outline-body > :nth-child(3) { animation-delay: calc(var(--stagger) * 2); }
 .outline-body > :nth-child(4) { animation-delay: calc(var(--stagger) * 3); }
 .outline-body > :nth-child(n+5) { animation-delay: calc(var(--stagger) * 4); }
+.assistant-turn { animation: arrive var(--motion-base) var(--ease-out) both; }
+.assistant-turn.thinking { animation: arrive-soft var(--motion-base) var(--ease-out) both, breathe-seg var(--motion-tide) var(--ease-flow) infinite; }
 .outline-body.settled > .card, .drawer .helper, #role-detail, #team-card { animation: none; }
 
 /* the progress tree grows: the trunk first, then the branches out of it */

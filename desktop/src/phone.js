@@ -182,6 +182,102 @@ function workView(state, shots = {}) {
   };
 }
 
+// ---- the project assistant (2026-11-26): the first page's box, for every project at once ---------------------------------------
+// A word that names a project goes to that project's coordinator (its own AI answer). A question about how things stand, with no
+// project named, is answered here from every project's state, at once and without an AI, each line with the way to that project.
+// Anything else (something to do) asks which project it is for. projects: [{ id, name, views: [requestView] , working }].
+const ASKING = /[？?吗呢]\s*$|进度|做到|怎么样|多少|哪些|几个|几条|什么时候|有没有|还要|完成了|做完|卡住|等我|在做什么|在忙/;
+function assistantRoute(text, projects) {
+  const named = projects.filter(p => p.name && text.includes(p.name)).sort((a, b) => b.name.length - a.name.length)[0];
+  if (named) return { kind: 'project', project: named };
+  if (!ASKING.test(text)) {
+    return { kind: 'ask', reply: '这件事要放进哪个项目？点一个，我交给那个项目的总管。', choices: projects.map(p => ({ project: p.id, name: p.name })) };
+  }
+  const links = [];
+  let waits = 0, live = 0;
+  for (const p of projects) {
+    const need = p.views.filter(v => v.need);
+    waits += need.length;
+    live += p.working || 0;
+    for (const v of need) links.push({ project: p.id, request: v.id, name: p.name, words: v.need.words, text: v.text.slice(0, 40) });
+    if (!need.length && p.working) links.push({ project: p.id, request: null, name: p.name, words: p.working + ' 条正在做', text: '' });
+  }
+  const done = projects.reduce((sum, p) => sum + p.views.filter(v => v.stage === 'finished' || v.stage === 'applied').length, 0);
+  const total = projects.reduce((sum, p) => sum + p.views.length, 0);
+  let reply = projects.length + ' 个项目，' + total + ' 条需求里做完了 ' + done + ' 条。';
+  reply += live ? '现在有 ' + live + ' 条正在做。' : '现在没有在做的。';
+  reply += waits ? '有 ' + waits + ' 件事等你看一眼：' : '没有要你处理的事，可以放心走开。';
+  return { kind: 'summary', reply, links: links.slice(0, 12) };
+}
+
+// The project assistant's answer, the same on the phone and on the computer (the box above the computer's projects list):
+// actions as for PhoneLink (appState, listProjects, sendCoordinator or submitRequest). body: { text, project? | folder? } where a
+// project (the phone, by its short id) or a folder (the computer) is the one the user picked after "放进哪个项目？".
+// Gives { reply, from?, links: [{ project, folder, request, name, words, text }], choices: [{ project, folder, name }], made? }.
+async function askAssistant(a, body, { fail = (status, words) => Object.assign(new Error(words), { status }) } = {}) {
+  const text = typeof body.text === 'string' ? body.text.trim() : '';
+  if (!text) throw fail(400, '请先写下你想问什么');
+  if (text.length > MAX_TEXT) throw fail(400, '内容太长了（最多 ' + MAX_TEXT + ' 个字），请分几次发');
+  const s = await a.appState();
+  const working = new Set((Array.isArray(s.working) ? s.working : s.working ? [s.working] : []).map(w => String(w.request)));
+  const planning = new Set((s.planningNow || []).map(String));
+  const list = (await a.listProjects()).map(p => {
+    const views = (p.items || []).map(item => requestView(item, { planning: planning.has(String(item.id)) }));
+    return { id: projectId(p.folder), name: String(p.name || ''), folder: p.folder, views, working: views.filter(v => working.has(v.id)).length };
+  });
+  const folderOf = id => (list.find(p => p.id === id) || {}).folder;
+  let route;
+  const byId = body.project !== undefined && body.project !== null, byFolder = body.folder !== undefined && body.folder !== null;
+  if (byId || byFolder) {
+    const chosen = list.find(p => (byId ? typeof body.project === 'string' && p.id === body.project : p.folder === body.folder));
+    if (!chosen) throw fail(404, '这个项目在电脑上找不到了');
+    route = { kind: 'project', project: chosen };
+  } else route = assistantRoute(text, list);
+  // Anything that is not a question about how things stand, and every answer in a conversation about an idea, goes to the idea
+  // assistant (an AI): it asks, sums the idea up as a seed, or says which project it belongs to. Without an AI, or when its answer
+  // cannot be read, the old way stays: which project is it for?
+  const history = (Array.isArray(body.history) ? body.history : []).filter(m => m && (m.role === 'me' || m.role === 'ai') && typeof m.text === 'string')
+    .slice(-10).map(m => ({ role: m.role, text: m.text.slice(0, 1000), idea: Boolean(m.idea) }));
+  const inIdea = history.length > 0 && history[history.length - 1].idea;
+  if (typeof a.ideaTurn === 'function' && !byId && !byFolder && (route.kind === 'ask' || (inIdea && route.kind === 'summary'))) {
+    let idea = null;
+    try { idea = await a.ideaTurn({ text, history, projects: list.map(p => p.name) }); } catch { idea = null; }
+    if (idea) {
+      const target = idea.project && list.find(p => p.name === idea.project || idea.project.includes(p.name));
+      const out = { reply: idea.reply, idea: true, by: idea.by || null, seed: idea.seed || null, links: [], choices: [] };
+      if (target) {
+        out.seed = null;
+        out.choices = [target, ...list.filter(p => p !== target)].map(p => ({ project: p.id, folder: p.folder, name: p.name }));
+      }
+      return out;
+    }
+    if (!list.length) return { reply: '先在「AI 助手」里连上一个 AI，我就能陪你把这个想法聊清楚，再帮你建成项目。', links: [], choices: [] };
+  }
+  if (route.kind !== 'project') {
+    return { reply: route.reply, links: (route.links || []).map(l => ({ ...l, folder: folderOf(l.project) })),
+      choices: (route.choices || []).map(c => ({ ...c, folder: folderOf(c.project) })) };
+  }
+  const p = route.project;
+  const noted = made => ({ reply: '记下了，交给「' + p.name + '」的总管去规划。', made: made.id, choices: [],
+    links: [{ project: p.id, folder: p.folder, request: made.id, name: p.name, words: made.words, text: made.text.slice(0, 40) }] });
+  if (typeof a.sendCoordinator !== 'function') return noted(requestView(await a.submitRequest(text, p.folder)));
+  const res = await a.sendCoordinator(text, p.folder);
+  if (res.created) return noted(requestView(res.created));
+  return { reply: String(res.reply || '').slice(0, 1000), from: p.name, choices: [],
+    links: [{ project: p.id, folder: p.folder, request: null, name: p.name, words: '打开这个项目', text: '' }] };
+}
+
+// A seed the person agreed to turn into a project: a new folder (the computer's own place for them), the seed as its first request.
+// Gives { folder, project, name, request }.
+async function foundProject(a, seed, { fail = (status, words) => Object.assign(new Error(words), { status }) } = {}) {
+  const { cleanSeed } = require('./coordinator');
+  const clean = cleanSeed(seed);
+  if (!clean) throw fail(400, '这个雏形还缺名字或最核心的一件事');
+  if (typeof a.foundProject !== 'function') throw fail(404, '不支持的操作');
+  const made = await a.foundProject(clean);
+  return { folder: made.folder, project: projectId(made.folder), name: made.name, request: made.request };
+}
+
 // ---- the server ---------------------------------------------------------------------------------------------------------------
 
 // The scopes of a start approval, the same three the computer's dialog offers (permits.js, main.js).
@@ -612,6 +708,19 @@ class PhoneLink {
         const folder = await folderOf();
         return { created: await a.launchSuggestions(folder, b.message, [...new Set(b.indices)]) };
       }
+      case 'assistant': {   // the first page's box: { text, project? } (project: the one picked after "放进哪个项目？")
+        if (!a.listProjects) throw new PhoneLinkError(404, '不支持的操作');
+        const out = await askAssistant(a, { text: b.text, project: b.project, history: b.history }, { fail: (status, words) => new PhoneLinkError(status, words) });
+        if (out.made) this.notify('requests', out.made);
+        // the phone never sees a folder
+        return { reply: out.reply, ...(out.from ? { from: out.from } : {}), ...(out.idea ? { idea: true, by: out.by, seed: out.seed } : {}),
+          links: out.links.map(({ folder, ...l }) => l), choices: out.choices.map(({ folder, ...c }) => c) };
+      }
+      case 'assistant-found': {   // { seed }: the person agreed to make the seed a project
+        const made = await foundProject(a, b.seed, { fail: (status, words) => new PhoneLinkError(status, words) });
+        this.notify('requests', made.request);
+        return { project: made.project, name: made.name, request: made.request };
+      }
       case 'hands-off': {   // the computer's one switch, 我盯着 / 省心托管 / 全交给 AI
         if (typeof a.setHandsOff !== 'function') throw new PhoneLinkError(404, '不支持的操作');
         if (!HANDS_OFF.includes(b.level)) throw new PhoneLinkError(400, '请求格式不对');
@@ -709,5 +818,5 @@ class PhoneLink {
   }
 }
 
-module.exports = { PhoneLink, PhoneLinkError, SCOPES, HANDS_OFF, qrSvg, isLocalAddress, isAddressHost, isTailnetAddress, tailnetAddress, lanAddress, requestView, needOf,
+module.exports = { PhoneLink, PhoneLinkError, SCOPES, HANDS_OFF, qrSvg, isLocalAddress, isAddressHost, isTailnetAddress, tailnetAddress, lanAddress, requestView, needOf, assistantRoute, askAssistant, foundProject,
   outlineView, workView, shotsView, projectId, PAIR_MINUTES };

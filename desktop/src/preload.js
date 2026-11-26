@@ -124,6 +124,10 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   onPreviewChanged: callback => ipcRenderer.on('preview:changed', (_event, message) => callback(message)),
   onArenaChanged: callback => ipcRenderer.on('arena:changed', (_event, message) => callback(message)),
   onNotifyOpen: callback => ipcRenderer.on('notify:open', (_event, message) => callback(message)),
+  askAssistant: (text, folder, history) => ipcRenderer.invoke('assistant:ask', String(text), typeof folder === 'string' ? folder : null,
+    Array.isArray(history) ? history.slice(-10).map(m => ({ role: m && m.role === 'me' ? 'me' : 'ai', text: String((m && m.text) || '').slice(0, 1000), idea: Boolean(m && m.idea) })) : []),
+  foundProject: seed => ipcRenderer.invoke('assistant:found', seed && typeof seed === 'object' ? {
+    name: String(seed.name || ''), who: String(seed.who || ''), core: String(seed.core || ''), skip: String(seed.skip || ''), size: String(seed.size || '') } : null),
   phonePair: () => ipcRenderer.invoke('phone:pair'),
   phoneDevices: () => ipcRenderer.invoke('phone:devices'),
   phoneForget: id => ipcRenderer.invoke('phone:forget', String(id)),

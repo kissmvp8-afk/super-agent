@@ -7,7 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
 
-const { PhoneLink, isLocalAddress, isAddressHost, isTailnetAddress, tailnetAddress, lanAddress, requestView, workView, needOf, projectId, PAIR_MINUTES } = require('../src/phone');
+const { PhoneLink, isLocalAddress, isAddressHost, isTailnetAddress, tailnetAddress, lanAddress, requestView, workView, needOf, projectId, assistantRoute, PAIR_MINUTES } = require('../src/phone');
 
 const LAN = { en0: [{ family: 'IPv4', internal: false, address: '192.168.1.20' }] };
 
@@ -522,4 +522,90 @@ test('the trial run pictures: which modules have them, then one picture at a tim
   } finally {
     await t.cleanup();
   }
+});
+
+test('the project assistant: a project named goes to its coordinator; a question about all is answered here; anything else asks where', async () => {
+  const v = (id, need, stage = 'outline') => ({ id, text: '需求' + id, stage, words: '', need: need ? { kind: 'outline', words: need } : null });
+  const list = [{ id: 'a', name: '记账', views: [v('r1', '大纲写好了，等你确认开工'), v('r2', null, 'finished')], working: 0 },
+    { id: 'b', name: '记账小工具', views: [], working: 1 }];
+  assert.equal(assistantRoute('记账小工具做到哪了？', list).project.id, 'b', 'the longest name that fits');
+  const sum = assistantRoute('有什么要我看的？', list);
+  assert.equal(sum.kind, 'summary');
+  assert.match(sum.reply, /2 个项目，2 条需求里做完了 1 条。现在有 1 条正在做。有 1 件事等你看一眼/);
+  assert.deepEqual(sum.links.map(l => [l.project, l.request]), [['a', 'r1'], ['b', null]]);
+  const where = assistantRoute('做一个记录喝水的小程序', list);
+  assert.equal(where.kind, 'ask');
+  assert.deepEqual(where.choices.map(c => c.name), ['记账', '记账小工具']);
+
+  const t = await setup();
+  const folder = '/Users/someone/secret/记账';
+  const sent = [];
+  Object.assign(t.actions, {
+    listProjects: async () => [{ folder, name: '记账', current: true, items: t.actions.requests }],
+    sendCoordinator: async (text, at) => { sent.push([text, at]); return { created: null, reply: '大纲等你确认。' }; },
+  });
+  try {
+    const token = await t.pair();
+    const named = await t.call('POST', '/api/assistant', { token, body: { text: '记账怎么样了' } });
+    assert.deepEqual(named.json, { reply: '大纲等你确认。', from: '记账', links: [{ project: projectId(folder), request: null, name: '记账', words: '打开这个项目', text: '' }], choices: [] });
+    assert.deepEqual(sent, [['记账怎么样了', folder]]);
+    const all = await t.call('POST', '/api/assistant', { token, body: { text: '现在进度如何？' } });
+    assert.equal(all.json.links[0].request, 'r1');
+    assert.ok(!all.text.includes('/Users/'), 'never a path');
+    const picked = await t.call('POST', '/api/assistant', { token, body: { text: '加个导出', project: projectId(folder) } });
+    assert.equal(picked.json.from, '记账');
+    assert.equal((await t.call('POST', '/api/assistant', { token, body: { text: 'x', project: 'ffffffffffffffff' } })).status, 404);
+    assert.equal((await t.call('POST', '/api/assistant', { token, body: { text: ' ' } })).status, 400);
+  } finally {
+    await t.cleanup();
+  }
+});
+
+test('the idea assistant: a passing thought is talked into a seed, an idea for a project points there, and a seed becomes a project', async () => {
+  const t = await setup();
+  const folder = '/Users/someone/secret/记账';
+  const asked = [];
+  let answer = { reply: '老人用智能手机吗？', seed: null, project: null };
+  const founded = [];
+  Object.assign(t.actions, {
+    listProjects: async () => [{ folder, name: '记账', current: true, items: t.actions.requests }],
+    ideaTurn: async input => { asked.push(input); return { ...answer, by: 'Gemini' }; },
+    foundProject: async seed => { founded.push(seed); return { folder: '/Users/someone/Documents/Super Agent 项目/' + seed.name, name: seed.name, request: 'r9' }; },
+  });
+  try {
+    const token = await t.pair();
+    const first = await t.call('POST', '/api/assistant', { token, body: { text: '想做个吃药提醒' } });
+    assert.deepEqual(first.json, { reply: '老人用智能手机吗？', idea: true, by: 'Gemini', seed: null, links: [], choices: [] });
+    assert.deepEqual(asked[0].projects, ['记账']);
+    // an answer that ends in a question mark still belongs to the idea, not to a status question
+    answer = { reply: '我理成了一个雏形。', seed: { name: '吃药打卡', who: '老人', core: '到点没拍照就提醒子女', skip: '识别药名', size: '小项目' }, project: null };
+    const history = [{ role: 'me', text: '想做个吃药提醒' }, { role: 'ai', text: '老人用智能手机吗？', idea: true }];
+    const second = await t.call('POST', '/api/assistant', { token, body: { text: '用，会微信吗？', history } });
+    assert.equal(second.json.seed.name, '吃药打卡');
+    assert.equal(asked[1].history.length, 2);
+    answer = { reply: '这是给「记账」加的吧？', seed: null, project: '记账' };
+    const third = await t.call('POST', '/api/assistant', { token, body: { text: '加一个深色模式' } });
+    assert.deepEqual(third.json.choices.map(c => c.name), ['记账']);
+    assert.ok(!third.text.includes('/Users/'), 'never a path');
+    const made = await t.call('POST', '/api/assistant-found', { token, body: { seed: second.json.seed } });
+    assert.deepEqual(made.json, { project: projectId('/Users/someone/Documents/Super Agent 项目/吃药打卡'), name: '吃药打卡', request: 'r9' });
+    assert.equal(founded[0].core, '到点没拍照就提醒子女');
+    assert.equal((await t.call('POST', '/api/assistant-found', { token, body: { seed: { name: '', core: 'x' } } })).status, 400);
+    // without an AI (or an answer that cannot be read) the old way stays: which project is it for?
+    t.actions.ideaTurn = async () => null;
+    const where = await t.call('POST', '/api/assistant', { token, body: { text: '做一个记录喝水的小程序' } });
+    assert.deepEqual(where.json.choices.map(c => c.name), ['记账']);
+  } finally {
+    await t.cleanup();
+  }
+});
+
+test('an idea is read from the AI only between its marks, and a seed needs a name and its heart', () => {
+  const coordinator = require('../src/coordinator');
+  assert.equal(coordinator.parseIdeaOutput('no marks'), null);
+  const out = coordinator.parseIdeaOutput('blah <<<IDEA_JSON {"reply":"好","seed":{"name":"吃药/打卡","who":"老人","core":"提醒"},"project":null} IDEA_JSON>>>');
+  assert.deepEqual(out, { reply: '好', seed: { name: '吃药打卡', who: '老人', core: '提醒', skip: '', size: '' }, project: null });
+  assert.equal(coordinator.cleanSeed({ name: '名字' }), null);
+  assert.equal(coordinator.seedRequest({ name: '吃药打卡', core: '提醒子女', who: '老人' }), '吃药打卡：提醒子女。\n给谁用：老人。');
+  assert.match(coordinator.ideaPrompt({ text: '想法', projects: ['记账'] }), /「记账」[\s\S]*<<<IDEA_JSON/);
 });
