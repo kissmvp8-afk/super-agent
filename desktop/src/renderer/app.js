@@ -360,6 +360,87 @@
     try { await api.openFinished(folder, request, which); } catch (error) { errorBox.textContent = plainError(error); }
   }
 
+  // ---- the project assistant, above the projects list (the same as the phone's first page: phone.js askAssistant) -----------
+  // "有什么要我看的？" is answered at once from every project, each thing with a line that goes straight there; a word that names a
+  // project goes to that project's coordinator; something new to do without a project asks which one it is for. The last few
+  // exchanges stay on this computer.
+  const helperUi = { thread: $('assistant-thread'), form: $('assistant-form'), input: $('assistant-input'), send: $('assistant-send'),
+    clear: $('assistant-clear'), hints: $('assistant-hints') };
+  let talk = (() => { try { return JSON.parse(localStorage.getItem('assistant.talk') || '[]'); } catch { return []; } })();
+  let thinking = false;
+  const keepTalk = () => { talk = talk.slice(-20); try { localStorage.setItem('assistant.talk', JSON.stringify(talk)); } catch { /* not kept */ } };
+  function drawTalk() {
+    const on = talk.length > 0 || thinking;
+    show(helperUi.clear, talk.length > 0);
+    show(helperUi.hints, !on);
+    helperUi.thread.replaceChildren(...talk.map(m => {
+      const li = el('li', 'assistant-turn ' + (m.role === 'me' ? 'me' : 'ai'));
+      li.dataset.id = m.id;
+      if (m.role === 'me') { li.append(el('div', 'assistant-words', m.text)); return li; }
+      if (m.from) li.append(el('div', 'assistant-from', '「' + m.from + '」的总管'));
+      li.append(el('div', 'assistant-words', m.text));
+      if (m.links && m.links.length) {
+        const links = el('div', 'assistant-links');
+        for (const l of m.links) {
+          const b = el('button', 'assistant-link');
+          b.type = 'button';
+          b.append(el('span', 'assistant-link-name', l.name), el('span', 'assistant-link-words', l.text ? l.text + ' · ' + l.words : l.words));
+          b.addEventListener('click', () => goTo(l.folder, l.request || null));
+          links.append(b);
+        }
+        li.append(links);
+      }
+      if (m.choices && m.choices.length) {
+        const picks = el('div', 'assistant-picks');
+        for (const c of m.choices) {
+          const b = el('button', 'chip', c.name);
+          b.type = 'button';
+          b.addEventListener('click', () => { m.choices = []; askHelper(m.asked, c.folder); });
+          picks.append(b);
+        }
+        li.append(picks);
+      }
+      return li;
+    }), ...(thinking ? [el('li', 'assistant-turn ai thinking', '…')] : []));
+    helperUi.thread.scrollTo({ top: helperUi.thread.scrollHeight, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  }
+  async function askHelper(text, folder = null) {
+    if (thinking || !text) return;
+    if (!folder) talk.push({ role: 'me', id: 'm' + Date.now().toString(36), text });
+    thinking = true;
+    keepTalk();
+    drawTalk();
+    try {
+      const res = await api.askAssistant(text, folder);
+      talk.push({ role: 'ai', id: 'a' + Date.now().toString(36), text: res.reply, from: res.from || null, links: res.links || [], choices: res.choices || [], asked: text });
+      if ((res.links || []).some(l => l.request)) refresh();
+    } catch (error) {
+      talk.push({ role: 'ai', id: 'a' + Date.now().toString(36), text: plainError(error), links: [], choices: [] });
+    }
+    thinking = false;
+    keepTalk();
+    drawTalk();
+  }
+  helperUi.input.addEventListener('input', () => {
+    helperUi.send.disabled = !helperUi.input.value.trim();
+    helperUi.input.style.height = 'auto';
+    helperUi.input.style.height = Math.min(helperUi.input.scrollHeight, 120) + 'px';
+  });
+  helperUi.input.addEventListener('keydown', event => {
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); helperUi.form.requestSubmit(); }
+  });
+  helperUi.form.addEventListener('submit', event => {
+    event.preventDefault();
+    const text = helperUi.input.value.trim();
+    if (!text) return;
+    helperUi.input.value = '';
+    helperUi.input.dispatchEvent(new Event('input'));
+    askHelper(text);
+  });
+  helperUi.hints.addEventListener('click', event => { const b = event.target.closest('.assistant-hint'); if (b) askHelper(b.textContent); });
+  helperUi.clear.addEventListener('click', () => { talk = []; keepTalk(); drawTalk(); });
+  drawTalk();
+
   // Go to a project (and, given one, to one of its requests).
   async function goTo(folder, request) {
     ui.projectsError.textContent = '';

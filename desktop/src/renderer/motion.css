@@ -29,7 +29,7 @@
 }
 button, .chip, .icon-btn, .link, .tab, .ring, .choice, .permit, .helper, .part, .card, .branch, .tree-root, .project-item, .decision-link,
 .message, .composer, .critic-choice, .guide-example, .guide-step, .guide-mark, .role-chip, .step-chip, .team-draft, .team-job,
-.opinion-list .adopt, .opinion-list .suggestion, input, select, textarea {
+.opinion-list .adopt, .opinion-list .suggestion, .assistant-link, .assistant-hint, .assistant-send, .assistant-form, input, select, textarea {
   transition: var(--t-feedback), opacity var(--motion-base) var(--ease);
 }
 /* a press sinks at once and springs back when let go (the AI 助手 drawer presses its pixel buttons in steps, its own way) */
@@ -138,6 +138,8 @@ details[open]::details-content { height: auto; opacity: 1; }
 .outline-body > :nth-child(3) { animation-delay: calc(var(--stagger) * 2); }
 .outline-body > :nth-child(4) { animation-delay: calc(var(--stagger) * 3); }
 .outline-body > :nth-child(n+5) { animation-delay: calc(var(--stagger) * 4); }
+.assistant-turn { animation: arrive var(--motion-base) var(--ease-out) both; }
+.assistant-turn.thinking { animation: arrive-soft var(--motion-base) var(--ease-out) both, breathe-seg var(--motion-tide) var(--ease-flow) infinite; }
 .outline-body.settled > .card, .drawer .helper, #role-detail, #team-card { animation: none; }
 
 /* the progress tree grows: the trunk first, then the branches out of it */

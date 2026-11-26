@@ -209,6 +209,43 @@ function assistantRoute(text, projects) {
   return { kind: 'summary', reply, links: links.slice(0, 12) };
 }
 
+// The project assistant's answer, the same on the phone and on the computer (the box above the computer's projects list):
+// actions as for PhoneLink (appState, listProjects, sendCoordinator or submitRequest). body: { text, project? | folder? } where a
+// project (the phone, by its short id) or a folder (the computer) is the one the user picked after "放进哪个项目？".
+// Gives { reply, from?, links: [{ project, folder, request, name, words, text }], choices: [{ project, folder, name }], made? }.
+async function askAssistant(a, body, { fail = (status, words) => Object.assign(new Error(words), { status }) } = {}) {
+  const text = typeof body.text === 'string' ? body.text.trim() : '';
+  if (!text) throw fail(400, '请先写下你想问什么');
+  if (text.length > MAX_TEXT) throw fail(400, '内容太长了（最多 ' + MAX_TEXT + ' 个字），请分几次发');
+  const s = await a.appState();
+  const working = new Set((Array.isArray(s.working) ? s.working : s.working ? [s.working] : []).map(w => String(w.request)));
+  const planning = new Set((s.planningNow || []).map(String));
+  const list = (await a.listProjects()).map(p => {
+    const views = (p.items || []).map(item => requestView(item, { planning: planning.has(String(item.id)) }));
+    return { id: projectId(p.folder), name: String(p.name || ''), folder: p.folder, views, working: views.filter(v => working.has(v.id)).length };
+  });
+  const folderOf = id => (list.find(p => p.id === id) || {}).folder;
+  let route;
+  const byId = body.project !== undefined && body.project !== null, byFolder = body.folder !== undefined && body.folder !== null;
+  if (byId || byFolder) {
+    const chosen = list.find(p => (byId ? typeof body.project === 'string' && p.id === body.project : p.folder === body.folder));
+    if (!chosen) throw fail(404, '这个项目在电脑上找不到了');
+    route = { kind: 'project', project: chosen };
+  } else route = assistantRoute(text, list);
+  if (route.kind !== 'project') {
+    return { reply: route.reply, links: (route.links || []).map(l => ({ ...l, folder: folderOf(l.project) })),
+      choices: (route.choices || []).map(c => ({ ...c, folder: folderOf(c.project) })) };
+  }
+  const p = route.project;
+  const noted = made => ({ reply: '记下了，交给「' + p.name + '」的总管去规划。', made: made.id, choices: [],
+    links: [{ project: p.id, folder: p.folder, request: made.id, name: p.name, words: made.words, text: made.text.slice(0, 40) }] });
+  if (typeof a.sendCoordinator !== 'function') return noted(requestView(await a.submitRequest(text, p.folder)));
+  const res = await a.sendCoordinator(text, p.folder);
+  if (res.created) return noted(requestView(res.created));
+  return { reply: String(res.reply || '').slice(0, 1000), from: p.name, choices: [],
+    links: [{ project: p.id, folder: p.folder, request: null, name: p.name, words: '打开这个项目', text: '' }] };
+}
+
 // ---- the server ---------------------------------------------------------------------------------------------------------------
 
 // The scopes of a start approval, the same three the computer's dialog offers (permits.js, main.js).
@@ -626,37 +663,12 @@ class PhoneLink {
         }));
       }
       case 'assistant': {   // the first page's box: { text, project? } (project: the one picked after "放进哪个项目？")
-        const text = typeof b.text === 'string' ? b.text.trim() : '';
-        if (!text) throw new PhoneLinkError(400, '请先写下你想问什么');
-        if (text.length > MAX_TEXT) throw new PhoneLinkError(400, '内容太长了（最多 ' + MAX_TEXT + ' 个字），请分几次发');
         if (!a.listProjects) throw new PhoneLinkError(404, '不支持的操作');
-        const s = await a.appState();
-        const working = new Set((Array.isArray(s.working) ? s.working : s.working ? [s.working] : []).map(w => String(w.request)));
-        const planning = new Set((s.planningNow || []).map(String));
-        const list = (await a.listProjects()).map(p => {
-          const views = (p.items || []).map(item => requestView(item, { planning: planning.has(String(item.id)) }));
-          return { id: projectId(p.folder), name: String(p.name || ''), folder: p.folder, views, working: views.filter(v => working.has(v.id)).length };
-        });
-        let route;
-        if (b.project !== undefined && b.project !== null) {
-          const picked = typeof b.project === 'string' && list.find(p => p.id === b.project);
-          if (!picked) throw new PhoneLinkError(404, '这个项目在电脑上找不到了');
-          route = { kind: 'project', project: picked };
-        } else route = assistantRoute(text, list);
-        if (route.kind !== 'project') return { reply: route.reply, links: route.links || [], choices: route.choices || [] };
-        const p = route.project;
-        if (typeof a.sendCoordinator !== 'function') {
-          const made = requestView(await a.submitRequest(text, p.folder));
-          this.notify('requests', made.id);
-          return { reply: '记下了，交给「' + p.name + '」的总管去规划。', links: [{ project: p.id, request: made.id, name: p.name, words: made.words, text: made.text.slice(0, 40) }], choices: [] };
-        }
-        const res = await a.sendCoordinator(text, p.folder);
-        if (res.created) {
-          const made = requestView(res.created);
-          this.notify('requests', made.id);
-          return { reply: '记下了，交给「' + p.name + '」的总管去规划。', links: [{ project: p.id, request: made.id, name: p.name, words: made.words, text: made.text.slice(0, 40) }], choices: [] };
-        }
-        return { reply: String(res.reply || '').slice(0, 1000), from: p.name, links: [{ project: p.id, request: null, name: p.name, words: '打开这个项目', text: '' }], choices: [] };
+        const out = await askAssistant(a, { text: b.text, project: b.project }, { fail: (status, words) => new PhoneLinkError(status, words) });
+        if (out.made) this.notify('requests', out.made);
+        // the phone never sees a folder
+        return { reply: out.reply, ...(out.from ? { from: out.from } : {}), links: out.links.map(({ folder, ...l }) => l),
+          choices: out.choices.map(({ folder, ...c }) => c) };
       }
       case 'hands-off': {   // the computer's one switch, 我盯着 / 省心托管 / 全交给 AI
         if (typeof a.setHandsOff !== 'function') throw new PhoneLinkError(404, '不支持的操作');
@@ -755,5 +767,5 @@ class PhoneLink {
   }
 }
 
-module.exports = { PhoneLink, PhoneLinkError, SCOPES, HANDS_OFF, qrSvg, isLocalAddress, isAddressHost, isTailnetAddress, tailnetAddress, lanAddress, requestView, needOf, assistantRoute,
+module.exports = { PhoneLink, PhoneLinkError, SCOPES, HANDS_OFF, qrSvg, isLocalAddress, isAddressHost, isTailnetAddress, tailnetAddress, lanAddress, requestView, needOf, assistantRoute, askAssistant,
   outlineView, workView, shotsView, projectId, PAIR_MINUTES };

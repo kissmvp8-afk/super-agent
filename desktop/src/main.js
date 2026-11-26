@@ -33,7 +33,7 @@ const { Usage, QUOTA, IN_SESSION } = require('./usage');
 const quota = require('./quota');
 const modelInfo = require('./model-info');
 const { PermitStore, KINDS: PERMIT_KINDS, LEARNABLE: PERMIT_LEARNABLE } = require('./permits');
-const { PhoneLink } = require('./phone');
+const { PhoneLink, askAssistant } = require('./phone');
 const { Tailnet, LOGIN_PREFIX: TAILSCALE_LOGIN } = require('./tailnet');
 const launch = require('./launch');
 const { Memory, PreferenceError } = require('./memory');
@@ -1223,6 +1223,9 @@ function registerActions() {
   if (phone.devices().length) phoneOn().catch(() => {});
 
   const phoneView = () => ({ on: phone.running(), devices: phone.devices(), remote: { wanted: settings.remote, ...tailnet.state() } });
+  // The project assistant above the projects list: the same answer as the phone's first page (phone.js askAssistant), with each
+  // link carrying the folder so the page can go straight there. folder: the project picked after "放进哪个项目？".
+  handle('assistant:ask', async (text, folder) => askAssistant(phoneActions, { text: String(text || ''), folder: typeof folder === 'string' ? folder : null }));
   handle('phone:pair', async () => {
     await phoneOn();
     return { ...phone.pairing(), ...phoneView() };

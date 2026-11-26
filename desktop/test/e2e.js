@@ -918,6 +918,18 @@ read answer
     assert.equal(await page.locator('#autopilot-button').getAttribute('aria-pressed'), 'false');
     assert.equal((await page.evaluate(() => window.superAgent.state())).handsOff, 'watch');
     await shot('9b-finished-projects.png');
+    // The project assistant above the list (the same answer as the phone's first page): a question about everything is answered
+    // at once from every project; something new without a project asks which project it is for.
+    await page.locator('#assistant .assistant-hint', { hasText: '有什么要我看的？' }).click();
+    await page.locator('#assistant-thread .assistant-turn.ai', { hasText: /\d+ 个项目，\d+ 条需求里做完了 \d+ 条/ }).waitFor();
+    assert.equal(await page.locator('#assistant-hints').isVisible(), false, 'the examples go once you have asked');
+    await page.locator('#assistant-input').fill('加一个深色模式');
+    await page.locator('#assistant-input').press('Enter');
+    const where = page.locator('#assistant-thread .assistant-turn.ai', { hasText: '这件事要放进哪个项目？' });
+    await where.locator('.assistant-picks .chip', { hasText: '记账小工具' }).waitFor();
+    await shot('9e-assistant.png');
+    await page.locator('#assistant-clear').click();
+    await page.locator('#assistant-hints').waitFor();
     await finishedItem.getByRole('button', { name: '打开项目文件夹' }).click();
     await finishedItem.getByRole('button', { name: '打开做好的文件（工作副本）' }).click();
     let opened = [];
@@ -1072,7 +1084,7 @@ read answer
     assert.equal(locked.process, 'undefined');
     assert.ok(locked.opened);
     assert.deepEqual(locked.api, [
-      'addAttachments', 'adoptRole', 'applyWork', 'approveOutline', 'arenaAdopt', 'arenaStart', 'autoStartOutline', 'cancelPlanner', 'cancelUpdate', 'checkQuota',
+      'addAttachments', 'adoptRole', 'applyWork', 'approveOutline', 'arenaAdopt', 'arenaStart', 'askAssistant', 'autoStartOutline', 'cancelPlanner', 'cancelUpdate', 'checkQuota',
       'chooseProject', 'chooseProviders', 'clearUpdates', 'closeTerminal', 'continueWork', 'decide', 'decideAll', 'detectProviders', 'dismissHabit',
       'editOutline', 'exportRole', 'fastStart', 'forgetGotcha', 'forgetPreference', 'importTeam', 'input', 'keepRule', 'launchFinished',
       'launchSuggestions', 'liftThrottle', 'listAttachments', 'listFinished', 'listProjects', 'listRequests', 'listUpdates', 'liveQuota',

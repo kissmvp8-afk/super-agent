@@ -943,3 +943,42 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .hands-item b { font-size: var(--fs-s); font-weight: 600; }
 .hands-item span { font-size: var(--fs-xs); color: var(--muted); line-height: 1.5; }
 .hands-foot { padding: 6px 10px 4px; font-size: 11px; color: var(--muted); border-top: 1px solid var(--line); margin-top: 4px; }
+
+/* ---- the project assistant above the projects list (2026-11-26): one quiet box; answers come with lines that go there ---- */
+.assistant { display: flex; flex-direction: column; gap: var(--sp-2); padding: 12px 12px 10px; border: 1px solid var(--line); border-radius: var(--r-l);
+  background: var(--glass-strong); box-shadow: var(--shadow-1); }
+.assistant-head { display: flex; align-items: baseline; justify-content: space-between; }
+.assistant-title { font-size: var(--fs-s); font-weight: 600; color: var(--ink-soft); letter-spacing: .3px; }
+.assistant-head .link { font-size: var(--fs-xs); color: var(--muted); }
+.assistant-thread { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-2); max-height: 42vh; overflow-y: auto;
+  overscroll-behavior: contain; }
+.assistant-thread:empty { display: none; }
+.assistant-turn.me { align-self: flex-end; max-width: 88%; padding: 6px 10px; border-radius: var(--r-m) var(--r-m) var(--r-xs) var(--r-m);
+  background: color-mix(in srgb, var(--accent) 9%, var(--panel)); color: var(--text); font-size: var(--fs-s); line-height: 1.5; }
+.assistant-turn.ai { font-size: var(--fs-s); line-height: 1.6; color: var(--ink-soft); }
+.assistant-turn.thinking { color: var(--muted); letter-spacing: 2px; }
+.assistant-from { font-size: var(--fs-xs); color: var(--muted); margin-bottom: 2px; }
+.assistant-words { white-space: pre-wrap; overflow-wrap: anywhere; }
+.assistant-links { display: flex; flex-direction: column; margin-top: 6px; border-top: 1px solid var(--line); }
+.assistant-link { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; width: 100%; text-align: left; padding: 7px 18px 7px 2px;
+  border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: transparent; color: var(--text); position: relative; cursor: pointer; }
+.assistant-link::after { content: ''; position: absolute; right: 6px; top: 50%; width: 6px; height: 6px; margin-top: -3px;
+  border-right: 1.5px solid var(--off); border-top: 1.5px solid var(--off); transform: rotate(45deg); }
+.assistant-link:hover { background: color-mix(in srgb, var(--accent) 5%, transparent); }
+.assistant-link:hover::after { border-color: var(--accent); }
+.assistant-link-name { font-weight: 600; font-size: var(--fs-s); }
+.assistant-link-words { font-size: var(--fs-xs); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.assistant-picks { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.assistant-form { display: flex; align-items: flex-end; gap: 6px; padding: 4px 4px 4px 10px; border: 1px solid var(--line); border-radius: var(--r-m);
+  background: var(--panel); }
+.assistant-form:focus-within { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); box-shadow: 0 0 0 3px var(--focus); }
+.assistant-form textarea { flex: 1; min-width: 0; border: 0; padding: 5px 0; resize: none; background: transparent; font: inherit; font-size: var(--fs-s);
+  line-height: 1.5; color: var(--text); box-shadow: none; outline: none; }
+.assistant-form textarea::placeholder { color: var(--off); }
+.assistant-send { flex: none; width: 28px; height: 28px; padding: 0; border-radius: 50%; border: 1px solid var(--line); background: transparent;
+  color: var(--muted); font-size: 14px; line-height: 1; }
+.assistant-send:not(:disabled) { border-color: transparent; background: var(--accent); color: var(--accent-text); }
+.assistant-hints { display: flex; flex-wrap: wrap; gap: 6px; }
+.assistant-hint { border: 1px solid var(--line); border-radius: var(--r-pill); background: transparent; color: var(--muted); padding: 2px 10px;
+  font-size: var(--fs-xs); cursor: pointer; }
+.assistant-hint:hover { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); }

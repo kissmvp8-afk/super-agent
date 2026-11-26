@@ -46,6 +46,18 @@
       <h2>项目</h2>
       <button id="left-close" class="icon-btn" title="收起项目栏" aria-label="收起项目栏">«</button>
     </div>
+    <section id="assistant" class="assistant" aria-label="项目助手">
+      <div class="assistant-head"><span class="assistant-title">项目助手</span><button id="assistant-clear" class="link" type="button" hidden>清空</button></div>
+      <ol id="assistant-thread" class="assistant-thread" aria-live="polite"></ol>
+      <form id="assistant-form" class="assistant-form">
+        <textarea id="assistant-input" rows="1" maxlength="4000" placeholder="问问所有项目，比如：有什么要我看的？"></textarea>
+        <button id="assistant-send" class="assistant-send" type="submit" aria-label="问项目助手" disabled>↑</button>
+      </form>
+      <div id="assistant-hints" class="assistant-hints">
+        <button type="button" class="assistant-hint">有什么要我看的？</button>
+        <button type="button" class="assistant-hint">现在在做什么？</button>
+      </div>
+    </section>
     <p class="note side-key"><span class="key-todo">黄色</span>还没做完，<span class="key-done">绿色</span>已完成</p>
     <div class="projects-tools" hidden>
       <input id="projects-search" class="projects-search" type="search" placeholder="搜索项目或需求…" aria-label="搜索项目或需求">

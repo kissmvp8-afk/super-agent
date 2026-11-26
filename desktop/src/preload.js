@@ -124,6 +124,7 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   onPreviewChanged: callback => ipcRenderer.on('preview:changed', (_event, message) => callback(message)),
   onArenaChanged: callback => ipcRenderer.on('arena:changed', (_event, message) => callback(message)),
   onNotifyOpen: callback => ipcRenderer.on('notify:open', (_event, message) => callback(message)),
+  askAssistant: (text, folder) => ipcRenderer.invoke('assistant:ask', String(text), typeof folder === 'string' ? folder : null),
   phonePair: () => ipcRenderer.invoke('phone:pair'),
   phoneDevices: () => ipcRenderer.invoke('phone:devices'),
   phoneForget: id => ipcRenderer.invoke('phone:forget', String(id)),
