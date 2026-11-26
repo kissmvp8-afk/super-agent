@@ -10,6 +10,7 @@ Methods (all of them record or read; none runs an AI, claims, sends or writes a 
     hello                          -> {"version", "data_dir"}
     status                         -> the control state in plain words (always paused while the code gates are off)
     request.submit {folder, text}  -> records one development request as pending in the command inbox
+    request.submit_suggestions {folder, message_id, suggestions: [{index, text}]} -> records a coordinator selection atomically, in order
     request.get    {folder, request} -> the recorded request in that project folder
     request.list   {folder}        -> the requests of that project folder, oldest first, each with its outline status
     team.prompt    {text}                                  -> the prompt for the planning AI to split the user's own agent prompts
@@ -70,6 +71,8 @@ def handle(channel, request):
             result = channel.status()
         elif method == 'request.submit':
             result = channel.submit(params.get('folder'), params.get('text'))
+        elif method == 'request.submit_suggestions':
+            result = channel.submit_suggestions(params.get('folder'), params.get('message_id'), params.get('suggestions'))
         elif method == 'request.get':
             result = channel.request(params.get('folder'), params.get('request'))
         elif method == 'request.list':

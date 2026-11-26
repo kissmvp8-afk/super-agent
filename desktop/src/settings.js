@@ -13,6 +13,7 @@ const PROVIDER_IDS = new Set(['claude', 'codex', 'antigravity', 'kimi', 'grok', 
 const RENAMED = Object.freeze({ gemini: 'antigravity' });
 const renamed = id => (typeof id === 'string' && Object.prototype.hasOwnProperty.call(RENAMED, id) ? RENAMED[id] : id);
 const ROLE_IDS = ['plan', 'write', 'review', 'ui'];
+const HANDS_OFF = ['watch', 'easy', 'full'];
 const CUSTOM_ROLE_ID = /^r-[0-9a-f]{16}$/;
 const MAX_RECENT = 30;
 class Settings {
@@ -92,13 +93,23 @@ class Settings {
     this._save();
   }
 
-  // 省心托管: hands-free autopilot (auto-polish outlines, zero mid-flight acceptance stops, silent throttle, auto planner failover)
-  get autopilot() { return this.value.autopilot === true; }
+  // How much the user hands over, one switch with three levels (HANDS_OFF):
+  //   watch: the user confirms the outline and accepts what only a person can check;
+  //   easy (省心托管): the AIs polish the outline, the reviewing AI also checks the screenshot/person criteria, nothing stops midway;
+  //   full (全交给 AI): as easy, and the polished outline starts by itself when the project's 7-day approval covers it.
+  // Every level stops once at the end for the user to look before anything goes into the project folder, and the red lines
+  // (deleting files, writing outside the project, paid network use, accounts and keys) are always asked.
+  get handsOff() { return HANDS_OFF.includes(this.value.handsOff) ? this.value.handsOff : 'watch'; }
+  get autopilot() { return this.handsOff !== 'watch'; }
 
-  setAutopilot(yes) {
-    this.value.autopilot = yes === true;
+  setHandsOff(level) {
+    if (!HANDS_OFF.includes(level)) throw new Error('refused');
+    this.value.handsOff = level;
+    delete this.value.autopilot;
     this._save();
   }
+
+  setAutopilot(yes) { this.setHandsOff(yes === true ? 'easy' : 'watch'); }
 
   _save() {
     fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
@@ -129,7 +140,9 @@ function load(file) {
   }
   const phonePort = Number.isInteger(raw.phonePort) && raw.phonePort >= 1024 && raw.phonePort <= 65535 ? raw.phonePort : null;
   const critics = Array.isArray(raw.critics) ? [...new Set(raw.critics.map(renamed))].filter(id => available.includes(id)).slice(0, 6) : [];
-  return { project, available, connected, roles, planRole, critics, projects, phonePort, remote: raw.remote === true, autopilot: raw.autopilot === true };
+  // the earlier on/off 省心托管 switch is the middle level
+  const handsOff = HANDS_OFF.includes(raw.handsOff) ? raw.handsOff : raw.autopilot === true ? 'easy' : 'watch';
+  return { project, available, connected, roles, planRole, critics, projects, phonePort, remote: raw.remote === true, handsOff };
 }
 
-module.exports = { Settings, ROLE_IDS };
+module.exports = { Settings, ROLE_IDS, HANDS_OFF };

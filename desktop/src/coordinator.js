@@ -103,41 +103,59 @@ function parseTuning(text) {
   return { patch, rules, memoryDecisions, descriptions, pureCommand };
 }
 
+// The main input box: is this simply a new request, to be written down at once with no AI call? Not when it is a setting
+// command, a question about progress, a list of several things, or (while other work of the project is still open) reads like a
+// follow-up on it or a question.
+const FOLLOW_UP_RE = /(?:刚才|上次|之前那个|前面那个|那个需求|那条|继续|接着|再改|改一下|改回|还是不行|没生效|怎么回事|为什么|是不是|能不能|行不行|吗[？?]?$|[？?]$)/;
+function plainNewRequest(text, { tuning = null, openCount = 0 } = {}) {
+  const input = String(text || '').trim();
+  if (!input) return false;
+  const t = tuning || parseTuning(input);
+  if (t.pureCommand) return false;
+  if (statusQueryScope(input)) return false;   // "进度怎么样", but not "加一个状态筛选"
+  if (/(?:吗|呢)?[？?]$|吗$/.test(input)) return false;   // a question is sorted out first
+  const lines = input.split(/\r?\n/).map(l => l.replace(/^\s*(?:[-*•]|\d+[.、)])\s*/, '').trim()).filter(l => l.length >= 2);
+  if (lines.length >= 2 && input.split(/\r?\n/).filter(l => /^\s*(?:[-*•]|\d+[.、)])/.test(l)).length >= 2) return false;   // a list
+  if (openCount > 0 && FOLLOW_UP_RE.test(input)) return false;
+  return true;
+}
+
 // Group every request in the project into 4 human-attention Overview buckets (with 7-day auto-archive for applied items).
 function buildOverview(requests, { workByRequest = {}, runningSet = new Set(), planningSet = new Set(), now = Date.now() } = {}) {
   const buckets = { waiting: [], review: [], working: [], done: [], archived: [] };
 
   for (const item of requests || []) {
     const id = item.id || item.request;
-    const w = workByRequest[id] || item.work || null;
+    const w = item.work || workByRequest[id] || null;
     const o = item.outline || { versions: 0, approved: false };
     const isRunning = runningSet.has(id);
     const isPlanning = planningSet.has(id);
-    const modules = Array.isArray(w && w.modules) ? w.modules : [];
-    const accepting = modules.filter(m => m.state === 'accepting');
-    const failed = modules.filter(m => m.state === 'failed');
+    const detailModules = workByRequest[id]?.modules ?? w?.modules;
+    const modules = Array.isArray(detailModules) ? detailModules : [];
+    const accepting = item.attention?.accepting ?? modules.filter(m => m.state === 'accepting').length;
+    const failed = item.attention?.failed ?? modules.filter(m => m.state === 'failed').length;
 
     const base = {
       id,
       text: item.text || '',
       plain: item.plain || '',
-      done: w ? (w.done || 0) : 0,
-      total: w ? (w.total || modules.length || 0) : 0,
+      done: w?.done ?? modules.filter(m => m.state === 'done').length,
+      total: w?.total ?? modules.length,
       applied: Boolean(w && w.applied),
       finished: Boolean(w && w.finished),
       running: isRunning,
       planning: isPlanning,
-      waitingCount: accepting.length + failed.length,
+      waitingCount: accepting + failed,
       appliedAt: w ? (w.applied_at || w.appliedAt || null) : null,
       finishedAt: w ? (w.finished_at || w.finishedAt || null) : null,
     };
 
-    if (accepting.length || failed.length) {
-      const detail = accepting.length && failed.length
-        ? `${accepting.length} 个等你验收，${failed.length} 个卡住需看`
-        : accepting.length ? `${accepting.length} 个模块等你验收`
-        : `${failed.length} 个模块没做成，等你看一下`;
-      buckets.waiting.push({ ...base, kind: failed.length ? 'failed' : 'accepting', badge: detail });
+    if (accepting || failed) {
+      const detail = accepting && failed
+        ? `${accepting} 个等你验收，${failed} 个卡住需看`
+        : accepting ? `${accepting} 个模块等你验收`
+        : `${failed} 个模块没做成，等你看一下`;
+      buckets.waiting.push({ ...base, kind: failed ? 'failed' : 'accepting', badge: detail });
     } else if (base.finished && !base.applied) {
       buckets.review.push({ ...base, kind: 'ready_apply', badge: '全部模块已完成 · 待试玩/放进项目' });
     } else if (isRunning || isPlanning) {
@@ -266,11 +284,25 @@ function parseCoordinatorOutput(output) {
   };
 }
 
+// A whole project-status query can skip the model. A question naming a task still needs routing when a model is available.
+function statusQueryScope(text) {
+  const sentence = String(text || '').trim().replace(/[？?。！!]+$/, '').trim();
+  const request = sentence.replace(/^(?:请问(?:一下)?|麻烦你?|请)?\s*(?:帮我|给我)?\s*/, '');
+  const query = request.replace(/^(?:看(?:一?下|看)?|查(?:看|询|一?下)?|汇报(?:一下)?|告诉我)\s*/, '');
+  const subject = query.replace(/^(?:(?:现在|目前|当前|(?:这个|整个|本)?(?:项目|任务|需求))的?\s*)+/, '');
+  if (/^(?:进度|状态|进展)(?:如何了?|怎么样了?|怎样了?|到哪(?:一步|里|儿)?了?|是什么|呢|吧)?$/.test(subject)
+      || /^(?:有?哪些(?:任务)?在等我(?:处理|拍板|验收)?|还有(?:什么|哪些任务)没做(?:完)?|做完了吗|卡在哪(?:里|一步|儿)?了?)$/.test(subject)
+      || (subject !== query && /^(?:怎么样|怎样|如何)了?$/.test(subject))) return 'project';
+  if (/^[^，,。；;！!？?\n]+(?:进度|状态|进展)(?:如何了?|怎么样了?|怎样了?|呢)$/.test(query)
+      || (query !== request && /^[^，,。；;！!？?\n]+(?:任务|模块|需求)的?(?:进度|状态|进展)$/.test(query))) return 'specific';
+  return null;
+}
+
 // Fast zero-token local fallback when user asks for status or no AI is connected yet.
 function heuristicTriage({ text, overview, proposeFirst }) {
   const input = String(text || '').trim();
-  const isStatusQuestion = /(?:进度|状态|现在怎么样|哪些在等我|还有什么没做|做完了吗|卡在哪)/.test(input) && input.length <= 40;
-  if (isStatusQuestion && overview) {
+  const statusScope = statusQueryScope(input);
+  if (statusScope && overview) {
     const b = overview.buckets;
     const parts = [];
     if (b.waiting.length) parts.push(`等你拍板/处理 ${b.waiting.length} 条（${b.waiting.slice(0, 2).map(x => x.text.slice(0, 18)).join('、')}）`);
@@ -279,12 +311,13 @@ function heuristicTriage({ text, overview, proposeFirst }) {
     if (b.done.length) parts.push(`近期已完成 ${b.done.length} 条`);
     return {
       action: 'answer',
-      reply: parts.length ? '当前项目总览：' + parts.join('；') + '。' : '当前项目里还没有正在跑的任务，直接把想做的事发给我就行。',
+      reply: parts.length ? (statusScope === 'specific' ? '目前能确认的项目整体进度：' : '当前项目总览：') + parts.join('；') + '。'
+        : '当前项目里还没有正在跑的任务，直接把想做的事发给我就行。',
       suggestions: [],
     };
   }
   // Multi-line bullet list -> split directly into checkable suggestions.
-  const lines = input.split(/\r?\n/).map(l => l.replace(/^\s*(?:[-*•]|\d+[.、)])\s*/, '').trim()).filter(l => l.length >= 4);
+  const lines = input.split(/\r?\n/).map(l => l.replace(/^\s*(?:[-*•]|\d+[.、)])\s*/, '').trim()).filter(l => l.length >= 2);
   if (lines.length >= 2) {
     return {
       action: 'propose',
@@ -353,6 +386,8 @@ module.exports = {
   pickCoordinatorJob,
   coordinatorPrompt,
   parseCoordinatorOutput,
+  statusQueryScope,
   heuristicTriage,
+  plainNewRequest,
   buildSetupRecommendations,
 };

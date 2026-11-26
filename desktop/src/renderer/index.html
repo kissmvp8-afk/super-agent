@@ -30,7 +30,11 @@
         <ul id="attention-list" class="attention-list"></ul>
       </div>
     </div>
-    <button id="autopilot-button" class="chip compact autopilot" aria-pressed="false" title="省心托管：开启后发需求自动规划打磨、开发零中途打断、出错自动换 AI；删除/越界/付费/密钥红线仍每次问你"><span class="auto-dot" aria-hidden="true">●</span> 省心托管</button>
+    <div class="hands-wrap">
+      <button id="autopilot-button" class="chip compact autopilot" aria-pressed="false" aria-expanded="false" aria-controls="hands-menu"
+        title="要你管多少：三档任选。删文件、写到项目外、花钱联网、碰账号密钥，任何一档都会先问你"><span class="auto-dot" aria-hidden="true">●</span> <span id="hands-label">我盯着</span></button>
+      <div id="hands-menu" class="hands-menu" hidden role="menu" aria-label="要你管多少"></div>
+    </div>
     <button id="phone-button" class="chip" title="用手机扫一下，就能在手机上发需求、看进度、做决定">用手机连接</button>
     <button id="permits-button" class="chip" title="你批准过什么、软件学到了哪些习惯、哪些操作始终问你">授权记录</button>
     <button id="helpers-button" class="chip">AI 助手 <span id="helpers-dots" class="dots"></span></button>

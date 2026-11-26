@@ -216,6 +216,7 @@ read answer
     ...(process.env.SUPER_AGENT_E2E_VIDEO ? { recordVideo: { dir: process.env.SUPER_AGENT_E2E_VIDEO, size: { width: 1120, height: 760 } } } : {}),
     env: {
       PATH: [bin, npmDir, '/usr/bin', '/bin'].join(path.delimiter), HOME: home, SHELL: '/bin/sh', LANG: 'C.UTF-8',
+      NPM_CONFIG_OFFLINE: 'true',   // installed-CLI discovery also checks npm for updates; the fixture has no registry
       SUPER_AGENT_USER_DATA: userData, SUPER_AGENT_OFFLINE: '1', DISPLAY: process.env.DISPLAY || '', XAUTHORITY: process.env.XAUTHORITY || '', ...(process.env.TZ ? { TZ: process.env.TZ } : {}),
     },
   });
@@ -902,12 +903,20 @@ read answer
     await page.locator('#palette-list .palette-item', { hasText: '导出 PDF' }).waitFor();
     await page.keyboard.press('Escape');
     await page.locator('#palette').waitFor({ state: 'hidden' });
-    await page.locator('#autopilot-button').click();   // off -> on
+    // 要你管多少: one switch, three levels; every level says the red lines are always asked
+    await page.locator('#autopilot-button').click();
+    await page.locator('#hands-menu .hands-foot', { hasText: '哪一档都会先问你' }).waitFor();
+    assert.equal(await page.locator('#hands-menu .hands-item').count(), 3);
+    await shot('9c-hands-menu.png');
+    await page.locator('#hands-menu .hands-item[data-level="easy"]').click();
     assert.equal(await page.locator('#autopilot-button').getAttribute('aria-pressed'), 'true');
-    assert.equal((await page.evaluate(() => window.superAgent.state())).autopilot, true);
-    await page.locator('#autopilot-button').click();   // on -> off (so step 8c tests manual trouble card)
+    await page.locator('#hands-label', { hasText: '省心托管' }).waitFor();
+    const handsState = await page.evaluate(() => window.superAgent.state());
+    assert.deepEqual([handsState.handsOff, handsState.autopilot], ['easy', true]);
+    await page.locator('#autopilot-button').click();   // back to 我盯着 (so step 8c tests the manual trouble card)
+    await page.locator('#hands-menu .hands-item[data-level="watch"]').click();
     assert.equal(await page.locator('#autopilot-button').getAttribute('aria-pressed'), 'false');
-    assert.equal((await page.evaluate(() => window.superAgent.state())).autopilot, false);
+    assert.equal((await page.evaluate(() => window.superAgent.state())).handsOff, 'watch');
     await shot('9b-finished-projects.png');
     await finishedItem.getByRole('button', { name: '打开项目文件夹' }).click();
     await finishedItem.getByRole('button', { name: '打开做好的文件（工作副本）' }).click();
@@ -1063,7 +1072,7 @@ read answer
     assert.equal(locked.process, 'undefined');
     assert.ok(locked.opened);
     assert.deepEqual(locked.api, [
-      'addAttachments', 'adoptRole', 'applyWork', 'approveOutline', 'arenaAdopt', 'arenaStart', 'cancelPlanner', 'cancelUpdate', 'checkQuota',
+      'addAttachments', 'adoptRole', 'applyWork', 'approveOutline', 'arenaAdopt', 'arenaStart', 'autoStartOutline', 'cancelPlanner', 'cancelUpdate', 'checkQuota',
       'chooseProject', 'chooseProviders', 'clearUpdates', 'closeTerminal', 'continueWork', 'decide', 'decideAll', 'detectProviders', 'dismissHabit',
       'editOutline', 'exportRole', 'fastStart', 'forgetGotcha', 'forgetPreference', 'importTeam', 'input', 'keepRule', 'launchFinished',
       'launchSuggestions', 'liftThrottle', 'listAttachments', 'listFinished', 'listProjects', 'listRequests', 'listUpdates', 'liveQuota',
@@ -1073,19 +1082,57 @@ read answer
       'phoneRemote', 'phoneRemoteOpen', 'previewCapture', 'previewLaunch', 'previewStop', 'projectHub', 'publicRoles', 'removeAttachment',
       'removeKey', 'removeOldCopy', 'removeRole', 'removeRule', 'resize', 'restoreThrottle', 'retryModule', 'revokePermit', 'revokeRule',
       'rollbackWork', 'runPlanner', 'saveKey', 'saveProjectBrief', 'saveProjectMemory', 'saveProjectPacing', 'saveRole', 'sendCoordinator',
-      'sendModuleMessage', 'setAutopilot', 'setConnected', 'setCritics', 'setDeferPerson', 'setPlanRole', 'setRole', 'sharePrepare',
+      'sendModuleMessage', 'setConnected', 'setCritics', 'setDeferPerson', 'setHandsOff', 'setPlanRole', 'setRole', 'sharePrepare',
       'shareRolePrepare', 'shareRoleUpload', 'shareUpload', 'startUpdates', 'state', 'status', 'stopAllWork', 'stopLaunch', 'stopWork',
-      'submitFeedback', 'submitRequest', 'switchProject', 'tryFinished', 'tweak', 'upgradeProject', 'viewCode', 'widenRule', 'workState']);
+      'submitFeedback', 'submitRequest', 'switchProject', 'tryFinished', 'tweak', 'viewCode', 'widenRule', 'workState']);
     // Module 1 was sent back once for 保存以后没有任何提示 and then passed: a one-off problem is not learned as a project gotcha
     // (only one that came back in two rounds is).
     assert.equal(await page.locator('.gotcha-chip').count(), 0);
-    // Phase 1: Project Overview attention buckets + Upgrade to Ongoing Project + Natural-language tuning + Standing Brief/Memory
-    await page.locator('#project-overview .overview-pill[data-bucket="done"]').waitFor();
-    await page.locator('#project-hub').getByRole('button', { name: '升格为持续项目' }).click();
-    await page.locator('#project-hub .hub-suggest-item').first().waitFor();
-    await page.locator('#coord-input').fill('最多同时跑 2 个模块，只在卡住或完工时叫我');
-    await page.locator('#project-hub').getByRole('button', { name: '发给总管' }).click();
-    await page.locator('#project-hub .hub-chip', { hasText: '并发上限 2' }).waitFor();
+    // The one input box is also the project coordinator: a setting said in a sentence is applied (and shown with × to undo),
+    // a question about progress is answered in the coordinator's conversation, and nothing new is written down for either.
+    const requestsBefore = (await page.evaluate(() => window.superAgent.listRequests())).length;
+    await page.locator('#input').fill('最多同时跑 2 个模块，只在卡住或完工时叫我');
+    await page.getByRole('button', { name: '发送' }).click();
+    await page.locator('#project-hub .hub-chip', { hasText: '最多同时做 2 个' }).waitFor();
+    await page.locator('#input').fill('现在进度怎么样');
+    await page.getByRole('button', { name: '发送' }).click();
+    await page.locator('#project-hub .hub-msg.coordinator', { hasText: '当前项目' }).waitFor();
+    assert.equal((await page.evaluate(() => window.superAgent.listRequests())).length, requestsBefore, 'no request was made of either');
+    assert.equal(await page.locator('#project-overview').isVisible(), false, 'what waits on you is only in 待你处理');
+    // A list said in one message comes back as a card of suggestions to tick. A report that redraws the hub keeps what was unticked,
+    // and two overlapping clicks never write the same suggestion down twice.
+    await page.locator('#input').fill('- 订单页加一个导出按钮\n- 首页加一个最近订单列表');
+    await page.getByRole('button', { name: '发送' }).click();
+    const setupCard = page.locator('#project-hub .hub-msg').filter({ has: page.locator('.hub-suggest-item') }).first();
+    await setupCard.waitFor();
+    const setupChoices = setupCard.getByRole('checkbox');
+    await setupChoices.nth(1).uncheck();
+    const setupMessage = await setupCard.getAttribute('data-id');
+    await assert.rejects(page.evaluate(id => window.superAgent.launchSuggestions(id, [null]), setupMessage), /选择有误/);
+    const replies = await page.locator('#project-hub .hub-msg.coordinator').count();
+    await page.locator('#input').fill('只在卡住或完工时叫我');
+    await page.getByRole('button', { name: '发送' }).click();
+    await page.locator('#project-hub .hub-msg.coordinator').nth(replies).waitFor();
+    assert.equal(await setupChoices.nth(1).isChecked(), false, 'a coordinator update preserves the selection');
+    await setupCard.getByRole('button', { name: '一键创建已选任务' }).click();
+    await setupCard.locator('.hub-suggest-item.launched').first().waitFor();
+    await setupCard.getByRole('button', { name: '一键创建已选任务' }).waitFor();
+    assert.equal(await setupChoices.nth(1).isEnabled(), true, 'the unchecked suggestion is still available');
+    const overlap = await page.evaluate(id => Promise.all([
+      window.superAgent.launchSuggestions(id, [1]), window.superAgent.launchSuggestions(id, [0, 1]),
+    ]), setupMessage);
+    assert.deepEqual(overlap.map(r => r.created.length).sort(), [0, 1]);
+    const hub = await page.evaluate(() => window.superAgent.projectHub());
+    assert.equal(new Set(hub.messages.find(m => m.id === setupMessage).suggestions.map(s => s.requestId)).size, 2);
+    const beforeStatus = fs.readFileSync(plannerLog, 'utf8');
+    const statusReply = await page.evaluate(() => window.superAgent.sendCoordinator('请问目前项目的进度怎么样？'));
+    assert.equal(statusReply.reply.kind, 'answer');
+    // A plain new request is written down at once: no model call, and exactly once.
+    const statusFeature = '给订单页加一个状态筛选';
+    const featureReply = await page.evaluate(text => window.superAgent.sendCoordinator(text), statusFeature);
+    assert.ok(featureReply.created, 'a plain new request is written down');
+    assert.equal(fs.readFileSync(plannerLog, 'utf8'), beforeStatus, 'neither the status question nor the new request calls a model');
+    assert.equal((await page.evaluate(() => window.superAgent.listRequests())).filter(r => r.text === statusFeature).length, 1);
     await page.locator('#project-hub .hub-tab[data-tab="brief"]').click();
     await page.locator('#project-hub .hub-meter', { hasText: /200 行/ }).waitFor();
     await shot('12-project-coordinator.png');
@@ -1124,7 +1171,7 @@ print(json.dumps([d.execute("SELECT count(*) FROM outline_versions").fetchone()[
   const rows = execFileSync('python3', ['-c', `import sqlite3,sys,json; d=sqlite3.connect(sys.argv[1]);
 print(json.dumps(d.execute("SELECT state,count(*) FROM command_intents GROUP BY state").fetchall()))`,
     path.join(data, 'command-inbox.sqlite')]).toString();
-  assert.deepEqual(JSON.parse(rows), [['pending', 2]]);   // the request that was finished, and one sent later (8b)
+  assert.deepEqual(JSON.parse(rows), [['pending', 5]]);   // the original two, two coordinator suggestions, and the status-filter feature
   const settings = JSON.parse(fs.readFileSync(path.join(userData, 'settings.json'), 'utf8'));
   assert.equal(settings.project, project);
   assert.deepEqual(settings.connected, { claude: true, codex: true });

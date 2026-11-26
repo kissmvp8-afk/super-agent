@@ -357,3 +357,26 @@ test('projects: the phone sees every project by name and a short id (never a pat
     assert.equal((await t.call('POST', '/api/requests', { token, body: { project: '../etc' } })).status, 400);
   } finally { await t.cleanup(); }
 });
+
+test('the phone input box is the computer one: a question gets the coordinator answer and nothing is written down', async () => {
+  const t = await setup();
+  try {
+    const asked = [];
+    t.actions.sendCoordinator = async (text, folder) => {
+      asked.push(text);
+      return /进度/.test(text) ? { created: null, reply: '当前项目总览：后台正在推进 1 条。' }
+        : { created: { id: 'r-new', text, state: 'pending', plain: '已记下' }, reply: '' };
+    };
+    const token = await t.pair();
+    const answer = await t.call('POST', '/api/submit', { body: { text: '现在进度怎么样', draft: 'd-q1234567' }, token });
+    assert.deepEqual(answer.json, { reply: '当前项目总览：后台正在推进 1 条。' });
+    const again = await t.call('POST', '/api/submit', { body: { text: '现在进度怎么样', draft: 'd-q1234567' }, token });
+    assert.deepEqual(again.json, answer.json);
+    const made = await t.call('POST', '/api/submit', { body: { text: '加一个导出按钮' }, token });
+    assert.equal(made.json.id, 'r-new');
+    assert.deepEqual(asked, ['现在进度怎么样', '加一个导出按钮']);
+    assert.equal(t.actions.log.filter(l => l[0] === 'submit').length, 0);
+  } finally {
+    await t.cleanup();
+  }
+});
