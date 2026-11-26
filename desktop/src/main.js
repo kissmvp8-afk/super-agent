@@ -306,6 +306,7 @@ const PROGRESS_COALESCE_MS = 80;
 
 function send(channel, payload) {
   if (window && !window.isDestroyed()) window.webContents.send(channel, payload);
+  if (channel === 'coordinator:changed') tellPhone('messages', null);   // the project conversation on the phone too
 }
 
 function sendProgress(channel, key, payload) {
@@ -1176,6 +1177,20 @@ function registerActions() {
       send('phone:changed', { kind: 'work', request });
       return state;
     },
+    // the project coordinator's conversation (what the phone input box asked, and its answers), the one 托管 switch, the
+    // pictures the trial run took, and 免打扰 (no notifications on the phone either)
+    listMessages: async folder => {
+      const at = folder || (projectInfo() && projectInfo().folder);
+      return at && projectStore ? projectStore.get(at).messages : [];
+    },
+    setHandsOff: async level => {
+      if (!HANDS_OFF.includes(level)) throw new Error('refused');
+      settings.setHandsOff(level);
+      send('phone:changed', { kind: 'settings', request: null });
+    },
+    shots: async request => (artifacts ? artifacts.readAll(request) : {}),
+    shot: async (request, module, which) => (artifacts ? artifacts.image(request, module, which) : null),
+    muted: folder => Boolean(projectStore && folder && projectStore.get(folder).pacing.notifyMode === 'quiet'),
     reviseOutline: async (request, note) => {
       send('phone:changed', { kind: 'outline', request });
       try {
@@ -1262,6 +1277,7 @@ function registerActions() {
   handle('settings:hands-off', async level => {
     if (!HANDS_OFF.includes(level)) throw new Error('refused');
     settings.setHandsOff(level);
+    tellPhone('settings', null);
     return appState();
   });
 

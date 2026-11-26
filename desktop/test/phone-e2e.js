@@ -10,6 +10,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { chromium, devices } = require('playwright');
 const { PhoneLink } = require('../src/phone');
+// a 2 x 2 grey picture, for the trial run's screenshots
+const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADklEQVR4nGO4c+cOAwMAEYgDsTlFrIsAAAAASUVORK5CYII=';
 
 function fakeApp() {
   const log = [];
@@ -31,9 +33,11 @@ function fakeApp() {
   };
   let approved = false;
   let work = null;
+  let handsOff = 'watch';
+  const messages = [];
   const app = {
     log,
-    appState: async () => ({ project: { name: '记账小工具', folder: '/tmp/x' }, working: work && work.live ? [{ request: 'r1' }] : [] }),
+    appState: async () => ({ project: { name: '记账小工具', folder: '/tmp/x' }, working: work && work.live ? [{ request: 'r1' }] : [], handsOff }),
     listProjects: async () => [{ folder: '/tmp/x', name: '记账小工具', current: true, items: requests },
       { folder: '/tmp/y', name: '番茄钟', current: false, items: [{ id: 'q1', text: '做个番茄钟', outline: { versions: 1, approved: false }, work: null }] }],
     listRequests: async () => requests.slice().reverse(),
@@ -79,6 +83,18 @@ function fakeApp() {
     },
     retry: async () => work,
     reviseOutline: async (id, note) => { log.push(['revise', id, note]); },
+    // the phone input box is the computer's: a question is answered by the project coordinator, in the conversation
+    listMessages: async () => messages,
+    sendCoordinator: async text => {
+      if (!/[？?]$/.test(text)) return { created: await app.submitRequest(text), reply: '' };
+      messages.push({ id: 'c-' + messages.length, role: 'user', text, at: Date.now() });
+      await new Promise(r => setTimeout(r, 300));
+      messages.push({ id: 'c-' + messages.length, role: 'coordinator', text: '「记账小工具」的大纲写好了，等你确认开工。', at: Date.now(), kind: 'answer' });
+      return { created: null, reply: messages.at(-1).text };
+    },
+    setHandsOff: async level => { log.push(['hands', level]); handsOff = level; },
+    shots: async id => (id === 'r1' ? { 1: { captured: true, mobileFile: 'm1-mobile.png', desktopFile: 'm1-desktop.png', errors: [], at: 7 } } : {}),
+    shot: async () => PNG,
   };
   return app;
 }
@@ -118,6 +134,18 @@ async function main() {
         await page.click('#send');
         await page.locator('.card', { hasText: '导出 Excel' }).waitFor();
         assert.deepEqual(app.log.at(-1), ['submit', '加一个导出 Excel 的按钮']);
+        // a question: what you asked shows at once with the dots, then the coordinator's answer under it, in the conversation
+        await page.fill('#ask', '现在做到哪了？');
+        await page.click('#send');
+        await page.locator('#list .turn[data-id="asking"] .typing').waitFor();
+        await page.locator('#list .ai', { hasText: '大纲写好了，等你确认开工' }).waitFor();
+        await page.waitForFunction(() => !document.querySelector('#list .turn[data-id="asking"]'));
+        assert.equal(await page.locator('#list .me', { hasText: '现在做到哪了？' }).count(), 1, 'said once');
+        const order = await page.locator('#list .turn').evaluateAll(t => t.map(x => x.textContent));
+        assert.ok(order.findIndex(t => t.includes('导出 Excel')) < order.findIndex(t => t.includes('现在做到哪了')), order.join('|'));
+        assert.ok(!(await page.locator('#toast').textContent()).includes('大纲写好了'), 'not a toast');
+        assert.match(await page.locator('#list .card', { hasText: '记账小工具，能记' }).textContent(), /大纲写好了，等你确认开工/);
+        await snap('1b-asked');
       }
 
       await page.locator('#list .card', { hasText: '记账小工具' }).click();
@@ -187,6 +215,9 @@ async function main() {
       // a module that waits for the user sends them back to the card on the request's page
       await page.locator('.checklist button', { hasText: '账本列表' }).click();
       await page.locator('#module .go').waitFor();
+      await page.locator('#module-body .shot.mobile img.in').waitFor();   // what the trial run saw, phone-sized first
+      assert.equal(await page.locator('#module-body .shot').count(), 2);
+      await snap('8b-module-shots');
       await page.click('#module .go');
       await page.waitForFunction(() => !document.querySelector('#module').classList.contains('open'));
 
@@ -219,6 +250,12 @@ async function main() {
         await page.click('#home-overview');
         await page.locator('#overview.open').waitFor();
         assert.match(await page.locator('#overview-body').textContent(), /正在做 · \d/);
+        // 托管, the computer's one switch: the thumb moves at once, the computer is told
+        assert.equal(await page.locator('.seg button.on').textContent(), '我盯着');
+        await page.locator('.seg button', { hasText: '省心托管' }).click();
+        await page.locator('.seg.at-1 button.on', { hasText: '省心托管' }).waitFor();
+        await page.waitForFunction(() => document.querySelector('.hwords').textContent.includes('自己验收'));
+        assert.deepEqual(app.log.at(-1), ['hands', 'easy']);
         await page.locator('#overview-body .orow', { hasText: '记账小工具' }).click();
         await page.locator('#detail.open').waitFor();
         await page.waitForFunction(() => !document.querySelector('#overview').classList.contains('open'));

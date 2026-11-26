@@ -224,6 +224,17 @@ class ArtifactStore {
     return out;
   }
 
+  // One picture of a module ('mobile' or 'desktop') as a data URI, or null (the phone fetches them one at a time, phone.js).
+  image(request, key, which) {
+    const rec = this.readAll(request)[String(key)];
+    const name = rec && rec.captured ? (which === 'mobile' ? rec.mobileFile : which === 'desktop' ? rec.desktopFile : null) : null;
+    if (!name || !/^[a-zA-Z0-9._-]+\.png$/.test(name)) return null;
+    try {
+      const buf = fs.readFileSync(path.join(this.dirFor(request), name));
+      return buf.length > 4 * 1024 * 1024 ? null : 'data:image/png;base64,' + buf.toString('base64');
+    } catch { return null; }
+  }
+
   // Copy a module's latest screenshots into `.super-agent-preview/` inside a review snapshot so vision AIs can inspect the UI.
   placeForReview(request, moduleIdx, targetFolder) {
     const rec = this.readAll(request)[String(moduleIdx)];
