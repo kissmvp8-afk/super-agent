@@ -128,6 +128,7 @@ test('real source text is required for every citation; only reviewed measured ro
     ),
   );
   assert.ok(paper.checkReview(review, body + '[[S2]]', data));
+  assert.ok(paper.checkReview(review, body + '这一处也要复核。[[S1]]', data));
   const state = {
     request: 'paper',
     folder,
@@ -172,6 +173,7 @@ test('real source text is required for every citation; only reviewed measured ro
     '01.tex',
   );
   const result = fs.readFileSync(section, 'utf8');
+  assert.doesNotMatch(paper.filesFor(state).get('references.bib'), /未找到的出处/);
   assert.match(result, /0\.45/);
   assert.doesNotMatch(result, /99/);
   assert.match(result, /includegraphics/);

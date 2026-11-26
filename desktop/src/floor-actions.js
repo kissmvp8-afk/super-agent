@@ -116,17 +116,32 @@ function register({ handle, dataDir, projectInfo, backend, settings, runAI, secr
   }
   async function syncDelivery(s, explicit = false) {
     const vault = vaultOf(s.folder);
-    if (!vault) return;
-    const includePaper = Boolean(s.paper?.bundle);
-    // A topic delivers its expert notes with the paper, in the same vault confirmation.
-    if (!includePaper && (floors.data.projects[s.folder]?.topic || !experts.vault())) return;
-    const apartment=experts.vault() || vault;
-    const roots=[...new Set([...(includePaper?[vault]:[]),apartment])];
+    const hasPaper = Boolean(s.paper?.bundle);
+    // Finish a whole topic with one vault confirmation for its paper and expert notes.
+    if (!hasPaper && floors.data.projects[s.folder]?.topic) return;
     if (!explicit && s.syncDecision) return;
-    const outside=roots.filter(r=>{const rel=path.relative(fs.realpathSync(s.folder),fs.realpathSync(r));return rel.startsWith('..'+path.sep)||rel==='..'||path.isAbsolute(rel);});
-    if (outside.length && !(await confirmExternal('同步本次交付到 Obsidian？',roots.join('\n')+'\n'+(includePaper?'论文、工程文件和':'')+'本次专家卡片。'))) {s.syncDecision='later';return;}
-    if (includePaper) {paper.sync(paperRoot,vault,s);syncDocument(s);}
-    experts.sync(apartment); s.syncDecision='synced';
+    const selected = experts.vault();
+    const apartment = selected && fs.existsSync(selected) ? selected : null;
+    const exportPaper = hasPaper && Boolean(vault);
+    const roots = [...new Set([exportPaper && vault, apartment].filter(Boolean))];
+    if (roots.length) {
+      const projectRoot = fs.realpathSync(s.folder);
+      const outside = roots.some(root => {
+        const rel = path.relative(projectRoot, fs.realpathSync(root));
+        return rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel);
+      });
+      const contents = [exportPaper && '论文与工程文件', apartment && '本次专家卡片'].filter(Boolean).join('、');
+      if (outside && !(await confirmExternal('同步本次交付到 Obsidian？', contents + '\n' + roots.join('\n')))) {
+        s.syncDecision = 'later';
+        return;
+      }
+      if (exportPaper) {
+        paper.sync(paperRoot, vault, s);
+        syncDocument(s);
+      }
+      if (apartment) experts.sync(apartment);
+    }
+    s.syncDecision = hasPaper && !vault ? 'paper-local' : selected && !apartment ? 'experts-local' : 'synced';
   }
   async function finishFloor(folder, floor, pkg, text) {
     floors.finish(folder, floor, pkg, text);

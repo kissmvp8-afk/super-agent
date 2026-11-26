@@ -67,7 +67,11 @@ function evidence(floors, folder, id, research) {
   return { sources, experiments, facts };
 }
 const sourceId = (s, id) => /^S[1-9]\d*$/.test(id) && Number(id.slice(1)) <= s.sources.length;
-const refs = (body) => [...new Set([...body.matchAll(/\[\[(S[1-9]\d*)\]\]/g)].map((m) => m[1]))];
+const refs = (body) => Array.from(body.matchAll(/\[\[(S[1-9]\d*)\]\]/g), (m) => m[1]);
+function citedSources(sections, data) {
+  const ids = new Set(sections.flatMap((c) => refs(c.body)));
+  return data.sources.map((text, i) => ({ id: 'S' + (i + 1), text })).filter((s) => ids.has(s.id));
+}
 function checkBody(body, data) {
   if (typeof body !== 'string' || !body.trim() || body.length > 14000) throw new Error('本章正文缺失或过长');
   const plain = body
@@ -98,9 +102,7 @@ function checkReview(review, body, data) {
   if (
     !Array.isArray(checks) ||
     checks.length !== ids.length ||
-    ids.some(
-      (id) => !checks.some((c) => c?.id === id && c.supported === true && typeof c.evidence === 'string' && c.evidence.trim()),
-    )
+    checks.some((c, i) => c?.id !== ids[i] || c.supported !== true || typeof c.evidence !== 'string' || !c.evidence.trim())
   )
     return '请逐条核对引用，每个出处都需要支持正文的具体依据';
   for (const c of checks) {
@@ -168,10 +170,11 @@ function filesFor(s) {
     sections = s.paper.sections,
     markdown = ['# ' + title],
     insert = [];
-  const bibliography = data.sources.map((v, i) => '@misc{S' + (i + 1) + ',\n  title = {' + tex(v) + '}\n}').join('\n\n');
+  const citations = citedSources(sections, data);
+  const bibliography = citations.map(({ id, text }) => '@misc{' + id + ',\n  title = {' + tex(text) + '}\n}').join('\n\n');
   const bbl = [
-    '\\begin{thebibliography}{' + Math.max(1, data.sources.length) + '}',
-    ...data.sources.map((v, i) => '\\bibitem{S' + (i + 1) + '} ' + tex(v)),
+    '\\begin{thebibliography}{' + Math.max(1, citations.length) + '}',
+    ...citations.map(({ id, text }) => '\\bibitem{' + id + '} ' + tex(text)),
     '\\end{thebibliography}',
   ].join('\n');
   const technical = figures(data.experiments).map((chart, i) => {
@@ -212,12 +215,12 @@ function filesFor(s) {
     files.set(rel, lines.join('\n\n'));
     insert.push('\\input{' + rel + '}');
   }
-  if (data.sources.length) markdown.push('## 参考文献', data.sources.map((v, i) => '[S' + (i + 1) + '] ' + v).join('\n\n'));
+  if (citations.length) markdown.push('## 参考文献', citations.map(({ id, text }) => '[' + id + '] ' + text).join('\n\n'));
   const style = s.paper.format,
     cls = CLASSES[style] || 'article';
   files.set('paper.md', markdown.join('\n\n') + '\n');
   files.set('references.bib', bibliography + '\n');
-  if (data.sources.length) files.set('main.bbl', bbl);
+  if (citations.length) files.set('main.bbl', bbl);
   const main = [
     '\\documentclass' + (style === 'ieee' ? '[conference]' : style === 'acm' ? '[sigconf]' : '') + '{' + cls + '}',
     '\\usepackage{graphicx}',
@@ -231,7 +234,7 @@ function filesFor(s) {
     '\\begin{document}',
     '\\maketitle',
     ...insert,
-    ...(data.sources.length ? ['\\bibliographystyle{plain}', '\\bibliography{references}'] : []),
+    ...(citations.length ? ['\\bibliographystyle{plain}', '\\bibliography{references}'] : []),
     '\\end{document}',
   ];
   files.set('main.tex', main.join('\n'));
@@ -328,4 +331,4 @@ function sync(root, vault, s) {
     { managed: true },
   );
 }
-module.exports = { DEFAULTS, options, evidence, refs, checkBody, checkReview, readable, filesFor, build, sync };
+module.exports = { DEFAULTS, options, evidence, refs, citedSources, checkBody, checkReview, readable, filesFor, build, sync };

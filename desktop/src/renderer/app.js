@@ -967,6 +967,8 @@
         }
         const bundle=d.paper.bundle;
         if(bundle) {
+          if(['paper-local','later'].includes(d.syncDecision)) box.append(el('p','note','论文已保存在这台电脑，需要时可以同步到自己的笔记库。'));
+          if(d.syncDecision==='experts-local') box.append(el('p','note','论文已同步。专家经验库重新连接后，可在公寓里同步卡片。'));
           if(bundle.pdf) box.append(button('预览 PDF','primary',()=>renderDocument('pdf')));
           box.append(button('打开论文文件','secondary',()=>renderDocument('files')));
           if(bundle.reason) box.append(el('p','note',bundle.reason),button('重新生成 PDF','link',()=>renderDocument('retry-pdf')));
