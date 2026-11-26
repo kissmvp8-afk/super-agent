@@ -41,6 +41,7 @@ import re
 import sqlite3
 import time
 
+from . import step_templates
 from .confined_sqlite import connect as connect_database
 from .outline_plans import (CHECK_WORDS, FOLDER, MAX_CRITERIA, OutlineError, canonical, extra_step, fingerprint, job as validate_job,
                             module_after, module_extras, module_roles, outline_role, role_task, validate)
@@ -331,8 +332,7 @@ STAGNANT_HINT = ('注意：上一轮和再上一轮遇到了几乎相同的问�
 
 def write_prompt(request_text, outline, idx, problems, done=None, inbox=(), rescue=False, tweak=None, contracts=(), stagnant=False,
                  agreements=(), live=False):
-    parts = ['你是一个写代码的助手，正在按用户确认过的大纲开发一个软件项目。当前文件夹是这个项目的工作副本（不是用户原来的文件夹），'
-             '只在当前文件夹里改文件。']
+    parts = [step_templates.words('build', 'write', 'intro') + '当前文件夹是这个项目的工作副本（不是用户原来的文件夹），只在当前文件夹里改文件。']
     if tweak:
         parts.append(TWEAK_HINT)
     if rescue:
@@ -360,11 +360,9 @@ def write_prompt(request_text, outline, idx, problems, done=None, inbox=(), resc
         parts.append(_inbox_section(inbox))
     if _role_section(outline, idx, 'write'):
         parts.append(_role_section(outline, idx, 'write'))
-    parts.append('''要求：
-1. 只做这个模块；不要做别的模块，也不要改坏已经做好的模块。别的模块可能正在同时开发，你看不到它们还没完成的改动。
-2. 能用自动测试检查的验收标准，请写上测试并运行。
-3. 不要提交 git，不要读写当前文件夹以外的地方，不要删除和这个模块无关的文件。
-4. 用大白话汇报，用户不是程序员。''')
+    parts.append('要求：\n' + step_templates.words('build', 'write', 'duties')
+                 + '\n3. 不要提交 git，不要读写当前文件夹以外的地方，不要删除和这个模块无关的文件。\n'   # the safety rule: always the app's own
+                 + step_templates.words('build', 'write', 'report'))
     parts.append('做完后，只输出一个 JSON 对象，放在下面两行标记之间：\n%s\n%s\n%s' % (
         RESULT_START, '{"summary": "做了什么（不超过 500 字）", "how_to_try": "用户怎么亲自试（不超过 500 字）", '
         '"parts": [{"name": "组成部分的专业名称", "what": "一句话说明", "file": "相对路径", "start": 1, "end": 30}]}', RESULT_END)
@@ -462,7 +460,7 @@ def outside_folder(outline, idx, files):
 
 
 def review_prompt(request_text, outline, idx, summary, files=(), done=None, contracts=(), messages=(), gate_evidence=None, agreements=()):
-    parts = ['你是一个认真的代码检查员。当前文件夹是项目在一个固定版本的副本。只看、只运行检查，不要修改、创建或删除任何文件。']
+    parts = [step_templates.words('build', 'review', 'intro') + '当前文件夹是项目在一个固定版本的副本。只看、只运行检查，不要修改、创建或删除任何文件。']
     parts += _context(request_text, outline, idx, done)
     if _contracts_section(contracts):
         parts.append(_contracts_section(contracts))
@@ -484,11 +482,7 @@ def review_prompt(request_text, outline, idx, summary, files=(), done=None, cont
                         if elsewhere else ''))
     if _role_section(outline, idx, 'review'):
         parts.append(_role_section(outline, idx, 'review'))
-    parts.append('''请检查：
-1. 这个模块做完了没有，有没有明显的错误或安全问题？有必须修改的事项就写 changes，在 problems 逐条列出。通过时写 ok，problems 必须是空列表。
-2. 逐条判断每一条验收标准（index 是编号），result 写 pass（满足）或 fail（不满足），evidence 写证据：看了哪个文件、运行了什么、
-   结果如何。写着“截图给你看”或“需要你亲自试”的标准，evidence 写清楚用户该怎么试、应该看到什么。
-3. 用大白话，用户不是程序员。''')
+    parts.append(step_templates.words('build', 'review', 'checks'))
     parts.append('只输出一个 JSON 对象，放在下面两行标记之间：\n%s\n%s\n%s' % (
         REVIEW_START, '{"verdict": "ok", "problems": [], "criteria": [{"index": 1, "result": "pass", "evidence": "证据"}]}',
         REVIEW_END) + (CHECK_MESSAGES_HINT if len(outline['modules']) > 1 else ''))
