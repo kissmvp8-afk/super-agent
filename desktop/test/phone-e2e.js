@@ -59,7 +59,7 @@ function fakeApp() {
     answerResearch: (folder, id, version, option) => { assert.equal(version, experimentCard(experimentState).version); log.push(['experiment', folder, id, option]); experimentState.ask = null; },
     ownsRequest: async (folder, id) => (await app.listRequests(folder)).some(r => r.id === id),
     appState: async () => ({ project: { name: '记账小工具', folder: '/tmp/x' },
-      budget: { reached: true, spent: 50, limit: 50, pending: [{ label: '调研报告', amount: 2, words: '仅本次放行' }] },
+      budget: { reached: true, spent: 50, limit: 50, pending: [{ label: '调研报告', id:'test-payment', amount: 2, words: '仅本次放行' }] },
       working: [{ request: 'q1' }, ...(work && work.live ? [{ request: 'r1' }] : [])], handsOff }),
     listProjects: async () => [{ folder: '/tmp/x', name: '记账小工具', current: true, items: requests, brief: briefFor('/tmp/x', requests) },
       { folder: '/tmp/y', name: '番茄钟', current: false, items: [tomato, experiment], brief: briefFor('/tmp/y', [tomato, experiment]) }],
@@ -176,6 +176,7 @@ async function main() {
   await link.start(0, '127.0.0.1');
   const browser = await chromium.launch(process.env.PW_CHROMIUM ? { executablePath: process.env.PW_CHROMIUM } : {});
   try {
+    await require('./district-street')(browser);
     for (const scheme of shots ? ['light', 'dark'] : ['light']) {
       const context = await browser.newContext({ ...devices['iPhone 13'], colorScheme: scheme });
       await context.addInitScript(() => {
@@ -195,9 +196,15 @@ async function main() {
       await page.goto(link.pairing().url);
       // the first page: the neighborhood, one quiet line for what waits, and the box (the project assistant); the projects are in a drawer
       await page.locator('#start:not([hidden]) .city-preview').waitFor();
-      await page.locator('#budget-todo', { hasText: '本月花钱已到上限' }).waitFor();
-      assert.match(await page.locator('#budget-todo').innerText(), /调研报告.*¥2/);
-      assert.equal(await page.locator('#budget-todo button').count(), 0);
+      await page.locator('#nudge:not([hidden])').click();
+      const bulletin = page.locator('dialog[open] .city-card');
+      const global = bulletin.locator('[data-project="district"]');
+      await global.getByText('本月花钱已到上限，请查看预算').waitFor();
+      assert.match(await global.innerText(), /¥2[\s\S]*调研报告/);
+      assert.match(await global.innerText(), /请在电脑上处理/);
+      assert.equal(await global.locator('button').count(),0);
+      assert.match(await page.locator('#nudge').innerText(),new RegExp((await bulletin.locator('[data-entry]').count())+' 件事'));
+      await page.getByRole('button',{name:'收起',exact:true}).click();
       assert.ok(!page.url().includes('pair='), 'the one-time code leaves the address bar');
       await page.locator('#link-s.on').waitFor();
       await page.locator('#nudge:not([hidden])', { hasText: /有 \d+ 件事等你看一眼/ }).waitFor();
@@ -206,6 +213,14 @@ async function main() {
         await page.click('.city-preview');
         const city = page.getByRole('dialog', { name: '我的小区' });
         await city.waitFor();
+        await city.locator('.city-guard').click();
+        await city.getByRole('heading',{name:'保安'}).waitFor();
+        await city.locator('.city-cleaner').click();
+        await city.getByRole('heading',{name:'清洁工'}).waitFor();
+        await city.locator('.city-flag[title^="番茄钟"]').click();
+        assert.match(await page.locator(':focus').innerText(), /番茄钟/);
+        await snap('小区公告栏');
+        await city.getByRole('button',{name:'收起卡片'}).click();
         const address = city.locator('.city-address', { hasText: '番茄钟' });
         await address.locator('summary').click();
         const canvas = city.locator('canvas'), rect = await canvas.boundingBox();
@@ -249,7 +264,8 @@ async function main() {
           const lit = (x,y) => { const i = 4 * (y*c.width+x); return bytes[i] === 246 && bytes[i+1] === 211 && bytes[i+2] === 140; };
           for (let y = 3; y < c.height-3; y++) for (let x = 3; x < c.width-3; x++) {
             if (lit(x,y) && lit(x-3,y) && lit(x+3,y) && lit(x,y-3) && lit(x,y+3)) {
-              return { x: r.x + (x+.5)*r.width/c.width, y: r.y + (y+.5)*r.height/c.height };
+              const pos = { x: r.x + (x+.5)*r.width/c.width, y: r.y + (y+.5)*r.height/c.height };
+              if (document.elementFromPoint(pos.x,pos.y) === c) return pos;
             }
           }
         });

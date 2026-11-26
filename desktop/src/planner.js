@@ -65,7 +65,15 @@ const REVIEW = Object.freeze({
   glm: { args: ['run', '-m', 'zhipuai/glm-5.3', '-f', TASK_FILE, CHECK_ATTACHED], input: 'file' },
 });
 
-const MODES = Object.freeze({ plan: HEADLESS, write: WRITE, review: REVIEW });
+// For memory maintenance the input is text, with no project, shell, plugins or model tools.
+const TEXT = Object.freeze({
+  claude: { args: ['-p', '--tools', '', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}', '--setting-sources', '', '--disable-slash-commands', '--no-session-persistence'], input: 'stdin' },
+  codex: { args: ['exec', '--ignore-user-config', '--ignore-rules', '--ephemeral', '--skip-git-repo-check', '-s', 'read-only',
+    ...['shell_tool','unified_exec','apps','plugins','view_image','image_generation','multi_agent','code_mode_host'].flatMap(feature => ['--disable',feature]),
+    '-c', 'web_search="disabled"', '-'], input: 'stdin' },
+  kimi: { args: ['--print', '--agent-file', 'agent.yaml'], input: 'stdin' },
+});
+const MODES = Object.freeze({ plan: HEADLESS, write: WRITE, review: REVIEW, text: TEXT });
 const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$/;
 const OPENCODE_PREFIX = Object.freeze({ deepseek: 'deepseek/', glm: 'zhipuai/' });
 
@@ -148,11 +156,12 @@ async function run(id, prompt, { mode = 'plan', cwd = null, model = null, secret
   if (!spec) throw new PlannerError(mode === 'plan' ? '这一家暂时不能用来做规划，请在“AI 助手”里换一家' : '这一家暂时不能用来写代码或检查');
   const args = argsFor(id, mode, model);
   if (typeof prompt !== 'string' || !prompt) throw new PlannerError('没有要发给 AI 的内容');
-  if (mode !== 'plan' && (typeof cwd !== 'string' || !path.isAbsolute(cwd) || !fs.existsSync(cwd) || !fs.statSync(cwd).isDirectory())) throw new PlannerError('工作文件夹不对');
+  const isolated = mode === 'plan' || mode === 'text';
+  if (!isolated && (typeof cwd !== 'string' || !path.isAbsolute(cwd) || !fs.existsSync(cwd) || !fs.statSync(cwd).isDirectory())) throw new PlannerError('工作文件夹不对');
   const where = await resolve(providers.commandOf(id), { platform, env });
   if (!where) throw new PlannerError('没有找到 ' + providers.provider(id).name + ' 的程序，请先在“AI 助手”里安装');
   const childEnv = { ...providers.childEnv(id, secret, env), PATH: where.path || env.PATH || '' };
-  const dir = mode === 'plan' ? fs.mkdtempSync(path.join(os.tmpdir(), 'super-agent-plan-')) : cwd;
+  const dir = isolated ? fs.mkdtempSync(path.join(os.tmpdir(), 'super-agent-plan-')) : cwd;
   const file = path.join(dir, mode === 'plan' ? PROMPT_FILE : TASK_FILE);
   const limit = timeoutFor(mode, timeout);
   try {
@@ -161,7 +170,11 @@ async function run(id, prompt, { mode = 'plan', cwd = null, model = null, secret
       const add = stageRefs(dir);
       if (typeof add === 'string' && add) finalPrompt += add;
     }
-    fs.writeFileSync(file, finalPrompt, { mode: 0o600 });
+    if (mode !== 'text') fs.writeFileSync(file, finalPrompt, { mode: 0o600 });
+    if (mode === 'text' && id === 'kimi') {
+      fs.writeFileSync(path.join(dir,'agent.yaml'), 'version: 1\\nagent:\\n  name: cleaner\\n  system_prompt_path: ./system.md\\n  tools: []\\n  subagents: {}\\n');
+      fs.writeFileSync(path.join(dir,'system.md'), '只整理输入的文字，按要求返回结果。');
+    }
     return await new Promise((resolvePromise, reject) => {
       // Its own process group (Unix), so stopping it also stops whatever it started (a test run, a dev server).
       const child = spawn(where.file, args, {
@@ -211,7 +224,7 @@ async function run(id, prompt, { mode = 'plan', cwd = null, model = null, secret
       else child.stdin.end();
     });
   } finally {
-    if (mode === 'plan') fs.rmSync(dir, { recursive: true, force: true });
+    if (isolated) fs.rmSync(dir, { recursive: true, force: true });
     else fs.rmSync(file, { force: true });
   }
 }

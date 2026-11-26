@@ -86,7 +86,15 @@ async function main() {
   fs.writeFileSync(path.join(home, '.profile'), `export PATH='${bin}':"$PATH"\n`);
   fakeCli(bin, 'claude', log);
   fakeCli(bin, 'codex', log);
-  fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ project, projects: [project, topicProject, path.join(work, '离线项目')], available: ['claude', 'codex'],
+  const ledger = new (require('../src/floors').FloorStore)(path.join(userData,'floors.json'));
+  const neighbors = ['甲楼','乙楼','丙楼'].map(name => {
+    const folder = path.join(work,name); fs.mkdirSync(folder);
+    ledger.add(folder,[{name:'开发层',template:'build',goal:'改好表单'}]);
+    const floor=ledger.list(folder)[0]; ledger.finish(folder,floor.id);
+    ledger.requestReopen(folder,floor.id,{note:'补一次比较',large:true});
+    return folder;
+  });
+  fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ project, projects: [project, topicProject, path.join(work, '离线项目'), ...neighbors], available: ['claude', 'codex'],
     connected: { claude: true, codex: true }, roles: { plan: 'claude' }, notesVaults: { [project]: vault, [topicProject]:vault } }));
   const shots = process.env.SUPER_AGENT_E2E_SHOTS || null;
   if (shots) fs.mkdirSync(shots, { recursive: true });
@@ -112,6 +120,40 @@ async function main() {
 
     // 1. The project page: a building with one floor (everything as before), 「加高一层」 on the roof.
     await page.getByText('有什么新想法？').waitFor();
+    // Both clients read the live ledgers. Clearing one ticket removes only its building's flag.
+    await page.evaluate(() => window.superAgent.setBudget(0));
+    const top=page.locator('#attention-button');
+    await page.getByRole('button',{name:'待你处理 4',exact:true}).waitFor();
+    await app.evaluate(() => {
+      process.getBuiltinModule('node:os').networkInterfaces = () => ({ test: [{ family: 'IPv4', address: '127.0.0.1', internal: false }] });
+    });
+    const pairing = new URL((await page.evaluate(() => window.superAgent.phonePair())).url);
+    const post = (endpoint, body, token) => fetch(pairing.origin + '/api/' + endpoint, { method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) }, body: JSON.stringify(body) });
+    const { token } = await (await post('pair', { code: pairing.hash.slice('#pair='.length), name: '测试手机' })).json();
+    assert.ok(token);
+    async function sameEntries() {
+      const desktop=await page.evaluate(()=>window.superAgent.listProjects(true));
+      const response=await post('projects',{district:true},token);
+      assert.equal(response.status,200); const phone=await response.json();
+      assert.deepEqual(phone.district.items,desktop.district.items);
+      await top.click();
+      assert.deepEqual(await page.locator('#attention-list [data-entry]').evaluateAll(ns=>ns.map(n=>n.dataset.entry)),phone.district.items.map(i=>i.id));
+      await top.click(); return phone.district.items;
+    }
+    assert.equal((await sameEntries()).length,4);
+    await page.locator('.city-preview').click(); const districtDialog=page.locator('.city-dialog[open]');
+    assert.deepEqual(await districtDialog.locator('.city-flag span').allTextContents(),['1','1','1']);
+    await shot('三栋楼的旗子.png');
+    await districtDialog.locator('.city-flag[title^="乙楼"]').click();
+    const group=page.locator('.city-group:focus'); assert.match(await group.innerText(),/乙楼/);
+    await group.locator('button').click(); await page.getByRole('button',{name:'暂不重开'}).click();
+    await page.getByRole('button',{name:'待你处理 3',exact:true}).waitFor();
+    assert.equal((await sameEntries()).length,3);
+    await page.locator('#nav-home').click(); await page.locator('.city-preview').click();
+    assert.deepEqual(await districtDialog.locator('.city-flag').evaluateAll(ns=>ns.map(n=>n.title[0]).sort()),['丙','甲']);
+    await districtDialog.getByRole('button',{name:'收起',exact:true}).click();
+    await page.evaluate(()=>window.superAgent.setBudget(null));
     const item = page.locator('#projects-list').getByText('tita-刹车');
     await page.waitForTimeout(800);
     if (!(await item.isVisible())) { await page.locator('#left-toggle').click(); await page.waitForTimeout(800); }
@@ -171,14 +213,6 @@ async function main() {
     await shot('3-两轮之后选方案.png');
     // The same decision is reachable from a paired phone, through the real Electron actions and the real research engine.
     await page.locator('.rs-option.rec').waitFor();
-    await app.evaluate(() => {
-      process.getBuiltinModule('node:os').networkInterfaces = () => ({ test: [{ family: 'IPv4', address: '127.0.0.1', internal: false }] });
-    });
-    const pairing = new URL((await page.evaluate(() => window.superAgent.phonePair())).url);
-    const post = (endpoint, body, token) => fetch(pairing.origin + '/api/' + endpoint, { method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) }, body: JSON.stringify(body) });
-    const { token } = await (await post('pair', { code: pairing.hash.slice('#pair='.length), name: '测试手机' })).json();
-    assert.ok(token);
     const buildings = await (await post('projects', {}, token)).json();
     const building = buildings.find(b => b.current);
     const offline = buildings.find(b => b.name === '离线项目');

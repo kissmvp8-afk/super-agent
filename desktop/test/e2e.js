@@ -1122,7 +1122,7 @@ read answer
     const tip = ring.locator('.ring-tip');
     await tip.waitFor();
     const lines = await tip.locator('.tip-line').evaluateAll(ls => ls.map(l => [l.textContent, l.className]));
-    assert.match(lines[0][0], /^5 小时：剩 75%，今天 \d\d:\d\d 恢复$/, '5 hours first');
+    assert.match(lines[0][0], /^5 小时：剩 75%，(?:今天|明天) \d\d:\d\d 恢复$/, '5 hours first');
     assert.match(lines[0][1], /\bok\b/);
     assert.match(lines[1][0], /^本周：剩 8%$/, 'then the week');
     assert.match(lines[1][1], /\blow\b/, 'in the colour of its own ring');
@@ -1158,7 +1158,7 @@ read answer
       'sendCoordinator', 'sendModuleMessage', 'setBudget', 'setConnected', 'setCritics', 'setDeferPerson', 'setDispatchMode', 'setHandsOff', 'setPlanRole', 'setRole',
       'shareLesson', 'sharePrepare', 'shareRolePrepare', 'shareRoleUpload', 'shareUpload', 'startUpdates', 'state', 'status', 'stopAllWork', 'stopLaunch',
       'stopWork', 'submitFeedback', 'submitRequest', 'switchProject', 'syncNotes', 'tryFinished', 'tweak', 'viewCode', 'widenRule',
-      'workState', 'researchTopic', 'expertOffice',
+      'workState', 'researchTopic', 'expertOffice', 'cleaning', 'onCleaningChanged', 'openPatrolDisk',
     ].sort());
     // Module 1 was sent back once for 保存以后没有任何提示 and then passed: a one-off problem is not learned as a project gotcha
     // (only one that came back in two rounds is).

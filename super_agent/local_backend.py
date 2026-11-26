@@ -86,8 +86,22 @@ def handle(channel, request):
                     outlines = ledger.list_statuses(ids)
                 with _ledger(channel, WorkLedger, 'work.sqlite') as work:
                     progress = work.summaries(ids)
-                    attention = work.attention(ids)
+                    waiting = {}
+                    if params.get('waiting_modules') is True:
+                        attention = {}
+                        for row in work.db.execute("""
+                            SELECT request_id, idx, name, state FROM work_modules
+                            WHERE request_id IN (SELECT value FROM json_each(?)) AND state IN ('accepting', 'failed')
+                            ORDER BY request_id, idx""", (json.dumps(ids),)):
+                            waiting.setdefault(row['request_id'], []).append(
+                                {'index': row['idx'], 'name': row['name'], 'state': row['state']})
+                            counts = attention.setdefault(row['request_id'], {'accepting': 0, 'failed': 0})
+                            counts[row['state']] += 1
+                    else:
+                        attention = work.attention(ids)
                 for item in result:
+                    if item['id'] in waiting:
+                        item['waitingModules'] = waiting[item['id']]
                     item['outline'] = outlines[item['id']]
                     item['work'] = progress.get(item['id'])
                     item['attention'] = attention.get(item['id'], {'accepting': 0, 'failed': 0})

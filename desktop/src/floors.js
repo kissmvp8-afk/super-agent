@@ -239,10 +239,13 @@ class FloorStore {
 
   resolveReopen(folder, targetId, approve = true, ticketId = null) {
     const target = this.floor(folder, targetId);
-    const ticket = target.pendingReopen;
-    if (!ticket) throw new FloorError('这一层没有待确认的重开请求');
-    if (ticketId && ticket.id !== ticketId) throw new FloorError('这条补单已处理，请查看下一条');
-    target.pendingReopen = target.reopenQueue?.shift() || null;
+    const pending = [target.pendingReopen,...(target.reopenQueue || [])].filter(Boolean);
+    if (!pending.length) throw new FloorError('这一层没有待确认的重开请求');
+    const index = ticketId ? pending.findIndex(t => t.id === ticketId) : 0;
+    if (index < 0) throw new FloorError('这条补单已处理，请查看下一条');
+    const [ticket] = pending.splice(index,1);
+    target.pendingReopen = pending.shift() || null;
+    target.reopenQueue = pending;
     if (approve) {
       target.state = 'active';
       target.reopens = (Number(target.reopens) || 0) + 1;

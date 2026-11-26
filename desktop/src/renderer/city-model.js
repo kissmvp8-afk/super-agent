@@ -72,7 +72,7 @@ window.CityModel = (() => {
     return { project, x, z, blocks, height: y + (project.brief.waiting ? .95 : .40) };
   }
 
-  function view(canvas, pick) {
+  function view(canvas, pick, street) {
     const ctx = canvas.getContext('2d');
     let lots = [], angle = .57, frame = 0, hits = [], drag = null, width = 0, height = 0;
     let velocity = 0, hovered = null;
@@ -115,13 +115,13 @@ window.CityModel = (() => {
       }
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, width, height);
       hits = [];
-      if (!lots.length) return;
+      const plots = lots.length ? lots : [{ x: 0, z: 0, height: 1.5 }];
       const dark = theme.matches;
       const c = Math.cos(angle), s = Math.sin(angle);
       const depth = (x, z) => x * s + z * c;
       const project = (x, y, z) => [x * c - z * s, depth(x, z) * .46 - y * .89];
       let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
-      for (const l of lots) for (const dx of [-1.50, 1.50]) for (const dz of [-1.37, 1.49]) {
+      for (const l of plots) for (const dx of [-1.70, 1.70]) for (const dz of [-1.37, 3.05]) {
         for (const y of [-.2, l.height]) {
           const [u, v] = project(l.x + dx, y, l.z + dz);
           left = Math.min(left, u); right = Math.max(right, u); top = Math.min(top, v); bottom = Math.max(bottom, v);
@@ -137,7 +137,8 @@ window.CityModel = (() => {
         if (pick && target) hits.push({ points, target });
       }
       // One continuous street under the plots. Adapts softly to day (warm stone) & night (serene slate).
-      const xmax = Math.max(...lots.map(l => l.x)) + 1.44, zmax = Math.max(...lots.map(l => l.z)) + 1.38;
+      const xmax = Math.max(...plots.map(l => l.x)) + 1.44, zmax = Math.max(...plots.map(l => l.z)) + 2.95;
+      const coversLabel = street?.({ point, lots, zmax, scale });
       const ground = (x0, z0, x1, z1, y, color) => poly([point(x0, y, z0), point(x1, y, z0), point(x1, y, z1), point(x0, y, z1)], color);
       const xside = s > 0 ? xmax : -1.44, zside = c > 0 ? zmax : -1.38;
       poly([point(xside, -.17, -1.38), point(xside, -.17, zmax), point(xside, 0, zmax), point(xside, 0, -1.38)], dark ? '#2f2c28' : '#9c9387');
@@ -176,13 +177,6 @@ window.CityModel = (() => {
           ctx.beginPath(); ctx.arc(lx, ly, Math.max(3, scale * .18), 0, Math.PI * 2); ctx.fill();
         }
         const [u, v] = point(.49 + l.x, l.height, l.z - .10);
-        if (l.project.brief.waiting) {
-          const size = Math.min(19, Math.max(12, scale * .35));
-          ctx.fillStyle = '#a55339';
-          ctx.beginPath(); ctx.roundRect(u - size / 2, v - size / 2, size, size, 4); ctx.fill();
-          ctx.fillStyle = '#fff5df'; ctx.font = 'bold ' + size * .82 + 'px sans-serif'; ctx.textAlign = 'center'; ctx.fillText('!', u, v + size * .29);
-          if (pick) hits.push({ points: [[u - size / 2, v - size / 2], [u + size / 2, v - size / 2], [u + size / 2, v + size / 2], [u - size / 2, v + size / 2]], target: { project: l.project, floor: null } });
-        }
         if (pick && isHoverProj && !drag) {
           const fl = hovered.floor ? l.project.brief.floors.find(f => f.id === hovered.floor) : null;
           const [hx, hy] = point(l.x, l.height + .12, l.z);
@@ -203,9 +197,12 @@ window.CityModel = (() => {
           const name = Array.from(l.project.name).slice(0, 9).join('');
           const [px, py] = point(l.x, 0, l.z + 1.21);
           const w = ctx.measureText(name).width + 14;
-          const x = Math.max(w / 2 + 1, Math.min(width - w / 2 - 1, px));
-          let y = Math.min(height - 10, py + 7);
-          if (labels.some(r => Math.abs(r.x - x) < (r.w + w) / 2 && Math.abs(r.y - y) < 18)) y -= 19;
+          const clampX = x => Math.max(w/2+1, Math.min(width-w/2-1,x));
+          const baseY = Math.min(height-10,py+7);
+          const candidates = [[0,0],[0,20],[22,0],[-22,0],[0,-20],[28,18],[-28,18],[0,-38]]
+            .map(([dx,dy])=>[clampX(px+dx),Math.max(9,Math.min(height-10,baseY+dy))]);
+          const [x,y] = candidates.find(([x,y])=>!coversLabel?.(x,y,w) &&
+            !labels.some(r=>Math.abs(r.x-x)<(r.w+w)/2 && Math.abs(r.y-y)<18)) || candidates[0];
           labels.push({ x, y, w });
           const isHot = hovered && hovered.project && hovered.project.id === l.project.id;
           ctx.fillStyle = isHot ? (dark ? '#48413a' : '#fffdf9') : (dark ? '#35312d' : '#f7f4ec');
