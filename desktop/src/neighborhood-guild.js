@@ -38,7 +38,7 @@ function overlapScore(qTokens, text) {
 
 // Collect relevant read-only cross-building lessons & verified modules for `query`.
 // Returns '' when nothing matches (zero prompt bloat).
-function collectGuildContext({ currentFolder, query, projects = [], memory = null, localLibrary = null, maxChars = 760 } = {}) {
+function collectGuildContext({ currentFolder, query, projects = [], lessonsFor = null, localLibrary = null, maxChars = 760 } = {}) {
   if (!query || typeof query !== 'string' || !query.trim()) return '';
   const qTokens = tokenize(query);
   if (!qTokens.size) return '';
@@ -46,12 +46,12 @@ function collectGuildContext({ currentFolder, query, projects = [], memory = nul
   const curResolved = currentFolder ? path.resolve(currentFolder) : '';
   const gotchaHits = [];
 
-  if (memory && typeof memory.listGotchas === 'function') {
+  if (lessonsFor) {
     for (const folder of projects || []) {
       if (!folder || typeof folder !== 'string') continue;
       if (curResolved && path.resolve(folder) === curResolved) continue;
       const bName = path.basename(folder) || '隔壁项目';
-      const list = memory.listGotchas(folder) || [];
+      const list = lessonsFor(folder) || [];
       for (const g of list) {
         const text = typeof g === 'string' ? g : (g && g.text) || '';
         const score = overlapScore(qTokens, text);

@@ -113,10 +113,10 @@
           const acts = el('div', 'fl-banner-actions');
           const ok = el('button', 'primary small', '批准重开这一层');
           ok.type = 'button';
-          ok.addEventListener('click', () => onResolveReopen(f.id, true));
+          ok.addEventListener('click', () => onResolveReopen(f.id, true, f.pendingReopen.id));
           const no = el('button', 'link', '暂不重开');
           no.type = 'button';
-          no.addEventListener('click', () => onResolveReopen(f.id, false));
+          no.addEventListener('click', () => onResolveReopen(f.id, false, f.pendingReopen.id));
           acts.append(ok, no);
           banner.append(txt, acts);
           banners.push(banner);

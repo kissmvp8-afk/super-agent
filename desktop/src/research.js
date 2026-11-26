@@ -27,7 +27,22 @@ const path = require('node:path');
 const templates = require('./templates');
 const { METRICS_FILE } = require('./machine');
 
+const { splitReport } = require('./floor-mail');
+const { maximum } = require('./budget');
+
 class ResearchError extends Error {}
+
+// One displayable quote for both devices, bound to the machine, commands, code and budget.
+function rentalQuote(state, machine, budget) {
+  const r = state.rounds.at(-1);
+  if (!machine?.paid || !r || !Number.isFinite(machine.price) || !(machine.maxHours > 0)) return null;
+  const amount = maximum(machine.price / 60, machine.maxHours * 3600000);
+  const terms = budget ? budget.terms(amount) : { key: '', words: '' };
+  if (budget && terms.key === null) return null;
+  const version = crypto.createHash('sha256').update(JSON.stringify([state.request, r.n, r.change?.commit, machine,
+    state.roadmap?.train, state.roadmap?.eval, terms.key])).digest('hex');
+  return { version, terms: terms.key, words: paidWords(state, r, machine) + terms.words };
+}
 
 const MARKS = {
   roadmap: ['<<<ROADMAP_JSON', 'ROADMAP_JSON>>>'],
@@ -172,7 +187,7 @@ function paidWords(state, r, machine) {
   const h = n => (n < 1 ? Math.max(1, Math.round(n * 60)) + ' 分钟' : (Math.round(n * 10) / 10) + ' 小时');
   const parts = ['第 ' + r.n + ' 轮要在「' + name + '」上跑，这台是租的，要花钱'];
   parts.push(hours === null ? '第一次在这里跑，时长还不知道' : '按前几轮，预计约 ' + h(hours) + (price !== null ? '，大约 ¥' + (Math.ceil(hours * price * 10) / 10) : ''));
-  if (cap) parts.push('最多跑 ' + cap + ' 小时' + (price !== null ? '（约 ¥' + Math.ceil(cap * price) + '）' : '') + '就自动停下');
+  if (cap) parts.push('最多跑 ' + cap + ' 小时' + (price !== null ? '（约 ¥' + (Math.ceil(cap * price * 100) / 100) + '）' : '') + '就自动停下');
   if (price === null) parts.push('价格没填，花费估不出来');
   return parts.join('；') + '。同意只对这一轮有效。';
 }
@@ -187,7 +202,7 @@ function nextAction(state, { paid = false } = {}) {
   if (!r) return { kind: 'begin', n: 0, plan: { title: '基线', what: '先不改训练配置，写好评估脚本，跑一次看现在的水平。' }, auto: false };
   switch (r.step) {
     case 'change': case 'review': case 'analyze': case 'critique': return { kind: 'ai', step: r.step };
-    case 'run': return paid && !r.approvedRun ? { kind: 'ask', ask: 'paid' } : { kind: 'run' };
+    case 'run': return paid && !r.run?.job && typeof r.approvedRun !== 'string' ? { kind: 'ask', ask: 'paid' } : { kind: 'run' };
     case 'stuck': return { kind: 'ask', ask: 'stuck' };
     case 'decided': {
       if (r.passed) return { kind: 'finish' };
@@ -231,9 +246,9 @@ class Research {
   // workspaceFor(request): a Workspace (workspace.js). machines: machine.js Machines; machineStore: MachineStore.
   // onEvent(kind, payload): to the page (and phone). notes(request, round, state): write the round to Obsidian (or nothing).
   // finished(request, handoff): the floor is done. remind(title, body): a calm system notice.
-  constructor({ dir, runAI, who, workspaceFor, discard = () => {}, machines, machineStore, onEvent = () => {}, notes = async () => {},
+  constructor({ dir, runAI, who, workspaceFor, discard = () => {}, machines, machineStore, budget = null, manager = null, onEvent = () => {}, notes = async () => {},
     finished = async () => {}, remind = () => {}, template = templates.load('research'), now = () => Date.now(), pollMs = 20000 }) {
-    Object.assign(this, { dir, runAI, who, workspaceFor, discard, machines, machineStore, onEvent, notes, finished, remind, template, now, pollMs });
+    Object.assign(this, { dir, runAI, who, workspaceFor, discard, machines, machineStore, budget, manager, onEvent, notes, finished, remind, template, now, pollMs });
     this.loop = template.loop || {};
     this.actives = new Map();   // request -> {controller, done}
   }
@@ -276,7 +291,9 @@ class Research {
     const machine = state.machine ? this.machineStore.get(state.machine) : null;
     const next = nextAction(state, { paid: Boolean(machine && machine.paid) });
     const top = best(state);
-    return { ...state, running: this.running(request), next, best: top ? top.n : null, machineInfo: machine, machines: this.machineStore.list(), who: this.who(),
+    const quote = state.ask?.kind === 'paid' ? rentalQuote(state, machine, this.budget) : null;
+    const ask = state.ask?.kind === 'paid' ? { ...state.ask, words: quote?.words || this.budget?.error || '请先在电脑上补全训练机的小时单价，再确认这一轮。' } : state.ask;
+    return { ...state, ask, quote, running: this.running(request), next, best: top ? top.n : null, machineInfo: machine, machines: this.machineStore.list(), who: this.who(),
       steps: this.template.steps.map(s => ({ id: s.id, kind: s.kind, name: s.name })), stepWords: STEP_WORDS };
   }
 
@@ -335,11 +352,13 @@ class Research {
   }
 
   // A paid machine: the user agrees to this round's run.
-  approveRun(request) {
+  approveRun(request, version) {
     const state = this.get(request);
     const r = state && state.rounds[state.rounds.length - 1];
     if (!r || r.step !== 'run') throw new ResearchError('现在没有要开跑的训练');
-    r.approvedRun = true;
+    const quote = rentalQuote(state, this.machineStore.get(state.machine), this.budget);
+    if (!quote || version !== quote.version || state.ask?.kind !== 'paid') throw new ResearchError('报价已变化，请看一下本轮机器、时长和金额');
+    r.approvedRun = version;
     state.ask = null;
     this._log(state, { who: 'user', text: '同意在租的训练机上跑第 ' + r.n + ' 轮' });
     this.save(state);
@@ -407,7 +426,8 @@ class Research {
       if (signal.aborted) return;
       const state = this.get(request);
       if (!state) throw new ResearchError('找不到这一层');
-      const machine = state.machine ? this.machineStore.get(state.machine) : null;
+      const activeRun = state.rounds.at(-1)?.run;
+      const machine = activeRun?.job && !activeRun.job.ended && activeRun.config ? activeRun.config : state.machine ? this.machineStore.get(state.machine) : null;
       const action = nextAction(state, { paid: Boolean(machine && machine.paid) });
       if (action.kind === 'done') return;
       if (action.kind === 'ask') {
@@ -469,14 +489,17 @@ class Research {
     return parts.filter(Boolean).join('\n\n');
   }
 
-  async _ai(stepId, prompt, { cwd = null, signal }) {
+  async _ai(stepId, prompt, { cwd = null, signal, state }) {
     const s = templates.step(this.template, stepId);
     const { maker, checker } = this.who();
     const provider = s.who === 'checker' ? checker : maker;
     if (!provider) throw new ResearchError('还没有连上能用的 AI，请先在「AI 助手」里连接');
     const mode = s.mode === 'write' ? 'write' : s.mode === 'look' ? 'review' : 'plan';
-    const output = await this.runAI(provider, prompt, { mode, cwd, signal });
-    return { output: typeof output === 'string' ? output : (output && output.output) || '', provider };
+    if (this.manager) prompt += this.manager.context(state.folder, state.request);
+    const output = await this.runAI(provider, prompt, { activity: { folder: state.folder, request: state.request, step: s.id, name: s.name }, purpose: path.basename(state.folder) + ' · ' + state.goal.slice(0, 32) + ' · ' + s.name, mode, cwd, signal });
+    const report = splitReport(typeof output === 'string' ? output : output?.output || '');
+    if (this.manager && report.messages.length) await this.manager.deliver(state.folder, state.request, report.messages);
+    return { output: report.clean, provider };
   }
 
   async _workspace(state) {
@@ -490,7 +513,7 @@ class Research {
     const snap = await ws.snapshot(await ws.head());
     try {
       const prompt = this._prompt('roadmap', { goal: state.goal, stairs: state.stairs || '' });
-      const { output, provider } = await this._ai('roadmap', prompt, { cwd: snap, signal });
+      const { output, provider } = await this._ai('roadmap', prompt, { cwd: snap, signal, state });
       state.roadmap = { ...parseRoadmap(output), by: provider };
       this._log(state, { who: provider, step: 'roadmap', text: '拟好了路线图' });
     } finally { this.discard(snap); }
@@ -502,7 +525,7 @@ class Research {
     const step = templates.step(this.template, 'change');
     const problems = r.problems.length ? '上一次发现了下面的问题，请先改好：\n' + r.problems.map(p => '- ' + p).join('\n') : '';
     const prompt = this._prompt('change', this._vars(state, r, { problems }), r.n === 0 ? step.say_baseline : null);
-    const { output, provider } = await this._ai('change', prompt, { cwd: ws.files, signal });
+    const { output, provider } = await this._ai('change', prompt, { cwd: ws.files, signal, state });
     const result = parseResult(output);
     const commit = await ws.commit('第 ' + r.n + ' 轮：' + r.title);
     r.change = { ...result, commit, by: provider };
@@ -520,7 +543,7 @@ class Research {
     try {
       const prompt = this._prompt('review', this._vars(state, r, { summary: r.change.summary,
         files: changed.files.map(f => '- ' + f.path + (f.status === 'D' ? '（删除）' : '')).join('\n') || '（没有改文件）' }));
-      const { output, provider } = await this._ai('review', prompt, { cwd: snap, signal });
+      const { output, provider } = await this._ai('review', prompt, { cwd: snap, signal, state });
       const v = parseVerdict(output, MARKS.review);
       r.review = { ...v, by: provider };
       this._log(state, { who: provider, step: 'review', text: v.verdict === 'ok' ? '审过了' : '要改：' + v.problems.join('；').slice(0, 200) });
@@ -536,18 +559,27 @@ class Research {
     const r = state.rounds[state.rounds.length - 1];
     if (!machine) throw new ResearchError('这一层的训练机不见了，请重新选一台');
     if (!this.machines.claim(machine, state.request)) throw new ResearchError('「' + machine.name + '」正在跑别的训练，一台训练机同时只跑一个');
-    const ws = await this._workspace(state);
     try {
+      const ws = await this._workspace(state);
       if (!r.run || !r.run.job) {   // a new job: send what changed, start train + eval in the background on the machine
         const from = state.lastSent || ws.base().commit;
         const changed = await ws.changesBetween(from, r.change.commit);
         const files = [];
         for (const f of changed.files.filter(x => x.status !== 'D' && x.path !== METRICS_FILE)) files.push({ path: f.path, data: await ws.blob(r.change.commit, f.path) });
+        const currentQuote = () => rentalQuote(state, this.machineStore.get(state.machine), this.budget);
+        if (machine.paid && (!r.approvedRun || currentQuote()?.version !== r.approvedRun)) { r.approvedRun = null; return; }
         await this.machines.send(machine, files, { workCopy: ws.files, signal });
         state.lastSent = r.change.commit;
         const token = (String(state.request).toLowerCase().replace(/[^a-z0-9]/g, '').slice(-16) || 'floor') + '-' + r.n + '-' + crypto.randomBytes(3).toString('hex');
         const commands = [{ name: 'train', command: state.roadmap.train }, { name: 'eval', command: state.roadmap.eval }];
-        r.run = { startedAt: this.now(), machine: machine.name, paid: machine.paid, sent: files.map(f => f.path), phase: '训练' };
+        r.run = { startedAt: this.now(), config: { ...machine }, machine: machine.name, paid: machine.paid, sent: files.map(f => f.path), phase: '训练' };
+        if (machine.paid) {
+          const quote = currentQuote();
+          if (!quote || quote.version !== r.approvedRun) { r.approvedRun = null; return; }
+          if (this.budget) r.run.charge = this.budget.begin(machine.price / 60, machine.maxHours * 3600000, quote.terms);
+          r.approvedRun = null;
+          this.save(state);
+        }
         r.run.job = await this.machines.start(machine, { token, commands, workCopy: ws.files, signal });
         // what a later reader (保安) needs to retrace the round: the version, the files sent, the commands, where the data is
         r.trace = { commit: r.change.commit, sent: r.run.sent, commands: { train: state.roadmap.train, eval: state.roadmap.eval },
@@ -570,9 +602,20 @@ class Research {
           if (error.unreachable && ++misses < 60) { r.run.words = error.message; this.save(state); await pause(this.pollMs, signal); continue; }
           throw error;
         }
-        r.run.tail = st.tail.slice(-1500);
-        r.run.phase = st.exits.train === undefined ? '训练' : '评估';
-        r.run.checkedAt = this.now();
+        const tail = st.tail.slice(-1500), phase = st.exits.train === undefined ? '训练' : '评估';
+        if (st.alive || st.done || (tail && tail !== r.run.tail) || phase !== r.run.phase) r.run.checkedAt = this.now();
+        r.run.tail = tail;
+        r.run.phase = phase;
+        if (st.leaseError) {
+          r.run.elapsedMs = 0;
+          r.run.job = null;
+          throw new ResearchError('租机没有启动训练，请在训练机确认 Python 3 可用后重试');
+        }
+        if (st.expired) {
+          r.run.endedAt = this.now();
+          r.run.job = null;
+          throw new ResearchError('这一轮已到批准的训练时长，训练机已停下本轮任务');
+        }
         if (st.done) break;
         if (machine.paid && machine.maxHours && this.now() - r.run.startedAt > machine.maxHours * 3600e3) {
           await this.machines.cancel(machine, r.run.job);
@@ -584,6 +627,7 @@ class Research {
         await pause(this.pollMs, signal);
       }
       r.run.endedAt = this.now();
+      r.run.elapsedMs = st.elapsedMs;
       r.run.job = { ...r.run.job, ended: true };
       for (const [name, which] of [['train', '训练'], ['eval', '评估']]) {
         const code = st.exits[name];
@@ -608,7 +652,10 @@ class Research {
       r.step = 'analyze';
       this._log(state, { who: 'machine', step: 'run', text: '跑完了，取回了指标' });
       if (machine.paid) this.remind('训练跑完了', '「' + machine.name + '」是租的训练机，不用的话记得关机，免得空转花钱。');
-    } finally { this.machines.release(machine, state.request); }
+    } finally {
+      if (r.run?.charge && (!r.run.job || r.run.job.ended)) this.budget?.finish(r.run.charge, r.run.elapsedMs);
+      this.machines.release(machine, state.request);
+    }
   }
 
   async _analyze(state, signal) {
@@ -618,7 +665,7 @@ class Research {
     const problems = r.critique && r.critique.verdict === 'changes' ? '上一版结论被挑出了这些毛病，请改正后重写：\n' + r.critique.problems.map(p => '- ' + p).join('\n') : '';
     const prompt = this._prompt('analyze', this._vars(state, r, { summary: r.change ? r.change.summary : '', verdict: verdictLines(r.verdict),
       curves: curveLines(r.data.curves), problems }));
-    const { output, provider } = await this._ai('analyze', prompt, { signal });
+    const { output, provider } = await this._ai('analyze', prompt, { signal, state });
     r.conclusion = { ...parseConclusion(output), by: provider };
     r.step = 'critique';
     this._log(state, { who: provider, step: 'analyze', text: r.conclusion.text.slice(0, 200) });
@@ -629,7 +676,7 @@ class Research {
     const c = r.conclusion;
     const prompt = this._prompt('critique', this._vars(state, r, { verdict: verdictLines(r.verdict), curves: curveLines(r.data.curves),
       conclusion: c.text + '\n下一轮方案：\n' + c.options.map((o, i) => (i + 1) + '. ' + o.title + '：' + o.what + (i === c.recommended ? '（推荐）' : '')).join('\n') }));
-    const { output, provider } = await this._ai('critique', prompt, { signal });
+    const { output, provider } = await this._ai('critique', prompt, { signal, state });
     const v = parseVerdict(output, MARKS.critique);
     r.critique = { ...v, by: provider };
     this._log(state, { who: provider, step: 'critique', text: v.verdict === 'ok' ? '没挑出硬伤' : '挑出：' + v.problems.join('；').slice(0, 200) });
@@ -657,4 +704,4 @@ class Research {
 }
 
 module.exports = { Research, ResearchError, nextAction, judge, best, score, handoff, handoffText, parseRoadmap, parseConclusion, parseVerdict,
-  verdictLines, curveLines, thresholdLines, paidWords, MARKS, STEP_WORDS };
+  verdictLines, curveLines, thresholdLines, paidWords, rentalQuote, MARKS, STEP_WORDS };

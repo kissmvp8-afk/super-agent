@@ -382,6 +382,19 @@
 
   function drawStart() {
     neighborhood.update(projects);
+    const patrol = $('patrol-todo');
+    patrol.hidden = !state?.patrol?.length;
+    patrol.textContent = state?.patrol?.map(i => '巡查 · ' + i.text).join('　') || '';
+    const budget = state?.budget;
+    const todo = $('budget-todo');
+    todo.hidden = !budget;
+    if (budget) {
+      const title = budget.error || (budget.reached ? '本月花钱已到上限 · 约 ¥' + budget.spent + ' / ¥' + budget.limit : '待你处理 · 付费调用');
+      const lines = budget.pending.map(p => p.label + '，本次最多约 ¥' + p.amount + '。' + p.words);
+      todo.replaceChildren(...[title, ...lines, '请在电脑上确认付费或调整预算。'].map(words => {
+        const line = document.createElement('p'); line.textContent = words; return line;
+      }));
+    }
     const waiting = projects.filter(p => p.waiting);
     const n = waiting.reduce((sum, p) => sum + p.waiting, 0);
     const live = projects.reduce((sum, p) => sum + (p.working || 0), 0);
@@ -581,7 +594,7 @@
   // cards where the user is needed. At the bottom, a box to say something when there is something to say.
 
   let detail = { outline: null, work: null };
-  let drawnFor = null;
+  let drawnFor = null, chartStamp = '';
 
   async function openRequest(id, from = null) {
     if (open === id) return;
@@ -648,6 +661,7 @@
     try {
       let next;
       if (room?.stage === 'research' || floor?.template === 'research') next = { research: await requestApi('research', { request: id }, project) };
+      else if (['survey', 'writing'].includes(floor?.template || room?.stage)) next = { report: room?.summary || floor?.rooms.find(r => r.id === id)?.summary || '' };
       else {
         const [outline, work] = await Promise.all([requestApi('outline', { request: id }, project), requestApi('work', { request: id }, project)]);
         next = { outline, work };
@@ -674,7 +688,25 @@
     const r = requests.find(x => x.id === open);
     if (!r) return;
     const experiment = detail.research || r.stage === 'research';
-    $('more').hidden = Boolean(experiment); $('pill').disabled = Boolean(experiment);
+    const report = r.stage === 'survey' || r.stage === 'writing';
+    const charts = experiment && detail.research?.charts;
+    const signature = charts ? JSON.stringify([open, charts]) : '';
+    if (chartStamp !== signature) {
+      chartStamp = signature;
+      const panel = charts && window.ResearchCharts.panel(charts.thresholds, charts.rounds);
+      $('experiment-charts').replaceChildren(...(panel ? [panel] : []));
+      $('experiment-charts').hidden = !panel;
+    }
+    $('more').hidden = Boolean(experiment || report); $('pill').disabled = Boolean(experiment || report);
+    if (report) {
+      $('pill-title').textContent = r.stage === 'survey' ? '调研办公室' : '写作办公室';
+      $('pill-count').textContent = '';
+      $('pill-icon').className = 'ring ' + (r.done ? 'done' : r.need ? 'ask' : '');
+      $('reply').hidden = true;
+      paint($('stream'), '<div class="turn"><div class="me">' + esc(r.text) + '</div><div class="ai"><p>' + esc(r.words)
+        + '</p>' + (detail.report ? '<p>' + esc(detail.report) + '</p>' : '') + '</div></div>');
+      return;
+    }
     if (experiment) {
       const card = detail.research;
       $('pill-title').textContent = '研究办公室';
@@ -685,7 +717,7 @@
         + esc(o.title) + (i === card.recommended ? '（推荐）' : '') + '<small>' + esc(o.what) + '</small></button>').join('');
       const pay = card?.quote && state?.allowStart ? '<button type="button" class="pick" data-experiment="pay">查看本轮费用并决定</button>' : '';
       const desktop = card?.kind === 'roadmap' ? '请在电脑的研究办公室核对训练机、命令和指标门槛。'
-        : card?.kind === 'stuck' ? '请在电脑的研究办公室查看训练记录。' : '';
+        : card?.kind === 'stuck' ? '请在电脑的研究办公室查看训练记录。' : card?.kind === 'paid' && !card.quote ? '请先在电脑上补全这台训练机的报价。' : '';
       paint($('stream'), '<div class="turn"><div class="me">' + esc(card?.goal || r.text) + '</div><div class="ai"><p>' + esc(r.words)
         + '</p>' + [card?.title, card?.conclusion, desktop].filter(Boolean).map(w => '<p>' + esc(w) + '</p>').join('')
         + '</div><div class="picks">' + options + pay + '</div></div>');
@@ -756,7 +788,7 @@
     const put = (key, html) => groups.find(g => g[0] === key)[2].push(html);
     for (const r of requests) {
       if (r.need) put('need', row(r, iconOf(r), wordsOf(r), r.need.kind === 'failed' ? ' is-need' : ''));
-      else if (r.stage === 'finished' || r.stage === 'applied') put('done', row(r, 'done', r.words, ' is-done'));
+      else if (r.done || r.stage === 'finished' || r.stage === 'applied') put('done', row(r, 'done', r.words, ' is-done'));
       else if (r.stage === 'working' && !isLive(r.id)) put('need', row(r, '', '停下了 · ' + r.words));
       else put('work', row(r, 'turning', isLive(r.id) ? '正在做 · ' + r.words : r.words));
     }

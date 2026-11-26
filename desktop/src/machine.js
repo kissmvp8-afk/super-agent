@@ -210,41 +210,74 @@ class Machines {
     if (machine.os === 'windows') {
       const win = folder.replace(/\//g, '\\');
       const d = '.super-agent-run\\' + token;
-      const lines = ['@echo off', 'cd /d "' + win + '"', 'if exist ' + METRICS_FILE + ' del /q ' + METRICS_FILE];
+      const lines = ['@echo off', 'cd /d "' + win + '" || exit /b 1', 'if exist "' + d + '\\cancelled" exit /b', 'mkdir "' + d + '\\running" 2>nul || exit /b 0', 'if exist ' + METRICS_FILE + ' del /q ' + METRICS_FILE];
       for (const c of commands) {
-        lines.push('call ' + c.command + ' > "' + d + '\\' + c.name + '.log" 2>&1', 'set c=%errorlevel%', 'echo %c%> "' + d + '\\' + c.name + '.exit"',
+        lines.push('call ' + c.command + ' > "' + d + '\\' + c.name + '.log" 2>&1', 'set c=%errorlevel%', '> "' + d + '\\' + c.name + '.exit" echo %c%',
           'if not "%c%"=="0" goto end');
       }
-      lines.push(':end', 'echo done> "' + d + '\\done"', '');
+      lines.push(':end', machine.paid ? 'exit /b' : 'echo done> "' + d + '\\done"', '');
       const status = ["Set-Location -LiteralPath '" + win + '\\' + d + "'",
         "foreach ($n in " + commands.map(c => "'" + c.name + "'").join(',') + ") { if (Test-Path \"$n.exit\") { 'EXIT ' + $n + ' ' + (Get-Content \"$n.exit\" -Raw).Trim() } }",
+        "if (Test-Path expired) { 'EXPIRED' }", "if (Test-Path elapsed) { 'ELAPSED ' + (Get-Content elapsed -Raw).Trim() }",
         "if (Test-Path done) { 'DONE' }",
-        "foreach ($n in " + [...commands].reverse().map(c => "'" + c.name + "'").join(',') + ") { if (Test-Path \"$n.log\") { '---LOG'; Get-Content \"$n.log\" -Tail 40; break } }", ''];
-      return { dir, files: [{ path: dir + '/run.cmd', data: Buffer.from(lines.join('\r\n')) }, { path: dir + '/status.ps1', data: Buffer.from(status.join('\r\n')) }] };
+        "foreach ($n in " + [...commands].reverse().map(c => "'" + c.name + "'").join(',') + ") { if (Test-Path \"$n.log\") { '---LOG'; $tail = (Get-Content \"$n.log\" -Tail 40) -join [Environment]::NewLine; $tail.Substring([Math]::Max(0, $tail.Length - 4000)); break } }", ''];
+      const files = [{ path: dir + '/run.cmd', data: Buffer.from(lines.join('\r\n')) }, { path: dir + '/status.ps1', data: Buffer.from(status.join('\r\n')) }];
+      if (machine.paid) {
+        const lease = [
+          "$ErrorActionPreference = 'Stop'",
+          "Set-Location -LiteralPath '" + win + "'",
+          "$job = '" + d + "'",
+          "if (Test-Path \"$job\\done\") { exit }",
+          'try { New-Item -Type Directory "$job\\lease" -ErrorAction Stop | Out-Null } catch { exit }',
+          '$clock = [Diagnostics.Stopwatch]::StartNew()',
+          'try {',
+          "  $process = Start-Process cmd.exe -ArgumentList '/d /c " + d + "\\run.cmd' -PassThru -WindowStyle Hidden",
+          '  if (!$process.WaitForExit(' + Math.ceil(machine.maxHours * 3600000) + ')) {',
+          '    taskkill /T /F /PID $process.Id | Out-Null',
+          '    New-Item -Type File "$job\\expired" -Force | Out-Null',
+          '  }',
+          '} finally {',
+          '  $clock.ElapsedMilliseconds | Set-Content "$job\\elapsed"',
+          '  New-Item -Type File "$job\\done" -Force | Out-Null',
+          '}', '',
+        ];
+        files.push({ path: dir + '/lease.ps1', data: Buffer.from(lease.join('\r\n')) });
+      }
+      return { dir, files };
     }
     const q = v => "'" + v.replace(/'/g, "'\\''") + "'";
-    const lines = ['#!/bin/sh', 'cd ' + q(folder) + ' || exit 1', 'echo $$ > ' + dir + '/pid', 'rm -f ' + METRICS_FILE];
+    const lines = ['#!/bin/sh', 'cd ' + q(folder) + ' || exit 1', 'echo $$ > ' + dir + '/pid', '[ ! -f ' + dir + '/cancelled ] || exit 0', 'rm -f ' + METRICS_FILE];
     for (const c of commands) {
       lines.push('( ' + c.command + ' ) > ' + dir + '/' + c.name + '.log 2>&1', 'c=$?', 'echo $c > ' + dir + '/' + c.name + '.exit',
-        'if [ $c -ne 0 ]; then echo done > ' + dir + '/done; exit 0; fi');
+        'if [ $c -ne 0 ]; then ' + (machine.paid ? '' : 'echo done > ' + dir + '/done; ') + 'exit 0; fi');
     }
-    lines.push('echo done > ' + dir + '/done', '');
+    lines.push(machine.paid ? 'exit 0' : 'echo done > ' + dir + '/done', '');
     const status = ['cd ' + q(folder + '/' + dir) + ' || exit 0', 'for n in ' + commands.map(c => c.name).join(' ') + '; do [ -f $n.exit ] && echo "EXIT $n $(cat $n.exit)"; done',
-      '[ -f done ] && echo DONE', 'for n in ' + [...commands].reverse().map(c => c.name).join(' ') + '; do if [ -f $n.log ]; then echo ---LOG; tail -n 40 $n.log; break; fi; done', 'exit 0', ''];
-    return { dir, files: [{ path: dir + '/run.sh', data: Buffer.from(lines.join('\n')) }, { path: dir + '/status.sh', data: Buffer.from(status.join('\n')) }] };
+      '[ -f expired ] && echo EXPIRED', '[ -f lease-error ] && echo LEASE_ERROR', '[ -f elapsed ] && echo "ELAPSED $(cat elapsed)"', '[ -f done ] && echo DONE', 'for n in ' + [...commands].reverse().map(c => c.name).join(' ') + '; do if [ -f $n.log ]; then echo ---LOG; tail -n 40 $n.log | tail -c 4000; break; fi; done', 'exit 0', ''];
+    const files = [{ path: dir + '/run.sh', data: Buffer.from(lines.join('\n')) }, { path: dir + '/status.sh', data: Buffer.from(status.join('\n')) }];
+    if (machine.paid) {
+      const lease = ['#!/bin/sh', 'cd ' + q(folder) + ' || exit 1', 'mkdir ' + dir + '/lease 2>/dev/null || exit 0',
+        'if command -v python3 >/dev/null 2>&1; then python=python3; else python=python; fi',
+        '"$python" ' + dir + '/training-lease.py ' + (machine.maxHours * 3600) + ' 2>' + dir + '/lease.log',
+        'if [ ! -f ' + dir + '/done ]; then echo error > ' + dir + '/lease-error; echo done > ' + dir + '/done; fi', ''];
+      files.push({ path: dir + '/lease.sh', data: Buffer.from(lease.join('\n')) },
+        { path: dir + '/training-lease.py', data: fs.readFileSync(path.join(__dirname, 'training-lease.py')) });
+    }
+    return { dir, files };
   }
 
   // Start a job: commands [{name: 'train'|'eval', command}] as the user confirmed them. Returns the job {token, folder}.
   async start(machine, { token, commands, workCopy, signal } = {}) {
+    signal?.throwIfAborted();
     for (const c of commands) if (typeof c.command !== 'string' || !c.command.trim() || /[\r\n]/.test(c.command)) throw new MachineError('还没有确认要跑的命令，或命令里有换行');
     if (machine.kind === 'local') {
       const folder = machine.folder || workCopy;
       if (!folder || !fs.existsSync(folder)) throw new MachineError('训练文件夹不存在：' + folder);
       const { dir, files } = this.scripts(machine, token, commands, folder);
       for (const f of files) { const t = path.join(folder, ...f.path.split('/')); fs.mkdirSync(path.dirname(t), { recursive: true }); fs.writeFileSync(t, f.data, { mode: 0o700 }); }
-      const script = path.join(folder, ...dir.split('/'), machine.os === 'windows' ? 'run.cmd' : 'run.sh');
+      const script = path.join(folder, ...dir.split('/'), machine.os === 'windows' ? (machine.paid ? 'lease.ps1' : 'run.cmd') : (machine.paid ? 'lease.sh' : 'run.sh'));
       const child = machine.os === 'windows'
-        ? this.spawnFn('cmd.exe', ['/d', '/c', script], { cwd: folder, detached: true, stdio: 'ignore', windowsHide: true })
+        ? this.spawnFn(machine.paid ? 'powershell.exe' : 'cmd.exe', machine.paid ? ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script] : ['/d', '/c', script], { cwd: folder, detached: true, stdio: 'ignore', windowsHide: true })
         : this.spawnFn('sh', [script], { cwd: folder, detached: true, stdio: 'ignore' });
       if (child && child.unref) child.unref();
       if (child && child.on) child.on('error', () => {});
@@ -252,9 +285,13 @@ class Machines {
     }
     const { dir, files } = this.scripts(machine, token, commands, machine.folder);
     await this.send(machine, files, { signal });
+    signal?.throwIfAborted();
+    const windowsJob = machine.folder.replace(/\//g, '\\') + '\\.super-agent-run\\' + token;
+    const task = (machine.paid ? 'powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ' : '') + '\\"' + windowsJob + (machine.paid ? '\\lease.ps1' : '\\run.cmd') + '\\"';
+    const script = dir + (machine.paid ? '/lease.sh' : '/run.sh');
     const begin = machine.os === 'windows'
-      ? 'schtasks /create /tn SuperAgent-' + token + ' /tr "\\"' + machine.folder.replace(/\//g, '\\') + '\\.super-agent-run\\' + token + '\\run.cmd\\"" /sc once /st 23:59 /f >nul && schtasks /run /tn SuperAgent-' + token
-      : '(command -v setsid >/dev/null 2>&1 && setsid nohup sh ' + dir + '/run.sh || nohup sh ' + dir + '/run.sh) >/dev/null 2>&1 </dev/null &';
+      ? 'schtasks /create /tn SuperAgent-' + token + ' /tr "' + task + '" /sc once /st 23:59 /f >nul && schtasks /run /tn SuperAgent-' + token
+      : '(if command -v setsid >/dev/null 2>&1; then exec setsid nohup sh ' + script + '; else exec nohup sh ' + script + '; fi) >/dev/null 2>&1 </dev/null &';
     const r = await this.exec('ssh', [...sshArgs(machine), machine.host, remoteLine(machine, begin)], { signal });
     if (r.code !== 0) throw new MachineError('没能在训练机上开跑：' + sshWords(r.tail));
     return { token, folder: machine.folder, dir };
@@ -268,28 +305,46 @@ class Machines {
       const lines = [];
       for (const n of ['train', 'eval']) { const f = path.join(d, n + '.exit'); if (fs.existsSync(f)) lines.push('EXIT ' + n + ' ' + fs.readFileSync(f, 'utf8').trim()); }
       if (fs.existsSync(path.join(d, 'done'))) lines.push('DONE');
+      if (fs.existsSync(path.join(d, 'expired'))) lines.push('EXPIRED');
+      if (fs.existsSync(path.join(d, 'lease-error'))) lines.push('LEASE_ERROR');
+      if (fs.existsSync(path.join(d, 'elapsed'))) lines.push('ELAPSED ' + fs.readFileSync(path.join(d, 'elapsed'), 'utf8').trim());
+      if (Number.isInteger(job.pid) && job.pid > 1) {
+        try { process.kill(job.pid, 0); lines.push('ALIVE'); } catch (e) { if (e.code === 'EPERM') lines.push('ALIVE'); }
+      }
       for (const n of ['eval', 'train']) {
         const f = path.join(d, n + '.log');
-        if (fs.existsSync(f)) { const all = fs.readFileSync(f, 'utf8'); lines.push('---LOG', all.slice(-MAX_TAIL)); break; }
+        if (!fs.existsSync(f)) continue;
+        const fd = fs.openSync(f, 'r');
+        try {
+          const size = fs.fstatSync(fd).size, buf = Buffer.alloc(Math.min(size, MAX_TAIL));
+          const bytes = fs.readSync(fd, buf, 0, buf.length, Math.max(0, size - buf.length));
+          lines.push('---LOG', buf.toString('utf8', 0, bytes));
+        } finally { fs.closeSync(fd); }
+        break;
       }
       text = lines.join('\n');
     } else {
       const look = machine.os === 'windows'
-        ? 'powershell -NoProfile -ExecutionPolicy Bypass -File ".super-agent-run\\' + job.token + '\\status.ps1"'
-        : 'sh ' + job.dir + '/status.sh';
+        ? 'powershell -NoProfile -ExecutionPolicy Bypass -Command "if ((Get-ScheduledTask -TaskName SuperAgent-' + job.token + " -ErrorAction SilentlyContinue).State -eq 'Running') { 'ALIVE' }; & '.super-agent-run\\" + job.token + "\\status.ps1'\""
+        : 'p=$(cat ' + job.dir + '/pid 2>/dev/null); if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then echo ALIVE; fi; sh ' + job.dir + '/status.sh';
       const r = await this.exec('ssh', [...sshArgs(machine), machine.host, remoteLine(machine, look)], { signal });
       if (r.code !== 0) { const e = new MachineError('暂时连不上训练机：' + sshWords(r.tail)); e.unreachable = true; throw e; }
       text = r.tail;
     }
+    const at = text.search(/^---LOG\r?$/m);
+    const header = at < 0 ? text : text.slice(0, at);
     const exits = {};
-    for (const m of text.matchAll(/^EXIT (train|eval) (-?\d+)\s*$/gm)) exits[m[1]] = Number(m[2]);
-    const at = text.indexOf('---LOG');
-    return { done: /^DONE\s*$/m.test(text), exits, tail: at >= 0 ? text.slice(at + 7).slice(-MAX_TAIL) : '' };
+    for (const m of header.matchAll(/^EXIT (train|eval) (-?\d+)\s*$/gm)) exits[m[1]] = Number(m[2]);
+    const elapsed = header.match(/^ELAPSED (\d+)\s*$/m);
+    return { done: /^DONE\s*$/m.test(header), alive: /^ALIVE\s*$/m.test(header), expired: /^EXPIRED\s*$/m.test(header), leaseError: /^LEASE_ERROR\s*$/m.test(header),
+      elapsedMs: elapsed ? Number(elapsed[1]) : null, exits, tail: at >= 0 ? text.slice(at + 6).replace(/^\r?\n/, '').slice(-MAX_TAIL) : '' };
   }
 
   // Stop a job's processes (the user pressed 停, or a paid run went past its cap).
   async cancel(machine, job) {
     if (machine.kind === 'local') {
+      const dir = path.join(job.folder, ...job.dir.split('/'));
+      if (fs.existsSync(dir)) fs.writeFileSync(path.join(dir, 'cancelled'), '');
       if (machine.os === 'windows') {
         if (job.pid) await this.exec('taskkill', ['/T', '/F', '/PID', String(job.pid)]).catch(() => {});
         return;
@@ -299,7 +354,7 @@ class Machines {
     }
     const end = machine.os === 'windows'
       ? 'schtasks /end /tn SuperAgent-' + job.token + ' & schtasks /delete /tn SuperAgent-' + job.token + ' /f'
-      : 'p=$(cat ' + job.dir + '/pid 2>/dev/null); [ -n "$p" ] && (kill -TERM -- -$p 2>/dev/null || (pkill -TERM -P $p; kill -TERM $p)); true';
+      : 'touch ' + job.dir + '/cancelled; p=$(cat ' + job.dir + '/pid 2>/dev/null); [ -n "$p" ] && (kill -TERM -- -$p 2>/dev/null || (pkill -TERM -P $p; kill -TERM $p)); true';
     await this.exec('ssh', [...sshArgs(machine), machine.host, remoteLine(machine, end)]).catch(() => {});
   }
 

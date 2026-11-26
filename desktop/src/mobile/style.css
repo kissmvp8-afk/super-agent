@@ -572,3 +572,7 @@ li.open > .fold, .open > .fold { grid-template-rows: 1fr; }
 @media (prefers-reduced-motion: reduce) {
   .nudge-line.waits .dot { animation: none; }
 }
+
+#detail:has(#experiment-charts:not([hidden])) .stream { padding-bottom: 18px; }
+#experiment-charts { max-width: 640px; margin: 0 auto; padding: 0 18px calc(24px + var(--safe-b)); }
+#experiment-charts .rs-svg { stroke: none; }

@@ -111,18 +111,18 @@ test('machine (ssh): a background job; ssh and scp get BatchMode, the port and t
   calls.length = 0;
   const job = await ms.start(gpu, { token: 'q1-1-abcdef', commands: [{ name: 'train', command: 'python train.py --headless' }, { name: 'eval', command: 'python super_agent_eval.py' }] });
   assert.ok(calls.some(c => c[0] === 'scp' && c[c.length - 1] === 'me@gpu:/srv/tita/.super-agent-run/q1-1-abcdef/run.sh'));
-  assert.match(calls[calls.length - 1][calls[calls.length - 1].length - 1], /^cd '\/srv\/tita' && \(command -v setsid .*nohup sh \.super-agent-run\/q1-1-abcdef\/run\.sh/);
+  assert.match(calls[calls.length - 1][calls[calls.length - 1].length - 1], /^cd '\/srv\/tita' && \(if command -v setsid .*nohup sh \.super-agent-run\/q1-1-abcdef\/run\.sh/);
   const script = ms.scripts(gpu, 'q1-1-abcdef', [{ name: 'train', command: 'python train.py' }, { name: 'eval', command: 'python e.py' }], '/srv/tita').files[0].data.toString();
   assert.match(script, /\( python train\.py \) > \.super-agent-run\/q1-1-abcdef\/train\.log 2>&1/);
   assert.match(script, /rm -f super_agent_metrics\.json/);
   const st = await ms.status(gpu, job);
-  assert.deepEqual(st, { done: true, exits: { train: 0, eval: 0 }, tail: 'epoch 9\n' });
+  assert.deepEqual(st, { done: true, alive: false, expired: false, leaseError: false, elapsedMs: null, exits: { train: 0, eval: 0 }, tail: 'epoch 9\n' });
   const got = await ms.metrics(gpu);
   assert.deepEqual(got, { metrics: { x: 1 }, curves: {}, seed: 7 });
   const win = machine.normalize({ kind: 'ssh', name: 'win', host: 'me@win', folder: 'C:/tita', os: 'windows', paid: true, price: 3.5, maxHours: 6 });
   assert.equal(win.maxHours, 6);
   const cmd = ms.scripts(win, 'q1-1-abcdef', [{ name: 'train', command: 'python train.py' }], win.folder).files[0].data.toString();
-  assert.match(cmd, /cd \/d "C:\\tita"\r\n/);
+  assert.match(cmd, /cd \/d "C:\\tita" \|\| exit \/b 1\r\n/);
   assert.match(cmd, /call python train\.py > "\.super-agent-run\\q1-1-abcdef\\train\.log" 2>&1/);
   await assert.rejects(() => ms.send(gpu, [{ path: '../x', data: Buffer.from('') }]), /路径不对/);
   await assert.rejects(() => ms.start(gpu, { token: 'q1-1-abcdef', commands: [{ name: 'train', command: 'a\nb' }] }), /换行/);
@@ -248,8 +248,14 @@ test('the loop stops after the automatic rounds, and a crash goes back to the AI
   await r.start('q2');
   v = r.view('q2');
   assert.equal(v.ask.kind, 'paid');
-  assert.match(v.ask.words, /「租的」上跑.*预计约 1 分钟.*最多跑 8 小时就自动停下.*只对这一轮有效/);
-  r.approveRun('q2');
+  assert.equal(v.quote, null);
+  assert.throws(() => r.approveRun('q2'), /报价/);
+  store.put({ ...cloud, price: 2 });
+  v = r.view('q2');
+  assert.match(v.ask.words, /「租的」上跑.*预计约 1 分钟.*最多跑 8 小时.*¥16.*只对这一轮有效/);
+  store.put({ ...cloud, price: 3 });
+  assert.throws(() => r.approveRun('q2', v.quote.version), /报价/);
+  r.approveRun('q2', r.view('q2').quote.version);
   await r.start('q2');
   v = r.view('q2');
   assert.equal(v.ask.kind, 'choose');
@@ -296,4 +302,38 @@ test('a training that is still running when the app restarts is picked up again,
   await running.catch(() => {});
   assert.equal(second.view('q3').status, 'done');
   assert.equal(fs.readFileSync(path.join(ws.files, 'runs.txt'), 'utf8'), 'started\n');   // trained once, not started over
+});
+
+test('a rented Unix job stops at its approved duration while the desktop is offline', { skip: !unix }, async t => {
+  const folder = temp('sa-rental-');
+  t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+  const machines = new machine.Machines();
+  const rented = machine.normalize({ kind: 'local', name: '测试租机', folder, paid: true, price: 2, maxHours: 0.0001 });
+  const job = await machines.start(rented, { token: 'rental-abcdef', commands: [
+    { name: 'train', command: 'sleep 1 && touch after-deadline' }, { name: 'eval', command: 'touch evaluated' },
+  ] });
+  // No polling or desktop-side cancel until after the command would have finished.
+  await new Promise(resolve => setTimeout(resolve, 1400));
+  const status = await machines.status(rented, job);
+  assert.equal(status.done, true);
+  assert.equal(status.expired, true);
+  assert.ok(status.elapsedMs >= 300);
+  assert.equal(fs.existsSync(path.join(folder, 'after-deadline')), false);
+  assert.equal(fs.existsSync(path.join(folder, 'evaluated')), false);
+});
+
+test('only the job process and its status files attest liveness and completion', { skip: !unix }, async t => {
+  const folder = temp('sa-heartbeat-');
+  t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+  const machines = new machine.Machines();
+  const own = machine.normalize({ kind: 'local', name: '本机', folder });
+  const dir = '.super-agent-run/quiet-job';
+  fs.mkdirSync(path.join(folder, dir), { recursive: true });
+  fs.writeFileSync(path.join(folder, dir, 'train.log'), 'training output\nDONE\nEXIT eval 0\nALIVE\n');
+  const job = { token: 'quiet-job', dir, folder, pid: null };
+  const missing = await machines.status(own, job);
+  assert.equal(missing.alive, false);
+  assert.equal(missing.done, false);
+  assert.deepEqual(missing.exits, {});
+  assert.equal((await machines.status(own, { ...job, pid: process.pid })).alive, true);
 });

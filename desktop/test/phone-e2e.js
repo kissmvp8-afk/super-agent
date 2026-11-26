@@ -9,7 +9,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { chromium, devices } = require('playwright');
-const { buildingBrief } = require('../src/neighborhood');
+const { buildingBrief, experimentCard } = require('../src/neighborhood');
 const { PhoneLink, projectId, requestView } = require('../src/phone');
 // a 2 x 2 grey picture, for the trial run's screenshots
 const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADklEQVR4nGO4c+cOAwMAEYgDsTlFrIsAAAAASUVORK5CYII=';
@@ -41,7 +41,11 @@ function fakeApp() {
   const tomatoCard = { id: 'c-tomato', role: 'coordinator', kind: 'propose', at: 1, text: '接下来可以做这两项。',
     suggestions: [{ text: '加上休息提示' }, { text: '记录专注时长' }] };
   const experiment = { id: 'q2', text: '比较两种专注时长', work: null };
-  const experimentState = { request: 'q2', status: 'waiting', ask: { kind: 'choose' }, rounds: [{ n: 2, step: 'decided' }] };
+  const experimentState = { request: 'q2', goal: experiment.text, status: 'waiting', ask: { kind: 'choose' },
+    roadmap: { thresholds: [{ key: 'reward', label: '平均奖励', op: '>=', target: 8, unit: '分' }] },
+    rounds: [{ n: 2, title: '测量专注时长', step: 'decided', verdict: [{ key: 'reward', value: 9 }],
+      data: { curves: { reward: [[1, 4], [2, 9]] } },
+      conclusion: { options: [{ title: '试 20 分钟', what: '缩短专注时长' }], recommended: 0 } }] };
   function briefFor(folder, items) {
     const floors = [{ id: 'ground', level: 1, name: '建造层', template: 'build', state: 'active', requests: items.filter(r => r !== experiment).map(r => r.id) }];
     if (folder === '/tmp/y') floors.push({ id: 'lab', level: 2, name: '实验室', template: 'research', state: 'active', requests: ['q2'], goal: '比较两种专注时长' },
@@ -51,10 +55,11 @@ function fakeApp() {
   }
   const app = {
     log, briefFor,
-    researchRoom: () => ({ goal: experiment.text, round: 2, kind: experimentState.ask?.kind, version: 'a'.repeat(64), options: experimentState.ask ? [{ title: '试 20 分钟', what: '缩短专注时长' }] : [], recommended: 0 }),
-    answerResearch: (folder, id, version, option) => { assert.equal(version, 'a'.repeat(64)); log.push(['experiment', folder, id, option]); experimentState.ask = null; },
+    researchRoom: () => experimentCard(experimentState),
+    answerResearch: (folder, id, version, option) => { assert.equal(version, experimentCard(experimentState).version); log.push(['experiment', folder, id, option]); experimentState.ask = null; },
     ownsRequest: async (folder, id) => (await app.listRequests(folder)).some(r => r.id === id),
     appState: async () => ({ project: { name: '记账小工具', folder: '/tmp/x' },
+      budget: { reached: true, spent: 50, limit: 50, pending: [{ label: '调研报告', amount: 2, words: '仅本次放行' }] },
       working: [{ request: 'q1' }, ...(work && work.live ? [{ request: 'r1' }] : [])], handsOff }),
     listProjects: async () => [{ folder: '/tmp/x', name: '记账小工具', current: true, items: requests, brief: briefFor('/tmp/x', requests) },
       { folder: '/tmp/y', name: '番茄钟', current: false, items: [tomato, experiment], brief: briefFor('/tmp/y', [tomato, experiment]) }],
@@ -190,6 +195,9 @@ async function main() {
       await page.goto(link.pairing().url);
       // the first page: the neighborhood, one quiet line for what waits, and the box (the project assistant); the projects are in a drawer
       await page.locator('#start:not([hidden]) .city-preview').waitFor();
+      await page.locator('#budget-todo', { hasText: '本月花钱已到上限' }).waitFor();
+      assert.match(await page.locator('#budget-todo').innerText(), /调研报告.*¥2/);
+      assert.equal(await page.locator('#budget-todo button').count(), 0);
       assert.ok(!page.url().includes('pair='), 'the one-time code leaves the address bar');
       await page.locator('#link-s.on').waitFor();
       await page.locator('#nudge:not([hidden])', { hasText: /有 \d+ 件事等你看一眼/ }).waitFor();
@@ -221,9 +229,16 @@ async function main() {
         await page.mouse.move(rect.x + 10, rect.y + 60, { steps: 4 }); await page.mouse.up();
         await snap('0a-neighborhood');
         await address.getByRole('button', { name: /2 楼 · 实验室/ }).click();
+        await page.locator('#experiment-charts .rs-target').waitFor({ state: 'attached' });
+        await page.getByRole('img', { name: 'reward 曲线，最近几轮叠在一起' }).waitFor();
+        assert.equal(await page.locator('#experiment-charts .rs-series').count(), 1);
+        await page.locator('#experiment-charts svg').first().evaluate(svg => { window.shownThreshold = svg; });
+        assert.ok(await page.locator('#experiment-charts').evaluate(el => el.scrollWidth <= el.clientWidth));
+        assert.match(await page.locator('#experiment-charts').innerText(), /门槛 ≥ 8 分/);
         await page.getByRole('button', { name: /试 20 分钟/ }).click();
         await page.waitForFunction(() => !document.querySelector('[data-experiment]'));
         assert.deepEqual(app.log.at(-1), ['experiment', '/tmp/y', 'q2', 0]);
+        assert.equal(await page.evaluate(() => window.shownThreshold === document.querySelector('#experiment-charts svg')), true);
         await page.click('#back'); await page.locator('#detail.open').waitFor({ state: 'hidden' });
         await page.click('#to-projects'); await city.waitFor();
         // Tap the front of the lit office in the model itself, after rotating it. Only the tomato project's ground floor is running.

@@ -1,0 +1,109 @@
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const templates = require('./templates');
+const { splitReport } = require('./floor-mail');
+
+const isDocument = id => id === 'survey' || id === 'writing';
+function words(value, max = 1800) {
+  if (typeof value !== 'string' || !value.trim() || value.length > max) throw new Error('报告内容不完整，请重新生成');
+  return value.trim();
+}
+function packageOf(template, draft) {
+  if (!Array.isArray(draft?.sources) || !draft.sources.length || draft.sources.length > 24) throw new Error('报告缺少可以复核的出处');
+  const sources = draft.sources.map(s => words(s, 800));
+  if (template === 'writing') return { title: words(draft.title, 120), document: words(draft.document, 28000), sources };
+  if (!Array.isArray(draft.options) || draft.options.length < 2 || draft.options.length > 3) throw new Error('请列出两到三个方案');
+  const options = draft.options.map(o => ({ title: words(o.title, 120), tradeoff: words(o.tradeoff) }));
+  if (new Set(options.map(o => o.title)).size !== options.length || !options.some(o => o.title === draft.chosen)) throw new Error('推荐方向需要对应一个候选方案');
+  return { options, chosen: draft.chosen, reason: words(draft.reason), discarded: options.filter(o => o.title !== draft.chosen), sources };
+}
+function handoff(template, data) {
+  return (template === 'writing' ? data.title + '\n\n' + data.document : '推荐「' + data.chosen + '」。' + data.reason + '\n'
+    + data.discarded.map(o => '暂不选「' + o.title + '」：' + o.tradeoff).join('\n')) + '\n出处：' + data.sources.join('、');
+}
+
+class Documents {
+  constructor({ dir, who, runAI, context, publish, changed, manager }) {
+    Object.assign(this, { dir, who, runAI, context, publish, changed, manager });
+    this.active = new Map();
+  }
+  file(id) {
+    if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(id)) throw new Error('需求编号不对');
+    return path.join(this.dir, id + '.json');
+  }
+  get(id) {
+    try { return JSON.parse(fs.readFileSync(this.file(id), 'utf8')); } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
+  }
+  save(s) {
+    s.updatedAt = Date.now();
+    fs.mkdirSync(this.dir, { recursive: true });
+    fs.writeFileSync(this.file(s.request) + '.tmp', JSON.stringify(s), { mode: 0o600 });
+    fs.renameSync(this.file(s.request) + '.tmp', this.file(s.request));
+    this.changed(s);
+  }
+  create(folder, request, template, goal) {
+    if (!isDocument(template)) throw new Error('不支持这一种楼层');
+    const previous = this.get(request);
+    if (previous?.template === template) return;
+    const file = this.file(request);
+    if (previous) fs.copyFileSync(file, file + '.' + previous.template);
+    const archived = file + '.' + template;
+    this.save(fs.existsSync(archived) ? JSON.parse(fs.readFileSync(archived, 'utf8')) :
+      { folder, request, template, goal, step: 'draft', drafts: 0, feedback: '', status: 'idle' });
+  }
+  start(id) {
+    if (this.active.has(id)) return this.active.get(id).job;
+    const controller = new AbortController();
+    const job = Promise.resolve().then(() => this.advance(id, controller.signal)).finally(() => this.active.delete(id));
+    this.active.set(id, { controller, job });
+    return job;
+  }
+  async pause(id) {
+    const active = this.active.get(id);
+    active?.controller.abort();
+    await active?.job;
+  }
+  async advance(id, signal) {
+    const s = this.get(id);
+    if (!s || s.status === 'done') return;
+    try {
+      s.status = 'running'; s.error = null; this.save(s);
+      const t = templates.load(s.template);
+      while (s.step !== 'publish') {
+        const { maker, checker } = this.who(s.author);
+        const provider = s.step === 'draft' ? maker : checker;
+        if (!provider || (s.step === 'review' && provider === s.author)) throw new Error('需要另一家已连接的 AI 独立复核，请在「AI 助手」中连接后继续');
+        const stepName = templates.step(t, s.step).name;
+        const prompt = templates.say(t, s.step, { goal: s.goal, stairs: this.context(s.folder, id),
+          feedback: s.feedback, draft: JSON.stringify(s.draft || {}) }) + this.manager.context(s.folder, id)
+          + '\n用 <<<DOCUMENT_JSON 和 DOCUMENT_JSON>>> 两行包住返回的 JSON。';
+        const result = await this.runAI(provider, prompt, { mode: 'plan', signal, activity: { folder: s.folder, request: id, step: s.step, name: stepName }, purpose: path.basename(s.folder) + ' · ' + s.goal.slice(0, 32) + ' · ' + stepName });
+        signal.throwIfAborted();
+        const report = splitReport(result.tail || result.output || '');
+        const match = report.clean.match(/<<<DOCUMENT_JSON\s*([\s\S]+?)\s*DOCUMENT_JSON>>>/);
+        if (!match) throw new Error('没有收到完整报告，可从这一步重试');
+        const parsed = JSON.parse(match[1]);
+        if (s.step === 'draft') {
+          s.draft = packageOf(s.template, parsed); s.author = provider; s.drafts++; s.step = 'review';
+        } else {
+          if (typeof parsed.pass !== 'boolean') throw new Error('复核缺少明确结论');
+          s.feedback = words(parsed.note); s.reviewer = provider;
+          s.step = parsed.pass ? 'publish' : 'draft';
+          if (!parsed.pass && s.drafts >= 3) { s.drafts = 0; throw new Error('三稿仍未通过复核：' + s.feedback); }
+        }
+        this.save(s);
+        if (report.messages.length) await this.manager.deliver(s.folder, id, report.messages);
+      }
+      s.handoff = handoff(s.template, s.draft);
+      await this.publish(s);
+      s.status = 'done'; this.save(s);
+    } catch (e) {
+      s.status = signal.aborted ? 'idle' : 'waiting';
+      s.error = signal.aborted ? null : e instanceof SyntaxError ? '报告格式不完整，请从这一步重试' : e.message;
+      this.save(s);
+    }
+  }
+}
+
+module.exports = { Documents, isDocument, packageOf, handoff };

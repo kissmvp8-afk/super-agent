@@ -13,6 +13,7 @@ const path = require('node:path');
 
 const DESKTOP = path.resolve(__dirname, '..');
 const M = {
+  document: ['<<<DOCUMENT_JSON', 'DOCUMENT_JSON>>>'],
   roadmap: ['<<<ROADMAP_JSON', 'ROADMAP_JSON>>>'], change: ['<<<RESULT_JSON', 'RESULT_JSON>>>'], review: ['<<<REVIEW_JSON', 'REVIEW_JSON>>>'],
   analyze: ['<<<CONCLUSION_JSON', 'CONCLUSION_JSON>>>'], critique: ['<<<CRITIQUE_JSON', 'CRITIQUE_JSON>>>'],
 };
@@ -36,7 +37,12 @@ case " $* " in *" -p "*) input=$(cat); echo "claude $*" >> '${log}'
           ${say(M.change, { summary: '把刹车奖励的权重加大 0.5（rewards.py 的 BRAKE），其他不动。' })} ;;
       esac ;;
     *) case "$input" in
-        *ROADMAP_JSON*) ${say(M.roadmap, ROADMAP)} ;;
+        *DOCUMENT_JSON*) case "$input" in
+          *为目标的读者*) ${say(M.document, { title: '刹车试验报告', document: '试验控制初速度后测量制动距离。', sources: ['制动周报'] })} ;;
+          *) ${say(M.document, { chosen: '控制初速度', options: [{ title: '控制初速度', tradeoff: '便于复现实验' }, { title: '提高力矩', tradeoff: '设备限制' }], reason: '已有测量可复核', sources: ['制动周报'] })} ;;
+          esac ;;
+        *ROADMAP_JSON*) case "$input" in *制动周报*) echo "read survey handoff" >> '${log}' ;; esac
+          ${say(M.roadmap, ROADMAP)} ;;
         *CONCLUSION_JSON*) ${say(M.analyze, { conclusion: '刹车距离比上一轮短了，平均奖励也在涨，但还没到门槛。只跑了一个随机种子，下一轮最好换两个种子确认。',
           options: [{ title: '再加大刹车奖励', what: '把 BRAKE 再加 0.5，预计刹车距离再短 20% 左右' }, { title: '加一个侧翻惩罚', what: '防止刹车太猛翻车，刹车距离可能略变长' }], recommended: 0 })} ;;
         *) echo "好的" ;;
@@ -45,6 +51,12 @@ case " $* " in *" -p "*) input=$(cat); echo "claude $*" >> '${log}'
   exit 0 ;; esac` : `
 if [ "$1" = "exec" ]; then input=$(cat); echo "codex $*" >> '${log}'
   case "$input" in
+    *DOCUMENT_JSON*) case "$input" in
+      *"目标：写一份制动试验报告"*)
+        floor=$(printf '%s\\n' "$input" | sed -nE 's/.*(f-[0-9a-f]{12}) 调研层.*/\\1/p' | head -1)
+        ${say(M.document, { pass: true, note: '已核对制动周报中的实测数据。', messages: [{ to: '楼总管', floor: 'TARGET_FLOOR', kind: 'reopen', text: '补充制动数据的采样条件' }] })} | sed "s/TARGET_FLOOR/$floor/g" ;;
+      *) ${say(M.document, { pass: true, note: '已核对制动周报中的实测数据。' })} ;;
+      esac ;;
     *CRITIQUE_JSON*) ${say(M.critique, { verdict: 'ok', problems: ['只跑了一个随机种子，提升可能有运气成分'] })} ;;
     *REVIEW_JSON*) ${say(M.review, { verdict: 'ok', problems: [] })} ;;
     *) echo "好的" ;;
@@ -103,7 +115,7 @@ async function main() {
     await page.locator('.fl-floor.t-research').waitFor();
     assert.ok(await page.locator('.fl-template:disabled', { hasText: '写作' }).count() === 0);   // the form closed
     await page.locator('.fl-up').click();
-    assert.equal(await page.locator('.fl-template:disabled', { hasText: '写作' }).count(), 1);
+    assert.equal(await page.locator('.fl-template', { hasText: '写作' }).isEnabled(), true);
     await page.locator('.fl-template', { hasText: '造东西' }).click();
     await page.locator('.fl-goal').fill('把调好的刹车做成遥控器上的一个按钮');
     await page.locator('.fl-add button[type=submit]').click();
@@ -171,7 +183,7 @@ async function main() {
     assert.match(await page.locator('.rs-round.best .rs-round-n').textContent(), /第 2 轮/);
     await shot('4-达标.png');
     // 6. Back in the project: the research floor is done; its package is in the reading room and in Obsidian.
-    await page.locator('.research-page button', { hasText: '返回项目' }).click();
+    await page.locator('#research-page button', { hasText: '返回项目' }).click();
     await page.locator('.fl-floor.done').waitFor({ timeout: 10000 });
     await page.locator('.message button', { hasText: '做完了，看实验' }).waitFor();
     await shot('5-做完的楼.png');
@@ -182,6 +194,40 @@ async function main() {
     assert.ok(rounds.includes('路线图.md') && rounds.some(n => n.startsWith('第 2 轮')), rounds.join(','));
     assert.ok(fs.existsSync(path.join(notes, '资料室', '研究层.md')));
     assert.equal(fs.readFileSync(path.join(project, 'rewards.py'), 'utf8'), 'BRAKE = 1.0\n');   // the user's folder is untouched
+    // The same composer runs survey and writing floors. Their independent reviews and sources arrive on the next floor.
+    async function addFloor(name, goal) {
+      await page.locator('.fl-up').click();
+      await page.locator('.fl-template', { hasText: name }).click();
+      await page.locator('.fl-goal').fill(goal);
+      await page.locator('.fl-add button[type=submit]').click();
+      await page.locator('.fl-add').waitFor({ state: 'hidden' });
+    }
+    async function submitOn(template, goal) {
+      await page.locator('.fl-floor.t-' + template + ' .fl-floor-main').first().click();
+      await page.locator('#input').fill(goal);
+      await page.locator('#send').click();
+      await page.locator('.message').filter({ has: page.getByText(goal, { exact: true }) }).getByRole('button').first().click();
+    }
+    await addFloor('调研决策', '比较刹车方案');
+    await addFloor('研究实验', '交叉验证调研结果');
+    await submitOn('survey', '比较两种制动试验设计');
+    const doc = page.locator('#document-page');
+    await doc.getByText('已完成独立复核').waitFor();
+    assert.match(await doc.innerText(), /推荐「控制初速度」/);
+    assert.match(await doc.innerText(), /Claude.*起草.*Codex.*复核/);
+    assert.match(fs.readFileSync(path.join(notes, '资料室', '调研层.md'), 'utf8'), /制动周报/);
+    await doc.getByRole('button', { name: '返回项目' }).click();
+    await submitOn('research', '按调研结论设计复核实验');
+    await page.locator('.rs-ask .tag', { hasText: '实验路线图' }).waitFor();
+    assert.ok(fs.readFileSync(log, 'utf8').includes('read survey handoff'));
+    await page.locator('#research-page button', { hasText: '返回项目' }).click();
+    await addFloor('写作', '给设备使用者整理结论');
+    await submitOn('writing', '写一份制动试验报告');
+    await doc.getByText('已完成独立复核').waitFor();
+    assert.match(await doc.innerText(), /试验控制初速度后测量制动距离/);
+    assert.match(fs.readFileSync(path.join(notes, '资料室', '写作层.md'), 'utf8'), /制动周报/);
+    const supplements = await page.evaluate(async () => (await window.superAgent.listRequests()).filter(r => r.text === '补充制动数据的采样条件'));
+    assert.equal(supplements.length, 1, 'a report to the manager became one real downstairs request');
     assert.deepEqual(errors, []);
     console.log('floors e2e: ok');
   } catch (error) {

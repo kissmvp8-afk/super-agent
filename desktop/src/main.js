@@ -33,6 +33,8 @@ const { GitHub } = require('./github');
 const { Usage, QUOTA, IN_SESSION } = require('./usage');
 const quota = require('./quota');
 const costs = require('./costs');
+const { Patrol } = require('./patrol');
+const { MonthlyBudget } = require('./budget');
 const modelInfo = require('./model-info');
 const { PermitStore, KINDS: PERMIT_KINDS, LEARNABLE: PERMIT_LEARNABLE } = require('./permits');
 const { buildingBrief, districtBrief, experimentCard, answerExperiment } = require('./neighborhood');
@@ -102,6 +104,8 @@ let closeNow = false;
 const liveQuota = new Map();    // provider → {at, result, pending}: the vendor's quota as last read (quota.js)
 const LIVE_QUOTA_TTL_MS = 5 * 60 * 1000;
 let usage = null;               // how much the app has used each AI (usage.js)
+let budget = null;
+let patrol = null;
 let scorecard = null;           // how each AI did on each kind of work here (costs.js)
 let localLibrary = null;        // your module library, on this computer only (library.js)
 let catalog = null;             // the public module library, downloaded from GitHub and checked (library.js)
@@ -326,6 +330,8 @@ function appState() {
     usage: usage ? usage.summary() : {},
     dispatchMode: settings.dispatchMode,
     bill: weeklyBill(),
+    budget: budget.view(),
+    patrol: patrol?.items || [],
     customRoles: roleStore ? roleStore.list() : [],
     planRole: planningRole() ? settings.planRole : null,
     critics: settings.critics.filter(id => ready(id)),
@@ -335,6 +341,7 @@ function appState() {
     rules: habitStore ? [...habitStore.rules] : [],
     habit: habitStore ? habitStore.suggestion() : null,
     preferences: memory ? memory.list() : [],
+    lessonVault: Boolean(projectInfo() && settings.notesVault(projectInfo().folder)),
     gotchas: memory && projectInfo() ? memory.listGotchas(projectInfo().folder) : [],
     teamGaps: teamGaps(),
     planningNow: [...planning.keys()].filter(k => !k.includes('\u0000') || k.includes('\u0000refine:')).map(k => k.split('\u0000')[0]),
@@ -528,20 +535,33 @@ function dispatchWords(outline) {
 }
 
 // Every AI run the app starts goes through here, so it is counted (provider, model, purpose, time; never content).
+const activeOfficeSteps = new Set();
 async function runAI(id, prompt, options = {}) {
-  const started = Date.now();
-  let ok = false;
+  id = providers.canonical(id);
+  const activity = options.activity && { ...options.activity, lastActivity: null };
+  const monitored = activity ? { ...options,
+    onStart: () => { activity.lastActivity = Date.now(); activeOfficeSteps.add(activity); options.onStart?.(); },
+    onProgress: chunk => { activity.lastActivity = Date.now(); options.onProgress?.(chunk); },
+  } : options;
   try {
-    const result = await planner.run(id, prompt, options);
-    ok = true;
-    return result;
-  } finally {
-    if (usage) usage.record(id, options.model === undefined ? null : options.model, options.mode || 'plan', Date.now() - started, ok);
-  }
+    return await budget.runAI(id, prompt, monitored, {
+      name: providers.provider(id).name, timeout: planner.timeoutFor(options.mode, options.timeout), run: planner.run, usage,
+    });
+  } finally { if (activity) activeOfficeSteps.delete(activity); }
 }
 
 function secretOf(id) {
   return providers.provider(id).method === 'apikey' ? secrets.get(id) : null;
+}
+
+function projectLessons(folder) {
+  try { return obsidian.readLessons(settings.notesVault(folder), path.basename(folder)); } catch { return []; }
+}
+
+function importVerifiedLessons(folder) {
+  const vault = settings.notesVault(folder);
+  const dir = obsidian.lessonDir(vault, path.basename(folder));
+  if (dir) for (const g of memory.listGotchas(folder)) obsidian.writeLesson(vault, path.basename(folder), g.text, { onlyMissing: true });
 }
 
 // 同步到 Obsidian: after the work changed, the project's notes follow (a few seconds later, once for a burst of changes). Only for a
@@ -551,6 +571,7 @@ const notesTimers = new Map();
 async function syncNotes(folder, request, asked = false) {
   const vault = settings.notesVault(folder);
   if (!vault || (!asked && !fs.existsSync(vault))) return null;
+  importVerifiedLessons(folder);
   const state = await requireBackend().request('work.state', { folder, request });
   if (!state) return null;
   const title = notesTitles.get(request) || String(state.goal || '需求').slice(0, 40);
@@ -569,10 +590,28 @@ function scheduleNotes(request) {
 
 function registerActions() {
   handle('app:state', async () => appState());
+  handle('budget:set', async value => { budget.setLimit(value); return budget.view(); });
+  handle('budget:answer', async (id, allow, version) => {
+    if (typeof allow !== 'boolean') throw new Error('refused');
+    budget.answer(id, allow, version);
+    return budget.view();
+  });
 
   // ---- the building: floors, research floors, training machines (floor-actions.js, docs/desktop-floors-research.md) ----------
   building = floorActions.register({
-    handle, dataDir: app.getPath('userData'), projectInfo, backend: requireBackend, settings, runAI, secretOf, agents, critic, send,
+    handle, dataDir: app.getPath('userData'), projectInfo, backend: requireBackend, settings, runAI, secretOf, agents, critic, send, budget,
+    chooseVault: async folder => {
+      const picked = await dialog.showOpenDialog(window, { title: '选择你的 Obsidian 笔记库', properties: ['openDirectory'] });
+      if (picked.canceled || !picked.filePaths.length) return null;
+      settings.setNotesVault(folder, picked.filePaths[0]); importVerifiedLessons(folder); return picked.filePaths[0];
+    },
+    planRequest: (folder, request) => {
+      if (settings.roles.plan && ready(settings.roles.plan)) runOutline(request, 'draft', null, null, folder)
+        .then(() => send('floors:changed', { folder, request })).catch(e => calmNotify(folder, 'wait_person', '补充需求已登记，大纲待拟定', e.message));
+    },
+    briefFor: (folder, f) => [projectStore.get(folder).brief?.goal, ...f.requests.map(id => {
+      const r = building?.research.get(id); return r?.ask?.words || r?.rounds?.at(-1)?.conclusion?.text;
+    })].filter(Boolean).join('\n'),
     notify: (folder, title, body) => calmNotify(folder, 'wait_person', title, body), onBusy: () => stayAwake(),
   });
 
@@ -888,7 +927,7 @@ function registerActions() {
     planning.set(key, controller);
     try {
       const result = await runAI(job.provider, ask.prompt, {
-        secret: secretOf(job.provider), signal: controller.signal, model: job.model,
+        purpose: '细化大纲 · ' + area, secret: secretOf(job.provider), signal: controller.signal, model: job.model,
         stageRefs: dir => attachments ? attachments.stageInto(request, dir) : '',
         onProgress: text => sendProgress('outline:progress', 'outline:' + request, { request, text: String(text).slice(-4000) }),
       });
@@ -941,11 +980,12 @@ function registerActions() {
       if (controller.signal.aborted) throw new Error('已取消');
       let usedId = id;
       let result;
+      const activity = { folder: project.folder, request, step: kind, name: kind === 'critique' ? '审查大纲' : '拟定大纲' };
       const stageForPlan = dir => (attachments ? attachments.stageInto(request, dir) : '');
       try {
         result = await runAI(id, ask.prompt, {
-          secret: secretOf(id), signal: controller.signal, model: kind === 'critique' ? providers.modelFor(id, 'hard') : planModel,
-          stageRefs: stageForPlan,
+          activity, secret: secretOf(id), signal: controller.signal, model: kind === 'critique' ? providers.modelFor(id, 'hard') : planModel,
+          purpose: path.basename(project.folder) + ' · ' + (kind === 'critique' ? '审查大纲' : '拟定大纲') + ' · ' + request, stageRefs: stageForPlan,
           onProgress: text => sendProgress('outline:progress', 'outline:' + request, { request, text: String(text).slice(-4000) }),
         });
       } catch (err) {
@@ -955,8 +995,8 @@ function registerActions() {
         if (!fallback) throw err;
         usedId = fallback.id;
         result = await runAI(fallback.id, ask.prompt, {
-          secret: secretOf(fallback.id), signal: controller.signal, model: providers.modelFor(fallback.id, 'hard'),
-          stageRefs: stageForPlan,
+          activity, secret: secretOf(fallback.id), signal: controller.signal, model: providers.modelFor(fallback.id, 'hard'),
+          purpose: path.basename(project.folder) + ' · ' + (kind === 'critique' ? '审查大纲' : '拟定大纲') + ' · ' + request, stageRefs: stageForPlan,
           onProgress: text => sendProgress('outline:progress', 'outline:' + request, { request, text: String(text).slice(-4000) }),
         });
       }
@@ -1247,7 +1287,7 @@ function registerActions() {
     researchRoom: (folder, request) => {
       const state = building.research.get(request);
       if (!state || state.folder !== folder) throw new Error('这个项目里找不到这轮实验');
-      return experimentCard(state, state.machine && building.research.machineStore.get(state.machine));
+      return experimentCard(state, state.machine && building.research.machineStore.get(state.machine), budget);
     },
     answerResearch: (...args) => answerExperiment(building.research, ...args),
     outlineState: async (request, folder) => {
@@ -1316,7 +1356,7 @@ function registerActions() {
       const job = coordinator.pickCoordinatorJob(agents(), null, settings.roles.plan, { held: throttledProviders() });
       if (!job) return null;
       const result = await runAI(job.provider, coordinator.ideaPrompt({ text, history, projects }), {
-        mode: 'plan', model: job.model, secret: secretOf(job.provider), timeout: 90 * 1000,
+        purpose: '小区总管讨论想法', mode: 'plan', model: job.model, secret: secretOf(job.provider), timeout: 90 * 1000,
       });
       const idea = coordinator.parseIdeaOutput(result.tail);
       return idea && { ...idea, by: (providers.PROVIDERS.find(x => x.id === job.provider) || { name: job.provider }).name };
@@ -1532,6 +1572,7 @@ function registerActions() {
       vault = picked.filePaths[0];
       settings.setNotesVault(project.folder, vault);
     }
+    importVerifiedLessons(project.folder);
     notesTitles.set(request, title.slice(0, 40));
     const written = await syncNotes(project.folder, request, true);
     return { vault, dir: written.dir, count: written.files.length };
@@ -1697,7 +1738,7 @@ function registerActions() {
     if (text.length > 60000) throw new Error('内容太长了（最多 60000 个字），请分几次导入');
     const id = roleProvider('plan', '做规划');
     const ask = await requireBackend().request('team.prompt', { text });
-    const result = await runAI(id, ask.prompt, { secret: secretOf(id), model: providers.modelFor(id, 'hard') });
+    const result = await runAI(id, ask.prompt, { purpose: '整理导入的团队角色', secret: secretOf(id), model: providers.modelFor(id, 'hard') });
     const parsed = await requireBackend().request('team.parse', { output: result.tail });
     return { roles: read.concat(parsed.roles), by: providers.provider(id).name };
   });
@@ -1722,7 +1763,7 @@ function registerActions() {
     const have = agents().map(a => a.id);
     const checker = settings.roles.plan && have.includes(settings.roles.plan) ? critic(settings.roles.plan) : have[0];
     const runAi = checker ? async (prompt, cwd) => (await runAI(checker, prompt, {
-      mode: 'review', cwd, model: null, secret: secretOf(checker) })).tail : null;
+      purpose: '检查分享角色 · ' + role.name, mode: 'review', cwd, model: null, secret: secretOf(checker) })).tail : null;
     let result;
     try {
       result = await share.desensitizeRole(role, { runAi });
@@ -1782,7 +1823,7 @@ function registerActions() {
     if (!saved) throw new Error('这个模块没有自己的文件，没有可以分享的');
     const reviewer = m.dispatch.review;
     const runAi = ready(reviewer.provider) ? async (prompt, cwd) => (await runAI(reviewer.provider, prompt, {
-      mode: 'review', cwd, model: reviewer.model, secret: secretOf(reviewer.provider) })).tail : null;
+      purpose: '检查分享模块 · ' + m.name, mode: 'review', cwd, model: reviewer.model, secret: secretOf(reviewer.provider) })).tail : null;
     const result = await share.desensitize(localLibrary.get(saved.id), { runAi });
     shareDrafts.set(request + '/' + module, { from: saved.id, package: result.package });
     return { name: result.package.name, summary: result.package.summary, files: share.preview(result.package),
@@ -2140,7 +2181,7 @@ function registerActions() {
     const views = items.map(item => requestView(item, { planning: planning.has(item.id),
       at: (item.work?.applied_at || item.work?.finished_at || 0) * 1000 }));
     return buildingBrief({ floors: building.floors.list(folder, views.map(v => v.id)), views, unavailable,
-      ...projectStore.standing(folder), research: id => {
+      ...projectStore.standing(folder), document: id => building.documents.get(id), research: id => {
         const state = building.research.get(id);
         return state?.folder === folder ? state : null;
       }, running: id => Boolean(worker.current(id) || planning.has(id) || building.research.running(id)) });
@@ -2257,10 +2298,20 @@ function registerActions() {
     try { memory.forget(text); } catch (error) { if (error instanceof PreferenceError) throw new Error(error.message); throw error; }
     return appState();
   });
+  handle('memory:share-lesson', async text => {
+    const p = projectInfo();
+    const clean = share.lessonText(text);
+    if (!p || !projectLessons(p.folder).some(g => g.text === clean)) throw new Error('请先将这条经验同步到你的 Obsidian');
+    const answer = await dialog.showMessageBox(window, { type: 'question', buttons: ['公开这条经验', '取消'], defaultId: 1, cancelId: 1,
+      message: '以你的 GitHub 账号提交这条经验到公共库？', detail: '已检查密钥。请确认这段文字可以公开：\n\n' + clean });
+    if (answer.response !== 0) return false;
+    return share.uploadLesson(clean, { resolve: planner.resolve });
+  });
   handle('memory:forget-gotcha', async text => {
     if (typeof text !== 'string') throw new Error('refused');
     const project = projectInfo();
     if (!project) throw new Error('请先选择一个项目文件夹');
+    obsidian.writeLesson(settings.notesVault(project.folder), project.name, text, { retire: true });
     try { memory.forgetGotcha(project.folder, text); } catch (error) { if (error instanceof PreferenceError) throw new Error(error.message); throw error; }
     return appState();
   });
@@ -2443,7 +2494,7 @@ function registerActions() {
           proposeFirst: pState.pacing.proposeFirst,
         });
         const result = await runAI(job.provider, prompt, {
-          mode: 'plan',
+          purpose: path.basename(project.folder) + ' · 项目总管回复', mode: 'plan',
           model: job.model,
           secret: secretOf(job.provider),
           timeout: 90 * 1000,
@@ -2642,6 +2693,7 @@ function holdClose(event) {
   event.preventDefault();
   if (!closing) {
     closing = true;
+    budget?.cancelWaiting();
     // what was running under a "until finished" or project approval goes on by itself the next time the app opens
     permits.resumeLater(worker.current().filter(a => !a.stopping && permits.covering(a.folder, a.request))
       .map(a => ({ folder: a.folder, request: a.request })));
@@ -2816,7 +2868,7 @@ function createWindow() {
       webSecurity: true, spellcheck: false,
     },
   });
-  window.once('ready-to-show', () => window.show());
+  window.once('ready-to-show', () => { window.show(); budget?.update(); });
   window.on('close', event => holdClose(event));
   window.loadFile(PAGE);
 }
@@ -2849,12 +2901,24 @@ app.whenReady().then(() => {
     return requireBackend().request(method, { folder: project.folder, ...params });
   };
   usage = new Usage(path.join(app.getPath('userData'), 'usage.json'));
+  budget = new MonthlyBudget(path.join(app.getPath('userData'), 'budget.json'), {
+    runs: () => usage.runs,
+    changed: () => { send('budget:changed', budget.view()); tellPhone('settings', null); },
+    warn: words => { send('budget:warning', words); calmNotify(null, 'wait_person', '本月预算提醒', words); },
+  });
+  let lastBudget = budget.totals();
+  setInterval(() => {
+    const totals = budget.totals();
+    if (totals.month !== lastBudget.month || totals.spent !== lastBudget.spent || totals.reserved !== lastBudget.reserved) budget.update();
+    lastBudget = totals;
+  }, 30000).unref();
   scorecard = new costs.Scorecard(path.join(app.getPath('userData'), 'scorecard.json'));
   localLibrary = new library.LocalLibrary(path.join(app.getPath('userData'), 'modules'));
   roleStore = new customRoles.RoleStore(path.join(app.getPath('userData'), 'custom-roles.json'));
   habitStore = new habits.HabitStore(path.join(app.getPath('userData'), 'habits.json'));
   memory = new Memory(path.join(app.getPath('userData'), 'memory.json'));
   projectStore = new ProjectStore(path.join(app.getPath('userData'), 'projects-coord.json'));
+  for (const folder of settings.projects) { try { importVerifiedLessons(folder); } catch { /* a vault can be offline */ } }
   github = new GitHub({ toolsDir: path.join(app.getPath('userData'), 'tools'), store: path.join(app.getPath('userData'), 'github.json'),
     resolve: command => planner.resolve(command),
     download: async url => {
@@ -2897,7 +2961,7 @@ app.whenReady().then(() => {
       if (params && params.folder) return requireBackend().request(method, params);
       return call(method, params);
     },
-    run: runAI, workRoot: path.join(app.getPath('userData'), 'work'), secretOf, reuse: reusePackages,
+    run: runAI, floorManager: () => building?.manager, workRoot: path.join(app.getPath('userData'), 'work'), secretOf, reuse: reusePackages,
     held: throttledProviders,
     helpers: rescueHelpers,
     preflight: ({ request, module, cwd, files, commit, folder }) => preflight.run({
@@ -2912,7 +2976,7 @@ app.whenReady().then(() => {
     // A project gotcha is learned only from a problem that came back in two rounds and was then fixed and passed: a one-off remark
     // of a checker is not a lesson, and every gotcha is added to every later write of this project.
     briefFor: (folder, query) => projectStore ? projectStore.workerBrief(folder, query) : '',
-    layeredContextFor: ({ folder, query, targetPaths }) => {
+    layeredContextFor: ({ folder, query, moduleQuery, targetPaths }) => {
       const repoFacts = contextRules.readRepoFacts(folder);
       const pathRules = contextRules.matchPathRules(contextRules.readPathRules(folder), targetPaths);
       const projectBrief = projectStore ? projectStore.workerBrief(folder, query) : '';
@@ -2920,9 +2984,9 @@ app.whenReady().then(() => {
       const base = contextRules.composeLayeredContext({ repoFacts, matchedRules: pathRules, projectBrief, gotchas });
       const guild = neighborhoodGuild.collectGuildContext({
         currentFolder: folder,
-        query,
+        query: moduleQuery || query,
         projects: settings ? settings.projects : [],
-        memory,
+        lessonsFor: folder => projectLessons(folder),
         localLibrary,
       });
       return base + guild;
@@ -2944,7 +3008,11 @@ app.whenReady().then(() => {
         if (key.length >= 6) seen.set(key, { line, rounds: (seen.get(key) || { rounds: new Set() }).rounds.add(s.round) });
       }
       for (const { line, rounds } of seen.values()) {
-        if (rounds.size >= 2) memory.noteGotcha(folder, '「' + m.name + '」曾踩坑：' + line.slice(0, 90), 'verified');
+        if (rounds.size >= 2) {
+          const text = '「' + m.name + '」曾踩坑：' + line.slice(0, 90);
+          memory.noteGotcha(folder, text, 'verified');
+          obsidian.writeLesson(settings.notesVault(folder), path.basename(folder), text);
+        }
       }
     },
     onEvent: (kind, payload) => {
@@ -2985,12 +3053,49 @@ app.whenReady().then(() => {
     },
   });
   registerActions();
+  patrol = new Patrol(path.join(app.getPath('userData'), 'patrol.json'), {
+    read: async () => {
+      const projects = [], disks = new Map();
+      const working = worker.current();
+      for (const folder of settings.projects) {
+        const steps = working.filter(w => w.folder === folder && !w.stopping).flatMap(w => w.steps.map(s => ({ ...s, request: w.request })));
+        steps.push(...[...activeOfficeSteps].filter(s => s.folder === folder));
+        const training = [];
+        for (const f of building.floors.list(folder)) for (const request of f.requests) {
+          if (f.template !== 'research' || !building.research.running(request)) continue;
+          const r = building.research.get(request)?.rounds.at(-1);
+          if (r?.step === 'run' && r.run?.job && !r.run.job.ended) training.push({ request, name: r.run.machine, job: r.run.job.token,
+            lastSeen: r.run.checkedAt || r.run.startedAt });
+        }
+        const checks = [...worker.gateFingerprints.values()].filter(c => c.folder === folder)
+          .map(c => ({ ...c, signature: c.fp }));
+        projects.push({ folder, steps, training, checks });
+        try {
+          const [stat, volume] = await Promise.all([fs.promises.stat(folder), fs.promises.statfs(folder)]);
+          if (!disks.has(stat.dev)) disks.set(stat.dev, { device: stat.dev, folder, total: volume.blocks * volume.bsize, free: volume.bavail * volume.bsize });
+        } catch { /* an offline volume supplies no evidence */ }
+      }
+      const quotas = [];
+      for (const [id, cached] of liveQuota) {
+        const q = quotaLow(id);
+        if (q && settings.available.includes(id)) quotas.push({ ...q, id, at: cached.at, name: providers.provider(id).name });
+      }
+      return { projects, disks: [...disks.values()], quotas };
+    },
+    report: i => calmNotify(i.folder, 'wait_person', '巡查发现需要你看一下', i.text),
+    changed: items => { send('patrol:changed', items); tellPhone('settings', null); },
+  });
+  const check = () => patrol.check().catch(() => {});
+  setInterval(check, 60000).unref();
+  check();
   createWindow();
+  budget.update();
   resumeWork();
 });
 
 app.on('window-all-closed', () => app.quit());
 app.on('before-quit', event => {
+  budget?.cancelWaiting();
   if (holdClose(event)) return;
   for (const key of [...progressPending.keys()]) clearProgress(key);
   for (const controller of planning.values()) controller.abort();

@@ -18,10 +18,10 @@ class Usage {
     this.runs = load(file);
   }
 
-  record(provider, model, mode, ms, ok) {
+  record(provider, model, mode, ms, ok, budgetId = null) {
     if (typeof provider !== 'string' || !MODES.has(mode)) return;
     this.runs.push({ at: this.now(), provider, model: typeof model === 'string' ? model : null, mode,
-      ms: Math.max(0, Math.round(Number(ms) || 0)), ok: ok === true });
+      ms: Math.max(0, Math.round(Number(ms) || 0)), ok: ok === true, ...(budgetId ? { budgetId } : {}) });
     const oldest = this.now() - KEEP_DAYS * DAY;
     this.runs = this.runs.filter(r => r.at >= oldest);
     try {

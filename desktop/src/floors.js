@@ -23,8 +23,8 @@ class FloorError extends Error {}
 const TEMPLATES = Object.freeze({
   build: { name: '造东西', floor: '开发层', engine: 'build', ready: true },
   research: { name: '研究实验', floor: '研究层', engine: 'research', ready: true },
-  survey: { name: '调研决策', floor: '调研层', engine: null, ready: false },
-  writing: { name: '写作', floor: '写作层', engine: null, ready: false },
+  survey: { name: '调研决策', floor: '调研层', engine: 'survey', ready: true },
+  writing: { name: '写作', floor: '写作层', engine: 'writing', ready: true },
   ops: { name: '例行运营', floor: '运营层', engine: null, ready: false },
 });
 const STATES = ['shell', 'active', 'done'];
@@ -165,7 +165,6 @@ class FloorStore {
     f.package = pkg ? JSON.parse(JSON.stringify(pkg)) : null;
     f.handoff = clean(String(text || '').slice(0, LIMITS.handoff), LIMITS.handoff, '这一层的结论', { allowEmpty: true });
     f.doneAt = Date.now();
-    f.pendingReopen = null;
     const next = p.floors.slice(p.floors.indexOf(f) + 1).find(x => x.state === 'shell');
     if (next && !p.floors.some(x => x.state === 'active')) {
       next.state = 'active';
@@ -198,16 +197,18 @@ class FloorStore {
   requestReopen(folder, targetId, { fromFloorId = null, note, paid = false, large = false } = {}) {
     const p = this._project(folder);
     const target = this.floor(folder, targetId);
-    if (target.state !== 'done') throw new FloorError('这一层还在进行中，可以直接继续补充');
+    if (target.state !== 'done' && !target.followups?.length) throw new FloorError('这一层还在进行中，可以直接继续补充');
     const cleanNote = clean(note, 400, '补充说明');
     let fromFloorName = '上层';
     if (fromFloorId) {
       const from = p.floors.find(x => x.id === fromFloorId);
-      if (from) {
-        if (p.floors.indexOf(from) <= p.floors.indexOf(target)) throw new FloorError('只能由上层向下层派单补充');
-        fromFloorName = from.name;
-      }
+      if (!from) throw new FloorError('找不到派单的楼层');
+      if (p.floors.indexOf(from) <= p.floors.indexOf(target)) throw new FloorError('只能由上层向下层派单补充');
+      fromFloorName = from.name;
     }
+    const queued = [target.pendingReopen, ...(target.reopenQueue || [])].find(t =>
+      t && t.fromFloorId === fromFloorId && t.note === cleanNote && t.paid === Boolean(paid) && t.large === Boolean(large));
+    if (queued) return { reopened: false, needsApproval: true, duplicate: true, floor: target.id, ticket: queued };
     const reopens = Number(target.reopens) || 0;
     const ticket = {
       id: 're-' + crypto.randomBytes(5).toString('hex'),
@@ -219,28 +220,30 @@ class FloorStore {
     if (!paid && !large && reopens < MAX_AUTO_REOPENS) {
       target.state = 'active';
       target.reopens = reopens + 1;
-      target.pendingReopen = null;
-      target.followups = [...(Array.isArray(target.followups) ? target.followups : []), { ...ticket, auto: true }].slice(-10);
+      target.followups = [...(Array.isArray(target.followups) ? target.followups : []), { ...ticket, auto: true }];
       this.save();
       return { reopened: true, needsApproval: false, floor: target.id, reopens: target.reopens, followup: ticket };
     }
     const reason = paid ? '下层涉及付费训练机，需要你单独确认'
       : large ? '这次下楼补单改动较大，需要你确认'
       : '这一层已自动补充过 ' + MAX_AUTO_REOPENS + ' 次，再次重开需你确认';
-    target.pendingReopen = { ...ticket, reason, paid: Boolean(paid), large: Boolean(large) };
+    const waiting = { ...ticket, reason, paid: Boolean(paid), large: Boolean(large) };
+    if (target.pendingReopen) (target.reopenQueue ??= []).push(waiting);
+    else target.pendingReopen = waiting;
     this.save();
-    return { reopened: false, needsApproval: true, floor: target.id, ticket: target.pendingReopen };
+    return { reopened: false, needsApproval: true, floor: target.id, ticket: waiting };
   }
 
-  resolveReopen(folder, targetId, approve = true) {
+  resolveReopen(folder, targetId, approve = true, ticketId = null) {
     const target = this.floor(folder, targetId);
     const ticket = target.pendingReopen;
     if (!ticket) throw new FloorError('这一层没有待确认的重开请求');
-    target.pendingReopen = null;
+    if (ticketId && ticket.id !== ticketId) throw new FloorError('这条补单已处理，请查看下一条');
+    target.pendingReopen = target.reopenQueue?.shift() || null;
     if (approve) {
       target.state = 'active';
       target.reopens = (Number(target.reopens) || 0) + 1;
-      target.followups = [...(Array.isArray(target.followups) ? target.followups : []), { ...ticket, auto: false }].slice(-10);
+      target.followups = [...(Array.isArray(target.followups) ? target.followups : []), { ...ticket, auto: false }];
       this.save();
       return { reopened: true, floor: target.id, followup: ticket };
     }

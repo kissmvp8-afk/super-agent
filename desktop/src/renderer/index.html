@@ -14,6 +14,7 @@
   <link rel="stylesheet" href="building.css">
   <link rel="stylesheet" href="neighborhood.css">
   <link rel="stylesheet" href="floors.css">
+  <link rel="stylesheet" href="research-charts.css">
 </head>
 <body>
   <header class="bar">
@@ -174,6 +175,7 @@
       </div>
     </section>
     <!-- a research request: its roadmap and rounds (research.js) -->
+    <section id="document-page" class="research-page" aria-label="楼层报告" hidden></section>
     <section id="research-page" class="research-page" hidden aria-label="研究层"></section>
   </main>
   </div>
@@ -251,6 +253,14 @@
       <h3>派活</h3>
       <div id="dispatch-dial" class="dial" role="radiogroup" aria-label="派活旋钮"></div>
       <p id="dispatch-words" class="muted"></p>
+      <form id="budget-form" class="row">
+        <label for="budget-limit">每月花钱上限（元）</label>
+        <input id="budget-limit" type="number" min="0" step="0.01" placeholder="不设上限">
+        <button type="submit" class="link">保存</button>
+      </form>
+      <p class="muted">按量 AI 和租机按估算计入，订阅额度单列；用到八成提醒一次，超支须逐次批准。</p>
+      <p id="budget-total" role="status"></p>
+      <div id="budget-pending"></div>
       <div id="weekly-bill" class="bill" role="status"></div>
     </section>
 
@@ -342,6 +352,7 @@
   <script src="building.js"></script>
   <script src="activity.js"></script>
   <script src="floors.js"></script>
+  <script src="research-charts.js"></script>
   <script src="research.js"></script>
   <script src="city-model.js"></script>
   <script src="neighborhood.js"></script>

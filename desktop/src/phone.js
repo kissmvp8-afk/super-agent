@@ -31,6 +31,8 @@ const PAGE_FILES = Object.freeze({
   '/icon.svg': ['icon.svg', 'image/svg+xml'],
   '/sw.js': ['sw.js', 'text/javascript; charset=utf-8'],   // shows a notification when one arrives (push.js); nothing else
   // the request's office building, the same drawing as on the computer (renderer/building.js, its pixel figures in mascots.js)
+  '/research-charts.js': ['../renderer/research-charts.js', 'text/javascript; charset=utf-8'],
+  '/research-charts.css': ['../renderer/research-charts.css', 'text/css; charset=utf-8'],
   '/building.js': ['../renderer/building.js', 'text/javascript; charset=utf-8'],
   '/building.css': ['../renderer/building.css', 'text/css; charset=utf-8'],
   '/neighborhood.js': ['../renderer/neighborhood.js', 'text/javascript; charset=utf-8'],
@@ -582,6 +584,14 @@ class PhoneLink {
           if (this.alerted && !this.alerted.has(key)) fresh.push({ pid, project: String(p.name || ''), id: String(item.id), text: String(item.text || ''), need });
         }
       }
+      const globalItems = (s.patrol || []).filter(i => !i.folder || !a.muted?.(i.folder)).map(i => ({ key: 'patrol:' + i.key,
+        text: i.text, pid: i.folder ? projectId(i.folder) : null, id: i.request }));
+      if (s.budget?.reached) globalItems.push({ key: 'budget:' + s.budget.month, text: '本月花钱已到上限，请在电脑上查看预算' });
+      for (const p of s.budget?.pending || []) globalItems.push({ key: 'pay:' + p.id, text: '付费调用等你在电脑上确认 · 约 ¥' + p.amount });
+      for (const i of globalItems) {
+        now.add(i.key);
+        if (this.alerted && !this.alerted.has(i.key)) fresh.push({ ...i, project: '待你处理', need: { words: i.text } });
+      }
       const first = this.alerted === null;   // the very first look only learns what already waits
       this.alerted = now;
       this._saveState();
@@ -589,7 +599,7 @@ class PhoneLink {
       const short = t => (Array.from(t).length > 40 ? Array.from(t).slice(0, 39).join('') + '…' : t);
       const messages = fresh.length > 3
         ? [{ title: '有 ' + fresh.length + ' 件事等你处理', body: [...new Set(fresh.map(f => f.project))].join('、'), url: '/', tag: 'many' }]
-        : fresh.map(f => ({ title: f.need.words, body: f.project + ' · ' + short(f.text), url: '/#open=' + f.pid + ':' + f.id, tag: f.pid + f.id }));
+        : fresh.map(f => ({ title: f.need.words, body: f.project + ' · ' + short(f.text), url: f.pid && f.id ? '/#open=' + f.pid + ':' + f.id : '/', tag: f.key || f.pid + f.id }));
       for (const m of messages) await this._tell(m);
       return messages;
     })();
@@ -742,6 +752,11 @@ class PhoneLink {
         const [s, gh] = await Promise.all([a.appState(), githubAccount(a)]);
         const working = (Array.isArray(s.working) ? s.working : s.working ? [s.working] : []).map(w => String(w.request));
         return { project: s.project ? s.project.name : null, projectId: s.project ? projectId(s.project.folder) : null, working,
+          ...(s.patrol?.length ? { patrol: s.patrol.map(i => ({ text: i.text, project: i.folder ? projectId(i.folder) : null })) } : {}),
+          ...(s.budget && (s.budget.error || s.budget.reached || s.budget.pending.length) ? { budget: {
+            error: s.budget.error || null, reached: s.budget.reached, spent: s.budget.spent, limit: s.budget.limit,
+            pending: s.budget.pending.map(p => ({ label: p.label, amount: p.amount, words: p.words })),
+          } } : {}),
           allowStart: this.allowStart, handsOff: HANDS_OFF.includes(s.handsOff) ? s.handsOff : 'watch', canHandsOff: typeof a.setHandsOff === 'function',
           ...(gh ? { github: gh } : {}) };
       }
@@ -758,15 +773,17 @@ class PhoneLink {
         const [items, s] = await Promise.all([a.listRequests(folder), a.appState()]);
         const floors = a.briefFor?.(folder || s.project?.folder, items)?.floors || [];
         const levels = new Map(floors
-          .flatMap(f => f.rooms.map(r => [r.id, { floor: f.id, research: f.template === 'research' ? r : null }])));
+          .flatMap(f => f.rooms.map(r => [r.id, { floor: f.id, template: f.template, room: r }])));
         const planning = new Set((s.planningNow || []).map(String));
         this._stamp(items.map(item => String(item.id)));
         const views = items.map(item => {
           const view = requestView(item, { planning: planning.has(String(item.id)), at: this.seen[String(item.id)] || 0 });
           const level = levels.get(view.id);
           if (level) view.floor = level.floor;
-          const room = level?.research;
-          return room ? { ...view, stage: 'research', words: room.words, need: room.need } : view;
+          if (level && ['research', 'survey', 'writing'].includes(level.template)) {
+            return { ...view, stage: level.template, words: level.room.words, need: level.room.need, done: level.room.done, summary: level.room.summary };
+          }
+          return view;
         }).reverse();
         return b.floor ? { items: views, floor: floors.find(f => f.id === b.floor) || null } : views;
       }

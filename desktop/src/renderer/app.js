@@ -116,6 +116,7 @@
   let floorsData = { floors: [], templates: {} };
   let selectedFloor = null;          // the floor the user picked: the requests below and the input box are about it
   const floorOf = new Map();         // request id -> its floor
+  let documentOpen = null;
   let researchOpen = false;          // the open request is on a research floor: its page is research.js
   let floorsView = null, researchView = null, floorNote = null;
   // Pages, side panels, drawers and the code view arrive and leave by themselves: motion.css gives each a way in and a way out
@@ -240,7 +241,8 @@
     const home = atHome || !state.project;
     glide(ui.home, home);
     glide(ui.chat, !home && !current);
-    glide(ui.outline, !home && Boolean(current) && !researchOpen);
+    glide(ui.outline, !home && Boolean(current) && !researchOpen && !documentOpen);
+    glide($('document-page'), !home && Boolean(current) && Boolean(documentOpen));
     glide($('research-page'), !home && Boolean(current) && researchOpen);
     show(ui.handsWrap, !home);
     ui.navHome.classList.toggle('on', home);
@@ -280,6 +282,14 @@
   function collectAttention() {
     const out = [];
     const seen = new Set();
+    for (const issue of state.patrol || []) out.push({ kind: 'failed', rank: 0, patrol: true,
+      folder: issue.folder, request: issue.request, text: issue.text, label: '小区巡查' });
+    const spending = state.budget;
+    if (spending?.error || spending?.reached || spending?.pending.length) {
+      out.push({ kind: 'accepting', rank: -1, budget: true,
+        text: spending.error || (spending.reached ? '本月花钱已到上限' : '付费调用等待批准'),
+        label: spending.pending.length ? spending.pending.length + ' 次付费调用等你确认' : '查看月度预算' });
+    }
     if (current && workState && state.project) {
       const accepting = workState.modules.filter(m => m.state === 'accepting').length;
       const failed = workState.modules.filter(m => m.state === 'failed').length;
@@ -296,7 +306,7 @@
     }
     for (const p of projectsCache) {
       for (const f of p.brief?.floors || []) {
-        if (f.template !== 'research') continue;
+        if (!['research', 'survey', 'writing'].includes(f.template)) continue;
         for (const r of f.rooms) {
           if (!r.need || seen.has(r.id)) continue;
           seen.add(r.id);
@@ -345,8 +355,11 @@
       const li = el('li');
       const b = el('button', 'attention-item ' + it.kind);
       b.type = 'button';
-      b.append(el('span', 'attention-title', it.text), el('span', 'attention-meta', '项目「' + it.project + '」· ' + it.label));
-      b.addEventListener('click', () => { closeAttention(); goTo(it.folder, it.request, it.floor); });
+      b.append(el('span', 'attention-title', it.text), el('span', 'attention-meta', it.budget || it.patrol ? it.label : '项目「' + it.project + '」· ' + it.label));
+      b.addEventListener('click', () => { closeAttention();
+        if (it.budget) { openHelpers().then(() => $('budget-form').scrollIntoView({ block: 'center' })); }
+        else if (!it.patrol || it.folder) goTo(it.folder, it.request, it.floor);
+        else openHelpers(); });
       li.append(b);
       return li;
     }));
@@ -811,6 +824,11 @@
       const planRow = el('div', 'plan');
       const fl = floorOf.get(item.id);
       const rs = fl && fl.template === 'research' && fl.research ? fl.research[item.id] : null;
+      if (fl?.template === 'survey' || fl?.template === 'writing') {
+        const go = el('button', 'secondary small', '查看' + fl.templateName);
+        go.addEventListener('click', () => openOutline(item)); planRow.append(go);
+        li.append(el('div', 'text', item.text), el('div', 'state', fl.name), planRow); return li;
+      }
       if (rs) {   // a research request: how its experiments stand, not an outline
         const rsLabel = rs.status === 'done' ? '做完了，看实验 ✓' : rs.ask ? '等你：' + (rs.ask.kind === 'roadmap' ? '确认路线图' : rs.ask.kind === 'paid' ? '同意开跑' : rs.ask.kind === 'choose' ? '选下一轮' : '看一下')
           : rs.running ? (rs.step === 'run' ? '训练在跑 · 查看' : '在做 · 查看') : rs.rounds ? '做了 ' + rs.rounds + ' 轮 · 查看' : '查看';
@@ -868,8 +886,8 @@
           try { if (api.dismissFloorRelay) await api.dismissFloorRelay(id); await loadFloors(); }
           catch (error) { ui.error.textContent = plainError(error); }
         },
-        onResolveReopen: async (id, approve) => {
-          try { if (api.resolveFloorReopen) await api.resolveFloorReopen(id, approve); await loadFloors(); }
+        onResolveReopen: async (id, approve, ticket) => {
+          try { if (api.resolveFloorReopen) await api.resolveFloorReopen(id, approve, ticket); await loadFloors(); }
           catch (error) { ui.error.textContent = plainError(error); }
         },
       });
@@ -902,6 +920,21 @@
     floorNote.hidden = false;
   }
 
+  async function renderDocument(action = 'view') {
+    const id = documentOpen;
+    if (!id) return;
+    try {
+      const d = await api.floorDocument(id, action);
+      if (documentOpen !== id) return;
+      const box = $('document-page');
+      box.replaceChildren(button('返回项目', 'link', () => { documentOpen = null; current = null; renderMain(); refresh(); }),
+        el('h2', '', d.goal), el('p', 'muted', d.status === 'done' ? '已完成独立复核' : d.error || (d.step === 'review' ? '另一家 AI 正在复核' : '正在整理资料')));
+      if (d.handoff) box.append(el('div', 'document-text', d.handoff));
+      if (d.reviewer) box.append(el('p', 'note', nameOf(d.author) + ' 起草 · ' + nameOf(d.reviewer) + ' 复核 · ' + d.feedback));
+      if (['waiting', 'idle'].includes(d.status)) box.append(button('继续这一步', 'primary', () => renderDocument('start')));
+      if (d.status === 'done') box.append(button(d.vault ? '同步到 Obsidian' : '存到我的 Obsidian', 'link', () => renderDocument('sync')));
+    } catch (e) { showToast(plainError(e)); }
+  }
   async function openResearch(item, floor) {
     ++openOutlineSeq;
     current = item;
@@ -1356,8 +1389,43 @@
     { id: 'quality', name: '质量优先', words: '写和查都用最强的，不太在意花费。' },
   ];
   const yuan = n => (n >= 100 ? Math.round(n) : n >= 10 ? n.toFixed(1) : n.toFixed(2));
+  function renderBudget() {
+    const v = state.budget;
+    if (!v) return;
+    const input = $('budget-limit');
+    if (input.dataset.saved !== String(v.limit)) {
+      input.value = v.limit ?? '';
+      input.dataset.saved = String(v.limit);
+    }
+    $('budget-total').textContent = v.error || '本月已用约 ¥' + v.spent + (v.limit === null ? '' : ' / ¥' + v.limit)
+      + (v.reserved ? ' · 运行中最多还会用 ¥' + v.reserved : '') + (v.reached ? ' · 已到上限' : '');
+    $('budget-pending').replaceChildren(...v.pending.map(p => {
+      const box = el('div', 'bill');
+      box.append(el('strong', '', p.label), el('p', '', '本次估算上限 ¥' + p.amount + '。' + p.words));
+      const answer = async allow => {
+        try { state.budget = await api.answerBudget(p.id, allow, p.version); }
+        catch (e) { showToast(plainError(e)); }
+        renderBudget(); renderAttention();
+      };
+      box.append(button(p.words ? '仅本次允许超支' : '批准这一次', 'primary', () => answer(true)),
+        button('取消这次调用', 'link', () => answer(false)));
+      return box;
+    }));
+  }
+  $('budget-form').addEventListener('submit', async e => {
+    e.preventDefault();
+    const value = $('budget-limit').value;
+    try {
+      state.budget = await api.setBudget(value === '' ? null : Number(value));
+      renderBudget(); renderAttention(); showToast('月度预算已保存');
+    } catch (err) { showToast(plainError(err)); }
+  });
+  api.onPatrolChanged(items => { state.patrol = items; renderAttention(); });
+  api.onBudgetWarning(showToast);
+  api.onBudgetChanged(v => { state.budget = v; renderBudget(); renderAttention(); });
   function renderCost() {
-    show(ui.costStep, chosen().length > 0);
+    show(ui.costStep, true);
+    renderBudget();
     if (!ui.dial) return;
     const mode = state.dispatchMode || 'balanced';
     ui.dial.replaceChildren(...DIAL.map(d => {
@@ -2282,7 +2350,7 @@
     return JSON.stringify([
       editing, detected, [...updating.entries()],
       (state.providers || []).map(p => [p.id, p.chosen, p.ready]),
-      state.roles, state.recommendation, state.keychain, state.usage,
+      state.roles, state.recommendation, state.keychain, state.usage, state.budget,
       state.customRoles, state.planRole, state.rules, state.teamGaps,
     ]);
   }
@@ -2887,6 +2955,11 @@
   let openOutlineSeq = 0;
   async function openOutline(item, startDraft = false) {
     const floor = floorOf.get(item.id);
+    documentOpen = null;
+    if (floor?.template === 'survey' || floor?.template === 'writing') {
+      ++openOutlineSeq; current = item; researchOpen = false; researchView?.close(); documentOpen = item.id;
+      renderMain(); return renderDocument();
+    }
     if (floor && floor.template === 'research') return openResearch(item, floor);
     researchOpen = false;
     if (researchView) researchView.close();
@@ -4176,7 +4249,9 @@
 
   let floorsTimer = null;
   const floorsSoon = () => { clearTimeout(floorsTimer); floorsTimer = setTimeout(() => { if (!atHome && state.project && !current) loadFloors(); loadProjects(); }, 400); };
-  if (api.onFloorsChanged) api.onFloorsChanged(() => floorsSoon());
+  if (api.onFloorsChanged) api.onFloorsChanged(message => {
+    floorsSoon(); if (documentOpen && message?.request === documentOpen) renderDocument();
+  });
   if (api.onResearchChanged) api.onResearchChanged(message => {
     if (researchOpen && researchView && message && message.request === researchView.request) researchView.refresh();
     floorsSoon();
@@ -5215,6 +5290,10 @@
           try { state = await api.forgetGotcha(g.text); renderMemory(); } catch (error) { ui.error.textContent = plainError(error); }
         });
         chip.append(el('span', null, g.text), x);
+        if (state.lessonVault) chip.append(button('分享', 'link', async () => {
+          try { const result = await api.shareLesson(g.text); if (result) showToast('已提交这条经验，等待公共库审核'); }
+          catch (e) { showToast(plainError(e)); }
+        }));
         return chip;
       }));
     }
