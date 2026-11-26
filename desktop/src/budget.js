@@ -115,8 +115,13 @@ class MonthlyBudget {
     const mode = options.mode || 'plan';
     let charge = null;
     if (billingOf(id) === 'metered') {
-      const label = [options.purpose, name, options.model, '最长 ' + Number((timeout / MINUTE).toFixed(1)) + ' 分钟'].filter(Boolean).join(' · ');
-      charge = await this.ask(label, rateOf(id, options.model), timeout, options.approvalSignal || options.signal);
+      // Within the month's limit (or with none set) a metered AI works as before; only a call that could pass the limit waits for the user.
+      const rate = rateOf(id, options.model), terms = this.terms(maximum(rate, timeout));
+      if (!terms.exceeds) charge = this.begin(rate, timeout, terms.key);
+      else {
+        const label = [options.purpose, name, options.model, '最长 ' + Number((timeout / MINUTE).toFixed(1)) + ' 分钟'].filter(Boolean).join(' · ');
+        charge = await this.ask(label, rate, timeout, options.approvalSignal || options.signal);
+      }
     }
     const started = this.now();
     let ok = false;

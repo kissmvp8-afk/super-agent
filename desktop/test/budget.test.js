@@ -48,6 +48,17 @@ test('80% warns once across reads and restarts; at 100% only the explicitly appr
   assert.equal(f.notices.length, 1);
 });
 
+test('with no limit or room left under it, a metered AI runs without asking; the run is still billed', async t => {
+  const f = fixture(t), b = f.open();
+  const deps = { name: 'AI', timeout: 60000, usage: f.usage, run: async id => id };
+  assert.equal(await b.runAI('deepseek', '', {}, deps), 'deepseek');
+  assert.deepEqual(b.view().pending, []);
+  b.setLimit(100);
+  assert.equal(await b.runAI('deepseek', '', {}, deps), 'deepseek');
+  assert.deepEqual(b.view().pending, []);
+  assert.equal(b.view().reserved, 0);
+});
+
 test('concurrent reservations invalidate a previously affordable quote; rentals and AI share the month', async t => {
   const f = fixture(t), b = f.open();
   b.setLimit(10);
