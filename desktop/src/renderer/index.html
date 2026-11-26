@@ -12,6 +12,7 @@
   <link rel="stylesheet" href="newcomer.css">
   <link rel="stylesheet" href="motion.css">
   <link rel="stylesheet" href="building.css">
+  <link rel="stylesheet" href="floors.css">
 </head>
 <body>
   <header class="bar">
@@ -95,6 +96,8 @@
       <div id="team-card" class="team-card" hidden aria-label="你的团队"></div>
       <div id="project-overview" class="project-overview" hidden aria-label="项目总览"></div>
       <section id="project-hub" class="project-hub" hidden aria-label="项目总管"></section>
+      <!-- the project's building: its floors, drawn by floors.js; a floor picked here filters the requests below -->
+      <section id="floors-slot" class="floors-slot" hidden aria-label="楼层"></section>
       <ol id="messages" class="messages" aria-live="polite"></ol>
       <div id="empty" class="empty" hidden>
         <p>用大白话说说你想做的东西就行，比如：</p>
@@ -168,6 +171,8 @@
         </div>
       </div>
     </section>
+    <!-- a research request: its roadmap and rounds (research.js) -->
+    <section id="research-page" class="research-page" hidden aria-label="研究层"></section>
   </main>
   </div>
 
@@ -334,6 +339,8 @@
   <script src="office.js"></script>
   <script src="building.js"></script>
   <script src="activity.js"></script>
+  <script src="floors.js"></script>
+  <script src="research.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

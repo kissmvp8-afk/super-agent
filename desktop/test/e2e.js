@@ -1133,19 +1133,26 @@ read answer
     assert.equal(locked.process, 'undefined');
     assert.ok(locked.opened);
     assert.deepEqual(locked.api, [
-      'addAttachments', 'adoptRole', 'applyWork', 'approveOutline', 'arenaAdopt', 'arenaStart', 'askAssistant', 'autoStartOutline', 'cancelPlanner', 'cancelUpdate', 'checkQuota',
-      'chooseProject', 'chooseProviders', 'clearUpdates', 'closeTerminal', 'continueWork', 'decide', 'decideAll', 'detectProviders', 'dismissHabit',
-      'editOutline', 'exportRole', 'fastStart', 'forgetGotcha', 'forgetPreference', 'foundProject', 'githubDeliver', 'githubMerge', 'githubOpen', 'githubProject', 'githubPublish', 'githubRepos', 'githubTake', 'githubView', 'importTeam', 'input', 'keepRule', 'launchFinished',
-      'launchSuggestions', 'liftThrottle', 'listAttachments', 'listFinished', 'listProjects', 'listRequests', 'listUpdates', 'liveQuota',
-      'onArenaChanged', 'onCoordinatorChanged', 'onLaunchChanged', 'onNotifyOpen', 'onPermitsChanged', 'onPhoneChanged', 'onPhoneRemote',
-      'onPlannerProgress', 'onPreviewChanged', 'onTerminalData', 'onTerminalExit', 'onTerminalProgress', 'onUpdates', 'onWorkClosing', 'onWorkEvent',
-      'openFinished', 'openInEditor', 'openLink', 'openTerminal', 'outlineState', 'permitsList', 'phoneDevices', 'phoneForget', 'phonePair',
-      'phoneRemote', 'phoneRemoteOpen', 'previewCapture', 'previewLaunch', 'previewStop', 'projectHub', 'publicRoles', 'removeAttachment',
-      'removeKey', 'removeOldCopy', 'removeRole', 'removeRule', 'resize', 'restoreThrottle', 'retryModule', 'revokePermit', 'revokeRule',
-      'rollbackWork', 'runPlanner', 'saveKey', 'saveProjectBrief', 'saveProjectMemory', 'saveProjectPacing', 'saveRole', 'sendCoordinator',
-      'sendModuleMessage', 'setConnected', 'setCritics', 'setDeferPerson', 'setHandsOff', 'setPlanRole', 'setRole', 'sharePrepare',
-      'shareRolePrepare', 'shareRoleUpload', 'shareUpload', 'startUpdates', 'state', 'status', 'stopAllWork', 'stopLaunch', 'stopWork',
-      'submitFeedback', 'submitRequest', 'switchProject', 'syncNotes', 'tryFinished', 'tweak', 'viewCode', 'widenRule', 'workState']);
+      'activateFloor', 'addAttachments', 'addFloors', 'adoptRole', 'applyWork', 'approveOutline', 'arenaAdopt', 'arenaStart',
+      'askAssistant', 'autoStartOutline', 'cancelPlanner', 'cancelUpdate', 'checkMachine', 'checkQuota', 'chooseProject', 'chooseProviders',
+      'clearUpdates', 'closeTerminal', 'continueWork', 'decide', 'decideAll', 'detectProviders', 'dismissHabit', 'editOutline',
+      'exportRole', 'fastStart', 'floorRoom', 'forgetGotcha', 'forgetPreference', 'foundProject', 'githubDeliver', 'githubMerge',
+      'githubOpen', 'githubProject', 'githubPublish', 'githubRepos', 'githubTake', 'githubView', 'importTeam', 'input', 'keepRule',
+      'launchFinished', 'launchSuggestions', 'liftThrottle', 'listAttachments', 'listFinished', 'listFloors', 'listMachines',
+      'listProjects', 'listRequests', 'listUpdates', 'liveQuota', 'moveToFloor', 'onArenaChanged', 'onCoordinatorChanged',
+      'onFloorsChanged', 'onLaunchChanged', 'onNotifyOpen', 'onPermitsChanged', 'onPhoneChanged', 'onPhoneRemote', 'onPlannerProgress',
+      'onPreviewChanged', 'onResearchChanged', 'onResearchOutput', 'onTerminalData', 'onTerminalExit', 'onTerminalProgress', 'onUpdates',
+      'onWorkClosing', 'onWorkEvent', 'openFinished', 'openInEditor', 'openLink', 'openTerminal', 'outlineState', 'permitsList',
+      'phoneDevices', 'phoneForget', 'phonePair', 'phoneRemote', 'phoneRemoteOpen', 'previewCapture', 'previewLaunch', 'previewStop',
+      'projectHub', 'publicRoles', 'removeAttachment', 'removeFloor', 'removeKey', 'removeMachine', 'removeOldCopy', 'removeRole',
+      'removeRule', 'renameFloor', 'researchApproveRun', 'researchChoose', 'researchConfirm', 'researchEnd', 'researchRetry',
+      'researchStart', 'researchStop', 'researchView', 'resize', 'restoreThrottle', 'retryModule', 'revokePermit', 'revokeRule',
+      'rollbackWork', 'runPlanner', 'saveKey', 'saveMachine', 'saveProjectBrief', 'saveProjectMemory', 'saveProjectPacing', 'saveRole',
+      'sendCoordinator', 'sendModuleMessage', 'setConnected', 'setCritics', 'setDeferPerson', 'setHandsOff', 'setPlanRole', 'setRole',
+      'sharePrepare', 'shareRolePrepare', 'shareRoleUpload', 'shareUpload', 'startUpdates', 'state', 'status', 'stopAllWork', 'stopLaunch',
+      'stopWork', 'submitFeedback', 'submitRequest', 'switchProject', 'syncNotes', 'tryFinished', 'tweak', 'viewCode', 'widenRule',
+      'workState',
+    ]);
     // Module 1 was sent back once for 保存以后没有任何提示 and then passed: a one-off problem is not learned as a project gotcha
     // (only one that came back in two rounds is).
     assert.equal(await page.locator('.gotcha-chip').count(), 0);

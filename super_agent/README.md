@@ -35,7 +35,9 @@ user edits, second opinions, the approval that freezes one version), `local_plan
 and library modules it may use, and strict parsing of its answer against them; it runs nothing), `local_work.py` (the work on an approved outline: the app's own 2-hour start
 approval bound to the outline's fingerprint, the per-module dispatch (which provider and model writes and checks each module, fixed
 at the first start), module by module write → review → the user's acceptance, steps and evidence; it runs
-nothing, claims nothing and writes no control document).
+nothing, claims nothing and writes no control document), `step_templates.py` (the floor templates in `templates/`: each kind of work's
+steps — do, check, wait — and what each step tells the AI; the build template's words are read by the planner and the work ledger,
+whose safety rules and output formats stay in code).
 
 **Hub and Lark evidence:** `hub_worker_http.py`, `hub_channel_http.py`, `hub_owner_evidence.py`, `hub_card_evidence.py`,
 `installation_binding_evidence.py`, `lark_binding_evidence.py`, `lark_choice_evidence.py`, `lark_choice_consumer.py` (card clicks;

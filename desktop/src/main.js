@@ -45,6 +45,7 @@ const coordinator = require('./coordinator');
 const contextRules = require('./context-rules');
 const riskClassifier = require('./risk-classifier');
 const { Notifier } = require('./notify');
+const floorActions = require('./floor-actions');
 const { execFile } = require('node:child_process');
 
 if (process.env.SUPER_AGENT_USER_DATA) app.setPath('userData', process.env.SUPER_AGENT_USER_DATA);   // tests and portable use
@@ -114,6 +115,7 @@ let arenaStore = null;          // 双 AI 赛马比选记录 (arena.js)
 const arenaControllers = new Map();
 let quotaStarts = null;         // 花了多少: each request's quota readings from when its work started ({file, data: {request: {at, readings}}})
 let roleStore = null;           // the user's own roles (custom-roles.js)
+let building = null;            // the floors of each project and its research floors (floor-actions.js)
 let github = null;              // 项目放在 GitHub 上: repositories, pull requests and 合并 (github.js)
 const shareDrafts = new Map();  // "request/module" -> the desensitized package the user is looking at (share.js)
 const roleDrafts = new Map();   // role id -> the desensitized role the user is looking at before sharing it
@@ -565,6 +567,12 @@ function scheduleNotes(request) {
 function registerActions() {
   handle('app:state', async () => appState());
 
+  // ---- the building: floors, research floors, training machines (floor-actions.js, docs/desktop-floors-research.md) ----------
+  building = floorActions.register({
+    handle, dataDir: app.getPath('userData'), projectInfo, backend: requireBackend, settings, runAI, secretOf, agents, critic, send,
+    notify: (folder, title, body) => calmNotify(folder, 'wait_person', title, body), onBusy: () => stayAwake(),
+  });
+
   handle('project:choose', async () => {
     const result = await dialog.showOpenDialog(window, {
       title: '选择项目文件夹', buttonLabel: '用这个文件夹', properties: ['openDirectory', 'createDirectory'],
@@ -793,15 +801,22 @@ function registerActions() {
     return items.map(item => ({ ...item, planning: planning.has(item.id), pr: prState(item.id) }));
   });
 
-  handle('requests:submit', async (text, images) => {
+  handle('requests:submit', async (text, images, floor = null) => {
     const project = projectInfo();
     if (!project) throw new Error('请先选择一个项目文件夹');
     if (typeof text !== 'string') throw new Error('请先写下你想做什么');
-    return submitRequest(project.folder, text, images);
+    if (floor !== null && typeof floor !== 'string') throw new Error('refused');
+    return submitRequest(project.folder, text, images, floor);
   });
 
-  async function submitRequest(folder, text, images) {
+  // floor: the floor the user typed it on (or null: it goes on the ground floor, or on a research floor when it reads like an
+  // experiment); item.place says where it went.
+  async function submitRequest(folder, text, images, floor = null) {
     const item = await requireBackend().request('request.submit', { folder, text });
+    try { item.place = await building.placed(folder, item, floor); } catch (error) {
+      if (floor) throw error;
+      item.place = { floor: null, template: 'build', auto: false };
+    }
     if (Array.isArray(images) && images.length && attachments) {
       try { attachments.save(item.id, images); } catch (error) {
         if (error instanceof attachmentsMod.AttachmentError) throw new Error(error.message);
@@ -2317,15 +2332,15 @@ function registerActions() {
 
   // The one input box: what the person types goes here. A new request is written down at once (no AI call); a setting command,
   // a question about progress, a list of things to do or what reads like a follow-up on earlier work is sorted out first.
-  handle('coordinator:send', async (text, images) => {
+  handle('coordinator:send', async (text, images, floor = null) => {
     const project = projectInfo();
     if (!project) throw new Error('请先选择一个项目文件夹');
-    return coordinatorTurn(project, text, images);
+    return coordinatorTurn(project, text, images, typeof floor === 'string' ? floor : null);
   });
 
   // One turn of the one input box, for the computer and for the phone alike (the phone may be looking at another project folder).
   const standInTold = new Map();   // project folder -> why someone stands in for Gemini as the coordinator, once said
-  async function coordinatorTurn(project, text, images) {
+  async function coordinatorTurn(project, text, images, floor = null) {
     const cleanText = typeof text === 'string' ? text.trim() : '';
     if (!cleanText) throw new Error('请先写下你想做什么');
     if (coordRunning.has(project.folder)) throw new Error('正在理解上一句话，请稍等几秒');
@@ -2335,7 +2350,7 @@ function registerActions() {
     const { requests: before } = await projectOverview(project.folder);
     const open = before.filter(r => !(r.work && r.work.applied));
     if (withImages || coordinator.plainNewRequest(cleanText, { tuning: quickTuning, openCount: open.length })) {
-      const item = await submitRequest(project.folder, cleanText, withImages ? images : null);
+      const item = await submitRequest(project.folder, cleanText, withImages ? images : null, floor);
       return { created: item, hub: await projectHubView(project.folder), reply: null, state: appState() };
     }
     projectStore.appendMessage(project.folder, { role: 'user', text: cleanText });
@@ -2633,7 +2648,7 @@ function tellPhone(kind, request) {
 
 // While any request is being worked on, the computer is kept from sleeping (the screen may still turn off); released when all stop.
 function stayAwake() {
-  const busy = Boolean(worker && worker.busy());
+  const busy = Boolean((worker && worker.busy()) || (building && building.busy()));
   if (busy && awake === null) awake = powerSaveBlocker.start('prevent-app-suspension');
   else if (!busy && awake !== null) {
     powerSaveBlocker.stop(awake);

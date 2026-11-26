@@ -10,6 +10,7 @@ import os
 import string
 from pathlib import Path
 
+from . import step_templates
 from .outline_plans import (CHECK_WORDS, LIMITS, MAX_PARTS, ROLE_STEP_WORDS, OutlineError, PROVIDERS, REUSE_ID, canonical, extra_step, job, role, role_ai, role_id, role_task, roles as _roles,
                             scale as _scale, validate, validate_suggestions)
 
@@ -282,7 +283,7 @@ def policy_section(value):
 
 def draft_prompt(request_text, folder, agents, candidates, offered=(), plan_role=None, preferences=None, policy=None):
     return '\n\n'.join(filter(None, [
-        '你是一个软件项目的规划助手。请把用户的需求拆成模块，写出一份大纲，给每个模块分配由哪个 AI、哪个模型来做，让用户确认后再开工。',
+        step_templates.words('build', 'plan', 'draft'),
         '用户的需求：\n<<<需求\n%s\n需求>>>' % request_text.strip(),
         _files_section(folder),
         _context_section(agents, candidates, offered),
@@ -298,8 +299,7 @@ def revise_prompt(request_text, folder, outline, agents, candidates, note='', of
     current = validate(outline)
     current.pop('roles', None)   # the roles are offered below; the AI refers to them by id only
     return '\n\n'.join(filter(None, [
-        '你是一个软件项目的规划助手。用户看过你写的大纲，做了修改，也回答了一些问题。请在完全保留用户的修改和回答的前提下，把大纲整理'
-        '一遍：补上遗漏、理顺顺序、把模糊的验收标准改得能检查。已经有回答的问题保留原样；如果有新的不确定，可以新增问题（answer 写 null）。',
+        step_templates.words('build', 'plan', 'revise'),
         '用户最初的需求：\n<<<需求\n%s\n需求>>>' % request_text.strip(),
         '用户现在的大纲（JSON）：\n%s' % canonical(current),
         '用户改过的分配（dispatch）、角色（roles）和复用（reuse）要保留，除非它们不在下面的列表里。',

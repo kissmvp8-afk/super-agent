@@ -25,7 +25,7 @@ const { isSensitivePath } = require('./risk-classifier');
 
 const SKIP_DIRS = new Set(['.git', 'node_modules', '.venv', 'venv', '__pycache__', '.super-agent']);
 const SKIP_FILES = new Set(['.DS_Store', 'Thumbs.db', 'desktop.ini']);
-const EXCLUDE = ['/.super-agent-task.md', '/.super-agent-board/', '/.super-agent-reuse/', '/.super-agent-refs/', '/.super-agent-preview/', '/.super-agent-context/', 'node_modules', '.venv', 'venv', '__pycache__/', '.DS_Store'];
+const EXCLUDE = ['/.super-agent-run/', '/super_agent_metrics.json', '/.super-agent-task.md', '/.super-agent-board/', '/.super-agent-reuse/', '/.super-agent-refs/', '/.super-agent-preview/', '/.super-agent-context/', 'node_modules', '.venv', 'venv', '__pycache__/', '.DS_Store'];
 const SHAREABLE_DEPS = Object.freeze(['node_modules', '.venv', 'venv']);
 const MAX_INCLUDE_FILE_BYTES = 10 * 1024 * 1024;
 const MAX_INCLUDE_TOTAL_BYTES = 30 * 1024 * 1024;

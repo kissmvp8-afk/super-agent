@@ -1,0 +1,165 @@
+'use strict';
+// End-to-end walk through a building with a research floor, in the real app window (Linux: run under xvfb-run). Fake `claude` and
+// `codex` programs stand in for the vendors' CLIs; the "training machine" is this computer, the training a short shell command and
+// the evaluation a Python one-liner that writes super_agent_metrics.json. No account, credential or network is used.
+// Screenshots go to $SUPER_AGENT_E2E_SHOTS if set.
+//
+//   xvfb-run -a node test/floors-e2e.js
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const DESKTOP = path.resolve(__dirname, '..');
+const M = {
+  roadmap: ['<<<ROADMAP_JSON', 'ROADMAP_JSON>>>'], change: ['<<<RESULT_JSON', 'RESULT_JSON>>>'], review: ['<<<REVIEW_JSON', 'REVIEW_JSON>>>'],
+  analyze: ['<<<CONCLUSION_JSON', 'CONCLUSION_JSON>>>'], critique: ['<<<CRITIQUE_JSON', 'CRITIQUE_JSON>>>'],
+};
+const sq = s => "'" + s.replace(/'/g, "'\\''") + "'";
+const say = (marks, value) => `printf '%s\\n' ${sq(marks[0])} ${sq(JSON.stringify(value))} ${sq(marks[1])}`;
+
+const EVAL = "python3 -c \"import re,json;b=float(re.search(r'BRAKE = ([0-9.]+)',open('rewards.py').read()).group(1));"
+  + "json.dump({'seed':42,'metrics':{'brake_distance':round(0.9/b,3),'reward':150+30*b},'curves':{'reward':[[i*100,(150+30*b)*(1-0.8**(i+1))] for i in range(30)]}},open('super_agent_metrics.json','w'))\"";
+const ROADMAP = { goal: '让 tita 在 1 米/秒下刹车距离不超过 0.5 米，奖励不掉', notes: '这是 Isaac Lab 的项目，奖励在 rewards.py 里；训练日志写在 logs/。',
+  thresholds: [{ key: 'brake_distance', label: '刹车距离', op: '<=', target: 0.5, unit: '米' }, { key: 'reward', label: '平均奖励', op: '>=', target: 200, unit: '' }],
+  train: 'sleep 1; echo "iteration 300 / 300"', eval: EVAL };
+
+function fakeCli(bin, name, log) {
+  const body = name === 'claude' ? `
+case " $* " in *" -p "*) input=$(cat); echo "claude $*" >> '${log}'
+  case " $* " in
+    *" acceptEdits "*)
+      case "$input" in *"第 0 轮（基线）"*) echo "# 读 TensorBoard 日志，输出 super_agent_metrics.json" > super_agent_eval.py
+          ${say(M.change, { summary: '写好了评估脚本 super_agent_eval.py：读最新一次训练的 TensorBoard 日志，跑 20 次 1 米/秒刹车，输出刹车距离和平均奖励。训练配置没动。' })} ;;
+        *) b=$(sed -n 's/^BRAKE = //p' rewards.py); nb=$(python3 -c "print($b+0.5)"); echo "BRAKE = $nb" > rewards.py
+          ${say(M.change, { summary: '把刹车奖励的权重加大 0.5（rewards.py 的 BRAKE），其他不动。' })} ;;
+      esac ;;
+    *) case "$input" in
+        *ROADMAP_JSON*) ${say(M.roadmap, ROADMAP)} ;;
+        *CONCLUSION_JSON*) ${say(M.analyze, { conclusion: '刹车距离比上一轮短了，平均奖励也在涨，但还没到门槛。只跑了一个随机种子，下一轮最好换两个种子确认。',
+          options: [{ title: '再加大刹车奖励', what: '把 BRAKE 再加 0.5，预计刹车距离再短 20% 左右' }, { title: '加一个侧翻惩罚', what: '防止刹车太猛翻车，刹车距离可能略变长' }], recommended: 0 })} ;;
+        *) echo "好的" ;;
+      esac ;;
+  esac
+  exit 0 ;; esac` : `
+if [ "$1" = "exec" ]; then input=$(cat); echo "codex $*" >> '${log}'
+  case "$input" in
+    *CRITIQUE_JSON*) ${say(M.critique, { verdict: 'ok', problems: ['只跑了一个随机种子，提升可能有运气成分'] })} ;;
+    *REVIEW_JSON*) ${say(M.review, { verdict: 'ok', problems: [] })} ;;
+    *) echo "好的" ;;
+  esac
+  exit 0; fi`;
+  fs.writeFileSync(path.join(bin, name), `#!/bin/sh\nif [ "$1" = "--version" ]; then echo "9.9.9 (fake)"; exit 0; fi\n${body}\necho "登录成功"\n`, { mode: 0o755 });
+}
+
+async function main() {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-floors-'));
+  const home = path.join(work, 'home'); fs.mkdirSync(home);
+  const bin = path.join(work, 'bin'); fs.mkdirSync(bin);
+  const project = path.join(work, 'tita-刹车'); fs.mkdirSync(project);
+  fs.writeFileSync(path.join(project, 'rewards.py'), 'BRAKE = 1.0\n');
+  const vault = path.join(work, 'vault'); fs.mkdirSync(vault);
+  const userData = path.join(work, 'user-data'); fs.mkdirSync(userData);
+  const log = path.join(work, 'ai.log');
+  fs.writeFileSync(path.join(home, '.profile'), `export PATH='${bin}':"$PATH"\n`);
+  fakeCli(bin, 'claude', log);
+  fakeCli(bin, 'codex', log);
+  fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ project, projects: [project], available: ['claude', 'codex'],
+    connected: { claude: true, codex: true }, roles: { plan: 'claude' }, notesVaults: { [project]: vault } }));
+  const shots = process.env.SUPER_AGENT_E2E_SHOTS || null;
+  if (shots) fs.mkdirSync(shots, { recursive: true });
+
+  const { _electron } = require('playwright');
+  const app = await _electron.launch({
+    executablePath: require(path.join(DESKTOP, 'node_modules', 'electron')), args: ['--no-sandbox', DESKTOP], cwd: DESKTOP,
+    env: { PATH: [bin, '/usr/bin', '/bin'].join(path.delimiter), HOME: home, SHELL: '/bin/sh', LANG: 'C.UTF-8', NPM_CONFIG_OFFLINE: 'true',
+      SUPER_AGENT_USER_DATA: userData, SUPER_AGENT_OFFLINE: '1', SUPER_AGENT_RESEARCH_POLL_MS: '200',
+      DISPLAY: process.env.DISPLAY || '', XAUTHORITY: process.env.XAUTHORITY || '' },
+  });
+  const errors = [];
+  try {
+    await app.evaluate(({ net }) => { net.fetch = async () => new Response('{}', { status: 200 }); });
+    const page = await app.firstWindow();
+    page.on('pageerror', e => errors.push(e.message));
+    if (process.env.SUPER_AGENT_E2E_DARK) await page.emulateMedia({ colorScheme: 'dark' });
+    await page.setViewportSize({ width: 1120, height: 820 });
+    const shot = async name => { if (!shots) return; await page.waitForTimeout(500); await page.screenshot({ path: path.join(shots, name) }); };
+
+    // 1. The project page: a building with one floor (everything as before), 「加高一层」 on the roof.
+    await page.getByText('有什么新想法？').waitFor();
+    const item = page.locator('#projects-list').getByText('tita-刹车');
+    await page.waitForTimeout(800);
+    if (!(await item.isVisible())) { await page.locator('#left-toggle').click(); await page.waitForTimeout(800); }
+    await item.click();
+    await page.locator('.fl-floor').first().waitFor();
+    assert.equal(await page.locator('.fl-floor').count(), 1);
+    // 2. A research floor (with nothing built yet, it takes the place of the empty ground floor; templates that are not ready yet
+    //    cannot be picked). Then a build floor on top of it, a shell for later (the tool that uses the results).
+    await page.locator('.fl-up').click();
+    await page.locator('.fl-template', { hasText: '研究实验' }).click();
+    await page.locator('.fl-goal').fill('找出 1 米/秒下刹车最稳的奖励设置');
+    await page.locator('.fl-add button[type=submit]').click();
+    await page.locator('.fl-floor.t-research').waitFor();
+    assert.ok(await page.locator('.fl-template:disabled', { hasText: '写作' }).count() === 0);   // the form closed
+    await page.locator('.fl-up').click();
+    assert.equal(await page.locator('.fl-template:disabled', { hasText: '写作' }).count(), 1);
+    await page.locator('.fl-template', { hasText: '造东西' }).click();
+    await page.locator('.fl-goal').fill('把调好的刹车做成遥控器上的一个按钮');
+    await page.locator('.fl-add button[type=submit]').click();
+    await page.locator('.fl-floor.shell.t-build').waitFor();
+    assert.deepEqual(await page.locator('.fl-level').allTextContents(), ['2F', '1F']);
+    await shot('1-楼层.png');
+
+    // 3. On the research floor, the goal in one sentence: the roadmap is drafted at once (no training runs before you confirm).
+    await page.locator('.fl-floor.t-research .fl-floor-main').click();
+    assert.match(await page.locator('#input').getAttribute('placeholder'), /在「研究层」说说要做什么/);
+    await page.locator('#input').fill('让 tita 在 1 米/秒下刹车距离小于 0.5 米');
+    await page.locator('#send').click();
+    await page.locator('.message .text', { hasText: '1 米/秒下刹车距离' }).waitFor();
+    await page.locator('.message button').first().click();
+    await page.locator('.rs-ask .tag', { hasText: '实验路线图' }).waitFor({ timeout: 30000 });
+    assert.equal(await page.locator('.rs-th').count(), 2);
+    // 4. A training machine: this computer (the commands run in the floor's own work copy).
+    await page.locator('.rs-machines button', { hasText: '添加训练机' }).click();
+    await page.locator('.rs-machine-form input[name=name]').fill('这台电脑');
+    await page.locator('.rs-machine-form select[name=kind]').selectOption('local');
+    await page.locator('.rs-machine-form button[type=submit]').click();
+    await page.locator('.rs-machine.on', { hasText: '这台电脑' }).waitFor();
+    await page.locator('.rs-auto input').fill('1');
+    await shot('2-路线图.png');
+    await page.locator('.rs-ask button.primary', { hasText: '开跑' }).click();
+    // 5. Baseline, then one round by itself; then it asks which way to go next (only one automatic round was allowed).
+    await page.locator('.rs-ask .tag', { hasText: '等你选下一轮' }).waitFor({ timeout: 60000 });
+    assert.equal(await page.locator('.rs-round').count(), 2);
+    assert.equal(await page.locator('.rs-chart').count(), 3);   // two thresholds and the reward curve
+    await page.locator('.rs-round-head').first().click();
+    await shot('3-两轮之后选方案.png');
+    await page.locator('.rs-option.rec').click();
+    await page.locator('.rs-status', { hasText: '这一层做完了' }).waitFor({ timeout: 60000 });
+    assert.match(await page.locator('.rs-round.best .rs-round-n').textContent(), /第 2 轮/);
+    await shot('4-达标.png');
+    // 6. Back in the project: the research floor is done; its package is in the reading room and in Obsidian.
+    await page.locator('.research-page button', { hasText: '返回项目' }).click();
+    await page.locator('.fl-floor.done').waitFor({ timeout: 10000 });
+    await page.locator('.message button', { hasText: '做完了，看实验' }).waitFor();
+    await shot('5-做完的楼.png');
+    const notes = path.join(vault, 'Super Agent', 'tita-刹车');
+    const logDir = fs.readdirSync(path.join(notes, '实验日志'));
+    assert.equal(logDir.length, 1);
+    const rounds = fs.readdirSync(path.join(notes, '实验日志', logDir[0])).sort();
+    assert.ok(rounds.includes('路线图.md') && rounds.some(n => n.startsWith('第 2 轮')), rounds.join(','));
+    assert.ok(fs.existsSync(path.join(notes, '资料室', '研究层.md')));
+    assert.equal(fs.readFileSync(path.join(project, 'rewards.py'), 'utf8'), 'BRAKE = 1.0\n');   // the user's folder is untouched
+    assert.deepEqual(errors, []);
+    console.log('floors e2e: ok');
+  } catch (error) {
+    if (shots) { const p = await app.firstWindow(); await p.screenshot({ path: path.join(shots, 'fail.png') }).catch(() => {}); }
+    console.error(errors);
+    throw error;
+  } finally {
+    await app.close().catch(() => {});
+  }
+}
+
+main().catch(error => { console.error(error); process.exit(1); });

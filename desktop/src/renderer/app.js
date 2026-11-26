@@ -108,6 +108,12 @@
   let toastTimer = null;
 
   const show = (el, yes) => { el.hidden = !yes; };
+  // ---- the building (floors.js) and research floors (research.js) -----------------------------------------------------------
+  let floorsData = { floors: [], templates: {} };
+  let selectedFloor = null;          // the floor the user picked: the requests below and the input box are about it
+  const floorOf = new Map();         // request id -> its floor
+  let researchOpen = false;          // the open request is on a research floor: its page is research.js
+  let floorsView = null, researchView = null, floorNote = null;
   // Pages, side panels, drawers and the code view arrive and leave by themselves: motion.css gives each a way in and a way out
   // (CSS transitions on [hidden], so showing it again halfway through simply turns it round). Kept as a name for the places
   // that mean "this one moves".
@@ -230,7 +236,8 @@
     const home = atHome || !state.project;
     glide(ui.home, home);
     glide(ui.chat, !home && !current);
-    glide(ui.outline, !home && Boolean(current));
+    glide(ui.outline, !home && Boolean(current) && !researchOpen);
+    glide($('research-page'), !home && Boolean(current) && researchOpen);
     show(ui.handsWrap, !home);
     ui.navHome.classList.toggle('on', home);
     if (home) ui.navHome.setAttribute('aria-current', 'page'); else ui.navHome.removeAttribute('aria-current');
@@ -767,7 +774,7 @@
 
   const seenMessages = new Set();   // only a message that is new rises in; redrawing the list must not replay it (no flicker)
   function renderMessages(items) {
-    const sig = JSON.stringify(items.map(i => [i.id, i.text, i.plain, i.outline, i.work]));
+    const sig = JSON.stringify(items.map(i => [i.id, i.text, i.plain, i.outline, i.work, (floorOf.get(i.id) || {}).research ? floorOf.get(i.id).research[i.id] : null]));
     if (sig === messagesSig) return;
     messagesSig = sig;
     const firstDraw = seenMessages.size === 0;
@@ -785,6 +792,17 @@
         : item.planning ? '查看规划进度' : o.approved ? '大纲已确认（第 ' + o.versions + ' 版）'
         : o.versions ? '查看大纲（第 ' + o.versions + ' 版）' : '开始规划';
       const planRow = el('div', 'plan');
+      const fl = floorOf.get(item.id);
+      const rs = fl && fl.template === 'research' && fl.research ? fl.research[item.id] : null;
+      if (rs) {   // a research request: how its experiments stand, not an outline
+        const rsLabel = rs.status === 'done' ? '做完了，看实验 ✓' : rs.ask ? '等你：' + (rs.ask.kind === 'roadmap' ? '确认路线图' : rs.ask.kind === 'paid' ? '同意开跑' : rs.ask.kind === 'choose' ? '选下一轮' : '看一下')
+          : rs.running ? (rs.step === 'run' ? '训练在跑 · 查看' : '在做 · 查看') : rs.rounds ? '做了 ' + rs.rounds + ' 轮 · 查看' : '查看';
+        const rb = el('button', (rs.ask ? 'primary small' : 'secondary small') + (rs.status === 'done' ? ' finished' : ''), rsLabel);
+        rb.addEventListener('click', () => openOutline(item));
+        planRow.append(rb);
+        li.append(el('div', 'text', item.text), el('div', 'state', fl.name + ' · 研究实验'), planRow);
+        return li;
+      }
       const button = el('button', (o.versions ? 'secondary small' : 'primary small') + (w && w.finished ? ' finished' : ''), label);
       button.addEventListener('click', () => openOutline(item, !item.planning && !w && !o.versions && !o.approved));
       planRow.append(button);
@@ -804,6 +822,66 @@
     }
   }
 
+  // The floors of the open project; with more than one floor, the requests shown are those of the picked floor.
+  async function loadFloors() {
+    try { floorsData = state.project ? await api.listFloors() : { floors: [], templates: {} }; } catch { floorsData = { floors: [], templates: {} }; }
+    floorOf.clear();
+    for (const f of floorsData.floors) for (const r of f.requests) floorOf.set(r, f);
+    if (selectedFloor && !floorsData.floors.some(f => f.id === selectedFloor)) selectedFloor = null;
+    renderFloors();
+  }
+  function renderFloors() {
+    const slot = $('floors-slot');
+    show(slot, Boolean(state.project));
+    if (!window.FloorsView || !state.project) return;
+    if (!floorsView) {
+      floorsView = window.FloorsView.mount(slot, {
+        onSelect: id => { selectedFloor = id; renderFloors(); messagesSig = null; if (lastItems) renderMessages(floorItems(lastItems)); },
+        onAdd: async items => { await api.addFloors(items); await loadFloors(); },
+        onRemove: async id => { try { await api.removeFloor(id); } catch (error) { ui.error.textContent = plainError(error); } await loadFloors(); },
+      });
+      floorNote = el('div', 'fl-note');
+      floorNote.hidden = true;
+      slot.append(floorNote);
+    }
+    floorsView.update({ floors: floorsData.floors, templates: floorsData.templates, selected: selectedFloor });
+    const f = selectedFloor && floorsData.floors.find(x => x.id === selectedFloor);
+    const base = ui.input.dataset.base || (ui.input.dataset.base = ui.input.placeholder);
+    ui.input.placeholder = f ? '在「' + f.name + '」说说要做什么……' + (f.template === 'research' ? '（比如：让刹车距离小于 0.5 米）' : '') : base;
+  }
+  let lastItems = null;
+  const floorItems = items => {
+    const f = selectedFloor && floorsData.floors.length > 1 && floorsData.floors.find(x => x.id === selectedFloor);
+    return f ? items.filter(i => f.requests.includes(i.id)) : items;
+  };
+  // A request that read like an experiment went to a research floor by itself: say so, with a way back.
+  function tellPlaced(item) {
+    const place = item && item.place;
+    if (!floorNote || !place || !place.auto) return;
+    const f = floorsData.floors.find(x => x.id === place.floor);
+    const home = floorsData.floors.find(x => x.template === 'build');
+    floorNote.replaceChildren(el('span', '', '这句话像是要做实验，放进了「' + (f ? f.name : '研究层') + '」，会先拟一张实验路线图。'));
+    if (home) floorNote.append(link('放回「' + home.name + '」', async () => {
+      try { await api.moveToFloor(item.id, home.id); } catch (error) { ui.error.textContent = plainError(error); }
+      floorNote.hidden = true;
+      await refresh();
+    }));
+    floorNote.hidden = false;
+  }
+
+  async function openResearch(item, floor) {
+    ++openOutlineSeq;
+    current = item;
+    researchOpen = true;
+    if (!researchView && window.ResearchView) {
+      researchView = window.ResearchView.mount($('research-page'), { api, nameOf, onBack: async () => {
+        current = null; researchOpen = false; researchView.close(); renderMain(); await refresh();
+      } });
+    }
+    renderMain();
+    await researchView.open({ ...item, floorName: floor.name });
+  }
+
   async function refresh() {
     state = await api.state();
     let items = null;
@@ -816,6 +894,9 @@
       try {
         requestsById = new Map(items.map(i => [i.id, i]));
         renderHeader();
+        await loadFloors();
+        lastItems = items;
+        items = floorItems(items);
         renderMessages(items);
         ui.note.textContent = (await api.status()).plain;
       } catch (error) {
@@ -2772,6 +2853,10 @@
 
   let openOutlineSeq = 0;
   async function openOutline(item, startDraft = false) {
+    const floor = floorOf.get(item.id);
+    if (floor && floor.template === 'research') return openResearch(item, floor);
+    researchOpen = false;
+    if (researchView) researchView.close();
     const seq = ++openOutlineSeq;
     current = item;
     outlineState = null;
@@ -4056,6 +4141,14 @@
     }
   }
 
+  let floorsTimer = null;
+  const floorsSoon = () => { clearTimeout(floorsTimer); floorsTimer = setTimeout(() => { if (state.project && !current) loadFloors(); }, 400); };
+  if (api.onFloorsChanged) api.onFloorsChanged(() => floorsSoon());
+  if (api.onResearchChanged) api.onResearchChanged(message => {
+    if (researchOpen && researchView && message && message.request === researchView.request) researchView.refresh();
+    floorsSoon();
+  });
+
   api.onWorkEvent(message => {
     if (message.kind === 'progress') {
       if (current && message.request === current.id) {
@@ -5233,7 +5326,7 @@
     // a list of things or a follow-up on earlier work gets its answer in the coordinator's conversation above.
     const thinking = setTimeout(() => { ui.error.textContent = ''; ui.input.placeholder = '正在理解你的意思……'; }, 400);
     try {
-      const res = await api.sendCoordinator(text, pendingRefs.length ? pendingRefs : null);
+      const res = await api.sendCoordinator(text, pendingRefs.length ? pendingRefs : null, selectedFloor);
       sent = res.created || null;
       if (res.state) state = res.state;
       if (res.hub) projectHub = res.hub;
@@ -5244,6 +5337,7 @@
       if (!sent) { hubOpen = true; hubTab = 'chat'; }
       await refresh();
       renderProjectHub();
+      if (sent) tellPlaced(sent);
     } catch (error) {
       ui.error.textContent = plainError(error);
       ui.send.disabled = false;

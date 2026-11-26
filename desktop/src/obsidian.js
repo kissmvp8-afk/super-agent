@@ -233,4 +233,98 @@ function writeNotes(root, { project, title, state, now = Date.now() }) {
   return { dir, files: [...Object.keys(notes), '项目地图.canvas', '../../项目首页.md'] };
 }
 
-module.exports = { writeNotes, noteName, START, END };
+// ---- research floors (docs/desktop-floors-research.md): one note per round in 实验日志, and the floor's handoff package in 资料室 ---
+//   Super Agent/<project>/实验日志/<floor title>/第 n 轮 <title>.md   hypothesis, change, numbers against the thresholds, curves,
+//                                                                   conclusion, the holes found, the options for the next round
+//   Super Agent/<project>/实验日志/<floor title>/路线图.md            goal, thresholds, commands, every round in one table
+//   Super Agent/<project>/资料室/<floor name>.md                       what a finished floor handed up the stairs
+const num = n => (typeof n !== 'number' ? '—' : String(Number(n.toPrecision(5))));
+const opText = op => (op === '<=' ? '≤' : '≥');
+
+function writeSafe(projectDir, target, text) {
+  if (!target.startsWith(projectDir + path.sep)) throw new Error('同步的位置不对');
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target + '.super-agent-tmp', text);
+  fs.renameSync(target + '.super-agent-tmp', target);
+}
+
+function roundText(round, state) {
+  const lines = [`# 第 ${round.n} 轮：${round.title}`, '', `所属：[[路线图]]　·　${round.endedAt ? day(round.endedAt / 1000) : ''}`, '',
+    '## 这一轮试什么', '', quote(round.plan.what), ''];
+  if (round.change) lines.push('## 改了什么', '', quote(round.change.summary), '');
+  if (round.verdict) {
+    lines.push('## 数据（软件按门槛判的）', '', '| 指标 | 这一轮 | 门槛 | 过没过 |', '| --- | --- | --- | --- |');
+    for (const t of round.verdict) lines.push(`| ${t.label} | ${num(t.value)}${t.unit ? ' ' + t.unit : ''} | ${opText(t.op)} ${num(t.target)} | ${t.value === null ? '没有数据' : t.pass ? '✓ 过了' : '✗ 没过'} |`);
+    lines.push('');
+  }
+  const curves = round.data && round.data.curves ? Object.entries(round.data.curves) : [];
+  if (curves.length) {
+    lines.push('## 曲线', '');
+    for (const [name, pts] of curves) lines.push(`- ${name}：${num(pts[0][1])} → ${num(pts[pts.length - 1][1])}（${pts.length} 个点，到第 ${num(pts[pts.length - 1][0])} 步）`);
+    lines.push('');
+  }
+  if (round.conclusion) {
+    lines.push('## 结论', '', quote(round.conclusion.text), '');
+    if (round.flaws && round.flaws.length) lines.push('## 被挑出的毛病', '', ...round.flaws.map(f => '- ' + f), '');
+    lines.push('## 下一轮可以试', '', ...round.conclusion.options.map((o, i) => `${i + 1}. **${o.title}**${i === round.conclusion.recommended ? '（推荐）' : ''}：${o.what}`), '');
+  }
+  return lines.join('\n');
+}
+
+function roadmapText(state) {
+  const rm = state.roadmap || { thresholds: [] };
+  const lines = ['# 实验路线图', '', `目标：${rm.goal || state.goal}`, '', '## 指标门槛', '', ...rm.thresholds.map(t => `- ${t.label}（${t.key}）${opText(t.op)} ${num(t.target)}${t.unit ? ' ' + t.unit : ''}`), ''];
+  if (rm.train) lines.push('## 命令（你确认过的）', '', '```', rm.train, rm.eval || '', '```', '');
+  const done = (state.rounds || []).filter(r => r.verdict);
+  if (done.length) {
+    lines.push('## 每一轮', '', '| 轮 | 试了什么 | ' + rm.thresholds.map(t => t.label).join(' | ') + ' |', '| --- | --- | ' + rm.thresholds.map(() => '---').join(' | ') + ' |');
+    for (const r of done) {
+      lines.push(`| [[${noteName(`第 ${r.n} 轮 ${r.title}`)}|${r.n}]] | ${r.title} | ` + r.verdict.map(t => num(t.value) + (t.pass ? ' ✓' : '')).join(' | ') + ' |');
+    }
+    lines.push('');
+  }
+  return lines.join('\n');
+}
+
+function writeExperiment(root, { project, title, round, state }) {
+  if (typeof root !== 'string' || !path.isAbsolute(root) || !round || !state) throw new Error('同步的位置不对');
+  const projectDir = path.join(root, 'Super Agent', noteName(project, '项目'));
+  const dir = path.join(projectDir, '实验日志', noteName(title, '研究'));
+  const front = '---\nsuper-agent: experiment\ntags: [super-agent, 实验]\n---';
+  const file = path.join(dir, noteName(`第 ${round.n} 轮 ${round.title}`) + '.md');
+  writeSafe(projectDir, file, merged(file, roundText(round, state), front));
+  const map = path.join(dir, '路线图.md');
+  writeSafe(projectDir, map, merged(map, roadmapText(state), '---\nsuper-agent: roadmap\ntags: [super-agent, 实验]\n---'));
+  return { dir, files: [path.basename(file), '路线图.md'] };
+}
+
+function writePackage(root, { project, floor, text, pkg }) {
+  if (typeof root !== 'string' || !path.isAbsolute(root)) throw new Error('同步的位置不对');
+  const projectDir = path.join(root, 'Super Agent', noteName(project, '项目'));
+  const file = path.join(projectDir, '资料室', noteName(floor, '楼层') + '.md');
+  const body = [`# ${floor} 的交接包`, '', String(text || ''), '', '```json', JSON.stringify(pkg || {}, null, 1), '```', ''].join('\n');
+  writeSafe(projectDir, file, merged(file, body, '---\nsuper-agent: handoff\ntags: [super-agent, 资料室]\n---'));
+  return file;
+}
+
+// 看板: where the floor stands now (which round, which step, the training's last lines), overwritten as it goes.
+function writeBoard(root, { project, title, state, running = false, now = Date.now() }) {
+  if (typeof root !== 'string' || !path.isAbsolute(root) || !state) throw new Error('同步的位置不对');
+  const projectDir = path.join(root, 'Super Agent', noteName(project, '项目'));
+  const file = path.join(projectDir, '实验日志', noteName(title, '研究'), '看板.md');
+  const r = (state.rounds || [])[state.rounds.length - 1];
+  const steps = { change: '改配置', review: '审改动', run: '跑训练', analyze: '写结论', critique: '挑毛病', decided: '这一轮做完了', stuck: '卡住了' };
+  const lines = ['# 看板', '', `更新于 ${new Date(now).toISOString().slice(0, 16).replace('T', ' ')}　·　[[路线图]]`, '',
+    `- 状态：${state.status === 'done' ? '这一层做完了' : running ? '在做' : state.ask ? '等你：' + state.ask.words : '停着'}`];
+  if (r) {
+    lines.push(`- 第 ${r.n} 轮「${r.title}」：${steps[r.step] || r.step}`);
+    if (r.run && r.step === 'run') {
+      lines.push(`- 训练机：${r.run.machine}，${r.run.phase || ''}已跑 ${Math.max(1, Math.round((now - r.run.startedAt) / 60000))} 分钟${r.run.words ? '（' + r.run.words + '）' : ''}`);
+      if (r.run.tail) lines.push('', '```', r.run.tail.split('\n').slice(-15).join('\n'), '```');
+    }
+  }
+  writeSafe(projectDir, file, merged(file, lines.join('\n'), '---\nsuper-agent: board\ntags: [super-agent, 实验]\n---'));
+  return file;
+}
+
+module.exports = { writeNotes, writeExperiment, writePackage, writeBoard, noteName, START, END };
