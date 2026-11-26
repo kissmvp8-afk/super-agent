@@ -123,6 +123,14 @@ class Settings {
     this._save();
   }
 
+  // 项目放在 GitHub 上: whether 「在 GitHub 上建个私有仓库放代码」 starts ticked on a new project's card (the user's last answer; yes at first)
+  get githubRepo() { return this.value.githubRepo !== false; }
+
+  setGithubRepo(yes) {
+    this.value.githubRepo = yes === true;
+    this._save();
+  }
+
   _save() {
     fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
     const temporary = this.file + '.new';
@@ -158,7 +166,8 @@ function load(file) {
   for (const [f, v] of Object.entries(raw.notesVaults && typeof raw.notesVaults === 'object' ? raw.notesVaults : {}).slice(0, 100)) {
     if (path.isAbsolute(f) && typeof v === 'string' && path.isAbsolute(v)) notesVaults[f] = v;
   }
-  return { project, available, connected, roles, planRole, critics, projects, phonePort, remote: raw.remote === true, handsOff, notesVaults };
+  return { project, available, connected, roles, planRole, critics, projects, phonePort, remote: raw.remote === true, handsOff, notesVaults,
+    ...(typeof raw.githubRepo === 'boolean' ? { githubRepo: raw.githubRepo } : {}) };
 }
 
 module.exports = { Settings, ROLE_IDS, HANDS_OFF };

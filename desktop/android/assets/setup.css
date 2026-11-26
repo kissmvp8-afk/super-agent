@@ -1,0 +1,75 @@
+/* The same warm paper and clay as the phone page (desktop/src/mobile/style.css); values copied so this page stands alone. */
+:root {
+  --bg: #f7f5f0; --panel: #fdfcfa; --text: #2b2926; --muted: #77726a; --line: #e6e1d8; --soft: #f1ebe2;
+  --accent: #b5583a; --accent-text: #fffaf5; --danger: #a8402f;
+  --font-serif: "Noto Serif CJK SC", "Noto Serif SC", "Source Han Serif SC", serif;
+  --font-sans: "Noto Sans CJK SC", "Noto Sans SC", Roboto, sans-serif;
+  --ease-out: cubic-bezier(.16, 1, .3, 1); --ease-in: cubic-bezier(.4, 0, 1, 1);
+  --motion-slow: 360ms; --motion-exit: 200ms; --motion-press: 90ms;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1c1b19; --panel: #252321; --text: #ece8e1; --muted: #9c968c; --line: #36332f; --soft: #2d2a27;
+    --accent: #d07455; --accent-text: #1c1b19; --danger: #e07a66;
+    color-scheme: dark;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 15px/1.6 var(--font-sans); }
+[hidden] { display: none !important; }
+button { font: inherit; color: inherit; border: 0; background: none; padding: 0; cursor: pointer; }
+svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+.view {
+  min-height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  padding: 48px 28px calc(48px + env(safe-area-inset-bottom, 0px)); text-align: center;
+  animation: arrive var(--motion-slow) var(--ease-out) both;
+}
+@keyframes arrive { from { opacity: 0; transform: translateY(8px); } }
+.mark { width: 88px; height: 88px; margin-bottom: 20px; }
+h1 { font: 600 26px/1.3 var(--font-serif); margin: 0 0 10px; letter-spacing: .02em; }
+#words { color: var(--muted); margin: 0 0 30px; max-width: 300px; }
+#words.trouble { color: var(--danger); }
+
+.acts { display: flex; flex-direction: column; align-items: center; gap: 12px; width: 100%; max-width: 300px; }
+.primary {
+  width: 100%; height: 50px; border-radius: 999px; background: var(--accent); color: var(--accent-text); font-weight: 600;
+  transition: transform var(--motion-press) var(--ease-out);
+}
+.primary:active, .go:active { transform: scale(.97); }
+.primary.second { background: var(--panel); color: var(--text); box-shadow: inset 0 0 0 1px var(--line); }
+.quiet { color: var(--muted); font-size: 14px; padding: 8px 12px; }
+
+.form {
+  display: flex; gap: 8px; width: 100%; max-width: 300px; margin-top: 6px;
+  animation: arrive var(--motion-slow) var(--ease-out) both;
+}
+.form input {
+  flex: 1; min-width: 0; height: 46px; padding: 0 16px; border-radius: 999px; border: 1px solid var(--line);
+  background: var(--panel); color: var(--text); font: 15px var(--font-sans); outline: none;
+}
+.form input:focus { border-color: var(--accent); }
+.go {
+  flex: none; width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--accent); color: var(--accent-text); transition: transform var(--motion-press) var(--ease-out);
+}
+.hint { color: var(--muted); font-size: 13px; margin: 34px 0 0; max-width: 280px; opacity: .85; }
+
+/* the scanner: the camera fills the screen, a soft frame shows where the code goes */
+.scanner { position: fixed; inset: 0; background: #000; animation: fade var(--motion-slow) var(--ease-out) both; }
+@keyframes fade { from { opacity: 0; } }
+.scanner video { width: 100%; height: 100%; object-fit: cover; }
+.frame {
+  position: absolute; left: 50%; top: 44%; width: min(68vw, 280px); aspect-ratio: 1; transform: translate(-50%, -50%);
+  border-radius: 28px; box-shadow: 0 0 0 2px rgba(255, 255, 255, .9), 0 0 0 100vmax rgba(0, 0, 0, .42);
+}
+.aim { position: absolute; left: 0; right: 0; top: calc(44% + min(34vw, 140px) + 22px); margin: 0; color: #fff; text-align: center; }
+.cancel {
+  position: absolute; left: 50%; bottom: calc(40px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%);
+  height: 46px; padding: 0 28px; border-radius: 999px; background: rgba(255, 255, 255, .16); color: #fff;
+}

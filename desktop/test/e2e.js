@@ -1135,7 +1135,7 @@ read answer
     assert.deepEqual(locked.api, [
       'addAttachments', 'adoptRole', 'applyWork', 'approveOutline', 'arenaAdopt', 'arenaStart', 'askAssistant', 'autoStartOutline', 'cancelPlanner', 'cancelUpdate', 'checkQuota',
       'chooseProject', 'chooseProviders', 'clearUpdates', 'closeTerminal', 'continueWork', 'decide', 'decideAll', 'detectProviders', 'dismissHabit',
-      'editOutline', 'exportRole', 'fastStart', 'forgetGotcha', 'forgetPreference', 'foundProject', 'importTeam', 'input', 'keepRule', 'launchFinished',
+      'editOutline', 'exportRole', 'fastStart', 'forgetGotcha', 'forgetPreference', 'foundProject', 'githubDeliver', 'githubMerge', 'githubOpen', 'githubProject', 'githubPublish', 'githubRepos', 'githubTake', 'githubView', 'importTeam', 'input', 'keepRule', 'launchFinished',
       'launchSuggestions', 'liftThrottle', 'listAttachments', 'listFinished', 'listProjects', 'listRequests', 'listUpdates', 'liveQuota',
       'onArenaChanged', 'onCoordinatorChanged', 'onLaunchChanged', 'onNotifyOpen', 'onPermitsChanged', 'onPhoneChanged', 'onPhoneRemote',
       'onPlannerProgress', 'onPreviewChanged', 'onTerminalData', 'onTerminalExit', 'onTerminalProgress', 'onUpdates', 'onWorkClosing', 'onWorkEvent',

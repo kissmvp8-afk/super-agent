@@ -271,12 +271,13 @@
     if (current && workState && state.project) {
       const accepting = workState.modules.filter(m => m.state === 'accepting').length;
       const failed = workState.modules.filter(m => m.state === 'failed').length;
-      if (accepting || failed || (workState.finished && !workState.applied)) {
+      const merge = Boolean(workState.github && workState.github.pr && workState.github.pr.state === 'open' && workState.applied);
+      if (accepting || failed || (workState.finished && !workState.applied) || merge) {
         seen.add(current.id);
         out.push({
           folder: state.project.folder, project: state.project.name, request: current.id, text: current.text,
           kind: failed ? 'failed' : accepting ? 'accepting' : 'finished',
-          label: failed ? failed + ' 个模块需要你看一下' : accepting ? accepting + ' 个模块等你验收' : '全部做好了，待放进项目',
+          label: failed ? failed + ' 个模块需要你看一下' : accepting ? accepting + ' 个模块等你验收' : merge ? 'GitHub 上的改动等你合并' : '全部做好了，待放进项目',
           rank: failed ? 0 : accepting ? 1 : 2,
         });
       }
@@ -292,12 +293,13 @@
             label: '大纲写好了，等你确认开工', rank: 1 });
           continue;
         }
-        if (!accepting && !failed && !(item.finished && !item.applied)) continue;
+        const merge = Boolean(item.pr && item.pr.state === 'open' && item.applied);
+        if (!accepting && !failed && !(item.finished && !item.applied) && !merge) continue;
         seen.add(item.request);
         out.push({
           folder: p.folder, project: p.name, request: item.request, text: item.text,
           kind: failed ? 'failed' : accepting ? 'accepting' : 'finished',
-          label: failed ? failed + ' 个模块需要你看一下' : accepting ? accepting + ' 个模块等你验收' : '全部做好了，待放进项目',
+          label: failed ? failed + ' 个模块需要你看一下' : accepting ? accepting + ' 个模块等你验收' : merge ? 'GitHub 上的改动等你合并' : '全部做好了，待放进项目',
           rank: failed ? 0 : accepting ? 1 : 2,
         });
       }
@@ -374,6 +376,8 @@
     if (m.founded) {
       act.append(button('打开项目', 'secondary small', () => goTo(m.founded.folder, m.founded.request)));
     } else {
+      const repo = repoRow(m);
+      if (repo) card.append(repo);
       const make = button(founding ? '正在建…' : '建成项目', 'primary small', () => foundSeed(m));
       make.disabled = founding;
       act.append(make, button('再聊聊', 'secondary small', () => { helperUi.input.focus(); }),
@@ -382,10 +386,43 @@
     card.append(act);
     return card;
   }
+  // 「在 GitHub 上建个私有仓库放代码？」: asked once on the seed card. Ticked (the user's last answer, yes at first) once signed in;
+  // the English name the assistant suggested can be changed. From then on the work goes to GitHub as pull requests by itself.
+  let ghView = null;
+  const loadGithub = async () => { try { ghView = await api.githubView(); } catch { ghView = null; } };
+  function repoRow(m) {
+    if (!ghView) return null;
+    const row = el('div', 'seed-repo');
+    if (!ghView.login) {
+      row.append(el('span', 'seed-repo-words', '代码也放到 GitHub 上？'),
+        link(ghView.installed ? '登录 GitHub' : '登录 GitHub（会先装好 GitHub 的小程序）', () => openGithub(true)));
+      return row;
+    }
+    if (!m.repo) m.repo = { on: ghView.repoDefault !== false, name: m.seed.repo || '' };
+    const tick = document.createElement('input');
+    tick.type = 'checkbox';
+    tick.checked = m.repo.on;
+    tick.id = 'seed-repo-' + m.id;
+    const words = el('label', 'seed-repo-words', '在 GitHub 上建个私有仓库放代码');
+    words.htmlFor = tick.id;
+    const name = document.createElement('input');
+    name.className = 'seed-repo-name';
+    name.value = m.repo.name;
+    name.placeholder = 'my-project';
+    name.maxLength = 40;
+    name.spellcheck = false;
+    name.setAttribute('aria-label', '仓库名');
+    name.disabled = !m.repo.on;
+    tick.addEventListener('change', () => { m.repo.on = tick.checked; name.disabled = !tick.checked; keepTalk(); });
+    name.addEventListener('input', () => { m.repo.name = name.value.toLowerCase().replace(/[^a-z0-9-]/g, '-'); keepTalk(); });
+    row.append(tick, words, el('span', 'seed-repo-owner', ghView.login + ' /'), name);
+    return row;
+  }
   function drawTalk() {
     const on = talk.length > 0 || thinking;
     show(helperUi.clear, (atHome || !state.project) && talk.length > 0);
     show(helperUi.hints, !on);
+    if ($('repo-take')) show($('repo-take'), !on);
     ui.home.classList.toggle('talking', on);
     helperUi.thread.replaceChildren(...talk.map(m => {
       const li = el('li', 'assistant-turn ' + (m.role === 'me' ? 'me' : 'ai'));
@@ -444,9 +481,12 @@
     founding = true;
     drawTalk();
     try {
-      const made = await api.foundProject(m.seed);
+      const wantRepo = ghView && ghView.login && m.repo && m.repo.on;
+      const made = await api.foundProject(m.seed, wantRepo ? m.repo.name.replace(/^-+|-+$/g, '') : null);
       m.founded = { folder: made.folder, request: made.request };
-      talk.push({ role: 'ai', id: 'a' + Date.now().toString(36), text: '建好了：「' + made.name + '」。接下来在项目里和你一起规划怎么做。', links: [], choices: [] });
+      const where = made.github ? '代码放在 GitHub 的 ' + made.github.owner + '/' + made.github.repo + '（私有）。以后每做好一件事，我会开一个合并请求，你看一眼点「合并」就行。'
+        : made.githubError || '';
+      talk.push({ role: 'ai', id: 'a' + Date.now().toString(36), text: '建好了：「' + made.name + '」。' + where + '接下来在项目里和你一起规划怎么做。', links: [], choices: [] });
       founding = false;
       keepTalk();
       drawTalk();
@@ -488,6 +528,122 @@
   });
   helperUi.clear.addEventListener('click', () => { talk = []; keepTalk(); drawTalk(); helperUi.input.focus(); });
   drawTalk();
+  loadGithub().then(drawTalk);
+
+  // ---- 项目放在 GitHub 上 (github.js) -------------------------------------------------------------------------------------------
+  // On the project page, one quiet line: the repository it is in (click: GitHub's page), or 「放到 GitHub 上」 with the name to use.
+  // On the first page, 「接手 GitHub 上已有的仓库」 lists the user's repositories; one picked is downloaded and opened as a project.
+  const repoUi = { strip: $('repo-strip'), take: $('repo-take'), picker: $('repo-picker') };
+  let ghProject = null;
+  let repoForm = null;
+  let githubLoginWatch = false;
+  async function loadRepoStrip() {
+    try { ghProject = state.project ? await api.githubProject() : null; } catch { ghProject = null; }
+    renderRepoStrip();
+  }
+  function renderRepoStrip() {
+    const box = repoUi.strip;
+    if (!box) return;
+    if (!state.project || !ghProject || atHome) { show(box, false); return; }
+    const nodes = [];
+    if (ghProject.link) {
+      const pill = el('button', 'repo-pill');
+      pill.type = 'button';
+      pill.append(el('span', 'repo-mark', 'GitHub'), el('span', 'repo-name', ghProject.link.owner + '/' + ghProject.link.repo),
+        ...(ghProject.link.private ? [el('span', 'repo-private', '私有')] : []));
+      pill.addEventListener('click', () => api.githubOpen(null).catch(() => {}));
+      nodes.push(pill, el('span', 'repo-words', '做好的改动会开成合并请求，你点「合并」才放进去'));
+    } else if (!repoForm) {
+      nodes.push(link('放到 GitHub 上', () => { repoForm = { name: ghProject.suggested || '', busy: false, error: '' }; renderRepoStrip(); }));
+    } else if (!ghProject.login) {
+      nodes.push(el('span', 'repo-words', '先登录 GitHub，再建仓库。'), button('登录 GitHub', 'secondary small', () => openGithub(true)),
+        link('先不了', () => { repoForm = null; renderRepoStrip(); }));
+    } else {
+      const name = document.createElement('input');
+      name.className = 'seed-repo-name';
+      name.value = repoForm.name;
+      name.maxLength = 40;
+      name.spellcheck = false;
+      name.setAttribute('aria-label', '仓库名');
+      name.addEventListener('input', () => { repoForm.name = name.value.toLowerCase().replace(/[^a-z0-9-]/g, '-'); });
+      const make = button(repoForm.busy ? '正在建…' : '建私有仓库', 'primary small', async () => {
+        repoForm.busy = true;
+        repoForm.error = '';
+        renderRepoStrip();
+        try {
+          const made = await api.githubPublish(repoForm.name.replace(/^-+|-+$/g, '') || ghProject.suggested);
+          repoForm = null;
+          await loadRepoStrip();
+          if (made.left && made.left.length) ui.note.textContent = '已放到 GitHub 上。有 ' + made.left.length + ' 个像密钥的文件留在电脑上没上传。';
+          refresh();
+        } catch (error) {
+          repoForm.busy = false;
+          repoForm.error = plainError(error);
+          renderRepoStrip();
+        }
+      });
+      make.disabled = repoForm.busy;
+      nodes.push(el('span', 'repo-words', '在 GitHub 上建个私有仓库：'), el('span', 'seed-repo-owner', ghProject.login + ' /'), name, make,
+        link('先不了', () => { repoForm = null; renderRepoStrip(); }));
+      if (repoForm.error) nodes.push(el('span', 'error', repoForm.error));
+    }
+    box.replaceChildren(...nodes);
+    show(box, true);
+  }
+  let repoList = null;
+  async function openRepoPicker() {
+    const box = repoUi.picker;
+    if (!box.hidden) { show(box, false); return; }
+    await loadGithub();
+    show(box, true);
+    if (!ghView || !ghView.login) {
+      box.replaceChildren(el('div', 'note', '先登录 GitHub，就能看到你的仓库。'), button('登录 GitHub', 'secondary small', () => openGithub(true)));
+      return;
+    }
+    box.replaceChildren(el('div', 'note', '正在读你的仓库……'));
+    try { repoList = await api.githubRepos(); } catch (error) { box.replaceChildren(el('div', 'error', plainError(error))); return; }
+    drawRepoPicker('');
+  }
+  function drawRepoPicker(query) {
+    const box = repoUi.picker;
+    const find = document.createElement('input');
+    find.type = 'search';
+    find.className = 'repo-find';
+    find.placeholder = '搜索仓库…';
+    find.value = query;
+    const list = el('ol', 'repo-list');
+    const q = query.trim().toLowerCase();
+    const shown = (repoList || []).filter(r => !q || r.fullName.toLowerCase().includes(q) || r.description.toLowerCase().includes(q)).slice(0, 8);
+    for (const r of shown) {
+      const li = el('li');
+      const b = el('button', 'repo-row');
+      b.type = 'button';
+      b.append(el('span', 'repo-name', r.fullName), ...(r.private ? [el('span', 'repo-private', '私有')] : []),
+        el('span', 'repo-desc', r.description || ''));
+      b.addEventListener('click', async () => {
+        box.replaceChildren(el('div', 'note', '正在把「' + r.repo + '」下载到「文稿/Super Agent 项目」……'));
+        try {
+          const made = await api.githubTake(r.fullName);
+          show(box, false);
+          await goTo(made.folder);
+        } catch (error) { box.replaceChildren(el('div', 'error', plainError(error))); }
+      });
+      li.append(b);
+      list.append(li);
+    }
+    if (!shown.length) list.append(el('li', 'note', repoList && repoList.length ? '没有找到' : '你的 GitHub 上还没有仓库'));
+    find.addEventListener('input', () => { drawRepoPicker(find.value); const f = box.querySelector('.repo-find'); f.focus(); f.setSelectionRange(f.value.length, f.value.length); });
+    box.replaceChildren(find, list);
+  }
+  if (repoUi.take) repoUi.take.addEventListener('click', () => openRepoPicker());
+  async function githubLoggedIn() {
+    if (!githubLoginWatch) return;
+    githubLoginWatch = false;
+    await loadGithub();
+    drawTalk();
+    if (!repoUi.picker.hidden) { show(repoUi.picker, false); openRepoPicker(); }
+    loadRepoStrip();
+  }
 
   // Under the question, one quiet line: an AI to connect first, else what waits for the person, else what is being made.
   function renderNudge() {
@@ -519,6 +675,7 @@
     renderMain();
     renderHeader();
     drawTalk();
+    renderRepoStrip();
     loadProjects();
     helperUi.input.focus({ preventScroll: true });
   }
@@ -542,7 +699,8 @@
   // all done) and how many things wait for you. What a project holds is in the project.
   function projectStanding(p) {
     const items = p.items || [];
-    const waits = items.filter(i => i.outlineReady || i.accepting || i.failed || (i.finished && !i.applied)).length;
+    const waits = items.filter(i => i.outlineReady || i.accepting || i.failed || (i.finished && !i.applied)
+      || (i.pr && i.pr.state === 'open' && i.applied)).length;
     const kind = waits ? 'ask' : items.some(i => i.running) ? 'work' : items.length && items.every(i => i.finished) ? 'done'
       : items.some(i => !i.finished) ? 'todo' : 'idle';
     const words = { ask: waits + ' 件等你处理', work: '正在做', done: '都做完了', todo: items.filter(i => !i.finished).length + ' 条还没做完', idle: '还没有需求' }[kind];
@@ -620,7 +778,9 @@
       li.dataset.id = item.id;
       const o = item.outline || { versions: 0, approved: false };
       const w = item.work;
-      const label = w ? (w.applied ? '已完成，已放进项目 ✓' : w.finished ? '已完成 ✓ 查看' : '进度 ' + w.done + ' / ' + w.total)
+      const pr = item.pr;
+      const label = w ? (pr && pr.state === 'open' && w.applied ? '在 GitHub 上等你合并' : pr && pr.state === 'merged' && w.applied ? '已完成，已合并 ✓'
+        : w.applied ? '已完成，已放进项目 ✓' : w.finished ? '已完成 ✓ 查看' : '进度 ' + w.done + ' / ' + w.total)
         : item.planning ? '查看规划进度' : o.approved ? '大纲已确认（第 ' + o.versions + ' 版）'
         : o.versions ? '查看大纲（第 ' + o.versions + ' 版）' : '开始规划';
       const planRow = el('div', 'plan');
@@ -2143,6 +2303,7 @@
     show(ui.progress, false);
     show(ui.bar, false);
     show(ui.box, false);
+    if (githubLoginWatch) githubLoggedIn();
   }
 
   api.onTerminalData(({ id, data }) => { if (id === terminalId && term) term.write(data); });
@@ -2160,6 +2321,7 @@
     show(ui.bar, true);
   });
   api.onTerminalExit(async ({ id }) => {
+    if (terminalFor && terminalFor.provider.id === 'github') githubLoggedIn();
     if (id !== terminalId || !term) return;
     terminalId = null;
     term.write('\r\n\x1b[90m（这个窗口里的程序已经结束了，可以关闭）\x1b[0m\r\n');
@@ -2920,6 +3082,8 @@
       const waits = w.modules.filter(m => !m.done && !m.working && m.waiting_for && m.waiting_for.length);
       for (const m of waits.slice(0, 3)) status.push(el('div', 'note', '模块 ' + (m.index + 1) + '「' + m.name + '」等「' + m.waiting_for.join('」「') + '」做完后自动接着做。'));
       if (!w.live.stopping) main = button('停下', 'secondary', () => act(() => api.stopWork(current.id)));
+    } else if (w.github && (w.finished || w.applied) && githubStatus(w, status)) {
+      main = githubMain(w);
     } else if (w.applied) {
       status.push(el('div', 'goal', '✓ 全部完成，已经放进你的项目文件夹（' + w.applied_files.length + ' 个文件）。'));
       if (applyNote) status.push(el('div', 'note', applyNote));
@@ -2978,6 +3142,53 @@
     renderWorkTeam();
     renderOffice();
     renderDetail();
+  }
+
+  // A project on GitHub: the finished work goes up as a pull request by itself; 「合并」 is the one step that is the user's.
+  // Fills status and returns true when it has something to say (else the usual words are shown).
+  function githubStatus(w, status) {
+    const pr = w.github.pr;
+    const repo = w.github.link.owner + '/' + w.github.link.repo;
+    const files = pr && pr.files ? pr.files.length : 0;
+    if (w.github.delivering) {
+      status.push(el('div', 'goal', '✓ 全部做好了，正在放到 GitHub 上……'), el('div', 'note', '会在 ' + repo + ' 上开一个合并请求，主分支先不动。'));
+    } else if (pr && pr.state === 'open' && w.applied) {
+      status.push(el('div', 'goal', '✓ 全部做好了，已在 GitHub 上开好合并请求 #' + pr.number + '（' + files + ' 个文件）。'),
+        el('div', 'note', '看一眼改动，没问题就点「合并」；合并后电脑上的项目文件夹也会跟着更新。'),
+        link('在 GitHub 上看改动', () => api.githubOpen(current.id).catch(() => {})));
+      const pBar = previewBar(current.id, null, null, w.previewOpener);
+      if (pBar) status.push(pBar);
+    } else if (pr && pr.state === 'merged' && w.applied) {
+      status.push(el('div', 'goal', '✓ 已合并进 GitHub 上的「' + w.github.link.branch + '」。'),
+        el('div', 'note', pr.synced === false ? (pr.syncWords || '电脑上的项目文件夹没能自动更新。') : '电脑上的项目文件夹也更新好了。'),
+        link('在 GitHub 上看', () => api.githubOpen(current.id).catch(() => {})));
+    } else if (pr && pr.state === 'empty' && w.applied) {
+      status.push(el('div', 'goal', '✓ 全部做好了。这次没有需要放到 GitHub 上的改动。'));
+    } else if (pr && pr.state === 'closed') {
+      status.push(el('div', 'goal', 'GitHub 上的合并请求 #' + pr.number + ' 被关掉了，改动没有合并。'),
+        el('div', 'note', '想要的话可以重新提交一次。'));
+    } else if (w.finished && !w.applied) {
+      status.push(el('div', 'goal', '✓ 全部 ' + w.modules.length + ' 个模块都验收通过了。'),
+        el('div', 'note', pr && pr.error ? '放到 GitHub 上没有成功：' + pr.error : '还没放到 GitHub 上。'));
+    } else return false;
+    if (pr && pr.left && pr.left.length) {
+      status.push(el('div', 'note', '有 ' + pr.left.length + ' 个文件留在电脑上没上传：' + pr.left.slice(0, 3).map(l => l.path + '（' + l.why + '）').join('、')));
+    }
+    return true;
+  }
+  function githubMain(w) {
+    const pr = w.github.pr;
+    if (w.github.delivering) return null;
+    if (pr && pr.state === 'open' && w.applied) {
+      return button('合并', 'primary', () => act(async () => { await api.githubMerge(current.id); }));
+    }
+    if (pr && pr.state === 'merged' && w.applied) {
+      return button('打开项目文件夹', 'secondary', () => openProjectFolder(state.project.folder, current.id, 'project', ui.outlineError));
+    }
+    if ((w.finished && !w.applied) || (pr && pr.state === 'closed')) {
+      return button(pr && (pr.error || pr.state === 'closed') ? '再提交一次' : '提交到 GitHub', 'primary', () => act(async () => { await api.githubDeliver(current.id); }));
+    }
+    return null;
   }
 
   // How far the approval behind this work reaches (the scope the user picked when starting it).
@@ -3597,7 +3808,8 @@
     return box;
   }
 
-  async function openGithub() {
+  async function openGithub(thenRefresh = false) {
+    if (thenRefresh) githubLoginWatch = true;
     glide(ui.helpers, true);
     await openTerminal({ id: 'github', name: 'GitHub', method: 'login' }, 'connect');
     ui.tip.textContent = '在下面的窗口里按提示登录 GitHub（会打开浏览器）。登录好了关掉这个窗口就行。';
@@ -5018,6 +5230,7 @@
   }
 
   async function loadProjectHub() {
+    loadRepoStrip();
     if (!state.project || !api.projectHub) {
       projectHub = null;
       renderProjectOverview();

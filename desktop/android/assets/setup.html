@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Super Agent</title>
+  <!-- The Android app's own page (MainActivity.java): connect to a computer by scanning its QR code or pasting its address.
+       Looks like the phone page's 「连上你的电脑」 (desktop/src/mobile/), same tokens. Nothing here leaves the phone. -->
+  <link rel="stylesheet" href="setup.css">
+</head>
+<body>
+  <main id="home" class="view">
+    <img class="mark" src="mark.png" alt="">
+    <h1 id="title">连上你的电脑</h1>
+    <p id="words">在电脑上的 Super Agent 里点「用手机连接」，再扫一下出现的二维码。</p>
+    <div class="acts">
+      <button id="retry" class="primary" hidden>再试一次</button>
+      <button id="scan" class="primary">扫电脑上的二维码</button>
+      <button id="type" class="quiet">或者输入地址</button>
+    </div>
+    <form id="form" class="form" hidden>
+      <input id="address" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false"
+             placeholder="例如 http://192.168.1.8:47321">
+      <button class="go" aria-label="连接">
+        <svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+      </button>
+    </form>
+    <p id="hint" class="hint">手机和电脑连同一个 Wi‑Fi；电脑开了「在外面也能用」时，在哪儿都行。</p>
+  </main>
+
+  <section id="scanner" class="scanner" hidden>
+    <video id="video" playsinline muted></video>
+    <div class="frame" aria-hidden="true"></div>
+    <p class="aim">对准电脑屏幕上的二维码</p>
+    <button id="cancel" class="cancel">取消</button>
+  </section>
+
+  <script src="jsQR.js"></script>
+  <script src="setup.js"></script>
+</body>
+</html>
