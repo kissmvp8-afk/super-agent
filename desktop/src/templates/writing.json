@@ -1,0 +1,8 @@
+{
+  "id":"writing",
+  "name":"写作",
+  "steps":[
+    {"id":"draft","kind":"do","name":"起草定稿","say":["为目标的读者撰写完整文章，引用下层交接的事实，列出数据来源。无法核实的数字不得写成结论。","目标：{{goal}}","下层资料：{{stairs}}","上次审查意见：{{feedback}}","返回 JSON {\"title\":\"标题\",\"document\":\"完整稿件\",\"sources\":[\"网址或资料室资料名\"]}。"]},
+    {"id":"review","kind":"check","of":"draft","name":"核稿","say":["独立核对引用、数字、结构以及稿件是否满足读者需求，理由要具体。","目标：{{goal}}","待审稿件：{{draft}}","已有资料：{{stairs}}","返回 JSON {\"pass\":true或false,\"note\":\"核查结果或改稿意见\"}。"]}
+  ]
+}

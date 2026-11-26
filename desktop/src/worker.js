@@ -13,6 +13,8 @@
 // Stop ends a request's approval in the ledger: the steps that are running finish, nothing new begins. kill() also cancels the running
 // programs; their half-done changes are thrown away (each lane goes back to its last recorded version) and the steps count for nothing.
 
+const path = require('node:path');
+const { splitReport } = require('./floor-mail');
 const { PlannerError } = require('./planner');
 const { Workspace } = require('./workspace');
 const { scanExports } = require('./exports');
@@ -29,11 +31,11 @@ class Worker {
   constructor({ call, run, workRoot, secretOf, reuse = async () => [], onEvent = () => {}, askAgain = async () => false,
     held = () => [], helpers = () => [], preflight = null, stageRefs = null, syncIncludes = null,
     placeReviewPreview = null, gotchasFor = null, briefFor = null, layeredContextFor = null,
-    maxParallelFor = null, onModuleVerified = null, workspaceOptions = {}, retryDelayMs = 1500 }) {
+    maxParallelFor = null, floorManager = null, onModuleVerified = null, workspaceOptions = {}, retryDelayMs = 1500 }) {
     Object.assign(this, {
       call, run, workRoot, secretOf, reuse, onEvent, askAgain, held, helpers,
       preflight, stageRefs, syncIncludes, placeReviewPreview,
-      gotchasFor, briefFor, layeredContextFor, maxParallelFor, onModuleVerified, workspaceOptions, retryDelayMs,
+      gotchasFor, briefFor, layeredContextFor, maxParallelFor, floorManager, onModuleVerified, workspaceOptions, retryDelayMs,
     });
     this.actives = new Map();   // request -> {request, folder, controller, stopping, steps: Map(step -> {module, provider, kind}), done}
     this.wakers = new Set();    // loops waiting for any step anywhere to finish
@@ -166,7 +168,7 @@ class Worker {
         continue;
       }
       if (step.action === 'write' || step.action === 'review') {
-        active.steps.set(step.step, { module: step.module, provider: step.provider, kind: step.action });
+        active.steps.set(step.step, { name: step.name, module: step.module, provider: step.provider, kind: step.action });
         const promise = this.perform(ws, active, step).finally(() => {
           running.delete(step.step);
           active.steps.delete(step.step);
@@ -209,13 +211,26 @@ class Worker {
   async perform(ws, active, step) {
     const { request, folder } = active;
     let snapshot = null;
-    const report = (outcome, extra = {}) => this.call('work.finish', { folder, request, step: step.step, outcome, ...extra });
+    const manager = this.floorManager?.();
+    const report = async (outcome, extra = {}) => {
+      const mail = manager && extra.output ? splitReport(extra.output) : null;
+      const done = await this.call('work.finish', { folder, request, step: step.step, outcome, ...extra, ...(mail ? { output: mail.clean } : {}) });
+      if (mail?.messages.length && ['ok', 'changes'].includes(done?.outcome)) {
+        await manager.deliver(folder, request, mail.messages).catch(e => this.onEvent('error', { request, message: e.message }));
+      }
+      return done;
+    };
     try {
       const options = {
+        purpose: path.basename(folder) + ' · ' + step.name + (step.action === 'write' ? ' · 编写' : ' · 检查'),
         mode: step.action, model: step.model, secret: this.secretOf(step.provider), signal: active.controller.signal,
-        onProgress: text => this.onEvent('progress', { request, module: step.module, kind: step.action, text: String(text).slice(-4000) }),
+        onStart: () => { active.steps.get(step.step).lastActivity = Date.now(); },
+        onProgress: text => {
+          active.steps.get(step.step).lastActivity = Date.now();
+          this.onEvent('progress', { request, module: step.module, kind: step.action, text: String(text).slice(-4000) });
+        },
       };
-      let prompt = step.prompt;
+      let prompt = step.prompt + (manager ? manager.context(folder, request) : '');
       let before = null;
       if (step.action === 'write') {
         options.cwd = await ws.lane(step.module);
@@ -234,7 +249,7 @@ class Worker {
         }
         if (typeof this.layeredContextFor === 'function') {
           const folderMatch = /^这个模块的文件夹：(modules\/[a-z0-9-]+)\/$/m.exec(step.prompt || '');
-          const layered = this.layeredContextFor({ folder, query: step.prompt, targetPaths: folderMatch ? [folderMatch[1]] : [] });
+          const layered = this.layeredContextFor({ folder, query: step.prompt, moduleQuery: step.name, targetPaths: folderMatch ? [folderMatch[1]] : [] });
           if (typeof layered === 'string' && layered) prompt += layered;
         } else {
           if (typeof this.briefFor === 'function') {
@@ -286,7 +301,7 @@ class Worker {
               const fp = gate.problems.slice(0, 3).join('|').slice(0, 240);
               const prev = this.gateFingerprints.get(fpKey);
               const count = prev && prev.fp === fp ? prev.count + 1 : 1;
-              this.gateFingerprints.set(fpKey, { fp, count });
+              this.gateFingerprints.set(fpKey, { fp, count, folder, request, module: step.module, name: step.name });
               const problems = count >= 2
                 ? [...gate.problems, `（相同体检报错已连续出现 ${count} 轮未消解，请换思路彻底定位根因，切勿重复相同改法）`]
                 : gate.problems;
@@ -308,7 +323,7 @@ class Worker {
       }
     } catch (error) {
       if (step.action === 'write') await ws.laneReset(step.module).catch(() => {});
-      if (error instanceof PlannerError && error.aborted) await report('stopped').catch(() => {});
+      if (error?.aborted) await report('stopped').catch(() => {});
       else await report('failed', { message: error instanceof Error ? error.message : String(error) }).catch(() => {});
     } finally {
       if (snapshot) Workspace.discard(snapshot);

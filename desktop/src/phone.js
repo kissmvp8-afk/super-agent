@@ -582,6 +582,14 @@ class PhoneLink {
           if (this.alerted && !this.alerted.has(key)) fresh.push({ pid, project: String(p.name || ''), id: String(item.id), text: String(item.text || ''), need });
         }
       }
+      const globalItems = (s.patrol || []).filter(i => !i.folder || !a.muted?.(i.folder)).map(i => ({ key: 'patrol:' + i.key,
+        text: i.text, pid: i.folder ? projectId(i.folder) : null, id: i.request }));
+      if (s.budget?.reached) globalItems.push({ key: 'budget:' + s.budget.month, text: '本月花钱已到上限，请在电脑上查看预算' });
+      for (const p of s.budget?.pending || []) globalItems.push({ key: 'pay:' + p.id, text: '付费调用等你在电脑上确认 · 约 ¥' + p.amount });
+      for (const i of globalItems) {
+        now.add(i.key);
+        if (this.alerted && !this.alerted.has(i.key)) fresh.push({ ...i, project: '待你处理', need: { words: i.text } });
+      }
       const first = this.alerted === null;   // the very first look only learns what already waits
       this.alerted = now;
       this._saveState();
@@ -589,7 +597,7 @@ class PhoneLink {
       const short = t => (Array.from(t).length > 40 ? Array.from(t).slice(0, 39).join('') + '…' : t);
       const messages = fresh.length > 3
         ? [{ title: '有 ' + fresh.length + ' 件事等你处理', body: [...new Set(fresh.map(f => f.project))].join('、'), url: '/', tag: 'many' }]
-        : fresh.map(f => ({ title: f.need.words, body: f.project + ' · ' + short(f.text), url: '/#open=' + f.pid + ':' + f.id, tag: f.pid + f.id }));
+        : fresh.map(f => ({ title: f.need.words, body: f.project + ' · ' + short(f.text), url: f.pid && f.id ? '/#open=' + f.pid + ':' + f.id : '/', tag: f.key || f.pid + f.id }));
       for (const m of messages) await this._tell(m);
       return messages;
     })();
@@ -742,6 +750,11 @@ class PhoneLink {
         const [s, gh] = await Promise.all([a.appState(), githubAccount(a)]);
         const working = (Array.isArray(s.working) ? s.working : s.working ? [s.working] : []).map(w => String(w.request));
         return { project: s.project ? s.project.name : null, projectId: s.project ? projectId(s.project.folder) : null, working,
+          ...(s.patrol?.length ? { patrol: s.patrol.map(i => ({ text: i.text, project: i.folder ? projectId(i.folder) : null })) } : {}),
+          ...(s.budget && (s.budget.reached || s.budget.pending.length) ? { budget: {
+            reached: s.budget.reached, spent: s.budget.spent, limit: s.budget.limit,
+            pending: s.budget.pending.map(p => ({ label: p.label, amount: p.amount, words: p.words })),
+          } } : {}),
           allowStart: this.allowStart, handsOff: HANDS_OFF.includes(s.handsOff) ? s.handsOff : 'watch', canHandsOff: typeof a.setHandsOff === 'function',
           ...(gh ? { github: gh } : {}) };
       }

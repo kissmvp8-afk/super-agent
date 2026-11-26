@@ -280,6 +280,14 @@
   function collectAttention() {
     const out = [];
     const seen = new Set();
+    for (const issue of state.patrol || []) out.push({ kind: 'failed', rank: 0, patrol: true,
+      folder: issue.folder, request: issue.request, text: issue.text, label: '小区巡查' });
+    const spending = state.budget;
+    if (spending?.reached || spending?.pending.length) {
+      out.push({ kind: 'accepting', rank: -1, budget: true,
+        text: spending.reached ? '本月花钱已到上限' : '付费调用等待批准',
+        label: spending.pending.length ? spending.pending.length + ' 次付费调用等你确认' : '查看月度预算' });
+    }
     if (current && workState && state.project) {
       const accepting = workState.modules.filter(m => m.state === 'accepting').length;
       const failed = workState.modules.filter(m => m.state === 'failed').length;
@@ -345,8 +353,11 @@
       const li = el('li');
       const b = el('button', 'attention-item ' + it.kind);
       b.type = 'button';
-      b.append(el('span', 'attention-title', it.text), el('span', 'attention-meta', '项目「' + it.project + '」· ' + it.label));
-      b.addEventListener('click', () => { closeAttention(); goTo(it.folder, it.request, it.floor); });
+      b.append(el('span', 'attention-title', it.text), el('span', 'attention-meta', it.budget || it.patrol ? it.label : '项目「' + it.project + '」· ' + it.label));
+      b.addEventListener('click', () => { closeAttention();
+        if (it.budget) { openHelpers().then(() => $('budget-form').scrollIntoView({ block: 'center' })); }
+        else if (!it.patrol || it.folder) goTo(it.folder, it.request, it.floor);
+        else openHelpers(); });
       li.append(b);
       return li;
     }));
@@ -1356,8 +1367,43 @@
     { id: 'quality', name: '质量优先', words: '写和查都用最强的，不太在意花费。' },
   ];
   const yuan = n => (n >= 100 ? Math.round(n) : n >= 10 ? n.toFixed(1) : n.toFixed(2));
+  function renderBudget() {
+    const v = state.budget;
+    if (!v) return;
+    const input = $('budget-limit');
+    if (input.dataset.saved !== String(v.limit)) {
+      input.value = v.limit ?? '';
+      input.dataset.saved = String(v.limit);
+    }
+    $('budget-total').textContent = '本月已用约 ¥' + v.spent + (v.limit === null ? '' : ' / ¥' + v.limit)
+      + (v.reserved ? ' · 运行中最多还会用 ¥' + v.reserved : '') + (v.reached ? ' · 已到上限' : '');
+    $('budget-pending').replaceChildren(...v.pending.map(p => {
+      const box = el('div', 'bill');
+      box.append(el('strong', '', p.label), el('p', '', '本次估算上限 ¥' + p.amount + '。' + p.words));
+      const answer = async allow => {
+        try { state.budget = await api.answerBudget(p.id, allow, p.version); }
+        catch (e) { showToast(plainError(e)); }
+        renderBudget(); renderAttention();
+      };
+      box.append(button(p.words ? '仅本次允许超支' : '批准这一次', 'primary', () => answer(true)),
+        button('取消这次调用', 'link', () => answer(false)));
+      return box;
+    }));
+  }
+  $('budget-form').addEventListener('submit', async e => {
+    e.preventDefault();
+    const value = $('budget-limit').value;
+    try {
+      state.budget = await api.setBudget(value === '' ? null : Number(value));
+      renderBudget(); renderAttention(); showToast('月度预算已保存');
+    } catch (err) { showToast(plainError(err)); }
+  });
+  api.onPatrolChanged(items => { state.patrol = items; renderAttention(); });
+  api.onBudgetWarning(showToast);
+  api.onBudgetChanged(v => { state.budget = v; renderBudget(); renderAttention(); });
   function renderCost() {
-    show(ui.costStep, chosen().length > 0);
+    show(ui.costStep, true);
+    renderBudget();
     if (!ui.dial) return;
     const mode = state.dispatchMode || 'balanced';
     ui.dial.replaceChildren(...DIAL.map(d => {
@@ -2282,7 +2328,7 @@
     return JSON.stringify([
       editing, detected, [...updating.entries()],
       (state.providers || []).map(p => [p.id, p.chosen, p.ready]),
-      state.roles, state.recommendation, state.keychain, state.usage,
+      state.roles, state.recommendation, state.keychain, state.usage, state.budget,
       state.customRoles, state.planRole, state.rules, state.teamGaps,
     ]);
   }
@@ -5215,6 +5261,10 @@
           try { state = await api.forgetGotcha(g.text); renderMemory(); } catch (error) { ui.error.textContent = plainError(error); }
         });
         chip.append(el('span', null, g.text), x);
+        if (state.lessonVault) chip.append(button('分享', 'link', async () => {
+          try { const result = await api.shareLesson(g.text); if (result) showToast('已提交这条经验，等待公共库审核'); }
+          catch (e) { showToast(plainError(e)); }
+        }));
         return chip;
       }));
     }

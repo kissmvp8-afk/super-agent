@@ -248,8 +248,14 @@ test('the loop stops after the automatic rounds, and a crash goes back to the AI
   await r.start('q2');
   v = r.view('q2');
   assert.equal(v.ask.kind, 'paid');
-  assert.match(v.ask.words, /「租的」上跑.*预计约 1 分钟.*最多跑 8 小时就自动停下.*只对这一轮有效/);
-  r.approveRun('q2');
+  assert.equal(v.quote, null);
+  assert.throws(() => r.approveRun('q2'), /报价/);
+  store.put({ ...cloud, price: 2 });
+  v = r.view('q2');
+  assert.match(v.ask.words, /「租的」上跑.*预计约 1 分钟.*最多跑 8 小时.*¥16.*只对这一轮有效/);
+  store.put({ ...cloud, price: 3 });
+  assert.throws(() => r.approveRun('q2', v.quote.version), /报价/);
+  r.approveRun('q2', r.view('q2').quote.version);
   await r.start('q2');
   v = r.view('q2');
   assert.equal(v.ask.kind, 'choose');

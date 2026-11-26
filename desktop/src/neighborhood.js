@@ -3,7 +3,7 @@
 // A project's public brief is derived from its ledgers. A phone never needs a machine address,
 // a training command, an approval record or an experiment's raw log to draw the neighborhood.
 const { createHash } = require('node:crypto');
-const { paidWords, STEP_WORDS } = require('./research');
+const { rentalQuote, STEP_WORDS } = require('./research');
 const RESEARCH_NEEDS = {
   roadmap: '实验路线图等你确认', choose: '等你选下一轮方案',
   paid: '这轮训练要花钱，等你单独批准', stuck: '实验遇到了问题，等你查看',
@@ -87,24 +87,25 @@ function briefAnswer(projects, named) {
     + (working ? '有 ' + working + ' 条正在做。' : '') + (waiting.length ? '有 ' + waiting.length + ' 件事等你看一眼。' : unknown ? '' : '目前没有要你处理的事。');
   return { kind: 'summary', reply: [summary, ...lines].join('\n'), links: [...waiting, ...others] };
 }
-function experimentCard(state, machine) {
+function experimentCard(state, machine, budget) {
   const round = state.rounds.at(-1), kind = state.ask?.kind || null;
   const options = kind === 'choose' ? (round?.conclusion?.options || []).map(o => ({ title: o.title, what: o.what })) : [];
-  const quote = kind === 'paid' && machine?.paid && round ? paidWords(state, round, machine) : '';
+  const rental = kind === 'paid' ? rentalQuote(state, machine, budget) : null;
+  const quote = rental?.words || '';
   const card = { round: round?.n ?? null, title: round?.title || '', goal: state.goal,
     conclusion: round?.conclusion?.text || '', kind, status: state.status, options, quote,
     recommended: round?.conclusion?.recommended ?? null };
   // Bind the person's answer to exactly the options or rental terms displayed, including which machine will run them.
-  const terms = kind === 'paid' ? [machine, state.roadmap?.train, state.roadmap?.eval] : null;
+  const terms = kind === 'paid' ? [machine, state.roadmap?.train, state.roadmap?.eval, rental?.version] : null;
   card.version = createHash('sha256').update(JSON.stringify([state.request, card, terms])).digest('hex');
   return card;
 }
 function answerExperiment(engine, folder, request, version, option) {
   const state = engine.get(request);
   if (!state || state.folder !== folder) throw new Error('这个项目里找不到这轮实验');
-  const card = experimentCard(state, state.machine && engine.machineStore.get(state.machine));
+  const card = experimentCard(state, state.machine && engine.machineStore.get(state.machine), engine.budget);
   if (version !== card.version) throw new Error('实验已更新，请看一下最新的一轮');
-  if (option === 'pay' && card.kind === 'paid' && card.quote) engine.approveRun(request);
+  if (option === 'pay' && card.kind === 'paid' && card.quote) engine.approveRun(request, rentalQuote(state, engine.machineStore.get(state.machine), engine.budget).version);
   else if (card.kind === 'choose' && Number.isInteger(option) && card.options[option]) engine.choose(request, option);
   else throw new Error('这轮实验现在没有这个选项');
   engine.start(request);

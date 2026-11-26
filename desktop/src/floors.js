@@ -199,6 +199,7 @@ class FloorStore {
     const p = this._project(folder);
     const target = this.floor(folder, targetId);
     if (target.state !== 'done') throw new FloorError('这一层还在进行中，可以直接继续补充');
+    if (target.pendingReopen) return { reopened: false, needsApproval: true, floor: target.id, ticket: target.pendingReopen };
     const cleanNote = clean(note, 400, '补充说明');
     let fromFloorName = '上层';
     if (fromFloorId) {

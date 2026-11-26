@@ -382,6 +382,19 @@
 
   function drawStart() {
     neighborhood.update(projects);
+    const patrol = $('patrol-todo');
+    patrol.hidden = !state?.patrol?.length;
+    patrol.textContent = state?.patrol?.map(i => '巡查 · ' + i.text).join('　') || '';
+    const budget = state?.budget;
+    const todo = $('budget-todo');
+    todo.hidden = !budget;
+    if (budget) {
+      const title = budget.reached ? '本月花钱已到上限 · 约 ¥' + budget.spent + ' / ¥' + budget.limit : '待你处理 · 付费调用';
+      const lines = budget.pending.map(p => p.label + '，本次最多约 ¥' + p.amount + '。' + p.words);
+      todo.replaceChildren(...[title, ...lines, '请在电脑上确认付费或调整预算。'].map(words => {
+        const line = document.createElement('p'); line.textContent = words; return line;
+      }));
+    }
     const waiting = projects.filter(p => p.waiting);
     const n = waiting.reduce((sum, p) => sum + p.waiting, 0);
     const live = projects.reduce((sum, p) => sum + (p.working || 0), 0);

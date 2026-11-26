@@ -96,6 +96,7 @@ const MAX_OUTPUT = 2 * 1024 * 1024;
 const SEND_TAIL = 120 * 1024;   // what goes to the backend: the end of the output, where the marked answer is
 const TIMEOUT_MS = 15 * 60 * 1000;
 const WRITE_TIMEOUT_MS = 45 * 60 * 1000;
+const timeoutFor = (mode, timeout) => timeout || (mode === 'write' ? WRITE_TIMEOUT_MS : TIMEOUT_MS);
 const MARKER = '__SUPER_AGENT_PATH__';
 
 
@@ -153,7 +154,7 @@ async function run(id, prompt, { mode = 'plan', cwd = null, model = null, secret
   const childEnv = { ...providers.childEnv(id, secret, env), PATH: where.path || env.PATH || '' };
   const dir = mode === 'plan' ? fs.mkdtempSync(path.join(os.tmpdir(), 'super-agent-plan-')) : cwd;
   const file = path.join(dir, mode === 'plan' ? PROMPT_FILE : TASK_FILE);
-  const limit = timeout || (mode === 'write' ? WRITE_TIMEOUT_MS : TIMEOUT_MS);
+  const limit = timeoutFor(mode, timeout);
   try {
     let finalPrompt = prompt;
     if (typeof stageRefs === 'function') {
@@ -215,4 +216,4 @@ async function run(id, prompt, { mode = 'plan', cwd = null, model = null, secret
   }
 }
 
-module.exports = { failureWords, HEADLESS, WRITE, REVIEW, MODES, MODEL, PROMPT_FILE, TASK_FILE, argsFor, run, resolve, PlannerError };
+module.exports = { failureWords, HEADLESS, WRITE, REVIEW, MODES, MODEL, PROMPT_FILE, TASK_FILE, argsFor, timeoutFor, run, resolve, PlannerError };

@@ -251,6 +251,14 @@
       <h3>派活</h3>
       <div id="dispatch-dial" class="dial" role="radiogroup" aria-label="派活旋钮"></div>
       <p id="dispatch-words" class="muted"></p>
+      <form id="budget-form" class="row">
+        <label for="budget-limit">每月花钱上限（元）</label>
+        <input id="budget-limit" type="number" min="0" step="0.01" placeholder="不设上限">
+        <button type="submit" class="link">保存</button>
+      </form>
+      <p class="muted">按量 AI 和租机按估算计入，订阅额度单列；用到八成提醒一次，超支须逐次批准。</p>
+      <p id="budget-total" role="status"></p>
+      <div id="budget-pending"></div>
       <div id="weekly-bill" class="bill" role="status"></div>
     </section>
 

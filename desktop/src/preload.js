@@ -70,7 +70,7 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   researchStop: request => ipcRenderer.invoke('research:stop', String(request)),
   researchChoose: (request, pick) => ipcRenderer.invoke('research:choose', String(request), typeof pick === 'number' ? pick | 0
     : { title: String((pick && pick.title) || ''), what: String((pick && pick.what) || '') }),
-  researchApproveRun: request => ipcRenderer.invoke('research:approve-run', String(request)),
+  researchApproveRun: (request, version) => ipcRenderer.invoke('research:approve-run', String(request), version),
   researchRetry: request => ipcRenderer.invoke('research:retry', String(request)),
   researchEnd: request => ipcRenderer.invoke('research:end', String(request)),
   listMachines: () => ipcRenderer.invoke('machines:list'),
@@ -115,6 +115,11 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
     module === null || module === undefined ? null : (module | 0)),
   setDeferPerson: (request, enabled, promote = true) => ipcRenderer.invoke('work:defer-person', String(request), enabled === true, promote !== false),
   setHandsOff: level => ipcRenderer.invoke('settings:hands-off', String(level)),
+  setBudget: amount => ipcRenderer.invoke('budget:set', amount),
+  answerBudget: (id, allow, version) => ipcRenderer.invoke('budget:answer', id, allow, version),
+  onBudgetChanged: cb => ipcRenderer.on('budget:changed', (_event, view) => cb(view)),
+  onPatrolChanged: cb => ipcRenderer.on('patrol:changed', (_event, items) => cb(items)),
+  onBudgetWarning: cb => ipcRenderer.on('budget:warning', (_event, words) => cb(words)),
   setDispatchMode: mode => ipcRenderer.invoke('settings:dispatch-mode', String(mode)),
   retryModule: (request, module, note, handoff) => ipcRenderer.invoke('work:retry', String(request), module | 0, String(note || ''), job(handoff)),
   sendModuleMessage: (request, module, text, replyTo) => ipcRenderer.invoke('work:message', String(request),
@@ -140,6 +145,7 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   stopLaunch: request => ipcRenderer.invoke('finished:launch-stop', String(request)),
   tweak: (request, module, text) => ipcRenderer.invoke('work:tweak', String(request), module | 0, String(text)),
   forgetPreference: text => ipcRenderer.invoke('memory:forget', String(text)),
+  shareLesson: text => ipcRenderer.invoke('memory:share-lesson', String(text)),
   forgetGotcha: text => ipcRenderer.invoke('memory:forget-gotcha', String(text)),
   projectHub: () => ipcRenderer.invoke('project:hub'),
   saveProjectBrief: brief => ipcRenderer.invoke('project:brief-save', brief && typeof brief === 'object' ? {

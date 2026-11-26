@@ -134,7 +134,7 @@
       for (const [k, t] of [['windows', 'Windows'], ['unix', 'Linux / macOS']]) { const o = el('option', '', t); o.value = k; os.append(o); }
       const paid = el('input'); paid.type = 'checkbox'; paid.name = 'paid';
       const paidRow = el('label', 'rs-check'); paidRow.append(paid, document.createTextNode(' 这台是租的，要花钱（每轮开跑前都先问你）'));
-      const price = input('price', '每小时多少钱（元，可不填）'), cap = input('maxHours', '一轮最多跑几小时', '8');
+      const price = input('price', '每小时多少钱（元）'), cap = input('maxHours', '一轮最多跑几小时', '8');
       const money = el('div', 'rs-row'); money.append(row('价格', price), row('上限', cap)); money.hidden = true;
       paid.addEventListener('change', () => { money.hidden = !paid.checked; });
       const sshPart = el('div');
@@ -253,7 +253,12 @@
       if (v.ask.kind === 'paid') bar.append(el('button', 'primary', '开跑这一轮'), button('先不跑', 'link', () => act(() => api.researchStop(request))));
       else bar.append(el('button', 'primary', '再试一次'));
       bar.firstChild.type = 'button';
-      bar.firstChild.addEventListener('click', () => act(() => (v.ask.kind === 'paid' ? api.researchApproveRun(request) : api.researchRetry(request))));
+      if (v.ask.kind === 'paid' && !v.quote) {
+        bar.firstChild.disabled = true;
+        const price = el('input'); price.type = 'number'; price.min = '0.01'; price.step = '0.01'; price.placeholder = '每小时多少元'; price.setAttribute('aria-label', '租机每小时单价');
+        bar.append(price, button('保存单价', 'link', () => act(() => api.saveMachine({ ...v.machineInfo, price: price.value }))));
+      }
+      bar.firstChild.addEventListener('click', () => act(() => (v.ask.kind === 'paid' ? api.researchApproveRun(request, v.quote?.version) : api.researchRetry(request))));
       card.append(bar);
       return card;
     }

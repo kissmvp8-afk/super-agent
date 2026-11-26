@@ -236,6 +236,25 @@ async function upload(pkg, options) {
   }, options);
 }
 
+// Experience cards share only the reviewed lesson, without project names, vault paths or personal notes.
+function lessonText(value) {
+  const text = String(value || '').replace(/(?:file:\/\/\/?|[a-z]:[\\/]|\\\\|~[\\/]|\/(?!\/))[^，。；、\n"'<>\x60]*/gi, '[本地路径]')
+    .replace(/(?:token|password|passwd|api[_-]?key|secret|密码)\s*[:=]\s*[^\s，。；]+/gi, '[已隐藏]')
+    .replace(/[\r\n]+/g, ' ').replace(/<!--|-->/g, '').trim().slice(0, 600);
+  const clean = scrub({ files: { 'lesson.md': Buffer.from(text).toString('base64') } });
+  return Buffer.from(clean.files['lesson.md'] || '', 'base64').toString('utf8');
+}
+
+async function uploadLesson(text, options) {
+  const clean = lessonText(text);
+  if (!clean || clean !== text || leftovers({ 'lesson.md': Buffer.from(clean).toString('base64') }).length) {
+    throw new ShareError('经验里还有私人信息，请重新检查');
+  }
+  const id = require('node:crypto').createHash('sha256').update(clean).digest('hex').slice(0, 20);
+  return submit({ file: 'lessons/' + id + '.md', branch: 'lesson-' + id, title: '已验证经验 ' + id,
+    content: clean + '\n', description: '已逐条确认公开的经验。' }, options);
+}
+
 async function uploadRole(role, options) {
   const clean = validateRole(role);
   const fields = {};
@@ -292,5 +311,5 @@ async function submit(item, { resolve, env = process.env, platform = process.pla
   }
 }
 
-module.exports = { ShareError, desensitize, desensitizeRole, scrub, leftovers, parseAi, aiPrompt, roleAiPrompt, preview, upload, uploadRole,
+module.exports = { ShareError, lessonText, uploadLesson, desensitize, desensitizeRole, scrub, leftovers, parseAi, aiPrompt, roleAiPrompt, preview, upload, uploadRole,
   PR_URL, REDACT_START, REDACT_END };

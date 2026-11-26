@@ -327,4 +327,42 @@ function writeBoard(root, { project, title, state, running = false, now = Date.n
   return file;
 }
 
-module.exports = { writeNotes, writeExperiment, writePackage, writeBoard, noteName, START, END };
+
+function lessonDir(root, project) {
+  if (!root || !path.isAbsolute(root) || !fs.existsSync(root)) return null;
+  let dir = fs.realpathSync(root);
+  for (const name of ['Super Agent', noteName(project, '项目'), '经验库']) {
+    dir = path.join(dir, name);
+    const entry = fs.lstatSync(dir, { throwIfNoEntry: false });
+    if (entry && (!entry.isDirectory() || entry.isSymbolicLink())) return null;
+  }
+  return dir;
+}
+function writeLesson(root, project, value, { retire = false } = {}) {
+  const dir = lessonDir(root, project);
+  const text = require('./share').lessonText(value);
+  if (!dir || !text) return;
+  const id = require('node:crypto').createHash('sha256').update(text).digest('hex').slice(0, 20);
+  const file = path.join(dir, id + '.md');
+  const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+  if ((stat && !stat.isFile()) || (retire && !stat)) return;
+  if (fs.lstatSync(file + '.super-agent-tmp', { throwIfNoEntry: false })?.isSymbolicLink()) return;
+  writeSafe(dir, file, merged(file, retire ? '这条经验已停用。' : '已验证的经验：' + text, '---\nsuper-agent: lesson\n---'));
+}
+
+function readLessons(root, project) {
+  const dir = lessonDir(root, project);
+  if (!dir || !fs.existsSync(dir)) return [];
+  const lessons = [];
+  for (const f of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (!f.isFile() || !/^[a-f0-9]{20}\.md$/.test(f.name)) continue;
+    const file = path.join(dir, f.name);
+    if (fs.statSync(file).size > 256 * 1024) continue;
+    const note = fs.readFileSync(file, 'utf8'), a = note.indexOf(START), b = note.indexOf(END, a + START.length);
+    const match = a >= 0 && b > a && note.slice(a + START.length, b).trim().match(/^已验证的经验：(.+)$/u);
+    if (match) lessons.push({ text: require('./share').lessonText(match[1]), id: f.name.slice(0, -3) });
+  }
+  return lessons;
+}
+
+module.exports = { lessonDir, writeLesson, readLessons, writeNotes, writeExperiment, writePackage, writeBoard, noteName, START, END };
