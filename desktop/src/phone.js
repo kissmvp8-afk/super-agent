@@ -17,6 +17,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
+const { Push, checkSubscription } = require('./push');
 
 const PAGE_DIR = path.join(__dirname, 'mobile');
 const PAGE_FILES = Object.freeze({
@@ -26,15 +27,19 @@ const PAGE_FILES = Object.freeze({
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
   '/manifest.webmanifest': ['manifest.webmanifest', 'application/manifest+json'],
   '/icon.svg': ['icon.svg', 'image/svg+xml'],
+  '/sw.js': ['sw.js', 'text/javascript; charset=utf-8'],   // shows a notification when one arrives (push.js); nothing else
 });
 const PAIR_MINUTES = 5;
 const MAX_BODY = 16 * 1024;
 const MAX_PHONES = 8;
 const MAX_STREAMS = 16;
 const MAX_TEXT = 4000;
+const MAX_SEEN = 3000;
+const PUSH_DELAY = 4000;   // a change is looked at for notifications this long after it settles
+const HANDS_OFF = Object.freeze(['watch', 'easy', 'full']);   // 我盯着 / 省心托管 / 全交给 AI (settings.js)
 const SECURITY_HEADERS = Object.freeze({
   'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; "
-    + "manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    + "manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'no-referrer',
   'Cache-Control': 'no-store',
@@ -98,7 +103,21 @@ function lanAddress(interfaces = os.networkInterfaces()) {
 
 const MODULE_TONE = { waiting: 'todo', reviewing: 'todo', accepting: 'wait', done: 'done', failed: 'need' };
 
-function requestView(item) {
+// What a request waits for from the user, the same four the computer's page lists under 「待你处理」 (renderer collectAttention):
+// modules that need a look, modules to accept, all done but not yet put into the project, an outline to confirm.
+function needOf(item, planning = false) {
+  const w = item.work || null;
+  const attn = item.attention || {};
+  const o = item.outline || {};
+  if (w && w.applied) return null;
+  if (attn.failed > 0) return { kind: 'failed', words: attn.failed + ' 个模块需要你看一下' };
+  if (attn.accepting > 0) return { kind: 'accepting', words: attn.accepting > 1 ? attn.accepting + ' 个模块等你验收' : '做好了，等你验收' };
+  if (w && w.finished) return { kind: 'finished', words: '全部做好了，在电脑上放进项目' };
+  if (!w && o.versions > 0 && !o.approved && !planning) return { kind: 'outline', words: '大纲写好了，等你确认开工' };
+  return null;
+}
+
+function requestView(item, { planning = false, at = 0 } = {}) {
   const work = item.work || null;
   const outline = item.outline || { versions: 0, approved: false };
   let stage = 'planning', words = '还在规划';
@@ -107,7 +126,8 @@ function requestView(item) {
   else if (work) [stage, words] = ['working', '做了 ' + work.done + ' / ' + work.total + ' 个模块'];
   else if (outline.approved) [stage, words] = ['approved', '大纲已确认'];
   else if (outline.versions > 0) [stage, words] = ['outline', '大纲等你确认'];
-  return { id: String(item.id), text: String(item.text || '').slice(0, 2000), stage, words, done: work ? work.done : 0, total: work ? work.total : 0 };
+  return { id: String(item.id), text: String(item.text || '').slice(0, 2000), stage, words, done: work ? work.done : 0, total: work ? work.total : 0,
+    need: needOf(item, planning), at };
 }
 
 const who = d => (d && typeof d.provider === 'string' ? { provider: d.provider, model: typeof d.model === 'string' ? d.model : null } : null);
@@ -128,7 +148,18 @@ function outlineView(state) {
   };
 }
 
-function workView(state) {
+// The pictures the trial run took of a module's page (preview.js), by module: which exist, not the pictures themselves.
+function shotsView(records) {
+  const out = {};
+  for (const [key, r] of Object.entries(records || {})) {
+    if (!/^\d{1,3}$/.test(key) || !r || !r.captured || !(r.mobileFile || r.desktopFile)) continue;
+    out[key] = { mobile: Boolean(r.mobileFile), desktop: Boolean(r.desktopFile), blank: Boolean(r.blank),
+      errors: Array.isArray(r.errors) ? r.errors.length : 0, at: Number(r.at) || 0 };
+  }
+  return out;
+}
+
+function workView(state, shots = {}) {
   if (!state) return null;
   return {
     goal: String(state.goal || ''), finished: Boolean(state.finished), applied: Boolean(state.applied),
@@ -141,7 +172,7 @@ function workView(state) {
       criteria: (m.criteria || []).map(c => ({ index: c.index, text: String(c.text || ''), result: c.result === undefined ? null : c.result,
         decidedBy: c.decided_by || null })),
       who: { write: who(m.dispatch && m.dispatch.write), review: who(m.dispatch && m.dispatch.review) }, round: m.round || 0,
-      parts: parts(m.planned),
+      parts: parts(m.planned), shot: shots[String(m.index)] || null,
       steps: (m.steps || []).slice(-12).map(st => ({ kind: st.kind === 'review' ? 'review' : st.extra || 'write', role: st.role ? String(st.role) : null,
         provider: typeof st.provider === 'string' ? st.provider : null, model: typeof st.model === 'string' ? st.model : null,
         outcome: st.outcome || null, summary: st.summary ? String(st.summary).slice(0, 400) : null,
@@ -180,9 +211,14 @@ class PhoneLink {
   //   ({ title, detail, covered, requestWords }): covered = an approval already covers it (one confirm, no scope to pick); otherwise
   //   the phone asks for the scope with the computer's own choices (SCOPES) and passes it to approveOutline / startWork.
   //   The user chose (2026-11-24) that the phone may approve the start too; allowStart: false turns that off.
-  constructor({ dataDir, actions, allowStart = true, now = () => Date.now(), interfaces } = {}) {
+  // Optional actions: listMessages(folder) (the project coordinator's conversation), setHandsOff(level), shots(request) /
+  //   shot(request, module, which) (the trial run's pictures), muted(folder) (免打扰: no notifications for that project).
+  // push: a Push (push.js) or a fake for tests; made on first use otherwise.
+  constructor({ dataDir, actions, allowStart = true, now = () => Date.now(), interfaces, push = null } = {}) {
     if (!dataDir || !actions) throw new Error('dataDir and actions are required');
+    this.dataDir = dataDir;
     this.file = path.join(dataDir, 'phones.json');
+    this.stateFile = path.join(dataDir, 'phone-state.json');
     this.actions = actions;
     this.allowStart = allowStart === true;
     this.now = now;
@@ -195,6 +231,50 @@ class PhoneLink {
     this.pending = null;             // notify(): changes coalesced, at most one push a second
     this.publicUrl = null;           // https://name.tailnet.ts.net while 在外面也能用 is on (tailnet.js): the QR code uses it
     this.phones = this._load();
+    this.pusher = push;
+    this.pushTimer = null;
+    this.checking = null;
+    // seen: request id -> when this computer first saw it (requests carry no time; the phone's conversation is put in order by
+    // it). alerted: what the phone has been told about already ("project:request:kind:count"), so each thing is told once.
+    const kept = this._loadState();
+    this.seen = kept.seen;
+    this.alerted = kept.alerted;
+  }
+
+  _loadState() {
+    try {
+      const v = JSON.parse(fs.readFileSync(this.stateFile, 'utf8'));
+      const seen = v && v.seen && typeof v.seen === 'object' ? v.seen : {};
+      return { seen, alerted: Array.isArray(v.alerted) ? new Set(v.alerted.filter(k => typeof k === 'string')) : null };
+    } catch {
+      return { seen: {}, alerted: null };
+    }
+  }
+
+  _saveState() {
+    const ids = Object.keys(this.seen);
+    if (ids.length > MAX_SEEN) for (const id of ids.slice(0, ids.length - MAX_SEEN)) delete this.seen[id];
+    try {
+      fs.mkdirSync(this.dataDir, { recursive: true });
+      const temp = this.stateFile + '.tmp';
+      fs.writeFileSync(temp, JSON.stringify({ seen: this.seen, alerted: this.alerted ? [...this.alerted] : null }), { mode: 0o600 });
+      fs.renameSync(temp, this.stateFile);
+    } catch { /* only the order and the notifications suffer */ }
+  }
+
+  // When each request was first seen. The ones there before this was kept at all count as older than any conversation.
+  _stamp(ids) {
+    const first = Object.keys(this.seen).length === 0;
+    let changed = false;
+    for (const id of ids) {
+      if (!Object.prototype.hasOwnProperty.call(this.seen, id)) { this.seen[id] = first ? 0 : this.now(); changed = true; }
+    }
+    if (changed) this._saveState();
+  }
+
+  _push() {
+    if (!this.pusher) this.pusher = new Push({ dir: this.dataDir });
+    return this.pusher;
   }
 
   _load() {
@@ -230,6 +310,7 @@ class PhoneLink {
       if (!port || error.code !== 'EADDRINUSE') throw error;
       this.server = await listen(0);
     }
+    this._checkSoon();   // what came to wait while the link was off is told now
     return this.address();
   }
 
@@ -252,6 +333,8 @@ class PhoneLink {
   async stop() {
     clearTimeout(this.pending);
     this.pending = null;
+    clearTimeout(this.pushTimer);
+    this.pushTimer = null;
     for (const s of this.streams) s.end();
     this.streams.clear();
     if (!this.server) return;
@@ -289,6 +372,8 @@ class PhoneLink {
   // Something changed on the computer (work:event, outline:progress, a new request): tell every phone to refresh what it shows.
   // Planning reports progress many times a second: the pushes are coalesced, at most one a second (the phone reloads on each).
   notify(kind, request = null) {
+    if (kind === 'requests' && typeof request === 'string' && request) this._stamp([request]);
+    this._checkSoon();
     if (!this.server || !this.streams.size || this.pending) return;
     this.pending = setTimeout(() => {
       this.pending = null;
@@ -296,6 +381,66 @@ class PhoneLink {
       for (const s of this.streams) s.write(line);
     }, 1000);
     if (this.pending.unref) this.pending.unref();
+  }
+
+  // ---- notifications on the phone (push.js) ----------------------------------------------------------------------------------
+  // After things settle, every project is looked at; what newly waits for the user is told to each phone that turned
+  // notifications on. Runs whether or not the phone's page is open, while the phone link is on.
+
+  _checkSoon() {
+    if (!this.server || this.pushTimer || !this.phones.some(p => p.push)) return;
+    this.pushTimer = setTimeout(() => {
+      this.pushTimer = null;
+      this.checkNow().catch(() => {});
+    }, PUSH_DELAY);
+    if (this.pushTimer.unref) this.pushTimer.unref();
+  }
+
+  async checkNow() {
+    if (this.checking) return this.checking;
+    this.checking = (async () => {
+      const a = this.actions;
+      if (!a.listProjects) return [];
+      const s = await a.appState();
+      const planning = new Set((s.planningNow || []).map(String));
+      const now = new Set(), fresh = [];
+      for (const p of await a.listProjects()) {
+        if (a.muted && a.muted(p.folder)) continue;
+        const pid = projectId(p.folder);
+        for (const item of p.items || []) {
+          const need = needOf(item, planning.has(String(item.id)));
+          if (!need) continue;
+          const count = need.kind === 'failed' ? item.attention.failed : need.kind === 'accepting' ? item.attention.accepting : 1;
+          const key = pid + ':' + item.id + ':' + need.kind + ':' + count;
+          now.add(key);
+          if (this.alerted && !this.alerted.has(key)) fresh.push({ pid, project: String(p.name || ''), id: String(item.id), text: String(item.text || ''), need });
+        }
+      }
+      const first = this.alerted === null;   // the very first look only learns what already waits
+      this.alerted = now;
+      this._saveState();
+      if (first || !fresh.length) return [];
+      const short = t => (Array.from(t).length > 40 ? Array.from(t).slice(0, 39).join('') + '…' : t);
+      const messages = fresh.length > 3
+        ? [{ title: '有 ' + fresh.length + ' 件事等你处理', body: [...new Set(fresh.map(f => f.project))].join('、'), url: '/', tag: 'many' }]
+        : fresh.map(f => ({ title: f.need.words, body: f.project + ' · ' + short(f.text), url: '/#open=' + f.pid + ':' + f.id, tag: f.pid + f.id }));
+      for (const m of messages) await this._tell(m);
+      return messages;
+    })();
+    try { return await this.checking; } finally { this.checking = null; }
+  }
+
+  // one message to every phone that turned notifications on; a phone whose subscription is gone is forgotten for this
+  async _tell(message) {
+    let changed = false;
+    const results = [];
+    for (const phone of this.phones.filter(p => p.push)) {
+      const result = await this._push().notify(phone.push, message);
+      if (result === 'gone') { delete phone.push; changed = true; }
+      results.push(result);
+    }
+    if (changed) this._save();
+    return results;
   }
 
   _fail(res, error) {
@@ -362,7 +507,7 @@ class PhoneLink {
     if (url.pathname === '/api/events' && req.method === 'GET') return this._stream(req, res, phone);
     if (req.method !== 'POST') throw new PhoneLinkError(405, '不支持的操作');
     const body = await this._body(req);
-    const result = await this._act(url.pathname.slice(5), body);
+    const result = await this._act(url.pathname.slice(5), body, phone);
     return this._json(res, 200, result === undefined ? null : result);
   }
 
@@ -394,7 +539,7 @@ class PhoneLink {
     req.on('close', () => { clearInterval(beat); this.streams.delete(res); });
   }
 
-  async _act(name, b) {
+  async _act(name, b, phone = null) {
     const a = this.actions;
     const request = () => {
       if (typeof b.request !== 'string' || !b.request || b.request.length > 200) throw new PhoneLinkError(400, '请求格式不对');
@@ -422,21 +567,61 @@ class PhoneLink {
         const s = await a.appState();
         const working = (Array.isArray(s.working) ? s.working : s.working ? [s.working] : []).map(w => String(w.request));
         return { project: s.project ? s.project.name : null, projectId: s.project ? projectId(s.project.folder) : null, working,
-          allowStart: this.allowStart };
+          allowStart: this.allowStart, handsOff: HANDS_OFF.includes(s.handsOff) ? s.handsOff : 'watch', canHandsOff: typeof a.setHandsOff === 'function' };
       }
       case 'projects': {   // the folders by name and a short id only: the phone never sees a path
         if (!a.listProjects) return [];
         const s = await a.appState();
         const working = new Set((Array.isArray(s.working) ? s.working : s.working ? [s.working] : []).map(w => String(w.request)));
+        const planning = new Set((s.planningNow || []).map(String));
         return (await a.listProjects()).map(p => {
-          const views = (p.items || []).map(requestView);
+          const views = (p.items || []).map(item => requestView(item, { planning: planning.has(String(item.id)) }));
           return { id: projectId(p.folder), name: String(p.name || ''), current: Boolean(p.current), total: views.length,
             done: views.filter(v => v.stage === 'finished' || v.stage === 'applied').length,
-            waiting: views.filter(v => v.stage === 'outline').length, working: views.filter(v => working.has(v.id)).length };
+            waiting: views.filter(v => v.need).length, working: views.filter(v => working.has(v.id)).length };
         });
       }
-      case 'requests':
-        return (await a.listRequests(await folderOf())).map(requestView).reverse();
+      case 'requests': {
+        const [items, s] = await Promise.all([folderOf().then(folder => a.listRequests(folder)), a.appState()]);
+        const planning = new Set((s.planningNow || []).map(String));
+        this._stamp(items.map(item => String(item.id)));
+        return items.map(item => requestView(item, { planning: planning.has(String(item.id)), at: this.seen[String(item.id)] || 0 })).reverse();
+      }
+      case 'messages': {   // the project coordinator's side of the conversation: what was asked and its answers (no reports, no paths)
+        if (!a.listMessages) return [];
+        const folder = await folderOf();
+        const list = await a.listMessages(folder);
+        return (list || []).filter(m => m && (m.role === 'user' || m.role === 'coordinator') && m.text).slice(-80).map(m => ({
+          id: String(m.id), role: m.role, text: String(m.text).slice(0, 2000), at: Number(m.at) || 0,
+          kind: typeof m.kind === 'string' ? m.kind.slice(0, 20) : null, request: typeof m.requestId === 'string' ? m.requestId : null,
+          choices: Array.isArray(m.suggestions) ? m.suggestions.slice(0, 8).map(x => String((x && (x.text || x.title)) || x || '').slice(0, 200)).filter(Boolean) : [],
+        }));
+      }
+      case 'hands-off': {   // the computer's one switch, 我盯着 / 省心托管 / 全交给 AI
+        if (typeof a.setHandsOff !== 'function') throw new PhoneLinkError(404, '不支持的操作');
+        if (!HANDS_OFF.includes(b.level)) throw new PhoneLinkError(400, '请求格式不对');
+        await a.setHandsOff(b.level);
+        return { handsOff: b.level };
+      }
+      case 'push-key': {   // what the page needs to turn notifications on, and whether this phone has them on
+        return { key: this._push().publicKey, on: Boolean(phone && phone.push) };
+      }
+      case 'push-subscribe': {   // { subscription } turns them on for this phone (and says so once); { subscription: null } off
+        if (!phone) throw new PhoneLinkError(401, '需要重新连接');
+        if (b.subscription === null) {
+          delete phone.push;
+          this._save();
+          return { on: false };
+        }
+        const sub = checkSubscription(b.subscription);
+        if (!sub) throw new PhoneLinkError(400, '这个浏览器的通知地址用不了');
+        phone.push = sub;
+        this._save();
+        if (this.alerted === null) this.checkNow().catch(() => {});   // learn what already waits, so only new things are told
+        const result = await this._push().notify(sub, { title: '通知开好了', body: '有事等你处理时，会在这里提醒你', url: '/', tag: 'hello' });
+        if (result === 'gone') { delete phone.push; this._save(); }
+        return { on: result !== 'gone', sent: result === 'sent' };
+      }
       case 'submit': {
         const text = typeof b.text === 'string' ? b.text.trim() : '';
         if (!text) throw new PhoneLinkError(400, '请先写下你想做什么');
@@ -460,8 +645,17 @@ class PhoneLink {
       }
       case 'outline':
         return outlineView(await a.outlineState(request()));
-      case 'work':
-        return workView(await a.workState(request()));
+      case 'work': {
+        const id = request();
+        const [state, shots] = await Promise.all([a.workState(id), a.shots ? Promise.resolve(a.shots(id)).catch(() => ({})) : {}]);
+        return workView(state, shotsView(shots));
+      }
+      case 'shot': {   // one picture of a module's page, as the trial run took it (on a phone-sized screen, or a computer's)
+        if (!a.shot) throw new PhoneLinkError(404, '不支持的操作');
+        if (b.which !== 'mobile' && b.which !== 'desktop') throw new PhoneLinkError(400, '请求格式不对');
+        const src = await a.shot(request(), index('module'), b.which);
+        return { src: typeof src === 'string' && src.startsWith('data:image/png;base64,') ? src : null };
+      }
       case 'start-words': {   // what the confirm sheet says, the same words as the computer's dialog
         if (!this.allowStart) throw new PhoneLinkError(403, '开工请在电脑上确认');
         const w = await a.startWords(request());
@@ -500,4 +694,5 @@ class PhoneLink {
   }
 }
 
-module.exports = { PhoneLink, PhoneLinkError, SCOPES, qrSvg, isLocalAddress, isAddressHost, isTailnetAddress, tailnetAddress, lanAddress, requestView, outlineView, workView, PAIR_MINUTES };
+module.exports = { PhoneLink, PhoneLinkError, SCOPES, HANDS_OFF, qrSvg, isLocalAddress, isAddressHost, isTailnetAddress, tailnetAddress, lanAddress, requestView, needOf,
+  outlineView, workView, shotsView, projectId, PAIR_MINUTES };

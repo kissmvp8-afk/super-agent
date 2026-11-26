@@ -7,7 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
 
-const { PhoneLink, isLocalAddress, isAddressHost, isTailnetAddress, tailnetAddress, lanAddress, requestView, workView, PAIR_MINUTES } = require('../src/phone');
+const { PhoneLink, isLocalAddress, isAddressHost, isTailnetAddress, tailnetAddress, lanAddress, requestView, workView, needOf, projectId, PAIR_MINUTES } = require('../src/phone');
 
 const LAN = { en0: [{ family: 'IPv4', internal: false, address: '192.168.1.20' }] };
 
@@ -175,11 +175,12 @@ test('the phone sees a slim view: the project name, never its folder', async () 
   try {
     const token = await t.pair();
     const state = await t.call('POST', '/api/state', { body: {}, token });
-    assert.deepEqual({ ...state.json, projectId: undefined }, { project: '记账', projectId: undefined, working: [], allowStart: true });
+    assert.deepEqual({ ...state.json, projectId: undefined }, { project: '记账', projectId: undefined, working: [], allowStart: true, handsOff: 'watch', canHandsOff: false });
     assert.match(state.json.projectId, /^[0-9a-f]{16}$/);
     assert.ok(!state.text.includes('/Users/'));
     const list = await t.call('POST', '/api/requests', { body: {}, token });
-    assert.deepEqual(list.json, [{ id: 'r1', text: '做一个记账小工具', stage: 'outline', words: '大纲等你确认', done: 0, total: 0 }]);
+    assert.deepEqual(list.json, [{ id: 'r1', text: '做一个记账小工具', stage: 'outline', words: '大纲等你确认', done: 0, total: 0,
+      need: { kind: 'outline', words: '大纲写好了，等你确认开工' }, at: 0 }]);
     const outline = await t.call('POST', '/api/outline', { body: { request: 'r1' }, token });
     assert.equal(outline.json.version, 2);
     assert.deepEqual(outline.json.modules, [{ index: 0, name: '录入', what: '记一笔', criteria: ['能记一笔'],
@@ -376,6 +377,117 @@ test('the phone input box is the computer one: a question gets the coordinator a
     assert.equal(made.json.id, 'r-new');
     assert.deepEqual(asked, ['现在进度怎么样', '加一个导出按钮']);
     assert.equal(t.actions.log.filter(l => l[0] === 'submit').length, 0);
+  } finally {
+    await t.cleanup();
+  }
+});
+
+test('待你处理: the same four things the computer lists', () => {
+  const item = (o) => ({ id: 'r', text: 't', outline: { versions: 1, approved: false }, work: null, attention: { accepting: 0, failed: 0 }, ...o });
+  assert.equal(needOf(item({})).kind, 'outline');
+  assert.equal(needOf(item({}), true), null, 'still being planned: not yet');
+  const work = { done: 1, total: 3, finished: false, applied: false };
+  assert.equal(needOf(item({ work })), null);
+  assert.equal(needOf(item({ work, attention: { accepting: 2, failed: 0 } })).words, '2 个模块等你验收');
+  assert.equal(needOf(item({ work, attention: { accepting: 1, failed: 1 } })).kind, 'failed');
+  assert.equal(needOf(item({ work: { ...work, finished: true } })).kind, 'finished');
+  assert.equal(needOf(item({ work: { ...work, finished: true, applied: true } })), null);
+  assert.equal(requestView(item({})).need.kind, 'outline');
+});
+
+test('the conversation: the coordinator answers in order with the requests; the switch of 托管 is the computer one', async () => {
+  const t = await setup();
+  const level = [];
+  Object.assign(t.actions, {
+    listMessages: async () => [
+      { id: 'c-1', role: 'user', text: '现在做到哪了', at: 2_000_000 },
+      { id: 'c-2', role: 'coordinator', text: '第一条需求的大纲等你确认。', at: 2_000_001, kind: 'answer' },
+      { id: 'c-3', role: 'report', text: '模块做完了', at: 2_000_002 },
+    ],
+    setHandsOff: async l => { level.push(l); },
+  });
+  try {
+    const token = await t.pair();
+    const first = await t.call('POST', '/api/requests', { token, body: {} });
+    assert.equal(first.json[0].at, 0, 'there before anything was kept: older than the conversation');
+    t.tick(5000);
+    await t.call('POST', '/api/submit', { token, body: { text: '再加个导出' } });
+    const list = await t.call('POST', '/api/requests', { token, body: {} });
+    assert.equal(list.json[0].text, '再加个导出');
+    assert.equal(list.json[0].at, 1_005_000);
+    const messages = await t.call('POST', '/api/messages', { token, body: {} });
+    assert.deepEqual(messages.json.map(m => m.role), ['user', 'coordinator'], 'progress reports stay on the computer');
+    assert.equal(messages.json[1].text, '第一条需求的大纲等你确认。');
+    const state = await t.call('POST', '/api/state', { token, body: {} });
+    assert.equal(state.json.canHandsOff, true);
+    assert.equal((await t.call('POST', '/api/hands-off', { token, body: { level: 'easy' } })).json.handsOff, 'easy');
+    assert.equal((await t.call('POST', '/api/hands-off', { token, body: { level: 'all' } })).status, 400);
+    assert.deepEqual(level, ['easy']);
+  } finally {
+    await t.cleanup();
+  }
+});
+
+test('notifications: a phone turns them on; only what newly waits is told, once, with a link to it', async () => {
+  const sent = [];
+  let answer = 'sent';
+  const push = { publicKey: 'BPUBLIC', notify: async (sub, message) => { sent.push({ sub, message }); return answer; } };
+  const t = await setup({ push });
+  const folder = '/Users/someone/secret/记账';
+  Object.assign(t.actions, { listProjects: async () => [{ folder, name: '记账', current: true, items: t.actions.requests }] });
+  const sub = { endpoint: 'https://web.push.apple.com/QGx', keys: { p256dh: Buffer.concat([Buffer.from([4]), Buffer.alloc(64, 1)]).toString('base64url'), auth: Buffer.alloc(16, 2).toString('base64url') } };
+  try {
+    const token = await t.pair();
+    assert.deepEqual((await t.call('POST', '/api/push-key', { token, body: {} })).json, { key: 'BPUBLIC', on: false });
+    assert.equal((await t.call('POST', '/api/push-subscribe', { token, body: { subscription: { ...sub, endpoint: 'https://evil.example/x' } } })).status, 400);
+    const on = await t.call('POST', '/api/push-subscribe', { token, body: { subscription: sub } });
+    assert.deepEqual(on.json, { on: true, sent: true });
+    assert.equal(sent[0].message.title, '通知开好了');
+    assert.equal((await t.call('POST', '/api/push-key', { token, body: {} })).json.on, true);
+    await t.link.checkNow();   // learns that r1's outline already waits: nothing told again
+    assert.equal(sent.length, 1);
+    t.actions.requests[0].outline.versions = 2;   // same thing, still waiting: told once
+    await t.link.checkNow();
+    assert.equal(sent.length, 1);
+    t.actions.requests.push({ id: 'r2', text: '做一个番茄钟', outline: { versions: 1, approved: true }, work: { done: 2, total: 3, finished: false },
+      attention: { accepting: 1, failed: 0 } });
+    const told = await t.link.checkNow();
+    assert.equal(told.length, 1);
+    assert.deepEqual(sent[1].message, { title: '做好了，等你验收', body: '记账 · 做一个番茄钟', url: '/#open=' + projectId(folder) + ':r2', tag: projectId(folder) + 'r2' });
+    assert.ok(!JSON.stringify(sent).includes('/Users/'), 'never a path');
+    // kept across a restart: nothing told twice
+    const again = new PhoneLink({ dataDir: t.dir, actions: t.actions, interfaces: LAN, push });
+    assert.equal((await again.checkNow()).length, 0);
+    // 免打扰 in that project: nothing
+    t.actions.muted = () => true;
+    t.actions.requests[1].attention = { accepting: 0, failed: 1 };
+    assert.equal((await t.link.checkNow()).length, 0);
+    t.actions.muted = () => false;
+    t.actions.requests[1].attention = { accepting: 0, failed: 2 };
+    answer = 'gone';   // the phone turned them off: forgotten
+    await t.link.checkNow();
+    assert.equal((await t.call('POST', '/api/push-key', { token, body: {} })).json.on, false);
+    assert.ok(!fs.readFileSync(path.join(t.dir, 'phones.json'), 'utf8').includes('push.apple.com'));
+  } finally {
+    await t.cleanup();
+  }
+});
+
+test('the trial run pictures: which modules have them, then one picture at a time', async () => {
+  const t = await setup();
+  Object.assign(t.actions, {
+    workState: async () => ({ goal: 'g', modules: [{ index: 0, name: '录入', state: 'accepting' }, { index: 1, name: '图表', state: 'waiting' }] }),
+    shots: async () => ({ 0: { captured: true, mobileFile: 'm0-mobile.png', desktopFile: 'm0-desktop.png', errors: ['x'], at: 5 }, '0-cand': { captured: true, mobileFile: 'x' } }),
+    shot: async (request, module, which) => (module === 0 ? 'data:image/png;base64,AAAA' + which : 'file:///etc/passwd'),
+  });
+  try {
+    const token = await t.pair();
+    const work = await t.call('POST', '/api/work', { token, body: { request: 'r1' } });
+    assert.deepEqual(work.json.modules[0].shot, { mobile: true, desktop: true, blank: false, errors: 1, at: 5 });
+    assert.equal(work.json.modules[1].shot, null);
+    assert.equal((await t.call('POST', '/api/shot', { token, body: { request: 'r1', module: 0, which: 'mobile' } })).json.src, 'data:image/png;base64,AAAAmobile');
+    assert.equal((await t.call('POST', '/api/shot', { token, body: { request: 'r1', module: 1, which: 'mobile' } })).json.src, null);
+    assert.equal((await t.call('POST', '/api/shot', { token, body: { request: 'r1', module: 0, which: 'raw' } })).status, 400);
   } finally {
     await t.cleanup();
   }
