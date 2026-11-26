@@ -524,6 +524,33 @@ test('the trial run pictures: which modules have them, then one picture at a tim
   }
 });
 
+test('a project on GitHub: the phone sees its pull request (never a folder), and 合并 goes through its own confirm', async () => {
+  const t = await setup();
+  const merged = [];
+  Object.assign(t.actions, {
+    workState: async () => ({ goal: 'g', finished: true, applied: true, modules: [{ index: 0, name: '首页', state: 'done' }],
+      github: { link: { owner: 'mvp', repo: 'shop', branch: 'main', url: 'https://github.com/mvp/shop', folder: '/Users/x/shop' }, delivering: false,
+        pr: { folder: '/Users/x/shop', state: 'open', number: 3, url: 'https://github.com/mvp/shop/pull/3', files: [{ status: 'M', path: 'index.html' }], left: [] } } }),
+    mergePr: async request => { merged.push(request); return { merged: true, synced: true, words: null }; },
+    githubView: async () => ({ installed: true, login: 'mvp', repoDefault: true }),
+  });
+  try {
+    const token = await t.pair();
+    const work = await t.call('POST', '/api/work', { token, body: { request: 'r1' } });
+    assert.deepEqual(work.json.github, { repo: 'mvp/shop', branch: 'main', url: 'https://github.com/mvp/shop', delivering: false,
+      pr: { state: 'open', number: 3, url: 'https://github.com/mvp/shop/pull/3', files: [{ status: 'M', path: 'index.html' }], count: 1, error: null, synced: true } });
+    assert.ok(!work.text.includes('/Users/'), 'never a folder');
+    assert.deepEqual((await t.call('POST', '/api/state', { token, body: {} })).json.github, { login: 'mvp', repoDefault: true });
+    assert.deepEqual((await t.call('POST', '/api/merge', { token, body: { request: 'r1' } })).json, { merged: true, synced: true, words: null });
+    assert.deepEqual(merged, ['r1']);
+    const { requestView } = require('../src/phone');
+    const view = requestView({ id: 'r1', text: 't', work: { applied: true, finished: true, done: 1, total: 1 }, pr: { state: 'open', number: 3 } });
+    assert.deepEqual([view.stage, view.need && view.need.kind], ['merge', 'merge']);
+  } finally {
+    await t.cleanup();
+  }
+});
+
 test('the project assistant: a project named goes to its coordinator; a question about all is answered here; anything else asks where', async () => {
   const v = (id, need, stage = 'outline') => ({ id, text: '需求' + id, stage, words: '', need: need ? { kind: 'outline', words: need } : null });
   const list = [{ id: 'a', name: '记账', views: [v('r1', '大纲写好了，等你确认开工'), v('r2', null, 'finished')], working: 0 },
@@ -567,10 +594,11 @@ test('the idea assistant: a passing thought is talked into a seed, an idea for a
   const asked = [];
   let answer = { reply: '老人用智能手机吗？', seed: null, project: null };
   const founded = [];
+  const foundWith = [];
   Object.assign(t.actions, {
     listProjects: async () => [{ folder, name: '记账', current: true, items: t.actions.requests }],
     ideaTurn: async input => { asked.push(input); return { ...answer, by: 'Gemini' }; },
-    foundProject: async seed => { founded.push(seed); return { folder: '/Users/someone/Documents/Super Agent 项目/' + seed.name, name: seed.name, request: 'r9' }; },
+    foundProject: async (seed, opts) => { founded.push(seed); foundWith.push(opts); return { folder: '/Users/someone/Documents/Super Agent 项目/' + seed.name, name: seed.name, request: 'r9' }; },
   });
   try {
     const token = await t.pair();
@@ -588,7 +616,13 @@ test('the idea assistant: a passing thought is talked into a seed, an idea for a
     assert.deepEqual(third.json.choices.map(c => c.name), ['记账']);
     assert.ok(!third.text.includes('/Users/'), 'never a path');
     const made = await t.call('POST', '/api/assistant-found', { token, body: { seed: second.json.seed } });
-    assert.deepEqual(made.json, { project: projectId('/Users/someone/Documents/Super Agent 项目/吃药打卡'), name: '吃药打卡', request: 'r9' });
+    assert.deepEqual(made.json, { project: projectId('/Users/someone/Documents/Super Agent 项目/吃药打卡'), name: '吃药打卡', request: 'r9',
+      github: null, githubError: null });
+    // 「在 GitHub 上建个私有仓库放代码」 ticked: the name goes along; a name that is not plain letters is refused
+    await t.call('POST', '/api/assistant-found', { token, body: { seed: second.json.seed, repo: 'pill-check' } });
+    assert.deepEqual(foundWith.at(-1), { repo: 'pill-check' });
+    assert.deepEqual(foundWith[0], { repo: null });
+    assert.equal((await t.call('POST', '/api/assistant-found', { token, body: { seed: second.json.seed, repo: '吃药' } })).status, 400);
     assert.equal(founded[0].core, '到点没拍照就提醒子女');
     assert.equal((await t.call('POST', '/api/assistant-found', { token, body: { seed: { name: '', core: 'x' } } })).status, 400);
     // without an AI (or an answer that cannot be read) the old way stays: which project is it for?

@@ -416,7 +416,7 @@
       // the seed of a project (the computer's first page has the same card): what it is, and the one decision
       const seed = m.seed ? '<div class="seed"><div class="sh"><b>' + esc(m.seed.name) + '</b><span>' + (m.founded ? '已建成项目' : '雏形') + '</span></div><dl>'
         + [['who', '给谁用'], ['core', '最核心'], ['skip', '先不做'], ['size', '大概多大']].filter(([k]) => m.seed[k]).map(([k, w]) => '<dt>' + w + '</dt><dd>' + esc(m.seed[k]) + '</dd>').join('')
-        + '</dl>' + (m.founded ? '' : '<button class="found" type="button" data-found="' + esc(m.id) + '">建成项目</button>') + '</div>' : '';
+        + '</dl>' + (m.founded ? '' : repoRow(m) + '<button class="found" type="button" data-found="' + esc(m.id) + '">建成项目</button>') + '</div>' : '';
       const links = (m.links || []).map(l => '<button class="golink" type="button" data-goto="' + esc(l.project) + '"' + (l.request ? ' data-req="' + esc(l.request) + '"' : '') + '>'
         + '<span class="gn">' + esc(l.name) + '</span><span class="gw">' + esc(l.text ? l.text + ' · ' + l.words : l.words) + '</span>' + CHEV + '</button>').join('');
       const choices = (m.choices || []).map(c => '<button class="pick" type="button" data-pick="' + esc(c.project) + '" data-for="' + esc(m.id) + '">' + esc(c.name) + '</button>').join('');
@@ -425,6 +425,20 @@
     }).join('') + (thinking ? '<div class="turn" data-id="thinking">' + typing() + '</div>' : ''));
     if (on) requestAnimationFrame(() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: calm() ? 'instant' : 'smooth' }));
   }
+
+  // 「在 GitHub 上建个私有仓库放代码？」 (signed in on the computer): ticked as last time; the assistant's English name is used.
+  function repoRow(m) {
+    const g = state && state.github;
+    if (!g) return '';
+    if (m.repo === undefined) m.repo = g.repoDefault !== false;
+    return '<label class="seed-repo"><input type="checkbox" data-repo="' + esc(m.id) + '"' + (m.repo ? ' checked' : '') + '>'
+      + '<span>在 GitHub 上建个私有仓库放代码</span><em>' + esc(g.login + '/' + (m.seed.repo || '…')) + '</em></label>';
+  }
+  $('chat').addEventListener('change', event => {
+    const box = event.target.closest('input[data-repo]');
+    const m = box && chat.find(x => x.id === box.dataset.repo);
+    if (m) { m.repo = box.checked; saveChat(); }
+  });
 
   async function askAssistant(text, project = null) {
     if (thinking) return;
@@ -456,9 +470,11 @@
       const m = chat.find(x => x.id === b.dataset.found);
       if (!m || !m.seed || b.disabled) return;
       b.disabled = true;
-      api('assistant-found', { seed: m.seed }).then(res => {
+      const repo = state && state.github && m.repo !== false ? (m.seed.repo || '') : null;
+      api('assistant-found', { seed: m.seed, repo }).then(res => {
         m.founded = true;
-        chat.push({ role: 'ai', id: 'a' + Date.now().toString(36), text: '建好了：「' + res.name + '」。接下来在项目里规划怎么做。', links: [], choices: [] });
+        const where = res.github ? '代码放在 GitHub 的 ' + res.github.repo + '（私有），做好的改动会开成合并请求等你点「合并」。' : res.githubError || '';
+        chat.push({ role: 'ai', id: 'a' + Date.now().toString(36), text: '建好了：「' + res.name + '」。' + where + '接下来在项目里规划怎么做。', links: [], choices: [] });
         saveChat();
         drawChat();
         enterProject(res.project);
@@ -828,7 +844,24 @@
       if (m.state === 'accepting') html += acceptCard(m);
       else if (m.state === 'failed') html += card('「' + m.name + '」遇到了问题', m.reason, [['retry:' + m.index, '再试一次', '也可以在下面补一句提示', true]], false, 'card-m' + m.index);
     }
-    if (work.finished) {
+    const g = work.github;
+    if (work.finished && g) {   // a project on GitHub: the change goes up as a pull request by itself; 合并 can be pressed here
+      const pr = g.pr;
+      const see = pr && pr.url ? ' <a class="ghlink" href="' + esc(pr.url) + '" target="_blank" rel="noopener">在 GitHub 上看改动</a>' : '';
+      html += '<div class="ai"><p>' + work.modules.length + ' 个模块全部做完了。</p></div>';
+      if (g.delivering) html += '<div class="event">正在放到 GitHub 上……</div>';
+      else if (pr && pr.state === 'open' && work.applied) {
+        html += allow ? card('GitHub 上开好了合并请求 #' + pr.number, pr.count + ' 个文件改动，看一眼没问题就合并。', [['merge', '合并', '合并进「' + g.branch + '」，电脑上的项目文件夹也会跟着更新', true]])
+          : '<div class="event">合并请在电脑上确认</div>';
+        if (see) html += '<div class="ai"><p class="muted">' + see + '</p></div>';
+      } else if (pr && pr.state === 'merged' && work.applied) {
+        html += '<div class="ai"><p>已合并进 GitHub 上的「' + esc(g.branch) + '」。</p><p class="muted">' + (pr.synced ? '电脑上的项目文件夹也更新好了。' : '电脑上的项目文件夹没能自动更新，回到电脑上看一眼。') + see + '</p></div>';
+      } else if (work.applied) {
+        html += '<div class="ai"><p class="muted">这次没有需要放到 GitHub 上的改动。</p></div>';
+      } else {
+        html += '<div class="ai"><p class="muted">' + (pr && pr.error ? '放到 GitHub 上没有成功：' + esc(pr.error) + '。' : '还没放到 GitHub 上。') + '请在电脑上点「再提交一次」。</p></div>';
+      }
+    } else if (work.finished) {
       html += '<div class="ai"><p>' + work.modules.length + ' 个模块全部做完了。</p><p class="muted">'
         + (work.applied ? '已经放进项目文件夹。' : '放进项目文件夹这一步，请在电脑上确认。') + '</p></div>';
     } else if (work.live || isLive(open)) {
@@ -1177,6 +1210,16 @@
     if (d.act === 'stop') {
       const answer = await confirmSheet({ title: '停下这条需求？', words: '正在进行的这一步做完就停，不会留下做了一半的东西。之后可以接着做。', yes: '停下' });
       if (answer.ok) act(() => api('stop', { request: open }), '会在这一步做完后停下');
+      return;
+    }
+    if (d.act === 'merge') {
+      const g = detail && detail.work && detail.work.github;
+      const pr = g && g.pr;
+      const words = { A: '新增', M: '修改', D: '删除' };
+      const answer = await confirmSheet({ title: '合并进 GitHub 上的「' + (g ? g.branch : 'main') + '」？',
+        words: (pr ? pr.files.slice(0, 8).map(f => words[f.status] + ' ' + f.path).join('\n') + (pr.count > 8 ? '\n……' : '') + '\n\n' : '')
+          + '合并后电脑上的项目文件夹会跟着更新；GitHub 上每一版都留着，以后想退回也可以。', yes: '合并' });
+      if (answer.ok) act(() => api('merge', { request: open }), '合并好了');
       return;
     }
     if (d.act === 'start-outline') return startFlow('outline');

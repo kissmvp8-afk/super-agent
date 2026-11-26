@@ -66,6 +66,9 @@ jobs:
       - name: Window test (Linux)
         if: runner.os == 'Linux'
         run: xvfb-run -a node test/e2e.js
+      - name: GitHub window test (Linux; a fake gh, nothing goes online)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a node test/github-e2e.js
       - name: Window test (macOS)
         if: runner.os == 'macOS'
         run: node test/e2e.js

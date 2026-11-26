@@ -17,7 +17,8 @@ function fakeApp() {
   const log = [];
   const requests = [
     { id: 'r1', text: '做一个记账小工具，能记每天花了多少钱，月底看图表', outline: { versions: 2, approved: false }, work: null },
-    { id: 'r0', text: '把首页的按钮改成圆角', outline: { versions: 1, approved: true }, work: { done: 2, total: 2, finished: true, applied: true } },
+    { id: 'r0', text: '把首页的按钮改成圆角', outline: { versions: 1, approved: true }, work: { done: 2, total: 2, finished: true, applied: true },
+      pr: { state: 'open', number: 4 } },   // a project on GitHub: its pull request waits for 合并
   ];
   const outline = {
     goal: '一个手机上也能用的小账本：随手记一笔，月底自动出图表。',
@@ -77,7 +78,13 @@ function fakeApp() {
       requests[0].work = { done: 1, total: 3, finished: false, applied: false };
       return { approved: true };
     },
-    workState: async id => (id === 'r1' && work ? { ...work, live: work.live } : null),
+    workState: async id => (id === 'r0' ? { goal: '圆角按钮', finished: true, applied: true, grant: { active: false },
+      modules: [{ index: 0, name: '按钮样式', state: 'done', plain: '已完成', criteria: [] }, { index: 1, name: '首页', state: 'done', plain: '已完成', criteria: [] }],
+      github: { link: { owner: 'mvp', repo: 'ledger', branch: 'main', url: 'https://github.com/mvp/ledger' }, delivering: false,
+        pr: { state: requests.find(r => r.id === 'r0').pr.state, number: 4, url: 'https://github.com/mvp/ledger/pull/4', synced: true,
+          files: [{ status: 'M', path: 'src/button.css' }, { status: 'M', path: 'index.html' }] } } }
+      : id === 'r1' && work ? { ...work, live: work.live } : null),
+    mergePr: async id => { log.push(['merge', id]); requests.find(r => r.id === id).pr = { state: 'merged', number: 4 }; return { merged: true, synced: true }; },
     startWork: async () => ({ started: true }),
     stopWork: async id => { log.push(['stop', id]); work.live = false; return { stopped: true }; },
     decide: async (id, module, criterion, passed, reason) => {
@@ -173,7 +180,8 @@ async function main() {
         // the assistant: a question about everything is answered at once, each thing with the way to it
         await page.fill('#ask', '有什么要我看的？');
         await page.click('#send');
-        await page.locator('#chat .golink', { hasText: '记账小工具' }).waitFor();
+        await page.locator('#chat .golink', { hasText: '记账小工具' }).first().waitFor();
+        await page.locator('#chat .golink', { hasText: 'GitHub 上的改动等你合并' }).waitFor();   // a pull request to merge waits too
         assert.match(await page.locator('#chat .ai').last().textContent(), /2 个项目.*件事等你看一眼/);
         // a word naming a project goes to that project's coordinator
         await page.fill('#ask', '番茄钟怎么样了？');
@@ -362,6 +370,19 @@ async function main() {
         await page.click('#back');
         await page.waitForFunction(() => !document.querySelector('#detail').classList.contains('open'));
         assert.ok(await page.locator('#home:not([hidden])').count(), 'back from it lands on the project, not the overview');
+        // a project on GitHub: the finished request's pull request waits for 合并, which the phone can do after its own confirm
+        await receipt('把首页的按钮改成圆角').click();
+        await page.locator('#detail.open').waitFor();
+        await page.locator('.dcard .q', { hasText: 'GitHub 上开好了合并请求 #4' }).waitFor();
+        await snap('10-github-merge');
+        await page.locator('.opt', { hasText: '合并' }).click();
+        await page.locator('#confirm:not([hidden])').waitFor();
+        assert.match(await page.locator('#confirm-words').textContent(), /修改 src\/button\.css/);
+        await page.click('#confirm-yes');
+        await page.locator('.ai p', { hasText: '已合并进 GitHub 上的「main」' }).waitFor();
+        assert.deepEqual(app.log.at(-1), ['merge', 'r0']);
+        await page.click('#back');
+        await page.waitForFunction(() => !document.querySelector('#detail').classList.contains('open'));
         await link.stop();
         await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
         await page.locator('#link.off').waitFor();
