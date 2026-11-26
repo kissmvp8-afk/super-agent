@@ -47,6 +47,7 @@ const contextRules = require('./context-rules');
 const riskClassifier = require('./risk-classifier');
 const { Notifier } = require('./notify');
 const floorActions = require('./floor-actions');
+const neighborhoodGuild = require('./neighborhood-guild');
 const { execFile } = require('node:child_process');
 
 if (process.env.SUPER_AGENT_USER_DATA) app.setPath('userData', process.env.SUPER_AGENT_USER_DATA);   // tests and portable use
@@ -2916,7 +2917,15 @@ app.whenReady().then(() => {
       const pathRules = contextRules.matchPathRules(contextRules.readPathRules(folder), targetPaths);
       const projectBrief = projectStore ? projectStore.workerBrief(folder, query) : '';
       const gotchas = memory ? memory.listGotchas(folder).slice(0, 4).map(g => g.text) : [];
-      return contextRules.composeLayeredContext({ repoFacts, matchedRules: pathRules, projectBrief, gotchas });
+      const base = contextRules.composeLayeredContext({ repoFacts, matchedRules: pathRules, projectBrief, gotchas });
+      const guild = neighborhoodGuild.collectGuildContext({
+        currentFolder: folder,
+        query,
+        projects: settings ? settings.projects : [],
+        memory,
+        localLibrary,
+      });
+      return base + guild;
     },
     maxParallelFor: folder => (projectStore ? projectStore.get(folder).pacing.maxParallel : null),
     onModuleVerified: async ({ request, folder, module: idx }) => {

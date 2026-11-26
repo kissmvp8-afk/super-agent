@@ -57,13 +57,16 @@
   --shadow-1: 0 1px 2px rgba(60, 45, 30, .04), 0 2px 6px rgba(60, 45, 30, .03);
   --shadow-2: 0 4px 14px rgba(60, 45, 30, .07), 0 1px 3px rgba(60, 45, 30, .04);
   --shadow-3: 0 18px 44px rgba(50, 38, 25, .14), 0 3px 10px rgba(50, 38, 25, .05);
+  --rim: inset 0 1px 0 var(--glass-line);
+  --glow-focus: 0 8px 26px -8px color-mix(in srgb, var(--accent) 22%, transparent);
   --blur: saturate(120%) blur(14px);
 
-  /* type: one clean sans; weight and size carry the hierarchy */
+  /* type: warm Songti/editorial serif for display titles (matching mobile), crisp sans for body & UI controls */
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
     "Noto Sans CJK SC", "Segoe UI", sans-serif;
+  --font-serif: "Songti SC", "STSong", "Noto Serif CJK SC", "Source Han Serif SC", "New York", "Iowan Old Style", Georgia, serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  --serif: var(--font-sans);
+  --serif: var(--font-serif);
   --fs-xs: 12px; --fs-s: 13px; --fs-m: 15px; --fs-l: 17px; --fs-xl: 22px; --fs-hero: 34px;
 
   /* space */
@@ -129,5 +132,7 @@
     --shadow-1: 0 1px 2px rgba(0, 0, 0, .25);
     --shadow-2: 0 6px 18px rgba(0, 0, 0, .28);
     --shadow-3: 0 20px 54px rgba(0, 0, 0, .45);
+    --rim: inset 0 1px 0 rgba(255, 245, 230, .06);
+    --glow-focus: 0 10px 30px -8px color-mix(in srgb, var(--accent) 26%, transparent);
   }
 }

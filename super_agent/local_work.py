@@ -331,12 +331,14 @@ STAGNANT_HINT = ('注意：上一轮和再上一轮遇到了几乎相同的问�
 
 
 def write_prompt(request_text, outline, idx, problems, done=None, inbox=(), rescue=False, tweak=None, contracts=(), stagnant=False,
-                 agreements=(), live=False):
+                 agreements=(), live=False, rescue_brief=None):
     parts = [step_templates.words('build', 'write', 'intro') + '当前文件夹是这个项目的工作副本（不是用户原来的文件夹），只在当前文件夹里改文件。']
     if tweak:
         parts.append(TWEAK_HINT)
     if rescue:
         parts.append(RESCUE_HINT)
+    if rescue_brief:
+        parts.append(rescue_brief)
     if stagnant and not rescue:
         parts.append(STAGNANT_HINT)
     parts += _context(request_text, outline, idx, done)
@@ -956,9 +958,10 @@ class WorkLedger:
                 inbox = self._inbox(request_id, outline, module['idx'], number)
                 problems = json.loads(module['problems'])
                 stagnant = bool(problems and module['last_problem_sig'] and self._problem_sig(problems) == module['last_problem_sig'])
+                rescue_brief = self._rescue_brief(request_id, outline, module['idx']) if (module['rescues'] > 0 or module['failovers'] > 0) else None
                 prompt = write_prompt(request_text, outline, module['idx'], problems, done=done, inbox=inbox,
                                       rescue=module['rescues'] > 0, tweak=module['tweak'], contracts=contracts, stagnant=stagnant,
-                                      agreements=agreements, live=True)
+                                      agreements=agreements, live=True, rescue_brief=rescue_brief)
                 live = {'dir': BOARD_DIR, 'board': board_text(outline, module['idx'], contracts, agreements, self._recent(request_id, outline)),
                         'inbox': inbox_text(inbox)}
             elif chosen is None:
@@ -1349,6 +1352,56 @@ class WorkLedger:
         pending = self.db.execute("SELECT count(*) FROM work_checks WHERE request_id=? AND idx=? AND result='pending'", (request_id, idx)).fetchone()[0]
         self._module(request_id, idx, now, state='accepting' if pending else 'done', failures=0, problems=[], phase=0,
                      **({} if pending else {'tweak': None, 'question': None, 'last_problem_sig': None}))
+
+    def _rescue_brief(self, request_id, outline, idx):
+        """Structured diagnostic handoff (前任踩坑病历单) built solely from prior steps & failed criteria so a rescuing AI
+        avoids repeating dead ends."""
+        steps = self.db.execute(
+            'SELECT round, kind, provider, outcome, summary, files FROM work_steps '
+            "WHERE request_id=? AND idx=? AND finished_at IS NOT NULL AND role_id IS NULL ORDER BY step_no DESC LIMIT 10",
+            (request_id, idx),
+        ).fetchall()
+        if not steps:
+            return None
+        attempts, review_hits = [], []
+        for s in reversed(steps):
+            text = (s['summary'] or '').strip().splitlines()[0][:100] if s['summary'] else ''
+            if s['kind'] == 'write' and (text or s['files']):
+                touched = []
+                if s['files']:
+                    try:
+                        touched = [str(f) for f in json.loads(s['files'])][:4]
+                    except Exception:
+                        touched = []
+                file_note = ('（改动：%s）' % '、'.join(touched)) if touched else ''
+                attempts.append('- 第 %d 轮（%s）：%s%s' % (s['round'], s['provider'], text or s['outcome'], file_note))
+            elif s['kind'] == 'review' and s['outcome'] == 'changes' and text:
+                review_hits.append('- 第 %d 轮复核（%s）：%s' % (s['round'], s['provider'], text))
+        failed_checks = self.db.execute(
+            "SELECT criterion, evidence, reason FROM work_checks WHERE request_id=? AND idx=? AND result='fail' ORDER BY criterion",
+            (request_id, idx),
+        ).fetchall()
+        criteria = outline['modules'][idx]['criteria']
+        stuck_lines = []
+        for c in failed_checks:
+            ci = c['criterion']
+            label = criteria[ci]['text'][:70] if 0 <= ci < len(criteria) else ('标准 %d' % (ci + 1))
+            why = (c['reason'] or c['evidence'] or '').strip().splitlines()[0][:90]
+            stuck_lines.append('- 第 %d 条「%s」：%s' % (ci + 1, label, why or '未通过'))
+        if not attempts and not stuck_lines and not review_hits:
+            return None
+        lines = ['【前任踩坑病历单（交接诊断，请勿重走以下死胡同）】']
+        if attempts:
+            lines.append('前任已尝试过的改法：')
+            lines.extend(attempts[-3:])
+        if stuck_lines:
+            lines.append('至今仍未通过的核心验收标准：')
+            lines.extend(stuck_lines[:5])
+        elif review_hits:
+            lines.append('最近被退回的原因：')
+            lines.extend(review_hits[-2:])
+        lines.append('换道要求：请明确放弃前任已验证无效的路径，改用另一种实现思路，并在汇报 summary 里写明「前任卡在哪 → 我换了什么路子」。')
+        return '\n'.join(lines)
 
     def _rescuers(self, request_id, modules, helpers, now):
         """A module that needs rescuing and has nobody yet gets the first helper that is not its writer (and, if possible, not its

@@ -57,6 +57,13 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
     goal: patch && patch.goal !== undefined ? String(patch.goal) : undefined }),
   moveToFloor: (request, floor) => ipcRenderer.invoke('floors:move', String(request), String(floor)),
   floorRoom: id => ipcRenderer.invoke('floors:room', id ? String(id) : null),
+  dismissFloorRelay: id => ipcRenderer.invoke('floors:dismiss-relay', String(id)),
+  reopenFloor: (targetFloor, opts) => ipcRenderer.invoke('floors:reopen', String(targetFloor), opts && typeof opts === 'object' ? {
+    fromFloor: typeof opts.fromFloor === 'string' ? opts.fromFloor : null,
+    note: String(opts.note || ''),
+    large: opts.large === true,
+  } : {}),
+  resolveFloorReopen: (targetFloor, approve) => ipcRenderer.invoke('floors:resolve-reopen', String(targetFloor), approve === true),
   researchView: request => ipcRenderer.invoke('research:view', String(request)),
   researchConfirm: (request, patch) => ipcRenderer.invoke('research:confirm', String(request), JSON.parse(JSON.stringify(patch || {}))),
   researchStart: request => ipcRenderer.invoke('research:start', String(request)),

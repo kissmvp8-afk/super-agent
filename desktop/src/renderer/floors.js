@@ -10,7 +10,8 @@
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
   const STATE = { shell: '毛坯', active: '在做', done: '做完了' };
 
-  function mount(host, { onSelect = () => {}, onAdd = async () => {}, onRemove = async () => {} }) {
+  function mount(host, { onSelect = () => {}, onAdd = async () => {}, onRemove = async () => {},
+    onUseRelay = async () => {}, onDismissRelay = async () => {}, onResolveReopen = async () => {} }) {
     let data = { floors: [], templates: {}, selected: null };
     let adding = false, pick = 'research', error = '';
     const root = el('section', 'fl');
@@ -18,6 +19,8 @@
     host.append(root);
 
     function floorWords(f) {
+      if (f.pendingReopen) return '下楼补单等你确认：' + f.pendingReopen.note;
+      if (f.relayDraft && !f.requests.length) return '已从「' + f.relayDraft.fromFloorName + '」接棒，点下面即可直接开干';
       if (f.template === 'research' && f.research) {
         const items = Object.values(f.research).filter(Boolean);
         const ask = items.find(x => x.ask);
@@ -100,7 +103,40 @@
       const lobby = el('div', 'fl-lobby');
       lobby.append(el('span', '', '大堂 · 专家室和门卫全楼共用'));
       building.append(lobby);
-      root.replaceChildren(building, ...(adding ? [addForm()] : []));
+
+      const banners = [];
+      for (const f of floors) {
+        if (f.pendingReopen) {
+          const banner = el('div', 'fl-banner');
+          const txt = el('div', 'fl-banner-text');
+          txt.append(el('b', '', '电梯补单 · ' + f.level + 'F ' + f.name), document.createTextNode(f.pendingReopen.reason + '（' + f.pendingReopen.note + '）'));
+          const acts = el('div', 'fl-banner-actions');
+          const ok = el('button', 'primary small', '批准重开这一层');
+          ok.type = 'button';
+          ok.addEventListener('click', () => onResolveReopen(f.id, true));
+          const no = el('button', 'link', '暂不重开');
+          no.type = 'button';
+          no.addEventListener('click', () => onResolveReopen(f.id, false));
+          acts.append(ok, no);
+          banner.append(txt, acts);
+          banners.push(banner);
+        } else if (f.relayDraft && !f.requests.length) {
+          const banner = el('div', 'fl-banner');
+          const txt = el('div', 'fl-banner-text');
+          txt.append(el('b', '', f.level + 'F ' + f.name + '已自动破壳'), document.createTextNode('已衔接「' + f.relayDraft.fromFloorName + '」交接结论，可直接发起首条任务'));
+          const acts = el('div', 'fl-banner-actions');
+          const go = el('button', 'primary small', '一键接力开工');
+          go.type = 'button';
+          go.addEventListener('click', () => onUseRelay(f));
+          const skip = el('button', 'link', '先收起');
+          skip.type = 'button';
+          skip.addEventListener('click', () => onDismissRelay(f.id));
+          acts.append(go, skip);
+          banner.append(txt, acts);
+          banners.push(banner);
+        }
+      }
+      root.replaceChildren(building, ...banners, ...(adding ? [addForm()] : []));
     }
 
     render();

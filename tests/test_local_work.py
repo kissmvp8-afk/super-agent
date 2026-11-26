@@ -1142,3 +1142,27 @@ class AgreementTests(unittest.TestCase):
         for bad in ([{**EXPORTS[0], 'file': '../x'}], [{**EXPORTS[0], 'kind': 'weird'}], [EXPORTS[0]] * 41, 'x'):
             with self.assertRaises(WorkError):
                 self.ledger.finish('p', page['step'], 'ok', output=written(), commit=COMMIT, exports=bad, now=T0 + 2)
+
+    def test_rescue_prompt_includes_diagnostic_handoff_brief(self):
+        # Fail MAX_ROUNDS rounds on module 0 so it enters rescue, then verify the rescuer receives the structured brief.
+        for r in range(local_work.MAX_ROUNDS):
+            w = self.next(T0 + r * 10 + 1)
+            self.assertEqual((w['action'], w['module']), ('write', 0))
+            self.ledger.finish('p', w['step'], 'ok', commit=COMMIT, files=['modules/page/view.js'],
+                               output=written(summary='第 %d 次尝试修按钮对齐' % (r + 1)), now=T0 + r * 10 + 2)
+            # finish module 1 write if scheduled before module 0 review
+            rev = self.next(T0 + r * 10 + 3)
+            while rev['module'] != 0:
+                self.ledger.finish('p', rev['step'], 'ok', commit=COMMIT, output=written(), now=T0 + r * 10 + 3)
+                rev = self.next(T0 + r * 10 + 3)
+            self.assertEqual((rev['action'], rev['module']), ('review', 0))
+            self.ledger.finish('p', rev['step'], 'ok', output=review('changes', ['按钮点击没反应']), now=T0 + r * 10 + 4)
+        rescuer = self.ledger.next('p', '做个工具', helpers=[{'provider': 'gemini', 'model': 'gemini-pro'}], now=T0 + 100)
+        while rescuer['module'] != 0:
+            self.ledger.finish('p', rescuer['step'], 'ok', commit=COMMIT, output=written() if rescuer['action'] == 'write' else review('ok', []), now=T0 + 101)
+            rescuer = self.ledger.next('p', '做个工具', helpers=[{'provider': 'gemini', 'model': 'gemini-pro'}], now=T0 + 102)
+        self.assertEqual((rescuer['action'], rescuer['module'], rescuer['provider']), ('write', 0, 'gemini'))
+        self.assertIn('前任踩坑病历单', rescuer['prompt'])
+        self.assertIn('modules/page/view.js', rescuer['prompt'])
+        self.assertIn('换道要求', rescuer['prompt'])
+

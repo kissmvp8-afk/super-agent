@@ -135,6 +135,7 @@ class FloorStore {
     for (const other of p.floors) other.requests = other.requests.filter(r => r !== String(requestId));
     f.requests.push(String(requestId));
     if (f.state === 'shell') f.state = 'active';
+    if (f.relayDraft) f.relayDraft = null;
     this.save();
   }
 
@@ -152,7 +153,8 @@ class FloorStore {
     return f;
   }
 
-  // The floor is done: its handoff package goes up the stairs (into the reading room); the next shell floor becomes active.
+  // The floor is done: its handoff package goes up the stairs (into the reading room); the next shell floor becomes active
+  // and receives a Just-in-Time relay draft combining its goal with the downstairs handoff (楼梯口自动破壳).
   // pkg: the template's package (an object) or null; text: a short plain text of it for the planning of the floors above.
   finish(folder, id, pkg = null, text = '') {
     const p = this._project(folder);
@@ -163,10 +165,87 @@ class FloorStore {
     f.package = pkg ? JSON.parse(JSON.stringify(pkg)) : null;
     f.handoff = clean(String(text || '').slice(0, LIMITS.handoff), LIMITS.handoff, '这一层的结论', { allowEmpty: true });
     f.doneAt = Date.now();
+    f.pendingReopen = null;
     const next = p.floors.slice(p.floors.indexOf(f) + 1).find(x => x.state === 'shell');
-    if (next && !p.floors.some(x => x.state === 'active')) next.state = 'active';
+    if (next && !p.floors.some(x => x.state === 'active')) {
+      next.state = 'active';
+      if (!next.requests.length && (next.goal || f.handoff)) {
+        next.relayDraft = {
+          fromFloorId: f.id,
+          fromFloorName: f.name,
+          summary: f.handoff.slice(0, 240),
+          prompt: [
+            next.goal || ('基于「' + f.name + '」的成果继续推进「' + next.name + '」'),
+            f.handoff ? '参考下层「' + f.name + '」交接结论：' + f.handoff.slice(0, 600) : '',
+          ].filter(Boolean).join('\n'),
+          createdAt: Date.now(),
+        };
+      }
+    }
     this.save();
     return next ? next.id : null;
+  }
+
+  dismissRelay(folder, id) {
+    const f = this.floor(folder, id);
+    if (f.relayDraft) { f.relayDraft = null; this.save(); }
+    return f;
+  }
+
+  // Downstairs Escalation (跨层电梯补单): an upper floor asks a finished lower floor for a targeted supplement.
+  // Small, free supplements auto-reopen at most MAX_AUTO_REOPENS (2) times; anything paid, large, or beyond the cap
+  // parks as a pending approval ticket so the human confirms with one click.
+  requestReopen(folder, targetId, { fromFloorId = null, note, paid = false, large = false } = {}) {
+    const p = this._project(folder);
+    const target = this.floor(folder, targetId);
+    if (target.state !== 'done') throw new FloorError('这一层还在进行中，可以直接继续补充');
+    const cleanNote = clean(note, 400, '补充说明');
+    let fromFloorName = '上层';
+    if (fromFloorId) {
+      const from = p.floors.find(x => x.id === fromFloorId);
+      if (from) {
+        if (p.floors.indexOf(from) <= p.floors.indexOf(target)) throw new FloorError('只能由上层向下层派单补充');
+        fromFloorName = from.name;
+      }
+    }
+    const reopens = Number(target.reopens) || 0;
+    const ticket = {
+      id: 're-' + crypto.randomBytes(5).toString('hex'),
+      fromFloorId: fromFloorId || null,
+      fromFloorName,
+      note: cleanNote,
+      at: Date.now(),
+    };
+    if (!paid && !large && reopens < MAX_AUTO_REOPENS) {
+      target.state = 'active';
+      target.reopens = reopens + 1;
+      target.pendingReopen = null;
+      target.followups = [...(Array.isArray(target.followups) ? target.followups : []), { ...ticket, auto: true }].slice(-10);
+      this.save();
+      return { reopened: true, needsApproval: false, floor: target.id, reopens: target.reopens, followup: ticket };
+    }
+    const reason = paid ? '下层涉及付费训练机，需要你单独确认'
+      : large ? '这次下楼补单改动较大，需要你确认'
+      : '这一层已自动补充过 ' + MAX_AUTO_REOPENS + ' 次，再次重开需你确认';
+    target.pendingReopen = { ...ticket, reason, paid: Boolean(paid), large: Boolean(large) };
+    this.save();
+    return { reopened: false, needsApproval: true, floor: target.id, ticket: target.pendingReopen };
+  }
+
+  resolveReopen(folder, targetId, approve = true) {
+    const target = this.floor(folder, targetId);
+    const ticket = target.pendingReopen;
+    if (!ticket) throw new FloorError('这一层没有待确认的重开请求');
+    target.pendingReopen = null;
+    if (approve) {
+      target.state = 'active';
+      target.reopens = (Number(target.reopens) || 0) + 1;
+      target.followups = [...(Array.isArray(target.followups) ? target.followups : []), { ...ticket, auto: false }].slice(-10);
+      this.save();
+      return { reopened: true, floor: target.id, followup: ticket };
+    }
+    this.save();
+    return { reopened: false, floor: target.id };
   }
 
   // What the floors below this one handed up, for its planning: plain text, the nearest floor last.
@@ -205,4 +284,6 @@ class FloorStore {
   }
 }
 
-module.exports = { FloorStore, FloorError, TEMPLATES, STATES, MAX_FLOORS };
+const MAX_AUTO_REOPENS = 2;
+
+module.exports = { FloorStore, FloorError, TEMPLATES, STATES, MAX_FLOORS, MAX_AUTO_REOPENS };

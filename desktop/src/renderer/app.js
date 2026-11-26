@@ -856,6 +856,22 @@
         onSelect: id => { selectedFloor = id; renderFloors(); messagesSig = null; if (lastItems) renderMessages(floorItems(lastItems)); },
         onAdd: async items => { await api.addFloors(items); await loadFloors(); },
         onRemove: async id => { try { await api.removeFloor(id); } catch (error) { ui.error.textContent = plainError(error); } await loadFloors(); },
+        onUseRelay: async f => {
+          if (!f || !f.relayDraft || !f.relayDraft.prompt) return;
+          try {
+            selectedFloor = f.id;
+            await api.submitRequest(f.relayDraft.prompt, null, f.id);
+            await Promise.all([loadFloors(), refresh()]);
+          } catch (error) { ui.error.textContent = plainError(error); }
+        },
+        onDismissRelay: async id => {
+          try { if (api.dismissFloorRelay) await api.dismissFloorRelay(id); await loadFloors(); }
+          catch (error) { ui.error.textContent = plainError(error); }
+        },
+        onResolveReopen: async (id, approve) => {
+          try { if (api.resolveFloorReopen) await api.resolveFloorReopen(id, approve); await loadFloors(); }
+          catch (error) { ui.error.textContent = plainError(error); }
+        },
       });
       floorNote = el('div', 'fl-note');
       floorNote.hidden = true;
