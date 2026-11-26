@@ -200,23 +200,34 @@ function shouldNotify({ eventKind, notifyMode = 'action_only', windowFocused = f
 
 // Decoupled Coordinator model selection: defaults to a fast / quota-saving model (e.g. Sonnet / Flash)
 // while workers continue using their own module-dispatched models.
-function pickCoordinatorJob(availableAgents, preference = null, plannerId = null) {
+// The project coordinator (总管) by default (the user, 2026-11-26): Gemini 4 Hydrogen at the High thinking level, through Antigravity.
+// It reads every message of the project, sorts it and answers briefly, so it should be quick, cheap and good at Chinese rather than
+// the strongest coder; it writes no code, so the "writer and checker differ" rule does not apply. Model id from `agy models`
+// (gemini-4-hydrogen-low / -medium / -high / -xhigh), as reported for agy 1.5.8 and 1.5.16; not yet checked on the user's Mac.
+const COORDINATOR_DEFAULT = Object.freeze({ provider: 'antigravity', model: 'gemini-4-hydrogen-high', label: 'Gemini 4 Hydrogen High' });
+
+// Who answers as the project coordinator: the AI the user set for this project; else Gemini Hydrogen (above); when Gemini is not
+// connected or its quota is nearly used up (held: provider ids), the planning AI, then the best planner connected. A job that
+// stands in for Gemini says why (switched), so the user can be told once.
+function pickCoordinatorJob(availableAgents, preference = null, plannerId = null, { held = [] } = {}) {
   if (!Array.isArray(availableAgents) || !availableAgents.length) return null;
   const pref = preference && typeof preference === 'object' ? preference : {};
   const byId = id => availableAgents.find(a => a.id === id) || null;
-  const chosenAgent = (pref.provider && byId(pref.provider))
-    || (plannerId && byId(plannerId))
-    || providers.RANKING.plan.map(byId).find(Boolean)
-    || availableAgents[0];
-
-  if (pref.model !== undefined && pref.model !== null && pref.model !== '') {
-    const valid = (chosenAgent.models || []).some(m => m.model === pref.model);
-    if (valid) return { provider: chosenAgent.id, model: pref.model, level: pref.level || 'fast' };
+  const chosen = pref.provider && byId(pref.provider);
+  if (chosen) {
+    if (pref.model !== undefined && pref.model !== null && pref.model !== '' && (chosen.models || []).some(m => m.model === pref.model)) {
+      return { provider: chosen.id, model: pref.model, level: pref.level || 'fast' };
+    }
+    const level = pref.level === 'hard' ? 'hard' : 'normal';
+    return { provider: chosen.id, model: providers.modelFor(chosen.id, level), level: pref.level || 'fast' };
   }
-
-  const level = pref.level === 'hard' ? 'hard' : 'normal';
-  const model = providers.modelFor(chosenAgent.id, level);
-  return { provider: chosenAgent.id, model, level: pref.level || 'fast' };
+  const gemini = byId(COORDINATOR_DEFAULT.provider);
+  if (gemini && !held.includes(gemini.id)) return { provider: gemini.id, model: COORDINATOR_DEFAULT.model, level: 'fast' };
+  const usable = id => byId(id) && !held.includes(id);
+  const stand = (plannerId && usable(plannerId) && byId(plannerId)) || providers.RANKING.plan.map(id => (usable(id) ? byId(id) : null)).find(Boolean)
+    || availableAgents.find(a => !held.includes(a.id)) || availableAgents[0];
+  return { provider: stand.id, model: providers.modelFor(stand.id, 'normal'), level: 'fast',
+    switched: gemini ? 'Gemini 的额度快用完了' : 'Gemini 还没连上' };
 }
 
 function coordinatorPrompt({ projectName, rollingContext, userMessage, proposeFirst }) {
@@ -384,6 +395,7 @@ module.exports = {
   buildOverview,
   shouldNotify,
   pickCoordinatorJob,
+  COORDINATOR_DEFAULT,
   coordinatorPrompt,
   parseCoordinatorOutput,
   statusQueryScope,

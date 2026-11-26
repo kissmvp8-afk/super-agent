@@ -465,7 +465,8 @@ function whoWords(job) {
   const p = providers.provider(job.provider);
   const preset = providers.MODELS[job.provider];
   const option = preset && preset.options.find(([value]) => value === job.model);
-  const label = option ? option[1].replace(/（.*）$/, '') : job.model;
+  const label = option ? option[1].replace(/（.*）$/, '')
+    : job.model === coordinator.COORDINATOR_DEFAULT.model ? coordinator.COORDINATOR_DEFAULT.label : job.model;
   return p.name + '（' + modelInfo.describe(job.provider, job.model, { label, codex: job.provider === 'codex' ? codexDefaults() : null }) + '）';
 }
 
@@ -2047,7 +2048,7 @@ function registerActions() {
     const p = projectStore.get(folder);
     const { overview } = await projectOverview(folder);
     const avail = agents();
-    const coordinatorJob = coordinator.pickCoordinatorJob(avail, p.coordinatorModel, settings.roles.plan);
+    const coordinatorJob = coordinator.pickCoordinatorJob(avail, p.coordinatorModel, settings.roles.plan, { held: throttledProviders() });
     return {
       folder,
       name: path.basename(folder) || folder,
@@ -2109,6 +2110,7 @@ function registerActions() {
   });
 
   // One turn of the one input box, for the computer and for the phone alike (the phone may be looking at another project folder).
+  const standInTold = new Map();   // project folder -> why someone stands in for Gemini as the coordinator, once said
   async function coordinatorTurn(project, text, images) {
     const cleanText = typeof text === 'string' ? text.trim() : '';
     if (!cleanText) throw new Error('请先写下你想做什么');
@@ -2153,7 +2155,14 @@ function registerActions() {
     if (!overview) throw new Error('暂时读不到这个项目的任务记录，请稍后重试');
     const pState = projectStore.get(project.folder);
     const avail = agents();
-    const job = coordinator.statusQueryScope(cleanText) === 'project' ? null : coordinator.pickCoordinatorJob(avail, pState.coordinatorModel, settings.roles.plan);
+    const job = coordinator.statusQueryScope(cleanText) === 'project' ? null
+      : coordinator.pickCoordinatorJob(avail, pState.coordinatorModel, settings.roles.plan, { held: throttledProviders() });
+    // Standing in for Gemini (not connected, or its quota nearly used up): said once per project and reason while the app runs.
+    if (job && job.switched && standInTold.get(project.folder) !== job.switched) {
+      standInTold.set(project.folder, job.switched);
+      projectStore.appendMessage(project.folder, { role: 'coordinator', kind: 'note',
+        text: job.switched + '，这次先由 ' + (providers.PROVIDERS.find(x => x.id === job.provider) || { name: job.provider }).name + ' 担任总管。' });
+    }
 
     let decision = null;
     if (job) {
