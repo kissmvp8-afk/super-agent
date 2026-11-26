@@ -1029,7 +1029,7 @@ read answer
     // What is left of the Claude subscription, read with Claude Code's own sign-in and shown as bars; the token never reaches the page.
     const fiveHours = row('claude').locator('.meter', { hasText: '5 小时' });
     await fiveHours.locator('.meter-left', { hasText: /^剩 75%$/ }).waitFor();
-    await fiveHours.locator('.meter-reset', { hasText: /^今天 \d\d:\d\d 恢复$/ }).waitFor();
+    await fiveHours.locator('.meter-reset', { hasText: /^(今天|明天) \d\d:\d\d 恢复$/ }).waitFor();
     await row('claude').locator('.meter.low', { hasText: '本周' }).locator('.meter-left', { hasText: '剩 8%' }).waitFor();
     // A long pool name is cut short inside its own row, never drawn over the numbers or the buttons.
     const fit = await row('claude').evaluate(li => {

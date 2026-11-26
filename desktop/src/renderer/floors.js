@@ -146,7 +146,7 @@
         building.append(row);
       }
       const lobby = el('div', 'fl-lobby');
-      lobby.append(el('span', '', '大堂 · 专家室和门卫全楼共用'));
+      lobby.append(el('span', '', '大堂 · 请来的专家和门卫全楼共用　'));
       const experts = el('button', 'link', '查看大堂专家'); experts.type = 'button'; experts.onclick = onExperts; lobby.append(experts);
       building.append(lobby);
 
