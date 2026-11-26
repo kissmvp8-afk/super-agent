@@ -699,7 +699,7 @@
   function drawOverview() {
     if (!overviewOpen) return;
     $('overview-title').textContent = open ? '这条需求的模块' : '概览';
-    if (!open) { paint($('overview-body'), drawRequestsOverview()); return; }
+    if (!open) { $('overview-office').hidden = true; paint($('overview-body'), drawRequestsOverview()); return; }
     const { outline, work } = detail;
     const live = isLive(open) || Boolean(work && work.live);
     let html = live ? '<button class="ostop" type="button" data-act="stop">停下这条需求</button>' : '';
@@ -724,6 +724,20 @@
     html += groupsHtml(groups);
     if (!groups.some(g => g[2].length)) html += '<p class="muted">大纲出来后，模块会列在这里。</p>';
     paint($('overview-body'), html);
+    drawOffice();
+  }
+
+  // The request's office building, the same as on the computer (renderer/building.js), scaled to the phone: a room for each module,
+  // the experts' room, the project assistant at the gate. A tap on a room zooms into it; there, 「打开这个模块」 opens its page.
+  let office = null;
+  function drawOffice() {
+    const box = $('overview-office');
+    const { outline, work } = detail;
+    const planning = !work && (!outline || outline.running);
+    if (!overviewOpen || !open || !window.Building || !(work && work.modules.length) && !planning) { box.hidden = true; return; }
+    box.hidden = false;
+    if (!office) office = window.Building.mount(box, { zoomable: true, onRoom: index => openModule(index) });
+    office.update(window.Building.model(work, { assistant: work && work.assistant, planning: planning ? { planner: null, critics: [] } : null }), { key: open });
   }
 
   function conversation(r) {

@@ -597,7 +597,7 @@ read answer
       };
     });
     await page.getByRole('button', { name: '大纲没问题，开工' }).click();
-    await page.locator('.tree-root').waitFor();
+    await page.locator('#office-slot .bd-room[data-index="0"]').waitFor();
     const startDetail = (await app.evaluate(() => globalThis.__details))[0];
     assert.match(startDetail, /模块 1 记一笔账（含删除）：Claude（Sonnet · 思考强度 中） 写，ChatGPT（Codex）（gpt-test-codex · 思考强度 很高）（按角色「账目核对员」） 检查；复用 记账表格/);
     assert.match(startDetail, /模块 2 按月看总数：Claude（Opus · 思考强度 高） 写/);
@@ -606,24 +606,27 @@ read answer
 
     // 7. The work: module by module (each module waits for the one before it: `after` in the outline), in the app's own work copy. Module 1's first check asks for a change; module 2 has a
     // "screenshot" criterion and module 3 a "person" one, so each waits for the user.
-    const branch = i => page.locator(`.branch[data-index="${i}"]`);
-    await page.locator('.tree-root', { hasText: '大纲 · 第 7 版' }).waitFor();
-    // While module 2 is written (the fake Claude waits for the test), the tree on the right shows it blinking yellow, with Claude as
-    // a bird at work on it and Codex, who checks it next, waiting beside it.
-    await page.locator('.branch.done[data-index="0"]').waitFor();
-    await page.locator('.side-right .branch.working[data-index="1"]').waitFor();
-    const flock = page.locator('.side-right .tree-row', { has: page.locator('.branch[data-index="1"]') }).locator('.birds');
-    await flock.locator('.bird.active[data-ai="claude"]', { hasText: 'Claude · 写代码' }).waitFor();
-    await flock.locator('.bird:not(.active)[data-ai="codex"]', { hasText: '检查' }).waitFor();
-    assert.equal(await page.locator('.side-right .bird').count(), 2, 'birds only on the module being worked on');
+    // The office building (building.js) took the place of the progress tree: a room per module, the experts' room, the gate.
+    const roomOf = i => page.locator(`#office-slot .bd-room[data-index="${i}"]`);
+    const branch = i => roomOf(i).locator('.bd-head');   // a click on a room opens its module below
+    assert.equal(await page.locator('#side-right, #right-toggle, #tree').count(), 0, 'no progress tree any more');
+    // While module 2 is written (the fake Claude waits for the test), its room's lamp is yellow and Claude types at its desk;
+    // Codex, who checks it next, sits beside it.
+    await page.locator('#office-slot .bd-room[data-index="0"][data-state="done"]').waitFor();
+    await page.locator('#office-slot .bd-room[data-index="1"][data-state="working"]').waitFor();
+    await roomOf(1).locator('.bd-fig.working', { hasText: 'Claude·写代码' }).waitFor();
+    await roomOf(1).locator('.bd-fig:not(.working)', { hasText: 'ChatGPT·检查' }).waitFor();
+    assert.equal(await page.locator('#office-slot .bd-fig.working').count(), 1, 'only the one at work types');
+    await page.locator('#office-slot .bd-experts .bd-fig', { hasText: '前端设计师' }).waitFor();   // the user's experts in their room
+    await page.locator('#office-slot .bd-lobby .bd-fig', { hasText: '门卫·项目助手' }).waitFor();
     assert.equal(await page.locator('.big-progress-bar .seg.working').count(), 1);
     await page.locator('#work-status .activity-box').waitFor();
     await page.locator('#work-elapsed').waitFor();
     await shot('7a-birds.png');
     fs.writeFileSync(path.join(work, 'go-2'), '');
     await page.getByText('模块 2「按月看总数」等你验收，请在下面验收。').waitFor();
-    assert.match(await branch(1).getAttribute('class'), /accepting/, 'waiting for you has its own colour');
-    assert.match(await branch(2).getAttribute('class'), /todo/);
+    assert.equal(await roomOf(1).getAttribute('data-state'), 'ask', 'waiting for you has its own colour');
+    assert.equal(await roomOf(2).getAttribute('data-state'), 'todo');
     assert.equal(await page.locator('#outline-bar').isVisible(), false);
     const detail = page.locator('#module-detail');
     await detail.getByText('模块 2：按月看总数').waitFor();   // the module waiting for the user is opened
@@ -632,7 +635,7 @@ read answer
     await shot('7-tree.png');
     if (motion) {
       const report = await motion.bench(page, [['still (birds at work)', null], ['open AI 助手', '#helpers-button'], ['close AI 助手', '#helpers-close'],
-        ['open 项目栏', '#left-toggle'], ['close 项目栏', '#left-close'], ['close 进度树', '#right-close'], ['open 进度树', '#right-toggle'],
+        ['open 项目栏', '#left-toggle'], ['close 项目栏', '#left-close'],
         ['to the conversation', '#outline-back'], ['back to the request', '#messages .message:last-child .plan button']]);
       for (const [name, css] of Object.entries(JSON.parse(process.env.SUPER_AGENT_E2E_VARIANTS || '{}'))) {   // the same steps with one change
         await page.evaluate(([name, css]) => { const s = document.createElement('style'); s.id = 'variant'; s.textContent = css; document.head.append(s); }, [name, css]);
@@ -648,13 +651,15 @@ read answer
     await branch(2).click();   // module 3 is not written yet: what it is planned to consist of
     await detail.getByText('计划的组成（还没写）').waitFor();
     await detail.getByText('exportMonth() 函数').waitFor();
-    // in the request's office the checker has a "!" over the head: a click opens the module it is waiting on
-    const waiting = page.locator('#work-team .office-room[data-step="review"] .office-fig.is-alert');
-    await waiting.click();
+    // the gatekeeper (the project assistant) has a "!" over the head: a click says what waits and takes you there
+    const gate = page.locator('#office-slot .bd-lobby .bd-fig', { has: page.locator('.bd-alert') });
+    await gate.click();
+    await page.locator('#office-slot .bd-info').getByText(/1 处等你：「按月看总数」等你验收/).waitFor();
+    await page.locator('#office-slot .bd-info').getByRole('button', { name: '去处理「按月看总数」' }).click();
     await detail.getByText('模块 2：按月看总数').waitFor();
-    assert.match(await branch(1).getAttribute('class'), /selected/);
-    await page.locator('#work-team .office-pop').getByText('已经在下面打开了模块 2').waitFor();
-    await waiting.click();   // closed again
+    assert.match(await roomOf(1).getAttribute('class'), /picked/);
+    await gate.click();   // closed again
+    await page.locator('#office-slot .bd-info').waitFor({ state: 'hidden' });
     await branch(0).click();   // module 1's progress: written, sent back once, written again, passed
     await detail.getByText('模块 1：记一笔账（含删除）').waitFor();
     await detail.getByText(/第 1 轮 · 检查（ChatGPT（Codex） · gpt-test-codex · 思考强度 很高）：发现问题，退回修改/).waitFor();
@@ -685,7 +690,7 @@ read answer
     await page.locator('#code-view').waitFor({ state: 'hidden' });   // it fades out first
     await branch(1).click();
     await detail.locator('li[data-criterion="2"]').getByRole('button', { name: '通过', exact: true }).click();
-    await page.locator('.branch.done[data-index="1"]').waitFor();
+    await page.locator('#office-slot .bd-room[data-index="1"][data-state="done"]').waitFor();
     await page.getByText('模块 3「导出 Excel」等你验收，请在下面验收。').waitFor();
     await detail.getByText('模块 3：导出 Excel').waitFor();   // opened by itself: it waits for the user
     await detail.getByText('更多细节').click();   // a module waiting for you shows only what to decide; the rest is folded
@@ -713,68 +718,64 @@ read answer
     await page.getByText('模块 3「导出 Excel」等你验收，请在下面验收。').waitFor();
     await detail.locator('li[data-criterion="1"]').getByRole('button', { name: '通过', exact: true }).click();
     await page.getByText('✓ 全部 3 个模块都验收通过了。').waitFor();
-    // The request's page: the office says who does what, the tree how far each module is. No table repeats either of them.
+    // The request's page: the office building says who does what and how far each module is. No table repeats it.
     const team = page.locator('#work-team');
-    const office = step => team.locator('.office-room[data-step="' + step + '"]');
-    assert.equal(await team.locator('.work-team-grid, .team-legend').count(), 0, 'no table beside the office');
-    const lit = () => page.locator('#tree .branch.lit').evaluateAll(rows => rows.map(r => r.dataset.index));
-    // a role the planning AI made for this request sits at a checking desk; a click says what it did and lights its modules
-    await office('review').locator('.office-fig', { hasText: '账目核对员' }).click();
-    const pop = team.locator('.office-pop');
-    await pop.getByText(/模块 1「记一笔账（含删除）」 检查通过/).waitFor();
-    await pop.getByText('这次在 模块 1 里做事，调用 3 次（进度树上已经亮起来）').waitFor();   // the third: module 2's message sent module 1 back once
+    const experts = page.locator('#office-slot .bd-experts');
+    const info = page.locator('#office-slot .bd-info');
+    assert.equal(await page.locator('.work-team-grid, .team-legend').count(), 0, 'no table beside the office');
+    const lit = () => page.locator('#office-slot .bd-room.lit').evaluateAll(rows => rows.map(r => r.dataset.index));
+    // a role the planning AI made for this request sits in the experts' room; a click says where it was used and lights those rooms
+    await experts.locator('.bd-fig', { hasText: '账目核对员' }).click();
+    const pop = info.locator('.office-pop');
+    await pop.getByText('这次在 模块 1 里用到它（房间亮起来了）').waitFor();
     assert.deepEqual(await lit(), ['0']);
     await pop.getByRole('button', { name: '留在团队' }).click();   // kept: now one of the user's roles
     await pop.getByText('这是规划 AI 为这次需求建的。').waitFor({ state: 'detached' });
     assert.ok((await page.evaluate(() => window.superAgent.state())).customRoles.some(r => r.name === '账目核对员'));
-    // the front-end designer works only in module 3: only that branch lights up; a second click closes it and the tree goes plain
-    await office('write').locator('.office-fig', { hasText: '前端设计师' }).click();
+    // the front-end designer works only in module 3: only that room lights up; a second click closes it and the rooms go plain
+    const designer = experts.locator('.bd-fig', { hasText: '前端设计师' });
+    await designer.click();
     await pop.getByText('负责：做页面：无障碍、配色统一').waitFor();
-    await pop.getByText(/这次在 模块 3 里做事/).waitFor();
+    await pop.getByText(/这次在 模块 3 里用到它/).waitFor();
     assert.deepEqual(await lit(), ['2']);
-    await office('write').locator('.office-fig', { hasText: '前端设计师' }).click();
-    await pop.waitFor({ state: 'detached' });
+    await designer.click();
+    await info.waitFor({ state: 'hidden' });
     assert.deepEqual(await lit(), []);
-    await office('write').locator('.office-fig', { hasText: '前端设计师' }).click();
-    await team.scrollIntoViewIfNeeded();
+    await designer.click();
+    await page.locator('#office-slot').scrollIntoViewIfNeeded();
     await shot('9a-work-team.png');
+    await designer.click();
     const talk = team.locator('.talk');
     await talk.getByText('2 条 · 经中台转交，对方下次开工时读到').waitFor();
     await talk.locator('.talk-item', { hasText: '金额统一按“分”存成整数' }).getByText('已读').waitFor();
     await talk.locator('.talk-item', { hasText: '按用途分组算总数' }).getByText('已读 · 「记一笔账（含删除）」本来已经做好，为这条消息又改了一轮').waitFor();
-    await page.locator('#tree .branch[data-index="0"] .talk-count').getByText('✉ 2').waitFor();
     await talk.scrollIntoViewIfNeeded();
     await shot('9d-messages.png');
-    // A message that arrives while the page is open flies over the progress tree as a paper plane, from the module that wrote it to
-    // the one that gets it; one already seen never flies again on a redraw.
-    const designer = office('write').locator('.office-fig', { hasText: '前端设计师' });
-    const replay = async (dir, scheme) => {   // the last message "arrives" again: forget it was seen, then redraw the tree
+    // A message that arrives while the page is open flies along the corridor as a paper plane, from the room that wrote it to the
+    // one that gets it; one already seen never flies again on a redraw.
+    const replay = async (dir, scheme) => {   // the last message "arrives" again: draw the building without it, then with it
       await page.emulateMedia({ colorScheme: scheme });
-      await page.evaluate(() => { const t = document.getElementById('tree'); t.dataset.seen = t.dataset.seen.replace(/,?\d+$/, ''); });
-      await designer.click();   // a click in the office redraws the tree
-      const flying = await page.locator('.message-plane').count();
+      await page.evaluate(() => {
+        const v = document.querySelector('#office-slot .office-host').buildingView, { key, model } = v.current();
+        v.update({ ...model, messages: model.messages.slice(0, -1) }, { key });
+        v.update(model, { key });
+      });
+      await page.locator('#office-slot .bd-plane').waitFor();
+      const flying = await page.locator('#office-slot .bd-plane').count();
       if (shots && dir) {
-        const box = await page.locator('#tree .tree-rows').boundingBox();
-        const clip = { x: Math.max(0, box.x - 90), y: Math.max(0, box.y - 20), width: box.width + 100, height: box.height + 40 };
-        const at = t => page.evaluate(t => document.querySelectorAll('.message-plane').forEach(p => p.getAnimations().forEach(a => { a.pause(); a.currentTime = t; })), t);
-        const frames = [];
-        for (let t = 0; t <= 760; t += 30) {   // step the flight frame by frame (a screenshot is slower than a frame)
-          await at(t);
-          frames.push(await page.screenshot({ clip }));
-        }
-        await page.evaluate(() => document.querySelectorAll('.message-plane').forEach(p => p.getAnimations().forEach(a => a.finish())));
-        fs.mkdirSync(path.join(shots, dir), { recursive: true });
-        frames.forEach((f, i) => fs.writeFileSync(path.join(shots, dir, String(i).padStart(3, '0') + '.png'), f));
+        await page.evaluate(() => document.querySelectorAll('.bd-plane').forEach(p => p.getAnimations().forEach(a => { a.pause(); a.currentTime = 550; })));
+        await page.locator('#office-slot').screenshot({ path: path.join(shots, dir + '.png') });
+        await page.evaluate(() => document.querySelectorAll('.bd-plane').forEach(p => p.getAnimations().forEach(a => a.finish())));
       }
-      await page.locator('.message-plane').waitFor({ state: 'detached' });
+      await page.locator('#office-slot .bd-plane').waitFor({ state: 'detached' });
       return flying;
     };
     assert.equal(await replay('plane-light', 'light'), 1, 'a new message flies');
     await replay('plane-dark', 'dark');
     await page.emulateMedia({ colorScheme: process.env.SUPER_AGENT_E2E_DARK ? 'dark' : 'light' });   // back to the scheme this run is in
-    await designer.click();
-    assert.equal(await page.locator('.message-plane').count(), 0, 'a redraw never replays a flight');
-    if (await team.locator('.office-pop').count()) await designer.click();
+    await designer.click();   // a redraw
+    assert.equal(await page.locator('.bd-plane').count(), 0, 'a redraw never replays a flight');
+    if (await info.isVisible()) await designer.click();
     assert.deepEqual(fs.readdirSync(project), [], 'nothing is in the project folder before the user says so');
     await shot('9-finished.png');
 

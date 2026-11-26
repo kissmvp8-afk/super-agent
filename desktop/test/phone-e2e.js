@@ -262,6 +262,23 @@ async function main() {
       assert.ok(heads.some(h => /^已完成 · 1/.test(h)), heads.join('|'));
       assert.ok(heads.some(h => /^(等你处理|正在做|还没开始) · /.test(h)), heads.join('|'));
       await snap('9-overview');
+      // above the list, the request's office building, the computer's own drawing made smaller: a room per module, the gate with
+      // a "!" while something waits; a tap on a room zooms into it, and from there its page opens
+      const office = page.locator('#overview-office');
+      await office.locator('.bd-room[data-index="1"][data-state="ask"]').waitFor();
+      await office.locator('.bd-lobby .bd-alert').waitFor();
+      const full = (await office.locator('.bd-view').boundingBox()).height;
+      await office.locator('.bd-room[data-index="1"]').click();
+      await office.getByRole('button', { name: '看全楼' }).waitFor();
+      await page.waitForTimeout(450);
+      assert.ok((await office.locator('.bd-view').boundingBox()).height > full, 'a room fills the width');
+      await snap('9a-office-zoom');
+      await office.getByRole('button', { name: '打开这个模块' }).click();
+      await page.locator('#module.open').waitFor();
+      await page.locator('#module-back').click();
+      await page.waitForFunction(() => !document.querySelector('#module').classList.contains('open'));
+      await office.getByRole('button', { name: '看全楼' }).click();
+      await office.getByRole('button', { name: '看全楼' }).waitFor({ state: 'hidden' });
       await page.locator('#overview-body .orow', { hasText: '账本列表' }).click();
       await page.locator('#module.open').waitFor();
       await page.locator('#module-back').click();
