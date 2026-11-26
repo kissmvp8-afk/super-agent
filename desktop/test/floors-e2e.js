@@ -13,6 +13,7 @@ const path = require('node:path');
 
 const DESKTOP = path.resolve(__dirname, '..');
 const M = {
+  chapter: ['<<<CHAPTER_JSON', 'CHAPTER_JSON>>>'],
   document: ['<<<DOCUMENT_JSON', 'DOCUMENT_JSON>>>'],
   roadmap: ['<<<ROADMAP_JSON', 'ROADMAP_JSON>>>'], change: ['<<<RESULT_JSON', 'RESULT_JSON>>>'], review: ['<<<REVIEW_JSON', 'REVIEW_JSON>>>'],
   analyze: ['<<<CONCLUSION_JSON', 'CONCLUSION_JSON>>>'], critique: ['<<<CRITIQUE_JSON', 'CRITIQUE_JSON>>>'],
@@ -37,6 +38,10 @@ case " $* " in *" -p "*) input=$(cat); echo "claude $*" >> '${log}'
           ${say(M.change, { summary: '把刹车奖励的权重加大 0.5（rewards.py 的 BRAKE），其他不动。' })} ;;
       esac ;;
     *) case "$input" in
+        *CHAPTER_JSON*) case "$input" in
+          *"本章：实验"*) if [ ! -e '${log}.bad' ]; then touch '${log}.bad'; ${say(M.chapter,{body:'刹车距离为 99 米。[[S1]]'})};
+            else ${say(M.chapter,{body:'评估记录显示，{{F1}}。[[S1]]'})}; fi ;;
+          *) ${say(M.chapter,{body:'固定初速度可以比较制动效果。[[S1]]'})} ;; esac ;;
         *DOCUMENT_JSON*) case "$input" in
           *为目标的读者*) ${say(M.document, { title: '刹车试验报告', document: '试验控制初速度后测量制动距离。', sources: ['制动周报'] })} ;;
           *) ${say(M.document, { chosen: '控制初速度', options: [{ title: '控制初速度', tradeoff: '便于复现实验' }, { title: '提高力矩', tradeoff: '设备限制' }], reason: '已有测量可复核', sources: ['制动周报'] })} ;;
@@ -57,6 +62,7 @@ if [ "$1" = "exec" ]; then input=$(cat); echo "codex $*" >> '${log}'
         ${say(M.document, { pass: true, note: '已核对制动周报中的实测数据。', messages: [{ to: '楼总管', floor: 'TARGET_FLOOR', kind: 'reopen', text: '补充制动数据的采样条件' }] })} | sed "s/TARGET_FLOOR/$floor/g" ;;
       *) ${say(M.document, { pass: true, note: '已核对制动周报中的实测数据。' })} ;;
       esac ;;
+    *CHAPTER_JSON*) ${say(M.chapter,{pass:true,note:'出处原文与论断相符',sourceChecks:[{id:'S1',supported:true,evidence:'固定初速度可以比较制动效果'}]})} ;;
     *CRITIQUE_JSON*) ${say(M.critique, { verdict: 'ok', problems: ['只跑了一个随机种子，提升可能有运气成分'] })} ;;
     *REVIEW_JSON*) ${say(M.review, { verdict: 'ok', problems: [] })} ;;
     *) echo "好的" ;;
@@ -71,14 +77,17 @@ async function main() {
   const bin = path.join(work, 'bin'); fs.mkdirSync(bin);
   const project = path.join(work, 'tita-刹车'); fs.mkdirSync(project);
   fs.writeFileSync(path.join(project, 'rewards.py'), 'BRAKE = 1.0\n');
+  const topicProject = path.join(work, 'tita-论文'); fs.mkdirSync(topicProject);
+  fs.writeFileSync(path.join(topicProject,'rewards.py'),'BRAKE = 1.0\n');
+  fs.writeFileSync(path.join(topicProject,'制动周报.md'),'固定初速度可以比较制动效果。\n');
   const vault = path.join(work, 'vault'); fs.mkdirSync(vault);
   const userData = path.join(work, 'user-data'); fs.mkdirSync(userData);
   const log = path.join(work, 'ai.log');
   fs.writeFileSync(path.join(home, '.profile'), `export PATH='${bin}':"$PATH"\n`);
   fakeCli(bin, 'claude', log);
   fakeCli(bin, 'codex', log);
-  fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ project, projects: [project, path.join(work, '离线项目')], available: ['claude', 'codex'],
-    connected: { claude: true, codex: true }, roles: { plan: 'claude' }, notesVaults: { [project]: vault } }));
+  fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ project, projects: [project, topicProject, path.join(work, '离线项目')], available: ['claude', 'codex'],
+    connected: { claude: true, codex: true }, roles: { plan: 'claude' }, notesVaults: { [project]: vault, [topicProject]:vault } }));
   const shots = process.env.SUPER_AGENT_E2E_SHOTS || null;
   if (shots) fs.mkdirSync(shots, { recursive: true });
 
@@ -91,7 +100,10 @@ async function main() {
   });
   const errors = [];
   try {
-    await app.evaluate(({ net }) => { net.fetch = async () => new Response('{}', { status: 200 }); });
+    await app.evaluate(({ net, dialog }) => {
+      const original=dialog.showMessageBox.bind(dialog);
+      dialog.showMessageBox=(...args)=>args.at(-1)?.message?.includes('Obsidian') ? Promise.resolve({response:0}) : original(...args);
+      net.fetch = async () => new Response('{}', { status: 200 }); });
     const page = await app.firstWindow();
     page.on('pageerror', e => errors.push(e.message));
     if (process.env.SUPER_AGENT_E2E_DARK) await page.emulateMedia({ colorScheme: 'dark' });
@@ -228,6 +240,53 @@ async function main() {
     assert.match(fs.readFileSync(path.join(notes, '资料室', '写作层.md'), 'utf8'), /制动周报/);
     const supplements = await page.evaluate(async () => (await window.superAgent.listRequests()).filter(r => r.text === '补充制动数据的采样条件'));
     assert.equal(supplements.length, 1, 'a report to the manager became one real downstairs request');
+    await doc.getByRole('button',{name:'返回项目'}).click();
+    await page.locator('#projects-list').getByText('tita-论文',{exact:true}).click();
+    await page.getByRole('button',{name:'研究课题',exact:true}).click();
+    await page.locator('.fl-add input').first().fill('让 tita 在 1 米/秒下刹车距离小于 0.5 米，并写成论文');
+    await page.getByRole('button',{name:'查看三层安排'}).click();
+    await page.getByRole('button',{name:'确认并从调研开始'}).waitFor();
+    assert.equal((await page.evaluate(()=>window.superAgent.listRequests())).length,0,'preview does not start work');
+    await page.getByRole('button',{name:'确认并从调研开始'}).click();
+    await page.locator('.fl-floor.t-writing').waitFor();
+    async function waitState(read,id,predicate,timeout=60000) {
+      const until=Date.now()+timeout;
+      let value;
+      do {
+        value=await page.evaluate(read,id);
+        if(value && predicate(value)) return value;
+        await page.waitForTimeout(150);
+      } while(Date.now()<until);
+      throw new Error('楼层没有到达预期状态：'+JSON.stringify(value).slice(-2500));
+    }
+    const topic=(await page.evaluate(()=>window.superAgent.listFloors())).floors;
+    assert.deepEqual(topic.map(f=>[f.template,f.requests.length]),[['survey',1],['research',1],['writing',1]]);
+    await waitState(id=>window.superAgent.researchView(id),topic[1].seed,v=>v.ask?.kind==='roadmap');
+    await page.getByRole('button',{name:'查看大堂专家'}).click();
+    const lobby=page.getByRole('dialog',{name:'专家公寓'});
+    await lobby.locator('summary',{hasText:'强化学习奖励设计'}).waitFor();
+    await lobby.getByRole('button',{name:'关闭'}).click();
+    await page.locator('.fl-floor.t-research .fl-floor-main').click();
+    await page.locator('.message button').first().click();
+    await page.locator('.rs-ask .tag',{hasText:'实验路线图'}).waitFor();
+    await page.locator('.rs-machine',{hasText:'这台电脑'}).click();
+    await page.locator('.rs-ask button.primary',{hasText:'开跑'}).click();
+    const paper=await waitState(id=>window.superAgent.floorDocument(id),topic[2].seed,v=>v.status==='done',90000);
+    assert.equal(paper.paper.sections.length,6);
+    assert.ok(paper.paper.sections.every(c=>c.author==='claude' && c.reviewer==='codex' && c.sourceChecks.length===1));
+    assert.equal(paper.paper.sections.find(c=>c.title==='实验').attempt,2,'incorrect figure was rejected before delivery');
+    const bundle=path.join(userData,'papers',topic[2].seed,paper.paper.bundle.revision);
+    const markdown=fs.readFileSync(path.join(bundle,'paper.md'),'utf8');
+    assert.match(markdown,/0\.45 米/); assert.doesNotMatch(markdown,/99 米/);
+    assert.match(markdown,/figures\/figure-/);
+    assert.match(fs.readFileSync(path.join(bundle,'references.bib'),'utf8'),/制动周报/);
+    assert.ok(fs.existsSync(path.join(vault,'Super Agent','tita-论文','论文',topic[2].seed,paper.paper.bundle.revision,'chapters','05.tex')));
+    const seedProject=await page.evaluate(()=>window.superAgent.foundProject({name:'新课题',core:'对比 tita 的制动方案',who:'研究人员'},null,{format:'markdown',chapters:['方法','实验']}));
+    assert.equal(seedProject.name,'新课题');
+    const seeded=(await page.evaluate(()=>window.superAgent.listFloors())).floors;
+    assert.deepEqual(seeded.map(f=>f.template),['survey','research','writing']);
+    assert.deepEqual(seeded.at(-1).paper,{format:'markdown',chapters:['方法','实验']});
+    assert.equal(seeded[0].seed,seedProject.request);
     assert.deepEqual(errors, []);
     console.log('floors e2e: ok');
   } catch (error) {

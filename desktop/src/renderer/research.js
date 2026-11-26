@@ -206,6 +206,7 @@
       if (r.change) part('改了什么', r.change.summary, r.change.by);
       if (r.review && r.review.problems.length) part('审改动时提的', r.review.problems.join('；'), r.review.by);
       if (r.conclusion) part('结论', r.conclusion.text, r.conclusion.by);
+      if (r.expertAdvice?.length) part('交付建议',r.expertAdvice.join('；'));
       if (r.flaws && r.flaws.length) part('被挑出的毛病', r.flaws.join('；'), r.critique && r.critique.by);
       if (r.trace) part('记录', '版本 ' + r.trace.commit.slice(0, 8) + (r.trace.seed !== null && r.trace.seed !== undefined ? ' · 种子 ' + r.trace.seed : '') + ' · 数据在 ' + r.trace.machine.name + '：' + r.trace.metricsFile);
       card.append(body);

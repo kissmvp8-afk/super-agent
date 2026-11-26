@@ -76,7 +76,7 @@ class FloorStore {
     const p = this._project(folder);
     let floors = p ? p.floors.map(f => ({ ...f, requests: [...f.requests] })) : [];
     const placed = new Set(floors.flatMap(f => f.requests));
-    const loose = requestIds.map(String).filter(id => !placed.has(id));
+    const loose = requestIds.map(String).filter(id => !placed.has(id) && !p?.retired?.includes(id));
     if (loose.length || !floors.length) {
       let home = floors.find(f => f.template === 'build' && f.state !== 'done') || floors.find(f => f.template === 'build');
       if (!home) {
@@ -99,6 +99,7 @@ class FloorStore {
   // Materialise the default floor before changing a project that had none, so its requests stay on the ground floor.
   _materialise(folder, requestIds) {
     const p = this._project(folder, true);
+    if (p.topic?.phase==='creating') throw new FloorError('正在登记研究课题，请稍候');
     if (!p.floors.length && requestIds.length) {
       p.floors.push({ id: newId(), name: TEMPLATES.build.floor, template: 'build', goal: '', state: 'active', requests: requestIds.map(String),
         handoff: '', createdAt: Date.now() });
@@ -107,7 +108,7 @@ class FloorStore {
   }
 
   // Add floors on top (加高): [{name?, template, goal}]. The first floor of a building with nothing active starts active.
-  add(folder, items, { requestIds = [] } = {}) {
+  add(folder, items, { requestIds = [], before = null } = {}) {
     if (!Array.isArray(items) || !items.length) throw new FloorError('至少要有一层');
     const p = this._materialise(folder, requestIds);
     if (p.floors.length + items.length > MAX_FLOORS) throw new FloorError('一栋楼最多 ' + MAX_FLOORS + ' 层');
@@ -118,7 +119,9 @@ class FloorStore {
         goal: clean(item.goal || '', LIMITS.goal, '这一层的目标', { allowEmpty: true }), state: 'shell', requests: [], handoff: '',
         createdAt: Date.now() };
     });
-    p.floors.push(...made);
+    const at = before ? p.floors.findIndex(f => f.id === before && f.state === 'shell') : p.floors.length;
+    if (at < 0) throw new FloorError('请选择还没有开工的楼层作为插入位置');
+    p.floors.splice(at, 0, ...made);
     if (!p.floors.some(f => f.state === 'active')) {
       const first = p.floors.find(f => f.state === 'shell');
       if (first) first.state = 'active';
@@ -281,7 +284,8 @@ class FloorStore {
   remove(folder, id) {
     const p = this._project(folder);
     const f = this.floor(folder, id);
-    if (f.state !== 'shell' || f.requests.length) throw new FloorError('只能拆掉还没开工的毛坯层');
+    if (f.state !== 'shell' || f.requests.some(r => r !== f.seed) || f.dispatched) throw new FloorError('只能拆掉还没开工的毛坯层');
+    if (f.seed) (p.retired ??= []).push(f.seed);
     p.floors = p.floors.filter(x => x !== f);
     this.save();
   }

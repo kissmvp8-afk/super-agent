@@ -1,0 +1,334 @@
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const { createHash } = require('node:crypto');
+const { execFile } = require('node:child_process');
+const { promisify } = require('node:util');
+const { figures, draw } = require('./paper-figures');
+const notes = require('./obsidian');
+const vaultFiles = require('./vault-files');
+const run = promisify(execFile);
+const DEFAULTS = ['摘要', '引言', '相关工作', '方法', '实验', '结论'];
+const CLASSES = { article: 'article', ieee: 'IEEEtran', acm: 'acmart', markdown: null };
+function options(input = {}) {
+  input ??= {};
+  const format = input.format || 'article',
+    chapters = input.chapters || DEFAULTS;
+  if (
+    !Object.hasOwn(CLASSES, format) ||
+    !Array.isArray(chapters) ||
+    !chapters.length ||
+    chapters.length > 16 ||
+    chapters.some((t) => typeof t !== 'string' || !t.trim() || t.length > 60 || /[\r\n\0]/.test(t))
+  )
+    throw new Error('请填写一到十六个章节名并选择论文模板');
+  const names = chapters.map((t) => t.trim());
+  if (new Set(names).size !== names.length) throw new Error('章节名称不能重复');
+  return { format, chapters: names };
+}
+function evidence(floors, folder, id, research) {
+  const sources = [],
+    experiments = [],
+    facts = {};
+  for (const item of floors.room(folder, id)) {
+    if (item.template === 'survey') {
+      for (const source of item.package?.sources || [])
+        if (typeof source === 'string' && !sources.includes(source)) sources.push(source);
+    }
+    if (item.template !== 'research') continue;
+    for (const req of floors.floor(folder, item.floor).requests) {
+      const state = research.get(req);
+      if (!state || state.status !== 'done') continue;
+      const thresholds = state.roadmap?.thresholds || [];
+      const rounds = state.rounds
+        .filter((r) => r.step === 'decided' && r.verdict && !r.expertProblems?.length && r.data?.metrics)
+        .map((r) => ({
+          n: r.n,
+          metrics: Object.fromEntries(Object.entries(r.data.metrics).filter(([, v]) => Number.isFinite(v))),
+          curves: r.data.curves || {},
+          seed: r.trace?.seed ?? null,
+        }));
+      if (!rounds.length) continue;
+      const name = item.name + ' · ' + state.goal;
+      experiments.push({ name, thresholds, rounds });
+      for (const r of rounds)
+        for (const [key, value] of Object.entries(r.metrics)) {
+          const t = thresholds.find((t) => t.key === key);
+          facts['F' + (Object.keys(facts).length + 1)] =
+            name + '第 ' + r.n + ' 轮的' + (t?.label || key) + '为 ' + value + (t?.unit || '');
+        }
+    }
+  }
+  for (const exp of experiments)
+    for (const t of exp.thresholds) {
+      if (Number.isFinite(t.target))
+        facts['F' + (Object.keys(facts).length + 1)] = t.label + '的验收门槛为 ' + t.op + ' ' + t.target + (t.unit || '');
+    }
+  return { sources, experiments, facts };
+}
+const sourceId = (s, id) => /^S[1-9]\d*$/.test(id) && Number(id.slice(1)) <= s.sources.length;
+const refs = (body) => Array.from(body.matchAll(/\[\[(S[1-9]\d*)\]\]/g), (m) => m[1]);
+function citedSources(sections, data) {
+  const ids = new Set(sections.flatMap((c) => refs(c.body)));
+  return data.sources.map((text, i) => ({ id: 'S' + (i + 1), text })).filter((s) => ids.has(s.id));
+}
+function checkBody(body, data) {
+  if (typeof body !== 'string' || !body.trim() || body.length > 14000) throw new Error('本章正文缺失或过长');
+  const plain = body
+    .replace(/\{\{(F[1-9]\d*)\}\}/g, (_, id) => {
+      if (!Object.hasOwn(data.facts, id)) throw new Error('实验记录没有 ' + id);
+      return '';
+    })
+    .replace(/\[\[(S[1-9]\d*)\]\]/g, (_, id) => {
+      if (!sourceId(data, id)) throw new Error('调研交接中没有出处 ' + id);
+      return '';
+    });
+  if (/https?:\/\/|\[[^\]\n]+\]|\bdoi:/i.test(plain)) throw new Error('请把引用改为调研交接中的 [[S编号]]');
+  if (
+    /\p{Number}|[{}]|\[\[|\]\]|[零〇一二两三四五六七八九十百千万亿半点]+\s*(?:[毫厘千微]?[米秒克瓦安伏帕赫]|倍|个百分点|分贝|小时|轮|次试验|摄氏度|[％%])|百分之[零〇一二两三四五六七八九十百千万亿半点]+|(?:为|等于|达到|测得|降至|升至)\s*[负零〇一二两三四五六七八九十百千万亿半点]+(?=[。，、；\s]|$)/u.test(
+      plain,
+    )
+  ) {
+    throw new Error('发现手写的数字或无效引用。请把实验数值改为对应的 {{F编号}} 实测记录');
+  }
+  if (data.sources.length && !refs(body).length) throw new Error('本章需要引用调研层的出处');
+  return body.trim();
+}
+function checkReview(review, body, data) {
+  if (typeof review?.pass !== 'boolean' || typeof review.note !== 'string' || !review.note.trim())
+    throw new Error('本章缺少独立复核意见');
+  const checks = review.sourceChecks,
+    ids = refs(body);
+  if (
+    !Array.isArray(checks) ||
+    checks.length !== ids.length ||
+    checks.some((c, i) => c?.id !== ids[i] || c.supported !== true || typeof c.evidence !== 'string' || !c.evidence.trim())
+  )
+    return '请逐条核对引用，每个出处都需要支持正文的具体依据';
+  for (const c of checks) {
+    const quote = c.evidence.replace(/\s+/g, ' ').trim();
+    if (quote.length < 8 || /\[已隐藏/.test(quote) || !data.texts?.[c.id]?.includes(quote))
+      return '出处 ' + c.id + ' 的原文未能证实这段引用，请核对调研资料并重写';
+  }
+  return review.pass ? '' : review.note;
+}
+function readable(body, data) {
+  return body.replace(/\{\{(F\d+)\}\}/g, (_, id) => data.facts[id]).replace(/\[\[(S\d+)\]\]/g, (_, id) => '[' + id + ']');
+}
+const token = /(\{\{F\d+\}\}|\[\[S\d+\]\])/g;
+const texChars = {
+  '\\': '\\textbackslash{}',
+  '{': '\\{',
+  '}': '\\}',
+  $: '\\$',
+  '&': '\\&',
+  '#': '\\#',
+  '%': '\\%',
+  _: '\\_',
+  '~': '\\textasciitilde{}',
+  '^': '\\textasciicircum{}',
+  '<': '\\textless{}',
+  '>': '\\textgreater{}',
+};
+const tex = (value) =>
+  String(value)
+    .replace(/[\\{}$&#%_~^<>]/g, (c) => texChars[c])
+    .replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '');
+function texBody(body, data) {
+  return body
+    .split(token)
+    .map((part) =>
+      part.startsWith('[[')
+        ? '\\cite{' + part.slice(2, -2) + '}'
+        : tex(part.startsWith('{{') ? data.facts[part.slice(2, -2)] : part),
+    )
+    .join('');
+}
+function tables(exp) {
+  const title = exp.name,
+    keys = [...new Set(exp.rounds.flatMap((r) => Object.keys(r.metrics)))];
+  const md = [],
+    latex = [];
+  // Long form also fits a two-column conference template.
+  md.push('### ' + title, '', '| 轮次 | 指标 | 实测值 |', '| --- | --- | --- |');
+  latex.push('\\paragraph{' + tex(title) + '}', '\\begin{tabular}{lll}', '轮次 & 指标 & 实测值 \\\\', '\\hline');
+  for (const r of exp.rounds)
+    for (const key of keys) {
+      const t = exp.thresholds.find((t) => t.key === key),
+        label = t?.label || key;
+      const value = Number.isFinite(r.metrics[key]) ? String(r.metrics[key]) + (t?.unit ? ' ' + t.unit : '') : '—';
+      md.push('| ' + r.n + ' | ' + label.replace(/\|/g, '\\|') + ' | ' + value + ' |');
+      latex.push([r.n, label, value].map(tex).join(' & ') + ' \\\\');
+    }
+  latex.push('\\end{tabular}');
+  return { md: md.join('\n'), tex: latex.join('\n') };
+}
+function filesFor(s) {
+  const data = s.paper.evidence,
+    title = s.goal;
+  const files = new Map(),
+    sections = s.paper.sections,
+    markdown = ['# ' + title],
+    insert = [];
+  const citations = citedSources(sections, data);
+  const bibliography = citations.map(({ id, text }) => '@misc{' + id + ',\n  title = {' + tex(text) + '}\n}').join('\n\n');
+  const bbl = [
+    '\\begin{thebibliography}{' + Math.max(1, citations.length) + '}',
+    ...citations.map(({ id, text }) => '\\bibitem{' + id + '} ' + tex(text)),
+    '\\end{thebibliography}',
+  ].join('\n');
+  const technical = figures(data.experiments).map((chart, i) => {
+    const stem = 'figures/figure-' + (i + 1),
+      image = draw(chart.series, chart.target);
+    files.set(stem + '.svg', image.svg);
+    files.set(stem + '.pdf', image.pdf);
+    return {
+      md: '![' + chart.title.replace(/[[\]]/g, '') + '](' + stem + '.svg)',
+      tex:
+        '\\begin{figure}[ht]\\centering\\includegraphics[width=\\linewidth]{' +
+        stem +
+        '.pdf}\\caption{' +
+        tex(chart.title) +
+        '}\\end{figure}',
+    };
+  });
+  const results = [...data.experiments.map(tables), ...technical];
+  const experiment = sections.findIndex((c) => /实验|结果|评估|experiment|results|evaluation/i.test(c.title));
+  for (const [i, c] of sections.entries()) {
+    checkBody(c.body, data);
+    if (!c.author || !c.reviewer || c.author === c.reviewer) throw new Error('「' + c.title + '」还没有完成独立复核');
+    const problem = checkReview({ pass: true, note: c.review, sourceChecks: c.sourceChecks }, c.body, data);
+    if (problem) throw new Error('「' + c.title + '」的引文需要重新核查：' + problem);
+    const rel = 'chapters/' + String(i + 1).padStart(2, '0') + '.tex',
+      lines = ['\\section{' + tex(c.title) + '}', texBody(c.body, data)];
+    markdown.push('## ' + c.title, readable(c.body, data));
+    if (i === (experiment < 0 ? sections.length - 1 : experiment)) {
+      if (experiment < 0 && results.length) {
+        lines.push('\\subsection{实验记录}');
+        markdown.push('### 实验记录');
+      }
+      for (const r of results) {
+        lines.push(r.tex);
+        markdown.push(r.md);
+      }
+    }
+    files.set(rel, lines.join('\n\n'));
+    insert.push('\\input{' + rel + '}');
+  }
+  if (citations.length) markdown.push('## 参考文献', citations.map(({ id, text }) => '[' + id + '] ' + text).join('\n\n'));
+  const style = s.paper.format,
+    cls = CLASSES[style] || 'article';
+  files.set('paper.md', markdown.join('\n\n') + '\n');
+  files.set('references.bib', bibliography + '\n');
+  if (citations.length) files.set('main.bbl', bbl);
+  const main = [
+    '\\documentclass' + (style === 'ieee' ? '[conference]' : style === 'acm' ? '[sigconf]' : '') + '{' + cls + '}',
+    '\\usepackage{graphicx}',
+    '\\usepackage{fontspec}',
+    '\\IfFontExistsTF{Noto Serif CJK SC}{\\setmainfont{Noto Serif CJK SC}}{\\IfFontExistsTF{Songti SC}{\\setmainfont{Songti SC}}{\\IfFontExistsTF{SimSun}{\\setmainfont{SimSun}}{}}}',
+    '\\XeTeXlinebreaklocale "zh"',
+    '\\XeTeXlinebreakskip=0pt plus 1pt',
+    '\\title{' + tex(title) + '}',
+    '\\author{}',
+    '\\date{}',
+    '\\begin{document}',
+    '\\maketitle',
+    ...insert,
+    ...(citations.length ? ['\\bibliographystyle{plain}', '\\bibliography{references}'] : []),
+    '\\end{document}',
+  ];
+  files.set('main.tex', main.join('\n'));
+  if (style === 'markdown')
+    for (const name of [...files.keys()]) if (!name.endsWith('.md') && !name.endsWith('.svg')) files.delete(name);
+  return files;
+}
+async function build(root, s, compile = run, retryPdf = false) {
+  if (!/^[\w-]{1,80}$/.test(s.request)) throw new Error('论文编号不对');
+  const dir = path.join(root, s.request);
+  fs.mkdirSync(dir, { recursive: true });
+  const files = filesFor(s);
+  const hash = createHash('sha256');
+  for (const [name, content] of files) {
+    hash.update(name);
+    hash.update(content);
+  }
+  const revision = hash.digest('hex').slice(0, 16),
+    target = path.join(dir, revision);
+  const manifest = path.join(target, 'bundle.json');
+  if (fs.existsSync(manifest)) {
+    const old = JSON.parse(fs.readFileSync(manifest, 'utf8'));
+    if (!retryPdf || old.pdf || s.paper.format === 'markdown') return old;
+  }
+  const staging = fs.mkdtempSync(path.join(dir, '.build-'));
+  try {
+    for (const [name, content] of files) {
+      fs.mkdirSync(path.dirname(path.join(staging, name)), { recursive: true });
+      fs.writeFileSync(path.join(staging, name), content);
+    }
+    let pdf = false,
+      reason = '';
+    if (s.paper.format !== 'markdown') {
+      try {
+        const args = ['-no-shell-escape', '-interaction=nonstopmode', '-halt-on-error', 'main.tex'];
+        const opts = {
+          cwd: staging,
+          timeout: 45000,
+          maxBuffer: 4e6,
+          windowsHide: true,
+          env: { ...process.env, openin_any: 'p', openout_any: 'p', MKTEXPK: '0', MKTEXTFM: '0' },
+        };
+        await compile('xelatex', args, opts);
+        await compile('xelatex', args, opts);
+        pdf = fs.readFileSync(path.join(staging, 'main.pdf')).subarray(0, 5).toString() === '%PDF-';
+        if (!pdf) throw new Error('PDF 不完整');
+      } catch (err) {
+        reason =
+          err.code === 'ENOENT'
+            ? '本机未找到 XeLaTeX。Mac 可安装 MacTeX，Windows 可安装 TeX Live；Markdown 已可阅读。'
+            : 'PDF 排版未完成。请检查 XeLaTeX、中文字体及所选会议文档类，也可直接阅读 Markdown。';
+      }
+    }
+    const names = [...files.keys(), ...(pdf ? ['main.pdf'] : [])];
+    const result = { revision, files: names, pdf, reason };
+    const ready = fs.mkdtempSync(path.join(dir, '.ready-'));
+    try {
+      for (const name of names) {
+        fs.mkdirSync(path.dirname(path.join(ready, name)), { recursive: true });
+        fs.copyFileSync(path.join(staging, name), path.join(ready, name));
+      }
+      fs.writeFileSync(path.join(ready, 'bundle.json'), JSON.stringify(result));
+      if (fs.existsSync(manifest)) {
+        if (pdf) fs.renameSync(path.join(ready, 'main.pdf'), path.join(target, 'main.pdf'));
+        if (pdf || !JSON.parse(fs.readFileSync(manifest, 'utf8')).pdf) fs.renameSync(path.join(ready, 'bundle.json'), manifest);
+        return JSON.parse(fs.readFileSync(manifest, 'utf8'));
+      }
+      fs.renameSync(ready, target);
+    } finally {
+      fs.rmSync(ready, { recursive: true, force: true });
+    }
+    return result;
+  } finally {
+    fs.rmSync(staging, { recursive: true, force: true });
+  }
+}
+function sync(root, vault, s) {
+  const bundle = s.paper.bundle,
+    local = path.join(root, s.request, bundle.revision);
+  const base = ['Super Agent', notes.noteName(path.basename(s.folder)), '论文', s.request, bundle.revision];
+  for (const name of bundle.files) {
+    const content = fs.readFileSync(path.join(local, name));
+    vaultFiles.write(vault, [...base, ...name.split('/')], content, { onlyMissing: true });
+  }
+  vaultFiles.write(
+    vault,
+    base.slice(0, -1).concat('论文.md'),
+    '# ' +
+      s.goal +
+      '\n\n[阅读论文](' +
+      bundle.revision +
+      '/paper.md)' +
+      (bundle.pdf ? ' · [PDF 预览](' + bundle.revision + '/main.pdf)' : ''),
+    { managed: true },
+  );
+}
+module.exports = { DEFAULTS, options, evidence, refs, citedSources, checkBody, checkReview, readable, filesFor, build, sync };

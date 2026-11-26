@@ -40,7 +40,7 @@ function rentalQuote(state, machine, budget) {
   const terms = budget ? budget.terms(amount) : { key: '', words: '' };
   if (budget && terms.key === null) return null;
   const version = crypto.createHash('sha256').update(JSON.stringify([state.request, r.n, r.change?.commit, machine,
-    state.roadmap?.train, state.roadmap?.eval, terms.key])).digest('hex');
+    state.roadmap?.train, state.roadmap?.eval, terms.key, ...(r.expertTrials?.length ? [r.expertTrials.length] : [])])).digest('hex');
   return { version, terms: terms.key, words: paidWords(state, r, machine) + terms.words };
 }
 
@@ -371,6 +371,7 @@ class Research {
     if (state && !state.roadmap) { state.ask = null; state.status = 'idle'; this.save(state); return; }
     if (!r || r.step !== 'stuck') throw new ResearchError('现在没有卡住的步骤');
     r.step = r.stuckAt || 'change';
+    if (r.expertProblems?.length) r.critiques=0;
     if (r.step === 'change') r.fixes = 0;
     r.returns = 0;
     state.ask = null;
@@ -491,13 +492,20 @@ class Research {
 
   async _ai(stepId, prompt, { cwd = null, signal, state }) {
     const s = templates.step(this.template, stepId);
-    const { maker, checker } = this.who();
+    const round=state.rounds.at(-1);
+    const author=stepId==='review' ? round?.change?.by : stepId==='critique' ? round?.conclusion?.by : null;
+    const { maker, checker } = this.who(author);
     const provider = s.who === 'checker' ? checker : maker;
+    if (s.who==='checker' && author && provider===author) throw new ResearchError('需要连接另一家 AI 独立复核本轮结果');
     if (!provider) throw new ResearchError('还没有连上能用的 AI，请先在「AI 助手」里连接');
     const mode = s.mode === 'write' ? 'write' : s.mode === 'look' ? 'review' : 'plan';
-    if (this.manager) prompt += this.manager.context(state.folder, state.request);
+    if (this.manager) prompt += this.manager.context(state.folder, state.request, state.goal);
     const output = await this.runAI(provider, prompt, { activity: { folder: state.folder, request: state.request, step: s.id, name: s.name }, purpose: path.basename(state.folder) + ' · ' + state.goal.slice(0, 32) + ' · ' + s.name, mode, cwd, signal });
     const report = splitReport(typeof output === 'string' ? output : output?.output || '');
+    if (this.manager?.suggest && MARKS[stepId]) {
+      const candidate = between(report.clean, MARKS[stepId])?.expertCandidate;
+      if (candidate) this.manager.suggest(state.folder, state.request, candidate);
+    }
     if (this.manager && report.messages.length) await this.manager.deliver(state.folder, state.request, report.messages);
     return { output: report.clean, provider };
   }
@@ -678,6 +686,28 @@ class Research {
       conclusion: c.text + '\n下一轮方案：\n' + c.options.map((o, i) => (i + 1) + '. ' + o.title + '：' + o.what + (i === c.recommended ? '（推荐）' : '')).join('\n') }));
     const { output, provider } = await this._ai('critique', prompt, { signal, state });
     const v = parseVerdict(output, MARKS.critique);
+    if (this.manager?.inspect) {
+      const parsed=between(output,MARKS.critique);
+      const keys=Object.keys(r.data?.metrics || {});
+      const gate=this.manager.inspect(state.folder,state.request,'round-'+r.n,r.critiques+1,{
+        measured:r.run?.ok===true && keys.length>0, baseline:state.rounds.some(b=>b.n===0 && b.data),
+        seeds:new Set(state.rounds.flatMap(x=>[x.trace?.seed,...(x.expertTrials || []).map(t=>t.seed)]).filter(Number.isFinite)).size,
+        reward:[...keys,...Object.keys(r.data?.curves||{})].some(k=>/reward|奖励|return/i.test(k)),metrics:keys.length
+      },parsed.expertChecks,state.goal);
+      r.expertAdvice=gate.advice; r.expertProblems=gate.problems;
+      if(gate.problems.length) {
+        v.verdict='changes'; v.problems=[...gate.problems,...v.problems];
+        const exhausted=r.critiques >= (this.loop.critique_returns || 2);
+        if (gate.needsRun) {
+          (r.expertTrials ??= []).push({seed:r.trace?.seed,metrics:r.data.metrics,problems:gate.problems});
+          r.problems=gate.problems; r.critiques++; r.returns=0; r.run=null; r.approvedRun=null;
+          r.passed=false; r.verdict=null; r.step='change';
+          this._log(state,{who:'app',step:'critique',text:'专家要求补做评估：'+gate.problems.join('；')});
+        }
+        if (exhausted) throw new ResearchError('专家连续三次未放行：'+gate.problems.join('；'));
+        if (gate.needsRun) return;
+      }
+    }
     r.critique = { ...v, by: provider };
     this._log(state, { who: provider, step: 'critique', text: v.verdict === 'ok' ? '没挑出硬伤' : '挑出：' + v.problems.join('；').slice(0, 200) });
     if (v.verdict === 'changes' && r.critiques < (this.loop.critique_returns || 2)) {
@@ -692,13 +722,21 @@ class Research {
   }
 
   async _finish(state, why) {
+    const accepted = state.rounds.filter(r => r.step==='decided' && r.verdict && !r.expertProblems?.length);
+    if (this.manager?.inspect && !accepted.length) {
+      throw new ResearchError('还没有经过专家验收的一轮结果。可以暂停训练，或完成本轮复核后交付。');
+    }
     state.status = 'done';
+    state.publicationPending = true;
     state.ask = null;
     state.doneAt = this.now();
-    state.handoff = handoff(state);
+    state.handoff = handoff(this.manager?.inspect ? {...state,rounds:accepted} : state);
     this._log(state, { who: 'app', text: '这一层做完了：' + why });
     this.save(state);
-    await this.finished(state.request, state.handoff, handoffText(state.handoff)).catch(() => {});
+    await this.finished(state.request, state.handoff, handoffText(state.handoff));
+    const published = this.get(state.request) || state;
+    delete published.publicationPending;
+    this.save(published);
     this.onEvent('research:done', { request: state.request });
   }
 }

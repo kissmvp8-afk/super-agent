@@ -17,6 +17,7 @@
 .bd-room:hover { border-color: color-mix(in srgb, var(--accent, #b5583a) 38%, var(--line, #e6e1d8)); box-shadow: 0 4px 12px rgba(60, 45, 30, .08); }
 .bd-room.picked { border-color: var(--accent, #b5583a); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent, #b5583a) 16%, transparent), 0 4px 12px rgba(60, 45, 30, .08); }
 .bd-room.lit { box-shadow: 0 0 0 3px color-mix(in srgb, var(--wait, #a77a2c) 30%, transparent); border-color: var(--wait, #a77a2c); }
+.bd-lobby-desks { position: absolute; box-sizing: border-box; }
 .bd-lobby, .bd-experts, .bd-meeting { cursor: default; }
 .zoomable .bd-lobby, .zoomable .bd-experts { cursor: pointer; }
 .bd-head { position: absolute; inset: 0 0 auto; height: 26px; display: flex; align-items: center; gap: 7px; padding: 0 10px; overflow: hidden;

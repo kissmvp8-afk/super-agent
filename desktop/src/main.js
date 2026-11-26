@@ -598,7 +598,26 @@ function registerActions() {
   });
 
   // ---- the building: floors, research floors, training machines (floor-actions.js, docs/desktop-floors-research.md) ----------
+  const confirmExternal = async (message, detail) => (await dialog.showMessageBox(window, {
+    type: 'question', message, detail, buttons: ['确认', '取消'], defaultId: 1, cancelId: 1, noLink: true,
+  })).response === 0;
   building = floorActions.register({
+    confirmExternal, openArtifact: async file => { const error = await shell.openPath(file); if (error) throw new Error(error); },
+    expertServices: {
+      habits: () => habitStore?.rules || [], lessons: projectLessons, projects: () => settings.projects,
+      catalog: () => catalog, account: () => github.account(), api: args => github.api(args),
+      publicRead: async endpoint => {
+        const res = await updateFetch('https://api.github.com/' + endpoint);
+        if (!res.ok) throw new Error('公共库的作者和请用人数暂时读不到，请稍后重试');
+        return res.json();
+      },
+      upload: async role => (await share.uploadRole(role, { resolve: planner.resolve })).url, confirm: confirmExternal,
+      offline: () => process.env.SUPER_AGENT_OFFLINE === '1',
+      chooseVault: async () => {
+        const result=await dialog.showOpenDialog(window,{title:'选择自己的 Obsidian 经验库',properties:['openDirectory']});
+        return result.canceled?null:result.filePaths[0];
+      },
+    },
     handle, dataDir: app.getPath('userData'), projectInfo, backend: requireBackend, settings, runAI, secretOf, agents, critic, send, budget,
     chooseVault: async folder => {
       const picked = await dialog.showOpenDialog(window, { title: '选择你的 Obsidian 笔记库', properties: ['openDirectory'] });
@@ -614,6 +633,10 @@ function registerActions() {
     })].filter(Boolean).join('\n'),
     notify: (folder, title, body) => calmNotify(folder, 'wait_person', title, body), onBusy: () => stayAwake(),
   });
+
+  const checkExperts = () => building.checkExpertUpdates().catch(() => {});
+  setTimeout(checkExperts, 20000).unref();
+  setInterval(checkExperts, 12 * 3600 * 1000).unref();
 
   handle('project:choose', async () => {
     const result = await dialog.showOpenDialog(window, {
@@ -840,7 +863,7 @@ function registerActions() {
     const project = projectInfo();
     if (!project) return [];
     const items = await requireBackend().request('request.list', { folder: project.folder, all: true });
-    return items.map(item => ({ ...item, planning: planning.has(item.id), pr: prState(item.id) }));
+    return items.filter(item => !building?.floors.data.projects[project.folder]?.retired?.includes(item.id)).map(item => ({ ...item, planning: planning.has(item.id), pr: prState(item.id) }));
   });
 
   handle('requests:submit', async (text, images, floor = null) => {
@@ -854,6 +877,7 @@ function registerActions() {
   // floor: the floor the user typed it on (or null: it goes on the ground floor, or on a research floor when it reads like an
   // experiment); item.place says where it went.
   async function submitRequest(folder, text, images, floor = null) {
+    building.checkFloor(folder,floor);
     const item = await requireBackend().request('request.submit', { folder, text });
     try { item.place = await building.placed(folder, item, floor); } catch (error) {
       if (floor) throw error;
@@ -1260,7 +1284,7 @@ function registerActions() {
     listRequests: async folder => {
       const at = folder || (projectInfo() && projectInfo().folder);
       const items = at ? await requireBackend().request('request.list', { folder: at, all: true }) : [];
-      return items.map(item => ({ ...item, pr: prState(item.id) }));
+      return items.filter(item => !building?.floors.data.projects[at]?.retired?.includes(item.id)).map(item => ({ ...item, pr: prState(item.id) }));
     },
     submitRequest: async (text, folder) => {
       const project = folder ? { folder } : projectInfo();
@@ -1365,7 +1389,9 @@ function registerActions() {
     // first request; the planning happens there.
     // repo: the user said yes to 「在 GitHub 上建个私有仓库放代码」, with this name (null: no). A repository that could not be made does
     // not stop the project; it says why, and 「放到 GitHub」 on the project page tries again.
-    foundProject: async (seed, { repo = null } = {}) => {
+    foundProject: async (seed, { repo = null, topic = null } = {}) => {
+      const plan=topic ? require('./research-topic').topicPlan(seed.core) : null;
+      const paper=plan ? require('./paper').options(topic) : null;
       const home = path.join(app.getPath('documents'), 'Super Agent 项目');
       fs.mkdirSync(home, { recursive: true });
       let folder = path.join(home, seed.name);
@@ -1381,6 +1407,12 @@ function registerActions() {
         } catch (error) {
           githubError = 'GitHub 仓库没建成：' + (error.message || error) + '。可以稍后在项目里点「放到 GitHub」再试。';
         }
+      }
+      if (plan) {
+        const result=await building.topics.confirm(folder,plan,paper);
+        const request=building.floors.floor(folder,result.floors[0]).seed;
+        send('phone:changed',{kind:'requests',request});
+        return {folder,name:path.basename(folder),request,github:link,githubError};
       }
       const item = await submitRequest(folder, coordinator.seedRequest(seed), null);
       send('phone:changed', { kind: 'requests', request: item.id });
@@ -1424,7 +1456,9 @@ function registerActions() {
   // link carrying the folder so the page can go straight there. folder: the project picked after "放进哪个项目？".
   handle('assistant:ask', async (text, folder, history) => askAssistant(phoneActions,
     { text: String(text || ''), folder: typeof folder === 'string' ? folder : null, history: Array.isArray(history) ? history : [] }));
-  handle('assistant:found', async (seed, repo) => foundProject(phoneActions, seed, { repo: typeof repo === 'string' ? repo : null }));
+  handle('assistant:found', async (seed, repo, topic) => foundProject({
+    ...phoneActions, foundProject: (seed, options) => phoneActions.foundProject(seed,{...options,topic}),
+  },seed,{repo:typeof repo==='string'?repo:null}));
   handle('phone:pair', async () => {
     await phoneOn();
     return { ...phone.pairing(), ...phoneView() };
@@ -1932,6 +1966,7 @@ function registerActions() {
     const applyLabel = pendingTweak ? '一句话修改：' + pendingTweak.text.slice(0, 60) : '放进项目';
     const result = await ws.apply(project.folder, path.join(app.getPath('userData'), 'backups', workKey(request)), { label: applyLabel });
     await backendCall('work.applied', { request, files: result.files });
+    await building.buildApplied(project.folder, request);
     memory.noteProject(project.folder);
     // 做完能直接用: a file to double-click next time, next to the project's own files
     launch.writeLauncher(project.folder, launch.detect(project.folder, (await backendCall('work.state', { request })).applied_files));
@@ -2790,6 +2825,7 @@ async function deliverToGitHub(folder, request) {
     const pr = await github.deliver(folder, request, { changes: d.files, base: d.base, title, body });
     github._setPr(request, { ...pr, work: d.head });
     await call('work.applied', { request, files: (pr.files || []).map(f => f.path) });
+    await building.buildApplied(folder,request);
     if (projectStore && pr.state === 'open') {
       projectStore.appendMessage(folder, {
         role: 'report', kind: 'applied', requestId: request,
@@ -3011,6 +3047,7 @@ app.whenReady().then(() => {
         if (rounds.size >= 2) {
           const text = '「' + m.name + '」曾踩坑：' + line.slice(0, 90);
           memory.noteGotcha(folder, text, 'verified');
+          for (const expert of building.experts.match(folder, request, 'build', m.name)) building.experts.learn(expert.id, text);
           obsidian.writeLesson(settings.notesVault(folder), path.basename(folder), text);
         }
       }

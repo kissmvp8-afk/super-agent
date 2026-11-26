@@ -287,9 +287,9 @@
         refs.rooms[mod.index] = { room: r, lamp: l, words: w, fill, door, geo: g };
       });
       // the front door: the gatekeeper is the project assistant
-      const lobby = box('bd-room bd-lobby', geo.lobby);
-      lobby.append(head('大门', '门卫就是项目助手').h);
-      const lf = el('div', 'bd-floor');
+      const lobby = box('bd-room bd-lobby', { ...geo.lobby, w: geo.experts.x + geo.experts.w - geo.lobby.x });
+      lobby.append(head('一楼大堂', '门卫 · 项目助手').h);
+      const lf = el('div', 'bd-floor'); lf.style.width = geo.lobby.w + 'px';
       const gf = { key: 'gate', gate: true, name: '门卫·项目助手', provider: m.gate.provider,
         text: '门卫是这个项目的项目助手（' + aiName(m.gate.provider) + '）。要你批准或决定的事，它头上会冒出感叹号来问你。' };
       const gd = desk(gf, aiBody(m.gate.provider, false));
@@ -301,8 +301,8 @@
       bld.append(lobby);
       refs.lobby = lobby;
       // the experts' room
-      const ex = box('bd-room bd-experts', geo.experts);
-      ex.append(head('专家室', m.experts.length ? '你的专家都在这；谁需要就来敲门' : '还没有专家').h);
+      const ex = box('bd-experts bd-lobby-desks', geo.experts);
+      ex.append(head('大堂专家席', m.experts.length ? '按本楼的工作入席' : '开工时按需入席').h);
       const ef = el('div', 'bd-floor' + (m.experts.length > 4 ? ' crowded' : ''));
       for (const x of m.experts) {
         const body = el('span', 'bd-body');
@@ -313,7 +313,7 @@
         refs.experts[x.name] = { node: d, fig: f };
         ef.append(d);
       }
-      if (!m.experts.length) ef.append(el('span', 'bd-empty', '在「你的团队」里加专家，它们会坐在这里'));
+      if (!m.experts.length) ef.append(el('span', 'bd-empty', '层主管会从专家公寓请合适的专家入席'));
       const exDoor = el('div', 'bd-door top');
       ex.append(ef, exDoor);
       ex.addEventListener('click', () => { if (zoomedOut()) zoomTo('experts'); });
