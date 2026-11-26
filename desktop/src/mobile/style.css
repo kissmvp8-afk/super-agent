@@ -274,7 +274,6 @@ li.open > .fold, .open > .fold { grid-template-rows: 1fr; }
 .confirm { position: fixed; left: 0; right: 0; bottom: 0; z-index: 21; background: var(--panel); border-radius: var(--r-xl) var(--r-xl) 0 0;
   box-shadow: var(--shadow-3); padding: 12px 20px calc(14px + var(--safe-b)); max-width: 640px; margin: 0 auto; max-height: 86dvh; overflow-y: auto; overscroll-behavior-y: contain;
   transition: translate var(--motion-slow) var(--ease-out), display var(--motion-slow) allow-discrete; }
-.confirm::before { content: ""; display: block; width: 36px; height: 4px; border-radius: var(--r-pill); background: color-mix(in srgb, var(--off) 45%, transparent); margin: 0 auto 14px; }
 @starting-style { .confirm { translate: 0 100%; } }
 .confirm[hidden] { display: none; translate: 0 100%; transition: translate var(--motion-exit) var(--ease-in), display var(--motion-exit) allow-discrete; }
 .confirm h2 { font-family: var(--font-serif); letter-spacing: .015em; margin: 0 0 10px; font-size: 19px; }
