@@ -8,7 +8,12 @@
 // The two commands (train, eval) are what the user confirmed on the floor's roadmap; they run exactly as written, the AI cannot
 // change them. Only the files this round changed are sent (scp), into the machine's folder. After eval the metrics file
 // (super_agent_metrics.json) is brought back. One training at a time per machine. A machine marked paid (a rented cloud server)
-// is asked about before every round (research.js), and the user is reminded to shut it down afterwards.
+// is asked about before every round (research.js) with its price and cap, and the user is reminded to shut it down afterwards.
+//
+// A run is a background job on the machine (断点续跑): the app writes a small script into <folder>/.super-agent-run/<token>/ and
+// starts it detached (Linux/macOS: setsid/nohup; Windows: a one-off scheduled task), then only looks at it now and then (status:
+// which commands ended with which exit code, the end of the log). The computer may sleep or the app restart meanwhile: the job goes
+// on, and the app picks it up again by its token. Stopping ends the job's processes.
 
 const { spawn } = require('node:child_process');
 const crypto = require('node:crypto');
@@ -19,6 +24,7 @@ const path = require('node:path');
 class MachineError extends Error {}
 
 const METRICS_FILE = 'super_agent_metrics.json';
+const JOB_DIR = '.super-agent-run';
 const HOST = /^[A-Za-z0-9_][A-Za-z0-9._@-]{0,252}$/;   // user@host or a host alias; never starts with "-" (an ssh option)
 const MAX_TAIL = 8000;
 const MAX_METRICS_BYTES = 2 * 1024 * 1024;
@@ -58,7 +64,15 @@ function normalize(input) {
     out.folder = clean(input.folder, 400, '文件夹', { allowEmpty: true });
     if (out.folder && !path.isAbsolute(out.folder)) throw new MachineError('文件夹要写完整路径');
   }
-  if (out.os === 'windows' && /["%^&|<>]/.test(out.folder)) throw new MachineError('文件夹路径里不能有 " % ^ & | < > 这些符号');
+  if (out.os === 'windows' && /["'%^&|<>!]/.test(out.folder)) throw new MachineError('文件夹路径里不能有 " \' % ^ & | < > ! 这些符号');
+  if (out.paid) {   // a rented machine: its price (yuan an hour, may be unknown) and the cap after which a run is stopped
+    const price = input.price === undefined || input.price === null || input.price === '' ? null : Number(input.price);
+    if (price !== null && (!Number.isFinite(price) || price < 0 || price > 10000)) throw new MachineError('每小时的价格不对');
+    const cap = Number(input.maxHours === undefined || input.maxHours === '' ? 8 : input.maxHours);
+    if (!Number.isFinite(cap) || cap <= 0 || cap > 240) throw new MachineError('一轮最多跑几小时要在 0～240 之间');
+    out.price = price;
+    out.maxHours = cap;
+  }
   return out;
 }
 
@@ -121,7 +135,8 @@ function readMetrics(text) {
     if (points.length) curves[k] = thin(points);
   }
   if (!Object.keys(metrics).length && !Object.keys(curves).length) throw new MachineError(METRICS_FILE + ' 里没有指标数据');
-  return { metrics, curves };
+  const seed = Number.isFinite(raw.seed) ? raw.seed : null;   // kept for the round's record, when the script says it
+  return { metrics, curves, seed };
 }
 
 class MachineStore {
@@ -186,15 +201,106 @@ class Machines {
     });
   }
 
-  // Run a confirmed command in the machine's folder (local: here; ssh: over ssh). workCopy: the folder for a local machine without one.
-  run(machine, command, { workCopy, signal, onOutput } = {}) {
-    if (typeof command !== 'string' || !command.trim()) throw new MachineError('还没有确认要跑的命令');
-    if (machine.kind === 'local') {
-      const cwd = machine.folder || workCopy;
-      if (!cwd || !fs.existsSync(cwd)) throw new MachineError('训练文件夹不存在：' + cwd);
-      return this.exec(command, [], { cwd, shell: true, signal, onOutput });
+  // ---- background jobs (断点续跑) ------------------------------------------------------------------------------------------
+  // The scripts of one job: train, then (only if it ended well) eval; each writes its exit code; at the end a "done" mark. The last
+  // round's metrics file is removed first, so a run that writes none is noticed.
+  scripts(machine, token, commands, folder) {
+    if (!/^[a-z0-9-]{6,60}$/.test(token)) throw new MachineError('任务编号不对');
+    const dir = JOB_DIR + '/' + token;
+    if (machine.os === 'windows') {
+      const win = folder.replace(/\//g, '\\');
+      const d = '.super-agent-run\\' + token;
+      const lines = ['@echo off', 'cd /d "' + win + '"', 'if exist ' + METRICS_FILE + ' del /q ' + METRICS_FILE];
+      for (const c of commands) {
+        lines.push('call ' + c.command + ' > "' + d + '\\' + c.name + '.log" 2>&1', 'set c=%errorlevel%', 'echo %c%> "' + d + '\\' + c.name + '.exit"',
+          'if not "%c%"=="0" goto end');
+      }
+      lines.push(':end', 'echo done> "' + d + '\\done"', '');
+      const status = ["Set-Location -LiteralPath '" + win + '\\' + d + "'",
+        "foreach ($n in " + commands.map(c => "'" + c.name + "'").join(',') + ") { if (Test-Path \"$n.exit\") { 'EXIT ' + $n + ' ' + (Get-Content \"$n.exit\" -Raw).Trim() } }",
+        "if (Test-Path done) { 'DONE' }",
+        "foreach ($n in " + [...commands].reverse().map(c => "'" + c.name + "'").join(',') + ") { if (Test-Path \"$n.log\") { '---LOG'; Get-Content \"$n.log\" -Tail 40; break } }", ''];
+      return { dir, files: [{ path: dir + '/run.cmd', data: Buffer.from(lines.join('\r\n')) }, { path: dir + '/status.ps1', data: Buffer.from(status.join('\r\n')) }] };
     }
-    return this.exec('ssh', [...sshArgs(machine), machine.host, remoteLine(machine, command)], { signal, onOutput });
+    const q = v => "'" + v.replace(/'/g, "'\\''") + "'";
+    const lines = ['#!/bin/sh', 'cd ' + q(folder) + ' || exit 1', 'echo $$ > ' + dir + '/pid', 'rm -f ' + METRICS_FILE];
+    for (const c of commands) {
+      lines.push('( ' + c.command + ' ) > ' + dir + '/' + c.name + '.log 2>&1', 'c=$?', 'echo $c > ' + dir + '/' + c.name + '.exit',
+        'if [ $c -ne 0 ]; then echo done > ' + dir + '/done; exit 0; fi');
+    }
+    lines.push('echo done > ' + dir + '/done', '');
+    const status = ['cd ' + q(folder + '/' + dir) + ' || exit 0', 'for n in ' + commands.map(c => c.name).join(' ') + '; do [ -f $n.exit ] && echo "EXIT $n $(cat $n.exit)"; done',
+      '[ -f done ] && echo DONE', 'for n in ' + [...commands].reverse().map(c => c.name).join(' ') + '; do if [ -f $n.log ]; then echo ---LOG; tail -n 40 $n.log; break; fi; done', 'exit 0', ''];
+    return { dir, files: [{ path: dir + '/run.sh', data: Buffer.from(lines.join('\n')) }, { path: dir + '/status.sh', data: Buffer.from(status.join('\n')) }] };
+  }
+
+  // Start a job: commands [{name: 'train'|'eval', command}] as the user confirmed them. Returns the job {token, folder}.
+  async start(machine, { token, commands, workCopy, signal } = {}) {
+    for (const c of commands) if (typeof c.command !== 'string' || !c.command.trim() || /[\r\n]/.test(c.command)) throw new MachineError('还没有确认要跑的命令，或命令里有换行');
+    if (machine.kind === 'local') {
+      const folder = machine.folder || workCopy;
+      if (!folder || !fs.existsSync(folder)) throw new MachineError('训练文件夹不存在：' + folder);
+      const { dir, files } = this.scripts(machine, token, commands, folder);
+      for (const f of files) { const t = path.join(folder, ...f.path.split('/')); fs.mkdirSync(path.dirname(t), { recursive: true }); fs.writeFileSync(t, f.data, { mode: 0o700 }); }
+      const script = path.join(folder, ...dir.split('/'), machine.os === 'windows' ? 'run.cmd' : 'run.sh');
+      const child = machine.os === 'windows'
+        ? this.spawnFn('cmd.exe', ['/d', '/c', script], { cwd: folder, detached: true, stdio: 'ignore', windowsHide: true })
+        : this.spawnFn('sh', [script], { cwd: folder, detached: true, stdio: 'ignore' });
+      if (child && child.unref) child.unref();
+      if (child && child.on) child.on('error', () => {});
+      return { token, folder, dir, pid: child && child.pid ? child.pid : null };
+    }
+    const { dir, files } = this.scripts(machine, token, commands, machine.folder);
+    await this.send(machine, files, { signal });
+    const begin = machine.os === 'windows'
+      ? 'schtasks /create /tn SuperAgent-' + token + ' /tr "\\"' + machine.folder.replace(/\//g, '\\') + '\\.super-agent-run\\' + token + '\\run.cmd\\"" /sc once /st 23:59 /f >nul && schtasks /run /tn SuperAgent-' + token
+      : '(command -v setsid >/dev/null 2>&1 && setsid nohup sh ' + dir + '/run.sh || nohup sh ' + dir + '/run.sh) >/dev/null 2>&1 </dev/null &';
+    const r = await this.exec('ssh', [...sshArgs(machine), machine.host, remoteLine(machine, begin)], { signal });
+    if (r.code !== 0) throw new MachineError('没能在训练机上开跑：' + sshWords(r.tail));
+    return { token, folder: machine.folder, dir };
+  }
+
+  // How a job stands: {done, exits: {name: code}, tail}.
+  async status(machine, job, { signal } = {}) {
+    let text;
+    if (machine.kind === 'local') {
+      const d = path.join(job.folder, ...job.dir.split('/'));
+      const lines = [];
+      for (const n of ['train', 'eval']) { const f = path.join(d, n + '.exit'); if (fs.existsSync(f)) lines.push('EXIT ' + n + ' ' + fs.readFileSync(f, 'utf8').trim()); }
+      if (fs.existsSync(path.join(d, 'done'))) lines.push('DONE');
+      for (const n of ['eval', 'train']) {
+        const f = path.join(d, n + '.log');
+        if (fs.existsSync(f)) { const all = fs.readFileSync(f, 'utf8'); lines.push('---LOG', all.slice(-MAX_TAIL)); break; }
+      }
+      text = lines.join('\n');
+    } else {
+      const look = machine.os === 'windows'
+        ? 'powershell -NoProfile -ExecutionPolicy Bypass -File ".super-agent-run\\' + job.token + '\\status.ps1"'
+        : 'sh ' + job.dir + '/status.sh';
+      const r = await this.exec('ssh', [...sshArgs(machine), machine.host, remoteLine(machine, look)], { signal });
+      if (r.code !== 0) { const e = new MachineError('暂时连不上训练机：' + sshWords(r.tail)); e.unreachable = true; throw e; }
+      text = r.tail;
+    }
+    const exits = {};
+    for (const m of text.matchAll(/^EXIT (train|eval) (-?\d+)\s*$/gm)) exits[m[1]] = Number(m[2]);
+    const at = text.indexOf('---LOG');
+    return { done: /^DONE\s*$/m.test(text), exits, tail: at >= 0 ? text.slice(at + 7).slice(-MAX_TAIL) : '' };
+  }
+
+  // Stop a job's processes (the user pressed 停, or a paid run went past its cap).
+  async cancel(machine, job) {
+    if (machine.kind === 'local') {
+      if (machine.os === 'windows') {
+        if (job.pid) await this.exec('taskkill', ['/T', '/F', '/PID', String(job.pid)]).catch(() => {});
+        return;
+      }
+      try { const pid = Number(fs.readFileSync(path.join(job.folder, ...job.dir.split('/'), 'pid'), 'utf8')); if (pid > 1) { try { process.kill(-pid, 'SIGTERM'); } catch { process.kill(pid, 'SIGTERM'); } } } catch { /* gone */ }
+      return;
+    }
+    const end = machine.os === 'windows'
+      ? 'schtasks /end /tn SuperAgent-' + job.token + ' & schtasks /delete /tn SuperAgent-' + job.token + ' /f'
+      : 'p=$(cat ' + job.dir + '/pid 2>/dev/null); [ -n "$p" ] && (kill -TERM -- -$p 2>/dev/null || (pkill -TERM -P $p; kill -TERM $p)); true';
+    await this.exec('ssh', [...sshArgs(machine), machine.host, remoteLine(machine, end)]).catch(() => {});
   }
 
   // Can we reach it? {ok, words}
@@ -264,14 +370,6 @@ class Machines {
     } finally { fs.rmSync(stage, { recursive: true, force: true }); }
   }
 
-  // Remove the last round's metrics file before a run, so a run that writes none is noticed.
-  async clearMetrics(machine, { workCopy, signal } = {}) {
-    if (machine.kind === 'local') { fs.rmSync(path.join(machine.folder || workCopy, METRICS_FILE), { force: true }); return; }
-    const line = machine.os === 'windows' ? 'if exist ' + METRICS_FILE + ' del /q ' + METRICS_FILE : 'rm -f ' + METRICS_FILE;
-    const r = await this.exec('ssh', [...sshArgs(machine), machine.host, remoteLine(machine, line)], { signal });
-    if (r.code !== 0) throw new MachineError('连不上训练机：' + sshWords(r.tail));
-  }
-
   claim(machine, request) {
     const holder = this.busy.get(machine.id);
     if (holder && holder !== request) return false;
@@ -292,4 +390,4 @@ function sshWords(tail) {
   return t.trim().split('\n').slice(-3).join(' ').slice(0, 300) || '出错了';
 }
 
-module.exports = { Machines, MachineStore, MachineError, normalize, remoteLine, readMetrics, sshWords, METRICS_FILE };
+module.exports = { Machines, MachineStore, MachineError, normalize, remoteLine, readMetrics, sshWords, METRICS_FILE, JOB_DIR };

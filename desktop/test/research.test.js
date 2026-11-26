@@ -84,30 +84,48 @@ test('machine: settings are checked; the ssh line is one argument after cd; Wind
   assert.match(machine.sshWords('me@gpu: Permission denied (publickey).'), /钥匙/);
 });
 
-test('machine (ssh): ssh and scp get BatchMode, the port and the folder; nothing else from the user goes on the command line', { skip: !unix }, async () => {
+test('machine (ssh): a background job; ssh and scp get BatchMode, the port and the folder; status is read back', { skip: !unix }, async () => {
   const calls = [];
   const fakeSpawn = (file, args) => {
     calls.push([file, ...args]);
     const { EventEmitter } = require('node:events');
     const child = new EventEmitter();
     child.stdout = new EventEmitter(); child.stderr = new EventEmitter();
-    setImmediate(() => { if (file === 'scp' && args[args.length - 1].endsWith('super_agent_metrics.json')) fs.writeFileSync(args[args.length - 1], '{"metrics":{"x":1}}'); child.stdout.emit('data', 'ok\n'); child.emit('close', 0); });
+    setImmediate(() => {
+      const last = args[args.length - 1];
+      if (file === 'scp' && last.endsWith('super_agent_metrics.json')) fs.writeFileSync(last, '{"metrics":{"x":1},"seed":7}');
+      child.stdout.emit('data', /status\.sh$/.test(last) ? 'EXIT train 0\nEXIT eval 0\nDONE\n---LOG\nepoch 9\n' : 'ok\n');
+      child.emit('close', 0);
+    });
     return child;
   };
   const ms = new machine.Machines({ spawnFn: fakeSpawn });
   const gpu = machine.normalize({ kind: 'ssh', name: 'gpu', host: 'me@gpu', folder: '/srv/tita', port: 2200 });
   await ms.send(gpu, [{ path: 'source/rewards.py', data: Buffer.from('x') }]);
-  await ms.run(gpu, 'python train.py --headless');
-  const got = await ms.metrics(gpu);
-  assert.deepEqual(got.metrics, { x: 1 });
   assert.deepEqual(calls[0].slice(0, 3), ['ssh', '-o', 'BatchMode=yes']);
   assert.ok(calls[0].includes('2200'));
   assert.equal(calls[0][calls[0].length - 1], "cd '/srv/tita' && mkdir -p 'source'");
   assert.equal(calls[1][0], 'scp');
   assert.ok(calls[1].includes('-P') && calls[1].includes('BatchMode=yes'));
   assert.equal(calls[1][calls[1].length - 1], 'me@gpu:/srv/tita/source/rewards.py');
-  assert.equal(calls[2][calls[2].length - 1], "cd '/srv/tita' && python train.py --headless");
+  calls.length = 0;
+  const job = await ms.start(gpu, { token: 'q1-1-abcdef', commands: [{ name: 'train', command: 'python train.py --headless' }, { name: 'eval', command: 'python super_agent_eval.py' }] });
+  assert.ok(calls.some(c => c[0] === 'scp' && c[c.length - 1] === 'me@gpu:/srv/tita/.super-agent-run/q1-1-abcdef/run.sh'));
+  assert.match(calls[calls.length - 1][calls[calls.length - 1].length - 1], /^cd '\/srv\/tita' && \(command -v setsid .*nohup sh \.super-agent-run\/q1-1-abcdef\/run\.sh/);
+  const script = ms.scripts(gpu, 'q1-1-abcdef', [{ name: 'train', command: 'python train.py' }, { name: 'eval', command: 'python e.py' }], '/srv/tita').files[0].data.toString();
+  assert.match(script, /\( python train\.py \) > \.super-agent-run\/q1-1-abcdef\/train\.log 2>&1/);
+  assert.match(script, /rm -f super_agent_metrics\.json/);
+  const st = await ms.status(gpu, job);
+  assert.deepEqual(st, { done: true, exits: { train: 0, eval: 0 }, tail: 'epoch 9\n' });
+  const got = await ms.metrics(gpu);
+  assert.deepEqual(got, { metrics: { x: 1 }, curves: {}, seed: 7 });
+  const win = machine.normalize({ kind: 'ssh', name: 'win', host: 'me@win', folder: 'C:/tita', os: 'windows', paid: true, price: 3.5, maxHours: 6 });
+  assert.equal(win.maxHours, 6);
+  const cmd = ms.scripts(win, 'q1-1-abcdef', [{ name: 'train', command: 'python train.py' }], win.folder).files[0].data.toString();
+  assert.match(cmd, /cd \/d "C:\\tita"\r\n/);
+  assert.match(cmd, /call python train\.py > "\.super-agent-run\\q1-1-abcdef\\train\.log" 2>&1/);
   await assert.rejects(() => ms.send(gpu, [{ path: '../x', data: Buffer.from('') }]), /路径不对/);
+  await assert.rejects(() => ms.start(gpu, { token: 'q1-1-abcdef', commands: [{ name: 'train', command: 'a\nb' }] }), /换行/);
 });
 
 test('floors: a project without floors has one build floor; add shells on top; finishing hands up a package; only shells can go', () => {
@@ -168,7 +186,7 @@ test('the whole loop with fake AIs and a local machine: baseline, two automatic 
   const finished = [];
   const notes = [];
   const r = new research.Research({ dir: path.join(root, 'research'), runAI, who: () => ({ maker: 'claude', checker: 'codex' }),
-    workspaceFor: id => Workspace.for(path.join(root, 'work'), id), discard: d => Workspace.discard(d), machines: new machine.Machines(), machineStore: store,
+    workspaceFor: id => Workspace.for(path.join(root, 'work'), id), discard: d => Workspace.discard(d), machines: new machine.Machines(), machineStore: store, pollMs: 30,
     notes: async (req, round) => notes.push(round.n), finished: async (req, h) => finished.push(h) });
   r.create('q1', project, '让 tita 在 1 米/秒下刹车更稳');
   await r.start('q1');
@@ -213,7 +231,7 @@ test('the loop stops after the automatic rounds, and a crash goes back to the AI
   const store = new machine.MachineStore(path.join(root, 'machines.json'));
   const local = store.put({ kind: 'local', name: '这台电脑', folder: '' });
   const r = new research.Research({ dir: path.join(root, 'research'), runAI, who: () => ({ maker: 'claude', checker: 'codex' }),
-    workspaceFor: id => Workspace.for(path.join(root, 'work'), id), discard: d => Workspace.discard(d), machines: new machine.Machines(), machineStore: store });
+    workspaceFor: id => Workspace.for(path.join(root, 'work'), id), discard: d => Workspace.discard(d), machines: new machine.Machines(), machineStore: store, pollMs: 30 });
   r.create('q2', project, 'g');
   await r.start('q2');
   r.confirm('q2', { machine: local.id, autoRounds: 2 });
@@ -230,7 +248,52 @@ test('the loop stops after the automatic rounds, and a crash goes back to the AI
   await r.start('q2');
   v = r.view('q2');
   assert.equal(v.ask.kind, 'paid');
+  assert.match(v.ask.words, /「租的」上跑.*预计约 1 分钟.*最多跑 8 小时就自动停下.*只对这一轮有效/);
   r.approveRun('q2');
   await r.start('q2');
-  assert.equal(r.view('q2').ask.kind, 'choose');
+  v = r.view('q2');
+  assert.equal(v.ask.kind, 'choose');
+  const last = v.rounds[v.rounds.length - 1];
+  assert.match(last.trace.commit, /^[0-9a-f]{40}$/);   // what a later check can retrace: version, commands, where the data is
+  assert.equal(last.trace.commands.train, 'test -f crash && exit 3 || true');
+  assert.match(last.trace.metricsFile, /super_agent_metrics\.json$/);
+});
+
+test('a training that is still running when the app restarts is picked up again, not started over', { skip: !unix || !hasGit }, async () => {
+  const root = temp('sa-research3-');
+  const project = path.join(root, 'tita'); fs.mkdirSync(project);
+  fs.writeFileSync(path.join(project, 'cfg.txt'), 'ok\n');
+  const gate = path.join(root, 'go');
+  const m = (marks, v) => marks[0] + '\n' + JSON.stringify(v) + '\n' + marks[1];
+  const runAI = async (provider, prompt) => {
+    if (prompt.includes(research.MARKS.roadmap[0])) return m(research.MARKS.roadmap, { goal: 'g', thresholds: [T[0]],
+      train: "echo started >> runs.txt; while [ ! -f '" + gate + "' ]; do sleep 0.05; done", eval: "echo '{\"metrics\":{\"brake_distance\":0.3}}' > super_agent_metrics.json" });
+    if (prompt.includes(research.MARKS.change[0])) return m(research.MARKS.change, { summary: '写了评估脚本' });
+    if (prompt.includes(research.MARKS.review[0])) return m(research.MARKS.review, { verdict: 'ok', problems: [] });
+    if (prompt.includes(research.MARKS.analyze[0])) return m(research.MARKS.analyze, { conclusion: '达标', options: [{ title: 'a', what: 'x' }], recommended: 0 });
+    return m(research.MARKS.critique, { verdict: 'ok', problems: [] });
+  };
+  const store = new machine.MachineStore(path.join(root, 'machines.json'));
+  const local = store.put({ kind: 'local', name: '这台电脑', folder: '' });
+  const make = () => new research.Research({ dir: path.join(root, 'research'), runAI, who: () => ({ maker: 'claude', checker: 'codex' }),
+    workspaceFor: id => Workspace.for(path.join(root, 'work'), id), discard: d => Workspace.discard(d), machines: new machine.Machines(), machineStore: store, pollMs: 30 });
+  const first = make();
+  first.create('q3', project, 'g');
+  await first.start('q3');
+  first.confirm('q3', { machine: local.id });
+  const running = first.start('q3');
+  const ws = Workspace.for(path.join(root, 'work'), 'q3');
+  for (let i = 0; i < 200 && !fs.existsSync(path.join(ws.files, 'runs.txt')); i++) await new Promise(res => setTimeout(res, 25));
+  assert.ok(fs.existsSync(path.join(ws.files, 'runs.txt')));
+  // the app goes away: its loop is gone, the job on the machine is not
+  const state = first.get('q3');
+  assert.equal(state.rounds[0].step, 'run');
+  assert.ok(state.rounds[0].run.job.token);
+  const second = make();   // a restarted app reads the same state
+  const resumed = second.start('q3');
+  fs.writeFileSync(gate, '');
+  await resumed;
+  await running.catch(() => {});
+  assert.equal(second.view('q3').status, 'done');
+  assert.equal(fs.readFileSync(path.join(ws.files, 'runs.txt'), 'utf8'), 'started\n');   // trained once, not started over
 });

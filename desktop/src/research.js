@@ -20,6 +20,7 @@
 //
 // Stored under <dir>/<request>.json (the app's data folder, never the user's project folder).
 
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -51,6 +52,10 @@ const RULES = {
 };
 const STEP_WORDS = { roadmap: '定路线图', change: '改配置', review: '审改动', run: '跑训练', analyze: '写结论', critique: '挑毛病', decided: '这一轮做完了', stuck: '卡住了' };
 const MAX_OUTPUT = 400000;
+const pause = (ms, signal) => new Promise(resolve => {
+  const t = setTimeout(resolve, ms);
+  if (signal) signal.addEventListener('abort', () => { clearTimeout(t); resolve(); }, { once: true });
+});
 
 // ---- small pure helpers -------------------------------------------------------------------------------------------------------
 function text(value, limit, what) {
@@ -156,6 +161,22 @@ function history(state, upTo) {
     + (r.conclusion ? '。结论：' + r.conclusion.text.slice(0, 200) : '')).join('\n');
 }
 
+// What the user is asked before a run on a rented machine: which machine, how long it will likely take (from the rounds before),
+// about how much that costs and the cap after which the run is stopped. The answer covers this one round only.
+function paidWords(state, r, machine) {
+  const name = machine ? machine.name : '租的训练机';
+  const took = state.rounds.filter(x => x.run && x.run.ok && x.run.endedAt).map(x => (x.run.endedAt - x.run.startedAt) / 3600e3);
+  const hours = took.length ? took.reduce((a, b) => a + b, 0) / took.length : null;
+  const price = machine && typeof machine.price === 'number' ? machine.price : null;
+  const cap = machine && machine.maxHours ? machine.maxHours : null;
+  const h = n => (n < 1 ? Math.max(1, Math.round(n * 60)) + ' 分钟' : (Math.round(n * 10) / 10) + ' 小时');
+  const parts = ['第 ' + r.n + ' 轮要在「' + name + '」上跑，这台是租的，要花钱'];
+  parts.push(hours === null ? '第一次在这里跑，时长还不知道' : '按前几轮，预计约 ' + h(hours) + (price !== null ? '，大约 ¥' + (Math.ceil(hours * price * 10) / 10) : ''));
+  if (cap) parts.push('最多跑 ' + cap + ' 小时' + (price !== null ? '（约 ¥' + Math.ceil(cap * price) + '）' : '') + '就自动停下');
+  if (price === null) parts.push('价格没填，花费估不出来');
+  return parts.join('；') + '。同意只对这一轮有效。';
+}
+
 // ---- the next step, from the state alone ------------------------------------------------------------------------------------
 //   {kind: 'ai', step}  {kind: 'run'}  {kind: 'begin', n, plan, auto}  {kind: 'finish'}  {kind: 'ask', ask}  {kind: 'done'}
 function nextAction(state, { paid = false } = {}) {
@@ -211,8 +232,8 @@ class Research {
   // onEvent(kind, payload): to the page (and phone). notes(request, round, state): write the round to Obsidian (or nothing).
   // finished(request, handoff): the floor is done. remind(title, body): a calm system notice.
   constructor({ dir, runAI, who, workspaceFor, discard = () => {}, machines, machineStore, onEvent = () => {}, notes = async () => {},
-    finished = async () => {}, remind = () => {}, template = templates.load('research'), now = () => Date.now() }) {
-    Object.assign(this, { dir, runAI, who, workspaceFor, discard, machines, machineStore, onEvent, notes, finished, remind, template, now });
+    finished = async () => {}, remind = () => {}, template = templates.load('research'), now = () => Date.now(), pollMs = 20000 }) {
+    Object.assign(this, { dir, runAI, who, workspaceFor, discard, machines, machineStore, onEvent, notes, finished, remind, template, now, pollMs });
     this.loop = template.loop || {};
     this.actives = new Map();   // request -> {controller, done}
   }
@@ -419,7 +440,7 @@ class Research {
   _askWords(state, ask, machine) {
     const r = state.rounds[state.rounds.length - 1];
     if (ask === 'roadmap') return '路线图拟好了：看一下指标门槛、训练命令和用哪台训练机，没问题就开跑';
-    if (ask === 'paid') return '第 ' + r.n + ' 轮要在「' + (machine ? machine.name : '租的训练机') + '」上跑，这台是花钱的，开跑前先问你';
+    if (ask === 'paid') return paidWords(state, r, machine);
     if (ask === 'choose') {
       return state.sinceUser >= state.autoRounds && state.autoRounds > 0 ? '已经自动连跑了 ' + state.sinceUser + ' 轮还没全部达标，停下来等你选下一步'
         : machine && machine.paid ? '这一轮跑完了，下一轮要用租的训练机，请你选方案' : '这一轮跑完了，请你选下一轮怎么试';
@@ -516,38 +537,72 @@ class Research {
     if (!machine) throw new ResearchError('这一层的训练机不见了，请重新选一台');
     if (!this.machines.claim(machine, state.request)) throw new ResearchError('「' + machine.name + '」正在跑别的训练，一台训练机同时只跑一个');
     const ws = await this._workspace(state);
-    const onOutput = chunk => this.onEvent('research:output', { request: state.request, chunk });
     try {
-      r.run = { startedAt: this.now(), machine: machine.name };
-      this.save(state);
-      const from = state.lastSent || ws.base().commit;
-      const changed = await ws.changesBetween(from, r.change.commit);
-      const files = [];
-      for (const f of changed.files.filter(x => x.status !== 'D' && x.path !== METRICS_FILE)) files.push({ path: f.path, data: await ws.blob(r.change.commit, f.path) });
-      await this.machines.send(machine, files, { workCopy: ws.files, signal });
-      r.run.sent = files.map(f => f.path);
-      state.lastSent = r.change.commit;
-      await this.machines.clearMetrics(machine, { workCopy: ws.files, signal });   // a stale file from the last round is never read as this one's
-      for (const [which, command] of [['训练', state.roadmap.train], ['评估', state.roadmap.eval]]) {
-        r.run.phase = which;
+      if (!r.run || !r.run.job) {   // a new job: send what changed, start train + eval in the background on the machine
+        const from = state.lastSent || ws.base().commit;
+        const changed = await ws.changesBetween(from, r.change.commit);
+        const files = [];
+        for (const f of changed.files.filter(x => x.status !== 'D' && x.path !== METRICS_FILE)) files.push({ path: f.path, data: await ws.blob(r.change.commit, f.path) });
+        await this.machines.send(machine, files, { workCopy: ws.files, signal });
+        state.lastSent = r.change.commit;
+        const token = (String(state.request).toLowerCase().replace(/[^a-z0-9]/g, '').slice(-16) || 'floor') + '-' + r.n + '-' + crypto.randomBytes(3).toString('hex');
+        const commands = [{ name: 'train', command: state.roadmap.train }, { name: 'eval', command: state.roadmap.eval }];
+        r.run = { startedAt: this.now(), machine: machine.name, paid: machine.paid, sent: files.map(f => f.path), phase: '训练' };
+        r.run.job = await this.machines.start(machine, { token, commands, workCopy: ws.files, signal });
+        // what a later reader (保安) needs to retrace the round: the version, the files sent, the commands, where the data is
+        r.trace = { commit: r.change.commit, sent: r.run.sent, commands: { train: state.roadmap.train, eval: state.roadmap.eval },
+          machine: { name: machine.name, kind: machine.kind, host: machine.host, folder: r.run.job.folder }, job: r.run.job.dir,
+          metricsFile: r.run.job.folder.replace(/\\/g, '/') + '/' + METRICS_FILE, attempts: [...((r.trace && r.trace.attempts) || []), token] };
+        this._log(state, { who: 'machine', step: 'run', text: '在「' + machine.name + '」上开跑（后台任务 ' + token + '）' });
         this.save(state);
-        const out = await this.machines.run(machine, command, { workCopy: ws.files, signal, onOutput });
-        if (out.code !== 0) {
-          r.run.endedAt = this.now();
-          r.run.ok = false;
-          r.run.tail = out.tail.slice(-2000);
-          if (r.fixes < (this.loop.crash_fixes || 1)) {
-            r.fixes += 1;
-            r.problems = [which + '跑崩了（退出码 ' + out.code + '），最后的输出是：\n' + out.tail.slice(-1500)];
-            r.step = 'change';
-            this._log(state, { who: 'machine', step: 'run', text: which + '跑崩了，交给 AI 改一次再试' });
-            return;
-          }
-          throw new ResearchError(which + '又跑崩了（退出码 ' + out.code + '）：' + out.tail.trim().split('\n').slice(-3).join(' ').slice(0, 300));
+      } else this._log(state, { who: 'machine', step: 'run', text: '重新接上「' + machine.name + '」上正在跑的训练' });
+      let st = null, misses = 0;
+      for (;;) {
+        if (signal.aborted) {
+          await this.machines.cancel(machine, r.run.job);
+          r.run.job = null;
+          r.run.stopped = this.now();
+          this.save(state);
+          const e = new ResearchError('已停止'); e.aborted = true; throw e;
         }
+        try { st = await this.machines.status(machine, r.run.job, { signal }); misses = 0; r.run.words = null; } catch (error) {
+          if (signal.aborted) continue;
+          if (error.unreachable && ++misses < 60) { r.run.words = error.message; this.save(state); await pause(this.pollMs, signal); continue; }
+          throw error;
+        }
+        r.run.tail = st.tail.slice(-1500);
+        r.run.phase = st.exits.train === undefined ? '训练' : '评估';
+        r.run.checkedAt = this.now();
+        if (st.done) break;
+        if (machine.paid && machine.maxHours && this.now() - r.run.startedAt > machine.maxHours * 3600e3) {
+          await this.machines.cancel(machine, r.run.job);
+          r.run.job = null;
+          throw new ResearchError('第 ' + r.n + ' 轮在「' + machine.name + '」上跑过了上限 ' + machine.maxHours + ' 小时，已经停下，免得多花钱');
+        }
+        this.save(state);
+        this.onEvent('research:output', { request: state.request, chunk: r.run.tail });
+        await pause(this.pollMs, signal);
       }
-      r.data = await this.machines.metrics(machine, { workCopy: ws.files, signal });
       r.run.endedAt = this.now();
+      r.run.job = { ...r.run.job, ended: true };
+      for (const [name, which] of [['train', '训练'], ['eval', '评估']]) {
+        const code = st.exits[name];
+        if (code === 0) continue;
+        r.run.ok = false;
+        r.run.job = null;
+        const why = which + (code === undefined ? '没有跑完' : '跑崩了（退出码 ' + code + '）');
+        if (r.fixes < (this.loop.crash_fixes || 1)) {
+          r.fixes += 1;
+          r.problems = [why + '，最后的输出是：\n' + st.tail.slice(-1500)];
+          r.step = 'change';
+          this._log(state, { who: 'machine', step: 'run', text: why + '，交给 AI 改一次再试' });
+          return;
+        }
+        throw new ResearchError(why + '：' + st.tail.trim().split('\n').slice(-3).join(' ').slice(0, 300));
+      }
+      const data = await this.machines.metrics(machine, { workCopy: ws.files, signal });
+      r.data = { metrics: data.metrics, curves: data.curves };
+      r.trace.seed = data.seed;
       r.run.ok = true;
       r.run.phase = null;
       r.step = 'analyze';
@@ -602,4 +657,4 @@ class Research {
 }
 
 module.exports = { Research, ResearchError, nextAction, judge, best, score, handoff, handoffText, parseRoadmap, parseConclusion, parseVerdict,
-  verdictLines, curveLines, thresholdLines, MARKS, STEP_WORDS };
+  verdictLines, curveLines, thresholdLines, paidWords, MARKS, STEP_WORDS };
