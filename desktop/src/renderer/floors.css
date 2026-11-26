@@ -64,7 +64,7 @@
 .fl-banner-actions { display: flex; gap: 8px; align-items: center; flex: none; }
 
 /* ---- a research floor's page ----------------------------------------------------------------------------------------------- */
-.research-page { max-width: 860px; margin: 0 auto; padding: var(--sp-4, 16px); }
+.research-page { flex: 1; width: 100%; max-width: 860px; margin: 0 auto; overflow-y: auto; overscroll-behavior: contain; padding: var(--sp-4, 16px); }
 .rs { display: grid; gap: 14px; }
 .rs-status { display: flex; align-items: center; gap: 10px; font-size: 14px; color: var(--ink-soft); }
 .rs-dot-live { width: 8px; height: 8px; border-radius: 50%; background: var(--off); flex: none; }

@@ -1112,22 +1112,44 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 #helpers .bill-head, #helpers .bill-label, #helpers .bill-value { font-family: var(--pixel-font); }
 
 /* ---- Editorial serif titles, tactile paper rim & ambient composer focus (matching mobile's refined aesthetic) ---- */
-.welcome h1, .drawer-head h2, .card.delivery h3, .seed-head b, .start-say {
+.welcome h1, .home-hero h1, .page-title, .drawer-head h2, .side-head h2, .goal, .detail.decision > h3, .card.delivery h3, .seed-name, .seed-head b, .start-say {
   font-family: var(--font-serif);
-  letter-spacing: .015em;
+  letter-spacing: .018em;
 }
-.card, .composer, .code-panel, .palette-panel, .repo-picker {
+.home-hero h1 { font-size: clamp(28px, 3.6vw, 36px); line-height: 1.28; font-weight: 600; }
+.page-title { font-size: 16px; font-weight: 600; color: var(--text); }
+.goal { font-size: var(--fs-l); line-height: 1.55; }
+.detail.decision > h3 { font-size: 19px; line-height: 1.4; }
+.card, .repo-picker, .project-overview, .project-hub, .seed-card {
   box-shadow: var(--rim), var(--shadow-1);
 }
-.drawer {
-  box-shadow: var(--rim), var(--shadow-3);
-}
-.composer {
+.composer, .assistant-form {
+  box-shadow: var(--rim), var(--shadow-2);
   transition: border-color var(--motion-base) var(--ease), box-shadow var(--motion-base) var(--ease);
 }
-.composer:focus-within {
+.drawer, .code-panel, .palette-panel, .hands-menu, .shot-panel {
+  box-shadow: var(--rim), var(--shadow-3);
+}
+.composer:focus-within, .assistant-form:focus-within {
   border-color: color-mix(in srgb, var(--accent) 44%, var(--line));
   box-shadow: var(--rim), var(--glow-focus), var(--shadow-2);
+}
+.assistant-send {
+  display: inline-grid; place-items: center;
+  transition: background-color var(--motion-base) var(--ease), border-color var(--motion-base) var(--ease),
+    color var(--motion-base) var(--ease), box-shadow var(--motion-base) var(--ease), scale var(--motion-base) var(--ease-spring);
+}
+.assistant-send:not(:disabled) {
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 28%, transparent);
+}
+.assistant-send:not(:disabled):hover { filter: brightness(1.06); }
+.assistant-link::after { transition: transform var(--motion-fast) var(--ease), border-color var(--motion-fast) var(--ease); }
+.assistant-link:hover::after { transform: translateX(2px) rotate(45deg); }
+.home-nudge {
+  box-shadow: var(--rim), var(--shadow-1);
+}
+.home-nudge:hover {
+  box-shadow: var(--rim), var(--shadow-2);
 }
 .composer button.primary:disabled {
   background: transparent;
@@ -1135,6 +1157,12 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
   border: 1px solid var(--line);
   box-shadow: none;
   opacity: .75;
+}
+/* subtle active clay bar on left navigation rail */
+.nav-item, .project-open { position: relative; }
+.nav-item.on::before, .project-row.on .project-open::before {
+  content: ""; position: absolute; left: 2px; top: 7px; bottom: 7px; width: 3px; border-radius: 3px;
+  background: var(--accent);
 }
 .card.delivery {
   border-color: color-mix(in srgb, var(--ok) 32%, var(--line));
@@ -1146,4 +1174,13 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .dial .dial-option.on {
   box-shadow: var(--rim), var(--shadow-1);
 }
-
+.artifact-figure img, .arena-shot {
+  transition: transform var(--motion-base) var(--ease-out), box-shadow var(--motion-base) var(--ease);
+}
+.artifact-figure img:hover, .arena-shot:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-2);
+}
+.messages, .outline, .drawer, .side, .palette-list, .repo-list, .hub-stream, .overview-list {
+  overscroll-behavior: contain;
+}

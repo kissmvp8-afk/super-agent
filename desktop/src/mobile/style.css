@@ -71,7 +71,7 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 
 /* ---- pairing ---- */
 .pair { min-height: 100dvh; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; padding-bottom: 12vh; }
-.pair h1 { font-size: 26px; font-weight: 600; letter-spacing: .02em; margin: 28px 0 10px; }
+.pair h1 { font-family: var(--font-serif); font-size: 26px; font-weight: 600; letter-spacing: .02em; margin: 28px 0 10px; }
 .pair p { color: var(--ink-soft); max-width: 300px; margin: 0 0 8px; }
 .pair .hint { color: var(--muted); font-size: 13px; }
 .mark { width: 76px; height: 76px; border-radius: 22px; background: var(--panel) url(icon.svg) center / 100% no-repeat; box-shadow: var(--shadow-2); }
@@ -146,8 +146,8 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .composer .box:focus-within { border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); }
 .composer textarea { flex: 1; resize: none; border: 0; background: none; padding: 9px 0; max-height: 140px; outline: none; font-size: 16px; }
 .send { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: var(--accent-text); flex: none;
-  transition: opacity var(--motion-base) var(--ease), scale var(--motion-base) var(--ease-spring); }
-.send { transition: background-color var(--motion-base) var(--ease), color var(--motion-base) var(--ease), box-shadow var(--motion-base) var(--ease), scale var(--motion-base) var(--ease-spring); }
+  transition: background-color var(--motion-base) var(--ease), color var(--motion-base) var(--ease), box-shadow var(--motion-base) var(--ease), scale var(--motion-base) var(--ease-spring); }
+.send:not(:disabled) { box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 28%, transparent); }
 .send:disabled { background: transparent; color: var(--off); box-shadow: inset 0 0 0 1px var(--line); }   /* nothing written: a fine ring, not a pale blot */
 .send:active { scale: .92; }
 .queued { max-width: 640px; margin: 0 auto 8px; font-size: 12px; color: var(--wait); text-align: center;
@@ -156,14 +156,14 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .queued[hidden] { display: none; opacity: 0; transition-duration: var(--motion-exit); transition-timing-function: var(--ease-in); }
 
 /* ---- one request: a thread ---- */
-.thread { position: fixed; inset: 0; background: var(--bg); z-index: 10; overflow-y: auto; scroll-padding: 64px 0 calc(110px + var(--safe-b)); -webkit-overflow-scrolling: touch;
+.thread { position: fixed; inset: 0; background: var(--bg); z-index: 10; overflow-y: auto; overscroll-behavior-y: contain; scroll-padding: 64px 0 calc(110px + var(--safe-b)); -webkit-overflow-scrolling: touch;
   transform: translateX(100%); visibility: hidden; transition: transform var(--motion-exit) var(--ease-in), visibility 0s linear var(--motion-exit); }
 .thread.open { transform: none; visibility: visible; transition: transform var(--motion-slow) var(--ease-out), visibility 0s; }
 .tbar { position: sticky; top: 0; z-index: 4; display: flex; align-items: center; justify-content: space-between; gap: 10px;
   padding: calc(var(--safe-t) + 10px) 14px 10px; background: color-mix(in srgb, var(--bg) 97%, transparent);
   border-bottom: .5px solid transparent; transition: border-color var(--motion-base) var(--ease); }
 /* a hairline under the bar only once something has gone under it */
-:root.scrolled #home .hbar, .thread.scrolled > .tbar { border-bottom-color: var(--line); }
+:root.scrolled #home .hbar, :root.scrolled #start .sbar, .thread.scrolled > .tbar { border-bottom-color: var(--line); }
 .round { width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center; background: var(--panel); box-shadow: var(--shadow-1);
   border: 1px solid var(--line); flex: none; transition: scale var(--motion-base) var(--ease-spring), opacity var(--motion-base) var(--ease); }
 .round:active { scale: .94; }
@@ -175,7 +175,7 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .pill-count { color: var(--muted); font-weight: 600; font-variant-numeric: tabular-nums; flex: none; }
 
 /* the progress card that drops down from the pill */
-.plan { position: fixed; left: 12px; right: 12px; top: calc(var(--safe-t) + 8px); z-index: 6; max-width: 620px; margin: 0 auto; max-height: 76dvh; overflow-y: auto;
+.plan { position: fixed; left: 12px; right: 12px; top: calc(var(--safe-t) + 8px); z-index: 6; max-width: 620px; margin: 0 auto; max-height: 76dvh; overflow-y: auto; overscroll-behavior-y: contain;
   background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-xl); box-shadow: var(--shadow-3); padding: 6px 20px 14px;
   clip-path: inset(-48px round calc(var(--r-xl) + 48px));   /* the open shape, wide enough to keep the shadow */
   transition: opacity var(--motion-fast) var(--ease-out), clip-path var(--motion-slow) var(--ease-out), display var(--motion-slow) allow-discrete; }
@@ -272,11 +272,12 @@ li.open > .fold, .open > .fold { grid-template-rows: 1fr; }
 @starting-style { .veil { opacity: 0; } }
 .veil[hidden] { display: none; opacity: 0; transition: opacity var(--motion-exit) var(--ease-in), display var(--motion-exit) allow-discrete; }
 .confirm { position: fixed; left: 0; right: 0; bottom: 0; z-index: 21; background: var(--panel); border-radius: var(--r-xl) var(--r-xl) 0 0;
-  box-shadow: var(--shadow-3); padding: 22px 20px calc(14px + var(--safe-b)); max-width: 640px; margin: 0 auto; max-height: 86dvh; overflow-y: auto;
+  box-shadow: var(--shadow-3); padding: 12px 20px calc(14px + var(--safe-b)); max-width: 640px; margin: 0 auto; max-height: 86dvh; overflow-y: auto; overscroll-behavior-y: contain;
   transition: translate var(--motion-slow) var(--ease-out), display var(--motion-slow) allow-discrete; }
+.confirm::before { content: ""; display: block; width: 36px; height: 4px; border-radius: var(--r-pill); background: color-mix(in srgb, var(--off) 45%, transparent); margin: 0 auto 14px; }
 @starting-style { .confirm { translate: 0 100%; } }
 .confirm[hidden] { display: none; translate: 0 100%; transition: translate var(--motion-exit) var(--ease-in), display var(--motion-exit) allow-discrete; }
-.confirm h2 { margin: 0 0 10px; font-size: 18px; }
+.confirm h2 { font-family: var(--font-serif); letter-spacing: .015em; margin: 0 0 10px; font-size: 19px; }
 .confirm-words { color: var(--ink-soft); font-size: 14px; white-space: pre-line; margin-bottom: 16px; }
 .confirm textarea { width: 100%; border: 1px solid var(--line); border-radius: var(--r-m); padding: 10px 12px; background: var(--bg); margin-bottom: 14px;
   outline: none; resize: none; font-size: 16px; }
@@ -303,7 +304,7 @@ li.open > .fold, .open > .fold { grid-template-rows: 1fr; }
 .module-page { z-index: 12; }
 /* the overview: modules grouped by where they stand */
 .overview-page { z-index: 11; }
-.otitle { font-weight: 600; font-size: 17px; }
+.otitle { font-family: var(--font-serif); font-weight: 600; font-size: 18px; letter-spacing: .015em; }
 .obody { gap: 0; padding-top: 4px; }
 /* the request's office building (renderer/building.css draws it), above the module list */
 .ooffice { max-width: 640px; margin: 0 auto; padding: 8px 18px 4px; }
@@ -402,7 +403,8 @@ li.open > .fold, .open > .fold { grid-template-rows: 1fr; }
 .composer textarea { transition: height var(--motion-fast) var(--ease); }
 
 /* following a finger: a page being swiped back moves with it, nothing eases until it is let go */
-.thread.dragging { transition: none !important; }
+.thread.dragging { transition: none !important; box-shadow: -12px 0 32px rgba(42, 34, 24, .14); }
+@media (prefers-color-scheme: dark) { .thread.dragging { box-shadow: -12px 0 36px rgba(0, 0, 0, .38); } }
 
 /* on a wide screen the bar keeps to the reading column */
 .thread > .tbar { max-width: 680px; margin: 0 auto; }
@@ -439,7 +441,7 @@ li.open > .fold, .open > .fold { grid-template-rows: 1fr; }
 .shot { margin: 0; min-width: 0; }
 .shot.mobile { flex: 0 0 34%; }
 .shot.desktop { flex: 1; }
-.shot .frame { border-radius: var(--r-m); background: var(--soft); box-shadow: var(--shadow-1); overflow: hidden; }
+.shot .frame { border-radius: var(--r-m); border: 1px solid var(--line); background: var(--soft); box-shadow: var(--shadow-1); overflow: hidden; }
 .shot.mobile .frame { aspect-ratio: 390 / 844; }
 .shot.desktop .frame { aspect-ratio: 1280 / 800; }
 .shot img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; opacity: 0; transition: opacity var(--motion-base) var(--ease); }
@@ -492,7 +494,7 @@ li.open > .fold, .open > .fold { grid-template-rows: 1fr; }
 
 /* ---- the drawer: the projects, from the left over a veil; it slides in and back out ---- */
 .dveil { z-index: 30; }
-.drawer { position: fixed; top: 0; bottom: 0; left: 0; z-index: 31; width: min(86vw, 380px); overflow-y: auto; background: var(--bg);
+.drawer { position: fixed; top: 0; bottom: 0; left: 0; z-index: 31; width: min(86vw, 380px); overflow-y: auto; overscroll-behavior-y: contain; background: var(--bg);
   padding: calc(var(--safe-t) + 22px) 16px calc(24px + var(--safe-b)); box-shadow: var(--shadow-3); border-radius: 0 26px 26px 0;
   transition: translate var(--motion-slow) var(--ease-out), display var(--motion-slow) allow-discrete; }
 @starting-style { .drawer { translate: -100% 0; } }
@@ -506,7 +508,7 @@ li.open > .fold, .open > .fold { grid-template-rows: 1fr; }
 .start.chatting .hero { display: none; }
 .start.chatting { padding-bottom: calc(130px + var(--safe-b)); }
 .sbar { position: sticky; top: 0; z-index: 3; background: color-mix(in srgb, var(--bg) 97%, transparent); padding: calc(var(--safe-t) + 10px) 4px 10px;
-  margin: calc(-1 * (var(--safe-t) + 20px)) -4px 0; }
+  margin: calc(-1 * (var(--safe-t) + 20px)) -4px 0; border-bottom: .5px solid transparent; transition: border-color var(--motion-base) var(--ease); }
 .achat .from { font-size: 12px; color: var(--muted); margin-bottom: 4px; letter-spacing: .02em; }
 .golinks { display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-l); overflow: hidden; }
 .golink { display: flex; align-items: center; gap: 10px; padding: 12px 12px 12px 14px; text-align: left; transition: background-color var(--motion-fast) var(--ease); }
@@ -523,7 +525,7 @@ li.open > .fold, .open > .fold { grid-template-rows: 1fr; }
 /* the seed of a project, from the first page's idea assistant (the computer's first page has the same card) */
 .achat .seed { margin-top: 10px; padding: 14px 16px 14px; border: 1px solid var(--line); border-radius: 18px; background: var(--panel); }
 .achat .seed .sh { display: flex; align-items: baseline; gap: 8px; margin-bottom: 8px; }
-.achat .seed .sh b { font-size: 17px; font-weight: 650; }
+.achat .seed .sh b { font-family: var(--font-serif); font-size: 17px; font-weight: 650; letter-spacing: .015em; }
 .achat .seed .sh span { font-size: 11.5px; color: var(--wait); background: var(--todo-bg); border-radius: 999px; padding: 1px 8px; }
 .achat .seed dl { margin: 0; display: grid; grid-template-columns: 64px 1fr; row-gap: 5px; font-size: 14px; }
 .achat .seed dt { color: var(--muted); }
@@ -542,19 +544,25 @@ li.open > .fold, .open > .fold { grid-template-rows: 1fr; }
 .picks [data-experiment] { min-height: 44px; text-align: left; }
 .picks [data-experiment] small { display: block; color: var(--muted); }
 
-/* ---- tactile paper rim, ambient composer focus & gentle waiting pulse ---- */
-.card, .dcard, .plan, .confirm, .composer .box, .achat .seed {
-  box-shadow: inset 0 1px 0 color-mix(in srgb, #ffffff 65%, transparent), var(--shadow-1);
-}
+/* ---- tactile paper rim, tiered elevation, ambient composer focus & gentle waiting pulse ---- */
+:root { --rim: inset 0 1px 0 color-mix(in srgb, #ffffff 65%, transparent); }
 @media (prefers-color-scheme: dark) {
-  .card, .dcard, .plan, .confirm, .composer .box, .achat .seed {
-    box-shadow: inset 0 1px 0 rgba(255, 245, 230, .06), var(--shadow-1);
-  }
+  :root { --rim: inset 0 1px 0 rgba(255, 245, 230, .06); }
 }
-.composer .box { transition: border-color var(--motion-base) var(--ease), box-shadow var(--motion-base) var(--ease); }
+#project-list, .card, .dcard, .golinks, .round, .pill-top, .achat .seed {
+  box-shadow: var(--rim), var(--shadow-1);
+}
+#project-list .card { box-shadow: none; }
+.composer .box {
+  box-shadow: var(--rim), var(--shadow-2);
+  transition: border-color var(--motion-base) var(--ease), box-shadow var(--motion-base) var(--ease);
+}
+.plan, .confirm {
+  box-shadow: var(--rim), var(--shadow-3);
+}
 .composer .box:focus-within {
   border-color: color-mix(in srgb, var(--accent) 46%, var(--line));
-  box-shadow: inset 0 1px 0 color-mix(in srgb, #ffffff 60%, transparent), 0 8px 24px -8px color-mix(in srgb, var(--accent) 24%, transparent), var(--shadow-2);
+  box-shadow: var(--rim), 0 8px 24px -8px color-mix(in srgb, var(--accent) 24%, transparent), var(--shadow-2);
 }
 /* three soft beats when something starts waiting, then still: a dot that never stops pulling at you is not calm */
 .nudge-line.waits .dot { animation: nudge-pulse var(--motion-tide) var(--ease-flow) 3; }
