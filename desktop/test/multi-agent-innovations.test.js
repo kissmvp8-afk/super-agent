@@ -127,7 +127,7 @@ test('Neighborhood Guild shares matched cross-building gotchas & verified module
     currentFolder: projB,
     query: '修改顶部导航栏的字体颜色',
     projects: [projA, projB],
-    memory: fakeMemory,
+    lessonsFor: fakeMemory.listGotchas,
     localLibrary: fakeLibrary,
   });
   assert.equal(none, '');
@@ -137,7 +137,7 @@ test('Neighborhood Guild shares matched cross-building gotchas & verified module
     currentFolder: projB,
     query: '用 canvas 画一个每月花销折线图表并支持导出 CSV',
     projects: [projA, projB],
-    memory: fakeMemory,
+    lessonsFor: fakeMemory.listGotchas,
     localLibrary: fakeLibrary,
   });
   assert.match(hit, /小区共享馆/);

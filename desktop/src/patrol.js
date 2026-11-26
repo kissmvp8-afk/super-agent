@@ -3,7 +3,7 @@
 // Evidence only: a quiet model is reported as silent, an unreachable machine as missing a
 // heartbeat. Neither implies that training failed. Only the patrol's notification history is saved.
 const fs = require('node:fs');
-const path = require('node:path');
+const { createHash } = require('node:crypto');
 
 function findings({ projects, disks, quotas }, { now = Date.now(), quietMs = 15 * 60000, heartbeatMs = 3 * 60000 } = {}) {
   const out = [];
@@ -18,8 +18,8 @@ function findings({ projects, disks, quotas }, { now = Date.now(), quietMs = 15 
         '「' + r.name + '」的训练已超过 ' + Math.floor(heartbeatMs / 60000) + ' 分钟没有心跳', project.folder, r.request);
     }
     for (const c of project.checks) {
-      if (c.count >= 2) add('check:' + c.request + ':' + c.module + ':' + c.signature,
-        '「' + c.name + '」连续两次未通过同一项检查：' + c.reason.slice(0, 120), project.folder, c.request);
+      if (c.count >= 2) add('check:' + c.request + ':' + c.module + ':' + createHash('sha256').update(c.signature).digest('hex').slice(0, 16),
+        '「' + c.name + '」连续两次未通过同一项检查，请打开模块查看检查记录', project.folder, c.request);
     }
   }
   for (const d of disks) if (d.total > 0 && d.free < 1024 ** 3 && d.free / d.total < 0.05) {

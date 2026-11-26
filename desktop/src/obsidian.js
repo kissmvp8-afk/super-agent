@@ -338,14 +338,14 @@ function lessonDir(root, project) {
   }
   return dir;
 }
-function writeLesson(root, project, value, { retire = false } = {}) {
+function writeLesson(root, project, value, { retire = false, onlyMissing = false } = {}) {
   const dir = lessonDir(root, project);
   const text = require('./share').lessonText(value);
   if (!dir || !text) return;
   const id = require('node:crypto').createHash('sha256').update(text).digest('hex').slice(0, 20);
   const file = path.join(dir, id + '.md');
   const stat = fs.lstatSync(file, { throwIfNoEntry: false });
-  if ((stat && !stat.isFile()) || (retire && !stat)) return;
+  if ((stat && (onlyMissing || !stat.isFile())) || (retire && !stat)) return;
   if (fs.lstatSync(file + '.super-agent-tmp', { throwIfNoEntry: false })?.isSymbolicLink()) return;
   writeSafe(dir, file, merged(file, retire ? '这条经验已停用。' : '已验证的经验：' + text, '---\nsuper-agent: lesson\n---'));
 }

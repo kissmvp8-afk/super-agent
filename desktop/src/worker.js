@@ -76,7 +76,7 @@ class Worker {
   // Begin working on a request (the caller already has the user's approval and called work.start). Returns at once; the loop runs on.
   begin(folder, request) {
     if (this.actives.has(request)) throw new Error('这条需求正在做');
-    const active = { request, folder, controller: new AbortController(), stopping: false, steps: new Map() };
+    const active = { request, folder, controller: new AbortController(), approvals: new AbortController(), stopping: false, steps: new Map() };
     this.actives.set(request, active);
     active.done = this.loop(active).catch(async error => {
       await this.call('work.stop', { folder, request, reason: 'stopped' }).catch(() => {});   // nothing can go on; the approval ends
@@ -95,6 +95,7 @@ class Worker {
     const result = await this.call('work.stop', { folder: active ? active.folder : folder, request, reason });
     if (active) {
       active.stopping = true;
+      active.approvals.abort();
       this.wake();
       this.onEvent('changed', { request, running: true, stopping: true });
     }
@@ -223,7 +224,7 @@ class Worker {
     try {
       const options = {
         purpose: path.basename(folder) + ' · ' + step.name + (step.action === 'write' ? ' · 编写' : ' · 检查'),
-        mode: step.action, model: step.model, secret: this.secretOf(step.provider), signal: active.controller.signal,
+        mode: step.action, model: step.model, secret: this.secretOf(step.provider), signal: active.controller.signal, approvalSignal: active.approvals.signal,
         onStart: () => { active.steps.get(step.step).lastActivity = Date.now(); },
         onProgress: text => {
           active.steps.get(step.step).lastActivity = Date.now();

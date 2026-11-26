@@ -1,0 +1,31 @@
+:root { --rs-s1: #257de0; --rs-s2: #f47230; --rs-s3: #00b894; --rs-s4: #f2a600; }
+@media (prefers-color-scheme: dark) { :root { --rs-s1: #338ced; --rs-s2: #e76624; --rs-s3: #00a888; --rs-s4: #d28e05; } }
+.rs-charts { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); gap: 10px; }
+.rs-chart { margin: 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r-m, 14px); background: var(--panel); box-shadow: var(--rim, inset 0 0 0 transparent), var(--shadow-1); }
+.rs-chart-title { font-size: 13px; margin-bottom: 6px; }
+.rs-chart-title b { font-family: var(--font-serif, serif); font-weight: 600; font-size: 14px; }
+.rs-chart-empty { font-size: 12px; margin: 8px 0; }
+.rs-svg { width: 100%; height: auto; display: block; overflow: visible; }
+.rs-axis { stroke: var(--line); stroke-width: 1; }
+.rs-tick { fill: var(--muted); font-size: 9px; font-family: var(--font-mono, ui-monospace, monospace); }
+.rs-value { fill: var(--text); font-size: 10px; font-weight: 600; }
+.rs-target { stroke: var(--ok); stroke-width: 1; stroke-dasharray: 4 3; opacity: .75; }
+.rs-area { opacity: .16; pointer-events: none; }
+.rs-line { fill: none; stroke: var(--rs-s1); stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round;
+  stroke-dasharray: 900; stroke-dashoffset: 0; animation: rs-draw var(--motion-draw, 600ms) var(--ease-out, ease-out) both; }
+@keyframes rs-draw { from { stroke-dashoffset: 900; } to { stroke-dashoffset: 0; } }
+.rs-hit { fill: transparent; cursor: pointer; }
+.rs-dot { fill: var(--panel); stroke: var(--rs-s1); stroke-width: 2; transition: r var(--motion-fast) var(--ease-spring), stroke-width var(--motion-fast) var(--ease); }
+.rs-dot.pass { fill: var(--rs-s1); }
+.rs-pt:hover .rs-dot { r: 6.5; stroke-width: 2.5; }
+.rs-series { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round;
+  stroke-dasharray: 900; stroke-dashoffset: 0; animation: rs-draw var(--motion-draw, 600ms) var(--ease-out, ease-out) both; }
+.rs-series.s1, .rs-swatch.s1 { stroke: var(--rs-s1); background: var(--rs-s1); }
+.rs-series.s2, .rs-swatch.s2 { stroke: var(--rs-s2); background: var(--rs-s2); }
+.rs-series.s3, .rs-swatch.s3 { stroke: var(--rs-s3); background: var(--rs-s3); }
+.rs-series.s4, .rs-swatch.s4 { stroke: var(--rs-s4); background: var(--rs-s4); }
+.rs-legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: 12px; color: var(--ink-soft); margin-top: 4px; }
+.rs-key { display: inline-flex; align-items: center; gap: 5px; }
+.rs-swatch { width: 12px; height: 3px; border-radius: 2px; display: inline-block; }
+
+@media (prefers-reduced-motion: reduce) { .rs-line, .rs-series { animation: none; } }

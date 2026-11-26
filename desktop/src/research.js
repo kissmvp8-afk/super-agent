@@ -38,6 +38,7 @@ function rentalQuote(state, machine, budget) {
   if (!machine?.paid || !r || !Number.isFinite(machine.price) || !(machine.maxHours > 0)) return null;
   const amount = maximum(machine.price / 60, machine.maxHours * 3600000);
   const terms = budget ? budget.terms(amount) : { key: '', words: '' };
+  if (budget && terms.key === null) return null;
   const version = crypto.createHash('sha256').update(JSON.stringify([state.request, r.n, r.change?.commit, machine,
     state.roadmap?.train, state.roadmap?.eval, terms.key])).digest('hex');
   return { version, terms: terms.key, words: paidWords(state, r, machine) + terms.words };
@@ -291,7 +292,7 @@ class Research {
     const next = nextAction(state, { paid: Boolean(machine && machine.paid) });
     const top = best(state);
     const quote = state.ask?.kind === 'paid' ? rentalQuote(state, machine, this.budget) : null;
-    const ask = state.ask?.kind === 'paid' ? { ...state.ask, words: quote?.words || '请先在电脑上补全训练机的小时单价，再确认这一轮。' } : state.ask;
+    const ask = state.ask?.kind === 'paid' ? { ...state.ask, words: quote?.words || this.budget?.error || '请先在电脑上补全训练机的小时单价，再确认这一轮。' } : state.ask;
     return { ...state, ask, quote, running: this.running(request), next, best: top ? top.n : null, machineInfo: machine, machines: this.machineStore.list(), who: this.who(),
       steps: this.template.steps.map(s => ({ id: s.id, kind: s.kind, name: s.name })), stepWords: STEP_WORDS };
   }
@@ -425,7 +426,8 @@ class Research {
       if (signal.aborted) return;
       const state = this.get(request);
       if (!state) throw new ResearchError('找不到这一层');
-      const machine = state.machine ? this.machineStore.get(state.machine) : null;
+      const activeRun = state.rounds.at(-1)?.run;
+      const machine = activeRun?.job && !activeRun.job.ended && activeRun.config ? activeRun.config : state.machine ? this.machineStore.get(state.machine) : null;
       const action = nextAction(state, { paid: Boolean(machine && machine.paid) });
       if (action.kind === 'done') return;
       if (action.kind === 'ask') {
@@ -494,7 +496,7 @@ class Research {
     if (!provider) throw new ResearchError('还没有连上能用的 AI，请先在「AI 助手」里连接');
     const mode = s.mode === 'write' ? 'write' : s.mode === 'look' ? 'review' : 'plan';
     if (this.manager) prompt += this.manager.context(state.folder, state.request);
-    const output = await this.runAI(provider, prompt, { purpose: path.basename(state.folder) + ' · ' + state.goal.slice(0, 32) + ' · ' + s.name, mode, cwd, signal });
+    const output = await this.runAI(provider, prompt, { activity: { folder: state.folder, request: state.request, step: s.id, name: s.name }, purpose: path.basename(state.folder) + ' · ' + state.goal.slice(0, 32) + ' · ' + s.name, mode, cwd, signal });
     const report = splitReport(typeof output === 'string' ? output : output?.output || '');
     if (this.manager && report.messages.length) await this.manager.deliver(state.folder, state.request, report.messages);
     return { output: report.clean, provider };
@@ -570,7 +572,7 @@ class Research {
         state.lastSent = r.change.commit;
         const token = (String(state.request).toLowerCase().replace(/[^a-z0-9]/g, '').slice(-16) || 'floor') + '-' + r.n + '-' + crypto.randomBytes(3).toString('hex');
         const commands = [{ name: 'train', command: state.roadmap.train }, { name: 'eval', command: state.roadmap.eval }];
-        r.run = { startedAt: this.now(), machine: machine.name, paid: machine.paid, sent: files.map(f => f.path), phase: '训练' };
+        r.run = { startedAt: this.now(), config: { ...machine }, machine: machine.name, paid: machine.paid, sent: files.map(f => f.path), phase: '训练' };
         if (machine.paid) {
           const quote = currentQuote();
           if (!quote || quote.version !== r.approvedRun) { r.approvedRun = null; return; }
@@ -600,9 +602,20 @@ class Research {
           if (error.unreachable && ++misses < 60) { r.run.words = error.message; this.save(state); await pause(this.pollMs, signal); continue; }
           throw error;
         }
-        r.run.tail = st.tail.slice(-1500);
-        r.run.phase = st.exits.train === undefined ? '训练' : '评估';
-        r.run.checkedAt = this.now();
+        const tail = st.tail.slice(-1500), phase = st.exits.train === undefined ? '训练' : '评估';
+        if (st.alive || st.done || (tail && tail !== r.run.tail) || phase !== r.run.phase) r.run.checkedAt = this.now();
+        r.run.tail = tail;
+        r.run.phase = phase;
+        if (st.leaseError) {
+          r.run.elapsedMs = 0;
+          r.run.job = null;
+          throw new ResearchError('租机没有启动训练，请在训练机确认 Python 3 可用后重试');
+        }
+        if (st.expired) {
+          r.run.endedAt = this.now();
+          r.run.job = null;
+          throw new ResearchError('这一轮已到批准的训练时长，训练机已停下本轮任务');
+        }
         if (st.done) break;
         if (machine.paid && machine.maxHours && this.now() - r.run.startedAt > machine.maxHours * 3600e3) {
           await this.machines.cancel(machine, r.run.job);
@@ -614,6 +627,7 @@ class Research {
         await pause(this.pollMs, signal);
       }
       r.run.endedAt = this.now();
+      r.run.elapsedMs = st.elapsedMs;
       r.run.job = { ...r.run.job, ended: true };
       for (const [name, which] of [['train', '训练'], ['eval', '评估']]) {
         const code = st.exits[name];
@@ -639,7 +653,7 @@ class Research {
       this._log(state, { who: 'machine', step: 'run', text: '跑完了，取回了指标' });
       if (machine.paid) this.remind('训练跑完了', '「' + machine.name + '」是租的训练机，不用的话记得关机，免得空转花钱。');
     } finally {
-      if (r.run?.charge && (!r.run.job || r.run.job.ended)) this.budget?.finish(r.run.charge);
+      if (r.run?.charge && (!r.run.job || r.run.job.ended)) this.budget?.finish(r.run.charge, r.run.elapsedMs);
       this.machines.release(machine, state.request);
     }
   }

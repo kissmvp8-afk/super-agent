@@ -535,11 +535,19 @@ function dispatchWords(outline) {
 }
 
 // Every AI run the app starts goes through here, so it is counted (provider, model, purpose, time; never content).
+const activeOfficeSteps = new Set();
 async function runAI(id, prompt, options = {}) {
   id = providers.canonical(id);
-  return budget.runAI(id, prompt, options, {
-    name: providers.provider(id).name, timeout: planner.timeoutFor(options.mode, options.timeout), run: planner.run, usage,
-  });
+  const activity = options.activity && { ...options.activity, lastActivity: null };
+  const monitored = activity ? { ...options,
+    onStart: () => { activity.lastActivity = Date.now(); activeOfficeSteps.add(activity); options.onStart?.(); },
+    onProgress: chunk => { activity.lastActivity = Date.now(); options.onProgress?.(chunk); },
+  } : options;
+  try {
+    return await budget.runAI(id, prompt, monitored, {
+      name: providers.provider(id).name, timeout: planner.timeoutFor(options.mode, options.timeout), run: planner.run, usage,
+    });
+  } finally { if (activity) activeOfficeSteps.delete(activity); }
 }
 
 function secretOf(id) {
@@ -553,9 +561,7 @@ function projectLessons(folder) {
 function importVerifiedLessons(folder) {
   const vault = settings.notesVault(folder);
   const dir = obsidian.lessonDir(vault, path.basename(folder));
-  if (dir && !fs.existsSync(dir)) {
-    for (const g of memory.listGotchas(folder)) obsidian.writeLesson(vault, path.basename(folder), g.text);
-  }
+  if (dir) for (const g of memory.listGotchas(folder)) obsidian.writeLesson(vault, path.basename(folder), g.text, { onlyMissing: true });
 }
 
 // 同步到 Obsidian: after the work changed, the project's notes follow (a few seconds later, once for a burst of changes). Only for a
@@ -565,6 +571,7 @@ const notesTimers = new Map();
 async function syncNotes(folder, request, asked = false) {
   const vault = settings.notesVault(folder);
   if (!vault || (!asked && !fs.existsSync(vault))) return null;
+  importVerifiedLessons(folder);
   const state = await requireBackend().request('work.state', { folder, request });
   if (!state) return null;
   const title = notesTitles.get(request) || String(state.goal || '需求').slice(0, 40);
@@ -593,6 +600,11 @@ function registerActions() {
   // ---- the building: floors, research floors, training machines (floor-actions.js, docs/desktop-floors-research.md) ----------
   building = floorActions.register({
     handle, dataDir: app.getPath('userData'), projectInfo, backend: requireBackend, settings, runAI, secretOf, agents, critic, send, budget,
+    chooseVault: async folder => {
+      const picked = await dialog.showOpenDialog(window, { title: '选择你的 Obsidian 笔记库', properties: ['openDirectory'] });
+      if (picked.canceled || !picked.filePaths.length) return null;
+      settings.setNotesVault(folder, picked.filePaths[0]); importVerifiedLessons(folder); return picked.filePaths[0];
+    },
     planRequest: (folder, request) => {
       if (settings.roles.plan && ready(settings.roles.plan)) runOutline(request, 'draft', null, null, folder)
         .then(() => send('floors:changed', { folder, request })).catch(e => calmNotify(folder, 'wait_person', '补充需求已登记，大纲待拟定', e.message));
@@ -968,10 +980,11 @@ function registerActions() {
       if (controller.signal.aborted) throw new Error('已取消');
       let usedId = id;
       let result;
+      const activity = { folder: project.folder, request, step: kind, name: kind === 'critique' ? '审查大纲' : '拟定大纲' };
       const stageForPlan = dir => (attachments ? attachments.stageInto(request, dir) : '');
       try {
         result = await runAI(id, ask.prompt, {
-          secret: secretOf(id), signal: controller.signal, model: kind === 'critique' ? providers.modelFor(id, 'hard') : planModel,
+          activity, secret: secretOf(id), signal: controller.signal, model: kind === 'critique' ? providers.modelFor(id, 'hard') : planModel,
           purpose: path.basename(project.folder) + ' · ' + (kind === 'critique' ? '审查大纲' : '拟定大纲') + ' · ' + request, stageRefs: stageForPlan,
           onProgress: text => sendProgress('outline:progress', 'outline:' + request, { request, text: String(text).slice(-4000) }),
         });
@@ -982,7 +995,7 @@ function registerActions() {
         if (!fallback) throw err;
         usedId = fallback.id;
         result = await runAI(fallback.id, ask.prompt, {
-          secret: secretOf(fallback.id), signal: controller.signal, model: providers.modelFor(fallback.id, 'hard'),
+          activity, secret: secretOf(fallback.id), signal: controller.signal, model: providers.modelFor(fallback.id, 'hard'),
           purpose: path.basename(project.folder) + ' · ' + (kind === 'critique' ? '审查大纲' : '拟定大纲') + ' · ' + request, stageRefs: stageForPlan,
           onProgress: text => sendProgress('outline:progress', 'outline:' + request, { request, text: String(text).slice(-4000) }),
         });
@@ -2168,7 +2181,7 @@ function registerActions() {
     const views = items.map(item => requestView(item, { planning: planning.has(item.id),
       at: (item.work?.applied_at || item.work?.finished_at || 0) * 1000 }));
     return buildingBrief({ floors: building.floors.list(folder, views.map(v => v.id)), views, unavailable,
-      ...projectStore.standing(folder), research: id => {
+      ...projectStore.standing(folder), document: id => building.documents.get(id), research: id => {
         const state = building.research.get(id);
         return state?.folder === folder ? state : null;
       }, running: id => Boolean(worker.current(id) || planning.has(id) || building.research.running(id)) });
@@ -2893,11 +2906,11 @@ app.whenReady().then(() => {
     changed: () => { send('budget:changed', budget.view()); tellPhone('settings', null); },
     warn: words => { send('budget:warning', words); calmNotify(null, 'wait_person', '本月预算提醒', words); },
   });
-  let budgetMonth = budget.totals().month;
+  let lastBudget = budget.totals();
   setInterval(() => {
     const totals = budget.totals();
-    if (totals.month !== budgetMonth || totals.reserved > 0) budget.update();
-    budgetMonth = totals.month;
+    if (totals.month !== lastBudget.month || totals.spent !== lastBudget.spent || totals.reserved !== lastBudget.reserved) budget.update();
+    lastBudget = totals;
   }, 30000).unref();
   scorecard = new costs.Scorecard(path.join(app.getPath('userData'), 'scorecard.json'));
   localLibrary = new library.LocalLibrary(path.join(app.getPath('userData'), 'modules'));
@@ -3046,6 +3059,7 @@ app.whenReady().then(() => {
       const working = worker.current();
       for (const folder of settings.projects) {
         const steps = working.filter(w => w.folder === folder && !w.stopping).flatMap(w => w.steps.map(s => ({ ...s, request: w.request })));
+        steps.push(...[...activeOfficeSteps].filter(s => s.folder === folder));
         const training = [];
         for (const f of building.floors.list(folder)) for (const request of f.requests) {
           if (f.template !== 'research' || !building.research.running(request)) continue;
@@ -3054,7 +3068,7 @@ app.whenReady().then(() => {
             lastSeen: r.run.checkedAt || r.run.startedAt });
         }
         const checks = [...worker.gateFingerprints.values()].filter(c => c.folder === folder)
-          .map(c => ({ ...c, reason: c.fp, signature: c.fp }));
+          .map(c => ({ ...c, signature: c.fp }));
         projects.push({ folder, steps, training, checks });
         try {
           const [stat, volume] = await Promise.all([fs.promises.stat(folder), fs.promises.statfs(folder)]);
@@ -3075,6 +3089,7 @@ app.whenReady().then(() => {
   setInterval(check, 60000).unref();
   check();
   createWindow();
+  budget.update();
   resumeWork();
 });
 

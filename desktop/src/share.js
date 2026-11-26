@@ -238,7 +238,15 @@ async function upload(pkg, options) {
 
 // Experience cards share only the reviewed lesson, without project names, vault paths or personal notes.
 function lessonText(value) {
-  const text = String(value || '').replace(/(?:file:\/\/\/?|[a-z]:[\\/]|\\\\|~[\\/]|\/(?!\/))[^，。；、\n"'<>\x60]*/gi, '[本地路径]')
+  const locations = /https?:\/\/[^\s，。；、"'<>\x60]+|(?:file:\/\/\/?|[a-z]:[\\/]|\\\\|~[\\/]|\.{1,2}[\\/]|(?<![\w/])\/)[^，。；、\n"'<>()\x60]*|\b[\w.-]+(?:[\\/][\w.-]+)+\.[a-z\d]{1,12}\b/gi;
+  const text = String(value || '').replace(locations, location => {
+    if (!/^https?:/i.test(location)) return '[本地路径]';
+    try {
+      const url = new URL(location);
+      if (!url.hostname.includes('.') || /^(?:\d+\.|\[)|\.(?:local|localhost|internal)$/i.test(url.hostname)) return '[本地链接]';
+      return url.origin + url.pathname;
+    } catch { return '[链接]'; }
+  })
     .replace(/(?:token|password|passwd|api[_-]?key|secret|密码)\s*[:=]\s*[^\s，。；]+/gi, '[已隐藏]')
     .replace(/[\r\n]+/g, ' ').replace(/<!--|-->/g, '').trim().slice(0, 600);
   const clean = scrub({ files: { 'lesson.md': Buffer.from(text).toString('base64') } });

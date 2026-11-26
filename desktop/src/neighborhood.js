@@ -4,6 +4,7 @@
 // a training command, an approval record or an experiment's raw log to draw the neighborhood.
 const { createHash } = require('node:crypto');
 const { rentalQuote, STEP_WORDS } = require('./research');
+const { lessonText } = require('./share');
 const RESEARCH_NEEDS = {
   roadmap: '实验路线图等你确认', choose: '等你选下一轮方案',
   paid: '这轮训练要花钱，等你单独批准', stuck: '实验遇到了问题，等你查看',
@@ -18,7 +19,7 @@ function researchRoom(item, state, running) {
   return { id: item.id, text: item.text.slice(0, 120), words, need, running, done };
 }
 
-function buildingBrief({ floors, views, goal, research, running, at = 0, unavailable = false, now = Date.now() }) {
+function buildingBrief({ floors, views, goal, research, document, running, at = 0, unavailable = false, now = Date.now() }) {
   const byId = new Map(views.map(v => [v.id, v]));
   let lastActivity = at;
   const levels = floors.map(f => {
@@ -30,6 +31,14 @@ function buildingBrief({ floors, views, goal, research, running, at = 0, unavail
         const state = research(id);
         lastActivity = Math.max(lastActivity, state?.updatedAt || 0);
         return [researchRoom(v, state, running(id))];
+      }
+      if (f.template === 'survey' || f.template === 'writing') {
+        const d = document?.(id), done = d?.status === 'done';
+        lastActivity = Math.max(lastActivity, d?.updatedAt || 0);
+        const need = d?.status === 'waiting' ? { kind: 'stuck', words: '报告需要你在电脑上看一下' } : null;
+        const summary = done ? lessonText(d.handoff).slice(0, 240) : '';
+        return [{ id, text: v.text.slice(0, 120), words: need?.words || (done ? '已交付' : d?.step === 'review' ? '正在独立复核' : d ? '正在准备报告' : '等待开始'),
+          need, running: d?.status === 'running', done, summary }];
       }
       lastActivity = Math.max(lastActivity, v.at || 0);
       return [{ id, text: v.text.slice(0, 120), words: v.words, need: v.need, running: running(id), done: v.stage === 'applied' }];
@@ -87,6 +96,26 @@ function briefAnswer(projects, named) {
     + (working ? '有 ' + working + ' 条正在做。' : '') + (waiting.length ? '有 ' + waiting.length + ' 件事等你看一眼。' : unknown ? '' : '目前没有要你处理的事。');
   return { kind: 'summary', reply: [summary, ...lines].join('\n'), links: [...waiting, ...others] };
 }
+function experimentCharts(state) {
+  const thresholds = state.roadmap?.thresholds || [];
+  const done = state.rounds.filter(r => Array.isArray(r.verdict));
+  if (!done.length) return null;
+  const keys = new Set(thresholds.map(t => t.key));
+  // Keep the same two curves and last four traces the desktop draws. No commands, logs or machine settings leave the computer.
+  const names = [...new Set(done.flatMap(r => Object.keys(r.data?.curves || {})))].filter(k => /^[A-Za-z0-9_][A-Za-z0-9_./-]{0,59}$/.test(k) && !k.includes('..')).slice(0, 2);
+  const rounds = done.map(r => ({ n: r.n, title: r.title || '',
+    verdict: r.verdict.filter(v => keys.has(v.key) && Number.isFinite(v.value)).map(({ key, value }) => ({ key, value })) }));
+  for (const name of names) {
+    const indexes = done.map((r, i) => r.data?.curves?.[name]?.length ? i : -1).filter(i => i >= 0).slice(-4);
+    for (const i of indexes) {
+      const row = rounds[i];
+      row.data ??= { curves: {} };
+      row.data.curves[name] = done[i].data.curves[name];
+    }
+  }
+  return { thresholds: thresholds.map(({ key, label, op, target, unit }) => ({ key, label, op, target, unit })), rounds };
+}
+
 function experimentCard(state, machine, budget) {
   const round = state.rounds.at(-1), kind = state.ask?.kind || null;
   const options = kind === 'choose' ? (round?.conclusion?.options || []).map(o => ({ title: o.title, what: o.what })) : [];
@@ -98,6 +127,7 @@ function experimentCard(state, machine, budget) {
   // Bind the person's answer to exactly the options or rental terms displayed, including which machine will run them.
   const terms = kind === 'paid' ? [machine, state.roadmap?.train, state.roadmap?.eval, rental?.version] : null;
   card.version = createHash('sha256').update(JSON.stringify([state.request, card, terms])).digest('hex');
+  card.charts = experimentCharts(state);
   return card;
 }
 function answerExperiment(engine, folder, request, version, option) {

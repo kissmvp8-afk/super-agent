@@ -20,6 +20,7 @@ const { Research, ResearchError } = require('./research');
 const { Machines, MachineStore, MachineError } = require('./machine');
 const { Workspace } = require('./workspace');
 const obsidian = require('./obsidian');
+const { Documents, isDocument } = require('./documents');
 const floorMail = require('./floor-mail');
 
 const RESEARCHY = /训练|实验|调参|超参|奖励函数|奖励曲线|reward|收敛|强化学习|\bRL\b|仿真|isaac|\bppo\b|消融|ablation|sim2real|策略网络/i;
@@ -30,7 +31,7 @@ function plain(error) {
   return error;
 }
 
-function register({ handle, dataDir, projectInfo, backend, settings, runAI, secretOf, agents, critic, send, notify, budget, planRequest = () => {}, briefFor = () => '', onBusy = () => {} }) {
+function register({ handle, dataDir, projectInfo, backend, settings, runAI, secretOf, agents, critic, send, notify, budget, planRequest = () => {}, briefFor = () => '', chooseVault, onBusy = () => {} }) {
   const floors = new FloorStore(path.join(dataDir, 'floors.json'));
   const machineStore = new MachineStore(path.join(dataDir, 'machines.json'));
   const machines = new Machines();
@@ -69,6 +70,22 @@ function register({ handle, dataDir, projectInfo, backend, settings, runAI, secr
     deliver: (folder, req, messages) => floorMail.deliver({ floors, folder, request: req, messages, reopen,
       brief: (folder, f) => [f.goal, briefFor(folder, f)].filter(Boolean).join('\n') }),
   };
+  function syncDocument(s) {
+    const vault = vaultOf(s.folder);
+    if (!vault && settings.notesVault(s.folder)) throw new Error('笔记库暂时离线，请连接后继续同步');
+    const floor = floors.floorOf(s.folder, s.request);
+    if (floor?.template !== s.template) throw new Error('这条需求已经移到另一层');
+    if (vault) obsidian.writePackage(vault, { project: path.basename(s.folder), floor: floor.name, text: s.handoff, pkg: s.draft });
+  }
+  const documents = new Documents({
+    dir: path.join(dataDir, 'documents'), manager,
+    who: author => { const w = who(); return { ...w, checker: author ? critic(author) : w.checker }; },
+    runAI: (id, prompt, options) => runAI(id, prompt, { ...options, secret: secretOf(id) }),
+    context: (folder, id) => floors.stairs(folder, floors.floorOf(folder, id)?.id),
+    publish: s => { syncDocument(s); floors.finish(s.folder, floors.floorOf(s.folder, s.request).id, s.draft, s.handoff); },
+    changed: s => { send('floors:changed', { folder: s.folder, request: s.request });
+      if (s.status === 'waiting') notify(s.folder, '楼层需要你看一下', s.error); },
+  });
   const research = new Research({
     manager,
     dir: path.join(dataDir, 'research'),
@@ -101,7 +118,7 @@ function register({ handle, dataDir, projectInfo, backend, settings, runAI, secr
     finished: async (request, pkg, text) => {
       const state = research.get(request);
       const f = state && floors.floorOf(state.folder, request);
-      if (!f) return;
+      if (f?.template !== 'research') return;
       floors.finish(state.folder, f.id, pkg, text);
       const vault = vaultOf(state.folder);
       if (vault) obsidian.writePackage(vault, { project: path.basename(state.folder), floor: f.name, text, pkg });
@@ -169,7 +186,7 @@ function register({ handle, dataDir, projectInfo, backend, settings, runAI, secr
       const [item] = await backend().request('request.submit_suggestions', {
         folder, message_id: 'floor:' + ticket.id, suggestions: [{ index: 0, text: ticket.note }],
       });
-      await placed(folder, item, floor);
+      if (!floors.floor(folder, floor).requests.includes(item.id)) await placed(folder, item, floor);
       const target = floors.floor(folder, floor);
       const stored = target.followups.find(t => t.id === ticket.id);
       stored.request = item.id;
@@ -191,14 +208,14 @@ function register({ handle, dataDir, projectInfo, backend, settings, runAI, secr
       paid: paidMachine || opts.paid === true || /租机|租用|付费/.test(opts.note),
       large: opts.large === true || /重写|推倒重来|全面改动|整体重构/.test(opts.note) });
     if (res.reopened) await materialize(folder, target.id, res.followup);
-    else notify(folder, '下楼补单等你确认', res.ticket.reason);
+    else if (!res.duplicate) notify(folder, '下楼补单等你确认', res.ticket.reason);
     send('floors:changed', { folder });
     return res;
   }
   handle('floors:reopen', guard((floor, opts) => reopen(project().folder, floor, opts)));
-  handle('floors:resolve-reopen', guard(async (floor, approve = true) => {
+  handle('floors:resolve-reopen', guard(async (floor, approve, ticket) => {
     const { folder } = project();
-    const res = floors.resolveReopen(folder, id(floor), approve === true);
+    const res = floors.resolveReopen(folder, id(floor), approve === true, id(ticket));
     if (res.reopened) await materialize(folder, floor, res.followup);
     send('floors:changed', { folder });
     return res;
@@ -212,14 +229,27 @@ function register({ handle, dataDir, projectInfo, backend, settings, runAI, secr
   // Move a request to another floor (undo the automatic choice): a research request moved off a research floor keeps its state,
   // which is simply no longer shown.
   handle('floors:move', guard(async (request, floor) => {
-    const p = project();
-    floors.assign(p.folder, id(floor), id(request), { requestIds: await requestIds(p.folder) });
-    const f = floors.floor(p.folder, floor);
-    if (f.template === 'research') research.create(request, p.folder, (await backend().request('request.list', { folder: p.folder })).find(r => r.id === request).text);
+    const p = project(), dest = floors.floor(p.folder, id(floor));
+    const item = await backend().request('request.get', { folder: p.folder, request: id(request) });
+    const source = floors.floorOf(p.folder, request);
+    if (isDocument(source?.template) && source.template !== dest.template) await documents.pause(request);
+    if (source?.template === 'research' && dest.template !== 'research' && research.running(request)) await research.stop(request);
+    floors.assign(p.folder, dest.id, request, { requestIds: await requestIds(p.folder) });
+    const f = dest;
+    if (isDocument(f.template)) {
+      documents.create(p.folder, request, f.template, item.text);
+      documents.start(request);
+    } else if (f.template === 'research') research.create(request, p.folder, item.text);
     send('floors:changed', { folder: p.folder });
     return { floor: f.id, template: f.template };
   }));
 
+  for (const file of fs.existsSync(documents.dir) ? fs.readdirSync(documents.dir) : []) {
+    if (/^[a-zA-Z0-9_-]+\.json$/.test(file)) {
+      const s = documents.get(file.slice(0, -5));
+      if (s?.status === 'running' && floors.floorOf(s.folder, s.request)?.template === s.template) documents.start(s.request);
+    }
+  }
   // After main.js stored a new request: put it on its floor. Returns {floor, template, auto}.
   async function placed(folder, item, floorId) {
     // The virtual ground floor already contains every unassigned build request.
@@ -238,6 +268,10 @@ function register({ handle, dataDir, projectInfo, backend, settings, runAI, secr
     }
     if (!floor) return { floor: null, template: 'build', auto: false };
     floors.assign(folder, floor.id, item.id, { requestIds: ids.filter(r => r !== item.id) });
+    if (isDocument(floor.template)) {
+      documents.create(folder, item.id, floor.template, item.text);
+      documents.start(item.id);
+    }
     if (floor.template === 'research') {
       const state = research.create(item.id, folder, item.text);
       const stairs = floors.stairs(folder, floor.id);
@@ -248,6 +282,22 @@ function register({ handle, dataDir, projectInfo, backend, settings, runAI, secr
     return { floor: floor.id, template: floor.template, auto };
   }
 
+  handle('floors:document', guard(async (request, action) => {
+    const p = project(), f = floors.floorOf(p.folder, id(request));
+    if (!f || !isDocument(f.template)) throw new Error('这里没有这份报告');
+    if (!documents.get(request)) {
+      const item = await backend().request('request.get', { folder: p.folder, request });
+      documents.create(p.folder, request, f.template, item.text);
+    }
+    if (action === 'start') documents.start(request);
+    else if (action === 'sync') {
+      const s = documents.get(request);
+      if (!s.handoff) throw new Error('这份报告还没有定稿');
+      if (!vaultOf(p.folder) && !(await chooseVault(p.folder))) return s;
+      syncDocument(s);
+    } else if (action !== 'view') throw new Error('操作不对');
+    return { ...documents.get(request), vault: Boolean(vaultOf(p.folder)) };
+  }));
   const req = request => { id(request); return request; };
   handle('research:view', guard(async request => research.view(req(request))));
   handle('research:confirm', guard(async (request, patch) => { research.confirm(req(request), patch || {}); research.start(request); return research.view(request); }));
@@ -268,7 +318,7 @@ function register({ handle, dataDir, projectInfo, backend, settings, runAI, secr
     return machines.check(m, { workCopy: ws && ws.exists() ? ws.files : null });
   }));
 
-  return { floors, research, machines, manager, placed, busy: () => research.actives.size > 0, looksLikeResearch };
+  return { floors, research, documents, machines, manager, placed, busy: () => research.actives.size > 0 || documents.active.size > 0, looksLikeResearch };
 }
 
 module.exports = { register, looksLikeResearch };

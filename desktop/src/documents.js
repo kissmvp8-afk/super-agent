@@ -29,13 +29,14 @@ class Documents {
     this.active = new Map();
   }
   file(id) {
-    if (!/^[a-zA-Z0-9_-]{1,80}$/.test(id)) throw new Error('需求编号不对');
+    if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(id)) throw new Error('需求编号不对');
     return path.join(this.dir, id + '.json');
   }
   get(id) {
     try { return JSON.parse(fs.readFileSync(this.file(id), 'utf8')); } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
   }
   save(s) {
+    s.updatedAt = Date.now();
     fs.mkdirSync(this.dir, { recursive: true });
     fs.writeFileSync(this.file(s.request) + '.tmp', JSON.stringify(s), { mode: 0o600 });
     fs.renameSync(this.file(s.request) + '.tmp', this.file(s.request));
@@ -43,15 +44,27 @@ class Documents {
   }
   create(folder, request, template, goal) {
     if (!isDocument(template)) throw new Error('不支持这一种楼层');
-    if (!this.get(request)) this.save({ folder, request, template, goal, step: 'draft', drafts: 0, feedback: '', status: 'idle' });
+    const previous = this.get(request);
+    if (previous?.template === template) return;
+    const file = this.file(request);
+    if (previous) fs.copyFileSync(file, file + '.' + previous.template);
+    const archived = file + '.' + template;
+    this.save(fs.existsSync(archived) ? JSON.parse(fs.readFileSync(archived, 'utf8')) :
+      { folder, request, template, goal, step: 'draft', drafts: 0, feedback: '', status: 'idle' });
   }
   start(id) {
-    if (this.active.has(id)) return this.active.get(id);
-    const job = Promise.resolve().then(() => this.advance(id)).finally(() => this.active.delete(id));
-    this.active.set(id, job);
+    if (this.active.has(id)) return this.active.get(id).job;
+    const controller = new AbortController();
+    const job = Promise.resolve().then(() => this.advance(id, controller.signal)).finally(() => this.active.delete(id));
+    this.active.set(id, { controller, job });
     return job;
   }
-  async advance(id) {
+  async pause(id) {
+    const active = this.active.get(id);
+    active?.controller.abort();
+    await active?.job;
+  }
+  async advance(id, signal) {
     const s = this.get(id);
     if (!s || s.status === 'done') return;
     try {
@@ -61,10 +74,12 @@ class Documents {
         const { maker, checker } = this.who(s.author);
         const provider = s.step === 'draft' ? maker : checker;
         if (!provider || (s.step === 'review' && provider === s.author)) throw new Error('需要另一家已连接的 AI 独立复核，请在「AI 助手」中连接后继续');
+        const stepName = templates.step(t, s.step).name;
         const prompt = templates.say(t, s.step, { goal: s.goal, stairs: this.context(s.folder, id),
           feedback: s.feedback, draft: JSON.stringify(s.draft || {}) }) + this.manager.context(s.folder, id)
           + '\n用 <<<DOCUMENT_JSON 和 DOCUMENT_JSON>>> 两行包住返回的 JSON。';
-        const result = await this.runAI(provider, prompt, { mode: 'plan', purpose: path.basename(s.folder) + ' · ' + t.name + ' · ' + templates.step(t, s.step).name });
+        const result = await this.runAI(provider, prompt, { mode: 'plan', signal, activity: { folder: s.folder, request: id, step: s.step, name: stepName }, purpose: path.basename(s.folder) + ' · ' + s.goal.slice(0, 32) + ' · ' + stepName });
+        signal.throwIfAborted();
         const report = splitReport(result.tail || result.output || '');
         const match = report.clean.match(/<<<DOCUMENT_JSON\s*([\s\S]+?)\s*DOCUMENT_JSON>>>/);
         if (!match) throw new Error('没有收到完整报告，可从这一步重试');
@@ -84,7 +99,9 @@ class Documents {
       await this.publish(s);
       s.status = 'done'; this.save(s);
     } catch (e) {
-      s.status = 'waiting'; s.error = e instanceof SyntaxError ? '报告格式不完整，请从这一步重试' : e.message; this.save(s);
+      s.status = signal.aborted ? 'idle' : 'waiting';
+      s.error = signal.aborted ? null : e instanceof SyntaxError ? '报告格式不完整，请从这一步重试' : e.message;
+      this.save(s);
     }
   }
 }

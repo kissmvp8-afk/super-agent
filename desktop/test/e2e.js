@@ -325,6 +325,13 @@ read answer
     assert.equal(await page.locator('.role').count(), 1);
     assert.equal(await page.locator('#models-step').count(), 0);
     await page.getByText('你有：Claude、ChatGPT（Codex）、Antigravity（Gemini）、DeepSeek').waitFor();   // ① collapses to one line once saved
+    await page.locator('#budget-limit').fill('0');
+    await page.locator('#budget-form button').click();
+    await page.locator('#budget-total', { hasText: '已到上限' }).waitFor();
+    assert.equal((await page.evaluate(() => window.superAgent.state())).budget.limit, 0);
+    await page.locator('#budget-limit').fill('');
+    await page.locator('#budget-form button').click();
+    await page.waitForFunction(() => !document.querySelector('#budget-total').textContent.includes('已到上限'));
     await shot('3-helpers.png');
     await page.locator('#role-list').scrollIntoViewIfNeeded();
     await shot('3b-jobs.png');
@@ -1136,7 +1143,7 @@ read answer
       'activateFloor', 'addAttachments', 'addFloors', 'adoptRole', 'answerBudget', 'applyWork', 'approveOutline', 'arenaAdopt', 'arenaStart',
       'askAssistant', 'autoStartOutline', 'cancelPlanner', 'cancelUpdate', 'checkMachine', 'checkQuota', 'chooseProject', 'chooseProviders',
       'clearUpdates', 'closeTerminal', 'continueWork', 'decide', 'decideAll', 'detectProviders', 'dismissFloorRelay', 'dismissHabit', 'editOutline',
-      'exportRole', 'fastStart', 'floorRoom', 'forgetGotcha', 'forgetPreference', 'foundProject', 'githubDeliver', 'githubMerge',
+      'exportRole', 'fastStart', 'floorDocument', 'floorRoom', 'forgetGotcha', 'forgetPreference', 'foundProject', 'githubDeliver', 'githubMerge',
       'githubOpen', 'githubProject', 'githubPublish', 'githubRepos', 'githubTake', 'githubView', 'importTeam', 'input', 'keepRule',
       'launchFinished', 'launchSuggestions', 'liftThrottle', 'listAttachments', 'listFinished', 'listFloors', 'listMachines',
       'listProjects', 'listRequests', 'listUpdates', 'liveQuota', 'moveToFloor', 'onArenaChanged', 'onBudgetChanged', 'onBudgetWarning', 'onCoordinatorChanged',

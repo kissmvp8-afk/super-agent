@@ -82,3 +82,18 @@ test('approvals never survive cancellation and changing the limit never approves
   b.setLimit(null);
   assert.equal(open().view().limit, null);
 });
+
+test('an unreadable ledger blocks spending, preserves the original file and lets subscriptions continue', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-unreadable-budget-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const file = path.join(root, 'budget.json');
+  fs.writeFileSync(file, '{');
+  const budget = new MonthlyBudget(file);
+  assert.match(budget.view().error, /付费任务已暂停/);
+  assert.throws(() => budget.setLimit(null), /账单/);
+  assert.throws(() => budget.begin(1, 60000, null), /账单/);
+  const deps = { name: '测试', timeout: 60000, usage: { record() {} }, run: async id => id };
+  assert.equal(await budget.runAI('claude', '订阅', {}, deps), 'claude');
+  await assert.rejects(budget.runAI('deepseek', '按量', {}, deps), /账单/);
+  assert.equal(fs.readFileSync(file, 'utf8'), '{');
+});

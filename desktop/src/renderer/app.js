@@ -116,6 +116,7 @@
   let floorsData = { floors: [], templates: {} };
   let selectedFloor = null;          // the floor the user picked: the requests below and the input box are about it
   const floorOf = new Map();         // request id -> its floor
+  let documentOpen = null;
   let researchOpen = false;          // the open request is on a research floor: its page is research.js
   let floorsView = null, researchView = null, floorNote = null;
   // Pages, side panels, drawers and the code view arrive and leave by themselves: motion.css gives each a way in and a way out
@@ -240,7 +241,8 @@
     const home = atHome || !state.project;
     glide(ui.home, home);
     glide(ui.chat, !home && !current);
-    glide(ui.outline, !home && Boolean(current) && !researchOpen);
+    glide(ui.outline, !home && Boolean(current) && !researchOpen && !documentOpen);
+    glide($('document-page'), !home && Boolean(current) && Boolean(documentOpen));
     glide($('research-page'), !home && Boolean(current) && researchOpen);
     show(ui.handsWrap, !home);
     ui.navHome.classList.toggle('on', home);
@@ -283,9 +285,9 @@
     for (const issue of state.patrol || []) out.push({ kind: 'failed', rank: 0, patrol: true,
       folder: issue.folder, request: issue.request, text: issue.text, label: '小区巡查' });
     const spending = state.budget;
-    if (spending?.reached || spending?.pending.length) {
+    if (spending?.error || spending?.reached || spending?.pending.length) {
       out.push({ kind: 'accepting', rank: -1, budget: true,
-        text: spending.reached ? '本月花钱已到上限' : '付费调用等待批准',
+        text: spending.error || (spending.reached ? '本月花钱已到上限' : '付费调用等待批准'),
         label: spending.pending.length ? spending.pending.length + ' 次付费调用等你确认' : '查看月度预算' });
     }
     if (current && workState && state.project) {
@@ -304,7 +306,7 @@
     }
     for (const p of projectsCache) {
       for (const f of p.brief?.floors || []) {
-        if (f.template !== 'research') continue;
+        if (!['research', 'survey', 'writing'].includes(f.template)) continue;
         for (const r of f.rooms) {
           if (!r.need || seen.has(r.id)) continue;
           seen.add(r.id);
@@ -822,6 +824,11 @@
       const planRow = el('div', 'plan');
       const fl = floorOf.get(item.id);
       const rs = fl && fl.template === 'research' && fl.research ? fl.research[item.id] : null;
+      if (fl?.template === 'survey' || fl?.template === 'writing') {
+        const go = el('button', 'secondary small', '查看' + fl.templateName);
+        go.addEventListener('click', () => openOutline(item)); planRow.append(go);
+        li.append(el('div', 'text', item.text), el('div', 'state', fl.name), planRow); return li;
+      }
       if (rs) {   // a research request: how its experiments stand, not an outline
         const rsLabel = rs.status === 'done' ? '做完了，看实验 ✓' : rs.ask ? '等你：' + (rs.ask.kind === 'roadmap' ? '确认路线图' : rs.ask.kind === 'paid' ? '同意开跑' : rs.ask.kind === 'choose' ? '选下一轮' : '看一下')
           : rs.running ? (rs.step === 'run' ? '训练在跑 · 查看' : '在做 · 查看') : rs.rounds ? '做了 ' + rs.rounds + ' 轮 · 查看' : '查看';
@@ -879,8 +886,8 @@
           try { if (api.dismissFloorRelay) await api.dismissFloorRelay(id); await loadFloors(); }
           catch (error) { ui.error.textContent = plainError(error); }
         },
-        onResolveReopen: async (id, approve) => {
-          try { if (api.resolveFloorReopen) await api.resolveFloorReopen(id, approve); await loadFloors(); }
+        onResolveReopen: async (id, approve, ticket) => {
+          try { if (api.resolveFloorReopen) await api.resolveFloorReopen(id, approve, ticket); await loadFloors(); }
           catch (error) { ui.error.textContent = plainError(error); }
         },
       });
@@ -913,6 +920,21 @@
     floorNote.hidden = false;
   }
 
+  async function renderDocument(action = 'view') {
+    const id = documentOpen;
+    if (!id) return;
+    try {
+      const d = await api.floorDocument(id, action);
+      if (documentOpen !== id) return;
+      const box = $('document-page');
+      box.replaceChildren(button('返回项目', 'link', () => { documentOpen = null; current = null; renderMain(); refresh(); }),
+        el('h2', '', d.goal), el('p', 'muted', d.status === 'done' ? '已完成独立复核' : d.error || (d.step === 'review' ? '另一家 AI 正在复核' : '正在整理资料')));
+      if (d.handoff) box.append(el('div', 'document-text', d.handoff));
+      if (d.reviewer) box.append(el('p', 'note', nameOf(d.author) + ' 起草 · ' + nameOf(d.reviewer) + ' 复核 · ' + d.feedback));
+      if (['waiting', 'idle'].includes(d.status)) box.append(button('继续这一步', 'primary', () => renderDocument('start')));
+      if (d.status === 'done') box.append(button(d.vault ? '同步到 Obsidian' : '存到我的 Obsidian', 'link', () => renderDocument('sync')));
+    } catch (e) { showToast(plainError(e)); }
+  }
   async function openResearch(item, floor) {
     ++openOutlineSeq;
     current = item;
@@ -1375,7 +1397,7 @@
       input.value = v.limit ?? '';
       input.dataset.saved = String(v.limit);
     }
-    $('budget-total').textContent = '本月已用约 ¥' + v.spent + (v.limit === null ? '' : ' / ¥' + v.limit)
+    $('budget-total').textContent = v.error || '本月已用约 ¥' + v.spent + (v.limit === null ? '' : ' / ¥' + v.limit)
       + (v.reserved ? ' · 运行中最多还会用 ¥' + v.reserved : '') + (v.reached ? ' · 已到上限' : '');
     $('budget-pending').replaceChildren(...v.pending.map(p => {
       const box = el('div', 'bill');
@@ -2933,6 +2955,11 @@
   let openOutlineSeq = 0;
   async function openOutline(item, startDraft = false) {
     const floor = floorOf.get(item.id);
+    documentOpen = null;
+    if (floor?.template === 'survey' || floor?.template === 'writing') {
+      ++openOutlineSeq; current = item; researchOpen = false; researchView?.close(); documentOpen = item.id;
+      renderMain(); return renderDocument();
+    }
     if (floor && floor.template === 'research') return openResearch(item, floor);
     researchOpen = false;
     if (researchView) researchView.close();
@@ -4222,7 +4249,9 @@
 
   let floorsTimer = null;
   const floorsSoon = () => { clearTimeout(floorsTimer); floorsTimer = setTimeout(() => { if (!atHome && state.project && !current) loadFloors(); loadProjects(); }, 400); };
-  if (api.onFloorsChanged) api.onFloorsChanged(() => floorsSoon());
+  if (api.onFloorsChanged) api.onFloorsChanged(message => {
+    floorsSoon(); if (documentOpen && message?.request === documentOpen) renderDocument();
+  });
   if (api.onResearchChanged) api.onResearchChanged(message => {
     if (researchOpen && researchView && message && message.request === researchView.request) researchView.refresh();
     floorsSoon();
