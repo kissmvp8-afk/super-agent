@@ -534,16 +534,16 @@ def split_pending(item):
 
 # Review text and deferred design edits cross the renderer/ledger boundary separately.
 # Reject credential-bearing edits here too, even if a caller bypasses the desktop validator.
-_PANEL_PRIVATE = re.compile(
+_PANEL_PRIVATE = (
     r"""(?:token|secret|password|passwd|pwd|api[_ -]?key|密码|密钥)["']?\s*[:=：]\s*\S|"""
     r'\bBearer\s+[a-z0-9._~+/=-]+|-----BEGIN [A-Z ]*PRIVATE KEY-----|'
     r'\b(?:sk-[a-z0-9_-]{16,}|gh[pousr]_[a-z0-9]{16,}|github_pat_[a-z0-9_]{25,}|AKIA[0-9A-Z]{16}|AIza[\w-]{35}|xox[abprs]-[\w-]{10,})|'
-    r'https?://[^\s:/@]+:[^\s@/]+@|(?:[a-z]:[\\/]users[\\/]|/(?:Users|home)/[^/\s]+/|~[\\/])',
-    re.IGNORECASE)
+    r'https?://[^\s:/@]+:[^\s@/]+@|(?:[a-z]:[\\/]users[\\/]|/(?:Users|home)/[^/\s]+/|~[\\/])'
+)
 
 
 def panel_text(value):
-    if not isinstance(value, str) or _PANEL_PRIVATE.search(value):
+    if not isinstance(value, str) or re.search(_PANEL_PRIVATE, value, re.IGNORECASE):
         raise OutlineError('会审内容含有私人凭证或本地路径')
     return value
 
