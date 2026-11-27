@@ -25,7 +25,7 @@ function pivotNeeds(pivot) {
   const splits = splitNeeds(pivot.review);
   if (splits.length || pivot.status !== 'asked') return splits;
   if (!pivot.verdict) return [{ kind: 'pivot', pivot: pivot.id, words: '请确认要不要按原计划继续',
-    text: '会审还没有给出完整建议，你可以选择先照原样继续。' }];
+    text: '会审还没有给出完整建议，你可以选择先照原样继续。', continueOnly: true }];
   const action = { tune: '继续调参', survey: '回调研层', floor: '回其他楼层补充', stop: '停下来重定目标' }[pivot.verdict.kind];
   // One reason from the record, short enough to read on the board.
   const sentence = s => String(s || '').split(/[。！？\r\n]/, 1)[0];
@@ -95,6 +95,8 @@ function districtView(projects, state) {
           module: need.module ?? null,
           mobile: ['choose', 'paid', 'accepting', 'failed', 'outline', 'merge', 'pivot', 'review-split'].includes(need.kind),
           ...(need.pivot ? { pivot: need.pivot } : {}),
+          // No complete recommendation yet: the only valid answer is to carry on as planned.
+          ...(need.continueOnly ? { continueOnly: true } : {}),
           ...(need.item ? { item: need.item, planner: need.planner, critic: need.critic,
             plannerBy: need.plannerBy, criticBy: need.criticBy } : {}),
         });
