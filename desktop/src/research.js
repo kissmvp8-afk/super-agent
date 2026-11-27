@@ -2,6 +2,7 @@
 const { assetPath, safeInventoryPath } = require('./project-assets');
 const { writeStateJson } = require('./state-json');
 const { FloorRuns } = require('./floor-runs');
+const { setTimeout: delay } = require('node:timers/promises');
 const { SingleFlight } = require('./single-flight');
 // A research floor (docs/desktop-floors-research.md "研究层"): one experiment roadmap (a goal, a few numeric thresholds, a training
 // machine) and the rounds of experiments under it. The steps come from templates/research.json; this file is the engine that walks
@@ -76,10 +77,14 @@ const RULES = {
 };
 const STEP_WORDS = { roadmap: '定路线图', change: '改配置', review: '审改动', run: '跑训练', analyze: '写结论', critique: '挑毛病', decided: '这一轮做完了', stuck: '卡住了' };
 const MAX_OUTPUT = 400000;
-const pause = (ms, signal) => new Promise(resolve => {
-  const t = setTimeout(resolve, ms);
-  if (signal) signal.addEventListener('abort', () => { clearTimeout(t); resolve(); }, { once: true });
-});
+async function pause(ms, signal) {
+  try {
+    await delay(ms, undefined, { signal });
+  } catch (error) {
+    // The polling loop handles cancellation itself so it can stop the remote job and release its slot.
+    if (error.code !== 'ABORT_ERR') throw error;
+  }
+}
 
 // ---- small pure helpers -------------------------------------------------------------------------------------------------------
 function text(value, limit, what) {

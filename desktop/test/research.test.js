@@ -3,6 +3,7 @@
 // machine (local, with commands run by sh; ssh lines checked without a network), floors and the whole loop with fake AIs.
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
+const { getEventListeners } = require('node:events');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -18,6 +19,33 @@ const unix = process.platform !== 'win32';
 const hasGit = (() => { try { execFileSync('git', ['--version']); return true; } catch { return false; } })();
 const temp = prefix => fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 const T = [{ key: 'brake_distance', label: '刹车距离', op: '<=', target: 0.5, unit: '米' }, { key: 'reward', label: '平均奖励', op: '>=', target: 200, unit: '' }];
+
+test('training polls release their abort listeners and cancel only the recorded job', async t => {
+  const dir = temp('training-poll-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const controller = new AbortController(), listeners = [], cancelled = [];
+  const gpu = { id: 'g', name: '实验机' };
+  const engine = new research.Research({
+    dir, pollMs: 1, machineStore: { get: () => gpu },
+    machines: {
+      claim: () => true, release() {},
+      async status() {
+        listeners.push(getEventListeners(controller.signal, 'abort').length);
+        if (listeners.length === 20) controller.abort();
+        return { alive: true, done: false, exits: {}, tail: '' };
+      },
+      async cancel(_, job) { cancelled.push(job.token); },
+    },
+  });
+  const state = engine.create('r', dir, '轮询任务');
+  Object.assign(state, { confirmed: true, machine: gpu.id, roadmap: { thresholds: [] },
+    rounds: [{ n: 0, step: 'run', run: { job: { token: 'this-slot' }, config: gpu } }] });
+  engine._workspace = async () => ({});
+  await assert.rejects(engine._run(state, gpu, controller.signal), /已停止/);
+  assert.equal(Math.max(...listeners), 0);
+  assert.equal(getEventListeners(controller.signal, 'abort').length, 0);
+  assert.deepEqual(cancelled, ['this-slot']);
+});
 
 test('templates: research has do/check/wait steps, every check checks a do; words are filled in and empty lines left out', () => {
   const t = templates.load('research');
