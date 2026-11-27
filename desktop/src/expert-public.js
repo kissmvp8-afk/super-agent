@@ -2,7 +2,7 @@
 // Experts travel as provider-independent role files, so an existing public library can index and verify every version.
 const tasteNotes = require('./expert-tastes');
 const { PUBLIC, roleFile } = require('./library');
-const share = require('./share');
+const { scrubText, blockingKinds, lessonText } = require('./redaction');
 const { profile, hash } = require('./experts');
 const prefix = 'Super Agent 专家 v1 ';
 const repo = 'repos/' + PUBLIC.owner + '/' + PUBLIC.repo;
@@ -11,11 +11,10 @@ function meta(summary) {
   return m && { series: m[1], version: Number(m[2]), author: m[3], root: m[4] };
 }
 function scan(text) {
-  const files = { 'expert.md': Buffer.from(text).toString('base64') },
-    result = share.scrub({ files });
+  const result = scrubText(text);
   if (/(?:[A-Za-z]:[\\/]|(?:^|[\s"'（(])(?:~\/|\/(?:Users|home|workspace|private|tmp|mnt|var|opt)\/))/.test(text))
     throw new Error('内容里有本地路径，请处理后再分享');
-  if (result.redactions.length || result.dropped.length || share.leftovers(files).length)
+  if (!result || result.redactions.length || blockingKinds(text).length)
     throw new Error('内容里有密钥或私人信息，请处理后再分享');
 }
 function pack(p, metadata) {
@@ -68,7 +67,7 @@ class ExpertLibrary {
       root: last?.root || 'first',
     };
     const scrub = (t) => {
-      let clean = share.lessonText(t);
+      let clean = lessonText(t);
       for (const name of projects.map((x) => require('node:path').basename(x)).filter(Boolean))
         clean = clean.split(name).join('该项目');
       return clean.replace(/[-+]?\d+(?:[.,]\d+)*/g, '记录值');

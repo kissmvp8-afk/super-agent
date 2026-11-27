@@ -1,7 +1,7 @@
 'use strict';
 
 const { randomUUID } = require('node:crypto');
-const { lessonText, scrub, leftovers } = require('./share');
+const { lessonText, scrubText, blockingKinds } = require('./redaction');
 const { canonical } = require('./providers');
 
 const critical = new Set(['direction', 'floor', 'threshold', 'protocol']);
@@ -55,10 +55,11 @@ function amendOutline(proposal, change) {
   }
   const field = path.at(-1);
   if (typeof parent !== 'object' || parent === null) throw new Error('点评指向的部分不存在');
-  const scanned = scrub({ files:{'proposal.txt':Buffer.from(value).toString('base64')} });
+  const scanned = scrubText(value);
   const inlineSecret = /\bgh[pousr]_[a-z0-9]{16,}\b|(?:token|secret|password|passwd|pwd|api[_ -]?key|密码|密钥)["']?\s*[:=：]\s*\S|\bbearer\s+[a-z0-9._~+/=-]+/i;
   const personalPath = /(?:[a-z]:[\\/]users[\\/]|\/(?:Users|home)\/[^/\s]+\/|~[\\/])/i;
-  if (scanned.redactions.length || leftovers(scanned.files).length || inlineSecret.test(value) || personalPath.test(value)) {
+  const flagged = scanned && (scanned.redactions.length || blockingKinds(scanned.text).length);
+  if (flagged || inlineSecret.test(value) || personalPath.test(value)) {
     throw new Error('点评的修改含有私人凭证，请重新给出意见');
   }
   parent[field] = value;

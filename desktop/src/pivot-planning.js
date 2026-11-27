@@ -3,7 +3,7 @@
 const { convene, selectCritic, canSubstitute } = require('./planning-review');
 const { modelFor } = require('./providers');
 const { curveLines } = require('./research');
-const { lessonText } = require('./share');
+const { lessonText } = require('./redaction');
 
 // Only finished floors below this research request can receive a supplement.
 function targetsFor(floors, state) {

@@ -5,7 +5,7 @@ const path = require('node:path');
 const { createHash, randomUUID } = require('node:crypto');
 const { noteName, START, END } = require('./obsidian');
 const vaultFiles = require('./vault-files');
-const { lessonText } = require('./share');
+const { lessonText } = require('./redaction');
 const { cleanReportText } = require('./professional-report');
 
 const hash = (value) => createHash('sha256').update(String(value)).digest('hex').slice(0, 16);

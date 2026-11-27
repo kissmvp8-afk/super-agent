@@ -20,73 +20,14 @@ const path = require('node:path');
 
 const { PUBLIC, LibraryError, validatePackage, validateRole, roleFile, canonical } = require('./library');
 
-const DROP = [/^\.env(\..*)?$/i, /\.(pem|key|p12|pfx|keystore|jks|crt|cer)$/i, /^id_(rsa|dsa|ecdsa|ed25519)/i, /\.(sqlite3?|db)$/i,
-  /^\.(npmrc|pypirc|netrc|git-credentials)$/i, /credential/i, /secret/i];
-const RULES = [
-  { kind: '私钥', re: /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g, with: () => '[已隐藏的私钥]', blocking: true },
-  { kind: '密钥', re: /\b(?:sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35})\b/g,
-    with: () => '[已隐藏的密钥]', blocking: true },
-  { kind: '密码或口令', re: /((?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|auth|密码)["']?\s*[:=]\s*["'])([^"'\n]{4,})(["'])/gi,
-    with: (m, a, b, c) => (b === '[已隐藏]' ? m : a + '[已隐藏]' + c), blocking: true, present: m => !m.includes('[已隐藏]') },
-  { kind: '网址里的账号密码', re: /(?<![a-z0-9+.-])([a-z][a-z0-9+.-]*:\/\/)[^\s:/@]+:[^\s@/]+@/gi, with: (m, a) => a, blocking: true },
-  { kind: '邮箱', re: /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@(?!example\.com)[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, with: () => 'user@example.com' },
-  { kind: '身份证号', re: /(?<!\d)\d{17}[\dXx](?!\d)/g, with: () => '[已隐藏]' },
-  { kind: '手机号', re: /(?<!\d)1[3-9]\d{9}(?!\d)/g, with: m => (m === '13800000000' ? m : '13800000000') , present: m => m !== '13800000000' },
-  { kind: 'IP 地址', re: /(?<![\d.])(?!127\.|0\.0\.0\.0|192\.0\.2\.1(?![\d]))(?:\d{1,3}\.){3}\d{1,3}(?![\d.])/g, with: () => '192.0.2.1' },
-];
+const { privateFile, scrub, leftovers, lessonText, blockingKinds } = require('./redaction');
+
 const REDACT_START = '<<<REDACT_JSON';
 const REDACT_END = 'REDACT_JSON>>>';
 const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/;
 const PR_URL = new RegExp('^https://github\\.com/' + PUBLIC.owner + '/' + PUBLIC.repo + '/pull/\\d+$', 'i');   // GitHub names ignore case
 
 class ShareError extends Error {}
-
-function isText(buffer) {
-  if (buffer.includes(0)) return false;
-  return !buffer.toString('utf8').includes('\ufffd');
-}
-
-function count(re, value, present) {
-  return (value.match(re) || []).filter(m => !present || present(m)).length;
-}
-
-// Pass 1 (and 3): returns {pkg, dropped: [path], redactions: [{file, kind, count}]}; never the values themselves.
-function privateFile(rel) {
-  return rel.split('/').some(part => ['.ssh', '.aws', '.git'].includes(part) || DROP.some(re => re.test(part)));
-}
-function scrub(pkg) {
-  const files = {};
-  const dropped = [];
-  const redactions = [];
-  for (const [rel, data] of Object.entries(pkg.files)) {
-    const base = rel.split('/').pop();
-    const buffer = Buffer.from(data, 'base64');
-    if (DROP.some(re => re.test(base))) { dropped.push({ file: rel, why: '可能含有密钥或私人数据的文件' }); continue; }
-    if (!isText(buffer)) { dropped.push({ file: rel, why: '不是文字文件，没法检查' }); continue; }
-    let value = buffer.toString('utf8');
-    for (const rule of RULES) {
-      const n = count(new RegExp(rule.re.source, rule.re.flags), value, rule.present);
-      if (n) {
-        value = value.replace(new RegExp(rule.re.source, rule.re.flags), rule.with);
-        redactions.push({ file: rel, kind: rule.kind, count: n });
-      }
-    }
-    files[rel] = Buffer.from(value, 'utf8').toString('base64');
-  }
-  return { files, dropped, redactions };
-}
-
-// What still looks like a secret after everything (pass 3): [{file, kind}].
-function leftovers(files) {
-  const found = [];
-  for (const [rel, data] of Object.entries(files)) {
-    const value = Buffer.from(data, 'base64').toString('utf8');
-    for (const rule of RULES.filter(r => r.blocking)) {
-      if (count(new RegExp(rule.re.source, rule.re.flags), value, rule.present)) found.push({ file: rel, kind: rule.kind });
-    }
-  }
-  return found;
-}
 
 function aiPrompt(pkg) {
   return [
@@ -239,26 +180,9 @@ async function upload(pkg, options) {
   }, options);
 }
 
-// Experience cards share only the reviewed lesson, without project names, vault paths or personal notes.
-function lessonText(value) {
-  const locations = /https?:\/\/[^\s，。；、"'<>\x60]+|(?:file:\/\/\/?|[a-z]:[\\/]|\\\\|~[\\/]|\.{1,2}[\\/]|(?<![\w/])\/)[^，。；、\n"'<>()\x60]*|\b[\w.-]+(?:[\\/][\w.-]+)+\.[a-z\d]{1,12}\b/gi;
-  const text = String(value || '').replace(locations, location => {
-    if (!/^https?:/i.test(location)) return '[本地路径]';
-    try {
-      const url = new URL(location);
-      if (!url.hostname.includes('.') || /^(?:\d+\.|\[)|\.(?:local|localhost|internal)$/i.test(url.hostname)) return '[本地链接]';
-      return url.origin + url.pathname;
-    } catch { return '[链接]'; }
-  })
-    .replace(/(?:token|password|passwd|api[_-]?key|secret|密码)\s*[:=]\s*[^\s，。；]+/gi, '[已隐藏]')
-    .replace(/[\r\n]+/g, ' ').replace(/<!--|-->/g, '').trim().slice(0, 600);
-  const clean = scrub({ files: { 'lesson.md': Buffer.from(text).toString('base64') } });
-  return Buffer.from(clean.files['lesson.md'] || '', 'base64').toString('utf8');
-}
-
 async function uploadLesson(text, options) {
   const clean = lessonText(text);
-  if (!clean || clean !== text || leftovers({ 'lesson.md': Buffer.from(clean).toString('base64') }).length) {
+  if (!clean || clean !== text || blockingKinds(clean).length) {
     throw new ShareError('经验里还有私人信息，请重新检查');
   }
   const id = require('node:crypto').createHash('sha256').update(clean).digest('hex').slice(0, 20);

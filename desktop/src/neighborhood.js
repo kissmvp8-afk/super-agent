@@ -4,7 +4,7 @@
 // a training command, an approval record or an experiment's raw log to draw the neighborhood.
 const { createHash } = require('node:crypto');
 const { rentalQuote, STEP_WORDS } = require('./research');
-const { lessonText } = require('./share');
+const { lessonText } = require('./redaction');
 const { pivotNeeds, splitNeeds } = require('./attention');
 const { occupants, roomState } = require('./floor-office');
 const RESEARCH_NEEDS = {

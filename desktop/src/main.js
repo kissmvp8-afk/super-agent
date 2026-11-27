@@ -32,6 +32,7 @@ const library = require('./library');
 const customRoles = require('./custom-roles');
 const habits = require('./habits');
 const share = require('./share');
+const { lessonText } = require('./redaction');
 const { GitHub } = require('./github');
 const { Usage, QUOTA, IN_SESSION } = require('./usage');
 const quota = require('./quota');
@@ -2674,7 +2675,7 @@ function registerActions() {
   });
   handle('memory:share-lesson', async text => {
     const p = projectInfo();
-    const clean = share.lessonText(text);
+    const clean = lessonText(text);
     if (!p || !projectLessons(p.folder).some(g => g.text === clean)) throw new Error('请先将这条经验同步到你的 Obsidian');
     const answer = await dialog.showMessageBox(window, { type: 'question', buttons: ['公开这条经验', '取消'], defaultId: 1, cancelId: 1,
       message: '以你的 GitHub 账号提交这条经验到公共库？', detail: '已检查密钥。请确认这段文字可以公开：\n\n' + clean });

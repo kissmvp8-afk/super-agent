@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const { createHash } = require('node:crypto');
 const { END } = require('./obsidian');
 const { locate } = require('./vault-files');
-const { scrub, leftovers } = require('./share');
+const { scrubText, blockingKinds } = require('./redaction');
 
 const digest = (value) => createHash('sha256').update(value).digest('hex');
 const MAX_NOTE = 512 * 1024;
@@ -117,11 +117,10 @@ function candidates(root, site) {
   return out;
 }
 function safeText(text) {
-  const files = { 'note.md': Buffer.from(text).toString('base64') };
-  const scan = scrub({ files });
+  const scan = scrubText(text);
   return (
-    !scan.redactions.length &&
-    !leftovers(files).length &&
+    !scan?.redactions.length &&
+    !blockingKinds(text).length &&
     !/(?:(?<![A-Za-z])[A-Za-z]:[\\/]|\/(?:Users|home|private|Volumes|mnt)\/)[^\s]+/i.test(text) &&
     !/(?:-----BEGIN [^\n]*PRIVATE KEY|(?:api[_-]?key|password|passwd|access[_-]?token|secret|密码|密钥)\s*[:=：]\s*\S+)/i.test(
       text,

@@ -5,6 +5,7 @@ const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const { createHash } = require('node:crypto');
 const { isSensitivePath } = require('./risk-classifier');
+const { scrubText, blockingKinds } = require('./redaction');
 const run = promisify(execFile);
 const skip = new Set([
   '.git',
@@ -35,12 +36,8 @@ const safeRel = (rel) =>
   !isSensitivePath(rel) &&
   !/(?:gh[pousr]_[A-Za-z0-9]{15,}|sk-[A-Za-z0-9_-]{16,}|AKIA[A-Z0-9]{16})/.test(rel);
 function clean(value) {
-  const { scrub, leftovers } = require('./share');
-  const text = String(value || '').slice(0, 16000);
-  const pack = scrub({ files: { 'note.md': Buffer.from(text).toString('base64') } });
-  return pack.files['note.md'] && !leftovers(pack.files).length
-    ? Buffer.from(pack.files['note.md'], 'base64').toString().trim()
-    : '';
+  const result = scrubText(String(value || '').slice(0, 16000));
+  return result && !blockingKinds(result.text).length ? result.text.trim() : '';
 }
 async function readOrdinary(file, max) {
   let fd;
