@@ -237,7 +237,7 @@
     office.hidden = !floor;
     if (viewing) $('composer').hidden = Boolean(floor && (floor.state === 'done' || floor.ready === false));
     if (floor) {
-      paint(office, '<div><b>' + esc(floor.level + ' 楼 · ' + floor.name) + '</b><p>' + esc(floor.handoff || floor.goal || (floor.state === 'shell' ? '这一层还没开工' : '')) + '</p></div><button type="button" data-whole>整个项目</button>');
+      paint(office, '<div><b>' + esc(floor.level + ' 楼 · ' + floor.name) + '</b><p>' + esc(floor.handoff || floor.goal || (floor.state === 'shell' ? '这一层还没开工' : '')) + '</p></div><button type="button" class="to-office" data-floor-office><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V8l8-4 8 4v12M9 20v-5h6v5M8 11h2M14 11h2"/></svg>办公室</button>');
       ask.placeholder = '告诉楼总管，这一层想做什么';
     }
     const visible = floor ? requests.filter(r => r.floor === floor.id || floor.rooms.some(room => room.id === r.id)) : requests;
@@ -293,10 +293,43 @@
   function said(m) {
     if (m.role === 'user') return '<div class="turn" data-id="' + esc(m.id) + '"><div class="me">' + esc(m.text) + '</div></div>';
     const lines = m.text.split(/\n+/).filter(Boolean).map(l => '<p>' + esc(l) + '</p>').join('');
-    return '<div class="turn" data-id="' + esc(m.id) + '"><div class="ai">' + lines + (m.ideaRef ? '<button type="button" data-open-idea="' + esc(m.ideaRef.id) + '">打开灵感卡</button>' : '') + suggestionChoices(m) + '</div></div>';
+    return '<div class="turn" data-id="' + esc(m.id) + '"><div class="ai">' + lines + (m.ideaRef ? '<button type="button" data-open-idea="' + esc(m.ideaRef.id) + '">打开灵感卡</button>' : '') + suggestionChoices(m) + routeAsk(m) + '</div></div>';
   }
 
+  // 项目总管拿不准一句话是补进没做完的需求，还是另起一条：问一句，两个按钮
+  const routing = new Set();
+  function routeAsk(m) {
+    if (m.kind !== 'route-ask' || !m.routeAsk) return '';
+    const title = m.routeAsk.title || '那条需求';
+    if (m.routeAnswered === 'add') return '<p class="muted route-done">已补进「' + esc(title) + '」</p>';
+    if (m.routeAnswered === 'new') return '<p class="muted route-done">已另起一条新需求</p>';
+    if (m.routeAnswered) return '';
+    const busy = routing.has(viewing + ':' + m.id) || !online ? ' disabled' : '';
+    return '<div class="route-ask" data-route="' + esc(m.id) + '"><button type="button" class="primary" data-route-choice="add"' + busy + '>补进「' + esc(title) + '」</button>'
+      + '<button type="button" data-route-choice="new"' + busy + '>另起新需求</button></div>';
+  }
+  $('list').addEventListener('click', async event => {
+    const b = event.target.closest('[data-route-choice]'), box = b && b.closest('[data-route]');
+    if (!box || b.disabled) return;
+    const project = viewing, key = project + ':' + box.dataset.route;
+    const m = messages.find(x => String(x.id) === box.dataset.route);
+    if (!m || routing.has(key)) return;
+    routing.add(key); drawHome();
+    try {
+      await api('route-choice', { project, message: m.routeAsk.message, choice: b.dataset.routeChoice });
+      if (viewing === project) await refresh();
+    } catch (error) { if (viewing === project) toast(error.message); }
+    finally { routing.delete(key); if (viewing === project) drawHome(); }
+  });
+
   $('list').addEventListener('click',event=>{const b=event.target.closest('[data-open-idea]');if(b) openIdeas(viewing,{id:b.dataset.openIdea});});
+  // 大纲会审里两边说不到一起的那条：你选听谁的
+  $('stream').addEventListener('click', event => {
+    const b = event.target.closest('[data-review-item]');
+    if (!b || !open) return;
+    const req = open;
+    act(() => requestApi('review-choice', { request: req, item: b.dataset.reviewItem, side: b.dataset.side }), '记下了，按你选的做');
+  });
 
   function suggestionChoices(m) {
     if (!m.choices || !m.choices.length) return '';
@@ -379,7 +412,16 @@
   const neighborhood = window.Neighborhood.mount($('neighborhood'), {
     onIdeas:()=>openIdeas(null),
     onVisit: visitFloor, phone: true,
-    canAct: it => Boolean(state?.allowStart) || !['outline','paid','choose','merge'].includes(it.kind),
+    canAct: it => Boolean(state?.allowStart) || !['outline','paid','choose','merge','pivot'].includes(it.kind),
+    // 公告栏上直接二选一：研究要不要回头（要开工权限）、会审分歧听谁的
+    async onDecide(it, value) {
+      try {
+        if (it.kind === 'pivot') await api('research-pivot', { project: it.project, request: it.request, pivot: it.pivot, approve: value });
+        else await api('review-choice', { project: it.project, request: it.request, item: it.item, side: value });
+        toast(it.kind === 'pivot' ? (value ? '好，照建议去做' : '好，照原样继续') : '记下了，按你选的做');
+      } catch (error) { toast(error instanceof Away ? '电脑不在线，稍后再试' : error.message); throw error; }
+      refresh();
+    },
     async onItem(it) {
       const p = projects.find(p => p.id === it.project);
       if (!p || !it.request) return;
@@ -387,16 +429,19 @@
       await openRequest(it.request);
       if (Number.isInteger(it.module)) openModule(it.module);
     },
+    onRename: async name => (await api('district-name', { name })).name,   // 名字存在电脑上，电脑端和其他手机一起变
     onOpen() { if (!history.state?.city) history.pushState({ city: true }, ''); },
     onDismiss(navigating) { if (!navigating && history.state?.city) history.back(); },
   });
   $('floor-office').addEventListener('click', e => {
+    if (e.target.closest('[data-floor-office]')) return openFloorOffice();
     if (!e.target.closest('[data-whole]')) return;
     floorOffice = null; ask.placeholder = '想做点什么？用大白话说就行'; drawHome();
   });
 
   function drawStart() {
     neighborhood.update(projects, district);
+    ideaCount();
     const n = district.items.length;
     const live = projects.reduce((sum, p) => sum + (p.working || 0), 0);
     const line = $('nudge');
@@ -426,7 +471,12 @@
         ask.focus();
       }});
   }
-  $('home-ideas').onclick = ()=>openIdeas(null);
+  $('home-ideas').onclick = ()=>unfold($('home-ideas'), ()=>openIdeas(null));
+  // 灵感箱上写着有几个想法在聊（电脑在 state 里给 ideas：在聊和交接中的张数；旧版本没有就不写）
+  function ideaCount() {
+    const n = Number.isInteger(state?.ideas) ? state.ideas : 0;
+    $('home-ideas').querySelector('em').textContent = n ? n + ' 个在聊' : '';
+  }
   $('project-ideas').onclick = ()=>openIdeas(viewing);
   let lastChatTurn = '';
   function drawChat() {
@@ -519,7 +569,27 @@
   });
   $('new-chat').addEventListener('click', () => { resumedIdea = null; chat = []; saveChat(); drawChat(); window.scrollTo({ top: 0 }); });
 
-  $('nudge').addEventListener('click', () => neighborhood.board());
+  function unfold(source, open) {
+    const from = source.getBoundingClientRect();
+    open();
+    const all = document.querySelectorAll('dialog[open]'), d = all[all.length - 1];
+    if (!d || calm() || !d.animate) return;
+    for (const a of d.getAnimations()) a.cancel();
+    d.style.opacity = '0';
+    requestAnimationFrame(() => requestAnimationFrame(() => { d.style.opacity = ''; play(); }));
+    function play() {
+    const to = d.getBoundingClientRect(), r = from.height / 2;
+    const ease = 'cubic-bezier(.22, 1, .36, 1)';
+    // 一段连续的展开：位置、大小、圆角一起从胶囊过渡到卡片，中间不停顿
+    d.animate([
+      { clipPath: 'inset(' + (from.top - to.top) + 'px ' + (to.right - from.right) + 'px ' + (to.bottom - from.bottom) + 'px ' + (from.left - to.left) + 'px round ' + r + 'px)' },
+      { clipPath: 'inset(0px 0px 0px 0px round 22px)' },
+    ], { duration: 760, easing: 'cubic-bezier(.65, 0, .35, 1)' });
+    for (const c of d.children) c.animate([{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: 420, delay: 430, easing: ease, fill: 'backwards' });
+    try { d.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 800, easing: ease, pseudoElement: '::backdrop' }); } catch {}
+    }
+  }
+  $('nudge').addEventListener('click', () => unfold($('nudge'), () => neighborhood.board()));
 
   // ---- the drawer: every project, from the left; the page stays where it is under a veil -----------------------------------
   let drawerOpen = false;
@@ -605,6 +675,7 @@
   // cards where the user is needed. At the bottom, a box to say something when there is something to say.
 
   let detail = { outline: null, work: null };
+  let cycleStamp = '';
   let drawnFor = null, chartStamp = '';
 
   async function openRequest(id, from = null) {
@@ -704,9 +775,24 @@
     const signature = charts ? JSON.stringify([open, charts]) : '';
     if (chartStamp !== signature) {
       chartStamp = signature;
-      const panel = charts && window.ResearchCharts.panel(charts.thresholds, charts.rounds);
+      const panel = charts && window.ResearchCharts.panel(charts.thresholds, charts.rounds, detail.research?.cycles);
       $('experiment-charts').replaceChildren(...(panel ? [panel] : []));
       $('experiment-charts').hidden = !panel;
+    }
+    // 研究循环（大循环、为什么回头、会审记录）；太长时只露最近几个，更早的折起来
+    const loopData = experiment && detail.research ? { cycles: detail.research.cycles, pivot: detail.research.pivot } : null;
+    const loopStamp = loopData ? JSON.stringify([open, loopData, Boolean(state?.allowStart), online]) : '';
+    if (cycleStamp !== loopStamp) {
+      cycleStamp = loopStamp;
+      const req = open, project = viewing;
+      const decide = (name, body, said) => act(async () => { await requestApi(name, { request: req, ...body }, project); }, said);
+      const loop = loopData && window.ResearchCharts.cycles(loopData, { compact: true,
+        onPivot: state?.allowStart && online ? (pivot, approve) => decide('research-pivot', { pivot, approve }, approve ? '好，照建议去做' : '好，照原样继续') : null,
+        onChoice: online ? (item, side) => decide('review-choice', { item, side }, '记下了，按你选的做') : null });
+      let box = $('experiment-cycles');
+      if (!box) { box = document.createElement('div'); box.id = 'experiment-cycles'; $('experiment-charts').before(box); }
+      box.replaceChildren(...(loop ? [loop] : []));
+      box.hidden = !loop;
     }
     $('more').hidden = Boolean(experiment || report); $('pill').disabled = Boolean(experiment || report);
     if (report) {
@@ -778,9 +864,43 @@
     history.pushState({ overview: true }, '');
   }
 
+  let floorMode = false, floorBuilding = null;
+  const ROOM_AI = { research: 'antigravity', survey: 'antigravity', writing: 'claude', build: 'claude' };
+  function openFloorOffice() {
+    if (!floorOffice || !window.Building) return;
+    floorMode = true;
+    openOverview();
+  }
+  function drawFloorOffice() {
+    const f = floorOffice;
+    if (!f) return;
+    $('overview-title').textContent = f.level + ' 楼 · ' + f.name;
+    $('overview-office').hidden = true;
+    let box = $('floor-office-box');
+    if (!box) { box = document.createElement('div'); box.id = 'floor-office-box'; box.className = 'ooffice'; $('overview-office').before(box); }
+    box.hidden = false;
+    const rooms = f.rooms || [];
+    // 电脑告诉了谁在做（room.team）就照实画；旧版本没有这项时按楼层类型摆一位
+    const ai = ROOM_AI[f.template] || 'claude';
+    const modules = rooms.map((r, index) => {
+      const team = Array.isArray(r.team) ? r.team.filter(t => t && typeof t.provider === 'string') : [];
+      const writer = team.find(t => t.job !== '检查'), checker = team.find(t => t.job === '检查');
+      const working = team.length ? team.some(t => t.working) : Boolean(r.running && !r.need);
+      return { index, name: r.text.length > 12 ? r.text.slice(0, 11) + '…' : r.text,
+        state: r.state || (r.done ? 'done' : r.need ? 'accepting' : working ? 'working' : 'waiting'),
+        dispatch: { write: { provider: writer ? writer.provider : ai }, review: { provider: checker ? checker.provider : f.template === 'build' ? 'codex' : 'claude' } },
+        working, steps: [] };
+    });
+    if (!floorBuilding) floorBuilding = window.Building.mount(box, { zoomable: true, onRoom: index => rooms[index] && openRequest(rooms[index].id) });
+    floorBuilding.update(window.Building.model({ modules }, { assistant: f.gate || null, experts: Array.isArray(f.experts) ? f.experts : [] }), { key: 'floor:' + viewing + ':' + f.id });
+    const row = r => '<li><button class="orow' + (r.done ? ' is-done' : '') + '" type="button" data-open="' + esc(r.id) + '"><span class="ring ' + (r.done ? 'done' : r.need ? 'ask' : r.running ? 'turning' : '') + '"></span>'
+      + '<span class="t"><div class="n"><b>' + esc(r.text) + '</b></div><div class="s">' + esc(r.need ? r.need.words : r.words) + '</div></span></button></li>';
+    paint($('overview-body'), '<p class="muted ofhint">一间房是这一层的一条需求，点房间放大，再点进去看它自己的模块办公室。</p><ul class="orows">' + rooms.map(row).join('') + '</ul>');
+  }
   function closeOverview(fromHistory) {
     if (!overviewOpen) return;
     overviewOpen = false;
+    floorMode = false; const fb = $('floor-office-box'); if (fb) fb.hidden = true;
     $('overview').classList.remove('open');
     $('overview').setAttribute('aria-hidden', 'true');
     if (!fromHistory) { skipPop = true; history.back(); }
@@ -792,6 +912,26 @@
   }
 
   // the project's overview: every request by where it stands; tap one for its thread
+  function floorsHtml() {
+    const p = projects.find(x => x.id === viewing), floors = p?.brief?.floors || [];
+    if (!floors.length) return '';
+    const word = f => {
+      const waits = f.rooms.filter(r => r.need).length;
+      if (waits) return [waits + ' 件等你', 'need'];
+      if (f.rooms.some(r => r.running)) return ['正在做', 'work'];
+      if (f.state === 'done') return ['已完成', 'done'];
+      if (f.state === 'shell') return ['待开工', ''];
+      return [(f.roomCount ?? f.rooms.length) + ' 条需求', ''];
+    };
+    const rows = floors.slice().sort((a, b) => b.level - a.level).map(f => {
+      const [w, tone] = word(f), here = floorOffice?.id === f.id;
+      return '<button type="button" class="ofloor' + (here ? ' here' : '') + '" data-floor-go="' + esc(f.id) + '"' + (here ? ' aria-current="true"' : '') + '>'
+        + '<span class="lv">' + Number(f.level) + 'F</span><span class="t"><b>' + esc(f.name) + '</b><small>' + esc(f.handoff || f.goal || '') + '</small></span>'
+        + '<em class="' + tone + '">' + esc(w) + '</em>' + CHEV + '</button>';
+    }).join('');
+    return '<section class="ofloors" data-id="floors"><div class="hhead">楼层 <span>' + floors.length + ' 层 · 点一层直接去那层</span></div>' + rows
+      + (floorOffice ? '<button type="button" class="ofloor whole" data-floor-go=""><span class="lv">全</span><span class="t"><b>整个项目</b></span>' + CHEV + '</button>' : '') + '</section>';
+  }
   function drawRequestsOverview() {
     const row = (r, kind, words, extra = '') => '<li><button class="orow' + extra + '" type="button" data-open="' + esc(r.id) + '">'
       + '<span class="ring ' + kind + '"></span><span class="t"><div class="n"><b>' + esc(r.text) + '</b></div>'
@@ -804,7 +944,7 @@
       else if (r.stage === 'working' && !isLive(r.id)) put('need', row(r, '', '停下了 · ' + r.words));
       else put('work', row(r, 'turning', isLive(r.id) ? '正在做 · ' + r.words : r.words));
     }
-    return handsOffHtml() + (groupsHtml(groups) || '<p class="muted">还没有需求。</p>');
+    return floorsHtml() + handsOffHtml() + (groupsHtml(groups) || '<p class="muted">还没有需求。</p>');
   }
 
   // the computer's one switch: how much the AIs do before they come to you (it holds for every project)
@@ -849,6 +989,7 @@
   // one request's overview: every module by where it stands (needs you, working, not started, done); tap one for its page
   function drawOverview() {
     if (!overviewOpen) return;
+    if (floorMode) return drawFloorOffice();
     $('overview-title').textContent = open ? '这条需求的模块' : '概览';
     if (!open) { $('overview-office').hidden = true; paint($('overview-body'), drawRequestsOverview()); return; }
     const { outline, work } = detail;
@@ -900,6 +1041,9 @@
     if (outline) {
       html += '<div class="ai"><p>大纲出来了' + (outline.version > 1 ? '（第 ' + outline.version + ' 版）' : '') + '，一共 ' + outline.modules.length
         + ' 个模块。</p><p>' + esc(outline.goal) + '</p>' + (work ? '' : '<ul class="mods">' + outline.modules.map(outlineModule).join('') + '</ul>') + '</div>';
+      // 会审记录：规划出方案、点评逐条提意见、规划逐条回复；关键分歧在这里二选一
+      const rv = outline.review && window.ResearchCharts.review(outline.review, { onChoice: online || null });
+      if (rv) html += '<div class="ai"><details class="rs-cycle-more"><summary>会审记录 · ' + outline.review.items.length + ' 条意见</summary>' + rv.outerHTML + '</details></div>';
       if (outline.professional) {
         const view = window.ProfessionalView;
         html += '<div class="ai">' + Object.entries(view.fields).map(([k, label]) => '<p><b>' + label + '</b> · '
@@ -1178,6 +1322,27 @@
 
   // choices: [{ value, label }] shows one button each (the first stands out) in place of the single yes; the answer carries the value
   let sheets = 0;   // which sheet is showing: a closing one must not hide the next (the scope sheet is followed by another at once)
+  const SHEET_EASE = 'cubic-bezier(.22, 1, .36, 1)';
+  function sheetIn() {
+    const veil = $('veil'), sheet = $('confirm'), was = !sheet.hidden;
+    for (const el of [veil, sheet]) { for (const a of el.getAnimations()) a.cancel(); el.hidden = false; }
+    if (was || calm() || !sheet.animate) return;
+    // 先在屏幕外排好版、画好一帧，下一帧再开始滑，第一帧不会被排版拖住
+    sheet.style.transform = 'translate3d(0, 100%, 0)'; veil.style.opacity = '0';
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      sheet.style.transform = ''; veil.style.opacity = '';
+      veil.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 380, easing: 'ease-out' });
+      sheet.animate([{ transform: 'translate3d(0, 100%, 0)' }, { transform: 'translate3d(0, 0, 0)' }], { duration: 460, easing: SHEET_EASE });
+    }));
+  }
+  function sheetOut(mine) {
+    const veil = $('veil'), sheet = $('confirm');
+    const hide = () => { if (sheets === mine) { veil.hidden = true; sheet.hidden = true; } };
+    if (calm() || !sheet.animate) return hide();
+    veil.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 240, easing: 'ease-in', fill: 'forwards' });
+    sheet.animate([{ transform: 'translate3d(0, 0, 0)' }, { transform: 'translate3d(0, 100%, 0)' }], { duration: 260, easing: 'cubic-bezier(.4, 0, 1, 1)', fill: 'forwards' })
+      .onfinish = () => { hide(); for (const el of [veil, sheet]) for (const a of el.getAnimations()) a.cancel(); };
+  }
   function confirmSheet({ title, words, yes, note, no = '先不了', choices = null }) {
     const mine = ++sheets;
     return new Promise(resolve => {
@@ -1199,10 +1364,9 @@
       area.hidden = !note;
       area.value = '';
       area.placeholder = note || '';
-      $('veil').hidden = false;      // style.css slides it in on [hidden] and out again
-      $('confirm').hidden = false;
+      sheetIn();
       const done = answer => {
-        if (sheets === mine) { $('veil').hidden = true; $('confirm').hidden = true; }   // a sheet opened right after this one stays
+        if (sheets === mine) sheetOut(mine);   // a sheet opened right after this one stays
         $('confirm-yes').onclick = $('confirm-no').onclick = $('veil').onclick = null;
         resolve(answer);
       };
@@ -1275,6 +1439,13 @@
         if (!answer.ok || open !== request || viewing !== project) return;
       }
       return act(() => requestApi('research-choice', { request, version: card.version, option }, project), '已交给研究层');
+    }
+    if (d.floorGo !== undefined) {
+      const p = projects.find(x => x.id === viewing);
+      floorOffice = d.floorGo ? p?.brief?.floors.find(f => f.id === d.floorGo) || null : null;
+      if (!floorOffice) ask.placeholder = '想做点什么？用大白话说就行';
+      closeOverview(false); drawHome(); window.scrollTo({ top: 0 }); refresh();
+      return;
     }
     if (d.open) return openRequest(d.open, t);
     if (d.hands) return setHands(d.hands);

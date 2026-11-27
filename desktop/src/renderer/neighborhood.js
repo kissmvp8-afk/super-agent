@@ -10,20 +10,48 @@ window.Neighborhood = (() => {
     const el = node('button', cls, text); el.type = 'button'; el.addEventListener('click', fn); return el;
   };
   const blockSize = 6;
-  function mount(host, { onVisit, onOpen, onDismiss, onItem, onIdeas, phone = false, canAct = () => true }) {
-    const preview = button('city-preview', '', show);
+  function mount(host, { onVisit, onOpen, onDismiss, onItem, onIdeas, onRename, onDecide, phone = false, canAct = () => true }) {
+    const preview = button('city-preview', '', () => zoomIn());
     preview.setAttribute('aria-haspopup', 'dialog');
     const miniature = node('canvas', 'city-mini'), caption = node('span', 'city-caption');
     miniature.setAttribute('aria-hidden', 'true');
     const miniStreet = node('div','city-street'), miniStage = node('div','city-mini-stage');
-    miniature.addEventListener('click',show); preview.append(caption);
+    miniature.addEventListener('click',() => zoomIn()); preview.append(caption);
     miniStage.append(miniature,miniStreet,preview); host.append(miniStage);
     const dialog = node('dialog', 'city-dialog');
     dialog.setAttribute('aria-labelledby', 'city-title');
-    const bar = node('header', 'city-bar'), title = node('h2', '', '我的小区'); title.id = 'city-title';
+    const bar = node('header', 'city-bar'), title = node('h2', 'city-named'); title.id = 'city-title';
+    const DEFAULT = '我的小区';
+    // 小区的名字存在电脑上（设置里的 districtName），手机和电脑看到的是同一个；还没有这项设置时就叫「我的小区」
+    let cityName = DEFAULT;
+    const nameText = node('span', '', cityName), pen = button('city-rename', '', () => renaming());
+    pen.hidden = true;   // 电脑还没告诉名字（旧版本）时不给改
+    function named(name) {
+      const next = typeof name === 'string' && name.trim() ? name.trim().slice(0, 20) : DEFAULT;
+      if (next === cityName) return;
+      cityName = next; nameText.textContent = cityName; relabel();
+    }
+    pen.setAttribute('aria-label', '给小区改名');
+    pen.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4zM14 6l4 4"/></svg>';
+    title.append(nameText, pen);
+    function renaming() {
+      const input = node('input', 'city-name-input'); input.value = cityName; input.maxLength = 20;
+      input.setAttribute('aria-label', '小区的名字'); input.enterKeyHint = 'done';
+      title.replaceChildren(input); input.focus(); input.select();
+      let done = false;
+      const finish = keep => {
+        if (done) return; done = true;
+        const before = cityName, typed = input.value.trim().slice(0, 20);
+        title.replaceChildren(nameText, pen);
+        if (!keep || typed === before) return;
+        named(typed);
+        Promise.resolve(onRename(typed)).then(saved => named(saved), () => named(before));   // 没存上就改回原来的名字
+      };
+      input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); finish(true); } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false); } });
+      input.addEventListener('blur', () => finish(true));
+    }
     const close = button('city-close', '收起', () => dismiss());
     bar.append(title);
-    if (onIdeas) bar.append(button('city-close','灵感箱',()=>{ dismiss(true); onIdeas(); }));
     bar.append(close);
     const scene = node('canvas', 'city-scene'), directory = node('div', 'city-directory');
     scene.setAttribute('aria-hidden', 'true');
@@ -71,13 +99,14 @@ window.Neighborhood = (() => {
         for (const [key,items] of groups) {
           const group = node('section','city-group'); group.dataset.project = key; group.tabIndex = -1;
           if (key === boardGroup) target = group;
-          group.append(node('h4','',items[0].projectName + ' · ' + items.length));
+          const gh = node('h4',''); gh.append(node('span','',items[0].projectName), node('em','',items.length + ' 件')); group.append(gh);
           for (const it of items) {
             const allowed = !phone || (it.mobile && canAct(it));
             const b = allowed ? button('city-entry','',() => { dismiss(true); onItem?.(it); }) : node('div','city-entry');
             b.dataset.entry = it.id;
             b.append(node('span','',it.label),node('small','',[it.floorName,it.text, !allowed && '请在电脑上处理'].filter(Boolean).join(' · ')));
             group.append(b);
+            if (allowed && onDecide && (it.kind === 'pivot' || it.kind === 'review-split')) group.append(decision(it));
           }
           rows.push(group);
         }
@@ -101,11 +130,60 @@ window.Neighborhood = (() => {
       if (focus) target.focus();
       else if (previous) [...card.querySelectorAll('[data-entry]')].find(b => b.dataset.entry === previous)?.focus({preventScroll:true});
     }
+    function relabel() {
+      const label = projects.length ? cityName + ' · ' + projects.length + ' 栋楼' : cityName;
+      caption.textContent = label + ' ›'; preview.setAttribute('aria-label', '展开' + label);
+    }
     let projects = [], page = 0, signature = '', last = new Map(), lights = new Map();
     function visit(p, id) {
       if (p.brief.folderMissing) return;
       const f = id ? p.brief.floors.find(f => f.id === id) : null;
       dismiss(true); onVisit(p, f);
+    }
+    function zoomIn() {
+      if (dialog.open) return;
+      const from = miniature.getBoundingClientRect();
+      show();
+      if (!dialog.animate || matchMedia('(prefers-reduced-motion: reduce)').matches || !from.width) return;
+      for (const a of dialog.getAnimations()) a.cancel();
+      dialog.style.opacity = '0';
+      requestAnimationFrame(() => requestAnimationFrame(() => { dialog.style.opacity = ''; play(); }));
+      function play() {
+      const to = dialog.getBoundingClientRect(), at = stage.getBoundingClientRect();
+      const ease = 'cubic-bezier(.22, 1, .36, 1)';
+      dialog.animate([
+        { clipPath: 'inset(' + (from.top - to.top) + 'px ' + (to.right - from.right) + 'px ' + (to.bottom - from.bottom) + 'px ' + (from.left - to.left) + 'px round 16px)', background: 'transparent', borderColor: 'transparent', boxShadow: 'none' },
+        { clipPath: 'inset(0px 0px 0px 0px round 22px)' },
+      ], { duration: 1100, easing: 'cubic-bezier(.45, .05, .2, 1)' });
+      const k = from.width / at.width;
+      stage.animate([
+        { transform: 'translate(' + (from.left + from.width / 2 - (at.left + at.width / 2)) + 'px,' + (from.top + from.height / 2 - (at.top + at.height / 2)) + 'px) scale(' + k + ')' },
+        { transform: 'none' },
+      ], { duration: 1150, easing: 'cubic-bezier(.45, .05, .2, 1)' });
+      [bar, hint, card, directory, pages].filter(e => !e.hidden).forEach((e, i) =>
+        e.animate([{ opacity: 0, transform: 'translateY(12px)' }, { opacity: 1, transform: 'none' }], { duration: 600, delay: 760 + i * 120, easing: ease, fill: 'backwards' }));
+      try { dialog.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 900, easing: ease, pseudoElement: '::backdrop' }); } catch {}
+      }
+    }
+    // 公告栏上直接二选一：研究要不要回头；规划和点评说不到一起的那条听谁的
+    function decision(it) {
+      const row = node('div', 'city-decide');
+      const pick = (label, value, main) => {
+        const b = button('city-decide-btn' + (main ? ' main' : ''), label, async () => {
+          for (const x of row.querySelectorAll('button')) x.disabled = true;
+          try { await onDecide(it, value); } catch { for (const x of row.querySelectorAll('button')) x.disabled = false; }
+        });
+        return b;
+      };
+      // 会审中断、还没有建议时（continueOnly），只能照原样继续
+      if (it.kind === 'pivot') row.append(...(it.continueOnly ? [pick('先照原样继续', false, true)] : [pick('同意回头', true, true), pick('先照原样继续', false)]));
+      else {
+        const a = it.plannerBy || 'Claude', c = it.criticBy || 'Gemini';
+        if (it.planner) row.append(node('p', '', a + '：' + it.planner));
+        if (it.critic) row.append(node('p', '', c + '：' + it.critic));
+        row.append(pick('听 ' + a + ' 的', 'planner', true), pick('听 ' + c + ' 的', 'critic'));
+      }
+      return row;
     }
     function turn(step) { page += step; draw(); }
     function show() {
@@ -157,6 +235,7 @@ window.Neighborhood = (() => {
     }
     return { show, dismiss, board: group => openCard('board',group), get open() { return dialog.open; }, update(list, snapshot = { items: [] }) {
       district = snapshot;
+      if (snapshot && 'name' in snapshot) { named(snapshot.name); pen.hidden = !onRename; }
       const ids = new Set(district.items.map(it => it.id)), fresh = prevIds && [...ids].some(id => !prevIds.has(id));
       prevIds = ids; miniStaff.update(district.items,fresh); staff.update(district.items,fresh);
       if (dialog.open) renderCard();
@@ -169,8 +248,7 @@ window.Neighborhood = (() => {
       for (const p of projects) if (last.get(p.id) === false && p.brief.complete) lights.set(p.id, performance.now() + 600);
       last = new Map(projects.map(p => [p.id, p.brief.complete]));
       miniature.hidden = false;
-      const label = projects.length ? '我的小区 · ' + projects.length + ' 栋楼' : '我的小区';
-      caption.textContent = label + ' ›'; preview.setAttribute('aria-label', '展开' + label);
+      relabel();
       mini.update(projects.slice(0, blockSize), lights);
       if (dialog.open) draw();
     } };

@@ -350,7 +350,13 @@
       parts.push(head, echo, status());
       if (error) parts.push(el('div', 'error', error));
       if (v.ask) parts.push(askCard());
-      const charts = v.roadmap && window.ResearchCharts.panel(v.roadmap.thresholds, v.rounds);
+      // 研究循环：方向卡住时那盏灯、每个大循环的轮次和最好成绩、为什么回头（数据由电脑给，没有就不画）
+      const loop = window.ResearchCharts.cycles(v, {
+        onPivot: api.researchPivot ? (pivot, approve) => act(() => api.researchPivot({ request, pivot, approve })) : null,
+        onChoice: api.reviewChoice ? (item, side) => act(() => api.reviewChoice({ request, item, side })) : null,
+      });
+      if (loop) parts.push(loop);
+      const charts = v.roadmap && window.ResearchCharts.panel(v.roadmap.thresholds, v.rounds, v.cycles);
       if (charts) parts.push(charts);
       if (v.rounds.length) {
         const list = el('section', 'rs-rounds');

@@ -147,7 +147,7 @@
     return panel;
   }
   function mount(host, { onSelect = () => {}, onAdd = async () => {}, onRemove = async () => {},
-    onInventory = async () => {}, onTopic = async () => {}, onExperts = () => {}, onUseRelay = async () => {}, onDismissRelay = async () => {}, onResolveReopen = async () => {} }) {
+    onInventory = async () => {}, onTopic = async () => {}, onExperts = () => {}, onOffice = null, onUseRelay = async () => {}, onDismissRelay = async () => {}, onResolveReopen = async () => {} }) {
     let data = { floors: [], templates: {}, selected: null };
     let adding = false, pick = 'research', error = '';
     let intake=null;
@@ -270,6 +270,12 @@
         b.append(el('span', 'fl-level', f.level + 'F'), text, windows);
         b.addEventListener('click', () => onSelect(data.selected === f.id ? null : f.id));
         row.append(b);
+        if (onOffice && data.selected === f.id && f.requests.length) {   // 选中的这一层：进它的办公室看看谁在做什么
+          const office = el('button', 'link fl-office', '办公室');
+          office.type = 'button';
+          office.addEventListener('click', () => onOffice(f.id));
+          row.append(office);
+        }
         if (f.state === 'shell' && (!f.requests.length || (f.seed && !f.dispatched && f.requests.length === 1)) && !f.virtual) {
           const x = el('button', 'link fl-remove', '拆掉');
           x.type = 'button';

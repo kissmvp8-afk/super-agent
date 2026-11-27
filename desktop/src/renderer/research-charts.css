@@ -29,3 +29,40 @@
 .rs-swatch { width: 12px; height: 3px; border-radius: 2px; display: inline-block; }
 
 @media (prefers-reduced-motion: reduce) { .rs-line, .rs-series { animation: none; } }
+
+/* 研究循环：可能该回头的那盏灯、大循环横轨、每个大循环一行；会审记录 */
+.rs-cycles { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--r-m, 14px); background: var(--panel);
+  box-shadow: var(--rim, inset 0 0 0 transparent), var(--shadow-1); }
+.rs-cycles p { margin: 0; line-height: 1.6; font-size: 13.5px; }
+.rs-cycles-head { font-size: 14px; }
+.rs-pivot { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border-radius: 12px;
+  background: color-mix(in srgb, var(--accent) 7%, var(--panel)); border: 1px solid color-mix(in srgb, var(--accent) 24%, var(--line)); }
+.rs-pivot.accepted, .rs-pivot.declined { background: var(--soft, var(--panel)); border-color: var(--line); }
+.rs-pivot .tag { align-self: flex-start; }
+.rs-pivot-verdict { font-weight: 600; }
+.rs-track { display: flex; gap: 4px; align-items: stretch; }
+.rs-seg { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 44px; padding: 7px 8px 5px; border-radius: 9px;
+  background: color-mix(in srgb, var(--off, #a39e95) 12%, var(--panel)); position: relative; }
+.rs-seg.now { background: color-mix(in srgb, var(--accent) 12%, var(--panel)); }
+.rs-seg i { width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid var(--muted); }
+.rs-seg i.best { background: var(--accent); border-color: var(--accent); }
+.rs-seg small { flex-basis: 100%; font-size: 11px; color: var(--muted); }
+.rs-cycle-rows { display: flex; flex-direction: column; gap: 6px; }
+.rs-cycle { padding: 8px 0; border-top: 1px solid var(--line); }
+.rs-cycle-top { display: flex; justify-content: space-between; gap: 10px; font-size: 13.5px; }
+.rs-cycle-more > summary, .rs-cycle-older > summary { cursor: pointer; color: var(--muted); font-size: 13px; padding: 4px 0; }
+.rs-cycle-more[open] > summary { color: var(--text); }
+.rs-cycle-cut { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 2 3; opacity: .7; }
+.rs-cycle-n { fill: var(--muted); }
+.rs-review { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
+.rs-review-head { font-size: 13px; color: var(--muted); }
+.rs-review-item { padding: 8px 10px; border-radius: 10px; background: var(--bg, var(--panel)); border: 1px solid var(--line); }
+.rs-review-item.key { border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); }
+.rs-review-point { font-size: 13.5px; font-weight: 600; margin-bottom: 2px; }
+.rs-review-item p { font-size: 13px; color: var(--ink-soft, var(--text)); }
+.rs-review-choice { color: var(--accent) !important; }
+.rs-review .rs-actions, .rs-pivot .rs-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.rs-pivot .tag { font-size: 12px; color: var(--accent); letter-spacing: .04em; }
+.rs-pivot .rs-actions button, .rs-review .rs-actions button { width: auto; min-height: 40px; padding: 7px 16px; font-size: 14px; border-radius: 999px; flex: 0 1 auto; }
+.rs-pivot .rs-actions .link { background: transparent; border: 0; color: var(--muted); }
+.rs-review .rs-actions button { border: 1px solid var(--line); background: var(--panel); color: var(--text); }
