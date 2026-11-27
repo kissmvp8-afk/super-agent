@@ -12,110 +12,135 @@
 
   function paperOptions(topic) {
     const options = document.createElement('details'), title = el('summary', '', '论文章节和会议模板');
+    options.className = 'fl-paper-opts';
+    const body = el('div', 'fl-paper-opts-body');
     const chapters = el('input'); chapters.value = topic.chapters; chapters.setAttribute('aria-label', '论文章节'); chapters.oninput = () => { topic.chapters = chapters.value; };
     const format = el('select'); format.setAttribute('aria-label', '论文模板');
     for (const [v, label] of [['article', '通用论文'], ['ieee', 'IEEE 会议'], ['acm', 'ACM 会议'], ['markdown', '只出 Markdown']]) format.append(new Option(label, v));
     format.value = topic.format; format.onchange = () => { topic.format = format.value; };
-    options.append(title, chapters, format); return options;
+    const chLabel = el('label', 'fl-field'); chLabel.append(el('span', '', '章节（顿号或逗号分开）'), chapters);
+    const fmtLabel = el('label', 'fl-field'); fmtLabel.append(el('span', '', '模板'), format);
+    body.append(chLabel, fmtLabel);
+    options.append(title, body); return options;
   }
 
   function intakeForm(intake, data, onInventory, close) {
-    const panel = el('section', 'card'),
+    const panel = el('section', 'card fl-intake'),
       chosen = new Set(intake.layers),
       runs = new Set(intake.info.research.runs.map((r) => r.id));
-    panel.append(el('h3', '', '目前进度'), el('p', 'note', '勾选要接手的楼层，改好后一次确认。'));
+    panel.append(el('h3', 'fl-intake-title', '目前进度'), el('p', 'note', '勾选要接手的楼层，改好后一次确认。'));
+    const layersBox = el('div', 'fl-intake-group');
     for (const [k, name] of Object.entries({ survey: '调研', research: '研究', writing: '写作', build: '开发' })) {
-      const label = el('label'),
+      const row = el('div', 'fl-intake-layer');
+      const label = el('label', 'fl-check'),
         box = el('input');
       box.type = 'checkbox';
       box.checked = chosen.has(k);
       box.onchange = () => (box.checked ? chosen.add(k) : chosen.delete(k));
       label.append(box, document.createTextNode(name + '层'));
-      const details = el('details'),
+      const details = el('details', 'fl-intake-detail'),
         area = el('textarea');
+      area.rows = 3;
       area.value = intake.notes[k];
       area.setAttribute('aria-label', name + '层目前进度');
       area.oninput = () => (intake.notes[k] = area.value);
       details.append(el('summary', '', '查看或修改' + name + '进度'), area);
-      panel.append(label, details);
+      row.append(label, details);
+      layersBox.append(row);
     }
+    panel.append(layersBox);
     if (intake.advisors?.length) panel.append(el('p', 'note', '一起核对的专家：' + intake.advisors.join('、')));
-    const note = el('button', 'link', '把盘点草稿写进 Obsidian');
+    const note = el('button', 'link fl-intake-note', '把盘点草稿写进 Obsidian');
+    note.type = 'button';
     note.onclick = async () => {
       try {
         if (await onInventory('save-draft', { folder: data.folder })) note.textContent = '草稿已保存';
       } catch (e) {
-        panel.append(el('p', 'note', e.message));
+        panel.append(el('p', 'error', e.message));
       }
     };
     panel.append(note);
     const best = el('select');
     best.setAttribute('aria-label', '接着哪一轮做');
     best.add(new Option('选择继续的实验', ''));
-    for (const r of intake.info.research.runs) {
-      const l = el('label'),
-        cb = el('input');
-      cb.type = 'checkbox';
-      cb.checked = true;
-      cb.onchange = () => (cb.checked ? runs.add(r.id) : runs.delete(r.id));
-      l.append(cb, document.createTextNode(r.id));
-      panel.append(l);
-      best.add(new Option(r.id, r.id));
-      const editor = el('details');
-      editor.append(el('summary', '', '核对指标、配置和权重'));
-      for (const [k, v] of Object.entries(r.metrics)) {
-        const field = el('label'),
-          n = el('input');
-        n.type = 'number';
-        n.step = 'any';
-        n.value = v;
-        n.oninput = () => (r.metrics[k] = n.value === '' ? null : Number(n.value));
-        field.append(document.createTextNode(k), n);
-        editor.append(field);
+    if (intake.info.research.runs.length) {
+      const runsBox = el('div', 'fl-intake-group');
+      for (const r of intake.info.research.runs) {
+        const runRow = el('div', 'fl-intake-layer');
+        const l = el('label', 'fl-check'),
+          cb = el('input');
+        cb.type = 'checkbox';
+        cb.checked = true;
+        cb.onchange = () => (cb.checked ? runs.add(r.id) : runs.delete(r.id));
+        l.append(cb, document.createTextNode(r.id));
+        best.add(new Option(r.id, r.id));
+        const editor = el('details', 'fl-intake-detail');
+        editor.append(el('summary', '', '核对指标、配置和权重'));
+        const fields = el('div', 'fl-intake-grid');
+        for (const [k, v] of Object.entries(r.metrics)) {
+          const field = el('label', 'fl-field'),
+            n = el('input');
+          n.type = 'number';
+          n.step = 'any';
+          n.value = v;
+          n.oninput = () => (r.metrics[k] = n.value === '' ? null : Number(n.value));
+          field.append(el('span', '', k), n);
+          fields.append(field);
+        }
+        for (const [key, what, paths] of [
+          [
+            'checkpoint',
+            '权重',
+            intake.info.research.assets.filter((a) => /\.(pt|pth|ckpt|safetensors|onnx)$/i.test(a.path)).map((a) => a.path),
+          ],
+          ['config', '配置', intake.info.research.configs],
+        ]) {
+          const label = el('label', 'fl-field'),
+            select = el('select');
+          select.add(new Option('待确认', ''));
+          for (const p of paths) select.add(new Option(p, p));
+          select.value = r[key] || '';
+          select.onchange = () => (r[key] = select.value || null);
+          label.append(el('span', '', what), select);
+          fields.append(label);
+        }
+        editor.append(fields);
+        runRow.append(l, editor);
+        runsBox.append(runRow);
       }
-      for (const [key, what, paths] of [
-        [
-          'checkpoint',
-          '权重',
-          intake.info.research.assets.filter((a) => /\.(pt|pth|ckpt|safetensors|onnx)$/i.test(a.path)).map((a) => a.path),
-        ],
-        ['config', '配置', intake.info.research.configs],
-      ]) {
-        const label = el('label'),
-          select = el('select');
-        select.add(new Option('待确认', ''));
-        for (const p of paths) select.add(new Option(p, p));
-        select.value = r[key] || '';
-        select.onchange = () => (r[key] = select.value || null);
-        label.append(document.createTextNode(what), select);
-        editor.append(label);
+      best.value = intake.best || '';
+      if (runs.size) {
+        const bestRow = el('label', 'fl-field');
+        bestRow.append(el('span', '', '接着哪一轮继续实验'), best);
+        runsBox.append(bestRow);
       }
-      panel.append(editor);
+      panel.append(runsBox);
     }
-    best.value = intake.best || '';
-    if (runs.size) panel.append(best);
     if (intake.info.research.gaps.length) {
-      const help = el('button', 'link', '请 AI 帮我核对不清楚的记录');
+      const help = el('button', 'link fl-intake-note', '请 AI 帮我核对不清楚的记录');
+      help.type = 'button';
       help.onclick = async () => {
         help.disabled = true;
         try {
           panel.append(el('p', 'note', await onInventory('help', { folder: data.folder })));
         } catch (e) {
-          panel.append(el('p', 'note', e.message));
+          panel.append(el('p', 'error', e.message));
           help.disabled = false;
         }
       };
       panel.append(help);
     }
-    const goal = el('input');
+    const goal = el('input', 'fl-goal');
     if (intake.layers.join(',') === 'survey,research,writing' && data.floors.every((f) => f.virtual && !f.requests.length)) {
       goal.maxLength = 300;
       goal.placeholder = '接下来想做什么（可选）';
       goal.setAttribute('aria-label', goal.placeholder);
       panel.append(goal);
     }
-    const done = el('button', 'primary', '对，就是这样'),
+    const done = el('button', 'primary small', '对，就是这样'),
       cancel = el('button', 'link', '稍后');
+    done.type = 'button';
+    cancel.type = 'button';
     done.onclick = async () => {
       done.disabled = true;
       try {
@@ -136,14 +161,16 @@
         });
         close();
       } catch (e) {
-        panel.append(el('p', 'note', e.message));
+        panel.append(el('p', 'error', e.message));
         done.disabled = false;
       }
     };
     cancel.onclick = () => {
       close();
     };
-    panel.append(done, cancel);
+    const bar = el('div', 'fl-add-bar');
+    bar.append(done, cancel);
+    panel.append(bar);
     return panel;
   }
   function mount(host, { onSelect = () => {}, onAdd = async () => {}, onRemove = async () => {},
@@ -185,7 +212,7 @@
       const goal = el('input', 'fl-goal');
       goal.placeholder = '这一层要做成什么？一句话，比如「找出 1 米/秒下刹车最稳的奖励设置」';
       goal.maxLength = 300;
-      const position = el('select'); position.setAttribute('aria-label', '新楼层的位置');
+      const position = el('select', 'fl-pos'); position.setAttribute('aria-label', '新楼层的位置');
       position.append(new Option('加在楼顶', ''));
       for (const f of data.floors.filter(f => f.state === 'shell' && !f.virtual)) position.append(new Option('插在「' + f.name + '」下面', f.id));
       const go = el('button', 'secondary small', '加上这一层');
@@ -207,26 +234,40 @@
     }
 
     function topicForm() {
-      const form = el('form', 'fl-add'), input = el('input', 'fl-goal');
+      const form = el('form', 'fl-add fl-topic-form'), input = el('input', 'fl-goal');
       input.placeholder = '说一句课题目标，比如缩短 tita 的刹车距离并写成论文'; input.maxLength = 300; input.required = true;
       input.value = topic.goal; input.setAttribute('aria-label', '研究课题目标');
       input.oninput = () => { topic.goal = input.value; };
       if (topic.tasks) {
-        form.append(el('b', '', topic.goal));
-        topic.tasks.forEach((t, i) => form.append(el('p', '', (i + 1) + ' 楼 · ' + t.name + '　' + t.text)));
-        form.append(paperOptions(topic));
-      } else form.append(input);
+        form.append(el('div', 'fl-intake-title', topic.goal), el('p', 'note', '三层首条需求已拆好，可以直接微调后再开工：'));
+        const list = el('div', 'fl-topic-list');
+        topic.tasks.forEach((t, i) => {
+          const row = el('label', 'fl-field');
+          row.append(el('span', '', (i + 1) + ' 楼 · ' + t.name));
+          const edit = el('input', 'fl-goal');
+          edit.value = t.text;
+          edit.maxLength = 600;
+          edit.setAttribute('aria-label', (i + 1) + ' 楼' + t.name + '需求');
+          edit.oninput = () => { t.text = edit.value; };
+          row.append(edit);
+          list.append(row);
+        });
+        form.append(list, paperOptions(topic));
+      } else {
+        form.append(el('div', 'fl-intake-title', '研究课题 · 一键建三层楼'), el('p', 'note', '自动盖 1 楼调研层 → 2 楼研究层 → 3 楼写作层，确认后从调研开工。'), input);
+      }
       if (error) form.append(el('p', 'error', error));
       const go = el('button', 'primary small', topic.tasks ? '确认并从调研开始' : '查看三层安排'); go.type = 'submit'; go.disabled = loading;
       const cancel = el('button', 'link', '取消'); cancel.type = 'button'; cancel.disabled = loading;
       cancel.onclick = () => { topic = null; error = ''; render(); };
-      form.append(go, cancel);
+      const bar = el('div', 'fl-add-bar'); bar.append(go, cancel);
+      form.append(bar);
       form.onsubmit = async event => {
         event.preventDefault(); if (loading) return;
         const draft = topic;
         loading = true; go.disabled = true; cancel.disabled = true;
         try {
-          if (draft.tasks) { await onTopic('confirm', { ...draft, paper: { chapters: draft.chapters.split(/[、,，\\n]/), format: draft.format } }); if (topic === draft) topic = null; }
+          if (draft.tasks) { await onTopic('confirm', { ...draft, paper: { chapters: draft.chapters.split(/[、,，\n]/), format: draft.format } }); if (topic === draft) topic = null; }
           else { const plan = await onTopic('preview', { goal: draft.goal }); if (topic === draft) Object.assign(draft, plan); }
           error = '';
         } catch (e) { error = e.message; } finally { loading = false; render(); }

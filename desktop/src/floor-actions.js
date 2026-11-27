@@ -321,6 +321,12 @@ function register({ handle, dataDir, officesFor = () => [], inventoryGithub, inv
     if (action === 'preview') return { ...plan, folder:projectInfo()?.folder || null };
     const { folder } = project();
     if (action !== 'confirm' || input.folder !== folder) throw new Error('项目已经切换，请重新确认课题');
+    if (Array.isArray(input?.tasks) && input.tasks.length === plan.tasks.length) {
+      plan.tasks = plan.tasks.map((t, i) => {
+        const edited = typeof input.tasks[i]?.text === 'string' ? input.tasks[i].text.trim().slice(0, 600) : '';
+        return edited ? { ...t, text: edited } : t;
+      });
+    }
     return topics.confirm(folder, plan, paper.options(input.paper));
   }));
   handle(

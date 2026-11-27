@@ -150,19 +150,19 @@ window.Neighborhood = (() => {
       requestAnimationFrame(() => requestAnimationFrame(() => { dialog.style.opacity = ''; play(); }));
       function play() {
       const to = dialog.getBoundingClientRect(), at = stage.getBoundingClientRect();
-      const ease = 'cubic-bezier(.22, 1, .36, 1)';
+      const ease = 'cubic-bezier(.16, 1, .3, 1)';
       dialog.animate([
         { clipPath: 'inset(' + (from.top - to.top) + 'px ' + (to.right - from.right) + 'px ' + (to.bottom - from.bottom) + 'px ' + (from.left - to.left) + 'px round 16px)', background: 'transparent', borderColor: 'transparent', boxShadow: 'none' },
         { clipPath: 'inset(0px 0px 0px 0px round 22px)' },
-      ], { duration: 1100, easing: 'cubic-bezier(.45, .05, .2, 1)' });
+      ], { duration: 380, easing: ease });
       const k = from.width / at.width;
       stage.animate([
         { transform: 'translate(' + (from.left + from.width / 2 - (at.left + at.width / 2)) + 'px,' + (from.top + from.height / 2 - (at.top + at.height / 2)) + 'px) scale(' + k + ')' },
         { transform: 'none' },
-      ], { duration: 1150, easing: 'cubic-bezier(.45, .05, .2, 1)' });
+      ], { duration: 380, easing: ease });
       [bar, hint, card, directory, pages].filter(e => !e.hidden).forEach((e, i) =>
-        e.animate([{ opacity: 0, transform: 'translateY(12px)' }, { opacity: 1, transform: 'none' }], { duration: 600, delay: 760 + i * 120, easing: ease, fill: 'backwards' }));
-      try { dialog.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 900, easing: ease, pseudoElement: '::backdrop' }); } catch {}
+        e.animate([{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: 240, delay: 140 + i * 35, easing: ease, fill: 'backwards' }));
+      try { dialog.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 300, easing: ease, pseudoElement: '::backdrop' }); } catch {}
       }
     }
     // 公告栏上直接二选一：研究要不要回头；规划和点评说不到一起的那条听谁的

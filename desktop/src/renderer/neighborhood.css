@@ -88,22 +88,86 @@
 .city-dialog .city-rename { min-height: 36px; width: 36px; padding: 0; display: grid; place-items: center; color: var(--off); }
 .city-rename svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; stroke-linecap: round; }
 .city-name-input { font: inherit; width: 9.5em; max-width: 100%; border: 0; border-bottom: 1px solid var(--accent); background: transparent; color: var(--text); padding: 0 0 2px; outline: none; border-radius: 0; }
-/* 灵感箱：留白更足 */
-.city-dialog.idea-box { padding: 22px 22px 18px; display: none; }
-.city-dialog.idea-box[open] { display: flex; flex-direction: column; gap: 6px; }
-.idea-box h2 { font: 500 23px/1.3 var(--font-serif, serif); letter-spacing: .015em; margin: 0 0 10px; }
-.idea-box h3 { font: 500 19px/1.35 var(--font-serif, serif); margin: 0 0 6px; }
+/* 灵感箱：留白更足，主次分明 */
+.city-dialog.idea-box { padding: 20px 22px 20px; display: none; }
+.city-dialog.idea-box[open] { display: flex; flex-direction: column; gap: 10px; }
+.idea-box .city-bar { margin-bottom: 2px; }
+.idea-box h2 { font: 500 22px/1.3 var(--font-serif, serif); letter-spacing: .015em; margin: 0; }
+.idea-box h3 { font: 600 19px/1.38 var(--font-serif, serif); margin: 4px 0 0; }
 .idea-box .idea-list { display: flex; flex-direction: column; gap: 10px; }
 .idea-box .idea-list > p { margin: 0; color: var(--ink-soft, var(--text)); font-size: 14.5px; line-height: 1.7; }
-.idea-box .idea-list > button, .idea-box details > button { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; width: 100%; margin: 0; padding: 14px 16px;
+.idea-box .idea-back { align-self: flex-start; min-height: 32px; padding: 2px 2px; margin: -4px 0 0; color: var(--muted); font-size: 13px; }
+.idea-box .idea-back:hover { color: var(--accent); }
+.idea-box .idea-sync { align-self: flex-start; font-size: 11.5px; color: var(--muted); background: var(--soft); border-radius: 999px; padding: 2px 10px; }
+.idea-box .idea-known { padding: 10px 13px; border-radius: 12px; background: var(--bg); border: 1px solid var(--line); }
+.idea-box .idea-missing { padding: 9px 13px; border-radius: 12px; background: color-mix(in srgb, var(--accent) 7%, var(--panel)); border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--line)); color: var(--text); }
+.idea-box .idea-hint, .idea-box .idea-result, .idea-box .idea-empty { color: var(--muted); font-size: 13.5px; }
+.idea-box .idea-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 4px; }
+.idea-box .idea-actions button { min-height: 40px; padding: 8px 16px; border-radius: 999px; font-size: 14px; margin: 0; }
+.idea-box .idea-btn-main { background: var(--accent); color: var(--accent-text, #fffaf5); font-weight: 600; box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 26%, transparent); }
+.idea-box .idea-btn-sub { background: var(--bg); color: var(--text); border: 1px solid var(--line); }
+.idea-box .idea-btn-sub:hover { border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); color: var(--accent); }
+.idea-box .idea-btn-quiet { background: transparent; color: var(--muted); padding-inline: 10px; }
+.idea-box .idea-btn-quiet:hover { color: var(--danger, var(--accent)); }
+.idea-box .idea-row, .idea-box details > button.idea-row { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; width: 100%; margin: 0; padding: 13px 16px;
   text-align: start; background: var(--bg); border: 1px solid var(--line); border-radius: 14px; font-size: 15px; }
+.idea-box .idea-row:hover { border-color: color-mix(in srgb, var(--accent) 36%, var(--line)); }
 .idea-box .idea-row small { color: var(--muted); font-size: 12.5px; }
-.idea-box details { margin-top: 8px; }
-.idea-box details > summary { min-height: 40px; display: flex; align-items: center; color: var(--muted); font-size: 13px; cursor: pointer; }
-.idea-box details[open] { display: flex; flex-direction: column; gap: 10px; }
-.idea-box .idea-list > button:not(.idea-row) { flex-direction: row; justify-content: center; padding: 11px 16px; color: var(--accent); }
-.idea-box .idea-close { align-self: center; margin-top: 10px; color: var(--muted); padding: 6px 18px; }
+.idea-box .idea-row small.ready { color: var(--accent); font-weight: 500; }
+.idea-box details { margin-top: 4px; border-top: 1px solid var(--line); padding-top: 6px; }
+.idea-box details > summary { min-height: 36px; display: flex; align-items: center; color: var(--muted); font-size: 13px; cursor: pointer; }
+.idea-box details[open] { display: flex; flex-direction: column; gap: 8px; }
+.idea-box .idea-related { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
+.idea-box .idea-rel-head { color: var(--muted); font-size: 12.5px; }
 .idea-box > p[role=status]:empty { display: none; }
+.idea-box .idea-error { margin: 0; color: var(--danger, var(--accent)); font-size: 13px; }
+/* 专家公寓弹窗：与小区和灵感箱统一的卡片、徽章和表单排版 */
+.city-dialog.expert-dialog { padding: 20px 22px 22px; }
+.expert-dialog .city-bar { margin-bottom: 10px; }
+.expert-dialog .eo-status { margin: 0 0 10px; font-size: 13px; color: var(--accent); }
+.expert-dialog .eo-status:empty { display: none; }
+.expert-dialog .eo-body { display: flex; flex-direction: column; gap: 12px; }
+.expert-dialog .eo-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.expert-dialog .eo-list { display: flex; flex-direction: column; gap: 10px; }
+.expert-dialog .eo-card { border: 1px solid var(--line); border-radius: 14px; background: var(--bg); overflow: hidden; box-shadow: var(--rim, none), var(--shadow-1); }
+.expert-dialog .eo-card.draft { border-color: color-mix(in srgb, var(--accent) 42%, var(--line)); background: color-mix(in srgb, var(--accent) 4%, var(--panel)); }
+.expert-dialog .eo-card.muted { opacity: .72; }
+.expert-dialog .eo-card > summary { list-style: none; display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  padding: 13px 15px; cursor: pointer; font-weight: 600; font-size: 15px; color: var(--text); }
+.expert-dialog .eo-card > summary::-webkit-details-marker { display: none; }
+.expert-dialog .eo-card-name { font-family: var(--font-serif, serif); font-size: 16px; }
+.expert-dialog .eo-card-stat { font-size: 12px; font-weight: 400; color: var(--muted); }
+.expert-dialog .eo-card-body { display: flex; flex-direction: column; gap: 8px; padding: 0 15px 14px; border-top: 1px solid var(--line); padding-top: 12px; }
+.expert-dialog .eo-section { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--bg); }
+.expert-dialog .eo-subhead { margin: 0; font-family: var(--font-serif, serif); font-size: 16px; font-weight: 600; }
+.expert-dialog .eo-meta { margin: 0; font-size: 13px; color: var(--muted); line-height: 1.6; }
+.expert-dialog .eo-stat { font-size: 12px; color: var(--muted); }
+.expert-dialog .eo-problem { margin: 0; padding: 8px 11px; border-radius: 10px; background: color-mix(in srgb, var(--danger, #a8402f) 10%, var(--panel)); color: var(--danger, #a8402f); font-size: 13px; }
+.expert-dialog .eo-checks { display: flex; flex-direction: column; gap: 6px; }
+.expert-dialog .eo-check { display: flex; align-items: baseline; gap: 8px; font-size: 13.5px; line-height: 1.55; }
+.expert-dialog .eo-badge { flex: none; font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 999px; }
+.expert-dialog .eo-badge.must { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
+.expert-dialog .eo-badge.advice { background: var(--soft); color: var(--ink-soft, var(--muted)); }
+.expert-dialog .eo-item { margin: 0; font-size: 13.5px; line-height: 1.6; color: var(--ink-soft, var(--text)); }
+.expert-dialog .eo-advice { margin: 0; padding: 7px 10px; border-radius: 10px; background: var(--soft); font-size: 13px; color: var(--ink-soft, var(--text)); }
+.expert-dialog .eo-empty { margin: 8px 0; text-align: center; color: var(--muted); font-size: 14px; padding: 18px 8px; }
+.expert-dialog .eo-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 4px; }
+.expert-dialog .eo-btn, .expert-dialog .eo-btn-main, .expert-dialog .eo-btn-quiet { min-height: 36px; padding: 6px 14px; border-radius: 999px; font-size: 13.5px; }
+.expert-dialog .eo-btn { background: var(--panel); border: 1px solid var(--line); color: var(--text); }
+.expert-dialog .eo-btn:hover { border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); color: var(--accent); }
+.expert-dialog .eo-btn-main { background: var(--accent); color: var(--accent-text, #fffaf5); font-weight: 600; box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 26%, transparent); }
+.expert-dialog .eo-btn-quiet { background: transparent; color: var(--muted); padding-inline: 10px; }
+.expert-dialog .eo-btn-quiet:hover { color: var(--text); }
+.expert-dialog .eo-pub-row { width: 100%; text-align: start; padding: 12px 15px; border: 1px solid var(--line); border-radius: 14px; background: var(--bg); font-size: 14px; }
+.expert-dialog .eo-pub-row:hover { border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); }
+.expert-dialog .eo-pub-row.update { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.expert-dialog .eo-field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--ink-soft, var(--muted)); }
+.expert-dialog .eo-field input, .expert-dialog .eo-field select { width: 100%; box-sizing: border-box; padding: 7px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--text); font: inherit; }
+.expert-dialog .eo-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.expert-dialog .eo-fieldset { border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; margin: 0; display: flex; flex-direction: column; gap: 6px; background: var(--bg); }
+.expert-dialog .eo-fieldset legend { padding: 0 6px; font-size: 12.5px; color: var(--muted); }
+.expert-dialog .eo-choice { display: flex; align-items: flex-start; gap: 8px; font-size: 13.5px; line-height: 1.5; cursor: pointer; }
+.expert-dialog .eo-choice input { margin-top: 3px; accent-color: var(--accent); flex: none; }
 /* 灵感箱胶囊：和「等你看一眼」同一种胶囊，带一盏小灯 */
 .assistant-hint.idea-pill, .nudge-line.idea-pill { color: var(--text); border: 1px solid var(--line); background: var(--panel); padding: 7px 14px 7px 11px; box-shadow: var(--rim, none), var(--shadow-1); }
 .idea-pill { display: inline-flex; align-items: center; gap: 6px; }

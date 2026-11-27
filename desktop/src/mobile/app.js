@@ -579,14 +579,14 @@
     requestAnimationFrame(() => requestAnimationFrame(() => { d.style.opacity = ''; play(); }));
     function play() {
     const to = d.getBoundingClientRect(), r = from.height / 2;
-    const ease = 'cubic-bezier(.22, 1, .36, 1)';
+    const ease = 'cubic-bezier(.16, 1, .3, 1)';
     // 一段连续的展开：位置、大小、圆角一起从胶囊过渡到卡片，中间不停顿
     d.animate([
       { clipPath: 'inset(' + (from.top - to.top) + 'px ' + (to.right - from.right) + 'px ' + (to.bottom - from.bottom) + 'px ' + (from.left - to.left) + 'px round ' + r + 'px)' },
       { clipPath: 'inset(0px 0px 0px 0px round 22px)' },
-    ], { duration: 760, easing: 'cubic-bezier(.65, 0, .35, 1)' });
-    for (const c of d.children) c.animate([{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: 420, delay: 430, easing: ease, fill: 'backwards' });
-    try { d.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 800, easing: ease, pseudoElement: '::backdrop' }); } catch {}
+    ], { duration: 340, easing: ease });
+    for (const c of d.children) c.animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: 220, delay: 110, easing: ease, fill: 'backwards' });
+    try { d.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 280, easing: ease, pseudoElement: '::backdrop' }); } catch {}
     }
   }
   $('nudge').addEventListener('click', () => unfold($('nudge'), () => neighborhood.board()));

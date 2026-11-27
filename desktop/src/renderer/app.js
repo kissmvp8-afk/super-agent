@@ -402,9 +402,9 @@
       d.animate([
         { clipPath: 'inset(' + (from.top - to.top) + 'px ' + (to.right - from.right) + 'px ' + (to.bottom - from.bottom) + 'px ' + (from.left - to.left) + 'px round ' + r + 'px)' },
         { clipPath: 'inset(0px 0px 0px 0px round 22px)' },
-      ], { duration: 760, easing: 'cubic-bezier(.65, 0, .35, 1)' });
-      for (const c of d.children) c.animate([{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: 420, delay: 430, easing: 'cubic-bezier(.22, 1, .36, 1)', fill: 'backwards' });
-      try { d.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 800, easing: 'cubic-bezier(.22, 1, .36, 1)', pseudoElement: '::backdrop' }); } catch { /* no backdrop animation */ }
+      ], { duration: 340, easing: 'cubic-bezier(.16, 1, .3, 1)' });
+      for (const c of d.children) c.animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: 220, delay: 110, easing: 'cubic-bezier(.16, 1, .3, 1)', fill: 'backwards' });
+      try { d.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 280, easing: 'cubic-bezier(.16, 1, .3, 1)', pseudoElement: '::backdrop' }); } catch { /* no backdrop animation */ }
     }));
   }
   $('home-ideas').onclick = ()=>unfold($('home-ideas'), ()=>openIdeas(null));
@@ -1031,58 +1031,169 @@
   function openExperts(tab = 'lobby') { return window.ExpertOffice.open(api.expertOffice,tab,()=>loadFloors()); }
   $('expert-apartment').onclick = () => openExperts('all');
 
+  let docBusy = false;
   async function renderDocument(action = 'view', input) {
     const id = documentOpen;
     if (!id) return;
+    const isAct = action !== 'view';
+    if (isAct && docBusy) return;
+    if (isAct) docBusy = true;
     try {
       const d = await api.floorDocument(id, action, input);
       if (documentOpen !== id) return;
       const box = $('document-page');
-      box.replaceChildren(button('返回项目', 'link', () => { documentOpen = null; current = null; renderMain(); refresh(); }),
-        el('h2', '', d.goal), el('p', 'muted', d.status === 'setup' ? '确认目录后开始分章写作' : d.status === 'queued' ? '等下层交付后自动开工' : d.status === 'done' ? '已完成独立复核' : d.error || (d.step === 'review' ? '另一家 AI 正在复核' : '正在整理资料')));
+      const shell = el('div', 'doc-shell');
+      const head = el('div', 'outline-head');
+      head.append(
+        button('← 返回项目', 'link', () => { documentOpen = null; current = null; renderMain(); refresh(); }),
+        el('span', 'note', d.paper ? '写作层 · 论文写作' : d.template === 'survey' ? '调研层 · 调研报告' : '写作层 · 楼层报告'),
+      );
+      const statusText = d.status === 'setup' ? '确认目录后开始分章写作'
+        : d.status === 'queued' ? '等下层交付后自动开工'
+        : d.status === 'done' ? '已完成独立复核'
+        : d.error || (d.step === 'review' ? '另一家 AI 正在复核' : '正在整理资料');
+      const hero = el('section', 'card doc-hero');
+      hero.append(el('h2', '', d.paper?.title || d.goal), el('p', d.error ? 'error' : 'muted', statusText));
+      if (d.paper && Array.isArray(d.paper.sections) && d.paper.sections.length) {
+        const total = d.paper.sections.length;
+        const doneCount = d.paper.sections.filter(c => c.reviewer).length;
+        const needCount = d.paper.sections.filter(c => c.proof?.decision && c.proof.decision !== 'ALLOW').length;
+        const prog = el('div', 'doc-progress');
+        const meta = el('div', 'doc-progress-meta');
+        meta.append(
+          el('span', '', '已复核 ' + doneCount + ' / ' + total + ' 章' + (needCount ? ' · ' + needCount + ' 章等你核对' : '')),
+          el('span', '', Math.round((doneCount / total) * 100) + '%'),
+        );
+        const bar = el('div', 'doc-progress-bar');
+        const fill = el('div', 'doc-progress-fill');
+        fill.style.width = Math.round((doneCount / total) * 100) + '%';
+        bar.append(fill);
+        prog.append(meta, bar);
+        hero.append(prog);
+      }
+      shell.append(head, hero);
+
+      const docAct = (label, cls, actName, getInput) => {
+        const b = button(label, cls, async () => {
+          if (docBusy) return;
+          b.disabled = true;
+          try { await renderDocument(actName, typeof getInput === 'function' ? getInput() : getInput); }
+          finally { b.disabled = false; }
+        });
+        return b;
+      };
+
       if (d.status === 'setup') {
-        const chapters=el('textarea'); chapters.value=d.paper.chapters.join('\n'); chapters.setAttribute('aria-label','论文章节，每行一章');
-        const format=el('select'); format.setAttribute('aria-label','论文模板');
-        for(const [value,label] of Object.entries({article:'通用论文',ieee:'IEEE 会议',acm:'ACM 会议',markdown:'仅 Markdown'})) format.add(new Option(label,value));
-        format.value=d.paper.format;
-        box.append(chapters,format,button('按这个目录写作','primary',()=>renderDocument('configure',{chapters:chapters.value.split(/\n/),format:format.value})));
+        const setup = el('section', 'card doc-setup');
+        const chLabel = el('label', 'fl-field');
+        chLabel.append(el('span', '', '论文章节（每行一章，可按需要删改）'));
+        const chapters = el('textarea');
+        chapters.rows = Math.max(5, d.paper.chapters.length);
+        chapters.value = d.paper.chapters.join('\n');
+        chapters.setAttribute('aria-label', '论文章节，每行一章');
+        chLabel.append(chapters);
+        const fmtLabel = el('label', 'fl-field');
+        fmtLabel.append(el('span', '', '排版模板'));
+        const format = el('select');
+        format.setAttribute('aria-label', '论文模板');
+        for (const [value, label] of Object.entries({ article: '通用论文', ieee: 'IEEE 会议', acm: 'ACM 会议', markdown: '仅 Markdown' })) format.add(new Option(label, value));
+        format.value = d.paper.format;
+        fmtLabel.append(format);
+        const bar = el('div', 'doc-actions');
+        bar.append(docAct('按这个目录写作', 'primary', 'configure', () => ({ chapters: chapters.value.split(/\n/), format: format.value })));
+        setup.append(chLabel, fmtLabel, bar);
+        shell.append(setup);
       }
+
       if (d.paper) {
+        const secWrap = el('div', 'doc-sections');
         for (const c of d.paper.sections) {
-          const row=el('details'); row.append(el('summary','',c.title+' · '+(c.reviewer?'已复核':c.body?'待独立复核':'待写作')));
-          if(c.existing&&!c.body) row.append(el('p','note','接手前已有初稿 · '+c.existing.path));
-          if(c.body) row.append(el('p','document-text',c.body.replace(/\{\{(F\d+)\}\}/g,(_,id)=>d.paper.evidence.facts[id]).replace(/\[\[(S\d+)\]\]/g,'[$1]')));
-          if(c.proof?.decision && c.proof.decision!=='ALLOW') {
-            row.open=true;
-            for(const issue of c.proof.results.filter(r=>r.decision!=='ALLOW')) row.append(el('p','note',
-              (issue.relation==='contradicted'?'实测有反例':issue.decision==='BLOCK'?'格式或审核未通过':'材料还不够')+' · '+issue.reason+' '+issue.text));
-            const edit=el('textarea'); edit.value=c.body; edit.setAttribute('aria-label','核对后的正文');
-            const title=el('input');title.value=d.paper.title||d.goal;title.setAttribute('aria-label','论文标题');
-            const captions=el('textarea');captions.value=(c.captions||[]).join('\n');captions.setAttribute('aria-label','本章图注，每行一条');
-            row.append(el('label','','论文标题'),title,edit);if(c.captions?.length)row.append(el('label','','图注'),captions);
-            if(c.proof.decision==='REVIEW') row.append(el('p','note','这些句子软件没法自己核实。你看过觉得没问题，可以直接放行；也可以改好再核对。'),
-              button('这几句我看过，没问题','primary',()=>renderDocument('confirm-evidence')));
-            row.append(button('用修订稿重新核对','secondary',()=>renderDocument('correct-evidence',{body:edit.value,title:title.value,captions:captions.value.split('\n').filter(Boolean)})));
+          const needsReview = Boolean(c.proof?.decision && c.proof.decision !== 'ALLOW');
+          const row = el('details', 'doc-section' + (needsReview ? ' needs-review' : ''));
+          const sum = el('summary');
+          const badgeText = needsReview ? '等你核对' : c.reviewer ? '已复核' : c.body ? '待独立复核' : '待写作';
+          const badgeCls = needsReview ? 'doc-badge warn' : c.reviewer ? 'doc-badge ok' : 'doc-badge';
+          sum.append(el('span', 'doc-section-title', c.title), el('span', badgeCls, badgeText));
+          row.append(sum);
+          const body = el('div', 'doc-section-body');
+          if (c.existing && !c.body) body.append(el('p', 'note', '接手前已有初稿 · ' + c.existing.path));
+          if (c.body) body.append(el('p', 'document-text', c.body.replace(/\{\{(F\d+)\}\}/g, (_, fid) => d.paper.evidence.facts[fid]).replace(/\[\[(S\d+)\]\]/g, '[$1]')));
+          if (needsReview) {
+            row.open = true;
+            const proof = el('div', 'doc-proof');
+            for (const issue of c.proof.results.filter(r => r.decision !== 'ALLOW')) {
+              proof.append(el('p', 'doc-proof-issue',
+                (issue.relation === 'contradicted' ? '实测有反例' : issue.decision === 'BLOCK' ? '格式或审核未通过' : '材料还不够') + ' · ' + issue.reason + ' ' + issue.text));
+            }
+            const tLabel = el('label', 'fl-field');
+            const title = el('input'); title.value = d.paper.title || d.goal; title.setAttribute('aria-label', '论文标题');
+            tLabel.append(el('span', '', '论文标题'), title);
+            const eLabel = el('label', 'fl-field');
+            const edit = el('textarea'); edit.rows = 6; edit.value = c.body; edit.setAttribute('aria-label', '核对后的正文');
+            eLabel.append(el('span', '', '核对后的正文'), edit);
+            proof.append(tLabel, eLabel);
+            const captions = el('textarea'); captions.rows = 2; captions.value = (c.captions || []).join('\n'); captions.setAttribute('aria-label', '本章图注，每行一条');
+            if (c.captions?.length) {
+              const capLabel = el('label', 'fl-field');
+              capLabel.append(el('span', '', '图注（每行一条）'), captions);
+              proof.append(capLabel);
+            }
+            if (c.proof.decision === 'REVIEW') {
+              proof.append(el('p', 'note', '这些句子软件没法自己核实。你看过觉得没问题，可以直接放行；也可以改好再核对。'));
+            }
+            const pActs = el('div', 'doc-actions');
+            if (c.proof.decision === 'REVIEW') pActs.append(docAct('这几句我看过，没问题', 'primary', 'confirm-evidence'));
+            pActs.append(docAct('用修订稿重新核对', 'secondary', 'correct-evidence', () => ({ body: edit.value, title: title.value, captions: captions.value.split('\n').filter(Boolean) })));
+            proof.append(pActs);
+            body.append(proof);
           }
-          if(c.reviewer) row.append(el('small','note',nameOf(c.author)+' 起草 · '+nameOf(c.reviewer)+' 复核'));
-          for(const check of c.sourceChecks||[]) row.append(el('p','note',check.id+' · '+check.evidence));
-          box.append(row);
+          if (c.reviewer) body.append(el('small', 'note', nameOf(c.author) + ' 起草 · ' + nameOf(c.reviewer) + ' 复核'));
+          if (c.sourceChecks?.length) {
+            const checks = el('div', 'doc-checks');
+            for (const check of c.sourceChecks) checks.append(el('p', 'note', check.id + ' · ' + check.evidence));
+            body.append(checks);
+          }
+          row.append(body);
+          secWrap.append(row);
         }
-        const bundle=d.paper.bundle;
-        if(bundle) {
-          if(['paper-local','later'].includes(d.syncDecision)) box.append(el('p','note','论文已保存在这台电脑，需要时可以同步到自己的笔记库。'));
-          if(d.syncDecision==='experts-local') box.append(el('p','note','论文已同步。专家经验库重新连接后，可在公寓里同步卡片。'));
-          if(bundle.pdf) box.append(button('预览 PDF','primary',()=>renderDocument('pdf')));
-          box.append(button('打开论文文件','secondary',()=>renderDocument('files')));
-          if(bundle.reason) box.append(el('p','note',bundle.reason),button('重新生成 PDF','link',()=>renderDocument('retry-pdf')));
+        shell.append(secWrap);
+        const bundle = d.paper.bundle;
+        if (bundle) {
+          const bCard = el('section', 'card doc-bundle');
+          bCard.append(el('div', 'tag', '论文成品'));
+          if (['paper-local', 'later'].includes(d.syncDecision)) bCard.append(el('p', 'note', '论文已保存在这台电脑，需要时可以同步到自己的笔记库。'));
+          if (d.syncDecision === 'experts-local') bCard.append(el('p', 'note', '论文已同步。专家经验库重新连接后，可在公寓里同步卡片。'));
+          const bActs = el('div', 'doc-actions');
+          if (bundle.pdf) bActs.append(docAct('预览 PDF', 'primary', 'pdf'));
+          bActs.append(docAct('打开论文文件', 'secondary', 'files'));
+          if (bundle.reason) bActs.append(docAct('重新生成 PDF', 'link', 'retry-pdf'));
+          bCard.append(bActs);
+          if (bundle.reason) bCard.append(el('p', 'note', bundle.reason));
+          shell.append(bCard);
         }
       }
-      for(const advice of d.advice||[]) box.append(el('p','note','交付建议 · '+advice));
-      if (d.handoff && !d.paper) box.append(el('div', 'document-text', d.handoff));
-      if (d.reviewer) box.append(el('p', 'note', nameOf(d.author) + ' 起草 · ' + nameOf(d.reviewer) + ' 复核 · ' + d.feedback));
-      if (['waiting', 'idle'].includes(d.status)) box.append(button('继续这一步', 'primary', () => renderDocument('start')));
-      if (d.status === 'done') box.append(button(d.vault ? '同步到 Obsidian' : '存到我的 Obsidian', 'link', () => renderDocument('sync')));
+
+      if (d.handoff && !d.paper) {
+        const bodyCard = el('section', 'card');
+        bodyCard.append(el('div', 'document-text', d.handoff));
+        if (d.reviewer) bodyCard.append(el('p', 'note', nameOf(d.author) + ' 起草 · ' + nameOf(d.reviewer) + ' 复核 · ' + d.feedback));
+        shell.append(bodyCard);
+      } else if (d.reviewer) {
+        shell.append(el('p', 'note', nameOf(d.author) + ' 起草 · ' + nameOf(d.reviewer) + ' 复核 · ' + d.feedback));
+      }
+      if (d.advice?.length) {
+        const adv = el('section', 'card');
+        for (const advice of d.advice) adv.append(el('p', 'note', '交付建议 · ' + advice));
+        shell.append(adv);
+      }
+      const foot = el('div', 'doc-actions');
+      if (['waiting', 'idle'].includes(d.status)) foot.append(docAct('继续这一步', 'primary', 'start'));
+      if (d.status === 'done') foot.append(docAct(d.vault ? '同步到 Obsidian' : '存到我的 Obsidian', 'link', 'sync'));
+      if (foot.childElementCount) shell.append(foot);
+
+      box.replaceChildren(shell);
     } catch (e) { showToast(plainError(e)); }
+    finally { if (isAct) docBusy = false; }
   }
   async function openResearch(item, floor) {
     ++openOutlineSeq;
