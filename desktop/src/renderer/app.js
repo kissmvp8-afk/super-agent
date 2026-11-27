@@ -968,6 +968,8 @@
             const title=el('input');title.value=d.paper.title||d.goal;title.setAttribute('aria-label','论文标题');
             const captions=el('textarea');captions.value=(c.captions||[]).join('\n');captions.setAttribute('aria-label','本章图注，每行一条');
             row.append(el('label','','论文标题'),title,edit);if(c.captions?.length)row.append(el('label','','图注'),captions);
+            if(c.proof.decision==='REVIEW') row.append(el('p','note','这些句子软件没法自己核实。你看过觉得没问题，可以直接放行；也可以改好再核对。'),
+              button('这几句我看过，没问题','primary',()=>renderDocument('confirm-evidence')));
             row.append(button('用修订稿重新核对','secondary',()=>renderDocument('correct-evidence',{body:edit.value,title:title.value,captions:captions.value.split('\n').filter(Boolean)})));
           }
           if(c.reviewer) row.append(el('small','note',nameOf(c.author)+' 起草 · '+nameOf(c.reviewer)+' 复核'));

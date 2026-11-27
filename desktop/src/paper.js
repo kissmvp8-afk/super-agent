@@ -302,7 +302,7 @@ function filesFor(s) {
     const problem = checkReview({ pass: c.reviewPass ?? c.pass ?? true, note: c.review, sourceChecks: c.sourceChecks }, [c.body,...(c.captions||[])].join('\n'), data);
     if (problem) throw new Error('「' + c.title + '」的引文需要重新核查：' + problem);
     const gate=proof.assess({...c,reviewPass:c.reviewPass ?? c.pass,captions:[...(c.captions||[]),...(s.paper.captions||[])]},data,{heading:title});
-    if (gate.decision!=='ALLOW') throw new Error(proof.feedback(gate));
+    if (!proof.accepted(c,gate,title)) throw new Error(proof.feedback(gate));
     if (c.proofIdentity && c.proofIdentity!==gate.identity) throw new Error('材料有变动，请按当前证据重新核查这一章');
     const rel = 'chapters/' + String(i + 1).padStart(2, '0') + '.tex',
       lines = ['\\section{' + tex(c.title) + '}', texBody(c.body, data)];

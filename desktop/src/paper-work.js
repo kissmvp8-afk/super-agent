@@ -22,12 +22,12 @@ async function advance(engine, s, signal) {
     const old=p.sections[i];
     if(!old.proofIdentity)continue;
     const gate=proof.assess(old,p.evidence,{heading:p.title||s.goal});
-    if(gate.identity!==old.proofIdentity || gate.decision!=='ALLOW') {
+    if(gate.identity!==old.proofIdentity || !proof.accepted(old,gate,p.title||s.goal)) {
       p.index=i;
       old.proof=gate;
       delete old.proofIdentity;
       engine.save(s);
-      if(gate.decision!=='ALLOW')throw new Error(proof.feedback(gate));
+      if(!proof.accepted(old,gate,p.title||s.goal))throw new Error(proof.feedback(gate));
       break;
     }
   }
@@ -37,7 +37,9 @@ async function advance(engine, s, signal) {
       feedback = c.feedback || '';
     if(c.body && c.proof?.decision && c.proof.decision!=='ALLOW') {
       c.proof=proof.assess(c,p.evidence,{draft:!c.sourceChecks,heading:p.title||s.goal});
-      if(c.proof.decision!=='ALLOW') throw new Error(proof.feedback(c.proof));
+      if(!proof.accepted(c,c.proof,p.title||s.goal)) throw new Error(proof.feedback(c.proof));
+      // Signed off after the independent review: the chapter is done, no second review call.
+      if(c.reviewer && c.proofIdentity===c.proof.identity) { p.index++; s.step='draft'; engine.save(s); continue; }
     }
     const reviewing = Boolean(c.body);
     const { maker, checker } = engine.who(c.author);
@@ -84,7 +86,7 @@ async function advance(engine, s, signal) {
         c.author = provider;
         c.body = paper.checkBody(answer.body, p.evidence);
         if(Array.isArray(answer.captions)) c.captions=answer.captions.filter(t=>typeof t==='string'&&t.length<=300).slice(0,8);
-        delete c.reviewPass; delete c.sourceChecks; delete c.expertProblems;
+        delete c.reviewPass; delete c.sourceChecks; delete c.expertProblems; delete c.signoff; delete c.reviewer; delete c.proofIdentity;
         c.proof=proof.assess(c,p.evidence,{draft:true,heading:p.title||s.goal});
         s.step = 'review';
       } else {
@@ -112,7 +114,7 @@ async function advance(engine, s, signal) {
           c.review = answer.note;
           c.proof=proof.assess(c,p.evidence,{heading:p.title||s.goal});
           c.proofIdentity=c.proof.identity;
-          if(c.proof.decision==='ALLOW') p.index++;
+          if(proof.accepted(c,c.proof,p.title||s.goal)) p.index++;
           s.step = 'draft';
         }
       }
@@ -131,7 +133,7 @@ async function advance(engine, s, signal) {
       }
     }
     engine.save(s);
-    if(c.proof && c.proof.decision!=='ALLOW') throw new Error(proof.feedback(c.proof));
+    if(c.proof && !proof.accepted(c,c.proof,p.title||s.goal)) throw new Error(proof.feedback(c.proof));
     if (report.messages.length) await engine.manager.deliver(s.folder, s.request, report.messages);
   }
   s.step = 'publish';

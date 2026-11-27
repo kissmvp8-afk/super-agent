@@ -536,8 +536,15 @@ function register({ handle, dataDir, inventoryGithub, inventoryAssets, projectIn
       if(typeof input.title==='string' && input.title.trim() && input.title.length<=300) s.paper.title=input.title.trim();
       if(Array.isArray(input.captions) && input.captions.every(t=>typeof t==='string'&&t.length<=300))c.captions=input.captions.slice(0,8);
       c.body=paper.checkBody(input.body,s.paper.evidence);
-      delete c.sourceChecks; delete c.reviewPass; delete c.proof; delete c.proofIdentity; delete c.reviewer;
+      delete c.sourceChecks; delete c.reviewPass; delete c.proof; delete c.proofIdentity; delete c.reviewer; delete c.signoff;
       s.step='review'; documents.save(s); documents.start(request);
+    }
+    else if (action === 'confirm-evidence') {
+      // The person read the sentences the software could not verify and says they hold. Only REVIEW items, only this text.
+      const s=documents.get(request), c=s.paper?.sections[s.paper.index];
+      if (!c?.body || c.proof?.decision!=='REVIEW' || s.status!=='waiting') throw new Error('这一章没有待你核对的句子');
+      c.signoff=require('./paper-proof').signoff(c,c.proof,s.paper.title||s.goal);
+      documents.save(s); documents.start(request);
     }
     else if (action === 'retry-pdf') {
       const s=documents.get(request);

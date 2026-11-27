@@ -225,3 +225,38 @@ test('generic case ledger validates typed measurements; stale protocols and thre
   t.samples[0].vx = t.samples[1].vx = 0.04;
   assert.match(P.measure(config, t).reason, /舍入/);
 });
+test('a sentence the software cannot verify waits for the person once; their sign-off lets the chapter finish, a counterexample never', async () => {
+  const proof = require('../src/paper-proof');
+  const narrative = '本章讨论机器人制动研究的背景。' + q + '。';
+  let calls = 0;
+  const engine = {
+    paperEvidence: async () => data(),
+    context: () => '',
+    manager: { context: () => '' },
+    save() {},
+    publish: async () => {},
+    paperRoot: require('node:fs').mkdtempSync(require('node:path').join(require('node:os').tmpdir(), 'proof-')),
+    who: (author) => ({ maker: 'a', checker: author === 'a' ? 'b' : 'a' }),
+    runAI: async () => {
+      calls++;
+      const answer = calls === 1 ? { body: narrative } : { pass: true, note: '逐句看过', sourceChecks: [ref], expertChecks: [] };
+      return { output: '<<<CHAPTER_JSON\n' + JSON.stringify(answer) + '\nCHAPTER_JSON>>>' };
+    },
+  };
+  const s = { goal: '制动研究', folder: '/fixture', request: 'r',
+    paper: { format: 'markdown', sections: [{ title: '引言', attempt: 0 }], index: 0, chapters: ['引言'] } };
+  await assert.rejects(work.advance(engine, s, new AbortController().signal), /原文或实测/);
+  assert.equal(calls, 1);
+  const c = s.paper.sections[0];
+  assert.equal(c.proof.decision, 'REVIEW');
+  c.signoff = proof.signoff(c, c.proof, s.goal);
+  await work.advance(engine, s, new AbortController().signal);
+  assert.equal(calls, 2);
+  assert.equal(s.status, 'done');
+  assert.match(require('node:fs').readFileSync(require('node:path').join(engine.paperRoot, 'r', s.paper.bundle.revision, 'paper.md'), 'utf8'), /制动研究的背景/);
+  // the sign-off covers only that text
+  c.body = narrative + '这一方法总是有效。';
+  assert.throws(() => paper.filesFor(s));
+  const blocked = assess({ body: broad, sourceChecks: [ref] }, data([P.manifest(config, failObs)]));
+  assert.throws(() => proof.signoff({ body: broad }, blocked));
+});
