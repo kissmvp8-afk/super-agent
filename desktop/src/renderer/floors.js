@@ -19,10 +19,138 @@
     options.append(title, chapters, format); return options;
   }
 
+  function intakeForm(intake, data, onInventory, close) {
+    const panel = el('section', 'card'),
+      chosen = new Set(intake.layers),
+      runs = new Set(intake.info.research.runs.map((r) => r.id));
+    panel.append(el('h3', '', '目前进度'), el('p', 'note', '勾选要接手的楼层，改好后一次确认。'));
+    for (const [k, name] of Object.entries({ survey: '调研', research: '研究', writing: '写作', build: '开发' })) {
+      const label = el('label'),
+        box = el('input');
+      box.type = 'checkbox';
+      box.checked = chosen.has(k);
+      box.onchange = () => (box.checked ? chosen.add(k) : chosen.delete(k));
+      label.append(box, document.createTextNode(name + '层'));
+      const details = el('details'),
+        area = el('textarea');
+      area.value = intake.notes[k];
+      area.setAttribute('aria-label', name + '层目前进度');
+      area.oninput = () => (intake.notes[k] = area.value);
+      details.append(el('summary', '', '查看或修改' + name + '进度'), area);
+      panel.append(label, details);
+    }
+    if (intake.advisors?.length) panel.append(el('p', 'note', '一起核对的专家：' + intake.advisors.join('、')));
+    const note = el('button', 'link', '把盘点草稿写进 Obsidian');
+    note.onclick = async () => {
+      try {
+        if (await onInventory('save-draft', { folder: data.folder })) note.textContent = '草稿已保存';
+      } catch (e) {
+        panel.append(el('p', 'note', e.message));
+      }
+    };
+    panel.append(note);
+    const best = el('select');
+    best.setAttribute('aria-label', '接着哪一轮做');
+    best.add(new Option('选择继续的实验', ''));
+    for (const r of intake.info.research.runs) {
+      const l = el('label'),
+        cb = el('input');
+      cb.type = 'checkbox';
+      cb.checked = true;
+      cb.onchange = () => (cb.checked ? runs.add(r.id) : runs.delete(r.id));
+      l.append(cb, document.createTextNode(r.id));
+      panel.append(l);
+      best.add(new Option(r.id, r.id));
+      const editor = el('details');
+      editor.append(el('summary', '', '核对指标、配置和权重'));
+      for (const [k, v] of Object.entries(r.metrics)) {
+        const field = el('label'),
+          n = el('input');
+        n.type = 'number';
+        n.step = 'any';
+        n.value = v;
+        n.oninput = () => (r.metrics[k] = n.value === '' ? null : Number(n.value));
+        field.append(document.createTextNode(k), n);
+        editor.append(field);
+      }
+      for (const [key, what, paths] of [
+        [
+          'checkpoint',
+          '权重',
+          intake.info.research.assets.filter((a) => /\.(pt|pth|ckpt|safetensors|onnx)$/i.test(a.path)).map((a) => a.path),
+        ],
+        ['config', '配置', intake.info.research.configs],
+      ]) {
+        const label = el('label'),
+          select = el('select');
+        select.add(new Option('待确认', ''));
+        for (const p of paths) select.add(new Option(p, p));
+        select.value = r[key] || '';
+        select.onchange = () => (r[key] = select.value || null);
+        label.append(document.createTextNode(what), select);
+        editor.append(label);
+      }
+      panel.append(editor);
+    }
+    best.value = intake.best || '';
+    if (runs.size) panel.append(best);
+    if (intake.info.research.gaps.length) {
+      const help = el('button', 'link', '请 AI 帮我核对不清楚的记录');
+      help.onclick = async () => {
+        help.disabled = true;
+        try {
+          panel.append(el('p', 'note', await onInventory('help', { folder: data.folder })));
+        } catch (e) {
+          panel.append(el('p', 'note', e.message));
+          help.disabled = false;
+        }
+      };
+      panel.append(help);
+    }
+    const goal = el('input');
+    if (intake.layers.join(',') === 'survey,research,writing' && data.floors.every((f) => f.virtual && !f.requests.length)) {
+      goal.maxLength = 300;
+      goal.placeholder = '接下来想做什么（可选）';
+      goal.setAttribute('aria-label', goal.placeholder);
+      panel.append(goal);
+    }
+    const done = el('button', 'primary', '对，就是这样'),
+      cancel = el('button', 'link', '稍后');
+    done.onclick = async () => {
+      done.disabled = true;
+      try {
+        await onInventory('confirm', {
+          folder: data.folder,
+          id: intake.id,
+          goal: goal.value,
+          layers: [...chosen],
+          notes: intake.notes,
+          experiments: intake.info.research.runs.map(({ id, metrics, config, checkpoint }) => ({
+            id,
+            metrics,
+            config,
+            checkpoint,
+          })),
+          runIds: [...runs],
+          best: best.value || null,
+        });
+        close();
+      } catch (e) {
+        panel.append(el('p', 'note', e.message));
+        done.disabled = false;
+      }
+    };
+    cancel.onclick = () => {
+      close();
+    };
+    panel.append(done, cancel);
+    return panel;
+  }
   function mount(host, { onSelect = () => {}, onAdd = async () => {}, onRemove = async () => {},
-    onTopic = async () => {}, onExperts = () => {}, onUseRelay = async () => {}, onDismissRelay = async () => {}, onResolveReopen = async () => {} }) {
+    onInventory = async () => {}, onTopic = async () => {}, onExperts = () => {}, onUseRelay = async () => {}, onDismissRelay = async () => {}, onResolveReopen = async () => {} }) {
     let data = { floors: [], templates: {}, selected: null };
     let adding = false, pick = 'research', error = '';
+    let intake=null;
     let topic = null, loading = false, signature = '';
     const root = el('section', 'fl');
     root.setAttribute('aria-label', '这栋楼的楼层');
@@ -119,7 +247,13 @@
         const study = el('button', 'secondary small', '研究课题'); study.type = 'button';
         study.onclick = () => { topic = { goal: '', chapters: '摘要、引言、相关工作、方法、实验、结论', format: 'article' }; error = ''; render(); root.querySelector('input')?.focus(); }; roof.append(study);
       }
+      if (data.inventory) {
+        const open=el('button','secondary small', data.inventory.confirmed?'查看接手进度':'接手已有进度');
+        open.onclick=async()=>{const folder=data.folder;try{const s=await onInventory('preview');if(folder===data.folder){intake=s;render();}}catch(e){error=e.message;render();}};
+        roof.append(open);
+      }
       building.append(roof);
+      if (intake) building.append(intakeForm(intake,data,onInventory,()=>{intake=null;render();}));
       for (const f of [...floors].reverse()) {
         const row = el('div', 'fl-floor ' + f.state + ' t-' + f.template + (data.selected === f.id ? ' on' : ''));
         const b = el('button', 'fl-floor-main');
@@ -187,7 +321,7 @@
     }
 
     render();
-    return { update(next) { const stamp = JSON.stringify(next); if (stamp === signature) return; signature = stamp; if (data.folder !== next.folder) { topic = null; adding = false; error = ''; } data = { ...data, ...next }; render(); }, get selected() { return data.selected; } };
+    return { update(next) { const stamp = JSON.stringify(next); if (stamp === signature) return; signature = stamp; if (data.folder !== next.folder) { topic = null; intake=null; adding = false; error = ''; } data = { ...data, ...next }; render(); }, get selected() { return data.selected; } };
   }
 
   window.FloorsView = { mount, paperOptions };

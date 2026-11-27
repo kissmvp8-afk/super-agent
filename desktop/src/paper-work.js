@@ -1,5 +1,6 @@
 'use strict';
 const paper = require('./paper');
+const proof = require('./paper-proof');
 const { splitReport } = require('./floor-mail');
 function configure(s, value) {
   const opts = paper.options(value);
@@ -9,7 +10,7 @@ function configure(s, value) {
 }
 async function advance(engine, s, signal) {
   const p = s.paper;
-  p.evidence ??= await engine.paperEvidence(s.folder, s.request);
+  p.evidence = await engine.paperEvidence(s.folder, s.request);
   if (engine.paperSources) p.evidence.texts = { ...p.evidence.texts, ...(await engine.paperSources(s.folder, p.evidence)) };
   const sourceList = p.evidence.sources
     .map((text, i) => {
@@ -17,25 +18,42 @@ async function advance(engine, s, signal) {
       return id + ' ' + text + '\n原文：' + (p.evidence.texts?.[id]?.slice(0, 3500) || '原文暂不可读，此出处不能用于支持断言');
     })
     .join('\n');
+  for(let i=0;i<p.index;i++) {
+    const old=p.sections[i];
+    if(!old.proofIdentity)continue;
+    const gate=proof.assess(old,p.evidence,{heading:p.title||s.goal});
+    if(gate.identity!==old.proofIdentity || gate.decision!=='ALLOW') {
+      p.index=i;
+      old.proof=gate;
+      delete old.proofIdentity;
+      engine.save(s);
+      if(gate.decision!=='ALLOW')throw new Error(proof.feedback(gate));
+      break;
+    }
+  }
   engine.save(s);
   while (p.index < p.sections.length) {
     const c = p.sections[p.index],
       feedback = c.feedback || '';
+    if(c.body && c.proof?.decision && c.proof.decision!=='ALLOW') {
+      c.proof=proof.assess(c,p.evidence,{draft:!c.sourceChecks,heading:p.title||s.goal});
+      if(c.proof.decision!=='ALLOW') throw new Error(proof.feedback(c.proof));
+    }
     const reviewing = Boolean(c.body);
     const { maker, checker } = engine.who(c.author);
     const provider = reviewing ? checker : maker;
     if (!provider || (reviewing && provider === c.author)) throw new Error('需要连接另一家 AI 独立复核这一章');
     const instructions = reviewing
       ? '按正文顺序逐处核对引用。同一出处提到两次也要分别核对所支持的论断，给出原文依据。证据不足或数据陈述不成立须退回。返回 {pass,note,sourceChecks:[{id:"S1",supported:true,evidence:"逐字引用能支持该论断的一段原文"}],expertChecks:[]}。\n待审正文：' +
-        c.body
+        [c.body,...(c.captions||[])].join('\n')
       : '写这一章的完整正文。引用用 [[S编号]]，实验数字只能用 {{F编号}}，每个 F 会展开成含轮次、指标和单位的完整实测短句。不要手写数字。软件会插入实测图表。材料不足时说明局限。返回 {body:"正文"}。';
     const prompt =
       '论文分章写作 · ' +
       (reviewing ? '独立复核' : '起草') +
       '\n目标：' +
-      s.goal +
+      s.goal + (engine.context?.(s.folder,s.request) || '') +
       '\n本章：' +
-      c.title +
+      c.title + (c.existing ? '\n用户确认过的本章初稿（'+c.existing.path+'）。沿用原文，核对证据，只补缺项：\n'+c.existing.body : '') +
       '\n目录：' +
       p.chapters.join('、') +
       '\n调研出处：\n' +
@@ -43,7 +61,7 @@ async function advance(engine, s, signal) {
       '\n核准实测记录：\n' +
       JSON.stringify(p.evidence.facts) +
       '\n上次意见：' +
-      feedback +
+      feedback + (c.previousBody ? '\n保留已经核实的部分，只修订指出的问题：'+c.previousBody : '') +
       '\n' +
       instructions +
       engine.manager.context(s.folder, s.request) +
@@ -65,9 +83,13 @@ async function advance(engine, s, signal) {
       if (!reviewing) {
         c.author = provider;
         c.body = paper.checkBody(answer.body, p.evidence);
+        if(Array.isArray(answer.captions)) c.captions=answer.captions.filter(t=>typeof t==='string'&&t.length<=300).slice(0,8);
+        delete c.reviewPass; delete c.sourceChecks; delete c.expertProblems;
+        c.proof=proof.assess(c,p.evidence,{draft:true,heading:p.title||s.goal});
         s.step = 'review';
       } else {
-        issue = paper.checkReview(answer, c.body, p.evidence);
+        issue = paper.checkReview(answer, [c.body,...(c.captions||[])].join('\n'), p.evidence);
+        c.reviewPass=answer.pass;
         if (answer.expertCandidate) engine.manager.suggest?.(s.folder, s.request, answer.expertCandidate);
         const assessed = engine.manager.inspect?.(
           s.folder,
@@ -79,13 +101,18 @@ async function advance(engine, s, signal) {
         );
         if (assessed) {
           issue = [issue, ...assessed.problems].filter(Boolean).join('；');
-          c.advice = assessed.advice;
+          c.advice = assessed.advice; c.expertProblems=assessed.problems;
+        }
+        if (answer.pass===false || c.expertProblems?.length) {
+          (c.rejectedBodies ??= []).push(require('./research-protocol').digest([c.body,c.captions||[]]));
         }
         if (!issue) {
           c.reviewer = provider;
           c.sourceChecks = answer.sourceChecks;
           c.review = answer.note;
-          p.index++;
+          c.proof=proof.assess(c,p.evidence,{heading:p.title||s.goal});
+          c.proofIdentity=c.proof.identity;
+          if(c.proof.decision==='ALLOW') p.index++;
           s.step = 'draft';
         }
       }
@@ -94,7 +121,8 @@ async function advance(engine, s, signal) {
     }
     if (issue) {
       c.feedback = issue;
-      c.body = null;
+      c.previousBody = c.body || c.previousBody;
+      c.body = null; delete c.proof;
       s.step = 'draft';
       if (c.attempt >= 3) {
         c.attempt = 0;
@@ -103,6 +131,7 @@ async function advance(engine, s, signal) {
       }
     }
     engine.save(s);
+    if(c.proof && c.proof.decision!=='ALLOW') throw new Error(proof.feedback(c.proof));
     if (report.messages.length) await engine.manager.deliver(s.folder, s.request, report.messages);
   }
   s.step = 'publish';

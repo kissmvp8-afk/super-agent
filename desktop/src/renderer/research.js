@@ -84,6 +84,23 @@
       return f;
     }
 
+    function brakingProtocol(v) {
+      const windows = [];
+      for (const kind of ['stop', 'track'])
+        for (const range of (v[kind] || '').split(/[,，]/)) {
+          const m = range.trim().match(/^(\d+)\s*-\s*(\d+)(?:\s*=\s*(-?\d+(?:\.\d+)?))?$/);
+          if (!m) throw new Error('请按起步号-末步号填写窗口，跟踪窗口还要填目标速度');
+          windows.push({ kind, from: +m[1], to: +m[2], target: m[3] === undefined ? null : +m[3] });
+        }
+      return {
+        checkpoints: (v.checkpoints || '').split(/[,，]/).map((x) => x.trim()),
+        trainingSeed: v.trainingSeed?.trim() ? Number(v.trainingSeed) : null,
+        evaluationSeed: v.evaluationSeed?.trim() ? Number(v.evaluationSeed) : null,
+        platform: v.platform,
+        environment: v.environment,
+        windows,
+      };
+    }
     function roadmapCard() {
       const rm = v.roadmap;
       if (!draft) draft = { thresholds: rm.thresholds.map(t => ({ ...t })), train: rm.train, eval: rm.eval, machine: v.machine || (v.machines[0] && v.machines[0].id) || null, autoRounds: v.autoRounds };
@@ -98,6 +115,104 @@
           field.append(document.createTextNode(label + ' · ' + window.ProfessionalView.label(rm.professional[key].source, false)), input);
           card.append(field);
         }
+      }
+      const groups = el('details'),
+        groupNames = el('input');
+      groupNames.value = draft.groups || '';
+      groups.append(el('summary', '', '计划要测哪些组（可选）'));
+      groupNames.setAttribute('aria-label', '计划实验组');
+      groupNames.placeholder = '例如 baseline, variant-a';
+      groupNames.oninput = () => (draft.groups = groupNames.value);
+      groups.append(groupNames, el('p', 'note', '用逗号分开，确认后保留每组的所有尝试。'));
+      card.append(groups);
+      if (/tita|刹车|制动/i.test(v.goal)) {
+        const opts = el('details'),
+          enable = el('input');
+        enable.type = 'checkbox';
+        enable.checked = Boolean(draft.braking);
+        opts.append(el('summary', '', '刹车评测协议（可选）'));
+        const toggle = el('label');
+        toggle.append(enable, document.createTextNode('固定 10 对初态、D/S 两种模式、每条 600 步'));
+        opts.append(toggle);
+        const values = (draft.brakingValues ||= {});
+        for (const [key, name] of Object.entries({
+          checkpoints: '检查点（多个用逗号分开）',
+          trainingSeed: '训练种子',
+          evaluationSeed: '评测种子',
+          stop: '两个停车窗口（起步号-末步号，用逗号分开）',
+          track: '跟踪窗口（起步号-末步号=目标速度 m/s）',
+        })) {
+          const l = el('label', 'rs-field'),
+            i = el('input');
+          i.value = values[key] || '';
+          i.oninput = () => (values[key] = i.value);
+          l.append(document.createTextNode(name), i);
+          opts.append(l);
+        }
+        for (const [key, label, choices] of [
+          [
+            'platform',
+            '评测平台',
+            [
+              ['simulation', '仿真'],
+              ['hardware', '实机'],
+            ],
+          ],
+          [
+            'environment',
+            '环境',
+            [
+              ['controlled', '受控'],
+              ['external', '有外力'],
+            ],
+          ],
+        ]) {
+          const l = el('label'),
+            menu = el('select');
+          menu.add(new Option('原协议未注明', ''));
+          for (const [value, name] of choices) menu.add(new Option(name, value));
+          menu.value = values[key] || '';
+          menu.onchange = () => (values[key] = menu.value);
+          l.append(document.createTextNode(label), menu);
+          opts.append(l);
+        }
+        opts.append(
+          el('p', 'note', '每个检查点须存活 20/20、任务通过 20/20。最差窗口 P ≤ 0.04 m/s、W ≤ 0.08 rad/s、MAE ≤ 0.08 m/s。')
+        );
+        enable.onchange = () => (draft.braking = enable.checked);
+        opts.append(
+          el(
+            'p',
+            'note',
+            '步号从 0 开始，两端都计入。停车段取速度模长与绝对偏航角速度的窗口均值，跟踪段取前向速度绝对误差均值，每例取最差窗口。'
+          )
+        );
+        card.append(opts);
+      }
+      if (v.resume) {
+        const choice = el('label'),
+          check = el('input');
+        check.type = 'checkbox';
+        check.checked = draft.reproduce === true;
+        check.onchange = () => (draft.reproduce = check.checked);
+        choice.append(check, document.createTextNode('这一次我要复现已有实验，使用我填写的训练命令'));
+        card.append(choice);
+        const paths = el('details');
+        paths.append(el('summary', '', '训练机上的文件位置不同'));
+        draft.remoteResume ||= {};
+        for (const [key, name] of [
+          ['checkpoint', '训练机上的权重'],
+          ['config', '训练机上的配置'],
+        ]) {
+          const l = el('label'),
+            i = el('input');
+          i.value = draft.remoteResume[key] || '';
+          i.placeholder = v.resume[key] || '';
+          i.oninput = () => (draft.remoteResume[key] = i.value);
+          l.append(document.createTextNode(name), i);
+          paths.append(l);
+        }
+        card.append(paths);
       }
       if (rm.notes) card.append(el('p', 'rs-notes', (nameOf(rm.by) || 'AI') + '：' + rm.notes));
       card.append(el('div', 'rs-label', '指标门槛（软件按数字判过没过）'));
@@ -145,7 +260,8 @@
       go.type = 'button';
       go.disabled = !draft.machine || busy;
       go.addEventListener('click', () => act(() => api.researchConfirm(request, { thresholds: draft.thresholds, train: draft.train, eval: draft.eval,
-        machine: draft.machine, autoRounds: Number(draft.autoRounds), professional: draft.professional })));
+        machine: draft.machine, autoRounds: Number(draft.autoRounds), professional: draft.professional, reproduce:draft.reproduce===true, remoteResume:draft.remoteResume,
+        ...(draft.braking?{protocol:brakingProtocol(draft.brakingValues)}:draft.groups?.trim()?{protocol:{type:'groups',groups:draft.groups.split(/[,，]/).map(g=>g.trim())}}:{}) })));
       const bar = el('div', 'rs-actions'); bar.append(go);
       card.append(bar);
       return card;
@@ -212,7 +328,7 @@
       if (!open) return card;
       const body = el('div', 'rs-round-body');
       const part = (title, text, who) => { if (!text) return; const p = el('div', 'rs-part'); p.append(el('div', 'rs-label', title + (who ? ' · ' + nameOf(who) : '')), el('p', '', text)); body.append(p); };
-      part('这一轮试什么', r.plan.what);
+      part('这一轮试什么', r.plan?.what || r.title);
       if (r.change) part('改了什么', r.change.summary, r.change.by);
       if (r.professional) body.append(window.ProfessionalView.report(r.professional, { part: 'round', index: r.n, read: (...args) => api.reportDiff(request, ...args) }));
       if (r.review && r.review.problems.length) part('审改动时提的', r.review.problems.join('；'), r.review.by);

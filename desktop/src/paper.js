@@ -4,6 +4,8 @@ const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
+const proof = require('./paper-proof');
+const protocol = require('./research-protocol');
 const { figures, draw } = require('./paper-figures');
 const notes = require('./obsidian');
 const vaultFiles = require('./vault-files');
@@ -29,7 +31,7 @@ function options(input = {}) {
 function evidence(floors, folder, id, research) {
   const sources = [],
     experiments = [],
-    facts = {};
+    facts = {}, factInfo = {}, registers = [], executions = [], attempts = [];
   for (const item of floors.room(folder, id)) {
     if (item.template === 'survey') {
       for (const source of item.package?.sources || [])
@@ -38,12 +40,21 @@ function evidence(floors, folder, id, research) {
     if (item.template !== 'research') continue;
     for (const req of floors.floor(folder, item.floor).requests) {
       const state = research.get(req);
-      if (!state || state.status !== 'done') continue;
+      if (!state) continue;
+      for (const r of state.rounds || []) {
+        for(const [i,trial] of (r.expertTrials||[]).entries())
+          attempts.push({request:req,round:r.n,attempt:i+1,status:'待复核',metrics:Object.fromEntries(Object.entries(trial.metrics||{}).filter(([,v])=>Number.isFinite(v)))});
+        for(const id of new Set(r.trace?.attempts||[]))attempts.push({request:req,round:r.n,attempt:id,status:r.executionErrors?.some(e=>e.attempt===id)?'运行出错':r.trace.attempts.at(-1)===id && r.step==='decided'?'已复核':'尚无最终判定'});
+        for (const err of r.executionErrors || []) executions.push({request:req, round:r.n, ...err});
+      }
+      if (state.protocol) registers.push({...protocol.manifest(state.protocol,state.rounds.flatMap(r=>(r.observations||[]).map(a=>({...a,round:r.n})))),request:req});
+      if (state.status !== 'done') continue;
       const thresholds = state.roadmap?.thresholds || [];
       const rounds = state.rounds
         .filter((r) => r.step === 'decided' && r.verdict && !r.expertProblems?.length && r.data?.metrics)
         .map((r) => ({
-          n: r.n,
+          n: r.n, imported:r.imported===true, sources:r.sources||[], checkpoint:r.checkpoint || r.trace?.commit || null,
+          attempt:r.trace?.attempts?.at(-1) || null,
           metrics: Object.fromEntries(Object.entries(r.data.metrics).filter(([, v]) => Number.isFinite(v))),
           curves: r.data.curves || {},
           seed: r.trace?.seed ?? null,
@@ -54,27 +65,64 @@ function evidence(floors, folder, id, research) {
       for (const r of rounds)
         for (const [key, value] of Object.entries(r.metrics)) {
           const t = thresholds.find((t) => t.key === key);
-          facts['F' + (Object.keys(facts).length + 1)] =
-            name + '第 ' + r.n + ' 轮的' + (t?.label || key) + '为 ' + value + (t?.unit || '');
+          const id='F'+(Object.keys(facts).length+1);
+          factInfo[id]={type:'measurement',request:req,round:r.n,key,unit:t?.unit||'',scope:'',origin:r.imported?'takeover':'machine',sources:r.sources,checkpoint:r.checkpoint,attempt:r.attempt};
+          facts[id] = name+(r.imported?'（接手前）':'') + '第 ' + r.n + ' 轮的' + (t?.label || key) + '为 ' + value + (t?.unit || '');
         }
     }
   }
   for (const exp of experiments)
     for (const t of exp.thresholds) {
-      if (Number.isFinite(t.target))
-        facts['F' + (Object.keys(facts).length + 1)] = t.label + '的验收门槛为 ' + t.op + ' ' + t.target + (t.unit || '');
+      if (Number.isFinite(t.target)) {
+        const id='F'+(Object.keys(facts).length+1);
+        factInfo[id]={type:'threshold',key:t.key,unit:t.unit,scope:'门槛'};
+        facts[id]=t.label+'的验收门槛为 '+t.op+' '+t.target+(t.unit||'');
+      }
     }
-  return { sources, experiments, facts };
+  for (const reg of registers) {
+    const scope = '本次协议 ' + (reg.scope || '');
+    for (const [key, word] of reg.type === 'groups'
+      ? []
+      : [
+          ['survived', '存活'],
+          ['taskPassed', '任务通过'],
+        ]) {
+      const id = 'F' + (Object.keys(facts).length + 1);
+      facts[id] = scope + '计划 ' + reg.planned + ' 条轨迹，已测' + word + ' ' + reg[key] + ' 条';
+      factInfo[id] = { type: 'measurement', register: reg.protocol, key, scope, request: reg.request, round: reg.round };
+    }
+    for (const unit of reg.rows) {
+      const a = unit.history.find((h) => unit.chosen != null && h.attempt === unit.chosen);
+      if (!a || reg.type === 'groups') continue;
+      for (const [key, value] of Object.entries(a.metrics || {})) {
+        const id = 'F' + (Object.keys(facts).length + 1);
+        const label =
+          scope +
+          ' 第 ' +
+          a.round +
+          ' 轮 ' +
+          unit.checkpoint +
+          ' ' +
+          unit.mode +
+          '模式 初态 ' +
+          unit.initial +
+          ' 的最差窗口均值';
+        facts[id] = label + ' ' + key + ' 实测为 ' + value + (key === 'W' ? ' rad/s' : ' m/s');
+        factInfo[id] = { type: 'measurement', register: reg.protocol, key, scope: label, attempt: a.attempt };
+      }
+    }
+  }
+  return { sources, experiments, facts, factInfo, registers, executions, attempts };
 }
 const sourceId = (s, id) => /^S[1-9]\d*$/.test(id) && Number(id.slice(1)) <= s.sources.length;
 const refs = (body) => Array.from(body.matchAll(/\[\[(S[1-9]\d*)\]\]/g), (m) => m[1]);
 function citedSources(sections, data) {
-  const ids = new Set(sections.flatMap((c) => refs(c.body)));
+  const ids = new Set(sections.flatMap((c) => refs([c.body,...(c.captions||[])].join('\n'))));
   return data.sources.map((text, i) => ({ id: 'S' + (i + 1), text })).filter((s) => ids.has(s.id));
 }
 function checkBody(body, data) {
   if (typeof body !== 'string' || !body.trim() || body.length > 14000) throw new Error('本章正文缺失或过长');
-  const plain = body
+  const plain = body.replace(/\bL\d+\b/g, id=>Object.values(data.factInfo || {}).some(f=>f.scope?.includes(id)) ? '检查点' : id)
     .replace(/\{\{(F[1-9]\d*)\}\}/g, (_, id) => {
       if (!Object.hasOwn(data.facts, id)) throw new Error('实验记录没有 ' + id);
       return '';
@@ -165,7 +213,7 @@ function tables(exp) {
 }
 function filesFor(s) {
   const data = s.paper.evidence,
-    title = s.goal;
+    title = s.paper.title || s.goal;
   const files = new Map(),
     sections = s.paper.sections,
     markdown = ['# ' + title],
@@ -193,15 +241,73 @@ function filesFor(s) {
     };
   });
   const results = [...data.experiments.map(tables), ...technical];
+  const statusNames = {
+    passed: '已测通过',
+    below: '已测未达标',
+    error: '运行出错',
+    unrun: '计划内尚未跑',
+    missing: '缺值或记录有冲突',
+  };
+  for (const reg of data.registers || []) {
+    const rows = reg.rows.map((r) =>
+      [r.checkpoint, r.initial, r.mode, statusNames[r.status], r.chosen ?? '—', r.reason, r.history.length]
+        .filter((x) => x != null)
+        .join(' · ')
+    );
+    const heading =
+      '实验清单 · 计划 ' +
+      reg.planned +
+      ' 条，已测通过 ' +
+      reg.counts.passed +
+      '，未达标 ' +
+      reg.counts.below +
+      '，尚未跑 ' +
+      reg.counts.unrun +
+      '，缺值 ' +
+      reg.counts.missing +
+      '，运行出错 ' +
+      reg.counts.error;
+    for (const [id, g] of Object.entries(reg.checkpoints || {}))
+      if (reg.type === 'tita-braking-v1')
+        rows.unshift(
+          id +
+            ' · 计划 ' +
+            g.planned +
+            ' 条、' +
+            g.planned / 2 +
+            ' 对初态，存活 ' +
+            g.survived +
+            '，任务通过 ' +
+            g.taskPassed +
+            '，全部指标达标 ' +
+            g.passed
+        );
+    results.push({
+      md: [heading, ...rows.map((x) => '- ' + x)].join('\n'),
+      tex: [tex(heading), ...rows.map((x) => tex(x))].join('\n\n'),
+    });
+  }
+  if (data.attempts?.length) {
+    const rows = data.attempts.map((a) => '第 ' + a.round + ' 轮 · 尝试 ' + a.attempt + ' · ' + a.status);
+    results.push({ md: ['尝试记录', ...rows].join('\n'), tex: rows.map(tex).join('\n\n') });
+  }
+  if (data.executions?.length) {
+    const note = '另有 ' + data.executions.length + ' 次运行中断，未计为实验未达标。';
+    results.push({ md: note, tex: tex(note) });
+  }
   const experiment = sections.findIndex((c) => /实验|结果|评估|experiment|results|evaluation/i.test(c.title));
   for (const [i, c] of sections.entries()) {
     checkBody(c.body, data);
     if (!c.author || !c.reviewer || c.author === c.reviewer) throw new Error('「' + c.title + '」还没有完成独立复核');
-    const problem = checkReview({ pass: true, note: c.review, sourceChecks: c.sourceChecks }, c.body, data);
+    const problem = checkReview({ pass: c.reviewPass ?? c.pass ?? true, note: c.review, sourceChecks: c.sourceChecks }, [c.body,...(c.captions||[])].join('\n'), data);
     if (problem) throw new Error('「' + c.title + '」的引文需要重新核查：' + problem);
+    const gate=proof.assess({...c,reviewPass:c.reviewPass ?? c.pass,captions:[...(c.captions||[]),...(s.paper.captions||[])]},data,{heading:title});
+    if (gate.decision!=='ALLOW') throw new Error(proof.feedback(gate));
+    if (c.proofIdentity && c.proofIdentity!==gate.identity) throw new Error('材料有变动，请按当前证据重新核查这一章');
     const rel = 'chapters/' + String(i + 1).padStart(2, '0') + '.tex',
       lines = ['\\section{' + tex(c.title) + '}', texBody(c.body, data)];
     markdown.push('## ' + c.title, readable(c.body, data));
+    for (const caption of c.captions || []) { markdown.push(readable(caption,data)); lines.push(texBody(caption,data)); }
     if (i === (experiment < 0 ? sections.length - 1 : experiment)) {
       if (experiment < 0 && results.length) {
         lines.push('\\subsection{实验记录}');

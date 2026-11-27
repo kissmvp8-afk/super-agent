@@ -381,6 +381,37 @@ async function main() {
       assert.deepEqual(module.professional.files,['modules/items/items.js']);
       assert.equal(module.professional.uncovered,'并发请求未测');
     }
+    const takeoverProject=path.join(work,'接手训练');fs.mkdirSync(takeoverProject);
+    fs.writeFileSync(path.join(takeoverProject,'train.py'),"import pathlib, sys\nassert pathlib.Path(sys.argv[1]).read_text() == 'best'\nassert pathlib.Path(sys.argv[2]).is_file()\n");
+    fs.writeFileSync(path.join(takeoverProject,'config.yaml'),'seed: 1');
+    for (const [i,value] of [0.8,0.55].entries()) {
+      const dir=path.join(takeoverProject,'run-'+i);fs.mkdirSync(dir);
+      fs.writeFileSync(path.join(dir,'log.csv'),'step,distance\n0,'+value+'\n');
+      fs.writeFileSync(path.join(dir,'model.pt'),i===1?'best':'old');
+    }
+    fs.writeFileSync(path.join(takeoverProject,'thresholds.json'),JSON.stringify({thresholds:[{key:'distance',label:'距离',op:'<=',target:0.5,unit:'m'}]}));
+    await app.evaluate(({dialog},folder)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[folder]});},takeoverProject);
+    await page.evaluate(()=>window.superAgent.chooseProject());await page.reload();
+    await page.locator('#projects-list').getByText('接手训练',{exact:true}).click();
+    await page.getByRole('button',{name:'接手已有进度',exact:true}).click();
+    await page.getByRole('button',{name:'对，就是这样'}).click();
+    await page.getByRole('button',{name:'查看接手进度'}).waitFor();
+    const intakeFloors=(await page.evaluate(()=>window.superAgent.listFloors())).floors;
+    assert.deepEqual(intakeFloors.map(f=>f.template),['survey','research','writing']);
+    const req=await page.evaluate(f=>window.superAgent.submitRequest('接着做下一次距离评估',null,f),intakeFloors[1].id);
+    const live=await waitState(id=>window.superAgent.researchView(id),req.id,v=>v.ask?.kind==='roadmap');
+    assert.deepEqual(live.rounds.map(r=>r.data.metrics.distance),[0.8,0.55]);
+    assert.equal(live.resume.n,1);
+    await page.locator('.fl-floor.t-research .fl-floor-main').click();
+    await page.locator('.message button').first().click();
+    await page.locator('.rs-ask .tag',{hasText:'实验路线图'}).waitFor();
+    assert.equal(await page.locator('.rs-round').count(),2);
+    assert.match(await page.locator('.rs-round.best').innerText(),/第 1 轮/);
+    assert.ok(await page.locator('.rs-chart').count()>0);
+    const patch={machine:live.machines.find(m=>m.kind==='local').id,autoRounds:0,train:'python3 train.py {checkpoint} {config}',
+      eval:'python3 -c "import json;json.dump({\'metrics\':{\'distance\':0.45}},open(\'super_agent_metrics.json\',\'w\'))"'};
+    await page.evaluate(({id,patch})=>window.superAgent.researchConfirm(id,patch),{id:req.id,patch});
+    await waitState(id=>window.superAgent.researchView(id),req.id,v=>v.rounds[2]?.data?.metrics?.distance===0.45);
     assert.deepEqual(errors, []);
     console.log('floors e2e: ok');
   } catch (error) {

@@ -104,11 +104,14 @@ function sampleOf(request, m, now = Date.now()) {
   };
 }
 
+const { Cells, difficulty, estimate } = require('./score-cells');
+
 class Scorecard {
   constructor(file, { now = () => Date.now() } = {}) {
     this.file = file;
     this.now = now;
     this.samples = loadSamples(file);
+    this.cells = new Cells(file + '.cells', now);
   }
 
   // A module counts once: a later sample for the same module (a tweak, another round) replaces the earlier one.
@@ -209,6 +212,58 @@ function orderHelpers(helpers, { mode = DEFAULT_MODE, ranking = [], scorecard = 
 }
 
 // 小改动快车道: which preset level writes and which checks, by the dial. Cheap ones do, expensive ones check.
+function expectedCost(job, cell, cells, mode) {
+  const stat = estimate(cells.counts({ ...cell, ...job }), false);
+  if (stat.success + stat.failure < MIN_SAMPLES || stat.unknown > stat.success + stat.failure) return Infinity;
+  const base = rateOf(job.provider, job.model) * (billingOf(job.provider) === 'metered' ? 1 : 0.3);
+  const rework = TOP_RATE * ({ save: 1, balanced: 3, quality: 8 }[mode] || 3);
+  return base + (1 - stat.mean) * rework;
+}
+function helperOrders(helpers, cells, mode) {
+  const orders = {};
+  if (!cells?.available || helpers.length < 2 || !cells.rows.size) return orders;
+  for (const { id: kind } of KINDS)
+    for (const difficulty of ['normal', 'hard', 'unknown'])
+      for (const role of ['write', 'review']) {
+        const costs = helpers.map((h) => expectedCost(h, { kind, difficulty, role }, cells, mode));
+        // Preserve unsupported candidates' original positions (no exploration or forced cold starts).
+        const supported = helpers
+          .map((h, i) => ({ h, i }))
+          .filter(({ i }) => Number.isFinite(costs[i]))
+          .sort((a, b) => costs[a.i] - costs[b.i]);
+        let picked = 0;
+        if (supported.length > 1)
+          orders[[kind, difficulty, role].join('/')] = helpers.map((h, i) =>
+            Number.isFinite(costs[i]) ? supported[picked++].h.provider : h.provider
+          );
+      }
+  return orders;
+}
+function recommend(module, candidates, cells, mode, pinned = {}, frozenDifficulty = null) {
+  const task = { kind: classify(module.name, module.what), difficulty: frozenDifficulty || difficulty(module) };
+  const jobs = { ...module.dispatch };
+  if (!jobs.write || !jobs.review || !cells?.available) return task;
+  for (const role of ['write', 'review']) {
+    if (pinned[role] || module.roles?.[role]) continue;
+    const opposite = jobs[role === 'write' ? 'review' : 'write'].provider;
+    const eligible = candidates.filter((j) => j.provider !== opposite);
+    if (!eligible.length) continue;
+    if (!eligible.some((j) => j.provider === jobs[role].provider && j.model === jobs[role].model)) jobs[role] = eligible[0];
+    const chosen = jobs[role];
+    // Compare only supported alternatives against a supported incumbent.
+    const score = (job) => expectedCost(job, { ...task, role }, cells, mode);
+    let best = score(chosen);
+    if (!Number.isFinite(best)) continue;
+    for (const job of eligible) {
+      const cost = score(job);
+      if (cost < best) {
+        best = cost;
+        jobs[role] = job;
+      }
+    }
+  }
+  return { ...task, write: jobs.write, review: jobs.review };
+}
 function fastLevels(mode = DEFAULT_MODE) {
   if (mode === 'save') return { write: 'normal', review: 'normal' };
   if (mode === 'quality') return { write: 'hard', review: 'hard' };
@@ -288,4 +343,4 @@ function weeklyBill(runs, scorecard, { now = Date.now(), names = {} } = {}) {
 }
 
 module.exports = { MODES, MODE_WORDS, DEFAULT_MODE, BILLING, PRICES, KINDS, KIND_NAME, TOP_RATE, MIN_SAMPLES, priceOf, tierOf, rateOf, billingOf,
-  classify, sampleOf, Scorecard, quotaOf, quotaUrgency, quality, orderHelpers, fastLevels, costNote, policy, weeklyBill };
+  helperOrders, recommend, classify, sampleOf, Scorecard, quotaOf, quotaUrgency, quality, orderHelpers, fastLevels, costNote, policy, weeklyBill };

@@ -25,8 +25,8 @@ function handoff(template, data) {
 }
 
 class Documents {
-  constructor({ dir, who, runAI, context, publish, changed, manager, paperEvidence, paperSources, paperRoot }) {
-    Object.assign(this, { dir, who, runAI, context, publish, changed, manager, paperEvidence, paperSources, paperRoot });
+  constructor({ dir, who, runAI, context, publish, changed, manager, paperEvidence, paperSources, paperRoot, paperDrafts }) {
+    Object.assign(this, { dir, who, runAI, context, publish, changed, manager, paperEvidence, paperSources, paperRoot, paperDrafts });
     this.active = new Map();
   }
   file(id) {
@@ -53,9 +53,17 @@ class Documents {
     const fresh = fs.existsSync(archived) ? JSON.parse(fs.readFileSync(archived, 'utf8')) :
       { folder, request, template, goal, step: 'draft', drafts: 0, feedback: '', status: 'idle' };
     if (template === 'writing' && !fresh.paper && (options || /论文|research paper/i.test(goal))) { paperWork.configure(fresh,options); if (!options) fresh.status='setup'; }
+    if(fresh.paper) this.attachDrafts(fresh);
     this.save(fresh);
   }
-  configure(id, options) { const s=this.get(id); paperWork.configure(s,options); s.status='idle'; this.save(s); }
+  attachDrafts(s) {
+    const imported=this.paperDrafts?.(s.folder)||[];
+    for(const c of s.paper.sections){
+      const match=imported.find(d=>d.title.trim().toLowerCase()===c.title.trim().toLowerCase());
+      if(match && !c.body)c.existing={path:match.path,body:match.draft};
+    }
+  }
+  configure(id, options) { const s=this.get(id); paperWork.configure(s,options); this.attachDrafts(s); s.status='idle'; this.save(s); }
   start(id) {
     if (this.active.has(id)) return this.active.get(id).job;
     const controller = new AbortController();

@@ -35,8 +35,9 @@ function plain(error) {
   return error;
 }
 
-function register({ handle, dataDir, projectInfo, backend, settings, runAI, secretOf, agents, critic, send, notify, budget, planRequest = () => {}, briefFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {} }) {
+function register({ handle, dataDir, inventoryGithub, inventoryAssets, projectInfo, backend, settings, runAI, secretOf, agents, critic, send, notify, budget, planRequest = () => {}, briefFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {} }) {
   const floors = new FloorStore(path.join(dataDir, 'floors.json'));
+  const takeover=new (require('./takeover').Takeover)(path.join(dataDir,'takeovers'),{github:inventoryGithub,assets:inventoryAssets,tests:require('./inventory-tests').inspect});
   const machineStore = new MachineStore(path.join(dataDir, 'machines.json'));
   const machines = new Machines();
   const workRoot = path.join(dataDir, 'research-work');
@@ -173,11 +174,12 @@ function register({ handle, dataDir, projectInfo, backend, settings, runAI, secr
   }
   const documents = new Documents({
     dir: path.join(dataDir, 'documents'), manager, paperRoot,
+    paperDrafts:folder=>{const s=takeover.get(folder);return s?.layers.includes('writing')?s.info.writing.chapters:[];},
     paperSources:(folder,data)=>require('./paper-sources').resolveSources(data,[folder,vaultOf(folder)],expertServices.offline?.()?null:undefined),
     paperEvidence:(folder,id)=>paper.evidence(floors,folder,floors.floorOf(folder,id).id,research),
     who: author => { const w = who(); return { ...w, checker: author ? critic(author) : w.checker }; },
     runAI: (id, prompt, options) => runAI(id, prompt, { ...options, secret: secretOf(id) }),
-    context: (folder, id) => floors.stairs(folder, floors.floorOf(folder, id)?.id),
+    context: (folder, id) => (floors.stairs(folder, floors.floorOf(folder, id)?.id)||'')+takeover.context(folder,floors.floorOf(folder,id)?.template),
     publish: async s => { if (!s.paper) syncDocument(s); await syncDelivery(s); await finishFloor(s.folder, floors.floorOf(s.folder, s.request).id, s.draft, s.handoff); },
     changed: s => { send('floors:changed', { folder: s.folder, request: s.request });
       if (s.status === 'waiting') notify(s.folder, '楼层需要你看一下', s.error); },
@@ -275,14 +277,103 @@ function register({ handle, dataDir, projectInfo, backend, settings, runAI, secr
     if (action !== 'confirm' || input.folder !== folder) throw new Error('项目已经切换，请重新确认课题');
     return topics.confirm(folder, plan, paper.options(input.paper));
   }));
+  handle(
+    'floors:takeover',
+    guard(async (action, input = {}) => {
+      const { folder } = project();
+      if (action === 'preview') {
+        const s = await takeover.preview(folder, true);
+        const advisors = s.layers.flatMap((layer) =>
+          experts.match(folder, 'takeover-' + layer, layer, s.notes[layer].slice(0, 500)).map((p) => p.name)
+        );
+        const accepted = takeover.get(folder);
+        return { ...(accepted?.id === s.id ? accepted : s), advisors: [...new Set(advisors)] };
+      }
+      if (input.folder !== folder) throw new Error('项目已经切换，请重新盘点');
+      if (action === 'save-draft') {
+        const vault = vaultOf(folder);
+        if (!vault) throw new Error('请先在设置里选择自己的 Obsidian 笔记库');
+        if (!(await confirmExternal('将盘点草稿写进自己的 Obsidian 库？', vault))) return false;
+        takeover.sync(folder, vault, await takeover.preview(folder));
+        return true;
+      }
+      if (action === 'help') {
+        const s = await takeover.preview(folder);
+        const provider = who().maker;
+        if (!provider) throw new Error('请先连接一位 AI');
+        const reply = await runAI(
+          provider,
+          '只读盘点。只解释这些文件之间可能的关系，把不确定的写成待核对，不补写指标。\n' +
+            JSON.stringify(s.notes).slice(0, 11000) +
+            s.layers
+              .map((layer) => experts.prompt(folder, 'takeover-' + layer, layer, s.notes[layer].slice(0, 500)))
+              .join('\n'),
+          {
+            mode: 'plan',
+            activity: { folder, step: 'inventory', name: '核对已有进度' },
+            secret: secretOf(provider),
+            purpose: '补充盘点',
+          }
+        );
+        return require('./project-inventory')
+          .clean(reply.tail || reply.output || '')
+          .slice(0, 3000);
+      }
+      if (action !== 'confirm') throw new Error('不支持的盘点操作');
+      if (!Array.isArray(input.layers)) throw new Error('请选择楼层');
+      const ids = await requestIds(folder),
+        list = floors.list(folder, ids);
+      let missing = input.layers.filter((t) => !list.some((f) => f.template === t && !f.virtual));
+      if (missing.length + list.filter((f) => !f.virtual || f.requests.length).length > 12)
+        throw new Error('一栋楼最多十二层');
+      const s = await takeover.confirm(folder, input);
+      const current = floors.list(folder, ids);
+      missing = s.layers.filter(t=>!current.some(f=>!f.virtual && f.template===t));
+      if (
+        typeof input.goal === 'string' &&
+        input.goal.trim() &&
+        !ids.length &&
+        !current.some((f) => !f.virtual) &&
+        s.layers.join(',') === 'survey,research,writing'
+      )
+        await topics.confirm(folder, topicPlan(input.goal), paper.options());
+      else if (missing.length)
+        floors.add(
+          folder,
+          missing.map((template) => ({ template })),
+          { requestIds: ids }
+        );
+      for (const f of floors.list(folder, ids).filter((f) => f.template === 'research'))
+        for (const req of f.requests) {
+          const live = research.get(req);
+          if (live && !research.running(req) && !live.confirmed && live.rounds.every((r) => r.imported)) {
+            takeover.importResearch(s, live);
+            if (live.roadmap && live.resume?.thresholds.length) live.roadmap.thresholds = live.resume.thresholds;
+            research.save(live);
+          }
+        }
+      send('floors:changed', { folder });
+      const vault = vaultOf(folder);
+      if (
+        vault &&
+        (fs.realpathSync(folder) === fs.realpathSync(vault) ||
+          fs.realpathSync(vault).startsWith(fs.realpathSync(folder) + path.sep) ||
+          (await confirmExternal('把确认的目前进度写进这个 Obsidian 库？', vault)))
+      )
+        takeover.sync(folder, vault, s);
+      return { confirmed: true };
+    })
+  );
   handle('floors:list', guard(async () => {
     const p = projectInfo();
     if (!p) return { floors: [], templates: TEMPLATES };
     const list = floors.list(p.folder, await requestIds(p.folder));
-    return { templates: TEMPLATES, lobby: experts.residents(p.folder), floors: list.map(f => ({ ...f, research: f.template === 'research' ? Object.fromEntries(f.requests.map(r => [r, summary(r)])) : null })) };
+    const seen=await takeover.preview(p.folder).catch(()=>null);
+    return { inventory: seen?.hasContent ? {confirmed:Boolean(takeover.get(p.folder)),layers:seen.layers} : null, templates: TEMPLATES, lobby: experts.residents(p.folder), floors: list.map(f => ({ ...f, research: f.template === 'research' ? Object.fromEntries(f.requests.map(r => [r, summary(r)])) : null })) };
   }));
   handle('floors:add', guard(async (items, before) => {
     const p = project();
+    await takeover.preview(p.folder,true);
     const made = floors.add(p.folder, items, { requestIds: await requestIds(p.folder), before });
     send('floors:changed', { folder: p.folder });
     return made;
@@ -405,6 +496,7 @@ function register({ handle, dataDir, projectInfo, backend, settings, runAI, secr
   }
 
   async function startFloor(folder, floor, item, words = item.text) {
+    await takeover.preview(folder);
     await prepareTaste(folder, item, floor, words);
     if (isDocument(floor.template)) {
       documents.create(folder, item.id, floor.template, item.text, floor.paper);
@@ -412,8 +504,10 @@ function register({ handle, dataDir, projectInfo, backend, settings, runAI, secr
     }
     if (floor.template === 'research') {
       const state = research.create(item.id, folder, item.text);
+      takeover.importResearch(takeover.get(folder),state);
       const stairs = floors.stairs(folder, floor.id);
-      if (stairs && !state.stairs) { state.stairs = '下面几层交上来的：\n' + stairs; research.save(state); }
+      if (stairs && !state.stairs?.includes(stairs)) state.stairs=(state.stairs||'')+'\n下面几层交上来的：\n'+stairs;
+      research.save(state);
       if (who().maker) research.start(item.id);   // the roadmap is drafted at once; nothing runs on a machine before the user confirms
     }
   }
@@ -433,9 +527,20 @@ function register({ handle, dataDir, projectInfo, backend, settings, runAI, secr
       documents.create(p.folder, request, f.template, item.text);
     }
     if (action === 'configure') { documents.configure(request,input); documents.start(request); }
+    else if (action === 'correct-evidence') {
+      const s=documents.get(request), c=s.paper?.sections[s.paper.index];
+      if (!c?.proof || c.proof.decision==='ALLOW' || s.status!=='waiting') throw new Error('这一章没有待核实的正文');
+      if(typeof input.title==='string' && input.title.trim() && input.title.length<=300) s.paper.title=input.title.trim();
+      if(Array.isArray(input.captions) && input.captions.every(t=>typeof t==='string'&&t.length<=300))c.captions=input.captions.slice(0,8);
+      c.body=paper.checkBody(input.body,s.paper.evidence);
+      delete c.sourceChecks; delete c.reviewPass; delete c.proof; delete c.proofIdentity; delete c.reviewer;
+      s.step='review'; documents.save(s); documents.start(request);
+    }
     else if (action === 'retry-pdf') {
       const s=documents.get(request);
       if (s.status!=='done' || !s.paper?.bundle) throw new Error('请等论文交付后再生成 PDF');
+      s.paper.evidence=await documents.paperEvidence(s.folder,request);
+      s.paper.evidence.texts=await documents.paperSources(s.folder,s.paper.evidence);
       s.paper.bundle=await paper.build(paperRoot,s,undefined,true); documents.save(s);
     }
     else if (action === 'pdf' || action === 'files') {
@@ -490,7 +595,7 @@ function register({ handle, dataDir, projectInfo, backend, settings, runAI, secr
       send('floors:changed', { folder });
     }
   }
-  return { floors, research, documents, machines, manager, experts, topics, checkFloor, placed, buildApplied, checkExpertUpdates: office.updates, busy: () => research.actives.size > 0 || documents.active.size > 0, looksLikeResearch };
+  return { takeover, floors, research, documents, machines, manager, experts, topics, checkFloor, placed, buildApplied, checkExpertUpdates: office.updates, busy: () => research.actives.size > 0 || documents.active.size > 0, looksLikeResearch };
 }
 
 module.exports = { register, looksLikeResearch };

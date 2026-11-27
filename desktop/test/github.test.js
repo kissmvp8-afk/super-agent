@@ -124,11 +124,16 @@ test('an existing repository is taken over by cloning it; not signed in is said 
   fs.mkdirSync(src);
   fs.writeFileSync(path.join(src, 'a.txt'), 'A');
   await hub.publish(src, { name: 'old-repo' });
+  // The source repository already held the checkpoint before Super Agent took it over.
+  fs.writeFileSync(path.join(src,'best.pt'),'synthetic checkpoint');
+  await hub.git(src,['add','best.pt']);await hub.git(src,['commit','-qm','upstream result']);await hub.git(src,['push','-q','origin','HEAD']);
   const list = await hub.repos();
   assert.deepStrictEqual(list.map(r => r.fullName), ['mvp/old-repo']);
   const folder = path.join(root, 'taken');
   const link = await hub.clone(list[0], folder);
   assert.strictEqual(link.repo, 'old-repo');
+  assert.equal(fs.existsSync(path.join(folder,'best.pt')),false);
+  assert.deepEqual(link.assets.map(a=>[a.path,a.size]),[['best.pt',20]]);
   assert.strictEqual(fs.readFileSync(path.join(folder, 'a.txt'), 'utf8'), 'A');
   assert.ok(remote);
 
