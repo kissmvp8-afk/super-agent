@@ -19,6 +19,46 @@ const hasGit = (() => { try { execFileSync('git', ['--version']); return true; }
 
 function temp(prefix) { return fs.mkdtempSync(path.join(os.tmpdir(), prefix)); }
 
+test('starting and opening a request share recovery and restore the private work copy before claiming its next step', async () => {
+  for (const viewFirst of [false, true]) {
+    const events = [], clean = Promise.withResolvers();
+    const worker = new Worker({call:async (method, params) => {
+      if (method === 'work.interrupted') { events.push('inspect'); return {steps:[7]}; }
+      if (method === 'work.abandon') { events.push(['close', params.steps]); return {abandoned:1}; }
+      if (method === 'work.next') { events.push('next'); return {action:'finished'}; }
+    }});
+    worker.workspace = () => ({exists:() => true, reset:async () => events.push('reset'),
+      resetLanes:async () => { events.push('lanes'); await clean.promise; }, create:async () => events.push('ready')});
+    const view = viewFirst && worker.recover('r', 'lab');
+    const run = worker.begin('lab', 'r');
+    await new Promise(setImmediate);
+    const during = [...events];
+    const secondView = worker.recover('r', 'lab');
+    clean.resolve();
+    await Promise.all([view, run, secondView]);
+    assert.deepEqual(during, ['inspect', 'reset', 'lanes']);
+    assert.deepEqual(events, ['inspect', 'reset', 'lanes', ['close', [7]], 'ready', 'next']);
+  }
+});
+
+test('a failed work-copy reset leaves the interrupted step on the ledger for the next startup', async () => {
+  let open = true, resets = 0, claims = 0;
+  const worker = new Worker({call:async method => {
+    if (method === 'work.interrupted') return {steps:open ? [4] : []};
+    if (method === 'work.abandon') { const count = Number(open); open = false; return {abandoned:count}; }
+    if (method === 'work.next') { claims++; return {action:'finished'}; }
+  }});
+  worker.workspace = () => ({exists:() => true, reset:async () => {
+    if (++resets === 1) throw Error('工作副本暂时不可写');
+  }, resetLanes:async () => {}, create:async () => {}});
+  await assert.rejects(worker.recover('r', 'lab'), /暂时不可写/);
+  assert.equal(open, true);
+  await worker.begin('lab', 'r');
+  assert.equal(open, false);
+  assert.equal(resets, 2);
+  assert.equal(claims, 1);
+});
+
 test('models: the presets per level, and names that are refused on the command line', () => {
   assert.equal(providers.modelFor('claude', 'normal'), 'sonnet');
   assert.equal(providers.modelFor('claude', 'hard'), 'opus');
@@ -218,6 +258,24 @@ async function setup(outline = OUTLINE) {
   });
   return { dir, project, log, call, request, make, events, cleanup: () => { backend.stop(); fs.rmSync(dir, { recursive: true, force: true }); } };
 }
+
+test('a new worker resumes an interrupted SQLite step without opening the detail page', {skip:!unix || !hasGit}, async t => {
+  const box = await setup();
+  t.after(box.cleanup);
+  const worker = box.make({});
+  const ws = worker.workspace(box.request);
+  await ws.create(box.project);
+  const first = await box.call('work.next', {request:box.request});
+  const lane = await ws.lane(first.module);
+  fs.writeFileSync(path.join(lane, 'half-written.txt'), '这次还没写完');
+  assert.deepEqual(await box.call('work.interrupted', {request:box.request}), {steps:[first.step]});
+  await worker.begin(box.project, box.request);
+  const state = await box.call('work.state', {request:box.request});
+  assert.equal(state.modules[0].steps[0].outcome, 'stopped');
+  assert.equal(state.modules[0].state, 'done');
+  assert.doesNotMatch(fs.readFileSync(box.log, 'utf8'), /half-written\.txt/);
+  assert.deepEqual(fs.readdirSync(box.project), ['README.md']);
+});
 
 test('the worker does each module in turn, each step with the model the module was dispatched to, and waits for the user where the outline says so',
   { skip: !unix || !hasGit }, async () => {

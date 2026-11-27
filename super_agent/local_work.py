@@ -1735,13 +1735,22 @@ class WorkLedger:
             self._module(request_id, idx, now, **fields)
         return self.state(request_id, now=now)
 
-    def abandon_running(self, request_id, *, now=None):
+    def interrupted(self, request_id):
+        """Step numbers to reconcile before a desktop without a live worker resumes this request."""
+        return {'steps': [row['step_no'] for row in self._running(request_id)]}
+
+    def abandon_running(self, request_id, *, steps=None, now=None):
         """A step that began but whose program is gone (the app closed or crashed): recorded as stopped; the module stays as it was."""
         now = time.time() if now is None else now
+        if steps is not None and (type(steps) is not list or any(type(number) is not int or not 0 < number < 2**63 for number in steps)):
+            raise WorkError('步骤编号不对')
         with self.db:
             self.db.execute('BEGIN IMMEDIATE')
-            count = self.db.execute("UPDATE work_steps SET outcome='stopped', summary='软件关闭时这一步没有做完，改动没有保留', finished_at=? "
-                                    "WHERE request_id=? AND outcome IS NULL", (now, request_id)).rowcount
+            # Older clients close all steps that are still open inside this transaction.
+            numbers = self.interrupted(request_id)['steps'] if steps is None else set(steps)
+            count = self.db.executemany(
+                "UPDATE work_steps SET outcome='stopped', summary='软件关闭时这一步没有做完，改动没有保留', finished_at=? "
+                "WHERE request_id=? AND outcome IS NULL AND step_no=?", ((now, request_id, number) for number in numbers)).rowcount
         return {'abandoned': count}
 
     def applied(self, request_id, files, *, now=None):

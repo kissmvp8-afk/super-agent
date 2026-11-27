@@ -40,7 +40,8 @@ Methods (all of them record or read; none runs an AI, claims, sends or writes a 
     work.message {folder, request, text[, module, reply_to]}               -> user leaves a steering message for one module (or all unfinished
                                                modules), or answers a module's message (reply_to: its number)
     work.live   {folder, request[, step]}   -> the notice board and inbox of a running writing step (or of each one when step is left out)
-    work.abandon {folder, request}          -> steps whose program is gone are recorded as stopped
+    work.interrupted {folder, request}      -> step numbers still open on the request's ledger
+    work.abandon {folder, request[, steps]} -> record restored steps as stopped (all open steps for older callers)
     work.applied {folder, request, files}   -> the finished work was copied into the project folder
     work.tweak  {folder, request, module, text} -> after delivery: one sentence of what to change, for that module's AI (说一句话就能改)
 """
@@ -388,8 +389,10 @@ def _work(channel, method, params):
             reply = params.get('reply_to')
             return work.post_message(rid, None if to is None else _int(to), params.get('text'),
                                      reply_to=None if reply is None else _int(reply))
+        if method == 'work.interrupted':
+            return work.interrupted(rid)
         if method == 'work.abandon':
-            return work.abandon_running(rid)
+            return work.abandon_running(rid, steps=params.get('steps'))
         if method == 'work.applied':
             return work.applied(rid, params.get('files'))
         if method == 'work.tweak':

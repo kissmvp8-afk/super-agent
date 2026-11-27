@@ -1339,8 +1339,8 @@ function registerActions() {
   handle('professional:diff', (request, part, index, revision, offset) => reportDiff(projectInfo()?.folder, request, part, index, revision, offset));
   handle('work:state', async request => {
     if (typeof request !== 'string') throw new Error('refused');
+    await worker.recover(request, projectInfo()?.folder || null);
     const live = worker.current(request);
-    if (!live) await worker.recover(request, projectInfo() ? projectInfo().folder : null);
     const state = await backendCall('work.state', { request });
     if (!state) return null;
     if(projectInfo()?.folder)scorecard?.cells.observe(projectInfo().folder,request,state.modules,costs.classify);

@@ -15,6 +15,7 @@
 
 const path = require('node:path');
 const { splitReport } = require('./floor-mail');
+const { SingleFlight } = require('./single-flight');
 const { PlannerError } = require('./planner');
 const { Workspace } = require('./workspace');
 const { verifyReview } = require('./professional-report');
@@ -40,6 +41,7 @@ class Worker {
     });
     this.actives = new Map();   // request -> {request, folder, controller, stopping, steps: Map(step -> {module, provider, kind}), done}
     this.wakers = new Set();    // loops waiting for any step anywhere to finish
+    this.recoveries = new SingleFlight();
     this.gateFingerprints = new Map();   // "request:module" -> { fp, count } for Auto-fix loop dedupe (#21)
   }
 
@@ -64,22 +66,27 @@ class Worker {
   workspace(request) { return Workspace.for(this.workRoot, request, this.workspaceOptions); }
 
   // Steps a previous run of the app began but could not finish count for nothing; every lane goes back to its last version.
-  async recover(request, folder) {
-    if (this.actives.has(request)) return;
-    const { abandoned } = await this.call('work.abandon', { folder, request });
-    const ws = this.workspace(request);
-    if (abandoned && ws.exists()) {
-      await ws.reset();
-      await ws.resetLanes();
-    }
+  recover(request, folder) {
+    if (this.busy(request)) return this.recoveries.wait(request) || Promise.resolve();
+    return this.recoveries.run(request, async () => {
+      const { steps } = await this.call('work.interrupted', { folder, request });
+      if (!steps.length) return;
+      const ws = this.workspace(request);
+      if (ws.exists()) {
+        await ws.reset();
+        await ws.resetLanes();
+      }
+      await this.call('work.abandon', { folder, request, steps });
+    });
   }
 
   // Begin working on a request (the caller already has the user's approval and called work.start). Returns at once; the loop runs on.
   begin(folder, request) {
     if (this.actives.has(request)) throw new Error('这条需求正在做');
+    const recovery = this.recover(request, folder);
     const active = { request, folder, controller: new AbortController(), approvals: new AbortController(), stopping: false, steps: new Map() };
     this.actives.set(request, active);
-    active.done = this.loop(active).catch(async error => {
+    active.done = recovery.then(() => this.loop(active)).catch(async error => {
       await this.call('work.stop', { folder, request, reason: 'stopped' }).catch(() => {});   // nothing can go on; the approval ends
       this.onEvent('error', { request, message: error.message || String(error) });
     }).finally(() => {
@@ -179,7 +186,6 @@ class Worker {
 
   async loop(active) {
     const { request, folder } = active;
-    await this.recover(request, folder);
     const ws = this.workspace(request);
     await ws.create(folder);
     const running = new Map();   // step -> its promise

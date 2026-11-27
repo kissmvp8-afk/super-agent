@@ -165,6 +165,23 @@ class LedgerTests(unittest.TestCase):
         with self.assertRaisesRegex(WorkError, '已经结束'):
             self.ledger.finish('r1', again['step'], 'ok', output=result(), commit=COMMIT)
 
+    def test_recovery_closes_only_the_steps_observed_before_restoring_the_work_copy(self):
+        self.start()
+        first = self.begin()
+        pending = self.ledger.interrupted('r1')['steps']
+        self.assertEqual(pending, [first['step']])
+        self.assertEqual(self.ledger.interrupted('r1')['steps'], pending)
+        self.ledger.finish('r1', first['step'], 'stopped', now=T0 + 2)
+        second = self.begin(T0 + 3)
+        self.assertEqual(self.ledger.abandon_running('r1', steps=pending), {'abandoned': 0})
+        self.assertEqual(self.ledger.abandon_running('r1', steps=[]), {'abandoned': 0})
+        for invalid in ([True], [2**63]):
+            with self.assertRaises(WorkError):
+                self.ledger.abandon_running('r1', steps=invalid)
+        self.assertEqual(self.ledger.interrupted('r1')['steps'], [second['step']])
+        self.assertEqual(self.ledger.abandon_running('r1', steps=[second['step']] * 2), {'abandoned': 1})
+        self.assertEqual(self.ledger.interrupted('r1')['steps'], [])
+
     def test_review_changes_go_back_to_write_and_three_rounds_then_ask_the_user(self):
         self.start()
         for round_ in (1, 2, 3):
