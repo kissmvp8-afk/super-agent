@@ -28,6 +28,8 @@ const templates = require('./templates');
 const { METRICS_FILE } = require('./machine');
 
 const { splitReport } = require('./floor-mail');
+const { runWithRelay } = require('./provider-relay');
+const { updateLiveMetrics } = require('./live-metrics');
 const { maximum } = require('./budget');
 
 class ResearchError extends Error {}
@@ -259,9 +261,9 @@ class Research {
   // workspaceFor(request): a Workspace (workspace.js). machines: machine.js Machines; machineStore: MachineStore.
   // onEvent(kind, payload): to the page (and phone). notes(request, round, state): write the round to Obsidian (or nothing).
   // finished(request, handoff): the floor is done. remind(title, body): a calm system notice.
-  constructor({ dir, runAI, who, workspaceFor, discard = () => {}, machines, machineStore, budget = null, manager = null, onEvent = () => {}, notes = async () => {},
+  constructor({ dir, runAI, who, relay = null, workspaceFor, discard = () => {}, machines, machineStore, budget = null, manager = null, onEvent = () => {}, notes = async () => {},
     finished = async () => {}, remind = () => {}, template = templates.load('research'), now = () => Date.now(), pollMs = 20000 }) {
-    Object.assign(this, { dir, runAI, who, workspaceFor, discard, machines, machineStore, budget, manager, onEvent, notes, finished, remind, template, now, pollMs });
+    Object.assign(this, { dir, runAI, who, relay, workspaceFor, discard, machines, machineStore, budget, manager, onEvent, notes, finished, remind, template, now, pollMs });
     this.loop = template.loop || {};
     this.actives = new Map();   // request -> {controller, done}
   }
@@ -616,8 +618,15 @@ class Research {
         .flatMap(([key, section]) => section.text.split('\n').map((line, i) => key + '.' + (i + 1) + ' ' + line)).join('\n');
       if (stepId === 'review') prompt += '\n' + (await this.manager.contract(state, 'instructions')).review;
     }
-    const run=()=>this.runAI(provider,prompt,{activity:{folder:state.folder,request:state.request,step:s.id,name:s.name},
-      purpose:path.basename(state.folder)+' · '+state.goal.slice(0,32)+' · '+s.name,mode,cwd,signal,model});
+    const exclude = s.who === 'checker' && author ? [author] : [];
+    const relayCfg = this.relay ? this.relay({ exclude }) : { candidates: [], allow: () => false };
+    const run=async()=>{
+      const out=await runWithRelay({provider,exclude,candidates:relayCfg.candidates||[],allow:relayCfg.allow||(()=>true),signal,
+        run:pid=>this.runAI(pid,prompt,{activity:{folder:state.folder,request:state.request,step:s.id,name:s.name},
+          purpose:path.basename(state.folder)+' · '+state.goal.slice(0,32)+' · '+s.name,mode,cwd,signal,model:pid===provider?model:undefined}),
+        onRelay:info=>{this._log(state,{who:info.to,step:stepId,text:info.from+' 限流，已自动交由 '+info.to+' 接力继续（'+s.name+'）'});this.save(state);}});
+      if(out.provider!==provider){provider=out.provider;model=undefined;}
+      return out.result;};
     let output;try{output=await run();}catch(e){
       if(!this.manager?.fallbackResearch || !['roadmap','analyze'].includes(stepId) || !require('./planning-review').canSubstitute(e))throw e;
       const fallback=this.manager.fallbackResearch(provider);
@@ -824,6 +833,7 @@ class Research {
         if (st.alive || st.done || (tail && tail !== r.run.tail) || phase !== r.run.phase) r.run.checkedAt = this.now();
         r.run.tail = tail;
         r.run.phase = phase;
+        r.run.live = updateLiveMetrics(r.run.live, st.tail, { now: this.now() });
         if (st.leaseError) {
           r.run.elapsedMs = 0;
           r.run.job = null;
@@ -841,7 +851,7 @@ class Research {
           throw new ResearchError('第 ' + r.n + ' 轮在「' + machine.name + '」上跑过了上限 ' + machine.maxHours + ' 小时，已经停下，免得多花钱');
         }
         this.save(state);
-        this.onEvent('research:output', { request: state.request, chunk: r.run.tail });
+        this.onEvent('research:output', { request: state.request, chunk: r.run.tail, live: r.run.live });
         await pause(this.pollMs, signal);
       }
       r.run.endedAt = this.now();

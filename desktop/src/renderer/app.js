@@ -97,10 +97,12 @@
     goTo(p.id, room?.id, f?.id);
   }, onItem: openAttention,
     onRename: api.setDistrictName ? name => api.setDistrictName(name) : null,   // 小区改名：存在电脑上，手机同步
-    // 公告栏上直接二选一（研究要不要回头、会审分歧听谁的）；答完条目由电脑撤下
+    // 公告栏上直接拍板（研究回头、会审分歧、专家草稿、失联训练止损）；答完条目由电脑撤下
     onDecide: api.researchPivot && api.reviewChoice ? async (it, value) => {
       try {
         if (it.kind === 'pivot') await api.researchPivot({ project: it.project, request: it.request, pivot: it.pivot, approve: value });
+        else if (it.kind === 'expert-draft') await api.experts(value ? 'keep' : 'discard', { id: it.draft });
+        else if (it.kind === 'patrol' && value === 'stop' && it.request) await api.researchStop(it.request);
         else await api.reviewChoice({ project: it.project, request: it.request, item: it.item, side: value });
       } catch (error) { ui.error.textContent = plainError(error); throw error; }
       await refresh();
@@ -1105,9 +1107,10 @@
         shell.append(setup);
       }
 
+      if (d.exportedZip) showToast('已打包 Overleaf 压缩包：' + d.exportedZip);
       if (d.paper) {
         const secWrap = el('div', 'doc-sections');
-        for (const c of d.paper.sections) {
+        for (const [idx, c] of d.paper.sections.entries()) {
           const needsReview = Boolean(c.proof?.decision && c.proof.decision !== 'ALLOW');
           const row = el('details', 'doc-section' + (needsReview ? ' needs-review' : ''));
           const sum = el('summary');
@@ -1147,11 +1150,26 @@
             proof.append(pActs);
             body.append(proof);
           }
-          if (c.reviewer) body.append(el('small', 'note', nameOf(c.author) + ' 起草 · ' + nameOf(c.reviewer) + ' 复核'));
+          if (c.reviewer) body.append(el('small', 'note', nameOf(c.author) + ' 起草 · ' + nameOf(c.reviewer) + ' 复核' + (c.relayed ? '（含限流接力）' : '')));
           if (c.sourceChecks?.length) {
             const checks = el('div', 'doc-checks');
             for (const check of c.sourceChecks) checks.append(el('p', 'note', check.id + ' · ' + check.evidence));
             body.append(checks);
+          }
+          if (!needsReview && c.body && d.status !== 'running') {
+            const rev = el('details', 'doc-revise');
+            rev.append(el('summary', '', '提意见重写这一章'));
+            const revBox = el('div', 'doc-revise-body');
+            const note = el('textarea');
+            note.rows = 2;
+            note.maxLength = 1200;
+            note.placeholder = '例如：把这一章精简三分之一，补上控制频率和实验环境说明';
+            note.setAttribute('aria-label', '修改「' + c.title + '」的意见');
+            const revActs = el('div', 'doc-actions');
+            revActs.append(docAct('只重写并复核这一章', 'secondary', 'revise-section', () => ({ index: idx, note: note.value })));
+            revBox.append(note, revActs);
+            rev.append(revBox);
+            body.append(rev);
           }
           row.append(body);
           secWrap.append(row);
@@ -1166,8 +1184,18 @@
           const bActs = el('div', 'doc-actions');
           if (bundle.pdf) bActs.append(docAct('预览 PDF', 'primary', 'pdf'));
           bActs.append(docAct('打开论文文件', 'secondary', 'files'));
+          bActs.append(docAct('导出 Overleaf 压缩包', 'secondary', 'export-zip'));
           if (bundle.reason) bActs.append(docAct('重新生成 PDF', 'link', 'retry-pdf'));
           bCard.append(bActs);
+          if (d.status === 'done') {
+            const fmtRow = el('div', 'doc-reformat');
+            const fmtSel = el('select');
+            fmtSel.setAttribute('aria-label', '切换论文排版模板');
+            for (const [value, label] of Object.entries({ article: '通用论文', ieee: 'IEEE 会议', acm: 'ACM 会议', markdown: '仅 Markdown' })) fmtSel.add(new Option(label, value));
+            fmtSel.value = d.paper.format || 'article';
+            fmtRow.append(el('span', 'note', '免重跑切换模板：'), fmtSel, docAct('切换模板重编', 'link', 'reformat', () => ({ format: fmtSel.value })));
+            bCard.append(fmtRow);
+          }
           if (bundle.reason) bCard.append(el('p', 'note', bundle.reason));
           shell.append(bCard);
         }
@@ -1180,6 +1208,10 @@
         shell.append(bodyCard);
       } else if (d.reviewer) {
         shell.append(el('p', 'note', nameOf(d.author) + ' 起草 · ' + nameOf(d.reviewer) + ' 复核 · ' + d.feedback));
+      }
+      if (d.relays?.length) {
+        const lastRelay = d.relays.at(-1);
+        shell.append(el('p', 'note', '限流自动接力 · ' + lastRelay.step + ' 已由 ' + nameOf(lastRelay.from) + ' 切至 ' + nameOf(lastRelay.to) + ' 继续完成（共 ' + d.relays.length + ' 次）'));
       }
       if (d.advice?.length) {
         const adv = el('section', 'card');
@@ -4670,6 +4702,9 @@
   if (api.onResearchChanged) api.onResearchChanged(message => {
     if (researchOpen && researchView && message && message.request === researchView.request) researchView.refresh();
     floorsSoon();
+  });
+  if (api.onResearchOutput) api.onResearchOutput(message => {
+    if (researchOpen && researchView && message && message.request === researchView.request) researchView.output(message.chunk, message.live);
   });
 
   api.onWorkEvent(message => {

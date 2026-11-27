@@ -388,15 +388,62 @@ class Machines {
     await this.exec('ssh', [...sshArgs(machine), machine.host, remoteLine(machine, end)]).catch(() => {});
   }
 
-  // Can we reach it? {ok, words}
+  // Can we reach it, and is disk / GPU / Python ready before spending time or rental fees? {ok, words, health}
   async check(machine, { workCopy } = {}) {
+    const parseHealth = (text, paid) => {
+      const health = { diskFreeGb: null, gpu: null, python: null, warnings: [] };
+      const diskM = String(text || '').match(/^DISK_KB=(\d+)/m);
+      if (diskM) {
+        health.diskFreeGb = Number((Number(diskM[1]) / (1024 * 1024)).toFixed(1));
+        if (health.diskFreeGb < 5) health.warnings.push('磁盘剩余仅 ' + health.diskFreeGb + ' GB，训练可能写满空间');
+      }
+      const gpuM = String(text || '').match(/^GPU=([^,\r\n]+),\s*(\d+),\s*(\d+)(?:,\s*(\d+))?/m);
+      if (gpuM) {
+        const freeGb = Number((Number(gpuM[2]) / 1024).toFixed(1));
+        const totalGb = Number((Number(gpuM[3]) / 1024).toFixed(1));
+        health.gpu = { name: gpuM[1].trim(), freeGb, totalGb, util: gpuM[4] ? Number(gpuM[4]) : null };
+        if (freeGb < 1) health.warnings.push('显卡空闲显存不足 1 GB（' + freeGb + '/' + totalGb + ' GB），可能有其他任务占卡');
+      }
+      const pyM = String(text || '').match(/^PYTHON=(.+)$/m);
+      if (pyM) {
+        const py = pyM[1].trim();
+        if (py === 'NONE') {
+          health.python = null;
+          if (paid) health.warnings.push('未检测到 Python 3，付费租机定时保护需要 Python 3');
+        } else {
+          health.python = py;
+        }
+      }
+      return health;
+    };
+    const summarize = (base, health) => {
+      const parts = [base];
+      if (health.gpu) parts.push('显卡 ' + health.gpu.name + '（空闲 ' + health.gpu.freeGb + '/' + health.gpu.totalGb + ' GB）');
+      if (health.diskFreeGb !== null) parts.push('磁盘剩余 ' + health.diskFreeGb + ' GB');
+      if (health.python) parts.push(health.python);
+      if (health.warnings.length) parts.push('注意：' + health.warnings.join('；'));
+      return parts.join(' · ');
+    };
     if (machine.kind === 'local') {
       const cwd = machine.folder || workCopy;
-      return cwd && fs.existsSync(cwd) ? { ok: true, words: '这台电脑，文件夹找到了' } : { ok: false, words: '文件夹不存在：' + cwd };
+      if (!cwd || !fs.existsSync(cwd)) return { ok: false, words: '文件夹不存在：' + cwd };
+      const health = { diskFreeGb: null, gpu: null, python: null, warnings: [] };
+      try {
+        const st = fs.statfsSync(cwd);
+        health.diskFreeGb = Number(((st.bavail * st.bsize) / (1024 ** 3)).toFixed(1));
+        if (health.diskFreeGb < 5) health.warnings.push('磁盘剩余仅 ' + health.diskFreeGb + ' GB，训练可能写满空间');
+      } catch { /* statfs unavailable */ }
+      return { ok: true, words: summarize('这台电脑，文件夹找到了', health), health };
     }
     try {
-      const r = await this.exec('ssh', [...sshArgs(machine), machine.host, remoteLine(machine, 'echo ok')]);
-      if (r.code === 0 && /ok/.test(r.tail)) return { ok: true, words: '连上了，文件夹也在' };
+      const probe = machine.os === 'windows'
+        ? 'echo ok & powershell -NoProfile -NonInteractive -Command "try { $d=(Get-PSDrive -Name ((Get-Location).Drive.Name)); \'DISK_KB=\' + [math]::Floor($d.Free/1KB) } catch {}; try { $g=nvidia-smi --query-gpu=name,memory.free,memory.total,utilization.gpu --format=csv,noheader,nounits 2>$null | Select-Object -First 1; if($g){ \'GPU=\' + $g } } catch {}; try { $p=(python --version 2>&1 | Select-Object -First 1); if($p){ \'PYTHON=\' + $p } else { \'PYTHON=NONE\' } } catch { \'PYTHON=NONE\' }"'
+        : 'echo ok; df -Pk . 2>/dev/null | awk \'NR==2{print "DISK_KB="$4}\'; command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi --query-gpu=name,memory.free,memory.total,utilization.gpu --format=csv,noheader,nounits 2>/dev/null | head -n 1 | sed \'s/^/GPU=/\'; if command -v python3 >/dev/null 2>&1; then printf "PYTHON=%s\\n" "$(python3 --version 2>&1 | head -n 1)"; else echo PYTHON=NONE; fi';
+      const r = await this.exec('ssh', [...sshArgs(machine), machine.host, remoteLine(machine, probe)]);
+      if (r.code === 0 && /\bok\b/.test(r.tail)) {
+        const health = parseHealth(r.tail, machine.paid);
+        return { ok: true, words: summarize('连上了，文件夹也在', health), health };
+      }
       return { ok: false, words: sshWords(r.tail) };
     } catch (error) { return { ok: false, words: error.message }; }
   }

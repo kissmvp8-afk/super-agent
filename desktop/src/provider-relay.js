@@ -1,0 +1,56 @@
+'use strict';
+
+// Automatic rate-limit / quota relay for long-running research, survey, and paper workflows.
+// Guarantees:
+//   1. Never breaks writer/reviewer independence (excluded providers are strictly skipped).
+//   2. Never overrides user cancellation (AbortError immediately stops).
+//   3. Never silently crosses monthly budget cap or switches to unapproved metered providers.
+
+const QUOTA_ERR = /额度用完|usage limit|rate.?limit|quota|too many requests|\b429\b|credit balance|limit reached|resource.?exhausted|insufficient.?quota|overloaded/i;
+
+function isRateOrQuotaError(error) {
+  if (!error) return false;
+  if (error.aborted || error.name === 'AbortError') return false;
+  return QUOTA_ERR.test(String(error.message || error));
+}
+
+function pickRelayProvider({ failed, exclude = [], candidates = [], allow = () => true }) {
+  const blocked = new Set([failed, ...exclude].filter(Boolean));
+  for (const id of candidates) {
+    if (!id || blocked.has(id)) continue;
+    if (allow(id)) return id;
+  }
+  return null;
+}
+
+async function runWithRelay({ provider, exclude = [], candidates = [], allow = () => true, run, onRelay = () => {}, signal = null }) {
+  const tried = new Set();
+  let current = provider;
+  let relayedFrom = null;
+
+  for (;;) {
+    tried.add(current);
+    try {
+      const result = await run(current);
+      return {
+        result,
+        provider: current,
+        relayed: relayedFrom ? { from: relayedFrom, to: current } : null,
+      };
+    } catch (error) {
+      if (signal?.aborted || !isRateOrQuotaError(error)) throw error;
+      const next = pickRelayProvider({
+        failed: current,
+        exclude: [...exclude, ...tried],
+        candidates,
+        allow,
+      });
+      if (!next) throw error;
+      if (!relayedFrom) relayedFrom = current;
+      onRelay({ from: current, to: next, reason: String(error.message || error).slice(0, 160) });
+      current = next;
+    }
+  }
+}
+
+module.exports = { QUOTA_ERR, isRateOrQuotaError, pickRelayProvider, runWithRelay };

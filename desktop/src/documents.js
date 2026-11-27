@@ -4,6 +4,7 @@ const path = require('node:path');
 const paperWork = require('./paper-work');
 const templates = require('./templates');
 const { splitReport } = require('./floor-mail');
+const { runWithRelay } = require('./provider-relay');
 
 const isDocument = id => id === 'survey' || id === 'writing';
 function words(value, max = 1800) {
@@ -25,8 +26,8 @@ function handoff(template, data) {
 }
 
 class Documents {
-  constructor({ dir, who, runAI, context, publish, changed, manager, paperEvidence, paperSources, paperRoot, paperDrafts }) {
-    Object.assign(this, { dir, who, runAI, context, publish, changed, manager, paperEvidence, paperSources, paperRoot, paperDrafts });
+  constructor({ dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, paperSources, paperRoot, paperDrafts }) {
+    Object.assign(this, { dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, paperSources, paperRoot, paperDrafts });
     this.active = new Map();
   }
   file(id) {
@@ -93,8 +94,14 @@ class Documents {
         const prompt = templates.say(t, s.step, { goal: s.goal, stairs: this.context(s.folder, id),
           feedback: s.feedback, draft: JSON.stringify(s.draft || {}) }) + this.manager.context(s.folder, id)
           + '\n用 <<<DOCUMENT_JSON 和 DOCUMENT_JSON>>> 两行包住返回的 JSON。';
-        const run=(job,extra='')=>{provider=job.provider;return this.runAI(provider,prompt+extra,{mode:'plan',model:job.model,signal,
-          activity:{folder:s.folder,request:id,step:s.step,name:stepName},purpose:stepName});};
+        const exclude = s.step === 'review' ? [s.author] : [];
+        const relayCfg = this.relay ? this.relay({ exclude }) : { candidates: [], allow: () => false };
+        const run=async(job,extra='')=>{
+          const out=await runWithRelay({provider:job.provider,exclude,candidates:relayCfg.candidates||[],allow:relayCfg.allow||(()=>true),signal,
+            run:pid=>this.runAI(pid,prompt+extra,{mode:'plan',model:pid===job.provider?job.model:undefined,signal,
+              activity:{folder:s.folder,request:id,step:s.step,name:stepName},purpose:path.basename(s.folder)+' · '+s.goal.slice(0,32)+' · '+stepName}),
+            onRelay:info=>{(s.relays??=[]).push({step:stepName,from:info.from,to:info.to,at:Date.now()});this.save(s);}});
+          provider=out.provider;return out.result;};
         const order=this.manager.orders && s.step==='draft'?await this.manager.orders.prepare(s,id+'-draft-'+s.drafts,s.template==='survey'?'research':'algorithm',
           JSON.stringify({goal:s.goal,context:this.context(s.folder,id),feedback:s.feedback}),{signal}):null;
         const result=order?await this.manager.orders.run(s,order,run):await run({provider,model});

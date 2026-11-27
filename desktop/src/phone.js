@@ -961,6 +961,37 @@ class PhoneLink {
           : { request: id, item: key, side: b.side }, folder);
         return { ok: true };
       }
+      case 'paper-confirm': {
+        if (!this.allowStart) throw new PhoneLinkError(403, '放行论文继续写作请在电脑上确认');
+        const id = request();
+        const identity = typeof b.identity === 'string' && b.identity.trim() && b.identity.length <= 200 ? b.identity.trim() : '';
+        if (!identity) throw new PhoneLinkError(400, '请求格式不对');
+        if (!a.confirmPaperEvidence) throw new PhoneLinkError(404, '不支持的操作');
+        const folder = await folderOf() || (await a.appState()).project?.folder;
+        if (!folder || (a.ownsRequest && !await a.ownsRequest(folder, id))) throw new PhoneLinkError(404, '这个项目里找不到这份论文');
+        await a.confirmPaperEvidence(folder, id, identity);
+        this.notify('district');
+        return { ok: true };
+      }
+      case 'expert-draft': {
+        if (typeof b.draft !== 'string' || !b.draft.trim() || b.draft.length > 120 || typeof b.keep !== 'boolean') {
+          throw new PhoneLinkError(400, '请求格式不对');
+        }
+        if (!a.decideExpertDraft) throw new PhoneLinkError(404, '不支持的操作');
+        await a.decideExpertDraft(b.draft.trim(), b.keep);
+        this.notify('district');
+        return { ok: true };
+      }
+      case 'research-stop': {
+        const id = request();
+        if (!a.stopResearch) throw new PhoneLinkError(404, '不支持的操作');
+        const folder = await folderOf() || (await a.appState()).project?.folder;
+        if (!folder || (a.ownsRequest && !await a.ownsRequest(folder, id))) throw new PhoneLinkError(404, '这个项目里找不到这条实验');
+        await a.stopResearch(folder, id);
+        this.notify('district');
+        this.notify('requests', id);
+        return { ok: true };
+      }
       case 'outline':
         return outlineView(await scoped(a.outlineState, request()));
       case 'report-diff':

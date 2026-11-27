@@ -412,13 +412,20 @@
   const neighborhood = window.Neighborhood.mount($('neighborhood'), {
     onIdeas:()=>openIdeas(null),
     onVisit: visitFloor, phone: true,
-    canAct: it => Boolean(state?.allowStart) || !['outline','paid','choose','merge','pivot'].includes(it.kind),
-    // 公告栏上直接二选一：研究要不要回头（要开工权限）、会审分歧听谁的
+    canAct: it => Boolean(state?.allowStart) || !['outline','paid','choose','merge','pivot','paper-proof'].includes(it.kind),
+    // 公告栏上直接拍板：研究回头、会审分歧、论文放行、专家草稿、失联训练止损
     async onDecide(it, value) {
       try {
         if (it.kind === 'pivot') await api('research-pivot', { project: it.project, request: it.request, pivot: it.pivot, approve: value });
+        else if (it.kind === 'paper-proof') await api('paper-confirm', { project: it.project, request: it.request, identity: it.identity });
+        else if (it.kind === 'expert-draft') await api('expert-draft', { draft: it.draft, keep: Boolean(value) });
+        else if (it.kind === 'patrol' && value === 'stop') await api('research-stop', { project: it.project, request: it.request });
         else await api('review-choice', { project: it.project, request: it.request, item: it.item, side: value });
-        toast(it.kind === 'pivot' ? (value ? '好，照建议去做' : '好，照原样继续') : '记下了，按你选的做');
+        toast(it.kind === 'pivot' ? (value ? '好，照建议去做' : '好，照原样继续')
+          : it.kind === 'paper-proof' ? '已放行，电脑端继续写作'
+          : it.kind === 'expert-draft' ? (value ? '已留下这位专家' : '已放弃草稿')
+          : it.kind === 'patrol' ? '已发指令停下本轮训练'
+          : '记下了，按你选的做');
       } catch (error) { toast(error instanceof Away ? '电脑不在线，稍后再试' : error.message); throw error; }
       refresh();
     },
@@ -815,10 +822,18 @@
       const pay = card?.quote && state?.allowStart ? '<button type="button" class="pick" data-experiment="pay">查看本轮费用并决定</button>' : '';
       const desktop = card?.kind === 'roadmap' ? '请在电脑的研究办公室核对训练机、命令和指标门槛。'
         : card?.kind === 'stuck' ? '请在电脑的研究办公室查看训练记录。' : card?.kind === 'paid' && !card.quote ? '请先在电脑上补全这台训练机的报价。' : '';
+      const liveBlock = card?.live ? '<div class="rs-live-mobile' + (card.live.alert ? ' alert' : '') + '">'
+        + '<div class="rs-live-m-title">训练中 · 实时指标（' + esc(card.live.phase || '训练') + '）</div>'
+        + (Object.keys(card.live.latest || {}).length ? '<div class="rs-live-m-pills">'
+          + Object.entries(card.live.latest).map(([k, v]) => '<span>' + esc(k) + ' ' + esc(typeof v === 'number' ? Number(v.toPrecision(4)) : v) + '</span>').join('') + '</div>' : '')
+        + (card.live.alert ? '<p class="rs-live-m-warn">' + esc(card.live.alert.words) + '</p>' : '')
+        + '</div>' : '';
+      const stopBtn = card?.live && online ? '<button type="button" class="pick" data-experiment="stop">停下本轮训练止损</button>' : '';
       paint($('stream'), '<div class="turn"><div class="me">' + esc(card?.goal || r.text) + '</div><div class="ai"><p>' + esc(r.words)
         + '</p>' + [card?.title, card?.conclusion, desktop].filter(Boolean).map(w => '<p>' + esc(w) + '</p>').join('')
+        + liveBlock
         + (card?.reports || []).map(x => '<p>第 ' + Number(x.round) + ' 轮</p>' + window.ProfessionalView.report(x.report, {part:'round', index:x.round}).outerHTML).join('')
-        + '</div><div class="picks">' + options + pay + '</div></div>');
+        + '</div><div class="picks">' + options + pay + stopBtn + '</div></div>');
       return;
     }
     const { outline, work } = detail;
@@ -1433,6 +1448,9 @@
       requestApi('report-diff', { request: targetRequest, part, index, revision, offset }, targetProject));
     if (d.experiment !== undefined && detail.research) {
       const card = detail.research, request = open, project = viewing;
+      if (d.experiment === 'stop') {
+        return act(() => requestApi('research-stop', { request }, project), '已停下本轮训练');
+      }
       const option = d.experiment === 'pay' ? 'pay' : Number(d.experiment);
       if (option === 'pay') {
         const answer = await confirmSheet({ title: '同意这轮付费训练？', words: card.quote, yes: '只批准这一轮' });

@@ -343,16 +343,69 @@
       return card;
     }
 
+    function liveCard(r) {
+      const live = r?.step === 'run' && r.run?.live;
+      if (!live) return null;
+      const card = el('section', 'card rs-live' + (live.alert ? ' alert' : ''));
+      const head = el('div', 'rs-live-head');
+      head.append(el('div', 'tag', '训练中 · 实时趋势'));
+      const entries = Object.entries(live.latest || {});
+      if (entries.length) {
+        const stats = el('div', 'rs-live-stats');
+        for (const [k, val] of entries) stats.append(el('span', 'rs-live-pill', k + ' ' + num(val)));
+        head.append(stats);
+      }
+      card.append(head);
+      const firstSeries = Object.entries(live.series || {}).find(([, pts]) => pts.length >= 2);
+      if (firstSeries) {
+        const [name, pts] = firstSeries;
+        const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+        const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
+        const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        svg.setAttribute('viewBox', '0 0 320 64');
+        svg.setAttribute('class', 'rs-spark');
+        svg.setAttribute('aria-label', name + ' 实时趋势');
+        const poly = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+        poly.setAttribute('fill', 'none');
+        poly.setAttribute('stroke', 'currentColor');
+        poly.setAttribute('stroke-width', '1.8');
+        poly.setAttribute('points', pts.map(([x, y]) => {
+          const px = 4 + ((x - minX) / (maxX - minX || 1)) * 312;
+          const py = 58 - ((y - minY) / (maxY - minY || 1)) * 50;
+          return px.toFixed(1) + ',' + py.toFixed(1);
+        }).join(' '));
+        svg.append(poly);
+        card.append(el('div', 'note', name + '（最低 ' + num(minY) + ' · 最高 ' + num(maxY) + '）'), svg);
+      }
+      if (live.alert) {
+        const warn = el('div', 'rs-live-alert');
+        warn.append(el('p', '', live.alert.words), button('停下止损', 'secondary small', () => act(() => api.researchStop(request))));
+        card.append(warn);
+      }
+      return card;
+    }
+
     function render() {
       if (!v) { root.replaceChildren(el('p', 'muted', '正在读取……')); return; }
       const parts = [];
       const head = el('div', 'outline-head');
-      head.append(button('← 返回项目', 'link', onBack), el('span', 'note', (v.floorName || '研究层') + ' · 研究实验'));
+      const right = el('div', 'rs-head-right');
+      right.append(el('span', 'note', (v.floorName || '研究层') + ' · 研究实验'));
+      if (api.floorDocument && (v.roadmap || v.rounds.length)) {
+        right.append(button('导出进展页', 'link', async () => {
+          try { await api.floorDocument(request, 'export-brief'); error = ''; }
+          catch (e) { error = plainError(e); render(); }
+        }));
+      }
+      head.append(button('← 返回项目', 'link', onBack), right);
       const echo = el('div', 'card request-echo');
       echo.append(el('div', 'tag', '你的目标'), el('div', 'text', item ? item.text : v.goal));
       parts.push(head, echo, status());
       if (error) parts.push(el('div', 'error', error));
       if (v.ask) parts.push(askCard());
+      const r = v.rounds[v.rounds.length - 1];
+      const live = liveCard(r);
+      if (live) parts.push(live);
       // 研究循环：方向卡住时那盏灯、每个大循环的轮次和最好成绩、为什么回头（数据由电脑给，没有就不画）
       const loop = window.ResearchCharts.cycles(v, {
         onPivot: api.researchPivot ? (pivot, approve) => act(() => api.researchPivot({ request, pivot, approve })) : null,
@@ -363,10 +416,9 @@
       if (charts) parts.push(charts);
       if (v.rounds.length) {
         const list = el('section', 'rs-rounds');
-        for (const r of [...v.rounds].reverse()) list.append(roundCard(r));
+        for (const round of [...v.rounds].reverse()) list.append(roundCard(round));
         parts.push(list);
       }
-      const r = v.rounds[v.rounds.length - 1];
       if (r && r.run && r.run.tail) {
         const log = el('details', 'rs-log');
         log.open = logOpen;
@@ -395,6 +447,13 @@
 
     return {
       async open(it) { item = it; request = it.id; v = null; draft = null; error = ''; openRounds = new Set(); addingMachine = false; render(); await refresh(); },
+      output(chunk, live) {
+        const r = v?.rounds?.[v.rounds.length - 1];
+        if (!r?.run) return;
+        if (typeof chunk === 'string') r.run.tail = chunk;
+        if (live) r.run.live = live;
+        render();
+      },
       refresh, close() { request = null; item = null; v = null; },
       get request() { return request; },
     };

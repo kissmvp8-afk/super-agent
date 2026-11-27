@@ -336,7 +336,13 @@ function ready(id) {
 }
 
 function districtInputs() {
-  return { districtName:settings.districtName, budget:budget.view(), patrol:patrol?.items || [], patrolAt:patrol?.at || null, cleaner:cleaner?.view() || null,
+  const expertDrafts = Object.entries(building?.experts?.data?.drafts || {}).map(([id, d]) => ({
+    id,
+    name: String(d.name || '未命名专家').slice(0, 60),
+    triggers: Array.isArray(d.triggers) ? d.triggers.slice(0, 4).map(t => String(t).slice(0, 40)) : [],
+    checks: Array.isArray(d.checks) ? d.checks.slice(0, 4).map(c => ({ level: c.level === 'must' ? 'must' : 'advice', text: String(c.text || '').slice(0, 80) })) : [],
+  }));
+  return { districtName:settings.districtName, budget:budget.view(), patrol:patrol?.items || [], patrolAt:patrol?.at || null, cleaner:cleaner?.view() || null, expertDrafts,
     planningNow:[...planning.keys()].filter(k => !k.includes('\u0000') || k.includes('\u0000refine:')).map(k => k.split('\u0000')[0]) };
 }
 
@@ -1519,6 +1525,9 @@ function registerActions() {
     officeAction:(name,body,folder)=>building.actions[name](folder,body),
     researchPivot,
     reviewChoice,
+    confirmPaperEvidence: (folder, request, identity) => building.confirmPaperEvidence(folder, request, identity),
+    decideExpertDraft: (draftId, keep) => building.decideExpertDraft(draftId, keep),
+    stopResearch: (folder, request) => building.stopResearch(folder, request),
     districtInputs,
     districtName: () => settings.districtName,
     setDistrictName: saveDistrictName,

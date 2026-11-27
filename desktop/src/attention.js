@@ -91,10 +91,11 @@ function districtView(projects, state) {
       rooms.set(room.id, at);
       for (const need of needs)
         add([project, room.id, need.kind, need.item ?? need.pivot ?? need.module ?? need.round ?? ''].join(':'), need.kind, need.words, at, {
-          text: need.text || String(room.text || '').slice(0, 180),
+          text: need.text || (need.issues?.length ? need.issues.join('；') : String(room.text || '').slice(0, 180)),
           module: need.module ?? null,
-          mobile: ['choose', 'paid', 'accepting', 'failed', 'outline', 'merge', 'pivot', 'review-split'].includes(need.kind),
+          mobile: ['choose', 'paid', 'accepting', 'failed', 'outline', 'merge', 'pivot', 'review-split', 'paper-proof'].includes(need.kind),
           ...(need.pivot ? { pivot: need.pivot } : {}),
+          ...(need.identity ? { chapter: need.chapter, identity: need.identity, issues: need.issues || [] } : {}),
           // No complete recommendation yet: the only valid answer is to carry on as planned.
           ...(need.continueOnly ? { continueOnly: true } : {}),
           ...(need.item ? { item: need.item, planner: need.planner, critic: need.critic,
@@ -135,6 +136,18 @@ function districtView(projects, state) {
     add('budget:' + (spending.month || ''), 'budget', spending.error || '本月花钱已到上限，请查看预算');
   for (const p of spending?.pending || [])
     add('pay:' + p.id, 'budget', '请确认这次付费调用，最多约 ¥' + p.amount, {}, { text: p.label, payment: p.id });
+  for (const d of state.expertDrafts || []) {
+    const summary = [
+      d.triggers?.length ? '出场：' + d.triggers.slice(0, 3).join('、') : '',
+      d.checks?.length ? d.checks.slice(0, 2).map(c => (c.level === 'must' ? '[必须] ' : '[建议] ') + c.text).join('；') : '',
+    ].filter(Boolean).join(' · ');
+    add('expert-draft:' + d.id, 'expert-draft', '新起草的专家「' + d.name + '」等你决定要不要留下', {}, {
+      draft: d.id,
+      name: d.name,
+      text: summary || 'AI 根据当前工作起草了专家卡片，点头后放进专家公寓。',
+      mobile: true,
+    });
+  }
   for (const issue of state.patrol || []) {
     const p = places.get(issue.folder);
     const [patrol, provider] = issue.key.split(':');
@@ -146,6 +159,7 @@ function districtView(projects, state) {
       request: issue.request || null,
       patrol,
       module: issue.module ?? null,
+      mobile: true,
       ...(patrol === 'quota' ? { provider } : {}),
     });
   }
