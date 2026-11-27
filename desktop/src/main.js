@@ -6,7 +6,7 @@
 // Sign-ins stay with each vendor's program; API keys stay in the system keychain (secrets.js) and only ever go into the environment
 // of the one program that needs them. No key is ever returned to the page.
 
-const { app, BrowserWindow, Menu, Notification, dialog, ipcMain, net, powerSaveBlocker, safeStorage, session, shell } = require('electron');
+const { app, BrowserWindow, Menu, Notification, dialog, ipcMain, net, powerMonitor, powerSaveBlocker, safeStorage, session, shell } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
@@ -33,7 +33,9 @@ const { GitHub } = require('./github');
 const { Usage, QUOTA, IN_SESSION } = require('./usage');
 const quota = require('./quota');
 const costs = require('./costs');
+const maintenance = require('./cleaner');
 const { Patrol } = require('./patrol');
+const { districtView, patrolId } = require('./attention');
 const { MonthlyBudget } = require('./budget');
 const modelInfo = require('./model-info');
 const { PermitStore, KINDS: PERMIT_KINDS, LEARNABLE: PERMIT_LEARNABLE } = require('./permits');
@@ -106,6 +108,7 @@ const LIVE_QUOTA_TTL_MS = 5 * 60 * 1000;
 let usage = null;               // how much the app has used each AI (usage.js)
 let budget = null;
 let patrol = null;
+let cleaner = null;
 let scorecard = null;           // how each AI did on each kind of work here (costs.js)
 let localLibrary = null;        // your module library, on this computer only (library.js)
 let catalog = null;             // the public module library, downloaded from GitHub and checked (library.js)
@@ -313,6 +316,11 @@ function ready(id) {
   return p.method === 'apikey' ? secrets.has(id) : settings.connected(id);
 }
 
+function districtInputs() {
+  return { budget:budget.view(), patrol:patrol?.items || [], patrolAt:patrol?.at || null, cleaner:cleaner?.view() || null,
+    planningNow:[...planning.keys()].filter(k => !k.includes('\u0000') || k.includes('\u0000refine:')).map(k => k.split('\u0000')[0]) };
+}
+
 function appState() {
   const available = settings.available;
   return {
@@ -330,8 +338,7 @@ function appState() {
     usage: usage ? usage.summary() : {},
     dispatchMode: settings.dispatchMode,
     bill: weeklyBill(),
-    budget: budget.view(),
-    patrol: patrol?.items || [],
+    ...districtInputs(),
     customRoles: roleStore ? roleStore.list() : [],
     planRole: planningRole() ? settings.planRole : null,
     critics: settings.critics.filter(id => ready(id)),
@@ -344,7 +351,6 @@ function appState() {
     lessonVault: Boolean(projectInfo() && settings.notesVault(projectInfo().folder)),
     gotchas: memory && projectInfo() ? memory.listGotchas(projectInfo().folder) : [],
     teamGaps: teamGaps(),
-    planningNow: [...planning.keys()].filter(k => !k.includes('\u0000') || k.includes('\u0000refine:')).map(k => k.split('\u0000')[0]),
   };
 }
 
@@ -634,6 +640,66 @@ function registerActions() {
     notify: (folder, title, body) => calmNotify(folder, 'wait_person', title, body), onBusy: () => stayAwake(),
   });
 
+  function cleaningSites() {
+    const sites = new Map();
+    function site(root) {
+      if (!sites.has(root)) sites.set(root, {root, projects:[], experts:false});
+      return sites.get(root);
+    }
+    for (const folder of settings.projects) {
+      const vault = settings.notesVault(folder);
+      if (vault) site(vault).projects.push({folder, name:obsidian.noteName(path.basename(folder))});
+    }
+    const apartment = building.experts.vault();
+    if (apartment) site(apartment).experts = true;
+    return [...sites.values()];
+  }
+  cleaner = new maintenance.Cleaner({
+    sites:cleaningSites, frequency:() => settings.cleaningFrequency,
+    idle:() => Boolean(window && powerMonitor.getSystemIdleTime() >= 300),
+    busy(site,note) {
+      if (!note.project) return worker.busy() || planning.size || activeOfficeSteps.size || building.busy();
+      const folder = note.project;
+      if ([...planning.values()].some(c => c.folder === folder) || worker.current().some(w => w.folder === folder) || [...activeOfficeSteps].some(w => w.folder === folder)) return true;
+      return building.floors.list(folder).some(f => f.requests.some(id => {
+        const r = building.research.get(id), job = r?.rounds.at(-1)?.run?.job;
+        return planning.has(id) || building.research.running(id) || building.documents.active.has(id) || job && !job.ended;
+      }));
+    },
+    models:() => maintenance.team(settings.available.filter(ready),quotaNow()),
+    ask:async (job,prompt,signal,unchanged) => {
+      const timeout = 90000, options = {mode:'text',model:job.model,signal,timeout,purpose:'整理笔记 · 独立复核'};
+      const reply = await budget.runAI(job.id,prompt,options,{name:providers.provider(job.id).name, timeout, usage,
+        run:(id,text,opts) => {
+          if (!unchanged()) throw Object.assign(new Error('笔记刚有改动，保留原文'),{aborted:true});
+          return maintenance.endpoints[id] ? maintenance.meteredText(id,text,{...opts,secret:secretOf(id)}) : planner.run(id,text,opts);
+        }});
+      return reply.output;
+    },
+    confirm:async (site, names) => {
+      const inside = site.projects.length && site.projects.every(p => {
+        try {
+          const rel = path.relative(fs.realpathSync(p.folder),fs.realpathSync(site.root));
+          return !rel || rel !== '..' && !rel.startsWith('..'+path.sep) && !path.isAbsolute(rel);
+        } catch { return false; }
+      });
+      return inside || Boolean(window && await confirmExternal('允许清洁工这一次写入项目外的笔记库？',
+        site.root+'\n\n'+names.join('\n')+'\n\n仅整理这些笔记，原文和本次清洁记录保存在同一库里。'));
+    },
+    changed:() => { send('cleaner:changed',cleaner.view()); tellPhone('settings',null); },
+  });
+  handle('patrol:disk', async id => {
+    const issue = patrol?.items.find(i => i.key.startsWith('disk:') && 'patrol:' + patrolId(i.key) === id);
+    if (!issue || !knownFolder(issue.folder)) throw new Error('这条磁盘提醒已经结束');
+    const problem = await shell.openPath(issue.folder);
+    if (problem) throw new Error('暂时无法打开项目所在磁盘');
+  });
+  handle('cleaner:settings', async (action,value) => {
+    if (action === 'frequency') { settings.setCleaningFrequency(value); cleaner.reschedule(); }
+    else if (action === 'keep' && typeof value === 'string') await cleaner.keep(value);
+    else throw new Error('这个清洁操作不可用');
+    return cleaner.view();
+  });
   const checkExperts = () => building.checkExpertUpdates().catch(() => {});
   setTimeout(checkExperts, 20000).unref();
   setInterval(checkExperts, 12 * 3600 * 1000).unref();
@@ -948,6 +1014,7 @@ function registerActions() {
     if (!agents().some(a => a.id === job.provider)) job = { provider: roleProvider('plan', '做规划'), model: null };   // not connected now
     const ask = await backendCall('outline.prompt', { request, kind: 'refine', area });
     const controller = new AbortController();
+    controller.folder = projectInfo()?.folder;
     planning.set(key, controller);
     try {
       const result = await runAI(job.provider, ask.prompt, {
@@ -991,6 +1058,7 @@ function registerActions() {
     if (kind === 'revise' && typeof note === 'string') noteWishes(note, request);
     if (!lists.agents.length) throw new Error('请先在“AI 助手”里连接至少一个 AI');
     const controller = new AbortController();
+    controller.folder = project.folder;
     planning.set(key, controller);   // taken before the preparation, so a second click cannot start a second planner
     tellPhone('outline', request);
     const QUOTA_ERR = /额度用完|usage limit|rate.?limit|quota|too many requests|\b429\b|credit balance|limit reached|resource.?exhausted|insufficient.?quota/i;
@@ -1259,10 +1327,11 @@ function registerActions() {
   // ---- the phone link (phone.js, docs/mobile.md): the same actions as the page above, with the phone's own confirm in place of the
   // native dialogs. Off until the user first asks for a QR code; then on at every start while a phone is paired.
   const phoneActions = {
+    districtInputs,
     appState: async () => appState(),
     // every project folder chosen before, the one open on the computer first; the phone looks into any of them without switching
     // the computer's own page
-    listProjects: async ({ withItems = true } = {}) => {
+    listProjects: async ({ withItems = true, allRooms = false } = {}) => {
       const open = projectInfo();
       const folders = withItems ? settings.projects : settings.projects.filter(directoryExists);
       return Promise.all(folders.map(async folder => {
@@ -1271,7 +1340,8 @@ function registerActions() {
         if (!directoryExists(folder)) return { ...p, items: [], brief: { ...projectBrief(folder, [], true), dim: true, folderMissing: true } };
         try {
           const items = await phoneActions.listRequests(folder);
-          return { ...p, items, brief: districtBrief(projectBrief(folder, items)) };
+          const brief = projectBrief(folder,items);
+          return { ...p, items, brief: allRooms ? brief : districtBrief(brief) };
         } catch {
           return { ...p, items: [], brief: projectBrief(folder, [], true) };
         }
@@ -1283,7 +1353,7 @@ function registerActions() {
     },
     listRequests: async folder => {
       const at = folder || (projectInfo() && projectInfo().folder);
-      const items = at ? await requireBackend().request('request.list', { folder: at, all: true }) : [];
+      const items = at ? await requireBackend().request('request.list', { folder: at, all: true, waiting_modules: true }) : [];
       return items.filter(item => !building?.floors.data.projects[at]?.retired?.includes(item.id)).map(item => ({ ...item, pr: prState(item.id) }));
     },
     submitRequest: async (text, folder) => {
@@ -2250,11 +2320,19 @@ function registerActions() {
 
   // The one "项目" list: every project folder chosen on this computer (the open one first), each with all its requests,
   // finished or not.
-  handle('projects:list', async () => Promise.all((await phoneActions.listProjects()).map(async p => ({
-    folder: p.folder, name: p.name, current: p.current, brief: p.brief, items: await requestsIn(p.folder, p.items),
-    // A folder that is only disconnected (an unplugged drive) is shown dimmed, not as an error.
-    error: p.brief.unavailable && !p.brief.folderMissing ? '暂时读不到项目进度' : null,
-  }))));
+  handle('projects:list', async withDistrict => {
+    const raw = await phoneActions.listProjects({ allRooms:true });
+    const district = districtView(raw, districtInputs());
+    const counts = new Map();
+    for (const item of district.items) counts.set(item.project,(counts.get(item.project) || 0) + 1);
+    const projects = await Promise.all(raw.map(async p => {
+      const cityId = projectId(p.folder);
+      return { cityId, folder:p.folder, name:p.name, current:p.current, items:await requestsIn(p.folder,p.items),
+        brief:{...districtBrief(p.brief), waiting:counts.get(cityId) || 0},
+        error:p.brief.unavailable && !p.brief.folderMissing ? '暂时读不到项目进度' : null };
+    }));
+    return withDistrict ? { projects, district } : projects;
+  });
 
   // Open a request's folder in the system's file manager: the project folder, or the app's work copy of it.
   handle('finished:open', async (folder, request, which) => {
@@ -3120,11 +3198,13 @@ app.whenReady().then(() => {
       return { projects, disks: [...disks.values()], quotas };
     },
     report: i => calmNotify(i.folder, 'wait_person', '巡查发现需要你看一下', i.text),
-    changed: items => { send('patrol:changed', items); tellPhone('settings', null); },
+    changed: (items,revised) => { send('patrol:changed', {items,at:patrol.at,revised}); if (revised) tellPhone('settings', null); },
   });
   const check = () => patrol.check().catch(() => {});
   setInterval(check, 60000).unref();
-  check();
+  const clean = () => cleaner.tick().catch(() => {});
+  setInterval(clean, 60000).unref();
+  clean(); check();
   createWindow();
   budget.update();
   resumeWork();
@@ -3134,6 +3214,7 @@ app.on('window-all-closed', () => app.quit());
 app.on('before-quit', event => {
   budget?.cancelWaiting();
   if (holdClose(event)) return;
+  cleaner?.stop();
   for (const key of [...progressPending.keys()]) clearProgress(key);
   for (const controller of planning.values()) controller.abort();
   for (const controller of arenaControllers.values()) controller.abort();

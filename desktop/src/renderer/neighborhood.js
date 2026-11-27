@@ -10,12 +10,14 @@ window.Neighborhood = (() => {
     const el = node('button', cls, text); el.type = 'button'; el.addEventListener('click', fn); return el;
   };
   const blockSize = 6;
-  function mount(host, { onVisit, onOpen, onDismiss }) {
+  function mount(host, { onVisit, onOpen, onDismiss, onItem, phone = false, canAct = () => true }) {
     const preview = button('city-preview', '', show);
     preview.setAttribute('aria-haspopup', 'dialog');
     const miniature = node('canvas', 'city-mini'), caption = node('span', 'city-caption');
     miniature.setAttribute('aria-hidden', 'true');
-    preview.append(miniature, caption); host.append(preview);
+    const miniStreet = node('div','city-street'), miniStage = node('div','city-mini-stage');
+    miniature.addEventListener('click',show); preview.append(caption);
+    miniStage.append(miniature,miniStreet,preview); host.append(miniStage);
     const dialog = node('dialog', 'city-dialog');
     dialog.setAttribute('aria-labelledby', 'city-title');
     const bar = node('header', 'city-bar'), title = node('h2', '', '我的小区'); title.id = 'city-title';
@@ -30,9 +32,73 @@ window.Neighborhood = (() => {
     const pages = node('nav', 'city-pages'), pageNumber = node('span');
     const prev = button('', '上一组', () => turn(-1)), next = button('', '下一组', () => turn(1));
     pages.setAttribute('aria-label', '小区分页'); pages.append(prev, pageNumber, next);
-    dialog.append(bar, scene, hint, pages, directory); document.body.append(dialog);
-    const mini = window.CityModel.view(miniature);
-    const full = window.CityModel.view(scene, ({ project, floor }) => visit(project, floor));
+    const stage = node('div','city-stage'), street = node('div','city-street'), card = node('section','city-card');
+    card.hidden = true; stage.append(scene,street);
+    dialog.append(bar, stage, card, hint, pages, directory); document.body.append(dialog);
+    const miniStaff = window.CityStreet.mount(miniStreet, openCard), staff = window.CityStreet.mount(street, openCard, () => full.repaint());
+    const mini = window.CityModel.view(miniature, null, miniStaff.camera);
+    const full = window.CityModel.view(scene, ({ project, floor }) => visit(project, floor), staff.camera);
+    let district = { items: [] }, cardType = null, boardGroup = null, prevIds = null, cardStamp = '';
+    function openCard(type, group = null) {
+      show();
+      cardType = type; boardGroup = group; renderCard(true);
+    }
+    function renderCard(focus = false) {
+      if (!cardType) { card.hidden = true; return; }
+      const sig = JSON.stringify([cardType,boardGroup,district.items,
+        phone && cardType === 'board' && district.items.map(canAct),
+        cardType === 'guard' && district.patrolAt,cardType === 'cleaner' && [district.cleaning,district.cleaningStatus]]);
+      if (!focus && sig === cardStamp) return;
+      cardStamp = sig; card.hidden = false;
+      const previous = card.contains(document.activeElement) ? document.activeElement.dataset.entry : null;
+      const heading = node('h3','', { board:'小区公告栏', guard:'保安', cleaner:'清洁工' }[cardType]);
+      heading.tabIndex = -1;
+      const header = node('div','city-card-head');
+      header.append(heading,button('city-card-close','收起卡片',() => {
+        const kind = cardType; cardType = null; card.hidden = true; street.querySelector('.city-' + kind)?.focus();
+      }));
+      const rows = [header], date = at => new Date(at).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
+      let target = heading;
+      if (cardType === 'board') {
+        const groups = new Map();
+        for (const it of district.items) {
+          const key = it.project || 'district';
+          if (!groups.has(key)) groups.set(key,[]);
+          groups.get(key).push(it);
+        }
+        for (const [key,items] of groups) {
+          const group = node('section','city-group'); group.dataset.project = key; group.tabIndex = -1;
+          if (key === boardGroup) target = group;
+          group.append(node('h4','',items[0].projectName + ' · ' + items.length));
+          for (const it of items) {
+            const allowed = !phone || (it.mobile && canAct(it));
+            const b = allowed ? button('city-entry','',() => { dismiss(true); onItem?.(it); }) : node('div','city-entry');
+            b.dataset.entry = it.id;
+            b.append(node('span','',it.label),node('small','',[it.floorName,it.text, !allowed && '请在电脑上处理'].filter(Boolean).join(' · ')));
+            group.append(b);
+          }
+          rows.push(group);
+        }
+        if (!groups.size) rows.push(node('p','','暂时没有要你处理的事'));
+      } else if (cardType === 'guard') {
+        const findings = district.items.filter(it => it.kind === 'patrol');
+        rows.push(node('p','',district.patrolAt ? '最近巡查 · ' + date(district.patrolAt) : '还没有巡查记录'));
+        if (district.patrolAt && !findings.length) rows.push(node('p','','这次巡查一切正常'));
+        for (const it of findings) rows.push(button('city-entry',it.projectName + ' · ' + it.label,() => openCard('board',it.project || 'district')));
+      } else {
+        const last = district.cleaning;
+        rows.push(node('p','',last ? '最近打扫 · ' + date(last.at) : '还没有清洁记录'));
+        if (district.cleaningStatus) rows.push(node('p','',district.cleaningStatus));
+        if (last) {
+          rows.push(node('p','',last.summary));
+          for (const name of last.names) rows.push(node('small','city-note-name',name));
+          if (last.archive) rows.push(node('small','city-note-name','原文归档 · ' + last.archive));
+        }
+      }
+      card.replaceChildren(...rows);
+      if (focus) target.focus();
+      else if (previous) [...card.querySelectorAll('[data-entry]')].find(b => b.dataset.entry === previous)?.focus({preventScroll:true});
+    }
     let projects = [], page = 0, signature = '', last = new Map(), lights = new Map();
     function visit(p, id) {
       if (p.brief.folderMissing) return;
@@ -42,11 +108,11 @@ window.Neighborhood = (() => {
     function turn(step) { page += step; draw(); }
     function show() {
       if (dialog.open) return;
-      dialog.showModal(); onOpen?.(); draw(); close.focus({ preventScroll: true });
+      dialog.showModal(); miniStaff.activity(false); staff.activity(true); onOpen?.(); draw(); close.focus({ preventScroll: true });
     }
     function dismiss(navigating = false, fromHistory = false) {
       if (!dialog.open) return;
-      dialog.close();
+      dialog.close(); staff.activity(false); miniStaff.activity(true); cardType = null; card.hidden = true;
       if (!fromHistory) onDismiss?.(navigating);
     }
     dialog.addEventListener('cancel', e => { e.preventDefault(); dismiss(); });
@@ -61,7 +127,7 @@ window.Neighborhood = (() => {
       full.update(visible, lights);
       pages.hidden = pagesCount < 2; prev.disabled = page === 0; next.disabled = page >= pagesCount - 1;
       pageNumber.textContent = (page + 1) + ' / ' + pagesCount;
-      scene.hidden = hint.hidden = !visible.length;
+      hint.hidden = !visible.length;
       // Keep the user's place, open floor lists, and keyboard focus across a background update.
       const expanded = new Set([...directory.querySelectorAll('details[open]')].map(d => d.dataset.project));
       const focused = directory.contains(document.activeElement) ? document.activeElement.dataset.key : null;
@@ -87,8 +153,12 @@ window.Neighborhood = (() => {
       directory.replaceChildren(...rows);
       if (focused) [...directory.querySelectorAll('[data-key]')].find(e => e.dataset.key === focused)?.focus({ preventScroll: true });
     }
-    return { show, dismiss, get open() { return dialog.open; }, update(list) {
-      const sorted = list.map(p => ({ id: p.id || p.folder, name: p.name, brief: p.brief || {
+    return { show, dismiss, board: group => openCard('board',group), get open() { return dialog.open; }, update(list, snapshot = { items: [] }) {
+      district = snapshot;
+      const ids = new Set(district.items.map(it => it.id)), fresh = prevIds && [...ids].some(id => !prevIds.has(id));
+      prevIds = ids; miniStaff.update(district.items,fresh); staff.update(district.items,fresh);
+      if (dialog.open) renderCard();
+      const sorted = list.map(p => ({ id: p.id || p.folder, cityId: p.cityId || p.id, name: p.name, brief: p.brief || {
         floors: [{ id: 'f-default', name: '开发层', level: 1, state: p.total ? 'active' : 'shell', rooms: [] }],
         waiting: p.waiting || 0, working: p.working || 0, complete: false,
       } })).sort((a, b) => a.name.localeCompare(b.name, 'zh-CN') || a.id.localeCompare(b.id));
@@ -96,7 +166,7 @@ window.Neighborhood = (() => {
       signature = sig; projects = sorted; lights = new Map();
       for (const p of projects) if (last.get(p.id) === false && p.brief.complete) lights.set(p.id, performance.now() + 600);
       last = new Map(projects.map(p => [p.id, p.brief.complete]));
-      miniature.hidden = !projects.length;
+      miniature.hidden = false;
       const label = projects.length ? '我的小区 · ' + projects.length + ' 栋楼' : '我的小区';
       caption.textContent = label + ' ›'; preview.setAttribute('aria-label', '展开' + label);
       mini.update(projects.slice(0, blockSize), lights);

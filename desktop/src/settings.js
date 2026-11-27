@@ -15,6 +15,7 @@ const renamed = id => (typeof id === 'string' && Object.prototype.hasOwnProperty
 const ROLE_IDS = ['plan', 'write', 'review', 'ui'];
 const HANDS_OFF = ['watch', 'easy', 'full'];
 const DISPATCH_MODES = ['save', 'balanced', 'quality'];   // 派活旋钮 (costs.js): 省钱 / 均衡 / 质量优先
+const CLEANING_FREQUENCIES = ['daily','weekly','monthly','off'];
 const CUSTOM_ROLE_ID = /^r-[0-9a-f]{16}$/;
 class Settings {
   constructor(file) {
@@ -120,6 +121,13 @@ class Settings {
     this._save();
   }
 
+  get cleaningFrequency() { return this.value.cleaningFrequency || 'weekly'; }
+  setCleaningFrequency(value) {
+    if (!CLEANING_FREQUENCIES.includes(value)) throw new Error('请选择有效的清洁频率');
+    this.value.cleaningFrequency = value;
+    this._save();
+  }
+
   // 同步到 Obsidian: the folder (the user's vault) a project's maintenance notes are kept in, picked once (obsidian.js); null: off.
   notesVault(folder) { return Object.prototype.hasOwnProperty.call(this.value.notesVaults, folder) ? this.value.notesVaults[folder] : null; }
 
@@ -174,6 +182,7 @@ function load(file) {
     if (path.isAbsolute(f) && typeof v === 'string' && path.isAbsolute(v)) notesVaults[f] = v;
   }
   return { project, available, connected, roles, planRole, critics, projects, phonePort, remote: raw.remote === true, handsOff, notesVaults,
+    ...(CLEANING_FREQUENCIES.includes(raw.cleaningFrequency) ? {cleaningFrequency:raw.cleaningFrequency} : {}),
     ...(typeof raw.githubRepo === 'boolean' ? { githubRepo: raw.githubRepo } : {}),
     ...(DISPATCH_MODES.includes(raw.dispatchMode) ? { dispatchMode: raw.dispatchMode } : {}) };
 }

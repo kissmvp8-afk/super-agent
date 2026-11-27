@@ -45,7 +45,7 @@ function buildingBrief({ floors, views, goal, research, document, running, at = 
     });
     const state = f.state === 'done' || (rooms.length && rooms.every(r => r.done)) ? 'done' : f.state;
     return { id: f.id, level: f.level, name: f.name, template: f.template, ready: f.ready, goal: f.goal, handoff: (f.handoff || '').slice(0, 200),
-      state, rooms };
+      ...(f.pendingReopen ? { reopenTickets: [f.pendingReopen,...(f.reopenQueue || [])].map(t => ({ id:t.id, note:String(t.note).slice(0,160) })) } : {}), state, rooms };
   });
   const rooms = levels.flatMap(f => f.rooms);
   const waiting = rooms.filter(r => r.need).length;

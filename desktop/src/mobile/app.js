@@ -15,6 +15,8 @@
   let token = store.get('token', null);
   let online = null;
   let state = store.get('state', null);           // { project, working, allowStart }
+  let district = store.get('district', { items: [] });
+  let refreshSeq = 0;
   let projects = store.get('projects', []);         // [{ id, name, current, total, done, waiting, working }]
   let viewing = null;                             // the project whose requests are shown (its id), null on the project list
   let floorOffice = null;
@@ -121,15 +123,17 @@
   }
 
   async function refresh() {
+    const seq = ++refreshSeq;
     const at = viewing, level = floorOffice?.id;
     try {
-      const [s, list, said] = await Promise.all([api('state'), at ? api('requests', { project: at, floor: level }) : api('projects'),
+      const [s, list, said] = await Promise.all([api('state'), at ? api('requests', { project: at, floor: level }) : api('projects', { district: true }),
         at ? api('messages', { project: at }) : null]);
+      if (seq !== refreshSeq) return;
       state = s;
       seenAt = Date.now();
       store.set('state', state);
       store.set('seenAt', seenAt);
-      if (!at) { projects = list; store.set('projects', projects); }
+      if (!at) { projects = list.projects; district = list.district; store.set('projects', projects); store.set('district', district); }
       else if (viewing === at && floorOffice?.id === level) {
         requests = level ? list.items : list;
         if (level) floorOffice = list.floor;
@@ -163,14 +167,14 @@
 
   // one sentence above the projects: what waits for you, or that all is well
   function drawNow() {
-    const waiting = projects.filter(p => p.waiting);
-    const n = waiting.reduce((sum, p) => sum + p.waiting, 0);
+    const waiting = [...new Set(district.items.map(i => i.projectName))];
+    const n = district.items.length;
     const live = projects.reduce((sum, p) => sum + (p.working || 0), 0);
     const unread = projects.filter(p => p.brief?.unavailable);
-    $('now').hidden = !projects.length;
-    if (!projects.length) return;
+    $('now').hidden = !projects.length && !n;
+    if ($('now').hidden) return;
     paint($('now'), '<div class="big">' + (n ? '有 <b>' + n + ' 件事</b>等你看一眼' : live ? live + ' 条需求正在做' : unread.length ? '暂时读不到部分项目的进度' : '都安顿好了') + '</div>'
-      + '<div class="small">' + esc(n ? waiting.map(p => p.name).join('、') : live ? '电脑上的 AI 在做，你可以放心走开' : unread.length ? unread.map(p => p.name).join('、') : '想做新东西，点进一个项目说一句就行') + '</div>');
+      + '<div class="small">' + esc(n ? waiting.join('、') : live ? '电脑上的 AI 在做，你可以放心走开' : unread.length ? unread.map(p => p.name).join('、') : '想做新东西，点进一个项目说一句就行') + '</div>');
   }
 
   $('project-list').addEventListener('click', event => {
@@ -371,7 +375,15 @@
     if (id) openRequest(id);
   }
   const neighborhood = window.Neighborhood.mount($('neighborhood'), {
-    onVisit: visitFloor,
+    onVisit: visitFloor, phone: true,
+    canAct: it => Boolean(state?.allowStart) || !['outline','paid','choose','merge'].includes(it.kind),
+    async onItem(it) {
+      const p = projects.find(p => p.id === it.project);
+      if (!p || !it.request) return;
+      enterProject(p.id, p.brief?.floors.find(f => f.id === it.floor));
+      await openRequest(it.request);
+      if (Number.isInteger(it.module)) openModule(it.module);
+    },
     onOpen() { if (!history.state?.city) history.pushState({ city: true }, ''); },
     onDismiss(navigating) { if (!navigating && history.state?.city) history.back(); },
   });
@@ -381,22 +393,8 @@
   });
 
   function drawStart() {
-    neighborhood.update(projects);
-    const patrol = $('patrol-todo');
-    patrol.hidden = !state?.patrol?.length;
-    patrol.textContent = state?.patrol?.map(i => '巡查 · ' + i.text).join('　') || '';
-    const budget = state?.budget;
-    const todo = $('budget-todo');
-    todo.hidden = !budget;
-    if (budget) {
-      const title = budget.error || (budget.reached ? '本月花钱已到上限 · 约 ¥' + budget.spent + ' / ¥' + budget.limit : '待你处理 · 付费调用');
-      const lines = budget.pending.map(p => p.label + '，本次最多约 ¥' + p.amount + '。' + p.words);
-      todo.replaceChildren(...[title, ...lines, '请在电脑上确认付费或调整预算。'].map(words => {
-        const line = document.createElement('p'); line.textContent = words; return line;
-      }));
-    }
-    const waiting = projects.filter(p => p.waiting);
-    const n = waiting.reduce((sum, p) => sum + p.waiting, 0);
+    neighborhood.update(projects, district);
+    const n = district.items.length;
     const live = projects.reduce((sum, p) => sum + (p.working || 0), 0);
     const line = $('nudge');
     line.hidden = !n && !live;
@@ -500,16 +498,7 @@
   });
   $('new-chat').addEventListener('click', () => { chat = []; saveChat(); drawChat(); window.scrollTo({ top: 0 }); });
 
-  // what waits, in one tap: the project it is in, or the drawer when it is in several
-  $('nudge').addEventListener('click', () => {
-    const waiting = projects.filter(p => p.waiting);
-    if (waiting.length === 1) {
-      const p = waiting[0], floors = p.brief?.floors.filter(f => f.rooms.some(r => r.need));
-      const f = floors?.length === 1 ? floors[0] : null;
-      visitFloor(p, f, p.waiting === 1 && f?.rooms.find(r => r.need)?.id);
-    }
-    else if (waiting.length) askAssistant('有什么要我看的？');
-  });
+  $('nudge').addEventListener('click', () => neighborhood.board());
 
   // ---- the drawer: every project, from the left; the page stays where it is under a veil -----------------------------------
   let drawerOpen = false;

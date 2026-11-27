@@ -61,6 +61,23 @@ test('each provider gets its constant command line, the prompt through stdin or 
   } finally { box.cleanup(); }
 });
 
+test('cleaner subscription calls use stdin in an isolated folder without project files or vendor tools', { skip: !unix }, async () => {
+  const box = sandbox();
+  try {
+    for (const id of ['claude','codex','kimi']) {
+      fs.writeFileSync(box.log,'');
+      await planner.run(id,'只核对这段文字', { env:box.env,mode:'text' });
+      const log = fs.readFileSync(box.log,'utf8');
+      assert.match(log,/stdin:只核对这段文字/);
+      assert.doesNotMatch(log,/^file:/m);
+      assert.equal(fs.existsSync(log.match(/^cwd:(.*)$/m)[1]),false);
+      if (id === 'claude') assert.match(log,/\[--tools\] \[\]/);
+      if (id === 'codex') assert.ok(log.includes('[read-only]') && log.includes('[--disable] [view_image]'));
+      if (id === 'kimi') assert.ok(log.includes('[--agent-file] [agent.yaml]'));
+    }
+  } finally { box.cleanup(); }
+});
+
 test('a failing, missing, slow or cancelled program ends with a plain message and nothing left behind', { skip: !unix }, async () => {
   const box = sandbox();
   try {

@@ -152,21 +152,22 @@
 
       const banners = [];
       for (const f of floors) {
-        if (f.pendingReopen) {
-          const banner = el('div', 'fl-banner');
+        for (const ticket of [f.pendingReopen,...(f.reopenQueue || [])].filter(Boolean)) {
+          const banner = el('div', 'fl-banner'); banner.dataset.ticket = ticket.id;
           const txt = el('div', 'fl-banner-text');
-          txt.append(el('b', '', '电梯补单 · ' + f.level + 'F ' + f.name), document.createTextNode(f.pendingReopen.reason + '（' + f.pendingReopen.note + '）'));
+          txt.append(el('b', '', '电梯补单 · ' + f.level + 'F ' + f.name), document.createTextNode(ticket.reason + '（' + ticket.note + '）'));
           const acts = el('div', 'fl-banner-actions');
           const ok = el('button', 'primary small', '批准重开这一层');
           ok.type = 'button';
-          ok.addEventListener('click', () => onResolveReopen(f.id, true, f.pendingReopen.id));
+          ok.addEventListener('click', () => onResolveReopen(f.id, true, ticket.id));
           const no = el('button', 'link', '暂不重开');
           no.type = 'button';
-          no.addEventListener('click', () => onResolveReopen(f.id, false, f.pendingReopen.id));
+          no.addEventListener('click', () => onResolveReopen(f.id, false, ticket.id));
           acts.append(ok, no);
           banner.append(txt, acts);
           banners.push(banner);
-        } else if (f.relayDraft && !f.requests.length) {
+        }
+        if (!f.pendingReopen && f.relayDraft && !f.requests.length) {
           const banner = el('div', 'fl-banner');
           const txt = el('div', 'fl-banner-text');
           txt.append(el('b', '', f.level + 'F ' + f.name + '已自动破壳'), document.createTextNode('已衔接「' + f.relayDraft.fromFloorName + '」交接结论，可直接发起首条任务'));

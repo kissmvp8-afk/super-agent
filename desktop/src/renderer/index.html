@@ -262,6 +262,10 @@
       <p id="budget-total" role="status"></p>
       <div id="budget-pending"></div>
       <div id="weekly-bill" class="bill" role="status"></div>
+      <label for="cleaner-frequency">电脑空闲时整理 Obsidian 笔记
+        <select id="cleaner-frequency"><option value="weekly">每周一次</option><option value="daily">每天一次</option><option value="monthly">每 30 天一次</option><option value="off">关闭</option></select>
+      </label>
+      <div id="cleaner-audits"></div>
     </section>
 
     <section id="custom-roles-step" class="step" hidden>
@@ -356,6 +360,7 @@
   <script src="research-charts.js"></script>
   <script src="research.js"></script>
   <script src="city-model.js"></script>
+  <script src="city-street.js"></script>
   <script src="neighborhood.js"></script>
   <script src="expert-office.js"></script>
   <script src="app.js"></script>

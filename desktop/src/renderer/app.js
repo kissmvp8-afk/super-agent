@@ -95,7 +95,7 @@
   const neighborhood = window.Neighborhood.mount($('neighborhood'), { onVisit(p, f) {
     const room = (f?.roomCount ?? f?.rooms.length) === 1 ? f.rooms[0] : null;
     goTo(p.id, room?.id, f?.id);
-  } });
+  }, onItem: openAttention });
   let projectsCache = [];
   let projectsLoaded = false;
   let projectsSig = '';
@@ -279,63 +279,32 @@
   ui.leftClose.addEventListener('click', toggleLeft);
 
   // ---- cross-project attention queue: everything waiting for user acceptance, blocked, or ready to apply ----------------------
-  function collectAttention() {
-    const out = [];
-    const seen = new Set();
-    for (const issue of state.patrol || []) out.push({ kind: 'failed', rank: 0, patrol: true,
-      folder: issue.folder, request: issue.request, text: issue.text, label: '小区巡查' });
-    const spending = state.budget;
-    if (spending?.error || spending?.reached || spending?.pending.length) {
-      out.push({ kind: 'accepting', rank: -1, budget: true,
-        text: spending.error || (spending.reached ? '本月花钱已到上限' : '付费调用等待批准'),
-        label: spending.pending.length ? spending.pending.length + ' 次付费调用等你确认' : '查看月度预算' });
-    }
-    if (current && workState && state.project) {
-      const accepting = workState.modules.filter(m => m.state === 'accepting').length;
-      const failed = workState.modules.filter(m => m.state === 'failed').length;
-      const merge = Boolean(workState.github && workState.github.pr && workState.github.pr.state === 'open' && workState.applied);
-      if (accepting || failed || (workState.finished && !workState.applied) || merge) {
-        seen.add(current.id);
-        out.push({
-          folder: state.project.folder, project: state.project.name, request: current.id, text: current.text,
-          kind: failed ? 'failed' : accepting ? 'accepting' : 'finished',
-          label: failed ? failed + ' 个模块需要你看一下' : accepting ? accepting + ' 个模块等你验收' : merge ? 'GitHub 上的改动等你合并' : '全部做好了，待放进项目',
-          rank: failed ? 0 : accepting ? 1 : 2,
-        });
+  let district = { items: [] };
+  function collectAttention() { return district.items; }
+
+  async function openAttention(it) {
+    const p = projectsCache.find(p => p.cityId === it.project);
+    if (it.patrol === 'disk') {
+      try { await api.openPatrolDisk(it.id); } catch(error) { showToast(plainError(error)); }
+    } else if (it.kind === 'audit') {
+      await openHelpers();
+      const row = [...$('cleaner-audits').children].find(el => el.dataset.id === it.audit);
+      (row || $('cleaner-frequency')).scrollIntoView({ block: 'center' });
+      row?.querySelector('button')?.focus({ preventScroll: true });
+    } else if (it.kind === 'budget' || !p) {
+      await openHelpers();
+      const row = [...$('budget-pending').children].find(el => el.dataset.id === it.payment);
+      const helper = [...document.querySelectorAll('.helper[data-id]')].find(b => b.dataset.id === it.provider);
+      if (helper) { const facts = helper.querySelector('details'); if (facts) facts.open = true; }
+      (row || helper || $(it.kind === 'patrol' ? 'connect-step' : 'budget-form')).scrollIntoView({ block: 'center' });
+    } else {
+      await goTo(p.folder, it.request, it.floor);
+      if (Number.isInteger(it.module)) jumpToModule(it.module);
+      if (it.kind === 'reopen') {
+        const banner = [...document.querySelectorAll('.fl-banner')].find(el => el.dataset.ticket === it.ticket);
+        banner?.querySelector('button')?.focus();
       }
     }
-    for (const p of projectsCache) {
-      for (const f of p.brief?.floors || []) {
-        if (!['research', 'survey', 'writing'].includes(f.template)) continue;
-        for (const r of f.rooms) {
-          if (!r.need || seen.has(r.id)) continue;
-          seen.add(r.id);
-          out.push({ folder: p.folder, project: p.name, floor: f.id, request: r.id, text: r.text,
-            kind: r.need.kind === 'stuck' ? 'failed' : 'accepting', label: r.need.words, rank: 1 });
-        }
-      }
-      for (const item of p.items || []) {
-        if (seen.has(item.request)) continue;
-        const accepting = item.accepting || 0;
-        const failed = item.failed || 0;
-        if (item.outlineReady) {   // the one place for what waits on you: an outline to confirm is here too
-          seen.add(item.request);
-          out.push({ folder: p.folder, project: p.name, request: item.request, text: item.text, kind: 'accepting',
-            label: '大纲写好了，等你确认开工', rank: 1 });
-          continue;
-        }
-        const merge = Boolean(item.pr && item.pr.state === 'open' && item.applied);
-        if (!accepting && !failed && !(item.finished && !item.applied) && !merge) continue;
-        seen.add(item.request);
-        out.push({
-          folder: p.folder, project: p.name, request: item.request, text: item.text,
-          kind: failed ? 'failed' : accepting ? 'accepting' : 'finished',
-          label: failed ? failed + ' 个模块需要你看一下' : accepting ? accepting + ' 个模块等你验收' : merge ? 'GitHub 上的改动等你合并' : '全部做好了，待放进项目',
-          rank: failed ? 0 : accepting ? 1 : 2,
-        });
-      }
-    }
-    return out.sort((a, b) => a.rank - b.rank);
   }
 
   function closeAttention() {
@@ -355,11 +324,9 @@
       const li = el('li');
       const b = el('button', 'attention-item ' + it.kind);
       b.type = 'button';
-      b.append(el('span', 'attention-title', it.text), el('span', 'attention-meta', it.budget || it.patrol ? it.label : '项目「' + it.project + '」· ' + it.label));
-      b.addEventListener('click', () => { closeAttention();
-        if (it.budget) { openHelpers().then(() => $('budget-form').scrollIntoView({ block: 'center' })); }
-        else if (!it.patrol || it.folder) goTo(it.folder, it.request, it.floor);
-        else openHelpers(); });
+      b.dataset.entry = it.id;
+      b.append(el('span', 'attention-title', it.label), el('span', 'attention-meta', [it.projectName, it.floorName, it.text].filter(Boolean).join(' · ')));
+      b.addEventListener('click', () => { closeAttention(); openAttention(it); });
       li.append(b);
       return li;
     }));
@@ -701,8 +668,8 @@
       const busy = projectsCache.filter(p => p.brief?.working || (p.items || []).some(i => i.running));
       if (waits.length) {
         const first = waits[0];
-        words = '「' + first.project + '」' + first.label + (waits.length > 1 ? '，还有 ' + (waits.length - 1) + ' 件' : '') + ' ›';
-        go = () => goTo(first.folder, first.request, first.floor);
+        words = '「' + first.projectName + '」' + first.label + (waits.length > 1 ? '，还有 ' + (waits.length - 1) + ' 件' : '') + ' ›';
+        go = () => openAttention(first);
       } else if (busy.length) {
         words = busy.map(p => '「' + p.name + '」正在做').join(' · ');
         go = () => goTo(busy[0].folder);
@@ -747,8 +714,7 @@
   function projectStanding(p) {
     if (p.brief?.folderMissing) return { kind: 'idle', waits: 0, words: '文件夹暂未连接' };
     const items = p.items || [];
-    const waits = p.brief?.waiting ?? items.filter(i => i.outlineReady || i.accepting || i.failed || (i.finished && !i.applied)
-      || (i.pr && i.pr.state === 'open' && i.applied)).length;
+    const waits = p.brief?.waiting || 0;
     const kind = waits ? 'ask' : (p.brief?.working || items.some(i => i.running)) ? 'work' : items.length && items.every(i => i.finished) ? 'done'
       : items.some(i => !i.finished) ? 'todo' : 'idle';
     const words = { ask: waits + ' 件等你处理', work: '正在做', done: '都做完了', todo: items.filter(i => !i.finished).length + ' 条还没做完', idle: '还没有需求' }[kind];
@@ -756,7 +722,7 @@
   }
   function renderProjects(projects, force = false) {
     projectsCache = projects || [];
-    neighborhood.update(projectsCache);
+    neighborhood.update(projectsCache, district);
     projectsLoaded = true;
     // The search box only appears once there are enough projects to need it; with a few, the panel stays plain.
     const many = projectsCache.length > SEARCH_FROM;
@@ -809,8 +775,15 @@
       renderProjects(projectsCache, true);
     });
   }
+  let projectRead = 0;
   async function loadProjects() {
-    try { renderProjects(await api.listProjects()); ui.projectsError.textContent = ''; }
+    const seq = ++projectRead;
+    try {
+      const result = await api.listProjects(true);
+      if (seq !== projectRead) return;
+      district = result.district;
+      renderProjects(result.projects); ui.projectsError.textContent = '';
+    }
     catch (error) { ui.projectsError.textContent = plainError(error); }
   }
 
@@ -1091,6 +1064,9 @@
     const now = new Date();
     const hm = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
     if (d.toDateString() === now.toDateString()) return '今天 ' + hm + ' 恢复';
+    const tomorrow = new Date(now);
+    tomorrow.setDate(now.getDate() + 1);
+    if (d.toDateString() === tomorrow.toDateString()) return '明天 ' + hm + ' 恢复';
     if (ms - now.getTime() < 6 * 24 * 3600 * 1000) return '周' + '日一二三四五六'[d.getDay()] + ' ' + hm + ' 恢复';
     return (d.getMonth() + 1) + ' 月 ' + d.getDate() + ' 日恢复';
   }
@@ -1446,7 +1422,7 @@
     $('budget-total').textContent = v.error || '本月已用约 ¥' + v.spent + (v.limit === null ? '' : ' / ¥' + v.limit)
       + (v.reserved ? ' · 运行中最多还会用 ¥' + v.reserved : '') + (v.reached ? ' · 已到上限' : '');
     $('budget-pending').replaceChildren(...v.pending.map(p => {
-      const box = el('div', 'bill');
+      const box = el('div', 'bill'); box.dataset.id = p.id;
       box.append(el('strong', '', p.label), el('p', '', '本次估算上限 ¥' + p.amount + '。' + p.words));
       const answer = async allow => {
         try { state.budget = await api.answerBudget(p.id, allow, p.version); }
@@ -1466,10 +1442,38 @@
       renderBudget(); renderAttention(); showToast('月度预算已保存');
     } catch (err) { showToast(plainError(err)); }
   });
-  api.onPatrolChanged(items => { state.patrol = items; renderAttention(); });
+  api.onPatrolChanged((_items,v) => {
+    if (v.revised) loadProjects();
+    else { district = {...district,patrolAt:v.at}; neighborhood.update(projectsCache,district); }
+  });
   api.onBudgetWarning(showToast);
-  api.onBudgetChanged(v => { state.budget = v; renderBudget(); renderAttention(); });
+  const budgetNeeds = v => JSON.stringify([v?.error,v?.reached,v?.pending]);
+  let lastBudgetNotice;
+  api.onBudgetChanged(v => {
+    const needs = budgetNeeds(v);
+    state.budget = v; renderBudget();
+    if (needs !== lastBudgetNotice) { lastBudgetNotice = needs; loadProjects(); }
+  });
+  function renderCleaning() {
+    const v = state.cleaner;
+    if (!v) return;
+    $('cleaner-frequency').value = v.frequency;
+    $('cleaner-audits').replaceChildren(...v.pending.map(p => {
+      const row = el('div','bill'); row.dataset.id = p.id;
+      row.append(el('p','',p.name + ' · ' + p.reason),button('保留原文，处理完毕','link', async () => {
+        try { state.cleaner = await api.cleaning('keep',p.id); renderCleaning(); await loadProjects(); }
+        catch (error) { showToast(plainError(error)); }
+      }));
+      return row;
+    }));
+  }
+  $('cleaner-frequency').onchange = async e => {
+    try { state.cleaner = await api.cleaning('frequency',e.target.value); } catch(error) { showToast(plainError(error)); }
+    renderCleaning();
+  };
+  api.onCleaningChanged(v => { state.cleaner = v; renderCleaning(); loadProjects(); });
   function renderCost() {
+    renderCleaning();
     show(ui.costStep, true);
     renderBudget();
     if (!ui.dial) return;

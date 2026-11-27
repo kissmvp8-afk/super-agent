@@ -17,7 +17,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
-const { briefAnswer } = require('./neighborhood');
+const { briefAnswer, districtBrief } = require('./neighborhood');
 const { statusQueryScope } = require('./coordinator');
 const { Push, checkSubscription } = require('./push');
 
@@ -36,6 +36,7 @@ const PAGE_FILES = Object.freeze({
   '/building.js': ['../renderer/building.js', 'text/javascript; charset=utf-8'],
   '/building.css': ['../renderer/building.css', 'text/css; charset=utf-8'],
   '/neighborhood.js': ['../renderer/neighborhood.js', 'text/javascript; charset=utf-8'],
+  '/city-street.js': ['../renderer/city-street.js', 'text/javascript; charset=utf-8'],
   '/city-model.js': ['../renderer/city-model.js', 'text/javascript; charset=utf-8'],
   '/neighborhood.css': ['../renderer/neighborhood.css', 'text/css; charset=utf-8'],
   '/mascots.js': ['../renderer/mascots.js', 'text/javascript; charset=utf-8'],
@@ -60,7 +61,7 @@ const SECURITY_HEADERS = Object.freeze({
 
 const sha = text => crypto.createHash('sha256').update(text).digest('hex');
 // a project folder as the phone knows it: a short id, never the path
-const projectId = folder => sha('project\u0000' + String(folder)).slice(0, 16);
+const { projectId, patrolId, requestNeeds, districtView } = require('./attention');
 const PROJECT_ID = /^[0-9a-f]{16}$/;
 const token = bytes => crypto.randomBytes(bytes).toString('base64url');
 
@@ -115,20 +116,7 @@ function lanAddress(interfaces = os.networkInterfaces()) {
 
 const MODULE_TONE = { waiting: 'todo', reviewing: 'todo', accepting: 'wait', done: 'done', failed: 'need' };
 
-// What a request waits for from the user, the same four the computer's page lists under 「待你处理」 (renderer collectAttention):
-// modules that need a look, modules to accept, all done but not yet put into the project, an outline to confirm.
-function needOf(item, planning = false) {
-  const w = item.work || null;
-  const attn = item.attention || {};
-  const o = item.outline || {};
-  if (w && w.applied && item.pr && item.pr.state === 'open') return { kind: 'merge', words: 'GitHub 上的改动等你合并' };
-  if (w && w.applied) return null;
-  if (attn.failed > 0) return { kind: 'failed', words: attn.failed + ' 个模块需要你看一下' };
-  if (attn.accepting > 0) return { kind: 'accepting', words: attn.accepting > 1 ? attn.accepting + ' 个模块等你验收' : '做好了，等你验收' };
-  if (w && w.finished) return { kind: 'finished', words: '全部做好了，在电脑上放进项目' };
-  if (!w && o.versions > 0 && !o.approved && !planning) return { kind: 'outline', words: '大纲写好了，等你确认开工' };
-  return null;
-}
+const needOf = (item, planning) => requestNeeds(item, planning)[0] || null;
 
 function requestView(item, { planning = false, at = 0 } = {}) {
   const work = item.work || null;
@@ -268,9 +256,9 @@ function assistantRoute(text, projects) {
   return { kind: 'summary', reply, links: links.slice(0, 12) };
 }
 
-async function projectViews(a) {
-  const projects = await a.listProjects();
-  const state = projects.some(p => !p.brief) ? await a.appState() : {};
+async function projectViews(a, projects, state) {
+  projects ??= await a.listProjects();
+  state ??= projects.some(p => !p.brief) ? await a.appState() : {};
   const live = Array.isArray(state.working) ? state.working : state.working ? [state.working] : [];
   const working = new Set(live.map(w => String(w.request))), planning = new Set((state.planningNow || []).map(String));
   return projects.map(p => {
@@ -405,13 +393,14 @@ class PhoneLink {
     const kept = this._loadState();
     this.seen = kept.seen;
     this.alerted = kept.alerted;
+    this.legacyAlerts = kept.legacyAlerts === true;
   }
 
   _loadState() {
     try {
       const v = JSON.parse(fs.readFileSync(this.stateFile, 'utf8'));
       const seen = v && v.seen && typeof v.seen === 'object' ? v.seen : {};
-      return { seen, alerted: Array.isArray(v.alerted) ? new Set(v.alerted.filter(k => typeof k === 'string')) : null };
+      return { seen, legacyAlerts: Array.isArray(v.alerted) && v.alertVersion !== 2, alerted: Array.isArray(v.alerted) ? new Set(v.alerted.filter(k => typeof k === 'string')) : null };
     } catch {
       return { seen: {}, alerted: null };
     }
@@ -423,7 +412,7 @@ class PhoneLink {
     try {
       fs.mkdirSync(this.dataDir, { recursive: true });
       const temp = this.stateFile + '.tmp';
-      fs.writeFileSync(temp, JSON.stringify({ seen: this.seen, alerted: this.alerted ? [...this.alerted] : null }), { mode: 0o600 });
+      fs.writeFileSync(temp, JSON.stringify({ seen: this.seen, alertVersion: this.legacyAlerts ? 1 : 2, alerted: this.alerted ? [...this.alerted] : null }), { mode: 0o600 });
       fs.renameSync(temp, this.stateFile);
     } catch { /* only the order and the notifications suffer */ }
   }
@@ -567,33 +556,25 @@ class PhoneLink {
     this.checking = (async () => {
       const a = this.actions;
       if (!a.listProjects) return [];
-      const s = await a.appState();
-      const planning = new Set((s.planningNow || []).map(String));
-      const now = new Set(), fresh = [];
-      for (const p of await a.listProjects()) {
-        if (a.muted && a.muted(p.folder)) continue;
-        const pid = projectId(p.folder);
-        const rooms = new Map((p.brief?.floors || []).flatMap(f => f.rooms.map(r => [r.id, r])));
-        for (const item of p.items || []) {
-          const room = rooms.get(String(item.id));
-          const need = room ? room.need : needOf(item, planning.has(String(item.id)));
-          if (!need) continue;
-          const count = need.kind === 'failed' ? item.attention.failed : need.kind === 'accepting' ? item.attention.accepting : need.round ?? 1;
-          const key = pid + ':' + item.id + ':' + need.kind + ':' + count;
-          now.add(key);
-          if (this.alerted && !this.alerted.has(key)) fresh.push({ pid, project: String(p.name || ''), id: String(item.id), text: String(item.text || ''), need });
-        }
+      const s = a.districtInputs ? a.districtInputs() : await a.appState();
+      const projects = await a.listProjects({allRooms:true});
+      const muted = new Set(projects.filter(p => a.muted?.(p.folder)).map(p => projectId(p.folder)));
+      const now = new Set(), fresh = [], previous = this.alerted;
+      const oldRooms = new Set();
+      if (this.legacyAlerts) for (const key of [...(previous || [])]) {
+        if (key.startsWith('patrol:')) previous.add('patrol:' + patrolId(key.slice(7)));
+        else if (/^[0-9a-f]{16}:/.test(key)) oldRooms.add(key.slice(0,key.lastIndexOf(':')));
       }
-      const globalItems = (s.patrol || []).filter(i => !i.folder || !a.muted?.(i.folder)).map(i => ({ key: 'patrol:' + i.key,
-        text: i.text, pid: i.folder ? projectId(i.folder) : null, id: i.request }));
-      if (s.budget?.reached) globalItems.push({ key: 'budget:' + s.budget.month, text: '本月花钱已到上限，请在电脑上查看预算' });
-      for (const p of s.budget?.pending || []) globalItems.push({ key: 'pay:' + p.id, text: '付费调用等你在电脑上确认 · 约 ¥' + p.amount });
-      for (const i of globalItems) {
-        now.add(i.key);
-        if (this.alerted && !this.alerted.has(i.key)) fresh.push({ ...i, project: '待你处理', need: { words: i.text } });
+      for (const it of districtView(projects, s).items) {
+        if (muted.has(it.project)) continue;
+        now.add(it.id);
+        if (previous && !previous.has(it.id) && !oldRooms.has([it.project,it.request,it.kind].join(':'))) fresh.push({
+          pid: it.project, project: it.projectName, id: it.request, text: it.text || it.label,
+          need: { words: it.label }, key: it.project && it.request ? undefined : it.id,
+        });
       }
       const first = this.alerted === null;   // the very first look only learns what already waits
-      this.alerted = now;
+      this.legacyAlerts = false; this.alerted = now;
       this._saveState();
       if (first || !fresh.length) return [];
       const short = t => (Array.from(t).length > 40 ? Array.from(t).slice(0, 39).join('') + '…' : t);
@@ -761,12 +742,17 @@ class PhoneLink {
           ...(gh ? { github: gh } : {}) };
       }
       case 'projects': {   // the folders by name and a short id only: the phone never sees a path
-        if (!a.listProjects) return [];
-        return (await projectViews(a)).map(({ id, name, current, brief, views, working }) => {
-          if (brief) return { id, name, current, total: brief.total, done: brief.done, waiting: brief.waiting, working: brief.working, brief };
+        const raw = await a.listProjects?.({allRooms:true}) || [];
+        const state = a.districtInputs ? a.districtInputs() : await a.appState();
+        const district = districtView(raw, state);
+        const counts = new Map();
+        for (const it of district.items) counts.set(it.project, (counts.get(it.project) || 0) + 1);
+        const list = (await projectViews(a, raw, state)).map(({ id, name, current, brief, views, working }) => {
+          if (brief) return { id, name, current, total: brief.total, done: brief.done, waiting: counts.get(id) || 0, working: brief.working, brief: { ...districtBrief(brief), waiting:counts.get(id) || 0 } };
           return { id, name, current, total: views.length, done: views.filter(v => v.stage === 'finished' || v.stage === 'applied').length,
-            waiting: views.filter(v => v.need).length, working };
+            waiting: counts.get(id) || 0, working };
         });
+        return b.district ? { projects: list, district } : list;
       }
       case 'requests': {
         const folder = await folderOf();

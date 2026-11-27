@@ -16,7 +16,7 @@ function locate(root, parts) {
   }
   return dir;
 }
-function write(root, parts, content, { managed = false, onlyMissing = false } = {}) {
+function write(root, parts, content, { managed = false, onlyMissing = false, expected } = {}) {
   const file = locate(root, parts);
   if (onlyMissing && fs.existsSync(file)) return;
   if (managed) content = merged(file, String(content).replace(/<!--\s*super-agent:(?:start|end)/gi, 'super-agent'));
@@ -24,6 +24,7 @@ function write(root, parts, content, { managed = false, onlyMissing = false } = 
   const tmp = file + '.' + randomUUID() + '.tmp';
   fs.writeFileSync(tmp, content, { flag: 'wx', mode: 0o600 });
   try {
+    if (expected && !fs.readFileSync(locate(root,parts)).equals(expected)) throw new Error('笔记刚有改动，保留最新版');
     fs.renameSync(tmp, file);
   } finally {
     if (fs.existsSync(tmp)) fs.unlinkSync(tmp);

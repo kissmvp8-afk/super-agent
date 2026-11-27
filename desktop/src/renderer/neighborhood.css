@@ -1,3 +1,32 @@
+
+.city-stage,.city-mini-stage { position:relative; }
+.city-mini-stage { padding:4px 10px; }
+.city-mini-stage .city-mini { display:block; cursor:pointer; }
+.city-mini-stage .city-preview { min-height:32px; padding:0; }
+.city-street { position:absolute; inset:0; pointer-events:none; }
+.city-mini-stage .city-street { inset:4px 10px auto; height:118px; }
+.city-street .city-sprite { position:absolute; transform:translate(-50%,-85%); display:grid; place-items:center; padding:0; border:0; border-radius:5px; width:34px; height:34px; min-height:0; background:transparent; cursor:pointer; pointer-events:auto; }
+.city-sprite svg { stroke:none; width:80%; height:80%; filter:drop-shadow(0 1px 0 rgb(47 37 27 / 23%)); }
+.city-street .city-cleaner { width:40px; }
+.city-street .city-board { width:42px; height:36px; }
+.city-street .city-flag { width:32px; height:32px; }
+.city-sprite:focus-visible { outline:2px solid var(--accent); }
+.city-flag span { position:absolute; left:29%; right:17%; top:24%; font:bold 10px/1.1 system-ui; color:#fff7dd; }
+.city-mini-stage .city-sprite { width:22px; height:22px; }
+.city-mini-stage .city-cleaner,.city-mini-stage .city-board { width:26px; }
+.city-mini-stage .city-flag span { font-size:8px; }
+.city-card { margin:4px 0 14px; padding:12px 14px; border:1px solid var(--line); border-radius:13px; background:var(--soft,var(--panel)); }
+.city-card-head { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.city-card h3,.city-card h4 { margin:0; font-weight:550; }
+.city-card h4 { font-size:14px; margin:8px 0 2px; }
+.city-card p { margin:5px 0; font-size:14px; }
+.city-card-close,.city-entry small,.city-note-name { color:var(--muted); font-size:12px; }
+.city-entry { display:grid; gap:3px; padding:8px 0; text-align:start; width:100%; font:inherit; color:inherit; white-space:normal; overflow-wrap:anywhere; }
+.city-card .city-entry { border-radius:0; border-top:1px solid var(--line); }
+.city-note-name { display:block; overflow-wrap:anywhere; }
+.city-group:focus { outline:1px solid var(--accent); outline-offset:3px; border-radius:3px; }
+@media (max-width:600px) { .city-mini-stage .city-street { height:112px; } }
+
 /* The little neighborhood uses the paper, clay and type of its host. */
 .city-host { width: min(100%, 390px); margin-inline: auto; }
 .city-preview { display: grid; justify-items: center; width: 100%; min-height: 44px; padding: 4px 10px; border: 0; background: transparent; color: var(--muted); cursor: pointer; border-radius: 16px;

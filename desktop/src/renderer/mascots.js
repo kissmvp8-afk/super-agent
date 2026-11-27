@@ -429,5 +429,27 @@
     return pic;
   }
 
-  window.Mascots = Object.freeze({ picture });
+  // Stationary street sprites use the same pixel grid as the office team.
+  const streetArt = {
+    guard: ['...KKKK....','..BBBBBK...','.BBBBYBBK..','..KKKKKKKK.','...SSSSK...','...SKSSK...','....SSS....','..BBBBBB...','.BBBYWBBS..','.SBBBBBBS..','..KKYYKK...','...BB.BB...','...KK.KK...','..KKK.KKK..'],
+    cleaner: ['...GGGG..........','..GGGYGG.........','..KKKKKK.........','...SSSSK.........','...SKSSK.........','....SSS..........','..GGGWG..........','.SGGGWGS.KK......','..GWWWWG..K......','..WWWWWW..GYYYYG.','...BB.BB..GWWWWG.','...BB.BB..GGGGGG.','..KKK.KKK..K..K..','...........K..K..'],
+    board: ['..KKKKKKKKKKKK..','.BBBBBBBBBBBBBB.','KKKKKKKKKKKKKKKK','.BYYYYYYYYYYYYB.','.BYWWWWWYWWWWYB.','.BYWKKWWYWWKWYB.','.BYWWWWWYWKKWYB.','.BYYWWWYYWWWWYB.','.BYYYYYYYYYYYYB.','.KKKKKKKKKKKKKK.','...BK......BK...','...BK......BK...','...KK......KK...'],
+    flag: ['.KK............','.KRRRRRRRRRRRR.','.KRRRRRRRRRRR..','.KRRRRRRRRRR...','.KRRRRRRRRRRR..','.KRRRRRRRRRRRR.','.KK............','.KK............','.KK............','.KK............','KKKK...........'],
+  };
+  const streetColors = { K:'#403c37', B:'#53637a', G:'#688775', Y:'#d3ad72', W:'#f6ecd9', S:'#d7ae89', R:'#a45b42' };
+  function street(kind) {
+    const rows = streetArt[kind], svg = document.createElementNS(SVG, 'svg');
+    svg.setAttribute('viewBox', '0 0 ' + Math.max(...rows.map(row => row.length)) + ' ' + rows.length);
+    svg.setAttribute('aria-hidden', 'true'); svg.setAttribute('shape-rendering', 'crispEdges');
+    const paths = {};
+    rows.forEach((row,y) => [...row].forEach((ink,x) => {
+      if (ink !== '.') (paths[ink] ??= []).push('M' + x + ' ' + y + 'h1v1h-1z');
+    }));
+    for (const [ink, cells] of Object.entries(paths)) {
+      const shape = document.createElementNS(SVG,'path');
+      shape.style.fill = streetColors[ink]; shape.setAttribute('d', cells.join('')); svg.append(shape);
+    }
+    return svg;
+  }
+  window.Mascots = Object.freeze({ picture, street });
 })();

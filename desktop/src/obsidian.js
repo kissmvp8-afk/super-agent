@@ -360,7 +360,7 @@ function readLessons(root, project) {
     if (fs.statSync(file).size > 256 * 1024) continue;
     const note = fs.readFileSync(file, 'utf8'), a = note.indexOf(START), b = note.indexOf(END, a + START.length);
     const match = a >= 0 && b > a && note.slice(a + START.length, b).trim().match(/^已验证的经验：(.+)$/u);
-    if (match) lessons.push({ text: require('./share').lessonText(match[1]), id: f.name.slice(0, -3) });
+    if (match && !match[1].includes('〔已过时：')) lessons.push({ text: require('./share').lessonText(match[1]), id: f.name.slice(0, -3) });
   }
   return lessons;
 }

@@ -1,0 +1,124 @@
+'use strict';
+
+// This read-only projection is the district's only list. Its IDs contain no filesystem paths.
+const { createHash } = require('node:crypto');
+const hash = (value) => createHash('sha256').update(value).digest('hex');
+const projectId = (folder) => hash('project\u0000' + String(folder)).slice(0, 16);
+const patrolId = (key) => hash(key).slice(0, 24);
+
+function requestNeeds(item, planning = false) {
+  const work = item.work,
+    attention = item.attention || {};
+  if (work?.applied) return item.pr?.state === 'open' ? [{ kind: 'merge', words: 'GitHub 上的改动等你合并' }] : [];
+  if (item.waitingModules?.length)
+    return item.waitingModules.map((m) => ({
+      kind: m.state,
+      module: m.index,
+      words: m.state === 'failed' ? '请查看「' + m.name + '」的失败原因' : '请验收「' + m.name + '」',
+    }));
+  const needs = [];
+  if (attention.failed) needs.push({ kind: 'failed', words: attention.failed + ' 个模块需要你看一下' });
+  if (attention.accepting)
+    needs.push({
+      kind: 'accepting',
+      words: attention.accepting > 1 ? attention.accepting + ' 个模块等你验收' : '做好了，等你验收',
+    });
+  if (needs.length) return needs;
+  if (work?.finished) return [{ kind: 'finished', words: '全部做好了，在电脑上放进项目' }];
+  if (!work && item.outline?.versions > 0 && !item.outline.approved && !planning)
+    return [{ kind: 'outline', words: '大纲写好了，等你确认开工' }];
+  return [];
+}
+
+function districtView(projects, state) {
+  const items = [],
+    places = new Map(),
+    planning = new Set(state.planningNow || []);
+  function add(id, kind, label, place = {}, extra = {}) {
+    items.push({
+      id,
+      kind,
+      label,
+      project: null,
+      projectName: '小区',
+      floor: null,
+      floorName: '',
+      request: null,
+      mobile: false,
+      ...place,
+      ...extra,
+    });
+  }
+  for (const p of projects) {
+    const project = projectId(p.folder),
+      place = { project, projectName: p.name };
+    places.set(p.folder, { place, rooms: new Map() });
+    const rooms = places.get(p.folder).rooms,
+      raw = new Map((p.items || []).map((r) => [r.id, r]));
+    function roomNeeds(room, floor, needs) {
+      const at = { ...place, ...floor, request: room.id };
+      rooms.set(room.id, at);
+      for (const need of needs)
+        add([project, room.id, need.kind, need.module ?? need.round ?? ''].join(':'), need.kind, need.words, at, {
+          text: String(room.text || '').slice(0, 180),
+          module: need.module ?? null,
+          mobile: ['choose', 'paid', 'accepting', 'failed', 'outline', 'merge'].includes(need.kind),
+        });
+    }
+    for (const f of p.brief?.floors || []) {
+      const floor = { floor: f.id, floorName: f.level + ' 楼 · ' + f.name };
+      for (const r of f.rooms) {
+        const item = raw.get(r.id);
+        const needs =
+          f.template === 'build' && item ? requestNeeds(item, planning.has(item.id)) : r.need ? [r.need] : [];
+        roomNeeds(r, floor, needs);
+        raw.delete(r.id);
+      }
+      for (const t of f.reopenTickets || [])
+        add(
+          project + ':' + t.id,
+          'reopen',
+          '请确认是否重开这一层补充需求',
+          { ...place, ...floor },
+          { text: t.note, ticket: t.id },
+        );
+    }
+    for (const r of raw.values()) roomNeeds(r, {}, requestNeeds(r, planning.has(r.id)));
+  }
+  const spending = state.budget;
+  if (spending?.error || spending?.reached)
+    add('budget:' + (spending.month || ''), 'budget', spending.error || '本月花钱已到上限，请查看预算');
+  for (const p of spending?.pending || [])
+    add('pay:' + p.id, 'budget', '请确认这次付费调用，最多约 ¥' + p.amount, {}, { text: p.label, payment: p.id });
+  for (const issue of state.patrol || []) {
+    const p = places.get(issue.folder);
+    const [patrol, provider] = issue.key.split(':');
+    const action =
+      { step: '，请查看进展', train: '，请查看训练机', disk: '，请查看项目所在磁盘', quota: '，请查看额度' }[
+        patrol
+      ] || '';
+    add('patrol:' + patrolId(issue.key), 'patrol', issue.text + action, p?.rooms.get(issue.request) || p?.place, {
+      request: issue.request || null,
+      patrol,
+      module: issue.module ?? null,
+      ...(patrol === 'quota' ? { provider } : {}),
+    });
+  }
+  for (const failure of state.cleaner?.pending || []) {
+    const p = places.get(failure.folder);
+    add('audit:' + failure.id, 'audit', '请查看清洁工保留原文的原因', p?.place, {
+      text: [failure.name, failure.reason].filter(Boolean).join(' · '),
+      audit: failure.id,
+    });
+  }
+  const rank = (k) =>
+    ['budget', 'patrol', 'audit', 'failed', 'stuck'].includes(k) ? 0 : ['finished', 'merge'].includes(k) ? 2 : 1;
+  items.sort((a, b) => rank(a.kind) - rank(b.kind));
+  return {
+    items,
+    patrolAt: state.patrolAt || null,
+    cleaning: state.cleaner?.last || null,
+    cleaningStatus: state.cleaner?.status || '',
+  };
+}
+module.exports = { districtView, requestNeeds, projectId, patrolId };
