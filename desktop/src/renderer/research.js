@@ -135,20 +135,22 @@
         toggle.append(enable, document.createTextNode('固定 10 对初态、D/S 两种模式、每条 600 步'));
         opts.append(toggle);
         const values = (draft.brakingValues ||= {});
-        for (const [key, name] of Object.entries({
-          checkpoints: '检查点（多个用逗号分开）',
-          trainingSeed: '训练种子',
-          evaluationSeed: '评测种子',
-          stop: '两个停车窗口（起步号-末步号，用逗号分开）',
-          track: '跟踪窗口（起步号-末步号=目标速度 m/s）',
-        })) {
+        for (const [key, name, hint] of [
+          ['checkpoints', '检查点（多个用逗号分开）', '例如：model_1000.pt, model_2000.pt'],
+          ['trainingSeed', '训练种子', '例如：42'],
+          ['evaluationSeed', '评测种子', '例如：0'],
+          ['stop', '两个停车窗口（起步号-末步号，用逗号分开）', '例如：0-150, 300-450'],
+          ['track', '跟踪窗口（起步号-末步号=目标速度 m/s）', '例如：150-300=1.0'],
+        ]) {
           const l = el('label', 'rs-field'),
             i = el('input');
           i.value = values[key] || '';
+          i.placeholder = hint;
           i.oninput = () => (values[key] = i.value);
-          l.append(document.createTextNode(name), i);
+          l.append(el('span', '', name), i);
           opts.append(l);
         }
+        const envRow = el('div', 'rs-row');
         for (const [key, label, choices] of [
           [
             'platform',
@@ -167,15 +169,16 @@
             ],
           ],
         ]) {
-          const l = el('label'),
+          const l = el('label', 'rs-field'),
             menu = el('select');
           menu.add(new Option('原协议未注明', ''));
           for (const [value, name] of choices) menu.add(new Option(name, value));
           menu.value = values[key] || '';
           menu.onchange = () => (values[key] = menu.value);
-          l.append(document.createTextNode(label), menu);
-          opts.append(l);
+          l.append(el('span', '', label), menu);
+          envRow.append(l);
         }
+        opts.append(envRow);
         opts.append(
           el('p', 'note', '每个检查点须存活 20/20、任务通过 20/20。最差窗口 P ≤ 0.04 m/s、W ≤ 0.08 rad/s、MAE ≤ 0.08 m/s。')
         );
@@ -190,26 +193,26 @@
         card.append(opts);
       }
       if (v.resume) {
-        const choice = el('label'),
+        const choice = el('label', 'rs-check'),
           check = el('input');
         check.type = 'checkbox';
         check.checked = draft.reproduce === true;
         check.onchange = () => (draft.reproduce = check.checked);
-        choice.append(check, document.createTextNode('这一次我要复现已有实验，使用我填写的训练命令'));
+        choice.append(check, document.createTextNode(' 这一次我要复现已有实验，使用我填写的训练命令'));
         card.append(choice);
-        const paths = el('details');
+        const paths = el('details', 'rs-cmds');
         paths.append(el('summary', '', '训练机上的文件位置不同'));
         draft.remoteResume ||= {};
         for (const [key, name] of [
           ['checkpoint', '训练机上的权重'],
           ['config', '训练机上的配置'],
         ]) {
-          const l = el('label'),
+          const l = el('label', 'rs-field'),
             i = el('input');
           i.value = draft.remoteResume[key] || '';
           i.placeholder = v.resume[key] || '';
           i.oninput = () => (draft.remoteResume[key] = i.value);
-          l.append(document.createTextNode(name), i);
+          l.append(el('span', '', name), i);
           paths.append(l);
         }
         card.append(paths);

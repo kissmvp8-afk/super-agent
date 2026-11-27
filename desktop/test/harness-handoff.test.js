@@ -161,3 +161,31 @@ test('the reviewer must be independent and the next floor receives the reviewed 
   assert.equal(handoff.chosen, '调奖励');
   assert.deepEqual(handoff.sources, sources);
 });
+
+test('floors:topic confirm preserves user-edited per-floor tasks and falls back when blank', async t => {
+  const root = temp(t), folder = path.join(root, 'topic-edit');
+  fs.mkdirSync(folder);
+  const handlers = {}, submitted = [];
+  const backend = { async request(method, args) {
+    if (method === 'request.list') return submitted;
+    if (method !== 'request.submit_suggestions') assert.fail(method);
+    const created = args.suggestions.map((s, i) => ({ id: 'req-' + (submitted.length + i + 1), text: s.text }));
+    submitted.push(...created);
+    return created;
+  } };
+  register({
+    handle: (id, fn) => { handlers[id] = fn; }, dataDir: root, projectInfo: () => ({ folder }), backend: () => backend,
+    settings: { notesVault: () => null, roles: {} }, runAI: () => assert.fail('unexpected AI call'),
+    secretOf: () => null, agents: () => [], critic: () => null, send() {}, notify() {}, planRequest() {},
+  });
+  const preview = await handlers['floors:topic']('preview', { goal: '缩短 tita 刹车距离并写论文' });
+  assert.equal(preview.tasks.length, 3);
+  const edited = preview.tasks.map((task, idx) => idx === 0
+    ? { ...task, text: '先重点调研 2024 年以后的轮足机器人制动文献' }
+    : idx === 1 ? { ...task, text: '   ' } : task);
+  await handlers['floors:topic']('confirm', { ...preview, tasks: edited });
+  assert.equal(submitted[0].text, '先重点调研 2024 年以后的轮足机器人制动文献');
+  assert.equal(submitted[1].text, preview.tasks[1].text);
+  assert.equal(submitted[2].text, preview.tasks[2].text);
+});
+
