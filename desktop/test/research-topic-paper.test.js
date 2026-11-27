@@ -14,6 +14,35 @@ function temp(t) {
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
+test('concurrent delivery starts each direction once and resumes only the unfinished room after a failed startup', async t => {
+  const folder = temp(t);
+  const floors = new FloorStore(path.join(folder, 'floors.json'));
+  const [id] = floors.add(folder, [{ template: 'research' }]);
+  const floor = floors.floor(folder, id);
+  Object.assign(floor, { state: 'active', seed: 'a', requests: ['a', 'b'],
+    roomMeta: { a: { goal: '温度' }, b: { goal: 'Actor' } } });
+  floors.save();
+  const wait = Promise.withResolvers(), starts = [];
+  let fail = true;
+  const topic = topicManager({ floors, notify() {}, startFloor: async (_, level, room) => {
+    starts.push(room.id);
+    if (room.id === 'a') await wait.promise;
+    else if (fail) throw Error('测试中断');
+  } });
+  const first = topic.advance(folder), second = topic.advance(folder);
+  const deliveries = Promise.allSettled([first, second]);
+  await new Promise(resolve => setImmediate(resolve));
+  wait.resolve();
+  const outcomes = await deliveries;
+  assert.deepEqual(starts, ['a', 'b']);
+  assert.ok(outcomes.every(r => r.status === 'rejected'));
+  assert.deepEqual(floors.floor(folder, id).startedRooms, ['a']);
+  fail = false;
+  await topic.advance(folder);
+  assert.deepEqual(starts, ['a', 'b', 'b']);
+  assert.equal(floor.dispatched, true);
+});
+
 test('one confirmation is replayable after a backend interruption; an inserted floor controls the next handoff', async (t) => {
   const folder = temp(t),
     file = path.join(folder, 'floors.json'),

@@ -16,6 +16,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { FloorStore, FloorError, TEMPLATES } = require('./floors');
+const { SingleFlight } = require('./single-flight');
 const { Research, ResearchError } = require('./research');
 const { Machines, MachineStore, MachineError } = require('./machine');
 const { Workspace } = require('./workspace');
@@ -665,10 +666,9 @@ function register({ handle, dataDir, grades, credentials, pickFolder, openBrowse
     send('floors:changed', { folder: p.folder });
   }));
   // Downstairs Escalation (跨层电梯补单): enforce paid-machine red line automatically on research floors.
-  const making = new Map();
+  const making = new SingleFlight();
   function materialize(folder, floor, ticket) {
-    if (making.has(ticket.id)) return making.get(ticket.id);
-    const action = (async () => {
+    return making.run(ticket.id, async () => {
       const [item] = await backend().request('request.submit_suggestions', {
         folder, message_id: 'floor:' + ticket.id, suggestions: [{ index: 0, text: ticket.note }],
       });
@@ -685,9 +685,7 @@ function register({ handle, dataDir, grades, credentials, pickFolder, openBrowse
       if (target.template === 'build') planRequest(folder, item.id);
       send('floors:changed', { folder, request: item.id });
       return item.id;
-    })().finally(() => making.delete(ticket.id));
-    making.set(ticket.id, action);
-    return action;
+    });
   }
   async function reopen(folder, floor, opts = {}, originPivot = null) {
     const target = floors.floor(folder, id(floor));

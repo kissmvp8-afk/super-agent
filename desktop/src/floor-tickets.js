@@ -3,6 +3,7 @@ const { safeInventoryPath } = require('./project-assets');
 const { randomUUID } = require('node:crypto');
 const { words } = require('./research-rooms');
 const { conflict } = require('./research-offices');
+const { SingleFlight } = require('./single-flight');
 const KINDS = ['experiment', 'literature', 'data', 'check'];
 const active = (t) => ['asked', 'accepted', 'running'].includes(t.status);
 function publicTicket(t) {
@@ -48,7 +49,7 @@ function sharedData(f, request, research) {
 class FloorTickets {
   constructor(deps) {
     Object.assign(this, deps);
-    this.pending = new Map();
+    this.pending = new SingleFlight();
   }
   all(folder) {
     return this.floors.data.projects[folder]?.tickets || [];
@@ -261,17 +262,15 @@ class FloorTickets {
     return { ok: true };
   }
   execute(folder, t) {
-    if (this.pending.has(t.id)) return this.pending.get(t.id);
-    const done = Promise.resolve()
-      .then(async () => {
+    return this.pending.run(t.id, async () => {
+      try {
         if (!t.order?.steps.length) throw Error('没有经拍板方确认的步骤');
         t.runner = this.offices.job('runner');
         t.status = 'running';
         this.change(folder);
         const result = await this.dispatch(folder, t);
         if (result) this.delivered(folder, t.id, result);
-      })
-      .catch((e) => {
+      } catch (e) {
         t.decision = words(e.message);
         if (!t.chosen && !e.aborted && !/取消|拒绝/.test(t.decision) && /预算|超支|批准|付费|租机/.test(t.decision)) {
           t.status = 'asked';
@@ -282,10 +281,8 @@ class FloorTickets {
           this.receipt(folder, this.floors.floor(folder, t.from), t);
         }
         this.change(folder);
-      })
-      .finally(() => this.pending.delete(t.id));
-    this.pending.set(t.id, done);
-    return done;
+      }
+    });
   }
   delivered(folder, id, result) {
     const t = this.all(folder).find((t) => t.id === id || (!t.inRoom && t.work === id));

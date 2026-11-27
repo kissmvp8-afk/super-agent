@@ -2,6 +2,7 @@
 const { assetPath, safeInventoryPath } = require('./project-assets');
 const { writeStateJson } = require('./state-json');
 const { FloorRuns } = require('./floor-runs');
+const { SingleFlight } = require('./single-flight');
 // A research floor (docs/desktop-floors-research.md "研究层"): one experiment roadmap (a goal, a few numeric thresholds, a training
 // machine) and the rounds of experiments under it. The steps come from templates/research.json; this file is the engine that walks
 // them. nextAction(state) is a pure function: from a floor's state it says what happens next; Research.advance() does it, saves,
@@ -269,6 +270,7 @@ class Research extends FloorRuns {
     super();
     Object.assign(this, { dir, runAI, who, relay, workspaceFor, discard, machines, machineStore, budget, manager, onEvent, notes, finished, remind, template, now, pollMs });
     this.loop = template.loop || {};
+    this.deliveries = new SingleFlight();
   }
 
   file(request) {
@@ -1059,11 +1061,7 @@ class Research extends FloorRuns {
 
   // The receipt can arrive after a crash, or after a quick handoff. The lower-floor request uses the pivot id as its stable key.
   recoverPivot(request) {
-    this.deliveries ??= new Map();
-    if (this.deliveries.has(request)) return this.deliveries.get(request);
-    const done = this._deliverPivot(request).finally(() => this.deliveries.delete(request));
-    this.deliveries.set(request, done);
-    return done;
+    return this.deliveries.run(request, () => this._deliverPivot(request));
   }
 
   async _deliverPivot(request) {

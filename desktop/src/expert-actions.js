@@ -1,5 +1,6 @@
 'use strict';
 const { readOfficial } = require('./public-document');
+const { SingleFlight } = require('./single-flight');
 const { ExpertLibrary } = require('./expert-public');
 const tastes = require('./expert-tastes');
 const { hash } = require('./experts');
@@ -11,7 +12,7 @@ function extract(output, tag) {
 }
 function expertActions({ experts, services, runAI, who, secretOf, notify }) {
   const publicLibrary = new ExpertLibrary(experts, services),
-    suggestions = new Map();
+    suggestions = new SingleFlight();
   async function draft(folder, request, candidate) {
     if (
       typeof candidate?.name !== 'string' ||
@@ -45,11 +46,7 @@ function expertActions({ experts, services, runAI, who, secretOf, notify }) {
     notify(folder, '专家草稿等你决定', v.name);
   }
   function suggest(folder, req, candidate) {
-    const key = candidate?.url;
-    if (suggestions.has(key)) return suggestions.get(key);
-    const p = draft(folder, req, candidate).finally(() => suggestions.delete(key));
-    suggestions.set(key, p);
-    return p;
+    return suggestions.run(candidate?.url, () => draft(folder, req, candidate));
   }
   async function action(folder, what, input) {
     if (what === 'dismiss' || what === 'restore') experts.dismiss(folder, input.id, what === 'restore');
