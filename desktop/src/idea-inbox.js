@@ -172,7 +172,7 @@ class IdeaInbox {
     let root = this.s.vault(c.scope);
     if (!root && choose) root = await this.s.chooseVault?.();
     const experts = this.s.experts;
-    c.sync = '已存在这台电脑。连接自己的 Obsidian 笔记库后可同步。';
+    c.sync = '已存在这台电脑。选一个笔记文件夹后会写成 Markdown 笔记（不需要装 Obsidian）。';
     if (root && fs.existsSync(root)) {
       try {
         if (!c.vault || c.vault === fs.realpathSync(root)) {

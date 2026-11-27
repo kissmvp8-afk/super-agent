@@ -248,12 +248,6 @@
       <ul id="helper-list" class="helper-list"></ul>
     </section>
 
-    <section id="roles-step" class="step" hidden>
-      <h3>③ 谁来做规划</h3>
-      <p class="muted">做规划的 AI 会把每个模块分给你已连接的 AI 和合适的模型，写在大纲里，你在大纲里可以改。标了“推荐”的是我们根据近期公开排名给的建议。</p>
-      <ul id="role-list" class="role-list"></ul>
-    </section>
-
     <section id="cost-step" class="step" hidden aria-label="花钱">
       <h3>派活</h3>
       <div id="dispatch-dial" class="dial" role="radiogroup" aria-label="派活旋钮"></div>
@@ -267,10 +261,16 @@
       <p id="budget-total" role="status"></p>
       <div id="budget-pending"></div>
       <div id="weekly-bill" class="bill" role="status"></div>
+      <details id="roles-step" class="plan-defaults" hidden>
+        <summary>规划由谁做（一般不用改）</summary>
+        <p class="muted">按项目类型自动选：软件开发由 Claude 规划，研究课题由 GPT（astra）拍板。哪家没连上或没额度，就自动换成已连上里最合适的。这里只改默认。</p>
+        <ul id="role-list" class="role-list"></ul>
+      </details>
       <label for="cleaner-frequency">电脑空闲时整理 Obsidian 笔记
         <select id="cleaner-frequency"><option value="weekly">每周一次</option><option value="daily">每天一次</option><option value="monthly">每 30 天一次</option><option value="off">关闭</option></select>
       </label>
       <div id="cleaner-audits"></div>
+      <p class="muted">笔记都是普通的 Markdown 文件，没装 Obsidian 也照样存、照样用；装了可以用它打开同一个文件夹，看起来更顺手。</p>
       <section id="professional-settings" hidden aria-label="专业模式设置">
         <label><input type="checkbox" id="professional-enabled"> 专业模式</label>
         <p class="muted">在这个项目里自己定架构和接口，查看每个模块的测试和代码改动。</p>
