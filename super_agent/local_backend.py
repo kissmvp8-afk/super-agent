@@ -207,8 +207,16 @@ def _outline(channel, method, params):
                 offered = _offered(params, latest['outline'] if latest else None)
                 outline = local_planner.check_against(local_planner.parse_outline(
                     output, offered, outline_rules(params.get('rules') or []), professional_mode=pro,
-                    previous={**(latest or {}).get('outline', {}).get('professional', {}), **supplied}),
+                    previous={**(latest or {}).get('outline', {}).get('professional', {}), **supplied}, prospective=True),
                                                       agents, candidates)
+                for module, score in zip(outline['modules'], params.get('scores', [])):
+                    module['score_kind'] = score.get('kind')
+                    for role in ('write', 'review'):
+                        if role in score and not (module.get('roles') or {}).get(role):
+                            module['dispatch'][role] = score[role]
+                from .local_score import preserve_labels
+                preserve_labels(outline, (latest or {}).get('outline'))
+                outline = local_planner.check_against(outline, agents, candidates)
                 return ledger.add_version(request['id'], local_planner.check_handoff(request['text'], outline), author='ai', provider=provider,
                                           expected=params.get('version') if pro else None)
             if kind == 'refine':   # applied to the latest version (another area may have been refined meanwhile)
@@ -226,7 +234,11 @@ def _outline(channel, method, params):
             raise OutlineError('不支持的操作')
         if method == 'outline.edit':
             outline = params.get('outline')
-            previous = (ledger.version(request['id']) or {}).get('outline', {}).get('professional')
+            latest = (ledger.version(request['id']) or {}).get('outline', {})
+            if isinstance(outline, dict) and isinstance(outline.get('modules'), list) and all(isinstance(m, dict) for m in outline['modules']):
+                from .local_score import preserve_labels
+                preserve_labels(outline, latest)
+            previous = latest.get('professional')
             if isinstance(outline, dict) and previous and not params.get('leave_professional'):
                 edited = professional.sections(outline.get('professional', previous), OutlineError)
                 for key, row in edited.items():
@@ -246,7 +258,7 @@ def _outline(channel, method, params):
             outline = {
                 'goal': goal,
                 'modules': [{
-                    'name': '快速改动',
+                    'name': '快速改动', 'difficulty': 'normal', 'score_kind': params.get('score_kind', 'logic'),
                     'folder': None,
                     'what': text[:480],
                     'criteria': [
@@ -300,12 +312,13 @@ def _work(channel, method, params):
         if method == 'work.stop':
             return work.stop(rid, reason=params.get('reason', 'stopped'))
         if method == 'work.next':
-            return work.next(rid, request['text'], skip=params.get('skip', []), helpers=params.get('helpers', []))
+            return work.next(rid, request['text'], skip=params.get('skip', []), helpers=params.get('helpers', []), helper_orders=params.get('helper_orders'))
         if method == 'work.merged':
             return work.merged(rid, _int(params.get('module')), commit=params.get('commit'), conflict=params.get('conflict'),
                                files=params.get('files'))
         if method == 'work.finish':
             return work.finish(rid, _int(params.get('step')), params.get('outcome'), output=params.get('output'),
+                               executed=params.get('executed') is True,
                                commit=params.get('commit'), files=params.get('files'), message=params.get('message'),
                                gate_problems=params.get('gate_problems'), gate_evidence=params.get('gate_evidence'),
                                exports=params.get('exports'))

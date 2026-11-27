@@ -1,0 +1,26 @@
+import unittest
+
+from super_agent.local_score import performance
+
+
+class ScoreLedgerTest(unittest.TestCase):
+    def test_first_technical_verdict_separate_from_human(self):
+        def step(n, kind, outcome, provider, extra=False):
+            return dict(step_no=n, kind=kind, outcome=outcome, provider=provider, model=None,
+                        finished_at=n, extra=extra, executed=True)
+        steps = [step(1, 'write', 'changes', 'author'), step(2, 'write', 'ok', 'author')]
+        steps.extend(step(i, 'review', 'recheck', 'checker') for i in range(3, 40))
+        steps += [step(40, 'review', 'ok', 'checker'), step(41, 'review', 'ok', 'extra', True)]
+        waiting = dict(state='accepting', updated_at=43)
+        accepted = {0: dict(result='pass', decided_by='user', check_kind='person', decided_at=44)}
+        self.assertEqual(performance(steps, {}, waiting)[0]['first'], 'failure')
+        self.assertEqual(performance(steps, {}, waiting)[0]['accepted'], 'pending')
+        self.assertEqual(performance(steps, accepted, dict(state='done', updated_at=44))[0]['accepted'], 'success')
+        self.assertEqual(performance([], {}, waiting), [])
+        self.assertEqual(performance([{**step(1, 'write', 'stopped', 'author'), 'executed': False}], {}, waiting), [])
+        recovered = [step(1, 'write', 'failed', 'author'), step(2, 'write', 'ok', 'author'),
+                     step(3, 'review', 'recheck', 'checker'), step(4, 'review', 'ok', 'checker')]
+        self.assertEqual(performance(recovered, {}, waiting)[0]['first'], 'success')
+        self.assertEqual(performance(recovered[:1], {}, dict(state='failed', updated_at=5))[0]['first'], 'unknown')
+        recovered[1]['provider'] = 'rescuer'
+        self.assertEqual(performance(recovered, {}, waiting)[0]['first'], 'unknown')

@@ -60,6 +60,7 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   renameFloor: (id, patch) => ipcRenderer.invoke('floors:rename', String(id), { name: patch && patch.name !== undefined ? String(patch.name) : undefined,
     goal: patch && patch.goal !== undefined ? String(patch.goal) : undefined }),
   moveToFloor: (request, floor) => ipcRenderer.invoke('floors:move', String(request), String(floor)),
+  takeover: (action,input={}) => ipcRenderer.invoke('floors:takeover',String(action),JSON.parse(JSON.stringify(input))),
   floorRoom: id => ipcRenderer.invoke('floors:room', id ? String(id) : null),
   dismissFloorRelay: id => ipcRenderer.invoke('floors:dismiss-relay', String(id)),
   reopenFloor: (targetFloor, opts) => ipcRenderer.invoke('floors:reopen', String(targetFloor), opts && typeof opts === 'object' ? {

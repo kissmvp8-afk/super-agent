@@ -30,11 +30,11 @@ class Worker {
   // native question when the approval ran out, which starts a new approval itself (true) or not (false); held(): the providers held back
   // now (a Set or array of ids); helpers(): [{provider, model}] the AIs that may take over a module the checks keep failing (出错先自救).
   constructor({ call, run, workRoot, secretOf, reuse = async () => [], onEvent = () => {}, askAgain = async () => false,
-    held = () => [], helpers = () => [], preflight = null, stageRefs = null, syncIncludes = null,
+    held = () => [], helpers = () => [], helperOrders = null, preflight = null, stageRefs = null, syncIncludes = null,
     placeReviewPreview = null, gotchasFor = null, briefFor = null, layeredContextFor = null,
     maxParallelFor = null, floorManager = null, onModuleVerified = null, workspaceOptions = {}, retryDelayMs = 1500 }) {
     Object.assign(this, {
-      call, run, workRoot, secretOf, reuse, onEvent, askAgain, held, helpers,
+      call, run, workRoot, secretOf, reuse, onEvent, askAgain, held, helpers, helperOrders,
       preflight, stageRefs, syncIncludes, placeReviewPreview,
       gotchasFor, briefFor, layeredContextFor, maxParallelFor, floorManager, onModuleVerified, workspaceOptions, retryDelayMs,
     });
@@ -163,7 +163,9 @@ class Worker {
         else await this.idle();   // another request of this project holds the slots; woken when any step ends
         continue;
       }
-      const step = await this.call('work.next', { folder, request, skip: this.skipped(), helpers: this.helpers() || [] });
+      const helpers=this.helpers() || [];
+      const step = await this.call('work.next', { folder, request, skip:this.skipped(), helpers,
+        ...(this.helperOrders ? {helper_orders:this.helperOrders(helpers)} : {}) });
       this.onEvent('changed', { request, running: true, stopping: active.stopping });
       if (step.action === 'merge') {
         await this.merge(ws, active, step);
@@ -212,12 +214,12 @@ class Worker {
 
   async perform(ws, active, step) {
     const { request, folder } = active;
-    let snapshot = null;
+    let snapshot = null, executed = false;
     const manager = this.floorManager?.();
     const report = async (outcome, extra = {}) => {
       const mail = manager && extra.output ? splitReport(extra.output) : null;
       if (mail && manager.buildReport) mail.clean = manager.buildReport(folder, request, step, mail.clean);
-      const done = await this.call('work.finish', { folder, request, step: step.step, outcome, ...extra, ...(mail ? { output: mail.clean } : {}) });
+      const done = await this.call('work.finish', { folder, request, step: step.step, outcome, executed, ...extra, ...(mail ? { output: mail.clean } : {}) });
       if (mail?.messages.length && ['ok', 'changes'].includes(done?.outcome)) {
         await manager.deliver(folder, request, mail.messages).catch(e => this.onEvent('error', { request, message: e.message }));
       }
@@ -228,6 +230,7 @@ class Worker {
         folder,
         purpose: path.basename(folder) + ' · ' + step.name + (step.action === 'write' ? ' · 编写' : ' · 检查'),
         mode: step.action, model: step.model, secret: this.secretOf(step.provider), signal: active.controller.signal, approvalSignal: active.approvals.signal,
+        onExecuted: () => { executed=true; },
         onStart: () => { active.steps.get(step.step).lastActivity = Date.now(); },
         onProgress: text => {
           active.steps.get(step.step).lastActivity = Date.now();

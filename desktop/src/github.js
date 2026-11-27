@@ -248,9 +248,9 @@ class GitHub {
     return this._linkTo(folder, { ...where, branch });
   }
 
-  _linkTo(folder, { owner, repo, branch, url, private: priv = null }) {
+  _linkTo(folder, { owner, repo, branch, url, private: priv = null, assets = [] }) {
     if (!OWNER.test(owner) || !NAME.test(repo) || !BRANCH.test(branch)) throw new GitHubError('仓库的名字不对');
-    this.data.projects[folder] = { owner, repo, branch, url: url || 'https://github.com/' + owner + '/' + repo, private: priv };
+    this.data.projects[folder] = { owner, repo, branch, url: url || 'https://github.com/' + owner + '/' + repo, private: priv, ...(assets.length ? {assets} : {}) };
     this._save();
     return this.link(folder);
   }
@@ -286,6 +286,18 @@ class GitHub {
     const existing = await this.detect(folder);
     if (existing) return { link: existing, left: [] };
     await this._needAccount();
+    if (fs.existsSync(path.join(folder,'.git'))) {
+      const history=await this.git(folder,['rev-list','--objects','HEAD'],{raw:true});
+      const objects=history.stdout.trim().split('\n').filter(Boolean);
+      if(objects.some(line=>require('./project-inventory').assetPath(line.slice(line.indexOf(' ')+1))))
+        throw new GitHubError('现有提交里包含训练资产或大文件。要接着做，请连接已有仓库；发布新仓库会连历史一起上传。');
+      if(objects.length){
+        const sizes=await this.git(folder,['cat-file','--batch-check=%(objecttype) %(objectsize)'],
+          {input:objects.map(s=>s.split(' ',1)[0]).join('\n')+'\n'});
+        if(sizes.split('\n').some(line=>line.startsWith('blob ') && Number(line.slice(5))>8*1024*1024))
+          throw new GitHubError('历史提交里包含超过 8 MB 的文件，请接手原仓库继续。');
+      }
+    }
     if (!fs.existsSync(path.join(folder, '.git'))) await this.git(folder, ['init', '-q', '-b', 'main']);
     if (readme && !fs.readdirSync(folder).some(f => /^readme(\.|$)/i.test(f))) fs.writeFileSync(path.join(folder, 'README.md'), readme);
     if (!fs.existsSync(path.join(folder, '.gitignore'))) fs.writeFileSync(path.join(folder, '.gitignore'), GITIGNORE);
@@ -294,10 +306,13 @@ class GitHub {
     for (const rel of listed) {
       const full = path.join(folder, ...rel.split('/'));
       let data = null;
-      try { if (fs.lstatSync(full).isFile()) data = fs.readFileSync(full); } catch { continue; }
+      try { const st=fs.lstatSync(full);if (!st.isFile())continue;
+        if(require('./project-inventory').assetPath(rel) || st.size>8*1024*1024) {left.push(rel);continue;}
+        data=fs.readFileSync(full);
+      } catch { continue; }
       if (looksSecret(rel, data)) left.push(rel);
     }
-    if (left.length) fs.appendFileSync(path.join(folder, '.gitignore'), '\n# 看起来像密钥或密码，没有上传\n' + left.map(f => '/' + f).join('\n') + '\n');
+    if (left.length) fs.appendFileSync(path.join(folder, '.gitignore'), '\n# 私密文件和训练资产留在本机\n' + left.map(f => '/' + f).join('\n') + '\n');
     if (left.length) await this.git(folder, ['rm', '-q', '--cached', '--ignore-unmatch', '--', ...left]);
     await this.git(folder, ['add', '-A']);
     const hasHead = (await this.git(folder, ['rev-parse', '-q', '--verify', 'HEAD'], { raw: true })).code === 0;
@@ -323,14 +338,46 @@ class GitHub {
   }
 
   // Download a repository into a new folder and link it.
+  async openWork(folder) {
+    const link=this.link(folder);
+    if (!link) return {issues:null,prs:null};
+    const rows=await this.api(['repos/'+link.owner+'/'+link.repo+'/issues?state=open&per_page=100']);
+    const brief=r=>({number:r.number,title:require('./project-inventory').clean(r.title).slice(0,160)});
+    return {issues:rows.filter(r=>!r.pull_request).map(brief),prs:rows.filter(r=>r.pull_request).map(brief)};
+  }
   async clone(repo, folder) {
     await this._needAccount();
     if (!OWNER.test(repo.owner) || !NAME.test(repo.repo)) throw new GitHubError('仓库的名字不对');
     if (fs.existsSync(folder)) throw new GitHubError('这个文件夹已经有了');
     const url = repo.cloneUrl || 'https://github.com/' + repo.owner + '/' + repo.repo + '.git';
-    await this.git(path.dirname(folder), ['clone', '-q', '--', url, folder]);
+    const env={GIT_LFS_SKIP_SMUDGE:'1'};
+    await this.git(path.dirname(folder), ['clone','-q','--no-checkout','--filter=blob:none','--',url,folder], {env});
+    const tip=(await this.git(folder,['rev-parse','--verify','HEAD'],{raw:true})).stdout.trim();
+    const assets=[];
+    if(/^[a-f0-9]{40,64}$/.test(tip)) {
+      const {assetPath,safeRel}=require('./project-inventory');
+      let tree;
+      try {
+        const meta=await this.api(['repos/'+repo.owner+'/'+repo.repo+'/git/trees/'+tip+'?recursive=1']);
+        if(!Array.isArray(meta?.tree)||meta.truncated)throw Error();
+        tree=meta.tree.filter(f=>f.type==='blob');
+      } catch {
+        // Full/local clones have sizes in their existing object store. Do not fetch blobs to learn their sizes.
+        const rows=await this.git(folder,['ls-tree','-rlz','HEAD'],{env:{...env,GIT_NO_LAZY_FETCH:'1'},raw:true});
+        if(rows.code!==0)throw new GitHubError('还没读到仓库文件清单，未下载工作文件');
+        tree=rows.stdout.split('\0').flatMap(row=>{const m=row.match(/^\d+ blob [a-f0-9]+\s+(\d+)\t([\s\S]+)$/);return m?[{path:m[2],size:Number(m[1])}]:[];});
+      }
+      const excluded=[];
+      for(const f of tree) if(assetPath(f.path)||f.size>8*1024*1024) {
+        if(/[\r\n\0]/.test(f.path))throw new GitHubError('仓库的大文件路径不能安全引用');
+        excluded.push('!/'+f.path.replace(/[\\*?\[\]]/g,'\\$&'));
+        if(safeRel(f.path)) assets.push({path:f.path,size:f.size,mtime:null});
+      }
+      if(excluded.length) await this.git(folder,['sparse-checkout','set','--no-cone','--stdin'],{env,input:['/*',...excluded,''].join('\n')});
+      await this.git(folder,['read-tree','-mu','HEAD'],{env});
+    }
     const head = (await this.git(folder, ['symbolic-ref', '--short', 'HEAD'], { raw: true })).stdout.trim();
-    return this._linkTo(folder, { owner: repo.owner, repo: repo.repo, branch: head || repo.branch || 'main', url: repo.url, private: repo.private });
+    return this._linkTo(folder, { owner: repo.owner, repo: repo.repo, branch: head || repo.branch || 'main', url: repo.url, private: repo.private, assets });
   }
 
   // Bring the project folder up to date with GitHub's default branch, only when that is a plain fast-forward (the user's own
@@ -389,6 +436,7 @@ class GitHub {
     const tracked = new Set((await this.git(folder, ['ls-tree', '-r', '-z', '--name-only', start])).split('\0').filter(Boolean));
     const left = [];
     const keep = changes.filter(c => {
+      if(require('./project-inventory').assetPath(c.path) || c.data?.length>8*1024*1024) {left.push({path:c.path,why:'训练资产或大文件留在原位置'});return false;}
       if (c.status === 'D') return tracked.has(c.path);
       if (looksSecret(c.path, c.data)) { left.push({ path: c.path, why: '看起来像密钥或密码' }); return false; }
       if (ignored.has(c.path) && !tracked.has(c.path)) { left.push({ path: c.path, why: '项目设置里不上传这类文件' }); return false; }

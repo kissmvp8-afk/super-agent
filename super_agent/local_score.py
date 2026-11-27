@@ -1,0 +1,68 @@
+"""Derive outcomes from the complete work ledger, before UI history is truncated."""
+
+
+def difficulty(module):
+    """Only information the planner had before it chose an employee."""
+    import re
+    after, criteria = module.get('after'), module.get('criteria')
+    if (not isinstance(after, list) or not isinstance(criteria, list) or not criteria
+            or any(not isinstance(c, dict) or not c.get('check') or not c.get('text') for c in criteria)):
+        return 'unknown'
+    cross = bool(after and re.search(r'接口|协议|\b(?:API|contract)\b', module.get('tech') or module.get('what') or '', re.I))
+    return 'hard' if len(after) >= 2 or len(criteria) >= 4 or len({c['check'] for c in criteria}) >= 3 or cross else 'normal'
+
+
+def preserve_labels(outline, previous):
+    old = {m.get('folder') or i: m for i, m in enumerate((previous or {}).get('modules', []))}
+    for i, m in enumerate(outline.get('modules', [])):
+        before = old.get(m.get('folder') or i)
+        if before is not None:
+            m['difficulty'] = before.get('difficulty', 'unknown')
+            if before.get('score_kind'):
+                m['score_kind'] = before['score_kind']
+
+
+def performance(steps, checks, module):
+    primary = [s for s in steps if not s['extra'] and s['finished_at'] is not None
+               and (s.get('executed') or s['outcome'] in ('ok', 'changes', 'recheck'))]
+    writes = [s for s in primary if s['kind'] == 'write']
+    if not writes:
+        return []
+    author = writes[0]
+    state = module['state']
+    undecided = 'unknown' if state in ('failed', 'stopped', 'done') else 'pending'
+    technical = undecided
+    first_version = None
+    for entry in primary:
+        result = entry['outcome']
+        if result not in ('ok', 'changes'):
+            continue
+        if entry['kind'] == 'write':
+            if (entry['provider'], entry['model']) != (author['provider'], author['model']):
+                technical = 'unknown'  # service failover before a judgeable submission
+                break
+            if result == 'changes' or first_version is not None:
+                technical = 'failure'
+                break
+            first_version = entry['step_no']
+        elif first_version is not None and entry['kind'] == 'review':
+            technical = 'success' if result == 'ok' else 'failure'
+            break
+    # A main reviewer who correctly asks for changes has not failed a content test.
+    reviewer = next((s for s in primary if s['kind'] == 'review'), None)
+    human = [c for c in checks.values() if c['decided_by'] == 'user' and c['decided_at'] is not None
+             and c['check_kind'] in ('person', 'screenshot')]
+    accepted = ('failure' if any(c['result'] == 'fail' for c in human) else
+                'success' if state == 'done' and human else 'unknown' if state == 'done' else 'pending')
+    changed = max([module['updated_at']] + [s['finished_at'] for s in primary] + [c['decided_at'] for c in human])
+    def row(s, role, result):
+        return dict(provider=s['provider'], model=s['model'], role=role, first=result,
+                    accepted=accepted if role == 'write' else 'unknown', version=changed)
+    out = [row(author, 'write', technical)]
+    if reviewer:
+        judged = 'unknown'
+        main_reviews = [s for s in primary if s['kind'] == 'review' and s['outcome'] in ('ok', 'changes')]
+        if main_reviews and main_reviews[-1]['outcome'] == 'ok' and main_reviews[-1]['provider'] == reviewer['provider'] and main_reviews[-1]['model'] == reviewer['model']:
+            judged = accepted
+        out.append(row(reviewer, 'review', judged))
+    return out

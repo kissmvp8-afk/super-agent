@@ -165,12 +165,24 @@ function quotaLow(id) {
 }
 
 // 出错先自救: the AIs that may take over a module whose checks keep failing, best writer first (connected, not held back).
+function feasibleJob(job, mode = 'write') {
+  if (quotaLow(job.provider)) return false;
+  if (costs.billingOf(job.provider) !== 'metered' || !budget) return true;
+  const exposure = (costs.rateOf(job.provider, job.model) * planner.timeoutFor(mode)) / 60000;
+  return !budget.terms(Math.ceil(exposure * 100) / 100).exceeds;
+}
+function namedEmployee(words, agents) {
+  const text = String(words || '').toLowerCase();
+  return agents.some((a) =>
+    [a.id, a.name, ...a.models.map((m) => m.model)].filter(Boolean).some((label) => text.includes(label.toLowerCase()))
+  );
+}
 function rescueHelpers() {
   if (!settings) return [];
   const held = new Set(throttledProviders());
   const list = providers.RANKING.write.filter(id => settings.available.includes(id) && ready(id) && !held.has(id))
-    .map(id => ({ provider: id, model: providers.modelFor(id, 'hard') }));
-  return costs.orderHelpers(list, { mode: settings.dispatchMode, ranking: providers.RANKING.write, scorecard, quotas: quotaNow() });
+    .map(id => ({ provider: id, model: providers.modelFor(id, 'hard') })).filter(job=>feasibleJob(job));
+  return costs.orderHelpers(list, { mode: settings.dispatchMode, ranking: providers.RANKING.write, scorecard:scorecard?.cells.available?null:scorecard, quotas: quotaNow() });
 }
 
 // 派活和成本 (costs.js): the tightest window of each subscription, from the last reading (no new reading is started here).
@@ -186,20 +198,20 @@ function quotaNow() {
 
 // What the planning AI reads about an AI besides its strengths: how it is paid for, what is left, how it did here.
 function costWords(id) {
-  return costs.costNote(id, quotaNow()[id] || null) + (scorecard ? scorecard.line(id) : '');
+  return costs.costNote(id, quotaNow()[id] || null);
 }
 
 // The rules for handing out modules by cost, for the planning AI (the dial, try-outs of kinds of work with too few records).
 function dispatchPolicy() {
   const ids = agents().map(a => a.id);
-  return costs.policy(settings.dispatchMode, { untried: scorecard ? scorecard.untried(ids) : [],
+  return costs.policy(settings.dispatchMode, {
     metered: ids.some(id => costs.billingOf(id) === 'metered') });
 }
 
 // 每周账单: what the last 7 days cost (about), what that saved, who did best.
 function weeklyBill() {
   const names = Object.fromEntries(providers.PROVIDERS.map(p => [p.id, p.name]));
-  return costs.weeklyBill(usage ? usage.runs : [], scorecard, { names });
+  return { ...costs.weeklyBill(usage ? usage.runs : [], scorecard, { names }), cells: scorecard?.cells.report() || [] };
 }
 
 // 花了多少: the quota readings when a request's work first started (kept on this computer; compared with the readings at the end).
@@ -615,6 +627,12 @@ function registerActions() {
     type: 'question', message, detail, buttons: ['确认', '取消'], defaultId: 1, cancelId: 1, noLink: true,
   })).response === 0;
   building = floorActions.register({
+    inventoryAssets: folder=>github?.link(folder)?.assets || [],
+    inventoryGithub: async folder=>{
+      if(process.env.SUPER_AGENT_OFFLINE==='1' || !github)return {};
+      const link=github.link(folder) || await github.detect(folder);
+      return link ? github.openWork(folder) : {};
+    },
     confirmExternal, openArtifact: async file => { const error = await shell.openPath(file); if (error) throw new Error(error); },
     expertServices: {
       isProfessional: (folder, floor) => projectStore.professionalMode(folder, floor?.id || 'f-default'),
@@ -723,7 +741,9 @@ function registerActions() {
     const result = await dialog.showOpenDialog(window, {
       title: '选择项目文件夹', buttonLabel: '用这个文件夹', properties: ['openDirectory', 'createDirectory'],
     });
-    if (!result.canceled && result.filePaths.length) settings.setProject(result.filePaths[0]);
+    if (!result.canceled && result.filePaths.length) {
+      settings.setProject(result.filePaths[0]); building.takeover.preview(result.filePaths[0],true).catch(()=>{});
+    }
     return projectInfo();
   });
 
@@ -1106,6 +1126,7 @@ function registerActions() {
       }
       const ask = await callIn(project.folder, 'outline.prompt', { request, kind, note: typeof note === 'string' ? note : '', ...lists,
         ...(preferences.length ? { preferences } : {}), ...(kind === 'draft' || kind === 'revise' ? { policy: dispatchPolicy() } : {}) });
+      if(kind==='draft'||kind==='revise') {await building.takeover.preview(project.folder); ask.prompt+=building.takeover.context(project.folder,'build');}
       ask.prompt += building.experts.prompt(project.folder, request, floor?.template || 'build', [floor?.goal, item.text].filter(Boolean).join(' '));
       ask.prompt += ideaActions.plannerNotes(building.experts,project.folder,request,planRole);
       if (controller.signal.aborted) throw new Error('已取消');
@@ -1131,8 +1152,19 @@ function registerActions() {
           onProgress: text => sendProgress('outline:progress', 'outline:' + request, { request, text: String(text).slice(-4000) }),
         });
       }
+      const scoreFor = tail => {
+        if (kind !== 'draft' && kind !== 'revise') return;
+        try {
+          const raw = JSON.parse(tail.match(/<<<OUTLINE_JSON\s*([\s\S]*?)\s*OUTLINE_JSON>>>/)[1]);
+          const choices = lists.agents.flatMap(a => a.models.map(m => ({provider:a.id, model:m.model}))).filter(job=>feasibleJob(job));
+          const specified = kind === 'revise' || namedEmployee(item.text,lists.agents);
+          lists.scores = raw.modules.map(m => costs.recommend(m, choices, scorecard?.cells, settings.dispatchMode,
+            specified ? {write:true,review:true} : settings.roles));
+        } catch { delete lists.scores; /* the planning ledger still validates the original output */ }
+      };
       const storeOutline = output => {
         if (kind !== 'critique' && lists.professional !== modeFor(project.folder, request)) throw new Error('规划期间专业模式设置已变化，请重新规划');
+        scoreFor(output);
         return callIn(project.folder,'outline.store',{request,kind,provider:usedId,output,version:ask.version,...lists});
       };
       let stored;
@@ -1177,7 +1209,15 @@ function registerActions() {
     const levels = costs.fastLevels(settings.dispatchMode);   // cheap ones do, expensive ones check (均衡)
     const writeJob = { provider: writerAgent.id, model: providers.modelFor(writerAgent.id, levels.write) };
     const reviewJob = { provider: reviewerAgent.id, model: providers.modelFor(reviewerAgent.id, levels.review) };
-    await backendCall('outline.fast', { request, agents: list, write: writeJob, review: reviewJob, rules: teamRules() });
+    const item=await backendCall('request.get',{request});
+    const fast={name:'快速改动',what:item.text,difficulty:'normal',dispatch:{write:writeJob,review:reviewJob}};
+    const choices=level=>list.map(a=>({provider:a.id,model:providers.modelFor(a.id,level)})).filter(job=>feasibleJob(job));
+    const explicit=namedEmployee(item.text,list);
+    const pin=explicit?{write:true,review:true}:settings.roles;
+    const write=costs.recommend(fast,choices(levels.write),scorecard?.cells,settings.dispatchMode,{...pin,review:true},'normal').write || writeJob;
+    fast.dispatch.write=write;
+    const review=costs.recommend(fast,choices(levels.review),scorecard?.cells,settings.dispatchMode,{...pin,write:true},'normal').review || reviewJob;
+    await backendCall('outline.fast', { request, agents:list, write, review, score_kind:costs.classify(fast.name,fast.what), rules:teamRules() });
     return approveWith(request, async ({ folder, message, detail, covering }) => {
       if (covering) return covering;
       return askScope(folder, request, '小改动快车道：直接开工？', detail);
@@ -1309,6 +1349,7 @@ function registerActions() {
     if (!live) await worker.recover(request, projectInfo() ? projectInfo().folder : null);
     const state = await backendCall('work.state', { request });
     if (!state) return null;
+    if(projectInfo()?.folder)scorecard?.cells.observe(projectInfo().folder,request,state.modules,costs.classify);
     for (const m of state.modules) {   // where each accepted module is in your library, and whether it was shared
       const saved = localLibrary.find(request, m.index);
       m.library = saved ? { id: saved.id, shared: saved.meta.shared } : null;
@@ -2549,6 +2590,7 @@ function registerActions() {
 
   // Switch to a project folder chosen before (to open a finished request from the list).
   handle('project:switch', async folder => {
+    if (knownFolder(folder)) building.takeover.preview(folder,true).catch(()=>{});
     if (!knownFolder(folder)) throw new Error('这个项目文件夹已经不在了');
     settings.setProject(folder);
     return projectInfo();
@@ -2936,6 +2978,7 @@ async function saveAccepted(request, folder) {
     if (!folder) return;
     const state = await requireBackend().request('work.state', { folder, request });
     if (!state) return;
+    scorecard?.cells.observe(folder, request, state.modules, costs.classify);
     const outline = (await requireBackend().request('outline.state', { folder, request })).latest.outline;
     const ws = worker.workspace(request);
     if (!ws.exists()) return;
@@ -3230,7 +3273,7 @@ app.whenReady().then(() => {
     },
     run: runAI, floorManager: () => building?.manager, workRoot: path.join(app.getPath('userData'), 'work'), secretOf, reuse: reusePackages,
     held: throttledProviders,
-    helpers: rescueHelpers,
+    helpers: rescueHelpers, helperOrders: list=>costs.helperOrders(list,scorecard?.cells,settings.dispatchMode),
     preflight: ({ request, module, cwd, files, commit, folder }) => preflight.run({
       cwd, files, python, gatesFrom: folder,
       webCheck: (folder, touched) => artifacts.capture(request, module, folder, touched, { commit }),

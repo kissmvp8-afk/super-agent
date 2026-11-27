@@ -114,6 +114,9 @@ class WorkError(OutlineError):
     """A request the work ledger refuses; the message is plain Chinese for the app to show."""
 
 
+from .local_score import performance
+
+
 def _text(value, limit, what):
     if not isinstance(value, str) or not value.strip():
         raise WorkError('AI 的汇报里缺少%s' % what)
@@ -718,6 +721,8 @@ class WorkLedger:
             self.db.execute('ALTER TABLE work_messages ADD COLUMN reply_to INTEGER')
             self.db.execute('ALTER TABLE work_messages ADD COLUMN from_role TEXT')
             self.db.execute('ALTER TABLE work_messages ADD COLUMN seen_step INTEGER')
+        if 'executed' not in {r['name'] for r in self.db.execute('PRAGMA table_info(work_steps)')}:
+            self.db.execute('ALTER TABLE work_steps ADD COLUMN executed INTEGER')
         if 'exports' not in {r['name'] for r in self.db.execute('PRAGMA table_info(work_steps)')}:   # what the code really exports
             self.db.execute('ALTER TABLE work_steps ADD COLUMN exports TEXT')
         if 'scope' not in {r['name'] for r in self.db.execute('PRAGMA table_info(work_grants)')}:
@@ -890,7 +895,7 @@ class WorkLedger:
                                "AND effect!='over' ORDER BY msg_no DESC LIMIT 12", (request_id, idx, idx)).fetchall()
         return [(_sender(outline, r['from_idx'], r['from_role']), _sender(outline, r['to_idx']), r['text']) for r in reversed(rows)]
 
-    def next(self, request_id, request_text, *, skip=(), helpers=(), now=None):
+    def next(self, request_id, request_text, *, skip=(), helpers=(), helper_orders=None, now=None):
         """What to do now, one thing per call (call again to begin the next one; several modules may run side by side):
           merge     a module that is done: put its version into the main work copy (the app does it, then calls merged());
           write / review   a new step of a module that can begin, with its prompt and the provider and model the module was
@@ -914,8 +919,8 @@ class WorkLedger:
             if merge is not None:
                 return {'action': 'merge', 'module': merge['idx'], 'name': merge['name'], 'commit': merge['last_commit']}
             reopened = self._reopen(request_id, modules, busy, now)   # a finished module got a message: one more round for it
-            rescued = self._rescuers(request_id, modules, helpers, now)   # who takes over a module that needs rescuing
-            failed_over = self._failovers(request_id, modules, helpers, now)   # another AI takes over after repeated provider failures
+            rescued = self._rescuers(request_id, modules, helpers, now, helper_orders, outline)   # who takes over a module that needs rescuing
+            failed_over = self._failovers(request_id, modules, helpers, now, helper_orders, outline)   # another AI takes over after repeated provider failures
             if rescued or reopened or failed_over:
                 modules = self.db.execute('SELECT * FROM work_modules WHERE request_id=? ORDER BY idx', (request_id,)).fetchall()
             if all(m['state'] == 'done' for m in modules) and not running:
@@ -1066,7 +1071,7 @@ class WorkLedger:
         return '\n\n'.join(summaries), files
 
     def finish(self, request_id, step_no, outcome, *, output=None, commit=None, files=None, message=None,
-               gate_problems=None, gate_evidence=None, exports=None, now=None):
+               gate_problems=None, gate_evidence=None, exports=None, executed=False, now=None):
         """The app's report of a step that began: outcome 'ok' (with the program's output; for a write, the commit of the work copy
         after it and the files that step changed), 'failed' (the program did not finish; message: why, in plain words) or 'stopped'
         (the app stopped it). A write that changed another module's folder or failed the zero-token preflight gate is sent back
@@ -1091,6 +1096,8 @@ class WorkLedger:
             plan, outline = self._plan(request_id)
             module = self.db.execute('SELECT * FROM work_modules WHERE request_id=? AND idx=?', (request_id, begun['idx'])).fetchone()
             criteria = outline['modules'][begun['idx']]['criteria']
+            if executed:
+                self.db.execute('UPDATE work_steps SET executed=1 WHERE request_id=? AND step_no=?', (request_id, step_no))
             if outcome == 'stopped':
                 self._close_step(request_id, step_no, 'stopped', '已停下，这一步的改动没有保留', None, now)
                 return self._step_result(request_id, step_no)
@@ -1432,22 +1439,31 @@ class WorkLedger:
         lines.append('换道要求：请明确放弃前任已验证无效的路径，改用另一种实现思路，并在汇报 summary 里写明「前任卡在哪 → 我换了什么路子」。')
         return '\n'.join(lines)
 
-    def _rescuers(self, request_id, modules, helpers, now):
+    @staticmethod
+    def _ordered_helpers(helpers, orders, source, role):
+        key = '/'.join((source.get('score_kind', 'unknown'), source.get('difficulty', 'unknown'), role))
+        order = orders.get(key) if isinstance(orders, dict) else None
+        if not isinstance(order, list) or len(order) != len(helpers) or set(order) != {h['provider'] for h in helpers}:
+            return helpers
+        return sorted(helpers, key=lambda h: order.index(h['provider']))
+
+    def _rescuers(self, request_id, modules, helpers, now, orders, outline):
         """A module that needs rescuing and has nobody yet gets the first helper that is not its writer (and, if possible, not its
         checker either); with no other AI, its own writer tries again with a different approach."""
         changed = False
         for module in modules:
             if module['rescues'] == 0 or module['rescue_provider'] is not None or module['state'] != 'waiting':
                 continue
+            helpers_for_module = self._ordered_helpers(helpers, orders, outline['modules'][module['idx']], 'write')
             writer, checker = module['write_provider'], module['review_provider']
-            chosen = next((h for h in helpers if h['provider'] not in (writer, checker)), None) \
-                or next((h for h in helpers if h['provider'] != writer), None) \
+            chosen = next((h for h in helpers_for_module if h['provider'] not in (writer, checker)), None) \
+                or next((h for h in helpers_for_module if h['provider'] != writer), None) \
                 or {'provider': writer, 'model': module['write_model']}
             self._module(request_id, module['idx'], now, rescue_provider=chosen['provider'], rescue_model=chosen['model'])
             changed = True
         return changed
 
-    def _failovers(self, request_id, modules, helpers, now):
+    def _failovers(self, request_id, modules, helpers, now, orders, outline):
         """When a provider fails MAX_FAILURES times in a row (quota, timeout, crash, bad format), silently fail over once to another
         connected AI from `helpers` before interrupting the user. Preserves the writer != reviewer invariant."""
         if not helpers:
@@ -1460,11 +1476,12 @@ class WorkLedger:
                                    'ORDER BY step_no DESC LIMIT 1', (request_id, module['idx'])).fetchone()
             if last is None or last['role_id'] is not None:
                 continue
+            helpers_for_module = self._ordered_helpers(helpers, orders, outline['modules'][module['idx']], last['kind'])
             failed_p = last['provider']
             if last['kind'] == 'write':
                 rev_p = module['rescue_review_provider'] or module['review_provider']
-                chosen = next((h for h in helpers if h['provider'] not in (failed_p, rev_p)), None) \
-                    or next((h for h in helpers if h['provider'] != failed_p), None)
+                chosen = next((h for h in helpers_for_module if h['provider'] not in (failed_p, rev_p)), None) \
+                    or next((h for h in helpers_for_module if h['provider'] != failed_p), None)
                 if chosen is None:
                     continue
                 problems = json.loads(module['problems'])
@@ -1476,7 +1493,7 @@ class WorkLedger:
                 changed = True
             elif last['kind'] == 'review':
                 writer_p = module['rescue_provider'] or module['write_provider']
-                chosen = next((h for h in helpers if h['provider'] not in (failed_p, writer_p)), None)
+                chosen = next((h for h in helpers_for_module if h['provider'] not in (failed_p, writer_p)), None)
                 if chosen is None:
                     continue
                 self._module(request_id, module['idx'], now, state='reviewing', failures=0, failovers=module['failovers'] + 1,
@@ -1851,7 +1868,7 @@ class WorkLedger:
             checks = {r['criterion']: dict(r) for r in self.db.execute('SELECT * FROM work_checks WHERE request_id=? AND idx=?',
                                                                        (request_id, row['idx']))}
             steps = [dict(r) for r in self.db.execute('SELECT step_no, kind, round, provider, model, started_at, finished_at, outcome, summary, '
-                                                      'commit_id, role_id, files FROM work_steps WHERE request_id=? AND idx=? ORDER BY step_no',
+                                                      'commit_id, role_id, files, executed FROM work_steps WHERE request_id=? AND idx=? ORDER BY step_no',
                                                       (request_id, row['idx']))]
             for st in steps:   # an extra job's step says which role did it
                 role = outline_role(outline, st.pop('role_id'))
@@ -1885,6 +1902,7 @@ class WorkLedger:
                                      'summary': next((s['summary'].split('\n')[0] for s in reversed(steps)
                                                       if s['kind'] == 'write' and s['outcome'] == 'ok' and s['summary']), '')}}
                    if outline.get('professional') and row['professional_report'] and row['state'] in ('accepting', 'done') else {}),
+                'score_kind': source.get('score_kind'), 'difficulty': source.get('difficulty', 'unknown'), 'performance': performance(steps, checks, row),
                 'steps': steps[-30:],
                 'rescues': row['rescues'], 'failovers': row['failovers'], 'question': row['question'], 'tweak': row['tweak'],
                 'rescuer': {'provider': row['rescue_provider'], 'model': row['rescue_model']} if row['rescue_provider'] else None,

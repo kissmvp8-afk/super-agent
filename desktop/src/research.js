@@ -143,6 +143,7 @@ function judge(thresholds, metrics) {
   });
 }
 
+const protocol = require('./research-protocol');
 const fmt = n => (typeof n !== 'number' ? '—' : Math.abs(n) >= 1000 || Number.isInteger(n) ? String(Math.round(n * 100) / 100) : String(Number(n.toPrecision(4))));
 const opWord = op => (op === '<=' ? '≤' : '≥');
 const thresholdLines = ts => ts.map(t => '- ' + t.label + '（' + t.key + '）' + opWord(t.op) + ' ' + fmt(t.target) + (t.unit ? ' ' + t.unit : '')).join('\n');
@@ -165,7 +166,7 @@ function score(round) {
   return met * 1000 - miss;
 }
 function best(state) {
-  let top = null;
+  let top = state.rounds.find(r=>r.imported && r.n===state.resume?.n) || null;
   for (const r of state.rounds) if (r.verdict && (top === null || score(r) > score(top))) top = r;
   return top;
 }
@@ -201,6 +202,7 @@ function nextAction(state, { paid = false } = {}) {
   if (!state.confirmed) return { kind: 'ask', ask: 'roadmap' };
   const r = state.rounds[state.rounds.length - 1];
   if (!r) return { kind: 'begin', n: 0, plan: { title: '基线', what: '先不改训练配置，写好评估脚本，跑一次看现在的水平。' }, auto: false };
+  if(r.imported) return {kind:'begin',n:r.n+1,auto:false,plan:{title:state.resume?.reproduce?'按用户要求复现':state.resume?.n>=0?'接着第 '+state.resume.n+' 轮的最好结果':'从已确认的进度继续',what:'使用已选配置与权重，验证尚未完成的目标。'}};
   switch (r.step) {
     case 'change': case 'review': case 'analyze': case 'critique': return { kind: 'ai', step: r.step };
     case 'run': return paid && !r.run?.job && typeof r.approvedRun !== 'string' ? { kind: 'ask', ask: 'paid' } : { kind: 'run' };
@@ -224,7 +226,7 @@ function handoff(state) {
     template: 'research',
     goal: state.roadmap ? state.roadmap.goal : state.goal,
     thresholds: state.roadmap ? state.roadmap.thresholds : [],
-    best: top ? { n: top.n, title: top.title, plan: top.plan.what, change: top.change ? top.change.summary : '', metrics: top.data ? top.data.metrics : {},
+    best: top ? { n: top.n, title: top.title, plan: top.plan?.what || top.title, change: top.change ? top.change.summary : '', metrics: top.data ? top.data.metrics : {},
       curves: top.data ? Object.keys(top.data.curves) : [], conclusion: top.conclusion ? top.conclusion.text : '' } : null,
     deadEnds: state.rounds.filter(r => r.verdict && r !== top && r.n > 0).map(r => ({ n: r.n, title: r.title, why: r.conclusion ? r.conclusion.text.slice(0, 200) : '' })),
     rounds: state.rounds.filter(r => r.verdict).length,
@@ -323,15 +325,36 @@ class Research {
       if (new Set(rm.thresholds.map(t => t.key)).size !== rm.thresholds.length) throw new ResearchError('有重复的指标');
     }
     for (const k of ['train', 'eval']) if (patch[k] !== undefined) rm[k] = text(String(patch[k]), 1000, k === 'train' ? '训练命令' : '评估命令');
+    const machineId = patch.machine !== undefined ? patch.machine : state.machine;
+    if (state.resume && patch.remoteResume && this.machineStore.get(machineId)?.kind==='ssh') {
+      const refs={machine:machineId};
+      for(const [key,ext] of [['checkpoint',/\.(pt|pth|ckpt|safetensors|onnx)$/i],['config',/\.(ya?ml|toml|json)$/i]]) {
+        const p=String(patch.remoteResume[key]||'').trim().replace(/\\/g,'/');
+        if(!p)continue;
+        if(!require('./project-inventory').safeRel(p.replace(/^(?:[A-Za-z]:)?\//,'')) || !ext.test(p))throw new ResearchError('请核对训练机上的权重或配置路径');
+        refs[key]=p;
+      }
+      state.resume.remote=refs;
+    }
+    if(state.resume && !patch.reproduce) {
+      if(state.resume.n<0 || !(state.resume.checkpoint || state.resume.remote?.checkpoint)) throw new ResearchError('请选择有权重的接手实验，再确认路线图');
+      if(!rm.train.includes('{checkpoint}') || ((state.resume.config || state.resume.remote?.config) && !rm.train.includes('{config}'))) throw new ResearchError('训练命令要用 {checkpoint} 引用原权重，有配置时还要用 {config}');
+    }
     if (!rm.train) throw new ResearchError('请先写好训练命令');
     if (!rm.eval) throw new ResearchError('请先写好评估命令');
-    const machineId = patch.machine !== undefined ? patch.machine : state.machine;
     if (!machineId || !this.machineStore.get(machineId)) throw new ResearchError('请先选一台训练机');
     if (patch.autoRounds !== undefined) {
       const n = Number(patch.autoRounds);
       if (!Number.isInteger(n) || n < 0 || n > 10) throw new ResearchError('自动连跑的轮数要在 0～10 之间');
       state.autoRounds = n;
     }
+    if (patch.protocol) {
+      if (state.confirmed && !state.protocol) throw new ResearchError('这项实验已经开跑，请为下一项实验预先确认协议');
+      const chosen = protocol.confirm(patch.protocol);
+      if (state.protocol && state.protocol.id !== chosen.id) throw new ResearchError('已确认的实验协议不能在同一组记录中更换');
+      state.protocol = chosen;
+    }
+    if(state.resume)state.resume.reproduce=patch.reproduce===true;
     state.roadmap = rm;
     state.machine = machineId;
     state.confirmed = true;
@@ -509,6 +532,8 @@ class Research {
     if (s.who==='checker' && author && provider===author) throw new ResearchError('需要连接另一家 AI 独立复核本轮结果');
     if (!provider) throw new ResearchError('还没有连上能用的 AI，请先在「AI 助手」里连接');
     const mode = s.mode === 'write' ? 'write' : s.mode === 'look' ? 'review' : 'plan';
+    if(state.protocol?.type==='groups')prompt+='\n按已确认实验清单逐组输出 trials:[{group,observations:{指标键:{type:"measurement",value,unit,decimals}}}]，不可略去不利的组。'+JSON.stringify(state.protocol.groups);
+    else if (state.protocol) prompt += '\n固定评测协议（窗口闭区间、步号从零起，速度 m/s、角速度 rad/s）。评估文件的 trials 应逐例包含 checkpoint、initial(1–10)、mode、trainingSeed、evaluationSeed、survived、taskPass、samples:[{step,vx,vy,wz}]。软件从每例控制步计算，不采信汇总替代。\\n'+JSON.stringify(state.protocol);
     if (this.manager) prompt += this.manager.context(state.folder, state.request, state.goal, state.roadmap ? Boolean(state.roadmap.professional) : undefined);
     if (state.roadmap?.professional) {
       prompt += '\n已确认的专业约束：\n' + Object.entries(state.roadmap.professional)
@@ -541,6 +566,8 @@ class Research {
       const { output, provider } = await this._ai('roadmap', prompt, { cwd: snap, signal, state });
       const roadmap = parseRoadmap(output);
       if (pro) roadmap.professional = await this.manager.contract(state, 'plan', { sections: between(output, MARKS.roadmap).professional });
+      if(state.resume?.thresholds.length) roadmap.thresholds=state.resume.thresholds;
+      if(state.resume?.n>=0) roadmap.notes='接着第 '+state.resume.n+' 轮的最好结果。'+(roadmap.notes||'');
       state.roadmap = { ...roadmap, by: provider };
       this._log(state, { who: provider, step: 'roadmap', text: '拟好了路线图' });
     } finally { this.discard(snap); }
@@ -605,13 +632,23 @@ class Research {
         const from = state.lastSent || ws.base().commit;
         const changed = await ws.changesBetween(from, r.change.commit);
         const files = [];
-        for (const f of changed.files.filter(x => x.status !== 'D' && x.path !== METRICS_FILE)) files.push({ path: f.path, data: await ws.blob(r.change.commit, f.path) });
+        for (const f of changed.files.filter(x => x.status !== 'D' && x.path !== METRICS_FILE && !require('./project-inventory').assetPath(x.path))) files.push({ path: f.path, data: await ws.blob(r.change.commit, f.path) });
         const currentQuote = () => rentalQuote(state, this.machineStore.get(state.machine), this.budget);
         if (machine.paid && (!r.approvedRun || currentQuote()?.version !== r.approvedRun)) { r.approvedRun = null; return; }
+        let train=state.roadmap.train;
+        if(state.resume && train.includes('{checkpoint}')) {
+          const remote=state.resume.remote?.machine===machine.id?state.resume.remote:{};
+          const checkpoint=await this.machines.reference(machine,state.folder,remote.checkpoint||state.resume.checkpoint,signal);
+          train=train.replaceAll('{checkpoint}',()=>checkpoint);
+          if(train.includes('{config}')) {
+            const config=await this.machines.reference(machine,state.folder,remote.config||state.resume.config,signal);
+            train=train.replaceAll('{config}',()=>config);
+          }
+        }
         await this.machines.send(machine, files, { workCopy: ws.files, signal });
         state.lastSent = r.change.commit;
         const token = (String(state.request).toLowerCase().replace(/[^a-z0-9]/g, '').slice(-16) || 'floor') + '-' + r.n + '-' + crypto.randomBytes(3).toString('hex');
-        const commands = [{ name: 'train', command: state.roadmap.train }, { name: 'eval', command: state.roadmap.eval }];
+        const commands = [{ name: 'train', command: train }, { name: 'eval', command: state.roadmap.eval }];
         r.run = { startedAt: this.now(), config: { ...machine }, machine: machine.name, paid: machine.paid, sent: files.map(f => f.path), phase: '训练' };
         if (machine.paid) {
           const quote = currentQuote();
@@ -673,6 +710,7 @@ class Research {
         const code = st.exits[name];
         if (code === 0) continue;
         r.run.ok = false;
+        (r.executionErrors ??= []).push({attempt:r.run.job.token,phase:name,exit:Number.isInteger(code)?code:null});
         r.run.job = null;
         const why = which + (code === undefined ? '没有跑完' : '跑崩了（退出码 ' + code + '）');
         if (r.fixes < (this.loop.crash_fixes || 1)) {
@@ -686,6 +724,12 @@ class Research {
       }
       const data = await this.machines.metrics(machine, { workCopy: ws.files, signal });
       r.data = { metrics: data.metrics, curves: data.curves };
+      if (state.protocol) {
+        const attempt=r.run.job.token;
+        const batch=(data.trials || []).map(raw=>({...protocol.measure(state.protocol,raw,state.roadmap.thresholds),attempt}));
+        (r.observations ??= []).push(...batch);
+        r.coverage=protocol.manifest(state.protocol,r.observations);
+      }
       r.trace.seed = data.seed;
       r.run.ok = true;
       r.run.phase = null;
@@ -701,7 +745,7 @@ class Research {
   async _analyze(state, signal) {
     const r = state.rounds[state.rounds.length - 1];
     r.verdict = judge(state.roadmap.thresholds, r.data.metrics);
-    r.passed = r.verdict.every(t => t.pass);
+    r.passed = (!state.protocol || (r.coverage?.planned > 0 && r.coverage.counts.passed===r.coverage.planned)) && r.verdict.every(t => t.pass);
     const problems = r.critique && r.critique.verdict === 'changes' ? '上一版结论被挑出了这些毛病，请改正后重写：\n' + r.critique.problems.map(p => '- ' + p).join('\n') : '';
     const prompt = this._prompt('analyze', this._vars(state, r, { summary: r.change ? r.change.summary : '', verdict: verdictLines(r.verdict),
       curves: curveLines(r.data.curves), problems }));
@@ -755,7 +799,7 @@ class Research {
 
   async _finish(state, why) {
     const accepted = state.rounds.filter(r => r.step==='decided' && r.verdict && !r.expertProblems?.length);
-    if (this.manager?.inspect && !accepted.length) {
+    if (this.manager?.inspect && !accepted.some(r=>!r.imported)) {
       throw new ResearchError('还没有经过专家验收的一轮结果。可以暂停训练，或完成本轮复核后交付。');
     }
     state.status = 'done';

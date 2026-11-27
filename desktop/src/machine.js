@@ -134,9 +134,9 @@ function readMetrics(text) {
     const points = v.filter(p => Array.isArray(p) && p.length >= 2 && Number.isFinite(p[0]) && Number.isFinite(p[1])).map(p => [p[0], p[1]]);
     if (points.length) curves[k] = thin(points);
   }
-  if (!Object.keys(metrics).length && !Object.keys(curves).length) throw new MachineError(METRICS_FILE + ' 里没有指标数据');
+  if (!Object.keys(metrics).length && !Object.keys(curves).length && !Array.isArray(raw.trials)) throw new MachineError(METRICS_FILE + ' 里没有指标数据');
   const seed = Number.isFinite(raw.seed) ? raw.seed : null;   // kept for the round's record, when the script says it
-  return { metrics, curves, seed };
+  return { metrics, curves, seed, ...(Array.isArray(raw.trials) ? {trials:raw.trials.slice(0,160)} : {}) };
 }
 
 class MachineStore {
@@ -369,6 +369,32 @@ class Machines {
       if (r.code === 0 && /ok/.test(r.tail)) return { ok: true, words: '连上了，文件夹也在' };
       return { ok: false, words: sshWords(r.tail) };
     } catch (error) { return { ok: false, words: error.message }; }
+  }
+
+  async reference(machine, original, rel, signal) {
+    const {safeRel}=require('./project-inventory');
+    if(typeof rel!=='string')throw new MachineError('请确认权重和配置的位置');
+    const remote=rel.replace(/\\/g,'/');
+    if(!safeRel(machine.kind==='local'?rel:remote.replace(/^(?:[A-Za-z]:)?\//,'')))throw new MachineError('请确认权重和配置的位置');
+    if(machine.kind==='local') {
+      const root=fs.realpathSync(original), file=path.join(root,...rel.split('/'));
+      const actual=await fs.promises.realpath(file).catch(()=>null);
+      if(actual!==file || !(await fs.promises.stat(file)).isFile()) throw new MachineError('在原位置找不到文件：'+rel);
+      if(require('./project-inventory').assetPath(rel) && fs.statSync(file).size<1024 && fs.readFileSync(file,'utf8').startsWith('version https://git-lfs.github.com/spec/')) throw new MachineError('原位置只有 Git LFS 指针，请选择已有实际权重的文件夹');
+      if(/[\x00-\x1f]/.test(file) || /[\x24\x60%!"^&|<>();{}]/.test(file)) throw new MachineError('本机命令不能安全引用此位置');
+      return process.platform==='win32'?'"'+file+'"':"'"+file.replace(/'/g,"'\\''")+"'";
+    }
+    if(!/^(?:[A-Za-z]:)?[\p{L}\p{N}_. /-]+$/u.test(remote)) throw new MachineError('远端权重路径不能安全引用，请重新核对');
+    const windows=machine.os==='windows';
+    const quoted=windows?'"'+remote.replace(/\//g,'\\')+'"':"'"+remote+"'";
+    let check;
+    if(windows){
+      const probe="$f=Get-Item -LiteralPath '"+remote+"' -ErrorAction SilentlyContinue; if($f -and !$f.PSIsContainer -and ($f.Length -gt 1024 -or !(Get-Content -LiteralPath $f.FullName -TotalCount 1 -ErrorAction SilentlyContinue | Select-String -SimpleMatch 'version https://git-lfs.github.com/spec/'))) { 'FOUND' }";
+      check='powershell -NoProfile -NonInteractive -EncodedCommand '+Buffer.from(probe,'utf16le').toString('base64');
+    }else check='test -f '+quoted+' && ! head -c 64 '+quoted+' | grep -q "^version https://git-lfs.github.com/spec/" && echo FOUND';
+    const result=await this.exec('ssh',[...sshArgs(machine),machine.host,remoteLine(machine,check)],{signal});
+    if(result.code!==0 || !/^FOUND\s*$/m.test(result.tail)) throw new MachineError('在所选训练机上找不到 '+rel+'，尚未开始训练');
+    return quoted;
   }
 
   // Send the changed files: [{path, data: Buffer}] into the machine's folder.

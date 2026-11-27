@@ -195,7 +195,7 @@ def _module_roles(value):
     return clean
 
 
-MODULE_KEYS = {'name', 'what', 'criteria', 'level', 'reuse', 'dispatch', 'tech', 'parts', 'folder', 'roles', 'after'}
+MODULE_KEYS = {'score_kind', 'difficulty', 'name', 'what', 'criteria', 'level', 'reuse', 'dispatch', 'tech', 'parts', 'folder', 'roles', 'after'}
 
 
 def module_after(module):
@@ -289,6 +289,12 @@ def validate(outline):
                               'level': level, 'reuse': _reuse(module.get('reuse', [])), 'dispatch': dispatch(module.get('dispatch')),
                               'tech': _text(module.get('tech', ''), LIMITS['tech'], '技术细节', allow_empty=True),
                               'parts': _parts(module.get('parts', []))})
+        if 'score_kind' in module and module['score_kind'] in ('ui', 'data', 'test', 'chore', 'logic', 'docs'):
+            clean_modules[-1]['score_kind'] = module['score_kind']
+        if 'difficulty' in module:
+            if module['difficulty'] not in ('normal', 'hard', 'unknown'):
+                raise OutlineError('不认识这个事前难度')
+            clean_modules[-1]['difficulty'] = module['difficulty']
         assigned = _module_roles(module.get('roles'))
         _check_roles(clean_modules[-1], assigned, known)
         if assigned != NO_ROLES:   # left out when unused, so outlines approved before roles existed keep their fingerprint

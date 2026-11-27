@@ -885,6 +885,7 @@
     if (!floorsView) {
       floorsView = window.FloorsView.mount(slot, {
         onSelect: id => { selectedFloor = id; renderFloors(); messagesSig = null; if (lastItems) renderMessages(floorItems(lastItems)); },
+        onInventory: async(action,input)=>{const result=await api.takeover(action,input);if(action==='confirm') await loadFloors();return result;},
         onTopic: async (action, input) => { const result = await api.researchTopic(action, input); if (action === 'confirm') { selectedFloor = result.floors[0]; await loadFloors(); await refresh(); } return result; },
         onExperts: () => openExperts(),
         onAdd: async (items, before) => { await api.addFloors(items, before); await loadFloors(); },
@@ -910,7 +911,7 @@
       floorNote.hidden = true;
       slot.append(floorNote);
     }
-    floorsView.update({ folder: state.project.folder, floors: floorsData.floors, templates: floorsData.templates, selected: selectedFloor });
+    floorsView.update({ folder: state.project.folder, inventory:floorsData.inventory, floors: floorsData.floors, templates: floorsData.templates, selected: selectedFloor });
     const f = selectedFloor && floorsData.floors.find(x => x.id === selectedFloor);
     const base = ui.input.dataset.base || (ui.input.dataset.base = ui.input.placeholder);
     ui.input.placeholder = f ? '在「' + f.name + '」说说要做什么……' + (f.template === 'research' ? '（比如：让刹车距离小于 0.5 米）' : '') : base;
@@ -957,7 +958,20 @@
       if (d.paper) {
         for (const c of d.paper.sections) {
           const row=el('details'); row.append(el('summary','',c.title+' · '+(c.reviewer?'已复核':c.body?'待独立复核':'待写作')));
+          if(c.existing&&!c.body) row.append(el('p','note','接手前已有初稿 · '+c.existing.path));
           if(c.body) row.append(el('p','document-text',c.body.replace(/\{\{(F\d+)\}\}/g,(_,id)=>d.paper.evidence.facts[id]).replace(/\[\[(S\d+)\]\]/g,'[$1]')));
+          if(c.proof?.decision && c.proof.decision!=='ALLOW') {
+            row.open=true;
+            for(const issue of c.proof.results.filter(r=>r.decision!=='ALLOW')) row.append(el('p','note',
+              (issue.relation==='contradicted'?'实测有反例':issue.decision==='BLOCK'?'格式或审核未通过':'材料还不够')+' · '+issue.reason+' '+issue.text));
+            const edit=el('textarea'); edit.value=c.body; edit.setAttribute('aria-label','核对后的正文');
+            const title=el('input');title.value=d.paper.title||d.goal;title.setAttribute('aria-label','论文标题');
+            const captions=el('textarea');captions.value=(c.captions||[]).join('\n');captions.setAttribute('aria-label','本章图注，每行一条');
+            row.append(el('label','','论文标题'),title,edit);if(c.captions?.length)row.append(el('label','','图注'),captions);
+            if(c.proof.decision==='REVIEW') row.append(el('p','note','这些句子软件没法自己核实。你看过觉得没问题，可以直接放行；也可以改好再核对。'),
+              button('这几句我看过，没问题','primary',()=>renderDocument('confirm-evidence')));
+            row.append(button('用修订稿重新核对','secondary',()=>renderDocument('correct-evidence',{body:edit.value,title:title.value,captions:captions.value.split('\n').filter(Boolean)})));
+          }
           if(c.reviewer) row.append(el('small','note',nameOf(c.author)+' 起草 · '+nameOf(c.reviewer)+' 复核'));
           for(const check of c.sourceChecks||[]) row.append(el('p','note',check.id+' · '+check.evidence));
           box.append(row);
@@ -1571,10 +1585,55 @@
     }
     if (bill.best) {
       const best = el('div', 'bill-row');
-      best.append(el('span', 'bill-label', '最好'), el('span', 'bill-value', bill.best.name),
+      best.append(el('span', 'bill-label', '历史一次过审率'), el('span', 'bill-value', bill.best.name),
         el('span', 'bill-note', bill.best.modules + ' 个模块，' + bill.best.firstPass + '% 一次过审'));
       rows.push(best);
     }
+    const detail = el('details', 'bill-details');
+    detail.append(el('summary', '', '同类工作的派活成绩'));
+    for (const cell of bill.cells || []) {
+      const s = cell.first,
+        a = cell.accepted;
+      const range = s.interval.map((v) => Math.round(v * 100) + '%').join('～');
+      detail.append(
+        el(
+          'p',
+          '',
+          cell.provider +
+            '/' +
+            cell.model +
+            ' · ' +
+            { write: '写', review: '查' }[cell.role] +
+            ' · ' +
+            ({ ui: '界面', test: '测试', data: '数据', docs: '文档', chore: '杂活', logic: '功能' }[cell.kind] || cell.kind) +
+            ' · ' +
+            { normal: '普通', hard: '难', unknown: '难度未知' }[cell.difficulty] +
+            '：' +
+            s.label +
+            '。首次通过 ' +
+            s.success +
+            '，退回 ' +
+            s.failure +
+            '，待定 ' +
+            s.pending +
+            '，未知 ' +
+            s.unknown +
+            '。已判定样本的 95% 区间 ' +
+            range +
+            '。人工接受 ' +
+            a.success +
+            '，退回 ' +
+            a.failure +
+            '，待定 ' +
+            a.pending +
+            '，未知 ' +
+            a.unknown +
+            '。'
+        )
+      );
+    }
+    if (!bill.cells?.length) detail.append(el('p', '', '证据不足'));
+    rows.push(detail);
     ui.bill.replaceChildren(...rows);
   }
 

@@ -257,6 +257,17 @@ function roundText(round, state) {
     for (const t of round.verdict) lines.push(`| ${t.label} | ${num(t.value)}${t.unit ? ' ' + t.unit : ''} | ${opText(t.op)} ${num(t.target)} | ${t.value === null ? '没有数据' : t.pass ? '✓ 过了' : '✗ 没过'} |`);
     lines.push('');
   }
+  if (round.coverage) {
+    const words = {passed:'已测通过', below:'已测未达标', error:'运行出错', unrun:'尚未运行', missing:'材料不足'};
+    lines.push('## 实验清单', '');
+    for (const unit of round.coverage.rows) {
+      const label = [unit.checkpoint, unit.initial, unit.mode].filter(x=>x!=null).join(' · ');
+      lines.push('- '+label+' · '+words[unit.status]+' · '+unit.reason);
+      for (const a of unit.history)
+        lines.push('  - '+a.attempt+' · '+words[a.status]+(unit.chosen===a.attempt?'（本轮采用）':''));
+    }
+    lines.push('');
+  }
   const curves = round.data && round.data.curves ? Object.entries(round.data.curves) : [];
   if (curves.length) {
     lines.push('## 曲线', '');
@@ -274,6 +285,17 @@ function roundText(round, state) {
 function roadmapText(state) {
   const rm = state.roadmap || { thresholds: [] };
   const lines = ['# 实验路线图', '', `目标：${rm.goal || state.goal}`, '', '## 指标门槛', '', ...rm.thresholds.map(t => `- ${t.label}（${t.key}）${opText(t.op)} ${num(t.target)}${t.unit ? ' ' + t.unit : ''}`), ''];
+  if (state.protocol) {
+    lines.push('## 已确认的评测协议', '');
+    if (state.protocol.type==='groups') lines.push(state.protocol.groups.join('、'));
+    else {
+      const p=state.protocol;
+      lines.push('检查点 '+p.checkpoints.join('、')+' · 训练种子 '+p.trainingSeed+' · 评测种子 '+p.evaluationSeed,
+        '每个检查点 10 对初态、D/S 各 10 条、每条 600 步。');
+      for (const w of p.windows) lines.push('- '+(w.kind==='stop'?'停车':'跟踪')+' '+w.from+'～'+w.to+(w.kind==='track'?' · 目标 '+w.target+' m/s':''));
+    }
+    lines.push('');
+  }
   if (rm.train) lines.push('## 命令（你确认过的）', '', '```', rm.train, rm.eval || '', '```', '');
   const done = (state.rounds || []).filter(r => r.verdict);
   if (done.length) {

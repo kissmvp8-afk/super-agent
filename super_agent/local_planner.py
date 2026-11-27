@@ -486,12 +486,19 @@ def _new_roles(value, offered):
     return made
 
 
-def parse_outline(output, offered=(), rules=(), *, professional_mode=False, previous=None):
+def parse_outline(output, offered=(), rules=(), *, professional_mode=False, previous=None, prospective=False):
     """The planning AI's outline. It names roles by id; the copies of the roles are the app's (offered), never the AI's, except the
     roles it made for this request (new_roles), which the user sees marked and can keep or drop. The team's rules are the app's."""
     value = _between(output, OUTLINE_START, OUTLINE_END)
     if type(value) is not dict:
         raise OutlineError('AI 返回的内容格式不对，请再试一次')
+    for module in value.get('modules') or []:
+        if isinstance(module, dict):
+            module.pop('score_kind', None)
+            module.pop('difficulty', None)  # only the local pre-dispatch rule supplies it
+            if prospective:
+                from .local_score import difficulty
+                module['difficulty'] = difficulty(module)
     if professional_mode:
         value['professional'] = professional.sections(value.get('professional'), OutlineError, planner=True, previous=previous)
     else:

@@ -150,7 +150,7 @@ function failureWords(name, said) {
 // Run once. Returns {output, tail} (tail: what to hand to the backend). PlannerError with a plain message otherwise; `aborted` is
 // true on it when the run was cancelled (signal), so the caller can tell a stop from a failure.
 async function run(id, prompt, { mode = 'plan', cwd = null, model = null, secret = null, env = process.env, platform = process.platform,
-  timeout = null, onProgress = () => {}, signal = null, stageRefs = null } = {}) {
+  timeout = null, onProgress = () => {}, onExecuted = null, signal = null, stageRefs = null } = {}) {
   id = providers.canonical(id);
   const spec = MODES[mode] && MODES[mode][id];
   if (!spec) throw new PlannerError(mode === 'plan' ? '这一家暂时不能用来做规划，请在“AI 助手”里换一家' : '这一家暂时不能用来写代码或检查');
@@ -208,6 +208,7 @@ async function run(id, prompt, { mode = 'plan', cwd = null, model = null, secret
       });
       child.stderr.on('data', chunk => { errors = (errors + chunk).slice(-4000); onProgress(chunk); });
       child.stdin.on('error', () => {});   // a program that does not read its input must not crash the app
+      if(onExecuted) child.once('spawn',onExecuted);
       child.on('error', () => stop('没能启动 ' + providers.provider(id).name + ' 的程序'));
       child.on('close', code => {
         if (finished) return;
