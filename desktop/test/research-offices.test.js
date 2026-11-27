@@ -1,0 +1,281 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs'),
+  os = require('node:os'),
+  path = require('node:path');
+const { FloorStore } = require('../src/floors');
+const { topicManager, topicPlan } = require('../src/research-topic');
+const rooms = require('../src/research-rooms');
+const { ResearchOffices } = require('../src/research-offices');
+const { selectJob, seats } = require('../src/research-roles');
+const { FloorTickets } = require('../src/floor-tickets');
+const { districtView } = require('../src/attention');
+function building(t) {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'direction-test-'));
+  t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+  const floors = new FloorStore(path.join(folder, 'floors.json'));
+  const ids = floors.add(folder, [{ template: 'survey' }, { template: 'research' }, { template: 'writing' }]);
+  const [survey, lab, paper] = ids.map((id) => floors.floor(folder, id));
+  lab.requests = ['a', 'b'];
+  survey.requests = ['s'];
+  paper.requests = ['w'];
+  lab.roomMeta = {
+    a: { direction: '温度', shared: ['entropy_coef'], affects: [] },
+    b: { direction: 'Actor', shared: ['entropy_coef'], affects: [] },
+  };
+  floors.save();
+  return { folder, floors, lab, survey, paper };
+}
+const deps = {
+  settings: { roles: { plan: 'claude' } },
+  agents: () => ['codex', 'claude', 'antigravity'].map((id) => ({ id })),
+  secretOf: () => null,
+  available: () => true,
+  changed() {},
+};
+test('research and algorithm decision makers, independent fallback, and single-provider second perspective', () => {
+  assert.deepEqual(selectJob('research', deps), { provider: 'codex', model: 'astra' });
+  assert.equal(selectJob('algorithm', deps).provider, 'claude');
+  assert.equal(seats(selectJob('research', deps), deps).critic, 'antigravity');
+  const lone = { ...deps, agents: () => [{ id: 'codex' }] };
+  assert.equal(selectJob('algorithm', lone).substitution.expected, 'claude');
+  assert.equal(seats(selectJob('algorithm', lone), lone).selfReview, true);
+  const noDefault = {
+    ...deps,
+    agents: () => [{ id: 'glm' }, { id: 'deepseek' }],
+    cells: { counts: ({ provider }) => ({ success: provider === 'glm' ? 9 : 2, failure: 2 }) },
+  };
+  assert.equal(selectJob('research', noDefault).provider, 'glm');
+});
+test('an unavailable astra falls back once and a financial decision cannot be retried under another provider', async () => {
+  const calls = [];
+  const offices = new ResearchOffices({
+    ...deps,
+    runAI: async (id) => {
+      calls.push(id);
+      if (id === 'codex') throw Error('model_not_found');
+      return '方案';
+    },
+  });
+  const result = await offices.draft('research', 'fixture', 'project', 'room', '拟方案');
+  assert.deepEqual(calls, ['codex', 'claude']);
+  assert.equal(result.job.substitution.expectedModel, 'astra');
+  offices.runAI = async (id) => {
+    calls.push(id);
+    throw Error('预算可能超支，请先确认');
+  };
+  await assert.rejects(offices.draft('research', 'fixture', 'project', 'room', '拟方案'), /预算/);
+  assert.deepEqual(calls, ['codex', 'claude', 'codex']);
+});
+test('one confirm creates three floors and one durable request per edited direction', async (t) => {
+  const { folder } = building(t),
+    floors = new FloorStore(path.join(folder, 'topic.json'));
+  const ids = new Map(),
+    runs = [];
+  const backend = () => ({
+    request: async (method, x) => {
+      if (method === 'request.list') return [];
+      if (!ids.has(x.message_id))
+        ids.set(
+          x.message_id,
+          x.suggestions.map((s, i) => ({ id: 'room-' + ids.size + '-' + i, text: s.text })),
+        );
+      return ids.get(x.message_id);
+    },
+  });
+  const manager = topicManager({
+    floors,
+    backend,
+    startFloor: async (_, f, i) => runs.push([f.template, i.id]),
+    notify() {},
+  });
+  const plan = {
+    ...topicPlan('给 tita 做刹车实验'),
+    directions: [
+      { direction: '温度', goal: '改变熵', shared: ['entropy_coef'], affects: [{ room: 'Actor', why: '观察动作' }] },
+      { direction: 'Actor', goal: '训练 Actor', shared: ['entropy_coef'] },
+    ],
+  };
+  await manager.confirm(folder, plan, {});
+  await manager.confirm(folder, plan, {});
+  const [s, l, w] = floors.data.projects[folder].floors;
+  assert.deepEqual([s.template, l.template, w.template], ['survey', 'research', 'writing']);
+  assert.equal(l.requests.length, 2);
+  assert.equal(l.roomMeta[l.requests[0]].affects[0].room, l.requests[1]);
+  floors.finish(folder, s.id, {}, '已确认的调研结论');
+  await manager.advance(folder);
+  assert.deepEqual(
+    runs.map((r) => r[0]),
+    ['survey', 'research', 'research'],
+  );
+});
+const metric = { key: 'reward', target: 100, op: '>=' };
+function sample(f, id, n, at, value, old, next) {
+  return rooms.record(
+    f,
+    { request: id, roadmap: { thresholds: [metric] }, pivotSettings: { improvement: 0.02 } },
+    {
+      step: 'decided',
+      n,
+      endedAt: at,
+      run: { ok: true },
+      data: { metrics: { reward: value } },
+      change: { keys: old == null ? [] : [{ key: 'entropy_coef', old, value: next }] },
+      conclusion: { text: '记录了本轮表现。' },
+    },
+    n,
+  );
+}
+test('briefs and shared-key alerts have verifiable measurements, correlate without waking peers, and detect opposing changes', (t) => {
+  const { lab } = building(t);
+  sample(lab, 'b', 0, 100, 10);
+  sample(lab, 'a', 1, 200, 4, 1, 2);
+  assert.deepEqual(
+    rooms.inbox(lab, 'b').map((x) => x.kind),
+    ['result', 'heads-up'],
+  );
+  assert.match(rooms.context(lab, 'b'), /entropy_coef/);
+  sample(lab, 'b', 1, 300, 14, 2, 1);
+  assert.match(lab.roomMeta.a.affects[0].why, /10 变为 14/);
+  sample(lab, 'a', 2, 400, 6, 2, 3);
+  const proposal = sample(lab, 'b', 2, 500, 15, 1, 0.8);
+  assert.deepEqual(proposal.rooms, ['b', 'a']);
+  const count = lab.talk.length;
+  sample(lab, 'b', 2, 500, 15, 1, 0.8);
+  assert.equal(lab.talk.length, count);
+  const out = rooms.letters(lab, 'a', 4, Array(4).fill({ to: 'b', kind: 'joint', text: '一起设计下一轮' }));
+  assert.equal(out, null);
+  assert.equal(lab.talk.filter((m) => m.author === 'ai').length, 3);
+  const n = lab.talk.at(-1).n;
+  assert.deepEqual(rooms.letters(lab, 'b', 4, [{ to: 'a', kind: 'answer', text: '同意', reply_to: n, agree: true }]), [
+    'a',
+    'b',
+  ]);
+  rooms.letters(lab, 'b', 4, [{ to: 'a', kind: 'question', text: '第五条' }]);
+  assert.equal(lab.talk.filter((m) => m.author === 'ai').length, 4);
+});
+test('joint proposal has one review, one consent and measured results recorded in both offices', async (t) => {
+  const { folder, floors, lab } = building(t),
+    calls = [];
+  const states = Object.fromEntries(
+    ['a', 'b'].map((request) => [
+      request,
+      {
+        folder,
+        request,
+        confirmed: true,
+        machine: 'm',
+        rounds: [],
+        roadmap: { thresholds: [metric], train: 'train {checkpoint}' },
+      },
+    ]),
+  );
+  const engine = { get: (id) => states[id], actives: new Map(), start() {}, stop() {} };
+  const offices = new ResearchOffices({
+    ...deps,
+    floors,
+    research: () => engine,
+    runAI: async (p, prompt, opts) => {
+      calls.push([p, opts.model]);
+      if (prompt.includes('PANEL_CRITIC_JSON'))
+        return '{"items":[{"point":"顺序","stance":"agree","reason":"两项可对比","topic":"detail"}]}';
+      if (prompt.includes('PANEL_REPLY_JSON')) return '{"replies":[{"n":1,"reply":"adopt","replyReason":"采用顺序"}]}';
+      return JSON.stringify({
+        title: '先温度再 Actor',
+        stages: [{ room: 'a', fix: 'Actor', train: '温度', gate: '奖励达到 100', thresholds: [metric] }],
+      });
+    },
+  });
+  const plan = await offices.propose(folder, lab, ['a', 'b'], '温度有影响');
+  assert.deepEqual(
+    calls.map((x) => x[0]),
+    ['codex', 'antigravity', 'codex'],
+  );
+  assert.equal(calls[0][1], 'astra');
+  function attention() {
+    return districtView(
+      [{ name: 'tita', folder, brief: { floors: [{ ...lab, level: 2, rooms: [], ...offices.view(lab) }] } }],
+      {},
+    ).items;
+  }
+  assert.equal(attention().filter((x) => x.kind === 'joint-plan').length, 1);
+  offices.decide(folder, { floor: lab.id, joint: plan.id, approve: true });
+  assert.equal(attention().length, 0);
+  assert.throws(() => offices.decide(folder, { floor: lab.id, joint: plan.id, approve: true }), { status: 409 });
+  assert.equal(offices.next(states.b, { kind: 'finish' }).kind, 'joint-wait');
+  const action = offices.next(states.a, { kind: 'finish' });
+  assert.equal(action.joint.stage, 1);
+  await offices.decided(
+    states.a,
+    {
+      n: 0,
+      step: 'decided',
+      joint: action.joint,
+      run: { ok: true, job: { folder: 'work' } },
+      change: {},
+      data: { metrics: { reward: 111 } },
+      checkpoint: 'best.pt',
+      endedAt: 12,
+    },
+    0,
+  );
+  assert.equal(lab.joint.status, 'done');
+  assert.ok(offices.receive(states.b));
+  assert.equal(states.b.rounds[0].data.metrics.reward, 111);
+  assert.equal(states.b.jointBase.checkpoint, 'best.pt');
+  assert.equal(offices.receive(states.b), false);
+  const nextPlan = await offices.propose(folder, lab, ['a', 'b'], '再对照一次');
+  offices.decide(folder, { floor: lab.id, joint: nextPlan.id, approve: true });
+  offices.stop(folder, { floor: lab.id, joint: nextPlan.id });
+  assert.equal(lab.joint.status, 'stopped');
+  const next = { kind: 'begin', n: 2 };
+  assert.equal(offices.next(states.b, next), next);
+  assert.throws(() => offices.stop(folder, { floor: lab.id, joint: nextPlan.id }), { status: 409 });
+});
+test('tickets read an existing measurement first, restrict new steps, return results and keep unpaid work off attention', async (t) => {
+  const { folder, floors, lab, paper } = building(t);
+  const calls = [],
+    reports = [];
+  const engine = {
+    get: (id) =>
+      id === 'a' ? { rounds: [{ n: 5, step: 'decided', run: { ok: true }, data: { metrics: { reward: 6 } } }] } : null,
+  };
+  const offices = {
+    job: () => ({ provider: 'glm' }),
+    draft: async () => {
+      calls.push('proposal');
+      return {
+        job: { provider: 'codex', model: 'astra' },
+        text: JSON.stringify({
+          status: 'accept',
+          reason: '需要新指标',
+          steps: ['运行 600 步，返回表格'],
+          paid: calls.length === 2,
+        }),
+      };
+    },
+  };
+  const tickets = new FloorTickets({
+    floors,
+    offices,
+    research: () => engine,
+    changed() {},
+    dispatch: async (_, t) => {
+      reports.push(t.order.steps[0].text);
+      return '第 6 轮，结果表已登记';
+    },
+  });
+  const raw = { floor: lab.id, kind: 'data', text: '查奖励', why: '实验章节', metric: 'reward', round: 5 };
+  assert.match((await tickets.request(folder, 'w', raw)).result, /6/);
+  assert.equal(tickets.all(folder).length, 0);
+  const done = await tickets.request(folder, 'w', { ...raw, text: '补充另一组', metric: 'brake' });
+  assert.equal(done.status, 'done');
+  assert.match(paper.mail.at(-1).text, /第 6 轮/);
+  assert.equal(reports.length, 1);
+  const wait = await tickets.request(folder, 'w', { ...raw, kind: 'experiment', text: '租机做对照', metric: 'z' });
+  assert.equal(wait.needsUser, true);
+  await tickets.decide(folder, { floor: lab.id, ticket: wait.id, approve: false });
+  await assert.rejects(tickets.decide(folder, { floor: lab.id, ticket: wait.id, approve: true }), { status: 409 });
+  assert.equal(reports.length, 1);
+});

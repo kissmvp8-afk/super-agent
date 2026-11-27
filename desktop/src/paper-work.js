@@ -68,6 +68,8 @@ async function advance(engine, s, signal) {
   }
   engine.save(s);
   while (p.index < p.sections.length) {
+    if(engine.manager?.waitingTickets?.(s.folder,s.request)){s.waitingForTicket=true;s.status='waiting';engine.save(s);return;}
+    delete s.waitingForTicket;
     const c = p.sections[p.index],
       feedback = c.feedback || '';
     if(c.body && c.proof?.decision && c.proof.decision!=='ALLOW') {
@@ -89,9 +91,9 @@ async function advance(engine, s, signal) {
       }
     }
     const reviewing = Boolean(c.body);
-    const { maker, checker } = engine.who(c.author);
-    const initialProvider = reviewing ? checker : maker;
-    if (!initialProvider || (reviewing && initialProvider === c.author)) throw new Error('需要连接另一家 AI 独立复核这一章');
+    const { maker, checker } = engine.who(c.author,'writing',reviewing?'review':'draft');
+    let provider = reviewing ? checker : maker;
+    if (!provider || (reviewing && provider === c.author)) throw new Error('需要连接另一家 AI 独立复核这一章');
     const instructions = reviewing
       ? '按正文顺序逐处核对引用。同一出处提到两次也要分别核对所支持的论断，给出原文依据。证据不足或数据陈述不成立须退回。返回 {pass,note,sourceChecks:[{id:"S1",supported:true,evidence:"逐字引用能支持该论断的一段原文"}],expertChecks:[]}。\n待审正文：' +
         [c.body,...(c.captions||[])].join('\n')
@@ -117,24 +119,16 @@ async function advance(engine, s, signal) {
       '\n用 <<<CHAPTER_JSON 和 CHAPTER_JSON>>> 两行包住 JSON。';
     const exclude = reviewing ? [c.author] : [];
     const relayCfg = engine.relay ? engine.relay({ exclude }) : { candidates: [], allow: () => false };
-    const { result, provider, relayed } = await runWithRelay({
-      provider: initialProvider,
-      exclude,
-      candidates: relayCfg.candidates || [],
-      allow: relayCfg.allow || (() => true),
-      signal,
-      run: (pid) => engine.runAI(pid, prompt, {
-        mode: 'plan',
-        signal,
-        purpose: s.goal.slice(0, 40) + ' · ' + c.title + ' · ' + (reviewing ? '复核' : '起草'),
-        activity: { folder: s.folder, request: s.request, step: p.index + '-' + (reviewing ? 'review' : 'draft'), name: c.title },
-      }),
-      onRelay: (info) => {
-        (s.relays ??= []).push({ step: c.title + (reviewing ? '·复核' : '·起草'), from: info.from, to: info.to, at: Date.now() });
-        engine.save(s);
-      },
-    });
-    if (relayed) c.relayed = relayed;
+    const run=async(job,extra='')=>{
+      const out=await runWithRelay({provider:job.provider,exclude,candidates:relayCfg.candidates||[],allow:relayCfg.allow||(()=>true),signal,
+        run:pid=>engine.runAI(pid,prompt+extra,{mode:'plan',model:pid===job.provider?job.model:undefined,signal,
+          purpose:s.goal.slice(0,40)+' · '+c.title+' · '+(reviewing?'复核':'起草'),
+          activity:{folder:s.folder,request:s.request,step:p.index+'-'+(reviewing?'review':'draft'),name:c.title}}),
+        onRelay:info=>{(s.relays??=[]).push({step:c.title+(reviewing?'·复核':'·起草'),from:info.from,to:info.to,at:Date.now()});engine.save(s);}});
+      provider=out.provider;if(out.relayed)c.relayed=out.relayed;return out.result;};
+    const order=!reviewing && engine.manager.orders?await engine.manager.orders.prepare(s,s.request+'-chapter-'+p.index+'-'+c.attempt,'algorithm',
+      JSON.stringify({goal:s.goal,chapter:c.title,chapterList:p.chapters,sources:p.evidence.sources,facts:p.evidence.facts,feedback}),{signal}):null;
+    const result=order?await engine.manager.orders.run(s,order,run):await run({provider});
     signal.throwIfAborted();
     const report = splitReport(result.tail || result.output || '');
     const match = report.clean.match(/<<<CHAPTER_JSON\s*([\s\S]+?)\s*CHAPTER_JSON>>>/);
@@ -143,6 +137,7 @@ async function advance(engine, s, signal) {
     try {
       if (!match) throw new Error('本章报告格式不完整');
       const answer = JSON.parse(match[1]);
+      for(const t of (answer.tickets || []).slice(0,3)) await engine.manager?.ticket?.(s.folder,s.request,t);
       if (!reviewing) {
         c.author = provider;
         c.body = paper.checkBody(answer.body, p.evidence);

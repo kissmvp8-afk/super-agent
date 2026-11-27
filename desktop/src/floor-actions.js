@@ -38,11 +38,16 @@ function plain(error) {
   return error;
 }
 
-function register({ handle, dataDir, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, backend, settings, runAI, secretOf, agents, critic, reviewAvailable = () => true, send, notify, budget, planRequest = () => {}, briefFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {} }) {
+function register({ handle, dataDir, grades, credentials, pickFolder, openBrowser, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, backend, settings, runAI, secretOf, agents, critic, reviewAvailable = () => true, send, notify, budget, planRequest = () => {}, briefFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {} }) {
   const floors = new FloorStore(path.join(dataDir, 'floors.json'));
   const takeover=new (require('./takeover').Takeover)(path.join(dataDir,'takeovers'),{github:inventoryGithub,assets:inventoryAssets,tests:require('./inventory-tests').inspect});
   const machineStore = new MachineStore(path.join(dataDir, 'machines.json'));
-  const machines = new Machines();
+  machineStore.savedToken=id=>credentials?.has('autodl-'+id)===true;
+  const machines = new Machines({store:machineStore});
+  const rooms = require('./research-rooms');
+  const offices = new (require('./research-offices').ResearchOffices)({floors,settings,agents,available:reviewAvailable,grades,critic,runAI,secretOf,
+    research:()=>research, changed:(folder,f)=>{send('floors:changed',{folder}); scheduleOfficeNote(folder,f);},
+    single:folder=>{if(settings.noteSingleAI?.()) notify(folder,'研究会审','现在只连了一家 AI，没有别家帮着挑毛病，建议再连一家。');}});
   const workRoot = path.join(dataDir, 'research-work');
 
   const vaultOf = folder => {
@@ -103,9 +108,163 @@ function register({ handle, dataDir, officesFor = () => [], inventoryGithub, inv
     experts.sync(vault, changed, { tasteOnly: true });
   };
   const office=expertActions({experts, services:expertServices, runAI, who, secretOf, notify});
+  const changed=folder=>send('floors:changed',{folder});
+  const allowWrite=async(folder,dest)=>{const rel=path.relative(fs.realpathSync(folder),fs.realpathSync(dest));
+    return !path.isAbsolute(rel) && rel!=='..' && !rel.startsWith('..'+path.sep) || await confirmExternal('允许本次写入项目外的文件夹？',dest);};
+  // Coalesce a burst of room updates into one marked note and one external-write decision.
+  const pendingNotes = new Map();
+  function scheduleOfficeNote(folder, f) {
+    if (f?.template !== 'research' || f.requests.length < 2 || !vaultOf(folder)) return;
+    const key = folder + '\0' + f.id;
+    if (pendingNotes.has(key)) { pendingNotes.get(key).dirty = true; return; }
+    const work = {dirty:true};
+    pendingNotes.set(key, work);
+    work.promise = Promise.resolve().then(async () => {
+      while (work.dirty) {
+        work.dirty = false;
+        const vault = vaultOf(folder);
+        if (!vault) return;
+        const files = require('./vault-files');
+        const parts = ['Super Agent', obsidian.noteName(path.basename(folder)), '实验日志', obsidian.noteName(f.name), '方向之间.md'];
+        const file = files.locate(vault,parts), content = offices.note(f);
+        const old = fs.existsSync(file) ? fs.readFileSync(file) : null;
+        if (old?.toString('utf8') === obsidian.merged(file,content)) continue;
+        if (!await allowWrite(folder,vault)) return;
+        files.write(vault,parts,offices.note(f),{managed:true,expected:old});
+      }
+    }).catch(() => {}).finally(() => pendingNotes.delete(key));
+  }
+  const externalFetch=(...args)=>{if(expertServices.offline?.())throw Error('当前处于离线模式');return fetch(...args);};
+  const drive=new (require('./model-drive').DriveVerification)({keys:credentials,open:openBrowser,fetcher:externalFetch,client:settings.value?.driveClientId || process.env.SUPER_AGENT_DRIVE_CLIENT_ID});
+  drive.folder=()=>settings.modelStore.folder;drive.binding=settings.value?.driveBinding;
+  const models=new (require('./model-files').ModelFiles)({floors,settings,machines,drive,changed,confirmWrite:allowWrite,chooseFolder:pickFolder,onlineOnly:require('./drive-desktop').onlyOnline,notify,
+    writeManifest:async(folder,table)=>{
+      const files=require('./vault-files'); files.write(folder,['.super-agent','models.md'],'## 模型\n'+table,{managed:true});
+      const vault=vaultOf(folder);
+      if(vault && await allowWrite(folder,vault))files.write(vault,['Super Agent',obsidian.noteName(path.basename(folder)),'实验日志','模型.md'],'## 模型\n'+table,{managed:true});
+    }});
+  const platform=new (require('./machine-platform').MachinePlatform)({store:machineStore,machines,keys:credentials,notify,offline:()=>expertServices.offline?.(),
+    protectedModels:async mid=>!Object.values(floors.data.projects).some(p=>
+      (p.models||[]).some(r=>r.machine===mid && !r.archived && !r.superseded && ['best','latest'].includes(r.kind) && !r.path) ||
+      p.floors.some(f=>f.template==='research' && f.requests.some(id=>{const s=research.get(id),r=s?.rounds.at(-1);
+        return s?.machine===mid && r?.run?.ok && (r.checkpoint || s.roadmap?.checkpoint) && r.step!=='decided';})))});
+  const tickets=new (require('./floor-tickets').FloorTickets)({floors,offices,research:()=>research,changed,
+    rental:(folder,t,to)=>{const rooms=t.room?[t.room]:to.requests;
+      return to.template==='research' && rooms.some(id=>{const s=research.get(id);return s?.machine && machineStore.get(s.machine)?.paid;});},
+    resume:(folder,id)=>{if(!id)return;
+      if(research.get(id)?.folder===folder)offices.wake([id]);
+      const d=documents.get(id);if(d?.folder===folder && d.waitingForTicket) {
+        const after=documents.active.get(id)?.job||Promise.resolve();
+        after.catch(()=>{}).then(()=>documents.start(id));
+      }
+    },
+    dispatch:async(folder,t)=>{
+      if(t.kind==='literature') {
+        const vault=vaultOf(folder),target=floors.floor(folder,t.to);
+        if(target.state==='done' && !t.reopened){
+          const receipt=floors.requestReopen(folder,target.id,{fromFloorId:t.from,note:t.text});
+          if(!receipt.reopened){t.reopen=receipt.ticket.id;floors.save();return;}
+          t.reopened=true;target.followups.find(item=>item.id===receipt.followup.id).officeTicket=t.id;floors.save();
+        }
+        return orders.exclusive(folder,target.id,()=>require('./literature-order').perform({folder,t,vault,offices,allow:()=>allowWrite(folder,vault),offline:expertServices.offline?.(),persist:()=>floors.save()}));
+      }
+      const target=floors.floor(folder,t.to);
+      if(target.template==='research'){
+        const eligible=target.requests.map(id=>research.get(id)).filter(s=>s?.confirmed && s.machine && (!t.room || s.request===t.room));
+        if(eligible.length===1){
+          t.inRoom=true;t.work=eligible[0].request;floors.save();
+          const after=research.actives.get(t.work)?.done || Promise.resolve();
+          after.catch(()=>{}).then(()=>research.start(t.work));return;
+        }
+      }
+      const text=[t.text,t.why,'已确认的执行单',...t.order.steps.map(x=>x.text)].join('\n');
+      const [item]=await backend().request('request.submit_suggestions',{folder,message_id:'ticket:'+t.id,suggestions:[{index:0,text}]});
+      t.work=item.id;floors.save();
+      if(!floors.floorOf(folder,item.id)) await placed(folder,item,t.to);
+      else if(!research.get(item.id) && !documents.get(item.id))await startFloor(folder,floors.floor(folder,t.to),item);
+    }});
+  const orders=new (require('./floor-orders').FloorOrders)({floors,offices,changed});
   const manager = {
+    orders,
+    powerForRound:(m,s,signal)=>platform.start(m,signal),
+    ticket:(folder,req,raw)=>tickets.request(folder,req,raw),
+    runnerGrade:(s,r,job,pass)=>offices.grade(s.folder,s.request+'-round-'+r.n,'execution',job,pass?'success':'failure'),
+    fallbackResearch:provider=>offices.job('research',[provider]),
+    async roadmapPanel(s,job,signal){
+      const {goal,thresholds,train,eval:evaluate,notes}=s.roadmap,proposal={goal,thresholds,train,eval:evaluate,notes};
+      const clean=value=>require('./research').parseRoadmap('<<<ROADMAP_JSON\n'+JSON.stringify(value)+'\nROADMAP_JSON>>>');
+      return require('./planning-review').convene({planner:job.provider,...offices.panel(job,s.folder),proposal,
+        context:[s.goal,s.stairs,rooms.context(floors.floorOf(s.folder,s.request),s.request)].filter(Boolean).join('\n'),
+        run:(provider,prompt)=>offices.call(provider===job.provider?job:{provider,model:require('./providers').modelFor(provider,'hard')},prompt,s.folder,s.request,'实验路线图会审',signal),
+        apply:(_,p)=>clean(p),projectAlternative:(_,p)=>clean(p),validate:p=>{try{clean(p);return true;}catch{return false;}}});
+    },
+    receiveOffice:s=>offices.receive(s),
+    waitingTickets:(folder,req)=>tickets.all(folder).some(t=>t.source===req && ['asked','accepted','running'].includes(t.status)),
+    roomState:s=>{
+      const f=floors.floorOf(s.folder,s.request), room= f && enrich(s.folder,f,{rooms:[{id:s.request}]}).rooms[0];
+      return {models:models.list(s.folder,s.request),slot:room?.slot||null,spent:room?.spent||0,
+        ...(f?.requests.length>1?{jointResults:[...(f.jointHistory || []),f.joint].filter(j=>j?.rooms.includes(s.request)).flatMap(j=>(j.results || []).map(r=>({joint:j.id,stage:r.stage,room:r.room,round:r.round,metrics:r.metrics,passed:r.passed}))),paused:room?.paused}:{})};
+    },
+    roomMeta(state,raw) {
+      const f=floors.floorOf(state.folder,state.request); if(!f) return {};
+      const initial=f.roomMeta?.[state.request];
+      const row=rooms.metadata(f,state.request,initial && !state.roadmap ? {...raw,...initial} : raw);
+      if(!row.direction && !row.shared.length && !initial) return {};
+      (f.roomMeta??={})[state.request]={...initial,...row}; offices.change(state.folder,f); return row;
+    },
+    officeNext:(s,next)=>{
+      const joint=offices.next(s,next);
+      if(joint!==next || s.pivotTransfer || s.pivotStop || ['asked','judging'].includes(s.pivot?.status))return joint;
+      const r=s.rounds.at(-1);
+      const t=tickets.all(s.folder).find(t=>t.inRoom && t.work===s.request && t.status==='running' && !s.rounds.some(x=>x.ticket===t.id));
+      if(t && s.confirmed && (!r || ['decided','joint-stopped'].includes(r.step)))return {kind:'begin',n:(r?.n??-1)+1,auto:false,ticket:t.id,
+        plan:{title:'递单 · '+t.text.slice(0,24),what:t.order.steps.map(x=>x.text).join('。')}};
+      return next;
+    },
+    async roundDecided(s,r,best){
+      if(r.ticket){
+        const t=tickets.all(s.folder).find(t=>t.id===r.ticket);
+        if(t && r.run?.ok){
+          const values=r.data?.metrics || {};
+          const result=t.metric && require('./floor-tickets').measurement(s,r,{...t.scope,metric:t.metric});
+          if(t.metric && !result){t.status='declined';t.decision='第 '+r.n+' 轮没有符合递单范围和精度的指标 '+t.metric;tickets.receipt(s.folder,floors.floor(s.folder,t.from),t);}
+          else tickets.delivered(s.folder,t.id,(result || '办公室 '+s.request+' 第 '+r.n+' 轮，'+JSON.stringify(values))+'。'+(r.conclusion?.text||''));
+        }
+      }
+      const row=models.record(s,r,best);
+      if(row) await models.fetch(s.folder,s.request,r.n);
+      await offices.decided(s,r,best);
+    },
+    roomPivot(s,p) {
+      const f=floors.floorOf(s.folder,s.request);
+      if(!rooms.send(f,s.request,p.verdict.room,s.rounds.at(-1).n,'heads-up',p.verdict.question)) throw Error('找不到要提醒的办公室');
+      offices.change(s.folder,f);
+    },
+    readMail(s) {
+      const f=floors.floorOf(s.folder,s.request);
+      if(!f || f.requests.length<2) return;
+      const unread=rooms.inbox(f,s.request);
+      const delivered=[...unread.filter(m=>m.kind==='result').slice(-5),...unread.filter(m=>m.kind!=='result').slice(-12).filter(m=>m.kind==='answer')];
+      return ()=>{if(delivered.length){rooms.read(f,s.request,delivered.map(m=>m.n));floors.save();}};
+    },
+    async planMail(s,r,signal) {
+      const f=floors.floorOf(s.folder,s.request);
+      if(!f || f.requests.length<2 || r.officePlan) return;
+      const mail=rooms.inbox(f,s.request);
+      const required=mail.filter(m=>m.kind==='heads-up');
+      if (!required.length) return; // Ordinary mail rides along with the next scheduled model turn.
+      const prompt='根据下一轮计划和收件箱安排实验。逐条回应共享配置提醒：重跑基线、固定旧值或说明不受影响的理由。只给 JSON {"plan":"具体安排","responses":[{"n":编号,"decision":"rebaseline 或 pin 或 unaffected","why":"理由"}]}。'+JSON.stringify(r.plan)+rooms.context(f,s.request)+'\n必须回应的提醒：'+JSON.stringify(required.map(({n,text})=>({n,text})));
+      for(let i=0;i<2;i++) {
+        const {text}=await offices.draft('research',prompt+(i?'\n上一稿漏答了共享配置提醒，请逐条回应。':''),s.folder,s.request,'处理办公室提醒',signal);
+        let value;try{value=JSON.parse(text.trim());}catch{continue;}
+        if(!rooms.words(value.plan) || !required.every(m=>value.responses?.some(x=>x.n===m.n && ['rebaseline','pin','unaffected'].includes(x.decision) && rooms.words(x.why)))) continue;
+        r.officePlan=rooms.words(value.plan)+' '+required.map(m=>rooms.words(value.responses.find(x=>x.n===m.n).why)).join('；');
+        r.plan.what+='。'+r.officePlan; research.save(s); rooms.read(f,s.request,required.map(m=>m.n)); floors.save(); return;
+      }
+      throw Error('研究计划仍未回应共享配置提醒，请检查后继续');
+    },
     judgePivot: (state, pivot, signal) => require('./pivot-planning').judgePivot({
-      state, pivot, signal, floors, experts, settings, agents, reviewAvailable, critic, runAI, secretOf,
+      state, pivot, signal, floors, experts, settings, agents, reviewAvailable, critic, runAI, secretOf, cells:grades?.(), single:offices.single,
     }),
     applyPivotAmendment: (state, patch) => require('./pivot-planning').applyPivotAmendment(floors, state, patch),
     async reopenPivot(state, pivot) {
@@ -124,6 +283,8 @@ function register({ handle, dataDir, officesFor = () => [], inventoryGithub, inv
       const type=identity(folder,req,goal);
       const supplement = expertServices.supplements?.(folder, req);
       return (supplement ? supplement + '\n执行以已批准的大纲和授权为限；补充超出范围时，先报告需要变更的内容。' : '')
+        + '\n如果需要其他层的实测数据或文献，将 tickets:[{floor,kind:"experiment|literature|data|check",text,why,metric?,round?,precision?}] 放进汇报。已经收到的递单结果：'+JSON.stringify(tickets.view(folder,floors.floorOf(folder,req)||{}).filter(t=>t.from===floors.floorOf(folder,req)?.id && ['done','declined'].includes(t.status)).slice(-5))
+        + rooms.context(floors.floorOf(folder,req),req)
         + floorMail.instructions(floors, folder, req) + experts.prompt(folder, req, type.template, type.goal)
         +(pro ? '\n请用专业术语说明判断。专家清单每条给出证据，指出违反的标准、具体接口或文件及原因。' : '')
         +'\n首次需要陌生领域知识时，可随汇报附 expertCandidate:{name,url}，url 填对应工具的官方文档。';
@@ -189,6 +350,14 @@ function register({ handle, dataDir, officesFor = () => [], inventoryGithub, inv
     s.syncDecision = hasPaper && !vault ? 'paper-local' : selected && !apartment ? 'experts-local' : 'synced';
   }
   async function finishFloor(folder, floor, pkg, text, deliveredRequest) {
+    tickets.delivered(folder,deliveredRequest,text);
+    const roomFloor=floors.floor(folder,floor);
+    if(roomFloor.template==='research' && roomFloor.requests.length>1 && deliveredRequest) {
+      (roomFloor.deliveries??={})[deliveredRequest]={pkg,text}; floors.save();
+      if(roomFloor.requests.some(id=>!roomFloor.deliveries[id])) return;
+      text=roomFloor.requests.map(id=>roomFloor.deliveries[id].text).join('\n');
+      pkg={...pkg,directions:roomFloor.requests.map(id=>roomFloor.deliveries[id].pkg)};
+    }
     const ticket = pivotTicket(folder, deliveredRequest);
     // Persist the named handoff with the floor package. Other deliveries on this floor must not wake the researcher.
     if (ticket && text) ticket.handoff = text.slice(0, 4000);
@@ -226,20 +395,32 @@ function register({ handle, dataDir, officesFor = () => [], inventoryGithub, inv
     dir: path.join(dataDir, 'documents'), manager, paperRoot, relay,
     paperDrafts:folder=>{const s=takeover.get(folder);return s?.layers.includes('writing')?s.info.writing.chapters:[];},
     paperSources:(folder,data)=>require('./paper-sources').resolveSources(data,[folder,vaultOf(folder)],expertServices.offline?.()?null:undefined),
-    paperEvidence:(folder,id)=>paper.evidence(floors,folder,floors.floorOf(folder,id).id,research),
-    who: author => { const w = who(); return { ...w, checker: author ? critic(author) : w.checker }; },
+    paperEvidence:(folder,id)=>{
+      const evidence=paper.evidence(floors,folder,floors.floorOf(folder,id).id,research);
+      for(const t of tickets.all(folder).filter(t=>t.status==='done'))
+        for(const p of t.papers||[])if(!evidence.sources.includes(p.link))evidence.sources.push(p.link);
+      return evidence;
+    },
+    who: (author,template,step) => {
+      if(template==='survey' && step==='draft') {const job=offices.job('research');return {maker:job.provider,model:job.model,checker:critic(job.provider)};}
+      const w=who();return {...w,checker:author?critic(author):w.checker};
+    },
     runAI: (id, prompt, options) => runAI(id, prompt, { ...options, secret: secretOf(id) }),
     context: (folder, id) => (floors.stairs(folder, floors.floorOf(folder, id)?.id)||'')+takeover.context(folder,floors.floorOf(folder,id)?.template),
     publish: async s => { if (!s.paper) syncDocument(s); await syncDelivery(s); await finishFloor(s.folder, floors.floorOf(s.folder, s.request).id, s.draft, s.handoff, s.request); },
     changed: s => { send('floors:changed', { folder: s.folder, request: s.request });
-      if (s.status === 'waiting') notify(s.folder, '楼层需要你看一下', s.error); },
+      if (s.status === 'waiting' && !s.waitingForTicket) notify(s.folder, '楼层需要你看一下', s.error); },
   });
   const research = new Research({
     manager, relay,
     dir: path.join(dataDir, 'research'),
     pollMs: Number(process.env.SUPER_AGENT_RESEARCH_POLL_MS) > 0 ? Number(process.env.SUPER_AGENT_RESEARCH_POLL_MS) : 20000,
     runAI: (id, prompt, options) => runAI(id, prompt, { ...options, secret: secretOf(id) }),
-    who: author => {const w=who();return {...w,checker:author?critic(author):w.checker};},
+    who: (author,step) => {
+      if(!step || author) {const w=who();return {...w,checker:author?critic(author):w.checker};}
+      const job=offices.job(step==='change'?'runner':'research');
+      return {maker:job.provider,model:job.model,checker:critic(job.provider),substitution:job.substitution};
+    },
     workspaceFor: request => Workspace.for(workRoot, request),
     discard: dir => Workspace.discard(dir),
     machines, machineStore, budget,
@@ -271,7 +452,7 @@ function register({ handle, dataDir, officesFor = () => [], inventoryGithub, inv
       await syncDelivery(state); research.save(state);
       await finishFloor(state.folder, f.id, pkg, text, request);
       const vault = vaultOf(state.folder);
-      if (vault) obsidian.writePackage(vault, { project: path.basename(state.folder), floor: f.name, text, pkg });
+      if (vault && (f.requests.length===1 || f.state==='done')) obsidian.writePackage(vault, { project: path.basename(state.folder), floor: f.name, text:f.handoff || text, pkg:f.package || pkg });
       send('floors:changed', { folder: state.folder });
     },
     remind: (title, body) => notify(null, title, body),
@@ -279,6 +460,21 @@ function register({ handle, dataDir, officesFor = () => [], inventoryGithub, inv
 
   // An app that was closed (or a computer that slept) while a floor ran: a training still running on its machine is picked up
   // again (断点续跑); an AI step that was cut off waits to be started again.
+  // Clear reservations that never reached the durable launch intent. A recorded token
+  // stays attached to its slot even if SSH is temporarily unreachable.
+  for(const m of machineStore.list()){
+    for(const a of [...machineStore.ledger.data(m).active]){
+      const state=research.get(a.request),run=state?.rounds.at(-1)?.run;
+      if(!run?.job || run.job.ended){const elapsed=machineStore.ledger.release(m,a.request,run?.elapsedMs);if(run?.charge)budget?.finish(run.charge,elapsed);}
+    }
+  }
+  for(const [folder,p] of Object.entries(floors.data.projects)){
+    for(const f of p.floors)if(['drafting','reviewing'].includes(f.joint?.status)){
+      f.joint.status='stopped';f.joint.why+='。上次会审中断，重新提议后可以继续';floors.save();
+    }
+    for(const t of p.tickets||[])if(t.status==='asked' && !t.needsUser && !t.decision)
+      tickets.prepare(folder,t,floors.floor(folder,t.to)).catch(()=>{});
+  }
   const pendingTransfers = [];
   try {
     for (const name of fs.existsSync(research.dir) ? fs.readdirSync(research.dir) : []) {
@@ -287,13 +483,14 @@ function register({ handle, dataDir, officesFor = () => [], inventoryGithub, inv
       if (state?.pivotTransfer && !state.pivotTransfer.floor && floors.floorOf(state.folder,state.request)?.template === 'research')
         pendingTransfers.push({folder:state.folder, request:state.request});
       if (state?.publicationPending) { research.end(state.request).catch(e => notify(state.folder,'研究交接等待恢复',e.message)); continue; }
-      if (state?.resumeAfterDecision || state?.pivot?.status === 'judging') {
+      if (state?.rounds.at(-1)?.publishingOffice || state?.resumeAfterDecision || state?.pivot?.status === 'judging') {
         if (floors.floorOf(state.folder,state.request)?.template === 'research') research.start(state.request);
         continue;
       }
-      if (!state || state.status !== 'running') continue;
+      if(state && offices.view(floors.floorOf(state.folder,state.request)).joint?.status==='running') {research.start(state.request);continue;}
+      if (!state || (state.status!=='running' && !state.waitingSlot)) continue;
       const last = state.rounds[state.rounds.length - 1];
-      if (last && last.step === 'run' && last.run && last.run.job) research.start(state.request);
+      if (state.waitingSlot || (last && last.step === 'run' && last.run && last.run.job)) research.start(state.request);
       else { state.status = 'stopped'; research.save(state); }
     }
   } catch { /* nothing to recover */ }
@@ -331,7 +528,8 @@ function register({ handle, dataDir, officesFor = () => [], inventoryGithub, inv
   }));
   handle('floors:topic', guard(async (action, input) => {
     const plan = topicPlan(input?.goal);
-    if (action === 'preview') return { ...plan, folder:projectInfo()?.folder || null };
+    if (action === 'preview') {const folder=projectInfo()?.folder || null;return {...await offices.preview(plan.goal,folder),folder};}
+    if(input?.directions) plan.directions=rooms.directions(input.directions);
     const { folder } = project();
     if (action !== 'confirm' || input.folder !== folder) throw new Error('项目已经切换，请重新确认课题');
     if (Array.isArray(input?.tasks) && input.tasks.length === plan.tasks.length) {
@@ -434,14 +632,15 @@ function register({ handle, dataDir, officesFor = () => [], inventoryGithub, inv
     if (!p) return { floors: [], templates: TEMPLATES };
     const items = await backend().request('request.list', { folder: p.folder, all: true, waiting_modules: true, office: true });
     const list = floors.list(p.folder, items.map(r => r.id));
-    const offices = new Map(officesFor(p.folder, items).map(f => [f.id, f]));
+    const officeViews = new Map(officesFor(p.folder, items).map(f => [f.id, f]));
     const seen=await takeover.preview(p.folder).catch(()=>null);
     return {
       inventory: seen?.hasContent ? {confirmed:Boolean(takeover.get(p.folder)),layers:seen.layers} : null,
       templates: TEMPLATES, lobby: experts.residents(p.folder),
       floors: list.map(f => {
-        const office = offices.get(f.id);
-        return { ...f, rooms: office?.rooms || [], experts: office?.experts || [], ...(office?.gate ? { gate: office.gate } : {}),
+        const office = officeViews.get(f.id);
+        const {samples,published,talkNo,talk,joint,roomMeta,jointHistory,startedRooms,deliveries,orders,runnerOrder,...visible}=f;
+        return { ...visible, ...offices.view(f), ...office, rooms: office?.rooms || [], experts: office?.experts || [], ...(office?.gate ? { gate: office.gate } : {}),
           research: f.template === 'research' ? Object.fromEntries(f.requests.map(r => [r, summary(r)])) : null };
       }),
     };
@@ -510,7 +709,11 @@ function register({ handle, dataDir, officesFor = () => [], inventoryGithub, inv
   handle('floors:resolve-reopen', guard(async (floor, approve, ticket) => {
     const { folder } = project();
     const res = floors.resolveReopen(folder, id(floor), approve === true, id(ticket));
-    if (res.reopened) await materialize(folder, floor, res.followup);
+    const order=tickets.all(folder).find(t=>t.reopen===ticket);
+    if(order){
+      if(res.reopened){floors.floor(folder,floor).followups.find(item=>item.id===res.followup.id).officeTicket=order.id;order.reopened=true;delete order.reopen;floors.save();await tickets.execute(folder,order);}
+      else{order.status='declined';order.decision='用户选择不重开调研';tickets.receipt(folder,floors.floor(folder,order.from),order);}
+    } else if (res.reopened) await materialize(folder, floor, res.followup);
     else if (res.originPivot) cancelHandoff(folder, res.originPivot);
     send('floors:changed', { folder });
     return res;
@@ -520,7 +723,7 @@ function register({ handle, dataDir, officesFor = () => [], inventoryGithub, inv
     if (!fs.existsSync(folder)) continue;
     for (const f of project.floors) {
       for (const t of f.followups || []) {
-        if (!t.request || t.preparing) materialize(folder, f.id, t).catch(e => notify(folder, '补充需求等待恢复', e.message));
+        if (!t.officeTicket && (!t.request || t.preparing)) materialize(folder, f.id, t).catch(e => notify(folder, '补充需求等待恢复', e.message));
         if (t.originPivot && t.handoff) returnHandoff(folder,t);
         if (f.template === 'build' && t.originPivot && t.request && !t.preparing && !t.handoff &&
             research.get(t.originPivot.request)?.pivotTransfer?.id === t.originPivot.id)
@@ -718,6 +921,11 @@ function register({ handle, dataDir, officesFor = () => [], inventoryGithub, inv
   }
   async function pivotReviewChoice(folder, { request, item, side }) {
     if (!['planner','critic'].includes(side)) throw Object.assign(new Error('请求格式不对'), {status:400});
+    if(offices.reviewChoice(folder,request,item,side)) return {ok:true};
+    const s=research.get(pivotRequest(folder,request)),entry=s.roadmap?.review?.items.find(i=>i.id===item);
+    if(entry){if(!require('./planning-review').pending(entry) || s.confirmed)throw require('./research-offices').conflict();
+      if(side==='critic')Object.assign(s.roadmap,require('./research').parseRoadmap('<<<ROADMAP_JSON\n'+JSON.stringify(s.roadmapAlternatives[item])+'\nROADMAP_JSON>>>'));
+      entry.choice=side;research.save(s);return {ok:true};}
     await research.resolvePivotReview(pivotRequest(folder, request), id(item), side);
     return {ok:true};
   }
@@ -730,14 +938,67 @@ function register({ handle, dataDir, officesFor = () => [], inventoryGithub, inv
   handle('research:retry', guard(async request => { await research.retry(req(request)); research.start(request); return research.view(request); }));
   handle('research:end', guard(async request => { await research.end(req(request)); return research.view(request); }));
 
+  const actions={
+    'research-joint':(folder,input)=>offices.decide(folder,input),
+    'stop-joint':(folder,input)=>offices.stop(folder,input),
+    'ticket-decide':(folder,input)=>tickets.decide(folder,input),
+    'fetch-model':(folder,input)=>{
+      const s=research.get(pivotRequest(folder,input.request));
+      if(!Number.isSafeInteger(input.round) || input.round<0)throw Error('轮次不对');
+      if(!models.list(folder,s.request).some(m=>m.round===input.round)){
+        const round=s.rounds.find(r=>r.n===input.round),best=require('./research').best(s)?.n;
+        if(round?.step==='decided' && round.checkpoint && !s.rounds.some(later=>later.n>round.n && later.checkpoint===round.checkpoint && later.run?.job?.folder===round.run?.job?.folder))models.record(s,round,best);
+      }
+      return models.fetch(folder,s.request,input.round,{extra:true});
+    },
+    'machine-power':async(folder,input)=>{
+      const m=machineStore.get(id(input.machine));if(!m || typeof input.on!=='boolean') throw Error('请求格式不对');
+      if(m.platform!=='autodl')throw Error('请在训练机网页上手动开关机');
+      if(!input.on){await platform.off(m,true);return {ok:true};}
+      const waiting=floors.data.projects[folder]?.floors.flatMap(f=>f.requests).map(r=>research.get(r)).filter(s=>s?.machine===m.id && s.ask?.kind==='paid') || [];
+      if(m.power==='on' || m.power==='starting')return {ok:true,power:m.power};
+      if(waiting.length!==1)throw Error('请选择要批准的那一轮训练');
+      if(!input.version){const s=waiting[0];return {ok:false,requiresApproval:true,request:s.request,quote:research.view(s.request).quote};}
+      research.approveRun(waiting[0].request,input.version);research.start(waiting[0].request);return {ok:true};
+    }
+  };
+  handle('machines:slots',guard(async({machine,slots})=>{
+    const m=machineStore.get(id(machine));if(!m || !Array.isArray(slots))throw Error('请检查训练机和槽位');
+    return machineStore.setSlots(m.id,await machines.partitions(m,slots,confirmExternal));}));
+  handle('machines:token',guard(async({machine,token})=>{
+    const m=machineStore.get(id(machine));if(m?.platform!=='autodl')throw Error('请选择 AutoDL Pro 实例');
+    if(!await confirmExternal('允许把这台训练机的开发者令牌保存到系统钥匙串？',m.name))return {saved:false};
+    credentials.set('autodl-'+m.id,token);return {saved:true};}));
+  handle('models:folder',guard(async(input={})=>{const dir=await pickFolder();if(dir){settings.setModelStore(dir,false,input.mode);drive.binding=null;}return settings.modelStore;}));
+  handle('models:authorize',guard(async(input={})=>{
+    if(input.clientId){
+      if(typeof input.clientId!=='string' || !/^[\w-]{6,180}\.apps\.googleusercontent\.com$/.test(input.clientId))throw Error('请输入 Google 桌面应用的 OAuth 客户端 ID');
+      if(input.clientSecret){
+        if(!await confirmExternal('将 Google 桌面应用的 OAuth 凭据存入系统钥匙串？','只用来核对网盘里的模型文件。'))return {authorized:false};
+        credentials.set('drive-client-secret',input.clientSecret);
+      }
+      settings.setDriveClient(input.clientId);drive.client=input.clientId;
+    }
+    const binding=await drive.authorize(settings.modelStore.folder,input.remoteFolderId);settings.setDriveBinding(binding);return {authorized:true};}));
+  handle('machines:release-check',guard(async mid=>{
+    const m=machineStore.get(id(mid));if(!m)throw Error('找不到训练机');
+    const left=Object.values(floors.data.projects).flatMap(p=>p.models||[]).filter(r=>r.machine===mid && !r.path);
+    machineStore.ledger.data(m).releasePending=true;machineStore.save();changed(project().folder);return {left:left.length,models:left.map(require('./model-files').view)};
+  }));
   handle('machines:list', guard(async () => machineStore.list()));
   handle('machines:save', guard(async input => machineStore.put(input)));
-  handle('machines:remove', guard(async mid => { machineStore.remove(id(mid)); return machineStore.list(); }));
+  handle('machines:remove', guard(async mid => { const m=machineStore.get(id(mid));
+    if(m && (m.slots.some(s=>s.busy)||m.queue.length))throw Error('这台机器上还有实验在跑或排队');
+    if(Object.values(floors.data.projects).some(p=>p.models?.some(r=>r.machine===mid && !r.path))){
+      const d=machineStore.ledger.data(m);
+      if(!d.releasePending || !await confirmExternal('仍要移除这台训练机的连接？','机器上还有未取回的模型。移除连接后需要重新添加才能取回。')){
+        d.releasePending=true;machineStore.save();changed(project().folder);throw Error('请先查看这台机器上尚未取回的模型');}}
+    machineStore.remove(mid);return machineStore.list(); }));
   handle('machines:check', guard(async (mid, request) => {
     const m = machineStore.get(id(mid));
     if (!m) throw new Error('找不到这台训练机');
     const ws = typeof request === 'string' ? Workspace.for(workRoot, request) : null;
-    return machines.check(m, { workCopy: ws && ws.exists() ? ws.files : null });
+    return machines.probe(m, ws && ws.exists() ? ws.files : null);
   }));
 
   async function deliverAppliedSupplement(folder, ticket) {
@@ -804,7 +1065,51 @@ function register({ handle, dataDir, officesFor = () => [], inventoryGithub, inv
     research.stop(request);
     return { ok: true };
   }
-  return { takeover, floors, research, documents, machines, manager, experts, topics, reopen, researchPivot, pivotReviewChoice, confirmPaperEvidence, decideExpertDraft, stopResearch, checkFloor, placed, buildApplied, checkExpertUpdates: office.updates, busy: () => research.actives.size > 0 || documents.active.size > 0, looksLikeResearch };
+  function enrich(folder,f,view) {
+    const more={...offices.view(f)};
+    if(['survey','research','writing'].includes(f.template)) {
+      more.tickets=tickets.view(folder,f);
+      const order=f.orders?.[f.runnerOrder] || Object.values(f.orders||{}).findLast(o=>o.status==='waiting');
+      const runner=tickets.runner(folder,f);
+      if(order?.runner)more.runner={...order.runner,status:order.status==='working'?'working':'waiting',task:order.steps?.[0]?.action||order.problem||null};
+      else if(runner)more.runner=runner;
+    }
+    if(f.template==='research'){
+      const month=new Date();month.setDate(1);month.setHours(0,0,0,0);
+      const all=machineStore.list(),spending=all.map(m=>machineStore.ledger.totals(m,+month));
+      more.rooms=view.rooms.map(r=>{
+        const meta=f.roomMeta?.[r.id], costs=spending.reduce((v,m)=>v+(m.get(r.id)||0),0);
+        let slot=null;for(const m of all){const s=m.slots.find(s=>s.busy?.request===r.id);if(s)slot={machine:m.id,slot:s.id};}
+        const issues=models.rows(folder).filter(row=>row.request===r.id && !row.superseded && row.status==='failed');
+        return {...r,...(meta?.direction?{direction:meta.direction}:{}),...(f.requests.length>1?{shared:meta?.shared||[],affects:meta?.affects||[],
+          paused:f.joint?.status==='running' && f.joint.rooms.includes(r.id)?'joint':null,inbox:rooms.inbox(f,r.id).length}:{}),slot,spent:costs,
+          ...(issues.length?{modelError:issues.at(-1).error}:{})};
+      });
+      const active=more.rooms.find(r=>r.slot);
+      if(active && more.runner?.status==='idle'){more.runner.status='working';more.runner.task='在训练机上收集「'+(active.direction || active.text)+'」的结果';}
+      const rows=models.rows(folder);
+      more.releases=all.filter(m=>machineStore.ledger.data(m).releasePending).flatMap(m=>{
+        const left=rows.filter(r=>r.machine===m.id && !r.path).length;
+        return left?[{machine:m.id,left}]:[];});
+    }
+    return {...view,...more};
+  }
+  let maintaining=false;
+  async function maintain(){
+    if(maintaining)return;maintaining=true;
+    try{
+      for(const [folder,p] of Object.entries(floors.data.projects)) {
+        for (const r of (p.models||[]).filter(m=>m.status==='uploading' || m.status==='saved' && !m.archived)) {
+          if (r.path && !r.listed) await models.fetch(folder,r.request,r.round);
+          else await models.verify(folder,r);
+        }
+        for(const t of (p.tickets||[]).filter(t=>t.status==='accepted' || t.status==='running' && !t.work && !t.reopen)) await tickets.execute(folder,t);
+      }
+      await platform.tick();
+    }finally{maintaining=false;}
+  }
+  function machineViews(){return machineStore.list().map(({id,name,platform,power,gpus,slots,queue})=>({id,name,platform,power,...(gpus?{gpus}:{}),slots,queue}));}
+  return { machineViews,maintain,actions,platform,models, tickets,enrich,takeover, offices, floors, research, documents, machines, manager, experts, topics, reopen, researchPivot, pivotReviewChoice, confirmPaperEvidence, decideExpertDraft, stopResearch, checkFloor, placed, buildApplied, checkExpertUpdates: office.updates, busy: () => research.actives.size > 0 || documents.active.size > 0, looksLikeResearch };
 }
 
 module.exports = { register, looksLikeResearch };

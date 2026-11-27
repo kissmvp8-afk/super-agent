@@ -568,7 +568,7 @@ def checked_amendment(outline, change):
 
 def checked_panel(panel, outline):
     review, changes = panel['review'], panel['changes']
-    if review.get('planner') not in PROVIDERS or review.get('critic') not in PROVIDERS or review['planner'] == review['critic'] \
+    if review.get('planner') not in PROVIDERS or review.get('critic') not in PROVIDERS or (review['planner'] == review['critic']) != (review.get('selfReview') is True) \
             or type(review.get('standIn')) is not bool or not isinstance(review.get('items'), list) or not 1 <= len(review['items']) <= 10:
         raise OutlineError('会审记录格式不对')
     items, ids, pending = [], set(), set()
@@ -596,7 +596,12 @@ def checked_panel(panel, outline):
             raise OutlineError('同一处设计有重复的修改，请合成一条意见')
         touched.add(path)
         clean_changes[rid] = {k: change[k] for k in ('path', 'value')}
-    return {**{k: review[k] for k in ('planner', 'critic', 'standIn')}, 'items': items}, clean_changes
+    extra = {'selfReview': True} if review.get('selfReview') is True else {}
+    sub = review.get('substitution')
+    if isinstance(sub, dict) and sub.get('expected') in PROVIDERS and sub.get('actual') == review['planner']:
+        extra['substitution'] = {'expected': sub['expected'], 'actual': sub['actual'],
+                                 'reason': panel_text(_text(sub.get('reason'), 150, '替补原因'))}
+    return {**{k: review[k] for k in ('planner', 'critic', 'standIn')}, 'items': items, **extra}, clean_changes
 
 
 class OutlineLedger:

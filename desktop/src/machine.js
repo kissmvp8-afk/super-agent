@@ -73,6 +73,14 @@ function normalize(input) {
     out.price = price;
     out.maxHours = cap;
   }
+  out.platform=input.platform==='autodl'?'autodl':'none';
+  if(out.platform==='autodl') {
+    if(kind!=='ssh' || !out.paid || !/^pro-[\w-]{3,80}$/.test(input.instance || '')) throw new MachineError('AutoDL Pro 需要付费 SSH 实例编号');
+    out.instance=input.instance;
+  }
+  out.idleMinutes=input.idleMinutes??10;
+  if(!Number.isInteger(out.idleMinutes) || out.idleMinutes<1 || out.idleMinutes>1440) throw new MachineError('自动关机等待时间应为 1 到 1440 分钟');
+  if(input.machineHours!=null) {if(!Number.isFinite(input.machineHours)||input.machineHours<=0)throw new MachineError('整机时长上限无效');out.machineHours=input.machineHours;}
   return out;
 }
 
@@ -140,25 +148,27 @@ function readMetrics(text) {
   for (const [key, suffix] of [['checkpoint', /\.(pt|pth|ckpt|safetensors|onnx)$/i], ['config', /\.(ya?ml|toml|json)$/i]]) {
     if (typeof raw[key] === 'string' && require('./project-inventory').safeRel(raw[key]) && suffix.test(raw[key])) assets[key] = raw[key];
   }
-  return { metrics, curves, seed, ...assets, ...(Array.isArray(raw.trials) ? {trials:raw.trials.slice(0,160)} : {}) };
+  const precision = Object.fromEntries(Object.keys(metrics).filter(k => Number.isFinite(raw.precision?.[k]) && raw.precision[k] > 0).map(k => [k,raw.precision[k]]));
+  return { metrics, curves, seed, ...assets, ...(Object.keys(precision).length ? {precision} : {}), ...(['D','S'].includes(raw.mode) ? {mode:raw.mode} : {}), ...(Array.isArray(raw.trials) ? {trials:raw.trials.slice(0,160)} : {}) };
 }
 
 class MachineStore {
   constructor(file) {
     this.file = file;
-    this.items = [];
+    this.items = []; this.runtime={}; this.devices={}; this.ledger=new (require('./training-slots').SlotLedger)(this);
     try {
       const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+      this.runtime=raw.runtime || {}; this.devices=raw.devices || {};
       if (Array.isArray(raw.machines)) this.items = raw.machines.map(m => { try { return normalize(m); } catch { return null; } }).filter(Boolean);
     } catch { /* none yet */ }
   }
   save() {
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
-    fs.writeFileSync(this.file + '.tmp', JSON.stringify({ machines: this.items }, null, 1), { mode: 0o600 });
+    fs.writeFileSync(this.file + '.tmp', JSON.stringify({ machines: this.items, runtime:this.runtime, devices:this.devices }, null, 1), { mode: 0o600 });
     fs.renameSync(this.file + '.tmp', this.file);
   }
-  list() { return this.items.map(m => ({ ...m })); }
-  get(id) { const m = this.items.find(x => x.id === id); return m ? { ...m } : null; }
+  list() { return this.items.map(m => this.get(m.id)); }
+  get(id) { const m = this.items.find(x => x.id === id); return m ? this.ledger.view({...m,...this.devices[id],...(m.platform==='autodl'?{tokenSaved:this.savedToken?.(id)===true}:{})}) : null; }
   put(input) {
     const m = normalize(input);
     const at = this.items.findIndex(x => x.id === m.id);
@@ -167,12 +177,20 @@ class MachineStore {
     this.save();
     return { ...m };
   }
-  remove(id) { this.items = this.items.filter(x => x.id !== id); this.save(); }
+  setSlots(id,slots) {
+    const m=this.get(id);if(!m)throw Error('找不到训练机');
+    if(m.queue.length || m.slots.some(s=>s.busy)) throw Error('请等这台机器上的实验结束后再改槽位');
+    const gpus=this.discovered?.get(id) || this.devices[id]?.gpus;
+    if(!gpus)throw Error('请先检查训练机的显卡');
+    this.devices[id]={gpus,slots:require('./training-slots').configure(gpus,slots)};this.save();return this.get(id);
+  }
+  remove(id) { this.items = this.items.filter(x => x.id !== id); delete this.devices[id]; this.save(); }
 }
 
 // Runs programs; injectable so tests need no ssh. spawnFn(file, args, options) -> ChildProcess-like.
 class Machines {
-  constructor({ spawnFn = spawn, platform = process.platform } = {}) {
+  constructor({ spawnFn = spawn, platform = process.platform, store } = {}) {
+    this.store=store;
     this.spawnFn = spawnFn;
     this.platform = platform;
     this.busy = new Map();   // machine id -> request id running on it
@@ -215,15 +233,18 @@ class Machines {
       const win = folder.replace(/\//g, '\\');
       const d = '.super-agent-run\\' + token;
       const lines = ['@echo off', 'cd /d "' + win + '" || exit /b 1', 'if exist "' + d + '\\cancelled" exit /b', 'mkdir "' + d + '\\running" 2>nul || exit /b 0', 'if exist ' + METRICS_FILE + ' del /q ' + METRICS_FILE];
+      if(machine.sourceFolder)lines.push('set "SUPER_AGENT_PROJECT_ROOT='+machine.sourceFolder+'"');
+      for(const [key,value] of Object.entries(require('./training-slots').environment(machine.assigned,machine.gpus || []))) lines.push('set "'+key+'='+value+'"');
       for (const c of commands) {
         lines.push('call ' + c.command + ' > "' + d + '\\' + c.name + '.log" 2>&1', 'set c=%errorlevel%', '> "' + d + '\\' + c.name + '.exit" echo %c%',
+          ...(machine.assigned?.gpu!=null?['findstr /i /l /c:"CUDA out of memory" /c:"OutOfMemoryError" "'+d+'\\'+c.name+'.log" >nul && (echo '+c.name+'> "'+d+'\\oom" & goto end)']:[]),
           'if not "%c%"=="0" goto end');
       }
       lines.push(':end', machine.paid ? 'exit /b' : 'echo done> "' + d + '\\done"', '');
       const status = ["Set-Location -LiteralPath '" + win + '\\' + d + "'",
         "foreach ($n in " + commands.map(c => "'" + c.name + "'").join(',') + ") { if (Test-Path \"$n.exit\") { 'EXIT ' + $n + ' ' + (Get-Content \"$n.exit\" -Raw).Trim() } }",
         "if (Test-Path expired) { 'EXPIRED' }", "if (Test-Path elapsed) { 'ELAPSED ' + (Get-Content elapsed -Raw).Trim() }",
-        "if (Test-Path done) { 'DONE' }",
+        "if (Test-Path done) { 'DONE' }", "if (Test-Path oom) { 'OOM ' + (Get-Content oom -Raw).Trim() }",
         "foreach ($n in " + [...commands].reverse().map(c => "'" + c.name + "'").join(',') + ") { if (Test-Path \"$n.log\") { '---LOG'; $tail = (Get-Content \"$n.log\" -Tail 40) -join [Environment]::NewLine; $tail.Substring([Math]::Max(0, $tail.Length - 4000)); break } }", ''];
       const files = [{ path: dir + '/run.cmd', data: Buffer.from(lines.join('\r\n')) }, { path: dir + '/status.ps1', data: Buffer.from(status.join('\r\n')) }];
       if (machine.paid) {
@@ -251,13 +272,16 @@ class Machines {
     }
     const q = v => "'" + v.replace(/'/g, "'\\''") + "'";
     const lines = ['#!/bin/sh', 'cd ' + q(folder) + ' || exit 1', 'echo $$ > ' + dir + '/pid', '[ ! -f ' + dir + '/cancelled ] || exit 0', 'rm -f ' + METRICS_FILE];
+    if(machine.sourceFolder)lines.push('export SUPER_AGENT_PROJECT_ROOT='+q(machine.sourceFolder));
+    for(const [key,value] of Object.entries(require('./training-slots').environment(machine.assigned,machine.gpus || []))) lines.push('export '+key+'='+q(value));
     for (const c of commands) {
       lines.push('( ' + c.command + ' ) > ' + dir + '/' + c.name + '.log 2>&1', 'c=$?', 'echo $c > ' + dir + '/' + c.name + '.exit',
+        ...(machine.assigned?.gpu!=null?['if LC_ALL=C grep -Eiq "CUDA out of memory|OutOfMemoryError" '+dir+'/'+c.name+'.log; then echo '+c.name+' > '+dir+'/oom; '+(machine.paid?'':'echo done > '+dir+'/done; ')+'exit 0; fi']:[]),
         'if [ $c -ne 0 ]; then ' + (machine.paid ? '' : 'echo done > ' + dir + '/done; ') + 'exit 0; fi');
     }
     lines.push(machine.paid ? 'exit 0' : 'echo done > ' + dir + '/done', '');
     const status = ['cd ' + q(folder + '/' + dir) + ' || exit 0', 'for n in ' + commands.map(c => c.name).join(' ') + '; do [ -f $n.exit ] && echo "EXIT $n $(cat $n.exit)"; done',
-      '[ -f expired ] && echo EXPIRED', '[ -f lease-error ] && echo LEASE_ERROR', '[ -f elapsed ] && echo "ELAPSED $(cat elapsed)"', '[ -f done ] && echo DONE', 'for n in ' + [...commands].reverse().map(c => c.name).join(' ') + '; do if [ -f $n.log ]; then echo ---LOG; tail -n 40 $n.log | tail -c 4000; break; fi; done', 'exit 0', ''];
+      '[ -f oom ] && echo "OOM $(cat oom)"', '[ -f expired ] && echo EXPIRED', '[ -f lease-error ] && echo LEASE_ERROR', '[ -f elapsed ] && echo "ELAPSED $(cat elapsed)"', '[ -f done ] && echo DONE', 'for n in ' + [...commands].reverse().map(c => c.name).join(' ') + '; do if [ -f $n.log ]; then echo ---LOG; tail -n 40 $n.log | tail -c 4000; break; fi; done', 'exit 0', ''];
     const files = [{ path: dir + '/run.sh', data: Buffer.from(lines.join('\n')) }, { path: dir + '/status.sh', data: Buffer.from(status.join('\n')) }];
     if (machine.paid) {
       const lease = ['#!/bin/sh', 'cd ' + q(folder) + ' || exit 1', 'mkdir ' + dir + '/lease 2>/dev/null || exit 0',
@@ -310,6 +334,7 @@ class Machines {
       for (const n of ['train', 'eval']) { const f = path.join(d, n + '.exit'); if (fs.existsSync(f)) lines.push('EXIT ' + n + ' ' + fs.readFileSync(f, 'utf8').trim()); }
       if (fs.existsSync(path.join(d, 'done'))) lines.push('DONE');
       if (fs.existsSync(path.join(d, 'expired'))) lines.push('EXPIRED');
+      if (fs.existsSync(path.join(d,'oom'))) lines.push('OOM '+fs.readFileSync(path.join(d,'oom'),'utf8').trim());
       if (fs.existsSync(path.join(d, 'lease-error'))) lines.push('LEASE_ERROR');
       if (fs.existsSync(path.join(d, 'elapsed'))) lines.push('ELAPSED ' + fs.readFileSync(path.join(d, 'elapsed'), 'utf8').trim());
       if (Number.isInteger(job.pid) && job.pid > 1) {
@@ -340,7 +365,8 @@ class Machines {
     const exits = {};
     for (const m of header.matchAll(/^EXIT (train|eval) (-?\d+)\s*$/gm)) exits[m[1]] = Number(m[2]);
     const elapsed = header.match(/^ELAPSED (\d+)\s*$/m);
-    return { done: /^DONE\s*$/m.test(header), alive: /^ALIVE\s*$/m.test(header), expired: /^EXPIRED\s*$/m.test(header), leaseError: /^LEASE_ERROR\s*$/m.test(header),
+    const oom = header.match(/^OOM (train|eval)\s*$/m)?.[1];
+    return { ...(oom ? {oom} : {}), done: /^DONE\s*$/m.test(header), alive: /^ALIVE\s*$/m.test(header), expired: /^EXPIRED\s*$/m.test(header), leaseError: /^LEASE_ERROR\s*$/m.test(header),
       elapsedMs: elapsed ? Number(elapsed[1]) : null, exits, tail: at >= 0 ? text.slice(at + 6).replace(/^\r?\n/, '').slice(-MAX_TAIL) : '' };
   }
 
@@ -457,7 +483,7 @@ class Machines {
       for (const f of files) {
         const target = path.join(root, ...safeRel(f.path));
         fs.mkdirSync(path.dirname(target), { recursive: true });
-        fs.writeFileSync(target, f.data);
+        fs.writeFileSync(target, f.data,{mode:f.mode??0o600});
       }
       return;
     }
@@ -467,7 +493,7 @@ class Machines {
       for (const f of files) {
         const parts = safeRel(f.path);
         fs.mkdirSync(path.join(stage, ...parts.slice(0, -1)), { recursive: true });
-        fs.writeFileSync(path.join(stage, ...parts), f.data);
+        fs.writeFileSync(path.join(stage, ...parts), f.data,{mode:f.mode??0o600});
         if (parts.length > 1) dirs.add(parts.slice(0, -1).join('/'));
       }
       if (dirs.size) {
@@ -502,13 +528,105 @@ class Machines {
     } finally { fs.rmSync(stage, { recursive: true, force: true }); }
   }
 
-  claim(machine, request) {
+  async inspectModel(machine,rel) {
+    require('./model-files').checkpoint(rel);
+    if(machine.kind==='local') {
+      const target=require('./vault-files').locate(machine.folder,rel.split('/'));
+      if(!fs.statSync(target).isFile()) throw Error('训练机上没有这个模型文件');
+      return require('./model-files').digest(target);
+    }
+    // Fixed program, no path interpolation. Reject links outside the approved training folder.
+    const program="import os,sys,hashlib,json,base64;from pathlib import Path;p=Path(base64.b64decode(sys.argv[1]).decode());a=Path.cwd()/p;assert a.resolve()==a and a.is_file();h=hashlib.sha256();f=a.open('rb');\nfor b in iter(lambda:f.read(1048576),b''):h.update(b)\nprint(json.dumps(dict(size=a.stat().st_size,sha256=h.hexdigest())))";
+    const script=Buffer.from(program).toString('base64'),arg=Buffer.from(rel).toString('base64');
+    const cmd=(machine.os==='windows'?'python':'python3')+' -c "import base64;exec(base64.b64decode(\''+script+'\'))" '+arg;
+    const raw=await this.exec('ssh',[...sshArgs(machine),machine.host,remoteLine(machine,cmd)]);
+    if(raw.code)throw Error('训练机没有可安全读取的模型，或缺少 Python');
+    const result=JSON.parse(raw.tail.trim());
+    if(!Number.isSafeInteger(result.size)||result.size<1 || !/^[a-f0-9]{64}$/.test(result.sha256))throw Error('训练机没有返回模型大小和校验值');
+    return result;
+  }
+  async copyModel(machine,rel,target) {
+    require('./model-files').checkpoint(rel);
+    if(machine.kind==='local') return fs.promises.copyFile(require('./vault-files').locate(machine.folder,rel.split('/')),target,fs.constants.COPYFILE_EXCL);
+    const raw=await this.exec('scp',[...scpArgs(machine),remotePath(machine,rel),target]);
+    if(raw.code)throw Error('未能从训练机取回这个模型，请检查 SSH 连接');
+  }
+  gpuCommand(machine,args) {
+    if(machine.kind==='local')return this.exec('nvidia-smi',args);
+    // All arguments are constants or validated numeric profile IDs.
+    return this.exec('ssh',[...sshArgs(machine),machine.host,'nvidia-smi '+args.join(' ')]);
+  }
+  async partitions(machine,slots,confirm){
+    const requested=slots.filter(s=>s?.migProfile!=null);
+    if(!requested.length)return slots;
+    const gpu=requested[0].gpu,info=this.store.discovered?.get(machine.id)?.find(g=>g.index===gpu);
+    if(!info?.mig || !Number.isInteger(gpu) || requested.some(s=>s.gpu!==gpu || !Number.isInteger(s.migProfile)) ||
+      info.devices?.length || machine.queue.length || machine.slots.some(s=>s.busy))throw Error('只能在当前空闲且未分区的一张 MIG 显卡上新建分区');
+    if(info.mode!=='enabled')throw Error('请先在训练机启用 MIG，再检查显卡；已有训练和分区不会被重置');
+    const profiles=await this.gpuCommand(machine,['mig','-i',String(gpu),'-lgip']);
+    const available=new Map();
+    for(const line of profiles.tail.split(/\r?\n/)){
+      const m=line.match(/\bMIG\s+(\S+)\s+(\d+)\s+(\d+)\s*\/\s*\d+/);
+      if(m)available.set(+m[2],{name:m[1],count:+m[3]});
+    }
+    for(const s of requested){const p=available.get(s.migProfile);if(!p || --p.count<0)throw Error('这张卡没有足够的所选 MIG 分区规格');}
+    const owners=await this.gpuCommand(machine,['-i',String(gpu),'--query-compute-apps=pid','--format=csv,noheader']);
+    if(owners.code || owners.tail.trim())throw Error('显卡还有其他进程或无法确认空闲，暂时不能分区');
+    if(!await confirm('在训练机上新建这些 MIG 分区？',machine.name+' · GPU '+gpu+' · '+requested.map(s=>available.get(s.migProfile).name).join('、')))throw Error('已取消硬件分区');
+    const create=await this.gpuCommand(machine,['mig','-i',String(gpu),'-cgi',requested.map(s=>s.migProfile).join(','),'-C']);
+    const checked=await this.probe(machine,machine.folder);
+    const parts=[...(checked.gpus?.find(g=>g.index===gpu)?.partitions || [])];
+    if(create.code || parts.length!==requested.length)throw Error('请在训练机确认 MIG 分区和管理员权限，再检查设备号');
+    return slots.map(s=>{if(s.migProfile==null)return s;
+      const pos=parts.findIndex(p=>p.profile===available.get(s.migProfile).name);
+      if(pos<0)throw Error('实际 MIG 分区规格与选择不一致，请直接选择检测到的设备号');
+      return {gpu,mem:null,mig:parts.splice(pos,1)[0].id};});
+  }
+  async probe(machine,workCopy) {
+    const check=await this.check(machine,{workCopy});if(!check.ok)return check;
+    const run=args=>this.gpuCommand(machine,args);
+    try {
+      const [csv,all,mode]=await Promise.all([run(['--query-gpu=name,memory.total','--format=csv']),run(['-L']),run(['--query-gpu=mig.mode.current','--format=csv,noheader'])]);
+      const gpus=require('./training-slots').inventory(csv.tail,all.tail);
+      const modes=mode.tail.trim().split(/\r?\n/);
+      for(const g of gpus) if(/^(?:enabled|disabled)$/i.test(modes[g.index]||'')){g.mig=true;g.mode=modes[g.index].toLowerCase();}
+      if(gpus.length){(this.store.discovered??=new Map()).set(machine.id,gpus);return {...check,gpus,suggestedSlots:gpus.map(g=>({gpu:g.index,mem:null,mig:null}))};}
+    } catch { /* CPU-only machines still work. */ }
+    return check;
+  }
+  async isolate(machine, ws, commit, token, signal) {
+    if(!machine.assigned || machine.assigned.gpu===null)return machine;
+    if(!/^[a-z0-9-]{6,60}$/.test(token))throw Error('训练任务编号不对');
+    const base=machine.folder || ws.files;
+    const rel=JOB_DIR+'/'+token+'/work';
+    const folder=base.replace(/[\\/]$/,'')+'/'+rel;
+    if(machine.kind==='local') fs.mkdirSync(require('./vault-files').locate(base,rel.split('/')),{recursive:true});
+    else {
+      const setup="from pathlib import Path;import sys;p=Path.cwd();\nfor name in sys.argv[1].split('/'):\n p=p/name;assert not p.is_symlink() and p.resolve()==p;p.mkdir(mode=448,exist_ok=True)";
+      const mkdir=(machine.os==='windows'?'python':'python3')+' -c "import base64;exec(base64.b64decode(\''+Buffer.from(setup).toString('base64')+'\'))" '+rel;
+      const out=await this.exec('ssh',[...sshArgs(machine),machine.host,remoteLine(machine,mkdir)],{signal});
+      if(out.code) throw Error('不能为这个槽位创建独立的训练目录');
+    }
+    const dest={...machine,sourceFolder:base,folder};
+    const tree=await ws.git(['ls-tree','-r','-z',commit]);
+    const files=[];let bytes=0;
+    for(const row of tree.split('\0').filter(Boolean)) {
+      const at=row.indexOf('\t'),p=row.slice(at+1);
+      if(!/^100(?:644|755) blob /.test(row) || require('./project-inventory').assetPath(p) || !require('./project-inventory').safeRel(p))continue;
+      const data=await ws.blob(commit,p);files.push({path:p,data,mode:row.startsWith('100755')?0o755:0o644});bytes+=data.length;
+      if(bytes>=8*1024*1024 || files.length>=48){await this.send(dest,files.splice(0),{workCopy:ws.files,signal});bytes=0;}
+    }
+    await this.send(dest,files,{workCopy:ws.files,signal});
+    return dest;
+  }
+  claim(machine, request, direction='', folder) {
+    if(this.store) return Boolean(this.store.ledger.claim(machine,request,direction,folder));
     const holder = this.busy.get(machine.id);
     if (holder && holder !== request) return false;
     this.busy.set(machine.id, request);
     return true;
   }
-  release(machine, request) { if (this.busy.get(machine.id) === request) this.busy.delete(machine.id); }
+  release(machine, request, elapsed) { if(this.store) return this.store.ledger.release(machine,request,elapsed); if (this.busy.get(machine.id) === request) this.busy.delete(machine.id); }
 }
 
 // What an ssh failure means, in plain words.

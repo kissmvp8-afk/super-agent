@@ -2,6 +2,7 @@
 const crypto = require('node:crypto');
 const { TEMPLATES } = require('./floors');
 
+const {directions} = require('./research-rooms');
 const TYPES = ['survey', 'research', 'writing'];
 function topicPlan(goal) {
   if (typeof goal !== 'string' || !goal.trim() || goal.trim().length > 300)
@@ -28,9 +29,15 @@ function topicManager({ floors, backend, startFloor, notify }) {
       const items = await backend().request('request.submit_suggestions', {
         folder,
         message_id: 'topic:' + topic.id,
-        suggestions: topic.tasks.map((t, index) => ({ index, text: t.text })),
+        suggestions: topic.tasks.map((t, index) => ({ index, text: t.template === 'research' && topic.directions?.length ? topic.directions[0].goal : t.text })),
       });
       if (items.length !== TYPES.length) throw new Error('课题台账暂未写完整，可以重新打开项目恢复');
+      const extra = [];
+      const offices = topic.directions || [];
+      for (const [i, row] of offices.slice(1).entries()) {
+        const batch = await backend().request('request.submit_suggestions', {folder, message_id:'topic:' + topic.id + ':room:' + i, suggestions:[{index:0,text:row.goal}]});
+        extra.push(batch[0].id);
+      }
       p.floors = topic.tasks.map((t, i) => ({
         id: 'f-' + topic.id + '-' + i,
         name: t.name,
@@ -43,6 +50,13 @@ function topicManager({ floors, backend, startFloor, notify }) {
         handoff: '',
         ...(t.template === 'writing' ? { paper: topic.paper } : {}),
       }));
+      if (offices.length) {
+        const floor = p.floors[1];
+        floor.requests.push(...extra);
+        floor.roomMeta = Object.fromEntries(offices.map((row,i) => [floor.requests[i], {...row,
+          affects:row.affects.flatMap(a => {const j=offices.findIndex(other=>other.key===a.room || other.direction===a.room);
+            return j>=0 && i!==j ? [{room:floor.requests[j],why:a.why}] : [];})}]));
+      }
       topic.phase = 'ready';
       floors.save();
     }
@@ -62,7 +76,7 @@ function topicManager({ floors, backend, startFloor, notify }) {
     const p = floors._project(folder, true);
     if (p.topic && p.topic.goal === plan.goal) return resume(folder);
     if (p.topic || p.floors.length || ids.length) throw new Error('研究课题只能在空项目中创建，请打开一个空项目');
-    p.topic = { ...plan, paper, id: crypto.randomBytes(8).toString('hex'), phase: 'creating' };
+    p.topic = { ...plan, ...(plan.directions ? {directions:directions(plan.directions)} : {}), paper, id: crypto.randomBytes(8).toString('hex'), phase: 'creating' };
     floors.save();
     return resume(folder);
   }
@@ -71,10 +85,12 @@ function topicManager({ floors, backend, startFloor, notify }) {
     const floor = p?.floors.find((f) => f.state === 'active' && f.seed && !f.dispatched);
     if (!floor) return;
     // Record dispatch after the project preferences and engine state are ready.
-    await startFloor(folder, floor, {
-      id: floor.seed,
-      text: p.topic.tasks.find((t) => t.template === floor.template)?.text || floor.goal,
-    });
+    for (const id of (floor.roomMeta ? floor.requests : [floor.seed])) {
+      if (floor.startedRooms?.includes(id)) continue;
+      await startFloor(folder, floor, {id, text:floor.roomMeta?.[id]?.goal || p.topic.tasks.find(t=>t.template===floor.template)?.text || floor.goal});
+      (floor.startedRooms ??= []).push(id);
+      floors.save();
+    }
     floor.dispatched = true;
     floors.save();
     notify(folder);

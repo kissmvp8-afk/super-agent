@@ -99,6 +99,21 @@ test('one paid judgement per light across restart, one human decision per item, 
   assert.match(note,/第 2 个大循环/); assert.match(note,/现有文献值得重看/);
   assert.equal(calls.length,1);
 });
+test('a room pivot with an explicitly recorded single-provider review sends one reminder and leaves the floor in place', async t => {
+  const notices=[];
+  const verdict={kind:'room',room:'temperature',floor:null,reason:'共享熵系数影响两组',question:'请测固定温度基线'};
+  const e=engine(t,{judgePivot:async()=>({verdict,review:{planner:'codex',critic:'codex',standIn:false,selfReview:true,items:[]}}),
+    roomPivot:(s,p)=>notices.push([s.request,p.verdict.room,p.verdict.question]),
+    reopenPivot:()=>assert.fail('room messages must not reopen a floor')});
+  const s=stateFor(0.55,0.55,0.55);s.rounds.at(-1).step='critique';e.save(s);
+  await e.start(s.request);
+  const p=e.get(s.request).pivot;
+  assert.equal(p.verdict.kind,'room');assert.equal(notices.length,0);
+  await e.decidePivot(s.request,p.id,true);
+  await assert.rejects(e.decidePivot(s.request,p.id,true),{status:409});
+  await e.start(s.request);
+  assert.deepEqual(notices,[[s.request,'temperature','请测固定温度基线']]);
+});
 test('declining preserves the ordinary choice and a restart during judgement never spends a second call', async t => {
   let calls=0;
   const e=engine(t,{ judgePivot: async () => { calls++; throw Error('no spending'); } });
