@@ -12,6 +12,8 @@ fixture). All three are on the reviewed list.
 without `tests/` and without `test_*.py`) and fails if any shipped file reaches a test-only module (anything under `tests/`, any
 `test_*.py`, or the rehearsal harness) outside the reviewed list, **or if any dynamic import site is not reviewed exactly**. `tests/test_import_graph.py` runs it in CI.
 
+The same check requires the shipped modules in `super_agent/` to have an acyclic dependency graph. If it finds a cycle, `core_import_cycle` gives one closed path from each importer to its dependency. Imports inside functions count.
+
 - **Every shipped file is a starting point**, not only files with a `__main__` guard: a script without a guard is still a program, and
   any module can be imported by one. The report also lists which files are programs.
 - **Resolution follows how each program runs:** the script's own directory first (the runtimes and tools import siblings by bare name),

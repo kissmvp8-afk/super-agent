@@ -2,7 +2,7 @@
 
     python tools/import_graph.py            # report
     python tools/import_graph.py --check    # exit 1 if an entry point reaches a test-only module outside the reviewed list,
-                                            # or if any dynamic import site is not on the reviewed list exactly
+                                            # a dynamic import site is unreviewed, or core modules have an import cycle
 
 Shipped code: super_agent/, runtimes/*/ and tools/, without test files (test_*.py) and without tests/. Every shipped file is treated as
 a possible starting point (a script without a `__main__` guard is still a program, and any module can be imported by one); the report
@@ -23,6 +23,7 @@ supervisor runs the driver script), so every string literal that names an existi
 import argparse
 import ast
 from collections import deque
+from graphlib import CycleError, TopologicalSorter
 import json
 from pathlib import Path
 import sys
@@ -322,6 +323,17 @@ def chain(parents, end):
     return list(reversed(path))
 
 
+def core_import_cycle(graph):
+    """One closed path of imports between core modules, in importer-to-dependency order."""
+    core = {name for name in graph if Path(name).parts[0] == 'super_agent' and not test_only(name)}
+    dependencies = {name: [other for other in graph[name] if other in core] for name in sorted(core)}
+    try:
+        TopologicalSorter(dependencies).prepare()
+    except CycleError as error:
+        return list(reversed(error.args[1]))
+    return []
+
+
 def report(root=REPOSITORY):
     graph, dynamic, entries, programs = build(root)
     findings = []
@@ -336,15 +348,17 @@ def report(root=REPOSITORY):
                                  'reviewed': (path[0], path[1]) in REVIEWED and len(path) == 2})
     rehearsal_from = sorted({f['entry'] for f in findings if f['reaches'] == REHEARSAL})
     return {'programs': [p for p in programs if not test_only(p)], 'shipped_files': len(entries), 'test_only_reached': findings, 'rehearsal_support_reachable_from': rehearsal_from,
-            'dynamic_imports': dynamic, 'files': len(graph)}
+            'dynamic_imports': dynamic, 'core_import_cycle': core_import_cycle(graph), 'files': len(graph)}
 
 
 def unreviewed(result):
-    """What makes --check fail: unreviewed test-only reach, the rehearsal harness, unreviewed dynamic import sites."""
+    """The production boundaries enforced by --check."""
     problems = [dict(f, problem='test_only_reached') for f in result['test_only_reached'] if not f['reviewed']]
     problems += [{'problem': 'rehearsal_support_reachable', 'entry': entry} for entry in result['rehearsal_support_reachable_from']]
     problems += [dict(site, problem='dynamic_import_unreviewed', file=name)
                  for name, sites in sorted(result['dynamic_imports'].items()) for site in sites if not site['reviewed']]
+    if result.get('core_import_cycle'):
+        problems.append({'problem': 'core_import_cycle', 'chain': result['core_import_cycle']})
     return problems
 
 
