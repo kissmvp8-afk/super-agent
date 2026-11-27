@@ -474,26 +474,6 @@ function register({ handle, dataDir, grades, credentials, pickFolder, openBrowse
     for(const t of p.tickets||[])if(t.status==='asked' && !t.needsUser && !t.decision)
       tickets.prepare(folder,t,floors.floor(folder,t.to)).catch(()=>{});
   }
-  const pendingTransfers = [];
-  try {
-    for (const name of fs.existsSync(research.dir) ? fs.readdirSync(research.dir) : []) {
-      if (!name.endsWith('.json')) continue;
-      const state = research.get(name.slice(0, -5));
-      if (state?.pivotTransfer && !state.pivotTransfer.floor && floors.floorOf(state.folder,state.request)?.template === 'research')
-        pendingTransfers.push({folder:state.folder, request:state.request});
-      if (state?.publicationPending) { research.end(state.request).catch(e => notify(state.folder,'研究交接等待恢复',e.message)); continue; }
-      if (state?.rounds.at(-1)?.publishingOffice || state?.resumeAfterDecision || state?.pivot?.status === 'judging') {
-        if (floors.floorOf(state.folder,state.request)?.template === 'research') research.start(state.request);
-        continue;
-      }
-      if(state && offices.view(floors.floorOf(state.folder,state.request)).joint?.status==='running') {research.start(state.request);continue;}
-      if (!state || (state.status!=='running' && !state.waitingSlot)) continue;
-      const last = state.rounds[state.rounds.length - 1];
-      if (state.waitingSlot || (last && last.step === 'run' && last.run && last.run.job)) research.start(state.request);
-      else { state.status = 'stopped'; research.save(state); }
-    }
-  } catch { /* nothing to recover */ }
-
   const project = () => {
     const p = projectInfo();
     if (!p) throw new Error('请先选择一个项目文件夹');
@@ -728,9 +708,6 @@ function register({ handle, dataDir, grades, credentials, pickFolder, openBrowse
       for (const t of f.declinedPivots || []) cancelHandoff(folder,t.originPivot);
     }
   }
-  for (const {folder,request} of pendingTransfers) {
-    if (fs.existsSync(folder)) research.recoverPivot(request).catch(e => notify(folder,'研究补单等待恢复',e.message));
-  }
   // Move a request to another floor (undo the automatic choice): a research request moved off a research floor keeps its state,
   // which is simply no longer shown.
   handle('floors:move', guard(async (request, floor) => {
@@ -758,10 +735,21 @@ function register({ handle, dataDir, grades, credentials, pickFolder, openBrowse
     return { floor: f.id, template: f.template };
   }));
 
-  for (const file of fs.existsSync(documents.dir) ? fs.readdirSync(documents.dir) : []) {
-    if (/^[a-zA-Z0-9_-]+\.json$/.test(file)) {
-      const s = documents.get(file.slice(0, -5));
-      if (s?.status === 'running' && floors.floorOf(s.folder, s.request)?.template === s.template) documents.start(s.request);
+  // A request moved to another floor retains its old ledger. Only the floor that
+  // currently owns it can restore it. Supplement receipts above are reconciled first.
+  for (const [folder, project] of Object.entries(floors.data.projects)) {
+    const projectAvailable = fs.existsSync(folder);
+    for (const f of project.floors) {
+      for (const request of f.requests) {
+        if (f.template === 'research') {
+          const jointRunning = f.joint?.status === 'running' && f.joint.rooms?.includes(request);
+          research.restore(folder, request, { jointRunning, projectAvailable })
+            .catch(error => notify(folder, '研究层等待恢复', error.message));
+        } else if (isDocument(f.template)) {
+          documents.restore(folder, request, f.template)
+            .catch(() => notify(folder, '报告等待恢复', '「' + f.name + '」的一份文稿暂时读不到，请核对本地记录'));
+        }
+      }
     }
   }
   // After main.js stored a new request: put it on its floor. Returns {floor, template, auto}.

@@ -4,6 +4,10 @@
 class SingleFlight {
   #pending = new Map();
 
+  wait(key) {
+    return this.#pending.get(key);
+  }
+
   run(key, perform) {
     const pending = this.#pending.get(key);
     if (pending) return pending;

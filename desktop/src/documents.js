@@ -66,6 +66,12 @@ class Documents extends FloorRuns {
     }
   }
   configure(id, options) { const s=this.get(id); paperWork.configure(s,options); this.attachDrafts(s); s.status='idle'; this.save(s); }
+  async restore(folder, id, template) {
+    const state = this.get(id);
+    if (state?.folder === folder && state.request === id && state.template === template && state.status === 'running') {
+      await this.start(id);
+    }
+  }
   _drive(id, signal) {
     // Document actions return the saved edit before the background writer starts.
     return Promise.resolve().then(() => {

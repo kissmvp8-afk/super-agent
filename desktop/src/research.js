@@ -271,6 +271,7 @@ class Research extends FloorRuns {
     Object.assign(this, { dir, runAI, who, relay, workspaceFor, discard, machines, machineStore, budget, manager, onEvent, notes, finished, remind, template, now, pollMs });
     this.loop = template.loop || {};
     this.deliveries = new SingleFlight();
+    this.publications = new SingleFlight();
   }
 
   file(request) {
@@ -326,11 +327,19 @@ class Research extends FloorRuns {
     state.log = [...(state.log || []), { at: this.now(), ...entry }].slice(-200);
   }
 
+  _recordAnswer(state, words) {
+    state.ask = null;
+    state.resumeAfterDecision = true;
+    this._log(state, { who: 'user', text: words });
+    this.save(state);
+  }
+
   // The user confirms (or edits) the roadmap: thresholds, commands, machine, how many rounds run by themselves.
   confirm(request, patch = {}) {
     const state = this.get(request);
     if (!state || !state.roadmap) throw new ResearchError('还没有路线图');
-    if (this.running(request) || state.pivotTransfer || ['judging', 'asked'].includes(state.pivot?.status)) throw new ResearchError('请先等这一轮处理完');
+    const awaitingRoadmap = state.status === 'waiting' && state.ask?.kind === 'roadmap';
+    if ((this.running(request) && !awaitingRoadmap) || state.pivotTransfer || ['judging', 'asked'].includes(state.pivot?.status)) throw new ResearchError('请先等这一轮处理完');
     if(state.roadmap.review?.items.some(require('./planning-review').pending))throw new ResearchError('请先选定路线图会审中的关键分歧');
     if (patch.pivotSettings !== undefined) state.pivotSettings = direction.settings({ ...state.pivotSettings, ...patch.pivotSettings });
     const rm = { ...state.roadmap };
@@ -409,9 +418,7 @@ class Research extends FloorRuns {
     state.machine = machineId;
     state.confirmed = true;
     state.sinceUser = 0;
-    state.ask = null;
-    this._log(state, { who: 'user', text: '确认了路线图' });
-    this.save(state);
+    this._recordAnswer(state, '确认了路线图');
     return state;
   }
 
@@ -429,9 +436,7 @@ class Research extends FloorRuns {
     } else throw new ResearchError('请选一个方案，或写下你想试的');
     r.next = plan;
     state.sinceUser = 0;
-    state.ask = null;
-    this._log(state, { who: 'user', text: '选了下一轮：' + plan.title });
-    this.save(state);
+    this._recordAnswer(state, '选了下一轮：' + plan.title);
   }
 
   // A paid machine: the user agrees to this round's run.
@@ -442,9 +447,7 @@ class Research extends FloorRuns {
     const quote = rentalQuote(state, this.machineStore.get(state.machine), this.budget);
     if (!quote || version !== quote.version || state.ask?.kind !== 'paid') throw new ResearchError('报价已变化，请看一下本轮机器、时长和金额');
     r.approvedRun = version;
-    state.ask = null;
-    this._log(state, { who: 'user', text: '同意在租的训练机上跑第 ' + r.n + ' 轮' });
-    this.save(state);
+    this._recordAnswer(state, '同意在租的训练机上跑第 ' + r.n + ' 轮');
   }
 
   // Try the step that got stuck again (after the user fixed the machine, the command or the quota).
@@ -458,13 +461,14 @@ class Research extends FloorRuns {
       this.save(state);
       return this.recoverPivot(request);
     }
-    if (state && !state.roadmap) { state.ask = null; state.status = 'idle'; this.save(state); return; }
+    if (state && !state.roadmap) { state.ask = null; state.status = 'idle'; state.resumeAfterDecision = true; this.save(state); return; }
     if (!r || r.step !== 'stuck') throw new ResearchError('现在没有卡住的步骤');
     r.step = r.stuckAt || 'change';
     if (r.expertProblems?.length) r.critiques=0;
     if (r.step === 'change') r.fixes = 0;
     r.returns = 0;
     state.ask = null;
+    state.resumeAfterDecision = true;
     this.save(state);
   }
 
@@ -472,8 +476,44 @@ class Research extends FloorRuns {
   async end(request) {
     const state = this.get(request);
     if (!state) throw new ResearchError('找不到这一层');
+    if (state.publicationPending) return this._publish(state);
+    if (state.status === 'done') return;
     if (this.running(request)) throw new ResearchError('正在做，请先停下');
     await this._finish(state, '你决定到这里为止');
+  }
+
+  stop(request) {
+    super.stop(request);
+    const state = this.get(request);
+    if (state?.resumeAfterDecision) {
+      delete state.resumeAfterDecision;
+      this.save(state);
+    }
+  }
+
+  async pause(request) {
+    await super.pause(request);
+    await this.publications.wait(request);
+  }
+
+  async restore(folder, request, { jointRunning, projectAvailable }) {
+    const state = this.get(request);
+    if (!state && fs.existsSync(this.file(request))) throw new ResearchError('这条研究记录暂时读不到，请核对本地台账');
+    if (!state || state.folder !== folder || state.request !== request) return;
+    if (state.publicationPending) return this._publish(state);
+    if (state.status === 'done') return;
+
+    const round = state.rounds.at(-1);
+    const transfer = state.pivotTransfer && !state.pivotTransfer.floor;
+    if (round?.publishingOffice || state.resumeAfterDecision || state.pivot?.status === 'judging' || jointRunning ||
+        state.waitingSlot || (state.status === 'running' && round?.step === 'run' && round.run?.job)) {
+      await this.start(request);
+    } else if (state.status === 'running') {
+      // An interrupted AI turn has no confirmed result. Leave it for an explicit retry.
+      state.status = 'stopped';
+      this.save(state);
+    }
+    if (transfer && projectAvailable) await this.recoverPivot(request);
   }
 
   async _drive(request, signal) {
@@ -509,6 +549,7 @@ class Research extends FloorRuns {
       if (signal.aborted) return;
       const state = this.get(request);
       if (!state) throw new ResearchError('找不到这一层');
+      if (state.publicationPending) { await this._publish(state); return; }
       const completed=state.rounds.at(-1);
       if(completed?.publishingOffice){await this.manager?.roundDecided?.(state,completed,best(state)?.n);delete completed.publishingOffice;this.save(state);}
       if(this.manager?.receiveOffice?.(state))this.save(state);
@@ -534,6 +575,8 @@ class Research extends FloorRuns {
         if (!wasWaiting) this.onEvent('research:ask', { request, ask: state.ask });
         return;
       }
+      // Once the drive takes this answer, a restart uses the interrupted step's own recovery rules.
+      delete state.resumeAfterDecision;
       state.status = 'running';
       state.ask = null;
       this.save(state);
@@ -549,7 +592,6 @@ class Research extends FloorRuns {
         this.onEvent('research:ask', { request, ask: state.ask });
         return;
       }
-      delete state.resumeAfterDecision;
       this.save(state);
     }
   }
@@ -1176,11 +1218,20 @@ class Research extends FloorRuns {
     state.handoff = handoff(this.manager?.inspect ? {...state,rounds:accepted} : state);
     this._log(state, { who: 'app', text: '这一层做完了：' + why });
     this.save(state);
-    await this.finished(state.request, state.handoff, handoffText(state.handoff));
-    const published = this.get(state.request) || state;
-    delete published.publicationPending;
-    this.save(published);
-    this.onEvent('research:done', { request: state.request });
+    return this._publish(state);
+  }
+
+  _publish(state) {
+    return this.publications.run(state.request, async () => {
+      if (!state.handoff) throw new ResearchError('找不到已登记的研究交接包，请核对这轮的本地记录');
+      await this.finished(state.request, state.handoff, handoffText(state.handoff));
+      const published = this.get(state.request) || state;
+      published.status = 'done';
+      published.ask = null;
+      delete published.publicationPending;
+      this.save(published);
+      this.onEvent('research:done', { request: state.request });
+    });
   }
 }
 
