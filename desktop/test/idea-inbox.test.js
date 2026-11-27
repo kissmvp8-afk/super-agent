@@ -264,3 +264,11 @@ test('自定义规划角色的要求进入规划专家，模型身份不写入�
   assert.match(plannerNotes(experts, '甲楼', 'r2', role), /每个模块标出责任人/);
   assert.ok(fs.readFileSync(file, 'utf8').includes(END));
 });
+test('楼里说得清楚的改动照常记成需求，只有还没想好的念头进灵感角', async (t) => {
+  const { inbox, projects } = fixture(t);
+  const scope = projects[0].id;
+  assert.equal(await inbox.turn({ scope, strict: true, text: '我想给大纲页加个导出按钮' }), null);
+  assert.equal(await inbox.turn({ scope, strict: true, text: '想要一个导出 PDF 的功能' }), null);
+  const loose = await inbox.turn({ scope, strict: true, text: '有个想法，也许可以让大纲页自己整理重复的模块' });
+  assert.equal(loose.card.scope, scope);
+});

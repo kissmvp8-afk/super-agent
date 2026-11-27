@@ -232,7 +232,8 @@ def _outline(channel, method, params):
                 for key, row in edited.items():
                     row['source'] = previous[key]['source'] if row['text'] == previous[key]['text'] else 'user'
                 outline = {**outline, 'professional': edited}
-            return ledger.add_version(request['id'], local_planner.check_handoff(request['text'], outline), author='user', expected=params.get('version'))
+            # The person's own edit may drop or reword a success standard; the check guards only what an AI wrote.
+            return ledger.add_version(request['id'], outline, author='user', expected=params.get('version'))
         if method == 'outline.fast':
             agents, _ = local_planner.context(params.get('agents'), [])
             writer_job = params.get('write') or {'provider': agents[0]['id'], 'model': agents[0]['models'][0]['model']}
@@ -269,7 +270,7 @@ def _outline(channel, method, params):
                 raise OutlineError('不支持的操作')
             if local_planner.idea_standards(request['text']):
                 current = ledger.version(request['id'], version)
-                if current:
+                if current and current['author'] == 'ai':
                     local_planner.check_handoff(request['text'], current['outline'])
             return ledger.approve(request['id'], version, digest)
     raise OutlineError('不支持的操作')

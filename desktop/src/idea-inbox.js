@@ -159,7 +159,7 @@ class IdeaInbox {
       grown: all.filter((c) => c.status === 'grown').length,
       archived: all.filter((c) => c.status === 'archived').length,
       open: all.filter((c) => ['open', 'planting'].includes(c.status)).length,
-      outcomes: all.map((x) => ({ file: x.file, title: x.title, status: x.status })),
+      outcomes: all.slice(-50).map((x) => ({ file: x.file, title: x.title, status: x.status })),
       researchProjects: all.filter((x) => x.status === 'grown' && x.research).length,
       corrections: all.flatMap((x) => x.corrections.map((t) => x.title + '：' + t)).slice(-30),
     };
@@ -197,14 +197,14 @@ class IdeaInbox {
     }
     this.save();
   }
-  async turn({ text, scope = null, floor = null, ref = null, classify = false }) {
+  async turn({ text, scope = null, floor = null, ref = null, classify = false, strict = false }) {
     if (typeof text !== 'string' || !(text = text.trim()) || text.length > 4000)
       throw new Error('请写一到四千字以内的想法');
     if (guide.casual(text)) return { reply: '好，需要时我们再接着聊。', links: [], choices: [] };
     const open = Object.values(this.cards)
       .filter((c) => c.scope === scope && c.status === 'open')
       .sort((a, b) => b.updated - a.updated);
-    const fresh = guide.intent(text);
+    const fresh = strict ? guide.tentative(text) : guide.intent(text);
     const previous = ref ? this.card(ref.id, scope) : null;
     if (previous && previous.status !== 'open' && !fresh)
       throw new Error('这张卡已经交接或归档，请打开灵感箱选另一张');

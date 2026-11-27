@@ -17,6 +17,10 @@ const intent = (text) =>
   /灵感|点子|有个(?:想法|念头)|想(?:做|试|弄|写|研究|探索|知道|搞|给|要一个)|能不能(?:自己|做个|实现|用)|要是.{2,40}(?:就好|就好了)|也许可以/.test(
     text,
   );
+// Inside a building, "想给登录页加个按钮" is a request and is written down at once. Only words that say the thought is still
+// loose go to the building's idea corner.
+const tentative = (text) =>
+  /灵感|点子|有个(?:想法|念头)|也许可以|或许可以|要是.{2,40}(?:就好|就好了)|随便想想|不知道能不能|还没想好/.test(text);
 const nextWords = /^(?:继续|接着|上次|之前|刚才|还是|可以|对[，,。！! ]|不是|先做|先不|给自己|成功标准|第一版)/;
 const short = (s, max = 160) =>
   typeof s === 'string'
@@ -302,6 +306,7 @@ function floorNames(c) {
 }
 module.exports = {
   intent,
+  tentative,
   casual,
   delegated,
   nextWords,
