@@ -209,13 +209,14 @@ def _outline(channel, method, params):
                     output, offered, outline_rules(params.get('rules') or []), professional_mode=pro,
                     previous={**(latest or {}).get('outline', {}).get('professional', {}), **supplied}),
                                                       agents, candidates)
-                return ledger.add_version(request['id'], outline, author='ai', provider=provider,
+                return ledger.add_version(request['id'], local_planner.check_handoff(request['text'], outline), author='ai', provider=provider,
                                           expected=params.get('version') if pro else None)
             if kind == 'refine':   # applied to the latest version (another area may have been refined meanwhile)
                 latest = ledger.version(request['id'])
                 if latest is None:
                     raise OutlineError('还没有大纲')
-                return ledger.add_version(request['id'], local_planner.apply_refine(latest['outline'], params.get('area'), output),
+                refined = local_planner.apply_refine(latest['outline'], params.get('area'), output)
+                return ledger.add_version(request['id'], local_planner.check_handoff(request['text'], refined),
                                           author='ai', provider=provider)
             if kind == 'critique':
                 version = params.get('version')
@@ -231,6 +232,7 @@ def _outline(channel, method, params):
                 for key, row in edited.items():
                     row['source'] = previous[key]['source'] if row['text'] == previous[key]['text'] else 'user'
                 outline = {**outline, 'professional': edited}
+            # The person's own edit may drop or reword a success standard; the check guards only what an AI wrote.
             return ledger.add_version(request['id'], outline, author='user', expected=params.get('version'))
         if method == 'outline.fast':
             agents, _ = local_planner.context(params.get('agents'), [])
@@ -259,11 +261,17 @@ def _outline(channel, method, params):
                 'notes': '小改动直达模式（免除多模块规划审批，仍经沙盒隔离、自动体检与跨 AI 复查）',
                 'rules': outline_rules(params.get('rules') or []),
             }
+            for standard in local_planner.idea_standards(text):
+                outline['modules'][0]['criteria'].append({'text': standard, 'check': 'auto'})
             return ledger.add_version(request['id'], outline, author='user')
         if method == 'outline.approve':
             version, digest = params.get('version'), params.get('digest')
             if type(version) is not int or type(digest) is not str:
                 raise OutlineError('不支持的操作')
+            if local_planner.idea_standards(request['text']):
+                current = ledger.version(request['id'], version)
+                if current and current['author'] == 'ai':
+                    local_planner.check_handoff(request['text'], current['outline'])
             return ledger.approve(request['id'], version, digest)
     raise OutlineError('不支持的操作')
 

@@ -121,4 +121,26 @@ function districtView(projects, state) {
     cleaningStatus: state.cleaner?.status || '',
   };
 }
-module.exports = { districtView, requestNeeds, projectId, patrolId };
+// The assistant reads precisely the same entries as the board, including decisions with no building.
+function districtReport(projects, state, spentFor, named = null) {
+  const entries = districtView(projects,state).items;
+  const links = [], lines = [];
+  const selected = named ? projects.filter(p => projectId(p.folder) === named) : projects;
+  for (const p of selected) {
+    const id = projectId(p.folder), items = entries.filter(i => i.project === id), b = p.brief;
+    const progress = b?.unavailable ? '进度暂时读不到' : (b?.total || 0) + ' 条需求，已交付 ' + (b?.done || 0) + ' 条，正在做 ' + (b?.working || 0) + ' 条';
+    lines.push('「' + p.name + '」' + progress + '，' + items.length + ' 件待处理，本月已记约 ¥' + spentFor(id).toFixed(2) + '。');
+    for (const i of items) links.push({project:id,folder:p.folder,name:p.name,request:i.request,floor:i.floor,floorName:i.floorName,words:i.label,text:i.text || ''});
+    if (!items.length) links.push({project:id,folder:p.folder,name:p.name,request:null,words:progress,text:''});
+  }
+  if (!named) {
+    const district = entries.filter(i => !i.project);
+    const spent = state.budget?.spent || 0;
+    const rest = Math.max(0,spent - projects.reduce((sum,p) => sum + spentFor(projectId(p.folder)),0));
+    const total = projects.reduce((n,p)=>n+(p.brief?.total || 0),0), done = projects.reduce((n,p)=>n+(p.brief?.done || 0),0);
+    lines.unshift('共 ' + projects.length + ' 个项目，' + total + ' 条需求里已交付 ' + done + ' 条，有 ' + entries.length + ' 件事等你处理。本月合计约 ¥' + spent.toFixed(2) + '。');
+    if (district.length || rest >= 0.01) lines.push('小区：' + [...district.map(i => i.label),...(rest >= 0.01 ? ['小区及尚未分到各楼的花费约 ¥' + rest.toFixed(2)] : [])].join('；'));
+  }
+  return {reply:lines.join('\n'),links,choices:[]};
+}
+module.exports = { districtView, districtReport, requestNeeds, projectId, patrolId };

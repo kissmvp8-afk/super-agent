@@ -3,6 +3,7 @@
 // The module report keeps its usual messages array. Only mail explicitly addressed to the
 // project manager is taken out before the build ledger validates its module recipients.
 const { createHash } = require('node:crypto');
+const { lessonText } = require('./share');
 const { overlapScore, tokenize } = require('./neighborhood-guild');
 
 function splitReport(output) {
@@ -24,10 +25,12 @@ function splitReport(output) {
 
 function instructions(floors, folder, request) {
   const from = floors.floorOf(folder, request);
-  if (!from) return '';
-  const others = floors.list(folder).filter(f => f.id !== from.id);
-  if (!others.length) return '';
-  return '\n\n楼总管可代查资料或转交补充。楼层：' + others.map(f => f.id + ' ' + f.name).join('、')
+  const project = floors.data.projects[folder];
+  const others = from ? floors.list(folder).filter(f => f.id !== from.id) : [];
+  const district = [...(project?.mail || []),...(from?.mail || [])].filter(m => m.district).slice(-4);
+  const relay = district.length ? '\n小区总管转交：' + district.map(m => m.text).join('\n') + '\n答复待补充的问题时请给楼总管留 messages，kind:answer，floor:小区总管，replyTo 填问题编号。' : '';
+  if (!others.length) return relay;
+  return relay + '\n\n楼总管可代查资料或转交补充。楼层：' + others.map(f => f.id + ' ' + f.name).join('、')
     + '。如确有需要，在汇报 JSON 的 messages 中给楼总管留一条：'
     + '{"to":"楼总管","floor":"目标层编号","kind":"question 或 reopen","text":"一个具体问题或补充说明","large":false}。'
     + '重开只用于已完成的下层。改动大要填 large:true。答复楼总管转来的问题时，用 kind:answer，floor 填提问楼层编号，replyTo 填问题编号。'
@@ -42,8 +45,19 @@ function leave(floors, floor, key, text, details = {}) {
 
 async function deliver({ floors, folder, request, messages, reopen, brief }) {
   const from = floors.floorOf(folder, request);
-  if (!from) return;
   for (const m of messages) {
+    if (m.kind === 'answer' && m.floor === '小区总管') {
+      const question = (from || floors.data.projects[folder])?.mail?.find(x => x.district && x.key === m.replyTo && x.recipient);
+      if (question) {
+        const p = floors.data.projects[question.recipient];
+        if (p) {
+          const dest = p.floors.find(f => f.id === question.recipientFloor) || p;
+          leave(floors,dest,'answer:' + question.key,'小区总管转交「' + require('node:path').basename(folder) + '」的答复：' + lessonText(m.text),{district:true});
+        }
+      }
+      continue;
+    }
+    if (!from) continue;
     const to = floors.list(folder).find(f => f.id === m.floor && f.id !== from.id);
     if (!to) continue;
     const target = floors.floor(folder, to.id);
@@ -71,4 +85,49 @@ async function deliver({ floors, folder, request, messages, reopen, brief }) {
       : '资料室暂无此答案，已转给「' + target.name + '」：' + m.text);
   }
 }
-module.exports = { splitReport, instructions, deliver };
+// The district supervisor is the only sender across buildings. Published handoffs are the only material consulted.
+function districtInquiry(floors, projects, text, current = null, reopen = null) {
+  if (!/借用|引用|牵线|转交|补充.{0,30}(?:成果|数据|实验|对照|资料)|(?:成果|结论|数据|结果|资料).*(?:给|用)|(?:想用|需要|想看|要用).*(?:成果|结论|数据|结果|资料)/.test(text)) return null;
+  const named = projects.filter(p => p.name && text.includes(p.name)).sort((a,b) => text.indexOf(a.name)-text.indexOf(b.name));
+  if (new Set(named.map(p=>p.name)).size !== named.length) return '这两栋楼有重名，请先打开要接收成果的项目再说。';
+  if (named.length > 2) return '这次是哪栋楼要用哪栋楼的成果？';
+  const here = current && projects.find(p => p.folder === current);
+  let recipient = here, source = named.find(p=>p !== here);
+  if (named.length === 2) {
+    const between = text.slice(text.indexOf(named[0].name) + named[0].name.length,text.indexOf(named[1].name));
+    const toSecond = /(?:转给|交给|给|提供给|供|用于|转交到|送到|为)$/.test(between.trim()) || /^(?:请|帮我)?(?:把|将|从)/.test(text.trim());
+    [recipient,source] = toSecond ? [named[1],named[0]] : [named[0],named[1]];
+  } else if (here && source && /(?:把|将)(?:本楼|本项目|这里).*(?:给|转交)/.test(text)) {
+    [recipient,source] = [source,here];
+  }
+  if (!source || !recipient) return null;
+  const dst = floors._project(recipient.folder,true);
+  const dest = dst.floors.find(f => f.state === 'active') || dst.floors.at(-1) || dst;
+  const key = createHash('sha256').update(JSON.stringify([source.folder,recipient.folder,text])).digest('hex');
+  const prior = dest.mail?.find(m => m.key === 'answer:' + key) || dest.mail?.find(m => m.key === key);
+  if (prior) return prior.text;
+  const tokens = tokenize(text.replace(source.name,'').replace(recipient.name,''));
+  const rooms = floors.room(source.folder,null);
+  const candidates = rooms.map(r => ({r,score:overlapScore(tokens,r.name + ' ' + r.text)})).sort((a,b)=>b.score-a.score);
+  const hit = candidates.find(x => x.score > 0) || (rooms.length === 1 ? candidates[0] : null);
+  let answer;
+  if (hit && reopen && /(?:请|让|需要).{1,60}补充|补做.{1,40}(?:对照|实验)/.test(text)) {
+    return Promise.resolve(reopen(source.folder,hit.r.floor,{note:'小区总管代「' + recipient.name + '」转交：' + text.slice(0,300)})).then(res=>{
+      const reply = res.needsApproval ? '小区总管已把补充交给「' + source.name + '」，等你确认。' : '小区总管已把补充转给「' + source.name + '」的项目总管。';
+      leave(floors,dest,key,reply,{district:true});
+      return reply;
+    });
+  }
+  if (hit) {
+    const summary = hit.r.text || JSON.stringify(hit.r.package);
+    answer = '小区总管从「' + source.name + ' · ' + hit.r.name + '」的交接包转给「' + recipient.name + '」：' + lessonText(summary).slice(0,460);
+  } else {
+    const src = floors._project(source.folder,true), f = src.floors.find(f=>f.state === 'active') || src.floors.at(-1) || src;
+    leave(floors,f,key,'小区总管代「' + recipient.name + '」问：' + text.slice(0,260) + '（问题编号 ' + key + '）',
+      {district:true,recipient:recipient.folder,recipientFloor:dest.id || null});
+    answer = '小区总管已替「' + recipient.name + '」给「' + source.name + '」留下一句话，有成果时再接着用。';
+  }
+  leave(floors,dest,key,answer,{district:true});
+  return answer;
+}
+module.exports = { splitReport, instructions, deliver, districtInquiry };

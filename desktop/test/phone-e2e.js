@@ -297,6 +297,25 @@ async function main() {
         await snap('0b-assistant');
         await page.click('#new-chat');
         await page.locator('#start:not(.chatting) .city-preview').waitFor();
+        // A desktop idea is resumed on the paired phone, with the same card and no new attention entry.
+        const {IdeaInbox} = require('../src/idea-inbox');
+        const {Experts} = require('../src/experts');
+        const experts = new Experts(path.join(dir,'experts.json'));
+        const inbox = new IdeaInbox(path.join(dir,'ideas.json'),{experts,vault:()=>null,projects:async()=>[],model:async()=>null});
+        const desktop = await inbox.turn({text:'想做个记录喝水的东西'});
+        app.guideIdea = input=>inbox.turn(input);
+        app.ideas = (action,scope,ref)=>inbox.act(action,scope,ref);
+        await page.click('#home-ideas');
+        const box = page.getByRole('dialog',{name:'灵感箱'});
+        await box.getByRole('button',{name:/喝水/}).click();
+        await box.getByRole('button',{name:'接着聊'}).click();
+        await page.fill('#ask','你定吧');
+        await page.click('#send');
+        await page.locator('#chat .found',{hasText:'建成项目'}).waitFor();
+        assert.equal(inbox.list().length,1);
+        assert.equal(inbox.list()[0].id,desktop.card.id);
+        assert.match(inbox.list()[0].known,/总管定的，可改/);
+        await page.click('#new-chat');
       }
       await page.click('#menu');
       await page.locator('#drawer:not([hidden])').waitFor();

@@ -37,7 +37,11 @@ const quota = require('./quota');
 const costs = require('./costs');
 const maintenance = require('./cleaner');
 const { Patrol } = require('./patrol');
-const { districtView, patrolId } = require('./attention');
+const { districtView, districtReport, patrolId } = require('./attention');
+const { IdeaInbox } = require('./idea-inbox');
+const ideaActions = require('./idea-actions');
+const guideExperts = require('./guide-experts');
+const { districtInquiry } = require('./floor-mail');
 const { MonthlyBudget } = require('./budget');
 const modelInfo = require('./model-info');
 const { PermitStore, KINDS: PERMIT_KINDS, LEARNABLE: PERMIT_LEARNABLE } = require('./permits');
@@ -620,6 +624,7 @@ function registerActions() {
           detail: project + ' · ' + expert + '会记住你为这个项目选的口味。', buttons: choices, defaultId: 0, cancelId: choices.length - 1, noLink: true });
         return choices[answer.response];
       },
+      planningRoles: () => (roleStore?.list() || []).filter(role=>role.steps.includes('plan')),
       habits: () => habitStore?.rules || [], lessons: projectLessons, projects: () => settings.projects,
       catalog: () => catalog, account: () => github.account(), api: args => github.api(args),
       publicRead: async endpoint => {
@@ -1026,9 +1031,7 @@ function registerActions() {
     if (typeof request !== 'string') throw new Error('refused');
     const state = await outlineFor(projectInfo().folder, request);
     const plan = settings.roles.plan;
-    const planRole = planningRole();
-    const fixed = planRole && customRoles.roleAi(planRole, 'plan');   // the AI that will plan, as runOutline picks it
-    const planner = fixed && settings.available.includes(fixed.provider) && ready(fixed.provider) ? fixed.provider : plan;
+    const planner = plan;
     const critics = [...planning.keys()].filter(k => k.startsWith(request + '\u0000')).map(k => k.split('\u0000')[1]);
     return { ...state, running: planning.has(request) || critics.length > 0, critics, planner, reviewer: plan ? critic(plan) : null,
       agents: agentsShown(), attachments: attachments ? attachments.list(request) : [] };
@@ -1054,7 +1057,7 @@ function registerActions() {
     planning.set(key, controller);
     try {
       const result = await runAI(job.provider, ask.prompt, {
-        purpose: '细化大纲 · ' + area, secret: secretOf(job.provider), signal: controller.signal, model: job.model,
+        folder:projectInfo()?.folder, purpose: '细化大纲 · ' + area, secret: secretOf(job.provider), signal: controller.signal, model: job.model,
         stageRefs: dir => attachments ? attachments.stageInto(request, dir) : '',
         onProgress: text => sendProgress('outline:progress', 'outline:' + request, { request, text: String(text).slice(-4000) }),
       });
@@ -1074,15 +1077,8 @@ function registerActions() {
     if (kind === 'critique' && planning.has(request)) throw new Error('这条需求正在规划中，请稍等');
     if (kind === 'critique' && who !== undefined && who !== null && !agents().some(a => a.id === who)) throw new Error('这个 AI 还没连接');
     const planRole = kind === 'critique' ? null : planningRole();
-    let planId, planModel;
-    const planFixed = planRole && customRoles.roleAi(planRole, 'plan');
-    if (planFixed && settings.available.includes(planFixed.provider) && ready(planFixed.provider)) {   // the planning role fixes who plans
-      planId = planFixed.provider;
-      planModel = planFixed.model;
-    } else {   // not fixed, or fixed to an AI that is not connected now (the team card says so): the usual planner
-      planId = roleProvider('plan', '做规划');
-      planModel = providers.modelFor(planId, 'hard');
-    }
+    const planId = roleProvider('plan', '做规划');
+    const planModel = providers.modelFor(planId, 'hard');
     const id = kind === 'critique' ? (who || critic(planId)) : planId;
     const key = kind === 'critique' ? request + '\u0000' + id : request;
     if (planning.has(key)) throw new Error(providers.provider(id).name + ' 正在挑毛病，请稍等');
@@ -1108,9 +1104,10 @@ function registerActions() {
       if (kind !== 'critique') {
         lists.candidates = await candidatesFor(item.text).catch(() => []);
       }
-      const ask = await callIn(project.folder, 'outline.prompt', { request, kind, note: typeof note === 'string' ? note : '', plan_role: planRole, ...lists,
+      const ask = await callIn(project.folder, 'outline.prompt', { request, kind, note: typeof note === 'string' ? note : '', ...lists,
         ...(preferences.length ? { preferences } : {}), ...(kind === 'draft' || kind === 'revise' ? { policy: dispatchPolicy() } : {}) });
       ask.prompt += building.experts.prompt(project.folder, request, floor?.template || 'build', [floor?.goal, item.text].filter(Boolean).join(' '));
+      ask.prompt += ideaActions.plannerNotes(building.experts,project.folder,request,planRole);
       if (controller.signal.aborted) throw new Error('已取消');
       let usedId = id;
       let result;
@@ -1134,8 +1131,20 @@ function registerActions() {
           onProgress: text => sendProgress('outline:progress', 'outline:' + request, { request, text: String(text).slice(-4000) }),
         });
       }
-      if (kind !== 'critique' && lists.professional !== modeFor(project.folder, request)) throw new Error('规划期间专业模式设置已变化，请重新规划');
-      const stored = await callIn(project.folder, 'outline.store', { request, kind, provider: usedId, output: result.tail, version: ask.version, ...lists });
+      const storeOutline = output => {
+        if (kind !== 'critique' && lists.professional !== modeFor(project.folder, request)) throw new Error('规划期间专业模式设置已变化，请重新规划');
+        return callIn(project.folder,'outline.store',{request,kind,provider:usedId,output,version:ask.version,...lists});
+      };
+      let stored;
+      try { stored = await storeOutline(result.tail); }
+      catch (error) {
+        if (!['draft','revise'].includes(kind) || !/还没有给这条成功标准安排验收|总管已经问过|两个模块负责同一件事/.test(error.message)) throw error;
+        const repair = await runAI(usedId,ask.prompt + '\n上次的大纲需要改一处：' + error.message + '\n' + result.tail.slice(-12000),{
+          activity,secret:secretOf(usedId),signal:controller.signal,model:usedId === id ? planModel : providers.modelFor(usedId,'hard'),
+          purpose:path.basename(project.folder) + ' · 按已定背景修正大纲',stageRefs:stageForPlan,
+        });
+        stored = await storeOutline(repair.tail);
+      }
       if (notifier) {
         notifier.tell(kind === 'critique' ? 'critique' : (settings.autopilot ? 'outline_ready' : 'outline'),
           { folder: project ? project.folder : null, request, quiet: settings.autopilot });
@@ -1391,6 +1400,10 @@ function registerActions() {
   // native dialogs. Off until the user first asks for a QR code; then on at every start while a phone is paired.
   const phoneActions = {
     districtInputs,
+    ideas: (action,scope,ref,options) => ideaAction(action,scope,ref,options),
+    guideIdea: input => ideas.turn(input),
+    districtInquiry: (projects,text,folder) => districtInquiry(building.floors,projects,text,folder,building.reopen),
+    districtReport: (named,projects) => districtReport(projects, districtInputs(), budget.spendingByProject(), named),
     appState: async () => appState(),
     // every project folder chosen before, the one open on the computer first; the phone looks into any of them without switching
     // the computer's own page
@@ -1429,14 +1442,14 @@ function registerActions() {
     },
     // The phone's input box is the same as the computer's: a plain new request is written down, a question or a setting is
     // answered by the project coordinator.
-    sendCoordinator: async (text, folder, floor = null) => {
+    sendCoordinator: async (text, folder, floor = null, ref = null) => {
       const project = folder ? { folder, name: path.basename(folder) || folder } : projectInfo();
       if (!project) throw new Error('电脑上还没有选项目文件夹，请先在电脑上选一个');
       if (floor) {
         const ids = floor === 'f-default' ? (await phoneActions.listRequests(project.folder)).map(item => item.id) : [];
         if (!building.floors.list(project.folder, ids).some(f => f.id === floor && f.ready && f.state !== 'done')) throw new Error('这层楼已经变化，请重新打开');
       }
-      const res = await coordinatorTurn(project, text, null, floor);
+      const res = await coordinatorTurn(project, text, null, floor, ref);
       if (res.created) send('phone:changed', { kind: 'requests', request: res.created.id });
       return { created: res.created || null, reply: res.reply ? String(res.reply.text || '') : '' };
     },
@@ -1512,17 +1525,7 @@ function registerActions() {
     shots: async request => (artifacts ? artifacts.readAll(request) : {}),
     shot: async (request, module, which) => (artifacts ? artifacts.image(request, module, which) : null),
     muted: folder => Boolean(projectStore && folder && projectStore.get(folder).pacing.notifyMode === 'quiet'),
-    // The first page's idea assistant: one turn of talking an idea through (coordinator.ideaPrompt), by the coordinator's AI
-    // (Gemini by default, another one standing in). null without an AI or when its answer cannot be read.
-    ideaTurn: async ({ text, history, projects }) => {
-      const job = coordinator.pickCoordinatorJob(agents(), null, settings.roles.plan, { held: throttledProviders() });
-      if (!job) return null;
-      const result = await runAI(job.provider, coordinator.ideaPrompt({ text, history, projects }), {
-        purpose: '小区总管讨论想法', mode: 'plan', model: job.model, secret: secretOf(job.provider), timeout: 90 * 1000,
-      });
-      const idea = coordinator.parseIdeaOutput(result.tail);
-      return idea && { ...idea, by: (providers.PROVIDERS.find(x => x.id === job.provider) || { name: job.provider }).name };
-    },
+
     // A seed made a project: a new folder under 文稿/Super Agent 项目 (the user's choice, 2026-11-26), opened, with the seed as its
     // first request; the planning happens there.
     // repo: the user said yes to 「在 GitHub 上建个私有仓库放代码」, with this name (null: no). A repository that could not be made does
@@ -1590,10 +1593,44 @@ function registerActions() {
   if (phone.devices().length) phoneOn().catch(() => {});
 
   const phoneView = () => ({ on: phone.running(), devices: phone.devices(), remote: { wanted: settings.remote, ...tailnet.state() } });
+  const folderForIdea = id => phoneActions.folderFor(id);
+  const ideas = new IdeaInbox(path.join(app.getPath('userData'),'ideas.json'), {
+    experts:building.experts, folderFor:folderForIdea,
+    chooseVault:async()=>{ const d=await dialog.showOpenDialog(window,{title:'选择自己的 Obsidian 笔记库',properties:['openDirectory']}); return d.canceled ? null : d.filePaths[0]; },
+    projects:async scope => settings.projects.filter(folder => !scope || projectId(folder) === scope)
+      .map(folder => ({id:projectId(folder),name:path.basename(folder),brief:{goal:projectStore.get(folder).brief?.goal},
+        floors:building.floors.list(folder).map(f=>({id:f.id,name:f.name,template:f.template,state:f.state,ready:f.ready,queued:Boolean(f.seed && f.state==='shell' && !f.dispatched)}))})),
+    vault:scope => (scope && settings.notesVault(folderForIdea(scope))) || building.experts.vault(),
+    allowNotes:async (scope,roots,card) => {
+      const folder = scope && folderForIdea(scope);
+      const inside = folder && fs.realpathSync(folder);
+      if (inside && roots.every(root => root === inside || root.startsWith(inside + path.sep))) return true;
+      return confirmExternal('允许这一次将灵感卡和总管笔记写入 Obsidian？',
+        (card.status === 'archived' ? '把原卡移入归档：' : '同步：') + card.title + '\n' + roots.join('\n'));
+    },
+    model:async (prompt,scope) => {
+      const folder = scope && folderForIdea(scope);
+      const job = coordinator.pickCoordinatorJob(agents(),folder ? projectStore.get(folder).coordinatorModel : null,settings.roles.plan,{held:throttledProviders()});
+      if (!job) return null;
+      try {
+        const res = await runAI(job.provider,prompt,{folder,mode:'plan',model:job.model,secret:secretOf(job.provider),timeout:90000,purpose:scope ? '项目总管讨论想法' : '小区总管讨论想法'});
+        return {output:res.tail,by:providers.provider(job.provider).name};
+      } catch (err) { if (err.aborted || /付费|预算|取消/.test(err.message)) throw err; return null; }
+    },
+    plant:ideaActions.planter({building,backend:requireBackend,folderFor:folderForIdea,home:()=>path.join(app.getPath('documents'),'Super Agent 项目'),
+      settings,log:(folder,m)=>projectStore.appendMessage(folder,m),notify:(folder,request)=>{ send('floors:changed',{folder,request});tellPhone('requests',request); },
+      publish:async (folder,name,description)=>(await github.publish(folder,{name,description,readme:'# ' + path.basename(folder) + '\n\n' + description + '\n'})).link}),
+  });
+  function ideaAction(action,scope,ref,options) {
+    if (scope != null && (typeof scope !== 'string' || !folderForIdea(scope))) throw new Error('项目暂未连接');
+    if (!['list','read','archive','sync','confirm'].includes(action)) throw new Error('不支持的操作');
+    return ideas.act(action,scope || null,ref,options);
+  }
+  handle('ideas:card',ideaAction);
   // The project assistant above the projects list: the same answer as the phone's first page (phone.js askAssistant), with each
   // link carrying the folder so the page can go straight there. folder: the project picked after "放进哪个项目？".
-  handle('assistant:ask', async (text, folder, history) => askAssistant(phoneActions,
-    { text: String(text || ''), folder: typeof folder === 'string' ? folder : null, history: Array.isArray(history) ? history : [] }));
+  handle('assistant:ask', async (text, folder, history, ref) => askAssistant(phoneActions,
+    { text: String(text || ''), folder: typeof folder === 'string' ? folder : null, history: Array.isArray(history) ? history : [], ref }));
   handle('assistant:found', async (seed, repo, topic) => foundProject({
     ...phoneActions, foundProject: (seed, options) => phoneActions.foundProject(seed,{...options,topic}),
   },seed,{repo:typeof repo==='string'?repo:null}));
@@ -2609,15 +2646,15 @@ function registerActions() {
 
   // The one input box: what the person types goes here. A new request is written down at once (no AI call); a setting command,
   // a question about progress, a list of things to do or what reads like a follow-up on earlier work is sorted out first.
-  handle('coordinator:send', async (text, images, floor = null) => {
+  handle('coordinator:send', async (text, images, floor = null, ref = null) => {
     const project = projectInfo();
     if (!project) throw new Error('请先选择一个项目文件夹');
-    return coordinatorTurn(project, text, images, typeof floor === 'string' ? floor : null);
+    return coordinatorTurn(project, text, images, typeof floor === 'string' ? floor : null, ref);
   });
 
   // One turn of the one input box, for the computer and for the phone alike (the phone may be looking at another project folder).
   const standInTold = new Map();   // project folder -> why someone stands in for Gemini as the coordinator, once said
-  async function coordinatorTurn(project, text, images, floor = null) {
+  async function coordinatorTurn(project, text, images, floor = null, ref = null) {
     const cleanText = typeof text === 'string' ? text.trim() : '';
     if (!cleanText) throw new Error('请先写下你想做什么');
     if (coordRunning.has(project.folder)) throw new Error('正在理解上一句话，请稍等几秒');
@@ -2641,6 +2678,20 @@ function registerActions() {
     offerProfessional(project.folder, floor, cleanText);
     const withImages = Array.isArray(images) && images.length > 0;
     const quickTuning = coordinator.parseTuning(cleanText);
+    if (!withImages && !quickTuning.pureCommand && !coordinator.statusQueryScope(cleanText)) {
+      const rooms = (settings.projects || []).map(folder=>({folder,name:path.basename(folder)}));
+      const relayed = await districtInquiry(building.floors,rooms,cleanText,project.folder,building.reopen);
+      const last = projectStore.get(project.folder).messages.at(-1);
+      const continuation = !/^(?:请|帮我|新增|修改|实现|开发|添加|删除|把)/.test(cleanText) && last?.kind === 'idea' ? last.ideaRef : null;
+      const result = relayed ? {reply:relayed} : await ideas.turn({text:cleanText,scope:projectId(project.folder),floor,ref:ref || continuation,strict:true});
+      if (result) {
+        projectStore.appendMessage(project.folder,{role:'user',text:cleanText});
+        const reply = projectStore.appendMessage(project.folder,{role:'coordinator',kind:result.card ? 'idea' : 'answer',text:result.reply,
+          ...(result.card ? {ideaRef:{id:result.card.id,version:result.card.version}} : {})});
+        send('coordinator:changed',{folder:project.folder});
+        return {hub:await projectHubView(project.folder),reply,created:null,state:appState()};
+      }
+    }
     const { requests: before } = await projectOverview(project.folder);
     const open = before.filter(r => !(r.work && r.work.applied));
     if (withImages || coordinator.plainNewRequest(cleanText, { tuning: quickTuning, openCount: open.length })) {
@@ -2698,20 +2749,24 @@ function registerActions() {
           rules: teamRules(),
           projectFiles: listProjectFilesShallow(project.folder),
         });
+        const expert = guideExperts.guidance(building.experts,guideExperts.PROJECT,building.experts.projectLabel(project.folder));
+        const shared = guideExperts.guidance(building.experts,guideExperts.DISTRICT,null,true).tastes;
         const prompt = coordinator.coordinatorPrompt({
           projectName: project.name,
           rollingContext,
           userMessage: cleanText,
           proposeFirst: pState.pacing.proposeFirst,
-        });
-        const result = await runAI(job.provider, prompt, {
-          purpose: path.basename(project.folder) + ' · 项目总管回复', mode: 'plan',
-          model: job.model,
-          secret: secretOf(job.provider),
-          timeout: 90 * 1000,
-        });
-        decision = coordinator.parseCoordinatorOutput(result.tail);
-      } catch {
+        }) + '\n项目总管的工作笔记：' + JSON.stringify({expert,shared}) + '\n最多问两个问题。';
+        const options = {folder:project.folder,purpose:project.name + ' · 项目总管回复',mode:'plan',
+          model:job.model,secret:secretOf(job.provider),timeout:90000};
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const result = await runAI(job.provider,prompt + (attempt ? '\n请重写，只问最重要的一句。' : ''),options);
+          decision = coordinator.parseCoordinatorOutput(result.tail);
+          if (!decision || (decision.reply.match(/[?？]/g) || []).length + Number(Boolean(decision.memoryNote)) <= 2) break;
+          decision = null;
+        }
+      } catch (error) {
+        if (error.aborted || /付费|预算|取消/.test(error.message)) throw error;
         decision = null;
       } finally {
         coordRunning.delete(project.folder);

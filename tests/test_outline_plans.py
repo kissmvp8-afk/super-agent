@@ -131,6 +131,21 @@ class LedgerTests(unittest.TestCase):
 
 
 class PlannerTests(unittest.TestCase):
+    def test_idea_handoff_requires_coverage_and_rejects_repeated_questions(self):
+        text = '喝水记录\n已定背景（小区与项目总管交接）\n给谁用：自己\n怎么算成功（总管定的，可改）：\n- 当天总量等于每次饮水量之和'
+        outline = dispatched(GOOD)
+        with self.assertRaisesRegex(OutlineError, '还没有给这条成功标准安排验收'):
+            local_planner.check_handoff(text, outline)
+        outline['modules'][0]['criteria'].append({'text': '当天总量等于每次饮水量之和', 'check': 'auto'})
+        self.assertIs(local_planner.check_handoff(text, outline), outline)
+        outline['questions'][0]['text'] = '给谁用？'
+        with self.assertRaisesRegex(OutlineError, '总管已经问过'):
+            local_planner.check_handoff(text, outline)
+        outline['questions'] = []
+        outline['modules'][1]['what'] = outline['modules'][0]['what']
+        with self.assertRaisesRegex(OutlineError, '同一件事'):
+            local_planner.check_handoff(text, outline)
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)

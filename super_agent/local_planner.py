@@ -7,6 +7,7 @@ The project folder is described to the AI by file names only (bounded, no hidden
 """
 import json
 import os
+import re
 import string
 from pathlib import Path
 
@@ -279,6 +280,33 @@ def policy_section(value):
     if not lines:
         return None
     return '派活原则（关于 dispatch 选哪家、哪个模型；角色固定了由谁做的照角色）：\n' + '\n'.join('- ' + v for v in lines)
+
+
+def idea_standards(request_text):
+    """Read the success criteria frozen into the coordinator's confirmed request."""
+    marker = '\n已定背景（小区与项目总管交接）\n'
+    if marker not in request_text:
+        return []
+    agreed = request_text.split(marker, 1)[1]
+    match = re.search(r'^怎么算成功(?:（总管定的，可改）)?：\n((?:- [^\n]+(?:\n|$)){1,2})', agreed, re.M)
+    return [row[2:].strip() for row in match[1].splitlines()] if match else []
+
+
+def check_handoff(request_text, outline):
+    standards = idea_standards(request_text)
+    if not standards:
+        return outline
+    modules = validate(outline)['modules']
+    covered = [c['text'] for module in modules for c in module['criteria']]
+    for standard in standards:
+        if not any(standard in text for text in covered):
+            raise OutlineError('大纲还没有给这条成功标准安排验收：' + standard)
+    if len({m['what'].strip() for m in modules}) != len(modules):
+        raise OutlineError('两个模块负责同一件事，请分清各自的范围')
+    pending = [q['text'] for q in outline.get('questions', []) if not q.get('answer')]
+    if len(pending) > 2 or any(re.search(r'给谁用|目标用户是谁|谁是目标用户|谁(?:来|会)用|(?:怎样|怎么)算(?:成功|做好)|成功标准是什么|第一版(?:要做什么|范围是)', q) for q in pending):
+        raise OutlineError('总管已经问过给谁用、成功标准和第一版范围。只问仍缺的一两个问题')
+    return outline
 
 
 def draft_prompt(request_text, folder, agents, candidates, offered=(), plan_role=None, preferences=None, policy=None):
