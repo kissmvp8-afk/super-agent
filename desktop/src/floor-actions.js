@@ -25,7 +25,6 @@ const { Documents, isDocument } = require('./documents');
 const floorMail = require('./floor-mail');
 const { topicPlan, topicManager } = require('./research-topic');
 const paper = require('./paper');
-const paperWork = require('./paper-work');
 const costs = require('./costs');
 const { writeProgressBrief } = require('./progress-brief');
 const { Experts } = require('./experts');
@@ -833,50 +832,17 @@ function register({ handle, dataDir, grades, credentials, pickFolder, openBrowse
       documents.create(p.folder, request, f.template, item.text);
     }
     let exportedZip = null;
-    if (action === 'configure') { documents.configure(request,input); documents.resume(request); }
-    else if (action === 'revise-section') {
-      const s = documents.get(request);
-      paperWork.reviseSection(s, input?.index, input?.note);
-      documents.save(s);
-      documents.resume(request);
-    }
-    else if (action === 'reformat') {
-      const s = documents.get(request);
-      paperWork.reformat(s, input?.format);
-      s.paper.evidence = await documents.paperEvidence(s.folder, request);
-      s.paper.evidence.texts = await documents.paperSources(s.folder, s.paper.evidence);
-      s.paper.bundle = await paper.build(paperRoot, s, undefined, true);
-      documents.save(s);
-      if (vaultOf(s.folder)) await syncDelivery(s, true);
-    }
-    else if (action === 'export-zip') {
+    if (['configure', 'revise-section', 'correct-evidence', 'confirm-evidence'].includes(action)) {
+      documents.editPaper(p.folder, request, action, input || {});
+    } else if (action === 'reformat' || action === 'retry-pdf') {
+      const options = action === 'reformat' ? { format: input?.format } : {};
+      const state = await documents.rebuildPaper(p.folder, request, options);
+      if (action === 'reformat' && vaultOf(p.folder)) await syncDelivery(state, true);
+    } else if (action === 'export-zip') {
       const s = documents.get(request);
       const zip = paper.exportZip(paperRoot, s);
       exportedZip = zip.name;
       await openArtifact(zip.file);
-    }
-    else if (action === 'correct-evidence') {
-      const s=documents.get(request), c=s.paper?.sections[s.paper.index];
-      if (!c?.proof || c.proof.decision==='ALLOW' || s.status!=='waiting') throw new Error('这一章没有待核实的正文');
-      if(typeof input.title==='string' && input.title.trim() && input.title.length<=300) s.paper.title=input.title.trim();
-      if(Array.isArray(input.captions) && input.captions.every(t=>typeof t==='string'&&t.length<=300))c.captions=input.captions.slice(0,8);
-      c.body=paper.checkBody(input.body,s.paper.evidence);
-      delete c.sourceChecks; delete c.reviewPass; delete c.proof; delete c.proofIdentity; delete c.reviewer; delete c.signoff;
-      s.step='review'; documents.save(s); documents.resume(request);
-    }
-    else if (action === 'confirm-evidence') {
-      // The person read the sentences the software could not verify and says they hold. Only REVIEW items, only this text.
-      const s=documents.get(request), c=s.paper?.sections[s.paper.index];
-      if (!c?.body || c.proof?.decision!=='REVIEW' || s.status!=='waiting') throw new Error('这一章没有待你核对的句子');
-      c.signoff=require('./paper-proof').signoff(c,c.proof,s.paper.title||s.goal);
-      documents.save(s); documents.resume(request);
-    }
-    else if (action === 'retry-pdf') {
-      const s=documents.get(request);
-      if (s.status!=='done' || !s.paper?.bundle) throw new Error('请等论文交付后再生成 PDF');
-      s.paper.evidence=await documents.paperEvidence(s.folder,request);
-      s.paper.evidence.texts=await documents.paperSources(s.folder,s.paper.evidence);
-      s.paper.bundle=await paper.build(paperRoot,s,undefined,true); documents.save(s);
     }
     else if (action === 'pdf' || action === 'files') {
       const s=documents.get(request), bundle=s.paper?.bundle;
@@ -1019,17 +985,7 @@ function register({ handle, dataDir, grades, credentials, pickFolder, openBrowse
   async function confirmPaperEvidence(folder, request, identity) {
     const f = floors.floorOf(folder, id(request));
     if (!f || f.template !== 'writing') throw Object.assign(new Error('这个项目里没有这份论文'), { status: 404 });
-    const s = documents.get(request);
-    const c = s?.folder === folder ? s.paper?.sections?.[s.paper.index] : null;
-    if (!c?.body || c.proof?.decision !== 'REVIEW' || s.status !== 'waiting') {
-      throw Object.assign(new Error('这一章已经处理过或暂时没有待核对的句子'), { status: 409 });
-    }
-    if (typeof identity !== 'string' || identity !== c.proof.identity) {
-      throw Object.assign(new Error('正文或材料已更新，请看最新的一版再确认'), { status: 409 });
-    }
-    c.signoff = require('./paper-proof').signoff(c, c.proof, s.paper.title || s.goal);
-    documents.save(s);
-    documents.resume(request);
+    documents.editPaper(folder, request, 'confirm-evidence', { identity });
     return { ok: true };
   }
   function decideExpertDraft(draftId, keep) {

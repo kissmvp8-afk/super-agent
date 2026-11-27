@@ -4,6 +4,7 @@ const { FloorRuns } = require('./floor-runs');
 const fs = require('node:fs');
 const path = require('node:path');
 const paperWork = require('./paper-work');
+const paper = require('./paper');
 const templates = require('./templates');
 const { splitReport } = require('./floor-mail');
 const { runWithRelay } = require('./provider-relay');
@@ -65,7 +66,44 @@ class Documents extends FloorRuns {
       if(match && !c.body)c.existing={path:match.path,body:match.draft};
     }
   }
-  configure(id, options) { const s=this.get(id); paperWork.configure(s,options); this.attachDrafts(s); s.status='idle'; this.save(s); }
+  _document(folder, id) {
+    const state = this.get(id);
+    if (!state || state.folder !== folder) throw Object.assign(new Error('这个项目里没有这份论文'), { status: 404 });
+    return state;
+  }
+
+  editPaper(folder, id, action, input = {}) {
+    const s = this._document(folder, id);
+    switch (action) {
+      case 'configure':
+        paperWork.configure(s, input);
+        this.attachDrafts(s);
+        break;
+      case 'revise-section': paperWork.reviseSection(s, input.index, input.note); break;
+      case 'correct-evidence': paperWork.correctEvidence(s, input); break;
+      case 'confirm-evidence': paperWork.confirmEvidence(s, input); break;
+      default: throw new Error('操作不对');
+    }
+    s.status = 'running';
+    s.error = null;
+    this.save(s);
+    this.resume(id);
+  }
+
+  async rebuildPaper(folder, id, options = {}) {
+    const s = this._document(folder, id);
+    const original = JSON.stringify(s);
+    if (Object.hasOwn(options, 'format')) paperWork.reformat(s, options.format);
+    else if (s.status !== 'done' || !s.paper?.bundle) throw new Error('请等论文交付后再生成 PDF');
+    s.paper.evidence = await paperWork.evidenceFor(this, s);
+    s.paper.bundle = await paper.build(this.paperRoot, s, undefined, true);
+    if (JSON.stringify(this.get(id)) !== original) {
+      throw Object.assign(new Error('文稿已更新，请看最新的一版再生成'), { status: 409 });
+    }
+    this.save(s);
+    return s;
+  }
+
   async restore(folder, id, template) {
     const state = this.get(id);
     if (state?.folder === folder && state.request === id && state.template === template && state.status === 'running') {

@@ -43,10 +43,41 @@ function reformat(s, format) {
   s.paper.format = format;
   return s;
 }
+function correctEvidence(s, input) {
+  const c = s.paper?.sections[s.paper.index];
+  if (!c?.proof || c.proof.decision === 'ALLOW' || s.status !== 'waiting') throw new Error('这一章没有待核实的正文');
+  const body = paper.checkBody(input.body, s.paper.evidence);
+  if (typeof input.title === 'string' && input.title.trim() && input.title.length <= 300) s.paper.title = input.title.trim();
+  if (Array.isArray(input.captions) && input.captions.every(t => typeof t === 'string' && t.length <= 300)) c.captions = input.captions.slice(0, 8);
+  c.body = body;
+  delete c.sourceChecks;
+  delete c.reviewPass;
+  delete c.proof;
+  delete c.proofIdentity;
+  delete c.reviewer;
+  delete c.signoff;
+  s.step = 'review';
+}
+
+function confirmEvidence(s, input) {
+  const c = proof.waitingSection(s);
+  if (!c) throw Object.assign(new Error('这一章已经处理过或暂时没有待核对的句子'), { status: 409 });
+  if (Object.hasOwn(input, 'identity') && (typeof input.identity !== 'string' || input.identity !== c.proof.identity)) {
+    throw Object.assign(new Error('正文或材料已更新，请看最新的一版再确认'), { status: 409 });
+  }
+  c.signoff = proof.signoff(c, c.proof, s.paper.title || s.goal);
+}
+
+async function evidenceFor(engine, s) {
+  const evidence = await engine.paperEvidence(s.folder, s.request);
+  if (!engine.paperSources) return evidence;
+  const resolved = await engine.paperSources(s.folder, evidence);
+  return { ...evidence, texts: { ...evidence.texts, ...resolved } };
+}
+
 async function advance(engine, s, signal) {
   const p = s.paper;
-  p.evidence = await engine.paperEvidence(s.folder, s.request);
-  if (engine.paperSources) p.evidence.texts = { ...p.evidence.texts, ...(await engine.paperSources(s.folder, p.evidence)) };
+  p.evidence = await evidenceFor(engine, s);
   const sourceList = p.evidence.sources
     .map((text, i) => {
       const id = 'S' + (i + 1);
@@ -207,4 +238,4 @@ async function advance(engine, s, signal) {
   s.status = 'done';
   engine.save(s);
 }
-module.exports = { configure, reviseSection, reformat, advance };
+module.exports = { configure, reviseSection, reformat, correctEvidence, confirmEvidence, evidenceFor, advance };

@@ -7,6 +7,7 @@ const { rentalQuote, STEP_WORDS } = require('./research');
 const { lessonText } = require('./redaction');
 const { pivotNeeds, splitNeeds } = require('./attention');
 const { occupants, roomState } = require('./floor-office');
+const { waitingSection } = require('./paper-proof');
 const RESEARCH_NEEDS = {
   roadmap: '实验路线图等你确认', choose: '等你选下一轮方案',
   paid: '这轮训练要花钱，等你单独批准', stuck: '实验遇到了问题，等你查看',
@@ -45,9 +46,8 @@ function buildingBrief({ floors, views, goal, research, document, running, offic
       if (f.template === 'survey' || f.template === 'writing') {
         const d = document?.(id), done = d?.status === 'done';
         lastActivity = Math.max(lastActivity, d?.updatedAt || 0);
-        const sec = d?.paper?.sections?.[d.paper.index];
-        const proofReview = d?.status === 'waiting' && sec?.body && sec?.proof?.decision === 'REVIEW';
-        const need = proofReview ? {
+        const sec = waitingSection(d);
+        const need = sec ? {
           kind: 'paper-proof',
           words: '论文「' + sec.title + '」有几句需要你核对放行',
           chapter: sec.title,
