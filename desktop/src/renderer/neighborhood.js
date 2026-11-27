@@ -10,7 +10,7 @@ window.Neighborhood = (() => {
     const el = node('button', cls, text); el.type = 'button'; el.addEventListener('click', fn); return el;
   };
   const blockSize = 6;
-  function mount(host, { onVisit, onOpen, onDismiss, onItem, onIdeas, onRename, phone = false, canAct = () => true }) {
+  function mount(host, { onVisit, onOpen, onDismiss, onItem, onIdeas, onRename, onDecide, phone = false, canAct = () => true }) {
     const preview = button('city-preview', '', () => zoomIn());
     preview.setAttribute('aria-haspopup', 'dialog');
     const miniature = node('canvas', 'city-mini'), caption = node('span', 'city-caption');
@@ -106,6 +106,7 @@ window.Neighborhood = (() => {
             b.dataset.entry = it.id;
             b.append(node('span','',it.label),node('small','',[it.floorName,it.text, !allowed && '请在电脑上处理'].filter(Boolean).join(' · ')));
             group.append(b);
+            if (allowed && onDecide && (it.kind === 'pivot' || it.kind === 'review-split')) group.append(decision(it));
           }
           rows.push(group);
         }
@@ -163,6 +164,25 @@ window.Neighborhood = (() => {
         e.animate([{ opacity: 0, transform: 'translateY(12px)' }, { opacity: 1, transform: 'none' }], { duration: 600, delay: 760 + i * 120, easing: ease, fill: 'backwards' }));
       try { dialog.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 900, easing: ease, pseudoElement: '::backdrop' }); } catch {}
       }
+    }
+    // 公告栏上直接二选一：研究要不要回头；规划和点评说不到一起的那条听谁的
+    function decision(it) {
+      const row = node('div', 'city-decide');
+      const pick = (label, value, main) => {
+        const b = button('city-decide-btn' + (main ? ' main' : ''), label, async () => {
+          for (const x of row.querySelectorAll('button')) x.disabled = true;
+          try { await onDecide(it, value); } catch { for (const x of row.querySelectorAll('button')) x.disabled = false; }
+        });
+        return b;
+      };
+      if (it.kind === 'pivot') row.append(pick('同意回头', true, true), pick('先照原样继续', false));
+      else {
+        const a = it.plannerBy || 'Claude', c = it.criticBy || 'Gemini';
+        if (it.planner) row.append(node('p', '', a + '：' + it.planner));
+        if (it.critic) row.append(node('p', '', c + '：' + it.critic));
+        row.append(pick('听 ' + a + ' 的', 'planner', true), pick('听 ' + c + ' 的', 'critic'));
+      }
+      return row;
     }
     function turn(step) { page += step; draw(); }
     function show() {

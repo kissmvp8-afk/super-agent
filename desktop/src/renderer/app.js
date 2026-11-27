@@ -96,7 +96,15 @@
     const room = (f?.roomCount ?? f?.rooms.length) === 1 ? f.rooms[0] : null;
     goTo(p.id, room?.id, f?.id);
   }, onItem: openAttention,
-    onRename: api.setDistrictName ? name => api.setDistrictName(name) : null });   // 小区改名：存在电脑上，手机同步
+    onRename: api.setDistrictName ? name => api.setDistrictName(name) : null,   // 小区改名：存在电脑上，手机同步
+    // 公告栏上直接二选一（研究要不要回头、会审分歧听谁的）；答完条目由电脑撤下
+    onDecide: api.researchPivot && api.reviewChoice ? async (it, value) => {
+      try {
+        if (it.kind === 'pivot') await api.researchPivot({ project: it.project, request: it.request, pivot: it.pivot, approve: value });
+        else await api.reviewChoice({ project: it.project, request: it.request, item: it.item, side: value });
+      } catch (error) { ui.error.textContent = plainError(error); throw error; }
+      await refresh();
+    } : null });
   if (api.onDistrictName) api.onDistrictName(name => { district = { ...district, name }; neighborhood.update(projectsCache, district); });
   let projectsCache = [];
   let projectsLoaded = false;
@@ -3275,6 +3283,22 @@
 
   function clone(value) { return JSON.parse(JSON.stringify(value)); }
 
+  // 大纲的会审记录：规划出方案，点评（默认 Gemini）逐条提意见，规划逐条回复；关键分歧在这里或公告栏二选一
+  function renderOutlineReview(latest) {
+    const review = latest && (latest.review || latest.outline?.review);
+    let box = $('outline-review');
+    if (!review || !window.ResearchCharts) { if (box) box.hidden = true; return; }
+    if (!box) { box = el('details', 'rs-cycle-more outline-review'); box.id = 'outline-review'; ui.outlineMeta.after(box); }
+    const stamp = JSON.stringify([current.id, latest.version, review]);
+    box.hidden = false;
+    if (box.dataset.stamp === stamp) return;
+    box.dataset.stamp = stamp;
+    const id = current.id;
+    const body = window.ResearchCharts.review(review, { onChoice: api.reviewChoice ? async (item, side) => {
+      try { await api.reviewChoice({ request: id, item, side }); await refresh(); } catch (error) { ui.error.textContent = plainError(error); }
+    } : null });
+    box.replaceChildren(el('summary', '', '会审记录 · ' + review.items.length + ' 条意见'), ...(body ? [body] : []));
+  }
   function renderOutline() {
     const s = outlineState;
     professionalOffer('professional-offer-outline', s.invitation && !s.approval);
@@ -3309,6 +3333,7 @@
       ? '大纲 · 第 ' + latest.version + ' 版 · ' + (latest.author === 'ai' ? '由 ' + nameOf(latest.provider) + ' 整理' : '你修改的') +
         (approved ? ' · 已确认' : ' · 你可以直接改任何一处')
       : '';
+    renderOutlineReview(latest);
     show(ui.outlineApproved, approved && !workState);
     if (approved) ui.outlineApproved.textContent = '✓ 第 ' + s.approval.version + ' 版大纲已确认。之后的开发和验收都按这一版来。';
     show(ui.outlineBar, Boolean(latest) && !approved && !s.running);

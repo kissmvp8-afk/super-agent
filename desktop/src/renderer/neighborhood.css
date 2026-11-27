@@ -145,3 +145,10 @@
 /* 收起时不拆掉，留在屏幕外，下次弹出不用重新建图层 */
 .confirm[hidden] { display: block !important; visibility: hidden; transform: translate3d(0, 100%, 0); pointer-events: none; }
 .veil[hidden] { display: block !important; visibility: hidden; opacity: 0; pointer-events: none; }
+
+/* 公告栏上的二选一 */
+.city-decide { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 0 12px; }
+.city-decide p { flex-basis: 100%; margin: 0; font-size: 13px; line-height: 1.55; color: var(--ink-soft, var(--text)); }
+.city-dialog .city-decide-btn { min-height: 38px; padding: 6px 14px; border: 1px solid var(--line); border-radius: 999px; font-size: 13.5px; }
+.city-dialog .city-decide-btn.main { background: var(--text); color: var(--panel); border-color: var(--text); }
+.city-dialog .city-decide-btn:disabled { opacity: .5; }

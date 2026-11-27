@@ -323,6 +323,13 @@
   });
 
   $('list').addEventListener('click',event=>{const b=event.target.closest('[data-open-idea]');if(b) openIdeas(viewing,{id:b.dataset.openIdea});});
+  // 大纲会审里两边说不到一起的那条：你选听谁的
+  $('stream').addEventListener('click', event => {
+    const b = event.target.closest('[data-review-item]');
+    if (!b || !open) return;
+    const req = open;
+    act(() => requestApi('review-choice', { request: req, item: b.dataset.reviewItem, side: b.dataset.side }), '记下了，按你选的做');
+  });
 
   function suggestionChoices(m) {
     if (!m.choices || !m.choices.length) return '';
@@ -405,7 +412,16 @@
   const neighborhood = window.Neighborhood.mount($('neighborhood'), {
     onIdeas:()=>openIdeas(null),
     onVisit: visitFloor, phone: true,
-    canAct: it => Boolean(state?.allowStart) || !['outline','paid','choose','merge'].includes(it.kind),
+    canAct: it => Boolean(state?.allowStart) || !['outline','paid','choose','merge','pivot'].includes(it.kind),
+    // 公告栏上直接二选一：研究要不要回头（要开工权限）、会审分歧听谁的
+    async onDecide(it, value) {
+      try {
+        if (it.kind === 'pivot') await api('research-pivot', { project: it.project, request: it.request, pivot: it.pivot, approve: value });
+        else await api('review-choice', { project: it.project, request: it.request, item: it.item, side: value });
+        toast(it.kind === 'pivot' ? (value ? '好，照建议去做' : '好，照原样继续') : '记下了，按你选的做');
+      } catch (error) { toast(error instanceof Away ? '电脑不在线，稍后再试' : error.message); throw error; }
+      refresh();
+    },
     async onItem(it) {
       const p = projects.find(p => p.id === it.project);
       if (!p || !it.request) return;
@@ -659,6 +675,7 @@
   // cards where the user is needed. At the bottom, a box to say something when there is something to say.
 
   let detail = { outline: null, work: null };
+  let cycleStamp = '';
   let drawnFor = null, chartStamp = '';
 
   async function openRequest(id, from = null) {
@@ -758,9 +775,24 @@
     const signature = charts ? JSON.stringify([open, charts]) : '';
     if (chartStamp !== signature) {
       chartStamp = signature;
-      const panel = charts && window.ResearchCharts.panel(charts.thresholds, charts.rounds);
+      const panel = charts && window.ResearchCharts.panel(charts.thresholds, charts.rounds, detail.research?.cycles);
       $('experiment-charts').replaceChildren(...(panel ? [panel] : []));
       $('experiment-charts').hidden = !panel;
+    }
+    // 研究循环（大循环、为什么回头、会审记录）；太长时只露最近几个，更早的折起来
+    const loopData = experiment && detail.research ? { cycles: detail.research.cycles, pivot: detail.research.pivot } : null;
+    const loopStamp = loopData ? JSON.stringify([open, loopData, Boolean(state?.allowStart), online]) : '';
+    if (cycleStamp !== loopStamp) {
+      cycleStamp = loopStamp;
+      const req = open, project = viewing;
+      const decide = (name, body, said) => act(async () => { await requestApi(name, { request: req, ...body }, project); }, said);
+      const loop = loopData && window.ResearchCharts.cycles(loopData, { compact: true,
+        onPivot: state?.allowStart && online ? (pivot, approve) => decide('research-pivot', { pivot, approve }, approve ? '好，照建议去做' : '好，照原样继续') : null,
+        onChoice: online ? (item, side) => decide('review-choice', { item, side }, '记下了，按你选的做') : null });
+      let box = $('experiment-cycles');
+      if (!box) { box = document.createElement('div'); box.id = 'experiment-cycles'; $('experiment-charts').before(box); }
+      box.replaceChildren(...(loop ? [loop] : []));
+      box.hidden = !loop;
     }
     $('more').hidden = Boolean(experiment || report); $('pill').disabled = Boolean(experiment || report);
     if (report) {
@@ -1009,6 +1041,9 @@
     if (outline) {
       html += '<div class="ai"><p>大纲出来了' + (outline.version > 1 ? '（第 ' + outline.version + ' 版）' : '') + '，一共 ' + outline.modules.length
         + ' 个模块。</p><p>' + esc(outline.goal) + '</p>' + (work ? '' : '<ul class="mods">' + outline.modules.map(outlineModule).join('') + '</ul>') + '</div>';
+      // 会审记录：规划出方案、点评逐条提意见、规划逐条回复；关键分歧在这里二选一
+      const rv = outline.review && window.ResearchCharts.review(outline.review, { onChoice: online || null });
+      if (rv) html += '<div class="ai"><details class="rs-cycle-more"><summary>会审记录 · ' + outline.review.items.length + ' 条意见</summary>' + rv.outerHTML + '</details></div>';
       if (outline.professional) {
         const view = window.ProfessionalView;
         html += '<div class="ai">' + Object.entries(view.fields).map(([k, label]) => '<p><b>' + label + '</b> · '
