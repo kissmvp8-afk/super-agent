@@ -4,6 +4,7 @@ const path = require('node:path');
 const paperWork = require('./paper-work');
 const templates = require('./templates');
 const { splitReport } = require('./floor-mail');
+const { runWithRelay } = require('./provider-relay');
 
 const isDocument = id => id === 'survey' || id === 'writing';
 function words(value, max = 1800) {
@@ -25,8 +26,8 @@ function handoff(template, data) {
 }
 
 class Documents {
-  constructor({ dir, who, runAI, context, publish, changed, manager, paperEvidence, paperSources, paperRoot, paperDrafts }) {
-    Object.assign(this, { dir, who, runAI, context, publish, changed, manager, paperEvidence, paperSources, paperRoot, paperDrafts });
+  constructor({ dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, paperSources, paperRoot, paperDrafts }) {
+    Object.assign(this, { dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, paperSources, paperRoot, paperDrafts });
     this.active = new Map();
   }
   file(id) {
@@ -85,13 +86,26 @@ class Documents {
       const t = templates.load(s.template);
       while (s.step !== 'publish') {
         const { maker, checker } = this.who(s.author);
-        const provider = s.step === 'draft' ? maker : checker;
-        if (!provider || (s.step === 'review' && provider === s.author)) throw new Error('需要另一家已连接的 AI 独立复核，请在「AI 助手」中连接后继续');
+        const initialProvider = s.step === 'draft' ? maker : checker;
+        if (!initialProvider || (s.step === 'review' && initialProvider === s.author)) throw new Error('需要另一家已连接的 AI 独立复核，请在「AI 助手」中连接后继续');
         const stepName = templates.step(t, s.step).name;
         const prompt = templates.say(t, s.step, { goal: s.goal, stairs: this.context(s.folder, id),
           feedback: s.feedback, draft: JSON.stringify(s.draft || {}) }) + this.manager.context(s.folder, id)
           + '\n用 <<<DOCUMENT_JSON 和 DOCUMENT_JSON>>> 两行包住返回的 JSON。';
-        const result = await this.runAI(provider, prompt, { mode: 'plan', signal, activity: { folder: s.folder, request: id, step: s.step, name: stepName }, purpose: path.basename(s.folder) + ' · ' + s.goal.slice(0, 32) + ' · ' + stepName });
+        const exclude = s.step === 'review' ? [s.author] : [];
+        const relayCfg = this.relay ? this.relay({ exclude }) : { candidates: [], allow: () => false };
+        const { result, provider } = await runWithRelay({
+          provider: initialProvider,
+          exclude,
+          candidates: relayCfg.candidates || [],
+          allow: relayCfg.allow || (() => true),
+          signal,
+          run: pid => this.runAI(pid, prompt, { mode: 'plan', signal, activity: { folder: s.folder, request: id, step: s.step, name: stepName }, purpose: path.basename(s.folder) + ' · ' + s.goal.slice(0, 32) + ' · ' + stepName }),
+          onRelay: info => {
+            (s.relays ??= []).push({ step: stepName, from: info.from, to: info.to, at: Date.now() });
+            this.save(s);
+          },
+        });
         signal.throwIfAborted();
         const report = splitReport(result.tail || result.output || '');
         const match = report.clean.match(/<<<DOCUMENT_JSON\s*([\s\S]+?)\s*DOCUMENT_JSON>>>/);

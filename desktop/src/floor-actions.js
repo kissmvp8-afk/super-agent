@@ -24,6 +24,9 @@ const { Documents, isDocument } = require('./documents');
 const floorMail = require('./floor-mail');
 const { topicPlan, topicManager } = require('./research-topic');
 const paper = require('./paper');
+const paperWork = require('./paper-work');
+const costs = require('./costs');
+const { writeProgressBrief } = require('./progress-brief');
 const { Experts } = require('./experts');
 const { expertActions } = require('./expert-actions');
 
@@ -209,8 +212,18 @@ function register({ handle, dataDir, officesFor = () => [], inventoryGithub, inv
     if (floors.floorOf(folder,origin.request)?.template === 'research' && research.get(origin.request)?.folder === folder)
       research.cancelTransfer(origin.request, origin.id);
   }
+  const relay = ({ exclude = [] } = {}) => ({
+    candidates: (agents() || []).filter(pid => !exclude.includes(pid)),
+    allow: pid => {
+      if (!reviewAvailable(pid)) return false;
+      if (costs.billingOf(pid) === 'metered' && budget) {
+        if (budget.error || budget.terms(0).exceeds) return false;
+      }
+      return true;
+    },
+  });
   const documents = new Documents({
-    dir: path.join(dataDir, 'documents'), manager, paperRoot,
+    dir: path.join(dataDir, 'documents'), manager, paperRoot, relay,
     paperDrafts:folder=>{const s=takeover.get(folder);return s?.layers.includes('writing')?s.info.writing.chapters:[];},
     paperSources:(folder,data)=>require('./paper-sources').resolveSources(data,[folder,vaultOf(folder)],expertServices.offline?.()?null:undefined),
     paperEvidence:(folder,id)=>paper.evidence(floors,folder,floors.floorOf(folder,id).id,research),
@@ -222,7 +235,7 @@ function register({ handle, dataDir, officesFor = () => [], inventoryGithub, inv
       if (s.status === 'waiting') notify(s.folder, '楼层需要你看一下', s.error); },
   });
   const research = new Research({
-    manager,
+    manager, relay,
     dir: path.join(dataDir, 'research'),
     pollMs: Number(process.env.SUPER_AGENT_RESEARCH_POLL_MS) > 0 ? Number(process.env.SUPER_AGENT_RESEARCH_POLL_MS) : 20000,
     runAI: (id, prompt, options) => runAI(id, prompt, { ...options, secret: secretOf(id) }),
@@ -602,8 +615,27 @@ function register({ handle, dataDir, officesFor = () => [], inventoryGithub, inv
   for (const [folder, p] of Object.entries(floors.data.projects)) {
     if (p.topic && fs.existsSync(folder)) topics.resume(folder).catch(err => notify(folder, '研究课题等待恢复', err.message));
   }
+  const briefRoot = path.join(dataDir, 'briefs');
   handle('floors:document', guard(async (request, action, input) => {
     const p = project(), f = floors.floorOf(p.folder, id(request));
+    if (action === 'export-brief') {
+      if (!f || (f.template !== 'research' && !isDocument(f.template))) throw new Error('这里没有可以导出的进展记录');
+      const state = f.template === 'research' ? research.view(request) : null;
+      const room = floors.room(p.folder, f.id) || [];
+      const surveyFloor = room.find(item => item.template === 'survey' && item.package);
+      const docState = isDocument(f.template) ? documents.get(request) : null;
+      const out = writeProgressBrief(briefRoot, request, {
+        projectName: path.basename(p.folder) || p.folder,
+        floorName: f.name,
+        goal: state?.goal || docState?.goal || f.goal,
+        state,
+        survey: surveyFloor?.package || (docState?.template === 'survey' ? docState.draft : null),
+        cycles: state?.cycles || [],
+        best: state?.best ?? null,
+      });
+      await openArtifact(out.file);
+      return { ok: true, brief: { name: out.name } };
+    }
     if (!f || !isDocument(f.template)) throw new Error('这里没有这份报告');
     if (f.seed===request && !f.dispatched && f.state==='shell') {
       if (action==='view') return {goal:f.goal,status:'queued',step:'queued'};
@@ -613,7 +645,29 @@ function register({ handle, dataDir, officesFor = () => [], inventoryGithub, inv
       const item = await backend().request('request.get', { folder: p.folder, request });
       documents.create(p.folder, request, f.template, item.text);
     }
+    let exportedZip = null;
     if (action === 'configure') { documents.configure(request,input); documents.start(request); }
+    else if (action === 'revise-section') {
+      const s = documents.get(request);
+      paperWork.reviseSection(s, input?.index, input?.note);
+      documents.save(s);
+      documents.start(request);
+    }
+    else if (action === 'reformat') {
+      const s = documents.get(request);
+      paperWork.reformat(s, input?.format);
+      s.paper.evidence = await documents.paperEvidence(s.folder, request);
+      s.paper.evidence.texts = await documents.paperSources(s.folder, s.paper.evidence);
+      s.paper.bundle = await paper.build(paperRoot, s, undefined, true);
+      documents.save(s);
+      if (vaultOf(s.folder)) await syncDelivery(s, true);
+    }
+    else if (action === 'export-zip') {
+      const s = documents.get(request);
+      const zip = paper.exportZip(paperRoot, s);
+      exportedZip = zip.name;
+      await openArtifact(zip.file);
+    }
     else if (action === 'correct-evidence') {
       const s=documents.get(request), c=s.paper?.sections[s.paper.index];
       if (!c?.proof || c.proof.decision==='ALLOW' || s.status!=='waiting') throw new Error('这一章没有待核实的正文');
@@ -649,7 +703,7 @@ function register({ handle, dataDir, officesFor = () => [], inventoryGithub, inv
       if (!s.paper) syncDocument(s);
       await syncDelivery(s,true); documents.save(s);
     } else if (action !== 'view') throw new Error('操作不对');
-    return { ...documents.get(request), vault: Boolean(vaultOf(p.folder)) };
+    return { ...documents.get(request), vault: Boolean(vaultOf(p.folder)), ...(exportedZip ? { exportedZip } : {}) };
   }));
   const req = request => { id(request); return request; };
   function pivotRequest(folder, request) {
@@ -717,7 +771,40 @@ function register({ handle, dataDir, officesFor = () => [], inventoryGithub, inv
       send('floors:changed', { folder });
     }
   }
-  return { takeover, floors, research, documents, machines, manager, experts, topics, reopen, researchPivot, pivotReviewChoice, checkFloor, placed, buildApplied, checkExpertUpdates: office.updates, busy: () => research.actives.size > 0 || documents.active.size > 0, looksLikeResearch };
+  async function confirmPaperEvidence(folder, request, identity) {
+    const f = floors.floorOf(folder, id(request));
+    if (!f || f.template !== 'writing') throw Object.assign(new Error('这个项目里没有这份论文'), { status: 404 });
+    const s = documents.get(request);
+    const c = s?.folder === folder ? s.paper?.sections?.[s.paper.index] : null;
+    if (!c?.body || c.proof?.decision !== 'REVIEW' || s.status !== 'waiting') {
+      throw Object.assign(new Error('这一章已经处理过或暂时没有待核对的句子'), { status: 409 });
+    }
+    if (typeof identity !== 'string' || identity !== c.proof.identity) {
+      throw Object.assign(new Error('正文或材料已更新，请看最新的一版再确认'), { status: 409 });
+    }
+    c.signoff = require('./paper-proof').signoff(c, c.proof, s.paper.title || s.goal);
+    documents.save(s);
+    documents.start(request);
+    return { ok: true };
+  }
+  function decideExpertDraft(draftId, keep) {
+    if (typeof draftId !== 'string' || !experts.data.drafts?.[draftId]) {
+      throw Object.assign(new Error('这位专家草稿已经处理过了'), { status: 404 });
+    }
+    experts.keep(draftId, Boolean(keep));
+    send('floors:changed', {});
+    return { ok: true };
+  }
+  function stopResearch(folder, request) {
+    const f = floors.floorOf(folder, id(request));
+    const state = research.get(request);
+    if (!f || f.template !== 'research' || state?.folder !== folder) {
+      throw Object.assign(new Error('这个项目里找不到这条研究实验'), { status: 404 });
+    }
+    research.stop(request);
+    return { ok: true };
+  }
+  return { takeover, floors, research, documents, machines, manager, experts, topics, reopen, researchPivot, pivotReviewChoice, confirmPaperEvidence, decideExpertDraft, stopResearch, checkFloor, placed, buildApplied, checkExpertUpdates: office.updates, busy: () => research.actives.size > 0 || documents.active.size > 0, looksLikeResearch };
 }
 
 module.exports = { register, looksLikeResearch };

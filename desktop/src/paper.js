@@ -437,4 +437,22 @@ function sync(root, vault, s) {
     { managed: true },
   );
 }
-module.exports = { DEFAULTS, options, evidence, refs, citedSources, checkBody, checkReview, readable, filesFor, build, sync };
+function exportZip(root, s) {
+  if (!/^[\w-]{1,80}$/.test(String(s?.request || ''))) throw new Error('论文编号不对');
+  const bundle = s?.paper?.bundle;
+  if (!bundle?.revision || !Array.isArray(bundle.files) || !bundle.files.length) {
+    throw new Error('请等论文成品生成后再打包');
+  }
+  const dir = path.join(root, s.request, bundle.revision);
+  const included = bundle.files.filter((name) => name !== 'bundle.json' && !name.endsWith('.zip') && fs.existsSync(path.join(dir, name)));
+  if (!included.length) throw new Error('论文文件不完整，请重新生成后再打包');
+  const { createZip } = require('./zip');
+  const entries = included.map((name) => ({ name, data: fs.readFileSync(path.join(dir, name)) }));
+  const zipName = 'overleaf-' + bundle.revision + '.zip';
+  const target = path.join(dir, zipName);
+  const buf = createZip(entries);
+  fs.writeFileSync(target + '.tmp', buf);
+  fs.renameSync(target + '.tmp', target);
+  return { file: target, name: zipName, files: included };
+}
+module.exports = { DEFAULTS, CLASSES, options, evidence, refs, citedSources, checkBody, checkReview, readable, filesFor, build, sync, exportZip };

@@ -45,7 +45,16 @@ function buildingBrief({ floors, views, goal, research, document, running, offic
       if (f.template === 'survey' || f.template === 'writing') {
         const d = document?.(id), done = d?.status === 'done';
         lastActivity = Math.max(lastActivity, d?.updatedAt || 0);
-        const need = d?.status === 'waiting' ? { kind: 'stuck', words: '报告需要你在电脑上看一下' } : null;
+        const sec = d?.paper?.sections?.[d.paper.index];
+        const proofReview = d?.status === 'waiting' && sec?.body && sec?.proof?.decision === 'REVIEW';
+        const need = proofReview ? {
+          kind: 'paper-proof',
+          words: '论文「' + sec.title + '」有几句需要你核对放行',
+          chapter: sec.title,
+          identity: sec.proof.identity,
+          issues: (sec.proof.results || []).filter(r => r.decision !== 'ALLOW').slice(0, 4)
+            .map(r => (r.reason ? r.reason + '：' : '') + String(r.text || '').slice(0, 140)),
+        } : d?.status === 'waiting' ? { kind: 'stuck', words: '报告需要你在电脑上看一下' } : null;
         const summary = done ? lessonText(d.handoff).slice(0, 240) : '';
         return office({ id, text: v.text.slice(0, 120), words: need?.words || (done ? '已交付' : d?.step === 'review' ? '正在独立复核' : d ? '正在准备报告' : '等待开始'),
           need, running: d?.status === 'running', done, summary }, v, d);
@@ -142,6 +151,10 @@ function experimentCard(state, machine, budget) {
   // The engine keeps transfer/approval bookkeeping separately from these public cycle records.
   if (Array.isArray(state.cycles)) card.cycles = state.cycles;
   if (state.pivot) card.pivot = state.pivot;
+  if (round?.step === 'run' && round?.run?.live && state.status !== 'done') {
+    const { latest, series, alert, updatedAt } = round.run.live;
+    card.live = { phase: round.run.phase || '训练', latest: latest || {}, series: series || {}, alert: alert || null, updatedAt: updatedAt || null };
+  }
   return card;
 }
 function answerExperiment(engine, folder, request, version, option) {

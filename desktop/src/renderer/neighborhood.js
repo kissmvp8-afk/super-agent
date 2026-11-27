@@ -106,7 +106,11 @@ window.Neighborhood = (() => {
             b.dataset.entry = it.id;
             b.append(node('span','',it.label),node('small','',[it.floorName,it.text, !allowed && '请在电脑上处理'].filter(Boolean).join(' · ')));
             group.append(b);
-            if (allowed && onDecide && (it.kind === 'pivot' || it.kind === 'review-split')) group.append(decision(it));
+            if (allowed && onDecide && (
+              it.kind === 'pivot' || it.kind === 'review-split' || it.kind === 'expert-draft'
+              || (phone && it.kind === 'paper-proof')
+              || (it.kind === 'patrol' && it.patrol === 'train' && it.request)
+            )) group.append(decision(it));
           }
           rows.push(group);
         }
@@ -165,7 +169,7 @@ window.Neighborhood = (() => {
       try { dialog.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 300, easing: ease, pseudoElement: '::backdrop' }); } catch {}
       }
     }
-    // 公告栏上直接二选一：研究要不要回头；规划和点评说不到一起的那条听谁的
+    // 公告栏上直接拍板：研究要不要回头、会审分歧听谁的、论文人工放行、专家草稿留不留、失联训练一键止损
     function decision(it) {
       const row = node('div', 'city-decide');
       const pick = (label, value, main) => {
@@ -177,7 +181,14 @@ window.Neighborhood = (() => {
       };
       // 会审中断、还没有建议时（continueOnly），只能照原样继续
       if (it.kind === 'pivot') row.append(...(it.continueOnly ? [pick('先照原样继续', false, true)] : [pick('同意回头', true, true), pick('先照原样继续', false)]));
-      else {
+      else if (it.kind === 'paper-proof') {
+        for (const issue of (it.issues || []).slice(0, 3)) row.append(node('p', '', issue));
+        row.append(pick('这几句我看过，没问题', true, true));
+      } else if (it.kind === 'expert-draft') {
+        row.append(pick('留下', true, true), pick('放弃草稿', false));
+      } else if (it.kind === 'patrol' && it.patrol === 'train') {
+        row.append(pick('停下本轮止损', 'stop', false));
+      } else {
         const a = it.plannerBy || 'Claude', c = it.criticBy || 'Gemini';
         if (it.planner) row.append(node('p', '', a + '：' + it.planner));
         if (it.critic) row.append(node('p', '', c + '：' + it.critic));

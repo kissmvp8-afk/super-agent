@@ -591,3 +591,9 @@ li.open > .fold, .open > .fold { grid-template-rows: 1fr; }
 .professional-diff { border-top: 1px solid var(--line); padding-top: 8px; }
 .professional-diff summary { font-size: 13.5px; color: var(--accent); font-weight: 500; cursor: pointer; }
 .professional-diff pre { margin: 8px 0 0; padding: 10px 12px; border-radius: var(--r-m); background: #1f1d1a; color: #e2dbd0; font: 12px/1.55 ui-monospace, Menlo, monospace; overflow: auto; max-height: 50vh; white-space: pre; }
+.rs-live-mobile { margin-top: 10px; padding: 10px 12px; border-radius: var(--r-m); border: 1px solid var(--line); background: var(--bg); display: grid; gap: 6px; }
+.rs-live-mobile.alert { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.rs-live-m-title { font-size: 12px; font-weight: 600; color: var(--accent); }
+.rs-live-m-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.rs-live-m-pills span { font-size: 12px; font-variant-numeric: tabular-nums; padding: 2px 8px; border-radius: 999px; background: var(--panel); border: 1px solid var(--line); }
+.rs-live-m-warn { margin: 0; font-size: 13px; color: var(--accent); line-height: 1.5; }

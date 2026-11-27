@@ -177,8 +177,24 @@
 .doc-proof input, .doc-proof textarea { width: 100%; box-sizing: border-box; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: var(--r-xs); padding: 7px 10px; font: inherit; font-size: 13px; line-height: 1.55; }
 .doc-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 2px; }
 .doc-bundle { display: grid; gap: 10px; border-color: color-mix(in srgb, var(--ok) 32%, var(--line)); }
+.doc-reformat { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 8px; border-top: 1px dashed var(--line); }
+.doc-reformat select { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: var(--r-xs); padding: 4px 8px; font: inherit; font-size: 13px; }
+.doc-revise { margin-top: 4px; padding-top: 8px; border-top: 1px dashed var(--line); }
+.doc-revise > summary { cursor: pointer; font-size: 13px; color: var(--accent); font-weight: 500; }
+.doc-revise-body { display: grid; gap: 8px; padding-top: 8px; }
+.doc-revise-body textarea { width: 100%; box-sizing: border-box; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: var(--r-xs); padding: 7px 10px; font: inherit; font-size: 13px; line-height: 1.55; }
+.doc-revise-body textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--focus); }
 .doc-checks { display: grid; gap: 4px; padding-top: 6px; border-top: 1px dashed var(--line); }
 .document-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.72; margin: 0; font-size: 14.5px; color: var(--text); }
+.rs-head-right { display: inline-flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.rs-live { display: grid; gap: 8px; }
+.rs-live.alert { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.rs-live-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.rs-live-stats { display: flex; flex-wrap: wrap; gap: 6px; }
+.rs-live-pill { font-size: 12px; font-variant-numeric: tabular-nums; padding: 2px 9px; border-radius: 999px; background: var(--soft); color: var(--text); }
+.rs-spark { width: 100%; max-width: 360px; height: 60px; color: var(--accent); display: block; }
+.rs-live-alert { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 9px 12px; border-radius: var(--r-s, 10px); background: color-mix(in srgb, var(--accent) 8%, var(--bg)); border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line)); }
+.rs-live-alert p { margin: 0; font-size: 13px; color: var(--text); flex: 1 1 200px; }
 
 /* ---- professional report & diff view (desktop) ----------------------------------------------------------------------------- */
 .professional-report { display: grid; gap: 8px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r-m, 14px); background: var(--bg); }

@@ -2,11 +2,46 @@
 const paper = require('./paper');
 const proof = require('./paper-proof');
 const { splitReport } = require('./floor-mail');
+const { runWithRelay } = require('./provider-relay');
 function configure(s, value) {
   const opts = paper.options(value);
   if (s.paper?.sections?.some((c) => c.body) || s.status === 'running' || s.status === 'done')
     throw new Error('本稿已开始写作，请在开写前调整章节');
   s.paper = { ...opts, sections: opts.chapters.map((title) => ({ title, attempt: 0 })), index: 0 };
+}
+function reviseSection(s, index, note) {
+  if (!s?.paper?.sections) throw new Error('这份文档不是分章论文');
+  if (s.status === 'running') throw new Error('正在写作中，请等这一步停下后再修改章节');
+  const i = Number(index);
+  if (!Number.isInteger(i) || i < 0 || i >= s.paper.sections.length) throw new Error('找不到这一章');
+  const words = typeof note === 'string' ? note.trim() : '';
+  if (!words || words.length > 1200) throw new Error('请用 1～1200 字说明这一章想怎么改');
+  const c = s.paper.sections[i];
+  if (!c.body && !c.previousBody) throw new Error('这一章还没有初稿');
+  c.previousBody = c.body || c.previousBody;
+  c.feedback = '用户修改意见：' + words;
+  c.body = null;
+  c.attempt = 0;
+  delete c.author;
+  delete c.reviewer;
+  delete c.review;
+  delete c.reviewPass;
+  delete c.sourceChecks;
+  delete c.proof;
+  delete c.proofIdentity;
+  delete c.signoff;
+  delete c.expertProblems;
+  s.paper.index = i;
+  s.step = 'draft';
+  s.status = 'idle';
+  s.error = null;
+  return s;
+}
+function reformat(s, format) {
+  if (!s?.paper?.bundle || s.status !== 'done') throw new Error('请等论文交付后再切换模板');
+  if (!Object.hasOwn(paper.CLASSES, format)) throw new Error('不支持这种论文模板');
+  s.paper.format = format;
+  return s;
 }
 async function advance(engine, s, signal) {
   const p = s.paper;
@@ -41,10 +76,22 @@ async function advance(engine, s, signal) {
       // Signed off after the independent review: the chapter is done, no second review call.
       if(c.reviewer && c.proofIdentity===c.proof.identity) { p.index++; s.step='draft'; engine.save(s); continue; }
     }
+    // When revising an earlier chapter, skip subsequent chapters that are already independently reviewed and still valid.
+    if (c.body && c.reviewer && c.author && c.reviewer !== c.author) {
+      const gate = proof.assess(c, p.evidence, { heading: p.title || s.goal });
+      if ((!c.proofIdentity || c.proofIdentity === gate.identity) && proof.accepted(c, gate, p.title || s.goal)) {
+        c.proof = gate;
+        c.proofIdentity = gate.identity;
+        p.index++;
+        s.step = 'draft';
+        engine.save(s);
+        continue;
+      }
+    }
     const reviewing = Boolean(c.body);
     const { maker, checker } = engine.who(c.author);
-    const provider = reviewing ? checker : maker;
-    if (!provider || (reviewing && provider === c.author)) throw new Error('需要连接另一家 AI 独立复核这一章');
+    const initialProvider = reviewing ? checker : maker;
+    if (!initialProvider || (reviewing && initialProvider === c.author)) throw new Error('需要连接另一家 AI 独立复核这一章');
     const instructions = reviewing
       ? '按正文顺序逐处核对引用。同一出处提到两次也要分别核对所支持的论断，给出原文依据。证据不足或数据陈述不成立须退回。返回 {pass,note,sourceChecks:[{id:"S1",supported:true,evidence:"逐字引用能支持该论断的一段原文"}],expertChecks:[]}。\n待审正文：' +
         [c.body,...(c.captions||[])].join('\n')
@@ -68,12 +115,26 @@ async function advance(engine, s, signal) {
       instructions +
       engine.manager.context(s.folder, s.request) +
       '\n用 <<<CHAPTER_JSON 和 CHAPTER_JSON>>> 两行包住 JSON。';
-    const result = await engine.runAI(provider, prompt, {
-      mode: 'plan',
+    const exclude = reviewing ? [c.author] : [];
+    const relayCfg = engine.relay ? engine.relay({ exclude }) : { candidates: [], allow: () => false };
+    const { result, provider, relayed } = await runWithRelay({
+      provider: initialProvider,
+      exclude,
+      candidates: relayCfg.candidates || [],
+      allow: relayCfg.allow || (() => true),
       signal,
-      purpose: s.goal.slice(0, 40) + ' · ' + c.title + ' · ' + (reviewing ? '复核' : '起草'),
-      activity: { folder: s.folder, request: s.request, step: p.index + '-' + (reviewing ? 'review' : 'draft'), name: c.title },
+      run: (pid) => engine.runAI(pid, prompt, {
+        mode: 'plan',
+        signal,
+        purpose: s.goal.slice(0, 40) + ' · ' + c.title + ' · ' + (reviewing ? '复核' : '起草'),
+        activity: { folder: s.folder, request: s.request, step: p.index + '-' + (reviewing ? 'review' : 'draft'), name: c.title },
+      }),
+      onRelay: (info) => {
+        (s.relays ??= []).push({ step: c.title + (reviewing ? '·复核' : '·起草'), from: info.from, to: info.to, at: Date.now() });
+        engine.save(s);
+      },
     });
+    if (relayed) c.relayed = relayed;
     signal.throwIfAborted();
     const report = splitReport(result.tail || result.output || '');
     const match = report.clean.match(/<<<CHAPTER_JSON\s*([\s\S]+?)\s*CHAPTER_JSON>>>/);
@@ -151,4 +212,4 @@ async function advance(engine, s, signal) {
   s.status = 'done';
   engine.save(s);
 }
-module.exports = { configure, advance };
+module.exports = { configure, reviseSection, reformat, advance };
