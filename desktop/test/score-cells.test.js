@@ -62,6 +62,32 @@ test('B and D · actual models, missingness bounds, empty cells, restarts and la
   assert.equal(card.counts({ ...task, model: 'beta' }).failure, 100);
   assert.doesNotMatch(fs.readFileSync(file, 'utf8'), /project|"name"|prompt|secret/);
 });
+test('recommendations and both report columns expire together at the end of a rolling 90-day window', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-score-window-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'cells.json');
+  let now = Date.UTC(2026, 0, 1, 12);
+  const cell = { provider: 'codex', model: 'one', role: 'write', kind: 'ui', difficulty: 'normal' };
+  const event = { index: 0, score_kind: cell.kind, difficulty: cell.difficulty,
+    performance: [{ ...cell, first: 'failure', accepted: 'success', version: 1 }] };
+  const card = new Cells(file, () => now);
+  card.observe('p', 'old', [event]);
+  now += 1000;
+  card.observe('p', 'next', [event]);
+  now += 90 * 86400000 - 1000;
+  assert.equal(card.counts(cell).failure, 2);
+  assert.equal(card.report()[0].accepted.success, 2);
+  now++;
+  assert.equal(card.report()[0].first.failure, 1);
+  assert.equal(card.counts(cell, 'accepted').success, 1);
+  const moved = { ...cell, model: 'two', first: 'success', accepted: 'pending', version: 2 };
+  card.observe('p', 'next', [{ ...event, performance: [moved] }]);
+  assert.deepEqual(card.report().map(r => [r.model, r.first.success, r.accepted.pending]), [['two', 1, 1]]);
+  assert.equal(card.counts(cell).failure, 0);
+  now += 90 * 86400000 + 1;
+  assert.deepEqual(card.report(), []);
+});
+
 test('only pre-dispatch fields freeze difficulty; fallback and pins keep incumbent', () => {
   const m = {
     name: '页面',

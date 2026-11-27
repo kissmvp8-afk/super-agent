@@ -58,13 +58,14 @@ function estimate({ success = 0, failure = 0, unknown = 0, pending = 0 }, interv
     label: known < 3 ? '证据不足' : '已判定 ' + known + ' 次',
   };
 }
+const emptyCounts = () => ({ success: 0, failure: 0, pending: 0, unknown: 0 });
+
 class Cells {
   constructor(file, now = Date.now) {
     this.file = file;
     this.now = now;
     this.rows = new Map();
-    this.groups = new Map();
-    this.day = Math.floor(now() / 86400000);
+    this.index = null;
     this.available = true;
     try {
       const rows = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -103,8 +104,7 @@ class Cells {
       }
     }
     if (!changed) return;
-    this.groups.clear();
-    this.cachedReport = null;
+    this.index = null;
     for (const [id, r] of this.rows) if (r.at < this.now() - DAYS) this.rows.delete(id);
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true });
@@ -113,38 +113,41 @@ class Cells {
       this.available = false;
     }
   }
+  // Dispatch and the weekly report read the same observations, including a record at the exact 90-day boundary.
+  _currentIndex() {
+    const now = this.now();
+    if (this.index && this.index.from <= now && now <= this.index.through) return this.index;
+    const groups = new Map();
+    let through = Infinity;
+    for (const row of this.rows.values()) {
+      if (row.at < now - DAYS) continue;
+      through = Math.min(through, Number(row.at) + DAYS);
+      const key = keyOf(row);
+      let group = groups.get(key);
+      if (!group) {
+        group = { first: emptyCounts(), accepted: emptyCounts() };
+        groups.set(key, group);
+      }
+      group.row = row;
+      if (Object.hasOwn(group.first, row.first)) group.first[row.first]++;
+      if (Object.hasOwn(group.accepted, row.accepted)) group.accepted[row.accepted]++;
+    }
+    this.index = { from: now, through, groups, report: null };
+    return this.index;
+  }
   counts(cell, metric = 'first') {
-    const day = Math.floor(this.now() / 86400000);
-    if (day !== this.day) {
-      this.groups.clear();
-      this.cachedReport = null;
-      this.day = day;
-    }
-    const key = keyOf(cell) + '/' + metric;
-    if (!this.groups.has(key)) {
-      const out = { success: 0, failure: 0, pending: 0, unknown: 0 };
-      for (const r of this.rows.values())
-        if (keyOf(r) === keyOf(cell) && r.at >= this.now() - DAYS && Object.hasOwn(out, r[metric])) out[r[metric]]++;
-      this.groups.set(key, out);
-    }
-    return this.groups.get(key);
+    const group = this._currentIndex().groups.get(keyOf(cell));
+    return group && (metric === 'first' || metric === 'accepted') ? group[metric] : emptyCounts();
   }
   report() {
-    if (this.cachedReport && this.day === Math.floor(this.now() / 86400000)) return this.cachedReport;
-    return (this.cachedReport = [
-      ...new Map([...this.rows.values()].filter((r) => r.at >= this.now() - DAYS).map((r) => [keyOf(r), r])).values(),
-    ].map((r) => {
-      const { provider, model, role, kind, difficulty } = r;
-      return {
-        provider,
-        model,
-        role,
-        kind,
-        difficulty,
-        first: estimate(this.counts(r)),
-        accepted: estimate(this.counts(r, 'accepted')),
-      };
-    }));
+    const index = this._currentIndex();
+    if (!index.report) {
+      index.report = Array.from(index.groups.values(), ({ row, first, accepted }) => {
+        const { provider, model, role, kind, difficulty } = row;
+        return { provider, model, role, kind, difficulty, first: estimate(first), accepted: estimate(accepted) };
+      });
+    }
+    return index.report;
   }
 }
 module.exports = { Cells, difficulty, estimate, keyOf };
