@@ -1,0 +1,299 @@
+'use strict';
+const { randomUUID } = require('node:crypto');
+const { words } = require('./research-rooms');
+const { conflict } = require('./research-offices');
+const KINDS = ['experiment', 'literature', 'data', 'check'];
+const active = (t) => ['asked', 'accepted', 'running'].includes(t.status);
+function publicTicket(t) {
+  const { id, from, to, kind, text, why, status, decision, result, at } = t;
+  return { id, from, to, kind, text, why, status, decision, result, at, ...(t.needsUser ? { needsUser: true } : {}) };
+}
+function measurement(s, r, request) {
+  if (
+    r.sharedResult ||
+    r.step !== 'decided' ||
+    !r.run?.ok ||
+    (request.checkpoint && r.checkpoint !== request.checkpoint) ||
+    (request.protocol && r.protocol?.id !== request.protocol) ||
+    (request.mode && r.data?.mode !== request.mode) ||
+    (request.round != null && request.round !== r.n)
+  )
+    return null;
+  const value = r.data?.metrics?.[request.metric];
+  if (
+    !Number.isFinite(value) ||
+    (request.precision != null && r.data?.precision?.[request.metric] !== request.precision)
+  )
+    return null;
+  return '办公室 ' + s.request + ' 第 ' + r.n + ' 轮，' + request.metric + ' = ' + value;
+}
+function sharedData(f, request, research) {
+  // Match a declared metric and round, with the requested precision when supplied.
+  if (typeof request.metric !== 'string' || !request.metric || request.kind === 'literature') return null;
+  const hits = [];
+  for (const id of f.requests) {
+    if (request.room && id !== request.room) continue;
+    const s = research.get(id);
+    for (const r of [...(s?.rounds || [])].reverse()) {
+      const result = measurement({ ...s, request: id }, r, request);
+      if (result) {
+        hits.push(result);
+        break;
+      }
+    }
+  }
+  return hits.length === 1 ? hits[0] : null;
+}
+class FloorTickets {
+  constructor(deps) {
+    Object.assign(this, deps);
+    this.pending = new Map();
+  }
+  all(folder) {
+    return this.floors.data.projects[folder]?.tickets || [];
+  }
+  view(folder, f) {
+    return this.all(folder)
+      .filter((t) => t.to === f.id || t.from === f.id)
+      .map(publicTicket);
+  }
+  runner(folder, f) {
+    const t = this.all(folder).find((t) => t.to === f.id && t.status === 'running');
+    let job;
+    try {
+      job = t?.runner || this.offices.job('runner');
+    } catch {
+      return;
+    }
+    const waiting = this.all(folder).find((t) => t.to === f.id && t.needsUser);
+    return {
+      provider: job.provider,
+      model: job.model,
+      status: t ? 'working' : waiting ? 'waiting' : 'idle',
+      task: t?.text || waiting?.text || null,
+    };
+  }
+  async request(folder, source, raw) {
+    const from = this.floors.floorOf(folder, source),
+      to = this.floors.floor(folder, raw.floor);
+    const kind = raw.ticketKind || raw.kind,
+      text = words(raw.text),
+      why = words(raw.why);
+    if (
+      !from ||
+      from.id === to.id ||
+      !KINDS.includes(kind) ||
+      !text ||
+      !why ||
+      !['survey', 'research', 'writing'].includes(to.template)
+    )
+      throw Error('递单要写清目标层、要什么、用在哪里');
+    const found = sharedData(to, { ...raw, kind }, this.research());
+    if (found) {
+      this.receipt(folder, from, { id: 'shared-' + to.id + '-' + (raw.metric || ''), text, result: found });
+      return { result: found };
+    }
+    const project = this.floors.data.projects[folder],
+      tickets = (project.tickets ??= []);
+    const scope = {};
+    for (const k of ['room', 'metric', 'protocol', 'checkpoint', 'mode', 'precision', 'round']) {
+      if (raw[k] == null) continue;
+      const v = raw[k];
+      const safeText =
+        typeof v === 'string' &&
+        v.length <= 240 &&
+        (words(v) === v || (k === 'checkpoint' && require('./project-inventory').safeRel(v)));
+      if (!(safeText || Number.isFinite(v))) throw Error('请核对递单里的实验范围');
+      scope[k] = v;
+    }
+    const existing = tickets.find(
+      (t) =>
+        t.source === source &&
+        t.to === to.id &&
+        t.kind === kind &&
+        t.text === text &&
+        t.why === why &&
+        ['room', 'metric', 'protocol', 'checkpoint', 'mode', 'precision', 'round'].every(
+          (k) => (t.scope?.[k] ?? t[k]) === scope[k],
+        ),
+    );
+    if (existing) return publicTicket(existing);
+    if ([from.id, to.id].some((id) => tickets.filter((t) => active(t) && (t.to === id || t.from === id)).length >= 3))
+      throw Error('同一层已有三张单子在办，等其中一张办完再递');
+    const t = {
+      id: randomUUID(),
+      from: from.id,
+      to: to.id,
+      source,
+      scope,
+      kind,
+      text,
+      why,
+      ...(to.requests.includes(raw.room) ? { room: raw.room } : {}),
+      ...(typeof raw.metric === 'string' && /^[\w.-]{1,80}$/.test(raw.metric) ? { metric: raw.metric } : {}),
+      at: Date.now(),
+      status: 'asked',
+      decision: null,
+      result: null,
+    };
+    tickets.push(t);
+    this.change(folder);
+    await this.prepare(folder, t, to);
+    return publicTicket(t);
+  }
+  change(folder) {
+    this.floors.save();
+    this.changed(folder);
+  }
+  receipt(folder, f, t) {
+    const line = '递单「' + t.text + '」：' + (t.result || t.decision);
+    if (!f.mail?.some((m) => m.key === t.id && m.text === line))
+      (f.mail ??= []).push({ key: t.id, text: line, at: Date.now() });
+    this.change(folder);
+    this.resume?.(folder, t.source);
+  }
+  async prepare(folder, t, to, attempts = 2) {
+    const prompt =
+      '你是收单层的拍板方。需要的实验写清配置、步数、评测和精度；文献列出检索词、范围、篇数或确切的开放全文链接。已有合法资料也可用 [[项目或笔记库内的相对文献路径]]。执行员只做列出的步骤。用 JSON {"status":"accept|decline|unsure","reason":"理由","steps":["具体动作"],"room":"使用哪间研究办公室的已批准命令和协议，无法复用时留空","sources":["公开链接"],"search":"检索词","limit":2,"paid":false}。现有交接和申请：' +
+      JSON.stringify({
+        text: t.text,
+        why: t.why,
+        kind: t.kind,
+        available: to.handoff,
+        offices: to.requests.map((id) => ({
+          id,
+          direction: to.roomMeta?.[id]?.direction,
+          thresholds: to.template === 'research' ? this.research().get(id)?.roadmap?.thresholds : undefined,
+        })),
+        scope: t.scope,
+        room: t.room,
+        metric: t.metric,
+        clarification: t.clarification,
+      });
+    try {
+      for (let i = 0; i < attempts; i++) {
+        const result = await this.offices.draft(
+          to.template === 'writing' ? 'algorithm' : 'research',
+          prompt + (i ? ' 请补全缺少的执行步骤、范围和交付位置。' : ''),
+          folder,
+          t.source,
+          '审批跨层递单',
+        );
+        const v = JSON.parse(result.text.trim());
+        t.director = result.job;
+        t.decision = words(v.reason);
+        if (!t.decision) continue;
+        if (v.status === 'decline') {
+          t.status = 'declined';
+          this.receipt(folder, this.floors.floor(folder, t.from), t);
+          return;
+        }
+        if (v.status === 'unsure' && !v.steps?.length) {
+          if (!i) continue;
+          break;
+        }
+        if (
+          !['accept', 'unsure'].includes(v.status) ||
+          !Array.isArray(v.steps) ||
+          !v.steps.length ||
+          v.steps.length > 12 ||
+          v.steps.some((s) => !words(s))
+        )
+          continue;
+        if (t.kind === 'experiment' && !/步|轮|样本|次|steps?|trials?|episodes?/i.test(v.steps.join(' '))) continue;
+        if (
+          t.kind === 'literature' &&
+          !(v.sources?.length || (words(v.search) && Number.isInteger(v.limit) && v.limit >= 1 && v.limit <= 10))
+        )
+          continue;
+        if (to.requests.includes(v.room)) t.room = v.room;
+        t.order = {
+          steps: v.steps.map((s) => ({ text: words(s), done: false })),
+          sources: Array.isArray(v.sources)
+            ? v.sources.slice(0, 10).map((s) => require('./literature-order').openSource(s).url)
+            : [],
+          search: words(v.search),
+          limit: v.limit,
+        };
+        if (
+          t.clarification ||
+          v.status === 'unsure' ||
+          v.paid === true ||
+          this.rental?.(folder, t, to) ||
+          /租机|租用训练机/.test(t.text)
+        )
+          break;
+        t.status = 'accepted';
+        this.change(folder);
+        await this.execute(folder, t);
+        return;
+      }
+    } catch (e) {
+      t.decision = words(e.message);
+    }
+    t.needsUser = true;
+    this.change(folder);
+  }
+  async decide(folder, { floor, ticket, approve, detail }) {
+    const t = this.all(folder).find((t) => t.id === ticket && t.to === floor);
+    if (!t) throw Object.assign(Error('找不到这张单子'), { status: 404 });
+    if (!t.needsUser || t.chosen) throw conflict();
+    if (typeof approve !== 'boolean') throw Object.assign(Error('请求格式不对'), { status: 400 });
+    if (approve && !t.order) {
+      if (!words(detail) || t.clarification) throw Error('单子还缺执行步骤，请补充所需范围和结果位置，或选择不执行');
+      t.clarification = words(detail);
+      t.needsUser = false;
+      this.change(folder);
+      await this.prepare(folder, t, this.floors.floor(folder, floor), 1);
+      if (t.status === 'declined') return { ok: true };
+      return { ok: true, needsConfirmation: true, decision: t.decision };
+    }
+    t.chosen = true;
+    t.needsUser = false;
+    t.status = approve ? 'accepted' : 'declined';
+    this.change(folder);
+    if (approve) await this.execute(folder, t);
+    else {
+      t.decision = '用户选择不执行';
+      this.receipt(folder, this.floors.floor(folder, t.from), t);
+    }
+    return { ok: true };
+  }
+  execute(folder, t) {
+    if (this.pending.has(t.id)) return this.pending.get(t.id);
+    const done = Promise.resolve()
+      .then(async () => {
+        if (!t.order?.steps.length) throw Error('没有经拍板方确认的步骤');
+        t.runner = this.offices.job('runner');
+        t.status = 'running';
+        this.change(folder);
+        const result = await this.dispatch(folder, t);
+        if (result) this.delivered(folder, t.id, result);
+      })
+      .catch((e) => {
+        t.decision = words(e.message);
+        if (!t.chosen && !e.aborted && !/取消|拒绝/.test(t.decision) && /预算|超支|批准|付费|租机/.test(t.decision)) {
+          t.status = 'asked';
+          t.needsUser = true;
+        } else {
+          t.status = 'declined';
+          t.needsUser = false;
+          this.receipt(folder, this.floors.floor(folder, t.from), t);
+        }
+        this.change(folder);
+      })
+      .finally(() => this.pending.delete(t.id));
+    this.pending.set(t.id, done);
+    return done;
+  }
+  delivered(folder, id, result) {
+    const t = this.all(folder).find((t) => t.id === id || (!t.inRoom && t.work === id));
+    if (!t || t.status === 'done' || !words(result)) return;
+    t.status = 'done';
+    t.needsUser = false;
+    t.result = words(result);
+    for (const step of t.order.steps) Object.assign(step, { done: true, result: t.result });
+    this.receipt(folder, this.floors.floor(folder, t.from), t);
+  }
+}
+module.exports = { FloorTickets, publicTicket, sharedData, measurement };

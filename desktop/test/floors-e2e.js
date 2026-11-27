@@ -57,6 +57,8 @@ case " $* " in *" -p "*) input=$(cat); echo "claude $*" >> '${log}'
           ${say(M.change, { summary: '把刹车奖励的权重加大 0.5（rewards.py 的 BRAKE），其他不动。' })} ;;
       esac ;;
     *) case "$input" in
+        *OFFICE_ORDER_JSON*) echo '{"steps":[{"action":"按已批准的路线图完成本次任务并核对记录","result":"本轮评估或本章节"}],"files":["super_agent_eval.py","rewards.py","modules/items/items.js"]}' ;;
+        *"只做科研方向设计"*) echo '{"directions":[{"direction":"刹车","goal":"研究刹车控制","shared":[]}]}' ;;
         *OUTLINE_JSON*) ${say(['<<<OUTLINE_JSON','OUTLINE_JSON>>>'],technicalPlan)} ;;
         *CHAPTER_JSON*) case "$input" in
           *"本章：实验"*) if [ ! -e '${log}.bad' ]; then touch '${log}.bad'; ${say(M.chapter,{body:'刹车距离为 99 米。[[S1]]'})};
@@ -119,7 +121,7 @@ async function main() {
     return folder;
   });
   fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ project, projects: [project, topicProject, path.join(work, '离线项目'), ...neighbors], available: ['claude', 'codex'],
-    connected: { claude: true, codex: true }, roles: { plan: 'claude' }, notesVaults: { [project]: vault, [topicProject]:vault } }));
+    connected: { claude: true, codex: true }, roles: { plan: 'claude', research:{provider:'claude',model:'opus'}, runner:{provider:'claude',model:'sonnet'} }, notesVaults: { [project]: vault, [topicProject]:vault } }));
   const shots = process.env.SUPER_AGENT_E2E_SHOTS || null;
   if (shots) fs.mkdirSync(shots, { recursive: true });
 

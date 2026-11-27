@@ -42,6 +42,7 @@ function evidence(floors, folder, id, research) {
       const state = research.get(req);
       if (!state) continue;
       for (const r of state.rounds || []) {
+        if(r.sharedResult)continue;
         for(const [i,trial] of (r.expertTrials||[]).entries())
           attempts.push({request:req,round:r.n,attempt:i+1,status:'待复核',metrics:Object.fromEntries(Object.entries(trial.metrics||{}).filter(([,v])=>Number.isFinite(v)))});
         for(const id of new Set(r.trace?.attempts||[]))attempts.push({request:req,round:r.n,attempt:id,status:r.executionErrors?.some(e=>e.attempt===id)?'运行出错':r.trace.attempts.at(-1)===id && r.step==='decided'?'已复核':'尚无最终判定'});
@@ -50,7 +51,7 @@ function evidence(floors, folder, id, research) {
       if (state.protocol) registers.push({...protocol.manifest(state.protocol,state.rounds.flatMap(r=>(r.observations||[]).map(a=>({...a,round:r.n})))),request:req});
       if (state.status !== 'done') continue;
       const thresholds = state.roadmap?.thresholds || [];
-      const rounds = state.rounds
+      const rounds = state.rounds.filter(r=>!r.sharedResult)
         .filter((r) => r.step === 'decided' && r.verdict && !r.expertProblems?.length && r.data?.metrics)
         .map((r) => ({
           n: r.n, imported:r.imported===true, sources:r.sources||[], checkpoint:r.checkpoint || r.trace?.commit || null,

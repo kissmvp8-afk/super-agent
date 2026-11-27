@@ -21,7 +21,7 @@ function pdfText(bytes) {
     child.stdin.end(bytes);
   });
 }
-function readOfficial(address, redirects = 0) {
+function readOfficial(address, redirects = 0, full = false) {
   const url = new URL(address);
   if (
     url.protocol !== 'https:' ||
@@ -64,7 +64,7 @@ function readOfficial(address, redirects = 0) {
         if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location) {
           res.resume();
           try {
-            resolve(readOfficial(new URL(res.headers.location, url).href, redirects + 1));
+            resolve(readOfficial(new URL(res.headers.location, url).href, redirects + 1, full));
           } catch (e) {
             reject(e);
           }
@@ -72,7 +72,7 @@ function readOfficial(address, redirects = 0) {
         }
         const type = res.headers['content-type'] || '';
         const pdf = /application\/pdf/i.test(type);
-        if (res.statusCode !== 200 || (!pdf && !/text\/(?:plain|html)/i.test(type))) {
+        if (res.statusCode !== 200 || (!pdf && !/(?:text\/(?:plain|html|xml)|application\/xml)/i.test(type))) {
           res.resume();
           reject(new Error('官方文档暂时读不到'));
           return;
@@ -81,23 +81,21 @@ function readOfficial(address, redirects = 0) {
         const chunks = [];
         res.on('data', (buf) => {
           bytes += buf.length;
-          if (bytes > (pdf ? MAX_PDF : 1024 * 1024)) req.destroy(new Error('文档过大，请选择具体的文档页'));
+          if (bytes > (pdf || full ? MAX_PDF : 1024 * 1024)) req.destroy(new Error('文档过大，请选择具体的文档页'));
           else chunks.push(buf);
         });
         res.on('error', reject);
-        res.on('end', () =>
-          resolve(
-            pdf
-              ? pdfText(Buffer.concat(chunks))
-              : Buffer.concat(chunks)
+        res.on('end', async () => {try {
+          const body=Buffer.concat(chunks);
+          const text=pdf ? await pdfText(body) : body
                   .toString()
                   .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
                   .replace(/<[^>]+>/g, ' ')
                   .replace(/\s+/g, ' ')
                   .trim()
-                  .slice(0, 18000),
-          ),
-        );
+                  .slice(0, 18000);
+          resolve(full?{text,body,extension:pdf?'pdf':/xml/.test(type)?'xml':'html'}:text);
+        }catch(error){reject(error);}});
       },
     );
     const timer = setTimeout(() => req.destroy(new Error('读取文档超时')), 8000);

@@ -5,7 +5,7 @@
 const { createHash } = require('node:crypto');
 const { rentalQuote, STEP_WORDS } = require('./research');
 const { lessonText } = require('./share');
-const { pivotNeeds } = require('./attention');
+const { pivotNeeds, splitNeeds } = require('./attention');
 const { occupants, roomState } = require('./floor-office');
 const RESEARCH_NEEDS = {
   roadmap: '实验路线图等你确认', choose: '等你选下一轮方案',
@@ -15,7 +15,7 @@ function researchRoom(item, state, running) {
   const round = state && state.rounds.at(-1);
   const kind = state && state.ask && state.ask.kind;
   const done = state?.status === 'done';
-  const decisions = pivotNeeds(state?.pivot);
+  const decisions = [...pivotNeeds(state?.pivot),...(!state?.confirmed?splitNeeds(state?.roadmap?.review):[])];
   const need = decisions[0] || (Object.hasOwn(RESEARCH_NEEDS, kind) ? { kind, words: RESEARCH_NEEDS[kind], round: round?.n ?? null } : null);
   const words = need?.words || (done ? '实验已结束' : state?.status === 'stopped' ? '实验已暂停' : round ? (round.n ? '第 ' + round.n + ' 轮' : '基线') + ' · ' + (STEP_WORDS[round.step] || '准备下一步')
     : running ? '在准备实验路线图' : '等待开始实验');

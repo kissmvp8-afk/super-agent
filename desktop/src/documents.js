@@ -84,19 +84,26 @@ class Documents {
       if (s.paper) return await paperWork.advance(this,s,signal);
       const t = templates.load(s.template);
       while (s.step !== 'publish') {
-        const { maker, checker } = this.who(s.author);
-        const provider = s.step === 'draft' ? maker : checker;
+        if(this.manager.waitingTickets?.(s.folder,id)){s.waitingForTicket=true;s.status='waiting';this.save(s);return;}
+        delete s.waitingForTicket;
+        const { maker, checker, model } = this.who(s.author,s.template,s.step);
+        let provider = s.step === 'draft' ? maker : checker;
         if (!provider || (s.step === 'review' && provider === s.author)) throw new Error('需要另一家已连接的 AI 独立复核，请在「AI 助手」中连接后继续');
         const stepName = templates.step(t, s.step).name;
         const prompt = templates.say(t, s.step, { goal: s.goal, stairs: this.context(s.folder, id),
           feedback: s.feedback, draft: JSON.stringify(s.draft || {}) }) + this.manager.context(s.folder, id)
           + '\n用 <<<DOCUMENT_JSON 和 DOCUMENT_JSON>>> 两行包住返回的 JSON。';
-        const result = await this.runAI(provider, prompt, { mode: 'plan', signal, activity: { folder: s.folder, request: id, step: s.step, name: stepName }, purpose: path.basename(s.folder) + ' · ' + s.goal.slice(0, 32) + ' · ' + stepName });
+        const run=(job,extra='')=>{provider=job.provider;return this.runAI(provider,prompt+extra,{mode:'plan',model:job.model,signal,
+          activity:{folder:s.folder,request:id,step:s.step,name:stepName},purpose:stepName});};
+        const order=this.manager.orders && s.step==='draft'?await this.manager.orders.prepare(s,id+'-draft-'+s.drafts,s.template==='survey'?'research':'algorithm',
+          JSON.stringify({goal:s.goal,context:this.context(s.folder,id),feedback:s.feedback}),{signal}):null;
+        const result=order?await this.manager.orders.run(s,order,run):await run({provider,model});
         signal.throwIfAborted();
         const report = splitReport(result.tail || result.output || '');
         const match = report.clean.match(/<<<DOCUMENT_JSON\s*([\s\S]+?)\s*DOCUMENT_JSON>>>/);
         if (!match) throw new Error('没有收到完整报告，可从这一步重试');
         const parsed = JSON.parse(match[1]);
+        for(const ticket of (parsed.tickets || []).slice(0,3)) await this.manager.ticket?.(s.folder,id,ticket);
         if (s.step === 'draft') {
           s.draft = packageOf(s.template, parsed); s.author = provider; s.drafts++; s.step = 'review';
         } else {
@@ -111,6 +118,8 @@ class Documents {
         this.save(s);
         if (report.messages.length) await this.manager.deliver(s.folder, id, report.messages);
       }
+      if(this.manager.waitingTickets?.(s.folder,id)){s.waitingForTicket=true;s.status='waiting';this.save(s);return;}
+      delete s.waitingForTicket;
       s.handoff = handoff(s.template, s.draft);
       await this.publish(s);
       s.status = 'done'; this.save(s);

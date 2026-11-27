@@ -62,7 +62,28 @@ class Settings {
 
   get roles() { return { ...this.value.roles }; }
 
+  setDriveClient(id){this.value.driveClientId=id;this._save();}
+  setDriveBinding(binding){this.value.driveBinding=binding;this._save();}
+  noteModelFolder(){if(this.value.modelFolderAsked)return false;this.value.modelFolderAsked=true;this._save();return true;}
+  noteMirror(){if(this.value.mirrorNoted)return false;this.value.mirrorNoted=true;this._save();return true;}
+  get modelStore() { return this.value.modelStore || {folder:null, detected:false}; }
+  setModelStore(folder, detected = false, mode) {
+    if (typeof folder !== 'string' || !path.isAbsolute(folder)) throw new Error('请选择网盘同步文件夹');
+    this.value.modelStore = {folder, detected: detected === true,...(['stream','mirror'].includes(mode)?{mode}:{})}; this._save();
+  }
+  noteSingleAI() {
+    if (this.value.singleAISeen) return false;
+    this.value.singleAISeen = true; this._save(); return true;
+  }
   setRole(roleId, providerId) {
+    if (['research','runner'].includes(roleId)) {
+      if (providerId == null && roleId === 'runner') delete this.value.roles.runner;
+      else {
+        if (!PROVIDER_IDS.has(providerId?.provider) || !(providerId.model === null || typeof providerId.model === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$/.test(providerId.model))) throw new Error('请选择有效的 AI 和模型');
+        this.value.roles[roleId] = {provider:providerId.provider, model:providerId.model};
+      }
+      this._save(); return;
+    }
     if (!ROLE_IDS.includes(roleId)) throw new Error('unknown role');
     if (providerId !== null && !this.value.available.includes(providerId)) throw new Error('unknown provider');
     this.value.roles[roleId] = providerId;
@@ -179,6 +200,11 @@ function load(file) {
     const chosen = renamed(raw.roles && raw.roles[r]);
     roles[r] = typeof chosen === 'string' && available.includes(chosen) ? chosen : null;
   }
+  roles.research = {...require('./research-roles').DEFAULT_RESEARCH};
+  for (const key of ['research','runner']) {
+    const job = raw.roles?.[key];
+    if (PROVIDER_IDS.has(job?.provider) && (job.model === null || typeof job.model === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$/.test(job.model))) roles[key] = {provider:job.provider, model:job.model};
+  }
   const planRole = typeof raw.planRole === 'string' && CUSTOM_ROLE_ID.test(raw.planRole) ? raw.planRole : null;
   const projects = [...new Set([project, ...(Array.isArray(raw.projects) ? raw.projects : [])]
     .filter(f => typeof f === 'string' && path.isAbsolute(f)))];
@@ -190,7 +216,9 @@ function load(file) {
   for (const [f, v] of Object.entries(raw.notesVaults && typeof raw.notesVaults === 'object' ? raw.notesVaults : {}).slice(0, 100)) {
     if (path.isAbsolute(f) && typeof v === 'string' && path.isAbsolute(v)) notesVaults[f] = v;
   }
-  return { districtName: typeof raw.districtName === 'string' ? cleanDistrictName(raw.districtName) : '', project, available, connected, roles, planRole, critics, projects, phonePort, remote: raw.remote === true, handsOff, notesVaults,
+  return { ...(typeof raw.driveClientId==='string' && /^[\w-]{6,180}\.apps\.googleusercontent\.com$/.test(raw.driveClientId)?{driveClientId:raw.driveClientId}:{}), modelFolderAsked:raw.modelFolderAsked===true, mirrorNoted:raw.mirrorNoted===true, ...(typeof raw.driveBinding?.account==='string' && raw.driveBinding.folder===raw.modelStore?.folder?{driveBinding:raw.driveBinding}:{}), singleAISeen: raw.singleAISeen === true,
+    ...(typeof raw.modelStore?.folder === 'string' && path.isAbsolute(raw.modelStore.folder) ? {modelStore:{folder:raw.modelStore.folder, detected:raw.modelStore.detected===true,...(['stream','mirror'].includes(raw.modelStore.mode)?{mode:raw.modelStore.mode}:{})}} : {}),
+    districtName: typeof raw.districtName === 'string' ? cleanDistrictName(raw.districtName) : '', project, available, connected, roles, planRole, critics, projects, phonePort, remote: raw.remote === true, handsOff, notesVaults,
     ...(CLEANING_FREQUENCIES.includes(raw.cleaningFrequency) ? {cleaningFrequency:raw.cleaningFrequency} : {}),
     ...(typeof raw.githubRepo === 'boolean' ? { githubRepo: raw.githubRepo } : {}),
     ...(DISPATCH_MODES.includes(raw.dispatchMode) ? { dispatchMode: raw.dispatchMode } : {}) };

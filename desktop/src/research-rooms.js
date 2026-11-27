@@ -1,0 +1,310 @@
+'use strict';
+
+const { lessonText } = require('./share');
+
+const words = (s, n = 400) => (typeof s === 'string' ? [...lessonText(s)].slice(0, n).join('').trim() : '');
+const keyOK = (k) =>
+  typeof k === 'string' &&
+  /^[A-Za-z][\w.]{0,79}$/.test(k) &&
+  !/secret|password|passwd|token|private|auth|credential|api.?key/i.test(k);
+const sharedKeys = (value) => [...new Set((Array.isArray(value) ? value : []).filter(keyOK))].slice(0, 24);
+function directions(list) {
+  if (!Array.isArray(list) || !list.length || list.length > 12) throw Error('请选择一到十二个研究方向');
+  const rows = list.map((raw, index) => {
+    const direction = words(raw?.direction, 12);
+    if (!direction) throw Error('请给每个研究方向起名');
+    const key = typeof raw.key === 'string' && /^[\w-]{1,50}$/.test(raw.key) ? raw.key : 'direction-' + (index + 1);
+    return {
+      key,
+      direction,
+      goal: words(raw.goal) || direction,
+      shared: sharedKeys(raw.shared),
+      affects: (Array.isArray(raw.affects) ? raw.affects : [])
+        .slice(0, 12)
+        .map((a) => ({ room: words(a.room, 80), why: words(a.why) }))
+        .filter((a) => a.room && a.why),
+    };
+  });
+  if (new Set(rows.map((row) => row.direction)).size !== rows.length) throw Error('方向重名，请合并或改名');
+  if (new Set(rows.map((r) => r.key)).size !== rows.length) throw Error('研究方向的编号重复');
+  for (const row of rows)
+    row.affects = row.affects.map((a) => ({ ...a, room: rows.find((r) => r.direction === a.room)?.key || a.room }));
+  return rows;
+}
+function metadata(floor, id, source) {
+  const current = floor.roomMeta?.[id] || {};
+  const shared = sharedKeys(source.shared ?? current.shared);
+  if (source.affects != null && !Array.isArray(source.affects)) throw Error('请给每个受影响的方向写一句理由');
+  const affects = (source.affects ?? current.affects ?? [])
+    .filter((a) => a && floor.requests.includes(a.room) && a.room !== id && words(a.why))
+    .map((a) => ({ room: a.room, why: words(a.why) }));
+  return { direction: words(source.direction || current.direction, 12), shared, affects };
+}
+function inbox(f, id) {
+  return (f.talk || []).filter((m) =>
+    m.to !== id ? m.to === 'all' && m.from !== id && !m.seen?.includes(id) : !m.handled,
+  );
+}
+function talkView(m) {
+  const { id, n, from, to, kind, text, round, reply_to, at, handled } = m;
+  return { id, n, from, to, kind, text, round, reply_to, at, handled };
+}
+function send(f, from, to, round, kind, text, extra = {}) {
+  if (!f.requests.includes(from) || from === to || (to !== 'all' && !f.requests.includes(to))) return;
+  text = words(text);
+  if (!text) return;
+  const n = (f.talkNo = (f.talkNo || 0) + 1);
+  const m = {
+    id: f.id + '-msg-' + n,
+    n,
+    from,
+    to,
+    round,
+    kind,
+    text,
+    at: Date.now(),
+    reply_to: null,
+    handled: false,
+    ...extra,
+  };
+  (f.talk ??= []).push(m);
+  return m;
+}
+function read(f, room, numbers) {
+  for (const m of inbox(f, room)) {
+    if (!numbers.includes(m.n)) continue;
+    if (m.to === 'all') {
+      (m.seen ??= []).push(room);
+      m.handled = f.requests.every((id) => id === m.from || m.seen.includes(id));
+    } else m.handled = true;
+  }
+}
+function reportLetters(rows) {
+  return (Array.isArray(rows) ? rows : []).slice(0, 3).flatMap((m) => {
+    if (
+      !m ||
+      typeof m.to !== 'string' ||
+      !/^[\w-]{1,120}$/.test(m.to) ||
+      !['question', 'answer', 'heads-up', 'joint'].includes(m.kind) ||
+      !words(m.text)
+    )
+      return [];
+    return [
+      {
+        to: m.to,
+        kind: m.kind,
+        text: words(m.text),
+        reply_to: Number.isSafeInteger(m.reply_to) && m.reply_to > 0 ? m.reply_to : null,
+        ...(m.kind === 'answer' ? { agree: m.agree === true } : {}),
+      },
+    ];
+  });
+}
+function letters(f, id, round, rows) {
+  let participants = null;
+  for (const raw of (Array.isArray(rows) ? rows : []).slice(0, 3)) {
+    if (!raw || !['heads-up', 'question', 'answer', 'joint'].includes(raw.kind)) continue;
+    const original = Number.isInteger(raw.reply_to) && f.talk?.find((m) => m.n === raw.reply_to);
+    if (
+      raw.reply_to != null &&
+      (!original || !(original.to === id || original.to === 'all') || (raw.to && original.from !== raw.to))
+    )
+      continue;
+    if (raw.kind === 'answer' && !original) continue;
+    const to = original ? original.from : raw.to;
+    const sent = f.talk?.filter((m) => m.author === 'ai' && m.round === round) || [];
+    if (sent.filter((m) => m.from === id).length >= 3) break;
+    const peers = to === 'all' ? f.requests.filter((r) => r !== id) : [to];
+    if (
+      peers.some(
+        (p) =>
+          sent.filter(
+            (m) =>
+              (m.from === id && (m.to === p || m.to === 'all')) || (m.from === p && (m.to === id || m.to === 'all')),
+          ).length >= 4,
+      )
+    )
+      continue;
+    const msg = send(f, id, to, round, raw.kind, raw.text, { author: 'ai', reply_to: original?.n ?? null });
+    if (msg && original) read(f, id, [original.n]);
+    if (msg && original?.kind === 'joint' && raw.kind === 'answer' && raw.agree === true) participants = [to, id];
+  }
+  return participants;
+}
+function context(f, id) {
+  if (!f || f.requests.length < 2) return '';
+  const mail = inbox(f, id)
+    .filter((m) => m.kind !== 'result')
+    .slice(-12);
+  const briefs = (f.talk || [])
+    .filter((m) => m.kind === 'result' && m.to === id)
+    .slice(-5)
+    .reverse();
+  return (
+    '\n同层办公室：' +
+    JSON.stringify(f.requests.map((room) => ({ room, direction: f.roomMeta?.[room]?.direction }))) +
+    '\n别的办公室最近的结果：' +
+    JSON.stringify(briefs.map(talkView)) +
+    '\n收件箱：' +
+    JSON.stringify(mail.map(talkView)) +
+    '\n汇报可附 messages:[{to,kind:"question|answer|heads-up|joint",text,reply_to?,agree?}]。'
+  );
+}
+// Only share scalar settings read from the old and new Git blobs. An ambiguous key stays unknown.
+function scalar(source, key) {
+  const lines = String(source).split(/\r?\n/);
+  const escaped = key.replace(/\./g, '\\.');
+  const re = new RegExp(
+    '^\\s*["\\x27]?' +
+      escaped +
+      '["\\x27]?\\s*[:=]\\s*(true|false|null|-?\\d+(?:\\.\\d+)?(?:e[+-]?\\d+)?|["\\x27][\\w. -]{1,60}["\\x27])\\s*[,;]?\\s*(?:#.*)?$',
+    'i',
+  );
+  const hits = lines.map((l) => l.match(re)?.[1]).filter((v) => v != null);
+  if (hits.length !== 1) return undefined;
+  const v = hits[0];
+  if (/^['"]/.test(v)) return words(v.slice(1, -1), 60);
+  try {
+    return JSON.parse(v.toLowerCase());
+  } catch {
+    return undefined;
+  }
+}
+async function differences(ws, before, after, keys) {
+  if (!before || !keys?.length || before === after) return [];
+  const diff = await ws.changesBetween(before, after),
+    result = new Map();
+  for (const file of diff.files
+    .filter((f) => f.status !== 'D' && /\.(?:py|json|yaml|yml|toml|cfg)$/i.test(f.path))
+    .slice(0, 50)) {
+    const blobs = await Promise.all([before, after].map((rev) => ws.blob(rev, file.path).catch(() => Buffer.alloc(0))));
+    if (blobs.some((b) => b.length > 256000)) continue;
+    const pair = blobs.map((b) => b.toString('utf8'));
+    for (const key of keys) {
+      const [old, value] = pair.map((src) => {
+        if (file.path.endsWith('.json')) {
+          try {
+            const v = key.split('.').reduce((o, k) => o?.[k], JSON.parse(src));
+            return typeof v === 'string'
+              ? words(v, 60)
+              : typeof v === 'number' || typeof v === 'boolean'
+                ? v
+                : undefined;
+          } catch {
+            return undefined;
+          }
+        }
+        return scalar(src, key);
+      });
+      if (value !== undefined && old !== value)
+        result.set(key, result.has(key) ? null : { key, old: old ?? null, value });
+    }
+  }
+  return [...result.values()].filter(Boolean);
+}
+function record(f, state, r, bestRound) {
+  const id = state.request;
+  if (f.requests.length < 2 || r.step !== 'decided' || r.imported || r.run?.ok !== true || f.published?.[id] >= r.n)
+    return;
+  (f.published ??= {})[id] = r.n;
+  const meta = f.roomMeta?.[id] || {},
+    changes = r.change?.keys || [];
+  const primary = state.roadmap.thresholds[0],
+    value = r.data.metrics[primary.key];
+  const history = (f.samples ??= {});
+  const previous = history[id]?.at(-1);
+  const sample = { n: r.n, at: r.endedAt || Date.now(), metric: primary.key, value, changes };
+  history[id] = [...(history[id] || []), sample].slice(-3);
+  const result =
+    '第 ' +
+    r.n +
+    ' 轮' +
+    (bestRound === r.n ? '（本房最好）' : '') +
+    ' · ' +
+    words(JSON.stringify(r.data.metrics), 100) +
+    '。' +
+    words((r.conclusion?.text || '').split(/[。！？\n]/)[0], 90) +
+    '。改动：' +
+    words(JSON.stringify(changes), 140) +
+    ' ' +
+    words(r.change?.summary, 45);
+  for (const peer of f.requests.filter((p) => p !== id)) {
+    const other = f.roomMeta?.[peer];
+    const common = (meta.shared || []).filter((k) => other?.shared?.includes(k));
+    if (common.length || meta.affects?.some((a) => a.room === peer)) send(f, id, peer, r.n, 'result', result);
+    for (const ch of changes.filter((c) => common.includes(c.key)))
+      send(
+        f,
+        id,
+        peer,
+        r.n,
+        'heads-up',
+        '第 ' + r.n + ' 轮 ' + ch.key + ' 从 ' + JSON.stringify(ch.old) + ' 改为 ' + JSON.stringify(ch.value),
+        { key: ch.key },
+      );
+    if (!other) continue;
+    const a = history[peer]?.at(-1),
+      changed = a?.changes.find((ch) => common.includes(ch.key));
+    if (
+      changed &&
+      previous?.metric === primary.key &&
+      previous.at < a.at &&
+      a.at <= sample.at &&
+      Number.isFinite(value) &&
+      Number.isFinite(previous.value) &&
+      Math.abs(value - previous.value) >=
+        (state.pivotSettings?.improvement || 0.02) * (Math.abs(primary.target) || 1) &&
+      !other.affects.some((row) => row.room === id)
+    ) {
+      other.affects.push({
+        room: id,
+        why:
+          '第 ' +
+          a.n +
+          ' 轮 ' +
+          other.direction +
+          ' 改了 ' +
+          changed.key +
+          ' 后，' +
+          meta.direction +
+          ' 的 ' +
+          primary.key +
+          ' 从 ' +
+          previous.value +
+          ' 变为 ' +
+          value +
+          '（同期变化）',
+      });
+    }
+  }
+  const joint = letters(f, id, r.n, r.conclusion?.messages);
+  if (joint) return { rooms: joint, why: '两间办公室同意一起安排实验' };
+  for (const peer of f.requests.filter((p) => p !== id)) {
+    const a = history[id].slice(-2),
+      b = (history[peer] || []).slice(-2);
+    if (a.length !== 2 || b.length !== 2 || a[1].n !== a[0].n + 1 || b[1].n !== b[0].n + 1) continue;
+    for (const k of (meta.shared || []).filter((k) => f.roomMeta?.[peer]?.shared.includes(k))) {
+      const sign = (row) => {
+        const d = row.changes.find((d) => d.key === k);
+        return Number.isFinite(d?.old) && Number.isFinite(d.value) ? Math.sign(d.value - d.old) : 0;
+      };
+      if (a.every((s, i) => sign(s) && sign(s) === -sign(b[i])))
+        return { rooms: [id, peer], why: '两个方向连续两轮反向调整 ' + k };
+    }
+  }
+}
+module.exports = {
+  words,
+  sharedKeys,
+  directions,
+  metadata,
+  inbox,
+  read,
+  send,
+  letters,
+  reportLetters,
+  talkView,
+  context,
+  differences,
+  record,
+};
