@@ -398,11 +398,13 @@ async function main() {
     await page.getByRole('button',{name:'查看接手进度'}).waitFor();
     const intakeFloors=(await page.evaluate(()=>window.superAgent.listFloors())).floors;
     assert.deepEqual(intakeFloors.map(f=>f.template),['survey','research','writing']);
-    const req=await page.evaluate(f=>window.superAgent.submitRequest('接着做下一次距离评估',null,f),intakeFloors[1].id);
+    await page.locator('.fl-floor.t-research .fl-floor-main').click();
+    const nextGoal='接着做下一次距离评估';await page.locator('#input').fill(nextGoal);await page.locator('#send').click();
+    await page.locator('.message .text',{hasText:nextGoal}).waitFor();
+    const req=await page.evaluate(async goal=>(await window.superAgent.listRequests()).find(r=>r.text===goal),nextGoal);
     const live=await waitState(id=>window.superAgent.researchView(id),req.id,v=>v.ask?.kind==='roadmap');
     assert.deepEqual(live.rounds.map(r=>r.data.metrics.distance),[0.8,0.55]);
     assert.equal(live.resume.n,1);
-    await page.locator('.fl-floor.t-research .fl-floor-main').click();
     await page.locator('.message button').first().click();
     await page.locator('.rs-ask .tag',{hasText:'实验路线图'}).waitFor();
     assert.equal(await page.locator('.rs-round').count(),2);
