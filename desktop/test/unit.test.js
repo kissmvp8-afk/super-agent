@@ -422,6 +422,44 @@ test('the backend round trip: submit and list through the real Python backend', 
   }
 });
 
+test('the local backend identifies an oversized request while another call still completes', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-frame-'));
+  const backend = new Backend({ python: findPython(), repository: repositoryRoot(), dataDir: path.join(dir, 'data') });
+  t.after(() => { backend.stop(); fs.rmSync(dir, { recursive: true, force: true }); });
+  await backend.request('hello');
+  await Promise.all([
+    assert.rejects(backend.request('hello', { text: '句'.repeat(300000) }, { timeout: 1500 }), /内容太长了/),
+    backend.request('hello').then(result => assert.ok(result.version)),
+  ]);
+});
+
+test('unserializable input never opens a backend or leaves a request waiting', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-frame-'));
+  const backend = new Backend({ python: findPython(), repository: repositoryRoot(), dataDir: path.join(dir, 'data') });
+  t.after(() => { backend.stop(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const params = {};
+  params.self = params;
+  await assert.rejects(backend.request('hello', params), /请求格式不对/);
+  assert.equal(backend.child, null);
+  assert.equal(backend.pending.size, 0);
+});
+
+test('a graceful backend stop drains queued work before the next request starts a fresh process', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-frame-'));
+  const folder = path.join(dir, 'project');
+  fs.mkdirSync(folder);
+  const backend = new Backend({ python: findPython(), repository: repositoryRoot(), dataDir: path.join(dir, 'data') });
+  t.after(() => { backend.stop(); fs.rmSync(dir, { recursive: true, force: true }); });
+  await backend.request('hello');
+  const old = backend.child;
+  const saved = backend.request('request.submit', { folder, text: '只记一次' });
+  backend.stop();
+  const listed = backend.request('request.list', { folder });
+  const [request, rows] = await Promise.all([saved, listed]);
+  assert.deepEqual(rows.map(r => r.id), [request.id]);
+  assert.notEqual(backend.child, old);
+});
+
 test('if the backend process dies, waiting requests fail plainly and the next one restarts it', async () => {
   const { once } = require('node:events');
   const python = findPython();

@@ -47,6 +47,7 @@ Methods (all of them record or read; none runs an AI, claims, sends or writes a 
 """
 import argparse
 import json
+import re
 import sys
 
 from . import __version__
@@ -56,6 +57,8 @@ from .local_work import WorkLedger
 from .outline_plans import MAX_ROLES, OutlineError, OutlineLedger, rules as outline_rules
 
 MAX_LINE = 256 * 1024
+# The desktop writes the integer correlation ID before any potentially large params.
+_FRAME_ID = re.compile(r'^\s*\{\s*"id"\s*:\s*(-?(?:0|[1-9][0-9]{0,15}))\s*,')
 MAX_NOTE = 8000      # what the user adds when asking for a revision, with the suggestions they adopted
 GENERIC_ERROR = '出了点问题，请重试；如果一直这样，请重启软件'
 
@@ -406,7 +409,8 @@ def serve(channel, stdin, stdout):
         if not line:
             return 0
         if len(line) > MAX_LINE:
-            reply = {'id': None, 'error': {'message': '内容太长了'}}
+            header = _FRAME_ID.match(line)
+            reply = {'id': int(header[1]) if header else None, 'error': {'message': '内容太长了'}}
             while line and not line.endswith('\n'):   # discard the rest of the over-long line
                 line = stdin.readline(MAX_LINE + 1)
         elif not line.strip():

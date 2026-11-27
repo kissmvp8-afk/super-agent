@@ -236,6 +236,21 @@ class ProtocolTests(Base):
         replies = self.run_lines(['x' * (MAX_LINE + 10), json.dumps({'id': 7, 'method': 'hello'})])
         self.assertEqual((replies[0]['error']['message'], replies[1]['id']), ('内容太长了', 7))
 
+    def test_an_oversized_desktop_frame_keeps_its_id_and_never_runs(self):
+        prefix = '{"id":42,"method":"hello","params":{"text":"'
+        suffix = '"}}'
+        text = '🚲' * (MAX_LINE - len(prefix + suffix + '\n'))
+        replies = self.run_lines([
+            prefix + text + suffix, prefix + text + '多' + suffix,
+            '{"params":{"id":42,"text":"' + text * 2 + '"}}',
+            '{"id":43,"method":"hello"}',
+        ])
+        self.assertIn('result', replies[0])
+        self.assertEqual(replies[1], {'id': 42, 'error': {'message': '内容太长了'}})
+        self.assertEqual(replies[2], {'id': None, 'error': {'message': '内容太长了'}})
+        self.assertIn('result', replies[3])
+        self.assertEqual(replies[3]['id'], 43)
+
     def test_an_unexpected_error_shows_a_generic_message_and_no_details(self):
         with mock.patch.object(LocalChannel, 'requests', side_effect=RuntimeError('private detail')), \
                 mock.patch('sys.stderr', new_callable=io.StringIO) as err:
