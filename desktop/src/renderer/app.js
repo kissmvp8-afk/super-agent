@@ -92,7 +92,7 @@
   const laters = new Map();
 
   // Workbench comfort & smoothness state: cached projects, filter/search, draft preservation, streaming log buffers, toast, theme.
-  const neighborhood = window.Neighborhood.mount($('neighborhood'), { onVisit(p, f) {
+  const neighborhood = window.Neighborhood.mount($('neighborhood'), { onIdeas:()=>openIdeas(null), onVisit(p, f) {
     const room = (f?.roomCount ?? f?.rooms.length) === 1 ? f.rooms[0] : null;
     goTo(p.id, room?.id, f?.id);
   }, onItem: openAttention });
@@ -365,7 +365,27 @@
   let thinking = false;
   let founding = false;
   const keepTalk = () => { talk = talk.slice(-30); try { localStorage.setItem('assistant.talk', JSON.stringify(talk)); } catch { /* not kept */ } };
-  const SEED_ROWS = [['who', '给谁用'], ['core', '最核心'], ['skip', '先不做'], ['size', '大概多大']];
+  let resumedIdea = null, projectIdea = null;
+  function openIdeas(scope, selected = null) {
+    window.IdeaBox({scope,selected,call:(action,scope,ref,options)=>api.ideaCard(action,scope,ref && {id:ref.id,version:ref.version},options),
+      planted:async result=>{ await goTo(result.folder,result.request); },
+      resume:c=>{
+        if (scope) { projectIdea = c; ui.input.placeholder = c.reply; ui.input.focus(); }
+        else {
+          resumedIdea = c;
+          talk.push({role:'ai',id:'resume-' + Date.now(),text:c.reply,idea:true,card:c,seed:c.seed});
+          keepTalk(); drawTalk(); helperUi.input.focus();
+        }
+      }});
+  }
+  $('home-ideas').onclick = ()=>openIdeas(null);
+  async function projectIdeas(ref = null) {
+    const rows = await api.listProjects();
+    const id = rows.find(p=>p.folder === state.project?.folder)?.cityId;
+    if (id) openIdeas(id,ref);
+  }
+  $('project-ideas').onclick = ()=>projectIdeas().catch(err=>showToast(plainError(err)));
+  const SEED_ROWS = [['who', '给谁用'], ['core', '最核心'], ['skip', '先不做'], ['size', '大概多大'], ['success','怎么算成功'], ['floors','楼层'], ['experts','专家']];
   function seedCard(m) {
     const card = el('div', 'seed-card' + (m.founded ? ' founded' : ''));
     const head = el('div', 'seed-head');
@@ -377,7 +397,7 @@
     if (m.founded) {
       act.append(button('打开项目', 'secondary small', () => goTo(m.founded.folder, m.founded.request)));
     } else {
-      const repo = repoRow(m);
+      const repo = !m.card?.scope && !m.card?.action?.startsWith('加') ? repoRow(m) : null;
       if (repo) card.append(repo);
       if (m.topic) {
         for (const [i,t] of m.topic.tasks.entries()) card.append(el('p','note',(i+1)+' 楼 · '+t.name+'　'+t.text));
@@ -390,10 +410,10 @@
         } catch(err) { showToast(plainError(err)); }
       });
       topic.disabled=founding;
-      const make = button(founding ? '正在建…' : m.topic?'确认建课题并开始调研':'建成项目', 'primary small', () => foundSeed(m));
+      const make = button(founding ? '正在建…' : m.card ? m.card.action : m.topic?'确认建课题并开始调研':'建成项目', 'primary small', () => foundSeed(m));
       make.disabled = founding;
-      act.append(make, topic, button('再聊聊', 'secondary small', () => { helperUi.input.focus(); }),
-        el('span', 'seed-note', '建好后，具体怎么做在项目里和你规划'));
+      act.append(make, ...(m.card ? [] : [topic]), button('再聊聊', 'secondary small', () => { helperUi.input.focus(); }),
+        el('span', 'seed-note', m.card && !m.card.action.startsWith('加') ? '建在文稿的「Super Agent 项目」文件夹' : '建好后，具体怎么做在项目里和你规划'));
     }
     card.append(act);
     return card;
@@ -410,7 +430,7 @@
         link(ghView.installed ? '登录 GitHub' : '登录 GitHub（会先装好 GitHub 的小程序）', () => openGithub(true)));
       return row;
     }
-    if (!m.repo) m.repo = { on: ghView.repoDefault !== false, name: m.seed.repo || '' };
+    if (!m.repo) m.repo = { on: m.card ? false : ghView.repoDefault !== false, name: m.seed.repo || '' };
     const tick = document.createElement('input');
     tick.type = 'checkbox';
     tick.checked = m.repo.on;
@@ -441,9 +461,10 @@
       li.dataset.id = m.id;
       if (m.role === 'me') { li.append(el('div', 'assistant-words', m.text)); return li; }
       if (m.from) li.append(el('div', 'assistant-from', '「' + m.from + '」的总管'));
-      else if (m.by) li.append(el('div', 'assistant-from', '项目助手 · ' + m.by));
+      else if (m.by) li.append(el('div', 'assistant-from', '小区总管 · ' + m.by));
       li.append(el('div', 'assistant-words', m.text));
       if (m.seed) li.append(seedCard(m));
+      if (m.card && !m.founded) li.append(button('查看灵感卡','link',()=>openIdeas(null,m.card)));
       if (m.links && m.links.length) {
         const links = el('div', 'assistant-links');
         for (const l of m.links) {
@@ -477,9 +498,11 @@
     keepTalk();
     drawTalk();
     try {
-      const res = await api.askAssistant(text, folder, history);
+      const c = resumedIdea || talk.at(-2)?.card;
+      const res = await api.askAssistant(text, folder, history,c && {id:c.id,version:c.version});
+      resumedIdea = null;
       talk.push({ role: 'ai', id: 'a' + Date.now().toString(36), text: res.reply, from: res.from || null, by: res.by || null, idea: Boolean(res.idea),
-        seed: res.seed || null, links: res.links || [], choices: res.choices || [], asked: text });
+        card:res.card || null, seed: res.seed || null, links: res.links || [], choices: res.choices || [], asked: text });
       if ((res.links || []).some(l => l.request)) refresh();
     } catch (error) {
       talk.push({ role: 'ai', id: 'a' + Date.now().toString(36), text: plainError(error), links: [], choices: [] });
@@ -494,7 +517,7 @@
     drawTalk();
     try {
       const wantRepo = ghView && ghView.login && m.repo && m.repo.on;
-      const made = await api.foundProject(m.seed, wantRepo ? m.repo.name.replace(/^-+|-+$/g, '') : null, m.topic ? {format:m.topic.format,chapters:m.topic.chapters.split(/[、,，\n]/)} : null);
+      const made = m.card ? await api.ideaCard('confirm',null,{id:m.card.id,version:m.card.version},{repo:wantRepo ? m.repo.name : null}) : await api.foundProject(m.seed, wantRepo ? m.repo.name.replace(/^-+|-+$/g, '') : null, m.topic ? {format:m.topic.format,chapters:m.topic.chapters.split(/[、,，\n]/)} : null);
       m.founded = { folder: made.folder, request: made.request };
       const where = made.github ? '代码放在 GitHub 的 ' + made.github.owner + '/' + made.github.repo + '（私有）。以后每做好一件事，我会开一个合并请求，你看一眼点「合并」就行。'
         : made.githubError || '';
@@ -502,8 +525,8 @@
       founding = false;
       keepTalk();
       drawTalk();
-      await goTo(made.folder, m.topic ? null : made.request);
-      if(m.topic) return;
+      await goTo(made.folder, (m.topic || m.card?.research) ? null : made.request);
+      if(m.topic || m.card?.research) return;
       if (outlineState && outlineState.planner && !outlineState.latest && !outlineState.running && state.providers.some(p => p.chosen && p.ready)) {
         await (state.autopilot ? runAutopilotPlan() : runPlanner('draft'));
       }
@@ -539,7 +562,7 @@
       helperUi.input.setSelectionRange(b.dataset.say.length, b.dataset.say.length);
     } else askHelper(b.textContent);
   });
-  helperUi.clear.addEventListener('click', () => { talk = []; keepTalk(); drawTalk(); helperUi.input.focus(); });
+  helperUi.clear.addEventListener('click', () => { resumedIdea = null; talk = []; keepTalk(); drawTalk(); helperUi.input.focus(); });
   drawTalk();
   loadGithub().then(drawTalk);
 
@@ -5592,7 +5615,9 @@
     // a list of things or a follow-up on earlier work gets its answer in the coordinator's conversation above.
     const thinking = setTimeout(() => { ui.error.textContent = ''; ui.input.placeholder = '正在理解你的意思……'; }, 400);
     try {
-      const res = await api.sendCoordinator(text, pendingRefs.length ? pendingRefs : null, selectedFloor);
+      const c = projectIdea?.scope === projectsCache.find(p=>p.folder === state.project?.folder)?.cityId ? projectIdea : null;
+      const res = await api.sendCoordinator(text, pendingRefs.length ? pendingRefs : null, selectedFloor,c && {id:c.id,version:c.version});
+      projectIdea = null;
       sent = res.created || null;
       if (res.state) state = res.state;
       if (res.hub) projectHub = res.hub;
@@ -5702,6 +5727,7 @@
     head.append(el('span', null, who));
     box.append(head, el('div', 'hub-msg-text', m.text));
 
+    if (m.ideaRef) box.append(button('打开灵感卡','link',()=>projectIdeas(m.ideaRef)));
     if (m.route && m.route.requestId) {
       const row = el('div', 'hub-suggest-actions');
       row.append(button(m.kind === 'route' ? '打开原任务处理' : '打开这条任务', 'secondary', () => openById(m.route.requestId)));

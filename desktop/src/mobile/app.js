@@ -293,8 +293,10 @@
   function said(m) {
     if (m.role === 'user') return '<div class="turn" data-id="' + esc(m.id) + '"><div class="me">' + esc(m.text) + '</div></div>';
     const lines = m.text.split(/\n+/).filter(Boolean).map(l => '<p>' + esc(l) + '</p>').join('');
-    return '<div class="turn" data-id="' + esc(m.id) + '"><div class="ai">' + lines + suggestionChoices(m) + '</div></div>';
+    return '<div class="turn" data-id="' + esc(m.id) + '"><div class="ai">' + lines + (m.ideaRef ? '<button type="button" data-open-idea="' + esc(m.ideaRef.id) + '">打开灵感卡</button>' : '') + suggestionChoices(m) + '</div></div>';
   }
+
+  $('list').addEventListener('click',event=>{const b=event.target.closest('[data-open-idea]');if(b) openIdeas(viewing,{id:b.dataset.openIdea});});
 
   function suggestionChoices(m) {
     if (!m.choices || !m.choices.length) return '';
@@ -375,6 +377,7 @@
     if (id) openRequest(id);
   }
   const neighborhood = window.Neighborhood.mount($('neighborhood'), {
+    onIdeas:()=>openIdeas(null),
     onVisit: visitFloor, phone: true,
     canAct: it => Boolean(state?.allowStart) || !['outline','paid','choose','merge'].includes(it.kind),
     async onItem(it) {
@@ -410,6 +413,21 @@
   let chat = store.get('assistant', []);
   let thinking = false;
   function saveChat() { chat = chat.slice(-40); store.set('assistant', chat); }
+  let resumedIdea = null, selectedProjectIdea = null;
+  function openIdeas(scope, selected = null) {
+    window.IdeaBox({scope,selected,call:(action,project,c)=>api('ideas',{action,project,ref:c && {id:c.id,version:c.version}}),
+      planted:r=>{enterProject(r.project); openRequest(r.request);},
+      resume:c=>{
+        if (scope) { selectedProjectIdea = c; ask.placeholder = c.reply; }
+        else {
+          resumedIdea = c; chat.push({role:'ai',id:'resume-' + Date.now(),text:c.reply,idea:true,card:c,seed:c.seed});
+          saveChat();drawChat();
+        }
+        ask.focus();
+      }});
+  }
+  $('home-ideas').onclick = ()=>openIdeas(null);
+  $('project-ideas').onclick = ()=>openIdeas(viewing);
   let lastChatTurn = '';
   function drawChat() {
     const on = chat.length > 0 || thinking;
@@ -419,15 +437,15 @@
     paint($('chat'), chat.map(m => {
       if (m.role === 'me') return '<div class="turn" data-id="' + esc(m.id) + '"><div class="me">' + esc(m.text) + '</div></div>';
       const lines = String(m.text).split(/\n+/).filter(Boolean).map(l => '<p>' + esc(l) + '</p>').join('');
-      const from = m.from ? '<div class="from">「' + esc(m.from) + '」的总管</div>' : m.by ? '<div class="from">项目助手 · ' + esc(m.by) + '</div>' : '';
+      const from = m.from ? '<div class="from">「' + esc(m.from) + '」的总管</div>' : m.by ? '<div class="from">小区总管 · ' + esc(m.by) + '</div>' : '';
       // the seed of a project (the computer's first page has the same card): what it is, and the one decision
       const seed = m.seed ? '<div class="seed"><div class="sh"><b>' + esc(m.seed.name) + '</b><span>' + (m.founded ? '已建成项目' : '雏形') + '</span></div><dl>'
-        + [['who', '给谁用'], ['core', '最核心'], ['skip', '先不做'], ['size', '大概多大']].filter(([k]) => m.seed[k]).map(([k, w]) => '<dt>' + w + '</dt><dd>' + esc(m.seed[k]) + '</dd>').join('')
-        + '</dl>' + (m.founded ? '' : repoRow(m) + '<button class="found" type="button" data-found="' + esc(m.id) + '">建成项目</button>') + '</div>' : '';
+        + [['who', '给谁用'], ['core', '最核心'], ['skip', '先不做'], ['size', '大概多大'],['success','怎么算成功'],['floors','楼层'],['experts','专家']].filter(([k]) => m.seed[k]).map(([k, w]) => '<dt>' + w + '</dt><dd>' + esc(m.seed[k]) + '</dd>').join('')
+        + '</dl>' + (m.card?.action === '建成项目' ? '<small>建在电脑文稿的「Super Agent 项目」文件夹</small>' : '') + (m.founded ? '' : (m.card?.action?.startsWith('加') ? '' : repoRow(m)) + '<button class="found" type="button" data-found="' + esc(m.id) + '">' + esc(m.card?.action || '建成项目') + '</button>') + '</div>' : '';
       const links = (m.links || []).map(l => '<button class="golink" type="button" data-goto="' + esc(l.project) + '"' + (l.floor ? ' data-floor="' + esc(l.floor) + '"' : '') + (l.request ? ' data-req="' + esc(l.request) + '"' : '') + '>'
         + '<span class="gn">' + esc(l.floorName ? l.name + ' · ' + l.floorName : l.name) + '</span><span class="gw">' + esc(l.text ? l.text + ' · ' + l.words : l.words) + '</span>' + CHEV + '</button>').join('');
       const choices = (m.choices || []).map(c => '<button class="pick" type="button" data-pick="' + esc(c.project) + '" data-for="' + esc(m.id) + '">' + esc(c.name) + '</button>').join('');
-      return '<div class="turn" data-id="' + esc(m.id) + '"><div class="ai">' + from + lines + seed + '</div>'
+      return '<div class="turn" data-id="' + esc(m.id) + '"><div class="ai">' + from + lines + seed + (m.card ? '<button type="button" data-idea="' + esc(m.card.id) + '">查看灵感卡</button>' : '') + '</div>'
         + (links ? '<div class="golinks">' + links + '</div>' : '') + (choices ? '<div class="picks">' + choices + '</div>' : '') + '</div>';
     }).join('') + (thinking ? '<div class="turn" data-id="thinking">' + typing() + '</div>' : ''));
     const turn = (chat.at(-1)?.id || '') + String(thinking);
@@ -439,7 +457,7 @@
   function repoRow(m) {
     const g = state && state.github;
     if (!g) return '';
-    if (m.repo === undefined) m.repo = g.repoDefault !== false;
+    if (m.repo === undefined) m.repo = m.card ? false : g.repoDefault !== false;
     return '<label class="seed-repo"><input type="checkbox" data-repo="' + esc(m.id) + '"' + (m.repo ? ' checked' : '') + '>'
       + '<span>在 GitHub 上建个私有仓库放代码</span><em>' + esc(g.login + '/' + (m.seed.repo || '…')) + '</em></label>';
   }
@@ -457,9 +475,11 @@
     drawChat();
     try {
       const history = chat.slice(0, -1).slice(-10).map(m => ({ role: m.role, text: m.text, idea: Boolean(m.idea) }));
-      const res = await api('assistant', project ? { text, project } : { text, history });
+      const card = resumedIdea || chat.at(-2)?.card;
+      const res = await api('assistant', project ? { text, project } : { text, history,ref:card && {id:card.id,version:card.version} });
+      resumedIdea = null;
       chat.push({ role: 'ai', id: 'a' + Date.now().toString(36), text: res.reply, from: res.from || null, by: res.by || null, idea: Boolean(res.idea),
-        seed: res.seed || null, links: res.links || [], choices: res.choices || [], asked: text });
+        card:res.card || null, seed: res.seed || null, links: res.links || [], choices: res.choices || [], asked: text });
       if (res.links && res.links.some(l => l.request)) refresh();
     } catch (error) {
       chat.push({ role: 'ai', id: 'a' + Date.now().toString(36), text: error instanceof Away ? '电脑不在线，等它上线再问我。' : error.message, links: [], choices: [] });
@@ -475,12 +495,13 @@
     if (b.dataset.goto) {
       const p = projects.find(x => x.id === b.dataset.goto);
       if (p) visitFloor(p, p.brief?.floors.find(f => f.id === b.dataset.floor), b.dataset.req);
+    } else if (b.dataset.idea) { openIdeas(null,{id:b.dataset.idea});
     } else if (b.dataset.found) {   // the seed made a project on the computer; its planning starts there
       const m = chat.find(x => x.id === b.dataset.found);
       if (!m || !m.seed || b.disabled) return;
       b.disabled = true;
       const repo = state && state.github && m.repo !== false ? (m.seed.repo || '') : null;
-      api('assistant-found', { seed: m.seed, repo }).then(res => {
+      (m.card ? api('ideas',{action:'confirm',ref:{id:m.card.id,version:m.card.version},repo}) : api('assistant-found', { seed: m.seed, repo })).then(res => {
         m.founded = true;
         const where = res.github ? '代码放在 GitHub 的 ' + res.github.repo + '（私有），做好的改动会开成合并请求等你点「合并」。' : res.githubError || '';
         chat.push({ role: 'ai', id: 'a' + Date.now().toString(36), text: '建好了：「' + res.name + '」。' + where + '接下来在项目里规划怎么做。', links: [], choices: [] });
@@ -496,7 +517,7 @@
       askAssistant(m.asked, b.dataset.pick);
     }
   });
-  $('new-chat').addEventListener('click', () => { chat = []; saveChat(); drawChat(); window.scrollTo({ top: 0 }); });
+  $('new-chat').addEventListener('click', () => { resumedIdea = null; chat = []; saveChat(); drawChat(); window.scrollTo({ top: 0 }); });
 
   $('nudge').addEventListener('click', () => neighborhood.board());
 
@@ -531,13 +552,14 @@
       ask.dispatchEvent(new Event('input'));
       return askAssistant(text);
     }
-    const draft = { draft: 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8), text, project: viewing, ...(floorOffice ? { floor: floorOffice.id } : {}) };
+    const draft = { draft: 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8), text, project: viewing, ...(selectedProjectIdea?.scope === viewing ? {ref:{id:selectedProjectIdea.id,version:selectedProjectIdea.version}} : {}), ...(floorOffice ? { floor: floorOffice.id } : {}) };
     ask.value = '';
     ask.dispatchEvent(new Event('input'));
     asking = { text, known: new Set(messages.map(m => m.id)) };   // your words show at once, and the dots until the answer (or the new request's card) is there
     drawHome();
     try {
       await api('submit', draft);
+      selectedProjectIdea = null;
       if (viewing === draft.project) {
         const [list, said2] = await Promise.all([api('requests', { project: viewing }), api('messages', { project: viewing })]).catch(() => [requests, messages]);
         if (viewing === draft.project) { requests = list; messages = said2; }

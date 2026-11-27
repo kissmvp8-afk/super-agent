@@ -35,6 +35,7 @@ const PAGE_FILES = Object.freeze({
   '/research-charts.css': ['../renderer/research-charts.css', 'text/css; charset=utf-8'],
   '/building.js': ['../renderer/building.js', 'text/javascript; charset=utf-8'],
   '/building.css': ['../renderer/building.css', 'text/css; charset=utf-8'],
+  '/idea-box.js': ['../renderer/idea-box.js', 'text/javascript; charset=utf-8'],
   '/neighborhood.js': ['../renderer/neighborhood.js', 'text/javascript; charset=utf-8'],
   '/city-street.js': ['../renderer/city-street.js', 'text/javascript; charset=utf-8'],
   '/city-model.js': ['../renderer/city-model.js', 'text/javascript; charset=utf-8'],
@@ -281,7 +282,18 @@ async function askAssistant(a, body, { fail = (status, words) => Object.assign(n
   const text = typeof body.text === 'string' ? body.text.trim() : '';
   if (!text) throw fail(400, '请先写下你想问什么');
   if (text.length > MAX_TEXT) throw fail(400, '内容太长了（最多 ' + MAX_TEXT + ' 个字），请分几次发');
-  const list = await projectViews(a);
+  // A fragment or an answer on a card needs expert notes and project names, never every project's live ledger.
+  const guide = require('./idea-guide');
+  if (a.guideIdea && body.project == null && body.folder == null && (guide.intent(text) || body.ref || guide.delegated(text)) &&
+      !statusQuestion(text) && !/(?:进度|怎么样了|花了多少|牵线|转交|借用|想用.{1,60}(?:成果|资料|数据))/.test(text)) {
+    const answer = await a.guideIdea({text,ref:body.ref || null,classify:true});
+    if (answer) {
+      const choices = await Promise.all(answer.choices.map(async c=>({...c,folder:await a.folderFor?.(c.project)})));
+      return {...answer,choices};
+    }
+  }
+  const buildings = a.districtReport ? await a.listProjects({allRooms:true}) : undefined;
+  const list = await projectViews(a,buildings);
   const folderOf = id => (list.find(p => p.id === id) || {}).folder;
   let route;
   const byId = body.project !== undefined && body.project !== null, byFolder = body.folder !== undefined && body.folder !== null;
@@ -290,13 +302,32 @@ async function askAssistant(a, body, { fail = (status, words) => Object.assign(n
     if (!chosen) throw fail(404, '这个项目在电脑上找不到了');
     route = chosen.brief && statusQuestion(text.replace(chosen.name, '')) ? briefAnswer([chosen], true) : { kind: 'project', project: chosen };
   } else route = assistantRoute(text, list);
+  if (a.guideIdea) {
+    const relay = await a.districtInquiry?.(list,text,route.kind === 'project' && (byId || byFolder) ? route.project.folder : null);
+    if (relay) return {reply:relay,links:[],choices:[]};
+    const money = /(?:花了|花费|开销|账单|支出).{0,8}(?:多少|怎么样|如何|多少钱)|(?:花费|开销|账单|支出)[？?。 ]*$/.test(text);
+    if (a.districtReport && money && !guide.intent(text)) {
+      const named = list.filter(p=>text.includes(p.name));
+      if (named.length <= 1) return a.districtReport(named[0]?.id || null,buildings);
+    }
+    const general = /^(?:(?:现在|各个|所有|各栋|项目|楼|小区|都|的)\s*)*(?:怎么样了?|进展如何|花了多少钱|花费多少|有什么要我看的)[？?。 ]*$/.test(text);
+    if (a.districtReport && (general || (route.explicit && !byId && !byFolder && !list.some(p=>text.includes(p.name)))))
+      return a.districtReport(null,buildings);
+    if (!byId && !byFolder && !route.explicit && route.kind !== 'select') {
+      const explicitWork = route.kind === 'project' && !guide.intent(text) && !body.ref && !guide.casual(text);
+      if (!explicitWork) {
+        const answer = await a.guideIdea({text,ref:body.ref || null,classify:true});
+        if (answer) return {...answer,choices:answer.choices.map(c=>({...c,folder:folderOf(c.project)}))};
+      }
+    }
+  }
   // Anything that is not a question about how things stand, and every answer in a conversation about an idea, goes to the idea
   // assistant (an AI): it asks, sums the idea up as a seed, or says which project it belongs to. Without an AI, or when its answer
   // cannot be read, the old way stays: which project is it for?
   const history = (Array.isArray(body.history) ? body.history : []).filter(m => m && (m.role === 'me' || m.role === 'ai') && typeof m.text === 'string')
     .slice(-10).map(m => ({ role: m.role, text: m.text.slice(0, 1000), idea: Boolean(m.idea) }));
   const inIdea = history.length > 0 && history[history.length - 1].idea;
-  if (typeof a.ideaTurn === 'function' && !byId && !byFolder && (route.kind === 'ask' || (inIdea && route.kind === 'summary' && !route.explicit && !statusQuestion(text)))) {
+  if (!a.guideIdea && typeof a.ideaTurn === 'function' && !byId && !byFolder && (route.kind === 'ask' || (inIdea && route.kind === 'summary' && !route.explicit && !statusQuestion(text)))) {
     let idea = null;
     try { idea = await a.ideaTurn({ text, history, projects: list.map(p => p.name) }); } catch { idea = null; }
     if (idea) {
@@ -787,6 +818,7 @@ class PhoneLink {
             && suggestions.every(s => s && typeof s.text === 'string' && s.text.trim());
           return {
             id: String(m.id), role: m.role, text: String(m.text).slice(0, 2000), at: Number(m.at) || 0,
+            ...(m.ideaRef ? {ideaRef:m.ideaRef} : {}),
             kind: typeof m.kind === 'string' ? m.kind.slice(0, 20) : null, request: typeof m.requestId === 'string' ? m.requestId : null,
             choices: suggestions.slice(0, 8).map(x => String((x && (x.text || x.title)) || x || '').slice(0, 500)).filter(Boolean),
             ...(actionable ? { createdIndices: suggestions.flatMap((s, i) => s.launched && s.requestId ? [i] : []) } : {}),
@@ -801,12 +833,23 @@ class PhoneLink {
         const folder = await folderOf();
         return { created: await a.launchSuggestions(folder, b.message, [...new Set(b.indices)]) };
       }
+      case 'ideas': {
+        if (typeof a.ideas !== 'function') throw new PhoneLinkError(404,'不支持的操作');
+        const scope = b.project ?? null;
+        if (scope !== null && (typeof scope !== 'string' || !await a.folderFor(scope))) throw new PhoneLinkError(404,'找不到这个项目');
+        const result = await a.ideas(b.action,scope,b.ref,{repo:b.repo});
+        if (b.action === 'confirm') {
+          this.notify('requests',result.request);
+          return {project:result.project,name:result.name,request:result.request,githubError:result.githubError || null};
+        }
+        return result;
+      }
       case 'assistant': {   // the first page's box: { text, project? } (project: the one picked after "放进哪个项目？")
         if (!a.listProjects) throw new PhoneLinkError(404, '不支持的操作');
-        const out = await askAssistant(a, { text: b.text, project: b.project, history: b.history }, { fail: (status, words) => new PhoneLinkError(status, words) });
+        const out = await askAssistant(a, { text: b.text, project: b.project, history: b.history, ref:b.ref }, { fail: (status, words) => new PhoneLinkError(status, words) });
         if (out.made) this.notify('requests', out.made);
         // the phone never sees a folder
-        return { reply: out.reply, ...(out.from ? { from: out.from } : {}), ...(out.idea ? { idea: true, by: out.by, seed: out.seed } : {}),
+        return { reply: out.reply, ...(out.from ? { from: out.from } : {}), ...(out.idea ? { idea: true, by: out.by, seed: out.seed, ...(out.card ? {card:out.card} : {}) } : {}),
           links: out.links.map(({ folder, ...l }) => l), choices: out.choices.map(({ folder, ...c }) => c) };
       }
       case 'assistant-found': {   // { seed }: the person agreed to make the seed a project
@@ -850,7 +893,7 @@ class PhoneLink {
         if (typeof a.sendCoordinator === 'function') {
           const target = await folderOf();
           if (b.floor != null && (!target || typeof b.floor !== 'string' || b.floor.length > 80)) throw new PhoneLinkError(400, '楼层不对');
-          const res = b.floor ? await a.sendCoordinator(text, target, b.floor) : await a.sendCoordinator(text, target);
+          const res = b.ref ? await a.sendCoordinator(text,target,b.floor || null,b.ref) : b.floor ? await a.sendCoordinator(text, target, b.floor) : await a.sendCoordinator(text, target);
           // A question or a setting gets the coordinator's answer, in plain words and without any path; nothing is written down.
           view = res.created ? requestView(res.created) : { reply: String(res.reply || '').slice(0, 1000) };
         } else {

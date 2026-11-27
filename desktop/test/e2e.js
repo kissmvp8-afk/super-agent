@@ -86,9 +86,12 @@ const CLAUDE_SUGGESTIONS = { suggestions: [
   { about: '整体', problem: '没说数据存在哪里', suggestion: '写明只存在这台电脑上' }] };
 
 // The first page's idea assistant: an idea becomes a seed; a change for a project points to it.
-const IDEA_SEED = { reply: '明白了。我把它理成一个雏形，你看看方向对不对：', seed: { name: '吃药打卡', who: '老人每天拍药盒；子女收提醒',
+const IDEA_SEED = { kind:'idea',title:'吃药打卡',understanding:'老人拍药盒，让子女知道是不是忘了吃药',
+  facts:{who:{value:'老人和子女',quote:'我家老人'}},guesses:{first:'到点没拍照，30 分钟后发微信给子女',success:['忘了吃药能提醒子女'],skip:'识别药名、多位老人'},reply: '明白了。我把它理成一个雏形，你看看方向对不对：', seed: { name: '吃药打卡', who: '老人每天拍药盒；子女收提醒',
   core: '到点没拍照，30 分钟后发微信给子女', skip: '识别药名、多位老人', size: '小项目，一个手机网页加一个提醒' }, project: null };
-const IDEA_FOR_PROJECT = { reply: '这是给「记账小工具」加的吧？点一下，我交给它的总管。', seed: null, project: '记账小工具' };
+const MEDICINE_OUTLINE = {goal:'让子女知道老人是否漏服',modules:[{name:'漏服提醒',what:'老人忘记拍照时通知子女',
+  criteria:[{text:'忘了吃药能提醒子女',check:'auto'}],dispatch:SONNET}],questions:[]};
+const IDEA_FOR_PROJECT = { kind:'route',target:'记账小工具',reply: '这是给「记账小工具」加的吧？点一下，我交给它的总管。', seed: null, project: '记账小工具' };
 
 function marked(start, value, end) {
   return `echo '${start}'\ncat <<'JSON'\n${JSON.stringify(value)}\nJSON\necho '${end}'`;
@@ -122,7 +125,7 @@ function fakeCli(bin, name, version, log, work) {
         msgs=', "messages": [{"to": "ledger-entry", "text": "我要按用途分组算总数，请在 saveEntry 里把用途去掉首尾空格再存"}]'; fi
       printf '<<<RESULT_JSON\n{"summary": "做好了这个模块", "how_to_try": "打开页面看看", "parts": [{"name": "Module%sView 组件", "what": "演示用的组成部分", "file": "%s/index.txt", "start": 1, "end": 1}]%s}\nRESULT_JSON>>>\n' "$n" "$d" "$msgs" ;;
     *) if [ -f '${work}/fail-plan' ]; then echo "API Error: 429 rate limit reached for requests" >&2; exit 1; fi
-       case "$input" in *灵感助手*) case "$input" in *吃药*) ${marked('<<<IDEA_JSON', IDEA_SEED, 'IDEA_JSON>>>')} ;; *) ${marked('<<<IDEA_JSON', IDEA_FOR_PROJECT, 'IDEA_JSON>>>')} ;; esac ;; *「页面」这部分的负责人*) ${marked('<<<OUTLINE_JSON', REFINED['页面'], 'OUTLINE_JSON>>>')} ;; *「导出」这部分的负责人*) ${marked('<<<OUTLINE_JSON', REFINED['导出'], 'OUTLINE_JSON>>>')} ;; *认真的审查员*) ${marked('<<<SUGGESTIONS_JSON', CLAUDE_SUGGESTIONS, 'SUGGESTIONS_JSON>>>')} ;; *整理助手*) ${marked('<<<TEAM_JSON', TEAM, 'TEAM_JSON>>>')} ;; *做了修改*) ${marked('<<<OUTLINE_JSON', REVISED, 'OUTLINE_JSON>>>')} ;; *) ${marked('<<<OUTLINE_JSON', DRAFT, 'OUTLINE_JSON>>>')} ;; esac ;;
+       case "$input" in *灵感助手*) case "$input" in *吃药*) ${marked('<<<IDEA_JSON', IDEA_SEED, 'IDEA_JSON>>>')} ;; *) ${marked('<<<IDEA_JSON', IDEA_FOR_PROJECT, 'IDEA_JSON>>>')} ;; esac ;; *'已定背景（小区与项目总管交接）'*) ${marked('<<<OUTLINE_JSON', MEDICINE_OUTLINE, 'OUTLINE_JSON>>>')} ;; *「页面」这部分的负责人*) ${marked('<<<OUTLINE_JSON', REFINED['页面'], 'OUTLINE_JSON>>>')} ;; *「导出」这部分的负责人*) ${marked('<<<OUTLINE_JSON', REFINED['导出'], 'OUTLINE_JSON>>>')} ;; *认真的审查员*) ${marked('<<<SUGGESTIONS_JSON', CLAUDE_SUGGESTIONS, 'SUGGESTIONS_JSON>>>')} ;; *整理助手*) ${marked('<<<TEAM_JSON', TEAM, 'TEAM_JSON>>>')} ;; *做了修改*) ${marked('<<<OUTLINE_JSON', REVISED, 'OUTLINE_JSON>>>')} ;; *) ${marked('<<<OUTLINE_JSON', DRAFT, 'OUTLINE_JSON>>>')} ;; esac ;;
   esac
   exit 0 ;; esac`
     : `if [ "$1" = "exec" ]; then ${argv}; input=$(cat); { echo "codex cwd:$(pwd) files:$(ls | tr '\n' ',')"; printf '%s\n' "$input"; } >> '${log}'
@@ -131,6 +134,7 @@ function fakeCli(bin, name, version, log, work) {
     printf '<<<RESULT_JSON\n{"summary": "补好了测试", "how_to_try": "运行测试", "parts": []}\nRESULT_JSON>>>\n'; exit 0 ;; esac
   case "$input" in
     *灵感助手*) case "$input" in *吃药*) ${marked('<<<IDEA_JSON', IDEA_SEED, 'IDEA_JSON>>>')} ;; *) ${marked('<<<IDEA_JSON', IDEA_FOR_PROJECT, 'IDEA_JSON>>>')} ;; esac ;;
+    *'已定背景（小区与项目总管交接）'*) ${marked('<<<OUTLINE_JSON', MEDICINE_OUTLINE, 'OUTLINE_JSON>>>')} ;;
     *负责“脱敏”*) printf '<<<REDACT_JSON\n{"replacements": [{"file": "modules/ledger-entry/index.txt", "find": "做好了", "replace": "完成了", "why": "演示：AI 找出的业务用语"}]}\nREDACT_JSON>>>\n' ;;
     *代码检查员*) count=$(printf '%s\n' "$input" | grep -c '（检查方式：')
       n=$(printf '%s\n' "$input" | sed -n 's/^这次只做模块 \\([0-9]*\\)：.*/\\1/p')
@@ -978,7 +982,7 @@ read answer
     const where = page.locator('#assistant-thread .assistant-turn.ai', { hasText: '这是给「记账小工具」加的吧？' });
     await where.locator('.assistant-picks .chip', { hasText: '记账小工具' }).waitFor();
     // Gemini is not connected here, and Claude's quota is nearly used up: ChatGPT stands in
-    await where.locator('.assistant-from', { hasText: '项目助手 · ChatGPT' }).waitFor();
+    await where.locator('.assistant-from', { hasText: '小区总管 · ChatGPT' }).waitFor();
     await shot('9e-assistant.png');
     await page.locator('#assistant-clear').click();
     await page.locator('#assistant-hints').waitFor();
@@ -1158,7 +1162,7 @@ read answer
       'sendCoordinator', 'sendModuleMessage', 'setBudget', 'setConnected', 'setCritics', 'setDeferPerson', 'setDispatchMode', 'setHandsOff', 'setPlanRole', 'setRole',
       'shareLesson', 'sharePrepare', 'shareRolePrepare', 'shareRoleUpload', 'shareUpload', 'startUpdates', 'state', 'status', 'stopAllWork', 'stopLaunch',
       'stopWork', 'submitFeedback', 'submitRequest', 'switchProject', 'syncNotes', 'tryFinished', 'tweak', 'viewCode', 'widenRule',
-      'workState', 'researchTopic', 'setProfessional', 'reportDiff', 'expertOffice', 'cleaning', 'onCleaningChanged', 'openPatrolDisk',
+      'workState', 'ideaCard', 'researchTopic', 'setProfessional', 'reportDiff', 'expertOffice', 'cleaning', 'onCleaningChanged', 'openPatrolDisk',
     ].sort());
     // Module 1 was sent back once for 保存以后没有任何提示 and then passed: a one-off problem is not learned as a project gotcha
     // (only one that came back in two rounds is).
@@ -1220,6 +1224,10 @@ read answer
     assert.equal(await page.locator('#assistant-input').inputValue(), '我有个点子：');
     await page.locator('#assistant-input').fill('我有个点子：让我家老人每天拍一张药盒照片，忘了吃药能提醒子女');
     await page.locator('#assistant-input').press('Enter');
+    await page.locator('#assistant-thread').getByRole('button',{name:'查看灵感卡'}).waitFor();
+    assert.equal(await page.locator('#assistant-thread .seed-card').count(),0);
+    await page.locator('#assistant-input').fill('你定吧');
+    await page.locator('#assistant-input').press('Enter');
     const seed = page.locator('#assistant-thread .seed-card');
     await seed.locator('.seed-name', { hasText: '吃药打卡' }).waitFor();
     await seed.locator('dd', { hasText: '到点没拍照，30 分钟后发微信给子女' }).waitFor();
@@ -1228,6 +1236,7 @@ read answer
     await page.locator('#page-title', { hasText: '吃药打卡' }).waitFor();
     await page.locator('#outline').waitFor();
     await page.locator('#outline-request', { hasText: '吃药打卡：到点没拍照，30 分钟后发微信给子女。' }).waitFor();
+    await page.locator('#outline-request',{hasText:'已定背景（小区与项目总管交接）'}).waitFor();
     const founded = (await page.evaluate(() => window.superAgent.state())).project.folder;
     assert.match(founded, /[\\/]Super Agent 项目[\\/]吃药打卡$/);
     assert.ok(fs.statSync(founded).isDirectory());

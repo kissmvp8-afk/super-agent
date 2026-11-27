@@ -10,7 +10,9 @@ const { cleanReportText } = require('./professional-report');
 
 const hash = (value) => createHash('sha256').update(String(value)).digest('hex').slice(0, 16);
 const checklist = (level, text, rule) => ({ level, text, rule });
+const guides = require('./guide-experts');
 const SEEDS = [
+  ...guides.seeds,
   {
     id: 'survey-sources',
     name: '调研取证',
@@ -67,7 +69,7 @@ function profile(v) {
   const templates = list(
     v.templates,
     (t) => {
-      if (!['research', 'writing', 'survey', 'build', 'ops'].includes(t)) throw new Error('专家模板不对');
+      if (!['research', 'writing', 'survey', 'build', 'ops', 'district', 'project', 'planning'].includes(t)) throw new Error('专家模板不对');
       return t;
     },
     5,
@@ -209,6 +211,7 @@ class Experts {
     if (p.source === '用户习惯')
       p.checks = p.checks.map(c => c.level === 'advice' && !tastes.PRINCIPLE.test(c.text) && p.tasteEntries.some(e => e.text === c.text)
         ? { ...c, text: '交付前核对这个项目指定的偏好' } : c);
+    if (ledger.ideas) p.ideas = ledger.ideas;
     p.used = Object.keys(ledger.uses || {}).length;
     p.blocked = Object.keys(ledger.blocks || {}).length;
     return p;
@@ -450,6 +453,19 @@ class Experts {
     this.save();
     return id;
   }
+  seat(folder, request, id) {
+    if (!this.get(id) || this.data.dismissed[hash(folder)]?.includes(id)) return null;
+    const ledger = (this.data.ledger[id] ??= { uses: {}, blocks: {}, learned: [], pending: {} });
+    const use = hash(folder + '\\0' + request);
+    if (!ledger.uses[use]) { ledger.uses[use] = hash(folder); this.save(); }
+    return ledger;
+  }
+  rememberTaste(id, line) {
+    const ledger = this.data.ledger[id], entry = tastes.parse(line);
+    if (!ledger || !entry.projects.length || this.get(id).tastes.includes(tastes.format(entry))) return;
+    for (const project of entry.projects) (ledger.tasteEdits ??= []).push({project, scene:entry.scene, text:entry.text});
+    this.save();
+  }
   sync(vault, ids = this.ids(), { tasteOnly = false } = {}) {
     // Read direct edits from the previously selected vault before switching its location.
     const profiles = ids.map((id) => this.get(id));
@@ -460,7 +476,7 @@ class Experts {
       const statsNote = fs.existsSync(statsFile) ? fs.readFileSync(statsFile, 'utf8') : '';
       const marks = [statsNote.indexOf(START), statsNote.indexOf(END)];
       const earlier = marks[0] >= 0 && marks[1] > marks[0] ? lines(statsNote.slice(marks[0] + START.length, marks[1])) : [];
-      const stats = ['请过 ' + p.used + ' 次，挡下 ' + p.blocked + ' 个问题。', ...new Set([...earlier, ...learned.map(k => k.text), ...(this.data.ledger[p.id]?.tasteHistory || [])].map(t => '- ' + t))].join('\n');
+      const stats = ['请过 ' + p.used + ' 次，挡下 ' + p.blocked + ' 个问题。', ...new Set([...earlier, ...learned.map(k => k.text), ...(this.data.ledger[p.id]?.tasteHistory || [])].map(t => '- ' + t))].join('\n') + guides.historyText(p.ideas);
       const body = [
         p.knowledge.map((k) => '【' + k.source + '】' + k.text),
         [...p.templates.map((t) => '模板 ' + t), ...p.triggers],

@@ -1,0 +1,266 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { IdeaInbox } = require('../src/idea-inbox');
+const { Experts } = require('../src/experts');
+const { DISTRICT, PROJECT, PLANNER, sharedSetting } = require('../src/guide-experts');
+const { plannerNotes, handoff } = require('../src/idea-actions');
+const { districtReport, districtView, projectId } = require('../src/attention');
+const { FloorStore } = require('../src/floors');
+const { districtInquiry, deliver, instructions } = require('../src/floor-mail');
+const { askAssistant } = require('../src/phone');
+const { END } = require('../src/obsidian');
+const marked = (v) => ({ output: '<<<IDEA_JSON\n' + JSON.stringify(v) + '\nIDEA_JSON>>>', by: '测试模型' });
+function fixture(t) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'idea-box-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const vault = path.join(root, 'vault');
+  fs.mkdirSync(vault);
+  const experts = new Experts(path.join(root, 'experts.json'), { defaultVault: () => vault });
+  const projects = ['甲楼', '乙楼'].map((name) => ({ id: projectId(name), name, brief: { goal: name + '的目标' } }));
+  const inputs = [],
+    planted = [];
+  const services = {
+    experts,
+    vault: () => vault,
+    allowNotes: async () => true,
+    projects: async (scope) => projects.filter((p) => !scope || scope === p.id),
+    model: async (p) => {
+      inputs.push(p);
+      return null;
+    },
+    plant: async (c) => {
+      planted.push(handoff(c));
+      return { project: c.target || 'new', name: c.title, request: 'r1' };
+    },
+  };
+  const file = path.join(root, 'ideas.json'),
+    inbox = new IdeaInbox(file, services);
+  return { inbox, experts, vault, services, file, inputs, planted, projects, root };
+}
+test('一句话先落卡，换设备补齐，只能确认当前版本，重复点击重用同一份交接', async (t) => {
+  const { inbox, services, file, vault, experts, planted } = fixture(t);
+  const raw = '想做个记录喝水的东西';
+  const a = await inbox.turn({ text: raw });
+  assert.equal(a.card.originals[0], raw);
+  assert.equal(a.seed, null);
+  assert.equal(a.reply.match(/[？?]/g).length, 1);
+  const note = path.join(vault, 'Super Agent', '灵感箱', inbox.cards[a.card.id].file);
+  assert.ok(fs.readFileSync(note, 'utf8').includes(raw));
+  assert.equal((await inbox.turn({ text: raw })).card.id, a.card.id);
+  const desktop = new IdeaInbox(file, services);
+  const res = await askAssistant(
+    { listProjects: async () => [], appState: async () => ({}), guideIdea: (i) => desktop.turn(i) },
+    { text: '你定吧', ref: desktop.list()[0] },
+  );
+  assert.equal(res.card.ready, true);
+  assert.match(res.card.known, /总管定的，可改/);
+  await assert.rejects(desktop.act('confirm', null, a.card), /更新/);
+  const receipt = await desktop.act('confirm', null, res.card);
+  assert.equal(receipt.request, 'r1');
+  assert.equal(desktop.list(receipt.project)[0].id, res.card.id);
+  const received = await desktop.act('read', receipt.project, res.card);
+  assert.equal(received.known, res.card.known);
+  assert.equal(received.readOnly, true);
+  await assert.rejects(desktop.act('read', 'another-project', res.card), /没有这张卡/);
+  assert.deepEqual(await new IdeaInbox(file, services).act('confirm', null, res.card), receipt);
+  assert.equal(planted.length, 1);
+  assert.ok(planted[0].includes(res.card.known));
+  assert.equal(experts.get(DISTRICT).ideas.grown, 1);
+  assert.equal(desktop.list()[0].status, 'grown');
+});
+test('三轮补齐标准和第一版范围，模型不能把没说过的数字当成用户确认，也不会提前建楼', async (t) => {
+  const { inbox, services, planted } = fixture(t);
+  const replies = [
+    {
+      kind: 'idea',
+      reply: '你想记录喝水，我猜是给你自己用的，对吗？',
+      ask: 'who',
+      guesses: { who: '你自己' },
+      facts: { success: { value: ['每天要喝 2000 毫升'], quote: '喝水' } },
+    },
+    {
+      kind: 'idea',
+      reply: '第一版你想先做什么？',
+      ask: 'first',
+      facts: {
+        who: { value: '给我自己用', quote: '给我自己用' },
+        success: { value: ['每天能看到总饮水量'], quote: '每天能看到总饮水量' },
+      },
+    },
+    {
+      kind: 'idea',
+      reply: '明白了。',
+      facts: { first: { value: '一键记一杯', quote: '一键记一杯' }, skip: { value: '提醒', quote: '先不做提醒' } },
+    },
+  ];
+  services.model = async () => marked(replies.shift());
+  const a = await inbox.turn({ text: '想做个记录喝水的东西' });
+  assert.equal(a.card.seed, null);
+  assert.ok(a.card.missing.includes('怎么算成功'));
+  const b = await inbox.turn({ text: '给我自己用，每天能看到总饮水量', ref: a.card });
+  assert.match(b.reply, /第一版/);
+  const c = await inbox.turn({ text: '一键记一杯，先不做提醒', ref: b.card });
+  assert.equal(c.card.ready, true);
+  assert.doesNotMatch(c.card.known, /2000/);
+  assert.equal(planted.length, 0);
+  await inbox.act('confirm', null, c.card);
+  assert.deepEqual(planted.length, 1);
+});
+test('手改专家笔记下次生效；回答过多退回，漏了手写必须项不能建；归档保留整份手写正文', async (t) => {
+  const { inbox, services, vault, experts } = fixture(t);
+  experts.sync(vault);
+  const expertDir = path.join(vault, ...experts.folder(DISTRICT, '小区总管'));
+  fs.appendFileSync(path.join(expertDir, '验收清单.md'), '\n- 必须：说明需要谁知情\n');
+  fs.appendFileSync(path.join(expertDir, '知识.md'), '\n- 我喜欢先看一张草图\n');
+  const prompts = [];
+  services.model = async (p) => {
+    prompts.push(p);
+    return marked({ kind: 'idea', reply: '给谁？做啥？还有呢？' });
+  };
+  const a = await inbox.turn({ text: '想做个记录喝水的东西' });
+  assert.equal(prompts.length, 2);
+  assert.match(prompts[0], /我喜欢先看一张草图/);
+  assert.equal((a.reply.match(/[?？]/g) || []).length, 1);
+  const c = inbox.cards[a.card.id];
+  const file = path.join(vault, 'Super Agent', '灵感箱', c.file),
+    personal = '\r\n手写的段落 \t \r\n';
+  fs.appendFileSync(file, personal);
+  const b = await inbox.turn({ text: '你定吧', ref: a.card });
+  assert.deepEqual(b.card.missing, ['说明需要谁知情']);
+  await assert.rejects(inbox.act('confirm', null, b.card), /缺/);
+  services.model = async () => marked({ kind: 'idea', reply: '记下了。', extra: { 说明需要谁知情: '只有家人知情' } });
+  const ready = await inbox.turn({ text: '只有家人知情', ref: b.card });
+  assert.ok(ready.card.ready);
+  await inbox.act('archive', null, ready.card);
+  const archived = path.join(vault, 'Super Agent', '灵感箱', '归档', c.file);
+  assert.ok(!fs.existsSync(file));
+  assert.ok(fs.readFileSync(archived, 'utf8').endsWith(personal));
+  assert.match(fs.readFileSync(archived, 'utf8'), /只有家人知情/);
+  assert.equal(experts.get(DISTRICT).ideas.archived, 1);
+});
+test('沟通习惯跨楼，楼里的想法和手写场合只有本楼看得到', async (t) => {
+  const { inbox, projects, services, experts, vault } = fixture(t);
+  const [a, b] = projects;
+  const x = await inbox.turn({ scope: a.id, text: '想做个克制风格的工具' });
+  await inbox.turn({ scope: a.id, text: '你定吧', ref: x.card });
+  assert.ok(experts.get(DISTRICT).tastes.includes(sharedSetting));
+  const personal = path.join(vault, ...experts.folder(PROJECT, '项目总管'), '口味.md');
+  fs.appendFileSync(personal, '\n- 场合：海报 · 大胆的橙色 · 用于：甲楼\n');
+  let seen;
+  services.model = async (prompt) => {
+    seen = prompt;
+    return null;
+  };
+  await inbox.turn({ scope: b.id, text: '想试试一个新的展板' });
+  assert.ok(seen.includes(sharedSetting));
+  assert.doesNotMatch(seen, /大胆的橙色|克制风格/);
+  await assert.rejects(inbox.act('read', b.id, x.card), /没有这张卡/);
+  const again = await inbox.turn({ scope: a.id, text: '想研究机器人' });
+  assert.ok(seen.includes('大胆的橙色'));
+  assert.equal(again.card.scope, a.id);
+});
+test('不把闲聊变成项目，离线或拒绝外写仍可续聊；相关新想法只连同一灵感箱', async (t) => {
+  const { inbox, vault, services, projects } = fixture(t);
+  await inbox.turn({ text: '谢谢' });
+  await inbox.turn({ text: '今天天气好', classify: true });
+  assert.equal(inbox.list().length, 0);
+  services.allowNotes = async () => false;
+  const a = await inbox.turn({ text: 'tita 能不能自己上楼梯' });
+  assert.equal(a.card.research, true);
+  assert.ok(!fs.existsSync(path.join(vault, 'Super Agent', '灵感箱')));
+  services.model = async () =>
+    marked({ kind: 'idea', title: '稳定性', related: [a.card.id], reply: '上楼梯之后也要站稳，对吗？' });
+  const b = await inbox.turn({ text: '想研究 tita 上楼梯后的稳定性' });
+  assert.notEqual(a.card.id, b.card.id);
+  assert.deepEqual(b.card.related, [a.card.id]);
+  services.model = async () => null;
+  const c = await inbox.turn({ text: projects[0].name + '想做个小工具' });
+  const ready = await inbox.turn({ text: '你定吧', ref: c.card });
+  assert.match(ready.card.action, /加进「甲楼」/);
+  fs.renameSync(vault, vault + '-offline');
+  const x = await inbox.act('sync', null, b.card);
+  assert.match(x.sync, /电脑/);
+  assert.ok(!fs.existsSync(vault));
+});
+test('公告栏与总管的待处理相同，展示各楼和未归楼的账目', (t) => {
+  const projects = ['甲', '乙', '丙'].map((name, i) => ({
+    name,
+    folder: name,
+    brief: { total: i + 1, done: i, working: 1, floors: [] },
+    items: [{ id: name, attention: { failed: 1 } }],
+  }));
+  const state = { budget: { month: '2026-11', spent: 6.5, reached: true } };
+  const board = districtView(projects, state);
+  const reply = districtReport(projects, state, () => 1);
+  assert.match(reply.reply, new RegExp('有 ' + board.items.length + ' 件事'));
+  for (const p of projects) assert.ok(reply.reply.includes('「' + p.name + '」'));
+  assert.match(reply.reply, /小区.*3.50/);
+  assert.match(reply.reply, /本月合计约 ¥6.50/);
+});
+test('跨楼只转交发布的成果，未找到的提问和回复均经小区总管，重复询问复用记录', (t) => {
+  const { root } = fixture(t);
+  const floors = new FloorStore(path.join(root, 'floors.json')),
+    projects = ['甲楼', '乙楼'].map((name) => ({ folder: name, name }));
+  const [to] = floors.add('甲楼', [{ template: 'build' }]),
+    [from] = floors.add('乙楼', [{ template: 'research' }]);
+  floors.assign('乙楼', from, 'rB');
+  const text = '甲楼想用乙楼的研究成果';
+  const pending = districtInquiry(floors, projects, text);
+  assert.match(pending, /小区总管/);
+  const mail = floors.floor('乙楼', from).mail[0];
+  assert.equal(mail.recipient, '甲楼');
+  assert.match(instructions(floors, '乙楼', 'rB'), /小区总管/);
+  return deliver({
+    floors,
+    folder: '乙楼',
+    request: 'rB',
+    messages: [{ kind: 'answer', floor: '小区总管', replyTo: mail.key, text: '刹车距离为 0.42 米' }],
+  }).then(() => {
+    assert.match(districtInquiry(floors, projects, text), /0.42/);
+    assert.equal(floors.floor('乙楼', from).mail.length, 1);
+    floors.finish('乙楼', from, { decision: '保留制动方案' }, '研究结论：刹车距离为 0.42 米');
+    assert.match(districtInquiry(floors, projects, '甲楼需要乙楼的刹车结论'), /0.42/);
+    assert.ok(floors.floor('甲楼', to).mail.every((m) => m.district));
+  });
+});
+test('按量调用和租机写入同一个月账，旧账只计入小区总额', async (t) => {
+  const { root, projects } = fixture(t);
+  const { MonthlyBudget } = require('../src/budget');
+  let now = new Date(2026, 10, 5).getTime();
+  const b = new MonthlyBudget(path.join(root, 'budget.json'), { now: () => now });
+  const start = (id) => b.begin(1, 60000, b.terms(1).key, id);
+  const a = start(projects[0].id),
+    other = start(null);
+  now += 30000;
+  b.finish(a);
+  b.finish(other);
+  const rental = start(projects[1].id);
+  now += 60000;
+  b.finish(rental);
+  const spending = b.spendingByProject();
+  assert.equal(b.totals().spent, 2);
+  assert.equal(spending(projects[0].id), 0.5);
+  assert.equal(spending(projects[1].id), 1);
+});
+test('自定义规划角色的要求进入规划专家，模型身份不写入知识和口味', (t) => {
+  const { experts, vault } = fixture(t);
+  const role = {
+    id: 'architect',
+    name: '架构师',
+    summary: '先定接口',
+    prompt: '按边界拆分模块',
+    ai: { provider: 'private-model-pin' },
+  };
+  const prompt = plannerNotes(experts, '甲楼', 'r1', role);
+  assert.match(prompt, /按边界拆分模块/);
+  assert.doesNotMatch(prompt, /private-model-pin/);
+  experts.sync(vault, [PLANNER]);
+  const file = path.join(vault, ...experts.folder(PLANNER, '规划'), '知识.md');
+  fs.appendFileSync(file, '\n- 每个模块标出责任人\n');
+  assert.match(plannerNotes(experts, '甲楼', 'r2', role), /每个模块标出责任人/);
+  assert.ok(fs.readFileSync(file, 'utf8').includes(END));
+});

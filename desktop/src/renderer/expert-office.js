@@ -66,6 +66,7 @@
       if (p.problem) container.append(el('p', p.problem, 'error'));
       container.append(el('p', '出场条件 · ' + (p.triggers.join('、') || '该模板的工作')));
       for (const c of p.checks) container.append(el('p', (c.level === 'must' ? '必须 · ' : '建议 · ') + c.text));
+      if (p.ideas) container.append(el('p', '引导过 ' + p.ideas.total + ' 个想法，' + p.ideas.grown + ' 个已长成，' + p.ideas.archived + ' 个已归档，' + p.ideas.open + ' 个还在聊。'));
       container.append(el('small', '请过 ' + p.used + ' 次，挡下 ' + p.blocked + ' 个问题'));
     }
     function page(title) {

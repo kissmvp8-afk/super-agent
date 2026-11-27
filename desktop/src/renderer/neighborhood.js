@@ -10,7 +10,7 @@ window.Neighborhood = (() => {
     const el = node('button', cls, text); el.type = 'button'; el.addEventListener('click', fn); return el;
   };
   const blockSize = 6;
-  function mount(host, { onVisit, onOpen, onDismiss, onItem, phone = false, canAct = () => true }) {
+  function mount(host, { onVisit, onOpen, onDismiss, onItem, onIdeas, phone = false, canAct = () => true }) {
     const preview = button('city-preview', '', show);
     preview.setAttribute('aria-haspopup', 'dialog');
     const miniature = node('canvas', 'city-mini'), caption = node('span', 'city-caption');
@@ -22,7 +22,9 @@ window.Neighborhood = (() => {
     dialog.setAttribute('aria-labelledby', 'city-title');
     const bar = node('header', 'city-bar'), title = node('h2', '', '我的小区'); title.id = 'city-title';
     const close = button('city-close', '收起', () => dismiss());
-    bar.append(title, close);
+    bar.append(title);
+    if (onIdeas) bar.append(button('city-close','灵感箱',()=>{ dismiss(true); onIdeas(); }));
+    bar.append(close);
     const scene = node('canvas', 'city-scene'), directory = node('div', 'city-directory');
     scene.setAttribute('aria-hidden', 'true');
     const hint = node('p', 'city-hint');

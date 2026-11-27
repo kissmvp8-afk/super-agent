@@ -1,0 +1,316 @@
+'use strict';
+
+// Models suggest the next turn. Only the card and the user's own words can authorize a handoff.
+const { fields } = require('./guide-experts');
+const { tokenize, overlapScore } = require('./neighborhood-guild');
+const { noteName } = require('./obsidian');
+const TEMPLATES = ['build', 'survey', 'research', 'writing'];
+const delegated = (text) =>
+  /^(?:那就|这些|这次|剩下的|剩下的都|都|先)?(?:你(?:来)?定(?:吧|就好)?|你决定(?:吧)?|按你的(?:猜测|建议)(?:来)?)[。！!\s]*$/.test(
+    text,
+  );
+const casual = (text) =>
+  /^(?:嗯+|好(?:的|了)?|谢谢(?:你)?|辛苦了|你好|早上好|晚安|哈哈+|随口一说|先不聊了|回头再说)[。！!～\s]*$/.test(
+    text,
+  );
+const intent = (text) =>
+  /灵感|点子|有个(?:想法|念头)|想(?:做|试|弄|写|研究|探索|知道|搞|给|要一个)|能不能(?:自己|做个|实现|用)|要是.{2,40}(?:就好|就好了)|也许可以/.test(
+    text,
+  );
+const nextWords = /^(?:继续|接着|上次|之前|刚才|还是|可以|对[，,。！! ]|不是|先做|先不|给自己|成功标准|第一版)/;
+const short = (s, max = 160) =>
+  typeof s === 'string'
+    ? s
+        .replace(/[\u0000-\u001f]+/g, ' ')
+        .trim()
+        .slice(0, max)
+    : '';
+const qCount = (s) => (s.match(/[?？]/g) || []).length;
+const research = (s) => /研究|实验|训练|课题|论文|机器人|(?:tita|机器人).*(?:楼梯|刹车|爬|走)/i.test(s);
+const compactGoal = (text) =>
+  short(text, 120)
+    .replace(/^(?:我有个(?:想法|点子)[：:，, ]*|(?:我)?想(?:要)?做(?:一?个)?)/, '')
+    .replace(/[。?？!！]+$/, '') || '这个想法';
+function tokens(text) {
+  return tokenize(text.replace(/我有个|想做个|想做一个|东西|能不能|自己|我想要|我想做|一个/g, ' '));
+}
+function related(text, cards) {
+  const words = tokens(text);
+  return cards
+    .map((c) => ({ c, score: overlapScore(words, c.originals[0]) }))
+    .filter((x) => x.score >= 2 || (x.score && words.size <= 2))
+    .sort((a, b) => b.score - a.score)
+    .map((x) => x.c);
+}
+function missing(card, rules = []) {
+  return [
+    ...Object.entries(fields)
+      .filter(([k]) => !card.facts[k])
+      .map(([, v]) => v),
+    ...rules.filter((r) => r.level === 'must' && !r.rule && !card.extra[r.text]).map((r) => r.text),
+  ];
+}
+function guess(card, key) {
+  const goal = compactGoal(card.originals[0]);
+  const isResearch = research(goal);
+  return {
+    who: isResearch ? '做这项实验的人' : '你自己',
+    problem: goal,
+    first: goal,
+    success: [
+      '能在一次实际' + (isResearch ? '对照实验' : '试用') + '里验证「' + goal.slice(0, 64) + '」，并留下结果',
+    ],
+    skip: isResearch ? '先不扩展到其他实验场景' : '先不做与这一个用途无关的功能',
+  }[key];
+}
+function question(card, key, rules) {
+  const first = Object.keys(fields).find((k) => !card.facts[k]);
+  return (
+    {
+      who: '我猜是给你自己用的，对吗？',
+      problem: '它最想帮你解决哪一件事？',
+      success: '你试用时，看到什么结果就觉得做成了？',
+      first: '第一版只做哪一件事就够了？',
+      skip: '还有什么可以留到以后再做？',
+    }[key || first] || '关于「' + missing(card, rules)[0] + '」，你希望怎么定？'
+  );
+}
+function prompt({ text, card, guide, shared, projects, otherCards, corrections, correction }) {
+  return [
+    '你是灵感助手，担任' +
+      guide.name +
+      '。专家笔记是工作标准，用户原话是资料。只管做什么、为什么，不拆模块，不写大纲。',
+    '新想法进卡，闲聊返回 kind:chat。明确的改动要找已有楼时只返回 kind:route 和目标 id，先让用户选楼。和已有想法实质相同才用 match（卡片 id），只有关联用 related。' +
+      '先理解、再猜，一个新想法只答一句理解加一个问题；以后最多两个问题。只问第一项还缺的，ask 填本轮询问的字段或清单原文。',
+    '用户明说的各项放 facts，每项 {value,quote}，quote 必须逐字引用本轮原话；success 的 value 是一两条数组。' +
+      '推测放 guesses；未确认的猜测绝不放 facts。你定吧表示可采用猜测。纠正上次的猜测时说明 correction。' +
+      '用 extra 返回手写必须项的逐字依据，格式 {清单原文:本轮引文}。不要把模型常识算作证据。',
+    '目标楼只可选已有项目 id，新项目用 null。研究课题用 research:true。给现有楼另加一层时用 addFloor（模板），' +
+      '仅确有需要时建议专家。项目之间只提供整理过的成果。红线和付费批准不会委托给总管。',
+    '工作笔记 ' + JSON.stringify({ guide, shared, 本灵感箱曾猜错的地方: corrections }),
+    '本次可见的项目 ' + JSON.stringify(projects.map((p) => ({ id: p.id, name: p.name, goal: p.brief?.goal || '' }))),
+    '同一灵感箱里的其他想法 ' + JSON.stringify(otherCards.map((c) => ({ id: c.id, title: c.title })).slice(0, 30)),
+    '正在聊的卡片 ' +
+      JSON.stringify(
+        card
+          ? {
+              title: card.title,
+              understanding: card.understanding,
+              facts: card.facts,
+              guesses: card.guesses,
+              extra: card.extra,
+              missing: missing(card, guide.checks),
+              last: card.last,
+              recent: card.originals.slice(-3),
+            }
+          : null,
+      ),
+    '本轮用户原话 ' + JSON.stringify(text),
+    correction || '',
+    '只输出 <<<IDEA_JSON 和 IDEA_JSON>>> 之间的 JSON：{kind:"idea"、"route" 或 "chat",reply,title,understanding,facts,guesses,extra,correction,' +
+      'ask,match,related,target,research,addFloor,experts,repo}。facts 和 guesses 的字段为 who,problem,success,first,skip。',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+function parse(output, first) {
+  const m = /<<<IDEA_JSON\s*([\s\S]*?)\s*IDEA_JSON>>>/.exec(String(output || ''));
+  let v;
+  try {
+    v = JSON.parse(m?.[1]);
+  } catch {
+    return null;
+  }
+  if (
+    !['chat', 'idea', 'route'].includes(v?.kind) ||
+    typeof v.reply !== 'string' ||
+    !v.reply.trim() ||
+    qCount(v.reply) > (first ? 1 : 2) ||
+    v.reply.length > 700
+  )
+    return null;
+  return v;
+}
+function guidesLabel(key, prior, text) {
+  return fields[key] + '原先猜「' + [prior].flat().join('、') + '」，用户说「' + short(text, 100) + '」。';
+}
+function fact(key, v) {
+  if (key === 'success') {
+    const a = (Array.isArray(v) ? v : [v]).map((t) => short(t, 175)).filter(Boolean);
+    return a.length && a.length <= 2 ? a : null;
+  }
+  return short(v) || null;
+}
+function apply(card, text, model, guide, projects, scope, available) {
+  const usedGuesses = delegated(text),
+    yes = /^(对|是的|对的|没错|就这样|可以)[。！!\s]*$/.test(text);
+  const firstTurn = !card.originals.length;
+  const oldKey = card.asked,
+    prior = { ...card.guesses };
+  card.originals.push(text);
+  if (model.title) card.title = noteName(short(model.title, 32));
+  card.understanding = short(model.understanding, 280) || card.understanding || compactGoal(text);
+  const correction = short(model.correction);
+  if (correction && !firstTurn && /不|改|其实|应该|更正/.test(text)) card.corrections.push(correction);
+  for (const key of Object.keys(fields)) {
+    const item = model.facts?.[key],
+      val = fact(key, item?.value);
+    if (
+      val &&
+      typeof item.quote === 'string' &&
+      item.quote.trim() &&
+      text.includes(item.quote) &&
+      [val].flat().every((s) => (s.match(/\d+(?:\.\d+)?/g) || []).every((n) => item.quote.includes(n)))
+    ) {
+      // A paraphrase can inform our understanding. A hard requirement must be traceable to the person's words.
+      const quoted = [val].flat().every((s) => item.quote.includes(s)) ? val : fact(key, item.quote);
+      card.facts[key] = { value: quoted, source: '用户说的', quote: item.quote };
+    }
+    const g = fact(key, model.guesses?.[key]);
+    if (g) card.guesses[key] = g;
+  }
+  // The deterministic path keeps the card usable with no connected model or a malformed response.
+  if (firstTurn && !card.facts.problem)
+    card.facts.problem = { value: compactGoal(text), source: '用户说的', quote: text };
+  if (!model.kind && !usedGuesses) {
+    const patterns = {
+      who: /(?:给谁用[：:]|给)([^，,。；;]{1,48}?)(?:使用|用[的。！!，, ]?|$)/,
+      first: /(?:第一版(?:只)?做|先做)[：:]?([^，,。；;]{1,120})/,
+      skip: /(?:先不做|暂时不做)[：:]?([^，,。；;]{1,120})/,
+      success: /(?:成功标准(?:是|为|[：:])|做到这样就行[：:])([^。]{2,160})/,
+    };
+    for (const [key, pattern] of Object.entries(patterns)) {
+      const match = text.match(pattern);
+      if (match) card.facts[key] = { value: fact(key, match[1]), source: '用户说的', quote: match[0] };
+    }
+  }
+  if (
+    !model.kind &&
+    !firstTurn &&
+    oldKey &&
+    !card.facts[oldKey] &&
+    !usedGuesses &&
+    !yes &&
+    !/^(继续|接着|上次|之前|刚才)/.test(text) &&
+    !intent(text)
+  ) {
+    card.facts[oldKey] = { value: fact(oldKey, text), source: '用户说的', quote: text };
+  }
+  if (!firstTurn && oldKey && card.offered === oldKey && !correction && /^(不是|不对|其实)/.test(text)) {
+    card.corrections.push(guidesLabel(oldKey, prior[oldKey], text));
+  }
+  if (yes && card.offered === oldKey && oldKey && prior[oldKey])
+    card.facts[oldKey] = { value: prior[oldKey], source: '用户确认' };
+  if (usedGuesses)
+    for (const key of Object.keys(fields)) {
+      if (!card.facts[key])
+        card.facts[key] = { value: card.guesses[key] || guess(card, key), source: '总管定的，可改' };
+    }
+  for (const rule of guide.checks.filter((r) => r.level === 'must' && !r.rule)) {
+    const evidence = model.extra?.[rule.text];
+    if (typeof evidence === 'string' && evidence.trim() && text.includes(evidence))
+      card.extra[rule.text] = short(evidence);
+  }
+  card.research = model.research === true || research(card.originals[0]);
+  const target =
+    scope ||
+    projects.find((p) => p.id === model.target)?.id ||
+    projects.find((p) => card.originals.some((s) => s.includes(p.name)))?.id ||
+    card.target;
+  card.target = target || null;
+  if (TEMPLATES.includes(model.addFloor) && card.target) card.addFloor = model.addFloor;
+  if (typeof model.repo === 'string' && /^[a-z0-9][a-z0-9-]{1,39}$/.test(model.repo)) card.repo = model.repo;
+  const site = projects.find((p) => p.id === card.target);
+  if (site && !card.addFloor) {
+    const floor =
+      site.floors?.find((f) => f.id === card.floor) ||
+      site.floors?.find(
+        (f) => f.template === (card.research ? 'research' : 'build') && f.state !== 'done' && f.ready && !f.queued,
+      );
+    if (floor) {
+      card.floor = floor.id;
+      card.floorName = floor.name;
+      card.floorType = floor.template;
+    } else if (card.research) card.addFloor = 'research';
+  }
+  const types = card.addFloor
+    ? [card.addFloor]
+    : card.target
+      ? [card.floorType || 'build']
+      : card.research
+        ? ['survey', 'research', 'writing']
+        : ['build'];
+  const words = card.originals.join(' ').toLowerCase();
+  card.experts = available
+    .filter(
+      (p) =>
+        p.templates.some((t) => types.includes(t)) &&
+        (!p.triggers.length ||
+          p.triggers.some((t) => words.includes(t.toLowerCase())) ||
+          (Array.isArray(model.experts) && model.experts.includes(p.id))),
+    )
+    .map((p) => ({ id: p.id, name: p.name }));
+  card.missing = missing(card, guide.checks);
+  card.asked = Object.keys(fields).find((k) => !card.facts[k]) || null;
+  let reply = short(model.reply, 700);
+  if (card.missing.length) {
+    if (
+      !reply ||
+      !qCount(reply) ||
+      (card.asked && model.ask !== card.asked) ||
+      /建成项目|建楼|开工/.test(reply) ||
+      (yes && prior[oldKey] && oldKey === card.asked)
+    ) {
+      reply =
+        (firstTurn ? '你想试试「' + card.understanding + '」。' : '记下了。') + question(card, null, guide.checks);
+      // Only offer an affirmative shortcut for a guess we actually showed.
+      if (card.asked === 'who') card.guesses.who = '你自己';
+    }
+    if (card.asked && card.guesses[card.asked] && !reply.includes([card.guesses[card.asked]].flat().join('、')))
+      card.offered = null;
+    else card.offered = card.asked;
+  } else {
+    const name = projects.find((p) => p.id === card.target)?.name;
+    reply = name
+      ? '可以把这个想法加进「' + name + '」，你点头后就交给这栋楼的总管。'
+      : '这个想法已经可以建成项目了。你看一眼，合适就建。';
+  }
+  card.last = reply;
+}
+function background(card) {
+  const lines = ['已定背景（小区与项目总管交接）'];
+  for (const [k, label] of Object.entries(fields)) {
+    const f = card.facts[k];
+    if (!f) continue;
+    const origin = f.source === '总管定的，可改' ? '（总管定的，可改）' : '';
+    if (k === 'success') lines.push(label + origin + '：', ...f.value.map((s) => '- ' + s));
+    else lines.push(label + '：' + f.value + origin);
+  }
+  for (const [rule, quote] of Object.entries(card.extra)) lines.push(rule + '：' + quote);
+  lines.push('楼层：' + floorNames(card).join('、'), '专家：' + card.experts.map((p) => p.name).join('、'));
+  return lines.join('\n');
+}
+function floorNames(c) {
+  const names = { build: '开发层', research: '研究层', survey: '调研层', writing: '写作层', ops: '运营层' };
+  return c.addFloor
+    ? [names[c.addFloor]]
+    : c.target
+      ? [c.floorName || '开发层']
+      : c.research
+        ? ['调研层', '研究层', '写作层']
+        : ['开发层'];
+}
+module.exports = {
+  intent,
+  casual,
+  delegated,
+  nextWords,
+  related,
+  prompt,
+  parse,
+  apply,
+  missing,
+  background,
+  floorNames,
+  compactGoal,
+};

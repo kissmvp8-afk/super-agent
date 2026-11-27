@@ -116,7 +116,7 @@ class FloorStore {
       if (!item || typeof item !== 'object') throw new FloorError('楼层写得不对');
       const t = template(item.template);
       return { id: newId(), name: clean(item.name || TEMPLATES[t].floor, LIMITS.name, '楼层名称'), template: t,
-        goal: clean(item.goal || '', LIMITS.goal, '这一层的目标', { allowEmpty: true }), state: 'shell', requests: [], handoff: '',
+        goal: clean(item.goal || '', LIMITS.goal, '这一层的目标', { allowEmpty: true }), ...(item.idea ? {idea:item.idea} : {}), state: 'shell', requests: [], handoff: '',
         createdAt: Date.now() };
     });
     const at = before ? p.floors.findIndex(f => f.id === before && f.state === 'shell') : p.floors.length;

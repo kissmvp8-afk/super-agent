@@ -313,6 +313,7 @@ class ProjectStore {
       text,
       at: this.now(),
       ...(entry.kind ? { kind: clean(entry.kind, 32) } : {}),
+      ...(entry.ideaRef ? {ideaRef:entry.ideaRef} : {}),
       ...(entry.requestId ? { requestId: clean(entry.requestId, 80) } : {}),
       ...(entry.route ? { route: entry.route } : {}),
       ...(Array.isArray(entry.suggestions) && entry.suggestions.length ? { suggestions: entry.suggestions } : {}),
