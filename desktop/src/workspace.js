@@ -14,13 +14,13 @@
 // is ever followed), checks every target path, refuses when the user changed one of those files since the copy, and backs up every
 // file it replaces or deletes.
 
+const { assetPath, largeProjectFile } = require('./project-assets');
 const { execFile } = require('node:child_process');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const { assetPath } = require('./project-inventory');
 const { globMatch } = require('./context-rules');
 const { isSensitivePath } = require('./risk-classifier');
 
@@ -111,7 +111,7 @@ class Workspace {
         if (entry.isDirectory()) {
           if (!SKIP_DIRS.has(entry.name)) { fs.mkdirSync(path.join(this.files, ...parts), { recursive: true }); walk(parts); }
         } else if (entry.isFile() && !SKIP_FILES.has(entry.name)) {
-          if (isSensitivePath(parts.join('/')) || assetPath(parts.join('/')) || fs.statSync(path.join(project,...parts)).size > 8*1024*1024) continue;
+          if (isSensitivePath(parts.join('/')) || assetPath(parts.join('/')) || largeProjectFile(fs.statSync(path.join(project,...parts)).size)) continue;
           const data = fs.readFileSync(path.join(project, ...parts));
           count += 1;
           bytes += data.length;

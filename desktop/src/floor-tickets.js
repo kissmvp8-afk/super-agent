@@ -1,4 +1,5 @@
 'use strict';
+const { safeInventoryPath } = require('./project-assets');
 const { randomUUID } = require('node:crypto');
 const { words } = require('./research-rooms');
 const { conflict } = require('./research-offices');
@@ -102,7 +103,7 @@ class FloorTickets {
       const safeText =
         typeof v === 'string' &&
         v.length <= 240 &&
-        (words(v) === v || (k === 'checkpoint' && require('./project-inventory').safeRel(v)));
+        (words(v) === v || (k === 'checkpoint' && safeInventoryPath(v)));
       if (!(safeText || Number.isFinite(v))) throw Error('请核对递单里的实验范围');
       scope[k] = v;
     }

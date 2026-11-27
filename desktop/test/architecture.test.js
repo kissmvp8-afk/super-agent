@@ -6,6 +6,7 @@ const path = require('node:path');
 const test = require('node:test');
 const { scrubText, scrub, leftovers } = require('../src/redaction');
 const { writeStateJson } = require('../src/state-json');
+const { assetPath, largeProjectFile, safeInventoryPath } = require('../src/project-assets');
 
 test('desktop main-process modules have no cycles through literal local require calls, including lazy calls', () => {
   const root = path.resolve(__dirname, '../src');
@@ -82,4 +83,18 @@ test('application ledgers use the shared writer for private JSON snapshots', () 
       assert.doesNotMatch(line, /writeFileSync\(.*JSON\.stringify\(.*mode:\s*0o600/, file + ':' + (i + 1));
     }
   }
+});
+
+test('reference assets and ordinary project files have independent path and size decisions', () => {
+  const inventory = require('../src/project-inventory');
+  assert.equal(inventory.assetPath, assetPath);
+  assert.equal(inventory.safeRel, safeInventoryPath);
+  assert.ok(safeInventoryPath('checkpoints/模型.pt'));
+  assert.ok(assetPath('checkpoints/模型.pt'));
+  assert.ok(assetPath('datasets/r1/index.json'));
+  assert.ok(!assetPath('training/actor.py'));
+  assert.ok(!safeInventoryPath('.super-agent/state.json'));
+  const limit = 8 * 1024 * 1024;
+  assert.equal(largeProjectFile(limit), false);
+  assert.equal(largeProjectFile(limit + 1), true);
 });

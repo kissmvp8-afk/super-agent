@@ -1,4 +1,5 @@
 'use strict';
+const { assetPath, safeInventoryPath } = require('./project-assets');
 const { writeStateJson } = require('./state-json');
 // A research floor (docs/desktop-floors-research.md "研究层"): one experiment roadmap (a goal, a few numeric thresholds, a training
 // machine) and the rounds of experiments under it. The steps come from templates/research.json; this file is the engine that walks
@@ -357,7 +358,7 @@ class Research {
       for(const [key,ext] of [['checkpoint',/\.(pt|pth|ckpt|safetensors|onnx)$/i],['config',/\.(ya?ml|toml|json)$/i]]) {
         const p=String(patch.remoteResume[key]||'').trim().replace(/\\/g,'/');
         if(!p)continue;
-        if(!require('./project-inventory').safeRel(p.replace(/^(?:[A-Za-z]:)?\//,'')) || !ext.test(p))throw new ResearchError('请核对训练机上的权重或配置路径');
+        if(!safeInventoryPath(p.replace(/^(?:[A-Za-z]:)?\//,'')) || !ext.test(p))throw new ResearchError('请核对训练机上的权重或配置路径');
         refs[key]=p;
       }
       state.resume.remote=refs;
@@ -389,7 +390,7 @@ class Research {
       for (const [key, suffix] of [['checkpoint', /\.(pt|pth|ckpt|safetensors|onnx)$/i], ['config', /\.(ya?ml|toml|json)$/i]]) {
         if (overrides[key] !== undefined) {
           const rel = overrides[key];
-          if (!require('./project-inventory').safeRel(rel) || !suffix.test(rel)) throw new ResearchError('请核对最好一轮留在训练机上的相对文件位置');
+          if (!safeInventoryPath(rel) || !suffix.test(rel)) throw new ResearchError('请核对最好一轮留在训练机上的相对文件位置');
           base[key] = rel;
         }
         const ref = base.remote?.machine === machineId && base.remote[key] || base[key];
@@ -694,7 +695,7 @@ class Research {
     if(this.manager?.orders){
       const head=await ws.head(),snapshot=await ws.snapshot(head);
       try {
-        const names=(await ws.git(['ls-tree','-r','--name-only',head])).split('\n').filter(p=>require('./project-inventory').safeRel(p)).slice(0,250);
+        const names=(await ws.git(['ls-tree','-r','--name-only',head])).split('\n').filter(p=>safeInventoryPath(p)).slice(0,250);
         const order=await this.manager.orders.prepare(state,[state.request,r.n,r.returns,r.critiques,r.fixes].join('-'),'algorithm',
           JSON.stringify({plan:r.plan,files:names,train:state.roadmap.train,eval:state.roadmap.eval,problems:r.problems}),{filesNeeded:true,signal});
         report=await this.manager.orders.run(state,order,async(job,instructions)=>{
@@ -769,7 +770,7 @@ class Research {
         const from = state.lastSent || ws.base().commit;
         const changed = await ws.changesBetween(from, r.change.commit);
         const files = [];
-        for (const f of changed.files.filter(x => x.status !== 'D' && x.path !== METRICS_FILE && !require('./project-inventory').assetPath(x.path))) files.push({ path: f.path, data: await ws.blob(r.change.commit, f.path) });
+        for (const f of changed.files.filter(x => x.status !== 'D' && x.path !== METRICS_FILE && !assetPath(x.path))) files.push({ path: f.path, data: await ws.blob(r.change.commit, f.path) });
         const currentQuote = () => rentalQuote(state, this.machineStore.get(state.machine), this.budget);
         if (machine.paid && (!r.approvedRun || currentQuote()?.version !== r.approvedRun)) { r.approvedRun = null; return; }
         const token = (String(state.request).toLowerCase().replace(/[^a-z0-9]/g, '').slice(-16) || 'floor') + '-' + r.n + '-' + crypto.randomBytes(3).toString('hex');

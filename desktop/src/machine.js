@@ -1,4 +1,5 @@
 'use strict';
+const { assetPath, safeInventoryPath } = require('./project-assets');
 const { writeStateJson } = require('./state-json');
 // 训练机 (docs/desktop-floors-research.md "训练机"): where a research floor's training runs. Two kinds:
 //   local  this computer: the commands run in a folder here (empty folder = the floor's own work copy);
@@ -147,7 +148,7 @@ function readMetrics(text) {
   const seed = Number.isFinite(raw.seed) ? raw.seed : null;   // kept for the round's record, when the script says it
   const assets = {};
   for (const [key, suffix] of [['checkpoint', /\.(pt|pth|ckpt|safetensors|onnx)$/i], ['config', /\.(ya?ml|toml|json)$/i]]) {
-    if (typeof raw[key] === 'string' && require('./project-inventory').safeRel(raw[key]) && suffix.test(raw[key])) assets[key] = raw[key];
+    if (typeof raw[key] === 'string' && safeInventoryPath(raw[key]) && suffix.test(raw[key])) assets[key] = raw[key];
   }
   const precision = Object.fromEntries(Object.keys(metrics).filter(k => Number.isFinite(raw.precision?.[k]) && raw.precision[k] > 0).map(k => [k,raw.precision[k]]));
   return { metrics, curves, seed, ...assets, ...(Object.keys(precision).length ? {precision} : {}), ...(['D','S'].includes(raw.mode) ? {mode:raw.mode} : {}), ...(Array.isArray(raw.trials) ? {trials:raw.trials.slice(0,160)} : {}) };
@@ -449,15 +450,14 @@ class Machines {
   }
 
   async reference(machine, original, rel, signal) {
-    const {safeRel}=require('./project-inventory');
     if(typeof rel!=='string')throw new MachineError('请确认权重和配置的位置');
     const remote=rel.replace(/\\/g,'/');
-    if(!safeRel(machine.kind==='local'?rel:remote.replace(/^(?:[A-Za-z]:)?\//,'')))throw new MachineError('请确认权重和配置的位置');
+    if(!safeInventoryPath(machine.kind==='local'?rel:remote.replace(/^(?:[A-Za-z]:)?\//,'')))throw new MachineError('请确认权重和配置的位置');
     if(machine.kind==='local') {
       const root=fs.realpathSync(original), file=path.join(root,...rel.split('/'));
       const actual=await fs.promises.realpath(file).catch(()=>null);
       if(actual!==file || !(await fs.promises.stat(file)).isFile()) throw new MachineError('在原位置找不到文件：'+rel);
-      if(require('./project-inventory').assetPath(rel) && fs.statSync(file).size<1024 && fs.readFileSync(file,'utf8').startsWith('version https://git-lfs.github.com/spec/')) throw new MachineError('原位置只有 Git LFS 指针，请选择已有实际权重的文件夹');
+      if(assetPath(rel) && fs.statSync(file).size<1024 && fs.readFileSync(file,'utf8').startsWith('version https://git-lfs.github.com/spec/')) throw new MachineError('原位置只有 Git LFS 指针，请选择已有实际权重的文件夹');
       if(/[\x00-\x1f]/.test(file) || /[\x24\x60%!"^&|<>();{}]/.test(file)) throw new MachineError('本机命令不能安全引用此位置');
       return process.platform==='win32'?'"'+file+'"':"'"+file.replace(/'/g,"'\\''")+"'";
     }
@@ -612,7 +612,7 @@ class Machines {
     const files=[];let bytes=0;
     for(const row of tree.split('\0').filter(Boolean)) {
       const at=row.indexOf('\t'),p=row.slice(at+1);
-      if(!/^100(?:644|755) blob /.test(row) || require('./project-inventory').assetPath(p) || !require('./project-inventory').safeRel(p))continue;
+      if(!/^100(?:644|755) blob /.test(row) || assetPath(p) || !safeInventoryPath(p))continue;
       const data=await ws.blob(commit,p);files.push({path:p,data,mode:row.startsWith('100755')?0o755:0o644});bytes+=data.length;
       if(bytes>=8*1024*1024 || files.length>=48){await this.send(dest,files.splice(0),{workCopy:ws.files,signal});bytes=0;}
     }
