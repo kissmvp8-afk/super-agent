@@ -124,6 +124,12 @@ class MonthlyBudget {
   async runAI(id, prompt, options, { name, timeout, run, usage }) {
     const mode = options.mode || 'plan';
     let charge = null;
+    const checkCancelled = () => {
+      if (!options.signal?.aborted) return;
+      if (charge) this.finish(charge, 0);
+      throw Object.assign(new Error('已取消'), { aborted: true });
+    };
+    checkCancelled();
     if (billingOf(id) === 'metered') {
       // Within the month's limit (or with none set) a metered AI works as before; only a call that could pass the limit waits for the user.
       const rate = rateOf(id, options.model), terms = this.terms(maximum(rate, timeout));
@@ -132,8 +138,11 @@ class MonthlyBudget {
       if (!terms.exceeds) charge = this.begin(rate, timeout, terms.key, project);
       else {
         const label = [options.purpose, name, options.model, '最长 ' + Number((timeout / MINUTE).toFixed(1)) + ' 分钟'].filter(Boolean).join(' · ');
-        charge = await this.ask(label, rate, timeout, options.approvalSignal || options.signal, project);
+        const waiting = options.approvalSignal && options.signal
+          ? AbortSignal.any([options.approvalSignal, options.signal]) : options.approvalSignal || options.signal;
+        charge = await this.ask(label, rate, timeout, waiting, project);
       }
+      checkCancelled();
     }
     const started = this.now();
     let ok = false;

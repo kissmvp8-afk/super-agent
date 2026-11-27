@@ -94,6 +94,36 @@ test('approvals never survive cancellation and changing the limit never approves
   assert.equal(open().view().limit, null);
 });
 
+test('cancellation before an AI starts releases its approval, reservation and usage entry', async t => {
+  const f = fixture(t), b = f.open();
+  const starts = [];
+  const deps = { name: '测试', timeout: 60000, usage: f.usage, run: async id => starts.push(id) };
+  const stopped = new AbortController();
+  stopped.abort();
+  for (const id of ['claude', 'deepseek']) {
+    await assert.rejects(b.runAI(id, '取消', { signal: stopped.signal }, deps), error => error.aborted === true);
+  }
+  assert.deepEqual(b.data.charges, []);
+  b.setLimit(0);
+  for (const alreadyApproved of [false, true]) {
+    const controller = new AbortController();
+    const options = { signal: controller.signal, approvalSignal: new AbortController().signal };
+    const outcome = b.runAI('deepseek', '取消', options, deps).then(() => 'ran', error => error.aborted);
+    const [pending] = b.view().pending;
+    if (alreadyApproved) b.answer(pending.id, true, pending.version);
+    controller.abort();
+    const remaining = b.view().pending;
+    if (remaining.length) b.answer(pending.id, false);
+    f.advance(60000);
+    assert.deepEqual(remaining, []);
+    assert.equal(await outcome, true);
+  }
+  assert.deepEqual(starts, []);
+  assert.deepEqual(f.usage.runs, []);
+  assert.equal(b.view().reserved, 0);
+  assert.equal(b.view().spent, 0);
+});
+
 test('an unreadable ledger blocks spending, preserves the original file and lets subscriptions continue', async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-unreadable-budget-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));

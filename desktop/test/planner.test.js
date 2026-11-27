@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { getEventListeners } = require('node:events');
 const { test } = require('node:test');
 
 const planner = require('../src/planner');
@@ -132,6 +133,35 @@ test('a failing, missing, slow or cancelled program ends with a plain message an
     const left = fs.readdirSync(os.tmpdir()).filter(n => n.startsWith('super-agent-plan-'));
     assert.deepEqual(left, []);
   } finally { box.cleanup(); }
+});
+
+test('cancelled work never starts a program or replaces an existing task file', { skip: !unix }, async t => {
+  const box = sandbox();
+  t.after(box.cleanup);
+  const env = { ...box.env, PATH: box.bin + path.delimiter + box.env.PATH };
+  const file = path.join(box.dir, planner.TASK_FILE);
+  fs.writeFileSync(file, '已有工作');
+  for (const cancelBefore of [true, false]) {
+    const controller = new AbortController();
+    if (cancelBefore) controller.abort();
+    let staged = 0;
+    await assert.rejects(planner.run('codex', '继续', {
+      mode: 'write', cwd: box.dir, env, signal: controller.signal,
+      stageRefs: () => { staged++; controller.abort(); },
+    }), error => error.aborted === true && error.message === '已取消');
+    assert.equal(staged, cancelBefore ? 0 : 1);
+    assert.equal(fs.readFileSync(file, 'utf8'), '已有工作');
+    assert.equal(fs.existsSync(box.log), false);
+  }
+});
+
+test('a timed-out AI releases its abort listener before the caller tries another model', { skip: !unix }, async t => {
+  const box = sandbox();
+  t.after(box.cleanup);
+  const env = { ...box.env, PATH: box.bin + path.delimiter + box.env.PATH, FAKE_SLEEP: '30' };
+  const { signal } = new AbortController();
+  await assert.rejects(planner.run('claude', '继续', { env, signal, timeout: 70 }), /太久没有完成/);
+  assert.equal(getEventListeners(signal, 'abort').length, 0);
 });
 
 test('instruction arguments contain no spaces, so cmd.exe on Windows cannot split them', () => {

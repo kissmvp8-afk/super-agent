@@ -23,6 +23,10 @@ const { CLAUDE_EFFORT } = require('./model-info');
 
 class PlannerError extends Error {}
 
+function stoppedError(message, aborted = false) {
+  return Object.assign(new PlannerError(message), { aborted });
+}
+
 const PROMPT_FILE = 'request.md';
 const TASK_FILE = '.super-agent-task.md';   // write and review: a hidden name that cannot clash with a project's own request.md
 const READ_FILE = '请阅读当前文件夹中的request.md，严格按照其中的要求作答，只输出要求的内容。';
@@ -139,19 +143,27 @@ async function run(id, prompt, { mode = 'plan', cwd = null, model = null, secret
   if (typeof prompt !== 'string' || !prompt) throw new PlannerError('没有要发给 AI 的内容');
   const isolated = mode === 'plan' || mode === 'text';
   if (!isolated && (typeof cwd !== 'string' || !path.isAbsolute(cwd) || !fs.existsSync(cwd) || !fs.statSync(cwd).isDirectory())) throw new PlannerError('工作文件夹不对');
+  const checkCancelled = () => { if (signal?.aborted) throw stoppedError('已取消', true); };
+  checkCancelled();
   const where = await resolveProgram(providers.commandOf(id), { platform, env });
+  checkCancelled();
   if (!where) throw new PlannerError('没有找到 ' + providers.provider(id).name + ' 的程序，请先在“AI 助手”里安装');
   const childEnv = { ...providers.childEnv(id, secret, env), PATH: where.path || env.PATH || '' };
   const dir = isolated ? fs.mkdtempSync(path.join(os.tmpdir(), 'super-agent-plan-')) : cwd;
   const file = path.join(dir, mode === 'plan' ? PROMPT_FILE : TASK_FILE);
   const limit = timeoutFor(mode, timeout);
+  let stagingPrompt = false;
   try {
     let finalPrompt = prompt;
     if (typeof stageRefs === 'function') {
       const add = stageRefs(dir);
+      checkCancelled();
       if (typeof add === 'string' && add) finalPrompt += add;
     }
-    if (mode !== 'text') fs.writeFileSync(file, finalPrompt, { mode: 0o600 });
+    if (mode !== 'text') {
+      stagingPrompt = true;
+      fs.writeFileSync(file, finalPrompt, { mode: 0o600 });
+    }
     if (mode === 'text' && id === 'kimi') {
       fs.writeFileSync(path.join(dir,'agent.yaml'), 'version: 1\nagent:\n  name: cleaner\n  system_prompt_path: ./system.md\n  tools: []\n  subagents: {}\n');
       fs.writeFileSync(path.join(dir,'system.md'), '只整理输入的文字，按要求返回结果。');
@@ -163,39 +175,40 @@ async function run(id, prompt, { mode = 'plan', cwd = null, model = null, secret
       });
       let output = '';
       let errors = '';     // the end of what it said on stderr: why it failed, when it says so
-      let tooLong = false;
       let finished = false;
       const timer = setTimeout(() => stop('AI 太久没有完成（超过 ' + Math.round(limit / 60000) + ' 分钟），已停止'), limit);
       const abort = () => stop('已取消', true);
-      if (signal) {
-        if (signal.aborted) { abort(); return; }
-        signal.addEventListener('abort', abort, { once: true });
-      }
-      function stop(message, aborted = false) {
-        if (finished) return;
+      signal?.addEventListener('abort', abort, { once: true });
+      function finish() {
+        if (finished) return false;
         finished = true;
         clearTimeout(timer);
-        killTree(child, platform);
-        const error = new PlannerError(message);
-        error.aborted = aborted;
-        reject(error);
+        signal?.removeEventListener('abort', abort);
+        return true;
+      }
+      function stop(message, aborted = false) {
+        if (!finish()) return;
+        if (child.pid) killTree(child, platform);
+        reject(stoppedError(message, aborted));
       }
       child.stdout.setEncoding('utf8');
       child.stderr.setEncoding('utf8');
       child.stdout.on('data', chunk => {
+        if (finished) return;
         output += chunk;
-        if (output.length > MAX_OUTPUT && !tooLong) { tooLong = true; stop('AI 返回的内容太长了'); }
+        if (output.length > MAX_OUTPUT) { stop('AI 返回的内容太长了'); return; }
         onProgress(chunk);
       });
-      child.stderr.on('data', chunk => { errors = (errors + chunk).slice(-4000); onProgress(chunk); });
+      child.stderr.on('data', chunk => {
+        if (finished) return;
+        errors = (errors + chunk).slice(-4000);
+        onProgress(chunk);
+      });
       child.stdin.on('error', () => {});   // a program that does not read its input must not crash the app
       if(onExecuted) child.once('spawn',onExecuted);
       child.on('error', () => stop('没能启动 ' + providers.provider(id).name + ' 的程序'));
       child.on('close', code => {
-        if (finished) return;
-        finished = true;
-        clearTimeout(timer);
-        if (signal) signal.removeEventListener('abort', abort);
+        if (!finish()) return;
         if (code !== 0) {
           reject(new PlannerError(failureWords(providers.provider(id).name, output.slice(-600) + '\n' + errors)));
           return;
@@ -207,7 +220,7 @@ async function run(id, prompt, { mode = 'plan', cwd = null, model = null, secret
     });
   } finally {
     if (isolated) fs.rmSync(dir, { recursive: true, force: true });
-    else fs.rmSync(file, { force: true });
+    else if (stagingPrompt) fs.rmSync(file, { force: true });
   }
 }
 
