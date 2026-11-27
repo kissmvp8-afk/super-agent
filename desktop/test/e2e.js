@@ -5,6 +5,7 @@
 //   xvfb-run -a node test/e2e.js
 
 const assert = require('node:assert/strict');
+const { panelFixture } = require('./panel-fixture');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -108,6 +109,7 @@ function fakeCli(bin, name, version, log, work) {
   //          desensitizing a module before it is shared.
   const headless = name === 'claude'
     ? `case " $* " in *" -p "*) ${argv}; input=$(cat); { echo "claude cwd:$(pwd)"; printf '%s\n' "$input"; } >> '${log}'
+  ${panelFixture('ledger')}
   while [ -f '${work}/hold-planner' ]; do sleep 0.05; done
   case " $* " in
     *" acceptEdits "*) n=$(printf '%s\n' "$input" | sed -n 's/^这次只做模块 \\([0-9]*\\)：.*/\\1/p')
@@ -129,6 +131,7 @@ function fakeCli(bin, name, version, log, work) {
   esac
   exit 0 ;; esac`
     : `if [ "$1" = "exec" ]; then ${argv}; input=$(cat); { echo "codex cwd:$(pwd) files:$(ls | tr '\n' ',')"; printf '%s\n' "$input"; } >> '${log}'
+  ${panelFixture('ledger')}
   case " $* " in *" workspace-write "*)   # an extra job that changes the module (the tester adds its tests)
     d=$(printf '%s\n' "$input" | sed -n 's/^这个模块的文件夹：\\(modules\\/[a-z0-9-]*\\)\\/$/\\1/p'); mkdir -p "$d"; echo "测试" >> "$d/index.txt"
     printf '<<<RESULT_JSON\n{"summary": "补好了测试", "how_to_try": "运行测试", "parts": []}\nRESULT_JSON>>>\n'; exit 0 ;; esac
@@ -1163,6 +1166,7 @@ read answer
       'shareLesson', 'sharePrepare', 'shareRolePrepare', 'shareRoleUpload', 'shareUpload', 'startUpdates', 'state', 'status', 'stopAllWork', 'stopLaunch',
       'stopWork', 'submitFeedback', 'submitRequest', 'switchProject', 'syncNotes', 'takeover', 'tryFinished', 'tweak', 'viewCode', 'widenRule',
       'workState', 'ideaCard', 'researchTopic', 'setProfessional', 'reportDiff', 'expertOffice', 'cleaning', 'onCleaningChanged', 'openPatrolDisk',
+      'districtName', 'setDistrictName', 'onDistrictName', 'routeChoice', 'researchPivot', 'reviewChoice',
     ].sort());
     // Module 1 was sent back once for 保存以后没有任何提示 and then passed: a one-off problem is not learned as a project gotcha
     // (only one that came back in two rounds is).
@@ -1206,12 +1210,32 @@ read answer
     const beforeStatus = fs.readFileSync(plannerLog, 'utf8');
     const statusReply = await page.evaluate(() => window.superAgent.sendCoordinator('请问目前项目的进度怎么样？'));
     assert.equal(statusReply.reply.kind, 'answer');
-    // A plain new request is written down at once: no model call, and exactly once.
-    const statusFeature = '给订单页加一个状态筛选';
+    // An explicitly unrelated new request needs no classification call.
+    const statusFeature = '另外采集附近气温';
     const featureReply = await page.evaluate(text => window.superAgent.sendCoordinator(text), statusFeature);
     assert.ok(featureReply.created, 'a plain new request is written down');
     assert.equal(fs.readFileSync(plannerLog, 'utf8'), beforeStatus, 'neither the status question nor the new request calls a model');
     assert.equal((await page.evaluate(() => window.superAgent.listRequests())).filter(r => r.text === statusFeature).length, 1);
+    // The offline model has no route verdict. The same message id powers both clients' buttons.
+    const ask = await page.evaluate(() => window.superAgent.sendCoordinator('附近温度也用颜色区分'));
+    assert.equal(ask.reply.kind, 'route-ask');
+    const target = ask.reply.routeAsk;
+    assert.equal(target.request, featureReply.created.id);
+    const choose = (message, choice) => page.evaluate(data => window.superAgent.routeChoice(data), { message, choice });
+    assert.deepEqual(await choose(target.message, 'add'), { ok: true, request: target.request });
+    await assert.rejects(choose(target.message, 'new'), /已经选过了/);
+    assert.match((await page.evaluate(() => window.superAgent.listRequests())).find(r => r.id === target.request).text, /附近温度也用颜色区分/);
+    const second = await page.evaluate(() => window.superAgent.sendCoordinator('颜色能分四档显示'));
+    assert.equal(second.reply.kind, 'route-ask');
+    await page.evaluate(() => window.superAgent.sendCoordinator('现在进度怎么样'));
+    await assert.rejects(choose(second.reply.routeAsk.message, 'add'), /已经选过了/);
+    assert.equal((await page.evaluate(() => window.superAgent.projectHub())).messages.find(m => m.id === second.reply.id).routeAnswered, 'skipped');
+    const separate = await page.evaluate(() => window.superAgent.sendCoordinator('导出按周统计'));
+    assert.equal(separate.reply.kind, 'route-ask');
+    const picked = await choose(separate.reply.routeAsk.message, 'new');
+    await assert.rejects(choose(separate.reply.routeAsk.message, 'new'), /已经选过了/);
+    assert.equal((await page.evaluate(() => window.superAgent.listRequests())).find(r => r.id === picked.request).text, '导出按周统计');
+
     await page.locator('#project-hub .hub-tab[data-tab="brief"]').click();
     await page.locator('#project-hub .hub-meter', { hasText: /200 行/ }).waitFor();
     await shot('12-project-coordinator.png');
@@ -1276,7 +1300,7 @@ print(json.dumps([d.execute("SELECT count(*) FROM outline_versions").fetchone()[
   const rows = execFileSync('python3', ['-c', `import sqlite3,sys,json; d=sqlite3.connect(sys.argv[1]);
 print(json.dumps(d.execute("SELECT state,count(*) FROM command_intents GROUP BY state").fetchall()))`,
     path.join(data, 'command-inbox.sqlite')]).toString();
-  assert.deepEqual(JSON.parse(rows), [['pending', 6]]);   // the original two, two coordinator suggestions, the status-filter feature, the seed
+  assert.deepEqual(JSON.parse(rows), [['pending', 7]]);   // two originals, two suggestions, one unrelated request, one confirmed new request and the seed
   const settings = JSON.parse(fs.readFileSync(path.join(userData, 'settings.json'), 'utf8'));
   assert.match(settings.project, /[\\/]Super Agent 项目[\\/]吃药打卡$/);   // the project made from the seed is open
   assert.ok(settings.projects.includes(project));

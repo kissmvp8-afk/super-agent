@@ -123,6 +123,9 @@ class IdeaInbox {
   received(c, scope) {
     return Boolean(scope && c?.scope === null && c.status === 'grown' && c.result?.project === scope);
   }
+  openCount(scope = null) {
+    return Object.values(this.cards).filter(c => c.scope === scope && (c.status === 'open' || c.status === 'planting')).length;
+  }
   list(scope = null) {
     return Object.values(this.cards)
       .filter((c) => c.scope === scope || this.received(c, scope))

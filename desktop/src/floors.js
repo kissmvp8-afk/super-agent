@@ -197,7 +197,7 @@ class FloorStore {
   // Downstairs Escalation (跨层电梯补单): an upper floor asks a finished lower floor for a targeted supplement.
   // Small, free supplements auto-reopen at most MAX_AUTO_REOPENS (2) times; anything paid, large, or beyond the cap
   // parks as a pending approval ticket so the human confirms with one click.
-  requestReopen(folder, targetId, { fromFloorId = null, note, paid = false, large = false } = {}) {
+  requestReopen(folder, targetId, { fromFloorId = null, note, paid = false, large = false, originPivot = null } = {}) {
     const p = this._project(folder);
     const target = this.floor(folder, targetId);
     if (target.state !== 'done' && !target.followups?.length) throw new FloorError('这一层还在进行中，可以直接继续补充');
@@ -209,21 +209,28 @@ class FloorStore {
       if (p.floors.indexOf(from) <= p.floors.indexOf(target)) throw new FloorError('只能由上层向下层派单补充');
       fromFloorName = from.name;
     }
+    const samePivot = t => t?.originPivot?.request === originPivot?.request && t?.originPivot?.id === originPivot?.id;
+    const opened = originPivot && target.followups?.find(samePivot);
+    if (opened) return { reopened: true, duplicate: true, needsApproval: false, floor: target.id, followup: opened };
+    if (originPivot && target.declinedPivots?.some(samePivot)) return { reopened: false, declined: true, floor: target.id };
     const queued = [target.pendingReopen, ...(target.reopenQueue || [])].find(t =>
-      t && t.fromFloorId === fromFloorId && t.note === cleanNote && t.paid === Boolean(paid) && t.large === Boolean(large));
+      t && samePivot(t) && (originPivot || (t.fromFloorId === fromFloorId && t.note === cleanNote &&
+        t.paid === Boolean(paid) && t.large === Boolean(large))));
     if (queued) return { reopened: false, needsApproval: true, duplicate: true, floor: target.id, ticket: queued };
     const reopens = Number(target.reopens) || 0;
     const ticket = {
       id: 're-' + crypto.randomBytes(5).toString('hex'),
       fromFloorId: fromFloorId || null,
       fromFloorName,
+      ...(originPivot ? { originPivot } : {}),
       note: cleanNote,
       at: Date.now(),
     };
-    if (!paid && !large && reopens < MAX_AUTO_REOPENS) {
+    // A human already read and approved this exact pivot question. Paid-machine tickets keep their own approval.
+    if (!paid && (originPivot || (!large && reopens < MAX_AUTO_REOPENS))) {
       target.state = 'active';
       target.reopens = reopens + 1;
-      target.followups = [...(Array.isArray(target.followups) ? target.followups : []), { ...ticket, auto: true }];
+      target.followups = [...(Array.isArray(target.followups) ? target.followups : []), { ...ticket, auto: !originPivot }];
       this.save();
       return { reopened: true, needsApproval: false, floor: target.id, reopens: target.reopens, followup: ticket };
     }
@@ -253,8 +260,9 @@ class FloorStore {
       this.save();
       return { reopened: true, floor: target.id, followup: ticket };
     }
+    if (ticket.originPivot) (target.declinedPivots ??= []).push({ originPivot: ticket.originPivot });
     this.save();
-    return { reopened: false, floor: target.id };
+    return { reopened: false, floor: target.id, ...(ticket.originPivot ? { originPivot: ticket.originPivot } : {}) };
   }
 
   // What the floors below this one handed up, for its planning: plain text, the nearest floor last.

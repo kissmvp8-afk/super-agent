@@ -356,3 +356,62 @@ test('the one input box writes a plain new request down without asking a model',
   assert.equal(c.plainNewRequest('刚才那个按钮再改一下颜色', { openCount: 1 }), false);
   assert.equal(c.plainNewRequest('最多同时跑 2 个模块'), false);
 });
+
+test('request routing uses open titles first, then one bounded call to the selected coordinator', async () => {
+  const open = [{ id: 'invoice', text: '按月导出发票' }, { id: 'map', text: '绘制机场地图' }];
+  let calls = 0, answer;
+  const model = async prompt => {
+    calls++;
+    assert.ok(prompt.length < 3500);
+    if (answer instanceof Error) throw answer;
+    return answer;
+  };
+  const route = (text, items = open) => coordinator.routeRequest(text, items, [], model);
+  assert.deepEqual(await route('一句需求', []), { choice: 'new' });
+  for (const text of ['#invoice 再加日期', '请在「按月导出发票」里加日期']) {
+    assert.deepEqual(await route(text), { choice: 'add', request: 'invoice' });
+  }
+  assert.deepEqual(await route('接着改一下'), { choice: 'add', request: 'map' });
+  assert.deepEqual(await route('另外做个停车计时器'), { choice: 'new' });
+  assert.equal(calls, 0);
+  for (const result of ['new', 'add:invoice', 'unsure', 'add:not-open', new Error('预算已到上限')]) {
+    answer = result;
+    const before = calls;
+    const decision = await route('导出的数据也带上颜色');
+    assert.equal(calls, before + 1);
+    if (result === 'new') assert.equal(decision.choice, 'new');
+    else if (result === 'add:invoice') assert.deepEqual(decision, { choice: 'add', request: 'invoice' });
+    else assert.deepEqual(decision, { choice: 'ask', request: 'invoice', title: '按月导出发票' });
+  }
+  assert.equal(coordinator.routeCandidate('现在进度怎么样', {pureCommand:false}, 2), false);
+  assert.equal(coordinator.routeCandidate('- 一个操作\n- 二个操作', {pureCommand:false}, 2), false);
+});
+
+test('route questions keep the original message across reports and restart; a supplement outlives the chat window', () => {
+  const folder = tmpDir(), file = path.join(folder, 'projects.json');
+  let store = new ProjectStore(file);
+  const user = store.appendMessage(folder, {role:'user', text:'打印时显示课程名称'});
+  const routeAsk = {message:user.id, request:'invoice', title:'导出课程表'};
+  store.appendMessage(folder, {role:'coordinator', kind:'route-ask', text:'补进课程表吗？', routeAsk});
+  for (let i = 0; i < 65; i++) store.appendMessage(folder, {role:'report', text:'第' + i + '个模块好了'});
+  store = new ProjectStore(file);
+  assert.deepEqual(store.routeQuestion(folder, user.id).routeAsk, routeAsk);
+  assert.equal(store.get(folder).messages.find(m => m.id === user.id).text, user.text);
+  store.attachSupplement(folder, 'invoice', user);
+  store.attachSupplement(folder, 'invoice', user);
+  const again = new ProjectStore(file);
+  assert.equal(again.routeQuestion(folder, user.id).routeAnswered, 'add');
+  assert.equal(again.supplementContext(folder, 'invoice').split(user.text).length, 2);
+  assert.equal(again.supplementContext(folder, 'other'), '');
+  assert.equal(again.supplementContext('another project', 'invoice'), '');
+  const next = again.appendMessage(folder, {role:'user', text:'要能筛选'});
+  again.appendMessage(folder, {role:'coordinator', kind:'route-ask', text:'加在哪里？', routeAsk:{...routeAsk,message:next.id}});
+  again.skipRouteQuestions(folder);
+  for (let i = 0; i < 65; i++) again.appendMessage(folder, {role:'report', text:'新进展 ' + i});
+  const compacted = new ProjectStore(file);
+  assert.ok(!compacted.get(folder).messages.some(m => m.routeAsk));
+  assert.equal(compacted.routeQuestion(folder, next.id).routeAnswered, 'skipped');
+  assert.equal(compacted.routeQuestion(folder, user.id).routeAnswered, 'add');
+  assert.equal(compacted.routeQuestion(folder, 'never-asked'), null);
+  assert.equal(compacted.routeQuestion('other project', user.id), null);
+});

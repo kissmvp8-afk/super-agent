@@ -353,6 +353,7 @@ class Experts {
   }
   inspect({ folder, request, template, goal, scope, attempt, evidence, checks = [], professional = false }) {
     const problems = [],
+      mustItems = [],
       advice = [];
     let needsRun = false;
     for (const p of this.match(folder, request, template, goal)) {
@@ -375,6 +376,7 @@ class Experts {
           continue;
         }
         problems.push(why);
+        mustItems.push(p.name + ' · ' + c.text);
         if (['measured', 'baseline', 'seeds', 'reward', 'comparison'].includes(c.rule)) needsRun = true;
         const incident = hash(exercise + '\\0' + id);
         ledger.blocks[incident] ??= { attempt };
@@ -389,7 +391,7 @@ class Experts {
       }
     }
     this.save();
-    return { problems, advice, needsRun };
+    return { problems, advice, needsRun, mustItems };
   }
   learn(id, text) {
     const ledger = this.data.ledger[id];
@@ -400,11 +402,16 @@ class Experts {
       this.save();
     }
   }
-  residents(folder) {
+  residents(folder, requests) {
+    const scopes = requests?.map(request => hash(folder + '\\0' + request));
     const key = hash(folder),
       dismissed = this.data.dismissed[key] || [];
     return this.ids()
-      .filter((id) => !dismissed.includes(id) && Object.values(this.data.ledger[id]?.uses || {}).includes(key))
+      .filter(id => {
+        if (dismissed.includes(id)) return false;
+        const uses = this.data.ledger[id]?.uses || {};
+        return scopes ? scopes.some(scope => uses[scope] === key) : Object.values(uses).includes(key);
+      })
       .map((id) => (this.data.profiles[id] || SEEDS.find((s) => s.id === id)).name);
   }
   list(folder) {

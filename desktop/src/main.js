@@ -12,6 +12,7 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 
 const planner = require('./planner');
+const planningReview = require('./planning-review');
 const expertTastes = require('./expert-tastes');
 const { attachReports, nextDiff } = require('./professional-report');
 const providers = require('./providers');
@@ -46,7 +47,7 @@ const { MonthlyBudget } = require('./budget');
 const modelInfo = require('./model-info');
 const { PermitStore, KINDS: PERMIT_KINDS, LEARNABLE: PERMIT_LEARNABLE } = require('./permits');
 const { buildingBrief, districtBrief, experimentCard, answerExperiment } = require('./neighborhood');
-const { PhoneLink, askAssistant, foundProject, projectId, requestView } = require('./phone');
+const { PhoneLink, PhoneLinkError, askAssistant, foundProject, projectId, requestView } = require('./phone');
 const { Tailnet, LOGIN_PREFIX: TAILSCALE_LOGIN } = require('./tailnet');
 const launch = require('./launch');
 const obsidian = require('./obsidian');
@@ -335,7 +336,7 @@ function ready(id) {
 }
 
 function districtInputs() {
-  return { budget:budget.view(), patrol:patrol?.items || [], patrolAt:patrol?.at || null, cleaner:cleaner?.view() || null,
+  return { districtName:settings.districtName, budget:budget.view(), patrol:patrol?.items || [], patrolAt:patrol?.at || null, cleaner:cleaner?.view() || null,
     planningNow:[...planning.keys()].filter(k => !k.includes('\u0000') || k.includes('\u0000refine:')).map(k => k.split('\u0000')[0]) };
 }
 
@@ -563,7 +564,7 @@ function dispatchWords(outline) {
 const activeOfficeSteps = new Set();
 async function runAI(id, prompt, options = {}) {
   id = providers.canonical(id);
-  const activity = options.activity && { ...options.activity, lastActivity: null };
+  const activity = options.activity && { ...options.activity, provider: id, lastActivity: null };
   const monitored = activity ? { ...options,
     onStart: () => { activity.lastActivity = Date.now(); activeOfficeSteps.add(activity); options.onStart?.(); },
     onProgress: chunk => { activity.lastActivity = Date.now(); options.onProgress?.(chunk); },
@@ -626,7 +627,10 @@ function registerActions() {
   const confirmExternal = async (message, detail) => (await dialog.showMessageBox(window, {
     type: 'question', message, detail, buttons: ['确认', '取消'], defaultId: 1, cancelId: 1, noLink: true,
   })).response === 0;
+  const reviewAvailable = id => (quotaLow(id)?.left ?? 100) > 0;
   building = floorActions.register({
+    reviewAvailable,
+    officesFor: (folder, items) => projectBrief(folder, items.map(item => ({ ...item, pr: prState(item.id) })), false, true).floors,
     inventoryAssets: folder=>github?.link(folder)?.assets || [],
     inventoryGithub: async folder=>{
       if(process.env.SUPER_AGENT_OFFLINE==='1' || !github)return {};
@@ -635,6 +639,7 @@ function registerActions() {
     },
     confirmExternal, openArtifact: async file => { const error = await shell.openPath(file); if (error) throw new Error(error); },
     expertServices: {
+      supplements: (folder, request) => projectStore?.supplementContext(folder, request) || '',
       isProfessional: (folder, floor) => projectStore.professionalMode(folder, floor?.id || 'f-default'),
       projectGoal: folder => projectStore?.standing(folder).goal,
       askTaste: async (expert, choices, project) => {
@@ -964,7 +969,8 @@ function registerActions() {
     const project = projectInfo();
     if (!project) return [];
     const items = await requireBackend().request('request.list', { folder: project.folder, all: true });
-    return items.filter(item => !building?.floors.data.projects[project.folder]?.retired?.includes(item.id)).map(item => ({ ...item, planning: planning.has(item.id), pr: prState(item.id) }));
+    return items.filter(item => !building?.floors.data.projects[project.folder]?.retired?.includes(item.id)).map(item => ({ ...item,
+      text: item.text + projectStore.supplementContext(project.folder, item.id), planning: planning.has(item.id), pr: prState(item.id) }));
   });
 
   const floorFor = (folder, request) => building.floors.floorOf(folder, request)?.id || 'f-default';
@@ -993,10 +999,13 @@ function registerActions() {
 
   // floor: the floor the user typed it on (or null: it goes on the ground floor, or on a research floor when it reads like an
   // experiment); item.place says where it went.
-  async function submitRequest(folder, text, images, floor = null, words = text) {
+  async function submitRequest(folder, text, images, floor = null, words = text, sourceMessage = null) {
     building.checkFloor(folder,floor);
-    const item = await requireBackend().request('request.submit', { folder, text });
-    try { item.place = await building.placed(folder, item, floor, words); } catch (error) {
+    const item = sourceMessage
+      ? (await requireBackend().request('request.submit_suggestions', { folder, message_id: sourceMessage, suggestions: [{ index: 0, text }] }))[0]
+      : await requireBackend().request('request.submit', { folder, text });
+    const placed = sourceMessage && building.floors.floorOf(folder, item.id);
+    try { item.place = placed ? { floor: placed.id, template: placed.template, auto: !floor } : await building.placed(folder, item, floor, words); } catch (error) {
       if (floor) throw error;
       item.place = { floor: null, template: 'build', auto: false };
     }
@@ -1040,7 +1049,7 @@ function registerActions() {
   async function outlineFor(folder, request) {
     const state = await callIn(folder, 'outline.state', { request });
     const pro = modeFor(folder, request);
-    if (state.latest?.outline.professional && !state.approval && !pro) {
+    if (state.latest?.outline.professional && !state.approval && !pro && !state.latest.outline.review?.items.some(planningReview.pending)) {
       const { professional, ...outline } = state.latest.outline;
       await callIn(folder, 'outline.edit', { request, outline, version: state.latest.version, leave_professional: true });
       return { ...(await callIn(folder, 'outline.state', { request })), professionalMode: false };
@@ -1057,8 +1066,36 @@ function registerActions() {
       agents: agentsShown(), attachments: attachments ? attachments.list(request) : [] };
   });
 
-  // A big project, after the user agreed (the outline page's suggestion): one area (前端, 后端...) designed in more detail by the AI that
-  // writes its first module. Several areas run side by side, each under its own key; each result is a new outline version.
+  async function reviewOutline(folder, request, plannerId, output, context, signal, area = null) {
+    const match = output.match(/<<<OUTLINE_JSON\s*([\s\S]*?)\s*OUTLINE_JSON>>>/);
+    let proposal;
+    try { proposal = JSON.parse(match[1]); }
+    catch { throw new Error('AI 返回的大纲格式不对，请再试一次'); }
+    const available = agents().map(a => a.id).filter(reviewAvailable);
+    const select = ids => planningReview.selectCritic(plannerId, { preferred:settings.critics, available:ids, fallback:critic });
+    const seat = select(available);
+    if (!seat) throw new Error('规划需要另一家 AI 提意见，请连接另一家有额度的 AI');
+    const apply = (plan, change) => {
+      if (area && !(change?.path?.[0] === 'modules' && ['tech','parts'].includes(change.path[2]))) {
+        throw new Error('这条点评不属于当前细化的模块');
+      }
+      return planningReview.amendOutline(plan, change);
+    };
+    const result = await planningReview.convene({ planner:plannerId, ...seat, proposal, context, outline:true,
+      validate: plan => Array.isArray(plan?.modules) && plan.modules.length > 0, apply,
+      replacement: unavailable => select(available.filter(id => id !== unavailable))?.critic,
+      run: async (provider, prompt) => (await runAI(provider, prompt, {
+        folder, signal, secret:secretOf(provider), model:providers.modelFor(provider, 'hard'),
+        activity:{folder,request,step:'review',name:area ? '拆模块会审' : '大纲会审'}, purpose:area ? '拆模块会审' : '大纲会审',
+      })).tail,
+    });
+    return {output:'<<<OUTLINE_JSON\n' + JSON.stringify(result.proposal) + '\nOUTLINE_JSON>>>',
+      panel:{review:result.review, changes:result.changes,
+        ...(settings.critics.includes(result.review.critic) && !settings.autopilot ? {suggestions:result.suggestions} : {})}};
+  }
+
+  // Refine each area under its own lock. The project planner and an independent critic
+  // settle its design before applying just those modules to the newest outline.
   async function refineArea(request, area) {
     if (typeof area !== 'string' || !area || area.length > 20) throw new Error('refused');
     if (planning.has(request)) throw new Error('这条需求正在规划中，请稍等');
@@ -1069,19 +1106,21 @@ function registerActions() {
     const part = outline && outline.scale && outline.scale.areas.find(a => a.name === area);
     const first = part && outline.modules.find(m => m.folder === part.folders[0]);
     if (!first || !first.dispatch) throw new Error('这部分还没分配由谁来写');
-    let job = first.dispatch.write;
-    if (!agents().some(a => a.id === job.provider)) job = { provider: roleProvider('plan', '做规划'), model: null };   // not connected now
-    const ask = await backendCall('outline.prompt', { request, kind: 'refine', area });
+    const provider = roleProvider('plan', '做规划');
+    const job = {provider, model:providers.modelFor(provider, 'hard')};
+    const folder = projectInfo().folder;
+    const ask = await callIn(folder, 'outline.prompt', { request, kind: 'refine', area });
     const controller = new AbortController();
     controller.folder = projectInfo()?.folder;
     planning.set(key, controller);
     try {
       const result = await runAI(job.provider, ask.prompt, {
-        folder:projectInfo()?.folder, purpose: '细化大纲 · ' + area, secret: secretOf(job.provider), signal: controller.signal, model: job.model,
+        folder, purpose: '细化大纲 · ' + area, secret: secretOf(job.provider), signal: controller.signal, model: job.model,
         stageRefs: dir => attachments ? attachments.stageInto(request, dir) : '',
         onProgress: text => sendProgress('outline:progress', 'outline:' + request, { request, text: String(text).slice(-4000) }),
       });
-      return await backendCall('outline.store', { request, kind: 'refine', area, provider: job.provider, output: result.tail });
+      const reviewed = await reviewOutline(folder, request, job.provider, result.tail, '本次细化分区：' + area + '\n' + JSON.stringify({goal:outline.goal, contracts:outline.contracts, area:part}), controller.signal, area);
+      return await callIn(folder, 'outline.store', { request, kind: 'refine', area, provider: job.provider, ...reviewed });
     } finally {
       clearProgress('outline:' + request);
       planning.delete(key);
@@ -1117,6 +1156,12 @@ function registerActions() {
     tellPhone('outline', request);
     const QUOTA_ERR = /额度用完|usage limit|rate.?limit|quota|too many requests|\b429\b|credit balance|limit reached|resource.?exhausted|insufficient.?quota/i;
     try {
+      if (kind === 'critique') {
+        const latest = await callIn(project.folder, 'outline.state', {request});
+        // Older desktop clients automatically request a critique after a draft. This version already had its one hearing.
+        if (latest.latest?.outline.review) return latest.critiques.find(opinion => opinion.provider === id) || {suggestions:[]};
+        if (latest.latest?.author === 'ai' && latest.latest.provider === id) throw new Error('请让另一家 AI 点评这份大纲');
+      }
       const item = await callIn(project.folder, 'request.get', { request });
       const floor = building.floors.floorOf(project.folder, request);
       await building.manager.prepareTaste(project.folder, item, floor);
@@ -1128,6 +1173,7 @@ function registerActions() {
         ...(preferences.length ? { preferences } : {}), ...(kind === 'draft' || kind === 'revise' ? { policy: dispatchPolicy() } : {}) });
       if(kind==='draft'||kind==='revise') {await building.takeover.preview(project.folder); ask.prompt+=building.takeover.context(project.folder,'build');}
       ask.prompt += building.experts.prompt(project.folder, request, floor?.template || 'build', [floor?.goal, item.text].filter(Boolean).join(' '));
+      ask.prompt += projectStore.supplementContext(project.folder, request);
       ask.prompt += ideaActions.plannerNotes(building.experts,project.folder,request,planRole);
       if (controller.signal.aborted) throw new Error('已取消');
       let usedId = id;
@@ -1162,10 +1208,12 @@ function registerActions() {
             specified ? {write:true,review:true} : settings.roles));
         } catch { delete lists.scores; /* the planning ledger still validates the original output */ }
       };
-      const storeOutline = output => {
+      const storeOutline = async output => {
         if (kind !== 'critique' && lists.professional !== modeFor(project.folder, request)) throw new Error('规划期间专业模式设置已变化，请重新规划');
-        scoreFor(output);
-        return callIn(project.folder,'outline.store',{request,kind,provider:usedId,output,version:ask.version,...lists});
+        const reviewed = kind === 'critique' ? {output}
+          : await reviewOutline(project.folder, request, usedId, output, item.text, controller.signal);
+        scoreFor(reviewed.output);
+        return callIn(project.folder,'outline.store',{request,kind,provider:usedId,...reviewed,version:ask.version,...lists});
       };
       let stored;
       try { stored = await storeOutline(result.tail); }
@@ -1298,6 +1346,7 @@ function registerActions() {
     if (!state.latest) throw new Error('还没有大纲');
     if (version !== undefined && version !== state.latest.version) throw new Error('大纲刚改过，请先看一眼新的这一版');
     if (state.approval) throw new Error('这一版大纲已经确认过了');
+    if (state.latest.outline.review?.items.some(planningReview.pending)) throw new Error('这版大纲有关键分歧，请先选定方向');
     checkDispatch(state.latest.outline);   // every module handed out to a connected AI before anything is confirmed
     if (worker.busy(request)) throw new Error('这条需求正在做');
     const message = '按第 ' + state.latest.version + ' 版大纲开工？';
@@ -1437,10 +1486,52 @@ function registerActions() {
     return permits.grant(scope, folder, request);
   };
 
+  // A decision made on the bulletin board belongs to the building on the card,
+  // even when another project is open on the computer.
+  const decisionId = value => typeof value === 'string' && value.trim().length > 0 && value.length <= 200;
+  async function researchPivot(input, folder) {
+    if (!decisionId(input?.request) || !decisionId(input?.pivot) || typeof input.approve !== 'boolean')
+      throw new Error('请求格式不对');
+    return building.researchPivot(folder, input);
+  }
+  async function reviewChoice(input, folder) {
+    if (!decisionId(input?.request) || !decisionId(input?.item) || !['planner', 'critic'].includes(input.side))
+      throw new Error('请求格式不对');
+    if (building.floors.floorOf(folder, input.request)?.template === 'research') return building.pivotReviewChoice(folder, input);
+    const { request, item, side } = input;
+    const result = await callIn(folder, 'outline.review_choice', { request, item, side });
+    send('phone:changed', { kind: 'outline', request });
+    tellPhone('requests', request);
+    return result;
+  }
+  function desktopDecision(action, input) {
+    const folder = input?.project === undefined ? projectInfo()?.folder : phoneActions.folderFor(input.project);
+    if (!folder) throw new Error('找不到这个项目');
+    return action(input, folder);
+  }
+  handle('research:pivot', input => desktopDecision(researchPivot, input));
+  handle('outline:review-choice', input => desktopDecision(reviewChoice, input));
+
   // ---- the phone link (phone.js, docs/mobile.md): the same actions as the page above, with the phone's own confirm in place of the
   // native dialogs. Off until the user first asks for a QR code; then on at every start while a phone is paired.
+  const saveDistrictName = name => {
+    const saved = settings.setDistrictName(name);
+    send('district:name-changed', saved);
+    return saved;
+  };
+  handle('district:name', () => settings.districtName);
+  handle('district:set-name', name => {
+    const saved = saveDistrictName(name);
+    tellPhone('district');
+    return saved;
+  });
   const phoneActions = {
+    researchPivot,
+    reviewChoice,
     districtInputs,
+    districtName: () => settings.districtName,
+    setDistrictName: saveDistrictName,
+    ideaCount: () => ideas.openCount(),
     ideas: (action,scope,ref,options) => ideaAction(action,scope,ref,options),
     guideIdea: input => ideas.turn(input),
     districtInquiry: (projects,text,folder) => districtInquiry(building.floors,projects,text,folder,building.reopen),
@@ -1468,10 +1559,11 @@ function registerActions() {
       const folder = settings.projects.find(f => projectId(f) === id);
       return folder && directoryExists(folder) ? folder : null;
     },
-    listRequests: async folder => {
+    listRequests: async (folder, office = false) => {
       const at = folder || (projectInfo() && projectInfo().folder);
-      const items = at ? await requireBackend().request('request.list', { folder: at, all: true, waiting_modules: true }) : [];
-      return items.filter(item => !building?.floors.data.projects[at]?.retired?.includes(item.id)).map(item => ({ ...item, pr: prState(item.id) }));
+      const items = at ? await requireBackend().request('request.list', { folder: at, all: true, waiting_modules: true, office }) : [];
+      return items.filter(item => !building?.floors.data.projects[at]?.retired?.includes(item.id)).map(item => ({ ...item,
+        text: item.text + projectStore.supplementContext(at, item.id), pr: prState(item.id) }));
     },
     submitRequest: async (text, folder) => {
       const project = folder ? { folder } : projectInfo();
@@ -1494,7 +1586,7 @@ function registerActions() {
       if (res.created) send('phone:changed', { kind: 'requests', request: res.created.id });
       return { created: res.created || null, reply: res.reply ? String(res.reply.text || '') : '' };
     },
-    briefFor: (folder, items) => folder ? projectBrief(folder, items) : null,
+    briefFor: (folder, items, office) => folder ? projectBrief(folder, items, false, office) : null,
     ownsRequest: async (folder, request) => Boolean(await callIn(folder, 'request.get', { request }).catch(() => null)),
     researchRoom: (folder, request) => {
       const state = building.research.get(request);
@@ -1553,6 +1645,7 @@ function registerActions() {
       const at = folder || (projectInfo() && projectInfo().folder);
       return at && projectStore ? projectStore.get(at).messages : [];
     },
+    routeChoice: (folder, message, choice) => routeChoice(folder || projectInfo()?.folder, message, choice),
     launchSuggestions: async (folder, messageId, indices) => {
       const created = await launchSuggestions(folder, messageId, indices);
       if (created.length) send('phone:changed', { kind: 'requests', request: created[0].id });
@@ -2440,10 +2533,15 @@ function registerActions() {
   const knownFolder = folder => typeof folder === 'string' && settings.projects.includes(folder) && directoryExists(folder);
 
   // Every request of a project folder, finished or not, with what the projects list shows of it.
-  function projectBrief(folder, items, unavailable = false) {
-    const views = items.map(item => requestView(item, { planning: planning.has(item.id),
-      at: (item.work?.applied_at || item.work?.finished_at || 0) * 1000 }));
+  function projectBrief(folder, items, unavailable = false, office = false) {
+    const live = office ? [...activeOfficeSteps].filter(s => s.folder === folder) : [];
+    const views = items.map(item => ({
+      ...requestView(item, { planning: planning.has(item.id), at: (item.work?.applied_at || item.work?.finished_at || 0) * 1000 }),
+      ...(office ? { office: item.office, hasFailedModule: item.attention?.failed > 0,
+        activity: [...(worker.current(item.id)?.steps || []), ...live.filter(s => s.request === item.id)] } : {}),
+    }));
     return buildingBrief({ floors: building.floors.list(folder, views.map(v => v.id)), views, unavailable,
+      officeExperts: office ? ids => building.experts.residents(folder, ids) : null,
       ...projectStore.standing(folder), document: id => building.documents.get(id), research: id => {
         const state = building.research.get(id);
         return state?.folder === folder ? state : null;
@@ -2696,10 +2794,70 @@ function registerActions() {
 
   // One turn of the one input box, for the computer and for the phone alike (the phone may be looking at another project folder).
   const standInTold = new Map();   // project folder -> why someone stands in for Gemini as the coordinator, once said
+  // Both clients share the same project conversation. Take its lock before the first await.
+  const routing = new Set();
+  function openForRouting(folder, requests) {
+    const retired = building.floors.data.projects[folder]?.retired || [];
+    return requests.filter(r => {
+      if (r.work?.applied || retired.includes(r.id)) return false;
+      const floor = building.floors.floorOf(folder, r.id);
+      if (floor?.state === 'done') return false;
+      if (floor?.template === 'research') return building.research.get(r.id)?.status !== 'done';
+      if (['writing', 'survey'].includes(floor?.template)) return building.documents.get(r.id)?.status !== 'done';
+      return true;
+    });
+  }
+
+  async function routeChoice(folder, message, choice) {
+    if (!folder || typeof message !== 'string' || !['new','add'].includes(choice)) throw new PhoneLinkError(400, '请求格式不对');
+    const ask = projectStore.routeQuestion(folder, message);
+    if (!ask) throw new PhoneLinkError(404, '找不到这次选择');
+    if (ask.routeAnswered || (ask.creatingRequest && choice !== 'new') || routing.has(folder)) throw new PhoneLinkError(409, '已经选过了');
+    routing.add(folder);
+    try {
+      const source = projectStore.get(folder).messages.find(m => m.id === message && m.role === 'user');
+      if (!source) throw new PhoneLinkError(404, '找不到这句话');
+      let request = ask.routeAsk.request;
+      if (choice === 'new') {
+        building.checkFloor(folder, ask.routeFloor);
+        // The inbox keys this submission by the original message. Retrying after a lost reply reuses the same request.
+        const retrying = ask.creatingRequest;
+        ask.creatingRequest = true;
+        try { projectStore.save(true); }
+        catch (error) { if (!retrying) delete ask.creatingRequest; throw error; }
+        const item = await submitRequest(folder, source.text, null, ask.routeFloor, source.text, message);
+        request = item.id;
+        attachments?.attachFrom(message, request);
+        ask.routeAnswered = 'new';
+        delete ask.creatingRequest;
+        try { projectStore.save(true); }
+        catch (error) { delete ask.routeAnswered; ask.creatingRequest = true; throw error; }
+      } else {
+        const candidates = openForRouting(folder, await callIn(folder, 'request.list', { all: true }));
+        if (!candidates.some(r => r.id === request)) throw new PhoneLinkError(409, '这条需求已经结束，请另起一条新需求');
+        attachments?.attachFrom(message, request);
+        projectStore.attachSupplement(folder, request, source);
+        tellPhone('requests', request);
+      }
+      send('coordinator:changed', { folder });
+      return { ok: true, request };
+    } finally { routing.delete(folder); }
+  }
+
+  handle('coordinator:route-choice', data => routeChoice(projectInfo()?.folder, data?.message, data?.choice));
+
   async function coordinatorTurn(project, text, images, floor = null, ref = null) {
     const cleanText = typeof text === 'string' ? text.trim() : '';
     if (!cleanText) throw new Error('请先写下你想做什么');
-    if (coordRunning.has(project.folder)) throw new Error('正在理解上一句话，请稍等几秒');
+    if (routing.has(project.folder)) throw new Error('正在理解上一句话，请稍等几秒');
+    routing.add(project.folder);
+    try {
+      projectStore.skipRouteQuestions(project.folder);
+      return await processTurn(project, cleanText, images, floor, ref);
+    } finally { routing.delete(project.folder); }
+  }
+
+  async function processTurn(project, cleanText, images, floor, ref) {
     projectStore.upgrade(project.folder);
     if (projectStore.projects[project.folder]?.professional.pending && /^(?:不要|不用|不开|先不|打开|开启)(?:专业模式)?[。！!\s]*$/.test(cleanText)) {
       const enabled = /^打|^开/.test(cleanText);
@@ -2734,11 +2892,41 @@ function registerActions() {
         return {hub:await projectHubView(project.folder),reply,created:null,state:appState()};
       }
     }
-    const { requests: before } = await projectOverview(project.folder);
-    const open = before.filter(r => !(r.work && r.work.applied));
-    if (withImages || coordinator.plainNewRequest(cleanText, { tuning: quickTuning, openCount: open.length })) {
-      const item = await submitRequest(project.folder, cleanText, withImages ? images : null, floor);
-      return { created: item, hub: await projectHubView(project.folder), reply: null, state: appState() };
+    const before = await callIn(project.folder, 'request.list', { all: true });
+    // A message typed inside a floor office is already addressed to that floor.
+    const open = openForRouting(project.folder, before).filter(r => !floor || floorFor(project.folder, r.id) === floor);
+    if (withImages || coordinator.routeCandidate(cleanText, quickTuning, open.length)) {
+      const p = projectStore.get(project.folder);
+      const route = await coordinator.routeRequest(cleanText, open, p.messages, async prompt => {
+        const job = coordinator.pickCoordinatorJob(agents(), p.coordinatorModel, settings.roles.plan, { held: throttledProviders() });
+        if (!job) return 'unsure';
+        const result = await runAI(job.provider, prompt, { mode: 'plan', folder: project.folder,
+          purpose: project.name + ' · 判断补充还是新需求', model: job.model, secret: secretOf(job.provider), timeout: 30000 });
+        return result.tail;
+      });
+      if (route.choice === 'new') {
+        const item = await submitRequest(project.folder, cleanText, withImages ? images : null, floor);
+        send('coordinator:changed', { folder: project.folder });
+        return { created: item, hub: await projectHubView(project.folder), reply: null, state: appState() };
+      }
+      const source = projectStore.appendMessage(project.folder, { role: 'user', text: cleanText });
+      const target = open.find(r => r.id === route.request);
+      let reply;
+      if (route.choice === 'add') {
+        if (withImages) attachments?.save(target.id, images);
+        projectStore.attachSupplement(project.folder, target.id, source);
+        reply = projectStore.appendMessage(project.folder, { role: 'coordinator', kind: 'route', requestId: target.id,
+          text: '已补进「' + Array.from(target.text.split('\n')[0]).slice(0, 30).join('') + '」。',
+          route: { requestId: target.id, title: target.text.slice(0, 60), instruction: cleanText } });
+        tellPhone('requests', target.id);
+      } else {
+        if (withImages) attachments?.save(source.id, images);
+        reply = projectStore.appendMessage(project.folder, { role: 'coordinator', kind: 'route-ask', routeFloor: floor,
+          text: '这句是补进「' + route.title + '」，还是另起一条新需求？',
+          routeAsk: { message: source.id, request: target.id, title: route.title } });
+      }
+      send('coordinator:changed', { folder: project.folder });
+      return { created: null, hub: await projectHubView(project.folder), reply, state: appState() };
     }
     projectStore.appendMessage(project.folder, { role: 'user', text: cleanText });
 

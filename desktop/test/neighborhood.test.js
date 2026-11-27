@@ -84,3 +84,59 @@ test('research answers are scoped to the displayed options, rental terms and rou
   assert.throws(() => answerExperiment(engine, '/a', 'training', quote.version, 'pay'), /更新/);
   assert.deepEqual(calls, [0,'start','paid','start']);
 });
+
+test('only unresolved critical opinions are actionable before a research pivot can be answered', () => {
+  const { districtView } = require('../src/attention');
+  const row = { key: true, stance: 'disagree', reply: 'reject', choice: null, point: '要改协议吗', reason: '应先重测', replyReason: '保留原协议' };
+  const review = { planner: 'claude', critic: 'codex', standIn: true, items: [{ ...row, id: 'a' }, { ...row, id: 'b' }] };
+  const pivot = { id: 'p', status: 'asked', rule: 'plateau', words: '连续三轮成绩接近', verdict: { kind: 'survey', reason: '现有方案还缺依据' }, review };
+  const snapshot = () => districtView([{ folder: '/a', brief: districtBrief(brief({ research: () => ({ ...state, ask: { kind: 'pivot' }, pivot }) })) }], {}).items;
+  assert.deepEqual(snapshot().map(i => [i.kind, i.item]), [['review-split', 'a'], ['review-split', 'b']]);
+  const first = snapshot()[0].id;
+  review.items[0].choice = 'planner';
+  assert.equal(snapshot().length, 1);
+  assert.notEqual(snapshot()[0].id, first);
+  review.items[1].choice = 'critic';
+  assert.deepEqual(snapshot().map(i => [i.kind, i.pivot]), [['pivot', 'p']]);
+  pivot.verdict = null; // The computer may have restarted during the one allowed judgment.
+  assert.match(snapshot()[0].text, /按?原样继续/);
+  pivot.status = 'declined';
+  assert.deepEqual(snapshot(), []);
+});
+
+test('floor offices show actual dispatches, active roles and experts seated for that floor', t => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const { Experts } = require('../src/experts');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-floor-office-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const experts = new Experts(path.join(dir, 'experts.json'));
+  experts.seat('/a', 'training', 'reward-design');
+  const floors = [
+    { id: 'f1', template: 'build', requests: ['build', 'fresh'] },
+    { id: 'f2', template: 'research', requests: ['training'] },
+    { id: 'f3', template: 'writing', requests: ['paper'] },
+    { id: 'f4', template: 'survey', requests: ['empty'] },
+  ];
+  const rooms = floors.flatMap(f => f.requests.map(id => ({ ...requestView({ id, text: id }) })));
+  Object.assign(rooms[0], { office: { gate: 'claude', assignments: [['write', 'codex'], ['review', 'gemini']] },
+    activity: [{ kind: 'review', provider: 'antigravity' }] });
+  rooms[3].activity = [{ step: '1-review', provider: 'codex' }];
+  const found = buildingBrief({ floors, views: rooms, running: id => id === 'build',
+    research: () => ({ roadmap: { by: 'gemini' }, rounds: [{ step: 'stuck', change: { by: 'deepseek' }, review: { by: 'claude' } }], ask: { kind: 'stuck' } }),
+    document: id => id === 'paper' ? { status: 'running', paper: { index: 1, sections: [{ author: 'deepseek', reviewer: 'claude' }, { author: 'deepseek' }] } } : null,
+    officeExperts: ids => experts.residents('/a', ids),
+  }).floors;
+  const [dev, research, writing, empty] = found;
+  assert.deepEqual(dev.rooms.map(r => r.id), ['build', 'fresh']);
+  assert.deepEqual(dev.rooms[0].team, [{ provider: 'antigravity', job: '检查', working: true }, { provider: 'codex', job: '写', working: false }]);
+  assert.deepEqual([dev.rooms[0].state, dev.gate, dev.experts], ['working', 'claude', []]);
+  assert.equal(dev.rooms[1].state, 'waiting');
+  assert.equal(Object.hasOwn(dev.rooms[1], 'team'), false);
+  assert.deepEqual([research.gate, research.rooms[0].state, research.experts], ['antigravity', 'failed', [experts.get('reward-design').name]]);
+  assert.ok(research.rooms[0].team.some(p => p.provider === 'deepseek' && p.job === '实验' && !p.working));
+  assert.deepEqual([writing.gate, writing.rooms[0].state], ['deepseek', 'working']);
+  assert.deepEqual(writing.rooms[0].team[0], { provider: 'codex', job: '检查', working: true });
+  assert.ok(writing.rooms[0].team.some(p => p.provider === 'deepseek' && p.job === '写论文'));
+  assert.deepEqual(empty.experts, []);
+  assert.ok(!Object.hasOwn(empty, 'gate') && !Object.hasOwn(empty.rooms[0], 'team'));
+});
