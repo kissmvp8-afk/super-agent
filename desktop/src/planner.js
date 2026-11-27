@@ -18,6 +18,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const providers = require('./providers');
+const { resolveProgram } = require('./shell-env');
 const { CLAUDE_EFFORT } = require('./model-info');
 
 class PlannerError extends Error {}
@@ -105,28 +106,6 @@ const SEND_TAIL = 120 * 1024;   // what goes to the backend: the end of the outp
 const TIMEOUT_MS = 15 * 60 * 1000;
 const WRITE_TIMEOUT_MS = 45 * 60 * 1000;
 const timeoutFor = (mode, timeout) => timeout || (mode === 'write' ? WRITE_TIMEOUT_MS : TIMEOUT_MS);
-const MARKER = '__SUPER_AGENT_PATH__';
-
-
-function capture(file, args, { env, timeout = 15000 } = {}) {
-  return new Promise(resolve => {
-    execFile(file, args, { env, timeout, windowsHide: true, maxBuffer: 1024 * 1024 }, (error, stdout) => resolve(String(stdout || '')));
-  });
-}
-
-// Where the program is and the PATH it needs, as the user's own login shell sees them (Unix), or `where` (Windows).
-async function resolve(command, { platform = process.platform, env = process.env } = {}) {
-  if (platform === 'win32') {
-    const found = (await capture('where', [command], { env })).split(/\r?\n/).map(s => s.trim()).filter(Boolean);
-    const exe = found.find(f => /\.(exe|cmd|bat)$/i.test(f));
-    return exe ? { file: exe, shell: /\.(cmd|bat)$/i.test(exe), path: env.PATH || env.Path || '' } : null;
-  }
-  const shell = env.SHELL || '/bin/bash';
-  const out = await capture(shell, ['-ilc', `printf '%s\\n' "${MARKER}$(command -v ${command})" "${MARKER}$PATH"`], { env });
-  const lines = out.split('\n').filter(l => l.startsWith(MARKER)).map(l => l.slice(MARKER.length));
-  if (lines.length < 2 || !lines[0] || !path.isAbsolute(lines[0])) return null;
-  return { file: lines[0], shell: false, path: lines[1] };
-}
 
 function killTree(child, platform) {
   try {
@@ -160,7 +139,7 @@ async function run(id, prompt, { mode = 'plan', cwd = null, model = null, secret
   if (typeof prompt !== 'string' || !prompt) throw new PlannerError('没有要发给 AI 的内容');
   const isolated = mode === 'plan' || mode === 'text';
   if (!isolated && (typeof cwd !== 'string' || !path.isAbsolute(cwd) || !fs.existsSync(cwd) || !fs.statSync(cwd).isDirectory())) throw new PlannerError('工作文件夹不对');
-  const where = await resolve(providers.commandOf(id), { platform, env });
+  const where = await resolveProgram(providers.commandOf(id), { platform, env });
   if (!where) throw new PlannerError('没有找到 ' + providers.provider(id).name + ' 的程序，请先在“AI 助手”里安装');
   const childEnv = { ...providers.childEnv(id, secret, env), PATH: where.path || env.PATH || '' };
   const dir = isolated ? fs.mkdtempSync(path.join(os.tmpdir(), 'super-agent-plan-')) : cwd;
@@ -232,4 +211,4 @@ async function run(id, prompt, { mode = 'plan', cwd = null, model = null, secret
   }
 }
 
-module.exports = { failureWords, HEADLESS, WRITE, REVIEW, MODES, MODEL, PROMPT_FILE, TASK_FILE, argsFor, timeoutFor, run, resolve, PlannerError };
+module.exports = { failureWords, HEADLESS, WRITE, REVIEW, MODES, MODEL, PROMPT_FILE, TASK_FILE, argsFor, timeoutFor, run, resolve: resolveProgram, PlannerError };

@@ -11,6 +11,7 @@ const { execFile, spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { userShell, executablesOnPath, resolveProgram } = require('./shell-env');
 
 const OPENCODE = Object.freeze({ command: 'opencode', package: 'opencode-ai', install: 'npm install -g --allow-scripts=opencode-ai opencode-ai@latest' });
 
@@ -179,17 +180,9 @@ function recommend(available) {
 const MARKER = '__SUPER_AGENT__';
 const DETECT_TIMEOUT_MS = 15000;
 
-// The user's login shell. An app opened from the Finder may have no SHELL: then the account's own shell (macOS: zsh), not bash,
-// whose startup files would not set the PATH the user's programs are on.
-function shellOf(env = process.env, platform = process.platform) {
-  if (env.SHELL) return env.SHELL;
-  try { const s = os.userInfo().shell; if (s && path.isAbsolute(s)) return s; } catch { /* no account entry */ }
-  return platform === 'darwin' ? '/bin/zsh' : '/bin/bash';
-}
-
 function shellFor(commandLine, { platform = process.platform, env = process.env } = {}) {
   if (platform === 'win32') return { file: env.ComSpec || 'cmd.exe', args: ['/d', '/s', '/c', commandLine] };
-  return { file: shellOf(env, platform), args: ['-ilc', commandLine] };
+  return { file: env.SHELL || userShell(env, platform), args: ['-ilc', commandLine] };
 }
 
 function commandOf(id) {
@@ -248,50 +241,22 @@ function run(file, args, { env = process.env, timeout = DETECT_TIMEOUT_MS } = {}
     let child;
     try { child = spawn(file, args, { env, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }); } catch { resolve({ ok: false, stdout: '' }); return; }
     const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* gone */ } finish(false); }, timeout);
+    child.stdout.setEncoding('utf8');
     child.stdout.on('data', d => { if (out.length < 1024 * 1024) out += d; });
     child.on('error', () => finish(false));
     child.on('close', code => finish(code === 0));
   });
 }
 
-// The program found straight in PATH (Unix): the first executable file of that name, as a shell would run it. The app's PATH starts
-// with the login shell's (shell-env.js), so this is the copy a terminal runs, found without starting a shell.
-async function direct(command, options = {}) {
-  const env = options.env || process.env;
-  for (const dir of String(env.PATH || '').split(path.delimiter)) {
-    if (!path.isAbsolute(dir)) continue;
-    const file = path.join(dir, command);
-    try {
-      fs.accessSync(file, fs.constants.X_OK);
-      if (!fs.statSync(file).isFile()) continue;
-    } catch { continue; }
-    const { stdout } = await run(file, ['--version'], { env, timeout: 10000 });
-    const version = stdout.split(/\r?\n/).map(l => l.trim()).find(Boolean) || null;
-    return { installed: true, version: version ? version.slice(0, 80) : null, path: file.slice(0, 300), pathVariable: env.PATH };
-  }
-  return null;
-}
-
 async function probe(command, options = {}) {
-  const platform = options.platform || process.platform;
-  if (platform !== 'win32') {
-    const found = await direct(command, options);
-    if (found) return found;
-  }
-  const line = platform === 'win32'
-    ? `where ${command} >nul 2>nul && (echo ${MARKER}found & ${command} --version)`
-    : `command -v ${command} >/dev/null 2>&1 && printf '%s\\n' '${MARKER}found' "${MARKER}at$(command -v ${command})" "${MARKER}path$PATH" && ${command} --version`;
-  const { file, args } = shellFor(line, options);
-  const { stdout } = await run(file, args, options);
-  const at = stdout.indexOf(MARKER + 'found');
-  if (at < 0) return { installed: false, version: null, path: null, pathVariable: null };
-  const lines = stdout.slice(at + MARKER.length + 5).split(/\r?\n/).map(s => s.trim()).filter(Boolean);
-  // Which copy the login shell runs (Unix): a computer can have several, and only the first on PATH is used.
-  const where = lines.find(l => l.startsWith(MARKER + 'at'));
-  const pathLine = lines.find(l => l.startsWith(MARKER + 'path'));
-  const after = lines.filter(l => !l.startsWith(MARKER));
-  return { installed: true, version: (after[0] || '').slice(0, 80) || null, path: where ? where.slice(MARKER.length + 2).slice(0, 300) || null : null,
-    pathVariable: pathLine ? pathLine.slice(MARKER.length + 4) : null };
+  const location = await resolveProgram(command, options);
+  if (!location) return null;
+  const env = { ...(options.env || process.env), PATH: location.path };
+  const program = location.shell ? shellFor(command + ' --version', { ...options, env }) : { file: location.file, args: ['--version'] };
+  const { ok, stdout } = await run(program.file, program.args, { env, timeout: 10000 });
+  const firstLine = stdout.split(/\r?\n/).map(line => line.trim()).find(Boolean);
+  const numeric = ok ? parseVersion(stdout) : null;
+  return { location, version: firstLine?.slice(0, 80) || null, numeric: numeric?.join('.') || null };
 }
 
 const PACKAGE = /^(@[a-z0-9-]+\/)?[a-z0-9-]+$/;
@@ -357,26 +322,25 @@ async function systemProxyEnv({ platform = process.platform, env = process.env }
 // update that lands in the other one changes nothing. Copies are looked for in the PATH the user's login shell has (Unix only).
 function sameVersion(a, b) { const x = parseVersion(a), y = parseVersion(b); return Boolean(x && y && x.every((n, i) => n === y[i])); }
 
-async function copiesOf(command, pathVariable, options = {}) {
+async function copiesOf(command, pathVariable, options = {}, primary = null) {
   if ((options.platform || process.platform) === 'win32' || !pathVariable) return [];
   const seen = new Set();
   const found = [];
-  for (const dir of pathVariable.split(path.delimiter)) {
-    if (!path.isAbsolute(dir)) continue;
-    const file = path.join(dir, command);
+  for (const file of executablesOnPath(command, pathVariable)) {
     try {
-      fs.accessSync(file, fs.constants.X_OK);
-      if (!fs.statSync(file).isFile()) continue;
       const real = fs.realpathSync(file);
       if (seen.has(real)) continue;   // the same program reached by two names
       seen.add(real);
       found.push(file);
     } catch { /* not here */ }
   }
-  const versions = await Promise.all(found.map(file => new Promise(resolve => {
-    execFile(file, ['--version'], { env: options.env || process.env, timeout: 8000, windowsHide: true, maxBuffer: 65536 },
-      (error, stdout) => resolve(error ? null : (parseVersion(stdout) || []).join('.') || null));
-  })));
+  const versions = await Promise.all(found.map(file => {
+    if (primary && file === primary.location.file) return primary.numeric;
+    return new Promise(resolve => {
+      execFile(file, ['--version'], { env: options.env || process.env, timeout: 8000, windowsHide: true, maxBuffer: 65536 },
+        (error, stdout) => resolve(error ? null : (parseVersion(stdout) || []).join('.') || null));
+    });
+  }));
   return found.map((file, i) => ({ path: file, version: versions[i] }));
 }
 
@@ -436,15 +400,17 @@ function backupsOf(command, inUsePath, home = os.homedir()) {
 // Is the program this provider needs there, and is a newer version out? Never starts it interactively, never touches a sign-in.
 async function detect(id, options = {}) {
   const p = provider(id);
-  const [found, latest] = await Promise.all([probe(commandOf(p.id), options), latestOf(p.id, options).catch(() => null)]);
-  const copies = found.installed ? await copiesOf(commandOf(p.id), found.pathVariable, options) : [];
-  const { pathVariable, ...rest } = found;
-  return { id: p.id, ...rest, latest, outdated: found.installed ? outdated(found.version, latest) : false, copies,
-    removable: removable(copies).map(c => c.path), leftovers: found.installed ? backupsOf(commandOf(p.id), found.path) : [] };
+  const command = commandOf(p.id);
+  const [found, latest] = await Promise.all([probe(command, options), latestOf(p.id, options).catch(() => null)]);
+  const version = found?.version || null;
+  const activePath = found && (options.platform || process.platform) !== 'win32' ? found.location.file.slice(0, 300) : null;
+  const copies = found ? await copiesOf(command, found.location.path, options, found) : [];
+  return { id: p.id, installed: Boolean(found), version, path: activePath, latest, outdated: outdated(version, latest),
+    copies, removable: removable(copies).map(c => c.path), leftovers: found ? backupsOf(command, activePath) : [] };
 }
 
 async function detectNpm(options = {}) {
-  return (await probe('npm', options)).installed;
+  return Boolean(await resolveProgram('npm', options));
 }
 
 // What a terminal for this provider runs. 'connect' starts the coding program; for an API-key provider that is OpenCode with only

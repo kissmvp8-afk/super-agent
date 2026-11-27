@@ -109,7 +109,7 @@ function run(file, args, { cwd, env, input = null, timeout = 120000, raw = false
 }
 
 class GitHub {
-  // toolsDir: where a downloaded gh is kept; gitPath: git; resolve(command): planner.resolve; download(url): a Buffer (Electron's net);
+  // toolsDir: where a downloaded gh is kept; gitPath: git; resolve(command): shell-env.resolveProgram; download(url): a Buffer (Electron's net);
   // store: a JSON file of the linked projects and their pull requests.
   constructor({ toolsDir, store, gitPath = 'git', env = process.env, resolve = async () => null, download = null,
     platform = process.platform, arch = process.arch } = {}) {

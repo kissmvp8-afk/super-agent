@@ -168,7 +168,7 @@ function gh(where, args, { env = process.env, timeout = 60000 } = {}) {
   });
 }
 
-// Upload one reviewed package (a module) or role as a pull request to the public library. Returns {url}. resolve: planner.resolve
+// Upload one reviewed package (a module) or role as a pull request to the public library. Returns {url}. resolve: shell-env.resolveProgram
 // (finds `gh` as the user's own login shell does); sleep: for waiting on a fresh fork.
 async function upload(pkg, options) {
   const clean = validatePackage(pkg);

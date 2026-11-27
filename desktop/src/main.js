@@ -17,6 +17,7 @@ const planningReview = require('./planning-review');
 const expertTastes = require('./expert-tastes');
 const { attachReports, nextDiff } = require('./professional-report');
 const providers = require('./providers');
+const { adoptLoginEnv, resolveProgram } = require('./shell-env');
 const progress = require('./progress');
 const updates = require('./updates');
 const { Backend, findPython, repositoryRoot } = require('./backend');
@@ -260,7 +261,7 @@ function quotaDeps() {
       return r.error ? null : r.stdout.trim();
     },
     runAgy: async (args, timeout) => {
-      const where = await planner.resolve(providers.commandOf('antigravity'));
+      const where = await resolveProgram(providers.commandOf('antigravity'));
       if (!where || where.shell) return null;
       const r = await capture(where.file, args, { timeout,
         env: { ...providers.childEnv('antigravity', null, process.env), PATH: where.path, ...quota.AGY_ENV } });
@@ -620,7 +621,7 @@ function registerActions() {
         if (!res.ok) throw new Error('公共库的作者和请用人数暂时读不到，请稍后重试');
         return res.json();
       },
-      upload: async role => (await share.uploadRole(role, { resolve: planner.resolve })).url, confirm: confirmExternal,
+      upload: async role => (await share.uploadRole(role, { resolve: resolveProgram })).url, confirm: confirmExternal,
       offline: () => process.env.SUPER_AGENT_OFFLINE === '1',
       chooseVault: async () => {
         const result=await dialog.showOpenDialog(window,{title:'选一个放笔记的文件夹',message:NOTES_FOLDER_WORDS,...notesStart(),properties:['openDirectory','createDirectory']});
@@ -789,7 +790,7 @@ function registerActions() {
     if (!settings.available.includes(id)) throw new Error('refused');
     const spec = QUOTA[id];
     if (!spec) return { inSession: IN_SESSION[id] || null };
-    const where = await planner.resolve(providers.commandOf(id));
+    const where = await resolveProgram(providers.commandOf(id));
     if (!where || where.shell) return { text: null, what: spec.what, error: '没有找到它的程序' };
     const text = await new Promise(resolve => {
       execFile(where.file, spec.args, { env: { ...providers.childEnv('claude', null, process.env), PATH: where.path },   // every API key removed: none is needed
@@ -2104,7 +2105,7 @@ function registerActions() {
         + '仓库主人审核通过后，它会按 MIT 许可证公开：任何人都可以使用、修改和再分享。',
     });
     if (answer.response !== 0) return { uploaded: false };
-    const result = await share.uploadRole({ format: library.FORMAT, ...draft }, { resolve: planner.resolve });
+    const result = await share.uploadRole({ format: library.FORMAT, ...draft }, { resolve: resolveProgram });
     roleDrafts.delete(id);
     return { uploaded: true, url: result.url };
   });
@@ -2160,7 +2161,7 @@ function registerActions() {
         + '仓库主人审核通过后，它会按 MIT 许可证公开：任何人都可以使用、修改和再分享。你的项目文件不会被改动。',
     });
     if (answer.response !== 0) return { uploaded: false };
-    const result = await share.upload(draft.package, { resolve: planner.resolve });
+    const result = await share.upload(draft.package, { resolve: resolveProgram });
     localLibrary.markShared(draft.from, result.url);
     shareDrafts.delete(request + '/' + module);
     return { uploaded: true, url: result.url };
@@ -2197,7 +2198,7 @@ function registerActions() {
       target = path.join(target, part);
       if (!fs.existsSync(target) || fs.lstatSync(target).isSymbolicLink()) throw new Error('这个文件在工作副本里找不到了');
     }
-    const code = await planner.resolve('code');
+    const code = await resolveProgram('code');
     if (code && !code.shell) {
       await new Promise(resolve => execFile(code.file, ['-g', target + ':' + Math.max(1, line)], { windowsHide: true, timeout: 15000 }, () => resolve()));
       return { opened: 'vscode' };
@@ -2641,7 +2642,7 @@ function registerActions() {
     const answer = await dialog.showMessageBox(window, { type: 'question', buttons: ['公开这条经验', '取消'], defaultId: 1, cancelId: 1,
       message: '以你的 GitHub 账号提交这条经验到公共库？', detail: '已检查密钥。请确认这段文字可以公开：\n\n' + clean });
     if (answer.response !== 0) return false;
-    return share.uploadLesson(clean, { resolve: planner.resolve });
+    return share.uploadLesson(clean, { resolve: resolveProgram });
   });
   handle('memory:forget-gotcha', async text => {
     if (typeof text !== 'string') throw new Error('refused');
@@ -3361,7 +3362,7 @@ function createWindow() {
 // macOS: an app opened from the Finder lacks the terminal's PATH, so the AI programs the user installed look missing (shell-env.js).
 // Read once from the login shell before anything looks for a program. Tests and development keep the PATH they were started with.
 const loginEnv = app.isPackaged || process.env.SUPER_AGENT_LOGIN_ENV === '1'
-  ? require('./shell-env').adoptLoginEnv().catch(() => null) : Promise.resolve(null);
+  ? adoptLoginEnv().catch(() => null) : Promise.resolve(null);
 
 app.whenReady().then(async () => {
   await loginEnv;
@@ -3411,7 +3412,7 @@ app.whenReady().then(async () => {
   projectStore = new ProjectStore(path.join(app.getPath('userData'), 'projects-coord.json'));
   for (const folder of settings.projects) { try { importVerifiedLessons(folder); } catch { /* a vault can be offline */ } }
   github = new GitHub({ toolsDir: path.join(app.getPath('userData'), 'tools'), store: path.join(app.getPath('userData'), 'github.json'),
-    resolve: command => planner.resolve(command),
+    resolve: resolveProgram,
     download: async url => {
       const res = await net.fetch(url);
       if (!res.ok) throw new Error('下载没有成功');

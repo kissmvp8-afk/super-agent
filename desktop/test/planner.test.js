@@ -7,6 +7,7 @@ const path = require('node:path');
 const { test } = require('node:test');
 
 const planner = require('../src/planner');
+const providers = require('../src/providers');
 
 const unix = process.platform !== 'win32';
 
@@ -36,6 +37,42 @@ echo "OUTLINE_JSON>>>"
   const env = { PATH: '/usr/bin:/bin', HOME: home, SHELL: '/bin/sh', DEEPSEEK_API_KEY: 'stray-key', ZHIPU_API_KEY: 'stray-key-2' };
   return { dir, bin, log, env, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
 }
+
+test('a program found in the app PATH also runs from there, with one version check and no extra login shell', { skip: !unix }, async t => {
+  const box = sandbox();
+  t.after(box.cleanup);
+  const file = path.join(box.bin, 'agy');
+  const shell = path.join(box.dir, 'login-shell');
+  fs.writeFileSync(shell, '#!/bin/sh\necho shell >> "$TEST_CALLS"\nexit 1\n', { mode: 0o755 });
+  fs.writeFileSync(file, `#!/bin/sh
+if [ "$1" = "--version" ]; then
+  echo version >> "$TEST_CALLS"
+  echo "agy 2.1.0"
+else
+  echo work >> "$TEST_CALLS"
+  echo "做好了"
+fi
+`, { mode: 0o755 });
+  const env = { ...box.env, SHELL: shell, PATH: box.bin + path.delimiter + '/usr/bin:/bin', TEST_CALLS: box.log };
+  const found = await providers.detect('antigravity', { env });
+  assert.deepEqual([found.installed, found.path, found.version], [true, file, 'agy 2.1.0']);
+  assert.equal(found.copies.find(c => c.path === file).version, '2.1.0');
+  const run = await planner.run('antigravity', '写一段文字', { env });
+  assert.match(run.output, /做好了/);
+  assert.deepEqual(fs.readFileSync(box.log, 'utf8').trim().split('\n'), ['version', 'work']);
+});
+
+test('Windows program lookup retains the first absolute executable or batch file in where order', { skip: !unix }, async t => {
+  const box = sandbox();
+  t.after(box.cleanup);
+  fs.writeFileSync(path.join(box.bin, 'where'), '#!/bin/sh\nprintf "%s\\n" "$TEST_LIST"\n', { mode: 0o755 });
+  const exe = 'C:\\AI Tools\\agy.exe';
+  const batch = 'C:\\工具\\agy.cmd';
+  for (const [first, shell] of [[batch, true], [exe, false]]) {
+    const env = { PATH: box.bin, TEST_LIST: ['C:\\agy.ps1', 'relative.cmd', first, exe].join('\r\n') };
+    assert.deepEqual(await planner.resolve('agy', { platform: 'win32', env }), { file: first, shell, path: box.bin });
+  }
+});
 
 test('each provider gets its constant command line, the prompt through stdin or request.md, in an empty temporary folder', { skip: !unix }, async () => {
   const box = sandbox();
