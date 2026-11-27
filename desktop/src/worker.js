@@ -140,10 +140,41 @@ class Worker {
     });
   }
 
-  // Held-back providers that already run a step somewhere: their modules wait for now.
-  skipped() {
-    const running = this.runningProviders();
-    return [...new Set(this.held() || [])].filter(p => running.has(p));
+  // A step is committed by work.next before its reply reaches the desktop. Count that
+  // reservation until its provider is known and the real step has been registered.
+  async nextStep(active) {
+    const { folder, request } = active;
+    const peers = [...this.actives.values()];
+    const project = peers.filter(a => a.folder === folder);
+    const cap = typeof this.maxParallelFor === 'function' ? this.maxParallelFor(folder) : null;
+    const held = new Set(this.held() || []);
+    const selecting = held.size > 0 && peers.find(a => a.claim);
+    const full = Number.isInteger(cap) && cap >= 1 &&
+      project.reduce((count, a) => count + a.steps.size + (a.claim ? 1 : 0), 0) >= cap;
+    if (selecting || full) {
+      const previous = selecting || project.find(a => a.claim);
+      await (previous?.claim || this.idle());
+      return null;
+    }
+    const { promise, resolve } = Promise.withResolvers();
+    active.claim = promise;
+    try {
+      const running = this.runningProviders();
+      const skip = [...held].filter(provider => running.has(provider));
+      const helpers = this.helpers() || [];
+      const step = await this.call('work.next', {folder, request, skip, helpers,
+        ...(this.helperOrders ? {helper_orders:this.helperOrders(helpers)} : {})});
+      if (step.action === 'write' || step.action === 'review') {
+        active.steps.set(step.step, {name:step.name, module:step.module, provider:step.provider, kind:step.action});
+      } else if (step.action === 'busy' && skip.length) {
+        const stillRunning = this.runningProviders();
+        if (skip.some(provider => !stillRunning.has(provider))) return null;
+      }
+      return step;
+    } finally {
+      delete active.claim;
+      resolve();
+    }
   }
 
   async loop(active) {
@@ -154,25 +185,14 @@ class Worker {
     const running = new Map();   // step -> its promise
     for (;;) {
       if (active.controller.signal.aborted && !running.size) return;
-      const cap = typeof this.maxParallelFor === 'function' ? this.maxParallelFor(folder) : null;
-      // 「最多同时跑 N 个」 counts every step of this project, across all of its requests, not only this one's.
-      const inProject = Number.isInteger(cap) && cap >= 1
-        ? [...this.actives.values()].filter(a => a.folder === folder).reduce((n, a) => n + a.steps.size, 0) : 0;
-      if (Number.isInteger(cap) && cap >= 1 && inProject >= cap) {
-        if (running.size) await Promise.race(running.values());
-        else await this.idle();   // another request of this project holds the slots; woken when any step ends
-        continue;
-      }
-      const helpers=this.helpers() || [];
-      const step = await this.call('work.next', { folder, request, skip:this.skipped(), helpers,
-        ...(this.helperOrders ? {helper_orders:this.helperOrders(helpers)} : {}) });
+      const step = await this.nextStep(active);
+      if (!step) continue;
       this.onEvent('changed', { request, running: true, stopping: active.stopping });
       if (step.action === 'merge') {
         await this.merge(ws, active, step);
         continue;
       }
       if (step.action === 'write' || step.action === 'review') {
-        active.steps.set(step.step, { name: step.name, module: step.module, provider: step.provider, kind: step.action });
         const promise = this.perform(ws, active, step).finally(() => {
           running.delete(step.step);
           active.steps.delete(step.step);
