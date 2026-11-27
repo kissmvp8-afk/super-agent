@@ -172,7 +172,7 @@ async function run(id, prompt, { mode = 'plan', cwd = null, model = null, secret
     }
     if (mode !== 'text') fs.writeFileSync(file, finalPrompt, { mode: 0o600 });
     if (mode === 'text' && id === 'kimi') {
-      fs.writeFileSync(path.join(dir,'agent.yaml'), 'version: 1\\nagent:\\n  name: cleaner\\n  system_prompt_path: ./system.md\\n  tools: []\\n  subagents: {}\\n');
+      fs.writeFileSync(path.join(dir,'agent.yaml'), 'version: 1\nagent:\n  name: cleaner\n  system_prompt_path: ./system.md\n  tools: []\n  subagents: {}\n');
       fs.writeFileSync(path.join(dir,'system.md'), '只整理输入的文字，按要求返回结果。');
     }
     return await new Promise((resolvePromise, reject) => {

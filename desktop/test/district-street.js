@@ -94,6 +94,9 @@ module.exports = async function verifyStreet(browser) {
     assert.equal(await moving(), 0);
     await visibility(false);
     await page.emulateMedia({ reducedMotion: 'reduce' });
+    // The media change reaches the page a moment later in real time; then the two stand at their fixed spots.
+    await page.waitForFunction(() => matchMedia('(prefers-reduced-motion: reduce)').matches);
+    await page.waitForTimeout(300);
     await page.clock.runFor(50);
     const calm = await where('guard');
     await page.clock.fastForward(900000);

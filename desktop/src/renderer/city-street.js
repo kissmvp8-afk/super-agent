@@ -104,6 +104,8 @@ window.CityStreet = (() => {
       clearTimeout(timer);
       cancelAnimationFrame(frame);
       if (!running || !camera) return;
+      // The change event for reduced motion or a hidden page can arrive after a timer is already due: stop here, never take a step.
+      if (motion.matches || document.hidden) return activity();
       const now = performance.now();
       for (const [i, a] of actors.entries()) {
         if (!a.route && now >= a.due) startWalk(a, i, now);
