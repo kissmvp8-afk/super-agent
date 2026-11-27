@@ -76,14 +76,38 @@ function register({ handle, dataDir, projectInfo, backend, settings, runAI, secr
     const f=floors.floorOf(folder,req);
     return { template:f?.template || 'build', goal:[f?.goal,goal].filter(Boolean).join(' ') };
   };
+  const prepareTaste = async (folder, item, floor, words = item.text, revision = false) => {
+    const goal = [expertServices.projectGoal?.(folder), floor?.goal, item.text].filter(Boolean).join('。');
+    const describe = async ({ goal, scenes }) => {
+      const provider = who().maker;
+      if (!provider) return null;
+      const result = await runAI(provider, '你是这次出场的专家。根据目标，用一句短语概括口味适用的工作场合；相同用途沿用已有场合。'
+        + '只返回场合，不带项目名、人名、具体数据或路径。已有场合和目标如下：\n' + JSON.stringify({ scenes, goal }),
+        { mode: 'plan', activity: { folder, request: item.id, step: 'taste', name: '归纳专家口味的场合' }, secret: secretOf(provider), purpose: '归纳专家口味的场合' });
+      return (typeof result === 'string' ? result : result?.output || result?.tail || '').trim();
+    };
+    const changed = await experts.prepare(folder, item.id, floor?.template || 'build', goal, words, expertServices.askTaste,
+      { revision, describe, relayed: words !== item.text && !revision });
+    const vault = experts.vault();
+    if (!changed?.length || !vault || !fs.existsSync(vault)) return;
+    const rel = path.relative(fs.realpathSync(folder), fs.realpathSync(vault));
+    if (rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel)) {
+      if (!(await confirmExternal('把这次记住的专家口味同步到 Obsidian？', changed.map(id => experts.get(id).name).join('、') + '\n' + vault))) return;
+    }
+    experts.sync(vault, changed, { tasteOnly: true });
+  };
   const office=expertActions({experts, services:expertServices, runAI, who, secretOf, notify});
   const manager = {
-    context: (folder, req, goal='') => {
+    professional: (folder, request) => expertServices.isProfessional?.(folder, floors.floorOf(folder, request)) === true,
+    contract: (state, action, args = {}) => backend().request('professional.' + action, { folder: state.folder, request: state.request, ...args }),
+    prepareTaste,
+    context: (folder, req, goal='', pro = manager.professional(folder,req)) => {
       const type=identity(folder,req,goal);
       return floorMail.instructions(floors, folder, req)+experts.prompt(folder,req,type.template,type.goal)
+        +(pro ? '\n请用专业术语说明判断。专家清单每条给出证据，指出违反的标准、具体接口或文件及原因。' : '')
         +'\n首次需要陌生领域知识时，可随汇报附 expertCandidate:{name,url}，url 填对应工具的官方文档。';
     },
-    inspect: (folder,request,scope,attempt,evidence,checks,goal='') => experts.inspect({folder,request,...identity(folder,request,goal),scope,attempt,evidence,checks}),
+    inspect: (folder,request,scope,attempt,evidence,checks,goal='') => experts.inspect({folder,request,...identity(folder,request,goal),scope,attempt,evidence,checks,professional: evidence.professional ?? manager.professional(folder, request)}),
     buildReport(folder, request, step, output) {
       return output.replace(/<<<(RESULT_JSON|CHECK_JSON|REVIEW_JSON)\s*([\s\S]*?)\s*\1>>>/g, (original, tag, text) => {
         let result;
@@ -92,7 +116,7 @@ function register({ handle, dataDir, projectInfo, backend, settings, runAI, secr
         if (result.expertCandidate) manager.suggest(folder, request, result.expertCandidate);
         if (tag === 'REVIEW_JSON' && ['ok','changes'].includes(result.verdict) && Array.isArray(result.problems)) {
           const gate = manager.inspect(folder,request,'module-'+step.module,step.round || 1,
-            {reviewed:true},result.expertChecks,step.name);
+            {reviewed:true,professional:step.professional === true},result.expertChecks,step.name);
           if (gate.problems.length) {
             result.verdict = 'changes';
             result.problems = [...new Set([...result.problems,...gate.problems])].slice(0,10).map(v=>String(v).slice(0,300));
@@ -351,9 +375,12 @@ function register({ handle, dataDir, projectInfo, backend, settings, runAI, secr
     }
   }
   // After main.js stored a new request: put it on its floor. Returns {floor, template, auto}.
-  async function placed(folder, item, floorId) {
+  async function placed(folder, item, floorId, words = item.text) {
     // The virtual ground floor already contains every unassigned build request.
-    if (floorId === 'f-default') return { floor: floorId, template: 'build', auto: false };
+    if (floorId === 'f-default') {
+      await prepareTaste(folder, item, null, words);
+      return { floor: floorId, template: 'build', auto: false };
+    }
     const ids = await requestIds(folder);
     let floor = null, auto = false;
     if (floorId) floor = floors.floor(folder, id(floorId));
@@ -367,15 +394,18 @@ function register({ handle, dataDir, projectInfo, backend, settings, runAI, secr
       }
       auto = true;
     }
-    if (!floor) return { floor: null, template: 'build', auto: false };
+    if (!floor) {
+      await prepareTaste(folder, item, null, words);
+      return { floor: null, template: 'build', auto: false };
+    }
     floors.assign(folder, floor.id, item.id, { requestIds: ids.filter(r => r !== item.id) });
-    startFloor(folder, floor, item);
+    await startFloor(folder, floor, item, words);
     send('floors:changed', { folder });
     return { floor: floor.id, template: floor.template, auto };
   }
 
-  function startFloor(folder, floor, item) {
-    experts.match(folder,item.id,floor.template,[floor.goal,item.text].join(' '));
+  async function startFloor(folder, floor, item, words = item.text) {
+    await prepareTaste(folder, item, floor, words);
     if (isDocument(floor.template)) {
       documents.create(folder, item.id, floor.template, item.text, floor.paper);
       documents.start(item.id);

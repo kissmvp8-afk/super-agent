@@ -95,6 +95,7 @@
       </div>
       <div id="status-note" class="note"></div>
       <div id="repo-strip" class="repo-strip" hidden></div>
+      <div id="professional-offer-chat" class="habit-card" hidden></div>
       <div id="habit-chat" class="habit-card" hidden role="status"></div>
       <div id="team-card" class="team-card" hidden aria-label="你的团队"></div>
       <div id="project-overview" class="project-overview" hidden aria-label="项目总览"></div>
@@ -129,8 +130,10 @@
         <div id="outline-request" class="text"></div>
         <div id="outline-refs" class="ref-strip" hidden aria-label="这条需求的参考图"></div>
       </div>
+      <div id="professional-offer-outline" class="habit-card" hidden></div>
       <div id="outline-empty" class="card" hidden>
         <p id="outline-empty-text" class="muted"></p>
+        <details id="professional-draft" hidden><summary>先写下你已经定好的约束</summary><div></div></details>
         <div class="outline-empty-actions">
           <button id="outline-start" class="primary">开始规划</button>
           <button id="outline-fast" class="secondary" title="小改动不用走多模块大纲，直接在隔离沙盒里改好、自动体检并可先试玩">小改动，直接动手</button>
@@ -266,6 +269,11 @@
         <select id="cleaner-frequency"><option value="weekly">每周一次</option><option value="daily">每天一次</option><option value="monthly">每 30 天一次</option><option value="off">关闭</option></select>
       </label>
       <div id="cleaner-audits"></div>
+      <section id="professional-settings" hidden aria-label="专业模式设置">
+        <label><input type="checkbox" id="professional-enabled"> 专业模式</label>
+        <p class="muted">在这个项目里自己定架构和接口，查看每个模块的测试和代码改动。</p>
+        <details><summary>按楼层设置</summary><div id="professional-floors"></div></details>
+      </section>
     </section>
 
     <section id="custom-roles-step" class="step" hidden>
@@ -350,6 +358,7 @@
 
   <script src="../../node_modules/@xterm/xterm/lib/xterm.js"></script>
   <script src="../../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
+  <script src="professional-view.js"></script>
   <script src="mascots.js"></script>
   <script src="settle.js"></script>
   <script src="friendly.js"></script>

@@ -1158,7 +1158,7 @@ read answer
       'sendCoordinator', 'sendModuleMessage', 'setBudget', 'setConnected', 'setCritics', 'setDeferPerson', 'setDispatchMode', 'setHandsOff', 'setPlanRole', 'setRole',
       'shareLesson', 'sharePrepare', 'shareRolePrepare', 'shareRoleUpload', 'shareUpload', 'startUpdates', 'state', 'status', 'stopAllWork', 'stopLaunch',
       'stopWork', 'submitFeedback', 'submitRequest', 'switchProject', 'syncNotes', 'tryFinished', 'tweak', 'viewCode', 'widenRule',
-      'workState', 'researchTopic', 'expertOffice', 'cleaning', 'onCleaningChanged', 'openPatrolDisk',
+      'workState', 'researchTopic', 'setProfessional', 'reportDiff', 'expertOffice', 'cleaning', 'onCleaningChanged', 'openPatrolDisk',
     ].sort());
     // Module 1 was sent back once for 保存以后没有任何提示 and then passed: a one-off problem is not learned as a project gotcha
     // (only one that came back in two rounds is).

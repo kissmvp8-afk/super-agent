@@ -853,6 +853,7 @@
     for (const f of floorsData.floors) for (const r of f.requests) floorOf.set(r, f);
     if (selectedFloor && !floorsData.floors.some(f => f.id === selectedFloor)) selectedFloor = null;
     renderFloors();
+    renderProfessionalSettings();
   }
   function renderFloors() {
     const slot = $('floors-slot');
@@ -1472,7 +1473,48 @@
     renderCleaning();
   };
   api.onCleaningChanged(v => { state.cleaner = v; renderCleaning(); loadProjects(); });
+  function professionalOffer(id, pending) {
+    const box = $(id);
+    box.hidden = !pending;
+    if (!pending) { box.replaceChildren(); return; }
+    box.replaceChildren(el('span', null, '想自己定架构和接口、看详细的测试和改动吗？'),
+      button('打开专业模式', 'link', () => setProfessional(null, true)),
+      button('保持现在这样', 'link', () => setProfessional(null, false)));
+  }
+  async function setProfessional(floor, value) {
+    try {
+      state = await api.setProfessional(state.project.folder, floor, value);
+      professionalOffer('professional-offer-chat', state.professional.pending);
+      if (current) {
+        await loadOutline();
+        if (outlineState?.professionalMode && outlineState.latest && !outlineState.latest.outline.professional && !outlineState.running)
+          await runPlanner('revise');
+      }
+    } catch (error) { showToast(plainError(error)); }
+    renderProfessionalSettings();
+  }
+  function renderProfessionalSettings() {
+    const box = $('professional-settings');
+    box.hidden = !state.project;
+    if (!state.project) return;
+    const config = state.professional || {};
+    const enabled = $('professional-enabled');
+    enabled.checked = config.enabled === true;
+    enabled.onchange = () => setProfessional(null, enabled.checked);
+    const rows = (floorsData?.floors || []).map(f => {
+      const label = el('label', 'row', f.name + ' ');
+      const select = el('select');
+      for (const [value, words] of [['inherit', '跟随项目'], ['on', '打开'], ['off', '关闭']]) select.add(new Option(words, value));
+      const override = config.floors?.[f.id];
+      select.value = override === undefined ? 'inherit' : override ? 'on' : 'off';
+      select.onchange = () => setProfessional(f.id, select.value === 'inherit' ? null : select.value === 'on');
+      label.append(select);
+      return label;
+    });
+    $('professional-floors').replaceChildren(...rows);
+  }
   function renderCost() {
+    renderProfessionalSettings();
     renderCleaning();
     show(ui.costStep, true);
     renderBudget();
@@ -3069,6 +3111,7 @@
 
   function renderOutline() {
     const s = outlineState;
+    professionalOffer('professional-offer-outline', s.invitation && !s.approval);
     const latest = s.latest;
     const approved = Boolean(s.approval);
     const plannerName = nameOf(s.planner) || '负责规划的 AI';
@@ -3078,7 +3121,23 @@
     ui.outlineEmptyText.textContent = connected ? plannerName + ' 会把你的需求拆成模块，并列出每个模块的验收标准。'
       : s.planner ? '请先连接负责规划的 ' + plannerName + '。' : '先选择并连接一个负责规划的 AI 助手。';
     ui.outlineStart.textContent = connected ? '开始规划' : '设置规划助手';
-    if (ui.outlineFast) ui.outlineFast.disabled = !(agentList && agentList.length);
+    if (ui.outlineFast) {
+      ui.outlineFast.disabled = !(agentList && agentList.length);
+      ui.outlineFast.hidden = s.professionalMode;
+    }
+    const inputs = $('professional-draft');
+    inputs.hidden = !s.professionalMode || Boolean(latest);
+    if (inputs.dataset.request !== current.id) {
+      inputs.dataset.request = current.id; inputs.open = false;
+      inputs.querySelector('div').replaceChildren();
+    }
+    if (!inputs.hidden && !inputs.querySelector('textarea')) {
+      for (const [key, name] of Object.entries(window.ProfessionalView.fields)) {
+        const label = el('label', 'tag', name), input = el('textarea');
+        input.dataset.field = key; input.maxLength = 2400; input.placeholder = '留给 AI 拟定';
+        label.append(input); inputs.querySelector('div').append(label);
+      }
+    }
     renderOutlineRefs((workState && workState.attachments) || s.attachments || []);
     ui.outlineMeta.textContent = latest
       ? '大纲 · 第 ' + latest.version + ' 版 · ' + (latest.author === 'ai' ? '由 ' + nameOf(latest.provider) + ' 整理' : '你修改的') +
@@ -3716,6 +3775,7 @@
     const m = selected === null ? null : workState.modules[selected];
     show(ui.detail, Boolean(m));
     if (!m) return;
+    const request = current.id;
     const hadFocus = document.activeElement && ui.detail.contains(document.activeElement)
       ? { key: document.activeElement.dataset && document.activeElement.dataset.draftKey,
         start: document.activeElement.selectionStart, end: document.activeElement.selectionEnd } : null;
@@ -3809,6 +3869,9 @@
     const art = artifactBox(m);
     const modPreview = m.commit && !workState.applied ? previewBar(current.id, m.index, null, null, { compact: true }) : null;
     const race = arenaBox(m);
+    if (m.professional) parts.push(window.ProfessionalView.report(m.professional, {
+      part: 'module', index: m.index, openPr: () => api.githubOpen(request), read: (...args) => api.reportDiff(request, ...args),
+    }));
     if (deciding) {
       if (art) parts.push(art);
       if (modPreview) parts.push(modPreview);
@@ -4333,6 +4396,41 @@
 
   // The outline, kept light: the goal, the whiteboard (which is the list of modules), the one module picked on it, the questions,
   // and the other AIs' suggestions in one list.
+  function professionalOutline(o, approved) {
+    const card = el('section', 'card');
+    card.setAttribute('aria-label', '专业约束');
+    const view = window.ProfessionalView;
+    const model = o.professional;
+    if (!model) {
+      card.append(el('p', null, '这版大纲还没有专业约束。'), button('让 AI 补齐四栏', 'secondary small', () => runPlanner('revise')));
+      return card;
+    }
+    const edit = editingCard === 'professional' && !approved;
+    if (!approved && !edit) card.append(editLink(() => { editingCard = 'professional'; renderOutline(); }));
+    const inputs = {};
+    for (const [key, name] of Object.entries(view.fields)) {
+      const label = el('label', 'tag', name + ' · ' + view.label(model[key].source, approved));
+      if (edit) {
+        const input = el('textarea');
+        input.value = model[key].text;
+        input.maxLength = 2400;
+        input.setAttribute('aria-label', name);
+        inputs[key] = input;
+        label.append(input);
+      } else label.append(el('p', 'evidence', model[key].text));
+      card.append(label);
+    }
+    if (edit) card.append(formButtons(() => {
+      const next = clone(o);
+      for (const [key, input] of Object.entries(inputs)) {
+        if (!input.value.trim()) { input.focus(); ui.outlineError.textContent = '请写下决定，或保留 AI 的建议。'; return; }
+        if (input.value.trim() !== model[key].text) next.professional[key] = { text: input.value.trim(), source: 'user' };
+      }
+      return saveOutline(next);
+    }));
+    return card;
+  }
+
   function outlineCards(latest, approved, critiques) {
     const o = latest.outline;
     const vague = new Set((latest.vague || []).map(([m, c]) => m + '\u0000' + c));
@@ -4351,6 +4449,7 @@
       card.append(el('div', 'tag', '一句话目标'), el('div', 'goal', o.goal));
       return card;
     })());
+    if (outlineState.professionalMode) cards.push(professionalOutline(o, approved));
     if (boardPick !== null && boardPick >= o.modules.length) boardPick = null;
     const big = scaleCard(o, approved);
     if (big) cards.push(big);
@@ -4735,7 +4834,7 @@
   async function saveOutline(outline) {
     ui.outlineError.textContent = '';
     try {
-      await api.editOutline(current.id, outline);
+      await api.editOutline(current.id, outline, outlineState.latest.version);
       editingCard = null;
       await loadOutline();
     } catch (error) {
@@ -4842,6 +4941,11 @@
     return card;
   }
 
+  function draftDecisions() {
+    if (!outlineState?.professionalMode || outlineState.latest) return undefined;
+    return Object.fromEntries([...$('professional-draft').querySelectorAll('textarea')].filter(input => input.value.trim())
+      .map(input => [input.dataset.field, input.value.trim()]));
+  }
   async function runPlanner(kind) {
     if (!current || !outlineState || outlineState.running) return;
     const request = current.id;
@@ -4852,7 +4956,7 @@
       : '正在规划……通常需要一到几分钟。';
     renderOutline();
     try {
-      await api.runPlanner(request, kind, kind === 'revise' ? revisionNote() : '');
+      await api.runPlanner(request, kind, kind === 'revise' ? revisionNote() : '', null, draftDecisions(), ui.outlineNote.value.trim());
       if (current && current.id === request && kind === 'revise') { ui.outlineNote.value = ''; adopted.clear(); }
     } catch (error) {
       if (!current || current.id !== request) return;   // the user went on to another request meanwhile
@@ -4884,7 +4988,7 @@
     try {
       // 1. Draft outline
       markBusy('省心托管（1/4）：正在生成大纲……');
-      const draftRes = await api.runPlanner(reqId, 'draft', '');
+      const draftRes = await api.runPlanner(reqId, 'draft', '', null, draftDecisions());
       if (!stillHere()) return;
       stepsDone.push(draftRes && draftRes.switchedTo ? '自动切至 ' + nameOf(draftRes.switchedTo) + ' 生成大纲' : '生成大纲');
       await loadOutline();
@@ -4916,7 +5020,7 @@
         if (vagueCount) {
           noteLines.push('另外：请把不好检查的模糊验收标准改写成具体、能用 auto 自动测试检查的标准，减少开发途中打断用户。');
         }
-        const revRes = await api.runPlanner(reqId, 'revise', noteLines.join('\n'));
+        const revRes = await api.runPlanner(reqId, 'revise', noteLines.join('\n'), null, null, null);
         if (!stillHere()) return;
         stepsDone.push(suggestions.length ? '自动采纳 ' + suggestions.length + ' 条建议修订' : '细化模糊验收标准');
         if (revRes && revRes.switchedTo) stepsDone.push('切至 ' + nameOf(revRes.switchedTo));
@@ -4944,7 +5048,7 @@
       if (openQs.length) {
         const next = clone(finalOutline);
         for (const q of next.questions) if (q.answer === null && q.options && q.options.length) q.answer = q.options[0];
-        await api.editOutline(reqId, next);
+        await api.editOutline(reqId, next, outlineState.latest.version);
         if (!stillHere()) return;
         stepsDone.push('按推荐预填 ' + openQs.length + ' 个默认项');
         await loadOutline();
@@ -5007,7 +5111,7 @@
   ui.outlineApprove.addEventListener('click', async () => {
     ui.outlineError.textContent = '';
     try {
-      await api.approveOutline(current.id);
+      await api.approveOutline(current.id, outlineState.latest.version);
     } catch (error) {
       ui.outlineError.textContent = plainError(error);
     }
@@ -5543,6 +5647,7 @@
     }
     try {
       projectHub = await api.projectHub();
+      professionalOffer('professional-offer-chat', projectHub?.professional?.pending);
       renderProjectOverview();
       renderProjectHub();
     } catch { /* non-blocking */ }

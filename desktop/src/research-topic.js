@@ -70,8 +70,8 @@ function topicManager({ floors, backend, startFloor, notify }) {
     const p = floors.data.projects[folder];
     const floor = p?.floors.find((f) => f.state === 'active' && f.seed && !f.dispatched);
     if (!floor) return;
-    // Creating the engine state is synchronous. A crash before dispatch is safely replayed.
-    startFloor(folder, floor, {
+    // Record dispatch after the project preferences and engine state are ready.
+    await startFloor(folder, floor, {
       id: floor.seed,
       text: p.topic.tasks.find((t) => t.template === floor.template)?.text || floor.goal,
     });

@@ -41,7 +41,7 @@ import re
 import sqlite3
 import time
 
-from . import step_templates
+from . import professional, step_templates
 from .confined_sqlite import connect as connect_database
 from .outline_plans import (CHECK_WORDS, FOLDER, MAX_CRITERIA, OutlineError, canonical, extra_step, fingerprint, job as validate_job,
                             module_after, module_extras, module_roles, outline_role, role_task, validate)
@@ -186,6 +186,9 @@ def _context(request_text, outline, idx, done=None):
     answers = ['- %s 回答：%s' % (q['text'], q['answer']) for q in outline['questions'] if q['answer'] is not None]
     parts = ['用户最初的需求：\n<<<需求\n%s\n需求>>>' % request_text.strip(), '大纲的目标：' + outline['goal'],
              '全部模块：\n' + '\n'.join(order)]
+    if outline.get('professional'):
+        parts.append('已确认的专业约束（必须逐条遵守）：\n' + '\n'.join(
+            '%s %s：%s' % row for row in professional.constraints(outline)))
     if answers:
         parts.append('用户对问题的回答：\n' + '\n'.join(answers))
     if outline.get('notes'):
@@ -488,6 +491,8 @@ def review_prompt(request_text, outline, idx, summary, files=(), done=None, cont
     parts.append('只输出一个 JSON 对象，放在下面两行标记之间：\n%s\n%s\n%s' % (
         REVIEW_START, '{"verdict": "ok", "problems": [], "criteria": [{"index": 1, "result": "pass", "evidence": "证据"}]}',
         REVIEW_END) + (CHECK_MESSAGES_HINT if len(outline['modules']) > 1 else ''))
+    if outline.get('professional'):
+        parts.append(professional.REVIEW)
     return '\n\n'.join(parts)
 
 
@@ -583,8 +588,13 @@ def _messages_out(messages):
     return out
 
 
-def parse_review(output, criteria_count):
+def parse_review(output, criteria_count, outline=None, idx=0):
     value = _between(output, REVIEW_START, REVIEW_END)
+    extra_problems, report = [], None
+    if (outline or {}).get('professional') and isinstance(value, dict):
+        extra_problems, report = professional.review(value, outline, idx)
+        value.pop('constraints', None)
+        value.pop('report', None)
     if type(value) is not dict or not {'verdict', 'problems', 'criteria'} <= set(value) <= {'verdict', 'problems', 'criteria', 'messages'} \
             or value['verdict'] not in ('ok', 'changes'):
         raise WorkError('检查结果的格式不对')
@@ -594,6 +604,9 @@ def parse_review(output, criteria_count):
     problems = [_text(p, 300, '问题') for p in problems]
     if value['verdict'] == 'changes' and not problems:
         raise WorkError('检查员要求修改，但没有写要改什么')
+    if extra_problems:
+        value['verdict'] = 'changes'
+        problems.extend(extra_problems)
     items = value['criteria']
     if type(items) is not list or len(items) != criteria_count:
         raise WorkError('检查员没有逐条判断验收标准')
@@ -604,7 +617,7 @@ def parse_review(output, criteria_count):
             raise WorkError('检查员没有逐条判断验收标准')
         seen[item['index']] = {'result': item['result'], 'evidence': _text(item['evidence'], 500, '证据')}
     return {'verdict': value['verdict'], 'problems': problems, 'criteria': [seen[n] for n in range(1, criteria_count + 1)],
-            'messages': _messages_out(value.get('messages', []))}
+            'messages': _messages_out(value.get('messages', [])), **({'report': report} if report else {})}
 
 
 def _helpers(value):
@@ -683,6 +696,8 @@ class WorkLedger:
             self.db.execute('ALTER TABLE work_modules ADD COLUMN question TEXT')
         if 'tweak' not in module_columns:
             self.db.execute('ALTER TABLE work_modules ADD COLUMN tweak TEXT')
+        if 'professional_report' not in module_columns:
+            self.db.execute('ALTER TABLE work_modules ADD COLUMN professional_report TEXT')
         if 'gate_evidence' not in module_columns:
             self.db.execute('ALTER TABLE work_modules ADD COLUMN gate_evidence TEXT')
         if 'last_problem_sig' not in module_columns:
@@ -980,6 +995,7 @@ class WorkLedger:
                 prompt += '\n\n' + module['reason']
         return {'action': kind, 'step': number, 'module': module['idx'], 'name': module['name'], 'level': module['level'],
                 'round': module['round'], 'provider': job['provider'], 'model': model, 'commit': module['last_commit'],
+                **({'professional': True} if outline.get('professional') else {}),
                 'role': chosen and chosen['name'],
                 'reuse': [r['id'] for r in outline['modules'][module['idx']]['reuse']] if chosen is None else [],
                 'prompt': prompt, 'expires_at': grant['expires_at'], 'folder': outline['modules'][module['idx']]['folder'], 'live': live}
@@ -1090,7 +1106,7 @@ class WorkLedger:
                         parsed['waiting_for'] = self._wanted(request_id, outline, begun, parsed['waiting_for'])
                     else:
                         if begun['role_id'] is None:
-                            parsed = parse_review(output, len(criteria))
+                            parsed = parse_review(output, len(criteria), outline, begun['idx'])
                             failed_auto = ['验收标准 %d 没有满足：%s' % (n, item['evidence'])
                                            for n, (c, item) in enumerate(zip(criteria, parsed['criteria']), 1)
                                            if (defer or c['check'] == 'auto') and item['result'] == 'fail']
@@ -1189,12 +1205,25 @@ class WorkLedger:
                     self._accepting_or_done(request_id, begun['idx'], now)
                 return self._step_result(request_id, step_no)
             # a review of the module's last written version
+            if parsed.get('report') and parsed['verdict'] == 'ok':
+                report = parsed['report']
+                report['commit'] = module['last_commit']
+                report['automated'] = module['gate_evidence'] or ''
+                peers = self.db.execute('SELECT last_commit, professional_report FROM work_modules WHERE request_id=? AND idx!=?',
+                                        (request_id, begun['idx'])).fetchall()
+                reports = [json.loads(peer['professional_report'] or '{}') for peer in peers]
+                if all(r.get('commit') and r['commit'] == peer['last_commit'] for r, peer in zip(reports, peers)):
+                    satisfied = set(report['passed']).union(*(r.get('passed', []) for r in reports))
+                    failed_auto.extend('%s「%s」尚未在任何模块得到验证' % (label, text)
+                                       for key, label, text in professional.constraints(outline) if key not in satisfied)
             problems = parsed['problems'] + failed_auto
             if parsed['verdict'] == 'changes' or failed_auto:
                 self._close_step(request_id, step_no, 'changes', '\n'.join(problems)[:2000], None, now)
                 self._send_back(request_id, module, problems, now)
                 return self._step_result(request_id, step_no)
             self._close_step(request_id, step_no, 'ok', '\n'.join(parsed['problems'])[:2000] or '没有发现问题', None, now)
+            if parsed.get('report'):
+                self._module(request_id, begun['idx'], now, professional_report=json.dumps(parsed['report'], ensure_ascii=False))
             self.db.execute('DELETE FROM work_checks WHERE request_id=? AND idx=?', (request_id, begun['idx']))
             pending = 0
             for n, (c, item) in enumerate(zip(criteria, parsed['criteria']), 1):
@@ -1460,7 +1489,7 @@ class WorkLedger:
                         (outcome, summary, commit, now, request_id, step_no))
 
     MODULE_FIELDS = frozenset({'state', 'round', 'failures', 'problems', 'reason', 'last_commit', 'phase', 'waits', 'merged_commit', 'reopens',
-                               'rescues', 'rescue_provider', 'rescue_model', 'question', 'tweak', 'gate_evidence', 'last_problem_sig',
+                               'rescues', 'rescue_provider', 'rescue_model', 'question', 'tweak', 'gate_evidence', 'professional_report', 'last_problem_sig',
                                'failovers', 'rescue_review_provider', 'rescue_review_model'})
     def prompt_for(self, request_id, idx, request_text):
         """Build the authoritative write prompt for one module (used by Best-of-N arena)."""
@@ -1851,6 +1880,11 @@ class WorkLedger:
                               **({k: checks[n][k] for k in ('result', 'evidence', 'decided_by', 'reason')} if n in checks else
                                  {'result': None, 'evidence': None, 'decided_by': None, 'reason': None})}
                              for n, c in enumerate(source['criteria'], 1)],
+                **({'professional': {**json.loads(row['professional_report']),
+                                     'commits': [s['commit_id'] for s in steps if s['kind'] == 'write' and s['commit_id']],
+                                     'summary': next((s['summary'].split('\n')[0] for s in reversed(steps)
+                                                      if s['kind'] == 'write' and s['outcome'] == 'ok' and s['summary']), '')}}
+                   if outline.get('professional') and row['professional_report'] and row['state'] in ('accepting', 'done') else {}),
                 'steps': steps[-30:],
                 'rescues': row['rescues'], 'failovers': row['failovers'], 'question': row['question'], 'tweak': row['tweak'],
                 'rescuer': {'provider': row['rescue_provider'], 'model': row['rescue_model']} if row['rescue_provider'] else None,

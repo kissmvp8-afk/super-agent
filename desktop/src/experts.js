@@ -1,10 +1,12 @@
 'use strict';
+const tastes = require('./expert-tastes');
 const fs = require('node:fs');
 const path = require('node:path');
 const { createHash, randomUUID } = require('node:crypto');
 const { noteName, START, END } = require('./obsidian');
 const vaultFiles = require('./vault-files');
 const { lessonText } = require('./share');
+const { cleanReportText } = require('./professional-report');
 
 const hash = (value) => createHash('sha256').update(String(value)).digest('hex').slice(0, 16);
 const checklist = (level, text, rule) => ({ level, text, rule });
@@ -119,6 +121,7 @@ function measured(rule, d) {
 class Experts {
   constructor(file, { defaultVault = () => null } = {}) {
     Object.assign(this, { file, defaultVault });
+    this.preparing = new Map();
     this.data = { profiles: {}, ledger: {}, dismissed: {}, drafts: {}, known: {}, vault: null };
     try {
       Object.assign(this.data, JSON.parse(fs.readFileSync(file, 'utf8')));
@@ -143,6 +146,7 @@ class Experts {
     const p = { ...profile(base), id, source: base.source },
       vault = this.vault();
     const content = {};
+    let handwritten = [];
     if (vault && fs.existsSync(vault))
       for (const k of sections.slice(0, 4)) {
         const file = vaultFiles.locate(vault, [...this.folder(id, base.name), k + '.md']);
@@ -153,6 +157,11 @@ class Experts {
         }
         const source = fs.readFileSync(file, 'utf8');
         content[k] = lines(source);
+        if (k === '口味') {
+          const a = source.indexOf(START), b = source.indexOf(END);
+          content[k] = a >= 0 && b > a ? lines(source.slice(a + START.length, b)) : [];
+          handwritten = lines(a >= 0 && b > a ? source.slice(0, a) + source.slice(b + END.length) : source);
+        }
         if (k === '验收清单') {
           const a = source.indexOf(START),
             b = source.indexOf(END);
@@ -191,7 +200,15 @@ class Experts {
       if (content['知识'] && ledger.exported?.includes(hash(k.text))) continue;
       if (!p.knowledge.some((x) => x.text === k.text)) p.knowledge.push(k);
     }
-    if (content['口味']) p.tastes = content['口味'];
+    let entries = (content['口味'] || ledger.exportedTastes || p.tastes).map(tastes.parse);
+    for (const edit of ledger.tasteEdits || []) entries = tastes.apply(entries, edit);
+    p.managedTastes = entries.map(tastes.format);
+    p.tasteEntries = [...entries, ...handwritten.map(tastes.parse)];
+    p.tastes = p.tasteEntries.map(tastes.format);
+    // Old habit experts duplicated a personal taste in their advice. Explicit musts and principles keep their scope.
+    if (p.source === '用户习惯')
+      p.checks = p.checks.map(c => c.level === 'advice' && !tastes.PRINCIPLE.test(c.text) && p.tasteEntries.some(e => e.text === c.text)
+        ? { ...c, text: '交付前核对这个项目指定的偏好' } : c);
     p.used = Object.keys(ledger.uses || {}).length;
     p.blocked = Object.keys(ledger.blocks || {}).length;
     return p;
@@ -200,6 +217,8 @@ class Experts {
     return [...new Set([...SEEDS.map((s) => s.id), ...Object.keys(this.data.profiles)])];
   }
   match(folder, request, template, goal) {
+    const remembered = this.data.tasteContexts?.[hash(folder + '\0' + request)]?.goal;
+    if (remembered) goal = remembered + ' ' + goal;
     const scope = hash(folder + '\\0' + request),
       list = [];
     for (const id of this.ids()) {
@@ -218,6 +237,89 @@ class Experts {
       list.push(p);
     }
     return list;
+  }
+  projectLabel(folder) {
+    const labels = (this.data.tasteProjects ??= {});
+    const id = hash(folder);
+    if (!labels[id]) {
+      const name = path.basename(folder).replace(/[、·\r\n]/g, ' ').slice(0, 60) || '项目';
+      labels[id] = Object.values(labels).includes(name) ? name + ' (' + id.slice(0, 5) + ')' : name;
+    }
+    return labels[id];
+  }
+  async prepare(folder, request, template, goal, words, ask, { revision = false, describe, relayed = false } = {}) {
+    // Overlapping requests in a building share the answer to its first question.
+    const previous = this.preparing.get(folder) || Promise.resolve();
+    const next = previous.catch(() => {}).then(async () => {
+      const contexts = (this.data.tasteContexts ??= {});
+      const key = hash(folder + '\0' + request);
+      const existing = contexts[key];
+      if (existing && !revision) return [];
+      const changed = [];
+      let preference = tastes.preference(words);
+      const last = this.data.lastTaste?.[hash(folder)];
+      if (!preference && tastes.KEEP_LAST.test(words) && last) preference = { text: last.text, persistent: true };
+      if (revision && !preference) return [];
+      const list = this.match(folder, request, template, goal);
+      const relevant = list.filter(p => p.tasteEntries.length);
+      const author = (relevant.find(p => p.triggers.length) || list.find(p => p.triggers.length) || relevant[0] || list[0])?.id;
+      if (!author || (!preference && !relevant.length)) {
+        // A coordinator paraphrase may mention a style the user never requested.
+        if (relayed) { contexts[key] = { values: {}, goal: goal.slice(0, 600) }; this.save(); }
+        return [];
+      }
+      const project = this.projectLabel(folder);
+      const entries = list.flatMap(p => p.tasteEntries);
+      let scene = existing?.scene || tastes.scenario(goal, entries, project);
+      if (!existing && describe && !tastes.familiar(goal, entries, project)) {
+        const result = await describe({ folder, request, goal, scenes: [...new Set(entries.map(e => e.scene).filter(s => s !== tastes.LEGACY))] });
+        if (typeof result === 'string' && result.trim() && result.length <= 56 && !/[·\r\n/\\<>]/.test(result)) scene = result.trim();
+      }
+      const record = { ...existing, scene, goal: goal.slice(0, 600), values: existing?.values || {} };
+      const sharedAnswers = new Map();
+      for (const p of list) {
+        if (p.id !== author && !p.tasteEntries.length) continue;
+        const choice = tastes.choose(p.tasteEntries, record.scene, project);
+        let value = choice.value, remember = choice.bind, legacy;
+        if (preference) {
+          // An explicit request wins over all the experts' softer preferences for this job.
+          value = preference.text;
+          remember = preference.persistent && p.id === author;
+        } else if (choice.choices) {
+          const signature = JSON.stringify(choice.choices);
+          if (!sharedAnswers.has(signature)) sharedAnswers.set(signature, await ask(p.name, choice.choices, project));
+          value = sharedAnswers.get(signature);
+          if (!choice.choices.includes(value)) throw new Error('请先选一下这个项目的口味');
+          remember = true;
+          legacy = choice.legacy;
+        }
+        if (!value) continue;
+        const local = p.tasteEntries.find(e => e.scene === record.scene && e.projects.includes(project));
+        if (remember && local?.text !== value) {
+          changed.push(p.id);
+          const ledger = this.data.ledger[p.id];
+          (ledger.tasteEdits ??= []).push({ project, scene: record.scene, text: value, previous: local?.text, legacy });
+          if (local) (ledger.tasteHistory ??= []).push(new Date().toISOString().slice(0, 10) + ' ' + project + ' · ' + record.scene + '：从 ' + local.text + ' 改成 ' + value);
+        }
+        record.values[p.id] = { text: value, temporary: Boolean(preference && !remember) };
+      }
+      contexts[key] = record;
+      if (preference) (this.data.lastTaste ??= {})[hash(folder)] = { request, text: preference.text };
+      this.save();
+      return changed;
+    });
+    this.preparing.set(folder, next);
+    try { return await next; } finally { if (this.preparing.get(folder) === next) this.preparing.delete(folder); }
+  }
+  tasteFor(p, folder, request, goal) {
+    const record = this.data.tasteContexts?.[hash(folder + '\0' + request)];
+    const project = this.data.tasteProjects?.[hash(folder)];
+    const scene = record?.scene || tastes.scenario(goal, p.tasteEntries);
+    const chosen = record?.values[p.id];
+    const local = p.tasteEntries.find(e => e.scene === scene && project && e.projects.includes(project));
+    const text = chosen?.temporary ? chosen.text : local?.text;
+    const principles = p.tasteEntries.filter(e => tastes.PRINCIPLE.test(e.text)).map(e => '长期原则：' + e.text);
+    return [...principles, ...(text && text !== tastes.DELEGATE ? ['这次的口味（用户当下的要求优先）：' + text] : [])].join('\n');
   }
   prompt(folder, req, template, goal) {
     const list = this.match(folder, req, template, goal);
@@ -241,12 +343,12 @@ class Experts {
               .map((k) => k.text)
               .join('\n') +
             '\n' +
-            p.tastes.slice(-6).join('\n'),
+            this.tasteFor(p, folder, req, goal),
         )
         .join('')
     );
   }
-  inspect({ folder, request, template, goal, scope, attempt, evidence, checks = [] }) {
+  inspect({ folder, request, template, goal, scope, attempt, evidence, checks = [], professional = false }) {
     const problems = [],
       advice = [];
     let needsRun = false;
@@ -262,7 +364,8 @@ class Experts {
         const result = measured(c.rule, evidence);
         if (result === true || (result === null && reply?.pass === true && typeof reply.note === 'string' && reply.note.trim()))
           continue;
-        const why = p.name + ' · ' + c.text;
+        const detail = typeof reply?.note === 'string' ? lessonText(reply.note).slice(0, 160) : '';
+        const why = p.name + ' · ' + c.text + (professional && reply?.note ? '：' + cleanReportText(reply.note).slice(0, 240) : '');
         if (c.level === 'advice') {
           advice.push(why);
           suggestions.push(why);
@@ -272,7 +375,6 @@ class Experts {
         if (['measured', 'baseline', 'seeds', 'reward', 'comparison'].includes(c.rule)) needsRun = true;
         const incident = hash(exercise + '\\0' + id);
         ledger.blocks[incident] ??= { attempt };
-        const detail = typeof reply?.note === 'string' ? lessonText(reply.note).slice(0, 160) : '';
         const lesson = detail ? c.text + '：' + detail : c.text;
         if (!pending.includes(lesson)) pending.push(lesson);
       }
@@ -348,23 +450,30 @@ class Experts {
     this.save();
     return id;
   }
-  sync(vault) {
+  sync(vault, ids = this.ids(), { tasteOnly = false } = {}) {
     // Read direct edits from the previously selected vault before switching its location.
-    const profiles = this.ids().map((id) => this.get(id));
+    const profiles = ids.map((id) => this.get(id));
     for (const p of profiles) {
       const dir = this.folder(p.id, p.name);
       const learned = p.knowledge.filter((k) => k.source === '项目验证');
-      const stats = ['请过 ' + p.used + ' 次，挡下 ' + p.blocked + ' 个问题。', ...learned.map((k) => '- ' + k.text)].join('\n');
+      const statsFile = vaultFiles.locate(vault, [...dir, '履历.md']);
+      const statsNote = fs.existsSync(statsFile) ? fs.readFileSync(statsFile, 'utf8') : '';
+      const marks = [statsNote.indexOf(START), statsNote.indexOf(END)];
+      const earlier = marks[0] >= 0 && marks[1] > marks[0] ? lines(statsNote.slice(marks[0] + START.length, marks[1])) : [];
+      const stats = ['请过 ' + p.used + ' 次，挡下 ' + p.blocked + ' 个问题。', ...new Set([...earlier, ...learned.map(k => k.text), ...(this.data.ledger[p.id]?.tasteHistory || [])].map(t => '- ' + t))].join('\n');
       const body = [
         p.knowledge.map((k) => '【' + k.source + '】' + k.text),
         [...p.templates.map((t) => '模板 ' + t), ...p.triggers],
         p.checks.map((c) => (c.level === 'must' ? '必须：' : '建议：') + c.text),
-        p.tastes,
+        p.managedTastes,
         [],
       ];
       for (const [i, k] of sections.entries()) {
+        if (tasteOnly && k !== '口味' && k !== '履历') continue;
         const parts = [...dir, k + '.md'];
-        if (this.data.refresh?.[p.id] && k !== '履历') {
+        if (k === '口味') {
+          vaultFiles.write(vault, parts, body[i].map(t => '- ' + t).join('\n'), { managed: true });
+        } else if (this.data.refresh?.[p.id] && k !== '履历') {
           const file = vaultFiles.locate(vault, parts);
           const old = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
           const a = old.indexOf(START),
@@ -391,12 +500,16 @@ class Experts {
       }
       const ledger = this.data.ledger[p.id];
       if (ledger) {
-        ledger.learned = ledger.learned.filter((k) => p.knowledge.some((row) => row.text === k.text));
-        ledger.exported = ledger.learned.map((k) => hash(k.text));
+        if (!tasteOnly) {
+          ledger.learned = ledger.learned.filter((k) => p.knowledge.some((row) => row.text === k.text));
+          ledger.exported = ledger.learned.map((k) => hash(k.text));
+        }
+        ledger.tasteEdits = [];
+        ledger.exportedTastes = p.managedTastes;
       }
     }
     this.data.vault = vault;
-    this.data.refresh = {};
+    if (!tasteOnly && this.data.refresh) for (const id of ids) delete this.data.refresh[id];
     this.save();
   }
 }

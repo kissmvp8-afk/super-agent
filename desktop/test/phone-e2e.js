@@ -83,6 +83,7 @@ function fakeApp() {
         modules: [
           { index: 0, name: '记一笔', what: outline.modules[0].what, state: 'done', plain: '已完成', round: 1,
             dispatch: { write: { provider: 'claude', model: 'sonnet' }, review: { provider: 'codex', model: null } },
+            professional: { summary: '记下后能找回。', files:['items.js'], added:'POST /items', changed:'无', removed:'无', covered:'返回 id', uncovered:'并发未测', diff:'+ const id = 1;', shortened:false, pr:null },
             planned: outline.modules[0].parts, criteria: [{ index: 1, text: '填好金额点保存，列表里马上出现这一笔', result: true, decided_by: 'user' }],
             steps: [
               { step_no: 1, kind: 'write', provider: 'claude', model: 'sonnet', started_at: 1795000000, finished_at: 1795000300, outcome: 'ok', summary: '写好了记账表单和保存功能。' },
@@ -413,6 +414,11 @@ async function main() {
       await page.locator('#plan-list button', { hasText: '记一笔' }).click();
       await page.locator('#module.open').waitFor();
       await page.locator('#module-body .log li', { hasText: '检查通过' }).waitFor();
+      const technical = page.locator('#module-body .professional-report');
+      await technical.getByText('并发未测').waitFor();
+      assert.equal(await technical.locator('pre').isVisible(), false);
+      await technical.getByText('查看 diff').click();
+      await technical.getByText('+ const id = 1;').waitFor();
       await snap('8-module-done');
       await page.click('#module-back');
       await page.waitForFunction(() => !document.querySelector('#module').classList.contains('open'));

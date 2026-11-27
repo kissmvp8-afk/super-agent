@@ -1,6 +1,7 @@
 'use strict';
 const { readOfficial } = require('./public-document');
 const { ExpertLibrary } = require('./expert-public');
+const tastes = require('./expert-tastes');
 const { hash } = require('./experts');
 function extract(output, tag) {
   const text = typeof output === 'string' ? output : output.tail || output.output || '';
@@ -62,9 +63,11 @@ function expertActions({ experts, services, runAI, who, secretOf, notify }) {
           name: input.name,
           templates: [input.template],
           triggers: input.trigger ? [input.trigger] : [],
-          checks: [{ level: input.level === 'must' ? 'must' : 'advice', text: input.text }],
+          checks: [{ level: input.level === 'must' ? 'must' : 'advice', text: input.from === 'habit' && input.level !== 'must' && !tastes.PRINCIPLE.test(input.text) ? '交付前核对这个项目指定的偏好' : input.text }],
           knowledge: input.from === 'habit' ? [] : [{ text: input.text, source: '经验库' }],
-          tastes: input.from === 'habit' ? [input.text] : [],
+          tastes: input.from === 'habit' ? [tastes.PRINCIPLE.test(input.text) ? input.text : tastes.format({
+            scene: tastes.scenario(services.projectGoal?.(folder) || input.trigger || '本项目'), text: input.text, projects: [experts.projectLabel(folder)],
+          })] : [],
         },
         input.from === 'habit' ? '用户习惯' : '经验库',
         'local:' + input.from + input.text,

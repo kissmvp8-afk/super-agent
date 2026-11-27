@@ -10,7 +10,7 @@ import os
 import string
 from pathlib import Path
 
-from . import step_templates
+from . import professional, step_templates
 from .outline_plans import (CHECK_WORDS, LIMITS, MAX_PARTS, ROLE_STEP_WORDS, OutlineError, PROVIDERS, REUSE_ID, canonical, extra_step, job, role, role_ai, role_id, role_task, roles as _roles,
                             scale as _scale, validate, validate_suggestions)
 
@@ -458,12 +458,16 @@ def _new_roles(value, offered):
     return made
 
 
-def parse_outline(output, offered=(), rules=()):
+def parse_outline(output, offered=(), rules=(), *, professional_mode=False, previous=None):
     """The planning AI's outline. It names roles by id; the copies of the roles are the app's (offered), never the AI's, except the
     roles it made for this request (new_roles), which the user sees marked and can keep or drop. The team's rules are the app's."""
     value = _between(output, OUTLINE_START, OUTLINE_END)
     if type(value) is not dict:
         raise OutlineError('AI 返回的内容格式不对，请再试一次')
+    if professional_mode:
+        value['professional'] = professional.sections(value.get('professional'), OutlineError, planner=True, previous=previous)
+    else:
+        value.pop('professional', None)
     made = _new_roles(value, offered)
     if offered or made:
         value['roles'] = list(offered) + made

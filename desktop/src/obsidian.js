@@ -40,7 +40,7 @@ function merged(file, managed, frontmatter = '') {
   if (old !== null) {
     const a = old.indexOf('<!-- super-agent:start'), b = old.indexOf(END);
     if (a >= 0 && b > a) return old.slice(0, a) + block + old.slice(b + END.length);
-    return old.replace(/\s*$/, '\n\n') + block + '\n';   // the user removed the marks: add the app's part at the end, change nothing else
+    return old + (old.endsWith('\n\n') ? '' : old.endsWith('\n') ? '\n' : '\n\n') + block + '\n';   // the user removed the marks: add the app's part at the end, change nothing else
   }
   return (frontmatter ? frontmatter + '\n' : '') + block + '\n\n## 我的笔记\n\n';
 }
