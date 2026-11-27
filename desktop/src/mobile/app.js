@@ -456,15 +456,11 @@
       }});
   }
   $('home-ideas').onclick = ()=>unfold($('home-ideas'), ()=>openIdeas(null));
-    // 灵感箱上写着有几个想法在聊
-    let ideasAsked = 0;
-    async function ideaCount() {
-      if (Date.now() - ideasAsked < 4000) return; ideasAsked = Date.now();
-      try {
-        const n = (await api('ideas', { action: 'list', project: null })).filter(c => c.status === 'open' || c.status === 'planting').length;
-        $('home-ideas').querySelector('em').textContent = n ? n + ' 个在聊' : '';
-      } catch { /* later */ }
-    }
+  // 灵感箱上写着有几个想法在聊（电脑在 state 里给 ideas：在聊和交接中的张数；旧版本没有就不写）
+  function ideaCount() {
+    const n = Number.isInteger(state?.ideas) ? state.ideas : 0;
+    $('home-ideas').querySelector('em').textContent = n ? n + ' 个在聊' : '';
+  }
   $('project-ideas').onclick = ()=>openIdeas(viewing);
   let lastChatTurn = '';
   function drawChat() {
