@@ -104,14 +104,17 @@ class Memory {
   list() { return this.items.map(({ kind, text, source, times }) => ({ kind, text, source, times })); }
 
   // The words the planning AI reads: standing project brief/decisions (when present), then "配色：蓝色系" and project gotchas.
-  forPlanning(folder = null, extraLines = []) {
+  forPlanning(folder = null, extraLines = [], { scopedTastes = false } = {}) {
     const label = { colour: '配色', look: '风格', platform: '平台', tech: '常用技术', answer: '以前回答过' };
     const out = [];
     for (const line of Array.isArray(extraLines) ? extraLines : []) {
       const cleaned = clean(line, 190);
       if (cleaned) out.push(cleaned);
     }
-    for (const i of this.items) out.push(label[i.kind] + '：' + i.text);
+    for (const i of this.items) {
+      if (scopedTastes && (['look', 'colour'].includes(i.kind) || (i.kind === 'answer' && /风格|配色|颜色|排版|口味/.test(i.text)))) continue;
+      out.push(label[i.kind] + '：' + i.text);
+    }
     if (folder) {
       for (const g of this.listGotchas(folder)) out.push('本项目避坑经验：' + g.text);
     }

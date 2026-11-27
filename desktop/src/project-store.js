@@ -44,6 +44,7 @@ function defaultProject() {
   return {
     mode: 'simple',   // 'simple' | 'project'
     upgradedAt: null,
+    professional: { enabled: false, asked: false, pending: false, floors: {} },
     brief: { goal: '', verify: '', redlines: '', extra: '' },
     memory: { index: '', topics: [] },
     pacing: {
@@ -149,6 +150,37 @@ class ProjectStore {
     return this.projects[folder];
   }
 
+  professionalMode(folder, floor = null) {
+    const mode = this.projects[folder]?.professional;
+    return (floor && mode?.floors[floor] !== undefined) ? mode.floors[floor] : mode?.enabled === true;
+  }
+
+  setProfessional(folder, enabled, floor = null) {
+    const mode = this._ensure(folder).professional;
+    if (floor !== null) {
+      if (!/^f-[a-z0-9-]{1,80}$/i.test(floor) || (typeof enabled !== 'boolean' && enabled !== null))
+        throw new ProjectStoreError('楼层设置不对');
+      if (enabled === null) delete mode.floors[floor];
+      else mode.floors[floor] = enabled;
+    } else {
+      if (typeof enabled !== 'boolean') throw new ProjectStoreError('专业模式设置不对');
+      mode.enabled = enabled;
+      mode.asked = true;
+      mode.pending = false;
+    }
+    this.save();
+  }
+
+  offerProfessional(folder, floor, words) {
+    const mode = this._ensure(folder).professional;
+    if (mode.asked || mode.enabled || Object.hasOwn(mode.floors, floor) ||
+        !/数据库表|数据结构|(?:系统|软件|前端|后端|服务|分层|微服务)?架构|(?<!充电)(?<!耳机)(?<!电源)(?<!硬件)接口|\b(?:API|SQL|GraphQL|React|Vue|Django|FastAPI|Spring Boot|Next\.js)\b/i.test(words)) return false;
+    mode.asked = true;
+    mode.pending = true;
+    this.save();
+    return true;
+  }
+
   // Read just what the neighborhood needs without copying conversation history or private memory.
   standing(folder) {
     const p = this.projects[folder];
@@ -162,6 +194,7 @@ class ProjectStore {
     return {
       mode: p.mode,
       upgradedAt: p.upgradedAt,
+      professional: { ...p.professional, floors: { ...p.professional.floors } },
       brief: { ...p.brief },
       briefChars: formatBrief(p.brief).length,
       maxBriefChars: MAX_BRIEF_CHARS,
@@ -432,6 +465,13 @@ function load(file) {
     if (entry.memory && typeof entry.memory === 'object') {
       const bounded = enforceMemoryBounds(entry.memory.index || '', entry.memory.topics || []);
       base.memory = { index: bounded.index, topics: bounded.topics };
+    }
+    if (entry.professional) {
+      base.professional.enabled = entry.professional.enabled === true;
+      base.professional.asked = entry.professional.asked === true;
+      base.professional.pending = entry.professional.pending === true;
+      for (const [id, value] of Object.entries(entry.professional.floors || {}))
+        if (/^f-[a-z0-9-]{1,80}$/i.test(id) && typeof value === 'boolean') base.professional.floors[id] = value;
     }
     if (entry.pacing && typeof entry.pacing === 'object') {
       const mp = Number(entry.pacing.maxParallel);

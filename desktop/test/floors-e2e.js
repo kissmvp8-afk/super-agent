@@ -27,17 +27,35 @@ const ROADMAP = { goal: '让 tita 在 1 米/秒下刹车距离不超过 0.5 米�
   thresholds: [{ key: 'brake_distance', label: '刹车距离', op: '<=', target: 0.5, unit: '米' }, { key: 'reward', label: '平均奖励', op: '>=', target: 200, unit: '' }],
   train: 'sleep 1; echo "iteration 300 / 300"', eval: EVAL };
 
+const technicalPlan = {
+  goal: '保存一笔条目并返回编号',
+  modules: [{ name: '保存条目', folder: 'items', what: '实现 POST /items', criteria: [{ text: '能新建条目', check: 'auto' }],
+    dispatch: { write: { provider: 'claude', model: 'sonnet' }, review: { provider: 'codex', model: null } } }],
+  professional: { architecture: '使用一个函数', interfaces: '提供 POST /items', data: '返回对象', stack: '使用 JavaScript' },
+};
+const technicalReview = valid => ({
+  verdict: 'ok', problems: [], criteria: [{ index: 1, result: 'pass', evidence: '检查了 items.js' }],
+  constraints: Object.keys(technicalPlan.professional).map(k => ({ id: k + '.1', result: k === 'interfaces' && !valid ? 'fail' : 'pass',
+    file: 'modules/items/items.js', quote: 'createItem', evidence: k === 'interfaces' && !valid ? 'POST /items 的返回值缺少 id' : '核对 createItem 的返回对象' })),
+  report: { added: 'POST /items', changed: '无', removed: '无', covered: '检查了返回对象', uncovered: '并发请求未测' },
+});
+
 function fakeCli(bin, name, log) {
   const body = name === 'claude' ? `
 case " $* " in *" -p "*) input=$(cat); echo "claude $*" >> '${log}'
   case " $* " in
     *" acceptEdits "*)
-      case "$input" in *"第 0 轮（基线）"*) echo "# 读 TensorBoard 日志，输出 super_agent_metrics.json" > super_agent_eval.py
+      case "$input" in *"已确认的专业约束"*)
+          mkdir -p modules/items
+          if [ -f modules/items/items.js ]; then echo 'const createItem = () => ({id: 1});' > modules/items/items.js; else echo 'const createItem = () => ({});' > modules/items/items.js; fi
+          ${say(M.change, {summary:'现在可以保存条目。',how_to_try:'调用 createItem'})} ;;
+        *"第 0 轮（基线）"*) echo "# 读 TensorBoard 日志，输出 super_agent_metrics.json" > super_agent_eval.py
           ${say(M.change, { summary: '写好了评估脚本 super_agent_eval.py：读最新一次训练的 TensorBoard 日志，跑 20 次 1 米/秒刹车，输出刹车距离和平均奖励。训练配置没动。' })} ;;
         *) b=$(sed -n 's/^BRAKE = //p' rewards.py); nb=$(python3 -c "print($b+0.5)"); echo "BRAKE = $nb" > rewards.py
           ${say(M.change, { summary: '把刹车奖励的权重加大 0.5（rewards.py 的 BRAKE），其他不动。' })} ;;
       esac ;;
     *) case "$input" in
+        *OUTLINE_JSON*) ${say(['<<<OUTLINE_JSON','OUTLINE_JSON>>>'],technicalPlan)} ;;
         *CHAPTER_JSON*) case "$input" in
           *"本章：实验"*) if [ ! -e '${log}.bad' ]; then touch '${log}.bad'; ${say(M.chapter,{body:'刹车距离为 99 米。[[S1]]'})};
             else ${say(M.chapter,{body:'评估记录显示，{{F1}}。[[S1]]'})}; fi ;;
@@ -47,7 +65,8 @@ case " $* " in *" -p "*) input=$(cat); echo "claude $*" >> '${log}'
           *) ${say(M.document, { chosen: '控制初速度', options: [{ title: '控制初速度', tradeoff: '便于复现实验' }, { title: '提高力矩', tradeoff: '设备限制' }], reason: '已有测量可复核', sources: ['制动周报'] })} ;;
           esac ;;
         *ROADMAP_JSON*) case "$input" in *制动周报*) echo "read survey handoff" >> '${log}' ;; esac
-          ${say(M.roadmap, ROADMAP)} ;;
+          case "$input" in *"专业模式已开启"*) ${say(M.roadmap, {...ROADMAP, professional: technicalPlan.professional})} ;;
+            *) ${say(M.roadmap, ROADMAP)} ;; esac ;;
         *CONCLUSION_JSON*) ${say(M.analyze, { conclusion: '刹车距离比上一轮短了，平均奖励也在涨，但还没到门槛。只跑了一个随机种子，下一轮最好换两个种子确认。',
           options: [{ title: '再加大刹车奖励', what: '把 BRAKE 再加 0.5，预计刹车距离再短 20% 左右' }, { title: '加一个侧翻惩罚', what: '防止刹车太猛翻车，刹车距离可能略变长' }], recommended: 0 })} ;;
         *) echo "好的" ;;
@@ -56,6 +75,7 @@ case " $* " in *" -p "*) input=$(cat); echo "claude $*" >> '${log}'
   exit 0 ;; esac` : `
 if [ "$1" = "exec" ]; then input=$(cat); echo "codex $*" >> '${log}'
   case "$input" in
+    *"已确认的专业约束"*) if grep -q 'id: 1' modules/items/items.js; then ${say(M.review,technicalReview(true))}; else ${say(M.review,technicalReview(false))}; fi ;;
     *DOCUMENT_JSON*) case "$input" in
       *"目标：写一份制动试验报告"*)
         floor=$(printf '%s\\n' "$input" | sed -nE 's/.*(f-[0-9a-f]{12}) 调研层.*/\\1/p' | head -1)
@@ -80,6 +100,7 @@ async function main() {
   const topicProject = path.join(work, 'tita-论文'); fs.mkdirSync(topicProject);
   fs.writeFileSync(path.join(topicProject,'rewards.py'),'BRAKE = 1.0\n');
   fs.writeFileSync(path.join(topicProject,'制动周报.md'),'固定初速度可以比较制动效果。\n');
+  const proProject = path.join(work, '专业开发'); fs.mkdirSync(proProject);
   const vault = path.join(work, 'vault'); fs.mkdirSync(vault);
   const userData = path.join(work, 'user-data'); fs.mkdirSync(userData);
   const log = path.join(work, 'ai.log');
@@ -185,9 +206,15 @@ async function main() {
     await city.locator('summary', { hasText: '2 层' }).click();
     await shot('小区.png');
     await city.getByRole('button', { name: /2 楼/ }).click();
-    assert.match(await page.locator('#input').getAttribute('placeholder'), /开发层/);
+    await page.waitForFunction(() => document.querySelector('#input').placeholder.includes('开发层'));
 
     // 3. On the research floor, the goal in one sentence: the roadmap is drafted at once (no training runs before you confirm).
+    // The research roadmap stays in its original format when this floor overrides the project's professional mode.
+    await page.evaluate(async folder => {
+      const api = window.superAgent, data = await api.listFloors();
+      await api.setProfessional(folder, null, true);
+      await api.setProfessional(folder, data.floors.find(f => f.template === 'research').id, false);
+    }, project);
     await page.locator('.fl-floor.t-research .fl-floor-main').click();
     assert.match(await page.locator('#input').getAttribute('placeholder'), /在「研究层」说说要做什么/);
     await page.locator('#input').fill('让 tita 在 1 米/秒下刹车距离小于 0.5 米');
@@ -265,6 +292,7 @@ async function main() {
     await doc.getByRole('button', { name: '返回项目' }).click();
     await submitOn('research', '按调研结论设计复核实验');
     await page.locator('.rs-ask .tag', { hasText: '实验路线图' }).waitFor();
+    await page.locator('.rs-ask').getByText('接口 · AI 定的，等你确认').waitFor();
     assert.ok(fs.readFileSync(log, 'utf8').includes('read survey handoff'));
     await page.locator('#research-page button', { hasText: '返回项目' }).click();
     await addFloor('写作', '给设备使用者整理结论');
@@ -321,6 +349,38 @@ async function main() {
     assert.deepEqual(seeded.map(f=>f.template),['survey','research','writing']);
     assert.deepEqual(seeded.at(-1).paper,{format:'markdown',chapters:['方法','实验']});
     assert.equal(seeded[0].seed,seedProject.request);
+    {
+      await app.evaluate(({dialog}, folder) => {
+        dialog.showOpenDialog = async () => ({canceled:false, filePaths:[folder]});
+      }, proProject);
+      await page.evaluate(() => window.superAgent.chooseProject());
+      await page.reload();
+      await page.locator('#projects-list').getByText('专业开发',{exact:true}).click();
+      const goal = '做一个为数据库表保存条目的接口';
+      await page.locator('#input').fill(goal);
+      await page.locator('#send').click();
+      await page.locator('.message').filter({hasText:goal}).waitFor();
+      const request = await page.evaluate(async text => (await window.superAgent.listRequests()).find(r => r.text === text).id, goal);
+      await page.getByRole('button',{name:'打开专业模式',exact:true}).filter({visible:true}).click();
+      await page.evaluate(id => window.superAgent.runPlanner(id,'draft',''),request);
+      const professionalItem = page.locator('.message').filter({hasText:goal});
+      await professionalItem.getByRole('button').first().click();
+      const card = page.getByRole('region',{name:'专业约束'});
+      await card.getByText('架构 · AI 定的，等你确认').waitFor();
+      assert.equal((await page.evaluate(id => window.superAgent.autoStartOutline(id),request)).approved,false);
+      await card.getByRole('button',{name:'改',exact:true}).click();
+      await card.getByRole('textbox',{name:'接口',exact:true}).fill('POST /items 必须返回 id');
+      await card.getByRole('button',{name:'保存',exact:true}).click();
+      await card.getByText('接口 · 你定的').waitFor();
+      await app.evaluate(({dialog}) => { dialog.showMessageBox = async () => ({response:0}); });
+      await page.locator('#outline-approve').click();
+      const verified = await waitState(id => window.superAgent.workState(id),request,s => s?.modules[0].state === 'done',60000);
+      const module = verified.modules[0];
+      assert.ok(module.steps.some(s=>s.outcome==='changes' && s.summary.includes('接口约束第 1 条') && s.summary.includes('缺少 id')));
+      assert.match(module.professional.diff,/\+const createItem/);
+      assert.deepEqual(module.professional.files,['modules/items/items.js']);
+      assert.equal(module.professional.uncovered,'并发请求未测');
+    }
     assert.deepEqual(errors, []);
     console.log('floors e2e: ok');
   } catch (error) {

@@ -576,3 +576,6 @@ li.open > .fold, .open > .fold { grid-template-rows: 1fr; }
 #detail:has(#experiment-charts:not([hidden])) .stream { padding-bottom: 18px; }
 #experiment-charts { max-width: 640px; margin: 0 auto; padding: 0 18px calc(24px + var(--safe-b)); }
 #experiment-charts .rs-svg { stroke: none; }
+
+.professional-report p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.professional-diff pre { overflow: auto; max-height: 50vh; white-space: pre; }

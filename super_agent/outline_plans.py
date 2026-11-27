@@ -12,6 +12,7 @@ import re
 import sqlite3
 import time
 
+from . import professional
 from .confined_sqlite import connect as connect_database
 
 CHECKS = ('auto', 'screenshot', 'person')   # 自动检查 / 截图给你看 / 需要你亲自试
@@ -251,7 +252,7 @@ def validate(outline):
     (level normal, no reuse, not handed out, no technical details), so the canonical shape always has every field, except roles:
     a module's `roles` (which of the user's roles writes and checks it) and the outline's `roles` (a copy of every role used, so the
     approved outline fixes their wording) appear only when a role is used, and a role nobody uses is dropped."""
-    if type(outline) is not dict or set(outline) - {'goal', 'modules', 'questions', 'notes', 'technical', 'roles', 'rules', 'scale', 'contracts'} \
+    if type(outline) is not dict or set(outline) - {'goal', 'modules', 'questions', 'notes', 'technical', 'roles', 'rules', 'scale', 'contracts', 'professional'} \
             or not {'goal', 'modules'} <= set(outline):
         raise OutlineError('大纲必须有“目标”和“模块”，不能有别的内容')
     known = {r['id']: r for r in roles(outline.get('roles', []))}
@@ -312,6 +313,8 @@ def validate(outline):
     used = {r for m in clean_modules for r in module_role_ids(m)}
     result = {'goal': _text(outline['goal'], LIMITS['goal'], '目标'), 'modules': clean_modules, 'questions': clean_questions,
               'technical': _text(outline.get('technical', ''), LIMITS['technical'], '技术规则', allow_empty=True)}
+    if 'professional' in outline:
+        result['professional'] = professional.sections(outline['professional'], OutlineError)
     if used:   # a copy of each role used, frozen with the outline (left out when none is used, like a module's roles)
         result['roles'] = [r for r in known.values() if r['id'] in used]
     if 'notes' in outline:
@@ -538,7 +541,7 @@ class OutlineLedger:
     def close(self):
         self.db.close()
 
-    def add_version(self, request_id, outline, *, author, provider=None, now=None):
+    def add_version(self, request_id, outline, *, author, provider=None, now=None, expected=None):
         """Store a new version (validated). Refused once an outline is approved."""
         if author not in ('ai', 'user'):
             raise OutlineError('unknown author')
@@ -550,6 +553,8 @@ class OutlineLedger:
                 raise OutlineError('这一版大纲已经确认，不能再改；需要改的话请重新发起')
             version = self.db.execute('SELECT coalesce(max(version), 0) + 1 FROM outline_versions WHERE request_id=?',
                                       (request_id,)).fetchone()[0]
+            if expected is not None and version != expected + 1:
+                raise OutlineError('大纲刚有变化，请先看最新一版')
             self.db.execute('INSERT INTO outline_versions (request_id, version, author, provider, body, digest, created_at) '
                             'VALUES (?,?,?,?,?,?,?)',
                             (request_id, version, author, provider, body, fingerprint(clean), time.time() if now is None else now))

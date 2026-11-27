@@ -1,5 +1,6 @@
 'use strict';
 // Experts travel as provider-independent role files, so an existing public library can index and verify every version.
+const tasteNotes = require('./expert-tastes');
 const { PUBLIC, roleFile } = require('./library');
 const share = require('./share');
 const { profile, hash } = require('./experts');
@@ -82,7 +83,10 @@ class ExpertLibrary {
     )
       throw new Error('知识脱敏结果不完整，请重试');
     const knowledge = clean.map((text) => ({ text: scrub(text).slice(0, 400), source: '来自公共库' }));
-    const draft = { ...p, knowledge, metadata };
+    const { tasteEntries, managedTastes, ...card } = p;
+    const tastes = (tasteEntries || p.tastes.map(tasteNotes.parse))
+      .map(e => tasteNotes.format({ scene: scrub(e.scene), text: scrub(e.text), projects: [] }));
+    const draft = { ...card, tastes, knowledge, metadata };
     scan(JSON.stringify([p.name, p.triggers, p.checks, knowledge]));
     const token = hash(JSON.stringify(draft));
     this.previews.set(token, draft);

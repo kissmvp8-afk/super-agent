@@ -39,6 +39,7 @@ const PAGE_FILES = Object.freeze({
   '/city-street.js': ['../renderer/city-street.js', 'text/javascript; charset=utf-8'],
   '/city-model.js': ['../renderer/city-model.js', 'text/javascript; charset=utf-8'],
   '/neighborhood.css': ['../renderer/neighborhood.css', 'text/css; charset=utf-8'],
+  '/professional-view.js': ['../renderer/professional-view.js', 'text/javascript; charset=utf-8'],
   '/mascots.js': ['../renderer/mascots.js', 'text/javascript; charset=utf-8'],
 });
 const PAIR_MINUTES = 5;
@@ -148,6 +149,8 @@ function outlineView(state) {
       who: { write: who(m.dispatch && m.dispatch.write), review: who(m.dispatch && m.dispatch.review) },
       parts: parts(m.parts), reuse: (m.reuse || []).slice(0, 10).map(r => String(r.name || '')).filter(Boolean),
     })),
+    ...(o.professional ? { professional: o.professional } : {}),
+    ...(state.professionalMode && !o.professional ? { needsProfessionalPlan: true } : {}),
     questions: (o.questions || []).map(q => String(typeof q === 'string' ? q : (q && q.text) || '')).filter(Boolean).slice(0, 10),
   };
 }
@@ -201,6 +204,7 @@ function workView(state, shots = {}) {
       criteria: (m.criteria || []).map(c => ({ index: c.index, text: String(c.text || ''), result: c.result === undefined ? null : c.result,
         decidedBy: c.decided_by || null })),
       who: { write: who(m.dispatch && m.dispatch.write), review: who(m.dispatch && m.dispatch.review) }, round: m.round || 0,
+      ...(m.professional && Array.isArray(m.professional.files) ? { professional: m.professional } : {}),
       parts: parts(m.planned), shot: shots[String(m.index)] || null,
       // for the office building: who waits for whom, which expert each job follows, the extra jobs
       after: (m.after || []).slice(0, 20).map(String), waiting_for: (m.waiting_for || []).slice(0, 20).map(String),
@@ -872,6 +876,8 @@ class PhoneLink {
       }
       case 'outline':
         return outlineView(await scoped(a.outlineState, request()));
+      case 'report-diff':
+        return scoped(a.reportDiff, request(), b.part, index('index'), b.revision, b.offset);
       case 'work': {
         const id = request();
         const state = await scoped(a.workState, id);

@@ -76,12 +76,12 @@ class Workspace {
 
   // Run git on this work copy (or, with workTree, on a module's lane). raw: resolve {code, stdout} instead of failing on a non-zero exit
   // (merge-tree says "conflict" that way).
-  git(args, { env = {}, buffer = false, workTree = this.files, raw = false } = {}) {
+  git(args, { env = {}, buffer = false, workTree = this.files, raw = false, maxBuffer = 256 * 1024 * 1024 } = {}) {
     fs.mkdirSync(this.hooks, { recursive: true, mode: 0o700 });
     fs.writeFileSync(this.gitConfig, '', { mode: 0o600 });   // always empty, whatever was there
     const full = ['--git-dir=' + this.gitDir, '--work-tree=' + workTree, '-c', 'core.hooksPath=' + this.hooks, ...IDENTITY, ...args];
     return new Promise((resolve, reject) => {
-      execFile(this.gitPath, full, { env: { ...this.env, ...env }, cwd: this.root, windowsHide: true, maxBuffer: 256 * 1024 * 1024,
+      execFile(this.gitPath, full, { env: { ...this.env, ...env }, cwd: this.root, windowsHide: true, maxBuffer,
         encoding: buffer ? 'buffer' : 'utf8', timeout: 5 * 60 * 1000 }, (error, stdout, stderr) => {
         if (raw && error && typeof error.code === 'number') { resolve({ code: error.code, stdout, stderr }); return; }
         if (raw && !error) { resolve({ code: 0, stdout, stderr }); return; }
@@ -350,10 +350,10 @@ class Workspace {
   }
 
   // The changes to one file between two recorded versions, as a unified diff (text).
-  async diff(first, head, rel) {
+  async diff(first, head, rel, options) {
     for (const c of [first, head]) if (!/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(String(c))) throw new WorkspaceError('版本不对');
     if (!safeRelative(rel)) throw new WorkspaceError('文件不对');
-    return this.git(['diff', '--no-color', '--no-ext-diff', '--no-renames', first, head, '--', rel]);
+    return this.git(['diff', '--no-color', '--no-ext-diff', '--no-renames', first, head, '--', rel], options);
   }
 
   // What changed between two recorded versions (for example: what one module did).

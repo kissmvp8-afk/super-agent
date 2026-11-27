@@ -89,6 +89,16 @@
       if (!draft) draft = { thresholds: rm.thresholds.map(t => ({ ...t })), train: rm.train, eval: rm.eval, machine: v.machine || (v.machines[0] && v.machines[0].id) || null, autoRounds: v.autoRounds };
       const card = el('section', 'card rs-ask');
       card.append(el('div', 'tag', '实验路线图 · 等你确认'), el('h3', 'rs-goal', rm.goal || v.goal));
+      if (rm.professional) {
+        draft.professional ||= Object.fromEntries(Object.entries(rm.professional).map(([k, row]) => [k, row.text]));
+        for (const [key, label] of Object.entries(window.ProfessionalView.fields)) {
+          const field = el('label', 'rs-field'), input = el('textarea');
+          input.value = draft.professional[key]; input.maxLength = 2400;
+          input.oninput = () => { draft.professional[key] = input.value; };
+          field.append(document.createTextNode(label + ' · ' + window.ProfessionalView.label(rm.professional[key].source, false)), input);
+          card.append(field);
+        }
+      }
       if (rm.notes) card.append(el('p', 'rs-notes', (nameOf(rm.by) || 'AI') + '：' + rm.notes));
       card.append(el('div', 'rs-label', '指标门槛（软件按数字判过没过）'));
       const table = el('div', 'rs-thresholds');
@@ -135,7 +145,7 @@
       go.type = 'button';
       go.disabled = !draft.machine || busy;
       go.addEventListener('click', () => act(() => api.researchConfirm(request, { thresholds: draft.thresholds, train: draft.train, eval: draft.eval,
-        machine: draft.machine, autoRounds: Number(draft.autoRounds) })));
+        machine: draft.machine, autoRounds: Number(draft.autoRounds), professional: draft.professional })));
       const bar = el('div', 'rs-actions'); bar.append(go);
       card.append(bar);
       return card;
@@ -204,6 +214,7 @@
       const part = (title, text, who) => { if (!text) return; const p = el('div', 'rs-part'); p.append(el('div', 'rs-label', title + (who ? ' · ' + nameOf(who) : '')), el('p', '', text)); body.append(p); };
       part('这一轮试什么', r.plan.what);
       if (r.change) part('改了什么', r.change.summary, r.change.by);
+      if (r.professional) body.append(window.ProfessionalView.report(r.professional, { part: 'round', index: r.n, read: (...args) => api.reportDiff(request, ...args) }));
       if (r.review && r.review.problems.length) part('审改动时提的', r.review.problems.join('；'), r.review.by);
       if (r.conclusion) part('结论', r.conclusion.text, r.conclusion.by);
       if (r.expertAdvice?.length) part('交付建议',r.expertAdvice.join('；'));

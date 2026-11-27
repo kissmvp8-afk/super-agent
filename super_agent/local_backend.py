@@ -49,7 +49,7 @@ import json
 import sys
 
 from . import __version__
-from . import local_planner
+from . import local_planner, professional
 from .local_channel import LocalChannel, LocalChannelError
 from .local_work import WorkLedger
 from .outline_plans import MAX_ROLES, OutlineError, OutlineLedger, rules as outline_rules
@@ -109,6 +109,18 @@ def handle(channel, request):
             result = {'prompt': local_planner.team_prompt(params.get('text'))}
         elif method == 'team.parse':    # ... and its answer, checked; nothing is saved (the user confirms in the app)
             result = {'roles': local_planner.parse_team(params.get('output'))}
+        elif method in ('professional.instructions', 'professional.plan', 'professional.review'):
+            # The experiment engine has its own roadmap and round ledger but uses the same contract.
+            channel.request(params.get('folder'), params.get('request'))
+            if method == 'professional.instructions':
+                result = {'plan': professional.PLANNING.replace('大纲 JSON', '路线图 JSON'), 'review': professional.REVIEW}
+            else:
+                plan = professional.sections(params.get('sections'), OutlineError, planner=method == 'professional.plan')
+                if method == 'professional.plan':
+                    result = plan
+                else:
+                    problems, report = professional.review(params.get('review') or {}, {'professional': plan, 'modules': [{}]}, 0)
+                    result = {'problems': problems, 'report': report}
         elif method.startswith('outline.'):
             result = _outline(channel, method, params)
         elif method.startswith('work.'):
@@ -153,13 +165,19 @@ def _outline(channel, method, params):
     with _ledger(channel) as ledger:
         if method == 'outline.state':
             return ledger.summary(request['id'])
+        pro = params.get('professional') is True
+        supplied = professional.authored(params.get('decisions', {}), OutlineError) if pro else {}
+        hint = professional.PLANNING if pro else ''
+        if supplied:
+            hint += '\n用户已填好的硬约束：\n' + '\n'.join(professional.FIELDS[k] + '：' + v['text'] for k, v in supplied.items())
         if method == 'outline.prompt':
             kind = params.get('kind')
             if kind == 'draft':
                 agents, candidates = local_planner.context(params.get('agents'), params.get('candidates'))
                 return {'prompt': local_planner.draft_prompt(request['text'], folder, agents, candidates, _offered(params),
                                                              local_planner.planning_role(params.get('plan_role')),
-                                                             params.get('preferences'), params.get('policy'))}
+                                                             params.get('preferences'), params.get('policy')) + hint,
+                        'version': (ledger.version(request['id']) or {}).get('version', 0)}
             latest = ledger.version(request['id'])
             if latest is None:
                 raise OutlineError('还没有大纲')
@@ -171,7 +189,7 @@ def _outline(channel, method, params):
                 return {'prompt': local_planner.revise_prompt(request['text'], folder, latest['outline'], agents, candidates, note,
                                                               _offered(params, latest['outline']),
                                                               local_planner.planning_role(params.get('plan_role')),
-                                                              params.get('preferences'), params.get('policy')),
+                                                              params.get('preferences'), params.get('policy')) + hint,
                         'version': latest['version']}
             if kind == 'critique':
                 return {'prompt': local_planner.critique_prompt(request['text'], latest['outline']), 'version': latest['version']}
@@ -185,11 +203,14 @@ def _outline(channel, method, params):
                 raise OutlineError('不支持的操作')
             if kind in ('draft', 'revise'):
                 agents, candidates = local_planner.context(params.get('agents'), params.get('candidates'))
-                latest = ledger.version(request['id']) if kind == 'revise' else None
+                latest = ledger.version(request['id']) if kind == 'revise' or pro else None
                 offered = _offered(params, latest['outline'] if latest else None)
-                outline = local_planner.check_against(local_planner.parse_outline(output, offered, outline_rules(params.get('rules') or [])),
+                outline = local_planner.check_against(local_planner.parse_outline(
+                    output, offered, outline_rules(params.get('rules') or []), professional_mode=pro,
+                    previous={**(latest or {}).get('outline', {}).get('professional', {}), **supplied}),
                                                       agents, candidates)
-                return ledger.add_version(request['id'], outline, author='ai', provider=provider)
+                return ledger.add_version(request['id'], outline, author='ai', provider=provider,
+                                          expected=params.get('version') if pro else None)
             if kind == 'refine':   # applied to the latest version (another area may have been refined meanwhile)
                 latest = ledger.version(request['id'])
                 if latest is None:
@@ -203,7 +224,14 @@ def _outline(channel, method, params):
                 return ledger.add_critique(request['id'], version, local_planner.parse_suggestions(output), provider=provider)
             raise OutlineError('不支持的操作')
         if method == 'outline.edit':
-            return ledger.add_version(request['id'], params.get('outline'), author='user')
+            outline = params.get('outline')
+            previous = (ledger.version(request['id']) or {}).get('outline', {}).get('professional')
+            if isinstance(outline, dict) and previous and not params.get('leave_professional'):
+                edited = professional.sections(outline.get('professional', previous), OutlineError)
+                for key, row in edited.items():
+                    row['source'] = previous[key]['source'] if row['text'] == previous[key]['text'] else 'user'
+                outline = {**outline, 'professional': edited}
+            return ledger.add_version(request['id'], outline, author='user', expected=params.get('version'))
         if method == 'outline.fast':
             agents, _ = local_planner.context(params.get('agents'), [])
             writer_job = params.get('write') or {'provider': agents[0]['id'], 'model': agents[0]['models'][0]['model']}

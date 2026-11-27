@@ -44,6 +44,7 @@ function rentalQuote(state, machine, budget) {
   return { version, terms: terms.key, words: paidWords(state, r, machine) + terms.words };
 }
 
+const { attachReports, verifyReview } = require('./professional-report');
 const MARKS = {
   roadmap: ['<<<ROADMAP_JSON', 'ROADMAP_JSON>>>'],
   change: ['<<<RESULT_JSON', 'RESULT_JSON>>>'],
@@ -306,6 +307,15 @@ class Research {
     const state = this.get(request);
     if (!state || !state.roadmap) throw new ResearchError('还没有路线图');
     const rm = { ...state.roadmap };
+    if (rm.professional && patch.professional) {
+      if (state.confirmed) throw new ResearchError('这份专业路线图已经确认');
+      rm.professional = Object.fromEntries(Object.entries(rm.professional).map(([k, current]) => {
+        const value = patch.professional[k];
+        if (typeof value !== 'string' || !value.trim() || value.length > 2400 || value.trim().split(/\r?\n/).length > 12 ||
+            value.split(/\r?\n/).some(line => line.length > 400)) throw new ResearchError('请核对专业约束，每栏最多 12 条');
+        return [k, value.trim() === current.text ? current : { text: value.trim(), source: 'user' }];
+      }));
+    }
     if (patch.goal !== undefined) rm.goal = text(String(patch.goal), 300, '总目标');
     if (patch.thresholds !== undefined) {
       if (!Array.isArray(patch.thresholds) || !patch.thresholds.length || patch.thresholds.length > 6) throw new ResearchError('指标门槛要有 1～6 条');
@@ -499,7 +509,12 @@ class Research {
     if (s.who==='checker' && author && provider===author) throw new ResearchError('需要连接另一家 AI 独立复核本轮结果');
     if (!provider) throw new ResearchError('还没有连上能用的 AI，请先在「AI 助手」里连接');
     const mode = s.mode === 'write' ? 'write' : s.mode === 'look' ? 'review' : 'plan';
-    if (this.manager) prompt += this.manager.context(state.folder, state.request, state.goal);
+    if (this.manager) prompt += this.manager.context(state.folder, state.request, state.goal, state.roadmap ? Boolean(state.roadmap.professional) : undefined);
+    if (state.roadmap?.professional) {
+      prompt += '\n已确认的专业约束：\n' + Object.entries(state.roadmap.professional)
+        .flatMap(([key, section]) => section.text.split('\n').map((line, i) => key + '.' + (i + 1) + ' ' + line)).join('\n');
+      if (stepId === 'review') prompt += '\n' + (await this.manager.contract(state, 'instructions')).review;
+    }
     const output = await this.runAI(provider, prompt, { activity: { folder: state.folder, request: state.request, step: s.id, name: s.name }, purpose: path.basename(state.folder) + ' · ' + state.goal.slice(0, 32) + ' · ' + s.name, mode, cwd, signal });
     const report = splitReport(typeof output === 'string' ? output : output?.output || '');
     if (this.manager?.suggest && MARKS[stepId]) {
@@ -520,9 +535,13 @@ class Research {
     const ws = await this._workspace(state);
     const snap = await ws.snapshot(await ws.head());
     try {
-      const prompt = this._prompt('roadmap', { goal: state.goal, stairs: state.stairs || '' });
+      const pro = this.manager?.professional?.(state.folder, state.request);
+      const hint = pro ? (await this.manager.contract(state, 'instructions')).plan : '';
+      const prompt = this._prompt('roadmap', { goal: state.goal, stairs: state.stairs || '' }) + hint;
       const { output, provider } = await this._ai('roadmap', prompt, { cwd: snap, signal, state });
-      state.roadmap = { ...parseRoadmap(output), by: provider };
+      const roadmap = parseRoadmap(output);
+      if (pro) roadmap.professional = await this.manager.contract(state, 'plan', { sections: between(output, MARKS.roadmap).professional });
+      state.roadmap = { ...roadmap, by: provider };
       this._log(state, { who: provider, step: 'roadmap', text: '拟好了路线图' });
     } finally { this.discard(snap); }
   }
@@ -553,6 +572,19 @@ class Research {
         files: changed.files.map(f => '- ' + f.path + (f.status === 'D' ? '（删除）' : '')).join('\n') || '（没有改文件）' }));
       const { output, provider } = await this._ai('review', prompt, { cwd: snap, signal, state });
       const v = parseVerdict(output, MARKS.review);
+      if (state.roadmap.professional) {
+        const verified = await verifyReview(output, ws, r.change.commit);
+        const gate = await this.manager.contract(state, 'review', { sections: state.roadmap.professional, review: between(verified, MARKS.review) });
+        if (gate.problems.length) {
+          v.verdict = 'changes';
+          v.problems.push(...gate.problems);
+        } else if (v.verdict === 'ok') {
+          const module = { professional: { ...gate.report, summary: r.change.summary, base: from, commits: [r.change.commit] } };
+          await attachReports({ modules: [module] }, ws);
+          r.professional = module.professional;
+          r.professionalBase = from;
+        }
+      }
       r.review = { ...v, by: provider };
       this._log(state, { who: provider, step: 'review', text: v.verdict === 'ok' ? '审过了' : '要改：' + v.problems.join('；').slice(0, 200) });
       if (v.verdict === 'ok') { r.step = 'run'; return; }

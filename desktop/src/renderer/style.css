@@ -617,3 +617,6 @@ body { background: var(--bg); letter-spacing: .1px; }
   font-family: var(--font-mono); font-size: 11px; line-height: 1.5; white-space: pre-wrap; word-break: break-all; }
 @keyframes breathe-fill { 50% { opacity: .62; } }
 @media (prefers-reduced-motion: reduce) { .update-track.is-running .track-fill { animation: none; } }
+
+.professional-report p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.professional-diff pre { overflow: auto; max-height: 50vh; white-space: pre; }

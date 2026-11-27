@@ -17,6 +17,7 @@ const path = require('node:path');
 const { splitReport } = require('./floor-mail');
 const { PlannerError } = require('./planner');
 const { Workspace } = require('./workspace');
+const { verifyReview } = require('./professional-report');
 const { scanExports } = require('./exports');
 
 const STOPPING_ACTIONS = new Set(['finished', 'stopped', 'wait_person', 'blocked']);
@@ -232,7 +233,7 @@ class Worker {
           this.onEvent('progress', { request, module: step.module, kind: step.action, text: String(text).slice(-4000) });
         },
       };
-      let prompt = step.prompt + (manager ? manager.context(folder, request, step.name) : '');
+      let prompt = step.prompt + (manager ? manager.context(folder, request, step.name, step.professional === true) : '');
       let before = null;
       if (step.action === 'write') {
         options.cwd = await ws.lane(step.module);
@@ -318,7 +319,8 @@ class Worker {
         const exports = step.live ? scanExports(options.cwd, { folder: step.folder, files }) : null;
         await report('ok', { output: result.tail, commit, files, ...gateExtra, ...(exports ? { exports } : {}) });
       } else {
-        const finished = await report('ok', { output: result.tail });
+        const output = step.professional && !step.role ? await verifyReview(result.tail, ws, step.commit) : result.tail;
+        const finished = await report('ok', { output });
         if (finished && finished.outcome === 'ok' && typeof this.onModuleVerified === 'function') {
           Promise.resolve(this.onModuleVerified({ request, folder, module: step.module })).catch(() => {});
         }

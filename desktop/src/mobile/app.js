@@ -709,6 +709,7 @@
         : card?.kind === 'stuck' ? '请在电脑的研究办公室查看训练记录。' : card?.kind === 'paid' && !card.quote ? '请先在电脑上补全这台训练机的报价。' : '';
       paint($('stream'), '<div class="turn"><div class="me">' + esc(card?.goal || r.text) + '</div><div class="ai"><p>' + esc(r.words)
         + '</p>' + [card?.title, card?.conclusion, desktop].filter(Boolean).map(w => '<p>' + esc(w) + '</p>').join('')
+        + (card?.reports || []).map(x => '<p>第 ' + Number(x.round) + ' 轮</p>' + window.ProfessionalView.report(x.report, {part:'round', index:x.round}).outerHTML).join('')
         + '</div><div class="picks">' + options + pay + '</div></div>');
       return;
     }
@@ -877,6 +878,12 @@
     if (outline) {
       html += '<div class="ai"><p>大纲出来了' + (outline.version > 1 ? '（第 ' + outline.version + ' 版）' : '') + '，一共 ' + outline.modules.length
         + ' 个模块。</p><p>' + esc(outline.goal) + '</p>' + (work ? '' : '<ul class="mods">' + outline.modules.map(outlineModule).join('') + '</ul>') + '</div>';
+      if (outline.professional) {
+        const view = window.ProfessionalView;
+        html += '<div class="ai">' + Object.entries(view.fields).map(([k, label]) => '<p><b>' + label + '</b> · '
+          + view.label(outline.professional[k].source, outline.approved) + '<br>' + esc(outline.professional[k].text).replace(/\n/g, '<br>') + '</p>').join('') + '</div>';
+      }
+      if (outline.needsProfessionalPlan) return html + '<div class="event">请先在电脑上补齐专业大纲，再确认开工。</div>';
       if (outline.questions.length) html += '<div class="ai"><p>还有几件事想跟你确认：</p>' + outline.questions.map(q => '<p>· ' + esc(q) + '</p>').join('') + '</div>';
       if (outline.running) return html + '<div class="event">正在按你说的修改大纲</div>' + typing();
       if (!outline.approved && !work) {
@@ -1006,6 +1013,7 @@
     if (w && (w.state === 'accepting' || w.state === 'failed')) {
       html += '<button class="go" type="button" data-go="' + w.index + '">' + (w.state === 'accepting' ? '等你验收，回到主页面处理' : '需要你看一下，回到主页面处理') + CHEV + '</button>';
     }
+    if (w?.professional) html += window.ProfessionalView.report(w.professional, {part:'module', index:w.index}).outerHTML;
     if (w && w.reason) html += '<div class="reason">' + esc(w.reason) + '</div>';
     if (w && w.shot) {   // what the trial run saw: a phone-sized screen first, then a computer's; each picture comes when it is fetched
       const sh = w.shot;
@@ -1235,6 +1243,8 @@
     const t = event.target.closest('button');
     if (!t) return;
     const d = t.dataset, targetRequest = open, targetProject = viewing;
+    if (d.patch) return window.ProfessionalView.nextPart(t, (part, index, revision, offset) =>
+      requestApi('report-diff', { request: targetRequest, part, index, revision, offset }, targetProject));
     if (d.experiment !== undefined && detail.research) {
       const card = detail.research, request = open, project = viewing;
       const option = d.experiment === 'pay' ? 'pay' : Number(d.experiment);
