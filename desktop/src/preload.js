@@ -34,7 +34,8 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   shareRoleUpload: id => ipcRenderer.invoke('roles:share-upload', String(id)),
   publicRoles: () => ipcRenderer.invoke('roles:public'),
   adoptRole: id => ipcRenderer.invoke('roles:adopt', String(id)),
-  setRole: (role, provider) => ipcRenderer.invoke('role:set', String(role), provider === null ? null : String(provider)),
+  setRole: (role, provider) => ipcRenderer.invoke('role:set', String(role), provider === null ? null
+    : typeof provider === 'object' ? { provider: String(provider.provider), model: provider.model == null ? null : String(provider.model) } : String(provider)),
   openTerminal: (id, kind, cols, rows) => ipcRenderer.invoke('terminal:open', String(id), String(kind), cols | 0, rows | 0),
   input: (terminal, data) => ipcRenderer.invoke('terminal:input', terminal | 0, String(data)),
   resize: (terminal, cols, rows) => ipcRenderer.invoke('terminal:resize', terminal | 0, cols | 0, rows | 0),

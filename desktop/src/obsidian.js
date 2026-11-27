@@ -409,4 +409,17 @@ function readLessons(root, project) {
   return lessons;
 }
 
-module.exports = { merged, lessonDir, writeLesson, readLessons, writeNotes, writeExperiment, writePackage, writeBoard, noteName, START, END };
+// The vaults Obsidian itself knows (its own obsidian.json), most recently opened first; only folders that are there. Used only as the
+// folder the picker opens at, so a user who has Obsidian finds their vault at once. [] when Obsidian is not installed.
+function knownVaults({ home = require('node:os').homedir(), platform = process.platform, env = process.env } = {}) {
+  const base = platform === 'darwin' ? path.join(home, 'Library', 'Application Support')
+    : platform === 'win32' ? (env.APPDATA || path.join(home, 'AppData', 'Roaming')) : (env.XDG_CONFIG_HOME || path.join(home, '.config'));
+  try {
+    const vaults = JSON.parse(fs.readFileSync(path.join(base, 'obsidian', 'obsidian.json'), 'utf8')).vaults || {};
+    return Object.values(vaults).filter(v => v && typeof v.path === 'string' && path.isAbsolute(v.path))
+      .sort((a, b) => (Number(b.ts) || 0) - (Number(a.ts) || 0)).map(v => v.path)
+      .filter(p => { try { return fs.statSync(p).isDirectory(); } catch { return false; } });
+  } catch { return []; }
+}
+
+module.exports = { knownVaults, merged, lessonDir, writeLesson, readLessons, writeNotes, writeExperiment, writePackage, writeBoard, noteName, START, END };

@@ -460,3 +460,52 @@ test('python discovery honours SUPER_AGENT_PYTHON and refuses what does not run'
   assert.equal(findPython({ env: {}, platform: 'linux', check: file => file.startsWith('/opt/homebrew') }), null);
   assert.deepEqual(findPython({ env: {}, platform: 'win32', check: f => f === 'py' }), { file: 'py', args: ['-3'] });
 });
+
+test('an app opened from the Finder still finds the programs: login shell PATH first, then the usual folders', { skip: !unix }, async () => {
+  const shellEnv = require('../src/shell-env');
+  const box = sandbox();
+  try {
+    // A login shell whose startup file puts the user's own folder on PATH (as nvm or Homebrew do), and asks a question on stdin.
+    fs.writeFileSync(path.join(box.home, '.profile'), `export PATH='${box.bin}':"$PATH"\nread answer\n`);
+    const local = path.join(box.home, '.local', 'bin');
+    fs.mkdirSync(local, { recursive: true });
+    fs.writeFileSync(path.join(local, 'codex'), '#!/bin/sh\necho "codex-cli 0.171.0"\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(box.bin, 'claude'), '#!/bin/sh\necho "2.1.0 (Claude Code)"\n', { mode: 0o755 });
+    const env = { PATH: '/usr/bin:/bin', HOME: box.home };   // what launchd gives: no SHELL, a short PATH
+    const done = await shellEnv.adoptLoginEnv({ env: { ...env, SHELL: '/bin/sh' }, platform: 'linux', home: box.home, timeout: 5000 });
+    assert.equal(done.answered, true);
+    const fixed = { ...env, SHELL: '/bin/sh' };
+    await shellEnv.adoptLoginEnv({ env: fixed, platform: 'linux', home: box.home, timeout: 5000 });
+    const dirs = fixed.PATH.split(path.delimiter);
+    assert.equal(dirs[0], box.bin);                              // the login shell's own order comes first
+    assert.ok(dirs.includes(local) && dirs.includes('/usr/bin'));   // a usual folder is added; what the app had is kept
+    assert.equal(new Set(dirs).size, dirs.length);
+    // Found straight in PATH, without a shell, with the version the program reports.
+    const claude = await providers.detect('claude', { env: { ...fixed, SHELL: '/nonexistent' } });
+    assert.deepEqual([claude.installed, claude.version, claude.path], [true, '2.1.0 (Claude Code)', path.join(box.bin, 'claude')]);
+    const codex = await providers.detect('codex', { env: { ...fixed, SHELL: '/nonexistent' } });
+    assert.deepEqual([codex.installed, codex.path], [true, path.join(local, 'codex')]);
+    // A shell that never answers does not stop the app: the usual folders are still added.
+    const slow = path.join(box.dir, 'slow-shell');
+    fs.writeFileSync(slow, '#!/bin/sh\nsleep 30\n', { mode: 0o755 });
+    const stuck = { PATH: '/usr/bin:/bin', SHELL: slow };
+    const result = await shellEnv.adoptLoginEnv({ env: stuck, platform: 'linux', home: box.home, timeout: 300 });
+    assert.equal(result.answered, false);
+    assert.ok(stuck.PATH.split(path.delimiter).includes(local));
+    assert.equal(shellEnv.userShell({ SHELL: '/bin/fish' }), '/bin/fish');
+  } finally { box.cleanup(); }
+});
+
+test('notes folder picker opens at the Obsidian vault Obsidian knows; nothing when Obsidian is not installed', () => {
+  const obsidian = require('../src/obsidian');
+  const box = sandbox();
+  try {
+    assert.deepEqual(obsidian.knownVaults({ home: box.home, platform: 'darwin' }), []);
+    const older = path.join(box.dir, 'old-vault'), newer = path.join(box.dir, '我的笔记');
+    fs.mkdirSync(older); fs.mkdirSync(newer);
+    const conf = path.join(box.home, 'Library', 'Application Support', 'obsidian');
+    fs.mkdirSync(conf, { recursive: true });
+    fs.writeFileSync(path.join(conf, 'obsidian.json'), JSON.stringify({ vaults: { a: { path: older, ts: 1 }, b: { path: newer, ts: 9 }, c: { path: path.join(box.dir, 'gone'), ts: 20 } } }));
+    assert.deepEqual(obsidian.knownVaults({ home: box.home, platform: 'darwin' }), [newer, older]);
+  } finally { box.cleanup(); }
+});

@@ -1184,3 +1184,16 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .messages, .outline, .drawer, .side, .palette-list, .repo-list, .hub-stream, .overview-list {
   overscroll-behavior: contain;
 }
+
+/* An AI card with many buttons (更新 + 删除旧版本备份 + 重新登录 + 刷新额度) or a narrow drawer: the buttons move to their own row
+   under the name instead of squeezing the name and notes into one character per line. */
+#helpers .helper-list { container-type: inline-size; }
+#helpers .helper .who { min-width: 0; overflow-wrap: anywhere; }
+#helpers .helper:has(.actions > :nth-child(3)) { grid-template-columns: minmax(0, 1fr) auto; }
+#helpers .helper:has(.actions > :nth-child(3)) > .actions { grid-column: 1 / -1; justify-content: flex-start; }
+#helpers .helper:has(.actions > :nth-child(3)) > .pill { align-self: start; margin-top: 2px; }
+@container (max-width: 460px) {
+  #helpers .helper { grid-template-columns: minmax(0, 1fr) auto; }
+  #helpers .helper > .actions { grid-column: 1 / -1; justify-content: flex-start; }
+  #helpers .helper > .pill { align-self: start; margin-top: 2px; }
+}

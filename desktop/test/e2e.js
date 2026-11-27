@@ -326,11 +326,13 @@ read answer
     await row('deepseek').locator('.pill', { hasText: '待填写 Key' }).waitFor();
     assert.equal(await row('deepseek').getAttribute('data-version'), '1.19.6 (fake)');
 
-    // ③ Only who does the planning: preselected with the recommendation; everything else the planning AI hands out in the outline.
+    // Who plans goes by the kind of project; only the defaults sit folded under 派活: software preselected with the recommendation,
+    // research topics with GPT astra. Everything else the planning AI hands out in the outline.
     const select = job => page.locator(`.role[data-role="${job}"] select`);
     assert.equal(await select('plan').inputValue(), 'claude');
     assert.match(await select('plan').locator('option:checked').textContent(), /Claude（推荐）/);
-    assert.equal(await page.locator('.role').count(), 1);
+    assert.equal(await select('research').inputValue(), 'codex');
+    assert.equal(await page.locator('.role').count(), 2);
     assert.equal(await page.locator('#models-step').count(), 0);
     await page.getByText('你有：Claude、ChatGPT（Codex）、Antigravity（Gemini）、DeepSeek').waitFor();   // ① collapses to one line once saved
     await page.locator('#budget-limit').fill('0');
@@ -341,6 +343,7 @@ read answer
     await page.locator('#budget-form button').click();
     await page.waitForFunction(() => !document.querySelector('#budget-total').textContent.includes('已到上限'));
     await shot('3-helpers.png');
+    await page.locator('#roles-step summary').click();
     await page.locator('#role-list').scrollIntoViewIfNeeded();
     await shot('3b-jobs.png');
 
