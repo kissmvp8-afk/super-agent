@@ -17,7 +17,7 @@ const path = require('node:path');
 
 const { FloorStore, FloorError, TEMPLATES } = require('./floors');
 const { SingleFlight } = require('./single-flight');
-const { Research, ResearchError } = require('./research');
+const { Research, ResearchError, normalizeRoadmap } = require('./research');
 const { Machines, MachineStore, MachineError } = require('./machine');
 const { Workspace } = require('./workspace');
 const obsidian = require('./obsidian');
@@ -190,11 +190,11 @@ function register({ handle, dataDir, grades, credentials, pickFolder, openBrowse
     fallbackResearch:provider=>offices.job('research',[provider]),
     async roadmapPanel(s,job,signal){
       const {goal,thresholds,train,eval:evaluate,notes}=s.roadmap,proposal={goal,thresholds,train,eval:evaluate,notes};
-      const clean=value=>require('./research').parseRoadmap('<<<ROADMAP_JSON\n'+JSON.stringify(value)+'\nROADMAP_JSON>>>');
       return require('./planning-review').convene({planner:job.provider,...offices.panel(job,s.folder),proposal,
         context:[s.goal,s.stairs,rooms.context(floors.floorOf(s.folder,s.request),s.request)].filter(Boolean).join('\n'),
         run:(provider,prompt)=>offices.call(provider===job.provider?job:{provider,model:require('./providers').modelFor(provider,'hard')},prompt,s.folder,s.request,'实验路线图会审',signal),
-        apply:(_,p)=>clean(p),projectAlternative:(_,p)=>clean(p),validate:p=>{try{clean(p);return true;}catch{return false;}}});
+        apply: (_, p) => normalizeRoadmap(p),
+        validate: p => { try { normalizeRoadmap(p); return true; } catch { return false; } } });
     },
     receiveOffice:s=>offices.receive(s),
     waitingTickets:(folder,req)=>tickets.all(folder).some(t=>t.source===req && ['asked','accepted','running'].includes(t.status)),
@@ -872,11 +872,8 @@ function register({ handle, dataDir, grades, credentials, pickFolder, openBrowse
   async function pivotReviewChoice(folder, { request, item, side }) {
     if (!['planner','critic'].includes(side)) throw Object.assign(new Error('请求格式不对'), {status:400});
     if(offices.reviewChoice(folder,request,item,side)) return {ok:true};
-    const s=research.get(pivotRequest(folder,request)),entry=s.roadmap?.review?.items.find(i=>i.id===item);
-    if(entry){if(!require('./planning-review').pending(entry) || s.confirmed)throw require('./research-offices').conflict();
-      if(side==='critic')Object.assign(s.roadmap,require('./research').parseRoadmap('<<<ROADMAP_JSON\n'+JSON.stringify(s.roadmapAlternatives[item])+'\nROADMAP_JSON>>>'));
-      entry.choice=side;research.save(s);return {ok:true};}
-    await research.resolvePivotReview(pivotRequest(folder, request), id(item), side);
+    const owner = pivotRequest(folder, request);
+    if (!research.decideRoadmapReview(owner, item, side)) await research.resolvePivotReview(owner, id(item), side);
     return {ok:true};
   }
   handle('research:view', guard(async request => research.view(req(request))));

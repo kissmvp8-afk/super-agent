@@ -110,7 +110,4 @@ function signal(state) {
     words: '最好一次的' + (t.label || t.key) + '离门槛还差 ' + Number(gap.toPrecision(4)) + (t.unit || '') };
   return null;
 }
-function unresolved(review) {
-  return (review?.items || []).filter(item => item.key && item.stance === 'disagree' && item.reply === 'reject' && !item.choice);
-}
-module.exports = { settings, cycles, signal, winner, unresolved };
+module.exports = { settings, cycles, signal, winner };

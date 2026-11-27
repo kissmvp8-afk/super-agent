@@ -4,6 +4,7 @@ const { writeStateJson } = require('./state-json');
 const { FloorRuns } = require('./floor-runs');
 const { setTimeout: delay } = require('node:timers/promises');
 const { SingleFlight } = require('./single-flight');
+const { pending: pendingOpinion } = require('./planning-review');
 // A research floor (docs/desktop-floors-research.md "研究层"): one experiment roadmap (a goal, a few numeric thresholds, a training
 // machine) and the rounds of experiments under it. The steps come from templates/research.json; this file is the engine that walks
 // them. nextAction(state) is a pure function: from a floor's state it says what happens next; Research.advance() does it, saves,
@@ -114,7 +115,10 @@ function threshold(t) {
 }
 
 function parseRoadmap(output) {
-  const v = between(output, MARKS.roadmap);
+  return normalizeRoadmap(between(output, MARKS.roadmap));
+}
+
+function normalizeRoadmap(v) {
   if (!v || typeof v !== 'object') throw new ResearchError('路线图的格式不对');
   const thresholds = (Array.isArray(v.thresholds) ? v.thresholds : []).slice(0, 6).map(threshold);
   if (!thresholds.length) throw new ResearchError('路线图里没有指标门槛');
@@ -345,7 +349,7 @@ class Research extends FloorRuns {
     if (!state || !state.roadmap) throw new ResearchError('还没有路线图');
     const awaitingRoadmap = state.status === 'waiting' && state.ask?.kind === 'roadmap';
     if ((this.running(request) && !awaitingRoadmap) || state.pivotTransfer || ['judging', 'asked'].includes(state.pivot?.status)) throw new ResearchError('请先等这一轮处理完');
-    if(state.roadmap.review?.items.some(require('./planning-review').pending))throw new ResearchError('请先选定路线图会审中的关键分歧');
+    if (state.roadmap.review?.items.some(pendingOpinion)) throw new ResearchError('请先选定路线图会审中的关键分歧');
     if (patch.pivotSettings !== undefined) state.pivotSettings = direction.settings({ ...state.pivotSettings, ...patch.pivotSettings });
     const rm = { ...state.roadmap };
     if (patch.checkpoint !== undefined) rm.checkpoint = require('./model-files').checkpoint(patch.checkpoint);
@@ -698,12 +702,12 @@ class Research extends FloorRuns {
       const hint = pro ? (await this.manager.contract(state, 'instructions')).plan : '';
       const prompt = this._prompt('roadmap', { goal: state.goal, stairs: state.stairs || '' }) + hint;
       const { output, provider,model,substitution } = await this._ai('roadmap', prompt, { cwd: snap, signal, state });
-      const roadmap = parseRoadmap(output);
-      const raw=between(output,MARKS.roadmap);
+      const raw = between(output, MARKS.roadmap);
+      const roadmap = normalizeRoadmap(raw);
       if(raw.checkpoint) roadmap.checkpoint=require('./model-files').checkpoint(raw.checkpoint);
       if(raw.expectsCheckpoint===true) roadmap.expectsCheckpoint=true;
       Object.assign(roadmap,this.manager?.roomMeta?.(state,raw));
-      if (pro) roadmap.professional = await this.manager.contract(state, 'plan', { sections: between(output, MARKS.roadmap).professional });
+      if (pro) roadmap.professional = await this.manager.contract(state, 'plan', { sections: raw.professional });
       if(state.resume?.thresholds.length) roadmap.thresholds=state.resume.thresholds;
       if(state.resume?.n>=0) roadmap.notes='接着第 '+state.resume.n+' 轮的最好结果。'+(roadmap.notes||'');
       state.roadmap = { ...roadmap, by: provider,...(substitution?{substitution}:{}) };
@@ -1056,6 +1060,22 @@ class Research extends FloorRuns {
     if (round) Promise.resolve(this.notes(state.request, round, state)).catch(() => {});
   }
 
+  decideRoadmapReview(request, item, side) {
+    const state = this.get(request);
+    const opinion = state?.roadmap?.review?.items?.find(entry => entry.id === item);
+    if (!opinion) return false;
+    if (state.confirmed || !pendingOpinion(opinion)) throw this._alreadyChosen();
+    if (!['planner', 'critic'].includes(side)) throw new ResearchError('没有这条会审选择');
+    if (side === 'critic') {
+      const amendment = state.roadmapAlternatives?.[item];
+      if (!amendment) throw new ResearchError('缺少点评席的可执行方案');
+      Object.assign(state.roadmap, normalizeRoadmap(amendment));
+    }
+    opinion.choice = side;
+    this.save(state);
+    return true;
+  }
+
   async resolvePivotReview(request, item, side) {
     const state = this.get(request);
     const p = state?.pivot;
@@ -1063,7 +1083,7 @@ class Research extends FloorRuns {
     if (!opinion && state?.rounds.some(r => r.pivots?.some(pivot => pivot.review?.items.some(i => i.id === item && i.choice)))) throw this._alreadyChosen();
     if (!opinion || !['planner', 'critic'].includes(side)) throw new ResearchError('没有这条会审选择');
     if (p.status !== 'asked' || opinion.choice) throw this._alreadyChosen();
-    if (!direction.unresolved(p.review).includes(opinion)) throw new ResearchError('这条意见不用选择');
+    if (!pendingOpinion(opinion)) throw new ResearchError('这条意见不用选择');
     if (side === 'critic') {
       const amendment = state.pivotAmendments?.[item];
       const alternative = amendment ? this.manager.applyPivotAmendment(state, amendment) : state.pivotChoices?.[item];
@@ -1080,7 +1100,7 @@ class Research extends FloorRuns {
     const p = state?.pivot;
     if (typeof approve !== 'boolean' || !p) throw new ResearchError('请检查要处理的研究建议');
     if (p.id !== id || p.status !== 'asked') throw this._alreadyChosen();
-    if (direction.unresolved(p.review).length) throw new ResearchError('请先选定有分歧的会审意见');
+    if (p.review?.items?.some(pendingOpinion)) throw new ResearchError('请先选定有分歧的会审意见');
     if (approve && !p.verdict) throw new ResearchError('没有完整的会审建议，可以先按原方案继续');
     const r = state.rounds.at(-1);
     p.status = approve ? 'accepted' : 'declined';
@@ -1240,5 +1260,5 @@ class Research extends FloorRuns {
   }
 }
 
-module.exports = { Research, ResearchError, nextAction, judge, best, score, handoff, handoffText, parseRoadmap, parseConclusion, parseVerdict,
+module.exports = { Research, ResearchError, nextAction, judge, best, score, handoff, handoffText, parseRoadmap, normalizeRoadmap, parseConclusion, parseVerdict,
   verdictLines, curveLines, thresholdLines, paidWords, rentalQuote, MARKS, STEP_WORDS };
