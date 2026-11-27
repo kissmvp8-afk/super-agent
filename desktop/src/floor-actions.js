@@ -154,8 +154,7 @@ function register({ handle, dataDir, grades, credentials, pickFolder, openBrowse
     resume:(folder,id)=>{if(!id)return;
       if(research.get(id)?.folder===folder)offices.wake([id]);
       const d=documents.get(id);if(d?.folder===folder && d.waitingForTicket) {
-        const after=documents.active.get(id)?.job||Promise.resolve();
-        after.catch(()=>{}).then(()=>documents.start(id));
+        documents.resume(id);
       }
     },
     dispatch:async(folder,t)=>{
@@ -173,8 +172,7 @@ function register({ handle, dataDir, grades, credentials, pickFolder, openBrowse
         const eligible=target.requests.map(id=>research.get(id)).filter(s=>s?.confirmed && s.machine && (!t.room || s.request===t.room));
         if(eligible.length===1){
           t.inRoom=true;t.work=eligible[0].request;floors.save();
-          const after=research.actives.get(t.work)?.done || Promise.resolve();
-          after.catch(()=>{}).then(()=>research.start(t.work));return;
+          research.resume(t.work);return;
         }
       }
       const text=[t.text,t.why,'已确认的执行单',...t.order.steps.map(x=>x.text)].join('\n');
@@ -743,7 +741,7 @@ function register({ handle, dataDir, grades, credentials, pickFolder, openBrowse
     const item = await backend().request('request.get', { folder: p.folder, request: id(request) });
     const source = floors.floorOf(p.folder, request);
     if (isDocument(source?.template) && source.template !== dest.template) await documents.pause(request);
-    if (source?.template === 'research' && dest.template !== 'research' && research.running(request)) await research.stop(request);
+    if (source?.template === 'research' && dest.template !== 'research') await research.pause(request);
     floors.assign(p.folder, dest.id, request, { requestIds: await requestIds(p.folder) });
     const f = dest;
     if (isDocument(f.template)) {
@@ -849,12 +847,12 @@ function register({ handle, dataDir, grades, credentials, pickFolder, openBrowse
       documents.create(p.folder, request, f.template, item.text);
     }
     let exportedZip = null;
-    if (action === 'configure') { documents.configure(request,input); documents.start(request); }
+    if (action === 'configure') { documents.configure(request,input); documents.resume(request); }
     else if (action === 'revise-section') {
       const s = documents.get(request);
       paperWork.reviseSection(s, input?.index, input?.note);
       documents.save(s);
-      documents.start(request);
+      documents.resume(request);
     }
     else if (action === 'reformat') {
       const s = documents.get(request);
@@ -878,14 +876,14 @@ function register({ handle, dataDir, grades, credentials, pickFolder, openBrowse
       if(Array.isArray(input.captions) && input.captions.every(t=>typeof t==='string'&&t.length<=300))c.captions=input.captions.slice(0,8);
       c.body=paper.checkBody(input.body,s.paper.evidence);
       delete c.sourceChecks; delete c.reviewPass; delete c.proof; delete c.proofIdentity; delete c.reviewer; delete c.signoff;
-      s.step='review'; documents.save(s); documents.start(request);
+      s.step='review'; documents.save(s); documents.resume(request);
     }
     else if (action === 'confirm-evidence') {
       // The person read the sentences the software could not verify and says they hold. Only REVIEW items, only this text.
       const s=documents.get(request), c=s.paper?.sections[s.paper.index];
       if (!c?.body || c.proof?.decision!=='REVIEW' || s.status!=='waiting') throw new Error('这一章没有待你核对的句子');
       c.signoff=require('./paper-proof').signoff(c,c.proof,s.paper.title||s.goal);
-      documents.save(s); documents.start(request);
+      documents.save(s); documents.resume(request);
     }
     else if (action === 'retry-pdf') {
       const s=documents.get(request);
@@ -930,12 +928,12 @@ function register({ handle, dataDir, grades, credentials, pickFolder, openBrowse
     return {ok:true};
   }
   handle('research:view', guard(async request => research.view(req(request))));
-  handle('research:confirm', guard(async (request, patch) => { research.confirm(req(request), patch || {}); research.start(request); return research.view(request); }));
+  handle('research:confirm', guard(async (request, patch) => { research.confirm(req(request), patch || {}); research.resume(request); return research.view(request); }));
   handle('research:start', guard(async request => { research.start(req(request)); return research.view(request); }));
   handle('research:stop', guard(async request => { research.stop(req(request)); return research.view(request); }));
-  handle('research:choose', guard(async (request, pick) => { research.choose(req(request), pick); research.start(request); return research.view(request); }));
-  handle('research:approve-run', guard(async (request, version) => { research.approveRun(req(request), version); research.start(request); return research.view(request); }));
-  handle('research:retry', guard(async request => { await research.retry(req(request)); research.start(request); return research.view(request); }));
+  handle('research:choose', guard(async (request, pick) => { research.choose(req(request), pick); research.resume(request); return research.view(request); }));
+  handle('research:approve-run', guard(async (request, version) => { research.approveRun(req(request), version); research.resume(request); return research.view(request); }));
+  handle('research:retry', guard(async request => { await research.retry(req(request)); research.resume(request); return research.view(request); }));
   handle('research:end', guard(async request => { await research.end(req(request)); return research.view(request); }));
 
   const actions={
@@ -959,7 +957,7 @@ function register({ handle, dataDir, grades, credentials, pickFolder, openBrowse
       if(m.power==='on' || m.power==='starting')return {ok:true,power:m.power};
       if(waiting.length!==1)throw Error('请选择要批准的那一轮训练');
       if(!input.version){const s=waiting[0];return {ok:false,requiresApproval:true,request:s.request,quote:research.view(s.request).quote};}
-      research.approveRun(waiting[0].request,input.version);research.start(waiting[0].request);return {ok:true};
+      research.approveRun(waiting[0].request,input.version);research.resume(waiting[0].request);return {ok:true};
     }
   };
   handle('machines:slots',guard(async({machine,slots})=>{
@@ -1045,7 +1043,7 @@ function register({ handle, dataDir, grades, credentials, pickFolder, openBrowse
     }
     c.signoff = require('./paper-proof').signoff(c, c.proof, s.paper.title || s.goal);
     documents.save(s);
-    documents.start(request);
+    documents.resume(request);
     return { ok: true };
   }
   function decideExpertDraft(draftId, keep) {
@@ -1109,7 +1107,7 @@ function register({ handle, dataDir, grades, credentials, pickFolder, openBrowse
     }finally{maintaining=false;}
   }
   function machineViews(){return machineStore.list().map(({id,name,platform,power,gpus,slots,queue})=>({id,name,platform,power,...(gpus?{gpus}:{}),slots,queue}));}
-  return { machineViews,maintain,actions,platform,models, tickets,enrich,takeover, offices, floors, research, documents, machines, manager, experts, topics, reopen, researchPivot, pivotReviewChoice, confirmPaperEvidence, decideExpertDraft, stopResearch, checkFloor, placed, buildApplied, checkExpertUpdates: office.updates, busy: () => research.actives.size > 0 || documents.active.size > 0, looksLikeResearch };
+  return { machineViews,maintain,actions,platform,models, tickets,enrich,takeover, offices, floors, research, documents, machines, manager, experts, topics, reopen, researchPivot, pivotReviewChoice, confirmPaperEvidence, decideExpertDraft, stopResearch, checkFloor, placed, buildApplied, checkExpertUpdates: office.updates, busy: () => research.running() || documents.running(), looksLikeResearch };
 }
 
 module.exports = { register, looksLikeResearch };

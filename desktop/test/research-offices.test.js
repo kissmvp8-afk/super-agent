@@ -171,7 +171,7 @@ test('joint proposal has one review, one consent and measured results recorded i
       },
     ]),
   );
-  const engine = { get: (id) => states[id], actives: new Map(), start() {}, stop() {} };
+  const engine = { get: (id) => states[id], resume() {}, stop() {} };
   const offices = new ResearchOffices({
     ...deps,
     floors,

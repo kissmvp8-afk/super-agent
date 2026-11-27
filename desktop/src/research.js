@@ -1,6 +1,7 @@
 'use strict';
 const { assetPath, safeInventoryPath } = require('./project-assets');
 const { writeStateJson } = require('./state-json');
+const { FloorRuns } = require('./floor-runs');
 // A research floor (docs/desktop-floors-research.md "研究层"): one experiment roadmap (a goal, a few numeric thresholds, a training
 // machine) and the rounds of experiments under it. The steps come from templates/research.json; this file is the engine that walks
 // them. nextAction(state) is a pure function: from a floor's state it says what happens next; Research.advance() does it, saves,
@@ -258,16 +259,16 @@ function handoffText(h) {
 }
 
 // ---- the engine ------------------------------------------------------------------------------------------------------------
-class Research {
+class Research extends FloorRuns {
   // dir: where states are kept. runAI(provider, prompt, {mode, cwd, model, signal}): an AI run. who(): {maker, checker} provider ids.
   // workspaceFor(request): a Workspace (workspace.js). machines: machine.js Machines; machineStore: MachineStore.
   // onEvent(kind, payload): to the page (and phone). notes(request, round, state): write the round to Obsidian (or nothing).
   // finished(request, handoff): the floor is done. remind(title, body): a calm system notice.
   constructor({ dir, runAI, who, relay = null, workspaceFor, discard = () => {}, machines, machineStore, budget = null, manager = null, onEvent = () => {}, notes = async () => {},
     finished = async () => {}, remind = () => {}, template = templates.load('research'), now = () => Date.now(), pollMs = 20000 }) {
+    super();
     Object.assign(this, { dir, runAI, who, relay, workspaceFor, discard, machines, machineStore, budget, manager, onEvent, notes, finished, remind, template, now, pollMs });
     this.loop = template.loop || {};
-    this.actives = new Map();   // request -> {controller, done}
   }
 
   file(request) {
@@ -304,8 +305,6 @@ class Research {
     this.save(state);
     return state;
   }
-
-  running(request) { return this.actives.has(request); }
 
   // What the page shows: the state, what happens next and the machines.
   view(request) {
@@ -475,31 +474,23 @@ class Research {
     await this._finish(state, '你决定到这里为止');
   }
 
-  stop(request) {
-    const a = this.actives.get(request);
-    if (a) a.controller.abort();
-  }
-
-  // Walk the steps until the floor waits for the user. Returns at once; the walk runs on.
-  start(request) {
-    if (this.actives.has(request)) return this.actives.get(request).done;
-    const controller = new AbortController();
-    const active = { controller };
-    this.actives.set(request, active);
+  async _drive(request, signal) {
     this.onEvent('research:changed', { request });
-    active.done = this.advance(request, controller.signal).catch(error => {
+    try {
+      await this.advance(request, signal);
+    } catch (error) {
       const state = this.get(request);
-      if (state && !controller.signal.aborted) {
+      if (state && !signal.aborted) {
         this._stuck(state, error);
         this.save(state);
       }
-    }).finally(() => {
-      this.actives.delete(request);
-      const state = this.get(request);
-      if (state && state.status === 'running') { state.status = 'idle'; this.save(state); }
-      this.onEvent('research:changed', { request });
-    });
-    return active.done;
+    }
+  }
+
+  _settled(request) {
+    const state = this.get(request);
+    if (state?.status === 'running') { state.status = 'idle'; this.save(state); }
+    this.onEvent('research:changed', { request });
   }
 
   _stuck(state, error) {
@@ -1016,13 +1007,6 @@ class Research {
     if (round) Promise.resolve(this.notes(state.request, round, state)).catch(() => {});
   }
 
-  _continue(request) {
-    // A caller can answer as soon as the waiting state is published, while the old drive is unwinding.
-    const active = this.actives.get(request);
-    if (active) active.done.then(() => this.start(request));
-    else this.start(request);
-  }
-
   async resolvePivotReview(request, item, side) {
     const state = this.get(request);
     const p = state?.pivot;
@@ -1068,7 +1052,7 @@ class Research {
       }
       state.resumeAfterDecision = true;
       this._saveDecision(state, r.pivotDecision);
-      this._continue(request);
+      this.resume(request);
     }
     return { ok: true };
   }
@@ -1128,7 +1112,7 @@ class Research {
     if (entry) entry.status = 'declined';
     state.resumeAfterDecision = true;
     this._saveDecision(state, r.pivotDecision);
-    this._continue(request);
+    this.resume(request);
     return true;
   }
 
@@ -1173,7 +1157,7 @@ class Research {
     state.sinceUser = 0;
     state.resumeAfterDecision = true;
     this._saveDecision(state, title + '。' + plan.what, 'app');
-    this._continue(request);
+    this.resume(request);
     return true;
   }
 

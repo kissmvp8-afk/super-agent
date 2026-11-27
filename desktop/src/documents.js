@@ -1,5 +1,6 @@
 'use strict';
 const { writeStateJson } = require('./state-json');
+const { FloorRuns } = require('./floor-runs');
 const fs = require('node:fs');
 const path = require('node:path');
 const paperWork = require('./paper-work');
@@ -26,10 +27,10 @@ function handoff(template, data) {
     + data.discarded.map(o => '暂不选「' + o.title + '」：' + o.tradeoff).join('\n')) + '\n出处：' + data.sources.join('、');
 }
 
-class Documents {
+class Documents extends FloorRuns {
   constructor({ dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, paperSources, paperRoot, paperDrafts }) {
+    super();
     Object.assign(this, { dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, paperSources, paperRoot, paperDrafts });
-    this.active = new Map();
   }
   file(id) {
     if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(id)) throw new Error('需求编号不对');
@@ -65,17 +66,11 @@ class Documents {
     }
   }
   configure(id, options) { const s=this.get(id); paperWork.configure(s,options); this.attachDrafts(s); s.status='idle'; this.save(s); }
-  start(id) {
-    if (this.active.has(id)) return this.active.get(id).job;
-    const controller = new AbortController();
-    const job = Promise.resolve().then(() => this.advance(id, controller.signal)).finally(() => this.active.delete(id));
-    this.active.set(id, { controller, job });
-    return job;
-  }
-  async pause(id) {
-    const active = this.active.get(id);
-    active?.controller.abort();
-    await active?.job;
+  _drive(id, signal) {
+    // Document actions return the saved edit before the background writer starts.
+    return Promise.resolve().then(() => {
+      if (!signal.aborted) return this.advance(id, signal);
+    });
   }
   async advance(id, signal) {
     const s = this.get(id);

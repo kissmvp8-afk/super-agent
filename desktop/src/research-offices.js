@@ -320,13 +320,11 @@ class ResearchOffices {
   }
   wake(ids) {
     for (const id of ids) {
-      const engine = this.research(),
-        after = engine.actives.get(id)?.done || Promise.resolve();
-      after
-        .catch(() => {})
-        .then(() => {
-          if (engine.get(id)?.confirmed && engine.get(id).status !== 'done') engine.start(id);
-        });
+      const engine = this.research();
+      engine.resume(id, () => {
+        const state = engine.get(id);
+        return state?.confirmed && state.status !== 'done';
+      });
     }
   }
   receive(state) {

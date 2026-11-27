@@ -660,7 +660,7 @@ function registerActions() {
       if ([...planning.values()].some(c => c.folder === folder) || worker.current().some(w => w.folder === folder) || [...activeOfficeSteps].some(w => w.folder === folder)) return true;
       return building.floors.list(folder).some(f => f.requests.some(id => {
         const r = building.research.get(id), job = r?.rounds.at(-1)?.run?.job;
-        return planning.has(id) || building.research.running(id) || building.documents.active.has(id) || job && !job.ended;
+        return planning.has(id) || building.research.running(id) || building.documents.running(id) || job && !job.ended;
       }));
     },
     models:() => maintenance.team(settings.available.filter(ready),liveQuota.forRouting(quota.LIVE)),

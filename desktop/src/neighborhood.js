@@ -165,6 +165,6 @@ function answerExperiment(engine, folder, request, version, option) {
   if (option === 'pay' && card.kind === 'paid' && card.quote) engine.approveRun(request, rentalQuote(state, engine.machineStore.get(state.machine), engine.budget).version);
   else if (card.kind === 'choose' && Number.isInteger(option) && card.options[option]) engine.choose(request, option);
   else throw new Error('这轮实验现在没有这个选项');
-  engine.start(request);
+  engine.resume(request);
 }
 module.exports = { buildingBrief, districtBrief, briefAnswer, experimentCard, answerExperiment };
