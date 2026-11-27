@@ -75,3 +75,73 @@
 @media (prefers-reduced-motion: reduce) {
   .city-dialog[open],.city-preview:active { animation: none; transform: none; }
 }
+
+/* 公告栏每栋楼一块，分界清楚 */
+.city-card .city-group { margin-top: 12px; padding: 4px 14px 2px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; }
+.city-card .city-group h4 { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 8px 0 4px; font-size: 13.5px; }
+.city-card .city-group h4 em { font-style: normal; font-size: 11.5px; font-weight: 500; color: var(--muted); background: var(--soft); border-radius: 999px; padding: 1px 8px; }
+.city-card .city-group .city-entry:first-of-type { border-top: 0; }
+.city-card .city-group .city-entry { padding: 10px 0; }
+/* 小区名字可改 */
+.city-named { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.city-named > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.city-dialog .city-rename { min-height: 36px; width: 36px; padding: 0; display: grid; place-items: center; color: var(--off); }
+.city-rename svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; stroke-linecap: round; }
+.city-name-input { font: inherit; width: 9.5em; max-width: 100%; border: 0; border-bottom: 1px solid var(--accent); background: transparent; color: var(--text); padding: 0 0 2px; outline: none; border-radius: 0; }
+/* 灵感箱：留白更足 */
+.city-dialog.idea-box { padding: 22px 22px 18px; display: none; }
+.city-dialog.idea-box[open] { display: flex; flex-direction: column; gap: 6px; }
+.idea-box h2 { font: 500 23px/1.3 var(--font-serif, serif); letter-spacing: .015em; margin: 0 0 10px; }
+.idea-box h3 { font: 500 19px/1.35 var(--font-serif, serif); margin: 0 0 6px; }
+.idea-box .idea-list { display: flex; flex-direction: column; gap: 10px; }
+.idea-box .idea-list > p { margin: 0; color: var(--ink-soft, var(--text)); font-size: 14.5px; line-height: 1.7; }
+.idea-box .idea-list > button, .idea-box details > button { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; width: 100%; margin: 0; padding: 14px 16px;
+  text-align: start; background: var(--bg); border: 1px solid var(--line); border-radius: 14px; font-size: 15px; }
+.idea-box .idea-row small { color: var(--muted); font-size: 12.5px; }
+.idea-box details { margin-top: 8px; }
+.idea-box details > summary { min-height: 40px; display: flex; align-items: center; color: var(--muted); font-size: 13px; cursor: pointer; }
+.idea-box details[open] { display: flex; flex-direction: column; gap: 10px; }
+.idea-box .idea-list > button:not(.idea-row) { flex-direction: row; justify-content: center; padding: 11px 16px; color: var(--accent); }
+.idea-box .idea-close { align-self: center; margin-top: 10px; color: var(--muted); padding: 6px 18px; }
+.idea-box > p[role=status]:empty { display: none; }
+/* 灵感箱胶囊：和「等你看一眼」同一种胶囊，带一盏小灯 */
+.assistant-hint.idea-pill, .nudge-line.idea-pill { color: var(--text); border: 1px solid var(--line); background: var(--panel); padding: 7px 14px 7px 11px; box-shadow: var(--rim, none), var(--shadow-1); }
+.idea-pill { display: inline-flex; align-items: center; gap: 6px; }
+.idea-pill svg { width: 16px; height: 16px; fill: none; stroke: var(--accent); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.idea-pill em { font-style: normal; color: var(--muted); font-size: 12.5px; }
+.idea-pill em:empty { display: none; }
+.idea-pill em::before { content: '· '; }
+.city-dialog { will-change: clip-path; }
+/* 项目概览里的楼层 */
+.ofloors { margin: 4px 0 14px; display: flex; flex-direction: column; gap: 6px; }
+.ofloors .hhead { color: var(--muted); font-size: 14px; padding: 6px 0 4px; }
+.ofloors .hhead span { color: var(--off); font-size: 12.5px; margin-left: 6px; }
+.ofloor { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; padding: 11px 12px; border: 1px solid var(--line); border-radius: var(--r-m);
+  background: var(--panel); box-shadow: var(--rim, none), var(--shadow-1); transition: scale var(--motion-press) var(--ease), border-color var(--motion-base) var(--ease); }
+.ofloor:active { scale: .985; }
+.ofloor.here { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); }
+.ofloor .lv { flex: none; width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; background: var(--soft); color: var(--ink-soft);
+  font: 600 13px/1 var(--font-sans); font-variant-numeric: tabular-nums; }
+.ofloor.here .lv { background: var(--accent); color: var(--accent-text); }
+.ofloor .t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ofloor .t b { font-weight: 550; font-size: 15px; }
+.ofloor .t small { color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ofloor em { flex: none; font-style: normal; font-size: 12.5px; color: var(--muted); }
+.ofloor em.need { color: var(--accent); }
+.ofloor em.work { color: var(--wait-line); }
+.ofloor em.done { color: var(--ok); }
+.ofloor .chev { width: 14px; height: 14px; color: var(--off); flex: none; }
+.ofloor.whole { background: transparent; box-shadow: none; border-style: dashed; }
+/* 楼层页的办公室入口 */
+.floor-office .to-office { display: inline-flex; align-items: center; gap: 6px; padding: 0 14px; border: 1px solid var(--line); border-radius: var(--r-pill);
+  background: var(--panel); color: var(--text); box-shadow: var(--rim, none), var(--shadow-1); font-size: 14px; }
+.floor-office .to-office svg { width: 17px; height: 17px; fill: none; stroke: var(--accent); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.ofhint { font-size: 13px; margin: 4px 0 6px; }
+.olist { list-style: none; margin: 0; padding: 0; }
+/* 确认弹层由脚本播放进出，这里关掉原来的过渡 */
+.veil, .veil[hidden], .confirm, .confirm[hidden] { transition: none !important; translate: none !important; }
+.confirm { will-change: transform; backface-visibility: hidden; contain: layout paint; }
+.veil { will-change: opacity; }
+/* 收起时不拆掉，留在屏幕外，下次弹出不用重新建图层 */
+.confirm[hidden] { display: block !important; visibility: hidden; transform: translate3d(0, 100%, 0); pointer-events: none; }
+.veil[hidden] { display: block !important; visibility: hidden; opacity: 0; pointer-events: none; }

@@ -205,6 +205,41 @@
       h.append(l, n, w);
       return { h, l, w };
     }
+
+  const PAL = { g: '#4f9a62', G: '#86c48f', V: '#c8775a', v: '#9d553c', F: '#f2c14e', P: '#e58aa6', p: '#c9617f',
+    B: '#8fc3e8', b: '#d4ecfa', W: '#f1ede6', w: '#d3cbbf', k: '#6b645b', K: '#4a453f', r: '#d9604a', u: '#4a86c8',
+    o: '#a77f5b', O: '#7d5d40', R: '#c0674a', Y: '#e0b44c', N: '#4f7a5a', L: '#6d87a6', S: '#b9a184', s: '#9a8266',
+    C: '#c8b49a', c: '#a8937a', M: '#8a99ad', m: '#5d6b7d', T: '#e9e4da' };
+  const ART = {
+    plant: ['..g.G.g..', '.gGgGgGg.', 'gGgGgGgGg', '.gGg.gGg.', 'g.gGgGg.g', '..gGgGg..', '...ggg...', '..VVVVV..', '..vVVVv..', '..vVVVv..', '..vVVVv..', '...vvv...'],
+    vase: ['.P.F.P.', 'PpFFPpP', '.PgPgP.', '..gGg..', '...g...', '..VVV..', '.vVVVv.', '.vVVVv.', '..vvv..'],
+    cooler: ['..BBBB..', '.BbBBBB.', '.BbBBBB.', '.BBBBBB.', '..BBBB..', '..kkkk..', '.WWWWWW.', '.WrWWuW.', '.WWWWWW.', '.WKKKKW.', '.WWWWWW.',
+      '.WwwwwW.', '.WWWWWW.', '.WwwwwW.', '.WWWWWW.', '.kkkkkk.'],
+    shelf: ['OOOOOOOOOOOOOOOO', 'ORRYNNLoLLRYYNRO', 'ORRYNNLoLLRYYNRO', 'ORRYNNLoLLRYYNRO', 'OOOOOOOOOOOOOOOO', 'OYLLRoNNRRoYLNNO', 'OYLLRoNNRRoYLNNO',
+      'OYLLRoNNRRoYLNNO', 'OOOOOOOOOOOOOOOO'],
+    cabinet: ['MMMMMMMM', 'MmmmmmmM', 'MMMkkMMM', 'MMMMMMMM', 'MmmmmmmM', 'MMMkkMMM', 'MMMMMMMM', 'MmmmmmmM', 'MMMkkMMM', 'MMMMMMMM', '.m....m.'],
+    printer: ['..TTTTT...', '.kkkkkkkk.', 'kKKKKKKKKk', 'kKKKKKKgKk', 'kKKKKKKKKk', 'kkTTTTTTkk', '.kkkkkkkk.'],
+    sofa: ['.SSSSSSSSSSSSSSSSSS.', 'SsSSSSSSSSSSSSSSSSsS', 'SsCCCCCCCCcCCCCCCCsS', 'SsCCCCCCCCcCCCCCCCsS', 'SsccccccccccccccccsS', 'SSSSSSSSSSSSSSSSSSSS', '.s................s.'],
+    boxes: ['.TTTTTT.....', '.TwwwwT.....', '.TTTTTT.....', 'CCCCCCCCCC..', 'CcccccccccC.', 'CCCCCCCCCC..', 'CcccCCccccC.', 'CCCCCCCCCC..'],
+  };
+  function sprite(name, cls) {
+    const rows = ART[name], d = {};
+    rows.forEach((row, y) => [...row].forEach((c, x) => { if (PAL[c]) (d[c] = d[c] || []).push('M' + x + ' ' + y + 'h1v1h-1z'); }));
+    const svg = document.createElementNS(SVG, 'svg');
+    svg.setAttribute('class', 'bd-deco ' + name + (cls ? ' ' + cls : ''));
+    svg.setAttribute('viewBox', '0 0 ' + rows[0].length + ' ' + rows.length);
+    const k = cls && cls.includes('small') ? 3 : 4;
+    svg.setAttribute('width', String(rows[0].length * k)); svg.setAttribute('height', String(rows.length * k));
+    svg.style.width = rows[0].length * k + 'px'; svg.style.height = rows.length * k + 'px';
+    svg.setAttribute('shape-rendering', 'crispEdges'); svg.setAttribute('aria-hidden', 'true');
+    svg.innerHTML = Object.keys(d).map(c => '<path fill="' + PAL[c] + '" d="' + d[c].join('') + '"/>').join('');
+    return svg;
+  }
+  // 每间房摆什么：按房间序号轮换，免得每间都一样
+  const SETS = [['plant bl', 'cooler tr', 'cabinet br small'], ['plant br', 'shelf tl', 'printer tr'], ['cabinet tl', 'plant bl', 'boxes br small'], ['cooler tr', 'plant tl', 'shelf br small']];
+  function furnish(room, i) {
+    for (const item of SETS[i % SETS.length]) { const [n, at] = item.split(' '); room.append(sprite(n, at)); }
+  }
     function box(cls, r) {
       const d = el('div', cls);
       d.style.left = r.x + 'px'; d.style.top = r.y + 'px'; d.style.width = r.w + 'px'; d.style.height = r.h + 'px';
@@ -258,7 +293,7 @@
           const f = { key: 'critic:' + p, name: aiName(p) + '·点评', text: aiName(p) + ' 坐在会议桌旁，每写完一版大纲就挑毛病', provider: p };
           bottom.append(figure(f, aiBody(p, false)));
         }
-        r.append(h, top, table, bottom);
+        r.append(h, top, table, bottom, sprite('plant', 'bl'), sprite('cooler', 'tr'), sprite('shelf', 'tl'), sprite('plant', 'br'));
         bld.append(r);
         refs.meeting = r;
       }
@@ -279,6 +314,7 @@
         }
         const door = el('div', 'bd-door bottom');
         r.append(h, bar, floor, door);
+        furnish(r, i);
         r.addEventListener('click', () => {
           if (zoomedOut()) { zoomTo('m' + mod.index); return; }
           if (opts.onRoom) opts.onRoom(mod.index);
@@ -287,7 +323,7 @@
         refs.rooms[mod.index] = { room: r, lamp: l, words: w, fill, door, geo: g };
       });
       // the front door: the gatekeeper is the project assistant
-      const lobby = box('bd-room bd-lobby', { ...geo.lobby, w: geo.experts.x + geo.experts.w - geo.lobby.x });
+      const lobby = box('bd-room bd-lobby', geo.lobby);
       lobby.append(head('一楼大堂', '门卫 · 项目助手').h);
       const lf = el('div', 'bd-floor'); lf.style.width = geo.lobby.w + 'px';
       const gf = { key: 'gate', gate: true, name: '门卫·项目助手', provider: m.gate.provider,
@@ -296,7 +332,7 @@
       refs.gate = { node: gd, fig: gf };
       lf.append(gd);
       const exit = el('div', 'bd-exit'), exitName = el('span', 'bd-exit-name', '你从这里进来');
-      lobby.append(lf, el('div', 'bd-door top plain'), exit, exitName);
+      lobby.append(el('div', 'bd-rug'), lf, el('div', 'bd-door top plain'), exit, exitName, sprite('sofa', 'bl'), sprite('plant', 'tl'), sprite('cooler', 'lobby-cooler'), sprite('vase', 'lobby-vase small'));
       lobby.addEventListener('click', () => { if (zoomedOut()) zoomTo('lobby'); });
       bld.append(lobby);
       refs.lobby = lobby;
@@ -315,7 +351,7 @@
       }
       if (!m.experts.length) ef.append(el('span', 'bd-empty', '层主管会从专家公寓请合适的专家入席'));
       const exDoor = el('div', 'bd-door top');
-      ex.append(ef, exDoor);
+      ex.append(ef, exDoor, sprite('shelf', 'tl'), sprite('shelf', 'tr'), sprite('plant', 'bl'), sprite('vase', 'br'));
       ex.addEventListener('click', () => { if (zoomedOut()) zoomTo('experts'); });
       bld.append(ex);
       refs.expertRoom = { room: ex, door: exDoor };

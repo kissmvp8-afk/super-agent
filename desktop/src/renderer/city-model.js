@@ -242,8 +242,8 @@ window.CityModel = (() => {
           drag.moved = true;
           hovered = null;
           if (!reduced.matches) {
-            angle = drag.base + dx * .010;
-            velocity = Math.max(-0.08, Math.min(0.08, stepX * .009));
+            angle = drag.base - dx * .010;   // 手指往左，小区往左转
+            velocity = Math.max(-0.08, Math.min(0.08, -stepX * .009));
             repaint();
           }
           return;

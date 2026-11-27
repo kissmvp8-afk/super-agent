@@ -413,6 +413,12 @@ li.open > .fold, .open > .fold { grid-template-rows: 1fr; }
 .ai .said { margin: 0 0 8px; padding-left: 1.2em; }
 .ai .said li { margin: 2px 0; }
 .suggestions { margin: 0; padding: 0; border: 0; min-width: 0; }
+/* 补进已有需求，还是另起一条：两个按钮并排 */
+.route-ask { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.route-ask button { flex: 1 1 auto; min-height: 44px; padding: 8px 14px; border-radius: var(--r-pill, 999px); border: 1px solid var(--line); background: var(--panel); color: var(--text); font-size: 14px; }
+.route-ask button.primary { background: var(--text); color: var(--panel); border-color: var(--text); }
+.route-ask button:disabled { opacity: .5; }
+.route-done { margin-top: 6px; font-size: 13px; }
 .suggestions label { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 8px 0; cursor: pointer; }
 .suggestions label + label { border-top: 1px solid var(--line); }
 .suggestions input { flex: none; width: 20px; height: 20px; margin: 0; accent-color: var(--accent); }

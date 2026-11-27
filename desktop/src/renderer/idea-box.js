@@ -26,14 +26,14 @@ window.IdeaBox = function ({ scope, call, resume, planted, selected = null }) {
     return b;
   };
   const title = node('h2', scope ? '项目灵感角' : '灵感箱');
-  const list = node('div', ''),
+  const list = Object.assign(node('div', ''), { className: 'idea-list' }),
     error = node('p', '');
   error.setAttribute('role', 'status');
   dialog.append(
     title,
     list,
     error,
-    button('关闭', () => dialog.close()),
+    Object.assign(button('关闭', () => dialog.close()), { className: 'idea-close' }),
   );
   dialog.setAttribute('aria-label', title.textContent);
   dialog.addEventListener('close', () => dialog.remove(), { once: true });
@@ -86,14 +86,9 @@ window.IdeaBox = function ({ scope, call, resume, planted, selected = null }) {
     const archive = node('details', '');
     archive.append(node('summary', '已长成和归档的想法'));
     for (const c of cards) {
-      const b = button(
-        c.title +
-          ' · ' +
-          { open: c.ready ? '可以交接' : '接着聊', planting: '继续交接', archived: '已归档', grown: '已长成' }[
-            c.status
-          ],
-        () => showCard(c),
-      );
+      const b = button(c.title, () => showCard(c));
+      b.className = 'idea-row';
+      b.append(node('small', { open: c.ready ? '可以交接' : '接着聊', planting: '继续交接', archived: '已归档', grown: '已长成' }[c.status]));
       (['archived', 'grown'].includes(c.status) ? archive : list).append(b);
     }
     if (!list.childElementCount) list.append(node('p', '还没有在聊的想法。随口说一句就能记在这里。'));

@@ -129,3 +129,15 @@
 .rs input:focus, .rs textarea:focus, .rs select:focus, .fl-add input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--focus); }
 
 .document-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; }
+
+/* 楼层办公室：选中一层后在楼层旁出现入口，打开是一张大卡片，里面是这一层的立体俯视办公室 */
+.fl-office { align-self: center; font-size: 12px; white-space: nowrap; }
+.floor-office-dialog { box-sizing: border-box; position: fixed; inset: 0; margin: auto; width: min(940px, calc(100% - 40px)); max-height: 88vh; overflow: auto;
+  padding: 16px 22px 18px; border: 1px solid var(--line); border-radius: 22px; background: var(--panel); color: var(--text); box-shadow: var(--shadow-3, 0 24px 60px rgba(40, 30, 20, .22)); }
+.floor-office-dialog::backdrop { background: rgba(42, 38, 34, .32); }
+.floor-office-dialog[open] { animation: fo-arrive var(--motion-base, 260ms) var(--ease-out, cubic-bezier(.2, .8, .2, 1)); }
+@keyframes fo-arrive { from { opacity: 0; transform: translateY(10px) scale(.985); } }
+.fo-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+.fo-bar h2 { margin: 0; font: 500 20px/1.3 var(--font-serif, serif); letter-spacing: .015em; }
+.floor-office-dialog > .note { margin: 10px 2px 0; color: var(--muted); font-size: 13px; }
+@media (prefers-reduced-motion: reduce) { .floor-office-dialog[open] { animation: none; } }

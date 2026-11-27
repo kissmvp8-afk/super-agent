@@ -141,3 +141,93 @@
   .bd, .bd-view, .bd-door::after, .bd-lamp, .bd-bar i { transition: none; }
   .bd-lamp[data-state="working"], .bd-alert, .bd-bubble, .bd-door.knock::after { animation: none; }
 }
+
+/* ---- 立体俯视的办公室：墙有厚度、木地板、家具、阴影（像素风，和小区一致） ---- */
+.bd-view {
+  --wood: #b08a63; --wood-dark: #8a6a4a;
+  --wall-top: color-mix(in srgb, #8f7a62 34%, var(--panel, #fdfcfa));
+  --wall-face: color-mix(in srgb, #8f7a62 52%, var(--panel, #fdfcfa));
+  --wall-low: color-mix(in srgb, #6d5a45 62%, var(--panel, #fdfcfa));
+  --plank: color-mix(in srgb, #c9a77e 26%, var(--panel, #fdfcfa));
+  --plank-2: color-mix(in srgb, #c9a77e 34%, var(--panel, #fdfcfa));
+  --seam: color-mix(in srgb, #8a6a4a 22%, var(--panel, #fdfcfa));
+  --tile: color-mix(in srgb, var(--off, #a39e95) 16%, var(--bg, #f7f5f0));
+  background:
+    linear-gradient(90deg, color-mix(in srgb, var(--tile) 70%, var(--line, #e6e1d8)) 1px, transparent 1px) 0 0 / 22px 22px,
+    linear-gradient(color-mix(in srgb, var(--tile) 70%, var(--line, #e6e1d8)) 1px, transparent 1px) 0 0 / 22px 22px,
+    var(--tile);
+}
+.bd-room, .bd-experts {
+  border: 5px solid var(--wall-top); border-radius: 4px; box-sizing: border-box;
+  background:
+    repeating-linear-gradient(90deg, transparent 0 47px, var(--seam) 47px 48px) 0 0 / 96px 12px,
+    repeating-linear-gradient(90deg, transparent 0 23px, var(--seam) 23px 24px) 0 12px / 96px 12px no-repeat,
+    repeating-linear-gradient(0deg, var(--plank) 0 11px, var(--seam) 11px 12px),
+    var(--plank);
+  box-shadow: 0 5px 0 var(--wall-low), 0 12px 18px -6px rgba(60, 45, 30, .28), inset 0 1px 0 rgba(255, 255, 255, .25);
+}
+.bd-experts { position: absolute; }
+.bd-room:hover { border-color: color-mix(in srgb, var(--accent, #b5583a) 30%, var(--wall-top)); box-shadow: 0 5px 0 var(--wall-low), 0 16px 22px -6px rgba(60, 45, 30, .32); }
+.bd-room.picked { border-color: color-mix(in srgb, var(--accent, #b5583a) 70%, var(--wall-top)); box-shadow: 0 5px 0 color-mix(in srgb, var(--accent, #b5583a) 55%, var(--wall-low)), 0 0 0 3px color-mix(in srgb, var(--accent, #b5583a) 16%, transparent), 0 14px 20px -6px rgba(60, 45, 30, .3); }
+.bd-room.lit { border-color: var(--wait, #a77a2c); box-shadow: 0 5px 0 color-mix(in srgb, var(--wait, #a77a2c) 60%, var(--wall-low)), 0 0 0 3px color-mix(in srgb, var(--wait, #a77a2c) 26%, transparent); }
+/* 北墙：从上往下看能看到墙面和踢脚线 */
+.bd-room::before, .bd-experts::before { content: ''; position: absolute; left: 0; right: 0; top: 26px; height: 14px; pointer-events: none;
+  background: linear-gradient(var(--wall-face) 0 11px, var(--wall-low) 11px 14px);
+  box-shadow: 0 3px 4px -2px rgba(60, 45, 30, .22); }
+.bd-head { border-radius: 0; background: var(--wall-top); border-bottom: 0; }
+.bd-head b { color: var(--text, #2b2926); }
+.bd-bar { top: 31px; left: 14px; right: 14px; background: color-mix(in srgb, var(--wall-low) 60%, transparent); z-index: 1; }
+.bd-floor { inset: 46px 6px 10px; z-index: 2; }
+/* 门：墙上开的口 */
+.bd-door { width: 42px; height: 9px; background: var(--tile); }
+.bd-door.bottom { bottom: -7px; margin-left: -21px; }
+.bd-door.top { top: -7px; margin-left: -21px; }
+.bd-door::after { background: var(--wood); box-shadow: 0 2px 0 var(--wood-dark); }
+.bd-exit { bottom: -7px; height: 9px; background: var(--tile); }
+
+/* 桌子：桌面 + 桌沿，桌上摞着厚厚的资料，摆着电脑 */
+.bd-desk { padding-bottom: 14px; }
+.bd-slab { width: 100px; height: 18px; margin-top: -15px; border-radius: 2px; position: relative;
+  background: linear-gradient(#c49a70 0 11px, var(--wood-dark) 11px 18px);
+  box-shadow: 0 5px 6px -2px rgba(60, 45, 30, .35); }
+.bd-slab::before { content: ''; position: absolute; left: 3px; bottom: 8px; width: 20px; height: 24px; border-radius: 1px;
+  background: linear-gradient(#fbf8f1 0 3px, #cfc6b8 3px 4px, #f4efe4 4px 7px, #cfc6b8 7px 8px, #4a86c8 8px 11px, #fbf8f1 11px 14px, #cfc6b8 14px 15px,
+    #e0b44c 15px 18px, #f4efe4 18px 21px, #d9604a 21px 24px);
+  box-shadow: 2px 2px 0 rgba(60, 45, 30, .25), 9px 9px 0 -4px #f1ede6, 11px 10px 0 -4px #cfc6b8; }
+.bd-slab::after { content: ''; position: absolute; right: 4px; bottom: 9px; width: 22px; height: 15px; border-radius: 2px 2px 0 0;
+  background: linear-gradient(#6b645b 0 2px, #2f3a46 2px 13px, #6b645b 13px);
+  box-shadow: 0 3px 0 #b8afa3, inset 3px 3px 0 -1px #8ff5cf; }
+.bd-fig.working + .bd-slab::after { background: linear-gradient(#6b645b 0 2px, #3d6a5c 2px 13px, #6b645b 13px); }
+.bd-tag { top: 13px; }
+.bd-room.crowded .bd-slab { width: 70px; }
+.bd-room.crowded .bd-slab::before { width: 13px; height: 18px; }
+.bd-room.crowded .bd-slab::after { width: 15px; height: 11px; }
+
+/* 会议桌也有桌沿和资料 */
+.bd-meeting .bd-table { height: 28px; top: 82px; border-radius: 3px; background: linear-gradient(#c49a70 0 20px, var(--wood-dark) 20px 28px);
+  box-shadow: 0 6px 8px -3px rgba(60, 45, 30, .35); }
+.bd-meeting .bd-table::before { content: ''; position: absolute; left: 40px; top: 4px; width: 18px; height: 12px; background: #f7f3ea;
+  box-shadow: 1px 1px 0 rgba(60, 45, 30, .2), 70px 2px 0 #f1ede6, 180px 0 0 #f7f3ea; }
+.bd-meeting .bd-table::after { content: ''; position: absolute; left: 132px; top: 3px; width: 22px; height: 13px; background: #2f3a46; border: 1px solid #6b645b; }
+
+/* 家具 */
+.bd-deco { position: absolute; z-index: 1; pointer-events: none; image-rendering: pixelated; filter: drop-shadow(2px 3px 0 rgba(60, 45, 30, .16)); }
+.bd-deco.bl { left: 6px; bottom: 6px; }
+.bd-deco.br { right: 6px; bottom: 6px; }
+.bd-deco.tl { left: 8px; top: 46px; }
+.bd-deco.tr { right: 8px; top: 46px; }
+.bd-deco.shelf.tl, .bd-deco.shelf.tr { top: 28px; }
+.bd-deco.shelf.br { bottom: 4px; }
+.bd-deco.lobby-cooler { right: 10px; top: 46px; }
+.bd-deco.lobby-vase { left: 272px; top: 80px; z-index: 3; }
+.bd-experts .bd-deco.shelf.tl { left: 8px; } .bd-experts .bd-deco.shelf.tr { right: 8px; }
+.bd-rug { position: absolute; left: 131px; top: 52px; width: 150px; height: 84px; border-radius: 3px; pointer-events: none;
+  background: repeating-linear-gradient(90deg, color-mix(in srgb, var(--accent, #b5583a) 22%, var(--plank)) 0 6px, color-mix(in srgb, var(--accent, #b5583a) 14%, var(--plank)) 6px 12px);
+  box-shadow: inset 0 0 0 3px color-mix(in srgb, var(--accent, #b5583a) 30%, var(--plank)); }
+.bd-lobby .bd-floor { z-index: 2; inset: 46px 6px 30px; }
+.bd-lobby .bd-rug { top: 50px; height: 80px; }
+@media (prefers-color-scheme: dark) {
+  .bd-deco { filter: brightness(.82) drop-shadow(2px 3px 0 rgba(0, 0, 0, .3)); }
+  .bd-slab::before, .bd-slab::after { filter: brightness(.85); }
+  .bd-room, .bd-experts { box-shadow: 0 5px 0 var(--wall-low), 0 12px 18px -6px rgba(0, 0, 0, .5); }
+}

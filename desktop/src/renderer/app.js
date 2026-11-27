@@ -95,7 +95,9 @@
   const neighborhood = window.Neighborhood.mount($('neighborhood'), { onIdeas:()=>openIdeas(null), onVisit(p, f) {
     const room = (f?.roomCount ?? f?.rooms.length) === 1 ? f.rooms[0] : null;
     goTo(p.id, room?.id, f?.id);
-  }, onItem: openAttention });
+  }, onItem: openAttention,
+    onRename: api.setDistrictName ? name => api.setDistrictName(name) : null });   // 小区改名：存在电脑上，手机同步
+  if (api.onDistrictName) api.onDistrictName(name => { district = { ...district, name }; neighborhood.update(projectsCache, district); });
   let projectsCache = [];
   let projectsLoaded = false;
   let projectsSig = '';
@@ -378,7 +380,36 @@
         }
       }});
   }
-  $('home-ideas').onclick = ()=>openIdeas(null);
+  // 灵感箱从这颗胶囊的位置平滑铺开：位置、大小、圆角一段连续过渡（和手机同一种）
+  function unfold(source, open) {
+    const from = source.getBoundingClientRect();
+    open();
+    const all = document.querySelectorAll('dialog[open]'), d = all[all.length - 1];
+    if (!d || reducedMotion() || !d.animate || !from.width) return;
+    for (const a of d.getAnimations()) a.cancel();
+    d.style.opacity = '0';
+    requestAnimationFrame(() => requestAnimationFrame(() => {   // 先排好版画一帧，再开始动，第一帧不卡
+      d.style.opacity = '';
+      const to = d.getBoundingClientRect(), r = from.height / 2;
+      d.animate([
+        { clipPath: 'inset(' + (from.top - to.top) + 'px ' + (to.right - from.right) + 'px ' + (to.bottom - from.bottom) + 'px ' + (from.left - to.left) + 'px round ' + r + 'px)' },
+        { clipPath: 'inset(0px 0px 0px 0px round 22px)' },
+      ], { duration: 760, easing: 'cubic-bezier(.65, 0, .35, 1)' });
+      for (const c of d.children) c.animate([{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: 420, delay: 430, easing: 'cubic-bezier(.22, 1, .36, 1)', fill: 'backwards' });
+      try { d.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 800, easing: 'cubic-bezier(.22, 1, .36, 1)', pseudoElement: '::backdrop' }); } catch { /* no backdrop animation */ }
+    }));
+  }
+  $('home-ideas').onclick = ()=>unfold($('home-ideas'), ()=>openIdeas(null));
+  // 灵感箱上写着有几个想法在聊
+  let ideasAsked = 0;
+  async function ideaCount() {
+    if (Date.now() - ideasAsked < 4000) return;
+    ideasAsked = Date.now();
+    try {
+      const n = (await api.ideaCard('list', null)).filter(c => c.status === 'open' || c.status === 'planting').length;
+      $('home-ideas').querySelector('em').textContent = n ? n + ' 个在聊' : '';
+    } catch { /* later */ }
+  }
   async function projectIdeas(ref = null) {
     const rows = await api.listProjects();
     const id = rows.find(p=>p.folder === state.project?.folder)?.cityId;
@@ -746,6 +777,7 @@
   function renderProjects(projects, force = false) {
     projectsCache = projects || [];
     neighborhood.update(projectsCache, district);
+    ideaCount();
     projectsLoaded = true;
     // The search box only appears once there are enough projects to need it; with a few, the panel stays plain.
     const many = projectsCache.length > SEARCH_FROM;
@@ -869,6 +901,56 @@
     }
   }
 
+  // 楼层办公室：一间房是这一层的一条需求，房里坐着在做它的 AI；点房间打开那条需求（它自己的模块办公室在需求页里）
+  let floorOfficeDialog = null, floorOfficeView = null, floorOfficeId = null;
+  const ROOM_AI = { research: 'antigravity', survey: 'antigravity', writing: 'claude', build: 'claude' };
+  function floorOfficeModules(f) {
+    const rooms = Array.isArray(f.rooms) ? f.rooms : null;   // 电脑告诉了每间房谁在做（room.team）就照实画
+    const ids = rooms ? rooms.map(r => r.id) : f.requests;
+    return ids.map((id, index) => {
+      const item = requestsById.get(id), room = rooms ? rooms[index] : null;
+      const run = (state.working || []).find(w => String(w.request) === String(id));
+      const team = room && Array.isArray(room.team) ? room.team.filter(t => t && typeof t.provider === 'string') : [];
+      const writer = team.find(t => t.job !== '检查') || (run && (run.steps || []).find(s => s.kind === 'write'));
+      const checker = team.find(t => t.job === '检查') || (run && (run.steps || []).find(s => s.kind !== 'write'));
+      const text = String((room && room.text) || (item && item.text) || '一条需求');
+      const w = item && item.work, done = Boolean(room ? room.done : w && (w.applied || w.finished));
+      const working = team.length ? team.some(t => t.working) : Boolean(run);
+      return { index, request: id, name: text.length > 12 ? text.slice(0, 11) + '…' : text,
+        state: (room && room.state) || (done ? 'done' : room && room.need ? 'accepting' : working ? 'working' : 'waiting'), working,
+        dispatch: { write: { provider: (writer && writer.provider) || ROOM_AI[f.template] || 'claude' },
+          review: { provider: (checker && checker.provider) || (f.template === 'build' ? 'codex' : 'claude') } }, steps: [] };
+    });
+  }
+  function drawFloorOffice() {
+    const f = floorOfficeId && floorsData.floors.find(x => x.id === floorOfficeId);
+    if (!f || !floorOfficeDialog || !floorOfficeDialog.open) return;
+    floorOfficeDialog.querySelector('h2').textContent = f.level + ' 楼 · ' + f.name + ' 的办公室';
+    const modules = floorOfficeModules(f);
+    floorOfficeView.update(window.Building.model({ modules }, { assistant: f.gate || null, experts: Array.isArray(f.experts) ? f.experts : [] }), { key: 'floor:' + f.id });
+  }
+  function openFloorOffice(id) {
+    if (!window.Building) return;
+    if (!floorOfficeDialog) {
+      floorOfficeDialog = el('dialog', 'floor-office-dialog');
+      floorOfficeDialog.setAttribute('aria-labelledby', 'floor-office-title');
+      const bar = el('header', 'fo-bar'), title = el('h2', ''); title.id = 'floor-office-title';
+      const close = el('button', 'link', '关闭'); close.type = 'button'; close.addEventListener('click', () => floorOfficeDialog.close());
+      bar.append(title, close);
+      const host = el('div', 'floor-office-host');
+      floorOfficeDialog.append(bar, host, el('p', 'note', '一间房是这一层的一条需求。点房间放大，再点一下打开那条需求。'));
+      document.body.append(floorOfficeDialog);
+      floorOfficeView = window.Building.mount(host, { zoomable: true, onRoom: index => {
+        const f = floorsData.floors.find(x => x.id === floorOfficeId), m = f && floorOfficeModules(f)[index];
+        if (!m) return;
+        floorOfficeDialog.close(); openById(m.request);
+      } });
+    }
+    floorOfficeId = id;
+    floorOfficeDialog.showModal();
+    drawFloorOffice();
+  }
+
   // The floors of the open project; with more than one floor, the requests shown are those of the picked floor.
   async function loadFloors() {
     try { floorsData = state.project ? await api.listFloors() : { floors: [], templates: {} }; } catch { floorsData = { floors: [], templates: {} }; }
@@ -876,6 +958,7 @@
     for (const f of floorsData.floors) for (const r of f.requests) floorOf.set(r, f);
     if (selectedFloor && !floorsData.floors.some(f => f.id === selectedFloor)) selectedFloor = null;
     renderFloors();
+    drawFloorOffice();
     renderProfessionalSettings();
   }
   function renderFloors() {
@@ -885,6 +968,7 @@
     if (!floorsView) {
       floorsView = window.FloorsView.mount(slot, {
         onSelect: id => { selectedFloor = id; renderFloors(); messagesSig = null; if (lastItems) renderMessages(floorItems(lastItems)); },
+        onOffice: id => openFloorOffice(id),
         onInventory: async(action,input)=>{const result=await api.takeover(action,input);if(action==='confirm') await loadFloors();return result;},
         onTopic: async (action, input) => { const result = await api.researchTopic(action, input); if (action === 'confirm') { selectedFloor = result.floors[0]; await loadFloors(); await refresh(); } return result; },
         onExperts: () => openExperts(),
@@ -5778,6 +5862,7 @@
     }
   }
 
+  const routingChoices = new Set();   // route-ask cards being answered
   function renderCoordinatorMessage(m) {
     const box = el('div', 'hub-msg ' + m.role);
     box.dataset.id = m.id;
@@ -5787,6 +5872,25 @@
     box.append(head, el('div', 'hub-msg-text', m.text));
 
     if (m.ideaRef) box.append(button('打开灵感卡','link',()=>projectIdeas(m.ideaRef)));
+    // 项目总管拿不准这句话是补进没做完的需求还是另起一条：问一句，两个按钮
+    if (m.kind === 'route-ask' && m.routeAsk) {
+      const title = m.routeAsk.title || '那条需求';
+      if (m.routeAnswered === 'add' || m.routeAnswered === 'new') {
+        box.append(el('div', 'note route-done', m.routeAnswered === 'add' ? '已补进「' + title + '」' : '已另起一条新需求'));
+      } else if (!m.routeAnswered && api.routeChoice) {
+        const folder = projectHub.folder, row = el('div', 'hub-suggest-actions');
+        const choose = choice => async () => {
+          if (routingChoices.has(m.id)) return;
+          routingChoices.add(m.id); hubError = ''; renderProjectHub();
+          try { await api.routeChoice({ message: m.routeAsk.message, choice }); if (state.project?.folder === folder) await refresh(); }
+          catch (error) { if (state.project?.folder === folder) hubError = plainError(error); }
+          finally { routingChoices.delete(m.id); if (state.project?.folder === folder) renderProjectHub(); }
+        };
+        const busy = routingChoices.has(m.id);
+        row.append(button('补进「' + title + '」', 'primary', choose('add'), busy), button('另起新需求', 'secondary', choose('new'), busy));
+        box.append(row);
+      }
+    }
     if (m.route && m.route.requestId) {
       const row = el('div', 'hub-suggest-actions');
       row.append(button(m.kind === 'route' ? '打开原任务处理' : '打开这条任务', 'secondary', () => openById(m.route.requestId)));
