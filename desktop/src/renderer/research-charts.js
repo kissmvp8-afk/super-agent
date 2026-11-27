@@ -158,8 +158,12 @@
       }
       if (pivot.status === 'asked' && onPivot) {
         const bar = el('div', 'rs-actions');
-        bar.append(button(d && d.kind !== 'tune' ? '同意，照建议回头' : '照建议做', 'primary small', () => onPivot(pivot.id, true)),
+        if (d) bar.append(button(d.kind !== 'tune' ? '同意，照建议回头' : '照建议做', 'primary small', () => onPivot(pivot.id, true)),
           button('先照原样继续', 'link', () => onPivot(pivot.id, false)));
+        else {   // 会审中断、还没有建议：只能照原样继续
+          card.append(el('p', 'muted', '这次没商量出建议，可以先照原样继续。'));
+          bar.append(button('先照原样继续', 'secondary small', () => onPivot(pivot.id, false)));
+        }
         card.append(bar);
       } else if (pivot.status === 'accepted') card.append(el('p', 'muted', '你同意了，正在照建议做。'));
       else if (pivot.status === 'declined') card.append(el('p', 'muted', '你选择照原样继续。'));

@@ -175,7 +175,8 @@ window.Neighborhood = (() => {
         });
         return b;
       };
-      if (it.kind === 'pivot') row.append(pick('同意回头', true, true), pick('先照原样继续', false));
+      // 会审中断、还没有建议时（continueOnly），只能照原样继续
+      if (it.kind === 'pivot') row.append(...(it.continueOnly ? [pick('先照原样继续', false, true)] : [pick('同意回头', true, true), pick('先照原样继续', false)]));
       else {
         const a = it.plannerBy || 'Claude', c = it.criticBy || 'Gemini';
         if (it.planner) row.append(node('p', '', a + '：' + it.planner));
