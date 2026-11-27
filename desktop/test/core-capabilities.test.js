@@ -244,6 +244,8 @@ test('4. Mobile endpoints handle paper-confirm, expert-draft, and research-stop 
   // Verify PhoneLink routes for paper-confirm (allowStart gated), expert-draft, and research-stop (always allowed)
   const calls = [];
   const link = new PhoneLink({
+    // a fixed LAN address, so the test does not depend on the machine it runs on having a network
+    interfaces: { en0: [{ family: 'IPv4', internal: false, address: '192.168.1.20' }] },
     dataDir: root,
     allowStart: false,
     actions: {
