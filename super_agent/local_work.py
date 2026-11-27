@@ -42,6 +42,7 @@ import sqlite3
 import time
 
 from . import professional, step_templates
+from .model_reply import MAX_OUTPUT, MarkedReply
 from .confined_sqlite import connect as connect_database
 from .outline_plans import (CHECK_WORDS, FOLDER, MAX_CRITERIA, OutlineError, canonical, extra_step, fingerprint, job as validate_job,
                             module_after, module_extras, module_roles, outline_role, role_task, validate)
@@ -70,7 +71,6 @@ USER_SENDER = -1      # from_idx in work_messages when the user leaves a steerin
 RESULT_START, RESULT_END = '<<<RESULT_JSON', 'RESULT_JSON>>>'
 REVIEW_START, REVIEW_END = '<<<REVIEW_JSON', 'REVIEW_JSON>>>'
 CHECK_START, CHECK_END = '<<<CHECK_JSON', 'CHECK_JSON>>>'
-MAX_OUTPUT = 2 * 1024 * 1024
 STATE_WORDS = {'waiting': '还没开始', 'reviewing': '写好了，等检查', 'accepting': '等你验收', 'done': '已完成', 'failed': '需要你看一下'}
 
 
@@ -115,6 +115,12 @@ class WorkError(OutlineError):
 
 
 from .local_score import performance
+
+WORK_REPLY = MarkedReply(WorkError,
+                         unavailable='AI 没有给出可用的汇报',
+                         missing='AI 没有按要求的格式汇报',
+                         duplicate='AI 的汇报里有重复的项',
+                         invalid='AI 的汇报格式不对')
 
 
 def _text(value, limit, what):
@@ -439,7 +445,7 @@ def check_prompt(request_text, outline, idx, chosen, summaries, done=None, contr
 
 
 def parse_check(output):
-    value = _between(output, CHECK_START, CHECK_END)
+    value = WORK_REPLY.read(output, CHECK_START, CHECK_END)
     if type(value) is not dict or not {'verdict', 'problems'} <= set(value) <= {'verdict', 'problems', 'messages'} \
             or value['verdict'] not in ('ok', 'changes'):
         raise WorkError('检查结果的格式不对')
@@ -499,32 +505,6 @@ def review_prompt(request_text, outline, idx, summary, files=(), done=None, cont
     return '\n\n'.join(parts)
 
 
-def _no_duplicates(pairs):
-    keys = [k for k, _ in pairs]
-    if len(keys) != len(set(keys)):
-        raise WorkError('AI 的汇报里有重复的项')
-    return dict(pairs)
-
-
-def _refuse_constant(name):
-    raise WorkError('AI 的汇报格式不对')
-
-
-def _between(output, start, end):
-    if not isinstance(output, str) or len(output) > MAX_OUTPUT:
-        raise WorkError('AI 没有给出可用的汇报')
-    at = output.rfind(start)
-    stop = output.find(end, at + len(start)) if at >= 0 else -1
-    if at < 0 or stop < 0:
-        raise WorkError('AI 没有按要求的格式汇报')
-    try:
-        return json.loads(output[at + len(start):stop].strip(), object_pairs_hook=_no_duplicates, parse_constant=_refuse_constant)
-    except WorkError:
-        raise
-    except ValueError:
-        raise WorkError('AI 的汇报格式不对') from None
-
-
 PART_FILE = re.compile(r'[^\x00-\x1f\\:*?"<>|]{1,300}\Z')
 
 
@@ -544,7 +524,7 @@ def _part(item):
 def parse_result(output):
     """The writing AI's report: {summary, how_to_try, parts}; parts (what the module consists of, each with its file and lines) may
     be left out by an AI that does not report them."""
-    value = _between(output, RESULT_START, RESULT_END)
+    value = WORK_REPLY.read(output, RESULT_START, RESULT_END)
     if type(value) is not dict or not {'summary', 'how_to_try'} <= set(value) <= {'summary', 'how_to_try', 'parts', 'waiting_for', 'messages',
                                                                                    'question', 'contract_changes', 'handled'}:
         raise WorkError('AI 的汇报格式不对')
@@ -592,7 +572,7 @@ def _messages_out(messages):
 
 
 def parse_review(output, criteria_count, outline=None, idx=0):
-    value = _between(output, REVIEW_START, REVIEW_END)
+    value = WORK_REPLY.read(output, REVIEW_START, REVIEW_END)
     extra_problems, report = [], None
     if (outline or {}).get('professional') and isinstance(value, dict):
         extra_problems, report = professional.review(value, outline, idx)

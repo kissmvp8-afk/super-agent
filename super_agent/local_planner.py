@@ -5,13 +5,13 @@ it the prompt built here; this module never runs anything. The AI must put exact
 else (no markers, broken JSON, duplicate keys, a shape the outline ledger refuses) is an error and nothing is guessed or repaired.
 The project folder is described to the AI by file names only (bounded, no hidden folders, symlinks never followed); no file content.
 """
-import json
 import os
 import re
 import string
 from pathlib import Path
 
 from . import professional, step_templates
+from .model_reply import MAX_OUTPUT, MarkedReply
 from .outline_plans import (CHECK_WORDS, LIMITS, MAX_PARTS, ROLE_STEP_WORDS, OutlineError, PROVIDERS, REUSE_ID, canonical, extra_step, job, role, role_ai, role_id, role_task, roles as _roles,
                             scale as _scale, validate, validate_suggestions)
 
@@ -19,7 +19,13 @@ OUTLINE_START, OUTLINE_END = '<<<OUTLINE_JSON', 'OUTLINE_JSON>>>'
 SUGGESTIONS_START, SUGGESTIONS_END = '<<<SUGGESTIONS_JSON', 'SUGGESTIONS_JSON>>>'
 MAX_FILES, MAX_DEPTH = 300, 4
 SKIP = {'node_modules', '__pycache__', 'venv', '.venv', 'dist', 'build', 'target'}
-MAX_OUTPUT = 2 * 1024 * 1024
+
+PLAN_REPLY = MarkedReply(OutlineError,
+                         unavailable='AI 没有返回可用的内容',
+                         missing='AI 没有按要求的格式回答，请再试一次',
+                         duplicate='AI 返回的内容里有重复的项',
+                         invalid='AI 返回的内容格式不对，请再试一次',
+                         constant='AI 返回的内容格式不对')
 
 SHAPE = ('{"goal": "一句话目标", "modules": [{"name": "模块名称", "folder": "ledger-entry", "what": "做什么", '
          '"criteria": [{"text": "怎么算做好了（具体、能检查）", "check": "auto"}], '
@@ -365,7 +371,7 @@ def apply_refine(outline, area_name, output):
     """The outline with one area's modules designed in more detail (their tech and parts only), and that area marked refined."""
     current = validate(outline)
     area = _area(current, area_name)
-    value = _between(output, OUTLINE_START, OUTLINE_END)
+    value = PLAN_REPLY.read(output, OUTLINE_START, OUTLINE_END)
     if type(value) is not dict or set(value) != {'modules'} or type(value['modules']) is not list or not value['modules']:
         raise OutlineError('AI 返回的设计格式不对，请再试一次')
     given = {}
@@ -400,29 +406,6 @@ def critique_prompt(request_text, outline):
         '用户的需求：\n<<<需求\n%s\n需求>>>' % request_text.strip(),
         '大纲（JSON）：\n%s' % canonical(current),
         _ending(SUGGESTIONS_START, SUGGESTIONS_END)])
-
-
-def _no_duplicates(pairs):
-    keys = [k for k, _ in pairs]
-    if len(keys) != len(set(keys)):
-        raise OutlineError('AI 返回的内容里有重复的项')
-    return dict(pairs)
-
-
-def _between(output, start, end):
-    if not isinstance(output, str) or len(output) > MAX_OUTPUT:
-        raise OutlineError('AI 没有返回可用的内容')
-    at = output.rfind(start)
-    stop = output.find(end, at + len(start)) if at >= 0 else -1
-    if at < 0 or stop < 0:
-        raise OutlineError('AI 没有按要求的格式回答，请再试一次')
-    try:
-        return json.loads(output[at + len(start):stop].strip(), object_pairs_hook=_no_duplicates,
-                          parse_constant=lambda name: (_ for _ in ()).throw(OutlineError('AI 返回的内容格式不对')))
-    except ValueError as error:
-        if isinstance(error, OutlineError):
-            raise
-        raise OutlineError('AI 返回的内容格式不对，请再试一次') from None
 
 
 MAX_NEW_ROLES = 3
@@ -488,7 +471,7 @@ def _new_roles(value, offered):
 
 def outline_object(output):
     """Read the exact draft sent into the hearing, with the same marker, limit and duplicate-key rules as storage."""
-    value = _between(output, OUTLINE_START, OUTLINE_END)
+    value = PLAN_REPLY.read(output, OUTLINE_START, OUTLINE_END)
     if not isinstance(value, dict) or not isinstance(value.get('modules'), list) or not value['modules']:
         raise OutlineError('AI 返回的大纲格式不对，请再试一次')
     return value
@@ -497,7 +480,7 @@ def outline_object(output):
 def parse_outline(output, offered=(), rules=(), *, professional_mode=False, previous=None, prospective=False):
     """The planning AI's outline. It names roles by id; the copies of the roles are the app's (offered), never the AI's, except the
     roles it made for this request (new_roles), which the user sees marked and can keep or drop. The team's rules are the app's."""
-    value = _between(output, OUTLINE_START, OUTLINE_END)
+    value = PLAN_REPLY.read(output, OUTLINE_START, OUTLINE_END)
     if type(value) is not dict:
         raise OutlineError('AI 返回的内容格式不对，请再试一次')
     for module in value.get('modules') or []:
@@ -534,7 +517,7 @@ def parse_outline(output, offered=(), rules=(), *, professional_mode=False, prev
 
 
 def parse_suggestions(output):
-    return validate_suggestions(_between(output, SUGGESTIONS_START, SUGGESTIONS_END))
+    return validate_suggestions(PLAN_REPLY.read(output, SUGGESTIONS_START, SUGGESTIONS_END))
 
 
 # ---- importing a team of agent prompts (docs/desktop-roles.md) ------------------------------------------------------------------
@@ -576,7 +559,7 @@ def team_prompt(text):
 
 def parse_team(output):
     """The planning AI's split of an imported team: [{name, summary, steps: [one step], prompt, why}], checked; nothing guessed."""
-    value = _between(output, TEAM_START, TEAM_END)
+    value = PLAN_REPLY.read(output, TEAM_START, TEAM_END)
     if type(value) is not dict or set(value) != {'roles'} or type(value['roles']) is not list or not 1 <= len(value['roles']) <= 10:
         raise OutlineError('AI 没能把提示词拆成角色（最多 10 个），请再试一次')
     drafts, names = [], set()
