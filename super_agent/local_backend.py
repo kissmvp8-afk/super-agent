@@ -86,48 +86,17 @@ def handle(channel, request):
             result = channel.requests(params.get('folder'), **list_args)
             if result:
                 ids = [item['id'] for item in result]
+                office = params.get('office') is True
                 with _ledger(channel) as ledger:
                     outlines = ledger.list_statuses(ids)
-                    offices = {}
-                    if params.get('office') is True:
-                        for row in ledger.db.execute('''
-                            SELECT request_id, provider FROM outline_versions
-                            WHERE request_id IN (SELECT value FROM json_each(?)) AND author = 'ai' AND provider IS NOT NULL
-                            ORDER BY request_id, version DESC''', (json.dumps(ids),)):
-                            offices.setdefault(row['request_id'], {'gate': row['provider']})
+                    planners = ledger.office_planners(ids) if office else {}
                 with _ledger(channel, WorkLedger, 'work.sqlite') as work:
-                    if params.get('office') is True:
-                        for row in work.db.execute('''
-                            SELECT request_id, COALESCE(rescue_provider, write_provider) AS writer,
-                                   COALESCE(rescue_review_provider, review_provider) AS reviewer
-                            FROM work_modules WHERE request_id IN (SELECT value FROM json_each(?))
-                            ORDER BY request_id, idx''', (json.dumps(ids),)):
-                            team = offices.setdefault(row['request_id'], {}).setdefault('assignments', [])
-                            for role, provider in (('write', row['writer']), ('review', row['reviewer'])):
-                                if provider and [role, provider] not in team and len(team) < 4:
-                                    team.append([role, provider])
-                    progress = work.summaries(ids)
-                    waiting = {}
-                    if params.get('waiting_modules') is True:
-                        attention = {}
-                        for row in work.db.execute("""
-                            SELECT request_id, idx, name, state FROM work_modules
-                            WHERE request_id IN (SELECT value FROM json_each(?)) AND state IN ('accepting', 'failed')
-                            ORDER BY request_id, idx""", (json.dumps(ids),)):
-                            waiting.setdefault(row['request_id'], []).append(
-                                {'index': row['idx'], 'name': row['name'], 'state': row['state']})
-                            counts = attention.setdefault(row['request_id'], {'accepting': 0, 'failed': 0})
-                            counts[row['state']] += 1
-                    else:
-                        attention = work.attention(ids)
+                    progress = work.list_progress(ids, office=office, waiting_modules=params.get('waiting_modules') is True)
                 for item in result:
-                    if item['id'] in offices:
-                        item['office'] = offices[item['id']]
-                    if item['id'] in waiting:
-                        item['waitingModules'] = waiting[item['id']]
-                    item['outline'] = outlines[item['id']]
-                    item['work'] = progress.get(item['id'])
-                    item['attention'] = attention.get(item['id'], {'accepting': 0, 'failed': 0})
+                    rid = item['id']
+                    item.update(progress[rid], outline=outlines[rid])
+                    if rid in planners:
+                        item.setdefault('office', {})['gate'] = planners[rid]
         elif method == 'team.prompt':   # importing a team of agent prompts: the prompt for the planning AI (docs/desktop-roles.md)
             result = {'prompt': local_planner.team_prompt(params.get('text'))}
         elif method == 'team.parse':    # ... and its answer, checked; nothing is saved (the user confirms in the app)

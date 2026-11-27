@@ -164,6 +164,50 @@ class ChannelTests(Base):
             empty: None,
         })
 
+    def test_office_and_attention_read_the_same_modules_once_after_the_summary(self):
+        from super_agent.local_work import WorkLedger
+        from tests.test_local_work import APPROVAL, OUTLINE
+
+        folder = str(self.project)
+        active = self.channel.submit(folder, '有两件等我确认')['id']
+        blank = self.channel.submit(folder, '还没开工')['id']
+        other = self.channel.submit(str(self.other), '另一栋楼')['id']
+        work = WorkLedger(self.channel.data_dir / 'work.sqlite')
+        self.addCleanup(work.close)
+        for request in (active, other):
+            work.start(request, APPROVAL, OUTLINE)
+        with work.db:
+            work.db.execute("UPDATE work_modules SET state='failed', rescue_provider='deepseek' WHERE idx=0")
+            work.db.execute("UPDATE work_modules SET state='accepting', rescue_review_provider='kimi' WHERE idx=1")
+        original_init = WorkLedger.__init__
+        queries = []
+
+        def trace(ledger, file):
+            original_init(ledger, file)
+            ledger.db.set_trace_callback(queries.append)
+
+        for office in (False, True):
+            for details in (False, True):
+                queries.clear()
+                params = {'folder': folder, 'office': office, 'waiting_modules': details, 'all': True}
+                with self.subTest(office=office, details=details), mock.patch.object(WorkLedger, '__init__', trace):
+                    rows = handle(self.channel, {'id': 1, 'method': 'request.list', 'params': params})['result']
+                    self.assertEqual([r['id'] for r in rows], [active, blank])
+                    self.assertEqual(rows[0]['attention'], {'accepting': 1, 'failed': 1})
+                    self.assertEqual(rows[1]['attention'], {'accepting': 0, 'failed': 0})
+                    self.assertIsNone(rows[1]['work'])
+                    self.assertNotIn('office', rows[1])
+                    self.assertNotIn('waitingModules', rows[1])
+                    self.assertEqual('office' in rows[0], office)
+                    self.assertEqual('waitingModules' in rows[0], details)
+                    if office:
+                        self.assertEqual(rows[0]['office']['assignments'], [
+                            ['write', 'deepseek'], ['review', 'codex'], ['write', 'claude'], ['review', 'kimi']])
+                    if details:
+                        self.assertEqual([(m['index'], m['state']) for m in rows[0]['waitingModules']], [(0, 'failed'), (1, 'accepting')])
+                    reads = [q for q in queries if q.lstrip().upper().startswith('SELECT') and 'work_modules' in q]
+                    self.assertLessEqual(len(reads), 2, 'one progress summary plus one module listing')
+
     def test_bad_input_is_refused_in_plain_words(self):
         cases = [(str(self.project), ''), (str(self.project), '   '), (str(self.project), 'x' * 20001), (str(self.project), None),
                  (str(self.root / 'gone'), '需求'), ('', '需求'), (None, '需求')]

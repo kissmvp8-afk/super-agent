@@ -72,6 +72,7 @@ RESULT_START, RESULT_END = '<<<RESULT_JSON', 'RESULT_JSON>>>'
 REVIEW_START, REVIEW_END = '<<<REVIEW_JSON', 'REVIEW_JSON>>>'
 CHECK_START, CHECK_END = '<<<CHECK_JSON', 'CHECK_JSON>>>'
 STATE_WORDS = {'waiting': '还没开始', 'reviewing': '写好了，等检查', 'accepting': '等你验收', 'done': '已完成', 'failed': '需要你看一下'}
+ATTENTION_STATES = ('accepting', 'failed')
 
 
 SCHEMA = '''
@@ -1833,10 +1834,37 @@ class WorkLedger:
     def attention(self, request_ids):
         """{request_id: {accepting, failed}}: how many modules of each request wait for the user (the 待你处理 list), in one query."""
         rows = self.db.execute('''
-            SELECT request_id, COUNT(CASE WHEN state = 'accepting' THEN 1 END) AS accepting,
-                   COUNT(CASE WHEN state = 'failed' THEN 1 END) AS failed
-            FROM work_modules WHERE request_id IN (SELECT value FROM json_each(?)) GROUP BY request_id''', (json.dumps(request_ids),))
-        return {r['request_id']: {'accepting': r['accepting'], 'failed': r['failed']} for r in rows}
+            SELECT request_id, COUNT(CASE WHEN state = ? THEN 1 END) AS accepting,
+                   COUNT(CASE WHEN state = ? THEN 1 END) AS failed
+            FROM work_modules WHERE request_id IN (SELECT value FROM json_each(?)) GROUP BY request_id''',
+            (*ATTENTION_STATES, json.dumps(request_ids)))
+        return {r['request_id']: {state: r[state] for state in ATTENTION_STATES} for r in rows}
+
+    def list_progress(self, request_ids, *, office=False, waiting_modules=False):
+        """Project list, offices and attention board. Read module details once when either surface needs them."""
+        summaries = self.summaries(request_ids)
+        views = {rid: {'work': summaries.get(rid), 'attention': dict.fromkeys(ATTENTION_STATES, 0)} for rid in request_ids}
+        if not office and not waiting_modules:
+            for rid, counts in self.attention(request_ids).items():
+                views[rid]['attention'] = counts
+            return views
+        rows = self.db.execute('''
+            SELECT request_id, idx, name, state, COALESCE(rescue_provider, write_provider) AS writer,
+                   COALESCE(rescue_review_provider, review_provider) AS reviewer
+            FROM work_modules WHERE request_id IN (SELECT value FROM json_each(?)) AND (? OR state IN (?, ?))
+            ORDER BY request_id, idx''', (json.dumps(request_ids), office, *ATTENTION_STATES))
+        for row in rows:
+            view = views[row['request_id']]
+            if row['state'] in ATTENTION_STATES:
+                view['attention'][row['state']] += 1
+                if waiting_modules:
+                    view.setdefault('waitingModules', []).append({'index': row['idx'], 'name': row['name'], 'state': row['state']})
+            if office:
+                team = view.setdefault('office', {'assignments': []})['assignments']
+                for role, provider in (('write', row['writer']), ('review', row['reviewer'])):
+                    if len(team) < 4 and provider and [role, provider] not in team:
+                        team.append([role, provider])
+        return views
 
     def state(self, request_id, *, now=None):
         """Everything the page shows for the tree and the module details. None when the work never started."""
