@@ -1,5 +1,6 @@
 'use strict';
 const { writeStateJson } = require('./state-json');
+const { quotaOf } = require('./quota-readings');
 // 派活和成本: the least money for the best result, without asking the user anything (docs/desktop-costs.md).
 //
 //   * the money goes into judgement: chores (config, formatting, scripts, simple pages) are written by cheap models; planning, the
@@ -164,13 +165,6 @@ function loadSamples(file) {
 }
 
 // ---- quota: what is left of a subscription, and how soon it comes back -----------------------------------------------------------
-// {left (percent), hours (until it resets; null when unknown), label} of the tightest window of a reading (quota.js); null when none.
-function quotaOf(reading, now = Date.now()) {
-  if (!reading || reading.status !== 'ok' || !Array.isArray(reading.windows) || !reading.windows.length) return null;
-  const worst = reading.windows.reduce((a, w) => (w.usedPercent > a.usedPercent ? w : a));
-  return { left: 100 - worst.usedPercent, hours: worst.resetsAt ? Math.max(0, (worst.resetsAt - now) / 3600000) : null, label: worst.label };
-}
-
 // How much using this AI now is worth, from its quota alone: a subscription with a lot left that resets soon is "use it or lose it"
 // (positive); one nearly used up is to be spared (negative); pay-as-you-go and unknown quota are neutral (0).
 function quotaUrgency(q) {
