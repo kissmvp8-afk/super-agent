@@ -1039,10 +1039,7 @@ function registerActions() {
 
   async function reviewOutline(folder, request, job, output, context, signal, area = null) {
     const plannerId=job.provider;
-    const match = output.match(/<<<OUTLINE_JSON\s*([\s\S]*?)\s*OUTLINE_JSON>>>/);
-    let proposal;
-    try { proposal = JSON.parse(match[1]); }
-    catch { throw new Error('AI 返回的大纲格式不对，请再试一次'); }
+    const proposal = await callIn(folder, 'outline.review_input', { request, output });
     const seat = building.offices.panel(job,folder);
     const apply = (plan, change) => {
       if (area && !(change?.path?.[0] === 'modules' && ['tech','parts'].includes(change.path[2]))) {
@@ -1154,13 +1151,15 @@ function registerActions() {
         result=await run(usedJob);
       } else ({job:usedJob,result}=await building.offices.withLead('algorithm',run,leadership));
       const usedId=usedJob.provider;
-      const scoreFor = tail => {
+      const scoreFor = async output => {
         if (kind !== 'draft' && kind !== 'revise') return;
         try {
-          const raw = JSON.parse(tail.match(/<<<OUTLINE_JSON\s*([\s\S]*?)\s*OUTLINE_JSON>>>/)[1]);
+          const { modules } = await callIn(project.folder, 'outline.review_input', {
+            request, output, score_for: kind, professional: lists.professional,
+          });
           const choices = lists.agents.flatMap(a => a.models.map(m => ({provider:a.id, model:m.model}))).filter(job=>feasibleJob(job));
           const specified = kind === 'revise' || namedEmployee(item.text,lists.agents);
-          lists.scores = raw.modules.map(m => costs.recommend(m, choices, scorecard?.cells, settings.dispatchMode,
+          lists.scores = modules.map(m => costs.recommend(m, choices, scorecard?.cells, settings.dispatchMode,
             specified ? {write:true,review:true} : settings.roles));
         } catch { delete lists.scores; /* the planning ledger still validates the original output */ }
       };
@@ -1168,7 +1167,7 @@ function registerActions() {
         if (kind !== 'critique' && lists.professional !== modeFor(project.folder, request)) throw new Error('规划期间专业模式设置已变化，请重新规划');
         const reviewed = kind === 'critique' ? {output}
           : await reviewOutline(project.folder, request, usedJob, output, item.text, controller.signal);
-        scoreFor(reviewed.output);
+        await scoreFor(reviewed.output);
         return callIn(project.folder,'outline.store',{request,kind,provider:usedId,...reviewed,version:ask.version,...lists});
       };
       let stored;
@@ -1218,9 +1217,9 @@ function registerActions() {
     const choices=level=>list.map(a=>({provider:a.id,model:providers.modelFor(a.id,level)})).filter(job=>feasibleJob(job));
     const explicit=namedEmployee(item.text,list);
     const pin=explicit?{write:true,review:true}:settings.roles;
-    const write=costs.recommend(fast,choices(levels.write),scorecard?.cells,settings.dispatchMode,{...pin,review:true},'normal').write || writeJob;
+    const write=costs.recommend(fast,choices(levels.write),scorecard?.cells,settings.dispatchMode,{...pin,review:true}).write || writeJob;
     fast.dispatch.write=write;
-    const review=costs.recommend(fast,choices(levels.review),scorecard?.cells,settings.dispatchMode,{...pin,write:true},'normal').review || reviewJob;
+    const review=costs.recommend(fast,choices(levels.review),scorecard?.cells,settings.dispatchMode,{...pin,write:true}).review || reviewJob;
     await backendCall('outline.fast', { request, agents:list, write, review, score_kind:costs.classify(fast.name,fast.what), rules:teamRules() });
     return approveWith(request, async ({ folder, message, detail, covering }) => {
       if (covering) return covering;

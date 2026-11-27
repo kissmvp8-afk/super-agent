@@ -9,22 +9,6 @@ const modelId = (m) => (!m || /^(?:auto|default|latest|opus|sonnet|haiku)$/i.tes
 const keyOf = ({ provider, model, role, kind, difficulty }) =>
   JSON.stringify([provider, modelId(model), role, kind, difficulty]);
 const identifier = (s) => typeof s === 'string' && /^[a-zA-Z0-9._:/-]{1,96}$/.test(s) && !/^(?:sk-|gh[pousr]_)/i.test(s);
-function difficulty(module) {
-  const { criteria, after } = module;
-  if (
-    !Array.isArray(criteria) ||
-    !criteria.length ||
-    !Array.isArray(after) ||
-    criteria.some((c) => !c || !c.check || !c.text)
-  )
-    return 'unknown';
-  return after.length >= 2 ||
-    criteria.length >= 4 ||
-    new Set(criteria.map((c) => c.check)).size >= 3 ||
-    (after.length && /接口|协议|\bAPI\b|\bcontract\b/i.test(module.tech || module.what || ''))
-    ? 'hard'
-    : 'normal';
-}
 
 // For integer Beta parameters the CDF equals a binomial tail. Sum in log space.
 function quantile(success, failure, target) {
@@ -150,4 +134,4 @@ class Cells {
     return index.report;
   }
 }
-module.exports = { Cells, difficulty, estimate, keyOf };
+module.exports = { Cells, estimate, keyOf };

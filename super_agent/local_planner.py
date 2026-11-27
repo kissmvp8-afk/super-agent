@@ -11,6 +11,7 @@ import string
 from pathlib import Path
 
 from . import professional, step_templates
+from .local_score import prepare_labels
 from .model_reply import MAX_OUTPUT, MarkedReply
 from .outline_plans import (CHECK_WORDS, LIMITS, MAX_PARTS, ROLE_STEP_WORDS, OutlineError, PROVIDERS, REUSE_ID, canonical, extra_step, job, role, role_ai, role_id, role_task, roles as _roles,
                             scale as _scale, validate, validate_suggestions)
@@ -483,13 +484,7 @@ def parse_outline(output, offered=(), rules=(), *, professional_mode=False, prev
     value = PLAN_REPLY.read(output, OUTLINE_START, OUTLINE_END)
     if type(value) is not dict:
         raise OutlineError('AI 返回的内容格式不对，请再试一次')
-    for module in value.get('modules') or []:
-        if isinstance(module, dict):
-            module.pop('score_kind', None)
-            module.pop('difficulty', None)  # only the local pre-dispatch rule supplies it
-            if prospective:
-                from .local_score import difficulty
-                module['difficulty'] = difficulty(module)
+    prepare_labels(value, prospective=prospective)
     if professional_mode:
         value['professional'] = professional.sections(value.get('professional'), OutlineError, planner=True, previous=previous)
     else:

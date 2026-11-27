@@ -53,6 +53,7 @@ import sys
 from . import __version__
 from . import local_planner, professional
 from .local_channel import LocalChannel, LocalChannelError
+from .local_score import prepare_labels, preserve_labels
 from .local_work import WorkLedger
 from .outline_plans import MAX_ROLES, OutlineError, OutlineLedger, rules as outline_rules
 
@@ -158,7 +159,14 @@ def _outline(channel, method, params):
         if method == 'outline.state':
             return ledger.summary(request['id'])
         if method == 'outline.review_input':
-            return local_planner.outline_object(params.get('output'))
+            proposal = local_planner.outline_object(params.get('output'))
+            scoring = params.get('score_for')
+            if scoring in ('draft', 'revise'):
+                prepare_labels(proposal, prospective=True)
+                if scoring == 'revise' or params.get('professional') is True:
+                    latest = ledger.version(request['id'])
+                    preserve_labels(proposal, (latest or {}).get('outline'))
+            return proposal
         if method == 'outline.review_choice':
             return ledger.review_choice(request['id'], params.get('item'), params.get('side'))
         pro = params.get('professional') is True
@@ -212,7 +220,6 @@ def _outline(channel, method, params):
                     for role in ('write', 'review'):
                         if role in score and not (module.get('roles') or {}).get(role):
                             module['dispatch'][role] = score[role]
-                from .local_score import preserve_labels
                 preserve_labels(outline, (latest or {}).get('outline'))
                 outline = local_planner.check_against(outline, agents, candidates)
                 return ledger.add_version(request['id'], local_planner.check_handoff(request['text'], outline), author='ai', provider=provider,
@@ -247,7 +254,6 @@ def _outline(channel, method, params):
                 outline = {k: v for k, v in outline.items() if k != 'review'}  # view metadata is never part of an editable outline
             latest = (ledger.version(request['id']) or {}).get('outline', {})
             if isinstance(outline, dict) and isinstance(outline.get('modules'), list) and all(isinstance(m, dict) for m in outline['modules']):
-                from .local_score import preserve_labels
                 preserve_labels(outline, latest)
             previous = latest.get('professional')
             if isinstance(outline, dict) and previous and not params.get('leave_professional'):

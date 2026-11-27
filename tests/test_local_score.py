@@ -1,9 +1,19 @@
 import unittest
 
-from super_agent.local_score import performance
+from super_agent.local_score import difficulty, performance
 
 
 class ScoreLedgerTest(unittest.TestCase):
+    def test_only_pre_dispatch_inputs_supply_difficulty(self):
+        module = {'criteria': [{'text': '能用', 'check': 'auto'}], 'after': [], 'level': 'hard'}
+        self.assertEqual(difficulty(module), 'normal')
+        self.assertEqual(difficulty(dict(module, round=99, rescues=4)), 'normal')
+        self.assertEqual(difficulty(dict(module, after=None)), 'unknown')
+        self.assertEqual(difficulty(dict(module, after=['one', 'two'])), 'hard')
+        self.assertEqual(difficulty(dict(module, after=['one'], tech='调用API后保存')), 'hard')
+        self.assertEqual(difficulty(dict(module, after=['one'], tech='记录contractor姓名')), 'normal')
+        self.assertEqual(difficulty(dict(module, criteria=[{'text': '看输出', 'check': []}])), 'unknown')
+
     def test_first_technical_verdict_separate_from_human(self):
         def step(n, kind, outcome, provider, extra=False):
             return dict(step_no=n, kind=kind, outcome=outcome, provider=provider, model=None,

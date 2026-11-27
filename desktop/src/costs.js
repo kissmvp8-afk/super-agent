@@ -106,7 +106,7 @@ function sampleOf(request, m, now = Date.now()) {
   };
 }
 
-const { Cells, difficulty, estimate } = require('./score-cells');
+const { Cells, estimate } = require('./score-cells');
 
 class Scorecard {
   constructor(file, { now = () => Date.now() } = {}) {
@@ -233,8 +233,8 @@ function helperOrders(helpers, cells, mode) {
       }
   return orders;
 }
-function recommend(module, candidates, cells, mode, pinned = {}, frozenDifficulty = null) {
-  const task = { kind: classify(module.name, module.what), difficulty: frozenDifficulty || difficulty(module) };
+function recommend(module, candidates, cells, mode, pinned = {}) {
+  const task = { kind: module.score_kind || classify(module.name, module.what), difficulty: module.difficulty || 'unknown' };
   const jobs = { ...module.dispatch };
   if (!jobs.write || !jobs.review || !cells?.available) return task;
   for (const role of ['write', 'review']) {

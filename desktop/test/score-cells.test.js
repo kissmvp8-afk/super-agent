@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs'),
   path = require('node:path'),
   os = require('node:os');
-const { Cells, difficulty, estimate } = require('../src/score-cells');
+const { Cells, estimate } = require('../src/score-cells');
 const { recommend, helperOrders } = require('../src/costs');
 test('A · unequal workloads reverse the pooled comparison; standardize identical task weights', () => {
   const a = [
@@ -88,19 +88,18 @@ test('recommendations and both report columns expire together at the end of a ro
   assert.deepEqual(card.report(), []);
 });
 
-test('only pre-dispatch fields freeze difficulty; fallback and pins keep incumbent', () => {
+test('recommendations use the frozen score cell; fallback and pins keep the incumbent', () => {
   const m = {
     name: '页面',
     what: '展示',
     criteria: [{ text: '能看', check: 'auto' }],
     after: [],
     level: 'hard',
+    difficulty: 'normal',
     dispatch: { write: { provider: 'a', model: 'one' }, review: { provider: 'b', model: 'two' } },
   };
-  assert.equal(difficulty(m), 'normal');
-  assert.equal(difficulty({ ...m, round: 99, rescues: 4 }), 'normal');
-  assert.equal(difficulty({ ...m, after: null }), 'unknown');
-  assert.equal(difficulty({ ...m, after: ['a', 'b'] }), 'hard');
+  assert.deepEqual(recommend({ ...m, difficulty: undefined }, [], null), { difficulty: 'unknown', kind: 'ui' });
+  assert.deepEqual(recommend({ ...m, score_kind: 'data', after: ['a', 'b'] }, [], null), { difficulty: 'normal', kind: 'data' });
   const cells = {
     available: true,
     rows: new Map([[1, 1]]),
