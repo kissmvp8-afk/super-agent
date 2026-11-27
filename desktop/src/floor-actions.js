@@ -533,7 +533,7 @@ function register({ handle, dataDir, grades, credentials, pickFolder, openBrowse
       if (input.folder !== folder) throw new Error('项目已经切换，请重新盘点');
       if (action === 'save-draft') {
         const vault = vaultOf(folder);
-        if (!vault) throw new Error('请先在设置里选择自己的 Obsidian 笔记库');
+        if (!vault) throw new Error('请先选一个放笔记的文件夹（普通文件夹就行，不需要装 Obsidian）');
         if (!(await confirmExternal('将盘点草稿写进自己的 Obsidian 库？', vault))) return false;
         takeover.sync(folder, vault, await takeover.preview(folder));
         return true;

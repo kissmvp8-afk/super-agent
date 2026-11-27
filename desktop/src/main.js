@@ -90,6 +90,11 @@ function useBundledRuntimes() {
 }
 const bundled = useBundledRuntimes();
 
+// The notes (项目笔记、经验、灵感箱、专家公寓) are plain Markdown files in a folder the user picks; Obsidian is only a nicer way to
+// open that folder, never needed.
+const NOTES_FOLDER_WORDS = '笔记是普通的 Markdown 文件，任何文件夹都行，没装 Obsidian 也照样能用。装了 Obsidian 的话，选它的仓库文件夹，就能在 Obsidian 里直接看。';
+// The picker opens at the user's Obsidian vault when Obsidian knows one (obsidian.js knownVaults).
+function notesStart() { const v = obsidian.knownVaults()[0]; return v ? { defaultPath: v } : {}; }
 const PAGE = path.join(__dirname, 'renderer', 'index.html');
 const PAGE_URL = pathToFileURL(PAGE).href;
 let window = null;
@@ -310,6 +315,7 @@ function appState() {
       chosen: available.includes(p.id), ready: ready(p.id), strengths: providers.strengths(p.id),
     })),
     roles: providers.ROLES.map(r => ({ id: r.id, name: r.name, provider: settings.roles[r.id] })),
+    research: settings.roles.research || null,
     recommendation: providers.recommend(available),
     keychain: secrets.available(), modelStore:settings.modelStore,
     working: worker ? worker.current() : [],
@@ -617,13 +623,13 @@ function registerActions() {
       upload: async role => (await share.uploadRole(role, { resolve: planner.resolve })).url, confirm: confirmExternal,
       offline: () => process.env.SUPER_AGENT_OFFLINE === '1',
       chooseVault: async () => {
-        const result=await dialog.showOpenDialog(window,{title:'选择自己的 Obsidian 经验库',properties:['openDirectory']});
+        const result=await dialog.showOpenDialog(window,{title:'选一个放笔记的文件夹',message:NOTES_FOLDER_WORDS,...notesStart(),properties:['openDirectory','createDirectory']});
         return result.canceled?null:result.filePaths[0];
       },
     },
     handle, dataDir: app.getPath('userData'), projectInfo, backend: requireBackend, settings, runAI, secretOf, agents, critic, send, budget,
     chooseVault: async folder => {
-      const picked = await dialog.showOpenDialog(window, { title: '选择你的 Obsidian 笔记库', properties: ['openDirectory'] });
+      const picked = await dialog.showOpenDialog(window, { title: '选一个放笔记的文件夹', message: NOTES_FOLDER_WORDS, ...notesStart(), properties: ['openDirectory', 'createDirectory'] });
       if (picked.canceled || !picked.filePaths.length) return null;
       settings.setNotesVault(folder, picked.filePaths[0]); importVerifiedLessons(folder); return picked.filePaths[0];
     },
@@ -803,7 +809,11 @@ function registerActions() {
   });
 
   handle('role:set', async (roleId, providerId) => {
-    if(['research','runner'].includes(roleId)){settings.setRole(roleId,providerId);return appState();}
+    if(['research','runner'].includes(roleId)){
+      const job = providerId && typeof providerId === 'object' && providerId.model === null && roleId === 'research'
+        ? { provider: providerId.provider, model: providers.modelFor(providers.provider(providerId.provider).id, 'hard') } : providerId;
+      settings.setRole(roleId,job);return appState();
+    }
     providers.role(roleId);
     if (providerId !== null) providers.provider(providerId);
     settings.setRole(roleId, providerId);
@@ -1683,7 +1693,7 @@ function registerActions() {
   const folderForIdea = id => phoneActions.folderFor(id);
   const ideas = new IdeaInbox(path.join(app.getPath('userData'),'ideas.json'), {
     experts:building.experts, folderFor:folderForIdea,
-    chooseVault:async()=>{ const d=await dialog.showOpenDialog(window,{title:'选择自己的 Obsidian 笔记库',properties:['openDirectory']}); return d.canceled ? null : d.filePaths[0]; },
+    chooseVault:async()=>{ const d=await dialog.showOpenDialog(window,{title:'选一个放笔记的文件夹',message:NOTES_FOLDER_WORDS,...notesStart(),properties:['openDirectory','createDirectory']}); return d.canceled ? null : d.filePaths[0]; },
     projects:async scope => settings.projects.filter(folder => !scope || projectId(folder) === scope)
       .map(folder => ({id:projectId(folder),name:path.basename(folder),brief:{goal:projectStore.get(folder).brief?.goal},
         floors:building.floors.list(folder).map(f=>({id:f.id,name:f.name,template:f.template,state:f.state,ready:f.ready,queued:Boolean(f.seed && f.state==='shell' && !f.dispatched)}))})),
@@ -1874,7 +1884,7 @@ function registerActions() {
     let vault = settings.notesVault(project.folder);
     if (!vault || mode === 'again' || !fs.existsSync(vault)) {
       const picked = await dialog.showOpenDialog(window, {
-        title: '同步到 Obsidian：选你的仓库（Vault）文件夹', buttonLabel: '同步到这里', properties: ['openDirectory', 'createDirectory'],
+        title: '选一个放项目笔记的文件夹', message: NOTES_FOLDER_WORDS, ...notesStart(), buttonLabel: '存到这里', properties: ['openDirectory', 'createDirectory'],
       });
       if (picked.canceled || !picked.filePaths.length) return null;
       vault = picked.filePaths[0];
@@ -3348,7 +3358,13 @@ function createWindow() {
   window.loadFile(PAGE);
 }
 
-app.whenReady().then(() => {
+// macOS: an app opened from the Finder lacks the terminal's PATH, so the AI programs the user installed look missing (shell-env.js).
+// Read once from the login shell before anything looks for a program. Tests and development keep the PATH they were started with.
+const loginEnv = app.isPackaged || process.env.SUPER_AGENT_LOGIN_ENV === '1'
+  ? require('./shell-env').adoptLoginEnv().catch(() => null) : Promise.resolve(null);
+
+app.whenReady().then(async () => {
+  await loginEnv;
   harden();
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     ...(process.platform === 'darwin' ? [{ role: 'appMenu' }] : []),

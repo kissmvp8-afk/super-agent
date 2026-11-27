@@ -7,7 +7,7 @@
 //            open-source multi-vendor coding program, through that one process's environment.
 // Everything here is constant: the page can only name a provider id, never a command.
 
-const { execFile } = require('node:child_process');
+const { execFile, spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -179,9 +179,17 @@ function recommend(available) {
 const MARKER = '__SUPER_AGENT__';
 const DETECT_TIMEOUT_MS = 15000;
 
+// The user's login shell. An app opened from the Finder may have no SHELL: then the account's own shell (macOS: zsh), not bash,
+// whose startup files would not set the PATH the user's programs are on.
+function shellOf(env = process.env, platform = process.platform) {
+  if (env.SHELL) return env.SHELL;
+  try { const s = os.userInfo().shell; if (s && path.isAbsolute(s)) return s; } catch { /* no account entry */ }
+  return platform === 'darwin' ? '/bin/zsh' : '/bin/bash';
+}
+
 function shellFor(commandLine, { platform = process.platform, env = process.env } = {}) {
   if (platform === 'win32') return { file: env.ComSpec || 'cmd.exe', args: ['/d', '/s', '/c', commandLine] };
-  return { file: env.SHELL || '/bin/bash', args: ['-ilc', commandLine] };
+  return { file: shellOf(env, platform), args: ['-ilc', commandLine] };
 }
 
 function commandOf(id) {
@@ -230,16 +238,46 @@ function packageOf(id) {
   return p.package || null;
 }
 
+// stdin is closed: an interactive login shell whose startup files ask a question (an oh-my-zsh update prompt) would otherwise wait
+// for an answer until the time runs out, and the program would look missing.
 function run(file, args, { env = process.env, timeout = DETECT_TIMEOUT_MS } = {}) {
   return new Promise(resolve => {
-    execFile(file, args, { env, timeout, windowsHide: true, maxBuffer: 1024 * 1024 }, (error, stdout) => {
-      resolve({ ok: !error, stdout: String(stdout || '') });
-    });
+    let out = '';
+    let done = false;
+    const finish = ok => { if (!done) { done = true; clearTimeout(timer); resolve({ ok, stdout: out }); } };
+    let child;
+    try { child = spawn(file, args, { env, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }); } catch { resolve({ ok: false, stdout: '' }); return; }
+    const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* gone */ } finish(false); }, timeout);
+    child.stdout.on('data', d => { if (out.length < 1024 * 1024) out += d; });
+    child.on('error', () => finish(false));
+    child.on('close', code => finish(code === 0));
   });
+}
+
+// The program found straight in PATH (Unix): the first executable file of that name, as a shell would run it. The app's PATH starts
+// with the login shell's (shell-env.js), so this is the copy a terminal runs, found without starting a shell.
+async function direct(command, options = {}) {
+  const env = options.env || process.env;
+  for (const dir of String(env.PATH || '').split(path.delimiter)) {
+    if (!path.isAbsolute(dir)) continue;
+    const file = path.join(dir, command);
+    try {
+      fs.accessSync(file, fs.constants.X_OK);
+      if (!fs.statSync(file).isFile()) continue;
+    } catch { continue; }
+    const { stdout } = await run(file, ['--version'], { env, timeout: 10000 });
+    const version = stdout.split(/\r?\n/).map(l => l.trim()).find(Boolean) || null;
+    return { installed: true, version: version ? version.slice(0, 80) : null, path: file.slice(0, 300), pathVariable: env.PATH };
+  }
+  return null;
 }
 
 async function probe(command, options = {}) {
   const platform = options.platform || process.platform;
+  if (platform !== 'win32') {
+    const found = await direct(command, options);
+    if (found) return found;
+  }
   const line = platform === 'win32'
     ? `where ${command} >nul 2>nul && (echo ${MARKER}found & ${command} --version)`
     : `command -v ${command} >/dev/null 2>&1 && printf '%s\\n' '${MARKER}found' "${MARKER}at$(command -v ${command})" "${MARKER}path$PATH" && ${command} --version`;

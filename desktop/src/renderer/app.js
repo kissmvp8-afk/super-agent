@@ -1313,6 +1313,10 @@
     const u = updating.get(p.id);
     if (u && u.status === 'queued') return { text: '排队中', cls: 'wait', installed: d.installed, busy: true };
     if (u && u.status === 'running') return { text: u.kind === 'install' ? '安装中' : '更新中', cls: 'wait', installed: d.installed, busy: true };
+    // Signed in (its quota reads) but the program was not found: it is on this computer somewhere the app did not look, so say that
+    // instead of "未安装" next to a live quota.
+    const q = liveQuota.get(p.id);
+    if (!d.installed && p.ready && q && q.status === 'ok') return { text: '没找到程序', cls: 'wait', installed: false, missing: true };
     if (!d.installed) return { text: '未安装', cls: 'off', installed: false };
     if (d.outdated) return { text: '版本过旧', cls: 'wait', installed: true, outdated: true };
     if (!p.ready) return { text: p.method === 'apikey' ? '待填写 Key' : '待登录', cls: 'wait', installed: true };
@@ -1383,6 +1387,7 @@
     liveQuota.set(id, q);
     const shown = place();
     if (shown) shown.replaceWith(quotaView(q));
+    else if (q.status === 'ok') renderHelpers();   // a program not found but signed in: its card now says so (statusOf)
     renderRings();
   }
 
@@ -1575,6 +1580,10 @@
       const actions = el('div', 'actions');
       if (s.busy) {
         actions.append(button('取消', 'secondary', () => api.cancelUpdate(p.id)));
+      } else if (s.missing) {
+        who.append(el('div', 'note', '能读到它的登录和额度，说明电脑上装过，但软件没找到它在哪。点「重新查找」，还不行再点「安装」'));
+        actions.append(button('重新查找', 'primary', async () => { detected = await api.detectProviders(); renderHelpers(); }),
+          button('安装', 'secondary', () => startUpdates([p.id]), blocked));
       } else if (s.installed === false) {
         actions.append(button(p.method === 'apikey' ? '安装 OpenCode' : '安装', 'primary', () => startUpdates([p.id]), blocked));
       } else if (s.outdated) {
@@ -1602,10 +1611,15 @@
           actions.append(button('填写 Key', 'primary', () => showKeyRow(li, p), !state.keychain));
         }
       }
+      // While the program is missing or being installed, a failed quota read (an expired sign-in) is not shown: it would contradict
+      // the "安装中" next to it, and signing in again needs the program anyway.
+      const quotaShown = s.installed !== false || (liveQuota.get(p.id) && liveQuota.get(p.id).status === 'ok');
       if (p.ready && LIVE_QUOTA.has(p.id)) {
-        meters = liveQuota.get(p.id) ? quotaView(liveQuota.get(p.id)) : el('div', 'meters note', '正在读取剩余额度……');
         if (!liveQuota.has(p.id)) loadQuota(p.id, false);
-        actions.append(button('刷新额度', 'secondary', () => loadQuota(p.id, true)));
+        if (quotaShown) {
+          meters = liveQuota.get(p.id) ? quotaView(liveQuota.get(p.id)) : el('div', 'meters note', '正在读取剩余额度……');
+          actions.append(button('刷新额度', 'secondary', () => loadQuota(p.id, true)));
+        }
       } else if (p.ready) {
         actions.append(button('查看额度', 'secondary', async () => {
           const shown = li.querySelector('.quota');
@@ -1657,24 +1671,30 @@
   function renderRoles() {
     const list = chosen();
     show(ui.rolesStep, list.length > 0);
-    ui.roleList.replaceChildren(...state.roles.filter(r => r.id === 'plan').map(r => {
+    // Who plans goes by the kind of project (software: the planning default below, Claude when connected; research topics: the research
+    // lead, GPT astra by default); a missing or exhausted one is replaced automatically (research-roles.js). Only the defaults are here.
+    const row = (id, label, current, options, onChange, why) => {
       const li = el('li', 'role');
-      li.dataset.role = r.id;
-      const rec = state.recommendation[r.id];
+      li.dataset.role = id;
       const select = document.createElement('select');
-      select.append(new Option('先不安排', ''));
-      for (const p of list) {
-        const option = new Option(p.name + (rec && rec.provider === p.id ? '（推荐）' : ''), p.id);
-        option.selected = r.provider === p.id;
+      for (const [value, text] of options) {
+        const option = new Option(text, value);
+        option.selected = current === value;
         select.append(option);
       }
-      select.addEventListener('change', async () => {
-        state = await api.setRole(r.id, select.value || null);
-        renderAll();
-      });
-      li.append(el('span', 'label', r.name), select, el('span', 'why', rec ? (rec.provider ? '推荐 ' + nameOf(rec.provider) + '：' : '') + rec.reason : ''));
+      select.addEventListener('change', async () => { state = await onChange(select.value); renderAll(); });
+      li.append(el('span', 'label', label), select, el('span', 'why', why));
       return li;
-    }));
+    };
+    const plan = state.roles.find(r => r.id === 'plan');
+    const rec = state.recommendation.plan;
+    const research = state.research || { provider: 'codex', model: 'astra' };
+    const researchName = id => nameOf(id) + (id === 'codex' ? ' · astra' : '');
+    ui.roleList.replaceChildren(
+      row('plan', '软件开发', plan && plan.provider || '', [...(plan && plan.provider ? [] : [['', '还没选']]), ...list.map(p => [p.id, p.name + (rec && rec.provider === p.id ? '（推荐）' : '')])],
+        value => api.setRole('plan', value || null), rec && rec.provider ? '推荐 ' + nameOf(rec.provider) + '：' + rec.reason : ''),
+      row('research', '研究课题', research.provider, [...new Set([research.provider, ...list.map(p => p.id)])].map(id => [id, researchName(id) + (id === 'codex' ? '（推荐）' : '')]),
+        value => api.setRole('research', { provider: value, model: value === 'codex' ? 'astra' : null }), '定方向、排实验、要不要回头'));
   }
 
   // ---- 派活: one dial (省钱 / 均衡 / 质量优先) and the weekly bill (costs.js in the main process) ------------------------------------
