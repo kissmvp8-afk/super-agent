@@ -38,6 +38,9 @@
 .city-dialog { box-sizing: border-box; position: fixed; inset: 0; margin: auto; padding: 16px 22px 20px; width: min(620px, calc(100% - 28px)); max-height: 86dvh;
   border: 1px solid var(--line); border-radius: 22px; background: var(--panel, var(--bg)); color: var(--text);
   box-shadow: var(--rim, inset 0 1px 0 rgba(255,255,255,.5)), var(--shadow-3); overflow: auto; overscroll-behavior: contain; }
+.idea-box p { white-space: pre-line; overflow-wrap: anywhere; }
+.idea-box button { margin-inline-end: 8px; }
+.idea-box > div > button { display: block; text-align: start; }
 .city-dialog::backdrop { background: rgba(42,38,34,.32); }
 .city-dialog[open] { animation: city-arrive 230ms cubic-bezier(.2,.8,.2,1); }
 @keyframes city-arrive { from { opacity: 0; transform: translateY(12px) scale(.985); } to { opacity: 1; transform: none; } }

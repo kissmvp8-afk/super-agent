@@ -44,7 +44,7 @@ class MonthlyBudget {
     this.update();
   }
 
-  totals() {
+  totals(byProject = null) {
     const now = this.now();
     const d = new Date(now);
     const start = new Date(d.getFullYear(), d.getMonth(), 1).getTime();
@@ -52,18 +52,28 @@ class MonthlyBudget {
     const month = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
     const overlap = (from, until) => Math.max(0, Math.min(next, until) - Math.max(start, from));
     let used = 0, reserved = 0;
+    const count = (amount, project) => {
+      used += amount;
+      if (byProject && project) byProject.set(project, (byProject.get(project) || 0) + amount);
+    };
     for (const run of this.runs()) {
       if (!Number.isFinite(run.at) || !Number.isFinite(run.ms) || run.budgetId || billingOf(run.provider) !== 'metered' || run.at < start) continue;
-      used += overlap(run.at - run.ms, run.at) / MINUTE * rateOf(run.provider, run.model);
+      count(overlap(run.at - run.ms, run.at) / MINUTE * rateOf(run.provider, run.model), run.project);
     }
     for (const c of this.data.charges) {
       const until = c.ended ?? (c.start + c.ms);
-      used += overlap(c.start, Math.min(now, until)) / MINUTE * c.rate;
+      count(overlap(c.start, Math.min(now, until)) / MINUTE * c.rate, c.project);
       if (c.ended == null) reserved += overlap(Math.max(c.start, now), until) / MINUTE * c.rate;
     }
     const limit = this.data.limit;
     return { month, spent: cents(used) / 100, reserved: cents(reserved) / 100, limit,
       reached: limit !== null && cents(used) >= cents(limit) };
+  }
+
+  spendingByProject() {
+    const amounts = new Map();
+    this.totals(amounts);
+    return id => amounts.get(id) || 0;
   }
 
   terms(amount, totals = this.totals()) {
@@ -90,14 +100,14 @@ class MonthlyBudget {
     this.changed();
   }
 
-  begin(rate, ms, version) {
+  begin(rate, ms, version, project = null) {
     if (this.error) throw new Error(this.error);
     if (!Number.isFinite(rate) || rate < 0 || !Number.isFinite(ms) || ms <= 0) throw new Error('请先填写价格和最长运行时间');
     if (version !== this.terms(maximum(rate, ms)).key) throw new Error('预算已变化，请重新确认这一次的费用');
     const id = randomUUID();
     const start = this.now();
     const charges = this.data.charges.filter(c => (c.ended ?? c.start + c.ms) > start - 62 * 86400000);
-    charges.push({ id, start, rate, ms, ended: null });
+    charges.push({ id, start, rate, ms, ended: null, ...(project ? {project} : {}) });
     this.save({ ...this.data, charges });
     this.update();
     return id;
@@ -117,10 +127,12 @@ class MonthlyBudget {
     if (billingOf(id) === 'metered') {
       // Within the month's limit (or with none set) a metered AI works as before; only a call that could pass the limit waits for the user.
       const rate = rateOf(id, options.model), terms = this.terms(maximum(rate, timeout));
-      if (!terms.exceeds) charge = this.begin(rate, timeout, terms.key);
+      const folder = options.activity?.folder || options.folder;
+      const project = folder ? require('./attention').projectId(folder) : null;
+      if (!terms.exceeds) charge = this.begin(rate, timeout, terms.key, project);
       else {
         const label = [options.purpose, name, options.model, '最长 ' + Number((timeout / MINUTE).toFixed(1)) + ' 分钟'].filter(Boolean).join(' · ');
-        charge = await this.ask(label, rate, timeout, options.approvalSignal || options.signal);
+        charge = await this.ask(label, rate, timeout, options.approvalSignal || options.signal, project);
       }
     }
     const started = this.now();
@@ -136,13 +148,13 @@ class MonthlyBudget {
     }
   }
 
-  ask(label, rate, ms, signal) {
+  ask(label, rate, ms, signal, project = null) {
     if (this.error) return Promise.reject(new Error(this.error));
     if (signal?.aborted) return Promise.reject(new Error('已取消这次付费'));
     const id = randomUUID();
     return new Promise((resolve, reject) => {
       const cancel = () => this.answer(id, false);
-      this.pending.set(id, { id, label, rate, ms, amount: maximum(rate, ms), resolve, reject, signal, cancel });
+      this.pending.set(id, { id, label, rate, ms, project, amount: maximum(rate, ms), resolve, reject, signal, cancel });
       signal?.addEventListener('abort', cancel, { once: true });
       this.update();
     });
@@ -152,7 +164,7 @@ class MonthlyBudget {
     const p = this.pending.get(id);
     if (!p) throw new Error('这次付费请求已结束');
     // Synchronous check and reservation. A stale screen cannot approve different terms.
-    const charge = allow ? this.begin(p.rate, p.ms, version) : null;
+    const charge = allow ? this.begin(p.rate, p.ms, version, p.project) : null;
     this.pending.delete(id);
     p.signal?.removeEventListener('abort', p.cancel);
     if (allow) p.resolve(charge);

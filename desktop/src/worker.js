@@ -227,6 +227,7 @@ class Worker {
     };
     try {
       const options = {
+        folder,
         purpose: path.basename(folder) + ' · ' + step.name + (step.action === 'write' ? ' · 编写' : ' · 检查'),
         mode: step.action, model: step.model, secret: this.secretOf(step.provider), signal: active.controller.signal, approvalSignal: active.approvals.signal,
         onExecuted: () => { executed=true; },

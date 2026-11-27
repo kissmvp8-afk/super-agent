@@ -653,7 +653,7 @@ class Research {
         if (machine.paid) {
           const quote = currentQuote();
           if (!quote || quote.version !== r.approvedRun) { r.approvedRun = null; return; }
-          if (this.budget) r.run.charge = this.budget.begin(machine.price / 60, machine.maxHours * 3600000, quote.terms);
+          if (this.budget) r.run.charge = this.budget.begin(machine.price / 60, machine.maxHours * 3600000, quote.terms, require('./attention').projectId(state.folder));
           r.approvedRun = null;
           this.save(state);
         }

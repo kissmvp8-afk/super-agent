@@ -71,6 +71,7 @@
         <h1>有什么新想法？</h1>
         <p>随口说一句也行，我陪你把它想清楚；也可以问我任何项目做到哪了。</p>
         <div id="neighborhood" class="city-host"></div>
+        <button id="home-ideas" class="assistant-hint" type="button">灵感箱</button>
         <button id="home-nudge" class="home-nudge" type="button" hidden></button>
       </div>
       <ol id="assistant-thread" class="assistant-thread" aria-live="polite"></ol>
@@ -78,7 +79,7 @@
         <div id="repo-picker" class="repo-picker" hidden></div>
         <form id="assistant-form" class="assistant-form">
           <textarea id="assistant-input" rows="2" maxlength="4000" placeholder="说个灵感，或者问问项目进度…"></textarea>
-          <button id="assistant-send" class="assistant-send" type="submit" aria-label="问项目助手" disabled>↑</button>
+          <button id="assistant-send" class="assistant-send" type="submit" aria-label="问小区总管" disabled>↑</button>
         </form>
         <div id="assistant-hints" class="assistant-hints">
           <button type="button" class="assistant-hint" data-say="我有个点子：">我有个点子</button>
@@ -99,6 +100,7 @@
       <div id="habit-chat" class="habit-card" hidden role="status"></div>
       <div id="team-card" class="team-card" hidden aria-label="你的团队"></div>
       <div id="project-overview" class="project-overview" hidden aria-label="项目总览"></div>
+      <button id="project-ideas" class="assistant-hint" type="button">项目灵感角</button>
       <section id="project-hub" class="project-hub" hidden aria-label="项目总管"></section>
       <!-- the project's building: its floors, drawn by floors.js; a floor picked here filters the requests below -->
       <section id="floors-slot" class="floors-slot" hidden aria-label="楼层"></section>
@@ -371,6 +373,7 @@
   <script src="city-model.js"></script>
   <script src="city-street.js"></script>
   <script src="neighborhood.js"></script>
+  <script src="idea-box.js"></script>
   <script src="expert-office.js"></script>
   <script src="app.js"></script>
 </body>

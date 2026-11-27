@@ -72,6 +72,8 @@ function register({ handle, dataDir, inventoryGithub, inventoryAssets, projectIn
 
   const topics = topicManager({ floors, backend, startFloor, notify: folder => send('floors:changed', { folder }) });
   const experts = new Experts(path.join(dataDir,'experts.json'), {defaultVault:() => (settings.projects || []).map(vaultOf).find(Boolean) || null});
+  const migratePlanners = () => require('./idea-actions').migratePlanRoles(experts,expertServices.planningRoles?.() || []);
+  migratePlanners();
   const paperRoot = path.join(dataDir,'papers');
   const identity = (folder,req,goal) => {
     const f=floors.floorOf(folder,req);
@@ -258,6 +260,7 @@ function register({ handle, dataDir, inventoryGithub, inventoryAssets, projectIn
   }
 
   handle('experts:office',guard(async(action,input={})=>{
+    migratePlanners();
     const folder = projectInfo()?.folder || '';
     if (!folder && ['dismiss','restore','sync','personal'].includes(action)) throw new Error('请先打开一个项目');
     if(action==='sync') { const root=experts.vault() || vaultOf(folder) || (await expertServices.chooseVault?.()); if(root && await confirmExternal('同步专家公寓到此笔记库？',root)) experts.sync(root); }
@@ -595,7 +598,7 @@ function register({ handle, dataDir, inventoryGithub, inventoryAssets, projectIn
       send('floors:changed', { folder });
     }
   }
-  return { takeover, floors, research, documents, machines, manager, experts, topics, checkFloor, placed, buildApplied, checkExpertUpdates: office.updates, busy: () => research.actives.size > 0 || documents.active.size > 0, looksLikeResearch };
+  return { takeover, floors, research, documents, machines, manager, experts, topics, reopen, checkFloor, placed, buildApplied, checkExpertUpdates: office.updates, busy: () => research.actives.size > 0 || documents.active.size > 0, looksLikeResearch };
 }
 
 module.exports = { register, looksLikeResearch };

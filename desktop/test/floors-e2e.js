@@ -349,6 +349,16 @@ async function main() {
     assert.deepEqual(seeded.map(f=>f.template),['survey','research','writing']);
     assert.deepEqual(seeded.at(-1).paper,{format:'markdown',chapters:['方法','实验']});
     assert.equal(seeded[0].seed,seedProject.request);
+    // The district supervisor uses the same three-floor engine with the actual frozen request on each floor.
+    const grown = await page.evaluate(async()=>{
+      const api=window.superAgent, first=await api.askAssistant('想研究一台机器人能不能自己上楼梯');
+      const ready=await api.askAssistant('你定吧',null,[],{id:first.card.id,version:first.card.version});
+      const result=await api.ideaCard('confirm',null,{id:ready.card.id,version:ready.card.version});
+      return {result,known:ready.card.known,floors:(await api.listFloors()).floors,items:await api.listRequests(),hub:await api.projectHub()};
+    });
+    assert.deepEqual(grown.floors.map(f=>f.template),['survey','research','writing']);
+    assert.ok(grown.floors.every(f=>grown.items.find(i=>i.id===f.seed)?.text.includes(grown.known)));
+    assert.ok(grown.hub.messages.some(m=>m.kind==='idea-handoff' && m.text.includes(grown.known)));
     {
       await app.evaluate(({dialog}, folder) => {
         dialog.showOpenDialog = async () => ({canceled:false, filePaths:[folder]});
