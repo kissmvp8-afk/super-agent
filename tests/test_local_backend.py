@@ -136,6 +136,34 @@ class ChannelTests(Base):
         self.channel.owner = 'another-owner'
         self.assertEqual(get(folder)['error']['message'], '找不到这条需求')
 
+    def test_floor_office_reads_saved_planner_and_current_module_assignments_in_one_list(self):
+        from super_agent.local_work import WorkLedger
+        from super_agent.outline_plans import OutlineLedger
+        from tests.test_local_work import APPROVAL, OUTLINE
+
+        folder = str(self.project)
+        first = self.channel.submit(folder, '做一个小工具')['id']
+        empty = self.channel.submit(folder, '再做另一个小工具')['id']
+        plans = OutlineLedger(self.channel.data_dir / 'outlines.sqlite')
+        self.addCleanup(plans.close)
+        plans.add_version(first, OUTLINE, author='ai', provider='claude')
+        plans.add_version(first, OUTLINE, author='user')
+        work = WorkLedger(self.channel.data_dir / 'work.sqlite')
+        self.addCleanup(work.close)
+        work.start(first, APPROVAL, OUTLINE)
+        with work.db:
+            work.db.execute('UPDATE work_modules SET rescue_provider=? WHERE request_id=? AND idx=0', ('deepseek', first))
+
+        def offices(**options):
+            reply = handle(self.channel, {'id': 1, 'method': 'request.list', 'params': {'folder': folder, **options}})
+            return {r['id']: r.get('office') for r in reply['result']}
+
+        self.assertEqual(offices(), {first: None, empty: None})
+        self.assertEqual(offices(office=True), {
+            first: {'gate': 'claude', 'assignments': [['write', 'deepseek'], ['review', 'codex'], ['write', 'claude']]},
+            empty: None,
+        })
+
     def test_bad_input_is_refused_in_plain_words(self):
         cases = [(str(self.project), ''), (str(self.project), '   '), (str(self.project), 'x' * 20001), (str(self.project), None),
                  (str(self.root / 'gone'), '需求'), ('', '需求'), (None, '需求')]

@@ -136,7 +136,11 @@ function readMetrics(text) {
   }
   if (!Object.keys(metrics).length && !Object.keys(curves).length && !Array.isArray(raw.trials)) throw new MachineError(METRICS_FILE + ' 里没有指标数据');
   const seed = Number.isFinite(raw.seed) ? raw.seed : null;   // kept for the round's record, when the script says it
-  return { metrics, curves, seed, ...(Array.isArray(raw.trials) ? {trials:raw.trials.slice(0,160)} : {}) };
+  const assets = {};
+  for (const [key, suffix] of [['checkpoint', /\.(pt|pth|ckpt|safetensors|onnx)$/i], ['config', /\.(ya?ml|toml|json)$/i]]) {
+    if (typeof raw[key] === 'string' && require('./project-inventory').safeRel(raw[key]) && suffix.test(raw[key])) assets[key] = raw[key];
+  }
+  return { metrics, curves, seed, ...assets, ...(Array.isArray(raw.trials) ? {trials:raw.trials.slice(0,160)} : {}) };
 }
 
 class MachineStore {

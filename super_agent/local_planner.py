@@ -486,6 +486,14 @@ def _new_roles(value, offered):
     return made
 
 
+def outline_object(output):
+    """Read the exact draft sent into the hearing, with the same marker, limit and duplicate-key rules as storage."""
+    value = _between(output, OUTLINE_START, OUTLINE_END)
+    if not isinstance(value, dict) or not isinstance(value.get('modules'), list) or not value['modules']:
+        raise OutlineError('AI 返回的大纲格式不对，请再试一次')
+    return value
+
+
 def parse_outline(output, offered=(), rules=(), *, professional_mode=False, previous=None, prospective=False):
     """The planning AI's outline. It names roles by id; the copies of the roles are the app's (offered), never the AI's, except the
     roles it made for this request (new_roles), which the user sees marked and can keep or drop. The team's rules are the app's."""

@@ -84,7 +84,24 @@ def handle(channel, request):
                 ids = [item['id'] for item in result]
                 with _ledger(channel) as ledger:
                     outlines = ledger.list_statuses(ids)
+                    offices = {}
+                    if params.get('office') is True:
+                        for row in ledger.db.execute('''
+                            SELECT request_id, provider FROM outline_versions
+                            WHERE request_id IN (SELECT value FROM json_each(?)) AND author = 'ai' AND provider IS NOT NULL
+                            ORDER BY request_id, version DESC''', (json.dumps(ids),)):
+                            offices.setdefault(row['request_id'], {'gate': row['provider']})
                 with _ledger(channel, WorkLedger, 'work.sqlite') as work:
+                    if params.get('office') is True:
+                        for row in work.db.execute('''
+                            SELECT request_id, COALESCE(rescue_provider, write_provider) AS writer,
+                                   COALESCE(rescue_review_provider, review_provider) AS reviewer
+                            FROM work_modules WHERE request_id IN (SELECT value FROM json_each(?))
+                            ORDER BY request_id, idx''', (json.dumps(ids),)):
+                            team = offices.setdefault(row['request_id'], {}).setdefault('assignments', [])
+                            for role, provider in (('write', row['writer']), ('review', row['reviewer'])):
+                                if provider and [role, provider] not in team and len(team) < 4:
+                                    team.append([role, provider])
                     progress = work.summaries(ids)
                     waiting = {}
                     if params.get('waiting_modules') is True:
@@ -100,6 +117,8 @@ def handle(channel, request):
                     else:
                         attention = work.attention(ids)
                 for item in result:
+                    if item['id'] in offices:
+                        item['office'] = offices[item['id']]
                     if item['id'] in waiting:
                         item['waitingModules'] = waiting[item['id']]
                     item['outline'] = outlines[item['id']]
@@ -165,6 +184,10 @@ def _outline(channel, method, params):
     with _ledger(channel) as ledger:
         if method == 'outline.state':
             return ledger.summary(request['id'])
+        if method == 'outline.review_input':
+            return local_planner.outline_object(params.get('output'))
+        if method == 'outline.review_choice':
+            return ledger.review_choice(request['id'], params.get('item'), params.get('side'))
         pro = params.get('professional') is True
         supplied = professional.authored(params.get('decisions', {}), OutlineError) if pro else {}
         hint = professional.PLANNING if pro else ''
@@ -172,6 +195,8 @@ def _outline(channel, method, params):
             hint += '\n用户已填好的硬约束：\n' + '\n'.join(professional.FIELDS[k] + '：' + v['text'] for k, v in supplied.items())
         if method == 'outline.prompt':
             kind = params.get('kind')
+            if kind in ('draft', 'revise', 'refine'):
+                ledger.require_settled(request['id'], (ledger.version(request['id']) or {}).get('version', 0))
             if kind == 'draft':
                 agents, candidates = local_planner.context(params.get('agents'), params.get('candidates'))
                 return {'prompt': local_planner.draft_prompt(request['text'], folder, agents, candidates, _offered(params),
@@ -218,14 +243,25 @@ def _outline(channel, method, params):
                 preserve_labels(outline, (latest or {}).get('outline'))
                 outline = local_planner.check_against(outline, agents, candidates)
                 return ledger.add_version(request['id'], local_planner.check_handoff(request['text'], outline), author='ai', provider=provider,
-                                          expected=params.get('version') if pro else None)
+                                          expected=params.get('version') if pro or params.get('panel') else None, panel=params.get('panel'))
             if kind == 'refine':   # applied to the latest version (another area may have been refined meanwhile)
                 latest = ledger.version(request['id'])
                 if latest is None:
                     raise OutlineError('还没有大纲')
                 refined = local_planner.apply_refine(latest['outline'], params.get('area'), output)
+                panel = params.get('panel')
+                if panel:
+                    # The area proposal contains only its own modules; translate its indexes to the current full outline.
+                    area_modules = local_planner.outline_object(output)['modules']
+                    for change in panel['changes'].values():
+                        path = change['path']
+                        if len(path) < 3 or path[0] != 'modules' or type(path[1]) is not int or not 0 <= path[1] < len(area_modules) \
+                                or path[2] not in ('tech', 'parts'):
+                            raise OutlineError('这条点评不属于当前细化的模块')
+                        folder_name = area_modules[path[1]]['folder']
+                        path[1] = next(i for i, m in enumerate(refined['modules']) if m['folder'] == folder_name)
                 return ledger.add_version(request['id'], local_planner.check_handoff(request['text'], refined),
-                                          author='ai', provider=provider)
+                                          author='ai', provider=provider, panel=panel)
             if kind == 'critique':
                 version = params.get('version')
                 if type(version) is not int:
@@ -234,6 +270,8 @@ def _outline(channel, method, params):
             raise OutlineError('不支持的操作')
         if method == 'outline.edit':
             outline = params.get('outline')
+            if isinstance(outline, dict):
+                outline = {k: v for k, v in outline.items() if k != 'review'}  # view metadata is never part of an editable outline
             latest = (ledger.version(request['id']) or {}).get('outline', {})
             if isinstance(outline, dict) and isinstance(outline.get('modules'), list) and all(isinstance(m, dict) for m in outline['modules']):
                 from .local_score import preserve_labels

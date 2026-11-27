@@ -118,6 +118,45 @@ class LedgerTests(unittest.TestCase):
             self.ledger.approve('r1', 2, second['digest'])
         self.assertEqual(self.ledger.version('r1', 1)['outline'], validate(GOOD))   # history stays
 
+    def test_review_gate_is_durable_and_choices_amend_only_the_selected_scope(self):
+        outline = copy.deepcopy(GOOD)
+        outline['questions'] = []
+        row = {'id': 'a', 'stance': 'disagree', 'reply': 'reject', 'key': True, 'choice': None,
+               'point': '实验协议', 'reason': '统一协议以便比较', 'replyReason': '原方法更简单'}
+        panel = {'review': {'planner': 'claude', 'critic': 'codex', 'standIn': True, 'items': [row, dict(row, id='b')]},
+                 'changes': {'a': {'path': ['goal'], 'value': '用统一协议保存条目'},
+                             'b': {'path': ['modules', 0, 'what'], 'value': '增加记录日期'}}}
+        first = self.ledger.add_version('r', outline, author='ai', provider='claude', panel=panel)
+        with self.assertRaisesRegex(OutlineError, '关键分歧'):
+            self.ledger.approve('r', first['version'], first['digest'])
+        with self.assertRaisesRegex(OutlineError, '关键分歧'):
+            self.ledger.add_version('r', outline, author='user')
+        reopened = OutlineLedger(Path(self.tmp.name) / 'outlines.sqlite')
+        self.addCleanup(reopened.close)
+        self.assertEqual(reopened.list_statuses(['r'])['r']['review'], panel['review'])
+        self.assertTrue(reopened.review_choice('r', 'a', 'critic')['ok'])
+        with self.assertRaisesRegex(OutlineError, '已经选过了'):
+            self.ledger.review_choice('r', 'a', 'planner')
+        self.ledger.review_choice('r', 'b', 'planner')
+        resolved = reopened.summary('r')['latest']
+        self.assertEqual([row['choice'] for row in resolved['outline']['review']['items']], ['critic', 'planner'])
+        self.assertEqual(resolved['outline']['goal'], '用统一协议保存条目')
+        self.assertEqual(resolved['outline']['modules'][0]['what'], outline['modules'][0]['what'])
+        self.assertEqual(reopened.version('r', 1)['outline']['goal'], outline['goal'])
+        self.assertEqual(reopened.approve('r', resolved['version'], resolved['digest'])['digest'], resolved['digest'])
+
+    def test_review_refuses_invalid_alternatives_and_self_review_atomically(self):
+        row = {'id': 'x', 'stance': 'disagree', 'reply': 'reject', 'key': True, 'choice': None,
+               'point': '实验协议', 'reason': '可复现', 'replyReason': '先保持一致'}
+        panel = {'review': {'planner': 'claude', 'critic': 'codex', 'standIn': False, 'items': [row]},
+                 'changes': {'x': {'path': ['modules', 0, 'dispatch'], 'value': 'claude'}}}
+        with self.assertRaisesRegex(OutlineError, '修改格式'):
+            self.ledger.add_version('r', GOOD, author='ai', panel=panel)
+        panel['review']['critic'] = 'claude'
+        with self.assertRaisesRegex(OutlineError, '会审记录'):
+            self.ledger.add_version('r', GOOD, author='ai', panel=panel)
+        self.assertEqual(self.ledger.summary('r')['versions'], 0)
+
     def test_unanswered_questions_block_the_approval(self):
         first = self.ledger.add_version('r2', GOOD, author='ai', provider='claude')
         with self.assertRaises(OutlineError) as refused:
@@ -330,6 +369,32 @@ class BackendOutlineTests(unittest.TestCase):
         if 'error' in reply:
             raise OutlineError(reply['error']['message'])
         return reply['result']
+
+    def test_private_and_overlapping_deferred_choices_never_enter_review_storage(self):
+        args = dict(folder=str(self.folder), request=self.request, kind='draft', provider='claude',
+                    agents=AGENTS, candidates=CANDIDATES, output=wrapped(dispatched(GOOD)))
+        row = {'id': 'one', 'stance':'disagree', 'reply':'reject', 'key':True, 'choice':None,
+               'point':'实验方案', 'reason':'便于比较', 'replyReason':'暂时保留'}
+        review = {'planner':'claude', 'critic':'codex', 'standIn':True, 'items':[row]}
+        for change in [{'path':['goal'], 'value':'token=example-value'}, {'path':['goal'], 'value':'改一下', 'prompt':'不要存我'},
+                       {'path':['goal'], 'value':'/Users/alice/private/raw'}, {'path':['goal'], 'value':'Bearer secret-value'}]:
+            with self.assertRaises(OutlineError):
+                self.call('outline.store', panel={'review':review,'changes':{'one':change}}, **args)
+        review['items'].append(dict(row, id='two'))
+        same_place = {'path':['goal'],'value':'另一种协议'}
+        with self.assertRaisesRegex(OutlineError, '重复的修改'):
+            self.call('outline.store', panel={'review':review,'changes':{'one':same_place, 'two':same_place}}, **args)
+        self.assertEqual(self.call('outline.state', folder=str(self.folder), request=self.request)['versions'], 0)
+
+    def test_review_input_uses_the_same_strict_parser_and_never_creates_a_version(self):
+        params = {'folder': str(self.folder), 'request': self.request}
+        answer = wrapped(dispatched(GOOD))
+        received = self.call('outline.review_input', output=answer, **params)
+        self.assertEqual(received, dispatched(GOOD))
+        bad = answer.replace('"goal":', '"goal":"旧目标","goal":', 1)
+        with self.assertRaisesRegex(OutlineError, '重复'):
+            self.call('outline.review_input', output=bad, **params)
+        self.assertEqual(self.call('outline.state', **params)['versions'], 0)
 
     def test_draft_edit_critique_and_approve_through_the_backend(self):
         folder = str(self.folder)

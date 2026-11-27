@@ -144,6 +144,7 @@ function outlineView(state) {
   const o = state.latest.outline || {};
   return {
     version: state.latest.version, approved: Boolean(state.approval), running: Boolean(state.running), goal: String(o.goal || ''),
+    ...(o.review ? { review: o.review } : {}),
     modules: (o.modules || []).map((m, i) => ({
       index: i, name: String(m.name || ''), what: String(m.what || ''),
       criteria: (m.criteria || []).map(c => String(c.text || '')),
@@ -773,8 +774,16 @@ class PhoneLink {
             error: s.budget.error || null, reached: s.budget.reached, spent: s.budget.spent, limit: s.budget.limit,
             pending: s.budget.pending.map(p => ({ label: p.label, amount: p.amount, words: p.words })),
           } } : {}),
+          ideas: a.ideaCount?.() ?? 0,
           allowStart: this.allowStart, handsOff: HANDS_OFF.includes(s.handsOff) ? s.handsOff : 'watch', canHandsOff: typeof a.setHandsOff === 'function',
           ...(gh ? { github: gh } : {}) };
+      }
+      case 'district-name': {
+        if (!Object.hasOwn(b, 'name')) return { name: a.districtName?.() || '我的小区' };
+        if (typeof b.name !== 'string' || Array.from(b.name).length > 60) throw new PhoneLinkError(400, '请求格式不对');
+        const name = await a.setDistrictName(b.name);
+        this.notify('district');
+        return { name };
       }
       case 'projects': {   // the folders by name and a short id only: the phone never sees a path
         const raw = await a.listProjects?.({allRooms:true}) || [];
@@ -791,8 +800,8 @@ class PhoneLink {
       }
       case 'requests': {
         const folder = await folderOf();
-        const [items, s] = await Promise.all([a.listRequests(folder), a.appState()]);
-        const floors = a.briefFor?.(folder || s.project?.folder, items)?.floors || [];
+        const [items, s] = await Promise.all([a.listRequests(folder, Boolean(b.floor)), a.appState()]);
+        const floors = a.briefFor?.(folder || s.project?.folder, items, Boolean(b.floor))?.floors || [];
         const levels = new Map(floors
           .flatMap(f => f.rooms.map(r => [r.id, { floor: f.id, template: f.template, room: r }])));
         const planning = new Set((s.planningNow || []).map(String));
@@ -819,11 +828,19 @@ class PhoneLink {
           return {
             id: String(m.id), role: m.role, text: String(m.text).slice(0, 2000), at: Number(m.at) || 0,
             ...(m.ideaRef ? {ideaRef:m.ideaRef} : {}),
+            ...(m.routeAsk ? { routeAsk: { message: m.routeAsk.message, request: m.routeAsk.request, title: m.routeAsk.title } } : {}),
+            ...(m.routeAnswered ? { routeAnswered: m.routeAnswered } : {}),
             kind: typeof m.kind === 'string' ? m.kind.slice(0, 20) : null, request: typeof m.requestId === 'string' ? m.requestId : null,
             choices: suggestions.slice(0, 8).map(x => String((x && (x.text || x.title)) || x || '').slice(0, 500)).filter(Boolean),
             ...(actionable ? { createdIndices: suggestions.flatMap((s, i) => s.launched && s.requestId ? [i] : []) } : {}),
           };
         });
+      }
+      case 'route-choice': {
+        if (!a.routeChoice) throw new PhoneLinkError(404, '不支持的操作');
+        if (typeof b.message !== 'string' || !b.message || b.message.length > 120 || !['add', 'new'].includes(b.choice))
+          throw new PhoneLinkError(400, '请求格式不对');
+        return a.routeChoice(await folderOf(), b.message, b.choice);
       }
       case 'launch-suggestions': {
         if (!a.launchSuggestions) throw new PhoneLinkError(404, '不支持的操作');
@@ -916,6 +933,23 @@ class PhoneLink {
           a.answerResearch(folder, id, b.version, b.option === 'pay' ? 'pay' : index('option'));
         }
         return a.researchRoom(folder, id);
+      }
+      case 'research-pivot':
+      case 'review-choice': {
+        const id = request(), pivot = name === 'research-pivot';
+        const key = pivot ? b.pivot : b.item;
+        if (typeof key !== 'string' || !key.trim() || key.length > 200
+          || (pivot ? typeof b.approve !== 'boolean' : !['planner', 'critic'].includes(b.side)))
+          throw new PhoneLinkError(400, '请求格式不对');
+        if (pivot && !this.allowStart) throw new PhoneLinkError(403, '继续实验请在电脑上确认');
+        const action = pivot ? a.researchPivot : a.reviewChoice;
+        if (!action) throw new PhoneLinkError(404, '不支持的操作');
+        const folder = await folderOf() || (await a.appState()).project?.folder;
+        if (!folder || (a.ownsRequest && !await a.ownsRequest(folder, id)))
+          throw new PhoneLinkError(404, '这个项目里找不到这条需求');
+        await action(pivot ? { request: id, pivot: key, approve: b.approve }
+          : { request: id, item: key, side: b.side }, folder);
+        return { ok: true };
       }
       case 'outline':
         return outlineView(await scoped(a.outlineState, request()));

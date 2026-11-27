@@ -2,9 +2,36 @@
 
 // This read-only projection is the district's only list. Its IDs contain no filesystem paths.
 const { createHash } = require('node:crypto');
+const { pending } = require('./planning-review');
+const { PROVIDERS } = require('./providers');
 const hash = (value) => createHash('sha256').update(value).digest('hex');
 const projectId = (folder) => hash('project\u0000' + String(folder)).slice(0, 16);
 const patrolId = (key) => hash(key).slice(0, 24);
+
+const providerNames = new Map(PROVIDERS.map(({ id, name }) => [id, name]));
+providerNames.set('antigravity', 'Gemini');
+
+function splitNeeds(review) {
+  return (review?.items || []).filter(pending).map(item => ({
+    kind: 'review-split', words: '请决定这条意见听谁的', text: item.point, item: item.id,
+    planner: item.replyReason, critic: item.reason,
+    plannerBy: providerNames.get(review.planner) || review.planner,
+    criticBy: providerNames.get(review.critic) || review.critic,
+  }));
+}
+
+function pivotNeeds(pivot) {
+  if (!pivot || !['judging', 'asked'].includes(pivot.status)) return [];
+  const splits = splitNeeds(pivot.review);
+  if (splits.length || pivot.status !== 'asked') return splits;
+  if (!pivot.verdict) return [{ kind: 'pivot', pivot: pivot.id, words: '请确认要不要按原计划继续',
+    text: '会审还没有给出完整建议，你可以选择先照原样继续。' }];
+  const action = { tune: '继续调参', survey: '回调研层', floor: '回其他楼层补充', stop: '停下来重定目标' }[pivot.verdict.kind];
+  // One reason from the record, short enough to read on the board.
+  const sentence = s => String(s || '').split(/[。！？\r\n]/, 1)[0];
+  return [{ kind: 'pivot', pivot: pivot.id, words: '请确认下一轮研究怎么走',
+    text: [sentence(pivot.words), '规划建议' + action, sentence(pivot.verdict.reason)].filter(Boolean).join('，') + '。' }];
+}
 
 function requestNeeds(item, planning = false) {
   const work = item.work,
@@ -25,6 +52,10 @@ function requestNeeds(item, planning = false) {
     });
   if (needs.length) return needs;
   if (work?.finished) return [{ kind: 'finished', words: '全部做好了，在电脑上放进项目' }];
+  if (!work && !item.outline?.approved) {
+    const splits = splitNeeds(item.outline?.review);
+    if (splits.length) return splits;
+  }
   if (!work && item.outline?.versions > 0 && !item.outline.approved && !planning)
     return [{ kind: 'outline', words: '大纲写好了，等你确认开工' }];
   return [];
@@ -59,10 +90,13 @@ function districtView(projects, state) {
       const at = { ...place, ...floor, request: room.id };
       rooms.set(room.id, at);
       for (const need of needs)
-        add([project, room.id, need.kind, need.module ?? need.round ?? ''].join(':'), need.kind, need.words, at, {
-          text: String(room.text || '').slice(0, 180),
+        add([project, room.id, need.kind, need.item ?? need.pivot ?? need.module ?? need.round ?? ''].join(':'), need.kind, need.words, at, {
+          text: need.text || String(room.text || '').slice(0, 180),
           module: need.module ?? null,
-          mobile: ['choose', 'paid', 'accepting', 'failed', 'outline', 'merge'].includes(need.kind),
+          mobile: ['choose', 'paid', 'accepting', 'failed', 'outline', 'merge', 'pivot', 'review-split'].includes(need.kind),
+          ...(need.pivot ? { pivot: need.pivot } : {}),
+          ...(need.item ? { item: need.item, planner: need.planner, critic: need.critic,
+            plannerBy: need.plannerBy, criticBy: need.criticBy } : {}),
         });
     }
     for (const f of p.brief?.floors || []) {
@@ -70,7 +104,7 @@ function districtView(projects, state) {
       for (const r of f.rooms) {
         const item = raw.get(r.id);
         const needs =
-          f.template === 'build' && item ? requestNeeds(item, planning.has(item.id)) : r.need ? [r.need] : [];
+          f.template === 'build' && item ? requestNeeds(item, planning.has(item.id)) : r.needs || (r.need ? [r.need] : []);
         roomNeeds(r, floor, needs);
         raw.delete(r.id);
       }
@@ -116,6 +150,7 @@ function districtView(projects, state) {
   items.sort((a, b) => rank(a.kind) - rank(b.kind));
   return {
     items,
+    name: state.districtName || '我的小区',
     patrolAt: state.patrolAt || null,
     cleaning: state.cleaner?.last || null,
     cleaningStatus: state.cleaner?.status || '',
@@ -143,4 +178,4 @@ function districtReport(projects, state, spentFor, named = null) {
   }
   return {reply:lines.join('\n'),links,choices:[]};
 }
-module.exports = { districtView, districtReport, requestNeeds, projectId, patrolId };
+module.exports = { districtView, districtReport, requestNeeds, pivotNeeds, projectId, patrolId };

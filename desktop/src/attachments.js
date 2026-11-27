@@ -106,6 +106,20 @@ class AttachmentStore {
     return out;
   }
 
+  // Keep screenshots off the chat log while an ambiguous message waits for a destination.
+  // Their original ids make a retry after restarting the app safe.
+  attachFrom(message, request) {
+    const source = this.readMeta(message);
+    if (!source.length) return;
+    const existing = this.readMeta(request);
+    const added = source.filter(s => !existing.some(e => e.id === s.id));
+    if (!added.length) return;
+    const dir = this.dirFor(request);
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    for (const image of added) fs.copyFileSync(path.join(this.dirFor(message), image.file), path.join(dir, image.file));
+    this.writeMeta(request, [...existing, ...added].slice(-MAX_IMAGES));
+  }
+
   remove(request, id) {
     const list = this.readMeta(request);
     const kept = [];

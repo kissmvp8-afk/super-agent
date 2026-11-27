@@ -175,7 +175,7 @@ test('the phone sees a slim view: the project name, never its folder', async () 
   try {
     const token = await t.pair();
     const state = await t.call('POST', '/api/state', { body: {}, token });
-    assert.deepEqual({ ...state.json, projectId: undefined }, { project: '记账', projectId: undefined, working: [], allowStart: true, handsOff: 'watch', canHandsOff: false });
+    assert.deepEqual({ ...state.json, projectId: undefined }, { project: '记账', projectId: undefined, working: [], ideas: 0, allowStart: true, handsOff: 'watch', canHandsOff: false });
     assert.match(state.json.projectId, /^[0-9a-f]{16}$/);
     assert.ok(!state.text.includes('/Users/'));
     const list = await t.call('POST', '/api/requests', { body: {}, token });
@@ -659,5 +659,134 @@ test('a neighborhood link keeps its project for previews and decisions; a mismat
     assert.equal((await call('merge', { request: 'one' })).status, 404);
     assert.equal((await call('merge')).json.merged, true);
     assert.deepEqual(t.actions.log, [['merge','two',b]]);
+  } finally { await t.cleanup(); }
+});
+
+test('a phone sees the same pending research and outline decisions as the district and answers each in its own project', async () => {
+  const { buildingBrief, districtBrief, experimentCard } = require('../src/neighborhood');
+  const { districtView } = require('../src/attention');
+  const folder = '/known/lab', project = projectId(folder);
+  const review = { planner: 'claude', critic: 'antigravity', standIn: false, items: [
+    { id: 'protocol', point: '协议要改吗', stance: 'disagree', reason: '应该补测', reply: 'reject', replyReason: '先保持可比性', key: true, choice: null },
+    { id: 'caption', point: '图题', stance: 'disagree', reason: '短一些', reply: 'reject', replyReason: '保留术语', key: false, choice: null },
+  ] };
+  const pivot = { id: 'after-3', status: 'asked', rule: 'plateau', words: '三轮刹车距离没有变短', review: null,
+    verdict: { kind: 'survey', floor: 'survey', reason: '要查打滑原因', question: '初速如何影响打滑' } };
+  const cycles = [{ n: 1, rounds: [1, 2, 3], best: { round: 2, metrics: { braking: 0.55 }, gap: { braking: 0.05 } }, reason: '', pivot: null }];
+  const experiment = { request: 'training', rounds: [], cycles, pivot, privateLog: 'not for the phone' };
+  const items = [{ id: 'design', text: '写评估脚本', outline: { versions: 1, approved: false, review } }, { id: 'training', text: '测刹车' }];
+  const floors = ['build', 'research'].map((template, i) => ({ id: template, name: template, level: i+1, template, requests: [items[i].id] }));
+  const brief = () => buildingBrief({ floors, views: items.map(item => requestView(item)), running: () => false, research: () => experiment });
+  const buildings = () => [{ name: '实验室', folder, items, brief: brief() }];
+  const t = await setup();
+  Object.assign(t.actions, {
+    appState: () => ({ project: { folder }, working: [] }), listProjects: buildings,
+    ownsRequest: (at, id) => at === folder && items.some(item => item.id === id),
+    outlineState: () => ({ latest: { outline: { review } } }),
+    researchRoom: () => experimentCard(experiment),
+    researchPivot: (answer, at) => {
+      assert.deepEqual([answer, at], [{ request: 'training', pivot: pivot.id, approve: false }, folder]);
+      if (pivot.status !== 'asked') throw Error('已经选过了');
+      pivot.status = 'declined';
+    },
+    reviewChoice: (answer, at) => {
+      assert.deepEqual([answer, at], [{ request: 'design', item: 'protocol', side: 'critic' }, folder]);
+      if (review.items[0].choice) throw Error('已经选过了');
+      review.items[0].choice = answer.side;
+    },
+  });
+  try {
+    const token = await t.pair();
+    const call = (name, body = {}) => t.call('POST', '/api/' + name, { body, token });
+    const board = async () => (await call('projects', { district: true })).json.district.items;
+    const snapshot = await board();
+    assert.deepEqual(snapshot, districtView(buildings(), {}).items);
+    assert.deepEqual(snapshot.map(i => [i.kind, i.mobile, i.project, i.request]), [
+      ['review-split', true, project, 'design'], ['pivot', true, project, 'training'],
+    ]);
+    assert.deepEqual(districtBrief(brief()).floors.map(f => f.rooms[0].need.kind), ['review-split', 'pivot']);
+    const [split, flag] = snapshot;
+    assert.deepEqual([split.item, split.planner, split.critic, split.plannerBy, split.criticBy], ['protocol', '先保持可比性', '应该补测', 'Claude', 'Gemini']);
+    assert.match(flag.text, /三轮刹车距离没有变短，规划建议回调研层，要查打滑原因/);
+    assert.deepEqual((await call('outline', { project, request: 'design' })).json.review, review);
+    const card = (await call('research', { project, request: 'training' })).json;
+    assert.deepEqual([card.cycles, card.pivot], [cycles, pivot]);
+    assert.doesNotMatch(JSON.stringify(card), /privateLog|not for the phone/);
+    const pick = { request: 'design', item: split.item, side: 'critic' };
+    const decline = { project, request: 'training', pivot: flag.pivot, approve: false };
+    assert.equal((await call('review-choice', { ...pick, side: 'other' })).status, 400);
+    assert.equal((await call('research-pivot', { ...decline, approve: 'false' })).status, 400);
+    assert.equal((await call('research-pivot', { ...decline, project: projectId('/different') })).status, 404);
+    assert.equal((await call('research-pivot', { ...decline, request: 'missing' })).status, 404);
+    t.link.allowStart = false;
+    assert.equal((await call('research-pivot', decline)).status, 403);
+    assert.deepEqual((await call('review-choice', pick)).json, { ok: true });
+    t.link.allowStart = true;
+    assert.deepEqual((await call('research-pivot', decline)).json, { ok: true });
+    for (const [name, body] of [['review-choice', pick], ['research-pivot', decline]]) {
+      const result = await call(name, body);
+      assert.deepEqual([result.status, result.json.error], [409, '已经选过了']);
+    }
+    assert.deepEqual((await board()).map(i => i.kind), ['outline']);
+  } finally { await t.cleanup(); }
+});
+
+test('district name is a shared local setting, counts only open inbox cards, and publishes once per write', async t => {
+  const p = await setup();
+  t.after(p.cleanup);
+  const { Settings } = require('../src/settings');
+  const { IdeaInbox } = require('../src/idea-inbox');
+  const settingsFile = path.join(p.dir, 'settings.json'), settings = new Settings(settingsFile);
+  const ideas = new IdeaInbox(path.join(p.dir, 'ideas.json'), {});
+  ideas.cards = Object.fromEntries(['open', 'planting', 'archived', 'grown'].map(status => [status, { scope: null, status }]));
+  ideas.cards.corner = { scope: 'another-project', status: 'open' };
+  const events = [];
+  p.link.notify = kind => events.push(kind);
+  Object.assign(p.actions, {
+    districtName: () => settings.districtName, setDistrictName: name => settings.setDistrictName(name),
+    districtInputs: () => ({ districtName: settings.districtName }), listProjects: async () => [], ideaCount: () => ideas.openCount(),
+  });
+  const token = await p.pair();
+  const call = (name, body = {}) => p.call('POST', '/api/' + name, { body, token });
+  assert.equal((await call('district-name')).json.name, '我的小区');
+  assert.equal((await call('state')).json.ideas, 2);
+  const long = '🌿'.repeat(20);
+  assert.equal((await call('district-name', { name: '  ' + long + '尾巴  ' })).json.name, long);
+  assert.equal(new Settings(settingsFile).districtName, long);
+  assert.equal((await call('projects', { district: true })).json.district.name, long);
+  for (const bad of [null, 3, '字'.repeat(61)]) {
+    const response = await call('district-name', { name: bad });
+    assert.equal(response.status, 400);
+    assert.match(response.text, /请求格式不对/);
+  }
+  assert.equal((await call('district-name', { name: '  ' })).json.name, '我的小区');
+  assert.deepEqual(events, ['district', 'district']);
+});
+
+test('route question on a phone carries the original message id and forwards only a valid choice to that project', async () => {
+  const t = await setup();
+  try {
+    const token = await t.pair(), msg = 'c-original', folder = '/projects/tita';
+    const project = projectId(folder);
+    const api = (action, body) => t.call('POST', '/api/' + action, {token, body});
+    t.actions.folderFor = id => id === project ? folder : null;
+    const ask = { message:msg, request:'r1', title:'刹车距离' };
+    t.actions.listMessages = () => [{id:'c-question', role:'coordinator', text:'补进刹车距离吗？', kind:'route-ask',
+      routeAsk:{...ask, hidden:folder}, routeAnswered:'skipped'}];
+    const listed = await api('messages', {project});
+    assert.deepEqual(listed.json[0].routeAsk, ask);
+    assert.equal(listed.json[0].routeAnswered, 'skipped');
+    const calls = [];
+    t.actions.routeChoice = (at, message, choice) => {
+      calls.push([at, message, choice]);
+      return {ok:true, request:choice === 'new' ? 'r2' : 'r1'};
+    };
+    for (const choice of ['add', 'new']) {
+      const res = await api('route-choice', {project, message:msg, choice});
+      assert.equal(res.status, 200);
+      assert.deepEqual(res.json, {ok:true, request: choice === 'new' ? 'r2' : 'r1'});
+    }
+    assert.equal((await api('route-choice', {project, message:msg, choice:'skip'})).status, 400);
+    assert.deepEqual(calls, [[folder, msg, 'add'], [folder, msg, 'new']]);
   } finally { await t.cleanup(); }
 });

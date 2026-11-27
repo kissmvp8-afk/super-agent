@@ -5,6 +5,7 @@ acceptance criteria ("how do we know it is done"), each saying how it will be ch
 canonical JSON (its fingerprint). Approving freezes one exact version, named by number and fingerprint; after that no version can be
 added (a change needs a new approval flow, not a silent edit). Nothing here runs an AI, writes a control document or starts work.
 """
+from copy import deepcopy
 import hashlib
 import json
 from pathlib import Path
@@ -527,6 +528,77 @@ def validate_suggestions(value):
     return {'suggestions': clean}
 
 
+def split_pending(item):
+    return item['key'] and item['stance'] == 'disagree' and item['reply'] == 'reject' and not item['choice']
+
+
+# Review text and deferred design edits cross the renderer/ledger boundary separately.
+# Reject credential-bearing edits here too, even if a caller bypasses the desktop validator.
+_PANEL_PRIVATE = re.compile(
+    r"""(?:token|secret|password|passwd|pwd|api[_ -]?key|密码|密钥)["']?\s*[:=：]\s*\S|"""
+    r'\bBearer\s+[a-z0-9._~+/=-]+|-----BEGIN [A-Z ]*PRIVATE KEY-----|'
+    r'\b(?:sk-[a-z0-9_-]{16,}|gh[pousr]_[a-z0-9]{16,}|github_pat_[a-z0-9_]{25,}|AKIA[0-9A-Z]{16}|AIza[\w-]{35}|xox[abprs]-[\w-]{10,})|'
+    r'https?://[^\s:/@]+:[^\s@/]+@|(?:[a-z]:[\\/]users[\\/]|/(?:Users|home)/[^/\s]+/|~[\\/])',
+    re.IGNORECASE)
+
+
+def panel_text(value):
+    if not isinstance(value, str) or _PANEL_PRIVATE.search(value):
+        raise OutlineError('会审内容含有私人凭证或本地路径')
+    return value
+
+
+def checked_amendment(outline, change):
+    """Only design text can be amended. Revalidate the whole proposal, including all canonical bounds."""
+    path = change.get('path') if isinstance(change, dict) else None
+    if not isinstance(change, dict) or set(change) != {'path', 'value'} or not isinstance(path, list) or not re.fullmatch(
+            r'goal|technical|notes|modules/\d+/(?:what|tech|criteria/\d+/text|parts/\d+/what)', '/'.join(map(str, path))) \
+            or any(type(x) not in (int, str) or '/' in str(x) for x in path) or not isinstance(change.get('value'), str):
+        raise OutlineError('点评的修改格式不对')
+    next_outline = deepcopy(outline)
+    node = next_outline
+    try:
+        for key in path[:-1]:
+            node = node[key]
+        node[path[-1]] = panel_text(change['value'])
+    except (IndexError, KeyError, TypeError):
+        raise OutlineError('点评指向的模块不存在') from None
+    return validate(next_outline)
+
+
+def checked_panel(panel, outline):
+    review, changes = panel['review'], panel['changes']
+    if review.get('planner') not in PROVIDERS or review.get('critic') not in PROVIDERS or review['planner'] == review['critic'] \
+            or type(review.get('standIn')) is not bool or not isinstance(review.get('items'), list) or not 1 <= len(review['items']) <= 10:
+        raise OutlineError('会审记录格式不对')
+    items, ids, pending = [], set(), set()
+    for item in review['items']:
+        rid = item.get('id')
+        if not isinstance(rid, str) or not re.fullmatch(r'[A-Za-z0-9-]{1,64}', rid) or rid in ids \
+                or item.get('stance') not in ('agree', 'disagree') or item.get('reply') not in ('adopt', 'reject') \
+                or type(item.get('key')) is not bool or item.get('choice') is not None:
+            raise OutlineError('会审意见格式不对')
+        ids.add(rid)
+        row = {k: item[k] for k in ('id', 'stance', 'reply', 'key')}
+        row.update({k: panel_text(_text(item.get(k), 600, '会审意见')) for k in ('point', 'reason', 'replyReason')})
+        row['choice'] = None
+        items.append(row)
+        if split_pending(row):
+            pending.add(rid)
+    if not isinstance(changes, dict) or set(changes) != pending:
+        raise OutlineError('会审缺少可执行的备选方案')
+    clean_changes = {}
+    touched = set()
+    for rid, change in changes.items():
+        checked_amendment(outline, change)
+        path = tuple(change['path'])
+        if path in touched:
+            raise OutlineError('同一处设计有重复的修改，请合成一条意见')
+        touched.add(path)
+        clean_changes[rid] = {k: change[k] for k in ('path', 'value')}
+    return {**{k: review[k] for k in ('planner', 'critic', 'standIn')}, 'items': items}, clean_changes
+
+
 class OutlineLedger:
     def __init__(self, path):
         self.db = connect_database(str(Path(path)), timeout=10)
@@ -539,6 +611,9 @@ class OutlineLedger:
             PRIMARY KEY (request_id, version));
           CREATE TABLE IF NOT EXISTS outline_approvals (
             request_id TEXT PRIMARY KEY, version INTEGER NOT NULL, digest TEXT NOT NULL, approved_at REAL NOT NULL);
+          CREATE TABLE IF NOT EXISTS outline_panels (
+            request_id TEXT NOT NULL, version INTEGER NOT NULL, review TEXT NOT NULL, changes TEXT NOT NULL,
+            PRIMARY KEY (request_id, version));
           CREATE TABLE IF NOT EXISTS outline_critiques (
             request_id TEXT NOT NULL, version INTEGER NOT NULL, provider TEXT NOT NULL, body TEXT NOT NULL, created_at REAL NOT NULL);
         ''')
@@ -547,12 +622,12 @@ class OutlineLedger:
     def close(self):
         self.db.close()
 
-    def add_version(self, request_id, outline, *, author, provider=None, now=None, expected=None):
+    def add_version(self, request_id, outline, *, author, provider=None, now=None, expected=None, panel=None):
         """Store a new version (validated). Refused once an outline is approved."""
         if author not in ('ai', 'user'):
             raise OutlineError('unknown author')
         clean = validate(outline)
-        body = canonical(clean)
+        reviewed = checked_panel(panel, clean) if panel is not None else None
         with self.db:
             self.db.execute('BEGIN IMMEDIATE')
             if self.db.execute('SELECT 1 FROM outline_approvals WHERE request_id=?', (request_id,)).fetchone():
@@ -561,10 +636,55 @@ class OutlineLedger:
                                       (request_id,)).fetchone()[0]
             if expected is not None and version != expected + 1:
                 raise OutlineError('大纲刚有变化，请先看最新一版')
-            self.db.execute('INSERT INTO outline_versions (request_id, version, author, provider, body, digest, created_at) '
-                            'VALUES (?,?,?,?,?,?,?)',
-                            (request_id, version, author, provider, body, fingerprint(clean), time.time() if now is None else now))
-        return self.version(request_id, version)
+            self.require_settled(request_id, version - 1)
+            self._insert(request_id, version, clean, author, provider, now, reviewed)
+            if reviewed and 'suggestions' in panel:
+                suggestions = validate_suggestions({'suggestions': panel['suggestions']})
+                self.db.execute('INSERT INTO outline_critiques (request_id,version,provider,body,created_at) VALUES (?,?,?,?,?)',
+                                (request_id, version, reviewed[0]['critic'], canonical(suggestions), time.time()))
+        stored = self.version(request_id, version)
+        if reviewed:
+            stored['outline']['review'] = reviewed[0]
+        return stored
+
+    def _insert(self, request_id, version, outline, author, provider, now, reviewed):
+        self.db.execute('INSERT INTO outline_versions (request_id, version, author, provider, body, digest, created_at) '
+                        'VALUES (?,?,?,?,?,?,?)',
+                        (request_id, version, author, provider, canonical(outline), fingerprint(outline), time.time() if now is None else now))
+        if reviewed:
+            self.db.execute('INSERT INTO outline_panels VALUES (?,?,?,?)',
+                            (request_id, version, canonical(reviewed[0]), canonical(reviewed[1])))
+
+    def panel(self, request_id, version):
+        return self.db.execute('SELECT review, changes FROM outline_panels WHERE request_id=? AND version=?',
+                               (request_id, version)).fetchone()
+
+    def require_settled(self, request_id, version):
+        panel = self.panel(request_id, version)
+        if panel and any(split_pending(item) for item in json.loads(panel['review'])['items']):
+            raise OutlineError('这版大纲有关键分歧，请先选定方向')
+
+    def review_choice(self, request_id, item_id, side):
+        if not isinstance(item_id, str) or side not in ('planner', 'critic'):
+            raise OutlineError('请求格式不对')
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            latest = self.version(request_id)
+            panel = latest and self.panel(request_id, latest['version'])
+            if not panel:
+                raise OutlineError('已经选过了')
+            review = json.loads(panel['review'])
+            item = next((row for row in review['items'] if row['id'] == item_id), None)
+            if not item or not split_pending(item) or self.approval(request_id):
+                raise OutlineError('已经选过了')
+            changes = json.loads(panel['changes'])
+            change = changes.pop(item_id)
+            outline = latest['outline']
+            if side == 'critic':
+                outline = checked_amendment(outline, change)
+            item['choice'] = side
+            self._insert(request_id, latest['version'] + 1, outline, 'user', None, None, (review, changes))
+        return {'ok': True}
 
     def version(self, request_id, version=None):
         if version is None:
@@ -608,6 +728,7 @@ class OutlineLedger:
                                      (request_id,)).fetchone()
             if latest is None or latest['version'] != version or latest['digest'] != digest:
                 raise OutlineError('大纲刚刚有了新的一版，请看一下最新版再确认')
+            self.require_settled(request_id, version)
             if any(q['answer'] is None for q in json.loads(latest['body'])['questions']):
                 raise OutlineError('还有问题没有回答，请先回答')
             self.db.execute('INSERT INTO outline_approvals (request_id, version, digest, approved_at) VALUES (?,?,?,?)',
@@ -623,13 +744,19 @@ class OutlineLedger:
         rows = self.db.execute('''
             SELECT requested.value AS id,
                    (SELECT MAX(version) FROM outline_versions WHERE request_id = requested.value) AS version,
+                   (SELECT review FROM outline_panels WHERE request_id = requested.value AND version =
+                    (SELECT MAX(version) FROM outline_versions WHERE request_id = requested.value)) AS review,
                    EXISTS(SELECT 1 FROM outline_approvals WHERE request_id = requested.value) AS approved
             FROM json_each(?) AS requested''', (json.dumps(request_ids),))
-        return {r['id']: {'versions': r['version'] or 0, 'approved': bool(r['approved'])} for r in rows}
+        return {r['id']: {'versions': r['version'] or 0, 'approved': bool(r['approved']),
+                          **({'review': json.loads(r['review'])} if r['review'] else {})} for r in rows}
 
     def summary(self, request_id):
         """What the page shows: the latest version, how many there are, its second opinion, and the approval."""
         latest = self.version(request_id)
+        panel = latest and self.panel(request_id, latest['version'])
+        if panel:
+            latest['outline']['review'] = json.loads(panel['review'])
         count = self.db.execute('SELECT count(*) FROM outline_versions WHERE request_id=?', (request_id,)).fetchone()[0]
         return {'latest': latest, 'versions': count, 'approval': self.approval(request_id),
                 'critique': self.critique(request_id, latest['version']) if latest else None,

@@ -10,6 +10,7 @@
 //   xvfb-run -a node test/github-e2e.js
 
 const assert = require('node:assert/strict');
+const { panelFixture } = require('./panel-fixture');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -33,6 +34,7 @@ function fakes(bin, log) {
   fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh
 if [ "$1" = "--version" ]; then echo "9.9.9 (Claude Code, fake)"; exit 0; fi
 input=$(cat); echo "claude $*" >> '${log}'
+${panelFixture()}
 case " $* " in
   *" acceptEdits "*) printf '<!doctype html><title>慢慢杯</title><h1>慢慢杯</h1>\\n' > index.html; printf 'body { margin: 0 }\\n' > style.css; rm -f draft.txt
     printf '<<<RESULT_JSON\\n{"summary": "做好了首页", "how_to_try": "打开 index.html", "parts": []}\\nRESULT_JSON>>>\\n' ;;
@@ -43,6 +45,7 @@ exit 0
   fs.writeFileSync(path.join(bin, 'codex'), `#!/bin/sh
 if [ "$1" = "--version" ]; then echo "codex-cli 9.9.9 (fake)"; exit 0; fi
 input=$(cat); echo "codex $*" >> '${log}'
+${panelFixture()}
 case "$input" in
   *代码检查员*) printf '<<<REVIEW_JSON\\n{"verdict": "ok", "problems": [], "criteria": [{"index": 1, "result": "pass", "evidence": "首页标题是慢慢杯"}]}\\nREVIEW_JSON>>>\\n' ;;
   *) printf '<<<SUGGESTIONS_JSON\\n{"suggestions": []}\\nSUGGESTIONS_JSON>>>\\n' ;;
