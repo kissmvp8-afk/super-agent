@@ -35,7 +35,7 @@ function plain(error) {
   return error;
 }
 
-function register({ handle, dataDir, inventoryGithub, inventoryAssets, projectInfo, backend, settings, runAI, secretOf, agents, critic, send, notify, budget, planRequest = () => {}, briefFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {} }) {
+function register({ handle, dataDir, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, backend, settings, runAI, secretOf, agents, critic, reviewAvailable = () => true, send, notify, budget, planRequest = () => {}, briefFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {} }) {
   const floors = new FloorStore(path.join(dataDir, 'floors.json'));
   const takeover=new (require('./takeover').Takeover)(path.join(dataDir,'takeovers'),{github:inventoryGithub,assets:inventoryAssets,tests:require('./inventory-tests').inspect});
   const machineStore = new MachineStore(path.join(dataDir, 'machines.json'));
@@ -101,12 +101,27 @@ function register({ handle, dataDir, inventoryGithub, inventoryAssets, projectIn
   };
   const office=expertActions({experts, services:expertServices, runAI, who, secretOf, notify});
   const manager = {
+    judgePivot: (state, pivot, signal) => require('./pivot-planning').judgePivot({
+      state, pivot, signal, floors, experts, settings, agents, reviewAvailable, critic, runAI, secretOf,
+    }),
+    applyPivotAmendment: (state, patch) => require('./pivot-planning').applyPivotAmendment(floors, state, patch),
+    async reopenPivot(state, pivot) {
+      const from = floors.floorOf(state.folder, state.request);
+      if (from?.template !== 'research') throw new Error('找不到提出补充的研究层');
+      const target = pivot.verdict.floor;
+      const origin = { request: state.request, id: pivot.id };
+      const result = await reopen(state.folder, target, { fromFloor: from.id, note: pivot.verdict.question }, origin);
+      if (result.declined) cancelHandoff(state.folder,origin);
+      return { floor: target, request: result.followup?.request || null };
+    },
     professional: (folder, request) => expertServices.isProfessional?.(folder, floors.floorOf(folder, request)) === true,
     contract: (state, action, args = {}) => backend().request('professional.' + action, { folder: state.folder, request: state.request, ...args }),
     prepareTaste,
     context: (folder, req, goal='', pro = manager.professional(folder,req)) => {
       const type=identity(folder,req,goal);
-      return floorMail.instructions(floors, folder, req)+experts.prompt(folder,req,type.template,type.goal)
+      const supplement = expertServices.supplements?.(folder, req);
+      return (supplement ? supplement + '\n执行以已批准的大纲和授权为限；补充超出范围时，先报告需要变更的内容。' : '')
+        + floorMail.instructions(floors, folder, req) + experts.prompt(folder, req, type.template, type.goal)
         +(pro ? '\n请用专业术语说明判断。专家清单每条给出证据，指出违反的标准、具体接口或文件及原因。' : '')
         +'\n首次需要陌生领域知识时，可随汇报附 expertCandidate:{name,url}，url 填对应工具的官方文档。';
     },
@@ -170,9 +185,29 @@ function register({ handle, dataDir, inventoryGithub, inventoryAssets, projectIn
     }
     s.syncDecision = hasPaper && !vault ? 'paper-local' : selected && !apartment ? 'experts-local' : 'synced';
   }
-  async function finishFloor(folder, floor, pkg, text) {
+  async function finishFloor(folder, floor, pkg, text, deliveredRequest) {
+    const ticket = pivotTicket(folder, deliveredRequest);
+    // Persist the named handoff with the floor package. Other deliveries on this floor must not wake the researcher.
+    if (ticket && text) ticket.handoff = text.slice(0, 4000);
     floors.finish(folder, floor, pkg, text);
+    if (ticket) returnHandoff(folder, ticket);
     await topics.advance(folder);
+  }
+  function pivotTicket(folder, deliveredRequest) {
+    if (!deliveredRequest) return null;
+    return floors.data.projects[folder]?.floors.flatMap(f => f.followups || []).find(t => t.request === deliveredRequest && t.originPivot);
+  }
+  function returnHandoff(folder, ticket) {
+    const origin = ticket.originPivot;
+    const state = research.get(origin.request);
+    if (state?.folder === folder && floors.floorOf(folder,origin.request)?.template === 'research' &&
+        state.pivotTransfer?.id === origin.id && ticket.handoff) {
+      research.resumePivot(origin.request, origin.id, ticket.handoff);
+    }
+  }
+  function cancelHandoff(folder, origin) {
+    if (floors.floorOf(folder,origin.request)?.template === 'research' && research.get(origin.request)?.folder === folder)
+      research.cancelTransfer(origin.request, origin.id);
   }
   const documents = new Documents({
     dir: path.join(dataDir, 'documents'), manager, paperRoot,
@@ -182,7 +217,7 @@ function register({ handle, dataDir, inventoryGithub, inventoryAssets, projectIn
     who: author => { const w = who(); return { ...w, checker: author ? critic(author) : w.checker }; },
     runAI: (id, prompt, options) => runAI(id, prompt, { ...options, secret: secretOf(id) }),
     context: (folder, id) => (floors.stairs(folder, floors.floorOf(folder, id)?.id)||'')+takeover.context(folder,floors.floorOf(folder,id)?.template),
-    publish: async s => { if (!s.paper) syncDocument(s); await syncDelivery(s); await finishFloor(s.folder, floors.floorOf(s.folder, s.request).id, s.draft, s.handoff); },
+    publish: async s => { if (!s.paper) syncDocument(s); await syncDelivery(s); await finishFloor(s.folder, floors.floorOf(s.folder, s.request).id, s.draft, s.handoff, s.request); },
     changed: s => { send('floors:changed', { folder: s.folder, request: s.request });
       if (s.status === 'waiting') notify(s.folder, '楼层需要你看一下', s.error); },
   });
@@ -199,9 +234,10 @@ function register({ handle, dataDir, inventoryGithub, inventoryAssets, projectIn
       if (kind === 'research:output') send('research:output', payload);
       else send('research:changed', payload);
       board(payload.request);
-      if (kind === 'research:ask') {
+      if (kind === 'research:ask' && payload.ask?.kind !== 'transfer') {
         const state = research.get(payload.request);
-        notify(state && state.folder, '研究层等你', payload.ask && payload.ask.words);
+        const next = payload.ask?.kind === 'pivot' && require('./attention').pivotNeeds(state?.pivot)[0];
+        notify(state && state.folder, '研究层等你', next?.text || payload.ask?.words);
       }
       if (kind === 'research:done') {
         const state = research.get(payload.request);
@@ -220,7 +256,7 @@ function register({ handle, dataDir, inventoryGithub, inventoryAssets, projectIn
       const f = state && floors.floorOf(state.folder, request);
       if (f?.template !== 'research') return;
       await syncDelivery(state); research.save(state);
-      await finishFloor(state.folder, f.id, pkg, text);
+      await finishFloor(state.folder, f.id, pkg, text, request);
       const vault = vaultOf(state.folder);
       if (vault) obsidian.writePackage(vault, { project: path.basename(state.folder), floor: f.name, text, pkg });
       send('floors:changed', { folder: state.folder });
@@ -230,11 +266,18 @@ function register({ handle, dataDir, inventoryGithub, inventoryAssets, projectIn
 
   // An app that was closed (or a computer that slept) while a floor ran: a training still running on its machine is picked up
   // again (断点续跑); an AI step that was cut off waits to be started again.
+  const pendingTransfers = [];
   try {
     for (const name of fs.existsSync(research.dir) ? fs.readdirSync(research.dir) : []) {
       if (!name.endsWith('.json')) continue;
       const state = research.get(name.slice(0, -5));
+      if (state?.pivotTransfer && !state.pivotTransfer.floor && floors.floorOf(state.folder,state.request)?.template === 'research')
+        pendingTransfers.push({folder:state.folder, request:state.request});
       if (state?.publicationPending) { research.end(state.request).catch(e => notify(state.folder,'研究交接等待恢复',e.message)); continue; }
+      if (state?.resumeAfterDecision || state?.pivot?.status === 'judging') {
+        if (floors.floorOf(state.folder,state.request)?.template === 'research') research.start(state.request);
+        continue;
+      }
       if (!state || state.status !== 'running') continue;
       const last = state.rounds[state.rounds.length - 1];
       if (last && last.step === 'run' && last.run && last.run.job) research.start(state.request);
@@ -370,9 +413,19 @@ function register({ handle, dataDir, inventoryGithub, inventoryAssets, projectIn
   handle('floors:list', guard(async () => {
     const p = projectInfo();
     if (!p) return { floors: [], templates: TEMPLATES };
-    const list = floors.list(p.folder, await requestIds(p.folder));
+    const items = await backend().request('request.list', { folder: p.folder, all: true, waiting_modules: true, office: true });
+    const list = floors.list(p.folder, items.map(r => r.id));
+    const offices = new Map(officesFor(p.folder, items).map(f => [f.id, f]));
     const seen=await takeover.preview(p.folder).catch(()=>null);
-    return { inventory: seen?.hasContent ? {confirmed:Boolean(takeover.get(p.folder)),layers:seen.layers} : null, templates: TEMPLATES, lobby: experts.residents(p.folder), floors: list.map(f => ({ ...f, research: f.template === 'research' ? Object.fromEntries(f.requests.map(r => [r, summary(r)])) : null })) };
+    return {
+      inventory: seen?.hasContent ? {confirmed:Boolean(takeover.get(p.folder)),layers:seen.layers} : null,
+      templates: TEMPLATES, lobby: experts.residents(p.folder),
+      floors: list.map(f => {
+        const office = offices.get(f.id);
+        return { ...f, rooms: office?.rooms || [], experts: office?.experts || [], ...(office?.gate ? { gate: office.gate } : {}),
+          research: f.template === 'research' ? Object.fromEntries(f.requests.map(r => [r, summary(r)])) : null };
+      }),
+    };
   }));
   handle('floors:add', guard(async (items, before) => {
     const p = project();
@@ -403,10 +456,15 @@ function register({ handle, dataDir, inventoryGithub, inventoryAssets, projectIn
       const [item] = await backend().request('request.submit_suggestions', {
         folder, message_id: 'floor:' + ticket.id, suggestions: [{ index: 0, text: ticket.note }],
       });
-      if (!floors.floor(folder, floor).requests.includes(item.id)) await placed(folder, item, floor);
       const target = floors.floor(folder, floor);
       const stored = target.followups.find(t => t.id === ticket.id);
+      if (stored.request && !stored.preparing) return stored.request;
       stored.request = item.id;
+      stored.preparing = true;
+      floors.save();
+      if (!target.requests.includes(item.id)) await placed(folder, item, floor);
+      else await startFloor(folder, target, item);
+      delete stored.preparing;
       floors.save();
       if (target.template === 'build') planRequest(folder, item.id);
       send('floors:changed', { folder, request: item.id });
@@ -415,17 +473,17 @@ function register({ handle, dataDir, inventoryGithub, inventoryAssets, projectIn
     making.set(ticket.id, action);
     return action;
   }
-  async function reopen(folder, floor, opts = {}) {
+  async function reopen(folder, floor, opts = {}, originPivot = null) {
     const target = floors.floor(folder, id(floor));
     const paidMachine = target.template === 'research' && target.requests.some(req => {
       const st = research.get(req);
       return st?.machine && machineStore.get(st.machine)?.paid;
     });
-    const res = floors.requestReopen(folder, target.id, { fromFloorId: opts.fromFloor || null, note: opts.note,
+    const res = floors.requestReopen(folder, target.id, { fromFloorId: opts.fromFloor || null, note: opts.note, originPivot,
       paid: paidMachine || opts.paid === true || /租机|租用|付费/.test(opts.note),
       large: opts.large === true || /重写|推倒重来|全面改动|整体重构/.test(opts.note) });
-    if (res.reopened) await materialize(folder, target.id, res.followup);
-    else if (!res.duplicate) notify(folder, '下楼补单等你确认', res.ticket.reason);
+    if (res.reopened) res.followup.request = await materialize(folder, target.id, res.followup);
+    else if (res.ticket && !res.duplicate) notify(folder, '下楼补单等你确认', res.ticket.reason);
     send('floors:changed', { folder });
     return res;
   }
@@ -434,14 +492,26 @@ function register({ handle, dataDir, inventoryGithub, inventoryAssets, projectIn
     const { folder } = project();
     const res = floors.resolveReopen(folder, id(floor), approve === true, id(ticket));
     if (res.reopened) await materialize(folder, floor, res.followup);
+    else if (res.originPivot) cancelHandoff(folder, res.originPivot);
     send('floors:changed', { folder });
     return res;
   }));
   // The ticket precedes the backend insert. Its stable identifier recovers either side of a restart.
   for (const [folder, project] of Object.entries(floors.data.projects)) {
-    for (const f of project.floors) for (const t of f.followups || []) {
-      if (!t.request && fs.existsSync(folder)) materialize(folder, f.id, t).catch(e => notify(folder, '补充需求等待恢复', e.message));
+    if (!fs.existsSync(folder)) continue;
+    for (const f of project.floors) {
+      for (const t of f.followups || []) {
+        if (!t.request || t.preparing) materialize(folder, f.id, t).catch(e => notify(folder, '补充需求等待恢复', e.message));
+        if (t.originPivot && t.handoff) returnHandoff(folder,t);
+        if (f.template === 'build' && t.originPivot && t.request && !t.preparing && !t.handoff &&
+            research.get(t.originPivot.request)?.pivotTransfer?.id === t.originPivot.id)
+          deliverAppliedSupplement(folder,t).catch(e => notify(folder,'开发补单等待交接',e.message));
+      }
+      for (const t of f.declinedPivots || []) cancelHandoff(folder,t.originPivot);
     }
+  }
+  for (const {folder,request} of pendingTransfers) {
+    if (fs.existsSync(folder)) research.recoverPivot(request).catch(e => notify(folder,'研究补单等待恢复',e.message));
   }
   // Move a request to another floor (undo the automatic choice): a research request moved off a research floor keeps its state,
   // which is simply no longer shown.
@@ -457,7 +527,15 @@ function register({ handle, dataDir, inventoryGithub, inventoryAssets, projectIn
     if (isDocument(f.template)) {
       documents.create(p.folder, request, f.template, item.text);
       documents.start(request);
-    } else if (f.template === 'research') research.create(request, p.folder, item.text);
+    } else if (f.template === 'research') {
+      const state = research.create(request, p.folder, item.text);
+      if (state.pivotTransfer) for (const level of floors.data.projects[p.folder].floors) {
+        const receipt = level.followups?.find(t => t.originPivot?.request === request && t.originPivot.id === state.pivotTransfer.id);
+        if (receipt?.handoff) returnHandoff(p.folder,receipt);
+        const cancelled = level.declinedPivots?.find(t => t.originPivot.request === request && t.originPivot.id === state.pivotTransfer.id);
+        if (cancelled) cancelHandoff(p.folder,cancelled.originPivot);
+      }
+    }
     send('floors:changed', { folder: p.folder });
     return { floor: f.id, template: f.template };
   }));
@@ -568,13 +646,28 @@ function register({ handle, dataDir, inventoryGithub, inventoryAssets, projectIn
     return { ...documents.get(request), vault: Boolean(vaultOf(p.folder)) };
   }));
   const req = request => { id(request); return request; };
+  function pivotRequest(folder, request) {
+    if (floors.floorOf(folder, id(request))?.template !== 'research' || research.get(request)?.folder !== folder)
+      throw Object.assign(new Error('这个项目里没有这条研究需求'), {status:404});
+    return request;
+  }
+  async function researchPivot(folder, { request, pivot, approve }) {
+    if (typeof approve !== 'boolean') throw Object.assign(new Error('请求格式不对'), {status:400});
+    await research.decidePivot(pivotRequest(folder, request), id(pivot), approve);
+    return {ok:true};
+  }
+  async function pivotReviewChoice(folder, { request, item, side }) {
+    if (!['planner','critic'].includes(side)) throw Object.assign(new Error('请求格式不对'), {status:400});
+    await research.resolvePivotReview(pivotRequest(folder, request), id(item), side);
+    return {ok:true};
+  }
   handle('research:view', guard(async request => research.view(req(request))));
   handle('research:confirm', guard(async (request, patch) => { research.confirm(req(request), patch || {}); research.start(request); return research.view(request); }));
   handle('research:start', guard(async request => { research.start(req(request)); return research.view(request); }));
   handle('research:stop', guard(async request => { research.stop(req(request)); return research.view(request); }));
   handle('research:choose', guard(async (request, pick) => { research.choose(req(request), pick); research.start(request); return research.view(request); }));
   handle('research:approve-run', guard(async (request, version) => { research.approveRun(req(request), version); research.start(request); return research.view(request); }));
-  handle('research:retry', guard(async request => { research.retry(req(request)); research.start(request); return research.view(request); }));
+  handle('research:retry', guard(async request => { await research.retry(req(request)); research.start(request); return research.view(request); }));
   handle('research:end', guard(async request => { await research.end(req(request)); return research.view(request); }));
 
   handle('machines:list', guard(async () => machineStore.list()));
@@ -587,6 +680,16 @@ function register({ handle, dataDir, inventoryGithub, inventoryAssets, projectIn
     return machines.check(m, { workCopy: ws && ws.exists() ? ws.files : null });
   }));
 
+  async function deliverAppliedSupplement(folder, ticket) {
+    const work = await backend().request('work.state', {folder, request:ticket.request});
+    if (!work?.applied) return;
+    const summaries = (work.modules || []).flatMap(m => m.steps || [])
+      .filter(s => s.kind === 'write' && s.outcome === 'ok' && s.summary);
+    const text = summaries.map(s => s.summary).join('\n') || '已交付补充需求「' + ticket.note + '」。';
+    ticket.handoff = text.slice(0,4000);
+    floors.save();
+    returnHandoff(folder,ticket);
+  }
   async function buildApplied(folder, request) {
     const f = floors.floorOf(folder, request);
     if (!f || f.template==='build') {
@@ -597,7 +700,10 @@ function register({ handle, dataDir, inventoryGithub, inventoryAssets, projectIn
         if (delivery.syncDecision) {record[request]=delivery.syncDecision;experts.save();}
       }
     }
-    if (f?.template !== 'build' || f.state !== 'active' || !floors.data.projects[folder]?.topic) return;
+    if (f?.template !== 'build' || f.state !== 'active') return;
+    const ticket = pivotTicket(folder, request);
+    if (ticket) await deliverAppliedSupplement(folder,ticket);
+    if (!ticket && !floors.data.projects[folder]?.topic) return;
     const items = await backend().request('request.list', { folder, all: true });
     if (f.requests.every(id => items.find(r => r.id === id)?.work?.applied)) {
       const text = items.filter(r => f.requests.includes(r.id)).map(r => r.text).join('\n');
@@ -605,7 +711,7 @@ function register({ handle, dataDir, inventoryGithub, inventoryAssets, projectIn
       send('floors:changed', { folder });
     }
   }
-  return { takeover, floors, research, documents, machines, manager, experts, topics, reopen, checkFloor, placed, buildApplied, checkExpertUpdates: office.updates, busy: () => research.actives.size > 0 || documents.active.size > 0, looksLikeResearch };
+  return { takeover, floors, research, documents, machines, manager, experts, topics, reopen, researchPivot, pivotReviewChoice, checkFloor, placed, buildApplied, checkExpertUpdates: office.updates, busy: () => research.actives.size > 0 || documents.active.size > 0, looksLikeResearch };
 }
 
 module.exports = { register, looksLikeResearch };

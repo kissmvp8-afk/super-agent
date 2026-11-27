@@ -141,9 +141,11 @@ function killTree(child, platform) {
 // button: renderer/friendly.js). Quota first: a used-up quota is often reported with an HTTP status that looks like a sign-in problem.
 const QUOTA_SIGNS = /usage limit|rate.?limit|quota|too many requests|\b429\b|credit balance|limit reached|resource.?exhausted|insufficient.?quota/i;
 const LOGIN_SIGNS = /not logged in|log ?in again|please (run )?\/?log ?in|login required|unauthori[sz]ed|\b401\b|invalid api key|authentication (failed|error|required)|token (has )?expired/i;
+const OFFLINE_SIGNS = /service (?:temporarily )?unavailable|bad gateway|gateway timeout|connection (?:refused|reset|failed)|ECONN(?:REFUSED|RESET)|EAI_AGAIN|ENETUNREACH|\b(?:502|503|504)\b/i;
 function failureWords(name, said) {
   if (QUOTA_SIGNS.test(said)) return name + ' 的额度用完了';
   if (LOGIN_SIGNS.test(said)) return name + ' 需要重新登录';
+  if (OFFLINE_SIGNS.test(said)) return name + ' 的服务暂时连不上';
   return name + ' 没有正常完成（可能需要重新登录，或额度用完了）';
 }
 

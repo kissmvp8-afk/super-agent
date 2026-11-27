@@ -58,6 +58,8 @@ function defaultProject() {
       model: null,                // null = fast/normal preset for that provider
       level: 'fast',              // 'fast' | 'normal' | 'hard'
     },
+    pastRouteChoices: {},   // original message id -> choice; offline phones can replay a button after chat rolls over
+    supplements: {},   // request id -> original messages, retained after the chat log rolls over
     rollingSummary: '',
     messages: [],                 // [{ id, role: 'user'|'coordinator'|'report', text, at, kind?, route?, suggestions?, requestId?, dedupeKey? }]
   };
@@ -304,7 +306,7 @@ class ProjectStore {
 
   appendMessage(folder, entry) {
     const p = this._ensure(folder);
-    const text = cleanMultiline(entry.text || '', 4000);
+    const text = cleanMultiline(entry.text || '', entry.role === 'user' ? 20000 : 4000);
     if (!text) return null;
     if (entry.dedupeKey && p.messages.some(m => m.dedupeKey === entry.dedupeKey)) return null;
     const msg = {
@@ -316,6 +318,7 @@ class ProjectStore {
       ...(entry.ideaRef ? {ideaRef:entry.ideaRef} : {}),
       ...(entry.requestId ? { requestId: clean(entry.requestId, 80) } : {}),
       ...(entry.route ? { route: entry.route } : {}),
+      ...(entry.routeAsk ? { routeAsk: entry.routeAsk, routeFloor: entry.routeFloor || null } : {}),
       ...(Array.isArray(entry.suggestions) && entry.suggestions.length ? { suggestions: entry.suggestions } : {}),
       ...(Array.isArray(entry.tuningApplied) && entry.tuningApplied.length ? { tuningApplied: entry.tuningApplied } : {}),
       ...(entry.dedupeKey ? { dedupeKey: clean(entry.dedupeKey, 120) } : {}),
@@ -323,7 +326,13 @@ class ProjectStore {
     p.messages.push(msg);
     // Rolling self-preserving context: compress oldest messages into rollingSummary when exceeding MAX_MESSAGES.
     if (p.messages.length > MAX_MESSAGES) {
-      const overflow = p.messages.splice(0, p.messages.length - MAX_MESSAGES);
+      const protectedIds = new Set(p.messages.filter(m => m.routeAsk && !m.routeAnswered).flatMap(m => [m.id, m.routeAsk.message]));
+      const overflow = p.messages.filter(m => !protectedIds.has(m.id)).slice(0, p.messages.length - MAX_MESSAGES);
+      for (const m of overflow) {
+        if (m.routeAsk && m.routeAnswered) p.pastRouteChoices[m.routeAsk.message] = m.routeAnswered;
+      }
+      const removed = new Set(overflow.map(m => m.id));
+      p.messages = p.messages.filter(m => !removed.has(m.id));
       const snippets = overflow.map(m => {
         const who = m.role === 'user' ? '用户' : m.role === 'report' ? '进展汇报' : '总管';
         return who + '：' + clean(m.text, 80);
@@ -333,6 +342,42 @@ class ProjectStore {
     }
     this.save();
     return msg;
+  }
+
+  routeQuestion(folder, message) {
+    const p = this.projects[folder];
+    if (!p) return null;
+    const question = p.messages.find(m => m.kind === 'route-ask' && m.routeAsk?.message === message);
+    if (question) return question;
+    return Object.hasOwn(p.pastRouteChoices, message) ? { routeAnswered: p.pastRouteChoices[message] } : null;
+  }
+
+  skipRouteQuestions(folder) {
+    const pending = this._ensure(folder).messages.filter(m => m.kind === 'route-ask' && !m.routeAnswered && !m.creatingRequest);
+    for (const msg of pending) msg.routeAnswered = 'skipped';
+    if (!pending.length) return;
+    try { this.save(true); }
+    catch (error) { for (const msg of pending) delete msg.routeAnswered; throw error; }
+  }
+
+  attachSupplement(folder, request, source) {
+    const p = this._ensure(folder);
+    const notes = p.supplements[request] ||= [];
+    const fresh = !notes.some(n => n.id === source.id);
+    if (fresh) notes.push({ id: source.id, text: source.text });
+    const ask = this.routeQuestion(folder, source.id);
+    if (ask) ask.routeAnswered = 'add';
+    try { this.save(true); }
+    catch (error) {
+      if (fresh) notes.pop();
+      if (ask) delete ask.routeAnswered;
+      throw error;
+    }
+  }
+
+  supplementContext(folder, request) {
+    const notes = this.projects[folder]?.supplements?.[request];
+    return notes?.length ? '\n\n用户补充：\n' + notes.map(n => n.text).join('\n') : '';
   }
 
   markSuggestionsLaunched(folder, messageId, requests) {
@@ -436,12 +481,12 @@ class ProjectStore {
     return sections.join('\n\n');
   }
 
-  save() {
+  save(required = false) {
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
       fs.writeFileSync(this.file + '.new', JSON.stringify(this.projects, null, 2), { mode: 0o600 });
       fs.renameSync(this.file + '.new', this.file);
-    } catch { /* persistence is best-effort and never crashes the app */ }
+    } catch { if (required) throw new ProjectStoreError('这次选择还没能保存，请稍后再试'); }
   }
 }
 
@@ -488,6 +533,15 @@ function load(file) {
         model: typeof cm.model === 'string' && cm.model ? clean(cm.model, 80) : null,
         level: ['fast', 'normal', 'hard'].includes(cm.level) ? cm.level : 'fast',
       };
+    }
+    for (const [id, choice] of Object.entries(entry.pastRouteChoices || {})) {
+      if (/^c-[0-9a-f]{12}$/.test(id) && ['add', 'new', 'skipped'].includes(choice)) base.pastRouteChoices[id] = choice;
+    }
+    if (entry.supplements && typeof entry.supplements === 'object') {
+      for (const [id, notes] of Object.entries(entry.supplements)) {
+        if (Array.isArray(notes) && /^[a-z0-9-]{1,80}$/i.test(id) && !Object.hasOwn(Object.prototype, id))
+          base.supplements[id] = notes.filter(n => n && typeof n.id === 'string' && typeof n.text === 'string');
+      }
     }
     base.rollingSummary = clean(entry.rollingSummary || '', MAX_ROLLING_SUMMARY);
     base.messages = (Array.isArray(entry.messages) ? entry.messages : [])

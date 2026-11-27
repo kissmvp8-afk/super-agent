@@ -17,10 +17,19 @@ const HANDS_OFF = ['watch', 'easy', 'full'];
 const DISPATCH_MODES = ['save', 'balanced', 'quality'];   // 派活旋钮 (costs.js): 省钱 / 均衡 / 质量优先
 const CLEANING_FREQUENCIES = ['daily','weekly','monthly','off'];
 const CUSTOM_ROLE_ID = /^r-[0-9a-f]{16}$/;
+const cleanDistrictName = name => Array.from(name.trim()).slice(0, 20).join('').trimEnd();
 class Settings {
   constructor(file) {
     this.file = file;
     this.value = load(file);
+  }
+
+  get districtName() { return this.value.districtName || '我的小区'; }
+  setDistrictName(name) {
+    if (typeof name !== 'string') throw new Error('请求格式不对');
+    this.value.districtName = cleanDistrictName(name);
+    this._save();
+    return this.districtName;
   }
 
   get project() { return this.value.project; }
@@ -181,7 +190,7 @@ function load(file) {
   for (const [f, v] of Object.entries(raw.notesVaults && typeof raw.notesVaults === 'object' ? raw.notesVaults : {}).slice(0, 100)) {
     if (path.isAbsolute(f) && typeof v === 'string' && path.isAbsolute(v)) notesVaults[f] = v;
   }
-  return { project, available, connected, roles, planRole, critics, projects, phonePort, remote: raw.remote === true, handsOff, notesVaults,
+  return { districtName: typeof raw.districtName === 'string' ? cleanDistrictName(raw.districtName) : '', project, available, connected, roles, planRole, critics, projects, phonePort, remote: raw.remote === true, handsOff, notesVaults,
     ...(CLEANING_FREQUENCIES.includes(raw.cleaningFrequency) ? {cleaningFrequency:raw.cleaningFrequency} : {}),
     ...(typeof raw.githubRepo === 'boolean' ? { githubRepo: raw.githubRepo } : {}),
     ...(DISPATCH_MODES.includes(raw.dispatchMode) ? { dispatchMode: raw.dispatchMode } : {}) };

@@ -5,6 +5,8 @@
 const { createHash } = require('node:crypto');
 const { rentalQuote, STEP_WORDS } = require('./research');
 const { lessonText } = require('./share');
+const { pivotNeeds } = require('./attention');
+const { occupants, roomState } = require('./floor-office');
 const RESEARCH_NEEDS = {
   roadmap: '实验路线图等你确认', choose: '等你选下一轮方案',
   paid: '这轮训练要花钱，等你单独批准', stuck: '实验遇到了问题，等你查看',
@@ -13,38 +15,47 @@ function researchRoom(item, state, running) {
   const round = state && state.rounds.at(-1);
   const kind = state && state.ask && state.ask.kind;
   const done = state?.status === 'done';
-  const need = Object.hasOwn(RESEARCH_NEEDS, kind) ? { kind, words: RESEARCH_NEEDS[kind], round: round?.n ?? null } : null;
+  const decisions = pivotNeeds(state?.pivot);
+  const need = decisions[0] || (Object.hasOwn(RESEARCH_NEEDS, kind) ? { kind, words: RESEARCH_NEEDS[kind], round: round?.n ?? null } : null);
   const words = need?.words || (done ? '实验已结束' : state?.status === 'stopped' ? '实验已暂停' : round ? (round.n ? '第 ' + round.n + ' 轮' : '基线') + ' · ' + (STEP_WORDS[round.step] || '准备下一步')
     : running ? '在准备实验路线图' : '等待开始实验');
-  return { id: item.id, text: item.text.slice(0, 120), words, need, running, done };
+  return { id: item.id, text: item.text.slice(0, 120), words, need, ...(decisions.length > 1 ? { needs: decisions } : {}), running, done };
 }
 
-function buildingBrief({ floors, views, goal, research, document, running, at = 0, unavailable = false, now = Date.now() }) {
+function buildingBrief({ floors, views, goal, research, document, running, officeExperts, at = 0, unavailable = false, now = Date.now() }) {
   const byId = new Map(views.map(v => [v.id, v]));
   let lastActivity = at;
   const levels = floors.map(f => {
     lastActivity = Math.max(lastActivity, f.doneAt || f.createdAt || 0);
+    let gate = null;
+    const office = (room, view, record) => {
+      if (!officeExperts) return [room];
+      const staff = occupants(f.template, view, record);
+      if (staff.gate) gate = staff.gate;
+      return [{ ...room, state: roomState(room, view), ...(staff.team.length ? { team: staff.team } : {}) }];
+    };
     const rooms = f.requests.flatMap(id => {
       const v = byId.get(id);
       if (!v) return [];
       if (f.template === 'research') {
         const state = research(id);
         lastActivity = Math.max(lastActivity, state?.updatedAt || 0);
-        return [researchRoom(v, state, running(id))];
+        return office(researchRoom(v, state, running(id)), v, state);
       }
       if (f.template === 'survey' || f.template === 'writing') {
         const d = document?.(id), done = d?.status === 'done';
         lastActivity = Math.max(lastActivity, d?.updatedAt || 0);
         const need = d?.status === 'waiting' ? { kind: 'stuck', words: '报告需要你在电脑上看一下' } : null;
         const summary = done ? lessonText(d.handoff).slice(0, 240) : '';
-        return [{ id, text: v.text.slice(0, 120), words: need?.words || (done ? '已交付' : d?.step === 'review' ? '正在独立复核' : d ? '正在准备报告' : '等待开始'),
-          need, running: d?.status === 'running', done, summary }];
+        return office({ id, text: v.text.slice(0, 120), words: need?.words || (done ? '已交付' : d?.step === 'review' ? '正在独立复核' : d ? '正在准备报告' : '等待开始'),
+          need, running: d?.status === 'running', done, summary }, v, d);
       }
       lastActivity = Math.max(lastActivity, v.at || 0);
-      return [{ id, text: v.text.slice(0, 120), words: v.words, need: v.need, running: running(id), done: v.stage === 'applied' }];
+      return office({ id, text: v.text.slice(0, 120), words: v.words, need: v.need, running: running(id), done: v.stage === 'applied' }, v);
     });
     const state = f.state === 'done' || (rooms.length && rooms.every(r => r.done)) ? 'done' : f.state;
     return { id: f.id, level: f.level, name: f.name, template: f.template, ready: f.ready, goal: f.goal, handoff: (f.handoff || '').slice(0, 200),
+      ...(officeExperts ? { experts: officeExperts(f.requests).slice(0, 12), ...(gate ? { gate } : {}) } : {}),
       ...(f.pendingReopen ? { reopenTickets: [f.pendingReopen,...(f.reopenQueue || [])].map(t => ({ id:t.id, note:String(t.note).slice(0,160) })) } : {}), state, rooms };
   });
   const rooms = levels.flatMap(f => f.rooms);
@@ -128,6 +139,9 @@ function experimentCard(state, machine, budget) {
   const terms = kind === 'paid' ? [machine, state.roadmap?.train, state.roadmap?.eval, rental?.version] : null;
   card.version = createHash('sha256').update(JSON.stringify([state.request, card, terms])).digest('hex');
   card.charts = experimentCharts(state);
+  // The engine keeps transfer/approval bookkeeping separately from these public cycle records.
+  if (Array.isArray(state.cycles)) card.cycles = state.cycles;
+  if (state.pivot) card.pivot = state.pivot;
   return card;
 }
 function answerExperiment(engine, folder, request, version, option) {

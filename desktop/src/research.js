@@ -144,6 +144,7 @@ function judge(thresholds, metrics) {
 }
 
 const protocol = require('./research-protocol');
+const direction = require('./research-cycles');
 const fmt = n => (typeof n !== 'number' ? '—' : Math.abs(n) >= 1000 || Number.isInteger(n) ? String(Math.round(n * 100) / 100) : String(Number(n.toPrecision(4))));
 const opWord = op => (op === '<=' ? '≤' : '≥');
 const thresholdLines = ts => ts.map(t => '- ' + t.label + '（' + t.key + '）' + opWord(t.op) + ' ' + fmt(t.target) + (t.unit ? ' ' + t.unit : '')).join('\n');
@@ -198,6 +199,9 @@ function paidWords(state, r, machine) {
 //   {kind: 'ai', step}  {kind: 'run'}  {kind: 'begin', n, plan, auto}  {kind: 'finish'}  {kind: 'ask', ask}  {kind: 'done'}
 function nextAction(state, { paid = false } = {}) {
   if (state.status === 'done') return { kind: 'done' };
+  if (state.pivot?.status === 'judging' || state.pivot?.status === 'asked') return { kind: 'ask', ask: 'pivot' };
+  if (state.pivotTransfer) return { kind: 'ask', ask: state.pivotTransfer.error ? 'stuck' : 'transfer' };
+  if (state.pivotStop || state.cycleCommandNeeded) return { kind: 'ask', ask: 'roadmap' };
   if (!state.roadmap) return state.ask && state.ask.kind === 'stuck' ? { kind: 'ask', ask: 'stuck' } : { kind: 'ai', step: 'roadmap' };
   if (!state.confirmed) return { kind: 'ask', ask: 'roadmap' };
   const r = state.rounds[state.rounds.length - 1];
@@ -262,10 +266,16 @@ class Research {
   }
 
   get(request) {
-    try { return JSON.parse(fs.readFileSync(this.file(request), 'utf8')); } catch { return null; }
+    try {
+      const state = JSON.parse(fs.readFileSync(this.file(request), 'utf8'));
+      state.cycles = direction.cycles(state);
+      state.pivotSettings ??= direction.settings();
+      return state;
+    } catch { return null; }
   }
 
   save(state) {
+    state.cycles = direction.cycles(state);
     state.updatedAt = this.now();
     fs.mkdirSync(this.dir, { recursive: true });
     const file = this.file(state.request);
@@ -308,6 +318,8 @@ class Research {
   confirm(request, patch = {}) {
     const state = this.get(request);
     if (!state || !state.roadmap) throw new ResearchError('还没有路线图');
+    if (this.running(request) || state.pivotTransfer || ['judging', 'asked'].includes(state.pivot?.status)) throw new ResearchError('请先等这一轮处理完');
+    if (patch.pivotSettings !== undefined) state.pivotSettings = direction.settings({ ...state.pivotSettings, ...patch.pivotSettings });
     const rm = { ...state.roadmap };
     if (rm.professional && patch.professional) {
       if (state.confirmed) throw new ResearchError('这份专业路线图已经确认');
@@ -336,7 +348,7 @@ class Research {
       }
       state.resume.remote=refs;
     }
-    if(state.resume && !patch.reproduce) {
+    if(state.resume && !state.cycleResume && !patch.reproduce) {
       if(state.resume.n<0 || !(state.resume.checkpoint || state.resume.remote?.checkpoint)) throw new ResearchError('请选择有权重的接手实验，再确认路线图');
       if(!rm.train.includes('{checkpoint}') || ((state.resume.config || state.resume.remote?.config) && !rm.train.includes('{config}'))) throw new ResearchError('训练命令要用 {checkpoint} 引用原权重，有配置时还要用 {config}');
     }
@@ -354,6 +366,27 @@ class Research {
       if (state.protocol && state.protocol.id !== chosen.id) throw new ResearchError('已确认的实验协议不能在同一组记录中更换');
       state.protocol = chosen;
     }
+    if (state.cycleCommandNeeded) {
+      const base = state.cycleResume;
+      const overrides = patch.cycleResume || patch.remoteResume || {};
+      if (base.reusedCheckpoint && (!overrides.checkpoint || overrides.checkpoint === base.checkpoint)) {
+        throw new ResearchError('后来的训练复用了同一个权重文件，请填写最好一轮单独保存的权重路径');
+      }
+      for (const [key, suffix] of [['checkpoint', /\.(pt|pth|ckpt|safetensors|onnx)$/i], ['config', /\.(ya?ml|toml|json)$/i]]) {
+        if (overrides[key] !== undefined) {
+          const rel = overrides[key];
+          if (!require('./project-inventory').safeRel(rel) || !suffix.test(rel)) throw new ResearchError('请核对最好一轮留在训练机上的相对文件位置');
+          base[key] = rel;
+        }
+        const ref = base.remote?.machine === machineId && base.remote[key] || base[key];
+        const word = key === 'checkpoint' ? '权重' : '配置';
+        if (!ref && rm.train.includes('{' + key + '}')) throw new ResearchError('请先补上最好一轮的' + word + '文件位置');
+        if (ref && !rm.train.includes('{' + key + '}')) throw new ResearchError('请在训练命令里用 {' + key + '} 引用最好一轮的' + word);
+      }
+      delete base.reusedCheckpoint;
+      delete state.cycleCommandNeeded;
+    }
+    delete state.pivotStop;
     if(state.resume)state.resume.reproduce=patch.reproduce===true;
     state.roadmap = rm;
     state.machine = machineId;
@@ -369,7 +402,7 @@ class Research {
   choose(request, pick) {
     const state = this.get(request);
     const r = state && state.rounds[state.rounds.length - 1];
-    if (!r || r.step !== 'decided' || r.passed) throw new ResearchError('现在不用选方案');
+    if (!r || r.step !== 'decided' || r.passed || state.pivotTransfer || ['asked', 'judging'].includes(state.pivot?.status)) throw new ResearchError('现在不用选方案');
     let plan;
     if (typeof pick === 'number') {
       plan = r.conclusion && r.conclusion.options[pick];
@@ -401,6 +434,13 @@ class Research {
   retry(request) {
     const state = this.get(request);
     const r = state && state.rounds[state.rounds.length - 1];
+    if (state?.pivotTransfer?.error) {
+      const t = state.pivotTransfer;
+      t.attempts = 0;
+      delete t.retryAt;
+      this.save(state);
+      return this.recoverPivot(request);
+    }
     if (state && !state.roadmap) { state.ask = null; state.status = 'idle'; this.save(state); return; }
     if (!r || r.step !== 'stuck') throw new ResearchError('现在没有卡住的步骤');
     r.step = r.stuckAt || 'change';
@@ -462,9 +502,16 @@ class Research {
       if (!state) throw new ResearchError('找不到这一层');
       const activeRun = state.rounds.at(-1)?.run;
       const machine = activeRun?.job && !activeRun.job.ended && activeRun.config ? activeRun.config : state.machine ? this.machineStore.get(state.machine) : null;
+      if (state.pivot?.status === 'judging' && !this.judging?.has(request)) {
+        // Restart after reserving a billed call. Never send the same signal twice.
+        state.pivot.status = 'asked';
+        state.pivot.words += '。上次会审中断了，你可以先按原方案继续';
+        this.save(state);
+      }
       const action = nextAction(state, { paid: Boolean(machine && machine.paid) });
       if (action.kind === 'done') return;
       if (action.kind === 'ask') {
+        delete state.resumeAfterDecision;
         const wasWaiting = state.status === 'waiting' && state.ask && state.ask.kind === action.ask;
         state.status = 'waiting';
         if (!state.ask || state.ask.kind !== action.ask) state.ask = { kind: action.ask, words: this._askWords(state, action.ask, machine) };
@@ -487,12 +534,19 @@ class Research {
         this.onEvent('research:ask', { request, ask: state.ask });
         return;
       }
+      delete state.resumeAfterDecision;
       this.save(state);
     }
   }
 
   _askWords(state, ask, machine) {
     const r = state.rounds[state.rounds.length - 1];
+    if (ask === 'pivot') return state.pivot.words;
+    if (ask === 'stuck' && state.pivotTransfer?.error) return state.pivotTransfer.error;
+    if (ask === 'transfer') return '等补单交付后，再从最好的一轮继续';
+    if (ask === 'roadmap' && state.pivotStop) return '规划建议暂停，请重新确认指标门槛：' + state.pivot.verdict.reason;
+    if (ask === 'roadmap' && state.cycleResume?.reusedCheckpoint) return '后来的训练用了同名权重，请确认最好一轮单独保存的文件';
+    if (ask === 'roadmap' && state.cycleCommandNeeded) return '请确认能接着最好一轮权重和配置运行的训练命令';
     if (ask === 'roadmap') return '路线图拟好了：看一下指标门槛、训练命令和用哪台训练机，没问题就开跑';
     if (ask === 'paid') return paidWords(state, r, machine);
     if (ask === 'choose') {
@@ -503,7 +557,7 @@ class Research {
   }
 
   _begin(state, action) {
-    state.rounds.push({ n: action.n, title: action.plan.title, plan: action.plan, step: 'change', returns: 0, critiques: 0, fixes: 0, problems: [],
+    state.rounds.push({ n: action.n, cycle: state.cycleStarts?.at(-1)?.n || 1, title: action.plan.title, plan: action.plan, step: 'change', returns: 0, critiques: 0, fixes: 0, problems: [],
       startedAt: this.now(), auto: action.auto });
     if (action.auto) state.sinceUser += 1;
     this._log(state, { who: 'app', text: '开始第 ' + action.n + ' 轮：' + action.plan.title + (action.auto ? '（按推荐方案自动接着跑）' : '') });
@@ -532,6 +586,7 @@ class Research {
     if (s.who==='checker' && author && provider===author) throw new ResearchError('需要连接另一家 AI 独立复核本轮结果');
     if (!provider) throw new ResearchError('还没有连上能用的 AI，请先在「AI 助手」里连接');
     const mode = s.mode === 'write' ? 'write' : s.mode === 'look' ? 'review' : 'plan';
+    if (stepId === 'change') prompt += '\n训练如产生权重，请让评估文件的 checkpoint 和 config 记录这一轮独有的相对文件路径，用于以后从这轮接续。';
     if(state.protocol?.type==='groups')prompt+='\n按已确认实验清单逐组输出 trials:[{group,observations:{指标键:{type:"measurement",value,unit,decimals}}}]，不可略去不利的组。'+JSON.stringify(state.protocol.groups);
     else if (state.protocol) prompt += '\n固定评测协议（窗口闭区间、步号从零起，速度 m/s、角速度 rad/s）。评估文件的 trials 应逐例包含 checkpoint、initial(1–10)、mode、trainingSeed、evaluationSeed、survived、taskPass、samples:[{step,vx,vy,wz}]。软件从每例控制步计算，不采信汇总替代。\\n'+JSON.stringify(state.protocol);
     if (this.manager) prompt += this.manager.context(state.folder, state.request, state.goal, state.roadmap ? Boolean(state.roadmap.professional) : undefined);
@@ -576,6 +631,14 @@ class Research {
   async _change(state, signal) {
     const r = state.rounds[state.rounds.length - 1];
     const ws = await this._workspace(state);
+    const base = state.cycleResume;
+    if (base && !base.prepared && (base.commit || base.imported)) {
+      const commit = base.commit || ws.base()?.commit;
+      if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commit)) throw new ResearchError('找不到最好一轮记录的配置版本');
+      // Restore tracked files from the recorded version inside the private work copy. Overlay leaves newer files intact.
+      await ws.git(['restore', '--worktree', '--overlay', '--source=' + commit, '--', ':/']);
+      base.prepared = true;
+    }
     const step = templates.step(this.template, 'change');
     const problems = r.problems.length ? '上一次发现了下面的问题，请先改好：\n' + r.problems.map(p => '- ' + p).join('\n') : '';
     const prompt = this._prompt('change', this._vars(state, r, { problems }), r.n === 0 ? step.say_baseline : null);
@@ -636,13 +699,15 @@ class Research {
         const currentQuote = () => rentalQuote(state, this.machineStore.get(state.machine), this.budget);
         if (machine.paid && (!r.approvedRun || currentQuote()?.version !== r.approvedRun)) { r.approvedRun = null; return; }
         let train=state.roadmap.train;
-        if(state.resume && train.includes('{checkpoint}')) {
-          const remote=state.resume.remote?.machine===machine.id?state.resume.remote:{};
-          const checkpoint=await this.machines.reference(machine,state.folder,remote.checkpoint||state.resume.checkpoint,signal);
-          train=train.replaceAll('{checkpoint}',()=>checkpoint);
-          if(train.includes('{config}')) {
-            const config=await this.machines.reference(machine,state.folder,remote.config||state.resume.config,signal);
-            train=train.replaceAll('{config}',()=>config);
+        const base = state.cycleResume || state.resume;
+        if (base) {
+          if (base.machine && base.machine !== machine.id) throw new ResearchError('最好一轮的文件在另一台训练机，请确认原训练机');
+          const remote = base.remote?.machine === machine.id ? base.remote : {};
+          const folder = state.cycleResume && !base.imported ? machine.folder || ws.files : state.folder;
+          for (const field of ['checkpoint', 'config']) {
+            if (!train.includes('{' + field + '}')) continue;
+            const ref = await this.machines.reference(machine, folder, remote[field] || base[field], signal);
+            train = train.replaceAll('{' + field + '}', () => ref);
           }
         }
         await this.machines.send(machine, files, { workCopy: ws.files, signal });
@@ -724,6 +789,9 @@ class Research {
       }
       const data = await this.machines.metrics(machine, { workCopy: ws.files, signal });
       r.data = { metrics: data.metrics, curves: data.curves };
+      // An expert rerun can replace this attempt's metrics. Its artifact references must travel with those measurements.
+      r.checkpoint = data.checkpoint;
+      r.config = data.config;
       if (state.protocol) {
         const attempt=r.run.job.token;
         const batch=(data.trials || []).map(raw=>({...protocol.measure(state.protocol,raw,state.roadmap.thresholds),attempt}));
@@ -771,6 +839,13 @@ class Research {
         reward:[...keys,...Object.keys(r.data?.curves||{})].some(k=>/reward|奖励|return/i.test(k)),metrics:keys.length
       },parsed.expertChecks,state.goal);
       r.expertAdvice=gate.advice; r.expertProblems=gate.problems;
+      const attempt = r.run?.job?.token;
+      if (attempt && r.run.ok && r.verdict?.every(t => Number.isFinite(t.value))) {
+        const history = r.mustAssessments ??= [];
+        const record = { attempt, items: gate.mustItems || gate.problems || [] };
+        const i = history.findIndex(a => a.attempt === attempt);
+        if (i < 0) history.push(record); else history[i] = record;
+      }
       if(gate.problems.length) {
         v.verdict='changes'; v.problems=[...gate.problems,...v.problems];
         const exhausted=r.critiques >= (this.loop.critique_returns || 2);
@@ -780,6 +855,7 @@ class Research {
           r.passed=false; r.verdict=null; r.step='change';
           this._log(state,{who:'app',step:'critique',text:'专家要求补做评估：'+gate.problems.join('；')});
         }
+        if (gate.needsRun && this.manager?.judgePivot && direction.signal(state)?.rule === 'same-must' && await this._considerPivot(state, signal)) return;
         if (exhausted) throw new ResearchError('专家连续三次未放行：'+gate.problems.join('；'));
         if (gate.needsRun) return;
       }
@@ -794,13 +870,220 @@ class Research {
     r.flaws = v.problems;
     r.step = 'decided';
     r.endedAt = this.now();
+    await this._considerPivot(state, signal);
+    state.cycles = direction.cycles(state);
     await this.notes(state.request, r, state).catch(() => {});
+  }
+
+  async _considerPivot(state, signal) {
+    if (!this.manager?.judgePivot) return false;
+    const hit = direction.signal(state);
+    if (!hit) { delete state.pivotLatch; return false; }
+    const latch = JSON.stringify([state.cycleStarts?.at(-1)?.n || 1, hit.rule, hit.key]);
+    if (state.pivotLatch === latch) return false;
+    state.pivotLatch = latch;
+    const pivot = state.pivot = { id: crypto.randomUUID(), rule: hit.rule, words: hit.words, status: 'judging', verdict: null, review: null };
+    delete state.pivotChoices;
+    delete state.pivotAmendments;
+    this.save(state);
+    this.judging ??= new Set();
+    this.judging.add(state.request);
+    try {
+      const result = await this.manager.judgePivot(state, { ...pivot }, signal);
+      if (!result?.verdict || !['tune', 'survey', 'floor', 'stop'].includes(result.verdict.kind) ||
+          !result.verdict.reason || !result.verdict.question || !result.review ||
+          !result.review.planner || !result.review.critic || result.review.critic === result.review.planner)
+        throw new ResearchError('未取得独立会审意见');
+      pivot.verdict = result.verdict;
+      pivot.review = result.review;
+      state.pivotChoices = result.choices || {};
+      if (result.amendments) state.pivotAmendments = result.amendments;
+    } catch (error) {
+      pivot.words += error?.code === 'PIVOT_CONFLICT' ? '。' + error.message + '，你可以先按原方案继续'
+        : '。这次未取得完整会审意见，你可以先按原方案继续';
+    } finally { this.judging.delete(state.request); }
+    pivot.status = 'asked';
+    return true;
+  }
+
+  _alreadyChosen() { return Object.assign(new ResearchError('已经选过了'), { status: 409 }); }
+
+  _saveDecision(state, words, who = 'user') {
+    const round = state.rounds.at(-1);
+    this._log(state, { who, text: words });
+    this.save(state);
+    if (round) Promise.resolve(this.notes(state.request, round, state)).catch(() => {});
+  }
+
+  _continue(request) {
+    // A caller can answer as soon as the waiting state is published, while the old drive is unwinding.
+    const active = this.actives.get(request);
+    if (active) active.done.then(() => this.start(request));
+    else this.start(request);
+  }
+
+  async resolvePivotReview(request, item, side) {
+    const state = this.get(request);
+    const p = state?.pivot;
+    const opinion = p?.review?.items.find(i => i.id === item);
+    if (!opinion && state?.rounds.some(r => r.pivots?.some(pivot => pivot.review?.items.some(i => i.id === item && i.choice)))) throw this._alreadyChosen();
+    if (!opinion || !['planner', 'critic'].includes(side)) throw new ResearchError('没有这条会审选择');
+    if (p.status !== 'asked' || opinion.choice) throw this._alreadyChosen();
+    if (!direction.unresolved(p.review).includes(opinion)) throw new ResearchError('这条意见不用选择');
+    if (side === 'critic') {
+      const amendment = state.pivotAmendments?.[item];
+      const alternative = amendment ? this.manager.applyPivotAmendment(state, amendment) : state.pivotChoices?.[item];
+      if (!alternative) throw new ResearchError('缺少点评席的可执行方案');
+      p.verdict = alternative;
+    }
+    opinion.choice = side;
+    this._saveDecision(state, '会审分歧已选' + (side === 'critic' ? '点评席' : '规划') + '的方案');
+    return { ok: true };
+  }
+
+  async decidePivot(request, id, approve) {
+    const state = this.get(request);
+    const p = state?.pivot;
+    if (typeof approve !== 'boolean' || !p) throw new ResearchError('请检查要处理的研究建议');
+    if (p.id !== id || p.status !== 'asked') throw this._alreadyChosen();
+    if (direction.unresolved(p.review).length) throw new ResearchError('请先选定有分歧的会审意见');
+    if (approve && !p.verdict) throw new ResearchError('没有完整的会审建议，可以先按原方案继续');
+    const r = state.rounds.at(-1);
+    p.status = approve ? 'accepted' : 'declined';
+    r.pivotDecision = approve ? '用户同意规划建议' : '用户选择继续';
+    (r.pivots ??= []).push({ ...p });
+    state.ask = null;
+    if (approve && ['floor', 'survey'].includes(p.verdict.kind)) {
+      state.pivotTransfer = { id };
+      this._saveDecision(state, r.pivotDecision);
+      await this.recoverPivot(request);
+    } else {
+      if (approve && p.verdict.kind === 'stop') state.pivotStop = true;
+      if (approve && p.verdict.kind === 'tune') {
+        r.next = { title: '按会审建议调参', what: p.verdict.question };
+        if (r.step !== 'decided') r.problems = [...(r.problems || []), p.verdict.question];
+        state.sinceUser = 0;
+      }
+      state.resumeAfterDecision = true;
+      this._saveDecision(state, r.pivotDecision);
+      this._continue(request);
+    }
+    return { ok: true };
+  }
+
+  // The receipt can arrive after a crash, or after a quick handoff. The lower-floor request uses the pivot id as its stable key.
+  recoverPivot(request) {
+    this.deliveries ??= new Map();
+    if (this.deliveries.has(request)) return this.deliveries.get(request);
+    const done = this._deliverPivot(request).finally(() => this.deliveries.delete(request));
+    this.deliveries.set(request, done);
+    return done;
+  }
+
+  async _deliverPivot(request) {
+    for (;;) {
+      const state = this.get(request);
+      const t = state?.pivotTransfer;
+      if (!t || t.floor || (t.attempts || 0) >= 2) return;
+      if (t.retryAt > this.now()) {
+        await pause(Math.min(1000, t.retryAt - this.now()));
+        if (this.get(request)?.pivotTransfer?.id !== t.id) return;
+      }
+      try {
+        const receipt = await this.manager.reopenPivot(state, state.pivot);
+        const fresh = this.get(request);
+        if (fresh?.pivotTransfer?.id !== t.id) return;
+        if (!receipt?.floor) throw new ResearchError('未收到补单回执');
+        fresh.pivotTransfer = { id: t.id, floor: receipt.floor, request: receipt.request || null };
+        fresh.ask = { kind: 'transfer', words: this._askWords(fresh, 'transfer') };
+        fresh.status = 'waiting';
+        this.save(fresh);
+        return;
+      } catch {
+        const fresh = this.get(request);
+        if (fresh?.pivotTransfer?.id !== t.id) return;
+        const transfer = fresh.pivotTransfer;
+        transfer.attempts = (transfer.attempts || 0) + 1;
+        transfer.retryAt = this.now() + Math.min(1000, this.pollMs);
+        transfer.error = '已记住你的选择，补单还没有送达，请重试投递';
+        fresh.ask = { kind: 'stuck', words: transfer.error };
+        fresh.status = 'waiting';
+        this.save(fresh);
+        if (transfer.attempts >= 2) this.onEvent('research:ask', { request, ask: fresh.ask });
+      }
+    }
+  }
+
+  cancelTransfer(request, id) {
+    const state = this.get(request);
+    if (state?.pivotTransfer?.id !== id) return false;
+    delete state.pivotTransfer;
+    state.ask = null;
+    state.pivot.status = 'declined';
+    const r = state.rounds.at(-1);
+    r.pivotDecision = '用户选择继续';
+    const entry = r.pivots?.find(p => p.id === id);
+    if (entry) entry.status = 'declined';
+    state.resumeAfterDecision = true;
+    this._saveDecision(state, r.pivotDecision);
+    this._continue(request);
+    return true;
+  }
+
+  resumePivot(request, id, conclusion) {
+    const state = this.get(request);
+    if (state?.pivotTransfer?.id !== id) return false;
+    const handoff = text(conclusion, 4000, '楼层交接结论');
+    if (!handoff) throw new ResearchError('请等补单交回新结论');
+    const p = state.pivot;
+    const n = (state.cycleStarts?.at(-1)?.n || 1) + 1;
+    const top = direction.winner(state.rounds, state.roadmap.thresholds, state.protocol);
+    const source = state.rounds.find(r => r.n === top?.round);
+    const title = '第 ' + n + ' 个大循环' + (source ? '，接着第 ' + source.n + ' 轮的最好结果' : '，继续验证');
+    const plan = { title, what: '本次补单结论：' + handoff };
+    (state.cycleStarts ??= []).push({ n, pivot: id, reason: p.verdict.reason, verdict: p.verdict, review: p.review });
+    state.roadmap.notes = [state.roadmap.notes, title + '。' + plan.what].filter(Boolean).join('\n');
+    const r = state.rounds.at(-1);
+    if (r.step !== 'decided') {
+      // Expert-required retries retain their measurements and findings, and never count as a passing experiment.
+      r.step = 'decided'; r.passed = false;
+    }
+    r.next = plan;
+    delete state.pivotTransfer;
+    delete state.pivotLatch;
+    delete state.cycleResume;
+    if (source) {
+      state.cycleResume = { n: source.n, commit: source.change?.commit || null, imported: Boolean(source.imported),
+        checkpoint: source.checkpoint || null, config: source.config || null, machine: source.run?.config?.id || null };
+      if (source.imported && state.resume?.n === source.n) state.cycleResume.remote = state.resume.remote;
+      if (!source.imported && source.checkpoint && state.rounds.some(r => r.n > source.n &&
+          r.checkpoint === source.checkpoint && r.run?.config?.id === source.run?.config?.id)) {
+        state.cycleResume.reusedCheckpoint = true;
+        state.cycleCommandNeeded = true;
+      }
+      for (const field of ['checkpoint', 'config']) {
+        const reference = state.cycleResume.remote?.[field] || state.cycleResume[field];
+        if (Boolean(reference) !== state.roadmap.train.includes('{' + field + '}')) state.cycleCommandNeeded = true;
+      }
+      if (!state.cycleResume.checkpoint && !state.cycleResume.remote?.checkpoint) state.roadmap.notes += '。该轮没有登记权重文件。';
+    }
+    state.ask = null;
+    state.sinceUser = 0;
+    state.resumeAfterDecision = true;
+    this._saveDecision(state, title + '。' + plan.what, 'app');
+    this._continue(request);
+    return true;
   }
 
   async _finish(state, why) {
     const accepted = state.rounds.filter(r => r.step==='decided' && r.verdict && !r.expertProblems?.length);
     if (this.manager?.inspect && !accepted.some(r=>!r.imported)) {
       throw new ResearchError('还没有经过专家验收的一轮结果。可以暂停训练，或完成本轮复核后交付。');
+    }
+    if (state.pivotTransfer || ['asked', 'judging'].includes(state.pivot?.status)) {
+      state.pivot.status = 'declined';
+      delete state.pivotTransfer;
+      this._log(state, { who: 'user', text: '结束研究，已收起研究方向待办' });
     }
     state.status = 'done';
     state.publicationPending = true;

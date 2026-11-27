@@ -7,6 +7,7 @@
 //   xvfb-run -a node test/floors-e2e.js
 
 const assert = require('node:assert/strict');
+const { panelFixture } = require('./panel-fixture');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -43,6 +44,7 @@ const technicalReview = valid => ({
 function fakeCli(bin, name, log) {
   const body = name === 'claude' ? `
 case " $* " in *" -p "*) input=$(cat); echo "claude $*" >> '${log}'
+  ${panelFixture(true)}
   case " $* " in
     *" acceptEdits "*)
       case "$input" in *"已确认的专业约束"*)
@@ -74,6 +76,7 @@ case " $* " in *" -p "*) input=$(cat); echo "claude $*" >> '${log}'
   esac
   exit 0 ;; esac` : `
 if [ "$1" = "exec" ]; then input=$(cat); echo "codex $*" >> '${log}'
+  ${panelFixture(true)}
   case "$input" in
     *"已确认的专业约束"*) if grep -q 'id: 1' modules/items/items.js; then ${say(M.review,technicalReview(true))}; else ${say(M.review,technicalReview(false))}; fi ;;
     *DOCUMENT_JSON*) case "$input" in
@@ -153,6 +156,17 @@ async function main() {
       headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) }, body: JSON.stringify(body) });
     const { token } = await (await post('pair', { code: pairing.hash.slice('#pair='.length), name: '测试手机' })).json();
     assert.ok(token);
+    await page.evaluate(() => {
+      window.districtUpdates = [];
+      window.superAgent.onDistrictName(name => window.districtUpdates.push(name));
+    });
+    const renamed = await post('district-name', { name: '  实验小区  ' }, token);
+    assert.deepEqual(await renamed.json(), { name: '实验小区' });
+    await page.waitForFunction(() => window.districtUpdates.includes('实验小区'));
+    assert.equal(await page.evaluate(() => window.superAgent.districtName()), '实验小区');
+    assert.equal((await page.evaluate(() => window.superAgent.listProjects(true))).district.name, '实验小区');
+    assert.equal(await page.evaluate(() => window.superAgent.setDistrictName('')), '我的小区');
+    assert.equal((await (await post('projects', { district: true }, token)).json()).district.name, '我的小区');
     async function sameEntries() {
       const desktop=await page.evaluate(()=>window.superAgent.listProjects(true));
       const response=await post('projects',{district:true},token);
@@ -250,6 +264,14 @@ async function main() {
     assert.equal((await post('research', { ...target, project: offline.id }, token)).status, 404);
     const card = await (await post('research', target, token)).json();
     assert.equal(card.kind, 'choose');
+    const desktopExperiment = await page.evaluate(id => window.superAgent.researchView(id), target.request);
+    assert.deepEqual(card.cycles, desktopExperiment.cycles);
+    assert.deepEqual(card.cycles.find(c => c.n === 1).rounds, [0, 1]);
+    const office = (await page.evaluate(() => window.superAgent.listFloors())).floors.find(f => f.id === lab.id);
+    const phoneOffice = (await (await post('requests', { project: building.id, floor: lab.id }, token)).json()).floor;
+    assert.deepEqual(office.rooms[0].team, phoneOffice.rooms[0].team);
+    assert.ok(office.rooms[0].team?.length);
+    assert.equal(office.rooms[0].state, phoneOffice.rooms[0].state);
     assert.equal((await post('research-choice', { ...target, version: card.version, option: card.recommended }, token)).status, 200);
     assert.equal((await post('research-choice', { ...target, version: card.version, option: card.recommended }, token)).status, 409);
     await page.locator('.rs-status', { hasText: '这一层做完了' }).waitFor({ timeout: 60000 });
@@ -373,6 +395,23 @@ async function main() {
       const request = await page.evaluate(async text => (await window.superAgent.listRequests()).find(r => r.text === text).id, goal);
       await page.getByRole('button',{name:'打开专业模式',exact:true}).filter({visible:true}).click();
       await page.evaluate(id => window.superAgent.runPlanner(id,'draft',''),request);
+      const district = (await page.evaluate(() => window.superAgent.listProjects(true))).district;
+      const split = district.items.find(i => i.kind === 'review-split' && i.request === request);
+      assert.ok(split?.mobile && split.planner && split.critic);
+      const choice = { project: split.project, request, item: split.item, side: 'critic' };
+      const mobileOutline = await (await post('outline', choice, token)).json();
+      assert.equal(mobileOutline.review.items.find(i => i.id === split.item).choice, null);
+      const wrongBuilding = { ...choice, project: building.id };
+      assert.notEqual(wrongBuilding.project, choice.project);
+      assert.equal((await post('review-choice', wrongBuilding, token)).status, 404);
+      await assert.rejects(page.evaluate(value => window.superAgent.reviewChoice(value), wrongBuilding));
+      assert.equal((await post('review-choice', choice, token)).status, 200);
+      await assert.rejects(page.evaluate(value => window.superAgent.reviewChoice(value), choice), /已经选过了/);
+      assert.equal((await post('review-choice', choice, token)).status, 409);
+      const chosenOutline = (await page.evaluate(id => window.superAgent.outlineState(id), request)).latest.outline;
+      assert.equal(chosenOutline.goal, '用统一协议保存条目');
+      assert.equal(chosenOutline.review.items.find(i => i.id === split.item).choice, 'critic');
+      assert.ok(!(await (await post('projects', { district: true }, token)).json()).district.items.some(i => i.id === split.id));
       const professionalItem = page.locator('.message').filter({hasText:goal});
       await professionalItem.getByRole('button').first().click();
       const card = page.getByRole('region',{name:'专业约束'});
@@ -414,6 +453,7 @@ async function main() {
     const req=await page.evaluate(async goal=>(await window.superAgent.listRequests()).find(r=>r.text===goal),nextGoal);
     const live=await waitState(id=>window.superAgent.researchView(id),req.id,v=>v.ask?.kind==='roadmap');
     assert.deepEqual(live.rounds.map(r=>r.data.metrics.distance),[0.8,0.55]);
+    assert.deepEqual(live.cycles.find(c => c.n === 0).rounds, [0, 1]);
     assert.equal(live.resume.n,1);
     await page.locator('.message button').first().click();
     await page.locator('.rs-ask .tag',{hasText:'实验路线图'}).waitFor();

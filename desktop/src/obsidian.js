@@ -251,6 +251,7 @@ function writeSafe(projectDir, target, text) {
 function roundText(round, state) {
   const lines = [`# 第 ${round.n} 轮：${round.title}`, '', `所属：[[路线图]]　·　${round.endedAt ? day(round.endedAt / 1000) : ''}`, '',
     '## 这一轮试什么', '', quote(round.plan.what), ''];
+  if (round.pivotDecision) lines.push('研究方向：' + round.pivotDecision, '');
   if (round.change) lines.push('## 改了什么', '', quote(round.change.summary), '');
   if (round.verdict) {
     lines.push('## 数据（软件按门槛判的）', '', '| 指标 | 这一轮 | 门槛 | 过没过 |', '| --- | --- | --- | --- |');
@@ -295,6 +296,27 @@ function roadmapText(state) {
       for (const w of p.windows) lines.push('- '+(w.kind==='stop'?'停车':'跟踪')+' '+w.from+'～'+w.to+(w.kind==='track'?' · 目标 '+w.target+' m/s':''));
     }
     lines.push('');
+  }
+  if (state.cycles?.length) {
+    lines.push('## 研究循环', '');
+    for (const cycle of state.cycles) {
+      lines.push('### 第 ' + cycle.n + ' 个大循环' + (cycle.n === 0 ? '（接手前）' : ''), '',
+        cycle.rounds.length ? '轮次：' + cycle.rounds.join('、') : '等下一轮开始');
+      if (cycle.best) {
+        const results = rm.thresholds.filter(t => Number.isFinite(cycle.best.metrics[t.key])).map(t =>
+          t.label + ' ' + num(cycle.best.metrics[t.key]) + (t.unit || '') + '（离门槛 ' + num(cycle.best.gap[t.key]) + (t.unit || '') + '）');
+        lines.push('最好：第 ' + cycle.best.round + ' 轮，' + results.join('，'));
+      }
+      if (cycle.reason) lines.push('为什么回头：' + cycle.reason);
+      if (cycle.verdict) lines.push('补单：' + cycle.verdict.question);
+      if (cycle.review) {
+        for (const item of cycle.review.items) lines.push('- ' + item.point + '：' + cycle.review.critic + ' ' + item.reason +
+          '。' + cycle.review.planner + (item.reply === 'adopt' ? ' 采纳：' : ' 未采纳：') + item.replyReason +
+          (item.choice ? '。用户选择了' + (item.choice === 'critic' ? '点评席' : '规划') + '的方案' : ''));
+      }
+      lines.push('');
+    }
+    if (rm.notes) lines.push(quote(rm.notes), '');
   }
   if (rm.train) lines.push('## 命令（你确认过的）', '', '```', rm.train, rm.eval || '', '```', '');
   const done = (state.rounds || []).filter(r => r.verdict);
