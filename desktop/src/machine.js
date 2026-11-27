@@ -1,4 +1,5 @@
 'use strict';
+const { writeStateJson } = require('./state-json');
 // 训练机 (docs/desktop-floors-research.md "训练机"): where a research floor's training runs. Two kinds:
 //   local  this computer: the commands run in a folder here (empty folder = the floor's own work copy);
 //   ssh    another computer reached with `ssh -o BatchMode=yes` (a Tailscale machine name works too), with the user's own SSH key:
@@ -164,8 +165,7 @@ class MachineStore {
   }
   save() {
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
-    fs.writeFileSync(this.file + '.tmp', JSON.stringify({ machines: this.items, runtime:this.runtime, devices:this.devices }, null, 1), { mode: 0o600 });
-    fs.renameSync(this.file + '.tmp', this.file);
+    writeStateJson(this.file, { machines: this.items, runtime:this.runtime, devices:this.devices }, 1);
   }
   list() { return this.items.map(m => this.get(m.id)); }
   get(id) { const m = this.items.find(x => x.id === id); return m ? this.ledger.view({...m,...this.devices[id],...(m.platform==='autodl'?{tokenSaved:this.savedToken?.(id)===true}:{})}) : null; }

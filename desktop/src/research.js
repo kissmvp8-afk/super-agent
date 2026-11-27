@@ -1,4 +1,5 @@
 'use strict';
+const { writeStateJson } = require('./state-json');
 // A research floor (docs/desktop-floors-research.md "研究层"): one experiment roadmap (a goal, a few numeric thresholds, a training
 // machine) and the rounds of experiments under it. The steps come from templates/research.json; this file is the engine that walks
 // them. nextAction(state) is a pure function: from a floor's state it says what happens next; Research.advance() does it, saves,
@@ -288,8 +289,7 @@ class Research {
     state.updatedAt = this.now();
     fs.mkdirSync(this.dir, { recursive: true });
     const file = this.file(state.request);
-    fs.writeFileSync(file + '.tmp', JSON.stringify(state, null, 1), { mode: 0o600 });
-    fs.renameSync(file + '.tmp', file);
+    writeStateJson(file, state, 1);
     this.onEvent('research:changed', { request: state.request });
   }
 

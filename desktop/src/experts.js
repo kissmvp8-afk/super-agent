@@ -1,4 +1,5 @@
 'use strict';
+const { writeStateJson } = require('./state-json');
 const tastes = require('./expert-tastes');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -133,8 +134,7 @@ class Experts {
   }
   save() {
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
-    fs.writeFileSync(this.file + '.tmp', JSON.stringify(this.data), { mode: 0o600 });
-    fs.renameSync(this.file + '.tmp', this.file);
+    writeStateJson(this.file, this.data);
   }
   vault() {
     return this.data.vault || this.defaultVault() || null;

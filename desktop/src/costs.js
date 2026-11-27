@@ -1,4 +1,5 @@
 'use strict';
+const { writeStateJson } = require('./state-json');
 // 派活和成本: the least money for the best result, without asking the user anything (docs/desktop-costs.md).
 //
 //   * the money goes into judgement: chores (config, formatting, scripts, simple pages) are written by cheap models; planning, the
@@ -123,8 +124,7 @@ class Scorecard {
     if (this.samples.length > MAX_SAMPLES) this.samples = this.samples.slice(-MAX_SAMPLES);
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
-      fs.writeFileSync(this.file + '.new', JSON.stringify(this.samples), { mode: 0o600 });
-      fs.renameSync(this.file + '.new', this.file);
+      writeStateJson(this.file, this.samples);
     } catch { /* the scorecard is a help; it never stops the work */ }
   }
 

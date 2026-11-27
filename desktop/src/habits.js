@@ -1,4 +1,5 @@
 'use strict';
+const { writeStateJson } = require('./state-json');
 // The team's rules, grown from what the user keeps asking for (docs/desktop-roles.md, "角色自己长出来"). The app notes what the user
 // says when sending a module back (不通过 and the reason), the extra words when asking for a revised outline and the suggestions they
 // adopt. When something like the same wish comes up a second time (in another request, or later), the page asks once: "记进团队规矩？"
@@ -102,8 +103,7 @@ class HabitStore {
 
   _write() {
     fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
-    fs.writeFileSync(this.file + '.new', JSON.stringify({ notes: this.notes, rules: this.rules, dismissed: this.dismissed }, null, 2), { mode: 0o600 });
-    fs.renameSync(this.file + '.new', this.file);
+    writeStateJson(this.file, { notes: this.notes, rules: this.rules, dismissed: this.dismissed }, 2);
   }
 }
 

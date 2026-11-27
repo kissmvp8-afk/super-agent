@@ -1,4 +1,5 @@
 'use strict';
+const { writeStateJson } = require('./state-json');
 const fs = require('node:fs');
 const path = require('node:path');
 const paperWork = require('./paper-work');
@@ -40,8 +41,7 @@ class Documents {
   save(s) {
     s.updatedAt = Date.now();
     fs.mkdirSync(this.dir, { recursive: true });
-    fs.writeFileSync(this.file(s.request) + '.tmp', JSON.stringify(s), { mode: 0o600 });
-    fs.renameSync(this.file(s.request) + '.tmp', this.file(s.request));
+    writeStateJson(this.file(s.request), s);
     this.changed(s);
   }
   create(folder, request, template, goal, options) {

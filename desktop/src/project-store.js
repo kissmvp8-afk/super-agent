@@ -1,4 +1,5 @@
 'use strict';
+const { writeStateJson } = require('./state-json');
 // Ongoing Project Store (Claude Code Projects inspired):
 // Keeps per-project standing context, bounded project memory (MEMORY.md <= 200 lines / 25 KB + on-demand topic files),
 // conversational orchestration pacing rules, decoupled coordinator model preference, and a rolling coordinator conversation
@@ -484,8 +485,7 @@ class ProjectStore {
   save(required = false) {
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
-      fs.writeFileSync(this.file + '.new', JSON.stringify(this.projects, null, 2), { mode: 0o600 });
-      fs.renameSync(this.file + '.new', this.file);
+      writeStateJson(this.file, this.projects, 2);
     } catch { if (required) throw new ProjectStoreError('这次选择还没能保存，请稍后再试'); }
   }
 }

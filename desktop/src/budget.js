@@ -1,4 +1,5 @@
 'use strict';
+const { writeStateJson } = require('./state-json');
 
 // Local calendar months, in yuan. Completed AI runs are already in usage.json. Reservations keep
 // simultaneous approvals and a rental still running across a restart visible to the next quote.
@@ -31,8 +32,7 @@ class MonthlyBudget {
 
   save(next) {
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
-    fs.writeFileSync(this.file + '.tmp', JSON.stringify(next), { mode: 0o600 });
-    fs.renameSync(this.file + '.tmp', this.file);
+    writeStateJson(this.file, next);
     this.data = next;
   }
 

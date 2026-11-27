@@ -1,4 +1,5 @@
 'use strict';
+const { writeStateJson } = require('./state-json');
 const fs = require('node:fs');
 const path = require('node:path');
 const inventory = require('./project-inventory');
@@ -145,8 +146,7 @@ class Takeover {
     const confirmed = { ...s, layers: selected, best, revision: rev, confirmed: true };
     fs.mkdirSync(this.dir, { recursive: true });
     const file = this.file(folder);
-    fs.writeFileSync(file + '.tmp', JSON.stringify(confirmed), { mode: 0o600 });
-    fs.renameSync(file + '.tmp', file);
+    writeStateJson(file, confirmed);
     return confirmed;
   }
   sync(folder, vault, s) {

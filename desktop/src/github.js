@@ -1,4 +1,5 @@
 'use strict';
+const { writeStateJson } = require('./state-json');
 // 项目放在 GitHub 上 (docs/desktop-github.md): a project can live in a GitHub repository of the user. The app asks once when a project is
 // made ("在 GitHub 上建个私有仓库放代码？"); from then on it is automatic: each request is done in the app's own work copy as before, and
 // when it is done the app puts the change on a new branch of the repository and opens a pull request (合并请求). The user looks at it
@@ -128,8 +129,7 @@ class GitHub {
   _save() {
     if (!this.storeFile) return;
     fs.mkdirSync(path.dirname(this.storeFile), { recursive: true, mode: 0o700 });
-    fs.writeFileSync(this.storeFile + '.new', JSON.stringify(this.data, null, 2), { mode: 0o600 });
-    fs.renameSync(this.storeFile + '.new', this.storeFile);
+    writeStateJson(this.storeFile, this.data, 2);
   }
 
   // ---- GitHub's own program --------------------------------------------------------------------------------------------------

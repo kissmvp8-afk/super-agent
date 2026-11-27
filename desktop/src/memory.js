@@ -1,4 +1,5 @@
 'use strict';
+const { writeStateJson } = require('./state-json');
 // 项目记忆 (2026-11-25): what the user likes, remembered across projects so the next one starts with it: colours, look, the platform it
 // runs on, the technology their projects use. It is learned without asking (it is only a default: whatever a request says wins), shown
 // on the page as small chips, and each one is forgotten with one click. Kept on this computer in <userData>/memory.json.
@@ -205,8 +206,7 @@ class Memory {
   save() {
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
-      fs.writeFileSync(this.file + '.new', JSON.stringify({ items: this.items, gotchas: this.gotchas }), { mode: 0o600 });
-      fs.renameSync(this.file + '.new', this.file);
+      writeStateJson(this.file, { items: this.items, gotchas: this.gotchas });
     } catch { /* remembering is a convenience; it never stops the work */ }
   }
 }

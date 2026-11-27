@@ -1,4 +1,5 @@
 'use strict';
+const { writeStateJson } = require('./state-json');
 const fs = require('node:fs');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
@@ -107,8 +108,7 @@ class Cells {
     for (const [id, r] of this.rows) if (r.at < this.now() - DAYS) this.rows.delete(id);
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      fs.writeFileSync(this.file + '.new', JSON.stringify([...this.rows.values()]), { mode: 0o600 });
-      fs.renameSync(this.file + '.new', this.file);
+      writeStateJson(this.file, [...this.rows.values()]);
     } catch {
       this.available = false;
     }

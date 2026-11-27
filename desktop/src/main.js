@@ -1,4 +1,5 @@
 'use strict';
+const { writeStateJson } = require('./state-json');
 // Super Agent desktop app, main process (docs/desktop.md). The window is a sandboxed page with no Node access; it can only call the
 // handful of actions below, each checked here. Nothing in this app claims a server task, writes a control document or sends a message
 // to any service. Work on a project starts only after the person at the computer confirms a native dialog (the page cannot click
@@ -226,7 +227,7 @@ function noteQuotaStart(request) {
     .then(() => {
       const keep = Object.entries(quotaStarts.data).sort((a, b) => b[1].at - a[1].at).slice(0, 200);
       quotaStarts.data = Object.fromEntries(keep);
-      try { fs.writeFileSync(quotaStarts.file, JSON.stringify(quotaStarts.data), { mode: 0o600 }); } catch { /* a convenience */ }
+      try { writeStateJson(quotaStarts.file, quotaStarts.data); } catch { /* a convenience */ }
     });
 }
 

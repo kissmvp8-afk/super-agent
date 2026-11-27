@@ -1,4 +1,5 @@
 'use strict';
+const { writeStateJson } = require('./state-json');
 // The user's own roles (docs/desktop-roles.md): a name, a short description (what the planning AI reads to pick a role for a module),
 // which steps it is for (做规划 / 写代码 / 检查代码), the user's own requirements for those steps, and optionally which AI and model
 // does a step with this role. Kept on this computer in <userData>/custom-roles.json. A role only adds requirements to the app's fixed
@@ -250,8 +251,7 @@ class RoleStore {
 
   _write() {
     fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
-    fs.writeFileSync(this.file + '.new', JSON.stringify(this.roles, null, 2), { mode: 0o600 });
-    fs.renameSync(this.file + '.new', this.file);
+    writeStateJson(this.file, this.roles, 2);
   }
 }
 
