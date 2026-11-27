@@ -815,6 +815,7 @@ class Research extends FloorRuns {
         const changed = await ws.changesBetween(from, r.change.commit);
         const files = [];
         for (const f of changed.files.filter(x => x.status !== 'D' && x.path !== METRICS_FILE && !assetPath(x.path))) files.push({ path: f.path, data: await ws.blob(r.change.commit, f.path) });
+        signal.throwIfAborted();
         const currentQuote = () => rentalQuote(state, this.machineStore.get(state.machine), this.budget);
         if (machine.paid && (!r.approvedRun || currentQuote()?.version !== r.approvedRun)) { r.approvedRun = null; return; }
         const token = (String(state.request).toLowerCase().replace(/[^a-z0-9]/g, '').slice(-16) || 'floor') + '-' + r.n + '-' + crypto.randomBytes(3).toString('hex');

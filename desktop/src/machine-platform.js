@@ -56,22 +56,36 @@ class MachinePlatform {
     this.locks.set(id, next);
     return next;
   }
+  _recordPower(d, on) {
+    d.power = on ? 'on' : 'off';
+    d.intent = on;
+    if (on) d.startedAt ??= this.now();
+    else {
+      delete d.startedAt;
+      delete d.hoursNotified;
+    }
+    this.store.save();
+  }
   start(machine, signal) {
     return this.serial(machine.id, async () => {
+      signal?.throwIfAborted();
       const d = this.store.ledger.data(machine);
       // Reaching here requires the caller to have consumed a current, single-round rental approval.
       try {
-        d.intent = true;
-        this.store.save();
-        if ((await this.api(machine, 'status')) !== 'running') {
-          await this.api(machine, 'power_on');
+        const status = await this.api(machine, 'status');
+        signal?.throwIfAborted();
+        if (status !== 'running') {
+          // A restart must still be able to reconcile the machine if the caller leaves during power_on.
+          d.intent = true;
           d.power = 'starting';
           this.store.save();
-        }
+          await this.api(machine, 'power_on');
+        } else this._recordPower(d, true);
         for (let i = 0; i < 40; i++) {
           signal?.throwIfAborted();
           if ((await this.api(machine, 'status')) === 'running') {
             const snap = await this.api(machine, 'snapshot');
+            signal?.throwIfAborted();
             if (
               typeof snap?.proxy_host === 'string' &&
               /^(?:[a-z0-9-]+\.)+(?:autodl\.com|seetacloud\.com)$/i.test(snap.proxy_host) &&
@@ -85,9 +99,8 @@ class MachinePlatform {
               Object.assign(machine, endpoint);
             }
             if ((await this.machines.check(machine, {})).ok) {
-              d.power = 'on';
-              d.startedAt ??= this.now();
-              this.store.save();
+              signal?.throwIfAborted();
+              this._recordPower(d, true);
               return machine;
             }
           }
@@ -97,10 +110,12 @@ class MachinePlatform {
       } catch (e) {
         if (signal?.aborted || this.offline()) throw e;
         if ((await this.machines.check(machine, {})).ok) {
-          d.power = 'on';
-          this.store.save();
+          signal?.throwIfAborted();
+          this._recordPower(d, true);
           return machine;
         }
+        signal?.throwIfAborted();
+        d.intent = true;
         d.power = 'unknown';
         this.store.save();
         this.notify(null, '请检查 AutoDL 训练机', machine.name + ' 的 SSH 尚未连上，请在控制台核对计费状态。');
@@ -121,11 +136,7 @@ class MachinePlatform {
       this.store.save();
       try {
         await this.api(machine, 'power_off');
-        d.power = 'off';
-        d.intent = false;
-        delete d.startedAt;
-        delete d.hoursNotified;
-        this.store.save();
+        this._recordPower(d, false);
       } catch (e) {
         d.power = 'unknown';
         this.store.save();
@@ -136,15 +147,13 @@ class MachinePlatform {
   async tick() {
     for (const m of this.store.list().filter((m) => m.platform === 'autodl')) {
       const d = this.store.ledger.data(m);
-      if (d.intent && d.power === 'unknown') {
+      const transition = d.power === 'starting' || d.power === 'stopping';
+      if (!this.locks.has(m.id) && (transition || (d.intent && d.power === 'unknown'))) {
         try {
-          const status = await this.api(m, 'status');
-          if (status === 'running') d.power = 'on';
-          else if (status === 'shutdown') {
-            d.power = 'off';
-            d.intent = false;
-          }
-          this.store.save();
+          await this.serial(m.id, async () => {
+            const status = await this.api(m, 'status');
+            if (status === 'running' || status === 'shutdown') this._recordPower(d, status === 'running');
+          });
         } catch {
           /* manual status remains visible */
         }
