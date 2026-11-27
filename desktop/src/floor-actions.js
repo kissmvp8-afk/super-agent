@@ -140,7 +140,7 @@ function register({ handle, dataDir, grades, credentials, pickFolder, openBrowse
       const vault=vaultOf(folder);
       if(vault && await allowWrite(folder,vault))files.write(vault,['Super Agent',obsidian.noteName(path.basename(folder)),'实验日志','模型.md'],'## 模型\n'+table,{managed:true});
     }});
-  const platform=new (require('./machine-platform').MachinePlatform)({store:machineStore,machines,keys:credentials,notify,fetcher:externalFetch,
+  const platform=new (require('./machine-platform').MachinePlatform)({store:machineStore,machines,keys:credentials,notify,offline:()=>expertServices.offline?.(),
     protectedModels:async mid=>!Object.values(floors.data.projects).some(p=>
       (p.models||[]).some(r=>r.machine===mid && !r.archived && !r.superseded && ['best','latest'].includes(r.kind) && !r.path) ||
       p.floors.some(f=>f.template==='research' && f.requests.some(id=>{const s=research.get(id),r=s?.rounds.at(-1);

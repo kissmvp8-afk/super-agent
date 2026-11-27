@@ -1,6 +1,8 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const http = require('node:http');
+const { text } = require('node:stream/consumers');
 const fs = require('node:fs'),
   path = require('node:path'),
   os = require('node:os');
@@ -141,6 +143,25 @@ test('AutoDL adapter boots an approved instance and only shuts down after the la
     protectedCopy = false,
     power = false;
   const log = [];
+  let redirect = false;
+  const server = http.createServer(async (req, res) => {
+    const action = req.url.split('/').at(-1);
+    log.push({ method: req.method, path: req.url, headers: req.headers, body: await text(req) });
+    if (redirect) {
+      res.writeHead(302, { Location: '/unexpected' }).end();
+      return;
+    }
+    if (action === 'power_on') power = true;
+    if (action === 'power_off') power = false;
+    let data = null;
+    if (action === 'status') data = power ? 'running' : 'shutdown';
+    if (action === 'snapshot') data = { proxy_host: 'new.example.autodl.com', ssh_port: 2202, root_password: 'never-store-this' };
+    res.end(JSON.stringify({ code: 'Success', data }));
+  });
+  await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  let offline = false;
   const platform = new MachinePlatform({
     store,
     machines: { check: async (m) => ({ ok: m.host === 'root@new.example.autodl.com' }) },
@@ -149,23 +170,10 @@ test('AutoDL adapter boots an approved instance and only shuts down after the la
     now: () => now,
     wait: async () => {},
     protectedModels: async () => protectedCopy,
-    fetcher: async (url, opts) => {
-      const action = url.pathname.split('/').at(-1);
-      log.push(action);
-      assert.equal(opts.headers.Authorization, 'fixture-key');
-      if (opts.method === 'GET') assert.equal(url.searchParams.get('instance_uuid'), machine.instance);
-      else assert.equal(JSON.parse(opts.body).instance_uuid, machine.instance);
-      if (action === 'power_on') power = true;
-      if (action === 'power_off') power = false;
-      const data =
-        action === 'status'
-          ? power
-            ? 'running'
-            : 'shutdown'
-          : action === 'snapshot'
-            ? { proxy_host: 'new.example.autodl.com', ssh_port: 2202, root_password: 'never-store-this' }
-            : null;
-      return { ok: true, json: async () => ({ code: 'Success', data }) };
+    offline: () => offline,
+    request: (url, options, cb) => {
+      assert.equal(url.origin, 'https://api.autodl.com');
+      return http.request(new URL(url.pathname + url.search, origin), options, cb);
     },
   });
   await platform.start(machine);
@@ -180,7 +188,25 @@ test('AutoDL adapter boots an approved instance and only shuts down after the la
   protectedCopy = true;
   await platform.tick();
   assert.equal(power, false);
-  assert.deepEqual(log, ['status', 'power_on', 'status', 'snapshot', 'power_off']);
+  const base = '/api/v1/dev/instance/pro/';
+  assert.deepEqual(log.map(({ method, path }) => [method, path]), [
+    ['GET', base + 'status'], ['POST', base + 'power_on'], ['GET', base + 'status'],
+    ['GET', base + 'snapshot'], ['POST', base + 'power_off'],
+  ]);
+  for (const { path, headers, body } of log) {
+    assert.equal(headers.authorization, 'fixture-key');
+    assert.equal(headers['content-type'], 'application/json');
+    assert.equal(Number(headers['content-length']), Buffer.byteLength(body));
+    const expected = { instance_uuid: machine.instance };
+    if (path === base + 'power_on') expected.payload = 'gpu';
+    assert.deepEqual(JSON.parse(body), expected);
+  }
+  redirect = true;
+  await assert.rejects(platform.api(machine, 'status'), /接口不可用/);
+  assert.equal(log.length, 6);
+  offline = true;
+  await assert.rejects(platform.api(machine, 'status'), /离线/);
+  assert.equal(log.length, 6);
   assert.doesNotMatch(fs.readFileSync(store.file, 'utf8'), /fixture-key|never-store-this/);
 });
 test('model copy verifies bytes before publishing, archives superseded versions, preserves notes and waits for Drive confirmation', async (t) => {

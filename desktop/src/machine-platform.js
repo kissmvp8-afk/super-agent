@@ -1,4 +1,6 @@
 'use strict';
+const https = require('node:https');
+const { json } = require('node:stream/consumers');
 const BASE = 'https://api.autodl.com/api/v1/dev/instance/pro/';
 class MachinePlatform {
   constructor({
@@ -7,31 +9,39 @@ class MachinePlatform {
     keys,
     protectedModels,
     notify,
-    fetcher = fetch,
+    request = https.request,
+    offline = () => false,
     now = Date.now,
     wait = (ms) => new Promise((r) => setTimeout(r, ms)),
   }) {
-    Object.assign(this, { store, machines, keys, protectedModels, notify, fetcher, now, wait });
+    Object.assign(this, { store, machines, keys, protectedModels, notify, request, offline, now, wait });
     this.locks = new Map();
   }
   async api(machine, action) {
+    if (this.offline()) throw Error('当前处于离线模式');
     const key = this.keys?.get('autodl-' + machine.id);
     if (!key) throw Error('请在 AutoDL 网页手动开关机，或在电脑上保存这台 Pro 实例的开发者令牌');
     const get = ['snapshot', 'status'].includes(action);
     if (!get && !['power_on', 'power_off'].includes(action)) throw Error('不支持此平台动作');
-    const url = new URL(action, BASE),
-      payload = { instance_uuid: machine.instance };
+    const payload = { instance_uuid: machine.instance };
     if (action === 'power_on') payload.payload = 'gpu';
-    if (get) url.search = new URLSearchParams(payload).toString();
-    const res = await this.fetcher(url, {
+    // AutoDL Pro documents a JSON body even for GET status and snapshot. Fetch rejects GET bodies.
+    const body = JSON.stringify(payload);
+    const options = {
       method: get ? 'GET' : 'POST',
-      headers: { Authorization: key, 'Content-Type': 'application/json' },
-      redirect: 'error',
+      headers: { Authorization: key, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) },
       signal: AbortSignal.timeout(15000),
-      ...(!get ? { body: JSON.stringify(payload) } : {}),
+    };
+    const res = await new Promise((resolve, reject) => {
+      const req = this.request(new URL(action, BASE), options, resolve);
+      req.once('error', reject);
+      req.end(body);
     });
-    if (!res.ok) throw Error('AutoDL 接口不可用，请在 AutoDL 控制台手动检查开关机');
-    const answer = await res.json();
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      res.destroy();
+      throw Error('AutoDL 接口不可用，请在 AutoDL 控制台手动检查开关机');
+    }
+    const answer = await json(res);
     if (answer.code !== 'Success') throw Error('AutoDL 未确认操作，请在 AutoDL 控制台手动检查');
     return answer.data;
   }
@@ -85,7 +95,7 @@ class MachinePlatform {
         }
         throw Error('训练机启动后 SSH 仍未连上，请到 AutoDL 控制台查看');
       } catch (e) {
-        if (signal?.aborted) throw e;
+        if (signal?.aborted || this.offline()) throw e;
         if ((await this.machines.check(machine, {})).ok) {
           d.power = 'on';
           this.store.save();
