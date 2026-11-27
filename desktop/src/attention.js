@@ -26,7 +26,7 @@ function pivotNeeds(pivot) {
   if (splits.length || pivot.status !== 'asked') return splits;
   if (!pivot.verdict) return [{ kind: 'pivot', pivot: pivot.id, words: '请确认要不要按原计划继续',
     text: '会审还没有给出完整建议，你可以选择先照原样继续。', continueOnly: true }];
-  const action = { tune: '继续调参', survey: '回调研层', floor: '回其他楼层补充', stop: '停下来重定目标' }[pivot.verdict.kind];
+  const action = { tune: '继续调参', survey: '回调研层', floor: '回其他楼层补充', room:'提醒同层办公室', stop: '停下来重定目标' }[pivot.verdict.kind];
   // One reason from the record, short enough to read on the board.
   const sentence = s => String(s || '').split(/[。！？\r\n]/, 1)[0];
   return [{ kind: 'pivot', pivot: pivot.id, words: '请确认下一轮研究怎么走',
@@ -110,6 +110,15 @@ function districtView(projects, state) {
         roomNeeds(r, floor, needs);
         raw.delete(r.id);
       }
+      if(f.joint?.status==='asked'){
+        const request=f.joint.rooms[0],extra={...place,...floor,request};
+        const splits=splitNeeds(f.joint.review);
+        for(const x of splits)add(project+':'+x.item,'review-split',x.words,extra,{...x,mobile:true});
+        if(!splits.length)add(project+':'+f.joint.id,'joint-plan','请确认这份联合训练方案',extra,{joint:f.joint.id,text:f.joint.why,mobile:true});
+      }
+      for(const t of f.tickets||[])if(t.to===f.id && t.needsUser)add(project+':'+t.id,'ticket','请确认这张递单', {...place,...floor},{ticket:t.id,text:t.text,mobile:true});
+      for(const r of f.rooms)if(r.modelError)add(project+':model:'+r.id,'model-copy-failed','有一份模型未能取回',{...place,...floor,request:r.id},{text:r.modelError,mobile:true});
+      for(const m of f.releases||[])if(!items.some(x=>x.kind==='machine-release' && x.machine===m.machine && x.project===project))add(project+':release:'+m.machine,'machine-release','释放前还有模型未取回',place,{machine:m.machine,left:m.left,text:'还有 '+m.left+' 份模型保存在训练机',mobile:true});
       for (const t of f.reopenTickets || [])
         add(
           project + ':' + t.id,
@@ -180,4 +189,4 @@ function districtReport(projects, state, spentFor, named = null) {
   }
   return {reply:lines.join('\n'),links,choices:[]};
 }
-module.exports = { districtView, districtReport, requestNeeds, pivotNeeds, projectId, patrolId };
+module.exports = { districtView, districtReport, requestNeeds, pivotNeeds, splitNeeds, projectId, patrolId };

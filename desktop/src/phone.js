@@ -774,7 +774,7 @@ class PhoneLink {
             error: s.budget.error || null, reached: s.budget.reached, spent: s.budget.spent, limit: s.budget.limit,
             pending: s.budget.pending.map(p => ({ label: p.label, amount: p.amount, words: p.words })),
           } } : {}),
-          ideas: a.ideaCount?.() ?? 0,
+          ideas: a.ideaCount?.() ?? 0,...(a.machineViews?{machines:a.machineViews()}:{}),
           allowStart: this.allowStart, handsOff: HANDS_OFF.includes(s.handsOff) ? s.handsOff : 'watch', canHandsOff: typeof a.setHandsOff === 'function',
           ...(gh ? { github: gh } : {}) };
       }
@@ -933,6 +933,16 @@ class PhoneLink {
           a.answerResearch(folder, id, b.version, b.option === 'pay' ? 'pay' : index('option'));
         }
         return a.researchRoom(folder, id);
+      }
+      case 'research-joint': case 'stop-joint': case 'ticket-decide': case 'machine-power': case 'fetch-model': {
+        const fields={'research-joint':['floor','joint'],'stop-joint':['floor','joint'],'ticket-decide':['floor','ticket'],'machine-power':['machine'],'fetch-model':['request']}[name];
+        if(fields.some(k=>typeof b[k]!=='string' || !/^[\w-]{1,120}$/.test(b[k])) ||
+          (['research-joint','ticket-decide'].includes(name) && typeof b.approve!=='boolean') ||
+          (name==='machine-power' && typeof b.on!=='boolean') || (name==='fetch-model' && (!Number.isSafeInteger(b.round)||b.round<0)))throw new PhoneLinkError(400,'请求格式不对');
+        if(!this.allowStart && (name==='machine-power' || b.approve===true))throw new PhoneLinkError(403,'需要开工权限');
+        const folder=await folderOf() || (await a.appState()).project?.folder;
+        if(!folder || !a.officeAction)throw new PhoneLinkError(404,'找不到这个项目');
+        return a.officeAction(name,b,folder);
       }
       case 'research-pivot':
       case 'review-choice': {

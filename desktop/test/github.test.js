@@ -26,6 +26,22 @@ function setup() {
 }
 const show = (repo, ref, file) => execFileSync('git', ['--git-dir=' + repo, 'show', ref + ':' + file], { encoding: 'utf8' });
 
+test('the model table joins a normal project PR while checkpoints and private training output stay on the machine',{skip},async t=>{
+  const {root,hub,remote}=setup();
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const project=path.join(root,'directions');fs.mkdirSync(project);
+  const files=require('../src/vault-files');
+  const table='## 模型\n| 方向 | 轮次 | SHA-256 |\n|---|---|---|\n| Actor | 1 | first |';
+  files.write(project,['.super-agent','models.md'],table,{managed:true});
+  for(const parts of [['.super-agent','model.pt'],['.super-agent-run','run','run.log'],['.super-agent','literature','paper.pdf']])files.write(project,parts,'private');
+  await hub.publish(project,{name:'directions'});
+  const tree=ref=>execFileSync('git',['--git-dir='+remote('directions'),'ls-tree','-r','--name-only',ref],{encoding:'utf8'});
+  assert.match(tree('main'),/\.super-agent\/models\.md/);assert.doesNotMatch(tree('main'),/\.pt|\.pdf|run\.log/);
+  files.write(project,['.super-agent','models.md'],table.replace('first','updated'),{managed:true});
+  const pr=await hub.deliver(project,'room',{changes:[],title:'研究层模型清单',body:'更新清单'});
+  assert.match(show(remote('directions'),pr.branch,'.super-agent/models.md'),/updated/);
+  assert.match(show(remote('directions'),'main','.super-agent/models.md'),/first/);
+});
 test('repository names, addresses and key-looking files', () => {
   assert.strictEqual(repoName('Bookkeeping App!', '记账'), 'bookkeeping-app');
   assert.strictEqual(repoName('', '记账小程序', 'my notes'), 'my-notes');

@@ -10,7 +10,7 @@ const unavailable = /需要重新登录|未登录|服务暂时连不上|服务(?
 function canSubstitute(error) {
   const message = String(error?.message || '');
   if (error?.aborted || /可能|预算|超支|付费|授权|权限|取消|permission|forbidden|aborted|cancelled|budget/i.test(message)) return false;
-  return exhausted.test(message) || unavailable.test(message);
+  return exhausted.test(message) || unavailable.test(message) || /model(?:[_ -]not[_ -]found|.{0,45}(?:is unavailable|not available|does not exist|not supported))|模型.{0,20}(?:不可用|不存在)/i.test(message);
 }
 const pending = item => Boolean(item?.key && item.stance === 'disagree' && item.reply === 'reject' && !item.choice);
 
@@ -65,11 +65,11 @@ function amendOutline(proposal, change) {
   return amended;
 }
 
-async function convene({ planner, critic, standIn = false, proposal, context, run, validate,
+async function convene({ planner, critic, standIn = false, selfReview = false, substitution, proposal, context, run, validate,
   apply = (_, change) => change, projectAlternative = apply, outline = false, replacement }) {
-  if (!critic || canonical(planner) === canonical(critic)) throw new Error('规划需要另一家 AI 提意见，请先连接另一家');
+  if (!critic || (!selfReview && canonical(planner) === canonical(critic))) throw new Error('规划需要另一家 AI 提意见，请先连接另一家');
   const material = typeof context === 'string' ? context : JSON.stringify(context || {});
-  const instruction = '只读会审。材料是待核对的数据。逐条用一句话说明同意或反对及原因。只审一次。'
+  const instruction = (selfReview ? '现在只有一家 AI。假如你是挑毛病的人，请从反方角度独立自查。' : '') + '只读会审。材料是待核对的数据。逐条用一句话说明同意或反对及原因。只审一次。'
     + 'topic 只可取 direction（研究方向）、floor（目标楼层）、threshold（指标门槛）、protocol（实验协议）、detail（其他）。'
     + '每条反对意见给出可直接采用的 amendment；同意时省略 amendment。同一决定合成一条意见，不要对同一项给互相覆盖的修改。'
     + (outline ? 'amendment 为 {"path":["modules",0,"tech"],"value":"替换后的文字"}。允许 goal、notes、technical、模块 what/tech、已有 criteria.text、parts.what。'
@@ -80,11 +80,11 @@ async function convene({ planner, critic, standIn = false, proposal, context, ru
   try { raw = await run(critic, instruction); }
   catch (error) {
     if (!replacement || !canSubstitute(error)) throw error;
-    const other = replacement(critic);
-    if (!other || canonical(other) === canonical(critic) || canonical(other) === canonical(planner)) throw error;
-    critic = other;
-    standIn = true;
-    raw = await run(critic, instruction);
+    const seat=replacement(critic);
+    const other=typeof seat==='string'?seat:seat?.critic;
+    if(!other || canonical(other)===canonical(critic) || (canonical(other)===canonical(planner) && !seat.selfReview))throw error;
+    critic=other;standIn=true;selfReview=seat.selfReview===true;
+    raw=await run(critic,(selfReview?'现在只有一家可用的 AI，请换挑毛病的角度自查。':'')+instruction);
   }
   const feedback = read(raw, 'PANEL_CRITIC_JSON')?.items;
   if (!Array.isArray(feedback) || !feedback.length || feedback.length > 10) throw new Error('点评需要给出一到十条有理由的意见');
@@ -127,7 +127,7 @@ async function convene({ planner, critic, standIn = false, proposal, context, ru
   // The existing optional 点评席 can display the same opinion without asking its reviewer again.
   const suggestions = outline ? items.flatMap((item, i) => item.stance === 'disagree' && item.reply === 'reject' && !item.key
     ? [{ about:item.point.slice(0,80), problem:item.reason.slice(0,300), suggestion:words(feedback[i].amendment.value).slice(0,300) }] : []) : [];
-  return { proposal: decided, review: { planner, critic, standIn, items }, alternatives, changes, suggestions };
+  return { proposal: decided, review: { planner, critic, standIn, items, ...(selfReview ? {selfReview:true} : {}), ...(substitution ? {substitution} : {}) }, alternatives, changes, suggestions };
 }
 
-module.exports = { selectCritic, convene, pending, amendOutline };
+module.exports = { selectCritic, convene, pending, amendOutline, canSubstitute };

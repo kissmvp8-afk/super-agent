@@ -353,7 +353,7 @@ function appState() {
     })),
     roles: providers.ROLES.map(r => ({ id: r.id, name: r.name, provider: settings.roles[r.id] })),
     recommendation: providers.recommend(available),
-    keychain: secrets.available(),
+    keychain: secrets.available(), modelStore:settings.modelStore,
     working: worker ? worker.current() : [],
     usage: usage ? usage.summary() : {},
     dispatchMode: settings.dispatchMode,
@@ -629,7 +629,8 @@ function registerActions() {
   })).response === 0;
   const reviewAvailable = id => (quotaLow(id)?.left ?? 100) > 0;
   building = floorActions.register({
-    reviewAvailable,
+    reviewAvailable, grades:()=>scorecard?.cells,credentials:secrets,openBrowser:url=>shell.openExternal(url),
+    pickFolder:async()=>{const pick=await dialog.showOpenDialog(window,{title:'选择 Google Drive 同步文件夹',properties:['openDirectory']});return pick.canceled?null:pick.filePaths[0];},
     officesFor: (folder, items) => projectBrief(folder, items.map(item => ({ ...item, pr: prState(item.id) })), false, true).floors,
     inventoryAssets: folder=>github?.link(folder)?.assets || [],
     inventoryGithub: async folder=>{
@@ -844,6 +845,7 @@ function registerActions() {
   });
 
   handle('role:set', async (roleId, providerId) => {
+    if(['research','runner'].includes(roleId)){settings.setRole(roleId,providerId);return appState();}
     providers.role(roleId);
     if (providerId !== null) providers.provider(providerId);
     settings.setRole(roleId, providerId);
@@ -1066,15 +1068,13 @@ function registerActions() {
       agents: agentsShown(), attachments: attachments ? attachments.list(request) : [] };
   });
 
-  async function reviewOutline(folder, request, plannerId, output, context, signal, area = null) {
+  async function reviewOutline(folder, request, job, output, context, signal, area = null) {
+    const plannerId=job.provider;
     const match = output.match(/<<<OUTLINE_JSON\s*([\s\S]*?)\s*OUTLINE_JSON>>>/);
     let proposal;
     try { proposal = JSON.parse(match[1]); }
     catch { throw new Error('AI 返回的大纲格式不对，请再试一次'); }
-    const available = agents().map(a => a.id).filter(reviewAvailable);
-    const select = ids => planningReview.selectCritic(plannerId, { preferred:settings.critics, available:ids, fallback:critic });
-    const seat = select(available);
-    if (!seat) throw new Error('规划需要另一家 AI 提意见，请连接另一家有额度的 AI');
+    const seat = building.offices.panel(job,folder);
     const apply = (plan, change) => {
       if (area && !(change?.path?.[0] === 'modules' && ['tech','parts'].includes(change.path[2]))) {
         throw new Error('这条点评不属于当前细化的模块');
@@ -1083,9 +1083,8 @@ function registerActions() {
     };
     const result = await planningReview.convene({ planner:plannerId, ...seat, proposal, context, outline:true,
       validate: plan => Array.isArray(plan?.modules) && plan.modules.length > 0, apply,
-      replacement: unavailable => select(available.filter(id => id !== unavailable))?.critic,
       run: async (provider, prompt) => (await runAI(provider, prompt, {
-        folder, signal, secret:secretOf(provider), model:providers.modelFor(provider, 'hard'),
+        folder, signal, secret:secretOf(provider), model:provider===plannerId ? job.model : providers.modelFor(provider,'hard'),
         activity:{folder,request,step:'review',name:area ? '拆模块会审' : '大纲会审'}, purpose:area ? '拆模块会审' : '大纲会审',
       })).tail,
     });
@@ -1106,20 +1105,18 @@ function registerActions() {
     const part = outline && outline.scale && outline.scale.areas.find(a => a.name === area);
     const first = part && outline.modules.find(m => m.folder === part.folders[0]);
     if (!first || !first.dispatch) throw new Error('这部分还没分配由谁来写');
-    const provider = roleProvider('plan', '做规划');
-    const job = {provider, model:providers.modelFor(provider, 'hard')};
     const folder = projectInfo().folder;
     const ask = await callIn(folder, 'outline.prompt', { request, kind: 'refine', area });
     const controller = new AbortController();
     controller.folder = projectInfo()?.folder;
     planning.set(key, controller);
     try {
-      const result = await runAI(job.provider, ask.prompt, {
+      const {job,result} = await building.offices.withLead('algorithm', job=>runAI(job.provider, ask.prompt, {
         folder, purpose: '细化大纲 · ' + area, secret: secretOf(job.provider), signal: controller.signal, model: job.model,
         stageRefs: dir => attachments ? attachments.stageInto(request, dir) : '',
         onProgress: text => sendProgress('outline:progress', 'outline:' + request, { request, text: String(text).slice(-4000) }),
-      });
-      const reviewed = await reviewOutline(folder, request, job.provider, result.tail, '本次细化分区：' + area + '\n' + JSON.stringify({goal:outline.goal, contracts:outline.contracts, area:part}), controller.signal, area);
+      }));
+      const reviewed = await reviewOutline(folder, request, job, result.tail, '本次细化分区：' + area + '\n' + JSON.stringify({goal:outline.goal, contracts:outline.contracts, area:part}), controller.signal, area);
       return await callIn(folder, 'outline.store', { request, kind: 'refine', area, provider: job.provider, ...reviewed });
     } finally {
       clearProgress('outline:' + request);
@@ -1136,8 +1133,8 @@ function registerActions() {
     if (kind === 'critique' && planning.has(request)) throw new Error('这条需求正在规划中，请稍等');
     if (kind === 'critique' && who !== undefined && who !== null && !agents().some(a => a.id === who)) throw new Error('这个 AI 还没连接');
     const planRole = kind === 'critique' ? null : planningRole();
-    const planId = roleProvider('plan', '做规划');
-    const planModel = providers.modelFor(planId, 'hard');
+    const leadership=building.offices.job('algorithm');
+    const planId=leadership.provider;
     const id = kind === 'critique' ? (who || critic(planId)) : planId;
     const key = kind === 'critique' ? request + '\u0000' + id : request;
     if (planning.has(key)) throw new Error(providers.provider(id).name + ' 正在挑毛病，请稍等');
@@ -1154,7 +1151,6 @@ function registerActions() {
     controller.folder = project.folder;
     planning.set(key, controller);   // taken before the preparation, so a second click cannot start a second planner
     tellPhone('outline', request);
-    const QUOTA_ERR = /额度用完|usage limit|rate.?limit|quota|too many requests|\b429\b|credit balance|limit reached|resource.?exhausted|insufficient.?quota/i;
     try {
       if (kind === 'critique') {
         const latest = await callIn(project.folder, 'outline.state', {request});
@@ -1176,28 +1172,19 @@ function registerActions() {
       ask.prompt += projectStore.supplementContext(project.folder, request);
       ask.prompt += ideaActions.plannerNotes(building.experts,project.folder,request,planRole);
       if (controller.signal.aborted) throw new Error('已取消');
-      let usedId = id;
-      let result;
+      let usedJob, result;
       const activity = { folder: project.folder, request, step: kind, name: kind === 'critique' ? '审查大纲' : '拟定大纲' };
       const stageForPlan = dir => (attachments ? attachments.stageInto(request, dir) : '');
-      try {
-        result = await runAI(id, ask.prompt, {
-          activity, secret: secretOf(id), signal: controller.signal, model: kind === 'critique' ? providers.modelFor(id, 'hard') : planModel,
-          purpose: path.basename(project.folder) + ' · ' + (kind === 'critique' ? '审查大纲' : '拟定大纲') + ' · ' + request, stageRefs: stageForPlan,
-          onProgress: text => sendProgress('outline:progress', 'outline:' + request, { request, text: String(text).slice(-4000) }),
-        });
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        const fallback = settings.autopilot && (kind === 'draft' || kind === 'revise') && !controller.signal.aborted && QUOTA_ERR.test(msg)
-          ? lists.agents.find(a => a.id !== id) : null;
-        if (!fallback) throw err;
-        usedId = fallback.id;
-        result = await runAI(fallback.id, ask.prompt, {
-          activity, secret: secretOf(fallback.id), signal: controller.signal, model: providers.modelFor(fallback.id, 'hard'),
-          purpose: path.basename(project.folder) + ' · ' + (kind === 'critique' ? '审查大纲' : '拟定大纲') + ' · ' + request, stageRefs: stageForPlan,
-          onProgress: text => sendProgress('outline:progress', 'outline:' + request, { request, text: String(text).slice(-4000) }),
-        });
-      }
+      const run=job=>runAI(job.provider,ask.prompt,{
+        activity, secret:secretOf(job.provider),signal:controller.signal,model:job.model,
+        purpose:path.basename(project.folder)+' · '+(kind==='critique'?'审查大纲':'拟定大纲')+' · '+request,stageRefs:stageForPlan,
+        onProgress:text=>sendProgress('outline:progress','outline:'+request,{request,text:String(text).slice(-4000)}),
+      });
+      if(kind==='critique') {
+        usedJob={provider:id,model:providers.modelFor(id,'hard')};
+        result=await run(usedJob);
+      } else ({job:usedJob,result}=await building.offices.withLead('algorithm',run,leadership));
+      const usedId=usedJob.provider;
       const scoreFor = tail => {
         if (kind !== 'draft' && kind !== 'revise') return;
         try {
@@ -1211,7 +1198,7 @@ function registerActions() {
       const storeOutline = async output => {
         if (kind !== 'critique' && lists.professional !== modeFor(project.folder, request)) throw new Error('规划期间专业模式设置已变化，请重新规划');
         const reviewed = kind === 'critique' ? {output}
-          : await reviewOutline(project.folder, request, usedId, output, item.text, controller.signal);
+          : await reviewOutline(project.folder, request, usedJob, output, item.text, controller.signal);
         scoreFor(reviewed.output);
         return callIn(project.folder,'outline.store',{request,kind,provider:usedId,...reviewed,version:ask.version,...lists});
       };
@@ -1220,7 +1207,7 @@ function registerActions() {
       catch (error) {
         if (!['draft','revise'].includes(kind) || !/还没有给这条成功标准安排验收|总管已经问过|两个模块负责同一件事/.test(error.message)) throw error;
         const repair = await runAI(usedId,ask.prompt + '\n上次的大纲需要改一处：' + error.message + '\n' + result.tail.slice(-12000),{
-          activity,secret:secretOf(usedId),signal:controller.signal,model:usedId === id ? planModel : providers.modelFor(usedId,'hard'),
+          activity,secret:secretOf(usedId),signal:controller.signal,model:usedJob.model,
           purpose:path.basename(project.folder) + ' · 按已定背景修正大纲',stageRefs:stageForPlan,
         });
         stored = await storeOutline(repair.tail);
@@ -1509,6 +1496,8 @@ function registerActions() {
     if (!folder) throw new Error('找不到这个项目');
     return action(input, folder);
   }
+  for(const [channel,name] of Object.entries({'research:joint':'research-joint','research:stop-joint':'stop-joint','floor:ticket-decide':'ticket-decide','machines:power':'machine-power','models:fetch':'fetch-model'}))
+    handle(channel,input=>desktopDecision((body,folder)=>building.actions[name](folder,body),input));
   handle('research:pivot', input => desktopDecision(researchPivot, input));
   handle('outline:review-choice', input => desktopDecision(reviewChoice, input));
 
@@ -1526,6 +1515,8 @@ function registerActions() {
     return saved;
   });
   const phoneActions = {
+    machineViews:()=>building.machineViews(),
+    officeAction:(name,body,folder)=>building.actions[name](folder,body),
     researchPivot,
     reviewChoice,
     districtInputs,
@@ -1592,6 +1583,7 @@ function registerActions() {
       const state = building.research.get(request);
       if (!state || state.folder !== folder) throw new Error('这个项目里找不到这轮实验');
       const card = experimentCard(state, state.machine && building.research.machineStore.get(state.machine), budget);
+      Object.assign(card,building.manager.roomState(state),{machines:building.machineViews()});
       if (state.roadmap?.professional) card.reports = state.rounds.filter(r => r.professional).map(r => ({ round: r.n, report: r.professional }));
       return card;
     },
@@ -1665,7 +1657,7 @@ function registerActions() {
     // repo: the user said yes to 「在 GitHub 上建个私有仓库放代码」, with this name (null: no). A repository that could not be made does
     // not stop the project; it says why, and 「放到 GitHub」 on the project page tries again.
     foundProject: async (seed, { repo = null, topic = null } = {}) => {
-      const plan=topic ? require('./research-topic').topicPlan(seed.core) : null;
+      const plan=topic ? {...(building.offices.previews?.get(seed.core) || require('./research-topic').topicPlan(seed.core)),...(topic.directions?{directions:topic.directions}:{})} : null;
       const paper=plan ? require('./paper').options(topic) : null;
       const home = path.join(app.getPath('documents'), 'Super Agent 项目');
       fs.mkdirSync(home, { recursive: true });
@@ -2540,12 +2532,15 @@ function registerActions() {
       ...(office ? { office: item.office, hasFailedModule: item.attention?.failed > 0,
         activity: [...(worker.current(item.id)?.steps || []), ...live.filter(s => s.request === item.id)] } : {}),
     }));
-    return buildingBrief({ floors: building.floors.list(folder, views.map(v => v.id)), views, unavailable,
+    const floors=building.floors.list(folder,views.map(v=>v.id));
+    const brief=buildingBrief({ floors, views, unavailable,
       officeExperts: office ? ids => building.experts.residents(folder, ids) : null,
       ...projectStore.standing(folder), document: id => building.documents.get(id), research: id => {
         const state = building.research.get(id);
         return state?.folder === folder ? state : null;
       }, running: id => Boolean(worker.current(id) || planning.has(id) || building.research.running(id)) });
+    brief.floors=brief.floors.map(view=>building.enrich(folder,floors.find(f=>f.id===view.id),view));
+    return brief;
   }
   async function requestsIn(folder, items = null) {
     items ??= await phoneActions.listRequests(folder);
@@ -2874,6 +2869,27 @@ function registerActions() {
       const reply = projectStore.appendMessage(project.folder, { role: 'coordinator', text: '记住了，这个项目以后也按这个口味做。' });
       send('coordinator:changed', { folder: project.folder });
       return { reply };
+    }
+    const targetFloor=floor && building.floors.data.projects[project.folder]?.floors.find(f=>f.id===floor);
+    if(targetFloor?.template==='research'){
+      const add=cleanText.match(/^(?:请|帮我)?(?:再加|新加|新增|增加)(?:一[个间])?\s*[「“]?([^「」“”\n]{1,24}?)[」”]?(?:的)?(?:研究)?方向[。！!]?$/);
+      if(add){
+        const original=projectStore.appendMessage(project.folder,{role:'user',text:cleanText});
+        const direction=require('./research-rooms').words(add[1],12);
+        const created=await submitRequest(project.folder,cleanText,images,floor,cleanText,original.id);
+        (targetFloor.roomMeta??={})[created.id]={...targetFloor.roomMeta?.[created.id],direction,shared:targetFloor.roomMeta?.[created.id]?.shared || [],affects:targetFloor.roomMeta?.[created.id]?.affects || []};
+        building.floors.save();const reply=projectStore.appendMessage(project.folder,{role:'coordinator',text:'已经加了「'+direction+'」办公室。'});
+        send('coordinator:changed',{folder:project.folder});return {created,reply};
+      }
+    }
+    if(targetFloor?.template==='research' && /一起|联合|共同/.test(cleanText) && /方案|实验|计划/.test(cleanText)){
+      const ids=targetFloor.requests.filter(id=>targetFloor.roomMeta?.[id]?.direction && cleanText.includes(targetFloor.roomMeta[id].direction));
+      if(ids.length>=2){
+        await building.offices.propose(project.folder,targetFloor,ids,cleanText);
+        projectStore.appendMessage(project.folder,{role:'user',text:cleanText});
+        const reply=projectStore.appendMessage(project.folder,{role:'coordinator',text:'联合方案已放到公告栏，等你确认后再训练。'});
+        send('coordinator:changed',{folder:project.folder});return {reply};
+      }
     }
     offerProfessional(project.folder, floor, cleanText);
     const withImages = Array.isArray(images) && images.length > 0;
@@ -3588,6 +3604,7 @@ app.whenReady().then(() => {
   setInterval(check, 60000).unref();
   const clean = () => cleaner.tick().catch(() => {});
   setInterval(clean, 60000).unref();
+  setInterval(()=>building?.maintain?.().catch(()=>{}),60000).unref();
   clean(); check();
   createWindow();
   budget.update();

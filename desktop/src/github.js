@@ -40,8 +40,24 @@ const SHA = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
 const GITIGNORE = [
   '# 由 Super Agent 生成：这些文件不会上传到 GitHub', 'node_modules/', '.venv/', 'venv/', '__pycache__/', '*.pyc', 'dist/', 'build/',
   '.DS_Store', 'Thumbs.db', '.env', '.env.*', '*.pem', '*.key', '*.p12', '*.pfx', 'id_rsa*', 'id_ed25519*', '.npmrc', '.pypirc',
-  '.netrc', '.git-credentials', '*.sqlite', '*.sqlite3', '*.db', '.super-agent/', '打开*.command', '打开*.bat', '打开*.sh', '',
+  '.netrc', '.git-credentials', '*.sqlite', '*.sqlite3', '*.db', '.super-agent/*', '!.super-agent/models.md', '.super-agent-run/', '打开*.command', '打开*.bat', '打开*.sh', '',
 ].join('\n');
+const LEGACY_IGNORE = GITIGNORE.replace('.super-agent/*\n!.super-agent/models.md\n.super-agent-run/', '.super-agent/');
+const MODEL_LIST = '.super-agent/models.md';
+const researchPrivate = rel => rel.startsWith('.super-agent-run/') || rel.startsWith('.super-agent/literature/');
+// Carry only the managed model table with an already-authorized project delivery.
+function modelTable(folder) {
+  try {
+    const name = require('./vault-files').locate(folder,MODEL_LIST.split('/'));
+    const st=fs.statSync(name);
+    if(!st.isFile() || st.size>2*1024*1024) return null;
+    const {START,END}=require('./obsidian'), text=fs.readFileSync(name,'utf8');
+    const begin=text.indexOf(START), finish=text.indexOf(END,begin+START.length);
+    if(begin<0 || finish<0) return null;
+    const block=text.slice(begin,finish+END.length);
+    return block.includes('## 模型\n| 方向 | 轮次 |') && !looksSecret(MODEL_LIST,Buffer.from(block)) ? block : null;
+  } catch { return null; }
+}
 // Never pushed, whatever .gitignore says: names of key files, and contents with a private key or an access key in them.
 const SECRET_NAME = [/^\.env(\..*)?$/i, /\.(pem|key|p12|pfx|keystore|jks)$/i, /^id_(rsa|dsa|ecdsa|ed25519)/i,
   /^\.(npmrc|pypirc|netrc|git-credentials)$/i];
@@ -307,7 +323,7 @@ class GitHub {
       const full = path.join(folder, ...rel.split('/'));
       let data = null;
       try { const st=fs.lstatSync(full);if (!st.isFile())continue;
-        if(require('./project-inventory').assetPath(rel) || st.size>8*1024*1024) {left.push(rel);continue;}
+        if(researchPrivate(rel) || require('./project-inventory').assetPath(rel) || st.size>8*1024*1024) {left.push(rel);continue;}
         data=fs.readFileSync(full);
       } catch { continue; }
       if (looksSecret(rel, data)) left.push(rel);
@@ -426,6 +442,15 @@ class GitHub {
     if (start && (await this.git(folder, ['cat-file', '-e', start + '^{commit}'], { raw: true })).code !== 0) start = null;
     if (!start) start = await this.head(folder);
     if (!start) throw new GitHubError('项目文件夹里还没有任何版本');
+    const table=modelTable(folder);
+    if (table && !changes.some(c=>c.path===MODEL_LIST)) {
+      const {START,END}=require('./obsidian');
+      const old=await this.git(folder,['show',start+':'+MODEL_LIST],{raw:true});
+      const prior=old.code===0 ? old.stdout : '';
+      const a=prior.indexOf(START),b=prior.indexOf(END,a+START.length);
+      const merged=a>=0 && b>a ? prior.slice(0,a)+table+prior.slice(b+END.length) : prior+(prior?'\n\n':'')+table+'\n';
+      if(merged!==prior) changes=[...changes,{path:MODEL_LIST,status:old.code===0?'M':'A',mode:'100644',data:Buffer.from(merged)}];
+    }
     // what GitHub ignores (not already in the project) and what looks like a key stay on this computer
     const candidates = changes.filter(c => c.status !== 'D');
     const ignored = new Set();
@@ -433,10 +458,16 @@ class GitHub {
       const out = await this.git(folder, ['check-ignore', '-z', '--stdin'], { input: candidates.map(c => c.path).join('\0') + '\0', raw: true });
       for (const p of out.stdout.split('\0').filter(Boolean)) ignored.add(p);
     }
+    if(table && ignored.has(MODEL_LIST)) {
+      // Old app-created projects excluded the entire directory. User-authored ignore rules still take precedence.
+      let original;
+      try { original=fs.readFileSync(require('./vault-files').locate(folder,['.gitignore']),'utf8'); } catch {}
+      if(original===LEGACY_IGNORE) ignored.delete(MODEL_LIST);
+    }
     const tracked = new Set((await this.git(folder, ['ls-tree', '-r', '-z', '--name-only', start])).split('\0').filter(Boolean));
     const left = [];
     const keep = changes.filter(c => {
-      if(require('./project-inventory').assetPath(c.path) || c.data?.length>8*1024*1024) {left.push({path:c.path,why:'训练资产或大文件留在原位置'});return false;}
+      if(researchPrivate(c.path) || require('./project-inventory').assetPath(c.path) || c.data?.length>8*1024*1024) {left.push({path:c.path,why:'训练资产或大文件留在原位置'});return false;}
       if (c.status === 'D') return tracked.has(c.path);
       if (looksSecret(c.path, c.data)) { left.push({ path: c.path, why: '看起来像密钥或密码' }); return false; }
       if (ignored.has(c.path) && !tracked.has(c.path)) { left.push({ path: c.path, why: '项目设置里不上传这类文件' }); return false; }

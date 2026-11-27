@@ -368,9 +368,9 @@ test('settings keep the project, the chosen services, sign-in marks and jobs; ne
     assert.throws(() => settings.setAvailable(['evil']), /unknown provider/);
     const again = new Settings(file);
     assert.deepEqual([again.project, again.available, again.connected('claude'), again.roles],
-      ['/some/folder', ['claude', 'glm'], true, { plan: null, write: 'claude', review: 'glm', ui: null }]);
+      ['/some/folder', ['claude', 'glm'], true, { plan: null, write: 'claude', review: 'glm', ui: null, research:{provider:'codex',model:'astra'} }]);
     again.setAvailable(['claude']);   // a job held by a service no longer chosen is cleared
-    assert.deepEqual(again.roles, { plan: null, write: 'claude', review: null, ui: null });
+    assert.deepEqual(again.roles, { plan: null, write: 'claude', review: null, ui: null, research:{provider:'codex',model:'astra'} });
     fs.writeFileSync(file, JSON.stringify({ project: 'relative', available: ['claude', 'x'], connected: { claude: 'yes', token: true },
       roles: { write: 'codex' }, apiKey: 'sk-should-not-survive' }));
     const cleaned = new Settings(file);

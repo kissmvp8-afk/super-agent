@@ -132,6 +132,7 @@ function fakeCli(bin, name, version, log, work) {
   exit 0 ;; esac`
     : `if [ "$1" = "exec" ]; then ${argv}; input=$(cat); { echo "codex cwd:$(pwd) files:$(ls | tr '\n' ',')"; printf '%s\n' "$input"; } >> '${log}'
   ${panelFixture('ledger')}
+  if [ -f '${work}/fail-plan' ]; then ${marked('<<<OUTLINE_JSON', {goal:'导出 PDF',modules:[{name:'导出 PDF',folder:'pdf-export',what:'手机用蓝色按钮保存 PDF',criteria:[{text:'打开导出的 PDF 能看到已记的账',check:'auto'}],dispatch:SONNET}],questions:[]}, 'OUTLINE_JSON>>>')}; exit 0; fi
   case " $* " in *" workspace-write "*)   # an extra job that changes the module (the tester adds its tests)
     d=$(printf '%s\n' "$input" | sed -n 's/^这个模块的文件夹：\\(modules\\/[a-z0-9-]*\\)\\/$/\\1/p'); mkdir -p "$d"; echo "测试" >> "$d/index.txt"
     printf '<<<RESULT_JSON\n{"summary": "补好了测试", "how_to_try": "运行测试", "parts": []}\nRESULT_JSON>>>\n'; exit 0 ;; esac
@@ -1008,17 +1009,19 @@ read answer
     await page.getByRole('button', { name: '← 返回对话' }).click();
     await page.locator('.message .plan button', { hasText: '已完成，已放进项目 ✓' }).waitFor();
 
-    // 8c. When an AI fails, one plain sentence and "帮我解决" (with what it will do): Claude's quota is used up while planning, and
-    //     ChatGPT (Codex) is connected, so the button would let it plan instead. The original words are folded away.
+    // 8c. A depleted planning seat hands off once. The user stays on the outline and can inspect who substituted.
     fs.writeFileSync(path.join(work, 'fail-plan'), '');
     await page.locator('.message', { hasText: later }).getByRole('button', { name: '开始规划' }).click();
-    const trouble = page.locator('#outline-error .trouble');
-    await trouble.locator('.trouble-say', { hasText: /^Claude 这段时间的额度用完了/ }).waitFor();
-    await trouble.getByText('点了会：换 ChatGPT（Codex） 来做，马上接着做。').waitFor();
-    await trouble.getByRole('button', { name: '帮我解决' }).waitFor();
-    assert.equal(await trouble.locator('.trouble-raw-text').isVisible(), false);
-    assert.equal(await trouble.locator('.trouble-raw-text').textContent(), 'Claude 的额度用完了');
-    await shot('9c-trouble.png');
+    await page.getByRole('button', {name:'大纲没问题，开工'}).waitFor();
+    const fallback=await page.evaluate(async text=>{
+      const {id}=(await window.superAgent.listRequests()).find(r=>r.text===text);
+      return (await window.superAgent.outlineState(id)).latest.outline.review;
+    },later);
+    assert.equal(fallback.planner,'codex');
+    assert.equal(fallback.substitution.expected,'claude');
+    assert.match(fallback.substitution.reason,/额度|服务/);
+    await notClipped('9c-substitute-planner');
+    if (shots) await page.screenshot({ path:path.join(shots,'9c-substitute-planner.png') });
     fs.rmSync(path.join(work, 'fail-plan'));
     await page.getByRole('button', { name: '← 返回对话' }).click();
 
@@ -1167,6 +1170,7 @@ read answer
       'stopWork', 'submitFeedback', 'submitRequest', 'switchProject', 'syncNotes', 'takeover', 'tryFinished', 'tweak', 'viewCode', 'widenRule',
       'workState', 'ideaCard', 'researchTopic', 'setProfessional', 'reportDiff', 'expertOffice', 'cleaning', 'onCleaningChanged', 'openPatrolDisk',
       'districtName', 'setDistrictName', 'onDistrictName', 'routeChoice', 'researchPivot', 'reviewChoice',
+      'researchJoint','stopJoint','ticketDecide','machineSlots','machinePower','fetchModel','pickModelFolder','authorizeModelDrive','setMachineToken','machineReleaseCheck',
     ].sort());
     // Module 1 was sent back once for 保存以后没有任何提示 and then passed: a one-off problem is not learned as a project gotcha
     // (only one that came back in two rounds is).
@@ -1296,7 +1300,7 @@ print(json.dumps([d.execute("SELECT group_concat(state) FROM work_modules").fetc
   const outlines = execFileSync('python3', ['-c', `import sqlite3,sys,json; d=sqlite3.connect(sys.argv[1]);
 print(json.dumps([d.execute("SELECT count(*) FROM outline_versions").fetchone()[0], d.execute("SELECT version FROM outline_approvals").fetchall()]))`,
     path.join(data, 'outlines.sqlite')]).toString();
-  assert.deepEqual(JSON.parse(outlines), [7, [[7]]]);
+  assert.deepEqual(JSON.parse(outlines), [8, [[7]]]);   // the substitute delivered the second request's first outline; only the original was approved
   const rows = execFileSync('python3', ['-c', `import sqlite3,sys,json; d=sqlite3.connect(sys.argv[1]);
 print(json.dumps(d.execute("SELECT state,count(*) FROM command_intents GROUP BY state").fetchall()))`,
     path.join(data, 'command-inbox.sqlite')]).toString();
@@ -1306,7 +1310,7 @@ print(json.dumps(d.execute("SELECT state,count(*) FROM command_intents GROUP BY 
   assert.ok(settings.projects.includes(project));
   assert.deepEqual(settings.connected, { claude: true, codex: true });
   assert.deepEqual(settings.available, ['claude', 'codex', 'antigravity', 'deepseek']);
-  assert.deepEqual(settings.roles, { plan: 'claude', write: 'antigravity', review: 'codex', ui: 'antigravity' });   // Gemini 4 Neon writes by default
+  assert.deepEqual(settings.roles, { plan: 'claude', write: 'antigravity', review: 'codex', ui: 'antigravity', research:{provider:'codex',model:'astra'} });   // Gemini 4 Neon writes by default
   const keysFile = path.join(userData, 'keys.json');
   if (keyStored) assert.ok(!fs.readFileSync(keysFile, 'utf8').includes('sk-e2e'), 'the key is stored encrypted only');
   else assert.equal(fs.existsSync(keysFile), false);

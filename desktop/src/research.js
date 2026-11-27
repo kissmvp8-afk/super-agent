@@ -39,7 +39,9 @@ function rentalQuote(state, machine, budget) {
   const amount = maximum(machine.price / 60, machine.maxHours * 3600000);
   const terms = budget ? budget.terms(amount) : { key: '', words: '' };
   if (budget && terms.key === null) return null;
-  const version = crypto.createHash('sha256').update(JSON.stringify([state.request, r.n, r.change?.commit, machine,
+  const {power,queue,slots,gpus,tokenSaved,...rental}=machine;
+  const layout=slots?.map(({busy,...s})=>({...s,other:busy && busy.request!==state.request?busy.request:null}));
+  const version = crypto.createHash('sha256').update(JSON.stringify([state.request, r.n, r.change?.commit, rental,layout,gpus,
     state.roadmap?.train, state.roadmap?.eval, terms.key, ...(r.expertTrials?.length ? [r.expertTrials.length] : [])])).digest('hex');
   return { version, terms: terms.key, words: paidWords(state, r, machine) + terms.words };
 }
@@ -131,7 +133,7 @@ function parseConclusion(output) {
     .filter(o => o.title && o.what);
   if (!options.length) throw new ResearchError('结论里没有下一轮的方案');
   const rec = Number.isInteger(v.recommended) && v.recommended >= 0 && v.recommended < options.length ? v.recommended : 0;
-  return { text: text(v.conclusion, 1200, '结论'), options, recommended: rec };
+  return { text: text(v.conclusion, 1200, '结论'), options, recommended: rec, ...(Array.isArray(v.messages)?{messages:require('./research-rooms').reportLetters(v.messages)}:{}) };
 }
 
 // The app's own judgement of each threshold: [{...threshold, value, pass}] (a missing number does not pass).
@@ -191,6 +193,9 @@ function paidWords(state, r, machine) {
   const parts = ['第 ' + r.n + ' 轮要在「' + name + '」上跑，这台是租的，要花钱'];
   parts.push(hours === null ? '第一次在这里跑，时长还不知道' : '按前几轮，预计约 ' + h(hours) + (price !== null ? '，大约 ¥' + (Math.ceil(hours * price * 10) / 10) : ''));
   if (cap) parts.push('最多跑 ' + cap + ' 小时' + (price !== null ? '（约 ¥' + (Math.ceil(cap * price * 100) / 100) + '）' : '') + '就自动停下');
+  if(machine?.platform==='autodl') parts.push('批准后会自动开机，开机就开始计费');
+  const others=machine?.slots?.map(s=>s.busy).filter(b=>b && b.request!==state.request) || [];
+  if(others.length) parts.push('这台机器还有 '+others.map(b=>b.direction || b.request).join('、')+' 在跑，重叠时间按槽位平分，预计本轮分摊约 ¥'+((hours || cap)*price/(others.length+1)).toFixed(2));
   if (price === null) parts.push('价格没填，花费估不出来');
   return parts.join('；') + '。同意只对这一轮有效。';
 }
@@ -206,6 +211,7 @@ function nextAction(state, { paid = false } = {}) {
   if (!state.confirmed) return { kind: 'ask', ask: 'roadmap' };
   const r = state.rounds[state.rounds.length - 1];
   if (!r) return { kind: 'begin', n: 0, plan: { title: '基线', what: '先不改训练配置，写好评估脚本，跑一次看现在的水平。' }, auto: false };
+  if(r.step==='joint-stopped') return {kind:'begin',n:r.n+1,auto:false,plan:{title:'继续本房方向',what:'联合方案已停止，按本房已确认的目标继续。'}};
   if(r.imported) return {kind:'begin',n:r.n+1,auto:false,plan:{title:state.resume?.reproduce?'按用户要求复现':state.resume?.n>=0?'接着第 '+state.resume.n+' 轮的最好结果':'从已确认的进度继续',what:'使用已选配置与权重，验证尚未完成的目标。'}};
   switch (r.step) {
     case 'change': case 'review': case 'analyze': case 'critique': return { kind: 'ai', step: r.step };
@@ -270,6 +276,7 @@ class Research {
       const state = JSON.parse(fs.readFileSync(this.file(request), 'utf8'));
       state.cycles = direction.cycles(state);
       state.pivotSettings ??= direction.settings();
+      if(this.manager?.roomState){for(const key of ['models','slot','spent'])Object.defineProperty(state,key,{configurable:true,get:()=>this.manager.roomState(state)[key]});}
       return state;
     } catch { return null; }
   }
@@ -306,7 +313,8 @@ class Research {
     const top = best(state);
     const quote = state.ask?.kind === 'paid' ? rentalQuote(state, machine, this.budget) : null;
     const ask = state.ask?.kind === 'paid' ? { ...state.ask, words: quote?.words || this.budget?.error || '请先在电脑上补全训练机的小时单价，再确认这一轮。' } : state.ask;
-    return { ...state, ask, quote, running: this.running(request), next, best: top ? top.n : null, machineInfo: machine, machines: this.machineStore.list(), who: this.who(),
+    const office=this.manager?.roomState?.(state) || {};
+    return { ...state,...office, ask, quote, running: this.running(request), next, best: top ? top.n : null, machineInfo: machine, machines: this.machineStore.list(), who: this.who(),
       steps: this.template.steps.map(s => ({ id: s.id, kind: s.kind, name: s.name })), stepWords: STEP_WORDS };
   }
 
@@ -319,8 +327,12 @@ class Research {
     const state = this.get(request);
     if (!state || !state.roadmap) throw new ResearchError('还没有路线图');
     if (this.running(request) || state.pivotTransfer || ['judging', 'asked'].includes(state.pivot?.status)) throw new ResearchError('请先等这一轮处理完');
+    if(state.roadmap.review?.items.some(require('./planning-review').pending))throw new ResearchError('请先选定路线图会审中的关键分歧');
     if (patch.pivotSettings !== undefined) state.pivotSettings = direction.settings({ ...state.pivotSettings, ...patch.pivotSettings });
     const rm = { ...state.roadmap };
+    if (patch.checkpoint !== undefined) rm.checkpoint = require('./model-files').checkpoint(patch.checkpoint);
+    if (rm.expectsCheckpoint && !rm.checkpoint) throw new ResearchError('请确认训练脚本保存模型的相对路径');
+    const editRoom=['direction','shared','affects'].some(k=>Object.hasOwn(patch,k));
     if (rm.professional && patch.professional) {
       if (state.confirmed) throw new ResearchError('这份专业路线图已经确认');
       rm.professional = Object.fromEntries(Object.entries(rm.professional).map(([k, current]) => {
@@ -367,7 +379,7 @@ class Research {
       state.protocol = chosen;
     }
     if (state.cycleCommandNeeded) {
-      const base = state.cycleResume;
+      const base = state.jointBase || state.cycleResume;
       const overrides = patch.cycleResume || patch.remoteResume || {};
       if (base.reusedCheckpoint && (!overrides.checkpoint || overrides.checkpoint === base.checkpoint)) {
         throw new ResearchError('后来的训练复用了同一个权重文件，请填写最好一轮单独保存的权重路径');
@@ -388,6 +400,7 @@ class Research {
     }
     delete state.pivotStop;
     if(state.resume)state.resume.reproduce=patch.reproduce===true;
+    if(editRoom) Object.assign(rm,this.manager?.roomMeta?.(state,patch));
     state.roadmap = rm;
     state.machine = machineId;
     state.confirmed = true;
@@ -500,6 +513,10 @@ class Research {
       if (signal.aborted) return;
       const state = this.get(request);
       if (!state) throw new ResearchError('找不到这一层');
+      const completed=state.rounds.at(-1);
+      if(completed?.publishingOffice){await this.manager?.roundDecided?.(state,completed,best(state)?.n);delete completed.publishingOffice;this.save(state);}
+      if(this.manager?.receiveOffice?.(state))this.save(state);
+      if(this.manager?.waitingTickets?.(state.folder,state.request))return;
       const activeRun = state.rounds.at(-1)?.run;
       const machine = activeRun?.job && !activeRun.job.ended && activeRun.config ? activeRun.config : state.machine ? this.machineStore.get(state.machine) : null;
       if (state.pivot?.status === 'judging' && !this.judging?.has(request)) {
@@ -508,7 +525,9 @@ class Research {
         state.pivot.words += '。上次会审中断了，你可以先按原方案继续';
         this.save(state);
       }
-      const action = nextAction(state, { paid: Boolean(machine && machine.paid) });
+      const normal = nextAction(state, { paid: Boolean(machine && machine.paid) });
+      const action = this.manager?.officeNext?.(state, normal) || normal;
+      if(action.kind==='joint-wait') return;
       if (action.kind === 'done') return;
       if (action.kind === 'ask') {
         delete state.resumeAfterDecision;
@@ -557,7 +576,7 @@ class Research {
   }
 
   _begin(state, action) {
-    state.rounds.push({ n: action.n, cycle: state.cycleStarts?.at(-1)?.n || 1, title: action.plan.title, plan: action.plan, step: 'change', returns: 0, critiques: 0, fixes: 0, problems: [],
+    state.rounds.push({ n: action.n, cycle: state.cycleStarts?.at(-1)?.n || 1, ...(action.joint?{joint:action.joint}:{}), ...(action.ticket?{ticket:action.ticket}:{}), title: action.plan.title, plan: action.plan, step: 'change', returns: 0, critiques: 0, fixes: 0, problems: [],
       startedAt: this.now(), auto: action.auto });
     if (action.auto) state.sinceUser += 1;
     this._log(state, { who: 'app', text: '开始第 ' + action.n + ' 轮：' + action.plan.title + (action.auto ? '（按推荐方案自动接着跑）' : '') });
@@ -577,15 +596,17 @@ class Research {
     return parts.filter(Boolean).join('\n\n');
   }
 
-  async _ai(stepId, prompt, { cwd = null, signal, state }) {
+  async _ai(stepId, prompt, { cwd = null, signal, state, job }) {
     const s = templates.step(this.template, stepId);
     const round=state.rounds.at(-1);
     const author=stepId==='review' ? round?.change?.by : stepId==='critique' ? round?.conclusion?.by : null;
-    const { maker, checker } = this.who(author);
-    const provider = s.who === 'checker' ? checker : maker;
+    let { maker, checker, model,substitution } = job?{maker:job.provider,model:job.model}:this.who(author,stepId);
+    let provider = s.who === 'checker' ? checker : maker;
     if (s.who==='checker' && author && provider===author) throw new ResearchError('需要连接另一家 AI 独立复核本轮结果');
     if (!provider) throw new ResearchError('还没有连上能用的 AI，请先在「AI 助手」里连接');
     const mode = s.mode === 'write' ? 'write' : s.mode === 'look' ? 'review' : 'plan';
+    if(stepId==='roadmap') prompt += '\n路线图可附 direction（方向短名）、shared（共用配置键）、affects（其他房间 id 和 why）、checkpoint（从训练脚本核对的每轮模型相对路径）；脚本会保存模型但位置不明时给 expectsCheckpoint:true，请用户确认位置。多槽运行时用 SUPER_AGENT_PROJECT_ROOT 定位原地数据。训练脚本应在开始时读取 SUPER_AGENT_GPU_MEM_FRACTION，设置 torch.cuda.set_per_process_memory_fraction。';
+    if(stepId==='change' && this.machineStore.get(state.machine)?.slots?.some(s=>s.mem!=null))prompt+='\n脚本在第一次 CUDA 分配前读取 SUPER_AGENT_GPU_MEM_FRACTION，并调用 torch.cuda.set_per_process_memory_fraction(float(value), 0) 或当前框架等价接口。';
     if (stepId === 'change') prompt += '\n训练如产生权重，请让评估文件的 checkpoint 和 config 记录这一轮独有的相对文件路径，用于以后从这轮接续。';
     if(state.protocol?.type==='groups')prompt+='\n按已确认实验清单逐组输出 trials:[{group,observations:{指标键:{type:"measurement",value,unit,decimals}}}]，不可略去不利的组。'+JSON.stringify(state.protocol.groups);
     else if (state.protocol) prompt += '\n固定评测协议（窗口闭区间、步号从零起，速度 m/s、角速度 rad/s）。评估文件的 trials 应逐例包含 checkpoint、initial(1–10)、mode、trainingSeed、evaluationSeed、survived、taskPass、samples:[{step,vx,vy,wz}]。软件从每例控制步计算，不采信汇总替代。\\n'+JSON.stringify(state.protocol);
@@ -595,14 +616,22 @@ class Research {
         .flatMap(([key, section]) => section.text.split('\n').map((line, i) => key + '.' + (i + 1) + ' ' + line)).join('\n');
       if (stepId === 'review') prompt += '\n' + (await this.manager.contract(state, 'instructions')).review;
     }
-    const output = await this.runAI(provider, prompt, { activity: { folder: state.folder, request: state.request, step: s.id, name: s.name }, purpose: path.basename(state.folder) + ' · ' + state.goal.slice(0, 32) + ' · ' + s.name, mode, cwd, signal });
+    const run=()=>this.runAI(provider,prompt,{activity:{folder:state.folder,request:state.request,step:s.id,name:s.name},
+      purpose:path.basename(state.folder)+' · '+state.goal.slice(0,32)+' · '+s.name,mode,cwd,signal,model});
+    let output;try{output=await run();}catch(e){
+      if(!this.manager?.fallbackResearch || !['roadmap','analyze'].includes(stepId) || !require('./planning-review').canSubstitute(e))throw e;
+      const fallback=this.manager.fallbackResearch(provider);
+      ({provider,model,substitution}=fallback);output=await run();
+    }
     const report = splitReport(typeof output === 'string' ? output : output?.output || '');
+    const proposedTickets=between(report.clean,MARKS[stepId])?.tickets;
+    for(const t of (Array.isArray(proposedTickets)?proposedTickets:[]).slice(0,3)) await this.manager?.ticket?.(state.folder,state.request,t);
     if (this.manager?.suggest && MARKS[stepId]) {
       const candidate = between(report.clean, MARKS[stepId])?.expertCandidate;
       if (candidate) this.manager.suggest(state.folder, state.request, candidate);
     }
     if (this.manager && report.messages.length) await this.manager.deliver(state.folder, state.request, report.messages);
-    return { output: report.clean, provider };
+    return { output: report.clean, provider,model,...(substitution?{substitution}:{}) };
   }
 
   async _workspace(state) {
@@ -618,12 +647,20 @@ class Research {
       const pro = this.manager?.professional?.(state.folder, state.request);
       const hint = pro ? (await this.manager.contract(state, 'instructions')).plan : '';
       const prompt = this._prompt('roadmap', { goal: state.goal, stairs: state.stairs || '' }) + hint;
-      const { output, provider } = await this._ai('roadmap', prompt, { cwd: snap, signal, state });
+      const { output, provider,model,substitution } = await this._ai('roadmap', prompt, { cwd: snap, signal, state });
       const roadmap = parseRoadmap(output);
+      const raw=between(output,MARKS.roadmap);
+      if(raw.checkpoint) roadmap.checkpoint=require('./model-files').checkpoint(raw.checkpoint);
+      if(raw.expectsCheckpoint===true) roadmap.expectsCheckpoint=true;
+      Object.assign(roadmap,this.manager?.roomMeta?.(state,raw));
       if (pro) roadmap.professional = await this.manager.contract(state, 'plan', { sections: between(output, MARKS.roadmap).professional });
       if(state.resume?.thresholds.length) roadmap.thresholds=state.resume.thresholds;
       if(state.resume?.n>=0) roadmap.notes='接着第 '+state.resume.n+' 轮的最好结果。'+(roadmap.notes||'');
-      state.roadmap = { ...roadmap, by: provider };
+      state.roadmap = { ...roadmap, by: provider,...(substitution?{substitution}:{}) };
+      if(this.manager?.roadmapPanel){
+        const panel=await this.manager.roadmapPanel(state,{provider,model,substitution},signal);
+        Object.assign(state.roadmap,panel.proposal,{review:panel.review});state.roadmapAlternatives=panel.changes;
+      }
       this._log(state, { who: provider, step: 'roadmap', text: '拟好了路线图' });
     } finally { this.discard(snap); }
   }
@@ -639,13 +676,31 @@ class Research {
       await ws.git(['restore', '--worktree', '--overlay', '--source=' + commit, '--', ':/']);
       base.prepared = true;
     }
+    const oldHead=state.roadmap.shared?.length ? (r.baseCommit??=await ws.head()) : null;
+    await this.manager?.planMail?.(state,r,signal);
     const step = templates.step(this.template, 'change');
     const problems = r.problems.length ? '上一次发现了下面的问题，请先改好：\n' + r.problems.map(p => '- ' + p).join('\n') : '';
     const prompt = this._prompt('change', this._vars(state, r, { problems }), r.n === 0 ? step.say_baseline : null);
-    const { output, provider } = await this._ai('change', prompt, { cwd: ws.files, signal, state });
+    let report;
+    if(this.manager?.orders){
+      const head=await ws.head(),snapshot=await ws.snapshot(head);
+      try {
+        const names=(await ws.git(['ls-tree','-r','--name-only',head])).split('\n').filter(p=>require('./project-inventory').safeRel(p)).slice(0,250);
+        const order=await this.manager.orders.prepare(state,[state.request,r.n,r.returns,r.critiques,r.fixes].join('-'),'algorithm',
+          JSON.stringify({plan:r.plan,files:names,train:state.roadmap.train,eval:state.roadmap.eval,problems:r.problems}),{filesNeeded:true,signal});
+        report=await this.manager.orders.run(state,order,async(job,instructions)=>{
+          const output=await this._ai('change',prompt+instructions+'\n允许改动的文件：'+JSON.stringify(order.files),{cwd:snapshot,signal,state,job});
+          signal.throwIfAborted();
+          await require('./floor-orders').applyFiles(snapshot,ws.files,order.files,between(output.output,MARKS.change).files);
+          return output;
+        });
+      } finally{this.discard(snapshot);}
+    } else report=await this._ai('change',prompt,{cwd:ws.files,signal,state});
+    const {output,provider,model}=report;
     const result = parseResult(output);
     const commit = await ws.commit('第 ' + r.n + ' 轮：' + r.title);
-    r.change = { ...result, commit, by: provider };
+    r.change = { ...result, commit, by: provider,...(model?{model}:{}) };
+    if (state.roadmap.shared?.length) r.change.keys=await require('./research-rooms').differences(ws,oldHead,commit,state.roadmap.shared);
     r.problems = [];
     r.step = 'review';
     this._log(state, { who: provider, step: 'change', text: result.summary.slice(0, 200) });
@@ -675,6 +730,7 @@ class Research {
           r.professionalBase = from;
         }
       }
+      if(!r.review && !r.returns)this.manager?.runnerGrade?.(state,r,{provider:r.change.by,model:r.change.model},v.verdict==='ok');
       r.review = { ...v, by: provider };
       this._log(state, { who: provider, step: 'review', text: v.verdict === 'ok' ? '审过了' : '要改：' + v.problems.join('；').slice(0, 200) });
       if (v.verdict === 'ok') { r.step = 'run'; return; }
@@ -688,7 +744,16 @@ class Research {
   async _run(state, machine, signal) {
     const r = state.rounds[state.rounds.length - 1];
     if (!machine) throw new ResearchError('这一层的训练机不见了，请重新选一台');
-    if (!this.machines.claim(machine, state.request)) throw new ResearchError('「' + machine.name + '」正在跑别的训练，一台训练机同时只跑一个');
+    while (!this.machines.claim(machine,state.request,state.roadmap.direction || state.goal.slice(0,12),state.folder)) {
+      if (!this.machines.store) throw new ResearchError('「' + machine.name + '」正在跑别的训练，一台训练机同时只跑一个');
+      if(!state.waitingSlot){state.waitingSlot=true;this.save(state);}
+      await pause(Math.min(1000,this.pollMs),signal);
+      if(signal.aborted){this.machines.release(machine,state.request);signal.throwIfAborted();}
+    }
+    delete state.waitingSlot;
+    const assignment=this.machineStore.get(machine.id)?.slots?.find(s=>s.busy?.request===state.request);
+    if(assignment) machine={...machine,assigned:{id:assignment.id,gpu:assignment.gpu,mem:assignment.mem,mig:assignment.mig}};
+
     try {
       const ws = await this._workspace(state);
       if (!r.run || !r.run.job) {   // a new job: send what changed, start train + eval in the background on the machine
@@ -698,22 +763,7 @@ class Research {
         for (const f of changed.files.filter(x => x.status !== 'D' && x.path !== METRICS_FILE && !require('./project-inventory').assetPath(x.path))) files.push({ path: f.path, data: await ws.blob(r.change.commit, f.path) });
         const currentQuote = () => rentalQuote(state, this.machineStore.get(state.machine), this.budget);
         if (machine.paid && (!r.approvedRun || currentQuote()?.version !== r.approvedRun)) { r.approvedRun = null; return; }
-        let train=state.roadmap.train;
-        const base = state.cycleResume || state.resume;
-        if (base) {
-          if (base.machine && base.machine !== machine.id) throw new ResearchError('最好一轮的文件在另一台训练机，请确认原训练机');
-          const remote = base.remote?.machine === machine.id ? base.remote : {};
-          const folder = state.cycleResume && !base.imported ? machine.folder || ws.files : state.folder;
-          for (const field of ['checkpoint', 'config']) {
-            if (!train.includes('{' + field + '}')) continue;
-            const ref = await this.machines.reference(machine, folder, remote[field] || base[field], signal);
-            train = train.replaceAll('{' + field + '}', () => ref);
-          }
-        }
-        await this.machines.send(machine, files, { workCopy: ws.files, signal });
-        state.lastSent = r.change.commit;
         const token = (String(state.request).toLowerCase().replace(/[^a-z0-9]/g, '').slice(-16) || 'floor') + '-' + r.n + '-' + crypto.randomBytes(3).toString('hex');
-        const commands = [{ name: 'train', command: train }, { name: 'eval', command: state.roadmap.eval }];
         r.run = { startedAt: this.now(), config: { ...machine }, machine: machine.name, paid: machine.paid, sent: files.map(f => f.path), phase: '训练' };
         if (machine.paid) {
           const quote = currentQuote();
@@ -722,7 +772,32 @@ class Research {
           r.approvedRun = null;
           this.save(state);
         }
-        r.run.job = await this.machines.start(machine, { token, commands, workCopy: ws.files, signal });
+        if(machine.platform==='autodl'){this.machines.store?.ledger.begin(machine,state.request);machine=await this.manager.powerForRound(machine,state,signal);}
+        let train=state.roadmap.train;
+        const base = state.jointBase || state.cycleResume || state.resume;
+        if (base) {
+          if (base.machine && base.machine !== machine.id) throw new ResearchError('最好一轮的文件在另一台训练机，请确认原训练机');
+          const remote = base.remote?.machine === machine.id ? base.remote : {};
+          const folder = base.sourceFolder || (state.cycleResume && !base.imported ? machine.folder || ws.files : state.folder);
+          for (const field of ['checkpoint', 'config']) {
+            if (!train.includes('{' + field + '}')) continue;
+            const ref = await this.machines.reference(base.sourceFolder?{...machine,folder:base.sourceFolder}:machine, folder, remote[field] || base[field], signal);
+            train = train.replaceAll('{' + field + '}', () => ref);
+          }
+        }
+
+        const commands = [{ name: 'train', command: train }, { name: 'eval', command: state.roadmap.eval }];
+        machine=this.machines.isolate ? await this.machines.isolate(machine,ws,r.change.commit,token,signal) : machine;
+        r.run.config={...machine};
+        if(!machine.assigned || machine.assigned.gpu==null) await this.machines.send(machine,files,{workCopy:ws.files,signal});
+        state.lastSent=r.change.commit;
+        this.machines.store?.ledger.begin(machine,state.request);
+        // Save the actual slot and token before launching. A restart may poll the same
+        // process, but must never launch a second paid job to find out whether it started.
+        r.run.job={token,folder:machine.folder || ws.files,dir:'.super-agent-run/'+token,launching:true};
+        this.save(state);
+        try {r.run.job = await this.machines.start(machine, { token, commands, workCopy: ws.files, signal });}
+        catch(e){if(signal.aborted){await this.machines.cancel(machine,r.run.job).catch(()=>{});r.run.job=null;}throw e;}
         // what a later reader (保安) needs to retrace the round: the version, the files sent, the commands, where the data is
         r.trace = { commit: r.change.commit, sent: r.run.sent, commands: { train: state.roadmap.train, eval: state.roadmap.eval },
           machine: { name: machine.name, kind: machine.kind, host: machine.host, folder: r.run.job.folder }, job: r.run.job.dir,
@@ -744,6 +819,7 @@ class Research {
           if (error.unreachable && ++misses < 60) { r.run.words = error.message; this.save(state); await pause(this.pollMs, signal); continue; }
           throw error;
         }
+        if(r.run.job.launching && !st.done && !st.alive && !st.tail && this.now()-r.run.startedAt>120000)throw new ResearchError('无法确认训练是否已启动，请检查本轮后台任务后再继续');
         const tail = st.tail.slice(-1500), phase = st.exits.train === undefined ? '训练' : '评估';
         if (st.alive || st.done || (tail && tail !== r.run.tail) || phase !== r.run.phase) r.run.checkedAt = this.now();
         r.run.tail = tail;
@@ -771,13 +847,16 @@ class Research {
       r.run.endedAt = this.now();
       r.run.elapsedMs = st.elapsedMs;
       r.run.job = { ...r.run.job, ended: true };
+      r.trace??={commit:r.change.commit,sent:r.run.sent,attempts:[r.run.job.token]};
       for (const [name, which] of [['train', '训练'], ['eval', '评估']]) {
         const code = st.exits[name];
-        if (code === 0) continue;
+        if (code === 0 && st.oom!==name) continue;
         r.run.ok = false;
         (r.executionErrors ??= []).push({attempt:r.run.job.token,phase:name,exit:Number.isInteger(code)?code:null});
         r.run.job = null;
+        if(st.oom===name || /CUDA out of memory|OutOfMemoryError/i.test(st.tail)) throw new ResearchError('显存不够，建议这间房换一个整卡槽位或调小 batch');
         const why = which + (code === undefined ? '没有跑完' : '跑崩了（退出码 ' + code + '）');
+        if(machine.assigned?.gpu!=null)throw new ResearchError(why+'。请核对本槽位日志；如显存不够，可换整卡槽位或调小 batch');
         if (r.fixes < (this.loop.crash_fixes || 1)) {
           r.fixes += 1;
           r.problems = [why + '，最后的输出是：\n' + st.tail.slice(-1500)];
@@ -788,9 +867,10 @@ class Research {
         throw new ResearchError(why + '：' + st.tail.trim().split('\n').slice(-3).join(' ').slice(0, 300));
       }
       const data = await this.machines.metrics(machine, { workCopy: ws.files, signal });
-      r.data = { metrics: data.metrics, curves: data.curves };
+      r.data = { metrics: data.metrics, curves: data.curves, ...(data.precision?{precision:data.precision}:{}), ...(data.mode?{mode:data.mode}:{}) };
+      if (state.protocol) r.protocol={id:state.protocol.id};
       // An expert rerun can replace this attempt's metrics. Its artifact references must travel with those measurements.
-      r.checkpoint = data.checkpoint;
+      r.checkpoint = data.checkpoint || state.roadmap.checkpoint;
       r.config = data.config;
       if (state.protocol) {
         const attempt=r.run.job.token;
@@ -803,10 +883,13 @@ class Research {
       r.run.phase = null;
       r.step = 'analyze';
       this._log(state, { who: 'machine', step: 'run', text: '跑完了，取回了指标' });
-      if (machine.paid) this.remind('训练跑完了', '「' + machine.name + '」是租的训练机，不用的话记得关机，免得空转花钱。');
+      if (machine.paid && machine.platform!=='autodl') this.remind('训练跑完了', '「' + machine.name + '」是租的训练机，不用的话记得关机，免得空转花钱。');
     } finally {
-      if (r.run?.charge && (!r.run.job || r.run.job.ended)) this.budget?.finish(r.run.charge, r.run.elapsedMs);
-      this.machines.release(machine, state.request);
+      const keepSlot=Boolean(r.run?.job && !r.run.job.ended && this.machines.store);
+      if(!keepSlot){
+        const share=this.machines.release(machine,state.request,r.run?.elapsedMs);
+        if(r.run?.charge && (!r.run.job || r.run.job.ended)) this.budget?.finish(r.run.charge,share ?? r.run.elapsedMs);
+      }
     }
   }
 
@@ -817,8 +900,10 @@ class Research {
     const problems = r.critique && r.critique.verdict === 'changes' ? '上一版结论被挑出了这些毛病，请改正后重写：\n' + r.critique.problems.map(p => '- ' + p).join('\n') : '';
     const prompt = this._prompt('analyze', this._vars(state, r, { summary: r.change ? r.change.summary : '', verdict: verdictLines(r.verdict),
       curves: curveLines(r.data.curves), problems }));
+    const readMail=this.manager?.readMail?.(state);
     const { output, provider } = await this._ai('analyze', prompt, { signal, state });
     r.conclusion = { ...parseConclusion(output), by: provider };
+    readMail?.();
     r.step = 'critique';
     this._log(state, { who: provider, step: 'analyze', text: r.conclusion.text.slice(0, 200) });
   }
@@ -870,7 +955,12 @@ class Research {
     r.flaws = v.problems;
     r.step = 'decided';
     r.endedAt = this.now();
-    await this._considerPivot(state, signal);
+    if(this.manager?.roundDecided){
+      r.publishingOffice=true;this.save(state);
+      await this.manager.roundDecided(state,r,best(state)?.n);
+      delete r.publishingOffice;this.save(state);
+    }
+    if (!r.joint) await this._considerPivot(state, signal);
     state.cycles = direction.cycles(state);
     await this.notes(state.request, r, state).catch(() => {});
   }
@@ -890,9 +980,9 @@ class Research {
     this.judging.add(state.request);
     try {
       const result = await this.manager.judgePivot(state, { ...pivot }, signal);
-      if (!result?.verdict || !['tune', 'survey', 'floor', 'stop'].includes(result.verdict.kind) ||
+      if (!result?.verdict || !['tune', 'survey', 'floor', 'room', 'stop'].includes(result.verdict.kind) ||
           !result.verdict.reason || !result.verdict.question || !result.review ||
-          !result.review.planner || !result.review.critic || result.review.critic === result.review.planner)
+          !result.review.planner || !result.review.critic || (result.review.critic === result.review.planner && result.review.selfReview !== true))
         throw new ResearchError('未取得独立会审意见');
       pivot.verdict = result.verdict;
       pivot.review = result.review;
@@ -958,6 +1048,7 @@ class Research {
       this._saveDecision(state, r.pivotDecision);
       await this.recoverPivot(request);
     } else {
+      if (approve && p.verdict.kind==='room') this.manager?.roomPivot?.(state,p);
       if (approve && p.verdict.kind === 'stop') state.pivotStop = true;
       if (approve && p.verdict.kind === 'tune') {
         r.next = { title: '按会审建议调参', what: p.verdict.question };

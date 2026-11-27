@@ -75,9 +75,10 @@ test('a real research drive pauses for one independent review, then resumes only
       if (!items.has(args.message_id)) items.set(args.message_id,{id:'supplement',text:args.suggestions[0].text});
       return [items.get(args.message_id)];
     }}),
-    settings:{roles:{plan:'claude'},notesVault:()=>null}, agents:()=>['claude','codex','antigravity'].map(id=>({id})),
+    settings:{roles:{plan:'claude',research:{provider:'claude',model:require('../src/providers').modelFor('claude','hard')},runner:{provider:'claude',model:'sonnet'}},notesVault:()=>null}, agents:()=>['claude','codex','antigravity'].map(id=>({id})),
     secretOf:()=>null, critic:()=> 'codex', send(){}, notify(){},
     runAI: async (provider,prompt,{activity,model}) => {
+      if(prompt.includes('OFFICE_ORDER_JSON')) return tagged('OFFICE_ORDER_JSON',{steps:[{action:'对照旧的调查记录，查清低附着下大初速打滑的方法',result:'调研报告'}],files:[]});
       if (activity.step === 'critique') return tagged('CRITIQUE_JSON',{verdict:'ok',problems:[]});
       if (activity.step === 'pivot') {
         calls.push(provider);
