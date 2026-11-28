@@ -207,6 +207,8 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   githubPublish: name => ipcRenderer.invoke('github:publish', String(name)),
   githubRepos: () => ipcRenderer.invoke('github:repos'),
   githubTake: fullName => ipcRenderer.invoke('github:take', String(fullName)),
+  githubFeedback: request => ipcRenderer.invoke('github:feedback', request),
+  githubReturnFeedback: (request,key,module) => ipcRenderer.invoke('github:return-feedback', request,key,module),
   githubDeliver: request => ipcRenderer.invoke('github:deliver', String(request)),
   githubMerge: request => ipcRenderer.invoke('github:merge', String(request)),
   githubOpen: request => ipcRenderer.invoke('github:open', typeof request === 'string' ? request : null),

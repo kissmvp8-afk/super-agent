@@ -376,7 +376,7 @@ def _work(channel, method, params):
         if method == 'work.applied':
             return work.applied(rid, params.get('files'))
         if method == 'work.tweak':
-            return work.tweak(rid, _int(params.get('module')), params.get('text'))
+            return work.tweak(rid, _int(params.get('module')), params.get('text'), feedback_key=params.get('feedback_key'))
     raise OutlineError('不支持的操作')
 
 
