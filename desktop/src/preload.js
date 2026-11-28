@@ -192,6 +192,9 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   launchSuggestions: (messageId, indices, fast) => ipcRenderer.invoke('coordinator:launch-suggestions',
     String(messageId || ''), indices, fast === true),
   onCoordinatorChanged: callback => ipcRenderer.on('coordinator:changed', (_event, message) => callback(message)),
+  // 「总管正在做什么」 while a coordinator works out its answer: { words, who } (and folder, for a project's coordinator)
+  onCoordinatorDoing: callback => ipcRenderer.on('coordinator:doing', (_event, message) => callback(message)),
+  onAssistantDoing: callback => ipcRenderer.on('assistant:doing', (_event, message) => callback(message)),
   onLaunchChanged: callback => ipcRenderer.on('launch:changed', (_event, message) => callback(message)),
   onPreviewChanged: callback => ipcRenderer.on('preview:changed', (_event, message) => callback(message)),
   onArenaChanged: callback => ipcRenderer.on('arena:changed', (_event, message) => callback(message)),

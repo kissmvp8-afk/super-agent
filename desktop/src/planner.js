@@ -117,7 +117,10 @@ const timeoutFor = (mode, timeout) => timeout || (mode === 'write' ? WRITE_TIMEO
 
 // Claude's event stream (CLAUDE_STREAM) turned back into text: what it says along the way (for the progress view), its final answer
 // and the tokens of the run. A line that is not one of its events is kept as plain text, so an older program still works.
-function claudeStream() {
+// onStep (optional) hears what Claude is doing as it goes: { kind: 'tool', name, input } for a tool call, { kind: 'think' } and
+// { kind: 'text' } when it is thinking or writing again (doing.js turns these into the coordinator's 「正在…」 line).
+function claudeStream(onStep = null) {
+  const step = event => { if (onStep) try { onStep(event); } catch { /* only a label */ } };
   let pending = '', result = null, usage = null, failed = false;
   const line = text => {
     const trimmed = text.trim();
@@ -126,6 +129,11 @@ function claudeStream() {
     if (trimmed[0] === '{') try { event = JSON.parse(trimmed); } catch { event = null; }
     if (!event || typeof event.type !== 'string') return text + '\n';
     if (event.type === 'assistant' && Array.isArray(event.message?.content)) {
+      for (const part of event.message.content) {
+        if (part?.type === 'tool_use' && typeof part.name === 'string') step({ kind: 'tool', name: part.name, input: part.input && typeof part.input === 'object' ? part.input : {} });
+        else if (part?.type === 'thinking') step({ kind: 'think' });
+        else if (part?.type === 'text') step({ kind: 'text' });
+      }
       return event.message.content.map(part => part?.type === 'text' && typeof part.text === 'string' ? part.text + '\n'
         : part?.type === 'tool_use' && typeof part.name === 'string' ? '（' + part.name + '）\n' : '').join('');
     }
@@ -245,7 +253,7 @@ async function run(id, prompt, options = {}) {
 }
 
 async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, secret = null, env = process.env, platform = process.platform,
-  timeout = null, onProgress = () => {}, onExecuted = null, signal = null, stageRefs = null } = {}) {
+  timeout = null, onProgress = () => {}, onStep = null, onExecuted = null, signal = null, stageRefs = null } = {}) {
   id = providers.canonical(id);
   const spec = MODES[mode] && MODES[mode][id];
   if (!spec) throw new PlannerError(mode === 'plan' ? '这一家暂时不能用来做规划，请在“AI 助手”里换一家' : '这一家暂时不能用来写代码或检查');
@@ -287,7 +295,7 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
       let received = 0;    // what the program printed, before turning Claude's events back into text
       let errors = '';     // the end of what it said on stderr: why it failed, when it says so
       let errorsHead = ''; // the start of it: a program that cannot start says why first
-      const stream = id === 'claude' ? claudeStream() : null;
+      const stream = id === 'claude' ? claudeStream(onStep) : null;
       let finished = false;
       const timer = setTimeout(() => stop('AI 太久没有完成（超过 ' + Math.round(limit / 60000) + ' 分钟），已停止'), limit);
       const abort = () => stop('已取消', true);

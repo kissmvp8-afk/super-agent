@@ -44,6 +44,7 @@ const maintenance = require('./cleaner');
 const { Patrol } = require('./patrol');
 const { districtView, districtReport, patrolId } = require('./attention');
 const { IdeaInbox } = require('./idea-inbox');
+const doing = require('./doing');
 const ideaActions = require('./idea-actions');
 const guideExperts = require('./guide-experts');
 const { districtInquiry } = require('./floor-mail');
@@ -596,10 +597,20 @@ async function runAI(id, prompt, options = {}) {
   const activity = options.activity && { ...options.activity, provider: id, lastActivity: null };
   if (options.model) options = { ...options, model: await realModel(id, options.model) };
   const told = { ...options, onModelFallback: info => { tellModelFallback(info); options.onModelFallback?.(info); } };
-  const monitored = activity ? { ...told,
+  let monitored = activity ? { ...told,
     onStart: () => { activity.lastActivity = Date.now(); activeOfficeSteps.add(activity); options.onStart?.(); },
     onProgress: chunk => { activity.lastActivity = Date.now(); options.onProgress?.(chunk); },
   } : told;
+  // A coordinator answering the person (doing.track): what this run does shows as its 「正在…」 line.
+  const watched = doing.watchRun(id);
+  if (watched) {
+    doing.who(providers.provider(id).name);
+    const inner = monitored;
+    monitored = { ...inner,
+      onProgress: chunk => { watched.progress(chunk); inner.onProgress?.(chunk); },
+      onStep: event => { watched.step(event); inner.onStep?.(event); },
+    };
+  }
   try {
     return await budget.runAI(id, prompt, monitored, {
       name: providers.provider(id).name, timeout: planner.timeoutFor(options.mode, options.timeout), run: planner.run, usage,
@@ -1859,8 +1870,9 @@ function registerActions() {
   handle('ideas:card',ideaAction);
   // The project assistant above the projects list: the same answer as the phone's first page (phone.js askAssistant), with each
   // link carrying the folder so the page can go straight there. folder: the project picked after "放进哪个项目？".
-  handle('assistant:ask', async (text, folder, history, ref) => askAssistant(phoneActions,
-    { text: String(text || ''), folder: typeof folder === 'string' ? folder : null, history: Array.isArray(history) ? history : [], ref }));
+  // While it works, 「assistant:doing」 tells the page what the 小区总管 is doing now (doing.js).
+  handle('assistant:ask', async (text, folder, history, ref) => doing.track(now => send('assistant:doing', now), () => askAssistant(phoneActions,
+    { text: String(text || ''), folder: typeof folder === 'string' ? folder : null, history: Array.isArray(history) ? history : [], ref })));
   handle('assistant:found', async (seed, repo, topic) => foundProject({
     ...phoneActions, foundProject: (seed, options) => phoneActions.foundProject(seed,{...options,topic}),
   },seed,{repo:typeof repo==='string'?repo:null}));
@@ -2932,7 +2944,8 @@ function registerActions() {
   handle('coordinator:send', async (text, images, floor = null, ref = null) => {
     const project = projectInfo();
     if (!project) throw new Error('请先选择一个项目文件夹');
-    return coordinatorTurn(project, text, images, typeof floor === 'string' ? floor : null, ref);
+    return doing.track(now => send('coordinator:doing', { folder: project.folder, ...now }),
+      () => coordinatorTurn(project, text, images, typeof floor === 'string' ? floor : null, ref));
   });
 
   // One turn of the one input box, for the computer and for the phone alike (the phone may be looking at another project folder).
@@ -3001,6 +3014,7 @@ function registerActions() {
   }
 
   async function processTurn(project, cleanText, images, floor, ref) {
+    doing.say('正在理解你的意思');
     projectStore.upgrade(project.folder);
     if (projectStore.projects[project.folder]?.professional.pending && /^(?:不要|不用|不开|先不|打开|开启)(?:专业模式)?[。！!\s]*$/.test(cleanText)) {
       const enabled = /^打|^开/.test(cleanText);
@@ -3044,6 +3058,7 @@ function registerActions() {
     const quickTuning = coordinator.parseTuning(cleanText);
     if (!withImages && !quickTuning.pureCommand && !coordinator.statusQueryScope(cleanText)) {
       const rooms = (settings.projects || []).map(folder=>({folder,name:path.basename(folder)}));
+      doing.say('正在看这句话该谁来接');
       const relayed = await districtInquiry(building.floors,rooms,cleanText,project.folder,building.reopen);
       const last = projectStore.get(project.folder).messages.at(-1);
       const continuation = !/^(?:请|帮我|新增|修改|实现|开发|添加|删除|把)/.test(cleanText) && last?.kind === 'idea' ? last.ideaRef : null;
@@ -3061,6 +3076,7 @@ function registerActions() {
     const open = openForRouting(project.folder, before).filter(r => !floor || floorFor(project.folder, r.id) === floor);
     if (withImages || coordinator.routeCandidate(cleanText, quickTuning, open.length)) {
       const p = projectStore.get(project.folder);
+      doing.say('正在判断这是补充还是新需求');
       const route = await coordinator.routeRequest(cleanText, open, p.messages, async prompt => {
         const fallback = coordinator.pickCoordinatorJob(agents(), p.coordinatorModel, settings.roles.plan, { held: throttledProviders() });
         const answer = await quickAnswer(prompt, { folder: project.folder, purpose: project.name + ' · 判断补充还是新需求', fallback });
@@ -3117,6 +3133,7 @@ function registerActions() {
     }
 
     // 2. Smart 3-way routing: fast local status / decoupled Coordinator AI triage / safe heuristic fallback.
+    doing.say('正在看这个项目的进度');
     const { requests, overview } = await projectOverview(project.folder);
     if (!overview) throw new Error('暂时读不到这个项目的任务记录，请稍后重试');
     const pState = projectStore.get(project.folder);
@@ -3152,7 +3169,9 @@ function registerActions() {
         const options = {folder:project.folder,purpose:project.name + ' · 项目总管回复',mode:lightMode(job.provider),
           model:job.model,secret:secretOf(job.provider),timeout:90000};
         // One run per message: a reply with too many questions is cut here (the first ones are kept), not asked for again.
+        doing.say('正在想怎么回你');
         const result = await runAI(job.provider,prompt,options);
+        doing.say('正在整理回复');
         decision = coordinator.parseCoordinatorOutput(result.tail);
         if (decision) decision.reply = ideaGuide.keepQuestions(decision.reply, decision.memoryNote ? 1 : 2);
       } catch (error) {

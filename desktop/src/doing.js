@@ -1,0 +1,110 @@
+'use strict';
+// 「总管正在做什么」: while a coordinator (小区总管 or a project's 总管) works out an answer, one short plain line says what it is
+// doing right now: a stage of its own work (正在理解你的意思, 正在整理灵感卡) or what the AI is actually doing when its program says so
+// (Claude's stream-json tool events: 正在查资料：SAC 温度系数; other programs' printed tool lines where they are recognisable).
+// Nothing the AI writes as its answer is ever shown here, only these labels.
+//
+// track(report, fn) runs fn with a reporter; anything fn starts (also through awaits and child processes) can call say()/who()
+// without passing it around. report({ words, who }) is called at most every GAP ms, with the latest line.
+const { AsyncLocalStorage } = require('async_hooks');
+const path = require('path');
+
+const store = new AsyncLocalStorage();
+const GAP = 600;
+
+function clip(text, max = 24) {
+  const s = String(text || '').replace(/\s+/g, ' ').trim();
+  return Array.from(s).length > max ? Array.from(s).slice(0, max - 1).join('') + '…' : s;
+}
+const base = file => clip(path.basename(String(file || '')), 28);
+function host(url) { try { return new URL(String(url)).hostname.replace(/^www\./, ''); } catch { return ''; } }
+
+// One tool call of an AI, in plain words. null: nothing worth saying.
+function fromTool(name, input = {}) {
+  name = String(name || '');
+  input = input && typeof input === 'object' ? input : {};
+  if (/^web_?search$|google_web_search|^search$/i.test(name)) return input.query ? '正在查资料：' + clip(input.query) : '正在查资料';
+  if (/^web_?fetch$|fetch_url|^fetch$/i.test(name)) { const h = host(input.url || input.prompt); return h ? '正在看网页：' + h : '正在看网页'; }
+  if (/^(?:read|read_file|readfile|notebookread|view)$/i.test(name)) return input.file_path || input.path ? '正在看文件：' + base(input.file_path || input.path) : '正在看文件';
+  if (/^(?:grep|glob|ls|list_directory|search_file_content|find)$/i.test(name)) return '正在翻找相关的文件';
+  if (/^(?:bash|shell|run_shell_command|exec)$/i.test(name)) return '正在运行一条命令';
+  if (/^(?:edit|write|multiedit|notebookedit|write_file|replace)$/i.test(name)) return input.file_path || input.path ? '正在改文件：' + base(input.file_path || input.path) : '正在改文件';
+  if (/^(?:task|agent)$/i.test(name)) return '正在请帮手一起看';
+  if (/^todo/i.test(name)) return '正在列要做的几步';
+  const mcp = name.match(/^mcp__([^_]+(?:_[^_]+)*)__(.+)$/);
+  if (mcp) return '正在用 ' + clip(mcp[1], 16) + ' 查';
+  return name ? '正在用工具：' + clip(name, 20) : null;
+}
+
+// A line another program printed while it works (Codex, Gemini/Antigravity, Kimi, OpenCode): only clear tool lines are read.
+function fromLine(line) {
+  const s = String(line || '').trim();
+  if (!s || s.length > 240) return null;
+  let m = s.match(/(?:web[_ ]?search|google_web_search|searching(?: the web)?(?: for)?|searched(?: the web)?(?: for)?)\s*[:：(]?\s*["“'(]?([^"”')]{2,80})["”')]?\s*\)?$/i);
+  if (m) return '正在查资料：' + clip(m[1]);
+  m = s.match(/(?:web_?fetch|fetching|fetch_url)\s*[:：(]?\s*(https?:\/\/\S+)/i);
+  if (m) return host(m[1]) ? '正在看网页：' + host(m[1]) : '正在看网页';
+  m = s.match(/^(?:[✓✔•>*-]\s*)?(?:read_file|readfile|reading|read)\s*[:：(]?\s*["'`]?([^\s"'`)]+\.[A-Za-z0-9]{1,8})/i);
+  if (m) return '正在看文件：' + base(m[1]);
+  if (/^(?:[✓✔•>*-]\s*)?(?:exec|run_shell_command|running command)\b/i.test(s)) return '正在运行一条命令';
+  return null;
+}
+
+// The reporter behind track(): keeps the stage (what the coordinator is on), the latest action (a tool of the AI, cleared when the AI
+// goes back to thinking) and who answers; tells report() the line to show, at most every GAP ms, never the same line twice.
+function reporter(report, { now = Date.now, gap = GAP } = {}) {
+  let stage = '', action = '', name = '', sent = '', last = -Infinity, timer = null, ended = false;
+  const line = () => action || stage;
+  function flush() {
+    timer = null;
+    if (ended) return;
+    const words = line(), key = words + '\u0000' + name;
+    if (!words || key === sent) return;
+    sent = key;
+    last = now();
+    try { report({ words, who: name || null }); } catch { /* the page went away */ }
+  }
+  function soon() {
+    if (ended || timer) return;
+    const wait = Math.max(0, last + gap - now());
+    if (!wait) flush();
+    else { timer = setTimeout(flush, wait); timer.unref?.(); }
+  }
+  return {
+    say(words) { stage = clip(words, 40); action = ''; soon(); },
+    act(words) { if (words) { action = clip(words, 40); soon(); } },
+    think() { if (action) { action = ''; soon(); } },
+    who(n) { name = clip(n, 20); soon(); },
+    end() { ended = true; clearTimeout(timer); },
+  };
+}
+
+function track(report, fn) {
+  const r = reporter(report);
+  return store.run(r, async () => { try { return await fn(); } finally { r.end(); } });
+}
+const current = () => store.getStore() || null;
+const say = words => current()?.say(words);
+const who = name => current()?.who(name);
+
+// For one AI run (main.js runAI): what it does, read from Claude's events (onStep) or another program's printed lines (onProgress).
+function watchRun(id) {
+  const r = current();
+  if (!r) return null;
+  let pending = '';
+  return {
+    step(event) {
+      if (event?.kind === 'tool') r.act(fromTool(event.name, event.input));
+      else if (event?.kind === 'think' || event?.kind === 'text') r.think();
+    },
+    progress(chunk) {
+      if (id === 'claude') return;   // Claude's own events come through step()
+      pending += String(chunk || '');
+      const lines = pending.split('\n');
+      pending = lines.pop().slice(-400);
+      for (const l of lines) { const w = fromLine(l); if (w) r.act(w); }
+    },
+  };
+}
+
+module.exports = { track, current, say, who, watchRun, reporter, fromTool, fromLine, GAP };
