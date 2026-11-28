@@ -1,0 +1,218 @@
+'use strict';
+
+const crypto = require('node:crypto');
+const { execFile } = require('node:child_process');
+const { promisify } = require('node:util');
+const git = promisify(execFile);
+const digest = (data) => crypto.createHash('sha256').update(JSON.stringify(data)).digest('hex');
+const { schedule } = require('./renderer/routine-schedule');
+
+// Latest eligible local date; a sleeping computer catches up once on wake.
+function dueSlot(schedule, now) {
+  const next = new Date(now);
+  const [hour, min] = schedule.time.split(':').map(Number);
+  next.setHours(hour, min, 0, 0);
+  if (next.getTime() > now) next.setDate(next.getDate() - 1);
+  while (
+    (schedule.period === 'weekly' && next.getDay() !== schedule.day) ||
+    (schedule.period === 'weekdays' && (next.getDay() === 6 || next.getDay() === 0))
+  )
+    next.setDate(next.getDate() - 1);
+  return next.getTime();
+}
+
+function researchRows(project, read) {
+  const rows = [];
+  for (const floor of project.floors.filter((f) => f.template === 'research')) {
+    for (const request of floor.requests) {
+      const state = read(request);
+      if (!state) continue;
+      for (const r of state.rounds || []) {
+        if (r.step !== 'decided' || !Array.isArray(r.verdict) || !r.data?.metrics) continue;
+        const metrics = r.verdict
+          .filter((g) => Number.isFinite(g.value))
+          .map((g) => ({
+            key: g.key,
+            name: g.label || g.key,
+            unit: g.unit || '',
+            op: g.op,
+            target: g.target,
+            value: g.value,
+          }));
+        if (metrics.length)
+          rows.push({
+            request,
+            room: state.direction || state.roadmap?.direction || state.goal || floor.name,
+            n: r.n,
+            improvement: require('./research-cycles').settings(state.pivotSettings).improvement,
+            group: [r.data.mode || '', r.protocolVersion || state.protocol?.version || ''].join('/'),
+            metrics,
+          });
+      }
+    }
+  }
+  return rows.sort((a, b) => a.request.localeCompare(b.request) || a.n - b.n);
+}
+
+async function projectRows(folder, list) {
+  const requests = await list(folder);
+  const rows = requests
+    .map((r) => ({
+      request: r.id,
+      title: String(r.plain || r.text || '')
+        .split('\n')[0]
+        .slice(0, 80),
+      done: r.work?.done ?? r.done ?? 0,
+      total: r.work?.total ?? r.total ?? 0,
+      failed: r.failed || r.attention?.failed || 0,
+      status: r.outline?.status || r.status || '',
+      version: r.outline?.version || 0,
+      applied: Boolean(r.work?.applied),
+    }))
+    .sort((a, b) => a.request.localeCompare(b.request));
+  let commit = null;
+  try {
+    commit = (await git('git', ['-C', folder, 'log', '-1', '--format=%H', '--', '.'], { timeout: 3000 })).stdout.trim();
+  } catch (e) {
+    if (
+      !/not a git repository|does not have any commits|Needed a single revision|unknown revision|not found/i.test(
+        e.stderr || e.message,
+      ) &&
+      e.code !== 'ENOENT'
+    )
+      throw e;
+  }
+  return { rows, commit };
+}
+
+const cell = (v) =>
+  String(v ?? '')
+    .replace(/[\r\n|<>]/g, ' ')
+    .slice(0, 120);
+function compare(source, snapshot, known) {
+  const previous = new Set(known),
+    ids = [],
+    lines = [],
+    alerts = [];
+  if (source === 'rounds') {
+    const last = new Map();
+    for (const r of snapshot.rows) {
+      const hash = digest(r);
+      ids.push(hash);
+      for (const m of r.metrics) {
+        const key = JSON.stringify([r.request, r.group, m.key, m.unit, m.op, m.target]),
+          before = last.get(key);
+        if (!previous.has(hash)) {
+          lines.push([r.room, r.n, m.name, before?.value ?? '—', m.value, m.unit].map(cell).join(' | '));
+          if (
+            before &&
+            Math.abs(m.value - before.value) >= (r.improvement || 0) * (Math.abs(m.target) || 1) &&
+            ((m.op === '<=' && m.value > before.value) || (m.op === '>=' && m.value < before.value))
+          )
+            alerts.push(
+              cell(r.room) +
+                ' 第 ' +
+                r.n +
+                ' 轮' +
+                cell(m.name) +
+                '从 ' +
+                before.value +
+                ' 变为 ' +
+                m.value +
+                ' ' +
+                cell(m.unit),
+            );
+        }
+        last.set(key, m);
+      }
+    }
+    if (lines.length) lines.unshift('方向 | 轮次 | 指标 | 上轮 | 本轮 | 单位', '--- | --- | --- | --- | --- | ---');
+  } else {
+    for (const r of snapshot.rows) {
+      const hash = digest(r);
+      ids.push(hash);
+      if (!previous.has(hash)) {
+        lines.push('- ' + cell(r.title) + ' · 已完成 ' + r.done + '/' + r.total + (r.failed ? ' · 遇到问题' : ''));
+        if (r.failed) alerts.push(cell(r.title) + ' 遇到问题');
+      }
+    }
+    if (snapshot.commit) {
+      ids.push(snapshot.commit);
+      if (!previous.has(snapshot.commit)) lines.push('项目提交 ' + snapshot.commit.slice(0, 12));
+    }
+  }
+  return { ids, body: lines.join('\n'), alert: alerts[0] || '' };
+}
+
+class Routines {
+  constructor({ store, read, write, changed, notify, now = Date.now }) {
+    Object.assign(this, { store, read, write, changed, notify, now });
+    this.active = new Map();
+    let recovered = false;
+    for (const project of Object.values(store.data?.projects || {}))
+      for (const f of project.floors) {
+        if (f.routine && ['checking', 'working'].includes(f.routine.status)) {
+          f.routine.status = 'waiting';
+          f.routine.error = '上次检查中断，可点现在检查续上';
+          recovered = true;
+        }
+      }
+    if (recovered) store.save();
+  }
+  run(folder, floor, manual = false) {
+    const key = folder + '\0' + floor.id;
+    if (this.active.has(key)) return this.active.get(key).promise;
+    const controller = new AbortController();
+    const promise = this.check(folder, floor, manual, controller.signal).finally(() => this.active.delete(key));
+    this.active.set(key, { controller, promise });
+    return promise;
+  }
+  cancel(folder, floor) {
+    this.active.get(folder + '\0' + floor.id)?.controller.abort();
+  }
+  stop() {
+    for (const { controller } of this.active.values()) controller.abort();
+  }
+  async check(folder, floor, manual, signal) {
+    const r = floor.routine;
+    if (!r || !r.enabled || floor.state === 'done') return;
+    const now = this.now(),
+      slot = dueSlot(r.schedule, now);
+    if (!manual && (slot < floor.createdAt || slot <= (r.slot || 0))) return;
+    r.slot = Math.max(slot, r.slot || 0);
+    r.status = 'checking';
+    this.store.save();
+    try {
+      const view = await this.read(folder, r.schedule.source);
+      const result = compare(r.schedule.source, view, r.known || []);
+      if (!r.enabled || signal.aborted) return;
+      r.checked = now;
+      if (!result.body) {
+        r.known = result.ids;
+        r.status = 'skipped';
+        return;
+      }
+      // Persist the scheduled period before dispatch. A restart never repeats an uncertain billed call.
+      r.status = 'working';
+      this.store.save();
+      const note = r.schedule.ai ? await this.write(folder, floor, result.body, signal) : '';
+      if (!r.enabled || signal.aborted) return;
+      const report = { at: now, body: result.body, note, alert: result.alert };
+      r.reports = [...(r.reports || []), report].slice(-8);
+      r.known = result.ids;
+      r.status = 'done';
+      r.error = null;
+      this.store.save();
+      if (result.alert) this.notify(folder, '例行检查发现变化', result.alert);
+    } catch (error) {
+      if (!r.enabled) return;
+      r.error = String(error.message || '这次没有完成').slice(0, 200);
+      r.status = 'waiting';
+    } finally {
+      this.store.save();
+      this.changed(folder);
+    }
+  }
+}
+
+module.exports = { schedule, dueSlot, researchRows, projectRows, compare, Routines };

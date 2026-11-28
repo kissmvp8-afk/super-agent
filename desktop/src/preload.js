@@ -53,6 +53,7 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   reportDiff: (request, part, index, revision, offset) => ipcRenderer.invoke('professional:diff', request, part, index, revision, offset),
   setProfessional: (folder, floor, value) => ipcRenderer.invoke('professional:set', folder, floor, value),
   expertOffice: (action, input = {}) => ipcRenderer.invoke('experts:office', action, input),
+  routine: (floor,action) => ipcRenderer.invoke('floors:routine', floor,action),
   listFloors: () => ipcRenderer.invoke('floors:list'),
   addFloors: (items, before = null) => ipcRenderer.invoke('floors:add', Array.isArray(items) ? items.slice(0, 12).map(i => ({ template: String(i.template || ''),
     name: i.name ? String(i.name) : undefined, goal: String(i.goal || '') })) : [], before),

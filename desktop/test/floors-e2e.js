@@ -466,6 +466,19 @@ async function main() {
       eval:'python3 -c "import json;json.dump({\'metrics\':{\'distance\':0.45}},open(\'super_agent_metrics.json\',\'w\'))"'};
     await page.evaluate(({id,patch})=>window.superAgent.researchConfirm(id,patch),{id:req.id,patch});
     await waitState(id=>window.superAgent.researchView(id),req.id,v=>v.rounds[2]?.data?.metrics?.distance===0.45);
+    const routine = await page.evaluate(async () => {
+      const api=window.superAgent, [id]=await api.addFloors([{template:'ops',goal:'每周五上午9点更新实验对比表，退步再叫我'}]);
+      const read=async()=>(await api.listFloors()).floors.find(f=>f.id===id).routine;
+      await api.routine(id,'run'); const first=await read();
+      await api.routine(id,'run'); const second=await read();
+      await api.routine(id,'pause');return {first, second, paused:(await read()).enabled};
+    });
+    assert.equal(routine.first.schedule.day,5);
+    assert.equal(routine.first.status,'done');
+    assert.match(routine.first.reports[0].body,/距离/);
+    assert.equal(routine.second.status,'skipped');
+    assert.equal(routine.second.reports.length,1);
+    assert.equal(routine.paused,false);
     assert.deepEqual(errors, []);
     console.log('floors e2e: ok');
   } catch (error) {

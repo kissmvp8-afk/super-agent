@@ -3674,6 +3674,7 @@ app.on('before-quit', event => {
   budget?.cancelWaiting();
   if (holdClose(event)) return;
   cleaner?.stop();
+  building?.recurring?.stop();
   for (const key of [...progressPending.keys()]) clearProgress(key);
   for (const controller of planning.values()) controller.abort();
   for (const controller of arenaControllers.values()) controller.abort();

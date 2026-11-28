@@ -26,7 +26,7 @@ const TEMPLATES = Object.freeze({
   research: { name: '研究实验', floor: '研究层', engine: 'research', ready: true },
   survey: { name: '调研决策', floor: '调研层', engine: 'survey', ready: true },
   writing: { name: '写作', floor: '写作层', engine: 'writing', ready: true },
-  ops: { name: '例行运营', floor: '运营层', engine: null, ready: false },
+  ops: { name: '例行运营', floor: '运营层', engine: 'ops', ready: true },
 });
 const STATES = ['shell', 'active', 'done'];
 const MAX_FLOORS = 12;
@@ -114,8 +114,13 @@ class FloorStore {
     const made = items.map(item => {
       if (!item || typeof item !== 'object') throw new FloorError('楼层写得不对');
       const t = template(item.template);
-      return { id: newId(), name: clean(item.name || TEMPLATES[t].floor, LIMITS.name, '楼层名称'), template: t,
-        goal: clean(item.goal || '', LIMITS.goal, '这一层的目标', { allowEmpty: true }), ...(item.idea ? {idea:item.idea} : {}), state: 'shell', requests: [], handoff: '',
+      let routine;
+      if (t === 'ops') {
+        const goal = clean(item.goal || '', LIMITS.goal, '定期要做的事');
+        routine = { enabled:true, schedule:require('./routines').schedule(goal, item.schedule), status:'scheduled', reports:[] };
+      }
+      return { ...(routine ? {routine} : {}), id: newId(), name: clean(item.name || TEMPLATES[t].floor, LIMITS.name, '楼层名称'), template: t,
+        goal: clean(item.goal || '', LIMITS.goal, '这一层的目标', { allowEmpty: true }), ...(item.idea ? {idea:item.idea} : {}), state: routine ? 'active' : 'shell', requests: [], handoff: '',
         createdAt: Date.now() };
     });
     const at = before ? p.floors.findIndex(f => f.id === before && f.state === 'shell') : p.floors.length;
