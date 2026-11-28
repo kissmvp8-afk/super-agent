@@ -398,7 +398,8 @@ function register({ handle, dataDir, grades, credentials, pickFolder, openBrowse
       research.cancelTransfer(origin.request, origin.id);
   }
   const relay = ({ exclude = [] } = {}) => ({
-    candidates: (agents() || []).filter(pid => !exclude.includes(pid)),
+    // agents() lists AIs as { id, name, ... }: the relay works with their ids
+    candidates: (agents() || []).map(a => (a && typeof a === 'object' ? a.id : a)).filter(pid => typeof pid === 'string' && !exclude.includes(pid)),
     allow: pid => {
       if (!reviewAvailable(pid)) return false;
       if (costs.billingOf(pid) === 'metered' && budget) {

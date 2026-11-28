@@ -60,6 +60,14 @@ test('a program that cannot start is said to be broken, not a sign-in problem, a
     return 'ok';
   } });
   assert.deepEqual([out.result, out.provider, ran], ['ok', 'claude', ['codex', 'claude']]);
+  // AIs listed as { id, name } (what agents() gives): the relay hands over the id, never the object
+  const relayed = [];
+  const byObject = await runWithRelay({ provider: 'deepseek', candidates: [{ id: 'deepseek', name: 'DeepSeek' }, { id: 'codex', name: 'Codex' }],
+    run: async id => { if (typeof id !== 'string') throw new Error('unknown provider'); if (id === 'deepseek') throw new Error('DeepSeek 的额度用完了'); return id; },
+    onRelay: info => relayed.push(info) });
+  assert.deepEqual([byObject.provider, relayed.map(r => [r.from, r.to])], ['codex', [['deepseek', 'codex']]]);
+  assert.match(relayed[0].reason, /额度用完/);
+  assert.equal(friendly.diagnose('软件不认识这个 AI（unknown provider）', { providers: PROVIDERS }).kind, 'retry');
   assert.equal(require('../src/planning-review').canSubstitute(new Error(words)), true);
 });
 

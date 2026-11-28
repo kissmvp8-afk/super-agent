@@ -155,7 +155,7 @@ async function advance(engine, s, signal) {
         run:pid=>engine.runAI(pid,prompt+extra,{mode:'plan',model:pid===job.provider?job.model:undefined,signal,
           purpose:s.goal.slice(0,40)+' · '+c.title+' · '+(reviewing?'复核':'起草'),
           activity:{folder:s.folder,request:s.request,step:p.index+'-'+(reviewing?'review':'draft'),name:c.title}}),
-        onRelay:info=>{(s.relays??=[]).push({step:c.title+(reviewing?'·复核':'·起草'),from:info.from,to:info.to,at:Date.now()});engine.save(s);}});
+        onRelay:info=>{(s.relays??=[]).push({step:c.title+(reviewing?'·复核':'·起草'),from:info.from,to:info.to,reason:String(info.reason||'').slice(0,120),at:Date.now()});engine.save(s);}});
       provider=out.provider;if(out.relayed)c.relayed=out.relayed;return out.result;};
     const order=!reviewing && engine.manager.orders?await engine.manager.orders.prepare(s,s.request+'-chapter-'+p.index+'-'+c.attempt,'algorithm',
       JSON.stringify({goal:s.goal,chapter:c.title,chapterList:p.chapters,sources:p.evidence.sources,facts:p.evidence.facts,feedback}),{signal}):null;

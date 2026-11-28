@@ -23,8 +23,9 @@ function isUnusableError(error) {
 
 function pickRelayProvider({ failed, exclude = [], candidates = [], allow = () => true }) {
   const blocked = new Set([failed, ...exclude].filter(Boolean));
-  for (const id of candidates) {
-    if (!id || blocked.has(id)) continue;
+  for (const entry of candidates) {
+    const id = entry && typeof entry === 'object' ? entry.id : entry;   // an AI may be listed as { id, name }
+    if (typeof id !== 'string' || !id || blocked.has(id)) continue;
     if (allow(id)) return id;
   }
   return null;
