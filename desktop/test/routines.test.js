@@ -88,6 +88,10 @@ test('a blocked call keeps the last good checkpoint; an explicit retry can finis
 test('weekends catch up once, and projects with no changes make no report', () => {
   const s = schedule('每个工作日下午3点检查项目');
   assert.equal(s.time, '15:00');
+  assert.equal(schedule('每周五下午三点半更新实验对比表').time, '15:30');
+  assert.equal(schedule('周报每天上午十点零五分发').time, '10:05');
+  assert.equal(schedule('每晚九点一刻查进度').time, '21:15');
+  assert.equal(schedule('每晚九点一刻查进度').period, 'daily');
   assert.equal(dueSlot(s, new Date(2026, 10, 29, 10).getTime()), friday(15));
   assert.equal(compare('project', { rows: [], commit: null }, []).body, '');
   const view = { rows: [{ request: 'r', title: '做首页', done: 1, total: 1 }], commit: 'abc' };
