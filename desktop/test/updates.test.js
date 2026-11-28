@@ -95,3 +95,37 @@ test('a waiting update can be cancelled before it starts', async () => {
   assert.equal(q.cancel('claude'), true);   // running: the caller stops the program
   assert.deepEqual(started, ['claude']);
 });
+
+test('a broken program is put back with a fresh reinstall, followed like an install', () => {
+  const line = "npm uninstall -g --prefix '/u/.npm-global' @anthropic-ai/claude-code && npm install -g --prefix '/u/.npm-global' --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code@latest";
+  assert.equal(updates.followable(line), line + ' --loglevel=http --no-fund --no-audit --no-update-notifier');
+  assert.equal(updates.followable('npm uninstall -g x && rm -rf /'), 'npm uninstall -g x && rm -rf /');   // only an install is followed
+  const t = updates.npmTracker();
+  t.feed('removed 2 packages in 1s\n');   // the uninstall part ends first: the install part goes on
+  t.feed('npm http fetch GET 200 https://registry.npmjs.org/@anthropic-ai%2fclaude-code 74ms\n');
+  assert.equal(t.view().step, 'resolve');
+  const done = updates.outcome({ exitCode: 0, before: { installed: true, broken: 'killed' }, after: { installed: true, version: '2.1.332 (Claude Code)', broken: null } });
+  assert.deepEqual([done.status, done.text], ['done', '已重装好 2.1.332']);
+  const still = updates.outcome({ exitCode: 0, before: { installed: true, broken: 'killed' }, after: { installed: true, version: null, broken: 'killed', path: '/u/bin/claude' } });
+  assert.equal(still.status, 'failed');
+  assert.match(still.text, /还是打不开.*\/u\/bin\/claude/);
+  assert.match(updates.brokenText('killed', { interrupted: true }), /上次更新被打断了.*重装/);
+  assert.equal(updates.brokenText(null), null);
+});
+
+test('updates still going when the app closed are found again at the next start', () => {
+  const fs = require('node:fs'); const os = require('node:os'); const path = require('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pending-'));
+  try {
+    const file = path.join(dir, 'updates-pending.json');
+    const store = updates.pendingStore(file);
+    store.start('claude', 'update');
+    store.start('codex', 'update');
+    store.end('codex');                       // ended normally: forgotten
+    assert.deepEqual(updates.pendingStore(file).takeLeftover(), ['claude']);   // a new start of the app
+    assert.deepEqual(store.takeLeftover(), []);                                 // looked at once
+    assert.equal(fs.existsSync(file), false);
+    fs.writeFileSync(file, 'not json');
+    assert.deepEqual(store.takeLeftover(), []);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

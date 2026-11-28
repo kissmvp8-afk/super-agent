@@ -1068,6 +1068,24 @@ read answer
     assert.equal(quotaAsked.length, before + 1, '“刷新额度” reads again');
     assert.ok(!(await page.content()).includes('oauth-e2e'));
 
+    // 9a. A program that is there but cannot start (an update cut off half way leaves a half-downloaded program the system kills at
+    // once): the card says so in plain words and offers one button to put it back; the line above the list offers it too.
+    const codexFake = path.join(bin, 'codex');
+    const codexKept = fs.readFileSync(codexFake);
+    fs.writeFileSync(codexFake, '#!/bin/sh\nkill -9 $$\n', { mode: 0o755 });
+    await page.locator('#helpers-close').click();
+    await fromSide(page.locator('#helpers-button'));
+    await row('codex').locator('.pill', { hasText: '打不开' }).waitFor();
+    await row('codex').locator('.note', { hasText: '程序没装完整' }).waitFor();
+    await row('codex').getByRole('button', { name: '重装' }).waitFor();
+    assert.equal(await row('codex').getByRole('button', { name: '连接' }).count(), 0);   // nothing to sign in to until it starts
+    await page.locator('#update-all', { hasText: '打不开了' }).getByRole('button', { name: '一键重装' }).waitFor();
+    await shot('11c-broken.png');
+    fs.writeFileSync(codexFake, codexKept, { mode: 0o755 });
+    await page.locator('#helpers-close').click();
+    await fromSide(page.locator('#helpers-button'));
+    await row('codex').locator('.pill', { hasText: '打不开' }).waitFor({ state: 'detached' });
+
     // 10. Roles and the public library: add a role someone shared; share your own (desensitized, reviewed, a native confirmation).
     // A common role, added from the drawer; the rule kept earlier is listed and can be taken away.
     await page.getByRole('button', { name: '从常用角色挑' }).click();
@@ -1165,7 +1183,7 @@ read answer
       'githubFeedback', 'githubReturnFeedback', 'githubOpen', 'githubProject', 'githubPublish', 'githubRepos', 'githubTake', 'githubView', 'importTeam', 'input', 'keepRule',
       'launchFinished', 'launchSuggestions', 'liftThrottle', 'listAttachments', 'listFinished', 'listFloors', 'listMachines',
       'routine', 'listProjects', 'listRequests', 'listUpdates', 'liveQuota', 'moveToFloor', 'onArenaChanged', 'onBudgetChanged', 'onBudgetWarning', 'onCoordinatorChanged',
-      'onFloorsChanged', 'onLaunchChanged', 'onNotifyOpen', 'onPatrolChanged', 'onPermitsChanged', 'onPhoneChanged', 'onPhoneRemote', 'onPlannerProgress',
+      'onFloorsChanged', 'onLaunchChanged', 'onNotifyOpen', 'onOpenHelpers', 'onPatrolChanged', 'onPermitsChanged', 'onPhoneChanged', 'onPhoneRemote', 'onPlannerProgress',
       'onPreviewChanged', 'onResearchChanged', 'onResearchOutput', 'onTerminalData', 'onTerminalExit', 'onTerminalProgress', 'onUpdates',
       'onWorkClosing', 'onWorkEvent', 'openFinished', 'openInEditor', 'openLink', 'openTerminal', 'outlineState', 'permitsList',
       'pointFeedback', 'phoneDevices', 'phoneForget', 'phonePair', 'phoneRemote', 'phoneRemoteOpen', 'previewCapture', 'previewLaunch', 'previewStop',

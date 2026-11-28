@@ -26,9 +26,12 @@ const strip = text => String(text).replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '').rep
 
 // Asks npm to print each request it makes, and leaves out the questions npm asks at the end (funding, audit, its own update).
 // Any other command (agy update, curl | bash) is returned unchanged.
+// A reinstall (npm uninstall … && npm install …) has the flags added to its install part.
+const FOLLOW = ' --loglevel=http --no-fund --no-audit --no-update-notifier';
 function followable(line) {
-  if (!/^npm (install|i) /.test(line)) return line;
-  return line + ' --loglevel=http --no-fund --no-audit --no-update-notifier';
+  if (/^npm (install|i) /.test(line)) return line + FOLLOW;
+  if (/^npm uninstall \S.* && npm (install|i) [^&|;]+$/.test(line)) return line + FOLLOW;
+  return line;
 }
 
 // Follows one npm install from its output. feed(chunk) as it arrives; view() says where it is:
@@ -50,7 +53,7 @@ function npmTracker({ now = Date.now } = {}) {
     const fetch = /^npm (?:http|verbose) fetch GET (\d{3}) (\S+)/.exec(l);
     if (fetch) {
       const url = fetch[2].split('?')[0];
-      if (/\/-\/[^/]+\.tgz$/.test(url)) { files.add(url); step = 'download'; } else { lists.add(url); if (step === 'start') step = 'resolve'; }
+      if (/\/-\/[^/]+\.tgz$/.test(url)) { files.add(url); step = 'download'; } else { lists.add(url); if (step === 'start' || step === 'finish') step = 'resolve'; }
       return;
     }
     const failed = /^npm (?:error|ERR!) code (\S+)/.exec(l);
@@ -100,9 +103,13 @@ function failureText({ exitCode, error, tail = [] }) {
 
 // How it ended, from the exit code and the program found afterwards (providers.detect): done, or failed with a reason.
 function outcome({ exitCode, after, before, view }) {
+  if (exitCode === 0 && after && after.installed && after.broken) {
+    return { status: 'failed', percent: 100, version: null, broken: true, text: '装完了，但它还是打不开' +
+      (after.path ? '（正在用的是 ' + after.path + '）' : '') + '。可能电脑上还有一份坏的挡在前面，或者下载的文件又不完整。检查一下网络，再点“重装”。' };
+  }
   if (exitCode === 0 && after && after.installed && !after.outdated) {
-    return { status: 'done', percent: 100, version: after.version, text: before && before.installed
-      ? '已更新到 ' + shortVersion(after.version) : '已装好 ' + shortVersion(after.version) };
+    const words = before && before.broken ? '已重装好 ' : before && before.installed ? '已更新到 ' : '已装好 ';
+    return { status: 'done', percent: 100, version: after.version, text: words + shortVersion(after.version) };
   }
   if (exitCode === 0 && after && after.installed && after.outdated) {
     return { status: 'failed', percent: 100, version: after.version, text: '新版本装好了，但电脑上正在用的还是旧的 ' + shortVersion(after.version) +
@@ -180,4 +187,30 @@ function updateQueue({ run, onChange = () => {}, limit = 3 }) {
   };
 }
 
-module.exports = { followable, npmTracker, failureText, outcome, updateQueue, shortVersion, strip, STALLED_MS, NPM_ERRORS };
+// What to tell the person about a program that is there but cannot run (providers.brokenOf), in words they understand.
+function brokenText(broken, { interrupted = false } = {}) {
+  if (!broken) return null;
+  const why = interrupted ? '上次更新被打断了，' : broken === 'killed' ? '多半是上次安装或更新被打断了，' : '';
+  return '装是装了，但打不开：' + why + '程序没装完整。点“重装”修好它（账号和设置都不会丢）。';
+}
+
+// Updates that were still going when the app last closed: kept in a small file so the next start can look at those programs again.
+// { id: { kind, startedAt } }. Every function here leaves the file alone when it cannot read or write it.
+function pendingStore(file, fsImpl = require('node:fs')) {
+  const read = () => { try { const v = JSON.parse(fsImpl.readFileSync(file, 'utf8')); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; } catch { return {}; } };
+  const write = v => {
+    try {
+      if (!Object.keys(v).length) { fsImpl.rmSync(file, { force: true }); return; }
+      fsImpl.writeFileSync(file + '.tmp', JSON.stringify(v));
+      fsImpl.renameSync(file + '.tmp', file);
+    } catch { /* not kept */ }
+  };
+  return {
+    start(id, kind, now = Date.now()) { const v = read(); v[id] = { kind, startedAt: now }; write(v); },
+    end(id) { const v = read(); if (v[id]) { delete v[id]; write(v); } },
+    // What was left from last time, emptied at once: the caller looks at those programs again.
+    takeLeftover() { const v = read(); write({}); return Object.keys(v).filter(id => /^[a-z0-9-]{1,40}$/.test(id)); },
+  };
+}
+
+module.exports = { brokenText, pendingStore, followable, npmTracker, failureText, outcome, updateQueue, shortVersion, strip, STALLED_MS, NPM_ERRORS };

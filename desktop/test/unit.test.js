@@ -92,14 +92,82 @@ test('detection finds an installed program and its version, and nothing else', {
     fs.writeFileSync(path.join(box.bin, 'npm'), '#!/bin/sh\n[ "$1 $2 $3" = "view @openai/codex version" ] && echo "0.171.0"\n', { mode: 0o755 });
     const none = { latest: null, outdated: false };
     const only = async id => { const d = await providers.detect(id, { env: box.env }); return { ...d, copies: d.copies.filter(c => c.path.startsWith(box.bin)), removable: [] }; };
-    assert.deepEqual(await only('claude'), { id: 'claude', installed: true, version: '1.2.3 (Claude Code)', path: path.join(box.bin, 'claude'), copies: [{ path: path.join(box.bin, 'claude'), version: '1.2.3' }], removable: [], leftovers: [], ...none });
-    assert.deepEqual(await only('deepseek'), { id: 'deepseek', installed: true, version: '1.19.6', path: path.join(box.bin, 'opencode'), copies: [{ path: path.join(box.bin, 'opencode'), version: '1.19.6' }], removable: [], leftovers: [], ...none });
-    assert.deepEqual(await providers.detect('antigravity', { env: box.env }), { id: 'antigravity', installed: false, version: null, path: null, copies: [], removable: [], leftovers: [], ...none });
+    assert.deepEqual(await only('claude'), { id: 'claude', installed: true, version: '1.2.3 (Claude Code)', path: path.join(box.bin, 'claude'), copies: [{ path: path.join(box.bin, 'claude'), version: '1.2.3' }], removable: [], leftovers: [], broken: null, ...none });
+    assert.deepEqual(await only('deepseek'), { id: 'deepseek', installed: true, version: '1.19.6', path: path.join(box.bin, 'opencode'), copies: [{ path: path.join(box.bin, 'opencode'), version: '1.19.6' }], removable: [], leftovers: [], broken: null, ...none });
+    assert.deepEqual(await providers.detect('antigravity', { env: box.env }), { id: 'antigravity', installed: false, version: null, path: null, copies: [], removable: [], leftovers: [], broken: null, ...none });
     // npm says a newer version of Codex is out: the installed one is reported as old.
     fs.writeFileSync(path.join(box.bin, 'codex'), '#!/bin/sh\necho "codex-cli 0.98.0"\n', { mode: 0o755 });
     assert.deepEqual(await only('codex'),
-      { id: 'codex', installed: true, version: 'codex-cli 0.98.0', path: path.join(box.bin, 'codex'), copies: [{ path: path.join(box.bin, 'codex'), version: '0.98.0' }], removable: [], leftovers: [], latest: '0.171.0', outdated: true });
+      { id: 'codex', installed: true, version: 'codex-cli 0.98.0', path: path.join(box.bin, 'codex'), copies: [{ path: path.join(box.bin, 'codex'), version: '0.98.0' }], removable: [], leftovers: [], broken: null, latest: '0.171.0', outdated: true });
   } finally { box.cleanup(); }
+});
+
+test('a program that is there but cannot start is reported as broken, with a fresh reinstall in its own place', { skip: !unix }, async () => {
+  const box = sandbox();
+  try {
+    // killed the moment it starts (what macOS does to a half-downloaded native program), and a stand-in that only prints an error
+    fs.writeFileSync(path.join(box.bin, 'claude'), '#!/bin/sh\nkill -9 $$\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(box.bin, 'codex'), '#!/bin/sh\necho "the native binary is missing" >&2\nexit 1\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(box.bin, 'opencode'), '#!/bin/sh\necho "1.19.6"\nexit 3\n', { mode: 0o755 });   // a version, odd exit: runs
+    const claude = await providers.detect('claude', { env: box.env });
+    assert.deepEqual([claude.installed, claude.broken, claude.version], [true, 'killed', null]);
+    const codex = await providers.detect('codex', { env: box.env });
+    assert.deepEqual([codex.installed, codex.broken], [true, 'failed']);
+    assert.equal((await providers.detect('deepseek', { env: box.env })).broken, null);
+    assert.equal(providers.brokenOf({ ok: false, stdout: '', code: null, signal: null, timedOut: true }), null);   // only slow: unknown
+    assert.equal(providers.brokenOf({ ok: false, stdout: '', code: 137, signal: null }), 'killed');               // through a shell
+    // the reinstall: removed, then installed again with its setup step allowed, in the folder of the broken copy
+    const prefix = path.join(box.home, '.npm-global');
+    const pkg = path.join(prefix, 'lib', 'node_modules', '@anthropic-ai', 'claude-code', 'bin');
+    fs.mkdirSync(pkg, { recursive: true });
+    fs.mkdirSync(path.join(prefix, 'bin'), { recursive: true });
+    fs.writeFileSync(path.join(pkg, 'claude.exe'), '#!/bin/sh\n', { mode: 0o755 });
+    fs.symlinkSync(path.join(pkg, 'claude.exe'), path.join(prefix, 'bin', 'claude'));
+    const real = fs.realpathSync(prefix);
+    assert.equal(providers.reinstallLine('claude', path.join(prefix, 'bin', 'claude'), 'darwin'),
+      `npm uninstall -g --prefix '${real}' @anthropic-ai/claude-code && npm install -g --prefix '${real}' --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code@latest`);
+    assert.equal(providers.updateLine('claude', path.join(prefix, 'bin', 'claude'), 'darwin'),
+      `npm install -g --prefix '${real}' --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code@latest`);
+    assert.equal(providers.reinstallLine('codex', null, 'darwin'), 'npm uninstall -g @openai/codex && npm install -g @openai/codex@latest');
+    assert.equal(providers.reinstallLine('antigravity', null, 'darwin'), providers.installOf('antigravity', 'darwin'));
+  } finally { box.cleanup(); }
+});
+
+test('npm downloads of a big program are followed in npm\'s cache folder, one file per update, with the size from the registry', async () => {
+  const progress = require('../src/progress');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-npm-cache-'));
+  const MB = 1024 * 1024;
+  try {
+    const now = Date.now();
+    fs.writeFileSync(path.join(dir, 'a1b2c3'), Buffer.alloc(20 * 1024));    // a package list: too small to be the download
+    fs.writeFileSync(path.join(dir, 'd4e5f6'), Buffer.alloc(3 * MB));
+    fs.writeFileSync(path.join(dir, 'f7a8b9'), Buffer.alloc(2 * MB));
+    const claimed = new Set();
+    const opts = { dirs: [dir], names: progress.NPM_TMP_NAME, minBytes: progress.NPM_MIN_BYTES, claimed, intervalMs: 3600000, now: () => now };
+    const a = [], b = [];
+    const one = progress.watchDownload({ ...opts, onUpdate: u => a.push(u) });
+    const two = progress.watchDownload({ ...opts, onUpdate: u => b.push(u) });
+    one.tick(); two.tick();
+    assert.notEqual(a[0].bytes, b[0].bytes);   // two updates at once each follow their own file
+    assert.equal(claimed.size, 2);
+    one.stop(); two.stop();
+    assert.equal(claimed.size, 0);
+    assert.deepEqual(progress.npmCacheDirs({ env: {}, platform: 'darwin', home: '/Users/u' }), ['/Users/u/.npm/_cacache/tmp']);
+    assert.deepEqual(progress.npmCacheDirs({ env: { npm_config_cache: '/c' }, platform: 'linux', home: '/h' }), ['/c/_cacache/tmp']);
+    // the size: the package for this computer named in optionalDependencies (an alias, as Codex does), then a HEAD of its tarball
+    const asked = [];
+    const fetch = async (url, init = {}) => {
+      asked.push((init.method || 'GET') + ' ' + url);
+      if (url === 'https://registry.npmjs.org/@openai%2fcodex/latest') return { ok: true, json: async () => ({ optionalDependencies: { '@openai/codex-darwin-arm64': 'npm:@openai/codex@0.172.0-darwin-arm64', '@openai/codex-linux-x64': 'npm:@openai/codex@0.172.0-linux-x64' } }) };
+      if (url === 'https://registry.npmjs.org/@openai%2fcodex/0.172.0-darwin-arm64') return { ok: true, json: async () => ({ dist: { tarball: 'https://registry.npmjs.org/@openai/codex/-/codex-0.172.0-darwin-arm64.tgz' } }) };
+      if (init.method === 'HEAD') return { ok: true, headers: { get: () => String(90 * MB) } };
+      return { ok: false };
+    };
+    assert.equal(await progress.npmNativeBytes(fetch, '@openai/codex', { platform: 'darwin', arch: 'arm64' }), 90 * MB);
+    assert.equal(asked.length, 3);
+    assert.equal(await progress.npmNativeBytes(fetch, '@openai/codex', { platform: 'sunos', arch: 'x64' }), null);
+    assert.equal(await progress.npmNativeBytes(async () => { throw new Error('offline'); }, '@openai/codex'), null);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('two copies of one program: only an older copy inside the home folder may be deleted', { skip: !unix }, async () => {

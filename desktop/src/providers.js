@@ -237,15 +237,30 @@ function run(file, args, { env = process.env, timeout = DETECT_TIMEOUT_MS } = {}
   return new Promise(resolve => {
     let out = '';
     let done = false;
-    const finish = ok => { if (!done) { done = true; clearTimeout(timer); resolve({ ok, stdout: out }); } };
+    const finish = (ok, code = null, signal = null, timedOut = false) => {
+      if (!done) { done = true; clearTimeout(timer); resolve({ ok, stdout: out, code, signal, timedOut }); }
+    };
     let child;
-    try { child = spawn(file, args, { env, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }); } catch { resolve({ ok: false, stdout: '' }); return; }
-    const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* gone */ } finish(false); }, timeout);
+    try { child = spawn(file, args, { env, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }); } catch { resolve({ ok: false, stdout: '', code: null, signal: null, timedOut: false }); return; }
+    const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* gone */ } finish(false, null, null, true); }, timeout);
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', d => { if (out.length < 1024 * 1024) out += d; });
     child.on('error', () => finish(false));
-    child.on('close', code => finish(code === 0));
+    child.on('close', (code, signal) => finish(code === 0, code, signal));
   });
+}
+
+// A program that is there but cannot run: found on PATH, yet `--version` was killed at once or ended with an error and printed no
+// version. This is what an install cut off half way leaves (a native program only partly downloaded: macOS refuses to start a file
+// whose signature does not match and kills it), and what an npm package whose setup step never ran leaves (a stand-in that only
+// prints instructions). A version check that simply took too long (a slow login shell) is not counted: that says nothing.
+// 'killed': stopped by the system the moment it started; 'failed': started but ended with an error. null: it runs.
+function brokenOf(result) {
+  if (!result || result.ok || result.timedOut) return null;
+  if (parseVersion(result.stdout)) return null;
+  if (result.signal || (Number.isInteger(result.code) && result.code >= 128)) return 'killed';   // through a shell: 128 + the signal
+  if (Number.isInteger(result.code) && result.code !== 0) return 'failed';
+  return null;
 }
 
 async function probe(command, options = {}) {
@@ -253,10 +268,12 @@ async function probe(command, options = {}) {
   if (!location) return null;
   const env = { ...(options.env || process.env), PATH: location.path };
   const program = location.shell ? shellFor(command + ' --version', { ...options, env }) : { file: location.file, args: ['--version'] };
-  const { ok, stdout } = await run(program.file, program.args, { env, timeout: 10000 });
-  const firstLine = stdout.split(/\r?\n/).map(line => line.trim()).find(Boolean);
+  const result = await run(program.file, program.args, { env, timeout: 10000 });
+  const { ok, stdout } = result;
+  const broken = brokenOf(result);
+  const firstLine = broken ? null : stdout.split(/\r?\n/).map(line => line.trim()).find(Boolean);
   const numeric = ok ? parseVersion(stdout) : null;
-  return { location, version: firstLine?.slice(0, 80) || null, numeric: numeric?.join('.') || null };
+  return { location, version: firstLine?.slice(0, 80) || null, numeric: numeric?.join('.') || null, broken };
 }
 
 const PACKAGE = /^(@[a-z0-9-]+\/)?[a-z0-9-]+$/;
@@ -370,8 +387,29 @@ function updateLine(id, inUsePath, platform = process.platform) {
   const p = provider(id);
   if (p.method === 'login' && p.update) return p.update;
   const found = platform !== 'win32' && inUsePath ? npmInstallOf(inUsePath) : null;
-  if (found && found.package === packageOf(p.id)) return `npm install -g --prefix ${quote(found.prefix)} ${found.package}@latest`;
+  if (found && found.package === packageOf(p.id)) return `npm install -g --prefix ${quote(found.prefix)}${scriptsOf(p.id)} ${found.package}@latest`;
   return updateOf(id, platform);
+}
+
+// The `--allow-scripts=…` part of the install command (with a space before it), or ''. Claude's npm package puts its real program in
+// place in a setup step that npm runs only when allowed: an update without it would leave a stand-in that cannot start.
+function scriptsOf(id) {
+  const m = /\s(--allow-scripts=\S+)/.exec(installOf(id, 'posix'));
+  return m ? ' ' + m[1] : '';
+}
+
+// Putting back a program that is there but cannot run (brokenOf): removed first, then installed again fresh, in the same place as
+// the broken copy. A plain install of the same version would keep the half-downloaded files npm thinks it already has. A program
+// npm did not install (Antigravity's own installer) is simply installed again.
+function reinstallLine(id, inUsePath, platform = process.platform) {
+  const p = provider(id);
+  const pkg = packageOf(p.id);
+  if (!pkg || !needsNpm(p.id)) return installOf(id, platform);
+  const found = platform !== 'win32' && inUsePath ? npmInstallOf(inUsePath) : null;
+  if (found && found.package === pkg) {
+    return `npm uninstall -g --prefix ${quote(found.prefix)} ${pkg} && npm install -g --prefix ${quote(found.prefix)}${scriptsOf(p.id)} ${pkg}@latest`;
+  }
+  return `npm uninstall -g ${pkg} && ` + installOf(id, platform);
 }
 
 // The command that removes an older copy: npm's own uninstall for an npm-installed one, otherwise null (the file itself is removed).
@@ -406,7 +444,7 @@ async function detect(id, options = {}) {
   const activePath = found && (options.platform || process.platform) !== 'win32' ? found.location.file.slice(0, 300) : null;
   const copies = found ? await copiesOf(command, found.location.path, options, found) : [];
   return { id: p.id, installed: Boolean(found), version, path: activePath, latest, outdated: outdated(version, latest),
-    copies, removable: removable(copies).map(c => c.path), leftovers: found ? backupsOf(command, activePath) : [] };
+    broken: found ? found.broken : null, copies, removable: removable(copies).map(c => c.path), leftovers: found ? backupsOf(command, activePath) : [] };
 }
 
 async function detectNpm(options = {}) {
@@ -436,4 +474,4 @@ function launch(id, kind, { secret = null, env = process.env, platform = process
 }
 
 module.exports = { PROVIDERS, ROLES, RANKING, OPENCODE, MODELS, LEVELS, modelFor, strengths, provider, role, recommend, detect, detectNpm, launch, childEnv, shellFor, commandOf,
-  installOf, updateOf, needsNpm, parseVersion, outdated, canonical, packageOf, latestOf, copiesOf, removable, backupsOf, npmInstallOf, updateLine, removeLine, parseScutil, proxyEnv, systemProxyEnv };
+  installOf, updateOf, needsNpm, parseVersion, outdated, canonical, packageOf, latestOf, copiesOf, removable, backupsOf, npmInstallOf, updateLine, reinstallLine, brokenOf, removeLine, parseScutil, proxyEnv, systemProxyEnv };

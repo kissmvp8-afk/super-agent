@@ -227,5 +227,6 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   onTerminalData: callback => ipcRenderer.on('terminal:data', (_event, message) => callback(message)),
   onTerminalProgress: callback => ipcRenderer.on('terminal:progress', (_event, message) => callback(message)),
   onUpdates: callback => ipcRenderer.on('updates:changed', (_event, list) => callback(list)),
+  onOpenHelpers: callback => ipcRenderer.on('helpers:open', () => callback()),
   onTerminalExit: callback => ipcRenderer.on('terminal:exit', (_event, message) => callback(message)),
 }));

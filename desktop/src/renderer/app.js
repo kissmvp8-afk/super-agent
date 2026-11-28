@@ -1313,12 +1313,14 @@
     if (!d) return { text: '检查中…', cls: 'off' };
     const u = updating.get(p.id);
     if (u && u.status === 'queued') return { text: '排队中', cls: 'wait', installed: d.installed, busy: true };
-    if (u && u.status === 'running') return { text: u.kind === 'install' ? '安装中' : '更新中', cls: 'wait', installed: d.installed, busy: true };
+    if (u && u.status === 'running') return { text: { install: '安装中', reinstall: '重装中' }[u.kind] || '更新中', cls: 'wait', installed: d.installed, busy: true };
     // Signed in (its quota reads) but the program was not found: it is on this computer somewhere the app did not look, so say that
     // instead of "未安装" next to a live quota.
     const q = liveQuota.get(p.id);
     if (!d.installed && p.ready && q && q.status === 'ok') return { text: '没找到程序', cls: 'wait', installed: false, missing: true };
     if (!d.installed) return { text: '未安装', cls: 'off', installed: false };
+    // There, but it cannot start (an install or update cut off half way): the one thing to do is put it back.
+    if (d.broken) return { text: '打不开', cls: 'wait', installed: true, broken: true };
     if (d.outdated) return { text: '版本过旧', cls: 'wait', installed: true, outdated: true };
     if (!p.ready) return { text: p.method === 'apikey' ? '待填写 Key' : '待登录', cls: 'wait', installed: true };
     return { text: '已连接', cls: 'ok', installed: true };
@@ -1551,6 +1553,11 @@
       // (the installed version, why this program, which copy is in use) folds into 「详情」.
       const facts = [];
       if (p.note) facts.push(p.note);
+      if (d && d.broken && !s.busy) {
+        who.append(el('div', 'note', '装是装了，但打不开：' + (d.interrupted ? '上次更新被打断了，' : d.broken === 'killed' ? '多半是上次安装或更新被打断了，' : '') +
+          '程序没装完整。点「重装」修好它，账号和设置都不会丢'));
+        if (d.path) facts.push('打不开的是 ' + d.path);
+      }
       if (d && d.installed && d.version) {
         facts.push('已装版本 ' + d.version + (d.outdated && d.latest ? '，最新 ' + d.latest : d.latest ? '（已是最新）' : ''));
         if (d.leftovers && d.leftovers.length) {
@@ -1588,6 +1595,8 @@
           button('安装', 'secondary', () => startUpdates([p.id]), blocked));
       } else if (s.installed === false) {
         actions.append(button(p.method === 'apikey' ? '安装 OpenCode' : '安装', 'primary', () => startUpdates([p.id]), blocked));
+      } else if (s.broken) {
+        actions.append(button('重装', 'primary', () => startUpdates([p.id]), blocked));
       } else if (s.outdated) {
         actions.append(button('更新', 'primary', () => startUpdates([p.id]), blocked));
       }
@@ -1600,10 +1609,12 @@
         }));
       }
       // Already the newest: no Update button. Only when the newest version could not be looked up (offline) is it offered anyway.
-      if (s.installed && !s.busy && !s.outdated && p.method === 'login' && !(d && d.latest)) {
+      if (s.installed && !s.busy && !s.outdated && !s.broken && p.method === 'login' && !(d && d.latest)) {
         actions.append(button('更新', 'secondary', () => startUpdates([p.id]), blocked));
       }
-      if (s.installed && p.method === 'login') {
+      if (s.broken) {
+        // nothing to sign in to until it starts again
+      } else if (s.installed && p.method === 'login') {
         actions.append(button(p.ready ? '重新登录' : '连接', p.ready ? 'secondary' : 'primary', () => openTerminal(p, 'connect')));
       } else if (s.installed && p.method === 'apikey') {
         if (p.ready) {
@@ -2877,13 +2888,14 @@
     const going = items.filter(u => u.status === 'queued' || u.status === 'running');
     const blocked = Boolean(detected) && !detected.npm;
     const old = detected ? list.filter(p => { const s = statusOf(p); return s.outdated && !s.busy && !(blocked && p.needsNpm !== false); }) : [];
+    const broken = detected ? list.filter(p => { const s = statusOf(p); return s.broken && !s.busy && !(blocked && p.needsNpm !== false); }) : [];
     const box = ui.updateAll;
     if (going.length) {
       const running = going.filter(u => u.status === 'running').length;
       const waiting = going.length - running;
       const done = items.filter(u => u.status === 'done').length;
       box.replaceChildren(el('span', 'update-all-text', '正在更新 ' + running + ' 个' + (waiting ? '，还有 ' + waiting + ' 个在排队' : '') +
-        (done ? '，已好 ' + done + ' 个' : '') + '。可以关掉这个窗口，更新会在后台继续。'));
+        (done ? '，已好 ' + done + ' 个' : '') + '。关掉这个面板没关系，但先别退出软件，不然程序可能只装一半、打不开。'));
     } else if (items.length) {
       const done = items.filter(u => u.status === 'done').length;
       const failed = items.filter(u => u.status === 'failed').length;
@@ -2893,13 +2905,17 @@
       if (again.length > 1) box.append(button('全部重试', 'secondary', () => startUpdates(again)));
       box.append(button('知道了', 'link', async () => applyUpdates(await api.clearUpdates())));
       box.classList.toggle('bad', failed > 0);
+    } else if (broken.length) {
+      box.replaceChildren(el('span', 'update-all-text', broken.map(p => p.name).join('、') + ' 打不开了：程序没装完整，多半是上次更新被打断。'),
+        button(broken.length > 1 ? '全部重装' : '一键重装', 'primary', () => startUpdates(broken.map(p => p.id))));
+      box.classList.add('bad');
     } else if (old.length >= 2) {
       box.replaceChildren(el('span', 'update-all-text', old.length + ' 个 AI 有新版本：' + old.map(p => p.name).join('、')),
         button('全部更新', 'primary', () => startUpdates(old.map(p => p.id))));
     } else {
       box.replaceChildren();
     }
-    if (!items.length || going.length) box.classList.remove('bad');
+    if ((!items.length && !broken.length) || going.length) box.classList.remove('bad');
     show(box, box.childNodes.length > 0);
   }
 
@@ -2936,6 +2952,7 @@
     if (pre && u.tail) { pre.textContent = u.tail.join('\n'); pre.scrollTop = pre.scrollHeight; }
   }
   api.onUpdates(applyUpdates);
+  api.onOpenHelpers(() => { closeOver(); openHelpers(); });   // the app asked at start to put a broken AI program back
 
   // ---- terminal --------------------------------------------------------------------------------------------------------------
   async function openTerminal(p, kind) {
