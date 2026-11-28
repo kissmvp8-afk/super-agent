@@ -302,6 +302,10 @@ class Worker {
         if (typeof this.syncIncludes === 'function') this.syncIncludes(ws, folder, snapshot);
         if (typeof this.placeReviewPreview === 'function') this.placeReviewPreview(request, step.module, snapshot);
         options.cwd = snapshot;
+        if (step.since && step.since !== step.commit) {   // a recheck: show only what changed since the version checked last time
+          const diff = await ws.diffText(step.since, step.commit).catch(() => '');
+          if (diff.trim()) prompt += '\n\n上一版到这一版的改动（git diff）：\n```diff\n' + diff + '\n```';
+        }
       }
       const runWithTransientRetry = async () => {
         try {

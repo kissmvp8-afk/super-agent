@@ -169,3 +169,40 @@ test('instruction arguments contain no spaces, so cmd.exe on Windows cannot spli
     for (const arg of spec.args) assert.ok(!/\s/.test(arg), id + ': ' + arg);
   }
 });
+
+test('Claude\'s event stream becomes the same answer text, its progress and the tokens of the run; plain lines still pass through', () => {
+  const s = planner.claudeStream();
+  const events = [
+    { type: 'system', subtype: 'init' },
+    { type: 'assistant', message: { content: [{ type: 'text', text: '先看看文件' }, { type: 'tool_use', name: 'Read', input: {} }] } },
+    { type: 'result', subtype: 'success', is_error: false, result: '<<<OUTLINE_JSON\n{"goal":"ok"}\nOUTLINE_JSON>>>',
+      usage: { input_tokens: 12, cache_creation_input_tokens: 3000, cache_read_input_tokens: 20000, output_tokens: 400 } },
+  ].map(e => JSON.stringify(e)).join('\n');
+  const half = Math.floor(events.length / 2);
+  const progress = s.push('一行普通文字\n') + s.push(events.slice(0, half)) + s.push(events.slice(half) + '\n');
+  assert.match(progress, /一行普通文字\n先看看文件\n（Read）\n/);
+  const end = s.end();
+  assert.equal(end.result, '<<<OUTLINE_JSON\n{"goal":"ok"}\nOUTLINE_JSON>>>');
+  assert.deepEqual(end.tokens, { input: 23012, output: 400, cached: 20000 });
+  assert.equal(end.failed, false);
+  assert.deepEqual(planner.codexTokens('…\ntokens used\n12,345\n'), { total: 12345 });
+  assert.equal(planner.codexTokens('没有数字'), null);
+  assert.equal(planner.tokensOf(null), null);
+});
+
+test('a run tells how long its prompt was and, for Claude, the answer text without the events', { skip: !unix }, async () => {
+  const box = sandbox();
+  try {
+    fs.writeFileSync(path.join(box.bin, 'claude'), `#!/bin/sh
+cat > /dev/null
+echo '{"type":"assistant","message":{"content":[{"type":"text","text":"想一想"}]}}'
+echo '{"type":"result","is_error":false,"result":"<<<OUTLINE_JSON\\\\n{}\\\\nOUTLINE_JSON>>>","usage":{"input_tokens":100,"output_tokens":20}}'
+`, { mode: 0o755 });
+    const seen = [];
+    const run = await planner.run('claude', '十个字的提示词呀呀', { env: box.env, onProgress: t => seen.push(t) });
+    assert.equal(run.output, '<<<OUTLINE_JSON\n{}\nOUTLINE_JSON>>>');
+    assert.deepEqual(run.tokens, { input: 100, output: 20, cached: 0 });
+    assert.equal(run.promptChars, 9);
+    assert.match(seen.join(''), /想一想/);
+  } finally { box.cleanup(); }
+});

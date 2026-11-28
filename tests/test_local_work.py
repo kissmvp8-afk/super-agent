@@ -208,6 +208,27 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual((again['action'], again['round']), ('write', 1))
         self.assertIn('用户补充：提示用绿色', again['prompt'])
 
+    def test_a_round_after_a_failed_check_sends_only_the_problems_and_the_checker_sees_what_changed(self):
+        self.start()
+        first, second = 'a' * 40, 'b' * 40
+        write = self.begin()
+        self.assertNotIn('这是返工', write['prompt'])
+        self.ledger.finish('r1', write['step'], 'ok', output=result(), commit=first, files=['modules/ledger-entry/app.js'])
+        check = self.begin()
+        self.assertNotIn('这是复查', check['prompt'])
+        self.assertNotIn('since', check)   # a first check looks at everything
+        self.ledger.finish('r1', check['step'], 'ok', output=review('changes', ['保存后不会提示'], ('pass',)))
+        again = self.begin()
+        self.assertIn('这是返工', again['prompt'])
+        self.assertIn('modules/ledger-entry/app.js', again['prompt'])
+        self.assertIn('保存后不会提示', again['prompt'])
+        self.ledger.finish('r1', again['step'], 'ok', output=result(), commit=second, files=['modules/ledger-entry/app.js'])
+        recheck = self.begin()
+        self.assertEqual(recheck['action'], 'review')
+        self.assertIn('这是复查', recheck['prompt'])
+        self.assertIn('保存后不会提示', recheck['prompt'])
+        self.assertEqual((recheck['since'], recheck['commit']), (first, second))   # the app shows the checker this diff
+
     def fail_three_rounds(self, helpers=()):
         for _ in range(3):
             write = self.ledger.next('r1', '做一个记账小工具', helpers=helpers, now=T0 + 1)

@@ -58,6 +58,7 @@ const obsidian = require('./obsidian');
 const { Memory, PreferenceError } = require('./memory');
 const { ProjectStore, ProjectStoreError } = require('./project-store');
 const coordinator = require('./coordinator');
+const ideaGuide = require('./idea-guide');
 const contextRules = require('./context-rules');
 const riskClassifier = require('./risk-classifier');
 const { Notifier } = require('./notify');
@@ -320,7 +321,7 @@ function appState() {
     recommendation: providers.recommend(available),
     keychain: secrets.available(), modelStore:settings.modelStore,
     working: worker ? worker.current() : [],
-    usage: usage ? usage.summary() : {},
+    usage: usage ? usage.summary() : {}, usageKinds: usage ? usage.kinds() : [],
     dispatchMode: settings.dispatchMode,
     bill: weeklyBill(),
     ...districtInputs(),
@@ -541,6 +542,26 @@ async function runAI(id, prompt, options = {}) {
   } finally { if (activity) activeOfficeSteps.delete(activity); }
 }
 
+// A run that only needs a short answer (one word, one phrase, a small JSON) and no files or tools: the program's text mode where it
+// has one (no tools, no project, no plugins: much less to load each time), otherwise its usual read-only planning mode.
+function lightMode(id) {
+  return planner.MODES.text[providers.canonical(id)] ? 'text' : 'plan';
+}
+// Who answers such a short judgment: a connected program with a text mode, on its quota-saving model; else the usual one.
+function quickJob(fallback = null) {
+  const held = throttledProviders();
+  const light = ['claude', 'codex', 'kimi'].map(id => agents().find(a => a.id === id && !held.includes(id))).find(Boolean);
+  if (light) return { provider: light.id, model: providers.modelFor(light.id, 'normal') };
+  return fallback;
+}
+async function quickAnswer(prompt, { folder = null, purpose, timeout = 30000, fallback = null } = {}) {
+  const job = quickJob(fallback);
+  if (!job) return null;
+  const result = await runAI(job.provider, prompt, { mode: lightMode(job.provider), folder, purpose, model: job.model,
+    secret: secretOf(job.provider), timeout });
+  return result.tail;
+}
+
 function secretOf(id) {
   return providers.provider(id).method === 'apikey' ? secrets.get(id) : null;
 }
@@ -628,7 +649,7 @@ function registerActions() {
         return result.canceled?null:result.filePaths[0];
       },
     },
-    handle, dataDir: app.getPath('userData'), projectInfo, backend: requireBackend, settings, runAI, secretOf, agents, critic, send, budget,
+    handle, dataDir: app.getPath('userData'), projectInfo, backend: requireBackend, settings, runAI, quickAnswer, secretOf, agents, critic, send, budget,
     chooseVault: async folder => {
       const picked = await dialog.showOpenDialog(window, { title: '选一个放笔记的文件夹', message: NOTES_FOLDER_WORDS, ...notesStart(), properties: ['openDirectory', 'createDirectory'] });
       if (picked.canceled || !picked.filePaths.length) return null;
@@ -965,12 +986,23 @@ function registerActions() {
     if (typeof text !== 'string') throw new Error('请先写下你想做什么');
     if (floor !== null && typeof floor !== 'string') throw new Error('refused');
     offerProfessional(project.folder, floor, text);
-    return submitRequest(project.folder, text, images, floor);
+    return submitRequest(project.folder, text, images, floor, text, null, 'auto');
   });
+
+  // 小改动快车道 without a click: only for a plain build request in a project that already has files, outside 专业模式, with two AIs
+  // connected (one writes, another checks). lane: 'auto' (the words alone decide, no AI), 'fast' or 'plan' (what the coordinator
+  // judged; its "fast" still has to pass coordinator.fastAllowed). Anything else, or any doubt, keeps the full planning.
+  function laneFor(folder, item, text, lane) {
+    if (!lane || lane === 'plan') return 'plan';
+    const small = lane === 'fast' ? coordinator.fastAllowed(text) : coordinator.smallChange(text);
+    if (!small || (item.place && item.place.template !== 'build') || modeFor(folder, item.id)) return 'plan';
+    if (new Set(agents().map(a => a.id)).size < 2 || !listProjectFilesShallow(folder, 5).length) return 'plan';
+    return 'fast';
+  }
 
   // floor: the floor the user typed it on (or null: it goes on the ground floor, or on a research floor when it reads like an
   // experiment); item.place says where it went.
-  async function submitRequest(folder, text, images, floor = null, words = text, sourceMessage = null) {
+  async function submitRequest(folder, text, images, floor = null, words = text, sourceMessage = null, lane = null) {
     building.checkFloor(folder,floor);
     const item = sourceMessage
       ? (await requireBackend().request('request.submit_suggestions', { folder, message_id: sourceMessage, suggestions: [{ index: 0, text }] }))[0]
@@ -985,6 +1017,10 @@ function registerActions() {
         if (error instanceof attachmentsMod.AttachmentError) throw new Error(error.message);
         throw error;
       }
+    }
+    if (!(Array.isArray(images) && images.length) && laneFor(folder, item, words, lane) === 'fast') {
+      projectStore.setFastLane(folder, item.id);
+      item.lane = 'fast';
     }
     memory.noteRequest(text);
     tellPhone('requests', item.id);
@@ -1034,7 +1070,8 @@ function registerActions() {
     const planner = plan;
     const critics = [...planning.keys()].filter(k => k.startsWith(request + '\u0000')).map(k => k.split('\u0000')[1]);
     return { ...state, running: planning.has(request) || critics.length > 0, critics, planner, reviewer: plan ? critic(plan) : null,
-      agents: agentsShown(), attachments: attachments ? attachments.list(request) : [] };
+      agents: agentsShown(), attachments: attachments ? attachments.list(request) : [],
+      lane: projectStore.fastLane(projectInfo().folder, request) ? 'fast' : 'plan' };
   });
 
   async function reviewOutline(folder, request, job, output, context, signal, area = null) {
@@ -1710,7 +1747,7 @@ function registerActions() {
       const job = coordinator.pickCoordinatorJob(agents(),folder ? projectStore.get(folder).coordinatorModel : null,settings.roles.plan,{held:throttledProviders()});
       if (!job) return null;
       try {
-        const res = await runAI(job.provider,prompt,{folder,mode:'plan',model:job.model,secret:secretOf(job.provider),timeout:90000,purpose:scope ? '项目总管讨论想法' : '小区总管讨论想法'});
+        const res = await runAI(job.provider,prompt,{folder,mode:lightMode(job.provider),model:job.model,secret:secretOf(job.provider),timeout:90000,purpose:scope ? '项目总管讨论想法' : '小区总管讨论想法'});
         return {output:res.tail,by:providers.provider(job.provider).name};
       } catch (err) { if (err.aborted || /付费|预算|取消/.test(err.message)) throw err; return null; }
     },
@@ -2885,14 +2922,12 @@ function registerActions() {
     if (withImages || coordinator.routeCandidate(cleanText, quickTuning, open.length)) {
       const p = projectStore.get(project.folder);
       const route = await coordinator.routeRequest(cleanText, open, p.messages, async prompt => {
-        const job = coordinator.pickCoordinatorJob(agents(), p.coordinatorModel, settings.roles.plan, { held: throttledProviders() });
-        if (!job) return 'unsure';
-        const result = await runAI(job.provider, prompt, { mode: 'plan', folder: project.folder,
-          purpose: project.name + ' · 判断补充还是新需求', model: job.model, secret: secretOf(job.provider), timeout: 30000 });
-        return result.tail;
+        const fallback = coordinator.pickCoordinatorJob(agents(), p.coordinatorModel, settings.roles.plan, { held: throttledProviders() });
+        const answer = await quickAnswer(prompt, { folder: project.folder, purpose: project.name + ' · 判断补充还是新需求', fallback });
+        return answer === null ? 'unsure' : answer;
       });
       if (route.choice === 'new') {
-        const item = await submitRequest(project.folder, cleanText, withImages ? images : null, floor);
+        const item = await submitRequest(project.folder, cleanText, withImages ? images : null, floor, cleanText, null, 'auto');
         send('coordinator:changed', { folder: project.folder });
         return { created: item, hub: await projectHubView(project.folder), reply: null, state: appState() };
       }
@@ -2974,14 +3009,12 @@ function registerActions() {
           userMessage: cleanText,
           proposeFirst: pState.pacing.proposeFirst,
         }) + '\n项目总管的工作笔记：' + JSON.stringify({expert,shared}) + '\n最多问两个问题。';
-        const options = {folder:project.folder,purpose:project.name + ' · 项目总管回复',mode:'plan',
+        const options = {folder:project.folder,purpose:project.name + ' · 项目总管回复',mode:lightMode(job.provider),
           model:job.model,secret:secretOf(job.provider),timeout:90000};
-        for (let attempt = 0; attempt < 2; attempt++) {
-          const result = await runAI(job.provider,prompt + (attempt ? '\n请重写，只问最重要的一句。' : ''),options);
-          decision = coordinator.parseCoordinatorOutput(result.tail);
-          if (!decision || (decision.reply.match(/[?？]/g) || []).length + Number(Boolean(decision.memoryNote)) <= 2) break;
-          decision = null;
-        }
+        // One run per message: a reply with too many questions is cut here (the first ones are kept), not asked for again.
+        const result = await runAI(job.provider,prompt,options);
+        decision = coordinator.parseCoordinatorOutput(result.tail);
+        if (decision) decision.reply = ideaGuide.keepQuestions(decision.reply, decision.memoryNote ? 1 : 2);
       } catch (error) {
         if (error.aborted || /付费|预算|取消/.test(error.message)) throw error;
         decision = null;
@@ -3024,14 +3057,14 @@ function registerActions() {
     let created = null;
     if (!replyMsg && decision.action === 'create_request') {
       const reqText = decision.requestText || cleanText;
-      const item = await submitRequest(project.folder, reqText, null, floor, cleanText);
+      const item = await submitRequest(project.folder, reqText, null, floor, cleanText, null, decision.mode === 'fast' ? 'fast' : 'plan');
       created = item;
       replyMsg = projectStore.appendMessage(project.folder, {
         role: 'coordinator',
         kind: 'created',
         requestId: item.id,
         text: tuningPrefix + decision.reply + memoryAsk,
-        route: { requestId: item.id, title: item.text.slice(0, 60), mode: decision.mode || 'plan' },
+        route: { requestId: item.id, title: item.text.slice(0, 60), mode: item.lane === 'fast' ? 'fast' : 'plan' },
         tuningApplied: tuning.descriptions,
       });
     }

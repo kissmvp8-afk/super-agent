@@ -110,7 +110,7 @@ test('三轮补齐标准和第一版范围，模型不能把没说过的数字�
   await inbox.act('confirm', null, c.card);
   assert.deepEqual(planted.length, 1);
 });
-test('手改专家笔记下次生效；回答过多退回，漏了手写必须项不能建；归档保留整份手写正文', async (t) => {
+test('手改专家笔记下次生效；问题过多就地只留第一个、不再重问；漏了手写必须项不能建；归档保留整份手写正文', async (t) => {
   const { inbox, services, vault, experts } = fixture(t);
   experts.sync(vault);
   const expertDir = path.join(vault, ...experts.folder(DISTRICT, '小区总管'));
@@ -122,7 +122,7 @@ test('手改专家笔记下次生效；回答过多退回，漏了手写必须�
     return marked({ kind: 'idea', reply: '给谁？做啥？还有呢？' });
   };
   const a = await inbox.turn({ text: '想做个记录喝水的东西' });
-  assert.equal(prompts.length, 2);
+  assert.equal(prompts.length, 1, 'one AI run: the extra questions are cut, not asked for again');
   assert.match(prompts[0], /我喜欢先看一张草图/);
   assert.equal((a.reply.match(/[?？]/g) || []).length, 1);
   const c = inbox.cards[a.card.id];

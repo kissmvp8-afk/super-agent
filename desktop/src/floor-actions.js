@@ -38,7 +38,7 @@ function plain(error) {
   return error;
 }
 
-function register({ handle, dataDir, grades, credentials, pickFolder, openBrowser, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, backend, settings, runAI, secretOf, agents, critic, reviewAvailable = () => true, send, notify, budget, planRequest = () => {}, briefFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {} }) {
+function register({ handle, dataDir, grades, credentials, pickFolder, openBrowser, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, backend, settings, runAI, quickAnswer = null, secretOf, agents, critic, reviewAvailable = () => true, send, notify, budget, planRequest = () => {}, briefFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {} }) {
   const floors = new FloorStore(path.join(dataDir, 'floors.json'));
   const takeover=new (require('./takeover').Takeover)(path.join(dataDir,'takeovers'),{github:inventoryGithub,assets:inventoryAssets,tests:require('./inventory-tests').inspect});
   const machineStore = new MachineStore(path.join(dataDir, 'machines.json'));
@@ -92,8 +92,13 @@ function register({ handle, dataDir, grades, credentials, pickFolder, openBrowse
     const describe = async ({ goal, scenes }) => {
       const provider = who().maker;
       if (!provider) return null;
-      const result = await runAI(provider, '你是这次出场的专家。根据目标，用一句短语概括口味适用的工作场合；相同用途沿用已有场合。'
-        + '只返回场合，不带项目名、人名、具体数据或路径。已有场合和目标如下：\n' + JSON.stringify({ scenes, goal }),
+      const ask = '你是这次出场的专家。根据目标，用一句短语概括口味适用的工作场合；相同用途沿用已有场合。'
+        + '只返回场合，不带项目名、人名、具体数据或路径。已有场合和目标如下：\n' + JSON.stringify({ scenes, goal });
+      if (quickAnswer) {   // one phrase: a program's text mode on its quota-saving model, not a full planning run
+        const said = await quickAnswer(ask, { folder, purpose: '归纳专家口味的场合', timeout: 60000, fallback: { provider, model: null } });
+        return String(said || '').trim();
+      }
+      const result = await runAI(provider, ask,
         { mode: 'plan', activity: { folder, request: item.id, step: 'taste', name: '归纳专家口味的场合' }, secret: secretOf(provider), purpose: '归纳专家口味的场合' });
       return (typeof result === 'string' ? result : result?.output || result?.tail || '').trim();
     };
