@@ -375,6 +375,19 @@ class LedgerTests(unittest.TestCase):
         with self.assertRaisesRegex(WorkError, '已经放进'):
             self.ledger.applied('r1', ['app.js'])
 
+    def test_pointing_at_a_finished_preview_reopens_only_the_exact_reviewed_module(self):
+        self.deliver()
+        state = self.ledger.state('r1')
+        module = state['modules'][1]
+        step = module['steps'][-1]['step_no']
+        with self.assertRaisesRegex(WorkError, '版本'):
+            self.ledger.point_revision('r1', 1, step - 1, module['commit'], '把按钮变大')
+        updated = self.ledger.point_revision('r1', 1, step, module['commit'], '把按钮变大')
+        self.assertEqual([m['state'] for m in updated['modules']], ['done', 'waiting'])
+        self.assertFalse(updated['grant']['active'])
+        with self.assertRaisesRegex(WorkError, '版本'):
+            self.ledger.point_revision('r1', 1, step, module['commit'], '再次发送')
+
     def deliver(self):
         self.start()
         self.finish_module(0)

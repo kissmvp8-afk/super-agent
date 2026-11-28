@@ -1,0 +1,29 @@
+.point-feedback {
+  color: var(--ink);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--r-l);
+  padding: 16px;
+  max-width: 92vw;
+  max-height: 92vh;
+  overflow: auto;
+}
+.point-feedback[open] {
+  display: grid;
+  gap: 8px;
+}
+.point-feedback::backdrop {
+  background: rgba(24, 22, 19, 0.55);
+}
+.point-feedback canvas {
+  max-width: 100%;
+  max-height: 50vh;
+  width: auto;
+  height: auto;
+  justify-self: start;
+  cursor: crosshair;
+}
+.point-feedback h3,
+.point-feedback ol {
+  margin: 0;
+}

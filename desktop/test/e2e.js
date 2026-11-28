@@ -1168,7 +1168,7 @@ read answer
       'onFloorsChanged', 'onLaunchChanged', 'onNotifyOpen', 'onPatrolChanged', 'onPermitsChanged', 'onPhoneChanged', 'onPhoneRemote', 'onPlannerProgress',
       'onPreviewChanged', 'onResearchChanged', 'onResearchOutput', 'onTerminalData', 'onTerminalExit', 'onTerminalProgress', 'onUpdates',
       'onWorkClosing', 'onWorkEvent', 'openFinished', 'openInEditor', 'openLink', 'openTerminal', 'outlineState', 'permitsList',
-      'phoneDevices', 'phoneForget', 'phonePair', 'phoneRemote', 'phoneRemoteOpen', 'previewCapture', 'previewLaunch', 'previewStop',
+      'pointFeedback', 'phoneDevices', 'phoneForget', 'phonePair', 'phoneRemote', 'phoneRemoteOpen', 'previewCapture', 'previewLaunch', 'previewStop',
       'projectHub', 'publicRoles', 'removeAttachment', 'removeFloor', 'removeKey', 'removeMachine', 'removeOldCopy', 'removeRole',
       'removeRule', 'renameFloor', 'reopenFloor', 'researchApproveRun', 'researchChoose', 'researchConfirm', 'researchEnd', 'researchRetry',
       'researchStart', 'researchStop', 'researchView', 'resize', 'resolveFloorReopen', 'restoreThrottle', 'retryModule', 'revokePermit', 'revokeRule',

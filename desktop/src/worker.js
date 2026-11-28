@@ -277,7 +277,7 @@ class Worker {
           (active.boards || (active.boards = new Map())).set(step.step, options.cwd);
         }
         if (typeof this.stageRefs === 'function') {
-          const add = this.stageRefs(request, options.cwd);
+          const add = this.stageRefs(request, options.cwd, step.prompt, step.module);
           if (typeof add === 'string' && add) prompt += add;
         }
         if (typeof this.layeredContextFor === 'function') {
@@ -317,7 +317,7 @@ class Worker {
             await ws.laneReset(step.module).catch(() => {});
             ws.placeReuse(step.reuse && step.reuse.length ? await this.reuse(step.reuse) : [], options.cwd);
             if (typeof this.syncIncludes === 'function') this.syncIncludes(ws, folder, options.cwd);
-            if (typeof this.stageRefs === 'function') this.stageRefs(request, options.cwd);   // the reset removed the reference images
+            if (typeof this.stageRefs === 'function') this.stageRefs(request, options.cwd, step.prompt, step.module);   // the reset removed the reference images
           }
           if (this.retryDelayMs > 0) await new Promise(resolve => setTimeout(resolve, this.retryDelayMs));
           if (active.controller.signal.aborted) throw error;

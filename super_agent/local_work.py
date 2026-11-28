@@ -1590,6 +1590,20 @@ class WorkLedger:
         self.db.execute('UPDATE work_modules SET %s, updated_at=? WHERE request_id=? AND idx=?' % ', '.join(n + '=?' for n in names),
                         [fields[n] for n in names] + [now, request_id, idx])
 
+    def point_revision(self, request_id, idx, review_step, commit, text, *, now=None):
+        if not isinstance(text, str) or not text.strip() or len(text) > MAX_TWEAK:
+            raise WorkError('请用一句话说说要改哪里')
+        now = time.time() if now is None else now
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            plan, _ = self._plan(request_id)
+            row = self.db.execute('SELECT state,last_commit FROM work_modules WHERE request_id=? AND idx=?', (request_id, idx)).fetchone()
+            last = self.db.execute('SELECT MAX(step_no) FROM work_steps WHERE request_id=? AND idx=?', (request_id, idx)).fetchone()[0]
+            if not plan['finished_at'] or not row or row['state'] != 'done' or not commit or row['last_commit'] != commit or last != review_step:
+                raise WorkError('试玩版本已经更新，请查看本轮结果')
+            self._queue_tweak(request_id, idx, text.strip(), plan, now)
+        return self.state(request_id, now=now)
+
     def _parts_and_files(self, request_id, idx):
         """What the module consists of (parts reported by its last main write) and all files touched across its successful writes."""
         rows = self.db.execute("SELECT parts, files, role_id FROM work_steps WHERE request_id=? AND idx=? AND kind='write' AND outcome='ok' "
@@ -1831,12 +1845,15 @@ class WorkLedger:
                 raise WorkError('找不到这个模块')
             if self._running(request_id):
                 raise WorkError('这条需求正在做')
-            tweaks = json.loads(plan['tweaks'])[-(MAX_TWEAKS - 1):] + [{'text': text, 'module': idx, 'at': now, 'applied': None, 'files': []}]
-            self.db.execute('UPDATE work_plans SET finished_at=NULL, applied_at=NULL, tweaks=? WHERE request_id=?',
-                            (json.dumps(tweaks, ensure_ascii=False), request_id))
-            self._module(request_id, idx, now, state='waiting', round=1, failures=0, phase=0, problems=[tweak_problem(text)],
-                         merged_commit=None, tweak=text, rescues=0, question=None)
+            self._queue_tweak(request_id, idx, text, plan, now)
         return self.state(request_id, now=now)
+
+    def _queue_tweak(self, request_id, idx, text, plan, now):
+        tweaks = json.loads(plan['tweaks'])[-(MAX_TWEAKS - 1):] + [{'text': text, 'module': idx, 'at': now, 'applied': None, 'files': []}]
+        self.db.execute('UPDATE work_plans SET finished_at=NULL, applied_at=NULL, tweaks=? WHERE request_id=?',
+                        (json.dumps(tweaks, ensure_ascii=False), request_id))
+        self._module(request_id, idx, now, state='waiting', round=1, failures=0, phase=0, problems=[tweak_problem(text)],
+                     merged_commit=None, tweak=text, rescues=0, question=None)
 
     def _stage(self, outline, row):
         """Who has the module now, when an extra job has it (else None)."""

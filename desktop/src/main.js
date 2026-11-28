@@ -1656,6 +1656,8 @@ function registerActions() {
       settings.setHandsOff(level);
       send('phone:changed', { kind: 'settings', request: null });
     },
+    pointFeedback: (request, module, step, at, points, allowFinished, folder) =>
+      pointFeedback(request, module, step, at, points, folder, allowFinished),
     shots: async request => (artifacts ? artifacts.readAll(request) : {}),
     shot: async (request, module, which) => (artifacts ? artifacts.image(request, module, which) : null),
     muted: folder => Boolean(projectStore && folder && projectStore.get(folder).pacing.notifyMode === 'quiet'),
@@ -1859,6 +1861,25 @@ function registerActions() {
     }
     return goOn(request);
   });
+
+  async function pointFeedback(request, module, step, at, points, folder = projectInfo()?.folder, allowFinished = true) {
+    if (!folder) throw new Error('请先选择项目');
+    if (typeof request !== 'string' || !Number.isInteger(module) || !Number.isInteger(step)) throw new Error('请求格式不对');
+    const state = await callIn(folder, 'work.state', { request });
+    const m = state?.modules?.find(item => item.index === module);
+    const shot = artifacts.readAll(request)[module];
+    const finished = m?.state === 'done' && state.finished;
+    if (finished && !allowFinished) throw new Error('交付后的修改请在电脑上确认');
+    if (!m || (!finished && m.state !== 'accepting') || !shot?.commit || !m.commit?.startsWith(shot.commit)
+        || m.steps?.at(-1)?.step_no !== step) throw new Error('验收版本已经更新，请查看本轮结果');
+    const decisions = require('./preview-points').decisions(artifacts, require('electron').nativeImage, request, module, at, points);
+    if (finished) {
+      await callIn(folder,'work.point_revision',{request,module,review_step:step,commit:m.commit,text:decisions.map(d=>d.reason).join('\n')});
+    } else await callIn(folder, 'work.feedback', { request, module, review_step: step, decisions });
+    send('phone:changed', { kind: 'work', request });
+    return goOn(request, folder);
+  }
+  handle('preview:feedback', (request, module, step, at, points) => pointFeedback(request, module, step, at, points));
 
   handle('work:decide-all', async (request, module) => {
     if (typeof request !== 'string' || (module !== null && !Number.isInteger(module))) throw new Error('refused');
@@ -2435,7 +2456,8 @@ function registerActions() {
     if (!ws.exists()) throw new Error('还没有工作副本');
     const lane = ws.laneDir(moduleIdx);
     const dir = fs.existsSync(lane) ? lane : ws.files;
-    const res = await artifacts.capture(request, moduleIdx, dir, []);
+    const commit = dir === lane ? await ws.laneHead(moduleIdx) : await ws.head();
+    const res = await artifacts.capture(request, moduleIdx, dir, [], { commit });
     return { captured: Boolean(res && res.captured), artifacts: artifacts.viewFor(request) };
   });
 
@@ -3494,7 +3516,7 @@ app.whenReady().then(async () => {
       cwd, files, python, gatesFrom: folder, trials,
       webCheck: (folder, touched) => artifacts.capture(request, module, folder, touched, { commit, trials }),
     }),
-    stageRefs: (request, cwd) => attachments.stageInto(request, cwd),
+    stageRefs: (request, cwd, prompt, module) => attachments.stageInto(request, cwd) + require('./preview-points').stage(artifacts, request, module, cwd, prompt),
     // Local files the project lists in .worktreeinclude are copied into the AI's work copy. Keys and passwords never are.
     syncIncludes: (ws, folder, targetDir) => ws.syncLocalIncludes(folder, targetDir),
     placeReviewPreview: (request, module, snapshotDir) => artifacts.placeForReview(request, module, snapshotDir),
