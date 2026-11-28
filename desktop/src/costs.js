@@ -36,7 +36,7 @@ const PRICES = Object.freeze({
   antigravity: { 'gemini-4-neon-high': { tier: 2, rate: 0.8 }, 'gemini-4-neon-xhigh': { tier: 3, rate: 1.6 }, null: { tier: 2, rate: 0.8 } },
   kimi: { null: { tier: 2, rate: 0.3 } },
   grok: { null: { tier: 2, rate: 0.8 } },
-  deepseek: { 'deepseek/deepseek-v4-flash': { tier: 1, rate: 0.05 }, 'deepseek/deepseek-v4-pro': { tier: 2, rate: 0.2 }, null: { tier: 2, rate: 0.2 } },
+  deepseek: { 'deepseek/deepseek-flash': { tier: 1, rate: 0.05 }, 'deepseek/deepseek-v4-pro': { tier: 2, rate: 0.2 }, null: { tier: 2, rate: 0.2 } },
   glm: { 'zhipuai/glm-5.3-flash': { tier: 1, rate: 0.03 }, 'zhipuai/glm-5.3': { tier: 2, rate: 0.15 }, null: { tier: 2, rate: 0.15 } },
 });
 const UNKNOWN_PRICE = Object.freeze({ tier: 2, rate: 1.0 });

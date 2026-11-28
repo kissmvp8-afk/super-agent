@@ -51,8 +51,8 @@ test('a new plan must address each shared-key change; the floor supervisor gets 
   assert.deepEqual(
     calls.map((c) => [c[0], c[2]]),
     [
-      ['codex', 'astra'],
-      ['codex', 'astra'],
+      ['codex', 'gpt-6.2-astra'],
+      ['codex', 'gpt-6.2-astra'],
     ],
   );
   assert.match(calls[0][1], /entropy_coef/);

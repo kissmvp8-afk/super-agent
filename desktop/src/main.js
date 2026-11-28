@@ -177,7 +177,7 @@ function namedEmployee(words, agents) {
 function rescueHelpers() {
   if (!settings) return [];
   const held = new Set(throttledProviders());
-  const list = providers.RANKING.write.filter(id => settings.available.includes(id) && ready(id) && !held.has(id))
+  const list = providers.RANKING.write.filter(id => settings.available.includes(id) && usable(id) && !held.has(id))
     .map(id => ({ provider: id, model: providers.modelFor(id, 'hard') })).filter(job=>feasibleJob(job));
   return costs.orderHelpers(list, { mode: settings.dispatchMode, ranking: providers.RANKING.write, scorecard:scorecard?.cells.available?null:scorecard, quotas: liveQuota.forRouting(quota.LIVE) });
 }
@@ -310,6 +310,19 @@ function ready(id) {
   return p.method === 'apikey' ? secrets.has(id) : settings.connected(id);
 }
 
+// AI programs that are there but cannot start (an install or update cut off half way): seen when the app looks for them
+// (providers.detect) or when a run dies at once with the signs of it (planner.brokenRun). Work is not handed to them; another AI
+// takes over, and the AI 助手 drawer offers to put them back. Cleared when a later look finds the program working.
+const brokenAI = new Map();   // provider id -> 'killed' | 'failed' | 'run'
+function usable(id) { return ready(id) && !brokenAI.has(id); }
+function noteDetected(found) {
+  for (const d of [].concat(found || [])) {
+    if (!d || !d.id) continue;
+    if (d.installed && d.broken) brokenAI.set(d.id, d.broken); else brokenAI.delete(d.id);
+  }
+}
+const brokenWords = id => providers.provider(id).name + ' 的程序没装完整，打不开了，请在「AI 助手」里点「重装」';
+
 function districtInputs() {
   const expertDrafts = Object.entries(building?.experts?.data?.drafts || {}).map(([id, d]) => ({
     id,
@@ -330,10 +343,11 @@ function appState() {
     handsOff: settings.handsOff,
     providers: providers.PROVIDERS.map(p => ({
       id: p.id, name: p.name, vendor: p.vendor, account: p.account, method: p.method, vision: p.vision, note: p.note || null, needsNpm: providers.needsNpm(p.id),
-      chosen: available.includes(p.id), ready: ready(p.id), strengths: providers.strengths(p.id),
+      chosen: available.includes(p.id), ready: ready(p.id), broken: brokenAI.get(p.id) || null, strengths: providers.strengths(p.id),
     })),
     roles: providers.ROLES.map(r => ({ id: r.id, name: r.name, provider: settings.roles[r.id] })),
     research: settings.roles.research || null,
+    researchModelTurnedDown: Boolean(settings.roles.research?.model && planner.modelTurnedDown(settings.roles.research.provider, settings.roles.research.model)),
     recommendation: providers.recommend(available),
     keychain: secrets.available(), modelStore:settings.modelStore,
     working: worker ? worker.current() : [],
@@ -392,7 +406,7 @@ function clearProgress(key) {
 // presets; otherwise the program's own default) and what it is good at. The same list checks the AI's answer (local_planner).
 // A model one of the user's roles names (custom-roles.js) is added to that AI's list, so a role with a fixed AI can be followed.
 function agents() {
-  return providers.PROVIDERS.filter(p => settings.available.includes(p.id) && ready(p.id)).map(p => {
+  return providers.PROVIDERS.filter(p => settings.available.includes(p.id) && usable(p.id)).map(p => {
     const models = providers.MODELS[p.id] ? providers.MODELS[p.id].options.map(([model, label]) => ({ model, label }))
       : [{ model: null, label: '默认模型' }];
     for (const r of roleStore ? roleStore.list() : []) {
@@ -479,6 +493,12 @@ function roleProvider(roleId, what) {
   const id = settings.roles[roleId];
   if (!id) throw new Error('请先在“AI 助手”里安排谁来' + what);
   if (!ready(id)) throw new Error('请先在“AI 助手”里连接 ' + providers.provider(id).name);
+  if (brokenAI.has(id)) {   // cannot start: the next connected AI in this role's ranking takes over
+    const have = agents().map(a => a.id);
+    const next = (providers.RANKING[roleId] || []).find(x => have.includes(x));
+    if (!next) throw new Error(brokenWords(id));
+    return next;
+  }
   return id;
 }
 
@@ -496,6 +516,7 @@ function checkDispatch(outline) {
       if (!settings.available.includes(job.provider) || !ready(job.provider)) {
         throw new Error('模块 ' + (i + 1) + '「' + m.name + '」分给了 ' + providers.provider(job.provider).name + '，但它还没连接；请连接它，或改一下分配');
       }
+      if (brokenAI.has(job.provider)) throw new Error('模块 ' + (i + 1) + '「' + m.name + '」分给了 ' + brokenWords(job.provider) + '，或改一下分配');
     }
   });
 }
@@ -542,19 +563,50 @@ function dispatchWords(outline) {
     (m.reuse.length ? '；复用 ' + m.reuse.map(r => r.name).join('、') : '')).join('\n');
 }
 
+// The account turned the chosen model down (planner.run): the work went on with the program's own default model. Said once per AI
+// and model while the app is open, in one sentence.
+const modelFallbacksTold = new Set();
+function tellModelFallback({ provider, model }) {
+  const key = provider + ' ' + model;
+  if (modelFallbacksTold.has(key)) return;
+  modelFallbacksTold.add(key);
+  send('ai:notice', providers.provider(provider).name + ' 的账号用不了「' + model + '」模型，已自动改用它的默认模型接着做。');
+}
+
+// The models each program really offers (model-catalog.js): a preset the program does not list is swapped for the closest one it
+// does, said once in one sentence.
+const { ModelCatalog } = require('./model-catalog');
+const modelCatalog = new ModelCatalog({ resolve: resolveProgram, envFor: id => {
+  try { return providers.childEnv(id, secretOf(id), process.env); } catch { return { ...process.env }; }
+} });
+const modelSwapsTold = new Set();
+async function realModel(id, model) {
+  const picked = await modelCatalog.choose(id, model).catch(() => ({ model, changed: false }));
+  if (picked.changed && !modelSwapsTold.has(id + ' ' + model)) {
+    modelSwapsTold.add(id + ' ' + model);
+    send('ai:notice', providers.provider(id).name + ' 没有「' + model + '」这个模型，已改用' + (picked.model ? '「' + picked.model + '」' : '它的默认模型') + '。');
+  }
+  return picked.model;
+}
+
 // Every AI run the app starts goes through here, so it is counted (provider, model, purpose, time; never content).
 const activeOfficeSteps = new Set();
 async function runAI(id, prompt, options = {}) {
   id = providers.canonical(id);
   const activity = options.activity && { ...options.activity, provider: id, lastActivity: null };
-  const monitored = activity ? { ...options,
+  if (options.model) options = { ...options, model: await realModel(id, options.model) };
+  const told = { ...options, onModelFallback: info => { tellModelFallback(info); options.onModelFallback?.(info); } };
+  const monitored = activity ? { ...told,
     onStart: () => { activity.lastActivity = Date.now(); activeOfficeSteps.add(activity); options.onStart?.(); },
     onProgress: chunk => { activity.lastActivity = Date.now(); options.onProgress?.(chunk); },
-  } : options;
+  } : told;
   try {
     return await budget.runAI(id, prompt, monitored, {
       name: providers.provider(id).name, timeout: planner.timeoutFor(options.mode, options.timeout), run: planner.run, usage,
     });
+  } catch (error) {
+    if (error && error.broken && !brokenAI.has(id)) { brokenAI.set(id, 'run'); send('providers:broken', { id }); }
+    throw error;
   } finally { if (activity) activeOfficeSteps.delete(activity); }
 }
 
@@ -769,6 +821,7 @@ function registerActions() {
   handle('providers:detect', async () => {
     const chosen = settings.available;
     const [found, npm] = await Promise.all([Promise.all(chosen.map(id => providers.detect(id, { fetch: updateFetch }))), providers.detectNpm()]);
+    noteDetected(found);
     return { npm, providers: found.map(d => ({ ...d, interrupted: interruptedUpdates.has(d.id) })) };
   });
 
@@ -961,6 +1014,7 @@ function registerActions() {
           const view = tracker.view();
           if (cancelled) { resolve({ status: 'cancelled', text: '已取消', tail: view.tail.slice(-12) }); return; }
           const after = await providers.detect(id, { fetch: updateFetch }).catch(() => null);
+          if (after) noteDetected(after);
           const ended = updates.outcome({ exitCode: code, after, before, view });
           if (ended.status === 'done') interruptedUpdates.delete(id);
           resolve({ ...ended, tail: view.tail.slice(-12), step: 'end' });
@@ -3324,7 +3378,8 @@ const interruptedUpdates = new Set();   // provider ids whose update was cut off
 async function checkCutOffUpdates() {
   const ids = updatesPending.takeLeftover().filter(id => settings.available.includes(id));
   if (!ids.length) return;
-  const found = await Promise.all(ids.map(id => providers.detect(id).catch(() => null)));
+  const found = await Promise.all(ids.map(id => providers.detect(id, { latest: false }).catch(() => null)));
+  noteDetected(found.filter(Boolean));
   const broken = found.filter(d => d && d.broken).map(d => d.id);
   for (const id of broken) interruptedUpdates.add(id);
   if (!broken.length || !window || window.isDestroyed()) return;
@@ -3542,6 +3597,7 @@ app.whenReady().then(async () => {
     { role: 'editMenu', label: '编辑' },
   ]));
   settings = new Settings(path.join(app.getPath('userData'), 'settings.json'));
+  planner.rememberModelsIn(path.join(app.getPath('userData'), 'models-turned-down.json'));
   secrets = new Secrets(path.join(app.getPath('userData'), 'keys.json'), safeStorage);
   const python = findPython();
   backend = python ? new Backend({ python, repository: bundled ? bundled.backend : repositoryRoot(),
@@ -3755,7 +3811,13 @@ app.whenReady().then(async () => {
   createWindow();
   budget.update();
   resumeWork();
-  window.once('ready-to-show', () => { checkCutOffUpdates().catch(() => {}); });
+  window.once('ready-to-show', () => {
+    checkCutOffUpdates().catch(() => {}).finally(() => {
+      // every chosen AI is started once with --version, so work is never handed to one that cannot start
+      Promise.all(settings.available.map(id => providers.detect(id, { latest: false }).catch(() => null)))
+        .then(found => { noteDetected(found.filter(Boolean)); if (brokenAI.size) send('providers:broken', {}); });
+    });
+  });
 });
 
 app.on('window-all-closed', () => app.quit());
