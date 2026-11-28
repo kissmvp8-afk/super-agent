@@ -125,10 +125,10 @@ test('a program that is there but cannot start is reported as broken, with a fre
     fs.symlinkSync(path.join(pkg, 'claude.exe'), path.join(prefix, 'bin', 'claude'));
     const real = fs.realpathSync(prefix);
     assert.equal(providers.reinstallLine('claude', path.join(prefix, 'bin', 'claude'), 'darwin'),
-      `npm uninstall -g --prefix '${real}' @anthropic-ai/claude-code && npm install -g --prefix '${real}' --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code@latest`);
+      `npm uninstall -g --prefix '${real}' @anthropic-ai/claude-code && npm install -g --prefix '${real}' --include=optional --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code@latest`);
     assert.equal(providers.updateLine('claude', path.join(prefix, 'bin', 'claude'), 'darwin'),
       `npm install -g --prefix '${real}' --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code@latest`);
-    assert.equal(providers.reinstallLine('codex', null, 'darwin'), 'npm uninstall -g @openai/codex && npm install -g @openai/codex@latest');
+    assert.equal(providers.reinstallLine('codex', null, 'darwin'), 'npm uninstall -g @openai/codex && npm install -g --include=optional @openai/codex@latest');
     assert.equal(providers.reinstallLine('antigravity', null, 'darwin'), providers.installOf('antigravity', 'darwin'));
   } finally { box.cleanup(); }
 });
@@ -436,9 +436,9 @@ test('settings keep the project, the chosen services, sign-in marks and jobs; ne
     assert.throws(() => settings.setAvailable(['evil']), /unknown provider/);
     const again = new Settings(file);
     assert.deepEqual([again.project, again.available, again.connected('claude'), again.roles],
-      ['/some/folder', ['claude', 'glm'], true, { plan: null, write: 'claude', review: 'glm', ui: null, research:{provider:'codex',model:'astra'} }]);
+      ['/some/folder', ['claude', 'glm'], true, { plan: null, write: 'claude', review: 'glm', ui: null, research:{provider:'codex',model:'gpt-6.2-astra'} }]);
     again.setAvailable(['claude']);   // a job held by a service no longer chosen is cleared
-    assert.deepEqual(again.roles, { plan: null, write: 'claude', review: null, ui: null, research:{provider:'codex',model:'astra'} });
+    assert.deepEqual(again.roles, { plan: null, write: 'claude', review: null, ui: null, research:{provider:'codex',model:'gpt-6.2-astra'} });
     fs.writeFileSync(file, JSON.stringify({ project: 'relative', available: ['claude', 'x'], connected: { claude: 'yes', token: true },
       roles: { write: 'codex' }, apiKey: 'sk-should-not-survive' }));
     const cleaned = new Settings(file);
@@ -616,4 +616,24 @@ test('notes folder picker opens at the Obsidian vault Obsidian knows; nothing wh
     fs.writeFileSync(path.join(conf, 'obsidian.json'), JSON.stringify({ vaults: { a: { path: older, ts: 1 }, b: { path: newer, ts: 9 }, c: { path: path.join(box.dir, 'gone'), ts: 20 } } }));
     assert.deepEqual(obsidian.knownVaults({ home: box.home, platform: 'darwin' }), [newer, older]);
   } finally { box.cleanup(); }
+});
+
+test('Codex is asked for Astra by its real id, and a saved bare "astra" is moved over', () => {
+  const roles = require('../src/research-roles');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-astra-'));
+  try {
+    assert.equal(roles.codexModel('astra', { home: dir }), 'gpt-6.2-astra');            // no list on this computer: the known id
+    fs.mkdirSync(path.join(dir, '.codex'));
+    fs.writeFileSync(path.join(dir, '.codex', 'models_cache.json'), JSON.stringify({ models: [
+      { slug: 'gpt-6-astra' }, { slug: 'gpt-6.2-sol' }, { slug: 'gpt-6.10-astra', display_name: 'GPT-6.10-Astra' }, { slug: 'gpt-6.2-astra' }] }));
+    assert.equal(roles.codexModel('astra', { home: dir }), 'gpt-6.10-astra');          // the newest of the family Codex lists
+    assert.equal(roles.codexModel('gpt-6-astra', { home: dir }), 'gpt-6-astra');       // already an id: kept
+    assert.equal(roles.codexModel(null, { home: dir }), null);
+    const file = path.join(dir, 'settings.json');
+    fs.writeFileSync(file, JSON.stringify({ available: ['codex'], roles: { research: { provider: 'codex', model: 'astra' } } }));
+    assert.match(new Settings(file).roles.research.model, /^gpt-[0-9.]+-astra$/);
+    const s = new Settings(file);
+    s.setRole('research', { provider: 'codex', model: 'astra' });
+    assert.match(s.roles.research.model, /^gpt-[0-9.]+-astra$/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

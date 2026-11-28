@@ -10,6 +10,7 @@ const unavailable = /需要重新登录|未登录|服务暂时连不上|服务(?
 function canSubstitute(error) {
   const message = String(error?.message || '');
   if (error?.aborted || /可能|预算|超支|付费|授权|权限|取消|permission|forbidden|aborted|cancelled|budget/i.test(message)) return false;
+  if (error?.broken || /程序没装完整|没有找到 .+ 的程序|没能启动 .+ 的程序/.test(message)) return true;   // its program cannot start here
   return exhausted.test(message) || unavailable.test(message) || /model(?:[_ -]not[_ -]found|.{0,45}(?:is unavailable|not available|does not exist|not supported))|模型.{0,20}(?:不可用|不存在)/i.test(message);
 }
 const pending = item => Boolean(item?.key && item.stance === 'disagree' && item.reply === 'reject' && !item.choice);

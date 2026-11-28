@@ -109,8 +109,8 @@ const REASONS = Object.freeze({
 const MODELS = Object.freeze({
   claude: Object.freeze({ normal: 'sonnet', hard: 'opus',
     options: Object.freeze([['sonnet', 'Sonnet（省额度）'], ['opus', 'Opus（质量高）']]) }),
-  deepseek: Object.freeze({ normal: 'deepseek/deepseek-v4-flash', hard: 'deepseek/deepseek-v4-pro',
-    options: Object.freeze([['deepseek/deepseek-v4-flash', 'V4 Flash（便宜）'], ['deepseek/deepseek-v4-pro', 'V4 Pro（质量高）']]) }),
+  deepseek: Object.freeze({ normal: 'deepseek/deepseek-flash', hard: 'deepseek/deepseek-v4-pro',
+    options: Object.freeze([['deepseek/deepseek-flash', 'V4 Flash（便宜）'], ['deepseek/deepseek-v4-pro', 'V4 Pro（质量高）']]) }),
   // Antigravity: Gemini 4 Neon at the High thinking level (the level is part of the id; antigravity.google/docs/models, `agy models`);
   // 难 modules use the Extra level. Neon needs a paid Google plan.
   antigravity: Object.freeze({ normal: 'gemini-4-neon-high', hard: 'gemini-4-neon-xhigh',
@@ -399,7 +399,8 @@ function scriptsOf(id) {
 }
 
 // Putting back a program that is there but cannot run (brokenOf): removed first, then installed again fresh, in the same place as
-// the broken copy. A plain install of the same version would keep the half-downloaded files npm thinks it already has. A program
+// the broken copy, with its optional packages asked for (Codex's real program is one: an npm set to leave them out installs a Codex
+// that says "Missing optional dependency"). A plain install of the same version would keep the half-downloaded files npm thinks it already has. A program
 // npm did not install (Antigravity's own installer) is simply installed again.
 function reinstallLine(id, inUsePath, platform = process.platform) {
   const p = provider(id);
@@ -407,9 +408,9 @@ function reinstallLine(id, inUsePath, platform = process.platform) {
   if (!pkg || !needsNpm(p.id)) return installOf(id, platform);
   const found = platform !== 'win32' && inUsePath ? npmInstallOf(inUsePath) : null;
   if (found && found.package === pkg) {
-    return `npm uninstall -g --prefix ${quote(found.prefix)} ${pkg} && npm install -g --prefix ${quote(found.prefix)}${scriptsOf(p.id)} ${pkg}@latest`;
+    return `npm uninstall -g --prefix ${quote(found.prefix)} ${pkg} && npm install -g --prefix ${quote(found.prefix)} --include=optional${scriptsOf(p.id)} ${pkg}@latest`;
   }
-  return `npm uninstall -g ${pkg} && ` + installOf(id, platform);
+  return `npm uninstall -g ${pkg} && ` + installOf(id, platform).replace(/^npm install -g /, 'npm install -g --include=optional ');
 }
 
 // The command that removes an older copy: npm's own uninstall for an npm-installed one, otherwise null (the file itself is removed).
@@ -439,7 +440,7 @@ function backupsOf(command, inUsePath, home = os.homedir()) {
 async function detect(id, options = {}) {
   const p = provider(id);
   const command = commandOf(p.id);
-  const [found, latest] = await Promise.all([probe(command, options), latestOf(p.id, options).catch(() => null)]);
+  const [found, latest] = await Promise.all([probe(command, options), options.latest === false ? null : latestOf(p.id, options).catch(() => null)]);
   const version = found?.version || null;
   const activePath = found && (options.platform || process.platform) !== 'win32' ? found.location.file.slice(0, 300) : null;
   const copies = found ? await copiesOf(command, found.location.path, options, found) : [];

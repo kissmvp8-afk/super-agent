@@ -52,8 +52,12 @@
     const again = '再试一次。';
 
     if (/没有找到 .+ 的程序/.test(text)) return result('install', '电脑上还没装 ' + who + ' 的程序。', '打开安装窗口，装好就能用。');
-    if (/没能启动 .+ 的程序/.test(text)) return result('repair', who + ' 的程序没能打开，可能没装完整。', '打开更新窗口，重新装一遍。');
+    // There but cannot start (an install or update cut off half way): signing in cannot help, putting the program back does.
+    if (/程序没装完整|没能启动 .+ 的程序|Missing optional dependency/i.test(text)) {
+      return result('reinstall', who + ' 的程序没装完整，打不开了（多半是上次安装或更新被打断）。', '一键重装它，账号和设置都不会丢；装好后点「已经弄好了，接着做」。');
+    }
 
+    if (/这个模型不可用|model_not_found/i.test(text)) return result('model', who + ' 用不了指定的模型（模型名不对，或账号用不了它）。', '打开「AI 助手」，换一个模型或换一家 AI。');
     const reading = provider && ctx.quota ? ctx.quota[provider] : null;
     const back = quotaBack(reading);
     const quotaSay = b => who + ' 这段时间的额度用完了' + (b > 0 ? '，' + backWords(b, ctx.now) + ' 恢复。' : '，过一阵会恢复。');

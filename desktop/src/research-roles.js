@@ -4,7 +4,33 @@ const { RANKING, modelFor } = require('./providers');
 const { rateOf } = require('./costs');
 const { selectCritic } = require('./planning-review');
 
-const DEFAULT_RESEARCH = Object.freeze({ provider: 'codex', model: 'astra' });
+// GPT's Astra as Codex knows it. Codex has no model called just "astra": an early version of the app asked for that and every
+// research run failed with model_not_found. A bare family name is turned into the newest matching id Codex lists on this computer
+// (~/.codex/models_cache.json), else into the id known when this was written.
+const ASTRA = 'gpt-6.2-astra';
+const DEFAULT_RESEARCH = Object.freeze({ provider: 'codex', model: ASTRA });
+const KNOWN_CODEX = Object.freeze({ astra: ASTRA });
+
+function codexModelsOnDisk({ home = require('node:os').homedir(), fsImpl = require('node:fs') } = {}) {
+  try {
+    const text = fsImpl.readFileSync(require('node:path').join(home, '.codex', 'models_cache.json'), 'utf8');
+    if (text.length > 4 * 1024 * 1024) return [];
+    return [...new Set(text.match(/"gpt-[0-9][0-9.]*-[a-z]+"/g) || [])].map(x => x.slice(1, -1));
+  } catch { return []; }
+}
+
+// 'astra' -> 'gpt-6.2-astra' (the highest version of that family in Codex's list); anything already an id is kept as it is.
+function codexModel(model, options = {}) {
+  if (typeof model !== 'string' || !/^[a-z]+$/.test(model)) return model;
+  const family = codexModelsOnDisk(options).filter(id => id.endsWith('-' + model));
+  const version = id => id.slice(4, -(model.length + 1)).split('.').map(Number);
+  const newest = family.sort((a, b) => {
+    const x = version(a), y = version(b);
+    for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] || 0) !== (y[i] || 0)) return (y[i] || 0) - (x[i] || 0);
+    return 0;
+  })[0];
+  return newest || KNOWN_CODEX[model] || model;
+}
 
 function selectJob(kind, { settings, agents, available = () => true, cells, exclude = [] }) {
   const connected = agents().map((a) => a.id);
@@ -71,4 +97,4 @@ function seats(job, { settings, agents, available = () => true, critic }) {
   });
   return selected || { critic: job.provider, selfReview: true, standIn: false };
 }
-module.exports = { DEFAULT_RESEARCH, selectJob, seats };
+module.exports = { codexModel, ASTRA, DEFAULT_RESEARCH, selectJob, seats };

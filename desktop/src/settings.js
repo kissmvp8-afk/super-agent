@@ -81,7 +81,8 @@ class Settings {
       if (providerId == null && roleId === 'runner') delete this.value.roles.runner;
       else {
         if (!PROVIDER_IDS.has(providerId?.provider) || !(providerId.model === null || typeof providerId.model === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$/.test(providerId.model))) throw new Error('请选择有效的 AI 和模型');
-        this.value.roles[roleId] = {provider:providerId.provider, model:providerId.model};
+        const model = providerId.provider === 'codex' ? require('./research-roles').codexModel(providerId.model) : providerId.model;
+        this.value.roles[roleId] = {provider:providerId.provider, model};
       }
       this._save(); return;
     }
@@ -202,7 +203,10 @@ function load(file) {
   roles.research = {...require('./research-roles').DEFAULT_RESEARCH};
   for (const key of ['research','runner']) {
     const job = raw.roles?.[key];
-    if (PROVIDER_IDS.has(job?.provider) && (job.model === null || typeof job.model === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$/.test(job.model))) roles[key] = {provider:job.provider, model:job.model};
+    if (PROVIDER_IDS.has(job?.provider) && (job.model === null || typeof job.model === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$/.test(job.model))) {
+      // a saved bare family name ("astra", which Codex does not know) becomes the real model id
+      roles[key] = { provider: job.provider, model: job.provider === 'codex' ? require('./research-roles').codexModel(job.model) : job.model };
+    }
   }
   const planRole = typeof raw.planRole === 'string' && CUSTOM_ROLE_ID.test(raw.planRole) ? raw.planRole : null;
   const projects = [...new Set([project, ...(Array.isArray(raw.projects) ? raw.projects : [])]
