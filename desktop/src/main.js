@@ -68,6 +68,19 @@ const { execFile } = require('node:child_process');
 
 if (process.env.SUPER_AGENT_USER_DATA) app.setPath('userData', process.env.SUPER_AGENT_USER_DATA);   // tests and portable use
 
+// One app per data folder: a second launch (another click on the icon) brings the open window back instead of starting a second
+// process that would share the same work copies and settings.
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+  return;   // nothing below runs in the second process: no window, timer, backend or IPC handler
+}
+app.on('second-instance', () => {
+  if (!window || window.isDestroyed()) return;   // still starting: the first window shows itself when ready
+  if (window.isMinimized()) window.restore();
+  window.show();
+  window.focus();
+});
+
 // The installed app carries its own Python, Node.js (with npm) and Git (docs/desktop-installer.md): it uses only those, never asks for
 // administrator rights and never changes what is installed on the computer. The AI programs the user installs go to the app's own
 // npm folder. In development (not packaged) the computer's own programs are used, as before.
