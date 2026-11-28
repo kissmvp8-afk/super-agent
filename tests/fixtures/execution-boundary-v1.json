@@ -140,5 +140,74 @@
     { "name": "credential-plaintext", "patch": { "credential_ref": "synthetic-secret-not-a-reference" } },
     { "name": "missing-outline", "patch": { "outline_digest": null } },
     { "name": "invalid-profile-digest", "patch": { "profile_digest": "not-a-digest" } }
+  ],
+  "envelope_vectors": [
+    {
+      "name": "revoke-success",
+      "key_hex": "73796e7468657469632d73657373696f6e2d6b65792d666f722d746573747321",
+      "request_prefix_utf8": "super-agent/execution-session/v1/request\u0000",
+      "response_prefix_utf8": "super-agent/execution-session/v1/response\u0000",
+      "request": {
+        "session_id": "0123456789abcdef0123456789abcdef0123456789abcdef",
+        "sequence": 1,
+        "operation": "execution.revoke",
+        "payload_digest": "288a9c42d9cf6f35e234462f34097ec6f11121b6feb6c25fe369a27479a0d24c",
+        "payload": {"action_id": "action:one"},
+        "mac": "0a23f4e36e04ef1e9b5368eb5566a1b9e4d97c608e90f9507bbcc134a0a93660"
+      },
+      "response": {
+        "session_id": "0123456789abcdef0123456789abcdef0123456789abcdef",
+        "sequence": 1,
+        "operation": "execution.revoke",
+        "request_digest": "288a9c42d9cf6f35e234462f34097ec6f11121b6feb6c25fe369a27479a0d24c",
+        "ok": true,
+        "code": "OK",
+        "payload": {"revoked": true},
+        "payload_digest": "981c7f39e6b3eb675a096c3c7e6f8933cdb3f40ff32e63324c98d5c372268056",
+        "mac": "35bcc8178d9c9111f67835e696d33a94353efe788dfe25daa6821afa021dabf4"
+      }
+    },
+    {
+      "name": "revoke-denied",
+      "key_hex": "73796e7468657469632d73657373696f6e2d6b65792d666f722d746573747321",
+      "request_prefix_utf8": "super-agent/execution-session/v1/request\u0000",
+      "response_prefix_utf8": "super-agent/execution-session/v1/response\u0000",
+      "request": {
+        "session_id": "0123456789abcdef0123456789abcdef0123456789abcdef",
+        "sequence": 2,
+        "operation": "execution.revoke",
+        "payload_digest": "288a9c42d9cf6f35e234462f34097ec6f11121b6feb6c25fe369a27479a0d24c",
+        "payload": {"action_id": "action:one"},
+        "mac": "1f4a92f6f726cca2224f8d87e903770c3d16f342ba3b8635d98bac6d362dc999"
+      },
+      "response": {
+        "session_id": "0123456789abcdef0123456789abcdef0123456789abcdef",
+        "sequence": 2,
+        "operation": "execution.revoke",
+        "request_digest": "288a9c42d9cf6f35e234462f34097ec6f11121b6feb6c25fe369a27479a0d24c",
+        "ok": false,
+        "code": "EXECUTION_DENIED",
+        "payload": {},
+        "payload_digest": "27c25e53dfa5dc489af55496d8a64b23fe59ac42b807fb375d7453286db20723",
+        "mac": "60ad842eef5e6cb7d4ff7e01d12d7dcbcfd400dab5104609c39bc1af9d700410"
+      }
+    },
+    {
+      "name": "revoke-tampered-payload",
+      "key_hex": "73796e7468657469632d73657373696f6e2d6b65792d666f722d746573747321",
+      "request_prefix_utf8": "super-agent/execution-session/v1/request\u0000",
+      "response_prefix_utf8": "super-agent/execution-session/v1/response\u0000",
+      "request": {
+        "session_id": "0123456789abcdef0123456789abcdef0123456789abcdef",
+        "sequence": 1,
+        "operation": "execution.revoke",
+        "payload_digest": "288a9c42d9cf6f35e234462f34097ec6f11121b6feb6c25fe369a27479a0d24c",
+        "payload": {"action_id": "action:two"},
+        "mac": "0a23f4e36e04ef1e9b5368eb5566a1b9e4d97c608e90f9507bbcc134a0a93660"
+      },
+      "response": null,
+      "expected_code": "session_authentication",
+      "actual_payload_digest": "9360d1a7be9cdea754b4f8f21cb31e33f7d99afa9d69cc8abc49abab5362e61c"
+    }
   ]
 }

@@ -9,29 +9,35 @@ Integration requirements:
 * Pass receipt verification from ExecutionEvidenceStore.verify.
 * Never interpret admission, grant IDs, or ordinary JSON as launch authority.
 
-The authenticated wire envelope is:
-    {"sequence": positive integer, "operation": string,
-     "payload": object, "mac": lowercase HMAC-SHA256 hex}
+The authenticated request has exactly six keys:
+    {session_id, sequence, operation, payload_digest, payload, mac}
 
-HMAC input is:
-    b"super-agent/execution-session/v1\\0" +
-    canonical_execution_bytes({
-        "session_id": backend_generated_id,
-        "sequence": sequence,
-        "operation": operation,
-        "payload_digest": execution_digest("message", payload)
-    })
+Request HMAC-SHA256 input is:
+    b"super-agent/execution-session/v1/request\\0" +
+    canonical_execution_bytes(the five request fields other than mac)
 
-The session ID is public handshake data; the inherited-pipe key is not.
+Responses have exactly nine keys:
+    {session_id, sequence, operation, request_digest, ok, code, payload,
+     payload_digest, mac}
+
+Response HMAC-SHA256 input uses the eight fields other than mac and prefix:
+    b"super-agent/execution-session/v1/response\\0"
+
+Payload digests use execution_digest("message", payload) in both directions.
+The first authenticated sequence 1 binds the peer's 48-character lowercase hex
+wire identity. The independently generated session: owner identity stays local.
+Authentication failure permanently invalidates this PrivateSession.
 Boundary clocks, challenges, grants, and ledger timestamps remain seconds.
 """
 
 import hashlib
 import hmac
 import os
+import re
 import secrets
 import stat
 import time
+from dataclasses import dataclass
 
 from .execution_contracts import (
     ActionSpec, ExecutionDenied, ExecutionGrant, ExecutionResult,
@@ -42,12 +48,34 @@ from .execution_ledger import document
 from .execution_policy import ExecutionPolicy, verify_executable
 
 
+@dataclass(frozen=True)
+class _RequestContext:
+    session_id: str
+    sequence: int
+    operation: str
+    payload_digest: str
+
+
 class PrivateSession:
     def __init__(self, key):
         require(type(key) is bytes and len(key) == 32, "invalid_session")
         self.__key = key
         self.session_id = "session:" + secrets.token_hex(24)
         self.__sequence = 0
+        self.__bound_session_id = None
+        self.__failed = False
+
+    @property
+    def bound_session_id(self):
+        return self.__bound_session_id
+
+    @property
+    def failed(self):
+        return self.__failed
+
+    def invalidate(self):
+        """Permanently reject further use; retain binding and sequence."""
+        self.__failed = True
 
     @classmethod
     def from_pipe(cls, fd):
@@ -77,33 +105,101 @@ class PrivateSession:
                 pass
 
     def verify(self, envelope):
-        require(type(envelope) is dict, "session_required")
-        require(
-            set(envelope) == {"sequence", "operation", "payload", "mac"},
-            "invalid_session_message",
-        )
-        sequence = integer(envelope["sequence"], 1)
-        require(sequence == self.__sequence + 1, "session_sequence")
-        operation = envelope["operation"]
-        require(type(operation) is str and operation.startswith("execution."),
-                "invalid_operation")
-        require(type(envelope["payload"]) is dict, "invalid_session_message")
-        supplied = sha256_id(envelope["mac"])
-        signed = {
-            "session_id": self.session_id,
-            "sequence": sequence,
-            "operation": operation,
-            "payload_digest": execution_digest("message", envelope["payload"]),
+        """Authenticate, consume sequence, and return operation/payload/context."""
+        try:
+            require(not self.__failed, "session_authentication")
+            require(type(envelope) is dict, "session_required")
+            require(
+                set(envelope) == {
+                    "session_id", "sequence", "operation",
+                    "payload_digest", "payload", "mac",
+                },
+                "invalid_session_message",
+            )
+            session_id = envelope["session_id"]
+            require(
+                type(session_id) is str
+                and re.fullmatch(r"[0-9a-f]{48}", session_id) is not None,
+                "invalid_session_message",
+            )
+            sequence = integer(envelope["sequence"], 1)
+            operation = envelope["operation"]
+            require(
+                type(operation) is str and operation.startswith("execution."),
+                "invalid_operation",
+            )
+            payload = envelope["payload"]
+            require(type(payload) is dict, "invalid_session_message")
+            for name in ("payload_digest", "mac"):
+                require(
+                    type(envelope[name]) is str
+                    and re.fullmatch(r"[0-9a-f]{64}", envelope[name]) is not None,
+                    "invalid_session_message",
+                )
+            payload_digest = envelope["payload_digest"]
+            require(
+                hmac.compare_digest(
+                    execution_digest("message", payload), payload_digest,
+                ),
+                "session_authentication",
+            )
+            signed = {
+                "session_id": session_id,
+                "sequence": sequence,
+                "operation": operation,
+                "payload_digest": payload_digest,
+                "payload": payload,
+            }
+            expected = hmac.new(
+                self.__key,
+                b"super-agent/execution-session/v1/request\0"
+                + canonical_execution_bytes(signed),
+                hashlib.sha256,
+            ).hexdigest()
+            require(
+                hmac.compare_digest(expected, envelope["mac"]),
+                "session_authentication",
+            )
+            if self.__bound_session_id is not None:
+                require(
+                    session_id == self.__bound_session_id,
+                    "session_authentication",
+                )
+            require(sequence == self.__sequence + 1, "session_sequence")
+            context = _RequestContext(
+                session_id, sequence, operation, payload_digest,
+            )
+            if self.__bound_session_id is None:
+                self.__bound_session_id = session_id
+            self.__sequence = sequence
+            return operation, payload, context
+        except ExecutionDenied:
+            self.invalidate()
+            raise
+        except Exception:
+            self.invalidate()
+            raise ExecutionDenied("invalid_session_message") from None
+
+    def sign_response(self, request_context, ok, code, payload):
+        """Sign verified request context; encoding errors propagate as F."""
+        require(not self.__failed, "session_authentication")
+        body = {
+            "session_id": request_context.session_id,
+            "sequence": request_context.sequence,
+            "operation": request_context.operation,
+            "request_digest": request_context.payload_digest,
+            "ok": ok,
+            "code": code,
+            "payload": payload,
+            "payload_digest": execution_digest("message", payload),
         }
-        expected = hmac.new(
+        mac = hmac.new(
             self.__key,
-            b"super-agent/execution-session/v1\0"
-            + canonical_execution_bytes(signed),
+            b"super-agent/execution-session/v1/response\0"
+            + canonical_execution_bytes(body),
             hashlib.sha256,
         ).hexdigest()
-        require(hmac.compare_digest(expected, supplied), "session_authentication")
-        self.__sequence = sequence
-        return operation, envelope["payload"]
+        return dict(body, mac=mac)
 
 
 class ExecutionBoundary:
@@ -174,15 +270,30 @@ class ExecutionBoundary:
         return grant
 
     def handle(self, envelope):
-        """Privileged dispatcher; errors expose classified codes only."""
+        """Return authenticated success/B denial; raise only for U/P/F."""
         require(self.session is not None, "session_required")
-        operation, payload = self.session.verify(envelope)
+        operation, payload, context = self.session.verify(envelope)
+        try:
+            try:
+                result = self._handle_authenticated(operation, payload)
+                ok, code = True, "OK"
+            except ExecutionDenied as error:
+                if error.code == "operation_failed":
+                    raise
+                result = {}
+                ok, code = False, "EXECUTION_DENIED"
+            # Signing is deliberately outside the business-denial handler.
+            return self.session.sign_response(context, ok, code, result)
+        except Exception:
+            self.session.invalidate()
+            raise ExecutionDenied("operation_failed") from None
+
+    def _handle_authenticated(self, operation, payload):
         allowed = {
             "execution.prepare_confirmation", "execution.issue_grant",
             "execution.admit", "execution.claim", "execution.launch_check",
             "execution.receipt", "execution.revoke",
         }
-        require(operation in allowed, "invalid_operation")
         now = self._now()
         exclusive = operation in {
             "execution.prepare_confirmation", "execution.issue_grant",
@@ -200,23 +311,29 @@ class ExecutionBoundary:
                 action_id = None
 
         with self.ledger.transaction(exclusive=exclusive) as connection:
-            self.ledger.check_clock(connection, now)
-            connection.execute("SAVEPOINT execution_operation")
+            # Keep pre-operation denials in the existing audit transaction.
             try:
-                result = self._dispatch(connection, operation, payload, now)
-                connection.execute("RELEASE execution_operation")
+                self.ledger.check_clock(connection, now)
             except ExecutionDenied as error:
-                connection.execute("ROLLBACK TO execution_operation")
-                connection.execute("RELEASE execution_operation")
                 failure = error
-                # Only a correctly owned, unspent launch token can cause a
-                # rejected final check to record definitely-not-started.
-                if operation == "execution.launch_check":
-                    self._record_launch_denial(connection, payload, error.code)
-            except Exception:
-                connection.execute("ROLLBACK TO execution_operation")
-                connection.execute("RELEASE execution_operation")
-                failure = ExecutionDenied("operation_failed")
+            if failure is None:
+                connection.execute("SAVEPOINT execution_operation")
+                try:
+                    require(operation in allowed, "invalid_operation")
+                    result = self._dispatch(connection, operation, payload, now)
+                    connection.execute("RELEASE execution_operation")
+                except ExecutionDenied as error:
+                    connection.execute("ROLLBACK TO execution_operation")
+                    connection.execute("RELEASE execution_operation")
+                    failure = error
+                    # Only a correctly owned, unspent launch token can cause a
+                    # rejected final check to record definitely-not-started.
+                    if operation == "execution.launch_check":
+                        self._record_launch_denial(connection, payload, error.code)
+                except Exception:
+                    connection.execute("ROLLBACK TO execution_operation")
+                    connection.execute("RELEASE execution_operation")
+                    failure = ExecutionDenied("operation_failed")
 
             self.ledger.audit(
                 connection, now, operation, action_id,

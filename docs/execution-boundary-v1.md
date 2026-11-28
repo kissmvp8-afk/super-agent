@@ -275,6 +275,12 @@ The shared fixture must include complete valid contracts, expected canonical hex
 
 Every positive fixture vector includes literal `canonical_hex` and `digest_hex` expectations alongside its derivation record. Both implementations must match those literals. Derivation records alone are insufficient. Fixture generation and literal verification must use the frozen grammar and digest framing.
 
+### 5.4 Approved minimal session envelopes
+
+The ruling in `astra-alignment-protocol-ruling.md` specifies an exact six-key request `{session_id, sequence, operation, payload_digest, payload, mac}` and an exact nine-key response `{session_id, sequence, operation, request_digest, ok, code, payload, payload_digest, mac}`. HMAC-SHA256 covers the complete canonical five-key request body or eight-key response body, excluding only `mac`, with the respective prefix `super-agent/execution-session/v1/request\0` or `super-agent/execution-session/v1/response\0`; each `\0` denotes one NUL byte. Both payload digests use `execution_digest("message", payload)`. The response `request_digest` echoes the verified request's payload digest. Success uses `true/OK` and the unchanged operation result as payload, without an `id` or `result/error` wrapper.
+
+The first completely authenticated request must have sequence 1 before its 48-character lowercase hex wire identity is bound. Subsequent authenticated requests use that identity and exactly the previous authenticated sequence plus one. Authenticated business denial consumes sequence and does not undo binding. U (no usable session), P (protocol/authentication failure), and F (unclassified internal or response-signing failure) do not produce authenticated business responses: they use bare errors where a reply is possible, with no numeric `id`; an existing private session is invalidated for P/F and cannot continue. Startup U does not insert an unsolicited stdout reply. B (explicit business denial after complete authentication) uses a nine-key response with `ok=false`, `code=EXECUTION_DENIED`, and an empty-object payload, without diagnostic fields; the session remains usable. Raw line parsing failures that never reach verification receive the ordinary unsigned format error and do not themselves invalidate the private session.
+
 ## 6. Policy, ledger, and lock ordering
 
 The independent ledger owns these new tables:
@@ -330,6 +336,8 @@ The ordinary backend dispatcher rejects privileged execution methods regardless 
 This session proves main-process provenance, not human approval. The challenge workflow supplies the separate confirmation step.
 
 `LocalVerifier` is a precedent for distrust of serialized claims. Its in-process object identity is not serializable JS/Python authentication.
+
+The approved minimal session protocol keeps fd 3 as a channel for exactly the existing 32-byte key; it adds no handshake or identity bytes. JS generates the wire `session_id`. Python verifies the complete envelope, digest, MAC, and sequence 1 before binding that identity for the first time. Python's independently generated `session:` identity remains the ledger owner key and is not echoed on the wire; the two identities are fixed associations, not equal strings or a prefix conversion. Authentication failure invalidates the private session: it must not retain the key and reset sequence to resume. Rebuilding the broker requires a new key and identity and must not silently replay requests.
 
 ## 8. Protocol operations
 
@@ -563,6 +571,8 @@ G1 additionally requires existing-file wiring, direct-call entry coverage, zero 
 No tests or gates are reported as passed by this specification.
 
 Python and JavaScript contract tests must consume the same fixture and compare canonical bytes and digests against every positive vector’s checked-in literals. Both must execute the invalid-input cases. A module-load failure, empty vector collection, or zero executed vector tests is a failure, not interoperability evidence.
+
+The fixture now includes `envelope_vectors` for a revoke success pair, an authenticated business-denial pair, and a tampered-payload authentication failure. The independent recomputation provenance and supplied literals are recorded in `implementation/auth-vectors-recompute.md`; this does not report model-executed tests. This round's successful-envelope acceptance scope is revoke only, using real controlled action/grant prerequisites and the actual raw transport for acceptance. The six other operations retain their existing business payloads and responses; sealing those results is not business-contract migration or operation interoperability. **G1 未通过。** No successful-envelope acceptance or G-gate result is claimed here.
 
 ## 15. Open integration decisions
 

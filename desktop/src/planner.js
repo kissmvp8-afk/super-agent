@@ -21,7 +21,7 @@ const providers = require('./providers');
 const { resolveProgram } = require('./shell-env');
 const { CLAUDE_EFFORT } = require('./model-info');
 const { captureExecution } = require('./execution-capture');
-const { scrubText } = require('./redaction');
+const { scrubExecutionOutput } = require('./redaction');
 
 class PlannerError extends Error {}
 
@@ -266,9 +266,9 @@ async function run(id, prompt, { mode = 'plan', cwd = null, model = null, secret
         stop: () => killTree(child, platform),
         onProgress: meta => onProgress(meta),
         scrubText: text => {
-          const r = scrubText(text);
-          if (!r || typeof r.text !== 'string') throw new Error('sanitizer failed');
-          return r.text;
+          const r = scrubExecutionOutput(text, typeof secret === 'string' && secret ? [secret] : []);
+          if (typeof r !== 'string') throw new Error('sanitizer failed');
+          return r;
         },
         secrets: typeof secret === 'string' && secret ? [secret] : [],
         outputClass: action.expected_output_class,

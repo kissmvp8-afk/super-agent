@@ -195,6 +195,9 @@ class GitHub {
           (typeof args[n + 1] !== 'string' || !/^(GET|HEAD)$/i.test(args[n + 1]))) {
         throw new GitHubError('试用期间不能写入 GitHub');
       }
+      if (typeof args[n] === 'string' && /^(?:-X|--method=)(POST|PUT|PATCH|DELETE)$/i.test(args[n])) {
+        throw new GitHubError('试用期间不能写入 GitHub');
+      }
     }
     const where = await this.gh();
     if (!where) throw new GitHubError('还没有安装 GitHub 的程序');

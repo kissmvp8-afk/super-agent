@@ -55,7 +55,7 @@ import sys
 from . import __version__
 from . import local_planner, professional
 from .artifacts import ArtifactStore, ArtifactRef
-from .execution_contracts import ExecutionDenied
+from .execution_contracts import ExecutionDenied, strict_json
 from .execution_boundary import PrivateSession, ExecutionBoundary
 from .execution_ledger import ExecutionLedger
 from .execution_evidence import ExecutionEvidenceStore
@@ -71,10 +71,9 @@ MAX_NOTE = 8000      # what the user adds when asking for a revision, with the s
 GENERIC_ERROR = '出了点问题，请重试；如果一直这样，请重启软件'
 
 
-# C1 pilot: privileged dispatch follows the built Python contract:
-# PrivateSession.verify checks exact keys inside ExecutionBoundary.handle.
-# OPEN: JS/Python envelope mismatches M1-M5 and per-operation shape mismatches
-# block end-to-end JS/Python operation; provisional replies have no response MAC.
+# C1 pilot: six-key authenticated requests and nine-key signed responses.
+# U/P/F retain bare privileged errors; B is sealed inside the boundary.
+# Per-operation business shapes remain unchanged and are not interoperable.
 
 
 def _execution_boundary(channel, session):
@@ -114,20 +113,31 @@ def _execution_boundary(channel, session):
 def handle(channel, request, boundary=None):
     """One request (already parsed) -> the reply dict."""
     if (
-        type(request) is dict and set(request) == {'sequence', 'operation', 'payload', 'mac'}
+        type(request) is dict
+        and set(request) == {
+            'session_id', 'sequence', 'operation', 'payload_digest', 'payload', 'mac',
+        }
         and type(request.get('operation')) is str
         and request['operation'].startswith('execution.')
     ):
         if boundary is None:
             return {'error': {'code': 'session_required'}}
         try:
-            result = boundary.handle(request)
-            return {'result': result}
+            return boundary.handle(request)
         except ExecutionDenied as error:
             return {'error': {'code': error.code}}
         except Exception as error:
+            if boundary.session is not None:
+                boundary.session.invalidate()
             print('local_backend: %s in %s' % (type(error).__name__, request['operation']), file=sys.stderr, flush=True)
             return {'error': {'code': 'operation_failed'}}
+    # Recognizable malformed execution envelopes must never reach ordinary work.
+    if type(request) is dict and set(request) & {
+        'operation', 'mac', 'payload_digest', 'session_id',
+    }:
+        if boundary is not None and boundary.session is not None:
+            boundary.session.invalidate()
+        return {'error': {'code': 'invalid_session_message'}}
     if type(request) is not dict or type(request.get('id')) is not int or type(request.get('method')) is not str:
         return {'id': None, 'error': {'message': '请求格式不对'}}
     ident, method, params = request['id'], request['method'], request.get('params', {})
@@ -458,8 +468,9 @@ def serve(channel, stdin, stdout, boundary=None):
             continue
         else:
             try:
-                reply = handle(channel, json.loads(line), boundary)
-            except ValueError:
+                reply = handle(channel, strict_json(line), boundary)
+            except (ValueError, ExecutionDenied):
+                # Parsing has not authenticated a request; never sign this reply.
                 reply = {'id': None, 'error': {'message': '请求格式不对'}}
         stdout.write(json.dumps(reply, ensure_ascii=False) + '\n')
         stdout.flush()
@@ -490,14 +501,14 @@ def main(argv=None):
 
 
 # OPEN QUESTIONS (C1 wiring, local_backend.py)
-# O4: need agreed envelope fields and authenticator vectors resolving M1-M5.
-# M1: JS sends six keys including session_id/payload_digest; Python accepts four.
-# M2: JS request HMAC prefix ends /v1/request\0; Python uses /v1\0.
-# M3: JS signs the full payload body; Python signs a digest-only dict.
-# M4: JS generates bare random hex session_id; Python generates session:+hex.
-# M5: JS requires a nine-key authenticated response; Python returns plain dicts.
-# PrivateSession has no response signer. Need a boundary change or JS change;
-# these provisional result/error replies cannot provide authenticated responses.
+# O4: envelope aligned; authenticator vectors are in the shared fixture;
+# remaining operation business migrations are unresolved.
+# M1 resolved: exact six-key requests include session_id and payload_digest.
+# M2 resolved: request HMAC uses /v1/request\0.
+# M3 resolved: request HMAC covers the full five-key body including payload.
+# M4 resolved: bind the peer's bare hex ID after authentication; retain local owner.
+# M5 resolved: PrivateSession signs exact nine-key responses with /v1/response\0.
+# Success and B denial return those envelopes directly; U/P/F remain bare errors.
 # Need agreed per-operation request/response schemas from both owning modules:
 # prepare_confirmation: challenge vs challenge_id, seconds vs expires_at_ms,
 # scope one_action_one_use vs one-action, plus Python profile/grant_seconds.

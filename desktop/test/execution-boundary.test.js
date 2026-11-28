@@ -835,3 +835,224 @@ test('Windows capture refuses unverified ACL protection', {
     importEvidence: async () => ({})
   }), 'CAPTURE_ACL_UNVERIFIED');
 });
+
+// C1 alignment envelope-interop tests (protocol ruling §2–§3; revoke only).
+/*
+ * Fixed vectors supplied precomputed and Node/Python cross-checked by the task author.
+ * KEY: 00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff
+ * SESSION_ID: 0123456789abcdef0123456789abcdef0123456789abcdef
+ * Operation: execution.revoke; sequence: 1; request payload: {action_id: 'action-1'}.
+ * Canonical grammar is bracketless: ASCII-sorted object keys, o<count>:,
+ * s<UTF-8-byte-count>:, i<decimal>;, and t/f for booleans.
+ * Digest = SHA-256("super-agent/execution-boundary/v1\0message\0" + canonical(payload)).
+ * Request MAC = HMAC-SHA256(KEY, "super-agent/execution-session/v1/request\0" + canonical(5-key body)).
+ * Response MAC = HMAC-SHA256(KEY, "super-agent/execution-session/v1/response\0" + canonical(8-key body)).
+ * A response's request_digest echoes the verified request payload_digest, not a whole-request digest.
+ * A payload canonical utf8: o1:s9:action_ids8:action-1
+ * A body canonical utf8: o5:s9:operations16:execution.revokes7:payloado1:s9:action_ids8:action-1s14:payload_digests64:6c9e32082be30693e6d9a53e6c5680df8386224d539320750d4d7cc728c1941es8:sequencei1;s10:session_ids48:0123456789abcdef0123456789abcdef0123456789abcdef
+ * A payload_digest: 6c9e32082be30693e6d9a53e6c5680df8386224d539320750d4d7cc728c1941e
+ * A request MAC: 6d7ea1381fd8a22f345d551e3771ecaa7dd8178b0c978b56969cf82adcd0f2c8
+ * B payload: {revoked: true}; canonical utf8: o1:s7:revokedt
+ * B body canonical utf8: o8:s4:codes2:OKs2:okts9:operations16:execution.revokes7:payloado1:s7:revokedts14:payload_digests64:981c7f39e6b3eb675a096c3c7e6f8933cdb3f40ff32e63324c98d5c372268056s14:request_digests64:6c9e32082be30693e6d9a53e6c5680df8386224d539320750d4d7cc728c1941es8:sequencei1;s10:session_ids48:0123456789abcdef0123456789abcdef0123456789abcdef
+ * B payload_digest: 981c7f39e6b3eb675a096c3c7e6f8933cdb3f40ff32e63324c98d5c372268056
+ * B response MAC: 4d4650ae83638507f8955d59f1ec868b619e4a2711a6538c57e06348fc61a0e0
+ * C payload: {}; canonical utf8: o0:
+ * C body canonical utf8: o8:s4:codes16:EXECUTION_DENIEDs2:okfs9:operations16:execution.revokes7:payloado0:s14:payload_digests64:27c25e53dfa5dc489af55496d8a64b23fe59ac42b807fb375d7453286db20723s14:request_digests64:6c9e32082be30693e6d9a53e6c5680df8386224d539320750d4d7cc728c1941es8:sequencei1;s10:session_ids48:0123456789abcdef0123456789abcdef0123456789abcdef
+ * C payload_digest: 27c25e53dfa5dc489af55496d8a64b23fe59ac42b807fb375d7453286db20723
+ * C denial MAC: f33c41966492a4a291f2aa15b01a2eac711f472e7f15fa42ae27167a2c748e46
+ */
+test('C1 literal request, success and denial vectors have independent crypto checks', () => {
+  const key = Buffer.from('00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff', 'hex');
+  const sessionId = '0123456789abcdef0123456789abcdef0123456789abcdef';
+  assert.equal(key.length, 32);
+  assert.match(sessionId, /^[a-f0-9]{48}$/);
+  const vectors = [
+    {
+      payload: Buffer.from('6f313a73393a616374696f6e5f696473383a616374696f6e2d31', 'hex'),
+      body: Buffer.from('6f353a73393a6f7065726174696f6e7331363a657865637574696f6e2e7265766f6b6573373a7061796c6f61646f313a73393a616374696f6e5f696473383a616374696f6e2d317331343a7061796c6f61645f6469676573747336343a3663396533323038326265333036393365366439613533653663353638306466383338363232346435333933323037353064346437636337323863313934316573383a73657175656e636569313b7331303a73657373696f6e5f69647334383a303132333435363738396162636465663031323334353637383961626364656630313233343536373839616263646566', 'hex'),
+      digest: '6c9e32082be30693e6d9a53e6c5680df8386224d539320750d4d7cc728c1941e',
+      prefix: 'super-agent/execution-session/v1/request\0',
+      mac: '6d7ea1381fd8a22f345d551e3771ecaa7dd8178b0c978b56969cf82adcd0f2c8'
+    },
+    {
+      payload: Buffer.from('6f313a73373a7265766f6b656474', 'hex'),
+      body: Buffer.from('6f383a73343a636f646573323a4f4b73323a6f6b7473393a6f7065726174696f6e7331363a657865637574696f6e2e7265766f6b6573373a7061796c6f61646f313a73373a7265766f6b6564747331343a7061796c6f61645f6469676573747336343a393831633766333965366233656236373561303936633363376536663839333363646233663430666633326536333332346339386435633337323236383035367331343a726571756573745f6469676573747336343a3663396533323038326265333036393365366439613533653663353638306466383338363232346435333933323037353064346437636337323863313934316573383a73657175656e636569313b7331303a73657373696f6e5f69647334383a303132333435363738396162636465663031323334353637383961626364656630313233343536373839616263646566', 'hex'),
+      digest: '981c7f39e6b3eb675a096c3c7e6f8933cdb3f40ff32e63324c98d5c372268056',
+      prefix: 'super-agent/execution-session/v1/response\0',
+      mac: '4d4650ae83638507f8955d59f1ec868b619e4a2711a6538c57e06348fc61a0e0'
+    },
+    {
+      payload: Buffer.from('6f303a', 'hex'),
+      body: Buffer.from('6f383a73343a636f64657331363a455845435554494f4e5f44454e49454473323a6f6b6673393a6f7065726174696f6e7331363a657865637574696f6e2e7265766f6b6573373a7061796c6f61646f303a7331343a7061796c6f61645f6469676573747336343a323763323565353364666135646334383961663535343936643861363462323366653539616334326238303766623337356437343533323836646232303732337331343a726571756573745f6469676573747336343a3663396533323038326265333036393365366439613533653663353638306466383338363232346435333933323037353064346437636337323863313934316573383a73657175656e636569313b7331303a73657373696f6e5f69647334383a303132333435363738396162636465663031323334353637383961626364656630313233343536373839616263646566', 'hex'),
+      digest: '27c25e53dfa5dc489af55496d8a64b23fe59ac42b807fb375d7453286db20723',
+      prefix: 'super-agent/execution-session/v1/response\0',
+      mac: 'f33c41966492a4a291f2aa15b01a2eac711f472e7f15fa42ae27167a2c748e46'
+    }
+  ];
+  for (const vector of vectors) {
+    assert.equal(
+      crypto.createHash('sha256')
+        .update('super-agent/execution-boundary/v1\0message\0', 'utf8')
+        .update(vector.payload)
+        .digest('hex'),
+      vector.digest
+    );
+    assert.equal(
+      crypto.createHmac('sha256', key)
+        .update(vector.prefix, 'utf8')
+        .update(vector.body)
+        .digest('hex'),
+      vector.mac
+    );
+  }
+});
+
+test('C1 revoke constructs exactly the six-key authenticated request', async t => {
+  const h = harness(t);
+  await h.broker.revoke('action-1');
+  assert.equal(h.requests.length, 1);
+  const request = h.requests[0];
+  assert.deepEqual(Object.keys(request).sort(), [
+    'mac', 'operation', 'payload', 'payload_digest', 'sequence', 'session_id'
+  ]);
+  assert.equal(request.sequence, 1);
+  assert.match(request.session_id, /^[a-f0-9]{48}$/);
+  assert.equal(request.operation, 'execution.revoke');
+  assert.deepEqual(Object.keys(request.payload).sort(), ['action_id']);
+  assert.deepEqual({ ...request.payload }, { action_id: 'action-1' });
+  assert.equal(request.payload_digest, executionDigest('message', request.payload));
+});
+
+test('C1 revoke accepts exactly the nine-key authenticated success response', async t => {
+  const h = harness(t);
+  let wire;
+  h.wireResponse = response => {
+    wire = JSON.stringify(response);
+    return wire;
+  };
+  const result = await h.broker.revoke('action-1');
+  assert.ok(Object.isFrozen(result));
+  assert.deepEqual(Object.keys(result).sort(), ['revoked']);
+  assert.deepEqual({ ...result }, { revoked: true });
+  assert.equal(h.requests.length, 1);
+  const request = h.requests[0];
+  const response = JSON.parse(wire);
+  assert.deepEqual(Object.keys(response).sort(), [
+    'code', 'mac', 'ok', 'operation', 'payload', 'payload_digest',
+    'request_digest', 'sequence', 'session_id'
+  ]);
+  assert.equal(response.ok, true);
+  assert.equal(response.code, 'OK');
+  assert.equal(response.request_digest, request.payload_digest);
+  assert.equal(response.payload_digest, executionDigest('message', response.payload));
+  assert.equal(response.session_id, request.session_id);
+  assert.equal(response.sequence, request.sequence);
+  assert.equal(response.operation, request.operation);
+  assert.deepEqual(Object.keys(response.payload).sort(), ['revoked']);
+  assert.deepEqual({ ...response.payload }, { revoked: true });
+});
+
+test('C1 revoke response MAC corruption closes the session and blocks follow-up', async t => {
+  const h = harness(t);
+  h.wireResponse = response => JSON.stringify({ ...response, mac: '0'.repeat(64) });
+  await rejectsCode(() => h.broker.revoke('action-1'), 'SESSION_UNAVAILABLE');
+  assert.equal(h.closeCount, 1);
+  await rejectsCode(() => h.broker.revoke('action-1'), 'SESSION_UNAVAILABLE');
+  assert.equal(h.requests.length, 1);
+  assert.equal(h.closeCount, 1);
+});
+
+test('C1 revoke valid-MAC response with wrong session closes the session', async t => {
+  const h = harness(t);
+  h.mutateResponse = body => { body.session_id = '0'.repeat(48); };
+  await rejectsCode(() => h.broker.revoke('action-1'), 'SESSION_UNAVAILABLE');
+  assert.equal(h.closeCount, 1);
+  await rejectsCode(() => h.broker.revoke('action-1'), 'SESSION_UNAVAILABLE');
+  assert.equal(h.requests.length, 1);
+  assert.equal(h.closeCount, 1);
+});
+
+test('C1 revoke valid-MAC response with wrong sequence closes the session', async t => {
+  const h = harness(t);
+  h.mutateResponse = body => { body.sequence++; };
+  await rejectsCode(() => h.broker.revoke('action-1'), 'SESSION_UNAVAILABLE');
+  assert.equal(h.closeCount, 1);
+  await rejectsCode(() => h.broker.revoke('action-1'), 'SESSION_UNAVAILABLE');
+  assert.equal(h.requests.length, 1);
+  assert.equal(h.closeCount, 1);
+});
+
+test('C1 revoke valid-MAC response with wrong request digest closes the session', async t => {
+  const h = harness(t);
+  h.mutateResponse = body => { body.request_digest = HASH; };
+  await rejectsCode(() => h.broker.revoke('action-1'), 'SESSION_UNAVAILABLE');
+  assert.equal(h.closeCount, 1);
+  await rejectsCode(() => h.broker.revoke('action-1'), 'SESSION_UNAVAILABLE');
+  assert.equal(h.requests.length, 1);
+  assert.equal(h.closeCount, 1);
+});
+
+test('C1 B-class revoke denial preserves the session and consumes its sequence', async t => {
+  const h = harness(t);
+  let denialWire;
+  h.mutateResponse = (body, request) => {
+    if (request.operation === 'execution.revoke' && request.sequence === 1) {
+      body.ok = false;
+      body.code = 'EXECUTION_DENIED';
+      body.payload = {};
+      body.payload_digest = executionDigest('message', {});
+    }
+  };
+  h.wireResponse = response => {
+    if (!response.ok) denialWire = JSON.stringify(response);
+    return JSON.stringify(response);
+  };
+  await rejectsCode(() => h.broker.revoke('action-1'), 'BACKEND_DENIED');
+  assert.equal(h.closeCount, 0);
+  const denial = JSON.parse(denialWire);
+  assert.deepEqual(Object.keys(denial).sort(), [
+    'code', 'mac', 'ok', 'operation', 'payload', 'payload_digest',
+    'request_digest', 'sequence', 'session_id'
+  ]);
+  assert.equal(denial.ok, false);
+  assert.equal(denial.code, 'EXECUTION_DENIED');
+  assert.deepEqual(Object.keys(denial.payload).sort(), []);
+  assert.deepEqual({ ...denial.payload }, {});
+  assert.equal(denial.payload_digest, executionDigest('message', denial.payload));
+  const result = await h.broker.revoke('action-1');
+  assert.ok(Object.isFrozen(result));
+  assert.deepEqual(Object.keys(result).sort(), ['revoked']);
+  assert.deepEqual({ ...result }, { revoked: true });
+  assert.equal(h.requests.length, 2);
+  assert.deepEqual(h.requests.map(request => request.sequence), [1, 2]);
+  assert.equal(h.requests[1].session_id, h.requests[0].session_id);
+  assert.equal(h.closeCount, 0);
+});
+
+test('C1 revoke success round trip returns a frozen payload with six/nine-key envelopes', async t => {
+  const h = harness(t);
+  let wire;
+  h.wireResponse = response => {
+    wire = JSON.stringify(response);
+    return wire;
+  };
+  const result = await h.broker.revoke('action-1');
+  assert.ok(Object.isFrozen(result));
+  assert.deepEqual(Object.keys(result).sort(), ['revoked']);
+  assert.deepEqual({ ...result }, { revoked: true });
+  assert.equal(h.requests.length, 1);
+  const request = h.requests[0];
+  assert.deepEqual(Object.keys(request).sort(), [
+    'mac', 'operation', 'payload', 'payload_digest', 'sequence', 'session_id'
+  ]);
+  assert.deepEqual(Object.keys(request.payload).sort(), ['action_id']);
+  assert.deepEqual({ ...request.payload }, { action_id: 'action-1' });
+  assert.equal(request.operation, 'execution.revoke');
+  const response = JSON.parse(wire);
+  assert.deepEqual(Object.keys(response).sort(), [
+    'code', 'mac', 'ok', 'operation', 'payload', 'payload_digest',
+    'request_digest', 'sequence', 'session_id'
+  ]);
+  assert.equal(response.ok, true);
+  assert.equal(response.code, 'OK');
+});

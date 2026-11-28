@@ -541,8 +541,8 @@ test('a project on GitHub: the phone sees its pull request (never a folder), and
       pr: { state: 'open', number: 3, url: 'https://github.com/mvp/shop/pull/3', files: [{ status: 'M', path: 'index.html' }], count: 1, error: null, synced: true } });
     assert.ok(!work.text.includes('/Users/'), 'never a folder');
     assert.deepEqual((await t.call('POST', '/api/state', { token, body: {} })).json.github, { login: 'mvp', repoDefault: true });
-    assert.deepEqual((await t.call('POST', '/api/merge', { token, body: { request: 'r1' } })).json, { merged: true, synced: true, words: null });
-    assert.deepEqual(merged, ['r1']);
+    assert.equal((await t.call('POST', '/api/merge', { token, body: { request: 'r1' } })).status, 403);
+    assert.deepEqual(merged, []);
     const { requestView } = require('../src/phone');
     const view = requestView({ id: 'r1', text: 't', work: { applied: true, finished: true, done: 1, total: 1 }, pr: { state: 'open', number: 3 } });
     assert.deepEqual([view.stage, view.need && view.need.kind], ['merge', 'merge']);
@@ -619,10 +619,10 @@ test('the idea assistant: a passing thought is talked into a seed, an idea for a
     assert.deepEqual(made.json, { project: projectId('/Users/someone/Documents/Super Agent 项目/吃药打卡'), name: '吃药打卡', request: 'r9',
       github: null, githubError: null });
     // 「在 GitHub 上建个私有仓库放代码」 ticked: the name goes along; a name that is not plain letters is refused
-    await t.call('POST', '/api/assistant-found', { token, body: { seed: second.json.seed, repo: 'pill-check' } });
-    assert.deepEqual(foundWith.at(-1), { repo: 'pill-check' });
-    assert.deepEqual(foundWith[0], { repo: null });
-    assert.equal((await t.call('POST', '/api/assistant-found', { token, body: { seed: second.json.seed, repo: '吃药' } })).status, 400);
+    assert.equal((await t.call('POST', '/api/assistant-found', { token, body: { seed: second.json.seed, repo: 'pill-check' } })).status, 403);
+    assert.deepEqual(foundWith, [{ repo: null }]);
+    assert.equal(founded.length, 1);
+    assert.equal((await t.call('POST', '/api/assistant-found', { token, body: { seed: second.json.seed, repo: '吃药' } })).status, 403);
     assert.equal(founded[0].core, '到点没拍照就提醒子女');
     assert.equal((await t.call('POST', '/api/assistant-found', { token, body: { seed: { name: '', core: 'x' } } })).status, 400);
     // without an AI (or an answer that cannot be read) the old way stays: which project is it for?
@@ -656,9 +656,9 @@ test('a neighborhood link keeps its project for previews and decisions; a mismat
     const call = (name, body) => t.call('POST', '/api/' + name, { token, body: { project: id, request: 'two', ...body } });
     assert.equal((await call('outline')).status, 200);
     assert.equal((await call('stop', { project: projectId(a) })).status, 404);
-    assert.equal((await call('merge', { request: 'one' })).status, 404);
-    assert.equal((await call('merge')).json.merged, true);
-    assert.deepEqual(t.actions.log, [['merge','two',b]]);
+    assert.equal((await call('merge', { request: 'one' })).status, 403);
+    assert.equal((await call('merge')).status, 403);
+    assert.deepEqual(t.actions.log, []);
   } finally { await t.cleanup(); }
 });
 

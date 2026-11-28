@@ -206,3 +206,81 @@ echo '{"type":"result","is_error":false,"result":"<<<OUTLINE_JSON\\\\n{}\\\\nOUT
     assert.match(seen.join(''), /想一想/);
   } finally { box.cleanup(); }
 });
+
+test('execution capture calls the execution scrub with secrets, never the old scrub', { skip: !unix }, async t => {
+  const box = sandbox();
+  t.after(box.cleanup);
+  const redaction = require.resolve('../src/redaction');
+  const original = require.cache[redaction];
+  const calls = [];
+  const oldCalls = [];
+  const receipts = [];
+  t.after(() => {
+    require.cache[redaction] = original;
+    delete require.cache[require.resolve('../src/planner')];
+    require('../src/planner');
+  });
+  require.cache[redaction] = { ...original, exports: {
+    scrubText: text => { oldCalls.push(text); return { text, redactions: [] }; },
+    scrubExecutionOutput: (text, secrets) => { calls.push([text, secrets]); return text; },
+  } };
+  delete require.cache[require.resolve('../src/planner')];
+  const planner = require('../src/planner');
+  const secret = 'my-exact-secret-xyz';
+  const action = { provider: 'claude', kind: 'plan', model: null, expected_output_class: 'text' };
+  const broker = {
+    launch: async (authority, adapter) => adapter({ action, profile: {} }),
+    receipt: async (authority, receipt) => { receipts.push(receipt); return {}; },
+  };
+  class Authority {}
+  const authority = new Authority();
+  const captureRoot = fs.mkdtempSync(path.join(box.dir, 'capture-'));
+  const importEvidence = async ({ raw, sanitized }) => ({
+    stored: true, raw_artifact_digest: raw.sha256, sanitized_artifact_digest: sanitized ? sanitized.sha256 : null,
+  });
+  const result = await planner.run('claude', 'hello', { env: box.env, secret, broker, authority, captureRoot, importEvidence });
+  assert.ok(result);
+  assert.ok(calls.some(([text, secrets]) => typeof text === 'string' && Array.isArray(secrets) && secrets.includes(secret)));
+  assert.deepEqual(oldCalls, []);
+});
+
+test('a null execution scrub withholds output and records a failed receipt', { skip: !unix }, async t => {
+  const box = sandbox();
+  t.after(box.cleanup);
+  const redaction = require.resolve('../src/redaction');
+  const original = require.cache[redaction];
+  const calls = [];
+  const oldCalls = [];
+  const receipts = [];
+  t.after(() => {
+    require.cache[redaction] = original;
+    delete require.cache[require.resolve('../src/planner')];
+    require('../src/planner');
+  });
+  require.cache[redaction] = { ...original, exports: {
+    scrubText: text => { oldCalls.push(text); return { text, redactions: [] }; },
+    scrubExecutionOutput: (text, secrets) => { calls.push([text, secrets]); return null; },
+  } };
+  delete require.cache[require.resolve('../src/planner')];
+  const planner = require('../src/planner');
+  const secret = 'my-exact-secret-xyz';
+  const action = { provider: 'claude', kind: 'plan', model: null, expected_output_class: 'text' };
+  const broker = {
+    launch: async (authority, adapter) => adapter({ action, profile: {} }),
+    receipt: async (authority, receipt) => { receipts.push(receipt); return {}; },
+  };
+  class Authority {}
+  const authority = new Authority();
+  const captureRoot = fs.mkdtempSync(path.join(box.dir, 'capture-'));
+  const importEvidence = async ({ raw, sanitized }) => ({
+    stored: true, raw_artifact_digest: raw.sha256, sanitized_artifact_digest: sanitized ? sanitized.sha256 : null,
+  });
+  const result = await planner.run('claude', 'hello', { env: box.env, secret, broker, authority, captureRoot, importEvidence });
+  assert.equal(result.sanitization, 'blocked');
+  assert.equal(result.outcome, 'failed');
+  assert.ok(receipts.some(receipt => receipt.outcome === 'failed'));
+  assert.equal('output' in result, false);
+  assert.equal('tail' in result, false);
+  assert.ok(calls.some(([text, secrets]) => typeof text === 'string' && Array.isArray(secrets) && secrets.includes(secret)));
+  assert.deepEqual(oldCalls, []);
+});
