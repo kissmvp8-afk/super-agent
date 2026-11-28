@@ -4981,6 +4981,11 @@
     for (const c of m.criteria) {
       const li = el('li');
       li.append(el('span', null, c.text), el('span', 'how', CHECKS[c.check]));
+      if (c.trial) {
+        const detail = el('details');
+        detail.append(el('summary', 'note', '开工后怎么试玩'), el('div', 'note', c.trial.map(window.TrialSteps.describe).join(' → ')));
+        li.append(detail);
+      }
       if (vague.has(m.name + '\u0000' + c.text)) li.append(el('span', 'vague', '这条不好检查，建议写得更具体'));
       list.append(li);
     }
@@ -5251,6 +5256,7 @@
     what.value = m.what;
     what.placeholder = '这个模块做什么';
     const rows = el('div', 'form');
+    const readCriterion = new Map();
     const addRow = c => {
       const row = el('div', 'row');
       const text = document.createElement('input');
@@ -5260,6 +5266,18 @@
       for (const [value, label] of Object.entries(CHECKS)) check.append(new Option(label, value, false, c.check === value));
       const remove = link('删除', () => row.remove());
       row.append(text, check, remove);
+      let keepTrial;
+      if (c.trial) {
+        const label = el('label', 'note');
+        keepTrial = document.createElement('input');
+        keepTrial.type = 'checkbox';
+        keepTrial.checked = true;
+        label.append(keepTrial, '保留试玩步骤');
+        row.append(label);
+      }
+      readCriterion.set(row, () => ({
+        text: text.value, check: check.value, ...(keepTrial?.checked ? { trial: c.trial } : {}),
+      }));
       rows.append(row);
     };
     m.criteria.forEach(addRow);
@@ -5281,7 +5299,7 @@
         const next = clone(o);
         const edited = {
           name: name.value, what: what.value,
-          criteria: [...rows.querySelectorAll('.row')].map(r => ({ text: r.querySelector('input').value, check: r.querySelector('select').value })),
+          criteria: [...rows.children].map(row => readCriterion.get(row)()),
           ...(m.folder ? { folder: m.folder } : {}), ...(m.after && m.after.length ? { after: m.after } : {}),
         };
         if (isNew) next.modules.push(edited); else next.modules[index] = edited;

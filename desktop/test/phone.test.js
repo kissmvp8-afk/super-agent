@@ -504,6 +504,18 @@ test('notifications: a phone turns them on; only what newly waits is told, once,
   }
 });
 
+test('the approved browser actions are readable in the phone outline without changing its criteria list', async () => {
+  const t = await setup();
+  const criterion = { text: '保存后可见', check: 'auto', trial: [{ op: 'click', target: '保存' }, { op: 'see', text: '已保存' }] };
+  t.actions.outlineState = async () => ({ latest: { version: 1, outline: { modules: [{ criteria: [criterion] }] } } });
+  try {
+    const token = await t.pair();
+    const outline = await t.call('POST', '/api/outline', { token, body: { request: 'r1' } });
+    assert.deepEqual(outline.json.modules[0].criteria, ['保存后可见']);
+    assert.deepEqual(outline.json.modules[0].trials, [{ criterion: '保存后可见', steps: ['点「保存」', '看到「已保存」'] }]);
+  } finally { await t.cleanup(); }
+});
+
 test('the trial run pictures: which modules have them, then one picture at a time', async () => {
   const t = await setup();
   Object.assign(t.actions, {

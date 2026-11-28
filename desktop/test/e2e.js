@@ -47,7 +47,8 @@ const PUBLIC_ROLE = library.roleFile({ name: '测试工程师', summary: '检查
 const DRAFT = {
   goal: '一个记录每天花销的小工具，能按月份看总数。',
   modules: [
-    { name: '记一笔账', folder: 'ledger-entry', what: '填日期、金额、用途，点保存就记下来。', criteria: [{ text: '填好后保存，关掉再打开还在', check: 'auto' }],
+    { name: '记一笔账', folder: 'ledger-entry', what: '填日期、金额、用途，点保存就记下来。', criteria: [{ text: '填好后保存，关掉再打开还在', check: 'auto',
+      trial: [{ op: 'fill', target: '用途', value: '午饭' }, { op: 'click', target: '保存' }, { op: 'reload' }, { op: 'see', text: '午饭' }] }],
       dispatch: SONNET, reuse: REUSE },
     { name: '按月看总数', folder: 'monthly-total', after: ['ledger-entry'], what: '选一个月，显示这个月一共花了多少。', dispatch: SONNET,
       criteria: [{ text: '选 11 月，总数和手算的一致', check: 'auto' }, { text: '页面要美观好用', check: 'screenshot' }] },
@@ -512,6 +513,8 @@ read answer
     await page.getByRole('button', { name: '保存', exact: true }).click();
     await page.getByText('大纲 · 第 2 版 · 你修改的').waitFor();
     await page.getByText('模块 1：记一笔账（含删除）').waitFor();
+    await page.getByText('开工后怎么试玩').click();
+    await page.getByText('在「用途」填入「午饭」 → 点「保存」 → 刷新页面 → 看到「午饭」').waitFor();
     await page.getByRole('button', { name: '不用，只在这台电脑上' }).click();
     await page.getByText('大纲 · 第 3 版 · 你修改的').waitFor();
 

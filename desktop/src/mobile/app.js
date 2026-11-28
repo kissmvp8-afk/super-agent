@@ -1209,6 +1209,10 @@
     html += '<section><h2>怎么算做好了</h2><ul class="clist">' + crit.map(c => '<li class="' + (c.result === true ? 'yes' : c.result === false ? 'no' : '') + '">'
       + '<span class="cm">' + (c.result === true ? '✓' : c.result === false ? '✗' : '') + '</span><span>' + esc(c.text) + '</span></li>').join('') + '</ul></section>';
     if (w && w.problems.length) html += '<section><h2>检查发现的问题</h2><ul class="plist">' + w.problems.map(p => '<li>' + esc(p) + '</li>').join('') + '</ul></section>';
+    for (const trial of o?.trials || []) {
+      html += '<details><summary>怎么试玩 · ' + esc(trial.criterion) + '</summary><p class="muted">' +
+        trial.steps.map(esc).join(' → ') + '</p></details>';
+    }
     const people = m.who || {};
     if (people.write || people.review) {
       html += '<section><h2>由谁来做</h2><div class="who">' + (people.write ? '<div><span>写代码</span><b>' + esc(aiName(people.write)) + '</b></div>' : '')

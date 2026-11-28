@@ -1,4 +1,5 @@
 'use strict';
+const { describe } = require('./renderer/trial-steps');
 
 // Runs in Electron's isolated JS world. Actions from the approved outline are data.
 function interact(step) {
@@ -34,13 +35,6 @@ function interact(step) {
     el.dispatchEvent(new Event('change', { bubbles: true }));
   } else el.click();
   return 'ok';
-}
-
-function describe(step) {
-  if (step.op === 'fill') return '在「' + step.target + '」填入「' + step.value + '」';
-  if (step.op === 'click') return '点「' + step.target + '」';
-  if (step.op === 'reload') return '刷新页面';
-  return '看到「' + step.text + '」';
 }
 
 async function runTrials(trials, { reset, reload, perform }) {
