@@ -13,6 +13,7 @@ const http = require('node:http');
 const path = require('node:path');
 
 const launch = require('./launch');
+const { inWindow } = require('./browser-trials');
 const { safeRelative, key: workKey } = require('./workspace');
 
 const MIME = Object.freeze({
@@ -89,7 +90,7 @@ function startStaticServer(folder) {
 }
 
 // Capture screenshots and runtime health using Electron's offscreen BrowserWindow (isolated partition, external hosts blocked).
-async function captureWithElectron(folder, entry, { BrowserWindow, session }) {
+async function captureWithElectron(folder, entry, { BrowserWindow, session }, trials = []) {
   const srv = await startStaticServer(folder);
   const partition = 'sa-preview-' + crypto.randomBytes(6).toString('hex');
   const ses = session.fromPartition(partition, { cache: false });
@@ -106,6 +107,11 @@ async function captureWithElectron(folder, entry, { BrowserWindow, session }) {
   const win = new BrowserWindow({
     show: false, width: DESKTOP_SIZE.width, height: DESKTOP_SIZE.height, backgroundColor: '#ffffff',
     webPreferences: { partition, sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, backgroundThrottling: false },
+  });
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  ses.on('will-download', event => event.preventDefault());
+  win.webContents.on('will-navigate', (event, url) => {
+    if (!url.startsWith(srv.url + '/')) event.preventDefault();
   });
   const errors = [];
   win.webContents.on('console-message', (_e, level, message) => {
@@ -130,7 +136,9 @@ async function captureWithElectron(folder, entry, { BrowserWindow, session }) {
     win.setContentSize(MOBILE_SIZE.width, MOBILE_SIZE.height);
     await new Promise(r => setTimeout(r, 300));
     const mobilePng = (await win.webContents.capturePage()).toPNG();
-    return { captured: true, entry, title: probe.title, blank: Boolean(probe.blank), errors, desktopPng, mobilePng };
+    win.setContentSize(DESKTOP_SIZE.width, DESKTOP_SIZE.height);
+    const results = await inWindow(trials, win, ses, target);
+    return { trials: results, captured: true, entry, title: probe.title, blank: Boolean(probe.blank), errors, desktopPng, mobilePng };
   } catch (error) {
     return { captured: true, entry, title: '', blank: false, errors: errors.length ? errors : [String(error.message || error).slice(0, 200)], desktopPng: null, mobilePng: null };
   } finally {
@@ -161,14 +169,14 @@ class ArtifactStore {
   }
 
   // Capture web preview for a module (or candidate tag) and save PNGs + report on disk.
-  async capture(request, moduleIdx, folder, files = [], { tag = 'main', commit = '' } = {}) {
+  async capture(request, moduleIdx, folder, files = [], { tag = 'main', commit = '', trials = [] } = {}) {
     const entry = detectHtmlEntry(folder, files);
     if (!entry) return { captured: false };
     let res = null;
     if (typeof this.captureImpl === 'function') {
-      res = await this.captureImpl(folder, entry);
+      res = await this.captureImpl(folder, entry, trials);
     } else if (this.electron && this.electron.BrowserWindow && this.electron.session) {
-      res = await captureWithElectron(folder, entry, this.electron);
+      res = await captureWithElectron(folder, entry, this.electron, trials);
     } else {
       return { captured: false };
     }
@@ -190,6 +198,7 @@ class ArtifactStore {
     const record = {
       captured: true, entry: res.entry || entry, title: res.title || '', blank: Boolean(res.blank),
       errors: Array.isArray(res.errors) ? res.errors.slice(0, 10) : [],
+      ...(res.trials?.length ? { trials: res.trials } : {}),
       desktopFile, mobileFile, commit: String(commit || '').slice(0, 12), at: stamp,
     };
     const all = this.readAll(request);
@@ -216,6 +225,7 @@ class ArtifactStore {
       if (!rec || !rec.captured) continue;
       out[k] = {
         entry: rec.entry, title: rec.title || '', blank: Boolean(rec.blank), errors: rec.errors || [],
+        ...(rec.trials?.length ? { trials: rec.trials } : {}),
         at: rec.at, commit: rec.commit || '',
         desktop: toData(rec.desktopFile), mobile: toData(rec.mobileFile),
       };

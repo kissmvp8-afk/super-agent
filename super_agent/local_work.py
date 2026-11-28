@@ -154,6 +154,10 @@ def _module_section(outline, idx):
              *(['这个模块的文件夹：modules/%s/' % module['folder']] if module['folder'] else []),
              '怎么算做好了（验收标准，按编号）：']
     lines += ['%d. %s（检查方式：%s）' % (n, c['text'], CHECK_WORDS[c['check']]) for n, c in enumerate(module['criteria'], 1)]
+    for n, criterion in enumerate(module['criteria'], 1):
+        if criterion.get('trial'):
+            lines.append('验收 %d 的实际试玩步骤（控件使用可见文字或无障碍名称）：%s' %
+                         (n, json.dumps(criterion['trial'], ensure_ascii=False)))
     if module['tech']:
         lines += ['这个模块的技术要求（接口、数据格式等，必须遵守）：', module['tech']]
     if module['parts']:
@@ -982,6 +986,9 @@ class WorkLedger:
         return {'action': kind, 'step': number, 'module': module['idx'], 'name': module['name'], 'level': module['level'],
                 'round': module['round'], 'provider': job['provider'], 'model': model, 'commit': module['last_commit'],
                 **({'professional': True} if outline.get('professional') else {}),
+                **({'trials': [{'criterion': i, 'text': c['text'], 'steps': c['trial']}
+                              for i, c in enumerate(outline['modules'][module['idx']]['criteria'], 1) if 'trial' in c]}
+                   if kind == 'write' else {}),
                 'role': chosen and chosen['name'],
                 'reuse': [r['id'] for r in outline['modules'][module['idx']]['reuse']] if chosen is None else [],
                 'prompt': prompt, 'expires_at': grant['expires_at'], 'folder': outline['modules'][module['idx']]['folder'], 'live': live}

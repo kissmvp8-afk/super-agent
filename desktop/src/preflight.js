@@ -96,7 +96,7 @@ function detectTestRunner(cwd, { platform = process.platform, python = null } = 
 }
 
 async function run({ cwd, files = [], env = process.env, platform = process.platform, node = process.execPath, python = null,
-  runTests = true, testTimeout = DEFAULT_TEST_TIMEOUT_MS, webCheck = null, gatesFrom = null } = {}) {
+  runTests = true, trials = [], testTimeout = DEFAULT_TEST_TIMEOUT_MS, webCheck = null, gatesFrom = null } = {}) {
   const problems = [];
   const evidence = [];
   let preview = null;
@@ -277,6 +277,17 @@ async function run({ cwd, files = [], env = process.env, platform = process.plat
     }
   }
 
+  for (const trial of trials || []) {
+    const report = preview?.trials?.find(row => row.criterion === trial.criterion);
+    const label = '验收 ' + trial.criterion + '「' + trial.text + '」';
+    if (!report) {
+      problems.push(label + '未能自动试玩，请核对本轮的静态网页入口和试玩步骤');
+    } else if (!report.passed) {
+      problems.push(label + '试玩未通过：' + report.steps.join(' → ') + '。' + report.error);
+    } else {
+      evidence.push(label + '实际试玩通过：' + report.steps.join(' → '));
+    }
+  }
   const ok = problems.length === 0;
   const summary = ok ? evidence.join('；') : problems.join('\n');
   return { ok, problems: problems.slice(0, 8), evidence, summary, preview };

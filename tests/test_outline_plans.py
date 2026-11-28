@@ -44,6 +44,17 @@ def wrapped(value, start=local_planner.OUTLINE_START, end=local_planner.OUTLINE_
 
 
 class ValidationTests(unittest.TestCase):
+    def test_browser_trial_is_frozen_and_only_declares_user_actions(self):
+        outline = copy.deepcopy(GOOD)
+        criterion = outline['modules'][0]['criteria'][0]
+        criterion['trial'] = [{'op': 'click', 'target': '保存'}, {'op': 'see', 'text': '保存成功'}]
+        self.assertEqual(validate(outline)['modules'][0]['criteria'][0]['trial'], criterion['trial'])
+        for invalid in [[{'op': 'eval', 'text': 'anything'}], [{'op': 'click', 'target': '保存'}],
+                        [{'op': 'see', 'text': '静态标题'}] * 2]:
+            criterion['trial'] = invalid
+            with self.assertRaises(OutlineError):
+                validate(outline)
+
     def test_a_good_outline_is_kept_in_one_canonical_shape(self):
         clean = validate(GOOD)
         self.assertEqual(clean['modules'][1]['criteria'][1]['check'], 'screenshot')

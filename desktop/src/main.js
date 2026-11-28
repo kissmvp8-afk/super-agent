@@ -3455,9 +3455,9 @@ app.whenReady().then(async () => {
     run: runAI, floorManager: () => building?.manager, workRoot: path.join(app.getPath('userData'), 'work'), secretOf, reuse: reusePackages,
     held: throttledProviders,
     helpers: rescueHelpers, helperOrders: list=>costs.helperOrders(list,scorecard?.cells,settings.dispatchMode),
-    preflight: ({ request, module, cwd, files, commit, folder }) => preflight.run({
-      cwd, files, python, gatesFrom: folder,
-      webCheck: (folder, touched) => artifacts.capture(request, module, folder, touched, { commit }),
+    preflight: ({ request, module, cwd, files, commit, folder, trials }) => preflight.run({
+      cwd, files, python, gatesFrom: folder, trials,
+      webCheck: (folder, touched) => artifacts.capture(request, module, folder, touched, { commit, trials }),
     }),
     stageRefs: (request, cwd) => attachments.stageInto(request, cwd),
     // Local files the project lists in .worktreeinclude are copied into the AI's work copy. Keys and passwords never are.

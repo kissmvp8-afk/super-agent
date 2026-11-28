@@ -4599,6 +4599,12 @@
       el('span', 'note', art.entry || '')
     );
     box.append(head);
+    for (const trial of art.trials || []) {
+      const detail = document.createElement('details');
+      detail.append(el('summary', null, (trial.passed ? '试玩通过 · ' : '试玩遇到问题 · ') + trial.text),
+        el('div', 'note', trial.steps.join(' → ') + (trial.error ? '。' + trial.error : '')));
+      box.append(detail);
+    }
     if (art.desktop || art.mobile) {
       const shots = el('div', 'artifact-shots');
       const addFig = (src, caption) => {
