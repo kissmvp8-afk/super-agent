@@ -139,7 +139,7 @@ class Documents extends FloorRuns {
           const out=await runWithRelay({provider:job.provider,exclude,candidates:relayCfg.candidates||[],allow:relayCfg.allow||(()=>true),signal,
             run:pid=>this.runAI(pid,prompt+extra,{mode:'plan',model:pid===job.provider?job.model:undefined,signal,
               activity:{folder:s.folder,request:id,step:s.step,name:stepName},purpose:path.basename(s.folder)+' · '+s.goal.slice(0,32)+' · '+stepName}),
-            onRelay:info=>{(s.relays??=[]).push({step:stepName,from:info.from,to:info.to,at:Date.now()});this.save(s);}});
+            onRelay:info=>{(s.relays??=[]).push({step:stepName,from:info.from,to:info.to,reason:String(info.reason||'').slice(0,120),at:Date.now()});this.save(s);}});
           provider=out.provider;return out.result;};
         const order=this.manager.orders && s.step==='draft'?await this.manager.orders.prepare(s,id+'-draft-'+s.drafts,s.template==='survey'?'research':'algorithm',
           JSON.stringify({goal:s.goal,context:this.context(s.folder,id),feedback:s.feedback}),{signal}):null;

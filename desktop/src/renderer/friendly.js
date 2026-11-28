@@ -51,6 +51,7 @@
     const result = (kind, say, plan, extra = {}) => ({ kind, known: true, provider, say, plan, ...extra });
     const again = '再试一次。';
 
+    if (/不认识这个 AI|unknown provider/i.test(text)) return result('retry', '软件这一步把 AI 的名字弄错了，没能交给它做。', '再试一次。');
     if (/没有找到 .+ 的程序/.test(text)) return result('install', '电脑上还没装 ' + who + ' 的程序。', '打开安装窗口，装好就能用。');
     // There but cannot start (an install or update cut off half way): signing in cannot help, putting the program back does.
     if (/程序没装完整|没能启动 .+ 的程序|Missing optional dependency/i.test(text)) {

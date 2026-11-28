@@ -669,7 +669,7 @@ class Research extends FloorRuns {
       const out=await runWithRelay({provider,exclude,candidates:relayCfg.candidates||[],allow:relayCfg.allow||(()=>true),signal,
         run:pid=>this.runAI(pid,prompt,{activity:{folder:state.folder,request:state.request,step:s.id,name:s.name},
           purpose:path.basename(state.folder)+' · '+state.goal.slice(0,32)+' · '+s.name,mode,cwd,signal,model:pid===provider?model:undefined}),
-        onRelay:info=>{this._log(state,{who:info.to,step:stepId,text:info.from+' 限流，已自动交由 '+info.to+' 接力继续（'+s.name+'）'});this.save(state);}});
+        onRelay:info=>{this._log(state,{who:info.to,step:stepId,text:info.from+' 这次用不了（'+String(info.reason||'').slice(0,60)+'），已自动交由 '+info.to+' 接着做（'+s.name+'）'});this.save(state);}});
       if(out.provider!==provider){provider=out.provider;model=undefined;}
       return out.result;};
     let output;try{output=await run();}catch(e){

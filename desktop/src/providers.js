@@ -144,7 +144,7 @@ function canonical(id) { return Object.prototype.hasOwnProperty.call(ALIASES, id
 
 function provider(id) {
   const found = BY_ID.get(canonical(id));
-  if (!found) throw new Error('unknown provider');
+  if (!found) throw new Error('软件不认识这个 AI（unknown provider）');
   return found;
 }
 

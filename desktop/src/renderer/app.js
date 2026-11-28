@@ -1227,7 +1227,9 @@
       }
       if (d.relays?.length) {
         const lastRelay = d.relays.at(-1);
-        shell.append(el('p', 'note', '限流自动接力 · ' + lastRelay.step + ' 已由 ' + nameOf(lastRelay.from) + ' 切至 ' + nameOf(lastRelay.to) + ' 继续完成（共 ' + d.relays.length + ' 次）'));
+        const who = id => nameOf(id) || '另一家 AI';
+        shell.append(el('p', 'note', '自动换人 · ' + lastRelay.step + '：' + who(lastRelay.from) + ' 这次用不了' +
+          (lastRelay.reason ? '（' + lastRelay.reason + '）' : '') + '，已改由 ' + who(lastRelay.to) + ' 接着做（共换了 ' + d.relays.length + ' 次）'));
       }
       if (d.advice?.length) {
         const adv = el('section', 'card');
