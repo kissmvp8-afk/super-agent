@@ -1324,8 +1324,12 @@ print(json.dumps(d.execute("SELECT state,count(*) FROM command_intents GROUP BY 
   assert.equal(settings.models, undefined);
   const runs = JSON.parse(fs.readFileSync(path.join(userData, 'usage.json'), 'utf8'));
   assert.deepEqual([...new Set(runs.map(r => r.provider + ':' + r.mode))].sort(),
-    ['claude:plan', 'claude:write', 'codex:plan', 'codex:review', 'codex:write'], 'every AI run is counted, with its purpose');
-  assert.ok(runs.every(r => Object.keys(r).sort().join() === 'at,mode,model,ms,ok,provider'), 'only counts and times, never content');
+    ['claude:plan', 'claude:write', 'codex:plan', 'codex:review', 'codex:text', 'codex:write'], 'every AI run is counted, including short text judgments');
+  for (const run of runs) {
+    assert.deepEqual(Object.keys(run).sort(), ['at', 'kind', 'mode', 'model', 'ms', 'ok', 'promptChars', 'provider']);
+    assert.ok(Number.isSafeInteger(run.promptChars) && run.promptChars >= 0);
+    assert.ok(typeof run.kind === 'string' && run.kind.length > 0 && run.kind.length <= 40);
+  }
   const kept = fs.readdirSync(path.join(userData, 'modules')).map(n => JSON.parse(fs.readFileSync(path.join(userData, 'modules', n), 'utf8')));
   assert.deepEqual(kept.map(r => r.meta.module).sort(), [0, 1, 2], 'every accepted module is in the user\'s own library');
   assert.equal(kept.filter(r => r.meta.shared).length, 1);
