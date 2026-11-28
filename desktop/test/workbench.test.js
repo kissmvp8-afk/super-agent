@@ -209,7 +209,7 @@ test('attention-first autonomy: quiet notifications, settings.autopilot persiste
       // Start with defer_person=true (hands-free mode)
       await backend.request('work.start', { folder: project, request: req.id, defer_person: true });
       let writeCalls = 0;
-      const worker = new Worker({
+      const worker = new Worker({ owner: { assertWork() {} },
         call: (method, params) => backend.request(method, { folder: project, ...params }),
         workRoot: path.join(tmp, 'work'),
         secretOf: () => null,

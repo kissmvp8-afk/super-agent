@@ -1,5 +1,4 @@
 'use strict';
-const { writeStateJson } = require('./state-json');
 // Super Agent desktop app, main process (docs/desktop.md). The window is a sandboxed page with no Node access; it can only call the
 // handful of actions below, each checked here. Nothing in this app claims a server task, writes a control document or sends a message
 // to any service. Work on a project starts only after the person at the computer confirms a native dialog (the page cannot click
@@ -12,6 +11,22 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 
+const privateState = require('./private-owner');
+const profile = privateState.directory(process.env.SUPER_AGENT_USER_DATA || app.getPath('userData'));
+app.setPath('userData', profile);
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+  return;   // no writable initializer, window, timer or IPC handler in a second process
+}
+let window = null;
+app.on('second-instance', () => {
+  if (!window || window.isDestroyed()) return;   // the first window shows itself when ready
+  if (window.isMinimized()) window.restore();
+  window.show();
+  window.focus();
+});
+
+const { writeStateJson } = require('./state-json');
 const planner = require('./planner');
 const planningReview = require('./planning-review');
 const expertTastes = require('./expert-tastes');
@@ -66,7 +81,37 @@ const floorActions = require('./floor-actions');
 const neighborhoodGuild = require('./neighborhood-guild');
 const { execFile } = require('node:child_process');
 
-if (process.env.SUPER_AGENT_USER_DATA) app.setPath('userData', process.env.SUPER_AGENT_USER_DATA);   // tests and portable use
+const runtimeRoot = app.isPackaged ? path.join(process.resourcesPath, 'runtimes') : null;
+const backendRoot = app.isPackaged ? path.join(process.resourcesPath, 'backend') : repositoryRoot();
+const writerHelper = path.join(backendRoot, 'super_agent', 'desktop_ownership.py');
+function checkMarks(root, mode) {
+  const bundledPython = runtimeRoot && path.join(runtimeRoot, 'python', 'python.exe');
+  const python = bundledPython && fs.existsSync(bundledPython) ? { file: bundledPython, args: [] } : findPython();
+  privateState.checkWriterMarks(root, python, writerHelper, mode);
+}
+function acquire() { return new privateState.PrivateOwner(profile, { checkMarks }); }
+let ownership, ownershipError;
+try { ownership = acquire(); } catch (error) { ownershipError = error; }
+
+async function waitForOwnership() {
+  if (ownership) return true;
+  if (ownershipError.message !== privateState.BUSY) throw ownershipError;
+  const wait = new AbortController();
+  let cancelled = false;
+  // A former child can still be alive after Electron released its own instance lock.
+  // The native notice closes by itself as soon as that child releases the directory.
+  dialog.showMessageBox({ type: 'info', message: privateState.BUSY, detail: '完成后会自动打开。', buttons: ['关闭'],
+    cancelId: 0, signal: wait.signal }).then(() => { if (!wait.signal.aborted) cancelled = true; });
+  try {
+    while (!cancelled) {
+      await new Promise(resolve => setTimeout(resolve, 500));
+      if (cancelled) break;
+      try { ownership = acquire(); return true; }
+      catch (error) { if (error.message !== privateState.BUSY) throw error; }
+    }
+    return false;
+  } finally { wait.abort(); }
+}
 
 // The installed app carries its own Python, Node.js (with npm) and Git (docs/desktop-installer.md): it uses only those, never asks for
 // administrator rights and never changes what is installed on the computer. The AI programs the user installs go to the app's own
@@ -90,7 +135,7 @@ function useBundledRuntimes() {
   if (fs.existsSync(bash)) process.env.CLAUDE_CODE_GIT_BASH_PATH = bash;   // Claude Code on Windows needs Git Bash
   return { root, backend: path.join(process.resourcesPath, 'backend') };
 }
-const bundled = useBundledRuntimes();
+let bundled;
 
 // The notes (项目笔记、经验、灵感箱、专家公寓) are plain Markdown files in a folder the user picks; Obsidian is only a nicer way to
 // open that folder, never needed.
@@ -99,7 +144,6 @@ const NOTES_FOLDER_WORDS = '笔记是普通的 Markdown 文件，任何文件夹
 function notesStart() { const v = obsidian.knownVaults()[0]; return v ? { defaultPath: v } : {}; }
 const PAGE = path.join(__dirname, 'renderer', 'index.html');
 const PAGE_URL = pathToFileURL(PAGE).href;
-let window = null;
 let backend = null;
 let settings = null;
 let secrets = null;
@@ -868,7 +912,8 @@ function registerActions() {
     const env = download ? { ...launched.env, ...(await providers.systemProxyEnv()) } : launched.env;
     const { file, args } = launched;
     const project = projectInfo();
-    const terminal = terminals.open({ file, args, cols, rows, cwd: project ? project.folder : app.getPath('home'), env });
+    const terminal = terminals.open({ file, args, cols, rows, cwd: project ? project.folder : app.getPath('home'), env,
+      resource: download && bundled?.root ? ownership.profile : null });
     terminalOf.set(id, terminal);
     if (download) {
       const watcher = progress.watchDownload({ onUpdate: u => send('terminal:progress', { id: terminal, ...u }) });
@@ -896,7 +941,8 @@ function registerActions() {
       const npm = /^npm /.test(line);
       const from = before.installed ? updates.shortVersion(before.version) : null;
       updateQueue.update(id, { kind, from, to: before.latest || null, text: kind === 'update' ? '开始更新……' : '开始安装……', percent: 3 });
-      const terminal = terminals.open({ file: launched.file, args: launched.args, cols: 160, rows: 40, cwd: app.getPath('home'), env });
+      const terminal = terminals.open({ file: launched.file, args: launched.args, cols: 160, rows: 40, cwd: app.getPath('home'), env,
+        resource: bundled?.root ? ownership.profile : null });
       let cancelled = false;
       let tail = [];
       const report = () => {
@@ -1706,6 +1752,7 @@ function registerActions() {
   };
   phone = new PhoneLink({ dataDir: app.getPath('userData'), actions: phoneActions });
   tailnet = new Tailnet({
+    spawnFn: (file, args, options) => privateState.spawn(file, args, options, ownership.profile),
     dir: path.join(app.getPath('userData'), 'tailnet'),
     onChange: st => {
       phone.setPublic(st.state === 'public' ? st.url : null);
@@ -3216,7 +3263,8 @@ function holdClose(event) {
       .map(a => ({ folder: a.folder, request: a.request })));
     worker.stopAll('closed').catch(() => {});
     send('work:closing', {});
-    worker.wait().then(() => { closeNow = true; app.quit(); });
+    const finishClose = () => { closeNow = true; app.quit(); };
+    worker.wait().then(finishClose, finishClose);   // a retained ownership receipt also permits closing this window
   } else {
     dialog.showMessageBox(window, {
       type: 'warning', buttons: ['等它做完这一步', '现在就关'], defaultId: 0, cancelId: 0, noLink: true, message: '现在就关闭吗？',
@@ -3393,11 +3441,16 @@ function createWindow() {
 
 // macOS: an app opened from the Finder lacks the terminal's PATH, so the AI programs the user installed look missing (shell-env.js).
 // Read once from the login shell before anything looks for a program. Tests and development keep the PATH they were started with.
-const loginEnv = app.isPackaged || process.env.SUPER_AGENT_LOGIN_ENV === '1'
-  ? adoptLoginEnv().catch(() => null) : Promise.resolve(null);
-
 app.whenReady().then(async () => {
-  await loginEnv;
+  try {
+    if (!await waitForOwnership()) { app.quit(); return; }
+  } catch (error) {
+    dialog.showErrorBox('工作文件已保留', error instanceof privateState.OwnershipError ? error.message : '无法确认私有目录的所有权，请检查文件夹是否可用。');
+    app.quit();
+    return;
+  }
+  bundled = useBundledRuntimes();
+  if (app.isPackaged || process.env.SUPER_AGENT_LOGIN_ENV === '1') await adoptLoginEnv().catch(() => null);
   harden();
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     ...(process.platform === 'darwin' ? [{ role: 'appMenu' }] : []),
@@ -3406,8 +3459,8 @@ app.whenReady().then(async () => {
   settings = new Settings(path.join(app.getPath('userData'), 'settings.json'));
   secrets = new Secrets(path.join(app.getPath('userData'), 'keys.json'), safeStorage);
   const python = findPython();
-  backend = python ? new Backend({ python, repository: bundled ? bundled.backend : repositoryRoot(),
-    dataDir: path.join(app.getPath('userData'), 'data') }) : null;
+  privateState.configure(ownership, python, writerHelper);
+  backend = python ? new Backend({ python, repository: backendRoot, dataDir: ownership.data, desktopSession: ownership.id }) : null;
   const pty = require('node-pty');
   terminals = new Terminals(pty, {
     onData: (id, data) => { const f = followed.get(id); if (f) f.feed(data); else send('terminal:data', { id, data }); },
@@ -3457,6 +3510,7 @@ app.whenReady().then(async () => {
     onChange: (request, view) => send('launch:changed', { request, view }),
   });
   previewLaunches = new launch.Launches({
+    spawnImpl: privateState.spawn,
     openUrl: url => shell.openExternal(url), openFile: file => shell.openPath(file),
     onChange: (key, view) => send('preview:changed', { key, view }),
   });
@@ -3485,7 +3539,7 @@ app.whenReady().then(async () => {
       if (params && params.folder) return requireBackend().request(method, params);
       return call(method, params);
     },
-    run: runAI, floorManager: () => building?.manager, workRoot: path.join(app.getPath('userData'), 'work'), secretOf, reuse: reusePackages,
+    run: runAI, floorManager: () => building?.manager, workRoot: ownership.work, owner: ownership, secretOf, reuse: reusePackages,
     held: throttledProviders,
     helpers: rescueHelpers, helperOrders: list=>costs.helperOrders(list,scorecard?.cells,settings.dispatchMode),
     preflight: ({ request, module, cwd, files, commit, folder }) => preflight.run({
@@ -3620,6 +3674,7 @@ app.whenReady().then(async () => {
 });
 
 app.on('window-all-closed', () => app.quit());
+app.on('will-quit', () => ownership?.retire());
 app.on('before-quit', event => {
   budget?.cancelWaiting();
   if (holdClose(event)) return;

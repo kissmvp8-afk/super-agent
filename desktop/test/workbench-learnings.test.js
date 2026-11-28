@@ -285,7 +285,7 @@ test('worker + backend: zero-token preflight gate rejects broken JS before invok
 
     const calls = [];
     let writeCount = 0;
-    const worker = new Worker({
+    const worker = new Worker({ owner: { assertWork() {} },
       call: (method, params) => backend.request(method, { folder: project, ...params }),
       workRoot: path.join(dir, 'work'),
       secretOf: () => null,

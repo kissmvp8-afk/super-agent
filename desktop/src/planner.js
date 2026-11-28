@@ -12,7 +12,8 @@
 //   * only this provider's API key is in its environment (providers.childEnv), output is bounded, the run has a time limit and can
 //     be cancelled, and the task file (or, in plan mode, the whole temporary folder) is removed afterwards.
 
-const { execFile, spawn } = require('node:child_process');
+const { execFile } = require('node:child_process');
+const { spawn } = require('./private-owner');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -229,7 +230,7 @@ async function run(id, prompt, { mode = 'plan', cwd = null, model = null, secret
       // Its own process group (Unix), so stopping it also stops whatever it started (a test run, a dev server).
       const child = spawn(where.file, args, {
         cwd: dir, env: childEnv, shell: where.shell, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], detached: platform !== 'win32',
-      });
+      }, null, onExecuted);
       let output = '';
       let received = 0;    // what the program printed, before turning Claude's events back into text
       let errors = '';     // the end of what it said on stderr: why it failed, when it says so
@@ -247,8 +248,14 @@ async function run(id, prompt, { mode = 'plan', cwd = null, model = null, secret
       }
       function stop(message, aborted = false) {
         if (!finish()) return;
-        if (child.pid) killTree(child, platform);
-        reject(stoppedError(message, aborted));
+        const error = stoppedError(message, aborted);
+        if (child.stopOwned && child.pid && child.exitCode === null && child.signalCode === null) {
+          child.once('close', () => reject(child.ownershipError || error));
+          child.stopOwned();
+        } else {
+          if (child.pid) killTree(child, platform);
+          reject(error);
+        }
       }
       child.stdout.setEncoding('utf8');
       child.stderr.setEncoding('utf8');
@@ -266,10 +273,10 @@ async function run(id, prompt, { mode = 'plan', cwd = null, model = null, secret
         onProgress(chunk);
       });
       child.stdin.on('error', () => {});   // a program that does not read its input must not crash the app
-      if(onExecuted) child.once('spawn',onExecuted);
       child.on('error', () => stop('没能启动 ' + providers.provider(id).name + ' 的程序'));
       child.on('close', code => {
         if (!finish()) return;
+        if (child.ownershipError) { reject(child.ownershipError); return; }
         let tokens = null;
         if (stream) {
           const end = stream.end();

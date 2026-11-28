@@ -46,6 +46,7 @@ Methods (all of them record or read; none runs an AI, claims, sends or writes a 
     work.tweak  {folder, request, module, text} -> after delivery: one sentence of what to change, for that module's AI (说一句话就能改)
 """
 import argparse
+import sqlite3
 import json
 import re
 import sys
@@ -53,6 +54,7 @@ import sys
 from . import __version__
 from . import local_planner, professional
 from .local_channel import LocalChannel, LocalChannelError
+from .desktop_ownership import connection as desktop_connection
 from .local_score import prepare_labels, preserve_labels
 from .local_work import WorkLedger
 from .outline_plans import MAX_ROLES, OutlineError, OutlineLedger, rules as outline_rules
@@ -402,15 +404,17 @@ def serve(channel, stdin, stdout):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     parser.add_argument('--data-dir', required=True)
+    parser.add_argument('--desktop-session', help=argparse.SUPPRESS)
     arguments = parser.parse_args(argv)
     try:
         channel = LocalChannel(arguments.data_dir)
-    except LocalChannelError as error:
+        with desktop_connection(channel.data_dir, arguments.desktop_session):
+            stdin = open(sys.stdin.fileno(), 'r', encoding='utf-8', errors='replace', newline='\n', closefd=False)
+            stdout = open(sys.stdout.fileno(), 'w', encoding='utf-8', newline='\n', closefd=False)
+            return serve(channel, stdin, stdout)
+    except (LocalChannelError, sqlite3.Error, OSError, ValueError, RuntimeError) as error:
         print('local_backend: ' + str(error), file=sys.stderr)
         return 2
-    stdin = open(sys.stdin.fileno(), 'r', encoding='utf-8', errors='replace', newline='\n', closefd=False)
-    stdout = open(sys.stdout.fileno(), 'w', encoding='utf-8', newline='\n', closefd=False)
-    return serve(channel, stdin, stdout)
 
 
 if __name__ == '__main__':

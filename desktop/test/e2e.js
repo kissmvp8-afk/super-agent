@@ -1296,7 +1296,7 @@ read answer
   // 8. What was stored: the request (pending in the server inbox: nothing was claimed there), the outline versions and approval, the
   // work ledger, the settings; no control document; in the project folder only what the user put there.
   const data = path.join(userData, 'data');
-  assert.deepEqual(fs.readdirSync(data).sort(), ['command-inbox.sqlite', 'outlines.sqlite', 'work.sqlite']);   // no control document
+  assert.deepEqual(fs.readdirSync(data).sort(), ['.desktop-owner.sqlite', 'command-inbox.sqlite', 'outlines.sqlite', 'work.sqlite']);
   const worked = execFileSync('python3', ['-c', `import sqlite3,sys,json; d=sqlite3.connect(sys.argv[1]);
 print(json.dumps([d.execute("SELECT group_concat(state) FROM work_modules").fetchone()[0], d.execute("SELECT count(*) FROM work_grants").fetchone()[0],
   d.execute("SELECT applied_files IS NOT NULL FROM work_plans").fetchone()[0], d.execute("SELECT count(*) FROM work_checks WHERE decided_by='user'").fetchone()[0]]))`,
@@ -1324,8 +1324,12 @@ print(json.dumps(d.execute("SELECT state,count(*) FROM command_intents GROUP BY 
   assert.equal(settings.models, undefined);
   const runs = JSON.parse(fs.readFileSync(path.join(userData, 'usage.json'), 'utf8'));
   assert.deepEqual([...new Set(runs.map(r => r.provider + ':' + r.mode))].sort(),
-    ['claude:plan', 'claude:write', 'codex:plan', 'codex:review', 'codex:write'], 'every AI run is counted, with its purpose');
-  assert.ok(runs.every(r => Object.keys(r).sort().join() === 'at,mode,model,ms,ok,provider'), 'only counts and times, never content');
+    ['claude:plan', 'claude:write', 'codex:plan', 'codex:review', 'codex:text', 'codex:write'], 'every AI run is counted, including short text judgments');
+  for (const run of runs) {
+    assert.deepEqual(Object.keys(run).sort(), ['at', 'kind', 'mode', 'model', 'ms', 'ok', 'promptChars', 'provider']);
+    assert.ok(Number.isSafeInteger(run.promptChars) && run.promptChars >= 0);
+    assert.ok(typeof run.kind === 'string' && run.kind.length > 0 && run.kind.length <= 40);
+  }
   const kept = fs.readdirSync(path.join(userData, 'modules')).map(n => JSON.parse(fs.readFileSync(path.join(userData, 'modules', n), 'utf8')));
   assert.deepEqual(kept.map(r => r.meta.module).sort(), [0, 1, 2], 'every accepted module is in the user\'s own library');
   assert.equal(kept.filter(r => r.meta.shared).length, 1);

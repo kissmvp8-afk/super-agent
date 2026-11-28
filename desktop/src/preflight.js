@@ -8,7 +8,7 @@
 // Never modifies project files, never invokes a shell with user text, and never throws out of `run()` — returns a structured verdict:
 //   { ok, problems: [plain Chinese], evidence: [short verifiable lines], summary: string, preview: object | null }.
 
-const { execFile } = require('node:child_process');
+const { execFile, OwnershipError } = require('./private-owner');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -23,8 +23,9 @@ const SYNTAX_TIMEOUT_MS = 10 * 1000;
 const NO_TEST_PLACEHOLDER = /no test specified/i;
 
 function runCmd(file, args, { cwd, env, timeout }) {
-  return new Promise(resolve => {
+  return new Promise((resolve, reject) => {
     execFile(file, args, { cwd, env, timeout, windowsHide: true, maxBuffer: 2 * 1024 * 1024 }, (error, stdout, stderr) => {
+      if (error instanceof OwnershipError) { reject(error); return; }
       resolve({
         ok: !error,
         code: error ? (typeof error.code === 'number' ? error.code : 1) : 0,

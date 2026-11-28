@@ -25,17 +25,19 @@ const STOPPING_ACTIONS = new Set(['finished', 'stopped', 'wait_person', 'blocked
 const IDLE_WAIT_MS = 30 * 1000;   // nothing can begin only because a held-back provider is busy elsewhere: look again at the latest then
 const TRANSIENT_ERROR = /ETIMEDOUT|ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|fetch failed|socket hang up|\b502\b|\b503\b|\b504\b/i;
 
+const { OwnershipError } = require('./private-owner');
+
 class Worker {
   // call(method, params): the backend (params carry the request's project folder); run: planner.run; workRoot: where work copies live;
   // secretOf(id); reuse(ids): the checked packages of reused modules (library.js); onEvent(kind, payload); askAgain(request, folder): the
   // native question when the approval ran out, which starts a new approval itself (true) or not (false); held(): the providers held back
   // now (a Set or array of ids); helpers(): [{provider, model}] the AIs that may take over a module the checks keep failing (出错先自救).
-  constructor({ call, run, workRoot, secretOf, reuse = async () => [], onEvent = () => {}, askAgain = async () => false,
+  constructor({ call, run, workRoot, owner, secretOf, reuse = async () => [], onEvent = () => {}, askAgain = async () => false,
     held = () => [], helpers = () => [], helperOrders = null, preflight = null, stageRefs = null, syncIncludes = null,
     placeReviewPreview = null, gotchasFor = null, briefFor = null, layeredContextFor = null,
     maxParallelFor = null, floorManager = null, onModuleVerified = null, workspaceOptions = {}, retryDelayMs = 1500 }) {
     Object.assign(this, {
-      call, run, workRoot, secretOf, reuse, onEvent, askAgain, held, helpers, helperOrders,
+      call, run, workRoot, owner, secretOf, reuse, onEvent, askAgain, held, helpers, helperOrders,
       preflight, stageRefs, syncIncludes, placeReviewPreview,
       gotchasFor, briefFor, layeredContextFor, maxParallelFor, floorManager, onModuleVerified, workspaceOptions, retryDelayMs,
     });
@@ -65,28 +67,45 @@ class Worker {
 
   workspace(request) { return Workspace.for(this.workRoot, request, this.workspaceOptions); }
 
-  // Steps a previous run of the app began but could not finish count for nothing; every lane goes back to its last version.
-  recover(request, folder) {
-    if (this.busy(request)) return this.recoveries.wait(request) || Promise.resolve();
+  assertOwner() {
+    if (!this.owner) throw new OwnershipError('尚未取得工作副本的所有权');
+    this.owner.assertWork(this.workRoot);
+  }
+
+  // Only the owner may interpret an open ledger step as interrupted or touch its worktree.
+  async recover(request, folder) {
+    this.assertOwner();
+    if (this.busy(request)) return this.recoveries.wait(request);
     return this.recoveries.run(request, async () => {
       const { steps } = await this.call('work.interrupted', { folder, request });
       if (!steps.length) return;
+      this.assertOwner();
       const ws = this.workspace(request);
       if (ws.exists()) {
         await ws.reset();
+        this.assertOwner();
         await ws.resetLanes();
       }
+      this.assertOwner();
       await this.call('work.abandon', { folder, request, steps });
     });
   }
 
   // Begin working on a request (the caller already has the user's approval and called work.start). Returns at once; the loop runs on.
   begin(folder, request) {
+    this.assertOwner();
     if (this.actives.has(request)) throw new Error('这条需求正在做');
     const recovery = this.recover(request, folder);
     const active = { request, folder, controller: new AbortController(), approvals: new AbortController(), stopping: false, steps: new Map() };
     this.actives.set(request, active);
-    active.done = recovery.then(() => this.loop(active)).catch(async error => {
+    active.done = recovery.then(() => {
+      this.assertOwner();
+      return this.loop(active);
+    }).catch(async error => {
+      if (error instanceof OwnershipError) {
+        this.onEvent('error', { request, message: error.message });
+        throw error;   // a rejected entrant must not close the owner's grant
+      }
       await this.call('work.stop', { folder, request, reason: 'stopped' }).catch(() => {});   // nothing can go on; the approval ends
       this.onEvent('error', { request, message: error.message || String(error) });
     }).finally(() => {
@@ -95,6 +114,8 @@ class Worker {
       this.onEvent('changed', { request, running: false });
     });
     this.onEvent('changed', { request, running: true });
+    // The desktop normally starts a request in the background. wait() still receives its error.
+    active.done.catch(() => {});
     return active.done;
   }
 
@@ -150,6 +171,7 @@ class Worker {
   // A step is committed by work.next before its reply reaches the desktop. Count that
   // reservation until its provider is known and the real step has been registered.
   async nextStep(active) {
+    this.assertOwner();
     const { folder, request } = active;
     const peers = [...this.actives.values()];
     const project = peers.filter(a => a.folder === folder);
@@ -189,17 +211,20 @@ class Worker {
     const ws = this.workspace(request);
     await ws.create(folder);
     const running = new Map();   // step -> its promise
+    let stepError;
     for (;;) {
+      if (stepError) throw stepError;
       if (active.controller.signal.aborted && !running.size) return;
       const step = await this.nextStep(active);
       if (!step) continue;
+      this.assertOwner();
       this.onEvent('changed', { request, running: true, stopping: active.stopping });
       if (step.action === 'merge') {
         await this.merge(ws, active, step);
         continue;
       }
       if (step.action === 'write' || step.action === 'review') {
-        const promise = this.perform(ws, active, step).finally(() => {
+        const promise = this.perform(ws, active, step).catch(error => { stepError = error; }).finally(() => {
           running.delete(step.step);
           active.steps.delete(step.step);
           this.wake();
@@ -243,6 +268,7 @@ class Worker {
     let snapshot = null, executed = false;
     const manager = this.floorManager?.();
     const report = async (outcome, extra = {}) => {
+      this.assertOwner();
       const mail = manager && extra.output ? splitReport(extra.output) : null;
       if (mail && manager.buildReport) mail.clean = manager.buildReport(folder, request, step, mail.clean);
       const done = await this.call('work.finish', { folder, request, step: step.step, outcome, executed, ...extra, ...(mail ? { output: mail.clean } : {}) });
@@ -330,7 +356,10 @@ class Worker {
         const files = (await ws.changesBetween(before, commit)).files.map(f => f.path);   // the ledger checks they stay in the module's folder
         let gateExtra = {};
         if (typeof this.preflight === 'function') {
-          const gate = await this.preflight({ request, module: step.module, cwd: options.cwd, files, commit, folder }).catch(() => null);
+          const gate = await this.preflight({ request, module: step.module, cwd: options.cwd, files, commit, folder }).catch(error => {
+            if (error instanceof OwnershipError) throw error;
+            return null;
+          });
           const fpKey = request + ':' + step.module;
           if (gate) {
             if (!gate.ok && Array.isArray(gate.problems) && gate.problems.length) {
@@ -360,11 +389,13 @@ class Worker {
         }
       }
     } catch (error) {
+      this.assertOwner();
+      if (error instanceof OwnershipError) throw error;
       if (step.action === 'write') await ws.laneReset(step.module).catch(() => {});
       if (error?.aborted) await report('stopped').catch(() => {});
       else await report('failed', { message: error instanceof Error ? error.message : String(error) }).catch(() => {});
     } finally {
-      if (snapshot) Workspace.discard(snapshot);
+      if (snapshot && !this.owner.uncertain) Workspace.discard(snapshot);
       if (active.boards) active.boards.delete(step.step);
       this.refreshBoards(request).catch(() => {});   // the others' boards and inboxes now show this step
     }
@@ -373,6 +404,7 @@ class Worker {
   // Rewrite the notice board and inbox of every writing step of `request` that is running (after a step finished, a module was
   // merged, or the user sent a message), so the AIs see it while they work.
   async refreshBoards(request) {
+    this.assertOwner();
     const active = this.actives.get(request);
     if (!active || !active.boards || !active.boards.size) return;
     const lives = await this.call('work.live', { folder: active.folder, request });

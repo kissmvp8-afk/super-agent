@@ -33,10 +33,11 @@ function probe(file, args) {
 }
 
 class Backend {
-  constructor({ python, repository, dataDir, env = process.env }) {
+  constructor({ python, repository, dataDir, desktopSession = null, env = process.env }) {
     this.python = python;
     this.repository = repository;
     this.dataDir = dataDir;
+    this.desktopSession = desktopSession;
     this.env = env;
     this.child = null;
     this.pending = new Map();
@@ -46,7 +47,8 @@ class Backend {
 
   start() {
     if (this.child) return;
-    const child = spawn(this.python.file, [...this.python.args, '-m', 'super_agent.local_backend', '--data-dir', this.dataDir], {
+    const child = spawn(this.python.file, [...this.python.args, '-m', 'super_agent.local_backend', '--data-dir', this.dataDir,
+      ...(this.desktopSession ? ['--desktop-session', this.desktopSession] : [])], {
       cwd: this.repository, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
       env: { ...this.env, PYTHONPATH: this.repository, PYTHONDONTWRITEBYTECODE: '1', PYTHONIOENCODING: 'utf-8' },
     });
