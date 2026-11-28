@@ -3862,6 +3862,38 @@
 
   // A project on GitHub: the finished work goes up as a pull request by itself; 「合并」 is the one step that is the user's.
   // Fills status and returns true when it has something to say (else the usual words are shown).
+  const prFeedbackViews = new Map();
+  function reviewFeedback(w) {
+    const host = el('div'), request = current.id, key = request + ':' + w.github.pr.head;
+    let entry = prFeedbackViews.get(key);
+    if (!entry || entry.until < Date.now()) {
+      entry = { until:Date.now()+60000, result:api.githubFeedback(request) };
+      prFeedbackViews.set(key,entry);
+    }
+    entry.result.then(view => {
+      if (!view) return;
+      if (view.wait) host.append(el('div','note',view.wait));
+      for (const item of view.items) {
+        const row=el('div','actions'), pick=document.createElement('select');
+        row.append(el('span','note',(item.kind === 'check' ? '检查未通过 · ' : '审查意见 · ')+item.text+
+          (item.path ? '（'+item.path+(item.line ? ' 第 '+item.line+' 行' : '')+'）' : '')));
+        if (item.module === null) {
+          pick.setAttribute('aria-label','交给哪个模块'); pick.add(new Option('选负责的模块',''));
+          w.modules.forEach(m=>pick.add(new Option(m.name,m.index))); row.append(pick);
+        }
+        const module=w.modules.find(m=>m.index===item.module);
+        const send=button(module ? '交回「'+module.name+'」修改' : '交回修改','secondary small',()=>act(async()=>{
+          send.disabled=true;
+          try { await api.githubReturnFeedback(request,item.key,module ? module.index : Number(pick.value)); }
+          finally { prFeedbackViews.delete(key); }
+        }));
+        if (!module) { send.disabled=!pick.value; pick.onchange=()=>{send.disabled=!pick.value;}; }
+        row.append(send); host.append(row);
+      }
+    }).catch(()=>host.append(el('div','note','暂时读不到 GitHub 的检查和意见')));
+    return host;
+  }
+
   function githubStatus(w, status) {
     const pr = w.github.pr;
     const repo = w.github.link.owner + '/' + w.github.link.repo;
@@ -3872,6 +3904,7 @@
       status.push(el('div', 'goal', '✓ 全部做好了，已在 GitHub 上开好合并请求 #' + pr.number + '（' + files + ' 个文件）。'),
         el('div', 'note', '看一眼改动，没问题就点「合并」；合并后电脑上的项目文件夹也会跟着更新。'),
         link('在 GitHub 上看改动', () => api.githubOpen(current.id).catch(() => {})));
+      status.push(reviewFeedback(w));
       const pBar = previewBar(current.id, null, null, w.previewOpener);
       if (pBar) status.push(pBar);
     } else if (pr && pr.state === 'merged' && w.applied) {

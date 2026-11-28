@@ -79,6 +79,8 @@ SCHEMA = '''
   CREATE TABLE IF NOT EXISTS work_plans (
     request_id TEXT PRIMARY KEY, outline_version INTEGER NOT NULL, outline_digest TEXT NOT NULL, outline TEXT NOT NULL,
     created_at REAL NOT NULL, finished_at REAL, applied_at REAL, applied_files TEXT);
+  CREATE TABLE IF NOT EXISTS work_pr_feedback (
+    request_id TEXT NOT NULL, feedback_key TEXT NOT NULL, PRIMARY KEY (request_id, feedback_key));
   CREATE TABLE IF NOT EXISTS work_grants (
     request_id TEXT NOT NULL, grant_no INTEGER NOT NULL, outline_digest TEXT NOT NULL, granted_at REAL NOT NULL,
     expires_at REAL NOT NULL, ended_at REAL, end_reason TEXT CHECK(end_reason IN ('stopped', 'expired', 'closed', 'finished')),
@@ -1805,7 +1807,7 @@ class WorkLedger:
                             (now, json.dumps(together[:20000], ensure_ascii=False), json.dumps(tweaks, ensure_ascii=False), request_id))
         return self.state(request_id, now=now)
 
-    def tweak(self, request_id, idx, text, *, now=None):
+    def tweak(self, request_id, idx, text, *, feedback_key=None, now=None):
         """说一句话就能改: the work is in the project folder and the user says what to change ("按钮再大一点"); the app found which module
         it is about (the user may pick another). That module goes back to the AI that wrote it last, with the sentence; the rest stays
         done. The request is finished again when the module is, and is put into the project folder again (a new start approval)."""
@@ -1814,9 +1816,15 @@ class WorkLedger:
                 or any(ord(c) < 32 and c not in '\n\t' for c in text):
             raise WorkError('请用一句话说说要改哪里（最多 %d 字）' % MAX_TWEAK)
         text = text.strip()
+        if feedback_key is not None and (not isinstance(feedback_key, str) or not re.fullmatch(r'[0-9a-f]{64}', feedback_key)):
+            raise WorkError('GitHub 反馈编号无效')
         with self.db:
             self.db.execute('BEGIN IMMEDIATE')
             plan, _ = self._plan(request_id)
+            if feedback_key:
+                inserted = self.db.execute('INSERT OR IGNORE INTO work_pr_feedback VALUES (?,?)', (request_id, feedback_key))
+                if not inserted.rowcount:
+                    raise WorkError('这条意见已经交回修改')
             if plan['applied_at'] is None:
                 raise WorkError('做好的东西放进项目文件夹以后，才能这样一句话改')
             module = self.db.execute('SELECT * FROM work_modules WHERE request_id=? AND idx=?', (request_id, idx)).fetchone()
@@ -1957,6 +1965,7 @@ class WorkLedger:
             })
         return {
             'outline_version': plan['outline_version'], 'goal': outline['goal'], 'modules': modules,
+            'pr_feedback': [r[0] for r in self.db.execute('SELECT feedback_key FROM work_pr_feedback WHERE request_id=?', (request_id,))],
             'defer_person': bool(plan['defer_person']),
             'grant': {'active': grant is not None, 'expires_at': grant['expires_at'] if grant else None, 'scope': grant['scope'] if grant else None,
                       'ended': None if last is None or grant is not None else (last['end_reason'] or 'expired')},

@@ -28,6 +28,14 @@ for (let i = 2; i < args.length; i++) {
 if (!state.loggedIn) fail({ message: 'Requires authentication', status: 401 });
 const login = 'mvp';
 const repoDir = name => path.join(dir, 'repos', name + '.git');
+if (route === 'graphql') {
+  const pr = state.prs.find(p => p.repo === fields.repo && p.number === Number(fields.number));
+  if (!pr) fail({message:'missing PR'});
+  const sha = git(repoDir(pr.repo),['rev-parse','refs/heads/'+pr.head]);
+  out({data:{repository:{pullRequest:{state:'OPEN',headRefOid:sha,reviewThreads:{nodes:[{id:'fixture',path:'index.html',line:1,
+    isResolved:git(repoDir(pr.repo),['show',sha+':index.html']).includes('已核对'),isOutdated:false,comments:{nodes:[{body:'复核首页标题'}]}}],pageInfo:{hasNextPage:false}}}}}});
+}
+if (route.includes('/check-runs?')) out({check_runs:[]});
 if (route === 'user') out({ login, id: 42 });
 if (route === 'user/repos' && method === 'POST') {
   if (fs.existsSync(repoDir(fields.name))) fail({ message: 'Repository creation failed.', errors: [{ message: 'name already exists on this account' }] });

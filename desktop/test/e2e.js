@@ -1159,7 +1159,7 @@ read answer
       'askAssistant', 'autoStartOutline', 'cancelPlanner', 'cancelUpdate', 'checkMachine', 'checkQuota', 'chooseProject', 'chooseProviders',
       'clearUpdates', 'closeTerminal', 'continueWork', 'decide', 'decideAll', 'detectProviders', 'dismissFloorRelay', 'dismissHabit', 'editOutline',
       'exportRole', 'fastStart', 'floorDocument', 'floorRoom', 'forgetGotcha', 'forgetPreference', 'foundProject', 'githubDeliver', 'githubMerge',
-      'githubOpen', 'githubProject', 'githubPublish', 'githubRepos', 'githubTake', 'githubView', 'importTeam', 'input', 'keepRule',
+      'githubFeedback', 'githubReturnFeedback', 'githubOpen', 'githubProject', 'githubPublish', 'githubRepos', 'githubTake', 'githubView', 'importTeam', 'input', 'keepRule',
       'launchFinished', 'launchSuggestions', 'liftThrottle', 'listAttachments', 'listFinished', 'listFloors', 'listMachines',
       'listProjects', 'listRequests', 'listUpdates', 'liveQuota', 'moveToFloor', 'onArenaChanged', 'onBudgetChanged', 'onBudgetWarning', 'onCoordinatorChanged',
       'onFloorsChanged', 'onLaunchChanged', 'onNotifyOpen', 'onPatrolChanged', 'onPermitsChanged', 'onPhoneChanged', 'onPhoneRemote', 'onPlannerProgress',

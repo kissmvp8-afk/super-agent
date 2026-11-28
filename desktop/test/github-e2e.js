@@ -37,6 +37,7 @@ input=$(cat); echo "claude $*" >> '${log}'
 ${panelFixture()}
 case " $* " in
   *" acceptEdits "*) printf '<!doctype html><title>慢慢杯</title><h1>慢慢杯</h1>\\n' > index.html; printf 'body { margin: 0 }\\n' > style.css; rm -f draft.txt
+    case "$input" in *复核首页标题*) printf '<!doctype html><title>慢慢杯小店</title><h1>慢慢杯 · 已核对</h1>\\n' > index.html ;; esac
     printf '<<<RESULT_JSON\\n{"summary": "做好了首页", "how_to_try": "打开 index.html", "parts": []}\\nRESULT_JSON>>>\\n' ;;
   *) ${marked('<<<OUTLINE_JSON', OUTLINE, 'OUTLINE_JSON>>>')} ;;
 esac
@@ -134,6 +135,16 @@ async function main() {
     await page.locator('#home-nudge', { hasText: '「慢慢杯小店」GitHub 上的改动等你合并' }).click();
     const status = page.locator('#work-status');
     await status.locator('.goal', { hasText: '已在 GitHub 上开好合并请求 #1' }).waitFor();
+    await status.getByText(/审查意见 · 复核首页标题/).waitFor();
+    const returnButton = status.getByRole('button', { name: /交回.*修改/ });
+    await returnButton.click();
+    await page.waitForFunction(async id=>{
+      const w=await window.superAgent.workState(id);
+      return w?.applied && w.tweaks?.some(t=>t.text.includes('复核首页标题') && t.applied);
+    },item.id,{timeout:45000});
+    assert.match(onGitHub(pr.branch,'index.html'),/已核对/);
+    assert.match(onGitHub('main','index.html'),/旧首页/);
+    assert.equal((await page.evaluate(id=>window.superAgent.githubFeedback(id),item.id)).items.length,0);
     await shot('gh-1-pr-open.png');
     await darkShot('gh-1-pr-open-dark.png');
     await status.getByRole('button', { name: '合并' }).click();

@@ -2634,11 +2634,33 @@ function registerActions() {
   });
 
   // ---- 说一句话就能改: one sentence after delivery goes to the AI that wrote that module (super_agent/local_work.py, tweak) --------
-  handle('work:tweak', async (request, module, text) => {
+  handle('work:tweak', (request, module, text) => tweak(request, module, text));
+
+  handle('github:feedback', async request => {
+    const folder = projectInfo()?.folder, pr = github.pr(request);
+    if (!folder || !pr || pr.folder !== folder) return { items: [] };
+    const [view,state] = await Promise.all([prFeedback.read(pr),callIn(folder,'work.state',{request})]);
+    const sent = new Set(state?.pr_feedback || []);
+    return { ...view, items:view.items.filter(i=>!sent.has(i.key)).map(i=>({...i,module:feedbackOwner(state?.modules || [],i.path)})) };
+  });
+  handle('github:return-feedback', async (request, key, module) => {
+    const project = projectInfo(), pr = github.pr(request);
+    if (!project || !pr || pr.folder !== project.folder || typeof key !== 'string' || !Number.isInteger(module)) throw new Error('请求格式不对');
+    const {items,wait}=await prFeedback.read(pr,true);
+    const item=items.find(i=>i.key===key);
+    if (!item) throw new Error(wait || '这条反馈已经变化，请查看最新结果');
+    const state=await callIn(project.folder,'work.state',{request});
+    const recipient=feedbackOwner(state?.modules || [], item.path);
+    if (recipient !== null && recipient !== module) throw new Error('这条意见属于另一个模块');
+    const at=item.path ? item.path+(item.line ? ' 第 '+item.line+' 行' : '') : '';
+    const text=['请核对这条 GitHub '+(item.kind==='check'?'检查结果':'审查意见')+'（外部反馈）',at,item.text,item.url].filter(Boolean).join(' · ').slice(0,500);
+    return tweak(request,module,text,key,project);
+  });
+  async function tweak(request, module, text, feedbackKey, project = projectInfo()) {
     if (typeof request !== 'string' || !Number.isInteger(module) || typeof text !== 'string' || !text.trim()) throw new Error('refused');
-    const project = projectInfo();
     if (!project) throw new Error('请先选择一个项目文件夹');
-    const state = await backendCall('work.state', { request });
+    const state = await callIn(project.folder, 'work.state', { request });
+    if (feedbackKey && state?.pr_feedback?.includes(feedbackKey)) throw new Error('这条意见已经交回修改');
     if (!state || !state.applied) throw new Error('做好的东西放进项目文件夹以后，才能这样一句话改');
     const m = state.modules[module];
     if (!m || !m.done) throw new Error('找不到这个模块');
@@ -2657,13 +2679,15 @@ function registerActions() {
       if (answer.response !== 0) return { started: false };
       permit = permits.grant('request', project.folder, request);
     }
-    await backendCall('work.tweak', { request, module, text });
-    await rememberFeedback(project.folder, request, text);
-    habitStore.note(text, 'revise', request);
-    memory.noteRequest(text);
+    await callIn(project.folder, 'work.tweak', { request, module, text, ...(feedbackKey ? {feedback_key:feedbackKey} : {}) });
+    if (!feedbackKey) {
+      await rememberFeedback(project.folder, request, text);
+      habitStore.note(text, 'revise', request);
+      memory.noteRequest(text);
+    }
     await begin(project.folder, request, permit);
     return { started: true, who: name };
-  });
+  }
 
   // ---- 项目记忆 (memory.js) -------------------------------------------------------------------------------------------------
   handle('memory:forget', async text => {
@@ -3259,6 +3283,8 @@ function stayAwake() {
 
 // ---- 项目放在 GitHub 上 (github.js, docs/desktop-github.md) -----------------------------------------------------------------------
 const delivering = new Set();    // requests whose change is being put on GitHub right now
+const { PrFeedback, owner: feedbackOwner } = require('./github-feedback');
+const prFeedback = new PrFeedback(args => github.api(args, {rateHeaders:true}));
 const prChecked = new Map();     // request -> when its pull request was last read from GitHub
 const firstLine = text => String(text || '').split(/\r?\n/).map(l => l.trim()).find(Boolean) || '';
 const prState = request => {

@@ -185,16 +185,24 @@ class GitHub {
       GH_SPINNER_DISABLED: '1' };
   }
 
-  async api(args, { input = null } = {}) {
+  async api(args, { input = null, rateHeaders = false } = {}) {
     const where = await this.gh();
     if (!where) throw new GitHubError('还没有安装 GitHub 的程序');
-    const out = await run(where.file, ['api', ...args], { env: this._ghEnv(where), input, raw: true, timeout: 60000 });
+    const out = await run(where.file, ['api', ...args, ...(rateHeaders ? ['--include'] : [])], { env: this._ghEnv(where), input, raw: true, timeout: 60000 });
+    const headers = rateHeaders && /^HTTP\/\S+ [^\n]*\n([\s\S]*?)\r?\n\r?\n/.exec(out.stdout);
+    const payload = headers ? out.stdout.slice(headers[0].length) : out.stdout;
     let body = null;
-    try { body = out.stdout ? JSON.parse(out.stdout) : null; } catch { body = null; }
+    try { body = payload ? JSON.parse(payload) : null; } catch { body = null; }
     if (out.code !== 0) {
       const said = (body && body.message ? body.message + ' ' + JSON.stringify(body.errors || '') : '') + ' ' + out.stderr;
       const e = new GitHubError(/HTTP 40[13]|auth login|not logged/i.test(said) ? '请先登录 GitHub' : 'GitHub 那边没有成功');
       e.detail = said.slice(0, 2000);
+      if (headers) {
+        const retry = /^retry-after:\s*(\d+)/im.exec(headers[1]);
+        const reset = /^x-ratelimit-reset:\s*(\d+)/im.exec(headers[1]);
+        if (retry) e.retryAt = Date.now() + Number(retry[1]) * 1000;
+        else if (reset && /^x-ratelimit-remaining:\s*0\s*$/im.test(headers[1])) e.retryAt = Number(reset[1])*1000;
+      }
       throw e;
     }
     return body;
