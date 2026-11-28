@@ -3,6 +3,27 @@
 The owner's wish (2026-11-26): like Codex, Claude Code and Antigravity, a project can live in a GitHub repository, and the whole loop
 runs by itself. The person only says yes twice: once to make the repository, and once per change to merge it.
 
+## C1 试点状态（执行边界）
+
+* **下文是目标流程，不是 C1 试点当前可用的 GitHub 发布功能。** 试点中所有 GitHub 写入和 publication 均不可用，
+  包括 share 路径、自动开 PR、「合并」的 squash-merge、分支删除，以及本地仓库变更这样的发布中间步骤。
+* Outline approval、点击按钮和 native dialog 确认本身都不是 execution grant，不会单独赋予执行权限。
+  可信边界交换必须是：backend 发出绑定 action 的 single-use challenge → native dialog → 通过 private session 签发 grant。
+* 电脑 dialog 和手机 confirm card 是这次交换的 UI 表面，不是交换的替代品；手机不能直接签发 execution grant。
+  点击或 native confirmation 只参与可信边界交换，不能凭自身授权。
+* `github.js` 的 public mutation entries `createRepo/publish/deliver/merge/sync` 和低层 `api`/`git` 写入路径
+  都受无条件 mutation clamp 限制；share 或低层替代路径不能绕过它，native confirmation 或 execution grant 也不是例外。
+* 执行结果不确定时不自动重试：durable intent 之后发生 crash 或 disconnect，无法确定的结果保持 `uncertain`。
+  不自动重新启动，也不在同一 authority 上创建第二个进程；新尝试必须重新经过完整的 action/confirmation/authority 生命周期。
+* Rollback 关闭 execution policy 和 code gate，但保留 mutation clamps 及 ledger/evidence reads，
+  保留已有记录和未决结果；绝不恢复不受执行边界约束的旧执行路径。
+
+## OPEN QUESTIONS
+
+* OPEN：未来何时重新开放 publication？需要 C2/C3 明确的开放范围、gate 条件和授权决定；本次文档修改不开放任何写入。
+* OPEN：用户看到的准确拒绝文案是什么？需要 `github.js` clamp 实现中的实际拒绝返回及 UI 展示约定；此处不指定错误码或文案。
+* 本节不声明任何 G-gate 已通过，也不声明端到端 JS/Python interoperability 已可用。
+
 ## The flow
 
 1. **Making a project.** The first page's seed card asks one question: 「在 GitHub 上建个私有仓库放代码」. It starts ticked once the person
@@ -19,7 +40,7 @@ runs by itself. The person only says yes twice: once to make the repository, and
 4. **合并.** The request's page (and the phone) says 「已在 GitHub 上开好合并请求 #n」 with 「在 GitHub 上看改动」, the sandbox trial and
    「合并」. 「合并」 is always confirmed (the computer's dialog lists the files; the phone has its own confirm card, like the start
    approval). It squash-merges on GitHub, deletes the branch, and brings the project folder up to date. A pull request merged on GitHub's
-   own page is noticed (read again at most every 30 s while a request is open) and finished the same way.
+   own page is noticed (read again at most every 30 s while a request is open) and finished the same way. **C1 试点：此处的合并、发布及分支删除不可用；这是目标流程。**
 
 Other ways in: the project page's 「放到 GitHub 上」 (an existing project: `git init` when needed, a .gitignore when there is none, one
 version, a private repository); the first page's 「接手 GitHub 上已有的仓库」 (the person's repositories, newest first; the one picked is
@@ -27,6 +48,7 @@ cloned into 文稿/Super Agent 项目 and opened). A folder that is already a cl
 
 ## Red lines
 
+* C1 试点禁止所有 GitHub 写入和发布，包括 share 及低层替代路径；此 clamp 无条件生效，native confirmation 或 execution grant 不能解除它。
 * The app pushes; an AI never does. The AIs work in the app's work copy, which has no `.git` and no remote.
 * Nothing is ever force-pushed; the default branch changes only by the person's 「合并」.
 * Before anything is pushed, files that look like keys or passwords (`.env*`, `*.pem`, `id_rsa*`, a private key or an access token

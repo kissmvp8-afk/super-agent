@@ -192,6 +192,7 @@ function githubView(g) {
 
 function workView(state, shots = {}) {
   if (!state) return null;
+  // C1: state.grant is display-only historical work-grant state (whether a work permit is active / when it expires). It is never execution authority and must never be read as permission to execute; the only execution authorization is a broker-issued, action-bound grant confirmed in the trusted local native dialog.
   return {
     goal: String(state.goal || ''), finished: Boolean(state.finished), applied: Boolean(state.applied),
     active: Boolean(state.grant && state.grant.active), expiresAt: state.grant ? state.grant.expires_at : null,
@@ -731,6 +732,13 @@ class PhoneLink {
 
   async _act(name, b, phone = null) {
     const a = this.actions;
+    // C1: A supplied grant/action/authority id or approval assertion is never authority (§1.4 phone row); phone.js accepts none.
+    if (Object.hasOwn(b, 'action_id') || Object.hasOwn(b, 'grant_id')
+      || Object.hasOwn(b, 'grantId') || Object.hasOwn(b, 'authority')
+      || Object.hasOwn(b, 'authorization_id') || Object.hasOwn(b, 'challenge_id')
+      || Object.hasOwn(b, 'approved')) {
+      throw new PhoneLinkError(403, '手机不能签发执行授权，请在电脑上确认');
+    }
     const request = () => {
       if (typeof b.request !== 'string' || !b.request || b.request.length > 200) throw new PhoneLinkError(400, '请求格式不对');
       return b.request;
@@ -758,7 +766,7 @@ class PhoneLink {
       const folder = await folderOf();
       if (!folder) return action(...args);
       // Ledger operations check ownership in Python. These three live outside that ledger.
-      if ([a.shot, a.stopWork, a.mergePr].includes(action) && a.ownsRequest && !(await a.ownsRequest(folder, args[0]))) throw new PhoneLinkError(404, '这个项目里找不到这条需求');
+      if ([a.shot, a.stopWork].includes(action) && a.ownsRequest && !(await a.ownsRequest(folder, args[0]))) throw new PhoneLinkError(404, '这个项目里找不到这条需求');
       return action(...args, folder);
     };
     switch (name) {
@@ -851,6 +859,8 @@ class PhoneLink {
         if (typeof a.ideas !== 'function') throw new PhoneLinkError(404,'不支持的操作');
         const scope = b.project ?? null;
         if (scope !== null && (typeof scope !== 'string' || !await a.folderFor(scope))) throw new PhoneLinkError(404,'找不到这个项目');
+        // C1: Refuse repository creation here too; main.diff neutralized github.publish in main.js foundProject (defense in depth).
+        if (b.action === 'confirm' && b.repo !== undefined && b.repo !== null) throw new PhoneLinkError(403, 'C1 试点：GitHub 建仓库已停用');
         const result = await a.ideas(b.action,scope,b.ref,{repo:b.repo});
         if (b.action === 'confirm') {
           this.notify('requests',result.request);
@@ -868,6 +878,8 @@ class PhoneLink {
       }
       case 'assistant-found': {   // { seed }: the person agreed to make the seed a project
         const repo = b.repo === undefined || b.repo === null ? null : b.repo;
+        // C1: Defense in depth: main.diff also neutralized github.publish in main.js foundProject; local preparation stays allowed.
+        if (repo !== null) throw new PhoneLinkError(403, 'C1 试点：GitHub 建仓库已停用');
         const made = await foundProject(a, b.seed, { repo, fail: (status, words) => new PhoneLinkError(status, words) });
         this.notify('requests', made.request);
         return { project: made.project, name: made.name, request: made.request, github: made.github, githubError: made.githubError };
@@ -920,15 +932,12 @@ class PhoneLink {
         if (view.id) this.notify('requests', view.id);
         return view;
       }
-      case 'research':
-      case 'research-choice': {
+      case 'research-choice':
+        // C1: Answering/paying ('pay' or an option index) continues execution without local native confirmation; the phone may only read the room.
+        throw new PhoneLinkError(403, '继续实验请在电脑上确认');
+      case 'research': {
         const folder = await folderOf(), id = request();
         if (!folder || !a.researchRoom) throw new PhoneLinkError(404, '找不到这个项目的实验');
-        if (name === 'research-choice') {
-          if (!this.allowStart) throw new PhoneLinkError(403, '继续实验请在电脑上确认');
-          if (typeof b.version !== 'string' || !/^[a-f0-9]{64}$/.test(b.version)) throw new PhoneLinkError(400, '请选择这一轮的方案');
-          a.answerResearch(folder, id, b.version, b.option === 'pay' ? 'pay' : index('option'));
-        }
         return a.researchRoom(folder, id);
       }
       case 'research-joint': case 'stop-joint': case 'ticket-decide': case 'machine-power': case 'fetch-model': {
@@ -937,9 +946,19 @@ class PhoneLink {
           (['research-joint','ticket-decide'].includes(name) && typeof b.approve!=='boolean') ||
           (name==='machine-power' && typeof b.on!=='boolean') || (name==='fetch-model' && (!Number.isSafeInteger(b.round)||b.round<0)))throw new PhoneLinkError(400,'请求格式不对');
         if(!this.allowStart && (name==='machine-power' || b.approve===true))throw new PhoneLinkError(403,'需要开工权限');
+        // C1: b.approve===true is a workflow answer in app state, never execution authority; a phone "yes" is at most a local-confirmation request.
+        // These building actions have no trusted local confirmation exchange, so the "yes" is refused and must be given on the computer.
+        if ((name === 'research-joint' || name === 'ticket-decide') && b.approve === true) throw new PhoneLinkError(403, '请在电脑上确认');
+        if (name === 'machine-power' && b.on === true) throw new PhoneLinkError(403, '请在电脑上确认');
+        if (name === 'fetch-model') throw new PhoneLinkError(403, 'C1 试点：模型拉取已停用');
         const folder=await folderOf() || (await a.appState()).project?.folder;
         if(!folder || !a.officeAction)throw new PhoneLinkError(404,'找不到这个项目');
-        return a.officeAction(name,b,folder);
+        const body = name === 'research-joint' ? { floor: b.floor, joint: b.joint, approve: b.approve }
+          : name === 'stop-joint' ? { floor: b.floor, joint: b.joint }
+          : name === 'ticket-decide' ? { floor: b.floor, ticket: b.ticket, approve: b.approve }
+          : name === 'machine-power' ? { machine: b.machine, on: b.on }
+          : { request: b.request, round: b.round };
+        return a.officeAction(name, body, folder);
       }
       case 'research-pivot':
       case 'review-choice': {
@@ -949,6 +968,9 @@ class PhoneLink {
           || (pivot ? typeof b.approve !== 'boolean' : !['planner', 'critic'].includes(b.side)))
           throw new PhoneLinkError(400, '请求格式不对');
         if (pivot && !this.allowStart) throw new PhoneLinkError(403, '继续实验请在电脑上确认');
+        // C1: b.approve is a workflow answer, not execution authority; a phone "yes" must be given on the computer, not forwarded as permission.
+        // C1: OPEN GAP: building.js was not supplied, so whether researchPivot is planning-only or releases execution is unestablished; refuse "yes" until its owner confirms.
+        if (pivot && b.approve === true) throw new PhoneLinkError(403, '请在电脑上确认');
         const action = pivot ? a.researchPivot : a.reviewChoice;
         if (!action) throw new PhoneLinkError(404, '不支持的操作');
         const folder = await folderOf() || (await a.appState()).project?.folder;
@@ -959,16 +981,8 @@ class PhoneLink {
         return { ok: true };
       }
       case 'paper-confirm': {
-        if (!this.allowStart) throw new PhoneLinkError(403, '放行论文继续写作请在电脑上确认');
-        const id = request();
-        const identity = typeof b.identity === 'string' && b.identity.trim() && b.identity.length <= 200 ? b.identity.trim() : '';
-        if (!identity) throw new PhoneLinkError(400, '请求格式不对');
-        if (!a.confirmPaperEvidence) throw new PhoneLinkError(404, '不支持的操作');
-        const folder = await folderOf() || (await a.appState()).project?.folder;
-        if (!folder || (a.ownsRequest && !await a.ownsRequest(folder, id))) throw new PhoneLinkError(404, '这个项目里找不到这份论文');
-        await a.confirmPaperEvidence(folder, id, identity);
-        this.notify('district');
-        return { ok: true };
+        // C1: Releasing paper writing is a direct execution release with no native-confirmation step here; refuse it on the phone and require the computer.
+        throw new PhoneLinkError(403, '放行论文继续写作请在电脑上确认');
       }
       case 'expert-draft': {
         if (typeof b.draft !== 'string' || !b.draft.trim() || b.draft.length > 120 || typeof b.keep !== 'boolean') {
@@ -1012,6 +1026,7 @@ class PhoneLink {
           scopes: w.covered ? [] : SCOPES, requestWords: String(w.requestWords || '').slice(0, 2000) };
       }
       case 'approve':   // confirming the outline starts the work: the phone's own confirm sheet stands in for the native dialog
+        // C1: a phone outline/work approval is workflow approval only. Execution still requires the trusted local native confirmation (main.js approveWith -> broker.confirm; worker.js per-step broker.confirm/admit/claim). A phone answer can never issue a grant.
         if (!this.allowStart) throw new PhoneLinkError(403, '开工请在电脑上确认');
         return pick(await scoped(a.approveOutline, request(), { version: index('version'), scope: scope() }), ['approved']);
       case 'start':
@@ -1037,14 +1052,8 @@ class PhoneLink {
         if (!b.passed && !(reason && reason.trim())) throw new PhoneLinkError(400, '请说一句哪里不对');
         return workView(await scoped(a.decide, request(), index('module'), index('criterion'), b.passed, reason));
       }
-      case 'merge': {   // 「合并」 on the phone: its own confirm card asked first (like the start approval)
-        if (!this.allowStart) throw new PhoneLinkError(403, '合并请在电脑上确认');
-        if (typeof a.mergePr !== 'function') throw new PhoneLinkError(404, '不支持的操作');
-        const id = request();
-        const out = await scoped(a.mergePr, id);
-        this.notify('work', id);
-        return { merged: Boolean(out && out.merged), synced: Boolean(out && out.synced), words: out && out.words ? String(out.words).slice(0, 300) : null };
-      }
+      case 'merge':   // C1: GitHub 合并已停用（试点钳制）。手机自己的确认卡不能替代确认：main.js 的 mergePr 原先传 async () => true，而 main.js 的 mergeWith 现已是 throw-only；这里先拒，纵深防线。
+        throw new PhoneLinkError(403, 'C1 试点：GitHub 合并已停用');
       case 'retry':
         return workView(await scoped(a.retry, request(), index('module'), typeof b.note === 'string' ? b.note.slice(0, 1000) : ''));
       default:

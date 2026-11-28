@@ -16,9 +16,7 @@
 const path = require('node:path');
 const { splitReport } = require('./floor-mail');
 const { SingleFlight } = require('./single-flight');
-const { PlannerError } = require('./planner');
 const { Workspace } = require('./workspace');
-const { verifyReview } = require('./professional-report');
 const { scanExports } = require('./exports');
 
 const STOPPING_ACTIONS = new Set(['finished', 'stopped', 'wait_person', 'blocked']);
@@ -33,9 +31,10 @@ class Worker {
   constructor({ call, run, workRoot, secretOf, reuse = async () => [], onEvent = () => {}, askAgain = async () => false,
     held = () => [], helpers = () => [], helperOrders = null, preflight = null, stageRefs = null, syncIncludes = null,
     placeReviewPreview = null, gotchasFor = null, briefFor = null, layeredContextFor = null,
+    broker = null, executionBroker = null, captureRoot = null, importEvidence = null,
     maxParallelFor = null, floorManager = null, onModuleVerified = null, workspaceOptions = {}, retryDelayMs = 1500 }) {
     Object.assign(this, {
-      call, run, workRoot, secretOf, reuse, onEvent, askAgain, held, helpers, helperOrders,
+      call, run, workRoot, broker, executionBroker, captureRoot, importEvidence, secretOf, reuse, onEvent, askAgain, held, helpers, helperOrders,
       preflight, stageRefs, syncIncludes, placeReviewPreview,
       gotchasFor, briefFor, layeredContextFor, maxParallelFor, floorManager, onModuleVerified, workspaceOptions, retryDelayMs,
     });
@@ -258,9 +257,12 @@ class Worker {
         mode: step.action, model: step.model, secret: this.secretOf(step.provider), signal: active.controller.signal, approvalSignal: active.approvals.signal,
         onExecuted: () => { executed=true; },
         onStart: () => { active.steps.get(step.step).lastActivity = Date.now(); },
-        onProgress: text => {
+        onProgress: meta => {
           active.steps.get(step.step).lastActivity = Date.now();
-          this.onEvent('progress', { request, module: step.module, kind: step.action, text: String(text).slice(-4000) });
+          const progress = meta && typeof meta === 'object'
+            ? { phase: meta.phase, captured_bytes: meta.captured_bytes, truncated: meta.truncated }
+            : {};
+          this.onEvent('progress', { request, module: step.module, kind: step.action, ...progress });
         },
       };
       let prompt = step.prompt + (manager ? manager.context(folder, request, step.name, step.professional === true) : '');
@@ -307,24 +309,35 @@ class Worker {
           if (diff.trim()) prompt += '\n\n上一版到这一版的改动（git diff）：\n```diff\n' + diff + '\n```';
         }
       }
-      const runWithTransientRetry = async () => {
-        try {
-          return await this.run(step.provider, prompt, options);
-        } catch (error) {
-          const msg = error instanceof Error ? error.message : String(error);
-          if ((error instanceof PlannerError && error.aborted) || active.controller.signal.aborted || !TRANSIENT_ERROR.test(msg)) throw error;
-          if (step.action === 'write') {
-            await ws.laneReset(step.module).catch(() => {});
-            ws.placeReuse(step.reuse && step.reuse.length ? await this.reuse(step.reuse) : [], options.cwd);
-            if (typeof this.syncIncludes === 'function') this.syncIncludes(ws, folder, options.cwd);
-            if (typeof this.stageRefs === 'function') this.stageRefs(request, options.cwd);   // the reset removed the reference images
-          }
-          if (this.retryDelayMs > 0) await new Promise(resolve => setTimeout(resolve, this.retryDelayMs));
-          if (active.controller.signal.aborted) throw error;
-          return this.run(step.provider, prompt, options);
-        }
-      };
-      const result = await runWithTransientRetry();
+      const broker = typeof this.executionBroker === 'function'
+        ? this.executionBroker()
+        : this.executionBroker !== null && typeof this.executionBroker === 'object'
+          ? this.executionBroker
+          : this.broker;
+      if (!broker || typeof broker.confirm !== 'function' || typeof broker.admit !== 'function' || typeof broker.claim !== 'function')
+        throw new Error('缺少执行代理，无法执行');
+      const actionId = step.action_id;
+      // OPEN: work.next 的 step 字典须由后端补上已注册动作的 action_id（register_action 的返回值），否则每个 pilot 步骤都按失败关闭。
+      if (typeof actionId !== 'string' || !actionId) throw new Error('步骤没有绑定已注册的执行动作，无法执行');
+      const confirmed = await broker.confirm(actionId);
+      if (!confirmed || confirmed.issued !== true) throw new Error('执行未获确认');
+      const admitted = await broker.admit(actionId);
+      if (!admitted || admitted.admitted !== true) throw new Error('执行未获准入');
+      const authority = await broker.claim(actionId);
+      // 已核实：budget.js 第 160 行以同一 options 调用 run(id, prompt, options)，main.js runAI 展开透传 options。
+      options.broker = broker;
+      options.authority = authority;
+      options.captureRoot = this.captureRoot;
+      options.importEvidence = this.importEvidence;
+      const result = await this.run(step.provider, prompt, options);
+      const evidence = Object.freeze({
+        outcome: result.outcome,
+        exit_code: result.exit_code,
+        captured_bytes: result.captured_bytes,
+        truncated: result.truncated,
+        raw_artifact_digest: result.raw_artifact_digest,
+        sanitized_artifact_digest: result.sanitized_artifact_digest,
+      });
       if (step.action === 'write') {
         const commit = await ws.laneCommit(step.module, '模块 ' + (step.module + 1) + '：' + step.name + '（第 ' + step.round + ' 轮）');
         const files = (await ws.changesBetween(before, commit)).files.map(f => f.path);   // the ledger checks they stay in the module's folder
@@ -351,10 +364,10 @@ class Worker {
         }
         // what the module's code really offers, read by the app (not the AI's own account): for the board and the next prompts
         const exports = step.live ? scanExports(options.cwd, { folder: step.folder, files }) : null;
-        await report('ok', { output: result.tail, commit, files, ...gateExtra, ...(exports ? { exports } : {}) });
+        await report('ok', { commit, files, ...gateExtra, ...(exports ? { exports } : {}), evidence });
       } else {
-        const output = step.professional && !step.role ? await verifyReview(result.tail, ws, step.commit) : result.tail;
-        const finished = await report('ok', { output });
+        // OPEN: review 的 verifyReview 过去读原始输出文本；C1 下原始文本不可用，须改由后端按 sanitized_artifact_digest 取净化件复核（后端 owner 的工作），此处不调 verifyReview。
+        const finished = await report('ok', { evidence });
         if (finished && finished.outcome === 'ok' && typeof this.onModuleVerified === 'function') {
           Promise.resolve(this.onModuleVerified({ request, folder, module: step.module })).catch(() => {});
         }

@@ -186,6 +186,16 @@ class GitHub {
   }
 
   async api(args, { input = null } = {}) {
+    if (!Array.isArray(args)) throw new GitHubError('试用期间不能写入 GitHub');
+    for (let n = 0; n < args.length; n++) {
+      if (typeof args[n] === 'string' && /^(POST|PUT|PATCH|DELETE)$/i.test(args[n])) {
+        throw new GitHubError('试用期间不能写入 GitHub');
+      }
+      if ((args[n] === '-X' || args[n] === '--method') &&
+          (typeof args[n + 1] !== 'string' || !/^(GET|HEAD)$/i.test(args[n + 1]))) {
+        throw new GitHubError('试用期间不能写入 GitHub');
+      }
+    }
     const where = await this.gh();
     if (!where) throw new GitHubError('还没有安装 GitHub 的程序');
     const out = await run(where.file, ['api', ...args], { env: this._ghEnv(where), input, raw: true, timeout: 60000 });
@@ -224,6 +234,15 @@ class GitHub {
 
   // ---- git in a project folder -----------------------------------------------------------------------------------------------
   async git(folder, args, { input = null, env = {}, raw = false, timeout = 10 * 60 * 1000 } = {}) {
+    // C1: clone() deliberately stays disabled: clone/sparse-checkout/read-tree have no read-path execution-control route yet.
+    // Read-only still needs OS execution control; no new spawn path here; main-process wiring owns subprocess control.
+    if (!Array.isArray(args) || typeof args[0] !== 'string' ||
+        !(args[0] === 'remote' ? args[1] === 'get-url' : [
+          'symbolic-ref', 'rev-parse', 'rev-list', 'cat-file', 'ls-files', 'ls-tree',
+          'ls-remote', 'show', 'check-ignore', 'diff',
+        ].includes(args[0]))) {
+      throw new GitHubError('试用期间不能写入 GitHub');
+    }
     const where = await this.gh();
     const me = this.who && this.who.value;
     const hooks = path.join(this.toolsDir, 'no-hooks');
@@ -281,6 +300,7 @@ class GitHub {
 
   // A new repository of the user (private unless asked otherwise). A name already taken gets -2, -3 … Returns its details.
   async createRepo(name, { description = '', isPrivate = true } = {}) {
+    throw new GitHubError('试用期间不能写入 GitHub');
     await this._needAccount();
     const base = repoName(name);
     for (let n = 1; n <= 8; n++) {
@@ -299,6 +319,7 @@ class GitHub {
   // Put a project folder on GitHub: a git repository there (made when there is none), a .gitignore when there is none, files that
   // look like keys left out (added to .gitignore), one first version, a new repository, pushed. Returns { link, left }.
   async publish(folder, { name, description = '', isPrivate = true, readme = null } = {}) {
+    throw new GitHubError('试用期间不能写入 GitHub');
     if (this.link(folder)) return { link: this.link(folder), left: [] };
     const existing = await this.detect(folder);
     if (existing) return { link: existing, left: [] };
@@ -399,6 +420,7 @@ class GitHub {
   // Bring the project folder up to date with GitHub's default branch, only when that is a plain fast-forward (the user's own
   // changes are never touched). { updated, words } ; words says why not, in plain Chinese.
   async sync(folder) {
+    throw new GitHubError('试用期间不能写入 GitHub');
     const link = this.link(folder);
     if (!link) return { updated: false, words: null };
     const fetched = await this.git(folder, ['fetch', '-q', 'origin', 'refs/heads/' + link.branch], { raw: true, timeout: 120000 });
@@ -433,6 +455,7 @@ class GitHub {
   // changes: [{ status: 'A'|'M'|'D', path, mode, data (Buffer, not for D) }], every path from the work copy (already checked there).
   // base: the project's version the work copy was made from. Returns the pull request record.
   async deliver(folder, request, { changes, base = null, title, body }) {
+    throw new GitHubError('试用期间不能写入 GitHub');
     const link = this.link(folder);
     if (!link) throw new GitHubError('这个项目还没有放到 GitHub 上');
     await this._needAccount();
@@ -538,6 +561,7 @@ class GitHub {
 
   // The user's 「合并」: merged on GitHub as one version (squash), its branch removed, the project folder brought up to date.
   async merge(request) {
+    throw new GitHubError('试用期间不能写入 GitHub');
     const pr = await this.refresh(request);
     if (!pr || !pr.number) throw new GitHubError('找不到这个合并请求');
     if (pr.state === 'closed') throw new GitHubError('这个合并请求在 GitHub 上被关掉了');

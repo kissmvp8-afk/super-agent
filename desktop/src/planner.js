@@ -20,6 +20,8 @@ const path = require('node:path');
 const providers = require('./providers');
 const { resolveProgram } = require('./shell-env');
 const { CLAUDE_EFFORT } = require('./model-info');
+const { captureExecution } = require('./execution-capture');
+const { scrubText } = require('./redaction');
 
 class PlannerError extends Error {}
 
@@ -189,10 +191,19 @@ function failureWords(name, said) {
   return name + ' 没有正常完成（可能需要重新登录，或额度用完了）';
 }
 
-// Run once. Returns {output, tail} (tail: what to hand to the backend). PlannerError with a plain message otherwise; `aborted` is
-// true on it when the run was cancelled (signal), so the caller can tell a stop from a failure.
+// Run once. Returns capture metadata only, after the broker records the receipt.
 async function run(id, prompt, { mode = 'plan', cwd = null, model = null, secret = null, env = process.env, platform = process.platform,
-  timeout = null, onProgress = () => {}, onExecuted = null, signal = null, stageRefs = null } = {}) {
+  timeout = null, onProgress = () => {}, onExecuted = null, signal = null, stageRefs = null,
+  broker = null, authority = null, captureRoot = null, importEvidence = null } = {}) {
+  if (!broker || typeof broker.launch !== 'function' || typeof broker.receipt !== 'function') {
+    throw new PlannerError('缺少执行代理');
+  }
+  if (!authority || typeof authority !== 'object' || Array.isArray(authority) ||
+      Object.getPrototypeOf(authority) === Object.prototype || Object.getPrototypeOf(authority) === null) {
+    throw new PlannerError('缺少有效执行授权');
+  }
+  if (typeof captureRoot !== 'string' || !captureRoot) throw new PlannerError('缺少受保护的输出目录');
+  if (typeof importEvidence !== 'function') throw new PlannerError('缺少证据导入功能');
   id = providers.canonical(id);
   const spec = MODES[mode] && MODES[mode][id];
   if (!spec) throw new PlannerError(mode === 'plan' ? '这一家暂时不能用来做规划，请在“AI 助手”里换一家' : '这一家暂时不能用来写代码或检查');
@@ -210,6 +221,10 @@ async function run(id, prompt, { mode = 'plan', cwd = null, model = null, secret
   const file = path.join(dir, mode === 'plan' ? PROMPT_FILE : TASK_FILE);
   const limit = timeoutFor(mode, timeout);
   let stagingPrompt = false;
+  let child = null;
+  const abort = () => {
+    if (child) killTree(child, platform);
+  };
   try {
     let finalPrompt = prompt;
     if (typeof stageRefs === 'function') {
@@ -225,68 +240,65 @@ async function run(id, prompt, { mode = 'plan', cwd = null, model = null, secret
       fs.writeFileSync(path.join(dir,'agent.yaml'), 'version: 1\nagent:\n  name: cleaner\n  system_prompt_path: ./system.md\n  tools: []\n  subagents: {}\n');
       fs.writeFileSync(path.join(dir,'system.md'), '只整理输入的文字，按要求返回结果。');
     }
-    return await new Promise((resolvePromise, reject) => {
+    checkCancelled();
+    signal?.addEventListener('abort', abort, { once: true });
+    const launched = await broker.launch(authority, ({ action, profile }) => {
+      checkCancelled();
+      if (action.provider !== id || action.kind !== mode ||
+          (typeof model === 'string' && model !== action.model)) {
+        throw new PlannerError('执行授权不匹配');
+      }
+      if (!['text', 'report', 'workspace-change', 'patch'].includes(action.expected_output_class)) {
+        throw new PlannerError('输出类别无效');
+      }
       // Its own process group (Unix), so stopping it also stops whatever it started (a test run, a dev server).
-      const child = spawn(where.file, args, {
+      child = spawn(where.file, args, {
         cwd: dir, env: childEnv, shell: where.shell, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], detached: platform !== 'win32',
       });
-      let output = '';
-      let received = 0;    // what the program printed, before turning Claude's events back into text
-      let errors = '';     // the end of what it said on stderr: why it failed, when it says so
-      const stream = id === 'claude' ? claudeStream() : null;
-      let finished = false;
-      const timer = setTimeout(() => stop('AI 太久没有完成（超过 ' + Math.round(limit / 60000) + ' 分钟），已停止'), limit);
-      const abort = () => stop('已取消', true);
-      signal?.addEventListener('abort', abort, { once: true });
-      function finish() {
-        if (finished) return false;
-        finished = true;
-        clearTimeout(timer);
-        signal?.removeEventListener('abort', abort);
-        return true;
-      }
-      function stop(message, aborted = false) {
-        if (!finish()) return;
-        if (child.pid) killTree(child, platform);
-        reject(stoppedError(message, aborted));
-      }
-      child.stdout.setEncoding('utf8');
-      child.stderr.setEncoding('utf8');
-      child.stdout.on('data', chunk => {
-        if (finished) return;
-        received += chunk.length;
-        if (received > MAX_OUTPUT) { stop('AI 返回的内容太长了'); return; }
-        const text = stream ? stream.push(chunk) : chunk;
-        output += text;
-        if (text) onProgress(text);
-      });
-      child.stderr.on('data', chunk => {
-        if (finished) return;
-        errors = (errors + chunk).slice(-4000);
-        onProgress(chunk);
-      });
-      child.stdin.on('error', () => {});   // a program that does not read its input must not crash the app
       if(onExecuted) child.once('spawn',onExecuted);
-      child.on('error', () => stop('没能启动 ' + providers.provider(id).name + ' 的程序'));
-      child.on('close', code => {
-        if (!finish()) return;
-        let tokens = null;
-        if (stream) {
-          const end = stream.end();
-          output += end.rest;
-          tokens = end.tokens;
-          if (end.result !== null) output = code !== 0 || end.failed ? output + end.result : end.result;
-        } else if (id === 'codex') tokens = codexTokens(output.slice(-4000) + '\n' + errors);
-        if (code !== 0) {
-          reject(new PlannerError(failureWords(providers.provider(id).name, output.slice(-600) + '\n' + errors)));
-          return;
-        }
-        resolvePromise({ output, tail: output.slice(-SEND_TAIL), tokens, promptChars: finalPrompt.length });
-      });
+      child.stdin.on('error', () => {});   // a program that does not read its input must not crash the app
       if (spec.input === 'stdin') child.stdin.end(finalPrompt);
       else child.stdin.end();
+      const capture = captureExecution(child, {
+        root: captureRoot,
+        maxBytes: MAX_OUTPUT,
+        timeoutMs: limit,
+        stop: () => killTree(child, platform),
+        onProgress: meta => onProgress(meta),
+        scrubText: text => {
+          const r = scrubText(text);
+          if (!r || typeof r.text !== 'string') throw new Error('sanitizer failed');
+          return r.text;
+        },
+        secrets: typeof secret === 'string' && secret ? [secret] : [],
+        outputClass: action.expected_output_class,
+        importEvidence,
+      });
+      return { child, capture };
+    });
+    const captured = await launched.capture;
+    await broker.receipt(authority, {
+      outcome: captured.outcome,
+      raw_artifact_digest: captured.raw_artifact_digest,
+      sanitized_artifact_digest: captured.sanitized_artifact_digest,
+      truncated: captured.truncated,
+    });
+    if (captured.exit_code !== null && captured.exit_code !== 0) {
+      throw new PlannerError('没有正常完成');
+    }
+    return Object.freeze({
+      outcome: captured.outcome,
+      exit_code: captured.exit_code,
+      captured_bytes: captured.captured_bytes,
+      truncated: captured.truncated,
+      sanitization: captured.sanitization,
+      raw_artifact_digest: captured.raw_artifact_digest,
+      sanitized_artifact_digest: captured.sanitized_artifact_digest,
+      tokens: null,
+      promptChars: finalPrompt.length,
     });
   } finally {
+    signal?.removeEventListener('abort', abort);
     if (isolated) fs.rmSync(dir, { recursive: true, force: true });
     else if (stagingPrompt) fs.rmSync(file, { force: true });
   }

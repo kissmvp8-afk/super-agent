@@ -83,4 +83,42 @@ function lessonText(value) {
   return scrubText(text)?.text || '';
 }
 
-module.exports = { privateFile, scrubText, blockingKinds, scrub, leftovers, lessonText };
+// Callers MUST pass fully assembled output, never per-chunk text: a token split
+// across chunks can only be suppressed on the assembled text. null means withhold
+// output, never use raw bytes instead. Via a thin trusted main-process adapter,
+// this is the JS-side scrubText for captureExecution(child, { ..., scrubText,
+// secrets, ... }) in desktop/src/execution-capture.js. Capture requires a string
+// and blocks non-string results; the adapter must map null to a thrown error /
+// withheld output, not raw text. Capture also suppresses before and after
+// scrubText; mirroring that ordering here supports standalone use.
+function scrubExecutionOutput(input, secrets = []) {
+  if (!Array.isArray(secrets) || !secrets.every(secret => typeof secret === 'string' && secret.length > 0)) return null;
+  try {
+    let text;
+    if (Buffer.isBuffer(input)) {
+      text = new TextDecoder('utf-8', { fatal: true }).decode(input);
+    } else if (typeof input === 'string') {
+      text = input;
+    } else {
+      return null;
+    }
+    if (!text.isWellFormed() || text.includes('\0') || text.includes('\ufffd')) return null;
+    secrets = [...secrets].sort((a, b) => b.length - a.length);
+    for (const secret of secrets) {
+      if (secret === '[REDACTED]') continue;
+      text = text.split(secret).join('[REDACTED]');
+    }
+    let result = scrubText(text);
+    if (!result) return null;
+    result = result.text;
+    for (const secret of secrets) {
+      if (secret === '[REDACTED]') continue;
+      result = result.split(secret).join('[REDACTED]');
+    }
+    if (secrets.some(secret => secret !== '[REDACTED]' && result.includes(secret))) return null;
+    if (blockingKinds(result).length !== 0) return null;
+    return result;
+  } catch { return null; }
+}
+
+module.exports = { privateFile, scrubText, blockingKinds, scrub, leftovers, lessonText, scrubExecutionOutput };

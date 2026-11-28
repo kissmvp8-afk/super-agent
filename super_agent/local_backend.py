@@ -47,11 +47,18 @@ Methods (all of them record or read; none runs an AI, claims, sends or writes a 
 """
 import argparse
 import json
+import os
 import re
+import stat
 import sys
 
 from . import __version__
 from . import local_planner, professional
+from .artifacts import ArtifactStore, ArtifactRef
+from .execution_contracts import ExecutionDenied
+from .execution_boundary import PrivateSession, ExecutionBoundary
+from .execution_ledger import ExecutionLedger
+from .execution_evidence import ExecutionEvidenceStore
 from .local_channel import LocalChannel, LocalChannelError
 from .local_score import prepare_labels, preserve_labels
 from .local_work import WorkLedger
@@ -64,13 +71,72 @@ MAX_NOTE = 8000      # what the user adds when asking for a revision, with the s
 GENERIC_ERROR = '出了点问题，请重试；如果一直这样，请重启软件'
 
 
-def handle(channel, request):
+# C1 pilot: privileged dispatch follows the built Python contract:
+# PrivateSession.verify checks exact keys inside ExecutionBoundary.handle.
+# OPEN: JS/Python envelope mismatches M1-M5 and per-operation shape mismatches
+# block end-to-end JS/Python operation; provisional replies have no response MAC.
+
+
+def _execution_boundary(channel, session):
+    root = channel.data_dir / 'execution'
+    try:
+        os.mkdir(root, mode=0o700)
+    except FileExistsError:
+        pass
+    ledger = ExecutionLedger(root)   # validates the existing protected root
+    artifact_store = ArtifactStore(root / 'artifacts', allowed_scopes={'execution-evidence'})
+
+    def artifact_put(store, data):
+        store.put('execution-evidence', data)
+
+    def artifact_get(store, sha256_hex):
+        if type(sha256_hex) is not str or not re.fullmatch(r'[0-9a-f]{64}', sha256_hex):
+            raise ValueError
+        info = os.stat(store.root / 'execution-evidence' / sha256_hex)
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError
+        return store.get(ArtifactRef('execution-evidence', sha256_hex, info.st_size))
+
+    # OPEN O10: no trusted sanitizer; ingest keeps denying sanitizer_unavailable.
+    evidence = ExecutionEvidenceStore(
+        root, artifact_store=artifact_store, artifact_put=artifact_put,
+        artifact_get=artifact_get,
+    )
+    # OPEN O5/O6: no trusted profiles or binding resolver exists in this backend.
+    # Missing dependencies deny profile_unavailable / bindings_unavailable;
+    # policy and code_gate_disabled may deny earlier. No fabricated bindings.
+    return ExecutionBoundary(
+        ledger, session=session, profiles={}, binding_resolver=None,
+        evidence_verifier=evidence.verify, code_gate=False,
+    )
+
+
+def handle(channel, request, boundary=None):
     """One request (already parsed) -> the reply dict."""
+    if (
+        type(request) is dict and set(request) == {'sequence', 'operation', 'payload', 'mac'}
+        and type(request.get('operation')) is str
+        and request['operation'].startswith('execution.')
+    ):
+        if boundary is None:
+            return {'error': {'code': 'session_required'}}
+        try:
+            result = boundary.handle(request)
+            return {'result': result}
+        except ExecutionDenied as error:
+            return {'error': {'code': error.code}}
+        except Exception as error:
+            print('local_backend: %s in %s' % (type(error).__name__, request['operation']), file=sys.stderr, flush=True)
+            return {'error': {'code': 'operation_failed'}}
     if type(request) is not dict or type(request.get('id')) is not int or type(request.get('method')) is not str:
         return {'id': None, 'error': {'message': '请求格式不对'}}
     ident, method, params = request['id'], request['method'], request.get('params', {})
+    if set(request) & {'operation', 'mac', 'payload_digest', 'verified', 'trusted'}:
+        return {'id': ident, 'error': {'message': '请求格式不对'}}
     if type(params) is not dict:
         return {'id': ident, 'error': {'message': '请求格式不对'}}
+    if method.startswith('execution.'):
+        return {'id': ident, 'error': {'message': '不支持的操作'}}
     try:
         if method == 'hello':
             result = {'version': __version__, 'data_dir': str(channel.data_dir)}
@@ -378,7 +444,7 @@ def _work(channel, method, params):
     raise OutlineError('不支持的操作')
 
 
-def serve(channel, stdin, stdout):
+def serve(channel, stdin, stdout, boundary=None):
     while True:
         line = stdin.readline(MAX_LINE + 1)
         if not line:
@@ -392,7 +458,7 @@ def serve(channel, stdin, stdout):
             continue
         else:
             try:
-                reply = handle(channel, json.loads(line))
+                reply = handle(channel, json.loads(line), boundary)
             except ValueError:
                 reply = {'id': None, 'error': {'message': '请求格式不对'}}
         stdout.write(json.dumps(reply, ensure_ascii=False) + '\n')
@@ -402,16 +468,61 @@ def serve(channel, stdin, stdout):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     parser.add_argument('--data-dir', required=True)
+    parser.add_argument('--execution-key-fd', type=int, default=None)
     arguments = parser.parse_args(argv)
     try:
         channel = LocalChannel(arguments.data_dir)
     except LocalChannelError as error:
         print('local_backend: ' + str(error), file=sys.stderr)
         return 2
+    boundary = None
+    if arguments.execution_key_fd is not None:
+        try:
+            session = PrivateSession.from_pipe(arguments.execution_key_fd)
+            boundary = _execution_boundary(channel, session)
+        except Exception as error:
+            print('local_backend: %s in execution' % type(error).__name__, file=sys.stderr, flush=True)
     stdin = open(sys.stdin.fileno(), 'r', encoding='utf-8', errors='replace', newline='\n', closefd=False)
     stdout = open(sys.stdout.fileno(), 'w', encoding='utf-8', newline='\n', closefd=False)
-    return serve(channel, stdin, stdout)
+    return serve(channel, stdin, stdout, boundary)
 
 
+
+
+# OPEN QUESTIONS (C1 wiring, local_backend.py)
+# O4: need agreed envelope fields and authenticator vectors resolving M1-M5.
+# M1: JS sends six keys including session_id/payload_digest; Python accepts four.
+# M2: JS request HMAC prefix ends /v1/request\0; Python uses /v1\0.
+# M3: JS signs the full payload body; Python signs a digest-only dict.
+# M4: JS generates bare random hex session_id; Python generates session:+hex.
+# M5: JS requires a nine-key authenticated response; Python returns plain dicts.
+# PrivateSession has no response signer. Need a boundary change or JS change;
+# these provisional result/error replies cannot provide authenticated responses.
+# Need agreed per-operation request/response schemas from both owning modules:
+# prepare_confirmation: challenge vs challenge_id, seconds vs expires_at_ms,
+# scope one_action_one_use vs one-action, plus Python profile/grant_seconds.
+# issue_grant: Python action_id/challenge/confirmed -> grant_id/expires_at;
+# JS challenge_id/action_digest/policy_digest/approved -> issued/action_id/action_digest.
+# admit: Python omits action_id and adds launch_allowed to admitted.
+# claim: Python intent_id/action_id/action_digest/launch_token/expires_at vs
+# JS action/action_digest/policy_digest/authorization_id/expires_at_ms.
+# launch_check: launch_token vs authorization_id/action_digest requests;
+# launch_allowed vs allowed/authorization_id/policy_digest responses.
+# receipt: evidence_digest vs authorization_id/raw_artifact_digest/sanitized_artifact_digest/truncated;
+# succeeded/not_started vs ok/stopped outcomes; receipt_digest/outcome vs recorded.
+# revoke matches; no translation or alias is supplied for the other operations.
+# O5: no baseline ActionSpec constructor caller exists. WorkLedger.next returns
+# only {action, step, module, provider, model, ...}, not an ActionSpec binding.
+# Need the trusted constructor owner, owner-session binding, in-process
+# register_action call site, and action-id handoff; work protocols are unchanged.
+# O6: need a trusted profiles dict keyed by profile_digest, binding_resolver
+# signature/source and current-binding checks, and an evidence sanitizer source.
+# O10: sanitizer is missing, so ingest denies sanitizer_unavailable; need the
+# trusted sanitizer implementation and exact-secret configuration source.
+# MAX_LINE: need transport agreement reconciling 256 KiB framing with the
+# 2,097,152-byte JSON document limit; the existing framing remains unchanged.
+# With profiles={} and binding_resolver=None, every privileged operation
+# currently denies with a classified code; this wires session + dispatch only
+# and enables NO real execution.
 if __name__ == '__main__':
     sys.exit(main())

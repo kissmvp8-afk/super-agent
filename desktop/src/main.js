@@ -64,7 +64,8 @@ const riskClassifier = require('./risk-classifier');
 const { Notifier } = require('./notify');
 const floorActions = require('./floor-actions');
 const neighborhoodGuild = require('./neighborhood-guild');
-const { execFile } = require('node:child_process');
+const { ExecutionBroker } = require('./execution-boundary');
+const { createProfileRegistry } = require('./execution-profiles');
 
 if (process.env.SUPER_AGENT_USER_DATA) app.setPath('userData', process.env.SUPER_AGENT_USER_DATA);   // tests and portable use
 
@@ -101,6 +102,9 @@ const PAGE = path.join(__dirname, 'renderer', 'index.html');
 const PAGE_URL = pathToFileURL(PAGE).href;
 let window = null;
 let backend = null;
+// Trusted main-process state only; never constructed from renderer input.
+let executionBroker = null;
+let executionProfiles = null;
 let settings = null;
 let secrets = null;
 let terminals = null;
@@ -249,11 +253,8 @@ function fromOurPage(event) {
 // How quota.js reaches things: Electron's own network stack (it follows the system proxy, as a browser does), the files the vendors'
 // programs keep, the macOS keychain through Apple's `security` tool, and agy as the user's login shell finds it.
 function quotaDeps() {
-  const capture = (file, args, { env = process.env, timeout = 10000 } = {}) => new Promise(resolve => {
-    execFile(file, args, { env, timeout, windowsHide: true, maxBuffer: 1024 * 1024 }, (error, stdout, stderr) => {
-      resolve({ error, stdout: String(stdout || ''), stderr: String(stderr || '') });
-    });
-  });
+  // C1: Subprocess probes are disabled; providers.js, preflight.js and launch.js remain out of scope.
+  const capture = async () => ({ error: new Error('C1 试点：子进程探测已停用'), stdout: '', stderr: '' });
   return {
     fetch: (url, init) => net.fetch(url, init),
     readFile: file => fs.promises.readFile(file, 'utf8'),
@@ -775,11 +776,7 @@ function registerActions() {
     const removed = [];
     for (const file of [...found.removable, ...leftovers]) {
       try {
-        const uninstall = providers.removeLine(p.id, file);   // installed by npm: npm's own uninstall removes the package properly
-        if (uninstall) {
-          const { file: shell, args } = providers.shellFor(uninstall);
-          await new Promise((resolve, reject) => execFile(shell, args, { timeout: 120000, windowsHide: true }, error => (error ? reject(error) : resolve())));
-        }
+        // C1: npm-managed subprocess uninstall is disabled in the pilot; only the program file itself is removed.
         if (fs.lstatSync(file, { throwIfNoEntry: false })) fs.unlinkSync(file);
         removed.push(file);
       } catch { /* left as it is */ }
@@ -813,14 +810,7 @@ function registerActions() {
     if (!spec) return { inSession: IN_SESSION[id] || null };
     const where = await resolveProgram(providers.commandOf(id));
     if (!where || where.shell) return { text: null, what: spec.what, error: '没有找到它的程序' };
-    const text = await new Promise(resolve => {
-      execFile(where.file, spec.args, { env: { ...providers.childEnv('claude', null, process.env), PATH: where.path },   // every API key removed: none is needed
-        timeout: 20000, windowsHide: true, maxBuffer: 1024 * 1024 }, (error, stdout, stderr) => {
-        resolve(error ? null : String(stdout || stderr || ''));
-      });
-    });
-    if (text === null) return { text: null, what: spec.what, error: '没能读出来（可能需要先登录或打开它的程序）' };
-    return { what: spec.what, text: text.replace(/\u001b\[[0-9;]*[A-Za-z]/g, '').slice(0, 8000) };
+    return { text: null, what: spec.what, error: 'C1 试点：用量探测子进程已停用' };
   });
 
   // What is left of the subscription.
@@ -1318,8 +1308,6 @@ function registerActions() {
   });
 
   async function begin(folder, request, permit) {
-    // a project on GitHub starts from GitHub's newest version (only a plain fast-forward; the user's own changes are never touched)
-    if (github.link(folder) && !worker.workspace(request).exists()) await github.sync(folder).catch(() => null);
     await startUnder(folder, request, permit);
     noteQuotaStart(request);
     worker.begin(folder, request);
@@ -1347,6 +1335,18 @@ function registerActions() {
     if (!permit) return { approved: false };
     if (modeFor(project.folder, request) !== state.professionalMode) throw new Error('项目设置已变化，请重新看一眼大纲');
     const approval = await callIn(project.folder, 'outline.approve', { request, version: state.latest.version, digest: state.latest.digest });
+    const actionId = approval && typeof approval.action_id === 'string' ? approval.action_id : null;
+    if (actionId !== null) {
+      if (!executionBroker) return { approved: false };
+      try {
+        const confirmation = await executionBroker.confirm(actionId);
+        if (!confirmation || confirmation.issued !== true) return { approved: false };
+      } catch {
+        return { approved: false };
+      }
+    }
+    // C1: O5: outline.approve's action-id handoff is not established in the supplied sources.
+    // Without an id, per-step confirmation is deferred to worker.js, which fails closed without a registered action.
     memory.noteAnswers(state.latest.outline.questions);
     await begin(project.folder, request, permit);
     return { approved: true, approval };
@@ -1676,12 +1676,7 @@ function registerActions() {
       if (repo !== null) settings.setGithubRepo(true);
       let link = null, githubError = null;
       if (repo !== null) {
-        try {
-          link = (await github.publish(folder, { name: repo || seed.repo || seed.name, description: seed.core,
-            readme: '# ' + seed.name + '\n\n' + seed.core + '\n' + (seed.who ? '\n给谁用：' + seed.who + '\n' : '') + '\n由 Super Agent 建立。\n' })).link;
-        } catch (error) {
-          githubError = 'GitHub 仓库没建成：' + (error.message || error) + '。可以稍后在项目里点「放到 GitHub」再试。';
-        }
+        githubError = 'C1 试点：GitHub 建仓库已停用。';
       }
       if (plan) {
         const result=await building.topics.confirm(folder,plan,paper);
@@ -1753,7 +1748,8 @@ function registerActions() {
     },
     plant:ideaActions.planter({building,backend:requireBackend,folderFor:folderForIdea,home:()=>path.join(app.getPath('documents'),'Super Agent 项目'),
       settings,log:(folder,m)=>projectStore.appendMessage(folder,m),notify:(folder,request)=>{ send('floors:changed',{folder,request});tellPhone('requests',request); },
-      publish:async (folder,name,description)=>(await github.publish(folder,{name,description,readme:'# ' + path.basename(folder) + '\n\n' + description + '\n'})).link}),
+      publish: async () => { throw new Error('C1 试点：GitHub 发布已停用'); },
+    }),
   });
   function ideaAction(action,scope,ref,options) {
     if (scope != null && (typeof scope !== 'string' || !folderForIdea(scope))) throw new Error('项目暂未连接');
@@ -2234,11 +2230,6 @@ function registerActions() {
       target = path.join(target, part);
       if (!fs.existsSync(target) || fs.lstatSync(target).isSymbolicLink()) throw new Error('这个文件在工作副本里找不到了');
     }
-    const code = await resolveProgram('code');
-    if (code && !code.shell) {
-      await new Promise(resolve => execFile(code.file, ['-g', target + ':' + Math.max(1, line)], { windowsHide: true, timeout: 15000 }, () => resolve()));
-      return { opened: 'vscode' };
-    }
     const failed = await shell.openPath(target);
     if (failed) throw new Error('没能打开：' + failed);
     return { opened: 'default' };
@@ -2318,9 +2309,7 @@ function registerActions() {
     if (typeof name !== 'string' || !/^[A-Za-z0-9._-]{1,100}$/.test(name)) throw new Error('仓库名只能用英文字母、数字和横线');
     const project = projectInfo();
     if (!project) throw new Error('请先选择一个项目文件夹');
-    const made = await github.publish(project.folder, { name, readme: '# ' + project.name + '\n\n由 Super Agent 放到 GitHub 上。\n' });
-    settings.setGithubRepo(true);
-    return made;
+    throw new Error('C1 试点：GitHub 发布已停用');
   });
   // 「接手 GitHub 上已有的仓库」: the user's repositories; one picked is downloaded into 文稿/Super Agent 项目 and opened.
   handle('github:repos', async () => github.repos());
@@ -3283,58 +3272,14 @@ async function githubOf(folder, request) {
 // Put a finished request on GitHub: its own branch and a pull request (or more on the one still open for it). Done by itself when
 // the work finishes; 「再试一次」 calls it again.
 async function deliverToGitHub(folder, request) {
-  if (delivering.has(request)) return github.pr(request);
-  delivering.add(request);
-  send('work:event', { kind: 'changed', request });
-  const call = (method, params) => requireBackend().request(method, { ...params, folder });
-  try {
-    const state = await call('work.state', { request });
-    if (!state || !state.finished) throw new Error('还有模块没做完');
-    const ws = worker.workspace(request);
-    const d = await ws.deliverable();
-    const items = await call('request.list', {}).catch(() => []);
-    const item = items.find(i => i.id === request);
-    const said = firstLine((item && (item.plain || item.text)) || state.goal);
-    const tweak = (state.tweaks || []).find(t => !t.applied);
-    const title = ((tweak ? '一句话修改：' + tweak.text : said) || 'Super Agent 做的改动').slice(0, 80);
-    const words = { A: '新增', M: '修改', D: '删除' };
-    const body = ['由 Super Agent 自动开的合并请求。', '', '**需求**：' + String((item && item.text) || state.goal || '').slice(0, 2000),
-      ...(tweak ? ['', '**这次的修改**：' + tweak.text] : []),
-      '', '**做了哪些模块**', ...state.modules.map(m => '- ' + m.name + (m.what ? '：' + m.what : '')),
-      '', '**改动的文件**（' + d.files.length + ' 个）', ...d.files.slice(0, 60).map(f => '- ' + words[f.status] + ' `' + f.path + '`'),
-      ...(d.files.length > 60 ? ['- ……'] : []),
-      '', '看过没问题，在 Super Agent 里点「合并」就好，也可以直接在这里合并。'].join('\n');
-    const pr = await github.deliver(folder, request, { changes: d.files, base: d.base, title, body });
-    github._setPr(request, { ...pr, work: d.head });
-    await call('work.applied', { request, files: (pr.files || []).map(f => f.path) });
-    await building.buildApplied(folder,request);
-    if (projectStore && pr.state === 'open') {
-      projectStore.appendMessage(folder, {
-        role: 'report', kind: 'applied', requestId: request,
-        text: '已在 GitHub 上开好合并请求（#' + pr.number + '），看一眼没问题就点「合并」。',
-        dedupeKey: 'pr:' + request + ':' + pr.head,
-      });
-      send('coordinator:changed', { folder });
-    }
-    return github.pr(request);
-  } catch (error) {
-    github.notePrError(request, folder, error.message || String(error));
-    throw error;
-  } finally {
-    delivering.delete(request);
-    send('work:event', { kind: 'changed', request });
-    tellPhone('work', request);
-  }
+  // C1: pilot clamp — GitHub publication is disabled; fail closed before any GitHub operation.
+  throw new Error('C1 试点：GitHub 发布已停用');
 }
 
 // 「合并」: confirm(pr) is the computer's dialog, or the phone's own confirm card (it already asked).
 async function mergeWith(request, confirm) {
-  const pr = await github.refresh(request).catch(() => github.pr(request));
-  if (pr && pr.state === 'merged') return { merged: true, ...(await afterMerge(request)) };
-  if (!pr || pr.state !== 'open') throw new Error('没有等你合并的改动');
-  if (!(await confirm(pr, github.link(pr.folder)))) return { merged: false };
-  await github.merge(request);
-  return { merged: true, ...(await afterMerge(request)) };
+  // C1: GitHub merge is disabled by the pilot clamp.
+  throw new Error('C1 试点：GitHub 合并已停用');
 }
 
 // After a merge (here or on GitHub's page): the folder brought down from GitHub, later changes of this request start from it.
@@ -3362,6 +3307,57 @@ async function afterMerge(request) {
     tellPhone('work', request);
   }
   return { synced: synced.updated, words: synced.words || null };
+}
+
+async function showExecutionConfirmation(details) {
+  const action = details.challenge.action;
+  const answer = await dialog.showMessageBox(window, {
+    type: 'question', buttons: ['确认执行', '取消'], defaultId: 1, cancelId: 1, noLink: true,
+    message: action.kind + ' / ' + action.provider + ' / ' + action.model,
+    detail: 'profile: ' + details.profile.profile_id + ' / ' + details.profile.provider + ' / ' + String(details.profile.model) + '\n'
+      + 'scope: ' + details.challenge.scope + '\n'
+      + 'expires: ' + new Date(details.challenge.expires_at_ms).toLocaleString() + '\n' + details.warning,
+  });
+  return answer.response === 0;
+}
+
+async function checkExecutionWorkspace(action) {
+  // C1: O11: No baseline algorithm is supplied to recompute workspace_baseline_digest in main.js.
+  // This checks identity/existence only and fails closed when the workspace is unresolvable.
+  try {
+    const folder = settings.projects.find(f => projectId(f) === action.workspace_id);
+    return !!folder && fs.existsSync(folder) && fs.statSync(folder).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function buildExecutionBroker() {
+  // The caller must call backend.start() first: PrivateSession writes the key immediately.
+  if (!backend) return null;
+  try {
+    const executionTransport = {
+      request: line => backend.requestRaw(line),
+      on: (event, fn) => backend.on(event, fn),
+      close: () => backend.close(),
+    };
+    return new ExecutionBroker({
+      keyPipe: backend.keyPipe, transport: executionTransport, profiles: executionProfiles,
+      showConfirmation: showExecutionConfirmation, checkWorkspace: checkExecutionWorkspace,
+      codeGate: false, clock: Date.now, requestTimeoutMs: 10000,
+    });
+  } catch {
+    return null;
+  }
+}
+
+function rebuildExecutionBroker() {
+  // Backend restart invalidates the old session/key; never silently reconnect or replay interrupted execution.
+  if (executionBroker) {
+    try { executionBroker.close(); } catch {}
+    executionBroker = null;
+  }
+  executionBroker = buildExecutionBroker();
 }
 
 function requireBackend() {
@@ -3408,6 +3404,17 @@ app.whenReady().then(async () => {
   const python = findPython();
   backend = python ? new Backend({ python, repository: bundled ? bundled.backend : repositoryRoot(),
     dataDir: path.join(app.getPath('userData'), 'data') }) : null;
+  if (backend) {
+    try {
+      backend.start();
+      executionProfiles = createProfileRegistry();
+      executionBroker = buildExecutionBroker();
+      backend.on('restart', () => { rebuildExecutionBroker(); });
+    } catch {
+      if (executionBroker) { try { executionBroker.close(); } catch {} }
+      executionBroker = null;
+    }
+  }
   const pty = require('node-pty');
   terminals = new Terminals(pty, {
     onData: (id, data) => { const f = followed.get(id); if (f) f.feed(data); else send('terminal:data', { id, data }); },
@@ -3486,6 +3493,8 @@ app.whenReady().then(async () => {
       return call(method, params);
     },
     run: runAI, floorManager: () => building?.manager, workRoot: path.join(app.getPath('userData'), 'work'), secretOf, reuse: reusePackages,
+    // Current broker for worker.js C1 confirm/claim/launch; main never creates, serialises or passes LaunchAuthority objects.
+    executionBroker: () => executionBroker,
     held: throttledProviders,
     helpers: rescueHelpers, helperOrders: list=>costs.helperOrders(list,scorecard?.cells,settings.dispatchMode),
     preflight: ({ request, module, cwd, files, commit, folder }) => preflight.run({
@@ -3632,5 +3641,6 @@ app.on('before-quit', event => {
   if (previewLaunches) previewLaunches.stopAll();
   if (tailnet) tailnet.stop();
   if (phone) phone.stop().catch(() => {});
+  if (executionBroker) { try { executionBroker.close(); } catch {} executionBroker = null; }
   if (backend) backend.stop();
 });

@@ -205,6 +205,10 @@ async function uploadRole(role, options) {
 }
 
 async function submit(item, { resolve, env = process.env, platform = process.platform, sleep = ms => new Promise(r => setTimeout(r, ms)) }) {
+  // C1: All GitHub publication is disabled in the pilot, including this separate path.
+  // upload, uploadLesson and uploadRole all pass through submit, so this denies all three.
+  // No alternate direct API client, command, or legacy share flow may be substituted.
+  throw new ShareError('试用期间不能上传到 GitHub 公共模块库');
   const where = await resolve('gh', { platform, env });
   if (!where) throw new ShareError('没有找到 GitHub 的程序（gh），请先安装：cli.github.com');
   if (where.shell) throw new ShareError('GitHub 的程序位置不对，请重新安装：cli.github.com');
