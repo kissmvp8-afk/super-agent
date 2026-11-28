@@ -204,11 +204,11 @@ def _browser_trial(value):
         raise OutlineError('网页试玩要有 2 到 8 步，并以检查结果结束')
     fields = {'click': {'target'}, 'fill': {'target', 'value'}, 'reload': set(), 'see': {'text'}}
     clean = []
-    for step in value:
-        op = step.get('op') if type(step) is dict else None
-        if type(op) is not str or op not in fields or set(step) != fields[op] | {'op'}:
+    for action in value:
+        op = action.get('op') if type(action) is dict else None
+        if type(op) is not str or op not in fields or set(action) != fields[op] | {'op'}:
             raise OutlineError('网页试玩只支持点击、填写、刷新和查看结果')
-        clean.append({'op': op, **{k: _text(step[k], 100, '试玩操作') for k in sorted(fields[op])}})
+        clean.append({'op': op, **{k: _text(action[k], 100, '试玩操作') for k in sorted(fields[op])}})
     if clean[-1]['op'] != 'see' or not any(s['op'] in ('click', 'fill') for s in clean):
         raise OutlineError('网页试玩需要实际操作，并在最后检查可见的结果')
     return clean
