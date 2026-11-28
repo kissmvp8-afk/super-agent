@@ -1145,7 +1145,7 @@
               proof.append(el('p', 'note', '这些句子软件没法自己核实。你看过觉得没问题，可以直接放行；也可以改好再核对。'));
             }
             const pActs = el('div', 'doc-actions');
-            if (c.proof.decision === 'REVIEW') pActs.append(docAct('这几句我看过，没问题', 'primary', 'confirm-evidence'));
+            if (c.proof.decision === 'REVIEW') pActs.append(docAct('这几句我看过，没问题', 'primary', 'confirm-evidence', () => (typeof c.proof.identity === 'string' ? { identity: c.proof.identity } : {})));
             pActs.append(docAct('用修订稿重新核对', 'secondary', 'correct-evidence', () => ({ body: edit.value, title: title.value, captions: captions.value.split('\n').filter(Boolean) })));
             proof.append(pActs);
             body.append(proof);
