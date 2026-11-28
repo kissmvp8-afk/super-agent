@@ -138,13 +138,18 @@ async function main() {
     await status.getByText(/审查意见 · 复核首页标题/).waitFor();
     const returnButton = status.getByRole('button', { name: /交回.*修改/ });
     await returnButton.click();
-    await page.waitForFunction(async id=>{
-      const w=await window.superAgent.workState(id);
-      return w?.applied && w.tweaks?.some(t=>t.text.includes('复核首页标题') && t.applied);
-    },item.id,{timeout:45000});
-    assert.match(onGitHub(pr.branch,'index.html'),/已核对/);
-    assert.match(onGitHub('main','index.html'),/旧首页/);
-    assert.equal((await page.evaluate(id=>window.superAgent.githubFeedback(id),item.id)).items.length,0);
+    let revised;
+    for (let i = 0; i < 225; i++) {
+      revised = await page.evaluate(id => window.superAgent.workState(id), item.id);
+      if (revised?.applied && revised.github?.pr?.head !== pr.head &&
+          revised.tweaks?.some(t => t.text.includes('复核首页标题') && t.applied)) break;
+      await page.waitForTimeout(200);
+    }
+    assert.ok(revised?.tweaks?.some(t => t.text.includes('复核首页标题') && t.applied), 'the assigned module delivered the requested revision');
+    assert.notEqual(revised.github.pr.head, pr.head, 'the same PR has the revised commit');
+    assert.match(onGitHub(pr.branch, 'index.html'), /已核对/);
+    assert.match(onGitHub('main', 'index.html'), /旧首页/);
+    assert.equal((await page.evaluate(id => window.superAgent.githubFeedback(id), item.id)).items.length, 0);
     await shot('gh-1-pr-open.png');
     await darkShot('gh-1-pr-open-dark.png');
     await status.getByRole('button', { name: '合并' }).click();
