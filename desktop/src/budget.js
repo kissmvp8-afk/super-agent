@@ -13,6 +13,15 @@ const cents = value => Math.round(value * 100);
 const money = value => '¥' + Number(value.toFixed(2));
 const maximum = (rate, ms) => Math.ceil(rate * ms / MINUTE * 100 - 1e-9) / 100;
 
+// What kind of work a run was, for comparing token use: its purpose without the project's name or a request number.
+function purposeKind(purpose, folder) {
+  if (typeof purpose !== 'string' || !purpose.trim()) return null;
+  const project = typeof folder === 'string' ? require('node:path').basename(folder) : null;
+  const parts = purpose.split(' · ').map(p => p.trim()).filter(Boolean);
+  const kept = parts.filter((p, i) => !(i === 0 && parts.length > 1 && (p === project || parts.length > 2)) && !/^(?:r-)?[0-9a-z]{6,}(?:-[0-9a-z]+)*$/i.test(p));
+  return (kept.join(' · ') || parts.at(-1)).slice(0, 40);
+}
+
 class MonthlyBudget {
   constructor(file, { runs = () => [], now = Date.now, changed = () => {}, warn = () => {} } = {}) {
     Object.assign(this, { file, runs, now, changed, warn });
@@ -145,15 +154,19 @@ class MonthlyBudget {
       checkCancelled();
     }
     const started = this.now();
-    let ok = false;
+    let ok = false, result = null;
     try {
       options.onStart?.();
-      const result = await run(id, prompt, options);
+      result = await run(id, prompt, options);
       ok = true;
       return result;
     } finally {
-      try { usage.record(id, options.model ?? null, mode, this.now() - started, ok, charge); }
-      finally { if (charge) this.finish(charge); }
+      try {
+        usage.record(id, options.model ?? null, mode, this.now() - started, ok, charge, {
+          tokens: result?.tokens ?? null, promptChars: typeof prompt === 'string' ? prompt.length : null,
+          kind: purposeKind(options.purpose, options.activity?.folder || options.folder),
+        });
+      } finally { if (charge) this.finish(charge); }
     }
   }
 
@@ -184,4 +197,4 @@ class MonthlyBudget {
   cancelWaiting() { for (const id of this.pending.keys()) this.answer(id, false); }
 }
 
-module.exports = { MonthlyBudget, maximum };
+module.exports = { MonthlyBudget, maximum, purposeKind };

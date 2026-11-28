@@ -120,6 +120,22 @@ function plainNewRequest(text, { tuning = null, openCount = 0 } = {}) {
   return true;
 }
 
+// 小改动快车道 without anyone pressing it: a request that is clearly one small change (one sentence that changes a colour, a word, a
+// button...) is written once and checked once, with no outline, critique or panel. Anything bigger or unclear still gets the full
+// planning: the words below only ever let an obvious small change through.
+const SMALL_TARGET = /(?:按钮|颜色|配色|文字|文案|字号|字体|标题|图标|间距|边距|圆角|背景色?|提示语?|错别字|链接|位置|大小|宽度|高度|顺序|默认值|占位|logo|placeholder)/i;
+const SMALL_VERB = /(?:改成|改为|换成|调成|调大|调小|调整|改一下|修一下|修正|改正|去掉|加粗|居中|对齐|挪到|移到|统一)/;
+const NOT_SMALL = /(?:系统|平台|登录|注册|账号|密码|密钥|支付|付款|订单|数据库|接口|后端|服务器|部署|发布|权限|安全|隐私|重构|架构|整个|全部|所有|新功能|模块|多个|几个|做一个|做个|开发|实现|新建|删除文件|迁移|研究|实验|训练|论文|[\r\n])/i;
+function smallChange(text) {
+  const input = String(text || '').trim();
+  return input.length >= 4 && input.length <= 60 && SMALL_VERB.test(input) && SMALL_TARGET.test(input) && !NOT_SMALL.test(input);
+}
+// The coordinator said "fast": taken unless the words name something that is never a small change.
+function fastAllowed(text) {
+  const input = String(text || '').trim();
+  return input.length > 0 && input.length <= 200 && !NOT_SMALL.test(input);
+}
+
 const { tokenize } = require('./neighborhood-guild');
 const FRESH_RE = /^(?:请|帮我)?(?:再做一个|新加一个|另[外起]|再开一条|新建一条)/;
 const titleOf = r => Array.from(String(r.text || '').trim().split(/\r?\n/)[0]).slice(0, 60).join('');
@@ -283,8 +299,8 @@ function coordinatorPrompt({ projectName, rollingContext, userMessage, proposeFi
     '你的职责是保护用户的注意力，替用户把输入精准分流为以下 4 种动作之一（只选最合适的一个）：',
     '1. "answer"：用户在问简单问题、查项目进度、聊方案思路，不需要改代码或新开任务——直接在 reply 里简明回答，不要建新任务。',
     '2. "route_existing"：用户是在追改、补充或反馈某个已有任务（见总览里带 [id] 的任务）——给出 target_request_id 和简明改动说明 instruction，不要重复新开任务。',
-    '3. "propose"：用户一次给了多项待办、或者任务比较大/有拆分空间、或者当前协作习惯要求「先列建议清单等确认」——在 suggestions 里列出 1 到 5 条可直接勾选启动的具体子任务（每条标明 mode："fast" 适合小改动，"plan" 适合多模块开发）。',
-    '4. "create_request"：用户给了 1 条清晰明确的独立新需求，且不需要先列清单确认——给出 request_text 与推荐 mode（"fast" 或 "plan"）。',
+    '3. "propose"：用户一次给了多项待办、或者任务比较大/有拆分空间、或者当前协作习惯要求「先列建议清单等确认」——在 suggestions 里列出 1 到 5 条可直接勾选启动的具体子任务（每条标明 mode："fast" 只用于一两处的小改动，比如改文字、颜色、按钮，修一个明显的小错；"plan" 适合多模块开发，拿不准就写 "plan"）。',
+    '4. "create_request"：用户给了 1 条清晰明确的独立新需求，且不需要先列清单确认——给出 request_text 与推荐 mode（一两处的小改动写 "fast"，会直接写一次查一次、不拟大纲；拿不准就写 "plan"）。',
     proposeFirst ? '【重要】用户当前设置了「先列建议清单，等勾选确认再开工」，凡是涉及动工的任务一律优先用 "propose"！' : '',
     rollingContext,
     `用户刚刚对总管说：\n<<<用户输入\n${String(userMessage || '').trim()}\n用户输入>>>`,
@@ -497,6 +513,8 @@ function seedRequest(seed) {
 }
 
 module.exports = {
+  smallChange,
+  fastAllowed,
   COORD_START,
   COORD_END,
   AUTO_ARCHIVE_MS,

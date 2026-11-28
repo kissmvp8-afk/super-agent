@@ -491,7 +491,7 @@ read answer
     const asked = fs.readFileSync(plannerLog, 'utf8');
     assert.match(asked, /做一个记录每天花销的小工具/);   // the request went in through stdin
     assert.ok(!asked.match(/claude cwd:.*记账小工具/), 'the planner never runs in the project folder');
-    assert.match(asked, /claude argv: \[--model\] \[opus\] \[--effort\] \[high\] \[-p\] \[--permission-mode\] \[plan\]/, 'planning uses the "难" model');
+    assert.match(asked, /claude argv: \[--model\] \[opus\] \[--effort\] \[high\] \[-p\] \[--output-format\] \[stream-json\] \[--verbose\] \[--permission-mode\] \[plan\]/, 'planning uses the "难" model');
     // The planning AI was told which AIs it may hand modules to (only those connected), and which existing modules may fit.
     assert.match(asked, /- claude（Claude）：模型 sonnet = Sonnet（省额度）；opus = Opus（质量高）。/);
     assert.match(asked, /- codex（ChatGPT（Codex））：模型 null = 默认模型。/);
@@ -879,9 +879,9 @@ read answer
       'modules/monthly-total/index.txt'], 'each module in its own folder');
     const runs = fs.readFileSync(plannerLog, 'utf8');
     assert.ok(runs.includes('\n- 请核对月末最后一笔是否计入'), 'the reviewer received its unresolved finding on the automatic recheck');
-    assert.match(runs, /claude argv: \[--model\] \[sonnet\] \[--effort\] \[medium\] \[-p\] \[--permission-mode\] \[acceptEdits\]/, 'normal modules: Sonnet');
-    assert.match(runs, /claude argv: \[--model\] \[opus\] \[--effort\] \[high\] \[-p\] \[--permission-mode\] \[acceptEdits\]/, 'modules 2 and 3: Opus, as dispatched');
-    assert.equal((runs.match(/claude argv: \[--model\] \[sonnet\] \[--effort\] \[medium\] \[-p\] \[--permission-mode\] \[acceptEdits\]/g) || []).length, 3,
+    assert.match(runs, /claude argv: \[--model\] \[sonnet\] \[--effort\] \[medium\] \[-p\] \[--output-format\] \[stream-json\] \[--verbose\] \[--permission-mode\] \[acceptEdits\]/, 'normal modules: Sonnet');
+    assert.match(runs, /claude argv: \[--model\] \[opus\] \[--effort\] \[high\] \[-p\] \[--output-format\] \[stream-json\] \[--verbose\] \[--permission-mode\] \[acceptEdits\]/, 'modules 2 and 3: Opus, as dispatched');
+    assert.equal((runs.match(/claude argv: \[--model\] \[sonnet\] \[--effort\] \[medium\] \[-p\] \[--output-format\] \[stream-json\] \[--verbose\] \[--permission-mode\] \[acceptEdits\]/g) || []).length, 3,
       'Sonnet: module 1 (written twice, then once more for module 2\'s message)');
     assert.equal((runs.match(/codex argv: \[exec\] \[--skip-git-repo-check\] \[-s\] \[workspace-write\] \[-\]/g) || []).length, 2,
       'the tester on module 3 is another AI than the writer (twice: the user sent it back once)');

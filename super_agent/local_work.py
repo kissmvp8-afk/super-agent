@@ -339,12 +339,19 @@ RESCUE_HINT = ('前面负责这个模块的 AI 已经改了好几轮，检查一
 TWEAK_HINT = '这个模块已经交付给用户用了。用户试用以后说了一句要改的地方（见下面），只改和这句话有关的部分，别的保持原样，也不要顺手重构。'
 
 
+REWORK_HINT = ('这是返工：这个模块上一轮的代码已经在当前文件夹里，检查只提出了下面这些问题。只改和这些问题有关的地方，'
+               '不要从头通读整个项目，也不要重写已经通过的部分；先看上一轮改过的这些文件：%s')
+RECHECK_HINT = ('这是复查：上一版检查提出了下面这些问题，写代码的 AI 已经按它们改了一轮。请先逐条核对这些问题有没有改好，'
+                '再看这次改动（下面列出的文件%s）有没有带来新问题。这次改动没碰到的部分，上一版已经看过，不必从头重测一遍；'
+                '验收标准仍要每条给出结论，没受这次改动影响的可以沿用上一版的证据。\n上一版提出的问题：\n%s')
+
+
 STAGNANT_HINT = ('注意：上一轮和再上一轮遇到了几乎相同的问题，说明沿用之前的写法行不通。'
                  '请先停下来重新分析根本原因，换一种不同的实现思路，不要在原地小修小补。')
 
 
 def write_prompt(request_text, outline, idx, problems, done=None, inbox=(), rescue=False, tweak=None, contracts=(), stagnant=False,
-                 agreements=(), live=False, rescue_brief=None):
+                 agreements=(), live=False, rescue_brief=None, rework_files=()):
     parts = [step_templates.words('build', 'write', 'intro') + '当前文件夹是这个项目的工作副本（不是用户原来的文件夹），只在当前文件夹里改文件。']
     if tweak:
         parts.append(TWEAK_HINT)
@@ -354,13 +361,16 @@ def write_prompt(request_text, outline, idx, problems, done=None, inbox=(), resc
         parts.append(rescue_brief)
     if stagnant and not rescue:
         parts.append(STAGNANT_HINT)
+    rework = bool(problems and rework_files and not rescue and not tweak)
+    if rework:   # a round after a failed check: the earlier work is in the folder, only the problems need fixing
+        parts.append(REWORK_HINT % '、'.join(list(rework_files)[:30]))
     parts += _context(request_text, outline, idx, done)
     if _contracts_section(contracts):
         parts.append(_contracts_section(contracts))
     if _agreements_section(agreements, idx, outline):
         parts.append(_agreements_section(agreements, idx, outline))
     parts.append(_module_section(outline, idx))
-    if _reuse_section(outline, idx):
+    if _reuse_section(outline, idx) and not rework:   # the reused files were placed in the first round already
         parts.append(_reuse_section(outline, idx))
     folder = outline['modules'][idx]['folder']
     if folder:
@@ -474,8 +484,12 @@ def outside_folder(outline, idx, files):
     return others, elsewhere
 
 
-def review_prompt(request_text, outline, idx, summary, files=(), done=None, contracts=(), messages=(), gate_evidence=None, agreements=()):
+def review_prompt(request_text, outline, idx, summary, files=(), done=None, contracts=(), messages=(), gate_evidence=None, agreements=(),
+                  recheck=()):
     parts = [step_templates.words('build', 'review', 'intro') + '当前文件夹是项目在一个固定版本的副本。只看、只运行检查，不要修改、创建或删除任何文件。']
+    if recheck:   # a check after a round of fixes: look at what was asked and what changed, not the whole module again
+        listed = '：' + '、'.join(list(files)[:30]) if files else ''
+        parts.append(RECHECK_HINT % (listed, '\n'.join('- ' + p for p in recheck)))
     parts += _context(request_text, outline, idx, done)
     if _contracts_section(contracts):
         parts.append(_contracts_section(contracts))
@@ -962,13 +976,15 @@ class WorkLedger:
                 rescue_brief = self._rescue_brief(request_id, outline, module['idx']) if (module['rescues'] > 0 or module['failovers'] > 0) else None
                 prompt = write_prompt(request_text, outline, module['idx'], problems, done=done, inbox=inbox,
                                       rescue=module['rescues'] > 0, tweak=module['tweak'], contracts=contracts, stagnant=stagnant,
-                                      agreements=agreements, live=True, rescue_brief=rescue_brief)
+                                      agreements=agreements, live=True, rescue_brief=rescue_brief, rework_files=files)
                 live = {'dir': BOARD_DIR, 'board': board_text(outline, module['idx'], contracts, agreements, self._recent(request_id, outline)),
                         'inbox': inbox_text(inbox)}
             elif chosen is None:
                 mod_messages = self._module_messages(request_id, outline, module['idx'])
+                recheck, since = self._recheck(request_id, module)
                 prompt = review_prompt(request_text, outline, module['idx'], summaries, files, done=done, contracts=contracts,
-                                       messages=mod_messages, gate_evidence=module['gate_evidence'], agreements=agreements)
+                                       messages=mod_messages, gate_evidence=module['gate_evidence'], agreements=agreements,
+                                       recheck=recheck)
             elif kind == 'write':
                 mod_messages = self._module_messages(request_id, outline, module['idx'])
                 prompt = act_prompt(request_text, outline, module['idx'], chosen, summaries, done=done, contracts=contracts,
@@ -984,7 +1000,8 @@ class WorkLedger:
                 **({'professional': True} if outline.get('professional') else {}),
                 'role': chosen and chosen['name'],
                 'reuse': [r['id'] for r in outline['modules'][module['idx']]['reuse']] if chosen is None else [],
-                'prompt': prompt, 'expires_at': grant['expires_at'], 'folder': outline['modules'][module['idx']]['folder'], 'live': live}
+                'prompt': prompt, 'expires_at': grant['expires_at'], 'folder': outline['modules'][module['idx']]['folder'], 'live': live,
+                **({'since': since} if kind == 'review' and chosen is None and since else {})}
 
     def merged(self, request_id, idx, *, commit=None, conflict=None, files=None, now=None):
         """The app put a finished module's version into the main work copy (commit: the main work copy's version after it), or could
@@ -1037,6 +1054,18 @@ class WorkLedger:
         if module['phase'] > len(jobs):
             raise WorkError('模块的进度和大纲对不上')
         return jobs[module['phase'] - 1]
+
+    def _recheck(self, request_id, module):
+        """For the main check after a round of fixes (not a rescue, not a tweak): the problems the last check raised, and the version
+        that check looked at (so the app can show the checker only what changed since). ((), None) for a first check."""
+        problems = json.loads(module['problems'] or '[]')
+        if not problems or module['tweak'] or module['rescues'] > 0 or module['round'] < 1:
+            return (), None
+        rows = self.db.execute("SELECT commit_id FROM work_steps WHERE request_id=? AND idx=? AND kind='write' AND outcome='ok' "
+                               "AND role_id IS NULL AND commit_id IS NOT NULL ORDER BY step_no DESC LIMIT 2",
+                               (request_id, module['idx'])).fetchall()
+        since = rows[1]['commit_id'] if len(rows) == 2 and rows[0]['commit_id'] == module['last_commit'] else None
+        return tuple(problems[:12]), since
 
     def _round_work(self, request_id, idx):
         """What the writer and the acting extra jobs reported in this round (since the last main write), and the files they changed."""

@@ -30,6 +30,21 @@ const short = (s, max = 160) =>
         .slice(0, max)
     : '';
 const qCount = (s) => (s.match(/[?？]/g) || []).length;
+// A reply that asks more than `max` questions keeps its other sentences and only the first `max` questions, so a talkative answer
+// is cut here instead of asking the AI again with the whole prompt.
+const keepQuestions = (s, max) => {
+  if (qCount(s) <= max) return s;
+  let asked = 0;
+  return (String(s).match(/[^?？]*[?？]+|[^?？]+$/g) || [])
+    .map((piece) => {
+      if (!/[?？]/.test(piece)) return piece;
+      const cut = piece.search(/[^。！!；;\n]*[?？]+$/);
+      const before = cut > 0 ? piece.slice(0, cut) : '';
+      return ++asked <= max ? piece : before;
+    })
+    .join('')
+    .replace(/\s+$/, '');
+};
 const research = (s) => /研究|实验|训练|课题|论文|机器人|(?:tita|机器人).*(?:楼梯|刹车|爬|走)/i.test(s);
 const compactGoal = (text) =>
   short(text, 120)
@@ -125,15 +140,10 @@ function parse(output, first) {
   } catch {
     return null;
   }
-  if (
-    !['chat', 'idea', 'route'].includes(v?.kind) ||
-    typeof v.reply !== 'string' ||
-    !v.reply.trim() ||
-    qCount(v.reply) > (first ? 1 : 2) ||
-    v.reply.length > 700
-  )
+  if (!['chat', 'idea', 'route'].includes(v?.kind) || typeof v.reply !== 'string' || !v.reply.trim() || v.reply.length > 700)
     return null;
-  return v;
+  v.reply = keepQuestions(v.reply, first ? 1 : 2);
+  return v.reply.trim() ? v : null;
 }
 function guidesLabel(key, prior, text) {
   return fields[key] + '原先猜「' + [prior].flat().join('、') + '」，用户说「' + short(text, 100) + '」。';
@@ -305,6 +315,7 @@ function floorNames(c) {
         : ['开发层'];
 }
 module.exports = {
+  keepQuestions,
   intent,
   tentative,
   casual,

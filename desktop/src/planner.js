@@ -36,8 +36,12 @@ const WRITE_ATTACHED = '请按照附件.super-agent-task.md中的要求完成工
 const CHECK_FILE = '请阅读当前文件夹中的.super-agent-task.md，按照其中的要求检查，不要修改任何文件，只输出要求的内容。';
 const CHECK_ATTACHED = '请按照附件.super-agent-task.md中的要求检查，不要修改任何文件，只输出要求的内容。';
 
+// Claude prints its answer as a stream of JSON events, so the app can show its progress as before and read how many tokens the run
+// used (the last event). The answer itself is the same text as without these switches.
+const CLAUDE_STREAM = Object.freeze(['--output-format', 'stream-json', '--verbose']);
+
 const HEADLESS = Object.freeze({
-  claude: { args: ['-p', '--permission-mode', 'plan'], input: 'stdin' },
+  claude: { args: ['-p', ...CLAUDE_STREAM, '--permission-mode', 'plan'], input: 'stdin' },
   codex: { args: ['exec', '--skip-git-repo-check', '-s', 'read-only', '-'], input: 'stdin' },
   antigravity: { args: ['--mode', 'plan', '-p', READ_FILE], input: 'file' },
   kimi: { args: ['-p', READ_FILE], input: 'file' },
@@ -49,7 +53,7 @@ const HEADLESS = Object.freeze({
 // Writing a module: allowed to change files in the working folder (each program's own "accept edits" mode); Codex additionally
 // confines the commands it runs to that folder with its sandbox. Nothing here allows bypassing every permission check.
 const WRITE = Object.freeze({
-  claude: { args: ['-p', '--permission-mode', 'acceptEdits'], input: 'stdin' },
+  claude: { args: ['-p', ...CLAUDE_STREAM, '--permission-mode', 'acceptEdits'], input: 'stdin' },
   codex: { args: ['exec', '--skip-git-repo-check', '-s', 'workspace-write', '-'], input: 'stdin' },
   antigravity: { args: ['--mode', 'accept-edits', '-p', WRITE_FILE], input: 'file' },
   kimi: { args: ['-y', '-p', WRITE_FILE], input: 'file' },
@@ -61,7 +65,7 @@ const WRITE = Object.freeze({
 // Checking a version: read-only modes where the program has one; it always runs on a throwaway copy, so even a program without a
 // read-only mode cannot change the work copy or the project.
 const REVIEW = Object.freeze({
-  claude: { args: ['-p', '--permission-mode', 'plan'], input: 'stdin' },
+  claude: { args: ['-p', ...CLAUDE_STREAM, '--permission-mode', 'plan'], input: 'stdin' },
   codex: { args: ['exec', '--skip-git-repo-check', '-s', 'read-only', '-'], input: 'stdin' },
   antigravity: { args: ['--mode', 'plan', '-p', CHECK_FILE], input: 'file' },
   kimi: { args: ['-p', CHECK_FILE], input: 'file' },
@@ -72,7 +76,7 @@ const REVIEW = Object.freeze({
 
 // For memory maintenance the input is text, with no project, shell, plugins or model tools.
 const TEXT = Object.freeze({
-  claude: { args: ['-p', '--tools', '', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}', '--setting-sources', '', '--disable-slash-commands', '--no-session-persistence'], input: 'stdin' },
+  claude: { args: ['-p', ...CLAUDE_STREAM, '--tools', '', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}', '--setting-sources', '', '--disable-slash-commands', '--no-session-persistence'], input: 'stdin' },
   codex: { args: ['exec', '--ignore-user-config', '--ignore-rules', '--ephemeral', '--skip-git-repo-check', '-s', 'read-only',
     ...['shell_tool','unified_exec','apps','plugins','view_image','image_generation','multi_agent','code_mode_host'].flatMap(feature => ['--disable',feature]),
     '-c', 'web_search="disabled"', '-'], input: 'stdin' },
@@ -110,6 +114,59 @@ const SEND_TAIL = 120 * 1024;   // what goes to the backend: the end of the outp
 const TIMEOUT_MS = 15 * 60 * 1000;
 const WRITE_TIMEOUT_MS = 45 * 60 * 1000;
 const timeoutFor = (mode, timeout) => timeout || (mode === 'write' ? WRITE_TIMEOUT_MS : TIMEOUT_MS);
+
+// Claude's event stream (CLAUDE_STREAM) turned back into text: what it says along the way (for the progress view), its final answer
+// and the tokens of the run. A line that is not one of its events is kept as plain text, so an older program still works.
+function claudeStream() {
+  let pending = '', result = null, usage = null, failed = false;
+  const line = text => {
+    const trimmed = text.trim();
+    if (!trimmed) return '';
+    let event = null;
+    if (trimmed[0] === '{') try { event = JSON.parse(trimmed); } catch { event = null; }
+    if (!event || typeof event.type !== 'string') return text + '\n';
+    if (event.type === 'assistant' && Array.isArray(event.message?.content)) {
+      return event.message.content.map(part => part?.type === 'text' && typeof part.text === 'string' ? part.text + '\n'
+        : part?.type === 'tool_use' && typeof part.name === 'string' ? '（' + part.name + '）\n' : '').join('');
+    }
+    if (event.type === 'result') {
+      if (typeof event.result === 'string') result = event.result;
+      if (event.usage && typeof event.usage === 'object') usage = event.usage;
+      failed = event.is_error === true;
+    }
+    return '';
+  };
+  return {
+    push(chunk) {
+      pending += chunk;
+      const lines = pending.split('\n');
+      pending = lines.pop();
+      return lines.map(line).join('');
+    },
+    end() {
+      const rest = line(pending);
+      pending = '';
+      return { rest, result, failed, tokens: tokensOf(usage) };
+    },
+  };
+}
+
+// Tokens of one run as {input, output, cached} (input includes what was read from the program's cache), or null when unknown.
+function tokensOf(usage) {
+  if (!usage) return null;
+  const n = v => Number.isFinite(v) && v >= 0 ? Math.round(v) : 0;
+  const cached = n(usage.cache_read_input_tokens);
+  const input = n(usage.input_tokens) + n(usage.cache_creation_input_tokens) + cached;
+  const output = n(usage.output_tokens);
+  return input || output ? { input, output, cached } : null;
+}
+
+// Codex prints the run's total at the end ("tokens used 12,345"); only the total is known.
+function codexTokens(text) {
+  const all = [...String(text || '').matchAll(/tokens used\D{0,4}([\d,]+)/gi)];
+  const total = all.length ? Number(all.at(-1)[1].replace(/,/g, '')) : NaN;
+  return Number.isFinite(total) && total > 0 ? { total } : null;
+}
 
 function killTree(child, platform) {
   try {
@@ -174,7 +231,9 @@ async function run(id, prompt, { mode = 'plan', cwd = null, model = null, secret
         cwd: dir, env: childEnv, shell: where.shell, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], detached: platform !== 'win32',
       });
       let output = '';
+      let received = 0;    // what the program printed, before turning Claude's events back into text
       let errors = '';     // the end of what it said on stderr: why it failed, when it says so
+      const stream = id === 'claude' ? claudeStream() : null;
       let finished = false;
       const timer = setTimeout(() => stop('AI 太久没有完成（超过 ' + Math.round(limit / 60000) + ' 分钟），已停止'), limit);
       const abort = () => stop('已取消', true);
@@ -195,9 +254,11 @@ async function run(id, prompt, { mode = 'plan', cwd = null, model = null, secret
       child.stderr.setEncoding('utf8');
       child.stdout.on('data', chunk => {
         if (finished) return;
-        output += chunk;
-        if (output.length > MAX_OUTPUT) { stop('AI 返回的内容太长了'); return; }
-        onProgress(chunk);
+        received += chunk.length;
+        if (received > MAX_OUTPUT) { stop('AI 返回的内容太长了'); return; }
+        const text = stream ? stream.push(chunk) : chunk;
+        output += text;
+        if (text) onProgress(text);
       });
       child.stderr.on('data', chunk => {
         if (finished) return;
@@ -209,11 +270,18 @@ async function run(id, prompt, { mode = 'plan', cwd = null, model = null, secret
       child.on('error', () => stop('没能启动 ' + providers.provider(id).name + ' 的程序'));
       child.on('close', code => {
         if (!finish()) return;
+        let tokens = null;
+        if (stream) {
+          const end = stream.end();
+          output += end.rest;
+          tokens = end.tokens;
+          if (end.result !== null) output = code !== 0 || end.failed ? output + end.result : end.result;
+        } else if (id === 'codex') tokens = codexTokens(output.slice(-4000) + '\n' + errors);
         if (code !== 0) {
           reject(new PlannerError(failureWords(providers.provider(id).name, output.slice(-600) + '\n' + errors)));
           return;
         }
-        resolvePromise({ output, tail: output.slice(-SEND_TAIL) });
+        resolvePromise({ output, tail: output.slice(-SEND_TAIL), tokens, promptChars: finalPrompt.length });
       });
       if (spec.input === 'stdin') child.stdin.end(finalPrompt);
       else child.stdin.end();
@@ -224,4 +292,4 @@ async function run(id, prompt, { mode = 'plan', cwd = null, model = null, secret
   }
 }
 
-module.exports = { failureWords, HEADLESS, WRITE, REVIEW, MODES, MODEL, PROMPT_FILE, TASK_FILE, argsFor, timeoutFor, run, resolve: resolveProgram, PlannerError };
+module.exports = { claudeStream, tokensOf, codexTokens, failureWords, HEADLESS, WRITE, REVIEW, MODES, MODEL, PROMPT_FILE, TASK_FILE, argsFor, timeoutFor, run, resolve: resolveProgram, PlannerError };
