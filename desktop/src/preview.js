@@ -28,6 +28,10 @@ const MIME = Object.freeze({
 const DESKTOP_SIZE = Object.freeze({ width: 1280, height: 800 });
 const MOBILE_SIZE = Object.freeze({ width: 390, height: 844 });
 const LOAD_TIMEOUT_MS = 12000;
+const previewOrigins = new WeakMap();
+function allowsNavigation(contents, url) {
+  try { return new URL(url).origin === previewOrigins.get(contents); } catch { return false; }
+}
 const SETTLE_MS = 600;
 
 // Find a static HTML entry page if the folder has one (even when package.json is present, an index.html without a build step can still be checked).
@@ -90,7 +94,7 @@ function startStaticServer(folder) {
 }
 
 // Capture screenshots and runtime health using Electron's offscreen BrowserWindow (isolated partition, external hosts blocked).
-async function captureWithElectron(folder, entry, { BrowserWindow, session }, trials = []) {
+async function captureWithElectron(folder, entry, { BrowserWindow, session }, exercise = null) {
   const srv = await startStaticServer(folder);
   const partition = 'sa-preview-' + crypto.randomBytes(6).toString('hex');
   const ses = session.fromPartition(partition, { cache: false });
@@ -108,10 +112,11 @@ async function captureWithElectron(folder, entry, { BrowserWindow, session }, tr
     show: false, width: DESKTOP_SIZE.width, height: DESKTOP_SIZE.height, backgroundColor: '#ffffff',
     webPreferences: { partition, sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, backgroundThrottling: false },
   });
+  previewOrigins.set(win.webContents, srv.url);
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   ses.on('will-download', event => event.preventDefault());
   win.webContents.on('will-navigate', (event, url) => {
-    if (!url.startsWith(srv.url + '/')) event.preventDefault();
+    if (!allowsNavigation(win.webContents, event.url || url)) event.preventDefault();
   });
   const errors = [];
   win.webContents.on('console-message', (_e, level, message) => {
@@ -124,6 +129,11 @@ async function captureWithElectron(folder, entry, { BrowserWindow, session }, tr
       win.loadURL(target),
       new Promise((_, reject) => setTimeout(() => reject(new Error('页面加载超时')), LOAD_TIMEOUT_MS)),
     ]);
+    if (exercise) {
+      await exercise(win, ses, target);
+      await ses.clearStorageData();
+      await win.loadURL(target);
+    }
     await new Promise(r => setTimeout(r, SETTLE_MS));
     const probe = await win.webContents.executeJavaScript(`(() => {
       const body = document.body;
@@ -136,9 +146,7 @@ async function captureWithElectron(folder, entry, { BrowserWindow, session }, tr
     win.setContentSize(MOBILE_SIZE.width, MOBILE_SIZE.height);
     await new Promise(r => setTimeout(r, 300));
     const mobilePng = (await win.webContents.capturePage()).toPNG();
-    win.setContentSize(DESKTOP_SIZE.width, DESKTOP_SIZE.height);
-    const results = await inWindow(trials, win, ses, target);
-    return { trials: results, captured: true, entry, title: probe.title, blank: Boolean(probe.blank), errors, desktopPng, mobilePng };
+    return { captured: true, entry, title: probe.title, blank: Boolean(probe.blank), errors, desktopPng, mobilePng };
   } catch (error) {
     return { captured: true, entry, title: '', blank: false, errors: errors.length ? errors : [String(error.message || error).slice(0, 200)], desktopPng: null, mobilePng: null };
   } finally {
@@ -173,10 +181,13 @@ class ArtifactStore {
     const entry = detectHtmlEntry(folder, files);
     if (!entry) return { captured: false };
     let res = null;
+    let results = [];
     if (typeof this.captureImpl === 'function') {
       res = await this.captureImpl(folder, entry, trials);
     } else if (this.electron && this.electron.BrowserWindow && this.electron.session) {
-      res = await captureWithElectron(folder, entry, this.electron, trials);
+      res = await captureWithElectron(folder, entry, this.electron, trials.length ? async (win, ses, target) => {
+        results = await inWindow(trials, win, ses, target);
+      } : null);
     } else {
       return { captured: false };
     }
@@ -198,9 +209,10 @@ class ArtifactStore {
     const record = {
       captured: true, entry: res.entry || entry, title: res.title || '', blank: Boolean(res.blank),
       errors: Array.isArray(res.errors) ? res.errors.slice(0, 10) : [],
-      ...(res.trials?.length ? { trials: res.trials } : {}),
       desktopFile, mobileFile, commit: String(commit || '').slice(0, 12), at: stamp,
     };
+    if (res.trials?.length) record.trials = res.trials;
+    else if (results.length) record.trials = results;
     const all = this.readAll(request);
     all[keyName] = record;
     this.writeAll(request, all);
@@ -263,4 +275,4 @@ class ArtifactStore {
   }
 }
 
-module.exports = { ArtifactStore, detectHtmlEntry, startStaticServer, captureWithElectron };
+module.exports = { ArtifactStore, detectHtmlEntry, startStaticServer, captureWithElectron, allowsNavigation };

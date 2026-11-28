@@ -3373,7 +3373,9 @@ function harden() {
   session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
   app.on('web-contents-created', (_event, contents) => {
     contents.setWindowOpenHandler(() => ({ action: 'deny' }));
-    contents.on('will-navigate', event => event.preventDefault());
+    contents.on('will-navigate', (event, url) => {
+      if (!preview.allowsNavigation(contents, event.url || url)) event.preventDefault();
+    });
     contents.on('will-attach-webview', event => event.preventDefault());
   });
 }
