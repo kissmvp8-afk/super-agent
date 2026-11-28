@@ -8,6 +8,7 @@ const guide = require('./idea-guide');
 const vaultFiles = require('./vault-files');
 const { START, END, noteName } = require('./obsidian');
 const tastes = require('./expert-tastes');
+const doing = require('./doing');
 
 function note(card, cards) {
   return [
@@ -174,6 +175,7 @@ class IdeaInbox {
     const experts = this.s.experts;
     c.sync = '已存在这台电脑。选一个笔记文件夹后会写成 Markdown 笔记（不需要装 Obsidian）。';
     if (root && fs.existsSync(root)) {
+      doing.say('正在把灵感卡存进笔记');
       try {
         if (!c.vault || c.vault === fs.realpathSync(root)) {
           const real = fs.realpathSync(root),
@@ -270,6 +272,7 @@ class IdeaInbox {
           );
         }
       }
+      doing.say('正在翻看总管笔记');
       const standards = guides.guidance(experts, id, projectLabel);
       const shared = scope ? guides.guidance(experts, guides.DISTRICT, null, true).tastes : [];
       const corrections = Object.values(this.cards)
@@ -289,6 +292,7 @@ class IdeaInbox {
       let model = null,
         by = null;
       for (let attempt = 0; attempt < 2; attempt++) {
+        doing.say(attempt ? '换个问法，再想一次' : active ? '正在把你的回答补进灵感卡' : '正在理解这个想法');
         const result = await this.s.model(
           guide.prompt({
             ...inputs,
@@ -334,6 +338,7 @@ class IdeaInbox {
             missing: [],
             created: Date.now(),
           };
+      doing.say('正在整理灵感卡');
       guide.apply(
         c,
         text,

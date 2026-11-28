@@ -1,0 +1,80 @@
+'use strict';
+// 「总管正在做什么」: one quiet line under the conversation while a coordinator works out its answer: a breathing dot, what it is
+// doing now in plain words (sent by the computer: doing.js, as assistant:doing / coordinator:doing) and, after a few seconds, how
+// long it has been. A new line slides in softly over the old one; the same line is never redrawn, so nothing flickers.
+// DoingLine.make({ label, words }) gives { el, set({ words, who }), stop() }; the element is kept and moved, never rebuilt.
+((root, factory) => {
+  if (typeof module === 'object' && module.exports) module.exports = factory();
+  else root.DoingLine = factory();
+})(typeof globalThis !== 'undefined' ? globalThis : window, () => {
+  const calm = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const EASE = 'cubic-bezier(.16, 1, .3, 1)';   // --ease-out
+  const SHOW_TIME_AFTER = 4;                     // seconds: a quick answer needs no clock
+
+  function seconds(s) {
+    if (s < 60) return s + ' 秒';
+    return Math.floor(s / 60) + ' 分' + (s % 60 ? ' ' + (s % 60) + ' 秒' : '');
+  }
+
+  function make({ label = '', words = '正在理解你的意思', start = Date.now() } = {}) {
+    const doc = document;
+    const el = doc.createElement('div');
+    el.className = 'doing';
+    const from = doc.createElement('div');
+    from.className = 'doing-from';
+    from.textContent = label;
+    from.hidden = !label;
+    const row = doc.createElement('div');
+    row.className = 'doing-row';
+    row.setAttribute('role', 'status');
+    row.setAttribute('aria-live', 'polite');
+    const dot = doc.createElement('span');
+    dot.className = 'doing-dot';
+    dot.setAttribute('aria-hidden', 'true');
+    const box = doc.createElement('span');
+    box.className = 'doing-words';
+    const now = doc.createElement('span');
+    now.className = 'doing-now';
+    now.textContent = words;
+    box.append(now);
+    const time = doc.createElement('span');
+    time.className = 'doing-time';
+    row.append(dot, box, time);
+    el.append(from, row);
+
+    let current = words, who = '', stopped = false;
+    const tick = () => {
+      const s = Math.floor((Date.now() - start) / 1000);
+      time.textContent = s >= SHOW_TIME_AFTER ? seconds(s) : '';
+    };
+    const clock = setInterval(tick, 1000);
+
+    function set(next = {}) {
+      if (stopped) return;
+      if (next.who && next.who !== who && label) {
+        who = next.who;
+        from.textContent = label + ' · ' + who;
+      }
+      const w = typeof next.words === 'string' && next.words.trim() ? next.words.trim() : '';
+      if (!w || w === current) return;
+      current = w;
+      const fresh = doc.createElement('span');
+      fresh.className = 'doing-now';
+      fresh.textContent = w;
+      const old = [...box.children];
+      if (calm() || !fresh.animate || !box.isConnected) { box.replaceChildren(fresh); return; }
+      // the old line drifts up and fades as the new one rises in under it: one movement, like a page of water turning
+      for (const o of old) {
+        o.classList.add('leaving');
+        o.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(-6px)' }],
+          { duration: 200, easing: 'cubic-bezier(.4, 0, 1, 1)', fill: 'forwards' }).finished.then(() => o.remove(), () => o.remove());
+      }
+      box.append(fresh);
+      fresh.animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: 320, delay: 60, easing: EASE, fill: 'backwards' });
+    }
+    function stop() { stopped = true; clearInterval(clock); }
+    return { el, set, stop, get words() { return current; } };
+  }
+
+  return { make, seconds };
+});

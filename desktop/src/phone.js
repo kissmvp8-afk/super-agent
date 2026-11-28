@@ -20,6 +20,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { briefAnswer, districtBrief } = require('./neighborhood');
 const { statusQueryScope } = require('./coordinator');
+const doing = require('./doing');
 const { Push, checkSubscription } = require('./push');
 
 const PAGE_DIR = path.join(__dirname, 'mobile');
@@ -290,6 +291,7 @@ async function askAssistant(a, body, { fail = (status, words) => Object.assign(n
   const text = typeof body.text === 'string' ? body.text.trim() : '';
   if (!text) throw fail(400, '请先写下你想问什么');
   if (text.length > MAX_TEXT) throw fail(400, '内容太长了（最多 ' + MAX_TEXT + ' 个字），请分几次发');
+  doing.say('正在理解你的意思');
   // A fragment or an answer on a card needs expert notes and project names, never every project's live ledger.
   const guide = require('./idea-guide');
   if (a.guideIdea && body.project == null && body.folder == null && (guide.intent(text) || body.ref || guide.delegated(text)) &&
@@ -316,11 +318,11 @@ async function askAssistant(a, body, { fail = (status, words) => Object.assign(n
     const money = /(?:花了|花费|开销|账单|支出).{0,8}(?:多少|怎么样|如何|多少钱)|(?:花费|开销|账单|支出)[？?。 ]*$/.test(text);
     if (a.districtReport && money && !guide.intent(text)) {
       const named = list.filter(p=>text.includes(p.name));
-      if (named.length <= 1) return a.districtReport(named[0]?.id || null,buildings);
+      if (named.length <= 1) { doing.say('正在汇总花费'); return a.districtReport(named[0]?.id || null,buildings); }
     }
     const general = /^(?:(?:现在|各个|所有|各栋|项目|楼|小区|都|的)\s*)*(?:怎么样了?|进展如何|花了多少钱|花费多少|有什么要我看的)[？?。 ]*$/.test(text);
     if (a.districtReport && (general || (route.explicit && !byId && !byFolder && !list.some(p=>text.includes(p.name)))))
-      return a.districtReport(null,buildings);
+      { doing.say('正在汇总各栋楼的进度'); return a.districtReport(null,buildings); }
     if (!byId && !byFolder && !route.explicit && route.kind !== 'select') {
       const explicitWork = route.kind === 'project' && !guide.intent(text) && !body.ref && !guide.casual(text);
       if (!explicitWork) {
@@ -358,6 +360,7 @@ async function askAssistant(a, body, { fail = (status, words) => Object.assign(n
   const noted = made => ({ reply: '记下了，交给「' + p.name + '」的总管去规划。', made: made.id, choices: [],
     links: [{ project: p.id, folder: p.folder, request: made.id, name: p.name, words: made.words, text: made.text.slice(0, 40) }] });
   if (typeof a.sendCoordinator !== 'function') return noted(requestView(await a.submitRequest(text, p.folder)));
+  doing.say('正在交给「' + p.name + '」的总管');
   const res = await a.sendCoordinator(text, p.folder);
   if (res.created) return noted(requestView(res.created));
   return { reply: String(res.reply || '').slice(0, 1000), from: p.name, choices: [],
@@ -577,6 +580,12 @@ class PhoneLink {
     if (this.pending.unref) this.pending.unref();
   }
 
+  // One phone only, at once (not coalesced, and not a reason to reload): what its coordinator is doing now.
+  _tell(id, message) {
+    const line = 'data: ' + JSON.stringify(message) + '\n\n';
+    for (const s of this.streams) if (s.phone === id) s.write(line);
+  }
+
   // ---- notifications on the phone (push.js) ----------------------------------------------------------------------------------
   // After things settle, every project is looked at; what newly waits for the user is told to each phone that turned
   // notifications on. Runs whether or not the phone's page is open, while the phone link is on.
@@ -703,7 +712,11 @@ class PhoneLink {
     if (url.pathname === '/api/events' && req.method === 'GET') return this._stream(req, res, phone);
     if (req.method !== 'POST') throw new PhoneLinkError(405, '不支持的操作');
     const body = await this._body(req);
-    const result = await this._act(url.pathname.slice(5), body, phone);
+    const name = url.pathname.slice(5);
+    // Asking a coordinator: while it works, the asking phone hears what it is doing now (doing.js), on its own event stream.
+    const result = phone && (name === 'assistant' || name === 'submit')
+      ? await doing.track(now => this._tell(phone.id, { kind: 'doing', ...now }), () => this._act(name, body, phone))
+      : await this._act(name, body, phone);
     return this._json(res, 200, result === undefined ? null : result);
   }
 

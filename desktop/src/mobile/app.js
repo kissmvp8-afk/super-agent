@@ -259,7 +259,7 @@
     // the computer may already show what you asked (a live update came first): then only the dots wait under it
     const echoed = asking && messages.some(m => m.role === 'user' && !asking.known.has(m.id) && m.text === asking.text);
     paint($('list'), items.map(x => x.html).join('')
-      + (asking ? '<div class="turn" data-id="asking">' + (echoed ? '' : '<div class="me">' + esc(asking.text) + '</div>') + typing() + '</div>' : '')
+      + (asking ? '<div class="turn" data-id="asking">' + (echoed ? '' : '<div class="me">' + esc(asking.text) + '</div>') + doingHtml() + '</div>' : '')
       + queued.map(q => '<div class="turn" data-id="' + esc(q.draft) + '"><div class="me">' + esc(q.text) + '</div><div class="event">等电脑上线后发送</div></div>').join(''));
     for (const r of requests) known.add(r.id);
     $('empty').hidden = Boolean(floor || visible.length || thread.length || queued.length || asking);
@@ -504,7 +504,7 @@
       const choices = (m.choices || []).map(c => '<button class="pick" type="button" data-pick="' + esc(c.project) + '" data-for="' + esc(m.id) + '">' + esc(c.name) + '</button>').join('');
       return '<div class="turn" data-id="' + esc(m.id) + '"><div class="ai">' + from + lines + seed + (m.card ? '<button type="button" data-idea="' + esc(m.card.id) + '">查看灵感卡</button>' : '') + '</div>'
         + (links ? '<div class="golinks">' + links + '</div>' : '') + (choices ? '<div class="picks">' + choices + '</div>' : '') + '</div>';
-    }).join('') + (thinking ? '<div class="turn" data-id="thinking">' + typing() + '</div>' : ''));
+    }).join('') + (thinking ? '<div class="turn" data-id="thinking">' + doingHtml('小区总管') + '</div>' : ''));
     const turn = (chat.at(-1)?.id || '') + String(thinking);
     const changed = turn !== lastChatTurn; lastChatTurn = turn;
     if (on && changed && !viewing) requestAnimationFrame(() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: calm() ? 'instant' : 'smooth' }));
@@ -528,6 +528,7 @@
     if (thinking) return;
     if (!project) chat.push({ role: 'me', id: 'm' + Date.now().toString(36), text });
     thinking = true;
+    doingStart();
     saveChat();
     drawChat();
     try {
@@ -542,6 +543,7 @@
       chat.push({ role: 'ai', id: 'a' + Date.now().toString(36), text: error instanceof Away ? '电脑不在线，等它上线再问我。' : error.message, links: [], choices: [] });
     }
     thinking = false;
+    doingEnd();
     saveChat();
     drawChat();
   }
@@ -633,9 +635,10 @@
     ask.value = '';
     ask.dispatchEvent(new Event('input'));
     asking = { text, known: new Set(messages.map(m => m.id)) };   // your words show at once, and the dots until the answer (or the new request's card) is there
+    doingStart();
     drawHome();
     try {
-      await api('submit', draft);
+      await api('submit', draft).finally(doingEnd);
       selectedProjectIdea = null;
       if (viewing === draft.project) {
         const [list, said2] = await Promise.all([api('requests', { project: viewing }), api('messages', { project: viewing })]).catch(() => [requests, messages]);
@@ -1118,6 +1121,45 @@
   }
 
   const typing = () => '<div class="typing" aria-label="正在进行"><i></i><i></i><i></i></div>';
+  // 「总管正在做什么」 while a coordinator works out its answer (the computer's doing.js; the computer's page has the same line):
+  // a breathing dot, what it is doing now in plain words, and after a few seconds how long it has been.
+  let doingNow = null, doingClock = null;
+  const doingSecs = () => doingNow ? Math.floor((Date.now() - doingNow.start) / 1000) : 0;
+  const doingTime = () => { const s = doingSecs(); return s < 4 ? '' : s < 60 ? s + ' 秒' : Math.floor(s / 60) + ' 分' + (s % 60 ? ' ' + (s % 60) + ' 秒' : ''); };
+  function doingHtml(label = '') {
+    const d = doingNow || { words: '正在理解你的意思', who: '' };
+    return '<div class="doing">' + (label ? '<div class="from doing-from">' + esc(label + (d.who ? ' · ' + d.who : '')) + '</div>' : '')
+      + '<div class="doing-row" role="status" aria-live="polite"><span class="doing-dot" aria-hidden="true"></span><span class="doing-words"><span class="doing-now">'
+      + esc(d.words) + '</span></span><span class="doing-time">' + esc(doingTime()) + '</span></div></div>';
+  }
+  function doingStart() {
+    doingNow = { words: '正在理解你的意思', who: '', start: Date.now() };
+    clearInterval(doingClock);
+    doingClock = setInterval(() => { for (const t of document.querySelectorAll('.doing-time')) t.textContent = doingTime(); }, 1000);
+  }
+  function doingEnd() { doingNow = null; clearInterval(doingClock); doingClock = null; }
+  function doingSet(m) {
+    if (!doingNow) return;
+    const words = typeof m.words === 'string' && m.words.trim() ? m.words.trim().slice(0, 40) : doingNow.words;
+    const who = typeof m.who === 'string' ? m.who.slice(0, 20) : doingNow.who;
+    const changed = words !== doingNow.words;
+    doingNow.words = words;
+    if (who && who !== doingNow.who) {
+      doingNow.who = who;
+      for (const f of document.querySelectorAll('.doing-from')) f.textContent = '小区总管 · ' + who;
+    }
+    if (!changed) return;
+    for (const box of document.querySelectorAll('.doing-words')) {
+      const fresh = document.createElement('span');
+      fresh.className = 'doing-now';
+      fresh.textContent = words;
+      if (calm() || !fresh.animate) { box.replaceChildren(fresh); continue; }
+      for (const o of box.children) o.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(-6px)' }],
+        { duration: 200, easing: 'cubic-bezier(.4, 0, 1, 1)', fill: 'forwards' }).finished.then(() => o.remove(), () => o.remove());
+      box.append(fresh);
+      fresh.animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: 320, delay: 60, easing: 'cubic-bezier(.16, 1, .3, 1)', fill: 'backwards' });
+    }
+  }
   const CHEV = '<svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
   const TICK = '<svg class="tick" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
 
@@ -1736,7 +1778,15 @@
           buffer += decoder.decode(value, { stream: true });
           const parts = buffer.split('\n\n');
           buffer = parts.pop();
-          if (parts.some(p => p.startsWith('data:'))) soon();
+          // 「总管正在做什么」 comes on the same stream but changes only that line; anything else: reload what is shown
+          let other = false;
+          for (const p of parts) {
+            if (!p.startsWith('data:')) continue;
+            let m = null;
+            try { m = JSON.parse(p.slice(5)); } catch { m = null; }
+            if (m && m.kind === 'doing') doingSet(m); else other = true;
+          }
+          if (other) soon();
         }
       } catch { /* the computer went away */ }
       setOnline(false);

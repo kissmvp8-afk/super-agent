@@ -376,6 +376,16 @@
   let talk = (() => { try { return JSON.parse(localStorage.getItem('assistant.talk') || '[]'); } catch { return []; } })();
   let thinking = false;
   let founding = false;
+  // While the 小区总管 works: what it is doing now (doing-line.js), told by the computer as it goes (doing.js).
+  let homeDoing = null, homeDoingLi = null;
+  function homeDoingTurn() {
+    if (!homeDoingLi || !homeDoingLi.contains(homeDoing.el)) {
+      homeDoingLi = el('li', 'assistant-turn ai thinking');
+      homeDoingLi.append(homeDoing.el);
+    }
+    return homeDoingLi;
+  }
+  api.onAssistantDoing?.(now => homeDoing?.set(now));
   const keepTalk = () => { talk = talk.slice(-30); try { localStorage.setItem('assistant.talk', JSON.stringify(talk)); } catch { /* not kept */ } };
   let resumedIdea = null, projectIdea = null;
   function openIdeas(scope, selected = null) {
@@ -528,7 +538,7 @@
         li.append(picks);
       }
       return li;
-    }), ...(thinking ? [el('li', 'assistant-turn ai thinking', '…')] : []));
+    }), ...(thinking && homeDoing ? [homeDoingTurn()] : []));
     helperUi.thread.scrollTo({ top: helperUi.thread.scrollHeight, behavior: reducedMotion() ? 'auto' : 'smooth' });
   }
   async function askHelper(text, folder = null) {
@@ -536,6 +546,7 @@
     const history = talk.map(m => ({ role: m.role, text: m.text, idea: Boolean(m.idea) }));
     if (!folder) talk.push({ role: 'me', id: 'm' + Date.now().toString(36), text });
     thinking = true;
+    homeDoing = window.DoingLine.make({ label: '小区总管' });
     keepTalk();
     drawTalk();
     try {
@@ -549,6 +560,8 @@
       talk.push({ role: 'ai', id: 'a' + Date.now().toString(36), text: plainError(error), links: [], choices: [] });
     }
     thinking = false;
+    homeDoing?.stop();
+    homeDoing = null;
     keepTalk();
     drawTalk();
   }
@@ -6052,6 +6065,8 @@
   ui.projectsChoose.addEventListener('click', chooseProject);
 
   const composerPlaceholder = ui.input.placeholder;
+  let projectDoing = null;
+  api.onCoordinatorDoing?.(now => { if (projectDoing && now && now.folder === state.project?.folder) projectDoing.set(now); });
   ui.input.addEventListener('input', () => { ui.send.disabled = !ui.input.value.trim(); ui.error.textContent = ''; autoGrow(ui.input, 220); });
   ui.input.addEventListener('keydown', event => {
     if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) { event.preventDefault(); ui.composer.requestSubmit(); }
@@ -6064,7 +6079,11 @@
     let sent = null;
     // The one input box is the project coordinator: a new request is written down at once; a setting, a question about progress,
     // a list of things or a follow-up on earlier work gets its answer in the coordinator's conversation above.
-    const thinking = setTimeout(() => { ui.error.textContent = ''; ui.input.placeholder = '正在理解你的意思……'; }, 400);
+    // A quick answer needs no line; one that takes a moment says what the project's 总管 is doing now (doing.js).
+    const doingBox = $('composer-doing');
+    projectDoing = window.DoingLine.make({});
+    doingBox.replaceChildren(projectDoing.el);
+    const thinking = setTimeout(() => { ui.error.textContent = ''; doingBox.hidden = false; }, 400);
     try {
       const c = projectIdea?.scope === projectsCache.find(p=>p.folder === state.project?.folder)?.cityId ? projectIdea : null;
       const res = await api.sendCoordinator(text, pendingRefs.length ? pendingRefs : null, selectedFloor,c && {id:c.id,version:c.version});
@@ -6086,6 +6105,10 @@
       return;
     } finally {
       clearTimeout(thinking);
+      projectDoing?.stop();
+      projectDoing = null;
+      doingBox.hidden = true;
+      doingBox.replaceChildren();
       ui.input.placeholder = composerPlaceholder;
     }
     if (state.autopilot && sent && state.providers.some(p => p.chosen && p.ready)) {

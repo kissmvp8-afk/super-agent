@@ -218,6 +218,17 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .typing i { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); animation: blink 1.4s var(--ease) infinite; }
 .typing i:nth-child(2) { animation-delay: .2s; }
 .typing i:nth-child(3) { animation-delay: .4s; }
+/* 「总管正在做什么」: a breathing dot and one plain line; a new line takes the old one's place in the same cell */
+.doing { align-self: flex-start; max-width: 100%; }
+.doing-from { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+.doing-row { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 14px; min-height: 24px; }
+.doing-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: color-mix(in srgb, var(--accent) 70%, var(--muted));
+  animation: doing-breathe var(--motion-tide) var(--ease-flow) infinite; }
+.doing-words { display: inline-grid; min-width: 0; overflow: hidden; }
+.doing-now { grid-area: 1 / 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.doing-time { flex: none; color: var(--off); font-size: 12px; font-variant-numeric: tabular-nums; }
+.doing-time:empty { display: none; }
+@keyframes doing-breathe { 0%, 100% { opacity: .35; scale: .8; } 50% { opacity: 1; scale: 1; } }
 @keyframes blink { 0%, 80%, 100% { opacity: .25; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-2px); } }
 
 /* modules in the conversation: tap to unfold */

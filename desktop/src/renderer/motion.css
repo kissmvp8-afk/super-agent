@@ -159,7 +159,11 @@ details[open]::details-content { height: auto; opacity: 1; }
 .outline-body > :nth-child(4) { animation-delay: calc(var(--stagger) * 3); }
 .outline-body > :nth-child(n+5) { animation-delay: calc(var(--stagger) * 4); }
 .assistant-turn { animation: arrive var(--motion-base) var(--ease-out) both; }
-.assistant-turn.thinking { animation: arrive-soft var(--motion-base) var(--ease-out) both, breathe-seg var(--motion-tide) var(--ease-flow) infinite; }
+.assistant-turn.thinking { animation: arrive-soft var(--motion-base) var(--ease-out) both; }
+/* 总管正在做什么: only the dot breathes (one slow breath, like the tide); the words stay still and readable */
+.doing-dot { animation: doing-breathe var(--motion-tide) var(--ease-flow) infinite; }
+.composer-doing:not([hidden]) { animation: arrive-soft var(--motion-base) var(--ease-out) both; }
+@keyframes doing-breathe { 0%, 100% { opacity: .35; scale: .8; } 50% { opacity: 1; scale: 1; } }
 .outline-body.settled > .card, .drawer .helper, #role-detail, #team-card { animation: none; }
 
 /* the progress tree grows: the trunk first, then the branches out of it */
