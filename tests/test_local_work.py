@@ -375,15 +375,6 @@ class LedgerTests(unittest.TestCase):
         with self.assertRaisesRegex(WorkError, '已经放进'):
             self.ledger.applied('r1', ['app.js'])
 
-    def deliver(self):
-        self.start()
-        self.finish_module(0)
-        self.finish_module(1, criteria=('pass', 'pass'))
-        self.ledger.decide('r1', 1, 2, True)
-        self.merge(1, T0 + 4)
-        self.assertEqual(self.begin(T0 + 5), {'action': 'finished'})
-        self.ledger.applied('r1', ['index.html', 'modules/monthly-total/sum.js'], now=T0 + 6)
-
     def test_pointing_at_a_finished_preview_reopens_only_the_exact_reviewed_module(self):
         self.deliver()
         state = self.ledger.state('r1')
@@ -396,6 +387,15 @@ class LedgerTests(unittest.TestCase):
         self.assertFalse(updated['grant']['active'])
         with self.assertRaisesRegex(WorkError, '版本'):
             self.ledger.point_revision('r1', 1, step, module['commit'], '再次发送')
+
+    def deliver(self):
+        self.start()
+        self.finish_module(0)
+        self.finish_module(1, criteria=('pass', 'pass'))
+        self.ledger.decide('r1', 1, 2, True)
+        self.merge(1, T0 + 4)
+        self.assertEqual(self.begin(T0 + 5), {'action': 'finished'})
+        self.ledger.applied('r1', ['index.html', 'modules/monthly-total/sum.js'], now=T0 + 6)
 
     def test_one_sentence_after_delivery_goes_to_that_modules_ai_and_is_delivered_again(self):
         with self.assertRaisesRegex(WorkError, '放进项目文件夹以后'):
