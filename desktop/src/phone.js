@@ -1010,20 +1010,28 @@ class PhoneLink {
       }
       case 'shot-points': {
         const id = request(), module = index('module');
-        if (!['desktop','mobile'].includes(b.which) || !a.shots) throw new PhoneLinkError(400, '请求格式不对');
+        if (!['desktop', 'mobile'].includes(b.which) || !a.shots) throw new PhoneLinkError(400, '请求格式不对');
         const state = await scoped(a.workState, id);
         const m = state?.modules?.find(item => item.index === module);
+        const finished = m?.state === 'done' && state.finished;
+        if (finished && !this.allowStart) throw new PhoneLinkError(403, '交付后的修改请在电脑上确认');
+        if (!m || (m.state !== 'accepting' && !finished)) throw new PhoneLinkError(409, '验收版本已经更新');
         const rec = (await a.shots(id))[module];
-        if (!rec?.commit || rec.at !== b.at || !m?.commit?.startsWith(rec.commit) || !(m.state === 'accepting' || (m.state === 'done' && state.finished && this.allowStart)))
+        const step = m.steps?.at(-1)?.step_no;
+        if (!rec?.commit || rec.at !== b.at || !m.commit?.startsWith(rec.commit) || !step)
           throw new PhoneLinkError(409, '验收版本已经更新');
-        return { step:m.steps.at(-1)?.step_no, anchors:(rec.points?.[b.which] || []).map(({ label, tag, rect }) => ({label,tag,rect})) };
+        const anchors = (rec.points?.[b.which] || []).map(({ label, tag, rect }) => ({ label, tag, rect }));
+        return { step, anchors };
       }
       case 'point-feedback': {
-        if (!Number.isSafeInteger(b.step) || b.step < 1 || !Array.isArray(b.points) || !a.pointFeedback) throw new PhoneLinkError(400, '请求格式不对');
-        if (!this.allowStart && (await scoped(a.workState,request()))?.modules?.find(m=>m.index===b.module)?.state !== 'accepting') throw new PhoneLinkError(403,'开工请在电脑上确认');
-        await scoped(a.pointFeedback, request(), index('module'), b.step, b.at, b.points);
-        this.notify('work', request());
-        return {ok:true};
+        const id = request(), module = index('module');
+        if (!Number.isSafeInteger(b.step) || b.step < 1 || !Array.isArray(b.points) || !a.pointFeedback)
+          throw new PhoneLinkError(400, '请求格式不对');
+        if (!this.allowStart && (await scoped(a.workState, id))?.modules?.find(m => m.index === module)?.state !== 'accepting')
+          throw new PhoneLinkError(403, '交付后的修改请在电脑上确认');
+        await scoped(a.pointFeedback, id, module, b.step, b.at, b.points, this.allowStart);
+        this.notify('work', id);
+        return { ok: true };
       }
       case 'start-words': {   // what the confirm sheet says, the same words as the computer's dialog
         if (!this.allowStart) throw new PhoneLinkError(403, '开工请在电脑上确认');
