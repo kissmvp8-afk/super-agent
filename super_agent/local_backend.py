@@ -343,6 +343,8 @@ def _work(channel, method, params):
             if params.get('step') is not None:
                 return work.live(rid, _int(params.get('step')))
             return [v for v in (work.live(rid, n) for n in work.running_writes(rid)) if v]
+        if method == 'work.point_revision':
+            return work.point_revision(rid, _int(params.get('module')), _int(params.get('review_step')), params.get('commit'), params.get('text'))
         if method == 'work.prompt':
             return work.prompt_for(rid, _int(params.get('module')), request['text'])
         if method == 'work.adopt':

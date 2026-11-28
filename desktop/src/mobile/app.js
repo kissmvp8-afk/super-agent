@@ -1246,6 +1246,20 @@
       if (!src || img.src === src) return;
       img.addEventListener('load', () => img.classList.add('in'), { once: true });
       img.src = src;
+      const [module, view, stamp] = img.dataset.shot.split(':');
+      const m = detail.work?.modules.find(item => item.index === Number(module));
+      const finished = m?.state === 'done' && detail.work.finished && state?.allowStart;
+      if ((!finished && m?.state !== 'accepting') || !m?.shot?.pointable) return;
+      const button = document.createElement('button'); button.textContent='点出要改的地方'; button.type='button';
+      button.onclick=async()=>{
+        try {
+          const at=Number(stamp), data=await requestApi('shot-points',{request:req,module:Number(module),which:view,at});
+          window.pointFeedback({ src,anchors:data.anchors,criteria:finished ? [{index:0,text:'修改这一版'}] : m.criteria.filter(c=>c.result==='pending'),view,
+            send:points=>requestApi('point-feedback',{request:req,module:Number(module),step:data.step,at,points}),
+            onDone:()=>refresh() });
+        } catch(e) { button.textContent=e.message; }
+      };
+      img.closest('figure').append(button);
     }
   }
 

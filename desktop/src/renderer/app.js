@@ -4615,17 +4615,26 @@
     box.append(head);
     if (art.desktop || art.mobile) {
       const shots = el('div', 'artifact-shots');
-      const addFig = (src, caption) => {
+      const addFig = (src, caption, view) => {
         const fig = el('figure', 'artifact-figure');
         const img = document.createElement('img');
         img.src = src;
         img.alt = caption;
         img.addEventListener('click', () => openShot(src, '模块 ' + (m.index + 1) + '「' + m.name + '」· ' + caption));
         fig.append(img, el('figcaption', null, caption + '（点开放大）'));
+        const pending = m.state === 'done' && workState.finished ? [{index:0,text:'修改这一版'}] : m.criteria.filter(c => c.result === 'pending');
+        if (pending.length && ['accepting','done'].includes(m.state) && art.points?.[view]?.length && art.commit && m.commit?.startsWith(art.commit)) {
+          const request = current.id, step = m.steps.at(-1).step_no;
+          fig.append(button('点出要改的地方', 'link', () => window.pointFeedback({
+            src, anchors:art.points[view], criteria:pending, view,
+            send:points => api.pointFeedback(request, m.index, step, art.at, points),
+            onDone:() => { if (current?.id === request) loadOutline(); },
+          })));
+        }
         shots.append(fig);
       };
-      if (art.desktop) addFig(art.desktop, '电脑宽屏 (1280×800)');
-      if (art.mobile) addFig(art.mobile, '手机窄屏 (390×844)');
+      if (art.desktop) addFig(art.desktop, '电脑宽屏 (1280×800)', 'desktop');
+      if (art.mobile) addFig(art.mobile, '手机窄屏 (390×844)', 'mobile');
       box.append(shots);
     }
     if (art.errors && art.errors.length) {

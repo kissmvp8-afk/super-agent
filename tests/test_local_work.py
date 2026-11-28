@@ -384,6 +384,19 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(self.begin(T0 + 5), {'action': 'finished'})
         self.ledger.applied('r1', ['index.html', 'modules/monthly-total/sum.js'], now=T0 + 6)
 
+    def test_pointing_at_a_finished_preview_reopens_only_the_exact_reviewed_module(self):
+        self.deliver()
+        state = self.ledger.state('r1')
+        module = state['modules'][1]
+        step = module['steps'][-1]['step_no']
+        with self.assertRaisesRegex(WorkError, '版本'):
+            self.ledger.point_revision('r1', 1, step - 1, module['commit'], '把按钮变大')
+        updated = self.ledger.point_revision('r1', 1, step, module['commit'], '把按钮变大')
+        self.assertEqual([m['state'] for m in updated['modules']], ['done', 'waiting'])
+        self.assertFalse(updated['grant']['active'])
+        with self.assertRaisesRegex(WorkError, '版本'):
+            self.ledger.point_revision('r1', 1, step, module['commit'], '再次发送')
+
     def test_one_sentence_after_delivery_goes_to_that_modules_ai_and_is_delivered_again(self):
         with self.assertRaisesRegex(WorkError, '放进项目文件夹以后'):
             self.start()

@@ -34,6 +34,8 @@ const PAGE_FILES = Object.freeze({
   // the request's office building, the same drawing as on the computer (renderer/building.js, its pixel figures in mascots.js)
   '/research-charts.js': ['../renderer/research-charts.js', 'text/javascript; charset=utf-8'],
   '/research-charts.css': ['../renderer/research-charts.css', 'text/css; charset=utf-8'],
+  '/point-feedback.js': ['../renderer/point-feedback.js', 'text/javascript; charset=utf-8'],
+  '/point-feedback.css': ['../renderer/point-feedback.css', 'text/css; charset=utf-8'],
   '/building.js': ['../renderer/building.js', 'text/javascript; charset=utf-8'],
   '/building.css': ['../renderer/building.css', 'text/css; charset=utf-8'],
   '/idea-box.js': ['../renderer/idea-box.js', 'text/javascript; charset=utf-8'],
@@ -164,6 +166,7 @@ function shotsView(records) {
   for (const [key, r] of Object.entries(records || {})) {
     if (!/^\d{1,3}$/.test(key) || !r || !r.captured || !(r.mobileFile || r.desktopFile)) continue;
     out[key] = { mobile: Boolean(r.mobileFile), desktop: Boolean(r.desktopFile), blank: Boolean(r.blank),
+       ...(r.commit && r.points ? { pointable:true } : {}),
       errors: Array.isArray(r.errors) ? r.errors.length : 0, at: Number(r.at) || 0 };
   }
   return out;
@@ -1004,6 +1007,23 @@ class PhoneLink {
         if (b.which !== 'mobile' && b.which !== 'desktop') throw new PhoneLinkError(400, '请求格式不对');
         const src = await scoped(a.shot, request(), index('module'), b.which);
         return { src: typeof src === 'string' && src.startsWith('data:image/png;base64,') ? src : null };
+      }
+      case 'shot-points': {
+        const id = request(), module = index('module');
+        if (!['desktop','mobile'].includes(b.which) || !a.shots) throw new PhoneLinkError(400, '请求格式不对');
+        const state = await scoped(a.workState, id);
+        const m = state?.modules?.find(item => item.index === module);
+        const rec = (await a.shots(id))[module];
+        if (!rec?.commit || rec.at !== b.at || !m?.commit?.startsWith(rec.commit) || !(m.state === 'accepting' || (m.state === 'done' && state.finished && this.allowStart)))
+          throw new PhoneLinkError(409, '验收版本已经更新');
+        return { step:m.steps.at(-1)?.step_no, anchors:(rec.points?.[b.which] || []).map(({ label, tag, rect }) => ({label,tag,rect})) };
+      }
+      case 'point-feedback': {
+        if (!Number.isSafeInteger(b.step) || b.step < 1 || !Array.isArray(b.points) || !a.pointFeedback) throw new PhoneLinkError(400, '请求格式不对');
+        if (!this.allowStart && (await scoped(a.workState,request()))?.modules?.find(m=>m.index===b.module)?.state !== 'accepting') throw new PhoneLinkError(403,'开工请在电脑上确认');
+        await scoped(a.pointFeedback, request(), index('module'), b.step, b.at, b.points);
+        this.notify('work', request());
+        return {ok:true};
       }
       case 'start-words': {   // what the confirm sheet says, the same words as the computer's dialog
         if (!this.allowStart) throw new PhoneLinkError(403, '开工请在电脑上确认');

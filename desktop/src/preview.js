@@ -126,11 +126,16 @@ async function captureWithElectron(folder, entry, { BrowserWindow, session }) {
       const visual = body.querySelectorAll('canvas, svg, img, video, input, button, table').length;
       return { blank: text.length === 0 && visual === 0, title: String(document.title || '').slice(0, 120) };
     })()`).catch(() => ({ blank: false, title: '' }));
+    const measure = () => win.webContents.executeJavaScriptInIsolatedWorld(999, [
+      { code: '(' + require('./preview-points').measure.toString() + ')()' },
+    ]).catch(() => []);
+    const desktopPoints = await measure();
     const desktopPng = (await win.webContents.capturePage()).toPNG();
     win.setContentSize(MOBILE_SIZE.width, MOBILE_SIZE.height);
     await new Promise(r => setTimeout(r, 300));
+    const mobilePoints = await measure();
     const mobilePng = (await win.webContents.capturePage()).toPNG();
-    return { captured: true, entry, title: probe.title, blank: Boolean(probe.blank), errors, desktopPng, mobilePng };
+    return { captured: true, entry, title: probe.title, blank: Boolean(probe.blank), errors, desktopPng, mobilePng, points: { desktop: desktopPoints, mobile: mobilePoints } };
   } catch (error) {
     return { captured: true, entry, title: '', blank: false, errors: errors.length ? errors : [String(error.message || error).slice(0, 200)], desktopPng: null, mobilePng: null };
   } finally {
@@ -190,6 +195,7 @@ class ArtifactStore {
     const record = {
       captured: true, entry: res.entry || entry, title: res.title || '', blank: Boolean(res.blank),
       errors: Array.isArray(res.errors) ? res.errors.slice(0, 10) : [],
+      ...(res.points ? { points: res.points } : {}),
       desktopFile, mobileFile, commit: String(commit || '').slice(0, 12), at: stamp,
     };
     const all = this.readAll(request);
@@ -217,6 +223,7 @@ class ArtifactStore {
       out[k] = {
         entry: rec.entry, title: rec.title || '', blank: Boolean(rec.blank), errors: rec.errors || [],
         at: rec.at, commit: rec.commit || '',
+        ...(rec.points ? { points: rec.points } : {}),
         desktop: toData(rec.desktopFile), mobile: toData(rec.mobileFile),
       };
     }
