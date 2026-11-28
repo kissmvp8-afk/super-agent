@@ -1,4 +1,5 @@
 'use strict';
+const { safeInventoryPath } = require('./project-assets');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
@@ -10,7 +11,7 @@ function checkpoint(p) {
   if (
     typeof p !== 'string' ||
     !/^[\p{L}\p{N}_ ./-]{1,240}\.(?:pt|pth|ckpt|onnx|safetensors|h5|bin)$/iu.test(p) ||
-    !require('./project-inventory').safeRel(p) ||
+    !safeInventoryPath(p) ||
     p.split('/').some((s) => s.startsWith('.') || !s.trim())
   )
     throw Error('请选择项目里的模型相对路径');

@@ -1,11 +1,12 @@
 'use strict';
+const { writeStateJson } = require('./state-json');
 const tastes = require('./expert-tastes');
 const fs = require('node:fs');
 const path = require('node:path');
 const { createHash, randomUUID } = require('node:crypto');
 const { noteName, START, END } = require('./obsidian');
 const vaultFiles = require('./vault-files');
-const { lessonText } = require('./share');
+const { lessonText } = require('./redaction');
 const { cleanReportText } = require('./professional-report');
 
 const hash = (value) => createHash('sha256').update(String(value)).digest('hex').slice(0, 16);
@@ -133,8 +134,7 @@ class Experts {
   }
   save() {
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
-    fs.writeFileSync(this.file + '.tmp', JSON.stringify(this.data), { mode: 0o600 });
-    fs.renameSync(this.file + '.tmp', this.file);
+    writeStateJson(this.file, this.data);
   }
   vault() {
     return this.data.vault || this.defaultVault() || null;

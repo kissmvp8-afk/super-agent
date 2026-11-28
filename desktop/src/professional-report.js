@@ -1,14 +1,13 @@
 'use strict';
 const { createHash } = require('node:crypto');
-const share = require('./share');
+const { scrubText, privateFile } = require('./redaction');
 const { safeRelative } = require('./workspace');
 
 const MAX_DIFF = 24000;
 const cache = new Map();
 function clean(text) {
   const raw = String(text || '');
-  const checked = share.scrub({ files: { 'report.txt': Buffer.from(raw).toString('base64') } });
-  return Buffer.from(checked.files['report.txt'] || '', 'base64').toString()
+  return (scrubText(raw)?.text || '')
     .replace(/(?:\/(?:Users|home)\/|[A-Za-z]:\\Users\\)[^\s"'<>]+/gi, '[本地路径]');
 }
 // Only the worker can attest to a quotation from the exact commit under independent review.
@@ -25,7 +24,7 @@ async function verifyReview(output, ws, commit) {
     delete row.verified;
     if (row.result !== 'pass' || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit)) continue;
     const rel = row.file, quote = row.quote;
-    if (!safeRelative(rel) || share.privateFile(rel) || typeof quote !== 'string' || !quote.trim() || quote.length > 600) continue;
+    if (!safeRelative(rel) || privateFile(rel) || typeof quote !== 'string' || !quote.trim() || quote.length > 600) continue;
     if (!files.has(rel)) {
       let body = '';
       try {
@@ -49,7 +48,7 @@ async function changes(ws, commits, base, offset = 0) {
     if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(parent)) throw new Error('版本不对');
     const paths = await ws.git(['diff', '--name-only', '--no-renames', '-z', parent, commit]);
     for (const rel of paths.split('\0').filter(Boolean)) {
-      if (!safeRelative(rel) || share.privateFile(rel)) continue;
+      if (!safeRelative(rel) || privateFile(rel)) continue;
       files.add(rel);
       if (position >= limit) { more = true; continue; }
       let raw;
@@ -88,7 +87,7 @@ async function attachReports(state, ws, github) {
     let patch;
     try { patch = await result; } catch {
       cache.delete(key);
-      patch = { files: (m.files || []).filter(f => safeRelative(f) && !share.privateFile(f)), diff: '暂时读不到这个模块的版本记录。', shortened: false };
+      patch = { files: (m.files || []).filter(f => safeRelative(f) && !privateFile(f)), diff: '暂时读不到这个模块的版本记录。', shortened: false };
     }
     const pr = github?.pr?.url;
     const report = { ...patch, revision: revision(source), pr: /^https:\/\/github\.com\/[\w-]+\/[\w.-]+\/pull\/\d+$/.test(pr || '') ? pr : null };

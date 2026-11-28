@@ -53,32 +53,40 @@ class Backend {
     this.child = child;
     this.buffer = '';
     child.stdout.setEncoding('utf8');
-    child.stdout.on('data', chunk => this._read(chunk));
+    child.stdout.on('data', chunk => { if (this.child === child) this._read(chunk); });
     child.stderr.on('data', () => {});   // diagnostics only; never shown or stored
-    child.on('exit', () => this._gone(child));
+    // 'close' follows the last stdout chunk. A graceful stop can still deliver replies for writes already in the pipe.
+    this.closed = new Promise(resolve => child.once('close', () => { this._gone(child); resolve(); }));
     child.on('error', () => this._gone(child));
     child.stdin.on('error', () => this._gone(child));   // EPIPE when the process died: fail the waiting requests, never crash the app
   }
 
-  request(method, params = {}, { timeout = REQUEST_TIMEOUT_MS } = {}) {
-    if (this.child && (this.child.exitCode !== null || this.child.signalCode !== null)) this._gone(this.child);
-    this.start();
+  async request(method, params = {}, { timeout = REQUEST_TIMEOUT_MS } = {}) {
     const id = this.nextId++;
+    let frame;
+    try { frame = JSON.stringify({ id, method, params }) + '\n'; }
+    catch { throw new Error('请求格式不对'); }
+    const child = this.child;
+    if (child && (child.stdin.writableEnded || child.exitCode !== null || child.signalCode !== null)) await this.closed;
+    this.start();
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
         reject(new Error('后台程序没有回应，请重试'));
       }, timeout);
       this.pending.set(id, { resolve, reject, timer });
-      this.child.stdin.write(JSON.stringify({ id, method, params }) + '\n');
+      try { this.child.stdin.write(frame); }
+      catch { this._gone(this.child); }
     });
   }
 
   stop() {
-    if (this.child) {
-      this.child.stdin.end();
+    if (this.child && !this.child.stdin.writableEnded) {
       const child = this.child;
-      setTimeout(() => { if (child.exitCode === null) child.kill(); }, 3000).unref();
+      child.stdin.end();
+      const timer = setTimeout(() => { if (child.exitCode === null && child.signalCode === null) child.kill(); }, 3000);
+      timer.unref();
+      child.once('close', () => clearTimeout(timer));
     }
   }
 

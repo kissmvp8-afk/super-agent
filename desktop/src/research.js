@@ -1,4 +1,10 @@
 'use strict';
+const { assetPath, safeInventoryPath } = require('./project-assets');
+const { writeStateJson } = require('./state-json');
+const { FloorRuns } = require('./floor-runs');
+const { setTimeout: delay } = require('node:timers/promises');
+const { SingleFlight } = require('./single-flight');
+const { pending: pendingOpinion } = require('./planning-review');
 // A research floor (docs/desktop-floors-research.md "研究层"): one experiment roadmap (a goal, a few numeric thresholds, a training
 // machine) and the rounds of experiments under it. The steps come from templates/research.json; this file is the engine that walks
 // them. nextAction(state) is a pure function: from a floor's state it says what happens next; Research.advance() does it, saves,
@@ -72,10 +78,14 @@ const RULES = {
 };
 const STEP_WORDS = { roadmap: '定路线图', change: '改配置', review: '审改动', run: '跑训练', analyze: '写结论', critique: '挑毛病', decided: '这一轮做完了', stuck: '卡住了' };
 const MAX_OUTPUT = 400000;
-const pause = (ms, signal) => new Promise(resolve => {
-  const t = setTimeout(resolve, ms);
-  if (signal) signal.addEventListener('abort', () => { clearTimeout(t); resolve(); }, { once: true });
-});
+async function pause(ms, signal) {
+  try {
+    await delay(ms, undefined, { signal });
+  } catch (error) {
+    // The polling loop handles cancellation itself so it can stop the remote job and release its slot.
+    if (error.code !== 'ABORT_ERR') throw error;
+  }
+}
 
 // ---- small pure helpers -------------------------------------------------------------------------------------------------------
 function text(value, limit, what) {
@@ -105,7 +115,10 @@ function threshold(t) {
 }
 
 function parseRoadmap(output) {
-  const v = between(output, MARKS.roadmap);
+  return normalizeRoadmap(between(output, MARKS.roadmap));
+}
+
+function normalizeRoadmap(v) {
   if (!v || typeof v !== 'object') throw new ResearchError('路线图的格式不对');
   const thresholds = (Array.isArray(v.thresholds) ? v.thresholds : []).slice(0, 6).map(threshold);
   if (!thresholds.length) throw new ResearchError('路线图里没有指标门槛');
@@ -256,16 +269,18 @@ function handoffText(h) {
 }
 
 // ---- the engine ------------------------------------------------------------------------------------------------------------
-class Research {
+class Research extends FloorRuns {
   // dir: where states are kept. runAI(provider, prompt, {mode, cwd, model, signal}): an AI run. who(): {maker, checker} provider ids.
   // workspaceFor(request): a Workspace (workspace.js). machines: machine.js Machines; machineStore: MachineStore.
   // onEvent(kind, payload): to the page (and phone). notes(request, round, state): write the round to Obsidian (or nothing).
   // finished(request, handoff): the floor is done. remind(title, body): a calm system notice.
   constructor({ dir, runAI, who, relay = null, workspaceFor, discard = () => {}, machines, machineStore, budget = null, manager = null, onEvent = () => {}, notes = async () => {},
     finished = async () => {}, remind = () => {}, template = templates.load('research'), now = () => Date.now(), pollMs = 20000 }) {
+    super();
     Object.assign(this, { dir, runAI, who, relay, workspaceFor, discard, machines, machineStore, budget, manager, onEvent, notes, finished, remind, template, now, pollMs });
     this.loop = template.loop || {};
-    this.actives = new Map();   // request -> {controller, done}
+    this.deliveries = new SingleFlight();
+    this.publications = new SingleFlight();
   }
 
   file(request) {
@@ -288,8 +303,7 @@ class Research {
     state.updatedAt = this.now();
     fs.mkdirSync(this.dir, { recursive: true });
     const file = this.file(state.request);
-    fs.writeFileSync(file + '.tmp', JSON.stringify(state, null, 1), { mode: 0o600 });
-    fs.renameSync(file + '.tmp', file);
+    writeStateJson(file, state, 1);
     this.onEvent('research:changed', { request: state.request });
   }
 
@@ -303,8 +317,6 @@ class Research {
     this.save(state);
     return state;
   }
-
-  running(request) { return this.actives.has(request); }
 
   // What the page shows: the state, what happens next and the machines.
   view(request) {
@@ -324,12 +336,20 @@ class Research {
     state.log = [...(state.log || []), { at: this.now(), ...entry }].slice(-200);
   }
 
+  _recordAnswer(state, words) {
+    state.ask = null;
+    state.resumeAfterDecision = true;
+    this._log(state, { who: 'user', text: words });
+    this.save(state);
+  }
+
   // The user confirms (or edits) the roadmap: thresholds, commands, machine, how many rounds run by themselves.
   confirm(request, patch = {}) {
     const state = this.get(request);
     if (!state || !state.roadmap) throw new ResearchError('还没有路线图');
-    if (this.running(request) || state.pivotTransfer || ['judging', 'asked'].includes(state.pivot?.status)) throw new ResearchError('请先等这一轮处理完');
-    if(state.roadmap.review?.items.some(require('./planning-review').pending))throw new ResearchError('请先选定路线图会审中的关键分歧');
+    const awaitingRoadmap = state.status === 'waiting' && state.ask?.kind === 'roadmap';
+    if ((this.running(request) && !awaitingRoadmap) || state.pivotTransfer || ['judging', 'asked'].includes(state.pivot?.status)) throw new ResearchError('请先等这一轮处理完');
+    if (state.roadmap.review?.items.some(pendingOpinion)) throw new ResearchError('请先选定路线图会审中的关键分歧');
     if (patch.pivotSettings !== undefined) state.pivotSettings = direction.settings({ ...state.pivotSettings, ...patch.pivotSettings });
     const rm = { ...state.roadmap };
     if (patch.checkpoint !== undefined) rm.checkpoint = require('./model-files').checkpoint(patch.checkpoint);
@@ -357,7 +377,7 @@ class Research {
       for(const [key,ext] of [['checkpoint',/\.(pt|pth|ckpt|safetensors|onnx)$/i],['config',/\.(ya?ml|toml|json)$/i]]) {
         const p=String(patch.remoteResume[key]||'').trim().replace(/\\/g,'/');
         if(!p)continue;
-        if(!require('./project-inventory').safeRel(p.replace(/^(?:[A-Za-z]:)?\//,'')) || !ext.test(p))throw new ResearchError('请核对训练机上的权重或配置路径');
+        if(!safeInventoryPath(p.replace(/^(?:[A-Za-z]:)?\//,'')) || !ext.test(p))throw new ResearchError('请核对训练机上的权重或配置路径');
         refs[key]=p;
       }
       state.resume.remote=refs;
@@ -389,7 +409,7 @@ class Research {
       for (const [key, suffix] of [['checkpoint', /\.(pt|pth|ckpt|safetensors|onnx)$/i], ['config', /\.(ya?ml|toml|json)$/i]]) {
         if (overrides[key] !== undefined) {
           const rel = overrides[key];
-          if (!require('./project-inventory').safeRel(rel) || !suffix.test(rel)) throw new ResearchError('请核对最好一轮留在训练机上的相对文件位置');
+          if (!safeInventoryPath(rel) || !suffix.test(rel)) throw new ResearchError('请核对最好一轮留在训练机上的相对文件位置');
           base[key] = rel;
         }
         const ref = base.remote?.machine === machineId && base.remote[key] || base[key];
@@ -407,9 +427,7 @@ class Research {
     state.machine = machineId;
     state.confirmed = true;
     state.sinceUser = 0;
-    state.ask = null;
-    this._log(state, { who: 'user', text: '确认了路线图' });
-    this.save(state);
+    this._recordAnswer(state, '确认了路线图');
     return state;
   }
 
@@ -427,9 +445,7 @@ class Research {
     } else throw new ResearchError('请选一个方案，或写下你想试的');
     r.next = plan;
     state.sinceUser = 0;
-    state.ask = null;
-    this._log(state, { who: 'user', text: '选了下一轮：' + plan.title });
-    this.save(state);
+    this._recordAnswer(state, '选了下一轮：' + plan.title);
   }
 
   // A paid machine: the user agrees to this round's run.
@@ -440,9 +456,7 @@ class Research {
     const quote = rentalQuote(state, this.machineStore.get(state.machine), this.budget);
     if (!quote || version !== quote.version || state.ask?.kind !== 'paid') throw new ResearchError('报价已变化，请看一下本轮机器、时长和金额');
     r.approvedRun = version;
-    state.ask = null;
-    this._log(state, { who: 'user', text: '同意在租的训练机上跑第 ' + r.n + ' 轮' });
-    this.save(state);
+    this._recordAnswer(state, '同意在租的训练机上跑第 ' + r.n + ' 轮');
   }
 
   // Try the step that got stuck again (after the user fixed the machine, the command or the quota).
@@ -456,13 +470,14 @@ class Research {
       this.save(state);
       return this.recoverPivot(request);
     }
-    if (state && !state.roadmap) { state.ask = null; state.status = 'idle'; this.save(state); return; }
+    if (state && !state.roadmap) { state.ask = null; state.status = 'idle'; state.resumeAfterDecision = true; this.save(state); return; }
     if (!r || r.step !== 'stuck') throw new ResearchError('现在没有卡住的步骤');
     r.step = r.stuckAt || 'change';
     if (r.expertProblems?.length) r.critiques=0;
     if (r.step === 'change') r.fixes = 0;
     r.returns = 0;
     state.ask = null;
+    state.resumeAfterDecision = true;
     this.save(state);
   }
 
@@ -470,35 +485,63 @@ class Research {
   async end(request) {
     const state = this.get(request);
     if (!state) throw new ResearchError('找不到这一层');
+    if (state.publicationPending) return this._publish(state);
+    if (state.status === 'done') return;
     if (this.running(request)) throw new ResearchError('正在做，请先停下');
     await this._finish(state, '你决定到这里为止');
   }
 
   stop(request) {
-    const a = this.actives.get(request);
-    if (a) a.controller.abort();
+    super.stop(request);
+    const state = this.get(request);
+    if (state?.resumeAfterDecision) {
+      delete state.resumeAfterDecision;
+      this.save(state);
+    }
   }
 
-  // Walk the steps until the floor waits for the user. Returns at once; the walk runs on.
-  start(request) {
-    if (this.actives.has(request)) return this.actives.get(request).done;
-    const controller = new AbortController();
-    const active = { controller };
-    this.actives.set(request, active);
+  async pause(request) {
+    await super.pause(request);
+    await this.publications.wait(request);
+  }
+
+  async restore(folder, request, { jointRunning, projectAvailable }) {
+    const state = this.get(request);
+    if (!state && fs.existsSync(this.file(request))) throw new ResearchError('这条研究记录暂时读不到，请核对本地台账');
+    if (!state || state.folder !== folder || state.request !== request) return;
+    if (state.publicationPending) return this._publish(state);
+    if (state.status === 'done') return;
+
+    const round = state.rounds.at(-1);
+    const transfer = state.pivotTransfer && !state.pivotTransfer.floor;
+    if (round?.publishingOffice || state.resumeAfterDecision || state.pivot?.status === 'judging' || jointRunning ||
+        state.waitingSlot || (state.status === 'running' && round?.step === 'run' && round.run?.job)) {
+      await this.start(request);
+    } else if (state.status === 'running') {
+      // An interrupted AI turn has no confirmed result. Leave it for an explicit retry.
+      state.status = 'stopped';
+      this.save(state);
+    }
+    if (transfer && projectAvailable) await this.recoverPivot(request);
+  }
+
+  async _drive(request, signal) {
     this.onEvent('research:changed', { request });
-    active.done = this.advance(request, controller.signal).catch(error => {
+    try {
+      await this.advance(request, signal);
+    } catch (error) {
       const state = this.get(request);
-      if (state && !controller.signal.aborted) {
+      if (state && !signal.aborted) {
         this._stuck(state, error);
         this.save(state);
       }
-    }).finally(() => {
-      this.actives.delete(request);
-      const state = this.get(request);
-      if (state && state.status === 'running') { state.status = 'idle'; this.save(state); }
-      this.onEvent('research:changed', { request });
-    });
-    return active.done;
+    }
+  }
+
+  _settled(request) {
+    const state = this.get(request);
+    if (state?.status === 'running') { state.status = 'idle'; this.save(state); }
+    this.onEvent('research:changed', { request });
   }
 
   _stuck(state, error) {
@@ -515,6 +558,7 @@ class Research {
       if (signal.aborted) return;
       const state = this.get(request);
       if (!state) throw new ResearchError('找不到这一层');
+      if (state.publicationPending) { await this._publish(state); return; }
       const completed=state.rounds.at(-1);
       if(completed?.publishingOffice){await this.manager?.roundDecided?.(state,completed,best(state)?.n);delete completed.publishingOffice;this.save(state);}
       if(this.manager?.receiveOffice?.(state))this.save(state);
@@ -540,6 +584,8 @@ class Research {
         if (!wasWaiting) this.onEvent('research:ask', { request, ask: state.ask });
         return;
       }
+      // Once the drive takes this answer, a restart uses the interrupted step's own recovery rules.
+      delete state.resumeAfterDecision;
       state.status = 'running';
       state.ask = null;
       this.save(state);
@@ -555,7 +601,6 @@ class Research {
         this.onEvent('research:ask', { request, ask: state.ask });
         return;
       }
-      delete state.resumeAfterDecision;
       this.save(state);
     }
   }
@@ -657,12 +702,12 @@ class Research {
       const hint = pro ? (await this.manager.contract(state, 'instructions')).plan : '';
       const prompt = this._prompt('roadmap', { goal: state.goal, stairs: state.stairs || '' }) + hint;
       const { output, provider,model,substitution } = await this._ai('roadmap', prompt, { cwd: snap, signal, state });
-      const roadmap = parseRoadmap(output);
-      const raw=between(output,MARKS.roadmap);
+      const raw = between(output, MARKS.roadmap);
+      const roadmap = normalizeRoadmap(raw);
       if(raw.checkpoint) roadmap.checkpoint=require('./model-files').checkpoint(raw.checkpoint);
       if(raw.expectsCheckpoint===true) roadmap.expectsCheckpoint=true;
       Object.assign(roadmap,this.manager?.roomMeta?.(state,raw));
-      if (pro) roadmap.professional = await this.manager.contract(state, 'plan', { sections: between(output, MARKS.roadmap).professional });
+      if (pro) roadmap.professional = await this.manager.contract(state, 'plan', { sections: raw.professional });
       if(state.resume?.thresholds.length) roadmap.thresholds=state.resume.thresholds;
       if(state.resume?.n>=0) roadmap.notes='接着第 '+state.resume.n+' 轮的最好结果。'+(roadmap.notes||'');
       state.roadmap = { ...roadmap, by: provider,...(substitution?{substitution}:{}) };
@@ -694,7 +739,7 @@ class Research {
     if(this.manager?.orders){
       const head=await ws.head(),snapshot=await ws.snapshot(head);
       try {
-        const names=(await ws.git(['ls-tree','-r','--name-only',head])).split('\n').filter(p=>require('./project-inventory').safeRel(p)).slice(0,250);
+        const names=(await ws.git(['ls-tree','-r','--name-only',head])).split('\n').filter(p=>safeInventoryPath(p)).slice(0,250);
         const order=await this.manager.orders.prepare(state,[state.request,r.n,r.returns,r.critiques,r.fixes].join('-'),'algorithm',
           JSON.stringify({plan:r.plan,files:names,train:state.roadmap.train,eval:state.roadmap.eval,problems:r.problems}),{filesNeeded:true,signal});
         report=await this.manager.orders.run(state,order,async(job,instructions)=>{
@@ -769,7 +814,8 @@ class Research {
         const from = state.lastSent || ws.base().commit;
         const changed = await ws.changesBetween(from, r.change.commit);
         const files = [];
-        for (const f of changed.files.filter(x => x.status !== 'D' && x.path !== METRICS_FILE && !require('./project-inventory').assetPath(x.path))) files.push({ path: f.path, data: await ws.blob(r.change.commit, f.path) });
+        for (const f of changed.files.filter(x => x.status !== 'D' && x.path !== METRICS_FILE && !assetPath(x.path))) files.push({ path: f.path, data: await ws.blob(r.change.commit, f.path) });
+        signal.throwIfAborted();
         const currentQuote = () => rentalQuote(state, this.machineStore.get(state.machine), this.budget);
         if (machine.paid && (!r.approvedRun || currentQuote()?.version !== r.approvedRun)) { r.approvedRun = null; return; }
         const token = (String(state.request).toLowerCase().replace(/[^a-z0-9]/g, '').slice(-16) || 'floor') + '-' + r.n + '-' + crypto.randomBytes(3).toString('hex');
@@ -1015,11 +1061,20 @@ class Research {
     if (round) Promise.resolve(this.notes(state.request, round, state)).catch(() => {});
   }
 
-  _continue(request) {
-    // A caller can answer as soon as the waiting state is published, while the old drive is unwinding.
-    const active = this.actives.get(request);
-    if (active) active.done.then(() => this.start(request));
-    else this.start(request);
+  decideRoadmapReview(request, item, side) {
+    const state = this.get(request);
+    const opinion = state?.roadmap?.review?.items?.find(entry => entry.id === item);
+    if (!opinion) return false;
+    if (state.confirmed || !pendingOpinion(opinion)) throw this._alreadyChosen();
+    if (!['planner', 'critic'].includes(side)) throw new ResearchError('没有这条会审选择');
+    if (side === 'critic') {
+      const amendment = state.roadmapAlternatives?.[item];
+      if (!amendment) throw new ResearchError('缺少点评席的可执行方案');
+      Object.assign(state.roadmap, normalizeRoadmap(amendment));
+    }
+    opinion.choice = side;
+    this.save(state);
+    return true;
   }
 
   async resolvePivotReview(request, item, side) {
@@ -1029,7 +1084,7 @@ class Research {
     if (!opinion && state?.rounds.some(r => r.pivots?.some(pivot => pivot.review?.items.some(i => i.id === item && i.choice)))) throw this._alreadyChosen();
     if (!opinion || !['planner', 'critic'].includes(side)) throw new ResearchError('没有这条会审选择');
     if (p.status !== 'asked' || opinion.choice) throw this._alreadyChosen();
-    if (!direction.unresolved(p.review).includes(opinion)) throw new ResearchError('这条意见不用选择');
+    if (!pendingOpinion(opinion)) throw new ResearchError('这条意见不用选择');
     if (side === 'critic') {
       const amendment = state.pivotAmendments?.[item];
       const alternative = amendment ? this.manager.applyPivotAmendment(state, amendment) : state.pivotChoices?.[item];
@@ -1046,7 +1101,7 @@ class Research {
     const p = state?.pivot;
     if (typeof approve !== 'boolean' || !p) throw new ResearchError('请检查要处理的研究建议');
     if (p.id !== id || p.status !== 'asked') throw this._alreadyChosen();
-    if (direction.unresolved(p.review).length) throw new ResearchError('请先选定有分歧的会审意见');
+    if (p.review?.items?.some(pendingOpinion)) throw new ResearchError('请先选定有分歧的会审意见');
     if (approve && !p.verdict) throw new ResearchError('没有完整的会审建议，可以先按原方案继续');
     const r = state.rounds.at(-1);
     p.status = approve ? 'accepted' : 'declined';
@@ -1067,18 +1122,14 @@ class Research {
       }
       state.resumeAfterDecision = true;
       this._saveDecision(state, r.pivotDecision);
-      this._continue(request);
+      this.resume(request);
     }
     return { ok: true };
   }
 
   // The receipt can arrive after a crash, or after a quick handoff. The lower-floor request uses the pivot id as its stable key.
   recoverPivot(request) {
-    this.deliveries ??= new Map();
-    if (this.deliveries.has(request)) return this.deliveries.get(request);
-    const done = this._deliverPivot(request).finally(() => this.deliveries.delete(request));
-    this.deliveries.set(request, done);
-    return done;
+    return this.deliveries.run(request, () => this._deliverPivot(request));
   }
 
   async _deliverPivot(request) {
@@ -1127,7 +1178,7 @@ class Research {
     if (entry) entry.status = 'declined';
     state.resumeAfterDecision = true;
     this._saveDecision(state, r.pivotDecision);
-    this._continue(request);
+    this.resume(request);
     return true;
   }
 
@@ -1172,7 +1223,7 @@ class Research {
     state.sinceUser = 0;
     state.resumeAfterDecision = true;
     this._saveDecision(state, title + '。' + plan.what, 'app');
-    this._continue(request);
+    this.resume(request);
     return true;
   }
 
@@ -1193,13 +1244,22 @@ class Research {
     state.handoff = handoff(this.manager?.inspect ? {...state,rounds:accepted} : state);
     this._log(state, { who: 'app', text: '这一层做完了：' + why });
     this.save(state);
-    await this.finished(state.request, state.handoff, handoffText(state.handoff));
-    const published = this.get(state.request) || state;
-    delete published.publicationPending;
-    this.save(published);
-    this.onEvent('research:done', { request: state.request });
+    return this._publish(state);
+  }
+
+  _publish(state) {
+    return this.publications.run(state.request, async () => {
+      if (!state.handoff) throw new ResearchError('找不到已登记的研究交接包，请核对这轮的本地记录');
+      await this.finished(state.request, state.handoff, handoffText(state.handoff));
+      const published = this.get(state.request) || state;
+      published.status = 'done';
+      published.ask = null;
+      delete published.publicationPending;
+      this.save(published);
+      this.onEvent('research:done', { request: state.request });
+    });
   }
 }
 
-module.exports = { Research, ResearchError, nextAction, judge, best, score, handoff, handoffText, parseRoadmap, parseConclusion, parseVerdict,
+module.exports = { Research, ResearchError, nextAction, judge, best, score, handoff, handoffText, parseRoadmap, normalizeRoadmap, parseConclusion, parseVerdict,
   verdictLines, curveLines, thresholdLines, paidWords, rentalQuote, MARKS, STEP_WORDS };

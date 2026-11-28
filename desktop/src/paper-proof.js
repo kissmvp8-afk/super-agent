@@ -209,6 +209,10 @@ function feedback(gate) {
 // sign-off covers exactly that text and those sentences. BLOCK (a counterexample, a rejected review, a bad quote) is never
 // signed away.
 const signed = (c, heading) => digest([c.body, c.captions || [], heading || '']);
+function waitingSection(state) {
+  const section = state?.paper?.sections?.[state.paper.index];
+  return state?.status === 'waiting' && section?.body && section.proof?.decision === 'REVIEW' ? section : null;
+}
 function signoff(c, gate, heading) {
   if (gate?.decision !== 'REVIEW') throw new Error('这一章没有待你核对的句子');
   return { body: signed(c, heading), clauses: gate.results.filter((r) => r.decision === 'REVIEW').map((r) => r.text), at: Date.now() };
@@ -218,4 +222,4 @@ function accepted(c, gate, heading) {
   if (gate?.decision !== 'REVIEW' || !c.signoff || c.signoff.body !== signed(c, heading)) return false;
   return gate.results.filter((r) => r.decision === 'REVIEW').every((r) => c.signoff.clauses.includes(r.text));
 }
-module.exports = { assess, feedback, signoff, accepted };
+module.exports = { assess, feedback, signoff, accepted, waitingSection };

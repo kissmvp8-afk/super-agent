@@ -1,6 +1,6 @@
 'use strict';
 
-const { lessonText } = require('./share');
+const { lessonText } = require('./redaction');
 
 const words = (s, n = 400) => (typeof s === 'string' ? [...lessonText(s)].slice(0, n).join('').trim() : '');
 const keyOK = (k) =>

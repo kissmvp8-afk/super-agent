@@ -64,7 +64,7 @@ test('research answers are scoped to the displayed options, rental terms and rou
   const data = structuredClone(state), machine = { name: '云训练机', paid: true, price: 8, maxHours: 2, host: 'private-host' };
   const calls = [];
   const engine = { get: () => data, machineStore: { get: () => machine },
-    choose: (_, i) => { calls.push(i); data.ask = null; }, approveRun: () => { calls.push('paid'); data.ask = null; }, start: () => calls.push('start') };
+    choose: (_, i) => { calls.push(i); data.ask = null; }, approveRun: () => { calls.push('paid'); data.ask = null; }, resume: () => calls.push('start') };
   const card = () => experimentCard(data, machine);
   const version = card().version;
   assert.throws(() => answerExperiment(engine, '/other', 'training', version, 0), /找不到/);

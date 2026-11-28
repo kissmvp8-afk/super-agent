@@ -32,6 +32,12 @@ function evidence(floors, folder, id, research) {
   const sources = [],
     experiments = [],
     facts = {}, factInfo = {}, registers = [], executions = [], attempts = [];
+  let factNumber = 0;
+  function addFact(text, info) {
+    const id = 'F' + (++factNumber);
+    facts[id] = text;
+    factInfo[id] = info;
+  }
   for (const item of floors.room(folder, id)) {
     if (item.template === 'survey') {
       for (const source of item.package?.sources || [])
@@ -66,18 +72,17 @@ function evidence(floors, folder, id, research) {
       for (const r of rounds)
         for (const [key, value] of Object.entries(r.metrics)) {
           const t = thresholds.find((t) => t.key === key);
-          const id='F'+(Object.keys(facts).length+1);
-          factInfo[id]={type:'measurement',request:req,round:r.n,key,unit:t?.unit||'',scope:'',origin:r.imported?'takeover':'machine',sources:r.sources,checkpoint:r.checkpoint,attempt:r.attempt};
-          facts[id] = name+(r.imported?'（接手前）':'') + '第 ' + r.n + ' 轮的' + (t?.label || key) + '为 ' + value + (t?.unit || '');
+          const text = name + (r.imported ? '（接手前）' : '') + '第 ' + r.n + ' 轮的' + (t?.label || key) + '为 ' + value + (t?.unit || '');
+          addFact(text, { type: 'measurement', request: req, round: r.n, key, unit: t?.unit || '', scope: '',
+            origin: r.imported ? 'takeover' : 'machine', sources: r.sources, checkpoint: r.checkpoint, attempt: r.attempt });
         }
     }
   }
   for (const exp of experiments)
     for (const t of exp.thresholds) {
       if (Number.isFinite(t.target)) {
-        const id='F'+(Object.keys(facts).length+1);
-        factInfo[id]={type:'threshold',key:t.key,unit:t.unit,scope:'门槛'};
-        facts[id]=t.label+'的验收门槛为 '+t.op+' '+t.target+(t.unit||'');
+        addFact(t.label+'的验收门槛为 '+t.op+' '+t.target+(t.unit||''),
+          { type: 'threshold', key: t.key, unit: t.unit, scope: '门槛' });
       }
     }
   for (const reg of registers) {
@@ -88,15 +93,13 @@ function evidence(floors, folder, id, research) {
           ['survived', '存活'],
           ['taskPassed', '任务通过'],
         ]) {
-      const id = 'F' + (Object.keys(facts).length + 1);
-      facts[id] = scope + '计划 ' + reg.planned + ' 条轨迹，已测' + word + ' ' + reg[key] + ' 条';
-      factInfo[id] = { type: 'measurement', register: reg.protocol, key, scope, request: reg.request, round: reg.round };
+      addFact(scope + '计划 ' + reg.planned + ' 条轨迹，已测' + word + ' ' + reg[key] + ' 条',
+        { type: 'measurement', register: reg.protocol, key, scope, request: reg.request, round: reg.round });
     }
     for (const unit of reg.rows) {
       const a = unit.history.find((h) => unit.chosen != null && h.attempt === unit.chosen);
       if (!a || reg.type === 'groups') continue;
       for (const [key, value] of Object.entries(a.metrics || {})) {
-        const id = 'F' + (Object.keys(facts).length + 1);
         const label =
           scope +
           ' 第 ' +
@@ -108,8 +111,8 @@ function evidence(floors, folder, id, research) {
           '模式 初态 ' +
           unit.initial +
           ' 的最差窗口均值';
-        facts[id] = label + ' ' + key + ' 实测为 ' + value + (key === 'W' ? ' rad/s' : ' m/s');
-        factInfo[id] = { type: 'measurement', register: reg.protocol, key, scope: label, attempt: a.attempt };
+        addFact(label + ' ' + key + ' 实测为 ' + value + (key === 'W' ? ' rad/s' : ' m/s'),
+          { type: 'measurement', register: reg.protocol, key, scope: label, attempt: a.attempt });
       }
     }
   }

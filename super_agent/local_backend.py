@@ -40,21 +40,26 @@ Methods (all of them record or read; none runs an AI, claims, sends or writes a 
     work.message {folder, request, text[, module, reply_to]}               -> user leaves a steering message for one module (or all unfinished
                                                modules), or answers a module's message (reply_to: its number)
     work.live   {folder, request[, step]}   -> the notice board and inbox of a running writing step (or of each one when step is left out)
-    work.abandon {folder, request}          -> steps whose program is gone are recorded as stopped
+    work.interrupted {folder, request}      -> step numbers still open on the request's ledger
+    work.abandon {folder, request[, steps]} -> record restored steps as stopped (all open steps for older callers)
     work.applied {folder, request, files}   -> the finished work was copied into the project folder
     work.tweak  {folder, request, module, text} -> after delivery: one sentence of what to change, for that module's AI (说一句话就能改)
 """
 import argparse
 import json
+import re
 import sys
 
 from . import __version__
 from . import local_planner, professional
 from .local_channel import LocalChannel, LocalChannelError
+from .local_score import prepare_labels, preserve_labels
 from .local_work import WorkLedger
 from .outline_plans import MAX_ROLES, OutlineError, OutlineLedger, rules as outline_rules
 
 MAX_LINE = 256 * 1024
+# The desktop writes the integer correlation ID before any potentially large params.
+_FRAME_ID = r'^\s*\{\s*"id"\s*:\s*(-?(?:0|[1-9][0-9]{0,15}))\s*,'
 MAX_NOTE = 8000      # what the user adds when asking for a revision, with the suggestions they adopted
 GENERIC_ERROR = '出了点问题，请重试；如果一直这样，请重启软件'
 
@@ -82,48 +87,17 @@ def handle(channel, request):
             result = channel.requests(params.get('folder'), **list_args)
             if result:
                 ids = [item['id'] for item in result]
+                office = params.get('office') is True
                 with _ledger(channel) as ledger:
                     outlines = ledger.list_statuses(ids)
-                    offices = {}
-                    if params.get('office') is True:
-                        for row in ledger.db.execute('''
-                            SELECT request_id, provider FROM outline_versions
-                            WHERE request_id IN (SELECT value FROM json_each(?)) AND author = 'ai' AND provider IS NOT NULL
-                            ORDER BY request_id, version DESC''', (json.dumps(ids),)):
-                            offices.setdefault(row['request_id'], {'gate': row['provider']})
+                    planners = ledger.office_planners(ids) if office else {}
                 with _ledger(channel, WorkLedger, 'work.sqlite') as work:
-                    if params.get('office') is True:
-                        for row in work.db.execute('''
-                            SELECT request_id, COALESCE(rescue_provider, write_provider) AS writer,
-                                   COALESCE(rescue_review_provider, review_provider) AS reviewer
-                            FROM work_modules WHERE request_id IN (SELECT value FROM json_each(?))
-                            ORDER BY request_id, idx''', (json.dumps(ids),)):
-                            team = offices.setdefault(row['request_id'], {}).setdefault('assignments', [])
-                            for role, provider in (('write', row['writer']), ('review', row['reviewer'])):
-                                if provider and [role, provider] not in team and len(team) < 4:
-                                    team.append([role, provider])
-                    progress = work.summaries(ids)
-                    waiting = {}
-                    if params.get('waiting_modules') is True:
-                        attention = {}
-                        for row in work.db.execute("""
-                            SELECT request_id, idx, name, state FROM work_modules
-                            WHERE request_id IN (SELECT value FROM json_each(?)) AND state IN ('accepting', 'failed')
-                            ORDER BY request_id, idx""", (json.dumps(ids),)):
-                            waiting.setdefault(row['request_id'], []).append(
-                                {'index': row['idx'], 'name': row['name'], 'state': row['state']})
-                            counts = attention.setdefault(row['request_id'], {'accepting': 0, 'failed': 0})
-                            counts[row['state']] += 1
-                    else:
-                        attention = work.attention(ids)
+                    progress = work.list_progress(ids, office=office, waiting_modules=params.get('waiting_modules') is True)
                 for item in result:
-                    if item['id'] in offices:
-                        item['office'] = offices[item['id']]
-                    if item['id'] in waiting:
-                        item['waitingModules'] = waiting[item['id']]
-                    item['outline'] = outlines[item['id']]
-                    item['work'] = progress.get(item['id'])
-                    item['attention'] = attention.get(item['id'], {'accepting': 0, 'failed': 0})
+                    rid = item['id']
+                    item.update(progress[rid], outline=outlines[rid])
+                    if rid in planners:
+                        item.setdefault('office', {})['gate'] = planners[rid]
         elif method == 'team.prompt':   # importing a team of agent prompts: the prompt for the planning AI (docs/desktop-roles.md)
             result = {'prompt': local_planner.team_prompt(params.get('text'))}
         elif method == 'team.parse':    # ... and its answer, checked; nothing is saved (the user confirms in the app)
@@ -185,7 +159,14 @@ def _outline(channel, method, params):
         if method == 'outline.state':
             return ledger.summary(request['id'])
         if method == 'outline.review_input':
-            return local_planner.outline_object(params.get('output'))
+            proposal = local_planner.outline_object(params.get('output'))
+            scoring = params.get('score_for')
+            if scoring in ('draft', 'revise'):
+                prepare_labels(proposal, prospective=True)
+                if scoring == 'revise' or params.get('professional') is True:
+                    latest = ledger.version(request['id'])
+                    preserve_labels(proposal, (latest or {}).get('outline'))
+            return proposal
         if method == 'outline.review_choice':
             return ledger.review_choice(request['id'], params.get('item'), params.get('side'))
         pro = params.get('professional') is True
@@ -239,7 +220,6 @@ def _outline(channel, method, params):
                     for role in ('write', 'review'):
                         if role in score and not (module.get('roles') or {}).get(role):
                             module['dispatch'][role] = score[role]
-                from .local_score import preserve_labels
                 preserve_labels(outline, (latest or {}).get('outline'))
                 outline = local_planner.check_against(outline, agents, candidates)
                 return ledger.add_version(request['id'], local_planner.check_handoff(request['text'], outline), author='ai', provider=provider,
@@ -274,7 +254,6 @@ def _outline(channel, method, params):
                 outline = {k: v for k, v in outline.items() if k != 'review'}  # view metadata is never part of an editable outline
             latest = (ledger.version(request['id']) or {}).get('outline', {})
             if isinstance(outline, dict) and isinstance(outline.get('modules'), list) and all(isinstance(m, dict) for m in outline['modules']):
-                from .local_score import preserve_labels
                 preserve_labels(outline, latest)
             previous = latest.get('professional')
             if isinstance(outline, dict) and previous and not params.get('leave_professional'):
@@ -388,8 +367,10 @@ def _work(channel, method, params):
             reply = params.get('reply_to')
             return work.post_message(rid, None if to is None else _int(to), params.get('text'),
                                      reply_to=None if reply is None else _int(reply))
+        if method == 'work.interrupted':
+            return work.interrupted(rid)
         if method == 'work.abandon':
-            return work.abandon_running(rid)
+            return work.abandon_running(rid, steps=params.get('steps'))
         if method == 'work.applied':
             return work.applied(rid, params.get('files'))
         if method == 'work.tweak':
@@ -403,7 +384,8 @@ def serve(channel, stdin, stdout):
         if not line:
             return 0
         if len(line) > MAX_LINE:
-            reply = {'id': None, 'error': {'message': '内容太长了'}}
+            header = re.match(_FRAME_ID, line)
+            reply = {'id': int(header[1]) if header else None, 'error': {'message': '内容太长了'}}
             while line and not line.endswith('\n'):   # discard the rest of the over-long line
                 line = stdin.readline(MAX_LINE + 1)
         elif not line.strip():

@@ -1,4 +1,5 @@
 'use strict';
+const { writeStateJson } = require('./state-json');
 // The module library (docs/desktop-module-library.md): finished modules that later requests can reuse.
 //
 //   your library     on this computer only (<userData>/modules), filled automatically with every module you accepted;
@@ -113,9 +114,7 @@ class LocalLibrary {
     fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     const record = { package: clean, meta: { saved_at: new Date().toISOString(), request: meta.request || null,
       module: Number.isInteger(meta.module) ? meta.module : null, shared: null } };
-    const temporary = this.file(clean.id) + '.new';
-    fs.writeFileSync(temporary, JSON.stringify(record), { mode: 0o600 });
-    fs.renameSync(temporary, this.file(clean.id));
+    writeStateJson(this.file(clean.id), record);
     return clean;
   }
 
@@ -147,7 +146,7 @@ class LocalLibrary {
     const file = this.file(id);
     const record = JSON.parse(fs.readFileSync(file, 'utf8'));
     record.meta.shared = { url, at: new Date().toISOString() };
-    fs.writeFileSync(file, JSON.stringify(record), { mode: 0o600 });
+    writeStateJson(file, record);
   }
 }
 

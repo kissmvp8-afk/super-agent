@@ -756,6 +756,16 @@ class OutlineLedger:
         return {r['id']: {'versions': r['version'] or 0, 'approved': bool(r['approved']),
                           **({'review': json.loads(r['review'])} if r['review'] else {})} for r in rows}
 
+    def office_planners(self, request_ids):
+        """The last AI to plan each request. A later edit made by the user keeps that planner."""
+        rows = self.db.execute('''
+            SELECT requested.value AS id, (
+                SELECT provider FROM outline_versions
+                WHERE request_id = requested.value AND author = 'ai' AND provider IS NOT NULL
+                ORDER BY version DESC LIMIT 1
+            ) AS provider FROM json_each(?) AS requested''', (json.dumps(request_ids),))
+        return {row['id']: row['provider'] for row in rows if row['provider'] is not None}
+
     def summary(self, request_id):
         """What the page shows: the latest version, how many there are, its second opinion, and the approval."""
         latest = self.version(request_id)

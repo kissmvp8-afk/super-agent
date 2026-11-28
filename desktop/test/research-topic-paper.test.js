@@ -9,11 +9,60 @@ const { topicPlan, topicManager } = require('../src/research-topic');
 const paper = require('../src/paper');
 const { resolveSources } = require('../src/paper-sources');
 
+test('published fact IDs keep their order and provenance when two rounds report the same value', () => {
+  const threshold = { key: 'brake', label: '距离', unit: 'm', op: '<=', target: 0.5 };
+  const round = (n, extra) => ({ n, step: 'decided', verdict: [], data: { metrics: { brake: 0.45 } }, ...extra });
+  const ledgers = { room: () => [{ floor: 'lab', name: '实验', template: 'research' }], floor: () => ({ requests: ['r'] }) };
+  const data = paper.evidence(ledgers, '/project', 'writing', { get: () => ({
+    status: 'done', goal: '刹车', roadmap: { thresholds: [threshold] }, rounds: [
+      round(0, { imported: true, checkpoint: 'pretrained', sources: ['日志甲'] }),
+      round(1, { sharedResult: true }),
+      round(2, { checkpoint: 'new', trace: { attempts: ['run-2'] } }),
+    ],
+  }) });
+  assert.deepEqual(Object.keys(data.facts), ['F1', 'F2', 'F3']);
+  assert.deepEqual(Object.keys(data.factInfo), Object.keys(data.facts));
+  assert.deepEqual([data.factInfo.F1.origin, data.factInfo.F1.checkpoint, data.factInfo.F1.sources], ['takeover', 'pretrained', ['日志甲']]);
+  assert.deepEqual([data.factInfo.F2.round, data.factInfo.F2.checkpoint, data.factInfo.F2.attempt], [2, 'new', 'run-2']);
+  assert.equal(data.factInfo.F3.type, 'threshold');
+  assert.equal(paper.readable('{{F1}}，{{F2}}；{{F3}}', data),
+    '实验 · 刹车（接手前）第 0 轮的距离为 0.45m，实验 · 刹车第 2 轮的距离为 0.45m；距离的验收门槛为 <= 0.5m');
+});
+
 function temp(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-topic-test-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
+test('concurrent delivery starts each direction once and resumes only the unfinished room after a failed startup', async t => {
+  const folder = temp(t);
+  const floors = new FloorStore(path.join(folder, 'floors.json'));
+  const [id] = floors.add(folder, [{ template: 'research' }]);
+  const floor = floors.floor(folder, id);
+  Object.assign(floor, { state: 'active', seed: 'a', requests: ['a', 'b'],
+    roomMeta: { a: { goal: '温度' }, b: { goal: 'Actor' } } });
+  floors.save();
+  const wait = Promise.withResolvers(), starts = [];
+  let fail = true;
+  const topic = topicManager({ floors, notify() {}, startFloor: async (_, level, room) => {
+    starts.push(room.id);
+    if (room.id === 'a') await wait.promise;
+    else if (fail) throw Error('测试中断');
+  } });
+  const first = topic.advance(folder), second = topic.advance(folder);
+  const deliveries = Promise.allSettled([first, second]);
+  await new Promise(resolve => setImmediate(resolve));
+  wait.resolve();
+  const outcomes = await deliveries;
+  assert.deepEqual(starts, ['a', 'b']);
+  assert.ok(outcomes.every(r => r.status === 'rejected'));
+  assert.deepEqual(floors.floor(folder, id).startedRooms, ['a']);
+  fail = false;
+  await topic.advance(folder);
+  assert.deepEqual(starts, ['a', 'b', 'b']);
+  assert.equal(floor.dispatched, true);
+});
+
 test('one confirmation is replayable after a backend interruption; an inserted floor controls the next handoff', async (t) => {
   const folder = temp(t),
     file = path.join(folder, 'floors.json'),

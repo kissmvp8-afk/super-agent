@@ -1,7 +1,10 @@
 'use strict';
+const { writeStateJson } = require('./state-json');
+const { FloorRuns } = require('./floor-runs');
 const fs = require('node:fs');
 const path = require('node:path');
 const paperWork = require('./paper-work');
+const paper = require('./paper');
 const templates = require('./templates');
 const { splitReport } = require('./floor-mail');
 const { runWithRelay } = require('./provider-relay');
@@ -25,10 +28,10 @@ function handoff(template, data) {
     + data.discarded.map(o => '暂不选「' + o.title + '」：' + o.tradeoff).join('\n')) + '\n出处：' + data.sources.join('、');
 }
 
-class Documents {
+class Documents extends FloorRuns {
   constructor({ dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, paperSources, paperRoot, paperDrafts }) {
+    super();
     Object.assign(this, { dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, paperSources, paperRoot, paperDrafts });
-    this.active = new Map();
   }
   file(id) {
     if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(id)) throw new Error('需求编号不对');
@@ -40,8 +43,7 @@ class Documents {
   save(s) {
     s.updatedAt = Date.now();
     fs.mkdirSync(this.dir, { recursive: true });
-    fs.writeFileSync(this.file(s.request) + '.tmp', JSON.stringify(s), { mode: 0o600 });
-    fs.renameSync(this.file(s.request) + '.tmp', this.file(s.request));
+    writeStateJson(this.file(s.request), s);
     this.changed(s);
   }
   create(folder, request, template, goal, options) {
@@ -64,18 +66,55 @@ class Documents {
       if(match && !c.body)c.existing={path:match.path,body:match.draft};
     }
   }
-  configure(id, options) { const s=this.get(id); paperWork.configure(s,options); this.attachDrafts(s); s.status='idle'; this.save(s); }
-  start(id) {
-    if (this.active.has(id)) return this.active.get(id).job;
-    const controller = new AbortController();
-    const job = Promise.resolve().then(() => this.advance(id, controller.signal)).finally(() => this.active.delete(id));
-    this.active.set(id, { controller, job });
-    return job;
+  _document(folder, id) {
+    const state = this.get(id);
+    if (!state || state.folder !== folder) throw Object.assign(new Error('这个项目里没有这份论文'), { status: 404 });
+    return state;
   }
-  async pause(id) {
-    const active = this.active.get(id);
-    active?.controller.abort();
-    await active?.job;
+
+  editPaper(folder, id, action, input = {}) {
+    const s = this._document(folder, id);
+    switch (action) {
+      case 'configure':
+        paperWork.configure(s, input);
+        this.attachDrafts(s);
+        break;
+      case 'revise-section': paperWork.reviseSection(s, input.index, input.note); break;
+      case 'correct-evidence': paperWork.correctEvidence(s, input); break;
+      case 'confirm-evidence': paperWork.confirmEvidence(s, input); break;
+      default: throw new Error('操作不对');
+    }
+    s.status = 'running';
+    s.error = null;
+    this.save(s);
+    this.resume(id);
+  }
+
+  async rebuildPaper(folder, id, options = {}) {
+    const s = this._document(folder, id);
+    const original = JSON.stringify(s);
+    if (Object.hasOwn(options, 'format')) paperWork.reformat(s, options.format);
+    else if (s.status !== 'done' || !s.paper?.bundle) throw new Error('请等论文交付后再生成 PDF');
+    s.paper.evidence = await paperWork.evidenceFor(this, s);
+    s.paper.bundle = await paper.build(this.paperRoot, s, undefined, true);
+    if (JSON.stringify(this.get(id)) !== original) {
+      throw Object.assign(new Error('文稿已更新，请看最新的一版再生成'), { status: 409 });
+    }
+    this.save(s);
+    return s;
+  }
+
+  async restore(folder, id, template) {
+    const state = this.get(id);
+    if (state?.folder === folder && state.request === id && state.template === template && state.status === 'running') {
+      await this.start(id);
+    }
+  }
+  _drive(id, signal) {
+    // Document actions return the saved edit before the background writer starts.
+    return Promise.resolve().then(() => {
+      if (!signal.aborted) return this.advance(id, signal);
+    });
   }
   async advance(id, signal) {
     const s = this.get(id);

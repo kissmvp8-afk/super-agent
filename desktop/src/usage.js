@@ -1,4 +1,5 @@
 'use strict';
+const { writeStateJson } = require('./state-json');
 // How much the app has used each AI (docs/desktop.md): every run the app starts (planning, writing, checking, desensitizing) is
 // counted with its provider, model, purpose and duration, in <userData>/usage.json, kept for 60 days. Only counts and times:
 // never a prompt, an answer or a credential. This is what the APP used; the vendor's own quota (what is left of a subscription)
@@ -26,8 +27,7 @@ class Usage {
     this.runs = this.runs.filter(r => r.at >= oldest);
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
-      fs.writeFileSync(this.file + '.new', JSON.stringify(this.runs), { mode: 0o600 });
-      fs.renameSync(this.file + '.new', this.file);
+      writeStateJson(this.file, this.runs);
     } catch { /* counting is a convenience; it never stops the work */ }
   }
 

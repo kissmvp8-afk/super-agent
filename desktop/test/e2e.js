@@ -95,7 +95,9 @@ const MEDICINE_OUTLINE = {goal:'让子女知道老人是否漏服',modules:[{nam
 const IDEA_FOR_PROJECT = { kind:'route',target:'记账小工具',reply: '这是给「记账小工具」加的吧？点一下，我交给它的总管。', seed: null, project: '记账小工具' };
 
 function marked(start, value, end) {
-  return `echo '${start}'\ncat <<'JSON'\n${JSON.stringify(value)}\nJSON\necho '${end}'`;
+  // A planner may correct itself before finishing. The hearing and the saved outline must both use the final draft.
+  const discarded = value === DRAFT ? `echo '${start} {"goal":"旧草稿","modules":[]} ${end}'\n` : '';
+  return discarded + `echo '${start}'\ncat <<'JSON'\n${JSON.stringify(value)}\nJSON\necho '${end}'`;
 }
 
 function fakeCli(bin, name, version, log, work) {

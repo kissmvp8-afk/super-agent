@@ -422,6 +422,44 @@ test('the backend round trip: submit and list through the real Python backend', 
   }
 });
 
+test('the local backend identifies an oversized request while another call still completes', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-frame-'));
+  const backend = new Backend({ python: findPython(), repository: repositoryRoot(), dataDir: path.join(dir, 'data') });
+  t.after(() => { backend.stop(); fs.rmSync(dir, { recursive: true, force: true }); });
+  await backend.request('hello');
+  await Promise.all([
+    assert.rejects(backend.request('hello', { text: '句'.repeat(300000) }, { timeout: 1500 }), /内容太长了/),
+    backend.request('hello').then(result => assert.ok(result.version)),
+  ]);
+});
+
+test('unserializable input never opens a backend or leaves a request waiting', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-frame-'));
+  const backend = new Backend({ python: findPython(), repository: repositoryRoot(), dataDir: path.join(dir, 'data') });
+  t.after(() => { backend.stop(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const params = {};
+  params.self = params;
+  await assert.rejects(backend.request('hello', params), /请求格式不对/);
+  assert.equal(backend.child, null);
+  assert.equal(backend.pending.size, 0);
+});
+
+test('a graceful backend stop drains queued work before the next request starts a fresh process', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-frame-'));
+  const folder = path.join(dir, 'project');
+  fs.mkdirSync(folder);
+  const backend = new Backend({ python: findPython(), repository: repositoryRoot(), dataDir: path.join(dir, 'data') });
+  t.after(() => { backend.stop(); fs.rmSync(dir, { recursive: true, force: true }); });
+  await backend.request('hello');
+  const old = backend.child;
+  const saved = backend.request('request.submit', { folder, text: '只记一次' });
+  backend.stop();
+  const listed = backend.request('request.list', { folder });
+  const [request, rows] = await Promise.all([saved, listed]);
+  assert.deepEqual(rows.map(r => r.id), [request.id]);
+  assert.notEqual(backend.child, old);
+});
+
 test('if the backend process dies, waiting requests fail plainly and the next one restarts it', async () => {
   const { once } = require('node:events');
   const python = findPython();
@@ -465,17 +503,19 @@ test('an app opened from the Finder still finds the programs: login shell PATH f
   const shellEnv = require('../src/shell-env');
   const box = sandbox();
   try {
-    // A login shell whose startup file puts the user's own folder on PATH (as nvm or Homebrew do), and asks a question on stdin.
-    fs.writeFileSync(path.join(box.home, '.profile'), `export PATH='${box.bin}':"$PATH"\nread answer\n`);
+    // Exercise the login invocation and its startup file without importing this computer's system profile or installed AIs.
+    const login = path.join(box.dir, 'login-shell');
+    fs.writeFileSync(login, '#!/bin/sh\n[ "$1" = "-ilc" ] || exit 2\n. "$HOME/.profile"\nexec /bin/sh -c "$2"\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(box.home, '.profile'), 'export PATH="$TEST_LOGIN_BIN"\nread answer\n');
+    fs.symlinkSync('/usr/bin/env', path.join(box.bin, 'env'));
     const local = path.join(box.home, '.local', 'bin');
     fs.mkdirSync(local, { recursive: true });
     fs.writeFileSync(path.join(local, 'codex'), '#!/bin/sh\necho "codex-cli 0.171.0"\n', { mode: 0o755 });
     fs.writeFileSync(path.join(box.bin, 'claude'), '#!/bin/sh\necho "2.1.0 (Claude Code)"\n', { mode: 0o755 });
-    const env = { PATH: '/usr/bin:/bin', HOME: box.home };   // what launchd gives: no SHELL, a short PATH
-    const done = await shellEnv.adoptLoginEnv({ env: { ...env, SHELL: '/bin/sh' }, platform: 'linux', home: box.home, timeout: 5000 });
+    fs.writeFileSync(path.join(local, 'claude'), '#!/bin/sh\necho "1.0.0 (Claude Code)"\n', { mode: 0o755 });
+    const fixed = { PATH: '/usr/bin:/bin', HOME: box.home, SHELL: login, TEST_LOGIN_BIN: box.bin };
+    const done = await shellEnv.adoptLoginEnv({ env: fixed, platform: 'linux', home: box.home, timeout: 5000 });
     assert.equal(done.answered, true);
-    const fixed = { ...env, SHELL: '/bin/sh' };
-    await shellEnv.adoptLoginEnv({ env: fixed, platform: 'linux', home: box.home, timeout: 5000 });
     const dirs = fixed.PATH.split(path.delimiter);
     assert.equal(dirs[0], box.bin);                              // the login shell's own order comes first
     assert.ok(dirs.includes(local) && dirs.includes('/usr/bin'));   // a usual folder is added; what the app had is kept
@@ -487,7 +527,7 @@ test('an app opened from the Finder still finds the programs: login shell PATH f
     assert.deepEqual([codex.installed, codex.path], [true, path.join(local, 'codex')]);
     // A shell that never answers does not stop the app: the usual folders are still added.
     const slow = path.join(box.dir, 'slow-shell');
-    fs.writeFileSync(slow, '#!/bin/sh\nsleep 30\n', { mode: 0o755 });
+    fs.writeFileSync(slow, '#!/bin/sh\nexec sleep 30\n', { mode: 0o755 });
     const stuck = { PATH: '/usr/bin:/bin', SHELL: slow };
     const result = await shellEnv.adoptLoginEnv({ env: stuck, platform: 'linux', home: box.home, timeout: 300 });
     assert.equal(result.answered, false);

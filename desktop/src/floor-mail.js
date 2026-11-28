@@ -3,7 +3,7 @@
 // The module report keeps its usual messages array. Only mail explicitly addressed to the
 // project manager is taken out before the build ledger validates its module recipients.
 const { createHash } = require('node:crypto');
-const { lessonText } = require('./share');
+const { lessonText } = require('./redaction');
 const { overlapScore, tokenize } = require('./neighborhood-guild');
 
 function splitReport(output) {

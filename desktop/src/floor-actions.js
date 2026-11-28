@@ -16,7 +16,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { FloorStore, FloorError, TEMPLATES } = require('./floors');
-const { Research, ResearchError } = require('./research');
+const { SingleFlight } = require('./single-flight');
+const { Research, ResearchError, normalizeRoadmap } = require('./research');
 const { Machines, MachineStore, MachineError } = require('./machine');
 const { Workspace } = require('./workspace');
 const obsidian = require('./obsidian');
@@ -24,7 +25,6 @@ const { Documents, isDocument } = require('./documents');
 const floorMail = require('./floor-mail');
 const { topicPlan, topicManager } = require('./research-topic');
 const paper = require('./paper');
-const paperWork = require('./paper-work');
 const costs = require('./costs');
 const { writeProgressBrief } = require('./progress-brief');
 const { Experts } = require('./experts');
@@ -154,8 +154,7 @@ function register({ handle, dataDir, grades, credentials, pickFolder, openBrowse
     resume:(folder,id)=>{if(!id)return;
       if(research.get(id)?.folder===folder)offices.wake([id]);
       const d=documents.get(id);if(d?.folder===folder && d.waitingForTicket) {
-        const after=documents.active.get(id)?.job||Promise.resolve();
-        after.catch(()=>{}).then(()=>documents.start(id));
+        documents.resume(id);
       }
     },
     dispatch:async(folder,t)=>{
@@ -173,8 +172,7 @@ function register({ handle, dataDir, grades, credentials, pickFolder, openBrowse
         const eligible=target.requests.map(id=>research.get(id)).filter(s=>s?.confirmed && s.machine && (!t.room || s.request===t.room));
         if(eligible.length===1){
           t.inRoom=true;t.work=eligible[0].request;floors.save();
-          const after=research.actives.get(t.work)?.done || Promise.resolve();
-          after.catch(()=>{}).then(()=>research.start(t.work));return;
+          research.resume(t.work);return;
         }
       }
       const text=[t.text,t.why,'已确认的执行单',...t.order.steps.map(x=>x.text)].join('\n');
@@ -192,11 +190,11 @@ function register({ handle, dataDir, grades, credentials, pickFolder, openBrowse
     fallbackResearch:provider=>offices.job('research',[provider]),
     async roadmapPanel(s,job,signal){
       const {goal,thresholds,train,eval:evaluate,notes}=s.roadmap,proposal={goal,thresholds,train,eval:evaluate,notes};
-      const clean=value=>require('./research').parseRoadmap('<<<ROADMAP_JSON\n'+JSON.stringify(value)+'\nROADMAP_JSON>>>');
       return require('./planning-review').convene({planner:job.provider,...offices.panel(job,s.folder),proposal,
         context:[s.goal,s.stairs,rooms.context(floors.floorOf(s.folder,s.request),s.request)].filter(Boolean).join('\n'),
         run:(provider,prompt)=>offices.call(provider===job.provider?job:{provider,model:require('./providers').modelFor(provider,'hard')},prompt,s.folder,s.request,'实验路线图会审',signal),
-        apply:(_,p)=>clean(p),projectAlternative:(_,p)=>clean(p),validate:p=>{try{clean(p);return true;}catch{return false;}}});
+        apply: (_, p) => normalizeRoadmap(p),
+        validate: p => { try { normalizeRoadmap(p); return true; } catch { return false; } } });
     },
     receiveOffice:s=>offices.receive(s),
     waitingTickets:(folder,req)=>tickets.all(folder).some(t=>t.source===req && ['asked','accepted','running'].includes(t.status)),
@@ -475,26 +473,6 @@ function register({ handle, dataDir, grades, credentials, pickFolder, openBrowse
     for(const t of p.tickets||[])if(t.status==='asked' && !t.needsUser && !t.decision)
       tickets.prepare(folder,t,floors.floor(folder,t.to)).catch(()=>{});
   }
-  const pendingTransfers = [];
-  try {
-    for (const name of fs.existsSync(research.dir) ? fs.readdirSync(research.dir) : []) {
-      if (!name.endsWith('.json')) continue;
-      const state = research.get(name.slice(0, -5));
-      if (state?.pivotTransfer && !state.pivotTransfer.floor && floors.floorOf(state.folder,state.request)?.template === 'research')
-        pendingTransfers.push({folder:state.folder, request:state.request});
-      if (state?.publicationPending) { research.end(state.request).catch(e => notify(state.folder,'研究交接等待恢复',e.message)); continue; }
-      if (state?.rounds.at(-1)?.publishingOffice || state?.resumeAfterDecision || state?.pivot?.status === 'judging') {
-        if (floors.floorOf(state.folder,state.request)?.template === 'research') research.start(state.request);
-        continue;
-      }
-      if(state && offices.view(floors.floorOf(state.folder,state.request)).joint?.status==='running') {research.start(state.request);continue;}
-      if (!state || (state.status!=='running' && !state.waitingSlot)) continue;
-      const last = state.rounds[state.rounds.length - 1];
-      if (state.waitingSlot || (last && last.step === 'run' && last.run && last.run.job)) research.start(state.request);
-      else { state.status = 'stopped'; research.save(state); }
-    }
-  } catch { /* nothing to recover */ }
-
   const project = () => {
     const p = projectInfo();
     if (!p) throw new Error('请先选择一个项目文件夹');
@@ -667,10 +645,9 @@ function register({ handle, dataDir, grades, credentials, pickFolder, openBrowse
     send('floors:changed', { folder: p.folder });
   }));
   // Downstairs Escalation (跨层电梯补单): enforce paid-machine red line automatically on research floors.
-  const making = new Map();
+  const making = new SingleFlight();
   function materialize(folder, floor, ticket) {
-    if (making.has(ticket.id)) return making.get(ticket.id);
-    const action = (async () => {
+    return making.run(ticket.id, async () => {
       const [item] = await backend().request('request.submit_suggestions', {
         folder, message_id: 'floor:' + ticket.id, suggestions: [{ index: 0, text: ticket.note }],
       });
@@ -687,9 +664,7 @@ function register({ handle, dataDir, grades, credentials, pickFolder, openBrowse
       if (target.template === 'build') planRequest(folder, item.id);
       send('floors:changed', { folder, request: item.id });
       return item.id;
-    })().finally(() => making.delete(ticket.id));
-    making.set(ticket.id, action);
-    return action;
+    });
   }
   async function reopen(folder, floor, opts = {}, originPivot = null) {
     const target = floors.floor(folder, id(floor));
@@ -732,9 +707,6 @@ function register({ handle, dataDir, grades, credentials, pickFolder, openBrowse
       for (const t of f.declinedPivots || []) cancelHandoff(folder,t.originPivot);
     }
   }
-  for (const {folder,request} of pendingTransfers) {
-    if (fs.existsSync(folder)) research.recoverPivot(request).catch(e => notify(folder,'研究补单等待恢复',e.message));
-  }
   // Move a request to another floor (undo the automatic choice): a research request moved off a research floor keeps its state,
   // which is simply no longer shown.
   handle('floors:move', guard(async (request, floor) => {
@@ -743,7 +715,7 @@ function register({ handle, dataDir, grades, credentials, pickFolder, openBrowse
     const item = await backend().request('request.get', { folder: p.folder, request: id(request) });
     const source = floors.floorOf(p.folder, request);
     if (isDocument(source?.template) && source.template !== dest.template) await documents.pause(request);
-    if (source?.template === 'research' && dest.template !== 'research' && research.running(request)) await research.stop(request);
+    if (source?.template === 'research' && dest.template !== 'research') await research.pause(request);
     floors.assign(p.folder, dest.id, request, { requestIds: await requestIds(p.folder) });
     const f = dest;
     if (isDocument(f.template)) {
@@ -762,10 +734,21 @@ function register({ handle, dataDir, grades, credentials, pickFolder, openBrowse
     return { floor: f.id, template: f.template };
   }));
 
-  for (const file of fs.existsSync(documents.dir) ? fs.readdirSync(documents.dir) : []) {
-    if (/^[a-zA-Z0-9_-]+\.json$/.test(file)) {
-      const s = documents.get(file.slice(0, -5));
-      if (s?.status === 'running' && floors.floorOf(s.folder, s.request)?.template === s.template) documents.start(s.request);
+  // A request moved to another floor retains its old ledger. Only the floor that
+  // currently owns it can restore it. Supplement receipts above are reconciled first.
+  for (const [folder, project] of Object.entries(floors.data.projects)) {
+    const projectAvailable = fs.existsSync(folder);
+    for (const f of project.floors) {
+      for (const request of f.requests) {
+        if (f.template === 'research') {
+          const jointRunning = f.joint?.status === 'running' && f.joint.rooms?.includes(request);
+          research.restore(folder, request, { jointRunning, projectAvailable })
+            .catch(error => notify(folder, '研究层等待恢复', error.message));
+        } else if (isDocument(f.template)) {
+          documents.restore(folder, request, f.template)
+            .catch(() => notify(folder, '报告等待恢复', '「' + f.name + '」的一份文稿暂时读不到，请核对本地记录'));
+        }
+      }
     }
   }
   // After main.js stored a new request: put it on its floor. Returns {floor, template, auto}.
@@ -849,50 +832,17 @@ function register({ handle, dataDir, grades, credentials, pickFolder, openBrowse
       documents.create(p.folder, request, f.template, item.text);
     }
     let exportedZip = null;
-    if (action === 'configure') { documents.configure(request,input); documents.start(request); }
-    else if (action === 'revise-section') {
-      const s = documents.get(request);
-      paperWork.reviseSection(s, input?.index, input?.note);
-      documents.save(s);
-      documents.start(request);
-    }
-    else if (action === 'reformat') {
-      const s = documents.get(request);
-      paperWork.reformat(s, input?.format);
-      s.paper.evidence = await documents.paperEvidence(s.folder, request);
-      s.paper.evidence.texts = await documents.paperSources(s.folder, s.paper.evidence);
-      s.paper.bundle = await paper.build(paperRoot, s, undefined, true);
-      documents.save(s);
-      if (vaultOf(s.folder)) await syncDelivery(s, true);
-    }
-    else if (action === 'export-zip') {
+    if (['configure', 'revise-section', 'correct-evidence', 'confirm-evidence'].includes(action)) {
+      documents.editPaper(p.folder, request, action, input || {});
+    } else if (action === 'reformat' || action === 'retry-pdf') {
+      const options = action === 'reformat' ? { format: input?.format } : {};
+      const state = await documents.rebuildPaper(p.folder, request, options);
+      if (action === 'reformat' && vaultOf(p.folder)) await syncDelivery(state, true);
+    } else if (action === 'export-zip') {
       const s = documents.get(request);
       const zip = paper.exportZip(paperRoot, s);
       exportedZip = zip.name;
       await openArtifact(zip.file);
-    }
-    else if (action === 'correct-evidence') {
-      const s=documents.get(request), c=s.paper?.sections[s.paper.index];
-      if (!c?.proof || c.proof.decision==='ALLOW' || s.status!=='waiting') throw new Error('这一章没有待核实的正文');
-      if(typeof input.title==='string' && input.title.trim() && input.title.length<=300) s.paper.title=input.title.trim();
-      if(Array.isArray(input.captions) && input.captions.every(t=>typeof t==='string'&&t.length<=300))c.captions=input.captions.slice(0,8);
-      c.body=paper.checkBody(input.body,s.paper.evidence);
-      delete c.sourceChecks; delete c.reviewPass; delete c.proof; delete c.proofIdentity; delete c.reviewer; delete c.signoff;
-      s.step='review'; documents.save(s); documents.start(request);
-    }
-    else if (action === 'confirm-evidence') {
-      // The person read the sentences the software could not verify and says they hold. Only REVIEW items, only this text.
-      const s=documents.get(request), c=s.paper?.sections[s.paper.index];
-      if (!c?.body || c.proof?.decision!=='REVIEW' || s.status!=='waiting') throw new Error('这一章没有待你核对的句子');
-      c.signoff=require('./paper-proof').signoff(c,c.proof,s.paper.title||s.goal);
-      documents.save(s); documents.start(request);
-    }
-    else if (action === 'retry-pdf') {
-      const s=documents.get(request);
-      if (s.status!=='done' || !s.paper?.bundle) throw new Error('请等论文交付后再生成 PDF');
-      s.paper.evidence=await documents.paperEvidence(s.folder,request);
-      s.paper.evidence.texts=await documents.paperSources(s.folder,s.paper.evidence);
-      s.paper.bundle=await paper.build(paperRoot,s,undefined,true); documents.save(s);
     }
     else if (action === 'pdf' || action === 'files') {
       const s=documents.get(request), bundle=s.paper?.bundle;
@@ -922,20 +872,17 @@ function register({ handle, dataDir, grades, credentials, pickFolder, openBrowse
   async function pivotReviewChoice(folder, { request, item, side }) {
     if (!['planner','critic'].includes(side)) throw Object.assign(new Error('请求格式不对'), {status:400});
     if(offices.reviewChoice(folder,request,item,side)) return {ok:true};
-    const s=research.get(pivotRequest(folder,request)),entry=s.roadmap?.review?.items.find(i=>i.id===item);
-    if(entry){if(!require('./planning-review').pending(entry) || s.confirmed)throw require('./research-offices').conflict();
-      if(side==='critic')Object.assign(s.roadmap,require('./research').parseRoadmap('<<<ROADMAP_JSON\n'+JSON.stringify(s.roadmapAlternatives[item])+'\nROADMAP_JSON>>>'));
-      entry.choice=side;research.save(s);return {ok:true};}
-    await research.resolvePivotReview(pivotRequest(folder, request), id(item), side);
+    const owner = pivotRequest(folder, request);
+    if (!research.decideRoadmapReview(owner, item, side)) await research.resolvePivotReview(owner, id(item), side);
     return {ok:true};
   }
   handle('research:view', guard(async request => research.view(req(request))));
-  handle('research:confirm', guard(async (request, patch) => { research.confirm(req(request), patch || {}); research.start(request); return research.view(request); }));
+  handle('research:confirm', guard(async (request, patch) => { research.confirm(req(request), patch || {}); research.resume(request); return research.view(request); }));
   handle('research:start', guard(async request => { research.start(req(request)); return research.view(request); }));
   handle('research:stop', guard(async request => { research.stop(req(request)); return research.view(request); }));
-  handle('research:choose', guard(async (request, pick) => { research.choose(req(request), pick); research.start(request); return research.view(request); }));
-  handle('research:approve-run', guard(async (request, version) => { research.approveRun(req(request), version); research.start(request); return research.view(request); }));
-  handle('research:retry', guard(async request => { await research.retry(req(request)); research.start(request); return research.view(request); }));
+  handle('research:choose', guard(async (request, pick) => { research.choose(req(request), pick); research.resume(request); return research.view(request); }));
+  handle('research:approve-run', guard(async (request, version) => { research.approveRun(req(request), version); research.resume(request); return research.view(request); }));
+  handle('research:retry', guard(async request => { await research.retry(req(request)); research.resume(request); return research.view(request); }));
   handle('research:end', guard(async request => { await research.end(req(request)); return research.view(request); }));
 
   const actions={
@@ -959,7 +906,7 @@ function register({ handle, dataDir, grades, credentials, pickFolder, openBrowse
       if(m.power==='on' || m.power==='starting')return {ok:true,power:m.power};
       if(waiting.length!==1)throw Error('请选择要批准的那一轮训练');
       if(!input.version){const s=waiting[0];return {ok:false,requiresApproval:true,request:s.request,quote:research.view(s.request).quote};}
-      research.approveRun(waiting[0].request,input.version);research.start(waiting[0].request);return {ok:true};
+      research.approveRun(waiting[0].request,input.version);research.resume(waiting[0].request);return {ok:true};
     }
   };
   handle('machines:slots',guard(async({machine,slots})=>{
@@ -1035,17 +982,7 @@ function register({ handle, dataDir, grades, credentials, pickFolder, openBrowse
   async function confirmPaperEvidence(folder, request, identity) {
     const f = floors.floorOf(folder, id(request));
     if (!f || f.template !== 'writing') throw Object.assign(new Error('这个项目里没有这份论文'), { status: 404 });
-    const s = documents.get(request);
-    const c = s?.folder === folder ? s.paper?.sections?.[s.paper.index] : null;
-    if (!c?.body || c.proof?.decision !== 'REVIEW' || s.status !== 'waiting') {
-      throw Object.assign(new Error('这一章已经处理过或暂时没有待核对的句子'), { status: 409 });
-    }
-    if (typeof identity !== 'string' || identity !== c.proof.identity) {
-      throw Object.assign(new Error('正文或材料已更新，请看最新的一版再确认'), { status: 409 });
-    }
-    c.signoff = require('./paper-proof').signoff(c, c.proof, s.paper.title || s.goal);
-    documents.save(s);
-    documents.start(request);
+    documents.editPaper(folder, request, 'confirm-evidence', { identity });
     return { ok: true };
   }
   function decideExpertDraft(draftId, keep) {
@@ -1109,7 +1046,7 @@ function register({ handle, dataDir, grades, credentials, pickFolder, openBrowse
     }finally{maintaining=false;}
   }
   function machineViews(){return machineStore.list().map(({id,name,platform,power,gpus,slots,queue})=>({id,name,platform,power,...(gpus?{gpus}:{}),slots,queue}));}
-  return { machineViews,maintain,actions,platform,models, tickets,enrich,takeover, offices, floors, research, documents, machines, manager, experts, topics, reopen, researchPivot, pivotReviewChoice, confirmPaperEvidence, decideExpertDraft, stopResearch, checkFloor, placed, buildApplied, checkExpertUpdates: office.updates, busy: () => research.actives.size > 0 || documents.active.size > 0, looksLikeResearch };
+  return { machineViews,maintain,actions,platform,models, tickets,enrich,takeover, offices, floors, research, documents, machines, manager, experts, topics, reopen, researchPivot, pivotReviewChoice, confirmPaperEvidence, decideExpertDraft, stopResearch, checkFloor, placed, buildApplied, checkExpertUpdates: office.updates, busy: () => research.running() || documents.running(), looksLikeResearch };
 }
 
 module.exports = { register, looksLikeResearch };

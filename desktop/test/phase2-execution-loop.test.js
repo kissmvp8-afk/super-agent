@@ -183,7 +183,7 @@ test('Worker escalates identical repeated gate failures after 2 rounds (#21)', a
     secretOf: () => null,
     preflight: async () => ({ ok: false, problems: ['自动测试失败：expected 2 got 1'], evidence: [], summary: '' }),
     call: async (method, params) => {
-      if (method === 'work.abandon') return { abandoned: 0 };
+      if (method === 'work.interrupted') return { steps: [] };
       if (method === 'work.next') {
         if (inFlight) return { action: 'wait_person' };   // real ledger waits while running.size > 0
         if (round === 1) {

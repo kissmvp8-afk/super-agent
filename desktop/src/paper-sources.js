@@ -2,7 +2,7 @@
 const fs = require('node:fs');
 const { locate } = require('./vault-files');
 const { readOfficial, pdfText, MAX_PDF } = require('./public-document');
-const { scrub, leftovers } = require('./share');
+const { scrubText, blockingKinds } = require('./redaction');
 const clean = (text) =>
   String(text || '')
     .replace(/\s+/g, ' ')
@@ -43,11 +43,8 @@ async function resolveSources(data, roots, remote = readOfficial) {
       try {
         const content = (await localNote(label, roots)) || (link && remote ? await remote(link[0]) : '');
         if (content) {
-          const files = { 'source.txt': Buffer.from(content).toString('base64') };
-          const filtered = scrub({ files });
-          if (filtered.files['source.txt'] && !leftovers(filtered.files).length) {
-            texts[id] = clean(Buffer.from(filtered.files['source.txt'], 'base64').toString('utf8')).slice(0, 16000);
-          }
+          const filtered = scrubText(content);
+          if (filtered?.text && !blockingKinds(filtered.text).length) texts[id] = clean(filtered.text).slice(0, 16000);
         }
       } catch {
         /* a citation without readable evidence cannot pass chapter review */

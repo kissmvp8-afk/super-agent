@@ -1,4 +1,5 @@
 'use strict';
+const { writeStateJson } = require('./state-json');
 // 多模态参考图与截图反馈 (2026-11-25): inspired by Google Antigravity screenshot annotations and JetBrains ThinkRail drag-and-drop.
 // Users can paste, drop, or pick up to MAX_IMAGES reference screenshots when submitting a request, revising an outline, or tweaking a
 // delivered module. Files are validated by magic bytes (PNG/JPEG/WebP), stored under <userData>/attachments/<workKey>/, and staged as
@@ -57,9 +58,7 @@ class AttachmentStore {
   writeMeta(request, list) {
     const dir = this.dirFor(request);
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const tmp = this.metaFile(request) + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(list, null, 2), { mode: 0o600 });
-    fs.renameSync(tmp, this.metaFile(request));
+    writeStateJson(this.metaFile(request), list, 2);
   }
 
   // Save one or more images ({ dataUrl, name, note }) for a request (keeping at most MAX_IMAGES newest).

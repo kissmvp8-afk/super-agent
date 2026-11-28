@@ -1,4 +1,5 @@
 'use strict';
+const { writeStateJson } = require('./state-json');
 // The floors of a project's building (docs/desktop-floors-research.md): each floor is one template's stretch of the work (build,
 // research, ...). The project assistant decides how many floors and what each is for; only the floor being worked on is planned in
 // detail, the ones above are shells (a name, a template, a one-line goal). When a floor is done its conclusions go up the stairs
@@ -58,9 +59,7 @@ class FloorStore {
 
   save() {
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
-    const tmp = this.file + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(this.data, null, 1), { mode: 0o600 });
-    fs.renameSync(tmp, this.file);
+    writeStateJson(this.file, this.data, 1);
   }
 
   _project(folder, create = false) {

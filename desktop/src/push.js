@@ -1,4 +1,5 @@
 'use strict';
+const { writeStateJson } = require('./state-json');
 // Notifications on the phone when something waits for the user (docs/mobile.md, 2026-11-26): the standard Web Push of the phone's
 // browser, sent from this computer with nothing in between of ours. The phone's browser gives the page a "subscription" (an address
 // at its maker's push service and two keys); this computer encrypts each message for that phone alone (RFC 8291, aes128gcm) and
@@ -71,7 +72,7 @@ class Push {
     const jwk = publicKey.export({ format: 'jwk' });
     const k = { publicKey: b64(Buffer.concat([Buffer.from([4]), unb64(jwk.x), unb64(jwk.y)])), privateJwk: privateKey.export({ format: 'jwk' }) };
     fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
-    fs.writeFileSync(this.file, JSON.stringify(k), { mode: 0o600 });
+    writeStateJson(this.file, k);
     return k;
   }
 

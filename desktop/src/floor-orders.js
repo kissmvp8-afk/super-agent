@@ -1,8 +1,8 @@
 'use strict';
+const { assetPath, largeProjectFile, safeInventoryPath } = require('./project-assets');
 const fs = require('node:fs');
 const path = require('node:path');
 const { words } = require('./research-rooms');
-const { safeRel, assetPath } = require('./project-inventory');
 const { locate } = require('./vault-files');
 function validate(raw, filesNeeded) {
   if (!Array.isArray(raw?.steps) || !raw.steps.length || raw.steps.length > 12) throw Error('执行单缺少具体步骤');
@@ -13,7 +13,7 @@ function validate(raw, filesNeeded) {
     return { action, result, done: false };
   });
   const files = [...new Set(raw.files || [])];
-  if (files.length > 30 || files.some((p) => !safeRel(p) || assetPath(p)) || (filesNeeded && !files.length))
+  if (files.length > 30 || files.some((p) => !safeInventoryPath(p) || assetPath(p)) || (filesNeeded && !files.length))
     throw Error('请列出这次允许改的项目文件');
   return { steps, files };
 }
@@ -116,7 +116,7 @@ async function applyFiles(snapshot, working, allowed, reported) {
       continue;
     }
     const stat = fs.statSync(src);
-    if (!stat.isFile() || stat.size > 8 * 1024 * 1024) throw Error('执行单只能交付普通项目文本文件');
+    if (!stat.isFile() || largeProjectFile(stat.size)) throw Error('执行单只能交付普通项目文本文件');
     const data = fs.readFileSync(src);
     if (data.includes(0)) throw Error('执行单不接受二进制项目改动');
     if (!fs.existsSync(dest) || !fs.readFileSync(dest).equals(data))

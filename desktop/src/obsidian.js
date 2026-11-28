@@ -1,4 +1,5 @@
 'use strict';
+const { lessonText } = require('./redaction');
 // 同步到 Obsidian: a project's long-lived maintenance notes. The point is that someone (you in half a year, another person, another
 // AI) can pick the project up and keep it working: what each module is for, where its code is, what it really offers (read from the
 // code), what the modules agreed with each other and why it changed, what was said between them, what is still open.
@@ -384,7 +385,7 @@ function lessonDir(root, project) {
 }
 function writeLesson(root, project, value, { retire = false, onlyMissing = false } = {}) {
   const dir = lessonDir(root, project);
-  const text = require('./share').lessonText(value);
+  const text = lessonText(value);
   if (!dir || !text) return;
   const id = require('node:crypto').createHash('sha256').update(text).digest('hex').slice(0, 20);
   const file = path.join(dir, id + '.md');
@@ -404,7 +405,7 @@ function readLessons(root, project) {
     if (fs.statSync(file).size > 256 * 1024) continue;
     const note = fs.readFileSync(file, 'utf8'), a = note.indexOf(START), b = note.indexOf(END, a + START.length);
     const match = a >= 0 && b > a && note.slice(a + START.length, b).trim().match(/^已验证的经验：(.+)$/u);
-    if (match && !match[1].includes('〔已过时：')) lessons.push({ text: require('./share').lessonText(match[1]), id: f.name.slice(0, -3) });
+    if (match && !match[1].includes('〔已过时：')) lessons.push({ text: lessonText(match[1]), id: f.name.slice(0, -3) });
   }
   return lessons;
 }

@@ -1,4 +1,5 @@
 'use strict';
+const { writeStateJson } = require('./state-json');
 // 沙盒离屏截图体检与制品管理 (2026-11-25): inspired by Google Antigravity's Verifiable Artifacts and Cursor's browser self-check.
 //   * Serves a static web project strictly on 127.0.0.1 (ephemeral port, read-only, no symlinks, no traversal);
 //   * Loads it in an offscreen sandboxed Electron BrowserWindow whose session blocks all external network hosts;
@@ -156,9 +157,7 @@ class ArtifactStore {
   writeAll(request, data) {
     const dir = this.dirFor(request);
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const tmp = this.metaFile(request) + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(data, null, 2), { mode: 0o600 });
-    fs.renameSync(tmp, this.metaFile(request));
+    writeStateJson(this.metaFile(request), data, 2);
   }
 
   // Capture web preview for a module (or candidate tag) and save PNGs + report on disk.

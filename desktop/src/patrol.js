@@ -1,4 +1,5 @@
 'use strict';
+const { writeStateJson } = require('./state-json');
 
 // Evidence only: a quiet model is reported as silent, an unreachable machine as missing a
 // heartbeat. Neither implies that training failed. Only the patrol's notification history is saved.
@@ -43,8 +44,7 @@ class Patrol {
   }
 
   save() {
-    fs.writeFileSync(this.file + '.tmp', JSON.stringify({ seen: [...this.seen], items: this.items, at: this.at }), { mode: 0o600 });
-    fs.renameSync(this.file + '.tmp', this.file);
+    writeStateJson(this.file, { seen: [...this.seen], items: this.items, at: this.at });
   }
 
   async check() {

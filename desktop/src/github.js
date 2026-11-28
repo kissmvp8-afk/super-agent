@@ -1,4 +1,6 @@
 'use strict';
+const { assetPath, largeProjectFile, safeInventoryPath } = require('./project-assets');
+const { writeStateJson } = require('./state-json');
 // 项目放在 GitHub 上 (docs/desktop-github.md): a project can live in a GitHub repository of the user. The app asks once when a project is
 // made ("在 GitHub 上建个私有仓库放代码？"); from then on it is automatic: each request is done in the app's own work copy as before, and
 // when it is done the app puts the change on a new branch of the repository and opens a pull request (合并请求). The user looks at it
@@ -107,7 +109,7 @@ function run(file, args, { cwd, env, input = null, timeout = 120000, raw = false
 }
 
 class GitHub {
-  // toolsDir: where a downloaded gh is kept; gitPath: git; resolve(command): planner.resolve; download(url): a Buffer (Electron's net);
+  // toolsDir: where a downloaded gh is kept; gitPath: git; resolve(command): shell-env.resolveProgram; download(url): a Buffer (Electron's net);
   // store: a JSON file of the linked projects and their pull requests.
   constructor({ toolsDir, store, gitPath = 'git', env = process.env, resolve = async () => null, download = null,
     platform = process.platform, arch = process.arch } = {}) {
@@ -128,8 +130,7 @@ class GitHub {
   _save() {
     if (!this.storeFile) return;
     fs.mkdirSync(path.dirname(this.storeFile), { recursive: true, mode: 0o700 });
-    fs.writeFileSync(this.storeFile + '.new', JSON.stringify(this.data, null, 2), { mode: 0o600 });
-    fs.renameSync(this.storeFile + '.new', this.storeFile);
+    writeStateJson(this.storeFile, this.data, 2);
   }
 
   // ---- GitHub's own program --------------------------------------------------------------------------------------------------
@@ -305,12 +306,12 @@ class GitHub {
     if (fs.existsSync(path.join(folder,'.git'))) {
       const history=await this.git(folder,['rev-list','--objects','HEAD'],{raw:true});
       const objects=history.stdout.trim().split('\n').filter(Boolean);
-      if(objects.some(line=>require('./project-inventory').assetPath(line.slice(line.indexOf(' ')+1))))
+      if(objects.some(line=>assetPath(line.slice(line.indexOf(' ')+1))))
         throw new GitHubError('现有提交里包含训练资产或大文件。要接着做，请连接已有仓库；发布新仓库会连历史一起上传。');
       if(objects.length){
         const sizes=await this.git(folder,['cat-file','--batch-check=%(objecttype) %(objectsize)'],
           {input:objects.map(s=>s.split(' ',1)[0]).join('\n')+'\n'});
-        if(sizes.split('\n').some(line=>line.startsWith('blob ') && Number(line.slice(5))>8*1024*1024))
+        if(sizes.split('\n').some(line=>line.startsWith('blob ') && largeProjectFile(Number(line.slice(5)))))
           throw new GitHubError('历史提交里包含超过 8 MB 的文件，请接手原仓库继续。');
       }
     }
@@ -323,7 +324,7 @@ class GitHub {
       const full = path.join(folder, ...rel.split('/'));
       let data = null;
       try { const st=fs.lstatSync(full);if (!st.isFile())continue;
-        if(researchPrivate(rel) || require('./project-inventory').assetPath(rel) || st.size>8*1024*1024) {left.push(rel);continue;}
+        if(researchPrivate(rel) || assetPath(rel) || largeProjectFile(st.size)) {left.push(rel);continue;}
         data=fs.readFileSync(full);
       } catch { continue; }
       if (looksSecret(rel, data)) left.push(rel);
@@ -371,7 +372,6 @@ class GitHub {
     const tip=(await this.git(folder,['rev-parse','--verify','HEAD'],{raw:true})).stdout.trim();
     const assets=[];
     if(/^[a-f0-9]{40,64}$/.test(tip)) {
-      const {assetPath,safeRel}=require('./project-inventory');
       let tree;
       try {
         const meta=await this.api(['repos/'+repo.owner+'/'+repo.repo+'/git/trees/'+tip+'?recursive=1']);
@@ -384,10 +384,10 @@ class GitHub {
         tree=rows.stdout.split('\0').flatMap(row=>{const m=row.match(/^\d+ blob [a-f0-9]+\s+(\d+)\t([\s\S]+)$/);return m?[{path:m[2],size:Number(m[1])}]:[];});
       }
       const excluded=[];
-      for(const f of tree) if(assetPath(f.path)||f.size>8*1024*1024) {
+      for(const f of tree) if(assetPath(f.path)||largeProjectFile(f.size)) {
         if(/[\r\n\0]/.test(f.path))throw new GitHubError('仓库的大文件路径不能安全引用');
         excluded.push('!/'+f.path.replace(/[\\*?\[\]]/g,'\\$&'));
-        if(safeRel(f.path)) assets.push({path:f.path,size:f.size,mtime:null});
+        if(safeInventoryPath(f.path)) assets.push({path:f.path,size:f.size,mtime:null});
       }
       if(excluded.length) await this.git(folder,['sparse-checkout','set','--no-cone','--stdin'],{env,input:['/*',...excluded,''].join('\n')});
       await this.git(folder,['read-tree','-mu','HEAD'],{env});
@@ -467,7 +467,7 @@ class GitHub {
     const tracked = new Set((await this.git(folder, ['ls-tree', '-r', '-z', '--name-only', start])).split('\0').filter(Boolean));
     const left = [];
     const keep = changes.filter(c => {
-      if(researchPrivate(c.path) || require('./project-inventory').assetPath(c.path) || c.data?.length>8*1024*1024) {left.push({path:c.path,why:'训练资产或大文件留在原位置'});return false;}
+      if(researchPrivate(c.path) || assetPath(c.path) || largeProjectFile(c.data?.length)) {left.push({path:c.path,why:'训练资产或大文件留在原位置'});return false;}
       if (c.status === 'D') return tracked.has(c.path);
       if (looksSecret(c.path, c.data)) { left.push({ path: c.path, why: '看起来像密钥或密码' }); return false; }
       if (ignored.has(c.path) && !tracked.has(c.path)) { left.push({ path: c.path, why: '项目设置里不上传这类文件' }); return false; }

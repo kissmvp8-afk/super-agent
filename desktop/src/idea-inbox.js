@@ -1,4 +1,5 @@
 'use strict';
+const { writeStateJson } = require('./state-json');
 const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
@@ -117,8 +118,7 @@ class IdeaInbox {
   }
   save() {
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
-    fs.writeFileSync(this.file + '.tmp', JSON.stringify({ cards: this.cards }), { mode: 0o600 });
-    fs.renameSync(this.file + '.tmp', this.file);
+    writeStateJson(this.file, { cards: this.cards });
   }
   received(c, scope) {
     return Boolean(scope && c?.scope === null && c.status === 'grown' && c.result?.project === scope);

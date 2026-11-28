@@ -1,15 +1,27 @@
 """Derive outcomes from the complete work ledger, before UI history is truncated."""
+import re
 
 
 def difficulty(module):
     """Only information the planner had before it chose an employee."""
-    import re
     after, criteria = module.get('after'), module.get('criteria')
     if (not isinstance(after, list) or not isinstance(criteria, list) or not criteria
-            or any(not isinstance(c, dict) or not c.get('check') or not c.get('text') for c in criteria)):
+            or any(not isinstance(c, dict) or not isinstance(c.get('check'), str) or not c['check']
+                   or not isinstance(c.get('text'), str) or not c['text'] for c in criteria)):
         return 'unknown'
-    cross = bool(after and re.search(r'接口|协议|\b(?:API|contract)\b', module.get('tech') or module.get('what') or '', re.I))
+    technical = module.get('tech') or module.get('what') or ''
+    cross = after and isinstance(technical, str) and re.search(r'接口|协议|\b(?:API|contract)\b', technical, re.I | re.ASCII)
     return 'hard' if len(after) >= 2 or len(criteria) >= 4 or len({c['check'] for c in criteria}) >= 3 or cross else 'normal'
+
+
+def prepare_labels(outline, *, prospective):
+    """Ignore labels authored by an AI. A new dispatch can use only the input available before it ran."""
+    for module in outline.get('modules') or []:
+        if isinstance(module, dict):
+            module.pop('score_kind', None)
+            module.pop('difficulty', None)
+            if prospective:
+                module['difficulty'] = difficulty(module)
 
 
 def preserve_labels(outline, previous):

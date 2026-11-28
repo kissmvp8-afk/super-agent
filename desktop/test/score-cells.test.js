@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs'),
   path = require('node:path'),
   os = require('node:os');
-const { Cells, difficulty, estimate } = require('../src/score-cells');
+const { Cells, estimate } = require('../src/score-cells');
 const { recommend, helperOrders } = require('../src/costs');
 test('A · unequal workloads reverse the pooled comparison; standardize identical task weights', () => {
   const a = [
@@ -62,19 +62,44 @@ test('B and D · actual models, missingness bounds, empty cells, restarts and la
   assert.equal(card.counts({ ...task, model: 'beta' }).failure, 100);
   assert.doesNotMatch(fs.readFileSync(file, 'utf8'), /project|"name"|prompt|secret/);
 });
-test('only pre-dispatch fields freeze difficulty; fallback and pins keep incumbent', () => {
+test('recommendations and both report columns expire together at the end of a rolling 90-day window', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-score-window-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'cells.json');
+  let now = Date.UTC(2026, 0, 1, 12);
+  const cell = { provider: 'codex', model: 'one', role: 'write', kind: 'ui', difficulty: 'normal' };
+  const event = { index: 0, score_kind: cell.kind, difficulty: cell.difficulty,
+    performance: [{ ...cell, first: 'failure', accepted: 'success', version: 1 }] };
+  const card = new Cells(file, () => now);
+  card.observe('p', 'old', [event]);
+  now += 1000;
+  card.observe('p', 'next', [event]);
+  now += 90 * 86400000 - 1000;
+  assert.equal(card.counts(cell).failure, 2);
+  assert.equal(card.report()[0].accepted.success, 2);
+  now++;
+  assert.equal(card.report()[0].first.failure, 1);
+  assert.equal(card.counts(cell, 'accepted').success, 1);
+  const moved = { ...cell, model: 'two', first: 'success', accepted: 'pending', version: 2 };
+  card.observe('p', 'next', [{ ...event, performance: [moved] }]);
+  assert.deepEqual(card.report().map(r => [r.model, r.first.success, r.accepted.pending]), [['two', 1, 1]]);
+  assert.equal(card.counts(cell).failure, 0);
+  now += 90 * 86400000 + 1;
+  assert.deepEqual(card.report(), []);
+});
+
+test('recommendations use the frozen score cell; fallback and pins keep the incumbent', () => {
   const m = {
     name: '页面',
     what: '展示',
     criteria: [{ text: '能看', check: 'auto' }],
     after: [],
     level: 'hard',
+    difficulty: 'normal',
     dispatch: { write: { provider: 'a', model: 'one' }, review: { provider: 'b', model: 'two' } },
   };
-  assert.equal(difficulty(m), 'normal');
-  assert.equal(difficulty({ ...m, round: 99, rescues: 4 }), 'normal');
-  assert.equal(difficulty({ ...m, after: null }), 'unknown');
-  assert.equal(difficulty({ ...m, after: ['a', 'b'] }), 'hard');
+  assert.deepEqual(recommend({ ...m, difficulty: undefined }, [], null), { difficulty: 'unknown', kind: 'ui' });
+  assert.deepEqual(recommend({ ...m, score_kind: 'data', after: ['a', 'b'] }, [], null), { difficulty: 'normal', kind: 'data' });
   const cells = {
     available: true,
     rows: new Map([[1, 1]]),

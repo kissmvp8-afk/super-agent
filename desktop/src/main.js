@@ -1,4 +1,5 @@
 'use strict';
+const { writeStateJson } = require('./state-json');
 // Super Agent desktop app, main process (docs/desktop.md). The window is a sandboxed page with no Node access; it can only call the
 // handful of actions below, each checked here. Nothing in this app claims a server task, writes a control document or sends a message
 // to any service. Work on a project starts only after the person at the computer confirms a native dialog (the page cannot click
@@ -16,6 +17,7 @@ const planningReview = require('./planning-review');
 const expertTastes = require('./expert-tastes');
 const { attachReports, nextDiff } = require('./professional-report');
 const providers = require('./providers');
+const { adoptLoginEnv, resolveProgram } = require('./shell-env');
 const progress = require('./progress');
 const updates = require('./updates');
 const { Backend, findPython, repositoryRoot } = require('./backend');
@@ -32,9 +34,11 @@ const library = require('./library');
 const customRoles = require('./custom-roles');
 const habits = require('./habits');
 const share = require('./share');
+const { lessonText } = require('./redaction');
 const { GitHub } = require('./github');
 const { Usage, QUOTA, IN_SESSION } = require('./usage');
 const quota = require('./quota');
+const { QuotaReadings } = require('./quota-readings');
 const costs = require('./costs');
 const maintenance = require('./cleaner');
 const { Patrol } = require('./patrol');
@@ -115,8 +119,7 @@ let tailnet = null;             // 在外面也能用: the app's own Tailscale n
 let awake = null;               // the power save blocker held while work runs, so the computer does not fall asleep under it
 let closing = false;            // the user closed the app while a step runs: it finishes, then the app quits
 let closeNow = false;
-const liveQuota = new Map();    // provider → {at, result, pending}: the vendor's quota as last read (quota.js)
-const LIVE_QUOTA_TTL_MS = 5 * 60 * 1000;
+const liveQuota = new QuotaReadings(id => quota.read(id, quotaDeps()));
 let usage = null;               // how much the app has used each AI (usage.js)
 let budget = null;
 let patrol = null;
@@ -141,38 +144,9 @@ let github = null;              // 项目放在 GitHub 上: repositories, pull r
 const shareDrafts = new Map();  // "request/module" -> the desensitized package the user is looking at (share.js)
 const roleDrafts = new Map();   // role id -> the desensitized role the user is looking at before sharing it
 
-// What is left of the subscription (quota.js): read the way each vendor's own program reads it. Kept 5 minutes; a failed read is not
-// retried on its own (an Antigravity sign-in prompt must not reopen every time the page is drawn), only when the user asks.
-function readQuota(id, force = false) {
-  const cached = liveQuota.get(id);
-  if (!force && cached && (cached.result.status !== 'ok' || Date.now() - cached.at < LIVE_QUOTA_TTL_MS)) return Promise.resolve(cached.result);
-  if (cached && cached.pending) return cached.pending;
-  const pending = quota.read(id, quotaDeps()).then(result => {
-    liveQuota.set(id, { at: Date.now(), result });
-    return result;
-  });
-  liveQuota.set(id, { ...(cached || { at: 0, result: { status: 'unavailable', message: '' } }), pending });
-  return pending;
-}
-
-// ---- the quota throttle (docs/desktop-flow.md): a provider with less than half of a quota window left runs one step at a time,
-// across all requests; the person is told once per window and may lift it until that window resets (permits.js keeps that).
-const THROTTLE_BELOW = 50;
-const throttleTold = new Map();   // provider -> the reset time of the window they were told about
-
-// {left, resetsAt, label} of the provider's lowest window when it is under THROTTLE_BELOW percent, from the last reading; else null.
-function quotaLow(id) {
-  const cached = liveQuota.get(id);
-  if (!cached || !cached.result || cached.result.status !== 'ok') return null;
-  let worst = null;
-  for (const w of cached.result.windows) if (!worst || w.usedPercent > worst.usedPercent) worst = w;
-  if (!worst || 100 - worst.usedPercent >= THROTTLE_BELOW) return null;
-  return { left: 100 - worst.usedPercent, resetsAt: worst.resetsAt, label: worst.label };
-}
-
 // 出错先自救: the AIs that may take over a module whose checks keep failing, best writer first (connected, not held back).
 function feasibleJob(job, mode = 'write') {
-  if (quotaLow(job.provider)) return false;
+  if (liveQuota.low(job.provider)) return false;
   if (costs.billingOf(job.provider) !== 'metered' || !budget) return true;
   const exposure = (costs.rateOf(job.provider, job.model) * planner.timeoutFor(mode)) / 60000;
   return !budget.terms(Math.ceil(exposure * 100) / 100).exceeds;
@@ -188,23 +162,12 @@ function rescueHelpers() {
   const held = new Set(throttledProviders());
   const list = providers.RANKING.write.filter(id => settings.available.includes(id) && ready(id) && !held.has(id))
     .map(id => ({ provider: id, model: providers.modelFor(id, 'hard') })).filter(job=>feasibleJob(job));
-  return costs.orderHelpers(list, { mode: settings.dispatchMode, ranking: providers.RANKING.write, scorecard:scorecard?.cells.available?null:scorecard, quotas: quotaNow() });
-}
-
-// 派活和成本 (costs.js): the tightest window of each subscription, from the last reading (no new reading is started here).
-function quotaNow() {
-  const out = {};
-  for (const id of quota.LIVE) {
-    const cached = liveQuota.get(id);
-    const q = cached && costs.quotaOf(cached.result);
-    if (q) out[id] = q;
-  }
-  return out;
+  return costs.orderHelpers(list, { mode: settings.dispatchMode, ranking: providers.RANKING.write, scorecard:scorecard?.cells.available?null:scorecard, quotas: liveQuota.forRouting(quota.LIVE) });
 }
 
 // What the planning AI reads about an AI besides its strengths: how it is paid for, what is left, how it did here.
 function costWords(id) {
-  return costs.costNote(id, quotaNow()[id] || null);
+  return costs.costNote(id, liveQuota.forRouting(quota.LIVE)[id] || null);
 }
 
 // The rules for handing out modules by cost, for the planning AI (the dial, try-outs of kinds of work with too few records).
@@ -226,11 +189,11 @@ function noteQuotaStart(request) {
   const entry = { at: Date.now(), readings: {} };
   quotaStarts.data[request] = entry;
   const ids = quota.LIVE.filter(id => settings.available.includes(id) && ready(id));
-  Promise.all(ids.map(id => readQuota(id).then(r => { if (r && r.status === 'ok') entry.readings[id] = r; }).catch(() => {})))
+  Promise.all(ids.map(id => liveQuota.read(id).then(r => { if (r && r.status === 'ok') entry.readings[id] = r; }).catch(() => {})))
     .then(() => {
       const keep = Object.entries(quotaStarts.data).sort((a, b) => b[1].at - a[1].at).slice(0, 200);
       quotaStarts.data = Object.fromEntries(keep);
-      try { fs.writeFileSync(quotaStarts.file, JSON.stringify(quotaStarts.data), { mode: 0o600 }); } catch { /* a convenience */ }
+      try { writeStateJson(quotaStarts.file, quotaStarts.data); } catch { /* a convenience */ }
     });
 }
 
@@ -248,20 +211,10 @@ function openerOf(folder, request, files) {
 function throttledProviders() {
   if (!worker || !settings) return [];
   for (const id of worker.runningProviders()) {
-    if (quota.LIVE.includes(id) && settings.available.includes(id)) readQuota(id).catch(() => {});
+    if (quota.LIVE.includes(id) && settings.available.includes(id)) liveQuota.read(id).catch(() => {});
   }
-  const out = [];
-  for (const id of quota.LIVE) {
-    if (!settings.available.includes(id)) continue;
-    const low = quotaLow(id);
-    if (!low || permits.lifted(id)) continue;
-    out.push(id);
-    if (throttleTold.get(id) !== (low.resetsAt || 'none')) {
-      throttleTold.set(id, low.resetsAt || 'none');
-      tellThrottled(id, low);
-    }
-  }
-  return out;
+  const available = quota.LIVE.filter(id => settings.available.includes(id));
+  return liveQuota.throttled(available, id => permits.lifted(id), tellThrottled);
 }
 
 function tellThrottled(id, low) {
@@ -308,7 +261,7 @@ function quotaDeps() {
       return r.error ? null : r.stdout.trim();
     },
     runAgy: async (args, timeout) => {
-      const where = await planner.resolve(providers.commandOf('antigravity'));
+      const where = await resolveProgram(providers.commandOf('antigravity'));
       if (!where || where.shell) return null;
       const r = await capture(where.file, args, { timeout,
         env: { ...providers.childEnv('antigravity', null, process.env), PATH: where.path, ...quota.AGY_ENV } });
@@ -639,7 +592,7 @@ function registerActions() {
   const confirmExternal = async (message, detail) => (await dialog.showMessageBox(window, {
     type: 'question', message, detail, buttons: ['确认', '取消'], defaultId: 1, cancelId: 1, noLink: true,
   })).response === 0;
-  const reviewAvailable = id => (quotaLow(id)?.left ?? 100) > 0;
+  const reviewAvailable = id => (liveQuota.low(id)?.left ?? 100) > 0;
   building = floorActions.register({
     reviewAvailable, grades:()=>scorecard?.cells,credentials:secrets,openBrowser:url=>shell.openExternal(url),
     pickFolder:async()=>{const pick=await dialog.showOpenDialog(window,{title:'选择 Google Drive 同步文件夹',properties:['openDirectory']});return pick.canceled?null:pick.filePaths[0];},
@@ -668,7 +621,7 @@ function registerActions() {
         if (!res.ok) throw new Error('公共库的作者和请用人数暂时读不到，请稍后重试');
         return res.json();
       },
-      upload: async role => (await share.uploadRole(role, { resolve: planner.resolve })).url, confirm: confirmExternal,
+      upload: async role => (await share.uploadRole(role, { resolve: resolveProgram })).url, confirm: confirmExternal,
       offline: () => process.env.SUPER_AGENT_OFFLINE === '1',
       chooseVault: async () => {
         const result=await dialog.showOpenDialog(window,{title:'选一个放笔记的文件夹',message:NOTES_FOLDER_WORDS,...notesStart(),properties:['openDirectory','createDirectory']});
@@ -714,10 +667,10 @@ function registerActions() {
       if ([...planning.values()].some(c => c.folder === folder) || worker.current().some(w => w.folder === folder) || [...activeOfficeSteps].some(w => w.folder === folder)) return true;
       return building.floors.list(folder).some(f => f.requests.some(id => {
         const r = building.research.get(id), job = r?.rounds.at(-1)?.run?.job;
-        return planning.has(id) || building.research.running(id) || building.documents.active.has(id) || job && !job.ended;
+        return planning.has(id) || building.research.running(id) || building.documents.running(id) || job && !job.ended;
       }));
     },
-    models:() => maintenance.team(settings.available.filter(ready),quotaNow()),
+    models:() => maintenance.team(settings.available.filter(ready),liveQuota.forRouting(quota.LIVE)),
     ask:async (job,prompt,signal,unchanged) => {
       const timeout = 90000, options = {mode:'text',model:job.model,signal,timeout,purpose:'整理笔记 · 独立复核'};
       const reply = await budget.runAI(job.id,prompt,options,{name:providers.provider(job.id).name, timeout, usage,
@@ -837,7 +790,7 @@ function registerActions() {
     if (!settings.available.includes(id)) throw new Error('refused');
     const spec = QUOTA[id];
     if (!spec) return { inSession: IN_SESSION[id] || null };
-    const where = await planner.resolve(providers.commandOf(id));
+    const where = await resolveProgram(providers.commandOf(id));
     if (!where || where.shell) return { text: null, what: spec.what, error: '没有找到它的程序' };
     const text = await new Promise(resolve => {
       execFile(where.file, spec.args, { env: { ...providers.childEnv('claude', null, process.env), PATH: where.path },   // every API key removed: none is needed
@@ -849,11 +802,11 @@ function registerActions() {
     return { what: spec.what, text: text.replace(/\u001b\[[0-9;]*[A-Za-z]/g, '').slice(0, 8000) };
   });
 
-  // What is left of the subscription (readQuota above).
+  // What is left of the subscription.
   handle('quota:live', async (id, force) => {
     providers.provider(id);
     if (!quota.LIVE.includes(id) || !settings.available.includes(id)) return null;
-    return readQuota(id, force === true);
+    return liveQuota.read(id, force === true);
   });
 
   handle('role:set', async (roleId, providerId) => {
@@ -1086,10 +1039,7 @@ function registerActions() {
 
   async function reviewOutline(folder, request, job, output, context, signal, area = null) {
     const plannerId=job.provider;
-    const match = output.match(/<<<OUTLINE_JSON\s*([\s\S]*?)\s*OUTLINE_JSON>>>/);
-    let proposal;
-    try { proposal = JSON.parse(match[1]); }
-    catch { throw new Error('AI 返回的大纲格式不对，请再试一次'); }
+    const proposal = await callIn(folder, 'outline.review_input', { request, output });
     const seat = building.offices.panel(job,folder);
     const apply = (plan, change) => {
       if (area && !(change?.path?.[0] === 'modules' && ['tech','parts'].includes(change.path[2]))) {
@@ -1201,13 +1151,15 @@ function registerActions() {
         result=await run(usedJob);
       } else ({job:usedJob,result}=await building.offices.withLead('algorithm',run,leadership));
       const usedId=usedJob.provider;
-      const scoreFor = tail => {
+      const scoreFor = async output => {
         if (kind !== 'draft' && kind !== 'revise') return;
         try {
-          const raw = JSON.parse(tail.match(/<<<OUTLINE_JSON\s*([\s\S]*?)\s*OUTLINE_JSON>>>/)[1]);
+          const { modules } = await callIn(project.folder, 'outline.review_input', {
+            request, output, score_for: kind, professional: lists.professional,
+          });
           const choices = lists.agents.flatMap(a => a.models.map(m => ({provider:a.id, model:m.model}))).filter(job=>feasibleJob(job));
           const specified = kind === 'revise' || namedEmployee(item.text,lists.agents);
-          lists.scores = raw.modules.map(m => costs.recommend(m, choices, scorecard?.cells, settings.dispatchMode,
+          lists.scores = modules.map(m => costs.recommend(m, choices, scorecard?.cells, settings.dispatchMode,
             specified ? {write:true,review:true} : settings.roles));
         } catch { delete lists.scores; /* the planning ledger still validates the original output */ }
       };
@@ -1215,7 +1167,7 @@ function registerActions() {
         if (kind !== 'critique' && lists.professional !== modeFor(project.folder, request)) throw new Error('规划期间专业模式设置已变化，请重新规划');
         const reviewed = kind === 'critique' ? {output}
           : await reviewOutline(project.folder, request, usedJob, output, item.text, controller.signal);
-        scoreFor(reviewed.output);
+        await scoreFor(reviewed.output);
         return callIn(project.folder,'outline.store',{request,kind,provider:usedId,...reviewed,version:ask.version,...lists});
       };
       let stored;
@@ -1265,9 +1217,9 @@ function registerActions() {
     const choices=level=>list.map(a=>({provider:a.id,model:providers.modelFor(a.id,level)})).filter(job=>feasibleJob(job));
     const explicit=namedEmployee(item.text,list);
     const pin=explicit?{write:true,review:true}:settings.roles;
-    const write=costs.recommend(fast,choices(levels.write),scorecard?.cells,settings.dispatchMode,{...pin,review:true},'normal').write || writeJob;
+    const write=costs.recommend(fast,choices(levels.write),scorecard?.cells,settings.dispatchMode,{...pin,review:true}).write || writeJob;
     fast.dispatch.write=write;
-    const review=costs.recommend(fast,choices(levels.review),scorecard?.cells,settings.dispatchMode,{...pin,write:true},'normal').review || reviewJob;
+    const review=costs.recommend(fast,choices(levels.review),scorecard?.cells,settings.dispatchMode,{...pin,write:true}).review || reviewJob;
     await backendCall('outline.fast', { request, agents:list, write, review, score_kind:costs.classify(fast.name,fast.what), rules:teamRules() });
     return approveWith(request, async ({ folder, message, detail, covering }) => {
       if (covering) return covering;
@@ -1397,8 +1349,8 @@ function registerActions() {
   handle('professional:diff', (request, part, index, revision, offset) => reportDiff(projectInfo()?.folder, request, part, index, revision, offset));
   handle('work:state', async request => {
     if (typeof request !== 'string') throw new Error('refused');
+    await worker.recover(request, projectInfo()?.folder || null);
     const live = worker.current(request);
-    if (!live) await worker.recover(request, projectInfo() ? projectInfo().folder : null);
     const state = await backendCall('work.state', { request });
     if (!state) return null;
     if(projectInfo()?.folder)scorecard?.cells.observe(projectInfo().folder,request,state.modules,costs.classify);
@@ -1949,7 +1901,7 @@ function registerActions() {
     const view = permits.list();
     const names = id => { try { return providers.provider(id).name; } catch { return id; } };
     view.throttle = quota.LIVE.filter(id => settings.available.includes(id)).map(id => {
-      const low = quotaLow(id);
+      const low = liveQuota.low(id);
       return { provider: id, name: names(id), left: low ? low.left : null, low: Boolean(low), lifted: permits.lifted(id),
         throttled: Boolean(low) && !permits.lifted(id) };
     });
@@ -1992,7 +1944,7 @@ function registerActions() {
 
   handle('throttle:lift', async id => {
     providers.provider(id);
-    const low = quotaLow(id);
+    const low = liveQuota.low(id);
     permits.lift(id, low && low.resetsAt ? low.resetsAt : Date.now() + 5 * 3600 * 1000);
     worker.wake();
     return permitsView();
@@ -2152,7 +2104,7 @@ function registerActions() {
         + '仓库主人审核通过后，它会按 MIT 许可证公开：任何人都可以使用、修改和再分享。',
     });
     if (answer.response !== 0) return { uploaded: false };
-    const result = await share.uploadRole({ format: library.FORMAT, ...draft }, { resolve: planner.resolve });
+    const result = await share.uploadRole({ format: library.FORMAT, ...draft }, { resolve: resolveProgram });
     roleDrafts.delete(id);
     return { uploaded: true, url: result.url };
   });
@@ -2208,7 +2160,7 @@ function registerActions() {
         + '仓库主人审核通过后，它会按 MIT 许可证公开：任何人都可以使用、修改和再分享。你的项目文件不会被改动。',
     });
     if (answer.response !== 0) return { uploaded: false };
-    const result = await share.upload(draft.package, { resolve: planner.resolve });
+    const result = await share.upload(draft.package, { resolve: resolveProgram });
     localLibrary.markShared(draft.from, result.url);
     shareDrafts.delete(request + '/' + module);
     return { uploaded: true, url: result.url };
@@ -2245,7 +2197,7 @@ function registerActions() {
       target = path.join(target, part);
       if (!fs.existsSync(target) || fs.lstatSync(target).isSymbolicLink()) throw new Error('这个文件在工作副本里找不到了');
     }
-    const code = await planner.resolve('code');
+    const code = await resolveProgram('code');
     if (code && !code.shell) {
       await new Promise(resolve => execFile(code.file, ['-g', target + ':' + Math.max(1, line)], { windowsHide: true, timeout: 15000 }, () => resolve()));
       return { opened: 'vscode' };
@@ -2684,12 +2636,12 @@ function registerActions() {
   });
   handle('memory:share-lesson', async text => {
     const p = projectInfo();
-    const clean = share.lessonText(text);
+    const clean = lessonText(text);
     if (!p || !projectLessons(p.folder).some(g => g.text === clean)) throw new Error('请先将这条经验同步到你的 Obsidian');
     const answer = await dialog.showMessageBox(window, { type: 'question', buttons: ['公开这条经验', '取消'], defaultId: 1, cancelId: 1,
       message: '以你的 GitHub 账号提交这条经验到公共库？', detail: '已检查密钥。请确认这段文字可以公开：\n\n' + clean });
     if (answer.response !== 0) return false;
-    return share.uploadLesson(clean, { resolve: planner.resolve });
+    return share.uploadLesson(clean, { resolve: resolveProgram });
   });
   handle('memory:forget-gotcha', async text => {
     if (typeof text !== 'string') throw new Error('refused');
@@ -3409,7 +3361,7 @@ function createWindow() {
 // macOS: an app opened from the Finder lacks the terminal's PATH, so the AI programs the user installed look missing (shell-env.js).
 // Read once from the login shell before anything looks for a program. Tests and development keep the PATH they were started with.
 const loginEnv = app.isPackaged || process.env.SUPER_AGENT_LOGIN_ENV === '1'
-  ? require('./shell-env').adoptLoginEnv().catch(() => null) : Promise.resolve(null);
+  ? adoptLoginEnv().catch(() => null) : Promise.resolve(null);
 
 app.whenReady().then(async () => {
   await loginEnv;
@@ -3459,7 +3411,7 @@ app.whenReady().then(async () => {
   projectStore = new ProjectStore(path.join(app.getPath('userData'), 'projects-coord.json'));
   for (const folder of settings.projects) { try { importVerifiedLessons(folder); } catch { /* a vault can be offline */ } }
   github = new GitHub({ toolsDir: path.join(app.getPath('userData'), 'tools'), store: path.join(app.getPath('userData'), 'github.json'),
-    resolve: command => planner.resolve(command),
+    resolve: resolveProgram,
     download: async url => {
       const res = await net.fetch(url);
       if (!res.ok) throw new Error('下载没有成功');
@@ -3615,11 +3567,9 @@ app.whenReady().then(async () => {
           if (!disks.has(stat.dev)) disks.set(stat.dev, { device: stat.dev, folder, total: volume.blocks * volume.bsize, free: volume.bavail * volume.bsize });
         } catch { /* an offline volume supplies no evidence */ }
       }
-      const quotas = [];
-      for (const [id, cached] of liveQuota) {
-        const q = quotaLow(id);
-        if (q && settings.available.includes(id)) quotas.push({ ...q, id, at: cached.at, name: providers.provider(id).name });
-      }
+      const quotas = liveQuota.lowReadings()
+        .filter(q => settings.available.includes(q.id))
+        .map(q => ({ ...q, name: providers.provider(q.id).name }));
       return { projects, disks: [...disks.values()], quotas };
     },
     report: i => calmNotify(i.folder, 'wait_person', '巡查发现需要你看一下', i.text),

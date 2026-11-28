@@ -52,6 +52,23 @@ class DetectsEveryKindOfPathTests(unittest.TestCase):
     def reached(self, root):
         return import_graph.report(root)['rehearsal_support_reachable_from']
 
+    def test_core_cycle_with_a_lazy_import_reports_a_traversable_chain(self):
+        files = {'super_agent/a.py': 'from . import b',
+                 'super_agent/b.py': 'def run():\n    from . import c',
+                 'super_agent/c.py': 'from . import a'}
+        root = self.repository(**files)
+        result = import_graph.report(root)
+        cycle = result['core_import_cycle']
+        self.assertEqual(cycle[0], cycle[-1])
+        self.assertEqual(set(cycle), set(files))
+        graph, _, _, _ = import_graph.build(root)
+        for importer, dependency in zip(cycle, cycle[1:]):
+            self.assertIn(dependency, graph[importer])
+        self.assertIn({'problem': 'core_import_cycle', 'chain': cycle}, import_graph.unreviewed(result))
+
+        (root / 'super_agent/c.py').write_text('value = 1')
+        self.assertEqual(import_graph.unreviewed(import_graph.report(root)), [])
+
     def test_a_sibling_import_in_the_runtime_directory(self):
         root = self.repository(**{'runtimes/resource_review/driver.py': 'import rehearsal_support\n'})
         self.assertEqual(self.reached(root), ['runtimes/resource_review/driver.py'])

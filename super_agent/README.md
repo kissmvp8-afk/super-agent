@@ -32,7 +32,7 @@ request as pending, lists a project's requests, reports the control state in pla
 `local_backend.py` (JSON lines over the app's stdio pipes; no port), `professional.py` (the four approved technical decisions and their per-module review), `outline_plans.py` (the planning outlines in two layers — what the user
 reviews, including who does each module and what it reuses, and the technical details for the AIs — with versions, fingerprints,
 user edits, second opinions, the approval that freezes one version), `local_planner.py` (prompts for the planning AI with the AIs
-and library modules it may use, and strict parsing of its answer against them; it runs nothing), `local_score.py` (first technical review and human acceptance derived from the complete module ledger), `local_work.py` (the work on an approved outline: the app's own 2-hour start
+and library modules it may use, and strict parsing of its answer against them; it runs nothing), `model_reply.py` (marked JSON replies shared by planning and execution), `local_score.py` (first technical review and human acceptance derived from the complete module ledger), `local_work.py` (the work on an approved outline: the app's own 2-hour start
 approval bound to the outline's fingerprint, the per-module dispatch (which provider and model writes and checks each module, fixed
 at the first start), module by module write → review → the user's acceptance, steps and evidence; it runs
 nothing, claims nothing and writes no control document), `step_templates.py` (the floor templates in `templates/`: each kind of work's

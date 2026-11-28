@@ -42,6 +42,7 @@ import sqlite3
 import time
 
 from . import professional, step_templates
+from .model_reply import MAX_OUTPUT, MarkedReply
 from .confined_sqlite import connect as connect_database
 from .outline_plans import (CHECK_WORDS, FOLDER, MAX_CRITERIA, OutlineError, canonical, extra_step, fingerprint, job as validate_job,
                             module_after, module_extras, module_roles, outline_role, role_task, validate)
@@ -70,8 +71,8 @@ USER_SENDER = -1      # from_idx in work_messages when the user leaves a steerin
 RESULT_START, RESULT_END = '<<<RESULT_JSON', 'RESULT_JSON>>>'
 REVIEW_START, REVIEW_END = '<<<REVIEW_JSON', 'REVIEW_JSON>>>'
 CHECK_START, CHECK_END = '<<<CHECK_JSON', 'CHECK_JSON>>>'
-MAX_OUTPUT = 2 * 1024 * 1024
 STATE_WORDS = {'waiting': '还没开始', 'reviewing': '写好了，等检查', 'accepting': '等你验收', 'done': '已完成', 'failed': '需要你看一下'}
+ATTENTION_STATES = ('accepting', 'failed')
 
 
 SCHEMA = '''
@@ -115,6 +116,12 @@ class WorkError(OutlineError):
 
 
 from .local_score import performance
+
+WORK_REPLY = MarkedReply(WorkError,
+                         unavailable='AI 没有给出可用的汇报',
+                         missing='AI 没有按要求的格式汇报',
+                         duplicate='AI 的汇报里有重复的项',
+                         invalid='AI 的汇报格式不对')
 
 
 def _text(value, limit, what):
@@ -439,7 +446,7 @@ def check_prompt(request_text, outline, idx, chosen, summaries, done=None, contr
 
 
 def parse_check(output):
-    value = _between(output, CHECK_START, CHECK_END)
+    value = WORK_REPLY.read(output, CHECK_START, CHECK_END)
     if type(value) is not dict or not {'verdict', 'problems'} <= set(value) <= {'verdict', 'problems', 'messages'} \
             or value['verdict'] not in ('ok', 'changes'):
         raise WorkError('检查结果的格式不对')
@@ -499,32 +506,6 @@ def review_prompt(request_text, outline, idx, summary, files=(), done=None, cont
     return '\n\n'.join(parts)
 
 
-def _no_duplicates(pairs):
-    keys = [k for k, _ in pairs]
-    if len(keys) != len(set(keys)):
-        raise WorkError('AI 的汇报里有重复的项')
-    return dict(pairs)
-
-
-def _refuse_constant(name):
-    raise WorkError('AI 的汇报格式不对')
-
-
-def _between(output, start, end):
-    if not isinstance(output, str) or len(output) > MAX_OUTPUT:
-        raise WorkError('AI 没有给出可用的汇报')
-    at = output.rfind(start)
-    stop = output.find(end, at + len(start)) if at >= 0 else -1
-    if at < 0 or stop < 0:
-        raise WorkError('AI 没有按要求的格式汇报')
-    try:
-        return json.loads(output[at + len(start):stop].strip(), object_pairs_hook=_no_duplicates, parse_constant=_refuse_constant)
-    except WorkError:
-        raise
-    except ValueError:
-        raise WorkError('AI 的汇报格式不对') from None
-
-
 PART_FILE = re.compile(r'[^\x00-\x1f\\:*?"<>|]{1,300}\Z')
 
 
@@ -544,7 +525,7 @@ def _part(item):
 def parse_result(output):
     """The writing AI's report: {summary, how_to_try, parts}; parts (what the module consists of, each with its file and lines) may
     be left out by an AI that does not report them."""
-    value = _between(output, RESULT_START, RESULT_END)
+    value = WORK_REPLY.read(output, RESULT_START, RESULT_END)
     if type(value) is not dict or not {'summary', 'how_to_try'} <= set(value) <= {'summary', 'how_to_try', 'parts', 'waiting_for', 'messages',
                                                                                    'question', 'contract_changes', 'handled'}:
         raise WorkError('AI 的汇报格式不对')
@@ -592,7 +573,7 @@ def _messages_out(messages):
 
 
 def parse_review(output, criteria_count, outline=None, idx=0):
-    value = _between(output, REVIEW_START, REVIEW_END)
+    value = WORK_REPLY.read(output, REVIEW_START, REVIEW_END)
     extra_problems, report = [], None
     if (outline or {}).get('professional') and isinstance(value, dict):
         extra_problems, report = professional.review(value, outline, idx)
@@ -1755,13 +1736,22 @@ class WorkLedger:
             self._module(request_id, idx, now, **fields)
         return self.state(request_id, now=now)
 
-    def abandon_running(self, request_id, *, now=None):
+    def interrupted(self, request_id):
+        """Step numbers to reconcile before a desktop without a live worker resumes this request."""
+        return {'steps': [row['step_no'] for row in self._running(request_id)]}
+
+    def abandon_running(self, request_id, *, steps=None, now=None):
         """A step that began but whose program is gone (the app closed or crashed): recorded as stopped; the module stays as it was."""
         now = time.time() if now is None else now
+        if steps is not None and (type(steps) is not list or any(type(number) is not int or not 0 < number < 2**63 for number in steps)):
+            raise WorkError('步骤编号不对')
         with self.db:
             self.db.execute('BEGIN IMMEDIATE')
-            count = self.db.execute("UPDATE work_steps SET outcome='stopped', summary='软件关闭时这一步没有做完，改动没有保留', finished_at=? "
-                                    "WHERE request_id=? AND outcome IS NULL", (now, request_id)).rowcount
+            # Older clients close all steps that are still open inside this transaction.
+            numbers = self.interrupted(request_id)['steps'] if steps is None else set(steps)
+            count = self.db.executemany(
+                "UPDATE work_steps SET outcome='stopped', summary='软件关闭时这一步没有做完，改动没有保留', finished_at=? "
+                "WHERE request_id=? AND outcome IS NULL AND step_no=?", ((now, request_id, number) for number in numbers)).rowcount
         return {'abandoned': count}
 
     def applied(self, request_id, files, *, now=None):
@@ -1844,10 +1834,37 @@ class WorkLedger:
     def attention(self, request_ids):
         """{request_id: {accepting, failed}}: how many modules of each request wait for the user (the 待你处理 list), in one query."""
         rows = self.db.execute('''
-            SELECT request_id, COUNT(CASE WHEN state = 'accepting' THEN 1 END) AS accepting,
-                   COUNT(CASE WHEN state = 'failed' THEN 1 END) AS failed
-            FROM work_modules WHERE request_id IN (SELECT value FROM json_each(?)) GROUP BY request_id''', (json.dumps(request_ids),))
-        return {r['request_id']: {'accepting': r['accepting'], 'failed': r['failed']} for r in rows}
+            SELECT request_id, COUNT(CASE WHEN state = ? THEN 1 END) AS accepting,
+                   COUNT(CASE WHEN state = ? THEN 1 END) AS failed
+            FROM work_modules WHERE request_id IN (SELECT value FROM json_each(?)) GROUP BY request_id''',
+            (*ATTENTION_STATES, json.dumps(request_ids)))
+        return {r['request_id']: {state: r[state] for state in ATTENTION_STATES} for r in rows}
+
+    def list_progress(self, request_ids, *, office=False, waiting_modules=False):
+        """Project list, offices and attention board. Read module details once when either surface needs them."""
+        summaries = self.summaries(request_ids)
+        views = {rid: {'work': summaries.get(rid), 'attention': dict.fromkeys(ATTENTION_STATES, 0)} for rid in request_ids}
+        if not office and not waiting_modules:
+            for rid, counts in self.attention(request_ids).items():
+                views[rid]['attention'] = counts
+            return views
+        rows = self.db.execute('''
+            SELECT request_id, idx, name, state, COALESCE(rescue_provider, write_provider) AS writer,
+                   COALESCE(rescue_review_provider, review_provider) AS reviewer
+            FROM work_modules WHERE request_id IN (SELECT value FROM json_each(?)) AND (? OR state IN (?, ?))
+            ORDER BY request_id, idx''', (json.dumps(request_ids), office, *ATTENTION_STATES))
+        for row in rows:
+            view = views[row['request_id']]
+            if row['state'] in ATTENTION_STATES:
+                view['attention'][row['state']] += 1
+                if waiting_modules:
+                    view.setdefault('waitingModules', []).append({'index': row['idx'], 'name': row['name'], 'state': row['state']})
+            if office:
+                team = view.setdefault('office', {'assignments': []})['assignments']
+                for role, provider in (('write', row['writer']), ('review', row['reviewer'])):
+                    if len(team) < 4 and provider and [role, provider] not in team:
+                        team.append([role, provider])
+        return views
 
     def state(self, request_id, *, now=None):
         """Everything the page shows for the tree and the module details. None when the work never started."""

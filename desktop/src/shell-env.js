@@ -5,15 +5,16 @@
 // files are plainly there. So, once at start, the app asks the user's own login shell for its PATH and puts it first, adds the usual
 // install folders that exist (in case the shell does not answer), and remembers which shell the user has.
 //
-// Reading the shell's environment never runs anything the user typed: the shell runs only its own startup files and prints `env`.
+// The shell runs its own startup files and reports only PATH.
 
-const { spawn } = require('node:child_process');
+const { spawn, execFile } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
 const MARK = '__SUPER_AGENT_ENV__';
 const TIMEOUT_MS = 6000;
+const PROGRAM_NAME = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/;
 
 // The user's login shell: $SHELL when the app has it, else the one in the user's account (macOS: /bin/zsh by default).
 function userShell(env = process.env, platform = process.platform) {
@@ -66,16 +67,24 @@ function readLoginEnv(shell, env = process.env, timeout = TIMEOUT_MS) {
   return new Promise(resolve => {
     let out = '';
     let done = false;
+    let child, timer;
     const finish = value => { if (!done) { done = true; clearTimeout(timer); resolve(value); } };
-    let child;
     try {
-      child = spawn(shell, ['-ilc', `printf '%s' '${MARK}'; env; printf '%s' '${MARK}'`], {
+      child = spawn(shell, ['-ilc', `printf '%sPATH=%s\\n%s' '${MARK}' "$PATH" '${MARK}'`], {
         env: { ...env, DISABLE_AUTO_UPDATE: 'true', ZSH_TMUX_AUTOSTART: 'false', ZSH_TMUX_AUTOSTARTED: 'true' },
         stdio: ['ignore', 'pipe', 'ignore'], detached: false, windowsHide: true,
       });
     } catch { finish(null); return; }
-    const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* gone */ } finish(parseEnv(out)); }, timeout);
-    child.stdout.on('data', d => { out += d; if (out.length > 1024 * 1024) child.kill('SIGKILL'); });
+    timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* gone */ } finish(parseEnv(out)); }, timeout);
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', chunk => {
+      if (done) return;
+      out += chunk;
+      if (out.length > 1024 * 1024) {
+        child.kill('SIGKILL');
+        finish(null);
+      }
+    });
     child.on('error', () => finish(null));
     child.on('close', () => finish(parseEnv(out)));
   });
@@ -105,4 +114,33 @@ async function adoptLoginEnv({ env = process.env, platform = process.platform, h
   return { changed: env.PATH !== before, shell, answered: Boolean(login && login.PATH) };
 }
 
-module.exports = { adoptLoginEnv, userShell, usualFolders, parseEnv, mergePath, readLoginEnv };
+// Executable files in Unix search order. Keep the selected path, even when it is a symlink to the installed program.
+function* executablesOnPath(command, searchPath) {
+  if (typeof command !== 'string' || !PROGRAM_NAME.test(command)) return;
+  for (const dir of String(searchPath || '').split(path.delimiter)) {
+    if (!path.isAbsolute(dir)) continue;
+    const file = path.join(dir, command);
+    try {
+      fs.accessSync(file, fs.constants.X_OK);
+      if (fs.statSync(file).isFile()) yield file;
+    } catch { /* unreadable or absent from this directory */ }
+  }
+}
+
+async function resolveProgram(command, { platform = process.platform, env = process.env, timeout = 15000 } = {}) {
+  if (typeof command !== 'string' || !PROGRAM_NAME.test(command)) return null;
+  if (platform === 'win32') {
+    const listing = await new Promise(resolve => {
+      execFile('where', [command], { env, timeout, windowsHide: true }, (_, stdout) => resolve(String(stdout || '')));
+    });
+    const file = listing.split(/\r?\n/).map(s => s.trim()).find(s => path.win32.isAbsolute(s) && /\.(exe|cmd|bat)$/i.test(s));
+    return file ? { file, shell: /\.(cmd|bat)$/i.test(file), path: env.PATH || env.Path || '' } : null;
+  }
+  const first = executablesOnPath(command, env.PATH).next().value;
+  if (first) return { file: first, shell: false, path: env.PATH };
+  const login = await readLoginEnv(userShell(env, platform), env, timeout);
+  const file = login?.PATH && executablesOnPath(command, login.PATH).next().value;
+  return file ? { file, shell: false, path: login.PATH } : null;
+}
+
+module.exports = { adoptLoginEnv, userShell, usualFolders, parseEnv, mergePath, readLoginEnv, executablesOnPath, resolveProgram };

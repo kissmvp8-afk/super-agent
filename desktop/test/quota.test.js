@@ -5,6 +5,56 @@ const path = require('node:path');
 const { test } = require('node:test');
 
 const quota = require('../src/quota');
+const { QuotaReadings } = require('../src/quota-readings');
+
+test('concurrent quota readers await the same first answer, cache errors and can refresh explicitly', async () => {
+  let now = 100, calls = 0, answer;
+  const cache = new QuotaReadings(() => { calls++; return new Promise(resolve => { answer = resolve; }); }, () => now);
+  const first = cache.read('claude');
+  assert.equal(cache.read('claude'), first);
+  assert.equal(cache.read('claude', true), first);
+  await Promise.resolve();
+  const ok = { status: 'ok', windows: [{ label: '本周', usedPercent: 60, resetsAt: 3600100 }] };
+  answer(ok);
+  assert.equal(await first, ok);
+  assert.equal(await cache.read('claude'), ok);
+  now += 5 * 60000;
+  const refresh = cache.read('claude');
+  await Promise.resolve();
+  const unavailable = { status: 'unavailable', message: '请登录' };
+  answer(unavailable);
+  assert.equal(await refresh, unavailable);
+  now += 10 * 60000;
+  assert.equal(await cache.read('claude'), unavailable);
+  assert.equal(calls, 2);
+  const forced = cache.read('claude', true);
+  await Promise.resolve();
+  answer(ok);
+  assert.equal(await forced, ok);
+  assert.equal(calls, 3);
+});
+
+test('routing, throttling and patrol use the same tightest subscription window', async () => {
+  const now = 100, reset = now + 3600000;
+  const cache = new QuotaReadings(async id => ({ status: 'ok', windows: [
+    { label: '短窗口', usedPercent: 50, resetsAt: null },
+    { label: '本周', usedPercent: id === 'codex' ? 92 : 50, resetsAt: reset },
+  ] }), () => now);
+  const ids = ['claude', 'codex'];
+  await Promise.all(ids.map(id => cache.read(id)));
+  assert.equal(cache.low('claude'), null);
+  assert.deepEqual(cache.forRouting(ids), {
+    claude: { left: 50, hours: null, label: '短窗口' },
+    codex: { left: 8, hours: 1, label: '本周' },
+  });
+  assert.deepEqual(cache.lowReadings(), [{ id: 'codex', at: now, left: 8, resetsAt: reset, label: '本周' }]);
+  const notifications = [];
+  const notify = id => notifications.push(id);
+  assert.deepEqual(cache.throttled(ids, () => true, notify), []);
+  assert.deepEqual(cache.throttled(ids, () => false, notify), ['codex']);
+  assert.deepEqual(cache.throttled(ids, () => false, notify), ['codex']);
+  assert.deepEqual(notifications, ['codex']);
+});
 
 function fakeFetch(answer, seen) {
   return async (url, init) => {

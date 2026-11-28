@@ -396,6 +396,41 @@ class BackendOutlineTests(unittest.TestCase):
             self.call('outline.review_input', output=bad, **params)
         self.assertEqual(self.call('outline.state', **params)['versions'], 0)
 
+    def test_dispatch_and_storage_use_the_last_draft_and_the_same_frozen_labels(self):
+        params = {'folder': str(self.folder), 'request': self.request}
+        draft = dispatched(GOOD)
+        base, dependent = draft['modules']
+        base.update(folder='base', after=[], difficulty='hard', score_kind='docs')
+        dependent.update(folder='monthly', after=['base'], tech='读取API结果', difficulty='normal')
+        output = wrapped({'goal': '旧草稿', 'modules': []}) + '\n' + wrapped(draft)
+        preview = self.call('outline.review_input', output=output, score_for='draft', **params)
+        self.assertEqual([m['difficulty'] for m in preview['modules']], ['normal', 'hard'])
+        self.assertNotIn('score_kind', preview['modules'][0])
+        stored = self.call('outline.store', kind='draft', output=output, agents=AGENTS, candidates=CANDIDATES,
+                           provider='claude', scores=[{'kind': 'ui'}, {'kind': 'logic'}], **params)
+        self.assertEqual([m['difficulty'] for m in stored['outline']['modules']], ['normal', 'hard'])
+        dependent.update(tech='读本地结果', after=[])
+        edited = self.call('outline.review_input', output=wrapped(draft), score_for='revise', **params)
+        self.assertEqual([(m['difficulty'], m['score_kind']) for m in edited['modules']], [('normal', 'ui'), ('hard', 'logic')])
+        self.assertEqual(self.call('outline.state', **params)['versions'], 1)
+
+    def test_an_existing_outline_without_a_frozen_difficulty_stays_unknown_on_revision(self):
+        draft = dispatched(GOOD)
+        params = {'folder': str(self.folder), 'request': self.request}
+        legacy = OutlineLedger(self.channel.data_dir / 'outlines.sqlite')
+        try:
+            legacy.add_version(self.request, draft, author='ai', provider='claude')
+        finally:
+            legacy.close()
+        for m in draft['modules']:
+            m['after'] = []
+        output = wrapped(draft)
+        preview = self.call('outline.review_input', score_for='revise', output=output, **params)
+        stored = self.call('outline.store', kind='revise', output=output, agents=AGENTS, candidates=CANDIDATES,
+                           provider='claude', **params)
+        self.assertEqual([m['difficulty'] for m in preview['modules']], ['unknown', 'unknown'])
+        self.assertEqual([m['difficulty'] for m in stored['outline']['modules']], ['unknown', 'unknown'])
+
     def test_draft_edit_critique_and_approve_through_the_backend(self):
         folder = str(self.folder)
         lists = {'agents': AGENTS, 'candidates': CANDIDATES}

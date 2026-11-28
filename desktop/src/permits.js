@@ -1,4 +1,5 @@
 'use strict';
+const { writeStateJson } = require('./state-json');
 // What the user has approved, and what the app may therefore do without asking again (docs/desktop-flow.md, 授权).
 //
 //   start approvals   one per "开工" the user confirmed in a native dialog, for the scope they picked there:
@@ -85,9 +86,7 @@ class PermitStore {
 
   save() {
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
-    const temporary = this.file + '.tmp';
-    fs.writeFileSync(temporary, JSON.stringify(this.data, null, 1), { mode: 0o600 });
-    fs.renameSync(temporary, this.file);
+    writeStateJson(this.file, this.data, 1);
   }
 
   // ---- start approvals --------------------------------------------------------------------------------------------------------

@@ -288,7 +288,7 @@ test('Worker enforces maxParallelFor concurrency limit and injects standing brie
     maxParallelFor: () => 1,
     briefFor: () => '\n\n项目常驻简报：禁止自己 mock 接口',
     call: async (method) => {
-      if (method === 'work.abandon') return { abandoned: 0 };
+      if (method === 'work.interrupted') return { steps: [] };
       if (method === 'work.next') return steps[Math.min(nextIdx++, steps.length - 1)];
       if (method === 'work.finish') return { outcome: 'ok' };
       return {};
@@ -327,7 +327,7 @@ test('Worker: the concurrency cap counts every request of the same project', asy
     secretOf: () => null,
     maxParallelFor: () => 1,
     call: async (method, params) => {
-      if (method === 'work.abandon') return { abandoned: 0 };
+      if (method === 'work.interrupted') return { steps: [] };
       if (method === 'work.next') { const q = queues[params.request]; return q.length > 1 ? q.shift() : q[0]; }
       if (method === 'work.finish') return { outcome: 'ok' };
       return {};
@@ -345,6 +345,47 @@ test('Worker: the concurrency cap counts every request of the same project', asy
   assert.equal(maxConcurrent, 1, 'two requests of one project with a cap of 1 never run two steps at once');
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+for (const limit of ['project', 'provider']) {
+  test('Worker reserves the ' + limit + ' limit while the first ledger reply is in flight', async () => {
+    const firstRead = Promise.withResolvers(), deliver = Promise.withResolvers();
+    const started = Promise.withResolvers(), finish = Promise.withResolvers();
+    const claims = [], assigned = new Set();
+    const worker = new Worker({
+      maxParallelFor: () => limit === 'project' ? 1 : null,
+      held: () => limit === 'provider' ? ['codex'] : [],
+      call: async (method, {request, skip}) => {
+        if (method === 'work.interrupted') return {steps:[]};
+        if (method !== 'work.next') return {};
+        claims.push({request, skip});
+        if (request === 'unrelated' || assigned.has(request)) return {action:'finished'};
+        if (request === 'first') { firstRead.resolve(); await deliver.promise; }
+        if (skip.includes('codex')) return {action:'busy'};
+        assigned.add(request);
+        return {action:'write', step:1, module:0, provider:'codex', name:request};
+      },
+    });
+    worker.workspace = () => ({create:async () => {}});
+    worker.perform = async (_, active) => {
+      if (active.request === 'first') { started.resolve(); await finish.promise; }
+    };
+    const a = worker.begin('lab', 'first');
+    await firstRead.promise;
+    const b = worker.begin(limit === 'project' ? 'lab' : 'another', 'second');
+    if (limit === 'project') await worker.begin('elsewhere', 'unrelated');
+    await new Promise(setImmediate);
+    const askedEarly = claims.some(c => c.request === 'second');
+    deliver.resolve();
+    await started.promise;
+    await new Promise(setImmediate);
+    const wroteEarly = assigned.has('second');
+    finish.resolve();
+    await Promise.all([a, b]);
+    assert.equal(askedEarly, false);
+    assert.equal(wroteEarly, false);
+    assert.ok(assigned.has('second'));
+  });
+}
 
 test('the one input box writes a plain new request down without asking a model', () => {
   const c = require('../src/coordinator');

@@ -1,4 +1,5 @@
 'use strict';
+const { safeInventoryPath } = require('./project-assets');
 const { words } = require('./research-rooms');
 const { readOfficial } = require('./public-document');
 const { write } = require('./vault-files');
@@ -108,7 +109,7 @@ function openSource(address) {
   if (
     typeof address === 'string' &&
     /^\[\[[^\[\]\r\n]+\.(?:md|txt|pdf)\]\]$/i.test(address) &&
-    require('./project-inventory').safeRel(address.slice(2, -2))
+    safeInventoryPath(address.slice(2, -2))
   )
     return { url: address, local: true };
   let url;

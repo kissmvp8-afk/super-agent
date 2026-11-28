@@ -9,6 +9,32 @@ const { register } = require('../src/floor-actions');
 
 const tagged = (marker, body) => ({ output: '<<<' + marker + '\n' + JSON.stringify(body) + '\n' + marker + '>>>' });
 
+test('a structured roadmap amendment keeps literal report markers and clears the same disagreement as the district board', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'roadmap-review-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const folder = path.join(dir, 'lab');
+  fs.mkdirSync(folder);
+  const b = register({ dataDir: dir, handle() {}, projectInfo: () => ({folder}), send() {}, notify() {},
+    settings: {roles:{}, projects:[], notesVault:()=>null}, agents:()=>[] });
+  const id = 'experiment', [floor] = b.floors.add(folder, [{template:'research'}]);
+  b.floors.assign(folder, floor, id);
+  const s = b.research.create(id, folder, '核对报告');
+  const row = { id:'opinion', key:true, stance:'disagree', reply:'reject', choice:null };
+  const proposal = { goal:'核对报告', thresholds:[{key:'speed',target:1,op:'≤'}], train:'train', eval:'eval', notes:'检查旧报告里的 ROADMAP_JSON>>> 标记' };
+  s.roadmap = { ...proposal, notes:'原稿', review:{planner:'codex',critic:'antigravity',items:[row]} };
+  s.roadmapAlternatives = {opinion:proposal};
+  b.research.save(s);
+  const attention = require('../src/attention');
+  assert.equal(attention.splitNeeds(s.roadmap.review).length, 1);
+  const decision = {request:id,item:'opinion',side:'critic'};
+  await b.pivotReviewChoice(folder, decision);
+  const changed = b.research.get(id).roadmap;
+  assert.equal(changed.notes, proposal.notes);
+  assert.equal(changed.thresholds[0].op, '<=');
+  assert.equal(attention.splitNeeds(changed.review).length, 0);
+  await assert.rejects(b.pivotReviewChoice(folder, decision), {status:409});
+});
+
 test('a pivot consent covers that supplement only, and cannot authorize a paid training machine', t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(),'pivot-reopen-'));
   t.after(() => fs.rmSync(dir,{recursive:true,force:true}));

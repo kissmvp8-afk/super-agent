@@ -4,7 +4,8 @@ const path = require('node:path');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const { createHash } = require('node:crypto');
-const { isSensitivePath } = require('./risk-classifier');
+const { assetPath, largeProjectFile, safeInventoryPath } = require('./project-assets');
+const { scrubText, blockingKinds } = require('./redaction');
 const run = promisify(execFile);
 const skip = new Set([
   '.git',
@@ -22,25 +23,10 @@ const skip = new Set([
 ]);
 const readingLimit = 256 * 1024;
 const hash = (s) => createHash('sha256').update(s).digest('hex');
-const assetPath = (rel) =>
-  /(?:^|\/)(?:datasets?|checkpoints?|weights|recordings|videos)(?:\/|$)|\.(?:pt|pth|ckpt|safetensors|onnx|h5|hdf5|npy|npz|parquet|bin|bag|mp4|mov|avi|mkv|webm|zip|tar|gz)$/i.test(
-    rel
-  );
 const weightPath = (rel) => /\.(?:pt|pth|ckpt|safetensors|onnx)$/i.test(rel);
-const safeRel = (rel) =>
-  typeof rel === 'string' &&
-  rel.length <= 400 &&
-  !/[\x00-\x1f\\:*?"<>|]/.test(rel) &&
-  rel.split('/').every((p) => p && p !== '.' && p !== '..' && !p.startsWith('.')) &&
-  !isSensitivePath(rel) &&
-  !/(?:gh[pousr]_[A-Za-z0-9]{15,}|sk-[A-Za-z0-9_-]{16,}|AKIA[A-Z0-9]{16})/.test(rel);
 function clean(value) {
-  const { scrub, leftovers } = require('./share');
-  const text = String(value || '').slice(0, 16000);
-  const pack = scrub({ files: { 'note.md': Buffer.from(text).toString('base64') } });
-  return pack.files['note.md'] && !leftovers(pack.files).length
-    ? Buffer.from(pack.files['note.md'], 'base64').toString().trim()
-    : '';
+  const result = scrubText(String(value || '').slice(0, 16000));
+  return result && !blockingKinds(result.text).length ? result.text.trim() : '';
 }
 async function readOrdinary(file, max) {
   let fd;
@@ -138,7 +124,7 @@ async function scan(folder, { github, tests, assets } = {}) {
   let inspected = 0,
     bytes = 0;
   function runRow(id, dir, p) {
-    const key = safeRel(id) ? id : dir || p;
+    const key = safeInventoryPath(id) ? id : dir || p;
     if (!runs.has(key)) runs.set(key, { id: key, dir, files: [], metrics: {}, curves: {}, checkpoint: null, config: null });
     const r = runs.get(key);
     if (!r.files.includes(p)) r.files.push(p);
@@ -151,7 +137,7 @@ async function scan(folder, { github, tests, assets } = {}) {
       (a, b) => a.name.localeCompare(b.name)
     )) {
       const p = dir ? dir + '/' + de.name : de.name;
-      if (skip.has(de.name) || !safeRel(p) || de.isSymbolicLink()) continue;
+      if (skip.has(de.name) || !safeInventoryPath(p) || de.isSymbolicLink()) continue;
       if (++inspected > 10000) {
         if (!gaps.includes('文件较多，仅盘点前一万个条目')) gaps.push('文件较多，仅盘点前一万个条目');
         return;
@@ -165,7 +151,7 @@ async function scan(folder, { github, tests, assets } = {}) {
         st = await fs.promises.lstat(f).catch(() => null);
       if (!st || st.isSymbolicLink() || !st.isFile()) continue;
       files.push(p);
-      if (assetPath(p) || (st.size > 8 * 1024 * 1024 && !/tfevents/.test(p))) {
+      if (assetPath(p) || (largeProjectFile(st.size) && !/tfevents/.test(p))) {
         info.research.assets.push({ path: p, size: st.size, mtime: Math.trunc(st.mtimeMs) });
         digests.push([p, st.size, st.mtimeMs]);
         continue;
@@ -306,7 +292,7 @@ async function scan(folder, { github, tests, assets } = {}) {
   }
   await walk('');
   for (const a of assets?.(folder) || [])
-    if (safeRel(a.path) && !files.includes(a.path)) {
+    if (safeInventoryPath(a.path) && !files.includes(a.path)) {
       info.research.assets.push(a);
       files.push(a.path);
     }
@@ -344,8 +330,8 @@ async function scan(folder, { github, tests, assets } = {}) {
     }
   }
   for (const { r, checkpoint, config } of summaries) {
-    if (safeRel(checkpoint) && files.includes(checkpoint)) r.checkpoint = checkpoint;
-    if (safeRel(config) && files.includes(config)) r.config = config;
+    if (safeInventoryPath(checkpoint) && files.includes(checkpoint)) r.checkpoint = checkpoint;
+    if (safeInventoryPath(config) && files.includes(config)) r.config = config;
   }
   info.research.runs = [...runs.values()];
   let previous = {};
@@ -422,4 +408,4 @@ function bestRun(runs, thresholds) {
     .sort((a, b) => b.met - a.met || a.distance - b.distance);
   return ranked[0]?.r.id ?? null;
 }
-module.exports = { scan, assetPath, safeRel, clean, bestRun, hash };
+module.exports = { scan, assetPath, safeRel: safeInventoryPath, clean, bestRun, hash };

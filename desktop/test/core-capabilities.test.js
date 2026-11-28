@@ -27,6 +27,42 @@ function temp(t) {
   return dir;
 }
 
+test('desktop and phone sign the same paper revision once and keep confirmed work resumable', async t => {
+  const dir = temp(t), folder = path.join(dir, 'project');
+  fs.mkdirSync(folder);
+  const handlers = new Map();
+  const b = register({ dataDir: dir, projectInfo: () => ({ folder }), handle: (name, fn) => handlers.set(name, fn),
+    settings: { roles: {}, projects: [], notesVault: () => null }, agents: () => [], send() {}, notify() {} });
+  const [floor] = b.floors.add(folder, [{ template: 'writing' }]);
+  const id = 'manuscript', receipt = 'review-edition-1';
+  b.floors.assign(folder, floor, id);
+  const old = { folder, request: id, goal: '测试文稿', template: 'writing', status: 'waiting',
+    paper: { index: 0, sections: [{ title: '实验', body: '范围已经核对。', proof: {
+      decision: 'REVIEW', identity: receipt, results: [{ decision: 'REVIEW', text: '范围已经核对。' }] } }] } };
+  const resume = t.mock.method(b.documents, 'resume', () => Promise.resolve());
+  b.documents.save(structuredClone(old));
+  const desktop = (action, input) => handlers.get('floors:document')(id, action, input);
+  await assert.rejects(b.confirmPaperEvidence(folder, id, 'old-edition'), { status: 409 });
+  await assert.rejects(desktop('confirm-evidence', { identity: 'old-edition' }), { status: 409 });
+  assert.equal(b.documents.get(id).paper.sections[0].signoff, undefined);
+  assert.deepEqual(await b.confirmPaperEvidence(folder, id, receipt), { ok: true });
+  let saved = b.documents.get(id);
+  assert.equal(saved.status, 'running');
+  assert.deepEqual(saved.paper.sections[0].signoff.clauses, ['范围已经核对。']);
+  await assert.rejects(desktop('confirm-evidence'), /待.*核对|已经处理/);
+  assert.equal(resume.mock.callCount(), 1);
+
+  b.documents.save(structuredClone(old));
+  saved = await desktop('confirm-evidence'); // the original desktop IPC omits an edition
+  assert.ok(saved.paper.sections[0].signoff);
+  await assert.rejects(b.confirmPaperEvidence(folder, id, receipt), { status: 409 });
+  const blocked = structuredClone(old);
+  blocked.paper.sections[0].proof.decision = 'BLOCK';
+  b.documents.save(blocked);
+  await assert.rejects(desktop('confirm-evidence', { identity: receipt }), /待.*核对|已经处理/);
+  assert.equal(resume.mock.callCount(), 2);
+});
+
 function fakeChild(stdout, code = 0) {
   const child = new EventEmitter();
   child.stdout = new EventEmitter();
@@ -110,6 +146,28 @@ test('1. Paper single-chapter revision skips untouched chapters, hot-switches te
   assert.ok(listed.includes('chapters/01.tex'));
   assert.ok(listed.includes('references.bib'));
   assert.throws(() => createZip([{ name: '../escape.txt', data: 'bad' }]), /不安全/);
+
+  // The source resolver returns only missing texts. Rebuilding keeps material already in the current evidence.
+  const modelCalls = calls.length;
+  docs.paperSources = async () => ({});
+  const rebuilt = await docs.rebuildPaper(folder, 'p1', { format: 'markdown' });
+  assert.equal(rebuilt.paper.evidence.texts.S1, evidence.texts.S1);
+  assert.equal(calls.length, modelCalls);
+  // Evidence is fetched afresh. A withdrawn source cannot survive from the saved bundle.
+  docs.paperEvidence = async () => ({ ...evidence, texts: {} });
+  await assert.rejects(docs.rebuildPaper(folder, 'p1'));
+  assert.equal(docs.get('p1').paper.bundle.revision, rebuilt.paper.bundle.revision);
+
+  const reading = Promise.withResolvers(), release = Promise.withResolvers();
+  docs.paperEvidence = async () => { reading.resolve(); await release.promise; return evidence; };
+  const exportInProgress = docs.rebuildPaper(folder, 'p1');
+  await reading.promise;
+  const edit = docs.get('p1');
+  paperWork.reviseSection(edit, 0, '保留刚改的这句话');
+  docs.save(edit);
+  release.resolve();
+  await assert.rejects(exportInProgress, { status: 409 });
+  assert.match(docs.get('p1').paper.sections[0].feedback, /保留刚改/);
 });
 
 test('2. Machine pre-flight check surfaces GPU/disk/Python health and live-metrics extracts trends & early-stop alerts', async () => {

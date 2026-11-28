@@ -1,4 +1,6 @@
 'use strict';
+const { writeStateJson } = require('./state-json');
+const { quotaOf } = require('./quota-readings');
 // 派活和成本: the least money for the best result, without asking the user anything (docs/desktop-costs.md).
 //
 //   * the money goes into judgement: chores (config, formatting, scripts, simple pages) are written by cheap models; planning, the
@@ -104,7 +106,7 @@ function sampleOf(request, m, now = Date.now()) {
   };
 }
 
-const { Cells, difficulty, estimate } = require('./score-cells');
+const { Cells, estimate } = require('./score-cells');
 
 class Scorecard {
   constructor(file, { now = () => Date.now() } = {}) {
@@ -123,8 +125,7 @@ class Scorecard {
     if (this.samples.length > MAX_SAMPLES) this.samples = this.samples.slice(-MAX_SAMPLES);
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
-      fs.writeFileSync(this.file + '.new', JSON.stringify(this.samples), { mode: 0o600 });
-      fs.renameSync(this.file + '.new', this.file);
+      writeStateJson(this.file, this.samples);
     } catch { /* the scorecard is a help; it never stops the work */ }
   }
 
@@ -164,13 +165,6 @@ function loadSamples(file) {
 }
 
 // ---- quota: what is left of a subscription, and how soon it comes back -----------------------------------------------------------
-// {left (percent), hours (until it resets; null when unknown), label} of the tightest window of a reading (quota.js); null when none.
-function quotaOf(reading, now = Date.now()) {
-  if (!reading || reading.status !== 'ok' || !Array.isArray(reading.windows) || !reading.windows.length) return null;
-  const worst = reading.windows.reduce((a, w) => (w.usedPercent > a.usedPercent ? w : a));
-  return { left: 100 - worst.usedPercent, hours: worst.resetsAt ? Math.max(0, (worst.resetsAt - now) / 3600000) : null, label: worst.label };
-}
-
 // How much using this AI now is worth, from its quota alone: a subscription with a lot left that resets soon is "use it or lose it"
 // (positive); one nearly used up is to be spared (negative); pay-as-you-go and unknown quota are neutral (0).
 function quotaUrgency(q) {
@@ -239,8 +233,8 @@ function helperOrders(helpers, cells, mode) {
       }
   return orders;
 }
-function recommend(module, candidates, cells, mode, pinned = {}, frozenDifficulty = null) {
-  const task = { kind: classify(module.name, module.what), difficulty: frozenDifficulty || difficulty(module) };
+function recommend(module, candidates, cells, mode, pinned = {}) {
+  const task = { kind: module.score_kind || classify(module.name, module.what), difficulty: module.difficulty || 'unknown' };
   const jobs = { ...module.dispatch };
   if (!jobs.write || !jobs.review || !cells?.available) return task;
   for (const role of ['write', 'review']) {

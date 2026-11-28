@@ -15,6 +15,7 @@
 
 const path = require('node:path');
 const { splitReport } = require('./floor-mail');
+const { SingleFlight } = require('./single-flight');
 const { PlannerError } = require('./planner');
 const { Workspace } = require('./workspace');
 const { verifyReview } = require('./professional-report');
@@ -40,6 +41,7 @@ class Worker {
     });
     this.actives = new Map();   // request -> {request, folder, controller, stopping, steps: Map(step -> {module, provider, kind}), done}
     this.wakers = new Set();    // loops waiting for any step anywhere to finish
+    this.recoveries = new SingleFlight();
     this.gateFingerprints = new Map();   // "request:module" -> { fp, count } for Auto-fix loop dedupe (#21)
   }
 
@@ -64,22 +66,27 @@ class Worker {
   workspace(request) { return Workspace.for(this.workRoot, request, this.workspaceOptions); }
 
   // Steps a previous run of the app began but could not finish count for nothing; every lane goes back to its last version.
-  async recover(request, folder) {
-    if (this.actives.has(request)) return;
-    const { abandoned } = await this.call('work.abandon', { folder, request });
-    const ws = this.workspace(request);
-    if (abandoned && ws.exists()) {
-      await ws.reset();
-      await ws.resetLanes();
-    }
+  recover(request, folder) {
+    if (this.busy(request)) return this.recoveries.wait(request) || Promise.resolve();
+    return this.recoveries.run(request, async () => {
+      const { steps } = await this.call('work.interrupted', { folder, request });
+      if (!steps.length) return;
+      const ws = this.workspace(request);
+      if (ws.exists()) {
+        await ws.reset();
+        await ws.resetLanes();
+      }
+      await this.call('work.abandon', { folder, request, steps });
+    });
   }
 
   // Begin working on a request (the caller already has the user's approval and called work.start). Returns at once; the loop runs on.
   begin(folder, request) {
     if (this.actives.has(request)) throw new Error('这条需求正在做');
+    const recovery = this.recover(request, folder);
     const active = { request, folder, controller: new AbortController(), approvals: new AbortController(), stopping: false, steps: new Map() };
     this.actives.set(request, active);
-    active.done = this.loop(active).catch(async error => {
+    active.done = recovery.then(() => this.loop(active)).catch(async error => {
       await this.call('work.stop', { folder, request, reason: 'stopped' }).catch(() => {});   // nothing can go on; the approval ends
       this.onEvent('error', { request, message: error.message || String(error) });
     }).finally(() => {
@@ -140,39 +147,58 @@ class Worker {
     });
   }
 
-  // Held-back providers that already run a step somewhere: their modules wait for now.
-  skipped() {
-    const running = this.runningProviders();
-    return [...new Set(this.held() || [])].filter(p => running.has(p));
+  // A step is committed by work.next before its reply reaches the desktop. Count that
+  // reservation until its provider is known and the real step has been registered.
+  async nextStep(active) {
+    const { folder, request } = active;
+    const peers = [...this.actives.values()];
+    const project = peers.filter(a => a.folder === folder);
+    const cap = typeof this.maxParallelFor === 'function' ? this.maxParallelFor(folder) : null;
+    const held = new Set(this.held() || []);
+    const selecting = held.size > 0 && peers.find(a => a.claim);
+    const full = Number.isInteger(cap) && cap >= 1 &&
+      project.reduce((count, a) => count + a.steps.size + (a.claim ? 1 : 0), 0) >= cap;
+    if (selecting || full) {
+      const previous = selecting || project.find(a => a.claim);
+      await (previous?.claim || this.idle());
+      return null;
+    }
+    const { promise, resolve } = Promise.withResolvers();
+    active.claim = promise;
+    try {
+      const running = this.runningProviders();
+      const skip = [...held].filter(provider => running.has(provider));
+      const helpers = this.helpers() || [];
+      const step = await this.call('work.next', {folder, request, skip, helpers,
+        ...(this.helperOrders ? {helper_orders:this.helperOrders(helpers)} : {})});
+      if (step.action === 'write' || step.action === 'review') {
+        active.steps.set(step.step, {name:step.name, module:step.module, provider:step.provider, kind:step.action});
+      } else if (step.action === 'busy' && skip.length) {
+        const stillRunning = this.runningProviders();
+        if (skip.some(provider => !stillRunning.has(provider))) return null;
+      }
+      return step;
+    } finally {
+      delete active.claim;
+      resolve();
+    }
   }
 
   async loop(active) {
     const { request, folder } = active;
-    await this.recover(request, folder);
     const ws = this.workspace(request);
     await ws.create(folder);
     const running = new Map();   // step -> its promise
     for (;;) {
       if (active.controller.signal.aborted && !running.size) return;
-      const cap = typeof this.maxParallelFor === 'function' ? this.maxParallelFor(folder) : null;
-      // 「最多同时跑 N 个」 counts every step of this project, across all of its requests, not only this one's.
-      const inProject = Number.isInteger(cap) && cap >= 1
-        ? [...this.actives.values()].filter(a => a.folder === folder).reduce((n, a) => n + a.steps.size, 0) : 0;
-      if (Number.isInteger(cap) && cap >= 1 && inProject >= cap) {
-        if (running.size) await Promise.race(running.values());
-        else await this.idle();   // another request of this project holds the slots; woken when any step ends
-        continue;
-      }
-      const helpers=this.helpers() || [];
-      const step = await this.call('work.next', { folder, request, skip:this.skipped(), helpers,
-        ...(this.helperOrders ? {helper_orders:this.helperOrders(helpers)} : {}) });
+      const step = await this.nextStep(active);
+      if (!step) continue;
       this.onEvent('changed', { request, running: true, stopping: active.stopping });
       if (step.action === 'merge') {
         await this.merge(ws, active, step);
         continue;
       }
       if (step.action === 'write' || step.action === 'review') {
-        active.steps.set(step.step, { name: step.name, module: step.module, provider: step.provider, kind: step.action });
         const promise = this.perform(ws, active, step).finally(() => {
           running.delete(step.step);
           active.steps.delete(step.step);

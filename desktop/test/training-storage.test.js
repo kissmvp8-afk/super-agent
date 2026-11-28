@@ -126,6 +126,63 @@ test(
     );
   },
 );
+test('a withdrawn slot cannot power on a rented machine after its turn in the queue or a slow status check', async t => {
+  const store = new MachineStore(path.join(root(t), 'machines.json'));
+  const machine = store.put({name:'训练机', kind:'ssh', host:'lab', folder:'/lab', paid:true, price:2.4, platform:'autodl', instance:'pro-test1234'});
+  const platform = new MachinePlatform({store, machines:{check:async () => ({ok:false})}});
+  const calls = [];
+  const queued = new AbortController();
+  const hold = Promise.withResolvers();
+  const lock = platform.serial(machine.id, () => hold.promise);
+  platform.api = async (_, action) => { calls.push(action); return 'shutdown'; };
+  const start = platform.start(machine, queued.signal);
+  queued.abort();
+  hold.resolve();
+  await lock;
+  await assert.rejects(start, {name:'AbortError'});
+  assert.deepEqual(calls, []);
+
+  const checking = new AbortController();
+  platform.api = async (_, action) => { calls.push(action); checking.abort(); return 'shutdown'; };
+  await assert.rejects(platform.start(machine, checking.signal), {name:'AbortError'});
+  assert.deepEqual(calls, ['status']);
+  assert.ok(!store.ledger.data(machine).intent);
+});
+
+test('a cancelled AutoDL boot is reconciled after restart and waits for idle time and model retrieval before shutdown', async t => {
+  const file = path.join(root(t), 'machines.json');
+  const store = new MachineStore(file);
+  const machine = store.put({name:'训练机', kind:'ssh', host:'lab', folder:'/lab', paid:true, price:2.4, platform:'autodl', instance:'pro-test1234'});
+  let now = 1000, running = false, retrieved = false;
+  store.ledger.now = () => now;
+  const calls = [], abort = new AbortController();
+  const platformFor = store => {
+    const platform = new MachinePlatform({store, now:() => now, protectedModels:async () => retrieved});
+    platform.api = async (_, action) => {
+      calls.push(action);
+      if (action === 'status') return running ? 'running' : 'shutdown';
+      if (action === 'power_on') { running = true; abort.abort(); }
+      if (action === 'power_off') running = false;
+    };
+    return platform;
+  };
+  store.ledger.claim(machine, 'round', '方向');
+  await assert.rejects(platformFor(store).start(machine, abort.signal), {name:'AbortError'});
+  store.ledger.release(machine, 'round');
+  const reopened = new MachineStore(file);
+  const maintenance = platformFor(reopened);
+  await maintenance.tick();
+  assert.equal(reopened.get(machine.id).power, 'on');
+  assert.ok(running);
+  now += 600000;
+  await maintenance.tick();
+  assert.ok(running);
+  retrieved = true;
+  await maintenance.tick();
+  assert.equal(reopened.get(machine.id).power, 'off');
+  assert.deepEqual(calls, ['status', 'power_on', 'status', 'power_off']);
+});
+
 test('AutoDL adapter boots an approved instance and only shuts down after the last slot, quiet period and verified pull', async (t) => {
   const dir = root(t),
     store = new MachineStore(path.join(dir, 'machines.json')),

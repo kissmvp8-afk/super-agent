@@ -1,4 +1,5 @@
 'use strict';
+const { writeStateJson } = require('./state-json');
 // 双 AI 赛马比选（Best-of-N Arena, 2026-11-25）: inspired by Cursor 2.0's multi-model parallel attempt.
 // For a UI-heavy or critical module, runs 2 distinct connected AIs in parallel inside isolated candidate lanes (`<idx>-a`, `<idx>-b`)
 // from the exact same base commit, runs deterministic preflight + offscreen web screenshots on both, and lets the non-programmer user
@@ -37,9 +38,7 @@ class ArenaStore {
 
   write(request, data) {
     fs.mkdirSync(this.root, { recursive: true, mode: 0o700 });
-    const tmp = this.fileFor(request) + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(data, null, 2), { mode: 0o600 });
-    fs.renameSync(tmp, this.fileFor(request));
+    writeStateJson(this.fileFor(request), data, 2);
   }
 
   get(request, moduleIdx) { return this.read(request)[String(moduleIdx)] || null; }

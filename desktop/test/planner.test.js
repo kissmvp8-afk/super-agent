@@ -4,9 +4,11 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { getEventListeners } = require('node:events');
 const { test } = require('node:test');
 
 const planner = require('../src/planner');
+const providers = require('../src/providers');
 
 const unix = process.platform !== 'win32';
 
@@ -36,6 +38,42 @@ echo "OUTLINE_JSON>>>"
   const env = { PATH: '/usr/bin:/bin', HOME: home, SHELL: '/bin/sh', DEEPSEEK_API_KEY: 'stray-key', ZHIPU_API_KEY: 'stray-key-2' };
   return { dir, bin, log, env, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
 }
+
+test('a program found in the app PATH also runs from there, with one version check and no extra login shell', { skip: !unix }, async t => {
+  const box = sandbox();
+  t.after(box.cleanup);
+  const file = path.join(box.bin, 'agy');
+  const shell = path.join(box.dir, 'login-shell');
+  fs.writeFileSync(shell, '#!/bin/sh\necho shell >> "$TEST_CALLS"\nexit 1\n', { mode: 0o755 });
+  fs.writeFileSync(file, `#!/bin/sh
+if [ "$1" = "--version" ]; then
+  echo version >> "$TEST_CALLS"
+  echo "agy 2.1.0"
+else
+  echo work >> "$TEST_CALLS"
+  echo "做好了"
+fi
+`, { mode: 0o755 });
+  const env = { ...box.env, SHELL: shell, PATH: box.bin + path.delimiter + '/usr/bin:/bin', TEST_CALLS: box.log };
+  const found = await providers.detect('antigravity', { env });
+  assert.deepEqual([found.installed, found.path, found.version], [true, file, 'agy 2.1.0']);
+  assert.equal(found.copies.find(c => c.path === file).version, '2.1.0');
+  const run = await planner.run('antigravity', '写一段文字', { env });
+  assert.match(run.output, /做好了/);
+  assert.deepEqual(fs.readFileSync(box.log, 'utf8').trim().split('\n'), ['version', 'work']);
+});
+
+test('Windows program lookup retains the first absolute executable or batch file in where order', { skip: !unix }, async t => {
+  const box = sandbox();
+  t.after(box.cleanup);
+  fs.writeFileSync(path.join(box.bin, 'where'), '#!/bin/sh\nprintf "%s\\n" "$TEST_LIST"\n', { mode: 0o755 });
+  const exe = 'C:\\AI Tools\\agy.exe';
+  const batch = 'C:\\工具\\agy.cmd';
+  for (const [first, shell] of [[batch, true], [exe, false]]) {
+    const env = { PATH: box.bin, TEST_LIST: ['C:\\agy.ps1', 'relative.cmd', first, exe].join('\r\n') };
+    assert.deepEqual(await planner.resolve('agy', { platform: 'win32', env }), { file: first, shell, path: box.bin });
+  }
+});
 
 test('each provider gets its constant command line, the prompt through stdin or request.md, in an empty temporary folder', { skip: !unix }, async () => {
   const box = sandbox();
@@ -95,6 +133,35 @@ test('a failing, missing, slow or cancelled program ends with a plain message an
     const left = fs.readdirSync(os.tmpdir()).filter(n => n.startsWith('super-agent-plan-'));
     assert.deepEqual(left, []);
   } finally { box.cleanup(); }
+});
+
+test('cancelled work never starts a program or replaces an existing task file', { skip: !unix }, async t => {
+  const box = sandbox();
+  t.after(box.cleanup);
+  const env = { ...box.env, PATH: box.bin + path.delimiter + box.env.PATH };
+  const file = path.join(box.dir, planner.TASK_FILE);
+  fs.writeFileSync(file, '已有工作');
+  for (const cancelBefore of [true, false]) {
+    const controller = new AbortController();
+    if (cancelBefore) controller.abort();
+    let staged = 0;
+    await assert.rejects(planner.run('codex', '继续', {
+      mode: 'write', cwd: box.dir, env, signal: controller.signal,
+      stageRefs: () => { staged++; controller.abort(); },
+    }), error => error.aborted === true && error.message === '已取消');
+    assert.equal(staged, cancelBefore ? 0 : 1);
+    assert.equal(fs.readFileSync(file, 'utf8'), '已有工作');
+    assert.equal(fs.existsSync(box.log), false);
+  }
+});
+
+test('a timed-out AI releases its abort listener before the caller tries another model', { skip: !unix }, async t => {
+  const box = sandbox();
+  t.after(box.cleanup);
+  const env = { ...box.env, PATH: box.bin + path.delimiter + box.env.PATH, FAKE_SLEEP: '30' };
+  const { signal } = new AbortController();
+  await assert.rejects(planner.run('claude', '继续', { env, signal, timeout: 70 }), /太久没有完成/);
+  assert.equal(getEventListeners(signal, 'abort').length, 0);
 });
 
 test('instruction arguments contain no spaces, so cmd.exe on Windows cannot split them', () => {

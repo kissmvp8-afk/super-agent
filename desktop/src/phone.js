@@ -1,4 +1,5 @@
 'use strict';
+const { writeStateJson } = require('./state-json');
 // The phone link (docs/mobile.md): the phone is a remote control for this computer. The AIs keep running here; the phone sends a
 // request in plain words, follows the progress, confirms an outline, accepts or redoes a module and stops the work.
 //
@@ -447,9 +448,7 @@ class PhoneLink {
     if (ids.length > MAX_SEEN) for (const id of ids.slice(0, ids.length - MAX_SEEN)) delete this.seen[id];
     try {
       fs.mkdirSync(this.dataDir, { recursive: true });
-      const temp = this.stateFile + '.tmp';
-      fs.writeFileSync(temp, JSON.stringify({ seen: this.seen, alertVersion: this.legacyAlerts ? 1 : 2, alerted: this.alerted ? [...this.alerted] : null }), { mode: 0o600 });
-      fs.renameSync(temp, this.stateFile);
+      writeStateJson(this.stateFile, { seen: this.seen, alertVersion: this.legacyAlerts ? 1 : 2, alerted: this.alerted ? [...this.alerted] : null });
     } catch { /* only the order and the notifications suffer */ }
   }
 
@@ -479,9 +478,7 @@ class PhoneLink {
 
   _save() {
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
-    const temp = this.file + '.tmp';
-    fs.writeFileSync(temp, JSON.stringify(this.phones, null, 1), { mode: 0o600 });
-    fs.renameSync(temp, this.file);
+    writeStateJson(this.file, this.phones, 1);
   }
 
   // Listens on the given port (the same one every time, so a page saved to the phone's home screen keeps working); when that port is

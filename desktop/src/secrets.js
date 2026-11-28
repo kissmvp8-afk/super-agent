@@ -1,4 +1,5 @@
 'use strict';
+const { writeStateJson } = require('./state-json');
 // API keys, kept with the operating system's keychain (docs/desktop.md): Electron's safeStorage encrypts each key with a key held by
 // macOS Keychain, Windows DPAPI, or the Linux Secret Service / KWallet; only the encrypted bytes are written, to a 0600 file in the
 // app's data folder. Where no real keychain exists (Linux "basic_text"), keys are refused rather than stored weakly.
@@ -71,9 +72,7 @@ class Secrets {
 
   _save(all) {
     fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
-    const temporary = this.file + '.new';
-    fs.writeFileSync(temporary, JSON.stringify(all), { mode: 0o600 });
-    fs.renameSync(temporary, this.file);
+    writeStateJson(this.file, all);
   }
 }
 

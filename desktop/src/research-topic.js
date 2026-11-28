@@ -1,6 +1,7 @@
 'use strict';
 const crypto = require('node:crypto');
 const { TEMPLATES } = require('./floors');
+const { SingleFlight } = require('./single-flight');
 
 const {directions} = require('./research-rooms');
 const TYPES = ['survey', 'research', 'writing'];
@@ -22,7 +23,8 @@ function topicPlan(goal) {
 
 // The intent is durable before the atomic inbox batch. A retry reuses the three request IDs.
 function topicManager({ floors, backend, startFloor, notify }) {
-  const creating = new Map();
+  const creating = new SingleFlight();
+  const dispatching = new SingleFlight();
   async function install(folder, topic) {
     const p = floors.data.projects[folder];
     if (topic.phase === 'creating') {
@@ -64,12 +66,7 @@ function topicManager({ floors, backend, startFloor, notify }) {
     return { id: topic.id, floors: p.floors.map((f) => f.id) };
   }
   function resume(folder) {
-    if (creating.has(folder)) return creating.get(folder);
-    const task = Promise.resolve()
-      .then(() => install(folder, floors.data.projects[folder].topic))
-      .finally(() => creating.delete(folder));
-    creating.set(folder, task);
-    return task;
+    return creating.run(folder, () => install(folder, floors.data.projects[folder].topic));
   }
   async function confirm(folder, plan, paper) {
     const ids = await backend().request('request.list', { folder, all: true });
@@ -84,16 +81,20 @@ function topicManager({ floors, backend, startFloor, notify }) {
     const p = floors.data.projects[folder];
     const floor = p?.floors.find((f) => f.state === 'active' && f.seed && !f.dispatched);
     if (!floor) return;
-    // Record dispatch after the project preferences and engine state are ready.
-    for (const id of (floor.roomMeta ? floor.requests : [floor.seed])) {
-      if (floor.startedRooms?.includes(id)) continue;
-      await startFloor(folder, floor, {id, text:floor.roomMeta?.[id]?.goal || p.topic.tasks.find(t=>t.template===floor.template)?.text || floor.goal});
-      (floor.startedRooms ??= []).push(id);
+    return dispatching.run(floor, async () => {
+      if (floor.state !== 'active' || floor.dispatched) return;
+      // Persist each completed start so a retry resumes at the first unfinished room.
+      for (const id of (floor.roomMeta ? floor.requests : [floor.seed])) {
+        if (floor.startedRooms?.includes(id)) continue;
+        const text = floor.roomMeta?.[id]?.goal || p.topic?.tasks?.find(t => t.template === floor.template)?.text || floor.goal;
+        await startFloor(folder, floor, { id, text });
+        (floor.startedRooms ??= []).push(id);
+        floors.save();
+      }
+      floor.dispatched = true;
       floors.save();
-    }
-    floor.dispatched = true;
-    floors.save();
-    notify(folder);
+      notify(folder);
+    });
   }
   return { confirm, advance, resume };
 }

@@ -1,4 +1,5 @@
 'use strict';
+const { writeStateJson } = require('./state-json');
 // The app's own small settings file (in the app's user-data folder, never in a project): the project folder (and the ones used
 // before, for the list of finished projects), which AI services the
 // user has, which ones they said they signed in to, who does the planning, and which of the user's own roles (custom-roles.js) the
@@ -180,9 +181,7 @@ class Settings {
 
   _save() {
     fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
-    const temporary = this.file + '.new';
-    fs.writeFileSync(temporary, JSON.stringify(this.value, null, 2), { mode: 0o600 });
-    fs.renameSync(temporary, this.file);
+    writeStateJson(this.file, this.value, 2);
   }
 }
 
