@@ -1209,6 +1209,10 @@
     html += '<section><h2>怎么算做好了</h2><ul class="clist">' + crit.map(c => '<li class="' + (c.result === true ? 'yes' : c.result === false ? 'no' : '') + '">'
       + '<span class="cm">' + (c.result === true ? '✓' : c.result === false ? '✗' : '') + '</span><span>' + esc(c.text) + '</span></li>').join('') + '</ul></section>';
     if (w && w.problems.length) html += '<section><h2>检查发现的问题</h2><ul class="plist">' + w.problems.map(p => '<li>' + esc(p) + '</li>').join('') + '</ul></section>';
+    for (const trial of o?.trials || []) {
+      html += '<details><summary>怎么试玩 · ' + esc(trial.criterion) + '</summary><p class="muted">' +
+        trial.steps.map(esc).join(' → ') + '</p></details>';
+    }
     const people = m.who || {};
     if (people.write || people.review) {
       html += '<section><h2>由谁来做</h2><div class="who">' + (people.write ? '<div><span>写代码</span><b>' + esc(aiName(people.write)) + '</b></div>' : '')
@@ -1246,6 +1250,20 @@
       if (!src || img.src === src) return;
       img.addEventListener('load', () => img.classList.add('in'), { once: true });
       img.src = src;
+      const [module, view, stamp] = img.dataset.shot.split(':');
+      const m = detail.work?.modules.find(item => item.index === Number(module));
+      const finished = m?.state === 'done' && detail.work.finished && state?.allowStart;
+      if ((!finished && m?.state !== 'accepting') || !m?.shot?.pointable) return;
+      const button = document.createElement('button'); button.textContent='点出要改的地方'; button.type='button';
+      button.onclick=async()=>{
+        try {
+          const at=Number(stamp), data=await requestApi('shot-points',{request:req,module:Number(module),which:view,at});
+          window.pointFeedback({ src,anchors:data.anchors,criteria:finished ? [{index:0,text:'修改这一版'}] : m.criteria.filter(c=>c.result==='pending'),view,
+            send:points=>requestApi('point-feedback',{request:req,module:Number(module),step:data.step,at,points}),
+            onDone:()=>refresh() });
+        } catch(e) { button.textContent=e.message; }
+      };
+      img.closest('figure').append(button);
     }
   }
 

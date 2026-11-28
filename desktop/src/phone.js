@@ -34,6 +34,8 @@ const PAGE_FILES = Object.freeze({
   // the request's office building, the same drawing as on the computer (renderer/building.js, its pixel figures in mascots.js)
   '/research-charts.js': ['../renderer/research-charts.js', 'text/javascript; charset=utf-8'],
   '/research-charts.css': ['../renderer/research-charts.css', 'text/css; charset=utf-8'],
+  '/point-feedback.js': ['../renderer/point-feedback.js', 'text/javascript; charset=utf-8'],
+  '/point-feedback.css': ['../renderer/point-feedback.css', 'text/css; charset=utf-8'],
   '/building.js': ['../renderer/building.js', 'text/javascript; charset=utf-8'],
   '/building.css': ['../renderer/building.css', 'text/css; charset=utf-8'],
   '/idea-box.js': ['../renderer/idea-box.js', 'text/javascript; charset=utf-8'],
@@ -149,6 +151,9 @@ function outlineView(state) {
     modules: (o.modules || []).map((m, i) => ({
       index: i, name: String(m.name || ''), what: String(m.what || ''),
       criteria: (m.criteria || []).map(c => String(c.text || '')),
+      ...(m.criteria?.some(c => c.trial?.length) ? { trials: m.criteria.filter(c => c.trial?.length).map(c => ({
+        criterion: String(c.text || ''), steps: c.trial.map(require('./renderer/trial-steps').describe),
+      })) } : {}),
       who: { write: who(m.dispatch && m.dispatch.write), review: who(m.dispatch && m.dispatch.review) },
       parts: parts(m.parts), reuse: (m.reuse || []).slice(0, 10).map(r => String(r.name || '')).filter(Boolean),
     })),
@@ -164,6 +169,7 @@ function shotsView(records) {
   for (const [key, r] of Object.entries(records || {})) {
     if (!/^\d{1,3}$/.test(key) || !r || !r.captured || !(r.mobileFile || r.desktopFile)) continue;
     out[key] = { mobile: Boolean(r.mobileFile), desktop: Boolean(r.desktopFile), blank: Boolean(r.blank),
+       ...(r.commit && r.points ? { pointable:true } : {}),
       errors: Array.isArray(r.errors) ? r.errors.length : 0, at: Number(r.at) || 0 };
   }
   return out;
@@ -1004,6 +1010,31 @@ class PhoneLink {
         if (b.which !== 'mobile' && b.which !== 'desktop') throw new PhoneLinkError(400, '请求格式不对');
         const src = await scoped(a.shot, request(), index('module'), b.which);
         return { src: typeof src === 'string' && src.startsWith('data:image/png;base64,') ? src : null };
+      }
+      case 'shot-points': {
+        const id = request(), module = index('module');
+        if (!['desktop', 'mobile'].includes(b.which) || !a.shots) throw new PhoneLinkError(400, '请求格式不对');
+        const state = await scoped(a.workState, id);
+        const m = state?.modules?.find(item => item.index === module);
+        const finished = m?.state === 'done' && state.finished;
+        if (finished && !this.allowStart) throw new PhoneLinkError(403, '交付后的修改请在电脑上确认');
+        if (!m || (m.state !== 'accepting' && !finished)) throw new PhoneLinkError(409, '验收版本已经更新');
+        const rec = (await a.shots(id))[module];
+        const step = m.steps?.at(-1)?.step_no;
+        if (!rec?.commit || rec.at !== b.at || !m.commit?.startsWith(rec.commit) || !step)
+          throw new PhoneLinkError(409, '验收版本已经更新');
+        const anchors = (rec.points?.[b.which] || []).map(({ label, tag, rect }) => ({ label, tag, rect }));
+        return { step, anchors };
+      }
+      case 'point-feedback': {
+        const id = request(), module = index('module');
+        if (!Number.isSafeInteger(b.step) || b.step < 1 || !Array.isArray(b.points) || !a.pointFeedback)
+          throw new PhoneLinkError(400, '请求格式不对');
+        if (!this.allowStart && (await scoped(a.workState, id))?.modules?.find(m => m.index === module)?.state !== 'accepting')
+          throw new PhoneLinkError(403, '交付后的修改请在电脑上确认');
+        await scoped(a.pointFeedback, id, module, b.step, b.at, b.points, this.allowStart);
+        this.notify('work', id);
+        return { ok: true };
       }
       case 'start-words': {   // what the confirm sheet says, the same words as the computer's dialog
         if (!this.allowStart) throw new PhoneLinkError(403, '开工请在电脑上确认');

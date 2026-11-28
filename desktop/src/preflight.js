@@ -8,7 +8,7 @@
 // Never modifies project files, never invokes a shell with user text, and never throws out of `run()` — returns a structured verdict:
 //   { ok, problems: [plain Chinese], evidence: [short verifiable lines], summary: string, preview: object | null }.
 
-const { execFile, OwnershipError } = require('./private-owner');
+const { execFile } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -23,9 +23,8 @@ const SYNTAX_TIMEOUT_MS = 10 * 1000;
 const NO_TEST_PLACEHOLDER = /no test specified/i;
 
 function runCmd(file, args, { cwd, env, timeout }) {
-  return new Promise((resolve, reject) => {
+  return new Promise(resolve => {
     execFile(file, args, { cwd, env, timeout, windowsHide: true, maxBuffer: 2 * 1024 * 1024 }, (error, stdout, stderr) => {
-      if (error instanceof OwnershipError) { reject(error); return; }
       resolve({
         ok: !error,
         code: error ? (typeof error.code === 'number' ? error.code : 1) : 0,
@@ -97,7 +96,7 @@ function detectTestRunner(cwd, { platform = process.platform, python = null } = 
 }
 
 async function run({ cwd, files = [], env = process.env, platform = process.platform, node = process.execPath, python = null,
-  runTests = true, testTimeout = DEFAULT_TEST_TIMEOUT_MS, webCheck = null, gatesFrom = null } = {}) {
+  runTests = true, trials = [], testTimeout = DEFAULT_TEST_TIMEOUT_MS, webCheck = null, gatesFrom = null } = {}) {
   const problems = [];
   const evidence = [];
   let preview = null;
@@ -278,6 +277,17 @@ async function run({ cwd, files = [], env = process.env, platform = process.plat
     }
   }
 
+  for (const trial of trials || []) {
+    const report = preview?.trials?.find(row => row.criterion === trial.criterion);
+    const label = '验收 ' + trial.criterion + '「' + trial.text + '」';
+    if (!report) {
+      problems.push(label + '未能自动试玩，请核对本轮的静态网页入口和试玩步骤');
+    } else if (!report.passed) {
+      problems.push(label + '试玩未通过：' + report.steps.join(' → ') + '。' + report.error);
+    } else {
+      evidence.push(label + '实际试玩通过：' + report.steps.join(' → '));
+    }
+  }
   const ok = problems.length === 0;
   const summary = ok ? evidence.join('；') : problems.join('\n');
   return { ok, problems: problems.slice(0, 8), evidence, summary, preview };

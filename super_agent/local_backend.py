@@ -46,7 +46,6 @@ Methods (all of them record or read; none runs an AI, claims, sends or writes a 
     work.tweak  {folder, request, module, text} -> after delivery: one sentence of what to change, for that module's AI (说一句话就能改)
 """
 import argparse
-import sqlite3
 import json
 import re
 import sys
@@ -54,7 +53,6 @@ import sys
 from . import __version__
 from . import local_planner, professional
 from .local_channel import LocalChannel, LocalChannelError
-from .desktop_ownership import connection as desktop_connection
 from .local_score import prepare_labels, preserve_labels
 from .local_work import WorkLedger
 from .outline_plans import MAX_ROLES, OutlineError, OutlineLedger, rules as outline_rules
@@ -345,6 +343,8 @@ def _work(channel, method, params):
             if params.get('step') is not None:
                 return work.live(rid, _int(params.get('step')))
             return [v for v in (work.live(rid, n) for n in work.running_writes(rid)) if v]
+        if method == 'work.point_revision':
+            return work.point_revision(rid, _int(params.get('module')), _int(params.get('review_step')), params.get('commit'), params.get('text'))
         if method == 'work.prompt':
             return work.prompt_for(rid, _int(params.get('module')), request['text'])
         if method == 'work.adopt':
@@ -376,7 +376,7 @@ def _work(channel, method, params):
         if method == 'work.applied':
             return work.applied(rid, params.get('files'))
         if method == 'work.tweak':
-            return work.tweak(rid, _int(params.get('module')), params.get('text'))
+            return work.tweak(rid, _int(params.get('module')), params.get('text'), feedback_key=params.get('feedback_key'))
     raise OutlineError('不支持的操作')
 
 
@@ -404,17 +404,15 @@ def serve(channel, stdin, stdout):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     parser.add_argument('--data-dir', required=True)
-    parser.add_argument('--desktop-session', help=argparse.SUPPRESS)
     arguments = parser.parse_args(argv)
     try:
         channel = LocalChannel(arguments.data_dir)
-        with desktop_connection(channel.data_dir, arguments.desktop_session):
-            stdin = open(sys.stdin.fileno(), 'r', encoding='utf-8', errors='replace', newline='\n', closefd=False)
-            stdout = open(sys.stdout.fileno(), 'w', encoding='utf-8', newline='\n', closefd=False)
-            return serve(channel, stdin, stdout)
-    except (LocalChannelError, sqlite3.Error, OSError, ValueError, RuntimeError) as error:
+    except LocalChannelError as error:
         print('local_backend: ' + str(error), file=sys.stderr)
         return 2
+    stdin = open(sys.stdin.fileno(), 'r', encoding='utf-8', errors='replace', newline='\n', closefd=False)
+    stdout = open(sys.stdout.fileno(), 'w', encoding='utf-8', newline='\n', closefd=False)
+    return serve(channel, stdin, stdout)
 
 
 if __name__ == '__main__':

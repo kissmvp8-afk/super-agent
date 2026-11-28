@@ -504,6 +504,18 @@ test('notifications: a phone turns them on; only what newly waits is told, once,
   }
 });
 
+test('the approved browser actions are readable in the phone outline without changing its criteria list', async () => {
+  const t = await setup();
+  const criterion = { text: '保存后可见', check: 'auto', trial: [{ op: 'click', target: '保存' }, { op: 'see', text: '已保存' }] };
+  t.actions.outlineState = async () => ({ latest: { version: 1, outline: { modules: [{ criteria: [criterion] }] } } });
+  try {
+    const token = await t.pair();
+    const outline = await t.call('POST', '/api/outline', { token, body: { request: 'r1' } });
+    assert.deepEqual(outline.json.modules[0].criteria, ['保存后可见']);
+    assert.deepEqual(outline.json.modules[0].trials, [{ criterion: '保存后可见', steps: ['点「保存」', '看到「已保存」'] }]);
+  } finally { await t.cleanup(); }
+});
+
 test('the trial run pictures: which modules have them, then one picture at a time', async () => {
   const t = await setup();
   Object.assign(t.actions, {
@@ -522,6 +534,33 @@ test('the trial run pictures: which modules have them, then one picture at a tim
   } finally {
     await t.cleanup();
   }
+});
+
+test('point feedback exposes only visible anchors and checks the delivered version and phone start permission', async () => {
+  const t = await setup({ allowStart: false });
+  const anchor = { label: '保存', tag: 'button', rect: [0, 0, 1, 0.5] };
+  const m = { index: 0, state: 'accepting', commit: 'abc12345', steps: [{ step_no: 4 }] };
+  const calls = [];
+  Object.assign(t.actions, {
+    workState: async () => ({ modules: [m], finished: m.state === 'done' }),
+    shots: async () => ({ 0: { commit: 'abc123', at: 5, points: { mobile: [{ ...anchor, selector: '#private', source: 'src/ui.html' }] } } }),
+    pointFeedback: async (...args) => calls.push(args),
+  });
+  try {
+    const token = await t.pair();
+    const api = (action, fields) => t.call('POST', '/api/' + action, { token, body: { request: 'r1', module: 0, at: 5, ...fields } });
+    const feedback = { step: 4, points: [{ view: 'mobile', index: 0, note: '按钮大一点', criterion: 0 }] };
+    assert.deepEqual((await api('shot-points', { which: 'mobile' })).json, { step: 4, anchors: [anchor] });
+    assert.equal((await api('shot-points', { which: 'mobile', at: 3 })).status, 409);
+    assert.equal((await api('point-feedback', feedback)).status, 200);
+    assert.equal(calls[0].at(-1), false);
+    m.state = 'done';
+    assert.equal((await api('point-feedback', { ...feedback, allowFinished: true })).status, 403);
+    assert.equal(calls.length, 1);
+    t.link.allowStart = true;
+    assert.equal((await api('point-feedback', feedback)).status, 200);
+    assert.equal(calls[1].at(-1), true);
+  } finally { await t.cleanup(); }
 });
 
 test('a project on GitHub: the phone sees its pull request (never a folder), and 合并 goes through its own confirm', async () => {

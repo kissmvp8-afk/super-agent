@@ -47,7 +47,8 @@ const PUBLIC_ROLE = library.roleFile({ name: '测试工程师', summary: '检查
 const DRAFT = {
   goal: '一个记录每天花销的小工具，能按月份看总数。',
   modules: [
-    { name: '记一笔账', folder: 'ledger-entry', what: '填日期、金额、用途，点保存就记下来。', criteria: [{ text: '填好后保存，关掉再打开还在', check: 'auto' }],
+    { name: '记一笔账', folder: 'ledger-entry', what: '填日期、金额、用途，点保存就记下来。', criteria: [{ text: '填好后保存，关掉再打开还在', check: 'auto',
+      trial: [{ op: 'fill', target: '用途', value: '午饭' }, { op: 'click', target: '保存' }, { op: 'reload' }, { op: 'see', text: '午饭' }] }],
       dispatch: SONNET, reuse: REUSE },
     { name: '按月看总数', folder: 'monthly-total', after: ['ledger-entry'], what: '选一个月，显示这个月一共花了多少。', dispatch: SONNET,
       criteria: [{ text: '选 11 月，总数和手算的一致', check: 'auto' }, { text: '页面要美观好用', check: 'screenshot' }] },
@@ -512,6 +513,8 @@ read answer
     await page.getByRole('button', { name: '保存', exact: true }).click();
     await page.getByText('大纲 · 第 2 版 · 你修改的').waitFor();
     await page.getByText('模块 1：记一笔账（含删除）').waitFor();
+    await page.getByText('开工后怎么试玩').click();
+    await page.getByText('在「用途」填入「午饭」 → 点「保存」 → 刷新页面 → 看到「午饭」').waitFor();
     await page.getByRole('button', { name: '不用，只在这台电脑上' }).click();
     await page.getByText('大纲 · 第 3 版 · 你修改的').waitFor();
 
@@ -1159,13 +1162,13 @@ read answer
       'askAssistant', 'autoStartOutline', 'cancelPlanner', 'cancelUpdate', 'checkMachine', 'checkQuota', 'chooseProject', 'chooseProviders',
       'clearUpdates', 'closeTerminal', 'continueWork', 'decide', 'decideAll', 'detectProviders', 'dismissFloorRelay', 'dismissHabit', 'editOutline',
       'exportRole', 'fastStart', 'floorDocument', 'floorRoom', 'forgetGotcha', 'forgetPreference', 'foundProject', 'githubDeliver', 'githubMerge',
-      'githubOpen', 'githubProject', 'githubPublish', 'githubRepos', 'githubTake', 'githubView', 'importTeam', 'input', 'keepRule',
+      'githubFeedback', 'githubReturnFeedback', 'githubOpen', 'githubProject', 'githubPublish', 'githubRepos', 'githubTake', 'githubView', 'importTeam', 'input', 'keepRule',
       'launchFinished', 'launchSuggestions', 'liftThrottle', 'listAttachments', 'listFinished', 'listFloors', 'listMachines',
-      'listProjects', 'listRequests', 'listUpdates', 'liveQuota', 'moveToFloor', 'onArenaChanged', 'onBudgetChanged', 'onBudgetWarning', 'onCoordinatorChanged',
+      'routine', 'listProjects', 'listRequests', 'listUpdates', 'liveQuota', 'moveToFloor', 'onArenaChanged', 'onBudgetChanged', 'onBudgetWarning', 'onCoordinatorChanged',
       'onFloorsChanged', 'onLaunchChanged', 'onNotifyOpen', 'onPatrolChanged', 'onPermitsChanged', 'onPhoneChanged', 'onPhoneRemote', 'onPlannerProgress',
       'onPreviewChanged', 'onResearchChanged', 'onResearchOutput', 'onTerminalData', 'onTerminalExit', 'onTerminalProgress', 'onUpdates',
       'onWorkClosing', 'onWorkEvent', 'openFinished', 'openInEditor', 'openLink', 'openTerminal', 'outlineState', 'permitsList',
-      'phoneDevices', 'phoneForget', 'phonePair', 'phoneRemote', 'phoneRemoteOpen', 'previewCapture', 'previewLaunch', 'previewStop',
+      'pointFeedback', 'phoneDevices', 'phoneForget', 'phonePair', 'phoneRemote', 'phoneRemoteOpen', 'previewCapture', 'previewLaunch', 'previewStop',
       'projectHub', 'publicRoles', 'removeAttachment', 'removeFloor', 'removeKey', 'removeMachine', 'removeOldCopy', 'removeRole',
       'removeRule', 'renameFloor', 'reopenFloor', 'researchApproveRun', 'researchChoose', 'researchConfirm', 'researchEnd', 'researchRetry',
       'researchStart', 'researchStop', 'researchView', 'resize', 'resolveFloorReopen', 'restoreThrottle', 'retryModule', 'revokePermit', 'revokeRule',
@@ -1296,7 +1299,7 @@ read answer
   // 8. What was stored: the request (pending in the server inbox: nothing was claimed there), the outline versions and approval, the
   // work ledger, the settings; no control document; in the project folder only what the user put there.
   const data = path.join(userData, 'data');
-  assert.deepEqual(fs.readdirSync(data).sort(), ['.desktop-owner.sqlite', 'command-inbox.sqlite', 'outlines.sqlite', 'work.sqlite']);
+  assert.deepEqual(fs.readdirSync(data).sort(), ['command-inbox.sqlite', 'outlines.sqlite', 'work.sqlite']);   // no control document
   const worked = execFileSync('python3', ['-c', `import sqlite3,sys,json; d=sqlite3.connect(sys.argv[1]);
 print(json.dumps([d.execute("SELECT group_concat(state) FROM work_modules").fetchone()[0], d.execute("SELECT count(*) FROM work_grants").fetchone()[0],
   d.execute("SELECT applied_files IS NOT NULL FROM work_plans").fetchone()[0], d.execute("SELECT count(*) FROM work_checks WHERE decided_by='user'").fetchone()[0]]))`,

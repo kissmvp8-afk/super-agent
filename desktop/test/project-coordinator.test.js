@@ -282,7 +282,7 @@ test('Worker enforces maxParallelFor concurrency limit and injects standing brie
     { action: 'finished' },
   ];
 
-  const worker = new Worker({ owner: { assertWork() {} },
+  const worker = new Worker({
     workRoot,
     secretOf: () => null,
     maxParallelFor: () => 1,
@@ -322,7 +322,7 @@ test('Worker: the concurrency cap counts every request of the same project', asy
     r1: [{ action: 'write', step: 1, module: 0, name: 'A', round: 1, provider: 'claude', model: 'sonnet', prompt: 'A', reuse: [] }, { action: 'finished' }],
     r2: [{ action: 'write', step: 1, module: 0, name: 'B', round: 1, provider: 'codex', model: null, prompt: 'B', reuse: [] }, { action: 'finished' }],
   };
-  const worker = new Worker({ owner: { assertWork() {} },
+  const worker = new Worker({
     workRoot: path.join(dir, 'work'),
     secretOf: () => null,
     maxParallelFor: () => 1,
@@ -351,7 +351,7 @@ for (const limit of ['project', 'provider']) {
     const firstRead = Promise.withResolvers(), deliver = Promise.withResolvers();
     const started = Promise.withResolvers(), finish = Promise.withResolvers();
     const claims = [], assigned = new Set();
-    const worker = new Worker({ owner: { assertWork() {} },
+    const worker = new Worker({
       maxParallelFor: () => limit === 'project' ? 1 : null,
       held: () => limit === 'provider' ? ['codex'] : [],
       call: async (method, {request, skip}) => {

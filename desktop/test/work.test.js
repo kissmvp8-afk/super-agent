@@ -22,7 +22,7 @@ function temp(prefix) { return fs.mkdtempSync(path.join(os.tmpdir(), prefix)); }
 test('starting and opening a request share recovery and restore the private work copy before claiming its next step', async () => {
   for (const viewFirst of [false, true]) {
     const events = [], clean = Promise.withResolvers();
-    const worker = new Worker({ owner: { assertWork() {} },call:async (method, params) => {
+    const worker = new Worker({call:async (method, params) => {
       if (method === 'work.interrupted') { events.push('inspect'); return {steps:[7]}; }
       if (method === 'work.abandon') { events.push(['close', params.steps]); return {abandoned:1}; }
       if (method === 'work.next') { events.push('next'); return {action:'finished'}; }
@@ -43,7 +43,7 @@ test('starting and opening a request share recovery and restore the private work
 
 test('a failed work-copy reset leaves the interrupted step on the ledger for the next startup', async () => {
   let open = true, resets = 0, claims = 0;
-  const worker = new Worker({ owner: { assertWork() {} },call:async method => {
+  const worker = new Worker({call:async method => {
     if (method === 'work.interrupted') return {steps:open ? [4] : []};
     if (method === 'work.abandon') { const count = Number(open); open = false; return {abandoned:count}; }
     if (method === 'work.next') { claims++; return {action:'finished'}; }
@@ -254,7 +254,7 @@ async function setup(outline = OUTLINE) {
   await call('work.start', { request });
   const env = { PATH: '/usr/bin:/bin', HOME: home, SHELL: '/bin/sh' };
   const events = [];
-  const make = extraEnv => new Worker({ owner: { assertWork() {} },
+  const make = extraEnv => new Worker({
     call, workRoot: path.join(dir, 'work'),
     run: (id, prompt, options) => planner.run(id, prompt, { ...options, env: { ...env, ...extraEnv } }),
     secretOf: () => null, onEvent: (kind, payload) => events.push({ kind, ...payload }),

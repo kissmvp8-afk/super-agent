@@ -7,7 +7,6 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
 const { _electron } = require('playwright');
-const { PrivateOwner } = require('../src/private-owner');
 
 async function check() {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-second-desktop-'));
@@ -44,27 +43,4 @@ async function check() {
   }
 }
 
-async function waitForWriters() {
-  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-wait-for-writers-'));
-  const owner = new PrivateOwner(folder);
-  let app;
-  try {
-    app = await _electron.launch({ executablePath: require('electron'), args: ['--no-sandbox', path.resolve(__dirname, '..')],
-      env: { ...process.env, SUPER_AGENT_OFFLINE: '1', SUPER_AGENT_USER_DATA: folder } });
-    const windows = await app.evaluate(async ({ app, BrowserWindow }) => {
-      await app.whenReady();
-      return BrowserWindow.getAllWindows().length;
-    });
-    assert.equal(windows, 0);
-    assert.equal(fs.existsSync(path.join(folder, 'settings.json')), false);
-    owner.close();
-    const page = await app.firstWindow({ timeout: 15000 });
-    assert.equal(await page.evaluate(() => window.superAgent.districtName()), '我的小区');
-    console.log('写入程序占用目录时不初始化桌面，释放后自动打开原有小区');
-  } finally {
-    owner.close();
-    if (app) await app.close();
-    fs.rmSync(folder, { recursive: true, force: true });
-  }
-}
-check().then(waitForWriters).catch(error => { console.error(error); process.exitCode = 1; });
+check().catch(error => { console.error(error); process.exitCode = 1; });

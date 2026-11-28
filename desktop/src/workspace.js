@@ -15,7 +15,7 @@
 // file it replaces or deletes.
 
 const { assetPath, largeProjectFile } = require('./project-assets');
-const { execFile, OwnershipError } = require('./private-owner');
+const { execFile } = require('node:child_process');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -84,7 +84,6 @@ class Workspace {
     return new Promise((resolve, reject) => {
       execFile(this.gitPath, full, { env: { ...this.env, ...env }, cwd: this.root, windowsHide: true, maxBuffer,
         encoding: buffer ? 'buffer' : 'utf8', timeout: 5 * 60 * 1000 }, (error, stdout, stderr) => {
-        if (error instanceof OwnershipError) { reject(error); return; }
         if (raw && error && typeof error.code === 'number') { resolve({ code: error.code, stdout, stderr }); return; }
         if (raw && !error) { resolve({ code: 0, stdout, stderr }); return; }
         if (error) {

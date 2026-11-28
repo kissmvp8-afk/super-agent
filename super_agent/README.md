@@ -29,7 +29,7 @@ send, resume), `athena_active_runtime.py` (binds it to real transports), `athena
 
 **Desktop app (local channel, docs/desktop.md):** `local_channel.py` (the app's channel into the command inbox: records a
 request as pending, lists a project's requests, reports the control state in plain words; claims nothing),
-`local_backend.py` (JSON lines over the app's stdio pipes; no port), `desktop_ownership.py` (keeps the private directory locked while desktop writers or their children can still use it), `professional.py` (the four approved technical decisions and their per-module review), `outline_plans.py` (the planning outlines in two layers — what the user
+`local_backend.py` (JSON lines over the app's stdio pipes; no port), `professional.py` (the four approved technical decisions and their per-module review), `outline_plans.py` (the planning outlines in two layers — what the user
 reviews, including who does each module and what it reuses, and the technical details for the AIs — with versions, fingerprints,
 user edits, second opinions, the approval that freezes one version), `local_planner.py` (prompts for the planning AI with the AIs
 and library modules it may use, and strict parsing of its answer against them; it runs nothing), `model_reply.py` (marked JSON replies shared by planning and execution), `local_score.py` (first technical review and human acceptance derived from the complete module ledger), `local_work.py` (the work on an approved outline: the app's own 2-hour start

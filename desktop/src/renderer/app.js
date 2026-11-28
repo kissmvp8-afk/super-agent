@@ -982,6 +982,7 @@
         onInventory: async(action,input)=>{const result=await api.takeover(action,input);if(action==='confirm') await loadFloors();return result;},
         onTopic: async (action, input) => { const result = await api.researchTopic(action, input); if (action === 'confirm') { selectedFloor = result.floors[0]; await loadFloors(); await refresh(); } return result; },
         onExperts: () => openExperts(),
+        onRoutine: async (floor, action) => { await api.routine(floor, action); await loadFloors(); },
         onAdd: async (items, before) => { await api.addFloors(items, before); await loadFloors(); },
         onRemove: async id => { try { await api.removeFloor(id); } catch (error) { ui.error.textContent = plainError(error); } await loadFloors(); },
         onUseRelay: async f => {
@@ -3862,6 +3863,38 @@
 
   // A project on GitHub: the finished work goes up as a pull request by itself; 「合并」 is the one step that is the user's.
   // Fills status and returns true when it has something to say (else the usual words are shown).
+  const prFeedbackViews = new Map();
+  function reviewFeedback(w) {
+    const host = el('div'), request = current.id, key = request + ':' + w.github.pr.head;
+    let entry = prFeedbackViews.get(key);
+    if (!entry || entry.until < Date.now()) {
+      entry = { until:Date.now()+60000, result:api.githubFeedback(request) };
+      prFeedbackViews.set(key,entry);
+    }
+    entry.result.then(view => {
+      if (!view) return;
+      if (view.wait) host.append(el('div','note',view.wait));
+      for (const item of view.items) {
+        const row=el('div','actions'), pick=document.createElement('select');
+        row.append(el('span','note',(item.kind === 'check' ? '检查未通过 · ' : '审查意见 · ')+item.text+
+          (item.path ? '（'+item.path+(item.line ? ' 第 '+item.line+' 行' : '')+'）' : '')));
+        if (item.module === null) {
+          pick.setAttribute('aria-label','交给哪个模块'); pick.add(new Option('选负责的模块',''));
+          w.modules.forEach(m=>pick.add(new Option(m.name,m.index))); row.append(pick);
+        }
+        const module=w.modules.find(m=>m.index===item.module);
+        const send=button(module ? '交回「'+module.name+'」修改' : '交回修改','secondary small',()=>act(async()=>{
+          send.disabled=true;
+          try { await api.githubReturnFeedback(request,item.key,module ? module.index : Number(pick.value)); }
+          finally { prFeedbackViews.delete(key); }
+        }));
+        if (!module) { send.disabled=!pick.value; pick.onchange=()=>{send.disabled=!pick.value;}; }
+        row.append(send); host.append(row);
+      }
+    }).catch(()=>host.append(el('div','note','暂时读不到 GitHub 的检查和意见')));
+    return host;
+  }
+
   function githubStatus(w, status) {
     const pr = w.github.pr;
     const repo = w.github.link.owner + '/' + w.github.link.repo;
@@ -3872,6 +3905,7 @@
       status.push(el('div', 'goal', '✓ 全部做好了，已在 GitHub 上开好合并请求 #' + pr.number + '（' + files + ' 个文件）。'),
         el('div', 'note', '看一眼改动，没问题就点「合并」；合并后电脑上的项目文件夹也会跟着更新。'),
         link('在 GitHub 上看改动', () => api.githubOpen(current.id).catch(() => {})));
+      status.push(reviewFeedback(w));
       const pBar = previewBar(current.id, null, null, w.previewOpener);
       if (pBar) status.push(pBar);
     } else if (pr && pr.state === 'merged' && w.applied) {
@@ -4613,19 +4647,34 @@
       el('span', 'note', art.entry || '')
     );
     box.append(head);
+    for (const trial of art.trials || []) {
+      const detail = document.createElement('details');
+      detail.append(el('summary', null, (trial.passed ? '试玩通过 · ' : '试玩遇到问题 · ') + trial.text),
+        el('div', 'note', trial.steps.join(' → ') + (trial.error ? '。' + trial.error : '')));
+      box.append(detail);
+    }
     if (art.desktop || art.mobile) {
       const shots = el('div', 'artifact-shots');
-      const addFig = (src, caption) => {
+      const addFig = (src, caption, view) => {
         const fig = el('figure', 'artifact-figure');
         const img = document.createElement('img');
         img.src = src;
         img.alt = caption;
         img.addEventListener('click', () => openShot(src, '模块 ' + (m.index + 1) + '「' + m.name + '」· ' + caption));
         fig.append(img, el('figcaption', null, caption + '（点开放大）'));
+        const pending = m.state === 'done' && workState.finished ? [{index:0,text:'修改这一版'}] : m.criteria.filter(c => c.result === 'pending');
+        if (pending.length && ['accepting','done'].includes(m.state) && art.points?.[view]?.length && art.commit && m.commit?.startsWith(art.commit)) {
+          const request = current.id, step = m.steps.at(-1).step_no;
+          fig.append(button('点出要改的地方', 'link', () => window.pointFeedback({
+            src, anchors:art.points[view], criteria:pending, view,
+            send:points => api.pointFeedback(request, m.index, step, art.at, points),
+            onDone:() => { if (current?.id === request) loadOutline(); },
+          })));
+        }
         shots.append(fig);
       };
-      if (art.desktop) addFig(art.desktop, '电脑宽屏 (1280×800)');
-      if (art.mobile) addFig(art.mobile, '手机窄屏 (390×844)');
+      if (art.desktop) addFig(art.desktop, '电脑宽屏 (1280×800)', 'desktop');
+      if (art.mobile) addFig(art.mobile, '手机窄屏 (390×844)', 'mobile');
       box.append(shots);
     }
     if (art.errors && art.errors.length) {
@@ -4975,6 +5024,11 @@
     for (const c of m.criteria) {
       const li = el('li');
       li.append(el('span', null, c.text), el('span', 'how', CHECKS[c.check]));
+      if (c.trial) {
+        const detail = el('details');
+        detail.append(el('summary', 'note', '开工后怎么试玩'), el('div', 'note', c.trial.map(window.TrialSteps.describe).join(' → ')));
+        li.append(detail);
+      }
       if (vague.has(m.name + '\u0000' + c.text)) li.append(el('span', 'vague', '这条不好检查，建议写得更具体'));
       list.append(li);
     }
@@ -5245,6 +5299,7 @@
     what.value = m.what;
     what.placeholder = '这个模块做什么';
     const rows = el('div', 'form');
+    const readCriterion = new Map();
     const addRow = c => {
       const row = el('div', 'row');
       const text = document.createElement('input');
@@ -5254,6 +5309,18 @@
       for (const [value, label] of Object.entries(CHECKS)) check.append(new Option(label, value, false, c.check === value));
       const remove = link('删除', () => row.remove());
       row.append(text, check, remove);
+      let keepTrial;
+      if (c.trial) {
+        const label = el('label', 'note');
+        keepTrial = document.createElement('input');
+        keepTrial.type = 'checkbox';
+        keepTrial.checked = true;
+        label.append(keepTrial, '保留试玩步骤');
+        row.append(label);
+      }
+      readCriterion.set(row, () => ({
+        text: text.value, check: check.value, ...(keepTrial?.checked ? { trial: c.trial } : {}),
+      }));
       rows.append(row);
     };
     m.criteria.forEach(addRow);
@@ -5275,7 +5342,7 @@
         const next = clone(o);
         const edited = {
           name: name.value, what: what.value,
-          criteria: [...rows.querySelectorAll('.row')].map(r => ({ text: r.querySelector('input').value, check: r.querySelector('select').value })),
+          criteria: [...rows.children].map(row => readCriterion.get(row)()),
           ...(m.folder ? { folder: m.folder } : {}), ...(m.after && m.after.length ? { after: m.after } : {}),
         };
         if (isNew) next.modules.push(edited); else next.modules[index] = edited;

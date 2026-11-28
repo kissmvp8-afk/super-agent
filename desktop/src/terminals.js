@@ -3,7 +3,6 @@
 // own program can show its sign-in prompts exactly as in a normal terminal. The window only sends keystrokes and sizes to a terminal it
 // was given an id for; it can never choose what program runs or where.
 
-const { spawnPty } = require('./private-owner');
 const MAX_TERMINALS = 6;
 const MAX_INPUT = 64 * 1024;
 
@@ -16,12 +15,12 @@ class Terminals {
     this.next = 1;
   }
 
-  open({ file, args, cwd, env, cols = 100, rows = 28, label = '', resource = null }) {
+  open({ file, args, cwd, env, cols = 100, rows = 28, label = '' }) {
     if (this.items.size >= MAX_TERMINALS) throw new Error('too many terminals');
     const id = this.next++;
-    const child = spawnPty(this.pty, file, args, {
+    const child = this.pty.spawn(file, args, {
       name: 'xterm-256color', cols: clamp(cols, 20, 400), rows: clamp(rows, 5, 200), cwd, env,
-    }, resource);
+    });
     const item = { id, child, label, alive: true };
     this.items.set(id, item);
     child.onData(data => this.onData(id, data));

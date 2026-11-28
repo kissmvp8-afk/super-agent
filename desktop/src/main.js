@@ -1,4 +1,5 @@
 'use strict';
+const { writeStateJson } = require('./state-json');
 // Super Agent desktop app, main process (docs/desktop.md). The window is a sandboxed page with no Node access; it can only call the
 // handful of actions below, each checked here. Nothing in this app claims a server task, writes a control document or sends a message
 // to any service. Work on a project starts only after the person at the computer confirms a native dialog (the page cannot click
@@ -11,22 +12,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 
-const privateState = require('./private-owner');
-const profile = privateState.directory(process.env.SUPER_AGENT_USER_DATA || app.getPath('userData'));
-app.setPath('userData', profile);
-if (!app.requestSingleInstanceLock()) {
-  app.quit();
-  return;   // no writable initializer, window, timer or IPC handler in a second process
-}
-let window = null;
-app.on('second-instance', () => {
-  if (!window || window.isDestroyed()) return;   // the first window shows itself when ready
-  if (window.isMinimized()) window.restore();
-  window.show();
-  window.focus();
-});
-
-const { writeStateJson } = require('./state-json');
 const planner = require('./planner');
 const planningReview = require('./planning-review');
 const expertTastes = require('./expert-tastes');
@@ -81,37 +66,20 @@ const floorActions = require('./floor-actions');
 const neighborhoodGuild = require('./neighborhood-guild');
 const { execFile } = require('node:child_process');
 
-const runtimeRoot = app.isPackaged ? path.join(process.resourcesPath, 'runtimes') : null;
-const backendRoot = app.isPackaged ? path.join(process.resourcesPath, 'backend') : repositoryRoot();
-const writerHelper = path.join(backendRoot, 'super_agent', 'desktop_ownership.py');
-function checkMarks(root, mode) {
-  const bundledPython = runtimeRoot && path.join(runtimeRoot, 'python', 'python.exe');
-  const python = bundledPython && fs.existsSync(bundledPython) ? { file: bundledPython, args: [] } : findPython();
-  privateState.checkWriterMarks(root, python, writerHelper, mode);
-}
-function acquire() { return new privateState.PrivateOwner(profile, { checkMarks }); }
-let ownership, ownershipError;
-try { ownership = acquire(); } catch (error) { ownershipError = error; }
+if (process.env.SUPER_AGENT_USER_DATA) app.setPath('userData', process.env.SUPER_AGENT_USER_DATA);   // tests and portable use
 
-async function waitForOwnership() {
-  if (ownership) return true;
-  if (ownershipError.message !== privateState.BUSY) throw ownershipError;
-  const wait = new AbortController();
-  let cancelled = false;
-  // A former child can still be alive after Electron released its own instance lock.
-  // The native notice closes by itself as soon as that child releases the directory.
-  dialog.showMessageBox({ type: 'info', message: privateState.BUSY, detail: '完成后会自动打开。', buttons: ['关闭'],
-    cancelId: 0, signal: wait.signal }).then(() => { if (!wait.signal.aborted) cancelled = true; });
-  try {
-    while (!cancelled) {
-      await new Promise(resolve => setTimeout(resolve, 500));
-      if (cancelled) break;
-      try { ownership = acquire(); return true; }
-      catch (error) { if (error.message !== privateState.BUSY) throw error; }
-    }
-    return false;
-  } finally { wait.abort(); }
+// One app per data folder: a second launch (another click on the icon) brings the open window back instead of starting a second
+// process that would share the same work copies and settings.
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+  return;   // nothing below runs in the second process: no window, timer, backend or IPC handler
 }
+app.on('second-instance', () => {
+  if (!window || window.isDestroyed()) return;   // still starting: the first window shows itself when ready
+  if (window.isMinimized()) window.restore();
+  window.show();
+  window.focus();
+});
 
 // The installed app carries its own Python, Node.js (with npm) and Git (docs/desktop-installer.md): it uses only those, never asks for
 // administrator rights and never changes what is installed on the computer. The AI programs the user installs go to the app's own
@@ -135,7 +103,7 @@ function useBundledRuntimes() {
   if (fs.existsSync(bash)) process.env.CLAUDE_CODE_GIT_BASH_PATH = bash;   // Claude Code on Windows needs Git Bash
   return { root, backend: path.join(process.resourcesPath, 'backend') };
 }
-let bundled;
+const bundled = useBundledRuntimes();
 
 // The notes (项目笔记、经验、灵感箱、专家公寓) are plain Markdown files in a folder the user picks; Obsidian is only a nicer way to
 // open that folder, never needed.
@@ -144,6 +112,7 @@ const NOTES_FOLDER_WORDS = '笔记是普通的 Markdown 文件，任何文件夹
 function notesStart() { const v = obsidian.knownVaults()[0]; return v ? { defaultPath: v } : {}; }
 const PAGE = path.join(__dirname, 'renderer', 'index.html');
 const PAGE_URL = pathToFileURL(PAGE).href;
+let window = null;
 let backend = null;
 let settings = null;
 let secrets = null;
@@ -912,8 +881,7 @@ function registerActions() {
     const env = download ? { ...launched.env, ...(await providers.systemProxyEnv()) } : launched.env;
     const { file, args } = launched;
     const project = projectInfo();
-    const terminal = terminals.open({ file, args, cols, rows, cwd: project ? project.folder : app.getPath('home'), env,
-      resource: download && bundled?.root ? ownership.profile : null });
+    const terminal = terminals.open({ file, args, cols, rows, cwd: project ? project.folder : app.getPath('home'), env });
     terminalOf.set(id, terminal);
     if (download) {
       const watcher = progress.watchDownload({ onUpdate: u => send('terminal:progress', { id: terminal, ...u }) });
@@ -941,8 +909,7 @@ function registerActions() {
       const npm = /^npm /.test(line);
       const from = before.installed ? updates.shortVersion(before.version) : null;
       updateQueue.update(id, { kind, from, to: before.latest || null, text: kind === 'update' ? '开始更新……' : '开始安装……', percent: 3 });
-      const terminal = terminals.open({ file: launched.file, args: launched.args, cols: 160, rows: 40, cwd: app.getPath('home'), env,
-        resource: bundled?.root ? ownership.profile : null });
+      const terminal = terminals.open({ file: launched.file, args: launched.args, cols: 160, rows: 40, cwd: app.getPath('home'), env });
       let cancelled = false;
       let tail = [];
       const report = () => {
@@ -1702,6 +1669,8 @@ function registerActions() {
       settings.setHandsOff(level);
       send('phone:changed', { kind: 'settings', request: null });
     },
+    pointFeedback: (request, module, step, at, points, allowFinished, folder) =>
+      pointFeedback(request, module, step, at, points, folder, allowFinished),
     shots: async request => (artifacts ? artifacts.readAll(request) : {}),
     shot: async (request, module, which) => (artifacts ? artifacts.image(request, module, which) : null),
     muted: folder => Boolean(projectStore && folder && projectStore.get(folder).pacing.notifyMode === 'quiet'),
@@ -1752,7 +1721,6 @@ function registerActions() {
   };
   phone = new PhoneLink({ dataDir: app.getPath('userData'), actions: phoneActions });
   tailnet = new Tailnet({
-    spawnFn: (file, args, options) => privateState.spawn(file, args, options, ownership.profile),
     dir: path.join(app.getPath('userData'), 'tailnet'),
     onChange: st => {
       phone.setPublic(st.state === 'public' ? st.url : null);
@@ -1906,6 +1874,25 @@ function registerActions() {
     }
     return goOn(request);
   });
+
+  async function pointFeedback(request, module, step, at, points, folder = projectInfo()?.folder, allowFinished = true) {
+    if (!folder) throw new Error('请先选择项目');
+    if (typeof request !== 'string' || !Number.isInteger(module) || !Number.isInteger(step)) throw new Error('请求格式不对');
+    const state = await callIn(folder, 'work.state', { request });
+    const m = state?.modules?.find(item => item.index === module);
+    const shot = artifacts.readAll(request)[module];
+    const finished = m?.state === 'done' && state.finished;
+    if (finished && !allowFinished) throw new Error('交付后的修改请在电脑上确认');
+    if (!m || (!finished && m.state !== 'accepting') || !shot?.commit || !m.commit?.startsWith(shot.commit)
+        || m.steps?.at(-1)?.step_no !== step) throw new Error('验收版本已经更新，请查看本轮结果');
+    const decisions = require('./preview-points').decisions(artifacts, require('electron').nativeImage, request, module, at, points);
+    if (finished) {
+      await callIn(folder,'work.point_revision',{request,module,review_step:step,commit:m.commit,text:decisions.map(d=>d.reason).join('\n')});
+    } else await callIn(folder, 'work.feedback', { request, module, review_step: step, decisions });
+    send('phone:changed', { kind: 'work', request });
+    return goOn(request, folder);
+  }
+  handle('preview:feedback', (request, module, step, at, points) => pointFeedback(request, module, step, at, points));
 
   handle('work:decide-all', async (request, module) => {
     if (typeof request !== 'string' || (module !== null && !Number.isInteger(module))) throw new Error('refused');
@@ -2482,7 +2469,8 @@ function registerActions() {
     if (!ws.exists()) throw new Error('还没有工作副本');
     const lane = ws.laneDir(moduleIdx);
     const dir = fs.existsSync(lane) ? lane : ws.files;
-    const res = await artifacts.capture(request, moduleIdx, dir, []);
+    const commit = dir === lane ? await ws.laneHead(moduleIdx) : await ws.head();
+    const res = await artifacts.capture(request, moduleIdx, dir, [], { commit });
     return { captured: Boolean(res && res.captured), artifacts: artifacts.viewFor(request) };
   });
 
@@ -2681,11 +2669,33 @@ function registerActions() {
   });
 
   // ---- 说一句话就能改: one sentence after delivery goes to the AI that wrote that module (super_agent/local_work.py, tweak) --------
-  handle('work:tweak', async (request, module, text) => {
+  handle('work:tweak', (request, module, text) => tweak(request, module, text));
+
+  handle('github:feedback', async request => {
+    const folder = projectInfo()?.folder, pr = github.pr(request);
+    if (!folder || !pr || pr.folder !== folder) return { items: [] };
+    const [view,state] = await Promise.all([prFeedback.read(pr),callIn(folder,'work.state',{request})]);
+    const sent = new Set(state?.pr_feedback || []);
+    return { ...view, items:view.items.filter(i=>!sent.has(i.key)).map(i=>({...i,module:feedbackOwner(state?.modules || [],i.path)})) };
+  });
+  handle('github:return-feedback', async (request, key, module) => {
+    const project = projectInfo(), pr = github.pr(request);
+    if (!project || !pr || pr.folder !== project.folder || typeof key !== 'string' || !Number.isInteger(module)) throw new Error('请求格式不对');
+    const {items,wait}=await prFeedback.read(pr,true);
+    const item=items.find(i=>i.key===key);
+    if (!item) throw new Error(wait || '这条反馈已经变化，请查看最新结果');
+    const state=await callIn(project.folder,'work.state',{request});
+    const recipient=feedbackOwner(state?.modules || [], item.path);
+    if (recipient !== null && recipient !== module) throw new Error('这条意见属于另一个模块');
+    const at=item.path ? item.path+(item.line ? ' 第 '+item.line+' 行' : '') : '';
+    const text=['请核对这条 GitHub '+(item.kind==='check'?'检查结果':'审查意见')+'（外部反馈）',at,item.text,item.url].filter(Boolean).join(' · ').slice(0,500);
+    return tweak(request,module,text,key,project);
+  });
+  async function tweak(request, module, text, feedbackKey, project = projectInfo()) {
     if (typeof request !== 'string' || !Number.isInteger(module) || typeof text !== 'string' || !text.trim()) throw new Error('refused');
-    const project = projectInfo();
     if (!project) throw new Error('请先选择一个项目文件夹');
-    const state = await backendCall('work.state', { request });
+    const state = await callIn(project.folder, 'work.state', { request });
+    if (feedbackKey && state?.pr_feedback?.includes(feedbackKey)) throw new Error('这条意见已经交回修改');
     if (!state || !state.applied) throw new Error('做好的东西放进项目文件夹以后，才能这样一句话改');
     const m = state.modules[module];
     if (!m || !m.done) throw new Error('找不到这个模块');
@@ -2704,13 +2714,15 @@ function registerActions() {
       if (answer.response !== 0) return { started: false };
       permit = permits.grant('request', project.folder, request);
     }
-    await backendCall('work.tweak', { request, module, text });
-    await rememberFeedback(project.folder, request, text);
-    habitStore.note(text, 'revise', request);
-    memory.noteRequest(text);
+    await callIn(project.folder, 'work.tweak', { request, module, text, ...(feedbackKey ? {feedback_key:feedbackKey} : {}) });
+    if (!feedbackKey) {
+      await rememberFeedback(project.folder, request, text);
+      habitStore.note(text, 'revise', request);
+      memory.noteRequest(text);
+    }
     await begin(project.folder, request, permit);
     return { started: true, who: name };
-  });
+  }
 
   // ---- 项目记忆 (memory.js) -------------------------------------------------------------------------------------------------
   handle('memory:forget', async text => {
@@ -3263,8 +3275,7 @@ function holdClose(event) {
       .map(a => ({ folder: a.folder, request: a.request })));
     worker.stopAll('closed').catch(() => {});
     send('work:closing', {});
-    const finishClose = () => { closeNow = true; app.quit(); };
-    worker.wait().then(finishClose, finishClose);   // a retained ownership receipt also permits closing this window
+    worker.wait().then(() => { closeNow = true; app.quit(); });
   } else {
     dialog.showMessageBox(window, {
       type: 'warning', buttons: ['等它做完这一步', '现在就关'], defaultId: 0, cancelId: 0, noLink: true, message: '现在就关闭吗？',
@@ -3307,6 +3318,8 @@ function stayAwake() {
 
 // ---- 项目放在 GitHub 上 (github.js, docs/desktop-github.md) -----------------------------------------------------------------------
 const delivering = new Set();    // requests whose change is being put on GitHub right now
+const { PrFeedback, owner: feedbackOwner } = require('./github-feedback');
+const prFeedback = new PrFeedback(args => github.api(args, {rateHeaders:true}));
 const prChecked = new Map();     // request -> when its pull request was last read from GitHub
 const firstLine = text => String(text || '').split(/\r?\n/).map(l => l.trim()).find(Boolean) || '';
 const prState = request => {
@@ -3421,7 +3434,9 @@ function harden() {
   session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
   app.on('web-contents-created', (_event, contents) => {
     contents.setWindowOpenHandler(() => ({ action: 'deny' }));
-    contents.on('will-navigate', event => event.preventDefault());
+    contents.on('will-navigate', (event, url) => {
+      if (!preview.allowsNavigation(contents, event.url || url)) event.preventDefault();
+    });
     contents.on('will-attach-webview', event => event.preventDefault());
   });
 }
@@ -3441,16 +3456,11 @@ function createWindow() {
 
 // macOS: an app opened from the Finder lacks the terminal's PATH, so the AI programs the user installed look missing (shell-env.js).
 // Read once from the login shell before anything looks for a program. Tests and development keep the PATH they were started with.
+const loginEnv = app.isPackaged || process.env.SUPER_AGENT_LOGIN_ENV === '1'
+  ? adoptLoginEnv().catch(() => null) : Promise.resolve(null);
+
 app.whenReady().then(async () => {
-  try {
-    if (!await waitForOwnership()) { app.quit(); return; }
-  } catch (error) {
-    dialog.showErrorBox('工作文件已保留', error instanceof privateState.OwnershipError ? error.message : '无法确认私有目录的所有权，请检查文件夹是否可用。');
-    app.quit();
-    return;
-  }
-  bundled = useBundledRuntimes();
-  if (app.isPackaged || process.env.SUPER_AGENT_LOGIN_ENV === '1') await adoptLoginEnv().catch(() => null);
+  await loginEnv;
   harden();
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     ...(process.platform === 'darwin' ? [{ role: 'appMenu' }] : []),
@@ -3459,8 +3469,8 @@ app.whenReady().then(async () => {
   settings = new Settings(path.join(app.getPath('userData'), 'settings.json'));
   secrets = new Secrets(path.join(app.getPath('userData'), 'keys.json'), safeStorage);
   const python = findPython();
-  privateState.configure(ownership, python, writerHelper);
-  backend = python ? new Backend({ python, repository: backendRoot, dataDir: ownership.data, desktopSession: ownership.id }) : null;
+  backend = python ? new Backend({ python, repository: bundled ? bundled.backend : repositoryRoot(),
+    dataDir: path.join(app.getPath('userData'), 'data') }) : null;
   const pty = require('node-pty');
   terminals = new Terminals(pty, {
     onData: (id, data) => { const f = followed.get(id); if (f) f.feed(data); else send('terminal:data', { id, data }); },
@@ -3510,7 +3520,6 @@ app.whenReady().then(async () => {
     onChange: (request, view) => send('launch:changed', { request, view }),
   });
   previewLaunches = new launch.Launches({
-    spawnImpl: privateState.spawn,
     openUrl: url => shell.openExternal(url), openFile: file => shell.openPath(file),
     onChange: (key, view) => send('preview:changed', { key, view }),
   });
@@ -3539,14 +3548,14 @@ app.whenReady().then(async () => {
       if (params && params.folder) return requireBackend().request(method, params);
       return call(method, params);
     },
-    run: runAI, floorManager: () => building?.manager, workRoot: ownership.work, owner: ownership, secretOf, reuse: reusePackages,
+    run: runAI, floorManager: () => building?.manager, workRoot: path.join(app.getPath('userData'), 'work'), secretOf, reuse: reusePackages,
     held: throttledProviders,
     helpers: rescueHelpers, helperOrders: list=>costs.helperOrders(list,scorecard?.cells,settings.dispatchMode),
-    preflight: ({ request, module, cwd, files, commit, folder }) => preflight.run({
-      cwd, files, python, gatesFrom: folder,
-      webCheck: (folder, touched) => artifacts.capture(request, module, folder, touched, { commit }),
+    preflight: ({ request, module, cwd, files, commit, folder, trials }) => preflight.run({
+      cwd, files, python, gatesFrom: folder, trials,
+      webCheck: (folder, touched) => artifacts.capture(request, module, folder, touched, { commit, trials }),
     }),
-    stageRefs: (request, cwd) => attachments.stageInto(request, cwd),
+    stageRefs: (request, cwd, prompt, module) => attachments.stageInto(request, cwd) + require('./preview-points').stage(artifacts, request, module, cwd, prompt),
     // Local files the project lists in .worktreeinclude are copied into the AI's work copy. Keys and passwords never are.
     syncIncludes: (ws, folder, targetDir) => ws.syncLocalIncludes(folder, targetDir),
     placeReviewPreview: (request, module, snapshotDir) => artifacts.placeForReview(request, module, snapshotDir),
@@ -3674,11 +3683,11 @@ app.whenReady().then(async () => {
 });
 
 app.on('window-all-closed', () => app.quit());
-app.on('will-quit', () => ownership?.retire());
 app.on('before-quit', event => {
   budget?.cancelWaiting();
   if (holdClose(event)) return;
   cleaner?.stop();
+  building?.recurring?.stop();
   for (const key of [...progressPending.keys()]) clearProgress(key);
   for (const controller of planning.values()) controller.abort();
   for (const controller of arenaControllers.values()) controller.abort();

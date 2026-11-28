@@ -174,7 +174,7 @@
     return panel;
   }
   function mount(host, { onSelect = () => {}, onAdd = async () => {}, onRemove = async () => {},
-    onInventory = async () => {}, onTopic = async () => {}, onExperts = () => {}, onOffice = null, onUseRelay = async () => {}, onDismissRelay = async () => {}, onResolveReopen = async () => {} }) {
+    onRoutine = async () => {}, onInventory = async () => {}, onTopic = async () => {}, onExperts = () => {}, onOffice = null, onUseRelay = async () => {}, onDismissRelay = async () => {}, onResolveReopen = async () => {} }) {
     let data = { floors: [], templates: {}, selected: null };
     let adding = false, pick = 'research', error = '';
     let intake=null;
@@ -212,6 +212,32 @@
       const goal = el('input', 'fl-goal');
       goal.placeholder = '这一层要做成什么？一句话，比如「找出 1 米/秒下刹车最稳的奖励设置」';
       goal.maxLength = 300;
+      let readSchedule;
+      const options = el('div', 'fl-field');
+      if (pick === 'ops') {
+        goal.required = true;
+        goal.placeholder = '例如：每周五更新实验对比表，有退步再告诉我';
+        const freq = el('select'), time = el('input'), source = el('select'), ai = el('input');
+        freq.setAttribute('aria-label','检查日期'); time.setAttribute('aria-label','检查时间'); time.type='time';
+        source.setAttribute('aria-label','什么变化了才做'); ai.type='checkbox';
+        freq.add(new Option('每天','daily')); freq.add(new Option('工作日','weekdays'));
+        Array.from('日一二三四五六').forEach((name,i)=>freq.add(new Option('每周'+name,i)));
+        source.add(new Option('有新实验结果','rounds')); source.add(new Option('有新提交或需求进展','project'));
+        let custom=false;
+        const infer=()=>{
+          if (custom) return;
+          const s=window.RoutineSchedule.schedule(goal.value);
+          freq.value=s.period==='weekly'?String(s.day):s.period; time.value=s.time; source.value=s.source; ai.checked=s.ai;
+        };
+        const summary=el('p','note'), details=el('details'), toggle=el('summary','','调整时间和条件');
+        readSchedule=()=>({period:/^\d$/.test(freq.value)?'weekly':freq.value,day:/^\d$/.test(freq.value)?Number(freq.value):5,
+          time:time.value,source:source.value,ai:ai.checked});
+        const update=()=>{summary.textContent=window.RoutineSchedule.words(readSchedule());};
+        goal.oninput=()=>{try {infer();update();} catch {summary.textContent='请在下面确认时间';}};
+        for (const control of [freq,time,source,ai]) control.onchange=()=>{custom=true;update();};
+        const label=el('label','','请 AI 写一段简报');label.prepend(ai);
+        details.append(toggle,freq,time,source,label);options.append(summary,details);infer();update();
+      }
       const position = el('select', 'fl-pos'); position.setAttribute('aria-label', '新楼层的位置');
       position.append(new Option('加在楼顶', ''));
       for (const f of data.floors.filter(f => f.state === 'shell' && !f.virtual)) position.append(new Option('插在「' + f.name + '」下面', f.id));
@@ -222,11 +248,11 @@
       cancel.addEventListener('click', () => { adding = false; error = ''; render(); });
       const bar = el('div', 'fl-add-bar');
       bar.append(go, cancel);
-      form.append(chips, goal, ...(position.options.length > 1 ? [position] : []), el('p', 'note', '上面的层先是毛坯：只有名字和一句话目标，轮到它时再细化。'), bar);
+      form.append(chips, goal, ...(pick === 'ops' ? [options] : []), ...(position.options.length > 1 ? [position] : []), el('p', 'note', '上面的层先是毛坯：只有名字和一句话目标，轮到它时再细化。'), bar);
       if (error) form.append(el('div', 'error', error));
       form.addEventListener('submit', async e => {
         e.preventDefault();
-        try { await onAdd([{ template: pick, goal: goal.value }], position.value || null); adding = false; error = ''; } catch (err) { error = String(err && err.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''); }
+        try { await onAdd([{ template: pick, goal: goal.value, ...(readSchedule ? {schedule:readSchedule()} : {}) }], position.value || null); adding = false; error = ''; } catch (err) { error = String(err && err.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''); }
         render();
       });
       requestAnimationFrame(() => goal.focus({ preventScroll: true }));
@@ -325,6 +351,24 @@
           row.append(x);
         }
         building.append(row);
+        if (f.routine) {
+          const r=f.routine, box=el('div','fl-banner'), body=el('div','fl-banner-text');
+          const words={scheduled:'已排好时间',skipped:'检查过，没有新变化',checking:'正在查有没有变化',working:'正在整理简报',
+            paused:'已暂停',done:'报告已更新',waiting:'等待重试'};
+          body.append(el('div','',window.RoutineSchedule.words(r.schedule)),el('p','note',
+            (words[r.status] || '')+(r.checked ? ' · '+new Date(r.checked).toLocaleString() : '')+(r.error ? ' · '+r.error : '')));
+          const action=(label,kind)=>{
+            const button=el('button','link',label);button.type='button';
+            button.onclick=async()=>{button.disabled=true;try{await onRoutine(f.id,kind);}catch(e){error=e.message;render();}finally{button.disabled=false;}};
+            return button;
+          };
+          if(r.reports?.length){
+            const last=r.reports.at(-1), details=el('details');details.append(el('summary','','查看最近报告'),el('pre','tech-text',last.body+(last.note?'\n\n'+last.note:'')));
+            if(r.vault)details.append(action('存进我的笔记','note'));body.append(details);
+          }
+          if(r.enabled)body.append(action('现在检查','run'));
+          body.append(action(r.enabled?'暂停':'恢复',r.enabled?'pause':'resume'));box.append(body);building.append(box);
+        }
       }
       const lobby = el('div', 'fl-lobby');
       lobby.append(el('span', '', '大堂 · 请来的专家和门卫全楼共用　'));

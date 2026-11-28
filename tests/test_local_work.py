@@ -375,6 +375,19 @@ class LedgerTests(unittest.TestCase):
         with self.assertRaisesRegex(WorkError, '已经放进'):
             self.ledger.applied('r1', ['app.js'])
 
+    def test_pointing_at_a_finished_preview_reopens_only_the_exact_reviewed_module(self):
+        self.deliver()
+        state = self.ledger.state('r1')
+        module = state['modules'][1]
+        step = module['steps'][-1]['step_no']
+        with self.assertRaisesRegex(WorkError, '版本'):
+            self.ledger.point_revision('r1', 1, step - 1, module['commit'], '把按钮变大')
+        updated = self.ledger.point_revision('r1', 1, step, module['commit'], '把按钮变大')
+        self.assertEqual([m['state'] for m in updated['modules']], ['done', 'waiting'])
+        self.assertFalse(updated['grant']['active'])
+        with self.assertRaisesRegex(WorkError, '版本'):
+            self.ledger.point_revision('r1', 1, step, module['commit'], '再次发送')
+
     def deliver(self):
         self.start()
         self.finish_module(0)
@@ -383,6 +396,18 @@ class LedgerTests(unittest.TestCase):
         self.merge(1, T0 + 4)
         self.assertEqual(self.begin(T0 + 5), {'action': 'finished'})
         self.ledger.applied('r1', ['index.html', 'modules/monthly-total/sum.js'], now=T0 + 6)
+
+    def test_pr_review_receipt_is_atomic_and_survives_reopening_the_ledger(self):
+        self.deliver()
+        key = 'a' * 64
+        with self.assertRaises(WorkError):
+            self.ledger.tweak('r1', 99, '外部反馈', feedback_key=key)
+        state = self.ledger.tweak('r1', 1, '核对总数', feedback_key=key)
+        self.assertEqual(state['pr_feedback'], [key])
+        self.assertEqual([m['state'] for m in state['modules']], ['done', 'waiting'])
+        with self.assertRaisesRegex(WorkError, '已经交回'):
+            self.ledger.tweak('r1', 1, '核对总数', feedback_key=key)
+        self.assertEqual(len(self.ledger.state('r1')['tweaks']), 1)
 
     def test_one_sentence_after_delivery_goes_to_that_modules_ai_and_is_delivered_again(self):
         with self.assertRaisesRegex(WorkError, '放进项目文件夹以后'):

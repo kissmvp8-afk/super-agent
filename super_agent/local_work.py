@@ -79,6 +79,8 @@ SCHEMA = '''
   CREATE TABLE IF NOT EXISTS work_plans (
     request_id TEXT PRIMARY KEY, outline_version INTEGER NOT NULL, outline_digest TEXT NOT NULL, outline TEXT NOT NULL,
     created_at REAL NOT NULL, finished_at REAL, applied_at REAL, applied_files TEXT);
+  CREATE TABLE IF NOT EXISTS work_pr_feedback (
+    request_id TEXT NOT NULL, feedback_key TEXT NOT NULL, PRIMARY KEY (request_id, feedback_key));
   CREATE TABLE IF NOT EXISTS work_grants (
     request_id TEXT NOT NULL, grant_no INTEGER NOT NULL, outline_digest TEXT NOT NULL, granted_at REAL NOT NULL,
     expires_at REAL NOT NULL, ended_at REAL, end_reason TEXT CHECK(end_reason IN ('stopped', 'expired', 'closed', 'finished')),
@@ -154,6 +156,10 @@ def _module_section(outline, idx):
              *(['这个模块的文件夹：modules/%s/' % module['folder']] if module['folder'] else []),
              '怎么算做好了（验收标准，按编号）：']
     lines += ['%d. %s（检查方式：%s）' % (n, c['text'], CHECK_WORDS[c['check']]) for n, c in enumerate(module['criteria'], 1)]
+    for n, criterion in enumerate(module['criteria'], 1):
+        if criterion.get('trial'):
+            lines.append('验收 %d 的实际试玩步骤（控件使用可见文字或无障碍名称）：%s' %
+                         (n, json.dumps(criterion['trial'], ensure_ascii=False)))
     if module['tech']:
         lines += ['这个模块的技术要求（接口、数据格式等，必须遵守）：', module['tech']]
     if module['parts']:
@@ -998,6 +1004,9 @@ class WorkLedger:
         return {'action': kind, 'step': number, 'module': module['idx'], 'name': module['name'], 'level': module['level'],
                 'round': module['round'], 'provider': job['provider'], 'model': model, 'commit': module['last_commit'],
                 **({'professional': True} if outline.get('professional') else {}),
+                **({'trials': [{'criterion': i, 'text': c['text'], 'steps': c['trial']}
+                              for i, c in enumerate(outline['modules'][module['idx']]['criteria'], 1) if 'trial' in c]}
+                   if kind == 'write' else {}),
                 'role': chosen and chosen['name'],
                 'reuse': [r['id'] for r in outline['modules'][module['idx']]['reuse']] if chosen is None else [],
                 'prompt': prompt, 'expires_at': grant['expires_at'], 'folder': outline['modules'][module['idx']]['folder'], 'live': live,
@@ -1583,6 +1592,20 @@ class WorkLedger:
         self.db.execute('UPDATE work_modules SET %s, updated_at=? WHERE request_id=? AND idx=?' % ', '.join(n + '=?' for n in names),
                         [fields[n] for n in names] + [now, request_id, idx])
 
+    def point_revision(self, request_id, idx, review_step, commit, text, *, now=None):
+        if not isinstance(text, str) or not text.strip() or len(text) > MAX_TWEAK:
+            raise WorkError('请用一句话说说要改哪里')
+        now = time.time() if now is None else now
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            plan, _ = self._plan(request_id)
+            row = self.db.execute('SELECT state,last_commit FROM work_modules WHERE request_id=? AND idx=?', (request_id, idx)).fetchone()
+            last = self.db.execute('SELECT MAX(step_no) FROM work_steps WHERE request_id=? AND idx=?', (request_id, idx)).fetchone()[0]
+            if not plan['finished_at'] or not row or row['state'] != 'done' or not commit or row['last_commit'] != commit or last != review_step:
+                raise WorkError('试玩版本已经更新，请查看本轮结果')
+            self._queue_tweak(request_id, idx, text.strip(), plan, now)
+        return self.state(request_id, now=now)
+
     def _parts_and_files(self, request_id, idx):
         """What the module consists of (parts reported by its last main write) and all files touched across its successful writes."""
         rows = self.db.execute("SELECT parts, files, role_id FROM work_steps WHERE request_id=? AND idx=? AND kind='write' AND outcome='ok' "
@@ -1805,7 +1828,7 @@ class WorkLedger:
                             (now, json.dumps(together[:20000], ensure_ascii=False), json.dumps(tweaks, ensure_ascii=False), request_id))
         return self.state(request_id, now=now)
 
-    def tweak(self, request_id, idx, text, *, now=None):
+    def tweak(self, request_id, idx, text, *, feedback_key=None, now=None):
         """说一句话就能改: the work is in the project folder and the user says what to change ("按钮再大一点"); the app found which module
         it is about (the user may pick another). That module goes back to the AI that wrote it last, with the sentence; the rest stays
         done. The request is finished again when the module is, and is put into the project folder again (a new start approval)."""
@@ -1814,9 +1837,15 @@ class WorkLedger:
                 or any(ord(c) < 32 and c not in '\n\t' for c in text):
             raise WorkError('请用一句话说说要改哪里（最多 %d 字）' % MAX_TWEAK)
         text = text.strip()
+        if feedback_key is not None and (not isinstance(feedback_key, str) or not re.fullmatch(r'[0-9a-f]{64}', feedback_key)):
+            raise WorkError('GitHub 反馈编号无效')
         with self.db:
             self.db.execute('BEGIN IMMEDIATE')
             plan, _ = self._plan(request_id)
+            if feedback_key:
+                inserted = self.db.execute('INSERT OR IGNORE INTO work_pr_feedback VALUES (?,?)', (request_id, feedback_key))
+                if not inserted.rowcount:
+                    raise WorkError('这条意见已经交回修改')
             if plan['applied_at'] is None:
                 raise WorkError('做好的东西放进项目文件夹以后，才能这样一句话改')
             module = self.db.execute('SELECT * FROM work_modules WHERE request_id=? AND idx=?', (request_id, idx)).fetchone()
@@ -1824,12 +1853,15 @@ class WorkLedger:
                 raise WorkError('找不到这个模块')
             if self._running(request_id):
                 raise WorkError('这条需求正在做')
-            tweaks = json.loads(plan['tweaks'])[-(MAX_TWEAKS - 1):] + [{'text': text, 'module': idx, 'at': now, 'applied': None, 'files': []}]
-            self.db.execute('UPDATE work_plans SET finished_at=NULL, applied_at=NULL, tweaks=? WHERE request_id=?',
-                            (json.dumps(tweaks, ensure_ascii=False), request_id))
-            self._module(request_id, idx, now, state='waiting', round=1, failures=0, phase=0, problems=[tweak_problem(text)],
-                         merged_commit=None, tweak=text, rescues=0, question=None)
+            self._queue_tweak(request_id, idx, text, plan, now)
         return self.state(request_id, now=now)
+
+    def _queue_tweak(self, request_id, idx, text, plan, now):
+        tweaks = json.loads(plan['tweaks'])[-(MAX_TWEAKS - 1):] + [{'text': text, 'module': idx, 'at': now, 'applied': None, 'files': []}]
+        self.db.execute('UPDATE work_plans SET finished_at=NULL, applied_at=NULL, tweaks=? WHERE request_id=?',
+                        (json.dumps(tweaks, ensure_ascii=False), request_id))
+        self._module(request_id, idx, now, state='waiting', round=1, failures=0, phase=0, problems=[tweak_problem(text)],
+                     merged_commit=None, tweak=text, rescues=0, question=None)
 
     def _stage(self, outline, row):
         """Who has the module now, when an extra job has it (else None)."""
@@ -1957,6 +1989,7 @@ class WorkLedger:
             })
         return {
             'outline_version': plan['outline_version'], 'goal': outline['goal'], 'modules': modules,
+            'pr_feedback': [r[0] for r in self.db.execute('SELECT feedback_key FROM work_pr_feedback WHERE request_id=?', (request_id,))],
             'defer_person': bool(plan['defer_person']),
             'grant': {'active': grant is not None, 'expires_at': grant['expires_at'] if grant else None, 'scope': grant['scope'] if grant else None,
                       'ended': None if last is None or grant is not None else (last['end_reason'] or 'expired')},

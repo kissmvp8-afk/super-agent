@@ -178,7 +178,7 @@ test('Worker escalates identical repeated gate failures after 2 rounds (#21)', a
   let round = 1;
   let inFlight = false;
 
-  const worker = new Worker({ owner: { assertWork() {} },
+  const worker = new Worker({
     workRoot,
     secretOf: () => null,
     preflight: async () => ({ ok: false, problems: ['自动测试失败：expected 2 got 1'], evidence: [], summary: '' }),
