@@ -1,0 +1,144 @@
+{
+  "schema_version": 1,
+  "note": "Before tests run, the verifier must mechanically replace every TO_BE_FILLED_BY_VERIFIER digest_hex with SHA-256 over the frozen prefix and canonical bytes, independently cross-checking the fixed encoders. Placeholders must not be skipped or accepted by tests. The action baseline is synthetic fixture data, not a conversion of a Git commit ID.",
+  "grammar": {
+    "null": "n",
+    "false": "f",
+    "true": "t",
+    "integer": "i<decimal>;",
+    "string": "s<utf8-byte-count>:<utf8>",
+    "array": "a<count>:<elements>",
+    "object": "o<count>:<sorted-key-value-pairs>",
+    "key_order": "ASCII byte order",
+    "unicode_normalization": "none",
+    "safe_integer_min": -9007199254740991,
+    "safe_integer_max": 9007199254740991
+  },
+  "positive": [
+    {
+      "name": "null",
+      "json": "null",
+      "domain": "action",
+      "canonical_utf8": "n",
+      "canonical_hex": "6e",
+      "digest": {
+        "algorithm": "sha256",
+        "domain": "action",
+        "prefix_utf8": "super-agent/execution-boundary/v1\u0000action\u0000",
+        "canonical_utf8": "n"
+      },
+      "digest_hex": "6caec773f48b3a85455febf2eb8c1596b227df9aca6fb64e90ec6dfc281a4ca4"
+    },
+    {
+      "name": "booleans-and-integers",
+      "json": "[false,true,0,-1,9007199254740991,-9007199254740991]",
+      "domain": "action",
+      "canonical_utf8": "a6:fti0;i-1;i9007199254740991;i-9007199254740991;",
+      "canonical_hex": "61363a667469303b692d313b69393030373139393235343734303939313b692d393030373139393235343734303939313b",
+      "digest": {
+        "algorithm": "sha256",
+        "domain": "action",
+        "prefix_utf8": "super-agent/execution-boundary/v1\u0000action\u0000",
+        "canonical_utf8": "a6:fti0;i-1;i9007199254740991;i-9007199254740991;"
+      },
+      "digest_hex": "a35c302d3e8bb6d1aadb2f540247e876b67bffd7932cf1b308182cc7065401ce"
+    },
+    {
+      "name": "empty-collections",
+      "json": "{\"z\":[],\"a\":{}}",
+      "domain": "message",
+      "canonical_utf8": "o2:s1:ao0:s1:za0:",
+      "canonical_hex": "6f323a73313a616f303a73313a7a61303a",
+      "digest": {
+        "algorithm": "sha256",
+        "domain": "message",
+        "prefix_utf8": "super-agent/execution-boundary/v1\u0000message\u0000",
+        "canonical_utf8": "o2:s1:ao0:s1:za0:"
+      },
+      "digest_hex": "c59285a6ee2251a7cb35e2c5532d9b5600cc8096290889428436881da19c2123"
+    },
+    {
+      "name": "utf8-byte-length-and-no-normalization",
+      "json": "{\"b\":\"é\",\"a\":\"e\\u0301\",\"emoji\":\"😀\"}",
+      "domain": "action",
+      "canonical_utf8": "o3:s1:as3:e\u0301s1:bs2:és5:emojis4:😀",
+      "canonical_hex": "6f333a73313a6173333a65cc8173313a6273323ac3a973353a656d6f6a6973343af09f9880",
+      "digest": {
+        "algorithm": "sha256",
+        "domain": "action",
+        "prefix_utf8": "super-agent/execution-boundary/v1\u0000action\u0000",
+        "canonical_utf8": "o3:s1:as3:e\u0301s1:bs2:és5:emojis4:😀"
+      },
+      "digest_hex": "0a9ba8c7d626ff9f4645ca964f068c876c3c91d2a40e335be570b5d4ae6db079"
+    },
+    {
+      "name": "ordered-array",
+      "json": "{\"items\":[\"second\",\"first\"],\"empty\":\"\"}",
+      "domain": "profile",
+      "canonical_utf8": "o2:s5:emptys0:s5:itemsa2:s6:seconds5:first",
+      "canonical_hex": "6f323a73353a656d70747973303a73353a6974656d7361323a73363a7365636f6e6473353a6669727374",
+      "digest": {
+        "algorithm": "sha256",
+        "domain": "profile",
+        "prefix_utf8": "super-agent/execution-boundary/v1\u0000profile\u0000",
+        "canonical_utf8": "o2:s5:emptys0:s5:itemsa2:s6:seconds5:first"
+      },
+      "digest_hex": "6382c27dcc801c9e88f766457fd60b904cb976ca119b1d29429c9a2852a0e03c"
+    }
+  ],
+  "negative_json": [
+    { "name": "duplicate-key", "json": "{\"a\":1,\"a\":2}" },
+    { "name": "escaped-duplicate-key", "json": "{\"a\":1,\"\\u0061\":2}" },
+    { "name": "nested-duplicate-key", "json": "{\"a\":{\"x\":1,\"x\":2}}" },
+    { "name": "unknown-prototype-key", "json": "{\"__proto__\":null}" },
+    { "name": "non-ascii-key", "json": "{\"é\":1}" },
+    { "name": "float", "json": "1.5" },
+    { "name": "integral-float", "json": "1.0" },
+    { "name": "exponent", "json": "1e0" },
+    { "name": "negative-zero", "json": "-0" },
+    { "name": "unsafe-integer", "json": "9007199254740992" },
+    { "name": "nan", "json": "NaN" },
+    { "name": "infinity", "json": "Infinity" },
+    { "name": "high-surrogate", "json": "\"\\ud800\"" },
+    { "name": "low-surrogate", "json": "\"\\udc00\"" },
+    { "name": "trailing-data", "json": "null true" },
+    { "name": "trailing-comma", "json": "[1,]" },
+    { "name": "leading-zero", "json": "01" }
+  ],
+  "action": {
+    "schema_version": 1,
+    "action_id": "action-1",
+    "request_id": "request-1",
+    "requester_ref": "requester-1",
+    "approval_ref": "approval-1",
+    "outline_version": 1,
+    "outline_digest": "0000000000000000000000000000000000000000000000000000000000000000",
+    "workspace_id": "workspace-1",
+    "workspace_baseline_digest": "0000000000000000000000000000000000000000000000000000000000000000",
+    "task_id": "task-1",
+    "attempt_id": "attempt-1",
+    "step_id": "step-1",
+    "kind": "review",
+    "provider": "codex",
+    "model": "test/model:v1",
+    "profile_id": "codex.read-only.unverified.v1",
+    "profile_digest": "0000000000000000000000000000000000000000000000000000000000000000",
+    "argv_template_id": "codex.read-only.v1",
+    "input_artifact_digest": "0000000000000000000000000000000000000000000000000000000000000000",
+    "requested_capabilities": [
+      "filesystem.read",
+      "network.denied"
+    ],
+    "expected_output_class": "report",
+    "credential_ref": null
+  },
+  "negative_action_patches": [
+    { "name": "unknown-field", "patch": { "approved": true } },
+    { "name": "unsupported-schema", "patch": { "schema_version": 2 } },
+    { "name": "duplicate-capability", "patch": { "requested_capabilities": ["filesystem.read", "filesystem.read"] } },
+    { "name": "unsorted-capabilities", "patch": { "requested_capabilities": ["network.denied", "filesystem.read"] } },
+    { "name": "credential-plaintext", "patch": { "credential_ref": "synthetic-secret-not-a-reference" } },
+    { "name": "missing-outline", "patch": { "outline_digest": null } },
+    { "name": "invalid-profile-digest", "patch": { "profile_digest": "not-a-digest" } }
+  ]
+}
