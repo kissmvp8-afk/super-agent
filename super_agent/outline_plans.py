@@ -199,6 +199,21 @@ def _module_roles(value):
 MODULE_KEYS = {'score_kind', 'difficulty', 'name', 'what', 'criteria', 'level', 'reuse', 'dispatch', 'tech', 'parts', 'folder', 'roles', 'after'}
 
 
+def _browser_trial(value):
+    if type(value) is not list or not 2 <= len(value) <= 8:
+        raise OutlineError('网页试玩要有 2 到 8 步，并以检查结果结束')
+    fields = {'click': {'target'}, 'fill': {'target', 'value'}, 'reload': set(), 'see': {'text'}}
+    clean = []
+    for action in value:
+        op = action.get('op') if type(action) is dict else None
+        if type(op) is not str or op not in fields or set(action) != fields[op] | {'op'}:
+            raise OutlineError('网页试玩只支持点击、填写、刷新和查看结果')
+        clean.append({'op': op, **{k: _text(action[k], 100, '试玩操作') for k in sorted(fields[op])}})
+    if clean[-1]['op'] != 'see' or not any(s['op'] in ('click', 'fill') for s in clean):
+        raise OutlineError('网页试玩需要实际操作，并在最后检查可见的结果')
+    return clean
+
+
 def module_after(module):
     """The folders of the modules this one waits for (its prerequisites); empty when it can start at once."""
     return module.get('after', [])
@@ -276,9 +291,11 @@ def validate(outline):
             raise OutlineError('模块“%s”要有 1 到 %d 条验收标准' % (name, MAX_CRITERIA))
         clean_criteria = []
         for criterion in criteria:
-            if type(criterion) is not dict or set(criterion) != {'text', 'check'} or criterion['check'] not in CHECKS:
+            if type(criterion) is not dict or not {'text', 'check'} <= set(criterion) <= {'text', 'check', 'trial'} or criterion['check'] not in CHECKS:
                 raise OutlineError('模块“%s”的验收标准要写明内容和检查方式' % name)
             clean_criteria.append({'text': _text(criterion['text'], LIMITS['criterion'], '验收标准'), 'check': criterion['check']})
+            if 'trial' in criterion:
+                clean_criteria[-1]['trial'] = _browser_trial(criterion['trial'])
         folder = module.get('folder')
         if folder is not None:
             if type(folder) is not str or not FOLDER.match(folder):

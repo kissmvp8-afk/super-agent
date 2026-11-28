@@ -149,6 +149,9 @@ function outlineView(state) {
     modules: (o.modules || []).map((m, i) => ({
       index: i, name: String(m.name || ''), what: String(m.what || ''),
       criteria: (m.criteria || []).map(c => String(c.text || '')),
+      ...(m.criteria?.some(c => c.trial?.length) ? { trials: m.criteria.filter(c => c.trial?.length).map(c => ({
+        criterion: String(c.text || ''), steps: c.trial.map(require('./renderer/trial-steps').describe),
+      })) } : {}),
       who: { write: who(m.dispatch && m.dispatch.write), review: who(m.dispatch && m.dispatch.review) },
       parts: parts(m.parts), reuse: (m.reuse || []).slice(0, 10).map(r => String(r.name || '')).filter(Boolean),
     })),

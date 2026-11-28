@@ -330,7 +330,7 @@ class Worker {
         const files = (await ws.changesBetween(before, commit)).files.map(f => f.path);   // the ledger checks they stay in the module's folder
         let gateExtra = {};
         if (typeof this.preflight === 'function') {
-          const gate = await this.preflight({ request, module: step.module, cwd: options.cwd, files, commit, folder }).catch(() => null);
+          const gate = await this.preflight({ request, module: step.module, trials: step.trials, cwd: options.cwd, files, commit, folder }).catch(() => null);
           const fpKey = request + ':' + step.module;
           if (gate) {
             if (!gate.ok && Array.isArray(gate.problems) && gate.problems.length) {

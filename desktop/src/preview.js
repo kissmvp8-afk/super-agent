@@ -13,6 +13,7 @@ const http = require('node:http');
 const path = require('node:path');
 
 const launch = require('./launch');
+const { inWindow } = require('./browser-trials');
 const { safeRelative, key: workKey } = require('./workspace');
 
 const MIME = Object.freeze({
@@ -27,6 +28,10 @@ const MIME = Object.freeze({
 const DESKTOP_SIZE = Object.freeze({ width: 1280, height: 800 });
 const MOBILE_SIZE = Object.freeze({ width: 390, height: 844 });
 const LOAD_TIMEOUT_MS = 12000;
+const previewOrigins = new WeakMap();
+function allowsNavigation(contents, url) {
+  try { return new URL(url).origin === previewOrigins.get(contents); } catch { return false; }
+}
 const SETTLE_MS = 600;
 
 // Find a static HTML entry page if the folder has one (even when package.json is present, an index.html without a build step can still be checked).
@@ -89,7 +94,7 @@ function startStaticServer(folder) {
 }
 
 // Capture screenshots and runtime health using Electron's offscreen BrowserWindow (isolated partition, external hosts blocked).
-async function captureWithElectron(folder, entry, { BrowserWindow, session }) {
+async function captureWithElectron(folder, entry, { BrowserWindow, session }, exercise = null) {
   const srv = await startStaticServer(folder);
   const partition = 'sa-preview-' + crypto.randomBytes(6).toString('hex');
   const ses = session.fromPartition(partition, { cache: false });
@@ -107,6 +112,12 @@ async function captureWithElectron(folder, entry, { BrowserWindow, session }) {
     show: false, width: DESKTOP_SIZE.width, height: DESKTOP_SIZE.height, backgroundColor: '#ffffff',
     webPreferences: { partition, sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, backgroundThrottling: false },
   });
+  previewOrigins.set(win.webContents, srv.url);
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  ses.on('will-download', event => event.preventDefault());
+  win.webContents.on('will-navigate', (event, url) => {
+    if (!allowsNavigation(win.webContents, event.url || url)) event.preventDefault();
+  });
   const errors = [];
   win.webContents.on('console-message', (_e, level, message) => {
     if (level >= 3 && message && errors.length < 10) errors.push(String(message).slice(0, 260));
@@ -118,6 +129,11 @@ async function captureWithElectron(folder, entry, { BrowserWindow, session }) {
       win.loadURL(target),
       new Promise((_, reject) => setTimeout(() => reject(new Error('页面加载超时')), LOAD_TIMEOUT_MS)),
     ]);
+    if (exercise) {
+      await exercise(win, ses, target);
+      await ses.clearStorageData();
+      await win.loadURL(target);
+    }
     await new Promise(r => setTimeout(r, SETTLE_MS));
     const probe = await win.webContents.executeJavaScript(`(() => {
       const body = document.body;
@@ -161,14 +177,17 @@ class ArtifactStore {
   }
 
   // Capture web preview for a module (or candidate tag) and save PNGs + report on disk.
-  async capture(request, moduleIdx, folder, files = [], { tag = 'main', commit = '' } = {}) {
+  async capture(request, moduleIdx, folder, files = [], { tag = 'main', commit = '', trials = [] } = {}) {
     const entry = detectHtmlEntry(folder, files);
     if (!entry) return { captured: false };
     let res = null;
+    let results = [];
     if (typeof this.captureImpl === 'function') {
-      res = await this.captureImpl(folder, entry);
+      res = await this.captureImpl(folder, entry, trials);
     } else if (this.electron && this.electron.BrowserWindow && this.electron.session) {
-      res = await captureWithElectron(folder, entry, this.electron);
+      res = await captureWithElectron(folder, entry, this.electron, trials.length ? async (win, ses, target) => {
+        results = await inWindow(trials, win, ses, target);
+      } : null);
     } else {
       return { captured: false };
     }
@@ -192,6 +211,8 @@ class ArtifactStore {
       errors: Array.isArray(res.errors) ? res.errors.slice(0, 10) : [],
       desktopFile, mobileFile, commit: String(commit || '').slice(0, 12), at: stamp,
     };
+    if (res.trials?.length) record.trials = res.trials;
+    else if (results.length) record.trials = results;
     const all = this.readAll(request);
     all[keyName] = record;
     this.writeAll(request, all);
@@ -216,6 +237,7 @@ class ArtifactStore {
       if (!rec || !rec.captured) continue;
       out[k] = {
         entry: rec.entry, title: rec.title || '', blank: Boolean(rec.blank), errors: rec.errors || [],
+        ...(rec.trials?.length ? { trials: rec.trials } : {}),
         at: rec.at, commit: rec.commit || '',
         desktop: toData(rec.desktopFile), mobile: toData(rec.mobileFile),
       };
@@ -253,4 +275,4 @@ class ArtifactStore {
   }
 }
 
-module.exports = { ArtifactStore, detectHtmlEntry, startStaticServer, captureWithElectron };
+module.exports = { ArtifactStore, detectHtmlEntry, startStaticServer, captureWithElectron, allowsNavigation };
