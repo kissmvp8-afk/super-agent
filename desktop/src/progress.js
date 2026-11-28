@@ -30,17 +30,20 @@ function formatSpeed(bytesPerSecond) {
 }
 
 // The growing download file in these folders: the most recently changed file that looks like a download. null if there is none.
-function findDownload(dirs, now, fsImpl = fs) {
+// names: which file names count (npm's cache names its downloads with random letters, no extension); minBytes: smaller files are not
+// the download (npm also writes small package lists there); skip: files another watcher already follows.
+function findDownload(dirs, now, fsImpl = fs, { names: pattern = DOWNLOAD_NAME, minBytes = 0, skip = null } = {}) {
   let best = null;
   for (const dir of dirs) {
     let names = [];
     try { names = fsImpl.readdirSync(dir); } catch { continue; }
     for (const name of names) {
-      if (!DOWNLOAD_NAME.test(name)) continue;
+      if (!pattern.test(name)) continue;
       const file = path.join(dir, name);
+      if (skip && skip.has(file)) continue;
       let info;
       try { info = fsImpl.statSync(file); } catch { continue; }
-      if (!info.isFile() || now - info.mtimeMs > FRESH_MS) continue;
+      if (!info.isFile() || now - info.mtimeMs > FRESH_MS || info.size < minBytes) continue;
       if (!best || info.mtimeMs > best.mtimeMs) best = { file, size: info.size, mtimeMs: info.mtimeMs };
     }
   }
@@ -90,7 +93,11 @@ async function agyTotalBytes(fetchImpl, options = {}) {
 // Every `intervalMs`, calls onUpdate({ level, text, bytes, total, percent, speed, eta }) once a download is seen: level 'ok', 'slow'
 // (a few hundred KB/s or less), 'stalled' (no new bytes for a while) or 'done' (the file is gone: moved into place). `total` is the
 // size of the whole download when known (setTotal), else null. Returns { stop, tick, setTotal } (tick is for tests).
-function watchDownload({ dirs = downloadDirs(), onUpdate, intervalMs = 3000, now = Date.now, fsImpl = fs, total = null } = {}) {
+// Several watchers can look at one folder (npm's cache, three updates at once): `claimed` is a Set they share, so each follows its own file.
+function watchDownload({ dirs = downloadDirs(), onUpdate, intervalMs = 3000, now = Date.now, fsImpl = fs, total = null,
+  names = DOWNLOAD_NAME, minBytes = 0, claimed = null } = {}) {
+  const claim = file => { if (claimed) claimed.add(file); };
+  const release = () => { if (claimed && current) claimed.delete(current); };
   let samples = [];
   let current = null;
   let lastGrowth = null;
@@ -107,14 +114,15 @@ function watchDownload({ dirs = downloadDirs(), onUpdate, intervalMs = 3000, now
         if (wholeSize && lastSize >= wholeSize * 0.98) {
           onUpdate({ level: 'done', text: '下载完成，正在安装……', bytes: lastSize, total: wholeSize, percent: 100, speed: null, eta: null });
         }
+        release();
         current = null;
         samples = [];
         return;
       }
     }
-    if (!found) found = findDownload(dirs, t, fsImpl);
+    if (!found) found = findDownload(dirs, t, fsImpl, { names, minBytes, skip: claimed });
     if (!found) return;
-    if (!current || found.file !== current) { current = found.file; samples = []; lastGrowth = t; }
+    if (!current || found.file !== current) { release(); current = found.file; claim(current); samples = []; lastGrowth = t; }
     lastSize = found.size;
     const last = samples[samples.length - 1];
     if (!last || found.size > last.size) lastGrowth = t;
@@ -141,7 +149,46 @@ function watchDownload({ dirs = downloadDirs(), onUpdate, intervalMs = 3000, now
   }
   const timer = setInterval(tick, intervalMs);
   if (timer.unref) timer.unref();
-  return { stop: () => clearInterval(timer), tick, setTotal: n => { wholeSize = Number.isSafeInteger(n) && n > 0 ? n : null; } };
+  return { stop: () => { clearInterval(timer); release(); }, tick, setTotal: n => { wholeSize = Number.isSafeInteger(n) && n > 0 ? n : null; } };
 }
 
-module.exports = { watchDownload, findDownload, downloadDirs, formatBytes, formatSpeed, formatEta, agyManifest, agyTotalBytes, DOWNLOAD_NAME };
+// ---- npm packages with a big program inside (Claude Code, Codex) ----------------------------------------------------------------
+// Their npm package is small; the real program (a few hundred MB) comes as a second package for this computer's system, and that one
+// download is most of the wait. npm writes it into its cache folder (<cache>/_cacache/tmp/<random name>) as it arrives, so the same
+// watcher as Antigravity's can follow it; its size is read from the npm registry.
+function npmCacheDirs({ env = process.env, platform = process.platform, home = os.homedir() } = {}) {
+  const cache = env.npm_config_cache || env.NPM_CONFIG_CACHE ||
+    (platform === 'win32' ? path.join(env.LOCALAPPDATA || path.join(home, 'AppData', 'Local'), 'npm-cache') : path.join(home, '.npm'));
+  return [path.join(cache, '_cacache', 'tmp')];
+}
+const NPM_TMP_NAME = /^[^.]/;
+const NPM_MIN_BYTES = 1024 * 1024;
+const REGISTRY = 'https://registry.npmjs.org/';
+const NPM_NAME = /^(@[a-z0-9-]+\/)?[a-z0-9._-]+$/;
+
+// The download size of the program for this computer inside an npm package (its optional package named …-darwin-arm64 and so on),
+// or null (no such package, offline, an odd answer). `fetchImpl` is Electron's fetch, which follows the system proxy.
+async function npmNativeBytes(fetchImpl, pkg, { platform = process.platform, arch = process.arch, timeout = 8000 } = {}) {
+  if (!NPM_NAME.test(pkg || '')) return null;
+  const key = '-' + platform + '-' + arch;
+  const get = async url => { const r = await fetchImpl(url, { signal: AbortSignal.timeout(timeout) }); return r.ok ? r.json() : null; };
+  try {
+    const latest = await get(REGISTRY + pkg.replace('/', '%2f') + '/latest');
+    const deps = latest && latest.optionalDependencies;
+    if (!deps || typeof deps !== 'object') return null;
+    const name = Object.keys(deps).find(n => n.endsWith(key));
+    if (!name || typeof deps[name] !== 'string') return null;
+    // "1.2.3", or an alias such as "npm:@openai/codex@0.172.0-darwin-arm64"
+    const alias = /^npm:((?:@[a-z0-9-]+\/)?[a-z0-9._-]+)@(\S+)$/.exec(deps[name]);
+    const [real, version] = alias ? [alias[1], alias[2]] : [name, deps[name]];
+    if (!NPM_NAME.test(real) || !/^[0-9A-Za-z.+-]+$/.test(version)) return null;
+    const doc = await get(REGISTRY + real.replace('/', '%2f') + '/' + encodeURIComponent(version));
+    const tarball = doc && doc.dist && doc.dist.tarball;
+    if (typeof tarball !== 'string' || !tarball.startsWith(REGISTRY)) return null;   // only ever asks npm's own registry
+    const head = await fetchImpl(tarball, { method: 'HEAD', signal: AbortSignal.timeout(timeout) });
+    const length = Number(head.ok && head.headers.get('content-length'));
+    return Number.isSafeInteger(length) && length > NPM_MIN_BYTES ? length : null;
+  } catch { return null; }
+}
+
+module.exports = { npmCacheDirs, npmNativeBytes, NPM_TMP_NAME, NPM_MIN_BYTES, watchDownload, findDownload, downloadDirs, formatBytes, formatSpeed, formatEta, agyManifest, agyTotalBytes, DOWNLOAD_NAME };

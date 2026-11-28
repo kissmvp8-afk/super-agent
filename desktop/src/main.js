@@ -125,6 +125,9 @@ function stopWatching(id) { const w = watchDownloads.get(id); if (w) { w.stop();
 const terminalOf = new Map();   // provider id -> terminal id (one terminal per provider)
 const followed = new Map();     // terminal id -> { feed(data), exit(code) }: an install or update the app follows (updates.js)
 let updateQueue = null;         // several installs and updates, at most three at once (updates.js)
+// Updates still going: written down so that, if the app is closed part way, the next start checks those programs (updates.pendingStore).
+const updatesPending = updates.pendingStore(path.join(app.getPath('userData'), 'updates-pending.json'));
+let quittingMidUpdate = false;  // the person chose to quit while an update was running
 const planning = new Map();     // request id (or request id + NUL + AI id, for a second opinion) -> AbortController of the AI running for it
 let worker = null;              // the requests being worked on (worker.js), each with its modules side by side
 let permits = null;             // what the user approved, their habits and the quota throttle (permits.js)
@@ -766,7 +769,7 @@ function registerActions() {
   handle('providers:detect', async () => {
     const chosen = settings.available;
     const [found, npm] = await Promise.all([Promise.all(chosen.map(id => providers.detect(id, { fetch: updateFetch }))), providers.detectNpm()]);
-    return { npm, providers: found };
+    return { npm, providers: found.map(d => ({ ...d, interrupted: interruptedUpdates.has(d.id) })) };
   });
 
   // Deleting an older copy of an AI program that an update cannot replace. The page names only the provider: the copies are looked
@@ -901,14 +904,18 @@ function registerActions() {
   const runUpdate = id => new Promise(resolve => {
     (async () => {
       const before = await providers.detect(id, { fetch: updateFetch });
-      const kind = before.installed ? 'update' : 'install';
-      const line = updates.followable(kind === 'update' ? providers.updateLine(id, before.path) : providers.installOf(id));
+      // there but cannot run (an update cut off half way): removed and installed again fresh
+      const kind = before.broken ? 'reinstall' : before.installed ? 'update' : 'install';
+      const line = updates.followable(kind === 'reinstall' ? providers.reinstallLine(id, before.path)
+        : kind === 'update' ? providers.updateLine(id, before.path) : providers.installOf(id));
+      updatesPending.start(id, kind);
       const launched = providers.launch(id, 'update', { line });
       const env = { ...launched.env, ...(await providers.systemProxyEnv()), NO_COLOR: '1' };
       const tracker = updates.npmTracker();
       const npm = /^npm /.test(line);
       const from = before.installed ? updates.shortVersion(before.version) : null;
-      updateQueue.update(id, { kind, from, to: before.latest || null, text: kind === 'update' ? '开始更新……' : '开始安装……', percent: 3 });
+      updateQueue.update(id, { kind, from: kind === 'update' ? from : null, to: before.latest || null,
+        text: { reinstall: '开始重装……', update: '开始更新……', install: '开始安装……' }[kind], percent: 3 });
       const terminal = terminals.open({ file: launched.file, args: launched.args, cols: 160, rows: 40, cwd: app.getPath('home'), env });
       let cancelled = false;
       let tail = [];
@@ -919,9 +926,22 @@ function registerActions() {
         const text = quiet >= updates.STALLED_MS && v.step !== 'finish'
           ? v.text + '。已经 ' + Math.round(quiet / 1000) + ' 秒没有动静了，可能是网络卡住了，可以再等等，或者取消后重试。'
           : v.text;
-        if (npm) updateQueue.update(id, { step: v.step, percent: v.percent, text, slow: quiet >= updates.STALLED_MS, tail: v.tail.slice(-12) });
+        // The big program inside (Claude Code, Codex) is most of the wait: while it arrives, the bar follows its bytes instead.
+        const big = native && (v.step === 'resolve' || v.step === 'download') && !v.error;
+        if (big) {
+          const percent = native.percent === null ? undefined : 20 + Math.round(0.65 * native.percent);
+          updateQueue.update(id, { step: 'download', percent, text: '正在下载程序本体：' + native.text, slow: native.slow, tail: v.tail.slice(-12) });
+        } else if (npm) updateQueue.update(id, { step: v.step, percent: v.percent, text, slow: quiet >= updates.STALLED_MS, tail: v.tail.slice(-12) });
         else updateQueue.update(id, { tail: v.tail.slice(-12) });
       };
+      let native = null;   // the last word from the watcher on npm's cache folder
+      let nativeWatcher = null;
+      if (npm) {
+        nativeWatcher = progress.watchDownload({ dirs: progress.npmCacheDirs(), names: progress.NPM_TMP_NAME, minBytes: progress.NPM_MIN_BYTES,
+          claimed: npmDownloads, onUpdate: u => { native = u.level === 'done' ? null : { percent: u.percent, text: u.text, slow: u.level === 'slow' || u.level === 'stalled' }; } });
+        const pkg = providers.packageOf(id);
+        if (pkg) progress.npmNativeBytes(updateFetch, pkg).then(n => nativeWatcher.setTotal(n));
+      }
       const timer = setInterval(report, 1000);
       // Antigravity's updater prints little: the size of its download file says how far it is (progress.js).
       let watcher = null;
@@ -936,18 +956,25 @@ function registerActions() {
         exit: async code => {
           clearInterval(timer);
           if (watcher) watcher.stop();
+          if (nativeWatcher) nativeWatcher.stop();
           tracker.end();
           const view = tracker.view();
           if (cancelled) { resolve({ status: 'cancelled', text: '已取消', tail: view.tail.slice(-12) }); return; }
           const after = await providers.detect(id, { fetch: updateFetch }).catch(() => null);
-          resolve({ ...updates.outcome({ exitCode: code, after, before, view }), tail: view.tail.slice(-12), step: 'end' });
+          const ended = updates.outcome({ exitCode: code, after, before, view });
+          if (ended.status === 'done') interruptedUpdates.delete(id);
+          resolve({ ...ended, tail: view.tail.slice(-12), step: 'end' });
         },
         cancel: () => { cancelled = true; terminals.close(terminal); },
       });
       updateCancel.set(id, () => { const f = followed.get(terminal); if (f) f.cancel(); });
     })().catch(error => resolve({ status: 'failed', text: plainMessage(error) }));
-  }).finally(() => updateCancel.delete(id));
+  }).finally(() => {
+    updateCancel.delete(id);
+    if (!quittingMidUpdate) updatesPending.end(id);   // quitting part way: kept, so the next start looks at it again
+  });
   const updateCancel = new Map();   // provider id -> stop its running update
+  const npmDownloads = new Set();    // files in npm's cache folder a running update already follows (progress.watchDownload)
   const plainMessage = error => String(error && error.message || error).slice(0, 200);
   updateQueue = updates.updateQueue({ run: runUpdate, onChange: list => send('updates:changed', list) });
 
@@ -3264,6 +3291,54 @@ async function saveAccepted(request, folder) {
 
 // Closing while a step runs: that step finishes first, then the app quits (the page says so). Closing again asks whether to stop now,
 // which throws away the unfinished step's changes.
+// Quitting while an AI program is being updated cuts it off half way, and a half-downloaded program cannot start (that is how an
+// update can leave Claude or Codex broken). So the app asks first: wait for the update and then close by itself, or close now.
+let updatesAsking = false;
+let quitAfterUpdates = null;    // a timer: closes the app once the updates have ended
+function holdUpdates(event) {
+  if (quittingMidUpdate || !updateQueue || !updateQueue.busy()) return false;
+  event.preventDefault();
+  if (updatesAsking || quitAfterUpdates) return true;
+  updatesAsking = true;
+  const names = updateQueue.list().filter(u => u.status === 'queued' || u.status === 'running')
+    .map(u => { try { return providers.provider(u.id).name; } catch { return u.id; } });
+  dialog.showMessageBox(window && !window.isDestroyed() ? window : undefined, {
+    type: 'warning', buttons: ['更新完自动关闭', '现在就关'], defaultId: 0, cancelId: 0, noLink: true,
+    message: '还在更新 ' + names.join('、') + '，先别关',
+    detail: '现在关掉的话，程序可能只下载了一半，之后就打不开了（下次打开软件会再检查一遍，可以一键重装）。\n选“更新完自动关闭”，装好后软件会自己关掉。',
+  }).then(answer => {
+    updatesAsking = false;
+    if (answer.response === 1) { quittingMidUpdate = true; app.quit(); return; }
+    quitAfterUpdates = setInterval(() => {
+      if (updateQueue.busy()) return;
+      clearInterval(quitAfterUpdates);
+      app.quit();
+    }, 1000);
+  });
+  return true;
+}
+
+// Updates the app was in the middle of when it last closed: those programs are looked at again, and if one can no longer start, the
+// person is asked once whether to put it back now.
+const interruptedUpdates = new Set();   // provider ids whose update was cut off last time (shown in the AI 助手 drawer)
+async function checkCutOffUpdates() {
+  const ids = updatesPending.takeLeftover().filter(id => settings.available.includes(id));
+  if (!ids.length) return;
+  const found = await Promise.all(ids.map(id => providers.detect(id).catch(() => null)));
+  const broken = found.filter(d => d && d.broken).map(d => d.id);
+  for (const id of broken) interruptedUpdates.add(id);
+  if (!broken.length || !window || window.isDestroyed()) return;
+  const names = broken.map(id => providers.provider(id).name).join('、');
+  const answer = await dialog.showMessageBox(window, {
+    type: 'warning', buttons: ['现在重装', '以后再说'], defaultId: 0, cancelId: 1, noLink: true,
+    message: '上次更新 ' + names + ' 时被打断了',
+    detail: '程序没装完整，现在打不开。重装大约要几分钟，账号和设置都不会丢。重装时请别关软件。',
+  });
+  if (answer.response !== 0) return;
+  updateQueue.add(broken);
+  send('helpers:open', {});
+}
+
 function holdClose(event) {
   if (closeNow || !worker || !worker.busy()) return false;
   event.preventDefault();
@@ -3450,7 +3525,7 @@ function createWindow() {
     },
   });
   window.once('ready-to-show', () => { window.show(); budget?.update(); });
-  window.on('close', event => holdClose(event));
+  window.on('close', event => holdUpdates(event) || holdClose(event));
   window.loadFile(PAGE);
 }
 
@@ -3680,10 +3755,12 @@ app.whenReady().then(async () => {
   createWindow();
   budget.update();
   resumeWork();
+  window.once('ready-to-show', () => { checkCutOffUpdates().catch(() => {}); });
 });
 
 app.on('window-all-closed', () => app.quit());
 app.on('before-quit', event => {
+  if (holdUpdates(event)) return;
   budget?.cancelWaiting();
   if (holdClose(event)) return;
   cleaner?.stop();
