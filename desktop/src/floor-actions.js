@@ -48,6 +48,19 @@ function register({ handle, dataDir, grades, credentials, pickFolder, openBrowse
   const offices = new (require('./research-offices').ResearchOffices)({floors,settings,agents,available:reviewAvailable,grades,critic,runAI,secretOf,
     research:()=>research, changed:(folder,f)=>{send('floors:changed',{folder}); scheduleOfficeNote(folder,f);},
     single:folder=>{if(settings.noteSingleAI?.()) notify(folder,'研究会审','现在只连了一家 AI，没有别家帮着挑毛病，建议再连一家。');}});
+  const routines = require('./routines');
+  const recurring = new routines.Routines({
+    store:floors, changed:folder=>send('floors:changed',{folder}), notify,
+    read:(folder, source)=>source==='rounds' ? {rows:routines.researchRows(floors.data.projects[folder],id=>research.get(id))}
+      : routines.projectRows(folder,where=>backend().request('request.list',{folder:where,all:true})),
+    write:async (folder,floor,body,signal)=>{
+      const job=offices.job('execution');
+      if (!job?.provider) throw new Error('请连接一位 AI，再点现在检查');
+      const reply=await runAI(job.provider,'按用户的例行任务写一段中文简报，仅使用下面的本地变化记录。\n任务：'+floor.goal+'\n记录：\n'+body.slice(0,12000),
+        {mode:'plan',model:job.model,signal,secret:secretOf(job.provider),activity:{folder,step:'routine',name:floor.name},purpose:'例行运营'});
+      return require('./redaction').scrubText(String(reply.tail || reply.output || ''))?.text.slice(0,2000) || '';
+    },
+  });
   const workRoot = path.join(dataDir, 'research-work');
 
   const vaultOf = folder => {
@@ -623,10 +636,26 @@ function register({ handle, dataDir, grades, credentials, pickFolder, openBrowse
       floors: list.map(f => {
         const office = officeViews.get(f.id);
         const {samples,published,talkNo,talk,joint,roomMeta,jointHistory,startedRooms,deliveries,orders,runnerOrder,...visible}=f;
-        return { ...visible, ...offices.view(f), ...office, rooms: office?.rooms || [], experts: office?.experts || [], ...(office?.gate ? { gate: office.gate } : {}),
+        return { ...visible, ...(f.routine ? {routine:{enabled:f.routine.enabled,schedule:f.routine.schedule,status:f.routine.status,
+          checked:f.routine.checked,error:f.routine.error,reports:f.routine.reports, vault:Boolean(vaultOf(p.folder))}} : {}), ...offices.view(f), ...office, rooms: office?.rooms || [], experts: office?.experts || [], ...(office?.gate ? { gate: office.gate } : {}),
           research: f.template === 'research' ? Object.fromEntries(f.requests.map(r => [r, summary(r)])) : null };
       }),
     };
+  }));
+  handle('floors:routine', guard(async (floor,action)=>{
+    const {folder}=project(), f=floors.floor(folder,id(floor)), r=f.routine;
+    if (!r) throw new Error('这里没有例行任务');
+    if (action==='run') await recurring.run(folder,f,true);
+    else if (action==='pause' || action==='resume') {r.enabled=action==='resume';if (!r.enabled) recurring.cancel(folder,f);r.status=r.enabled?'scheduled':'paused';floors.save();}
+    else if (action==='note') {
+      const vault=vaultOf(folder), last=r.reports.at(-1);
+      if (!vault || !last) throw new Error('请先选笔记库并完成一次检查');
+      const root=fs.realpathSync(folder), target=fs.realpathSync(vault);
+      if (target!==root && !target.startsWith(root+path.sep) && !await confirmExternal('把这次例行报告写进你选的笔记库？',vault)) return;
+      require('./vault-files').write(vault,['Super Agent','例行运营',obsidian.noteName(path.basename(folder))+'-'+f.id+'.md'],
+        '# '+f.name+'\n\n'+r.reports.map(v=>new Date(v.at).toLocaleDateString()+'\n\n'+v.body+'\n\n'+v.note).join('\n\n'),{managed:true});
+    } else throw new Error('不支持的操作');
+    send('floors:changed',{folder});
   }));
   handle('floors:add', guard(async (items, before) => {
     const p = project();
@@ -1041,6 +1070,7 @@ function register({ handle, dataDir, grades, credentials, pickFolder, openBrowse
     if(maintaining)return;maintaining=true;
     try{
       for(const [folder,p] of Object.entries(floors.data.projects)) {
+        if (fs.existsSync(folder)) for (const f of p.floors) if (f.routine?.enabled) recurring.run(folder,f).catch(()=>{});
         for (const r of (p.models||[]).filter(m=>m.status==='uploading' || m.status==='saved' && !m.archived)) {
           if (r.path && !r.listed) await models.fetch(folder,r.request,r.round);
           else await models.verify(folder,r);
@@ -1048,10 +1078,11 @@ function register({ handle, dataDir, grades, credentials, pickFolder, openBrowse
         for(const t of (p.tickets||[]).filter(t=>t.status==='accepted' || t.status==='running' && !t.work && !t.reopen)) await tickets.execute(folder,t);
       }
       await platform.tick();
+
     }finally{maintaining=false;}
   }
   function machineViews(){return machineStore.list().map(({id,name,platform,power,gpus,slots,queue})=>({id,name,platform,power,...(gpus?{gpus}:{}),slots,queue}));}
-  return { machineViews,maintain,actions,platform,models, tickets,enrich,takeover, offices, floors, research, documents, machines, manager, experts, topics, reopen, researchPivot, pivotReviewChoice, confirmPaperEvidence, decideExpertDraft, stopResearch, checkFloor, placed, buildApplied, checkExpertUpdates: office.updates, busy: () => research.running() || documents.running(), looksLikeResearch };
+  return { machineViews,maintain,recurring,actions,platform,models, tickets,enrich,takeover, offices, floors, research, documents, machines, manager, experts, topics, reopen, researchPivot, pivotReviewChoice, confirmPaperEvidence, decideExpertDraft, stopResearch, checkFloor, placed, buildApplied, checkExpertUpdates: office.updates, busy: () => research.running() || documents.running(), looksLikeResearch };
 }
 
 module.exports = { register, looksLikeResearch };

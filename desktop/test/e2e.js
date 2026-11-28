@@ -1161,7 +1161,7 @@ read answer
       'exportRole', 'fastStart', 'floorDocument', 'floorRoom', 'forgetGotcha', 'forgetPreference', 'foundProject', 'githubDeliver', 'githubMerge',
       'githubOpen', 'githubProject', 'githubPublish', 'githubRepos', 'githubTake', 'githubView', 'importTeam', 'input', 'keepRule',
       'launchFinished', 'launchSuggestions', 'liftThrottle', 'listAttachments', 'listFinished', 'listFloors', 'listMachines',
-      'listProjects', 'listRequests', 'listUpdates', 'liveQuota', 'moveToFloor', 'onArenaChanged', 'onBudgetChanged', 'onBudgetWarning', 'onCoordinatorChanged',
+      'routine', 'listProjects', 'listRequests', 'listUpdates', 'liveQuota', 'moveToFloor', 'onArenaChanged', 'onBudgetChanged', 'onBudgetWarning', 'onCoordinatorChanged',
       'onFloorsChanged', 'onLaunchChanged', 'onNotifyOpen', 'onPatrolChanged', 'onPermitsChanged', 'onPhoneChanged', 'onPhoneRemote', 'onPlannerProgress',
       'onPreviewChanged', 'onResearchChanged', 'onResearchOutput', 'onTerminalData', 'onTerminalExit', 'onTerminalProgress', 'onUpdates',
       'onWorkClosing', 'onWorkEvent', 'openFinished', 'openInEditor', 'openLink', 'openTerminal', 'outlineState', 'permitsList',

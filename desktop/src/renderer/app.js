@@ -982,6 +982,7 @@
         onInventory: async(action,input)=>{const result=await api.takeover(action,input);if(action==='confirm') await loadFloors();return result;},
         onTopic: async (action, input) => { const result = await api.researchTopic(action, input); if (action === 'confirm') { selectedFloor = result.floors[0]; await loadFloors(); await refresh(); } return result; },
         onExperts: () => openExperts(),
+        onRoutine: async (floor, action) => { await api.routine(floor, action); await loadFloors(); },
         onAdd: async (items, before) => { await api.addFloors(items, before); await loadFloors(); },
         onRemove: async id => { try { await api.removeFloor(id); } catch (error) { ui.error.textContent = plainError(error); } await loadFloors(); },
         onUseRelay: async f => {
