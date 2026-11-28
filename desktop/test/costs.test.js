@@ -15,9 +15,9 @@ const HOUR = 3600 * 1000;
 function moduleState(over = {}) {
   return {
     index: 0, name: '记账页面', what: '一个能记账的页面', level: 'normal', state: 'done', round: 1, rescues: 0, rescuer: null,
-    dispatch: { write: { provider: 'deepseek', model: 'deepseek/deepseek-v4-flash' }, review: { provider: 'claude', model: 'opus' } },
+    dispatch: { write: { provider: 'deepseek', model: 'deepseek/deepseek-flash' }, review: { provider: 'claude', model: 'opus' } },
     steps: [
-      { kind: 'write', round: 1, provider: 'deepseek', model: 'deepseek/deepseek-v4-flash', started_at: 0, finished_at: 600, outcome: 'ok' },
+      { kind: 'write', round: 1, provider: 'deepseek', model: 'deepseek/deepseek-flash', started_at: 0, finished_at: 600, outcome: 'ok' },
       { kind: 'review', round: 1, provider: 'claude', model: 'opus', started_at: 600, finished_at: 720, outcome: 'ok', extra: null },
     ],
     ...over,
@@ -45,7 +45,7 @@ test('a finished module becomes one sample: who wrote it, first-pass, rounds and
   const failedFirst = moduleState({ round: 2, steps: [
     ...moduleState().steps.slice(0, 1),
     { kind: 'review', round: 1, provider: 'claude', model: 'opus', started_at: 600, finished_at: 700, outcome: 'changes' },
-    { kind: 'write', round: 2, provider: 'deepseek', model: 'deepseek/deepseek-v4-flash', started_at: 700, finished_at: 800, outcome: 'ok' },
+    { kind: 'write', round: 2, provider: 'deepseek', model: 'deepseek/deepseek-flash', started_at: 700, finished_at: 800, outcome: 'ok' },
     { kind: 'review', round: 2, provider: 'claude', model: 'opus', started_at: 800, finished_at: 900, outcome: 'ok' },
   ] });
   assert.equal(costs.sampleOf('r1', failedFirst).firstPass, false);
@@ -105,7 +105,7 @@ test('cost notes and the policy the planning AI reads', () => {
 test('the weekly bill: pay-as-you-go spent, subscriptions counted, saved against the most expensive model, who did best', () => {
   const now = 10 * 24 * HOUR;
   const runs = [
-    { at: now - HOUR, provider: 'deepseek', model: 'deepseek/deepseek-v4-flash', mode: 'write', ms: 20 * 60000, ok: true },
+    { at: now - HOUR, provider: 'deepseek', model: 'deepseek/deepseek-flash', mode: 'write', ms: 20 * 60000, ok: true },
     { at: now - HOUR, provider: 'claude', model: 'opus', mode: 'review', ms: 4 * 60000, ok: true },
     { at: now - 9 * 24 * HOUR, provider: 'glm', model: null, mode: 'write', ms: 60 * 60000, ok: true },   // older than a week
   ];

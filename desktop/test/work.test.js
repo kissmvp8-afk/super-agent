@@ -62,7 +62,7 @@ test('a failed work-copy reset leaves the interrupted step on the ledger for the
 test('models: the presets per level, and names that are refused on the command line', () => {
   assert.equal(providers.modelFor('claude', 'normal'), 'sonnet');
   assert.equal(providers.modelFor('claude', 'hard'), 'opus');
-  assert.equal(providers.modelFor('deepseek', 'normal'), 'deepseek/deepseek-v4-flash');
+  assert.equal(providers.modelFor('deepseek', 'normal'), 'deepseek/deepseek-flash');
   assert.equal(providers.modelFor('codex', 'hard'), null);   // not verified: the program's own default
   assert.match(providers.strengths('claude'), /写代码/);
   assert.deepEqual(planner.argsFor('claude', 'write', 'opus'), ['--model', 'opus', '--effort', 'high', '-p', '--output-format', 'stream-json', '--verbose', '--permission-mode', 'acceptEdits']);
@@ -71,8 +71,8 @@ test('models: the presets per level, and names that are refused on the command l
   assert.deepEqual(planner.argsFor('gemini', 'plan', null), planner.HEADLESS.antigravity.args);   // an older outline
   assert.deepEqual(planner.argsFor('antigravity', 'write', 'gemini-3.8-flash'), ['--model', 'gemini-3.8-flash', '--mode', 'accept-edits', '-p',
     planner.WRITE.antigravity.args[3]]);
-  const deepseek = planner.argsFor('deepseek', 'write', 'deepseek/deepseek-v4-flash');
-  assert.equal(deepseek[deepseek.indexOf('-m') + 1], 'deepseek/deepseek-v4-flash');
+  const deepseek = planner.argsFor('deepseek', 'write', 'deepseek/deepseek-flash');
+  assert.equal(deepseek[deepseek.indexOf('-m') + 1], 'deepseek/deepseek-flash');
   for (const bad of ['opus 5', 'a&b', '"x"', '-rf', 'x'.repeat(81), 'a|b', '%PATH%', 'a;b']) {
     assert.throws(() => planner.argsFor('claude', 'write', bad), /模型名称/, bad);
   }

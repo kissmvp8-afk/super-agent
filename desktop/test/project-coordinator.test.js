@@ -170,7 +170,7 @@ test('coordinator.shouldNotify respects focus and calm notifyMode, and pickCoord
 
   const avail = [
     { id: 'claude', models: [{ model: 'sonnet' }, { model: 'opus' }] },
-    { id: 'deepseek', models: [{ model: 'deepseek/deepseek-v4-flash' }, { model: 'deepseek/deepseek-v4-pro' }] },
+    { id: 'deepseek', models: [{ model: 'deepseek/deepseek-flash' }, { model: 'deepseek/deepseek-v4-pro' }] },
   ];
   const fastJob = coordinator.pickCoordinatorJob(avail, { provider: null, model: null, level: 'fast' }, 'claude');
   assert.equal(fastJob.provider, 'claude');

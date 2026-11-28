@@ -14,6 +14,13 @@ function isRateOrQuotaError(error) {
   return QUOTA_ERR.test(String(error.message || error));
 }
 
+// An AI whose program is not on this computer or cannot start (installed half way): another one takes over too, the same way.
+const UNUSABLE_ERR = /程序没装完整|没有找到 .+ 的程序|没能启动 .+ 的程序/;
+function isUnusableError(error) {
+  if (!error || error.aborted || error.name === 'AbortError') return false;
+  return Boolean(error.broken) || UNUSABLE_ERR.test(String(error.message || error));
+}
+
 function pickRelayProvider({ failed, exclude = [], candidates = [], allow = () => true }) {
   const blocked = new Set([failed, ...exclude].filter(Boolean));
   for (const id of candidates) {
@@ -38,7 +45,7 @@ async function runWithRelay({ provider, exclude = [], candidates = [], allow = (
         relayed: relayedFrom ? { from: relayedFrom, to: current } : null,
       };
     } catch (error) {
-      if (signal?.aborted || !isRateOrQuotaError(error)) throw error;
+      if (signal?.aborted || !(isRateOrQuotaError(error) || isUnusableError(error))) throw error;
       const next = pickRelayProvider({
         failed: current,
         exclude: [...exclude, ...tried],
@@ -53,4 +60,4 @@ async function runWithRelay({ provider, exclude = [], candidates = [], allow = (
   }
 }
 
-module.exports = { QUOTA_ERR, isRateOrQuotaError, pickRelayProvider, runWithRelay };
+module.exports = { QUOTA_ERR, UNUSABLE_ERR, isRateOrQuotaError, isUnusableError, pickRelayProvider, runWithRelay };

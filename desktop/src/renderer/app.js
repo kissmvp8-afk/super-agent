@@ -1069,7 +1069,9 @@
         : d.status === 'done' ? '已完成独立复核'
         : d.error || (d.step === 'review' ? '另一家 AI 正在复核' : '正在整理资料');
       const hero = el('section', 'card doc-hero');
-      hero.append(el('h2', '', d.paper?.title || d.goal), el('p', d.error ? 'error' : 'muted', statusText));
+      const trouble = d.error && !['setup', 'queued', 'done'].includes(d.status)
+        ? troubleCard(d.error, { key: 'doc:' + id, retry: () => renderDocument('start') }) : null;
+      hero.append(el('h2', '', d.paper?.title || d.goal), trouble || el('p', d.error ? 'error' : 'muted', statusText));
       if (d.paper && Array.isArray(d.paper.sections) && d.paper.sections.length) {
         const total = d.paper.sections.length;
         const doneCount = d.paper.sections.filter(c => c.reviewer).length;
@@ -1566,8 +1568,8 @@
       // (the installed version, why this program, which copy is in use) folds into 「详情」.
       const facts = [];
       if (p.note) facts.push(p.note);
-      if (d && d.broken && !s.busy) {
-        who.append(el('div', 'note', '装是装了，但打不开：' + (d.interrupted ? '上次更新被打断了，' : d.broken === 'killed' ? '多半是上次安装或更新被打断了，' : '') +
+      if (s.broken && !s.busy) {
+        who.append(el('div', 'note', '装是装了，但打不开：' + (d.interrupted ? '上次更新被打断了，' : d.broken !== 'failed' ? '多半是上次安装或更新被打断了，' : '') +
           '程序没装完整。点「重装」修好它，账号和设置都不会丢'));
         if (d.path) facts.push('打不开的是 ' + d.path);
       }
@@ -1698,7 +1700,7 @@
     const list = chosen();
     show(ui.rolesStep, list.length > 0);
     // Who plans goes by the kind of project (software: the planning default below, Claude when connected; research topics: the research
-    // lead, GPT astra by default); a missing or exhausted one is replaced automatically (research-roles.js). Only the defaults are here.
+    // lead, GPT's Astra by default); a missing or exhausted one is replaced automatically (research-roles.js). Only the defaults are here.
     const row = (id, label, current, options, onChange, why) => {
       const li = el('li', 'role');
       li.dataset.role = id;
@@ -1714,13 +1716,15 @@
     };
     const plan = state.roles.find(r => r.id === 'plan');
     const rec = state.recommendation.plan;
-    const research = state.research || { provider: 'codex', model: 'astra' };
-    const researchName = id => nameOf(id) + (id === 'codex' ? ' · astra' : '');
+    const research = state.research || { provider: 'codex', model: 'gpt-6.2-astra' };
+    const astraWords = model => String(model || 'gpt-6.2-astra').replace(/^gpt-/, 'GPT-').replace(/-([a-z])/g, (_, c) => '-' + c.toUpperCase());
+    const researchName = id => nameOf(id) + (id !== 'codex' ? '' : state.researchModelTurnedDown && research.provider === 'codex'
+      ? ' · 默认模型（账号用不了 ' + astraWords(research.model) + '）' : ' · ' + astraWords(research.provider === 'codex' ? research.model : null));
     ui.roleList.replaceChildren(
       row('plan', '软件开发', plan && plan.provider || '', [...(plan && plan.provider ? [] : [['', '还没选']]), ...list.map(p => [p.id, p.name + (rec && rec.provider === p.id ? '（推荐）' : '')])],
         value => api.setRole('plan', value || null), rec && rec.provider ? '推荐 ' + nameOf(rec.provider) + '：' + rec.reason : ''),
       row('research', '研究课题', research.provider, [...new Set([research.provider, ...list.map(p => p.id)])].map(id => [id, researchName(id) + (id === 'codex' ? '（推荐）' : '')]),
-        value => api.setRole('research', { provider: value, model: value === 'codex' ? 'astra' : null }), '定方向、排实验、要不要回头'));
+        value => api.setRole('research', { provider: value, model: value === 'codex' ? 'gpt-6.2-astra' : null }), '定方向、排实验、要不要回头'));
   }
 
   // ---- 派活: one dial (省钱 / 均衡 / 质量优先) and the weekly bill (costs.js in the main process) ------------------------------------
@@ -2965,7 +2969,13 @@
     if (pre && u.tail) { pre.textContent = u.tail.join('\n'); pre.scrollTop = pre.scrollHeight; }
   }
   api.onUpdates(applyUpdates);
-  api.onOpenHelpers(() => { closeOver(); openHelpers(); });   // the app asked at start to put a broken AI program back
+  api.onOpenHelpers(() => { closeOver(); openHelpers(); });
+  // A run found an AI whose program cannot start: its card says so (and work goes to another AI meanwhile).
+  api.onAiNotice(words => { if (words) showToast(words); });
+  api.onProvidersBroken(async () => {
+    state = await api.state();
+    if (!ui.helpers.hidden) { detected = await api.detectProviders(); renderHelpers(); }
+  });   // the app asked at start to put a broken AI program back
 
   // ---- terminal --------------------------------------------------------------------------------------------------------------
   async function openTerminal(p, kind) {
@@ -5671,7 +5681,12 @@
       await openTerminal(p, kind);
     };
     if (d.kind === 'install') return helper('install');
-    if (d.kind === 'repair') return helper('update');
+    if (d.kind === 'model') return openHelpers();
+    if (d.kind === 'reinstall') {   // put it back in the AI 助手 drawer, where the progress shows
+      await openHelpers();
+      if (p) await startUpdates([p.id]);
+      return;
+    }
     if (d.kind === 'login') return helper('connect');
     if (d.kind === 'unsure') {   // look at the quota first: used up -> wait for it; otherwise most likely the sign-in
       plan.textContent = '正在查 ' + (p ? p.name : 'AI') + ' 的额度……';

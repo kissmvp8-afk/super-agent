@@ -190,7 +190,23 @@ function killTree(child, platform) {
 const QUOTA_SIGNS = /usage limit|rate.?limit|quota|too many requests|\b429\b|credit balance|limit reached|resource.?exhausted|insufficient.?quota/i;
 const LOGIN_SIGNS = /not logged in|log ?in again|please (run )?\/?log ?in|login required|unauthori[sz]ed|\b401\b|invalid api key|authentication (failed|error|required)|token (has )?expired/i;
 const OFFLINE_SIGNS = /service (?:temporarily )?unavailable|bad gateway|gateway timeout|connection (?:refused|reset|failed)|ECONN(?:REFUSED|RESET)|EAI_AGAIN|ENETUNREACH|\b(?:502|503|504)\b/i;
-function failureWords(name, said) {
+// The program itself is not all there (an install or update cut off half way): it dies the moment it starts, before doing anything.
+// Read only from what it printed first and only when it printed little else, so an error from the AI's own work (a test it ran that
+// misses a module) is never taken for it.
+const BROKEN_SIGNS = /Missing optional dependency|Reinstall (?:Codex|Claude)|cannot execute binary file|bad CPU type in executable|exec format error|Killed: 9|code signature|Library not loaded|dyld(?:\[\d+\])?: |placeholder.*(?:native|binary)|native binary (?:is )?(?:missing|not found)/i;
+const BROKEN_WORDS = ' 的程序没装完整，打不开了（多半是上次安装或更新被打断）';
+function brokenRun({ code, signal, said, received }) {
+  if (code === 0) return false;
+  if (received > 4000) return false;   // it ran and talked: whatever went wrong came later
+  if (signal === 'SIGKILL' || signal === 'SIGSEGV' || signal === 'SIGBUS' || signal === 'SIGILL') return true;   // stopped by the system at once
+  return BROKEN_SIGNS.test(said);
+}
+// The model the app asked for is not one this program or account knows (a wrong model id, or one the account may not use).
+const MODEL_SIGNS = /model_not_found|ProviderModelNotFound|issue with the selected model|may not exist or you may not have access|model\b.{0,60}?(?:is not supported|not supported when|is not available|not available|does not exist|not found)|unknown model|invalid model|unsupported model/i;
+const MODEL_WORDS = ' 用不了指定的模型，这个模型不可用（模型名不对，或账号用不了它）';
+function failureWords(name, said, { broken = false } = {}) {
+  if (broken) return name + BROKEN_WORDS;
+  if (MODEL_SIGNS.test(said)) return name + MODEL_WORDS + '，请在「AI 助手」里换一个模型';
   if (QUOTA_SIGNS.test(said)) return name + ' 的额度用完了';
   if (LOGIN_SIGNS.test(said)) return name + ' 需要重新登录';
   if (OFFLINE_SIGNS.test(said)) return name + ' 的服务暂时连不上';
@@ -199,7 +215,44 @@ function failureWords(name, said) {
 
 // Run once. Returns {output, tail} (tail: what to hand to the backend). PlannerError with a plain message otherwise; `aborted` is
 // true on it when the run was cancelled (signal), so the caller can tell a stop from a failure.
-async function run(id, prompt, { mode = 'plan', cwd = null, model = null, secret = null, env = process.env, platform = process.platform,
+// The last resort: a model the program turned down is not asked for again for a week, and the program's own default model is used
+// meanwhile, said in one sentence (main.js). The person's choice comes back by itself after that. Kept in a small file when the app gives one.
+const MODEL_RETRY_MS = 7 * 24 * 3600 * 1000;
+const turnedDown = { file: null, data: {} };
+function rememberModelsIn(file) {
+  turnedDown.file = file;
+  try { const v = JSON.parse(fs.readFileSync(file, 'utf8')); turnedDown.data = v && typeof v === 'object' ? v : {}; } catch { turnedDown.data = {}; }
+}
+function modelTurnedDown(id, model, now = Date.now()) {
+  const at = turnedDown.data[id + ' ' + model];
+  return Number.isFinite(at) && now - at < MODEL_RETRY_MS;
+}
+function noteTurnedDown(id, model, now = Date.now()) {
+  turnedDown.data[id + ' ' + model] = now;
+  if (turnedDown.file) { try { fs.writeFileSync(turnedDown.file, JSON.stringify(turnedDown.data)); } catch { /* kept in memory */ } }
+}
+
+// Runs once; when the account turns the chosen model down, once more with the program's own default model (no -m), and says so
+// (onModelFallback, and modelFallback on the result) so the work goes on instead of stopping on a message about signing in.
+async function run(id, prompt, options = {}) {
+  const canon = providers.canonical(id);
+  const model = options.model;
+  const fallback = async () => {
+    options.onModelFallback?.({ provider: canon, model });
+    const result = await runOnce(id, prompt, { ...options, model: null });
+    return { ...result, modelFallback: { provider: canon, from: model } };
+  };
+  if (model && modelTurnedDown(canon, model)) return fallback();
+  try {
+    return await runOnce(id, prompt, options);
+  } catch (error) {
+    if (!model || !error || !error.modelUnavailable || options.signal?.aborted) throw error;
+    noteTurnedDown(canon, model);
+    return fallback();
+  }
+}
+
+async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, secret = null, env = process.env, platform = process.platform,
   timeout = null, onProgress = () => {}, onStep = null, onExecuted = null, signal = null, stageRefs = null } = {}) {
   id = providers.canonical(id);
   const spec = MODES[mode] && MODES[mode][id];
@@ -241,6 +294,7 @@ async function run(id, prompt, { mode = 'plan', cwd = null, model = null, secret
       let output = '';
       let received = 0;    // what the program printed, before turning Claude's events back into text
       let errors = '';     // the end of what it said on stderr: why it failed, when it says so
+      let errorsHead = ''; // the start of it: a program that cannot start says why first
       const stream = id === 'claude' ? claudeStream(onStep) : null;
       let finished = false;
       const timer = setTimeout(() => stop('AI 太久没有完成（超过 ' + Math.round(limit / 60000) + ' 分钟），已停止'), limit);
@@ -271,12 +325,13 @@ async function run(id, prompt, { mode = 'plan', cwd = null, model = null, secret
       child.stderr.on('data', chunk => {
         if (finished) return;
         errors = (errors + chunk).slice(-4000);
+        if (errorsHead.length < 2000) errorsHead = (errorsHead + chunk).slice(0, 2000);
         onProgress(chunk);
       });
       child.stdin.on('error', () => {});   // a program that does not read its input must not crash the app
       if(onExecuted) child.once('spawn',onExecuted);
       child.on('error', () => stop('没能启动 ' + providers.provider(id).name + ' 的程序'));
-      child.on('close', code => {
+      child.on('close', (code, signal) => {
         if (!finish()) return;
         let tokens = null;
         if (stream) {
@@ -286,7 +341,11 @@ async function run(id, prompt, { mode = 'plan', cwd = null, model = null, secret
           if (end.result !== null) output = code !== 0 || end.failed ? output + end.result : end.result;
         } else if (id === 'codex') tokens = codexTokens(output.slice(-4000) + '\n' + errors);
         if (code !== 0) {
-          reject(new PlannerError(failureWords(providers.provider(id).name, output.slice(-600) + '\n' + errors)));
+          const broken = brokenRun({ code, signal, said: errorsHead + '\n' + output.slice(0, 2000), received: received + errors.length });
+          const said = output.slice(-600) + '\n' + errors;
+          const modelUnavailable = !broken && received <= 4000 && MODEL_SIGNS.test(said);
+          reject(Object.assign(new PlannerError(failureWords(providers.provider(id).name, said, { broken })),
+            broken ? { broken: true, provider: id } : {}, modelUnavailable ? { modelUnavailable: true, provider: id } : {}));
           return;
         }
         resolvePromise({ output, tail: output.slice(-SEND_TAIL), tokens, promptChars: finalPrompt.length });
@@ -300,4 +359,4 @@ async function run(id, prompt, { mode = 'plan', cwd = null, model = null, secret
   }
 }
 
-module.exports = { claudeStream, tokensOf, codexTokens, failureWords, HEADLESS, WRITE, REVIEW, MODES, MODEL, PROMPT_FILE, TASK_FILE, argsFor, timeoutFor, run, resolve: resolveProgram, PlannerError };
+module.exports = { rememberModelsIn, modelTurnedDown, MODEL_SIGNS, brokenRun, BROKEN_WORDS, claudeStream, tokensOf, codexTokens, failureWords, HEADLESS, WRITE, REVIEW, MODES, MODEL, PROMPT_FILE, TASK_FILE, argsFor, timeoutFor, run, resolve: resolveProgram, PlannerError };

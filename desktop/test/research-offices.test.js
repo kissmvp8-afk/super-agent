@@ -35,7 +35,7 @@ const deps = {
   changed() {},
 };
 test('research and algorithm decision makers, independent fallback, and single-provider second perspective', () => {
-  assert.deepEqual(selectJob('research', deps), { provider: 'codex', model: 'astra' });
+  assert.deepEqual(selectJob('research', deps), { provider: 'codex', model: 'gpt-6.2-astra' });
   assert.equal(selectJob('algorithm', deps).provider, 'claude');
   assert.equal(seats(selectJob('research', deps), deps).critic, 'antigravity');
   const lone = { ...deps, agents: () => [{ id: 'codex' }] };
@@ -60,7 +60,7 @@ test('an unavailable astra falls back once and a financial decision cannot be re
   });
   const result = await offices.draft('research', 'fixture', 'project', 'room', '拟方案');
   assert.deepEqual(calls, ['codex', 'claude']);
-  assert.equal(result.job.substitution.expectedModel, 'astra');
+  assert.equal(result.job.substitution.expectedModel, 'gpt-6.2-astra');
   offices.runAI = async (id) => {
     calls.push(id);
     throw Error('预算可能超支，请先确认');
@@ -192,7 +192,7 @@ test('joint proposal has one review, one consent and measured results recorded i
     calls.map((x) => x[0]),
     ['codex', 'antigravity', 'codex'],
   );
-  assert.equal(calls[0][1], 'astra');
+  assert.equal(calls[0][1], 'gpt-6.2-astra');
   function attention() {
     return districtView(
       [{ name: 'tita', folder, brief: { floors: [{ ...lab, level: 2, rooms: [], ...offices.view(lab) }] } }],
@@ -246,7 +246,7 @@ test('tickets read an existing measurement first, restrict new steps, return res
     draft: async () => {
       calls.push('proposal');
       return {
-        job: { provider: 'codex', model: 'astra' },
+        job: { provider: 'codex', model: 'gpt-6.2-astra' },
         text: JSON.stringify({
           status: 'accept',
           reason: '需要新指标',
