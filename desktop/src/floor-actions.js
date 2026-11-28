@@ -32,6 +32,19 @@ const { expertActions } = require('./expert-actions');
 
 const RESEARCHY = /训练|实验|调参|超参|奖励函数|奖励曲线|reward|收敛|强化学习|\bRL\b|仿真|isaac|\bppo\b|消融|ablation|sim2real|策略网络/i;
 const looksLikeResearch = text => RESEARCHY.test(String(text || ''));
+const SURVEYISH = /调研|文献|综述|相关工作|查资料|找资料|方案对比|对比.{0,6}方案|选型|\bsurvey\b|literature/i;
+const WRITINGISH = /写论文|论文写作|撰写|写作|章节|摘要|投稿|润色/;
+// The building's own floor for words said in the building (not inside a floor), or null for the build floor / the usual placing.
+function floorForWords(all, text) {
+  const real = all.filter(f => f.state !== 'done');
+  const of = t => real.find(f => f.template === t && f.state === 'active') || real.find(f => f.template === t);
+  const words = String(text || '');
+  const named = (SURVEYISH.test(words) && of('survey')) || (WRITINGISH.test(words) && of('writing'))
+    || (looksLikeResearch(words) && of('research'));
+  if (named) return named;
+  if (!real.length || all.some(f => f.template === 'build')) return null;
+  return real.find(f => f.state === 'active') || real[0];
+}
 
 function plain(error) {
   if (error instanceof FloorError || error instanceof ResearchError || error instanceof MachineError) return new Error(error.message);
@@ -66,6 +79,12 @@ function register({ handle, dataDir, grades, credentials, pickFolder, openBrowse
   const vaultOf = folder => {
     const vault = settings.notesVault(folder);
     return vault && fs.existsSync(vault) ? vault : null;
+  };
+  // Research and survey: astra (or whoever leads) decides, Gemini critiques (2026-11-27); another AI only when Gemini is not there or
+  // cannot take work now. Never the author itself while another one is connected.
+  const researchCritic = author => {
+    const have = (agents() || []).map(a => a?.id ?? a).filter(pid => typeof pid === 'string' && reviewAvailable(pid));
+    return require('./planning-review').selectCritic(author, { available: have, fallback: critic })?.critic || critic(author);
   };
   const who = () => {
     const have = agents().map(a => a.id);
@@ -419,8 +438,8 @@ function register({ handle, dataDir, grades, credentials, pickFolder, openBrowse
       return evidence;
     },
     who: (author,template,step) => {
-      if(template==='survey' && step==='draft') {const job=offices.job('research');return {maker:job.provider,model:job.model,checker:critic(job.provider)};}
-      const w=who();return {...w,checker:author?critic(author):w.checker};
+      if(template==='survey' && step==='draft') {const job=offices.job('research');return {maker:job.provider,model:job.model,checker:researchCritic(job.provider)};}
+      const w=who();return {...w,checker:author?(template==='survey'?researchCritic(author):critic(author)):w.checker};
     },
     runAI: (id, prompt, options) => runAI(id, prompt, { ...options, secret: secretOf(id) }),
     context: (folder, id) => (floors.stairs(folder, floors.floorOf(folder, id)?.id)||'')+takeover.context(folder,floors.floorOf(folder,id)?.template),
@@ -434,9 +453,9 @@ function register({ handle, dataDir, grades, credentials, pickFolder, openBrowse
     pollMs: Number(process.env.SUPER_AGENT_RESEARCH_POLL_MS) > 0 ? Number(process.env.SUPER_AGENT_RESEARCH_POLL_MS) : 20000,
     runAI: (id, prompt, options) => runAI(id, prompt, { ...options, secret: secretOf(id) }),
     who: (author,step) => {
-      if(!step || author) {const w=who();return {...w,checker:author?critic(author):w.checker};}
+      if(!step || author) {const w=who();return {...w,checker:author?researchCritic(author):w.checker};}
       const job=offices.job(step==='change'?'runner':'research');
-      return {maker:job.provider,model:job.model,checker:critic(job.provider),substitution:job.substitution};
+      return {maker:job.provider,model:job.model,checker:researchCritic(job.provider),substitution:job.substitution};
     },
     workspaceFor: request => Workspace.for(workRoot, request),
     discard: dir => Workspace.discard(dir),
@@ -797,7 +816,14 @@ function register({ handle, dataDir, grades, credentials, pickFolder, openBrowse
     let floor = null, auto = false;
     if (floorId) floor = floors.floor(folder, id(floorId));
     else if (floors.data.projects[folder]?.topic) floor = floors.data.projects[folder].floors.find(f=>f.state==='active');
-    else if (looksLikeResearch(item.text)) {
+    // Said in the building rather than inside a floor: a survey or writing ask goes to that floor when the building has one; a
+    // building with no build floor (调研层 → 研究层 → 写作层) keeps it on its own floors, never on a build floor made up for it, where
+    // it would be planned as code (2026-11-28: a survey ask was written and checked as code, all by Claude).
+    if (!floor && !floorId) {
+      floor = floorForWords(floors.data.projects[folder]?.floors || [], item.text);
+      if (floor) auto = true;
+    }
+    if (!floor && looksLikeResearch(item.text)) {
       const all = floors.list(folder, ids);
       floor = all.find(f => f.template === 'research' && f.state !== 'done' && !f.virtual) || null;
       if (!floor) {
@@ -1086,4 +1112,4 @@ function register({ handle, dataDir, grades, credentials, pickFolder, openBrowse
   return { machineViews,maintain,recurring,actions,platform,models, tickets,enrich,takeover, offices, floors, research, documents, machines, manager, experts, topics, reopen, researchPivot, pivotReviewChoice, confirmPaperEvidence, decideExpertDraft, stopResearch, checkFloor, placed, buildApplied, checkExpertUpdates: office.updates, busy: () => research.running() || documents.running(), looksLikeResearch };
 }
 
-module.exports = { register, looksLikeResearch };
+module.exports = { register, looksLikeResearch, floorForWords };

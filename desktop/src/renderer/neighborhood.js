@@ -10,7 +10,7 @@ window.Neighborhood = (() => {
     const el = node('button', cls, text); el.type = 'button'; el.addEventListener('click', fn); return el;
   };
   const blockSize = 6;
-  function mount(host, { onVisit, onOpen, onDismiss, onItem, onIdeas, onRename, onDecide, phone = false, canAct = () => true }) {
+  function mount(host, { onVisit, onOpen, onDismiss, onItem, onIdeas, onRename, onDecide, onSeen, phone = false, canAct = () => true }) {
     const preview = button('city-preview', '', () => zoomIn());
     preview.setAttribute('aria-haspopup', 'dialog');
     const miniature = node('canvas', 'city-mini'), caption = node('span', 'city-caption');
@@ -69,6 +69,9 @@ window.Neighborhood = (() => {
     const mini = window.CityModel.view(miniature, null, miniStaff.camera);
     const full = window.CityModel.view(scene, ({ project, floor }) => visit(project, floor), staff.camera);
     let district = { items: [] }, cardType = null, boardGroup = null, prevIds = null, cardStamp = '';
+    // what the board showed while it was open: told to the app once the card or the dialog closes (a notice then leaves the list)
+    const looked = new Set();
+    function lookedDone() { if (!looked.size) return; const ids = [...looked]; looked.clear(); onSeen?.(ids); }
     function openCard(type, group = null) {
       show();
       cardType = type; boardGroup = group; renderCard(true);
@@ -85,13 +88,14 @@ window.Neighborhood = (() => {
       heading.tabIndex = -1;
       const header = node('div','city-card-head');
       header.append(heading,button('city-card-close','收起卡片',() => {
-        const kind = cardType; cardType = null; card.hidden = true; street.querySelector('.city-' + kind)?.focus();
+        const kind = cardType; cardType = null; card.hidden = true; street.querySelector('.city-' + kind)?.focus(); lookedDone();
       }));
       const rows = [header], date = at => new Date(at).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
       let target = heading;
       if (cardType === 'board') {
         const groups = new Map();
         for (const it of district.items) {
+          looked.add(it.id);
           const key = it.project || 'district';
           if (!groups.has(key)) groups.set(key,[]);
           groups.get(key).push(it);
@@ -104,7 +108,8 @@ window.Neighborhood = (() => {
             const allowed = !phone || (it.mobile && canAct(it));
             const b = allowed ? button('city-entry','',() => { dismiss(true); onItem?.(it); }) : node('div','city-entry');
             b.dataset.entry = it.id;
-            b.append(node('span','',it.label),node('small','',[it.floorName,it.text, !allowed && '请在电脑上处理'].filter(Boolean).join(' · ')));
+            if (it.seen) b.classList.add('seen');
+            b.append(node('span','',it.label),node('small','',[it.floorName,it.text, !allowed && '请在电脑上处理', it.seen && !it.notice && '已看过，等你决定'].filter(Boolean).join(' · ')));
             group.append(b);
             if (allowed && onDecide && (
               it.kind === 'pivot' || it.kind === 'review-split' || it.kind === 'expert-draft'
@@ -203,7 +208,7 @@ window.Neighborhood = (() => {
     }
     function dismiss(navigating = false, fromHistory = false) {
       if (!dialog.open) return;
-      dialog.close(); staff.activity(false); miniStaff.activity(true); cardType = null; card.hidden = true;
+      dialog.close(); staff.activity(false); miniStaff.activity(true); cardType = null; card.hidden = true; lookedDone();
       if (!fromHistory) onDismiss?.(navigating);
     }
     dialog.addEventListener('cancel', e => { e.preventDefault(); dismiss(); });

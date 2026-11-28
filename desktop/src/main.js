@@ -324,6 +324,24 @@ function noteDetected(found) {
 }
 const brokenWords = id => providers.provider(id).name + ' 的程序没装完整，打不开了，请在「AI 助手」里点「重装」';
 
+// 待你处理 the person has already looked at (attention.js): entry id -> when. An id no longer on the list is forgotten, so the same
+// thing happening again later shows again.
+const attentionSeen = { file: null, data: {} };
+function seenStore() {
+  if (!attentionSeen.file) {
+    attentionSeen.file = path.join(app.getPath('userData'), 'attention-seen.json');
+    try { const v = JSON.parse(fs.readFileSync(attentionSeen.file, 'utf8')); attentionSeen.data = v && typeof v === 'object' && !Array.isArray(v) ? v : {}; } catch { attentionSeen.data = {}; }
+  }
+  return attentionSeen;
+}
+function markSeen(ids, current) {
+  const store = seenStore();
+  const live = new Set(current);
+  for (const id of Object.keys(store.data)) if (!live.has(id)) delete store.data[id];
+  for (const id of ids) if (live.has(id)) store.data[id] = Date.now();
+  try { fs.writeFileSync(store.file, JSON.stringify(store.data)); } catch { /* kept for this run */ }
+}
+
 function districtInputs() {
   const expertDrafts = Object.entries(building?.experts?.data?.drafts || {}).map(([id, d]) => ({
     id,
@@ -331,7 +349,7 @@ function districtInputs() {
     triggers: Array.isArray(d.triggers) ? d.triggers.slice(0, 4).map(t => String(t).slice(0, 40)) : [],
     checks: Array.isArray(d.checks) ? d.checks.slice(0, 4).map(c => ({ level: c.level === 'must' ? 'must' : 'advice', text: String(c.text || '').slice(0, 80) })) : [],
   }));
-  return { districtName:settings.districtName, budget:budget.view(), patrol:patrol?.items || [], patrolAt:patrol?.at || null, cleaner:cleaner?.view() || null, expertDrafts,
+  return { seen: seenStore().data, districtName:settings.districtName, budget:budget.view(), patrol:patrol?.items || [], patrolAt:patrol?.at || null, cleaner:cleaner?.view() || null, expertDrafts,
     planningNow:[...planning.keys()].filter(k => !k.includes('\u0000') || k.includes('\u0000refine:')).map(k => k.split('\u0000')[0]) };
 }
 
@@ -406,7 +424,21 @@ function clearProgress(key) {
 // The AIs the planning AI may hand modules to: those the user has and has connected, each with the models it can use (the verified
 // presets; otherwise the program's own default) and what it is good at. The same list checks the AI's answer (local_planner).
 // A model one of the user's roles names (custom-roles.js) is added to that AI's list, so a role with a fixed AI can be followed.
+// An AI whose subscription is all but used up (10% or less of its tightest window left, and the person did not say to keep using it in
+// 授权记录) is not handed new work while at least two others can write and check (2026-11-28: Claude at 2% still got a whole survey
+// floor). With fewer it stays, put last, so a person with one or two AIs still gets work done; the work it has begun finishes.
+const NEARLY_OUT = 10;
+function nearlyOut(id) {
+  const low = liveQuota.low(id);
+  return Boolean(low) && low.left <= NEARLY_OUT && !(permits && permits.lifted(id));
+}
+// The AIs work is handed to now; connectedAgents() is every connected one (what the page lists, what the person may pick by name).
 function agents() {
+  const all = connectedAgents();
+  const spare = all.filter(a => !nearlyOut(a.id));
+  return spare.length >= 2 || spare.length === all.length ? spare : [...spare, ...all.filter(a => nearlyOut(a.id))];
+}
+function connectedAgents() {
   return providers.PROVIDERS.filter(p => settings.available.includes(p.id) && usable(p.id)).map(p => {
     const models = providers.MODELS[p.id] ? providers.MODELS[p.id].options.map(([model, label]) => ({ model, label }))
       : [{ model: null, label: '默认模型' }];
@@ -423,7 +455,7 @@ function agents() {
 
 // The same list for the page: each model also says, in words, what it really is and how hard it thinks (model-info.js).
 function agentsShown() {
-  return agents().map(a => {
+  return connectedAgents().map(a => {
     const codex = a.id === 'codex' ? codexDefaults() : null;
     return { ...a, models: a.models.map(m => ({ ...m, detail: modelInfo.describe(a.id, m.model, { label: m.label.replace(/（.*）$/, ''), codex }) })) };
   });
@@ -692,7 +724,8 @@ function registerActions() {
   const confirmExternal = async (message, detail) => (await dialog.showMessageBox(window, {
     type: 'question', message, detail, buttons: ['确认', '取消'], defaultId: 1, cancelId: 1, noLink: true,
   })).response === 0;
-  const reviewAvailable = id => (liveQuota.low(id)?.left ?? 100) > 0;
+  // research and survey offices skip an AI with nothing left, and one nearly out while two others can do the work (agents() above)
+  const reviewAvailable = id => (liveQuota.low(id)?.left ?? 100) > 0 && (!nearlyOut(id) || agents().filter(a => !nearlyOut(a.id)).length < 2);
   building = floorActions.register({
     reviewAvailable, grades:()=>scorecard?.cells,credentials:secrets,openBrowser:url=>shell.openExternal(url),
     pickFolder:async()=>{const pick=await dialog.showOpenDialog(window,{title:'选择 Google Drive 同步文件夹',properties:['openDirectory']});return pick.canceled?null:pick.filePaths[0];},
@@ -1239,7 +1272,7 @@ function registerActions() {
     const busy = planning.has(request) || [...planning.keys()].some(k => k.startsWith(request + '\u0000'));
     if (kind !== 'critique' && busy) throw new Error('这条需求正在规划中，请稍等');
     if (kind === 'critique' && planning.has(request)) throw new Error('这条需求正在规划中，请稍等');
-    if (kind === 'critique' && who !== undefined && who !== null && !agents().some(a => a.id === who)) throw new Error('这个 AI 还没连接');
+    if (kind === 'critique' && who !== undefined && who !== null && !connectedAgents().some(a => a.id === who)) throw new Error('这个 AI 还没连接');
     const planRole = kind === 'critique' ? null : planningRole();
     const leadership=building.offices.job('algorithm');
     const planId=leadership.provider;
@@ -1624,7 +1657,15 @@ function registerActions() {
     tellPhone('district');
     return saved;
   });
+  // 「看过了」from the computer's list or board, or a phone's board: one record on this computer for both (attention.js).
+  async function attentionSeen(ids) {
+    if (!Array.isArray(ids) || ids.length > 500 || ids.some(id => typeof id !== 'string' || id.length > 200)) throw new Error('refused');
+    const raw = await phoneActions.listProjects({ allRooms: true });
+    markSeen(ids, districtView(raw, { ...districtInputs(), seen: {} }).ids);
+    return districtView(raw, districtInputs());
+  }
   const phoneActions = {
+    attentionSeen,
     machineViews:()=>building.machineViews(),
     officeAction:(name,body,folder)=>building.actions[name](folder,body),
     researchPivot,
@@ -2719,6 +2760,13 @@ function registerActions() {
         error:p.brief.unavailable && !p.brief.folderMissing ? '暂时读不到项目进度' : null };
     }));
     return withDistrict ? { projects, district } : projects;
+  });
+
+  // The person opened 待你处理 (or an entry of it): what they saw is marked, so notices leave and decisions show as seen.
+  handle('attention:seen', async ids => {
+    const view = await attentionSeen(ids);
+    tellPhone('district', null);
+    return view;
   });
 
   // Open a request's folder in the system's file manager: the project folder, or the app's work copy of it.

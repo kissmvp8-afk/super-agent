@@ -363,3 +363,28 @@ test('cleaner selects a cheap available subscription and an independent reviewer
   );
   assert.equal(PERIOD.weekly, 7 * 86400000);
 });
+test('a notice leaves the list once seen; a decision stays, marked seen and moved after the new ones', () => {
+  const now = Date.UTC(2026, 10, 28, 12);
+  const state = {
+    budget: { reached: true, month: '2026-11', pending: [{ id: 'pay', amount: 1, label: '下一次调用' }] },
+    patrol: findings({ projects: [], disks: [], quotas: [{ id: 'claude', name: 'Claude', left: 2, resetsAt: now + 60000, at: now }] }, { now }),
+  };
+  const first = districtView([], state);
+  const notice = first.items.find((r) => r.kind === 'patrol');
+  const decision = first.items.find((r) => r.kind !== 'patrol');
+  assert.ok(notice && notice.notice && !notice.seen);
+  assert.ok(decision && !decision.notice);
+  assert.equal(first.unseen, first.items.length);
+  const seen = Object.fromEntries(first.ids.map((id) => [id, true]));
+  const later = districtView([], { ...state, seen });
+  assert.equal(later.items.some((r) => r.id === notice.id), false);
+  assert.equal(later.items.find((r) => r.id === decision.id).seen, true);
+  assert.equal(later.unseen, 0);
+  assert.ok(later.ids.includes(notice.id));
+  // a new notice arriving later is shown before the decision already looked at
+  state.patrol = findings({ projects: [], disks: [], quotas: [{ id: 'claude', name: 'Claude', left: 1, resetsAt: now + 99000, at: now }] }, { now });
+  const next = districtView([], { ...state, seen });
+  assert.equal(next.items[0].kind, 'patrol');
+  assert.equal(next.items[0].seen, false);
+  assert.equal(next.unseen, 1);
+});

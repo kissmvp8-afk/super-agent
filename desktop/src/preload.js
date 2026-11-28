@@ -165,6 +165,7 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   setDistrictName: name => ipcRenderer.invoke('district:set-name', name),
   onDistrictName: cb => ipcRenderer.on('district:name-changed', (_event, name) => cb(name)),
   listProjects: (district = false) => ipcRenderer.invoke('projects:list', district === true),
+  attentionSeen: ids => ipcRenderer.invoke('attention:seen', ids),
   openFinished: (folder, request, which) => ipcRenderer.invoke('finished:open', String(folder), String(request), String(which)),
   tryFinished: (folder, request, file) => ipcRenderer.invoke('finished:try', String(folder), String(request), String(file)),
   switchProject: folder => ipcRenderer.invoke('project:switch', String(folder)),

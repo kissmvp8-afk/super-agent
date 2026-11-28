@@ -23,6 +23,7 @@
 .city-card-close,.city-entry small,.city-note-name { color:var(--muted); font-size:12px; }
 .city-entry { display:grid; gap:3px; padding:8px 0; text-align:start; width:100%; font:inherit; color:inherit; white-space:normal; overflow-wrap:anywhere; }
 .city-card .city-entry { border-radius:0; border-top:1px solid var(--line); }
+.city-entry.seen > span { color:var(--muted); font-weight:inherit; }
 .city-note-name { display:block; overflow-wrap:anywhere; }
 .city-group:focus { outline:1px solid var(--accent); outline-offset:3px; border-radius:3px; }
 @media (max-width:600px) { .city-mini-stage .city-street { height:112px; } }

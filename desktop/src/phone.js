@@ -794,6 +794,13 @@ class PhoneLink {
           allowStart: this.allowStart, handsOff: HANDS_OFF.includes(s.handsOff) ? s.handsOff : 'watch', canHandsOff: typeof a.setHandsOff === 'function',
           ...(gh ? { github: gh } : {}) };
       }
+      case 'attention-seen': {   // { ids }: what the phone's board showed; notices leave, decisions stay marked 已看过
+        if (!a.attentionSeen) throw new PhoneLinkError(404, '不支持的操作');
+        if (!Array.isArray(b.ids) || b.ids.length > 500 || b.ids.some(id => typeof id !== 'string' || id.length > 200)) throw new PhoneLinkError(400, '请求格式不对');
+        const view = await a.attentionSeen(b.ids);
+        this.notify('district');
+        return { items: view.items, unseen: view.unseen };
+      }
       case 'district-name': {
         if (!Object.hasOwn(b, 'name')) return { name: a.districtName?.() || '我的小区' };
         if (typeof b.name !== 'string' || Array.from(b.name).length > 60) throw new PhoneLinkError(400, '请求格式不对');
