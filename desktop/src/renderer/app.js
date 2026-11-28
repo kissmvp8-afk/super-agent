@@ -1568,7 +1568,8 @@
       if (used) {
         const top = Object.entries(used.models).sort((a, b) => b[1] - a[1]).map(([m, n]) => m + ' ' + n + ' 次').join('、');
         facts.push(['usage', '软件用它：今天 ' + used.today.runs + ' 次 · 最近 7 天 ' + used.week.runs + ' 次（' +
-          used.week.minutes + ' 分钟' + (top ? '；' + top : '') + '）· 最近 30 天 ' + used.month.runs + ' 次']);
+          used.week.minutes + ' 分钟' + (top ? '；' + top : '') + '）· 最近 30 天 ' + used.month.runs + ' 次' +
+          (used.week.counted ? ' · 最近 7 天记到 ' + used.week.counted + ' 次的 token：共 ' + tokenWords(used.week.tokens) : '')]);
       }
       if (facts.length) {
         const more = el('details', 'more helper-facts');
@@ -1889,7 +1890,20 @@
     }
     if (!bill.cells?.length) detail.append(el('p', '', '证据不足'));
     rows.push(detail);
+    const kinds = (state.usageKinds || []).filter(k => k.counted);
+    if (kinds.length) {
+      const spent = el('details', 'bill-details');
+      spent.append(el('summary', '', '这周哪类活最费 token'));
+      for (const k of kinds) spent.append(el('p', '', k.kind + '：' + k.runs + ' 次，记到 ' + k.counted + ' 次共 ' + tokenWords(k.tokens) +
+        '，平均每次 ' + tokenWords(Math.round(k.tokens / k.counted))));
+      spent.append(el('p', 'muted', 'Claude 和 Codex 会报告每次用了多少 token，其他几家的程序暂时不报告，所以没算进来。'));
+      rows.push(spent);
+    }
     ui.bill.replaceChildren(...rows);
+  }
+
+  function tokenWords(n) {
+    return n >= 10000 ? (n / 10000).toFixed(n >= 100000 ? 0 : 1) + ' 万 token' : n + ' token';
   }
 
   function renderAll() {
@@ -3416,7 +3430,7 @@
     const s = await loadOutline();
     if (seq !== openOutlineSeq) return;
     if (startDraft && current === item && s && !s.latest && !s.approval && !s.running && plannerConnected(s)) {
-      await (state.autopilot ? runAutopilotPlan() : runPlanner('draft'));
+      await startPlanning();
     }
   }
 
@@ -5335,6 +5349,25 @@
     if (bench.length) await runCritics(bench);
   }
 
+  // What starts by itself when a request is opened for the first time: a small change the coordinator sent to 小改动快车道 is written
+  // once and checked once (the usual start approval still applies); everything else is planned as before.
+  async function startPlanning() {
+    if (outlineState && outlineState.lane === 'fast' && !outlineState.professionalMode) {
+      const request = current && current.id;
+      try {
+        const res = await api.fastStart(request);
+        if (res && res.approved) { ui.outlineError.textContent = ''; showToast('这是个小改动：不拟大纲，直接由一家写、另一家查'); }
+        if (current && current.id === request) await loadOutline();
+        return;
+      } catch (error) {
+        if (!current || current.id !== request) return;
+        ui.outlineError.textContent = plainError(error);
+        return;
+      }
+    }
+    return state.autopilot ? runAutopilotPlan() : runPlanner('draft');
+  }
+
   async function runAutopilotPlan() {
     if (!current) return;
     const reqId = current.id;
@@ -5981,7 +6014,7 @@
       const item = requestsById.get(sent.id);
       if (item) {
         await openOutline(item);
-        if (outlineState && outlineState.planner && !outlineState.latest && !outlineState.running) await runAutopilotPlan();
+        if (outlineState && outlineState.planner && !outlineState.latest && !outlineState.running) await startPlanning();
       }
     }
   });

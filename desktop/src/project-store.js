@@ -61,6 +61,7 @@ function defaultProject() {
     },
     pastRouteChoices: {},   // original message id -> choice; offline phones can replay a button after chat rolls over
     supplements: {},   // request id -> original messages, retained after the chat log rolls over
+    fastLanes: {},     // request id -> true: a small change that goes straight to 小改动快车道 (no outline)
     rollingSummary: '',
     messages: [],                 // [{ id, role: 'user'|'coordinator'|'report', text, at, kind?, route?, suggestions?, requestId?, dedupeKey? }]
   };
@@ -376,6 +377,19 @@ class ProjectStore {
     }
   }
 
+  // A request sent to 小改动快车道 when it was written down (main.js laneFor); kept for the last 200 such requests.
+  setFastLane(folder, request) {
+    if (typeof request !== 'string' || !/^[a-z0-9-]{1,80}$/i.test(request)) return;
+    const p = this._ensure(folder);
+    p.fastLanes[request] = true;
+    const ids = Object.keys(p.fastLanes);
+    for (const old of ids.slice(0, Math.max(0, ids.length - 200))) delete p.fastLanes[old];
+    try { this.save(true); } catch { delete p.fastLanes[request]; }
+  }
+  fastLane(folder, request) {
+    return this.projects[folder]?.fastLanes?.[request] === true;
+  }
+
   supplementContext(folder, request) {
     const notes = this.projects[folder]?.supplements?.[request];
     return notes?.length ? '\n\n用户补充：\n' + notes.map(n => n.text).join('\n') : '';
@@ -542,6 +556,9 @@ function load(file) {
         if (Array.isArray(notes) && /^[a-z0-9-]{1,80}$/i.test(id) && !Object.hasOwn(Object.prototype, id))
           base.supplements[id] = notes.filter(n => n && typeof n.id === 'string' && typeof n.text === 'string');
       }
+    }
+    for (const [id, on] of Object.entries(entry.fastLanes || {})) {
+      if (on === true && /^[a-z0-9-]{1,80}$/i.test(id) && !Object.hasOwn(Object.prototype, id)) base.fastLanes[id] = true;
     }
     base.rollingSummary = clean(entry.rollingSummary || '', MAX_ROLLING_SUMMARY);
     base.messages = (Array.isArray(entry.messages) ? entry.messages : [])

@@ -65,7 +65,7 @@ test('models: the presets per level, and names that are refused on the command l
   assert.equal(providers.modelFor('deepseek', 'normal'), 'deepseek/deepseek-v4-flash');
   assert.equal(providers.modelFor('codex', 'hard'), null);   // not verified: the program's own default
   assert.match(providers.strengths('claude'), /写代码/);
-  assert.deepEqual(planner.argsFor('claude', 'write', 'opus'), ['--model', 'opus', '--effort', 'high', '-p', '--permission-mode', 'acceptEdits']);
+  assert.deepEqual(planner.argsFor('claude', 'write', 'opus'), ['--model', 'opus', '--effort', 'high', '-p', '--output-format', 'stream-json', '--verbose', '--permission-mode', 'acceptEdits']);
   assert.deepEqual(planner.argsFor('codex', 'review', 'gpt-x'), ['exec', '-m', 'gpt-x', '--skip-git-repo-check', '-s', 'read-only', '-']);
   assert.deepEqual(planner.argsFor('antigravity', 'plan', null), planner.HEADLESS.antigravity.args);
   assert.deepEqual(planner.argsFor('gemini', 'plan', null), planner.HEADLESS.antigravity.args);   // an older outline
@@ -158,6 +158,10 @@ test('the work copy: the project is copied, versions are recorded outside it, a 
       assert.deepEqual(again.files, ['new.txt']);
       assert.equal(fs.readFileSync(path.join(project, 'new.txt'), 'utf8'), 'bigger\n');
       assert.equal(ws.base().first, first, 'the version before any work is kept');
+      const diff = await ws.diffText(first, second);   // a recheck shows the checker only this
+      assert.match(diff, /-v1\n\+v2/);
+      assert.match(await ws.diffText(first, second, 20), /改动太长/);
+      await assert.rejects(ws.diffText('HEAD', second), /版本不对/);
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
 
@@ -288,7 +292,7 @@ test('the worker does each module in turn, each step with the model the module w
       assert.deepEqual(state.modules[1].criteria.map(c => c.result), ['pass', 'pending']);
       const log = fs.readFileSync(box.log, 'utf8').trim().split('\n');
       assert.equal(log.length, 4);
-      assert.match(log[0], /^claude \[--model\] \[sonnet\] \[--effort\] \[medium\] \[-p\] \[--permission-mode\] \[acceptEdits\] cwd:.*\/lanes\/0$/);
+      assert.match(log[0], /^claude \[--model\] \[sonnet\] \[--effort\] \[medium\] \[-p\] \[--output-format\] \[stream-json\] \[--verbose\] \[--permission-mode\] \[acceptEdits\] cwd:.*\/lanes\/0$/);
       assert.match(log[1], /^codex \[exec\] \[--skip-git-repo-check\] \[-s\] \[read-only\] \[-\] cwd:.*super-agent-check-.* files:README.md,module1.txt,$/);
       assert.match(log[2], /^claude \[--model\] \[opus\] /, 'the hard module was dispatched to the hard model');
       assert.match(log[3], /^codex \[exec\] \[-m\] \[gpt-x\] /, 'and its check to the model chosen for it');

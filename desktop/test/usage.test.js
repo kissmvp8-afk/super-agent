@@ -22,14 +22,31 @@ test('runs are counted per provider: today, 7 and 30 days, by model; old runs ar
     usage.record('codex', null, 'review', 30000, true);
     usage.record('claude', 'opus', 'unknown-mode', 1, true);                     // ignored
     const s = new Usage(file, { now: () => clock }).summary();
-    assert.deepEqual(s.claude.today, { runs: 1, minutes: 3 });
-    assert.deepEqual(s.claude.week, { runs: 2, minutes: 4 });
-    assert.deepEqual(s.claude.month, { runs: 3, minutes: 6 });
+    assert.deepEqual(s.claude.today, { runs: 1, minutes: 3, tokens: 0, counted: 0 });
+    assert.deepEqual(s.claude.week, { runs: 2, minutes: 4, tokens: 0, counted: 0 });
+    assert.deepEqual(s.claude.month, { runs: 3, minutes: 6, tokens: 0, counted: 0 });
     assert.deepEqual(s.claude.models, { opus: 1, sonnet: 1 });
     assert.deepEqual(s.codex.models, { 默认模型: 1 });
     const stored = JSON.parse(fs.readFileSync(file, 'utf8'));
     assert.equal(stored.length, 4, 'the 70-day-old run is gone');
     assert.ok(stored.every(r => Object.keys(r).sort().join() === 'at,mode,model,ms,ok,provider'));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('tokens a program reported are kept with the kind of work and summed per provider and per kind; nothing of the prompt is kept', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-usage-'));
+  try {
+    const usage = new Usage(path.join(dir, 'usage.json'), { now: () => 1e12 });
+    usage.record('claude', 'opus', 'plan', 1000, true, null, { tokens: { input: 30000, output: 2000, cached: 20000 }, promptChars: 9000, kind: '拟定大纲' });
+    usage.record('claude', 'opus', 'plan', 1000, true, null, { tokens: { input: 10000, output: 1000 }, promptChars: 900, kind: '拟定大纲' });
+    usage.record('codex', null, 'text', 1000, true, null, { tokens: { total: 5000 }, kind: '判断补充还是新需求' });
+    usage.record('antigravity', null, 'review', 1000, true, null, { tokens: null, kind: null });
+    const s = usage.summary();
+    assert.deepEqual([s.claude.week.tokens, s.claude.week.counted, s.codex.week.tokens, s.antigravity.week.counted], [43000, 2, 5000, 0]);
+    assert.deepEqual(usage.kinds().map(k => [k.kind, k.runs, k.counted, k.tokens]),
+      [['拟定大纲', 2, 2, 43000], ['判断补充还是新需求', 1, 1, 5000], ['检查', 1, 0, 0]]);
+    assert.deepEqual(usage.runs[0].tokens, { input: 30000, output: 2000, cached: 20000, total: 32000 });
+    assert.equal(usage.runs[0].promptChars, 9000);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 

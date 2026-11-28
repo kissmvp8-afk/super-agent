@@ -2,7 +2,8 @@
 const { writeStateJson } = require('./state-json');
 // How much the app has used each AI (docs/desktop.md): every run the app starts (planning, writing, checking, desensitizing) is
 // counted with its provider, model, purpose and duration, in <userData>/usage.json, kept for 60 days. Only counts and times:
-// never a prompt, an answer or a credential. This is what the APP used; the vendor's own quota (what is left of a subscription)
+// never a prompt, an answer or a credential. Where the AI's program reports it (Claude exactly, Codex its total) the tokens of the run
+// are kept too, with the length of what was sent and the kind of work, so token use can be compared over time. This is what the APP used; the vendor's own quota (what is left of a subscription)
 // is shown by the vendor's program where it offers that (quota below).
 
 const fs = require('node:fs');
@@ -10,7 +11,7 @@ const path = require('node:path');
 
 const KEEP_DAYS = 60;
 const DAY = 24 * 3600 * 1000;
-const MODES = new Set(['plan', 'write', 'review']);
+const MODES = new Set(['plan', 'write', 'review', 'text']);
 
 class Usage {
   constructor(file, { now = () => Date.now() } = {}) {
@@ -19,10 +20,13 @@ class Usage {
     this.runs = load(file);
   }
 
-  record(provider, model, mode, ms, ok, budgetId = null) {
+  record(provider, model, mode, ms, ok, budgetId = null, { tokens = null, promptChars = null, kind = null } = {}) {
     if (typeof provider !== 'string' || !MODES.has(mode)) return;
+    const used = tokenCount(tokens);
     this.runs.push({ at: this.now(), provider, model: typeof model === 'string' ? model : null, mode,
-      ms: Math.max(0, Math.round(Number(ms) || 0)), ok: ok === true, ...(budgetId ? { budgetId } : {}) });
+      ms: Math.max(0, Math.round(Number(ms) || 0)), ok: ok === true, ...(budgetId ? { budgetId } : {}),
+      ...(used ? { tokens: used } : {}), ...(Number.isFinite(promptChars) && promptChars >= 0 ? { promptChars: Math.round(promptChars) } : {}),
+      ...(typeof kind === 'string' && kind ? { kind: kind.slice(0, 40) } : {}) });
     const oldest = this.now() - KEEP_DAYS * DAY;
     this.runs = this.runs.filter(r => r.at >= oldest);
     try {
@@ -31,15 +35,33 @@ class Usage {
     } catch { /* counting is a convenience; it never stops the work */ }
   }
 
-  // Per provider: today, the last 7 days and the last 30 days ({runs, minutes}), and the last 7 days by model.
+  // The last 7 days by kind of work: runs, tokens where known (and how many runs they cover), most tokens first.
+  kinds(limit = 8) {
+    const since = this.now() - 7 * DAY, out = new Map();
+    for (const r of this.runs) {
+      if (r.at < since) continue;
+      const key = r.kind || ({ write: '写代码', review: '检查', text: '整理文字' }[r.mode] || '规划和对话');
+      const k = out.get(key) || { kind: key, runs: 0, counted: 0, tokens: 0 };
+      k.runs += 1;
+      if (r.tokens) { k.counted += 1; k.tokens += r.tokens.total; }
+      out.set(key, k);
+    }
+    return [...out.values()].sort((a, b) => b.tokens - a.tokens || b.runs - a.runs).slice(0, limit);
+  }
+
+  // Per provider: today, the last 7 days and the last 30 days ({runs, minutes, tokens, counted}), and the last 7 days by model.
   summary() {
     const now = this.now();
     const start = new Date(now);
     start.setHours(0, 0, 0, 0);
     const out = {};
     for (const r of this.runs) {
-      const p = out[r.provider] || (out[r.provider] = { today: { runs: 0, minutes: 0 }, week: { runs: 0, minutes: 0 }, month: { runs: 0, minutes: 0 }, models: {} });
-      const add = bucket => { bucket.runs += 1; bucket.minutes += r.ms / 60000; };
+      const bucket = () => ({ runs: 0, minutes: 0, tokens: 0, counted: 0 });
+      const p = out[r.provider] || (out[r.provider] = { today: bucket(), week: bucket(), month: bucket(), models: {} });
+      const add = b => {
+        b.runs += 1; b.minutes += r.ms / 60000;
+        if (r.tokens) { b.tokens += r.tokens.total; b.counted += 1; }
+      };
       if (r.at >= start.getTime()) add(p.today);
       if (r.at >= now - 7 * DAY) {
         add(p.week);
@@ -51,6 +73,16 @@ class Usage {
     for (const p of Object.values(out)) for (const b of [p.today, p.week, p.month]) b.minutes = Math.round(b.minutes);
     return out;
   }
+}
+
+// {input, output, cached, total} from what the program reported ({input, output, cached} or only {total}); null when unknown.
+function tokenCount(tokens) {
+  if (!tokens || typeof tokens !== 'object') return null;
+  const n = v => Number.isFinite(v) && v >= 0 ? Math.round(v) : null;
+  const input = n(tokens.input), output = n(tokens.output), cached = n(tokens.cached);
+  const total = n(tokens.total) ?? ((input ?? 0) + (output ?? 0));
+  if (!total) return null;
+  return { ...(input !== null ? { input } : {}), ...(output !== null ? { output } : {}), ...(cached ? { cached } : {}), total };
 }
 
 function load(file) {

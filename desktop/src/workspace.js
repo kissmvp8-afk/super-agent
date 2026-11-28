@@ -358,6 +358,13 @@ class Workspace {
     return this.git(['diff', '--no-color', '--no-ext-diff', '--no-renames', first, head, '--', rel], options);
   }
 
+  // The whole change between two recorded versions as text, cut at `max` characters (what a checker needs to see on a recheck).
+  async diffText(first, head, max = 12000) {
+    for (const c of [first, head]) if (!/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(String(c))) throw new WorkspaceError('版本不对');
+    const text = await this.git(['diff', '--no-color', '--no-ext-diff', '--no-renames', first, head]);
+    return text.length > max ? text.slice(0, max) + '\n……（改动太长，后面省略；请直接看文件）' : text;
+  }
+
   // What changed between two recorded versions (for example: what one module did).
   async changesBetween(first, head) {
     for (const c of [first, head]) if (!/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(String(c))) throw new WorkspaceError('版本不对');
