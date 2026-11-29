@@ -55,6 +55,7 @@ function fakeApp() {
   }
   const app = {
     log, briefFor,
+    attentionSeen: async ids => { log.push(['attention-seen', ids.length]); return {}; },   // the board keeps what it shows
     researchRoom: () => experimentCard(experimentState),
     answerResearch: (folder, id, version, option) => { assert.equal(version, experimentCard(experimentState).version); log.push(['experiment', folder, id, option]); experimentState.ask = null; },
     ownsRequest: async (folder, id) => (await app.listRequests(folder)).some(r => r.id === id),
@@ -346,7 +347,7 @@ async function main() {
         // a question: what you asked shows at once with the dots, then the coordinator's answer under it, in the conversation
         await page.fill('#ask', '现在做到哪了？');
         await page.click('#send');
-        await page.locator('#list .turn[data-id="asking"] .typing').waitFor();
+        await page.locator('#list .turn[data-id="asking"] .doing').waitFor();
         await page.locator('#list .ai', { hasText: '大纲写好了，等你确认开工' }).waitFor();
         await page.waitForFunction(() => !document.querySelector('#list .turn[data-id="asking"]'));
         assert.equal(await page.locator('#list .me', { hasText: '现在做到哪了？' }).count(), 1, 'said once');
