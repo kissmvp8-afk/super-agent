@@ -412,6 +412,8 @@
   const neighborhood = window.Neighborhood.mount($('neighborhood'), {
     onIdeas:()=>openIdeas(null),
     onVisit: visitFloor, phone: true,
+    // 看过公告栏：只是告知的事收起，要拍板的标成「已看过」（电脑上记着，电脑和别的手机一起变）
+    onSeen: ids => api('attention-seen', { ids }).then(view => { if (view?.items) { district = { ...district, ...view }; store.set('district', district); drawStart(); drawNow(); } }, () => {}),
     canAct: it => Boolean(state?.allowStart) || !['outline','paid','choose','merge','pivot','paper-proof'].includes(it.kind),
     // 公告栏上直接拍板：研究回头、会审分歧、论文放行、专家草稿、失联训练止损
     async onDecide(it, value) {

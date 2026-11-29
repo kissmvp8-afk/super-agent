@@ -95,7 +95,7 @@
   const neighborhood = window.Neighborhood.mount($('neighborhood'), { onIdeas:()=>openIdeas(null), onVisit(p, f) {
     const room = (f?.roomCount ?? f?.rooms.length) === 1 ? f.rooms[0] : null;
     goTo(p.id, room?.id, f?.id);
-  }, onItem: openAttention,
+  }, onItem: openAttention, onSeen: ids => { markSeen(ids); settleSeen(); },
     onRename: api.setDistrictName ? name => api.setDistrictName(name) : null,   // 小区改名：存在电脑上，手机同步
     // 公告栏上直接拍板（研究回头、会审分歧、专家草稿、失联训练止损）；答完条目由电脑撤下
     onDecide: api.researchPivot && api.reviewChoice ? async (it, value) => {
@@ -319,10 +319,29 @@
     }
   }
 
+  // Looking at the list counts as seeing it: notices then leave (when the list closes, not under the pointer), decisions stay as
+  // 已看过 until they are made (attention.js).
+  let seenPending = null;
+  function markSeen(ids) {
+    ids = ids.filter(id => { const it = district.items.find(x => x.id === id); return it && !it.seen; });
+    if (!ids.length) return;
+    for (const it of district.items) if (ids.includes(it.id)) it.seen = true;
+    seenPending = api.attentionSeen(ids).catch(() => null);
+  }
+  async function settleSeen() {
+    const waiting = seenPending;
+    seenPending = null;
+    const fresh = waiting && await waiting;
+    district = fresh ? { ...district, ...fresh } : { ...district, items: district.items.filter(it => !(it.notice && it.seen)) };
+    renderAttention();
+    neighborhood.update(projectsCache, district);
+  }
+
   function closeAttention() {
     if (!ui.attentionPop || ui.attentionPop.hidden) return;
     glide(ui.attentionPop, false);
     if (ui.attentionButton) ui.attentionButton.setAttribute('aria-expanded', 'false');
+    settleSeen();
   }
 
   function renderAttention() {
@@ -330,15 +349,20 @@
     const items = collectAttention();
     show(ui.attentionButton, items.length > 0);
     if (!items.length) { closeAttention(); return; }
+    const fresh = items.filter(it => !it.seen).length;
+    // all seen, only decisions left: the button stays, quieter, so it no longer looks like something new
     ui.attentionButton.textContent = '待你处理 ' + items.length;
-    ui.attentionSub.textContent = items.length + ' 项';
+    ui.attentionButton.classList.toggle('all-seen', fresh === 0);
+    ui.attentionSub.textContent = items.length + ' 项' + (fresh && fresh < items.length ? '，' + fresh + ' 项新的' : '');
     ui.attentionList.replaceChildren(...items.map(it => {
       const li = el('li');
-      const b = el('button', 'attention-item ' + it.kind);
+      const b = el('button', 'attention-item ' + it.kind + (it.seen ? ' seen' : ''));
       b.type = 'button';
       b.dataset.entry = it.id;
-      b.append(el('span', 'attention-title', it.label), el('span', 'attention-meta', [it.projectName, it.floorName, it.text].filter(Boolean).join(' · ')));
-      b.addEventListener('click', () => { closeAttention(); openAttention(it); });
+      const title = el('span', 'attention-title', it.label);
+      if (it.seen && !it.notice) title.append(el('span', 'attention-seen', '已看过，等你决定'));
+      b.append(title, el('span', 'attention-meta', [it.projectName, it.floorName, it.text].filter(Boolean).join(' · ')));
+      b.addEventListener('click', () => { markSeen([it.id]); closeAttention(); openAttention(it); });
       li.append(b);
       return li;
     }));
@@ -348,9 +372,11 @@
     ui.attentionButton.addEventListener('click', event => {
       event.stopPropagation();
       const open = ui.attentionPop.hidden;
-      glide(ui.attentionPop, open);
-      ui.attentionButton.setAttribute('aria-expanded', String(open));
-      if (open) renderAttention();
+      if (!open) { closeAttention(); return; }
+      glide(ui.attentionPop, true);
+      ui.attentionButton.setAttribute('aria-expanded', 'true');
+      renderAttention();
+      markSeen(collectAttention().map(it => it.id));
     });
     document.addEventListener('pointerdown', event => {
       if (!ui.attentionPop.hidden && !event.target.closest('.attention-wrap')) closeAttention();

@@ -727,6 +727,10 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .attention-item.finished { border-left: 3px solid var(--done-line); background: color-mix(in srgb, var(--done-bg) 45%, var(--glass-strong)); }
 .attention-title { font-size: var(--fs-s); font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .attention-meta { font-size: var(--fs-xs); color: var(--muted); }
+.attention-item.seen { opacity: .72; background: var(--panel); }
+.attention-item.seen:hover { opacity: 1; }
+.attention-seen { font-size: 11px; color: var(--off); }
+.chip.attention.all-seen { color: var(--ink-soft); font-weight: 500; border-color: var(--line); background: var(--glass-strong); }
 
 /* Sidebar search (shown once there are many projects) */
 .projects-tools { display: flex; flex-direction: column; gap: 6px; }

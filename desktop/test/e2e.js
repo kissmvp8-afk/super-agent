@@ -1177,7 +1177,7 @@ read answer
     assert.ok(locked.opened);
     assert.deepEqual(locked.api, [
       'activateFloor', 'addAttachments', 'addFloors', 'adoptRole', 'answerBudget', 'applyWork', 'approveOutline', 'arenaAdopt', 'arenaStart',
-      'askAssistant', 'autoStartOutline', 'cancelPlanner', 'cancelUpdate', 'checkMachine', 'checkQuota', 'chooseProject', 'chooseProviders',
+      'askAssistant', 'attentionSeen', 'autoStartOutline', 'cancelPlanner', 'cancelUpdate', 'checkMachine', 'checkQuota', 'chooseProject', 'chooseProviders',
       'clearUpdates', 'closeTerminal', 'continueWork', 'decide', 'decideAll', 'detectProviders', 'dismissFloorRelay', 'dismissHabit', 'editOutline',
       'exportRole', 'fastStart', 'floorDocument', 'floorRoom', 'forgetGotcha', 'forgetPreference', 'foundProject', 'githubDeliver', 'githubMerge',
       'githubFeedback', 'githubReturnFeedback', 'githubOpen', 'githubProject', 'githubPublish', 'githubRepos', 'githubTake', 'githubView', 'importTeam', 'input', 'keepRule',

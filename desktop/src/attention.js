@@ -61,6 +61,9 @@ function requestNeeds(item, planning = false) {
   return [];
 }
 
+// Kinds that only tell the person something: seen once is enough. Everything else waits for an answer.
+const NOTICE_KINDS = new Set(['patrol', 'audit']);
+
 function districtView(projects, state) {
   const items = [],
     places = new Map(),
@@ -170,11 +173,24 @@ function districtView(projects, state) {
       audit: failure.id,
     });
   }
+  // What the person has already seen (state.seen: entry id -> true, kept by the app). A notice (something to know, nothing to
+  // decide: a quota running low, a patrol finding, why the cleaner kept a note) is done once seen and leaves the list; it comes back
+  // only if it goes away and happens again. A decision stays until it is made (then it leaves by itself, everywhere: the board,
+  // 待你处理 and the phone read this one list), marked as seen and put after the ones not looked at yet.
+  const seen = state.seen || {};
+  for (const it of items) {
+    // a lost training machine keeps its 「停下本轮」 button until it is answered
+    it.notice = NOTICE_KINDS.has(it.kind) && !(it.kind === 'patrol' && it.patrol === 'train' && it.request);
+    it.seen = Boolean(seen[it.id]);
+  }
+  const shown = items.filter(it => !(it.notice && it.seen));
   const rank = (k) =>
     ['budget', 'patrol', 'audit', 'failed', 'stuck'].includes(k) ? 0 : ['finished', 'merge'].includes(k) ? 2 : 1;
-  items.sort((a, b) => rank(a.kind) - rank(b.kind));
+  shown.sort((a, b) => Number(a.seen) - Number(b.seen) || rank(a.kind) - rank(b.kind));
   return {
-    items,
+    items: shown,
+    unseen: shown.filter(it => !it.seen).length,
+    ids: items.map(it => it.id),
     name: state.districtName || '我的小区',
     patrolAt: state.patrolAt || null,
     cleaning: state.cleaner?.last || null,
@@ -203,4 +219,4 @@ function districtReport(projects, state, spentFor, named = null) {
   }
   return {reply:lines.join('\n'),links,choices:[]};
 }
-module.exports = { districtView, districtReport, requestNeeds, pivotNeeds, splitNeeds, projectId, patrolId };
+module.exports = { NOTICE_KINDS, districtView, districtReport, requestNeeds, pivotNeeds, splitNeeds, projectId, patrolId };

@@ -196,5 +196,5 @@ test('a real research drive pauses for one independent review, then resumes only
   assert.equal(done.cycles[1].review.items[0].choice,'critic');
   assert.match(done.roadmap.notes,/第 2 个大循环，接着第 2 轮的最好结果/);
   assert.match(done.roadmap.notes,/摩擦补偿/);
-  assert.deepEqual(contacts,['claude','codex']);
+  assert.deepEqual(contacts,['claude','antigravity']);   // the survey floor's draft is critiqued by Gemini, as research is
 });
