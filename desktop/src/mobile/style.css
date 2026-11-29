@@ -381,7 +381,8 @@ li.open > .fold, .open > .fold { grid-template-rows: 1fr; }
 .htitle { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; }
 .hname { font-family: var(--font-serif); font-weight: 600; font-size: 18px; letter-spacing: .02em; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .htitle .link { margin-top: 0; font-size: 12px; }
-.feed { padding: 8px 0 calc(130px + var(--safe-b)); }
+.home { padding-bottom: calc(130px + var(--safe-b)); }
+.feed { padding: 8px 0 12px; }
 .turn { display: flex; flex-direction: column; gap: 10px; }
 .tcard { align-items: center; }
 .tcard .ring { margin-top: 0; align-self: flex-start; margin-top: 2px; }

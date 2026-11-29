@@ -82,9 +82,10 @@
 
 /* the building: actions inside each row, shown on hover / focus / the picked floor, so every floor is as wide */
 .fl-acts { position: absolute; right: 54px; top: 50%; transform: translateY(-50%); display: flex; gap: 10px; align-items: center;
-  padding: 2px 10px; border-radius: 999px; background: var(--fl-wall, var(--panel)); font-size: 12px;
+  padding: 2px 10px; border-radius: 999px; background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow-1, none); font-size: 12px;
   opacity: 0; pointer-events: none; transition: opacity var(--motion-fast, .15s) var(--ease, ease); }
 .fl-floor:hover .fl-acts, .fl-floor:focus-within .fl-acts, .fl-floor.on .fl-acts { opacity: 1; pointer-events: auto; }
+.fl-floor:has(.fl-acts):is(:hover, :focus-within, .on) .fl-text { padding-right: 68px; }
 .fl-acts .link { font-size: 12px; }
 .fl-acts .fl-remove { color: var(--muted); }
 .fl-acts .fl-remove:hover { color: var(--danger); }
@@ -96,8 +97,32 @@
 .fl.picked .fl-roof { min-height: 24px; padding-bottom: 3px; }
 .chat.on-floor .floors-slot { margin-bottom: 6px; }
 
-/* the building and the conversation scroll as one, so nothing sits over the messages (2026-11-29) */
-#chat > .chat-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; overscroll-behavior: contain;
-  scrollbar-gutter: stable; }
+/* pinned one-line floor switcher: always visible above the scroll without squeezing the conversation */
+.floor-nav { flex-shrink: 0; display: flex; align-items: center; gap: 6px; margin: 0 0 8px; padding: 0 0 8px;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 80%, transparent); overflow-x: auto; scrollbar-width: none; }
+.floor-nav::-webkit-scrollbar { display: none; }
+.floor-nav[hidden] { display: none; }
+.floor-nav-sep { width: 1px; height: 14px; flex: none; background: var(--line); margin: 0 2px; }
+.floor-nav-pill { flex: none; display: inline-flex; align-items: center; gap: 6px; padding: 4px 11px; border-radius: var(--r-pill, 999px);
+  border: 1px solid var(--line); background: var(--panel); color: var(--ink-soft, var(--text)); font: inherit; font-size: var(--fs-xs, 12px);
+  cursor: pointer; white-space: nowrap;
+  transition: border-color var(--motion-fast, .15s) var(--ease, ease), background-color var(--motion-fast, .15s) var(--ease, ease), color var(--motion-fast, .15s) var(--ease, ease); }
+.floor-nav-pill:hover { border-color: color-mix(in srgb, var(--accent) 42%, var(--line)); color: var(--text); }
+.floor-nav-pill.on { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 9%, var(--panel)); font-weight: 550; }
+.floor-nav-pill.shell { border-style: dashed; color: var(--muted); }
+.floor-nav-pill.shell.on { border-style: solid; color: var(--accent); }
+.floor-nav-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--off); }
+.floor-nav-dot.ask { background: var(--accent); }
+.floor-nav-dot.active { background: var(--todo-line, #c49a4a); }
+.floor-nav-dot.done { background: var(--ok, #4f7a5a); }
+.floor-nav-dot.shell { background: transparent; border: 1.5px solid var(--muted); box-sizing: border-box; }
+.floor-nav-top { margin-left: auto; flex: none; font-size: var(--fs-xs, 12px); color: var(--muted); white-space: nowrap; padding: 2px 4px; }
+.floor-nav-top:hover { color: var(--accent); }
+
+/* the building, requests and the Project Assistant conversation scroll as one (2026-11-29) */
+#chat > .chat-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 12px;
+  overscroll-behavior: contain; scrollbar-gutter: stable; padding: 2px 2px 10px; }
 #chat > .chat-scroll > * { flex-shrink: 0; }
-#chat > .chat-scroll > .messages { flex: 1 0 auto; overflow: visible; }
+#chat > .chat-scroll > .messages { flex: 0 0 auto; overflow: visible; padding: 0; }
+#chat > .chat-scroll > .messages:empty { display: none; }
+#chat > .chat-scroll > .empty { margin: auto 0; padding: 28px 12px; }
