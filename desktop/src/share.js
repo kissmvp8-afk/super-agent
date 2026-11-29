@@ -64,33 +64,36 @@ function parseAi(output, files) {
   });
 }
 
+// The AI sees only the automatically scrubbed copy. Its replacements must match those files.
+async function reviewFiles(files, runAi, prompt) {
+  if (!runAi) return { done: false, items: [], error: null };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'super-agent-share-'));
+  try {
+    for (const [rel, data] of Object.entries(files)) {
+      const target = path.join(dir, ...rel.split('/'));
+      if (path.dirname(target) !== dir) fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, Buffer.from(data, 'base64'));
+    }
+    const items = parseAi(await runAi(prompt(), dir), files);
+    for (const item of items) {
+      const value = Buffer.from(files[item.file], 'base64').toString('utf8').split(item.find).join(item.replace);
+      files[item.file] = Buffer.from(value, 'utf8').toString('base64');
+    }
+    return { done: true, items: items.map(i => ({ file: i.file, why: i.why })), error: null };
+  } catch (error) {
+    return { done: false, items: [], error: error instanceof ShareError ? error.message : 'AI 没能完成脱敏检查' };
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 // Desensitize a package. runAi(prompt, cwd) runs the checking AI read only (planner.run in 'review' mode) and returns its output;
 // if it fails, the automatic passes still apply and the report says the AI pass did not happen.
 async function desensitize(pkg, { runAi = null } = {}) {
   const original = validatePackage(pkg);
   const first = scrub(original);
   if (!Object.keys(first.files).length) throw new ShareError('去掉不能公开的文件以后，这个模块里没有剩下文件');
-  const ai = { done: false, items: [], error: null };
-  if (runAi) {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'super-agent-share-'));
-    try {
-      for (const [rel, data] of Object.entries(first.files)) {
-        const target = path.join(dir, ...rel.split('/'));
-        fs.mkdirSync(path.dirname(target), { recursive: true });
-        fs.writeFileSync(target, Buffer.from(data, 'base64'));
-      }
-      const items = parseAi(await runAi(aiPrompt(original), dir), first.files);
-      for (const item of items) {
-        const value = Buffer.from(first.files[item.file], 'base64').toString('utf8').split(item.find).join(item.replace);
-        first.files[item.file] = Buffer.from(value, 'utf8').toString('base64');
-      }
-      Object.assign(ai, { done: true, items: items.map(i => ({ file: i.file, why: i.why })) });
-    } catch (error) {
-      ai.error = error instanceof ShareError ? error.message : 'AI 没能完成脱敏检查';
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
-  }
+  const ai = await reviewFiles(first.files, runAi, () => aiPrompt(original));
   const cleaned = validatePackage({ format: original.format, name: original.name, summary: original.summary, tags: original.tags,
     criteria: original.criteria, files: first.files }, { withId: false });
   return { package: cleaned, dropped: first.dropped, redactions: first.redactions, ai, blocked: leftovers(cleaned.files) };
@@ -119,23 +122,7 @@ async function desensitizeRole(role, { runAi = null } = {}) {
   const files = {};
   for (const [file, field] of Object.entries(ROLE_FIELDS)) files[file] = Buffer.from(original[field], 'utf8').toString('base64');
   const first = scrub({ files });
-  const ai = { done: false, items: [], error: null };
-  if (runAi) {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'super-agent-share-'));
-    try {
-      for (const [rel, data] of Object.entries(first.files)) fs.writeFileSync(path.join(dir, rel), Buffer.from(data, 'base64'));
-      const items = parseAi(await runAi(roleAiPrompt(original), dir), first.files);
-      for (const item of items) {
-        const value = Buffer.from(first.files[item.file], 'base64').toString('utf8').split(item.find).join(item.replace);
-        first.files[item.file] = Buffer.from(value, 'utf8').toString('base64');
-      }
-      Object.assign(ai, { done: true, items: items.map(i => ({ file: i.file, why: i.why })) });
-    } catch (error) {
-      ai.error = error instanceof ShareError ? error.message : 'AI 没能完成脱敏检查';
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
-  }
+  const ai = await reviewFiles(first.files, runAi, () => roleAiPrompt(original));
   const fields = {};
   for (const [file, field] of Object.entries(ROLE_FIELDS)) fields[field] = Buffer.from(first.files[file], 'base64').toString('utf8');
   let cleaned;

@@ -1,6 +1,7 @@
 """The desktop app's work on an approved outline: grants, steps, review rounds, the user's acceptance. Synthetic only; no AI is run."""
 import json
 from pathlib import Path
+import sqlite3
 import tempfile
 import unittest
 
@@ -88,6 +89,31 @@ class LedgerTests(unittest.TestCase):
             self.start(T0 + 10)
         with self.assertRaisesRegex(WorkError, '对不上'):   # a later start must name the same outline as the first
             self.ledger.start('r1', {'version': 4, 'digest': fingerprint(changed)}, changed, now=T0 + 3 * 3600)
+
+    def test_details_keep_full_scores_and_file_history_while_only_showing_thirty_steps(self):
+        self.start()
+        db = self.ledger.db
+        with db:
+            for n in range(1, 36):
+                write = n % 2 == 1
+                db.execute('''INSERT INTO work_steps
+                    (request_id, idx, step_no, kind, round, grant_no, provider, started_at, finished_at, outcome, files)
+                    VALUES ('r1', 1, ?, ?, 1, 1, ?, ?, ?, ?, ?)''',
+                    (n, 'write' if write else 'review', 'claude' if write else 'codex', T0+n, T0+n+1,
+                     'changes' if n == 2 else 'ok', json.dumps(['shared.py', f'f{n}.py']) if write else None))
+            db.execute("""UPDATE work_steps SET parts='[{"file":"part.py"}]', exports='[{"name":"old"}]' WHERE step_no=1""")
+            db.execute("UPDATE work_steps SET parts='[]', exports='[]' WHERE step_no=33")
+        queries = []
+        db.set_trace_callback(queries.append)
+        empty, used = self.ledger.state('r1', now=T0+60)['modules']
+        db.set_trace_callback(None)
+        self.assertEqual((empty['steps'], empty['files'], empty['exports']), ([], [], []))
+        self.assertEqual([s['step_no'] for s in used['steps']], list(range(6, 36)))
+        self.assertEqual(used['performance'][0]['first'], 'failure')  # the first review is outside the display window
+        self.assertEqual(used['files'], ['shared.py', *[f'f{n}.py' for n in range(35, 0, -2)], 'part.py'])
+        self.assertEqual((used['parts'], used['exports']), ([{'file': 'part.py'}], []))
+        self.assertEqual(sum('FROM work_checks' in q for q in queries), 1)
+        self.assertEqual(sum('FROM work_steps' in q and 'files' in q for q in queries), 1)
 
     def test_no_step_begins_without_a_grant_and_each_step_goes_to_the_model_its_module_was_dispatched_to(self):
         with self.assertRaisesRegex(WorkError, '还没有开工'):
@@ -707,6 +733,12 @@ class ParallelTests(unittest.TestCase):
                                     "INSERT INTO work_modules VALUES ('x', 0, 'a', 'normal', 'claude', NULL, 'codex', NULL, 'done', 1, 0, '[]', NULL, "
                                     "'%s', 1, 0);" % ('e' * 40))
             ledger.close()
+            with sqlite3.connect(path) as db:
+                db.execute("CREATE TRIGGER fail_backfill BEFORE UPDATE ON work_modules BEGIN SELECT RAISE(ABORT, 'interrupted'); END")
+                with self.assertRaisesRegex(sqlite3.IntegrityError, 'interrupted'):
+                    WorkLedger(path)
+                self.assertNotIn('merged_commit', {r[1] for r in db.execute('PRAGMA table_info(work_modules)')})
+                db.execute('DROP TRIGGER fail_backfill')
             ledger = WorkLedger(path)
             row = ledger.db.execute('SELECT merged_commit, waits FROM work_modules').fetchone()
             self.assertEqual((row['merged_commit'], row['waits']), ('e' * 40, '[]'))

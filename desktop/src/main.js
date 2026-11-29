@@ -300,9 +300,13 @@ function handle(channel, fn) {
   });
 }
 
+function directoryExists(folder) {
+  try { return Boolean(fs.statSync(folder, { throwIfNoEntry: false })?.isDirectory()); } catch { return false; }
+}
+
 function projectInfo() {
   const folder = settings.project;
-  if (!folder || !fs.existsSync(folder) || !fs.statSync(folder).isDirectory()) return null;
+  if (!folder || !directoryExists(folder)) return null;
   return { folder, name: path.basename(folder) || folder };
 }
 
@@ -353,13 +357,19 @@ function districtInputs() {
     planningNow:[...planning.keys()].filter(k => !k.includes('\u0000') || k.includes('\u0000refine:')).map(k => k.split('\u0000')[0]) };
 }
 
+// The phone reads the project and live activity. Desktop-only settings and usage reports are built when the desktop asks for them.
+function activityState() {
+  return { project: projectInfo(), handsOff: settings.handsOff, working: worker ? worker.current() : [], ...districtInputs() };
+}
+
 function appState() {
+  const activity = activityState();
   const available = settings.available;
+  const custom = roleStore ? roleStore.list() : [];
   return {
-    project: projectInfo(),
+    ...activity,
     professional: projectStore?.projects[settings.project]?.professional || { enabled: false, floors: {} },
     autopilot: settings.autopilot,
-    handsOff: settings.handsOff,
     providers: providers.PROVIDERS.map(p => ({
       id: p.id, name: p.name, vendor: p.vendor, account: p.account, method: p.method, vision: p.vision, note: p.note || null, needsNpm: providers.needsNpm(p.id),
       chosen: available.includes(p.id), ready: ready(p.id), broken: brokenAI.get(p.id) || null, strengths: providers.strengths(p.id),
@@ -369,23 +379,21 @@ function appState() {
     researchModelTurnedDown: Boolean(settings.roles.research?.model && planner.modelTurnedDown(settings.roles.research.provider, settings.roles.research.model)),
     recommendation: providers.recommend(available),
     keychain: secrets.available(), modelStore:settings.modelStore,
-    working: worker ? worker.current() : [],
     usage: usage ? usage.summary() : {}, usageKinds: usage ? usage.kinds() : [],
     dispatchMode: settings.dispatchMode,
     bill: weeklyBill(),
-    ...districtInputs(),
-    customRoles: roleStore ? roleStore.list() : [],
+    customRoles: custom,
     planRole: planningRole() ? settings.planRole : null,
     critics: settings.critics.filter(id => ready(id)),
     critiquingNow: [...planning.keys()].filter(k => k.includes('\u0000') && !k.includes('\u0000refine:'))
       .map(k => ({ request: k.split('\u0000')[0], provider: k.split('\u0000')[1] })),
-    starters: customRoles.STARTERS.map(r => ({ ...r, mine: Boolean(roleStore && roleStore.list().some(x => x.id === r.id || x.name === r.name)) })),
+    starters: customRoles.STARTERS.map(r => ({ ...r, mine: custom.some(x => x.id === r.id || x.name === r.name) })),
     rules: habitStore ? [...habitStore.rules] : [],
     habit: habitStore ? habitStore.suggestion() : null,
     preferences: memory ? memory.list() : [],
-    lessonVault: Boolean(projectInfo() && settings.notesVault(projectInfo().folder)),
-    gotchas: memory && projectInfo() ? memory.listGotchas(projectInfo().folder) : [],
-    teamGaps: teamGaps(),
+    lessonVault: Boolean(activity.project && settings.notesVault(activity.project.folder)),
+    gotchas: memory && activity.project ? memory.listGotchas(activity.project.folder) : [],
+    teamGaps: teamGaps(custom),
   };
 }
 
@@ -451,10 +459,12 @@ function agents() {
   return spare.length >= 2 || spare.length === all.length ? spare : [...spare, ...all.filter(a => nearlyOut(a.id))];
 }
 function connectedAgents() {
-  return providers.PROVIDERS.filter(p => settings.available.includes(p.id) && usable(p.id)).map(p => {
+  const connected = providers.PROVIDERS.filter(p => settings.available.includes(p.id) && usable(p.id));
+  const roles = connected.length && roleStore ? roleStore.list() : [];
+  return connected.map(p => {
     const models = providers.MODELS[p.id] ? providers.MODELS[p.id].options.map(([model, label]) => ({ model, label }))
       : [{ model: null, label: '默认模型' }];
-    for (const r of roleStore ? roleStore.list() : []) {
+    for (const r of roles) {
       for (const fixed of r.steps.map(s => customRoles.roleAi(r, s))) {
         if (fixed && fixed.provider === p.id && !models.some(m => m.model === fixed.model) && models.length < 6) {
           models.push({ model: fixed.model, label: fixed.model === null ? '默认模型' : fixed.model + '（角色「' + r.name + '」指定）' });
@@ -483,27 +493,28 @@ function codexDefaults() {
 // The roles offered to the planning AI for writing, checking and the extra jobs. A step fixed to an AI that is not connected now is
 // left to the planning AI for this outline (the copy the outline keeps says so); the page shows which (teamGaps).
 function offeredRoles() {
-  return roleStore.list().filter(r => r.steps.some(s => s !== 'plan')).map(r => withConnected(r).role);
+  return rolesWithTeam(roleStore.list().filter(r => r.steps.some(s => s !== 'plan'))).map(r => r.role);
 }
 
 // A role as it can be followed now: {role, gaps: [{step, provider}]}, every step whose AI is not connected handed to the app instead.
-function withConnected(r) {
+function rolesWithTeam(roles) {
+  if (!roles.length) return [];
   const have = new Set(agents().map(a => a.id));
-  const gaps = r.steps.map(step => ({ step, fixed: customRoles.roleAi(r, step) })).filter(g => g.fixed && !have.has(g.fixed.provider))
-    .map(g => ({ step: g.step, provider: providers.provider(g.fixed.provider).name }));
-  if (!gaps.length) return { role: r, gaps };
-  const parts = {};
-  for (const step of r.steps) {
-    const fixed = customRoles.roleAi(r, step);
-    parts[step] = { task: customRoles.roleTask(r, step), ai: fixed && have.has(fixed.provider) ? fixed : null };
-  }
-  return { role: customRoles.normalize({ ...r, ai: null, parts }), gaps };
+  return roles.map(r => {
+    const gaps = [], parts = {};
+    for (const step of r.steps) {
+      const fixed = customRoles.roleAi(r, step);
+      const missing = fixed && !have.has(fixed.provider);
+      if (missing) gaps.push({ step, provider: providers.provider(fixed.provider).name });
+      parts[step] = { task: customRoles.roleTask(r, step), ai: missing ? null : fixed };
+    }
+    return { role: gaps.length ? customRoles.normalize({ ...r, ai: null, parts }) : r, gaps };
+  });
 }
 
 // For the page: the user's roles with a step fixed to an AI that is not connected, said in words.
-function teamGaps() {
-  if (!roleStore) return [];
-  return roleStore.list().map(r => ({ r, gaps: withConnected(r).gaps })).filter(x => x.gaps.length).map(({ r, gaps }) => ({
+function teamGaps(roles) {
+  return rolesWithTeam(roles).filter(x => x.gaps.length).map(({ role: r, gaps }) => ({
     role: r.name, steps: gaps.map(g => g.step),
     text: '「' + r.name + '」' + gaps.map(g => '“' + (customRoles.roleTask(r, g.step) || customRoles.STEP_WORDS[g.step]) + '”').join('、')
       + '指定了 ' + [...new Set(gaps.map(g => g.provider))].join('、') + '，还没连上：先由软件安排别的 AI 来做，连上后自动换回来',
@@ -717,7 +728,7 @@ async function syncNotes(folder, request, asked = false) {
 }
 function scheduleNotes(request) {
   const active = worker && worker.current(request);
-  const folder = active ? active.folder : projectInfo() && projectInfo().folder;
+  const folder = active ? active.folder : projectInfo()?.folder;
   if (!folder || !settings.notesVault(folder)) return;
   clearTimeout(notesTimers.get(request));
   notesTimers.set(request, setTimeout(() => {
@@ -1544,7 +1555,8 @@ function registerActions() {
     const live = worker.current(request);
     const state = await backendCall('work.state', { request });
     if (!state) return null;
-    if(projectInfo()?.folder)scorecard?.cells.observe(projectInfo().folder,request,state.modules,costs.classify);
+    const folder = projectInfo()?.folder;
+    if (folder) scorecard?.cells.observe(folder, request, state.modules, costs.classify);
     for (const m of state.modules) {   // where each accepted module is in your library, and whether it was shared
       const saved = localLibrary.find(request, m.index);
       m.library = saved ? { id: saved.id, shared: saved.meta.shared } : null;
@@ -1697,7 +1709,7 @@ function registerActions() {
     guideIdea: input => ideas.turn(input),
     districtInquiry: (projects,text,folder) => districtInquiry(building.floors,projects,text,folder,building.reopen),
     districtReport: (named,projects) => districtReport(projects, districtInputs(), budget.spendingByProject(), named),
-    appState: async () => appState(),
+    appState: activityState,
     // every project folder chosen before, the one open on the computer first; the phone looks into any of them without switching
     // the computer's own page
     listProjects: async ({ withItems = true, allRooms = false } = {}) => {
@@ -1721,7 +1733,7 @@ function registerActions() {
       return folder && directoryExists(folder) ? folder : null;
     },
     listRequests: async (folder, office = false) => {
-      const at = folder || (projectInfo() && projectInfo().folder);
+      const at = folder || projectInfo()?.folder;
       const items = at ? await requireBackend().request('request.list', { folder: at, all: true, waiting_modules: true, office }) : [];
       return items.filter(item => !building?.floors.data.projects[at]?.retired?.includes(item.id)).map(item => ({ ...item,
         text: item.text + projectStore.supplementContext(at, item.id), pr: prState(item.id) }));
@@ -1804,7 +1816,7 @@ function registerActions() {
     // the project coordinator's conversation (what the phone input box asked, and its answers), the one 托管 switch, the
     // pictures the trial run took, and 免打扰 (no notifications on the phone either)
     listMessages: async folder => {
-      const at = folder || (projectInfo() && projectInfo().folder);
+      const at = folder || projectInfo()?.folder;
       return at && projectStore ? projectStore.get(at).messages : [];
     },
     routeChoice: (folder, message, choice) => routeChoice(folder || projectInfo()?.folder, message, choice),
@@ -1963,7 +1975,7 @@ function registerActions() {
 
   handle('work:stop', async request => {
     if (typeof request !== 'string') throw new Error('refused');
-    return worker.stop(request, 'stopped', projectInfo() ? projectInfo().folder : null);
+    return worker.stop(request, 'stopped', projectInfo()?.folder ?? null);
   });
 
   handle('work:stop-all', async () => {
@@ -2712,9 +2724,6 @@ function registerActions() {
   });
 
   // ---- projects: every request (finished or not) of every project folder the user has chosen, and their folders ------------------
-  function directoryExists(folder) {
-    try { return Boolean(fs.statSync(folder, { throwIfNoEntry: false })?.isDirectory()); } catch { return false; }
-  }
   const knownFolder = folder => typeof folder === 'string' && settings.projects.includes(folder) && directoryExists(folder);
 
   // Every request of a project folder, finished or not, with what the projects list shows of it.
@@ -3824,7 +3833,7 @@ app.whenReady().then(async () => {
       }
       clearProgress('work:' + payload.request);
       const active = worker.current(payload.request);
-      const folder = active ? active.folder : projectInfo() && projectInfo().folder;
+      const folder = active ? active.folder : projectInfo()?.folder;
       if (kind === 'changed' || kind === 'paused') saveAccepted(payload.request, folder);
       // Finished: the user looks once and puts it into the project folder with one click (also with 省心托管), never by itself.
       if (kind === 'paused' && payload.action === 'finished') permits.finished(payload.request);

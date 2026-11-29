@@ -103,6 +103,7 @@ DYNAMIC_SQL = Counter({
     ('super_agent/modules.py', 'ModuleCatalog.__init__', 'executescript'): 1,
     ('super_agent/offline_execution_queue.py', 'OfflineExecutionQueue.simulate', 'execute'): 1,
     ('super_agent/outline_plans.py', 'OutlineLedger.__init__', 'executescript'): 1,   # the outline ledger's constant schema (desktop planning)
+    ('super_agent/local_work.py', 'WorkLedger.__init__', 'execute'): 2,   # schema probe and column migrations use only the fixed ledger declarations
     ('super_agent/local_work.py', 'WorkLedger.__init__', 'executescript'): 1,   # the work ledger's constant schema (desktop work)
     ('super_agent/local_work.py', 'WorkLedger._module', 'execute'): 1,   # column names only from the constant MODULE_FIELDS; values bound
     ('super_agent/phone_approvals.py', 'PhoneApprovals.__init__', 'executescript'): 1,
