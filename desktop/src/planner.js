@@ -204,6 +204,17 @@ function brokenRun({ code, signal, said, received }) {
 // The model the app asked for is not one this program or account knows (a wrong model id, or one the account may not use).
 const MODEL_SIGNS = /model_not_found|ProviderModelNotFound|issue with the selected model|may not exist or you may not have access|model\b.{0,60}?(?:is not supported|not supported when|is not available|not available|does not exist|not found)|unknown model|invalid model|unsupported model/i;
 const MODEL_WORDS = ' 用不了指定的模型，这个模型不可用（模型名不对，或账号用不了它）';
+// What the program itself said when it failed, as the last few lines, so a person (and the 换人 note) sees the real reason and not
+// only our summary (2026-11-29: DeepSeek through OpenCode failed in 0.3 s, before any message, and only "没有正常完成" was kept).
+// Keys and tokens are blanked; colour codes and our own paths are dropped.
+function rawDetail(text) {
+  const plain = String(text || '').replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '');
+  const lines = plain.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  const tail = lines.slice(-6).join(' | ').slice(-400);
+  const scrubbed = tail && require('./redaction').scrubText(tail);
+  return scrubbed ? scrubbed.text.replace(/(?:\/Users|\/home)\/[^\s/|]+/g, '~') : '';
+}
+
 function failureWords(name, said, { broken = false } = {}) {
   if (broken) return name + BROKEN_WORDS;
   if (MODEL_SIGNS.test(said)) return name + MODEL_WORDS + '，请在「AI 助手」里换一个模型';
@@ -344,8 +355,10 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
           const broken = brokenRun({ code, signal, said: errorsHead + '\n' + output.slice(0, 2000), received: received + errors.length });
           const said = output.slice(-600) + '\n' + errors;
           const modelUnavailable = !broken && received <= 4000 && MODEL_SIGNS.test(said);
+          const detail = rawDetail(errors || output.slice(-1200));
           reject(Object.assign(new PlannerError(failureWords(providers.provider(id).name, said, { broken })),
-            broken ? { broken: true, provider: id } : {}, modelUnavailable ? { modelUnavailable: true, provider: id } : {}));
+            { provider: id, ...(detail ? { detail } : {}) },
+            broken ? { broken: true } : {}, modelUnavailable ? { modelUnavailable: true } : {}));
           return;
         }
         resolvePromise({ output, tail: output.slice(-SEND_TAIL), tokens, promptChars: finalPrompt.length });
@@ -359,4 +372,4 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
   }
 }
 
-module.exports = { rememberModelsIn, modelTurnedDown, MODEL_SIGNS, brokenRun, BROKEN_WORDS, claudeStream, tokensOf, codexTokens, failureWords, HEADLESS, WRITE, REVIEW, MODES, MODEL, PROMPT_FILE, TASK_FILE, argsFor, timeoutFor, run, resolve: resolveProgram, PlannerError };
+module.exports = { rawDetail, rememberModelsIn, modelTurnedDown, MODEL_SIGNS, brokenRun, BROKEN_WORDS, claudeStream, tokensOf, codexTokens, failureWords, HEADLESS, WRITE, REVIEW, MODES, MODEL, PROMPT_FILE, TASK_FILE, argsFor, timeoutFor, run, resolve: resolveProgram, PlannerError };

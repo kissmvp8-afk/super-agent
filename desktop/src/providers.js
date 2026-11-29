@@ -106,25 +106,28 @@ const REASONS = Object.freeze({
 // (docs/desktop-model-recommendations.md). Only names verified for that program are offered; null means the program's own default
 // model. Claude Code takes the aliases sonnet / opus (its --help: an alias for the latest model). The planning AI hands modules out among
 // these (docs/desktop-planning-design.md).
+// light: work that needs speed more than deep reasoning (gathering material, running an order, tidying notes, a one-word judgment).
+// A provider without its own light model uses its normal one.
 const MODELS = Object.freeze({
-  claude: Object.freeze({ normal: 'sonnet', hard: 'opus',
+  claude: Object.freeze({ light: 'haiku', normal: 'sonnet', hard: 'opus',
     options: Object.freeze([['sonnet', 'Sonnet（省额度）'], ['opus', 'Opus（质量高）']]) }),
-  deepseek: Object.freeze({ normal: 'deepseek/deepseek-flash', hard: 'deepseek/deepseek-v4-pro',
+  deepseek: Object.freeze({ light: 'deepseek/deepseek-flash', normal: 'deepseek/deepseek-flash', hard: 'deepseek/deepseek-v4-pro',
     options: Object.freeze([['deepseek/deepseek-flash', 'V4 Flash（便宜）'], ['deepseek/deepseek-v4-pro', 'V4 Pro（质量高）']]) }),
   // Antigravity: Gemini 4 Neon at the High thinking level (the level is part of the id; antigravity.google/docs/models, `agy models`);
   // 难 modules use the Extra level. Neon needs a paid Google plan.
-  antigravity: Object.freeze({ normal: 'gemini-4-neon-high', hard: 'gemini-4-neon-xhigh',
+  // light: Gemini 4 Hydrogen (fast, on every Google plan; model-catalog.js swaps to the closest id agy lists)
+  antigravity: Object.freeze({ light: 'gemini-4-hydrogen-low', normal: 'gemini-4-neon-high', hard: 'gemini-4-neon-xhigh',
     options: Object.freeze([['gemini-4-neon-high', 'Gemini 4 Neon High'], ['gemini-4-neon-xhigh', 'Gemini 4 Neon Extra（质量最高）']]) }),
-  glm: Object.freeze({ normal: 'zhipuai/glm-5.3-flash', hard: 'zhipuai/glm-5.3',
+  glm: Object.freeze({ light: 'zhipuai/glm-5.3-flash', normal: 'zhipuai/glm-5.3-flash', hard: 'zhipuai/glm-5.3',
     options: Object.freeze([['zhipuai/glm-5.3-flash', 'GLM-5.3 Flash（便宜）'], ['zhipuai/glm-5.3', 'GLM-5.3（质量高）']]) }),
 });
-const LEVELS = Object.freeze(['normal', 'hard']);
+const LEVELS = Object.freeze(['light', 'normal', 'hard']);
 
 // The preset model for this provider and level ('normal': saves quota, 'hard': higher quality; null: the program's own default).
 function modelFor(id, level) {
   provider(id);
   if (!LEVELS.includes(level)) throw new Error('unknown level');
-  return MODELS[id] ? MODELS[id][level] : null;
+  return MODELS[id] ? MODELS[id][level] ?? MODELS[id].normal : null;
 }
 
 // What a provider is good at, in a sentence, for the planning AI deciding who does which module.

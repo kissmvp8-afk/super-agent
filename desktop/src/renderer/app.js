@@ -959,15 +959,16 @@
       const item = requestsById.get(id), room = rooms ? rooms[index] : null;
       const run = (state.working || []).find(w => String(w.request) === String(id));
       const team = room && Array.isArray(room.team) ? room.team.filter(t => t && typeof t.provider === 'string') : [];
-      const writer = team.find(t => t.job !== '检查') || (run && (run.steps || []).find(s => s.kind === 'write'));
-      const checker = team.find(t => t.job === '检查') || (run && (run.steps || []).find(s => s.kind !== 'write'));
+      const checks = t => t.job === '检查' || t.job === '点评';
+      const writer = team.find(t => !checks(t)) || (run && (run.steps || []).find(s => s.kind === 'write'));
+      const checker = team.find(checks) || (run && (run.steps || []).find(s => s.kind !== 'write'));
       const text = String((room && room.text) || (item && item.text) || '一条需求');
       const w = item && item.work, done = Boolean(room ? room.done : w && (w.applied || w.finished));
       const working = team.length ? team.some(t => t.working) : Boolean(run);
       return { index, request: id, name: text.length > 12 ? text.slice(0, 11) + '…' : text,
         state: (room && room.state) || (done ? 'done' : room && room.need ? 'accepting' : working ? 'working' : 'waiting'), working,
         dispatch: { write: { provider: (writer && writer.provider) || ROOM_AI[f.template] || 'claude', job: (writer && writer.job) || jobs[0] },
-          review: { provider: (checker && checker.provider) || ROOM_CHECK[f.template] || 'codex', job: f.template === 'build' || f.template === 'writing' ? '检查' : '点评' } }, steps: [] };
+          review: { provider: (checker && checker.provider) || ROOM_CHECK[f.template] || 'codex', job: (checker && checker.job) || (f.template === 'build' || f.template === 'writing' ? '检查' : '点评') } }, steps: [] };
     });
   }
   function drawFloorOffice() {
@@ -1255,6 +1256,7 @@
         const who = id => nameOf(id) || '另一家 AI';
         shell.append(el('p', 'note', '自动换人 · ' + lastRelay.step + '：' + who(lastRelay.from) + ' 这次用不了' +
           (lastRelay.reason ? '（' + lastRelay.reason + '）' : '') + '，已改由 ' + who(lastRelay.to) + ' 接着做（共换了 ' + d.relays.length + ' 次）'));
+        if (lastRelay.detail) shell.append(el('p', 'note relay-detail', who(lastRelay.from) + ' 自己报的错：' + lastRelay.detail));
       }
       if (d.advice?.length) {
         const adv = el('section', 'card');

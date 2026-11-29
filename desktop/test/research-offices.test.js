@@ -35,7 +35,7 @@ const deps = {
   changed() {},
 };
 test('research and algorithm decision makers, independent fallback, and single-provider second perspective', () => {
-  assert.deepEqual(selectJob('research', deps), { provider: 'codex', model: 'gpt-6.2-astra' });
+  assert.deepEqual(selectJob('research', deps), { provider: 'codex', model: 'gpt-6.2-astra', level: 'hard' });
   assert.equal(selectJob('algorithm', deps).provider, 'claude');
   assert.equal(seats(selectJob('research', deps), deps).critic, 'antigravity');
   const lone = { ...deps, agents: () => [{ id: 'codex' }] };

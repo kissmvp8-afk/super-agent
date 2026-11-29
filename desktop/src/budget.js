@@ -154,17 +154,18 @@ class MonthlyBudget {
       checkCancelled();
     }
     const started = this.now();
-    let ok = false, result = null;
+    let ok = false, result = null, failure = null;
     try {
       options.onStart?.();
       result = await run(id, prompt, options);
       ok = true;
       return result;
-    } finally {
+    } catch (error) { failure = error; throw error; } finally {
       try {
         usage.record(id, options.model ?? null, mode, this.now() - started, ok, charge, {
           tokens: result?.tokens ?? null, promptChars: typeof prompt === 'string' ? prompt.length : null,
           kind: purposeKind(options.purpose, options.activity?.folder || options.folder),
+          detail: failure && !failure.aborted ? failure.detail : null,
         });
       } finally { if (charge) this.finish(charge); }
     }
