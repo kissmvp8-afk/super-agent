@@ -8,7 +8,7 @@ const KINDS = ['experiment', 'literature', 'data', 'check'];
 const active = (t) => ['asked', 'accepted', 'running'].includes(t.status);
 function publicTicket(t) {
   const { id, from, to, kind, text, why, status, decision, result, at } = t;
-  return { id, from, to, kind, text, why, status, decision, result, at, ...(t.needsUser ? { needsUser: true } : {}) };
+  return { id, from, to, kind, text, why, status, decision, result, at, ...(t.needsUser ? { needsUser: true, ...(t.order ? {} : { needsDetail: true }) } : {}) };
 }
 function measurement(s, r, request) {
   if (

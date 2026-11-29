@@ -238,7 +238,7 @@
     if (viewing) $('composer').hidden = Boolean(floor && (floor.state === 'done' || floor.ready === false));
     if (floor) {
       paint(office, '<div><b>' + esc(floor.level + ' 楼 · ' + floor.name) + '</b><p>' + esc(floor.handoff || floor.goal || (floor.state === 'shell' ? '这一层还没开工' : '')) + '</p></div><button type="button" class="to-office" data-floor-office><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V8l8-4 8 4v12M9 20v-5h6v5M8 11h2M14 11h2"/></svg>办公室</button>');
-      ask.placeholder = '告诉楼总管，这一层想做什么';
+      ask.placeholder = '直接和这一层说：要做什么、问进度都行';
     }
     const visible = floor ? requests.filter(r => r.floor === floor.id || floor.rooms.some(room => room.id === r.id)) : requests;
     const thread = floor ? messages.filter(m => visible.some(r => r.id === m.request)) : messages;
@@ -255,14 +255,23 @@
       items.push({ at: m.at, html: said(m) + (r ? requestTurn(r, false) : '') });
     }
     for (const r of visible.slice().reverse()) if (!placed.has(r.id)) items.push({ at: r.at || 0, html: requestTurn(r, true) });
+    // what was said to this floor itself and its answers (floor-talk.js on the computer), in the same conversation
+    for (const m of (floor && floor.chat) || []) items.push({ at: m.at, html: m.role === 'user' ? said(m)
+      : '<div class="turn" data-id="' + esc(m.id) + '"><div class="ai"><p class="muted">' + esc(floor.name + (m.who ? ' · ' + m.who : '')) + '</p>'
+        + m.text.split(/\n+/).filter(Boolean).map(l => '<p>' + esc(l) + '</p>').join('') + '</div></div>' });
     items.sort((x, y) => x.at - y.at);   // stable: what came together keeps its order
     // the computer may already show what you asked (a live update came first): then only the dots wait under it
-    const echoed = asking && messages.some(m => m.role === 'user' && !asking.known.has(m.id) && m.text === asking.text);
+    const echoed = asking && (messages.some(m => m.role === 'user' && !asking.known.has(m.id) && m.text === asking.text)
+      || ((floor && floor.chat) || []).some(m => m.role === 'user' && !asking.known.has(m.id) && m.text === asking.text));
     paint($('list'), items.map(x => x.html).join('')
       + (asking ? '<div class="turn" data-id="asking">' + (echoed ? '' : '<div class="me">' + esc(asking.text) + '</div>') + doingHtml() + '</div>' : '')
       + queued.map(q => '<div class="turn" data-id="' + esc(q.draft) + '"><div class="me">' + esc(q.text) + '</div><div class="event">等电脑上线后发送</div></div>').join(''));
     for (const r of requests) known.add(r.id);
     $('empty').hidden = Boolean(floor || visible.length || thread.length || queued.length || asking);
+    if (window.FloorSteps) {   // the floor's steps under its conversation; none for the project as a whole
+      floorSteps = floorSteps || window.FloorSteps.mount($('floor-steps'));
+      floorSteps.update(floor && floor.steps ? floor.steps : null, floor ? viewing + ':' + floor.id : null);
+    }
     $('queued').hidden = !queued.length;
     $('queued').textContent = queued.length ? queued.length + ' 条需求等电脑上线后自动发送' : '';
     if (homeFirst || (atBottom && $('list').children.length > before)) {
@@ -271,7 +280,7 @@
     }
     drawOverview();
   }
-  let homeFirst = false;
+  let homeFirst = false, floorSteps = null;
 
   // what you asked, and under it a thin receipt of where it stands (tap it: the request's thread). A request the coordinator wrote
   // down for you has no words of yours right above it: it shows as a card with its own text.
@@ -413,7 +422,7 @@
     onVisit: visitFloor, phone: true,
     // 看过公告栏：只是告知的事收起，要拍板的标成「已看过」（电脑上记着，电脑和别的手机一起变）
     onSeen: ids => api('attention-seen', { ids }).then(view => { if (view?.items) { district = { ...district, ...view }; store.set('district', district); drawStart(); drawNow(); } }, () => {}),
-    canAct: it => Boolean(state?.allowStart) || !['outline','paid','choose','merge','pivot','paper-proof'].includes(it.kind),
+    canAct: it => Boolean(state?.allowStart) || !['outline','paid','choose','merge','pivot','paper-proof','ticket','joint-plan'].includes(it.kind),
     // 公告栏上直接拍板：研究回头、会审分歧、论文放行、专家草稿、失联训练止损
     async onDecide(it, value) {
       try {
@@ -421,19 +430,24 @@
         else if (it.kind === 'paper-proof') await api('paper-confirm', { project: it.project, request: it.request, identity: it.identity });
         else if (it.kind === 'expert-draft') await api('expert-draft', { draft: it.draft, keep: Boolean(value) });
         else if (it.kind === 'patrol' && value === 'stop') await api('research-stop', { project: it.project, request: it.request });
+        else if (it.kind === 'ticket') await api('ticket-decide', { project: it.project, floor: it.floor, ticket: it.ticket, ...value });
+        else if (it.kind === 'joint-plan') await api('research-joint', { project: it.project, floor: it.floor, joint: it.joint, approve: value });
         else await api('review-choice', { project: it.project, request: it.request, item: it.item, side: value });
         toast(it.kind === 'pivot' ? (value ? '好，照建议去做' : '好，照原样继续')
           : it.kind === 'paper-proof' ? '已放行，电脑端继续写作'
           : it.kind === 'expert-draft' ? (value ? '已留下这位专家' : '已放弃草稿')
           : it.kind === 'patrol' ? '已发指令停下本轮训练'
+          : it.kind === 'ticket' ? (value.approve ? '好，交给这一层去做' : '好，这张递单不做了')
+          : it.kind === 'joint-plan' ? (value ? '好，开始联合训练' : '好，先不联合训练')
           : '记下了，按你选的做');
       } catch (error) { toast(error instanceof Away ? '电脑不在线，稍后再试' : error.message); throw error; }
       refresh();
     },
     async onItem(it) {
       const p = projects.find(p => p.id === it.project);
-      if (!p || !it.request) return;
+      if (!p || (!it.request && !it.floor)) return;
       enterProject(p.id, p.brief?.floors.find(f => f.id === it.floor));
+      if (!it.request) return;   // a floor's 递单 or joint plan: its floor's conversation, the buttons are on the board
       await openRequest(it.request);
       if (Number.isInteger(it.module)) openModule(it.module);
     },
@@ -634,7 +648,7 @@
     const draft = { draft: 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8), text, project: viewing, ...(selectedProjectIdea?.scope === viewing ? {ref:{id:selectedProjectIdea.id,version:selectedProjectIdea.version}} : {}), ...(floorOffice ? { floor: floorOffice.id } : {}) };
     ask.value = '';
     ask.dispatchEvent(new Event('input'));
-    asking = { text, known: new Set(messages.map(m => m.id)) };   // your words show at once, and the dots until the answer (or the new request's card) is there
+    asking = { text, known: new Set([...messages, ...((floorOffice && floorOffice.chat) || [])].map(m => m.id)) };   // your words show at once, and the dots until the answer (or the new request's card) is there
     doingStart();
     drawHome();
     try {

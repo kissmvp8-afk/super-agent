@@ -337,19 +337,22 @@
         b.append(el('span', 'fl-level', f.level + 'F'), text, windows);
         b.addEventListener('click', () => onSelect(data.selected === f.id ? null : f.id));
         row.append(b);
+        // the floor's few actions sit quietly inside its row (on hover, focus, or the picked floor), so every floor is as wide
+        const acts = el('span', 'fl-acts');
         if (onOffice && data.selected === f.id && f.requests.length) {   // 选中的这一层：进它的办公室看看谁在做什么
           const office = el('button', 'link fl-office', '办公室');
           office.type = 'button';
           office.addEventListener('click', () => onOffice(f.id));
-          row.append(office);
+          acts.append(office);
         }
         if (f.state === 'shell' && (!f.requests.length || (f.seed && !f.dispatched && f.requests.length === 1)) && !f.virtual) {
           const x = el('button', 'link fl-remove', '拆掉');
           x.type = 'button';
           x.title = '还没开工的毛坯层可以拆掉';
           x.addEventListener('click', () => onRemove(f.id));
-          row.append(x);
+          acts.append(x);
         }
+        if (acts.childElementCount) row.append(acts);
         building.append(row);
         if (f.routine) {
           const r=f.routine, box=el('div','fl-banner'), body=el('div','fl-banner-text');
@@ -370,10 +373,10 @@
           body.append(action(r.enabled?'暂停':'恢复',r.enabled?'pause':'resume'));box.append(body);building.append(box);
         }
       }
-      const lobby = el('div', 'fl-lobby');
-      lobby.append(el('span', '', '大堂 · 请来的专家和门卫全楼共用　'));
-      const experts = el('button', 'link', '查看大堂专家'); experts.type = 'button'; experts.onclick = onExperts; lobby.append(experts);
-      building.append(lobby);
+      // the lobby (experts and the gatekeeper every floor shares) is one link on the roof line, not a row of its own (2026-11-29)
+      const experts = el('button', 'link fl-lobby-link', '查看大堂专家'); experts.type = 'button'; experts.onclick = onExperts;
+      experts.title = '大堂：请来的专家和门卫，全楼共用';
+      roof.prepend(experts);
 
       const banners = [];
       for (const f of floors) {
@@ -408,6 +411,7 @@
           banners.push(banner);
         }
       }
+      root.classList.toggle('picked', Boolean(data.selected && floors.some(f => f.id === data.selected)));
       root.replaceChildren(building, ...banners, ...(adding ? [addForm()] : []), ...(topic ? [topicForm()] : []));
     }
 

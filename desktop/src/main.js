@@ -48,6 +48,7 @@ const doing = require('./doing');
 const ideaActions = require('./idea-actions');
 const guideExperts = require('./guide-experts');
 const { districtInquiry } = require('./floor-mail');
+const floorTalk = require('./floor-talk');
 const { MonthlyBudget } = require('./budget');
 const modelInfo = require('./model-info');
 const { PermitStore, KINDS: PERMIT_KINDS, LEARNABLE: PERMIT_LEARNABLE } = require('./permits');
@@ -3120,6 +3121,9 @@ function registerActions() {
     offerProfessional(project.folder, floor, cleanText);
     const withImages = Array.isArray(images) && images.length > 0;
     const quickTuning = coordinator.parseTuning(cleanText);
+    // With a floor picked the user talks to that floor itself, not through the project 总管 (floor-talk.js). A short setting
+    // command is still the project's and is handled below without any AI.
+    if (targetFloor && !quickTuning.pureCommand) return floorTurn(project, targetFloor, cleanText, withImages ? images : null, quickTuning);
     if (!withImages && !quickTuning.pureCommand && !coordinator.statusQueryScope(cleanText)) {
       const rooms = (settings.projects || []).map(folder=>({folder,name:path.basename(folder)}));
       doing.say('正在看这句话该谁来接');
@@ -3302,6 +3306,51 @@ function registerActions() {
     calmNotify(project.folder, 'coordinator_reply', '项目总管回复了你', replyMsg.text.slice(0, 90));
     send('coordinator:changed', { folder: project.folder });
     return { created, hub: await projectHubView(project.folder), reply: replyMsg, state: appState() };
+  }
+
+  // One turn said straight to a floor: a plain new task with nothing open here is written down at once; anything else is one run
+  // of the AI with the say on this floor, which answers, adds to an open request of this floor or writes a new one here.
+  async function floorTurn(project, f, cleanText, images, quickTuning) {
+    const folder = project.folder;
+    const before = await callIn(folder, 'request.list', { all: true });
+    const open = openForRouting(folder, before).filter(r => floorFor(folder, r.id) === f.id);
+    const changed = () => { send('floors:changed', { folder }); tellPhone('requests', null); };
+    if (!open.length && coordinator.plainNewRequest(cleanText, { tuning: quickTuning, openCount: 0 })) {
+      const item = await submitRequest(folder, cleanText, images, f.id, cleanText, null, 'auto');
+      changed();
+      return { created: item, reply: null, floorReply: null, state: appState() };
+    }
+    doing.say('正在看这一层的进度');
+    const view = projectBrief(folder, before.map(item => ({ ...item, pr: prState(item.id) }))).floors.find(x => x.id === f.id) || null;
+    let job = null, decision = null;
+    try { job = building.offices.job(floorTalk.leadKind(f.template)); } catch { job = null; }
+    if (job) {
+      try {
+        doing.say('正在请这一层的 AI 回你');
+        const prompt = floorTalk.floorPrompt({ projectName: project.name, floor: f, view, open, userMessage: cleanText });
+        const result = await runAI(job.provider, prompt, { folder, purpose: project.name + ' · ' + f.name + ' · 层内对话',
+          mode: lightMode(job.provider), model: job.model, secret: secretOf(job.provider), timeout: 90000 });
+        decision = floorTalk.parseFloorOutput(result.tail, open);
+      } catch (error) {
+        if (error.aborted || /付费|预算|取消/.test(error.message)) throw error;
+      }
+    }
+    const who = job ? (providers.PROVIDERS.find(x => x.id === job.provider) || { name: job.provider }).name : '';
+    const mine = building.floors.say(folder, f.id, { role: 'user', text: cleanText });
+    let created = null, request = null, reply = decision ? decision.reply : floorTalk.plainStatus(view);
+    if (decision?.action === 'create_request') {
+      created = await submitRequest(folder, decision.requestText || cleanText, images, f.id, cleanText, null, decision.mode === 'fast' ? 'fast' : 'plan');
+      request = created.id;
+    } else if (decision?.action === 'route_existing') {
+      const target = open.find(r => r.id === decision.targetRequestId);
+      if (images) attachments?.save(target.id, images);
+      projectStore.attachSupplement(folder, target.id, { id: mine.id, text: decision.instruction || cleanText });
+      request = target.id;
+      reply = reply || '已补进「' + Array.from(target.text.split('\n')[0]).slice(0, 30).join('') + '」。';
+    }
+    const floorReply = building.floors.say(folder, f.id, { role: 'floor', text: reply, who, request });
+    changed();
+    return { created, reply: null, floorReply, state: appState() };
   }
 
   async function launchSuggestions(folder, messageId, indices, fast = false) {

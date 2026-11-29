@@ -192,6 +192,17 @@ class FloorStore {
     return next ? next.id : null;
   }
 
+  // The floor's own conversation (floor-talk.js): what the user said to this floor and its answers, the last 60 kept.
+  say(folder, id, entry) {
+    const f = this.floor(folder, id);
+    const msg = { id: 'fc-' + crypto.randomBytes(6).toString('hex'), role: entry.role === 'user' ? 'user' : 'floor',
+      text: String(entry.text || '').slice(0, entry.role === 'user' ? 20000 : 4000), at: Date.now(),
+      ...(entry.who ? { who: String(entry.who).slice(0, 40) } : {}), ...(entry.request ? { request: String(entry.request).slice(0, 80) } : {}) };
+    f.chat = [...(f.chat || []), msg].slice(-60);
+    this.save();
+    return msg;
+  }
+
   dismissRelay(folder, id) {
     const f = this.floor(folder, id);
     if (f.relayDraft) { f.relayDraft = null; this.save(); }

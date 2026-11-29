@@ -184,7 +184,7 @@ async function main() {
     await shot('三栋楼的旗子.png');
     await districtDialog.locator('.city-flag[title^="乙楼"]').click();
     const group=page.locator('.city-group:focus'); assert.match(await group.innerText(),/乙楼/);
-    await group.locator('button').click(); await page.getByRole('button',{name:'暂不重开'}).click();
+    await group.locator('button.city-entry').click(); await page.getByRole('button',{name:'暂不重开'}).first().click();
     await page.getByRole('button',{name:'待你处理 3',exact:true}).waitFor();
     assert.equal((await sameEntries()).length,3);
     await page.locator('#nav-home').click(); await page.locator('.city-preview').click();
@@ -232,7 +232,7 @@ async function main() {
       await api.setProfessional(folder, data.floors.find(f => f.template === 'research').id, false);
     }, project);
     await page.locator('.fl-floor.t-research .fl-floor-main').click();
-    assert.match(await page.locator('#input').getAttribute('placeholder'), /在「研究层」说说要做什么/);
+    assert.match(await page.locator('#input').getAttribute('placeholder'), /直接和「研究层」说/);
     await page.locator('#input').fill('让 tita 在 1 米/秒下刹车距离小于 0.5 米');
     await page.locator('#send').click();
     await page.locator('.message .text', { hasText: '1 米/秒下刹车距离' }).waitFor();

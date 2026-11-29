@@ -46,6 +46,8 @@ const PAGE_FILES = Object.freeze({
   '/neighborhood.css': ['../renderer/neighborhood.css', 'text/css; charset=utf-8'],
   '/professional-view.js': ['../renderer/professional-view.js', 'text/javascript; charset=utf-8'],
   '/mascots.js': ['../renderer/mascots.js', 'text/javascript; charset=utf-8'],
+  '/floor-steps.js': ['../renderer/floor-steps.js', 'text/javascript; charset=utf-8'],   // a floor's step checklist, as on the computer
+  '/floor-steps.css': ['../renderer/floor-steps.css', 'text/css; charset=utf-8'],
 });
 const PAIR_MINUTES = 5;
 const MAX_BODY = 16 * 1024;
