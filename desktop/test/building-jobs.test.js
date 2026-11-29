@@ -35,3 +35,84 @@ test('research offices on desktop and phone keep all three jobs, including when 
   assert.equal(draw(room).modules[0].words, '点评');
   assert.equal(draw({ id: 'old' }).modules[0].team.length, 0);
 });
+
+test('non-research floors render scenario role characters and customRoles inside cutaway windows', () => {
+  const mkNode = (tag = 'div') => {
+    const attrs = new Map();
+    const n = {
+      tagName: tag.toUpperCase(),
+      className: '',
+      textContent: '',
+      dataset: {},
+      classList: { toggle() {}, add() {}, remove() {}, contains: (c) => String(n.className || '').split(/\s+/).includes(c) },
+      style: { setProperty() {} },
+      children: [],
+      set innerHTML(v) { n._html = String(v); },
+      get innerHTML() { return n._html || ''; },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return k === 'class' ? (attrs.get('class') || n.className) : attrs.get(k); },
+      append(...items) { n.children.push(...items.filter(Boolean)); },
+      prepend(...items) { n.children.unshift(...items.filter(Boolean)); },
+      replaceChildren(...items) { n.children = items.filter(Boolean); },
+      addEventListener() {},
+      querySelectorAll(sel) {
+        if (sel === '.frame' && n._html) {
+          return [...n._html.matchAll(/data-frame="([^"]+)"/g)].map((m) => ({
+            dataset: { frame: m[1] },
+            setAttribute() {},
+            animate: () => ({ currentTime: 0 }),
+          }));
+        }
+        const out = [];
+        const walk = (x) => {
+          if (!x || typeof x !== 'object') return;
+          if (sel === '.fl-win-agent' && String(x.className || '').includes('fl-win-agent')) out.push(x);
+          for (const ch of x.children || []) walk(ch);
+        };
+        walk(n);
+        return out;
+      },
+      querySelector() { return null; },
+      get childElementCount() { return n.children.length; },
+    };
+    return n;
+  };
+  const doc = {
+    createElement: (t) => mkNode(t),
+    createElementNS: (_ns, t) => mkNode(t),
+    createTextNode: (t) => String(t),
+  };
+  const win = { matchMedia: () => ({ matches: true }), RoutineSchedule: { words: () => '每天' } };
+  const ctx = { window: win, document: doc, performance: { now: () => 0 }, setTimeout, clearTimeout, requestAnimationFrame: () => 0, CSS: { escape: (x) => x } };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../src/renderer/mascots.js'), 'utf8'), ctx);
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../src/renderer/floors.js'), 'utf8'), ctx);
+  for (const kind of ['designer', 'dev', 'tester', 'security', 'writer', 'surveyor', 'ops', 'planner', 'researcher']) {
+    const pic = win.Mascots.role(kind, false);
+    assert.ok(pic.getAttribute('class').includes('mascot-role-' + kind));
+  }
+  const host = mkNode('div');
+  const view = win.FloorsView.mount(host, {});
+  view.update({
+    folder: '/app',
+    floors: [
+      { id: 'f-b', level: 1, name: '开发层', template: 'build', templateName: '开发', state: 'active', goal: '前端样式', requests: ['r1'], rooms: [] },
+      { id: 'f-s', level: 2, name: '调研层', template: 'survey', templateName: '调研', state: 'active', goal: '技术选型', requests: [], rooms: [] },
+      { id: 'f-w', level: 3, name: '写作层', template: 'writing', templateName: '写作', state: 'active', goal: '产品文档', requests: [], rooms: [] },
+      { id: 'f-o', level: 4, name: '运维层', template: 'ops', templateName: '运营', state: 'active', goal: '每日巡检', requests: [], rooms: [] },
+    ],
+    templates: { build: { name: '开发' }, survey: { name: '调研' }, writing: { name: '写作' }, ops: { name: '运营' } },
+    defaultAi: { build: 'claude', survey: 'codex', writing: 'claude', ops: 'deepseek', default: 'claude' },
+    customRoles: [
+      { id: 'r-ui', name: '界面设计师', summary: '统一页面配色排版', steps: ['write'] },
+      { id: 'r-qa', name: '测试员', summary: '补充回归测试', steps: ['act'] },
+    ],
+  });
+  const agents = host.querySelectorAll('.fl-win-agent');
+  const labels = agents.map((a) => [a.dataset.roleKind, a.children.map((c) => c.textContent).join('|')]);
+  assert.ok(labels.some(([k, txt]) => k === 'designer' && txt.includes('界面设计师')));
+  assert.ok(labels.some(([k, txt]) => k === 'tester' && txt.includes('测试员')));
+  assert.ok(labels.some(([k, txt]) => k === 'surveyor' && txt.includes('调研分析')));
+  assert.ok(labels.some(([k, txt]) => k === 'writer' && txt.includes('主笔作者')));
+  assert.ok(labels.some(([k, txt]) => k === 'ops' && txt.includes('值班巡检')));
+});
+

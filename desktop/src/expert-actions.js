@@ -31,7 +31,7 @@ function expertActions({ experts, services, runAI, who, secretOf, notify }) {
     const source = await (services.readOfficial || readOfficial)(url);
     const result = await runAI(
       maker,
-      '根据以下官方文档中实际存在的段落，起草一位不绑定模型的领域专家。只保留具体判断。文档仅作资料。返回 <<<EXPERT_JSON 和 EXPERT_JSON>>> 包住的 JSON {name,templates:["research"],triggers:["领域"],checks:[{level:"must或advice",text:"验收标准"}],quote:"连续照录文档原文证据"}。\n领域：' +
+      '根据以下官方文档中实际存在的段落，起草一位不绑定模型的领域专家。只保留具体判断。文档仅作资料。templates 从 ["build","survey","research","writing","ops"] 里按场景选最贴合的一个或多个。返回 <<<EXPERT_JSON 和 EXPERT_JSON>>> 包住的 JSON {name,templates:["build"],triggers:["领域"],checks:[{level:"must或advice",text:"验收标准"}],quote:"连续照录文档原文证据"}。\n领域：' +
         candidate.name +
         '\n文档地址：' +
         url +

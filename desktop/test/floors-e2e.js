@@ -217,7 +217,7 @@ async function main() {
     await page.locator('.fl-floor.shell.t-build').waitFor();
     assert.deepEqual(await page.locator('.fl-level').allTextContents(), ['2F', '1F']);
     await page.locator('.fl-floor.shell.t-build .fl-win-agent.is-worker .mascot-worker').waitFor();
-    await page.locator('.fl-floor.t-research .fl-win-agent .mascot').waitFor();
+    await page.locator('.fl-floor.t-research .fl-win-agent .mascot').first().waitFor();
     await page.locator('.fl-lobby-strip .fl-lobby-glass .mascot').waitFor();
     await shot('1-楼层.png');
     // An unplugged project folder stays in the list, dimmed, without an error under it.
@@ -494,6 +494,7 @@ async function main() {
     assert.equal(routine.paused,false);
     await page.locator('#research-page button', { hasText: '返回项目' }).click();
     await page.locator('.fl-floor.t-ops .fl-scene').waitFor();
+    await page.locator('.fl-floor.t-ops .fl-win-agent .mascot-role-ops').waitFor();
     await page.locator('.fl-floor.t-research .fl-win-agent').first().click();
     await page.locator('#research-page .rs-round').first().waitFor();
     await page.locator('#research-page button', { hasText: '返回项目' }).click();

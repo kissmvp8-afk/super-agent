@@ -227,3 +227,18 @@ test('official documentation is read before drafting and a candidate is saved on
   await office.action('A', 'keep', { id: draft.id });
   assert.ok(experts.match('B', 's', 'research', '仿真').some((p) => p.name === profile.name));
 });
+
+test('non-research scenario experts seat automatically across UI build, backend API, and ops templates without blocking existing delivery', (t) => {
+  const { experts } = fixture(t);
+  const ui = experts.match('B', 'req-ui', 'build', '优化网页弹窗界面和按钮布局');
+  assert.ok(ui.some((p) => p.id === 'frontend-ui' && p.name === '界面与交互规范'));
+  assert.ok(ui.some((p) => p.id === 'delivery-review'));
+  const api = experts.match('B', 'req-api', 'build', '新增导出接口并校验登录鉴权权限');
+  assert.ok(api.some((p) => p.id === 'backend-security' && p.name === '接口与安全审计'));
+  const ops = experts.match('B', 'req-ops', 'ops', '每日接口异常与延迟巡检');
+  assert.ok(ops.some((p) => p.id === 'ops-watch' && p.name === '例行运维与巡检'));
+  const res = experts.inspect({ folder: 'B', request: 'req-ui', template: 'build', goal: '优化网页弹窗界面', scope: 'module', attempt: 1, evidence: { reviewed: true } });
+  assert.deepEqual(res.problems, []);
+  assert.ok(res.advice.some((a) => a.includes('窄屏')));
+});
+

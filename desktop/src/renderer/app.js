@@ -1216,11 +1216,19 @@
       lobby: floorsData.lobby || [],
       gate: defaultPlan,
       defaultAi,
+      customRoles: state.customRoles || [],
     });
     renderSides();
     const f = selectedFloor && floorsData.floors.find(x => x.id === selectedFloor);
     const base = ui.input.dataset.base || (ui.input.dataset.base = ui.input.placeholder);
-    ui.input.placeholder = f ? '直接和「' + f.name + '」说：要做什么、问进度都行' + (f.template === 'research' ? '（比如：让刹车距离小于 0.5 米）' : '') : base;
+    const hints = {
+      build: '（比如：加一个导出按钮并补上自动测试）',
+      survey: '（比如：对比两种登录方案并标明出处）',
+      writing: '（比如：整理结构清晰的产品说明文档）',
+      ops: '（比如：每天早上检查接口报错与日志）',
+      research: '（比如：让刹车距离小于 0.5 米）',
+    };
+    ui.input.placeholder = f ? '直接和「' + f.name + '」说：要做什么、问进度都行' + (hints[f.template] || '') : base;
     $('chat').classList.toggle('on-floor', Boolean(f));
     renderFloorSteps();
     renderProjectHub();
@@ -2179,6 +2187,7 @@
     renderCost();
     renderRoles();
     renderCustomRoles();
+    if (state.project && !atHome && floorsView) renderFloors();
     helpersDrawerSig = drawerSig();
   }
 

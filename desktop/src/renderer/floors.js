@@ -183,7 +183,38 @@
   const rect = (x, y, w, h, fill, op = 1) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${fill}"${op < 1 ? ` opacity="${op}"` : ''}/>`;
   const deskBlock = (x, y, w) => rect(x, y, w, 3, '#c49a70') + rect(x, y + 3, w, 2, '#8a6a4a') + rect(x + 3, y + 5, 3, 7, '#7d5d40') + rect(x + w - 6, y + 5, 3, 7, '#7d5d40');
 
-  function buildSceneMarkup(template, state, working, hasAlert) {
+  function inferRoleKind(label, template, job = '') {
+    const s = String(label || '') + ' ' + String(job || '');
+    if (/设计|界面|UI|前端|样式|视觉|配色|排版/i.test(s)) return 'designer';
+    if (/测试|用例|QA|单测|回归|检查员|验收|挑刺/i.test(s)) return 'tester';
+    if (/安全|漏洞|审计|鉴权|权限|隐私/i.test(s)) return 'security';
+    if (/文档|README|手册|说明|撰稿|写论文|写作|主笔|润色/i.test(s)) return 'writer';
+    if (/调研|竞品|对比|选型|出处|资料|分析/i.test(s)) return 'surveyor';
+    if (/运维|巡检|监控|日志|例行|定时|部署|告警/i.test(s)) return 'ops';
+    if (/实验|训练|奖励|科研|仿真|算法/i.test(s)) return 'researcher';
+    if (/规划|架构|拆解|大纲/i.test(s)) return 'planner';
+    if (template === 'survey') return 'surveyor';
+    if (template === 'writing') return 'writer';
+    if (template === 'ops') return 'ops';
+    if (template === 'research') return 'researcher';
+    return 'dev';
+  }
+
+  function rolesForFloor(f, customRoles) {
+    if (!Array.isArray(customRoles) || !customRoles.length) return [];
+    const tpl = f.template || 'build';
+    return customRoles.filter(r => {
+      const text = (r.name || '') + ' ' + (r.summary || '');
+      if (tpl === 'build') return !/仅研究|纯实验|论文|巡检/.test(text);
+      if (tpl === 'survey') return /调研|竞品|对比|资料|分析|规划|审查|检查/.test(text);
+      if (tpl === 'writing') return /写|文|稿|论文|文档|说明|润色|审校|检查/.test(text);
+      if (tpl === 'ops') return /运维|巡检|监控|日志|告警|安全|检查/.test(text);
+      if (tpl === 'research') return /研究|实验|算法|训练|奖励|检查|安全/.test(text);
+      return true;
+    });
+  }
+
+  function buildSceneMarkup(template, state, working, hasAlert, f = null, customRoles = []) {
     let s = '';
     const isShell = state === 'shell';
     if (!isShell) {
@@ -200,18 +231,25 @@
         s += rect(SCENE_W - 32 + i * 3, 16 + i * 2, 2, 2, '#7b746b') + rect(SCENE_W - 16 - i * 3, 16 + i * 2, 2, 2, '#7b746b');
       }
       s += rect(20, 32, 8, 4, '#c0674a') + rect(29, 32, 8, 4, '#b5583a') + rect(24, 28, 8, 4, '#c8775a');
-      s += rect(144, 6, 16, 13, '#3f7fd0') + rect(146, 8, 12, 9, '#dceafb') + rect(148, 10, 8, 1, '#3f7fd0') + rect(148, 12, 6, 1, '#3f7fd0') + rect(148, 14, 9, 1, '#3f7fd0');
+      s += rect(144, 6, 16, 13, '#3f7fd0') + rect(146, 8, 12, 9, '#dceafb');
+      if (template === 'survey') s += rect(148, 10, 5, 5, '#c0674a', 0.6) + rect(154, 10, 5, 5, '#4f9a62', 0.6);
+      else if (template === 'writing') s += rect(148, 10, 8, 1, '#3f7fd0') + rect(148, 12, 9, 1, '#3f7fd0') + rect(148, 14, 7, 1, '#c0674a');
+      else if (template === 'ops') s += rect(148, 10, 3, 5, '#4f9a62') + rect(152, 12, 3, 3, '#f2c14e') + rect(156, 9, 3, 6, '#3f7fd0');
+      else s += rect(148, 10, 8, 1, '#3f7fd0') + rect(148, 12, 6, 1, '#3f7fd0') + rect(148, 14, 9, 1, '#3f7fd0');
       s += rect(120, 25, 14, 5, '#d99a3a') + rect(125, 24, 4, 2, '#6b645b');
       return s;
     }
 
+    const roleText = [...(customRoles || []).map(r => (r.name || '') + ' ' + (r.summary || '')), f?.goal || ''].join(' ');
     if (template === 'survey') {
       s += rect(8, 5, 36, 32, '#7d5d40') + rect(10, 7, 32, 8, '#4a3d31') + rect(10, 17, 32, 8, '#4a3d31') + rect(10, 27, 32, 8, '#4a3d31');
       const books = ['#c0674a', '#4f9a62', '#3f7fd0', '#e0b44c', '#f4efe6', '#8a64c0'];
       [8, 18, 28].forEach((by, row) => {
         for (let i = 0; i < 6; i++) s += rect(12 + i * 5, by + (i % 2), 4, 7 - (i % 2), books[(i + row) % books.length]);
       });
-      s += rect(52, 7, 26, 13, '#c9a77e') + rect(54, 9, 8, 5, '#fdfcfa') + rect(64, 10, 10, 6, '#fdfcfa') + rect(57, 9, 2, 2, '#c0674a') + rect(68, 10, 2, 2, '#4f9a62');
+      s += rect(50, 6, 30, 15, '#c9a77e') + rect(52, 8, 12, 11, '#fdfcfa') + rect(66, 8, 12, 11, '#fdfcfa')
+        + rect(54, 10, 7, 1, '#c0674a') + rect(54, 13, 8, 1, '#6b645b') + rect(54, 16, 5, 2, '#4f9a62')
+        + rect(68, 10, 7, 1, '#3f7fd0') + rect(68, 13, 8, 1, '#6b645b') + rect(68, 16, 6, 2, '#e0b44c');
       s += deskBlock(110, 25, 58);
       s += rect(118, 22, 16, 3, '#fdfcfa') + rect(125, 22, 2, 3, '#cfc5b6') + rect(140, 21, 10, 4, '#f1ebe2') + rect(142, 22, 6, 1, '#6b645b');
       s += rect(156, 21, 5, 4, '#8ec5eb') + rect(154, 23, 3, 2, '#6b645b');
@@ -227,6 +265,7 @@
     } else if (template === 'writing') {
       s += rect(10, 6, 30, 18, '#fdfcfa') + rect(9, 5, 32, 1, '#8a6a4a') + rect(9, 24, 32, 1, '#8a6a4a');
       s += rect(13, 9, 12, 2, '#c0674a') + rect(13, 13, 22, 1, '#77726a') + rect(13, 16, 18, 1, '#77726a') + rect(13, 19, 20, 1, '#4f7a5a');
+      s += rect(34, 8, 4, 4, '#f2c14e');
       s += rect(48, 12, 20, 25, '#8a6a4a') + rect(50, 14, 16, 8, '#4a3d31') + rect(50, 24, 16, 8, '#4a3d31')
         + rect(52, 15, 4, 7, '#c0674a') + rect(57, 16, 4, 6, '#4f9a62') + rect(62, 15, 3, 7, '#e0b44c');
       s += deskBlock(96, 25, 72);
@@ -235,15 +274,26 @@
       s += rect(161, 21, 4, 4, '#2b3440');
     } else if (template === 'ops') {
       s += rect(12, 7, 16, 16, '#8a6a4a') + rect(14, 9, 12, 12, '#fdfcfa') + rect(19, 11, 2, 5, '#2b2926') + rect(20, 14, 4, 2, '#c0674a');
-      s += rect(36, 7, 38, 16, '#4a453f') + rect(38, 9, 34, 12, '#f9f7f2')
-        + rect(41, 11, 4, 4, '#4f9a62') + rect(48, 12, 20, 2, '#a39e95')
-        + rect(41, 17, 4, 4, working ? '#f2c14e' : '#4f9a62') + rect(48, 18, 18, 2, '#a39e95');
-      s += deskBlock(100, 25, 64);
-      s += rect(114, 15, 22, 10, '#4a453f') + rect(116, 17, 18, 6, '#2b3440') + rect(118, 19, 10, 2, '#8ff5cf');
-      s += rect(146, 20, 7, 5, '#c0674a') + rect(147, 19, 5, 1, '#f4efe6');
+      s += rect(34, 7, 40, 16, '#4a453f') + rect(36, 9, 36, 12, '#252e38')
+        + rect(39, 11, 4, 4, '#4f9a62') + rect(46, 12, 22, 2, '#8ff5cf')
+        + rect(39, 16, 4, 4, working ? '#f2c14e' : '#4f9a62') + rect(46, 17, 18, 2, '#6fa3e8');
+      s += deskBlock(96, 25, 72);
+      s += rect(104, 11, 12, 14, '#3a3631') + rect(106, 13, 8, 2, '#4f9a62') + rect(106, 17, 8, 2, working ? '#f2c14e' : '#8ff5cf') + rect(106, 21, 8, 2, '#4f9a62');
+      s += rect(122, 15, 22, 10, '#4a453f') + rect(124, 17, 18, 6, '#2b3440') + rect(126, 19, 12, 2, '#8ff5cf');
+      s += rect(150, 20, 7, 5, '#c0674a') + rect(151, 19, 5, 1, '#f4efe6');
     } else {
+      // build studio: plant, UI wireframe/palette board, QA/security pegboard, and dual IDE workstations
       s += rect(10, 26, 12, 11, '#c8775a') + rect(12, 18, 8, 8, '#4f9a62') + rect(10, 20, 4, 4, '#86c48f') + rect(18, 19, 4, 5, '#86c48f');
-      s += rect(34, 8, 22, 14, '#e6e1d8') + rect(36, 10, 18, 10, '#f4efe6') + rect(38, 12, 10, 2, '#b5583a');
+      const hasDesign = /设计|界面|前端|UI|样式/i.test(roleText);
+      const hasGuard = /测试|安全|审计|检查/i.test(roleText);
+      s += rect(30, 7, 26, 15, '#c9a77e') + rect(32, 9, 22, 11, '#fdfcfa')
+        + rect(34, 11, 10, 2, hasDesign ? '#c86454' : '#3f7fd0')
+        + rect(34, 15, 6, 3, hasDesign ? '#f2c14e' : '#4f9a62')
+        + rect(42, 15, 9, 3, '#6fa3e8');
+      if (hasGuard) {
+        s += rect(60, 8, 14, 12, '#4a453f') + rect(62, 10, 10, 8, '#252e38')
+          + rect(64, 12, 3, 3, '#4f9a62') + rect(68, 13, 3, 2, '#f2c14e');
+      }
       s += deskBlock(82, 25, 86);
       s += rect(92, 12, 26, 12, '#4a453f') + rect(94, 14, 22, 8, '#252f3a')
         + rect(96, 15, 12, 1, '#8ff5cf') + rect(96, 17, 16, 1, '#6fa3e8') + rect(96, 19, 9, 1, '#8ff5cf') + rect(102, 24, 6, 1, '#6b645b');
@@ -255,14 +305,14 @@
     return s;
   }
 
-  function makeSceneSvg(template, state, working, hasAlert) {
+  function makeSceneSvg(template, state, working, hasAlert, f, customRoles) {
     const svg = document.createElementNS(SVG_NS, 'svg');
     svg.setAttribute('viewBox', '0 0 ' + SCENE_W + ' ' + SCENE_H);
     svg.setAttribute('preserveAspectRatio', 'none');
     svg.setAttribute('class', 'fl-scene');
     svg.setAttribute('shape-rendering', 'crispEdges');
     svg.setAttribute('aria-hidden', 'true');
-    svg.innerHTML = buildSceneMarkup(template, state, working, hasAlert);
+    svg.innerHTML = buildSceneMarkup(template, state, working, hasAlert, f, customRoles);
     return svg;
   }
 
@@ -284,29 +334,88 @@
 
   function roleVerb(template, job, working, need) {
     if (need) return '等你确认';
-    if (template === 'survey') return /点|查|复/.test(job) ? '复核资料' : '查文献';
+    if (template === 'survey') return /点|查|复/.test(job) ? '核对出处' : '查方案';
     if (template === 'research') {
       if (job === '实验') return working ? '跑实验' : '看实验';
       if (/点|查/.test(job)) return '点评方案';
-      return '定方案';
+      return /算法/.test(job) ? '写算法' : '定路线';
     }
-    if (template === 'writing') return /点|查/.test(job) ? '核对文稿' : '写文稿';
-    if (template === 'ops') return '巡检中';
+    if (template === 'writing') return /点|查|审/.test(job) ? '核对引用' : '写正文';
+    if (template === 'ops') return /复|查/.test(job) ? '基线复核' : '巡检中';
+    if (/设计|界面|前端/.test(job)) return '调界面';
+    if (/测|qa/i.test(job)) return '跑测试';
+    if (/安全|审/.test(job)) return '查安全';
+    if (/文档|说明/.test(job)) return '写文档';
+    if (/规划|架构/.test(job)) return '拆模块';
     return /检|查/.test(job) ? '查代码' : '敲代码';
   }
 
+  function seatRoleTitle(template, job, matchedRoles) {
+    if (template === 'survey') return /点|查|复/.test(job) ? '独立核查' : '调研分析';
+    if (template === 'research') {
+      if (job === '实验') return '实验执行';
+      if (/点|查/.test(job)) return '独立点评';
+      return /算法/.test(job) ? '算法设计' : '实验规划';
+    }
+    if (template === 'writing') return /点|查|审/.test(job) ? '审校编辑' : '主笔作者';
+    if (template === 'ops') return /复|查/.test(job) ? '异常复核' : '值班巡检';
+    if (/规划/.test(job)) return matchedRoles.find(r => r.steps?.includes('plan'))?.name || '架构规划';
+    if (/检|查|点评/.test(job)) return matchedRoles.find(r => r.steps?.includes('review') || r.steps?.includes('check'))?.name || '测试验收';
+    return matchedRoles.find(r => r.steps?.includes('write'))?.name || '开发工程师';
+  }
+
+  function altProvider(base, defaultAi) {
+    const pool = [...new Set([defaultAi?.research, defaultAi?.writing, defaultAi?.survey, defaultAi?.build, defaultAi?.ops, 'claude', 'codex', 'antigravity'].filter(Boolean))];
+    return pool.find(p => p && p !== base) || (base === 'claude' ? 'antigravity' : 'claude');
+  }
+
+  const STANDBY_ROLES = {
+    build: [
+      { role: '开发工程师', roleKind: 'dev', job: '写代码', activeVerb: '敲代码', doneVerb: '已开发', idleVerb: '写代码' },
+      { role: '测试验收', roleKind: 'tester', job: '查代码', activeVerb: '跑验收', doneVerb: '已验收', idleVerb: '查质量', critic: true },
+    ],
+    survey: [
+      { role: '调研分析', roleKind: 'surveyor', job: '调研', activeVerb: '比方案', doneVerb: '已调研', idleVerb: '查资料' },
+      { role: '独立核查', roleKind: 'tester', job: '点评', activeVerb: '核出处', doneVerb: '已复核', idleVerb: '交叉查', critic: true },
+    ],
+    writing: [
+      { role: '主笔作者', roleKind: 'writer', job: '写正文', activeVerb: '写正文', doneVerb: '已定稿', idleVerb: '拟文稿' },
+      { role: '审校编辑', roleKind: 'tester', job: '核对', activeVerb: '查引用', doneVerb: '已审校', idleVerb: '核出处', critic: true },
+    ],
+    ops: [
+      { role: '值班巡检', roleKind: 'ops', job: '巡检', activeVerb: '盯指标', doneVerb: '已巡检', idleVerb: '排班巡检' },
+      { role: '异常复核', roleKind: 'security', job: '复核', activeVerb: '查告警', doneVerb: '已确认', idleVerb: '对基线', critic: true },
+    ],
+    research: [
+      { role: '实验研究员', roleKind: 'researcher', job: '实验', activeVerb: '跑实验', doneVerb: '已结题', idleVerb: '定实验' },
+      { role: '独立点评', roleKind: 'planner', job: '点评', activeVerb: '评结论', doneVerb: '已复核', idleVerb: '查对照', critic: true },
+    ],
+  };
+
   function floorAgents(f, data) {
+    const shellJobs = {
+      build: ['搭开发工位', '待建开发与测试工作台'],
+      survey: ['设调研白板', '待建调研与取证工位'],
+      writing: ['搭撰稿书桌', '待建写作与审校工位'],
+      ops: ['装巡检机柜', '待建值班与监控工位'],
+      research: ['搭实验架台', '待建实验与复核工位'],
+    };
     if (f.state === 'shell') {
+      const prep = shellJobs[f.template] || ['施工待建', '脚手架搭好了'];
       return [{
         kind: 'worker',
         key: f.id + ':worker',
         name: '建筑工',
-        job: '搭架待建',
+        job: prep[0],
         working: true,
         cap: '施工待建',
-        tip: (f.goal ? '毛坯待建：' + f.goal : '毛坯层 · 脚手架搭好了') + '（点此切换这一层，开工后自动建成正式办公室）',
+        sub: prep[0],
+        tip: (f.goal ? '毛坯待建：' + f.goal : prep[1]) + '（点此切换这一层，开工后自动建成正式办公室）',
       }];
     }
+    const matchedRoles = rolesForFloor(f, data.customRoles);
+    const fallbackProvider = f.gate?.provider || (data.defaultAi && (data.defaultAi[f.template] || data.defaultAi.default)) || 'claude';
+    const criticProvider = altProvider(fallbackProvider, data.defaultAi);
     const candidates = [];
     for (const room of f.rooms || []) {
       for (const t of room.team || []) {
@@ -326,48 +435,88 @@
       }
     }
     candidates.sort((a, b) => b.score - a.score);
-    const chosen = [], seen = new Set();
+    const chosen = [], seenNames = new Set();
     for (const c of candidates) {
-      if (seen.has(c.provider)) continue;
-      seen.add(c.provider);
+      const roleTitle = seatRoleTitle(f.template, c.job, matchedRoles);
+      const sig = c.provider + ':' + roleTitle;
+      if (seenNames.has(sig)) continue;
+      seenNames.add(sig);
       const ai = AI_NAMES[c.provider] || c.provider;
-      const verb = roleVerb(f.template, c.job, c.working, c.alert);
+      const roleKind = inferRoleKind(roleTitle, f.template, c.job);
+      const verb = roleVerb(f.template, roleTitle + ' ' + c.job, c.working, c.alert);
       chosen.push({
         ...c,
-        key: f.id + ':' + c.provider,
-        name: ai,
-        cap: ai + ' · ' + verb,
-        tip: ai + '（' + c.job + '）· ' + (c.needWords ? c.needWords : c.working ? '正在' + verb + (c.requestText ? '：' + c.requestText : '') : verb + (c.requestText ? ' · ' + c.requestText : '')),
+        roleKind,
+        key: f.id + ':' + sig,
+        name: roleTitle,
+        cap: roleTitle,
+        sub: ai + ' · ' + verb,
+        tip: roleTitle + '（由 ' + ai + ' 负责 ' + c.job + '）· ' + (c.needWords ? c.needWords : c.working ? '正在' + verb + (c.requestText ? '：' + c.requestText : '') : verb + (c.requestText ? ' · ' + c.requestText : '')),
       });
       if (chosen.length >= 3) break;
     }
-    if (!chosen.length) {
-      const researchRunning = f.template === 'research' && f.research && Object.values(f.research).some(x => x && x.running);
-      const researchAsk = f.template === 'research' && f.research && Object.values(f.research).find(x => x && x.ask);
-      const opsRunning = f.template === 'ops' && f.routine && (f.routine.status === 'checking' || f.routine.status === 'working');
-      const fallbackProvider = f.gate?.provider || (data.defaultAi && (data.defaultAi[f.template] || data.defaultAi.default)) || 'claude';
-      const ai = AI_NAMES[fallbackProvider] || fallbackProvider;
-      const isWorking = Boolean(researchRunning || opsRunning || (f.state === 'active' && f.requests?.length && (f.rooms || []).some(r => r.running)));
-      const verb = roleVerb(f.template, '', isWorking, Boolean(researchAsk || f.pendingReopen));
+    const researchRunning = f.template === 'research' && f.research && Object.values(f.research).some(x => x && x.running);
+    const researchAsk = f.template === 'research' && f.research && Object.values(f.research).find(x => x && x.ask);
+    const opsRunning = f.template === 'ops' && f.routine && (f.routine.status === 'checking' || f.routine.status === 'working');
+    const floorWorking = Boolean(researchRunning || opsRunning || (f.state === 'active' && f.requests?.length && (f.rooms || []).some(r => r.running)));
+    const floorAlert = Boolean(researchAsk || f.pendingReopen);
+
+    // Add configured custom roles (e.g. 界面设计师, 测试员, 安全员, 文档员) when space remains on the floor.
+    for (const r of matchedRoles) {
+      if (chosen.length >= 3) break;
+      if (chosen.some(c => c.name === r.name)) continue;
+      const roleKind = inferRoleKind(r.name, f.template, r.summary);
+      const step = r.steps?.[0] || 'write';
+      const fixed = (r.parts?.[step]?.ai) || r.ai;
+      const provider = fixed?.provider || fallbackProvider;
+      const ai = AI_NAMES[provider] || provider;
+      const verb = roleVerb(f.template, r.name, floorWorking, floorAlert);
       chosen.push({
-        kind: 'ai',
-        provider: fallbackProvider,
-        job: f.templateName || '负责',
-        working: isWorking,
-        alert: Boolean(researchAsk || f.pendingReopen),
+        kind: 'role',
+        roleId: r.id,
+        roleKind,
+        provider,
+        job: r.summary || r.name,
+        working: floorWorking && f.state === 'active',
+        alert: false,
         requestId: (f.requests && f.requests[0]) || null,
-        key: f.id + ':' + fallbackProvider,
-        name: ai,
-        cap: ai + ' · ' + (f.state === 'done' ? '已完工' : verb),
-        tip: ai + ' · ' + (researchAsk ? researchAsk.ask.words : f.state === 'done' ? '这一层已经做好' : verb),
+        key: f.id + ':role:' + r.id,
+        name: r.name,
+        cap: r.name,
+        sub: ai + ' · ' + (f.state === 'done' ? '已参与' : verb),
+        tip: r.name + '（' + ai + '）· ' + (r.summary || verb),
       });
     }
-    return chosen;
+
+    // Ensure every scenario (build, survey, writing, ops, research) clearly displays active team roles even before tasks start.
+    const defaults = STANDBY_ROLES[f.template] || STANDBY_ROLES.build;
+    for (const d of defaults) {
+      if (chosen.length >= 2) break;
+      if (chosen.some(c => c.roleKind === d.roleKind || c.name === d.role)) continue;
+      const provider = d.critic ? criticProvider : fallbackProvider;
+      const ai = AI_NAMES[provider] || provider;
+      const verb = floorAlert && !d.critic ? '等你确认' : floorWorking ? d.activeVerb : f.state === 'done' ? d.doneVerb : d.idleVerb;
+      chosen.push({
+        kind: 'ai',
+        roleKind: d.roleKind,
+        provider,
+        job: d.job,
+        working: floorWorking && !d.critic,
+        alert: floorAlert && !d.critic,
+        requestId: (f.requests && f.requests[0]) || null,
+        key: f.id + ':' + d.roleKind + ':' + provider,
+        name: d.role,
+        cap: d.role,
+        sub: ai + ' · ' + verb,
+        tip: d.role + '（' + ai + '）· ' + (researchAsk ? researchAsk.ask.words : f.state === 'done' ? '这一层已经做好' : verb),
+      });
+    }
+    return chosen.slice(0, 3);
   }
 
   function mount(host, { onSelect = () => {}, onAgentClick = null, onAdd = async () => {}, onRemove = async () => {},
     onRoutine = async () => {}, onInventory = async () => {}, onTopic = async () => {}, onExperts = () => {}, onOffice = null, onUseRelay = async () => {}, onDismissRelay = async () => {}, onResolveReopen = async () => {} }) {
-    let data = { floors: [], templates: {}, selected: null, lobby: [], gate: null, defaultAi: null };
+    let data = { floors: [], templates: {}, selected: null, lobby: [], gate: null, defaultAi: null, customRoles: [] };
     let adding = false, pick = 'research', error = '';
     let intake = null;
     let topic = null, loading = false, signature = '';
@@ -566,32 +715,38 @@
         if (acts.childElementCount) head.append(acts);
         row.append(head);
 
-        // Wide cutaway glass facade: look through the panes at the themed room & live pixel agents
+        // Wide cutaway glass facade: look through the panes at the themed room & live pixel role characters
+        const floorRoles = rolesForFloor(f, data.customRoles);
         const agents = floorAgents(f, data);
         const hasAlert = agents.some(a => a.alert);
         const working = agents.some(a => a.working);
         const facade = el('div', 'fl-facade');
-        facade.title = f.level + 'F ' + f.name + ' · 点楼层切换对话，点窗内 AI 查看细节';
+        facade.title = f.level + 'F ' + f.name + ' · 点楼层切换对话，点窗内角色查看或进入工作';
         facade.addEventListener('click', () => onSelect(data.selected === f.id ? null : f.id));
-        facade.append(makeSceneSvg(f.template, f.state, working, hasAlert));
+        facade.append(makeSceneSvg(f.template, f.state, working, hasAlert, f, floorRoles));
 
         const agentsLayer = el('div', 'fl-agents');
-        const slots = agents.length === 1 ? [36] : agents.length === 2 ? [27, 68] : [20, 49, 78];
+        const slots = agents.length === 1 ? [36] : agents.length === 2 ? [27, 68] : [18, 49, 80];
         agents.forEach((a, idx) => {
-          const btn = el('button', 'fl-win-agent' + (a.kind === 'worker' ? ' is-worker' : '') + (a.working ? ' is-working' : ''));
+          const btn = el('button', 'fl-win-agent' + (a.kind === 'worker' ? ' is-worker' : ' is-role') + (a.working ? ' is-working' : ''));
           btn.type = 'button';
           btn.style.left = slots[idx] + '%';
+          btn.dataset.roleKind = a.roleKind || a.kind || 'ai';
           btn.title = a.tip;
           btn.setAttribute('aria-label', a.tip);
           if (a.provider) btn.style.setProperty('--bird', AI_COLOURS[a.provider] || 'var(--muted)');
           const bird = el('span', 'bird' + (a.working ? ' active' : ''));
           const sprite = a.kind === 'worker'
             ? window.Mascots?.worker?.()
-            : window.Mascots?.picture?.(a.provider, a.working ? 'side' : 'front');
+            : (a.roleKind && window.Mascots?.role
+              ? window.Mascots.role(a.roleKind, a.working)
+              : window.Mascots?.picture?.(a.provider, a.working ? 'side' : 'front'));
           if (sprite) bird.append(sprite);
+          if (a.provider && a.kind !== 'worker') bird.append(el('span', 'fl-win-ai-dot'));
           btn.append(bird);
           if (a.alert) btn.append(el('span', 'fl-win-alert', '!'));
           btn.append(el('span', 'fl-win-cap', a.cap));
+          if (a.sub) btn.append(el('span', 'fl-win-sub', a.sub));
           btn.addEventListener('click', e => {
             e.stopPropagation();
             if (a.kind === 'worker') onSelect(data.selected === f.id ? null : f.id);
@@ -711,7 +866,7 @@
           }
         }
         for (const f of next.floors || []) prevStates.set(f.id, f.state);
-        const stamp = JSON.stringify([next.folder, next.inventory, next.floors, next.templates, next.selected, next.lobby, next.gate, next.defaultAi]);
+        const stamp = JSON.stringify([next.folder, next.inventory, next.floors, next.templates, next.selected, next.lobby, next.gate, next.defaultAi, next.customRoles]);
         if (stamp === signature && !constructing.size) return;
         signature = stamp;
         data = { ...data, ...next };
