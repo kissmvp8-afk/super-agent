@@ -8,6 +8,7 @@ const { lessonText } = require('./redaction');
 const { pivotNeeds, splitNeeds } = require('./attention');
 const { occupants, roomState } = require('./floor-office');
 const { waitingSection } = require('./paper-proof');
+const { floorSteps } = require('./floor-steps');
 const RESEARCH_NEEDS = {
   roadmap: '实验路线图等你确认', choose: '等你选下一轮方案',
   paid: '这轮训练要花钱，等你单独批准', stuck: '实验遇到了问题，等你查看',
@@ -29,6 +30,7 @@ function buildingBrief({ floors, views, goal, research, document, running, offic
   const levels = floors.map(f => {
     lastActivity = Math.max(lastActivity, f.doneAt || f.createdAt || 0);
     let gate = null;
+    const raw = [];   // what the floor's step checklist is built from (floor-steps.js)
     const office = (room, view, record) => {
       if (!officeExperts) return [room];
       const staff = occupants(f.template, view, record);
@@ -41,12 +43,14 @@ function buildingBrief({ floors, views, goal, research, document, running, offic
       if (f.template === 'research') {
         const state = research(id);
         lastActivity = Math.max(lastActivity, state?.updatedAt || 0);
+        raw.push({ id, text: v.text, research: state, running: running(id) });
         return office(researchRoom(v, state, running(id)), v, state);
       }
       if (f.template === 'survey' || f.template === 'writing') {
         const d = document?.(id), done = d?.status === 'done';
         lastActivity = Math.max(lastActivity, d?.updatedAt || 0);
         const sec = waitingSection(d);
+        raw.push({ id, text: v.text, document: d, running: d?.status === 'running' });
         const need = sec ? {
           kind: 'paper-proof',
           words: '论文「' + sec.title + '」有几句需要你核对放行',
@@ -60,12 +64,15 @@ function buildingBrief({ floors, views, goal, research, document, running, offic
           need, running: d?.status === 'running', done, summary }, v, d);
       }
       lastActivity = Math.max(lastActivity, v.at || 0);
+      raw.push({ id, text: v.text, view: v, running: running(id) });
       return office({ id, text: v.text.slice(0, 120), words: v.words, need: v.need, running: running(id), done: v.stage === 'applied' }, v);
     });
     const state = f.state === 'done' || (rooms.length && rooms.every(r => r.done)) ? 'done' : f.state;
+    rooms.forEach((r, i) => { if (raw[i]) Object.assign(raw[i], { need: r.need, done: r.done }); });
+    const steps = f.state === 'shell' ? null : floorSteps({ template: f.template, routine: f.routine, rooms: raw });
     return { id: f.id, level: f.level, name: f.name, template: f.template, ready: f.ready, goal: f.goal, handoff: (f.handoff || '').slice(0, 200),
       ...(officeExperts ? { experts: officeExperts(f.requests).slice(0, 12), ...(gate ? { gate } : {}) } : {}),
-      ...(f.pendingReopen ? { reopenTickets: [f.pendingReopen,...(f.reopenQueue || [])].map(t => ({ id:t.id, note:String(t.note).slice(0,160) })) } : {}), state, rooms };
+      ...(f.pendingReopen ? { reopenTickets: [f.pendingReopen,...(f.reopenQueue || [])].map(t => ({ id:t.id, note:String(t.note).slice(0,160) })) } : {}), ...(steps ? { steps } : {}), ...(f.chat?.length ? { chat: f.chat.slice(-20) } : {}), state, rooms };
   });
   const rooms = levels.flatMap(f => f.rooms);
   const waiting = rooms.filter(r => r.need).length;
@@ -78,7 +85,7 @@ function buildingBrief({ floors, views, goal, research, document, running, offic
 
 // The skyline needs the floor count and all live decisions. Older rooms are loaded when that floor opens.
 function districtBrief(brief) {
-  return { ...brief, floors: brief.floors.map(f => {
+  return { ...brief, floors: brief.floors.map(({ chat, ...f }) => {
     const active = f.rooms.filter(room => room.need || room.running);
     return { ...f, roomCount: f.rooms.length, rooms: active.length ? active : f.rooms.slice(0, 1) };
   }) };

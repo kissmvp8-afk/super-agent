@@ -30,6 +30,7 @@ const PAGE_FILES = new Map([
   '../renderer/research-charts.js', '../renderer/research-charts.css', '../renderer/point-feedback.js', '../renderer/point-feedback.css',
   '../renderer/building.js', '../renderer/building.css', '../renderer/idea-box.js', '../renderer/neighborhood.js',
   '../renderer/city-street.js', '../renderer/city-model.js', '../renderer/neighborhood.css', '../renderer/professional-view.js', '../renderer/mascots.js',
+  '../renderer/floor-steps.js', '../renderer/floor-steps.css',   // a floor's step checklist, as on the computer
 ].map(file => [file === 'index.html' ? '/' : '/' + path.basename(file), file]));
 const PAGE_TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',

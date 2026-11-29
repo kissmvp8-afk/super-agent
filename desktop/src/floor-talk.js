@@ -1,0 +1,59 @@
+'use strict';
+// Talking to one floor directly (2026-11-29, the user: "少走一层省点token"). With a floor picked, what the user types goes to that
+// floor, not through the project 总管: a plain new task with nothing open on the floor is written down at once (no AI); anything
+// else is one run of the AI that has the say on this floor (research / survey: the research lead, astra by default; build /
+// writing: the planner, Claude by default; research-roles.js), with only this floor in its prompt: its goal, what came up the
+// stairs, its requests and where they stand, its step checklist and the last few lines said here. It answers, adds to one of this
+// floor's open requests, or writes a new one on this floor. Its words stay in the floor's own conversation (floors.js say()), never
+// in the 总管's.
+
+const { COORD_START, COORD_END, parseCoordinatorOutput } = require('./coordinator');
+
+const leadKind = template => (template === 'research' || template === 'survey' ? 'research' : 'plan');
+
+function floorPrompt({ projectName, floor, view, open, userMessage }) {
+  const rooms = (view?.rooms || []).slice(-12).map(r => '- [' + r.id + '] ' + r.text.slice(0, 80) + '：' + (r.need?.words || r.words || ''));
+  const steps = view?.steps ? (view.steps.title + '：' + view.steps.steps.map(s => s.name + '（' + ({ done: '已完成', doing: '在做', wait: '等用户', stuck: '卡住', todo: '未开始' }[s.state] || s.state) + '）').join('，')) : '';
+  const said = (floor.chat || []).slice(-8).map(m => (m.role === 'user' ? '用户：' : '你：') + m.text.slice(0, 300));
+  return [
+    `你是项目「${projectName}」里「${floor.name}」（${floor.level || ''} 楼）这一层拍板的 AI。用户现在直接在这一层跟你说话，没有经过项目总管。`,
+    '只管这一层的事，用大白话简短回答（2-4 句）。从下面三种动作里选一个：',
+    '1. "answer"：问进度、问原因、聊思路，直接回答，不建任务。',
+    '2. "route_existing"：是在补充或修改这一层还没做完的某条需求，给出 target_request_id（只能从下面「没做完的需求」里选）和 instruction。',
+    '3. "create_request"：是这一层要做的一件新事，给出 request_text。',
+    '这一层的目标：' + (floor.goal || '（没写）'),
+    floor.handoff ? '下层交上来的结论：' + String(floor.handoff).slice(0, 800) : '',
+    steps ? '这一层现在的步骤：' + steps : '',
+    rooms.length ? '这一层的需求：\n' + rooms.join('\n') : '这一层还没有需求。',
+    open.length ? '没做完的需求：' + open.map(r => '[' + r.id + '] ' + String(r.text).split('\n')[0].slice(0, 60)).join('；') : '',
+    said.length ? '最近在这一层说过的话：\n' + said.join('\n') : '',
+    `用户刚刚对这一层说：\n<<<用户输入\n${String(userMessage || '').trim()}\n用户输入>>>`,
+    '请严格只输出一个 JSON 对象，放在下面两行标记之间，不要在标记外写任何文字：',
+    COORD_START,
+    JSON.stringify({ action: 'answer | route_existing | create_request', reply: '给用户的简短回复', target_request_id: null, instruction: null, request_text: null, mode: 'fast | plan' }),
+    COORD_END,
+  ].filter(Boolean).join('\n\n');
+}
+
+function parseFloorOutput(output, open) {
+  const d = parseCoordinatorOutput(output);
+  if (!d) return null;
+  if (d.action === 'propose') {   // a floor takes one thing at a time: the first suggestion becomes its new request
+    const first = d.suggestions[0];
+    return first ? { ...d, action: 'create_request', requestText: first.text, mode: first.mode } : { ...d, action: 'answer' };
+  }
+  if (d.action === 'route_existing' && !open.some(r => r.id === d.targetRequestId)) return { ...d, action: 'answer' };
+  return d;
+}
+
+// No AI to ask (none connected, or it failed): say where the floor stands from its own ledgers.
+function plainStatus(view) {
+  const s = view?.steps;
+  if (!s) return '这一层还没开工。想做什么直接说，我记成这一层的新需求。';
+  const now = s.steps.find(x => x.state !== 'done');
+  const done = s.steps.filter(x => x.state === 'done').length;
+  return s.title + '：' + (now ? '现在在「' + now.name + '」' + (now.state === 'wait' ? '，等你处理' : now.state === 'stuck' ? '，卡住了，需要你看一下' : '') : '全部做完了')
+    + '（' + done + ' / ' + s.steps.length + '）。';
+}
+
+module.exports = { leadKind, floorPrompt, parseFloorOutput, plainStatus };

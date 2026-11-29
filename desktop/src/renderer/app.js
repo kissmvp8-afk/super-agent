@@ -92,21 +92,32 @@
   const laters = new Map();
 
   // Workbench comfort & smoothness state: cached projects, filter/search, draft preservation, streaming log buffers, toast, theme.
+  // 公告栏和「待你处理」上直接拍板（研究回头、会审分歧、专家草稿、失联训练止损、递单、联合训练、重开一层）；答完条目由电脑撤下
+  async function decideOnBoard(it, value) {
+      try {
+        if (it.kind === 'pivot') await api.researchPivot({ project: it.project, request: it.request, pivot: it.pivot, approve: value });
+        else if (it.kind === 'expert-draft') await api.experts(value ? 'keep' : 'discard', { id: it.draft });
+        else if (it.kind === 'patrol' && value === 'stop' && it.request) await api.researchStop(it.request);
+        else if (it.kind === 'ticket') {
+          const res = await api.ticketDecide({ project: it.project, floor: it.floor, ticket: it.ticket, ...value });
+          showToast(!value.approve ? '好，这张递单不做了' : res?.needsConfirmation ? '补充好了，执行员拟好步骤后再请你确认一次' : '好，交给这一层去做');
+        } else if (it.kind === 'joint-plan') await api.researchJoint({ project: it.project, floor: it.floor, joint: it.joint, approve: value });
+        else if (it.kind === 'reopen') {
+          const p = projectsCache.find(x => x.cityId === it.project);
+          if (p && p.folder !== state.project?.folder) await goTo(p.folder, null, it.floor);
+          await api.resolveFloorReopen(it.floor, value, it.ticket);
+          await loadFloors();
+        } else await api.reviewChoice({ project: it.project, request: it.request, item: it.item, side: value });
+      } catch (error) { ui.error.textContent = plainError(error); throw error; }
+      await refresh();
+  }
   const neighborhood = window.Neighborhood.mount($('neighborhood'), { onIdeas:()=>openIdeas(null), onVisit(p, f) {
     const room = (f?.roomCount ?? f?.rooms.length) === 1 ? f.rooms[0] : null;
     goTo(p.id, room?.id, f?.id);
   }, onItem: openAttention, onSeen: ids => { markSeen(ids); settleSeen(); },
     onRename: api.setDistrictName ? name => api.setDistrictName(name) : null,   // 小区改名：存在电脑上，手机同步
     // 公告栏上直接拍板（研究回头、会审分歧、专家草稿、失联训练止损）；答完条目由电脑撤下
-    onDecide: api.researchPivot && api.reviewChoice ? async (it, value) => {
-      try {
-        if (it.kind === 'pivot') await api.researchPivot({ project: it.project, request: it.request, pivot: it.pivot, approve: value });
-        else if (it.kind === 'expert-draft') await api.experts(value ? 'keep' : 'discard', { id: it.draft });
-        else if (it.kind === 'patrol' && value === 'stop' && it.request) await api.researchStop(it.request);
-        else await api.reviewChoice({ project: it.project, request: it.request, item: it.item, side: value });
-      } catch (error) { ui.error.textContent = plainError(error); throw error; }
-      await refresh();
-    } : null });
+    onDecide: api.researchPivot && api.reviewChoice ? decideOnBoard : null });
   if (api.onDistrictName) api.onDistrictName(name => { district = { ...district, name }; neighborhood.update(projectsCache, district); });
   let projectsCache = [];
   let projectsLoaded = false;
@@ -364,6 +375,7 @@
       b.append(title, el('span', 'attention-meta', [it.projectName, it.floorName, it.text].filter(Boolean).join(' · ')));
       b.addEventListener('click', () => { markSeen([it.id]); closeAttention(); openAttention(it); });
       li.append(b);
+      if (window.Neighborhood.decidable?.(it) && api.researchPivot) li.append(window.Neighborhood.decisionRow(it, decideOnBoard));
       return li;
     }));
   }
@@ -662,7 +674,8 @@
       pill.append(el('span', 'repo-mark', 'GitHub'), el('span', 'repo-name', ghProject.link.owner + '/' + ghProject.link.repo),
         ...(ghProject.link.private ? [el('span', 'repo-private', '私有')] : []));
       pill.addEventListener('click', () => api.githubOpen(null).catch(() => {}));
-      nodes.push(pill, el('span', 'repo-words', '做好的改动会开成合并请求，你点「合并」才放进去'));
+      pill.title = '做好的改动会开成合并请求，你点「合并」才放进去';
+      nodes.push(pill);
     } else if (!repoForm) {
       nodes.push(link('放到 GitHub 上', () => { repoForm = { name: ghProject.suggested || '', busy: false, error: '' }; renderRepoStrip(); }));
     } else if (!ghProject.login) {
@@ -887,7 +900,10 @@
 
   const seenMessages = new Set();   // only a message that is new rises in; redrawing the list must not replay it (no flicker)
   function renderMessages(items) {
-    const sig = JSON.stringify(items.map(i => [i.id, i.text, i.plain, i.outline, i.work, (floorOf.get(i.id) || {}).research ? floorOf.get(i.id).research[i.id] : null]));
+    const talkFloor = state.project && !atHome ? pickedFloor() : null;
+    const turns = floorTurns(talkFloor);
+    const sig = JSON.stringify([items.map(i => [i.id, i.text, i.plain, i.outline, i.work, (floorOf.get(i.id) || {}).research ? floorOf.get(i.id).research[i.id] : null]),
+      talkFloor ? talkFloor.id : null, turns.map(t => [t.key, t.ticket && t.ticket.needsDetail])]);
     if (sig === messagesSig) return;
     messagesSig = sig;
     const firstDraw = seenMessages.size === 0;
@@ -934,8 +950,14 @@
       }
       li.append(el('div', 'text', item.text), el('div', 'state', item.plain), planRow);
       return li;
+    }), ...turns.map(t => {
+      const fresh = !seenMessages.has(t.key);
+      if (fresh) arrived = true;
+      const node = floorTurnNode(talkFloor, t, fresh);
+      seenMessages.add(t.key);
+      return node;
     }));
-    show(ui.empty, items.length === 0);
+    show(ui.empty, items.length === 0 && !turns.length && !talkFloor);
     // A new message is brought into view (gliding, unless the system asks for less motion); a redraw leaves the reader where
     // they were, even when they scrolled up to read an older one.
     if (firstDraw) ui.messages.scrollTop = ui.messages.scrollHeight;
@@ -1048,7 +1070,55 @@
     floorsView.update({ folder: state.project.folder, inventory:floorsData.inventory, floors: floorsData.floors, templates: floorsData.templates, selected: selectedFloor });
     const f = selectedFloor && floorsData.floors.find(x => x.id === selectedFloor);
     const base = ui.input.dataset.base || (ui.input.dataset.base = ui.input.placeholder);
-    ui.input.placeholder = f ? '在「' + f.name + '」说说要做什么……' + (f.template === 'research' ? '（比如：让刹车距离小于 0.5 米）' : '') : base;
+    ui.input.placeholder = f ? '直接和「' + f.name + '」说：要做什么、问进度都行' + (f.template === 'research' ? '（比如：让刹车距离小于 0.5 米）' : '') : base;
+    $('chat').classList.toggle('on-floor', Boolean(f));
+    renderFloorSteps();
+    renderProjectHub();
+    renderTeamCard();
+    if (lastItems) renderMessages(floorItems(lastItems));
+  }
+  // The picked floor's own conversation (floor-talk.js on the computer): what was said to it and its answers, under its requests;
+  // a 递单 or joint plan waiting for you is answered right here. Above the box, the floor's step checklist (floor-steps.js).
+  // Nothing of this shows without a floor picked: that is the project 总管's conversation.
+  let floorStepsView = null;
+  const pickedFloor = () => {
+    const f = selectedFloor && floorsData.floors.find(x => x.id === selectedFloor);
+    return f || null;
+  };
+  function renderFloorSteps() {
+    if (!window.FloorSteps) return;
+    if (!floorStepsView) floorStepsView = window.FloorSteps.mount($('floor-steps-slot'));
+    const f = state.project && !atHome ? pickedFloor() : null;
+    floorStepsView.update(f && f.steps ? f.steps : null, f ? state.project.folder + ':' + f.id : null);
+  }
+  function floorTurns(f) {
+    if (!f) return [];
+    const out = [];
+    const waiting = (f.tickets || []).filter(t => t.to === f.id && t.needsUser);
+    for (const t of waiting) out.push({ key: 'ticket:' + t.id, ticket: t });
+    if (f.joint && f.joint.status === 'asked') out.push({ key: 'joint:' + f.joint.id, joint: f.joint });
+    for (const m of (f.chat || []).slice(-30)) out.push({ key: m.id, said: m });
+    return out;
+  }
+  function floorTurnNode(f, turn, fresh) {
+    const project = projectsCache.find(p => p.folder === state.project?.folder);
+    const place = { project: project ? project.cityId : undefined, floor: f.id };
+    if (turn.said) {
+      const m = turn.said, li = el('li', 'floor-said ' + (m.role === 'user' ? 'me' : 'ai') + (fresh ? ' fresh' : ''));
+      li.dataset.id = m.id;
+      if (m.role !== 'user') li.append(el('div', 'floor-said-who', f.name + (m.who ? ' · ' + m.who : '')));
+      li.append(el('div', 'text', m.text));
+      return li;
+    }
+    const li = el('li', 'floor-said ask');
+    li.dataset.id = turn.key;
+    const it = turn.ticket
+      ? { kind: 'ticket', ...place, ticket: turn.ticket.id, needsDetail: Boolean(turn.ticket.needsDetail) }
+      : { kind: 'joint-plan', ...place, joint: turn.joint.id };
+    li.append(el('div', 'floor-said-who', turn.ticket ? '递单等你确认' : '联合训练方案等你确认'),
+      el('div', 'text', turn.ticket ? turn.ticket.text : turn.joint.why || ''));
+    if (window.Neighborhood?.decisionRow) li.append(window.Neighborhood.decisionRow(it, decideOnBoard));
+    return li;
   }
   let lastItems = null;
   const floorItems = items => {
@@ -1302,6 +1372,7 @@
         items = floorItems(items);
         renderMessages(items);
         ui.note.textContent = (await api.status()).plain;
+        ui.note.title = ui.note.textContent;
       } catch (error) {
         ui.error.textContent = plainError(error);
       }
@@ -2129,8 +2200,29 @@
   // The main conversation: who is on the team and what each one is for, along the way a module goes. Shown once the user has a role.
   let teamCardSig = '';
   // The folded team in words: who plans, writes and checks (the AIs set for them), and the person's own roles.
+  // A building without a build floor (a research topic) has no one 写代码: the jobs are its floors' (调研、实验、写论文、点评), and with
+  // a floor picked, that floor's two. Who sits there comes from the floor's rooms when the computer said, else the settings.
+  function floorTeamWords() {
+    const floors = floorsData.floors || [], f = pickedFloor();
+    const list = f ? [f] : floors.some(x => x.template === 'build') ? [] : floors;
+    const jobs = new Map();
+    for (const fl of list) {
+      const [doJob, checkJob] = ROOM_JOBS[fl.template] || ROOM_JOBS.build;
+      const team = (fl.rooms || []).flatMap(r => Array.isArray(r.team) ? r.team : []);
+      const checks = t => t && (t.job === '检查' || t.job === '点评');
+      const lead = team.find(t => !checks(t))?.provider || (fl.template === 'research' || fl.template === 'survey'
+        ? (state.research && state.research.provider) || ROOM_AI[fl.template] : setAi(fl.template === 'build' ? 'write' : 'plan') || ROOM_AI[fl.template]);
+      const other = (state.providers || []).find(p => p.chosen && p.ready && p.id !== lead);
+      const critic = team.find(checks)?.provider || (fl.template === 'build' ? setAi('review') : (state.critics || [])[0])
+        || (other && other.id) || ROOM_CHECK[fl.template];
+      if (!jobs.has(doJob)) jobs.set(doJob, lead);
+      if (!jobs.has(checkJob)) jobs.set(checkJob, critic);
+    }
+    return [...jobs].filter(([, ai]) => ai).map(([job, ai]) => job + ' ' + shortAi({ provider: ai }));
+  }
   function teamLine(roles) {
-    const who = [['plan', '规划'], ['write', '写代码'], ['review', '检查']].map(([id, words]) => {
+    const floorWho = state.project && !atHome ? floorTeamWords() : [];
+    const who = floorWho.length ? floorWho : [['plan', '规划'], ['write', '写代码'], ['review', '检查']].map(([id, words]) => {
       const ai = setAi(id);
       return ai ? words + ' ' + shortAi({ provider: ai }) : null;
     }).filter(Boolean);
@@ -2143,7 +2235,8 @@
     show(ui.teamCard, Boolean(state.project));
     if (!state.project) { teamCardSig = ''; return; }
     const sig = JSON.stringify([
-      state.project.folder, teamFolded, startersOpen, state.planRole, state.critics, state.rules, state.teamGaps,
+      state.project.folder, teamFolded, startersOpen, state.planRole, state.critics, state.rules, state.teamGaps, state.research,
+      selectedFloor, (floorsData.floors || []).map(f => [f.template, (f.rooms || []).map(r => r.team)]),
       state.planningNow, state.critiquingNow, state.working, state.roles,
       (offices.get('chat') || {}).picked || null,
       (state.providers || []).map(p => [p.id, p.chosen, p.ready]),
@@ -6139,7 +6232,8 @@
       ui.input.style.height = '';
       pendingRefs = [];
       renderComposerRefs();
-      if (!sent) { hubOpen = true; hubTab = 'chat'; }
+      if (!sent && !res.floorReply) { hubOpen = true; hubTab = 'chat'; }
+      if (res.floorReply || (sent && selectedFloor)) await loadFloors();
       await refresh();
       renderProjectHub();
       if (sent) tellPlaced(sent);
@@ -6336,7 +6430,8 @@
     const msgs = (projectHub && projectHub.messages) || [];
     // Shown once there is something to say: an answer, a list to pick from, or a progress report. What to type goes in the one
     // input box below; the project brief is one click away.
-    if (!state.project || !projectHub || (!msgs.length && !hubOpen)) {
+    // With a floor picked the box talks to that floor (floor-talk.js): the 总管's conversation steps aside until no floor is picked.
+    if (!state.project || !projectHub || (!msgs.length && !hubOpen) || pickedFloor()) {
       show(ui.projectHub, false);
       ui.projectHub.replaceChildren();
       return;

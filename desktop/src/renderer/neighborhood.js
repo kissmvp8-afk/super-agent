@@ -10,6 +10,46 @@ window.Neighborhood = (() => {
     const el = node('button', cls, text); el.type = 'button'; el.addEventListener('click', fn); return el;
   };
   const blockSize = 6;
+  // What can be decided right on the board (and in 待你处理): a pivot, a review split, a paper's sentences (phone), an expert draft,
+  // a lost training run, a 递单 for this floor, a joint training plan, reopening a floor (computer). The rest open where they are
+  // dealt with (attention.js says where).
+  function decidable(it, phone = false) {
+    return it.kind === 'pivot' || it.kind === 'review-split' || it.kind === 'expert-draft' || it.kind === 'ticket' || it.kind === 'joint-plan'
+      || (phone && it.kind === 'paper-proof') || (!phone && it.kind === 'reopen')
+      || (it.kind === 'patrol' && it.patrol === 'train' && Boolean(it.request));
+  }
+  function decisionRow(it, onDecide) {
+    const row = node('div', 'city-decide');
+    const busy = on => { for (const x of row.querySelectorAll('button, input')) x.disabled = on; };
+    const pick = (label, value, main) => button('city-decide-btn' + (main ? ' main' : ''), label, async () => {
+      busy(true);
+      try { await onDecide(it, typeof value === 'function' ? value() : value); } catch { busy(false); }
+    });
+    // 会审中断、还没有建议时（continueOnly），只能照原样继续
+    if (it.kind === 'pivot') row.append(...(it.continueOnly ? [pick('先照原样继续', false, true)] : [pick('同意回头', true, true), pick('先照原样继续', false)]));
+    else if (it.kind === 'paper-proof') {
+      for (const issue of (it.issues || []).slice(0, 3)) row.append(node('p', '', issue));
+      row.append(pick('这几句我看过，没问题', true, true));
+    } else if (it.kind === 'expert-draft') row.append(pick('留下', true, true), pick('放弃草稿', false));
+    else if (it.kind === 'patrol' && it.patrol === 'train') row.append(pick('停下本轮止损', 'stop', false));
+    else if (it.kind === 'ticket') {
+      if (it.needsDetail) {   // the order has no steps yet: one line of what to do and where the result goes, then it is planned
+        const say = node('input', 'city-decide-input');
+        say.placeholder = '补一句：做到什么程度、结果放哪'; say.maxLength = 400; say.setAttribute('aria-label', '补充这张递单');
+        const go = pick('补充后去做', () => ({ approve: true, detail: say.value }), true);
+        go.disabled = true; say.addEventListener('input', () => { go.disabled = !say.value.trim(); });
+        row.append(say, go, pick('不做', { approve: false }));
+      } else row.append(pick('同意，去做', { approve: true }, true), pick('不做', { approve: false }));
+    } else if (it.kind === 'joint-plan') row.append(pick('同意联合训练', true, true), pick('先不', false));
+    else if (it.kind === 'reopen') row.append(pick('批准重开这一层', true, true), pick('暂不重开', false));
+    else {
+      const a = it.plannerBy || 'Claude', c = it.criticBy || 'Gemini';
+      if (it.planner) row.append(node('p', '', a + '：' + it.planner));
+      if (it.critic) row.append(node('p', '', c + '：' + it.critic));
+      row.append(pick('听 ' + a + ' 的', 'planner', true), pick('听 ' + c + ' 的', 'critic'));
+    }
+    return row;
+  }
   function mount(host, { onVisit, onOpen, onDismiss, onItem, onIdeas, onRename, onDecide, onSeen, phone = false, canAct = () => true }) {
     const preview = button('city-preview', '', () => zoomIn());
     preview.setAttribute('aria-haspopup', 'dialog');
@@ -111,11 +151,7 @@ window.Neighborhood = (() => {
             if (it.seen) b.classList.add('seen');
             b.append(node('span','',it.label),node('small','',[it.floorName,it.text, !allowed && '请在电脑上处理', it.seen && !it.notice && '已看过，等你决定'].filter(Boolean).join(' · ')));
             group.append(b);
-            if (allowed && onDecide && (
-              it.kind === 'pivot' || it.kind === 'review-split' || it.kind === 'expert-draft'
-              || (phone && it.kind === 'paper-proof')
-              || (it.kind === 'patrol' && it.patrol === 'train' && it.request)
-            )) group.append(decision(it));
+            if (allowed && onDecide && decidable(it, phone)) group.append(decisionRow(it, onDecide));
           }
           rows.push(group);
         }
@@ -173,33 +209,6 @@ window.Neighborhood = (() => {
         e.animate([{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: 240, delay: 140 + i * 35, easing: ease, fill: 'backwards' }));
       try { dialog.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 300, easing: ease, pseudoElement: '::backdrop' }); } catch {}
       }
-    }
-    // 公告栏上直接拍板：研究要不要回头、会审分歧听谁的、论文人工放行、专家草稿留不留、失联训练一键止损
-    function decision(it) {
-      const row = node('div', 'city-decide');
-      const pick = (label, value, main) => {
-        const b = button('city-decide-btn' + (main ? ' main' : ''), label, async () => {
-          for (const x of row.querySelectorAll('button')) x.disabled = true;
-          try { await onDecide(it, value); } catch { for (const x of row.querySelectorAll('button')) x.disabled = false; }
-        });
-        return b;
-      };
-      // 会审中断、还没有建议时（continueOnly），只能照原样继续
-      if (it.kind === 'pivot') row.append(...(it.continueOnly ? [pick('先照原样继续', false, true)] : [pick('同意回头', true, true), pick('先照原样继续', false)]));
-      else if (it.kind === 'paper-proof') {
-        for (const issue of (it.issues || []).slice(0, 3)) row.append(node('p', '', issue));
-        row.append(pick('这几句我看过，没问题', true, true));
-      } else if (it.kind === 'expert-draft') {
-        row.append(pick('留下', true, true), pick('放弃草稿', false));
-      } else if (it.kind === 'patrol' && it.patrol === 'train') {
-        row.append(pick('停下本轮止损', 'stop', false));
-      } else {
-        const a = it.plannerBy || 'Claude', c = it.criticBy || 'Gemini';
-        if (it.planner) row.append(node('p', '', a + '：' + it.planner));
-        if (it.critic) row.append(node('p', '', c + '：' + it.critic));
-        row.append(pick('听 ' + a + ' 的', 'planner', true), pick('听 ' + c + ' 的', 'critic'));
-      }
-      return row;
     }
     function turn(step) { page += step; draw(); }
     function show() {
@@ -269,5 +278,5 @@ window.Neighborhood = (() => {
       if (dialog.open) draw();
     } };
   }
-  return { mount };
+  return { mount, decidable, decisionRow };
 })();
