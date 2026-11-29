@@ -47,9 +47,9 @@
       const checker = m.rescue_reviewer || (m.dispatch && m.dispatch.review) || (m.who && m.who.review) || null;
       const roles = m.roles || {};
       const team = [];
-      if (writer && writer.provider) team.push({ provider: writer.provider, job: '写代码', kind: 'write', role: roles.write || null });
+      if (writer && writer.provider) team.push({ provider: writer.provider, job: writer.job || '写代码', kind: 'write', role: roles.write || null });
       for (const x of (m.extras || []).filter(x => x.kind === 'act')) team.push({ provider: x.provider, job: '补充', kind: 'write', role: x.name, extra: true });
-      if (checker && checker.provider) team.push({ provider: checker.provider, job: '检查', kind: 'review', role: roles.review || null });
+      if (checker && checker.provider) team.push({ provider: checker.provider, job: checker.job || '检查', kind: 'review', role: roles.review || null });
       for (const x of (m.extras || []).filter(x => x.kind === 'check')) team.push({ provider: x.provider, job: '复查', kind: 'review', role: x.name, extra: true });
       for (const t of team) {
         // who works now: a run of this kind by this AI (an extra job runs as its own AI); with no run known, the writer while working

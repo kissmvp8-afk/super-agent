@@ -952,10 +952,15 @@
 
   // 楼层办公室：一间房是这一层的一条需求，房里坐着在做它的 AI；点房间打开那条需求（它自己的模块办公室在需求页里）
   let floorOfficeDialog = null, floorOfficeView = null, floorOfficeId = null;
-  const ROOM_AI = { research: 'antigravity', survey: 'antigravity', writing: 'claude', build: 'claude' };
+  // Who a floor's room shows before the computer has said (room.team), and what their jobs are called on that floor: only a build
+  // floor writes code; research and survey are led by astra and critiqued by Gemini (floor-actions.js), writing writes the paper.
+  const ROOM_AI = { research: 'codex', survey: 'codex', writing: 'claude', build: 'claude' };
+  const ROOM_CHECK = { research: 'antigravity', survey: 'antigravity', writing: 'codex', build: 'codex' };
+  const ROOM_JOBS = { research: ['实验', '点评'], survey: ['调研', '点评'], writing: ['写论文', '检查'], build: ['写代码', '检查'] };
   function floorOfficeModules(f) {
     const rooms = Array.isArray(f.rooms) ? f.rooms : null;   // 电脑告诉了每间房谁在做（room.team）就照实画
     const ids = rooms ? rooms.map(r => r.id) : f.requests;
+    const jobs = ROOM_JOBS[f.template] || ROOM_JOBS.build;
     return ids.map((id, index) => {
       const item = requestsById.get(id), room = rooms ? rooms[index] : null;
       const run = (state.working || []).find(w => String(w.request) === String(id));
@@ -967,8 +972,8 @@
       const working = team.length ? team.some(t => t.working) : Boolean(run);
       return { index, request: id, name: text.length > 12 ? text.slice(0, 11) + '…' : text,
         state: (room && room.state) || (done ? 'done' : room && room.need ? 'accepting' : working ? 'working' : 'waiting'), working,
-        dispatch: { write: { provider: (writer && writer.provider) || ROOM_AI[f.template] || 'claude' },
-          review: { provider: (checker && checker.provider) || (f.template === 'build' ? 'codex' : 'claude') } }, steps: [] };
+        dispatch: { write: { provider: (writer && writer.provider) || ROOM_AI[f.template] || 'claude', job: (writer && writer.job) || jobs[0] },
+          review: { provider: (checker && checker.provider) || ROOM_CHECK[f.template] || 'codex', job: f.template === 'build' || f.template === 'writing' ? '检查' : '点评' } }, steps: [] };
     });
   }
   function drawFloorOffice() {
