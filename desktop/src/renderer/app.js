@@ -18,7 +18,7 @@
     outline: $('outline'), outlineBack: $('outline-back'), outlineMeta: $('outline-meta'), outlineRequest: $('outline-request'),
     outlineEmpty: $('outline-empty'), outlineEmptyText: $('outline-empty-text'), outlineStart: $('outline-start'),
     outlineRunning: $('outline-running'), outlineRunningText: $('outline-running-text'), outlineLog: $('outline-log'),
-    outlineLogToggle: $('outline-log-toggle'), outlineCancel: $('outline-cancel'), outlineError: $('outline-error'),
+    outlineLogToggle: $('outline-log-toggle'), outlineLogExpand: $('outline-log-expand'), outlineCancel: $('outline-cancel'), outlineError: $('outline-error'),
     outlineBody: $('outline-body'), outlineApproved: $('outline-approved'), outlineBar: $('outline-bar'), outlineNote: $('outline-note'),
     criticPicker: $('critic-picker'), criticChange: $('critic-change'),
     outlineCritique: $('outline-critique'), outlineRevise: $('outline-revise'), outlineApprove: $('outline-approve'),
@@ -253,7 +253,7 @@
       const first = working[0];
       const item = requestsById.get(first.request);
       ui.working.textContent = working.length > 1 ? '正在同时做 ' + working.length + ' 条需求'
-        : (first.stopping ? '做完这一步就停：' : '正在做：') + (item ? item.text.slice(0, 16) : '一条需求');
+        : (first.stopping ? '做完这一步就停：' : '正在做：') + (item ? (item.text.length > 28 ? item.text.slice(0, 27) + '…' : item.text) : '一条需求');
       ui.working.title = working.map(a => { const i = requestsById.get(a.request); return (i ? i.text.slice(0, 30) : '一条需求') + (a.stopping ? '（做完这一步就停）' : ''); }).join('\n');
     }
     renderAttention();
@@ -1646,6 +1646,13 @@
     tip.append(el('span', 'tip-foot', '点一下查看详情'));
     ring.append(pic, el('span', 'ring-name', r.name), ...(keys.length ? [el('span', 'pool-keys')] : []), el('span', 'ring-text', text), tip);
     if (keys.length) ring.querySelector('.pool-keys').append(...keys);
+    const placeTip = () => {
+      tip.classList.remove('align-right');
+      const rect = tip.getBoundingClientRect();
+      if (rect.width && rect.right > window.innerWidth - 16) tip.classList.add('align-right');
+    };
+    ring.addEventListener('mouseenter', placeTip);
+    ring.addEventListener('focusin', placeTip);
     ring.addEventListener('click', () => openHelpers());
     return ring;
   }
@@ -2314,7 +2321,7 @@
     for (const a of state.working || []) {
       const item = requestsById.get(a.request);
       for (const st of a.steps || []) working.push({ step: st.kind, provider: st.provider, key: a.request + ':' + st.module,
-        text: '正在' + (st.kind === 'write' ? '写' : '检查') + '模块 ' + (st.module + 1) + (item ? '（' + item.text.slice(0, 16) + '）' : '') });
+        text: '正在' + (st.kind === 'write' ? '写' : '检查') + '模块 ' + (st.module + 1) + (item ? '（' + (item.text.length > 28 ? item.text.slice(0, 27) + '…' : item.text) + '）' : '') });
     }
     return { working, planning: (state.planningNow || []).length > 0, critiquing: (state.critiquingNow || []).map(c => c.provider) };
   }
@@ -3606,9 +3613,13 @@
     workLogBuffer = '';
     outlineLogBuffer = '';
     ui.workLog.textContent = '';
+    ui.workLog.classList.remove('expanded');
     ui.outlineRequest.textContent = item.text;
     ui.outlineError.textContent = '';
     ui.outlineLog.textContent = '';
+    ui.outlineLog.classList.remove('expanded');
+    show(ui.outlineLogExpand, false);
+    if (ui.outlineLogExpand) ui.outlineLogExpand.textContent = '展开更高';
     ui.outlineMeta.textContent = '正在读取大纲…';
     for (const section of [ui.outlineEmpty, ui.outlineRunning, ui.outlineBody, ui.techBox, ui.outlineApproved, ui.work, ui.outlineBar]) {
       show(section, false);
@@ -4024,11 +4035,20 @@
     words.append(...status);
     row.append(words);
     if (main) row.append(main);
-    if (w.live) row.append(link(ui.workLog.hidden ? '查看过程' : '收起过程', () => {
-      ui.workLog.hidden = !ui.workLog.hidden;
-      if (!ui.workLog.hidden) flushWorkLog();
-      renderWork();
-    }));
+    if (w.live) {
+      row.append(link(ui.workLog.hidden ? '查看过程' : '收起过程', () => {
+        ui.workLog.hidden = !ui.workLog.hidden;
+        if (!ui.workLog.hidden) flushWorkLog();
+        renderWork();
+      }));
+      if (!ui.workLog.hidden) {
+        const expanded = ui.workLog.classList.contains('expanded');
+        row.append(link(expanded ? '收起高度' : '展开更高', () => {
+          ui.workLog.classList.toggle('expanded');
+          renderWork();
+        }));
+      }
+    }
     const feed = !w.applied ? activityBlock(w) : null;
     const progressNote = el('div', 'note', '进度 ' + done + ' / ' + w.modules.length + scopeWords(w) +
       (w.others ? ' · 另外还有 ' + w.others + ' 条需求在同时做' : '') + ' · 点下面的房间看每个模块');
@@ -5749,6 +5769,11 @@
     ui.outlineLog.hidden = !ui.outlineLog.hidden;
     if (!ui.outlineLog.hidden) flushOutlineLog();
     ui.outlineLogToggle.textContent = ui.outlineLog.hidden ? '查看过程' : '收起过程';
+    show(ui.outlineLogExpand, !ui.outlineLog.hidden);
+  });
+  if (ui.outlineLogExpand) ui.outlineLogExpand.addEventListener('click', () => {
+    const expanded = ui.outlineLog.classList.toggle('expanded');
+    ui.outlineLogExpand.textContent = expanded ? '收起高度' : '展开更高';
   });
   ui.outlineNote.addEventListener('input', () => autoGrow(ui.outlineNote, 160));
   ui.outlineApprove.addEventListener('click', async () => {

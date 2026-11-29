@@ -151,6 +151,7 @@ main { flex: 1; display: flex; min-height: 0; }
 .card .edit-link { float: right; }
 .running { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
 .log { flex-basis: 100%; max-height: 220px; overflow: auto; background: #111; color: #ddd; border-radius: 8px; padding: 8px; font-size: 12px; white-space: pre-wrap; margin: 0; }
+.log.expanded { max-height: 60vh; }
 .goal { font-size: 16px; }
 .crit { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .crit li { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
@@ -362,10 +363,11 @@ body { background: var(--bg); letter-spacing: .1px; }
 .pool-key.pool-1 { background: var(--pool-1); } .pool-key.pool-2 { background: var(--pool-2); }
 .pool-key.pool-3 { background: var(--pool-3); } .pool-key.pool-4 { background: var(--pool-4); }
 .ring { position: relative; }
-.ring-tip { display: none; position: absolute; left: 0; bottom: calc(100% + 8px); z-index: 30; min-width: 220px; max-width: 360px; width: max-content;
-  flex-direction: column; gap: 2px; padding: 8px 10px; text-align: left; white-space: nowrap; font-size: 12px; line-height: 1.5;
+.ring-tip { display: none; position: absolute; left: 0; bottom: calc(100% + 8px); z-index: 30; min-width: 220px; max-width: min(340px, calc(100vw - 32px)); width: max-content;
+  flex-direction: column; gap: 2px; padding: 8px 10px; text-align: left; white-space: normal; word-break: break-word; font-size: 12px; line-height: 1.5;
   background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 20px rgba(40, 30, 20, .16);
   pointer-events: none; }
+.ring-tip.align-right { left: auto; right: 0; }
 .ring:hover .ring-tip, .ring:focus-visible .ring-tip { display: flex; }
 .tip-head { color: var(--muted); margin-bottom: 2px; }
 .tip-pool { font-weight: 600; margin-top: 4px; display: flex; align-items: center; gap: 5px; }
@@ -387,7 +389,7 @@ body { background: var(--bg); letter-spacing: .1px; }
 .part-what { color: var(--text); font-size: 13px; }
 .part-where { grid-column: 1 / -1; color: var(--muted); font-size: 12px; font-family: ui-monospace, Menlo, Consolas, monospace; }
 .parts.planned li { display: flex; gap: 12px; padding: 4px 0; border-bottom: 1px dashed var(--line); }
-.code-view { position: fixed; inset: 0; background: rgba(30, 26, 22, .45); display: flex; align-items: center; justify-content: center; z-index: 20; }
+.code-view { position: fixed; inset: 0; background: rgba(30, 26, 22, .45); display: flex; align-items: center; justify-content: center; z-index: 35; }
 .code-panel { width: min(1000px, 94vw); height: min(720px, 90vh); background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
   display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 12px 40px rgba(30, 26, 22, .25); }
 .code-head { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
@@ -530,9 +532,9 @@ body { background: var(--bg); letter-spacing: .1px; }
 /* ---- the outline as a whiteboard: calm water; cards float in, lines draw themselves and keep flowing towards what waits ---- */
 :root { --board-radius: 16px; --board-line: color-mix(in srgb, var(--accent) 55%, var(--muted)); }
 .board-card { padding-bottom: 12px; background: linear-gradient(180deg, color-mix(in srgb, var(--soft) 55%, var(--panel)), var(--panel)); }
-.board-scroll { overflow-x: auto; margin-top: 8px; padding: 4px 2px 6px; border-radius: 12px;
-  background-image: radial-gradient(circle, color-mix(in srgb, var(--muted) 22%, transparent) 1px, transparent 1.3px); background-size: 18px 18px;
-  mask-image: linear-gradient(90deg, transparent 0, #000 12px, #000 calc(100% - 12px), transparent 100%); }
+.board-scroll { overflow-x: auto; margin-top: 8px; padding: 6px 10px 8px; border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+  background-image: radial-gradient(circle, color-mix(in srgb, var(--muted) 22%, transparent) 1px, transparent 1.3px); background-size: 18px 18px; }
 .board { position: relative; margin: 0 auto; }
 .board-lines { position: absolute; inset: 0; overflow: visible; pointer-events: none; }
 .board-line { fill: none; stroke: var(--board-line); stroke-width: 2; stroke-linecap: round;
@@ -621,4 +623,5 @@ body { background: var(--bg); letter-spacing: .1px; }
 @media (prefers-reduced-motion: reduce) { .update-track.is-running .track-fill { animation: none; } }
 
 .professional-report p { white-space: pre-wrap; overflow-wrap: anywhere; }
-.professional-diff pre { overflow: auto; max-height: 50vh; white-space: pre; }
+.professional-diff pre { overflow: auto; max-height: min(68vh, 560px); white-space: pre; }
+.professional-diff.wrap pre { white-space: pre-wrap; word-break: break-word; }

@@ -202,7 +202,10 @@
 .professional-report > p { margin: 0; font-size: 13.5px; line-height: 1.6; color: var(--ink-soft); white-space: pre-wrap; overflow-wrap: anywhere; }
 .professional-diff { border-top: 1px solid var(--line); padding-top: 8px; }
 .professional-diff summary { cursor: pointer; font-size: 13px; color: var(--accent); font-weight: 500; }
-.professional-diff pre { margin: 8px 0 0; padding: 10px 12px; border-radius: var(--r-s, 10px); background: #1f1d1a; color: #e2dbd0; font: 12px/1.55 var(--font-mono, ui-monospace, monospace); overflow: auto; max-height: 46vh; white-space: pre; }
+.professional-diff-tools { display: flex; justify-content: flex-end; margin-top: 6px; }
+.professional-diff-tools .link { font-size: 12px; color: var(--muted); }
+.professional-diff pre { margin: 8px 0 0; padding: 10px 12px; border-radius: var(--r-s, 10px); background: #1f1d1a; color: #e2dbd0; font: 12px/1.55 var(--font-mono, ui-monospace, monospace); overflow: auto; max-height: min(68vh, 560px); white-space: pre; }
+.professional-diff.wrap pre { white-space: pre-wrap; word-break: break-word; }
 
 /* 楼层办公室：选中一层后在楼层旁出现入口，打开是一张大卡片，里面是这一层的立体俯视办公室 */
 .fl-office { align-self: center; font-size: 12px; white-space: nowrap; }

@@ -25,15 +25,22 @@ h2, h3 { letter-spacing: .2px; }
 .note, .muted, .card .tag { color: var(--muted); }
 
 /* ---- the header: a sheet of glass ---- */
-.bar { position: relative; z-index: 5; gap: var(--sp-2); padding: 10px 18px; background: var(--glass-strong);
+.bar { position: relative; z-index: 5; min-width: 0; gap: var(--sp-2); padding: 10px 18px; background: var(--glass-strong);
   border-bottom: 1px solid var(--line); box-shadow: 0 1px 0 var(--glass-line) inset; }
-.brand { display: inline-flex; align-items: center; gap: 8px; font-size: var(--fs-l); font-weight: 650; letter-spacing: .3px; margin-right: 6px; }
+.brand { flex: none; display: inline-flex; align-items: center; gap: 8px; font-size: var(--fs-l); font-weight: 650; letter-spacing: .3px; margin-right: 6px; white-space: nowrap; }
+.bar .chip, .bar .icon-btn, .attention-wrap, .hands-wrap { flex-shrink: 0; }
 .chip { border: 1px solid var(--line); background: var(--glass-strong); color: var(--ink-soft); border-radius: var(--r-pill);
   padding: 5px 14px; font-size: var(--fs-s); box-shadow: var(--shadow-1); }
 .chip:hover { color: var(--text); border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); box-shadow: var(--shadow-2); }
 .chip[aria-expanded="true"] { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); }
-.chip.working { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); background: color-mix(in srgb, var(--soft) 70%, var(--glass-strong));
-  max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip.working { flex: 0 1 auto; min-width: 0; color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); background: color-mix(in srgb, var(--soft) 70%, var(--glass-strong));
+  max-width: clamp(130px, 26vw, 320px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bar .spacer { min-width: 4px; }
+@media (max-width: 960px) {
+  .bar { padding: 8px 12px; gap: 6px; }
+  .bar .chip { padding: 4px 10px; font-size: var(--fs-xs); }
+  .brand { font-size: var(--fs-m); margin-right: 2px; }
+}
 .icon-btn { border-radius: var(--r-s); color: var(--muted); }
 .icon-btn:hover { background: color-mix(in srgb, var(--accent) 8%, transparent); border-color: transparent; color: var(--accent); }
 .dots { letter-spacing: 1px; }
@@ -423,6 +430,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .member-name { font-weight: 600; font-size: var(--fs-s); }
 .member.builtin .member-name { color: var(--muted); font-weight: 500; }
 .member-duty { font-size: var(--fs-xs); color: var(--ink-soft); line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.member:hover .member-duty, .member:focus-within .member-duty { -webkit-line-clamp: unset; }
 .member.builtin .member-duty { color: var(--muted); }
 .member-who { font-size: 11px; color: var(--muted); margin-top: 2px; }
 
@@ -580,7 +588,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
   display: flex; flex-direction: column; gap: 3px; animation: unfold var(--motion-base) var(--ease) both; }
 .office-pop .office-pop-head { display: flex; align-items: baseline; gap: 10px; }
 .office-pop .name { font-weight: 600; }
-.office-pop .member-duty { -webkit-line-clamp: 4; }
+.office-pop .member-duty { -webkit-line-clamp: unset; }
 .office-legend { margin-top: 8px; font-size: var(--fs-xs); color: var(--muted); line-height: 1.6; }
 @media (prefers-reduced-motion: reduce) { .office-walker.walking, .office-alert, .office-red, .office-pop { animation: none; } }
 /* the 点评席: a bench along the bottom of a room for the AIs asked only for their opinion */
@@ -971,8 +979,8 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .hands-foot { padding: 6px 10px 4px; font-size: 11px; color: var(--muted); border-top: 1px solid var(--line); margin-top: 4px; }
 
 /* ---- the header (2026-11-26): where you are, and only what belongs to it ---- */
-.page-title { font-size: var(--fs-m); font-weight: 600; color: var(--ink-soft); padding-left: var(--sp-2); margin-left: 2px; border-left: 1px solid var(--line);
-  max-width: 40vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.page-title { flex: 0 1 auto; min-width: 0; font-size: var(--fs-m); font-weight: 600; color: var(--ink-soft); padding-left: var(--sp-2); margin-left: 2px; border-left: 1px solid var(--line);
+  max-width: clamp(100px, 28vw, 320px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hands-wrap[hidden] { display: none; }
 
 /* ---- the left panel finds the way: 首页, the projects, and the few things for the whole app at the foot ---- */

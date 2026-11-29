@@ -18,7 +18,19 @@ window.ProfessionalView = (() => {
     for (const [name, text] of rows) section.append(node('strong', name), node('p', text));
     const patch = node('details');
     patch.className = 'professional-diff';
-    patch.append(node('summary', value.shortened ? '查看 diff（部分文件过大）' : '查看 diff'),
+    const tools = node('div');
+    tools.className = 'professional-diff-tools';
+    const wrapBtn = node('button', '自动换行');
+    wrapBtn.type = 'button';
+    wrapBtn.className = 'link';
+    wrapBtn.setAttribute('aria-pressed', 'false');
+    wrapBtn.onclick = () => {
+      const wrapped = patch.classList.toggle('wrap');
+      wrapBtn.setAttribute('aria-pressed', String(wrapped));
+      wrapBtn.textContent = wrapped ? '横向滚动' : '自动换行';
+    };
+    tools.append(wrapBtn);
+    patch.append(node('summary', value.shortened ? '查看 diff（部分文件过大）' : '查看 diff'), tools,
       node('pre', value.diff || '没有文本改动'));
     if (value.next) {
       const more = node('button', '继续查看 diff');

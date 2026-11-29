@@ -386,7 +386,7 @@ li.open > .fold, .open > .fold { grid-template-rows: 1fr; }
 .turn { display: flex; flex-direction: column; gap: 10px; }
 .tcard { align-items: center; }
 .tcard .ring { margin-top: 0; align-self: flex-start; margin-top: 2px; }
-.tcard .text { -webkit-line-clamp: 1; }
+.tcard .text { -webkit-line-clamp: 2; }
 .tcard .chev { width: 16px; height: 16px; color: var(--off); flex: none; }
 
 /* things arriving together come one after another, a beat apart (the first drawing of a thread, the pill's card) */
@@ -591,9 +591,26 @@ li.open > .fold, .open > .fold { grid-template-rows: 1fr; }
   .nudge-line.waits .dot { animation: none; }
 }
 
-#detail:has(#experiment-charts:not([hidden])) .stream { padding-bottom: 18px; }
+#detail:has(#experiment-charts:not([hidden]), #experiment-cycles:not([hidden])) .stream { padding-bottom: 18px; }
+#experiment-cycles { max-width: 640px; margin: 0 auto; padding: 14px 18px calc(24px + var(--safe-b)); border-top: 1px solid var(--line); }
 #experiment-charts { max-width: 640px; margin: 0 auto; padding: 14px 18px calc(28px + var(--safe-b)); border-top: 1px solid var(--line); }
 #experiment-charts .rs-svg { stroke: none; }
+
+.floor-pills { display: flex; align-items: center; gap: 6px; padding: 8px 0 4px; margin: 0 -2px;
+  overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent); }
+.floor-pills::-webkit-scrollbar { display: none; }
+.floor-pills[hidden] { display: none; }
+.fpill { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 4px 12px;
+  border-radius: var(--r-pill); border: 1px solid var(--line); background: var(--panel); color: var(--ink-soft);
+  font: inherit; font-size: 12.5px; white-space: nowrap; box-shadow: var(--rim), var(--shadow-1); }
+.fpill.on { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 9%, var(--panel)); font-weight: 550; }
+.fpill.shell { border-style: dashed; color: var(--muted); }
+.fpill.shell.on { border-style: solid; color: var(--accent); }
+.fpill-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--off); }
+.fpill-dot.ask { background: var(--accent); }
+.fpill-dot.active { background: var(--todo-line); }
+.fpill-dot.done { background: var(--ok); }
+.fpill-dot.shell { background: transparent; border: 1.5px solid var(--muted); box-sizing: border-box; }
 
 .professional-report { display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--r-l); background: var(--panel); box-shadow: var(--rim), var(--shadow-1); }
 .professional-report h3 { margin: 2px 0 0; font-family: var(--font-serif); font-size: 16px; font-weight: 600; }
@@ -601,7 +618,10 @@ li.open > .fold, .open > .fold { grid-template-rows: 1fr; }
 .professional-report p { margin: 0; font-size: 14px; line-height: 1.65; color: var(--ink-soft); white-space: pre-wrap; overflow-wrap: anywhere; }
 .professional-diff { border-top: 1px solid var(--line); padding-top: 8px; }
 .professional-diff summary { font-size: 13.5px; color: var(--accent); font-weight: 500; cursor: pointer; }
-.professional-diff pre { margin: 8px 0 0; padding: 10px 12px; border-radius: var(--r-m); background: #1f1d1a; color: #e2dbd0; font: 12px/1.55 ui-monospace, Menlo, monospace; overflow: auto; max-height: 50vh; white-space: pre; }
+.professional-diff-tools { display: flex; justify-content: flex-end; margin-top: 6px; }
+.professional-diff-tools .link { font-size: 12px; color: var(--muted); }
+.professional-diff pre { margin: 8px 0 0; padding: 10px 12px; border-radius: var(--r-m); background: #1f1d1a; color: #e2dbd0; font: 12px/1.55 ui-monospace, Menlo, monospace; overflow: auto; max-height: min(66vh, 520px); white-space: pre; }
+.professional-diff.wrap pre { white-space: pre-wrap; word-break: break-word; }
 .rs-live-mobile { margin-top: 10px; padding: 10px 12px; border-radius: var(--r-m); border: 1px solid var(--line); background: var(--bg); display: grid; gap: 6px; }
 .rs-live-mobile.alert { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
 .rs-live-m-title { font-size: 12px; font-weight: 600; color: var(--accent); }

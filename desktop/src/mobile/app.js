@@ -233,6 +233,21 @@
   function drawHome() {
     const p = projects.find(x => x.id === viewing);
     const floor = floorOffice;
+    const pills = $('floor-pills');
+    const floors = p?.brief?.floors || [];
+    if (pills) {
+      pills.hidden = !floors.length;
+      if (floors.length) {
+        const dotOf = f => (f.rooms || []).some(r => r.need) ? 'ask' : (f.rooms || []).some(r => r.running) ? 'active' : f.state === 'done' ? 'done' : f.state === 'shell' ? 'shell' : '';
+        const list = floors.slice().sort((a, b) => a.level - b.level);
+        paint(pills, '<button type="button" class="fpill' + (!floor ? ' on' : '') + '" data-home-floor=""' + (!floor ? ' aria-current="page"' : '') + '>整个项目</button>'
+          + list.map(f => {
+            const on = floor?.id === f.id, d = dotOf(f);
+            return '<button type="button" class="fpill' + (on ? ' on' : '') + (f.state === 'shell' ? ' shell' : '') + '" data-home-floor="' + esc(f.id) + '"' + (on ? ' aria-current="page"' : '') + '>'
+              + '<i class="fpill-dot ' + d + '" aria-hidden="true"></i>' + Number(f.level) + 'F · ' + esc(f.name) + '</button>';
+          }).join(''));
+      }
+    }
     const office = $('floor-office');
     office.hidden = !floor;
     if (viewing) $('composer').hidden = Boolean(floor && (floor.state === 'done' || floor.ready === false));
@@ -454,6 +469,14 @@
     onRename: async name => (await api('district-name', { name })).name,   // 名字存在电脑上，电脑端和其他手机一起变
     onOpen() { if (!history.state?.city) history.pushState({ city: true }, ''); },
     onDismiss(navigating) { if (!navigating && history.state?.city) history.back(); },
+  });
+  $('floor-pills').addEventListener('click', e => {
+    const b = e.target.closest('[data-home-floor]');
+    if (!b) return;
+    const p = projects.find(x => x.id === viewing), id = b.dataset.homeFloor;
+    floorOffice = id ? p?.brief?.floors.find(f => f.id === id) || null : null;
+    if (!floorOffice) ask.placeholder = '想做点什么？用大白话说就行';
+    drawHome(); window.scrollTo({ top: 0 }); refresh();
   });
   $('floor-office').addEventListener('click', e => {
     if (e.target.closest('[data-floor-office]')) return openFloorOffice();
@@ -858,7 +881,7 @@
     const done = list.filter(s => s.done).length;
     const live = isLive(open) || Boolean(work && work.live);
     const icon = live || (outline && outline.running) || (!outline && !work) ? 'turning' : work && work.finished ? 'done' : '';
-    const title = r.text.length > 14 ? r.text.slice(0, 13) + '…' : r.text;
+    const title = r.text;
     for (const [i, t, c] of [['pill-icon', 'pill-title', 'pill-count'], ['plan-icon', 'plan-title', 'plan-count']].map(x => x.map($))) {
       i.className = 'ring ' + icon;
       t.textContent = title;

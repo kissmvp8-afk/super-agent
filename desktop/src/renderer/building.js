@@ -37,7 +37,7 @@
     }));
     const working = Boolean(room.running) || room.state === 'working' || team.some(t => t.working);
     const text = String(room.text || '一条需求');
-    return { index, request: room.id, name: text.length > 12 ? text.slice(0, 11) + '…' : text, team, working,
+    return { index, request: room.id, name: text.length > 19 ? text.slice(0, 18) + '…' : text, fullName: text, team, working,
       state: room.state || (room.done ? 'done' : room.need ? 'accepting' : working ? 'working' : 'waiting') };
   }
 
@@ -215,11 +215,13 @@
       d.append(f, el('span', 'bd-slab'));
       return d;
     }
-    function head(name, words, lamp) {
+    function head(name, words, lamp, fullTitle) {
       const h = el('div', 'bd-head');
       const l = el('i', 'bd-lamp');
       if (lamp) l.dataset.state = lamp; else l.hidden = true;
       const n = el('b', null, name), w = el('span', 'bd-words', words || '');
+      const titleName = fullTitle || name;
+      h.title = words ? titleName + ' · ' + words : titleName;
       h.append(l, n, w);
       return { h, l, w };
     }
@@ -319,7 +321,7 @@
         const g = geo.rooms[i];
         const r = box('bd-room' + (mod.team.length > 2 ? ' crowded' : ''), g);
         r.dataset.index = String(mod.index);
-        const { h, l, w } = head(mod.name, mod.words, mod.state);
+        const { h, l, w } = head(mod.name, mod.words, mod.state, mod.fullName);
         const bar = el('div', 'bd-bar'), fill = el('i');
         bar.append(fill);
         const floor = el('div', 'bd-floor');
