@@ -72,7 +72,7 @@ class ResearchOffices {
     Object.assign(this, deps);
   }
   job(kind, exclude = []) {
-    return selectJob(kind, { ...this, cells: this.grades?.(), exclude });
+    return selectJob(kind, { ...this, cells: this.grades?.(), quotas: this.quotas?.() || {}, exclude });
   }
   grade(folder, id, kind, job, outcome) {
     const cell = this.grades?.();

@@ -122,8 +122,9 @@ async function advance(engine, s, signal) {
       }
     }
     const reviewing = Boolean(c.body);
-    const { maker, checker } = engine.who(c.author,'writing',reviewing?'review':'draft');
+    const { maker, checker, model, checkerModel } = engine.who(c.author,'writing',reviewing?'review':'draft');
     let provider = reviewing ? checker : maker;
+    const stepModel = reviewing ? checkerModel : model;
     if (!provider || (reviewing && provider === c.author)) throw new Error('需要连接另一家 AI 独立复核这一章');
     const instructions = reviewing
       ? '按正文顺序逐处核对引用。同一出处提到两次也要分别核对所支持的论断，给出原文依据。证据不足或数据陈述不成立须退回。返回 {pass,note,sourceChecks:[{id:"S1",supported:true,evidence:"逐字引用能支持该论断的一段原文"}],expertChecks:[]}。\n待审正文：' +
@@ -159,7 +160,7 @@ async function advance(engine, s, signal) {
       provider=out.provider;if(out.relayed)c.relayed=out.relayed;return out.result;};
     const order=!reviewing && engine.manager.orders?await engine.manager.orders.prepare(s,s.request+'-chapter-'+p.index+'-'+c.attempt,'algorithm',
       JSON.stringify({goal:s.goal,chapter:c.title,chapterList:p.chapters,sources:p.evidence.sources,facts:p.evidence.facts,feedback}),{signal}):null;
-    const result=order?await engine.manager.orders.run(s,order,run):await run({provider});
+    const result=order?await engine.manager.orders.run(s,order,run):await run({provider,model:stepModel});
     signal.throwIfAborted();
     const report = splitReport(result.tail || result.output || '');
     const match = report.clean.match(/<<<CHAPTER_JSON\s*([\s\S]+?)\s*CHAPTER_JSON>>>/);
