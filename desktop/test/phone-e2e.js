@@ -10,12 +10,15 @@ const os = require('node:os');
 const path = require('node:path');
 const { chromium, devices } = require('playwright');
 const { buildingBrief, experimentCard } = require('../src/neighborhood');
+const { districtView } = require('../src/attention');
 const { PhoneLink, projectId, requestView } = require('../src/phone');
 // a 2 x 2 grey picture, for the trial run's screenshots
 const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADklEQVR4nGO4c+cOAwMAEYgDsTlFrIsAAAAASUVORK5CYII=';
 
 function fakeApp() {
   const log = [];
+  const answer = Promise.withResolvers();
+  const seen = {};
   const requests = [
     { id: 'r1', text: '做一个记账小工具，能记每天花了多少钱，月底看图表', outline: { versions: 2, approved: false }, work: null },
     { id: 'r0', text: '把首页的按钮改成圆角', outline: { versions: 1, approved: true }, work: { done: 2, total: 2, finished: true, applied: true },
@@ -54,14 +57,19 @@ function fakeApp() {
       running: id => id === 'q1' || (id === 'r1' && work?.live) });
   }
   const app = {
+    answerQuestion: answer.resolve,
     log, briefFor,
-    attentionSeen: async ids => { log.push(['attention-seen', ids.length]); return {}; },   // the board keeps what it shows
     researchRoom: () => experimentCard(experimentState),
     answerResearch: (folder, id, version, option) => { assert.equal(version, experimentCard(experimentState).version); log.push(['experiment', folder, id, option]); experimentState.ask = null; },
     ownsRequest: async (folder, id) => (await app.listRequests(folder)).some(r => r.id === id),
-    appState: async () => ({ project: { name: '记账小工具', folder: '/tmp/x' },
+    appState: async () => ({ project: { name: '记账小工具', folder: '/tmp/x' }, seen,
       budget: { reached: true, spent: 50, limit: 50, pending: [{ label: '调研报告', id:'test-payment', amount: 2, words: '仅本次放行' }] },
       working: [{ request: 'q1' }, ...(work && work.live ? [{ request: 'r1' }] : [])], handsOff }),
+    attentionSeen: async ids => {
+      const projects = await app.listProjects(), state = await app.appState();
+      for (const id of districtView(projects, state).ids) if (ids.includes(id)) seen[id] = true;
+      return districtView(projects, state);
+    },
     listProjects: async () => [{ folder: '/tmp/x', name: '记账小工具', current: true, items: requests, brief: briefFor('/tmp/x', requests) },
       { folder: '/tmp/y', name: '番茄钟', current: false, items: [tomato, experiment], brief: briefFor('/tmp/y', [tomato, experiment]) }],
     listRequests: async folder => folder === '/tmp/y' ? [tomato, experiment] : requests.slice().reverse(),
@@ -124,7 +132,7 @@ function fakeApp() {
     sendCoordinator: async text => {
       if (!/[？?]$/.test(text)) return { created: await app.submitRequest(text), reply: '' };
       messages.push({ id: 'c-' + messages.length, role: 'user', text, at: Date.now() });
-      await new Promise(r => setTimeout(r, 300));
+      await answer.promise;
       messages.push({ id: 'c-' + messages.length, role: 'coordinator', text: '「记账小工具」的大纲写好了，等你确认开工。', at: Date.now(), kind: 'answer' });
       return { created: null, reply: messages.at(-1).text };
     },
@@ -192,7 +200,7 @@ async function main() {
       const page = await context.newPage();
       const errors = [];
       page.on('pageerror', e => errors.push(e.message));
-      page.on('console', m => { if (m.type() === 'error' && !/ERR_CONNECTION_REFUSED/.test(m.text())) errors.push(m.text()); });   // the computer away on purpose
+      page.on('console', m => { if (m.type() === 'error' && !/ERR_CONNECTION_REFUSED/.test(m.text())) errors.push(m.text() + ' ' + m.location().url); });   // the computer away on purpose
       const snap = async (name, target = page) => { if (shots) { await target.waitForTimeout(650); await target.screenshot({ path: path.join(shots, scheme + '-' + name + '.png') }); } };
 
       await page.goto(link.pairing().url);
@@ -344,10 +352,12 @@ async function main() {
         await page.click('#send');
         await receipt('导出 Excel').waitFor();
         assert.deepEqual(app.log.at(-1), ['submit', '加一个导出 Excel 的按钮']);
-        // a question: what you asked shows at once with the dots, then the coordinator's answer under it, in the conversation
+        // The coordinator's live status appears with the question until its answer arrives.
         await page.fill('#ask', '现在做到哪了？');
         await page.click('#send');
-        await page.locator('#list .turn[data-id="asking"] .doing').waitFor();
+        try {
+          await page.locator('#list .turn[data-id="asking"]').getByRole('status').filter({ hasText: '正在' }).waitFor();
+        } finally { app.answerQuestion(); }
         await page.locator('#list .ai', { hasText: '大纲写好了，等你确认开工' }).waitFor();
         await page.waitForFunction(() => !document.querySelector('#list .turn[data-id="asking"]'));
         assert.equal(await page.locator('#list .me', { hasText: '现在做到哪了？' }).count(), 1, 'said once');

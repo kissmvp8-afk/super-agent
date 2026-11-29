@@ -37,6 +37,10 @@ test('the store keeps roles on this computer, replaces a changed one in place an
   const first = store.save(FRONT);
   const second = store.save({ ...FRONT, name: '安全审查员', steps: ['review'], prompt: '看输入校验。', ai: { provider: 'codex', model: null } });
   assert.deepEqual(store.list().map(r => r.name), ['前端设计师', '安全审查员']);
+  store.get(second.id).ai.model = 'other';
+  store.list()[1].steps.length = 0;
+  assert.deepEqual(store.get(second.id), second);
+  assert.equal(store.get('missing'), null);
   assert.throws(() => store.save({ ...FRONT, prompt: '别的' }), /已经有一个叫/);
   const changed = store.save({ ...FRONT, prompt: '新的要求' }, first.id);
   assert.notEqual(changed.id, first.id);
