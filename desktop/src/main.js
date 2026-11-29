@@ -429,6 +429,18 @@ function clearProgress(key) {
 // An AI whose subscription is all but used up (10% or less of its tightest window left, and the person did not say to keep using it in
 // 授权记录) is not handed new work while at least two others can write and check (2026-11-28: Claude at 2% still got a whole survey
 // floor). With fewer it stays, put last, so a person with one or two AIs still gets work done; the work it has begun finishes.
+// An AI that failed twice in a row is left out of new research, survey and writing work for half an hour (2026-11-29: DeepSeek
+// failed at once every time and was still picked first as the 执行员, then handed over). A run that works clears it.
+const FAILED_TWICE_MS = 30 * 60 * 1000;
+const recentFailures = new Map();   // provider id -> { count, at }
+function noteFailure(id) {
+  const id0 = providers.canonical(id), f = recentFailures.get(id0);
+  recentFailures.set(id0, { count: (f && Date.now() - f.at < FAILED_TWICE_MS ? f.count : 0) + 1, at: Date.now() });
+}
+function coolingDown(id) {
+  const f = recentFailures.get(providers.canonical(id));
+  return Boolean(f) && f.count >= 2 && Date.now() - f.at < FAILED_TWICE_MS;
+}
 const NEARLY_OUT = 10;
 function nearlyOut(id) {
   const low = liveQuota.low(id);
@@ -646,11 +658,14 @@ async function runAI(id, prompt, options = {}) {
     };
   }
   try {
-    return await budget.runAI(id, prompt, monitored, {
+    const result = await budget.runAI(id, prompt, monitored, {
       name: providers.provider(id).name, timeout: planner.timeoutFor(options.mode, options.timeout), run: planner.run, usage,
     });
+    recentFailures.delete(providers.canonical(id));
+    return result;
   } catch (error) {
     if (error && error.broken && !brokenAI.has(id)) { brokenAI.set(id, 'run'); send('providers:broken', { id }); }
+    if (error && !error.aborted) noteFailure(id);
     throw error;
   } finally { if (activity) activeOfficeSteps.delete(activity); }
 }
@@ -732,7 +747,8 @@ function registerActions() {
     type: 'question', message, detail, buttons: ['确认', '取消'], defaultId: 1, cancelId: 1, noLink: true,
   })).response === 0;
   // research and survey offices skip an AI with nothing left, and one nearly out while two others can do the work (agents() above)
-  const reviewAvailable = id => (liveQuota.low(id)?.left ?? 100) > 0 && (!nearlyOut(id) || agents().filter(a => !nearlyOut(a.id)).length < 2);
+  const reviewAvailable = id => (liveQuota.low(id)?.left ?? 100) > 0 && (!nearlyOut(id) || agents().filter(a => !nearlyOut(a.id)).length < 2)
+    && (!coolingDown(id) || agents().every(a => a.id === id || coolingDown(a.id)));
   building = floorActions.register({
     reviewAvailable, grades:()=>scorecard?.cells, quotas:()=>liveQuota.forRouting(quota.LIVE), credentials:secrets,openBrowser:url=>shell.openExternal(url),
     pickFolder:async()=>{const pick=await dialog.showOpenDialog(window,{title:'选择 Google Drive 同步文件夹',properties:['openDirectory']});return pick.canceled?null:pick.filePaths[0];},
@@ -2272,7 +2288,7 @@ function registerActions() {
     if (text.length > 60000) throw new Error('内容太长了（最多 60000 个字），请分几次导入');
     const id = roleProvider('plan', '做规划');
     const ask = await requireBackend().request('team.prompt', { text });
-    const result = await runAI(id, ask.prompt, { purpose: '整理导入的团队角色', secret: secretOf(id), model: providers.modelFor(id, 'hard') });
+    const result = await runAI(id, ask.prompt, { purpose: '整理导入的团队角色', secret: secretOf(id), model: providers.modelFor(id, 'normal') });   // reading roles out of pasted text: no deep reasoning
     const parsed = await requireBackend().request('team.parse', { output: result.tail });
     return { roles: read.concat(parsed.roles), by: providers.provider(id).name };
   });

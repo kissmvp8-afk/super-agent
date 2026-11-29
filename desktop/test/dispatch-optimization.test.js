@@ -28,7 +28,7 @@ test('1. auto-recommended roles stay unpinned for costs.recommend while explicit
   assert.equal(s.roles.write, 'claude');
   assert.deepEqual(s.pinnedRoles, {});
   const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
-  assert.equal(saved.pinnedRoles, undefined);
+  assert.deepEqual(saved.pinnedRoles, []);   // recorded as empty, so a restart does not read it as an old settings file
 
   // Explicit user selection pins only that role and survives restart.
   s.setRole('write', 'claude');
@@ -40,7 +40,12 @@ test('1. auto-recommended roles stay unpinned for costs.recommend while explicit
   reloaded.setAvailable(['codex', 'deepseek']);
   assert.equal(reloaded.roles.write, null);
   assert.deepEqual(reloaded.pinnedRoles, {});
-  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).pinnedRoles, undefined);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).pinnedRoles, []);
+
+  // A settings file from before pinnedRoles keeps every role it names as the user's own choice.
+  const legacy = path.join(dir, 'legacy.json');
+  fs.writeFileSync(legacy, JSON.stringify({ available: ['claude', 'codex'], roles: { write: 'claude', review: 'codex' } }));
+  assert.deepEqual(new Settings(legacy).pinnedRoles, { write: true, review: true });
 });
 
 test('2. score-cells keeps sonnet, opus, and haiku distinct while normalizing null/auto/default/latest', t => {
@@ -201,10 +206,8 @@ test('4 & 5. pickQuickJob, research-roles runner, and Documents obey dispatchMod
   assert.equal(selectJob('runner', baseDeps).provider, 'glm');
   assert.equal(selectJob('runner', baseDeps).model, 'zhipuai/glm-5.3-flash');
   assert.equal(selectJob('runner', { ...baseDeps, quotas: { claude: expiring } }).provider, 'claude');
-  assert.equal(
-    selectJob('runner', { ...baseDeps, settings: { roles: { plan: 'claude' }, dispatchMode: 'quality' } }).model,
-    providers.modelFor(selectJob('runner', { ...baseDeps, settings: { roles: { plan: 'claude' }, dispatchMode: 'quality' } }).provider, 'hard'),
-  );
+  // 执行员 stays on the fast level even when the dial says 质量优先 (the user: 「重点是快」).
+  assert.equal(selectJob('runner', { ...baseDeps, settings: { roles: { plan: 'claude' }, dispatchMode: 'quality' } }).model, 'zhipuai/glm-5.3-flash');
 
   // Documents passes distinct draft model and review checkerModel to runAI.
   const dir = tmp();

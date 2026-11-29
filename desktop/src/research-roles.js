@@ -1,7 +1,7 @@
 'use strict';
 
 const { RANKING, modelFor } = require('./providers');
-const { effectiveRate, quotaUrgency } = require('./costs');
+const { effectiveRate, tierOf } = require('./costs');
 const { selectCritic } = require('./planning-review');
 
 // GPT's Astra as Codex knows it. Codex has no model called just "astra": an early version of the app asked for that and every
@@ -36,17 +36,17 @@ function selectJob(kind, { settings, agents, available = () => true, cells, quot
   const connected = agents().map((a) => a.id);
   const eligible = RANKING.plan.filter((id) => connected.includes(id) && available(id) && !exclude.includes(id));
   if (!eligible.length) throw new Error('请先连接一位有额度的 AI');
-  const mode = settings.dispatchMode || 'balanced';
   const research = settings.roles.research || DEFAULT_RESEARCH;
   const plan = { provider: settings.roles.plan || 'claude', model: modelFor(settings.roles.plan || 'claude', 'hard') };
-  const runner = kind === 'runner';
+  // 执行员 and routine briefs (execution): light work, fast and cheap first (2026-11-29: the user, "信息搜集…重点是快")
+  const runner = kind === 'runner' || kind === 'execution';
   const preferred = runner ? settings.roles.runner : kind === 'research' ? research : plan;
   const fallback = runner ? null : kind === 'research' ? plan : research;
   const job = [preferred, fallback].find((j) => j && eligible.includes(j.provider));
   if (job) return assignment(job);
-  const runnerLevel = mode === 'quality' ? 'hard' : 'normal';
+  // 执行员 stays on the fast, cheap level in every dial position (the user: 「重点是快」).
   const candidates = eligible.map((provider, idx) => {
-    const model = modelFor(provider, runner ? runnerLevel : 'hard');
+    const model = modelFor(provider, runner ? 'light' : 'hard');
     const actingModel = provider === research.provider && !runner ? research.model : model;
     const cell =
       cells?.available === false
@@ -57,7 +57,7 @@ function selectJob(kind, { settings, agents, available = () => true, cells, quot
               model: actingModel,
               role: 'write',
               kind: runner ? 'execution' : kind,
-              difficulty: runner ? runnerLevel : 'hard',
+              difficulty: runner ? 'normal' : 'hard',
             },
             runner ? 'first' : 'accepted',
           );
@@ -68,23 +68,17 @@ function selectJob(kind, { settings, agents, available = () => true, cells, quot
       idx,
       score: enough ? (cell.success + 1) / (cell.success + cell.failure + 2) : null,
       rate: effectiveRate(provider, actingModel, quotas[provider] || null),
-      urgency: quotaUrgency(quotas[provider] || null),
+      tier: tierOf(provider, model),
     };
   });
   const qualified = candidates.filter((j) => j.score !== null && (!runner || j.score >= 0.6));
   const pool = qualified.length ? qualified : candidates;
-  if (runner) {
-    if (mode === 'quality') pool.sort((a, b) => (b.score ?? 0) - (a.score ?? 0) || a.rate - b.rate || a.idx - b.idx);
-    else pool.sort((a, b) => a.rate - b.rate || (b.score ?? 0) - (a.score ?? 0) || a.idx - b.idx);
-  } else if (qualified.length) {
-    pool.sort((a, b) => b.score - a.score || a.rate - b.rate || a.idx - b.idx);
-  } else {
-    pool.sort((a, b) => b.urgency - a.urgency || a.idx - b.idx);
-  }
+  if (runner) pool.sort((a, b) => a.tier - b.tier || a.rate - b.rate || (b.score ?? 0) - (a.score ?? 0) || a.idx - b.idx);
+  else if (qualified.length) pool.sort((a, b) => b.score - a.score || a.rate - b.rate || a.idx - b.idx);
   return assignment(pool[0]);
 
   function assignment({ provider, model }) {
-    const result = { provider, model };
+    const result = { provider, model, level: runner ? 'light' : 'hard' };
     if (preferred && provider !== preferred.provider)
       result.substitution = {
         expected: preferred.provider,

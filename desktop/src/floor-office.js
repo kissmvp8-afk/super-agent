@@ -7,8 +7,10 @@ function known(id) {
   return providers.has(provider) ? provider : null;
 }
 
+// Research and survey are critiqued (Gemini by default), not checked like code.
+const checkJob = template => (template === 'research' || template === 'survey' ? '点评' : '检查');
 function jobFor(template, step) {
-  if (/review|critique|check/.test(step)) return '检查';
+  if (/review|critique|check/.test(step)) return checkJob(template);
   if (step === 'roadmap' || (template === 'build' && ['draft', 'revise', 'refine'].includes(step))) return '规划';
   if (template === 'research' && ['analyze', 'change'].includes(step)) return '实验';
   if (template === 'writing' && /draft$/.test(step)) return '写论文';
@@ -33,7 +35,7 @@ function occupants(template, view, record) {
   if (template === 'research') {
     for (const r of [...(record?.rounds || [])].reverse()) {
       seat(r.conclusion?.by || r.change?.by, '实验');
-      seat(r.critique?.by || r.review?.by, '检查');
+      seat(r.critique?.by || r.review?.by, checkJob(template));
       if (team.length >= 4) break;
     }
     gate ||= known(record?.roadmap?.by);
@@ -44,7 +46,7 @@ function occupants(template, view, record) {
     // Last dispatched chapter first, including the section currently in review.
     for (const section of [record, ...sections.slice(0, (record?.paper?.index ?? 0) + 1).reverse()]) {
       seat(section?.author, job);
-      seat(section?.reviewer, '检查');
+      seat(section?.reviewer, checkJob(template));
       gate ||= known(section?.author);
     }
   } else {

@@ -21,7 +21,7 @@ function team(ids, quotas) {
   const jobs = ids
     .filter((id) => supported.has(id) && !(left(id) <= 0))
     .map((id) => {
-      const model = providers.modelFor(id, 'normal'),
+      const model = providers.modelFor(id, 'light'),   // tidying notes: fast and cheap
         metered = costs.billingOf(id) === 'metered';
       return {
         id,

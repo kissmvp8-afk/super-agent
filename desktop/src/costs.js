@@ -31,9 +31,9 @@ const BILLING = Object.freeze({
 
 // tier: 1 cheap, 2 middle, 3 strong. rate: about how many yuan one minute of an agent run would cost at API prices.
 const PRICES = Object.freeze({
-  claude: { sonnet: { tier: 2, rate: 1.0 }, opus: { tier: 3, rate: 2.5 }, null: { tier: 2, rate: 1.0 } },
+  claude: { haiku: { tier: 1, rate: 0.3 }, sonnet: { tier: 2, rate: 1.0 }, opus: { tier: 3, rate: 2.5 }, null: { tier: 2, rate: 1.0 } },
   codex: { 'gpt-6.2-astra': { tier: 3, rate: 1.8 }, null: { tier: 3, rate: 1.5 } },
-  antigravity: { 'gemini-4-neon-high': { tier: 2, rate: 0.8 }, 'gemini-4-neon-xhigh': { tier: 3, rate: 1.6 }, null: { tier: 2, rate: 0.8 } },
+  antigravity: { 'gemini-4-hydrogen-low': { tier: 1, rate: 0.2 }, 'gemini-4-hydrogen-high': { tier: 1, rate: 0.3 }, 'gemini-4-neon-high': { tier: 2, rate: 0.8 }, 'gemini-4-neon-xhigh': { tier: 3, rate: 1.6 }, null: { tier: 2, rate: 0.8 } },
   kimi: { null: { tier: 2, rate: 0.3 } },
   grok: { null: { tier: 2, rate: 0.8 } },
   deepseek: { 'deepseek/deepseek-flash': { tier: 1, rate: 0.05 }, 'deepseek/deepseek-v4-pro': { tier: 2, rate: 0.2 }, null: { tier: 2, rate: 0.2 } },
@@ -298,7 +298,8 @@ function recommend(module, candidates, cells, mode, pinned = {}, { quotas = {} }
   }
   return { ...task, write: jobs.write, review: jobs.review };
 }
-// Short single-judgment helper (one word, phrase, or small JSON): obeys the dispatch dial and live subscription quotas.
+// Short single-judgment helper (one word, phrase, or small JSON): a fast, cheap model (Haiku, Hydrogen, Flash), obeying the
+// dispatch dial and live subscription quotas.
 const TEXT_PROVIDERS = Object.freeze(['claude', 'codex', 'kimi']);
 const LIGHT_METERED = Object.freeze(['glm', 'deepseek']);
 const OTHER_SUBS = Object.freeze(['antigravity', 'grok']);
@@ -306,7 +307,7 @@ function pickQuickJob(availableIds, { mode = DEFAULT_MODE, quotas = {}, modelFor
   const usable = new Set(availableIds || []);
   const jobOf = id => {
     if (!usable.has(id)) return null;
-    const job = { provider: id, model: modelFor(id, 'normal') };
+    const job = { provider: id, model: modelFor(id, 'light') };
     return feasible(job) ? job : null;
   };
   if (mode === 'save') {
@@ -315,11 +316,11 @@ function pickQuickJob(availableIds, { mode = DEFAULT_MODE, quotas = {}, modelFor
     const cheapMetered = LIGHT_METERED.map(jobOf).find(Boolean);
     if (cheapMetered) return cheapMetered;
     const restText = [...TEXT_PROVIDERS]
-      .sort((a, b) => effectiveRate(a, modelFor(a, 'normal'), quotas[a] || null) - effectiveRate(b, modelFor(b, 'normal'), quotas[b] || null))
+      .sort((a, b) => effectiveRate(a, modelFor(a, 'light'), quotas[a] || null) - effectiveRate(b, modelFor(b, 'light'), quotas[b] || null))
       .map(jobOf).find(Boolean);
     if (restText) return restText;
     const other = [...OTHER_SUBS]
-      .sort((a, b) => effectiveRate(a, modelFor(a, 'normal'), quotas[a] || null) - effectiveRate(b, modelFor(b, 'normal'), quotas[b] || null))
+      .sort((a, b) => effectiveRate(a, modelFor(a, 'light'), quotas[a] || null) - effectiveRate(b, modelFor(b, 'light'), quotas[b] || null))
       .map(jobOf).find(Boolean);
     return other || fallback;
   }
