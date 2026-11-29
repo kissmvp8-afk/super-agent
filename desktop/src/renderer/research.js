@@ -332,12 +332,12 @@
       const body = el('div', 'rs-round-body');
       const part = (title, text, who) => { if (!text) return; const p = el('div', 'rs-part'); p.append(el('div', 'rs-label', title + (who ? ' · ' + nameOf(who) : '')), el('p', '', text)); body.append(p); };
       part('这一轮试什么', r.plan?.what || r.title);
-      if (r.change) part('改了什么', r.change.summary, r.change.by);
+      if (r.change) part('实验准备', r.change.summary, r.change.by);
       if (r.professional) body.append(window.ProfessionalView.report(r.professional, { part: 'round', index: r.n, read: (...args) => api.reportDiff(request, ...args) }));
-      if (r.review && r.review.problems.length) part('审改动时提的', r.review.problems.join('；'), r.review.by);
-      if (r.conclusion) part('结论', r.conclusion.text, r.conclusion.by);
+      if (r.review) part('开跑前复核', r.review.problems.join('；') || '实验改动已通过复核。', r.review.by);
+      if (r.conclusion) part('实验结论和下一步', r.conclusion.text, r.conclusion.by);
       if (r.expertAdvice?.length) part('交付建议',r.expertAdvice.join('；'));
-      if (r.flaws && r.flaws.length) part('被挑出的毛病', r.flaws.join('；'), r.critique && r.critique.by);
+      if (r.critique) part('结果复核', (r.flaws || r.critique.problems || []).join('；') || '已核对本轮结论。', r.critique.by);
       if (r.trace) part('记录', '版本 ' + r.trace.commit.slice(0, 8) + (r.trace.seed !== null && r.trace.seed !== undefined ? ' · 种子 ' + r.trace.seed : '') + ' · 数据在 ' + r.trace.machine.name + '：' + r.trace.metricsFile);
       card.append(body);
       return card;

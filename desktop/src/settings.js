@@ -173,8 +173,7 @@ class Settings {
 
   setDispatchMode(mode) {
     if (!DISPATCH_MODES.includes(mode)) throw new Error('refused');
-    this.value.dispatchMode = mode;
-    this._save();
+    this._save({ ...this.value, dispatchMode: mode });
   }
 
   get cleaningFrequency() { return this.value.cleaningFrequency || 'weekly'; }
@@ -204,9 +203,10 @@ class Settings {
     this._save();
   }
 
-  _save() {
+  _save(value = this.value) {
     fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
-    writeStateJson(this.file, this.value, 2);
+    writeStateJson(this.file, value, 2);
+    this.value = value;
   }
 }
 

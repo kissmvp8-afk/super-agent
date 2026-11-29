@@ -16,6 +16,15 @@ test('only an obvious one-sentence small change skips the outline; anything bigg
   for (const t of ['把登录按钮改成蓝色', '做一个记账小工具', '所有按钮改成圆角', '把颜色改成蓝色\n再加一个页面', '按钮', '优化一下首页',
     '把支付页面的按钮改成蓝色', '把训练脚本里的颜色改成蓝色']) assert.equal(coordinator.smallChange(t), false, t);
   assert.equal(coordinator.fastAllowed('首页那个提交按钮的颜色太淡了，换深一点'), true);
+  for (const text of ['把标题改成蓝色，并保证并发扣款只发生一次', '调整按钮并修改 API 的返回格式']) {
+    assert.equal(coordinator.smallChange(text), false);
+    assert.equal(coordinator.fastAllowed(text), false);
+  }
+  const team = [{ id: 'antigravity', name: 'Antigravity（Gemini）', models: [{ model: 'gemini-4-neon-high' }] }];
+  assert.equal(coordinator.fastAllowed('请 Gemini 调大标题字号', team), false);
+  assert.equal(coordinator.fastAllowed('让 gemini-4-neon-high 调大标题字号', team), false);
+  assert.equal(coordinator.fastAllowed('调大标题字号', team), true);
+  assert.equal(coordinator.fastAllowed('把按钮文字改成「用 Gemini 打开」', team), true);
   for (const t of ['给登录页换个颜色', '重构一下按钮', '', 'x'.repeat(201)]) assert.equal(coordinator.fastAllowed(t), false, t);
   assert.match(coordinator.coordinatorPrompt({ projectName: 'p', rollingContext: '', userMessage: 'x' }), /拿不准就写 "plan"/);
 });

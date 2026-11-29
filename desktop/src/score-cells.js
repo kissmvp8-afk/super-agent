@@ -6,6 +6,8 @@ const { createHash } = require('node:crypto');
 
 const DAYS = 90 * 86400000;
 const modelId = (m) => (!m || /^(?:auto|default|latest)$/i.test(m) ? 'default' : m);
+// Research originally used the build writer's slot for both planning and carrying out an order.
+const researchRole = kind => kind === 'execution' ? 'do' : ['research', 'algorithm'].includes(kind) ? 'plan' : null;
 const keyOf = ({ provider, model, role, kind, difficulty }) =>
   JSON.stringify([provider, modelId(model), role, kind, difficulty]);
 const identifier = (s) => typeof s === 'string' && /^[a-zA-Z0-9._:/-]{1,96}$/.test(s) && !/^(?:sk-|gh[pousr]_)/i.test(s);
@@ -54,8 +56,11 @@ class Cells {
     try {
       const rows = JSON.parse(fs.readFileSync(file, 'utf8'));
       if (!Array.isArray(rows)) throw Error();
-      for (const r of rows)
-        if (r.at >= now() - DAYS && identifier(r.provider) && /^[0-9a-f]{64}$/.test(r.id)) this.rows.set(r.id, r);
+      for (const r of rows) {
+        if (!(r.at >= now() - DAYS) || !identifier(r.provider) || !/^[0-9a-f]{64}$/.test(r.id)) continue;
+        if (r.role === 'write') r.role = researchRole(r.kind) || r.role;
+        this.rows.set(r.id, r);
+      }
     } catch (e) {
       if (e.code !== 'ENOENT') this.available = false;
     }
@@ -65,9 +70,12 @@ class Cells {
     let changed = false;
     for (const m of modules) {
       for (const o of m.performance || []) {
-        if (!identifier(o.provider) || !['write', 'review'].includes(o.role)) continue;
+        if (!identifier(o.provider) || !['plan', 'do', 'write', 'review'].includes(o.role)) continue;
+        const kind = m.score_kind || classify(m.name, m.what);
+        const oldSlot = researchRole(kind);
+        const role = o.role === 'write' && oldSlot ? oldSlot : o.role;
         const id = createHash('sha256')
-          .update(JSON.stringify([folder, request, m.folder || m.index, o.role]))
+          .update(JSON.stringify([folder, request, m.folder || m.index, role === oldSlot ? 'write' : role]))
           .digest('hex');
         const old = this.rows.get(id);
         if (old && old.version > o.version) continue;
@@ -75,8 +83,8 @@ class Cells {
           id,
           provider: o.provider,
           model: identifier(o.model) ? modelId(o.model) : 'default',
-          role: o.role,
-          kind: m.score_kind || classify(m.name, m.what),
+          role,
+          kind,
           difficulty: m.difficulty || 'unknown',
           first: o.first,
           accepted: o.accepted,

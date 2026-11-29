@@ -55,7 +55,7 @@ function selectJob(kind, { settings, agents, available = () => true, cells, quot
             {
               provider,
               model: actingModel,
-              role: 'write',
+              role: runner ? 'do' : 'plan',
               kind: runner ? 'execution' : kind,
               difficulty: runner ? 'normal' : 'hard',
             },

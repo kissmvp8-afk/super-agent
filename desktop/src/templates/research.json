@@ -2,7 +2,7 @@
   "id": "research",
   "name": "研究实验",
   "floor": "研究层",
-  "summary": "定这一轮 → 改配置（写 + 审）→ 在训练机上跑 → 看数据（一家写结论，另一家挑毛病）→ 定下一轮",
+  "summary": "规划定实验和门槛，执行员准备配置，复核后由训练机开跑。规划根据实测数据提出下一步，另一家 AI 复核结论。",
   "loop": { "auto_rounds": 3, "review_returns": 3, "critique_returns": 2, "crash_fixes": 1 },
   "steps": [
     {

@@ -88,6 +88,30 @@ test('recommendations and both report columns expire together at the end of a ro
   assert.deepEqual(card.report(), []);
 });
 
+test('legacy research writer observations keep their identity when read, replayed and used to dispatch', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-research-scores-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'cells.json');
+  const { createHash } = require('node:crypto');
+  const rows = ['research', 'execution', 'docs'].map(kind => ({
+    id: createHash('sha256').update(JSON.stringify(['p', 'q', kind, 'write'])).digest('hex'),
+    at: Date.now(), provider: 'claude', model: 'sonnet', role: 'write', kind, difficulty: 'hard',
+    first: 'success', accepted: 'success', version: 1,
+  }));
+  fs.writeFileSync(file, JSON.stringify(rows));
+  const card = new Cells(file);
+  const roles = ['plan', 'do', 'write'];
+  rows.forEach((row, i) => {
+    const role = roles[i];
+    assert.equal(card.counts({ ...row, role }).success, 1);
+    card.observe('p', 'q', [{ folder: row.kind, score_kind: row.kind, difficulty: row.difficulty,
+      performance: [{ ...row, role, accepted: 'unknown', version: 2 }] }]);
+  });
+  const reopened = new Cells(file);
+  assert.deepEqual(reopened.report().map(c => [c.role, c.first.success, c.accepted.unknown]), roles.map(role => [role, 1, 1]));
+  assert.deepEqual([...reopened.rows.keys()], rows.map(r => r.id));
+});
+
 test('recommendations use the frozen score cell; fallback and pins keep the incumbent', () => {
   const m = {
     name: '页面',

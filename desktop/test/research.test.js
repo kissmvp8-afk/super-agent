@@ -20,6 +20,24 @@ const hasGit = (() => { try { execFileSync('git', ['--version']); return true; }
 const temp = prefix => fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 const T = [{ key: 'brake_distance', label: '刹车距离', op: '<=', target: 0.5, unit: '米' }, { key: 'reward', label: '平均奖励', op: '>=', target: 200, unit: '' }];
 
+test('quota relay excludes a past analyst saved under its old provider name and records the actual review model', async t => {
+  const calls = [];
+  const dir = temp('sa-review-relay-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const engine = new research.Research({ dir, who: () => ({ checker: 'claude', model: 'opus' }),
+    relay: () => ({ candidates: ['antigravity', 'deepseek'], modelFor: () => 'deepseek/deepseek-v4-pro' }),
+    runAI: async (id, _, { model }) => {
+      calls.push([id, model]);
+      if (id === 'claude') throw Error('quota exceeded');
+      return { output: research.MARKS.critique.join('\n{"verdict":"ok","problems":[]}\n'), model: null };
+    } });
+  const state = engine.create('q', dir, '复核刹车实验');
+  state.rounds.push({ n: 1, conclusion: { by: 'gemini' } });
+  const result = await engine._ai('critique', '', { state });
+  assert.deepEqual(calls, [['claude', 'opus'], ['deepseek', 'deepseek/deepseek-v4-pro']]);
+  assert.deepEqual([result.provider, result.model], ['deepseek', null]);
+});
+
 test('training polls release their abort listeners and cancel only the recorded job', async t => {
   const dir = temp('training-poll-');
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -188,8 +206,8 @@ test('the whole loop with fake AIs and a local machine: baseline, two automatic 
     + "json.dump({'metrics':{'brake_distance':round(0.9/b,3),'reward':150+30*b},'curves':{'reward':[[0,10],[100,150+30*b]]}},open('super_agent_metrics.json','w'))\"";
   const prompts = [];
   let bump = 1;
-  const runAI = async (provider, prompt, { mode, cwd }) => {
-    prompts.push({ provider, mode, prompt });
+  const runAI = async (provider, prompt, { mode, model, cwd, activity }) => {
+    prompts.push({ provider, mode, prompt, model, step: activity.step });
     const m = (marks, v) => marks[0] + '\n' + JSON.stringify(v) + '\n' + marks[1];
     if (prompt.includes(research.MARKS.roadmap[0])) {
       assert.ok(fs.existsSync(path.join(cwd, 'rewards.py')));   // a read-only copy of the project
@@ -213,7 +231,15 @@ test('the whole loop with fake AIs and a local machine: baseline, two automatic 
   const local = store.put({ kind: 'local', name: '这台电脑', folder: '' });
   const finished = [];
   const notes = [];
-  const r = new research.Research({ dir: path.join(root, 'research'), runAI, who: () => ({ maker: 'claude', checker: 'codex' }),
+  const { ResearchOffices } = require('../src/research-offices');
+  const { Cells } = require('../src/score-cells');
+  const { modelFor } = require('../src/providers');
+  const cells = new Cells(path.join(root, 'scores.json'));
+  const runner = { provider: 'deepseek', model: modelFor('deepseek', 'light') };
+  const offices = new ResearchOffices({ settings: { roles: { plan: 'claude' } },
+    agents: () => ['claude', 'codex', 'antigravity', 'deepseek'].map(id => ({ id })), grades: () => cells });
+  const r = new research.Research({ dir: path.join(root, 'research'), runAI, who: (author, step) => offices.roundJob(author, step),
+    manager: { context: () => '', grade: offices.grade.bind(offices) },
     workspaceFor: id => Workspace.for(path.join(root, 'work'), id), discard: d => Workspace.discard(d), machines: new machine.Machines(), machineStore: store, pollMs: 30,
     notes: async (req, round) => notes.push(round.n), finished: async (req, h) => finished.push(h) });
   r.create('q1', project, '让 tita 在 1 米/秒下刹车更稳');
@@ -231,8 +257,22 @@ test('the whole loop with fake AIs and a local machine: baseline, two automatic 
   assert.deepEqual(notes, [0, 1, 2]);
   assert.equal(finished[0].best.n, 2);
   assert.equal(finished[0].best.metrics.brake_distance, 0.45);
-  assert.deepEqual(prompts.filter(p => p.prompt.includes(research.MARKS.critique[0])).map(p => p.provider), ['codex', 'codex', 'codex']);
-  assert.deepEqual(prompts.filter(p => p.prompt.includes(research.MARKS.analyze[0])).map(p => p.provider), ['claude', 'claude', 'claude']);
+  const calls = step => prompts.filter(p => p.step === step).map(p => [p.provider, p.model]);
+  const lead = ['codex', 'gpt-6.2-astra'], reviewer = ['antigravity', modelFor('antigravity', 'hard')];
+  assert.deepEqual(calls('roadmap'), [lead]);
+  assert.deepEqual(calls('change'), Array(3).fill([runner.provider, runner.model]));
+  assert.deepEqual(calls('review'), Array(3).fill(reviewer));
+  assert.deepEqual(calls('analyze'), Array(3).fill(lead));
+  assert.deepEqual(calls('critique'), Array(3).fill(reviewer));
+  assert.equal(prompts.length, 13); // the three training runs did not call a model
+  assert.equal(v.who.maker, v.roadmap.by);
+  assert.deepEqual([v.rounds[2].critique.by, v.rounds[2].critique.model], reviewer);
+  const scores = Object.fromEntries(cells.report().map(c => [c.kind, c]));
+  assert.deepEqual([scores.research.role, scores.research.accepted.success], ['plan', 1]);
+  assert.deepEqual([scores.execution.role, scores.execution.first.success, scores.execution.first.failure], ['do', 3, 0]);
+  for (const kind of ['config-review', 'result-review']) {
+    assert.deepEqual([scores[kind].role, scores[kind].first.unknown, scores[kind].first.success], ['review', 3, 0]);
+  }
   assert.equal(fs.readFileSync(path.join(project, 'rewards.py'), 'utf8'), 'BRAKE = 1.0\n');   // the user's folder is never changed
 });
 

@@ -1,4 +1,5 @@
 'use strict';
+const { isDeepStrictEqual } = require('node:util');
 const { assetPath, safeInventoryPath } = require('./project-assets');
 const { writeStateJson } = require('./state-json');
 const { FloorRuns } = require('./floor-runs');
@@ -35,6 +36,7 @@ const { METRICS_FILE } = require('./machine');
 
 const { splitReport } = require('./floor-mail');
 const { runWithRelay } = require('./provider-relay');
+const { canonical } = require('./providers');
 const { updateLiveMetrics } = require('./live-metrics');
 const { maximum } = require('./budget');
 
@@ -328,7 +330,9 @@ class Research extends FloorRuns {
     const quote = state.ask?.kind === 'paid' ? rentalQuote(state, machine, this.budget) : null;
     const ask = state.ask?.kind === 'paid' ? { ...state.ask, words: quote?.words || this.budget?.error || '请先在电脑上补全训练机的小时单价，再确认这一轮。' } : state.ask;
     const office=this.manager?.roomState?.(state) || {};
-    return { ...state,...office, ask, quote, running: this.running(request), next, best: top ? top.n : null, machineInfo: machine, machines: this.machineStore.list(), who: this.who(),
+    const last = state.rounds.at(-1);
+    const who = { maker: state.roadmap?.by, checker: last?.critique?.by || last?.review?.by };
+    return { ...state,...office, ask, quote, running: this.running(request), next, best: top ? top.n : null, machineInfo: machine, machines: this.machineStore.list(), who,
       steps: this.template.steps.map(s => ({ id: s.id, kind: s.kind, name: s.name })), stepWords: STEP_WORDS };
   }
 
@@ -423,11 +427,17 @@ class Research extends FloorRuns {
     delete state.pivotStop;
     if(state.resume)state.resume.reproduce=patch.reproduce===true;
     if(editRoom) Object.assign(rm,this.manager?.roomMeta?.(state,patch));
+    const submitted = state.roadmap, firstConfirmation = !state.confirmed;
     state.roadmap = rm;
     state.machine = machineId;
     state.confirmed = true;
     state.sinceUser = 0;
     this._recordAnswer(state, '确认了路线图');
+    if (firstConfirmation && submitted.by) {
+      const unchanged = ['goal', 'thresholds', 'train', 'eval', 'professional', 'direction', 'shared', 'affects', 'checkpoint']
+        .every(k => isDeepStrictEqual(submitted[k], rm[k]));
+      this.manager?.grade?.(state.folder, state.request, 'research', { provider: submitted.by, model: submitted.model }, unchanged ? 'success' : 'unknown');
+    }
     return state;
   }
 
@@ -646,10 +656,10 @@ class Research extends FloorRuns {
   async _ai(stepId, prompt, { cwd = null, signal, state, job }) {
     const s = templates.step(this.template, stepId);
     const round=state.rounds.at(-1);
-    const author=stepId==='review' ? round?.change?.by : stepId==='critique' ? round?.conclusion?.by : null;
+    const author = canonical(stepId === 'review' ? round?.change?.by : stepId === 'critique' ? round?.conclusion?.by : null);
     let { maker, checker, model,substitution,level } = job?{maker:job.provider,model:job.model,level:job.level}:this.who(author,stepId);
     let provider = s.who === 'checker' ? checker : maker;
-    if (s.who==='checker' && author && provider===author) throw new ResearchError('需要连接另一家 AI 独立复核本轮结果');
+    if (s.who === 'checker' && author && canonical(provider) === author) throw new ResearchError('需要连接另一家 AI 独立复核本轮结果');
     if (!provider) throw new ResearchError('还没有连上能用的 AI，请先在「AI 助手」里连接');
     const mode = s.mode === 'write' ? 'write' : s.mode === 'look' ? 'review' : 'plan';
     if(stepId==='roadmap') prompt += '\n路线图可附 direction（方向短名）、shared（共用配置键）、affects（其他房间 id 和 why）、checkpoint（从训练脚本核对的每轮模型相对路径）；脚本会保存模型但位置不明时给 expectsCheckpoint:true，请用户确认位置。多槽运行时用 SUPER_AGENT_PROJECT_ROOT 定位原地数据。训练脚本应在开始时读取 SUPER_AGENT_GPU_MEM_FRACTION，设置 torch.cuda.set_per_process_memory_fraction。';
@@ -685,6 +695,7 @@ class Research extends FloorRuns {
       if (candidate) this.manager.suggest(state.folder, state.request, candidate);
     }
     if (this.manager && report.messages.length) await this.manager.deliver(state.folder, state.request, report.messages);
+    if (output && Object.hasOwn(output, 'model')) model = output.model;
     return { output: report.clean, provider,model,...(substitution?{substitution}:{}) };
   }
 
@@ -710,7 +721,7 @@ class Research extends FloorRuns {
       if (pro) roadmap.professional = await this.manager.contract(state, 'plan', { sections: raw.professional });
       if(state.resume?.thresholds.length) roadmap.thresholds=state.resume.thresholds;
       if(state.resume?.n>=0) roadmap.notes='接着第 '+state.resume.n+' 轮的最好结果。'+(roadmap.notes||'');
-      state.roadmap = { ...roadmap, by: provider,...(substitution?{substitution}:{}) };
+      state.roadmap = { ...roadmap, by: provider, model, ...(substitution ? { substitution } : {}) };
       if(this.manager?.roadmapPanel){
         const panel=await this.manager.roadmapPanel(state,{provider,model,substitution},signal);
         Object.assign(state.roadmap,panel.proposal,{review:panel.review});state.roadmapAlternatives=panel.changes;
@@ -769,7 +780,7 @@ class Research extends FloorRuns {
     try {
       const prompt = this._prompt('review', this._vars(state, r, { summary: r.change.summary,
         files: changed.files.map(f => '- ' + f.path + (f.status === 'D' ? '（删除）' : '')).join('\n') || '（没有改文件）' }));
-      const { output, provider } = await this._ai('review', prompt, { cwd: snap, signal, state });
+      const { output, provider, model } = await this._ai('review', prompt, { cwd: snap, signal, state });
       const v = parseVerdict(output, MARKS.review);
       if (state.roadmap.professional) {
         const verified = await verifyReview(output, ws, r.change.commit);
@@ -784,8 +795,11 @@ class Research extends FloorRuns {
           r.professionalBase = from;
         }
       }
-      if(!r.review && !r.returns)this.manager?.runnerGrade?.(state,r,{provider:r.change.by,model:r.change.model},v.verdict==='ok');
-      r.review = { ...v, by: provider };
+      const key = state.request + '-round-' + r.n;
+      if (!r.review && !r.returns) this.manager?.grade?.(state.folder, key, 'execution',
+        { provider: r.change.by, model: r.change.model }, v.verdict === 'ok' ? 'success' : 'failure');
+      this.manager?.grade?.(state.folder, key, 'config-review', { provider, model });
+      r.review = { ...v, by: provider, model };
       this._log(state, { who: provider, step: 'review', text: v.verdict === 'ok' ? '审过了' : '要改：' + v.problems.join('；').slice(0, 200) });
       if (v.verdict === 'ok') { r.step = 'run'; return; }
       r.returns += 1;
@@ -957,8 +971,8 @@ class Research extends FloorRuns {
     const prompt = this._prompt('analyze', this._vars(state, r, { summary: r.change ? r.change.summary : '', verdict: verdictLines(r.verdict),
       curves: curveLines(r.data.curves), problems }));
     const readMail=this.manager?.readMail?.(state);
-    const { output, provider } = await this._ai('analyze', prompt, { signal, state });
-    r.conclusion = { ...parseConclusion(output), by: provider };
+    const { output, provider, model } = await this._ai('analyze', prompt, { signal, state });
+    r.conclusion = { ...parseConclusion(output), by: provider, model };
     readMail?.();
     r.step = 'critique';
     this._log(state, { who: provider, step: 'analyze', text: r.conclusion.text.slice(0, 200) });
@@ -969,8 +983,9 @@ class Research extends FloorRuns {
     const c = r.conclusion;
     const prompt = this._prompt('critique', this._vars(state, r, { verdict: verdictLines(r.verdict), curves: curveLines(r.data.curves),
       conclusion: c.text + '\n下一轮方案：\n' + c.options.map((o, i) => (i + 1) + '. ' + o.title + '：' + o.what + (i === c.recommended ? '（推荐）' : '')).join('\n') }));
-    const { output, provider } = await this._ai('critique', prompt, { signal, state });
+    const { output, provider, model } = await this._ai('critique', prompt, { signal, state });
     const v = parseVerdict(output, MARKS.critique);
+    this.manager?.grade?.(state.folder, state.request + '-round-' + r.n, 'result-review', { provider, model });
     if (this.manager?.inspect) {
       const parsed=between(output,MARKS.critique);
       const keys=Object.keys(r.data?.metrics || {});
@@ -1001,7 +1016,7 @@ class Research extends FloorRuns {
         if (gate.needsRun) return;
       }
     }
-    r.critique = { ...v, by: provider };
+    r.critique = { ...v, by: provider, model };
     this._log(state, { who: provider, step: 'critique', text: v.verdict === 'ok' ? '没挑出硬伤' : '挑出：' + v.problems.join('；').slice(0, 200) });
     if (v.verdict === 'changes' && r.critiques < (this.loop.critique_returns || 2)) {
       r.critiques += 1;

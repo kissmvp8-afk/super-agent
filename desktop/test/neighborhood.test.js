@@ -114,7 +114,7 @@ test('floor offices show actual dispatches, active roles and experts seated for 
   const floors = [
     { id: 'f1', template: 'build', requests: ['build', 'fresh'] },
     { id: 'f2', template: 'research', requests: ['training'] },
-    { id: 'f3', template: 'writing', requests: ['paper'] },
+    { id: 'f3', template: 'writing', requests: ['paper'], orders: { chapter: { request: 'paper', by: { provider: 'claude' } } } },
     { id: 'f4', template: 'survey', requests: ['empty'] },
   ];
   const rooms = floors.flatMap(f => f.requests.map(id => ({ ...requestView({ id, text: id }) })));
@@ -134,7 +134,8 @@ test('floor offices show actual dispatches, active roles and experts seated for 
   assert.equal(Object.hasOwn(dev.rooms[1], 'team'), false);
   assert.deepEqual([research.gate, research.rooms[0].state, research.experts], ['antigravity', 'failed', [experts.get('reward-design').name]]);
   assert.ok(research.rooms[0].team.some(p => p.provider === 'deepseek' && p.job === '实验' && !p.working));
-  assert.deepEqual([writing.gate, writing.rooms[0].state], ['deepseek', 'working']);
+  assert.deepEqual([writing.gate, writing.rooms[0].state], ['claude', 'working']);
+  assert.ok(writing.rooms[0].team.some(p => p.provider === 'claude' && p.job === '规划'));
   assert.deepEqual(writing.rooms[0].team[0], { provider: 'codex', job: '检查', working: true });
   assert.ok(writing.rooms[0].team.some(p => p.provider === 'deepseek' && p.job === '写论文'));
   assert.deepEqual(empty.experts, []);

@@ -93,7 +93,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
   // cannot take work now. Never the author itself while another one is connected.
   const researchCritic = author => {
     const have = (agents() || []).map(a => a?.id ?? a).filter(pid => typeof pid === 'string' && reviewAvailable(pid));
-    return require('./planning-review').selectCritic(author, { available: have, fallback: critic })?.critic || critic(author);
+    return require('./planning-review').selectCritic(author, { preferred: settings.critics, available: have, fallback: critic })?.critic || null;
   };
   const who = () => {
     const have = agents().map(a => a.id);
@@ -232,13 +232,13 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     orders,
     powerForRound:(m,s,signal)=>platform.start(m,signal),
     ticket:(folder,req,raw)=>tickets.request(folder,req,raw),
-    runnerGrade:(s,r,job,pass)=>offices.grade(s.folder,s.request+'-round-'+r.n,'execution',job,pass?'success':'failure'),
+    grade: (...args) => offices.grade(...args),
     fallbackResearch:provider=>offices.job('research',[provider]),
     async roadmapPanel(s,job,signal){
       const {goal,thresholds,train,eval:evaluate,notes}=s.roadmap,proposal={goal,thresholds,train,eval:evaluate,notes};
       return require('./planning-review').convene({planner:job.provider,...offices.panel(job,s.folder),proposal,
         context:[s.goal,s.stairs,rooms.context(floors.floorOf(s.folder,s.request),s.request)].filter(Boolean).join('\n'),
-        run:(provider,prompt)=>offices.call(provider===job.provider?job:{provider,model:require('./providers').modelFor(provider,'hard')},prompt,s.folder,s.request,'实验路线图会审',signal),
+        run:(provider,prompt,step)=>offices.call(provider===job.provider?job:{provider,model:providers.modelFor(provider,'hard')},prompt,s.folder,s.request,'实验路线图会审',signal,step),
         apply: (_, p) => normalizeRoadmap(p),
         validate: p => { try { normalizeRoadmap(p); return true; } catch { return false; } } });
     },
@@ -478,11 +478,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     dir: path.join(dataDir, 'research'),
     pollMs: Number(process.env.SUPER_AGENT_RESEARCH_POLL_MS) > 0 ? Number(process.env.SUPER_AGENT_RESEARCH_POLL_MS) : 20000,
     runAI: (id, prompt, options) => runAI(id, prompt, { ...options, secret: secretOf(id) }),
-    who: (author,step) => {
-      if(!step || author) {const w=who();return {...w,checker:author?researchCritic(author):w.checker};}
-      const job=offices.job(step==='change'?'runner':'research');
-      return {maker:job.provider,model:job.model,level:job.level,checker:researchCritic(job.provider),substitution:job.substitution};
-    },
+    who: (author, step) => offices.roundJob(author, step),
     workspaceFor: request => Workspace.for(workRoot, request),
     discard: dir => Workspace.discard(dir),
     machines, machineStore, budget,

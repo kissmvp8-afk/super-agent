@@ -11,15 +11,18 @@ function known(id) {
 const checkJob = template => (template === 'research' || template === 'survey' ? '点评' : '检查');
 function jobFor(template, step) {
   if (/review|critique|check/.test(step)) return checkJob(template);
-  if (step === 'roadmap' || (template === 'build' && ['draft', 'revise', 'refine'].includes(step))) return '规划';
-  if (template === 'research' && ['analyze', 'change'].includes(step)) return '实验';
+  // The research floor's algorithm and code decisions (reward, network, training algorithm) are their own seat.
+  if (step === 'algorithm') return template === 'research' ? '算法' : '规划';
+  if (step === 'plan' || (template === 'research' && ['roadmap', 'analyze'].includes(step))) return '规划';
+  if (template === 'research' && step === 'change') return '实验';
+  if (template === 'build' && ['draft', 'revise', 'refine'].includes(step)) return '规划';
   if (template === 'writing' && /draft$/.test(step)) return '写论文';
   if (template === 'survey' && step === 'draft') return '调研';
   return step === 'write' ? '写' : null;
 }
 
 // Only actual calls and the ledger's named assignments occupy seats. Active calls get the first four seats.
-function occupants(template, view, record) {
+function occupants(template, view, record, orderPlanner) {
   const team = [];
   let gate = null;
   function seat(id, job, working = false) {
@@ -33,15 +36,22 @@ function occupants(template, view, record) {
     if (job === '规划' || job === '调研' || job === '写论文') gate = known(active.provider);
   }
   if (template === 'research') {
+    gate = known(record?.roadmap?.by) || gate;
+    seat(gate, '规划');
+    seat(orderPlanner, '算法');
     for (const r of [...(record?.rounds || [])].reverse()) {
-      seat(r.conclusion?.by || r.change?.by, '实验');
+      seat(r.change?.by, '实验');
       seat(r.critique?.by || r.review?.by, checkJob(template));
+      seat(r.conclusion?.by, '规划');
+      seat(r.review?.by, checkJob(template));
       if (team.length >= 4) break;
     }
-    gate ||= known(record?.roadmap?.by);
-    seat(record?.roadmap?.by, '规划');
   } else if (template === 'writing' || template === 'survey') {
     const job = template === 'writing' ? '写论文' : '调研';
+    if (known(orderPlanner)) {
+      gate = known(orderPlanner);
+      seat(gate, '规划');
+    }
     const sections = record?.paper?.sections || [];
     // Last dispatched chapter first, including the section currently in review.
     for (const section of [record, ...sections.slice(0, (record?.paper?.index ?? 0) + 1).reverse()]) {

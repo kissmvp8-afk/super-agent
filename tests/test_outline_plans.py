@@ -425,6 +425,28 @@ class BackendOutlineTests(unittest.TestCase):
         self.assertEqual([(m['difficulty'], m['score_kind']) for m in edited['modules']], [('normal', 'ui'), ('hard', 'logic')])
         self.assertEqual(self.call('outline.state', **params)['versions'], 1)
 
+    def test_parallel_modules_share_a_contract_even_without_a_scheduling_dependency(self):
+        params = {'folder': str(self.folder), 'request': self.request}
+        draft = dispatched(GOOD)
+        for module in draft['modules']:
+            module['after'] = []
+        draft['modules'].append(dict(draft['modules'][0], folder='help', name='帮助'))
+        draft['contracts'] = [
+            {'name': '记账格式', 'owner': 'module-1', 'users': ['module-2'], 'text': 'save(entry)'},
+            {'name': '已移除的模块', 'owner': 'help', 'users': ['removed'], 'text': 'old()'},
+        ]
+        output = wrapped(draft)
+        preview = self.call('outline.review_input', output=output, score_for='draft', **params)
+        stored = self.call('outline.store', kind='draft', provider='claude', output=output,
+                           agents=AGENTS, candidates=[], **params)['outline']
+        for outline in [preview, stored]:
+            self.assertEqual([m['difficulty'] for m in outline['modules']], ['hard', 'hard', 'normal'])
+        draft['contracts'] = []
+        draft['modules'].append(dict(draft['modules'][2], folder='export', name='导出'))
+        revised = self.call('outline.review_input', output=wrapped(draft), score_for='revise', **params)
+        self.assertEqual([m['difficulty'] for m in revised['modules']], ['hard', 'hard', 'normal', 'normal'])
+        self.assertEqual([m['fixed_dispatch'] for m in revised['modules']], [['write', 'review']] * 3 + [[]])
+
     def test_an_existing_outline_without_a_frozen_difficulty_stays_unknown_on_revision(self):
         draft = dispatched(GOOD)
         params = {'folder': str(self.folder), 'request': self.request}

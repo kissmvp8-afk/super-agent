@@ -327,6 +327,22 @@ class BackendRoleTests(unittest.TestCase):
         self.assertEqual(reply['result']['roles'][0]['steps'], ['write'])
         self.assertIn('error', handle(self.channel, {'id': 3, 'method': 'team.parse', 'params': {'output': '没有'}}))
 
+    def test_only_a_role_that_fixes_its_ai_locks_the_model_recommendation(self):
+        draft = dispatched(GOOD)
+        draft['modules'][0]['roles'] = {'write': FRONT['id'], 'review': AUDIT['id']}
+        draft['new_roles'] = [{'key': 'writer', 'name': '记录员', 'summary': '整理记录',
+                               'step': 'write', 'prompt': '字段要一致'}]
+        draft['modules'][1]['roles'] = {'write': 'new:writer', 'review': None}
+        params = {'output': wrapped(draft), 'roles': [FRONT, AUDIT]}
+        preview = self.call('outline.review_input', score_for='draft', **params)
+        self.assertEqual([m['fixed_dispatch'] for m in preview['modules']], [['review'], []])
+        opus = {'provider': 'claude', 'model': 'opus'}
+        stored = self.call('outline.store', kind='draft', provider='claude', agents=AGENTS, candidates=[],
+                           scores=[{'kind': 'ui', 'write': opus, 'review': opus}, {'kind': 'docs', 'write': opus}], **params)
+        for module in stored['outline']['modules']:
+            self.assertEqual(module['dispatch'], {'write': opus, 'review': AUDIT['ai']})
+            self.assertNotIn('fixed_dispatch', module)
+
     def test_roles_go_through_planning_and_a_changed_role_stays_usable_when_revising(self):
         lists = {'agents': AGENTS, 'candidates': CANDIDATES}
         prompt = self.call('outline.prompt', kind='draft', roles=[FRONT, AUDIT], plan_role=PLANNER, **lists)['prompt']
