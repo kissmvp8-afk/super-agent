@@ -33,7 +33,7 @@
   function floorModule(room, index) {
     const team = (room.team || []).filter(t => t?.provider && t.job).map(t => ({
       provider: t.provider, job: t.job, working: Boolean(t.working),
-      kind: t.job === '规划' ? 'plan' : ['检查', '点评'].includes(t.job) ? 'review' : 'do',
+      kind: t.job === '规划' || t.job === '算法' ? 'plan' : ['检查', '点评'].includes(t.job) ? 'review' : 'do',
     }));
     const working = Boolean(room.running) || room.state === 'working' || team.some(t => t.working);
     const text = String(room.text || '一条需求');

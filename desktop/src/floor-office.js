@@ -11,6 +11,8 @@ function known(id) {
 const checkJob = template => (template === 'research' || template === 'survey' ? '点评' : '检查');
 function jobFor(template, step) {
   if (/review|critique|check/.test(step)) return checkJob(template);
+  // The research floor's algorithm and code decisions (reward, network, training algorithm) are their own seat.
+  if (step === 'algorithm') return template === 'research' ? '算法' : '规划';
   if (step === 'plan' || (template === 'research' && ['roadmap', 'analyze'].includes(step))) return '规划';
   if (template === 'research' && step === 'change') return '实验';
   if (template === 'build' && ['draft', 'revise', 'refine'].includes(step)) return '规划';
@@ -36,6 +38,7 @@ function occupants(template, view, record, orderPlanner) {
   if (template === 'research') {
     gate = known(record?.roadmap?.by) || gate;
     seat(gate, '规划');
+    seat(orderPlanner, '算法');
     for (const r of [...(record?.rounds || [])].reverse()) {
       seat(r.change?.by, '实验');
       seat(r.critique?.by || r.review?.by, checkJob(template));

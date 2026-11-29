@@ -31,7 +31,7 @@ function buildingBrief({ floors, views, goal, research, document, running, offic
     lastActivity = Math.max(lastActivity, f.doneAt || f.createdAt || 0);
     let gate = null;
     const planners = new Map();
-    if (officeExperts && ['survey', 'writing'].includes(f.template)) {
+    if (officeExperts && ['survey', 'writing', 'research'].includes(f.template)) {
       for (const order of Object.values(f.orders || {})) {
         if (order?.by?.provider) planners.set(order.request, order.by.provider);
       }

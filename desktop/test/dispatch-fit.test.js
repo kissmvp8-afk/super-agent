@@ -54,6 +54,17 @@ test('the research and survey critic is called 点评 in the office; writing kee
   assert.deepEqual(writing.team.map(t => t.job), ['写论文', '检查']);
 });
 
+test('the research office seats the planner, the algorithm designer, the runner and the reviewer', () => {
+  const { occupants } = require('../src/floor-office');
+  const record = { roadmap: { by: 'codex' }, rounds: [{ change: { by: 'deepseek' }, review: { by: 'antigravity' }, conclusion: { by: 'codex' } }] };
+  const research = occupants('research', {}, record, 'claude');
+  assert.deepEqual(research.team.map(t => [t.provider, t.job]),
+    [['codex', '规划'], ['claude', '算法'], ['deepseek', '实验'], ['antigravity', '点评']]);
+  assert.equal(research.gate, 'codex');
+  const drafting = occupants('research', { activity: [{ provider: 'claude', step: 'algorithm' }] }, record);
+  assert.deepEqual(drafting.team[0], { provider: 'claude', job: '算法', working: true });
+});
+
 test('a saved bare "astra" is written back to the settings file as the real model id', (t) => {
   const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-settings-'));

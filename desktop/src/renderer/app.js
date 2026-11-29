@@ -2220,11 +2220,13 @@
 
   // The main conversation: who is on the team and what each one is for, along the way a module goes. Shown once the user has a role.
   let teamCardSig = '';
+  // Each duty and the seat jobs (floor-office.js) that fill it. On the research floor astra plans the experiments, Claude decides
+  // the algorithm and code (2026-11-27, the user), the runner prepares them and another AI reviews.
   const FLOOR_DUTIES = {
-    research: ['规划实验', '做实验', '复核结果'],
-    survey: ['确定调研方向', '做调研', '复核出处和结论'],
-    writing: ['确定写作大纲', '写论文', '复核引用和数据'],
-    build: ['规划', '执行', '复核'],
+    research: [['规划实验', ['规划']], ['算法设计', ['算法']], ['做实验', ['实验']], ['复核结果', ['点评', '检查']]],
+    survey: [['确定调研方向', ['规划']], ['做调研', ['调研']], ['复核出处和结论', ['点评', '检查']]],
+    writing: [['确定写作大纲', ['规划']], ['写论文', ['写论文']], ['复核引用和数据', ['点评', '检查']]],
+    build: [['规划', ['规划']], ['执行', ['写']], ['复核', ['点评', '检查']]],
   };
   function teamFloors() {
     const floors = floorsData.floors || [], current = pickedFloor();
@@ -2233,9 +2235,8 @@
   }
   function floorTeamWords(f) {
     const team = (f.rooms || []).flatMap(room => room.team || []);
-    const roles = [['规划'], ['实验', '调研', '写论文', '写'], ['点评', '检查']];
-    return (FLOOR_DUTIES[f.template] || FLOOR_DUTIES.build).map((job, i) => {
-      const people = new Set(team.filter(t => roles[i].includes(t.job)).map(shortAi));
+    return (FLOOR_DUTIES[f.template] || FLOOR_DUTIES.build).map(([job, jobs]) => {
+      const people = new Set(team.filter(t => jobs.includes(t.job)).map(shortAi));
       return [job, [...people].join('、')].filter(Boolean).join(' ');
     }).join(' · ');
   }

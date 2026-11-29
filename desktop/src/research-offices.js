@@ -137,7 +137,9 @@ class ResearchOffices {
     }
   }
   async draft(kind, prompt, folder, request, purpose, signal) {
-    const { job, result } = await this.withLead(kind, j => this.runJob(j, prompt, folder, request, purpose, signal));
+    // Algorithm and code orders are the 算法 seat (Claude by default), apart from the research plan.
+    const step = kind === 'algorithm' ? 'algorithm' : 'plan';
+    const { job, result } = await this.withLead(kind, j => this.runJob(j, prompt, folder, request, purpose, signal, step));
     return { job: { ...job, model: result.model }, text: result.text };
   }
   panel(job, folder) {
