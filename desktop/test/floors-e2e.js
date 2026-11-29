@@ -195,7 +195,11 @@ async function main() {
     await page.waitForTimeout(800);
     if (!(await item.isVisible())) { await page.locator('#left-toggle').click(); await page.waitForTimeout(800); }
     await item.click();
-    await page.locator('.fl-floor').first().waitFor();
+    await page.locator('#floor-nav .floor-nav-top').waitFor();
+    assert.equal(await page.locator('#side-building').isHidden(), true, 'building sidebar starts collapsed so chat stays clear');
+    await page.locator('#floor-nav .floor-nav-top').click();
+    await page.locator('#side-building .fl-floor').first().waitFor();
+    assert.equal(await page.locator('#floor-nav .floor-nav-top').getAttribute('aria-expanded'), 'true');
     assert.equal(await page.locator('.fl-floor').count(), 1);
     // 2. A research floor (with nothing built yet, it takes the place of the empty ground floor; templates that are not ready yet
     //    cannot be picked). Then a build floor on top of it, a shell for later (the tool that uses the results).
@@ -212,6 +216,9 @@ async function main() {
     await page.locator('.fl-add button[type=submit]').click();
     await page.locator('.fl-floor.shell.t-build').waitFor();
     assert.deepEqual(await page.locator('.fl-level').allTextContents(), ['2F', '1F']);
+    await page.locator('.fl-floor.shell.t-build .fl-win-agent.is-worker .mascot-worker').waitFor();
+    await page.locator('.fl-floor.t-research .fl-win-agent .mascot').waitFor();
+    await page.locator('.fl-lobby-strip .fl-lobby-glass .mascot').waitFor();
     await shot('1-楼层.png');
     // An unplugged project folder stays in the list, dimmed, without an error under it.
     const listed = await page.evaluate(() => window.superAgent.listProjects());
@@ -485,6 +492,16 @@ async function main() {
     assert.equal(routine.second.status,'skipped');
     assert.equal(routine.second.reports.length,1);
     assert.equal(routine.paused,false);
+    await page.locator('#research-page button', { hasText: '返回项目' }).click();
+    await page.locator('.fl-floor.t-ops .fl-scene').waitFor();
+    await page.locator('.fl-floor.t-research .fl-win-agent').first().click();
+    await page.locator('#research-page .rs-round').first().waitFor();
+    await page.locator('#research-page button', { hasText: '返回项目' }).click();
+    await page.setViewportSize({ width: 900, height: 720 });
+    if (await page.locator('#side-building').isHidden()) await page.locator('#floor-nav .floor-nav-top').click();
+    await page.locator('#side-building.over').waitFor();
+    await page.keyboard.press('Escape');
+    await page.locator('#side-building').waitFor({ state: 'hidden' });
     assert.deepEqual(errors, []);
     console.log('floors e2e: ok');
   } catch (error) {

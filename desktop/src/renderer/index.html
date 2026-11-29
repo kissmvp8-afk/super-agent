@@ -110,13 +110,13 @@
         <div id="professional-offer-chat" class="habit-card" hidden></div>
         <div id="habit-chat" class="habit-card" hidden role="status"></div>
         <div id="project-overview" class="project-overview" hidden aria-label="项目总览"></div>
-        <!-- the project's building: its floors, drawn by floors.js; a floor picked here filters the requests below -->
-        <section id="floors-slot" class="floors-slot" hidden aria-label="楼层"></section>
+        <div id="floor-note" class="fl-note" hidden></div>
         <ol id="messages" class="messages" aria-live="polite"></ol>
         <section id="project-hub" class="project-hub" hidden aria-label="项目总管"></section>
         <div id="empty" class="empty" hidden>
           <p>直接和项目助手说就行，比如：</p>
           <p class="example">“做一个记录每天花销的小工具，能按月份看总数。”</p>
+          <div id="empty-quick" class="empty-quick" hidden></div>
         </div>
       </div>
       <!-- the picked floor's steps (floor-steps.js), just above the box; never in the project 总管's conversation -->
@@ -196,6 +196,16 @@
     <section id="document-page" class="research-page" aria-label="楼层报告" hidden></section>
     <section id="research-page" class="research-page" hidden aria-label="研究层"></section>
   </main>
+  <aside id="side-building" class="side side-right side-building" hidden aria-label="整栋楼架构">
+    <div class="side-head building-side-head">
+      <span class="building-side-title">整栋楼</span>
+      <button id="building-close" class="icon-btn" type="button" title="收起整栋楼" aria-label="收起整栋楼">»</button>
+    </div>
+    <div id="side-building-scroll" class="side-building-scroll">
+      <!-- the project's building: its floors, drawn by floors.js; a floor picked here switches conversation below -->
+      <section id="floors-slot" class="floors-slot" hidden aria-label="楼层"></section>
+    </div>
+  </aside>
   </div>
 
   <div id="scrim" class="scrim" hidden></div>

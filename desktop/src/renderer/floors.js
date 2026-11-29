@@ -173,12 +173,206 @@
     panel.append(bar);
     return panel;
   }
-  function mount(host, { onSelect = () => {}, onAdd = async () => {}, onRemove = async () => {},
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  const AI_NAMES = { claude: 'Claude', codex: 'ChatGPT', antigravity: 'Gemini', deepseek: 'DeepSeek', kimi: 'Kimi', grok: 'Grok', glm: 'GLM' };
+  const AI_COLOURS = { claude: '#d97757', codex: '#10a37f', antigravity: '#4285f4', deepseek: '#7c5cff', kimi: '#5b6b8a', grok: '#5a554e', glm: '#2e6fd8' };
+  const SHIRTS = ['#c0674a', '#4f7a5a', '#3f7fd0', '#8a64c0', '#c49a4a', '#3d9a7a', '#b5583a', '#6d87a6'];
+  const HAIR = ['#3b2f26', '#6b4a2f', '#1f1d1a', '#8a6a4a', '#4a453f'];
+  const SCENE_W = 180, SCENE_H = 42;
+  const hashOf = text => { let h = 7; for (const c of String(text)) h = (h * 31 + c.codePointAt(0)) >>> 0; return h; };
+  const rect = (x, y, w, h, fill, op = 1) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${fill}"${op < 1 ? ` opacity="${op}"` : ''}/>`;
+  const deskBlock = (x, y, w) => rect(x, y, w, 3, '#c49a70') + rect(x, y + 3, w, 2, '#8a6a4a') + rect(x + 3, y + 5, 3, 7, '#7d5d40') + rect(x + w - 6, y + 5, 3, 7, '#7d5d40');
+
+  function buildSceneMarkup(template, state, working, hasAlert) {
+    let s = '';
+    const isShell = state === 'shell';
+    if (!isShell) {
+      s += rect(0, 35, SCENE_W, 2, '#d5cab8') + rect(0, 37, SCENE_W, 5, '#c9a77e')
+        + Array.from({ length: 8 }, (_, i) => rect(i * 24 + 4, 37, 1, 5, '#b08a63', 0.45)).join('');
+      s += rect(89, 0, 2, 3, '#6b645b') + rect(84, 3, 12, 2, working || hasAlert ? '#f2c46b' : '#b8afa3');
+      if (working) s += rect(76, 5, 28, 12, '#f2c46b', 0.14);
+    } else {
+      s += rect(0, 36, SCENE_W, 6, '#c8c0b4') + rect(8, 30, SCENE_W - 16, 2, '#a77f5b') + rect(8, 32, SCENE_W - 16, 1, '#7d5d40');
+      for (const sx of [10, 166]) s += rect(sx, 2, 3, 34, '#6b645b');
+      s += rect(10, 14, 24, 2, '#8b8378', 0.7) + rect(SCENE_W - 34, 14, 24, 2, '#8b8378', 0.7);
+      for (let i = 0; i < 6; i++) {
+        s += rect(14 + i * 3, 16 + i * 2, 2, 2, '#7b746b') + rect(30 - i * 3, 16 + i * 2, 2, 2, '#7b746b');
+        s += rect(SCENE_W - 32 + i * 3, 16 + i * 2, 2, 2, '#7b746b') + rect(SCENE_W - 16 - i * 3, 16 + i * 2, 2, 2, '#7b746b');
+      }
+      s += rect(20, 32, 8, 4, '#c0674a') + rect(29, 32, 8, 4, '#b5583a') + rect(24, 28, 8, 4, '#c8775a');
+      s += rect(144, 6, 16, 13, '#3f7fd0') + rect(146, 8, 12, 9, '#dceafb') + rect(148, 10, 8, 1, '#3f7fd0') + rect(148, 12, 6, 1, '#3f7fd0') + rect(148, 14, 9, 1, '#3f7fd0');
+      s += rect(120, 25, 14, 5, '#d99a3a') + rect(125, 24, 4, 2, '#6b645b');
+      return s;
+    }
+
+    if (template === 'survey') {
+      s += rect(8, 5, 36, 32, '#7d5d40') + rect(10, 7, 32, 8, '#4a3d31') + rect(10, 17, 32, 8, '#4a3d31') + rect(10, 27, 32, 8, '#4a3d31');
+      const books = ['#c0674a', '#4f9a62', '#3f7fd0', '#e0b44c', '#f4efe6', '#8a64c0'];
+      [8, 18, 28].forEach((by, row) => {
+        for (let i = 0; i < 6; i++) s += rect(12 + i * 5, by + (i % 2), 4, 7 - (i % 2), books[(i + row) % books.length]);
+      });
+      s += rect(52, 7, 26, 13, '#c9a77e') + rect(54, 9, 8, 5, '#fdfcfa') + rect(64, 10, 10, 6, '#fdfcfa') + rect(57, 9, 2, 2, '#c0674a') + rect(68, 10, 2, 2, '#4f9a62');
+      s += deskBlock(110, 25, 58);
+      s += rect(118, 22, 16, 3, '#fdfcfa') + rect(125, 22, 2, 3, '#cfc5b6') + rect(140, 21, 10, 4, '#f1ebe2') + rect(142, 22, 6, 1, '#6b645b');
+      s += rect(156, 21, 5, 4, '#8ec5eb') + rect(154, 23, 3, 2, '#6b645b');
+    } else if (template === 'research') {
+      s += rect(10, 6, 48, 19, '#4a453f') + rect(12, 8, 44, 15, '#252e38');
+      const trace = working ? '#8ff5cf' : '#6fa3e8';
+      s += rect(15, 19, 5, 2, trace) + rect(22, 17, 5, 4, trace) + rect(29, 15, 5, 6, trace) + rect(36, 12, 5, 9, '#f2c14e') + rect(43, 10, 8, 11, '#8ff5cf');
+      s += rect(14, 9, 3, 2, '#d9604a') + rect(19, 9, 3, 2, '#f2c14e') + rect(24, 9, 3, 2, '#4f9a62');
+      s += deskBlock(102, 25, 68);
+      s += rect(110, 19, 6, 6, '#3f7fd0') + rect(112, 16, 2, 3, '#b8d7f5') + rect(120, 20, 6, 5, '#4f9a62') + rect(122, 17, 2, 3, '#c7ebd2');
+      s += rect(138, 16, 14, 9, '#6b645b') + rect(140, 18, 10, 5, '#a39e95') + rect(142, 25, 6, 2, '#4a453f');
+      s += rect(158, 22, 8, 3, '#fdfcfa') + rect(159, 23, 6, 1, '#c0674a');
+    } else if (template === 'writing') {
+      s += rect(10, 6, 30, 18, '#fdfcfa') + rect(9, 5, 32, 1, '#8a6a4a') + rect(9, 24, 32, 1, '#8a6a4a');
+      s += rect(13, 9, 12, 2, '#c0674a') + rect(13, 13, 22, 1, '#77726a') + rect(13, 16, 18, 1, '#77726a') + rect(13, 19, 20, 1, '#4f7a5a');
+      s += rect(48, 12, 20, 25, '#8a6a4a') + rect(50, 14, 16, 8, '#4a3d31') + rect(50, 24, 16, 8, '#4a3d31')
+        + rect(52, 15, 4, 7, '#c0674a') + rect(57, 16, 4, 6, '#4f9a62') + rect(62, 15, 3, 7, '#e0b44c');
+      s += deskBlock(96, 25, 72);
+      s += rect(104, 19, 3, 6, '#b8913f') + rect(100, 14, 11, 5, '#4f7a5a') + rect(102, 19, 7, 3, '#f2c46b', working ? 0.55 : 0.25);
+      s += rect(120, 22, 18, 3, '#fdfcfa') + rect(122, 23, 10, 1, '#4a453f') + rect(144, 19, 14, 6, '#f4efe6') + rect(144, 21, 14, 1, '#cfc5b6');
+      s += rect(161, 21, 4, 4, '#2b3440');
+    } else if (template === 'ops') {
+      s += rect(12, 7, 16, 16, '#8a6a4a') + rect(14, 9, 12, 12, '#fdfcfa') + rect(19, 11, 2, 5, '#2b2926') + rect(20, 14, 4, 2, '#c0674a');
+      s += rect(36, 7, 38, 16, '#4a453f') + rect(38, 9, 34, 12, '#f9f7f2')
+        + rect(41, 11, 4, 4, '#4f9a62') + rect(48, 12, 20, 2, '#a39e95')
+        + rect(41, 17, 4, 4, working ? '#f2c14e' : '#4f9a62') + rect(48, 18, 18, 2, '#a39e95');
+      s += deskBlock(100, 25, 64);
+      s += rect(114, 15, 22, 10, '#4a453f') + rect(116, 17, 18, 6, '#2b3440') + rect(118, 19, 10, 2, '#8ff5cf');
+      s += rect(146, 20, 7, 5, '#c0674a') + rect(147, 19, 5, 1, '#f4efe6');
+    } else {
+      s += rect(10, 26, 12, 11, '#c8775a') + rect(12, 18, 8, 8, '#4f9a62') + rect(10, 20, 4, 4, '#86c48f') + rect(18, 19, 4, 5, '#86c48f');
+      s += rect(34, 8, 22, 14, '#e6e1d8') + rect(36, 10, 18, 10, '#f4efe6') + rect(38, 12, 10, 2, '#b5583a');
+      s += deskBlock(82, 25, 86);
+      s += rect(92, 12, 26, 12, '#4a453f') + rect(94, 14, 22, 8, '#252f3a')
+        + rect(96, 15, 12, 1, '#8ff5cf') + rect(96, 17, 16, 1, '#6fa3e8') + rect(96, 19, 9, 1, '#8ff5cf') + rect(102, 24, 6, 1, '#6b645b');
+      s += rect(122, 12, 26, 12, '#4a453f') + rect(124, 14, 22, 8, '#252f3a')
+        + rect(126, 15, 14, 1, '#f2c14e') + rect(126, 17, 17, 1, '#8ff5cf') + rect(126, 19, 11, 1, '#8ff5cf') + rect(132, 24, 6, 1, '#6b645b');
+      s += rect(154, 18, 8, 7, '#3a3631') + rect(157, 20, 2, 2, working ? '#8ff5cf' : '#4f9a62');
+      s += rect(84, 21, 5, 4, '#f4efe6') + rect(85, 22, 3, 1, '#6b4a2f');
+    }
+    return s;
+  }
+
+  function makeSceneSvg(template, state, working, hasAlert) {
+    const svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 ' + SCENE_W + ' ' + SCENE_H);
+    svg.setAttribute('preserveAspectRatio', 'none');
+    svg.setAttribute('class', 'fl-scene');
+    svg.setAttribute('shape-rendering', 'crispEdges');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.innerHTML = buildSceneMarkup(template, state, working, hasAlert);
+    return svg;
+  }
+
+  function personMiniSvg(name) {
+    const h = hashOf(name);
+    const shirt = SHIRTS[h % SHIRTS.length], hair = HAIR[(h >>> 4) % HAIR.length];
+    const rows = ['..HHHH..', '.HHHHHH.', '.HSSSSH.', '.SESSES.', '.SSSSSS.', '.CCCCCC.', 'CCCCCCCC', '.CCCCCC.'];
+    const fill = { H: hair, S: '#f1c9a5', E: '#1f1d1a', C: shirt };
+    const paths = {};
+    rows.forEach((row, y) => [...row].forEach((c, x) => { if (fill[c]) (paths[c] = paths[c] || []).push('M' + x + ' ' + y + 'h1v1h-1z'); }));
+    const pic = document.createElementNS(SVG_NS, 'svg');
+    pic.setAttribute('viewBox', '0 0 8 8');
+    pic.setAttribute('class', 'fl-lobby-person');
+    pic.setAttribute('shape-rendering', 'crispEdges');
+    pic.setAttribute('aria-hidden', 'true');
+    pic.innerHTML = Object.entries(paths).map(([c, d]) => '<path fill="' + fill[c] + '" d="' + d.join('') + '"/>').join('');
+    return pic;
+  }
+
+  function roleVerb(template, job, working, need) {
+    if (need) return '等你确认';
+    if (template === 'survey') return /点|查|复/.test(job) ? '复核资料' : '查文献';
+    if (template === 'research') {
+      if (job === '实验') return working ? '跑实验' : '看实验';
+      if (/点|查/.test(job)) return '点评方案';
+      return '定方案';
+    }
+    if (template === 'writing') return /点|查/.test(job) ? '核对文稿' : '写文稿';
+    if (template === 'ops') return '巡检中';
+    return /检|查/.test(job) ? '查代码' : '敲代码';
+  }
+
+  function floorAgents(f, data) {
+    if (f.state === 'shell') {
+      return [{
+        kind: 'worker',
+        key: f.id + ':worker',
+        name: '建筑工',
+        job: '搭架待建',
+        working: true,
+        cap: '施工待建',
+        tip: (f.goal ? '毛坯待建：' + f.goal : '毛坯层 · 脚手架搭好了') + '（点此切换这一层，开工后自动建成正式办公室）',
+      }];
+    }
+    const candidates = [];
+    for (const room of f.rooms || []) {
+      for (const t of room.team || []) {
+        if (!t || !t.provider) continue;
+        const score = (t.working ? 4 : 0) + (room.need ? 2 : 0) + (room.done ? 0 : 1);
+        candidates.push({
+          kind: 'ai',
+          provider: t.provider,
+          job: t.job || '干活',
+          working: Boolean(t.working || room.running),
+          alert: Boolean(room.need),
+          requestId: room.id,
+          requestText: room.text || '',
+          needWords: room.need?.words || '',
+          score,
+        });
+      }
+    }
+    candidates.sort((a, b) => b.score - a.score);
+    const chosen = [], seen = new Set();
+    for (const c of candidates) {
+      if (seen.has(c.provider)) continue;
+      seen.add(c.provider);
+      const ai = AI_NAMES[c.provider] || c.provider;
+      const verb = roleVerb(f.template, c.job, c.working, c.alert);
+      chosen.push({
+        ...c,
+        key: f.id + ':' + c.provider,
+        name: ai,
+        cap: ai + ' · ' + verb,
+        tip: ai + '（' + c.job + '）· ' + (c.needWords ? c.needWords : c.working ? '正在' + verb + (c.requestText ? '：' + c.requestText : '') : verb + (c.requestText ? ' · ' + c.requestText : '')),
+      });
+      if (chosen.length >= 3) break;
+    }
+    if (!chosen.length) {
+      const researchRunning = f.template === 'research' && f.research && Object.values(f.research).some(x => x && x.running);
+      const researchAsk = f.template === 'research' && f.research && Object.values(f.research).find(x => x && x.ask);
+      const opsRunning = f.template === 'ops' && f.routine && (f.routine.status === 'checking' || f.routine.status === 'working');
+      const fallbackProvider = f.gate?.provider || (data.defaultAi && (data.defaultAi[f.template] || data.defaultAi.default)) || 'claude';
+      const ai = AI_NAMES[fallbackProvider] || fallbackProvider;
+      const isWorking = Boolean(researchRunning || opsRunning || (f.state === 'active' && f.requests?.length && (f.rooms || []).some(r => r.running)));
+      const verb = roleVerb(f.template, '', isWorking, Boolean(researchAsk || f.pendingReopen));
+      chosen.push({
+        kind: 'ai',
+        provider: fallbackProvider,
+        job: f.templateName || '负责',
+        working: isWorking,
+        alert: Boolean(researchAsk || f.pendingReopen),
+        requestId: (f.requests && f.requests[0]) || null,
+        key: f.id + ':' + fallbackProvider,
+        name: ai,
+        cap: ai + ' · ' + (f.state === 'done' ? '已完工' : verb),
+        tip: ai + ' · ' + (researchAsk ? researchAsk.ask.words : f.state === 'done' ? '这一层已经做好' : verb),
+      });
+    }
+    return chosen;
+  }
+
+  function mount(host, { onSelect = () => {}, onAgentClick = null, onAdd = async () => {}, onRemove = async () => {},
     onRoutine = async () => {}, onInventory = async () => {}, onTopic = async () => {}, onExperts = () => {}, onOffice = null, onUseRelay = async () => {}, onDismissRelay = async () => {}, onResolveReopen = async () => {} }) {
-    let data = { floors: [], templates: {}, selected: null };
+    let data = { floors: [], templates: {}, selected: null, lobby: [], gate: null, defaultAi: null };
     let adding = false, pick = 'research', error = '';
-    let intake=null;
+    let intake = null;
     let topic = null, loading = false, signature = '';
+    const prevStates = new Map();
+    const constructing = new Map();
     const root = el('section', 'fl');
     root.setAttribute('aria-label', '这栋楼的楼层');
     host.append(root);
@@ -301,6 +495,21 @@
       return form;
     }
 
+    function openTopicFlow() {
+      topic = { goal: '', chapters: '摘要、引言、相关工作、方法、实验、结论', format: 'article' };
+      error = '';
+      render();
+      root.querySelector('input')?.focus({ preventScroll: true });
+    }
+
+    async function openInventoryFlow() {
+      const folder = data.folder;
+      try {
+        const s = await onInventory('preview');
+        if (folder === data.folder) { intake = s; render(); }
+      } catch (e) { error = e.message; render(); }
+    }
+
     function render() {
       const floors = data.floors;
       const building = el('div', 'fl-building');
@@ -312,75 +521,139 @@
       roof.append(up);
       if (floors.length === 1 && floors[0].virtual && !floors[0].requests.length && !topic && !adding) {
         const study = el('button', 'secondary small', '研究课题'); study.type = 'button';
-        study.onclick = () => { topic = { goal: '', chapters: '摘要、引言、相关工作、方法、实验、结论', format: 'article' }; error = ''; render(); root.querySelector('input')?.focus(); }; roof.append(study);
+        study.onclick = openTopicFlow; roof.append(study);
       }
       if (data.inventory) {
-        const open=el('button','secondary small', data.inventory.confirmed?'查看接手进度':'接手已有进度');
-        open.onclick=async()=>{const folder=data.folder;try{const s=await onInventory('preview');if(folder===data.folder){intake=s;render();}}catch(e){error=e.message;render();}};
+        const open = el('button', 'secondary small', data.inventory.confirmed ? '查看接手进度' : '接手已有进度');
+        open.type = 'button';
+        open.onclick = openInventoryFlow;
         roof.append(open);
       }
       building.append(roof);
-      if (intake) building.append(intakeForm(intake,data,onInventory,()=>{intake=null;render();}));
+      if (intake) building.append(intakeForm(intake, data, onInventory, () => { intake = null; render(); }));
       for (const f of [...floors].reverse()) {
-        const row = el('div', 'fl-floor ' + f.state + ' t-' + f.template + (data.selected === f.id ? ' on' : ''));
+        const isConstructing = constructing.has(f.id);
+        const row = el('div', 'fl-floor ' + f.state + ' t-' + f.template + (data.selected === f.id ? ' on' : '') + (isConstructing ? ' is-constructing' : ''));
+        row.dataset.floorId = f.id;
+
+        const head = el('div', 'fl-floor-head');
         const b = el('button', 'fl-floor-main');
         b.type = 'button';
         b.setAttribute('aria-pressed', String(data.selected === f.id));
-        const windows = el('span', 'fl-windows');
-        windows.setAttribute('aria-hidden', 'true');
-        const lit = f.state === 'shell' ? 0 : Math.min(6, Math.max(1, f.requests.length));
-        for (let i = 0; i < 6; i++) windows.append(el('i', i < lit ? 'lit' : ''));
         const text = el('span', 'fl-text');
         const name = el('span', 'fl-name');
         name.append(el('b', '', f.name), el('span', 'fl-chip', f.templateName), el('span', 'fl-state', STATE[f.state] || ''));
         text.append(name, el('span', 'fl-what', floorWords(f)));
-        b.append(el('span', 'fl-level', f.level + 'F'), text, windows);
+        b.append(el('span', 'fl-level', f.level + 'F'), text);
         b.addEventListener('click', () => onSelect(data.selected === f.id ? null : f.id));
-        row.append(b);
-        // the floor's few actions sit quietly inside its row (on hover, focus, or the picked floor), so every floor is as wide
+        head.append(b);
+
         const acts = el('span', 'fl-acts');
-        if (onOffice && data.selected === f.id && f.requests.length) {   // 选中的这一层：进它的办公室看看谁在做什么
+        if (onOffice && f.state !== 'shell' && f.requests.length) {
           const office = el('button', 'link fl-office', '办公室');
           office.type = 'button';
-          office.addEventListener('click', () => onOffice(f.id));
+          office.title = '查看这一层的平面办公室';
+          office.addEventListener('click', e => { e.stopPropagation(); onOffice(f.id); });
           acts.append(office);
         }
         if (f.state === 'shell' && (!f.requests.length || (f.seed && !f.dispatched && f.requests.length === 1)) && !f.virtual) {
           const x = el('button', 'link fl-remove', '拆掉');
           x.type = 'button';
           x.title = '还没开工的毛坯层可以拆掉';
-          x.addEventListener('click', () => onRemove(f.id));
+          x.addEventListener('click', e => { e.stopPropagation(); onRemove(f.id); });
           acts.append(x);
         }
-        if (acts.childElementCount) row.append(acts);
+        if (acts.childElementCount) head.append(acts);
+        row.append(head);
+
+        // Wide cutaway glass facade: look through the panes at the themed room & live pixel agents
+        const agents = floorAgents(f, data);
+        const hasAlert = agents.some(a => a.alert);
+        const working = agents.some(a => a.working);
+        const facade = el('div', 'fl-facade');
+        facade.title = f.level + 'F ' + f.name + ' · 点楼层切换对话，点窗内 AI 查看细节';
+        facade.addEventListener('click', () => onSelect(data.selected === f.id ? null : f.id));
+        facade.append(makeSceneSvg(f.template, f.state, working, hasAlert));
+
+        const agentsLayer = el('div', 'fl-agents');
+        const slots = agents.length === 1 ? [36] : agents.length === 2 ? [27, 68] : [20, 49, 78];
+        agents.forEach((a, idx) => {
+          const btn = el('button', 'fl-win-agent' + (a.kind === 'worker' ? ' is-worker' : '') + (a.working ? ' is-working' : ''));
+          btn.type = 'button';
+          btn.style.left = slots[idx] + '%';
+          btn.title = a.tip;
+          btn.setAttribute('aria-label', a.tip);
+          if (a.provider) btn.style.setProperty('--bird', AI_COLOURS[a.provider] || 'var(--muted)');
+          const bird = el('span', 'bird' + (a.working ? ' active' : ''));
+          const sprite = a.kind === 'worker'
+            ? window.Mascots?.worker?.()
+            : window.Mascots?.picture?.(a.provider, a.working ? 'side' : 'front');
+          if (sprite) bird.append(sprite);
+          btn.append(bird);
+          if (a.alert) btn.append(el('span', 'fl-win-alert', '!'));
+          btn.append(el('span', 'fl-win-cap', a.cap));
+          btn.addEventListener('click', e => {
+            e.stopPropagation();
+            if (a.kind === 'worker') onSelect(data.selected === f.id ? null : f.id);
+            else if (onAgentClick) onAgentClick(f, a);
+            else if (onOffice && f.requests.length) onOffice(f.id);
+            else onSelect(f.id);
+          });
+          agentsLayer.append(btn);
+        });
+        facade.append(agentsLayer, el('div', 'fl-panes'));
+        if (hasAlert) facade.append(el('span', 'fl-win-badge', '等你确认'));
+        if (isConstructing) facade.append(el('div', 'fl-build-fx'));
+        row.append(facade);
+
         building.append(row);
         if (f.routine) {
-          const r=f.routine, box=el('div','fl-banner'), body=el('div','fl-banner-text');
-          const words={scheduled:'已排好时间',skipped:'检查过，没有新变化',checking:'正在查有没有变化',working:'正在整理简报',
-            paused:'已暂停',done:'报告已更新',waiting:'等待重试'};
-          body.append(el('div','',window.RoutineSchedule.words(r.schedule)),el('p','note',
-            (words[r.status] || '')+(r.checked ? ' · '+new Date(r.checked).toLocaleString() : '')+(r.error ? ' · '+r.error : '')));
-          const action=(label,kind)=>{
-            const button=el('button','link',label);button.type='button';
-            button.onclick=async()=>{button.disabled=true;try{await onRoutine(f.id,kind);}catch(e){error=e.message;render();}finally{button.disabled=false;}};
+          const r = f.routine, box = el('div', 'fl-banner'), body = el('div', 'fl-banner-text');
+          const words = { scheduled: '已排好时间', skipped: '检查过，没有新变化', checking: '正在查有没有变化', working: '正在整理简报',
+            paused: '已暂停', done: '报告已更新', waiting: '等待重试' };
+          body.append(el('div', '', window.RoutineSchedule.words(r.schedule)), el('p', 'note',
+            (words[r.status] || '') + (r.checked ? ' · ' + new Date(r.checked).toLocaleString() : '') + (r.error ? ' · ' + r.error : '')));
+          const action = (label, kind) => {
+            const button = el('button', 'link', label); button.type = 'button';
+            button.onclick = async () => { button.disabled = true; try { await onRoutine(f.id, kind); } catch (e) { error = e.message; render(); } finally { button.disabled = false; } };
             return button;
           };
-          if(r.reports?.length){
-            const last=r.reports.at(-1), details=el('details');details.append(el('summary','','查看最近报告'),el('pre','tech-text',last.body+(last.note?'\n\n'+last.note:'')));
-            if(r.vault)details.append(action('存进我的笔记','note'));body.append(details);
+          if (r.reports?.length) {
+            const last = r.reports.at(-1), details = el('details'); details.append(el('summary', '', '查看最近报告'), el('pre', 'tech-text', last.body + (last.note ? '\n\n' + last.note : '')));
+            if (r.vault) details.append(action('存进我的笔记', 'note')); body.append(details);
           }
-          if(r.enabled)body.append(action('现在检查','run'));
-          body.append(action(r.enabled?'暂停':'恢复',r.enabled?'pause':'resume'));box.append(body);building.append(box);
+          if (r.enabled) body.append(action('现在检查', 'run'));
+          body.append(action(r.enabled ? '暂停' : '恢复', r.enabled ? 'pause' : 'resume')); box.append(body); building.append(box);
         }
       }
-      // the lobby (experts and the gatekeeper every floor shares) is one link on the roof line, not a row of its own (2026-11-29)
+
+      // the lobby (experts and gatekeeper) sits in the roof link + shared ground glass strip under 1F
       const experts = el('button', 'link fl-lobby-link', '查看大堂专家'); experts.type = 'button'; experts.onclick = onExperts;
       experts.title = '大堂：请来的专家和门卫，全楼共用';
       roof.prepend(experts);
 
+      const lobbyResidents = [...new Set([...(data.lobby || []), ...floors.flatMap(f => f.experts || [])].filter(Boolean))];
+      const gateProvider = data.gate || floors.find(f => f.gate?.provider)?.gate?.provider || data.defaultAi?.default || 'claude';
+      const lobbyStrip = el('button', 'fl-lobby-strip');
+      lobbyStrip.type = 'button';
+      lobbyStrip.title = '点此进入大堂专家席，查看或调整全楼共用专家';
+      lobbyStrip.addEventListener('click', () => onExperts());
+      const lHead = el('div', 'fl-lobby-head');
+      lHead.append(el('b', '', '1F 大堂 · 项目助手与专家席'), el('span', '', '管理专家 ›'));
+      const lGlass = el('div', 'fl-lobby-glass');
+      const gateBird = el('span', 'bird');
+      gateBird.style.setProperty('--bird', AI_COLOURS[gateProvider] || 'var(--muted)');
+      const gatePic = window.Mascots?.picture?.(gateProvider, 'front');
+      if (gatePic) gateBird.append(gatePic);
+      lGlass.append(gateBird);
+      for (const exp of lobbyResidents.slice(0, 4)) lGlass.append(personMiniSvg(exp));
+      lGlass.append(el('span', 'fl-lobby-count', lobbyResidents.length ? lobbyResidents.length + ' 位专家入席' : '按需从专家公寓入席'));
+      lobbyStrip.append(lHead, lGlass);
+      building.append(lobbyStrip);
+
       const banners = [];
       for (const f of floors) {
-        for (const ticket of [f.pendingReopen,...(f.reopenQueue || [])].filter(Boolean)) {
+        for (const ticket of [f.pendingReopen, ...(f.reopenQueue || [])].filter(Boolean)) {
           const banner = el('div', 'fl-banner'); banner.dataset.ticket = ticket.id;
           const txt = el('div', 'fl-banner-text');
           txt.append(el('b', '', '电梯补单 · ' + f.level + 'F ' + f.name), document.createTextNode(ticket.reason + '（' + ticket.note + '）'));
@@ -416,7 +689,39 @@
     }
 
     render();
-    return { update(next) { const stamp = JSON.stringify(next); if (stamp === signature) return; signature = stamp; if (data.folder !== next.folder) { topic = null; intake=null; adding = false; error = ''; } data = { ...data, ...next }; render(); }, get selected() { return data.selected; } };
+    return {
+      update(next) {
+        const sameFolder = data.folder === next.folder;
+        if (!sameFolder) {
+          for (const t of constructing.values()) clearTimeout(t);
+          constructing.clear();
+          prevStates.clear();
+          topic = null; intake = null; adding = false; error = '';
+        } else {
+          for (const f of next.floors || []) {
+            if (prevStates.get(f.id) === 'shell' && f.state !== 'shell') {
+              clearTimeout(constructing.get(f.id));
+              const id = f.id;
+              constructing.set(id, setTimeout(() => {
+                constructing.delete(id);
+                const elRow = root.querySelector('.fl-floor[data-floor-id="' + CSS.escape(id) + '"]');
+                elRow?.classList.remove('is-constructing');
+              }, 1150));
+            }
+          }
+        }
+        for (const f of next.floors || []) prevStates.set(f.id, f.state);
+        const stamp = JSON.stringify([next.folder, next.inventory, next.floors, next.templates, next.selected, next.lobby, next.gate, next.defaultAi]);
+        if (stamp === signature && !constructing.size) return;
+        signature = stamp;
+        data = { ...data, ...next };
+        render();
+      },
+      openTopic: openTopicFlow,
+      openAdd: () => { adding = true; render(); },
+      openInventory: openInventoryFlow,
+      get selected() { return data.selected; },
+    };
   }
 
   window.FloorsView = { mount, paperOptions };

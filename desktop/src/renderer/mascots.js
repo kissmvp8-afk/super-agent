@@ -12,7 +12,7 @@
   const SVG = 'http://www.w3.org/2000/svg';
   const W = 24, H = 18, LOOP = 12000;
   const CLASS = { B: 'px-b', D: 'px-d', E: 'px-e', K: 'px-k', k: 'px-kl', W: 'px-w', S: 'px-s', Y: 'px-y', G: 'px-g', R: 'px-r', L: 'px-l',
-    w: 'px-white', P: 'px-p', Q: 'px-pd', g: 'px-glow' };
+    w: 'px-white', P: 'px-p', Q: 'px-pd', g: 'px-glow', F: 'px-face', V: 'px-vest', N: 'px-denim' };
   // layers: [x, y, rows]; later layers paint over earlier ones; '.' is empty
   function draw(layers) {
     const cells = new Map();
@@ -451,5 +451,58 @@
     }
     return svg;
   }
-  window.Mascots = Object.freeze({ picture, street });
+  // Construction worker for shell (unbuilt) floors: safety helmet, vest, overalls, hammering / checking blueprint.
+  const builderArt = figureOf(({ eyes = 'open', arm = 'up', prop = 'hammer', dy = 0 }) => {
+    const hat = ['....YYYYYY....', '...YYwYYYYY...', '..YYYYYYYYYY..'];
+    const face = ['....FFFFFF....', '....FFFFFF....', '....FFFFFF....'];
+    const eyePts = eyes === 'shut' ? [[11, 5, ['KK']], [14, 5, ['KK']]] : [[11, 5, ['E']], [14, 5, ['E']]];
+    const torso = ['...VVNNNNVV...', '..VVVNNNNVVV..', '..VVVNNNNVVV..', '...NNNNNNNN...'];
+    const legs = ['...NNN..NNN...', '...NNN..NNN...', '..KKKK..KKKK..'];
+    const tool = prop === 'plan'
+      ? [[16, 8, ['WWWW', 'WLLW', 'WWWW']], [14, 9, ['VV']]]
+      : arm === 'down'
+        ? [[15, 9, ['VV']], [17, 10, ['kkk']], [18, 8, ['R']], [18, 9, ['R']], [18, 10, ['R']], [19, 11, ['Y.Y']]]
+        : [[15, 7, ['VV']], [16, 4, ['kkk']], [17, 5, ['R']], [17, 6, ['R']], [17, 7, ['R']]];
+    return shift([
+      [6, 1, hat], [6, 4, face], ...eyePts.map(([ex, ey, r]) => [ex - 1, ey, r]),
+      [6, 7, torso], [6, 11, legs], ...tool,
+    ], 0, dy + 3);
+  });
+  const builderFig = {
+    idle: builderArt({ arm: 'up', prop: 'hammer' }),
+    frames: {
+      hammerA: builderArt({ arm: 'up', prop: 'hammer' }),
+      hammerB: builderArt({ arm: 'down', prop: 'hammer', dy: 1 }),
+      check: builderArt({ prop: 'plan' }),
+      blink: builderArt({ eyes: 'shut', prop: 'plan' }),
+    },
+    timeline: [
+      ...repeat([['hammerA', 300], ['hammerB', 300]], 10),
+      ['check', 1800], ['blink', 200], ['check', 1000],
+      ...repeat([['hammerA', 300], ['hammerB', 300]], 5),
+    ],
+  };
+  function worker() {
+    const pic = document.createElementNS(SVG, 'svg');
+    pic.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+    pic.setAttribute('class', 'bird-pic mascot pixel mascot-worker');
+    pic.setAttribute('shape-rendering', 'crispEdges');
+    pic.setAttribute('aria-hidden', 'true');
+    const keys = Object.keys(builderFig.frames);
+    pic.innerHTML = '<g class="idle">' + builderFig.idle + '</g><g class="frames">'
+      + keys.map(k => '<g class="frame" data-frame="' + k + '" opacity="0">' + builderFig.frames[k] + '</g>').join('') + '</g>';
+    const groups = [...pic.querySelectorAll('.frame')];
+    if (calm()) {
+      groups.find(g => g.dataset.frame === builderFig.timeline[0][0]).setAttribute('opacity', '1');
+    } else {
+      const now = Date.now() % LOOP;
+      for (const g of groups) {
+        const animation = g.animate(keyframesFor(builderFig.timeline, g.dataset.frame), { duration: LOOP, iterations: Infinity, easing: 'linear' });
+        animation.currentTime = now;
+      }
+    }
+    return pic;
+  }
+
+  window.Mascots = Object.freeze({ picture, street, worker });
 })();
