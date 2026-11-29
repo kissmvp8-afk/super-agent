@@ -74,26 +74,37 @@ class ResearchOffices {
   job(kind, exclude = []) {
     return selectJob(kind, { ...this, cells: this.grades?.(), quotas: this.quotas?.() || {}, exclude });
   }
-  grade(folder, id, kind, job, outcome) {
+  roundJob(author, step) {
+    if (step === 'review' || step === 'critique') {
+      if (!author) throw Error('缺少本轮负责人的记录，无法安排独立复核');
+      const seat = seats({ provider: author }, this);
+      if (seat.selfReview) throw Error('请再连接一家有额度的 AI，才能独立复核这一轮');
+      return { checker: seat.critic, model: modelFor(seat.critic, 'hard'), level: 'hard' };
+    }
+    const job = this.job(step === 'change' ? 'runner' : 'research');
+    return { maker: job.provider, model: job.model, level: job.level, substitution: job.substitution };
+  }
+  grade(folder, id, kind, job, outcome = 'unknown') {
     const cell = this.grades?.();
     if (!cell?.available || !job?.provider) return;
-    const runner = kind === 'execution';
+    const role = kind === 'execution' ? 'do' : kind.endsWith('-review') ? 'review' : 'plan';
+    const { provider, model } = job;
     cell.observe(
       folder,
       id,
       [
         {
-          folder: kind,
+          folder: role === 'review' ? [kind, provider, model || 'default'].join('/') : kind,
           score_kind: kind,
-          difficulty: runner ? 'normal' : 'hard',
+          difficulty: role === 'do' ? 'normal' : 'hard',
           performance: [
             {
-              provider: job.provider,
-              model: job.model || 'default',
-              role: 'write',
+              provider,
+              model,
+              role,
               version: 1,
-              first: runner ? outcome : 'unknown',
-              accepted: runner ? 'unknown' : outcome,
+              first: role === 'do' ? outcome : 'unknown',
+              accepted: role === 'plan' ? outcome : 'unknown',
             },
           ],
         },
@@ -101,16 +112,20 @@ class ResearchOffices {
       () => kind,
     );
   }
-  async call(job, prompt, folder, request, purpose, signal) {
+  async runJob(job, prompt, folder, request, purpose, signal, step = 'plan') {
     const result = await this.runAI(job.provider, prompt, {
       model: job.model,
       mode: 'plan',
       secret: this.secretOf(job.provider),
       signal,
-      activity: { folder, request, step: 'research-planning', name: purpose },
+      activity: { folder, request, step, name: purpose },
       purpose,
     });
-    return typeof result === 'string' ? result : result?.output || result?.tail || '';
+    return { text: typeof result === 'string' ? result : result?.output || result?.tail || '',
+      model: result && Object.hasOwn(result, 'model') ? result.model : job.model };
+  }
+  async call(...args) {
+    return (await this.runJob(...args)).text;
   }
   async withLead(kind, invoke, first = this.job(kind)) {
     try {
@@ -122,8 +137,8 @@ class ResearchOffices {
     }
   }
   async draft(kind, prompt, folder, request, purpose, signal) {
-    const { job, result } = await this.withLead(kind, (j) => this.call(j, prompt, folder, request, purpose, signal));
-    return { job, text: result };
+    const { job, result } = await this.withLead(kind, j => this.runJob(j, prompt, folder, request, purpose, signal));
+    return { job: { ...job, model: result.model }, text: result.text };
   }
   panel(job, folder) {
     const connected = () => this.agents().filter((a) => a.id !== job.substitution?.expected);
@@ -244,13 +259,14 @@ class ResearchOffices {
         proposal: plan,
         context,
         validate: checked,
-        run: (provider, prompt) =>
+        run: (provider, prompt, step) =>
           this.call(
             provider === job.provider ? job : { provider, model: modelFor(provider, 'hard') },
             prompt,
             folder,
             rooms[0],
             '联合方案会审',
+            undefined, step,
           ),
         apply: (current, p) => amendJoint(current, plan, p, rooms),
         projectAlternative: (_, p) => jointPlan(p, rooms),

@@ -21,3 +21,17 @@ test('a room keeps the job its floor gave; a build module still 写代码', () =
     dispatch: { write: { provider: 'claude' }, review: { provider: 'codex' } } }] });
   assert.equal(JSON.stringify(build.modules[0].team.map(t => t.job)), JSON.stringify(['写代码', '检查']));
 });
+
+test('research offices on desktop and phone keep all three jobs, including when the machine alone is running', () => {
+  const Building = load();
+  const team = [{ provider: 'codex', job: '规划' }, { provider: 'deepseek', job: '实验' }, { provider: 'antigravity', job: '点评' }];
+  const room = { id: 'tita', text: '刹车距离', state: 'working', team };
+  const draw = room => Building.model({ modules: [Building.floorModule(room, 0)] });
+  assert.equal(JSON.stringify(draw(room).modules[0].team.map(t => [t.provider, t.kind])),
+    JSON.stringify([['codex', 'plan'], ['deepseek', 'do'], ['antigravity', 'review']]));
+  assert.equal(draw(room).runs.length, 0);
+  team[2].working = true;
+  assert.equal(draw(room).runs.length, 1);
+  assert.equal(draw(room).modules[0].words, '点评');
+  assert.equal(draw({ id: 'old' }).modules[0].team.length, 0);
+});

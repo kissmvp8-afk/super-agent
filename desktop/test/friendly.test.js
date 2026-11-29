@@ -119,6 +119,7 @@ cat > /dev/null; echo "done with the default model"
     const first = await planner.run('codex', 'hi', { env, model: 'astra', onModelFallback: info => told.push(info) });
     assert.match(first.output, /done with the default model/);
     assert.deepEqual(first.modelFallback, { provider: 'codex', from: 'astra' });
+    assert.equal(first.model, null);
     assert.deepEqual(told, [{ provider: 'codex', model: 'astra' }]);
     assert.equal(planner.modelTurnedDown('codex', 'astra'), true);
     assert.ok(JSON.parse(fs.readFileSync(path.join(dir, 'turned-down.json'), 'utf8'))['codex astra'] > 0);

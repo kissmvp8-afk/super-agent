@@ -48,6 +48,14 @@ test('research and algorithm decision makers, independent fallback, and single-p
   };
   assert.equal(selectJob('research', noDefault).provider, 'glm');
 });
+test('an experiment respects the chosen critic, the actual author and the reviewer’s own model', () => {
+  const offices = new ResearchOffices({ ...deps, settings: { ...deps.settings, critics: ['claude'] } });
+  assert.deepEqual(offices.roundJob('codex', 'critique'), { checker: 'claude', model: 'opus', level: 'hard' });
+  assert.equal(offices.roundJob('claude', 'review').checker, 'antigravity');
+  offices.available = id => id === 'claude';
+  assert.throws(() => offices.roundJob('claude', 'review'), /独立复核/);
+});
+
 test('an unavailable astra falls back once and a financial decision cannot be retried under another provider', async () => {
   const calls = [];
   const offices = new ResearchOffices({

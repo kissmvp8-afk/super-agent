@@ -30,10 +30,16 @@ function buildingBrief({ floors, views, goal, research, document, running, offic
   const levels = floors.map(f => {
     lastActivity = Math.max(lastActivity, f.doneAt || f.createdAt || 0);
     let gate = null;
+    const planners = new Map();
+    if (officeExperts && ['survey', 'writing'].includes(f.template)) {
+      for (const order of Object.values(f.orders || {})) {
+        if (order?.by?.provider) planners.set(order.request, order.by.provider);
+      }
+    }
     const raw = [];   // what the floor's step checklist is built from (floor-steps.js)
     const office = (room, view, record) => {
       if (!officeExperts) return [room];
-      const staff = occupants(f.template, view, record);
+      const staff = occupants(f.template, view, record, planners.get(room.id));
       if (staff.gate) gate = staff.gate;
       return [{ ...room, state: roomState(room, view), ...(staff.team.length ? { team: staff.team } : {}) }];
     };

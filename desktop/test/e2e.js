@@ -209,6 +209,10 @@ exit 0
   const history = new Cells(path.join(userData, 'scorecard.json.cells'), () => Date.now() - 14 * 86400000);
   history.observe('上个项目', 'old-request', [{ index: 0, score_kind: 'docs', difficulty: 'hard',
     performance: [{ provider: 'claude', model: 'sonnet', role: 'write', first: 'success', accepted: 'pending', version: 1 }] }]);
+  const offices = new (require('../src/research-offices').ResearchOffices)({ grades: () => history });
+  offices.grade('tita', 'roadmap', 'research', { provider: 'codex', model: 'gpt-6.2-astra' }, 'success');
+  offices.grade('tita', 'round-1', 'execution', { provider: 'deepseek', model: 'default' }, 'success');
+  offices.grade('tita', 'round-1', 'result-review', { provider: 'antigravity', model: 'default' });
   const bytes = Buffer.from(JSON.stringify(PUBLIC_MODULE));
   fs.writeFileSync(path.join(cached, 'modules', PUBLIC_MODULE.id + '.json'), bytes);
   const roleBytes = Buffer.from(library.canonical(PUBLIC_ROLE));
@@ -306,12 +310,12 @@ read answer
     await page.getByText('每条需求先规划：你确认大纲、同意开工后，AI 才会动手；随时可以停下。').waitFor();
     assert.equal(await page.locator('.message .state').first().textContent(), '已记下');
     // The team is one line until it is opened.
-    await page.locator('#team-card.folded .note', { hasText: '用内置的规划、写代码和检查' }).waitFor();
+    await page.locator('#team-card.folded .note', { hasText: '规划 → 执行 → 复核' }).waitFor();
     await shot('2-request.png');
     await page.locator('#team-card').getByRole('button', { name: '看看' }).click();
     // No roles yet: the team card says what happens anyway and offers a few common roles to start from.
     const emptyTeam = page.locator('#team-card');
-    await emptyTeam.getByText('还没有自己的角色：用内置的规划、写代码和检查，规划时 AI 会按需求自己加角色').waitFor();
+    await emptyTeam.getByText('团队会自动分工。你也可以给某个岗位加上自己的要求。').waitFor();
     // The team is a small pixel office: from the start a planning room, a room for writing and one for checking.
     assert.deepEqual(await emptyTeam.locator('.office-room').evaluateAll(rs => rs.map(r => r.dataset.step)), ['plan', 'write', 'review']);
     await emptyTeam.getByRole('button', { name: '挑几个常用的' }).click();
@@ -345,7 +349,11 @@ read answer
     await page.getByText('你有：Claude、ChatGPT（Codex）、Antigravity（Gemini）、DeepSeek').waitFor();   // ① collapses to one line once saved
     await page.locator('#weekly-bill', { hasText: '近 7 天还没有派过活' }).waitFor();
     await page.locator('#dispatch-history summary').click();
-    await page.locator('#dispatch-scores p', { hasText: 'Claude（sonnet） · 写 · 文档 · 较难。证据不足。首稿通过检查 1 次' }).waitFor();
+    await page.locator('#dispatch-scores p', { hasText: 'Claude（sonnet） · 执行 · 文档 · 较难。证据不足。首次执行通过复核 1 次' }).waitFor();
+    for (const text of ['规划 · 实验方案 · 较难。证据不足。用户采纳 1 次', '执行 · 照单执行 · 普通。证据不足。首次执行通过复核 1 次',
+      '复核 · 实验结论 · 较难。参与 1 轮复核。复核质量还没有独立验证']) {
+      await page.locator('#dispatch-scores p', { hasText: text }).waitFor();
+    }
     const dial = page.getByRole('radiogroup', { name: '派活偏好' });
     const balanced = dial.getByRole('radio', { name: '均衡' });
     assert.ok(await balanced.isChecked());
@@ -384,7 +392,7 @@ read answer
     await form.locator('.more input').fill(FRONT.summary);
     await form.getByRole('button', { name: '保存' }).click();
     await station('write').locator('.role-chip[data-role="' + FRONT_ID + '"]').waitFor();
-    assert.equal(await page.locator('.custom-role[data-role="' + FRONT_ID + '"] .pill.role-step').textContent(), '写代码');   // opened
+    assert.equal(await page.locator('.custom-role[data-role="' + FRONT_ID + '"] .pill.role-step').textContent(), '执行');   // opened
     await page.evaluate(role => window.superAgent.saveRole(role, null), ARCHITECT);
     await page.locator('#helpers-close').click();   // reopening the drawer shows the role saved through the call
     await fromSide(page.locator('#helpers-button'));
@@ -485,7 +493,7 @@ read answer
     }
     await room('write').locator('.office-fig', { hasText: '前端设计师' }).click();   // a click says what it is for
     await teamCard.locator('.office-pop', { hasText: '负责：做页面：无障碍、配色统一' }).waitFor();
-    await teamCard.locator('.office-legend', { hasText: '① Claude 写整份大纲（前端、后端都在里面）' }).waitFor();
+    await teamCard.locator('.office-legend', { hasText: 'Claude 拆分模块、定验收标准' }).waitFor();
     await shot('2b-team-card.png');
     await teamCard.getByRole('button', { name: '收拢' }).click();   // folds to one line (remembered)
     await teamCard.getByRole('button', { name: '看看' }).waitFor();

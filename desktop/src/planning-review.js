@@ -79,14 +79,14 @@ async function convene({ planner, critic, standIn = false, selfReview = false, s
     + '\n只输出 <<<PANEL_CRITIC_JSON\n{"items":[{"point":"讨论点","stance":"agree 或 disagree","reason":"理由","topic":"detail"}]}\nPANEL_CRITIC_JSON>>>'
     + '\n材料：' + material.slice(0, 32000) + '\n方案：' + JSON.stringify(proposal);
   let raw;
-  try { raw = await run(critic, instruction); }
+  try { raw = await run(critic, instruction, 'review'); }
   catch (error) {
     if (!replacement || !canSubstitute(error)) throw error;
     const seat=replacement(critic);
     const other=typeof seat==='string'?seat:seat?.critic;
     if(!other || canonical(other)===canonical(critic) || (canonical(other)===canonical(planner) && !seat.selfReview))throw error;
     critic=other;standIn=true;selfReview=seat.selfReview===true;
-    raw=await run(critic,(selfReview?'现在只有一家可用的 AI，请换挑毛病的角度自查。':'')+instruction);
+    raw=await run(critic,(selfReview?'现在只有一家可用的 AI，请换挑毛病的角度自查。':'')+instruction, 'review');
   }
   const feedback = read(raw, 'PANEL_CRITIC_JSON')?.items;
   if (!Array.isArray(feedback) || !feedback.length || feedback.length > 10) throw new Error('点评需要给出一到十条有理由的意见');
@@ -106,7 +106,7 @@ async function convene({ planner, critic, standIn = false, selfReview = false, s
   const answer = read(await run(planner, '对下面的会审意见逐条拍板，只回复一次，按编号回答。采纳会把点评人给的改动应用到方案中。'
     + '\n只输出 <<<PANEL_REPLY_JSON\n{"replies":[{"n":1,"reply":"adopt 或 reject","replyReason":"一句话理由"}]}\nPANEL_REPLY_JSON>>>'
     + '\n方案：' + JSON.stringify(proposal) + '\n材料：' + material.slice(0, 32000)
-    + '\n意见：' + JSON.stringify(items.map((item,i) => ({...item, amendment: feedback[i].amendment})))), 'PANEL_REPLY_JSON')?.replies;
+    + '\n意见：' + JSON.stringify(items.map((item,i) => ({...item, amendment: feedback[i].amendment}))), 'plan'), 'PANEL_REPLY_JSON')?.replies;
   if (!Array.isArray(answer) || answer.length !== items.length) throw new Error('规划还没有逐条回应点评');
   let decided = proposal;
   const alternatives = {}, changes = {};

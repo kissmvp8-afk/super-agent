@@ -967,29 +967,12 @@
 
   // 楼层办公室：一间房是这一层的一条需求，房里坐着在做它的 AI；点房间打开那条需求（它自己的模块办公室在需求页里）
   let floorOfficeDialog = null, floorOfficeView = null, floorOfficeId = null;
-  // Who a floor's room shows before the computer has said (room.team), and what their jobs are called on that floor: only a build
-  // floor writes code; research and survey are led by astra and critiqued by Gemini (floor-actions.js), writing writes the paper.
-  const ROOM_AI = { research: 'codex', survey: 'codex', writing: 'claude', build: 'claude' };
-  const ROOM_CHECK = { research: 'antigravity', survey: 'antigravity', writing: 'codex', build: 'codex' };
-  const ROOM_JOBS = { research: ['实验', '点评'], survey: ['调研', '点评'], writing: ['写论文', '检查'], build: ['写代码', '检查'] };
   function floorOfficeModules(f) {
-    const rooms = Array.isArray(f.rooms) ? f.rooms : null;   // 电脑告诉了每间房谁在做（room.team）就照实画
-    const ids = rooms ? rooms.map(r => r.id) : f.requests;
-    const jobs = ROOM_JOBS[f.template] || ROOM_JOBS.build;
-    return ids.map((id, index) => {
-      const item = requestsById.get(id), room = rooms ? rooms[index] : null;
-      const run = (state.working || []).find(w => String(w.request) === String(id));
-      const team = room && Array.isArray(room.team) ? room.team.filter(t => t && typeof t.provider === 'string') : [];
-      const checks = t => t.job === '检查' || t.job === '点评';
-      const writer = team.find(t => !checks(t)) || (run && (run.steps || []).find(s => s.kind === 'write'));
-      const checker = team.find(checks) || (run && (run.steps || []).find(s => s.kind !== 'write'));
-      const text = String((room && room.text) || (item && item.text) || '一条需求');
-      const w = item && item.work, done = Boolean(room ? room.done : w && (w.applied || w.finished));
-      const working = team.length ? team.some(t => t.working) : Boolean(run);
-      return { index, request: id, name: text.length > 12 ? text.slice(0, 11) + '…' : text,
-        state: (room && room.state) || (done ? 'done' : room && room.need ? 'accepting' : working ? 'working' : 'waiting'), working,
-        dispatch: { write: { provider: (writer && writer.provider) || ROOM_AI[f.template] || 'claude', job: (writer && writer.job) || jobs[0] },
-          review: { provider: (checker && checker.provider) || ROOM_CHECK[f.template] || 'codex', job: (checker && checker.job) || (f.template === 'build' || f.template === 'writing' ? '检查' : '点评') } }, steps: [] };
+    if (Array.isArray(f.rooms)) return f.rooms.map(window.Building.floorModule);
+    return f.requests.map((id, index) => {
+      const item = requestsById.get(id), run = (state.working || []).find(w => String(w.request) === String(id));
+      const team = (run?.steps || []).map(s => ({ provider: s.provider, job: s.kind === 'write' ? '写' : '检查', working: true }));
+      return window.Building.floorModule({ id, text: item?.text, done: item?.work?.applied || item?.work?.finished, running: Boolean(run), team }, index);
     });
   }
   function drawFloorOffice() {
@@ -1882,7 +1865,7 @@
   const DIAL_WORDS = {
     save: '简单的活优先用便宜的模型。容易返工的活，也会考虑换更稳的模型。',
     balanced: '简单的活优先省钱，难活和检查优先选更可靠的模型。',
-    quality: '写和查都优先选更可靠的模型。预计超过月度上限时，会先问你。',
+    quality: '优先保证决策和复核质量，研究执行员仍优先用轻量模型。预计超过月度上限时会先问你。',
   };
   let pendingMode = null;
   ui.dial.addEventListener('change', async ({ target }) => {
@@ -2052,17 +2035,21 @@
 
   function scoreLine(cell) {
     const { first, accepted } = cell;
-    const kind = { ui: '界面', test: '测试', data: '数据', docs: '文档', chore: '杂活', logic: '功能' }[cell.kind] || cell.kind;
+    const kind = { ui: '界面', test: '测试', data: '数据', docs: '文档', chore: '杂活', logic: '功能',
+      research: '实验方案', algorithm: '算法方案', execution: '照单执行', 'config-review': '实验改动', 'result-review': '实验结论' }[cell.kind] || cell.kind;
     const difficulty = { normal: '普通', hard: '较难', unknown: '难度未知' }[cell.difficulty];
+    const role = { plan: '规划', do: '执行', write: '执行', review: '复核' }[cell.role];
     const model = cell.model === 'default' ? '默认模型' : cell.model;
-    const counts = s => s.success + ' 次，退回 ' + s.failure + ' 次，待定 ' + s.pending + ' 次，未知 ' + s.unknown + ' 次。';
-    const interval = first.interval.map(v => Math.round(v * 100) + '%').join('～');
-    const writing = cell.role === 'write';
-    return el('p', '', (nameOf(cell.provider) || cell.provider) + '（' + model + '） · ' +
-      (writing ? '写' : '查') + ' · ' + kind + ' · ' + difficulty + '。' + first.label + '。' +
-      (writing ? '首稿通过检查 ' : '复查通过后获用户认可 ') + counts(first) +
-      (first.success + first.failure ? '已判定样本的 95% 区间 ' + interval + '。' : '') +
-      (writing ? '最终人工接受 ' + counts(accepted) : ''));
+    const heading = (nameOf(cell.provider) || cell.provider) + '（' + model + '） · ' + role + ' · ' + kind + ' · ' + difficulty + '。';
+    if (cell.kind === 'config-review' || cell.kind === 'result-review') {
+      return el('p', '', heading + '参与 ' + first.unknown + ' 轮复核。复核质量还没有独立验证。');
+    }
+    const counts = (s, declined = '退回') => s.success + ' 次，' + declined + ' ' + s.failure + ' 次，待定 ' + s.pending + ' 次，未知 ' + s.unknown + ' 次。';
+    const metric = cell.role === 'plan' ? accepted : first;
+    const label = cell.role === 'plan' ? '用户采纳 ' : cell.role === 'review' ? '复核通过后获用户认可 ' : '首次执行通过复核 ';
+    const interval = metric.success + metric.failure ? '已判定样本的 95% 区间 ' + metric.interval.map(v => Math.round(v * 100) + '%').join('～') + '。' : '';
+    return el('p', '', heading + metric.label + '。' + label + counts(metric, cell.role === 'plan' ? '未采纳' : '退回') + interval
+      + (cell.role === 'write' ? '最终人工接受 ' + counts(accepted) : ''));
   }
 
   function tokenWords(n) {
@@ -2083,9 +2070,9 @@
   // One picture of how a module goes (做规划 → 写代码 → 写完后补充 → 检查代码 → 再查一遍), with the user's roles as chips on the
   // jobs they are for. Without any role the two built-in jobs are still there, with the built-in requirements. One way in (导入角色…),
   // and one way to say where a role goes (the same row of job chips when importing, writing or changing a role).
-  const STEP_NAMES = { plan: '做规划', write: '写代码', review: '检查代码', act: '写完后补充', check: '再查一遍' };
+  const STEP_NAMES = { plan: '规划', write: '执行', review: '复核', act: '做完后补充', check: '再查一遍' };
   const FLOW = ['plan', 'write', 'act', 'review', 'check'];
-  const STEP_HINTS = { act: '写完代码后接手，会改这个模块的文件', check: '和检查一起只读检查，有问题就退回重写' };
+  const STEP_HINTS = { act: '执行后补充，可以改动这个模块的文件', check: '只读检查，有问题时说明需要改哪里' };
   let team = null;      // importing: {text} while writing, {busy}, or {drafts, by} to confirm
   let openRole = null;  // the role whose card is open under the picture
 
@@ -2233,35 +2220,34 @@
 
   // The main conversation: who is on the team and what each one is for, along the way a module goes. Shown once the user has a role.
   let teamCardSig = '';
-  // The folded team in words: who plans, writes and checks (the AIs set for them), and the person's own roles.
-  // A building without a build floor (a research topic) has no one 写代码: the jobs are its floors' (调研、实验、写论文、点评), and with
-  // a floor picked, that floor's two. Who sits there comes from the floor's rooms when the computer said, else the settings.
-  function floorTeamWords() {
-    const floors = floorsData.floors || [], f = pickedFloor();
-    const list = f ? [f] : floors.some(x => x.template === 'build') ? [] : floors;
-    const jobs = new Map();
-    for (const fl of list) {
-      const [doJob, checkJob] = ROOM_JOBS[fl.template] || ROOM_JOBS.build;
-      const team = (fl.rooms || []).flatMap(r => Array.isArray(r.team) ? r.team : []);
-      const checks = t => t && (t.job === '检查' || t.job === '点评');
-      const lead = team.find(t => !checks(t))?.provider || (fl.template === 'research' || fl.template === 'survey'
-        ? (state.research && state.research.provider) || ROOM_AI[fl.template] : setAi(fl.template === 'build' ? 'write' : 'plan') || ROOM_AI[fl.template]);
-      const other = (state.providers || []).find(p => p.chosen && p.ready && p.id !== lead);
-      const critic = team.find(checks)?.provider || (fl.template === 'build' ? setAi('review') : (state.critics || [])[0])
-        || (other && other.id) || ROOM_CHECK[fl.template];
-      if (!jobs.has(doJob)) jobs.set(doJob, lead);
-      if (!jobs.has(checkJob)) jobs.set(checkJob, critic);
-    }
-    return [...jobs].filter(([, ai]) => ai).map(([job, ai]) => job + ' ' + shortAi({ provider: ai }));
+  const FLOOR_DUTIES = {
+    research: ['规划实验', '做实验', '复核结果'],
+    survey: ['确定调研方向', '做调研', '复核出处和结论'],
+    writing: ['确定写作大纲', '写论文', '复核引用和数据'],
+    build: ['规划', '执行', '复核'],
+  };
+  function teamFloors() {
+    const floors = floorsData.floors || [], current = pickedFloor();
+    if (current) return current.template === 'build' ? [] : [current];
+    return floors.some(f => f.template !== 'build') ? floors : [];
+  }
+  function floorTeamWords(f) {
+    const team = (f.rooms || []).flatMap(room => room.team || []);
+    const roles = [['规划'], ['实验', '调研', '写论文', '写'], ['点评', '检查']];
+    return (FLOOR_DUTIES[f.template] || FLOOR_DUTIES.build).map((job, i) => {
+      const people = new Set(team.filter(t => roles[i].includes(t.job)).map(shortAi));
+      return [job, [...people].join('、')].filter(Boolean).join(' ');
+    }).join(' · ');
   }
   function teamLine(roles) {
-    const floorWho = state.project && !atHome ? floorTeamWords() : [];
-    const who = floorWho.length ? floorWho : [['plan', '规划'], ['write', '写代码'], ['review', '检查']].map(([id, words]) => {
+    const floors = state.project && !atHome ? teamFloors() : [];
+    if (floors.length) return floors.length === 1 ? floorTeamWords(floors[0]) : floors.map(f => f.name).join(' → ');
+    const who = [['plan', '规划'], ['write', '执行'], ['review', '复核']].map(([id, words]) => {
       const ai = setAi(id);
       return ai ? words + ' ' + shortAi({ provider: ai }) : null;
     }).filter(Boolean);
     const mine = roles.length ? ['角色 ' + roles.map(r => r.name).slice(0, 3).join('、') + (roles.length > 3 ? ' 等 ' + roles.length + ' 个' : '')] : [];
-    return [...who, ...mine].join(' · ') || '用内置的规划、写代码和检查';
+    return [...who, ...mine].join(' · ') || '规划 → 执行 → 复核';
   }
   function renderTeamCard() {
     const roles = state.customRoles || [];
@@ -2270,7 +2256,7 @@
     if (!state.project) { teamCardSig = ''; return; }
     const sig = JSON.stringify([
       state.project.folder, teamFolded, startersOpen, state.planRole, state.critics, state.rules, state.teamGaps, state.research,
-      selectedFloor, (floorsData.floors || []).map(f => [f.template, (f.rooms || []).map(r => r.team)]),
+      selectedFloor, (floorsData.floors || []).map(f => [f.id, f.name, f.template, (f.rooms || []).map(r => r.team)]),
       state.planningNow, state.critiquingNow, state.working, state.roles,
       (offices.get('chat') || {}).picked || null,
       (state.providers || []).map(p => [p.id, p.chosen, p.ready]),
@@ -2286,29 +2272,32 @@
       ui.teamCard.replaceChildren(head);
       return;
     }
-    if (!roles.length && !rules.length) {   // nobody yet: say what happens anyway, and offer a few common roles to start from
-      ui.teamCard.classList.remove('folded');
-      head.append(el('span', 'team-card-title', '你的团队'),
-        el('span', 'note', '还没有自己的角色：用内置的规划、写代码和检查，规划时 AI 会按需求自己加角色'),
-        link(startersOpen ? '收起' : '挑几个常用的', () => { startersOpen = !startersOpen; renderTeamCard(); }), link('收拢', openFold));
-      const activity = chatActivity();
-      const rooms = officeRooms([], activity);
-      ui.teamCard.replaceChildren(head, ...(startersOpen ? [starterChips()] : []), officeView('chat', rooms, activity.working),
-        criticLine(rooms[0].planner && rooms[0].planner.provider));
-      return;
-    }
-    head.append(el('span', 'team-card-title', '你的团队'), el('span', 'note', '先由一个 AI 写整份大纲，再让每个模块走同一条流水线'),
-      link('收拢', openFold), link('管理', () => openHelpers().then(() => ui.customStep.scrollIntoView({ block: 'start', behavior: 'smooth' }))));
+    const floors = teamFloors(), customized = roles.length || rules.length;
     ui.teamCard.classList.remove('folded');
-    // The office: a room per job; the legend under it says, in two lines, who plans and how a module goes through the rooms.
-    const activity = chatActivity();
-    const rooms = officeRooms(roles, activity);
-    const parts = [head, officeView('chat', rooms, activity.working)];
-    const planner = rooms[0].planner;
-    parts.push(el('div', 'office-legend', '① ' + (planner ? planner.name : '做规划的 AI') + ' 写整份大纲（前端、后端都在里面），'
-      + (rooms[0].figures.length ? '会议桌旁的专家给它提要求；' : '') + '项目大时你同意后各部分再细化设计。'
-      + '② 大纲确认后，每个模块依次经过后面的房间；房间里的角色由规划 AI 按模块挑着用。点小人看它负责什么。'));
-    parts.push(criticLine(planner && planner.provider));
+    head.append(el('span', 'team-card-title', '你的团队'));
+    if (!floors.length) head.append(el('span', 'note', customized ? '规划定下目标，执行按大纲做，复核逐项检查'
+      : '团队会自动分工。你也可以给某个岗位加上自己的要求。'));
+    if (customized) head.append(link('管理', () => openHelpers().then(() => ui.customStep.scrollIntoView({ block: 'start', behavior: 'smooth' }))));
+    else head.append(link(startersOpen ? '收起' : '挑几个常用的', () => { startersOpen = !startersOpen; renderTeamCard(); }));
+    head.append(link('收拢', openFold));
+    const parts = [head];
+    if (!customized && startersOpen) parts.push(starterChips());
+    if (floors.length) {
+      for (const f of floors) {
+        const line = el('div', 'team-rule-line');
+        line.append(link(f.name, () => openFloorOffice(f.id)), el('span', 'note', floorTeamWords(f)));
+        parts.push(line);
+      }
+      const floor = pickedFloor() || floors.find(f => f.template === 'research') || floors[0];
+      const planner = floor.gate || (['research', 'survey'].includes(floor.template) ? state.research?.provider : setAi('plan'));
+      parts.push(criticLine(planner));
+    } else {
+      const activity = chatActivity(), rooms = officeRooms(roles, activity), planner = rooms[0].planner;
+      parts.push(officeView('chat', rooms, activity.working));
+      if (customized) parts.push(el('div', 'office-legend', (planner?.name || '规划 AI') + ' 拆分模块、定验收标准。'
+        + '大纲确认后，各模块按分工执行和复核。点小人可以看它负责什么。'));
+      parts.push(criticLine(planner?.provider));
+    }
     for (const g of state.teamGaps || []) parts.push(el('div', 'team-gap', g.text));
     if (rules.length) {
       const list = el('div', 'team-rule-line');
@@ -2338,7 +2327,7 @@
     const others = state.providers.filter(p => p.chosen && p.ready && p.id !== planner);
     line.append(el('span', 'map-step', '规划室点评席'));
     if (!others.length) {
-      line.append(el('span', 'note', '只连了一家 AI：连上第二家后，可以请它在每版大纲写完后点评'));
+      line.append(el('span', 'note', '连接第二家 AI 后，就能安排独立点评。'));
       return line;
     }
     const seated = new Set(autoCritics(planner));
@@ -2355,7 +2344,7 @@
       });
       line.append(chip);
     }
-    line.append(el('span', 'note', seated.size ? '每版大纲写完，它们马上挑毛病' : '点一家，请它在每版大纲写完后挑毛病'));
+    line.append(el('span', 'note', seated.size ? '优先请选中的 AI 点评。' : '自动安排点评，也可以点选你信任的 AI。'));
     return line;
   }
 

@@ -30,6 +30,35 @@
 
   // ---- the model -------------------------------------------------------------------------------------------------------------
   const STATE = m => m.done || m.state === 'done' ? 'done' : m.state === 'accepting' ? 'ask' : m.state === 'failed' ? 'failed' : m.working ? 'working' : 'todo';
+  function floorModule(room, index) {
+    const team = (room.team || []).filter(t => t?.provider && t.job).map(t => ({
+      provider: t.provider, job: t.job, working: Boolean(t.working),
+      kind: t.job === '规划' ? 'plan' : ['检查', '点评'].includes(t.job) ? 'review' : 'do',
+    }));
+    const working = Boolean(room.running) || room.state === 'working' || team.some(t => t.working);
+    const text = String(room.text || '一条需求');
+    return { index, request: room.id, name: text.length > 12 ? text.slice(0, 11) + '…' : text, team, working,
+      state: room.state || (room.done ? 'done' : room.need ? 'accepting' : working ? 'working' : 'waiting') };
+  }
+
+  function moduleTeam(m, mine) {
+    const writer = m.rescuer || (m.dispatch && m.dispatch.write) || (m.who && m.who.write) || null;
+    const checker = m.rescue_reviewer || (m.dispatch && m.dispatch.review) || (m.who && m.who.review) || null;
+    const roles = m.roles || {};
+    const team = [];
+    if (writer && writer.provider) team.push({ provider: writer.provider, job: writer.job || '写代码', kind: 'write', role: roles.write || null });
+    for (const x of (m.extras || []).filter(x => x.kind === 'act')) team.push({ provider: x.provider, job: '补充', kind: 'write', role: x.name, extra: true });
+    if (checker && checker.provider) team.push({ provider: checker.provider, job: checker.job || '检查', kind: 'review', role: roles.review || null });
+    for (const x of (m.extras || []).filter(x => x.kind === 'check')) team.push({ provider: x.provider, job: '复查', kind: 'review', role: x.name, extra: true });
+    for (const t of team) {
+      // who works now: a run of this kind by this AI (an extra job runs as its own AI); with no run known, the writer while working
+      const run = mine.find(r => (r.kind === 'write') === (t.kind === 'write') && r.provider === t.provider)
+        || (!t.extra && mine.find(r => (r.kind === 'write') === (t.kind === 'write') && !team.some(o => o.extra && o.kind === t.kind && o.provider === r.provider)));
+      t.working = Boolean(run) || (!mine.length && m.working && t.kind === 'write' && !t.extra && team.indexOf(t) === 0);
+    }
+    return team;
+  }
+
   function model(work, { assistant = null, experts = [], planning = null, selected = null } = {}) {
     const modules = (work && work.modules) || [];
     const runs = (work && (work.runs || (work.running ? [work.running] : []))) || [];
@@ -43,19 +72,8 @@
       const st = STATE(m);
       const mine = runs.filter(r => r.module === m.index);
       const steps = m.steps || [];
-      const writer = m.rescuer || (m.dispatch && m.dispatch.write) || (m.who && m.who.write) || null;
-      const checker = m.rescue_reviewer || (m.dispatch && m.dispatch.review) || (m.who && m.who.review) || null;
-      const roles = m.roles || {};
-      const team = [];
-      if (writer && writer.provider) team.push({ provider: writer.provider, job: writer.job || '写代码', kind: 'write', role: roles.write || null });
-      for (const x of (m.extras || []).filter(x => x.kind === 'act')) team.push({ provider: x.provider, job: '补充', kind: 'write', role: x.name, extra: true });
-      if (checker && checker.provider) team.push({ provider: checker.provider, job: checker.job || '检查', kind: 'review', role: roles.review || null });
-      for (const x of (m.extras || []).filter(x => x.kind === 'check')) team.push({ provider: x.provider, job: '复查', kind: 'review', role: x.name, extra: true });
+      const team = m.team || moduleTeam(m, mine);
       for (const t of team) {
-        // who works now: a run of this kind by this AI (an extra job runs as its own AI); with no run known, the writer while working
-        const run = mine.find(r => (r.kind === 'write') === (t.kind === 'write') && r.provider === t.provider)
-          || (!t.extra && mine.find(r => (r.kind === 'write') === (t.kind === 'write') && !team.some(o => o.extra && o.kind === t.kind && o.provider === r.provider)));
-        t.working = Boolean(run) || (!mine.length && m.working && t.kind === 'write' && !t.extra && team.indexOf(t) === 0);
         t.key = m.index + ':' + t.kind + ':' + t.provider + ':' + (t.role || '');
         if (t.working) out.runs.push(t.key);
         useRole(t.role, m.index);
@@ -65,7 +83,7 @@
       const progress = st === 'done' ? 100 : st === 'ask' ? 90 : checking ? 72 : wrote ? 55 : st === 'working' ? 25 : st === 'failed' ? 40 : 0;
       const waits = (m.waiting_for || []).filter(n => byName.has(n));
       const words = st === 'done' ? '做完了' : st === 'ask' ? '等你验收' : st === 'failed' ? '要你看一下'
-        : st === 'working' ? (checking ? '在检查' : '在写') : waits.length ? '等「' + waits[0] + '」' : '还没开始';
+        : st === 'working' ? (m.team ? (team.find(t => t.working)?.job || '进行中') : checking ? '在检查' : '在写') : waits.length ? '等「' + waits[0] + '」' : '还没开始';
       out.modules.push({ index: m.index, name: String(m.name || ''), state: st, progress, words, team,
         after: (m.after || []).map(n => byName.get(n)).filter(i => i !== undefined) });
     }
@@ -599,5 +617,5 @@
     return view;
   }
 
-  window.Building = Object.freeze({ model, mount, layout });
+  window.Building = Object.freeze({ model, mount, layout, floorModule });
 })();

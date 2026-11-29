@@ -361,7 +361,7 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
             broken ? { broken: true } : {}, modelUnavailable ? { modelUnavailable: true } : {}));
           return;
         }
-        resolvePromise({ output, tail: output.slice(-SEND_TAIL), tokens, promptChars: finalPrompt.length });
+        resolvePromise({ output, tail: output.slice(-SEND_TAIL), model: model ?? null, tokens, promptChars: finalPrompt.length });
       });
       if (spec.input === 'stdin') child.stdin.end(finalPrompt);
       else child.stdin.end();

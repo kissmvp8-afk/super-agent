@@ -178,6 +178,7 @@ async function perform({
       folder,
       t.source,
       '整理开放文献',
+      undefined, 'draft',
     );
     const v = JSON.parse(raw.trim());
     if (!['method', 'data', 'result', 'relevance', 'trust'].every((k) => words(v[k]))) throw Error('文献摘录不完整');
