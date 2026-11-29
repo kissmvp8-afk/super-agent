@@ -34,6 +34,14 @@ const RESEARCHY = /训练|实验|调参|超参|奖励函数|奖励曲线|reward|
 const looksLikeResearch = text => RESEARCHY.test(String(text || ''));
 const SURVEYISH = /调研|文献|综述|相关工作|查资料|找资料|方案对比|对比.{0,6}方案|选型|\bsurvey\b|literature/i;
 const WRITINGISH = /写论文|论文写作|撰写|写作|章节|摘要|投稿|润色/;
+// Light work hands over cheapest-fast first (tier, then price); hard work keeps the quality order it was given.
+function relayOrder(ids, level) {
+  if (level !== 'light') return ids;
+  const { modelFor } = require('./providers'), { tierOf, rateOf } = require('./costs');
+  const at = id => ({ id, tier: tierOf(id, modelFor(id, 'light')), rate: rateOf(id, modelFor(id, 'light')) });
+  return ids.map(at).sort((a, b) => a.tier - b.tier || a.rate - b.rate).map(x => x.id);
+}
+
 // The building's own floor for words said in the building (not inside a floor), or null for the build floor / the usual placing.
 function floorForWords(all, text) {
   const real = all.filter(f => f.state !== 'done');
@@ -416,9 +424,17 @@ function register({ handle, dataDir, grades, credentials, pickFolder, openBrowse
     if (floors.floorOf(folder,origin.request)?.template === 'research' && research.get(origin.request)?.folder === folder)
       research.cancelTransfer(origin.request, origin.id);
   }
-  const relay = ({ exclude = [] } = {}) => ({
+  // Who takes over when an AI cannot go on, at the same level of work (2026-11-29): light work (执行员) goes to another fast, cheap
+  // model first (Gemini Hydrogen, Claude Haiku, DeepSeek/GLM Flash), and only when none can, a stronger one; hard work keeps a strong
+  // model. The one taking over runs on its own model for that level, not on its program's default.
+  const relay = ({ exclude = [], level = 'hard' } = {}) => ({
     // agents() lists AIs as { id, name, ... }: the relay works with their ids
-    candidates: (agents() || []).map(a => (a && typeof a === 'object' ? a.id : a)).filter(pid => typeof pid === 'string' && !exclude.includes(pid)),
+    candidates: relayOrder((agents() || []).map(a => (a && typeof a === 'object' ? a.id : a)).filter(pid => typeof pid === 'string' && !exclude.includes(pid)), level),
+    modelFor: pid => require('./providers').modelFor(pid, level === 'light' ? 'light' : 'hard'),
+    note: level !== 'light' ? null : (from, to) => {
+      const { modelFor } = require('./providers'), { tierOf } = require('./costs');
+      return tierOf(to, modelFor(to, 'light')) > tierOf(from, modelFor(from, 'light')) ? '同样又快又便宜的都用不了，这次换了档次高一些的模型' : '';
+    },
     allow: pid => {
       if (!reviewAvailable(pid)) return false;
       if (costs.billingOf(pid) === 'metered' && budget) {
@@ -455,7 +471,7 @@ function register({ handle, dataDir, grades, credentials, pickFolder, openBrowse
     who: (author,step) => {
       if(!step || author) {const w=who();return {...w,checker:author?researchCritic(author):w.checker};}
       const job=offices.job(step==='change'?'runner':'research');
-      return {maker:job.provider,model:job.model,checker:researchCritic(job.provider),substitution:job.substitution};
+      return {maker:job.provider,model:job.model,level:job.level,checker:researchCritic(job.provider),substitution:job.substitution};
     },
     workspaceFor: request => Workspace.for(workRoot, request),
     discard: dir => Workspace.discard(dir),
@@ -1112,4 +1128,4 @@ function register({ handle, dataDir, grades, credentials, pickFolder, openBrowse
   return { machineViews,maintain,recurring,actions,platform,models, tickets,enrich,takeover, offices, floors, research, documents, machines, manager, experts, topics, reopen, researchPivot, pivotReviewChoice, confirmPaperEvidence, decideExpertDraft, stopResearch, checkFloor, placed, buildApplied, checkExpertUpdates: office.updates, busy: () => research.running() || documents.running(), looksLikeResearch };
 }
 
-module.exports = { register, looksLikeResearch, floorForWords };
+module.exports = { register, looksLikeResearch, floorForWords, relayOrder };

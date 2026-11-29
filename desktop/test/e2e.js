@@ -1347,7 +1347,9 @@ print(json.dumps(d.execute("SELECT state,count(*) FROM command_intents GROUP BY 
   assert.deepEqual([...new Set(runs.map(r => r.provider + ':' + r.mode))].sort(),
     ['claude:plan', 'claude:write', 'codex:plan', 'codex:review', 'codex:text', 'codex:write'], 'every AI run is counted, including short text judgments');
   for (const run of runs) {
-    assert.deepEqual(Object.keys(run).sort(), ['at', 'kind', 'mode', 'model', 'ms', 'ok', 'promptChars', 'provider']);
+    // a failed run also keeps what the program itself said (planner.rawDetail)
+    assert.deepEqual(Object.keys(run).filter(k => !(k === 'detail' && run.ok === false && typeof run.detail === 'string')).sort(),
+      ['at', 'kind', 'mode', 'model', 'ms', 'ok', 'promptChars', 'provider']);
     assert.ok(Number.isSafeInteger(run.promptChars) && run.promptChars >= 0);
     assert.ok(typeof run.kind === 'string' && run.kind.length > 0 && run.kind.length <= 40);
   }

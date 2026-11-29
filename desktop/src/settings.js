@@ -23,6 +23,11 @@ class Settings {
   constructor(file) {
     this.file = file;
     this.value = load(file);
+    // A model id fixed when the file was read (a bare "astra" becomes gpt-6.2-astra) is written back, so the file says what is used.
+    try {
+      const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (['research', 'runner'].some(k => raw?.roles?.[k]?.model && this.value.roles[k] && raw.roles[k].model !== this.value.roles[k].model)) this._save();
+    } catch { /* no file yet */ }
   }
 
   get districtName() { return this.value.districtName || '我的小区'; }

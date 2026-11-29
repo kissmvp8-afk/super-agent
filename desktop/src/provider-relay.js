@@ -31,7 +31,8 @@ function pickRelayProvider({ failed, exclude = [], candidates = [], allow = () =
   return null;
 }
 
-async function runWithRelay({ provider, exclude = [], candidates = [], allow = () => true, run, onRelay = () => {}, signal = null }) {
+// note(from, to): an extra word on the hand-over (light work moved up to a stronger model because no fast one could take it).
+async function runWithRelay({ provider, exclude = [], candidates = [], allow = () => true, run, onRelay = () => {}, signal = null, note = null }) {
   const tried = new Set();
   let current = provider;
   let relayedFrom = null;
@@ -55,7 +56,9 @@ async function runWithRelay({ provider, exclude = [], candidates = [], allow = (
       });
       if (!next) throw error;
       if (!relayedFrom) relayedFrom = current;
-      onRelay({ from: current, to: next, reason: String(error.message || error).slice(0, 160) });
+      const extra = typeof note === 'function' ? note(current, next) : '';
+      onRelay({ from: current, to: next, reason: (String(error.message || error).slice(0, 120) + (extra ? '；' + extra : '')).slice(0, 160),
+        ...(typeof error.detail === 'string' && error.detail ? { detail: error.detail.slice(0, 400) } : {}) });
       current = next;
     }
   }

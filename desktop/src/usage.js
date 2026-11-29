@@ -20,13 +20,15 @@ class Usage {
     this.runs = load(file);
   }
 
-  record(provider, model, mode, ms, ok, budgetId = null, { tokens = null, promptChars = null, kind = null } = {}) {
+  record(provider, model, mode, ms, ok, budgetId = null, { tokens = null, promptChars = null, kind = null, detail = null } = {}) {
     if (typeof provider !== 'string' || !MODES.has(mode)) return;
     const used = tokenCount(tokens);
     this.runs.push({ at: this.now(), provider, model: typeof model === 'string' ? model : null, mode,
       ms: Math.max(0, Math.round(Number(ms) || 0)), ok: ok === true, ...(budgetId ? { budgetId } : {}),
       ...(used ? { tokens: used } : {}), ...(Number.isFinite(promptChars) && promptChars >= 0 ? { promptChars: Math.round(promptChars) } : {}),
-      ...(typeof kind === 'string' && kind ? { kind: kind.slice(0, 40) } : {}) });
+      ...(typeof kind === 'string' && kind ? { kind: kind.slice(0, 40) } : {}),
+      // what the program itself said when it failed (planner.rawDetail: last lines, keys blanked)
+      ...(!ok && typeof detail === 'string' && detail ? { detail: detail.slice(0, 400) } : {}) });
     const oldest = this.now() - KEEP_DAYS * DAY;
     this.runs = this.runs.filter(r => r.at >= oldest);
     try {

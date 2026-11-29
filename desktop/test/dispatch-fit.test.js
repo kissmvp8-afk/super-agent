@@ -30,3 +30,67 @@ test('research and survey are critiqued by Gemini when it is there, otherwise by
   assert.equal(selectCritic('codex', { available: ['claude', 'codex'], fallback: () => 'claude' }).critic, 'claude');
   assert.equal(selectCritic('codex', { available: ['codex'], fallback: () => 'codex' }), null);
 });
+
+test('a failed run keeps what the program itself said, keys blanked, and the hand-over note carries it', async () => {
+  const { rawDetail } = require('../src/planner');
+  const said = '\x1b[31mError\x1b[0m: loading config\nProviderInitError: deepseek: invalid api key sk-abcdefghijklmnopqrstuvwx1234\n    at /Users/someone/.opencode/bin/run.js:1';
+  const detail = rawDetail(said);
+  assert.match(detail, /ProviderInitError: deepseek/);
+  assert.doesNotMatch(detail, /sk-abcdefghijklmnop/);
+  assert.doesNotMatch(detail, /someone|\x1b/);
+  const { runWithRelay } = require('../src/provider-relay');
+  const notes = [];
+  const out = await runWithRelay({ provider: 'deepseek', candidates: ['deepseek', 'glm'], onRelay: n => notes.push(n),
+    run: async pid => { if (pid === 'deepseek') throw Object.assign(new Error('DeepSeek 的额度用完了'), { detail }); return 'ok'; } });
+  assert.equal(out.provider, 'glm');
+  assert.equal(notes[0].detail, detail);
+});
+
+test('the research and survey critic is called 点评 in the office; writing keeps 检查', () => {
+  const { occupants } = require('../src/floor-office');
+  const survey = occupants('survey', {}, { author: 'codex', reviewer: 'antigravity' });
+  assert.deepEqual(survey.team.map(t => [t.provider, t.job]), [['codex', '调研'], ['antigravity', '点评']]);
+  const writing = occupants('writing', {}, { author: 'claude', reviewer: 'codex' });
+  assert.deepEqual(writing.team.map(t => t.job), ['写论文', '检查']);
+});
+
+test('a saved bare "astra" is written back to the settings file as the real model id', (t) => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-settings-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'settings.json');
+  fs.writeFileSync(file, JSON.stringify({ roles: { research: { provider: 'codex', model: 'astra' } } }));
+  const { Settings } = require('../src/settings');
+  const s = new Settings(file);
+  assert.match(s.value.roles.research.model, /^gpt-[0-9.]+-astra$/);
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).roles.research.model, s.value.roles.research.model);
+});
+
+test('light work goes to fast cheap models and hands over within that level first', () => {
+  const { selectJob } = require('../src/research-roles');
+  const { relayOrder } = require('../src/floor-actions');
+  const { modelFor } = require('../src/providers');
+  const deps = ids => ({ settings: { roles: { plan: 'claude' } }, agents: () => ids.map(id => ({ id })) });
+  // 执行员 with Claude and Gemini only: a light model (Hydrogen or Haiku), never Opus or Neon
+  const job = selectJob('runner', deps(['claude', 'antigravity']));
+  assert.equal(job.level, 'light');
+  assert.ok(['gemini-4-hydrogen-low', 'haiku'].includes(job.model), job.model);
+  // routine briefs are light work too, not the planner's hard model
+  assert.equal(selectJob('execution', deps(['claude', 'deepseek'])).level, 'light');
+  assert.equal(modelFor('claude', 'light'), 'haiku');
+  assert.equal(modelFor('kimi', 'light'), null);
+  // hand-over order for light work: cheapest fast first, Codex (no light model) last; hard work keeps its order
+  const order = relayOrder(['claude', 'codex', 'antigravity', 'deepseek'], 'light');
+  assert.equal(order.at(-1), 'codex');
+  assert.ok(order.indexOf('antigravity') < order.indexOf('claude') || order.indexOf('deepseek') < order.indexOf('claude'));
+  assert.deepEqual(relayOrder(['claude', 'codex'], 'hard'), ['claude', 'codex']);
+});
+
+test('a hand-over of light work to a stronger model says why', async () => {
+  const { runWithRelay } = require('../src/provider-relay');
+  const notes = [];
+  await runWithRelay({ provider: 'deepseek', candidates: ['codex'], onRelay: n => notes.push(n),
+    note: (from, to) => (to === 'codex' ? '同样又快又便宜的都用不了，这次换了档次高一些的模型' : ''),
+    run: async pid => { if (pid === 'deepseek') throw new Error('DeepSeek 的额度用完了'); return 'ok'; } });
+  assert.match(notes[0].reason, /额度用完了；同样又快又便宜的都用不了/);
+});

@@ -883,7 +883,10 @@
   }
 
   let floorMode = false, floorBuilding = null;
-  const ROOM_AI = { research: 'antigravity', survey: 'antigravity', writing: 'claude', build: 'claude' };
+  // the same defaults and job names as the computer's floor office (renderer/app.js): only a build floor 写代码
+  const ROOM_AI = { research: 'codex', survey: 'codex', writing: 'claude', build: 'claude' };
+  const ROOM_CHECK = { research: 'antigravity', survey: 'antigravity', writing: 'codex', build: 'codex' };
+  const ROOM_JOBS = { research: ['实验', '点评'], survey: ['调研', '点评'], writing: ['写论文', '检查'], build: ['写代码', '检查'] };
   function openFloorOffice() {
     if (!floorOffice || !window.Building) return;
     floorMode = true;
@@ -902,11 +905,14 @@
     const ai = ROOM_AI[f.template] || 'claude';
     const modules = rooms.map((r, index) => {
       const team = Array.isArray(r.team) ? r.team.filter(t => t && typeof t.provider === 'string') : [];
-      const writer = team.find(t => t.job !== '检查'), checker = team.find(t => t.job === '检查');
+      const checks = t => t.job === '检查' || t.job === '点评';
+      const writer = team.find(t => !checks(t)), checker = team.find(checks);
+      const jobs = ROOM_JOBS[f.template] || ROOM_JOBS.build;
       const working = team.length ? team.some(t => t.working) : Boolean(r.running && !r.need);
       return { index, name: r.text.length > 12 ? r.text.slice(0, 11) + '…' : r.text,
         state: r.state || (r.done ? 'done' : r.need ? 'accepting' : working ? 'working' : 'waiting'),
-        dispatch: { write: { provider: writer ? writer.provider : ai }, review: { provider: checker ? checker.provider : f.template === 'build' ? 'codex' : 'claude' } },
+        dispatch: { write: { provider: writer ? writer.provider : ai, job: (writer && writer.job) || jobs[0] },
+          review: { provider: checker ? checker.provider : ROOM_CHECK[f.template] || 'codex', job: (checker && checker.job) || jobs[1] } },
         working, steps: [] };
     });
     if (!floorBuilding) floorBuilding = window.Building.mount(box, { zoomable: true, onRoom: index => rooms[index] && openRequest(rooms[index].id) });

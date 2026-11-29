@@ -647,7 +647,7 @@ class Research extends FloorRuns {
     const s = templates.step(this.template, stepId);
     const round=state.rounds.at(-1);
     const author=stepId==='review' ? round?.change?.by : stepId==='critique' ? round?.conclusion?.by : null;
-    let { maker, checker, model,substitution } = job?{maker:job.provider,model:job.model}:this.who(author,stepId);
+    let { maker, checker, model,substitution,level } = job?{maker:job.provider,model:job.model,level:job.level}:this.who(author,stepId);
     let provider = s.who === 'checker' ? checker : maker;
     if (s.who==='checker' && author && provider===author) throw new ResearchError('需要连接另一家 AI 独立复核本轮结果');
     if (!provider) throw new ResearchError('还没有连上能用的 AI，请先在「AI 助手」里连接');
@@ -664,13 +664,13 @@ class Research extends FloorRuns {
       if (stepId === 'review') prompt += '\n' + (await this.manager.contract(state, 'instructions')).review;
     }
     const exclude = s.who === 'checker' && author ? [author] : [];
-    const relayCfg = this.relay ? this.relay({ exclude }) : { candidates: [], allow: () => false };
+    const relayCfg = this.relay ? this.relay({ exclude, level: s.who === 'checker' ? 'hard' : level }) : { candidates: [], allow: () => false };
     const run=async()=>{
-      const out=await runWithRelay({provider,exclude,candidates:relayCfg.candidates||[],allow:relayCfg.allow||(()=>true),signal,
+      const out=await runWithRelay({provider,exclude,candidates:relayCfg.candidates||[],allow:relayCfg.allow||(()=>true),note:relayCfg.note,signal,
         run:pid=>this.runAI(pid,prompt,{activity:{folder:state.folder,request:state.request,step:s.id,name:s.name},
-          purpose:path.basename(state.folder)+' · '+state.goal.slice(0,32)+' · '+s.name,mode,cwd,signal,model:pid===provider?model:undefined}),
-        onRelay:info=>{this._log(state,{who:info.to,step:stepId,text:info.from+' 这次用不了（'+String(info.reason||'').slice(0,60)+'），已自动交由 '+info.to+' 接着做（'+s.name+'）'});this.save(state);}});
-      if(out.provider!==provider){provider=out.provider;model=undefined;}
+          purpose:path.basename(state.folder)+' · '+state.goal.slice(0,32)+' · '+s.name,mode,cwd,signal,model:pid===provider?model:relayCfg.modelFor?.(pid)}),
+        onRelay:info=>{this._log(state,{who:info.to,step:stepId,text:info.from+' 这次用不了（'+String(info.reason||'').slice(0,60)+'），已自动交由 '+info.to+' 接着做（'+s.name+'）'+(info.detail?'。它自己报的错：'+info.detail.slice(0,200):'')});this.save(state);}});
+      if(out.provider!==provider){provider=out.provider;model=relayCfg.modelFor?.(provider);}
       return out.result;};
     let output;try{output=await run();}catch(e){
       if(!this.manager?.fallbackResearch || !['roadmap','analyze'].includes(stepId) || !require('./planning-review').canSubstitute(e))throw e;
