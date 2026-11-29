@@ -5,7 +5,7 @@ const path = require('node:path');
 const { createHash } = require('node:crypto');
 
 const DAYS = 90 * 86400000;
-const modelId = (m) => (!m || /^(?:auto|default|latest|opus|sonnet|haiku)$/i.test(m) ? 'default' : m);
+const modelId = (m) => (!m || /^(?:auto|default|latest)$/i.test(m) ? 'default' : m);
 const keyOf = ({ provider, model, role, kind, difficulty }) =>
   JSON.stringify([provider, modelId(model), role, kind, difficulty]);
 const identifier = (s) => typeof s === 'string' && /^[a-zA-Z0-9._:/-]{1,96}$/.test(s) && !/^(?:sk-|gh[pousr]_)/i.test(s);

@@ -26,6 +26,7 @@ const floorMail = require('./floor-mail');
 const { topicPlan, topicManager } = require('./research-topic');
 const paper = require('./paper');
 const costs = require('./costs');
+const providers = require('./providers');
 const { writeProgressBrief } = require('./progress-brief');
 const { Experts } = require('./experts');
 const { expertActions } = require('./expert-actions');
@@ -51,14 +52,14 @@ function plain(error) {
   return error;
 }
 
-function register({ handle, dataDir, grades, credentials, pickFolder, openBrowser, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, backend, settings, runAI, quickAnswer = null, secretOf, agents, critic, reviewAvailable = () => true, send, notify, budget, planRequest = () => {}, briefFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {} }) {
+function register({ handle, dataDir, grades, quotas = () => ({}), credentials, pickFolder, openBrowser, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, backend, settings, runAI, quickAnswer = null, secretOf, agents, critic, reviewAvailable = () => true, send, notify, budget, planRequest = () => {}, briefFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {} }) {
   const floors = new FloorStore(path.join(dataDir, 'floors.json'));
   const takeover=new (require('./takeover').Takeover)(path.join(dataDir,'takeovers'),{github:inventoryGithub,assets:inventoryAssets,tests:require('./inventory-tests').inspect});
   const machineStore = new MachineStore(path.join(dataDir, 'machines.json'));
   machineStore.savedToken=id=>credentials?.has('autodl-'+id)===true;
   const machines = new Machines({store:machineStore});
   const rooms = require('./research-rooms');
-  const offices = new (require('./research-offices').ResearchOffices)({floors,settings,agents,available:reviewAvailable,grades,critic,runAI,secretOf,
+  const offices = new (require('./research-offices').ResearchOffices)({floors,settings,agents,available:reviewAvailable,grades,quotas,critic,runAI,secretOf,
     research:()=>research, changed:(folder,f)=>{send('floors:changed',{folder}); scheduleOfficeNote(folder,f);},
     single:folder=>{if(settings.noteSingleAI?.()) notify(folder,'研究会审','现在只连了一家 AI，没有别家帮着挑毛病，建议再连一家。');}});
   const routines = require('./routines');
@@ -416,17 +417,26 @@ function register({ handle, dataDir, grades, credentials, pickFolder, openBrowse
     if (floors.floorOf(folder,origin.request)?.template === 'research' && research.get(origin.request)?.folder === folder)
       research.cancelTransfer(origin.request, origin.id);
   }
-  const relay = ({ exclude = [] } = {}) => ({
-    // agents() lists AIs as { id, name, ... }: the relay works with their ids
-    candidates: (agents() || []).map(a => (a && typeof a === 'object' ? a.id : a)).filter(pid => typeof pid === 'string' && !exclude.includes(pid)),
-    allow: pid => {
-      if (!reviewAvailable(pid)) return false;
-      if (costs.billingOf(pid) === 'metered' && budget) {
-        if (budget.error || budget.terms(0).exceeds) return false;
-      }
-      return true;
-    },
-  });
+  const relay = ({ exclude = [] } = {}) => {
+    // agents() lists AIs as { id, name, ... }: order relay candidates by cost, quality, and live quota
+    const raw = (agents() || [])
+      .map(a => (a && typeof a === 'object' ? a.id : a))
+      .filter(pid => typeof pid === 'string' && !exclude.includes(pid));
+    const candidates = costs.orderHelpers(
+      raw.map(provider => ({ provider, model: providers.modelFor(provider, 'hard') })),
+      { mode: settings.dispatchMode, ranking: providers.RANKING.write, quotas: quotas() },
+    ).map(h => h.provider);
+    return {
+      candidates,
+      allow: pid => {
+        if (!reviewAvailable(pid)) return false;
+        if (costs.billingOf(pid) === 'metered' && budget) {
+          if (budget.error || budget.terms(0).exceeds) return false;
+        }
+        return true;
+      },
+    };
+  };
   const documents = new Documents({
     dir: path.join(dataDir, 'documents'), manager, paperRoot, relay,
     paperDrafts:folder=>{const s=takeover.get(folder);return s?.layers.includes('writing')?s.info.writing.chapters:[];},
@@ -438,8 +448,17 @@ function register({ handle, dataDir, grades, credentials, pickFolder, openBrowse
       return evidence;
     },
     who: (author,template,step) => {
-      if(template==='survey' && step==='draft') {const job=offices.job('research');return {maker:job.provider,model:job.model,checker:researchCritic(job.provider)};}
-      const w=who();return {...w,checker:author?(template==='survey'?researchCritic(author):critic(author)):w.checker};
+      const levels = costs.fastLevels(settings.dispatchMode);
+      if(template==='survey' && step==='draft') {
+        const job=offices.job('research');
+        const checker=researchCritic(job.provider);
+        return {maker:job.provider,model:job.model,checker,checkerModel:checker?providers.modelFor(checker,levels.review):null};
+      }
+      const w=who();
+      const checker=author?(template==='survey'?researchCritic(author):critic(author)):w.checker;
+      const model=w.maker?providers.modelFor(w.maker,levels.write):null;
+      const checkerModel=checker?providers.modelFor(checker,levels.review):null;
+      return {...w,model,checker,checkerModel};
     },
     runAI: (id, prompt, options) => runAI(id, prompt, { ...options, secret: secretOf(id) }),
     context: (folder, id) => (floors.stairs(folder, floors.floorOf(folder, id)?.id)||'')+takeover.context(folder,floors.floorOf(folder,id)?.template),

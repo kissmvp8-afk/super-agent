@@ -49,7 +49,15 @@ class Settings {
   setAvailable(ids) {
     if (!Array.isArray(ids) || ids.some(id => !PROVIDER_IDS.has(id))) throw new Error('unknown provider');
     this.value.available = [...PROVIDER_IDS].filter(id => ids.includes(id));
-    for (const r of ROLE_IDS) if (this.value.roles[r] && !this.value.available.includes(this.value.roles[r])) this.value.roles[r] = null;
+    const pins = new Set(this.value.pinnedRoles || []);
+    for (const r of ROLE_IDS) {
+      if (this.value.roles[r] && !this.value.available.includes(this.value.roles[r])) {
+        this.value.roles[r] = null;
+        pins.delete(r);
+      }
+    }
+    if (pins.size) this.value.pinnedRoles = [...pins];
+    else delete this.value.pinnedRoles;
     this._save();
   }
 
@@ -62,6 +70,14 @@ class Settings {
   }
 
   get roles() { return { ...this.value.roles }; }
+
+  // Roles explicitly chosen by the user (via role:set); auto-filled defaults from providers:choose are not pinned,
+  // so data-driven cost/quality recommendations (costs.recommend) remain active until the user locks a role.
+  get pinnedRoles() {
+    const out = {};
+    for (const r of this.value.pinnedRoles || []) if (this.value.roles[r]) out[r] = true;
+    return out;
+  }
 
   setDriveClient(id){this.value.driveClientId=id;this._save();}
   setDriveBinding(binding){this.value.driveBinding=binding;this._save();}
@@ -76,7 +92,7 @@ class Settings {
     if (this.value.singleAISeen) return false;
     this.value.singleAISeen = true; this._save(); return true;
   }
-  setRole(roleId, providerId) {
+  setRole(roleId, providerId, { pinned = true } = {}) {
     if (['research','runner'].includes(roleId)) {
       if (providerId == null && roleId === 'runner') delete this.value.roles.runner;
       else {
@@ -89,6 +105,11 @@ class Settings {
     if (!ROLE_IDS.includes(roleId)) throw new Error('unknown role');
     if (providerId !== null && !this.value.available.includes(providerId)) throw new Error('unknown provider');
     this.value.roles[roleId] = providerId;
+    const pins = new Set(this.value.pinnedRoles || []);
+    if (pinned && providerId !== null) pins.add(roleId);
+    else pins.delete(roleId);
+    if (pins.size) this.value.pinnedRoles = [...pins];
+    else delete this.value.pinnedRoles;
     this._save();
   }
 
@@ -200,6 +221,9 @@ function load(file) {
     const chosen = renamed(raw.roles && raw.roles[r]);
     roles[r] = typeof chosen === 'string' && available.includes(chosen) ? chosen : null;
   }
+  const pinnedRoles = Array.isArray(raw.pinnedRoles)
+    ? [...new Set(raw.pinnedRoles)].filter(r => ROLE_IDS.includes(r) && roles[r])
+    : [];
   roles.research = {...require('./research-roles').DEFAULT_RESEARCH};
   for (const key of ['research','runner']) {
     const job = raw.roles?.[key];
@@ -221,7 +245,7 @@ function load(file) {
   }
   return { ...(typeof raw.driveClientId==='string' && /^[\w-]{6,180}\.apps\.googleusercontent\.com$/.test(raw.driveClientId)?{driveClientId:raw.driveClientId}:{}), modelFolderAsked:raw.modelFolderAsked===true, mirrorNoted:raw.mirrorNoted===true, ...(typeof raw.driveBinding?.account==='string' && raw.driveBinding.folder===raw.modelStore?.folder?{driveBinding:raw.driveBinding}:{}), singleAISeen: raw.singleAISeen === true,
     ...(typeof raw.modelStore?.folder === 'string' && path.isAbsolute(raw.modelStore.folder) ? {modelStore:{folder:raw.modelStore.folder, detected:raw.modelStore.detected===true,...(['stream','mirror'].includes(raw.modelStore.mode)?{mode:raw.modelStore.mode}:{})}} : {}),
-    districtName: typeof raw.districtName === 'string' ? cleanDistrictName(raw.districtName) : '', project, available, connected, roles, planRole, critics, projects, phonePort, remote: raw.remote === true, handsOff, notesVaults,
+    districtName: typeof raw.districtName === 'string' ? cleanDistrictName(raw.districtName) : '', project, available, connected, roles, ...(pinnedRoles.length ? { pinnedRoles } : {}), planRole, critics, projects, phonePort, remote: raw.remote === true, handsOff, notesVaults,
     ...(CLEANING_FREQUENCIES.includes(raw.cleaningFrequency) ? {cleaningFrequency:raw.cleaningFrequency} : {}),
     ...(typeof raw.githubRepo === 'boolean' ? { githubRepo: raw.githubRepo } : {}),
     ...(DISPATCH_MODES.includes(raw.dispatchMode) ? { dispatchMode: raw.dispatchMode } : {}) };

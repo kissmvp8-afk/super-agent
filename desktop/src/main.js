@@ -185,14 +185,16 @@ function rescueHelpers() {
 
 // What the planning AI reads about an AI besides its strengths: how it is paid for, what is left, how it did here.
 function costWords(id) {
-  return costs.costNote(id, liveQuota.forRouting(quota.LIVE)[id] || null);
+  return costs.costNote(id, liveQuota.forRouting(quota.LIVE)[id] || null) + (scorecard ? scorecard.line(id) : '');
 }
 
 // The rules for handing out modules by cost, for the planning AI (the dial, try-outs of kinds of work with too few records).
 function dispatchPolicy() {
   const ids = agents().map(a => a.id);
   return costs.policy(settings.dispatchMode, {
-    metered: ids.some(id => costs.billingOf(id) === 'metered') });
+    untried: scorecard ? scorecard.untried(ids) : [],
+    metered: ids.some(id => costs.billingOf(id) === 'metered'),
+  });
 }
 
 // 每周账单: what the last 7 days cost (about), what that saved, who did best.
@@ -658,12 +660,17 @@ async function runAI(id, prompt, options = {}) {
 function lightMode(id) {
   return planner.MODES.text[providers.canonical(id)] ? 'text' : 'plan';
 }
-// Who answers such a short judgment: a connected program with a text mode, on its quota-saving model; else the usual one.
+// Who answers such a short judgment: obeys the dispatch dial, live quotas, and budget feasibility.
 function quickJob(fallback = null) {
-  const held = throttledProviders();
-  const light = ['claude', 'codex', 'kimi'].map(id => agents().find(a => a.id === id && !held.includes(id))).find(Boolean);
-  if (light) return { provider: light.id, model: providers.modelFor(light.id, 'normal') };
-  return fallback;
+  const held = new Set(throttledProviders());
+  const availableIds = agents().map(a => a.id).filter(id => !held.has(id));
+  return costs.pickQuickJob(availableIds, {
+    mode: settings ? settings.dispatchMode : costs.DEFAULT_MODE,
+    quotas: liveQuota.forRouting(quota.LIVE),
+    modelFor: providers.modelFor,
+    feasible: job => feasibleJob(job, lightMode(job.provider)),
+    fallback,
+  });
 }
 async function quickAnswer(prompt, { folder = null, purpose, timeout = 30000, fallback = null } = {}) {
   const job = quickJob(fallback);
@@ -727,7 +734,7 @@ function registerActions() {
   // research and survey offices skip an AI with nothing left, and one nearly out while two others can do the work (agents() above)
   const reviewAvailable = id => (liveQuota.low(id)?.left ?? 100) > 0 && (!nearlyOut(id) || agents().filter(a => !nearlyOut(a.id)).length < 2);
   building = floorActions.register({
-    reviewAvailable, grades:()=>scorecard?.cells,credentials:secrets,openBrowser:url=>shell.openExternal(url),
+    reviewAvailable, grades:()=>scorecard?.cells, quotas:()=>liveQuota.forRouting(quota.LIVE), credentials:secrets,openBrowser:url=>shell.openExternal(url),
     pickFolder:async()=>{const pick=await dialog.showOpenDialog(window,{title:'选择 Google Drive 同步文件夹',properties:['openDirectory']});return pick.canceled?null:pick.filePaths[0];},
     officesFor: (folder, items) => projectBrief(folder, items.map(item => ({ ...item, pr: prState(item.id) })), false, true).floors,
     inventoryAssets: folder=>github?.link(folder)?.assets || [],
@@ -857,7 +864,9 @@ function registerActions() {
     settings.setAvailable(ids);
     const recommended = providers.recommend(settings.available);   // a job with nobody yet gets the recommendation; a choice stays
     for (const r of providers.ROLES) {
-      if (!settings.roles[r.id] && recommended[r.id] && recommended[r.id].provider) settings.setRole(r.id, recommended[r.id].provider);
+      if (!settings.roles[r.id] && recommended[r.id] && recommended[r.id].provider) {
+        settings.setRole(r.id, recommended[r.id].provider, { pinned: false });
+      }
     }
     return appState();
   });
@@ -1334,8 +1343,9 @@ function registerActions() {
           });
           const choices = lists.agents.flatMap(a => a.models.map(m => ({provider:a.id, model:m.model}))).filter(job=>feasibleJob(job));
           const specified = kind === 'revise' || namedEmployee(item.text,lists.agents);
+          const quotas = liveQuota.forRouting(quota.LIVE);
           lists.scores = modules.map(m => costs.recommend(m, choices, scorecard?.cells, settings.dispatchMode,
-            specified ? {write:true,review:true} : settings.roles));
+            specified ? {write:true,review:true} : settings.pinnedRoles, { quotas }));
         } catch { delete lists.scores; /* the planning ledger still validates the original output */ }
       };
       const storeOutline = async output => {
@@ -1391,10 +1401,11 @@ function registerActions() {
     const fast={name:'快速改动',what:item.text,difficulty:'normal',dispatch:{write:writeJob,review:reviewJob}};
     const choices=level=>list.map(a=>({provider:a.id,model:providers.modelFor(a.id,level)})).filter(job=>feasibleJob(job));
     const explicit=namedEmployee(item.text,list);
-    const pin=explicit?{write:true,review:true}:settings.roles;
-    const write=costs.recommend(fast,choices(levels.write),scorecard?.cells,settings.dispatchMode,{...pin,review:true}).write || writeJob;
+    const pin=explicit?{write:true,review:true}:settings.pinnedRoles;
+    const quotas = liveQuota.forRouting(quota.LIVE);
+    const write=costs.recommend(fast,choices(levels.write),scorecard?.cells,settings.dispatchMode,{...pin,review:true},{ quotas }).write || writeJob;
     fast.dispatch.write=write;
-    const review=costs.recommend(fast,choices(levels.review),scorecard?.cells,settings.dispatchMode,{...pin,write:true}).review || reviewJob;
+    const review=costs.recommend(fast,choices(levels.review),scorecard?.cells,settings.dispatchMode,{...pin,write:true},{ quotas }).review || reviewJob;
     await backendCall('outline.fast', { request, agents:list, write, review, score_kind:costs.classify(fast.name,fast.what), rules:teamRules() });
     return approveWith(request, async ({ folder, message, detail, covering }) => {
       if (covering) return covering;
@@ -3747,7 +3758,13 @@ app.whenReady().then(async () => {
     },
     run: runAI, floorManager: () => building?.manager, workRoot: path.join(app.getPath('userData'), 'work'), secretOf, reuse: reusePackages,
     held: throttledProviders,
-    helpers: rescueHelpers, helperOrders: list=>costs.helperOrders(list,scorecard?.cells,settings.dispatchMode),
+    helpers: rescueHelpers,
+    helperOrders: list => costs.helperOrders(list, scorecard?.cells, settings.dispatchMode, { quotas: liveQuota.forRouting(quota.LIVE) }),
+    escalateModel: step => costs.escalateWriteModel(step, {
+      modelFor: providers.modelFor,
+      feasible: job => feasibleJob(job, 'write'),
+      mode: settings.dispatchMode,
+    }),
     preflight: ({ request, module, cwd, files, commit, folder, trials }) => preflight.run({
       cwd, files, python, gatesFrom: folder, trials,
       webCheck: (folder, touched) => artifacts.capture(request, module, folder, touched, { commit, trials }),

@@ -32,7 +32,7 @@ const BILLING = Object.freeze({
 // tier: 1 cheap, 2 middle, 3 strong. rate: about how many yuan one minute of an agent run would cost at API prices.
 const PRICES = Object.freeze({
   claude: { sonnet: { tier: 2, rate: 1.0 }, opus: { tier: 3, rate: 2.5 }, null: { tier: 2, rate: 1.0 } },
-  codex: { null: { tier: 3, rate: 1.5 } },
+  codex: { 'gpt-6.2-astra': { tier: 3, rate: 1.8 }, null: { tier: 3, rate: 1.5 } },
   antigravity: { 'gemini-4-neon-high': { tier: 2, rate: 0.8 }, 'gemini-4-neon-xhigh': { tier: 3, rate: 1.6 }, null: { tier: 2, rate: 0.8 } },
   kimi: { null: { tier: 2, rate: 0.3 } },
   grok: { null: { tier: 2, rate: 0.8 } },
@@ -50,6 +50,20 @@ function priceOf(provider, model) {
 const tierOf = (provider, model) => priceOf(provider, model).tier;
 const rateOf = (provider, model) => priceOf(provider, model).rate;
 const billingOf = provider => BILLING[provider] || 'subscription';
+
+// Effective marginal cost per minute for routing decisions:
+//   - metered APIs cost real out-of-pocket cash at their API rate;
+//   - an already-paid subscription with >=50% quota resetting within 24h has near-zero marginal cost (use it or lose it);
+//   - a subscription running low is penalized to conserve scarce quota for high-judgment tasks.
+function effectiveRate(provider, model, quota = null) {
+  const rate = rateOf(provider, model);
+  if (billingOf(provider) === 'metered') return rate;
+  const urgency = quotaUrgency(quota);
+  if (urgency > 0) return 0.01;
+  if (urgency === -2) return rate * 1.2;
+  if (urgency === -1) return rate * 0.6;
+  return rate * 0.3;
+}
 
 // ---- kinds of work ---------------------------------------------------------------------------------------------------------------
 // What a module is, from its name and what it does, by plain keywords (the outline is written in Chinese, sometimes with English).
@@ -193,33 +207,37 @@ function quality(provider, model, { ranking = [], scorecard = null, kind = null 
 
 // 出错先自救, cheap first then up: the AIs that may take a module over, in the order to try them. Every one is offered with its strong
 // model, so taking over is always a step up. 质量优先 and 均衡 try the best first (均衡 prefers a subscription that resets soon among
-// near equals); 省钱 the cheapest of them first.
+// near equals); 省钱 prefers expiring-soon subscriptions (zero marginal cash) and cheap metered models first.
 function orderHelpers(helpers, { mode = DEFAULT_MODE, ranking = [], scorecard = null, quotas = {} } = {}) {
   const scored = helpers.map((h, i) => {
     const q = quality(h.provider, h.model, { ranking, scorecard });
     const urgency = quotaUrgency(quotas[h.provider]);
-    const rate = billingOf(h.provider) === 'metered' ? rateOf(h.provider, h.model) : rateOf(h.provider, h.model) * 0.3 + urgency * -0.2;
+    const rate = effectiveRate(h.provider, h.model, quotas[h.provider] || null);
     return { h, i, q, urgency, rate };
   });
   const key = mode === 'save' ? s => s.rate - s.q * 0.5 : mode === 'quality' ? s => -s.q : s => -(s.q + 0.08 * s.urgency);
   return scored.sort((a, b) => key(a) - key(b) || a.i - b.i).map(s => s.h);
 }
 
-// 小改动快车道: which preset level writes and which checks, by the dial. Cheap ones do, expensive ones check.
-function expectedCost(job, cell, cells, mode) {
+// Expected total cost of running a job on a task cell, accounting for:
+//   - quota-aware marginal rate (expiring subscriptions cost near-zero out of pocket);
+//   - expected rework cost when the first pass fails;
+//   - downstream independent review cost triggered by every failed write round.
+function expectedCost(job, cell, cells, mode, { quotas = {}, reviewRate = 0 } = {}) {
   const stat = estimate(cells.counts({ ...cell, ...job }), false);
   if (stat.success + stat.failure < MIN_SAMPLES || stat.unknown > stat.success + stat.failure) return Infinity;
-  const base = rateOf(job.provider, job.model) * (billingOf(job.provider) === 'metered' ? 1 : 0.3);
+  const base = effectiveRate(job.provider, job.model, quotas[job.provider] || null);
   const rework = TOP_RATE * ({ save: 1, balanced: 3, quality: 8 }[mode] || 3);
-  return base + (1 - stat.mean) * rework;
+  const reviewPenalty = cell.role === 'write' && reviewRate > 0 ? reviewRate * 0.4 : 0;
+  return base + (1 - stat.mean) * (rework + reviewPenalty);
 }
-function helperOrders(helpers, cells, mode) {
+function helperOrders(helpers, cells, mode, { quotas = {} } = {}) {
   const orders = {};
   if (!cells?.available || helpers.length < 2 || !cells.rows.size) return orders;
   for (const { id: kind } of KINDS)
     for (const difficulty of ['normal', 'hard', 'unknown'])
       for (const role of ['write', 'review']) {
-        const costs = helpers.map((h) => expectedCost(h, { kind, difficulty, role }, cells, mode));
+        const costs = helpers.map((h) => expectedCost(h, { kind, difficulty, role }, cells, mode, { quotas }));
         // Preserve unsupported candidates' original positions (no exploration or forced cold starts).
         const supported = helpers
           .map((h, i) => ({ h, i }))
@@ -233,7 +251,7 @@ function helperOrders(helpers, cells, mode) {
       }
   return orders;
 }
-function recommend(module, candidates, cells, mode, pinned = {}) {
+function recommend(module, candidates, cells, mode, pinned = {}, { quotas = {} } = {}) {
   const task = { kind: module.score_kind || classify(module.name, module.what), difficulty: module.difficulty || 'unknown' };
   const jobs = { ...module.dispatch };
   if (!jobs.write || !jobs.review || !cells?.available) return task;
@@ -244,10 +262,32 @@ function recommend(module, candidates, cells, mode, pinned = {}) {
     if (!eligible.length) continue;
     if (!eligible.some((j) => j.provider === jobs[role].provider && j.model === jobs[role].model)) jobs[role] = eligible[0];
     const chosen = jobs[role];
-    // Compare only supported alternatives against a supported incumbent.
-    const score = (job) => expectedCost(job, { ...task, role }, cells, mode);
+    const reviewRate = role === 'write'
+      ? effectiveRate(jobs.review.provider, jobs.review.model, quotas[jobs.review.provider] || null)
+      : 0;
+    const score = (job) => expectedCost(job, { ...task, role }, cells, mode, { quotas, reviewRate });
     let best = score(chosen);
-    if (!Number.isFinite(best)) continue;
+    if (!Number.isFinite(best)) {
+      // Incumbent has too few local samples: in save/balanced modes, safely adopt a strictly cheaper
+      // writer that already has proven high first-pass reliability on this exact cell.
+      if (role !== 'write' || mode === 'quality') continue;
+      const incumbentRate = effectiveRate(chosen.provider, chosen.model, quotas[chosen.provider] || null);
+      const minMean = mode === 'save' ? 0.8 : 0.85;
+      let provenBest = Infinity;
+      let provenJob = null;
+      for (const job of eligible) {
+        if (effectiveRate(job.provider, job.model, quotas[job.provider] || null) >= incumbentRate) continue;
+        const stat = estimate(cells.counts({ ...task, role, ...job }), false);
+        if (stat.success + stat.failure < MIN_SAMPLES || stat.unknown > stat.success + stat.failure || stat.mean < minMean) continue;
+        const cost = score(job);
+        if (cost < provenBest) {
+          provenBest = cost;
+          provenJob = job;
+        }
+      }
+      if (provenJob) jobs[role] = provenJob;
+      continue;
+    }
     for (const job of eligible) {
       const cost = score(job);
       if (cost < best) {
@@ -258,6 +298,56 @@ function recommend(module, candidates, cells, mode, pinned = {}) {
   }
   return { ...task, write: jobs.write, review: jobs.review };
 }
+// Short single-judgment helper (one word, phrase, or small JSON): obeys the dispatch dial and live subscription quotas.
+const TEXT_PROVIDERS = Object.freeze(['claude', 'codex', 'kimi']);
+const LIGHT_METERED = Object.freeze(['glm', 'deepseek']);
+const OTHER_SUBS = Object.freeze(['antigravity', 'grok']);
+function pickQuickJob(availableIds, { mode = DEFAULT_MODE, quotas = {}, modelFor = () => null, feasible = () => true, fallback = null } = {}) {
+  const usable = new Set(availableIds || []);
+  const jobOf = id => {
+    if (!usable.has(id)) return null;
+    const job = { provider: id, model: modelFor(id, 'normal') };
+    return feasible(job) ? job : null;
+  };
+  if (mode === 'save') {
+    const expiringText = TEXT_PROVIDERS.filter(id => quotaUrgency(quotas[id]) > 0).map(jobOf).find(Boolean);
+    if (expiringText) return expiringText;
+    const cheapMetered = LIGHT_METERED.map(jobOf).find(Boolean);
+    if (cheapMetered) return cheapMetered;
+    const restText = [...TEXT_PROVIDERS]
+      .sort((a, b) => effectiveRate(a, modelFor(a, 'normal'), quotas[a] || null) - effectiveRate(b, modelFor(b, 'normal'), quotas[b] || null))
+      .map(jobOf).find(Boolean);
+    if (restText) return restText;
+    const other = [...OTHER_SUBS]
+      .sort((a, b) => effectiveRate(a, modelFor(a, 'normal'), quotas[a] || null) - effectiveRate(b, modelFor(b, 'normal'), quotas[b] || null))
+      .map(jobOf).find(Boolean);
+    return other || fallback;
+  }
+  const byUrgency = list => [...list]
+    .map((id, i) => ({ id, i, u: quotaUrgency(quotas[id]) }))
+    .sort((a, b) => b.u - a.u || a.i - b.i)
+    .map(x => x.id);
+  for (const group of [byUrgency(TEXT_PROVIDERS), byUrgency(OTHER_SUBS), LIGHT_METERED]) {
+    const picked = group.map(jobOf).find(Boolean);
+    if (picked) return picked;
+  }
+  return fallback;
+}
+// Same-provider tier escalation before burning all retries into an expensive cross-AI rescue.
+const STAGNANT_RE = /注意：上一轮排查后依然出现相同问题|相同体检报错已连续出现/;
+function escalateWriteModel({ provider, model, round = 1, prompt = '' } = {}, { modelFor, feasible = () => true, mode = DEFAULT_MODE } = {}) {
+  if (!provider || typeof modelFor !== 'function') return model;
+  const normal = modelFor(provider, 'normal');
+  const hard = modelFor(provider, 'hard');
+  if (!hard || hard === normal || model !== normal) return model;
+  const stagnant = STAGNANT_RE.test(String(prompt || ''));
+  const threshold = mode === 'save' ? 3 : 2;
+  if (round >= 3 || (stagnant && round >= threshold)) {
+    if (feasible({ provider, model: hard })) return hard;
+  }
+  return model;
+}
+// 小改动快车道: which preset level writes and which checks, by the dial. Cheap ones do, expensive ones check.
 function fastLevels(mode = DEFAULT_MODE) {
   if (mode === 'save') return { write: 'normal', review: 'normal' };
   if (mode === 'quality') return { write: 'hard', review: 'hard' };
@@ -336,5 +426,5 @@ function weeklyBill(runs, scorecard, { now = Date.now(), names = {} } = {}) {
   };
 }
 
-module.exports = { MODES, MODE_WORDS, DEFAULT_MODE, BILLING, PRICES, KINDS, KIND_NAME, TOP_RATE, MIN_SAMPLES, priceOf, tierOf, rateOf, billingOf,
-  helperOrders, recommend, classify, sampleOf, Scorecard, quotaOf, quotaUrgency, quality, orderHelpers, fastLevels, costNote, policy, weeklyBill };
+module.exports = { MODES, MODE_WORDS, DEFAULT_MODE, BILLING, PRICES, KINDS, KIND_NAME, TOP_RATE, MIN_SAMPLES, priceOf, tierOf, rateOf, billingOf, effectiveRate,
+  expectedCost, helperOrders, recommend, pickQuickJob, escalateWriteModel, classify, sampleOf, Scorecard, quotaOf, quotaUrgency, quality, orderHelpers, fastLevels, costNote, policy, weeklyBill };

@@ -126,8 +126,9 @@ class Documents extends FloorRuns {
       while (s.step !== 'publish') {
         if(this.manager.waitingTickets?.(s.folder,id)){s.waitingForTicket=true;s.status='waiting';this.save(s);return;}
         delete s.waitingForTicket;
-        const { maker, checker, model } = this.who(s.author,s.template,s.step);
+        const { maker, checker, model, checkerModel } = this.who(s.author,s.template,s.step);
         let provider = s.step === 'draft' ? maker : checker;
+        const stepModel = s.step === 'draft' ? model : checkerModel;
         if (!provider || (s.step === 'review' && provider === s.author)) throw new Error('需要另一家已连接的 AI 独立复核，请在「AI 助手」中连接后继续');
         const stepName = templates.step(t, s.step).name;
         const prompt = templates.say(t, s.step, { goal: s.goal, stairs: this.context(s.folder, id),
@@ -143,7 +144,7 @@ class Documents extends FloorRuns {
           provider=out.provider;return out.result;};
         const order=this.manager.orders && s.step==='draft'?await this.manager.orders.prepare(s,id+'-draft-'+s.drafts,s.template==='survey'?'research':'algorithm',
           JSON.stringify({goal:s.goal,context:this.context(s.folder,id),feedback:s.feedback}),{signal}):null;
-        const result=order?await this.manager.orders.run(s,order,run):await run({provider,model});
+        const result=order?await this.manager.orders.run(s,order,run):await run({provider,model:stepModel});
         signal.throwIfAborted();
         const report = splitReport(result.tail || result.output || '');
         const match = report.clean.match(/<<<DOCUMENT_JSON\s*([\s\S]+?)\s*DOCUMENT_JSON>>>/);
