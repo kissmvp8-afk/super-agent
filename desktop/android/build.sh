@@ -19,7 +19,7 @@ cp -r res/. "$OUT/res/"
 cp assets/* "$OUT/assets/"
 
 # icons from the desktop app's icon (desktop/build/resources/icon.png): the full tile for older launchers, and for Android 8+
-# an adaptive icon whose foreground is only the drop and its ripples (the launcher draws its own shape)
+# an adaptive icon whose foreground is the tile's middle (the launcher draws its own shape)
 python3 - "$OUT" <<'PY'
 import sys, os
 from PIL import Image
@@ -27,21 +27,15 @@ out = sys.argv[1]
 src = Image.open('../build/resources/icon.png').convert('RGBA')
 # the tile sits at about 100..924 of 1024; crop it so the legacy icon fills its square like other apps
 tile = src.crop((96, 96, 928, 928))
-art = Image.new('RGBA', src.size, (0, 0, 0, 0))
-px, ap = src.load(), art.load()
-for y in range(src.size[1]):
-    for x in range(src.size[0]):
-        r, g, b, a = px[x, y]
-        if a > 200 and r - b > 30: ap[x, y] = (r, g, b, 255)   # the clay and its light tints; not the cream tile
-box = art.getbbox()
-art = art.crop(box)
+# the foreground is the tile with a little room around it: the launcher's mask
+# shows only its central two thirds, so the outer ring stays clear of the edge and the corners never show
+art = src.crop((66, 82, 958, 974))   # a touch lower: the outer ring sits below the core
 for name, dp in (('mdpi', 1), ('hdpi', 1.5), ('xhdpi', 2), ('xxhdpi', 3), ('xxxhdpi', 4)):
     d = os.path.join(out, 'res', 'mipmap-' + name); os.makedirs(d, exist_ok=True)
     tile.resize((int(48 * dp),) * 2, Image.LANCZOS).save(os.path.join(d, 'ic_launcher.png'))
     side = int(108 * dp)
     fg = Image.new('RGBA', (side, side), (0, 0, 0, 0))
-    w = int(side * 0.50); h = int(w * art.size[1] / art.size[0])
-    fg.alpha_composite(art.resize((w, h), Image.NEAREST), ((side - w) // 2, (side - h) // 2))
+    fg.alpha_composite(art.resize((side, side), Image.LANCZOS))
     fg.save(os.path.join(d, 'ic_launcher_fg.png'))
 d = os.path.join(out, 'res', 'mipmap-anydpi-v26'); os.makedirs(d, exist_ok=True)
 open(os.path.join(d, 'ic_launcher.xml'), 'w').write('''<?xml version="1.0" encoding="utf-8"?>
