@@ -960,9 +960,10 @@
     show(ui.empty, items.length === 0 && !turns.length && !talkFloor);
     // A new message is brought into view (gliding, unless the system asks for less motion); a redraw leaves the reader where
     // they were, even when they scrolled up to read an older one.
-    if (firstDraw) ui.messages.scrollTop = ui.messages.scrollHeight;
+    const scroller = $('chat-scroll') || ui.messages;   // the building and the conversation scroll together
+    if (firstDraw) scroller.scrollTop = scroller.scrollHeight;
     else if (arrived) {
-      ui.messages.scrollTo({ top: ui.messages.scrollHeight, behavior: reducedMotion() ? 'auto' : 'smooth' });
+      scroller.scrollTo({ top: scroller.scrollHeight, behavior: reducedMotion() ? 'auto' : 'smooth' });
     }
   }
 

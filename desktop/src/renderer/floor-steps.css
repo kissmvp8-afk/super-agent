@@ -95,3 +95,9 @@
 .fl-roof .fl-lobby-link:hover { color: var(--accent); }
 .fl.picked .fl-roof { min-height: 24px; padding-bottom: 3px; }
 .chat.on-floor .floors-slot { margin-bottom: 6px; }
+
+/* the building and the conversation scroll as one, so nothing sits over the messages (2026-11-29) */
+#chat > .chat-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; overscroll-behavior: contain;
+  scrollbar-gutter: stable; }
+#chat > .chat-scroll > * { flex-shrink: 0; }
+#chat > .chat-scroll > .messages { flex: 1 0 auto; overflow: visible; }

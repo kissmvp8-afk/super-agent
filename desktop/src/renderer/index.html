@@ -96,19 +96,23 @@
       <div id="connect-hint" class="hint" hidden>
         还没有连接 AI 助手。<button id="connect-now" class="link">去连接</button>
       </div>
-      <!-- one quiet line on top: how work goes, where it is kept, who is on the team (2026-11-29: the page was crowded) -->
-      <div class="project-bar">
-        <div id="status-note" class="note"></div>
-        <div id="repo-strip" class="repo-strip" hidden></div>
-        <div id="team-card" class="team-card" hidden aria-label="你的团队"></div>
+      <!-- one scroll for the top line, the building and the conversation under it; only the steps and the box stay put
+           (2026-11-29: a fixed building left the conversation a sliver and cut its messages off under the building) -->
+      <div id="chat-scroll" class="chat-scroll">
+        <!-- one quiet line on top: how work goes, where it is kept, who is on the team (2026-11-29: the page was crowded) -->
+        <div class="project-bar">
+          <div id="status-note" class="note"></div>
+          <div id="repo-strip" class="repo-strip" hidden></div>
+          <div id="team-card" class="team-card" hidden aria-label="你的团队"></div>
+        </div>
+        <div id="professional-offer-chat" class="habit-card" hidden></div>
+        <div id="habit-chat" class="habit-card" hidden role="status"></div>
+        <div id="project-overview" class="project-overview" hidden aria-label="项目总览"></div>
+        <section id="project-hub" class="project-hub" hidden aria-label="项目总管"></section>
+        <!-- the project's building: its floors, drawn by floors.js; a floor picked here filters the requests below -->
+        <section id="floors-slot" class="floors-slot" hidden aria-label="楼层"></section>
+        <ol id="messages" class="messages" aria-live="polite"></ol>
       </div>
-      <div id="professional-offer-chat" class="habit-card" hidden></div>
-      <div id="habit-chat" class="habit-card" hidden role="status"></div>
-      <div id="project-overview" class="project-overview" hidden aria-label="项目总览"></div>
-      <section id="project-hub" class="project-hub" hidden aria-label="项目总管"></section>
-      <!-- the project's building: its floors, drawn by floors.js; a floor picked here filters the requests below -->
-      <section id="floors-slot" class="floors-slot" hidden aria-label="楼层"></section>
-      <ol id="messages" class="messages" aria-live="polite"></ol>
       <!-- the picked floor's steps (floor-steps.js), just above the box; never in the project 总管's conversation -->
       <div id="floor-steps-slot" class="floor-steps-slot"></div>
       <div id="empty" class="empty" hidden>
