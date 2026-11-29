@@ -42,7 +42,7 @@
     phoneButton: $('phone-button'), phone: $('phone'), phoneClose: $('phone-close'), phoneQr: $('phone-qr'), phoneQrNote: $('phone-qr-note'),
     phoneRemote: $('phone-remote'), phoneRemoteNote: $('phone-remote-note'), phoneRemoteGo: $('phone-remote-go'),
     phoneQrAgain: $('phone-qr-again'), phoneError: $('phone-error'), phoneList: $('phone-list'), phoneNone: $('phone-none'),
-    projectOverview: $('project-overview'), projectHub: $('project-hub'),
+    projectOverview: $('project-overview'), projectHub: $('project-hub'), floorNav: $('floor-nav'), chatScroll: $('chat-scroll'),
     attentionButton: $('attention-button'), attentionPop: $('attention-pop'), attentionSub: $('attention-sub'), attentionList: $('attention-list'),
     autopilotButton: $('autopilot-button'), handsMenu: $('hands-menu'), handsLabel: $('hands-label'),
     paletteButton: $('palette-button'), palette: $('palette'), paletteInput: $('palette-input'), paletteClose: $('palette-close'), paletteList: $('palette-list'),
@@ -810,6 +810,7 @@
     try {
       if (!state.project || state.project.folder !== folder) await api.switchProject(folder);
       selectedFloor = floor;
+      if (!floor) { hubOpen = true; hubTab = 'chat'; lastHubKey = ''; }
       atHome = false;
       current = null;
       closeOver();
@@ -957,14 +958,11 @@
       seenMessages.add(t.key);
       return node;
     }));
-    show(ui.empty, items.length === 0 && !turns.length && !talkFloor);
+    syncChatEmpty();
     // A new message is brought into view (gliding, unless the system asks for less motion); a redraw leaves the reader where
     // they were, even when they scrolled up to read an older one.
-    const scroller = $('chat-scroll') || ui.messages;   // the building and the conversation scroll together
-    if (firstDraw) scroller.scrollTop = scroller.scrollHeight;
-    else if (arrived) {
-      scroller.scrollTo({ top: scroller.scrollHeight, behavior: reducedMotion() ? 'auto' : 'smooth' });
-    }
+    if (firstDraw) scrollChatScroll(true);
+    else if (arrived) scrollChatScroll(false);
   }
 
   // 楼层办公室：一间房是这一层的一条需求，房里坐着在做它的 AI；点房间打开那条需求（它自己的模块办公室在需求页里）
@@ -1033,13 +1031,65 @@
     drawFloorOffice();
     renderProfessionalSettings();
   }
+  function floorNavTone(f) {
+    if (f.pendingReopen || (f.tickets || []).some(t => t.to === f.id && t.needsUser) || f.joint?.status === 'asked') return 'ask';
+    if (f.template === 'research' && f.research && Object.values(f.research).some(x => x && x.ask)) return 'ask';
+    if (f.state === 'done') return 'done';
+    if (f.state === 'shell') return 'shell';
+    return 'active';
+  }
+  function renderFloorNav() {
+    const nav = ui.floorNav;
+    if (!nav) return;
+    const floors = floorsData.floors || [];
+    if (!state.project || !floors.length) {
+      show(nav, false);
+      nav.replaceChildren();
+      return;
+    }
+    show(nav, true);
+    const pick = id => {
+      selectedFloor = id;
+      if (!id) { hubOpen = true; hubTab = 'chat'; }
+      renderFloors();
+      messagesSig = null;
+      if (lastItems) renderMessages(floorItems(lastItems));
+    };
+    const nodes = [];
+    const chief = el('button', 'floor-nav-pill' + (!selectedFloor ? ' on' : ''), '项目助手');
+    chief.type = 'button';
+    chief.setAttribute('aria-pressed', String(!selectedFloor));
+    chief.addEventListener('click', () => pick(null));
+    nodes.push(chief, el('span', 'floor-nav-sep'));
+    for (const f of floors) {
+      const tone = floorNavTone(f);
+      const b = el('button', 'floor-nav-pill' + (selectedFloor === f.id ? ' on' : '') + (f.state === 'shell' ? ' shell' : ''));
+      b.type = 'button';
+      b.dataset.floor = f.id;
+      b.setAttribute('aria-pressed', String(selectedFloor === f.id));
+      b.title = f.goal ? f.level + ' 楼 · ' + f.name + '：' + f.goal : f.level + ' 楼 · ' + f.name;
+      b.append(el('span', 'floor-nav-dot ' + tone), el('span', null, f.level + 'F ' + f.name));
+      b.addEventListener('click', () => pick(selectedFloor === f.id ? null : f.id));
+      nodes.push(b);
+    }
+    const topBtn = el('button', 'link floor-nav-top', '整栋楼 ▴');
+    topBtn.type = 'button';
+    topBtn.title = '回到顶部查看完整楼层、加高一层或进专家大堂';
+    topBtn.addEventListener('click', () => {
+      const scroller = ui.chatScroll || $('chat-scroll');
+      if (scroller) scroller.scrollTo({ top: 0, behavior: reducedMotion() ? 'auto' : 'smooth' });
+    });
+    nodes.push(topBtn);
+    nav.replaceChildren(...nodes);
+  }
   function renderFloors() {
     const slot = $('floors-slot');
     show(slot, Boolean(state.project));
+    renderFloorNav();
     if (!window.FloorsView || !state.project) return;
     if (!floorsView) {
       floorsView = window.FloorsView.mount(slot, {
-        onSelect: id => { selectedFloor = id; renderFloors(); messagesSig = null; if (lastItems) renderMessages(floorItems(lastItems)); },
+        onSelect: id => { selectedFloor = id; if (!id) { hubOpen = true; hubTab = 'chat'; } renderFloors(); messagesSig = null; if (lastItems) renderMessages(floorItems(lastItems)); },
         onOffice: id => openFloorOffice(id),
         onInventory: async(action,input)=>{const result=await api.takeover(action,input);if(action==='confirm') await loadFloors();return result;},
         onTopic: async (action, input) => { const result = await api.researchTopic(action, input); if (action === 'confirm') { selectedFloor = result.floors[0]; await loadFloors(); await refresh(); } return result; },
@@ -6262,12 +6312,29 @@
   // ---- Phase 1: Project Overview (attention buckets) & Project Coordinator Hub (standing brief, bounded memory, pacing) ----
   let projectHub = null;
   let overviewBucket = null;   // null = pills only (compact), or 'waiting' | 'review' | 'working' | 'done' | 'archived'
-  let hubOpen = false;
+  let hubOpen = true;
   let hubTab = 'chat';         // 'chat' | 'brief'
   let hubError = '';
   let hubNote = '';
+  let lastHubKey = '';
   const uncheckedSuggestions = new Set();   // preserve the person's choices when a background report redraws the hub
   const submittingSuggestions = new Set();
+
+  function scrollChatScroll(instant = false) {
+    const scroller = ui.chatScroll || $('chat-scroll') || ui.messages;
+    if (!scroller) return;
+    if (instant || reducedMotion()) scroller.scrollTop = scroller.scrollHeight;
+    else scroller.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' });
+  }
+
+  function syncChatEmpty() {
+    const talkFloor = state.project && !atHome ? pickedFloor() : null;
+    const items = lastItems ? floorItems(lastItems) : [];
+    const turns = floorTurns(talkFloor);
+    const msgs = (projectHub && projectHub.messages) || [];
+    const hasHub = Boolean(state.project && projectHub && !talkFloor && (msgs.length || (hubOpen && hubTab === 'brief')));
+    show(ui.empty, items.length === 0 && !turns.length && !talkFloor && !hasHub);
+  }
 
   function openById(requestId) {
     const found = requestsById.get(requestId);
@@ -6429,15 +6496,16 @@
   function renderProjectHub() {
     if (!ui.projectHub) return;
     const msgs = (projectHub && projectHub.messages) || [];
-    // Shown once there is something to say: an answer, a list to pick from, or a progress report. What to type goes in the one
-    // input box below; the project brief is one click away.
-    // With a floor picked the box talks to that floor (floor-talk.js): the 总管's conversation steps aside until no floor is picked.
-    if (!state.project || !projectHub || (!msgs.length && !hubOpen) || pickedFloor()) {
+    // Full-height conversation with the Project Assistant directly above the composer; hidden only when empty (on chat tab)
+    // or while talking directly to a picked floor.
+    if (!state.project || !projectHub || (!msgs.length && (!hubOpen || hubTab === 'chat')) || pickedFloor()) {
       show(ui.projectHub, false);
       ui.projectHub.replaceChildren();
+      syncChatEmpty();
       return;
     }
     show(ui.projectHub, true);
+    syncChatEmpty();
     if (!hubOpen) {
       ui.projectHub.className = 'project-hub compact';
       const last = msgs[msgs.length - 1];
@@ -6447,7 +6515,7 @@
       return;
     }
 
-    ui.projectHub.className = 'project-hub';
+    ui.projectHub.className = 'project-hub' + (hubTab === 'brief' ? ' in-brief' : '');
     const head = el('div', 'hub-head');
     const titleRow = el('div', 'hub-title-row');
     titleRow.append(el('span', 'hub-title', '项目总管'));
@@ -6471,11 +6539,16 @@
       if (!msgs.length) {
         stream.append(el('div', 'note', '在下面的输入框里说就行：新需求会直接记下；问进度、列一串待办、说“最多同时做 2 个”，会在这里回你。'));
       } else {
-        for (const m of msgs.slice(-20)) stream.append(renderCoordinatorMessage(m));
+        for (const m of msgs.slice(-40)) stream.append(renderCoordinatorMessage(m));
       }
       nodes.push(stream);
       ui.projectHub.replaceChildren(...nodes);
-      stream.scrollTop = stream.scrollHeight;
+      const hubKey = projectHub.folder + ':' + (msgs.length ? msgs[msgs.length - 1].id : '');
+      if (hubKey !== lastHubKey) {
+        const isFirst = !lastHubKey || !lastHubKey.startsWith(projectHub.folder + ':');
+        lastHubKey = hubKey;
+        requestAnimationFrame(() => scrollChatScroll(isFirst));
+      }
       return;
     }
 

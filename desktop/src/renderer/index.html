@@ -96,8 +96,10 @@
       <div id="connect-hint" class="hint" hidden>
         还没有连接 AI 助手。<button id="connect-now" class="link">去连接</button>
       </div>
-      <!-- one scroll for the top line, the building and the conversation under it; only the steps and the box stay put
-           (2026-11-29: a fixed building left the conversation a sliver and cut its messages off under the building) -->
+      <!-- pinned one-line floor switcher: always reachable without scrolling back to the top -->
+      <nav id="floor-nav" class="floor-nav" hidden aria-label="快速切换项目助手与楼层"></nav>
+      <!-- one scroll for the top line, the building, requests and the full Project Assistant conversation;
+           only the lightweight floor switcher, the floor's steps and the input box stay put -->
       <div id="chat-scroll" class="chat-scroll">
         <!-- one quiet line on top: how work goes, where it is kept, who is on the team (2026-11-29: the page was crowded) -->
         <div class="project-bar">
@@ -108,19 +110,19 @@
         <div id="professional-offer-chat" class="habit-card" hidden></div>
         <div id="habit-chat" class="habit-card" hidden role="status"></div>
         <div id="project-overview" class="project-overview" hidden aria-label="项目总览"></div>
-        <section id="project-hub" class="project-hub" hidden aria-label="项目总管"></section>
         <!-- the project's building: its floors, drawn by floors.js; a floor picked here filters the requests below -->
         <section id="floors-slot" class="floors-slot" hidden aria-label="楼层"></section>
         <ol id="messages" class="messages" aria-live="polite"></ol>
+        <section id="project-hub" class="project-hub" hidden aria-label="项目总管"></section>
+        <div id="empty" class="empty" hidden>
+          <p>直接和项目助手说就行，比如：</p>
+          <p class="example">“做一个记录每天花销的小工具，能按月份看总数。”</p>
+        </div>
       </div>
       <!-- the picked floor's steps (floor-steps.js), just above the box; never in the project 总管's conversation -->
       <div id="floor-steps-slot" class="floor-steps-slot"></div>
-      <div id="empty" class="empty" hidden>
-        <p>用大白话说说你想做的东西就行，比如：</p>
-        <p class="example">“做一个记录每天花销的小工具，能按月份看总数。”</p>
-      </div>
       <form id="composer" class="composer">
-        <textarea id="input" rows="3" maxlength="20000" placeholder="告诉我你想做什么……（可直接粘贴或拖入参考截图）"></textarea>
+        <textarea id="input" rows="3" maxlength="20000" placeholder="直接和项目助手说：提需求、问进度、讨论方案都行……（可直接粘贴或拖入参考截图）"></textarea>
         <div id="composer-refs" class="ref-strip" hidden aria-label="附带的参考图"></div>
         <div id="memory-line" class="memory-line" hidden aria-label="记得你的习惯"></div>
         <div class="composer-row">
