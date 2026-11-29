@@ -24,31 +24,18 @@ const doing = require('./doing');
 const { Push, checkSubscription } = require('./push');
 
 const PAGE_DIR = path.join(__dirname, 'mobile');
-const PAGE_FILES = Object.freeze({
-  '/': ['index.html', 'text/html; charset=utf-8'],
-  '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
-  '/settle.js': ['settle.js', 'text/javascript; charset=utf-8'],   // a redraw keeps the screen still (the computer's page has the same)
-  '/style.css': ['style.css', 'text/css; charset=utf-8'],
-  '/manifest.webmanifest': ['manifest.webmanifest', 'application/manifest+json'],
-  '/icon.svg': ['icon.svg', 'image/svg+xml'],
-  '/sw.js': ['sw.js', 'text/javascript; charset=utf-8'],   // shows a notification when one arrives (push.js); nothing else
-  // the request's office building, the same drawing as on the computer (renderer/building.js, its pixel figures in mascots.js)
-  '/research-charts.js': ['../renderer/research-charts.js', 'text/javascript; charset=utf-8'],
-  '/research-charts.css': ['../renderer/research-charts.css', 'text/css; charset=utf-8'],
-  '/point-feedback.js': ['../renderer/point-feedback.js', 'text/javascript; charset=utf-8'],
-  '/point-feedback.css': ['../renderer/point-feedback.css', 'text/css; charset=utf-8'],
-  '/building.js': ['../renderer/building.js', 'text/javascript; charset=utf-8'],
-  '/building.css': ['../renderer/building.css', 'text/css; charset=utf-8'],
-  '/idea-box.js': ['../renderer/idea-box.js', 'text/javascript; charset=utf-8'],
-  '/neighborhood.js': ['../renderer/neighborhood.js', 'text/javascript; charset=utf-8'],
-  '/city-street.js': ['../renderer/city-street.js', 'text/javascript; charset=utf-8'],
-  '/city-model.js': ['../renderer/city-model.js', 'text/javascript; charset=utf-8'],
-  '/neighborhood.css': ['../renderer/neighborhood.css', 'text/css; charset=utf-8'],
-  '/professional-view.js': ['../renderer/professional-view.js', 'text/javascript; charset=utf-8'],
-  '/mascots.js': ['../renderer/mascots.js', 'text/javascript; charset=utf-8'],
-  '/floor-steps.js': ['../renderer/floor-steps.js', 'text/javascript; charset=utf-8'],   // a floor's step checklist, as on the computer
-  '/floor-steps.css': ['../renderer/floor-steps.css', 'text/css; charset=utf-8'],
-});
+// Only these bundled files are public. The shared drawings have the same URL on either page.
+const PAGE_FILES = new Map([
+  'index.html', 'app.js', 'settle.js', 'style.css', 'manifest.webmanifest', 'icon.svg', 'sw.js',
+  '../renderer/research-charts.js', '../renderer/research-charts.css', '../renderer/point-feedback.js', '../renderer/point-feedback.css',
+  '../renderer/building.js', '../renderer/building.css', '../renderer/idea-box.js', '../renderer/neighborhood.js',
+  '../renderer/city-street.js', '../renderer/city-model.js', '../renderer/neighborhood.css', '../renderer/professional-view.js', '../renderer/mascots.js',
+  '../renderer/floor-steps.js', '../renderer/floor-steps.css',   // a floor's step checklist, as on the computer
+].map(file => [file === 'index.html' ? '/' : '/' + path.basename(file), file]));
+const PAGE_TYPES = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml',
+};
 const PAIR_MINUTES = 5;
 const MAX_BODY = 16 * 1024;
 const MAX_PHONES = 8;
@@ -700,10 +687,11 @@ class PhoneLink {
       return res.end();
     }
     const url = new URL(req.url, 'http://local');
-    if (req.method === 'GET' && PAGE_FILES[url.pathname]) {
-      const [file, type] = PAGE_FILES[url.pathname];
-      res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': type });
-      return res.end(fs.readFileSync(path.join(PAGE_DIR, file)));
+    const file = PAGE_FILES.get(url.pathname);
+    if (req.method === 'GET' && file) {
+      const body = await fs.promises.readFile(path.join(PAGE_DIR, file));
+      res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': PAGE_TYPES[path.extname(file)] });
+      return res.end(body);
     }
     if (!url.pathname.startsWith('/api/')) {
       res.writeHead(404, SECURITY_HEADERS);

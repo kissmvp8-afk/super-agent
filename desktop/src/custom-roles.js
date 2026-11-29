@@ -224,9 +224,9 @@ class RoleStore {
     this.roles = load(file);
   }
 
-  list() { return this.roles.map(r => JSON.parse(JSON.stringify(r))); }
+  list() { return structuredClone(this.roles); }
 
-  get(id) { return this.list().find(r => r.id === id) || null; }
+  get(id) { return structuredClone(this.roles.find(r => r.id === id) || null); }
 
   // Save a new role, or a changed one in place of `replaces` (its id changes with its content). Returns the saved role.
   save(input, replaces = null) {

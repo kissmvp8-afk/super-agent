@@ -1,7 +1,7 @@
 'use strict';
 
 const { RANKING, modelFor } = require('./providers');
-const { rateOf, tierOf } = require('./costs');
+const { effectiveRate, tierOf } = require('./costs');
 const { selectCritic } = require('./planning-review');
 
 // GPT's Astra as Codex knows it. Codex has no model called just "astra": an early version of the app asked for that and every
@@ -32,7 +32,7 @@ function codexModel(model, options = {}) {
   return newest || KNOWN_CODEX[model] || model;
 }
 
-function selectJob(kind, { settings, agents, available = () => true, cells, exclude = [] }) {
+function selectJob(kind, { settings, agents, available = () => true, cells, quotas = {}, exclude = [] }) {
   const connected = agents().map((a) => a.id);
   const eligible = RANKING.plan.filter((id) => connected.includes(id) && available(id) && !exclude.includes(id));
   if (!eligible.length) throw new Error('请先连接一位有额度的 AI');
@@ -44,7 +44,8 @@ function selectJob(kind, { settings, agents, available = () => true, cells, excl
   const fallback = runner ? null : kind === 'research' ? plan : research;
   const job = [preferred, fallback].find((j) => j && eligible.includes(j.provider));
   if (job) return assignment(job);
-  const candidates = eligible.map((provider) => {
+  // 执行员 stays on the fast, cheap level in every dial position (the user: 「重点是快」).
+  const candidates = eligible.map((provider, idx) => {
     const model = modelFor(provider, runner ? 'light' : 'hard');
     const actingModel = provider === research.provider && !runner ? research.model : model;
     const cell =
@@ -64,15 +65,16 @@ function selectJob(kind, { settings, agents, available = () => true, cells, excl
     return {
       provider,
       model: actingModel,
+      idx,
       score: enough ? (cell.success + 1) / (cell.success + cell.failure + 2) : null,
-      rate: rateOf(provider, model),
+      rate: effectiveRate(provider, actingModel, quotas[provider] || null),
       tier: tierOf(provider, model),
     };
   });
   const qualified = candidates.filter((j) => j.score !== null && (!runner || j.score >= 0.6));
   const pool = qualified.length ? qualified : candidates;
-  if (runner) pool.sort((a, b) => a.tier - b.tier || a.rate - b.rate || (b.score ?? 0) - (a.score ?? 0));
-  else if (qualified.length) pool.sort((a, b) => b.score - a.score);
+  if (runner) pool.sort((a, b) => a.tier - b.tier || a.rate - b.rate || (b.score ?? 0) - (a.score ?? 0) || a.idx - b.idx);
+  else if (qualified.length) pool.sort((a, b) => b.score - a.score || a.rate - b.rate || a.idx - b.idx);
   return assignment(pool[0]);
 
   function assignment({ provider, model }) {
