@@ -261,9 +261,13 @@
       <ul id="helper-list" class="helper-list"></ul>
     </section>
 
-    <section id="cost-step" class="step" hidden aria-label="花钱">
+    <section id="cost-step" class="step" hidden aria-label="派活和预算">
       <h3>派活</h3>
-      <div id="dispatch-dial" class="dial" role="radiogroup" aria-label="派活旋钮"></div>
+      <div id="dispatch-dial" class="dial" role="radiogroup" aria-label="派活偏好" aria-describedby="dispatch-words">
+        <label class="dial-option"><input type="radio" name="dispatch-mode" value="save">省钱</label>
+        <label class="dial-option"><input type="radio" name="dispatch-mode" value="balanced" checked>均衡</label>
+        <label class="dial-option"><input type="radio" name="dispatch-mode" value="quality">质量优先</label>
+      </div>
       <p id="dispatch-words" class="muted"></p>
       <form id="budget-form" class="row">
         <label for="budget-limit">每月花钱上限（元）</label>
@@ -274,6 +278,10 @@
       <p id="budget-total" role="status"></p>
       <div id="budget-pending"></div>
       <div id="weekly-bill" class="bill" role="status"></div>
+      <details id="dispatch-history" class="bill-details" hidden>
+        <summary>近 90 天的同类工作成绩</summary>
+        <div id="dispatch-scores"></div>
+      </details>
       <details id="roles-step" class="plan-defaults" hidden>
         <summary>规划由谁做（一般不用改）</summary>
         <p class="muted">按项目类型自动选：软件开发由 Claude 规划，研究课题由 GPT-6.2-Astra 拍板。哪家没连上或没额度，就自动换成已连上里最合适的。这里只改默认。</p>

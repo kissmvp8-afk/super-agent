@@ -1,8 +1,10 @@
 """Derive outcomes from the complete work ledger, before UI history is truncated."""
 import re
 
+from .outline_plans import contracts
 
-def difficulty(module):
+
+def difficulty(module, *, shared_interface=False):
     """Only information the planner had before it chose an employee."""
     after, criteria = module.get('after'), module.get('criteria')
     if (not isinstance(after, list) or not isinstance(criteria, list) or not criteria
@@ -11,17 +13,25 @@ def difficulty(module):
         return 'unknown'
     technical = module.get('tech') or module.get('what') or ''
     cross = after and isinstance(technical, str) and re.search(r'接口|协议|\b(?:API|contract)\b', technical, re.I | re.ASCII)
-    return 'hard' if len(after) >= 2 or len(criteria) >= 4 or len({c['check'] for c in criteria}) >= 3 or cross else 'normal'
+    return 'hard' if shared_interface or len(after) >= 2 or len(criteria) >= 4 or len({c['check'] for c in criteria}) >= 3 or cross else 'normal'
 
 
 def prepare_labels(outline, *, prospective):
     """Ignore labels authored by an AI. A new dispatch can use only the input available before it ran."""
-    for module in outline.get('modules') or []:
+    modules = outline.get('modules') or []
+    interfaces = set()
+    if prospective and outline.get('contracts'):
+        folders = {m['folder'] for m in modules if isinstance(m, dict) and isinstance(m.get('folder'), str)}
+        for contract in contracts(outline['contracts'], folders):
+            interfaces.add(contract['owner'])
+            interfaces.update(contract['users'])
+    for module in modules:
         if isinstance(module, dict):
             module.pop('score_kind', None)
             module.pop('difficulty', None)
             if prospective:
-                module['difficulty'] = difficulty(module)
+                folder = module.get('folder')
+                module['difficulty'] = difficulty(module, shared_interface=isinstance(folder, str) and folder in interfaces)
 
 
 def preserve_labels(outline, previous):

@@ -163,6 +163,32 @@ test('3b. recommend safely adopts a proven-cheaper writer when incumbent is cold
   assert.equal(costs.recommend(mod, candidates, cells, 'balanced', { write: true }).write.provider, 'claude');
   // Quality mode keeps the strong cold incumbent.
   assert.equal(costs.recommend(mod, candidates, cells, 'quality', {}).write.provider, 'claude');
+
+  // An expert supplies instructions; only a role with a fixed AI locks dispatch. Strong scores on easy
+  // chores cannot earn a hard assignment or let an extra checker become the author of its own work.
+  const withRole = { ...mod, roles: { write: 'designer' }, fixed_dispatch: [] };
+  assert.deepEqual(costs.recommend(withRole, candidates, cells, 'balanced').write, candidates[1]);
+  assert.deepEqual(costs.recommend({ ...withRole, fixed_dispatch: ['write'] }, candidates, cells, 'balanced').write, mod.dispatch.write);
+  assert.deepEqual(costs.recommend({ ...withRole, difficulty: 'hard' }, candidates, cells, 'balanced').write, mod.dispatch.write);
+  const withExtra = { ...mod, dispatch: { ...mod.dispatch, extra: { auditor: candidates[1] } } };
+  const separate = costs.recommend(withExtra, candidates, cells, 'balanced');
+  assert.deepEqual(separate.write, mod.dispatch.write);
+  assert.deepEqual(separate.review, mod.dispatch.review);
+});
+
+test('when a proposed model is unavailable, fallback keeps the intended tier of each job without local samples', () => {
+  const flash = { provider: 'deepseek', model: 'deepseek/deepseek-flash' };
+  const strong = { provider: 'antigravity', model: 'gemini-4-neon-xhigh' };
+  const opus = { provider: 'claude', model: 'opus' };
+  const checker = { provider: 'codex', model: null };
+  const cells = { available: true, counts: () => ({}) };
+  for (const candidates of [[flash, strong, checker], [strong, flash, checker]]) {
+    const hard = { difficulty: 'hard', dispatch: { write: opus, review: checker } };
+    assert.deepEqual(costs.recommend(hard, candidates, cells, 'balanced').write, strong);
+    const easy = { difficulty: 'normal', dispatch: { write: { provider: 'glm', model: 'zhipuai/glm-5.3-flash' }, review: checker } };
+    assert.deepEqual(costs.recommend(easy, candidates, cells, 'balanced').write, flash);
+    assert.deepEqual(costs.recommend({ ...hard, dispatch: { write: checker, review: opus } }, candidates, cells, 'balanced').review, strong);
+  }
 });
 
 test('4 & 5. pickQuickJob, research-roles runner, and Documents obey dispatchMode, quotas, and checkerModel', async t => {

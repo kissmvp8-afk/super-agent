@@ -53,7 +53,7 @@ import sys
 from . import __version__
 from . import local_planner, professional
 from .local_channel import LocalChannel, LocalChannelError
-from .local_score import prepare_labels, preserve_labels
+from .local_score import preserve_labels
 from .local_work import WorkLedger
 from .outline_plans import MAX_ROLES, OutlineError, OutlineLedger, rules as outline_rules
 
@@ -159,13 +159,19 @@ def _outline(channel, method, params):
         if method == 'outline.state':
             return ledger.summary(request['id'])
         if method == 'outline.review_input':
-            proposal = local_planner.outline_object(params.get('output'))
             scoring = params.get('score_for')
-            if scoring in ('draft', 'revise'):
-                prepare_labels(proposal, prospective=True)
-                if scoring == 'revise' or params.get('professional') is True:
-                    latest = ledger.version(request['id'])
-                    preserve_labels(proposal, (latest or {}).get('outline'))
+            if scoring not in ('draft', 'revise'):
+                return local_planner.outline_object(params.get('output'))
+            latest = ledger.version(request['id']) if scoring == 'revise' or params.get('professional') is True else None
+            previous = (latest or {}).get('outline')
+            proposal = local_planner.parse_outline(params.get('output'), _offered(params, previous), prospective=True)
+            preserve_labels(proposal, previous)
+            existing = {m['folder'] for m in (previous or {}).get('modules', [])} if scoring == 'revise' else set()
+            for module in proposal['modules']:
+                roles = module.get('roles') or {}
+                # A revision keeps existing assignments. Newly added modules can use their own difficulty cell.
+                module['fixed_dispatch'] = [r for r in ('write', 'review') if module['folder'] in existing
+                                            or local_planner.role_is_fixed(proposal, roles.get(r), r)]
             return proposal
         if method == 'outline.review_choice':
             return ledger.review_choice(request['id'], params.get('item'), params.get('side'))
@@ -218,7 +224,8 @@ def _outline(channel, method, params):
                 for module, score in zip(outline['modules'], params.get('scores', [])):
                     module['score_kind'] = score.get('kind')
                     for role in ('write', 'review'):
-                        if role in score and not (module.get('roles') or {}).get(role):
+                        rid = (module.get('roles') or {}).get(role)
+                        if role in score and not local_planner.role_is_fixed(outline, rid, role):
                             module['dispatch'][role] = score[role]
                 preserve_labels(outline, (latest or {}).get('outline'))
                 outline = local_planner.check_against(outline, agents, candidates)

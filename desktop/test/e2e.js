@@ -204,6 +204,11 @@ exit 0
   // The public library as already downloaded (cached index and module), so planning can offer it without going online.
   const cached = path.join(userData, 'catalog');
   fs.mkdirSync(path.join(cached, 'modules'), { recursive: true });
+  // Work completed two weeks ago still informs dispatch even when this week's bill is empty.
+  const { Cells } = require('../src/score-cells');
+  const history = new Cells(path.join(userData, 'scorecard.json.cells'), () => Date.now() - 14 * 86400000);
+  history.observe('上个项目', 'old-request', [{ index: 0, score_kind: 'docs', difficulty: 'hard',
+    performance: [{ provider: 'claude', model: 'sonnet', role: 'write', first: 'success', accepted: 'pending', version: 1 }] }]);
   const bytes = Buffer.from(JSON.stringify(PUBLIC_MODULE));
   fs.writeFileSync(path.join(cached, 'modules', PUBLIC_MODULE.id + '.json'), bytes);
   const roleBytes = Buffer.from(library.canonical(PUBLIC_ROLE));
@@ -338,6 +343,21 @@ read answer
     assert.equal(await page.locator('.role').count(), 2);
     assert.equal(await page.locator('#models-step').count(), 0);
     await page.getByText('你有：Claude、ChatGPT（Codex）、Antigravity（Gemini）、DeepSeek').waitFor();   // ① collapses to one line once saved
+    await page.locator('#weekly-bill', { hasText: '近 7 天还没有派过活' }).waitFor();
+    await page.locator('#dispatch-history summary').click();
+    await page.locator('#dispatch-scores p', { hasText: 'Claude（sonnet） · 写 · 文档 · 较难。证据不足。首稿通过检查 1 次' }).waitFor();
+    const dial = page.getByRole('radiogroup', { name: '派活偏好' });
+    const balanced = dial.getByRole('radio', { name: '均衡' });
+    assert.ok(await balanced.isChecked());
+    await balanced.focus();
+    await balanced.press('ArrowRight');
+    await page.waitForFunction(async () => (await window.superAgent.state()).dispatchMode === 'quality');
+    assert.ok(await dial.getByRole('radio', { name: '质量优先' }).evaluate(r => r.checked && document.activeElement === r));
+    await page.locator('#dispatch-words', { hasText: '月度上限' }).waitFor();
+    await dial.getByText('均衡', { exact: true }).click();
+    await page.waitForFunction(async () => (await window.superAgent.state()).dispatchMode === 'balanced');
+    assert.ok(await page.locator('#dispatch-history').evaluate(d => d.open));
+    await page.locator('#dispatch-history summary').click();
     await page.locator('#budget-limit').fill('0');
     await page.locator('#budget-form button').click();
     await page.locator('#budget-total', { hasText: '已到上限' }).waitFor();
@@ -1270,6 +1290,15 @@ read answer
     await page.locator('#project-hub .hub-meter', { hasText: /200 行/ }).waitFor();
     await shot('12-project-coordinator.png');
     await page.locator('#project-hub').getByRole('button', { name: '收起' }).click();
+    // The actual submission route distinguishes a cosmetic change, a hard second task, and a named assignee.
+    const lanes = await page.evaluate(async () => {
+      const results = [];
+      for (const words of ['把标题调大一点', '把标题调大，还要保证并发保存时不会丢账', '请 ChatGPT 把标题调大一点']) {
+        results.push((await window.superAgent.submitRequest(words)).lane || 'plan');
+      }
+      return results;
+    });
+    assert.deepEqual(lanes, ['fast', 'plan', 'plan']);
     // An idea talked into a seed on the first page, then made a project: a new folder under 文稿/Super Agent 项目, opened, with
     // the seed as its first request, and its planning starts there.
     if (!(await page.locator('#nav-home').isVisible())) await page.locator('#left-toggle').click();
@@ -1330,7 +1359,7 @@ print(json.dumps([d.execute("SELECT count(*) FROM outline_versions").fetchone()[
   const rows = execFileSync('python3', ['-c', `import sqlite3,sys,json; d=sqlite3.connect(sys.argv[1]);
 print(json.dumps(d.execute("SELECT state,count(*) FROM command_intents GROUP BY state").fetchall()))`,
     path.join(data, 'command-inbox.sqlite')]).toString();
-  assert.deepEqual(JSON.parse(rows), [['pending', 7]]);   // two originals, two suggestions, one unrelated request, one confirmed new request and the seed
+  assert.deepEqual(JSON.parse(rows), [['pending', 10]]);   // the seven conversation requests plus three dispatch route fixtures
   const settings = JSON.parse(fs.readFileSync(path.join(userData, 'settings.json'), 'utf8'));
   assert.match(settings.project, /[\\/]Super Agent 项目[\\/]吃药打卡$/);   // the project made from the seed is open
   assert.ok(settings.projects.includes(project));

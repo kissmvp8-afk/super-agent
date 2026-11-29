@@ -129,4 +129,8 @@ test('the dial is saved, 均衡 by default', () => {
   s.setDispatchMode('save');
   assert.equal(new Settings(file).dispatchMode, 'save');
   assert.throws(() => s.setDispatchMode('cheap'));
+  s.file = path.join(file, 'unwritable');
+  assert.throws(() => s.setDispatchMode('quality'));
+  assert.equal(s.dispatchMode, 'save');
+  assert.equal(new Settings(file).dispatchMode, 'save');
 });

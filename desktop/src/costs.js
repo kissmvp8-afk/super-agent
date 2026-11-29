@@ -255,12 +255,21 @@ function recommend(module, candidates, cells, mode, pinned = {}, { quotas = {} }
   const task = { kind: module.score_kind || classify(module.name, module.what), difficulty: module.difficulty || 'unknown' };
   const jobs = { ...module.dispatch };
   if (!jobs.write || !jobs.review || !cells?.available) return task;
+  const extraProviders = new Set(Object.values(jobs.extra || {}).map(job => job.provider));
   for (const role of ['write', 'review']) {
-    if (pinned[role] || module.roles?.[role]) continue;
+    // Older ledgers return only the role id. Keep their assignment until we can tell whether it fixed a model.
+    if (pinned[role] || (module.fixed_dispatch?.includes(role) ?? module.roles?.[role])) continue;
+    const original = jobs[role];
     const opposite = jobs[role === 'write' ? 'review' : 'write'].provider;
-    const eligible = candidates.filter((j) => j.provider !== opposite);
+    const eligible = candidates.filter(j => j.provider !== opposite &&
+      (role !== 'write' || j.provider === original.provider || !extraProviders.has(j.provider)));
     if (!eligible.length) continue;
-    if (!eligible.some((j) => j.provider === jobs[role].provider && j.model === jobs[role].model)) jobs[role] = eligible[0];
+    if (!eligible.some(j => j.provider === original.provider && j.model === original.model)) {
+      // A budget or quota limit ruled the proposed model out. Preserve its intended tier among feasible replacements.
+      const tier = tierOf(original.provider, original.model);
+      const distance = job => Math.abs(tierOf(job.provider, job.model) - tier);
+      jobs[role] = eligible.reduce((best, job) => distance(job) < distance(best) ? job : best);
+    }
     const chosen = jobs[role];
     const reviewRate = role === 'write'
       ? effectiveRate(jobs.review.provider, jobs.review.model, quotas[jobs.review.provider] || null)
@@ -379,7 +388,7 @@ function policy(mode = DEFAULT_MODE, { untried = [], metered = false } = {}) {
   }
   lines.push('订阅制的 AI 额度会定时重置：快重置、还剩很多的优先多派；额度快用完的少派。几家订阅轮着用，不要都压在一家。');
   if (metered && mode !== 'quality') lines.push('按量付费的 AI（DeepSeek、智谱）便宜，适合当主力干杂活。');
-  lines.push('标了「在你这里的成绩」的，以这个成绩为准，比公开排名更可信。');
+  lines.push('软件会按每个模块的难度、工作类别和岗位核对同类成绩。证据不足时按模块需要选模型。');
   if (untried.length) {
     lines.push('这几类活还缺成绩：' + untried.map(k => KIND_NAME[k] || k).join('、') + '。这次大纲里可以挑其中一个不难的模块，交给一家还没做过这类活的 AI 写'
       + '（仍由质量高的模型检查），用来积累成绩；最多一个模块。');

@@ -125,15 +125,21 @@ function plainNewRequest(text, { tuning = null, openCount = 0 } = {}) {
 // planning: the words below only ever let an obvious small change through.
 const SMALL_TARGET = /(?:按钮|颜色|配色|文字|文案|字号|字体|标题|图标|间距|边距|圆角|背景色?|提示语?|错别字|链接|位置|大小|宽度|高度|顺序|默认值|占位|logo|placeholder)/i;
 const SMALL_VERB = /(?:改成|改为|换成|调成|调大|调小|调整|改一下|修一下|修正|改正|去掉|加粗|居中|对齐|挪到|移到|统一)/;
-const NOT_SMALL = /(?:系统|平台|登录|注册|账号|密码|密钥|支付|付款|订单|数据库|接口|后端|服务器|部署|发布|权限|安全|隐私|重构|架构|整个|全部|所有|新功能|模块|多个|几个|做一个|做个|开发|实现|新建|删除文件|迁移|研究|实验|训练|论文|[\r\n])/i;
+const NOT_SMALL = /(?:系统|平台|登录|注册|账号|密码|密钥|支付|付款|订单|数据库|接口|后端|服务器|部署|发布|权限|安全|隐私|重构|架构|整个|全部|所有|新功能|模块|多个|几个|做一个|做个|开发|实现|新建|删除文件|迁移|研究|实验|训练|论文|并发|事务|幂等|\b(?:api|sql|oauth)\b|[\r\n])/i;
 function smallChange(text) {
   const input = String(text || '').trim();
   return input.length >= 4 && input.length <= 60 && SMALL_VERB.test(input) && SMALL_TARGET.test(input) && !NOT_SMALL.test(input);
 }
 // The coordinator said "fast": taken unless the words name something that is never a small change.
-function fastAllowed(text) {
+function fastAllowed(text, agents = []) {
   const input = String(text || '').trim();
-  return input.length > 0 && input.length <= 200 && !NOT_SMALL.test(input);
+  return input.length > 0 && input.length <= 200 && !NOT_SMALL.test(input) && !namedEmployee(input, agents);
+}
+function namedEmployee(words, agents) {
+  // A name inside the new button text is content, not a staffing instruction.
+  const text = String(words || '').replace(/(?:标题|文案|文字|提示语|占位符)\s*(?:改成|改为|换成)\s*(?:「[^」]*」|“[^”]*”|"[^"]*")/g, '').toLowerCase();
+  return agents.some(a => [a.id, ...a.name.split(/[（()）]/), ...a.models.map(m => m.model)]
+    .some(label => label && text.includes(label.toLowerCase())));
 }
 
 const { tokenize } = require('./neighborhood-guild');
@@ -515,6 +521,7 @@ function seedRequest(seed) {
 module.exports = {
   smallChange,
   fastAllowed,
+  namedEmployee,
   COORD_START,
   COORD_END,
   AUTO_ARCHIVE_MS,

@@ -1879,11 +1879,25 @@
   }
 
   // ---- 派活: one dial (省钱 / 均衡 / 质量优先) and the weekly bill (costs.js in the main process) ------------------------------------
-  const DIAL = [
-    { id: 'save', name: '省钱', words: '能用便宜的就用便宜的，检查也不用最贵的。' },
-    { id: 'balanced', name: '均衡', words: '杂活给便宜的 AI，难的和所有检查给最强的；检查不过就换更强的接手。' },
-    { id: 'quality', name: '质量优先', words: '写和查都用最强的，不太在意花费。' },
-  ];
+  const DIAL_WORDS = {
+    save: '简单的活优先用便宜的模型。容易返工的活，也会考虑换更稳的模型。',
+    balanced: '简单的活优先省钱，难活和检查优先选更可靠的模型。',
+    quality: '写和查都优先选更可靠的模型。预计超过月度上限时，会先问你。',
+  };
+  let pendingMode = null;
+  ui.dial.addEventListener('change', async ({ target }) => {
+    const saving = pendingMode !== null;
+    pendingMode = target.value;
+    ui.dialWords.textContent = DIAL_WORDS[pendingMode];
+    if (saving) return;
+    while (pendingMode !== null) {
+      const mode = pendingMode;
+      try { state.dispatchMode = (await api.setDispatchMode(mode)).dispatchMode; }
+      catch { showToast('派活偏好没能保存，请再试一次'); }
+      if (pendingMode === mode) pendingMode = null;
+    }
+    renderCost();
+  });
   const yuan = n => (n >= 100 ? Math.round(n) : n >= 10 ? n.toFixed(1) : n.toFixed(2));
   function renderBudget() {
     const v = state.budget;
@@ -1991,22 +2005,14 @@
     renderCleaning();
     show(ui.costStep, true);
     renderBudget();
-    if (!ui.dial) return;
-    const mode = state.dispatchMode || 'balanced';
-    ui.dial.replaceChildren(...DIAL.map(d => {
-      const b = button(d.name, 'dial-option' + (d.id === mode ? ' on' : ''), async () => {
-        if (d.id === mode) return;
-        state = await api.setDispatchMode(d.id);
-        renderCost();
-      });
-      b.setAttribute('role', 'radio');
-      b.setAttribute('aria-checked', String(d.id === mode));
-      return b;
-    }));
-    ui.dialWords.textContent = (DIAL.find(d => d.id === mode) || DIAL[1]).words;
+    const mode = pendingMode || state.dispatchMode || 'balanced';
+    for (const radio of ui.dial.querySelectorAll('input')) radio.checked = radio.value === mode;
+    ui.dialWords.textContent = DIAL_WORDS[mode];
     const bill = state.bill;
+    show($('dispatch-history'), Boolean(bill?.runs || bill?.cells?.length));
+    renderScores();
     if (!bill || !bill.runs) {
-      ui.bill.replaceChildren(el('div', 'bill-empty muted', '这周还没有派过活。做完一些之后，这里会写花了多少、省了多少、谁表现最好。'));
+      ui.bill.replaceChildren(el('div', 'bill-empty muted', '近 7 天还没有派过活。'));
       return;
     }
     const rows = [el('div', 'bill-head', '这周')];
@@ -2021,55 +2027,10 @@
     }
     if (bill.best) {
       const best = el('div', 'bill-row');
-      best.append(el('span', 'bill-label', '历史一次过审率'), el('span', 'bill-value', bill.best.name),
-        el('span', 'bill-note', bill.best.modules + ' 个模块，' + bill.best.firstPass + '% 一次过审'));
+      best.append(el('span', 'bill-label', '本周首轮过审率最高'), el('span', 'bill-value', bill.best.name),
+        el('span', 'bill-note', bill.best.modules + ' 个模块合计 ' + bill.best.firstPass + '%，包含不同难度'));
       rows.push(best);
     }
-    const detail = el('details', 'bill-details');
-    detail.append(el('summary', '', '同类工作的派活成绩'));
-    for (const cell of bill.cells || []) {
-      const s = cell.first,
-        a = cell.accepted;
-      const range = s.interval.map((v) => Math.round(v * 100) + '%').join('～');
-      detail.append(
-        el(
-          'p',
-          '',
-          cell.provider +
-            '/' +
-            cell.model +
-            ' · ' +
-            { write: '写', review: '查' }[cell.role] +
-            ' · ' +
-            ({ ui: '界面', test: '测试', data: '数据', docs: '文档', chore: '杂活', logic: '功能' }[cell.kind] || cell.kind) +
-            ' · ' +
-            { normal: '普通', hard: '难', unknown: '难度未知' }[cell.difficulty] +
-            '：' +
-            s.label +
-            '。首次通过 ' +
-            s.success +
-            '，退回 ' +
-            s.failure +
-            '，待定 ' +
-            s.pending +
-            '，未知 ' +
-            s.unknown +
-            '。已判定样本的 95% 区间 ' +
-            range +
-            '。人工接受 ' +
-            a.success +
-            '，退回 ' +
-            a.failure +
-            '，待定 ' +
-            a.pending +
-            '，未知 ' +
-            a.unknown +
-            '。'
-        )
-      );
-    }
-    if (!bill.cells?.length) detail.append(el('p', '', '证据不足'));
-    rows.push(detail);
     const kinds = (state.usageKinds || []).filter(k => k.counted);
     if (kinds.length) {
       const spent = el('details', 'bill-details');
@@ -2080,6 +2041,28 @@
       rows.push(spent);
     }
     ui.bill.replaceChildren(...rows);
+  }
+
+  function renderScores() {
+    if (!$('dispatch-history').open) return;
+    const cells = state.bill?.cells || [];
+    $('dispatch-scores').replaceChildren(...(cells.length ? cells.map(scoreLine) : [el('p', '', '证据不足，完成同类工作后会在这里积累记录。')]));
+  }
+  $('dispatch-history').addEventListener('toggle', renderScores);
+
+  function scoreLine(cell) {
+    const { first, accepted } = cell;
+    const kind = { ui: '界面', test: '测试', data: '数据', docs: '文档', chore: '杂活', logic: '功能' }[cell.kind] || cell.kind;
+    const difficulty = { normal: '普通', hard: '较难', unknown: '难度未知' }[cell.difficulty];
+    const model = cell.model === 'default' ? '默认模型' : cell.model;
+    const counts = s => s.success + ' 次，退回 ' + s.failure + ' 次，待定 ' + s.pending + ' 次，未知 ' + s.unknown + ' 次。';
+    const interval = first.interval.map(v => Math.round(v * 100) + '%').join('～');
+    const writing = cell.role === 'write';
+    return el('p', '', (nameOf(cell.provider) || cell.provider) + '（' + model + '） · ' +
+      (writing ? '写' : '查') + ' · ' + kind + ' · ' + difficulty + '。' + first.label + '。' +
+      (writing ? '首稿通过检查 ' : '复查通过后获用户认可 ') + counts(first) +
+      (first.success + first.failure ? '已判定样本的 95% 区间 ' + interval + '。' : '') +
+      (writing ? '最终人工接受 ' + counts(accepted) : ''));
   }
 
   function tokenWords(n) {

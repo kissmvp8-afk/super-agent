@@ -170,12 +170,6 @@ function feasibleJob(job, mode = 'write') {
   const exposure = (costs.rateOf(job.provider, job.model) * planner.timeoutFor(mode)) / 60000;
   return !budget.terms(Math.ceil(exposure * 100) / 100).exceeds;
 }
-function namedEmployee(words, agents) {
-  const text = String(words || '').toLowerCase();
-  return agents.some((a) =>
-    [a.id, a.name, ...a.models.map((m) => m.model)].filter(Boolean).some((label) => text.includes(label.toLowerCase()))
-  );
-}
 function rescueHelpers() {
   if (!settings) return [];
   const held = new Set(throttledProviders());
@@ -184,9 +178,9 @@ function rescueHelpers() {
   return costs.orderHelpers(list, { mode: settings.dispatchMode, ranking: providers.RANKING.write, scorecard:scorecard?.cells.available?null:scorecard, quotas: liveQuota.forRouting(quota.LIVE) });
 }
 
-// What the planning AI reads about an AI besides its strengths: how it is paid for, what is left, how it did here.
+// Exact-cell history is applied after the outline exists. Only the legacy fallback uses pooled provider history.
 function costWords(id) {
-  return costs.costNote(id, liveQuota.forRouting(quota.LIVE)[id] || null) + (scorecard ? scorecard.line(id) : '');
+  return costs.costNote(id, liveQuota.forRouting(quota.LIVE)[id] || null) + (scorecard && !scorecard.cells.available ? scorecard.line(id) : '');
 }
 
 // The rules for handing out modules by cost, for the planning AI (the dial, try-outs of kinds of work with too few records).
@@ -1171,7 +1165,8 @@ function registerActions() {
     if (!lane || lane === 'plan') return 'plan';
     const small = lane === 'fast' ? coordinator.fastAllowed(text) : coordinator.smallChange(text);
     if (!small || (item.place && item.place.template !== 'build') || modeFor(folder, item.id)) return 'plan';
-    if (new Set(agents().map(a => a.id)).size < 2 || !listProjectFilesShallow(folder, 5).length) return 'plan';
+    const list = agents();
+    if (list.length < 2 || coordinator.namedEmployee(text, list) || !listProjectFilesShallow(folder, 5).length) return 'plan';
     return 'fast';
   }
 
@@ -1367,13 +1362,14 @@ function registerActions() {
         if (kind !== 'draft' && kind !== 'revise') return;
         try {
           const { modules } = await callIn(project.folder, 'outline.review_input', {
-            request, output, score_for: kind, professional: lists.professional,
+            request, output, score_for: kind, professional: lists.professional, roles: lists.roles,
           });
           const choices = lists.agents.flatMap(a => a.models.map(m => ({provider:a.id, model:m.model}))).filter(job=>feasibleJob(job));
-          const specified = kind === 'revise' || namedEmployee(item.text,lists.agents);
+          const specified = coordinator.namedEmployee(item.text, lists.agents) ||
+            (kind === 'revise' && coordinator.namedEmployee(userWords, lists.agents));
           const quotas = liveQuota.forRouting(quota.LIVE);
           lists.scores = modules.map(m => costs.recommend(m, choices, scorecard?.cells, settings.dispatchMode,
-            specified ? {write:true,review:true} : settings.pinnedRoles, { quotas }));
+            specified || (kind === 'revise' && !m.fixed_dispatch) ? {write:true,review:true} : settings.pinnedRoles, { quotas }));
         } catch { delete lists.scores; /* the planning ledger still validates the original output */ }
       };
       const storeOutline = async output => {
@@ -1410,11 +1406,13 @@ function registerActions() {
   // zero-token preflight checks, cross-AI review, native confirmation, and rollback.
   handle('outline:fast', async request => {
     if (typeof request !== 'string') throw new Error('refused');
-    if (modeFor(projectInfo().folder, request)) {
+    const item = await backendCall('request.get', { request });
+    const list = agents();
+    // A saved fast lane or the manual shortcut must respect complex work and the user's named team too.
+    if (modeFor(projectInfo().folder, request) || !coordinator.fastAllowed(item.text, list)) {
       await runOutline(request, 'draft');
       return { approved: false };
     }
-    const list = agents();
     if (!list.length) throw new Error('请先在“AI 助手”里连接至少一个 AI');
     const pick = id => list.find(a => a.id === id) || null;
     const writerAgent = pick(settings.roles.write) || providers.RANKING.write.map(pick).find(Boolean) || list[0];
@@ -1425,11 +1423,9 @@ function registerActions() {
     const levels = costs.fastLevels(settings.dispatchMode);   // cheap ones do, expensive ones check (均衡)
     const writeJob = { provider: writerAgent.id, model: providers.modelFor(writerAgent.id, levels.write) };
     const reviewJob = { provider: reviewerAgent.id, model: providers.modelFor(reviewerAgent.id, levels.review) };
-    const item=await backendCall('request.get',{request});
     const fast={name:'快速改动',what:item.text,difficulty:'normal',dispatch:{write:writeJob,review:reviewJob}};
     const choices=level=>list.map(a=>({provider:a.id,model:providers.modelFor(a.id,level)})).filter(job=>feasibleJob(job));
-    const explicit=namedEmployee(item.text,list);
-    const pin=explicit?{write:true,review:true}:settings.pinnedRoles;
+    const pin=settings.pinnedRoles;
     const quotas = liveQuota.forRouting(quota.LIVE);
     const write=costs.recommend(fast,choices(levels.write),scorecard?.cells,settings.dispatchMode,{...pin,review:true},{ quotas }).write || writeJob;
     fast.dispatch.write=write;

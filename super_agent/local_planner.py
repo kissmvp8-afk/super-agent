@@ -81,7 +81,7 @@ RULES = '''规则：
    让不同的家分管不同的项，检查的那一项不要和写的那一项同一家）；模块里用到它的那几步，dispatch
    必须照 parts 写。用户的角色标着“分工”的也一样：哪一步固定了哪家 AI，就按它分配。
 10. after：这个模块要等哪些模块先做完才能开始（写那些模块的 folder）。软件会让没有前置的模块同时开工，前置一做完就自动接上，
-   所以只写真正需要的前置（要用到对方的代码或数据），不需要就写空列表或不写，不能互相等待转成圈。如果只是要用对方的一小部分
+   所以只写真正需要的前置（要用到对方的代码或数据），没有前置时明确写空列表 []，不能互相等待转成圈。如果只是要用对方的一小部分
    （比如一个接口、一个数据格式），把这一小部分单独拆成一个小模块放在前面，让后面的模块尽早开工。
 11. scale：说明这个项目有多大。signals 列出符合的（没有就写空列表）：ui（有界面）、api（有前后端之间或对外的接口）、db（有数据库或
    要长期保存的数据）、sensitive（涉及登录、付款或个人信息）、existing（改的是已有的大项目）。areas 把模块按负责的部分分组，
@@ -230,10 +230,10 @@ def check_against(outline, agents, candidates):
             if chosen['provider'] not in offered or chosen['model'] not in offered[chosen['provider']]:
                 raise OutlineError('AI 给模块 %d 分配了你没有的 AI 或模型，请再试一次' % n)
         if len(offered) > 1 and module['dispatch']['write']['provider'] == module['dispatch']['review']['provider'] \
-                and not _pinned_review(outline, module):
+                and not role_is_fixed(outline, (module.get('roles') or {}).get('review'), 'review'):
             raise OutlineError('AI 让同一家既写又检查模块 %d，连上的 AI 不止一家时要换一家来检查，请再试一次' % n)
         for rid, given in (module['dispatch'].get('extra') or {}).items():
-            if len(offered) > 1 and given['provider'] == module['dispatch']['write']['provider'] and not _pinned(outline, rid):
+            if len(offered) > 1 and given['provider'] == module['dispatch']['write']['provider'] and not role_is_fixed(outline, rid):
                 raise OutlineError('AI 让写模块 %d 的同一家来补充或复查，连上的 AI 不止一家时要换一家，请再试一次' % n)
         for item in module['reuse']:
             if item['id'] not in library:
@@ -242,15 +242,10 @@ def check_against(outline, agents, candidates):
     return validate(outline)
 
 
-def _pinned(outline, rid, which=None):
-    """Whether a role (the user's, or one the planning AI made) fixed which AI does its step (the review, or its extra job); then that
-    AI may be the one that also writes."""
+def role_is_fixed(outline, rid, which=None):
+    """Whether the outline's copy of this role binds this particular step to an AI."""
     chosen = next((r for r in outline.get('roles', []) if r['id'] == rid), None) if rid else None
     return chosen is not None and role_ai(chosen, which or extra_step(chosen)) is not None
-
-
-def _pinned_review(outline, module):
-    return _pinned(outline, (module.get('roles') or {}).get('review'), 'review')
 
 
 def _ending(start, end):
