@@ -590,7 +590,6 @@ li.open > .fold, .open > .fold { grid-template-rows: 1fr; }
   .nudge-line.waits .dot { animation: none; }
 }
 
-.project-ideas-pill { margin: 10px 0 2px; }
 #detail:has(#experiment-charts:not([hidden])) .stream { padding-bottom: 18px; }
 #experiment-charts { max-width: 640px; margin: 0 auto; padding: 14px 18px calc(28px + var(--safe-b)); border-top: 1px solid var(--line); }
 #experiment-charts .rs-svg { stroke: none; }

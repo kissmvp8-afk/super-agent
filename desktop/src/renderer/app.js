@@ -456,12 +456,6 @@
       $('home-ideas').querySelector('em').textContent = n ? n + ' 个在聊' : '';
     } catch { /* later */ }
   }
-  async function projectIdeas(ref = null) {
-    const rows = await api.listProjects();
-    const id = rows.find(p=>p.folder === state.project?.folder)?.cityId;
-    if (id) openIdeas(id,ref);
-  }
-  $('project-ideas').onclick = ()=>projectIdeas().catch(err=>showToast(plainError(err)));
   const SEED_ROWS = [['who', '给谁用'], ['core', '最核心'], ['skip', '先不做'], ['size', '大概多大'], ['success','怎么算成功'], ['floors','楼层'], ['experts','专家']];
   function seedCard(m) {
     const card = el('div', 'seed-card' + (m.founded ? ' founded' : ''));
@@ -6250,7 +6244,6 @@
     head.append(el('span', null, who));
     box.append(head, el('div', 'hub-msg-text', m.text));
 
-    if (m.ideaRef) box.append(button('打开灵感卡','link',()=>projectIdeas(m.ideaRef)));
     // 项目总管拿不准这句话是补进没做完的需求还是另起一条：问一句，两个按钮
     if (m.kind === 'route-ask' && m.routeAsk) {
       const title = m.routeAsk.title || '那条需求';

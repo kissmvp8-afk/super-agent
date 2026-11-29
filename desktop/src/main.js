@@ -3108,9 +3108,8 @@ function registerActions() {
       const rooms = (settings.projects || []).map(folder=>({folder,name:path.basename(folder)}));
       doing.say('正在看这句话该谁来接');
       const relayed = await districtInquiry(building.floors,rooms,cleanText,project.folder,building.reopen);
-      const last = projectStore.get(project.folder).messages.at(-1);
-      const continuation = !/^(?:请|帮我|新增|修改|实现|开发|添加|删除|把)/.test(cleanText) && last?.kind === 'idea' ? last.ideaRef : null;
-      const result = relayed ? {reply:relayed} : await ideas.turn({text:cleanText,scope:projectId(project.folder),floor,ref:ref || continuation,strict:true});
+      // 灵感箱只归小区总管：和项目助手说的话不存成灵感卡（2026-11-29 用户定），照常当需求、补充或问题处理
+      const result = relayed ? {reply:relayed} : null;
       if (result) {
         projectStore.appendMessage(project.folder,{role:'user',text:cleanText});
         const reply = projectStore.appendMessage(project.folder,{role:'coordinator',kind:result.card ? 'idea' : 'answer',text:result.reply,
