@@ -293,7 +293,7 @@
   function said(m) {
     if (m.role === 'user') return '<div class="turn" data-id="' + esc(m.id) + '"><div class="me">' + esc(m.text) + '</div></div>';
     const lines = m.text.split(/\n+/).filter(Boolean).map(l => '<p>' + esc(l) + '</p>').join('');
-    return '<div class="turn" data-id="' + esc(m.id) + '"><div class="ai">' + lines + (m.ideaRef ? '<button type="button" data-open-idea="' + esc(m.ideaRef.id) + '">打开灵感卡</button>' : '') + suggestionChoices(m) + routeAsk(m) + '</div></div>';
+    return '<div class="turn" data-id="' + esc(m.id) + '"><div class="ai">' + lines + suggestionChoices(m) + routeAsk(m) + '</div></div>';
   }
 
   // 项目总管拿不准一句话是补进没做完的需求，还是另起一条：问一句，两个按钮
@@ -322,7 +322,6 @@
     finally { routing.delete(key); if (viewing === project) drawHome(); }
   });
 
-  $('list').addEventListener('click',event=>{const b=event.target.closest('[data-open-idea]');if(b) openIdeas(viewing,{id:b.dataset.openIdea});});
   // 大纲会审里两边说不到一起的那条：你选听谁的
   $('stream').addEventListener('click', event => {
     const b = event.target.closest('[data-review-item]');
@@ -486,7 +485,6 @@
     const n = Number.isInteger(state?.ideas) ? state.ideas : 0;
     $('home-ideas').querySelector('em').textContent = n ? n + ' 个在聊' : '';
   }
-  $('project-ideas').onclick = ()=>openIdeas(viewing);
   let lastChatTurn = '';
   function drawChat() {
     const on = chat.length > 0 || thinking;
