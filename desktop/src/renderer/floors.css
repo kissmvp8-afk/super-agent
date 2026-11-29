@@ -99,6 +99,9 @@
 .fl-win-sub { max-width: 92px; padding: 0 5px; border-radius: 999px; font-size: 9px; line-height: 1.25;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   color: var(--ink-soft); background: color-mix(in srgb, var(--panel) 84%, transparent); }
+/* four seats (the research floor): narrower labels so neighbours never overlap */
+.fl-agents.four .fl-win-cap { max-width: 68px; }
+.fl-agents.four .fl-win-sub { max-width: 66px; }
 .fl-win-agent.is-working .fl-win-cap { border-color: color-mix(in srgb, var(--bird, var(--accent)) 45%, var(--line)); }
 .fl-win-alert { position: absolute; top: -5px; right: 2px; min-width: 14px; height: 14px; border-radius: 999px;
   background: var(--accent); color: var(--accent-text); font: 700 10px/14px var(--font-sans, sans-serif); text-align: center;

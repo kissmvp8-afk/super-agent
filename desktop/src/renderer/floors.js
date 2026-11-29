@@ -336,7 +336,8 @@
     if (need) return '等你确认';
     if (template === 'survey') return /点|查|复/.test(job) ? '核对出处' : '查方案';
     if (template === 'research') {
-      if (job === '实验') return working ? '跑实验' : '看实验';
+      // job may come as "实验执行 实验" (seat title and job together)
+      if (/(?:^|\s)实验$|实验执行/.test(job)) return working ? '跑实验' : '看实验';
       if (/点|查/.test(job)) return '点评方案';
       return /算法/.test(job) ? '写算法' : '定路线';
     }
@@ -416,6 +417,8 @@
     const matchedRoles = rolesForFloor(f, data.customRoles);
     const fallbackProvider = f.gate?.provider || (data.defaultAi && (data.defaultAi[f.template] || data.defaultAi.default)) || 'claude';
     const criticProvider = altProvider(fallbackProvider, data.defaultAi);
+    // The research floor has four seats: astra plans, Claude decides the algorithm, the runner does, another AI reviews (2026-11-29).
+    const seats = f.template === 'research' ? 4 : 3;
     const candidates = [];
     for (const room of f.rooms || []) {
       for (const t of room.team || []) {
@@ -453,7 +456,7 @@
         sub: ai + ' · ' + verb,
         tip: roleTitle + '（由 ' + ai + ' 负责 ' + c.job + '）· ' + (c.needWords ? c.needWords : c.working ? '正在' + verb + (c.requestText ? '：' + c.requestText : '') : verb + (c.requestText ? ' · ' + c.requestText : '')),
       });
-      if (chosen.length >= 3) break;
+      if (chosen.length >= seats) break;
     }
     const researchRunning = f.template === 'research' && f.research && Object.values(f.research).some(x => x && x.running);
     const researchAsk = f.template === 'research' && f.research && Object.values(f.research).find(x => x && x.ask);
@@ -463,7 +466,7 @@
 
     // Add configured custom roles (e.g. 界面设计师, 测试员, 安全员, 文档员) when space remains on the floor.
     for (const r of matchedRoles) {
-      if (chosen.length >= 3) break;
+      if (chosen.length >= seats) break;
       if (chosen.some(c => c.name === r.name)) continue;
       const roleKind = inferRoleKind(r.name, f.template, r.summary);
       const step = r.steps?.[0] || 'write';
@@ -511,7 +514,7 @@
         tip: d.role + '（' + ai + '）· ' + (researchAsk ? researchAsk.ask.words : f.state === 'done' ? '这一层已经做好' : verb),
       });
     }
-    return chosen.slice(0, 3);
+    return chosen.slice(0, seats);
   }
 
   function mount(host, { onSelect = () => {}, onAgentClick = null, onAdd = async () => {}, onRemove = async () => {},
@@ -725,8 +728,8 @@
         facade.addEventListener('click', () => onSelect(data.selected === f.id ? null : f.id));
         facade.append(makeSceneSvg(f.template, f.state, working, hasAlert, f, floorRoles));
 
-        const agentsLayer = el('div', 'fl-agents');
-        const slots = agents.length === 1 ? [36] : agents.length === 2 ? [27, 68] : [18, 49, 80];
+        const agentsLayer = el('div', 'fl-agents' + (agents.length > 3 ? ' four' : ''));
+        const slots = agents.length === 1 ? [36] : agents.length === 2 ? [27, 68] : agents.length === 3 ? [18, 49, 80] : [11, 36, 61, 86];
         agents.forEach((a, idx) => {
           const btn = el('button', 'fl-win-agent' + (a.kind === 'worker' ? ' is-worker' : ' is-role') + (a.working ? ' is-working' : ''));
           btn.type = 'button';
