@@ -1,10 +1,147 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024"><defs>
-<linearGradient id="paper" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fcfaf6"/><stop offset="1" stop-color="#eee8dd"/></linearGradient>
-<linearGradient id="ink" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#36332f"/><stop offset="1" stop-color="#23211e"/></linearGradient>
-<linearGradient id="clay" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#cc7152"/><stop offset="1" stop-color="#a94e33"/></linearGradient>
-<linearGradient id="clayd" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#d98263"/><stop offset="1" stop-color="#b5583a"/></linearGradient>
-<filter id="sh" x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="14" stdDeviation="18" flood-color="#3c2d1e" flood-opacity=".18"/></filter>
-</defs>
-<rect x="100" y="100" width="824" height="824" rx="185" fill="url(#paper)" filter="url(#sh)"/>
-<rect x="101.5" y="101.5" width="821" height="821" rx="183.5" fill="none" stroke="rgba(255,255,255,.9)" stroke-width="3"/>
-<g shape-rendering="crispEdges"><path fill="#b5583a" d="M472 232h40v40h-40zM512 232h40v40h-40zM472 272h40v40h-40zM472 312h40v40h-40zM512 312h40v40h-40zM432 352h40v40h-40zM472 352h40v40h-40zM512 352h40v40h-40zM392 392h40v40h-40zM432 392h40v40h-40zM472 392h40v40h-40zM512 392h40v40h-40zM392 432h40v40h-40zM432 432h40v40h-40zM472 432h40v40h-40zM512 432h40v40h-40zM432 472h40v40h-40zM472 472h40v40h-40z"/><path fill="#94442b" d="M512 272h40v40h-40zM552 312h40v40h-40zM552 352h40v40h-40zM592 352h40v40h-40zM552 392h40v40h-40zM592 392h40v40h-40zM552 432h40v40h-40zM592 432h40v40h-40zM512 472h40v40h-40zM552 472h40v40h-40z"/><path fill="#e2a083" d="M432 312h40v40h-40zM392 352h40v40h-40z"/><path fill="#b5583a70" d="M392 592h40v40h-40zM432 592h40v40h-40zM472 592h40v40h-40zM512 592h40v40h-40zM552 592h40v40h-40zM592 592h40v40h-40zM272 632h40v40h-40zM312 632h40v40h-40zM352 632h40v40h-40zM632 632h40v40h-40zM672 632h40v40h-40zM712 632h40v40h-40zM232 672h40v40h-40zM752 672h40v40h-40zM272 712h40v40h-40zM312 712h40v40h-40zM352 712h40v40h-40zM632 712h40v40h-40zM672 712h40v40h-40zM712 712h40v40h-40zM392 752h40v40h-40zM432 752h40v40h-40zM472 752h40v40h-40zM512 752h40v40h-40zM552 752h40v40h-40zM592 752h40v40h-40z"/><path fill="#b5583a" d="M432 672h40v40h-40zM472 672h40v40h-40zM512 672h40v40h-40zM552 672h40v40h-40z"/></g></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <!-- Official Apple HIG G2-continuous macOS squircle (824x824 centered at 512,512, R=185.4, 60% corner smoothing) -->
+    <path id="squircle" d="M 383.4 100.0 H 640.6 C 722.2 100.0 763.0 100.0 799.8 111.7 C 854.9 131.3 892.7 169.1 912.3 224.2 C 924.0 261.0 924.0 301.8 924.0 383.4 V 640.6 C 924.0 722.2 924.0 763.0 912.3 799.8 C 892.7 854.9 854.9 892.7 799.8 912.3 C 763.0 924.0 722.2 924.0 640.6 924.0 H 383.4 C 301.8 924.0 261.0 924.0 224.2 912.3 C 169.1 892.7 131.3 854.9 111.7 799.8 C 100.0 763.0 100.0 722.2 100.0 640.6 V 383.4 C 100.0 301.8 100.0 261.0 111.7 224.2 C 131.3 169.1 169.1 131.3 224.2 111.7 C 261.0 100.0 301.8 100.0 383.4 100.0 Z"/>
+    <clipPath id="clip-squircle"><use href="#squircle"/></clipPath>
+
+    <!-- Organic liquid droplet with surface-tension S-curve neck & softly rounded micro-apex -->
+    <path id="drop" d="M 512 222 C 519 222 524 238 536 266 C 564 330 634 390 634 466 C 634 536 580 586 512 586 C 444 586 390 536 390 466 C 390 390 460 330 488 266 C 500 238 505 222 512 222 Z"/>
+    <clipPath id="clip-drop"><use href="#drop"/></clipPath>
+
+    <!-- Grounded macOS Dock drop shadow -->
+    <filter id="tile-shadow" x="-18%" y="-14%" width="136%" height="142%">
+      <feDropShadow dx="0" dy="18" stdDeviation="20" flood-color="#120A06" flood-opacity="0.34"/>
+      <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#120A06" flood-opacity="0.22"/>
+    </filter>
+
+    <filter id="drop-shadow" x="-45%" y="-30%" width="190%" height="190%">
+      <feDropShadow dx="0" dy="26" stdDeviation="20" flood-color="#090402" flood-opacity="0.58"/>
+    </filter>
+    <filter id="soft-blur" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="4.5"/>
+    </filter>
+    <filter id="spec-blur" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="6.5"/>
+    </filter>
+    <filter id="glow-blur" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur stdDeviation="16"/>
+    </filter>
+    <filter id="ring-glow" x="-30%" y="-80%" width="160%" height="260%">
+      <feGaussianBlur stdDeviation="9"/>
+    </filter>
+
+    <!-- Warm smoked-obsidian ceramic / urushi lacquer tile -->
+    <linearGradient id="obsidian-bg" x1="0.5" y1="0" x2="0.5" y2="1">
+      <stop offset="0%" stop-color="#332C28"/>
+      <stop offset="46%" stop-color="#221D1A"/>
+      <stop offset="100%" stop-color="#14110F"/>
+    </linearGradient>
+
+    <radialGradient id="studio-dome" cx="50%" cy="6%" r="68%">
+      <stop offset="0%" stop-color="#FFF5EB" stop-opacity="0.12"/>
+      <stop offset="50%" stop-color="#FFF0E2" stop-opacity="0.03"/>
+      <stop offset="100%" stop-color="#FFF0E2" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="ember-pool" cx="50%" cy="67%" r="58%">
+      <stop offset="0%" stop-color="#DF734B" stop-opacity="0.30"/>
+      <stop offset="42%" stop-color="#8C391F" stop-opacity="0.13"/>
+      <stop offset="100%" stop-color="#1C1715" stop-opacity="0"/>
+    </radialGradient>
+
+    <linearGradient id="bevel-rim" x1="0.5" y1="0" x2="0.5" y2="1">
+      <stop offset="0%" stop-color="#FFF7F0" stop-opacity="0.34"/>
+      <stop offset="22%" stop-color="#FFF7F0" stop-opacity="0.09"/>
+      <stop offset="78%" stop-color="#000000" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#EBA07A" stop-opacity="0.20"/>
+    </linearGradient>
+
+    <!-- Water ripple gradients (wet, luminous front crescent, receding softly behind) -->
+    <linearGradient id="ripple-outer" x1="0.5" y1="0" x2="0.5" y2="1">
+      <stop offset="0%" stop-color="#C86D4A" stop-opacity="0.10"/>
+      <stop offset="48%" stop-color="#E3906B" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#F9CFB3" stop-opacity="0.62"/>
+    </linearGradient>
+
+    <linearGradient id="ripple-inner" x1="0.5" y1="0" x2="0.5" y2="1">
+      <stop offset="0%" stop-color="#C86B48" stop-opacity="0.20"/>
+      <stop offset="46%" stop-color="#ED9C76" stop-opacity="0.66"/>
+      <stop offset="100%" stop-color="#FFF0E2" stop-opacity="0.96"/>
+    </linearGradient>
+
+    <radialGradient id="water-reflection" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#FFEDE0" stop-opacity="0.90"/>
+      <stop offset="36%" stop-color="#E5855D" stop-opacity="0.50"/>
+      <stop offset="76%" stop-color="#B55233" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#B55233" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Blown-glass / kiln-glazed liquid terracotta droplet -->
+    <radialGradient id="drop-body" cx="38%" cy="32%" r="72%" fx="34%" fy="28%">
+      <stop offset="0%" stop-color="#F8B58F"/>
+      <stop offset="26%" stop-color="#E17952"/>
+      <stop offset="66%" stop-color="#B84B2B"/>
+      <stop offset="100%" stop-color="#6B2010"/>
+    </radialGradient>
+
+    <radialGradient id="drop-caustic" cx="54%" cy="80%" r="44%">
+      <stop offset="0%" stop-color="#FFD8BA" stop-opacity="0.76"/>
+      <stop offset="46%" stop-color="#EC8B5F" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#B84B2B" stop-opacity="0"/>
+    </radialGradient>
+
+    <linearGradient id="drop-specular" x1="0.2" y1="0" x2="0.7" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.90"/>
+      <stop offset="48%" stop-color="#FFF4EA" stop-opacity="0.52"/>
+      <stop offset="100%" stop-color="#FFF0E3" stop-opacity="0"/>
+    </linearGradient>
+
+    <linearGradient id="drop-rim" x1="0.22" y1="0" x2="0.78" y2="1">
+      <stop offset="0%" stop-color="#FFF4EA" stop-opacity="0.58"/>
+      <stop offset="48%" stop-color="#E58B65" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#FFC7A6" stop-opacity="0.52"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Base Tile -->
+  <g filter="url(#tile-shadow)">
+    <use href="#squircle" fill="url(#obsidian-bg)"/>
+  </g>
+
+  <g clip-path="url(#clip-squircle)">
+    <!-- Studio overhead softbox sheen & warm subsurface pool glow -->
+    <rect x="100" y="100" width="824" height="824" fill="url(#studio-dome)"/>
+    <rect x="100" y="100" width="824" height="824" fill="url(#ember-pool)"/>
+
+    <!-- Calm water ripples (perspectival concentric rings: "如水" + architectural tiers) -->
+    <ellipse cx="512" cy="692" rx="164" ry="50" fill="none" stroke="#E07D55" stroke-opacity="0.30" stroke-width="22" filter="url(#ring-glow)"/>
+    <ellipse cx="512" cy="692" rx="268" ry="82" fill="none" stroke="url(#ripple-outer)" stroke-width="7.5"/>
+    <ellipse cx="512" cy="692" rx="164" ry="50" fill="none" stroke="url(#ripple-inner)" stroke-width="11"/>
+    <!-- Subtle inner liquid sheen on primary ripple -->
+    <ellipse cx="512" cy="692" rx="164" ry="50" fill="none" stroke="#FFF6EE" stroke-opacity="0.26" stroke-width="3.5" filter="url(#soft-blur)"/>
+    <!-- Mirror reflection directly under droplet -->
+    <ellipse cx="512" cy="692" rx="84" ry="23" fill="url(#water-reflection)"/>
+    <ellipse cx="512" cy="692" rx="34" ry="8.5" fill="#FFF6EE" fill-opacity="0.62" filter="url(#soft-blur)"/>
+
+    <!-- Centerpiece: Sculptural Liquid Terracotta Droplet -->
+    <g filter="url(#drop-shadow)">
+      <use href="#drop" fill="url(#drop-body)"/>
+    </g>
+
+    <g clip-path="url(#clip-drop)">
+      <!-- Internal lower-belly caustic bounce light -->
+      <ellipse cx="520" cy="538" rx="108" ry="74" fill="url(#drop-caustic)" filter="url(#glow-blur)"/>
+      <!-- Right-side deep contour shading for sculptural volume -->
+      <path d="M 548 250 C 612 344 646 418 628 508 C 612 564 560 592 512 590 C 568 574 606 522 606 462 C 606 392 568 312 548 250 Z" fill="#3B1007" fill-opacity="0.30" filter="url(#spec-blur)"/>
+      <!-- Continuous silky liquid-glass specular crescent hugging the S-curve -->
+      <path d="M 484 316 C 452 362 414 416 414 470 C 414 498 426 518 440 526 C 433 502 432 476 439 446 C 448 408 468 364 491 328 C 495 320 490 310 484 316 Z" fill="url(#drop-specular)" filter="url(#spec-blur)"/>
+      <!-- Soft inner highlight core along upper-left shoulder -->
+      <path d="M 472 348 C 448 386 426 426 426 464 C 426 474 429 482 434 486 C 432 474 433 458 439 438 C 447 410 462 378 477 355 C 479 351 475 344 472 348 Z" fill="#FFFDFB" fill-opacity="0.58" filter="url(#soft-blur)"/>
+      <!-- Inner Fresnel rim -->
+      <use href="#drop" fill="none" stroke="url(#drop-rim)" stroke-width="3"/>
+    </g>
+
+    <!-- Precision machined inner squircle bevel -->
+    <use href="#squircle" fill="none" stroke="url(#bevel-rim)" stroke-width="3.5"/>
+  </g>
+</svg>

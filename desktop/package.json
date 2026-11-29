@@ -14,6 +14,7 @@
     "test": "node --test \"test/*.test.js\"",
     "e2e": "node test/e2e.js",
     "tailnet": "node build/build-tailnet.js",
+    "icons": "node build/build-icons.js",
     "dist:win": "node build/fetch-runtimes.js && node build/build-tailnet.js && electron-builder --win --publish never",
     "dist:mac": "node build/build-tailnet.js && electron-builder --mac --publish never"
   },

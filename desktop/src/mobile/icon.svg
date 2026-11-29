@@ -1,1 +1,102 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="112" fill="#f7f5f0"/><path d="M128 300c48-56 96-56 128 0s80 56 128 0" fill="none" stroke="#b5583a" stroke-width="34" stroke-linecap="round"/><path d="M128 216c48-56 96-56 128 0s80 56 128 0" fill="none" stroke="#b5583a" stroke-opacity=".38" stroke-width="34" stroke-linecap="round"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <!-- Full-bleed mobile icon matching desktop v2 (iOS / Android apply their own hardware squircle mask) -->
+    <path id="m-drop" d="M 256 76 C 260.5 76 263.5 86 271 104 C 288 144 332 181 332 228 C 332 272 298 304 256 304 C 214 304 180 272 180 228 C 180 181 224 144 241 104 C 248.5 86 251.5 76 256 76 Z"/>
+    <clipPath id="m-clip-drop"><use href="#m-drop"/></clipPath>
+
+    <filter id="m-drop-shadow" x="-45%" y="-30%" width="190%" height="190%">
+      <feDropShadow dx="0" dy="16" stdDeviation="12.5" flood-color="#090402" flood-opacity="0.58"/>
+    </filter>
+    <filter id="m-soft" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="2.8"/>
+    </filter>
+    <filter id="m-spec" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="4"/>
+    </filter>
+    <filter id="m-glow" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur stdDeviation="10"/>
+    </filter>
+    <filter id="m-ring-glow" x="-30%" y="-80%" width="160%" height="260%">
+      <feGaussianBlur stdDeviation="5.5"/>
+    </filter>
+
+    <linearGradient id="m-bg" x1="0.5" y1="0" x2="0.5" y2="1">
+      <stop offset="0%" stop-color="#332C28"/>
+      <stop offset="46%" stop-color="#221D1A"/>
+      <stop offset="100%" stop-color="#14110F"/>
+    </linearGradient>
+    <radialGradient id="m-dome" cx="50%" cy="6%" r="68%">
+      <stop offset="0%" stop-color="#FFF5EB" stop-opacity="0.12"/>
+      <stop offset="50%" stop-color="#FFF0E2" stop-opacity="0.03"/>
+      <stop offset="100%" stop-color="#FFF0E2" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="m-ember" cx="50%" cy="69%" r="58%">
+      <stop offset="0%" stop-color="#DF734B" stop-opacity="0.30"/>
+      <stop offset="42%" stop-color="#8C391F" stop-opacity="0.13"/>
+      <stop offset="100%" stop-color="#1C1715" stop-opacity="0"/>
+    </radialGradient>
+
+    <linearGradient id="m-r-outer" x1="0.5" y1="0" x2="0.5" y2="1">
+      <stop offset="0%" stop-color="#C86D4A" stop-opacity="0.10"/>
+      <stop offset="48%" stop-color="#E3906B" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#F9CFB3" stop-opacity="0.62"/>
+    </linearGradient>
+    <linearGradient id="m-r-inner" x1="0.5" y1="0" x2="0.5" y2="1">
+      <stop offset="0%" stop-color="#C86B48" stop-opacity="0.20"/>
+      <stop offset="46%" stop-color="#ED9C76" stop-opacity="0.66"/>
+      <stop offset="100%" stop-color="#FFF0E2" stop-opacity="0.96"/>
+    </linearGradient>
+    <radialGradient id="m-refl" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#FFEDE0" stop-opacity="0.90"/>
+      <stop offset="36%" stop-color="#E5855D" stop-opacity="0.50"/>
+      <stop offset="76%" stop-color="#B55233" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#B55233" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="m-drop-body" cx="38%" cy="32%" r="72%" fx="34%" fy="28%">
+      <stop offset="0%" stop-color="#F8B58F"/>
+      <stop offset="26%" stop-color="#E17952"/>
+      <stop offset="66%" stop-color="#B84B2B"/>
+      <stop offset="100%" stop-color="#6B2010"/>
+    </radialGradient>
+    <radialGradient id="m-drop-caustic" cx="54%" cy="80%" r="44%">
+      <stop offset="0%" stop-color="#FFD8BA" stop-opacity="0.76"/>
+      <stop offset="46%" stop-color="#EC8B5F" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#B84B2B" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="m-drop-spec" x1="0.2" y1="0" x2="0.7" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.90"/>
+      <stop offset="48%" stop-color="#FFF4EA" stop-opacity="0.52"/>
+      <stop offset="100%" stop-color="#FFF0E3" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="m-drop-rim" x1="0.22" y1="0" x2="0.78" y2="1">
+      <stop offset="0%" stop-color="#FFF4EA" stop-opacity="0.58"/>
+      <stop offset="48%" stop-color="#E58B65" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#FFC7A6" stop-opacity="0.52"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="512" height="512" fill="url(#m-bg)"/>
+  <rect width="512" height="512" fill="url(#m-dome)"/>
+  <rect width="512" height="512" fill="url(#m-ember)"/>
+
+  <!-- Concentric water ripples -->
+  <ellipse cx="256" cy="370" rx="103" ry="31" fill="none" stroke="#E07D55" stroke-opacity="0.30" stroke-width="14" filter="url(#m-ring-glow)"/>
+  <ellipse cx="256" cy="370" rx="168" ry="51" fill="none" stroke="url(#m-r-outer)" stroke-width="5"/>
+  <ellipse cx="256" cy="370" rx="103" ry="31" fill="none" stroke="url(#m-r-inner)" stroke-width="7.2"/>
+  <ellipse cx="256" cy="370" rx="103" ry="31" fill="none" stroke="#FFF6EE" stroke-opacity="0.26" stroke-width="2.2" filter="url(#m-soft)"/>
+  <ellipse cx="256" cy="370" rx="53" ry="14.5" fill="url(#m-refl)"/>
+  <ellipse cx="256" cy="370" rx="21" ry="5.5" fill="#FFF6EE" fill-opacity="0.62" filter="url(#m-soft)"/>
+
+  <!-- Sculptural liquid terracotta droplet -->
+  <g filter="url(#m-drop-shadow)">
+    <use href="#m-drop" fill="url(#m-drop-body)"/>
+  </g>
+  <g clip-path="url(#m-clip-drop)">
+    <ellipse cx="261" cy="274" rx="68" ry="46" fill="url(#m-drop-caustic)" filter="url(#m-glow)"/>
+    <path d="M 278 94 C 318 153 339 199 328 255 C 318 290 286 308 256 306 C 291 296 314 264 314 226 C 314 182 291 132 278 94 Z" fill="#3B1007" fill-opacity="0.30" filter="url(#m-spec)"/>
+    <path d="M 239 135 C 219 164 195 198 195 231 C 195 249 202 261 211 266 C 207 251 206 235 211 216 C 216 193 229 165 243 143 C 245 138 242 132 239 135 Z" fill="url(#m-drop-spec)" filter="url(#m-spec)"/>
+    <path d="M 231 155 C 216 179 202 204 202 227 C 202 234 204 239 207 241 C 206 234 207 224 211 211 C 216 194 225 174 234 159 C 235 157 233 153 231 155 Z" fill="#FFFDFB" fill-opacity="0.58" filter="url(#m-soft)"/>
+    <use href="#m-drop" fill="none" stroke="url(#m-drop-rim)" stroke-width="2"/>
+  </g>
+</svg>
