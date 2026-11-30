@@ -58,7 +58,7 @@
 .fl-what { font-size: 12px; color: var(--ink-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* cutaway glass facade showing themed workspace + working AI & scenario role characters */
-.fl-facade { position: relative; height: 90px; margin: 5px 7px 7px; border-radius: 6px; overflow: hidden; cursor: pointer;
+.fl-facade { position: relative; height: 92px; margin: 5px 7px 7px; border-radius: 6px; overflow: hidden; cursor: pointer;
   border: 2px solid color-mix(in srgb, var(--trunk) 85%, var(--line));
   background: color-mix(in srgb, var(--soft) 45%, var(--panel));
   box-shadow: inset 0 2px 5px rgba(45, 34, 22, .12); }
@@ -78,7 +78,7 @@
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35); }
 .fl-floor.shell .fl-panes { background: none; box-shadow: none; }
 
-/* live working pixel role characters & AI mascots standing inside the cutaway windows */
+/* live working AI pixel mascots standing inside the cutaway windows */
 .fl-agents { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
 .fl-win-agent { position: absolute; bottom: 4px; transform: translateX(-50%); pointer-events: auto;
   display: inline-flex; flex-direction: column; align-items: center; gap: 1px; padding: 2px 2px 0;
@@ -86,26 +86,31 @@
   transition: transform var(--motion-fast, .15s) var(--ease-spring, ease), filter var(--motion-fast, .15s) var(--ease); }
 .fl-win-agent:hover, .fl-win-agent:focus-visible { transform: translateX(-50%) translateY(-2px) scale(1.06); z-index: 6; outline: none; }
 .fl-win-agent:focus-visible .fl-win-cap { border-color: var(--accent); color: var(--accent); }
-.fl-win-agent .bird { display: inline-flex; align-items: flex-end; gap: 1px; filter: drop-shadow(0 2px 1px rgba(45, 34, 22, .22)); }
-.fl-win-agent .mascot.pixel { width: 38px; height: 28px; }
-.fl-win-agent.is-worker .mascot.pixel { width: 36px; height: 27px; }
-.fl-win-agent .fl-win-ai-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--bird, var(--muted));
-  border: 1.5px solid var(--panel); margin-left: -4px; margin-bottom: 1px; flex: none; }
-.fl-win-cap { max-width: 96px; padding: 1px 6px; border-radius: 999px; font-size: 10px; line-height: 1.25; font-weight: 600;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  color: var(--text); background: color-mix(in srgb, var(--panel) 94%, transparent);
+.fl-win-agent .bird { position: relative; display: inline-flex; align-items: flex-end; filter: drop-shadow(0 2px 1px rgba(45, 34, 22, .24)); }
+.fl-win-agent .mascot.pixel { width: 40px; height: 30px; }
+.fl-win-agent.is-worker .mascot.pixel { width: 40px; height: 30px; }
+.side-building.wide .fl-facade { height: 104px; }
+.side-building.wide .fl-win-agent .mascot.pixel { width: 46px; height: 34px; }
+.side-building.wide .fl-win-cap { max-width: 132px; font-size: 10.5px; }
+.side-building.wide .fl-win-sub { max-width: 136px; font-size: 10px; }
+.fl-win-cap { display: inline-flex; align-items: center; gap: 3px; max-width: 108px; padding: 1px 6px; border-radius: 999px; font-size: 10px; line-height: 1.25; font-weight: 600;
+  color: var(--text); background: color-mix(in srgb, var(--panel) 95%, transparent);
   border: 1px solid color-mix(in srgb, var(--line) 90%, transparent);
   box-shadow: 0 1px 3px rgba(45, 34, 22, .12); }
-.fl-win-sub { max-width: 92px; padding: 0 5px; border-radius: 999px; font-size: 9px; line-height: 1.25;
+.fl-win-cap-txt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fl-role-ico { width: 9px; height: 7px; flex: none; image-rendering: pixelated; }
+.fl-win-sub { max-width: 112px; padding: 0 5px; border-radius: 999px; font-size: 9.5px; line-height: 1.25;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  color: var(--ink-soft); background: color-mix(in srgb, var(--panel) 84%, transparent); }
-/* four seats (the research floor): narrower labels so neighbours never overlap */
-.fl-agents.four .fl-win-cap { max-width: 68px; }
-.fl-agents.four .fl-win-sub { max-width: 66px; }
-.fl-win-agent.is-working .fl-win-cap { border-color: color-mix(in srgb, var(--bird, var(--accent)) 45%, var(--line)); }
-.fl-win-alert { position: absolute; top: -5px; right: 2px; min-width: 14px; height: 14px; border-radius: 999px;
+  color: var(--ink-soft); background: color-mix(in srgb, var(--panel) 88%, transparent); }
+/* four seats (the research floor): narrower labels in default width so neighbours never overlap */
+.fl-agents.four .fl-win-cap { max-width: 70px; }
+.fl-agents.four .fl-win-sub { max-width: 68px; }
+.side-building.wide .fl-agents.four .fl-win-cap { max-width: 108px; }
+.side-building.wide .fl-agents.four .fl-win-sub { max-width: 112px; }
+.fl-win-agent.is-working .fl-win-cap { border-color: color-mix(in srgb, var(--bird, var(--accent)) 48%, var(--line)); }
+.fl-win-alert { position: absolute; top: -3px; right: -4px; min-width: 14px; height: 14px; border-radius: 999px;
   background: var(--accent); color: var(--accent-text); font: 700 10px/14px var(--font-sans, sans-serif); text-align: center;
-  box-shadow: 0 1px 3px rgba(45, 34, 22, .28); }
+  box-shadow: 0 1px 3px rgba(45, 34, 22, .32); }
 /* floor status pill tucked in top-right corner inside the window */
 .fl-win-badge { position: absolute; top: 5px; right: 6px; z-index: 5; pointer-events: none;
   padding: 1px 7px; border-radius: 999px; font-size: 10px; line-height: 1.35;
