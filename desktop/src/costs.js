@@ -312,13 +312,19 @@ function recommend(module, candidates, cells, mode, pinned = {}, { quotas = {} }
 const TEXT_PROVIDERS = Object.freeze(['claude', 'codex', 'kimi']);
 const LIGHT_METERED = Object.freeze(['glm', 'deepseek']);
 const OTHER_SUBS = Object.freeze(['antigravity', 'grok']);
-function pickQuickJob(availableIds, { mode = DEFAULT_MODE, quotas = {}, modelFor = () => null, feasible = () => true, fallback = null } = {}) {
+// handoffFrom: the AI that was to answer and cannot (it failed, or is resting after failing twice). DeepSeek Flash's work goes to
+// Gemini Hydrogen first, on the Google plan's own quota (2026-11-30, the user); only when Hydrogen cannot take it does the usual order
+// below decide.
+const HANDOFF = Object.freeze({ deepseek: 'antigravity' });
+function pickQuickJob(availableIds, { mode = DEFAULT_MODE, quotas = {}, modelFor = () => null, feasible = () => true, fallback = null, handoffFrom = null } = {}) {
   const usable = new Set(availableIds || []);
   const jobOf = id => {
     if (!usable.has(id)) return null;
     const job = { provider: id, model: modelFor(id, 'light') };
     return feasible(job) ? job : null;
   };
+  const heir = handoffFrom && HANDOFF[handoffFrom] && jobOf(HANDOFF[handoffFrom]);
+  if (heir) return { ...heir, handoff: { from: handoffFrom } };
   if (mode === 'save') {
     const expiringText = TEXT_PROVIDERS.filter(id => quotaUrgency(quotas[id]) > 0).map(jobOf).find(Boolean);
     if (expiringText) return expiringText;
@@ -436,5 +442,6 @@ function weeklyBill(runs, scorecard, { now = Date.now(), names = {} } = {}) {
   };
 }
 
+pickQuickJob.HANDOFF = HANDOFF;
 module.exports = { MODES, MODE_WORDS, DEFAULT_MODE, BILLING, PRICES, KINDS, KIND_NAME, TOP_RATE, MIN_SAMPLES, priceOf, tierOf, rateOf, billingOf, effectiveRate,
   expectedCost, helperOrders, recommend, pickQuickJob, escalateWriteModel, classify, sampleOf, Scorecard, quotaOf, quotaUrgency, quality, orderHelpers, fastLevels, costNote, policy, weeklyBill };

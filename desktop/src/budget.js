@@ -166,6 +166,7 @@ class MonthlyBudget {
           tokens: result?.tokens ?? null, promptChars: typeof prompt === 'string' ? prompt.length : null,
           kind: purposeKind(options.purpose, options.activity?.folder || options.folder),
           detail: failure && !failure.aborted ? failure.detail : null,
+          effort: result?.effort || options.effortRecord || null,
         });
       } finally { if (charge) this.finish(charge); }
     }

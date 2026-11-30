@@ -177,7 +177,7 @@ test('coordinator.shouldNotify respects focus and calm notifyMode, and pickCoord
   assert.equal(fastJob.model, 'sonnet');
   const hardJob = coordinator.pickCoordinatorJob(avail, { provider: 'deepseek', model: null, level: 'hard' }, 'claude');
   assert.equal(hardJob.provider, 'deepseek');
-  assert.equal(hardJob.model, 'deepseek/deepseek-v4-pro');
+  assert.equal(hardJob.model, 'deepseek/deepseek-flash');   // DeepSeek: V4.1 Flash only, at every level
 });
 
 test('the coordinator defaults to Gemini 4 Hydrogen High, keeps a chosen AI, and stands in with a reason when Gemini cannot', () => {

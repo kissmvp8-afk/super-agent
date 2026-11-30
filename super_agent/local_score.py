@@ -13,7 +13,14 @@ def difficulty(module, *, shared_interface=False):
         return 'unknown'
     technical = module.get('tech') or module.get('what') or ''
     cross = after and isinstance(technical, str) and re.search(r'接口|协议|\b(?:API|contract)\b', technical, re.I | re.ASCII)
-    return 'hard' if shared_interface or len(after) >= 2 or len(criteria) >= 4 or len({c['check'] for c in criteria}) >= 3 or cross else 'normal'
+    # What the module asks to be judged, not how many lines its checks take: the same word checked in four states stays ordinary;
+    # telling two explanations apart, a proof, or a guarantee about data is hard even with one check (2026-11-30 review).
+    words = ' '.join(str(module.get(k) or '') for k in ('name', 'what', 'tech')) + ' ' + ' '.join(c['text'] for c in criteria)
+    judgment = re.search(JUDGMENT, words)
+    return 'hard' if shared_interface or len(after) >= 2 or len({c['check'] for c in criteria}) >= 3 or cross or judgment else 'normal'
+
+
+JUDGMENT = (r'证明|推导|论证|收敛|归因|因果|根因|区分.{0,12}(?:偏差|原因|解释)|混杂|一致性|并发|竞态|死锁|崩溃恢复|不会丢|数据丢失|丢失数据')
 
 
 def prepare_labels(outline, *, prospective):

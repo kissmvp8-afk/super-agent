@@ -72,7 +72,14 @@ class ResearchOffices {
     Object.assign(this, deps);
   }
   job(kind, exclude = []) {
-    return selectJob(kind, { ...this, cells: this.grades?.(), quotas: this.quotas?.() || {}, exclude });
+    const job = selectJob(kind, { ...this, cells: this.grades?.(), quotas: this.quotas?.() || {}, exclude });
+    // the quota view of this seat next to the real choice (quota-value.js); recorded only
+    const level = job.level || 'hard', mode = kind === 'runner' || kind === 'execution' ? 'write' : 'plan';
+    try {
+      this.shadow?.('research:' + kind, job, (this.agents?.() || []).map((a) => a.id).filter((id) => !exclude.includes(id))
+        .map((provider) => ({ provider, model: provider === job.provider ? job.model : modelFor(provider, level), mode })), { task: { role: kind, level } });
+    } catch { /* never stops the work */ }
+    return job;
   }
   roundJob(author, step) {
     if (step === 'review' || step === 'critique') {
@@ -88,7 +95,7 @@ class ResearchOffices {
     const cell = this.grades?.();
     if (!cell?.available || !job?.provider) return;
     const role = kind === 'execution' ? 'do' : kind.endsWith('-review') ? 'review' : 'plan';
-    const { provider, model } = job;
+    const { provider, model, effort } = job;
     cell.observe(
       folder,
       id,
@@ -101,6 +108,7 @@ class ResearchOffices {
             {
               provider,
               model,
+              ...(effort ? { effort } : {}),
               role,
               version: 1,
               first: role === 'do' ? outcome : 'unknown',

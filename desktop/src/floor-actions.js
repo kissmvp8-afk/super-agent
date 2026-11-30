@@ -36,11 +36,13 @@ const looksLikeResearch = text => RESEARCHY.test(String(text || ''));
 const SURVEYISH = /调研|文献|综述|相关工作|查资料|找资料|方案对比|对比.{0,6}方案|选型|\bsurvey\b|literature/i;
 const WRITINGISH = /写论文|论文写作|撰写|写作|章节|摘要|投稿|润色/;
 // Light work hands over cheapest-fast first (tier, then price); hard work keeps the quality order it was given.
+// Light work handed over: same level first; within it, one whose already-paid subscription covers it (no new money: Gemini Hydrogen,
+// then Claude Haiku) before a pay-as-you-go one (2026-11-30: when DeepSeek Flash cannot take it, Hydrogen does, on the plan's quota).
 function relayOrder(ids, level) {
   if (level !== 'light') return ids;
-  const { modelFor } = require('./providers'), { tierOf, rateOf } = require('./costs');
-  const at = id => ({ id, tier: tierOf(id, modelFor(id, 'light')), rate: rateOf(id, modelFor(id, 'light')) });
-  return ids.map(at).sort((a, b) => a.tier - b.tier || a.rate - b.rate).map(x => x.id);
+  const { modelFor } = require('./providers'), { tierOf, rateOf, billingOf } = require('./costs');
+  const at = id => ({ id, tier: tierOf(id, modelFor(id, 'light')), paid: billingOf(id) === 'metered' ? 1 : 0, rate: rateOf(id, modelFor(id, 'light')) });
+  return ids.map(at).sort((a, b) => a.tier - b.tier || a.paid - b.paid || a.rate - b.rate).map(x => x.id);
 }
 
 // The building's own floor for words said in the building (not inside a floor), or null for the build floor / the usual placing.
@@ -60,14 +62,14 @@ function plain(error) {
   return error;
 }
 
-function register({ handle, dataDir, grades, quotas = () => ({}), credentials, pickFolder, openBrowser, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, backend, settings, runAI, quickAnswer = null, secretOf, agents, critic, reviewAvailable = () => true, send, notify, budget, planRequest = () => {}, briefFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {} }) {
+function register({ handle, dataDir, grades, quotas = () => ({}), credentials, pickFolder, openBrowser, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, backend, settings, runAI, quickAnswer = null, secretOf, agents, critic, reviewAvailable = () => true, send, notify, budget, planRequest = () => {}, briefFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {}, shadow = () => null }) {
   const floors = new FloorStore(path.join(dataDir, 'floors.json'));
   const takeover=new (require('./takeover').Takeover)(path.join(dataDir,'takeovers'),{github:inventoryGithub,assets:inventoryAssets,tests:require('./inventory-tests').inspect});
   const machineStore = new MachineStore(path.join(dataDir, 'machines.json'));
   machineStore.savedToken=id=>credentials?.has('autodl-'+id)===true;
   const machines = new Machines({store:machineStore});
   const rooms = require('./research-rooms');
-  const offices = new (require('./research-offices').ResearchOffices)({floors,settings,agents,available:reviewAvailable,grades,quotas,critic,runAI,secretOf,
+  const offices = new (require('./research-offices').ResearchOffices)({floors,settings,agents,available:reviewAvailable,grades,quotas,critic,runAI,secretOf,shadow,
     research:()=>research, changed:(folder,f)=>{send('floors:changed',{folder}); scheduleOfficeNote(folder,f);},
     single:folder=>{if(settings.noteSingleAI?.()) notify(folder,'研究会审','现在只连了一家 AI，没有别家帮着挑毛病，建议再连一家。');}});
   const routines = require('./routines');

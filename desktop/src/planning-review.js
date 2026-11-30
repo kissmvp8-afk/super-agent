@@ -2,7 +2,7 @@
 
 const { randomUUID } = require('node:crypto');
 const { lessonText, scrubText, blockingKinds } = require('./redaction');
-const { canonical } = require('./providers');
+const { canonical, hasHardModel } = require('./providers');
 
 const critical = new Set(['direction', 'floor', 'threshold', 'protocol']);
 const exhausted = /额度用完|usage limit|rate.?limit|quota|too many requests|\b429\b|credit balance|resource.?exhausted/i;
@@ -20,8 +20,11 @@ function selectCritic(planner, { preferred = [], available, fallback }) {
   const have = available.map(canonical).filter(id => id !== planner);
   if (!have.length) return null;
   const explicit = preferred.map(canonical).find(id => have.includes(id));
-  const critic = explicit || (have.includes('antigravity') ? 'antigravity' : null)
-    || [typeof fallback === 'function' ? fallback(planner) : fallback, ...have].find(id => have.includes(id));
+  // Chosen for the person: an AI with a strong model for hard reviews first (DeepSeek, V4.1 Flash only, has none).
+  const strong = have.filter(id => hasHardModel(id));
+  const pool = strong.length ? strong : have;
+  const critic = explicit || (pool.includes('antigravity') ? 'antigravity' : null)
+    || [typeof fallback === 'function' ? fallback(planner) : fallback, ...pool].find(id => pool.includes(id));
   return { critic, standIn: !explicit && critic !== 'antigravity' };
 }
 

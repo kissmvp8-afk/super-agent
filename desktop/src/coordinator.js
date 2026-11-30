@@ -126,14 +126,18 @@ function plainNewRequest(text, { tuning = null, openCount = 0 } = {}) {
 const SMALL_TARGET = /(?:按钮|颜色|配色|文字|文案|字号|字体|标题|图标|间距|边距|圆角|背景色?|提示语?|错别字|链接|位置|大小|宽度|高度|顺序|默认值|占位|logo|placeholder)/i;
 const SMALL_VERB = /(?:改成|改为|换成|调成|调大|调小|调整|改一下|修一下|修正|改正|去掉|加粗|居中|对齐|挪到|移到|统一)/;
 const NOT_SMALL = /(?:系统|平台|登录|注册|账号|密码|密钥|支付|付款|订单|数据库|接口|后端|服务器|部署|发布|权限|安全|隐私|重构|架构|整个|全部|所有|新功能|模块|多个|几个|做一个|做个|开发|实现|新建|删除文件|迁移|研究|实验|训练|论文|并发|事务|幂等|\b(?:api|sql|oauth)\b|[\r\n])/i;
+// A request that also asks for a proof, a cause, or a guarantee about data or consistency is not a small change, however short: one
+// wrong judgment there is expensive, so it gets the full planning with a strong model on that part (2026-11-30: 「调整观测器增益的
+// 默认值，并证明估计误差的收敛速度」 went down the fast lane; 「同时」 passed where 「并发」 did not).
+const HIGH_STAKES = /(?:证明|推导|论证|收敛|归因|因果|根因|为什么会|一致性|不会丢|丢失数据|数据丢失|丢数据|同时编辑|同时修改|多台设备|竞态|死锁|崩溃恢复|断电|回滚|训练|实验)/;
 function smallChange(text) {
   const input = String(text || '').trim();
-  return input.length >= 4 && input.length <= 60 && SMALL_VERB.test(input) && SMALL_TARGET.test(input) && !NOT_SMALL.test(input);
+  return input.length >= 4 && input.length <= 60 && SMALL_VERB.test(input) && SMALL_TARGET.test(input) && !NOT_SMALL.test(input) && !HIGH_STAKES.test(input);
 }
 // The coordinator said "fast": taken unless the words name something that is never a small change.
 function fastAllowed(text, agents = []) {
   const input = String(text || '').trim();
-  return input.length > 0 && input.length <= 200 && !NOT_SMALL.test(input) && !namedEmployee(input, agents);
+  return input.length > 0 && input.length <= 200 && !NOT_SMALL.test(input) && !HIGH_STAKES.test(input) && !namedEmployee(input, agents);
 }
 function namedEmployee(words, agents) {
   // A name inside the new button text is content, not a staffing instruction.
