@@ -14,14 +14,15 @@ function isRateOrQuotaError(error) {
   return QUOTA_ERR.test(String(error.message || error));
 }
 
-// An AI whose program is not on this computer or cannot start (installed half way): another one takes over too, the same way.
+// An AI whose program is not on this computer or cannot start (installed half way), that handed back no answer, or that ran past its
+// time limit: another one takes over too, the same way.
 const UNUSABLE_ERR = /程序没装完整|没有找到 .+ 的程序|没能启动 .+ 的程序/;
 function isUnusableError(error) {
   if (!error || error.aborted || error.name === 'AbortError') return false;
   // providerUnavailable: the only model the user allows for it was turned down (planner.run: DeepSeek without V4.1 Flash)
   // noReport: the program ended normally but handed back no marked report (2026-11-30: Antigravity in print mode wanted to run a
   // command, the call was turned down and it stopped with nothing; the step stayed stuck on "没有收到完整报告" every time)
-  return Boolean(error.broken) || Boolean(error.providerUnavailable) || Boolean(error.noReport) || UNUSABLE_ERR.test(String(error.message || error));
+  return Boolean(error.broken) || Boolean(error.providerUnavailable) || Boolean(error.noReport) || Boolean(error.timedOut) || UNUSABLE_ERR.test(String(error.message || error));
 }
 
 function pickRelayProvider({ failed, exclude = [], candidates = [], allow = () => true }) {

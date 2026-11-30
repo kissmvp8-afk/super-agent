@@ -28,6 +28,7 @@ function sandbox() {
 input=$(cat)
 echo "stdin:$(printf '%s' "$input" | head -c 40)" >> '${log}'
 if [ -n "$FAKE_FAIL" ]; then exit 3; fi
+if [ -n "$FAKE_SILENT" ]; then exit 0; fi
 if [ -n "$FAKE_SLEEP" ]; then sleep "$FAKE_SLEEP"; fi
 echo "思考中……"
 echo "<<<OUTLINE_JSON"
@@ -215,4 +216,21 @@ test('OpenCode (DeepSeek, GLM): -f and its one file come last, so the message is
       assert.ok(!args.slice(args.indexOf('-f') + 1).some(a => /\s|[^\x00-\x7f]/.test(a)), id + ' ' + mode + ': nothing after -f looks like a message');
     }
   }
+});
+
+test('a run that ends "successfully" with no answer, or runs past its time, fails so another AI can take over', { skip: !unix }, async () => {
+  const { isUnusableError } = require('../src/provider-relay');
+  const { canSubstitute } = require('../src/planning-review');
+  const box = sandbox();
+  try {
+    const silent = await planner.run('antigravity', 'x', { env: { ...box.env, FAKE_SILENT: '1' } }).catch(e => e);
+    assert.ok(silent instanceof planner.PlannerError);
+    assert.match(silent.message, /什么都没有交回/);
+    assert.equal(silent.noReport, true);
+    assert.ok(isUnusableError(silent) && canSubstitute(silent));
+    const slow = await planner.run('codex', 'x', { env: { ...box.env, FAKE_SLEEP: '5' }, timeout: 300 }).catch(e => e);
+    assert.equal(slow.timedOut, true);
+    assert.equal(slow.aborted, false);
+    assert.ok(isUnusableError(slow) && canSubstitute(slow));
+  } finally { box.cleanup(); }
 });

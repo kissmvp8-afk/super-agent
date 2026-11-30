@@ -209,3 +209,17 @@ test('paired phone enforces start permission and forwards decisions to the same 
     { status: 400 },
   );
 });
+
+test('an order prepared earlier runs with the runner chosen now, and a finished order keeps no old problem', async () => {
+  const { FloorOrders: Orders } = require('../src/floor-orders');
+  const floor = { id: 'f1', orders: {} };
+  const order = { key: 'k', steps: [{ action: '做', result: '这里', done: false }], status: 'waiting', problem: 'unknown provider',
+    runner: { provider: 'deepseek', model: 'deepseek/deepseek-flash' } };   // saved before the runner had a level
+  const orders = new Orders({ floors: { floorOf: () => floor, save() {} }, changed() {},
+    offices: { job: kind => (kind === 'runner' ? { provider: 'antigravity', model: 'gemini-4-hydrogen-low', level: 'light' } : null) } });
+  let given = null;
+  await orders.run({ folder: '/tmp/p', request: 'r' }, order, async job => { given = job; return 'ok'; });
+  assert.deepEqual(given, { provider: 'antigravity', model: 'gemini-4-hydrogen-low', level: 'light' });
+  assert.equal(order.status, 'done');
+  assert.equal(order.problem, undefined);
+});

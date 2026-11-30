@@ -1420,7 +1420,7 @@
             proof.append(pActs);
             body.append(proof);
           }
-          if (c.reviewer) body.append(el('small', 'note', nameOf(c.author) + ' 起草 · ' + nameOf(c.reviewer) + ' 复核' + (c.relayed ? '（含限流接力）' : '')));
+          if (c.reviewer) body.append(el('small', 'note', nameOf(c.author) + ' 起草 · ' + nameOf(c.reviewer) + ' 复核' + (c.relayed ? '（中途自动换过人）' : '')));
           if (c.sourceChecks?.length) {
             const checks = el('div', 'doc-checks');
             for (const check of c.sourceChecks) checks.append(el('p', 'note', check.id + ' · ' + check.evidence));
