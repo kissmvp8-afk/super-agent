@@ -516,7 +516,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
           secret: secretOf(criticId), signal, purpose: path.basename(s.folder) + ' · 点评领域现状' }).catch(error => { if (signal.aborted) throw error; return null; });
         critic = out ? { by: criticId, ...fp.parseCritique(out.output || out.tail || '') } : null;
       }
-      const text = fp.landscapeMarkdown(s.goal, judged, critic, notes, { found: found.found, down: found.down, queries });
+      const text = fp.landscapeMarkdown(s.goal, judged, critic && { ...critic, by: providers.provider(critic.by).name }, notes, { found: found.found, down: found.down, queries });
       const file = path.join(dataDir, 'documents', s.request + '-领域现状.md');
       fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.writeFileSync(file, text);
