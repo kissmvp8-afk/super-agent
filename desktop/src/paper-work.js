@@ -2,7 +2,7 @@
 const paper = require('./paper');
 const proof = require('./paper-proof');
 const { splitReport } = require('./floor-mail');
-const { runWithRelay } = require('./provider-relay');
+const { runWithRelay, requireReport } = require('./provider-relay');
 function configure(s, value) {
   const opts = paper.options(value);
   if (s.paper?.sections?.some((c) => c.body) || s.status === 'running' || s.status === 'done')
@@ -155,7 +155,8 @@ async function advance(engine, s, signal) {
       const out=await runWithRelay({provider:job.provider,exclude,candidates:relayCfg.candidates||[],allow:relayCfg.allow||(()=>true),note:relayCfg.note,signal,
         run:pid=>engine.runAI(pid,prompt+extra,{mode:'plan',model:pid===job.provider?job.model:relayCfg.modelFor?.(pid),signal,...(['light','normal','hard'].includes(job.level)?{level:job.level}:{}),
           purpose:s.goal.slice(0,40)+' · '+c.title+' · '+(reviewing?'复核':'起草'),
-          activity:{folder:s.folder,request:s.request,step:p.index+'-'+(reviewing?'review':'draft'),name:c.title}}),
+          activity:{folder:s.folder,request:s.request,step:p.index+'-'+(reviewing?'review':'draft'),name:c.title}})
+          .then(r=>requireReport(r,'CHAPTER_JSON',pid)),
         onRelay:info=>{(s.relays??=[]).push({step:c.title+(reviewing?'·复核':'·起草'),from:info.from,to:info.to,reason:String(info.reason||'').slice(0,120),...(info.detail?{detail:info.detail}:{}),at:Date.now()});engine.save(s);}});
       provider=out.provider;if(out.relayed)c.relayed=out.relayed;return out.result;};
     const order=!reviewing && engine.manager.orders?await engine.manager.orders.prepare(s,s.request+'-chapter-'+p.index+'-'+c.attempt,'algorithm',

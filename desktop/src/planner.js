@@ -35,6 +35,9 @@ const READ_ATTACHED = '请严格按照附件request.md中的要求作答，只�
 const WRITE_FILE = '请阅读当前文件夹中的.super-agent-task.md，按照其中的要求完成工作，最后按要求汇报。';
 const WRITE_ATTACHED = '请按照附件.super-agent-task.md中的要求完成工作，最后按要求汇报。';
 const CHECK_FILE = '请阅读当前文件夹中的.super-agent-task.md，按照其中的要求检查，不要修改任何文件，只输出要求的内容。';
+// Antigravity answering without a person (-p): any command it wants to run is turned down and the run stops with no answer, so it is
+// told to answer from the file and what it knows, without running commands.
+const NO_COMMANDS = '不要运行任何命令或终端操作，直接根据文件内容和已有知识作答。';
 const CHECK_ATTACHED = '请按照附件.super-agent-task.md中的要求检查，不要修改任何文件，只输出要求的内容。';
 
 // Claude prints its answer as a stream of JSON events, so the app can show its progress as before and read how many tokens the run
@@ -46,7 +49,7 @@ const CLAUDE_STREAM = Object.freeze(['--output-format', 'stream-json', '--verbos
 const HEADLESS = Object.freeze({
   claude: { args: ['-p', ...CLAUDE_STREAM, '--permission-mode', 'plan'], input: 'stdin' },
   codex: { args: ['exec', '--skip-git-repo-check', '-s', 'read-only', '-'], input: 'stdin' },
-  antigravity: { args: ['--mode', 'plan', '-p', READ_FILE], input: 'file' },
+  antigravity: { args: ['--mode', 'plan', '-p', READ_FILE + NO_COMMANDS], input: 'file' },
   kimi: { args: ['-p', READ_FILE], input: 'file' },
   grok: { args: ['--prompt-file', PROMPT_FILE, '--permission-mode', 'plan'], input: 'file' },
   deepseek: { args: ['run', '-m', providers.DEEPSEEK_FLASH, READ_ATTACHED, '-f', PROMPT_FILE], input: 'file' },
@@ -70,7 +73,7 @@ const WRITE = Object.freeze({
 const REVIEW = Object.freeze({
   claude: { args: ['-p', ...CLAUDE_STREAM, '--permission-mode', 'plan'], input: 'stdin' },
   codex: { args: ['exec', '--skip-git-repo-check', '-s', 'read-only', '-'], input: 'stdin' },
-  antigravity: { args: ['--mode', 'plan', '-p', CHECK_FILE], input: 'file' },
+  antigravity: { args: ['--mode', 'plan', '-p', CHECK_FILE + NO_COMMANDS], input: 'file' },
   kimi: { args: ['-p', CHECK_FILE], input: 'file' },
   grok: { args: ['--prompt-file', TASK_FILE, '--permission-mode', 'plan'], input: 'file' },
   deepseek: { args: ['run', '-m', providers.DEEPSEEK_FLASH, CHECK_ATTACHED, '-f', TASK_FILE], input: 'file' },

@@ -7,7 +7,7 @@ const paperWork = require('./paper-work');
 const paper = require('./paper');
 const templates = require('./templates');
 const { splitReport } = require('./floor-mail');
-const { runWithRelay } = require('./provider-relay');
+const { runWithRelay, requireReport } = require('./provider-relay');
 
 const isDocument = id => id === 'survey' || id === 'writing';
 function words(value, max = 1800) {
@@ -120,7 +120,7 @@ class Documents extends FloorRuns {
     const s = this.get(id);
     if (!s || s.status === 'done' || s.status === 'setup') return;
     try {
-      s.status = 'running'; s.error = null; this.save(s);
+      s.status = 'running'; s.error = null; s.runStartedAt = Date.now(); this.save(s);   // the page shows only this run's hand-overs
       if (s.paper) return await paperWork.advance(this,s,signal);
       const t = templates.load(s.template);
       while (s.step !== 'publish') {
@@ -139,7 +139,8 @@ class Documents extends FloorRuns {
           const relayCfg = this.relay ? this.relay({ exclude, level: job.level }) : { candidates: [], allow: () => false };
           const out=await runWithRelay({provider:job.provider,exclude,candidates:relayCfg.candidates||[],allow:relayCfg.allow||(()=>true),note:relayCfg.note,signal,
             run:pid=>this.runAI(pid,prompt+extra,{mode:'plan',model:pid===job.provider?job.model:relayCfg.modelFor?.(pid),signal,...(['light','normal','hard'].includes(job.level)?{level:job.level}:{}),
-              activity:{folder:s.folder,request:id,step:s.step,name:stepName},purpose:path.basename(s.folder)+' · '+s.goal.slice(0,32)+' · '+stepName}),
+              activity:{folder:s.folder,request:id,step:s.step,name:stepName},purpose:path.basename(s.folder)+' · '+s.goal.slice(0,32)+' · '+stepName})
+              .then(r=>requireReport(r,'DOCUMENT_JSON',pid)),
             onRelay:info=>{(s.relays??=[]).push({step:stepName,from:info.from,to:info.to,reason:String(info.reason||'').slice(0,120),...(info.detail?{detail:info.detail}:{}),at:Date.now()});this.save(s);}});
           provider=out.provider;return out.result;};
         const order=this.manager.orders && s.step==='draft'?await this.manager.orders.prepare(s,id+'-draft-'+s.drafts,s.template==='survey'?'research':'algorithm',
