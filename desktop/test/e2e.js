@@ -1222,7 +1222,7 @@ read answer
       'sendCoordinator', 'sendModuleMessage', 'setBudget', 'setConnected', 'setCritics', 'setDeferPerson', 'setDispatchMode', 'setHandsOff', 'setPlanRole', 'setRole',
       'shareLesson', 'sharePrepare', 'shareRolePrepare', 'shareRoleUpload', 'shareUpload', 'startUpdates', 'state', 'status', 'stopAllWork', 'stopLaunch',
       'stopWork', 'submitFeedback', 'submitRequest', 'switchProject', 'syncNotes', 'takeover', 'tryFinished', 'tweak', 'viewCode', 'widenRule',
-      'workState', 'ideaCard', 'researchTopic', 'setProfessional', 'reportDiff', 'expertOffice', 'cleaning', 'onCleaningChanged', 'openPatrolDisk',
+      'workState', 'fieldVerdict', 'papers', 'ideaCard', 'researchTopic', 'setProfessional', 'reportDiff', 'expertOffice', 'cleaning', 'onCleaningChanged', 'openPatrolDisk',
       'districtName', 'setDistrictName', 'onDistrictName', 'routeChoice', 'researchPivot', 'reviewChoice',
       'researchJoint','stopJoint','ticketDecide','machineSlots','machinePower','fetchModel','pickModelFolder','authorizeModelDrive','setMachineToken','machineReleaseCheck',
     ].sort());
