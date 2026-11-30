@@ -187,7 +187,7 @@
       const docSec = el('section', undefined, 'eo-section');
       docSec.append(el('h3', '从官方文档起草', 'eo-subhead'));
       const name = field(docSec, '专家名', el('input'));
-      name.placeholder = '例如：Isaac Lab 训练专家';
+      name.placeholder = '例如：前端组件规范 / 接口安全 / 巡检运维';
       const url = field(docSec, '官方文档地址', el('input'));
       url.type = 'url';
       url.placeholder = 'https://...';
@@ -216,14 +216,14 @@
         for (const [i, x] of entries.entries()) selected.add(new Option(x.text, i));
         const grid = el('div', undefined, 'eo-grid');
         const template = field(grid, '适用楼层', el('select'));
-        for (const [k, v] of Object.entries({ research: '研究', survey: '调研', writing: '写作', build: '开发' }))
+        for (const [k, v] of Object.entries({ build: '开发', survey: '调研', research: '研究', writing: '写作', ops: '运营' }))
           template.add(new Option(v, k));
         const level = field(grid, '标准', el('select'));
         level.add(new Option('建议', 'advice'));
         level.add(new Option('必须', 'must'));
         localSec.append(grid);
         const trigger = field(localSec, '遇到什么工作时请它', el('input'));
-        trigger.placeholder = '例如：做页面、调奖励函数';
+        trigger.placeholder = '例如：做页面、写接口、查日志、调奖励';
         const localAct = el('div', undefined, 'eo-actions');
         localAct.append(
           button(

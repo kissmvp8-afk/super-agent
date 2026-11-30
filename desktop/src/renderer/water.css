@@ -66,8 +66,15 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .side { background: var(--glass); gap: var(--sp-3); padding: 16px 16px 24px; overflow-x: hidden; }
 .side-left { --side-w: 280px; width: var(--side-w); border-right: 1px solid var(--line); }
 .side-right { --side-w: 340px; width: var(--side-w); border-left: 1px solid var(--line); }
-@media (max-width: 1100px) { .side-left { --side-w: 248px; } .side-right { --side-w: 296px; } }
+.side-building { --side-w: 400px; width: var(--side-w); gap: var(--sp-2); padding: 12px 14px 16px; overflow-y: hidden; }
+@media (max-width: 1180px) { .side-building { --side-w: 356px; } }
+@media (max-width: 1100px) { .side-left { --side-w: 248px; } .side-right:not(.side-building) { --side-w: 296px; } }
 .side > * { min-width: calc(var(--side-w) - 32px); }    /* the text keeps its width while the panel opens or closes */
+.side-building > * { min-width: calc(var(--side-w) - 28px); }
+.building-side-head { display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding-bottom: 8px; border-bottom: 1px solid var(--line); flex-shrink: 0; }
+.building-side-title { font-family: var(--font-serif); font-size: var(--fs-m); font-weight: 600; color: var(--text); letter-spacing: .02em; }
+.side-building-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; padding-right: 2px; }
 
 /* the projects */
 
@@ -271,7 +278,13 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .mascot .px-p { fill: #9b72e0; }
 .mascot .px-pd { fill: #6f4fb0; }
 .mascot .px-glow { fill: #8ff5cf; }
-@media (prefers-color-scheme: dark) { .mascot .px-k { fill: #6b645b; } .mascot .px-s { fill: #8d877d; } }
+.mascot .px-face { fill: #efc39b; }
+.mascot .px-vest { fill: #cf7242; }
+.mascot .px-denim { fill: #4a6484; }
+.mascot .px-coral { fill: #c86454; }
+.mascot .px-teal { fill: #3f8a77; }
+.mascot .px-slate { fill: #515e73; }
+@media (prefers-color-scheme: dark) { .mascot .px-k { fill: #6b645b; } .mascot .px-s { fill: #8d877d; } .mascot .px-vest { fill: #df8454; } .mascot .px-coral { fill: #e07b69; } .mascot .px-teal { fill: #55a892; } }
 @media (prefers-color-scheme: dark) { .tok-keyword { color: #d4a0c8; } .tok-string { color: #9cc4a4; } .tok-number { color: #e0a878; } }
 
 /* ===================================================================================================================

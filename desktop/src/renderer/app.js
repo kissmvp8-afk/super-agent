@@ -32,7 +32,10 @@
     publicRoles: $('public-roles'), teamImport: $('team-import'), teamBox: $('team-box'),
     projectsChoose: $('projects-choose'), projectsList: $('projects-list'), projectsEmpty: $('projects-empty'), projectsError: $('projects-error'),
     projectsSearch: $('projects-search'),
-    sideLeft: $('side-left'), leftToggle: $('left-toggle'), leftClose: $('left-close'), decisions: $('decisions'), officeSlot: $('office-slot'),
+    sideLeft: $('side-left'), leftToggle: $('left-toggle'), leftClose: $('left-close'),
+    sideBuilding: $('side-building'), buildingClose: $('building-close'),
+    floorNote: $('floor-note'), emptyQuick: $('empty-quick'),
+    decisions: $('decisions'), officeSlot: $('office-slot'),
     permitsButton: $('permits-button'), permits: $('permits'), permitsClose: $('permits-close'), permitsError: $('permits-error'),
     permitsBody: $('permits-body'),
     delivery: $('delivery'), memoryLine: $('memory-line'),
@@ -48,13 +51,13 @@
     paletteButton: $('palette-button'), palette: $('palette'), paletteInput: $('palette-input'), paletteClose: $('palette-close'), paletteList: $('palette-list'),
     toast: $('toast'),
   };
-  // The projects panel on the left can be folded away (remembered on this computer). The progress tree that was on the right is now
-  // the office building on the request's page (building.js).
+  // The projects panel on the left and the building architecture panel on the right can both fold away (remembered locally).
   const remembered = (key, fallback) => { try { const v = localStorage.getItem(key); return v === null ? fallback : v === '1'; } catch { return fallback; } };
   const remember = (key, yes) => { try { localStorage.setItem(key, yes ? '1' : '0'); } catch { /* only a convenience */ } };
   const rememberedText = (key, fallback) => { try { const v = localStorage.getItem(key); return v === null ? fallback : v; } catch { return fallback; } };
   const rememberText = (key, value) => { try { localStorage.setItem(key, value); } catch { /* only a convenience */ } };
   let leftOpen = remembered('side.left', true);
+  let buildingOpen = remembered('side.building', false);
   // Second opinions: which AIs to ask (several at once), and the suggestions the user adopted (sent with the next revision).
   let pickingCritics = false;
   let criticChoice = null;   // Set of AI ids, or null for "the suggested one"
@@ -280,26 +283,83 @@
   // asked for, and goes away again when the user turns back to the page (a click beside it, Esc, or going to a project).
   const narrow = window.matchMedia('(max-width: 999px)');
   let leftOver = false;
+  let buildingOver = false;
+  let buildingPeek = false;
   const leftShown = () => (narrow.matches ? leftOver : leftOpen);
+  const buildingAllowed = () => !atHome && Boolean(state.project) && !current && (floorsData.floors || []).length > 0;
+  const buildingShown = () => buildingAllowed() && (narrow.matches ? buildingOver : (buildingOpen || buildingPeek));
   function renderSides() {
     const left = leftShown();
     glide(ui.sideLeft, left);
     ui.sideLeft.classList.toggle('over', narrow.matches);
     ui.leftToggle.setAttribute('aria-expanded', String(left));
+    if (ui.sideBuilding) {
+      const building = buildingShown();
+      glide(ui.sideBuilding, building);
+      ui.sideBuilding.classList.toggle('over', narrow.matches);
+      const navBtn = ui.floorNav && ui.floorNav.querySelector('.floor-nav-top');
+      if (navBtn) {
+        navBtn.setAttribute('aria-expanded', String(building));
+        navBtn.setAttribute('aria-pressed', String(building));
+        navBtn.textContent = building ? '整栋楼 ▾' : '整栋楼';
+        navBtn.title = building ? '收起右侧整栋楼架构' : '展开右侧整栋楼架构，透过每层窗户直接看 AI 在做什么';
+      }
+      renderEmptyQuick();
+    }
   }
   const toggleLeft = () => {
-    if (narrow.matches) leftOver = !leftOver; else { leftOpen = !leftOpen; remember('side.left', leftOpen); }
+    if (narrow.matches) {
+      leftOver = !leftOver;
+      if (leftOver) buildingOver = false;
+    } else {
+      leftOpen = !leftOpen;
+      remember('side.left', leftOpen);
+    }
     renderSides();
     if (leftShown()) {
       if (projectsLoaded) afterMotion(ui.sideLeft, 380).then(() => { if (leftShown()) loadProjects(); });
       else loadProjects();
     }
   };
-  const closeOver = () => { if (narrow.matches && leftOver) { leftOver = false; renderSides(); } };
-  narrow.addEventListener('change', () => { leftOver = false; renderSides(); if (leftShown()) loadProjects(); });
+  const toggleBuilding = (force, persist = true) => {
+    if (!buildingAllowed()) return;
+    const next = typeof force === 'boolean' ? force : !buildingShown();
+    if (!persist) {
+      if (narrow.matches) {
+        buildingOver = next;
+        if (buildingOver) leftOver = false;
+      } else {
+        buildingPeek = next;
+      }
+    } else {
+      buildingPeek = false;
+      if (narrow.matches) {
+        buildingOver = next;
+        if (buildingOver) leftOver = false;
+      } else {
+        buildingOpen = next;
+        remember('side.building', buildingOpen);
+      }
+    }
+    renderSides();
+    if (buildingShown()) {
+      const picked = ui.sideBuilding?.querySelector('.fl-floor.on') || ui.sideBuilding?.querySelector('.fl-building');
+      picked?.scrollIntoView?.({ block: 'nearest', behavior: reducedMotion() ? 'auto' : 'smooth' });
+    }
+  };
+  const closeOver = e => {
+    if (!narrow.matches) return;
+    if (e && e.target && e.target.closest && e.target.closest('.floor-nav-top, #empty-quick')) return;
+    let changed = false;
+    if (leftOver) { leftOver = false; changed = true; }
+    if (buildingOver) { buildingOver = false; changed = true; }
+    if (changed) renderSides();
+  };
+  narrow.addEventListener('change', () => { leftOver = false; buildingOver = false; renderSides(); if (leftShown()) loadProjects(); });
   document.querySelector('.shell > main').addEventListener('pointerdown', closeOver);
   ui.leftToggle.addEventListener('click', toggleLeft);
   ui.leftClose.addEventListener('click', toggleLeft);
+  if (ui.buildingClose) ui.buildingClose.addEventListener('click', () => toggleBuilding(false));
 
   // ---- cross-project attention queue: everything waiting for user acceptance, blocked, or ready to apply ----------------------
   let district = { items: [] };
@@ -324,6 +384,7 @@
       await goTo(p.folder, it.request, it.floor);
       if (Number.isInteger(it.module)) jumpToModule(it.module);
       if (it.kind === 'reopen') {
+        toggleBuilding(true, false);
         const banner = [...document.querySelectorAll('.fl-banner')].find(el => el.dataset.ticket === it.ticket);
         banner?.querySelector('button')?.focus();
       }
@@ -794,6 +855,7 @@
   function goHome() {
     atHome = true;
     current = null;
+    buildingPeek = false;
     closeOver();
     renderMain();
     renderHeader();
@@ -813,6 +875,7 @@
       if (!floor) { hubOpen = true; hubTab = 'chat'; lastHubKey = ''; }
       atHome = false;
       current = null;
+      buildingPeek = false;
       closeOver();
       await refresh();
       const found = request && requestsById.get(request);
@@ -1055,24 +1118,59 @@
       b.addEventListener('click', () => pick(selectedFloor === f.id ? null : f.id));
       nodes.push(b);
     }
-    const topBtn = el('button', 'link floor-nav-top', '整栋楼 ▴');
+    const isShown = buildingShown();
+    const topBtn = el('button', 'floor-nav-top', isShown ? '整栋楼 ▾' : '整栋楼');
     topBtn.type = 'button';
-    topBtn.title = '回到顶部查看完整楼层、加高一层或进专家大堂';
-    topBtn.addEventListener('click', () => {
-      const scroller = ui.chatScroll || $('chat-scroll');
-      if (scroller) scroller.scrollTo({ top: 0, behavior: reducedMotion() ? 'auto' : 'smooth' });
-    });
+    topBtn.setAttribute('aria-controls', 'side-building');
+    topBtn.setAttribute('aria-expanded', String(isShown));
+    topBtn.setAttribute('aria-pressed', String(isShown));
+    topBtn.title = isShown ? '收起右侧整栋楼架构' : '展开右侧整栋楼架构，透过每层窗户直接看 AI 在做什么';
+    topBtn.addEventListener('click', () => toggleBuilding());
     nodes.push(topBtn);
     nav.replaceChildren(...nodes);
+  }
+  function renderEmptyQuick() {
+    if (!ui.emptyQuick) return;
+    const floors = floorsData.floors || [];
+    const hidden = !state.project || atHome || Boolean(selectedFloor) || buildingShown() || !floors.length;
+    show(ui.emptyQuick, !hidden);
+    if (hidden) { ui.emptyQuick.replaceChildren(); return; }
+    const btns = [];
+    const openB = el('button', 'secondary small', '打开整栋楼');
+    openB.type = 'button';
+    openB.addEventListener('click', () => toggleBuilding(true));
+    btns.push(openB);
+    if (floors.length === 1 && floors[0].virtual && !floors[0].requests.length) {
+      const study = el('button', 'secondary small', '研究课题');
+      study.type = 'button';
+      study.addEventListener('click', () => { toggleBuilding(true); floorsView?.openTopic(); });
+      btns.push(study);
+    }
+    if (floorsData.inventory) {
+      const take = el('button', 'secondary small', floorsData.inventory.confirmed ? '查看接手进度' : '接手已有进度');
+      take.type = 'button';
+      take.addEventListener('click', () => { toggleBuilding(true); floorsView?.openInventory(); });
+      btns.push(take);
+    }
+    ui.emptyQuick.replaceChildren(...btns);
   }
   function renderFloors() {
     const slot = $('floors-slot');
     show(slot, Boolean(state.project));
     renderFloorNav();
-    if (!window.FloorsView || !state.project) return;
+    if (!window.FloorsView || !state.project) { renderSides(); return; }
+    floorNote = ui.floorNote;
     if (!floorsView) {
       floorsView = window.FloorsView.mount(slot, {
         onSelect: id => { selectedFloor = id; if (!id) { hubOpen = true; hubTab = 'chat'; } renderFloors(); messagesSig = null; if (lastItems) renderMessages(floorItems(lastItems)); },
+        onAgentClick: (f, a) => {
+          if (a.requestId && requestsById.has(a.requestId)) { openById(a.requestId); return; }
+          if (f.state !== 'shell' && f.requests.length) { openFloorOffice(f.id); return; }
+          selectedFloor = f.id;
+          renderFloors();
+          messagesSig = null;
+          if (lastItems) renderMessages(floorItems(lastItems));
+        },
         onOffice: id => openFloorOffice(id),
         onInventory: async(action,input)=>{const result=await api.takeover(action,input);if(action==='confirm') await loadFloors();return result;},
         onTopic: async (action, input) => { const result = await api.researchTopic(action, input); if (action === 'confirm') { selectedFloor = result.floors[0]; await loadFloors(); await refresh(); } return result; },
@@ -1097,14 +1195,40 @@
           catch (error) { ui.error.textContent = plainError(error); }
         },
       });
-      floorNote = el('div', 'fl-note');
-      floorNote.hidden = true;
-      slot.append(floorNote);
     }
-    floorsView.update({ folder: state.project.folder, inventory:floorsData.inventory, floors: floorsData.floors, templates: floorsData.templates, selected: selectedFloor });
+    const aiOf = role => (state.roles || []).find(x => x.id === role)?.provider || null;
+    const readyFirst = (state.providers.find(p => p.chosen && p.ready) || {}).id || null;
+    const defaultPlan = aiOf('plan') || readyFirst || 'claude';
+    const defaultAi = {
+      survey: aiOf('research') || defaultPlan,
+      research: aiOf('research') || defaultPlan,
+      writing: aiOf('writing') || defaultPlan,
+      build: aiOf('write') || defaultPlan,
+      ops: aiOf('ops') || defaultPlan,
+      default: defaultPlan,
+    };
+    floorsView.update({
+      folder: state.project.folder,
+      inventory: floorsData.inventory,
+      floors: floorsData.floors,
+      templates: floorsData.templates,
+      selected: selectedFloor,
+      lobby: floorsData.lobby || [],
+      gate: defaultPlan,
+      defaultAi,
+      customRoles: state.customRoles || [],
+    });
+    renderSides();
     const f = selectedFloor && floorsData.floors.find(x => x.id === selectedFloor);
     const base = ui.input.dataset.base || (ui.input.dataset.base = ui.input.placeholder);
-    ui.input.placeholder = f ? '直接和「' + f.name + '」说：要做什么、问进度都行' + (f.template === 'research' ? '（比如：让刹车距离小于 0.5 米）' : '') : base;
+    const hints = {
+      build: '（比如：加一个导出按钮并补上自动测试）',
+      survey: '（比如：对比两种登录方案并标明出处）',
+      writing: '（比如：整理结构清晰的产品说明文档）',
+      ops: '（比如：每天早上检查接口报错与日志）',
+      research: '（比如：让刹车距离小于 0.5 米）',
+    };
+    ui.input.placeholder = f ? '直接和「' + f.name + '」说：要做什么、问进度都行' + (hints[f.template] || '') : base;
     $('chat').classList.toggle('on-floor', Boolean(f));
     renderFloorSteps();
     renderProjectHub();
@@ -2063,6 +2187,7 @@
     renderCost();
     renderRoles();
     renderCustomRoles();
+    if (state.project && !atHome && floorsView) renderFloors();
     helpersDrawerSig = drawerSig();
   }
 
@@ -3543,7 +3668,7 @@
       if (!code.view.hidden) { code.close.click(); return; }
       const d = openDrawer();
       if (d) { closerOf(d).click(); return; }
-      if (narrow.matches && leftOver) closeOver();
+      if (narrow.matches && (leftOver || buildingOver)) closeOver();
       return;
     }
     if (isTyping(event.target)) return;

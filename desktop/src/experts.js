@@ -19,7 +19,10 @@ const SEEDS = [
     name: '调研取证',
     templates: ['survey'],
     triggers: [],
-    checks: [checklist('must', '列出至少两个可比较的方案及可核查的出处', 'options')],
+    checks: [
+      checklist('must', '列出至少两个可比较的方案及可核查的出处', 'options'),
+      checklist('advice', '标明各方案的适用前提、成本与局限'),
+    ],
   },
   {
     id: 'experiment-rigor',
@@ -47,14 +50,49 @@ const SEEDS = [
     name: '论文规范',
     templates: ['writing'],
     triggers: [],
-    checks: [checklist('must', '结论标明出处，交由另一家 AI 核查', 'sources')],
+    checks: [
+      checklist('must', '结论标明出处，交由另一家 AI 核查', 'sources'),
+      checklist('advice', '区分实测结论与外部引用，关键术语保持一致'),
+    ],
   },
   {
     id: 'delivery-review',
     name: '软件验收',
     templates: ['build'],
     triggers: [],
-    checks: [checklist('must', '交付先经过模块检查', 'review')],
+    checks: [
+      checklist('must', '交付先经过模块检查', 'review'),
+      checklist('advice', '关键改动尽量附带可复跑测试或页面自检说明'),
+    ],
+  },
+  {
+    id: 'frontend-ui',
+    name: '界面与交互规范',
+    templates: ['build'],
+    triggers: ['界面', '前端', '网页', '页面', '弹窗', '按钮', '样式', 'CSS', 'UI', '组件', '布局'],
+    checks: [
+      checklist('advice', '检查桌面与窄屏下是否有遮挡、截断和键盘可关闭路径'),
+      checklist('advice', '保持视觉风格统一，高频操作直接可达不用反复滑动'),
+    ],
+  },
+  {
+    id: 'backend-security',
+    name: '接口与安全审计',
+    templates: ['build'],
+    triggers: ['接口', '后端', '数据库', 'API', '登录', '鉴权', '权限', 'SQL', '迁移', '安全', '密码', '导出'],
+    checks: [
+      checklist('advice', '核对异常输入校验、权限边界与失败回滚路径'),
+      checklist('advice', '敏感凭据不入日志也不落盘明文'),
+    ],
+  },
+  {
+    id: 'ops-watch',
+    name: '例行运维与巡检',
+    templates: ['ops'],
+    triggers: [],
+    checks: [
+      checklist('advice', '先核对指标口径与最近一次正常基线，再决定是否告警'),
+    ],
   },
 ];
 const sections = ['知识', '出场条件', '验收清单', '口味', '履历'];

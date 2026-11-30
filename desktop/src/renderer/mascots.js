@@ -12,7 +12,7 @@
   const SVG = 'http://www.w3.org/2000/svg';
   const W = 24, H = 18, LOOP = 12000;
   const CLASS = { B: 'px-b', D: 'px-d', E: 'px-e', K: 'px-k', k: 'px-kl', W: 'px-w', S: 'px-s', Y: 'px-y', G: 'px-g', R: 'px-r', L: 'px-l',
-    w: 'px-white', P: 'px-p', Q: 'px-pd', g: 'px-glow' };
+    w: 'px-white', P: 'px-p', Q: 'px-pd', g: 'px-glow', F: 'px-face', V: 'px-vest', N: 'px-denim', C: 'px-coral', T: 'px-teal', M: 'px-slate' };
   // layers: [x, y, rows]; later layers paint over earlier ones; '.' is empty
   function draw(layers) {
     const cells = new Map();
@@ -451,5 +451,182 @@
     }
     return svg;
   }
-  window.Mascots = Object.freeze({ picture, street });
+  // Construction worker for shell (unbuilt) floors: safety helmet, vest, overalls, hammering / checking blueprint.
+  const builderArt = figureOf(({ eyes = 'open', arm = 'up', prop = 'hammer', dy = 0 }) => {
+    const hat = ['....YYYYYY....', '...YYwYYYYY...', '..YYYYYYYYYY..'];
+    const face = ['....FFFFFF....', '....FFFFFF....', '....FFFFFF....'];
+    const eyePts = eyes === 'shut' ? [[11, 5, ['KK']], [14, 5, ['KK']]] : [[11, 5, ['E']], [14, 5, ['E']]];
+    const torso = ['...VVNNNNVV...', '..VVVNNNNVVV..', '..VVVNNNNVVV..', '...NNNNNNNN...'];
+    const legs = ['...NNN..NNN...', '...NNN..NNN...', '..KKKK..KKKK..'];
+    const tool = prop === 'plan'
+      ? [[16, 8, ['WWWW', 'WLLW', 'WWWW']], [14, 9, ['VV']]]
+      : arm === 'down'
+        ? [[15, 9, ['VV']], [17, 10, ['kkk']], [18, 8, ['R']], [18, 9, ['R']], [18, 10, ['R']], [19, 11, ['Y.Y']]]
+        : [[15, 7, ['VV']], [16, 4, ['kkk']], [17, 5, ['R']], [17, 6, ['R']], [17, 7, ['R']]];
+    return shift([
+      [6, 1, hat], [6, 4, face], ...eyePts.map(([ex, ey, r]) => [ex - 1, ey, r]),
+      [6, 7, torso], [6, 11, legs], ...tool,
+    ], 0, dy + 3);
+  });
+  const builderFig = {
+    idle: builderArt({ arm: 'up', prop: 'hammer' }),
+    frames: {
+      hammerA: builderArt({ arm: 'up', prop: 'hammer' }),
+      hammerB: builderArt({ arm: 'down', prop: 'hammer', dy: 1 }),
+      check: builderArt({ prop: 'plan' }),
+      blink: builderArt({ eyes: 'shut', prop: 'plan' }),
+    },
+    timeline: [
+      ...repeat([['hammerA', 300], ['hammerB', 300]], 10),
+      ['check', 1800], ['blink', 200], ['check', 1000],
+      ...repeat([['hammerA', 300], ['hammerB', 300]], 5),
+    ],
+  };
+  function worker() {
+    const pic = document.createElementNS(SVG, 'svg');
+    pic.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+    pic.setAttribute('class', 'bird-pic mascot pixel mascot-worker');
+    pic.setAttribute('shape-rendering', 'crispEdges');
+    pic.setAttribute('aria-hidden', 'true');
+    const keys = Object.keys(builderFig.frames);
+    pic.innerHTML = '<g class="idle">' + builderFig.idle + '</g><g class="frames">'
+      + keys.map(k => '<g class="frame" data-frame="' + k + '" opacity="0">' + builderFig.frames[k] + '</g>').join('') + '</g>';
+    const groups = [...pic.querySelectorAll('.frame')];
+    if (calm()) {
+      groups.find(g => g.dataset.frame === builderFig.timeline[0][0]).setAttribute('opacity', '1');
+    } else {
+      const now = Date.now() % LOOP;
+      for (const g of groups) {
+        const animation = g.animate(keyframesFor(builderFig.timeline, g.dataset.frame), { duration: LOOP, iterations: Infinity, easing: 'linear' });
+        animation.currentTime = now;
+      }
+    }
+    return pic;
+  }
+
+  // Scenario role pixel sprites for building windows across build, survey, writing, ops, and research.
+  const ROLE_SPECS = {
+    designer: {
+      hat: ['..CCCCCC..', '.CCCCCCCC.'],
+      glasses: null,
+      torso: ['..CCWWWWCC..', '..CCWWWWCC..', '..CCWWWWCC..', '...CCCCCC...'],
+      legs: '...MMM..MMM...',
+      propA: [[17, 6, ['KKK', 'KYK', 'KCK', 'KTK']], [15, 9, ['FF', 'C.']]],
+      propB: [[17, 6, ['KKK', 'KYK', 'KCK', 'KTK']], [16, 8, ['FF', '.C']]],
+    },
+    dev: {
+      hat: ['..YMMMMY..', '.YKKKKKKY.', '.MKKKKKKM.'],
+      glasses: null,
+      torso: ['..TTTTTTTT..', '.TTTTTTTTTT.', '.TTTTgTTTTT.', '...NNNNNN...'],
+      legs: '...NNN..NNN...',
+      propA: [[16, 7, ['KKKKK', 'KgWKK', 'KWWgK', 'KKKKK']], [15, 11, ['FF']]],
+      propB: [[16, 7, ['KKKKK', 'KWWgK', 'KgWWK', 'KKKKK']], [16, 11, ['FF']]],
+    },
+    tester: {
+      hat: ['...GGGGGG...', '..GGGGGGgG..'],
+      glasses: null,
+      torso: ['..TTwwwwTT..', '.TTTwwwwTTT.', '.TTTGGGGTTT.', '...NNNNNN...'],
+      legs: '...KKK..KKK...',
+      propA: [[17, 7, ['WWWW', 'WgGW', 'WGGW', 'WWWW']], [15, 9, ['FF', 'G.']]],
+      propB: [[17, 7, ['WWWW', 'WGGW', 'WgGW', 'WWWW']], [16, 8, ['FF', 'g.']]],
+    },
+    security: {
+      hat: ['...MMMMMM...', '..MMYYYYMM..'],
+      glasses: [[10, 8, ['YYYYYY']]],
+      torso: ['..MMMMMMMM..', '.MMMYMMYMMM.', '.MMMMYYMMMM.', '...KKKKKK...'],
+      legs: '...KKK..KKK...',
+      propA: [[17, 7, ['YYYY', 'YGGY', 'YGGY', '.YY.']], [15, 9, ['FF']]],
+      propB: [[17, 7, ['YYYY', 'YgGY', 'YGgY', '.YY.']], [15, 8, ['FF']]],
+    },
+    writer: {
+      hat: ['...RRRRRR...', '..RRRRRRRR..'],
+      glasses: [[10, 8, ['KK.KK']]],
+      torso: ['..VVVVVVVV..', '.VVVwwwwVVV.', '.VVVVVVVVVV.', '...KKKKKK...'],
+      legs: '...MMM..MMM...',
+      propA: [[16, 8, ['WWWWWW', 'WKKWKW', 'WWWWWW']], [15, 9, ['FFC']]],
+      propB: [[16, 8, ['WWWWWW', 'WKWKKW', 'WWWWWW']], [16, 8, ['FFC']]],
+    },
+    surveyor: {
+      hat: ['...MMMMMM...', '..MMMMMMMM..'],
+      glasses: null,
+      torso: ['..VVVVVVVV..', '.VTVVVVVVVV.', '.VVTTVVVVVV.', '...NNNNNN...'],
+      legs: '...KKK..KKK...',
+      propA: [[16, 7, ['.kLL.', 'kLgLk', '.kLL.', 'k....']], [18, 10, ['WWW', 'WYW']]],
+      propB: [[16, 6, ['.kLL.', 'kLgLk', '.kLL.', 'k....']], [18, 10, ['WWW', 'WYW']]],
+    },
+    ops: {
+      hat: ['...NNNNNN...', '..NNgNNNNN..'],
+      glasses: null,
+      torso: ['..MMMMMMMM..', '.MMYMMMMYMM.', '.MMMYMMYMMM.', '...NNNNNN...'],
+      legs: '...NNN..NNN...',
+      propA: [[17, 6, ['KKKK', 'KgKK', 'KYKK', 'KKKK']], [15, 9, ['FF', 'k.']]],
+      propB: [[17, 6, ['KKKK', 'KGGK', 'KgKK', 'KKKK']], [16, 8, ['FF', 'k.']]],
+    },
+    planner: {
+      hat: ['...KKKKKK...', '..KKKKKKKK..'],
+      glasses: null,
+      torso: ['..PPPPPPPP..', '.PPPwwwwPPP.', '.PPPPPPPPPP.', '...MMMMMM...'],
+      legs: '...MMM..MMM...',
+      propA: [[16, 8, ['NNNN', 'NLWN', 'NNNN']], [15, 10, ['FF']]],
+      propB: [[16, 7, ['NNNN', 'NWLN', 'NNNN']], [15, 9, ['FF']]],
+    },
+    researcher: {
+      hat: ['...KKKKKK...', '..KKKKKKKK..'],
+      glasses: [[10, 8, ['LL.LL']]],
+      torso: ['..wwwwwwww..', '.wwwgwwgwww.', '.wwwwwwwwww.', '...MMMMMM...'],
+      legs: '...MMM..MMM...',
+      propA: [[17, 7, ['.kk.', '.gg.', 'gggg', 'gggg']], [15, 9, ['FF']]],
+      propB: [[17, 7, ['.kk.', '.Gg.', 'gGgg', 'gggg']], [15, 8, ['FF']]],
+    },
+  };
+  const roleTimeline = [
+    ...repeat([['workA', 350], ['workB', 350]], 11),
+    ['look', 1800], ['blink', 200], ['look', 1100],
+    ...repeat([['workA', 300], ['workB', 300]], 2),
+  ];
+  function roleFrame(spec, { eyes = 'open', step = 'A', dy = 0 } = {}) {
+    const face = ['....FFFFFF....', '....FFFFFF....', '....FFFFFF....'];
+    const eyePts = spec.glasses
+      ? (eyes === 'shut' ? [[10, 8, ['KKKKKK']]] : spec.glasses)
+      : (eyes === 'shut' ? [[10, 8, ['KK']], [13, 8, ['KK']]] : [[10, 8, ['E']], [13, 8, ['E']]]);
+    const prop = (step === 'B' ? spec.propB : spec.propA).map(([x, y, rows]) => [x, y + dy, rows]);
+    return draw([
+      [7, 4 + dy, spec.hat],
+      [6, 6 + dy, face],
+      ...eyePts.map(([ex, ey, rows]) => [ex, ey + dy, rows]),
+      [6, 10 + dy, spec.torso],
+      [6, 14 + dy, [spec.legs, spec.legs, '..KKK..KKK..']],
+      ...prop,
+    ]);
+  }
+  function role(kind = 'dev', working = true) {
+    const spec = ROLE_SPECS[kind] || ROLE_SPECS.dev;
+    const pic = document.createElementNS(SVG, 'svg');
+    pic.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+    pic.setAttribute('class', 'bird-pic mascot pixel mascot-role mascot-role-' + (ROLE_SPECS[kind] ? kind : 'dev'));
+    pic.setAttribute('shape-rendering', 'crispEdges');
+    pic.setAttribute('aria-hidden', 'true');
+    const frames = {
+      workA: roleFrame(spec, { step: 'A' }),
+      workB: roleFrame(spec, { step: 'B', dy: 1 }),
+      look: roleFrame(spec, { step: 'A' }),
+      blink: roleFrame(spec, { eyes: 'shut', step: 'A' }),
+    };
+    const keys = Object.keys(frames);
+    pic.innerHTML = '<g class="idle">' + frames.look + '</g><g class="frames">'
+      + keys.map(k => '<g class="frame" data-frame="' + k + '" opacity="0">' + frames[k] + '</g>').join('') + '</g>';
+    const groups = [...pic.querySelectorAll('.frame')];
+    if (calm() || !working) {
+      groups.find(g => g.dataset.frame === 'look').setAttribute('opacity', '1');
+    } else {
+      const now = Date.now() % LOOP;
+      for (const g of groups) {
+        const animation = g.animate(keyframesFor(roleTimeline, g.dataset.frame), { duration: LOOP, iterations: Infinity, easing: 'linear' });
+        animation.currentTime = now;
+      }
+    }
+    return pic;
+  }
+
+  window.Mascots = Object.freeze({ picture, street, worker, role });
 })();

@@ -10,41 +10,159 @@
   :root { --fl-lit: #d9a54a; }
 }
 
-/* ---- the building ------------------------------------------------------------------------------------------------------ */
+/* ---- the building: crisp pixel facade where every floor's windows let you watch the AIs work ----------------------- */
 .floors-slot { margin: 0 0 var(--sp-3, 12px); }
 .fl { display: grid; gap: 10px; }
-.fl-building { position: relative; display: grid; gap: 5px; padding: 8px 12px 2px; max-width: 620px; border-radius: var(--r-m, 14px);
-  background: color-mix(in srgb, var(--panel) 55%, transparent); border: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+.fl-building { position: relative; display: grid; gap: 8px; padding: 10px 10px 10px; width: 100%; box-sizing: border-box;
+  border-radius: var(--r-m, 14px);
+  background: color-mix(in srgb, var(--panel) 72%, var(--soft));
+  border: 2px solid color-mix(in srgb, var(--trunk) 85%, var(--line));
   box-shadow: var(--rim), var(--shadow-1); }
-.fl-roof { display: flex; justify-content: flex-end; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 28px; border-bottom: 3px solid var(--trunk); margin: 0 -6px 2px; padding: 0 6px 5px; }
-.fl-up { background: none; border: 1px dashed var(--line); color: var(--muted); border-radius: var(--r-pill); padding: 2px 12px; font-size: var(--fs-s, 13px); cursor: pointer;
+/* crenellated roof parapet edge in pixel steps */
+.fl-building::before { content: ''; position: absolute; left: 10px; right: 10px; top: -5px; height: 4px; pointer-events: none;
+  background: repeating-linear-gradient(90deg, var(--trunk) 0 10px, transparent 10px 16px); border-radius: 1px; }
+.fl-roof { display: flex; justify-content: flex-end; align-items: center; gap: 6px 8px; flex-wrap: wrap; min-height: 28px;
+  border-bottom: 2px solid color-mix(in srgb, var(--trunk) 80%, transparent); margin: 0 -2px 2px; padding: 0 2px 7px; }
+.fl-up { background: var(--panel); border: 1px dashed var(--line); color: var(--muted); border-radius: var(--r-pill); padding: 2px 11px; font-size: var(--fs-xs, 12px); cursor: pointer;
   transition: color var(--motion-fast, .15s) var(--ease), border-color var(--motion-fast, .15s) var(--ease), background-color var(--motion-fast, .15s) var(--ease); }
 .fl-up:hover { color: var(--accent); border-color: var(--accent); background: color-mix(in srgb, var(--accent) 6%, transparent); }
-.fl-floor { position: relative; display: flex; align-items: stretch; gap: 6px; }
-.fl-floor-main { flex: 1; display: grid; grid-template-columns: 38px 1fr auto; align-items: center; gap: 12px; text-align: left; padding: 10px 13px;
-  background: var(--fl-wall); border: 1px solid var(--line); border-radius: var(--r-s, 10px); color: var(--text); cursor: pointer; font: inherit;
-  box-shadow: var(--rim);
-  transition: border-color var(--motion-fast, .15s) var(--ease), background-color var(--motion-base, .25s) var(--ease), box-shadow var(--motion-base, .24s) var(--ease), transform var(--motion-fast, .15s) var(--ease); }
-.fl-floor-main:hover { border-color: color-mix(in srgb, var(--accent) 42%, var(--line)); transform: translateY(-1px); box-shadow: var(--rim), var(--shadow-1); }
-.fl-floor.on .fl-floor-main { border-color: var(--accent); box-shadow: var(--rim), 0 0 0 3px var(--focus); }
-.fl-level { font: 600 13px/1 var(--font-mono, ui-monospace, monospace); color: var(--muted); }
-.fl-text { display: grid; gap: 3px; min-width: 0; }
-.fl-name { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
-.fl-name b { font-family: var(--font-serif, serif); font-weight: 600; font-size: 15.5px; letter-spacing: .015em; }
-.fl-chip { font-size: 12px; color: var(--muted); border: 1px solid var(--line); border-radius: var(--r-pill); padding: 0 8px; }
-.fl-state { font-size: 12px; color: var(--muted); }
-.fl-what { font-size: 13px; color: var(--ink-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fl-windows { display: grid; grid-template-columns: repeat(3, 9px); gap: 4px; }
-.fl-windows i { width: 9px; height: 9px; border-radius: 2px; background: var(--fl-dark-window); opacity: .55; transition: opacity var(--motion-base) var(--ease), background-color var(--motion-base) var(--ease); }
-.fl-windows i.lit { background: var(--fl-lit); opacity: 1; }
-.fl-floor.active .fl-windows i.lit { box-shadow: 0 0 7px color-mix(in srgb, var(--fl-lit) 75%, transparent); animation: fl-glow var(--motion-tide, 2.4s) var(--ease-flow, ease-in-out) infinite; }
-@keyframes fl-glow { 50% { opacity: .68; box-shadow: 0 0 3px color-mix(in srgb, var(--fl-lit) 40%, transparent); } }
-/* a shell floor: scaffolding, nobody inside yet */
-.fl-floor.shell .fl-floor-main { border-style: dashed; color: var(--muted);
-  background: repeating-linear-gradient(135deg, transparent 0 9px, color-mix(in srgb, var(--trunk) 35%, transparent) 9px 10px), var(--bg); }
-.fl-floor.done .fl-floor-main { background: color-mix(in srgb, var(--done-bg) 70%, var(--fl-wall)); }
+
+/* one story of the building: header strip + wide pixel glass cutaway window */
+.fl-floor { position: relative; display: flex; flex-direction: column; overflow: hidden;
+  border: 2px solid color-mix(in srgb, var(--trunk) 80%, var(--line));
+  border-radius: var(--r-s, 10px);
+  background: var(--fl-wall);
+  box-shadow: var(--rim), 0 3px 0 color-mix(in srgb, var(--trunk) 40%, transparent);
+  transition: border-color var(--motion-fast, .15s) var(--ease), background-color var(--motion-base, .25s) var(--ease), box-shadow var(--motion-base, .24s) var(--ease); }
+.fl-floor:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--trunk)); }
+.fl-floor.on { border-color: var(--accent); box-shadow: var(--rim), 0 0 0 3px var(--focus), 0 3px 0 color-mix(in srgb, var(--accent) 32%, transparent); }
+.fl-floor.shell { border-style: dashed; border-color: var(--trunk);
+  background: repeating-linear-gradient(135deg, transparent 0 9px, color-mix(in srgb, var(--trunk) 26%, transparent) 9px 10px), var(--bg); }
+.fl-floor.done { background: color-mix(in srgb, var(--done-bg) 74%, var(--fl-wall)); }
+
+.fl-floor-head { display: flex; align-items: center; gap: 6px; padding: 7px 10px 6px;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+  background: color-mix(in srgb, var(--panel) 78%, transparent); }
+.fl-floor-main { flex: 1; min-width: 0; display: grid; grid-template-columns: 28px 1fr; align-items: center; gap: 8px;
+  text-align: left; padding: 0; border: 0; background: transparent; color: var(--text); cursor: pointer; font: inherit; }
+.fl-level { font: 700 12.5px/1 var(--font-mono, ui-monospace, monospace); color: var(--muted);
+  background: color-mix(in srgb, var(--soft) 80%, transparent); border-radius: 5px; padding: 4px 0; text-align: center; }
+.fl-floor.on .fl-level { color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.fl-text { display: grid; gap: 2px; min-width: 0; }
+.fl-name { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.fl-name b { font-family: var(--font-serif, serif); font-weight: 600; font-size: 14.5px; letter-spacing: .015em; }
+.fl-chip { font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: var(--r-pill); padding: 0 6px; white-space: nowrap; }
+.fl-state { font-size: 11px; color: var(--muted); white-space: nowrap; }
+.fl-floor.active .fl-state { color: var(--wait); font-weight: 550; }
+.fl-floor.done .fl-state { color: var(--ok); }
+.fl-what { font-size: 12px; color: var(--ink-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* cutaway glass facade showing themed workspace + working AI & scenario role characters */
+.fl-facade { position: relative; height: 90px; margin: 5px 7px 7px; border-radius: 6px; overflow: hidden; cursor: pointer;
+  border: 2px solid color-mix(in srgb, var(--trunk) 85%, var(--line));
+  background: color-mix(in srgb, var(--soft) 45%, var(--panel));
+  box-shadow: inset 0 2px 5px rgba(45, 34, 22, .12); }
+.fl-floor.active .fl-facade {
+  background: radial-gradient(ellipse at 50% 0%, color-mix(in srgb, var(--fl-lit) 26%, transparent), transparent 72%),
+    color-mix(in srgb, var(--fl-lit) 10%, var(--panel));
+  border-color: color-mix(in srgb, var(--fl-lit) 55%, var(--trunk)); }
+.fl-floor.done .fl-facade { background: color-mix(in srgb, var(--done-bg) 42%, var(--panel)); }
+.fl-floor.shell .fl-facade { border-style: dashed; background: color-mix(in srgb, var(--bg) 82%, var(--soft)); }
+.fl-scene { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; image-rendering: pixelated; }
+
+/* glass mullions & diagonal soft window highlight over the room */
+.fl-panes { position: absolute; inset: 0; pointer-events: none; z-index: 4;
+  background:
+    linear-gradient(120deg, rgba(255, 255, 255, .14) 0 14%, transparent 14% 38%, rgba(255, 255, 255, .08) 38% 46%, transparent 46%),
+    repeating-linear-gradient(90deg, transparent 0 calc(50% - 1px), color-mix(in srgb, var(--trunk) 55%, transparent) calc(50% - 1px) calc(50% + 1px));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35); }
+.fl-floor.shell .fl-panes { background: none; box-shadow: none; }
+
+/* live working pixel role characters & AI mascots standing inside the cutaway windows */
+.fl-agents { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
+.fl-win-agent { position: absolute; bottom: 4px; transform: translateX(-50%); pointer-events: auto;
+  display: inline-flex; flex-direction: column; align-items: center; gap: 1px; padding: 2px 2px 0;
+  border: 0; border-radius: 6px; background: transparent; cursor: pointer; font: inherit;
+  transition: transform var(--motion-fast, .15s) var(--ease-spring, ease), filter var(--motion-fast, .15s) var(--ease); }
+.fl-win-agent:hover, .fl-win-agent:focus-visible { transform: translateX(-50%) translateY(-2px) scale(1.06); z-index: 6; outline: none; }
+.fl-win-agent:focus-visible .fl-win-cap { border-color: var(--accent); color: var(--accent); }
+.fl-win-agent .bird { display: inline-flex; align-items: flex-end; gap: 1px; filter: drop-shadow(0 2px 1px rgba(45, 34, 22, .22)); }
+.fl-win-agent .mascot.pixel { width: 38px; height: 28px; }
+.fl-win-agent.is-worker .mascot.pixel { width: 36px; height: 27px; }
+.fl-win-agent .fl-win-ai-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--bird, var(--muted));
+  border: 1.5px solid var(--panel); margin-left: -4px; margin-bottom: 1px; flex: none; }
+.fl-win-cap { max-width: 96px; padding: 1px 6px; border-radius: 999px; font-size: 10px; line-height: 1.25; font-weight: 600;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  color: var(--text); background: color-mix(in srgb, var(--panel) 94%, transparent);
+  border: 1px solid color-mix(in srgb, var(--line) 90%, transparent);
+  box-shadow: 0 1px 3px rgba(45, 34, 22, .12); }
+.fl-win-sub { max-width: 92px; padding: 0 5px; border-radius: 999px; font-size: 9px; line-height: 1.25;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  color: var(--ink-soft); background: color-mix(in srgb, var(--panel) 84%, transparent); }
+/* four seats (the research floor): narrower labels so neighbours never overlap */
+.fl-agents.four .fl-win-cap { max-width: 68px; }
+.fl-agents.four .fl-win-sub { max-width: 66px; }
+.fl-win-agent.is-working .fl-win-cap { border-color: color-mix(in srgb, var(--bird, var(--accent)) 45%, var(--line)); }
+.fl-win-alert { position: absolute; top: -5px; right: 2px; min-width: 14px; height: 14px; border-radius: 999px;
+  background: var(--accent); color: var(--accent-text); font: 700 10px/14px var(--font-sans, sans-serif); text-align: center;
+  box-shadow: 0 1px 3px rgba(45, 34, 22, .28); }
+/* floor status pill tucked in top-right corner inside the window */
+.fl-win-badge { position: absolute; top: 5px; right: 6px; z-index: 5; pointer-events: none;
+  padding: 1px 7px; border-radius: 999px; font-size: 10px; line-height: 1.35;
+  color: var(--ink-soft); background: color-mix(in srgb, var(--panel) 84%, transparent);
+  border: 1px solid color-mix(in srgb, var(--line) 80%, transparent); }
+.fl-floor.active .fl-win-badge { color: var(--wait); border-color: color-mix(in srgb, var(--fl-lit) 50%, var(--line)); }
+
+/* shell -> built construction transition animation (~1s): crisp pixel scaffold retracting while room warms up */
+.fl-build-fx { position: absolute; inset: 0; z-index: 5; pointer-events: none; opacity: 0;
+  background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--trunk) 45%, transparent) 0 3px, transparent 3px 11px); }
+.fl-floor.is-constructing { animation: fl-brick-settle .95s var(--ease-out, cubic-bezier(.16, 1, .3, 1)) both; }
+.fl-floor.is-constructing .fl-build-fx { animation: fl-scaffold-clear .95s var(--ease-out, cubic-bezier(.16, 1, .3, 1)) both; }
+.fl-floor.is-constructing .fl-scene { animation: fl-interior-appear .95s var(--ease-out, cubic-bezier(.16, 1, .3, 1)) both; }
+.fl-floor.is-constructing .fl-win-agent { animation: fl-worker-handoff .95s var(--ease-out, cubic-bezier(.16, 1, .3, 1)) both; }
+@keyframes fl-brick-settle {
+  0% { border-style: dashed; filter: saturate(.75); }
+  45% { border-style: solid; box-shadow: var(--rim), 0 0 0 4px color-mix(in srgb, var(--fl-lit) 32%, transparent); }
+  100% { filter: none; }
+}
+@keyframes fl-scaffold-clear {
+  0% { opacity: .88; transform: translateY(0); }
+  55% { opacity: .45; transform: translateY(8px); }
+  100% { opacity: 0; transform: translateY(20px); }
+}
+@keyframes fl-interior-appear {
+  0% { opacity: .25; transform: translateY(6px); }
+  60% { opacity: .95; transform: translateY(0); }
+  100% { opacity: 1; transform: none; }
+}
+@keyframes fl-worker-handoff {
+  0% { opacity: 0; transform: translateX(-50%) translateY(8px); }
+  30% { opacity: .35; transform: translateX(-50%) translateY(4px); }
+  100% { opacity: 1; transform: translateX(-50%) translateY(0); }
+}
+
+/* shared ground lobby glass window strip below 1F */
+.fl-lobby-strip { display: grid; gap: 5px; margin-top: 2px; padding: 7px 9px; border-radius: var(--r-s, 10px);
+  border: 2px solid color-mix(in srgb, var(--trunk) 78%, var(--line));
+  background: color-mix(in srgb, var(--panel) 84%, var(--soft));
+  cursor: pointer; text-align: left; font: inherit; color: var(--text);
+  transition: border-color var(--motion-fast, .15s) var(--ease), background-color var(--motion-fast, .15s) var(--ease); }
+.fl-lobby-strip:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--trunk)); }
+.fl-lobby-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--muted); }
+.fl-lobby-head b { font-family: var(--font-serif, serif); color: var(--text); font-weight: 600; font-size: 13px; }
+.fl-lobby-glass { position: relative; display: flex; align-items: flex-end; gap: 8px; height: 42px; padding: 0 8px 3px;
+  border-radius: 5px; border: 1.5px solid color-mix(in srgb, var(--trunk) 75%, var(--line));
+  background: color-mix(in srgb, var(--soft) 55%, var(--panel)); overflow: hidden; }
+.fl-lobby-glass .mascot.pixel { width: 28px; height: 21px; }
+.fl-lobby-person { width: 18px; height: 21px; image-rendering: pixelated; }
+.fl-lobby-sofa { width: 28px; height: 14px; margin-left: auto; opacity: .88; image-rendering: pixelated; }
+.fl-lobby-count { font-size: 11px; color: var(--ink-soft); align-self: center; }
+
+/* compact starter bar in empty chat when building drawer is folded */
+.empty-quick { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.empty-quick[hidden] { display: none; }
+
 .fl-remove { align-self: center; font-size: 12px; }
-.fl-lobby { margin: 2px -6px 0; padding: 7px 12px 8px; border-top: 3px solid var(--trunk); font-size: 12px; color: var(--muted); letter-spacing: .02em; }
 .fl-add { display: grid; gap: 10px; max-width: 620px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--r-m, 14px); background: var(--panel);
   box-shadow: var(--rim), var(--shadow-1); animation: arrive var(--motion-base, 240ms) var(--ease-out, ease-out) both; }
 .fl-templates { display: flex; gap: 6px; flex-wrap: wrap; }
@@ -62,6 +180,10 @@
 .fl-banner-text { flex: 1; min-width: 180px; color: var(--ink-soft); }
 .fl-banner-text b { color: var(--text); font-family: var(--font-serif, serif); font-weight: 600; margin-right: 6px; }
 .fl-banner-actions { display: flex; gap: 8px; align-items: center; flex: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .fl-floor.is-constructing, .fl-floor.is-constructing * { animation: none !important; }
+}
 
 /* ---- intake takeover form, editable topic preview & paper options ---------------------------------------------------------- */
 .fl-intake { display: grid; gap: 10px; margin: 4px 0 6px; padding: 14px 16px; }
