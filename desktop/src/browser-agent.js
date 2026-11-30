@@ -48,7 +48,8 @@ function reportOf(output) {
 function chainFor(usable) { return CHAIN.filter(job => usable(job.provider)); }
 
 // Runs the task. run(provider, prompt, options): main.js runAI. onSwitch({ from, to, error }): one AI could not, the next takes over.
-async function runTask({ task, folder, usable, run, browser, secretOf = () => null, signal = null, onSwitch = () => {} }) {
+// prompt: a whole prompt of the app's own (deep-research.js) in place of the person's task.
+async function runTask({ task, prompt = null, folder, usable, run, browser, secretOf = () => null, signal = null, onSwitch = () => {} }) {
   const jobs = chainFor(usable);
   if (!jobs.length) throw new Error('要操作浏览器，需要先在「AI 助手」里连上 Codex 或 Claude');
   fs.mkdirSync(folder, { recursive: true });
@@ -57,7 +58,7 @@ async function runTask({ task, folder, usable, run, browser, secretOf = () => nu
     for (let i = 0; i < jobs.length; i++) {
       const job = jobs[i];
       try {
-        const result = await run(job.provider, promptFor(task, folder), {
+        const result = await run(job.provider, prompt || promptFor(task, folder), {
           mode: 'write', cwd: folder, model: job.model, secret: secretOf(job.provider), browser, signal, timeout: TIMEOUT_MS, purpose: '浏览器小窗',
         });
         return { report: reportOf(result.output), job };

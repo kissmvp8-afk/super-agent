@@ -64,6 +64,11 @@ function buildingBrief({ floors, views, goal, research, document, running, offic
           identity: sec.proof.identity,
           issues: (sec.proof.results || []).filter(r => r.decision !== 'ALLOW').slice(0, 4)
             .map(r => (r.reason ? r.reason + '：' : '') + String(r.text || '').slice(0, 140)),
+        } : d?.field?.status === 'asked' ? {
+          kind: 'field-verdict',
+          words: '读完 ' + (d.field.papers || 0) + ' 篇最新论文，' + ({ worth: '负责人觉得值得做，但点评有不同意见', pivot: '建议换个角度再做', drop: '觉得这个方向不值得做' }[d.field.verdict] || '需要你决定') + '，要继续吗',
+          text: [d.field.reason, d.field.suggestion && '新角度：' + d.field.suggestion, d.field.critic?.agree === false && '点评：' + d.field.critic.note].filter(Boolean).join(' ').slice(0, 400),
+          verdict: d.field.verdict,
         } : d?.status === 'waiting' ? { kind: 'stuck', words: '报告需要你在电脑上看一下' } : null;
         const summary = done ? lessonText(d.handoff).slice(0, 240) : '';
         return office({ id, text: v.text.slice(0, 120), words: need?.words || (done ? '已交付' : d?.step === 'review' ? '正在独立复核' : d ? '正在准备报告' : '等待开始'),

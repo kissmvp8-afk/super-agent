@@ -422,7 +422,7 @@
     onVisit: visitFloor, phone: true,
     // 看过公告栏：只是告知的事收起，要拍板的标成「已看过」（电脑上记着，电脑和别的手机一起变）
     onSeen: ids => api('attention-seen', { ids }).then(view => { if (view?.items) { district = { ...district, ...view }; store.set('district', district); drawStart(); drawNow(); } }, () => {}),
-    canAct: it => Boolean(state?.allowStart) || !['outline','paid','choose','merge','pivot','paper-proof','ticket','joint-plan'].includes(it.kind),
+    canAct: it => Boolean(state?.allowStart) || !['outline','paid','choose','merge','pivot','paper-proof','ticket','joint-plan','field-verdict'].includes(it.kind),
     // 公告栏上直接拍板：研究回头、会审分歧、论文放行、专家草稿、失联训练止损
     async onDecide(it, value) {
       try {
@@ -431,6 +431,7 @@
         else if (it.kind === 'expert-draft') await api('expert-draft', { draft: it.draft, keep: Boolean(value) });
         else if (it.kind === 'patrol' && value === 'stop') await api('research-stop', { project: it.project, request: it.request });
         else if (it.kind === 'ticket') await api('ticket-decide', { project: it.project, floor: it.floor, ticket: it.ticket, ...value });
+        else if (it.kind === 'field-verdict') await api('field-verdict', { project: it.project, request: it.request, go: value });
         else if (it.kind === 'joint-plan') await api('research-joint', { project: it.project, floor: it.floor, joint: it.joint, approve: value });
         else await api('review-choice', { project: it.project, request: it.request, item: it.item, side: value });
         toast(it.kind === 'pivot' ? (value ? '好，照建议去做' : '好，照原样继续')
@@ -439,6 +440,7 @@
           : it.kind === 'patrol' ? '已发指令停下本轮训练'
           : it.kind === 'ticket' ? (value.approve ? '好，交给这一层去做' : '好，这张递单不做了')
           : it.kind === 'joint-plan' ? (value ? '好，开始联合训练' : '好，先不联合训练')
+          : it.kind === 'field-verdict' ? (value ? '好，调研层接着往下做' : '好，这个方向先停下')
           : '记下了，按你选的做');
       } catch (error) { toast(error instanceof Away ? '电脑不在线，稍后再试' : error.message); throw error; }
       refresh();

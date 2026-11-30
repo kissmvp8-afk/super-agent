@@ -302,6 +302,16 @@
         <select id="cleaner-frequency"><option value="weekly">每周一次</option><option value="daily">每天一次</option><option value="monthly">每 30 天一次</option><option value="off">关闭</option></select>
       </label>
       <div id="cleaner-audits"></div>
+      <details id="papers-settings">
+        <summary>调研层读论文</summary>
+        <p class="muted">调研开工前会先读这个方向最新的相关论文，判断还值不值得做。会从 OpenAlex、Semantic Scholar、DBLP、arXiv、Europe PMC、PubMed、DOAJ、OpenReview、Hugging Face 论文、HAL、Zenodo 里找，加上 Gemini 深度研究报告里引用的论文。</p>
+        <label for="papers-count">每次读
+          <select id="papers-count"></select> 篇
+        </label>
+        <label><input type="checkbox" id="papers-scholar"> 也在浏览器小窗里搜 Google Scholar（没有官方接口，搜得太频繁可能要做人机验证）</label>
+        <p class="muted">下面三个库要你自己的钥匙，不填就跳过。钥匙存在系统钥匙串里，只发给对应的论文库。</p>
+        <div id="papers-keys"></div>
+      </details>
       <p class="muted">笔记都是普通的 Markdown 文件，没装 Obsidian 也照样存、照样用；装了可以用它打开同一个文件夹，看起来更顺手。</p>
       <section id="professional-settings" hidden aria-label="专业模式设置">
         <label><input type="checkbox" id="professional-enabled"> 专业模式</label>

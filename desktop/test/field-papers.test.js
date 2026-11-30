@@ -1,0 +1,217 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const fp = require('../src/field-papers');
+const { Documents } = require('../src/documents');
+const { floorSteps } = require('../src/floor-steps');
+const { districtView } = require('../src/attention');
+
+const paper = (title, extra = {}) => ({ title, year: 2026, cites: 0, authors: 'A', abstract: 'abs of ' + title, link: 'https://x/' + encodeURIComponent(title), pdf: null, ...extra });
+
+test('find: the report\'s papers first, the same paper from several libraries once, old papers left out, a down library noted', async () => {
+  const indexes = {
+    openalex: async () => [paper('Reward shaping for legged robots', { doi: '10.1/abc', cites: 50 }), paper('Old work', { year: 2015 })],
+    semanticscholar: async () => [paper('Reward Shaping for Legged Robots.', { arxiv: '2501.00001' }), paper('Another 2025 study', { year: 2025 })],
+    dblp: async () => { throw new Error('down'); },
+  };
+  const out = await fp.find({ queries: ['legged reward'], reportLinks: ['https://arxiv.org/abs/2401.12345v2', 'https://example.com/blog'], limit: 10,
+    indexes, now: new Date('2026-11-30') });
+  assert.equal(out.papers[0].arxiv, '2401.12345', 'cited by the deep research report: first');
+  const shaped = out.papers.filter(p => /reward shaping/i.test(p.title));
+  assert.equal(shaped.length, 1, 'merged by title across libraries');
+  assert.deepEqual(shaped[0].found.sort(), ['OpenAlex', 'Semantic Scholar']);
+  assert.equal(shaped[0].doi, '10.1/abc');
+  assert.equal(shaped[0].arxiv, '2501.00001');
+  assert.ok(!out.papers.some(p => p.title === 'Old work'));
+  assert.deepEqual(out.down, ['DBLP']);
+  assert.ok(out.papers.indexOf(shaped[0]) < out.papers.findIndex(p => p.title === 'Another 2025 study'), 'found in two libraries ranks higher');
+});
+
+test('find: every library down and nothing from the report is an error the person can retry', async () => {
+  await assert.rejects(fp.find({ queries: ['q'], indexes: { a: async () => { throw new Error('x'); } } }), /连不上/);
+});
+
+test('indexes: the free ones always, a keyed one only with its key, Google Scholar only when it is on', () => {
+  const free = Object.keys(fp.indexesFor());
+  for (const id of ['openalex', 'semanticscholar', 'dblp', 'arxiv', 'europepmc', 'pubmed', 'doaj', 'openreview', 'huggingface', 'hal', 'zenodo']) assert.ok(free.includes(id), id);
+  assert.ok(!free.includes('core') && !free.includes('scholar'));
+  const keyed = Object.keys(fp.indexesFor({ keyOf: id => (id === 'core' ? 'k-123456789' : null), scholar: async () => [] }));
+  assert.ok(keyed.includes('core') && keyed.includes('scholar') && !keyed.includes('ieee'));
+});
+
+test('a keyed library gets its key in its own header, nothing else does', async () => {
+  const calls = [];
+  const fetcher = async (url, opts) => { calls.push({ url: String(url), opts }); return { ok: true, json: async () => ({ results: [{ title: 'T', yearPublished: 2026, downloadUrl: 'https://core.ac.uk/download/1.pdf' }] }) }; };
+  const items = await fp.KEYED.core('secret-key-1')('robot', 5, 2023, fetcher);
+  assert.equal(items[0].pdf, 'https://core.ac.uk/download/1.pdf');
+  assert.equal(calls[0].opts.headers.Authorization, 'Bearer secret-key-1');
+  assert.ok(!calls[0].url.includes('secret-key-1'));
+});
+
+test('libraries read their answers into the same shape', async () => {
+  const json = body => async () => ({ ok: true, json: async () => body, text: async () => body });
+  const oa = await fp.INDEXES.openalex('q', 5, 2023, json({ results: [{ display_name: 'X', publication_year: 2025, cited_by_count: 3, doi: 'https://doi.org/10.5555/XY',
+    abstract_inverted_index: { hello: [0], world: [1] }, best_oa_location: { pdf_url: 'https://a/x.pdf' }, authorships: [{ author: { display_name: 'Ann' } }] }] }));
+  assert.deepEqual([oa[0].title, oa[0].abstract, oa[0].doi, oa[0].pdf, oa[0].authors], ['X', 'hello world', '10.5555/xy', 'https://a/x.pdf', 'Ann']);
+  const or = await fp.INDEXES.openreview('q', 5, 2023, json({ notes: [{ id: 'abc', forum: 'abc', cdate: Date.parse('2025-05-01'), content: { title: { value: 'Paper' }, abstract: { value: 'A' }, authors: { value: ['B'] }, pdf: { value: '/pdf/x.pdf' } } }] }));
+  assert.deepEqual([or[0].title, or[0].pdf, or[0].year], ['Paper', 'https://openreview.net/pdf?id=abc', 2025]);
+  const atom = '<feed><entry><id>http://arxiv.org/abs/2502.00002v1</id><published>2025-02-01</published><title>Arx</title><summary>S</summary><name>C</name></entry></feed>';
+  const ax = await fp.INDEXES.arxiv('q', 5, 2023, async () => ({ ok: true, text: async () => atom }));
+  assert.deepEqual([ax[0].arxiv, ax[0].pdf], ['2502.00002', 'https://arxiv.org/pdf/2502.00002']);
+  const sch = fp.fromScholar([{ title: '[PDF] Legged locomotion', link: 'https://arxiv.org/abs/2503.00003', meta: 'A Author - CoRL, 2025 - arxiv.org', snippet: 's', pdf: '', cites: 12 }], 2023);
+  assert.deepEqual([sch[0].title, sch[0].year, sch[0].arxiv, sch[0].cites], ['Legged locomotion', 2025, '2503.00003', 12]);
+});
+
+test('study: full text where it can be had, the abstract otherwise, a few papers per light-tier run, and it says how far it got', async () => {
+  const papers = [paper('P1', { pdf: 'https://a/1.pdf' }), paper('P2'), paper('P3', { abstract: '' }), paper('P4')];
+  const prompts = [], progress = [];
+  const notes = await fp.study({ goal: '目标', papers, onRead: (d, t) => progress.push(d + '/' + t),
+    read: async url => ({ text: 'full text '.repeat(400) + url }),
+    ai: async prompt => {
+      prompts.push(prompt);
+      const n = (prompt.match(/【第 \d+ 篇】/g) || []).length;
+      return '<<<PAPERS_JSON\n' + JSON.stringify(Array.from({ length: n }, (_, i) => ({ n: i + 1, method: 'M', data: 'D', result: 'R', limits: 'L', relevance: 'Y' }))) + '\nPAPERS_JSON>>>';
+    } });
+  assert.equal(prompts.length, 2, 'two runs for four papers (three per run)');
+  assert.deepEqual(notes.map(n => n.depth), ['全文', '摘要', '未读到', '摘要']);
+  assert.equal(notes[0].method, 'M');
+  assert.equal(notes[2].method, undefined);
+  assert.equal(progress.length, 2); assert.equal(progress.at(-1), '4/4');
+  assert.match(fp.table(notes), /\| 1 \| P1 \| 2026 /);
+});
+
+const field = verdict => '<<<FIELD_JSON\n' + JSON.stringify({ landscape: '大家都用 PPO [1]', done: ['平地行走 [1]'], gaps: ['楼梯上的奖励 [2]'], verdict, reason: '有空白', suggestion: verdict === 'pivot' ? '改做楼梯' : '' }) + '\nFIELD_JSON>>>';
+
+test('the verdict is read strictly; the critic\'s answer loosely', () => {
+  assert.equal(fp.parseVerdict(field('worth')).verdict, 'worth');
+  assert.throws(() => fp.parseVerdict('nothing'), /没有交回/);
+  assert.throws(() => fp.parseVerdict(field('maybe')), /不完整/);
+  assert.deepEqual(fp.parseCritique('<<<CRITIQUE_JSON\n{"agree":false,"note":"漏了 2026 的工作"}\nCRITIQUE_JSON>>>'), { agree: false, note: '漏了 2026 的工作' });
+  assert.equal(fp.parseCritique('嗯').agree, null);
+  const md = fp.landscapeMarkdown('目标', fp.parseVerdict(field('pivot')), { by: 'antigravity', agree: true, note: '同意' }, [{ title: 'P', year: 2026, found: ['OpenAlex'], depth: '全文', link: 'https://x' }], { found: 40, down: ['DBLP'], queries: ['q1'] });
+  assert.match(md, /\*\*结论：换个角度再做\*\*/);
+  assert.match(md, /共找到 40 篇/);
+  assert.match(md, /这次连不上：DBLP/);
+});
+
+function surveyDocs(root, review) {
+  const prompts = [];
+  const docs = new Documents({
+    dir: path.join(root, 'docs'), who: () => ({ maker: 'codex', checker: 'antigravity' }), relay: () => ({ candidates: [], allow: () => true }),
+    context: () => '', manager: { context: () => '', deliver() {} }, changed() {}, publish: async () => {},
+    fieldReview: review,
+    runAI: async (pid, prompt) => {
+      prompts.push({ pid, prompt });
+      const obj = pid === 'codex' ? { options: [{ title: '甲', tradeoff: '快' }, { title: '乙', tradeoff: '稳' }], chosen: '乙', reason: '围绕空白', sources: ['https://x'] } : { pass: true, note: '可以' };
+      const out = '<<<DOCUMENT_JSON\n' + JSON.stringify(obj) + '\nDOCUMENT_JSON>>>';
+      return { output: out, tail: out };
+    },
+  });
+  return { docs, prompts };
+}
+const judged = (verdict, agree = true) => async (s, deep, signal, onStage) => {
+  onStage({ stage: 'read', total: 2, read: 1 });
+  return { ...fp.parseVerdict(field(verdict)), by: 'codex', critic: { by: 'antigravity', agree, note: agree ? '同意' : '不同意' }, papers: 30, read: 28, fulltext: 20, found: 120, down: [] };
+};
+
+test('「值得做」 the critic agrees with goes straight on, and the comparison is built on the field\'s gaps', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'field-'));
+  try {
+    const { docs, prompts } = surveyDocs(root, judged('worth'));
+    docs.create('/tmp/demo', 'f1', 'survey', '四足机器人上楼梯');
+    await docs.start('f1');
+    const s = docs.get('f1');
+    assert.equal(s.status, 'done');
+    assert.equal(s.field.status, 'done');
+    assert.match(prompts.find(p => p.pid === 'codex').prompt, /开工前的领域现状（已读 30 篇最新论文）[\s\S]*空白：楼梯上的奖励/);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('「换个角度」 waits for the person on the board; 「按新角度继续」 goes on with the new angle, 「先不做了」 stops', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'field-'));
+  try {
+    const { docs, prompts } = surveyDocs(root, judged('pivot'));
+    docs.create('/tmp/demo', 'f2', 'survey', '四足机器人上楼梯');
+    await docs.start('f2');
+    let s = docs.get('f2');
+    assert.equal(s.status, 'waiting');
+    assert.equal(s.field.status, 'asked');
+    assert.equal(prompts.length, 0, 'nothing compared before the person answers');
+    const steps = floorSteps({ template: 'survey', rooms: [{ id: 'f2', text: 't', document: s }] }).steps;
+    assert.deepEqual(steps.map(x => x.state).slice(0, 3), ['done', 'wait', 'todo']);
+    assert.match(steps[1].name, /建议换个角度，等你决定/);
+
+    await docs.start('f2');   // starting again does not judge again
+    assert.equal(docs.get('f2').field.status, 'asked');
+
+    docs.answerField('/tmp/demo', 'f2', true);
+    await new Promise(r => setTimeout(r, 50));
+    await docs.start('f2');
+    s = docs.get('f2');
+    assert.equal(s.status, 'done');
+    assert.match(prompts.find(p => p.pid === 'codex').prompt, /用户同意换角度：改做楼梯/);
+
+    const other = surveyDocs(root, judged('drop'));
+    other.docs.create('/tmp/demo', 'f3', 'survey', '再做一遍平地行走');
+    await other.docs.start('f3');
+    other.docs.answerField('/tmp/demo', 'f3', false);
+    assert.equal(other.docs.get('f3').field.status, 'stopped');
+    assert.equal(other.docs.get('f3').status, 'idle');
+    assert.throws(() => other.docs.answerField('/tmp/demo', 'nope', true));
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('「值得做」 the critic disputes is the person\'s call too', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'field-'));
+  try {
+    const { docs } = surveyDocs(root, judged('worth', false));
+    docs.create('/tmp/demo', 'f4', 'survey', '目标');
+    await docs.start('f4');
+    assert.equal(docs.get('f4').field.status, 'asked');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('reading papers that fails leaves the floor stuck with the reason, and a retry reads again', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'field-'));
+  try {
+    let tries = 0;
+    const { docs } = surveyDocs(root, async (...a) => { if (++tries === 1) throw new Error('论文检索都连不上'); return judged('worth')(...a); });
+    docs.create('/tmp/demo', 'f5', 'survey', '目标');
+    await docs.start('f5');
+    let s = docs.get('f5');
+    assert.equal(s.status, 'waiting');
+    assert.match(s.error, /开工前读论文没做成：论文检索都连不上/);
+    assert.equal(floorSteps({ template: 'survey', rooms: [{ id: 'f5', text: 't', document: s }] }).steps[0].state, 'stuck');
+    await docs.start('f5');
+    assert.equal(docs.get('f5').status, 'done');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('the board shows the field verdict as a decision, on the phone too', () => {
+  const view = districtView([{ folder: '/p', name: 'P', items: [], brief: { floors: [{ id: 'f', level: 1, name: '调研层', template: 'survey',
+    rooms: [{ id: 'r', text: '目标', need: { kind: 'field-verdict', words: '读完 30 篇最新论文，建议换个角度再做，要继续吗', text: '有人做过', verdict: 'pivot' } }] }] } }], {});
+  const it = view.items.find(i => i.kind === 'field-verdict');
+  assert.ok(it);
+  assert.equal(it.mobile, true);
+  assert.equal(it.verdict, 'pivot');
+  assert.equal(it.request, 'r');
+});
+
+test('a follow-up on a survey floor (a 补充 or a pivot\'s question) neither researches nor judges the direction again', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'field-'));
+  try {
+    let judgedRuns = 0, deepRuns = 0;
+    const { docs } = surveyDocs(root, async (...a) => { judgedRuns++; return judged('worth')(...a); });
+    docs.followup = s => s.request === 'f6';
+    docs.deepResearch = async () => { deepRuns++; return null; };
+    docs.create('/tmp/demo', 'f6', 'survey', '补一个问题');
+    await docs.start('f6');
+    const s = docs.get('f6');
+    assert.equal(s.status, 'done');
+    assert.equal(judgedRuns + deepRuns, 0);
+    assert.equal(floorSteps({ template: 'survey', rooms: [{ id: 'f6', text: 't', document: s }] }).steps[0].name, '比较方案');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
