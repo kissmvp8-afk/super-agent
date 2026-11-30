@@ -33,7 +33,7 @@
     projectsChoose: $('projects-choose'), projectsList: $('projects-list'), projectsEmpty: $('projects-empty'), projectsError: $('projects-error'),
     projectsSearch: $('projects-search'),
     sideLeft: $('side-left'), leftToggle: $('left-toggle'), leftClose: $('left-close'),
-    sideBuilding: $('side-building'), buildingClose: $('building-close'),
+    sideBuilding: $('side-building'), buildingClose: $('building-close'), buildingExpand: $('building-expand'), buildingResizer: $('building-resizer'),
     floorNote: $('floor-note'), emptyQuick: $('empty-quick'),
     decisions: $('decisions'), officeSlot: $('office-slot'),
     permitsButton: $('permits-button'), permits: $('permits'), permitsClose: $('permits-close'), permitsError: $('permits-error'),
@@ -58,6 +58,8 @@
   const rememberText = (key, value) => { try { localStorage.setItem(key, value); } catch { /* only a convenience */ } };
   let leftOpen = remembered('side.left', true);
   let buildingOpen = remembered('side.building', false);
+  let buildingWide = remembered('side.building.wide', false);
+  let buildingWidth = Math.max(0, Number(rememberedText('side.building.w', '0')) || 0);
   // Second opinions: which AIs to ask (several at once), and the suggestions the user adopted (sent with the next revision).
   let pickingCritics = false;
   let criticChoice = null;   // Set of AI ids, or null for "the suggested one"
@@ -288,6 +290,19 @@
   const leftShown = () => (narrow.matches ? leftOver : leftOpen);
   const buildingAllowed = () => !atHome && Boolean(state.project) && !current && (floorsData.floors || []).length > 0;
   const buildingShown = () => buildingAllowed() && (narrow.matches ? buildingOver : (buildingOpen || buildingPeek));
+  function applyBuildingSize() {
+    if (!ui.sideBuilding) return;
+    const wide = buildingWidth >= 520 ? true : buildingWidth > 0 ? false : buildingWide;
+    ui.sideBuilding.classList.toggle('wide', wide);
+    ui.sideBuilding.classList.toggle('is-resized', buildingWidth >= 380);
+    if (buildingWidth >= 380) ui.sideBuilding.style.setProperty('--side-building-custom', Math.round(buildingWidth) + 'px');
+    else ui.sideBuilding.style.removeProperty('--side-building-custom');
+    if (ui.buildingExpand) {
+      ui.buildingExpand.setAttribute('aria-pressed', String(wide));
+      ui.buildingExpand.textContent = wide ? '还原' : '加宽';
+      ui.buildingExpand.title = wide ? '恢复整栋楼默认宽度' : '把整栋楼侧栏展开得更宽';
+    }
+  }
   function renderSides() {
     const left = leftShown();
     glide(ui.sideLeft, left);
@@ -295,6 +310,7 @@
     ui.leftToggle.setAttribute('aria-expanded', String(left));
     if (ui.sideBuilding) {
       const building = buildingShown();
+      applyBuildingSize();
       glide(ui.sideBuilding, building);
       ui.sideBuilding.classList.toggle('over', narrow.matches);
       const navBtn = ui.floorNav && ui.floorNav.querySelector('.floor-nav-top');
@@ -360,6 +376,48 @@
   ui.leftToggle.addEventListener('click', toggleLeft);
   ui.leftClose.addEventListener('click', toggleLeft);
   if (ui.buildingClose) ui.buildingClose.addEventListener('click', () => toggleBuilding(false));
+  if (ui.buildingExpand) ui.buildingExpand.addEventListener('click', () => {
+    const currentlyWide = buildingWidth >= 520 ? true : buildingWidth > 0 ? false : buildingWide;
+    buildingWide = !currentlyWide;
+    buildingWidth = 0;
+    remember('side.building.wide', buildingWide);
+    rememberText('side.building.w', '');
+    applyBuildingSize();
+  });
+  if (ui.buildingResizer && ui.sideBuilding) {
+    ui.buildingResizer.addEventListener('dblclick', () => {
+      buildingWidth = 0;
+      buildingWide = false;
+      remember('side.building.wide', false);
+      rememberText('side.building.w', '');
+      applyBuildingSize();
+    });
+    ui.buildingResizer.addEventListener('pointerdown', e => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      ui.sideBuilding.classList.add('is-resizing');
+      const maxW = () => (narrow.matches ? Math.round(window.innerWidth * 0.94) : Math.min(780, Math.max(460, window.innerWidth - 260)));
+      const onMove = ev => {
+        const w = Math.max(380, Math.min(maxW(), Math.round(window.innerWidth - ev.clientX)));
+        buildingWidth = w;
+        buildingWide = w >= 520;
+        applyBuildingSize();
+      };
+      const onUp = () => {
+        ui.sideBuilding.classList.remove('is-resizing');
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
+        if (buildingWidth >= 380) {
+          remember('side.building.wide', buildingWide);
+          rememberText('side.building.w', String(Math.round(buildingWidth)));
+        }
+      };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
+    });
+  }
 
   // ---- cross-project attention queue: everything waiting for user acceptance, blocked, or ready to apply ----------------------
   let district = { items: [] };

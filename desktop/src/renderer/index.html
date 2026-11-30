@@ -197,9 +197,13 @@
     <section id="research-page" class="research-page" hidden aria-label="研究层"></section>
   </main>
   <aside id="side-building" class="side side-right side-building" hidden aria-label="整栋楼架构">
+    <div id="building-resizer" class="side-resizer" aria-hidden="true" title="左右拖动调整整栋楼宽度"></div>
     <div class="side-head building-side-head">
       <span class="building-side-title">整栋楼</span>
-      <button id="building-close" class="icon-btn" type="button" title="收起整栋楼" aria-label="收起整栋楼">»</button>
+      <div class="building-side-actions">
+        <button id="building-expand" class="icon-btn building-expand" type="button" title="展开更宽的整栋楼视图" aria-label="加宽整栋楼" aria-pressed="false">加宽</button>
+        <button id="building-close" class="icon-btn" type="button" title="收起整栋楼" aria-label="收起整栋楼">»</button>
+      </div>
     </div>
     <div id="side-building-scroll" class="side-building-scroll">
       <!-- the project's building: its floors, drawn by floors.js; a floor picked here switches conversation below -->
