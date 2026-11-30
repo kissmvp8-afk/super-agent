@@ -8,7 +8,10 @@ test('seat honors user preference, Gemini, then independent fallback', () => {
   const choose = (preferred,available) => selectCritic('claude', {preferred,available,fallback:() => 'deepseek'});
   assert.deepEqual(choose(['claude','codex'],['antigravity','claude','codex']),{critic:'codex',standIn:false});
   assert.deepEqual(choose([],['claude','codex','antigravity']),{critic:'antigravity',standIn:false});
-  assert.deepEqual(choose([],['claude','codex','deepseek']),{critic:'deepseek',standIn:true});
+  // DeepSeek (V4.1 Flash only) has no strong model for a hard review: another AI is chosen while one can be
+  assert.deepEqual(choose([],['claude','codex','deepseek']),{critic:'codex',standIn:true});
+  assert.deepEqual(choose([],['claude','deepseek']),{critic:'deepseek',standIn:true});
+  assert.deepEqual(choose(['deepseek'],['claude','codex','deepseek']),{critic:'deepseek',standIn:false});
   assert.equal(choose(['claude'],['claude']),null);
 });
 

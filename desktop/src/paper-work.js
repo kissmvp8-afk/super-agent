@@ -153,7 +153,7 @@ async function advance(engine, s, signal) {
     const run=async(job,extra='')=>{
       const relayCfg = engine.relay ? engine.relay({ exclude, level: job.level }) : { candidates: [], allow: () => false };
       const out=await runWithRelay({provider:job.provider,exclude,candidates:relayCfg.candidates||[],allow:relayCfg.allow||(()=>true),note:relayCfg.note,signal,
-        run:pid=>engine.runAI(pid,prompt+extra,{mode:'plan',model:pid===job.provider?job.model:relayCfg.modelFor?.(pid),signal,
+        run:pid=>engine.runAI(pid,prompt+extra,{mode:'plan',model:pid===job.provider?job.model:relayCfg.modelFor?.(pid),signal,...(['light','normal','hard'].includes(job.level)?{level:job.level}:{}),
           purpose:s.goal.slice(0,40)+' · '+c.title+' · '+(reviewing?'复核':'起草'),
           activity:{folder:s.folder,request:s.request,step:p.index+'-'+(reviewing?'review':'draft'),name:c.title}}),
         onRelay:info=>{(s.relays??=[]).push({step:c.title+(reviewing?'·复核':'·起草'),from:info.from,to:info.to,reason:String(info.reason||'').slice(0,120),...(info.detail?{detail:info.detail}:{}),at:Date.now()});engine.save(s);}});

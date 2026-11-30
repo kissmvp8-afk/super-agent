@@ -678,7 +678,8 @@ class Research extends FloorRuns {
     const run=async()=>{
       const out=await runWithRelay({provider,exclude,candidates:relayCfg.candidates||[],allow:relayCfg.allow||(()=>true),note:relayCfg.note,signal,
         run:pid=>this.runAI(pid,prompt,{activity:{folder:state.folder,request:state.request,step:s.id,name:s.name},
-          purpose:path.basename(state.folder)+' · '+state.goal.slice(0,32)+' · '+s.name,mode,cwd,signal,model:pid===provider?model:relayCfg.modelFor?.(pid)}),
+          purpose:path.basename(state.folder)+' · '+state.goal.slice(0,32)+' · '+s.name,mode,cwd,signal,model:pid===provider?model:relayCfg.modelFor?.(pid),
+          ...(['light','normal','hard'].includes(s.who==='checker'?'hard':level)?{level:s.who==='checker'?'hard':level}:{})}),
         onRelay:info=>{this._log(state,{who:info.to,step:stepId,text:info.from+' 这次用不了（'+String(info.reason||'').slice(0,60)+'），已自动交由 '+info.to+' 接着做（'+s.name+'）'+(info.detail?'。它自己报的错：'+info.detail.slice(0,200):'')});this.save(state);}});
       if(out.provider!==provider){provider=out.provider;model=relayCfg.modelFor?.(provider);}
       return out.result;};

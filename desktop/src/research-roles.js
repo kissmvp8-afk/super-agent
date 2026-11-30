@@ -1,6 +1,6 @@
 'use strict';
 
-const { RANKING, modelFor } = require('./providers');
+const { RANKING, modelFor, hasHardModel, effortFor } = require('./providers');
 const { effectiveRate, tierOf } = require('./costs');
 const { selectCritic } = require('./planning-review');
 
@@ -44,8 +44,14 @@ function selectJob(kind, { settings, agents, available = () => true, cells, quot
   const fallback = runner ? null : kind === 'research' ? plan : research;
   const job = [preferred, fallback].find((j) => j && eligible.includes(j.provider));
   if (job) return assignment(job);
-  // 执行员 stays on the fast, cheap level in every dial position (the user: 「重点是快」).
-  const candidates = eligible.map((provider, idx) => {
+  // 执行员 stays on the fast, cheap level in every dial position (the user: 「重点是快」). Research and algorithm work wants a strong
+  // model: an AI without one (DeepSeek, V4.1 Flash only) is chosen for it only when no other can.
+  const strong = eligible.filter((id) => hasHardModel(id));
+  const pickFrom = runner || !strong.length ? eligible : strong;
+  // When DeepSeek is connected but cannot take light work now, Gemini Hydrogen takes it first (2026-11-30, the user).
+  const heir = runner && connected.includes('deepseek') && !eligible.includes('deepseek') && eligible.includes('antigravity') ? 'antigravity' : null;
+  if (heir) return assignment({ provider: heir, model: modelFor(heir, 'light') });
+  const candidates = pickFrom.map((provider, idx) => {
     const model = modelFor(provider, runner ? 'light' : 'hard');
     const actingModel = provider === research.provider && !runner ? research.model : model;
     const cell =
@@ -78,7 +84,9 @@ function selectJob(kind, { settings, agents, available = () => true, cells, quot
   return assignment(pool[0]);
 
   function assignment({ provider, model }) {
-    const result = { provider, model, level: runner ? 'light' : 'hard' };
+    const level = runner ? 'light' : 'hard';
+    const effort = effortFor(provider, level, model);   // what runAI asks of the program for this level (main.js), kept with the grade
+    const result = { provider, model, level, ...(effort ? { effort } : {}) };
     if (preferred && provider !== preferred.provider)
       result.substitution = {
         expected: preferred.provider,

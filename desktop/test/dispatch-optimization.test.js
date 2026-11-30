@@ -281,14 +281,19 @@ test('6. same-provider tier escalation upgrades normal -> hard on stagnant retry
   );
   // Round 3 upgrades in all modes unless infeasible (budget/quota).
   assert.equal(
-    costs.escalateWriteModel({ provider: 'deepseek', model: 'deepseek/deepseek-flash', round: 3, prompt: '修 bug' }, { modelFor: providers.modelFor, mode: 'save' }),
-    'deepseek/deepseek-v4-pro',
+    costs.escalateWriteModel({ provider: 'glm', model: 'zhipuai/glm-5.3-flash', round: 3, prompt: '修 bug' }, { modelFor: providers.modelFor, mode: 'save' }),
+    'zhipuai/glm-5.3',
   );
   assert.equal(
     costs.escalateWriteModel(
-      { provider: 'deepseek', model: 'deepseek/deepseek-flash', round: 3, prompt: '修 bug' },
+      { provider: 'glm', model: 'zhipuai/glm-5.3-flash', round: 3, prompt: '修 bug' },
       { modelFor: providers.modelFor, mode: 'save', feasible: () => false },
     ),
+    'zhipuai/glm-5.3-flash',
+  );
+  // DeepSeek is V4.1 Flash only: there is nothing above it to step up to (a rescue by another AI takes over instead).
+  assert.equal(
+    costs.escalateWriteModel({ provider: 'deepseek', model: 'deepseek/deepseek-flash', round: 3, prompt: '修 bug' }, { modelFor: providers.modelFor, mode: 'save' }),
     'deepseek/deepseek-flash',
   );
 

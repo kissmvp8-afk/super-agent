@@ -101,7 +101,7 @@ class Settings {
       if (providerId == null && roleId === 'runner') delete this.value.roles.runner;
       else {
         if (!PROVIDER_IDS.has(providerId?.provider) || !(providerId.model === null || typeof providerId.model === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$/.test(providerId.model))) throw new Error('请选择有效的 AI 和模型');
-        const model = providerId.provider === 'codex' ? require('./research-roles').codexModel(providerId.model) : providerId.model;
+        const model = providerId.provider === 'codex' ? require('./research-roles').codexModel(providerId.model) : require('./providers').allowedModel(providerId.provider, providerId.model).model;
         this.value.roles[roleId] = {provider:providerId.provider, model};
       }
       this._save(); return;
@@ -233,7 +233,8 @@ function load(file) {
     const job = raw.roles?.[key];
     if (PROVIDER_IDS.has(job?.provider) && (job.model === null || typeof job.model === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$/.test(job.model))) {
       // a saved bare family name ("astra", which Codex does not know) becomes the real model id
-      roles[key] = { provider: job.provider, model: job.provider === 'codex' ? require('./research-roles').codexModel(job.model) : job.model };
+      // a model the user no longer allows (DeepSeek V4 Pro) becomes the allowed one (V4.1 Flash) and is written back
+      roles[key] = { provider: job.provider, model: job.provider === 'codex' ? require('./research-roles').codexModel(job.model) : require('./providers').allowedModel(job.provider, job.model).model };
     }
   }
   const planRole = typeof raw.planRole === 'string' && CUSTOM_ROLE_ID.test(raw.planRole) ? raw.planRole : null;

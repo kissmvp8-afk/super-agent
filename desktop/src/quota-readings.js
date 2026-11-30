@@ -2,15 +2,32 @@
 
 const TTL = 5 * 60 * 1000;
 const THROTTLE_BELOW = 50;
+// A reading older than this is not used to weigh one AI against another (2026-11-30): it may no longer say what is left. Asking for
+// work refreshes it in the background (forRouting), so the next choice has it again.
+const STALE_MS = 60 * 60 * 1000;
 
-function tightestWindow(reading) {
-  if (reading?.status !== 'ok' || !Array.isArray(reading.windows) || !reading.windows.length) return null;
-  return reading.windows.reduce((a, w) => w.usedPercent > a.usedPercent ? w : a);
+// The windows that still say something: one whose reset time has passed has come back since it was read, so its old balance is
+// dropped (it is not "nearly used up" any more) rather than believed.
+function liveWindows(reading, now = Date.now()) {
+  if (reading?.status !== 'ok' || !Array.isArray(reading.windows)) return [];
+  return reading.windows.filter(w => w && Number.isFinite(w.usedPercent) && !(w.resetsAt && w.resetsAt <= now));
 }
 
-function quotaOf(reading, now = Date.now()) {
-  const w = tightestWindow(reading);
-  return w && { left: 100 - w.usedPercent, hours: w.resetsAt ? Math.max(0, (w.resetsAt - now) / 3600000) : null, label: w.label };
+function tightestWindow(reading, now = Date.now()) {
+  const list = liveWindows(reading, now);
+  return list.length ? list.reduce((a, w) => w.usedPercent > a.usedPercent ? w : a) : null;
+}
+
+const hoursTo = (w, now) => w.resetsAt ? Math.max(0, (w.resetsAt - now) / 3600000) : null;
+
+// { left, hours, label } of the tightest live window, as before, plus every live window ({label, left, hours}) and when it was read.
+// at: when the reading was taken; older than STALE_MS -> null (unknown), never a guess.
+function quotaOf(reading, now = Date.now(), at = reading?.at ?? null) {
+  if (Number.isFinite(at) && now - at > STALE_MS) return null;
+  const w = tightestWindow(reading, now);
+  if (!w) return null;
+  const windows = liveWindows(reading, now).map(x => ({ label: x.label, left: 100 - x.usedPercent, hours: hoursTo(x, now) }));
+  return { left: 100 - w.usedPercent, hours: hoursTo(w, now), label: w.label, windows, ...(Number.isFinite(at) ? { at } : {}) };
 }
 
 class QuotaReadings {
@@ -44,14 +61,23 @@ class QuotaReadings {
   forRouting(ids) {
     const out = {};
     for (const id of ids) {
-      const quota = quotaOf(this.#entries.get(id)?.result, this.now());
+      const entry = this.#entries.get(id);
+      // an old good reading is refreshed in the background for the next choice; a failed one waits for the person (see read)
+      if (entry?.result?.status === 'ok' && !entry.pending && this.now() - entry.at >= TTL) this.read(id).catch(() => {});
+      const quota = quotaOf(entry?.result, this.now(), entry?.at);
       if (quota) out[id] = quota;
     }
     return out;
   }
 
+  // The last reading as it is (with when it was taken), for QuotaUsage; null when there is none.
+  reading(id) {
+    const entry = this.#entries.get(id);
+    return entry?.result && typeof entry.result === 'object' ? { ...entry.result, at: entry.at } : null;
+  }
+
   low(id) {
-    const w = tightestWindow(this.#entries.get(id)?.result);
+    const w = tightestWindow(this.#entries.get(id)?.result, this.now());
     if (!w || 100 - w.usedPercent >= THROTTLE_BELOW) return null;
     return { left: 100 - w.usedPercent, resetsAt: w.resetsAt, label: w.label };
   }
@@ -81,4 +107,4 @@ class QuotaReadings {
   }
 }
 
-module.exports = { QuotaReadings, quotaOf };
+module.exports = { QuotaReadings, quotaOf, liveWindows, STALE_MS };

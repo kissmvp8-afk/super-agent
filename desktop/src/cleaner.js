@@ -36,13 +36,16 @@ function team(ids, quotas) {
 }
 // No tool definitions, third-party proxy or project context are sent to the metered service.
 async function meteredText(id, prompt, { model, secret, signal, timeout }) {
+  // Checked before anything is sent: DeepSeek's own API is asked only for 'deepseek-flash' (V4.1 Flash), never another model.
+  if (!providers.modelAllowed(id, model)) throw new Error(providers.provider(id).name + ' 只允许用 ' + providers.ALLOWED_MODELS[id].join('、'));
+  const apiModel = providers.API_MODEL[id] || model.split('/').at(-1);
   const response = await fetch(endpoints[id], {
     method: 'POST',
     redirect: 'error',
     signal: AbortSignal.any([signal, AbortSignal.timeout(timeout)]),
     headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + secret },
     body: JSON.stringify({
-      model: model.split('/').at(-1),
+      model: apiModel,
       messages: [{ role: 'user', content: prompt }],
       stream: false,
     }),

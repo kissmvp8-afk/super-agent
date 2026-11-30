@@ -20,13 +20,15 @@ class Usage {
     this.runs = load(file);
   }
 
-  record(provider, model, mode, ms, ok, budgetId = null, { tokens = null, promptChars = null, kind = null, detail = null } = {}) {
+  record(provider, model, mode, ms, ok, budgetId = null, { tokens = null, promptChars = null, kind = null, detail = null, effort = null } = {}) {
     if (typeof provider !== 'string' || !MODES.has(mode)) return;
     const used = tokenCount(tokens);
     this.runs.push({ at: this.now(), provider, model: typeof model === 'string' ? model : null, mode,
       ms: Math.max(0, Math.round(Number(ms) || 0)), ok: ok === true, ...(budgetId ? { budgetId } : {}),
       ...(used ? { tokens: used } : {}), ...(Number.isFinite(promptChars) && promptChars >= 0 ? { promptChars: Math.round(promptChars) } : {}),
       ...(typeof kind === 'string' && kind ? { kind: kind.slice(0, 40) } : {}),
+      // the reasoning effort asked for and what was really sent (planner.effortOf); 'inherit' / 'unsupported' are kept as such
+      ...(effort && typeof effort.how === 'string' ? { effort: { requested: effort.requested || null, sent: effort.sent || null, how: effort.how } } : {}),
       // what the program itself said when it failed (planner.rawDetail: last lines, keys blanked)
       ...(!ok && typeof detail === 'string' && detail ? { detail: detail.slice(0, 400) } : {}) });
     const oldest = this.now() - KEEP_DAYS * DAY;

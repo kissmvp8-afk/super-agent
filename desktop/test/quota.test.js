@@ -44,8 +44,10 @@ test('routing, throttling and patrol use the same tightest subscription window',
   await Promise.all(ids.map(id => cache.read(id)));
   assert.equal(cache.low('claude'), null);
   assert.deepEqual(cache.forRouting(ids), {
-    claude: { left: 50, hours: null, label: '短窗口' },
-    codex: { left: 8, hours: 1, label: '本周' },
+    claude: { left: 50, hours: null, label: '短窗口', at: now,
+      windows: [{ label: '短窗口', left: 50, hours: null }, { label: '本周', left: 50, hours: 1 }] },
+    codex: { left: 8, hours: 1, label: '本周', at: now,
+      windows: [{ label: '短窗口', left: 50, hours: null }, { label: '本周', left: 8, hours: 1 }] },
   });
   assert.deepEqual(cache.lowReadings(), [{ id: 'codex', at: now, left: 8, resetsAt: reset, label: '本周' }]);
   const notifications = [];

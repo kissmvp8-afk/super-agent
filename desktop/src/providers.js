@@ -108,11 +108,13 @@ const REASONS = Object.freeze({
 // these (docs/desktop-planning-design.md).
 // light: work that needs speed more than deep reasoning (gathering material, running an order, tidying notes, a one-word judgment).
 // A provider without its own light model uses its normal one.
+const DEEPSEEK_FLASH = 'deepseek/deepseek-flash';
 const MODELS = Object.freeze({
   claude: Object.freeze({ light: 'haiku', normal: 'sonnet', hard: 'opus',
     options: Object.freeze([['sonnet', 'Sonnet（省额度）'], ['opus', 'Opus（质量高）']]) }),
-  deepseek: Object.freeze({ light: 'deepseek/deepseek-flash', normal: 'deepseek/deepseek-flash', hard: 'deepseek/deepseek-v4-pro',
-    options: Object.freeze([['deepseek/deepseek-flash', 'V4 Flash（便宜）'], ['deepseek/deepseek-v4-pro', 'V4 Pro（质量高）']]) }),
+  // DeepSeek: V4.1 Flash only, at every level (2026-11-30, the user). Hard work goes to another qualified strong model instead.
+  deepseek: Object.freeze({ light: DEEPSEEK_FLASH, normal: DEEPSEEK_FLASH, hard: DEEPSEEK_FLASH,
+    options: Object.freeze([[DEEPSEEK_FLASH, 'V4.1 Flash（便宜）']]) }),
   // Antigravity: Gemini 4 Neon at the High thinking level (the level is part of the id; antigravity.google/docs/models, `agy models`);
   // 难 modules use the Extra level. Neon needs a paid Google plan.
   // light: Gemini 4 Hydrogen (fast, on every Google plan; model-catalog.js swaps to the closest id agy lists)
@@ -123,11 +125,49 @@ const MODELS = Object.freeze({
 });
 const LEVELS = Object.freeze(['light', 'normal', 'hard']);
 
+// ---- models the user allows -------------------------------------------------------------------------------------------------------
+// A hard rule checked before anything is sent (planner.argsFor, cleaner's direct HTTP call) and wherever a saved choice is read back:
+// DeepSeek is used only as V4.1 Flash, through OpenCode ('deepseek/deepseek-flash') or its own API ('deepseek-flash'). An empty model,
+// an old 'V4 Pro' role or outline, a catalog that only lists Pro: all become Flash, never Pro. Old bills and scores keep what they say.
+const ALLOWED_MODELS = Object.freeze({ deepseek: Object.freeze([DEEPSEEK_FLASH]) });
+const API_MODEL = Object.freeze({ deepseek: 'deepseek-flash' });
+function allowedModel(id, model) {
+  const list = ALLOWED_MODELS[canonical(id)];
+  if (!list) return { model, replaced: false };
+  if (list.includes(model)) return { model, replaced: false };
+  return { model: list[0], replaced: model !== null && model !== undefined && model !== '' };
+}
+function modelAllowed(id, model) {
+  const list = ALLOWED_MODELS[canonical(id)];
+  return !list || list.includes(model);
+}
+
+// ---- how hard a model thinks ------------------------------------------------------------------------------------------------------
+// The model and its reasoning effort are two separate choices. light / normal / hard describe the work; the effort actually asked of
+// the program is set per run here, and what was really sent is kept with the run (planner.effortOf). A program that cannot be told
+// says so ('unsupported'); nothing is assumed about what it then used.
+const EFFORTS = Object.freeze(['low', 'medium', 'high', 'xhigh']);
+const LEVEL_EFFORT = Object.freeze({ light: 'low', normal: 'medium', hard: 'high' });
+function effortFor(id, level, model = null) {
+  id = canonical(id);
+  if (!LEVELS.includes(level)) return null;
+  if (id === 'claude') return model === 'haiku' ? null : LEVEL_EFFORT[level];
+  if (id === 'codex') return LEVEL_EFFORT[level];
+  return null;   // Antigravity: the level is part of the model id; the others take no effort per run
+}
+
 // The preset model for this provider and level ('normal': saves quota, 'hard': higher quality; null: the program's own default).
 function modelFor(id, level) {
   provider(id);
   if (!LEVELS.includes(level)) throw new Error('unknown level');
   return MODELS[id] ? MODELS[id][level] ?? MODELS[id].normal : null;
+}
+
+// Whether this AI has a stronger model for hard work than for ordinary work. DeepSeek (V4.1 Flash only) has not: hard judgments,
+// rescues and independent hard reviews go to another qualified strong model; an AI on its program's own default (unknown) counts.
+function hasHardModel(id) {
+  const m = MODELS[canonical(id)];
+  return !m || m.hard !== m.normal;
 }
 
 // What a provider is good at, in a sentence, for the planning AI deciding who does which module.
@@ -477,5 +517,5 @@ function launch(id, kind, { secret = null, env = process.env, platform = process
   return { ...shellFor(commandOf(id), { platform, env }), env: childEnv(id, secret, env) };
 }
 
-module.exports = { PROVIDERS, ROLES, RANKING, OPENCODE, MODELS, LEVELS, modelFor, strengths, provider, role, recommend, detect, detectNpm, launch, childEnv, shellFor, commandOf,
+module.exports = { PROVIDERS, ROLES, RANKING, OPENCODE, MODELS, LEVELS, DEEPSEEK_FLASH, ALLOWED_MODELS, API_MODEL, allowedModel, modelAllowed, hasHardModel, EFFORTS, effortFor, modelFor, strengths, provider, role, recommend, detect, detectNpm, launch, childEnv, shellFor, commandOf,
   installOf, updateOf, needsNpm, parseVersion, outdated, canonical, packageOf, latestOf, copiesOf, removable, backupsOf, npmInstallOf, updateLine, reinstallLine, brokenOf, removeLine, parseScutil, proxyEnv, systemProxyEnv };

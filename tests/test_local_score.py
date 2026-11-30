@@ -14,6 +14,17 @@ class ScoreLedgerTest(unittest.TestCase):
         self.assertEqual(difficulty(dict(module, after=['one'], tech='记录contractor姓名')), 'normal')
         self.assertEqual(difficulty(dict(module, criteria=[{'text': '看输出', 'check': []}])), 'unknown')
 
+    def test_difficulty_follows_the_judgment_not_the_number_of_checks(self):
+        word = {'name': '把按钮上的“保存”改为“提交”', 'after': []}
+        self.assertEqual(difficulty(dict(word, criteria=[{'text': '按钮显示提交', 'check': 'auto'}])), 'normal')
+        four = [{'text': '按钮在' + state + '时显示提交', 'check': 'auto'} for state in ('普通', '悬停', '聚焦', '禁用')]
+        self.assertEqual(difficulty(dict(word, criteria=four)), 'normal')
+        cause = {'name': '速度估计偏差还是策略零点偏移', 'what': '从配对轨迹区分速度估计偏差与策略零点偏移，排除混杂', 'after': [],
+                 'criteria': [{'text': '给出归因和证据', 'check': 'auto'}]}
+        self.assertEqual(difficulty(cause), 'hard')
+        proof = dict(word, what='调整观测器默认值并证明误差收敛', criteria=[{'text': '推导成立', 'check': 'auto'}])
+        self.assertEqual(difficulty(proof), 'hard')
+
     def test_first_technical_verdict_separate_from_human(self):
         def step(n, kind, outcome, provider, extra=False):
             return dict(step_no=n, kind=kind, outcome=outcome, provider=provider, model=None,
