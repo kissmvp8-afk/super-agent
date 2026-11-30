@@ -234,3 +234,18 @@ test('a run that ends "successfully" with no answer, or runs past its time, fail
     assert.ok(isUnusableError(slow) && canSubstitute(slow));
   } finally { box.cleanup(); }
 });
+
+test('Claude writing code may run the project tests and nothing else; planning and other programs are unchanged', { skip: !unix }, async () => {
+  const box = sandbox();
+  try {
+    const work = fs.mkdtempSync(path.join(box.dir, 'work-'));
+    await planner.run('claude', 'x', { mode: 'write', cwd: work, env: box.env });
+    const argv = fs.readFileSync(box.log, 'utf8').match(/^argv:(.*)$/m)[1];
+    const tail = ' [--allowedTools]' + planner.CLAUDE_TEST_COMMANDS.map(a => ` [${a}]`).join('');
+    assert.ok(argv.endsWith(tail), argv);
+    assert.ok(planner.CLAUDE_TEST_COMMANDS.every(rule => /^Bash\((?:npm|pnpm|yarn|node --test|npx (?:vitest run|jest)|pytest|python3? -m pytest|uv run pytest)\b/.test(rule)));
+    fs.writeFileSync(box.log, '');
+    await planner.run('claude', 'x', { env: box.env });
+    assert.ok(!fs.readFileSync(box.log, 'utf8').includes('--allowedTools'));
+  } finally { box.cleanup(); }
+});
