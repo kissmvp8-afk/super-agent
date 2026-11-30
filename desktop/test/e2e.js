@@ -1213,7 +1213,7 @@ read answer
       'routine', 'listProjects', 'listRequests', 'listUpdates', 'liveQuota', 'moveToFloor', 'onAiNotice', 'onArenaChanged', 'onBudgetChanged', 'onBudgetWarning', 'onCoordinatorChanged', 'onCoordinatorDoing', 'onAssistantDoing',
       'onFloorsChanged', 'onLaunchChanged', 'onNotifyOpen', 'onOpenHelpers', 'onPatrolChanged', 'onPermitsChanged', 'onPhoneChanged', 'onPhoneRemote', 'onPlannerProgress',
       'onPreviewChanged', 'onProvidersBroken', 'onResearchChanged', 'onResearchOutput', 'onTerminalData', 'onTerminalExit', 'onTerminalProgress', 'onUpdates',
-      'onWorkClosing', 'onWorkEvent', 'openFinished', 'openInEditor', 'openLink', 'openTerminal', 'outlineState', 'permitsList',
+      'onWorkClosing', 'onWorkEvent', 'openBrowser', 'openFinished', 'openInEditor', 'openLink', 'openTerminal', 'outlineState', 'permitsList',
       'pointFeedback', 'phoneDevices', 'phoneForget', 'phonePair', 'phoneRemote', 'phoneRemoteOpen', 'previewCapture', 'previewLaunch', 'previewStop',
       'projectHub', 'publicRoles', 'removeAttachment', 'removeFloor', 'removeKey', 'removeMachine', 'removeOldCopy', 'removeRole',
       'removeRule', 'renameFloor', 'reopenFloor', 'researchApproveRun', 'researchChoose', 'researchConfirm', 'researchEnd', 'researchRetry',
@@ -1385,7 +1385,7 @@ print(json.dumps(d.execute("SELECT state,count(*) FROM command_intents GROUP BY 
     ['claude:plan', 'claude:write', 'codex:plan', 'codex:review', 'codex:text', 'codex:write'], 'every AI run is counted, including short text judgments');
   for (const run of runs) {
     // a failed run also keeps what the program itself said (planner.rawDetail)
-    assert.deepEqual(Object.keys(run).filter(k => !(k === 'detail' && run.ok === false && typeof run.detail === 'string')).sort(),
+    assert.deepEqual(Object.keys(run).filter(k => !(k === 'detail' && run.ok === false && typeof run.detail === 'string') && k !== 'effort').sort(),   // effort: only when one was asked for (#133)
       ['at', 'kind', 'mode', 'model', 'ms', 'ok', 'promptChars', 'provider']);
     assert.ok(Number.isSafeInteger(run.promptChars) && run.promptChars >= 0);
     assert.ok(typeof run.kind === 'string' && run.kind.length > 0 && run.kind.length <= 40);

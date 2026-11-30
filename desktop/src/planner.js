@@ -18,6 +18,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const providers = require('./providers');
+const { mcpArgs } = require('./browser-bridge');
 const { resolveProgram } = require('./shell-env');
 const { CLAUDE_EFFORT } = require('./model-info');
 
@@ -40,14 +41,16 @@ const CHECK_ATTACHED = '请按照附件.super-agent-task.md中的要求检查，
 // used (the last event). The answer itself is the same text as without these switches.
 const CLAUDE_STREAM = Object.freeze(['--output-format', 'stream-json', '--verbose']);
 
+// OpenCode (DeepSeek, GLM): the message goes before -f. -f takes several files, so a message after it is read as a second file and
+// OpenCode stops at once with "File not found" (what made every DeepSeek run fail in 0.3 seconds).
 const HEADLESS = Object.freeze({
   claude: { args: ['-p', ...CLAUDE_STREAM, '--permission-mode', 'plan'], input: 'stdin' },
   codex: { args: ['exec', '--skip-git-repo-check', '-s', 'read-only', '-'], input: 'stdin' },
   antigravity: { args: ['--mode', 'plan', '-p', READ_FILE], input: 'file' },
   kimi: { args: ['-p', READ_FILE], input: 'file' },
   grok: { args: ['--prompt-file', PROMPT_FILE, '--permission-mode', 'plan'], input: 'file' },
-  deepseek: { args: ['run', '-m', providers.DEEPSEEK_FLASH, '-f', PROMPT_FILE, READ_ATTACHED], input: 'file' },
-  glm: { args: ['run', '-m', 'zhipuai/glm-5.3', '-f', PROMPT_FILE, READ_ATTACHED], input: 'file' },
+  deepseek: { args: ['run', '-m', providers.DEEPSEEK_FLASH, READ_ATTACHED, '-f', PROMPT_FILE], input: 'file' },
+  glm: { args: ['run', '-m', 'zhipuai/glm-5.3', READ_ATTACHED, '-f', PROMPT_FILE], input: 'file' },
 });
 
 // Writing a module: allowed to change files in the working folder (each program's own "accept edits" mode); Codex additionally
@@ -58,8 +61,8 @@ const WRITE = Object.freeze({
   antigravity: { args: ['--mode', 'accept-edits', '-p', WRITE_FILE], input: 'file' },
   kimi: { args: ['-y', '-p', WRITE_FILE], input: 'file' },
   grok: { args: ['--prompt-file', TASK_FILE, '--permission-mode', 'acceptEdits'], input: 'file' },
-  deepseek: { args: ['run', '-m', providers.DEEPSEEK_FLASH, '-f', TASK_FILE, WRITE_ATTACHED], input: 'file' },
-  glm: { args: ['run', '-m', 'zhipuai/glm-5.3', '-f', TASK_FILE, WRITE_ATTACHED], input: 'file' },
+  deepseek: { args: ['run', '-m', providers.DEEPSEEK_FLASH, WRITE_ATTACHED, '-f', TASK_FILE], input: 'file' },
+  glm: { args: ['run', '-m', 'zhipuai/glm-5.3', WRITE_ATTACHED, '-f', TASK_FILE], input: 'file' },
 });
 
 // Checking a version: read-only modes where the program has one; it always runs on a throwaway copy, so even a program without a
@@ -70,8 +73,8 @@ const REVIEW = Object.freeze({
   antigravity: { args: ['--mode', 'plan', '-p', CHECK_FILE], input: 'file' },
   kimi: { args: ['-p', CHECK_FILE], input: 'file' },
   grok: { args: ['--prompt-file', TASK_FILE, '--permission-mode', 'plan'], input: 'file' },
-  deepseek: { args: ['run', '-m', providers.DEEPSEEK_FLASH, '-f', TASK_FILE, CHECK_ATTACHED], input: 'file' },
-  glm: { args: ['run', '-m', 'zhipuai/glm-5.3', '-f', TASK_FILE, CHECK_ATTACHED], input: 'file' },
+  deepseek: { args: ['run', '-m', providers.DEEPSEEK_FLASH, CHECK_ATTACHED, '-f', TASK_FILE], input: 'file' },
+  glm: { args: ['run', '-m', 'zhipuai/glm-5.3', CHECK_ATTACHED, '-f', TASK_FILE], input: 'file' },
 });
 
 // For memory maintenance the input is text, with no project, shell, plugins or model tools.
@@ -323,12 +326,16 @@ async function run(id, prompt, options = {}) {
 }
 
 async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, secret = null, env = process.env, platform = process.platform,
-  timeout = null, onProgress = () => {}, onStep = null, onExecuted = null, signal = null, stageRefs = null, effort = null } = {}) {
+  timeout = null, onProgress = () => {}, onStep = null, onExecuted = null, signal = null, stageRefs = null, effort = null, browser = null } = {}) {
   id = providers.canonical(id);
   const spec = MODES[mode] && MODES[mode][id];
   if (!spec) throw new PlannerError(mode === 'plan' ? '这一家暂时不能用来做规划，请在“AI 助手”里换一家' : '这一家暂时不能用来写代码或检查');
-  const args = argsFor(id, mode, model, effort);
+  let args = argsFor(id, mode, model, effort);
   const sentEffort = effortOf(id, model, effort);
+  // The 浏览器小窗 (browser-bridge.js): one more MCP server for this run, only in write mode and only for a program that takes it.
+  const browserArgs = mode === 'write' ? mcpArgs(id, browser) : null;
+  if (browser && mode === 'write' && !browserArgs) throw new PlannerError(providers.provider(id).name + ' 暂时不能操作浏览器小窗');
+  if (browserArgs) args = id === 'codex' ? [args[0], ...browserArgs, ...args.slice(1)] : [...browserArgs, ...args];
   if (typeof prompt !== 'string' || !prompt) throw new PlannerError('没有要发给 AI 的内容');
   const isolated = mode === 'plan' || mode === 'text';
   if (!isolated && (typeof cwd !== 'string' || !path.isAbsolute(cwd) || !fs.existsSync(cwd) || !fs.statSync(cwd).isDirectory())) throw new PlannerError('工作文件夹不对');
@@ -337,7 +344,7 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
   const where = await resolveProgram(providers.commandOf(id), { platform, env });
   checkCancelled();
   if (!where) throw new PlannerError('没有找到 ' + providers.provider(id).name + ' 的程序，请先在“AI 助手”里安装');
-  const childEnv = { ...providers.childEnv(id, secret, env), PATH: where.path || env.PATH || '' };
+  const childEnv = { ...providers.childEnv(id, secret, env), PATH: where.path || env.PATH || '', ...(browserArgs && id === 'claude' ? { MCP_TOOL_TIMEOUT: '1000000' } : {}) };
   const dir = isolated ? fs.mkdtempSync(path.join(os.tmpdir(), 'super-agent-plan-')) : cwd;
   const file = path.join(dir, mode === 'plan' ? PROMPT_FILE : TASK_FILE);
   const limit = timeoutFor(mode, timeout);

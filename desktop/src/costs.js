@@ -32,7 +32,7 @@ const BILLING = Object.freeze({
 // tier: 1 cheap, 2 middle, 3 strong. rate: about how many yuan one minute of an agent run would cost at API prices.
 const PRICES = Object.freeze({
   claude: { haiku: { tier: 1, rate: 0.3 }, sonnet: { tier: 2, rate: 1.0 }, opus: { tier: 3, rate: 2.5 }, null: { tier: 2, rate: 1.0 } },
-  codex: { 'gpt-6.2-astra': { tier: 3, rate: 1.8 }, null: { tier: 3, rate: 1.5 } },
+  codex: { 'gpt-6-luna': { tier: 1, rate: 0.1 }, 'gpt-6.2-astra': { tier: 3, rate: 1.8 }, null: { tier: 3, rate: 1.5 } },
   antigravity: { 'gemini-4-hydrogen-low': { tier: 1, rate: 0.2 }, 'gemini-4-hydrogen-high': { tier: 1, rate: 0.3 }, 'gemini-4-neon-high': { tier: 2, rate: 0.8 }, 'gemini-4-neon-xhigh': { tier: 3, rate: 1.6 }, null: { tier: 2, rate: 0.8 } },
   kimi: { null: { tier: 2, rate: 0.3 } },
   grok: { null: { tier: 2, rate: 0.8 } },
