@@ -120,10 +120,11 @@
           <div id="empty-quick" class="empty-quick" hidden></div>
         </div>
       </div>
+      <button id="scroll-bottom" class="scroll-bottom" type="button" hidden title="回到底部最新消息" aria-label="回到底部最新消息">↓ 回到底部</button>
       <!-- the picked floor's steps (floor-steps.js), just above the box; never in the project 总管's conversation -->
       <div id="floor-steps-slot" class="floor-steps-slot"></div>
       <form id="composer" class="composer">
-        <textarea id="input" rows="3" maxlength="20000" placeholder="直接和项目助手说：提需求、问进度、讨论方案都行……（可直接粘贴或拖入参考截图）"></textarea>
+        <textarea id="input" rows="3" maxlength="20000" aria-keyshortcuts="Meta+Enter Control+Enter" placeholder="直接和项目助手说：提需求、问进度、讨论方案都行……（可直接粘贴或拖入参考截图）"></textarea>
         <div id="composer-refs" class="ref-strip" hidden aria-label="附带的参考图"></div>
         <div id="memory-line" class="memory-line" hidden aria-label="记得你的习惯"></div>
         <div class="composer-row">
@@ -132,7 +133,7 @@
           <button id="ref-add" class="link ref-add" type="button" title="附带参考图或报错截图（最多 4 张，也可直接粘贴）">＋ 贴图</button>
           <span id="composer-doing" class="composer-doing" hidden></span>
           <span id="error" class="error" role="alert"></span>
-          <button id="send" class="primary" type="submit" disabled>发送</button>
+          <button id="send" class="primary" type="submit" title="发送（快捷键 Ctrl/⌘ + Enter）" disabled>发送</button>
         </div>
       </form>
     </section>

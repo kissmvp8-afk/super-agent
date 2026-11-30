@@ -504,6 +504,41 @@ async function main() {
     await page.locator('.fl-floor.t-research .fl-win-agent').first().click();
     await page.locator('#research-page .rs-round').first().waitFor();
     await page.locator('#research-page button', { hasText: '返回项目' }).click();
+    // Interaction polish: command palette exposes floor/building actions & Expert Office, arrow nav stays visible
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+K' : 'Control+K');
+    await page.locator('#palette').waitFor();
+    await page.locator('#palette-list .palette-item', { hasText: '收起整栋楼' }).waitFor();
+    await page.locator('#palette-list .palette-item', { hasText: '加宽整栋楼' }).waitFor();
+    await page.locator('#palette-list .palette-item', { hasText: '浏览器小窗' }).waitFor();
+    await page.locator('#palette-list .palette-item', { hasText: '切到 ' }).first().waitFor();
+    await page.keyboard.press('ArrowDown');
+    await page.locator('#palette-list .palette-item.on').waitFor();
+    await page.locator('#palette-input').fill('打开专家公寓');
+    await page.locator('#palette-list .palette-item', { hasText: '打开专家公寓' }).click();
+    await page.locator('#palette').waitFor({ state: 'hidden' });
+    await page.locator('.expert-dialog .eo-filters .eo-filter').first().waitFor();
+    const totalCards = await page.locator('.expert-dialog .eo-card').count();
+    await page.locator('.expert-dialog .eo-filters .eo-filter', { hasText: '开发' }).click();
+    await page.locator('.expert-dialog .eo-filters .eo-filter.on', { hasText: '开发' }).waitFor();
+    const devCards = await page.locator('.expert-dialog .eo-card').count();
+    assert.ok(devCards > 0 && devCards <= totalCards, 'expert category filter should show matching subset');
+    await page.locator('.expert-dialog header button', { hasText: '关闭' }).click();
+    await page.locator('.expert-dialog').waitFor({ state: 'hidden' });
+    // Scroll-to-bottom pill appears when scrolled up in long history and jumps smoothly back to bottom
+    await page.evaluate(() => {
+      const m = document.querySelector('#messages');
+      const s = document.createElement('div');
+      s.id = '__e2e_scroll_spacer';
+      s.style.height = '1800px';
+      m.prepend(s);
+      const cs = document.querySelector('#chat-scroll');
+      cs.scrollTop = 0;
+      cs.dispatchEvent(new Event('scroll'));
+    });
+    await page.locator('#scroll-bottom').waitFor();
+    await page.locator('#scroll-bottom').click();
+    await page.locator('#scroll-bottom').waitFor({ state: 'hidden' });
+    await page.evaluate(() => document.querySelector('#__e2e_scroll_spacer')?.remove());
     await page.setViewportSize({ width: 900, height: 720 });
     if (await page.locator('#side-building').isHidden()) await page.locator('#floor-nav .floor-nav-top').click();
     await page.locator('#side-building.over').waitFor();
