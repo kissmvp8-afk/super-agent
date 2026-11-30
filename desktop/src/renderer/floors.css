@@ -103,8 +103,8 @@
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   color: var(--ink-soft); background: color-mix(in srgb, var(--panel) 88%, transparent); }
 /* four seats (the research floor): narrower labels in default width so neighbours never overlap */
-.fl-agents.four .fl-win-cap { max-width: 78px; }
-.fl-agents.four .fl-win-sub { max-width: 76px; }
+.fl-agents.four .fl-win-cap { max-width: 70px; }
+.fl-agents.four .fl-win-sub { max-width: 68px; }
 .side-building.wide .fl-agents.four .fl-win-cap { max-width: 108px; }
 .side-building.wide .fl-agents.four .fl-win-sub { max-width: 112px; }
 .fl-win-agent.is-working .fl-win-cap { border-color: color-mix(in srgb, var(--bird, var(--accent)) 48%, var(--line)); }

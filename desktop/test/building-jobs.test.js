@@ -124,7 +124,9 @@ test('non-research floors render scenario role characters and customRoles inside
   assert.ok(labels.some(([k, txt]) => k === 'designer' && txt.includes('界面设计师')));
   assert.ok(labels.some(([k, txt]) => k === 'tester' && txt.includes('测试员')));
   assert.ok(labels.some(([k, txt]) => k === 'surveyor' && txt.includes('调研分析')));
-  assert.ok(labels.some(([, txt]) => txt.includes('独立核查')));
+  // two AIs both surveying keep the surveying title; neither is shown as the checker
+  assert.equal(labels.filter(([, txt]) => txt.includes('调研分析')).length, 2);
+  assert.ok(!labels.some(([, txt]) => txt.includes('独立核查')));
   assert.ok(labels.some(([k, txt]) => k === 'writer' && txt.includes('主笔作者')));
   assert.ok(labels.some(([k, txt]) => k === 'ops' && txt.includes('值班巡检')));
   assert.ok(labels.some(([k, txt]) => k === 'worker' && txt.includes('ChatGPT · 搭实验架台')));

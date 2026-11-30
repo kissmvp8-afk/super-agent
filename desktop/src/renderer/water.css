@@ -70,7 +70,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .side-building.wide { --side-w: clamp(540px, 48vw, 680px); }
 .side-building.is-resized { --side-w: clamp(380px, var(--side-building-custom, 460px), min(780px, 92vw)); }
 @media (max-width: 1180px) {
-  .side-building { --side-w: 410px; }
+  .side-building { --side-w: 360px; }
   .side-building.wide { --side-w: clamp(480px, 52vw, 620px); }
 }
 @media (max-width: 1100px) { .side-left { --side-w: 248px; } .side-right:not(.side-building) { --side-w: 296px; } }
@@ -123,7 +123,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
   box-shadow: 0 0 0 3px var(--focus), var(--shadow-2); }
 .composer textarea { font-size: var(--fs-m); line-height: 1.7; }
 .composer textarea::placeholder { color: var(--off); }
-.composer-row #send { padding: 8px 22px; border-radius: var(--r-pill); }
+.composer-row #send { padding: 8px 22px; border-radius: var(--r-pill); white-space: nowrap; flex: none; }
 
 /* ---- cards, everywhere: clear glass, a soft edge of light ---- */
 .card { background: var(--glass-strong); border: 1px solid var(--line); border-radius: var(--r-l);

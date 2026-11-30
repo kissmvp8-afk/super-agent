@@ -380,7 +380,9 @@
   }
 
   function seatRoleTitle(template, job, matchedRoles, usedTitles = new Set()) {
-    const pick = (candidates) => candidates.find(t => t && !usedTitles.has(t)) || candidates[0];
+    // Always the seat's own title: two AIs on the same job (a relay, two writers) both keep it. Taking the next free title instead
+    // labelled a second writer 测试验收 and a second runner 实验规划, which says the wrong thing about who does what (2026-11-30).
+    const pick = (candidates) => candidates.find(Boolean);
     if (template === 'survey') {
       return /点|查|复|核/.test(job) ? pick(['独立核查', '资料比对', '调研分析']) : pick(['调研分析', '独立核查', '资料比对']);
     }
@@ -769,7 +771,7 @@
         facade.append(makeSceneSvg(f.template, f.state, working, hasAlert, f, floorRoles));
 
         const agentsLayer = el('div', 'fl-agents' + (agents.length > 3 ? ' four' : ''));
-        const slots = agents.length === 1 ? [36] : agents.length === 2 ? [27, 68] : agents.length === 3 ? [18, 49, 80] : [11, 36, 61, 86];
+        const slots = agents.length === 1 ? [36] : agents.length === 2 ? [27, 68] : agents.length === 3 ? [18, 49, 80] : [13, 38, 62, 87];
         agents.forEach((a, idx) => {
           const btn = el('button', 'fl-win-agent' + (a.kind === 'worker' ? ' is-worker' : ' is-role') + (a.working ? ' is-working' : ''));
           btn.type = 'button';
