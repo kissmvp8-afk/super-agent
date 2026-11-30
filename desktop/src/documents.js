@@ -138,7 +138,7 @@ class Documents extends FloorRuns {
         const run=async(job,extra='')=>{
           const relayCfg = this.relay ? this.relay({ exclude, level: job.level }) : { candidates: [], allow: () => false };
           const out=await runWithRelay({provider:job.provider,exclude,candidates:relayCfg.candidates||[],allow:relayCfg.allow||(()=>true),note:relayCfg.note,signal,
-            run:pid=>this.runAI(pid,prompt+extra,{mode:'plan',model:pid===job.provider?job.model:relayCfg.modelFor?.(pid),signal,
+            run:pid=>this.runAI(pid,prompt+extra,{mode:'plan',model:pid===job.provider?job.model:relayCfg.modelFor?.(pid),signal,...(['light','normal','hard'].includes(job.level)?{level:job.level}:{}),
               activity:{folder:s.folder,request:id,step:s.step,name:stepName},purpose:path.basename(s.folder)+' · '+s.goal.slice(0,32)+' · '+stepName}),
             onRelay:info=>{(s.relays??=[]).push({step:stepName,from:info.from,to:info.to,reason:String(info.reason||'').slice(0,120),...(info.detail?{detail:info.detail}:{}),at:Date.now()});this.save(s);}});
           provider=out.provider;return out.result;};

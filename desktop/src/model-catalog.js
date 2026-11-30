@@ -15,6 +15,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
 
+const { ALLOWED_MODELS: ALLOWED } = require('./providers');
 const LIST_MS = 6 * 3600 * 1000;    // a list is asked for again after this long
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$/;
 
@@ -59,6 +60,12 @@ const words = id => id.split('/').pop().split('-').filter(w => w && !/^\d/.test(
 // there is no list), else the closest listed one of the same kind (its last word: flash, pro, high, astra ...), sharing most words,
 // newest first; else, for an OpenCode provider (which needs some model), any of its models; else null (the program's own default).
 function choose(id, wanted, list) {
+  // A provider the user limited to certain models (DeepSeek: V4.1 Flash) is never swapped to another one, however close: when its
+  // list lacks the allowed model, the run is tried as it is and a refusal hands the work on (planner.run).
+  if (ALLOWED[id]) {
+    const allowed = ALLOWED[id].includes(wanted) ? wanted : ALLOWED[id][0];
+    return { model: allowed, changed: allowed !== wanted, missing: Array.isArray(list) && list.length > 0 && !list.includes(allowed) };
+  }
   if (!wanted || !Array.isArray(list) || !list.length || list.includes(wanted)) return { model: wanted, changed: false };
   const want = words(wanted);
   const kind = want[want.length - 1];
@@ -103,6 +110,7 @@ class ModelCatalog {
   }
 
   async choose(id, wanted) {
+    if (ALLOWED[id]) return choose(id, wanted, await this.list(id).catch(() => null));
     if (!wanted || !SOURCES[id]) return { model: wanted, changed: false };
     return choose(id, wanted, await this.list(id).catch(() => null));
   }

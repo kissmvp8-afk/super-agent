@@ -143,6 +143,8 @@ let closing = false;            // the user closed the app while a step runs: it
 let closeNow = false;
 const liveQuota = new QuotaReadings(id => quota.read(id, quotaDeps()));
 let usage = null;               // how much the app has used each AI (usage.js)
+let quotaUsage = null;          // how much of a subscription window one run takes, learnt from the app's own runs (quota-value.js)
+let shadowLog = null;           // the quota view recorded next to each real dispatch (quota-value.js), for comparing later
 let budget = null;
 let patrol = null;
 let cleaner = null;
@@ -176,9 +178,12 @@ function feasibleJob(job, mode = 'write') {
 function rescueHelpers() {
   if (!settings) return [];
   const held = new Set(throttledProviders());
-  const list = providers.RANKING.write.filter(id => settings.available.includes(id) && usable(id) && !held.has(id))
+  // taking over is always a step up: an AI with no stronger model than its usual one (DeepSeek, V4.1 Flash only) does not rescue
+  const list = providers.RANKING.write.filter(id => settings.available.includes(id) && usable(id) && !held.has(id) && providers.hasHardModel(id))
     .map(id => ({ provider: id, model: providers.modelFor(id, 'hard') })).filter(job=>feasibleJob(job));
-  return costs.orderHelpers(list, { mode: settings.dispatchMode, ranking: providers.RANKING.write, scorecard:scorecard?.cells.available?null:scorecard, quotas: liveQuota.forRouting(quota.LIVE) });
+  const ordered = costs.orderHelpers(list, { mode: settings.dispatchMode, ranking: providers.RANKING.write, scorecard:scorecard?.cells.available?null:scorecard, quotas: liveQuota.forRouting(quota.LIVE) });
+  if (ordered.length) dispatchShadow('rescue', ordered[0], ordered.map(j => ({ ...j, mode: 'write' })), { task: { role: 'rescue' } });
+  return ordered;
 }
 
 // Exact-cell history is applied after the outline exists. Only the legacy fallback uses pooled provider history.
@@ -629,6 +634,15 @@ function tellModelFallback({ provider, model }) {
   send('ai:notice', providers.provider(provider).name + ' 的账号用不了「' + model + '」模型，已自动改用它的默认模型接着做。');
 }
 
+// A saved choice that names a model the user no longer allows (DeepSeek V4 Pro): the run uses the allowed one, said once.
+const modelLimitsTold = new Set();
+function tellModelLimit(id, model) {
+  const key = id + ' ' + model;
+  if (modelLimitsTold.has(key)) return;
+  modelLimitsTold.add(key);
+  send('ai:notice', providers.provider(id).name + ' 只用 ' + (providers.MODELS[id]?.options?.[0]?.[1] || providers.ALLOWED_MODELS[id][0]) + '：原定的「' + model + '」已改用它。');
+}
+
 // The models each program really offers (model-catalog.js): a preset the program does not list is swapped for the closest one it
 // does, said once in one sentence.
 const { ModelCatalog } = require('./model-catalog');
@@ -650,7 +664,15 @@ const activeOfficeSteps = new Set();
 async function runAI(id, prompt, options = {}) {
   id = providers.canonical(id);
   const activity = options.activity && { ...options.activity, provider: id, lastActivity: null };
+  // Allowed models first (DeepSeek: V4.1 Flash only; an old Pro choice becomes Flash, said once), then this run's reasoning effort
+  // (asked for directly, or from the level of the work), then the closest model the program really offers.
+  const allowed = providers.allowedModel(id, options.model ?? null);
+  if (allowed.replaced) tellModelLimit(id, options.model);
+  if (allowed.model !== (options.model ?? null)) options = { ...options, model: allowed.model };
+  const effort = options.effort !== undefined ? options.effort : options.level ? providers.effortFor(id, options.level, options.model ?? null) : null;
+  if (effort) options = { ...options, effort, model: planner.modelWithEffort(id, options.model ?? null, effort) };
   if (options.model) options = { ...options, model: await realModel(id, options.model) };
+  options = { ...options, effortRecord: planner.effortOf(id, options.model ?? null, options.effort ?? null) };
   const told = { ...options, onModelFallback: info => { tellModelFallback(info); options.onModelFallback?.(info); } };
   let monitored = activity ? { ...told,
     onStart: () => { activity.lastActivity = Date.now(); activeOfficeSteps.add(activity); options.onStart?.(); },
@@ -666,17 +688,46 @@ async function runAI(id, prompt, options = {}) {
       onStep: event => { watched.step(event); inner.onStep?.(event); },
     };
   }
+  // How much of the subscription this run takes (quota-value.js): the reading before, and a fresh one after, when they can be compared.
+  const metering = quotaUsage && quota.LIVE.includes(id) ? quotaUsage.begin(id, liveQuota.reading(id)) : null;
+  let ran = false;
   try {
     const result = await budget.runAI(id, prompt, monitored, {
       name: providers.provider(id).name, timeout: planner.timeoutFor(options.mode, options.timeout), run: planner.run, usage,
     });
     recentFailures.delete(providers.canonical(id));
+    ran = true;
     return result;
   } catch (error) {
     if (error && error.broken && !brokenAI.has(id)) { brokenAI.set(id, 'run'); send('providers:broken', { id }); }
     if (error && !error.aborted) noteFailure(id);
     throw error;
-  } finally { if (activity) activeOfficeSteps.delete(activity); }
+  } finally {
+    if (activity) activeOfficeSteps.delete(activity);
+    if (metering) {
+      const how = { model: options.model ?? null, effort: options.effortRecord?.sent ?? null, mode: options.mode || 'plan', ok: ran };
+      liveQuota.read(id).then(() => quotaUsage.end(metering, liveQuota.reading(id), how), () => quotaUsage.end(metering, null, how));
+    }
+  }
+}
+
+// 影子评分 (quota-value.js): next to each real choice, what every candidate would cost in new money and in quota, and which work already
+// lined up it would push past the next reset. Only recorded; it never changes the choice.
+function dispatchShadow(entry, chosen, candidates, { queue = [], task = null } = {}) {
+  if (!shadowLog || !quotaUsage || !chosen) return null;
+  try {
+    const quotas = liveQuota.forRouting(quota.LIVE);
+    // a run's usual length here: the middle of this AI's finished runs of the same kind (at least 3), else unknown
+    const typicalMinutes = (id, mode) => {
+      const ms = (usage?.runs || []).filter(r => r.ok && r.provider === id && r.mode === mode).map(r => r.ms).sort((a, b) => a - b);
+      return ms.length >= 3 ? ms[Math.floor(ms.length / 2)] / 60000 : null;
+    };
+    const views = require('./quota-value').shadow(candidates, {
+      windowsOf: id => quotas[id]?.windows || null, usage: quotaUsage, queue, billing: costs.billingOf,
+      cashOf: job => { const m = typicalMinutes(job.provider, job.mode || 'plan'); return m === null ? null : costs.rateOf(job.provider, job.model) * m; },
+    });
+    return shadowLog.add(entry, chosen, views, task);
+  } catch { return null; }
 }
 
 // A run that only needs a short answer (one word, one phrase, a small JSON) and no files or tools: the program's text mode where it
@@ -685,23 +736,40 @@ function lightMode(id) {
   return planner.MODES.text[providers.canonical(id)] ? 'text' : 'plan';
 }
 // Who answers such a short judgment: obeys the dispatch dial, live quotas, and budget feasibility.
-function quickJob(fallback = null) {
-  const held = new Set(throttledProviders());
-  const availableIds = agents().map(a => a.id).filter(id => !held.has(id));
-  return costs.pickQuickJob(availableIds, {
+// An AI resting after failing twice (coolingDown) is left out; when that is DeepSeek, its light work goes to Gemini Hydrogen first.
+function quickJob(fallback = null, exclude = []) {
+  const held = new Set([...throttledProviders(), ...exclude]);
+  const all = agents().map(a => a.id);
+  const availableIds = all.filter(id => !held.has(id) && !coolingDown(id));
+  const out = all.find(id => !availableIds.includes(id) && costs.pickQuickJob.HANDOFF?.[id]) || null;
+  const job = costs.pickQuickJob(availableIds, {
     mode: settings ? settings.dispatchMode : costs.DEFAULT_MODE,
     quotas: liveQuota.forRouting(quota.LIVE),
     modelFor: providers.modelFor,
     feasible: job => feasibleJob(job, lightMode(job.provider)),
     fallback,
+    handoffFrom: exclude.at(-1) || out,
   });
+  if (job) dispatchShadow('quick', job, availableIds.map(id => ({ provider: id, model: providers.modelFor(id, 'light'), mode: lightMode(id) })),
+    { task: { role: 'quick', level: 'light' } });
+  return job;
 }
+// One answer; if the AI cannot give it (out of quota, its program broken, its only allowed model turned down) another takes over once,
+// at the same light level. A stop, or a plain wrong answer, is not handed on.
 async function quickAnswer(prompt, { folder = null, purpose, timeout = 30000, fallback = null } = {}) {
-  const job = quickJob(fallback);
+  const { isRateOrQuotaError, isUnusableError } = require('./provider-relay');
+  let job = quickJob(fallback);
   if (!job) return null;
-  const result = await runAI(job.provider, prompt, { mode: lightMode(job.provider), folder, purpose, model: job.model,
-    secret: secretOf(job.provider), timeout });
-  return result.tail;
+  const ask = j => runAI(j.provider, prompt, { mode: lightMode(j.provider), folder, purpose, model: j.model, level: 'light',
+    secret: secretOf(j.provider), timeout });
+  try {
+    return (await ask(job)).tail;
+  } catch (error) {
+    if (!error || error.aborted || !(isRateOrQuotaError(error) || isUnusableError(error))) throw error;
+    const next = quickJob(null, [job.provider]);
+    if (!next) throw error;
+    return (await ask(next)).tail;
+  }
 }
 
 function secretOf(id) {
@@ -759,7 +827,7 @@ function registerActions() {
   const reviewAvailable = id => (liveQuota.low(id)?.left ?? 100) > 0 && (!nearlyOut(id) || agents().filter(a => !nearlyOut(a.id)).length < 2)
     && (!coolingDown(id) || agents().every(a => a.id === id || coolingDown(a.id)));
   building = floorActions.register({
-    reviewAvailable, grades:()=>scorecard?.cells, quotas:()=>liveQuota.forRouting(quota.LIVE), credentials:secrets,openBrowser:url=>shell.openExternal(url),
+    reviewAvailable, grades:()=>scorecard?.cells, quotas:()=>liveQuota.forRouting(quota.LIVE), shadow:(...a)=>dispatchShadow(...a), credentials:secrets,openBrowser:url=>shell.openExternal(url),
     pickFolder:async()=>{const pick=await dialog.showOpenDialog(window,{title:'选择 Google Drive 同步文件夹',properties:['openDirectory']});return pick.canceled?null:pick.filePaths[0];},
     officesFor: (folder, items) => projectBrief(folder, items.map(item => ({ ...item, pr: prState(item.id) })), false, true).floors,
     inventoryAssets: folder=>github?.link(folder)?.assets || [],
@@ -1373,6 +1441,11 @@ function registerActions() {
           const quotas = liveQuota.forRouting(quota.LIVE);
           lists.scores = modules.map(m => costs.recommend(m, choices, scorecard?.cells, settings.dispatchMode,
             specified || (kind === 'revise' && !m.fixed_dispatch) ? {write:true,review:true} : settings.pinnedRoles, { quotas }));
+          // shadow view of each module's writer, with the other modules as the work lined up after it
+          const lined = lists.scores.map((sc, i) => ({ name: modules[i].name, ...(sc.write || modules[i].dispatch?.write || {}), mode: 'write' }))
+            .filter(q => q.provider);
+          lists.scores.forEach((sc, i) => sc.write && dispatchShadow('outline', sc.write, choices.map(c => ({ ...c, mode: 'write' })),
+            { queue: lined.filter((_, j) => j > i), task: { kind: sc.kind, difficulty: sc.difficulty, role: 'write' } }));
         } catch { delete lists.scores; /* the planning ledger still validates the original output */ }
       };
       const storeOutline = async output => {
@@ -1433,6 +1506,7 @@ function registerActions() {
     const write=costs.recommend(fast,choices(levels.write),scorecard?.cells,settings.dispatchMode,{...pin,review:true},{ quotas }).write || writeJob;
     fast.dispatch.write=write;
     const review=costs.recommend(fast,choices(levels.review),scorecard?.cells,settings.dispatchMode,{...pin,write:true},{ quotas }).review || reviewJob;
+    dispatchShadow('fast', write, choices(levels.write).map(j => ({ ...j, mode: 'write' })), { queue: [{ name: '检查这次改动', ...review, mode: 'review' }], task: { role: 'write', level: levels.write } });
     await backendCall('outline.fast', { request, agents:list, write, review, score_kind:costs.classify(fast.name,fast.what), rules:teamRules() });
     return approveWith(request, async ({ folder, message, detail, covering }) => {
       if (covering) return covering;
@@ -3838,6 +3912,9 @@ app.whenReady().then(async () => {
     return requireBackend().request(method, { folder: project.folder, ...params });
   };
   usage = new Usage(path.join(app.getPath('userData'), 'usage.json'));
+  { const { QuotaUsage, ShadowLog } = require('./quota-value');
+    quotaUsage = new QuotaUsage(path.join(app.getPath('userData'), 'quota-usage.json'));
+    shadowLog = new ShadowLog(path.join(app.getPath('userData'), 'dispatch-shadow.jsonl')); }
   budget = new MonthlyBudget(path.join(app.getPath('userData'), 'budget.json'), {
     runs: () => usage.runs,
     changed: () => { send('budget:changed', budget.view()); tellPhone('settings', null); },

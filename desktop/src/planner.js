@@ -47,7 +47,7 @@ const HEADLESS = Object.freeze({
   antigravity: { args: ['--mode', 'plan', '-p', READ_FILE], input: 'file' },
   kimi: { args: ['-p', READ_FILE], input: 'file' },
   grok: { args: ['--prompt-file', PROMPT_FILE, '--permission-mode', 'plan'], input: 'file' },
-  deepseek: { args: ['run', '-m', 'deepseek/deepseek-v4-pro', '-f', PROMPT_FILE, READ_ATTACHED], input: 'file' },
+  deepseek: { args: ['run', '-m', providers.DEEPSEEK_FLASH, '-f', PROMPT_FILE, READ_ATTACHED], input: 'file' },
   glm: { args: ['run', '-m', 'zhipuai/glm-5.3', '-f', PROMPT_FILE, READ_ATTACHED], input: 'file' },
 });
 
@@ -59,7 +59,7 @@ const WRITE = Object.freeze({
   antigravity: { args: ['--mode', 'accept-edits', '-p', WRITE_FILE], input: 'file' },
   kimi: { args: ['-y', '-p', WRITE_FILE], input: 'file' },
   grok: { args: ['--prompt-file', TASK_FILE, '--permission-mode', 'acceptEdits'], input: 'file' },
-  deepseek: { args: ['run', '-m', 'deepseek/deepseek-v4-pro', '-f', TASK_FILE, WRITE_ATTACHED], input: 'file' },
+  deepseek: { args: ['run', '-m', providers.DEEPSEEK_FLASH, '-f', TASK_FILE, WRITE_ATTACHED], input: 'file' },
   glm: { args: ['run', '-m', 'zhipuai/glm-5.3', '-f', TASK_FILE, WRITE_ATTACHED], input: 'file' },
 });
 
@@ -71,7 +71,7 @@ const REVIEW = Object.freeze({
   antigravity: { args: ['--mode', 'plan', '-p', CHECK_FILE], input: 'file' },
   kimi: { args: ['-p', CHECK_FILE], input: 'file' },
   grok: { args: ['--prompt-file', TASK_FILE, '--permission-mode', 'plan'], input: 'file' },
-  deepseek: { args: ['run', '-m', 'deepseek/deepseek-v4-pro', '-f', TASK_FILE, CHECK_ATTACHED], input: 'file' },
+  deepseek: { args: ['run', '-m', providers.DEEPSEEK_FLASH, '-f', TASK_FILE, CHECK_ATTACHED], input: 'file' },
   glm: { args: ['run', '-m', 'zhipuai/glm-5.3', '-f', TASK_FILE, CHECK_ATTACHED], input: 'file' },
 });
 
@@ -87,26 +87,69 @@ const MODES = Object.freeze({ plan: HEADLESS, write: WRITE, review: REVIEW, text
 const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$/;
 const OPENCODE_PREFIX = Object.freeze({ deepseek: 'deepseek/', glm: 'zhipuai/' });
 
-// The constant command line with the chosen model (null: the program's own default). Throws for a model that is not allowed.
-function argsFor(id, mode, model = null) {
+// How hard the program is asked to think on this run, and how: { requested, sent, how } where how is 'flag' (a command-line switch),
+// 'model-id' (Antigravity: the level is part of the model id), 'alias' (Claude's own default for sonnet / opus, model-info.js),
+// 'inherit' (nothing sent: the program's own setting decides, not known here) or 'unsupported' (this program cannot be told per run).
+const ANTIGRAVITY_LEVEL = /^(gemini-[0-9][a-z0-9.]*-[a-z]+)-(low|medium|high|xhigh)$/;
+function effortOf(id, model = null, effort = null) {
+  id = providers.canonical(id);
+  const requested = providers.EFFORTS.includes(effort) ? effort : null;
+  if (id === 'claude') {
+    if (model === 'haiku') return { requested, sent: null, how: requested ? 'unsupported' : 'inherit' };
+    if (requested) return { requested, sent: requested, how: 'flag' };
+    const alias = model ? CLAUDE_EFFORT[model] : null;
+    return { requested: null, sent: alias || null, how: alias ? 'alias' : 'inherit' };
+  }
+  if (id === 'codex') return requested ? { requested, sent: requested, how: 'flag' } : { requested: null, sent: null, how: 'inherit' };
+  if (id === 'antigravity') {
+    const m = typeof model === 'string' && model.match(ANTIGRAVITY_LEVEL);
+    if (!m) return { requested, sent: null, how: requested ? 'unsupported' : 'inherit' };
+    return { requested, sent: requested || m[2], how: 'model-id' };
+  }
+  return { requested, sent: null, how: requested ? 'unsupported' : 'inherit' };
+}
+
+// The model actually sent for this effort: Antigravity's level lives in the id (gemini-4-neon-high -> gemini-4-neon-xhigh).
+function modelWithEffort(id, model, effort) {
+  if (providers.canonical(id) !== 'antigravity' || !providers.EFFORTS.includes(effort) || typeof model !== 'string') return model;
+  const m = model.match(ANTIGRAVITY_LEVEL);
+  return m ? m[1] + '-' + effort : model;
+}
+
+// The constant command line with the chosen model (null: the program's own default) and, where the program takes one, the reasoning
+// effort for this run. Throws for a model that is not allowed (providers.modelAllowed: DeepSeek is V4.1 Flash only).
+function argsFor(id, mode, model = null, effort = null) {
   id = providers.canonical(id);
   const table = MODES[mode];
   const spec = table && table[id];
   if (!spec) return null;
-  if (model === null || model === undefined) return [...spec.args];
-  if (typeof model !== 'string' || !MODEL.test(model)) throw new PlannerError('模型名称只能用字母、数字和 . _ : / -，不能有空格');
+  if (effort !== null && effort !== undefined && !providers.EFFORTS.includes(effort)) throw new PlannerError('思考强度只能是 ' + providers.EFFORTS.join(' / '));
   const args = [...spec.args];
+  const codexEffort = id === 'codex' && effort ? ['-c', 'model_reasoning_effort="' + effort + '"'] : [];
+  if (model === null || model === undefined) {
+    if (OPENCODE_PREFIX[id]) {
+      const preset = args[args.indexOf('-m') + 1];
+      if (!providers.modelAllowed(id, preset)) throw Object.assign(new PlannerError('这个模型不在允许范围内'), { forbidden: true });
+    }
+    if (id === 'claude' && effort) return ['--effort', effort, ...args];
+    if (codexEffort.length) return [args[0], ...codexEffort, ...args.slice(1)];
+    return args;
+  }
+  if (typeof model !== 'string' || !MODEL.test(model)) throw new PlannerError('模型名称只能用字母、数字和 . _ : / -，不能有空格');
+  if (!providers.modelAllowed(id, model)) {
+    throw Object.assign(new PlannerError(providers.provider(id).name + ' 只允许用 ' + providers.ALLOWED_MODELS[id].join('、') + '，不能用「' + model + '」'), { forbidden: true });
+  }
   if (OPENCODE_PREFIX[id]) {
     if (!model.startsWith(OPENCODE_PREFIX[id])) throw new PlannerError('这一家的模型名称要以 ' + OPENCODE_PREFIX[id] + ' 开头');
     args[args.indexOf('-m') + 1] = model;
     return args;
   }
-  if (id === 'claude') {   // the app also sets how hard Claude thinks (model-info.js): shown to the user as is
-    const effort = CLAUDE_EFFORT[model];
-    return ['--model', model, ...(effort ? ['--effort', effort] : []), ...args];
+  if (id === 'claude') {   // the app also sets how hard Claude thinks: this run's effort, else model-info.js's default for the alias
+    const sent = effortOf(id, model, effort).sent;
+    return ['--model', model, ...(sent ? ['--effort', sent] : []), ...args];
   }
-  if (id === 'codex') return [args[0], '-m', model, ...args.slice(1)];
-  if (id === 'antigravity') return ['--model', model, ...args];
+  if (id === 'codex') return [args[0], '-m', model, ...codexEffort, ...args.slice(1)];
+  if (id === 'antigravity') return ['--model', modelWithEffort(id, model, effort), ...args];
   return ['-m', model, ...args];   // kimi, grok
 }
 
@@ -249,6 +292,22 @@ function noteTurnedDown(id, model, now = Date.now()) {
 async function run(id, prompt, options = {}) {
   const canon = providers.canonical(id);
   const model = options.model;
+  // A provider limited to certain models (DeepSeek: V4.1 Flash) never falls back to its program's default: when the allowed model is
+  // turned down, this AI is out for now and the caller hands the work to someone else (main.js: Gemini Hydrogen takes DeepSeek's).
+  const limited = Boolean(providers.ALLOWED_MODELS[canon]);
+  const outOfModels = () => Object.assign(new PlannerError(providers.provider(canon).name + ' 的账号现在用不了 ' + providers.ALLOWED_MODELS[canon].join('、')
+    + '，这次不用它'), { modelUnavailable: true, providerUnavailable: true });
+  if (limited) {
+    const sent = model || providers.ALLOWED_MODELS[canon][0];
+    if (modelTurnedDown(canon, sent)) throw outOfModels();
+    try {
+      return await runOnce(id, prompt, options);
+    } catch (error) {
+      if (!error || !error.modelUnavailable || options.signal?.aborted) throw error;
+      noteTurnedDown(canon, sent);
+      throw outOfModels();
+    }
+  }
   const fallback = async () => {
     options.onModelFallback?.({ provider: canon, model });
     const result = await runOnce(id, prompt, { ...options, model: null });
@@ -265,11 +324,12 @@ async function run(id, prompt, options = {}) {
 }
 
 async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, secret = null, env = process.env, platform = process.platform,
-  timeout = null, onProgress = () => {}, onStep = null, onExecuted = null, signal = null, stageRefs = null, browser = null } = {}) {
+  timeout = null, onProgress = () => {}, onStep = null, onExecuted = null, signal = null, stageRefs = null, effort = null, browser = null } = {}) {
   id = providers.canonical(id);
   const spec = MODES[mode] && MODES[mode][id];
   if (!spec) throw new PlannerError(mode === 'plan' ? '这一家暂时不能用来做规划，请在“AI 助手”里换一家' : '这一家暂时不能用来写代码或检查');
-  let args = argsFor(id, mode, model);
+  let args = argsFor(id, mode, model, effort);
+  const sentEffort = effortOf(id, model, effort);
   // The 浏览器小窗 (browser-bridge.js): one more MCP server for this run, only in write mode and only for a program that takes it.
   const browserArgs = mode === 'write' ? mcpArgs(id, browser) : null;
   if (browser && mode === 'write' && !browserArgs) throw new PlannerError(providers.provider(id).name + ' 暂时不能操作浏览器小窗');
@@ -366,7 +426,7 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
             broken ? { broken: true } : {}, modelUnavailable ? { modelUnavailable: true } : {}));
           return;
         }
-        resolvePromise({ output, tail: output.slice(-SEND_TAIL), model: model ?? null, tokens, promptChars: finalPrompt.length });
+        resolvePromise({ output, tail: output.slice(-SEND_TAIL), model: modelWithEffort(id, model, effort) ?? null, effort: sentEffort, tokens, promptChars: finalPrompt.length });
       });
       if (spec.input === 'stdin') child.stdin.end(finalPrompt);
       else child.stdin.end();
@@ -377,4 +437,4 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
   }
 }
 
-module.exports = { rawDetail, rememberModelsIn, modelTurnedDown, MODEL_SIGNS, brokenRun, BROKEN_WORDS, claudeStream, tokensOf, codexTokens, failureWords, HEADLESS, WRITE, REVIEW, MODES, MODEL, PROMPT_FILE, TASK_FILE, argsFor, timeoutFor, run, resolve: resolveProgram, PlannerError };
+module.exports = { rawDetail, rememberModelsIn, modelTurnedDown, MODEL_SIGNS, brokenRun, BROKEN_WORDS, claudeStream, tokensOf, codexTokens, failureWords, HEADLESS, WRITE, REVIEW, MODES, MODEL, PROMPT_FILE, TASK_FILE, argsFor, effortOf, modelWithEffort, timeoutFor, run, resolve: resolveProgram, PlannerError };

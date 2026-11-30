@@ -18,7 +18,8 @@ function isRateOrQuotaError(error) {
 const UNUSABLE_ERR = /程序没装完整|没有找到 .+ 的程序|没能启动 .+ 的程序/;
 function isUnusableError(error) {
   if (!error || error.aborted || error.name === 'AbortError') return false;
-  return Boolean(error.broken) || UNUSABLE_ERR.test(String(error.message || error));
+  // providerUnavailable: the only model the user allows for it was turned down (planner.run: DeepSeek without V4.1 Flash)
+  return Boolean(error.broken) || Boolean(error.providerUnavailable) || UNUSABLE_ERR.test(String(error.message || error));
 }
 
 function pickRelayProvider({ failed, exclude = [], candidates = [], allow = () => true }) {

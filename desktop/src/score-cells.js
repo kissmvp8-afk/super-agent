@@ -8,8 +8,13 @@ const DAYS = 90 * 86400000;
 const modelId = (m) => (!m || /^(?:auto|default|latest)$/i.test(m) ? 'default' : m);
 // Research originally used the build writer's slot for both planning and carrying out an order.
 const researchRole = kind => kind === 'execution' ? 'do' : ['research', 'algorithm'].includes(kind) ? 'plan' : null;
-const keyOf = ({ provider, model, role, kind, difficulty }) =>
-  JSON.stringify([provider, modelId(model), role, kind, difficulty]);
+// A cell also keeps the reasoning effort (2026-11-30): the same model asked to think harder is another candidate. Older rows (and a
+// program that could not be told) say 'unknown'. A question that names no effort is answered from all efforts of that model together.
+const EFFORT = /^(?:low|medium|high|xhigh)$/;
+const effortId = (e) => (typeof e === 'string' && EFFORT.test(e) ? e : 'unknown');
+const keyOf = ({ provider, model, role, kind, difficulty, effort }) =>
+  JSON.stringify([provider, modelId(model), role, kind, difficulty, effortId(effort)]);
+const familyOf = ({ provider, model, role, kind, difficulty }) => JSON.stringify([provider, modelId(model), role, kind, difficulty]);
 const identifier = (s) => typeof s === 'string' && /^[a-zA-Z0-9._:/-]{1,96}$/.test(s) && !/^(?:sk-|gh[pousr]_)/i.test(s);
 
 // For integer Beta parameters the CDF equals a binomial tail. Sum in log space.
@@ -86,6 +91,7 @@ class Cells {
           role,
           kind,
           difficulty: m.difficulty || 'unknown',
+          effort: effortId(o.effort),
           first: o.first,
           accepted: o.accepted,
           version: o.version,
@@ -109,26 +115,30 @@ class Cells {
   _currentIndex() {
     const now = this.now();
     if (this.index && this.index.from <= now && now <= this.index.through) return this.index;
-    const groups = new Map();
+    const groups = new Map(), families = new Map();
     let through = Infinity;
-    for (const row of this.rows.values()) {
-      if (row.at < now - DAYS) continue;
-      through = Math.min(through, Number(row.at) + DAYS);
-      const key = keyOf(row);
-      let group = groups.get(key);
+    const add = (map, key, row) => {
+      let group = map.get(key);
       if (!group) {
         group = { first: emptyCounts(), accepted: emptyCounts() };
-        groups.set(key, group);
+        map.set(key, group);
       }
       group.row = row;
       if (Object.hasOwn(group.first, row.first)) group.first[row.first]++;
       if (Object.hasOwn(group.accepted, row.accepted)) group.accepted[row.accepted]++;
+    };
+    for (const row of this.rows.values()) {
+      if (row.at < now - DAYS) continue;
+      through = Math.min(through, Number(row.at) + DAYS);
+      add(groups, keyOf(row), row);
+      add(families, familyOf(row), row);
     }
-    this.index = { from: now, through, groups, report: null };
+    this.index = { from: now, through, groups, families, report: null };
     return this.index;
   }
   counts(cell, metric = 'first') {
-    const group = this._currentIndex().groups.get(keyOf(cell));
+    const index = this._currentIndex();
+    const group = cell && cell.effort !== undefined && cell.effort !== null ? index.groups.get(keyOf(cell)) : index.families.get(familyOf(cell));
     return group && (metric === 'first' || metric === 'accepted') ? group[metric] : emptyCounts();
   }
   report() {
@@ -136,7 +146,7 @@ class Cells {
     if (!index.report) {
       index.report = Array.from(index.groups.values(), ({ row, first, accepted }) => {
         const { provider, model, role, kind, difficulty } = row;
-        return { provider, model, role, kind, difficulty, first: estimate(first), accepted: estimate(accepted) };
+        return { provider, model, role, kind, difficulty, effort: effortId(row.effort), first: estimate(first), accepted: estimate(accepted) };
       });
     }
     return index.report;

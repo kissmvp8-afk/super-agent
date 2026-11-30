@@ -19,9 +19,12 @@ test('a preset the program lists is kept; one it does not is matched to the clos
   assert.deepEqual(choose('codex', 'astra', codex), { model: 'gpt-6.2-astra', changed: true });          // the bare family name
   assert.deepEqual(choose('codex', 'gpt-7-nova', codex), { model: null, changed: true });               // nothing like it: Codex's own default
   const ds = prefixed(DEEPSEEK, 'deepseek/');
-  assert.deepEqual(choose('deepseek', 'deepseek/deepseek-v4-flash', ds), { model: 'deepseek/deepseek-flash', changed: true });
-  assert.deepEqual(choose('deepseek', 'deepseek/deepseek-v4-pro', ds).changed, false);
-  assert.deepEqual(choose('deepseek', 'deepseek/deepseek-v9-ultra', ds).model, 'deepseek/deepseek-v4-pro');   // OpenCode needs one
+  // DeepSeek is V4.1 Flash only (2026-11-30): never swapped to Pro or any other model, even one the list has
+  assert.deepEqual(choose('deepseek', 'deepseek/deepseek-v4-flash', ds), { model: 'deepseek/deepseek-flash', changed: true, missing: false });
+  assert.deepEqual(choose('deepseek', 'deepseek/deepseek-v4-pro', ds), { model: 'deepseek/deepseek-flash', changed: true, missing: false });
+  assert.deepEqual(choose('deepseek', 'deepseek/deepseek-v9-ultra', ds).model, 'deepseek/deepseek-flash');
+  assert.deepEqual(choose('deepseek', 'deepseek/deepseek-flash', ['deepseek/deepseek-v4-pro']), { model: 'deepseek/deepseek-flash', changed: false, missing: true });
+  assert.deepEqual(choose('deepseek', null, null), { model: 'deepseek/deepseek-flash', changed: true, missing: false });
   assert.equal(choose('glm', 'zhipuai/glm-5.3-flash', prefixed(ZHIPU, 'zhipuai/')).changed, false);
   // a Google plan without Gemini 4 Neon: the same thinking level of the model it has
   const agy = agyIds('Available models:\n  gemini-4-hydrogen-low\n  gemini-4-hydrogen-high  (default)\n  gemini-3.8-flash-high\n');
