@@ -18,6 +18,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const providers = require('./providers');
+const { mcpArgs } = require('./browser-bridge');
 const { resolveProgram } = require('./shell-env');
 const { CLAUDE_EFFORT } = require('./model-info');
 
@@ -264,11 +265,15 @@ async function run(id, prompt, options = {}) {
 }
 
 async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, secret = null, env = process.env, platform = process.platform,
-  timeout = null, onProgress = () => {}, onStep = null, onExecuted = null, signal = null, stageRefs = null } = {}) {
+  timeout = null, onProgress = () => {}, onStep = null, onExecuted = null, signal = null, stageRefs = null, browser = null } = {}) {
   id = providers.canonical(id);
   const spec = MODES[mode] && MODES[mode][id];
   if (!spec) throw new PlannerError(mode === 'plan' ? '这一家暂时不能用来做规划，请在“AI 助手”里换一家' : '这一家暂时不能用来写代码或检查');
-  const args = argsFor(id, mode, model);
+  let args = argsFor(id, mode, model);
+  // The 浏览器小窗 (browser-bridge.js): one more MCP server for this run, only in write mode and only for a program that takes it.
+  const browserArgs = mode === 'write' ? mcpArgs(id, browser) : null;
+  if (browser && mode === 'write' && !browserArgs) throw new PlannerError(providers.provider(id).name + ' 暂时不能操作浏览器小窗');
+  if (browserArgs) args = id === 'codex' ? [args[0], ...browserArgs, ...args.slice(1)] : [...browserArgs, ...args];
   if (typeof prompt !== 'string' || !prompt) throw new PlannerError('没有要发给 AI 的内容');
   const isolated = mode === 'plan' || mode === 'text';
   if (!isolated && (typeof cwd !== 'string' || !path.isAbsolute(cwd) || !fs.existsSync(cwd) || !fs.statSync(cwd).isDirectory())) throw new PlannerError('工作文件夹不对');
@@ -277,7 +282,7 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
   const where = await resolveProgram(providers.commandOf(id), { platform, env });
   checkCancelled();
   if (!where) throw new PlannerError('没有找到 ' + providers.provider(id).name + ' 的程序，请先在“AI 助手”里安装');
-  const childEnv = { ...providers.childEnv(id, secret, env), PATH: where.path || env.PATH || '' };
+  const childEnv = { ...providers.childEnv(id, secret, env), PATH: where.path || env.PATH || '', ...(browserArgs && id === 'claude' ? { MCP_TOOL_TIMEOUT: '1000000' } : {}) };
   const dir = isolated ? fs.mkdtempSync(path.join(os.tmpdir(), 'super-agent-plan-')) : cwd;
   const file = path.join(dir, mode === 'plan' ? PROMPT_FILE : TASK_FILE);
   const limit = timeoutFor(mode, timeout);

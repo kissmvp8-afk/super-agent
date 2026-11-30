@@ -1213,7 +1213,7 @@ read answer
       'routine', 'listProjects', 'listRequests', 'listUpdates', 'liveQuota', 'moveToFloor', 'onAiNotice', 'onArenaChanged', 'onBudgetChanged', 'onBudgetWarning', 'onCoordinatorChanged', 'onCoordinatorDoing', 'onAssistantDoing',
       'onFloorsChanged', 'onLaunchChanged', 'onNotifyOpen', 'onOpenHelpers', 'onPatrolChanged', 'onPermitsChanged', 'onPhoneChanged', 'onPhoneRemote', 'onPlannerProgress',
       'onPreviewChanged', 'onProvidersBroken', 'onResearchChanged', 'onResearchOutput', 'onTerminalData', 'onTerminalExit', 'onTerminalProgress', 'onUpdates',
-      'onWorkClosing', 'onWorkEvent', 'openFinished', 'openInEditor', 'openLink', 'openTerminal', 'outlineState', 'permitsList',
+      'onWorkClosing', 'onWorkEvent', 'openBrowser', 'openFinished', 'openInEditor', 'openLink', 'openTerminal', 'outlineState', 'permitsList',
       'pointFeedback', 'phoneDevices', 'phoneForget', 'phonePair', 'phoneRemote', 'phoneRemoteOpen', 'previewCapture', 'previewLaunch', 'previewStop',
       'projectHub', 'publicRoles', 'removeAttachment', 'removeFloor', 'removeKey', 'removeMachine', 'removeOldCopy', 'removeRole',
       'removeRule', 'renameFloor', 'reopenFloor', 'researchApproveRun', 'researchChoose', 'researchConfirm', 'researchEnd', 'researchRetry',

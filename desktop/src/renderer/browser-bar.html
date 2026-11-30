@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>浏览器</title>
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="browser-bar.css">
+</head>
+<body>
+  <div class="row">
+    <button id="back" class="nav" type="button" title="后退" aria-label="后退">‹</button>
+    <button id="forward" class="nav" type="button" title="前进" aria-label="前进">›</button>
+    <form id="go" class="address"><input id="url" spellcheck="false" autocomplete="off" placeholder="输入网址，或要搜索的词" aria-label="网址"></form>
+  </div>
+  <div class="row second">
+    <form id="ask" class="task">
+      <input id="task" autocomplete="off" placeholder="想让 AI 在网页上帮你做什么？比如：把这周的订单导出来" aria-label="交给 AI 的事">
+      <button id="start" class="primary" type="submit" disabled>交给 AI</button>
+    </form>
+    <div id="live" class="live" hidden>
+      <span class="pulse" aria-hidden="true"></span>
+      <span id="doing" class="doing"></span>
+      <button id="hold" class="quiet" type="button">我来</button>
+      <button id="stop" class="quiet" type="button">停止</button>
+    </div>
+    <div id="asking" class="live asking" hidden>
+      <span id="question" class="doing"></span>
+      <button id="done" class="primary" type="button">好了</button>
+    </div>
+    <div id="result" class="result" hidden>
+      <span id="result-text"></span>
+      <button id="folder" class="quiet" type="button" hidden>打开文件夹</button>
+      <button id="again" class="quiet" type="button">再交一件</button>
+    </div>
+  </div>
+  <script src="browser-bar.js"></script>
+</body>
+</html>

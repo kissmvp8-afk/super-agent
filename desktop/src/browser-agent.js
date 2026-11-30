@@ -1,0 +1,77 @@
+'use strict';
+// A task typed on the 浏览器小窗's bar (「让 AI 帮你在网页上做什么」): one AI drives the window through the browser tools
+// (browser-bridge.js) until it is done, then says in a few plain sentences what it did.
+//
+// Who does it (2026-11-30, the person's choice): Codex with GPT-6 Luna first (fast and cheap, can operate web pages); when it cannot,
+// the same tier first (Claude Haiku), and only then up to Codex GPT-6.2 Astra (OpenAI's strongest at operating computers; the person
+// ruled out GPT-6.1 Sol as weaker). Only programs that take an extra MCP server are on the list (Claude, Codex). The model names go
+// through model-catalog.js like every run, so a Codex without gpt-6-luna gets the closest model it lists and the person is told.
+
+const fs = require('node:fs');
+const path = require('node:path');
+
+const CHAIN = Object.freeze([
+  Object.freeze({ provider: 'codex', model: 'gpt-6-luna' }),
+  Object.freeze({ provider: 'claude', model: 'haiku' }),
+  Object.freeze({ provider: 'codex', model: 'gpt-6.2-astra' }),
+]);
+const REPORT = /【汇报】([\s\S]*?)(?:【\/汇报】|$)/;
+const TIMEOUT_MS = 40 * 60 * 1000;
+
+function promptFor(task, folder) {
+  return [
+    '你在帮一位不懂技术的用户操作一个浏览器窗口。用户能实时看到这个窗口。',
+    '',
+    '用户要你做的事：',
+    task,
+    '',
+    '怎么做：',
+    '- 只用 browser_ 开头的工具操作浏览器：browser_open 打开网址，browser_read 读页面，browser_click / browser_fill / browser_press_key 操作，看不清时 browser_screenshot。',
+    '- 每次操作前先读页面，用读到的 [编号] 指定控件；页面变了就重新读。',
+    '- 遇到要登录、输密码、扫码、人机验证、选文件，用 browser_ask_user 用一句大白话请用户自己在窗口里做，做好后再继续。你绝不输入密码。',
+    '- 付款、下单、发送、发布、删除、提交这类收不回的按钮会先弹窗问用户；用户不同意就别再试，在汇报里说明。',
+    '- 只做用户要的事，不要顺手做别的；不要改电脑上的文件，除非用户要你把内容整理成文件，那就存进当前文件夹（' + folder + '）。网页上下载的文件也会自动存进这个文件夹。',
+    '- 做不到就停下，说清楚卡在哪一步。',
+    '',
+    '最后用两三句大白话汇报结果，放在【汇报】和【/汇报】之间。',
+  ].join('\n');
+}
+
+function reportOf(output) {
+  const text = String(output || '');
+  const all = [...text.matchAll(new RegExp(REPORT.source, 'g'))];
+  const found = all.length ? all[all.length - 1][1] : text.slice(-600);
+  return found.replace(/\n{3,}/g, '\n\n').trim().slice(0, 600) || '做完了。';
+}
+
+// Who can do it now, in order. usable(provider): connected, installed and not failing just now.
+function chainFor(usable) { return CHAIN.filter(job => usable(job.provider)); }
+
+// Runs the task. run(provider, prompt, options): main.js runAI. onSwitch({ from, to, error }): one AI could not, the next takes over.
+async function runTask({ task, folder, usable, run, browser, secretOf = () => null, signal = null, onSwitch = () => {} }) {
+  const jobs = chainFor(usable);
+  if (!jobs.length) throw new Error('要操作浏览器，需要先在「AI 助手」里连上 Codex 或 Claude');
+  fs.mkdirSync(folder, { recursive: true });
+  let last = null;
+  try {
+    for (let i = 0; i < jobs.length; i++) {
+      const job = jobs[i];
+      try {
+        const result = await run(job.provider, promptFor(task, folder), {
+          mode: 'write', cwd: folder, model: job.model, secret: secretOf(job.provider), browser, signal, timeout: TIMEOUT_MS, purpose: '浏览器小窗',
+        });
+        return { report: reportOf(result.output), job };
+      } catch (error) {
+        if (signal?.aborted || error?.aborted) throw error;
+        last = error;
+        if (jobs[i + 1]) onSwitch({ from: job, to: jobs[i + 1], error });
+      }
+    }
+    throw last || new Error('没能完成');
+  } finally {
+    try { fs.rmSync(path.join(folder, '.super-agent-task.md'), { force: true }); } catch { /* gone */ }
+    try { if (!fs.readdirSync(folder).length) fs.rmdirSync(folder); } catch { /* keep it */ }
+  }
+}
+
+module.exports = { CHAIN, runTask, promptFor, reportOf, chainFor };

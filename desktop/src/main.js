@@ -7,7 +7,7 @@ const { writeStateJson } = require('./state-json');
 // Sign-ins stay with each vendor's program; API keys stay in the system keychain (secrets.js) and only ever go into the environment
 // of the one program that needs them. No key is ever returned to the page.
 
-const { app, BrowserWindow, Menu, Notification, dialog, ipcMain, net, powerMonitor, powerSaveBlocker, safeStorage, session, shell } = require('electron');
+const { app, BaseWindow, BrowserWindow, Menu, Notification, dialog, ipcMain, net, powerMonitor, powerSaveBlocker, safeStorage, session, shell, WebContentsView } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
@@ -28,6 +28,9 @@ const { Worker } = require('./worker');
 const { Workspace, key: workKey } = require('./workspace');
 const preflight = require('./preflight');
 const preview = require('./preview');
+const { BrowserPane, PARTITION: BROWSER_PARTITION } = require('./browser-pane');
+const { BrowserBridge } = require('./browser-bridge');
+const browserAgent = require('./browser-agent');
 const attachmentsMod = require('./attachments');
 const arena = require('./arena');
 const library = require('./library');
@@ -3709,12 +3712,80 @@ function requireBackend() {
 
 function harden() {
   session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
+  const browserSession = session.fromPartition(BROWSER_PARTITION);
   app.on('web-contents-created', (_event, contents) => {
+    // The 浏览器小窗's website (browser-pane.js) may go anywhere on the web; it has no preload and its own permission rules.
+    if (contents.session === browserSession) { contents.on('will-attach-webview', event => event.preventDefault()); return; }
     contents.setWindowOpenHandler(() => ({ action: 'deny' }));
     contents.on('will-navigate', (event, url) => {
       if (!preview.allowsNavigation(contents, event.url || url)) event.preventDefault();
     });
     contents.on('will-attach-webview', event => event.preventDefault());
+  });
+}
+
+// ---- 浏览器小窗 (browser-pane.js, browser-bridge.js, browser-agent.js) -------------------------------------------------------
+let browser = null, browserBridge = null, browserRun = null;
+function browserPane() {
+  if (browser) return browser;
+  browser = new BrowserPane({
+    electron: { BaseWindow, WebContentsView, session, dialog, app },
+    barPage: path.join(__dirname, 'renderer', 'browser-bar.html'), barPreload: path.join(__dirname, 'browser-bar-preload.js'),
+    downloads: path.join(app.getPath('downloads'), 'Super Agent'),
+    onStop: () => browserRun?.controller.abort(),
+  });
+  return browser;
+}
+function fromBrowserBar(event) {
+  return Boolean(browser && browser.bar && !browser.bar.webContents.isDestroyed() && event.sender === browser.bar.webContents);
+}
+function barHandle(channel, fn) {
+  ipcMain.handle(channel, async (event, ...args) => {
+    if (!fromBrowserBar(event)) throw new Error('refused');
+    return fn(...args);
+  });
+}
+// A task typed on the bar: the AI chain in browser-agent.js drives the window; downloads and any file it writes go to one folder.
+async function browserTask(text) {
+  const task = String(text || '').trim().slice(0, 2000);
+  if (!task || browserRun) return false;
+  const pane = browserPane();
+  const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ').replace(':', '.');
+  const folder = path.join(app.getPath('downloads'), 'Super Agent', '浏览器 ' + stamp);
+  pane.downloads = folder;
+  browserBridge ||= new BrowserBridge({ act: (tool, args) => pane.act(tool, args), dir: path.join(app.getPath('userData'), 'browser') });
+  const spec = await browserBridge.start();
+  const controller = new AbortController();
+  browserRun = { controller, folder };
+  pane.begin(task);
+  try {
+    const { report } = await browserAgent.runTask({
+      task, folder, browser: spec, signal: controller.signal, secretOf,
+      usable: id => agents().some(a => a.id === id) && !coolingDown(id),
+      run: (id, prompt, options) => runAI(id, prompt, options),
+      onSwitch: ({ from, to }) => pane.set({ doing: providers.provider(from.provider).name + ' 没做成，换 ' + providers.provider(to.provider).name + ' 接着做' }),
+    });
+    pane.end(report);
+  } catch (error) {
+    pane.end(controller.signal.aborted ? '已停止。' : '没做成：' + String(error && error.message || error).slice(0, 300));
+  } finally {
+    browserRun = null;
+  }
+  return true;
+}
+function registerBrowser() {
+  handle('browser:open', async () => { await browserPane().show(); return true; });
+  barHandle('browserbar:go', text => browserPane().go(text));
+  barHandle('browserbar:back', () => browserPane().back());
+  barHandle('browserbar:forward', () => browserPane().forward());
+  barHandle('browserbar:task', text => { browserTask(text); return true; });
+  barHandle('browserbar:stop', () => { browserRun?.controller.abort(); return true; });
+  barHandle('browserbar:hold', on => { browserPane().hold(on); return true; });
+  barHandle('browserbar:reply', text => { browserPane().reply(text); return true; });
+  barHandle('browserbar:folder', () => {
+    const folder = browserPane().downloads;
+    if (fs.existsSync(folder)) shell.openPath(folder);
+    return true;
   });
 }
 
@@ -3739,6 +3810,7 @@ const loginEnv = app.isPackaged || process.env.SUPER_AGENT_LOGIN_ENV === '1'
 app.whenReady().then(async () => {
   await loginEnv;
   harden();
+  registerBrowser();
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     ...(process.platform === 'darwin' ? [{ role: 'appMenu' }] : []),
     { role: 'editMenu', label: '编辑' },
@@ -3983,6 +4055,8 @@ app.on('before-quit', event => {
   for (const key of [...progressPending.keys()]) clearProgress(key);
   for (const controller of planning.values()) controller.abort();
   for (const controller of arenaControllers.values()) controller.abort();
+  browserRun?.controller.abort();
+  browserBridge?.stop();
   if (terminals) terminals.closeAll();
   if (launches) launches.stopAll();
   if (previewLaunches) previewLaunches.stopAll();

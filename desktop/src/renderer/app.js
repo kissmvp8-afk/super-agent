@@ -3509,6 +3509,7 @@
     }));
   }
   ui.phoneButton.addEventListener('click', () => { closeOver(); openPhone(); });
+  document.getElementById('browser-button').addEventListener('click', () => { closeOver(); window.superAgent.openBrowser(); });
   ui.phoneQrAgain.addEventListener('click', newPhoneCode);
   ui.phoneClose.addEventListener('click', () => { clearTimeout(phoneTimer); glide(ui.phone, false); });
   // something done on the phone (a new request, an approval, an acceptance): show it here too
