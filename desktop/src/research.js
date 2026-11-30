@@ -35,7 +35,7 @@ const templates = require('./templates');
 const { METRICS_FILE } = require('./machine');
 
 const { splitReport } = require('./floor-mail');
-const { runWithRelay } = require('./provider-relay');
+const { runWithRelay, requireReport } = require('./provider-relay');
 const { canonical } = require('./providers');
 const { updateLiveMetrics } = require('./live-metrics');
 const { maximum } = require('./budget');
@@ -679,7 +679,10 @@ class Research extends FloorRuns {
       const out=await runWithRelay({provider,exclude,candidates:relayCfg.candidates||[],allow:relayCfg.allow||(()=>true),note:relayCfg.note,signal,
         run:pid=>this.runAI(pid,prompt,{activity:{folder:state.folder,request:state.request,step:s.id,name:s.name},
           purpose:path.basename(state.folder)+' · '+state.goal.slice(0,32)+' · '+s.name,mode,cwd,signal,model:pid===provider?model:relayCfg.modelFor?.(pid),
-          ...(['light','normal','hard'].includes(s.who==='checker'?'hard':level)?{level:s.who==='checker'?'hard':level}:{})}),
+          ...(['light','normal','hard'].includes(s.who==='checker'?'hard':level)?{level:s.who==='checker'?'hard':level}:{})})
+          // A reading step (路线图、复核、结论、挑毛病) that hands back no marked report did not do the step: the next AI takes over, as on
+          // the survey and writing floors. The change step edits files, so a half-done edit is not handed to another AI.
+          .then(r=>mode!=='write' && MARKS[stepId] ? requireReport(r,MARKS[stepId][1].slice(0,-3),pid) : r),
         onRelay:info=>{this._log(state,{who:info.to,step:stepId,text:info.from+' 这次用不了（'+String(info.reason||'').slice(0,60)+'），已自动交由 '+info.to+' 接着做（'+s.name+'）'+(info.detail?'。它自己报的错：'+info.detail.slice(0,200):'')});this.save(state);}});
       if(out.provider!==provider){provider=out.provider;model=relayCfg.modelFor?.(provider);}
       return out.result;};

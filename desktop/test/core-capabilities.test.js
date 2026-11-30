@@ -374,3 +374,36 @@ test('5. Progress brief exports a sanitized, self-contained HTML report with SVG
   assert.doesNotMatch(html, /\/home\/alice/);
   assert.doesNotMatch(html, /sk-abcdef1234567890/);
 });
+
+test('a reviewer that ends without its report hands the step to another AI instead of leaving it stuck', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-noreport-'));
+  const docs = new Documents({
+    dir: path.join(root, 'docs'),
+    who: () => ({ maker: 'claude', checker: 'antigravity' }),
+    relay: ({ exclude }) => ({ candidates: ['antigravity', 'codex', 'claude'].filter(x => !exclude.includes(x)), allow: () => true }),
+    context: () => '',
+    manager: { context: () => '', deliver() {} },
+    changed() {},
+    publish: async () => {},
+    runAI: async pid => {
+      if (pid === 'antigravity') return { output: '我先用命令查一下版本号', tail: '我先用命令查一下版本号' };   // stopped before answering
+      const obj = pid === 'claude'
+        ? { options: [{ title: '甲', tradeoff: '快' }, { title: '乙', tradeoff: '稳' }], chosen: '甲', reason: '合适', sources: ['资料A'] }
+        : { pass: true, note: '两方案有出处' };
+      return { tail: '<<<DOCUMENT_JSON\n' + JSON.stringify(obj) + '\nDOCUMENT_JSON>>>' };
+    },
+  });
+  try {
+    docs.create('/tmp/demo', 's1', 'survey', '调研制动方案');
+    await docs.start('s1');
+    const final = docs.get('s1');
+    assert.equal(final.status, 'done');
+    assert.equal(final.author, 'claude');
+    assert.equal(final.reviewer, 'codex');   // never the author: independence still holds
+    assert.equal(final.relays.length, 1);
+    assert.equal(final.relays[0].from, 'antigravity');
+    assert.match(final.relays[0].reason, /没有交回完整报告/);
+    assert.match(final.relays[0].detail, /查一下版本号/);
+    assert.ok(final.runStartedAt <= final.relays[0].at);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});

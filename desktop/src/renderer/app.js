@@ -1420,7 +1420,7 @@
             proof.append(pActs);
             body.append(proof);
           }
-          if (c.reviewer) body.append(el('small', 'note', nameOf(c.author) + ' 起草 · ' + nameOf(c.reviewer) + ' 复核' + (c.relayed ? '（含限流接力）' : '')));
+          if (c.reviewer) body.append(el('small', 'note', nameOf(c.author) + ' 起草 · ' + nameOf(c.reviewer) + ' 复核' + (c.relayed ? '（中途自动换过人）' : '')));
           if (c.sourceChecks?.length) {
             const checks = el('div', 'doc-checks');
             for (const check of c.sourceChecks) checks.append(el('p', 'note', check.id + ' · ' + check.evidence));
@@ -1479,11 +1479,12 @@
       } else if (d.reviewer) {
         shell.append(el('p', 'note', nameOf(d.author) + ' 起草 · ' + nameOf(d.reviewer) + ' 复核 · ' + d.feedback));
       }
-      if (d.relays?.length) {
-        const lastRelay = d.relays.at(-1);
+      const relays = (d.relays || []).filter(r => !d.runStartedAt || r.at >= d.runStartedAt);   // older runs' hand-overs are history
+      if (relays.length) {
+        const lastRelay = relays.at(-1);
         const who = id => nameOf(id) || '另一家 AI';
         shell.append(el('p', 'note', '自动换人 · ' + lastRelay.step + '：' + who(lastRelay.from) + ' 这次用不了' +
-          (lastRelay.reason ? '（' + lastRelay.reason + '）' : '') + '，已改由 ' + who(lastRelay.to) + ' 接着做（共换了 ' + d.relays.length + ' 次）'));
+          (lastRelay.reason ? '（' + lastRelay.reason + '）' : '') + '，已改由 ' + who(lastRelay.to) + ' 接着做（共换了 ' + relays.length + ' 次）'));
         if (lastRelay.detail) shell.append(el('p', 'note relay-detail', who(lastRelay.from) + ' 自己报的错：' + lastRelay.detail));
       }
       if (d.advice?.length) {

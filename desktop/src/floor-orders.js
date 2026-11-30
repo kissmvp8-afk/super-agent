@@ -65,7 +65,11 @@ class FloorOrders {
   async run(s, order, fn) {
     const f = this.floors.floorOf(s.folder, s.request);
     return this.exclusive(s.folder, f.id, async () => {
+      // The runner is chosen again for every run (2026-11-30: an order prepared on 11-29 kept DeepSeek without its level, so when
+      // DeepSeek failed the step went to Claude instead of the fast, cheap one): the roles and who can work now may have changed.
+      try { order.runner = this.offices.job('runner'); } catch { /* none free now: the one chosen before stays */ }
       order.status = 'working';
+      delete order.problem;
       f.runnerOrder = order.key;
       this.floors.save();
       this.changed(s.folder);
