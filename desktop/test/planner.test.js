@@ -206,3 +206,13 @@ echo '{"type":"result","is_error":false,"result":"<<<OUTLINE_JSON\\\\n{}\\\\nOUT
     assert.match(seen.join(''), /想一想/);
   } finally { box.cleanup(); }
 });
+
+test('OpenCode (DeepSeek, GLM): -f and its one file come last, so the message is not read as a second file', () => {
+  for (const mode of ['plan', 'write', 'review']) for (const id of ['deepseek', 'glm']) {
+    for (const model of [null, id === 'deepseek' ? 'deepseek/deepseek-flash' : 'zhipuai/glm-5.3-flash']) {
+      const args = planner.argsFor(id, mode, model);
+      assert.equal(args.indexOf('-f'), args.length - 2, id + ' ' + mode + ': -f is followed only by its file');
+      assert.ok(!args.slice(args.indexOf('-f') + 1).some(a => /\s|[^\x00-\x7f]/.test(a)), id + ' ' + mode + ': nothing after -f looks like a message');
+    }
+  }
+});

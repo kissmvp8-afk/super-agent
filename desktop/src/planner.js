@@ -41,14 +41,16 @@ const CHECK_ATTACHED = '请按照附件.super-agent-task.md中的要求检查，
 // used (the last event). The answer itself is the same text as without these switches.
 const CLAUDE_STREAM = Object.freeze(['--output-format', 'stream-json', '--verbose']);
 
+// OpenCode (DeepSeek, GLM): the message goes before -f. -f takes several files, so a message after it is read as a second file and
+// OpenCode stops at once with "File not found" (what made every DeepSeek run fail in 0.3 seconds).
 const HEADLESS = Object.freeze({
   claude: { args: ['-p', ...CLAUDE_STREAM, '--permission-mode', 'plan'], input: 'stdin' },
   codex: { args: ['exec', '--skip-git-repo-check', '-s', 'read-only', '-'], input: 'stdin' },
   antigravity: { args: ['--mode', 'plan', '-p', READ_FILE], input: 'file' },
   kimi: { args: ['-p', READ_FILE], input: 'file' },
   grok: { args: ['--prompt-file', PROMPT_FILE, '--permission-mode', 'plan'], input: 'file' },
-  deepseek: { args: ['run', '-m', providers.DEEPSEEK_FLASH, '-f', PROMPT_FILE, READ_ATTACHED], input: 'file' },
-  glm: { args: ['run', '-m', 'zhipuai/glm-5.3', '-f', PROMPT_FILE, READ_ATTACHED], input: 'file' },
+  deepseek: { args: ['run', '-m', providers.DEEPSEEK_FLASH, READ_ATTACHED, '-f', PROMPT_FILE], input: 'file' },
+  glm: { args: ['run', '-m', 'zhipuai/glm-5.3', READ_ATTACHED, '-f', PROMPT_FILE], input: 'file' },
 });
 
 // Writing a module: allowed to change files in the working folder (each program's own "accept edits" mode); Codex additionally
@@ -59,8 +61,8 @@ const WRITE = Object.freeze({
   antigravity: { args: ['--mode', 'accept-edits', '-p', WRITE_FILE], input: 'file' },
   kimi: { args: ['-y', '-p', WRITE_FILE], input: 'file' },
   grok: { args: ['--prompt-file', TASK_FILE, '--permission-mode', 'acceptEdits'], input: 'file' },
-  deepseek: { args: ['run', '-m', providers.DEEPSEEK_FLASH, '-f', TASK_FILE, WRITE_ATTACHED], input: 'file' },
-  glm: { args: ['run', '-m', 'zhipuai/glm-5.3', '-f', TASK_FILE, WRITE_ATTACHED], input: 'file' },
+  deepseek: { args: ['run', '-m', providers.DEEPSEEK_FLASH, WRITE_ATTACHED, '-f', TASK_FILE], input: 'file' },
+  glm: { args: ['run', '-m', 'zhipuai/glm-5.3', WRITE_ATTACHED, '-f', TASK_FILE], input: 'file' },
 });
 
 // Checking a version: read-only modes where the program has one; it always runs on a throwaway copy, so even a program without a
@@ -71,8 +73,8 @@ const REVIEW = Object.freeze({
   antigravity: { args: ['--mode', 'plan', '-p', CHECK_FILE], input: 'file' },
   kimi: { args: ['-p', CHECK_FILE], input: 'file' },
   grok: { args: ['--prompt-file', TASK_FILE, '--permission-mode', 'plan'], input: 'file' },
-  deepseek: { args: ['run', '-m', providers.DEEPSEEK_FLASH, '-f', TASK_FILE, CHECK_ATTACHED], input: 'file' },
-  glm: { args: ['run', '-m', 'zhipuai/glm-5.3', '-f', TASK_FILE, CHECK_ATTACHED], input: 'file' },
+  deepseek: { args: ['run', '-m', providers.DEEPSEEK_FLASH, CHECK_ATTACHED, '-f', TASK_FILE], input: 'file' },
+  glm: { args: ['run', '-m', 'zhipuai/glm-5.3', CHECK_ATTACHED, '-f', TASK_FILE], input: 'file' },
 });
 
 // For memory maintenance the input is text, with no project, shell, plugins or model tools.
