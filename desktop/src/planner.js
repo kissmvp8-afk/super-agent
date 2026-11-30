@@ -35,6 +35,9 @@ const READ_ATTACHED = '请严格按照附件request.md中的要求作答，只�
 const WRITE_FILE = '请阅读当前文件夹中的.super-agent-task.md，按照其中的要求完成工作，最后按要求汇报。';
 const WRITE_ATTACHED = '请按照附件.super-agent-task.md中的要求完成工作，最后按要求汇报。';
 const CHECK_FILE = '请阅读当前文件夹中的.super-agent-task.md，按照其中的要求检查，不要修改任何文件，只输出要求的内容。';
+// Antigravity answering without a person (-p): any command it wants to run is turned down and the run stops with no answer, so it is
+// told to answer from the file and what it knows, without running commands.
+const NO_COMMANDS = '不要运行任何命令或终端操作，直接根据文件内容和已有知识作答。';
 const CHECK_ATTACHED = '请按照附件.super-agent-task.md中的要求检查，不要修改任何文件，只输出要求的内容。';
 
 // Claude prints its answer as a stream of JSON events, so the app can show its progress as before and read how many tokens the run
@@ -46,12 +49,19 @@ const CLAUDE_STREAM = Object.freeze(['--output-format', 'stream-json', '--verbos
 const HEADLESS = Object.freeze({
   claude: { args: ['-p', ...CLAUDE_STREAM, '--permission-mode', 'plan'], input: 'stdin' },
   codex: { args: ['exec', '--skip-git-repo-check', '-s', 'read-only', '-'], input: 'stdin' },
-  antigravity: { args: ['--mode', 'plan', '-p', READ_FILE], input: 'file' },
+  antigravity: { args: ['--mode', 'plan', '-p', READ_FILE + NO_COMMANDS], input: 'file' },
   kimi: { args: ['-p', READ_FILE], input: 'file' },
   grok: { args: ['--prompt-file', PROMPT_FILE, '--permission-mode', 'plan'], input: 'file' },
   deepseek: { args: ['run', '-m', providers.DEEPSEEK_FLASH, READ_ATTACHED, '-f', PROMPT_FILE], input: 'file' },
   glm: { args: ['run', '-m', 'zhipuai/glm-5.3', READ_ATTACHED, '-f', PROMPT_FILE], input: 'file' },
 });
+
+// Claude writing code may run the project's own tests, and only those: in -p with acceptEdits every command is turned down, so a
+// change was handed in untested (2026-11-30: 「新加的检查我没能跑」). Codex runs commands inside its workspace sandbox already.
+// Added only where the program is started without a shell (macOS, Linux): these rules have spaces, which cmd.exe would split.
+const CLAUDE_TEST_COMMANDS = Object.freeze(['Bash(npm test)', 'Bash(npm test:*)', 'Bash(npm run test:*)', 'Bash(pnpm test:*)',
+  'Bash(yarn test:*)', 'Bash(node --test:*)', 'Bash(npx vitest run:*)', 'Bash(npx jest:*)', 'Bash(pytest:*)',
+  'Bash(python -m pytest:*)', 'Bash(python3 -m pytest:*)', 'Bash(uv run pytest:*)']);
 
 // Writing a module: allowed to change files in the working folder (each program's own "accept edits" mode); Codex additionally
 // confines the commands it runs to that folder with its sandbox. Nothing here allows bypassing every permission check.
@@ -70,7 +80,7 @@ const WRITE = Object.freeze({
 const REVIEW = Object.freeze({
   claude: { args: ['-p', ...CLAUDE_STREAM, '--permission-mode', 'plan'], input: 'stdin' },
   codex: { args: ['exec', '--skip-git-repo-check', '-s', 'read-only', '-'], input: 'stdin' },
-  antigravity: { args: ['--mode', 'plan', '-p', CHECK_FILE], input: 'file' },
+  antigravity: { args: ['--mode', 'plan', '-p', CHECK_FILE + NO_COMMANDS], input: 'file' },
   kimi: { args: ['-p', CHECK_FILE], input: 'file' },
   grok: { args: ['--prompt-file', TASK_FILE, '--permission-mode', 'plan'], input: 'file' },
   deepseek: { args: ['run', '-m', providers.DEEPSEEK_FLASH, CHECK_ATTACHED, '-f', TASK_FILE], input: 'file' },
@@ -344,6 +354,7 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
   const where = await resolveProgram(providers.commandOf(id), { platform, env });
   checkCancelled();
   if (!where) throw new PlannerError('没有找到 ' + providers.provider(id).name + ' 的程序，请先在“AI 助手”里安装');
+  if (id === 'claude' && mode === 'write' && !where.shell) args = [...args, '--allowedTools', ...CLAUDE_TEST_COMMANDS];   // last: the option takes several values
   const childEnv = { ...providers.childEnv(id, secret, env), PATH: where.path || env.PATH || '', ...(browserArgs && id === 'claude' ? { MCP_TOOL_TIMEOUT: '1000000' } : {}) };
   const dir = isolated ? fs.mkdtempSync(path.join(os.tmpdir(), 'super-agent-plan-')) : cwd;
   const file = path.join(dir, mode === 'plan' ? PROMPT_FILE : TASK_FILE);
@@ -375,7 +386,7 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
       let errorsHead = ''; // the start of it: a program that cannot start says why first
       const stream = id === 'claude' ? claudeStream(onStep) : null;
       let finished = false;
-      const timer = setTimeout(() => stop('AI 太久没有完成（超过 ' + Math.round(limit / 60000) + ' 分钟），已停止'), limit);
+      const timer = setTimeout(() => stop('AI 太久没有完成（超过 ' + Math.round(limit / 60000) + ' 分钟），已停止', false, { timedOut: true }), limit);
       const abort = () => stop('已取消', true);
       signal?.addEventListener('abort', abort, { once: true });
       function finish() {
@@ -385,10 +396,10 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
         signal?.removeEventListener('abort', abort);
         return true;
       }
-      function stop(message, aborted = false) {
+      function stop(message, aborted = false, more = {}) {
         if (!finish()) return;
         if (child.pid) killTree(child, platform);
-        reject(stoppedError(message, aborted));
+        reject(Object.assign(stoppedError(message, aborted), { provider: id }, more));
       }
       child.stdout.setEncoding('utf8');
       child.stderr.setEncoding('utf8');
@@ -428,6 +439,14 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
             broken ? { broken: true } : {}, modelUnavailable ? { modelUnavailable: true } : {}));
           return;
         }
+        // Ended "successfully" with nothing to hand back (2026-11-30: Antigravity -p wanted to run a command, the call was turned down
+        // and it stopped without a word, exit code 0): not an answer. Writing may end quietly after changing files, so it is left alone.
+        if (mode !== 'write' && !output.trim()) {
+          const detail = rawDetail(errors);
+          reject(Object.assign(new PlannerError(providers.provider(id).name + ' 结束了，但什么都没有交回'),
+            { provider: id, noReport: true, ...(detail ? { detail } : {}) }));
+          return;
+        }
         resolvePromise({ output, tail: output.slice(-SEND_TAIL), model: modelWithEffort(id, model, effort) ?? null, effort: sentEffort, tokens, promptChars: finalPrompt.length });
       });
       if (spec.input === 'stdin') child.stdin.end(finalPrompt);
@@ -439,4 +458,4 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
   }
 }
 
-module.exports = { rawDetail, rememberModelsIn, modelTurnedDown, MODEL_SIGNS, brokenRun, BROKEN_WORDS, claudeStream, tokensOf, codexTokens, failureWords, HEADLESS, WRITE, REVIEW, MODES, MODEL, PROMPT_FILE, TASK_FILE, argsFor, effortOf, modelWithEffort, timeoutFor, run, resolve: resolveProgram, PlannerError };
+module.exports = { CLAUDE_TEST_COMMANDS, rawDetail, rememberModelsIn, modelTurnedDown, MODEL_SIGNS, brokenRun, BROKEN_WORDS, claudeStream, tokensOf, codexTokens, failureWords, HEADLESS, WRITE, REVIEW, MODES, MODEL, PROMPT_FILE, TASK_FILE, argsFor, effortOf, modelWithEffort, timeoutFor, run, resolve: resolveProgram, PlannerError };

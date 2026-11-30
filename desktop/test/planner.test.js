@@ -28,6 +28,7 @@ function sandbox() {
 input=$(cat)
 echo "stdin:$(printf '%s' "$input" | head -c 40)" >> '${log}'
 if [ -n "$FAKE_FAIL" ]; then exit 3; fi
+if [ -n "$FAKE_SILENT" ]; then exit 0; fi
 if [ -n "$FAKE_SLEEP" ]; then sleep "$FAKE_SLEEP"; fi
 echo "思考中……"
 echo "<<<OUTLINE_JSON"
@@ -215,4 +216,36 @@ test('OpenCode (DeepSeek, GLM): -f and its one file come last, so the message is
       assert.ok(!args.slice(args.indexOf('-f') + 1).some(a => /\s|[^\x00-\x7f]/.test(a)), id + ' ' + mode + ': nothing after -f looks like a message');
     }
   }
+});
+
+test('a run that ends "successfully" with no answer, or runs past its time, fails so another AI can take over', { skip: !unix }, async () => {
+  const { isUnusableError } = require('../src/provider-relay');
+  const { canSubstitute } = require('../src/planning-review');
+  const box = sandbox();
+  try {
+    const silent = await planner.run('antigravity', 'x', { env: { ...box.env, FAKE_SILENT: '1' } }).catch(e => e);
+    assert.ok(silent instanceof planner.PlannerError);
+    assert.match(silent.message, /什么都没有交回/);
+    assert.equal(silent.noReport, true);
+    assert.ok(isUnusableError(silent) && canSubstitute(silent));
+    const slow = await planner.run('codex', 'x', { env: { ...box.env, FAKE_SLEEP: '5' }, timeout: 300 }).catch(e => e);
+    assert.equal(slow.timedOut, true);
+    assert.equal(slow.aborted, false);
+    assert.ok(isUnusableError(slow) && canSubstitute(slow));
+  } finally { box.cleanup(); }
+});
+
+test('Claude writing code may run the project tests and nothing else; planning and other programs are unchanged', { skip: !unix }, async () => {
+  const box = sandbox();
+  try {
+    const work = fs.mkdtempSync(path.join(box.dir, 'work-'));
+    await planner.run('claude', 'x', { mode: 'write', cwd: work, env: box.env });
+    const argv = fs.readFileSync(box.log, 'utf8').match(/^argv:(.*)$/m)[1];
+    const tail = ' [--allowedTools]' + planner.CLAUDE_TEST_COMMANDS.map(a => ` [${a}]`).join('');
+    assert.ok(argv.endsWith(tail), argv);
+    assert.ok(planner.CLAUDE_TEST_COMMANDS.every(rule => /^Bash\((?:npm|pnpm|yarn|node --test|npx (?:vitest run|jest)|pytest|python3? -m pytest|uv run pytest)\b/.test(rule)));
+    fs.writeFileSync(box.log, '');
+    await planner.run('claude', 'x', { env: box.env });
+    assert.ok(!fs.readFileSync(box.log, 'utf8').includes('--allowedTools'));
+  } finally { box.cleanup(); }
 });

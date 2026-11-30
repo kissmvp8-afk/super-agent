@@ -14,12 +14,15 @@ function isRateOrQuotaError(error) {
   return QUOTA_ERR.test(String(error.message || error));
 }
 
-// An AI whose program is not on this computer or cannot start (installed half way): another one takes over too, the same way.
+// An AI whose program is not on this computer or cannot start (installed half way), that handed back no answer, or that ran past its
+// time limit: another one takes over too, the same way.
 const UNUSABLE_ERR = /程序没装完整|没有找到 .+ 的程序|没能启动 .+ 的程序/;
 function isUnusableError(error) {
   if (!error || error.aborted || error.name === 'AbortError') return false;
   // providerUnavailable: the only model the user allows for it was turned down (planner.run: DeepSeek without V4.1 Flash)
-  return Boolean(error.broken) || Boolean(error.providerUnavailable) || UNUSABLE_ERR.test(String(error.message || error));
+  // noReport: the program ended normally but handed back no marked report (2026-11-30: Antigravity in print mode wanted to run a
+  // command, the call was turned down and it stopped with nothing; the step stayed stuck on "没有收到完整报告" every time)
+  return Boolean(error.broken) || Boolean(error.providerUnavailable) || Boolean(error.noReport) || Boolean(error.timedOut) || UNUSABLE_ERR.test(String(error.message || error));
 }
 
 function pickRelayProvider({ failed, exclude = [], candidates = [], allow = () => true }) {
@@ -65,4 +68,15 @@ async function runWithRelay({ provider, exclude = [], candidates = [], allow = (
   }
 }
 
-module.exports = { QUOTA_ERR, UNUSABLE_ERR, isRateOrQuotaError, isUnusableError, pickRelayProvider, runWithRelay };
+// A run's answer must carry its <<<MARK ... MARK>>> report; otherwise this AI counts as not having done the step, so the next one
+// takes over (writer/reviewer independence still holds: runWithRelay skips the excluded ones). Returns the result unchanged.
+function requireReport(result, mark, id) {
+  let name = id;
+  try { name = require('./providers').provider(id).name; } catch { /* an id the app does not list: shown as it is */ }
+  const text = String(result?.tail || result?.output || (typeof result === 'string' ? result : ''));
+  if (new RegExp('<<<' + mark + '\\s*[\\s\\S]+?\\s*' + mark + '>>>').test(text)) return result;
+  const said = text.trim().slice(-300);
+  throw Object.assign(new Error((name || '这家 AI') + ' 没有交回完整报告'), { noReport: true, ...(said ? { detail: said } : { detail: '它什么都没有输出就结束了' }) });
+}
+
+module.exports = { requireReport, QUOTA_ERR, UNUSABLE_ERR, isRateOrQuotaError, isUnusableError, pickRelayProvider, runWithRelay };
