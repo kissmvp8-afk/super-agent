@@ -120,10 +120,11 @@
           <div id="empty-quick" class="empty-quick" hidden></div>
         </div>
       </div>
+      <button id="scroll-bottom" class="scroll-bottom" type="button" hidden title="回到底部最新消息" aria-label="回到底部最新消息">↓ 回到底部</button>
       <!-- the picked floor's steps (floor-steps.js), just above the box; never in the project 总管's conversation -->
       <div id="floor-steps-slot" class="floor-steps-slot"></div>
       <form id="composer" class="composer">
-        <textarea id="input" rows="3" maxlength="20000" placeholder="直接和项目助手说：提需求、问进度、讨论方案都行……（可直接粘贴或拖入参考截图）"></textarea>
+        <textarea id="input" rows="3" maxlength="20000" aria-keyshortcuts="Meta+Enter Control+Enter" placeholder="直接和项目助手说：提需求、问进度、讨论方案都行……（可直接粘贴或拖入参考截图）"></textarea>
         <div id="composer-refs" class="ref-strip" hidden aria-label="附带的参考图"></div>
         <div id="memory-line" class="memory-line" hidden aria-label="记得你的习惯"></div>
         <div class="composer-row">
@@ -132,7 +133,7 @@
           <button id="ref-add" class="link ref-add" type="button" title="附带参考图或报错截图（最多 4 张，也可直接粘贴）">＋ 贴图</button>
           <span id="composer-doing" class="composer-doing" hidden></span>
           <span id="error" class="error" role="alert"></span>
-          <button id="send" class="primary" type="submit" disabled>发送</button>
+          <button id="send" class="primary" type="submit" title="发送（快捷键 Ctrl/⌘ + Enter）" disabled>发送</button>
         </div>
       </form>
     </section>
@@ -198,9 +199,13 @@
     <section id="research-page" class="research-page" hidden aria-label="研究层"></section>
   </main>
   <aside id="side-building" class="side side-right side-building" hidden aria-label="整栋楼架构">
+    <div id="building-resizer" class="side-resizer" aria-hidden="true" title="左右拖动调整整栋楼宽度"></div>
     <div class="side-head building-side-head">
       <span class="building-side-title">整栋楼</span>
-      <button id="building-close" class="icon-btn" type="button" title="收起整栋楼" aria-label="收起整栋楼">»</button>
+      <div class="building-side-actions">
+        <button id="building-expand" class="icon-btn building-expand" type="button" title="展开更宽的整栋楼视图" aria-label="加宽整栋楼" aria-pressed="false">加宽</button>
+        <button id="building-close" class="icon-btn" type="button" title="收起整栋楼" aria-label="收起整栋楼">»</button>
+      </div>
     </div>
     <div id="side-building-scroll" class="side-building-scroll">
       <!-- the project's building: its floors, drawn by floors.js; a floor picked here switches conversation below -->

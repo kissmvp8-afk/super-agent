@@ -87,32 +87,48 @@ test('non-research floors render scenario role characters and customRoles inside
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../src/renderer/mascots.js'), 'utf8'), ctx);
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../src/renderer/floors.js'), 'utf8'), ctx);
   for (const kind of ['designer', 'dev', 'tester', 'security', 'writer', 'surveyor', 'ops', 'planner', 'researcher']) {
-    const pic = win.Mascots.role(kind, false);
+    const pic = win.Mascots.role(kind, false, 'codex');
     assert.ok(pic.getAttribute('class').includes('mascot-role-' + kind));
+    assert.ok(pic.getAttribute('class').includes('mascot-codex'));
   }
+  for (const p of ['claude', 'codex', 'antigravity', 'deepseek', 'kimi', 'grok', 'glm']) {
+    const w = win.Mascots.worker(p);
+    assert.ok(w.getAttribute('class').includes('mascot-worker'));
+    assert.ok(w.getAttribute('class').includes('mascot-' + p));
+  }
+  const gatherText = (node) => {
+    if (typeof node === 'string') return node;
+    if (!node || typeof node !== 'object') return '';
+    return (node.textContent || '') + (node.children || []).map(gatherText).join('|');
+  };
   const host = mkNode('div');
   const view = win.FloorsView.mount(host, {});
   view.update({
     folder: '/app',
     floors: [
       { id: 'f-b', level: 1, name: '开发层', template: 'build', templateName: '开发', state: 'active', goal: '前端样式', requests: ['r1'], rooms: [] },
-      { id: 'f-s', level: 2, name: '调研层', template: 'survey', templateName: '调研', state: 'active', goal: '技术选型', requests: [], rooms: [] },
+      { id: 'f-s', level: 2, name: '调研层', template: 'survey', templateName: '调研', state: 'active', goal: '技术选型', requests: ['r2'], rooms: [{ id: 'r2', team: [{ provider: 'codex', job: '调研' }, { provider: 'claude', job: '调研' }] }] },
       { id: 'f-w', level: 3, name: '写作层', template: 'writing', templateName: '写作', state: 'active', goal: '产品文档', requests: [], rooms: [] },
       { id: 'f-o', level: 4, name: '运维层', template: 'ops', templateName: '运营', state: 'active', goal: '每日巡检', requests: [], rooms: [] },
+      { id: 'f-sh', level: 5, name: '待建层', template: 'research', templateName: '研究', state: 'shell', goal: '下一步研究', requests: [], rooms: [] },
     ],
-    templates: { build: { name: '开发' }, survey: { name: '调研' }, writing: { name: '写作' }, ops: { name: '运营' } },
-    defaultAi: { build: 'claude', survey: 'codex', writing: 'claude', ops: 'deepseek', default: 'claude' },
+    templates: { build: { name: '开发' }, survey: { name: '调研' }, writing: { name: '写作' }, ops: { name: '运营' }, research: { name: '研究' } },
+    defaultAi: { build: 'claude', survey: 'codex', writing: 'claude', ops: 'deepseek', research: 'codex', default: 'claude' },
     customRoles: [
       { id: 'r-ui', name: '界面设计师', summary: '统一页面配色排版', steps: ['write'] },
       { id: 'r-qa', name: '测试员', summary: '补充回归测试', steps: ['act'] },
     ],
   });
   const agents = host.querySelectorAll('.fl-win-agent');
-  const labels = agents.map((a) => [a.dataset.roleKind, a.children.map((c) => c.textContent).join('|')]);
+  const labels = agents.map((a) => [a.dataset.roleKind, gatherText(a)]);
   assert.ok(labels.some(([k, txt]) => k === 'designer' && txt.includes('界面设计师')));
   assert.ok(labels.some(([k, txt]) => k === 'tester' && txt.includes('测试员')));
   assert.ok(labels.some(([k, txt]) => k === 'surveyor' && txt.includes('调研分析')));
+  // two AIs both surveying keep the surveying title; neither is shown as the checker
+  assert.equal(labels.filter(([, txt]) => txt.includes('调研分析')).length, 2);
+  assert.ok(!labels.some(([, txt]) => txt.includes('独立核查')));
   assert.ok(labels.some(([k, txt]) => k === 'writer' && txt.includes('主笔作者')));
   assert.ok(labels.some(([k, txt]) => k === 'ops' && txt.includes('值班巡检')));
+  assert.ok(labels.some(([k, txt]) => k === 'worker' && txt.includes('ChatGPT · 搭实验架台')));
 });
 

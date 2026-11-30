@@ -56,6 +56,13 @@ const HEADLESS = Object.freeze({
   glm: { args: ['run', '-m', 'zhipuai/glm-5.3', READ_ATTACHED, '-f', PROMPT_FILE], input: 'file' },
 });
 
+// Claude writing code may run the project's own tests, and only those: in -p with acceptEdits every command is turned down, so a
+// change was handed in untested (2026-11-30: 「新加的检查我没能跑」). Codex runs commands inside its workspace sandbox already.
+// Added only where the program is started without a shell (macOS, Linux): these rules have spaces, which cmd.exe would split.
+const CLAUDE_TEST_COMMANDS = Object.freeze(['Bash(npm test)', 'Bash(npm test:*)', 'Bash(npm run test:*)', 'Bash(pnpm test:*)',
+  'Bash(yarn test:*)', 'Bash(node --test:*)', 'Bash(npx vitest run:*)', 'Bash(npx jest:*)', 'Bash(pytest:*)',
+  'Bash(python -m pytest:*)', 'Bash(python3 -m pytest:*)', 'Bash(uv run pytest:*)']);
+
 // Writing a module: allowed to change files in the working folder (each program's own "accept edits" mode); Codex additionally
 // confines the commands it runs to that folder with its sandbox. Nothing here allows bypassing every permission check.
 const WRITE = Object.freeze({
@@ -347,6 +354,7 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
   const where = await resolveProgram(providers.commandOf(id), { platform, env });
   checkCancelled();
   if (!where) throw new PlannerError('没有找到 ' + providers.provider(id).name + ' 的程序，请先在“AI 助手”里安装');
+  if (id === 'claude' && mode === 'write' && !where.shell) args = [...args, '--allowedTools', ...CLAUDE_TEST_COMMANDS];   // last: the option takes several values
   const childEnv = { ...providers.childEnv(id, secret, env), PATH: where.path || env.PATH || '', ...(browserArgs && id === 'claude' ? { MCP_TOOL_TIMEOUT: '1000000' } : {}) };
   const dir = isolated ? fs.mkdtempSync(path.join(os.tmpdir(), 'super-agent-plan-')) : cwd;
   const file = path.join(dir, mode === 'plan' ? PROMPT_FILE : TASK_FILE);
@@ -450,4 +458,4 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
   }
 }
 
-module.exports = { rawDetail, rememberModelsIn, modelTurnedDown, MODEL_SIGNS, brokenRun, BROKEN_WORDS, claudeStream, tokensOf, codexTokens, failureWords, HEADLESS, WRITE, REVIEW, MODES, MODEL, PROMPT_FILE, TASK_FILE, argsFor, effortOf, modelWithEffort, timeoutFor, run, resolve: resolveProgram, PlannerError };
+module.exports = { CLAUDE_TEST_COMMANDS, rawDetail, rememberModelsIn, modelTurnedDown, MODEL_SIGNS, brokenRun, BROKEN_WORDS, claudeStream, tokensOf, codexTokens, failureWords, HEADLESS, WRITE, REVIEW, MODES, MODEL, PROMPT_FILE, TASK_FILE, argsFor, effortOf, modelWithEffort, timeoutFor, run, resolve: resolveProgram, PlannerError };
