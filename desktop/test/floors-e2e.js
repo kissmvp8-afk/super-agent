@@ -495,6 +495,12 @@ async function main() {
     await page.locator('#research-page button', { hasText: '返回项目' }).click();
     await page.locator('.fl-floor.t-ops .fl-scene').waitFor();
     await page.locator('.fl-floor.t-ops .fl-win-agent .mascot-role-ops').waitFor();
+    const normalW = await page.locator('#side-building').evaluate(el => el.getBoundingClientRect().width);
+    await page.locator('#building-expand').click();
+    await page.locator('#side-building.wide').waitFor();
+    await page.waitForFunction((prev) => document.querySelector('#side-building').getBoundingClientRect().width > prev + 40, normalW);
+    await page.locator('#building-expand').click();
+    await page.waitForFunction(() => !document.querySelector('#side-building').classList.contains('wide'));
     await page.locator('.fl-floor.t-research .fl-win-agent').first().click();
     await page.locator('#research-page .rs-round').first().waitFor();
     await page.locator('#research-page button', { hasText: '返回项目' }).click();

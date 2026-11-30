@@ -66,14 +66,29 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .side { background: var(--glass); gap: var(--sp-3); padding: 16px 16px 24px; overflow-x: hidden; }
 .side-left { --side-w: 280px; width: var(--side-w); border-right: 1px solid var(--line); }
 .side-right { --side-w: 340px; width: var(--side-w); border-left: 1px solid var(--line); }
-.side-building { --side-w: 400px; width: var(--side-w); gap: var(--sp-2); padding: 12px 14px 16px; overflow-y: hidden; }
-@media (max-width: 1180px) { .side-building { --side-w: 356px; } }
+.side-building { position: relative; --side-w: 460px; width: var(--side-w); gap: var(--sp-2); padding: 12px 16px 16px; overflow-y: hidden; }
+.side-building.wide { --side-w: clamp(540px, 48vw, 680px); }
+.side-building.is-resized { --side-w: clamp(380px, var(--side-building-custom, 460px), min(780px, 92vw)); }
+@media (max-width: 1180px) {
+  .side-building { --side-w: 410px; }
+  .side-building.wide { --side-w: clamp(480px, 52vw, 620px); }
+}
 @media (max-width: 1100px) { .side-left { --side-w: 248px; } .side-right:not(.side-building) { --side-w: 296px; } }
-.side > * { min-width: calc(var(--side-w) - 32px); }    /* the text keeps its width while the panel opens or closes */
-.side-building > * { min-width: calc(var(--side-w) - 28px); }
+.side > *:not(.side-resizer) { min-width: calc(var(--side-w) - 32px); }    /* the text keeps its width while the panel opens or closes */
+.side-building > *:not(.side-resizer) { min-width: calc(var(--side-w) - 32px); }
+.side-resizer { position: absolute; left: 0; top: 0; bottom: 0; width: 8px; min-width: 0; max-width: 8px; flex-shrink: 0; cursor: ew-resize; z-index: 9; touch-action: none; }
+.side[hidden] .side-resizer { display: none; pointer-events: none; }
+.side-resizer::after { content: ''; position: absolute; left: 1px; top: 50%; transform: translateY(-50%); width: 2px; height: 34px; border-radius: 2px;
+  background: color-mix(in srgb, var(--muted) 40%, transparent); opacity: 0; transition: opacity .15s ease, background-color .15s ease; }
+.side-resizer:hover::after, .side-building.is-resizing .side-resizer::after { opacity: 1; background: var(--accent); }
 .building-side-head { display: flex; align-items: center; justify-content: space-between; gap: 8px;
   padding-bottom: 8px; border-bottom: 1px solid var(--line); flex-shrink: 0; }
 .building-side-title { font-family: var(--font-serif); font-size: var(--fs-m); font-weight: 600; color: var(--text); letter-spacing: .02em; }
+.building-side-actions { display: inline-flex; align-items: center; gap: 4px; }
+.building-expand { width: auto; padding: 2px 9px; font-size: var(--fs-xs); font-weight: 500; color: var(--ink-soft);
+  border: 1px solid var(--line); border-radius: var(--r-pill); }
+.building-expand[aria-pressed="true"] { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+  background: color-mix(in srgb, var(--accent) 8%, transparent); }
 .side-building-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; padding-right: 2px; }
 
 /* the projects */

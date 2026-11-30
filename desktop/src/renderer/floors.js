@@ -332,13 +332,41 @@
     return pic;
   }
 
+  const ROLE_ICON_GRIDS = {
+    designer: [['..CCCC..', '.CCYYCC.', 'CCWWWWCC', 'CCWWWWCC', '.CCKCKC.', '..CCCC..'], { C: '#c86454', Y: '#f2c14e', W: '#fdfcfa', K: '#4f9a62' }],
+    dev: [['KKKKKKKK', 'KggggggK', 'KgWWWWgK', 'KgWggWgK', 'KggggggK', 'KKKKKKKK'], { K: '#3a3631', g: '#4f9a62', W: '#8ff5cf' }],
+    tester: [['.GGGGGG.', 'GGGGGGGG', 'GGGGWGgG', 'GGGWGGgG', '.GWGGGG.', '..GGGG..'], { G: '#4f9a62', g: '#3a7a4a', W: '#fdfcfa' }],
+    security: [['.YYYYYY.', 'YYYYYYYY', 'YYGGGGYY', 'YYGGGGYY', '.YYYYYY.', '..YYYY..'], { Y: '#e0b44c', G: '#4f9a62' }],
+    writer: [['.WWWWWW.', 'WKKKKKKW', 'WWWWWWWC', 'WKKKKKWC', 'WWWWWWWC', '.WWWWWW.'], { W: '#f4efe6', K: '#6b645b', C: '#c86454' }],
+    surveyor: [['..LLLL..', '.LWWWWL.', 'LWWWWWWL', '.LWWWWL.', '..LLLLK.', '......KK'], { L: '#3f7fd0', W: '#e8f3ff', K: '#4a453f' }],
+    ops: [['.KKKKKK.', 'KGGGGGGK', 'KggggggK', 'KYYYYYYK', 'KGGGGGGK', '.KKKKKK.'], { K: '#4a453f', G: '#4f9a62', g: '#8ff5cf', Y: '#f2c14e' }],
+    planner: [['LLLLLLLL', 'LWWWWWWL', 'LWLWWLWL', 'LWWWWWWL', 'LLLLLLLL', '........'], { L: '#3f7fd0', W: '#fdfcfa' }],
+    researcher: [['..KKKK..', '...KK...', '..GGGG..', '.GggggG.', 'GGGGGGGG', '.GGGGGG.'], { K: '#6b645b', G: '#3f8a77', g: '#8ff5cf' }],
+  };
+
+  function roleMiniSvg(kind) {
+    const entry = ROLE_ICON_GRIDS[kind] || ROLE_ICON_GRIDS.dev;
+    const [rows, palette] = entry;
+    const paths = {};
+    rows.forEach((row, y) => [...row].forEach((c, x) => {
+      if (palette[c]) (paths[c] = paths[c] || []).push('M' + x + ' ' + y + 'h1v1h-1z');
+    }));
+    const pic = document.createElementNS(SVG_NS, 'svg');
+    pic.setAttribute('viewBox', '0 0 8 6');
+    pic.setAttribute('class', 'fl-role-ico');
+    pic.setAttribute('shape-rendering', 'crispEdges');
+    pic.setAttribute('aria-hidden', 'true');
+    pic.innerHTML = Object.entries(paths).map(([c, d]) => '<path fill="' + palette[c] + '" d="' + d.join('') + '"/>').join('');
+    return pic;
+  }
+
   function roleVerb(template, job, working, need) {
     if (need) return '等你确认';
-    if (template === 'survey') return /点|查|复/.test(job) ? '核对出处' : '查方案';
+    if (template === 'survey') return /点|查|复|核/.test(job) ? '核对出处' : '查方案';
     if (template === 'research') {
       // job may come as "实验执行 实验" (seat title and job together)
       if (/(?:^|\s)实验$|实验执行/.test(job)) return working ? '跑实验' : '看实验';
-      if (/点|查/.test(job)) return '点评方案';
+      if (/点|查|评/.test(job)) return '点评方案';
       return /算法/.test(job) ? '写算法' : '定路线';
     }
     if (template === 'writing') return /点|查|审/.test(job) ? '核对引用' : '写正文';
@@ -351,18 +379,26 @@
     return /检|查/.test(job) ? '查代码' : '敲代码';
   }
 
-  function seatRoleTitle(template, job, matchedRoles) {
-    if (template === 'survey') return /点|查|复/.test(job) ? '独立核查' : '调研分析';
-    if (template === 'research') {
-      if (job === '实验') return '实验执行';
-      if (/点|查/.test(job)) return '独立点评';
-      return /算法/.test(job) ? '算法设计' : '实验规划';
+  function seatRoleTitle(template, job, matchedRoles, usedTitles = new Set()) {
+    const pick = (candidates) => candidates.find(t => t && !usedTitles.has(t)) || candidates[0];
+    if (template === 'survey') {
+      return /点|查|复|核/.test(job) ? pick(['独立核查', '资料比对', '调研分析']) : pick(['调研分析', '独立核查', '资料比对']);
     }
-    if (template === 'writing') return /点|查|审/.test(job) ? '审校编辑' : '主笔作者';
-    if (template === 'ops') return /复|查/.test(job) ? '异常复核' : '值班巡检';
-    if (/规划/.test(job)) return matchedRoles.find(r => r.steps?.includes('plan'))?.name || '架构规划';
-    if (/检|查|点评/.test(job)) return matchedRoles.find(r => r.steps?.includes('review') || r.steps?.includes('check'))?.name || '测试验收';
-    return matchedRoles.find(r => r.steps?.includes('write'))?.name || '开发工程师';
+    if (template === 'research') {
+      if (job === '实验') return pick(['实验执行', '实验规划', '独立点评']);
+      if (/点|查|评/.test(job)) return pick(['独立点评', '实验规划', '实验执行']);
+      if (/算法/.test(job)) return pick(['算法设计', '实验规划', '独立点评']);
+      return pick(['实验规划', '独立点评', '实验执行']);
+    }
+    if (template === 'writing') {
+      return /点|查|审/.test(job) ? pick(['审校编辑', '结构大纲', '主笔作者']) : pick(['主笔作者', '审校编辑', '结构大纲']);
+    }
+    if (template === 'ops') {
+      return /复|查/.test(job) ? pick(['异常复核', '基线维护', '值班巡检']) : pick(['值班巡检', '异常复核', '基线维护']);
+    }
+    if (/规划/.test(job)) return pick([matchedRoles.find(r => r.steps?.includes('plan'))?.name, '架构规划', '全栈开发']);
+    if (/检|查|点评/.test(job)) return pick([matchedRoles.find(r => r.steps?.includes('review') || r.steps?.includes('check'))?.name, '测试验收', '安全审计']);
+    return pick([matchedRoles.find(r => r.steps?.includes('write'))?.name, '全栈开发', '测试验收', '架构规划']);
   }
 
   function altProvider(base, defaultAi) {
@@ -401,21 +437,23 @@
       ops: ['装巡检机柜', '待建值班与监控工位'],
       research: ['搭实验架台', '待建实验与复核工位'],
     };
+    const fallbackProvider = f.gate?.provider || (data.defaultAi && (data.defaultAi[f.template] || data.defaultAi.default)) || 'claude';
     if (f.state === 'shell') {
       const prep = shellJobs[f.template] || ['施工待建', '脚手架搭好了'];
+      const ai = AI_NAMES[fallbackProvider] || fallbackProvider;
       return [{
         kind: 'worker',
-        key: f.id + ':worker',
-        name: '建筑工',
+        provider: fallbackProvider,
+        key: f.id + ':worker:' + fallbackProvider,
+        name: ai,
         job: prep[0],
         working: true,
         cap: '施工待建',
-        sub: prep[0],
-        tip: (f.goal ? '毛坯待建：' + f.goal : prep[1]) + '（点此切换这一层，开工后自动建成正式办公室）',
+        sub: ai + ' · ' + prep[0],
+        tip: ai + ' · ' + (f.goal ? '毛坯待建：' + f.goal : prep[1]) + '（点此切换这一层，开工后自动建成正式办公室）',
       }];
     }
     const matchedRoles = rolesForFloor(f, data.customRoles);
-    const fallbackProvider = f.gate?.provider || (data.defaultAi && (data.defaultAi[f.template] || data.defaultAi.default)) || 'claude';
     const criticProvider = altProvider(fallbackProvider, data.defaultAi);
     // The research floor has four seats: astra plans, Claude decides the algorithm, the runner does, another AI reviews (2026-11-29).
     const seats = f.template === 'research' ? 4 : 3;
@@ -438,12 +476,13 @@
       }
     }
     candidates.sort((a, b) => b.score - a.score);
-    const chosen = [], seenNames = new Set();
+    const chosen = [], seenNames = new Set(), usedTitles = new Set();
     for (const c of candidates) {
-      const roleTitle = seatRoleTitle(f.template, c.job, matchedRoles);
+      const roleTitle = seatRoleTitle(f.template, c.job, matchedRoles, usedTitles);
       const sig = c.provider + ':' + roleTitle;
       if (seenNames.has(sig)) continue;
       seenNames.add(sig);
+      usedTitles.add(roleTitle);
       const ai = AI_NAMES[c.provider] || c.provider;
       const roleKind = inferRoleKind(roleTitle, f.template, c.job);
       const verb = roleVerb(f.template, roleTitle + ' ' + c.job, c.working, c.alert);
@@ -474,6 +513,7 @@
       const provider = fixed?.provider || fallbackProvider;
       const ai = AI_NAMES[provider] || provider;
       const verb = roleVerb(f.template, r.name, floorWorking, floorAlert);
+      usedTitles.add(r.name);
       chosen.push({
         kind: 'role',
         roleId: r.id,
@@ -740,15 +780,17 @@
           if (a.provider) btn.style.setProperty('--bird', AI_COLOURS[a.provider] || 'var(--muted)');
           const bird = el('span', 'bird' + (a.working ? ' active' : ''));
           const sprite = a.kind === 'worker'
-            ? window.Mascots?.worker?.()
+            ? window.Mascots?.worker?.(a.provider)
             : (a.roleKind && window.Mascots?.role
-              ? window.Mascots.role(a.roleKind, a.working)
+              ? window.Mascots.role(a.roleKind, a.working, a.provider)
               : window.Mascots?.picture?.(a.provider, a.working ? 'side' : 'front'));
           if (sprite) bird.append(sprite);
-          if (a.provider && a.kind !== 'worker') bird.append(el('span', 'fl-win-ai-dot'));
+          if (a.alert) bird.append(el('span', 'fl-win-alert', '!'));
           btn.append(bird);
-          if (a.alert) btn.append(el('span', 'fl-win-alert', '!'));
-          btn.append(el('span', 'fl-win-cap', a.cap));
+          const cap = el('span', 'fl-win-cap');
+          if (a.kind !== 'worker' && a.roleKind) cap.append(roleMiniSvg(a.roleKind));
+          cap.append(el('span', 'fl-win-cap-txt', a.cap));
+          btn.append(cap);
           if (a.sub) btn.append(el('span', 'fl-win-sub', a.sub));
           btn.addEventListener('click', e => {
             e.stopPropagation();

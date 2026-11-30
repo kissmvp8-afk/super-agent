@@ -451,180 +451,135 @@
     }
     return svg;
   }
-  // Construction worker for shell (unbuilt) floors: safety helmet, vest, overalls, hammering / checking blueprint.
-  const builderArt = figureOf(({ eyes = 'open', arm = 'up', prop = 'hammer', dy = 0 }) => {
-    const hat = ['....YYYYYY....', '...YYwYYYYY...', '..YYYYYYYYYY..'];
-    const face = ['....FFFFFF....', '....FFFFFF....', '....FFFFFF....'];
-    const eyePts = eyes === 'shut' ? [[11, 5, ['KK']], [14, 5, ['KK']]] : [[11, 5, ['E']], [14, 5, ['E']]];
-    const torso = ['...VVNNNNVV...', '..VVVNNNNVVV..', '..VVVNNNNVVV..', '...NNNNNNNN...'];
-    const legs = ['...NNN..NNN...', '...NNN..NNN...', '..KKKK..KKKK..'];
-    const tool = prop === 'plan'
-      ? [[16, 8, ['WWWW', 'WLLW', 'WWWW']], [14, 9, ['VV']]]
-      : arm === 'down'
-        ? [[15, 9, ['VV']], [17, 10, ['kkk']], [18, 8, ['R']], [18, 9, ['R']], [18, 10, ['R']], [19, 11, ['Y.Y']]]
-        : [[15, 7, ['VV']], [16, 4, ['kkk']], [17, 5, ['R']], [17, 6, ['R']], [17, 7, ['R']]];
-    return shift([
-      [6, 1, hat], [6, 4, face], ...eyePts.map(([ex, ey, r]) => [ex - 1, ey, r]),
-      [6, 7, torso], [6, 11, legs], ...tool,
-    ], 0, dy + 3);
-  });
-  const builderFig = {
-    idle: builderArt({ arm: 'up', prop: 'hammer' }),
-    frames: {
-      hammerA: builderArt({ arm: 'up', prop: 'hammer' }),
-      hammerB: builderArt({ arm: 'down', prop: 'hammer', dy: 1 }),
-      check: builderArt({ prop: 'plan' }),
-      blink: builderArt({ eyes: 'shut', prop: 'plan' }),
-    },
-    timeline: [
-      ...repeat([['hammerA', 300], ['hammerB', 300]], 10),
-      ['check', 1800], ['blink', 200], ['check', 1000],
-      ...repeat([['hammerA', 300], ['hammerB', 300]], 5),
-    ],
-  };
-  function worker() {
+  // Construction worker on shell (unbuilt) floors: uses the assigned AI's own pixel figure wearing a yellow safety hat + hammer.
+  const hardHat = (x, y, wide = true) => wide
+    ? [[x + 1, y, ['YYYYY']], [x, y + 1, ['YYYYwYY']], [x, y + 2, ['YYYYYYYYY']]]
+    : [[x + 1, y, ['YYYY']], [x, y + 1, ['YYwYY']], [x, y + 2, ['YYYYYY']]];
+  const hammer = (x, y, down = false) => down
+    ? [[x, y + 2, ['kkk']], [x + 1, y, ['R']], [x + 1, y + 1, ['R']], [x + 2, y + 3, ['Y.Y']]]
+    : [[x - 1, y, ['kkk']], [x, y + 1, ['R']], [x, y + 2, ['R']], [x, y + 3, ['R']]];
+  const blueprint = (x, y) => [[x, y, ['WWWW', 'WLLW', 'WWWW']]];
+
+  function workerSpec(id) {
+    if (id === 'codex') {
+      return {
+        idle: robot({ face: 'prompt', dy: 2, arms: 'down', extra: [...hardHat(7, 1), ...hammer(19, 7, false)] }),
+        frames: {
+          hammerA: robot({ face: 'prompt', dy: 2, arms: 'typeB', extra: [...hardHat(7, 1), ...hammer(19, 6, false)] }),
+          hammerB: robot({ face: 'promptOff', dy: 2, legs: 'b', arms: 'typeA', extra: [...hardHat(7, 1), ...hammer(19, 9, true)] }),
+          check: robot({ face: 'open', dy: 2, arms: 'down', extra: [...hardHat(7, 1), ...blueprint(18, 8)] }),
+          blink: robot({ face: 'blink', dy: 2, arms: 'down', extra: [...hardHat(7, 1), ...blueprint(18, 8)] }),
+        },
+      };
+    }
+    if (id === 'antigravity') {
+      const twinExtra = (down, plan) => [
+        ...hardHat(3, 6, false), ...hardHat(13, 6, false),
+        ...(plan ? blueprint(19, 9) : hammer(20, down ? 9 : 6, down)),
+      ];
+      return {
+        idle: twins(A(3, 9, { armR: 'mid' }), Bt(13, 9, { armL: 'mid' }), twinExtra(false, false)),
+        frames: {
+          hammerA: twins(A(3, 9, { armL: 'up' }), Bt(13, 9, { armR: 'up' }), twinExtra(false, false)),
+          hammerB: twins(A(3, 9, { eyes: 'happy', armR: 'up' }), Bt(13, 9, { eyes: 'happy', armL: 'up' }), twinExtra(true, false)),
+          check: twins(A(3, 9, { armL: 'mid' }), Bt(13, 9, { armR: 'mid' }), twinExtra(false, true)),
+          blink: twins(A(3, 9, { eyes: 'shut' }), Bt(13, 9, { eyes: 'shut' }), twinExtra(false, true)),
+        },
+      };
+    }
+    if (id === 'deepseek') {
+      return {
+        idle: whale({ dy: 1, extra: [...hardHat(9, 4), ...hammer(19, 7, false)] }),
+        frames: {
+          hammerA: whale({ dy: 1, fin: 'up', extra: [...hardHat(9, 4), ...hammer(19, 6, false)] }),
+          hammerB: whale({ dy: 2, fin: 'down', eye: 'happy', extra: [...hardHat(9, 5), ...hammer(19, 9, true)] }),
+          check: whale({ dy: 1, fin: 'mid', extra: [...hardHat(9, 4), ...blueprint(19, 9)] }),
+          blink: whale({ dy: 1, eye: 'shut', extra: [...hardHat(9, 4), ...blueprint(19, 9)] }),
+        },
+      };
+    }
+    if (id === 'kimi') {
+      return {
+        idle: moonKid({ dy: 1, arms: 'down', extra: [...hardHat(6, 1), ...hammer(18, 7, false)] }),
+        frames: {
+          hammerA: moonKid({ dy: 1, arms: 'read', extra: [...hardHat(6, 1), ...hammer(18, 6, false)] }),
+          hammerB: moonKid({ dy: 2, arms: 'down', eyes: 'happy', extra: [...hardHat(6, 2), ...hammer(18, 9, true)] }),
+          check: moonKid({ dy: 1, arms: 'read', glow: true, extra: [...hardHat(6, 1), ...blueprint(17, 9)] }),
+          blink: moonKid({ dy: 1, eyes: 'shut', extra: [...hardHat(6, 1), ...blueprint(17, 9)] }),
+        },
+      };
+    }
+    if (id === 'grok') {
+      return {
+        idle: owl({ wings: 'down', extra: [...hardHat(6, 1), ...hammer(18, 7, false)] }),
+        frames: {
+          hammerA: owl({ wings: 'up', extra: [...hardHat(6, 1), ...hammer(18, 6, false)] }),
+          hammerB: owl({ wings: 'flap', dy: 1, extra: [...hardHat(6, 2), ...hammer(18, 9, true)] }),
+          check: owl({ eyes: 'big', extra: [...hardHat(6, 1), ...blueprint(17, 9)] }),
+          blink: owl({ eyes: 'shut', extra: [...hardHat(6, 1), ...blueprint(17, 9)] }),
+        },
+      };
+    }
+    if (id === 'glm') {
+      return {
+        idle: panda({ dy: 1, arms: 'down', extra: [...hardHat(7, 0), ...hammer(18, 7, false)] }),
+        frames: {
+          hammerA: panda({ dy: 1, arms: 'write', extra: [...hardHat(7, 0), ...hammer(18, 6, false)] }),
+          hammerB: panda({ dy: 2, arms: 'down', eyes: 'happy', extra: [...hardHat(7, 1), ...hammer(18, 9, true)] }),
+          check: panda({ dy: 1, arms: 'write', extra: [...hardHat(7, 0), ...blueprint(18, 9)] }),
+          blink: panda({ dy: 1, eyes: 'shut', extra: [...hardHat(7, 0), ...blueprint(18, 9)] }),
+        },
+      };
+    }
+    // claude (default)
+    return {
+      idle: critter({ extra: [...hardHat(5, 3), ...hammer(17, 7, false)] }),
+      frames: {
+        hammerA: critter({ extra: [...hardHat(5, 3), ...hammer(17, 6, false), ...armUp] }),
+        hammerB: critter({ legs: 'b', eyes: 'happy', extra: [...hardHat(5, 3), ...hammer(17, 9, true), ...px([15, 9], [16, 10])] }),
+        check: critter({ eyes: 'up', extra: [...hardHat(5, 3), ...blueprint(16, 9)] }),
+        blink: critter({ eyes: 'shut', extra: [...hardHat(5, 3), ...blueprint(16, 9)] }),
+      },
+    };
+  }
+  const builderTimeline = [
+    ...repeat([['hammerA', 300], ['hammerB', 300]], 10),
+    ['check', 1800], ['blink', 200], ['check', 1000],
+    ...repeat([['hammerA', 300], ['hammerB', 300]], 5),
+  ];
+
+  function worker(provider = 'claude') {
+    const id = FIGURES[provider] ? provider : 'claude';
+    const fig = workerSpec(id);
     const pic = document.createElementNS(SVG, 'svg');
     pic.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
-    pic.setAttribute('class', 'bird-pic mascot pixel mascot-worker');
+    pic.setAttribute('class', 'bird-pic mascot pixel mascot-worker mascot-' + id);
     pic.setAttribute('shape-rendering', 'crispEdges');
     pic.setAttribute('aria-hidden', 'true');
-    const keys = Object.keys(builderFig.frames);
-    pic.innerHTML = '<g class="idle">' + builderFig.idle + '</g><g class="frames">'
-      + keys.map(k => '<g class="frame" data-frame="' + k + '" opacity="0">' + builderFig.frames[k] + '</g>').join('') + '</g>';
+    const keys = Object.keys(fig.frames);
+    pic.innerHTML = '<g class="idle">' + fig.idle + '</g><g class="frames">'
+      + keys.map(k => '<g class="frame" data-frame="' + k + '" opacity="0">' + fig.frames[k] + '</g>').join('') + '</g>';
     const groups = [...pic.querySelectorAll('.frame')];
     if (calm()) {
-      groups.find(g => g.dataset.frame === builderFig.timeline[0][0]).setAttribute('opacity', '1');
+      groups.find(g => g.dataset.frame === builderTimeline[0][0]).setAttribute('opacity', '1');
     } else {
       const now = Date.now() % LOOP;
       for (const g of groups) {
-        const animation = g.animate(keyframesFor(builderFig.timeline, g.dataset.frame), { duration: LOOP, iterations: Infinity, easing: 'linear' });
+        const animation = g.animate(keyframesFor(builderTimeline, g.dataset.frame), { duration: LOOP, iterations: Infinity, easing: 'linear' });
         animation.currentTime = now;
       }
     }
     return pic;
   }
 
-  // Scenario role pixel sprites for building windows across build, survey, writing, ops, and research.
-  const ROLE_SPECS = {
-    designer: {
-      hat: ['..CCCCCC..', '.CCCCCCCC.'],
-      glasses: null,
-      torso: ['..CCWWWWCC..', '..CCWWWWCC..', '..CCWWWWCC..', '...CCCCCC...'],
-      legs: '...MMM..MMM...',
-      propA: [[17, 6, ['KKK', 'KYK', 'KCK', 'KTK']], [15, 9, ['FF', 'C.']]],
-      propB: [[17, 6, ['KKK', 'KYK', 'KCK', 'KTK']], [16, 8, ['FF', '.C']]],
-    },
-    dev: {
-      hat: ['..YMMMMY..', '.YKKKKKKY.', '.MKKKKKKM.'],
-      glasses: null,
-      torso: ['..TTTTTTTT..', '.TTTTTTTTTT.', '.TTTTgTTTTT.', '...NNNNNN...'],
-      legs: '...NNN..NNN...',
-      propA: [[16, 7, ['KKKKK', 'KgWKK', 'KWWgK', 'KKKKK']], [15, 11, ['FF']]],
-      propB: [[16, 7, ['KKKKK', 'KWWgK', 'KgWWK', 'KKKKK']], [16, 11, ['FF']]],
-    },
-    tester: {
-      hat: ['...GGGGGG...', '..GGGGGGgG..'],
-      glasses: null,
-      torso: ['..TTwwwwTT..', '.TTTwwwwTTT.', '.TTTGGGGTTT.', '...NNNNNN...'],
-      legs: '...KKK..KKK...',
-      propA: [[17, 7, ['WWWW', 'WgGW', 'WGGW', 'WWWW']], [15, 9, ['FF', 'G.']]],
-      propB: [[17, 7, ['WWWW', 'WGGW', 'WgGW', 'WWWW']], [16, 8, ['FF', 'g.']]],
-    },
-    security: {
-      hat: ['...MMMMMM...', '..MMYYYYMM..'],
-      glasses: [[10, 8, ['YYYYYY']]],
-      torso: ['..MMMMMMMM..', '.MMMYMMYMMM.', '.MMMMYYMMMM.', '...KKKKKK...'],
-      legs: '...KKK..KKK...',
-      propA: [[17, 7, ['YYYY', 'YGGY', 'YGGY', '.YY.']], [15, 9, ['FF']]],
-      propB: [[17, 7, ['YYYY', 'YgGY', 'YGgY', '.YY.']], [15, 8, ['FF']]],
-    },
-    writer: {
-      hat: ['...RRRRRR...', '..RRRRRRRR..'],
-      glasses: [[10, 8, ['KK.KK']]],
-      torso: ['..VVVVVVVV..', '.VVVwwwwVVV.', '.VVVVVVVVVV.', '...KKKKKK...'],
-      legs: '...MMM..MMM...',
-      propA: [[16, 8, ['WWWWWW', 'WKKWKW', 'WWWWWW']], [15, 9, ['FFC']]],
-      propB: [[16, 8, ['WWWWWW', 'WKWKKW', 'WWWWWW']], [16, 8, ['FFC']]],
-    },
-    surveyor: {
-      hat: ['...MMMMMM...', '..MMMMMMMM..'],
-      glasses: null,
-      torso: ['..VVVVVVVV..', '.VTVVVVVVVV.', '.VVTTVVVVVV.', '...NNNNNN...'],
-      legs: '...KKK..KKK...',
-      propA: [[16, 7, ['.kLL.', 'kLgLk', '.kLL.', 'k....']], [18, 10, ['WWW', 'WYW']]],
-      propB: [[16, 6, ['.kLL.', 'kLgLk', '.kLL.', 'k....']], [18, 10, ['WWW', 'WYW']]],
-    },
-    ops: {
-      hat: ['...NNNNNN...', '..NNgNNNNN..'],
-      glasses: null,
-      torso: ['..MMMMMMMM..', '.MMYMMMMYMM.', '.MMMYMMYMMM.', '...NNNNNN...'],
-      legs: '...NNN..NNN...',
-      propA: [[17, 6, ['KKKK', 'KgKK', 'KYKK', 'KKKK']], [15, 9, ['FF', 'k.']]],
-      propB: [[17, 6, ['KKKK', 'KGGK', 'KgKK', 'KKKK']], [16, 8, ['FF', 'k.']]],
-    },
-    planner: {
-      hat: ['...KKKKKK...', '..KKKKKKKK..'],
-      glasses: null,
-      torso: ['..PPPPPPPP..', '.PPPwwwwPPP.', '.PPPPPPPPPP.', '...MMMMMM...'],
-      legs: '...MMM..MMM...',
-      propA: [[16, 8, ['NNNN', 'NLWN', 'NNNN']], [15, 10, ['FF']]],
-      propB: [[16, 7, ['NNNN', 'NWLN', 'NNNN']], [15, 9, ['FF']]],
-    },
-    researcher: {
-      hat: ['...KKKKKK...', '..KKKKKKKK..'],
-      glasses: [[10, 8, ['LL.LL']]],
-      torso: ['..wwwwwwww..', '.wwwgwwgwww.', '.wwwwwwwwww.', '...MMMMMM...'],
-      legs: '...MMM..MMM...',
-      propA: [[17, 7, ['.kk.', '.gg.', 'gggg', 'gggg']], [15, 9, ['FF']]],
-      propB: [[17, 7, ['.kk.', '.Gg.', 'gGgg', 'gggg']], [15, 8, ['FF']]],
-    },
-  };
-  const roleTimeline = [
-    ...repeat([['workA', 350], ['workB', 350]], 11),
-    ['look', 1800], ['blink', 200], ['look', 1100],
-    ...repeat([['workA', 300], ['workB', 300]], 2),
-  ];
-  function roleFrame(spec, { eyes = 'open', step = 'A', dy = 0 } = {}) {
-    const face = ['....FFFFFF....', '....FFFFFF....', '....FFFFFF....'];
-    const eyePts = spec.glasses
-      ? (eyes === 'shut' ? [[10, 8, ['KKKKKK']]] : spec.glasses)
-      : (eyes === 'shut' ? [[10, 8, ['KK']], [13, 8, ['KK']]] : [[10, 8, ['E']], [13, 8, ['E']]]);
-    const prop = (step === 'B' ? spec.propB : spec.propA).map(([x, y, rows]) => [x, y + dy, rows]);
-    return draw([
-      [7, 4 + dy, spec.hat],
-      [6, 6 + dy, face],
-      ...eyePts.map(([ex, ey, rows]) => [ex, ey + dy, rows]),
-      [6, 10 + dy, spec.torso],
-      [6, 14 + dy, [spec.legs, spec.legs, '..KKK..KKK..']],
-      ...prop,
-    ]);
-  }
-  function role(kind = 'dev', working = true) {
-    const spec = ROLE_SPECS[kind] || ROLE_SPECS.dev;
-    const pic = document.createElementNS(SVG, 'svg');
-    pic.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
-    pic.setAttribute('class', 'bird-pic mascot pixel mascot-role mascot-role-' + (ROLE_SPECS[kind] ? kind : 'dev'));
-    pic.setAttribute('shape-rendering', 'crispEdges');
-    pic.setAttribute('aria-hidden', 'true');
-    const frames = {
-      workA: roleFrame(spec, { step: 'A' }),
-      workB: roleFrame(spec, { step: 'B', dy: 1 }),
-      look: roleFrame(spec, { step: 'A' }),
-      blink: roleFrame(spec, { eyes: 'shut', step: 'A' }),
-    };
-    const keys = Object.keys(frames);
-    pic.innerHTML = '<g class="idle">' + frames.look + '</g><g class="frames">'
-      + keys.map(k => '<g class="frame" data-frame="' + k + '" opacity="0">' + frames[k] + '</g>').join('') + '</g>';
-    const groups = [...pic.querySelectorAll('.frame')];
-    if (calm() || !working) {
-      groups.find(g => g.dataset.frame === 'look').setAttribute('opacity', '1');
-    } else {
-      const now = Date.now() % LOOP;
-      for (const g of groups) {
-        const animation = g.animate(keyframesFor(roleTimeline, g.dataset.frame), { duration: LOOP, iterations: Infinity, easing: 'linear' });
-        animation.currentTime = now;
-      }
-    }
+  // Scenario role pixel sprite: preserves our established AI mascot figures (claude/codex/antigravity/deepseek/kimi/grok/glm)
+  // while tagging the sprite with its functional role class for multi-scenario floors.
+  const ROLE_KINDS = new Set(['designer', 'dev', 'tester', 'security', 'writer', 'surveyor', 'ops', 'planner', 'researcher']);
+  function role(kind = 'dev', working = true, provider = 'claude') {
+    const id = FIGURES[provider] ? provider : 'claude';
+    const roleKind = ROLE_KINDS.has(kind) ? kind : 'dev';
+    const pic = picture(id, working ? 'side' : 'front') || picture('claude', 'front');
+    pic.setAttribute('class', 'bird-pic mascot pixel mascot-' + id + ' mascot-role mascot-role-' + roleKind);
     return pic;
   }
 
