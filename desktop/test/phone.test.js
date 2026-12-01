@@ -907,3 +907,32 @@ test('one QR code, every address: the computer lists its addresses, and a paired
     assert.equal((await t.call('POST', '/api/state', { token: moved.json.token, body: {} })).status, 401, '断开 forgets every address');
   } finally { await t.cleanup(); }
 });
+
+test('the Android app\'s notifications: it turns them on, then fetches what was told since, without paths', async () => {
+  const t = await setup();
+  const folder = '/Users/someone/secret/记账';
+  Object.assign(t.actions, { listProjects: async () => [{ folder, name: '记账', current: true, items: t.actions.requests }] });
+  try {
+    const token = await t.pair();
+    const api = (name, body) => t.call('POST', '/api/' + name, { token, body });
+    assert.equal((await api('inbox', { after: 0 })).status, 403, 'not turned on yet');
+    assert.equal((await api('inbox-on', { on: 'yes' })).status, 400);
+    assert.deepEqual((await api('inbox-on', { on: true })).json, { on: true, seq: 0 });
+    await t.link.checkNow();   // learns what already waits
+    assert.deepEqual((await api('inbox', { after: 0 })).json, { seq: 0, messages: [] });
+    t.actions.requests.push({ id: 'r2', text: '做一个番茄钟', outline: { versions: 1, approved: true }, work: { done: 2, total: 3, finished: false },
+      attention: { accepting: 1, failed: 0 } });
+    await t.link.checkNow();
+    const got = (await api('inbox', { after: 0 })).json;
+    assert.equal(got.seq, 1);
+    assert.equal(got.messages[0].title, '做好了，等你验收');
+    assert.equal(got.messages[0].url, '/#open=' + projectId(folder) + ':r2');
+    assert.ok(!JSON.stringify(got).includes('/Users/'));
+    assert.deepEqual((await api('inbox', { after: 1 })).json.messages, []);
+    // kept across a restart
+    const again = new PhoneLink({ dataDir: t.dir, actions: t.actions, interfaces: LAN });
+    assert.equal(again.inbox.at(-1).seq, 1);
+    assert.deepEqual((await api('inbox-on', { on: false })).json, { on: false, seq: 1 });
+    assert.equal((await api('inbox', { after: 0 })).status, 403);
+  } finally { await t.cleanup(); }
+});

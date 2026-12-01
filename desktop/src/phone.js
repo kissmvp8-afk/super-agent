@@ -45,6 +45,7 @@ const MAX_TEXT = 4000;
 const MAX_SEEN = 3000;
 const MAX_ALT = 4;            // a phone's tokens for this computer's other addresses (each address keeps its own in the browser)
 const HANDOFF_SECONDS = 120;
+const INBOX = 30;             // what was told lately, for the Android app to fetch (it cannot receive Web Push)
 const PUSH_DELAY = 4000;   // a change is looked at for notifications this long after it settles
 const HANDS_OFF = Object.freeze(['watch', 'easy', 'full']);   // 我盯着 / 省心托管 / 全交给 AI (settings.js)
 const SECURITY_HEADERS = Object.freeze({
@@ -462,15 +463,18 @@ class PhoneLink {
     this.seen = kept.seen;
     this.alerted = kept.alerted;
     this.legacyAlerts = kept.legacyAlerts === true;
+    // the Android app cannot receive Web Push: it asks every so often what was told since (inbox), and shows it itself
+    this.inbox = kept.inbox;
   }
 
   _loadState() {
     try {
       const v = JSON.parse(fs.readFileSync(this.stateFile, 'utf8'));
       const seen = v && v.seen && typeof v.seen === 'object' ? v.seen : {};
-      return { seen, legacyAlerts: Array.isArray(v.alerted) && v.alertVersion !== 2, alerted: Array.isArray(v.alerted) ? new Set(v.alerted.filter(k => typeof k === 'string')) : null };
+      const inbox = Array.isArray(v.inbox) ? v.inbox.filter(m => m && Number.isSafeInteger(m.seq) && typeof m.title === 'string').slice(-INBOX) : [];
+      return { seen, inbox, legacyAlerts: Array.isArray(v.alerted) && v.alertVersion !== 2, alerted: Array.isArray(v.alerted) ? new Set(v.alerted.filter(k => typeof k === 'string')) : null };
     } catch {
-      return { seen: {}, alerted: null };
+      return { seen: {}, alerted: null, inbox: [] };
     }
   }
 
@@ -479,7 +483,7 @@ class PhoneLink {
     if (ids.length > MAX_SEEN) for (const id of ids.slice(0, ids.length - MAX_SEEN)) delete this.seen[id];
     try {
       fs.mkdirSync(this.dataDir, { recursive: true });
-      writeStateJson(this.stateFile, { seen: this.seen, alertVersion: this.legacyAlerts ? 1 : 2, alerted: this.alerted ? [...this.alerted] : null });
+      writeStateJson(this.stateFile, { seen: this.seen, alertVersion: this.legacyAlerts ? 1 : 2, alerted: this.alerted ? [...this.alerted] : null, inbox: this.inbox });
     } catch { /* only the order and the notifications suffer */ }
   }
 
@@ -623,7 +627,7 @@ class PhoneLink {
   // notifications on. Runs whether or not the phone's page is open, while the phone link is on.
 
   _checkSoon() {
-    if (!this.server || this.pushTimer || !this.phones.some(p => p.push)) return;
+    if (!this.server || this.pushTimer || !this.phones.some(p => p.push || p.inbox)) return;
     this.pushTimer = setTimeout(() => {
       this.pushTimer = null;
       this.checkNow().catch(() => {});
@@ -671,6 +675,11 @@ class PhoneLink {
   async _tell(message) {
     let changed = false;
     const results = [];
+    if (this.phones.some(p => p.inbox)) {
+      const seq = (this.inbox.at(-1)?.seq || 0) + 1;
+      this.inbox = [...this.inbox, { seq, at: this.now(), title: String(message.title), body: String(message.body || ''), url: String(message.url || '/'), tag: String(message.tag || '') }].slice(-INBOX);
+      this._saveState();
+    }
     for (const phone of this.phones.filter(p => p.push)) {
       const result = await this._push().notify(phone.push, message);
       if (result === 'gone') { delete phone.push; changed = true; }
@@ -860,6 +869,20 @@ class PhoneLink {
           ideas: a.ideaCount?.() ?? 0,...(a.machineViews?{machines:a.machineViews()}:{}),
           allowStart: this.allowStart, handsOff: HANDS_OFF.includes(s.handsOff) ? s.handsOff : 'watch', canHandsOff: typeof a.setHandsOff === 'function',
           ...(gh ? { github: gh } : {}), addresses: this.addresses() };
+      }
+      case 'inbox-on': {   // the Android app turns its own notifications on ({ on: true }) or off for this phone
+        if (!phone) throw new PhoneLinkError(401, '需要重新连接');
+        if (typeof b.on !== 'boolean') throw new PhoneLinkError(400, '请求格式不对');
+        if (b.on) phone.inbox = true; else delete phone.inbox;
+        this._save();
+        if (b.on && this.alerted === null) this.checkNow().catch(() => {});   // learn what already waits: only new things are told
+        return { on: b.on, seq: this.inbox.at(-1)?.seq || 0 };
+      }
+      case 'inbox': {   // { after }: what was told since that number (the newest last), for the Android app's own notifications
+        if (!phone || !phone.inbox) throw new PhoneLinkError(403, '这台手机还没有打开通知');
+        const after = Number.isSafeInteger(b.after) && b.after >= 0 ? b.after : 0;
+        this._checkSoon();
+        return { seq: this.inbox.at(-1)?.seq || 0, messages: this.inbox.filter(m => m.seq > after).slice(-10) };
       }
       case 'handoff': {   // the page is about to move to another of this computer's addresses (addresses(), first is best)
         if (!phone) throw new PhoneLinkError(401, '需要重新连接');

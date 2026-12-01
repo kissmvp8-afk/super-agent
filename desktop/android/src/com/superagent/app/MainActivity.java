@@ -40,6 +40,7 @@ public class MainActivity extends Activity {
     static final String ASSETS = "appassets.androidplatform.net";
     static final String SETUP = "https://" + ASSETS + "/setup.html";
     static final int CAMERA_ASK = 1;
+    static final int NOTIFY_ASK = 2;
 
     WebView web;
     SharedPreferences prefs;
@@ -66,9 +67,26 @@ public class MainActivity extends Activity {
         web.setWebViewClient(new Client());
         web.setWebChromeClient(new Chrome());
 
+        if (prefs.getBoolean("notify", false)) InboxJob.schedule(this);
+        String tapped = tapped(getIntent());
+        if (tapped != null) { web.loadUrl(tapped); return; }
         if (saved != null && web.restoreState(saved) != null) return;
         String home = prefs.getString("home", null);
         web.loadUrl(home != null ? home : SETUP);
+    }
+
+    /** A tapped notification (InboxJob): the request it is about, at an address this phone is signed in at; otherwise null. */
+    String tapped(Intent intent) {
+        if (intent == null || intent.getData() == null || !Intent.ACTION_VIEW.equals(intent.getAction())) return null;
+        String url = intent.getData().toString();
+        return isHome(url) ? url : null;
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        String url = tapped(intent);
+        if (url != null) web.loadUrl(url);
     }
 
     @Override
@@ -151,7 +169,7 @@ public class MainActivity extends Activity {
                 if (!("http".equals(scheme) || "https".equals(scheme)) || u.getHost() == null || u.getHost().isEmpty()) return;
                 String home = scheme + "://" + u.getHost() + (u.getPort() > 0 ? ":" + u.getPort() : "") + "/";
                 // a new QR code: a new start (another computer, or this one after 断开)
-                prefs.edit().putString("home", home).putString("homes", "").putString("known", "").apply();
+                prefs.edit().putString("home", home).putString("homes", "").putString("known", "").remove("seq").apply();
                 String fragment = u.getFragment();
                 web.clearHistory();
                 web.loadUrl(home + (fragment != null && !fragment.isEmpty() ? "#" + fragment : ""));
@@ -203,6 +221,28 @@ public class MainActivity extends Activity {
                 triedNow.clear();
             }});
         }
+
+        /**
+         * The computer's page: 「有事等你时通知我」 was pressed (or the page checks in again): this address's token, so the app can ask
+         * the computer what it told since `seq` (InboxJob). Android 13+ asks for permission to show notifications the first time.
+         */
+        @JavascriptInterface
+        public void notifyOn(final String here, final String token, final long seq) {
+            runOnUiThread(new Runnable() { public void run() {
+                String at = originOf(web.getUrl());
+                if (at == null || !at.equals(originOf(here)) || !isHome(at) || token == null || !token.matches("[A-Za-z0-9_-]{20,100}")) return;
+                SharedPreferences.Editor e = prefs.edit().putBoolean("notify", true).putString("token:" + at, token);
+                if (!prefs.contains("seq")) e.putLong("seq", Math.max(seq, 0));
+                e.apply();
+                if (android.os.Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED)
+                    requestPermissions(new String[] { "android.permission.POST_NOTIFICATIONS" }, NOTIFY_ASK);
+                InboxJob.schedule(MainActivity.this);
+            }});
+        }
+
+        /** Whether the app's notifications are on (the page shows 「有事等你时通知我」 only while they are not). */
+        @JavascriptInterface
+        public boolean notifying() { return prefs.getBoolean("notify", false); }
 
         @JavascriptInterface
         public void needPair(final String words) {
@@ -278,7 +318,7 @@ public class MainActivity extends Activity {
 
     @Override
     public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
-        if (code != CAMERA_ASK || waitingCamera == null) return;
+        if (code != CAMERA_ASK || waitingCamera == null) return;   // NOTIFY_ASK: nothing to do, Android remembers the answer
         if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED)
             waitingCamera.grant(new String[] { PermissionRequest.RESOURCE_VIDEO_CAPTURE });
         else waitingCamera.deny();

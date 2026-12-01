@@ -74,6 +74,34 @@ async function main() {
     await old.goto(first + '/');
     assert.equal(await old.evaluate(() => Boolean(localStorage.getItem('sa.token'))), true);
     assert.deepEqual(errors, []);
+
+    // inside the Android app: the page tells it every address, and 「有事等你时通知我」 hands it this address's token (InboxJob)
+    const appContext = await browser.newContext({ ...devices['Pixel 7'], deviceScaleFactor: 1 });
+    await appContext.addInitScript(() => {
+      const calls = window.shellCalls = [];
+      let on = false;
+      window.SuperAgentShell = {
+        remember: (here, list) => calls.push(['remember', here, JSON.parse(list)]),
+        notifyOn: (here, token, seq) => { on = true; calls.push(['notifyOn', here, typeof token, seq]); },
+        notifying: () => on,
+        needPair: () => calls.push(['needPair']),
+      };
+    });
+    const inApp = await appContext.newPage();
+    inApp.on('pageerror', e => errors.push(e.message));
+    await inApp.goto(link.pairing().url);
+    await inApp.locator('#link-s.on').waitFor();
+    await inApp.waitForFunction(() => window.shellCalls.some(c => c[0] === 'remember'));
+    assert.deepEqual((await inApp.evaluate(() => window.shellCalls)).find(c => c[0] === 'remember'), ['remember', best, [best]]);
+    await inApp.click('#menu');   // the bell sits under the projects, in the drawer
+    const bell = inApp.locator('#notify:not([hidden])');
+    await bell.waitFor();
+    assert.match(await bell.innerText(), /有事等你时通知我/);
+    await bell.click();
+    await inApp.getByText('通知开好了').waitFor();
+    assert.deepEqual((await inApp.evaluate(() => window.shellCalls)).find(c => c[0] === 'notifyOn'), ['notifyOn', best, 'string', 0]);
+    await inApp.locator('#notify[hidden]').waitFor({ state: 'attached' });
+    assert.deepEqual(errors, []);
     console.log('phone remote e2e: ok');
   } finally {
     await browser.close();

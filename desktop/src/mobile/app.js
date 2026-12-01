@@ -1919,9 +1919,19 @@
   const appleTab = () => /iPhone|iPad/.test(navigator.userAgent) && window.isSecureContext && !standalone();
   let notifyOn = store.get('notifyOn', false);
 
+  // The Android app shows notifications itself (Web Push does not reach a WebView): it asks the computer every so often what was
+  // told since (inbox), with this address's token. Whether they are on is the app's to say (on every address alike).
+  const appNotify = () => Boolean(shell && typeof shell.notifyOn === 'function');
+  const appNotifying = () => { try { return Boolean(shell.notifying()); } catch { return false; } };
   function drawNotify() {
     const el = $('notify');
     let words = null;
+    if (appNotify()) {
+      if (!appNotifying()) words = ['有事等你时通知我', '大纲写好、要你验收、做完了，都会提醒你（手机隔一会儿问一次电脑）'];
+      el.hidden = !words; el.disabled = false;
+      if (words) paint(el, '<span class="bell" aria-hidden="true"></span><span class="body"><div class="text">' + words[0] + '</div><div class="words">' + words[1] + '</div></span>');
+      return;
+    }
     if (pushable() && Notification.permission !== 'denied' && !(notifyOn && Notification.permission === 'granted')) words = ['有事等你时通知我', '大纲写好、要你验收、做完了，都会提醒你'];
     else if (appleTab() && !pushable()) words = ['想收到通知？', '点 Safari 下方的分享，选「添加到主屏幕」，再从主屏幕打开'];
     el.hidden = !words;
@@ -1930,6 +1940,14 @@
   }
 
   async function turnOnNotify() {
+    if (appNotify()) {
+      try {
+        const { seq } = await api('inbox-on', { on: true }, { keep: false });
+        shell.notifyOn(location.origin, token, seq);
+        toast('通知开好了');
+      } catch (error) { toast(error instanceof Away ? '电脑不在线，稍后再试' : error.message || '没能开通知'); }
+      return drawNotify();
+    }
     if (!pushable()) return;
     try {
       const reg = await navigator.serviceWorker.register('/sw.js');
@@ -1949,6 +1967,10 @@
 
   // the computer may have forgotten this phone's address (it was paired again): give it once more, quietly
   async function keepNotify() {
+    if (appNotify()) {   // this address's token goes to the app too (the page may have moved to another address)
+      if (appNotifying()) try { const { seq } = await api('inbox-on', { on: true }, { keep: false }); shell.notifyOn(location.origin, token, seq); } catch { /* later */ }
+      return drawNotify();
+    }
     if (!pushable() || Notification.permission !== 'granted') return;
     try {
       const reg = await navigator.serviceWorker.register('/sw.js');
