@@ -249,3 +249,19 @@ test('Claude writing code may run the project tests and nothing else; planning a
     assert.ok(!fs.readFileSync(box.log, 'utf8').includes('--allowedTools'));
   } finally { box.cleanup(); }
 });
+
+test('OpenCode is started with PWD set to its working folder, where it looks for the -f file', { skip: !unix }, async () => {
+  const box = sandbox();
+  try {
+    // A fake that, like OpenCode, reads files named by -f from $PWD (sh would correct a wrong PWD itself, so this one is node).
+    fs.writeFileSync(path.join(box.bin, 'opencode'), `#!${process.execPath}
+const fs = require('fs'), path = require('path');
+const file = process.argv[process.argv.indexOf('-f') + 1];
+const full = path.resolve(process.env.PWD || '/', file);
+if (!fs.existsSync(full)) { console.error('Error: File not found: ' + file); process.exit(1); }
+console.log('<<<OUTLINE_JSON\\n{"goal":"ok"}\\nOUTLINE_JSON>>>');
+`, { mode: 0o755 });
+    const result = await planner.run('deepseek', 'x', { env: { ...box.env, PWD: '/' }, secret: 'sk-test' });
+    assert.match(result.tail, /OUTLINE_JSON/);
+  } finally { box.cleanup(); }
+});
