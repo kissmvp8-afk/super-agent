@@ -406,3 +406,13 @@ test('a mixed order keeps every named source and searches for the exact missing 
   assert.ok(calls.includes('braking comparison'));
   assert.deepEqual(read,['https://arxiv.org/pdf/2411.00001','open.pdf']);
 });
+
+// Only one AI connected: the plan is still checked (by that AI, with a fresh read) instead of the floor stopping for good.
+test('the claim check falls back to the plan author when no other AI is connected', async()=>{
+  const { Research } = require('../src/research');
+  const asked = [];
+  const self = { who: () => null, relay: () => ({ candidates: [], allow: () => true }),
+    runAI: async (pid) => { asked.push(pid); return '{"ok":true,"restated":[]}'; } };
+  await Research.prototype._claimCheck.call(self, { folder: '/tmp/x', request: 'r' }, 'claude', [{ claim: '外力扰动下也能停' }], { goal: 'g' });
+  assert.deepEqual(asked, ['claude']);
+});

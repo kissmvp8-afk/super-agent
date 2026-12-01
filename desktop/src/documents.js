@@ -189,7 +189,7 @@ class Documents extends FloorRuns {
     }
     signal.throwIfAborted();
     if (r?.offline) { s.field = { status: 'done', offline: true, at: Date.now() }; this.save(s); return true; }
-    const worthy = r.verdict === 'worth' && r.critic?.agree === true && r.critic.by !== r.by && Boolean(r.critic.note?.trim());
+    const worthy = r.verdict === 'worth' && !r.measurementIssue && r.critic?.agree === true && r.critic.by !== r.by && Boolean(r.critic.note?.trim());
     s.field = { status: worthy ? 'done' : 'asked', verdict: r.verdict, reason: r.reason, suggestion: r.suggestion, landscape: r.landscape,
       done: r.done, gaps: r.gaps, critic: r.critic || null, by: r.by, file: r.file || null, snapshotFile: r.snapshotFile || null, note: r.note || null,
       papers: r.papers, read: r.read, fulltext: r.fulltext, found: r.found, down: r.down || [], downDetails: r.downDetails || [],

@@ -590,13 +590,18 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       const read = notes.filter(n => n.depth !== '未读到').length;
       onStage({ stage: 'judge', total: notes.length, read });
       const lead = offices.job('research');
-      const judged = fp.parseVerdict(await offices.call(
-        lead,
-        fp.verdictPrompt(s.goal, notes, deep?.text || '', { platformResult, openReviewCritiques, projectContext }),
-        s.folder, s.request, '判断值不值得做', signal, 'plan',
-      ));
-      const measurementIssue = fp.checkMeasurements(judged, notes, s.goal, platformResult.items);
-      if (measurementIssue) throw new Error(measurementIssue);
+      const verdictPrompt = fp.verdictPrompt(s.goal, notes, deep?.text || '', { platformResult, openReviewCritiques, projectContext });
+      let judged = fp.parseVerdict(await offices.call(lead, verdictPrompt, s.folder, s.request, '判断值不值得做', signal, 'plan'));
+      // A number the sources do not show: the lead rewrites once, told which one. If it is still there, the judgement goes to the
+      // person marked, instead of throwing away the papers already read (a retry would read them all again).
+      let measurementIssue = fp.checkMeasurements(judged, notes, s.goal, platformResult.items);
+      if (measurementIssue) {
+        signal.throwIfAborted();
+        judged = fp.parseVerdict(await offices.call(lead, verdictPrompt + '\n上一版的问题：' + measurementIssue
+          + '。实测数字只能写出处里有的，并标出处编号 [n]；出处里没有的数字删掉，或明确写成目标、待测。', s.folder, s.request, '判断值不值得做', signal, 'plan'));
+        measurementIssue = fp.checkMeasurements(judged, notes, s.goal, platformResult.items);
+        if (measurementIssue) judged = { ...judged, measurementIssue, reason: (judged.reason ? judged.reason + '\n' : '') + '（核对提示：' + measurementIssue + '）' };
+      }
       const criticId = researchCritic(lead.provider);
       let critic = null;
       if (criticId) {

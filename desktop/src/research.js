@@ -821,6 +821,8 @@ class Research extends FloorRuns {
     try { first = this.who(author, 'critique')?.checker || null; } catch { first = null; }
     const cfg = this.relay ? this.relay({ exclude: [author], level: 'hard' }) : { candidates: [], allow: () => true };
     const order = [...new Set([first, ...(cfg.candidates || [])].filter(p => p && p !== author && (cfg.allow ? cfg.allow(p) : true)))];
+    // only one AI connected: it checks with a fresh read rather than the floor stopping for good (2026-11-27 rule: 只连一家则自查)
+    if (!order.length) order.push(author);
     const prompt = '你只核对，不改方案。下面是文献复核标出的「原文没有支持或未经核对」的说法，以及研究负责人的方案。判断方案是否把其中任何一条当成已有证据：'
       + '写成已证实、已知能做到、或作为保留/调整方案的理由，都算。把它列为待测问题、要去验证的内容不算。只给 JSON {"ok":true 或 false,"restated":["被当成依据的说法"]}。\n'
       + '缺证据的说法：' + JSON.stringify(claims.map(c => c.claim)) + '\n方案：' + JSON.stringify(plan);
