@@ -101,7 +101,7 @@ async function main() {
     // offline: the deep research and the papers are skipped, and the checklist says so (deep-research.js, field-papers.js)
     assert.deepEqual(await steps.locator('.fs-step').evaluateAll(ns => ns.map(n => n.dataset.state)), ['done', 'done', 'done', 'doing', 'todo']);
     assert.match(await steps.locator('.fs-step').first().innerText(), /离线模式/);
-    assert.equal(await steps.locator('.fs-step.done .fs-name').evaluate(n => getComputedStyle(n).textDecorationLine), 'line-through');
+    assert.equal(await steps.locator('.fs-step.done .fs-name').first().evaluate(n => getComputedStyle(n).textDecorationLine), 'line-through');
     await shot('1-调研层在做');
 
     // 2. The research floor once the survey is in: the roadmap drafted, waiting for you, the rounds to come.
