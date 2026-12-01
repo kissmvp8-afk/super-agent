@@ -3231,6 +3231,7 @@ function registerActions() {
         if (!candidates.some(r => r.id === request)) throw new PhoneLinkError(409, '这条需求已经结束，请另起一条新需求');
         attachments?.attachFrom(message, request);
         projectStore.attachSupplement(folder, request, source);
+        await supplyFloor(folder, request, source.text);
         tellPhone('requests', request);
       }
       send('coordinator:changed', { folder });
@@ -3333,8 +3334,9 @@ function registerActions() {
       if (route.choice === 'add') {
         if (withImages) attachments?.save(target.id, images);
         projectStore.attachSupplement(project.folder, target.id, source);
-        reply = projectStore.appendMessage(project.folder, { role: 'coordinator', kind: 'route', requestId: target.id,
-          text: '已补进「' + Array.from(target.text.split('\n')[0]).slice(0, 30).join('') + '」。',
+        await supplyFloor(project.folder, target.id, cleanText);
+        reply = projectStore.appendMessage(project.folder, { role: 'coordinator', kind: 'supplement', requestId: target.id,
+          text: '已补进「' + coordinator.quoteTitle(target.text) + '」。',
           route: { requestId: target.id, title: target.text.slice(0, 60), instruction: cleanText } });
         tellPhone('requests', target.id);
       } else {
@@ -3565,29 +3567,38 @@ function registerActions() {
       const supplementText = decision.instruction || cleanText;
       if (images) attachments?.save(target.id, images);
       projectStore.attachSupplement(folder, target.id, { id: mine.id, text: supplementText });
-      if (f.template === 'research') {
-        const rs = building.research.get(target.id);
-        if (rs && !building.research.running(target.id)) {
-          if (rs.ask?.kind === 'stuck' || !rs.roadmap || rs.pivotTransfer?.error) {
-            await building.research.retry(target.id, { note: supplementText });
-            building.research.resume(target.id);
-          } else {
-            building.research.supply(target.id, { note: supplementText });
-            if (!rs.ask && rs.status !== 'done') building.research.resume(target.id);
-          }
-        }
-      } else if (f.template === 'survey' || f.template === 'writing') {
-        const ds = building.documents.get(target.id);
-        if (ds && !building.documents.running(target.id) && ds.status !== 'done' && !ds.waitingForTicket) {
-          building.documents.supply(folder, target.id, { note: supplementText });
-        }
-      }
+      await supplyFloor(folder, target.id, supplementText);
       request = target.id;
-      reply = reply || '已补进「' + Array.from(target.text.split('\n')[0]).slice(0, 30).join('') + '」。';
+      reply = reply || '已补进「' + coordinator.quoteTitle(target.text) + '」。';
     }
     const floorReply = building.floors.say(folder, f.id, { role: 'floor', text: reply, who, request });
     changed();
     return { created, reply: null, floorReply, state: appState() };
+  }
+
+  // A supplement added to a request of a research, survey or writing floor reaches that floor's run at once (a stuck one starts
+  // again with it); a supplement said in the project chat or picked on a route-ask card is handed over the same way as one said on
+  // the floor itself (2026-12-01: only the floor's own talk did this, the other two only wrote it down).
+  async function supplyFloor(folder, request, note) {
+    const f = building.floors.floorOf(folder, request);
+    if (!f) return;
+    if (f.template === 'research') {
+      const rs = building.research.get(request);
+      if (rs && !building.research.running(request)) {
+        if (rs.ask?.kind === 'stuck' || !rs.roadmap || rs.pivotTransfer?.error) {
+          await building.research.retry(request, { note });
+          building.research.resume(request);
+        } else {
+          building.research.supply(request, { note });
+          if (!rs.ask && rs.status !== 'done') building.research.resume(request);
+        }
+      }
+    } else if (f.template === 'survey' || f.template === 'writing') {
+      const ds = building.documents.get(request);
+      if (ds && !building.documents.running(request) && ds.status !== 'done' && !ds.waitingForTicket) {
+        building.documents.supply(folder, request, { note });
+      }
+    }
   }
 
   async function launchSuggestions(folder, messageId, indices, fast = false) {
