@@ -443,7 +443,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
   }
   async function synthesizeRooms(folder, floorId) {
     const ro = require('./research-offices');
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (let attempt = 0; ; attempt++) {
       const f = floors.floor(folder, floorId);
       if (!f || f.requests.some(id => !f.deliveries?.[id])) return null;
       const input = ro.synthesisInput(f, f.deliveries, id => research.get(id));
@@ -460,31 +460,37 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       if (synthRuns.get(f.id) !== run || run.ctl.signal.aborted) return null;   // overtaken by a newer run, or stopped
       const now = floors.floor(folder, floorId);
       if (!now || now.requests.some(id => !now.deliveries?.[id])) { synthRuns.delete(f.id); return null; }
-      if (evidenceKey(ro.synthesisInput(now, now.deliveries, id => research.get(id))) !== key) continue;   // new evidence came in meanwhile
+      const moved = evidenceKey(ro.synthesisInput(now, now.deliveries, id => research.get(id))) !== key;
+      if (moved && attempt < 2) continue;   // new evidence came in meanwhile: read it again
       synthRuns.delete(f.id);
-      if (synthesis) { now.synthesis = { key, result: synthesis, at: Date.now() }; delete now.synthesisPending; }
+      if (moved) {
+        // The evidence kept changing: hand over the directions' own conclusions, without a synthesis that may be out of date.
+        synthesis = null;
+        now.synthesisPending = 'stale';
+        notify(folder, '跨方向综合先没写', '综合时一直有新结果或来信进来。各方向的结论先往上交；稍后在公告栏或「待你处理」里点「重做综合」补上，不用重跑实验。');
+      } else if (synthesis) { now.synthesis = { key, result: synthesis, at: Date.now() }; delete now.synthesisPending; }
       else {
         now.synthesisPending = 'failed';
         notify(folder, '跨方向综合没写成', (failure?.message || '') + '。各方向的结论照常往上交；可以在公告栏或「待你处理」里点「重做综合」补上，不用重跑实验。');
       }
       floors.save();
       const text = ro.synthesisText(synthesis, now.requests.map(id => '【' + (now.roomMeta?.[id]?.direction || '方向') + '】' + now.deliveries[id].text));
-      const pkg = ro.fitPackage({ template: 'research', directions: now.requests.map(id => ({ request: id, ...now.deliveries[id].pkg })), ...(synthesis ? { synthesis } : {}) }, 59000);
+      const pkg = ro.fitPackage({ template: 'research', directions: now.requests.map(id => ({ request: id, ...now.deliveries[id].pkg })), ...(synthesis ? { synthesis } : {}) }, require('./floors').LIMITS.package - 1000);
       return { text, pkg };
     }
-    return null;
   }
   // 「重做综合」: the floor's offices all delivered but the synthesis failed or was stopped. Runs it again from the delivered
   // handoffs (no new experiment); a finished floor gets its handoff and package replaced, an unfinished one hands over now.
   async function redoSynthesis(folder, input = {}) {
     const f = floors.floor(folder, id(input.floor));
     if (f?.template !== 'research' || f.requests.length < 2 || f.requests.some(r => !f.deliveries?.[r])) throw Error('这一层的方向还没有全部交付');
-    delete f.synthesis;
+    if (!f.synthesisPending && f.synthesis && f.state === 'done') return { ok: true };   // this version is already handed over
     const out = await synthesizeRooms(folder, f.id);
     if (!out) return { ok: false };
     const wasDone = f.state === 'done';
     floors.finish(folder, f.id, out.pkg, out.text);
     if (!wasDone) await topics.advance(folder);
+    floors.refreshRelays(folder, f.id);   // an upper floor's unused 开工 draft follows the new handoff
     const vault = vaultOf(folder);
     if (vault) try { obsidian.writePackage(vault, { project: path.basename(folder), floor: f.name, text: out.text, pkg: out.pkg }); } catch { /* the vault went offline */ }
     send('floors:changed', { folder });

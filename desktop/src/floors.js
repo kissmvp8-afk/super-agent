@@ -30,6 +30,19 @@ const TEMPLATES = Object.freeze({
 });
 const STATES = ['shell', 'active', 'done'];
 const MAX_FLOORS = 12;
+// The 楼梯口 draft an empty floor offers to start with: its goal and the floor below's handoff (opening lines).
+function relay(f, next) {
+  return {
+    fromFloorId: f.id,
+    fromFloorName: f.name,
+    summary: f.handoff.slice(0, 240),
+    prompt: [
+      next.goal || ('基于「' + f.name + '」的成果继续推进「' + next.name + '」'),
+      f.handoff ? '参考下层「' + f.name + '」交接结论：' + f.handoff.slice(0, 600) : '',
+    ].filter(Boolean).join('\n'),
+    createdAt: Date.now(),
+  };
+}
 const LIMITS = { name: 30, goal: 300, handoff: 4000, package: 60000 };
 
 function clean(text, limit, what, { allowEmpty = false } = {}) {
@@ -176,20 +189,20 @@ class FloorStore {
     if (next && !p.floors.some(x => x.state === 'active')) {
       next.state = 'active';
       if (!next.requests.length && (next.goal || f.handoff)) {
-        next.relayDraft = {
-          fromFloorId: f.id,
-          fromFloorName: f.name,
-          summary: f.handoff.slice(0, 240),
-          prompt: [
-            next.goal || ('基于「' + f.name + '」的成果继续推进「' + next.name + '」'),
-            f.handoff ? '参考下层「' + f.name + '」交接结论：' + f.handoff.slice(0, 600) : '',
-          ].filter(Boolean).join('\n'),
-          createdAt: Date.now(),
-        };
+        next.relayDraft = relay(f, next);
       }
     }
     this.save();
     return next ? next.id : null;
+  }
+
+  // A floor's handoff was rewritten (研究层「重做综合」): the relay drafts made from it that nobody has used yet follow it.
+  refreshRelays(folder, id) {
+    const p = this._project(folder), f = this.floor(folder, id);
+    let n = 0;
+    for (const x of p?.floors || []) if (x.relayDraft?.fromFloorId === f.id && !x.requests.length) { x.relayDraft = relay(f, x); n++; }
+    if (n) this.save();
+    return n;
   }
 
   // The floor's own conversation (floor-talk.js): what the user said to this floor and its answers, the last 60 kept.
@@ -319,4 +332,4 @@ class FloorStore {
 
 const MAX_AUTO_REOPENS = 2;
 
-module.exports = { FloorStore, FloorError, TEMPLATES, STATES, MAX_FLOORS, MAX_AUTO_REOPENS };
+module.exports = { LIMITS, FloorStore, FloorError, TEMPLATES, STATES, MAX_FLOORS, MAX_AUTO_REOPENS };

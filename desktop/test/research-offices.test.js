@@ -446,3 +446,46 @@ test('lessonText keeps Chinese physical units and still hides real paths', () =>
   assert.equal(lessonText('日志在 /home/kiss/tita'), '日志在 [本地路径]');
   assert.equal(lessonText('见~/proj/a'), '见[本地路径]');
 });
+
+test('综合输入: a met run taken over stays met, an office-only setting reaches the lead, unread values are marked', () => {
+  const { synthesisInput } = require('../src/research-offices');
+  const { lab } = { lab: { requests: ['a'], roomMeta: { a: { direction: '温度' } } } };
+  const thresholds = [{ key: 'brake', op: '<=', target: 0.5 }];
+  const state = { roadmap: { goal: 'g', thresholds }, rounds: [
+    { n: 0, imported: true, sources: ['runs/old.csv'], step: 'decided', title: 'old（接手前）', data: { metrics: { brake: 0.4 } }, passed: false, change: { summary: '接手前' } },
+    { n: 1, step: 'decided', title: '调温度', data: { metrics: { brake: 0.6 } }, passed: false, change: { summary: '把 entropy_coef 改成 0.2', own: [{ key: 'entropy_coef', old: 0.01, value: 0.2 }] } },
+    { n: 2, step: 'decided', title: '少一个指标', data: { metrics: {} }, change: { summary: '改了奖励' } },
+  ] };
+  const v = JSON.parse(synthesisInput(lab, { a: { text: 't', pkg: {} } }, () => state)).offices[0];
+  assert.deepEqual(v.rounds.map((r) => r.outcome), ['met', 'missed', 'unclear']);
+  assert.equal(v.rounds[0].source, 'takeover');
+  assert.deepEqual(v.rounds[1].changes, [{ key: 'entropy_coef', old: 0.01, value: 0.2 }]);
+  assert.equal(v.rounds[2].valuesUnverified, true);
+  assert.equal(v.rounds[2].changeNote, '改了奖励');
+  assert.deepEqual([v.metRounds, v.missedRounds, v.unclearRounds], [1, 1, 1]);
+});
+
+test('ownDifferences reads an office-only config change and never a secret-looking key', async () => {
+  const blobs = { old: { 'cfg.yaml': 'entropy_coef: 0.01\napi_key: aaa\nlr: 0.1\n' }, new: { 'cfg.yaml': 'entropy_coef: 0.2\napi_key: bbb\nlr: 0.1\n' } };
+  const ws = { changesBetween: async () => ({ files: [{ path: 'cfg.yaml', status: 'M' }] }), blob: async (rev, file) => Buffer.from(blobs[rev][file]) };
+  assert.deepEqual(await rooms.ownDifferences(ws, 'old', 'new'), [{ key: 'entropy_coef', old: 0.01, value: 0.2 }]);
+});
+
+test('fitPackage keeps a floor of twelve one-round directions with many metrics within the floor limit', () => {
+  const { fitPackage } = require('../src/research-offices');
+  const metrics = Object.fromEntries(Array.from({ length: 60 }, (_, i) => ['tita_braking_metric_with_a_long_descriptive_name_' + i, 0.123456789 + i]));
+  const pkg = { template: 'research', synthesis: { summary: 's'.repeat(600), combination: 'c'.repeat(400), interactions: [], conflicts: [], untested: [] },
+    directions: Array.from({ length: 12 }, (_, i) => ({ request: 'r' + i, goal: 'g'.repeat(300), best: { n: 0, title: 't', metrics, conclusion: 'z'.repeat(800), curves: [] }, deadEnds: [], rounds: 1 })) };
+  const out = fitPackage(pkg, 59000);
+  assert.ok(JSON.stringify(out).length <= 59000);
+  assert.ok(out.directions.every((d) => d.request));
+});
+
+test('lessonText hides Chinese absolute paths, keeps unit and list slashes, and a lesson with such a path cannot be shared', async () => {
+  const { lessonText } = require('../src/redaction');
+  assert.equal(lessonText('数据在 /实验记录/曲线.csv'), '数据在 [本地路径]');
+  assert.equal(lessonText('见/实验记录/曲线.csv'), '见[本地路径]');
+  assert.equal(lessonText('看速度/角速度/加速度三个指标'), '看速度/角速度/加速度三个指标');
+  const { uploadLesson } = require('../src/share');
+  await assert.rejects(uploadLesson('曲线在 /实验记录/曲线.csv', { submit: () => { throw Error('must not upload'); } }), /私人信息/);
+});

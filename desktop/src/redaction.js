@@ -68,9 +68,10 @@ function leftovers(files) {
 }
 
 // Experience cards share only the reviewed lesson, without project names, vault paths or personal notes. A bare slash is a path
-// only when an ASCII folder name and another separator follow (/Users/x, /home/x): 米/秒, km/h and 1 米/秒下 are units, kept as said.
+// when another separator follows an ASCII folder name (/Users/x), when a file with an extension ends it (/实验记录/曲线.csv), or when it
+// starts after a space or quote (" /实验记录/日志"): 米/秒, km/h, 1 米/秒下 and 速度/角速度/加速度 are words, kept as said.
 function lessonText(value) {
-  const locations = /https?:\/\/[^\s，。；、"'<>\x60]+|(?:file:\/\/\/?|[a-z]:[\\/]|\\\\|~[\\/]|\.{1,2}[\\/]|(?<![\w/])\/(?=[\w.~-]+[\\/]))[^，。；、\n"'<>()\x60]*|\b[\w.-]+(?:[\\/][\w.-]+)+\.[a-z\d]{1,12}\b/gi;
+  const locations = /https?:\/\/[^\s，。；、"'<>\x60]+|(?:file:\/\/\/?|[a-z]:[\\/]|\\\\|~[\\/]|\.{1,2}[\\/]|(?<![\w/])\/(?=[\w.~-]+[\\/]|[^\s/\\，。；、]+[\\/][^\s，。；、]*\.[a-z\d]{1,12}(?![a-z\d]))|(?<=^|[\s"'(（:：=「【])\/(?=[^\s/\\，。；、]+[\\/]))[^，。；、\n"'<>()\x60]*|\b[\w.-]+(?:[\\/][\w.-]+)+\.[a-z\d]{1,12}\b/gi;
   const text = String(value || '').replace(locations, location => {
     if (!/^https?:/i.test(location)) return '[本地路径]';
     try {

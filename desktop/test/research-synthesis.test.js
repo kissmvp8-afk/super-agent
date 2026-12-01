@@ -98,3 +98,44 @@ test('a synthesis that failed is redone from the delivered handoffs, without new
   assert.ok(again.handoff.startsWith('跨方向综合（点评已核对）：补上的综合'));
   assert.ok(again.package.synthesis);
 });
+
+test('重做综合 updates the writing floor’s unused start draft and runs once for the same version', async (t) => {
+  let fail = true, calls = 0;
+  const env = lab(t, async (p, prompt) => {
+    calls++;
+    if (prompt.includes('CRITIQUE_JSON')) return AGREE;
+    if (fail) throw new Error('预算已用完');
+    return SYN('新的综合');
+  });
+  await env.deliver('temp');
+  await env.deliver('actor');
+  const before = env.b.floors.floor(env.folder, env.writing).relayDraft;
+  assert.ok(before && !before.prompt.includes('新的综合'));
+  fail = false;
+  await env.b.actions['redo-synthesis'](env.folder, { floor: env.research });
+  const after = env.b.floors.floor(env.folder, env.writing).relayDraft;
+  assert.ok(after.summary.startsWith('跨方向综合（点评已核对）：新的综合'));
+  assert.ok(after.prompt.includes('新的综合'));
+  const n = calls;
+  assert.deepEqual(await env.b.actions['redo-synthesis'](env.folder, { floor: env.research }), { ok: true });
+  assert.equal(calls, n, 'the same version is not synthesized again');
+});
+
+test('evidence that keeps changing: after three tries the directions hand over and 重做综合 is offered', async (t) => {
+  let drafts = 0, env;
+  env = lab(t, async (p, prompt) => {
+    if (prompt.includes('CRITIQUE_JSON')) return AGREE;
+    drafts++;
+    const f = env.b.floors.floor(env.folder, env.research);
+    (f.talk ??= []).push({ id: 'm' + drafts, n: drafts, from: 'temp', to: 'actor', kind: 'question', text: '第 ' + drafts + ' 封信', at: drafts });
+    return SYN('综合' + drafts);
+  });
+  await env.deliver('temp');
+  await env.deliver('actor');
+  const f = env.b.floors.floor(env.folder, env.research);
+  assert.equal(drafts, 3);
+  assert.equal(f.state, 'done');
+  assert.equal(f.synthesisPending, 'stale');
+  assert.ok(!f.handoff.includes('跨方向综合') && f.handoff.includes('【温度】'));
+  assert.ok(env.notes.includes('跨方向综合先没写'));
+});

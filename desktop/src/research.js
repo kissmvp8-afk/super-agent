@@ -903,7 +903,7 @@ class Research extends FloorRuns {
       await ws.git(['restore', '--worktree', '--overlay', '--source=' + commit, '--', ':/']);
       base.prepared = true;
     }
-    const oldHead=state.roadmap.shared?.length ? (r.baseCommit??=await ws.head()) : null;
+    const oldHead=(r.baseCommit??=await ws.head());
     await this.manager?.planMail?.(state,r,signal);
     const step = templates.step(this.template, 'change');
     const problems = r.problems.length ? '上一次发现了下面的问题，请先改好：\n' + r.problems.map(p => '- ' + p).join('\n') : '';
@@ -935,6 +935,7 @@ class Research extends FloorRuns {
     const commit = await ws.commit('第 ' + r.n + ' 轮：' + r.title);
     r.change = { ...result, commit, by: provider,...(model?{model}:{}) };
     if (state.roadmap.shared?.length) r.change.keys=await require('./research-rooms').differences(ws,oldHead,commit,state.roadmap.shared);
+    try { const own=await require('./research-rooms').ownDifferences(ws,oldHead,commit,state.roadmap.shared || []); if(own.length) r.change.own=own; } catch { /* the record keeps the summary; the synthesis marks values unverified */ }
     r.problems = [];
     r.step = 'review';
     this._log(state, { who: provider, step: 'change', text: result.summary.slice(0, 200) });

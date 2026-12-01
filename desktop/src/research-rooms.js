@@ -202,6 +202,32 @@ async function differences(ws, before, after, keys) {
   }
   return [...result.values()].filter(Boolean);
 }
+// Every scalar setting a round changed in its config files, not only the shared ones (2026-12-01 review: an office's own
+// entropy_coef change reached the synthesis as nothing). Candidate keys come from the changed files themselves; differences()
+// then keeps only the ones read unambiguously in both versions. Secret-looking keys are never read (keyOK).
+async function ownDifferences(ws, before, after, skip = []) {
+  if (!before || before === after) return [];
+  const diff = await ws.changesBetween(before, after);
+  const keys = new Set();
+  for (const file of diff.files.filter((f) => f.status !== 'D' && /\.(?:py|json|yaml|yml|toml|cfg)$/i.test(f.path)).slice(0, 50)) {
+    const blob = await ws.blob(after, file.path).catch(() => Buffer.alloc(0));
+    if (blob.length > 256000) continue;
+    const src = blob.toString('utf8');
+    if (file.path.endsWith('.json')) {
+      const walk = (o, at) => {
+        if (keys.size >= 200 || !o || typeof o !== 'object' || Array.isArray(o)) return;
+        for (const [k, v] of Object.entries(o)) {
+          const key = at ? at + '.' + k : k;
+          if (v && typeof v === 'object') walk(v, key);
+          else if (keyOK(key)) keys.add(key);
+        }
+      };
+      try { walk(JSON.parse(src), ''); } catch { /* not JSON after all */ }
+    } else
+      for (const m of src.matchAll(/^\s*["']?([A-Za-z][\w.]{0,79})["']?\s*[:=]/gm)) if (keys.size < 200 && keyOK(m[1])) keys.add(m[1]);
+  }
+  return (await differences(ws, before, after, [...keys].filter((k) => !skip.includes(k)))).slice(0, 20);
+}
 function record(f, state, r, bestRound) {
   const id = state.request;
   if (f.requests.length < 2 || r.step !== 'decided' || r.imported || r.run?.ok !== true || f.published?.[id] >= r.n)
@@ -306,5 +332,6 @@ module.exports = {
   talkView,
   context,
   differences,
+  ownDifferences,
   record,
 };
