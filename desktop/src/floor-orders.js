@@ -32,35 +32,25 @@ class FloorOrders {
       (filesNeeded ? 'files 必须逐一列出允许改的相对文件名。' : '只写稿，不改项目文件。') +
       '\n只返回 <<<OFFICE_ORDER_JSON\n{"steps":[{"action":"具体动作","result":"交付位置"}],"files":[]}\nOFFICE_ORDER_JSON>>>\n' +
       details;
-    let last;
-    for (let i = 0; i < 2; i++) {
-      const { text, job } = await this.offices.draft(
-        kind,
-        prompt + (i ? '\n请补充：' + last.message : ''),
-        s.folder,
-        s.request,
-        '准备本层执行单',
-        signal,
-      );
-      try {
-        const match = text.match(/<<<OFFICE_ORDER_JSON\s*([\s\S]*?)\s*OFFICE_ORDER_JSON>>>/);
-        orders[key] = {
-          ...validate(JSON.parse(match ? match[1] : text.trim()), filesNeeded),
-          request: s.request,
-          key,
-          by: job,
-          runner: this.offices.job('runner'),
-          status: 'ready',
-        };
-        this.floors.save();
-        return orders[key];
-      } catch (e) {
-        last = e;
-      }
+    // An answer that is not a usable order goes to the next lead once (offices.draft check); only then does the floor stop.
+    const read = (text) => {
+      const match = text.match(/<<<OFFICE_ORDER_JSON\s*([\s\S]*?)\s*OFFICE_ORDER_JSON>>>/);
+      let raw;
+      try { raw = JSON.parse(match ? match[1] : text.trim()); } catch { throw Error('没有交回执行单，只回了一段话'); }
+      return validate(raw, filesNeeded);
+    };
+    let text, job;
+    try {
+      ({ text, job } = await this.offices.draft(kind, prompt, s.folder, s.request, '准备本层执行单', signal, { check: read }));
+    } catch (e) {
+      if (!e?.unusableAnswer) throw e;
+      orders[key] = { key, request: s.request, status: 'waiting', problem: words(e.message) };
+      this.floors.save();
+      throw Error(e.message);
     }
-    orders[key] = { key, request: s.request, status: 'waiting', problem: words(last?.message) };
+    orders[key] = { ...read(text), request: s.request, key, by: job, runner: this.offices.job('runner'), status: 'ready' };
     this.floors.save();
-    throw Error('已请拍板方补过一次，执行单仍缺少步骤：' + words(last?.message));
+    return orders[key];
   }
   async run(s, order, fn) {
     const f = this.floors.floorOf(s.folder, s.request);

@@ -1382,7 +1382,8 @@ print(json.dumps(d.execute("SELECT state,count(*) FROM command_intents GROUP BY 
   assert.equal(settings.models, undefined);
   const runs = JSON.parse(fs.readFileSync(path.join(userData, 'usage.json'), 'utf8'));
   assert.deepEqual([...new Set(runs.map(r => r.provider + ':' + r.mode))].sort(),
-    ['claude:plan', 'claude:write', 'codex:plan', 'codex:review', 'codex:text', 'codex:write'], 'every AI run is counted, including short text judgments');
+    // claude:text: the coordinator's answer from Codex could not be read, so Claude answered the same message (replyWithRelay)
+    ['claude:plan', 'claude:text', 'claude:write', 'codex:plan', 'codex:review', 'codex:text', 'codex:write'], 'every AI run is counted, including short text judgments');
   for (const run of runs) {
     // a failed run also keeps what the program itself said (planner.rawDetail)
     assert.deepEqual(Object.keys(run).filter(k => !(k === 'detail' && run.ok === false && typeof run.detail === 'string') && k !== 'effort').sort(),   // effort: only when one was asked for (#133)

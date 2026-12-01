@@ -98,9 +98,12 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     return require('./planning-review').selectCritic(author, { preferred: settings.critics, available: have, fallback: critic })?.critic || null;
   };
   const who = () => {
+    // the writer of a writing floor: the planning AI, unless it cannot work now (out of quota, failed twice in a row); then the first
+    // one that can (reviewAvailable), the same rule research and survey floors already follow
     const have = agents().map(a => a.id);
+    const fit = have.filter(id => reviewAvailable(id));
     const plan = settings.roles.plan;
-    const maker = plan && have.includes(plan) ? plan : have[0] || null;
+    const maker = plan && fit.includes(plan) ? plan : fit[0] || (plan && have.includes(plan) ? plan : have[0]) || null;
     return { maker, checker: maker ? critic(maker) : null };
   };
 
@@ -331,13 +334,14 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       if (!required.length) return; // Ordinary mail rides along with the next scheduled model turn.
       const prompt='根据下一轮计划和收件箱安排实验。逐条回应共享配置提醒：重跑基线、固定旧值或说明不受影响的理由。只给 JSON {"plan":"具体安排","responses":[{"n":编号,"decision":"rebaseline 或 pin 或 unaffected","why":"理由"}]}。'+JSON.stringify(r.plan)+rooms.context(f,s.request)+'\n必须回应的提醒：'+JSON.stringify(required.map(({n,text})=>({n,text})));
       for(let i=0;i<2;i++) {
-        const {text}=await offices.draft('research',prompt+(i?'\n上一稿漏答了共享配置提醒，请逐条回应。':''),s.folder,s.request,'处理办公室提醒',signal);
-        let value;try{value=JSON.parse(text.trim());}catch{continue;}
+        const {text}=await offices.draft('research',prompt+(i?'\n上一稿漏答了共享配置提醒，请逐条回应。':''),s.folder,s.request,'处理办公室提醒',signal,
+          {check:t=>JSON.parse(t.trim())});
+        const value=JSON.parse(text.trim());
         if(!rooms.words(value.plan) || !required.every(m=>value.responses?.some(x=>x.n===m.n && ['rebaseline','pin','unaffected'].includes(x.decision) && rooms.words(x.why)))) continue;
         r.officePlan=rooms.words(value.plan)+' '+required.map(m=>rooms.words(value.responses.find(x=>x.n===m.n).why)).join('；');
         r.plan.what+='。'+r.officePlan; research.save(s); rooms.read(f,s.request,required.map(m=>m.n)); floors.save(); return;
       }
-      throw Error('研究计划仍未回应共享配置提醒，请检查后继续');
+      throw Error('两次安排都没有逐条回应共享配置提醒，这一步先停下。可以点「再试一次」，或在「AI 助手」里换一家来拍板。');
     },
     judgePivot: (state, pivot, signal) => require('./pivot-planning').judgePivot({
       state, pivot, signal, floors, experts, settings, agents, reviewAvailable, critic, runAI, secretOf, cells:grades?.(), single:offices.single,

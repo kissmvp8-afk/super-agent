@@ -79,4 +79,30 @@ function requireReport(result, mark, id) {
   throw Object.assign(new Error((name || '这家 AI') + ' 没有交回完整报告'), { noReport: true, ...(said ? { detail: said } : { detail: '它什么都没有输出就结束了' }) });
 }
 
-module.exports = { requireReport, QUOTA_ERR, UNUSABLE_ERR, isRateOrQuotaError, isUnusableError, pickRelayProvider, runWithRelay };
+// A reply the person is waiting for (项目总管, 灵感箱, a floor's own conversation). When the AI in that seat cannot answer (out of
+// quota, its program broken, it ran too long, it handed back nothing usable), the next one answers this same message once, instead of
+// the canned reply (2026-12-01 simulation: Gemini rate-limited, every message got the fallback words while Claude and Codex were free).
+// ask(job) -> the parsed answer, or null when it was not usable; next(failedId) -> the stand-in job, or null. Returns
+// { job, value, from } (from: who could not answer, with why) or null when nobody could; a stop or a budget question is not handed on.
+async function replyWithRelay(first, next, ask) {
+  let why = null;
+  try {
+    const value = await ask(first);
+    if (value) return { job: first, value, from: null };
+    why = '没有交回能用的回答';
+  } catch (error) {
+    if (!error || error.aborted || /付费|预算|取消/.test(String(error.message || ''))) throw error;
+    why = String(error.message || '没能回答').slice(0, 80);
+  }
+  let stand = null;
+  try { stand = next(first.provider); } catch { stand = null; }
+  if (!stand || stand.provider === first.provider) return null;
+  try {
+    const value = await ask(stand);
+    return value ? { job: stand, value, from: { provider: first.provider, why } } : null;
+  } catch (error) {
+    if (!error || error.aborted || /付费|预算|取消/.test(String(error.message || ''))) throw error;
+    return null;
+  }
+}
+module.exports = { replyWithRelay, requireReport, QUOTA_ERR, UNUSABLE_ERR, isRateOrQuotaError, isUnusableError, pickRelayProvider, runWithRelay };

@@ -49,6 +49,13 @@ function sharedData(f, request, research) {
   }
   return hits.length === 1 ? hits[0] : null;
 }
+function ticketJson(text) {
+  const raw = String(text || '').trim();
+  try { return JSON.parse(raw); } catch { /* a reply around the JSON */ }
+  const m = raw.match(/\{[\s\S]*\}/);
+  try { if (m) return JSON.parse(m[0]); } catch { /* fall through */ }
+  throw Error('没有交回审批结果，只回了一段话');
+}
 class FloorTickets {
   constructor(deps) {
     Object.assign(this, deps);
@@ -183,14 +190,18 @@ class FloorTickets {
       });
     try {
       for (let i = 0; i < attempts; i++) {
+        // An answer that is not JSON at all goes on to the next lead at once (offices.draft check) instead of putting the ticket in
+        // front of the person; a JSON answer missing steps gets one more try below, as before.
         const result = await this.offices.draft(
           to.template === 'writing' ? 'algorithm' : 'research',
           prompt + (i ? ' 请补全缺少的执行步骤、范围和交付位置。' : ''),
           folder,
           t.source,
           '审批跨层递单',
+          undefined,
+          { check: (text) => ticketJson(text) },
         );
-        const v = JSON.parse(result.text.trim());
+        const v = ticketJson(result.text);
         t.director = result.job;
         t.decision = words(v.reason);
         if (!t.decision) continue;

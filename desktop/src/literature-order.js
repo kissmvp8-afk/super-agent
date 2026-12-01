@@ -202,19 +202,34 @@ async function perform({
       if (!fs.existsSync(target)) fs.writeFileSync(target, doc.body, { flag: 'wx', mode: 0o600 });
       fullText = [...parts, name].join('/');
     }
-    const raw = await offices.call(
-      t.runner,
+    const prompt =
       '只按原文和单子摘录，不作科研决策。给 JSON {title,authors,year,method,data,result,relevance,trust,quote}，quote 逐字摘录能支持结果或说明局限的一句原文，不清楚的标未知。用处：' +
-        t.why +
-        '\n' +
-        original,
-      folder,
-      t.source,
-      '整理开放文献',
-      undefined, 'draft',
-    );
-    const v = JSON.parse(raw.trim());
-    if (!['method', 'data', 'result', 'relevance', 'trust'].every((k) => words(v[k]))) throw Error('文献摘录不完整');
+      t.why +
+      '\n' +
+      original;
+    const excerpt = (raw) => {
+      let v;
+      try { v = JSON.parse(String(raw).trim()); } catch {
+        const m = String(raw).match(/\{[\s\S]*\}/);
+        try { v = m && JSON.parse(m[0]); } catch { v = null; }
+      }
+      if (!v || !['method', 'data', 'result', 'relevance', 'trust'].every((k) => words(v[k]))) throw Error('文献摘录不完整');
+      return v;
+    };
+    const ask = (job) => offices.call(job, prompt, folder, t.source, '整理开放文献', undefined, 'draft');
+    let v;
+    try {
+      v = excerpt(await ask(t.runner));
+    } catch (error) {
+      // The 执行员 could not run, or handed back no usable excerpt: the next fast, cheap one reads the same text once
+      // (2026-12-01 simulation: one failed run declined the whole literature order and sent it back unread).
+      if (error?.aborted) throw error;
+      let next = null;
+      try { next = typeof offices.job === 'function' ? offices.job('runner', [t.runner?.provider].filter(Boolean)) : null; } catch { next = null; }
+      if (!next || next.provider === t.runner?.provider) throw error;
+      v = excerpt(await ask(next));
+      t.runner = next;
+    }
     fingerprints.add(fingerprint);
     notes.push({
       fingerprint,

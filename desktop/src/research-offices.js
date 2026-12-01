@@ -4,8 +4,14 @@ const { randomUUID } = require('node:crypto');
 const room = require('./research-rooms');
 const { selectJob, seats } = require('./research-roles');
 const { convene, pending, canSubstitute } = require('./planning-review');
-const { modelFor } = require('./providers');
+const providers = require('./providers');
+const { modelFor } = providers;
 
+// Said to the person when two leads in a row handed back something that could not be used: who, what, and what to do now.
+function unusableWords(ids, purpose) {
+  const names = [...new Set(ids)].map((id) => { try { return providers.provider(id).name; } catch { return id; } });
+  return names.join(' 和 ') + (names.length > 1 ? ' 都' : '') + '没有按要求交回「' + purpose + '」，这一步先停下。可以点「再试一次」，或在「AI 助手」里换一家来拍板。';
+}
 function parsed(text, tag) {
   const match = String(text).match(new RegExp('<<<' + tag + '\\s*([\\s\\S]*?)\\s*' + tag + '>>>'));
   return JSON.parse(match ? match[1] : text.trim());
@@ -144,11 +150,37 @@ class ResearchOffices {
       return { job: next, result: await invoke(next) };
     }
   }
-  async draft(kind, prompt, folder, request, purpose, signal) {
+  // check(text) throws when the answer cannot be used (no marked JSON, a chat reply instead of the order, missing fields). Then the
+  // next lead who can take this seat gets the same question once, with what was wrong (2026-12-01: Claude twice answered the 执行单
+  // with a chat line and the whole floor stopped on "Unexpected token … is not valid JSON"). Only when that one cannot either does the
+  // person hear about it, in plain words. exclude: leads not to ask first (a retry after an unusable answer); with no one else, the
+  // usual lead is asked again.
+  async draft(kind, prompt, folder, request, purpose, signal, { exclude = [], check = null } = {}) {
     // Algorithm and code orders are the 算法 seat (Claude by default), apart from the research plan.
     const step = kind === 'algorithm' ? 'algorithm' : 'plan';
-    const { job, result } = await this.withLead(kind, j => this.runJob(j, prompt, folder, request, purpose, signal, step));
-    return { job: { ...job, model: result.model }, text: result.text };
+    const lead = (skip) => {
+      try { return this.job(kind, skip); } catch (e) { if (!skip.length) throw e; return this.job(kind); }
+    };
+    const ask = async (first, extra = '') => {
+      const { job, result } = await this.withLead(kind, j => this.runJob(j, prompt + extra, folder, request, purpose, signal, step), first);
+      return { job: { ...job, model: result.model }, text: result.text };
+    };
+    const out = await ask(lead(exclude));
+    if (!check) return out;
+    try {
+      check(out.text);
+      return out;
+    } catch (e) {
+      signal?.throwIfAborted?.();
+      const again = await ask(lead([...exclude, out.job.provider]),
+        '\n上一位的回答没法用（' + room.words(e.message).slice(0, 120) + '）。请严格按上面要求的格式，只交回结果。');
+      try {
+        check(again.text);
+        return { ...again, relayedFrom: out.job.provider };
+      } catch {
+        throw Object.assign(Error(unusableWords([out.job.provider, again.job.provider], purpose)), { unusableAnswer: true });
+      }
+    }
   }
   panel(job, folder) {
     const connected = () => this.agents().filter((a) => a.id !== job.substitution?.expected);
@@ -175,6 +207,8 @@ class ResearchOffices {
       folder,
       null,
       '提出研究方向',
+      undefined,
+      { check: (t) => room.directions(parsed(t, 'DIRECTIONS_JSON').directions) },
     );
     const rows = room.directions(parsed(text, 'DIRECTIONS_JSON').directions);
     const offer = { ...plan, directions: rows, planner: job };
@@ -205,6 +239,8 @@ class ResearchOffices {
         folder,
         s.room,
         '确定算法实现',
+        undefined,
+        { check: (t) => { if (!room.words(t)) throw Error('没有给出实现要求'); } },
       );
       s.implementation = room.words(design.text);
       if (!s.implementation) throw Error('算法拍板方还没有给出可执行的实现要求');
@@ -247,7 +283,8 @@ class ResearchOffices {
       });
       const instruction =
         '安排各研究方向的联合实验。每阶段固定什么、训练什么、在哪个房间跑、量化过关门槛。需要更改算法或代码的部分放在 implementation 中，交给算法规划。只给 JSON {title,stages:[{fix,train,room,gate,thresholds:[{key,op:"<= 或 >=",target:数值}],implementation?}]}。\n';
-      const { job, text } = await this.draft('research', instruction + context, folder, rooms[0], '联合研究方案');
+      const { job, text } = await this.draft('research', instruction + context, folder, rooms[0], '联合研究方案', undefined,
+        { check: (t) => jointPlan(parsed(t, 'JOINT_JSON'), rooms) });
       const plan = await this.designStages(folder, jointPlan(parsed(text, 'JOINT_JSON'), rooms));
       j.lead = job;
       j.basePlan = plan;
@@ -518,4 +555,4 @@ class ResearchOffices {
     return { talk: (f.talk || []).slice(-40).map(room.talkView), ...(f.joint ? { joint: publicJoint(f.joint) } : {}) };
   }
 }
-module.exports = { ResearchOffices, jointPlan, publicJoint, conflict };
+module.exports = { unusableWords, ResearchOffices, jointPlan, publicJoint, conflict };

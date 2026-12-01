@@ -605,9 +605,12 @@ function roleProvider(roleId, what) {
 }
 
 // The second opinion on an outline: preferably not the AI that wrote it (review ranking), otherwise the planner itself.
+// One that just failed twice in a row (coolingDown) or has nothing left is skipped while another can check (2026-12-01 simulation: with
+// Codex out of quota, every chapter of a paper tried Codex first; research and survey floors already skipped it).
 function critic(plannerId) {
-  const have = agents().map(a => a.id);
-  return providers.RANKING.review.find(id => have.includes(id) && id !== plannerId) || plannerId;
+  const have = agents().map(a => a.id).filter(id => id !== plannerId);
+  const fit = have.filter(id => !coolingDown(id) && (liveQuota.low(id)?.left ?? 100) > 0);
+  return providers.RANKING.review.find(id => fit.includes(id)) || providers.RANKING.review.find(id => have.includes(id)) || plannerId;
 }
 
 // Every module of the outline must be handed out to an AI the user has connected now.
@@ -700,6 +703,13 @@ async function realModel(id, model) {
   return picked.model;
 }
 
+// Providers that run through the same program (OpenCode: DeepSeek and 智谱), and the signs that the program, not the account, failed.
+function programSiblings(id) {
+  const p = providers.provider(id);
+  return p.method === 'apikey' ? providers.PROVIDERS.filter(x => x.method === 'apikey' && x.id !== p.id).map(x => x.id) : [];
+}
+const PROGRAM_FAULT = /File not found|Cannot find module|command not found|ENOENT|unknown (?:command|option|argument)|程序没装完整|没能启动|没有找到 .+ 的程序/i;
+
 // Every AI run the app starts goes through here, so it is counted (provider, model, purpose, time; never content).
 const activeOfficeSteps = new Set();
 async function runAI(id, prompt, options = {}) {
@@ -740,8 +750,14 @@ async function runAI(id, prompt, options = {}) {
     ran = true;
     return result;
   } catch (error) {
-    if (error && error.broken && !brokenAI.has(id)) { brokenAI.set(id, 'run'); send('providers:broken', { id }); }
+    // DeepSeek and 智谱 run through the same OpenCode program: when that program itself is at fault (cannot start, cannot read its
+    // task file), the other one is no better off, so it rests with it (2026-12-01 simulation: after 智谱 failed twice, DeepSeek was
+    // still tried once on the same broken program before Gemini Hydrogen took over).
+    const sharing = programSiblings(id).filter(x => settings.available.includes(x));
+    const programAtFault = error && !error.aborted && (error.broken || PROGRAM_FAULT.test(String(error.message || '') + ' ' + String(error.detail || '')));
+    for (const x of error && error.broken ? [id, ...sharing] : []) if (!brokenAI.has(x)) { brokenAI.set(x, 'run'); send('providers:broken', { id: x }); }
     if (error && !error.aborted) noteFailure(id);
+    if (programAtFault) for (const x of sharing) noteFailure(x);
     throw error;
   } finally {
     if (activity) activeOfficeSteps.delete(activity);
@@ -812,6 +828,17 @@ async function quickAnswer(prompt, { folder = null, purpose, timeout = 30000, fa
     return (await ask(next)).tail;
   }
 }
+
+const { replyWithRelay } = require('./provider-relay');
+// The project coordinator for this folder, skipping an AI resting after two failures in a row (coolingDown) and any listed in exclude.
+function coordinatorJobFor(folder, exclude = []) {
+  const p = folder && projectStore ? projectStore.get(folder) : null;
+  const all = agents().filter(a => !exclude.includes(a.id));
+  const resting = all.map(a => a.id).filter(coolingDown);
+  const preference = p?.coordinatorModel && !exclude.includes(p.coordinatorModel.provider) && !resting.includes(p.coordinatorModel.provider) ? p.coordinatorModel : null;
+  return coordinator.pickCoordinatorJob(all, preference, settings.roles.plan, { held: [...throttledProviders(), ...resting] });
+}
+const standInWords = from => providers.provider(from.provider).name + ' 这次没能回答（' + from.why + '），由 ';
 
 function secretOf(id) {
   return providers.provider(id).method === 'apikey' ? secrets.get(id) : null;
@@ -1923,7 +1950,7 @@ function registerActions() {
       const state = await callIn(folder, 'work.state', { request });
       // the office building's gatekeeper is the project assistant: the AI that answers for this project now
       const p = folder && projectStore ? projectStore.get(folder) : null;
-      const job = coordinator.pickCoordinatorJob(agents(), p && p.coordinatorModel, settings.roles.plan, { held: throttledProviders() });
+      const job = coordinatorJobFor(folder);
       const gh = folder ? await githubOf(folder, request) : null;
       await attachReports(state, worker.workspace(request), gh);
       return state && { ...state, live, assistant: job ? job.provider : null, github: gh };
@@ -2055,12 +2082,12 @@ function registerActions() {
     },
     model:async (prompt,scope) => {
       const folder = scope && folderForIdea(scope);
-      const job = coordinator.pickCoordinatorJob(agents(),folder ? projectStore.get(folder).coordinatorModel : null,settings.roles.plan,{held:throttledProviders()});
+      const job = coordinatorJobFor(folder);
       if (!job) return null;
-      try {
-        const res = await runAI(job.provider,prompt,{folder,mode:lightMode(job.provider),model:job.model,secret:secretOf(job.provider),timeout:90000,purpose:scope ? '项目总管讨论想法' : '小区总管讨论想法'});
-        return {output:res.tail,by:providers.provider(job.provider).name};
-      } catch (err) { if (err.aborted || /付费|预算|取消/.test(err.message)) throw err; return null; }
+      const ask = async j => (await runAI(j.provider,prompt,{folder,mode:lightMode(j.provider),model:j.model,secret:secretOf(j.provider),timeout:90000,purpose:scope ? '项目总管讨论想法' : '小区总管讨论想法'})).tail
+        || null;
+      const got = await replyWithRelay(job, failed => coordinatorJobFor(folder, [failed]), ask);
+      return got ? {output:got.value,by:providers.provider(got.job.provider).name} : null;
     },
     plant:ideaActions.planter({building,backend:requireBackend,folderFor:folderForIdea,home:()=>path.join(app.getPath('documents'),'Super Agent 项目'),
       settings,log:(folder,m)=>projectStore.appendMessage(folder,m),notify:(folder,request)=>{ send('floors:changed',{folder,request});tellPhone('requests',request); },
@@ -3094,7 +3121,7 @@ function registerActions() {
     const p = projectStore.get(folder);
     const { overview } = await projectOverview(folder);
     const avail = agents();
-    const coordinatorJob = coordinator.pickCoordinatorJob(avail, p.coordinatorModel, settings.roles.plan, { held: throttledProviders() });
+    const coordinatorJob = coordinatorJobFor(folder);
     return {
       folder,
       name: path.basename(folder) || folder,
@@ -3288,7 +3315,7 @@ function registerActions() {
       const p = projectStore.get(project.folder);
       doing.say('正在判断这是补充还是新需求');
       const route = await coordinator.routeRequest(cleanText, open, p.messages, async prompt => {
-        const fallback = coordinator.pickCoordinatorJob(agents(), p.coordinatorModel, settings.roles.plan, { held: throttledProviders() });
+        const fallback = coordinatorJobFor(project.folder);
         const answer = await quickAnswer(prompt, { folder: project.folder, purpose: project.name + ' · 判断补充还是新需求', fallback });
         return answer === null ? 'unsure' : answer;
       });
@@ -3349,7 +3376,7 @@ function registerActions() {
     const pState = projectStore.get(project.folder);
     const avail = agents();
     const job = coordinator.statusQueryScope(cleanText) === 'project' ? null
-      : coordinator.pickCoordinatorJob(avail, pState.coordinatorModel, settings.roles.plan, { held: throttledProviders() });
+      : coordinatorJobFor(project.folder);
     // Standing in for Gemini (not connected, or its quota nearly used up): said once per project and reason while the app runs.
     if (job && job.switched && standInTold.get(project.folder) !== job.switched) {
       standInTold.set(project.folder, job.switched);
@@ -3376,17 +3403,19 @@ function registerActions() {
           userMessage: cleanText,
           proposeFirst: pState.pacing.proposeFirst,
         }) + '\n项目总管的工作笔记：' + JSON.stringify({expert,shared}) + '\n最多问两个问题。';
-        const options = {folder:project.folder,purpose:project.name + ' · 项目总管回复',mode:lightMode(job.provider),
-          model:job.model,secret:secretOf(job.provider),timeout:90000};
-        // One run per message: a reply with too many questions is cut here (the first ones are kept), not asked for again.
+        // One run per message: a reply with too many questions is cut here (the first ones are kept), not asked for again. When this AI
+        // cannot answer, the next coordinator answers the same message (replyWithRelay), and the person is told who did.
         doing.say('正在想怎么回你');
-        const result = await runAI(job.provider,prompt,options);
-        doing.say('正在整理回复');
-        decision = coordinator.parseCoordinatorOutput(result.tail);
+        const got = await replyWithRelay(job, failed => coordinatorJobFor(project.folder, [failed]), async j => {
+          const result = await runAI(j.provider,prompt,{folder:project.folder,purpose:project.name + ' · 项目总管回复',mode:lightMode(j.provider),
+            model:j.model,secret:secretOf(j.provider),timeout:90000});
+          doing.say('正在整理回复');
+          return coordinator.parseCoordinatorOutput(result.tail);
+        });
+        decision = got ? got.value : null;
         if (decision) decision.reply = ideaGuide.keepQuestions(decision.reply, decision.memoryNote ? 1 : 2);
-      } catch (error) {
-        if (error.aborted || /付费|预算|取消/.test(error.message)) throw error;
-        decision = null;
+        if (got?.from) projectStore.appendMessage(project.folder, { role: 'coordinator', kind: 'note',
+          text: standInWords(got.from) + providers.provider(got.job.provider).name + ' 代答。' });
       } finally {
         coordRunning.delete(project.folder);
       }
@@ -3480,15 +3509,15 @@ function registerActions() {
         let job = null, decision = null;
         try { job = building.offices.job(floorTalk.leadKind(f.template)); } catch { job = null; }
         if (job) {
-          try {
-            doing.say('正在请这一层的 AI 回你');
-            const prompt = floorTalk.floorPrompt({ projectName: project.name, floor: f, view: null, open: [], userMessage: cleanText });
-            const result = await runAI(job.provider, prompt, { folder, purpose: project.name + ' · ' + f.name + ' · 例行对话',
-              mode: lightMode(job.provider), model: job.model, secret: secretOf(job.provider), timeout: 90000 });
-            decision = floorTalk.parseFloorOutput(result.tail, [], f);
-          } catch (error) {
-            if (error.aborted || /付费|预算|取消/.test(error.message)) throw error;
-          }
+          doing.say('正在请这一层的 AI 回你');
+          const prompt = floorTalk.floorPrompt({ projectName: project.name, floor: f, view: null, open: [], userMessage: cleanText });
+          const got = await replyWithRelay(job, failed => building.offices.job(floorTalk.leadKind(f.template), [failed]), async j => {
+            const result = await runAI(j.provider, prompt, { folder, purpose: project.name + ' · ' + f.name + ' · 例行对话',
+              mode: lightMode(j.provider), model: j.model, secret: secretOf(j.provider), timeout: 90000 });
+            return floorTalk.parseFloorOutput(result.tail, [], f);
+          });
+          decision = got ? got.value : null;
+          if (got?.from && decision?.reply) decision.reply = '（' + standInWords(got.from) + providers.provider(got.job.provider).name + ' 代答）' + decision.reply;
         }
         const last = f.routine?.reports?.at(-1);
         reply = decision?.reply || (!isQuestion && !ack && !setting && f.routine?.note
@@ -3509,14 +3538,17 @@ function registerActions() {
     let job = null, decision = null;
     try { job = building.offices.job(floorTalk.leadKind(f.template)); } catch { job = null; }
     if (job) {
-      try {
-        doing.say('正在请这一层的 AI 回你');
-        const prompt = floorTalk.floorPrompt({ projectName: project.name, floor: f, view, open, userMessage: cleanText });
-        const result = await runAI(job.provider, prompt, { folder, purpose: project.name + ' · ' + f.name + ' · 层内对话',
-          mode: lightMode(job.provider), model: job.model, secret: secretOf(job.provider), timeout: 90000 });
-        decision = floorTalk.parseFloorOutput(result.tail, open, f);
-      } catch (error) {
-        if (error.aborted || /付费|预算|取消/.test(error.message)) throw error;
+      doing.say('正在请这一层的 AI 回你');
+      const prompt = floorTalk.floorPrompt({ projectName: project.name, floor: f, view, open, userMessage: cleanText });
+      const got = await replyWithRelay(job, failed => building.offices.job(floorTalk.leadKind(f.template), [failed]), async j => {
+        const result = await runAI(j.provider, prompt, { folder, purpose: project.name + ' · ' + f.name + ' · 层内对话',
+          mode: lightMode(j.provider), model: j.model, secret: secretOf(j.provider), timeout: 90000 });
+        return floorTalk.parseFloorOutput(result.tail, open, f);
+      });
+      decision = got ? got.value : null;
+      if (got) {
+        if (got.from && decision?.reply) decision.reply = '（' + standInWords(got.from) + providers.provider(got.job.provider).name + ' 代答）' + decision.reply;
+        job = got.job;
       }
     }
     const who = job ? (providers.PROVIDERS.find(x => x.id === job.provider) || { name: job.provider }).name : '';

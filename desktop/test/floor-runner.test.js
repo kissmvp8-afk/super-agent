@@ -79,9 +79,13 @@ test('only declared regular files travel from the disposable runner workspace to
   const orders = new FloorOrders({
     floors: { floorOf: () => f, save() {} },
     offices: {
-      draft: async () => {
-        writes.push(1);
-        return { job: { provider: 'claude' }, text: '{"steps":[],"files":[]}' };
+      // like ResearchOffices.draft: the answer is checked, the next lead is asked once, then it stops in plain words
+      draft: async (kind, prompt, folder, request, purpose, signal, { check } = {}) => {
+        for (const provider of ['claude', 'codex']) {
+          writes.push(provider);
+          try { check('{"steps":[],"files":[]}'); return { job: { provider }, text: '{"steps":[],"files":[]}' }; } catch { /* next */ }
+        }
+        throw Object.assign(Error(require('../src/research-offices').unusableWords(['claude', 'codex'], purpose)), { unusableAnswer: true });
       },
       job: () => ({ provider: 'codex' }),
     },
@@ -89,9 +93,9 @@ test('only declared regular files travel from the disposable runner workspace to
   });
   await assert.rejects(
     orders.prepare({ folder: root, request: 'r' }, 'r-1', 'algorithm', '缺少训练步数', { filesNeeded: true }),
-    /仍缺少步骤/,
+    /Claude 和 ChatGPT（Codex） 都没有按要求交回「准备本层执行单」/,
   );
-  assert.equal(writes.length, 2);
+  assert.deepEqual(writes, ['claude', 'codex']);
   assert.equal(f.orders['r-1'].status, 'waiting');
 });
 test('literature runner reads the ordered open full text and delivers a sourced table into the selected vault', async (t) => {
@@ -222,4 +226,32 @@ test('an order prepared earlier runs with the runner chosen now, and a finished 
   assert.deepEqual(given, { provider: 'antigravity', model: 'gemini-4-hydrogen-low', level: 'light' });
   assert.equal(order.status, 'done');
   assert.equal(order.problem, undefined);
+});
+test('a lead that answers with a chat line instead of the order is replaced once, then the person hears it in plain words', async () => {
+  const { ResearchOffices } = require('../src/research-offices');
+  const calls = [];
+  const order = '<<<OFFICE_ORDER_JSON\n{"steps":[{"action":"跑评估","result":"metrics.json"}],"files":[]}\nOFFICE_ORDER_JSON>>>';
+  const make = (answers) => new ResearchOffices({
+    settings: { roles: { plan: 'claude' } },
+    agents: () => [{ id: 'claude' }, { id: 'codex' }, { id: 'antigravity' }],
+    secretOf: () => null,
+    runAI: async (provider, prompt) => { calls.push([provider, /上一位的回答没法用/.test(prompt)]); return { output: answers[provider] ?? '好的，我先看看。' }; },
+  });
+  const f = { id: 'lab' };
+  const floors = { floorOf: () => f, save() {} };
+  // Claude (the 算法 seat) chats; the next lead writes the order, and is told what was wrong with the first answer
+  let orders = new FloorOrders({ floors, offices: make({ codex: order, antigravity: order }), changed() {} });
+  const ready = await orders.prepare({ folder: '/p', request: 'r' }, 'k1', 'algorithm', '第 0 轮');
+  assert.equal(ready.status, 'ready');
+  assert.equal(calls[0][0], 'claude');
+  assert.notEqual(calls[1][0], 'claude');
+  assert.equal(calls[1][1], true);
+  assert.equal(ready.by.provider, calls[1][0]);
+  // nobody hands back an order: the floor stops once, with who and what, never a JSON parser's message
+  calls.length = 0;
+  orders = new FloorOrders({ floors, offices: make({}), changed() {} });
+  await assert.rejects(orders.prepare({ folder: '/p', request: 'r' }, 'k2', 'algorithm', '第 1 轮'), (e) =>
+    /都没有按要求交回「准备本层执行单」/.test(e.message) && !/JSON|token/.test(e.message));
+  assert.equal(calls.length, 2);
+  assert.equal(f.orders.k2.status, 'waiting');
 });
