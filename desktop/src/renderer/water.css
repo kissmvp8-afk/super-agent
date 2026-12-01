@@ -121,7 +121,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
   padding: 9px 14px 8px; box-shadow: var(--shadow-2); }
 .composer:focus-within { border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
   box-shadow: 0 0 0 3px var(--focus), var(--shadow-2); }
-.composer textarea { font-size: var(--fs-m); line-height: 1.5; min-height: 26px; }
+.composer textarea { font-size: var(--fs-m); line-height: 1.5; min-height: 26px; overflow-y: hidden; }
 .composer textarea::placeholder { color: var(--off); }
 .composer-row #send { padding: 6px 18px; border-radius: var(--r-pill); white-space: nowrap; flex: none; }
 

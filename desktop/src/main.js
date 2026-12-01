@@ -296,7 +296,8 @@ function quotaDeps() {
           '--mcp-config', '{"mcpServers":{}}', '--setting-sources', '', '--disable-slash-commands',
           '--no-session-persistence', '--output-format', 'json'], {
           timeout: 20000,
-          env: { ...providers.childEnv('claude', null, process.env), PATH: where.path },
+          // the subscription sign-in only: a stray API key would bill the call and refresh nothing
+          env: (({ ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, ...rest }) => ({ ...rest, PATH: where.path }))(providers.childEnv('claude', null, process.env)),
         });
         return !r.error;
       })().finally(() => { claudeRefreshState.pending = null; });
@@ -318,7 +319,7 @@ async function syncCliLogins({ onlyProvider = null, allowOffline = false } = {})
   let changed = false;
   if ((!onlyProvider || onlyProvider === 'claude') && !settings.connected('claude')) {
     const creds = await quota.readClaudeCredentials(deps).catch(() => null);
-    if (creds && creds.token && (allowOffline || creds.token !== 'oauth-e2e')) {
+    if (creds && creds.token) {
       settings.setConnected('claude', true);
       changed = true;
     }

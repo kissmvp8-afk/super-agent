@@ -174,6 +174,7 @@
     if (!ta) return;
     ta.style.height = 'auto';
     ta.style.height = Math.min(maxHeight, Math.max(ta.scrollHeight, 26)) + 'px';
+    ta.style.overflowY = ta.scrollHeight > maxHeight ? 'auto' : 'hidden';   // no stray scroll arrows on a one-line box
   }
 
 
@@ -1334,10 +1335,9 @@
     const scroller = ui.chatScroll || $('chat-scroll');
     const nearBottom = scroller ? scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 140 : false;
     floorStepsView.update(f && f.steps ? f.steps : null, f ? state.project.folder + ':' + f.id : null);
-    requestAnimationFrame(() => {
-      if (f && nearBottom) scrollChatScroll(true);
-      syncScrollBottom();
-    });
+    // keep the bottom in view right away: waiting a frame could pull back someone who scrolled up in between
+    if (f && nearBottom && scroller) scroller.scrollTop = scroller.scrollHeight;
+    requestAnimationFrame(syncScrollBottom);
   }
   function floorTurns(f) {
     if (!f) return [];
