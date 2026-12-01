@@ -4034,6 +4034,7 @@ async function researchInDepth(question, signal, onStage = () => {}) {
     const stop = () => controller.abort();
     signal?.addEventListener('abort', stop, { once: true });
     browserRun = { controller, folder, deep: true };
+    await pane.show({ focus: false });
     pane.begin('深度研究：' + q.split('\n')[0].slice(0, 60));
     pane.trust({ host: /(^|\.)gemini\.google\.com$/, words: /发送|send|开始研究|start research/i });
     try {

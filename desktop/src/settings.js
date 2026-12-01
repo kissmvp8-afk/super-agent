@@ -184,8 +184,8 @@ class Settings {
     this._save({ ...this.value, surveyPapers: n });
   }
 
-  // Google Scholar through the 浏览器小窗 (no API; 2026-11-30 the person chose on by default)
-  get scholarSearch() { return this.value.scholarSearch !== false; }
+  // Google Scholar through the 浏览器小窗 (no API; off by default so it does not hijack Gemini Deep Research or hit Google's Sorry block page; the 11 open academic APIs still run)
+  get scholarSearch() { return this.value.scholarSearch === true; }
   setScholarSearch(on) { this._save({ ...this.value, scholarSearch: on === true }); }
 
   get cleaningFrequency() { return this.value.cleaningFrequency || 'weekly'; }
