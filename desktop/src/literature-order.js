@@ -207,7 +207,10 @@ async function perform({
       t.why +
       '\n' +
       original;
-    const flat = (x) => String(x || '').replace(/\s+/g, ' ').trim();
+    // compared as text, not as typesetting: curly or corner quotes, full-width punctuation and a word broken across a line in the PDF
+    // ("con- trol") still match the quote copied from it
+    const flat = (x) => String(x || '').normalize('NFKC').replace(/[“”„「」『』]/g, '"').replace(/[‘’]/g, "'")
+      .replace(/(\w)-\s+(\w)/g, '$1$2').replace(/\s+/g, ' ').trim();
     const flatOriginal = flat(original);
     const json = (raw) => {
       try { return JSON.parse(String(raw).trim()); } catch {
@@ -222,7 +225,7 @@ async function perform({
       if (!v || typeof v !== 'object' || !['method', 'data', 'result', 'relevance', 'trust'].every((k) => words(v[k]))) throw Error('文献摘录不完整');
       const quote = flat(v.quote);
       if (quote.length < 8 || !flatOriginal.includes(quote)) throw Error('摘录的原句在原文里找不到');
-      return { ...v, quote };
+      return { ...v, quote: String(v.quote).replace(/\s+/g, ' ').trim() };   // kept as written; only the match ignores typesetting
     };
     const ask = (job) => offices.call(job, prompt, folder, t.source, '整理开放文献', undefined, 'draft');
     const others = (skip) => { try { return typeof offices.job === 'function' ? offices.job('runner', skip) : null; } catch { return null; } };
@@ -234,9 +237,17 @@ async function perform({
       // (2026-12-01 simulation: one failed run declined the whole literature order and sent it back unread).
       if (error?.aborted) throw error;
       const next = others([t.runner?.provider].filter(Boolean));
-      if (!next || next.provider === t.runner?.provider) throw error;
-      v = excerpt(await ask(next));
-      t.runner = author = next;
+      let last = error;
+      if (next && next.provider !== t.runner?.provider) {
+        try { v = excerpt(await ask(next)); t.runner = author = next; last = null; } catch (again) { last = again; }
+      }
+      if (last) {
+        // no reader gave an excerpt that holds against this text: this paper is left out and the others are still read; a service
+        // that could not run at all still ends the order as before (it is retried as a whole)
+        if (last.aborted || !/文献摘录不完整|原句在原文里找不到/.test(String(last.message))) throw last;
+        problems.push((s.title || '一篇文献') + '：执行员没能给出能在原文里核对的摘录，已跳过');
+        return;
+      }
     }
     // A real quote can still carry a wider conclusion than the paper tested ("controlled start states" written up as "any start
     // state, with pushes too"). Another AI reads the original against the stated result; only what the original supports is kept,

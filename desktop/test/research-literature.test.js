@@ -287,4 +287,21 @@ test('an invented quote is a failed excerpt and a widened conclusion is cut back
   const t3={order:{sources:['https://arxiv.org/abs/2411.00011'],limit:1},source:'r',why:'刹车',runner:{provider:'glm'}};
   await assert.rejects(perform({t:t3,folder:os.tmpdir(),read:async()=>({text:original}),offices:{...offices,call:async()=>JSON.stringify({method:'a',data:'b',result:widened,relevance:'c',trust:'d',quote:'任何初态下都能稳定停车'})}}),/原文|文献/);
   assert.equal((t3.papers||[]).length,0);
+  // a quote copied with other typesetting (straight quotes and commas, a word broken across a PDF line) still counts
+  const t4={order:{sources:['https://arxiv.org/abs/2411.00012'],limit:1},source:'r',why:'刹车',runner:{provider:'deepseek'}};
+  await perform({t:t4,folder:os.tmpdir(),read:async()=>({text:'The “brake con- troller” stops within 2 s, under controlled starts.'}),offices:{...offices,call:async(job,prompt,f,s,purpose)=>purpose==='核对文献结论'
+    ? JSON.stringify({supported:true,kept:'x',unsupported:''})
+    : JSON.stringify({method:'a',data:'b',result:'stops within 2 s',relevance:'c',trust:'d',quote:'The "brake controller" stops within 2 s'})}});
+  assert.equal(t4.papers.length,1);assert.equal(t4.papers[0].excerpt,'The "brake controller" stops within 2 s');
+});
+// one paper whose excerpt cannot be checked against its text is left out; the other papers of the order are still read
+test('a paper with no checkable excerpt is skipped, not the whole order',async()=>{
+  const texts={'https://arxiv.org/abs/2411.00020':'第一篇：受控初态下两秒内停稳，重复二十次。','https://arxiv.org/abs/2411.00021':'第二篇：低附着路面制动距离更长，重复十次。'};
+  let reading='';
+  const offices={job:(kind,skip=[])=>{const id=['deepseek','antigravity'].find(p=>!skip.includes(p)); if(!id) throw Error('没有可用的 AI'); return {provider:id};},
+    call:async(job,prompt,f,s,purpose)=>purpose==='核对文献结论'?JSON.stringify({supported:true,kept:'x',unsupported:''})
+      :JSON.stringify({method:'a',data:'b',result:'r',relevance:'c',trust:'d',quote:reading.startsWith('第一篇')?'从来没有写过的一句话':'低附着路面制动距离更长'})};
+  const t={order:{sources:Object.keys(texts),limit:2},source:'r',why:'刹车',runner:{provider:'deepseek'}};
+  await assert.rejects(perform({t,folder:os.tmpdir(),read:async(url)=>{reading=texts[url.replace('/pdf/','/abs/').replace(/\.pdf$/,'')]||Object.values(texts)[Object.keys(texts).indexOf(url)]||'';return {text:reading};},offices}),/跳过/);
+  assert.equal(t.papers.length,1);assert.match(t.papers[0].excerpt,/低附着/);
 });
