@@ -175,7 +175,8 @@ test('the phone sees a slim view: the project name, never its folder', async () 
   try {
     const token = await t.pair();
     const state = await t.call('POST', '/api/state', { body: {}, token });
-    assert.deepEqual({ ...state.json, projectId: undefined }, { project: '记账', projectId: undefined, working: [], ideas: 0, allowStart: true, handsOff: 'watch', canHandsOff: false });
+    assert.deepEqual({ ...state.json, projectId: undefined, addresses: undefined }, { project: '记账', projectId: undefined, addresses: undefined, working: [], ideas: 0, allowStart: true, handsOff: 'watch', canHandsOff: false });
+    assert.deepEqual(state.json.addresses, ['http://192.168.1.20:' + t.port]);   // where else this computer answers: addresses, never folders
     assert.match(state.json.projectId, /^[0-9a-f]{16}$/);
     assert.ok(!state.text.includes('/Users/'));
     const list = await t.call('POST', '/api/requests', { body: {}, token });
@@ -877,5 +878,32 @@ test('重做综合 from the phone names a floor and needs the start permission',
     const ok = await api({ floor: 'f1' });
     assert.equal(ok.status, 200, ok.text);
     assert.deepEqual(calls, [['redo-synthesis', { floor: 'f1' }]]);
+  } finally { await t.cleanup(); }
+});
+
+test('one QR code, every address: the computer lists its addresses, and a paired phone moves to another with a one-time code', async () => {
+  const t = await setup();
+  try {
+    const token = await t.pair();
+    t.link.setPublic('https://super-agent.tail1234.ts.net');
+    const state = await t.call('POST', '/api/state', { token, body: {} });
+    assert.equal(state.json.addresses[0], 'https://super-agent.tail1234.ts.net');
+    assert.deepEqual(state.json.addresses.slice(1), ['http://192.168.1.20:' + t.port]);
+    const page = await t.call('GET', '/');
+    assert.match(page.headers['content-security-policy'], /img-src 'self' data: https:\/\/super-agent\.tail1234\.ts\.net/);
+    assert.equal((await t.call('POST', '/api/handoff', { body: {} })).status, 401);
+    const { code } = (await t.call('POST', '/api/handoff', { token, body: {} })).json;
+    const moved = await t.call('POST', '/api/resume', { body: { code } });
+    assert.equal(moved.status, 200, moved.text);
+    assert.notEqual(moved.json.token, token);
+    assert.equal((await t.call('POST', '/api/state', { token: moved.json.token, body: {} })).status, 200);
+    assert.equal((await t.call('POST', '/api/state', { token, body: {} })).status, 200, 'the old address keeps working');
+    assert.equal((await t.call('POST', '/api/resume', { body: { code } })).status, 403, 'one use');
+    assert.equal(t.link.devices().length, 1, 'still one phone');
+    const late = (await t.call('POST', '/api/handoff', { token, body: {} })).json.code;
+    t.tick(121000);
+    assert.equal((await t.call('POST', '/api/resume', { body: { code: late } })).status, 403, 'two minutes');
+    t.link.forget(t.link.devices()[0].id);
+    assert.equal((await t.call('POST', '/api/state', { token: moved.json.token, body: {} })).status, 401, '断开 forgets every address');
   } finally { await t.cleanup(); }
 });

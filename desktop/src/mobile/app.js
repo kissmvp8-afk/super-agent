@@ -32,26 +32,59 @@
   // ---- talking to the computer -------------------------------------------------------------------------------------------
 
   class Away extends Error {}
-  async function api(name, body = {}) {
+  // a decision made while the computer could not be reached: kept on this phone and sent when it answers again (outbox)
+  class Kept extends Error {}
+  // Reading again is harmless, so a read that failed is tried once more a moment later (a lift, a tunnel, Wi-Fi handing over to
+  // mobile data) before the page calls the computer away.
+  const READS = new Set(['state', 'projects', 'requests', 'messages', 'research', 'outline', 'work', 'floor-document', 'ideas', 'push-key', 'start-words', 'shot', 'shot-points', 'report-diff']);
+  // What may wait on this phone while the computer is away, and be sent when it is back: answers to what was asked, stopping,
+  // a 递单, a line of material. Never what spends money or cannot be taken back (开工 approval, 合并, a paid round): those need the
+  // computer there at the moment they are given. Answers bound to a version the computer checks are refused there if things moved on.
+  const KEEPABLE = new Set(['decide', 'retry', 'review-choice', 'ticket-decide', 'expert-draft', 'field-verdict', 'research-pivot', 'research-joint',
+    'stop', 'research-stop', 'stop-joint', 'attention-seen', 'redo-synthesis', 'paper-confirm']);
+  const keepable = (name, body) => KEEPABLE.has(name) || (name === 'floor-document' && body.action && body.action !== 'view')
+    || (name === 'research-choice' && body.option !== 'pay');
+  async function api(name, body = {}, { keep = true } = {}) {
     let res;
+    const call = () => fetch('/api/' + name, {
+      method: 'POST', cache: 'no-store',
+      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
+      body: JSON.stringify(body),
+    });
     try {
-      res = await fetch('/api/' + name, {
-        method: 'POST', cache: 'no-store',
-        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
-        body: JSON.stringify(body),
-      });
+      res = await call();
     } catch {
-      setOnline(false);
-      throw new Away('电脑不在线');
+      try {
+        if (!READS.has(name)) throw new Error('away');
+        await new Promise(r => setTimeout(r, 1500));
+        res = await call();
+      } catch {
+        setOnline(false);
+        if (keep && token && keepable(name, body)) { keepForLater(name, body); throw new Kept('电脑暂时连不上，已经记下，连上后自动发送'); }
+        throw new Away('电脑不在线');
+      }
     }
     setOnline(true);
     const data = await res.json().catch(() => null);
-    if (res.status === 401 && name !== 'pair') { forgetToken(); throw new Error(data && data.error || '需要重新连接'); }
+    if (res.status === 401 && name !== 'pair' && name !== 'resume') { forgetToken(); throw new Error(data && data.error || '需要重新连接'); }
     if (!res.ok) throw new Error(data && data.error || '没能完成，请再试一次');
     return data;
   }
 
+  // A short drop (a few seconds) changes nothing on the screen: only when the computer stays away does the page say so.
+  let awayTimer = null;
   function setOnline(yes) {
+    if (!yes && online !== false) {
+      if (!awayTimer) awayTimer = setTimeout(() => { awayTimer = null; markOnline(false); }, online === null ? 0 : 8000);
+      return;
+    }
+    clearTimeout(awayTimer); awayTimer = null;
+    markOnline(yes);
+    // back after a drop too short to show: what was kept meanwhile goes now
+    if (yes && store.get('outbox', []).length) sendKept();
+    if (yes && store.get('queue', []).length) sendQueued();
+  }
+  function markOnline(yes) {
     if (online === yes) return;
     online = yes;
     for (const el of [$('link'), $('link-p'), $('link-s')]) {
@@ -59,8 +92,49 @@
       el.classList.toggle('off', !yes);
       el.querySelector('span').textContent = yes ? '已连上电脑' : awayWords();
     }
+    if (!yes) drawKept();
     $('list').querySelectorAll('[data-suggestions]').forEach(updateCreateButton);
-    if (yes) sendQueued();
+    if (yes) { sendQueued(); sendKept(); }
+  }
+
+  // ---- the outbox: decisions made while the computer was away (KEEPABLE), sent in order once it answers --------------------
+  function keepForLater(name, body) {
+    const kept = store.get('outbox', []).filter(k => Date.now() - k.at < 24 * 3600 * 1000);
+    // the same question answered twice: the later answer stands
+    const same = k => k.name === name && JSON.stringify({ ...k.body, approve: 0, side: 0, go: 0, keep: 0 }) === JSON.stringify({ ...body, approve: 0, side: 0, go: 0, keep: 0 });
+    store.set('outbox', [...kept.filter(k => !same(k)), { name, body, at: Date.now() }].slice(-30));
+    drawKept();
+  }
+  let sendingKept = false;
+  async function sendKept() {
+    if (sendingKept || !token) return;
+    sendingKept = true;
+    let sent = 0, refused = 0;
+    try {
+      for (let box = store.get('outbox', []); box.length; box = store.get('outbox', [])) {
+        const k = box[0];
+        try {
+          if (Date.now() - k.at < 24 * 3600 * 1000) { await api(k.name, k.body, { keep: false }); sent++; }
+        } catch (error) {
+          if (error instanceof Away) return;   // away again: the rest waits
+          refused++;                            // things moved on meanwhile (answered on the computer, a newer round)
+        }
+        store.set('outbox', store.get('outbox', []).slice(1));
+      }
+    } finally {
+      sendingKept = false;
+      drawKept();
+      if (sent || refused) {
+        toast(refused ? '刚才记下的操作：' + sent + ' 个已发送，' + refused + ' 个电脑上已经变了，没再发' : '刚才记下的 ' + sent + ' 个操作已发送');
+        refresh();
+      }
+    }
+  }
+  function drawKept() {
+    const n = store.get('outbox', []).length;
+    for (const el of [$('link'), $('link-p'), $('link-s')]) {
+      if (online === false) el.querySelector('span').textContent = awayWords() + (n ? ' · ' + n + ' 个操作等电脑上线后发送' : '');
+    }
   }
 
   function awayWords() {
@@ -76,6 +150,54 @@
   }
 
   // ---- pairing -------------------------------------------------------------------------------------------------------------
+
+  // ---- one QR code, every address: the computer says where it can be reached (state.addresses, the best first: its fixed public
+  // address, then Tailscale, then home Wi-Fi). When the best one is not where this page is, the page checks it answers (by loading
+  // the computer's icon from there) and moves over with a one-time code; this address keeps its own token as a way back. The
+  // Android app is told every address it can fall back on, so it tries the next when one does not answer.
+  const shell = window.SuperAgentShell;   // the Android app (android/): standalone() below is a page on an iPhone's home screen
+  function reachable(origin, ms = 5000) {
+    return new Promise(resolve => {
+      const img = new Image(), timer = setTimeout(() => { img.src = ''; resolve(false); }, ms);
+      img.onload = () => { clearTimeout(timer); resolve(true); };
+      img.onerror = () => { clearTimeout(timer); resolve(false); };
+      img.src = origin + '/icon.svg?probe=' + Date.now();
+    });
+  }
+  let moving = false;
+  async function addresses(list) {
+    if (!Array.isArray(list) || !list.length) return;
+    store.set('addresses', list);
+    try { if (shell && typeof shell.remember === 'function') shell.remember(location.origin, JSON.stringify(list)); } catch { /* an older app */ }
+    const best = list[0], here = location.origin;
+    // a page added to an iPhone's home screen stays at its own address (moving would leave the home-screen app)
+    if (moving || best === here || (standalone() && !shell) || open || ask.value.trim()) return;
+    const tried = store.get('moveTried', {});
+    if (Date.now() - (tried[best] || 0) < 6 * 3600 * 1000) return;
+    tried[best] = Date.now(); store.set('moveTried', tried);
+    moving = true;
+    try {
+      if (!await reachable(best)) return;
+      const { code } = await api('handoff', {}, { keep: false });
+      location.replace(best + '/#hand=' + code);
+    } catch { /* stay here: this address still works */ } finally { moving = false; }
+  }
+  async function resume(code) {
+    history.replaceState(null, '', location.pathname);
+    show('pair');
+    $('pair').classList.add('busy');
+    $('pair-words').textContent = '正在换到电脑的固定网址…';
+    try {
+      const result = await api('resume', { code }, { keep: false });
+      token = result.token;
+      store.set('token', token);
+      start();
+    } catch (error) {
+      $('pair-words').textContent = error.message;
+    } finally {
+      $('pair').classList.remove('busy');
+    }
+  }
 
   async function pair(code) {
     history.replaceState(null, '', location.pathname);   // the code is used once; keep it out of the address bar
@@ -131,6 +253,7 @@
       if (seq !== refreshSeq) return;
       state = s;
       seenAt = Date.now();
+      addresses(s.addresses);
       store.set('state', state);
       store.set('seenAt', seenAt);
       if (!at) { projects = list.projects; district = list.district; store.set('projects', projects); store.set('district', district); }
@@ -1893,12 +2016,16 @@
         }
       } catch { /* the computer went away */ }
       setOnline(false);
-      await new Promise(r => setTimeout(r, wait));
+      await new Promise(r => { wakeListen = r; setTimeout(r, wait); });
+      wakeListen = null;
       wait = Math.min(wait * 2, 30000);
     }
   }
-
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && token) refresh(); });
+  // the phone woke up, or its network came back: try again now instead of after the back-off
+  let wakeListen = null;
+  const again = () => { if (!token || document.hidden) return; wakeListen?.(); refresh(); };
+  window.addEventListener('online', again);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) again(); });
   setInterval(() => { if (token && !document.hidden) refresh(); }, 30000);
 
   function start(link = '') {
@@ -1910,7 +2037,9 @@
   }
 
   const code = (location.hash.match(/^#pair=([A-Za-z0-9_-]{10,60})$/) || [])[1];
+  const hand = (location.hash.match(/^#hand=([A-Za-z0-9_-]{10,60})$/) || [])[1];
   if (code) pair(code);
+  else if (hand) resume(hand);
   else if (token) start(location.hash);
   else show('pair');
 })();

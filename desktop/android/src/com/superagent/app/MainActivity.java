@@ -30,6 +30,10 @@ import java.util.Arrays;
  * 「用手机连接」, or paste the address. After that it opens the computer's phone page (desktop/src/mobile/) straight away; the page
  * keeps its own token and its last progress, exactly as in a phone browser.
  *
+ * One QR code, every address: the computer's page tells the app each address the computer can be reached at (remember()), the
+ * best first, and which of them this phone is signed in at. When the one it opens does not answer (away from home, the router
+ * gave the computer a new address), the app tries the next one it is signed in at before it shows 「连不上你的电脑」.
+ *
  * Nothing here talks to the computer itself; the shell only remembers which computer (scheme://host:port) to open.
  */
 public class MainActivity extends Activity {
@@ -90,6 +94,34 @@ public class MainActivity extends Activity {
 
     String home() { return prefs.getString("home", null); }
 
+    /** The computer's addresses this phone is signed in at, the one that worked last first ("homes", one origin per line). */
+    java.util.List<String> homes() {
+        java.util.List<String> list = new java.util.ArrayList<>();
+        String h = home();
+        if (h != null) list.add(h);
+        for (String x : prefs.getString("homes", "").split("\n")) if (!x.isEmpty() && !list.contains(x)) list.add(x);
+        return list;
+    }
+
+    /** Every address the computer said it has (where the page may move to), one origin per line. */
+    boolean known(String url) {
+        String origin = originOf(url);
+        if (origin == null) return false;
+        for (String x : prefs.getString("known", "").split("\n")) if (origin.equals(x)) return true;
+        return homes().contains(origin);
+    }
+
+    static String originOf(String url) {
+        if (url == null) return null;
+        Uri u = Uri.parse(url.trim());
+        String scheme = u.getScheme();
+        if (!("http".equals(scheme) || "https".equals(scheme)) || u.getHost() == null || u.getHost().isEmpty()) return null;
+        return scheme + "://" + u.getHost() + (u.getPort() > 0 ? ":" + u.getPort() : "") + "/";
+    }
+
+    /** Which address to try after `failed` did not answer: the next one signed in at, not tried since the last success. */
+    java.util.Set<String> triedNow = new java.util.HashSet<>();
+
     static boolean isAssets(String url) {
         if (url == null) return false;
         Uri u = Uri.parse(url);
@@ -97,11 +129,8 @@ public class MainActivity extends Activity {
     }
 
     boolean isHome(String url) {
-        String home = home();
-        if (url == null || home == null) return false;
-        Uri a = Uri.parse(url), b = Uri.parse(home);
-        return a.getScheme() != null && a.getScheme().equals(b.getScheme()) && a.getHost() != null && a.getHost().equals(b.getHost())
-            && a.getPort() == b.getPort();
+        String origin = originOf(url);
+        return origin != null && homes().contains(origin);
     }
 
     void openSetup(String why) {
@@ -121,7 +150,8 @@ public class MainActivity extends Activity {
                 String scheme = u.getScheme();
                 if (!("http".equals(scheme) || "https".equals(scheme)) || u.getHost() == null || u.getHost().isEmpty()) return;
                 String home = scheme + "://" + u.getHost() + (u.getPort() > 0 ? ":" + u.getPort() : "") + "/";
-                prefs.edit().putString("home", home).apply();
+                // a new QR code: a new start (another computer, or this one after 断开)
+                prefs.edit().putString("home", home).putString("homes", "").putString("known", "").apply();
                 String fragment = u.getFragment();
                 web.clearHistory();
                 web.loadUrl(home + (fragment != null && !fragment.isEmpty() ? "#" + fragment : ""));
@@ -145,6 +175,35 @@ public class MainActivity extends Activity {
         }
 
         /** The computer's page, when it shows its own 「连上你的电脑」: the phone needs a new QR code, so show the app's scanner. */
+        /**
+         * The computer's page, once it is signed in here: `here` works for this phone; `list` is every address the computer has
+         * (JSON array of origins, the best first). The page may move to one of those; the app opens `here` first next time.
+         */
+        @JavascriptInterface
+        public void remember(final String here, final String list) {
+            runOnUiThread(new Runnable() { public void run() {
+                String at = originOf(web.getUrl()), origin = originOf(here);
+                if (at == null || !at.equals(origin) || !known(at)) return;
+                StringBuilder all = new StringBuilder();
+                try {
+                    org.json.JSONArray a = new org.json.JSONArray(list == null ? "[]" : list);
+                    for (int i = 0; i < a.length() && i < 6; i++) {
+                        String o = originOf(a.optString(i, ""));
+                        if (o != null) all.append(o).append('\n');
+                    }
+                } catch (org.json.JSONException e) { /* keep what was known */ }
+                java.util.List<String> homes = homes();
+                homes.remove(at);
+                homes.add(0, at);
+                StringBuilder h = new StringBuilder();
+                for (int i = 1; i < homes.size() && i < 6; i++) h.append(homes.get(i)).append('\n');
+                SharedPreferences.Editor e = prefs.edit().putString("home", at).putString("homes", h.toString());
+                if (all.length() > 0) e.putString("known", all.toString());
+                e.apply();
+                triedNow.clear();
+            }});
+        }
+
         @JavascriptInterface
         public void needPair(final String words) {
             runOnUiThread(new Runnable() { public void run() {
@@ -170,7 +229,7 @@ public class MainActivity extends Activity {
 
         @Override
         public boolean shouldOverrideUrlLoading(WebView view, String url) {   // the String form: built against API 23
-            if (isAssets(url) || isHome(url)) return false;
+            if (isAssets(url) || isHome(url) || known(url)) return false;   // the page moving to another of the computer's addresses
             // anything else (a link out of the page) opens in the phone's browser
             try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); } catch (ActivityNotFoundException e) { /* nothing can open it */ }
             return true;
@@ -179,7 +238,13 @@ public class MainActivity extends Activity {
         @Override
         public void onReceivedError(WebView view, WebResourceRequest req, WebResourceError error) {
             // the computer is off, asleep or on another network, and the page was never saved on this phone
-            if (req.isForMainFrame() && !isAssets(req.getUrl().toString())) openSetup("offline");
+            if (!req.isForMainFrame() || isAssets(req.getUrl().toString())) return;
+            // this address does not answer: the next one this phone is signed in at, then 「连不上你的电脑」
+            String failed = originOf(req.getUrl().toString());
+            if (failed != null) triedNow.add(failed);
+            for (String h : homes()) if (!triedNow.contains(h)) { triedNow.add(h); view.loadUrl(h); return; }
+            triedNow.clear();
+            openSetup("offline");
         }
 
         @Override
