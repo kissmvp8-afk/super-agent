@@ -1,4 +1,5 @@
 'use strict';
+const { checkedOptions } = require('./survey-fixture');
 // End-to-end walk through a building with a research floor, in the real app window (Linux: run under xvfb-run). Fake `claude` and
 // `codex` programs stand in for the vendors' CLIs; the "training machine" is this computer, the training a short shell command and
 // the evaluation a Python one-liner that writes super_agent_metrics.json. No account, credential or network is used.
@@ -84,8 +85,8 @@ if [ "$1" = "exec" ]; then input=$(cat); echo "codex $*" >> '${log}'
     *DOCUMENT_JSON*) case "$input" in
       *"目标：写一份制动试验报告"*)
         floor=$(printf '%s\\n' "$input" | sed -nE 's/.*(f-[0-9a-f]{12}) 调研层.*/\\1/p' | head -1)
-        ${say(M.document, { pass: true, note: '已核对制动周报中的实测数据。', messages: [{ to: '楼总管', floor: 'TARGET_FLOOR', kind: 'reopen', text: '补充制动数据的采样条件' }] })} | sed "s/TARGET_FLOOR/$floor/g" ;;
-      *) ${say(M.document, { pass: true, note: '已核对制动周报中的实测数据。' })} ;;
+        ${say(M.document, { pass: true, note: '已核对制动周报中的实测数据。', checks:checkedOptions(['控制初速度','提高力矩'],'固定初速度可以比较制动效果。提高力矩受设备限制',['固定初速度','提高力矩']), messages: [{ to: '楼总管', floor: 'TARGET_FLOOR', kind: 'reopen', text: '补充制动数据的采样条件' }] })} | sed "s/TARGET_FLOOR/$floor/g" ;;
+      *) ${say(M.document, { pass: true, note: '已核对制动周报中的实测数据。', checks:checkedOptions(['控制初速度','提高力矩'],'固定初速度可以比较制动效果。提高力矩受设备限制',['固定初速度','提高力矩']) })} ;;
       esac ;;
     *CHAPTER_JSON*) ${say(M.chapter,{pass:true,note:'出处原文与论断相符',sourceChecks:[{id:'S1',supported:true,evidence:'固定初速度可以比较制动效果'}]})} ;;
     *CRITIQUE_JSON*) ${say(M.critique, { verdict: 'ok', problems: ['只跑了一个随机种子，提升可能有运气成分'] })} ;;
@@ -102,9 +103,10 @@ async function main() {
   const bin = path.join(work, 'bin'); fs.mkdirSync(bin);
   const project = path.join(work, 'tita-刹车'); fs.mkdirSync(project);
   fs.writeFileSync(path.join(project, 'rewards.py'), 'BRAKE = 1.0\n');
+  fs.writeFileSync(path.join(project,'制动周报.md'),'固定初速度可以比较制动效果。提高力矩受设备限制。');
   const topicProject = path.join(work, 'tita-论文'); fs.mkdirSync(topicProject);
   fs.writeFileSync(path.join(topicProject,'rewards.py'),'BRAKE = 1.0\n');
-  fs.writeFileSync(path.join(topicProject,'制动周报.md'),'固定初速度可以比较制动效果。\n');
+  fs.writeFileSync(path.join(topicProject,'制动周报.md'),'固定初速度可以比较制动效果。提高力矩受设备限制。\n');
   const proProject = path.join(work, '专业开发'); fs.mkdirSync(proProject);
   const vault = path.join(work, 'vault'); fs.mkdirSync(vault);
   const userData = path.join(work, 'user-data'); fs.mkdirSync(userData);
@@ -498,7 +500,8 @@ async function main() {
     assert.equal(routine.paused,false);
     const localNote = path.join(work, 'extra_research_note.md');
     fs.writeFileSync(localNote, '# 额外资料\n实测补充说明\n');
-    const imported = await page.evaluate(fp => window.superAgent.importFloorMaterial({ filePath: fp }), localNote);
+    await app.evaluate(({dialog}, selected) => { dialog.showOpenDialog = async () => ({ canceled:false, filePaths:[selected] }); }, localNote);
+    const imported = await page.evaluate(() => window.superAgent.importFloorMaterial());
     assert.equal(imported.canceled, false);
     assert.equal(imported.relPath, '资料室/extra_research_note.md');
     await page.locator('#research-page button', { hasText: '返回项目' }).click();

@@ -1,0 +1,99 @@
+'use strict';
+
+const { clean } = require('./paper-sources');
+const { words } = require('./research-rooms');
+
+// Treat the abstract/PDF/catalogue URLs for a paper as one source. Local names are case sensitive.
+function sourceKey(label) {
+  const name = label.trim().replace(/^\[\[([^\]]+)\]\]$/, '$1');
+  const arxiv = name.match(/^https:\/\/arxiv\.org\/(?:abs|pdf)\/([^?#]+?)(?:\.pdf)?(?:[?#].*)?$/i);
+  if (arxiv) return 'arxiv:' + arxiv[1].replace(/v\d+$/i, '');
+  const pmc = name.match(/^https:\/\/(?:europepmc\.org\/articles\/|www\.ebi\.ac\.uk\/europepmc\/webservices\/rest\/|pmc\.ncbi\.nlm\.nih\.gov\/articles\/)(PMC\d+)(?:\/|$)/i);
+  if (pmc) return pmc[1].toUpperCase();
+  if (/^https:\/\/doi\.org\//i.test(name)) return name.toLowerCase();
+  return /^https:/i.test(name) ? name : name.replace(/\.md$/i, '');
+}
+
+function proposalSummary({ goal, notes, thresholds, conclusion, options, verdict, problems }) {
+  const { scrubText } = require('./redaction');
+  return (scrubText(JSON.stringify({ goal, notes, thresholds, conclusion, options, verdict, problems }))?.text || '').slice(0,3000);
+}
+
+function evidenceGap(report, prose) {
+  const gap = words(report.evidenceGap);
+  if (gap && !/^(?:无|没有|暂无|无缺口|没有缺口|资料充足|none|n\/a|null)[。.!]?$/i.test(gap)) return gap;
+  // Older model responses put decision-critical missing evidence in their notes.
+  const line = String(prose || '').split(/[\n。！？!?]/).find(s =>
+    /(?:缺少|缺乏|尚无|还缺|缺失|仍缺|lack(?:s|ing)?|missing).*(?:资料|文献|原文|依据|对照|反例|证据|evidence|baseline|sources?)/i.test(s) &&
+    /(?:无法|难以|不能|不足以|影响|决定|cannot|unable|decide).*(?:方向|选择|价值|训练|判断|选型|投入|direction|train|choice|worth)/i.test(s));
+  return words(line);
+}
+
+async function surveySources(labels, papers, resolve) {
+  const unique = new Map();
+  for (const label of labels) if (!unique.has(sourceKey(label))) unique.set(sourceKey(label), label);
+  const sources = [...unique.values()];
+  const texts = {};
+  for (const [i, source] of sources.entries()) {
+    const stored = papers.find(p => p.excerpt && sourceKey(p.link) === sourceKey(source));
+    if (stored) texts['S' + (i + 1)] = stored.excerpt;
+  }
+  Object.assign(texts, await resolve({ sources, texts }));
+  const records = [], missing = [], seen = new Set();
+  for (const [i, source] of sources.entries()) {
+    const text = clean(texts['S' + (i + 1)]);
+    if (!text) missing.push(source);
+    else if (!seen.has(text)) {
+      seen.add(text);
+      records.push({ id: 'S' + (records.length + 1), source, text: text.slice(0, Math.min(4000, Math.floor(24000 / sources.length))) });
+    }
+  }
+  return { records, missing };
+}
+
+function quoted(record, raw) {
+  const quote = typeof raw === 'string' && clean(raw);
+  return record && quote && quote.length >= 8 && quote.length <= 600 && !quote.includes('[已隐藏') && clean(record.text).includes(quote);
+}
+
+function surveyChecks(draft, review, records) {
+  const checks = draft.options.map(({ title }) => {
+    const row = Array.isArray(review.checks) && review.checks.find(c => c?.option === title);
+    const record = row && records.find(r => r.id === row.source);
+    if (!quoted(record, row?.quote) || !words(row.reason)) return null;
+    const quote = clean(row.quote);
+    const term = words(row.term) || title;
+    return { option: title, source: record.source, quote, reason: words(row.reason), ...(quote.includes(term) ? { term } : {}) };
+  });
+  return checks.every(Boolean) ? checks : null;
+}
+
+// A single direct comparison can cover two options. Repeating one method sentence cannot.
+function comparisonGap(checks) {
+  for (const [i, a] of checks.entries()) {
+    for (const b of checks.slice(i + 1)) {
+      if (a.source !== b.source || !(a.quote.includes(b.quote) || b.quote.includes(a.quote))) continue;
+      if (a.term && b.term && a.term !== b.term) continue;
+      return '请补查「' + a.option + '」与「' + b.option + '」的直接比较或各自依据；当前两项重复引用同一段，原文里还分不清两种方法';
+    }
+  }
+  return '';
+}
+
+function ticketEvidence(ticket) {
+  return { id: ticket.id, question: ticket.text, status: ticket.status, reason: ticket.decision,
+    sources: (ticket.papers || []).map((p, i) => ({ id: 'S' + (i + 1), source: p.link, text: p.excerpt || '', result: p.result, relevance: p.relevance, trust: p.trust })) };
+}
+
+function decisions(raw, receipts) {
+  return receipts.map(t => {
+    const decision = Array.isArray(raw.evidenceDecisions) && raw.evidenceDecisions.find(d => d?.ticket === t.id);
+    if (decision?.action === 'pause') throw Error('研究负责人建议先暂停：' + (words(decision.reason) || t.question));
+    const source = decision && t.sources.find(s => s.id === decision.source);
+    if (!['keep','change'].includes(decision?.action) || !words(decision.reason) || !quoted(source, decision.quote))
+      throw Error('研究负责人还需对照回单原文说明保留或调整什么：' + t.question);
+    return { ticket: t.id, action: decision.action, source: source.source, quote: clean(decision.quote), reason: words(decision.reason) };
+  });
+}
+
+module.exports = { sourceKey, proposalSummary, evidenceGap, surveySources, surveyChecks, comparisonGap, ticketEvidence, decisions };

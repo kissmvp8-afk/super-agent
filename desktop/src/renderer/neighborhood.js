@@ -43,7 +43,7 @@ window.Neighborhood = (() => {
           const uploadBtn = button('city-decide-btn main', '导入本地文献并继续', async () => {
             busy(true);
             try {
-              const res = await window.superAgent.importFloorMaterial();
+              const res = await window.superAgent.importFloorMaterial({ project: it.project });
               if (!res || res.canceled || !res.relPath) { busy(false); return; }
               await onDecide(it, { approve: true, files: [res.relPath], detail: say.value });
             } catch { busy(false); }

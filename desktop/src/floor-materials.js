@@ -26,7 +26,7 @@ function normalizeFiles(files) {
   for (const raw of files) {
     if (typeof raw !== 'string') continue;
     const rel = raw.trim().replace(/\\/g, '/').replace(/^\[\[([^\]]+)\]\]$/, '$1');
-    if (!rel || !safeInventoryPath(rel) || out.includes(rel)) continue;
+    if (!rel || !safeInventoryPath(rel) || !ALLOWED_EXT.test(rel) || out.includes(rel)) continue;
     out.push(rel);
     if (out.length >= 8) break;
   }
@@ -54,36 +54,41 @@ function importMaterial(folder, sourcePath) {
 
   const { stem, ext } = sanitizeFileName(path.basename(sourcePath));
   const buf = fs.readFileSync(sourcePath);
+  if (ext === '.pdf' && buf.length > require('./public-document').MAX_PDF) throw new MaterialError('可读取的 PDF 最大为 8 MB，请选取相关章节');
+  if (TEXT_EXT.test(ext) && blockingKinds(buf.toString('utf8')).length) throw new MaterialError('资料中含有账号密钥，请先移除后再导入');
   const digest = crypto.createHash('sha256').update(buf).digest('hex');
 
   const destDir = locate(root, [MATERIAL_DIR]);
   fs.mkdirSync(destDir, { recursive: true });
 
-  let fileName = stem + ext;
-  for (let n = 1; n <= 50; n++) {
-    const candidate = n === 1 ? fileName : `${stem}-${n}${ext}`;
-    const target = locate(root, [MATERIAL_DIR, candidate]);
-    if (fs.existsSync(target)) {
-      const existingStat = fs.lstatSync(target, { throwIfNoEntry: false });
-      if (existingStat?.isFile() && !existingStat.isSymbolicLink() && existingStat.size === buf.length) {
-        const same = crypto.createHash('sha256').update(fs.readFileSync(target)).digest('hex') === digest;
-        if (same) {
-          fileName = candidate;
-          break;
+  // Publish the exact bytes that were checked. Readers never see a half-written note.
+  const staging = path.join(destDir, '.import-' + crypto.randomUUID() + '.tmp');
+  const fd = fs.openSync(staging, 'wx', 0o600);
+  try {
+    try { fs.writeFileSync(fd, buf); } finally { fs.closeSync(fd); }
+    for (let n = 1; n <= 51; n++) {
+      const suffix = n === 1 ? '' : '-' + (n === 51 ? digest.slice(0, 16) : n);
+      const name = stem + suffix + ext;
+      const relPath = MATERIAL_DIR + '/' + name;
+      if (!safeInventoryPath(relPath)) throw new MaterialError('资料路径不安全');
+      const target = locate(root, [MATERIAL_DIR, name]);
+      try {
+        try { fs.linkSync(staging, target); }
+        catch (error) {
+          if (!['EPERM', 'ENOSYS', 'EOPNOTSUPP', 'ENOTSUP'].includes(error.code)) throw error;
+          fs.copyFileSync(staging, target, fs.constants.COPYFILE_EXCL);
         }
+      } catch (error) {
+        if (error.code !== 'EEXIST') throw error;
+        const stat = fs.lstatSync(target);
+        if (!stat.isFile() || stat.size !== buf.length || !fs.readFileSync(target).equals(buf)) continue;
       }
-      continue;
+      return { relPath, wikiRef: '[[' + relPath + ']]', name, size: buf.length };
     }
-    const tmp = target + '.' + crypto.randomUUID() + '.tmp';
-    fs.writeFileSync(tmp, buf, { flag: 'wx', mode: 0o600 });
-    fs.renameSync(tmp, target);
-    fileName = candidate;
-    break;
+    throw new MaterialError('资料室已有多份同名文件，请换一个资料名');
+  } finally {
+    fs.rmSync(staging, { force:true });
   }
-
-  const relPath = MATERIAL_DIR + '/' + fileName;
-  if (!safeInventoryPath(relPath)) throw new MaterialError('资料路径不安全');
-  return { relPath, wikiRef: '[[' + relPath + ']]', name: fileName, size: buf.length };
 }
 
 function stageMaterials(projectFolder, files, targetFolder) {
@@ -96,6 +101,7 @@ function stageMaterials(projectFolder, files, targetFolder) {
       const src = locate(projectFolder, parts);
       const st = fs.lstatSync(src, { throwIfNoEntry: false });
       if (!st || st.isSymbolicLink() || !st.isFile() || st.size > MAX_MATERIAL_BYTES) continue;
+      if (TEXT_EXT.test(rel) && blockingKinds(fs.readFileSync(src, 'utf8')).length) continue;
       const dst = locate(targetFolder, parts);
       if (!fs.existsSync(dst)) {
         fs.mkdirSync(path.dirname(dst), { recursive: true });

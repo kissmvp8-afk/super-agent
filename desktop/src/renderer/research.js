@@ -32,6 +32,7 @@
       const r = v.rounds[v.rounds.length - 1];
       let words;
       if (v.status === 'done') words = '这一层做完了' + (v.best !== null ? '，最好的是第 ' + v.best + ' 轮' : '');
+      else if (v.evidenceReview && !v.ask && v.status !== 'stopped') words = '正在补查会影响训练方向的资料：' + v.evidenceReview.questions[0].text;
       else if (v.running && !v.roadmap) words = (nameOf(v.who && v.who.maker) || 'AI') + ' 正在看你的训练项目，拟实验路线图……';
       else if (v.running && r) {
         words = '第 ' + r.n + ' 轮「' + r.title + '」· ' + (v.stepWords[r.step] || r.step);
@@ -42,7 +43,7 @@
       else words = '停着';
       line.append(el('span', 'rs-dot-live' + (v.running ? ' on' : v.ask ? ' ask' : '')), el('span', '', words));
       if (v.running) line.append(button('停下', 'link', () => act(() => api.researchStop(request))));
-      else if (v.status !== 'done' && !v.ask) line.append(button('接着做', 'link', () => act(() => api.researchStart(request))));
+      else if (v.status !== 'done' && !v.ask && (!v.evidenceReview || v.status === 'stopped')) line.append(button('接着做', 'link', () => act(() => api.researchStart(request))));
       return line;
     }
 

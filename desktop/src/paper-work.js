@@ -70,6 +70,23 @@ function confirmEvidence(s, input) {
 
 async function evidenceFor(engine, s) {
   const evidence = await engine.paperEvidence(s.folder, s.request);
+  const { normalizeFiles } = require('./floor-materials');
+  const { LOCAL_TEXT } = require('./paper-sources');
+  const attachments = (s.userNotes || []).flatMap(n => normalizeFiles(n.files)).filter(file => LOCAL_TEXT.test(file));
+  if (attachments.length || s.paper?.supplementSources?.length) {
+    const additions = [...new Set([...(s.paper.supplementSources || []), ...attachments.map(file => '[[' + file + ']]')])];
+    s.paper.supplementSources = additions;
+    // Preserve citation numbers in existing chapters when a later floor delivers another source.
+    const current = [...new Set([...evidence.sources, ...additions])];
+    const sources = (s.paper.evidence?.sources || []).map(label => current.includes(label) ? label : '');
+    for (const label of current) if (!sources.includes(label)) sources.push(label);
+    const texts = {};
+    for (const [i, label] of evidence.sources.entries()) {
+      const text = evidence.texts?.['S' + (i + 1)];
+      if (text) texts['S' + (sources.indexOf(label) + 1)] = text;
+    }
+    Object.assign(evidence, { sources, texts });
+  }
   if (!engine.paperSources) return evidence;
   const resolved = await engine.paperSources(s.folder, evidence);
   return { ...evidence, texts: { ...evidence.texts, ...resolved } };

@@ -1,4 +1,5 @@
 'use strict';
+const { checkedOptions } = require('./survey-fixture');
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -172,7 +173,7 @@ test('documents.supply() injects materials/notes and re-runs failed or finished 
           sources: [imported.wikiRef],
         }) + '\nDOCUMENT_JSON>>>' };
       }
-      return { tail: '<<<DOCUMENT_JSON\n' + JSON.stringify({ pass: true, note: '出处清晰可靠' }) + '\nDOCUMENT_JSON>>>' };
+      return { tail: '<<<DOCUMENT_JSON\n' + JSON.stringify({ pass: true, note: '出处清晰可靠', checks: checkedOptions(['SAC-Lagrangian','PPO'],'SAC-Lagrangian 相比 PPO 在带约束控制上收敛更稳') }) + '\nDOCUMENT_JSON>>>' };
     },
   });
 
@@ -274,4 +275,61 @@ test('floor-talk keeps ops routine floors in answer mode and blocks request crea
   assert.match(prompt, /关注退步/);
   const parsed = floorTalk.parseFloorOutput('<<<COORD_JSON\n{"action":"create_request","request_text":"新建需求","reply":"好"}\nCOORD_JSON>>>', [], floor);
   assert.equal(parsed.action, 'answer');
+});
+
+test('project B receives its bulletin attachment even when project A is open; only the native selection is imported', async t => {
+  const dir = tmpDir(t), a = path.join(dir, 'a'), b = path.join(dir, 'b');
+  fs.mkdirSync(a); fs.mkdirSync(b);
+  const selected = path.join(dir, 'report.md');
+  fs.writeFileSync(selected, '只给 B 的对照资料');
+  const handlers = {}, picked = [];
+  let chosen = selected;
+  require('../src/floor-actions').register({
+    handle: (name, action) => { handlers[name] = action; }, dataDir:dir, projectInfo:()=>({folder:a}),
+    folderForProject:id=>id==='B' ? b : null, pickMaterial:async folder=>{ picked.push(folder); return chosen; },
+    settings:{roles:{},notesVault:()=>null}, agents:()=>[], send(){}, notify(){},
+  });
+  const attach = handlers['floors:import-material'];
+  const result = await attach({project:'B', filePath:path.join(dir,'unselected.md')});
+  assert.equal(fs.readFileSync(path.join(b,result.relPath),'utf8'),'只给 B 的对照资料');
+  assert.equal(fs.existsSync(path.join(a,'资料室')),false);
+  await assert.rejects(attach({project:'removed'}),/找不到/);
+  chosen = null;
+  assert.deepEqual(await attach({filePath:selected}), {canceled:true});
+  assert.deepEqual(picked,[b,a]);
+});
+
+test('an import after fifty name collisions returns the newly imported bytes and never replaces an older copy', t => {
+  const root = tmpDir(t), project = path.join(root,'project'), dest = path.join(project,'资料室');
+  fs.mkdirSync(dest,{recursive:true});
+  for (let n=1; n<=50; n++) fs.writeFileSync(path.join(dest,'note' + (n===1?'':'-'+n) + '.md'),String(n));
+  const source = path.join(root,'note.md');
+  fs.writeFileSync(source,'另一份原文');
+  const saved = importMaterial(project, source);
+  assert.equal(fs.readFileSync(path.join(project,saved.relPath),'utf8'),'另一份原文');
+  assert.equal(importMaterial(project,source).relPath,saved.relPath);
+  assert.equal(fs.readFileSync(path.join(dest,'note-50.md'),'utf8'),'50');
+  assert.equal(fs.readdirSync(dest).length,51);
+});
+
+test('a temporary literature outage has one automatic retry after reconnect, including across a restart', async t => {
+  const project = tmpDir(t), file = path.join(project,'floors.json');
+  let floors = new FloorStore(file), available = false, attempts = 0;
+  const [survey,lab] = floors.add(project,[{template:'survey'},{template:'research'}]); floors.assign(project,lab,'req');
+  const services = () => ({floors,changed(){},research:()=>({get:()=>null}),offices:{
+    draft:async()=>({job:{},text:JSON.stringify({status:'accept',reason:'核对范围',steps:['查基线'],search:'baseline',limit:1})}),
+    job:()=>({provider:'test'}),
+  },dispatch:async()=>{ attempts++; if (!available) throw Object.assign(Error('全文检索超时'),{needsMaterial:true,retryable:true}); return '已找回原文'; }});
+  let tickets = new FloorTickets(services());
+  const {id} = await tickets.request(project,'req',{kind:'literature',floor:survey,text:'找原文',why:'核对基线'});
+  let row = tickets.all(project).find(t=>t.id===id);
+  assert.equal(row.needsUser,false);
+  await tickets.retryDue(project,false,row.retryAt-1);
+  await tickets.retryDue(project,true,row.retryAt+1);
+  assert.equal(attempts,1);
+  floors = new FloorStore(file); tickets = new FloorTickets(services());
+  row=tickets.all(project)[0]; available=true;
+  await tickets.retryDue(project,false,row.retryAt);
+  await tickets.retryDue(project,false,Number.MAX_SAFE_INTEGER);
+  assert.equal(attempts,2); assert.equal(row.status,'done');
 });

@@ -829,7 +829,8 @@ function registerActions() {
   building = floorActions.register({
     reviewAvailable, grades:()=>scorecard?.cells, quotas:()=>liveQuota.forRouting(quota.LIVE), shadow:(...a)=>dispatchShadow(...a), credentials:secrets,openBrowser:url=>shell.openExternal(url),
     pickFolder:async()=>{const pick=await dialog.showOpenDialog(window,{title:'选择 Google Drive 同步文件夹',properties:['openDirectory']});return pick.canceled?null:pick.filePaths[0];},
-    pickMaterial:async()=>{const pick=await dialog.showOpenDialog(window,{title:'导入资料到项目资料室',properties:['openFile'],filters:[{name:'研究与文档资料',extensions:['pdf','md','txt','csv','json','yaml','yml','toml','bib','tex','png','jpg','jpeg','webp']}]});return pick.canceled?null:pick.filePaths[0];},
+    folderForProject:id=>phoneActions.folderFor(id),
+    pickMaterial:async folder=>{const pick=await dialog.showOpenDialog(window,{title:'导入资料到「'+path.basename(folder)+'」的资料室',properties:['openFile'],filters:[{name:'研究与文档资料',extensions:['pdf','md','txt','csv','json','yaml','yml','toml','bib','tex','png','jpg','jpeg','webp']}]});return pick.canceled?null:pick.filePaths[0];},
     stageRefs:(request,dir)=>(attachments?attachments.stageInto(request,dir):''),
     officesFor: (folder, items) => projectBrief(folder, items.map(item => ({ ...item, pr: prState(item.id) })), false, true).floors,
     inventoryAssets: folder=>github?.link(folder)?.assets || [],
@@ -3413,13 +3414,8 @@ function registerActions() {
     if (f.template === 'ops') {
       const mine = building.floors.say(folder, f.id, { role: 'user', text: cleanText });
       let reply = '';
-      if (/^(?:请|帮我)?(?:现在|立即|马上)?(?:检查|巡检|跑一次|更新简报)/.test(cleanText) || /(?:立即|现在|马上)(?:检查|巡检)/.test(cleanText)) {
-        if (f.routine && !f.routine.enabled) {
-          f.routine.enabled = true;
-          f.routine.status = 'scheduled';
-          building.floors.save();
-        }
-        building.recurring.run(folder, f, true).catch(() => {});
+      if (/^(?:请)?(?:帮我)?(?:现在|立即|马上)?(?:检查|巡检|跑一次|更新简报)(?:一下|一次)?[吧。！!]?$/u.test(cleanText.trim())) {
+        building.recurring.run(folder, f, 'once').catch(() => {});
         reply = '已开始按这一层的规则立刻巡检，稍等片刻就能在下面看到新简报。';
       } else {
         const isQuestion = /[？?]$/.test(cleanText) || /^(?:怎么|为什么|最近|上次|什么|多少|看下|汇报|状态)/.test(cleanText);

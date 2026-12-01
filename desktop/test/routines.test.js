@@ -126,3 +126,15 @@ test('pausing while a report waits on budget cancels that call and preserves the
   assert.equal(f.routine.status, 'paused');
   assert.deepEqual(f.routine.reports, []);
 });
+
+test('asking to check once leaves a paused weekly schedule paused',async()=>{
+  const f = {...floor,routine:{enabled:false,status:'paused',slot:17,schedule:schedule(floor.goal)}};
+  let reads=0, clock=friday(10);
+  const ops=new Routines({store:{save(){}},now:()=>clock,notify(){},changed(){},
+    read:()=>{ reads++; return {rows:[{request:'a',n:1,metrics:[{key:'x',value:1,target:2,op:'<='}]}]}; },write:async()=>'已整理'});
+  await ops.run('p',f,'once');
+  assert.equal(f.routine.reports.length,1);
+  assert.equal(f.routine.slot,17); assert.equal(f.routine.enabled,false);
+  clock+=7*86400000; await ops.run('p',f);
+  assert.equal(reads,1);
+});

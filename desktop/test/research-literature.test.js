@@ -1,0 +1,248 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { register } = require('../src/floor-actions');
+const { perform } = require('../src/literature-order');
+const { evidenceGap, surveySources, surveyChecks } = require('../src/research-evidence');
+const { checkedOptions } = require('./survey-fixture');
+
+const gap = '尚无低附着地面的对照或反例，无法判断该方向是否比传统控制器值得投入。';
+const source = '[[低附着.md]]';
+const quote = '低附着工况下传统控制器比改奖励的制动距离更短';
+const answer = text => ({ output:text, tail:text });
+const tagged = (tag, data) => answer('<<<' + tag + '\n' + JSON.stringify(data) + '\n' + tag + '>>>');
+
+function setup(t, { pause = false, decline = false, lone = false, blind = false } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'research-evidence-'));
+  t.after(() => fs.rmSync(dir, { recursive:true, force:true }));
+  const folder = path.join(dir, 'tita'), vault = path.join(dir, 'vault');
+  fs.mkdirSync(folder); fs.mkdirSync(vault);
+  fs.writeFileSync(path.join(folder, 'train.py'), '# synthetic research project');
+  fs.writeFileSync(path.join(vault, '低附着.md'), quote + '。');
+  const calls = [];
+  const proposal = { goal:'验证刹车方向', thresholds:[{ key:'distance', label:'距离', op:'<=', target:0.5, unit:'米' }],
+    train:'echo train', eval:'echo evaluate', notes:gap };
+  const options = [{ title:'改奖励', tradeoff:'需要实测' }, { title:'传统控制', tradeoff:'先比较基线' }];
+  const b = register({ dataDir:dir, handle(){}, projectInfo:()=>({folder}),
+    backend:()=>({request:async()=>[]}), settings:{ roles:{plan:'claude',research:{provider:'codex',model:'astra'}}, critics:[], notesVault:()=>vault },
+    agents:()=>['codex','antigravity','claude'].map(id=>({id})), critic:a=>a==='antigravity'?'claude':'antigravity',
+    secretOf:()=>null, notify(){}, send(){}, confirmExternal:async()=>true, expertServices:{offline:()=>true},
+    runAI:async(provider, prompt, {activity})=>{
+      const call = kind => calls.push({kind,provider,prompt});
+      if (prompt.includes('PANEL_CRITIC_JSON')) { call('panel'); return tagged('PANEL_CRITIC_JSON',{items:[{point:'低附着对照',stance:'agree',reason:'纳入对照',topic:'detail'}]}); }
+      if (prompt.includes('PANEL_REPLY_JSON')) return tagged('PANEL_REPLY_JSON',{replies:[{n:1,reply:'adopt',replyReason:'先复测传统控制'}]});
+      if (prompt.includes('你是收单层的拍板方')) { call('ticket'); return answer(JSON.stringify({
+        status:decline?'decline':pause?'unsure':'accept',reason:'核对直接对照',steps:['读低附着对照'],sources:[source],paid:false })); }
+      if (activity.name==='整理开放文献') { call('extract'); assert.match(prompt,new RegExp(quote)); return answer(JSON.stringify({
+        title:'低附着对照',method:'同初速试验',data:'台架',result:quote,relevance:'用于选择基线',trust:'限于台架',quote })); }
+      if (prompt.includes('OFFICE_ORDER_JSON')) return tagged('OFFICE_ORDER_JSON',{steps:[{action:'比较两个控制方案',result:'调研报告'}],files:[]});
+      if (activity.request==='survey') {
+        if (activity.step==='draft') {
+          call('survey-draft');
+          const sources=prompt.includes(quote)?[source,source]:['[[不存在.md]]'];
+          return tagged('DOCUMENT_JSON',{options,reason:'先做基线',chosen:'传统控制',sources});
+        }
+        call('survey-review');
+        assert.match(prompt,new RegExp(quote));
+        return tagged('DOCUMENT_JSON',{pass:true,note:'按工况比较',checks:blind?[]:checkedOptions(options.map(o=>o.title),quote)});
+      }
+      if (activity.step==='roadmap') {
+        call('roadmap');
+        if (!prompt.includes('刚收到的文献回单')) return tagged('ROADMAP_JSON',proposal);
+        assert.match(prompt,new RegExp(quote));
+        const id=b.tickets.all(folder).find(row=>row.source==='research').id;
+        return tagged('ROADMAP_JSON',{...proposal,notes:'低附着工况先复测传统控制基线',evidenceDecisions:[
+          {ticket:id,action:'change',source:'S1',quote:blind?'从未出现在原文的句子':quote,reason:'新增同初速的传统控制基线'}]});
+      }
+      throw Error('unexpected '+activity.step);
+    }});
+  const layers=b.floors.add(folder,(lone?['research']:['survey','research']).map(template=>({template})));
+  const lab=layers.at(-1), survey=lone?null:layers[0];
+  const start=async()=>{
+    b.floors.assign(folder,lab,'research'); b.research.create('research',folder,'研究 tita 刹车');
+    await b.research.start('research');
+  };
+  return {b,folder,lab,survey,calls,start};
+}
+
+test('a plain-language decision gap orders literature, then the research lead and panel both see the counterexample', async t=>{
+  const {b,folder,lab,survey,calls,start}=setup(t);
+  await start();
+  const ticket=b.tickets.all(folder)[0], s=b.research.get('research');
+  assert.equal(ticket.from,lab);assert.equal(ticket.to,survey);assert.equal(ticket.status,'done');
+  assert.deepEqual(calls.map(c=>c.kind),['roadmap','ticket','extract','roadmap','panel']);
+  assert.match(calls.at(-1).prompt,new RegExp(quote));
+  assert.equal(s.ask.kind,'roadmap');assert.equal(s.roadmap.evidenceDecisions[0].action,'change');
+  assert.equal(s.rounds.length,0);
+  await b.research.start('research');assert.equal(calls.length,5);
+});
+
+test('an unconfirmed research room wakes on a later receipt; the same order and review are used once', async t=>{
+  const {b,folder,calls,start}=setup(t,{pause:true,lone:true});
+  await start();
+  const ticket=b.tickets.all(folder)[0];
+  assert.equal(ticket.from,ticket.to);assert.equal(ticket.status,'asked');
+  assert.equal(b.research.get('research').roadmap,null);
+  assert.throws(()=>b.research.confirm('research'),/资料/);
+  await b.research.restore(folder,'research',{});
+  assert.equal(calls.filter(c=>c.kind==='roadmap').length,1);
+  await b.tickets.decide(folder,{floor:ticket.to,ticket:ticket.id,approve:true});
+  await b.research.start('research');
+  assert.equal(b.research.get('research').ask.kind,'roadmap');
+  assert.equal(b.tickets.all(folder).length,1);
+  assert.equal(calls.filter(c=>c.kind==='panel').length,1);
+});
+
+test('declined material and an invented supporting quote cannot unlock training', async t=>{
+  for (const settings of [{decline:true},{blind:true}]) {
+    const {b,calls,start}=setup(t,settings);
+    await start();
+    const s=b.research.get('research');
+    assert.equal(s.ask.kind,'stuck');assert.equal(s.roadmap,null);assert.equal(s.rounds.length,0);
+    assert.equal(calls.filter(c=>c.kind==='panel').length,0);
+  }
+});
+
+test('a survey replaces an unreadable source by fetching primary material for itself and sends verified comparisons upstairs',async t=>{
+  const {b,folder,survey,lab,calls}=setup(t);
+  b.floors.assign(folder,survey,'survey');
+  b.documents.create(folder,'survey','survey','比较低附着刹车');
+  await b.documents.start('survey');
+  const state=b.documents.get('survey');
+  assert.equal(state.status,'done',state.error);assert.deepEqual(state.draft.sources,[source]);
+  assert.equal(state.draft.checks.length,2);assert.match(b.floors.stairs(folder,lab),new RegExp(quote));
+  assert.deepEqual(calls.map(c=>c.kind),['survey-draft','ticket','extract','survey-draft','survey-review']);
+});
+
+test('a yes without source-specific comparisons never publishes a survey',async t=>{
+  const {b,folder,survey}=setup(t,{blind:true});
+  b.floors.assign(folder,survey,'survey');b.documents.create(folder,'survey','survey','对照');
+  await b.documents.start('survey');
+  assert.equal(b.documents.get('survey').status,'waiting');
+  assert.ok(!b.floors.floor(folder,survey).handoff);assert.equal(b.tickets.all(folder).length,1);
+});
+
+test('alternative searches reuse papers across catalogues and keep partial work for the next attempt',async ()=>{
+  const queries=[],reads=[], t={order:{search:'specific',alternative:'broader',limit:6,minimum:2,sources:[]},source:'r',why:'对比研究'};
+  const one={url:'https://arxiv.org/abs/2411.00001',download:'one'}, two={url:'https://arxiv.org/abs/2411.00002',download:'two'};
+  let enough=false;
+  const deps={t,folder:os.tmpdir(),lookup:async q=>{queries.push(q);return q==='broader'?[{...one,url:one.url.replace('/abs/','/pdf/')},...(enough?[two]:[])]:[one];},
+    read:async addr=>{reads.push(addr);return {text:addr + " " + quote};},
+    offices:{call:async()=>JSON.stringify({title:'对照',data:'合成',method:'对照',result:quote,trust:'合成',relevance:'考虑',quote})}};
+  await assert.rejects(perform(deps),e=>e.needsMaterial && /已读 1 篇/.test(e.message));
+  assert.deepEqual(queries,['specific','broader']);assert.deepEqual(reads,['one']);
+  enough=true;assert.match(await perform(deps),/已读 2 篇/);assert.deepEqual(reads,['one','two']);
+});
+
+test('source aliases count once, failed reads cannot back a decision, ordinary uncertainties remain notes',async()=>{
+  const {records,missing}=await surveySources(['A','[[A.md]]','B','missing'],[],async()=>({S1:quote,S2:quote}));
+  assert.equal(records.length,1);assert.deepEqual(missing,['missing']);
+  assert.equal(surveyChecks({options:[{title:'A'}]},{checks:checkedOptions(['A'],'原文里找不到这句话')},records),null);
+  assert.equal(evidenceGap({evidenceGap:'无'},'设置已确认'),'');
+  assert.ok(evidenceGap({},gap));assert.equal(evidenceGap({},'尚无奖励曲线，先按确认的计划跑基线。'),'');
+});
+
+
+test('a single passage must identify both alternatives before it can back both comparisons',()=>{
+  const { comparisonGap }=require('../src/research-evidence');
+  const titles=['改奖励','传统控制'];
+  function check(text) {
+    return surveyChecks({options:titles.map(title=>({title}))},{checks:checkedOptions(titles,text)},[{id:'S1',source,text}]);
+  }
+  assert.match(comparisonGap(check('只在干燥平面上控制了初速度')),/重复引用/);
+  assert.equal(comparisonGap(check(quote)),'');
+});
+
+test('two different catalogue records with identical original text count as one and cost one extraction',async()=>{
+  let extractions=0;
+  const t={order:{sources:[],search:'braking',limit:2},why:'比较方法'};
+  await assert.rejects(perform({t,folder:os.tmpdir(),lookup:async()=>[1,2].map(n=>({url:'https://arxiv.org/abs/0000.0000'+n,download:'paper'+n})),
+    read:async()=>({text:quote}),offices:{call:async()=>{extractions++; return JSON.stringify({method:'对照',data:'实测',result:quote,relevance:'选方向',trust:'台架'});}}}),
+    e=>e.needsMaterial && /已读 1 篇，尚缺 1 篇/.test(e.message));
+  assert.equal(extractions,1);
+});
+
+test('an old saved roadmap and receipt are rechecked from the primary note before confirmation',async t=>{
+  const {b,folder,calls,start}=setup(t);
+  await start();
+  const state=b.research.get('research');
+  delete state.roadmap.evidenceReviewed;
+  delete state.roadmap.evidenceDecisions;
+  const old=b.tickets.all(folder)[0];
+  delete old.papers[0].excerpt;
+  b.floors.save();
+  state.status='stopped'; b.research.save(state);
+  const prior=calls.length;
+  await b.research.restore(folder,'research',{});
+  assert.equal(calls.length,prior,'a deliberately stopped room must stay stopped');
+  state.status='waiting'; b.research.save(state);
+  assert.throws(()=>b.research.confirm('research'),/先等补充资料/);
+  await b.research.start('research');
+  const checked=b.research.get('research');
+  assert.equal(checked.roadmap.evidenceDecisions[0].quote,quote);
+  assert.equal(checked.ask.kind,'roadmap');assert.equal(checked.rounds.length,0);
+  assert.equal(calls.filter(c=>c.kind==='extract').length,1);
+});
+
+test('the public full-text reader negotiates XML at the Europe PMC endpoint',async t=>{
+  const https=require('node:https');
+  const { PassThrough }=require('node:stream');
+  const { EventEmitter }=require('node:events');
+  t.mock.method(https,'get',(_url,opts,receive)=>{
+    const req=new EventEmitter();
+    process.nextTick(()=>{
+      const res=new PassThrough();
+      res.statusCode=opts.headers.Accept==='application/xml'?200:406;
+      res.headers={'content-type':'application/xml'};
+      receive(res); res.end('<article>Measured on a test bench</article>'); req.emit('close');
+    });
+    return req;
+  });
+  const official=require('../src/public-document');
+  const result=await official.readOfficial('https://www.ebi.ac.uk/europepmc/webservices/rest/PMC123/fullTextXML',0,true);
+  assert.equal(result.extension,'xml'); assert.equal(result.text,'Measured on a test bench');
+});
+
+test('a declined source stays unresolved after a text-only retry; a readable attachment can support a fresh decision',async t=>{
+  const {b,calls,start}=setup(t,{decline:true});
+  await start();
+  b.research.retry('research',{note:'再试一次'}); await b.research.start('research');
+  assert.equal(b.research.get('research').ask.kind,'stuck');
+  assert.equal(calls.filter(c=>c.kind==='roadmap').length,1);
+  b.research.retry('research',{note:'补上对照原文',files:['低附着.md']}); await b.research.start('research');
+  const s=b.research.get('research');
+  assert.equal(s.ask.kind,'roadmap');assert.equal(s.roadmap.evidenceDecisions[0].quote,quote);
+  assert.equal(calls.filter(c=>c.kind==='panel').length,1);
+});
+
+test('a shorter model suggestion cannot override the requested number of papers; a ceiling remains a ceiling',()=>{
+  const { requiredSources }=require('../src/literature-order');
+  const order={limit:6,minimum:1,sources:[]};
+  assert.equal(requiredSources(order,{why:'查六篇原文以选方向'}),6);
+  assert.equal(requiredSources(order,{text:'至少 6 篇不同的原文'}),6);
+  assert.equal(requiredSources(order,{text:'最多查六篇，有直接对照即可'}),1);
+  assert.equal(requiredSources(order,{text:'最多 6 篇，有直接对照即可'}),1);
+  assert.equal(requiredSources(order,{text:'换一种方法'}),1);
+});
+
+test('a full page of unavailable arXiv hits still falls through to readable Europe PMC originals',async()=>{
+  const queries=[],read=[];
+  const t={why:'查制动对照',order:{search:'braking',limit:1,sources:[]}};
+  await perform({t,folder:os.tmpdir(),fetcher:async url=>{
+    queries.push(url.hostname);
+    return url.hostname==='export.arxiv.org'
+      ? {ok:true,text:async()=>'<feed><entry><id>http://arxiv.org/abs/2501.00001</id></entry></feed>'}
+      : {ok:true,json:async()=>({resultList:{result:[{isOpenAccess:'Y',pmcid:'PMC123',title:'同初态对照'}]}})};
+  },read:async url=>{
+    read.push(url);
+    if(url.startsWith('https://arxiv.org/')) throw Error('这份全文不可读');
+    return {text:quote};
+  },offices:{call:async()=>JSON.stringify({method:'对照',data:'低附着',result:quote,relevance:'比较',trust:'台架'})}});
+  assert.deepEqual(queries,['export.arxiv.org','www.ebi.ac.uk']);
+  assert.equal(read.length,2);
+  assert.equal(t.papers.length,1); assert.match(t.papers[0].link,/PMC123$/);
+});
