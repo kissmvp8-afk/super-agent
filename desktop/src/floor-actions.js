@@ -481,16 +481,19 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
   }
   // 「重做综合」: the floor's offices all delivered but the synthesis failed or was stopped. Runs it again from the delivered
   // handoffs (no new experiment); a finished floor gets its handoff and package replaced, an unfinished one hands over now.
-  async function redoSynthesis(folder, input = {}) {
+  const redoFlights = new (require('./single-flight').SingleFlight)();
+  // Two 重做 presses for the same floor share one run (and one model call).
+  function redoSynthesis(folder, input = {}) {
     const f = floors.floor(folder, id(input.floor));
+    return redoFlights.run(folder + '\0' + f.id, () => redoOnce(folder, f.id));
+  }
+  async function redoOnce(folder, floorId) {
+    const f = floors.floor(folder, floorId);
     if (f?.template !== 'research' || f.requests.length < 2 || f.requests.some(r => !f.deliveries?.[r])) throw Error('这一层的方向还没有全部交付');
     if (!f.synthesisPending && f.synthesis && f.state === 'done') return { ok: true };   // this version is already handed over
     const out = await synthesizeRooms(folder, f.id);
     if (!out) return { ok: false };
-    const wasDone = f.state === 'done';
-    floors.finish(folder, f.id, out.pkg, out.text);
-    if (!wasDone) await topics.advance(folder);
-    floors.refreshRelays(folder, f.id);   // an upper floor's unused 开工 draft follows the new handoff
+    await handOver(folder, f.id, out.pkg, out.text, f.requests);
     const vault = vaultOf(folder);
     if (vault) try { obsidian.writePackage(vault, { project: path.basename(folder), floor: f.name, text: out.text, pkg: out.pkg }); } catch { /* the vault went offline */ }
     send('floors:changed', { folder });
@@ -504,9 +507,15 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       if(roomFloor.requests.some(id=>!roomFloor.deliveries[id])) return;
       const out=await synthesizeRooms(folder,roomFloor.id);
       if(!out) return;
-      ({text,pkg}=out);
+      return handOver(folder, roomFloor.id, out.pkg, out.text, roomFloor.requests);
     }
-    const ticket = pivotTicket(folder, deliveredRequest);
+    return handOver(folder, floor, pkg, text, [deliveredRequest]);
+  }
+  // The one place a floor's handoff goes up (first delivery, a reopened floor's new delivery, 「重做综合」): the floor package and
+  // text, the named 补单 back to the research office that asked for it, unused 开工 drafts above (floors.finish), the next floor.
+  async function handOver(folder, floor, pkg, text, requests) {
+    const many = requests.length > 1;
+    const ticket = requests.map(r => pivotTicket(folder, r)).filter(Boolean).find(t => !many || !t.handoff);
     // Persist the named handoff with the floor package. Other deliveries on this floor must not wake the researcher.
     if (ticket && text) ticket.handoff = text.slice(0, 4000);
     floors.finish(folder, floor, pkg, text);

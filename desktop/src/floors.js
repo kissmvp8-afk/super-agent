@@ -192,17 +192,10 @@ class FloorStore {
         next.relayDraft = relay(f, next);
       }
     }
+    // A floor delivered again (reopened, 补测, 重做综合): drafts made from its earlier handoff that nobody used follow the new one.
+    for (const x of p.floors) if (x !== f && x.relayDraft?.fromFloorId === f.id && !x.requests.length) x.relayDraft = relay(f, x);
     this.save();
     return next ? next.id : null;
-  }
-
-  // A floor's handoff was rewritten (研究层「重做综合」): the relay drafts made from it that nobody has used yet follow it.
-  refreshRelays(folder, id) {
-    const p = this._project(folder), f = this.floor(folder, id);
-    let n = 0;
-    for (const x of p?.floors || []) if (x.relayDraft?.fromFloorId === f.id && !x.requests.length) { x.relayDraft = relay(f, x); n++; }
-    if (n) this.save();
-    return n;
   }
 
   // The floor's own conversation (floor-talk.js): what the user said to this floor and its answers, the last 60 kept.

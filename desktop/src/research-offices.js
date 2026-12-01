@@ -135,33 +135,40 @@ function fitPackage(pkg, limit) {
   if (out.synthesis && size(out) > limit) out.synthesis = { summary: out.synthesis.summary, combination: out.synthesis.combination, review: out.synthesis.review, by: out.synthesis.by };
   return out;
 }
-// What a round's numbers say against the thresholds: met, missed, or unclear (a threshold with no number, a protocol case not run
-// or in conflict). Read from the measurements, not from the round's workflow flags: a run taken over from before the app came in
-// is marked passed:false only so that training continues from it (takeover.js).
-function outcome(r, thresholds) {
-  const c = r.coverage?.counts;
-  if (c && (c.unrun || c.missing || c.error)) return 'unclear';
-  if (c && c.below) return 'missed';
+// What a round's numbers say against the thresholds (numbers: met, missed, unclear), apart from whether the round counts as
+// evidence the way the research floor itself counts it (accepted): a complete measurement of the confirmed protocol
+// (research-cycles comparable) that no expert sent back. A run taken over from before the app came in is marked passed:false
+// only so that training continues from it (takeover.js), so neither field reads that flag.
+function numbers(r, thresholds) {
   if (!thresholds?.length) return 'unclear';
   const values = thresholds.map((t) => r.data?.metrics?.[t.key]);
   if (values.some((v) => typeof v !== 'number' || !Number.isFinite(v))) return 'unclear';
   return thresholds.every((t, i) => (t.op === '<=' ? values[i] <= t.target : values[i] >= t.target)) ? 'met' : 'missed';
+}
+function verdictOf(r, thresholds, protocol) {
+  const n = numbers(r, thresholds);
+  const complete = !protocol || require('./research-cycles').comparable(r, protocol);
+  const returned = Boolean(r.expertProblems?.length);
+  const accepted = returned ? 'returned' : !complete ? 'incomplete' : n;
+  return { numbers: n, accepted, ...(protocol ? { protocol: complete ? 'complete' : 'incomplete' } : {}),
+    ...(returned ? { expert: r.expertProblems.slice(0, 3).map((x) => words(typeof x === 'string' ? x : x?.text || x?.problem || JSON.stringify(x), 160)) } : {}) };
 }
 // The evidence one synthesis reads: each office's short handoff, its best and latest rounds with the settings they changed (ledger
 // names where the full record is), the joint stages' conditions and results (the latest three in full, older ones as one line), the
 // latest letters. Bounded whatever the floor's age, so the lead's context does not grow with history.
 function synthesisInput(f, deliveries, get = () => null) {
   const ids = f.requests.filter((id) => deliveries[id]);
-  const roundRow = (id, r, thresholds) => {
+  const roundRow = (id, r, thresholds, protocol) => {
     const read = [...(r.change?.keys || []).map((c) => ({ ...c, shared: true })), ...(r.change?.own || [])].slice(0, 12)
       .map(({ key, old, value, shared }) => ({ key, old, value, ...(shared ? { shared: true } : {}) }));
+    const unread = r.change?.unreadable?.length || (!read.length && !r.imported);
     return {
       ledger: id + '#' + r.n, n: r.n, title: words(r.title, 60),
       ...(r.imported ? { source: 'takeover', files: (r.sources || []).slice(0, 4).map((x) => words(String(x), 80)) } : {}),
       changes: read,
-      // the change as reported (redacted); values the app could not read back from the files are marked for checking
-      changeNote: words(r.change?.summary, 200), ...(read.length ? {} : { valuesUnverified: true }),
-      metrics: r.data?.metrics || {}, outcome: outcome(r, thresholds), ...(r.joint ? { joint: r.joint.stage } : {}),
+      // the change as reported (redacted); a change the app could not read back from the files is marked for checking
+      changeNote: words(r.change?.summary, 200), ...(unread ? { valuesUnverified: true } : {}),
+      metrics: r.data?.metrics || {}, ...verdictOf(r, thresholds, protocol), ...(r.joint ? { joint: r.joint.stage } : {}),
     };
   };
   const offices = ids.map((id) => {
@@ -170,12 +177,17 @@ function synthesisInput(f, deliveries, get = () => null) {
     const best = deliveries[id].pkg?.best?.n;
     const pick = [...new Set([...done.filter((r) => r.n === best), ...done.slice(-5)])].sort((a, b) => a.n - b.n);
     const thresholds = s?.roadmap?.thresholds || deliveries[id].pkg?.thresholds || [];
-    const outcomes = done.map((r) => outcome(r, thresholds));
+    const protocol = s?.protocol || null;
+    const verdicts = done.map((r) => verdictOf(r, thresholds, protocol));
+    const count = (k, v) => verdicts.filter((x) => x[k] === v).length;
     return {
       room: id, direction: f.roomMeta?.[id]?.direction || id, goal: words(s?.roadmap?.goal || deliveries[id].pkg?.goal, 200),
-      thresholds, handoff: words(deliveries[id].text, 1200), rounds: pick.map((r) => roundRow(id, r, thresholds)),
-      metRounds: outcomes.filter((o) => o === 'met').length, missedRounds: outcomes.filter((o) => o === 'missed').length,
-      unclearRounds: outcomes.filter((o) => o === 'unclear').length, totalRounds: done.length,
+      thresholds, ...(protocol ? { protocol: protocol.id } : {}), handoff: words(deliveries[id].text, 1200),
+      rounds: pick.map((r) => roundRow(id, r, thresholds, protocol)),
+      // accepted: rounds the floor itself counts (complete protocol, not sent back); numbers: what the values alone say
+      acceptedMet: count('accepted', 'met'), acceptedMissed: count('accepted', 'missed'),
+      notAccepted: verdicts.filter((x) => ['incomplete', 'returned', 'unclear'].includes(x.accepted)).length,
+      numbersMet: count('numbers', 'met'), totalRounds: done.length,
     };
   });
   const all = [...(f.jointHistory || []), f.joint].filter((j) => j?.plan || j?.results?.length);
@@ -667,7 +679,7 @@ class ResearchOffices {
   // the floor, so no further call starts. The critic's view is kept as advice next to the text, never scored as a user's acceptance.
   async synthesize(folder, f, input, critic = () => null, signal) {
     const first = f.requests[0];
-    const prompt = '你是研究层的综合室。下面是各研究方向办公室的交接结论、各轮改过的配置（changes 是从配置文件读出的值；valuesUnverified 表示只有改动说明、数值待核）、指标和对照门槛的结果（outcome：met 达标、missed 未达标、unclear 证据不足；source:takeover 是接手前的实测）、ledger 指向完整记录、联合实验的条件和结果、办公室之间的往来信件。请写跨方向的综合结论：'
+    const prompt = '你是研究层的综合室。下面是各研究方向办公室的交接结论、各轮改过的配置（changes 是从配置文件读出的值；valuesUnverified 表示只有改动说明、数值待核）、指标和判定（numbers 只看数值是否过线；accepted 是研究层认可的结论：met 达标、missed 未达标、incomplete 协议没测全、returned 专家退回（expert 写了原因）、unclear 缺数；只有 accepted 为 met 的轮次能当达标证据；source:takeover 是接手前的实测）、ledger 指向完整记录、联合实验的条件和结果、办公室之间的往来信件。请写跨方向的综合结论：'
       + '各因素放在一起的共同影响、推荐的组合（每个方向取什么设置）、方向之间的冲突或取舍、还没验证的交互。只依据给出的数据；没有联合实验或同期对照支持的组合效果写进 untested，不要写成已实测。'
       + '只给 JSON，放在 <<<SYNTHESIS_JSON 和 SYNTHESIS_JSON>>> 之间：{"summary":"三五句总结","interactions":[{"rooms":["方向名"],"effect":"共同影响及证据(ledger)"}],'
       + '"combination":"推荐组合","conflicts":["冲突或取舍"],"untested":["还没验证的交互"]}\n' + input;

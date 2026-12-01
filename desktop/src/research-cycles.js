@@ -110,4 +110,4 @@ function signal(state) {
     words: '最好一次的' + (t.label || t.key) + '离门槛还差 ' + Number(gap.toPrecision(4)) + (t.unit || '') };
   return null;
 }
-module.exports = { settings, cycles, signal, winner };
+module.exports = { settings, cycles, signal, winner, comparable };

@@ -180,11 +180,12 @@ async function differences(ws, before, after, keys) {
     const blobs = await Promise.all([before, after].map((rev) => ws.blob(rev, file.path).catch(() => Buffer.alloc(0))));
     if (blobs.some((b) => b.length > 256000)) continue;
     const pair = blobs.map((b) => b.toString('utf8'));
+    const parsedJSON = file.path.endsWith('.json') ? pair.map((src) => { try { return JSON.parse(src); } catch { return undefined; } }) : null;
     for (const key of keys) {
-      const [old, value] = pair.map((src) => {
-        if (file.path.endsWith('.json')) {
+      const [old, value] = pair.map((src, i) => {
+        if (parsedJSON) {
           try {
-            const v = key.split('.').reduce((o, k) => o?.[k], JSON.parse(src));
+            const v = key.split('.').reduce((o, k) => o?.[k], parsedJSON[i]);
             return typeof v === 'string'
               ? words(v, 60)
               : typeof v === 'number' || typeof v === 'boolean'
@@ -202,31 +203,79 @@ async function differences(ws, before, after, keys) {
   }
   return [...result.values()].filter(Boolean);
 }
-// Every scalar setting a round changed in its config files, not only the shared ones (2026-12-01 review: an office's own
-// entropy_coef change reached the synthesis as nothing). Candidate keys come from the changed files themselves; differences()
-// then keeps only the ones read unambiguously in both versions. Secret-looking keys are never read (keyOK).
-async function ownDifferences(ws, before, after, skip = []) {
-  if (!before || before === after) return [];
-  const diff = await ws.changesBetween(before, after);
-  const keys = new Set();
-  for (const file of diff.files.filter((f) => f.status !== 'D' && /\.(?:py|json|yaml|yml|toml|cfg)$/i.test(f.path)).slice(0, 50)) {
-    const blob = await ws.blob(after, file.path).catch(() => Buffer.alloc(0));
-    if (blob.length > 256000) continue;
-    const src = blob.toString('utf8');
-    if (file.path.endsWith('.json')) {
-      const walk = (o, at) => {
-        if (keys.size >= 200 || !o || typeof o !== 'object' || Array.isArray(o)) return;
-        for (const [k, v] of Object.entries(o)) {
-          const key = at ? at + '.' + k : k;
-          if (v && typeof v === 'object') walk(v, key);
-          else if (keyOK(key)) keys.add(key);
-        }
-      };
-      try { walk(JSON.parse(src), ''); } catch { /* not JSON after all */ }
-    } else
-      for (const m of src.matchAll(/^\s*["']?([A-Za-z][\w.]{0,79})["']?\s*[:=]/gm)) if (keys.size < 200 && keyOK(m[1])) keys.add(m[1]);
+// Every scalar setting a round changed in its config files, not only the shared ones (2026-12-01 reviews: an office's own
+// entropy_coef change reached the synthesis as nothing; actor.lr and critic.lr were one ambiguous "lr"; a private note's
+// child came along). Each version of a file is read once into full dotted paths (actor.lr), a field whose own name looks private
+// takes its whole subtree out, and a changed file whose public change could not be read is named in unreadable.
+const PRIVATE = /secret|password|passwd|token|private|auth|credential|api.?key|note|comment|memo|备注|私有|私人|密码/i;
+function scalarValue(raw) {
+  const v = String(raw).trim().replace(/\s+#.*$/, '').replace(/,\s*$/, '');
+  if (/^(true|false|null|none|True|False|None)$/.test(v)) return { true: true, True: true, false: false, False: false }[v] ?? null;
+  if (/^-?\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i.test(v)) return Number(v);
+  const q = v.match(/^["']([^"']{0,60})["']$/);
+  if (q) return words(q[1], 60);
+  return /^[\w.-]{1,60}$/.test(v) ? v : undefined;
+}
+// {public: Map(path -> value), private: number of private leaves seen}
+function flatten(path, src) {
+  const out = new Map();
+  let hidden = 0;
+  const put = (key, value) => {
+    if (key.split('.').some((k) => PRIVATE.test(k))) { hidden++; return; }
+    if (value !== undefined && out.size < 400) out.set(key, value);
+  };
+  if (/\.json$/i.test(path)) {
+    const walk = (o, at) => {
+      for (const [k, v] of Object.entries(o)) {
+        const key = at ? at + '.' + k : k;
+        if (PRIVATE.test(k)) { hidden++; continue; }
+        if (v && typeof v === 'object' && !Array.isArray(v)) walk(v, key);
+        else if (typeof v === 'number' || typeof v === 'boolean' || v === null) put(key, v);
+        else if (typeof v === 'string') put(key, words(v, 60));
+      }
+    };
+    try { const o = JSON.parse(src); if (o && typeof o === 'object' && !Array.isArray(o)) walk(o, ''); } catch { /* unreadable */ }
+    return { values: out, hidden };
   }
-  return (await differences(ws, before, after, [...keys].filter((k) => !skip.includes(k)))).slice(0, 20);
+  const stack = [];   // [{indent, key}]
+  let section = '';
+  for (const line of src.split(/\r?\n/)) {
+    if (!line.trim() || /^\s*(#|\/\/|;)/.test(line)) continue;
+    const head = line.match(/^\s*\[([\w.-]{1,80})\]\s*$/);
+    if (head) { section = head[1]; stack.length = 0; continue; }
+    const m = line.match(/^(\s*)["']?([A-Za-z_][\w-]{0,79})["']?\s*[:=](.*)$/);
+    if (!m) continue;
+    const indent = m[1].length, rest = m[3].trim();
+    while (stack.length && stack.at(-1).indent >= indent) stack.pop();
+    const key = [section, ...stack.map((x) => x.key), m[2]].filter(Boolean).join('.');
+    if (!rest || /^[{(\[]?$/.test(rest) || /^\|/.test(rest) || /^>/.test(rest)) { stack.push({ indent, key: m[2] }); continue; }
+    put(key, scalarValue(rest));
+  }
+  return { values: out, hidden };
+}
+async function configChanges(ws, before, after) {
+  if (!before || before === after) return { changes: [], unreadable: [] };
+  const diff = await ws.changesBetween(before, after);
+  const changes = [], unreadable = [];
+  for (const file of diff.files.filter((f) => f.status !== 'D' && /\.(?:py|json|yaml|yml|toml|cfg|ini)$/i.test(f.path)).slice(0, 50)) {
+    const blobs = await Promise.all([before, after].map((rev) => ws.blob(rev, file.path).catch(() => Buffer.alloc(0))));
+    if (blobs.some((b) => b.length > 256000)) { unreadable.push(words(file.path.split('/').pop(), 60)); continue; }
+    const [old, now] = blobs.map((b) => flatten(file.path, b.toString('utf8')));
+    let found = 0;
+    for (const key of new Set([...old.values.keys(), ...now.values.keys()])) {
+      const a = old.values.has(key) ? old.values.get(key) : undefined, b = now.values.has(key) ? now.values.get(key) : undefined;
+      if (a === b) continue;
+      found++;
+      if (changes.length < 40) changes.push({ key, old: a ?? null, value: b ?? null });
+    }
+    const privateOnly = !found && old.hidden + now.hidden > 0;
+    if (!found && !privateOnly && blobs[0].toString('utf8') !== blobs[1].toString('utf8')) unreadable.push(words(file.path.split('/').pop(), 60));
+  }
+  return { changes, unreadable };
+}
+async function ownDifferences(ws, before, after, skip = []) {
+  const { changes, unreadable } = await configChanges(ws, before, after);
+  return { own: changes.filter((c) => !skip.includes(c.key) && !skip.includes(c.key.split('.').pop())).slice(0, 20), unreadable };
 }
 function record(f, state, r, bestRound) {
   const id = state.request;
@@ -333,5 +382,7 @@ module.exports = {
   context,
   differences,
   ownDifferences,
+  configChanges,
+  flatten,
   record,
 };

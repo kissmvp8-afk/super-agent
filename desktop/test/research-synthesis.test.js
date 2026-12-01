@@ -139,3 +139,67 @@ test('evidence that keeps changing: after three tries the directions hand over a
   assert.ok(!f.handoff.includes('跨方向综合') && f.handoff.includes('【温度】'));
   assert.ok(env.notes.includes('跨方向综合先没写'));
 });
+
+test('two 重做 presses at once share one synthesis call', async (t) => {
+  let fail = true, drafts = 0, release;
+  const gate = new Promise((r) => { release = r; });
+  const env = lab(t, async (p, prompt) => {
+    if (prompt.includes('CRITIQUE_JSON')) return AGREE;
+    if (fail) throw new Error('预算已用完');
+    drafts++;
+    await gate;
+    return SYN('一次');
+  });
+  await env.deliver('temp');
+  await env.deliver('actor');
+  fail = false;
+  const both = [env.b.actions['redo-synthesis'](env.folder, { floor: env.research }), env.b.actions['redo-synthesis'](env.folder, { floor: env.research })];
+  await new Promise((r) => setImmediate(r));
+  release();
+  const [a, b] = await Promise.all(both);
+  assert.equal(drafts, 1);
+  assert.deepEqual([a.ok, b.ok], [true, true]);
+});
+
+test('stop, then 重做: the named 补单 goes back to the office that asked for it', async (t) => {
+  let release, drafts = 0;
+  const gate = new Promise((r) => { release = r; });
+  const env = lab(t, async (p, prompt) => {
+    if (prompt.includes('CRITIQUE_JSON')) return AGREE;
+    drafts++;
+    if (drafts === 1) await gate;
+    return SYN('补测后的综合');
+  });
+  const resumed = [];
+  env.b.research.get = ((get) => (id) => id === 'upper' ? { folder: env.folder, pivotTransfer: { id: 'pv1' } } : get(id))(env.b.research.get.bind(env.b.research));
+  env.b.research.resumePivot = (...a) => resumed.push(a);
+  const [upstairs] = env.b.floors.add(env.folder, [{ template: 'research' }]);
+  env.b.floors.assign(env.folder, upstairs, 'upper');
+  const f = env.b.floors.floor(env.folder, env.research);
+  f.followups = [{ id: 't1', request: 'temp', originPivot: { request: 'upper', id: 'pv1' } }];
+  env.b.floors.save();
+  await env.deliver('temp');
+  const pending = env.deliver('actor');
+  await new Promise((r) => setImmediate(r));
+  env.b.stopResearch(env.folder, 'actor');
+  release();
+  await pending;
+  assert.equal(resumed.length, 0);
+  await env.b.actions['redo-synthesis'](env.folder, { floor: env.research });
+  assert.equal(resumed.length, 1);
+  assert.equal(resumed[0][0], 'upper');
+  assert.ok(resumed[0][2].includes('补测后的综合'));
+});
+
+test('a reopened floor that delivers again refreshes the unused start draft above', async (t) => {
+  const env = lab(t, async (p, prompt) => prompt.includes('CRITIQUE_JSON') ? AGREE : SYN(prompt.includes('经验回放') ? '三个方向' : '两个方向'));
+  await env.deliver('temp');
+  await env.deliver('actor');
+  assert.ok(env.b.floors.floor(env.folder, env.writing).relayDraft.prompt.includes('两个方向'));
+  env.b.floors.assign(env.folder, env.research, 'replay');
+  env.b.research.create('replay', env.folder, 'replay');
+  env.b.floors.floor(env.folder, env.research).roomMeta.replay = { direction: '经验回放', shared: [], affects: [] };
+  await env.deliver('replay');
+  const draft = env.b.floors.floor(env.folder, env.writing).relayDraft;
+  assert.ok(draft.prompt.includes('三个方向') && draft.prompt.includes('经验回放'));
+});

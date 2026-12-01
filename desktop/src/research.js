@@ -935,7 +935,7 @@ class Research extends FloorRuns {
     const commit = await ws.commit('第 ' + r.n + ' 轮：' + r.title);
     r.change = { ...result, commit, by: provider,...(model?{model}:{}) };
     if (state.roadmap.shared?.length) r.change.keys=await require('./research-rooms').differences(ws,oldHead,commit,state.roadmap.shared);
-    try { const own=await require('./research-rooms').ownDifferences(ws,oldHead,commit,state.roadmap.shared || []); if(own.length) r.change.own=own; } catch { /* the record keeps the summary; the synthesis marks values unverified */ }
+    try { const {own,unreadable}=await require('./research-rooms').ownDifferences(ws,oldHead,commit,state.roadmap.shared || []); if(own.length) r.change.own=own; if(unreadable.length) r.change.unreadable=unreadable; } catch { r.change.unreadable=['?']; /* the synthesis marks values unverified */ }
     r.problems = [];
     r.step = 'review';
     this._log(state, { who: provider, step: 'change', text: result.summary.slice(0, 200) });

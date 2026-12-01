@@ -447,28 +447,65 @@ test('lessonText keeps Chinese physical units and still hides real paths', () =>
   assert.equal(lessonText('见~/proj/a'), '见[本地路径]');
 });
 
-test('综合输入: a met run taken over stays met, an office-only setting reaches the lead, unread values are marked', () => {
+test('综合输入: numbers and acceptance are apart; takeover, incomplete protocol and expert returns are not counted as met', () => {
   const { synthesisInput } = require('../src/research-offices');
-  const { lab } = { lab: { requests: ['a'], roomMeta: { a: { direction: '温度' } } } };
+  const lab = { requests: ['a'], roomMeta: { a: { direction: '温度' } } };
   const thresholds = [{ key: 'brake', op: '<=', target: 0.5 }];
   const state = { roadmap: { goal: 'g', thresholds }, rounds: [
     { n: 0, imported: true, sources: ['runs/old.csv'], step: 'decided', title: 'old（接手前）', data: { metrics: { brake: 0.4 } }, passed: false, change: { summary: '接手前' } },
-    { n: 1, step: 'decided', title: '调温度', data: { metrics: { brake: 0.6 } }, passed: false, change: { summary: '把 entropy_coef 改成 0.2', own: [{ key: 'entropy_coef', old: 0.01, value: 0.2 }] } },
-    { n: 2, step: 'decided', title: '少一个指标', data: { metrics: {} }, change: { summary: '改了奖励' } },
+    { n: 1, step: 'decided', run: { ok: true }, title: '调温度', data: { metrics: { brake: 0.6 } }, passed: false, change: { summary: '把 entropy_coef 改成 0.2', own: [{ key: 'entropy_coef', old: 0.01, value: 0.2 }] } },
+    { n: 2, step: 'decided', run: { ok: true }, title: '少一个指标', data: { metrics: { other: 1 } }, change: { summary: '改了奖励' } },
+    { n: 3, step: 'decided', run: { ok: true }, title: '专家退回', data: { metrics: { brake: 0.3 } }, expertProblems: ['要求补测 D 模式'], change: { summary: 'x', own: [{ key: 'lr', old: 1, value: 2 }] } },
+    { n: 4, step: 'decided', run: { ok: true }, title: '读不出', data: { metrics: { brake: 0.45 } }, change: { summary: '改了 actor.lr', own: [{ key: 'batch', old: 64, value: 128 }], unreadable: ['train.py'] } },
   ] };
   const v = JSON.parse(synthesisInput(lab, { a: { text: 't', pkg: {} } }, () => state)).offices[0];
-  assert.deepEqual(v.rounds.map((r) => r.outcome), ['met', 'missed', 'unclear']);
-  assert.equal(v.rounds[0].source, 'takeover');
-  assert.deepEqual(v.rounds[1].changes, [{ key: 'entropy_coef', old: 0.01, value: 0.2 }]);
-  assert.equal(v.rounds[2].valuesUnverified, true);
-  assert.equal(v.rounds[2].changeNote, '改了奖励');
-  assert.deepEqual([v.metRounds, v.missedRounds, v.unclearRounds], [1, 1, 1]);
+  const row = (n) => v.rounds.find((r) => r.n === n);
+  assert.equal(row(0).source, 'takeover');
+  assert.deepEqual([row(0).numbers, row(0).accepted], ['met', 'met']);
+  assert.deepEqual([row(1).numbers, row(1).accepted], ['missed', 'missed']);
+  assert.deepEqual(row(1).changes, [{ key: 'entropy_coef', old: 0.01, value: 0.2 }]);
+  assert.equal(row(2).accepted, 'unclear');
+  assert.equal(row(2).valuesUnverified, true);
+  assert.deepEqual([row(3).numbers, row(3).accepted, row(3).expert], ['met', 'returned', ['要求补测 D 模式']]);
+  assert.equal(row(4).valuesUnverified, true);
+  assert.deepEqual([v.acceptedMet, v.numbersMet, v.notAccepted], [2, 3, 2]);
+  // with a confirmed protocol, a run without a complete measurement is not accepted, whatever its number
+  const withProtocol = { ...state, protocol: { id: 'p1', type: 'groups', groups: [{ id: 'g' }] } };
+  const p = JSON.parse(synthesisInput(lab, { a: { text: 't', pkg: {} } }, () => withProtocol)).offices[0];
+  assert.equal(p.protocol, 'p1');
+  assert.deepEqual([p.rounds.find((r) => r.n === 0).numbers, p.rounds.find((r) => r.n === 0).accepted], ['met', 'incomplete']);
+  assert.equal(p.acceptedMet, 0);
 });
 
-test('ownDifferences reads an office-only config change and never a secret-looking key', async () => {
-  const blobs = { old: { 'cfg.yaml': 'entropy_coef: 0.01\napi_key: aaa\nlr: 0.1\n' }, new: { 'cfg.yaml': 'entropy_coef: 0.2\napi_key: bbb\nlr: 0.1\n' } };
-  const ws = { changesBetween: async () => ({ files: [{ path: 'cfg.yaml', status: 'M' }] }), blob: async (rev, file) => Buffer.from(blobs[rev][file]) };
-  assert.deepEqual(await rooms.ownDifferences(ws, 'old', 'new'), [{ key: 'entropy_coef', old: 0.01, value: 0.2 }]);
+test('configChanges keeps the config hierarchy, drops a private subtree, and names a file it could not read', async () => {
+  const files = {
+    'a.yaml': ['actor:\n  lr: 0.001\n  batch: 64\ncritic:\n  lr: 0.001\nprivate_notes:\n  tag: alpha\napi_key: aaa\ntemperature: 0.01\n',
+      'actor:\n  lr: 0.0005\n  batch: 128\ncritic:\n  lr: 0.001\nprivate_notes:\n  tag: beta\napi_key: bbb\ntemperature: 0.2\n'],
+    'b.json': ['{"model":{"actor":{"lr":0.1}},"notes":{"who":"me"}}', '{"model":{"actor":{"lr":0.2}},"notes":{"who":"you"}}'],
+    'c.yaml': ['private_notes:\n  tag: a\n', 'private_notes:\n  tag: b\n'],
+    'train.py': ['net = Net(lr=0.1)\n', 'net = Net(lr=0.2)\n'],
+  };
+  const ws = { changesBetween: async () => ({ files: Object.keys(files).map((path) => ({ path, status: 'M' })) }),
+    blob: async (rev, file) => Buffer.from(files[file][rev === 'old' ? 0 : 1]) };
+  const { changes, unreadable } = await rooms.configChanges(ws, 'old', 'new');
+  assert.deepEqual(changes, [
+    { key: 'actor.lr', old: 0.001, value: 0.0005 }, { key: 'actor.batch', old: 64, value: 128 }, { key: 'temperature', old: 0.01, value: 0.2 },
+    { key: 'model.actor.lr', old: 0.1, value: 0.2 },
+  ]);
+  assert.ok(!JSON.stringify(changes).includes('beta') && !JSON.stringify(changes).includes('bbb') && !JSON.stringify(changes).includes('you'));
+  assert.deepEqual(unreadable, ['train.py'], 'a private-only change is not flagged; an unread public change is');
+  // each version of a JSON file is parsed once, however many keys it has
+  const big = Object.fromEntries(Array.from({ length: 240 }, (_, i) => ['k' + i, i]));
+  let parses = 0;
+  const parse = JSON.parse;
+  JSON.parse = (...a) => { parses++; return parse(...a); };
+  try {
+    const one = { changesBetween: async () => ({ files: [{ path: 'big.json', status: 'M' }] }),
+      blob: async (rev) => Buffer.from(JSON.stringify(rev === 'old' ? big : { ...big, k3: 99 })) };
+    assert.deepEqual((await rooms.configChanges(one, 'old', 'new')).changes, [{ key: 'k3', old: 3, value: 99 }]);
+    await rooms.differences(one, 'old', 'new', Object.keys(big));
+  } finally { JSON.parse = parse; }
+  assert.ok(parses <= 4, 'parsed ' + parses + ' times');
 });
 
 test('fitPackage keeps a floor of twelve one-round directions with many metrics within the floor limit', () => {
@@ -486,6 +523,8 @@ test('lessonText hides Chinese absolute paths, keeps unit and list slashes, and 
   assert.equal(lessonText('数据在 /实验记录/曲线.csv'), '数据在 [本地路径]');
   assert.equal(lessonText('见/实验记录/曲线.csv'), '见[本地路径]');
   assert.equal(lessonText('看速度/角速度/加速度三个指标'), '看速度/角速度/加速度三个指标');
+  assert.equal(lessonText('请参见 /实验记录/曲线.csv 本轮刹车距离为 0.45 米。'), '请参见 [本地路径] 本轮刹车距离为 0.45 米。');
+  assert.equal(lessonText('见 /Users/me/My Project/run.py 好'), '见 [本地路径] 好');
   const { uploadLesson } = require('../src/share');
   await assert.rejects(uploadLesson('曲线在 /实验记录/曲线.csv', { submit: () => { throw Error('must not upload'); } }), /私人信息/);
 });
