@@ -106,13 +106,21 @@ function parseTuning(text) {
 // The main input box: is this simply a new request, to be written down at once with no AI call? Not when it is a setting
 // command, a question about progress, a list of several things, or (while other work of the project is still open) reads like a
 // follow-up on it or a question.
-const FOLLOW_UP_RE = /(?:刚才|上次|之前那个|前面那个|那个需求|那条|继续|接着|再改|改一下|改回|还是不行|没生效|怎么回事|为什么|是不是|能不能|行不行|吗[？?]?$|[？?]$)/;
+const FOLLOW_UP_RE = /(?:刚才|上次|之前那个|前面那个|那个需求|那条|接着改|再改|改一下|改回|还是不行|没生效)/;
+const RESUME_INQUIRY_RE = /^(?:(?:还|要|能|可以|需要|是否|得)?\s*(?:继续|接着|再做|往下|往下走|进行|重跑|重试)\s*(?:吗|么|呢|吧|了|没有|[？?])*|继续)[。！!？?\s]*$/u;
+const INQUIRY_RE = /(?:怎么回事|为什么|什么情况|好了吗|完成了吗|卡在哪|吗[？?]?$|[？?]$)/;
+function isPureInquiry(text) {
+  const input = String(text || '').trim();
+  if (!input) return false;
+  return RESUME_INQUIRY_RE.test(input) || (Boolean(statusQueryScope(input)));
+}
 function plainNewRequest(text, { tuning = null, openCount = 0 } = {}) {
   const input = String(text || '').trim();
   if (!input) return false;
   const t = tuning || parseTuning(input);
   if (t.pureCommand) return false;
   if (statusQueryScope(input)) return false;   // "进度怎么样", but not "加一个状态筛选"
+  if (RESUME_INQUIRY_RE.test(input)) return false;
   if (/(?:吗|呢)?[？?]$|吗$/.test(input)) return false;   // a question is sorted out first
   const lines = input.split(/\r?\n/).map(l => l.replace(/^\s*(?:[-*•]|\d+[.、)])\s*/, '').trim()).filter(l => l.length >= 2);
   if (lines.length >= 2 && input.split(/\r?\n/).filter(l => /^\s*(?:[-*•]|\d+[.、)])/.test(l)).length >= 2) return false;   // a list
@@ -153,10 +161,10 @@ function routeWords(text) {
   return tokenize(text.replace(FRESH_RE, '').replace(/请帮我|帮我|做一个|加一个|新增|增加|改成|改一下/g, ' '));
 }
 
-// Keep lists, status checks and settings on their existing conversation paths.
+// Keep lists, status checks, inquiries and settings on their existing conversation paths.
 function routeCandidate(text, tuning, count) {
-  if (tuning.pureCommand || statusQueryScope(text) || /(?:^|\n)\s*(?:[-*•]|\d+[.、])\s*[^\n]+\n\s*(?:[-*•]|\d+[.、])/.test(text)) return false;
-  return plainNewRequest(text, { tuning, openCount: 0 }) || (count > 0 && FOLLOW_UP_RE.test(text));
+  if (tuning.pureCommand || isPureInquiry(text) || /(?:^|\n)\s*(?:[-*•]|\d+[.、])\s*[^\n]+\n\s*(?:[-*•]|\d+[.、])/.test(text)) return false;
+  return plainNewRequest(text, { tuning, openCount: 0 }) || (count > 0 && FOLLOW_UP_RE.test(text) && !INQUIRY_RE.test(text));
 }
 
 async function routeRequest(text, requests, messages, classify) {
@@ -177,7 +185,7 @@ async function routeRequest(text, requests, messages, classify) {
     Number(b.related) - Number(a.related) || b.overlap - a.overlap || a.turn - b.turn || b.index - a.index);
   const [first, second] = ranked;
   if ((first.named && !second?.named) || (first.quoted && !second?.quoted) || (first.related && !second?.related) ||
-      (FOLLOW_UP_RE.test(text) && !second?.named && !second?.quoted)) {
+      (FOLLOW_UP_RE.test(text) && !INQUIRY_RE.test(text) && !second?.named && !second?.quoted)) {
     return { choice: 'add', request: first.id };
   }
   if (!first.overlap && FRESH_RE.test(text) && !first.named && !first.quoted) return { choice: 'new' };
@@ -386,7 +394,7 @@ function statusQueryScope(text) {
 function heuristicTriage({ text, overview, proposeFirst }) {
   const input = String(text || '').trim();
   const statusScope = statusQueryScope(input);
-  if (statusScope && overview) {
+  if ((statusScope || isPureInquiry(input)) && overview) {
     const b = overview.buckets;
     const parts = [];
     if (b.waiting.length) parts.push(`等你拍板/处理 ${b.waiting.length} 条（${b.waiting.slice(0, 2).map(x => x.text.slice(0, 18)).join('、')}）`);
@@ -541,6 +549,7 @@ module.exports = {
   coordinatorPrompt,
   parseCoordinatorOutput,
   statusQueryScope,
+  isPureInquiry,
   heuristicTriage,
   plainNewRequest, routeCandidate, routeRequest,
   buildSetupRecommendations,

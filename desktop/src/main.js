@@ -3557,10 +3557,11 @@ function registerActions() {
     const who = job ? (providers.PROVIDERS.find(x => x.id === job.provider) || { name: job.provider }).name : '';
     const mine = building.floors.say(folder, f.id, { role: 'user', text: cleanText });
     let created = null, request = null, reply = decision ? decision.reply : floorTalk.plainStatus(view);
-    if (decision?.action === 'create_request') {
+    const routeAsExisting = decision?.action === 'route_existing' && !coordinator.isPureInquiry(cleanText);
+    if (decision?.action === 'create_request' && !coordinator.isPureInquiry(cleanText)) {
       created = await submitRequest(folder, decision.requestText || cleanText, images, f.id, cleanText, null, decision.mode === 'fast' ? 'fast' : 'plan');
       request = created.id;
-    } else if (decision?.action === 'route_existing') {
+    } else if (routeAsExisting) {
       const target = open.find(r => r.id === decision.targetRequestId);
       const supplementText = decision.instruction || cleanText;
       if (images) attachments?.save(target.id, images);
@@ -4008,7 +4009,7 @@ async function searchScholar(query, n, from) {
       await pane.load('https://scholar.google.com/scholar?hl=en&as_ylo=' + from + '&q=' + encodeURIComponent(query) + (start ? '&start=' + start : ''));
       await pane.settle(2000 + Math.floor(Math.random() * 2000));
       const page = await pane.run(fp.scholarPage);
-      if (page?.blocked) throw new Error('Google Scholar 要人机验证，这次先跳过');
+      if (page?.blocked) throw Object.assign(new Error('Google Scholar 要人机验证，这次先跳过'), { stopIndex: true });
       items.push(...(page?.items || []));
       if ((page?.items || []).length < 10) break;
     }
@@ -4027,6 +4028,7 @@ async function researchInDepth(question, signal, onStage = () => {}) {
     if (browserRun) throw new Error('浏览器小窗正在做别的事');
     const pane = browserPane();
     const folder = path.join(app.getPath('userData'), 'browser', 'deep-research');
+    pane.downloads = folder;
     browserBridge ||= new BrowserBridge({ act: (tool, args) => pane.act(tool, args), dir: path.join(app.getPath('userData'), 'browser') });
     const spec = await browserBridge.start();
     const controller = new AbortController();
@@ -4046,7 +4048,8 @@ async function researchInDepth(question, signal, onStage = () => {}) {
       pane.end('Deep Research 写完了，报告已经交给调研层。');
       return out;
     } catch (error) {
-      pane.end(controller.signal.aborted ? '已停止。' : 'Deep Research 没做成：' + String(error?.message || error).slice(0, 200) + '。调研层改用别的办法。');
+      const reason = String(error?.message || error).slice(0, 200).replace(/[。．.\s]+$/, '');
+      pane.end(controller.signal.aborted ? '已停止。' : 'Deep Research 没做成：' + reason + '。调研层改用别的办法。');
       throw error;
     } finally {
       pane.trust(null);

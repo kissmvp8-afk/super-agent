@@ -425,6 +425,10 @@ test('request routing uses open titles first, then one bounded call to the selec
     else assert.deepEqual(decision, { choice: 'ask', request: 'invoice', title: '按月导出发票' });
   }
   assert.equal(coordinator.routeCandidate('现在进度怎么样', {pureCommand:false}, 2), false);
+  assert.equal(coordinator.routeCandidate('继续吗', {pureCommand:false}, 2), false);
+  assert.equal(coordinator.routeCandidate('还要继续吗？', {pureCommand:false}, 2), false);
+  assert.equal(coordinator.isPureInquiry('继续吗'), true);
+  assert.equal(coordinator.isPureInquiry('在导出页加个筛选按钮'), false);
   assert.equal(coordinator.routeCandidate('- 一个操作\n- 二个操作', {pureCommand:false}, 2), false);
 });
 

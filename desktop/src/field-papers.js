@@ -230,8 +230,17 @@ function indexesFor({ keyOf = () => null, scholar = null } = {}) {
 // Google Scholar has no API: its result page is read in the 浏览器小窗 (main.js searchScholar). This runs inside that page.
 function scholarPage() {
   const text = el => (el ? el.innerText.replace(/\s+/g, ' ').trim() : '');
-  if (document.querySelector('#gs_captcha_ccl, form#captcha-form, #recaptcha') || /unusual traffic|异常流量|not a robot/i.test(document.body ? document.body.innerText.slice(0, 3000) : ''))
+  const body = document.body ? document.body.innerText.slice(0, 3000) : '';
+  const pathName = typeof location !== 'undefined' && location.pathname ? location.pathname : '';
+  const title = typeof document !== 'undefined' && document.title ? document.title : '';
+  if (
+    document.querySelector('#gs_captcha_ccl, form#captcha-form, #recaptcha, .g-recaptcha')
+    || /\/sorry(?:\/|$)/i.test(pathName)
+    || /^Sorry\b/i.test(title)
+    || /unusual traffic|异常流量|not a robot|we're sorry|automated queries|can't process your request right now|请进行人机身份验证/i.test(body)
+  ) {
     return { blocked: true, items: [] };
+  }
   const items = Array.from(document.querySelectorAll('.gs_r.gs_or')).map(r => {
     const a = r.querySelector('.gs_rt a');
     const cited = Array.from(r.querySelectorAll('.gs_fl a')).map(x => x.innerText).find(t => /Cited by|被引用次数/.test(t)) || '';
@@ -299,7 +308,10 @@ async function find({ queries, reportLinks = [], limit = 30, fetcher = fetch, no
     const items = [];
     for (const q of queries) {
       try { items.push(...await search(q, per, from, fetcher)); }
-      catch (error) { if (!down.includes(id)) down.push(id); }
+      catch (error) {
+        if (!down.includes(id)) down.push(id);
+        if (error?.stopIndex) break;
+      }
     }
     groups.push({ from: INDEX_NAMES[id] || id, items: items.filter(p => p.title) });
   }

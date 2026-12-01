@@ -36,6 +36,33 @@ test('find: every library down and nothing from the report is an error the perso
   await assert.rejects(fp.find({ queries: ['q'], indexes: { a: async () => { throw new Error('x'); } } }), /连不上/);
 });
 
+test('scholarPage detects Google Sorry block pages and find skips Scholar across queries while keeping other libraries', async () => {
+  const vm = require('node:vm');
+  const runScholarPage = (innerText, title = 'Sorry...', pathname = '/sorry/index') => JSON.parse(JSON.stringify(vm.runInNewContext(
+    `(${fp.scholarPage.toString()})()`,
+    {
+      location: { pathname },
+      document: { title, body: { innerText }, querySelector: () => null, querySelectorAll: () => [] },
+    },
+  )));
+  assert.deepEqual(runScholarPage("We're sorry... but your computer or network may be sending automated queries. To protect our users, we can't process your request right now."), { blocked: true, items: [] });
+  assert.deepEqual(runScholarPage('Google Scholar results...', 'Google Scholar', '/scholar'), { blocked: false, items: [] });
+
+  let scholarCalls = 0;
+  const out = await fp.find({
+    queries: ['q1', 'q2', 'q3'],
+    limit: 10,
+    now: new Date('2026-11-30'),
+    indexes: {
+      scholar: async () => { scholarCalls++; throw Object.assign(new Error('Google Scholar 要人机验证，这次先跳过'), { stopIndex: true }); },
+      openalex: async () => [paper('Found elsewhere')],
+    },
+  });
+  assert.equal(scholarCalls, 1, 'stops querying blocked Google Scholar after first block');
+  assert.deepEqual(out.down, ['Google Scholar']);
+  assert.equal(out.papers[0].title, 'Found elsewhere');
+});
+
 test('indexes: the free ones always, a keyed one only with its key, Google Scholar only when it is on', () => {
   const free = Object.keys(fp.indexesFor());
   for (const id of ['openalex', 'semanticscholar', 'dblp', 'arxiv', 'europepmc', 'pubmed', 'doaj', 'openreview', 'huggingface', 'hal', 'zenodo']) assert.ok(free.includes(id), id);
