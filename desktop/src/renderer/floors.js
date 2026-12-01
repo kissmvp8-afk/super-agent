@@ -200,18 +200,12 @@
     return 'dev';
   }
 
+  // The person's own team roles (custom-roles.js) only take part in building software: their steps are 规划 / 写 / 复核 / 检查 / 补充
+  // of a module. Other floors (调研、研究、写作、运维) never hand them work, so they are not drawn there (2026-12-01: a 前端规划师 sat in
+  // the 调研层 office because its summary says 规划 and 检查).
   function rolesForFloor(f, customRoles) {
     if (!Array.isArray(customRoles) || !customRoles.length) return [];
-    const tpl = f.template || 'build';
-    return customRoles.filter(r => {
-      const text = (r.name || '') + ' ' + (r.summary || '');
-      if (tpl === 'build') return !/仅研究|纯实验|论文|巡检/.test(text);
-      if (tpl === 'survey') return /调研|竞品|对比|资料|分析|规划|审查|检查/.test(text);
-      if (tpl === 'writing') return /写|文|稿|论文|文档|说明|润色|审校|检查/.test(text);
-      if (tpl === 'ops') return /运维|巡检|监控|日志|告警|安全|检查/.test(text);
-      if (tpl === 'research') return /研究|实验|算法|训练|奖励|检查|安全/.test(text);
-      return true;
-    });
+    return (f.template || 'build') === 'build' ? customRoles : [];
   }
 
   function buildSceneMarkup(template, state, working, hasAlert, f = null, customRoles = []) {

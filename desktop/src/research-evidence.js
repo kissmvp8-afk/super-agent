@@ -4,8 +4,15 @@ const { clean } = require('./paper-sources');
 const { words } = require('./research-rooms');
 
 // Treat the abstract/PDF/catalogue URLs for a paper as one source. Local names are case sensitive.
+// The link inside a source as the AIs write it: often with words after it (2026-12-01: "https://arxiv.org/abs/1801.01290 （Haarnoja
+// 等，SAC…）"), which made the source never match the paper that was read for it and the order for it fail. null: no web link.
+function linkIn(label) {
+  const m = String(label || '').match(/https?:\/\/[^\s（）()<>"'，。；、]+/);
+  return m ? m[0].replace(/[.,;:]+$/, '') : null;
+}
+
 function sourceKey(label) {
-  const name = label.trim().replace(/^\[\[([^\]]+)\]\]$/, '$1');
+  const name = (linkIn(label) || label).trim().replace(/^\[\[([^\]]+)\]\]$/, '$1');
   const arxiv = name.match(/^https:\/\/arxiv\.org\/(?:abs|pdf)\/([^?#]+?)(?:\.pdf)?(?:[?#].*)?$/i);
   if (arxiv) return 'arxiv:' + arxiv[1].replace(/v\d+$/i, '');
   const pmc = name.match(/^https:\/\/(?:europepmc\.org\/articles\/|www\.ebi\.ac\.uk\/europepmc\/webservices\/rest\/|pmc\.ncbi\.nlm\.nih\.gov\/articles\/)(PMC\d+)(?:\/|$)/i);
@@ -96,4 +103,4 @@ function decisions(raw, receipts) {
   });
 }
 
-module.exports = { sourceKey, proposalSummary, evidenceGap, surveySources, surveyChecks, comparisonGap, ticketEvidence, decisions };
+module.exports = { linkIn, sourceKey, proposalSummary, evidenceGap, surveySources, surveyChecks, comparisonGap, ticketEvidence, decisions };

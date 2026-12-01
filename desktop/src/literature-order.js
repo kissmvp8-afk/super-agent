@@ -1,7 +1,7 @@
 'use strict';
 const { safeInventoryPath } = require('./project-assets');
 const { words } = require('./research-rooms');
-const { sourceKey } = require('./research-evidence');
+const { sourceKey, linkIn } = require('./research-evidence');
 const { scrubText } = require('./redaction');
 const { readOfficial } = require('./public-document');
 const { write } = require('./vault-files');
@@ -117,7 +117,7 @@ function openSource(address) {
     return { url: address, local: true };
   let url;
   try {
-    url = new URL(address);
+    url = new URL(linkIn(address) || address);
   } catch {
     throw Error('文献单需要有效的网址');
   }
@@ -298,7 +298,8 @@ async function perform({
   return '已读 ' + notes.length + ' 篇' + (order.limit ? '（检索上限 ' + order.limit + ' 篇）' : '') + '。\n'
     + notes.map(p => p.title + ' ' + p.link + ' ' + p.result).join('\n');
 }
-async function readSurveySource(link) {
+async function readSurveySource(label) {
+  const link = linkIn(label) || label;   // the source as written may carry words after its link
   let source;
   try { source = openSource(link); }
   catch (error) {
