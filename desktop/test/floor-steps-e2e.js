@@ -114,6 +114,26 @@ async function main() {
     await page.locator('#send').click();
     await page.locator('.floor-said.ai', { hasText: '实验路线图拟好了' }).waitFor();
     await page.locator('.floor-said.me', { hasText: '现在进展到哪了？' }).waitFor();
+    const layout = await page.evaluate(() => {
+      const scroller = document.getElementById('chat-scroll');
+      const slot = document.getElementById('floor-steps-slot');
+      const msgs = document.getElementById('messages');
+      const composer = document.getElementById('composer');
+      const sr = scroller.getBoundingClientRect();
+      const lr = slot.getBoundingClientRect();
+      const mr = msgs.getBoundingClientRect();
+      const cr = composer.getBoundingClientRect();
+      return {
+        slotInsideScroller: scroller.contains(slot),
+        slotBelowMessages: lr.top >= mr.bottom - 2,
+        composerHeight: Math.round(cr.height),
+        chatScrollHeight: Math.round(sr.height),
+      };
+    });
+    assert.equal(layout.slotInsideScroller, true, 'steps slot sits inside #chat-scroll');
+    assert.equal(layout.slotBelowMessages, true, 'steps slot sits below #messages at the bottom of the conversation');
+    assert.ok(layout.composerHeight <= 140, 'composer stays compact, got ' + layout.composerHeight);
+    assert.ok(layout.chatScrollHeight >= 350, 'conversation keeps generous room, got ' + layout.chatScrollHeight);
     const said = fs.readFileSync(log, 'utf8');
     assert.match(said, /floor-talk/);
     assert.doesNotMatch(said, /coordinator/, 'the project 总管 was not asked');

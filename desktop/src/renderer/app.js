@@ -170,10 +170,10 @@
     ui.toast.hidden = false;
     toastTimer = setTimeout(() => { ui.toast.hidden = true; }, 2600);
   }
-  function autoGrow(ta, maxHeight = 200) {
+  function autoGrow(ta, maxHeight = 160) {
     if (!ta) return;
     ta.style.height = 'auto';
-    ta.style.height = Math.min(maxHeight, Math.max(ta.scrollHeight, 44)) + 'px';
+    ta.style.height = Math.min(maxHeight, Math.max(ta.scrollHeight, 26)) + 'px';
   }
 
 
@@ -1331,7 +1331,13 @@
     if (!window.FloorSteps) return;
     if (!floorStepsView) floorStepsView = window.FloorSteps.mount($('floor-steps-slot'));
     const f = state.project && !atHome ? pickedFloor() : null;
+    const scroller = ui.chatScroll || $('chat-scroll');
+    const nearBottom = scroller ? scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 140 : false;
     floorStepsView.update(f && f.steps ? f.steps : null, f ? state.project.folder + ':' + f.id : null);
+    requestAnimationFrame(() => {
+      if (f && nearBottom) scrollChatScroll(true);
+      syncScrollBottom();
+    });
   }
   function floorTurns(f) {
     if (!f) return [];
@@ -3441,6 +3447,7 @@
   }
 
   async function closeTerminal() {
+    const was = terminalFor;
     if (terminalId !== null) await api.closeTerminal(terminalId);
     terminalId = null;
     terminalFor = null;
@@ -3450,6 +3457,10 @@
     show(ui.bar, false);
     show(ui.box, false);
     if (githubLoginWatch) githubLoggedIn();
+    if (was && was.kind === 'connect' && (was.provider.id === 'claude' || was.provider.id === 'codex')) {
+      state = await api.state();
+      renderAll();
+    }
   }
 
   api.onTerminalData(({ id, data }) => { if (id === terminalId && term) term.write(data); });
@@ -3467,13 +3478,19 @@
     show(ui.bar, true);
   });
   api.onTerminalExit(async ({ id }) => {
-    if (terminalFor && terminalFor.provider.id === 'github') githubLoggedIn();
+    const exitedFor = terminalFor;
+    if (exitedFor && exitedFor.provider.id === 'github') githubLoggedIn();
     if (id !== terminalId || !term) return;
     terminalId = null;
     term.write('\r\n\x1b[90m（这个窗口里的程序已经结束了，可以关闭）\x1b[0m\r\n');
-    if (terminalFor && (terminalFor.kind === 'install' || terminalFor.kind === 'update')) {
+    if (exitedFor && (exitedFor.kind === 'install' || exitedFor.kind === 'update')) {
       detected = await api.detectProviders();
       renderHelpers();
+    } else if (exitedFor && exitedFor.kind === 'connect' && (exitedFor.provider.id === 'claude' || exitedFor.provider.id === 'codex')) {
+      state = await api.state();
+      renderHelpers();
+      renderHeader();
+      refreshRings();
     }
   });
   let fitRaf = 0;
@@ -6553,7 +6570,7 @@
   const composerPlaceholder = ui.input.placeholder;
   let projectDoing = null;
   api.onCoordinatorDoing?.(now => { if (projectDoing && now && now.folder === state.project?.folder) projectDoing.set(now); });
-  ui.input.addEventListener('input', () => { ui.send.disabled = !ui.input.value.trim(); ui.error.textContent = ''; autoGrow(ui.input, 220); });
+  ui.input.addEventListener('input', () => { ui.send.disabled = !ui.input.value.trim(); ui.error.textContent = ''; autoGrow(ui.input, 160); });
   ui.input.addEventListener('keydown', event => {
     if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) { event.preventDefault(); ui.composer.requestSubmit(); }
   });

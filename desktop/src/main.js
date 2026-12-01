@@ -270,6 +270,7 @@ function fromOurPage(event) {
 
 // How quota.js reaches things: Electron's own network stack (it follows the system proxy, as a browser does), the files the vendors'
 // programs keep, the macOS keychain through Apple's `security` tool, and agy as the user's login shell finds it.
+const claudeRefreshState = { at: 0, pending: null };
 function quotaDeps() {
   const capture = (file, args, { env = process.env, timeout = 10000 } = {}) => new Promise(resolve => {
     execFile(file, args, { env, timeout, windowsHide: true, maxBuffer: 1024 * 1024 }, (error, stdout, stderr) => {
@@ -283,6 +284,24 @@ function quotaDeps() {
       const r = await capture('/usr/bin/security', ['find-generic-password', '-s', service, '-w']);
       return r.error ? null : r.stdout.trim();
     },
+    refreshClaude: async () => {
+      if (process.env.SUPER_AGENT_OFFLINE === '1') return false;
+      if (claudeRefreshState.pending) return claudeRefreshState.pending;
+      if (Date.now() - claudeRefreshState.at < 5 * 60 * 1000) return false;
+      claudeRefreshState.at = Date.now();
+      claudeRefreshState.pending = (async () => {
+        const where = await resolveProgram(providers.commandOf('claude'));
+        if (!where || where.shell) return false;
+        const r = await capture(where.file, ['-p', '.', '--model', 'haiku', '--tools', '', '--strict-mcp-config',
+          '--mcp-config', '{"mcpServers":{}}', '--setting-sources', '', '--disable-slash-commands',
+          '--no-session-persistence', '--output-format', 'json'], {
+          timeout: 20000,
+          env: { ...providers.childEnv('claude', null, process.env), PATH: where.path },
+        });
+        return !r.error;
+      })().finally(() => { claudeRefreshState.pending = null; });
+      return claudeRefreshState.pending;
+    },
     runAgy: async (args, timeout) => {
       const where = await resolveProgram(providers.commandOf('antigravity'));
       if (!where || where.shell) return null;
@@ -291,6 +310,27 @@ function quotaDeps() {
       return r.stdout || r.stderr ? { stdout: r.stdout, stderr: r.stderr } : null;
     },
   };
+}
+
+async function syncCliLogins({ onlyProvider = null, allowOffline = false } = {}) {
+  if (!settings || (!allowOffline && process.env.SUPER_AGENT_OFFLINE === '1')) return false;
+  const deps = { ...quotaDeps(), env: process.env, home: app.getPath('home'), platform: process.platform };
+  let changed = false;
+  if ((!onlyProvider || onlyProvider === 'claude') && !settings.connected('claude')) {
+    const creds = await quota.readClaudeCredentials(deps).catch(() => null);
+    if (creds && creds.token && (allowOffline || creds.token !== 'oauth-e2e')) {
+      settings.setConnected('claude', true);
+      changed = true;
+    }
+  }
+  if ((!onlyProvider || onlyProvider === 'codex') && !settings.connected('codex')) {
+    const auth = await quota.readCodexAuth(deps).catch(() => null);
+    if (auth && (auth.token || auth.apiKey)) {
+      settings.setConnected('codex', true);
+      changed = true;
+    }
+  }
+  return changed;
 }
 
 function handle(channel, fn) {
@@ -968,6 +1008,7 @@ function registerActions() {
   });
 
   handle('providers:detect', async () => {
+    await syncCliLogins();
     const chosen = settings.available;
     const [found, npm] = await Promise.all([Promise.all(chosen.map(id => providers.detect(id, { fetch: updateFetch }))), providers.detectNpm()]);
     noteDetected(found);
@@ -1195,9 +1236,14 @@ function registerActions() {
   handle('updates:clear', async () => { updateQueue.clear(); return updateQueue.list(); });
 
   handle('terminal:close', async terminal => {
-    for (const [id, t] of terminalOf) if (t === terminal) terminalOf.delete(id);
+    let providerId = null;
+    for (const [id, t] of terminalOf) if (t === terminal) { providerId = id; terminalOf.delete(id); }
     stopWatching(terminal);
-    return terminals.close(terminal);
+    const closed = terminals.close(terminal);
+    if (providerId === 'claude' || providerId === 'codex') {
+      await syncCliLogins({ onlyProvider: providerId, allowOffline: true }).catch(() => {});
+    }
+    return closed;
   });
 
   handle('requests:list', async () => {
@@ -3952,6 +3998,7 @@ app.whenReady().then(async () => {
     { role: 'editMenu', label: '编辑' },
   ]));
   settings = new Settings(path.join(app.getPath('userData'), 'settings.json'));
+  await syncCliLogins().catch(() => {});
   planner.rememberModelsIn(path.join(app.getPath('userData'), 'models-turned-down.json'));
   secrets = new Secrets(path.join(app.getPath('userData'), 'keys.json'), safeStorage);
   const python = findPython();
@@ -3961,10 +4008,15 @@ app.whenReady().then(async () => {
   terminals = new Terminals(pty, {
     onData: (id, data) => { const f = followed.get(id); if (f) f.feed(data); else send('terminal:data', { id, data }); },
     onExit: (id, code) => {
-      for (const [p, t] of terminalOf) if (t === id) terminalOf.delete(p);
+      let providerId = null;
+      for (const [p, t] of terminalOf) if (t === id) { providerId = p; terminalOf.delete(p); }
       stopWatching(id);
       const f = followed.get(id);
       if (f) { followed.delete(id); f.exit(code); return; }
+      if (providerId === 'claude' || providerId === 'codex') {
+        syncCliLogins({ onlyProvider: providerId, allowOffline: true }).catch(() => {}).finally(() => send('terminal:exit', { id, code }));
+        return;
+      }
       send('terminal:exit', { id, code });
     },
   });

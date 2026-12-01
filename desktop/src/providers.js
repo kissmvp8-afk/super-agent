@@ -502,6 +502,8 @@ function childEnv(id, secret, env = process.env) {
   const p = provider(id);
   const result = { ...env };
   for (const other of PROVIDERS) if (other.keyVar) delete result[other.keyVar];   // only the chosen key, never a stray one
+  if (result.ANTHROPIC_API_KEY === '') delete result.ANTHROPIC_API_KEY;
+  if (result.OPENAI_API_KEY === '') delete result.OPENAI_API_KEY;
   if (p.method === 'apikey') {
     if (typeof secret !== 'string' || !secret) throw new Error('missing key');
     result[p.keyVar] = secret;

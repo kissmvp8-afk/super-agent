@@ -109,7 +109,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 
 
 /* conversation */
-.chat { padding: 20px 24px 22px; }
+.chat { padding: 14px 22px 14px; }
 .hint { background: color-mix(in srgb, var(--accent) 8%, var(--glass-strong)); border: 1px solid color-mix(in srgb, var(--accent) 18%, transparent);
   border-radius: var(--r-m); padding: 10px 16px; color: var(--ink-soft); }
 .messages { gap: 14px; padding: 4px 2px 8px; }
@@ -117,13 +117,13 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
   padding: 12px 16px; box-shadow: var(--shadow-1); }
 .message .state { color: var(--muted); }
 .empty .example { color: var(--ink-soft); font-size: var(--fs-l); }
-.composer { position: relative; background: var(--glass-strong); border: 1px solid var(--line); border-radius: var(--r-xl);
-  padding: 14px 16px 12px; box-shadow: var(--shadow-2); }
+.composer { position: relative; background: var(--glass-strong); border: 1px solid var(--line); border-radius: var(--r-l);
+  padding: 9px 14px 8px; box-shadow: var(--shadow-2); }
 .composer:focus-within { border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
   box-shadow: 0 0 0 3px var(--focus), var(--shadow-2); }
-.composer textarea { font-size: var(--fs-m); line-height: 1.7; }
+.composer textarea { font-size: var(--fs-m); line-height: 1.5; min-height: 26px; }
 .composer textarea::placeholder { color: var(--off); }
-.composer-row #send { padding: 8px 22px; border-radius: var(--r-pill); white-space: nowrap; flex: none; }
+.composer-row #send { padding: 6px 18px; border-radius: var(--r-pill); white-space: nowrap; flex: none; }
 
 /* ---- cards, everywhere: clear glass, a soft edge of light ---- */
 .card { background: var(--glass-strong); border: 1px solid var(--line); border-radius: var(--r-l);

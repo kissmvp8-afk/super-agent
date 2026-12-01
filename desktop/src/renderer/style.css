@@ -54,9 +54,9 @@ main { flex: 1; display: flex; min-height: 0; }
 .message .state { color: var(--muted); font-size: 12px; margin-top: 4px; text-align: right; }
 .empty { color: var(--muted); margin: auto 0; text-align: center; }
 .empty .example { color: var(--text); }
-.composer { margin-top: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; }
+.composer { margin-top: 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 8px 12px; }
 .composer textarea { width: 100%; border: 0; outline: none; resize: none; background: transparent; color: var(--text); font: inherit; }
-.composer-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 12px; }
+.composer-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px 10px; }
 .error { color: var(--danger); font-size: 13px; flex: 1; }
 
 .drawer {
