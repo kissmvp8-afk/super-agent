@@ -96,7 +96,12 @@ function parseClaudeCredentials(raw) {
   try {
     const o = JSON.parse(raw).claudeAiOauth;
     if (!o || typeof o.accessToken !== 'string' || !o.accessToken) return null;
-    return { token: o.accessToken, plan: typeof o.subscriptionType === 'string' ? o.subscriptionType : null };
+    return {
+      token: o.accessToken,
+      plan: typeof o.subscriptionType === 'string' ? o.subscriptionType : null,
+      refreshToken: typeof o.refreshToken === 'string' && o.refreshToken ? o.refreshToken : null,
+      expiresAt: toMs(o.expiresAt),
+    };
   } catch { return null; }
 }
 
@@ -133,13 +138,26 @@ function claudeWindows(data) {
 }
 
 async function claude(deps) {
-  const creds = await readClaudeCredentials(deps);
+  let creds = await readClaudeCredentials(deps);
   if (!creds) return unavailable('没有找到 Claude 的订阅登录。用 API Key 登录的没有订阅额度；用订阅的话先点“连接”登录一次');
+  const query = token => getJson(deps.fetch, CLAUDE_URL, {
+    Authorization: 'Bearer ' + token, 'anthropic-beta': 'oauth-2025-04-20',
+    'User-Agent': 'claude-code/2.1.0', Accept: 'application/json',
+  });
+  const tryRefresh = async () => {
+    if (!creds.refreshToken || typeof deps.refreshClaude !== 'function') return false;
+    if (!(await deps.refreshClaude().catch(() => false))) return false;
+    const next = await readClaudeCredentials(deps);
+    if (!next || !next.token) return false;
+    creds = next;
+    return true;
+  };
+  if (creds.expiresAt && creds.expiresAt <= Date.now() + 60000) await tryRefresh();
   let r;
-  try {
-    r = await getJson(deps.fetch, CLAUDE_URL, { Authorization: 'Bearer ' + creds.token, 'anthropic-beta': 'oauth-2025-04-20',
-      'User-Agent': 'claude-code/2.1.0', Accept: 'application/json' });
-  } catch { return networkError('Claude'); }
+  try { r = await query(creds.token); } catch { return networkError('Claude'); }
+  if (!r.data && (r.status === 401 || r.status === 403) && await tryRefresh()) {
+    try { r = await query(creds.token); } catch { return networkError('Claude'); }
+  }
   if (!r.data) return httpError(r.status, 'Claude');
   const windows = claudeWindows(r.data);
   return windows.length ? ok(windows, creds.plan) : unavailable('这个账号没有订阅额度（按用量付费的账号没有 5 小时和每周限额）');
@@ -248,4 +266,4 @@ async function read(id, deps) {
   }
 }
 
-module.exports = { LIVE, read, parseAgyUsage, claudeWindows, codexWindows, claudeKeychainService, versionAtLeast, labelFor, AGY_ARGS, AGY_ENV };
+module.exports = { LIVE, read, readClaudeCredentials, readCodexAuth, parseAgyUsage, claudeWindows, codexWindows, claudeKeychainService, versionAtLeast, labelFor, AGY_ARGS, AGY_ENV };

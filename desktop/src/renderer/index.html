@@ -119,12 +119,12 @@
           <p class="example">“做一个记录每天花销的小工具，能按月份看总数。”</p>
           <div id="empty-quick" class="empty-quick" hidden></div>
         </div>
+        <!-- the picked floor's steps (floor-steps.js), at the bottom of the floor's conversation stream; never in the project 总管's chat -->
+        <div id="floor-steps-slot" class="floor-steps-slot"></div>
       </div>
       <button id="scroll-bottom" class="scroll-bottom" type="button" hidden title="回到底部最新消息" aria-label="回到底部最新消息">↓ 回到底部</button>
-      <!-- the picked floor's steps (floor-steps.js), just above the box; never in the project 总管's conversation -->
-      <div id="floor-steps-slot" class="floor-steps-slot"></div>
       <form id="composer" class="composer">
-        <textarea id="input" rows="3" maxlength="20000" aria-keyshortcuts="Meta+Enter Control+Enter" placeholder="直接和项目助手说：提需求、问进度、讨论方案都行……（可直接粘贴或拖入参考截图）"></textarea>
+        <textarea id="input" rows="1" maxlength="20000" aria-keyshortcuts="Meta+Enter Control+Enter" placeholder="直接和项目助手说：提需求、问进度、讨论方案都行……（可直接粘贴或拖入参考截图）"></textarea>
         <div id="composer-refs" class="ref-strip" hidden aria-label="附带的参考图"></div>
         <div id="memory-line" class="memory-line" hidden aria-label="记得你的习惯"></div>
         <div class="composer-row">

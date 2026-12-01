@@ -1,13 +1,15 @@
-/* A floor's conversation (2026-11-29): its step checklist above the box (floor-steps.js), what was said to the floor and its answers,
+/* A floor's conversation (2026-11-29): its step checklist at the bottom of the conversation stream (floor-steps.js), what was said to the floor and its answers,
    a 递单 answered in place; and the project page made calmer: one quiet top line, a slimmer building whose rows keep their
    actions inside, the 总管's line only when no floor is picked. Colours, radii and motion come from tokens.css (the phone's
    style.css has the same names); every value has a fallback so the phone can load this file as it is. */
 
 /* ---- the step checklist ---------------------------------------------------------------------------------------------- */
 .floor-steps-slot { flex-shrink: 0; }
+.floor-steps-slot:empty, .floor-steps-slot:has(> .fsteps[hidden]) { display: none; }
 .fsteps { margin: 8px 0 0; padding: 8px 14px 7px; border: 1px solid var(--line); border-radius: var(--r-l, 18px);
   background: var(--panel); box-shadow: var(--rim, none), var(--shadow-1, none);
   transition: opacity var(--motion-base, .24s) var(--ease-out, ease), transform var(--motion-base, .24s) var(--ease-out, ease); }
+#chat > .chat-scroll .fsteps { margin: 2px 0 0; }
 .fsteps[hidden] { display: none; }
 @starting-style { .fsteps { opacity: 0; transform: translateY(4px); } }
 .fsteps-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; width: 100%; padding: 0; margin: 0;

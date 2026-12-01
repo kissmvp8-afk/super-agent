@@ -105,6 +105,25 @@ test('claude: the credentials file elsewhere (CLAUDE_CONFIG_DIR); expired sign-i
   assert.equal(seen[0].headers.Authorization, 'Bearer tok-2');
   assert.equal(expired.status, 'error');
   assert.match(expired.message, /重新登录/);
+
+  let tokenFile = JSON.stringify({ claudeAiOauth: { accessToken: 'tok-old', refreshToken: 'ref-1', expiresAt: 1 } });
+  let refreshed = 0;
+  const refreshedReads = [];
+  const recovered = await quota.read('claude', {
+    env: { CLAUDE_CONFIG_DIR: dir }, home: HOME, platform: 'linux',
+    readFile: async p => (p === file ? tokenFile : ''),
+    refreshClaude: async () => {
+      refreshed++;
+      tokenFile = JSON.stringify({ claudeAiOauth: { accessToken: 'tok-new', refreshToken: 'ref-2', expiresAt: Date.now() + 3600_000 } });
+      return true;
+    },
+    fetch: fakeFetch({ body: { five_hour: { utilization: 10 }, seven_day: { utilization: 20 } } }, refreshedReads),
+  });
+  assert.equal(refreshed, 1);
+  assert.equal(refreshedReads[0].headers.Authorization, 'Bearer tok-new');
+  assert.equal(recovered.status, 'ok');
+  assert.deepEqual(recovered.windows.map(w => [w.label, w.usedPercent]), [['5 小时', 10], ['本周', 20]]);
+
   const none = await quota.read('claude', { env: {}, home: HOME, platform: 'linux', readFile: files({}), fetch: () => assert.fail('no request') });
   assert.equal(none.status, 'unavailable');
   assert.match(quota.claudeKeychainService({ CLAUDE_CONFIG_DIR: dir }), /^Claude Code-credentials-[0-9a-f]{8}$/);
