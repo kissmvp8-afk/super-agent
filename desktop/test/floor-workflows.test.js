@@ -234,6 +234,7 @@ test('literature FloorTickets pause as needsMaterial when offline/missing open-a
         result: '0.42m',
         relevance: '直接支持当前刹车任务',
         trust: '用户提供的本地全文',
+        quote: '结果：刹车距离降至 0.42m。',
       }),
     },
     dispatch: async (folder, ticket) => {

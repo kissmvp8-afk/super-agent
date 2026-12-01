@@ -54,7 +54,12 @@ function newer(a, b) {
   for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] || 0) !== (y[i] || 0)) return (y[i] || 0) - (x[i] || 0);
   return a.localeCompare(b);
 }
+const LEVEL_ORDER = ['low', 'medium', 'high', 'xhigh'];
+const LEVELED = /^(.+)-(low|medium|high|xhigh)$/;
 const words = id => id.split('/').pop().split('-').filter(w => w && !/^\d/.test(w));
+// Models that need a paid plan (Gemini Neon); the free ones are never swapped for these.
+const PAID = ['neon'];
+const paid = id => words(String(id)).some(w => PAID.includes(w));
 
 // The model to use for `wanted`, given the ids the program lists. Returns { model, changed }: the same id when it is listed (or when
 // there is no list), else the closest listed one of the same kind (its last word: flash, pro, high, astra ...), sharing most words,
@@ -67,12 +72,32 @@ function choose(id, wanted, list) {
     return { model: allowed, changed: allowed !== wanted, missing: Array.isArray(list) && list.length > 0 && !list.includes(allowed) };
   }
   if (!wanted || !Array.isArray(list) || !list.length || list.includes(wanted)) return { model: wanted, changed: false };
+  // An id whose last word is a thinking level (Antigravity: gemini-4-hydrogen-high) keeps its model family first and only then moves
+  // to the nearest level, or to the family's id without a level (2026-12-01: Hydrogen High, the free coordinator, was swapped for Neon
+  // High, which needs a paid plan, only because both end in "high"). The family is its name words, whatever the version number, so a
+  // newer Hydrogen (gemini-4.5-hydrogen-medium) still counts; the same version is preferred, then the newest.
+  const leveled = String(wanted).match(LEVELED);
+  const free = !paid(wanted);
+  if (leveled) {
+    const at = LEVEL_ORDER.indexOf(leveled[2]);
+    const family = words(leveled[1]).join('-');
+    const kin = list.map(m => ({ m, x: String(m).match(LEVELED) }))
+      .filter(({ m, x }) => words(x ? x[1] : m).join('-') === family && (words(x ? x[1] : m).length > 0));
+    const gap = k => (k.x ? Math.abs(LEVEL_ORDER.indexOf(k.x[2]) - at) : 0.5);
+    const base = k => (k.x ? k.x[1] : k.m);
+    const near = kin.sort((a, b) => gap(a) - gap(b) || (base(b) === leveled[1]) - (base(a) === leveled[1]) || newer(base(a), base(b))
+      || (b.x ? LEVEL_ORDER.indexOf(b.x[2]) : 0) - (a.x ? LEVEL_ORDER.indexOf(a.x[2]) : 0))[0];
+    if (near) return { model: near.m, changed: true };
+  }
   const want = words(wanted);
   const kind = want[want.length - 1];
-  const same = list.filter(m => words(m).slice(-1)[0] === kind);
+  // A free model is never swapped for one that needs a paid plan: with no free one of its kind listed, the preset is kept and the run
+  // itself hands the work on if it is turned down.
+  const same = list.filter(m => words(m).slice(-1)[0] === kind && (!free || !paid(m)));
   const shared = m => words(m).filter(w => want.includes(w)).length;
   const best = same.sort((a, b) => shared(b) - shared(a) || newer(a, b))[0];
   if (best) return { model: best, changed: true };
+  if (free && list.some(paid)) return { model: wanted, changed: false, missing: true };
   if (SOURCES[id] && SOURCES[id].command === 'opencode') return { model: [...list].sort(newer)[0], changed: true };
   return { model: null, changed: true };
 }

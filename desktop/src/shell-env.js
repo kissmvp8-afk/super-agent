@@ -70,7 +70,7 @@ function readLoginEnv(shell, env = process.env, timeout = TIMEOUT_MS) {
     let child, timer;
     const finish = value => { if (!done) { done = true; clearTimeout(timer); resolve(value); } };
     try {
-      child = spawn(shell, ['-ilc', `printf '%sPATH=%s\\n%s' '${MARK}' "$PATH" '${MARK}'`], {
+      child = spawn(shell, ['-ilc', `printf '%sPATH=%s\\nCLAUDE_CONFIG_DIR=%s\\nCODEX_HOME=%s\\n%s' '${MARK}' "$PATH" "\${CLAUDE_CONFIG_DIR:-}" "\${CODEX_HOME:-}" '${MARK}'`], {
         env: { ...env, DISABLE_AUTO_UPDATE: 'true', ZSH_TMUX_AUTOSTART: 'false', ZSH_TMUX_AUTOSTARTED: 'true' },
         stdio: ['ignore', 'pipe', 'ignore'], detached: false, windowsHide: true,
       });
@@ -103,6 +103,7 @@ function mergePath(...lists) {
 }
 
 // Changes `env` (process.env by default) in place: the login shell's PATH first, then the usual folders, then what the app had.
+// Also carries over CLAUDE_CONFIG_DIR / CODEX_HOME if set in the login shell, so Finder-launched apps match the terminal's CLI state.
 // Windows: nothing to do (apps get the user's PATH there). Returns what it did, for the log.
 async function adoptLoginEnv({ env = process.env, platform = process.platform, home = os.homedir(), timeout = TIMEOUT_MS } = {}) {
   if (platform === 'win32') return { changed: false };
@@ -110,8 +111,16 @@ async function adoptLoginEnv({ env = process.env, platform = process.platform, h
   if (!env.SHELL) env.SHELL = shell;
   const login = await readLoginEnv(shell, env, timeout);
   const before = env.PATH || '';
+  const beforeClaudeDir = env.CLAUDE_CONFIG_DIR;
+  const beforeCodexHome = env.CODEX_HOME;
   env.PATH = mergePath(login && login.PATH, usualFolders(home, platform).join(path.delimiter), before);
-  return { changed: env.PATH !== before, shell, answered: Boolean(login && login.PATH) };
+  if (!env.CLAUDE_CONFIG_DIR && login?.CLAUDE_CONFIG_DIR && path.isAbsolute(login.CLAUDE_CONFIG_DIR)) env.CLAUDE_CONFIG_DIR = login.CLAUDE_CONFIG_DIR;
+  if (!env.CODEX_HOME && login?.CODEX_HOME && path.isAbsolute(login.CODEX_HOME)) env.CODEX_HOME = login.CODEX_HOME;
+  return {
+    changed: env.PATH !== before || env.CLAUDE_CONFIG_DIR !== beforeClaudeDir || env.CODEX_HOME !== beforeCodexHome,
+    shell,
+    answered: Boolean(login && login.PATH),
+  };
 }
 
 // Executable files in Unix search order. Keep the selected path, even when it is a symlink to the installed program.

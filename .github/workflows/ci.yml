@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, 'feat/**']
+    branches: [main, 'feat/**', 'claude/**']
 
 permissions:
   contents: read
@@ -45,7 +45,7 @@ jobs:
       matrix:
         os: [ubuntu-24.04, macos-15, windows-2022]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 60
     defaults:
       run:
         working-directory: desktop
@@ -72,6 +72,38 @@ jobs:
       - name: Browser pane test (Linux; a local test site, nothing goes online)
         if: runner.os == 'Linux'
         run: xvfb-run -a npx electron --no-sandbox test/browser-pane-e2e.js
+      # Every window test in test/ runs here (2026-12-01: six of nine had dropped off this list). The building walk runs twice more
+      # with all seven AIs connected (test/fake-ai.js checks each program's command line as the real one reads it), once with
+      # OpenCode failing at once, so the hand-over to another fast, cheap AI is checked too.
+      - name: Building walk (Linux; research, survey and writing floors)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a node test/floors-e2e.js
+      - name: Building walk with all seven AIs (Linux)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a node test/floors-e2e.js
+        env:
+          FLOORS_E2E_ALL_AI: '1'
+      - name: Building walk with all seven AIs, OpenCode failing at once (Linux)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a node test/floors-e2e.js
+        env:
+          FLOORS_E2E_ALL_AI: '1'
+          FLOORS_E2E_FAIL: 'opencode:Error: File not found: .super-agent-task.md'
+      - name: Floor steps, ownership (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          xvfb-run -a node test/floor-steps-e2e.js
+          xvfb-run -a node test/ownership-e2e.js
+      - name: Browser trials, point feedback (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          xvfb-run -a npx electron --no-sandbox test/browser-trials-e2e.js
+          xvfb-run -a npx electron --no-sandbox test/point-feedback-e2e.js
+      - name: Phone page test (Linux; a headless browser plays the phone)
+        if: runner.os == 'Linux'
+        run: |
+          npx playwright install --with-deps chromium
+          xvfb-run -a node test/phone-e2e.js
       - name: Window test (macOS)
         if: runner.os == 'macOS'
         run: node test/e2e.js
