@@ -15,6 +15,7 @@ window.Neighborhood = (() => {
   // dealt with (attention.js says where).
   function decidable(it, phone = false) {
     return it.kind === 'pivot' || it.kind === 'field-verdict' || it.kind === 'review-split' || it.kind === 'expert-draft' || it.kind === 'ticket' || it.kind === 'joint-plan'
+      || (!phone && it.kind === 'synthesis')
       || (phone && it.kind === 'paper-proof') || (!phone && it.kind === 'reopen')
       || (it.kind === 'patrol' && it.patrol === 'train' && Boolean(it.request));
   }
@@ -60,6 +61,7 @@ window.Neighborhood = (() => {
         row.append(say, go, pick('不做', { approve: false }));
       } else row.append(pick('同意，去做', { approve: true }, true), pick('不做', { approve: false }));
     } else if (it.kind === 'joint-plan') row.append(pick('同意联合训练', true, true), pick('先不', false));
+    else if (it.kind === 'synthesis') row.append(pick('重做综合', true, true));
     else if (it.kind === 'reopen') row.append(pick('批准重开这一层', true, true), pick('暂不重开', false));
     else {
       const a = it.plannerBy || 'Claude', c = it.criticBy || 'Gemini';

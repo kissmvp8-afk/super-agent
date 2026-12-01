@@ -88,20 +88,80 @@ function fairShare(texts, limit) {
   }
   return out;
 }
+// What the floor above reads first (its 240/600-character summaries included): whether the critic agreed, and when it did not,
+// its objections before the drafted claims, so a disputed recommendation never reaches the writing floor alone.
 function synthesisText(s, sections, limit = 4000) {
   const lines = [];
   if (s) {
-    lines.push('跨方向综合：' + s.summary, '推荐组合：' + s.combination);
+    const r = s.review;
+    const disputed = r?.agree === false;
+    const issues = disputed ? (r.issues.length ? r.issues : ['点评不认可这份综合，但没有写出具体理由']) : [];
+    lines.push(disputed ? '跨方向综合（点评有异议，下面的推荐待验证）：点评异议：' + issues.join('；').slice(0, 200)
+      : '跨方向综合（' + (r?.agree === true ? '点评已核对' : '未经点评核对') + '）：' + s.summary);
+    if (disputed) lines.push('起草结论：' + s.summary);
+    lines.push((disputed ? '推荐组合（有异议）：' : '推荐组合：') + s.combination);
     for (const x of s.interactions) lines.push('共同影响' + (x.rooms.length ? '（' + x.rooms.join('×') + '）' : '') + '：' + x.effect);
     if (s.conflicts.length) lines.push('冲突和取舍：' + s.conflicts.join('；'));
     if (s.untested.length) lines.push('还没验证：' + s.untested.join('；'));
-    if (s.review && !s.review.agree && s.review.issues.length) lines.push('点评提醒：' + s.review.issues.join('；'));
   }
   const head = lines.join('\n').slice(0, Math.floor(limit * 0.4));
   const sep = '\n';
   const budget = limit - head.length - (head ? sep.length : 0) - sep.length * Math.max(0, sections.length - 1);
   const body = fairShare(sections, Math.max(0, budget)).join(sep);
   return head ? head + sep + body : body;
+}
+// The floor's package has a fixed size (floors.js). Detail that does not fit stays in each office's own ledger (its research record,
+// named by request), so a long project still hands over: dead ends are cut from the oldest, and the count of the rest is kept.
+function fitPackage(pkg, limit) {
+  const size = (x) => JSON.stringify(x).length;
+  if (size(pkg) <= limit) return pkg;
+  const out = structuredClone(pkg);
+  for (const keep of [20, 10, 5, 2, 0]) {
+    for (const d of out.directions || []) {
+      if (!Array.isArray(d?.deadEnds) || d.deadEnds.length <= keep) continue;
+      d.moreDeadEnds = (d.moreDeadEnds || 0) + d.deadEnds.length - keep;
+      d.deadEnds = keep ? d.deadEnds.slice(-keep) : [];
+    }
+    if (size(out) <= limit) return out;
+  }
+  for (const d of out.directions || []) if (d?.best?.conclusion) d.best.conclusion = String(d.best.conclusion).slice(0, 300);
+  return out;
+}
+// The evidence one synthesis reads: each office's short handoff, its best and latest rounds with the settings they changed (ledger
+// names where the full record is), the joint stages' conditions and results (the latest three in full, older ones as one line), the
+// latest letters. Bounded whatever the floor's age, so the lead's context does not grow with history.
+function synthesisInput(f, deliveries, get = () => null) {
+  const ids = f.requests.filter((id) => deliveries[id]);
+  const roundRow = (id, r) => ({
+    ledger: id + '#' + r.n, n: r.n, title: words(r.title, 60),
+    changes: (r.change?.keys || []).slice(0, 8).map(({ key, old, value }) => ({ key, old, value })),
+    metrics: r.data?.metrics || {}, passed: r.passed === true, ...(r.joint ? { joint: r.joint.stage } : {}),
+  });
+  const offices = ids.map((id) => {
+    const s = get(id);
+    const done = (s?.rounds || []).filter((r) => r.step === 'decided' && r.data && !r.sharedResult);
+    const best = deliveries[id].pkg?.best?.n;
+    const pick = [...new Set([...done.filter((r) => r.n === best), ...done.slice(-5)])].sort((a, b) => a.n - b.n);
+    return {
+      room: id, direction: f.roomMeta?.[id]?.direction || id, goal: words(s?.roadmap?.goal || deliveries[id].pkg?.goal, 200),
+      thresholds: s?.roadmap?.thresholds || deliveries[id].pkg?.thresholds || [],
+      handoff: words(deliveries[id].text, 1200), rounds: pick.map((r) => roundRow(id, r)),
+      failedRounds: done.filter((r) => !r.passed).length, totalRounds: done.length,
+    };
+  });
+  const all = [...(f.jointHistory || []), f.joint].filter((j) => j?.plan || j?.results?.length);
+  const full = (j) => ({
+    title: words(j.plan?.title, 100), status: j.status,
+    stages: (j.plan?.stages || []).map((s) => ({ n: s.n, room: s.room, fix: words(s.fix, 160), train: words(s.train, 160), thresholds: s.thresholds })),
+    results: (j.results || []).map((r) => ({ stage: r.stage, room: r.room, ledger: r.room + '#' + r.round, metrics: r.metrics, passed: r.passed })),
+  });
+  const joints = {
+    recent: all.slice(-3).map(full),
+    older: all.slice(0, -3).slice(-10).map((j) => ({ title: words(j.plan?.title, 60), status: j.status,
+      passed: (j.results || []).filter((r) => r.passed).length, failedStages: (j.results || []).filter((r) => !r.passed).map((r) => r.stage) })),
+  };
+  const letters = (f.talk || []).filter((m) => m.kind !== 'result').slice(-20).map((m) => ({ ...room.talkView(m), text: words(m.text, 200) }));
+  return JSON.stringify({ offices, joints, letters });
 }
 class ResearchOffices {
   constructor(deps) {
@@ -573,24 +633,18 @@ class ResearchOffices {
     if (j?.status === 'running' && !r.joint) this.wake([j.plan.stages[j.stage - 1].room]);
     if (proposal && !live(j)) await this.propose(state.folder, f, proposal.rooms, proposal.why);
   }
-  // 综合室 (2026-12-01): when every office on a research floor has delivered, the research lead reads each office's short handoff,
-  // the joint results and the latest letters (never the offices' whole histories), and writes what the directions do together;
-  // the critic checks it once. Each office keeps an equal share of the floor's handoff, so no direction is cut off.
-  async synthesize(folder, f, deliveries, critic = () => null) {
-    const ids = f.requests.filter((id) => deliveries[id]);
-    const name = (id) => f.roomMeta?.[id]?.direction || id;
-    const offices = ids.map((id) => ({ room: id, direction: name(id), handoff: room.words(deliveries[id].text, 1200),
-      best: deliveries[id].pkg?.best ? { metrics: deliveries[id].pkg.best.metrics, title: deliveries[id].pkg.best.title } : null }));
-    const joints = [...(f.jointHistory || []), f.joint].filter((j) => j?.results?.length)
-      .map((j) => ({ title: j.plan?.title, status: j.status, results: j.results.map((r) => ({ stage: r.stage, room: r.room, metrics: r.metrics, passed: r.passed })) }));
-    const letters = (f.talk || []).filter((m) => m.kind !== 'result').slice(-20).map(room.talkView);
-    const context = JSON.stringify({ offices, joints, letters });
-    const prompt = '你是研究层的综合室。下面是各研究方向办公室的交接结论、联合实验结果和办公室之间的往来信件。请写跨方向的综合结论：'
-      + '各因素放在一起的共同影响、推荐的组合（每个方向取什么设置）、方向之间的冲突或取舍、还没验证的交互。只依据给出的数据，没有证据的交互写进 untested。'
-      + '只给 JSON，放在 <<<SYNTHESIS_JSON 和 SYNTHESIS_JSON>>> 之间：{"summary":"三五句总结","interactions":[{"rooms":["方向名"],"effect":"共同影响及证据"}],'
-      + '"combination":"推荐组合","conflicts":["冲突或取舍"],"untested":["还没验证的交互"]}\n' + context;
+  // 综合室 (2026-12-01): when every office on a research floor has delivered, the research lead reads synthesisInput (never the
+  // offices' whole histories) and writes what the directions do together; the critic checks it once. signal: the person stopped
+  // the floor, so no further call starts. The critic's view is kept as advice next to the text, never scored as a user's acceptance.
+  async synthesize(folder, f, input, critic = () => null, signal) {
+    const first = f.requests[0];
+    const prompt = '你是研究层的综合室。下面是各研究方向办公室的交接结论、各轮改过的配置和指标（ledger 指向完整记录）、联合实验的条件和结果、办公室之间的往来信件。请写跨方向的综合结论：'
+      + '各因素放在一起的共同影响、推荐的组合（每个方向取什么设置）、方向之间的冲突或取舍、还没验证的交互。只依据给出的数据；没有联合实验或同期对照支持的组合效果写进 untested，不要写成已实测。'
+      + '只给 JSON，放在 <<<SYNTHESIS_JSON 和 SYNTHESIS_JSON>>> 之间：{"summary":"三五句总结","interactions":[{"rooms":["方向名"],"effect":"共同影响及证据(ledger)"}],'
+      + '"combination":"推荐组合","conflicts":["冲突或取舍"],"untested":["还没验证的交互"]}\n' + input;
     const check = (t) => { const v = parsed(t, 'SYNTHESIS_JSON'); if (!words(v?.summary) || !words(v?.combination)) throw Error('综合结论缺少总结或推荐组合'); };
-    const { job, text } = await this.draft('research', prompt, folder, ids[0], '跨方向综合', undefined, { check });
+    const { job, text } = await this.draft('research', prompt, folder, first, '跨方向综合', signal, { check });
+    signal?.throwIfAborted?.();
     const v = parsed(text, 'SYNTHESIS_JSON');
     const list = (a, n) => (Array.isArray(a) ? a : []).slice(0, n);
     const result = {
@@ -605,13 +659,18 @@ class ResearchOffices {
     if (checker) {
       try {
         const reply = await this.call({ provider: checker, model: modelFor(checker, 'hard') },
-          '核对这份跨方向综合结论是否都有下面数据支持。只给 JSON，放在 <<<CRITIQUE_JSON 和 CRITIQUE_JSON>>> 之间：{"agree":true或false,"issues":["没有证据或说过头的地方"]}\n结论：'
-            + JSON.stringify(result) + '\n数据：' + context, folder, ids[0], '跨方向综合点评', undefined, 'review');
+          '核对这份跨方向综合结论是否都有下面数据支持，尤其是推荐组合有没有联合实验或同期对照。只给 JSON，放在 <<<CRITIQUE_JSON 和 CRITIQUE_JSON>>> 之间：{"agree":true或false,"issues":["没有证据或说过头的地方"]}\n结论：'
+            + JSON.stringify(result) + '\n数据：' + input, folder, first, '跨方向综合点评', signal, 'review');
         const c = parsed(reply, 'CRITIQUE_JSON');
-        result.review = { by: checker, agree: c?.agree === true, issues: list(c?.issues, 6).map((x) => words(String(x), 200)).filter(Boolean) };
-      } catch { /* the critique is advice; the synthesis stands without it */ }
+        const issues = list(c?.issues, 6).map((x) => words(String(x), 200)).filter(Boolean);
+        // no clear yes or no: the critique is unknown, not a disagreement
+        result.review = { by: checker, agree: typeof c?.agree === 'boolean' ? c.agree : null, issues };
+      } catch (e) {
+        if (signal?.aborted) throw e;
+        result.review = { by: checker, agree: null, issues: [] };
+      }
     }
-    this.grade(folder, 'synthesis-' + f.id, 'research', job, result.review ? (result.review.agree ? 'success' : 'failure') : 'unknown');
+    signal?.throwIfAborted?.();
     return result;
   }
   note(f) {
@@ -634,4 +693,4 @@ class ResearchOffices {
     return { talk: (f.talk || []).slice(-40).map(room.talkView), ...(f.joint ? { joint: publicJoint(f.joint) } : {}) };
   }
 }
-module.exports = { unusableWords, ResearchOffices, synthesisText, fairShare, jointPlan, publicJoint, conflict };
+module.exports = { unusableWords, ResearchOffices, synthesisText, synthesisInput, fitPackage, fairShare, jointPlan, publicJoint, conflict };

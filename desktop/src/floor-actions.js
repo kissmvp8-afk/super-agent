@@ -430,22 +430,75 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     }
     s.syncDecision = hasPaper && !vault ? 'paper-local' : selected && !apartment ? 'experts-local' : 'synced';
   }
+  // 综合室: when every office on a research floor has delivered, one cross-direction conclusion (research-offices.js synthesize).
+  // The synthesis is kept with the evidence it read (key); a later delivery, a newer joint result or letter, or a stop makes an
+  // older run's answer void, so only the latest one is delivered. Returns {text, pkg}, or null when this run was overtaken/stopped.
+  const synthRuns = new Map();   // floor id -> {gen, ctl}
+  const evidenceKey = input => require('node:crypto').createHash('sha256').update(input).digest('hex');
+  function stopSynthesis(folder, request) {
+    const f = floors.floorOf(folder, request), run = f && synthRuns.get(f.id);
+    if (!run) return;
+    run.ctl.abort(); synthRuns.set(f.id, { gen: run.gen + 1, ctl: new AbortController() });
+    f.synthesisPending = 'stopped'; floors.save(); send('floors:changed', { folder });
+  }
+  async function synthesizeRooms(folder, floorId) {
+    const ro = require('./research-offices');
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const f = floors.floor(folder, floorId);
+      if (!f || f.requests.some(id => !f.deliveries?.[id])) return null;
+      const input = ro.synthesisInput(f, f.deliveries, id => research.get(id));
+      const key = evidenceKey(input);
+      const before = synthRuns.get(f.id);
+      before?.ctl.abort();
+      const run = { gen: (before?.gen || 0) + 1, ctl: new AbortController() };
+      synthRuns.set(f.id, run);
+      let synthesis = f.synthesis?.key === key ? f.synthesis.result : null, failure = null;
+      if (!synthesis) {
+        try { synthesis = await offices.synthesize(folder, f, input, researchCritic, run.ctl.signal); }
+        catch (e) { if (run.ctl.signal.aborted) return null; failure = e; }
+      }
+      if (synthRuns.get(f.id) !== run || run.ctl.signal.aborted) return null;   // overtaken by a newer run, or stopped
+      const now = floors.floor(folder, floorId);
+      if (!now || now.requests.some(id => !now.deliveries?.[id])) { synthRuns.delete(f.id); return null; }
+      if (evidenceKey(ro.synthesisInput(now, now.deliveries, id => research.get(id))) !== key) continue;   // new evidence came in meanwhile
+      synthRuns.delete(f.id);
+      if (synthesis) { now.synthesis = { key, result: synthesis, at: Date.now() }; delete now.synthesisPending; }
+      else {
+        now.synthesisPending = 'failed';
+        notify(folder, '跨方向综合没写成', (failure?.message || '') + '。各方向的结论照常往上交；可以在公告栏或「待你处理」里点「重做综合」补上，不用重跑实验。');
+      }
+      floors.save();
+      const text = ro.synthesisText(synthesis, now.requests.map(id => '【' + (now.roomMeta?.[id]?.direction || '方向') + '】' + now.deliveries[id].text));
+      const pkg = ro.fitPackage({ template: 'research', directions: now.requests.map(id => ({ request: id, ...now.deliveries[id].pkg })), ...(synthesis ? { synthesis } : {}) }, 59000);
+      return { text, pkg };
+    }
+    return null;
+  }
+  // 「重做综合」: the floor's offices all delivered but the synthesis failed or was stopped. Runs it again from the delivered
+  // handoffs (no new experiment); a finished floor gets its handoff and package replaced, an unfinished one hands over now.
+  async function redoSynthesis(folder, input = {}) {
+    const f = floors.floor(folder, id(input.floor));
+    if (f?.template !== 'research' || f.requests.length < 2 || f.requests.some(r => !f.deliveries?.[r])) throw Error('这一层的方向还没有全部交付');
+    delete f.synthesis;
+    const out = await synthesizeRooms(folder, f.id);
+    if (!out) return { ok: false };
+    const wasDone = f.state === 'done';
+    floors.finish(folder, f.id, out.pkg, out.text);
+    if (!wasDone) await topics.advance(folder);
+    const vault = vaultOf(folder);
+    if (vault) try { obsidian.writePackage(vault, { project: path.basename(folder), floor: f.name, text: out.text, pkg: out.pkg }); } catch { /* the vault went offline */ }
+    send('floors:changed', { folder });
+    return { ok: !f.synthesisPending };
+  }
   async function finishFloor(folder, floor, pkg, text, deliveredRequest) {
     tickets.delivered(folder,deliveredRequest,text);
     const roomFloor=floors.floor(folder,floor);
     if(roomFloor.template==='research' && roomFloor.requests.length>1 && deliveredRequest) {
       (roomFloor.deliveries??={})[deliveredRequest]={pkg,text}; floors.save();
       if(roomFloor.requests.some(id=>!roomFloor.deliveries[id])) return;
-      // 综合室: one cross-direction conclusion from the offices' short handoffs; every direction keeps an equal share of the text.
-      const key=JSON.stringify(roomFloor.requests.map(id=>roomFloor.deliveries[id].text));
-      let synthesis=roomFloor.synthesis?.key===key ? roomFloor.synthesis.result : null;
-      if(!synthesis) try {
-        synthesis=await offices.synthesize(folder,roomFloor,roomFloor.deliveries,researchCritic);
-        roomFloor.synthesis={key,result:synthesis,at:Date.now()}; floors.save();
-      } catch(e) { notify(folder,'跨方向综合没写成',(e.message || '')+'。各方向的结论照常往上交，可以之后在这一层重做综合。'); }
-      const {synthesisText}=require('./research-offices');
-      text=synthesisText(synthesis,roomFloor.requests.map(id=>'【'+(roomFloor.roomMeta?.[id]?.direction || '方向')+'】'+roomFloor.deliveries[id].text));
-      pkg={...pkg,directions:roomFloor.requests.map(id=>roomFloor.deliveries[id].pkg),...(synthesis?{synthesis}:{})};
+      const out=await synthesizeRooms(folder,roomFloor.id);
+      if(!out) return;
+      ({text,pkg}=out);
     }
     const ticket = pivotTicket(folder, deliveredRequest);
     // Persist the named handoff with the floor package. Other deliveries on this floor must not wake the researcher.
@@ -1189,7 +1242,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
   handle('research:view', guard(async request => research.view(req(request))));
   handle('research:confirm', guard(async (request, patch) => { research.confirm(req(request), patch || {}); research.resume(request); return research.view(request); }));
   handle('research:start', guard(async request => { research.start(req(request)); return research.view(request); }));
-  handle('research:stop', guard(async request => { research.stop(req(request)); return research.view(request); }));
+  handle('research:stop', guard(async request => { const st=research.get(req(request)); if(st) stopSynthesis(st.folder,request); research.stop(request); return research.view(request); }));
   handle('research:choose', guard(async (request, pick) => { research.choose(req(request), pick); research.resume(request); return research.view(request); }));
   handle('research:approve-run', guard(async (request, version) => { research.approveRun(req(request), version); research.resume(request); return research.view(request); }));
   handle('research:retry', guard(async (request, input = null) => { await research.retry(req(request), input); research.resume(request); return research.view(request); }));
@@ -1198,6 +1251,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
   const actions={
     'research-joint':(folder,input)=>offices.decide(folder,input),
     'stop-joint':(folder,input)=>offices.stop(folder,input),
+    'redo-synthesis':(folder,input)=>redoSynthesis(folder,input),
     'ticket-decide':(folder,input)=>tickets.decide(folder,input),
     // 领域现状 said 「换个角度」 or 「不值得做」 (or the critic disagreed): the person decides (documents.js answerField)
     'field-verdict':(folder,input)=>{documents.answerField(folder,input.request,input.go===true);return {ok:true};},
@@ -1311,6 +1365,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     if (!f || f.template !== 'research' || state?.folder !== folder) {
       throw Object.assign(new Error('这个项目里找不到这条研究实验'), { status: 404 });
     }
+    stopSynthesis(folder, request);
     research.stop(request);
     return { ok: true };
   }

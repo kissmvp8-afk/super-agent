@@ -390,33 +390,59 @@ test('an experiment order cannot spend time from a previous run or a zero allowa
     assert.equal(countedRun(description), true, description);
 });
 
-test('综合室: the lead writes one cross-direction conclusion from short handoffs, the critic checks it, no direction is cut off', async (t) => {
+test('综合室: the critic objection comes first, conditions and units reach the lead, the package fits', async (t) => {
   const { folder, lab, floors } = building(t);
   const prompts = [];
+  const states = {
+    a: { roadmap: { goal: '让 tita 在 1 米/秒下刹车距离不超过 0.5 米。', thresholds: [{ key: 'brake', op: '<=', target: 0.5 }] },
+      rounds: [{ n: 1, step: 'decided', title: '调温度', data: { metrics: { brake: 0.6 } }, passed: false, change: { keys: [{ key: 'entropy_coef', old: 0.01, value: 0.2 }] } }] },
+    b: { roadmap: { goal: 'Actor', thresholds: [] }, rounds: [] },
+  };
   const offices = new ResearchOffices({
     ...deps,
     floors,
     runAI: async (p, prompt) => {
-      prompts.push([p, prompt]);
-      if (prompt.includes('CRITIQUE_JSON')) return '<<<CRITIQUE_JSON {"agree":false,"issues":["温度×Actor 的交互只有一轮数据"]} CRITIQUE_JSON>>>';
-      return '<<<SYNTHESIS_JSON {"summary":"温度调低后 Actor 学得更稳","combination":"温度 0.01，Actor 两层 256","interactions":[{"rooms":["温度","Actor"],"effect":"温度低时 Actor 收敛更快"}],"conflicts":[],"untested":["温度和经验回放"]} SYNTHESIS_JSON>>>';
+      prompts.push(prompt);
+      if (prompt.includes('CRITIQUE_JSON')) return '<<<CRITIQUE_JSON {"agree":false,"issues":["联合实验一次都没做，请撤回这条推荐"]} CRITIQUE_JSON>>>';
+      return '<<<SYNTHESIS_JSON {"summary":"联合配置已实测成功","combination":"温度 0.2 配 Actor 两层","interactions":[],"conflicts":[],"untested":[]} SYNTHESIS_JSON>>>';
     },
   });
+  const { synthesisInput, synthesisText, fitPackage } = require('../src/research-offices');
   const long = 'x'.repeat(5000);
-  const deliveries = { a: { text: '温度房结论' + long, pkg: { best: { title: '第 3 轮', metrics: { reward: 1 } } } }, b: { text: 'Actor 房结论', pkg: {} } };
-  const s = await offices.synthesize(folder, lab, deliveries, () => 'claude');
-  assert.equal(s.by, 'codex');
-  assert.equal(s.combination, '温度 0.01，Actor 两层 256');
-  assert.deepEqual(s.review, { by: 'claude', agree: false, issues: ['温度×Actor 的交互只有一轮数据'] });
-  // the lead reads each office's handoff in short form, never the whole of it
-  assert.ok(prompts[0][1].length < 4000);
-  const { synthesisText } = require('../src/research-offices');
+  const deliveries = { a: { text: '温度房结论' + long, pkg: { best: { n: 1 } } }, b: { text: 'Actor 房结论', pkg: {} } };
+  const input = synthesisInput(lab, deliveries, (id) => states[id]);
+  assert.ok(input.includes('"value":0.2') && input.includes('1 米/秒下刹车距离不超过 0.5 米'));
+  const s = await offices.synthesize(folder, lab, input, () => 'claude');
+  assert.ok(prompts[0].includes('"value":0.2'));
+  assert.ok(prompts[1].includes('"value":0.2'), 'the critic reads the same conditions');
+  assert.deepEqual(s.review, { by: 'claude', agree: false, issues: ['联合实验一次都没做，请撤回这条推荐'] });
   const text = synthesisText(s, ['【温度】' + deliveries.a.text, '【Actor】' + deliveries.b.text]);
   assert.ok(text.length <= 4000);
-  assert.ok(text.startsWith('跨方向综合：温度调低后 Actor 学得更稳'));
-  assert.ok(text.includes('【Actor】Actor 房结论'), 'the short direction is kept whole');
-  assert.ok(text.includes('点评提醒：温度×Actor 的交互只有一轮数据'));
+  for (const n of [240, 600]) assert.ok(text.slice(0, n).includes('联合实验一次都没做'), 'the objection is within the first ' + n);
+  assert.ok(text.indexOf('联合实验一次都没做') < text.indexOf('联合配置已实测成功'));
+  assert.ok(text.includes('【Actor】Actor 房结论'));
+  // a critique with no clear answer stays unknown
+  offices.runAI = async (p, prompt) => prompt.includes('CRITIQUE_JSON') ? '<<<CRITIQUE_JSON {} CRITIQUE_JSON>>>' : '<<<SYNTHESIS_JSON {"summary":"S","combination":"C"} SYNTHESIS_JSON>>>';
+  assert.equal((await offices.synthesize(folder, lab, input, () => 'claude')).review.agree, null);
+  // a stop before the critique: no critique call is made
+  const ctl = new AbortController(); let critiques = 0;
+  offices.runAI = async (p, prompt) => { if (prompt.includes('CRITIQUE_JSON')) critiques++; ctl.abort(); return '<<<SYNTHESIS_JSON {"summary":"S","combination":"C"} SYNTHESIS_JSON>>>'; };
+  await assert.rejects(offices.synthesize(folder, lab, input, () => 'claude', ctl.signal));
+  assert.equal(critiques, 0);
+  // eight long directions still fit the floor package
+  const dead = Array.from({ length: 26 }, (_, n) => ({ n, title: '第 ' + n + ' 轮试了一个方向', why: 'y'.repeat(300) }));
+  const pkg = fitPackage({ template: 'research', directions: Array.from({ length: 8 }, (_, i) => ({ request: 'r' + i, best: { conclusion: 'z'.repeat(1000) }, deadEnds: dead })), synthesis: s }, 59000);
+  assert.ok(JSON.stringify(pkg).length <= 59000);
+  assert.ok(pkg.directions.every((d) => d.moreDeadEnds > 0 && d.request));
   // without a synthesis every direction still gets its share
   const plain = synthesisText(null, ['【A】' + long, '【B】' + long, '【C】' + long]);
   assert.ok(plain.length <= 4000 && plain.includes('【C】'));
+});
+
+test('lessonText keeps Chinese physical units and still hides real paths', () => {
+  const { lessonText } = require('../src/redaction');
+  for (const said of ['让 tita 在 1 米/秒下刹车距离不超过 0.5 米。', '角速度 1.2 弧度/秒，速度 2 km/h'])
+    assert.equal(lessonText(said), said);
+  assert.equal(lessonText('日志在 /home/kiss/tita'), '日志在 [本地路径]');
+  assert.equal(lessonText('见~/proj/a'), '见[本地路径]');
 });

@@ -1,0 +1,100 @@
+'use strict';
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { register } = require('../src/floor-actions');
+
+const SYN = (summary) => '<<<SYNTHESIS_JSON {"summary":"' + summary + '","combination":"C"} SYNTHESIS_JSON>>>';
+const AGREE = '<<<CRITIQUE_JSON {"agree":true,"issues":[]} CRITIQUE_JSON>>>';
+
+function lab(t, runAI) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'synthesis-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const folder = path.join(dir, 'tita');
+  fs.mkdirSync(folder);
+  const notes = [];
+  const b = register({ dataDir: dir, handle() {}, projectInfo: () => ({ folder }), send() {}, notify: (f, title) => notes.push(title),
+    settings: { roles: { plan: 'claude' }, projects: [], notesVault: () => null, critics: ['antigravity'] },
+    agents: () => [{ id: 'codex' }, { id: 'antigravity' }], critic: () => 'antigravity', secretOf: () => null, runAI });
+  const [research, writing] = b.floors.add(folder, [{ template: 'research' }, { template: 'writing' }]);
+  for (const id of ['temp', 'actor']) { b.floors.assign(folder, research, id); b.research.create(id, folder, id); }
+  const f = b.floors.floor(folder, research);
+  f.roomMeta = { temp: { direction: '温度', shared: [], affects: [] }, actor: { direction: 'Actor', shared: [], affects: [] } };
+  b.floors.save();
+  const deliver = (id) => b.research.finished(id, { template: 'research', goal: id, best: null, deadEnds: [] }, id + ' 的结论');
+  return { b, folder, research, writing, deliver, notes };
+}
+
+test('a stop during the synthesis: no critique, the floor does not hand over, and 重做综合 finishes it later', async (t) => {
+  let release, calls = { draft: 0, critique: 0 };
+  const gate = new Promise((r) => { release = r; });
+  const env = lab(t, async (p, prompt) => {
+    if (prompt.includes('CRITIQUE_JSON')) { calls.critique++; return AGREE; }
+    calls.draft++;
+    if (calls.draft === 1) await gate;
+    return SYN('综合');
+  });
+  await env.deliver('temp');
+  const pending = env.deliver('actor');
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(env.b.stopResearch(env.folder, 'actor'), { ok: true });
+  release();
+  await pending;
+  assert.equal(calls.critique, 0);
+  assert.notEqual(env.b.floors.floor(env.folder, env.research).state, 'done');
+  assert.equal(env.b.floors.floor(env.folder, env.research).synthesisPending, 'stopped');
+  const out = await env.b.actions['redo-synthesis'](env.folder, { floor: env.research });
+  assert.equal(out.ok, true);
+  const f = env.b.floors.floor(env.folder, env.research);
+  assert.equal(f.state, 'done');
+  assert.ok(f.handoff.startsWith('跨方向综合（点评已核对）：综合'));
+  assert.ok(f.handoff.includes('【温度】temp 的结论') && f.handoff.includes('【Actor】actor 的结论'));
+  assert.equal(f.synthesisPending, undefined);
+});
+
+test('a late two-office synthesis never replaces the newer three-office one', async (t) => {
+  let release, n = 0;
+  const gate = new Promise((r) => { release = r; });
+  const env = lab(t, async (p, prompt) => {
+    if (prompt.includes('CRITIQUE_JSON')) return AGREE;
+    n++;
+    if (n === 1) { await gate; return SYN('两房'); }
+    return SYN('三房');
+  });
+  await env.deliver('temp');
+  const late = env.deliver('actor');              // two offices: held
+  await new Promise((r) => setImmediate(r));
+  env.b.floors.assign(env.folder, env.research, 'replay');
+  env.b.research.create('replay', env.folder, 'replay');
+  const f = env.b.floors.floor(env.folder, env.research);
+  f.roomMeta.replay = { direction: '经验回放', shared: [], affects: [] };
+  await env.deliver('replay');                    // three offices: delivered
+  release();
+  await late;
+  const done = env.b.floors.floor(env.folder, env.research);
+  assert.equal(done.state, 'done');
+  assert.ok(done.handoff.includes('三房') && !done.handoff.includes('两房'));
+  assert.equal(done.package.directions.length, 3);
+});
+
+test('a synthesis that failed is redone from the delivered handoffs, without new experiments', async (t) => {
+  let fail = true;
+  const env = lab(t, async (p, prompt) => {
+    if (prompt.includes('CRITIQUE_JSON')) return AGREE;
+    if (fail) throw Object.assign(new Error('预算已用完'), { budget: true });
+    return SYN('补上的综合');
+  });
+  await env.deliver('temp');
+  await env.deliver('actor');
+  const f = env.b.floors.floor(env.folder, env.research);
+  assert.equal(f.state, 'done');
+  assert.equal(f.synthesisPending, 'failed');
+  assert.ok(env.notes.includes('跨方向综合没写成'));
+  fail = false;
+  await env.b.actions['redo-synthesis'](env.folder, { floor: env.research });
+  const again = env.b.floors.floor(env.folder, env.research);
+  assert.ok(again.handoff.startsWith('跨方向综合（点评已核对）：补上的综合'));
+  assert.ok(again.package.synthesis);
+});
