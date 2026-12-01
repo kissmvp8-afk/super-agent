@@ -360,6 +360,10 @@ test('an experiment order without a real amount goes back to the lead; "600 步"
   const { countedRun } = require('../src/floor-tickets');
   assert.equal(countedRun('不知道多少步，之后再说'), false);
   assert.equal(countedRun('按已批准协议跑 600 步'), true);
+  // a million steps and a time budget are amounts too
+  assert.equal(countedRun('训练 1M 步'), true);
+  assert.equal(countedRun('每个方向跑 2 小时'), true);
+  assert.equal(countedRun('跑几步看看'), false);
   const { folder, floors, lab } = building(t);
   const answers = ['不知道多少步，之后再说', '按已批准协议跑 600 步'], prompts = [], reports = [];
   const offices = {
