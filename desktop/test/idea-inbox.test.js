@@ -272,3 +272,27 @@ test('楼里说得清楚的改动照常记成需求，只有还没想好的念�
   const loose = await inbox.turn({ scope, strict: true, text: '有个想法，也许可以让大纲页自己整理重复的模块' });
   assert.equal(loose.card.scope, scope);
 });
+test('总管的回答读不懂时交给下一位，不会再问同一位；兜底话术不署名', async (t) => {
+  const { inbox, services } = fixture(t);
+  const asked = [];
+  // like main.js model: each coordinator is asked once, an unreadable answer goes on to the next
+  services.model = async (p, scope, readable = () => true) => {
+    for (const [by, output] of [['Gemini', '好的，我想一想'], ['Claude', marked({ kind: 'idea', reply: '给谁用？', title: '喝水记录' }).output]]) {
+      asked.push(by);
+      if (readable(output)) return { output, by };
+    }
+    return null;
+  };
+  const a = await inbox.turn({ text: '想做个记录喝水的东西' });
+  assert.deepEqual(asked, ['Gemini', 'Claude']);
+  assert.equal(a.by, 'Claude');
+  // nobody gave a readable answer: one round only, and the plain fallback is not signed by anyone
+  asked.length = 0;
+  services.model = async (p, scope, readable = () => true) => {
+    asked.push('Gemini');
+    return readable('好的，我想一想') ? { output: '好的，我想一想', by: 'Gemini' } : null;
+  };
+  const b = await inbox.turn({ text: '想做个记步数的东西' });
+  assert.deepEqual(asked, ['Gemini']);
+  assert.equal(b.by, null);
+});

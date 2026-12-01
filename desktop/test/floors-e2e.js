@@ -6,6 +6,10 @@ const { checkedOptions } = require('./survey-fixture');
 // Screenshots go to $SUPER_AGENT_E2E_SHOTS if set.
 //
 //   xvfb-run -a node test/floors-e2e.js
+//
+// FLOORS_E2E_ALL_AI=1 runs the same walk with all seven AIs connected (test/fake-ai.js stands in for each program and checks its
+// command line the way the real one reads it). FLOORS_E2E_FAIL=opencode:'Error: …' (comma-separated) makes programs fail, to watch
+// who takes over; FLOORS_E2E_GARBAGE=claude:OFFICE_ORDER_JSON makes one answer with a chat line instead of the report.
 
 const assert = require('node:assert/strict');
 const { panelFixture } = require('./panel-fixture');
@@ -14,6 +18,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const DESKTOP = path.resolve(__dirname, '..');
+const ALL_AI = process.env.FLOORS_E2E_ALL_AI === '1';
 const M = {
   chapter: ['<<<CHAPTER_JSON', 'CHAPTER_JSON>>>'],
   document: ['<<<DOCUMENT_JSON', 'DOCUMENT_JSON>>>'],
@@ -94,7 +99,7 @@ if [ "$1" = "exec" ]; then input=$(cat); echo "codex $*" >> '${log}'
     *) echo "好的" ;;
   esac
   exit 0; fi`;
-  fs.writeFileSync(path.join(bin, name), `#!/bin/sh\nif [ "$1" = "--version" ]; then echo "9.9.9 (fake)"; exit 0; fi\n${body}\necho "登录成功"\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, ALL_AI ? name + '-real' : name), `#!/bin/sh\nif [ "$1" = "--version" ]; then echo "9.9.9 (fake)"; exit 0; fi\n${body}\necho "登录成功"\n`, { mode: 0o755 });
 }
 
 async function main() {
@@ -114,6 +119,15 @@ async function main() {
   fs.writeFileSync(path.join(home, '.profile'), `export PATH='${bin}':"$PATH"\n`);
   fakeCli(bin, 'claude', log);
   fakeCli(bin, 'codex', log);
+  const simLog = path.join(work, 'ai-calls.jsonl');
+  if (ALL_AI) {
+    for (const name of ['claude', 'codex', 'agy', 'opencode', 'kimi', 'grok'])
+      fs.writeFileSync(path.join(bin, name), `#!/bin/sh\nSIM_BIN=${sq(bin)} SIM_LOG=${sq(simLog)} exec ${sq(process.execPath)} ${sq(path.join(__dirname, 'fake-ai.js'))} ${name} "$@"\n`, { mode: 0o755 });
+    for (const [kind, list] of [['fail', process.env.FLOORS_E2E_FAIL], ['garbage', process.env.FLOORS_E2E_GARBAGE]])
+      for (const f of (list || '').split(',').filter(Boolean)) { const i = f.indexOf(':'); fs.writeFileSync(path.join(work, kind + '-' + (i < 0 ? f : f.slice(0, i))), i < 0 ? '' : f.slice(i + 1)); }
+    // API keys for DeepSeek and 智谱 (the test's keychain below hands them back as they are)
+    fs.writeFileSync(path.join(userData, 'keys.json'), JSON.stringify({ deepseek: Buffer.from('sk-fake-deepseek-0000').toString('base64'), glm: Buffer.from('fake-glm-key-0000').toString('base64') }));
+  }
   const ledger = new (require('../src/floors').FloorStore)(path.join(userData,'floors.json'));
   const neighbors = ['甲楼','乙楼','丙楼'].map(name => {
     const folder = path.join(work,name); fs.mkdirSync(folder);
@@ -122,8 +136,9 @@ async function main() {
     ledger.requestReopen(folder,floor.id,{note:'补一次比较',large:true});
     return folder;
   });
-  fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ project, projects: [project, topicProject, path.join(work, '离线项目'), ...neighbors], available: ['claude', 'codex'],
-    connected: { claude: true, codex: true }, roles: { plan: 'claude', research:{provider:'claude',model:'opus'}, runner:{provider:'claude',model:'sonnet'} }, notesVaults: { [project]: vault, [topicProject]:vault } }));
+  fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ project, projects: [project, topicProject, path.join(work, '离线项目'), ...neighbors], ...(ALL_AI ? { available: ['claude', 'codex', 'antigravity', 'deepseek', 'glm', 'kimi', 'grok'],
+      connected: { claude: true, codex: true, antigravity: true, kimi: true, grok: true }, roles: { plan: 'claude' } } : { available: ['claude', 'codex'],
+      connected: { claude: true, codex: true }, roles: { plan: 'claude', research:{provider:'claude',model:'opus'}, runner:{provider:'claude',model:'sonnet'} } }), notesVaults: { [project]: vault, [topicProject]:vault } }));
   const shots = process.env.SUPER_AGENT_E2E_SHOTS || null;
   if (shots) fs.mkdirSync(shots, { recursive: true });
 
@@ -140,6 +155,10 @@ async function main() {
       const original=dialog.showMessageBox.bind(dialog);
       dialog.showMessageBox=(...args)=>args.at(-1)?.message?.includes('Obsidian') ? Promise.resolve({response:0}) : original(...args);
       net.fetch = async () => new Response('{}', { status: 200 }); });
+    if (ALL_AI) await app.evaluate(({ safeStorage }) => {   // a keychain for the test: keys go back as they were written
+      Object.assign(safeStorage, { isEncryptionAvailable: () => true, getSelectedStorageBackend: () => 'gnome_libsecret',
+        decryptString: b => Buffer.from(b).toString(), encryptString: t => Buffer.from(t) });
+    });
     const page = await app.firstWindow();
     page.on('pageerror', e => errors.push(e.message));
     if (process.env.SUPER_AGENT_E2E_DARK) await page.emulateMedia({ colorScheme: 'dark' });
@@ -326,7 +345,8 @@ async function main() {
     const doc = page.locator('#document-page');
     await doc.getByText('已完成独立复核').waitFor();
     assert.match(await doc.innerText(), /推荐「控制初速度」/);
-    assert.match(await doc.innerText(), /Claude.*起草.*Codex.*复核/);
+    if (!ALL_AI) assert.match(await doc.innerText(), /Claude.*起草.*Codex.*复核/);
+    else assert.match(await doc.innerText(), /起草.*复核/);
     assert.match(fs.readFileSync(path.join(notes, '资料室', '调研层.md'), 'utf8'), /制动周报/);
     await doc.getByRole('button', { name: '返回项目' }).click();
     await submitOn('research', '按调研结论设计复核实验');
@@ -374,7 +394,7 @@ async function main() {
     await page.locator('.rs-ask button.primary',{hasText:'开跑'}).click();
     const paper=await waitState(id=>window.superAgent.floorDocument(id),topic[2].seed,v=>v.status==='done',90000);
     assert.equal(paper.paper.sections.length,6);
-    assert.ok(paper.paper.sections.every(c=>c.author==='claude' && c.reviewer==='codex' && c.sourceChecks.length===1));
+    assert.ok(paper.paper.sections.every(c=>(ALL_AI ? c.author && c.reviewer && c.author!==c.reviewer : c.author==='claude' && c.reviewer==='codex') && c.sourceChecks.length===1));
     assert.equal(paper.paper.sections.find(c=>c.title==='实验').attempt,2,'incorrect figure was rejected before delivery');
     const bundle=path.join(userData,'papers',topic[2].seed,paper.paper.bundle.revision);
     const markdown=fs.readFileSync(path.join(bundle,'paper.md'),'utf8');
@@ -480,7 +500,8 @@ async function main() {
     const patch={machine:live.machines.find(m=>m.kind==='local').id,autoRounds:0,train:'python3 train.py {checkpoint} {config}',
       eval:'python3 -c "import json;json.dump({\'metrics\':{\'distance\':0.45}},open(\'super_agent_metrics.json\',\'w\'))"'};
     await page.evaluate(({id,patch})=>window.superAgent.researchConfirm(id,patch),{id:req.id,patch});
-    await waitState(id=>window.superAgent.researchView(id),req.id,v=>v.rounds[2]?.data?.metrics?.distance===0.45);
+    // the round has settled before the routine reads it (only decided rounds are rows): otherwise the second check finds it new
+    await waitState(id=>window.superAgent.researchView(id),req.id,v=>v.rounds[2]?.data?.metrics?.distance===0.45 && !v.running);
     const routine = await page.evaluate(async () => {
       const api=window.superAgent, [id]=await api.addFloors([{template:'ops',goal:'每周五上午9点更新实验对比表，退步再叫我'}]);
       const read=async()=>(await api.listFloors()).floors.find(f=>f.id===id);
@@ -558,7 +579,25 @@ async function main() {
     await page.keyboard.press('Escape');
     await page.locator('#side-building').waitFor({ state: 'hidden' });
     assert.deepEqual(errors, []);
-    console.log('floors e2e: ok');
+    if (ALL_AI) {
+      // Every program was started the way it reads its command line: no call stopped on a wrong option, folder or file (only the
+      // failures this run asked for), and every connected AI did some of the work.
+      const calls = fs.readFileSync(simLog, 'utf8').trim().split('\n').map(l => JSON.parse(l));
+      assert.deepEqual(calls.filter(c => c.error).map(c => c.provider + ': ' + c.error), []);
+      const failing = new Set(['fail', 'garbage'].flatMap(k => fs.readdirSync(work).filter(n => n.startsWith(k + '-')).map(n => n.slice(k.length + 1))));
+      // Kimi and Grok take work only when the person picks them (no seat or ranking chooses them first), so the plain walk checks the
+      // four programs the routing really uses.
+      for (const p of ['claude', 'codex', 'agy', 'opencode'].filter(p => !failing.has(p))) assert.ok(calls.some(c => c.provider === p && c.ok), p + ' did no work');
+      // Each failure this run asked for: that program was asked first and failed (or answered with a chat line), and the same task was
+      // then done by another program. A fault that nobody took over would leave the floor stopped or a canned reply.
+      const faults = calls.map((c, i) => ({ c, i })).filter(({ c }) => failing.has(c.provider) && (c.forcedFail || c.garbage));
+      if (failing.size) assert.ok(faults.length > 0, 'the failure asked for never happened: ' + [...failing].join(','));
+      const handed = faults.filter(({ c, i }) => calls.slice(i + 1).some(d => d.provider !== c.provider && d.ok && !d.garbage && d.head === c.head));
+      const left = faults.filter(f => !handed.includes(f)).map(({ c }) => c.provider + ' ' + (c.marker || '') + ' ' + c.head.slice(0, 60));
+      assert.deepEqual(left, [], 'failed and not taken over by another AI');
+      if (failing.size) console.log('  ' + faults.length + ' injected failures, each taken over by another AI');
+    }
+    console.log('floors e2e' + (ALL_AI ? ' (all AIs' + (process.env.FLOORS_E2E_FAIL ? ', failing ' + process.env.FLOORS_E2E_FAIL : '') + ')' : '') + ': ok');
   } catch (error) {
     if (shots) { const p = await app.firstWindow(); await p.screenshot({ path: path.join(shots, 'fail.png') }).catch(() => {}); }
     console.error(errors);

@@ -299,11 +299,13 @@ class IdeaInbox {
             correction: attempt ? '上次的格式或问题数量不合适，请重写，只问当前最重要的一句。' : '',
           }),
           scope,
+          // an answer that cannot be read goes on to the next coordinator at once (main.js model), not back to the same one
+          (output) => guide.parse(output, !active),
         );
         if (!result) break;
-        by = result.by;
         model = guide.parse(result.output, !active);
-        if (model) break;
+        // only a read answer is signed: the plain fallback below was written by nobody (2026-12-01 review: it was signed Gemini)
+        if (model) { by = result.by; break; }
       }
       if (!active && !fresh && model?.kind === 'route' && !scope) {
         const target = projects.find((p) => p.id === model.target || p.name === model.target);

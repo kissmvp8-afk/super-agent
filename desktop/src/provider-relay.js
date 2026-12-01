@@ -79,4 +79,41 @@ function requireReport(result, mark, id) {
   throw Object.assign(new Error((name || '这家 AI') + ' 没有交回完整报告'), { noReport: true, ...(said ? { detail: said } : { detail: '它什么都没有输出就结束了' }) });
 }
 
-module.exports = { requireReport, QUOTA_ERR, UNUSABLE_ERR, isRateOrQuotaError, isUnusableError, pickRelayProvider, runWithRelay };
+// A reply the person is waiting for (项目总管, 灵感箱, a floor's own conversation). When the AI in that seat cannot answer (out of
+// quota, its program broken, it ran too long, it handed back nothing usable), the next one answers this same message once, instead of
+// the canned reply (2026-12-01 simulation: Gemini rate-limited, every message got the fallback words while Claude and Codex were free).
+// ask(job) -> the parsed answer, or null when it was not usable; next(failedId) -> the stand-in job, or null. Returns
+// { job, value, from } (from: who could not answer, with why) or null when nobody could; a stop or a budget question is not handed on.
+async function replyWithRelay(first, next, ask) {
+  let why = null;
+  try {
+    const value = await ask(first);
+    if (value) return { job: first, value, from: null };
+    why = '没有交回能用的回答';
+  } catch (error) {
+    if (!error || error.aborted || /付费|预算|取消/.test(String(error.message || ''))) throw error;
+    why = String(error.message || '没能回答').slice(0, 80);
+  }
+  let stand = null;
+  try { stand = next(first.provider); } catch { stand = null; }
+  if (!stand || stand.provider === first.provider) return null;
+  try {
+    const value = await ask(stand);
+    return value ? { job: stand, value, from: { provider: first.provider, why } } : null;
+  } catch (error) {
+    if (!error || error.aborted || /付费|预算|取消/.test(String(error.message || ''))) throw error;
+    return null;
+  }
+}
+// Faults of a shared program itself, never of the task: the task file the app hands over not found, the program missing or not
+// starting, a command line it does not take. A project file the AI could not find (a missing weight file) is that AI's own failure
+// and does not rest the other AIs that share OpenCode (2026-12-01 review).
+const PROGRAM_FAULT = /File not found:?\s*\S*(?:\.super-agent-task\.md|request\.md)|Cannot find module|command not found|spawn \S+ ENOENT|unknown (?:command|option|argument)|程序没装完整|没能启动|没有找到 .+ 的程序/i;
+const isProgramFault = (text) => PROGRAM_FAULT.test(String(text || ''));
+// The AIs work is handed to: one nearly out of quota is left out only while two others can really work now; one resting after two
+// failures in a row does not count as spare (2026-12-01 review: Codex resting and Gemini at 5% left the writing review with Codex alone).
+function workPool(all, { nearlyOut, coolingDown }) {
+  const healthy = all.filter(a => !nearlyOut(a.id) && !coolingDown(a.id)).length;
+  return { healthy, agents: healthy >= 2 ? all.filter(a => !nearlyOut(a.id)) : all };
+}
+module.exports = { workPool, isProgramFault, replyWithRelay, requireReport, QUOTA_ERR, UNUSABLE_ERR, isRateOrQuotaError, isUnusableError, pickRelayProvider, runWithRelay };

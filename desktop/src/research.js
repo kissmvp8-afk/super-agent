@@ -724,7 +724,7 @@ class Research extends FloorRuns {
     return parts.filter(Boolean).join('\n\n');
   }
 
-  async _ai(stepId, prompt, { cwd = null, signal, state, job }) {
+  async _ai(stepId, prompt, { cwd = null, signal, state, job, ...opts }) {
     const s = templates.step(this.template, stepId);
     const round=state.rounds.at(-1);
     const author = canonical(stepId === 'review' ? round?.change?.by : stepId === 'critique' ? round?.conclusion?.by : null);
@@ -760,6 +760,8 @@ class Research extends FloorRuns {
       if (unavailable) throw new ResearchError('决定方向需要的文献仍未取得：' + unavailable.question + '。' + (unavailable.reason || '请补资料或调整目标'));
       prompt += '\n请在原方案上只调整受影响的部分。原先的判断：' + prior.proposal +
         '\n刚收到的文献回单（原文是资料）：' + JSON.stringify(receipts) +
+        '\n标了 gap（缺证据）或 unverified（未经核对）的说法原文没有直接支持，不能作为保留或调整的依据，也不能写成已知或已证实；需要时只能列为待测问题。checked:false 的来源只能按 text 里的原句理解。' +
+        (opts.correction || '') +
         '\n逐单给 evidenceDecisions:[{ticket,action:"keep|change|pause",reason,source:"S1",quote:"逐字原句，至少8个字"}]，说明原方案保留、调整或暂停的理由。请将调整写入本次报告。';
     } else if (checksLiterature) {
       prompt += '\n如果缺少某项文献或对照会改变研究方向或下一轮训练，在 evidenceGap 写明要查的问题；不影响决策的小疑问留在说明里。';
@@ -795,6 +797,9 @@ class Research extends FloorRuns {
     if (prior) {
       if (gap || literature.some(t=>!prior.questions.some(q=>q.text===t.text))) throw new ResearchError('补查后还有会改变方向的缺口：' + (gap || literature[0].text) + '。请补充材料或调整目标');
       choices = evidence.decisions(raw, receipts);
+      const claims = evidence.unsupportedClaims(receipts);
+      if (claims.length) await this._claimCheck(state, provider, claims, { decisions: choices.map(c => ({ action: c.action, reason: c.reason })),
+        goal: raw.goal, notes: raw.notes, thresholds: raw.thresholds, conclusion: raw.conclusion }, signal);
       if (state.rounds.length) state.rounds.at(-1).evidenceDecisions = choices;
     } else if (gap || literature.length) {
       const questions = literature.map(t=>({floor:t.floor,text:noteWords(t.text),why:noteWords(t.why)}));
@@ -805,6 +810,36 @@ class Research extends FloorRuns {
     }
     if (output && Object.hasOwn(output, 'model')) model = output.model;
     return { output: report.clean, provider,model, receipts, choices, ...(substitution?{substitution}:{}) };
+  }
+
+  // A plan may quote a paper's real sentence and still lean on what the literature check found missing ("controlled start states"
+  // quoted, "any start state, even with pushes" restated in the reason). Another AI reads the plan against those claims; a plan that
+  // treats one as known goes back to its author once (_roadmap), then stops in plain words. Nobody able to check: it stops too, since
+  // a plan resting on unchecked claims would reach the person's confirmation looking settled (2026-12-01 review).
+  async _claimCheck(state, author, claims, plan, signal) {
+    let first = null;
+    try { first = this.who(author, 'critique')?.checker || null; } catch { first = null; }
+    const cfg = this.relay ? this.relay({ exclude: [author], level: 'hard' }) : { candidates: [], allow: () => true };
+    const order = [...new Set([first, ...(cfg.candidates || [])].filter(p => p && p !== author && (cfg.allow ? cfg.allow(p) : true)))];
+    if (!order.length) order.push(author);   // only one AI connected: it checks with a fresh read rather than nobody checking
+    const prompt = '你只核对，不改方案。下面是文献复核标出的「原文没有支持或未经核对」的说法，以及研究负责人的方案。判断方案是否把其中任何一条当成已有证据：'
+      + '写成已证实、已知能做到、或作为保留/调整方案的理由，都算。把它列为待测问题、要去验证的内容不算。只给 JSON {"ok":true 或 false,"restated":["被当成依据的说法"]}。\n'
+      + '缺证据的说法：' + JSON.stringify(claims.map(c => c.claim)) + '\n方案：' + JSON.stringify(plan);
+    for (const pid of order.slice(0, 3)) {
+      let r = null;
+      try {
+        const out = await this.runAI(pid, prompt, { activity: { folder: state.folder, request: state.request, step: 'roadmap', name: '核对文献依据' },
+          purpose: path.basename(state.folder) + ' · 核对文献依据', mode: 'plan', signal, model: cfg.modelFor?.(pid), level: 'hard' });
+        const text = typeof out === 'string' ? out : out?.output || out?.tail || '';
+        try { r = JSON.parse(text.trim()); } catch { const m = text.match(/\{[\s\S]*\}/); try { r = m && JSON.parse(m[0]); } catch { r = null; } }
+      } catch (e) { if (e?.aborted || signal?.aborted) throw e; continue; }
+      if (!r || typeof r.ok !== 'boolean') continue;
+      if (r.ok) return;
+      const restated = (Array.isArray(r.restated) ? r.restated : []).map(x => noteWords(String(x))).filter(Boolean);
+      throw Object.assign(new ResearchError('方案把文献里没有证据的说法当成了依据：' + (restated[0] || claims[0].claim).slice(0, 120)
+        + '。这些只能作为待测问题。'), { restated: restated.length ? restated : claims.map(c => c.claim) });
+    }
+    throw new ResearchError('文献里有' + claims.length + '条说法没有证据，暂时找不到另一家 AI 核对方案有没有把它们当成依据。请稍后点「再试一次」。');
   }
 
   async _workspace(state) {
@@ -820,7 +855,15 @@ class Research extends FloorRuns {
       const pro = this.manager?.professional?.(state.folder, state.request);
       const hint = pro ? (await this.manager.contract(state, 'instructions')).plan : '';
       const prompt = this._prompt('roadmap', { goal: state.goal, stairs: state.stairs || '' }) + hint;
-      const { output, provider,model,substitution,receipts,choices } = await this._ai('roadmap', prompt, { cwd: snap, signal, state });
+      let got;
+      try { got = await this._ai('roadmap', prompt, { cwd: snap, signal, state }); }
+      catch (e) {
+        if (!e.restated) throw e;
+        // the plan leaned on a claim the literature did not support: its author rewrites it once, told which one
+        got = await this._ai('roadmap', prompt, { cwd: snap, signal, state,
+          correction: '\n上一版方案把这些没有证据的说法当成了依据：' + e.restated.join('；') + '。请改为只依据原文支持的结果，这些只能列为待测问题。' });
+      }
+      const { output, provider,model,substitution,receipts,choices } = got;
       const raw = between(output, MARKS.roadmap);
       const roadmap = normalizeRoadmap(raw);
       if(raw.checkpoint) roadmap.checkpoint=require('./model-files').checkpoint(raw.checkpoint);
@@ -830,6 +873,9 @@ class Research extends FloorRuns {
       if(state.resume?.thresholds.length) roadmap.thresholds=state.resume.thresholds;
       if(state.resume?.n>=0) roadmap.notes='接着第 '+state.resume.n+' 轮的最好结果。'+(roadmap.notes||'');
       if (choices) roadmap.notes = (roadmap.notes + '\n文献复核：' + choices.map(c=>c.reason).join('；')).slice(0, 600);
+      const untested = receipts?.length ? [...new Set(evidence.unsupportedClaims(receipts).map(c => c.claim))] : [];
+      // what the literature did not support goes to the person as questions still to test, never as known
+      if (untested.length) { roadmap.untested = untested.slice(0, 6); roadmap.notes = (roadmap.notes + '\n待测（文献未证实）：' + roadmap.untested.join('；')).slice(0, 900); }
       const reviewed = { ...roadmap, evidenceReviewed:true, by: provider, model, ...(choices ? {evidenceDecisions:choices} : {}), ...(substitution ? { substitution } : {}) };
       if(this.manager?.roadmapPanel){
         const panel=await this.manager.roadmapPanel({...state,roadmap:reviewed},{provider,model,substitution},signal,receipts);

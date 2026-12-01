@@ -49,6 +49,28 @@ function sharedData(f, request, research) {
   }
   return hits.length === 1 ? hits[0] : null;
 }
+// The approval must be a decision the floor can act on: a status it knows and a reason. {} or null is no answer at all and goes on to
+// the next lead (offices.draft check) instead of leaving the person an empty to-do (2026-12-01 review).
+function ticketJson(text) {
+  const raw = String(text || '').trim();
+  let v;
+  try { v = JSON.parse(raw); } catch {
+    const m = raw.match(/\{[\s\S]*\}/);
+    try { v = m ? JSON.parse(m[0]) : undefined; } catch { v = undefined; }
+  }
+  if (v === undefined) throw Error('没有交回审批结果，只回了一段话');
+  if (!v || typeof v !== 'object' || Array.isArray(v)) throw Error('审批结果是空的');
+  if (!['accept', 'decline', 'unsure'].includes(v.status)) throw Error('审批结果没写接不接这张单');
+  if (!words(v.reason)) throw Error('审批结果没写理由');
+  return v;
+}
+// An experiment order says how much to run with a number: "跑 600 步", "3 次", "1e5 steps", "六百步", "1M 步", or a time budget
+// ("跑 2 小时", "30 min"). A unit word alone
+// ("不知道多少步，之后再说") is not an amount, and the order goes back to the lead instead of to the 执行员 (2026-12-01 review).
+const AMOUNT = /(?:\d[\d,_.]*(?:e\d+)?|[零一二两三四五六七八九十百千万]+)\s*(?:k|K|M|千|万|百万|亿)?\s*(?:个|组)?\s*(?:步|轮|个?样本|次|回合|steps?|trials?|episodes?|iterations?|epochs?|samples?|rounds?|个?小时|分钟|h(?![a-z])|hrs?|hours?|min(?:utes?)?)/i;
+function countedRun(text) {
+  return AMOUNT.test(String(text || '').replace(/多少|若干|几(?=[步轮次个组回])/g, '?'));
+}
 class FloorTickets {
   constructor(deps) {
     Object.assign(this, deps);
@@ -183,14 +205,18 @@ class FloorTickets {
       });
     try {
       for (let i = 0; i < attempts; i++) {
+        // An answer that is not JSON at all goes on to the next lead at once (offices.draft check) instead of putting the ticket in
+        // front of the person; a JSON answer missing steps gets one more try below, as before.
         const result = await this.offices.draft(
           to.template === 'writing' ? 'algorithm' : 'research',
           prompt + (i ? ' 请补全缺少的执行步骤、范围和交付位置。' : ''),
           folder,
           t.source,
           '审批跨层递单',
+          undefined,
+          { check: (text) => ticketJson(text) },
         );
-        const v = JSON.parse(result.text.trim());
+        const v = ticketJson(result.text);
         t.director = result.job;
         t.decision = words(v.reason);
         if (!t.decision) continue;
@@ -211,7 +237,7 @@ class FloorTickets {
           v.steps.some((s) => !words(s))
         )
           continue;
-        if (t.kind === 'experiment' && !/步|轮|样本|次|steps?|trials?|episodes?/i.test(v.steps.join(' '))) continue;
+        if (t.kind === 'experiment' && !countedRun(v.steps.join(' '))) continue;
         if (
           t.kind === 'literature' &&
           !(v.sources?.length || (words(v.search) && Number.isInteger(v.limit) && v.limit >= 1 && v.limit <= 10))
@@ -363,4 +389,4 @@ class FloorTickets {
     this.receipt(folder, this.floors.floor(folder, t.from), t);
   }
 }
-module.exports = { FloorTickets, publicTicket, sharedData, measurement };
+module.exports = { countedRun, FloorTickets, publicTicket, sharedData, measurement };
