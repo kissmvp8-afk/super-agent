@@ -381,3 +381,11 @@ test('an experiment order without a real amount goes back to the lead; "600 步"
   assert.deepEqual(reports, ['按已批准协议跑 600 步']);
   assert.equal(out.status, 'done');
 });
+
+test('an experiment order cannot spend time from a previous run or a zero allowance', () => {
+  const { countedRun } = require('../src/floor-tickets');
+  for (const description of ['先读取第1轮结果，再训练，训练多少步尚未决定','跑 0 步','不要执行 600 步试验，具体预算未定','训练 -2 小时'])
+    assert.equal(countedRun(description), false, description);
+  for (const description of ['按 2 小时上限训练','跑 1M 步','按对照条件训练 6,000 步'])
+    assert.equal(countedRun(description), true, description);
+});

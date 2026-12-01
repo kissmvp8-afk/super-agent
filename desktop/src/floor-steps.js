@@ -40,12 +40,13 @@ function research(s, running) {
 }
 
 // 深度研究 before a survey's comparison (documents.js researchFirst): one line ahead of the others while it is there.
-const DEEP_BY = { gemini: 'Gemini Deep Research', antigravity: 'Antigravity 联网搜索' };
+const DEEP_BY = { gemini: 'Gemini Deep Research', chatgpt: 'ChatGPT Deep Research', perplexity: 'Perplexity Deep Research', antigravity: 'Antigravity 联网搜索' };
 function deepLine(d) {
   const deep = d?.deep;
   if (!deep) return null;
   if (deep.status === 'running') return line(deep.by === 'gemini' ? '深度研究 · Gemini 在研究，一般 10 到 20 分钟'
     : deep.by === 'antigravity' ? '深度研究 · Deep Research 用不了，改用联网搜索' : '深度研究', 'doing');
+  if (deep.quick) return line('快速调研 · 直接检索文献', 'done');
   if (deep.status === 'done') return line('深度研究 · ' + (DEEP_BY[deep.by] || '已完成'), 'done');
   return line(deep.offline ? '深度研究 · 离线模式，跳过' : '深度研究 · 没做成，直接比较方案', 'done');
 }
@@ -58,10 +59,10 @@ function fieldLines(d) {
   if (f.offline) return [line('读最新论文 · 离线模式，没法查论文库', 'done')];
   const reading = f.stage === 'read' && f.total ? '读最新论文 · 已读 ' + (f.read || 0) + ' / ' + f.total + ' 篇' : '读最新论文 · 在几个论文库里找';
   if (f.status === 'running') return f.stage === 'judge'
-    ? [line('读最新论文 · ' + (f.total || 0) + ' 篇读完了', 'done'), line('判断值不值得做', 'doing')]
+    ? [line('读最新论文 · 实际读了 ' + (f.read ?? f.total ?? 0) + ' 篇', 'done'), line('判断值不值得做', 'doing')]
     : [line(reading, 'doing'), line('判断值不值得做', 'todo')];
   if (f.status === 'failed') return [line('读最新论文', 'stuck'), line('判断值不值得做', 'todo')];
-  const read = line('读最新论文 · 读了 ' + (f.papers || 0) + ' 篇（全文 ' + (f.fulltext || 0) + ' 篇）', 'done');
+  const read = line('读最新论文 · 读了 ' + (f.read ?? f.papers ?? 0) + ' 篇（全文 ' + (f.fulltext || 0) + ' 篇）', 'done');
   if (f.status === 'asked') return [read, line('判断值不值得做 · ' + (VERDICT[f.verdict] || '') + '，等你决定', 'wait')];
   if (f.status === 'stopped') return [read, line('判断值不值得做 · 你决定先不做', 'done')];
   return [read, line('判断值不值得做 · ' + (f.answer === 'go' ? '你决定继续' : VERDICT[f.verdict] || '已判断'), 'done')];

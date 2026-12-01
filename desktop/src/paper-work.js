@@ -92,6 +92,20 @@ async function evidenceFor(engine, s) {
   return { ...evidence, texts: { ...evidence.texts, ...resolved } };
 }
 
+async function buildBundle(engine, s, retryPdf = false) {
+  const refs = {};
+  for (const { id, text } of paper.citedSources(s.paper.sections, s.paper.evidence)) {
+    const prior = s.paper.references?.[id];
+    if (prior?.source === text) refs[id] = prior;
+    else if (engine.paperReference) {
+      const meta = await engine.paperReference(id, text);
+      if (meta) refs[id] = { source: text, meta };
+    }
+  }
+  s.paper.references = refs;
+  return paper.build(engine.paperRoot, s, undefined, retryPdf);
+}
+
 async function advance(engine, s, signal) {
   const p = s.paper;
   p.evidence = await evidenceFor(engine, s);
@@ -247,7 +261,7 @@ async function advance(engine, s, signal) {
     if (report.messages.length) await engine.manager.deliver(s.folder, s.request, report.messages);
   }
   s.step = 'publish';
-  p.bundle = await paper.build(engine.paperRoot, s);
+  p.bundle = await buildBundle(engine, s);
   s.draft = {
     title: s.goal,
     chapters: p.chapters,
@@ -261,4 +275,4 @@ async function advance(engine, s, signal) {
   s.status = 'done';
   engine.save(s);
 }
-module.exports = { configure, reviseSection, reformat, correctEvidence, confirmEvidence, evidenceFor, advance };
+module.exports = { configure, reviseSection, reformat, correctEvidence, confirmEvidence, evidenceFor, buildBundle, advance };

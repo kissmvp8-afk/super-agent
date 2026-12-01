@@ -33,9 +33,9 @@ function handoff(template, data) {
 }
 
 class Documents extends FloorRuns {
-  constructor({ dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, paperSources, surveyTexts, paperRoot, paperDrafts, vaultOf = null, deepResearch = null, fieldReview = null, followup = null }) {
+  constructor({ dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, paperSources, paperReference, surveyTexts, paperRoot, paperDrafts, vaultOf = null, deepResearch = null, fieldReview = null, followup = null }) {
     super();
-    Object.assign(this, { dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, paperSources, surveyTexts, paperRoot, paperDrafts, vaultOf, deepResearch, fieldReview, followup });
+    Object.assign(this, { dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, paperSources, paperReference, surveyTexts, paperRoot, paperDrafts, vaultOf, deepResearch, fieldReview, followup });
   }
   file(id) {
     if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(id)) throw new Error('需求编号不对');
@@ -128,10 +128,16 @@ class Documents extends FloorRuns {
   async rebuildPaper(folder, id, options = {}) {
     const s = this._document(folder, id);
     const original = JSON.stringify(s);
-    if (Object.hasOwn(options, 'format')) paperWork.reformat(s, options.format);
+    if (Object.hasOwn(options, 'format')) {
+      paperWork.reformat(s, options.format);
+      if (Object.hasOwn(options, 'anonymous')) {
+        const opts = paper.options({ ...s.paper, ...options });
+        Object.assign(s.paper, { anonymous: false, authorNames: [], institutions: [] }, opts);
+      }
+    }
     else if (s.status !== 'done' || !s.paper?.bundle) throw new Error('请等论文交付后再生成 PDF');
     s.paper.evidence = await paperWork.evidenceFor(this, s);
-    s.paper.bundle = await paper.build(this.paperRoot, s, undefined, true);
+    s.paper.bundle = await paperWork.buildBundle(this, s, true);
     if (JSON.stringify(this.get(id)) !== original) {
       throw Object.assign(new Error('文稿已更新，请看最新的一版再生成'), { status: 409 });
     }
@@ -157,7 +163,7 @@ class Documents extends FloorRuns {
     s.deep = result?.text
       ? { status: 'done', by: result.by, file: result.file || null, note: result.note || null, url: result.url || '', links: (result.links || []).slice(0, 80),
         tried: result.tried || [], at: Date.now() }
-      : { status: 'none', by: null, tried: result?.tried || [], ...(result?.offline ? { offline: true } : {}), at: Date.now() };
+      : { status: 'none', by: null, tried: result?.tried || [], ...(result?.offline ? { offline: true } : {}), ...(result?.quick ? { quick: true } : {}), at: Date.now() };
     this.save(s);
   }
   // 领域现状 (field-papers.js): after the deep research, before the first comparison. The newest related papers are read and the
@@ -183,7 +189,7 @@ class Documents extends FloorRuns {
     }
     signal.throwIfAborted();
     if (r?.offline) { s.field = { status: 'done', offline: true, at: Date.now() }; this.save(s); return true; }
-    const worthy = r.verdict === 'worth' && r.critic?.agree !== false;
+    const worthy = r.verdict === 'worth' && r.critic?.agree === true && r.critic.by !== r.by && Boolean(r.critic.note?.trim());
     s.field = { status: worthy ? 'done' : 'asked', verdict: r.verdict, reason: r.reason, suggestion: r.suggestion, landscape: r.landscape,
       done: r.done, gaps: r.gaps, critic: r.critic || null, by: r.by, file: r.file || null, snapshotFile: r.snapshotFile || null, note: r.note || null,
       papers: r.papers, read: r.read, fulltext: r.fulltext, found: r.found, down: r.down || [], downDetails: r.downDetails || [],

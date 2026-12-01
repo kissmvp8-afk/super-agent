@@ -38,7 +38,7 @@ function fakeCli(bin, name, log, slow) {
     *"只做科研方向设计"*) echo '{"directions":[{"direction":"刹车","goal":"研究刹车控制","shared":[]}]}' ;;
     *"Deep Research（深度研究）"*) echo '【汇报】没开始：这个账号今天的 Deep Research 次数用完了【/汇报】' ;;
     *QUERIES_JSON*) ${say(['<<<QUERIES_JSON', 'QUERIES_JSON>>>'], ['legged robot braking distance'])} ;;
-    *PAPERS_JSON*) ${say(['<<<PAPERS_JSON', 'PAPERS_JSON>>>'], [1, 2, 3].map(n => ({ n, method: '强化学习 + 刹车奖励', data: '仿真 2000 回合', result: '1 米/秒刹车距离 0.6 米', limits: '只在平地', relevance: '同一个目标' })))} ;;
+    *PAPERS_JSON*) ${say(['<<<PAPERS_JSON', 'PAPERS_JSON>>>'], [1, 2, 3].map(n => ({ n, method: 'simulated braking', data: '2000 trials', result: 'stopping distance was 0.6 m', limits: 'level ground only' })))} ;;
     *FIELD_JSON*) ${say(['<<<FIELD_JSON', 'FIELD_JSON>>>'], FIELD)} ;;
     *CRITIQUE_JSON*) ${say(['<<<CRITIQUE_JSON', 'CRITIQUE_JSON>>>'], { agree: true, note: '引用和结论对得上，[3] 确实只做了平地。' })} ;;
     *DOCUMENT_JSON*) case "$input" in
@@ -89,7 +89,7 @@ async function main() {
         if (String(url).startsWith('https://api.openalex.org/')) return new Response(JSON.stringify({ results: Array.from({ length: 12 }, (_, i) => ({
           display_name: ['Learning to brake for legged robots', 'Braking on slippery terrain', 'Reward design for quadruped stopping'][i % 3] + ' ' + (i + 1),
           publication_year: 2024 + (i % 3), cited_by_count: 40 - i, doi: 'https://doi.org/10.5555/brake.' + i,
-          abstract_inverted_index: Object.fromEntries('We study braking distance of legged robots at one metre per second'.split(' ').map((w, k) => [w + (k ? '' : ''), [k]])),
+          abstract_inverted_index: Object.fromEntries('At 1 m/s simulated braking over 2000 trials on level ground only produced this result: stopping distance was 0.6 m'.split(' ').reduce((index, w, k) => index.set(w, [...(index.get(w) || []), k]), new Map())),
           authorships: [{ author: { display_name: 'Researcher ' + i } }], primary_location: { source: { display_name: 'CoRL' } } })) }), { status: 200 });
         return new Response('down', { status: 503 });
       };
@@ -101,8 +101,8 @@ async function main() {
     const shot = async name => { if (!shots) return; await page.waitForTimeout(700); await page.screenshot({ path: path.join(shots, name + suffix + '.png') }); };
     await page.getByText('有什么新想法？').waitFor();
     const item = page.locator('#projects-list').getByText('tita-论文', { exact: true });
-    await page.waitForTimeout(800);
-    if (!(await item.isVisible())) { await page.locator('#left-toggle').click(); await page.waitForTimeout(800); }
+    await item.waitFor({ state: 'attached' });
+    if (!(await item.isVisible())) await page.locator('#left-toggle').click();
     await item.click();
     await page.getByRole('button', { name: '研究课题', exact: true }).click();
     await page.locator('.fl-add input').first().fill('让 tita 在 1 米/秒下刹车距离小于 0.5 米，并写成论文');

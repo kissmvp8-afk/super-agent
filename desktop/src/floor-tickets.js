@@ -67,9 +67,14 @@ function ticketJson(text) {
 // An experiment order says how much to run with a number: "跑 600 步", "3 次", "1e5 steps", "六百步", "1M 步", or a time budget
 // ("跑 2 小时", "30 min"). A unit word alone
 // ("不知道多少步，之后再说") is not an amount, and the order goes back to the lead instead of to the 执行员 (2026-12-01 review).
-const AMOUNT = /(?:\d[\d,_.]*(?:e\d+)?|[零一二两三四五六七八九十百千万]+)\s*(?:k|K|M|千|万|百万|亿)?\s*(?:个|组)?\s*(?:步|轮|个?样本|次|回合|steps?|trials?|episodes?|iterations?|epochs?|samples?|rounds?|个?小时|分钟|h(?![a-z])|hrs?|hours?|min(?:utes?)?)/i;
+const AMOUNT = /(?:^|[^\d.第负\-−])((?:\d[\d,_]*(?:\.\d+)?(?:e\+?\d+)?|[零〇一二两三四五六七八九十百千万]+))\s*(?:k|m(?!in)|千|万|百万|亿)?\s*(?:个|组)?\s*(?:步|轮|个?样本|次|回合|steps?|trials?|episodes?|iterations?|epochs?|samples?|rounds?|个?小时|分钟|h\b|hrs?\b|hours?\b|min(?:utes?)?\b)/gi;
 function countedRun(text) {
-  return AMOUNT.test(String(text || '').replace(/多少|若干|几(?=[步轮次个组回])/g, '?'));
+  const clauses = String(text || '').split(/[，。；;\n]|,(?!\d{3}\b)/);
+  return clauses.some(clause => {
+    if (/第\s*\d+\s*轮|上[一次轮]|之前|曾经|历史|待定|未定|未决定|不确定|不跑|不训练|不要|不执行|取消|do not|do not run|读取|查看|复用|read\b|previous|unknown|undecided/i.test(clause)) return false;
+    return [...clause.matchAll(AMOUNT)].some(([, n]) =>
+      /^[\d]/.test(n) ? Number(n.replace(/[,_]/g, '')) > 0 : /[一二两三四五六七八九十百千万]/.test(n));
+  });
 }
 class FloorTickets {
   constructor(deps) {
@@ -238,11 +243,13 @@ class FloorTickets {
         )
           continue;
         if (t.kind === 'experiment' && !countedRun(v.steps.join(' '))) continue;
-        // Links that cannot be opened as open full text are left out (the executor searches instead), not a reason to stop the
-        // order and ask the person (2026-12-01: one source written with words after its link stopped the whole order).
-        const sources = [];
-        for (const s of Array.isArray(v.sources) ? v.sources.slice(0, 10) : []) {
-          try { sources.push(require('./literature-order').openSource(s).url); } catch { /* not openable: searched for instead */ }
+        const sources = [], unresolved = [];
+        for (const label of Array.isArray(v.sources) ? v.sources.slice(0, 10) : []) {
+          try { sources.push(require('./literature-order').openSource(label).url); }
+          catch {
+            const entry = require('./literature-order').sourceHint(label);
+            if (entry) unresolved.push(entry);
+          }
         }
         if (
           t.kind === 'literature' &&
@@ -252,9 +259,9 @@ class FloorTickets {
         if (to.requests.includes(v.room)) t.room = v.room;
         t.order = {
           steps: v.steps.map((s) => ({ text: words(s), done: false })),
-          sources,
+          sources, ...(unresolved.length ? { unresolved } : {}),
           search: words(v.search), alternative: words(v.alternative),
-          limit: v.limit,
+          limit: Number.isInteger(v.limit) && v.limit >= 1 && v.limit <= 10 ? v.limit : undefined,
           ...(Number.isInteger(v.minimum) && v.minimum >= 1 && v.minimum <= v.limit ? { minimum: v.minimum } : {}),
         };
         if (

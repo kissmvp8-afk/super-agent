@@ -138,6 +138,12 @@ test('a real research drive pauses for one independent review, then resumes only
     },
   };
   const b = register(params);
+  const newSearch = [];
+  b.documents.deepResearch = async s => { newSearch.push(['deep', s.goal]); return { by: null, tried: [] }; };
+  b.documents.fieldReview = async s => {
+    newSearch.push(['papers', s.goal]);
+    return { verdict: 'worth', reason: '查到新的对照', by: 'claude', critic: { by: 'codex', agree: true, note: '已核对原文' } };
+  };
   const [survey, lab] = b.floors.add(folder,[{template:'survey'},{template:'research'}]);
   lower = survey;
   b.floors.finish(folder,lower,{},'旧版调研还没考虑滑移');
@@ -191,6 +197,7 @@ test('a real research drive pauses for one independent review, then resumes only
   releaseReview();
   await b.documents.start('supplement');
   assert.equal(b.documents.get('supplement').status,'done');
+  assert.deepEqual(newSearch, [['deep', question], ['papers', question]]);
   const done = b.research.get(request);
   assert.equal(done.pivotTransfer,undefined);
   assert.deepEqual(done.cycles.map(c=>c.n),[1,2]);

@@ -102,13 +102,18 @@ test('study: full text where it can be had, the abstract otherwise, a few papers
     ai: async prompt => {
       prompts.push(prompt);
       const n = (prompt.match(/【第 \d+ 篇】/g) || []).length;
-      return '<<<PAPERS_JSON\n' + JSON.stringify(Array.from({ length: n }, (_, i) => ({ n: i + 1, method: 'M', data: 'D', result: 'R', limits: 'L', relevance: 'Y' }))) + '\nPAPERS_JSON>>>';
+      return '<<<PAPERS_JSON\n' + JSON.stringify(Array.from({ length: n }, (_, i) => ({ n: i + 1, method: 'full text', data: '仿真 2000 回合', result: '实测 0.6 米', limits: 'L', relevance: 'Y' }))) + '\nPAPERS_JSON>>>';
     } });
   assert.equal(prompts.length, 2, 'two runs for four papers (three per run)');
   assert.deepEqual(notes.map(n => n.depth), ['全文', '摘要', '未读到', '摘要']);
-  assert.equal(notes[0].method, 'M');
+  assert.equal(notes[0].method, 'full text');
+  assert.equal(notes[0].result, '未知');
+  assert.equal(notes[0].data, '未知');
+  const critique = fp.critiquePrompt('目标', notes, { verdict: 'worth' });
+  assert.match(critique, /可核对原文：full text/);
+  assert.doesNotMatch(critique, /0\.6 米|2000 回合/);
   assert.equal(notes[2].method, undefined);
-  assert.equal(progress.length, 2); assert.equal(progress.at(-1), '4/4');
+  assert.equal(progress.length, 2); assert.equal(progress.at(-1), '3/4');
   assert.match(fp.table(notes), /\| 1 \| P1 \| 2026 /);
 });
 
@@ -155,7 +160,7 @@ test('「值得做」 the critic agrees with goes straight on, and the compariso
     const s = docs.get('f1');
     assert.equal(s.status, 'done');
     assert.equal(s.field.status, 'done');
-    assert.match(prompts.find(p => p.pid === 'codex').prompt, /开工前的领域现状（已读 30 篇最新论文）[\s\S]*空白：楼梯上的奖励/);
+    assert.match(prompts.find(p => p.pid === 'codex').prompt, /开工前的领域现状（已读 28 篇最新论文）[\s\S]*空白：楼梯上的奖励/);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -243,4 +248,43 @@ test('a follow-up on a survey floor (a 补充 or a pivot\'s question) neither re
     assert.equal(judgedRuns + deepRuns, 0);
     assert.equal(floorSteps({ template: 'survey', rooms: [{ id: 'f6', text: 't', document: s }] }).steps[0].name, '比较方案');
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('experimental figures must occur with their unit in the cited original; one report cannot certify another', () => {
+  const notes = [{ excerpt:'At 1 m/s stopping distance was 0.45 m without disturbance.' },
+    { excerpt:'With external force stopping distance was 2.80 m.' }];
+  const judged = landscape => ({landscape, done:[], gaps:[], reason:'先补强对照', suggestion:''});
+  assert.equal(fp.checkMeasurements(judged('制动距离为 0.45 米 [1]'),notes,''), '');
+  assert.match(fp.checkMeasurements(judged('制动距离为 0.6 米 [1]'),notes,''), /0\.6 米/);
+  assert.match(fp.checkMeasurements(judged('制动距离为 2.80 米 [1]'),notes,''), /2\.80 米/);
+  assert.match(fp.checkMeasurements(judged('速度为 0.45 米/秒 [1]'),notes,''), /米\/秒/);
+  assert.equal(fp.checkMeasurements(judged('目标是 0.5 米'),notes,'在 0.5 米内停车'), '');
+  assert.match(fp.checkMeasurements({...judged(''),suggestion:'已测 0.6 米，因此建议调参'},notes,''), /0.6 米/);
+  assert.equal(fp.checkMeasurements({...judged(''),suggestion:'建议设 0.6 米的门槛'},notes,''), '');
+  assert.match(fp.checkMeasurements(judged('行程 5 cm [1]'),[{excerpt:'Speed was 5 cm/s.'}],' '), /5 cm/);
+});
+
+test('larger literature budgets refill a small cache and keep usable results if another query fails', async () => {
+  const cache = new Map(), calls = [];
+  const indexes = { synthetic:async (q,n) => {
+    calls.push(n);
+    if (q === 'unavailable') throw Error('unavailable');
+    return Array.from({length:n},(_,i) => paper(q+' replicated observation '+i,{doi:'10.5555/'+q+i}));
+  } };
+  const options = {queries:['brake','speed','friction'],indexes,cache};
+  assert.equal((await fp.find({...options, limit:30})).papers.length,30);
+  assert.equal((await fp.find({...options, limit:100})).papers.length,100);
+  assert.equal(calls.length,6);
+  assert.ok((await fp.find({...options, queries:['brake','unavailable']})).papers.length);
+});
+
+test('a missing independent field verdict waits even when the research lead is confident',async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'field-review-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  for (const critic of [null, {by:'codex',agree:true,note:'同意'}, {by:'antigravity',agree:null,note:'没有结论'}]) {
+    const {docs}=surveyDocs(dir,async()=>({verdict:'worth',by:'codex',critic,read:1,papers:1}));
+    const s={folder:dir,request:'r',template:'survey',step:'draft',goal:'评估方向'};
+    assert.equal(await docs.fieldFirst(s,new AbortController().signal),false);
+    assert.equal(s.field.status,'asked');
+  }
 });

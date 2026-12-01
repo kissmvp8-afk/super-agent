@@ -183,7 +183,7 @@ test('real source text is required for every citation; only reviewed measured ro
     folder,
     goal: 'tita 制动',
     paper: {
-      format: 'article',
+      format: 'article', includeManifest: true,
       evidence: data,
       sections: [{ title: '实验', body, author: 'one', reviewer: 'two', review: review.note, sourceChecks: review.sourceChecks }],
     },
@@ -195,6 +195,13 @@ test('real source text is required for every citation; only reviewed measured ro
   const first = await paper.build(root, state, missing);
   assert.equal(first.pdf, false);
   assert.match(first.reason, /MacTeX/);
+  state.paper.bundle = first;
+  const vault = path.join(folder, 'vault');
+  fs.mkdirSync(vault);
+  paper.sync(root, vault, state);
+  const revisionDir = path.join(vault, 'Super Agent', path.basename(folder), '论文', 'paper', first.revision);
+  const manifest = path.join(revisionDir, 'evidence-manifest.json');
+  assert.ok(!JSON.parse(fs.readFileSync(manifest)).files.some(row => row.file === 'main.pdf'));
   const compiled = await paper.build(
     root,
     state,
@@ -208,9 +215,12 @@ test('real source text is required for every citation; only reviewed measured ro
   assert.ok(compiled.pdf);
   assert.equal(compiled.revision, first.revision);
   state.paper.bundle = compiled;
-  const vault = path.join(folder, 'vault');
-  fs.mkdirSync(vault);
   paper.sync(root, vault, state);
+  const pdfRow = JSON.parse(fs.readFileSync(manifest)).files.find(row => row.file === 'main.pdf');
+  assert.equal(pdfRow.sha256, require('node:crypto').createHash('sha256').update('%PDF-fake').digest('hex'));
+  fs.appendFileSync(manifest, '用户自己的备注');
+  paper.sync(root, vault, state);
+  assert.ok(fs.readFileSync(manifest, 'utf8').endsWith('用户自己的备注'));
   const section = path.join(
     vault,
     'Super Agent',
@@ -228,6 +238,7 @@ test('real source text is required for every citation; only reviewed measured ro
   assert.match(result, /includegraphics/);
   assert.match(result, /\\cite\{S1\}/);
   state.paper.format = 'markdown';
+  state.paper.includeManifest = false;
   assert.deepEqual(
     [...paper.filesFor(state).keys()].filter((f) => !/\.(md|svg)$/.test(f)),
     [],

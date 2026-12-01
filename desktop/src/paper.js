@@ -38,7 +38,15 @@ function options(input = {}) {
     throw new Error('请填写一到十六个章节名并选择论文模板');
   const names = chapters.map((t) => t.trim());
   if (new Set(names).size !== names.length) throw new Error('章节名称不能重复');
-  return { format, chapters: names, ...(input.anonymous ? { anonymous: true } : {}) };
+  const terms = key => {
+    const list = input[key] ?? [];
+    if (!Array.isArray(list) || list.length > 64 || list.some(t => typeof t !== 'string' || !t.trim() || t.length > 200))
+      throw new Error('请逐个填写需要隐去的姓名或机构');
+    return [...new Set(list.map(t => t.trim()))];
+  };
+  return { format, chapters: names, ...(input.anonymous === true ? {
+    anonymous: true, authorNames: terms('authorNames'), institutions: terms('institutions'),
+  } : {}), ...(input.includeManifest === true ? { includeManifest: true } : {}) };
 }
 function evidence(floors, folder, id, research) {
   const sources = [],
@@ -198,31 +206,31 @@ const tex = (value) =>
   String(value)
     .replace(/[\\{}$&#%_~^<>]/g, (c) => texChars[c])
     .replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '');
-function texBody(body, data) {
+function texBody(body, data, escape = tex) {
   return body
     .split(token)
     .map((part) =>
       part.startsWith('[[')
         ? '\\cite{' + part.slice(2, -2) + '}'
-        : tex(part.startsWith('{{') ? data.facts[part.slice(2, -2)] : part),
+        : escape(part.startsWith('{{') ? data.facts[part.slice(2, -2)] : part),
     )
     .join('');
 }
-function tables(exp) {
+function tables(exp, escape) {
   const title = exp.name,
     keys = [...new Set(exp.rounds.flatMap((r) => Object.keys(r.metrics)))];
   const md = [],
     latex = [];
   // Long form also fits a two-column conference template.
   md.push('### ' + title, '', '| 轮次 | 指标 | 实测值 |', '| --- | --- | --- |');
-  latex.push('\\paragraph{' + tex(title) + '}', '\\begin{tabular}{lll}', '轮次 & 指标 & 实测值 \\\\', '\\hline');
+  latex.push('\\paragraph{' + escape(title) + '}', '\\begin{tabular}{lll}', '轮次 & 指标 & 实测值 \\\\', '\\hline');
   for (const r of exp.rounds)
     for (const key of keys) {
       const t = exp.thresholds.find((t) => t.key === key),
         label = t?.label || key;
       const value = Number.isFinite(r.metrics[key]) ? String(r.metrics[key]) + (t?.unit ? ' ' + t.unit : '') : '—';
       md.push('| ' + r.n + ' | ' + label.replace(/\|/g, '\\|') + ' | ' + value + ' |');
-      latex.push([r.n, label, value].map(tex).join(' & ') + ' \\\\');
+      latex.push([r.n, label, value].map(escape).join(' & ') + ' \\\\');
     }
   latex.push('\\end{tabular}');
   return { md: md.join('\n'), tex: latex.join('\n') };
@@ -234,11 +242,18 @@ function filesFor(s) {
     sections = s.paper.sections,
     markdown = ['# ' + title],
     insert = [];
-  const citations = citedSources(sections, data);
-  const bibliography = citations.map(({ id, text }) => '@misc{' + id + ',\n  title = {' + tex(text) + '}\n}').join('\n\n');
+  const redact = value => s.paper.anonymous ? bib.anonymizeDoubleBlind(String(value), s.paper) : String(value);
+  const escape = value => tex(redact(value));
+  const citations = citedSources(sections, data).map(({ id, text }) => {
+    const saved = s.paper.references?.[id];
+    const meta = (saved?.source === text && saved.meta) || bib.legacyMetadata(s.paper.bibtex?.[id]) || { title: text };
+    const display = [...new Set([meta.author, meta.title, meta.journal || meta.booktitle, meta.year, text].filter(Boolean))].join('. ');
+    const fields = Object.fromEntries(Object.entries(meta).map(([key, value]) => [key, key === 'entryType' ? value : redact(value)]));
+    return { id, text: display, entry: bib.formatBibEntry(id, fields) };
+  });
   const bbl = [
     '\\begin{thebibliography}{' + Math.max(1, citations.length) + '}',
-    ...citations.map(({ id, text }) => '\\bibitem{' + id + '} ' + tex(text)),
+    ...citations.map(({ id, text }) => '\\bibitem{' + id + '} ' + escape(text)),
     '\\end{thebibliography}',
   ].join('\n');
   const technical = figures(data.experiments).map((chart, i) => {
@@ -252,11 +267,11 @@ function filesFor(s) {
         '\\begin{figure}[ht]\\centering\\includegraphics[width=\\linewidth]{' +
         stem +
         '.pdf}\\caption{' +
-        tex(chart.title) +
+        escape(chart.title) +
         '}\\end{figure}',
     };
   });
-  const results = [...data.experiments.map(tables), ...technical];
+  const results = [...data.experiments.map(exp => tables(exp, escape)), ...technical];
   const statusNames = {
     passed: '已测通过',
     below: '已测未达标',
@@ -300,16 +315,16 @@ function filesFor(s) {
         );
     results.push({
       md: [heading, ...rows.map((x) => '- ' + x)].join('\n'),
-      tex: [tex(heading), ...rows.map((x) => tex(x))].join('\n\n'),
+      tex: [escape(heading), ...rows.map(escape)].join('\n\n'),
     });
   }
   if (data.attempts?.length) {
     const rows = data.attempts.map((a) => '第 ' + a.round + ' 轮 · 尝试 ' + a.attempt + ' · ' + a.status);
-    results.push({ md: ['尝试记录', ...rows].join('\n'), tex: rows.map(tex).join('\n\n') });
+    results.push({ md: ['尝试记录', ...rows].join('\n'), tex: rows.map(escape).join('\n\n') });
   }
   if (data.executions?.length) {
     const note = '另有 ' + data.executions.length + ' 次运行中断，未计为实验未达标。';
-    results.push({ md: note, tex: tex(note) });
+    results.push({ md: note, tex: escape(note) });
   }
   const experiment = sections.findIndex((c) => /实验|结果|评估|experiment|results|evaluation/i.test(c.title));
   for (const [i, c] of sections.entries()) {
@@ -321,9 +336,9 @@ function filesFor(s) {
     if (!proof.accepted(c,gate,title)) throw new Error(proof.feedback(gate));
     if (c.proofIdentity && c.proofIdentity!==gate.identity) throw new Error('材料有变动，请按当前证据重新核查这一章');
     const rel = 'chapters/' + String(i + 1).padStart(2, '0') + '.tex',
-      lines = ['\\section{' + tex(c.title) + '}', texBody(c.body, data)];
+      lines = ['\\section{' + escape(c.title) + '}', texBody(c.body, data, escape)];
     markdown.push('## ' + c.title, readable(c.body, data));
-    for (const caption of c.captions || []) { markdown.push(readable(caption,data)); lines.push(texBody(caption,data)); }
+    for (const caption of c.captions || []) { markdown.push(readable(caption,data)); lines.push(texBody(caption, data, escape)); }
     if (i === (experiment < 0 ? sections.length - 1 : experiment)) {
       if (experiment < 0 && results.length) {
         lines.push('\\subsection{实验记录}');
@@ -340,15 +355,9 @@ function filesFor(s) {
   if (citations.length) markdown.push('## 参考文献', citations.map(({ id, text }) => '[' + id + '] ' + text).join('\n\n'));
   const style = s.paper.format,
     cls = CLASSES[style] || 'article';
-  const bibMap = s.paper.bibtex && typeof s.paper.bibtex === 'object' ? s.paper.bibtex : null;
-  const enrichedBib = bibMap
-    ? citations.map(({ id, text }) => bibMap[id] || ('@misc{' + id + ',\n  title = {' + tex(text) + '}\n}')).join('\n\n')
-    : bibliography;
-  const anonOpts = s.paper.anonymous ? { authorNames: s.paper.authorNames || [], institutions: s.paper.institutions || [] } : null;
-  const maybeAnon = str => (anonOpts ? bib.anonymizeDoubleBlind(str, anonOpts) : str);
-  files.set('paper.md', maybeAnon(markdown.join('\n\n') + '\n'));
-  files.set('references.bib', maybeAnon(enrichedBib + '\n'));
-  if (citations.length) files.set('main.bbl', maybeAnon(bbl));
+  files.set('paper.md', redact(markdown.join('\n\n') + '\n'));
+  files.set('references.bib', citations.map(c => c.entry).join('\n\n') + '\n');
+  if (citations.length) files.set('main.bbl', bbl);
   const venuePreamble = style === 'neurips' ? ['% NeurIPS-ready layout (two-sided margins)', '\\usepackage[margin=1in]{geometry}']
     : style === 'icml' || style === 'iclr' ? ['% ' + style.toUpperCase() + '-ready layout', '\\usepackage[margin=1in]{geometry}']
     : style === 'cvpr' ? ['% CVPR-ready two-column layout', '\\usepackage[margin=0.75in]{geometry}']
@@ -362,8 +371,8 @@ function filesFor(s) {
     '\\IfFontExistsTF{Noto Serif CJK SC}{\\setmainfont{Noto Serif CJK SC}}{\\IfFontExistsTF{Songti SC}{\\setmainfont{Songti SC}}{\\IfFontExistsTF{SimSun}{\\setmainfont{SimSun}}{}}}',
     '\\XeTeXlinebreaklocale "zh"',
     '\\XeTeXlinebreakskip=0pt plus 1pt',
-    '\\title{' + tex(maybeAnon(title)) + '}',
-    '\\author{' + (anonOpts ? 'Anonymous Authors' : '') + '}',
+    '\\title{' + escape(title) + '}',
+    '\\author{' + (s.paper.anonymous ? 'Anonymous Authors' : '') + '}',
     '\\date{}',
     '\\begin{document}',
     '\\maketitle',
@@ -371,11 +380,11 @@ function filesFor(s) {
     ...(citations.length ? ['\\bibliographystyle{plain}', '\\bibliography{references}'] : []),
     '\\end{document}',
   ];
-  files.set('main.tex', maybeAnon(main.join('\n')));
+  files.set('main.tex', main.join('\n'));
   if (CLASSES[style] === null)
     for (const name of [...files.keys()]) if (!name.endsWith('.md') && !name.endsWith('.svg')) files.delete(name);
   if (s.paper.includeManifest) {
-    files.set('evidence-manifest.json', JSON.stringify(bib.evidenceBundleManifest(files, { format: style, anonymous: Boolean(anonOpts) }), null, 2) + '\n');
+    files.set('evidence-manifest.json', JSON.stringify(bib.evidenceBundleManifest(files, { format: style, anonymous: Boolean(s.paper.anonymous) }), null, 2) + '\n');
   }
   return files;
 }
@@ -385,6 +394,7 @@ async function build(root, s, compile = run, retryPdf = false) {
   fs.mkdirSync(dir, { recursive: true });
   const files = filesFor(s);
   const hash = createHash('sha256');
+  if (s.paper.anonymous) hash.update('anonymous-export-v2');
   for (const [name, content] of files) {
     hash.update(name);
     hash.update(content);
@@ -394,7 +404,7 @@ async function build(root, s, compile = run, retryPdf = false) {
   const manifest = path.join(target, 'bundle.json');
   if (fs.existsSync(manifest)) {
     const old = JSON.parse(fs.readFileSync(manifest, 'utf8'));
-    if (!retryPdf || old.pdf || s.paper.format === 'markdown') return old;
+    if (!retryPdf || old.pdf || !files.has('main.tex')) return old;
   }
   const staging = fs.mkdtempSync(path.join(dir, '.build-'));
   try {
@@ -404,7 +414,7 @@ async function build(root, s, compile = run, retryPdf = false) {
     }
     let pdf = false,
       reason = '';
-    if (s.paper.format !== 'markdown') {
+    if (files.has('main.tex')) {
       try {
         const args = ['-no-shell-escape', '-interaction=nonstopmode', '-halt-on-error', 'main.tex'];
         const opts = {
@@ -425,8 +435,15 @@ async function build(root, s, compile = run, retryPdf = false) {
             : 'PDF 排版未完成。请检查 XeLaTeX、中文字体及所选会议文档类，也可直接阅读 Markdown。';
       }
     }
+    if (pdf && files.has('evidence-manifest.json')) {
+      const assets = new Map(files);
+      assets.delete('evidence-manifest.json');
+      assets.set('main.pdf', fs.readFileSync(path.join(staging, 'main.pdf')));
+      const contents = bib.evidenceBundleManifest(assets, { format: s.paper.format, anonymous: Boolean(s.paper.anonymous) });
+      fs.writeFileSync(path.join(staging, 'evidence-manifest.json'), JSON.stringify(contents, null, 2) + '\n');
+    }
     const names = [...files.keys(), ...(pdf ? ['main.pdf'] : [])];
-    const result = { revision, files: names, pdf, reason };
+    const result = { revision, files: names, pdf, reason, ...(s.paper.anonymous ? { anonymousVersion: 2 } : {}) };
     const ready = fs.mkdtempSync(path.join(dir, '.ready-'));
     try {
       for (const name of names) {
@@ -435,8 +452,14 @@ async function build(root, s, compile = run, retryPdf = false) {
       }
       fs.writeFileSync(path.join(ready, 'bundle.json'), JSON.stringify(result));
       if (fs.existsSync(manifest)) {
-        if (pdf) fs.renameSync(path.join(ready, 'main.pdf'), path.join(target, 'main.pdf'));
-        if (pdf || !JSON.parse(fs.readFileSync(manifest, 'utf8')).pdf) fs.renameSync(path.join(ready, 'bundle.json'), manifest);
+        const published = JSON.parse(fs.readFileSync(manifest, 'utf8'));
+        if (published.pdf) return published;
+        if (pdf) {
+          fs.renameSync(path.join(ready, 'main.pdf'), path.join(target, 'main.pdf'));
+          if (files.has('evidence-manifest.json'))
+            fs.renameSync(path.join(ready, 'evidence-manifest.json'), path.join(target, 'evidence-manifest.json'));
+        }
+        fs.renameSync(path.join(ready, 'bundle.json'), manifest);
         return JSON.parse(fs.readFileSync(manifest, 'utf8'));
       }
       fs.renameSync(ready, target);
@@ -454,13 +477,24 @@ function sync(root, vault, s) {
   const base = ['Super Agent', notes.noteName(path.basename(s.folder)), '论文', s.request, bundle.revision];
   for (const name of bundle.files) {
     const content = fs.readFileSync(path.join(local, name));
-    vaultFiles.write(vault, [...base, ...name.split('/')], content, { onlyMissing: true });
+    const parts = [...base, ...name.split('/')];
+    if (name === 'evidence-manifest.json' && bundle.pdf) {
+      const file = vaultFiles.locate(vault, parts);
+      if (fs.existsSync(file)) {
+        const prior = JSON.parse(content);
+        prior.files = prior.files.filter(row => row.file !== 'main.pdf');
+        const expected = Buffer.from(JSON.stringify(prior, null, 2) + '\n');
+        if (fs.readFileSync(file).equals(expected)) vaultFiles.write(vault, parts, content, { expected });
+        continue;
+      }
+    }
+    vaultFiles.write(vault, parts, content, { onlyMissing: true });
   }
   vaultFiles.write(
     vault,
     base.slice(0, -1).concat('论文.md'),
     '# ' +
-      s.goal +
+      (s.paper.anonymous ? bib.anonymizeDoubleBlind(s.goal, s.paper) : s.goal) +
       '\n\n[阅读论文](' +
       bundle.revision +
       '/paper.md)' +

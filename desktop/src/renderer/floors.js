@@ -10,17 +10,38 @@
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
   const STATE = { shell: '毛坯', active: '在做', done: '做完了' };
 
+  const paperFormats = { article: '通用论文', ieee: 'IEEE 会议', acm: 'ACM 会议', neurips: 'NeurIPS 版式', icml: 'ICML 版式',
+    iclr: 'ICLR 版式', cvpr: 'CVPR 版式', lncs: 'LNCS', markdown: '仅 Markdown',
+    prd: '产品需求文档', adr: '架构决定记录', 'tech-selection': '技术选型', competitor: '竞品调研', weekly: '周报' };
+
+  function identityOptions(config) {
+    const box = el('div', 'fl-field'), label = el('label'), check = el('input');
+    check.type = 'checkbox'; check.checked = Boolean(config.anonymous);
+    label.append(check, ' 匿名投稿');
+    const terms = el('div', 'fl-field');
+    for (const [key, title] of [['authorNames', '隐去的作者名'], ['institutions', '隐去的机构名']]) {
+      const row = el('label'), input = el('input');
+      input.value = (config[key] || []).join('、');
+      input.placeholder = '多个名称用顿号分开';
+      input.oninput = () => { config[key] = input.value.split(/[、；;\n]/).map(x => x.trim()).filter(Boolean); };
+      row.append(title, input); terms.append(row);
+    }
+    terms.hidden = !check.checked;
+    check.onchange = () => { config.anonymous = check.checked; terms.hidden = !check.checked; };
+    box.append(label, terms);
+    return box;
+  }
   function paperOptions(topic) {
     const options = document.createElement('details'), title = el('summary', '', '论文章节和会议模板');
     options.className = 'fl-paper-opts';
     const body = el('div', 'fl-paper-opts-body');
     const chapters = el('input'); chapters.value = topic.chapters; chapters.setAttribute('aria-label', '论文章节'); chapters.oninput = () => { topic.chapters = chapters.value; };
     const format = el('select'); format.setAttribute('aria-label', '论文模板');
-    for (const [v, label] of [['article', '通用论文'], ['ieee', 'IEEE 会议'], ['acm', 'ACM 会议'], ['markdown', '只出 Markdown']]) format.append(new Option(label, v));
+    for (const [v, label] of Object.entries(paperFormats)) format.append(new Option(label, v));
     format.value = topic.format; format.onchange = () => { topic.format = format.value; };
     const chLabel = el('label', 'fl-field'); chLabel.append(el('span', '', '章节（顿号或逗号分开）'), chapters);
     const fmtLabel = el('label', 'fl-field'); fmtLabel.append(el('span', '', '模板'), format);
-    body.append(chLabel, fmtLabel);
+    body.append(chLabel, fmtLabel, identityOptions(topic));
     options.append(title, body); return options;
   }
 
@@ -675,7 +696,7 @@
         const draft = topic;
         loading = true; go.disabled = true; cancel.disabled = true;
         try {
-          if (draft.tasks) { await onTopic('confirm', { ...draft, paper: { chapters: draft.chapters.split(/[、,，\n]/), format: draft.format } }); if (topic === draft) topic = null; }
+          if (draft.tasks) { await onTopic('confirm', { ...draft, paper: { chapters: draft.chapters.split(/[、,，\n]/), format: draft.format, anonymous: draft.anonymous, authorNames: draft.authorNames, institutions: draft.institutions } }); if (topic === draft) topic = null; }
           else { const plan = await onTopic('preview', { goal: draft.goal }); if (topic === draft) Object.assign(draft, plan); }
           error = '';
         } catch (e) { error = e.message; } finally { loading = false; render(); }
@@ -922,5 +943,5 @@
     };
   }
 
-  window.FloorsView = { mount, paperOptions };
+  window.FloorsView = { mount, paperOptions, paperFormats, identityOptions };
 })();

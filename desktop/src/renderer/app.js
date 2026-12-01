@@ -1481,12 +1481,13 @@
         fmtLabel.append(el('span', '', '排版模板'));
         const format = el('select');
         format.setAttribute('aria-label', '论文模板');
-        for (const [value, label] of Object.entries({ article: '通用论文', ieee: 'IEEE 会议', acm: 'ACM 会议', markdown: '仅 Markdown' })) format.add(new Option(label, value));
+        for (const [value, label] of Object.entries(window.FloorsView.paperFormats)) format.add(new Option(label, value));
         format.value = d.paper.format;
         fmtLabel.append(format);
         const bar = el('div', 'doc-actions');
-        bar.append(docAct('按这个目录写作', 'primary', 'configure', () => ({ chapters: chapters.value.split(/\n/), format: format.value })));
-        setup.append(chLabel, fmtLabel, bar);
+        const identity = { anonymous: Boolean(d.paper.anonymous), authorNames: d.paper.authorNames, institutions: d.paper.institutions };
+        bar.append(docAct('按这个目录写作', 'primary', 'configure', () => ({ chapters: chapters.value.split(/\n/), format: format.value, ...identity })));
+        setup.append(chLabel, fmtLabel, window.FloorsView.identityOptions(identity), bar);
         shell.append(setup);
       }
 
@@ -1574,9 +1575,10 @@
             const fmtRow = el('div', 'doc-reformat');
             const fmtSel = el('select');
             fmtSel.setAttribute('aria-label', '切换论文排版模板');
-            for (const [value, label] of Object.entries({ article: '通用论文', ieee: 'IEEE 会议', acm: 'ACM 会议', markdown: '仅 Markdown' })) fmtSel.add(new Option(label, value));
+            for (const [value, label] of Object.entries(window.FloorsView.paperFormats)) fmtSel.add(new Option(label, value));
             fmtSel.value = d.paper.format || 'article';
-            fmtRow.append(el('span', 'note', '免重跑切换模板：'), fmtSel, docAct('切换模板重编', 'link', 'reformat', () => ({ format: fmtSel.value })));
+            const identity = { anonymous: Boolean(d.paper.anonymous), authorNames: d.paper.authorNames, institutions: d.paper.institutions };
+            fmtRow.append(el('span', 'note', '免重跑切换模板：'), fmtSel, window.FloorsView.identityOptions(identity), docAct('切换模板重编', 'link', 'reformat', () => ({ format: fmtSel.value, ...identity })));
             bCard.append(fmtRow);
           }
           if (bundle.reason) bCard.append(el('p', 'note', bundle.reason));
@@ -2238,6 +2240,9 @@
   const PAPER_KEYS = { core: ['CORE', '开放全文最多'], ieee: ['IEEE Xplore', '电子、机器人方向'], springer: ['Springer Nature', 'Springer 旗下期刊'] };
   function renderPapers(v) {
     if (!v) return;
+    $('papers-depth').value = v.depth || 'standard';
+    $('papers-engine').value = v.engine || 'gemini';
+    $('papers-engine-label').hidden = v.depth === 'quick';
     const count = $('papers-count');
     count.replaceChildren(...v.counts.map(n => new Option(String(n), String(n))));
     count.value = String(v.count);
@@ -2257,6 +2262,8 @@
     try { renderPapers(await api.papers(action, value, key)); } catch (error) { showToast(plainError(error)); }
   }
   $('papers-settings').addEventListener('toggle', () => { if ($('papers-settings').open) papersDo('view'); });
+  $('papers-depth').onchange = e => papersDo('depth', e.target.value);
+  $('papers-engine').onchange = e => papersDo('engine', e.target.value);
   $('papers-count').onchange = e => papersDo('count', Number(e.target.value));
   $('papers-scholar').onchange = e => papersDo('scholar', e.target.checked);
   api.onCleaningChanged(v => { state.cleaner = v; renderCleaning(); loadProjects(); });

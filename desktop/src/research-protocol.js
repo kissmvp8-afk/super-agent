@@ -254,34 +254,40 @@ function manifest(protocol, attempts) {
 // Domain-agnostic statistical soundness check for any ML / CV / NLP / systems / robotics experiment:
 // verifies multi-seed replication (>= 3 seeds), computes mean / sample std / 95% CI, and flags potential overfitting or data leakage.
 function checkStatisticalSoundness(runs = [], { metric = 'score', minSeeds = 3, maxTrainEvalGap = 0.25 } = {}) {
-  const valid = (Array.isArray(runs) ? runs : []).filter(r => r && Number.isFinite(Number(r[metric])));
-  const seeds = new Set(valid.map(r => r.seed).filter(s => s !== undefined && s !== null));
-  const values = valid.map(r => Number(r[metric]));
+  const numeric = v => (typeof v === 'number' || (typeof v === 'string' && v.trim())) && Number.isFinite(Number(v));
+  const rows = Array.isArray(runs) ? runs : [];
+  const valid = rows.filter(r => r && numeric(r[metric]));
   const warnings = [];
-  if (values.length === 0) return { ok: false, n: 0, uniqueSeeds: 0, mean: null, std: null, ci95: null, warnings: ['没有有效实测数据'] };
-  const mean = values.reduce((a, b) => a + b, 0) / values.length;
-  const variance = values.length > 1 ? values.reduce((a, v) => a + (v - mean) ** 2, 0) / (values.length - 1) : 0;
-  const std = Math.sqrt(variance);
-  const ci95 = values.length > 1 ? 1.96 * (std / Math.sqrt(values.length)) : null;
-  if (seeds.size > 0 && seeds.size < minSeeds) {
-    warnings.push('随机种子数偏少（仅 ' + seeds.size + ' 个，建议至少 ' + minSeeds + ' 个独立随机种子以评估方差）');
-  } else if (values.length < minSeeds) {
-    warnings.push('独立重复实验次数偏少（仅 ' + values.length + ' 次，建议至少 ' + minSeeds + ' 次）');
+  if (!valid.length) return { ok: false, n: 0, uniqueSeeds: 0, mean: null, std: null, ci95: null, warnings: ['没有有效实测数据'] };
+  if (valid.length < rows.length) warnings.push('部分实验缺少有效实测值');
+  const bySeed = new Map();
+  for (const r of valid) {
+    if (!numeric(r.seed) || !Number.isInteger(Number(r.seed))) continue;
+    const seed = Number(r.seed);
+    if (!bySeed.has(seed)) bySeed.set(seed, []);
+    bySeed.get(seed).push(Number(r[metric]));
   }
-  const overfit = valid.filter(r => Number.isFinite(Number(r.train)) && Number.isFinite(Number(r.eval)) && Math.abs(Number(r.train) - Number(r.eval)) > maxTrainEvalGap);
-  if (overfit.length) {
-    warnings.push('检测到 ' + overfit.length + ' 组实验存在明显的训练/验证指标鸿沟（可能过拟合或数据分布漂移）');
-  }
+  if (valid.some(r => !numeric(r.seed) || !Number.isInteger(Number(r.seed)))) warnings.push('部分实验没有可核对的随机种子');
+  if (bySeed.size < minSeeds) warnings.push('随机种子数偏少（仅 ' + bySeed.size + ' 个，建议至少 ' + minSeeds + ' 个独立随机种子以评估方差）');
+  const average = xs => xs.reduce((a,b) => a + b, 0) / xs.length;
+  const means = [...bySeed.values()].map(average);
+  const mean = means.length ? average(means) : average(valid.map(r => Number(r[metric])));
+  const std = means.length > 1 ? Math.sqrt(means.reduce((sum,v) => sum + (v - mean) ** 2, 0) / (means.length - 1)) : null;
+  // Two-sided 95% Student-t critical values by degrees of freedom, conservative between tabulated bounds.
+  const critical = [0,12.706,4.303,3.182,2.776,2.571,2.447,2.365,2.306,2.262,2.228,2.201,2.179,2.160,2.145,2.131,2.120,2.110,2.101,2.093,2.086,2.080,2.074,2.069,2.064,2.060,2.056,2.052,2.048,2.045,2.042];
+  const ci95 = std === null ? null : critical[Math.min(30, means.length - 1)] * std / Math.sqrt(means.length);
+  const overfit = valid.filter(r => numeric(r.train) && numeric(r.eval) && Math.abs(Number(r.train) - Number(r.eval)) > maxTrainEvalGap);
+  if (overfit.length) warnings.push('检测到 ' + overfit.length + ' 组实验存在明显的训练/验证指标鸿沟（可能过拟合或数据分布漂移）');
   const suspiciousPerfect = valid.filter(r => Number(r[metric]) === 1.0 && /acc|auc|f1|exact/i.test(metric));
   if (suspiciousPerfect.length) {
     warnings.push('指标达到 1.00，请排查是否存在训练/测试集数据泄露（Data Leakage）');
   }
   return {
     ok: warnings.length === 0,
-    n: values.length,
-    uniqueSeeds: seeds.size,
+    n: valid.length,
+    uniqueSeeds: bySeed.size,
     mean: Number(mean.toFixed(6)),
-    std: Number(std.toFixed(6)),
+    std: std == null ? null : Number(std.toFixed(6)),
     ci95: ci95 == null ? null : Number(ci95.toFixed(6)),
     warnings,
   };

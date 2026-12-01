@@ -13,6 +13,8 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { createHash } = require('node:crypto');
+const { setTimeout: waitFor } = require('node:timers/promises');
 const { writeStateJson } = require('./state-json');
 
 const POLL_MS = 45 * 1000;
@@ -164,17 +166,27 @@ function forPrompt(result) {
     + result.text.slice(0, REPORT_LIMIT) + links + '\n【报告完】';
 }
 
-const wait = (ms, signal) => new Promise((resolve, reject) => {
-  if (signal?.aborted) return reject(signal.reason || new Error('已停止'));
-  const timer = setTimeout(resolve, ms);
-  signal?.addEventListener('abort', () => { clearTimeout(timer); reject(signal.reason || new Error('已停止')); }, { once: true });
-});
+const wait = (ms, signal) => waitFor(ms, undefined, { signal: signal || undefined });
 
-function readSession(sessionFile, now = Date.now) {
+function sessionPath(root, folder, request, engine) {
+  if (!folder || !request || !Object.hasOwn(ENGINES, engine)) return null;
+  const key = createHash('sha256').update(JSON.stringify([path.resolve(folder), request, engine])).digest('hex');
+  return path.join(root, key, 'session.json');
+}
+function conversation(engine, raw) {
+  const route = { gemini: /^\/(?:u\/\d+\/)?app\/[\w-]+\/?$/, chatgpt: /^(?:\/g\/[\w-]+)?\/c\/[\w-]+\/?$/, perplexity: /^\/search\/[\w.-]+\/?$/ };
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== 'https:' || url.username || url.password || url.port || !ENGINES[engine]?.host.test(url.hostname)
+      || !route[engine].test(url.pathname)) return null;
+    return url.origin + url.pathname.replace(/\/$/, '');
+  } catch { return null; }
+}
+function readSession(sessionFile) {
   if (!sessionFile) return null;
   try {
     const s = JSON.parse(fs.readFileSync(sessionFile, 'utf8'));
-    if (s && s.url && Number.isFinite(s.began) && now() - s.began < LONGEST_MS) return s;
+    if (s && Number.isFinite(s.began) && conversation(s.engine, s.url)) return s;
   } catch { /* no active session */ }
   return null;
 }
@@ -191,51 +203,58 @@ function clearSession(sessionFile) {
 //    drive(prompt, signal) -> { report }: one run of the browser chain (main.js); read() -> { text, url } | { error };
 //    take() -> { text, links, url }: the whole page with its links; say(words): the line on the window's bar.
 async function viaGemini({ question, drive, read, take, resumeUrl = null, sessionFile = null, engine = 'gemini', decompose = false, say = () => {}, signal = null, now = Date.now, sleep = wait }) {
-  let began = now();
-  let startedText = '';
-  const saved = readSession(sessionFile, now);
-  if (saved && saved.url && typeof resumeUrl === 'function' && saved.question === question) {
-    say('恢复上次正在进行的深度研究轮询…');
-    await resumeUrl(saved.url);
+  signal?.throwIfAborted();
+  const saved = readSession(sessionFile);
+  const resume = saved?.engine === engine && saved.question === question && typeof resumeUrl === 'function';
+  let began, startedText, expected;
+  if (resume) {
+    say('正在原对话中取回研究结果…');
+    expected = conversation(engine, saved.url);
+    await resumeUrl(expected);
     began = saved.began;
-    startedText = String(saved.startedText || '');
+    startedText = saved.startedText;
   } else {
-    const promptQuestion = decompose ? decomposeQuestion(question) : question;
-    const { report } = await drive(startPromptFor(engine, promptQuestion), signal);
+    const { report } = await drive(startPromptFor(engine, decompose ? decomposeQuestion(question) : question), signal);
     if (!STARTED.test('【汇报】' + String(report || '').replace(/^【汇报】/, ''))) throw new Error(String(report || '没能开始 Deep Research').replace(/^没开始[:：]?\s*/, '').slice(0, 200) || '没能开始 Deep Research');
-    say('Gemini 在深度研究，一般要 10 到 20 分钟，好了会自动取回报告');
-    began = now();
+    signal?.throwIfAborted();
     const first = await read();
-    startedText = String(first?.text || '');
-    if (first?.url) saveSession(sessionFile, { engine, question, url: first.url, startedText: startedText.slice(0, 4000), began });
+    expected = conversation(engine, first?.url);
+    if (!expected) throw new Error('读不到刚开始研究的对话地址');
+    began = now();
+    startedText = String(first.text || '').slice(0, 4000);
+    saveSession(sessionFile, { engine, question, url: expected, startedText, began });
+    say(ENGINES[engine].name + ' 正在研究，好了会自动取回报告');
   }
-  const readings = [];
-  let misses = 0;
   const elapsed = now() - began;
   if (elapsed < FIRST_LOOK_MS) await sleep(FIRST_LOOK_MS - elapsed, signal);
-  try {
-    while (now() - began < LONGEST_MS) {
-      const page = await read().catch(error => ({ error: error.message }));
-      if (page?.error || typeof page?.text !== 'string') {
-        if (++misses >= 3) throw new Error('读不到 Gemini 的页面（小窗可能被关掉了）');
-      } else {
-        misses = 0;
-        if (page.url && sessionFile) saveSession(sessionFile, { engine, question, url: page.url, startedText: startedText.slice(0, 4000), began });
-        readings.push(page.text);
-        if (readings.length > STILL) readings.shift();
-        if (settled(readings, startedText)) break;
+  const readings = [];
+  let misses = 0;
+  // Even after a long sleep, sample the original conversation before timing out. Never start it twice.
+  for (;;) {
+    signal?.throwIfAborted();
+    const page = await read().catch(() => null);
+    signal?.throwIfAborted();
+    if (!page || page.error || typeof page.text !== 'string') {
+      readings.length = 0;
+      if (++misses >= 3) throw new Error('读不到研究页面（小窗可能被关掉了）');
+    } else {
+      if (conversation(engine, page.url) !== expected) throw new Error('小窗已离开原来的研究对话，已保留原对话地址');
+      misses = 0;
+      readings.push(page.text);
+      if (readings.length > STILL) readings.shift();
+      if (settled(readings, startedText)) {
+        const result = await take();
+        signal?.throwIfAborted();
+        if (conversation(engine, result?.url) !== expected) throw new Error('取回报告时已离开原来的研究对话');
+        if (result.text === page.text) {
+          clearSession(sessionFile);
+          return { by: engine, ...reportFrom(result), url: expected };
+        }
       }
-      await sleep(POLL_MS, signal);
+      if (now() - began >= LONGEST_MS && (WORKING.test(page.text) || readings.length >= STILL))
+        throw new Error('原对话暂时还没有可取回的完整报告');
     }
-    if (!settled(readings, startedText)) throw new Error('Deep Research 一个小时还没写完');
-    const page = await take();
-    const out = reportFrom(page);
-    if (out.text.length < MIN_REPORT) throw new Error('没有取到报告内容');
-    clearSession(sessionFile);
-    return { by: engine, text: out.text, links: out.links, url: page?.url || '' };
-  } catch (error) {
-    if (!signal?.aborted) clearSession(sessionFile);
-    throw error;
+    await sleep(POLL_MS, signal);
   }
 }
 
@@ -254,11 +273,12 @@ async function viaAgy({ question, run, signal = null }) {
 async function research({ question, gemini, chatgpt = null, perplexity = null, agy, signal = null, onStage = () => {} }) {
   const tried = [];
   for (const [by, fn] of [['gemini', gemini], ['chatgpt', chatgpt], ['perplexity', perplexity], ['antigravity', agy]]) {
+    signal?.throwIfAborted();
     if (!fn) continue;
     onStage(by);
     try { return { ...(await fn(question, signal)), tried }; }
     catch (error) {
-      if (signal?.aborted) throw error;
+      if (signal?.aborted || error?.name === 'AbortError') throw error;
       tried.push({ by, error: String(error?.message || error).slice(0, 200) });
     }
   }
@@ -267,6 +287,6 @@ async function research({ question, gemini, chatgpt = null, perplexity = null, a
 
 module.exports = {
   research, viaGemini, viaAgy, questionFor, decomposeQuestion, settled, reportFrom, asMarkdown, forPrompt,
-  startPrompt, startPromptFor, agyPrompt, readSession, saveSession, clearSession,
+  startPrompt, startPromptFor, agyPrompt, sessionPath, readSession, saveSession, clearSession,
   ENGINES, DEPTH_TIERS, POLL_MS, FIRST_LOOK_MS, LONGEST_MS, MIN_REPORT, WORKING,
 };
