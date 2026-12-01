@@ -821,7 +821,8 @@ class Research extends FloorRuns {
     try { first = this.who(author, 'critique')?.checker || null; } catch { first = null; }
     const cfg = this.relay ? this.relay({ exclude: [author], level: 'hard' }) : { candidates: [], allow: () => true };
     const order = [...new Set([first, ...(cfg.candidates || [])].filter(p => p && p !== author && (cfg.allow ? cfg.allow(p) : true)))];
-    if (!order.length) order.push(author);   // only one AI connected: it checks with a fresh read rather than nobody checking
+    // only one AI connected: it checks with a fresh read rather than the floor stopping for good (2026-11-27 rule: 只连一家则自查)
+    if (!order.length) order.push(author);
     const prompt = '你只核对，不改方案。下面是文献复核标出的「原文没有支持或未经核对」的说法，以及研究负责人的方案。判断方案是否把其中任何一条当成已有证据：'
       + '写成已证实、已知能做到、或作为保留/调整方案的理由，都算。把它列为待测问题、要去验证的内容不算。只给 JSON {"ok":true 或 false,"restated":["被当成依据的说法"]}。\n'
       + '缺证据的说法：' + JSON.stringify(claims.map(c => c.claim)) + '\n方案：' + JSON.stringify(plan);
@@ -834,7 +835,8 @@ class Research extends FloorRuns {
         try { r = JSON.parse(text.trim()); } catch { const m = text.match(/\{[\s\S]*\}/); try { r = m && JSON.parse(m[0]); } catch { r = null; } }
       } catch (e) { if (e?.aborted || signal?.aborted) throw e; continue; }
       if (!r || typeof r.ok !== 'boolean') continue;
-      if (r.ok) return;
+      if (!Array.isArray(r.restated)) continue;
+      if (r.ok && !r.restated.length) return;
       const restated = (Array.isArray(r.restated) ? r.restated : []).map(x => noteWords(String(x))).filter(Boolean);
       throw Object.assign(new ResearchError('方案把文献里没有证据的说法当成了依据：' + (restated[0] || claims[0].claim).slice(0, 120)
         + '。这些只能作为待测问题。'), { restated: restated.length ? restated : claims.map(c => c.claim) });
@@ -875,11 +877,15 @@ class Research extends FloorRuns {
       if (choices) roadmap.notes = (roadmap.notes + '\n文献复核：' + choices.map(c=>c.reason).join('；')).slice(0, 600);
       const untested = receipts?.length ? [...new Set(evidence.unsupportedClaims(receipts).map(c => c.claim))] : [];
       // what the literature did not support goes to the person as questions still to test, never as known
-      if (untested.length) { roadmap.untested = untested.slice(0, 6); roadmap.notes = (roadmap.notes + '\n待测（文献未证实）：' + roadmap.untested.join('；')).slice(0, 900); }
+      if (untested.length) { roadmap.untested = untested; roadmap.notes = (roadmap.notes + '\n待测（文献未证实）：' + roadmap.untested.join('；')).slice(0, 900); }
       const reviewed = { ...roadmap, evidenceReviewed:true, by: provider, model, ...(choices ? {evidenceDecisions:choices} : {}), ...(substitution ? { substitution } : {}) };
       if(this.manager?.roadmapPanel){
         const panel=await this.manager.roadmapPanel({...state,roadmap:reviewed},{provider,model,substitution},signal,receipts);
-        Object.assign(reviewed,panel.proposal,{review:panel.review});state.roadmapAlternatives=panel.changes;
+        if (untested.length && panel.review.items.some(i => i.stance === 'disagree' && i.reply === 'adopt')) {
+          await this._claimCheck(state, panel.review.critic, evidence.unsupportedClaims(receipts), panel.proposal, signal);
+        }
+        Object.assign(reviewed, panel.proposal, { review: panel.review });
+        state.roadmapAlternatives = panel.changes;
       }
       state.roadmap = reviewed;
       this._log(state, { who: provider, step: 'roadmap', text: '拟好了路线图' });
@@ -1144,9 +1150,14 @@ class Research extends FloorRuns {
   async _critique(state, signal) {
     const r = state.rounds[state.rounds.length - 1];
     const c = r.conclusion;
+    const trials = (r.expertTrials || []).filter(t => t.commit && t.commit === r.trace?.commit);
+    trials.push({ seed: r.trace?.seed, metrics: r.data?.metrics });
+    const metric = state.roadmap?.thresholds?.[0]?.key;
+    if (metric) r.statistics = protocol.checkStatisticalSoundness(trials.map(t => ({ seed: t.seed, score: t.metrics?.[metric] })));
     const prompt = this._prompt('critique', this._vars(state, r, { verdict: verdictLines(r.verdict), curves: curveLines(r.data.curves),
       conclusion: c.text + '\n下一轮方案：\n' + c.options.map((o, i) => (i + 1) + '. ' + o.title + '：' + o.what + (i === c.recommended ? '（推荐）' : '')).join('\n') }));
-    const { output, provider, model } = await this._ai('critique', prompt, { signal, state });
+    const statistics = r.statistics ? '\n这一轮同代码版本的实测统计（指标 ' + metric + '）：' + JSON.stringify(r.statistics) : '';
+    const { output, provider, model } = await this._ai('critique', prompt + statistics, { signal, state });
     const v = parseVerdict(output, MARKS.critique);
     this.manager?.grade?.(state.folder, state.request + '-round-' + r.n, 'result-review', { provider, model });
     if (this.manager?.inspect) {
@@ -1169,7 +1180,7 @@ class Research extends FloorRuns {
         v.verdict='changes'; v.problems=[...gate.problems,...v.problems];
         const exhausted=r.critiques >= (this.loop.critique_returns || 2);
         if (gate.needsRun) {
-          (r.expertTrials ??= []).push({seed:r.trace?.seed,metrics:r.data.metrics,problems:gate.problems});
+          (r.expertTrials ??= []).push({seed:r.trace?.seed,commit:r.trace?.commit,metrics:r.data.metrics,problems:gate.problems});
           r.problems=gate.problems; r.critiques++; r.returns=0; r.run=null; r.approvedRun=null;
           r.passed=false; r.verdict=null; r.step='change';
           this._log(state,{who:'app',step:'critique',text:'专家要求补做评估：'+gate.problems.join('；')});
@@ -1239,16 +1250,26 @@ class Research extends FloorRuns {
     if (round) Promise.resolve(this.notes(state.request, round, state)).catch(() => {});
   }
 
-  decideRoadmapReview(request, item, side) {
-    const state = this.get(request);
-    const opinion = state?.roadmap?.review?.items?.find(entry => entry.id === item);
+  async decideRoadmapReview(request, item, side) {
+    let state = this.get(request);
+    let opinion = state?.roadmap?.review?.items?.find(entry => entry.id === item);
     if (!opinion) return false;
     if (state.confirmed || !pendingOpinion(opinion)) throw this._alreadyChosen();
     if (!['planner', 'critic'].includes(side)) throw new ResearchError('没有这条会审选择');
     if (side === 'critic') {
       const amendment = state.roadmapAlternatives?.[item];
       if (!amendment) throw new ResearchError('缺少点评席的可执行方案');
-      Object.assign(state.roadmap, normalizeRoadmap(amendment));
+      const proposal = normalizeRoadmap(amendment);
+      if (state.roadmap.untested?.length) {
+        const before = JSON.stringify([state.roadmap, amendment]);
+        await this._claimCheck(state, state.roadmap.review.critic, state.roadmap.untested.map(claim => ({ claim })), proposal);
+        state = this.get(request);
+        opinion = state?.roadmap?.review?.items?.find(entry => entry.id === item);
+        if (!opinion || state.confirmed || !pendingOpinion(opinion)) throw this._alreadyChosen();
+        if (before !== JSON.stringify([state.roadmap, state.roadmapAlternatives?.[item]]))
+          throw Object.assign(new ResearchError('路线图已更新，请查看最新的方案'), { status: 409 });
+      }
+      Object.assign(state.roadmap, proposal);
     }
     opinion.choice = side;
     this.save(state);

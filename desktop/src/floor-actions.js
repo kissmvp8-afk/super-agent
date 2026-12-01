@@ -485,6 +485,13 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
   const documents = new Documents({
     dir: path.join(dataDir, 'documents'), surveyTexts, manager, paperRoot, relay, vaultOf,
     paperDrafts:folder=>{const s=takeover.get(folder);return s?.layers.includes('writing')?s.info.writing.chapters:[];},
+    paperReference: async (id, label) => {
+      const url = require('./source-link').linkIn(label);
+      if (!url || !/^https:\/\/(?:doi\.org|arxiv\.org|github\.com)\//i.test(url)) return null;
+      const source = new URL(url);
+      const meta = await paper.bib.resolveMetadata(source.origin + source.pathname, expertServices.offline?.() ? null : externalFetch);
+      return meta.doi || meta.arxiv || meta.note ? meta : null;
+    },
     paperSources:(folder,data)=>require('./paper-sources').resolveSources(data,[folder,vaultOf(folder)],expertServices.offline?.()?null:undefined),
     paperEvidence:(folder,id)=>{
       const evidence=paper.evidence(floors,folder,floors.floorOf(folder,id).id,research);
@@ -510,8 +517,9 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     deepResearch: researchInDepth ? async (s, signal, onStage) => {
       if (expertServices.offline?.()) return { by: null, offline: true, tried: [] };   // 离线模式: nothing goes out
       const dr = require('./deep-research');
+      if (dr.DEPTH_TIERS[settings.surveyDepth]?.useDeepResearch === false) return { by: null, quick: true };
       const question = dr.questionFor(s.goal, (floors.stairs(s.folder, floors.floorOf(s.folder, s.request)?.id) || ''));
-      const result = await researchInDepth(question, signal, onStage);
+      const result = await researchInDepth(question, signal, onStage, { folder: s.folder, request: s.request, stop: () => documents.stop(s.request) });
       if (!result?.text) return result;
       const text = dr.asMarkdown(s.goal, result);
       const file = path.join(dataDir, 'documents', s.request + '-深度研究.md');
@@ -522,7 +530,8 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       if (vault) try { note = obsidian.writeResearch(vault, { project: path.basename(s.folder), title: s.goal, text }); } catch { /* the vault went offline */ }
       return { ...result, file, note };
     } : null,
-    followup: s => Boolean(floors.floorOf(s.folder, s.request)?.followups?.some(t => t.request === s.request)),
+    // A user-approved change of research direction needs fresh sources. Only minor supplements reuse the first survey.
+    followup: s => Boolean(floors.floorOf(s.folder, s.request)?.followups?.some(t => t.request === s.request && !t.originPivot)),
     // 领域现状 before a survey's comparison (field-papers.js + survey-sources.js):
     // searches academic libraries (with snowballing & cache) + topic-matched engineering/code/community/patent platforms,
     // verifies Deep Research links, checks OpenReview peer reviews & licenses/CVEs, and audits survey quality.
@@ -538,43 +547,61 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       onStage({ stage: 'find' });
       const queries = fp.queriesFrom(await light(fp.queryPrompt(s.goal)));
       if (!queries.length) throw new Error('没能写出论文检索词，请重试');
+      signal.throwIfAborted();
       const counterQueries = fp.queriesFrom(await light(fp.counterQueryPrompt(s.goal)).catch(() => ''));
       const keyOf = id => { try { return credentials?.get('papers-' + id) || null; } catch { return null; } };
-      const rawLinks = deep?.links || [];
-      const linkCheck = rawLinks.length ? await fp.verifyReportLinks(rawLinks, externalFetch).catch(() => ({ live: rawLinks, dead: [] })) : { live: [], dead: [] };
-      const liveLinks = linkCheck.live.length ? linkCheck.live : rawLinks;
+      signal.throwIfAborted();
+      const fetcher = (url, opts = {}) => {
+        signal.throwIfAborted();
+        return externalFetch(url, { ...opts, signal: opts.signal ? AbortSignal.any([signal, opts.signal]) : signal });
+      };
+      const linkCheck = await fp.verifyReportLinks(deep?.links || [], fetcher);
+      signal.throwIfAborted();
       const [found, platformResult] = await Promise.all([
         fp.find({
-          queries, reportLinks: liveLinks, limit: settings.surveyPapers, fetcher: externalFetch, snowball: true, cache,
-          indexes: fp.indexesFor({ keyOf, scholar: settings.scholarSearch && searchScholar ? searchScholar : null }),
+          queries: [...new Set([...queries, ...counterQueries])], reportLinks: linkCheck.live, limit: settings.surveyPapers, fetcher, snowball: require('./deep-research').DEPTH_TIERS[settings.surveyDepth]?.snowball !== false, allowUnavailable: true, cache, signal,
+          indexes: fp.indexesFor({ keyOf, scholar: settings.scholarSearch && searchScholar ? (q, n, from) => searchScholar(q, n, from, signal, () => documents.stop(s.request)) : null }),
         }),
         surveySources.searchMultiPlatform({
-          goal: s.goal, queries, counterQueries, fetcher: externalFetch, cache,
+          goal: s.goal, queries, counterQueries, fetcher, cache, signal,
         }).catch(() => ({ topic: surveySources.classifyTopic(s.goal), items: [], diagnostics: [], vulnerabilities: [] })),
       ]);
+      signal.throwIfAborted();
       // Merge verified non-paper links from Deep Research into platform findings so GitHub/HF/docs links are never discarded.
       const extraWeb = (found.webSources || []).filter(w => !platformResult.items.some(i => i.link === w.link));
       if (extraWeb.length) platformResult.items.push(...extraWeb);
-      if (!found.papers.length && !platformResult.items.length) throw new Error('几个论文库和外部平台都没找到相关资料，请换个说法描述目标后重试');
+      if (!found.papers.length && !platformResult.items.length) throw new Error('没有找到可核对的论文或平台资料，请补充线索后重试');
       onStage({ stage: 'read', found: found.found, total: found.papers.length, read: 0, down: found.down });
       const notes = await fp.study({ goal: s.goal, papers: found.papers, signal, ai: light,
-        read: url => require('./public-document').readOfficial(url, 0, true),
+        read: url => require('./public-document').readOfficial(url, 0, true, signal),
         onRead: (read, total) => onStage({ stage: 'read', found: found.found, total, read, down: found.down }) });
       // Fetch OpenReview peer-review weaknesses for top OpenReview hits to surface real experimental flaws.
       const openReviewCritiques = [];
       for (const p of found.papers.filter(x => /openreview\.net\/forum\?id=/i.test(x.link || '')).slice(0, 3)) {
         const fid = (p.link.match(/[?&]id=([A-Za-z0-9_-]+)/) || [])[1];
-        if (fid) openReviewCritiques.push(...(await surveySources.fetchOpenReviewCritiques(fid, externalFetch).catch(() => [])));
+        if (fid) openReviewCritiques.push(...(await surveySources.fetchOpenReviewCritiques(fid, fetcher).catch(() => [])));
       }
+      signal.throwIfAborted();
+      if (!notes.some(n => !n.retracted && n.excerpt) && !platformResult.items.some(i =>
+        ['code', 'dataset', 'model', 'official_doc'].includes(i.kind) && i.abstract && !i.report
+      )) throw new Error('只有检索线索，缺少可核对的一手资料。请补充论文原文、摘要或官方资料后重试');
       const currentFloor = floors.floorOf(s.folder, s.request);
       const projectContext = [currentFloor ? briefFor(s.folder, currentFloor) : '', takeover.context(s.folder, 'survey')].filter(Boolean).join('\n').slice(0, 2000);
-      onStage({ stage: 'judge', total: notes.length });
+      const read = notes.filter(n => n.depth !== '未读到').length;
+      onStage({ stage: 'judge', total: notes.length, read });
       const lead = offices.job('research');
-      const judged = fp.parseVerdict(await offices.call(
-        lead,
-        fp.verdictPrompt(s.goal, notes, deep?.text || '', { platformResult, openReviewCritiques, projectContext }),
-        s.folder, s.request, '判断值不值得做', signal, 'plan',
-      ));
+      const verdictPrompt = fp.verdictPrompt(s.goal, notes, deep?.text || '', { platformResult, openReviewCritiques, projectContext });
+      let judged = fp.parseVerdict(await offices.call(lead, verdictPrompt, s.folder, s.request, '判断值不值得做', signal, 'plan'));
+      // A number the sources do not show: the lead rewrites once, told which one. If it is still there, the judgement goes to the
+      // person marked, instead of throwing away the papers already read (a retry would read them all again).
+      let measurementIssue = fp.checkMeasurements(judged, notes, s.goal, platformResult.items);
+      if (measurementIssue) {
+        signal.throwIfAborted();
+        judged = fp.parseVerdict(await offices.call(lead, verdictPrompt + '\n上一版的问题：' + measurementIssue
+          + '。实测数字只能写出处里有的，并标出处编号 [n]；出处里没有的数字删掉，或明确写成目标、待测。', s.folder, s.request, '判断值不值得做', signal, 'plan'));
+        measurementIssue = fp.checkMeasurements(judged, notes, s.goal, platformResult.items);
+        if (measurementIssue) judged = { ...judged, measurementIssue, reason: (judged.reason ? judged.reason + '\n' : '') + '（核对提示：' + measurementIssue + '）' };
+      }
       const criticId = researchCritic(lead.provider);
       let critic = null;
       if (criticId) {
@@ -584,7 +611,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
           .slice(0, 8)
           .map(i => '- [' + (i.source || i.kind) + '] ' + i.title + ' ' + (i.link || '') + (i.abstract ? '\n  ' + i.abstract.slice(0, 240) : ''))
           .join('\n');
-        const out = await runAI(criticId, fp.critiquePrompt(s.goal, notes, judged, { counterFindings }), { mode: 'plan', model: providers.modelFor(criticId, levels.review),
+        const out = await runAI(criticId, fp.critiquePrompt(s.goal, notes, judged, { platformResult, counterFindings }), { mode: 'plan', model: providers.modelFor(criticId, levels.review),
           secret: secretOf(criticId), signal, purpose: path.basename(s.folder) + ' · 点评领域现状' }).catch(error => { if (signal.aborted) throw error; return null; });
         critic = out ? { by: criticId, ...fp.parseCritique(out.output || out.tail || '') } : null;
       }
@@ -592,7 +619,8 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
         papers: notes,
         platformItems: platformResult.items,
         deep,
-        counterEvidenceCount: counterQueries.length + openReviewCritiques.length,
+        counterEvidenceCount: (platformResult.counterLinks?.length || 0) + openReviewCritiques.filter(c => c.weaknesses).length
+          + notes.filter(n => !n.retracted && n.limits && n.limits !== '未知' && /fail|limit|不适用|失败|缺少|局限/i.test(n.limits)).length,
         diagnostics: [...(found.downDetails || []), ...(platformResult.diagnostics || [])],
       });
       prefs.observe(platformResult.topic?.kind || 'hybrid', [...new Set(platformResult.items.map(i => i.source).filter(Boolean))]);
@@ -620,7 +648,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
         .map(r => ({ title: r.title, link: r.link, kind: r.kind, source: r.source, license: r.license?.spdx || null, health: r.health?.status || null }));
       return {
         ...judged, by: lead.provider, critic, file, snapshotFile, note,
-        papers: notes.length, read: notes.filter(n => n.depth !== '未读到').length,
+        papers: notes.length, read,
         fulltext: notes.filter(n => n.depth === '全文').length, found: found.found,
         down: found.down, downDetails: found.downDetails || [], repos, quality,
       };
@@ -709,11 +737,13 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
 
   // 调研层读论文的设置: how many papers, Google Scholar (browser window) on/off, the optional keys of CORE / IEEE / Springer.
   // A key goes to the system keychain (secrets.js) and never back to the page.
-  const papersView = () => ({ count: settings.surveyPapers, counts: require('./settings').SURVEY_PAPERS, scholar: settings.scholarSearch,
+  const papersView = () => ({ count: settings.surveyPapers, depth: settings.surveyDepth, engine: settings.surveyEngine, counts: require('./settings').SURVEY_PAPERS, scholar: settings.scholarSearch,
     keys: Object.fromEntries(require('./field-papers').KEY_IDS.map(id => [id, credentials?.has('papers-' + id) === true])), keychain: credentials?.available?.() !== false });
   handle('papers:settings', guard(async (action, value, key) => {
     const ids = require('./field-papers').KEY_IDS;
     if (action === 'count') settings.setSurveyPapers(Number(value));
+    else if (action === 'depth') settings.setSurveyDepth(value);
+    else if (action === 'engine') settings.setSurveyEngine(value);
     else if (action === 'scholar') settings.setScholarSearch(value === true);
     else if (action === 'key-save') { if (!ids.includes(value)) throw new Error('refused'); credentials.set('papers-' + value, key); }
     else if (action === 'key-remove') { if (!ids.includes(value)) throw new Error('refused'); credentials.remove('papers-' + value); }
@@ -1085,12 +1115,17 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       documents.create(p.folder, request, f.template, item.text);
     }
     let exportedZip = null;
+    if (['pdf', 'files', 'export-zip', 'sync', 'retry-pdf'].includes(action)) {
+      const current = documents.get(request)?.paper;
+      if (current?.anonymous && current.bundle && current.bundle.anonymousVersion !== 2)
+        throw new Error('这份旧版匿名稿需要重新核对身份。请在论文模板旁填好要隐去的姓名和机构，再点「切换模板重编」。');
+    }
     if (['configure', 'revise-section', 'correct-evidence', 'confirm-evidence'].includes(action)) {
       documents.editPaper(p.folder, request, action, input || {});
     } else if (action === 'supply') {
       documents.supply(p.folder, request, input || {});
     } else if (action === 'reformat' || action === 'retry-pdf') {
-      const options = action === 'reformat' ? { format: input?.format } : {};
+      const options = action === 'reformat' ? { format: input?.format, ...(typeof input?.anonymous === 'boolean' ? { anonymous: input.anonymous, authorNames: input.authorNames, institutions: input.institutions } : {}) } : {};
       const state = await documents.rebuildPaper(p.folder, request, options);
       if (action === 'reformat' && vaultOf(p.folder)) await syncDelivery(state, true);
     } else if (action === 'export-zip') {
@@ -1140,7 +1175,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     if (!['planner','critic'].includes(side)) throw Object.assign(new Error('请求格式不对'), {status:400});
     if(offices.reviewChoice(folder,request,item,side)) return {ok:true};
     const owner = pivotRequest(folder, request);
-    if (!research.decideRoadmapReview(owner, item, side)) await research.resolvePivotReview(owner, id(item), side);
+    if (!await research.decideRoadmapReview(owner, item, side)) await research.resolvePivotReview(owner, id(item), side);
     return {ok:true};
   }
   handle('research:view', guard(async request => research.view(req(request))));

@@ -23,7 +23,7 @@ test('Gemini: starts once, waits without an AI until the page stops changing, th
   const out = await dr.viaGemini({
     question: '四足机器人奖励函数怎么设计',
     drive: async prompt => { prompts.push(prompt); return { report: '已开始' }; },
-    read: async () => ({ text: pages[Math.min(reads++, pages.length - 1)] }),
+    read: async () => ({ url: 'https://gemini.google.com/app/abc', text: pages[Math.min(reads++, pages.length - 1)] }),
     take: async () => ({ text: report, url: 'https://gemini.google.com/app/abc',
       links: ['https://arxiv.org/abs/2401.00001', 'https://www.google.com/search?q=x', 'https://gemini.google.com/app', 'https://arxiv.org/abs/2401.00001'] }),
     now: clock.now, sleep: clock.sleep,
@@ -46,7 +46,7 @@ test('Gemini: a window that cannot be read three times in a row stops the wait',
   const clock = fakeClock();
   let n = 0;
   await assert.rejects(dr.viaGemini({ question: 'q', drive: async () => ({ report: '已开始' }),
-    read: async () => { if (n++ === 0) return { text: 'plan' }; throw new Error('浏览器小窗已关掉'); },
+    read: async () => { if (n++ === 0) return { url: 'https://gemini.google.com/app/abc', text: 'plan' }; throw new Error('浏览器小窗已关掉'); },
     take: async () => ({}), now: clock.now, sleep: clock.sleep }), /读不到/);
 });
 
@@ -180,4 +180,31 @@ test('a survey goes on as before when no deep research could be done, and does n
     await docs.start('s2');
     assert.equal(researched, 1);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('taking a report is bound to one conversation, including the final read', async () => {
+  const url='https://gemini.google.com/app/own', other='https://gemini.google.com/app/other';
+  const report='研究资料'.repeat(600);
+  for (const when of ['poll','take']) {
+    let reads=0;
+    await assert.rejects(dr.viaGemini({question:'q',drive:async()=>({report:'已开始'}),...fakeClock(),
+      read:async()=> (++reads===1 ? {url,text:'正在研究'} : {url:when==='poll' ? other : url,text:report}),
+      take:async()=>({url:other,text:report})}), /离开原来/);
+  }
+});
+
+test('resuming after sleep checks the saved conversation before starting any new research', async t => {
+  const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'survey-session-'));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const file=dr.sessionPath(root,'folderA','r','gemini'), url='https://gemini.google.com/app/known';
+  assert.notEqual(file,dr.sessionPath(root,'folderB','r','gemini'));
+  assert.notEqual(file,dr.sessionPath(root,'folderA','other','gemini'));
+  dr.saveSession(file,{engine:'gemini',url,question:'q',began:0,startedText:'plan'});
+  const report={url,text:'深度报告。'.repeat(400)};
+  let opened=0, now=3*3600*1000;
+  const out=await dr.viaGemini({question:'q',sessionFile:file,drive:()=>assert.fail('duplicate submission'),
+    resumeUrl:async u=>{assert.equal(u,url);opened++;},read:async()=>report,take:async()=>report,
+    now:()=>now,sleep:async ms=>{now+=ms;}});
+  assert.equal(opened,1);assert.equal(out.text,report.text);
 });

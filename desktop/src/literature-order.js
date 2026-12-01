@@ -69,6 +69,7 @@ async function searchOpenAlex(query, limit, fetcher) {
         authors: words((w.authorships || []).slice(0, 6).map(a => a.author?.display_name).filter(Boolean).join('、')),
         year: words(String(w.publication_year || ''), 10),
         url: link,
+        aliases: (w.locations || []).flatMap(l => [l.landing_page_url, l.pdf_url]).filter(Boolean),
         download: pdf,
       };
     })
@@ -175,6 +176,11 @@ function openSource(address) {
   }
   if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash || url.port)
     throw Error('请选择不带账号信息的开放获取原文');
+  const pmlr = sourceKey(url.href);
+  if (pmlr.startsWith('pmlr:')) {
+    const [volume, slug] = pmlr.slice(5).split('/');
+    return { url: url.href, download: 'https://proceedings.mlr.press/' + volume + '/' + slug + '/' + slug + '.pdf' };
+  }
   const pmc = url.pathname.match(/^\/articles\/(PMC\d+)\/?$/i);
   if (pmc && ['europepmc.org','pmc.ncbi.nlm.nih.gov'].includes(url.hostname))
     return { url: url.href, download: 'https://www.ebi.ac.uk/europepmc/webservices/rest/' + pmc[1].toUpperCase() + '/fullTextXML' };
@@ -186,18 +192,29 @@ function openSource(address) {
     return { url: url.href, download: url.href };
   throw Error('请提供开放获取原文，或把有权限的文献放进项目资料室');
 }
+// Keep safe identifiers for a catalogue lookup. Never pass an unverified publisher URL to the downloader.
+function sourceHint(label) {
+  try {
+    const url = new URL(linkIn(label));
+    if (url.protocol === 'https:' && !url.username && !url.password && !url.search && !url.hash && !url.port)
+      return url.href.slice(0, 800);
+  } catch { /* a title can still identify a paper in a catalogue */ }
+  if (typeof label === 'string' && !/[:/\\@\[\]]/.test(label)) return words(label, 300);
+  return '未识别的指定来源';
+}
 function requiredSources(order, ticket = {}) {
   if (!order) return undefined;
   const request = [ticket.text, ticket.why].filter(Boolean).join('。');
   // Remove ceilings before reading lower bounds, including 「最多查六篇」.
   const withoutCaps = request.replace(/(?:最多|至多|不超过|顶多|上限|up to|at most)[^。，；、,.!?\n]{0,12}?(?:篇|papers?\b|studies\b|sources?\b)/gi, '');
-  const fallback = order.sources?.length ? new Set(order.sources.map(sourceKey)).size : withoutCaps === request ? order.limit : 1;
+  const named = [...(order.sources || []), ...(order.unresolved || [])];
+  const fallback = named.length ? new Set(named.map(sourceKey)).size : withoutCaps === request ? order.limit : 1;
   const numbers = {一:1,二:2,两:2,三:3,四:4,五:5,六:6,七:7,八:8,九:9,十:10,
     one:1,two:2,three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9,ten:10};
   const chinese = /(?:至少|不少于|查阅|查找|查|找|读|阅读|搜集|收集|比较|核对|需要)\s*([1-9]\d*|[一二两三四五六七八九十])\s*篇/g;
   const english = /\b(?:at least|read|compare|review|find)\s+([1-9]\d*|one|two|three|four|five|six|seven|eight|nine|ten)\s+(?:independent\s+)?(?:papers?|studies|sources?)\b/gi;
   const counts = [...withoutCaps.matchAll(chinese), ...withoutCaps.matchAll(english)].map(m => numbers[m[1].toLowerCase()] || Number(m[1]));
-  return Math.max(order.minimum || fallback || 0, ...counts);
+  return Math.max(order.minimum || fallback || 0, new Set(named.map(sourceKey)).size, ...counts);
 }
 // Text for matching a quote, with where each character came from in the original. Only typesetting is folded: quote marks,
 // full-width ASCII forms, runs of white space, and a hyphen at a line break inside an English word. Digits, superscripts and the
@@ -254,7 +271,7 @@ async function perform({
     let s, doc;
     try {
       if (offline && !record.local) throw missing('离线时无法下载新文献，已保留读到的资料', true);
-      s = record.doi ? await openDoi(record) : record;
+      s = record.doi ? await openDoi(record, fetcher) : record;
       doc = s.local
         ? { text: (await require('./paper-sources').resolveSources({ sources: [s.url] }, [folder, vault], null)).S1 || '' }
         : await read(s.download, 0, true);
@@ -343,7 +360,7 @@ async function perform({
         let r;
         try { r = json(await offices.call(checker, verify, folder, t.source, '核对文献结论', undefined, 'review')); }
         catch (error) { if (error?.aborted) throw error; continue; }
-        if (!r || typeof r !== 'object' || typeof r.supported !== 'boolean') continue;
+        if (!r || typeof r.supported !== 'boolean' || typeof r.kept !== 'string' || typeof r.unsupported !== 'string') continue;
         if (r.supported && !words(r.unsupported)) return { by: checker.provider };
         return { by: checker.provider, kept: words(r.kept), gap: words(r.unsupported) || words(v.result) };
       }
@@ -358,6 +375,7 @@ async function perform({
       year: s.year || words(v.year),
       source: s.local ? '项目资料室' : new URL(s.url).hostname,
       link: s.url,
+      ...(s.requested ? { requested: s.requested } : {}),
       excerpt: v.quote.slice(0, 1200),
       method: words(v.method),
       data: words(v.data),
@@ -405,31 +423,46 @@ async function perform({
     for (const record of records) {
       if (limit && notes.length >= limit) break;
       const key = sourceKey(record.url);
-      if (seen.has(key) || tried.has(key)) continue;
-      tried.add(key);
+      const attempt = JSON.stringify([key, record.download || null]);
+      if (seen.has(key) || tried.has(attempt)) continue;
+      tried.add(attempt);
       const count = notes.length;
       await extract(record);
       if (notes.length > count) seen.add(key);
     }
   }
-  if (order.sources.length) {
-    await take(order.sources.map(openSource));
-    if (problems.length) throw missing('指定的文献仍有原文未能读取。' + problems[0], retryable);
-  } else {
-    const queries = [...new Set([order.search, order.alternative || (order.search || '').replace(/\s+AND\s+.+$/i, '').replace(/^(\w+(?:[ -]+\w+){2,})\s+\w+$/, '$1')].filter(Boolean))];
-    for (const query of queries) {
-      if (notes.length >= order.limit) break;
-      for (const catalogue of lookup ? [lookup] : catalogues(query)) {
-        if (notes.length >= order.limit) break;
-        let records;
-        try { records = await catalogue(query, order.limit, fetcher); }
-        catch (error) { failed(error); continue; }
-        await take(records, order.limit);
-      }
-    }
-    if (!notes.length) throw missing(problems.length ? '全文或文献库暂时读不到。' + problems[0] : '没有找到符合单子范围的开放全文，请补充检索词', retryable);
-  }
   const required = requiredSources(order, t);
+  const named = [...new Set([...(order.sources || []), ...(order.unresolved || [])])];
+  // Old saved orders may contain a link that can no longer be opened. Keep it outstanding.
+  const pending = () => named.filter(label => !notes.some(p => [p.link, p.requested].filter(Boolean).some(x => sourceKey(x) === sourceKey(label))));
+  const limit = Math.min(10, Number.isInteger(order.limit) && order.limit > 0 ? order.limit : required || 1);
+  for (const label of pending()) {
+    try { await take([openSource(label)], limit); }
+    catch (error) { failed(error); }
+  }
+  const queries = [...new Set([order.search, order.alternative || (order.search || '').replace(/\s+AND\s+.+$/i, '').replace(/^(\w+(?:[ -]+\w+){2,})\s+\w+$/, '$1')].filter(Boolean))];
+  for (const query of queries) {
+    if (!pending().length && notes.length >= (named.length ? required : limit)) break;
+    if (offline) break;
+    for (const catalogue of lookup ? [lookup] : catalogues(query)) {
+      const missingNames = pending();
+      if (!missingNames.length && notes.length >= (named.length ? required : limit)) break;
+      let records;
+      try { records = await catalogue(query, limit, fetcher); }
+      catch (error) { failed(error); continue; }
+      if (missingNames.length) {
+        // A different paper cannot discharge a named obligation. Match catalogue identifiers or a full title.
+        records = records.flatMap(record => {
+          const keys = [record.url, record.download, record.title, ...(record.aliases || [])].filter(Boolean).map(sourceKey);
+          const requested = missingNames.find(label => keys.includes(sourceKey(label)));
+          return requested ? [{ ...record, requested }] : [];
+        });
+      }
+      await take(records, limit);
+    }
+  }
+  if (pending().length) throw missing('指定的文献仍有原文未能读取：' + pending().slice(0, 4).join('、') + '。' + (problems[0] || '请补充可读原文或检索词'), retryable);
+  if (!notes.length) throw missing(problems.length ? '全文或文献库暂时读不到。' + problems[0] : '没有找到符合单子范围的开放全文，请补充检索词', retryable);
   if (required && notes.length < required) throw missing('本单已读 ' + notes.length + ' 篇，尚缺 ' + (required - notes.length) + ' 篇可核对的原文。已保留摘录，可换检索词或补本地资料', retryable);
   return '已读 ' + notes.length + ' 篇' + (order.limit ? '（检索上限 ' + order.limit + ' 篇）' : '') + '。\n'
     + notes.map(p => p.title + ' ' + p.link + ' ' + p.result + (p.gap ? '（缺证据：' + p.gap + '）' : p.checkedBy ? '' : '（未经核对，只能按原句理解）')).join('\n');
@@ -445,4 +478,4 @@ async function readSurveySource(label) {
   if (source.doi) source = await openDoi(source);
   return (await readOfficial(source.download || link, 0, true)).text;
 }
-module.exports = { perform, search, openSource, openDoi, readSurveySource, requiredSources };
+module.exports = { perform, search, openSource, sourceHint, openDoi, readSurveySource, requiredSources };

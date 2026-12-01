@@ -4,7 +4,6 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const zlib = require('node:zlib');
 const vm = require('node:vm');
 
 const ss = require('../src/survey-sources');
@@ -298,17 +297,13 @@ test('smartSliceDocument retains Head + Experiments + Limitations instead of tru
   assert.ok(sliced.includes('Performance degrades sharply under OOD'));
 });
 
-test('extractPdfFallback extracts text from compressed FlateDecode PDF streams without pdftotext', () => {
-  const contentStream = 'BT /F1 12 Tf (Hello Fallback PDF World) Tj [(And ) -20 (TJ Array Text)] TJ ET';
-  const compressed = zlib.deflateSync(Buffer.from(contentStream, 'latin1'));
-  const fakePdf = Buffer.concat([
-    Buffer.from('%PDF-1.4\n1 0 obj\n<< /Filter /FlateDecode >>\nstream\n', 'latin1'),
-    compressed,
-    Buffer.from('\nendstream\nendobj\n%%EOF', 'latin1'),
-  ]);
-  const extracted = pubDoc.extractPdfFallback(fakePdf);
-  assert.ok(extracted.includes('Hello Fallback PDF World'));
-  assert.ok(extracted.includes('And TJ Array Text'));
+test('an unavailable PDF parser cannot turn a different measurement or unit into a quotable source', async () => {
+  const fixture = fs.readFileSync(path.join(__dirname, 'fixtures', 'braking-units.pdf'));
+  const prior = process.env.PATH;
+  try {
+    process.env.PATH = '';
+    await assert.rejects(pubDoc.pdfText(fixture), /pdftotext/);
+  } finally { process.env.PATH = prior; }
 });
 
 // ---------------------------------------------------------------------------
@@ -470,7 +465,7 @@ test('paper-bib resolves real Crossref/arXiv/GitHub BibTeX, anonymizes double-bl
       });
     }
     if (String(u).includes('export.arxiv.org')) {
-      return jsonResp('<feed><entry><title>Arxiv Study</title><name>Bob Lee</name><published>2026-01-01T00:00:00Z</published></entry></feed>');
+      return jsonResp('<feed><entry><id>http://arxiv.org/abs/2601.12345v1</id><title>Arxiv Study</title><name>Bob Lee</name><published>2026-01-01T00:00:00Z</published></entry></feed>');
     }
     return jsonResp({}, 404);
   };
@@ -503,6 +498,7 @@ test('paper-bib resolves real Crossref/arXiv/GitHub BibTeX, anonymizes double-bl
   assert.equal(numAudit.issues.length, 1);
   assert.equal(numAudit.issues[0].value, '0.88');
 
+  assert.equal(bib.auditNumericConsistency([{title:'实验',body:'实际值 0.86。'}], {experiments:[]}).ok, false);
   const reb = bib.buildRebuttalPlan('1. Missing ablation study on seed variance.\n2. Please cite prior related work on sparse attention.\n3. Minor typo in Figure 2.');
   assert.equal(reb.length, 3);
   assert.ok(reb[0].actions.includes('research:补实验'));
@@ -510,7 +506,7 @@ test('paper-bib resolves real Crossref/arXiv/GitHub BibTeX, anonymizes double-bl
   assert.ok(reb[2].actions.includes('writing:修订正文说明'));
 });
 
-test('paper.js supports academic venues (neurips/cvpr/lncs), non-paper deliverables (prd/adr/competitor), double-blind, and manifest', () => {
+test('paper.js supports academic venues (neurips/cvpr/lncs), non-paper deliverables (prd/adr/competitor), double-blind, and manifest', async t => {
   const prdOpt = paper.options({ format: 'prd' });
   assert.equal(prdOpt.format, 'prd');
   assert.deepEqual(prdOpt.chapters, paper.DELIVERABLE_DEFAULTS.prd);
@@ -552,11 +548,46 @@ test('paper.js supports academic venues (neurips/cvpr/lncs), non-paper deliverab
   assert.ok(files.has('references.bib'));
   assert.ok(files.has('evidence-manifest.json'));
   assert.ok(files.get('references.bib').includes('@article{S1,'));
+  assert.doesNotMatch(files.get('chapters/01.tex'), /Alice Wang|Tsinghua Lab/);
   assert.ok(!files.get('paper.md').includes('Alice Wang'));
   assert.ok(!files.get('paper.md').includes('Tsinghua Lab'));
   assert.ok(files.get('paper.md').includes('[ANONYMIZED]'));
   const manifest = JSON.parse(files.get('evidence-manifest.json'));
   assert.ok(manifest.files.some(f => f.file === 'main.tex' && /^[a-f0-9]{64}$/.test(f.sha256)));
+
+  const { spawnSync, execFileSync } = require('node:child_process');
+  const toolsPresent = spawnSync('xelatex', ['--version']).status === 0 && spawnSync('pdftotext', ['-v']).status === 0;
+  await t.test('configured anonymous and signed manuscripts retain verified citations in the compiled PDF', {
+    skip: toolsPresent ? false : 'requires XeLaTeX and Poppler',
+  }, async t => {
+    const work = require('../src/paper-work');
+    const folder = tmpDir();
+    t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+    for (const anonymous of [true, false]) {
+      const state = { goal:s.goal, folder, request:anonymous ? 'blind' : 'signed' };
+      work.configure(state, { ...s.paper, chapters:[sec.title], anonymous });
+      state.paper.sections = [sec];
+      state.paper.evidence = evidence;
+      let lookups = 0;
+      const engine = { paperRoot:folder, paperReference: async (id,label) => {
+        assert.equal(id,'S1');
+        assert.equal(label,evidence.sources[0]);
+        lookups++;
+        return { entryType:'article', title:'Verified Scientific Title', author:'Smith', year:'2025' };
+      } };
+      const bundle = await work.buildBundle(engine, state);
+      assert.ok(bundle.pdf, bundle.reason);
+      assert.equal((await work.buildBundle(engine, state, true)).revision, bundle.revision);
+      assert.equal(lookups, 1);
+      const dir = path.join(folder, state.request, bundle.revision);
+      const pdf = path.join(dir, 'main.pdf');
+      const text = execFileSync('pdftotext', [pdf, '-'], {encoding:'utf8'}).replace(/\s+/g, ' ');
+      for (const name of ['Alice Wang','Tsinghua Lab']) assert.equal(text.includes(name), !anonymous);
+      assert.ok(text.includes('Verified Scientific Title'));
+      const row = JSON.parse(fs.readFileSync(path.join(dir,'evidence-manifest.json'))).files.find(f => f.file === 'main.pdf');
+      assert.equal(row.sha256, require('node:crypto').createHash('sha256').update(fs.readFileSync(pdf)).digest('hex'));
+    }
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -667,7 +698,7 @@ test('Documents researchFirst and fieldFirst re-run on follow-up when s.reResear
       dir,
       changed: () => {},
       deepResearch: async () => { deepCalled++; return { by: 'gemini', text: 'New deep report', links: [] }; },
-      fieldReview: async () => { fieldCalled++; return { landscape: 'New landscape', done: [], gaps: [], verdict: 'worth', reason: 'Good', papers: 3 }; },
+      fieldReview: async () => { fieldCalled++; return { landscape: 'New landscape', done: [], gaps: [], verdict: 'worth', reason: 'Good', by: 'codex', critic: { by: 'claude', agree: true, note: '核对过原文' }, papers: 3 }; },
       followup: () => true,
     });
     const base = { request: 'req-1', folder: '/tmp/proj', floor: 'f1', template: 'survey', goal: 'Pivot goal', step: 'draft' };
@@ -690,4 +721,27 @@ test('Documents researchFirst and fieldFirst re-run on follow-up when s.reResear
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('external platforms see public keywords and search for counterexamples; empty searches earn no evidence credit', async () => {
+  const requests=[];
+  const result=await ss.searchMultiPlatform({goal:'内部代号 PRIVATE-XYZ。机器人方案',queries:['robot braking','baseline'],
+    counterQueries:['wheel slip failures'], platforms:['wikipedia_zh','github_issues'],
+    fetcher:async url=>{requests.push(decodeURIComponent(String(url)));return jsonResp({});}});
+  assert.ok(requests.some(u=>u.replace(/\+/g,' ').includes('wheel slip failures')));
+  assert.ok(requests.every(u=>!u.includes('PRIVATE-XYZ') && !u.includes('内部代号')));
+  assert.deepEqual(result.counterLinks,[]);
+  assert.ok(ss.auditSurveyQuality({counterEvidenceCount:result.counterLinks.length}).warnings.some(w=>w.includes('反例')));
+  const ctl=new AbortController();ctl.abort();
+  await assert.rejects(ss.searchMultiPlatform({goal:'q',queries:['robot'],fetcher:()=>assert.fail('request after stop'),signal:ctl.signal}), {name:'AbortError'});
+});
+
+test('retractions and missing metrics or seeds remain visible', async () => {
+  const [work]=await fp.INDEXES.openalex('brake',1,2023,async()=>jsonResp({results:[{display_name:'Withdrawn',is_retracted:true,doi:'https://doi.org/10.5555/old'}]}));
+  assert.equal(work.retracted,true);
+  assert.equal(ss.gradeEvidence(work).tier,'L4');
+  const missing=proto.checkStatisticalSoundness([{score:null,seed:0},{score:'',seed:1},{score:false,seed:2}]);
+  assert.equal(missing.ok,false);assert.equal(missing.mean,null);assert.equal(missing.ci95,null);
+  const seedless=proto.checkStatisticalSoundness([1,2,3].map(score=>({score})));
+  assert.equal(seedless.ok,false);assert.equal(seedless.uniqueSeeds,0);assert.equal(seedless.ci95,null);
 });

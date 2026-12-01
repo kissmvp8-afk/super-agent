@@ -543,7 +543,7 @@ const CONNECTORS = {
     const data = await getJson(url.href, { fetcher });
     return (data.query?.search || []).map(s => {
       const item = {
-        kind: 'official_doc', source: 'Wikipedia',
+        kind: 'community', source: 'Wikipedia',
         title: clean(s.title, 200),
         abstract: clean(String(s.snippet || '').replace(/<[^>]+>/g, ' '), 800),
         link: 'https://en.wikipedia.org/wiki/' + encodeURIComponent(String(s.title || '').replace(/ /g, '_')),
@@ -558,7 +558,7 @@ const CONNECTORS = {
     const data = await getJson(url.href, { fetcher });
     return (data.query?.search || []).map(s => {
       const item = {
-        kind: 'official_doc', source: '维基百科',
+        kind: 'community', source: '维基百科',
         title: clean(s.title, 200),
         abstract: clean(String(s.snippet || '').replace(/<[^>]+>/g, ' '), 800),
         link: 'https://zh.wikipedia.org/wiki/' + encodeURIComponent(String(s.title || '').replace(/ /g, '_')),
@@ -630,7 +630,7 @@ async function snowballCitations(seedPapers = [], fetcher = fetch, { limit = 8 }
       for (const w of citing.results || []) {
         out.push({
           kind: 'paper', relation: 'citing_seed', seedTitle: seed.title,
-          title: clean(w.display_name || w.title, 300), year: w.publication_year || null, cites: w.cited_by_count || 0,
+          title: clean(w.display_name || w.title, 300), year: w.publication_year || null, cites: w.cited_by_count || 0, retracted: w.is_retracted === true,
           authors: clean((w.authorships || []).slice(0, 6).map(a => a.author?.display_name).filter(Boolean).join('、'), 200),
           abstract: '', doi: doiOf(w.doi), link: w.doi || w.id,
           pdf: w.best_oa_location?.pdf_url || null, venue: clean(w.primary_location?.source?.display_name || 'OpenAlex 引文追踪', 120),
@@ -647,7 +647,7 @@ async function snowballCitations(seedPapers = [], fetcher = fetch, { limit = 8 }
         for (const w of refWorks.results || []) {
           out.push({
             kind: 'paper', relation: 'foundational_ref', seedTitle: seed.title, foundational: true,
-            title: clean(w.display_name || w.title, 300), year: w.publication_year || null, cites: w.cited_by_count || 0,
+            title: clean(w.display_name || w.title, 300), year: w.publication_year || null, cites: w.cited_by_count || 0, retracted: w.is_retracted === true,
             authors: clean((w.authorships || []).slice(0, 6).map(a => a.author?.display_name).filter(Boolean).join('、'), 200),
             abstract: '', doi: doiOf(w.doi), link: w.doi || w.id,
             pdf: w.best_oa_location?.pdf_url || null, venue: clean(w.primary_location?.source?.display_name || '经典奠基文献', 120),
@@ -661,27 +661,35 @@ async function snowballCitations(seedPapers = [], fetcher = fetch, { limit = 8 }
 }
 
 // ---- Multi-platform orchestrator -------------------------------------------------------------------------------------------
-async function searchMultiPlatform({ goal, queries = [], counterQueries = [], platforms = null, limitPerPlatform = 6, from = new Date().getFullYear() - 3, fetcher = fetch, tokens = {}, cache = null } = {}) {
+async function searchMultiPlatform({ goal, queries = [], counterQueries = [], platforms = null, limitPerPlatform = 6, from = new Date().getFullYear() - 3, fetcher = fetch, tokens = {}, cache = null, signal } = {}) {
   const topic = classifyTopic(goal);
   const chosen = Array.isArray(platforms) && platforms.length ? platforms : topic.recommendedPlatforms;
-  const searchQueries = [...new Set([...queries, ...counterQueries].map(q => clean(q, 160)).filter(Boolean))].slice(0, 5);
-  const items = [];
-  const diagnostics = [];
-  for (const id of chosen) {
+  const unique = list => [...new Set(list.map(q => clean(q, 160)).filter(Boolean))];
+  const main = unique(queries);
+  const counters = unique(counterQueries).filter(q => !main.includes(q)).slice(0, 2);
+  const items = [], diagnostics = [], counterLinks = new Set();
+  for (const [i, id] of chosen.entries()) {
     const fn = CONNECTORS[id];
     if (!fn) continue;
-    const pickedQueries = id === 'wikipedia_zh'
-      ? [clean(goal, 80)]
-      : searchQueries.slice(0, id === 'github_issues' ? 2 : 2);
-    for (const q of pickedQueries) {
-      const cacheKey = id + ':' + from + ':' + q.toLowerCase();
-      const cached = cache?.get(cacheKey);
-      if (cached) { items.push(...cached); continue; }
+    // Keep the existing two-query budget per platform, reserving a slot for counterevidence.
+    const picks = main.length && counters.length ? [main[i % main.length], counters[i % counters.length]]
+      : [...main, ...counters].slice(0, 2);
+    for (const q of picks) {
+      signal?.throwIfAborted();
+      const cacheKey = 'v2:' + id + ':' + from + ':' + limitPerPlatform + ':' + q.toLowerCase();
       try {
-        const found = await fn(q, limitPerPlatform, from, fetcher, tokens);
-        if (cache && found.length) cache.set(cacheKey, found);
+        const cached = cache?.get(cacheKey);
+        const found = cached || await fn(q, limitPerPlatform, from, fetcher, tokens);
+        if (!cached && found.length) cache?.set(cacheKey, found);
         items.push(...found);
+        if (counters.includes(q)) {
+          for (const hit of found) {
+            if (hit.link && /fail|limit|weakness|regression|incompatib|not reproduc|失败|局限|无法复现|不兼容/i.test(hit.title + ' ' + (hit.abstract || '')))
+              counterLinks.add(hit.link);
+          }
+        }
       } catch (error) {
+        signal?.throwIfAborted();
         diagnostics.push({ platform: id, query: q, ...(error?.diagnosis || classifyFetchError(error)) });
       }
     }
@@ -696,7 +704,7 @@ async function searchMultiPlatform({ goal, queries = [], counterQueries = [], pl
   }
   const packages = deduped.filter(i => i.kind === 'package');
   const vulnerabilities = packages.length ? await checkVulnerabilities(packages, fetcher) : [];
-  return { topic, items: deduped, diagnostics, vulnerabilities };
+  return { topic, items: deduped, diagnostics, vulnerabilities, counterLinks: [...counterLinks] };
 }
 
 // ---- Error/Troubleshooting Lookup for Dev & Research Floors ---------------------------------------------------------------
@@ -818,9 +826,10 @@ function auditSurveyQuality({ papers = [], platformItems = [], deep = null, coun
   const highRiskLicenses = platformItems.filter(i => i.license?.level === 'high').map(i => i.title + ' (' + i.license.spdx + ')');
   const retracted = papers.filter(p => p.retracted).map(p => p.title);
   const warnings = [];
+  if (!papers.some(p => !p.retracted && p.depth !== '未读到')) warnings.push('缺少可以核对的论文原文或摘要');
   if (kinds.size < 2) warnings.push('本次调研平台类型较单一，建议补充开源仓库或社区实测反馈');
   if (papers.length >= 5 && fullTextRatio < 30) warnings.push('论文全文阅读比例偏低（' + fullTextRatio + '%），多数仅读到摘要');
-  if (counterEvidenceCount === 0 && !platformItems.some(i => i.kind === 'issue' || i.kind === 'peer_review')) {
+  if (counterEvidenceCount === 0) {
     warnings.push('缺少专门的反例、局限或失败案例核查，可能存在确认偏误');
   }
   if (highRiskLicenses.length) warnings.push('发现强传染/非商用许可证风险：' + highRiskLicenses.slice(0, 3).join('；'));
@@ -829,7 +838,7 @@ function auditSurveyQuality({ papers = [], platformItems = [], deep = null, coun
     Math.min(35, kinds.size * 10)
     + Math.min(25, Math.round(fullTextRatio * 0.25))
     + (deep?.text ? 15 : 0)
-    + ((counterEvidenceCount > 0 || platformItems.some(i => i.kind === 'issue' || i.kind === 'peer_review')) ? 15 : 0)
+    + ((counterEvidenceCount > 0) ? 15 : 0)
     + (tiers.L1 + tiers.L2 >= 3 ? 10 : 0)
     - (retracted.length * 15),
   ));

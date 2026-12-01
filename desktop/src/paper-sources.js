@@ -40,9 +40,9 @@ async function resolveSources(data, roots, remote = readOfficial) {
     while (pending.length) {
       const [i, label] = pending.shift();
       const id = 'S' + (i + 1),
-        link = label.match(/https:\/\/[^\s<>()[\]，。]+/i);
+        link = require('./source-link').linkIn(label);
       try {
-        const content = (await localNote(label, roots)) || (link && remote ? await remote(link[0]) : '');
+        const content = (await localNote(label, roots)) || (link?.startsWith('https://') && remote ? await remote(link) : '');
         if (content) {
           const filtered = scrubText(content);
           if (filtered?.text && !blockingKinds(filtered.text).length) texts[id] = clean(filtered.text).slice(0, 16000);

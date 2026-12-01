@@ -4,17 +4,14 @@ const { clean } = require('./paper-sources');
 const { words } = require('./research-rooms');
 
 // Treat the abstract/PDF/catalogue URLs for a paper as one source. Local names are case sensitive.
-// The link inside a source as the AIs write it: often with words after it (2026-12-01: "https://arxiv.org/abs/1801.01290 （Haarnoja
-// 等，SAC…）"), which made the source never match the paper that was read for it and the order for it fail. null: no web link.
-function linkIn(label) {
-  const m = String(label || '').match(/https?:\/\/[^\s（）()<>"'，。；、]+/);
-  return m ? m[0].replace(/[.,;:]+$/, '') : null;
-}
+const { linkIn } = require('./source-link');
 
 function sourceKey(label) {
   const name = (linkIn(label) || label).trim().replace(/^\[\[([^\]]+)\]\]$/, '$1');
   const arxiv = name.match(/^https:\/\/arxiv\.org\/(?:abs|pdf)\/([^?#]+?)(?:\.pdf)?(?:[?#].*)?$/i);
   if (arxiv) return 'arxiv:' + arxiv[1].replace(/v\d+$/i, '');
+  const pmlr = name.match(/^https:\/\/proceedings\.mlr\.press\/(v\d+)\/([\w-]+)(?:\.html|\/\2\.pdf)$/i);
+  if (pmlr) return 'pmlr:' + pmlr[1] + '/' + pmlr[2];
   const pmc = name.match(/^https:\/\/(?:europepmc\.org\/articles\/|www\.ebi\.ac\.uk\/europepmc\/webservices\/rest\/|pmc\.ncbi\.nlm\.nih\.gov\/articles\/)(PMC\d+)(?:\/|$)/i);
   if (pmc) return pmc[1].toUpperCase();
   if (/^https:\/\/doi\.org\//i.test(name)) return name.toLowerCase();

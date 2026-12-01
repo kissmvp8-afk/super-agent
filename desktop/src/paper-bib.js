@@ -6,10 +6,7 @@ const crypto = require('node:crypto');
 
 const clean = (v, max = 300) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, max);
 
-function doiOf(text) {
-  const m = String(text || '').match(/10\.\d{4,9}\/[^\s"'<>]+/);
-  return m ? m[0].replace(/[.,;)]+$/, '').toLowerCase() : null;
-}
+const { doiOf } = require('./source-link');
 
 function arxivOf(text) {
   const m = String(text || '').match(/arxiv\.org\/(?:abs|pdf)\/([\w.-]+?\d)(?:v\d+)?(?:\.pdf)?(?:[?#]|$)/i);
@@ -22,7 +19,7 @@ function githubRepoOf(text) {
 }
 
 function escBib(v) {
-  return String(v == null ? '' : v).replace(/[{}]/g, '').replace(/\s+/g, ' ').trim();
+  return clean(v, 1400).replace(/[{}\\]/g, '').replace(/([#$%&_])/g, '\\$1').replace(/[~^]/g, ' ');
 }
 
 function formatBibEntry(id, meta) {
@@ -43,7 +40,7 @@ function formatBibEntry(id, meta) {
 }
 
 // Fetch real BibTeX metadata for a citation text/URL using Crossref or arXiv; never invents authors/venues.
-async function resolveBibtex(id, text, fetcher = fetch) {
+async function resolveMetadata(text, fetcher) {
   const raw = String(text || '').trim();
   const doi = doiOf(raw);
   if (doi && fetcher) {
@@ -54,11 +51,12 @@ async function resolveBibtex(id, text, fetcher = fetch) {
       });
       if (res.ok) {
         const w = (await res.json()).message || {};
+        if (doiOf(w.DOI || w.URL) !== doi) throw new Error('DOI 与书目记录不一致');
         const authors = (w.author || []).map(a => [a.family, a.given].filter(Boolean).join(', ')).filter(Boolean).join(' and ');
         const venue = Array.isArray(w['container-title']) ? w['container-title'][0] : w['container-title'];
         const year = w.published?.['date-parts']?.[0]?.[0] || w.issued?.['date-parts']?.[0]?.[0] || null;
         const isProc = /proceedings|conference/i.test(w.type || '');
-        return formatBibEntry(id, {
+        return {
           entryType: isProc ? 'inproceedings' : venue ? 'article' : 'misc',
           title: Array.isArray(w.title) ? w.title[0] : w.title || raw,
           author: authors || null,
@@ -67,7 +65,7 @@ async function resolveBibtex(id, text, fetcher = fetch) {
           booktitle: isProc ? venue : null,
           doi,
           url: w.URL || ('https://doi.org/' + doi),
-        });
+        };
       }
     } catch { /* fall through to arXiv / safe @misc */ }
   }
@@ -80,40 +78,55 @@ async function resolveBibtex(id, text, fetcher = fetch) {
       if (res.ok) {
         const atom = await res.text();
         const entry = atom.match(/<entry>([\s\S]*?)<\/entry>/i)?.[1];
-        if (entry) {
+        if (entry && arxivOf(entry.match(/<id>([^<]+)<\/id>/i)?.[1]?.trim()) === ax) {
           const title = clean(entry.match(/<title>([\s\S]*?)<\/title>/i)?.[1], 300);
           const authors = [...entry.matchAll(/<name>([^<]+)<\/name>/gi)].map(m => clean(m[1], 80)).join(' and ');
           const year = entry.match(/<published>(\d{4})/)?.[1] || null;
-          return formatBibEntry(id, {
+          return {
             entryType: 'misc',
             title: title || raw,
             author: authors || null,
             year,
             arxiv: ax,
             url: 'https://arxiv.org/abs/' + ax,
-          });
+          };
         }
       }
     } catch { /* fall through */ }
   }
   const repo = githubRepoOf(raw);
   if (repo) {
-    return formatBibEntry(id, {
+    return {
       entryType: 'misc',
       title: clean(raw, 240),
       url: 'https://github.com/' + repo,
       note: 'Open-source repository / software attribution',
-    });
+    };
   }
-  return formatBibEntry(id, { entryType: 'misc', title: clean(raw, 240) });
+  return { entryType: 'misc', title: clean(raw, 240) };
 }
 
-// Double-blind anonymization: strips GitHub owner links, home directory paths, and explicit author names.
+async function resolveBibtex(id, text, fetcher = fetch) {
+  return formatBibEntry(id, await resolveMetadata(text, fetcher));
+}
+
+// Read the flat fields written by previous versions. New exports keep structured, source-bound metadata.
+function legacyMetadata(entry) {
+  if (typeof entry !== 'string') return null;
+  const match = entry.match(/^@(article|misc|inproceedings)\{/i);
+  if (!match) return null;
+  const meta = { entryType: match[1].toLowerCase() };
+  for (const [, key, value] of entry.matchAll(/\b(title|author|year|journal|booktitle|doi|url)\s*=\s*\{([^{}]*)\}/gi))
+    meta[key.toLowerCase()] = value;
+  return meta;
+}
+
 function anonymizeDoubleBlind(text, { authorNames = [], institutions = [] } = {}) {
   let out = String(text || '');
   out = out.replace(/https?:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+/gi, 'https://anonymous.4open.science/r/REDACTED');
   out = out.replace(/(?:\/Users\/|\/home\/|C:\\Users\\)[^\s"'`<>)]+/g, '<ANONYMOUS_PATH>');
-  for (const term of [...authorNames, ...institutions].filter(t => typeof t === 'string' && t.trim().length >= 2)) {
+  const terms = [...authorNames, ...institutions].filter(t => typeof t === 'string' && t.trim()).sort((a, b) => b.length - a.length);
+  for (const term of terms) {
     const escaped = term.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     out = out.replace(new RegExp(escaped, 'gi'), '[ANONYMIZED]');
   }
@@ -135,7 +148,8 @@ function auditNumericConsistency(sections = {}, evidence = {}) {
     }
   }
   const issues = [];
-  for (const [chapter, sec] of Object.entries(sections || {})) {
+  for (const [key, sec] of Object.entries(sections || {})) {
+    const chapter = sec?.title || key;
     const body = String(sec?.body || '');
     // Flag decimal metrics in 实验/结论 chapters that aren't backed by {{F...}} placeholders or known values
     if (!/实验|结果|结论|摘要|experiment|result/i.test(chapter)) continue;
@@ -187,7 +201,6 @@ function evidenceBundleManifest(filesMap, meta = {}) {
   entries.sort((a, b) => a.file.localeCompare(b.file));
   return {
     version: 1,
-    generatedAt: new Date().toISOString(),
     ...meta,
     files: entries,
   };
@@ -197,7 +210,7 @@ module.exports = {
   doiOf,
   arxivOf,
   githubRepoOf,
-  formatBibEntry,
+  formatBibEntry, resolveMetadata, legacyMetadata,
   resolveBibtex,
   anonymizeDoubleBlind,
   auditNumericConsistency,

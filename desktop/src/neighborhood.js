@@ -66,7 +66,7 @@ function buildingBrief({ floors, views, goal, research, document, running, offic
             .map(r => (r.reason ? r.reason + '：' : '') + String(r.text || '').slice(0, 140)),
         } : d?.field?.status === 'asked' ? {
           kind: 'field-verdict',
-          words: '读完 ' + (d.field.papers || 0) + ' 篇最新论文，' + ({ worth: '负责人觉得值得做，但点评有不同意见', pivot: '建议换个角度再做', drop: '觉得这个方向不值得做' }[d.field.verdict] || '需要你决定') + '，要继续吗',
+          words: '读完 ' + (d.field.read ?? d.field.papers ?? 0) + ' 篇最新论文，' + ({ worth: (d.field.critic?.agree === false ? '点评对方向有不同意见' : '还缺独立点评'), pivot: '建议换个角度再做', drop: '觉得这个方向不值得做' }[d.field.verdict] || '需要你决定') + '，要继续吗',
           text: [d.field.reason, d.field.suggestion && '新角度：' + d.field.suggestion, d.field.critic?.agree === false && '点评：' + d.field.critic.note].filter(Boolean).join(' ').slice(0, 400),
           verdict: d.field.verdict,
         } : d?.status === 'waiting' ? { kind: 'stuck', words: '报告需要你在电脑上看一下' } : null;

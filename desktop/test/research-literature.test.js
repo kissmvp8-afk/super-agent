@@ -16,7 +16,7 @@ const quote = '低附着工况下传统控制器比改奖励的制动距离更�
 const answer = text => ({ output:text, tail:text });
 const tagged = (tag, data) => answer('<<<' + tag + '\n' + JSON.stringify(data) + '\n' + tag + '>>>');
 
-function setup(t, { pause = false, decline = false, lone = false, blind = false, widen = false, pushy = false, limited = false, stubborn = false } = {}) {
+function setup(t, { pause = false, decline = false, lone = false, blind = false, widen = false, pushy = false, limited = false, stubborn = false, panelChange = null } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'research-evidence-'));
   t.after(() => fs.rmSync(dir, { recursive:true, force:true }));
   const folder = path.join(dir, 'tita'), vault = path.join(dir, 'vault');
@@ -33,8 +33,10 @@ function setup(t, { pause = false, decline = false, lone = false, blind = false,
     secretOf:()=>null, notify(){}, send(){}, confirmExternal:async()=>true, expertServices:{offline:()=>true},
     runAI:async(provider, prompt, {activity})=>{
       const call = kind => calls.push({kind,provider,prompt});
-      if (prompt.includes('PANEL_CRITIC_JSON')) { call('panel'); return tagged('PANEL_CRITIC_JSON',{items:[{point:'低附着对照',stance:'agree',reason:'纳入对照',topic:'detail'}]}); }
-      if (prompt.includes('PANEL_REPLY_JSON')) return tagged('PANEL_REPLY_JSON',{replies:[{n:1,reply:'adopt',replyReason:'先复测传统控制'}]});
+      if (prompt.includes('PANEL_CRITIC_JSON')) { call('panel'); return tagged('PANEL_CRITIC_JSON',{items:[panelChange
+        ? {point:'能否稳定停车',stance:'disagree',reason:'认为结论已确定',topic:'direction',amendment:{...proposal,notes:'任何初态受外力扰动时都能稳定停车，已经证实'}}
+        : {point:'低附着对照',stance:'agree',reason:'纳入对照',topic:'detail'}]}); }
+      if (prompt.includes('PANEL_REPLY_JSON')) return tagged('PANEL_REPLY_JSON',{replies:[{n:1,reply:panelChange || 'adopt',replyReason:'先复测传统控制'}]});
       if (prompt.includes('你是收单层的拍板方')) { call('ticket'); return answer(JSON.stringify({
         status:decline?'decline':pause?'unsure':'accept',reason:'核对直接对照',steps:['读低附着对照'],sources:[source],paid:false })); }
       if (activity.name==='核对文献结论') {
@@ -359,4 +361,58 @@ test('a claim the literature did not support never reaches the roadmap as eviden
   const { paperClaim }=require('../src/research-evidence');
   assert.deepEqual(paperClaim({result:'旧结论'}),{unverified:'未经核对：旧结论',checked:false});
   assert.deepEqual(paperClaim({result:'新结论',checkedBy:'claude'}),{result:'新结论'});
+});
+
+test('unsupported scope cannot enter the final roadmap through an adopted or user-selected amendment', async t => {
+  for (const reply of ['adopt', 'reject']) {
+    const {b, folder, start} = setup(t, { widen:true, panelChange:reply });
+    await start();
+    const state = b.research.get('research');
+    if (reply === 'adopt') {
+      assert.equal(state.ask.kind, 'stuck');
+      assert.match(state.ask.words, /没有证据/);
+      assert.ok(!state.roadmap);
+    } else {
+      const item = state.roadmap.review.items[0].id;
+      const choice = { request:'research', item };
+      await assert.rejects(b.pivotReviewChoice(folder, {...choice, side:'critic'}), /没有证据/);
+      assert.deepEqual(b.research.get('research').roadmap, state.roadmap);
+      await b.pivotReviewChoice(folder, {...choice, side:'planner'});
+      assert.equal(b.research.get('research').roadmap.review.items[0].choice, 'planner');
+    }
+  }
+});
+
+test('a mixed order keeps every named source and searches for the exact missing original', async () => {
+  const {openSource, requiredSources} = require('../src/literature-order');
+  const {sourceKey} = require('../src/research-evidence');
+  const dois = ['https://doi.org/10.1016/S0004-3702(98)00076-1','https://doi.org/10.1016/S0004-3702(99)00001-1'];
+  assert.deepEqual(dois.map(s => openSource('[' + s + ']（原论文）').url), dois);
+  assert.equal(requiredSources({sources:dois}), 2);
+  const pmlr = 'https://proceedings.mlr.press/v70/example.html';
+  assert.equal(sourceKey(openSource(pmlr).download), sourceKey(pmlr));
+  const first = 'https://arxiv.org/abs/2411.00001', target = 'https://publisher.example/paper/comparison';
+  const t = { order:{sources:[first], unresolved:[target], search:'braking comparison', limit:2} };
+  const calls = [], read = [];
+  let available = false;
+  const deps = { t, folder:os.tmpdir(), read:async url => {read.push(url); return {text:url+' '+quote};},
+    offices:{call:async()=>JSON.stringify({title:'对照', method:'比较',data:'论文',result:quote,trust:'台架',relevance:'验证基线',quote})},
+    lookup:async q => {calls.push(q); return [{url:dois[0],download:'open.pdf',aliases: available ? [target] : []}];} };
+  await assert.rejects(perform(deps), e => e.needsMaterial && e.message.includes(target));
+  assert.equal(t.papers.length,1);
+  available = true;
+  assert.match(await perform(deps), /已读 2 篇/);
+  assert.equal(t.papers[1].requested,target);
+  assert.ok(calls.includes('braking comparison'));
+  assert.deepEqual(read,['https://arxiv.org/pdf/2411.00001','open.pdf']);
+});
+
+// Only one AI connected: the plan is still checked (by that AI, with a fresh read) instead of the floor stopping for good.
+test('the claim check falls back to the plan author when no other AI is connected', async()=>{
+  const { Research } = require('../src/research');
+  const asked = [];
+  const self = { who: () => null, relay: () => ({ candidates: [], allow: () => true }),
+    runAI: async (pid) => { asked.push(pid); return '{"ok":true,"restated":[]}'; } };
+  await Research.prototype._claimCheck.call(self, { folder: '/tmp/x', request: 'r' }, 'claude', [{ claim: '外力扰动下也能停' }], { goal: 'g' });
+  assert.deepEqual(asked, ['claude']);
 });

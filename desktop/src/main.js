@@ -3950,7 +3950,7 @@ function browserPane() {
     electron: { BaseWindow, WebContentsView, session, dialog, app },
     barPage: path.join(__dirname, 'renderer', 'browser-bar.html'), barPreload: path.join(__dirname, 'browser-bar-preload.js'),
     downloads: path.join(app.getPath('downloads'), 'Super Agent'),
-    onStop: () => browserRun?.controller.abort(),
+    onStop: stopBrowserRun,
   });
   return browser;
 }
@@ -3972,11 +3972,12 @@ async function browserTask(text) {
   const folder = path.join(app.getPath('downloads'), 'Super Agent', '浏览器 ' + stamp);
   pane.downloads = folder;
   browserBridge ||= new BrowserBridge({ act: (tool, args) => pane.act(tool, args), dir: path.join(app.getPath('userData'), 'browser') });
-  const spec = await browserBridge.start();
   const controller = new AbortController();
   browserRun = { controller, folder };
-  pane.begin(task);
   try {
+    const spec = await browserBridge.start();
+    controller.signal.throwIfAborted();
+    pane.begin(task);
     const { report } = await browserAgent.runTask({
       task, folder, browser: spec, signal: controller.signal, secretOf,
       usable: id => agents().some(a => a.id === id) && !coolingDown(id),
@@ -3994,19 +3995,24 @@ async function browserTask(text) {
 // Google Scholar for the 调研层's paper search (field-papers.js): it has no API, so its result pages are opened in the 浏览器小窗
 // and read there, a page at a time with a pause between. A robot check (or the window busy with something else) skips Scholar
 // for this run; the other libraries go on.
-async function searchScholar(query, n, from) {
+async function searchScholar(query, n, from, signal, stopFloor) {
+  signal?.throwIfAborted();
   if (browserRun) throw new Error('浏览器小窗正在做别的事');
   const fp = require('./field-papers');
   const pane = browserPane();
   const controller = new AbortController();
-  browserRun = { controller, scholar: true };
+  browserRun = { controller, scholar: true, stopFloor };
   try {
     await pane.show({ focus: false });
     pane.set({ doing: '在 Google Scholar 搜论文：' + String(query).slice(0, 40) });
     const items = [];
     for (let start = 0; items.length < n && start < 30; start += 10) {
+      controller.signal.throwIfAborted();
+      signal?.throwIfAborted();
       await pane.load('https://scholar.google.com/scholar?hl=en&as_ylo=' + from + '&q=' + encodeURIComponent(query) + (start ? '&start=' + start : ''));
       await pane.settle(2000 + Math.floor(Math.random() * 2000));
+      controller.signal.throwIfAborted();
+      signal?.throwIfAborted();
       const page = await pane.run(fp.scholarPage);
       if (page?.blocked) throw Object.assign(new Error('Google Scholar 要人机验证，这次先跳过'), { stopIndex: true });
       items.push(...(page?.items || []));
@@ -4021,49 +4027,59 @@ async function searchScholar(query, n, from) {
 
 // 深度研究 for the 调研层 (deep-research.js): Gemini Deep Research from the person's membership in the 浏览器小窗, else Antigravity
 // searching the web, else nothing (the floor goes on as before). onStage(by): which way is being tried now.
-async function researchInDepth(question, signal, onStage = () => {}) {
+async function researchInDepth(question, signal, onStage = () => {}, owner = {}) {
+  const engine = settings?.surveyEngine || 'gemini';
   const usable = id => agents().some(a => a.id === id) && !coolingDown(id);
-  const gemini = browserAgent.chainFor(usable).length ? async q => {
+  const browse = browserAgent.chainFor(usable).length ? async q => {
     if (browserRun) throw new Error('浏览器小窗正在做别的事');
     const pane = browserPane();
-    const folder = path.join(app.getPath('userData'), 'browser', 'deep-research');
+    const root = path.join(app.getPath('userData'), 'browser', 'deep-research');
+    const sessionFile = deepResearch.sessionPath(root, owner.folder, owner.request, engine);
+    const folder = sessionFile ? path.dirname(sessionFile) : root;
     pane.downloads = folder;
     browserBridge ||= new BrowserBridge({ act: (tool, args) => pane.act(tool, args), dir: path.join(app.getPath('userData'), 'browser') });
-    const spec = await browserBridge.start();
     const controller = new AbortController();
-    const stop = () => controller.abort();
-    signal?.addEventListener('abort', stop, { once: true });
-    browserRun = { controller, folder, deep: true };
-    await pane.show({ focus: false });
-    pane.begin('深度研究：' + q.split('\n')[0].slice(0, 60));
-    pane.trust({ host: /(^|\.)gemini\.google\.com$/, words: /发送|send|开始研究|start research/i });
-    const sessionFile = path.join(app.getPath('userData'), 'browser', 'deep-research-session.json');
+    const runSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
+    browserRun = { controller, folder, stopFloor: owner.stop };
     try {
+      const spec = await browserBridge.start();
+      runSignal.throwIfAborted();
+      await pane.show({ focus: false });
+      runSignal.throwIfAborted();
+      pane.begin('深度研究：' + q.split('\n')[0].slice(0, 60));
+      pane.trust({ host: deepResearch.ENGINES[engine].host, words: /发送|send|开始研究|start research/i });
       const out = await deepResearch.viaGemini({
-        question: q, signal: controller.signal, sessionFile, decompose: true,
+        question: q, signal: runSignal, sessionFile, engine, decompose: true,
         resumeUrl: url => pane.load(url),
         drive: (prompt, sig) => browserAgent.runTask({ task: '深度研究', prompt, folder, browser: spec, signal: sig, secretOf, usable,
           run: (id, text, options) => runAI(id, text, options),
           onSwitch: ({ from, to }) => pane.set({ doing: providers.provider(from.provider).name + ' 没做成，换 ' + providers.provider(to.provider).name + ' 接着做' }) }),
         read: () => pane.report(), take: () => pane.report(), say: words => pane.set({ doing: words }),
       });
+      runSignal.throwIfAborted();
       pane.end('Deep Research 写完了，报告已经交给调研层。');
       return out;
     } catch (error) {
       const reason = String(error?.message || error).slice(0, 200).replace(/[。．.\s]+$/, '');
-      pane.end(controller.signal.aborted ? '已停止。' : 'Deep Research 没做成：' + reason + '。调研层改用别的办法。');
+      pane.end(runSignal.aborted ? '已停止。' : 'Deep Research 没做成：' + reason + '。调研层改用别的办法。');
+      runSignal.throwIfAborted();
       throw error;
     } finally {
       pane.trust(null);
       browserRun = null;
-      signal?.removeEventListener('abort', stop);
     }
   } : null;
   // Gathering information is light work (2026-11-29): Antigravity's fast model.
   const agy = usable('antigravity') ? (q, sig) => deepResearch.viaAgy({ question: q, signal: sig,
     run: (prompt, s) => runAI('antigravity', prompt, { mode: 'plan', level: 'light', model: providers.modelFor('antigravity', 'light'), signal: s,
       secret: secretOf('antigravity'), timeout: 15 * 60 * 1000, purpose: '调研层 · 联网调研' }) }) : null;
-  return deepResearch.research({ question, gemini, agy, signal, onStage });
+  return deepResearch.research({ question, [engine]: browse, agy, signal, onStage });
+}
+function stopBrowserRun() {
+  const run = browserRun;
+  run?.stopFloor?.();
+  run?.controller.abort();
+  return true;
 }
 function registerBrowser() {
   handle('browser:open', async () => { await browserPane().show(); return true; });
@@ -4071,7 +4087,7 @@ function registerBrowser() {
   barHandle('browserbar:back', () => browserPane().back());
   barHandle('browserbar:forward', () => browserPane().forward());
   barHandle('browserbar:task', text => { browserTask(text); return true; });
-  barHandle('browserbar:stop', () => { browserRun?.controller.abort(); return true; });
+  barHandle('browserbar:stop', stopBrowserRun);
   barHandle('browserbar:hold', on => { browserPane().hold(on); return true; });
   barHandle('browserbar:reply', text => { browserPane().reply(text); return true; });
   barHandle('browserbar:folder', () => {

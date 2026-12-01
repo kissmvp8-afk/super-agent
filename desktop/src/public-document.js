@@ -2,7 +2,6 @@
 const https = require('node:https');
 const dns = require('node:dns').promises;
 const { execFile } = require('node:child_process');
-const zlib = require('node:zlib');
 const MAX_PDF = 24 * 1024 * 1024;
 
 // Keeps the beginning (abstract/intro/method) PLUS Experiments/Results and Limitations/Conclusion sections
@@ -15,7 +14,7 @@ function smartSliceDocument(rawText, limit = 18000) {
   const tailBudget = limit - headBudget - expBudget;
   const head = cleanText.slice(0, headBudget);
   const rest = cleanText.slice(headBudget);
-  const expMatch = rest.match(/(?:\b(?:experiments?|experimental\s+results?|evaluation|ablation|empirical\s+results?)\b|实验结果|消融实验|性能评估)/i);
+  const expMatch = rest.match(/(?:\b(?:experiments?|experimental\s+results?|results|evaluation|ablation|empirical\s+results?)\b|实验结果|消融实验|性能评估)/i);
   const limMatch = rest.match(/(?:\b(?:limitations?|discussion|failure\s+cases?|threats\s+to\s+validity|conclusions?|future\s+work)\b|局限性|失败案例|结论与展望)/i);
   const expSlice = expMatch ? rest.slice(expMatch.index, expMatch.index + expBudget) : rest.slice(0, expBudget);
   const limSlice = limMatch
@@ -27,42 +26,7 @@ function smartSliceDocument(rawText, limit = 18000) {
   return parts.join('').slice(0, limit);
 }
 
-// Pure-Node fallback when Poppler's pdftotext is unavailable (common on fresh macOS/Windows installs).
-function extractPdfFallback(bytes) {
-  const latin = bytes.toString('latin1');
-  const pieces = [];
-  const collectOps = streamText => {
-    for (const m of streamText.matchAll(/\(([^()\\]*(?:\\.[^()\\]*)*)\)\s*Tj/g)) {
-      pieces.push(m[1].replace(/\\([()\\])/g, '$1').replace(/\\n/g, ' '));
-    }
-    for (const m of streamText.matchAll(/\[([\s\S]{1,12000}?)\]\s*TJ/g)) {
-      for (const s of m[1].matchAll(/\(([^()\\]*(?:\\.[^()\\]*)*)\)/g)) {
-        pieces.push(s[1].replace(/\\([()\\])/g, '$1').replace(/\\n/g, ' '));
-      }
-    }
-  };
-  collectOps(latin);
-  let idx = 0;
-  let streams = 0;
-  while (streams < 120 && (idx = latin.indexOf('stream', idx)) >= 0) {
-    streams++;
-    let start = idx + 6;
-    if (latin[start] === '\r' && latin[start + 1] === '\n') start += 2;
-    else if (latin[start] === '\n') start += 1;
-    const end = latin.indexOf('endstream', start);
-    if (end < 0) break;
-    const raw = bytes.subarray(start, end);
-    idx = end + 9;
-    try {
-      const inflated = zlib.inflateSync(raw).toString('latin1');
-      collectOps(inflated);
-    } catch { /* non-Flate or encrypted stream */ }
-    if (pieces.join(' ').length > 80000) break;
-  }
-  return pieces.join(' ').replace(/[^\x20-\x7E\u4e00-\u9fff]+/g, ' ').replace(/\s+/g, ' ').trim();
-}
-
-// Poppler reads stdin and writes stdout. Falls back to pure-Node PDF text extraction if pdftotext is absent.
+// Extract text with its font mapping. An unreadable PDF must not become a source of scientific measurements.
 function pdfText(bytes, limit = 18000) {
   if (bytes.length > MAX_PDF || bytes.subarray(0, 5).toString() !== '%PDF-') return Promise.resolve('');
   return new Promise((resolve, reject) => {
@@ -72,9 +36,8 @@ function pdfText(bytes, limit = 18000) {
       { timeout: 10000, maxBuffer: 2 * 1024 * 1024, windowsHide: true },
       (err, out) => {
         if (!err && out && out.trim()) return resolve(smartSliceDocument(out, limit));
-        const fallback = extractPdfFallback(bytes);
-        if (fallback.length >= 80) return resolve(smartSliceDocument(fallback, limit));
-        if (err) return reject(new Error('读取 PDF 原文需要 Poppler 的 pdftotext'));
+        if (err?.code === 'ENOENT') return reject(new Error('读取 PDF 原文需要 Poppler 的 pdftotext'));
+        if (err) return reject(new Error('这份 PDF 的正文未能可靠读取，请补充可读的原文或摘要'));
         return resolve('');
       },
     );
@@ -82,7 +45,8 @@ function pdfText(bytes, limit = 18000) {
     child.stdin.end(bytes);
   });
 }
-function readOfficial(address, redirects = 0, full = false) {
+function readOfficial(address, redirects = 0, full = false, signal) {
+  signal?.throwIfAborted();
   const url = new URL(address);
   if (
     url.protocol !== 'https:' ||
@@ -104,6 +68,7 @@ function readOfficial(address, redirects = 0, full = false) {
           Accept: /\/fullTextXML$/i.test(url.pathname) ? 'application/xml' : 'text/html,text/plain,application/pdf,application/xml,text/xml',
           'User-Agent': 'Super-Agent-Documentation',
         },
+        signal,
         family: 4,
         lookup: (host, opts, cb) =>
           dns.lookup(host, { family: 4 }).then(({ address, family }) => {
@@ -128,7 +93,7 @@ function readOfficial(address, redirects = 0, full = false) {
         if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location) {
           res.resume();
           try {
-            resolve(readOfficial(new URL(res.headers.location, url).href, redirects + 1, full));
+            resolve(readOfficial(new URL(res.headers.location, url).href, redirects + 1, full, signal));
           } catch (e) {
             reject(e);
           }
@@ -169,4 +134,4 @@ function readOfficial(address, redirects = 0, full = false) {
     req.on('error', reject);
   });
 }
-module.exports = { readOfficial, pdfText, extractPdfFallback, smartSliceDocument, MAX_PDF };
+module.exports = { readOfficial, pdfText, smartSliceDocument, MAX_PDF };

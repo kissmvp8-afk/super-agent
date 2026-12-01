@@ -335,7 +335,7 @@ test('a temporary literature outage has one automatic retry after reconnect, inc
   assert.equal(attempts,2); assert.equal(row.status,'done');
 });
 
-test('a literature order whose sources carry words after the link still goes to the executor, and an unopenable link is searched for instead', async (t) => {
+test('a literature order preserves both the annotated arXiv source and the open PMLR original for its executor', async (t) => {
   const { sourceKey } = require('../src/research-evidence');
   const { openSource } = require('../src/literature-order');
   const written = 'https://arxiv.org/abs/1801.01290 （Haarnoja 等，SAC，ICML 2018。§5.2 只核对了摘要）';
@@ -363,7 +363,7 @@ test('a literature order whose sources carry words after the link still goes to 
   const created = await tickets.request(project, 'svy-1', { floor: surveyId, kind: 'literature', text: '需补可打开的对照依据：' + written, why: '核对调研方向' });
   assert.notEqual(created.needsUser, true, 'the person is not asked while the executor can still fetch the papers');
   assert.equal(dispatched.length, 1);
-  assert.deepEqual(dispatched[0].order.sources, ['https://arxiv.org/abs/1801.01290']);
+  assert.deepEqual(dispatched[0].order.sources, ['https://arxiv.org/abs/1801.01290', 'https://proceedings.mlr.press/v80/haarnoja18b.html']);
   assert.equal(dispatched[0].runner.level, 'light');   // collecting goes to the fast, cheap seat
 });
 
