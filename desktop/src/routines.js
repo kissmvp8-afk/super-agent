@@ -218,4 +218,73 @@ class Routines {
   }
 }
 
-module.exports = { schedule, dueSlot, researchRows, projectRows, compare, Routines };
+// External watch for Ops / Routine floors: tracks new papers, GitHub repo updates/releases, and OSV dependency advisories,
+// returning structured actionable suggestions instead of passive logs.
+async function externalWatch({ keywords = [], repos = [], packages = [], knownIds = [], fetcher = fetch, tokens = {} } = {}) {
+  const surveySources = require('./survey-sources');
+  const seen = new Set(knownIds);
+  const findings = [];
+  const nextIds = new Set(knownIds);
+  const fromYear = new Date().getFullYear() - 1;
+
+  for (const kw of (keywords || []).slice(0, 3)) {
+    try {
+      const papers = await surveySources.CONNECTORS.crossref(kw, 5, fromYear, fetcher);
+      for (const p of papers) {
+        const id = 'paper:' + (p.doi || p.link || p.title);
+        nextIds.add(id);
+        if (!seen.has(id)) {
+          findings.push({
+            id, kind: 'new_paper', actionable: true,
+            title: '发现相关新论文：' + p.title,
+            link: p.link, suggestion: '交由调研层评估新论文《' + p.title + '》是否影响当前路线',
+          });
+        }
+      }
+    } catch { /* best-effort watch */ }
+  }
+
+  for (const repo of (repos || []).slice(0, 5)) {
+    try {
+      const hits = await surveySources.CONNECTORS.github_repos(repo, 1, fromYear, fetcher, tokens);
+      const hit = hits[0];
+      if (!hit) continue;
+      const id = 'repo:' + hit.repo + ':' + (hit.health?.days != null ? Math.floor(hit.health.days / 7) : '0');
+      nextIds.add(id);
+      if (hit.archived && !seen.has('archived:' + hit.repo)) {
+        nextIds.add('archived:' + hit.repo);
+        findings.push({
+          id: 'archived:' + hit.repo, kind: 'repo_archived', actionable: true,
+          title: '依赖仓库已归档停更：' + hit.repo,
+          link: hit.link, suggestion: '调研替代方案替换已归档的 ' + hit.repo,
+        });
+      }
+    } catch { /* best-effort watch */ }
+  }
+
+  if (packages?.length) {
+    const vulns = await surveySources.checkVulnerabilities(packages, fetcher);
+    for (const v of vulns) {
+      for (const cve of v.vulns) {
+        const id = 'vuln:' + v.ecosystem + ':' + v.package + ':' + cve.id;
+        nextIds.add(id);
+        if (!seen.has(id)) {
+          findings.push({
+            id, kind: 'security_vuln', actionable: true,
+            title: '依赖安全漏洞预警：' + v.package + ' (' + cve.id + ')',
+            link: 'https://osv.dev/vulnerability/' + encodeURIComponent(cve.id),
+            suggestion: '在开发层升级或替换存在 ' + cve.id + ' 的依赖 ' + v.package,
+          });
+        }
+      }
+    }
+  }
+
+  return {
+    findings,
+    ids: [...nextIds].slice(-300),
+    alert: findings.length ? '外部巡检发现 ' + findings.length + ' 项新动态：' + findings.slice(0, 2).map(f => f.title).join('；') : '',
+  };
+}
+
+module.exports = { schedule, dueSlot, researchRows, projectRows, compare, externalWatch, Routines };
