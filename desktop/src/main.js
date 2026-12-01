@@ -3255,6 +3255,21 @@ function registerActions() {
   async function processTurn(project, cleanText, images, floor, ref) {
     doing.say('正在理解你的意思');
     projectStore.upgrade(project.folder);
+    // 「放到 GitHub 上」 is said to the project assistant, not a button on the page (user, 2026-12-01). Creating the repository is
+    // still the user's own yes: the reply carries the button that does it (github:publish), with the name it will use.
+    if (!images?.length && coordinator.githubAsk(cleanText)) {
+      projectStore.appendMessage(project.folder, { role: 'user', text: cleanText });
+      const link = await github.detect(project.folder).catch(() => null);
+      const name = require('./github').repoName(path.basename(project.folder));
+      const me = await github.view().catch(() => ({ login: null }));
+      const reply = projectStore.appendMessage(project.folder, link
+        ? { role: 'coordinator', kind: 'answer', text: '这个项目已经在 GitHub 上了：' + link.owner + '/' + link.repo + '。做好的改动会开成合并请求，你点「合并」才放进去。' }
+        : { role: 'coordinator', kind: 'github-offer', githubOffer: { name },
+          text: '可以。我会在你的 GitHub 上建一个私有仓库「' + (me.login ? me.login + '/' : '') + name + '」，把这个项目放上去'
+            + (me.login ? '' : '（要先登录 GitHub）') + '；像密钥的文件会留在电脑上不上传。在电脑上点下面的按钮确认就开始。' });
+      send('coordinator:changed', { folder: project.folder });
+      return { hub: await projectHubView(project.folder), reply, created: null, state: appState() };
+    }
     if (projectStore.projects[project.folder]?.professional.pending && /^(?:不要|不用|不开|先不|打开|开启)(?:专业模式)?[。！!\s]*$/.test(cleanText)) {
       const enabled = /^打|^开/.test(cleanText);
       projectStore.setProfessional(project.folder, enabled);

@@ -783,7 +783,6 @@
   // On the first page, 「接手 GitHub 上已有的仓库」 lists the user's repositories; one picked is downloaded and opened as a project.
   const repoUi = { strip: $('repo-strip'), take: $('repo-take'), picker: $('repo-picker') };
   let ghProject = null;
-  let repoForm = null;
   let githubLoginWatch = false;
   async function loadRepoStrip() {
     try { ghProject = state.project ? await api.githubProject() : null; } catch { ghProject = null; }
@@ -802,39 +801,9 @@
       pill.addEventListener('click', () => api.githubOpen(null).catch(() => {}));
       pill.title = '做好的改动会开成合并请求，你点「合并」才放进去';
       nodes.push(pill);
-    } else if (!repoForm) {
-      nodes.push(link('放到 GitHub 上', () => { repoForm = { name: ghProject.suggested || '', busy: false, error: '' }; renderRepoStrip(); }));
-    } else if (!ghProject.login) {
-      nodes.push(el('span', 'repo-words', '先登录 GitHub，再建仓库。'), button('登录 GitHub', 'secondary small', () => openGithub(true)),
-        link('先不了', () => { repoForm = null; renderRepoStrip(); }));
-    } else {
-      const name = document.createElement('input');
-      name.className = 'seed-repo-name';
-      name.value = repoForm.name;
-      name.maxLength = 40;
-      name.spellcheck = false;
-      name.setAttribute('aria-label', '仓库名');
-      name.addEventListener('input', () => { repoForm.name = name.value.toLowerCase().replace(/[^a-z0-9-]/g, '-'); });
-      const make = button(repoForm.busy ? '正在建…' : '建私有仓库', 'primary small', async () => {
-        repoForm.busy = true;
-        repoForm.error = '';
-        renderRepoStrip();
-        try {
-          const made = await api.githubPublish(repoForm.name.replace(/^-+|-+$/g, '') || ghProject.suggested);
-          repoForm = null;
-          await loadRepoStrip();
-          if (made.left && made.left.length) ui.note.textContent = '已放到 GitHub 上。有 ' + made.left.length + ' 个像密钥的文件留在电脑上没上传。';
-          refresh();
-        } catch (error) {
-          repoForm.busy = false;
-          repoForm.error = plainError(error);
-          renderRepoStrip();
-        }
-      });
-      make.disabled = repoForm.busy;
-      nodes.push(el('span', 'repo-words', '在 GitHub 上建个私有仓库：'), el('span', 'seed-repo-owner', ghProject.login + ' /'), name, make,
-        link('先不了', () => { repoForm = null; renderRepoStrip(); }));
-      if (repoForm.error) nodes.push(el('span', 'error', repoForm.error));
+    } else {   // (2026-12-01) no 「放到 GitHub 上」 button: say it to the project assistant, its reply carries the button
+      show(box, false);
+      return;
     }
     box.replaceChildren(...nodes);
     show(box, true);
@@ -891,7 +860,8 @@
     await loadGithub();
     drawTalk();
     if (!repoUi.picker.hidden) { show(repoUi.picker, false); openRepoPicker(); }
-    loadRepoStrip();
+    await loadRepoStrip();
+    renderProjectHub();
   }
 
   // Under the question, one quiet line: an AI to connect first, else what waits for the person, else what is being made.
@@ -1252,11 +1222,7 @@
     const hidden = !state.project || atHome || Boolean(selectedFloor) || buildingShown() || !floors.length;
     show(ui.emptyQuick, !hidden);
     if (hidden) { ui.emptyQuick.replaceChildren(); return; }
-    const btns = [];
-    const openB = el('button', 'secondary small', '打开整栋楼');
-    openB.type = 'button';
-    openB.addEventListener('click', () => toggleBuilding(true));
-    btns.push(openB);
+    const btns = [];   // (2026-12-01) no 「打开整栋楼」 here: the 整栋楼 button on the floor bar above does the same
     if (floors.length === 1 && floors[0].virtual && !floors[0].requests.length) {
       const study = el('button', 'secondary small', '研究课题');
       study.type = 'button';
@@ -1270,6 +1236,7 @@
       btns.push(take);
     }
     ui.emptyQuick.replaceChildren(...btns);
+    show(ui.emptyQuick, btns.length > 0);
   }
   function renderFloors() {
     const slot = $('floors-slot');
@@ -6807,6 +6774,7 @@
   }
 
   const routingChoices = new Set();   // route-ask cards being answered
+  let githubPublishing = false;
   function renderCoordinatorMessage(m) {
     const box = el('div', 'hub-msg ' + m.role);
     box.dataset.id = m.id;
@@ -6831,6 +6799,24 @@
         };
         const busy = routingChoices.has(m.id);
         row.append(button('补进「' + title + '」', 'primary', choose('add'), busy), button('另起新需求', 'secondary', choose('new'), busy));
+        box.append(row);
+      }
+    }
+    // 「放到 GitHub 上」 said to the assistant: the yes is this button (it builds a private repository and uploads the folder)
+    if (m.kind === 'github-offer' && m.githubOffer) {
+      if (ghProject?.link) box.append(el('div', 'note route-done', '已放到 GitHub 上：' + ghProject.link.owner + '/' + ghProject.link.repo));
+      else if (api.githubPublish) {
+        const row = el('div', 'hub-suggest-actions');
+        if (!ghProject?.login) row.append(button('先登录 GitHub', 'secondary', () => openGithub(true)));
+        row.append(button(githubPublishing ? '正在建…' : '建私有仓库并上传', 'primary', async () => {
+          githubPublishing = true; hubError = ''; renderProjectHub();
+          try {
+            const made = await api.githubPublish(m.githubOffer.name);
+            await loadRepoStrip();
+            showToast('已放到 GitHub 上' + (made.left && made.left.length ? '，有 ' + made.left.length + ' 个像密钥的文件留在电脑上没上传' : ''));
+          } catch (error) { hubError = plainError(error); }
+          finally { githubPublishing = false; renderProjectHub(); }
+        }, githubPublishing || !ghProject?.login));
         box.append(row);
       }
     }
