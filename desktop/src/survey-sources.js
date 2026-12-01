@@ -99,7 +99,7 @@ async function throttledFetch(url, options = {}, { fetcher = fetch, retries = 1,
 
 async function getJson(url, { fetcher = fetch, headers = {}, retries = 1, respectRateLimit = false } = {}) {
   const res = await throttledFetch(url, {
-    headers: { Accept: 'application/json', 'User-Agent': 'Super-Agent/1.0 (https://github.com/kissmvp8-afk/super-agent)', ...headers },
+    headers: { Accept: 'application/json', 'User-Agent': 'Super-Agent/1.0', ...headers },
   }, { fetcher, retries, respectRateLimit });
   return res.json();
 }

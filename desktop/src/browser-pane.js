@@ -108,8 +108,19 @@ function pageFind(n) {
   };
   const el = findDeep('[data-sa-n="' + n + '"]');
   if (!el) return { error: '找不到第 ' + n + ' 个控件，页面可能变了，请先重新读一遍页面' };
+  // A control inside a same-origin iframe: its frames are brought into view first, and its box is measured from the top page, so
+  // the click lands on this control and not on whatever sits at the same spot of the outer page.
+  const frames = [];
+  for (let w = el.ownerDocument.defaultView; w && w.frameElement; w = w.parent) frames.unshift(w.frameElement);
+  for (const f of frames) f.scrollIntoView({ block: 'center', inline: 'center' });
   el.scrollIntoView({ block: 'center', inline: 'center' });
-  const r = el.getBoundingClientRect();
+  const box = el.getBoundingClientRect();
+  let ox = 0, oy = 0;
+  for (let w = el.ownerDocument.defaultView; w && w.frameElement; w = w.parent) {
+    const fr = w.frameElement.getBoundingClientRect();
+    ox += fr.left + w.frameElement.clientLeft; oy += fr.top + w.frameElement.clientTop;
+  }
+  const r = { left: box.left + ox, top: box.top + oy, width: box.width, height: box.height };
   const form = el.form || el.closest('form');
   const clean = t => String(t || '').replace(/\s+/g, ' ').trim().slice(0, 80);
   const tag = el.tagName.toLowerCase();
@@ -131,7 +142,10 @@ function pageFocus(n) {
   while (queue.length && !el) {
     const cur = queue.shift();
     el = cur.querySelector('[data-sa-n="' + n + '"]');
-    if (!el) for (const node of cur.querySelectorAll('*')) if (node.shadowRoot && !seen.has(node.shadowRoot)) { seen.add(node.shadowRoot); queue.push(node.shadowRoot); }
+    if (!el) for (const node of cur.querySelectorAll('*')) {
+      if (node.shadowRoot && !seen.has(node.shadowRoot)) { seen.add(node.shadowRoot); queue.push(node.shadowRoot); }
+      if (node.tagName === 'IFRAME') { try { if (node.contentDocument && !seen.has(node.contentDocument)) { seen.add(node.contentDocument); queue.push(node.contentDocument); } } catch { /* cross-origin */ } }
+    }
   }
   if (!el) return false;
   el.focus();
@@ -146,7 +160,10 @@ function pageChoose(arg) {
   while (queue.length && !el) {
     const cur = queue.shift();
     el = cur.querySelector('[data-sa-n="' + arg.n + '"]');
-    if (!el) for (const node of cur.querySelectorAll('*')) if (node.shadowRoot && !seen.has(node.shadowRoot)) { seen.add(node.shadowRoot); queue.push(node.shadowRoot); }
+    if (!el) for (const node of cur.querySelectorAll('*')) {
+      if (node.shadowRoot && !seen.has(node.shadowRoot)) { seen.add(node.shadowRoot); queue.push(node.shadowRoot); }
+      if (node.tagName === 'IFRAME') { try { if (node.contentDocument && !seen.has(node.contentDocument)) { seen.add(node.contentDocument); queue.push(node.contentDocument); } } catch { /* cross-origin */ } }
+    }
   }
   if (!el || el.tagName !== 'SELECT') return '这不是下拉框';
   const option = Array.from(el.options).find(o => o.text.trim() === arg.value || o.value === arg.value);
@@ -159,8 +176,17 @@ function pageChoose(arg) {
 
 // What has focus now (for Enter): is it a search box, part of a sign-in form, and what would its form's submit button say.
 function pageFocused() {
+  // follow focus into shadow roots and same-origin iframes, so Enter in a form inside a frame is judged by that form
   let el = document.activeElement;
-  while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
+  for (;;) {
+    if (el && el.shadowRoot && el.shadowRoot.activeElement) { el = el.shadowRoot.activeElement; continue; }
+    if (el && el.tagName === 'IFRAME') {
+      let inner = null;
+      try { inner = el.contentDocument && el.contentDocument.activeElement; } catch { inner = null; }
+      if (inner && inner !== el.contentDocument.body) { el = inner; continue; }
+    }
+    break;
+  }
   if (!el || el === document.body) return { none: true };
   const form = el.form || el.closest('form');
   const submit = form && form.querySelector('button[type=submit],button:not([type]),input[type=submit]');
