@@ -829,3 +829,53 @@ test('route question on a phone carries the original message id and forwards onl
     assert.deepEqual(calls, [[folder, msg, 'add'], [folder, msg, 'new']]);
   } finally { await t.cleanup(); }
 });
+
+test('the report page of a survey or writing floor: the phone looks without paths; acting needs the start permission and only four actions pass', async () => {
+  const t = await setup({ allowStart: false });
+  const calls = [];
+  const doc = { folder: '/Users/someone/secret/记账', request: 'r1', template: 'writing', goal: '写论文', status: 'idle', step: 'draft', error: '复核超时',
+    handoff: '', author: 'claude', reviewer: 'codex', feedback: '可以', relays: [{ at: 5, step: '写作', from: 'deepseek', to: 'claude', reason: '额度用完' }],
+    userNotes: [{ at: 1, note: '见 [[materials/私密/论文.pdf]]', files: ['materials/私密/论文.pdf'] }],
+    paper: { title: 'T', evidence: { facts: { F1: '0.93' } }, sections: [{ title: '引言', body: '成功率 {{F1}} [[S1]]', author: 'claude', reviewer: 'codex', existing: { path: '/Users/someone/secret/draft.tex' } },
+      { title: '方法', body: '', proof: { decision: 'REVIEW', results: [] } }] },
+    waitingTickets: [{ id: 't1', to: 'f2', toName: '研究层', text: '补实验', needsUser: true, needsDetail: true }] };
+  t.actions.officeAction = async (name, body, folder) => { calls.push([name, body, folder]); return doc; };
+  try {
+    const token = await t.pair();
+    const api = fields => t.call('POST', '/api/floor-document', { token, body: { request: 'r1', ...fields } });
+    const view = await api({});
+    assert.equal(view.status, 200, view.text);
+    assert.doesNotMatch(view.text, /Users|secret|私密\/|draft\.tex/);
+    assert.equal(view.json.paper.sections[0].body, '成功率 0.93 [S1]');
+    assert.equal(view.json.paper.sections[1].proof, true);
+    assert.deepEqual(view.json.notes, [{ note: '见 「论文.pdf」', files: 1 }]);
+    assert.equal(view.json.relay.to, 'claude');
+    assert.deepEqual(view.json.tickets[0], { id: 't1', to: 'f2', toName: '研究层', text: '补实验', decision: '', needsUser: true, needsDetail: true });
+    assert.deepEqual(calls[0].slice(0, 2), ['floor-document', { request: 'r1', action: 'view', input: null }]);
+    assert.equal((await api({ action: 'start' })).status, 403);
+    t.link.allowStart = true;
+    for (const bad of [{ action: 'configure' }, { action: 'pdf' }, { action: 'supply' }, { action: 'supply', note: 'x'.repeat(1300) },
+      { action: 'revise-section', note: '短一点' }, { action: 'revise-section', note: '短一点', index: -1 }, { request: '../x' }])
+      assert.equal((await api(bad)).status, 400, JSON.stringify(bad));
+    assert.equal((await api({ action: 'supply', note: '补上出处', files: ['/etc/passwd'] })).status, 200);
+    assert.deepEqual(calls.at(-1)[1], { request: 'r1', action: 'supply', input: { note: '补上出处' } });
+    assert.equal((await api({ action: 'revise-section', note: '精简', index: 0 })).status, 200);
+    assert.deepEqual(calls.at(-1)[1], { request: 'r1', action: 'revise-section', input: { index: 0, note: '精简' } });
+  } finally { await t.cleanup(); }
+});
+
+test('重做综合 from the phone names a floor and needs the start permission', async () => {
+  const t = await setup({ allowStart: false });
+  const calls = [];
+  t.actions.officeAction = async (name, body) => { calls.push([name, body]); return { ok: true }; };
+  try {
+    const token = await t.pair();
+    const api = body => t.call('POST', '/api/redo-synthesis', { token, body });
+    assert.equal((await api({ floor: 'f1' })).status, 403);
+    t.link.allowStart = true;
+    assert.equal((await api({ floor: '../x' })).status, 400);
+    const ok = await api({ floor: 'f1' });
+    assert.equal(ok.status, 200, ok.text);
+    assert.deepEqual(calls, [['redo-synthesis', { floor: 'f1' }]]);
+  } finally { await t.cleanup(); }
+});

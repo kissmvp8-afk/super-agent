@@ -1146,8 +1146,10 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     if (p.topic && fs.existsSync(folder)) topics.resume(folder).catch(err => notify(folder, '研究课题等待恢复', err.message));
   }
   const briefRoot = path.join(dataDir, 'briefs');
-  handle('floors:document', guard(async (request, action, input) => {
-    const p = project(), f = floors.floorOf(p.folder, id(request));
+  // A survey or writing floor's report: what it says, how far it is, and what can be done with it. The computer passes the open
+  // project; the phone names its project (and may only look, retry, supply a line, or rewrite one chapter: see 'floor-document').
+  async function documentAction(p, request, action, input) {
+    const f = floors.floorOf(p.folder, id(request));
     if (action === 'export-brief') {
       if (!f || (f.template !== 'research' && !isDocument(f.template))) throw new Error('这里没有可以导出的进展记录');
       const state = f.template === 'research' ? research.view(request) : null;
@@ -1211,7 +1213,8 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       .filter(t => t.source === request && ['asked', 'accepted', 'running'].includes(t.status))
       .map(t => ({ ...require('./floor-tickets').publicTicket(t), to: t.to, toName: floors.floor(p.folder, t.to)?.name || '' }));
     return { ...documents.get(request), vault: Boolean(vaultOf(p.folder)), waitingTickets, ...(exportedZip ? { exportedZip } : {}) };
-  }));
+  }
+  handle('floors:document', guard((request, action, input) => documentAction(project(), request, action, input)));
   handle('floors:import-material', guard(async (input = {}) => {
     const folder = input.project === undefined ? project().folder : folderForProject?.(input.project);
     if (!folder) throw Error('找不到接收这份资料的项目');
@@ -1252,6 +1255,16 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     'research-joint':(folder,input)=>offices.decide(folder,input),
     'stop-joint':(folder,input)=>offices.stop(folder,input),
     'redo-synthesis':(folder,input)=>redoSynthesis(folder,input),
+    // the phone's report page: look, run the stuck step again, add a line of material (no files from a phone), rewrite one chapter
+    'floor-document':async(folder,input)=>{
+      if(!['view','start','supply','revise-section'].includes(input.action))throw Object.assign(new Error('这一步请在电脑上做'),{status:403});
+      if(!isDocument(floors.floorOf(folder,id(input.request))?.template))throw Object.assign(new Error('这里没有这份报告'),{status:404});
+      const d=documents.get(input.request);
+      // 「重新试一次」 is offered only where the computer offers it: the step stopped on an error
+      if(input.action==='start' && (!d?.error || ['setup','queued','done'].includes(d.status)))throw Object.assign(new Error('现在没有出错的步骤'),{status:409});
+      const extra=input.action==='supply'?{note:String(input.input?.note||'')}:input.action==='revise-section'?{index:input.input?.index,note:String(input.input?.note||'')}:null;
+      return documentAction({folder},input.request,input.action,extra);
+    },
     'ticket-decide':(folder,input)=>tickets.decide(folder,input),
     // 领域现状 said 「换个角度」 or 「不值得做」 (or the critic disagreed): the person decides (documents.js answerField)
     'field-verdict':(folder,input)=>{documents.answerField(folder,input.request,input.go===true);return {ok:true};},

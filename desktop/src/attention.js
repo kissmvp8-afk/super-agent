@@ -122,7 +122,7 @@ function districtView(projects, state) {
         if(!splits.length)add(project+':'+f.joint.id,'joint-plan','请确认这份联合训练方案',extra,{joint:f.joint.id,text:f.joint.why,mobile:true});
       }
       if(f.synthesisPending)add(project+':synthesis:'+f.id,'synthesis','跨方向综合还没写成',{...place,...floor},
-        {text:f.synthesisPending==='stopped'?'各方向都交了，综合被你停下了。点「重做综合」会用已交的结论重写，不重跑实验。':'各方向都交了，但综合没写成。点「重做综合」会用已交的结论重写，不重跑实验。'});
+        {text:f.synthesisPending==='stopped'?'各方向都交了，综合被你停下了。点「重做综合」会用已交的结论重写，不重跑实验。':'各方向都交了，但综合没写成。点「重做综合」会用已交的结论重写，不重跑实验。',mobile:true});
       for(const t of f.tickets||[])if(t.to===f.id && t.needsUser)add(project+':'+t.id,'ticket','请确认这张递单', {...place,...floor},{ticket:t.id,text:t.text,mobile:true,...(t.needsDetail?{needsDetail:true}:{}),...(t.needsMaterial?{needsMaterial:true}:{})});
       for(const r of f.rooms)if(r.modelError)add(project+':model:'+r.id,'model-copy-failed','有一份模型未能取回',{...place,...floor,request:r.id},{text:r.modelError,mobile:true});
       for(const m of f.releases||[])if(!items.some(x=>x.kind==='machine-release' && x.machine===m.machine && x.project===project))add(project+':release:'+m.machine,'machine-release','释放前还有模型未取回',place,{machine:m.machine,left:m.left,text:'还有 '+m.left+' 份模型保存在训练机',mobile:true});

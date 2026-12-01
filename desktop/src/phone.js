@@ -186,6 +186,36 @@ function githubView(g) {
   };
 }
 
+// A survey or writing floor's report as the phone shows it (the computer's report page, mobile/app.js drawReport): where it
+// stands, the paper's chapters, the 递单 it waits on, who took over from whom. No file paths: a supplied file is only counted,
+// a [[link]] to a file shows its name.
+function documentView(d) {
+  if (!d || typeof d !== 'object') return null;
+  const words = (v, n) => String(v || '').replace(/\[\[([^\]]+)\]\]/g, (_, x) => '「' + path.basename(String(x)) + '」').slice(0, n);
+  const facts = d.paper?.evidence?.facts || {};
+  const body = text => words(String(text || '').replace(/\{\{(F\d+)\}\}/g, (_, id) => facts[id] ?? id).replace(/\[\[(S\d+)\]\]/g, '[$1]'), 6000);
+  const runStart = Number(d.runStartedAt) || 0;
+  const relays = (Array.isArray(d.relays) ? d.relays : []).filter(r => r && (!runStart || r.at >= runStart));
+  const last = relays.at(-1);
+  return {
+    goal: words(d.goal, 300), status: String(d.status || ''), step: String(d.step || ''), error: d.error ? words(d.error, 400) : null,
+    waitingForTicket: Boolean(d.waitingForTicket), template: String(d.template || ''),
+    handoff: d.paper ? '' : words(d.handoff, 12000),
+    author: d.author || null, reviewer: d.reviewer || null, feedback: words(d.feedback, 300),
+    relay: last ? { step: words(last.step, 40), from: last.from || null, to: last.to || null, reason: words(last.reason, 160), count: relays.length } : null,
+    advice: (Array.isArray(d.advice) ? d.advice : []).slice(0, 6).map(a => words(a, 300)),
+    notes: (Array.isArray(d.userNotes) ? d.userNotes : []).slice(-6).reverse().map(n => ({ note: words(n.note, 400), files: Array.isArray(n.files) ? n.files.length : 0 })),
+    paper: d.paper && Array.isArray(d.paper.sections) ? { title: words(d.paper.title, 200), sections: d.paper.sections.map(c => ({
+      title: words(c.title, 120), body: c.body ? body(c.body) : '', author: c.author || null, reviewer: c.reviewer || null, relayed: Boolean(c.relayed),
+      proof: Boolean(c.proof?.decision && c.proof.decision !== 'ALLOW'),
+    })) } : null,
+    tickets: (Array.isArray(d.waitingTickets) ? d.waitingTickets : []).slice(0, 8).map(t => ({
+      id: String(t.id), to: String(t.to || ''), toName: words(t.toName, 40), text: words(t.text, 600), decision: words(t.decision, 300),
+      ...(t.needsUser ? { needsUser: true } : {}), ...(t.needsDetail ? { needsDetail: true } : {}), ...(t.needsMaterial ? { needsMaterial: true } : {}),
+    })),
+  };
+}
+
 function workView(state, shots = {}) {
   if (!state) return null;
   return {
@@ -943,7 +973,10 @@ class PhoneLink {
         if (name === 'research-choice') {
           if (!this.allowStart) throw new PhoneLinkError(403, '继续实验请在电脑上确认');
           if (typeof b.version !== 'string' || !/^[a-f0-9]{64}$/.test(b.version)) throw new PhoneLinkError(400, '请选择这一轮的方案');
-          a.answerResearch(folder, id, b.version, b.option === 'pay' ? 'pay' : index('option'));
+          const note = typeof b.note === 'string' ? b.note.trim() : '';
+          if (note.length > 1200 || (b.option === 'own' && !note)) throw new PhoneLinkError(400, '请写下想怎么试（最多 1200 字）');
+          // 「再试一次」 after the round got stuck (a line of material may come with it), or 「按我说的试」 in place of the options
+          await a.answerResearch(folder, id, b.version, b.option === 'pay' ? 'pay' : b.option === 'retry' ? { retry: note } : b.option === 'own' ? { own: note } : index('option'));
         }
         return a.researchRoom(folder, id);
       }
@@ -954,12 +987,26 @@ class PhoneLink {
         if (!folder || !a.officeAction) throw new PhoneLinkError(404, '找不到这个项目');
         return a.officeAction(name, b, folder);
       }
-      case 'research-joint': case 'stop-joint': case 'ticket-decide': case 'machine-power': case 'fetch-model': {
-        const fields={'research-joint':['floor','joint'],'stop-joint':['floor','joint'],'ticket-decide':['floor','ticket'],'machine-power':['machine'],'fetch-model':['request']}[name];
+      case 'floor-document': {   // { request, action: view | start | supply | revise-section, note?, index? }
+        const act = b.action || 'view';
+        if (typeof b.request !== 'string' || !/^[\w-]{1,120}$/.test(b.request) || !['view', 'start', 'supply', 'revise-section'].includes(act)
+          || (act !== 'view' && act !== 'start' && (typeof b.note !== 'string' || !b.note.trim() || b.note.length > 1200))
+          || (act === 'revise-section' && (!Number.isInteger(b.index) || b.index < 0 || b.index > 200)))
+          throw new PhoneLinkError(400, '请求格式不对');
+        if (act !== 'view' && !this.allowStart) throw new PhoneLinkError(403, '需要开工权限');
+        const folder = await folderOf() || (await a.appState()).project?.folder;
+        if (!folder || !a.officeAction) throw new PhoneLinkError(404, '找不到这个项目');
+        const input = act === 'supply' ? { note: b.note } : act === 'revise-section' ? { index: b.index, note: b.note } : null;
+        const d = await a.officeAction('floor-document', { request: b.request, action: act, input }, folder);
+        if (act !== 'view') this.notify('requests', b.request);
+        return documentView(d);
+      }
+      case 'research-joint': case 'stop-joint': case 'ticket-decide': case 'machine-power': case 'fetch-model': case 'redo-synthesis': {
+        const fields={'research-joint':['floor','joint'],'stop-joint':['floor','joint'],'ticket-decide':['floor','ticket'],'machine-power':['machine'],'fetch-model':['request'],'redo-synthesis':['floor']}[name];
         if(fields.some(k=>typeof b[k]!=='string' || !/^[\w-]{1,120}$/.test(b[k])) ||
           (['research-joint','ticket-decide'].includes(name) && typeof b.approve!=='boolean') ||
           (name==='machine-power' && typeof b.on!=='boolean') || (name==='fetch-model' && (!Number.isSafeInteger(b.round)||b.round<0)))throw new PhoneLinkError(400,'请求格式不对');
-        if(!this.allowStart && (name==='machine-power' || b.approve===true))throw new PhoneLinkError(403,'需要开工权限');
+        if(!this.allowStart && (name==='machine-power' || name==='redo-synthesis' || b.approve===true))throw new PhoneLinkError(403,'需要开工权限');
         const folder=await folderOf() || (await a.appState()).project?.folder;
         if(!folder || !a.officeAction)throw new PhoneLinkError(404,'找不到这个项目');
         return a.officeAction(name,b,folder);
@@ -1101,5 +1148,5 @@ class PhoneLink {
   }
 }
 
-module.exports = { PhoneLink, PhoneLinkError, SCOPES, HANDS_OFF, qrSvg, isLocalAddress, isAddressHost, isTailnetAddress, tailnetAddress, lanAddress, requestView, needOf, assistantRoute, askAssistant, foundProject,
+module.exports = { PhoneLink, PhoneLinkError, SCOPES, HANDS_OFF, qrSvg, documentView, isLocalAddress, isAddressHost, isTailnetAddress, tailnetAddress, lanAddress, requestView, needOf, assistantRoute, askAssistant, foundProject,
   outlineView, workView, shotsView, projectId, PAIR_MINUTES };
