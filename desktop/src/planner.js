@@ -377,8 +377,10 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
     }
     return await new Promise((resolvePromise, reject) => {
       // Its own process group (Unix), so stopping it also stops whatever it started (a test run, a dev server).
+      // PWD follows the folder the program runs in (2026-12-01: OpenCode finds -f files and its project through $PWD, not the real working
+      // folder; the app's own PWD is elsewhere, so every DeepSeek run stopped at once with "File not found: request.md").
       const child = spawn(where.file, args, {
-        cwd: dir, env: childEnv, shell: where.shell, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], detached: platform !== 'win32',
+        cwd: dir, env: { ...childEnv, PWD: dir }, shell: where.shell, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], detached: platform !== 'win32',
       });
       let output = '';
       let received = 0;    // what the program printed, before turning Claude's events back into text
