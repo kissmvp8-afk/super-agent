@@ -151,17 +151,39 @@
 
   // ---- the first page: every project folder chosen on the computer --------------------------------------------------------
 
+  // (2026-12-01, the user's reference: a phone app's thread list) the projects fall into 等你处理 / 在做 / 其他, each section folding
+  // under a quiet heading; a row is a status mark, the name, one line of where it stands and small tags. Headings only show when
+  // there is more than one kind, so a short list stays one plain list.
+  let foldedGroups = new Set(store.get('projects.folded', []));
   function drawProjects() {
     drawNotify();
     drawNow();
-    paint($('project-list'), projects.map(p => {
+    const groupOf = p => (p.waiting ? 'ask' : p.working ? 'work' : 'rest');
+    const GROUPS = [['ask', '等你处理'], ['work', '在做'], ['rest', '其他']];
+    const grouped = new Set(projects.map(groupOf)).size > 1;
+    const row = p => {
       const missing = p.brief?.folderMissing;
-      const live = p.working ? '<span class="live">' + p.working + ' 条在做</span> · ' : '';
-      return '<button class="card" type="button" ' + (missing ? 'disabled ' : '') + 'data-project="' + esc(p.id) + '"><span class="folder" aria-hidden="true">' + esc(Array.from(p.name)[0] || '·') + '</span>'
-        + '<span class="body"><div class="text">' + esc(p.name) + (p.current ? '<span class="here">电脑上打开的</span>' : '') + '</div>'
-        + '<div class="words">' + live + esc(missing ? '文件夹暂未连接' : p.total ? p.total + ' 条需求' : '还没有需求')
-        + (p.waiting ? '<span class="wait-tag">' + p.waiting + ' 件等你</span>' : '') + '</div></span></button>';
-    }).join(''));
+      const g = groupOf(p);
+      const mark = '<span class="ring ' + (g === 'ask' ? 'ask' : g === 'work' ? 'turning' : '') + '" aria-hidden="true"></span>';
+      const line = missing ? '文件夹暂未连接' : p.total ? (p.done || 0) + ' / ' + p.total + ' 条做完' : '还没有需求';
+      const tags = (p.waiting ? '<span class="wait-tag">' + p.waiting + ' 件等你</span>' : '')
+        + (p.working ? '<span class="tag">' + p.working + ' 条在做</span>' : '')
+        + (p.current ? '<span class="tag">电脑上打开的</span>' : '');
+      return '<button class="prow" type="button" ' + (missing ? 'disabled ' : '') + 'data-project="' + esc(p.id) + '">' + mark
+        + '<span class="body"><span class="text">' + esc(p.name) + '</span><span class="words">' + esc(line) + '</span>'
+        + (tags ? '<span class="tags">' + tags + '</span>' : '') + '</span></button>';
+    };
+    let html = '';
+    if (!grouped) html = projects.map(row).join('');
+    else for (const [g, name] of GROUPS) {
+      const mine = projects.filter(p => groupOf(p) === g);
+      if (!mine.length) continue;
+      const closed = foldedGroups.has(g);
+      html += '<div class="pgroup' + (closed ? ' closed' : '') + '"><button class="pgroup-head" type="button" data-pgroup="' + g + '" aria-expanded="' + !closed + '">'
+        + name + ' · ' + mine.length + '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg></button>'
+        + (closed ? '' : mine.map(row).join('')) + '</div>';
+    }
+    paint($('project-list'), html);
     $('projects-empty').hidden = projects.length > 0;
   }
 
@@ -178,6 +200,14 @@
   }
 
   $('project-list').addEventListener('click', event => {
+    const head = event.target.closest('[data-pgroup]');
+    if (head) {
+      const g = head.dataset.pgroup;
+      if (foldedGroups.has(g)) foldedGroups.delete(g); else foldedGroups.add(g);
+      store.set('projects.folded', [...foldedGroups]);
+      drawProjects();
+      return;
+    }
     const b = event.target.closest('[data-project]');
     if (b) enterProject(b.dataset.project);
   });

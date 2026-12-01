@@ -7,7 +7,7 @@
   const ui = {
     home: $('home'), homeHero: $('home-hero'), homeNudge: $('home-nudge'), chat: $('chat'), pageTitle: $('page-title'), navHome: $('nav-home'),
     handsWrap: $('hands-wrap'),
-    helpersButton: $('helpers-button'), dots: $('helpers-dots'), helpers: $('helpers'), helpersClose: $('helpers-close'),
+    helpersButton: $('helpers-button'), settings: $('settings'), settingsButton: $('settings-button'), settingsClose: $('settings-close'), dots: $('helpers-dots'), helpers: $('helpers'), helpersClose: $('helpers-close'),
     connectHint: $('connect-hint'), connectNow: $('connect-now'), note: $('status-note'), messages: $('messages'), empty: $('empty'),
     composer: $('composer'), rings: $('quota-rings'), input: $('input'), send: $('send'), error: $('error'),
     choices: $('provider-choices'), saveChoices: $('providers-save'), summary: $('choices-summary'), summaryText: $('choices-text'),
@@ -431,11 +431,15 @@
     if (it.patrol === 'disk') {
       try { await api.openPatrolDisk(it.id); } catch(error) { showToast(plainError(error)); }
     } else if (it.kind === 'audit') {
-      await openHelpers();
+      await openSettings();
       const row = [...$('cleaner-audits').children].find(el => el.dataset.id === it.audit);
       (row || $('cleaner-frequency')).scrollIntoView({ block: 'center' });
       row?.querySelector('button')?.focus({ preventScroll: true });
-    } else if (it.kind === 'budget' || !p) {
+    } else if (it.kind === 'budget') {
+      await openSettings();
+      const row = [...$('budget-pending').children].find(el => el.dataset.id === it.payment);
+      (row || $('budget-form')).scrollIntoView({ block: 'center' });
+    } else if (!p) {
       await openHelpers();
       const row = [...$('budget-pending').children].find(el => el.dataset.id === it.payment);
       const helper = [...document.querySelectorAll('.helper[data-id]')].find(b => b.dataset.id === it.provider);
@@ -955,6 +959,7 @@
     const words = { ask: waits + ' 件等你处理', work: '正在做', done: '都做完了', todo: items.filter(i => !i.finished).length + ' 条还没做完', idle: '还没有需求' }[kind];
     return { kind, waits, words };
   }
+  const folded = new Set((rememberedText('projects.folded', '') || '').split(',').filter(Boolean));
   function renderProjects(projects, force = false) {
     projectsCache = projects || [];
     neighborhood.update(projectsCache, district);
@@ -973,8 +978,34 @@
     if (!force && sig === projectsSig) return;
     projectsSig = sig;
     const rows = [];
-    for (const p of projectsCache) {
-      if (q && !p.name.toLowerCase().includes(q) && !p.folder.toLowerCase().includes(q)) continue;
+    // (2026-12-01) like a Mac sidebar: the projects fall into 等你处理 / 在做 / 其他, each a section that folds; headings only show when
+    // there is more than one kind, so a short list stays one plain list
+    const GROUPS = [['ask', '等你处理'], ['work', '在做'], ['rest', '其他']];
+    const groupOf = p => { const k = projectStanding(p).kind; return k === 'ask' ? 'ask' : k === 'work' ? 'work' : 'rest'; };
+    const shown = projectsCache.filter(p => !q || p.name.toLowerCase().includes(q) || p.folder.toLowerCase().includes(q));
+    const grouped = new Set(shown.map(groupOf)).size > 1;
+    const ordered = grouped ? GROUPS.flatMap(([g]) => shown.filter(p => groupOf(p) === g)) : shown;
+    let lastGroup = null;
+    for (const p of ordered) {
+      const g = groupOf(p);
+      if (grouped && g !== lastGroup) {
+        lastGroup = g;
+        const n = ordered.filter(x => groupOf(x) === g).length;
+        const head = el('li', 'project-group');
+        const fold = el('button', 'project-group-head');
+        fold.type = 'button';
+        const closed = folded.has(g);
+        fold.setAttribute('aria-expanded', String(!closed));
+        fold.append(el('span', null, GROUPS.find(x => x[0] === g)[1] + ' · ' + n), el('span', 'project-group-chev', '›'));
+        fold.addEventListener('click', () => {
+          if (folded.has(g)) folded.delete(g); else folded.add(g);
+          rememberText('projects.folded', [...folded].join(','));
+          renderProjects(projectsCache, true);
+        });
+        head.append(fold);
+        rows.push(head);
+      }
+      if (grouped && folded.has(g) && !(p.current && !atHome)) continue;
       const st = projectStanding(p);
       const li = el('li', 'project-row' + (p.current && !atHome ? ' on' : ''));
       li.dataset.folder = p.folder;
@@ -1307,14 +1338,7 @@
     renderSides();
     const f = selectedFloor && floorsData.floors.find(x => x.id === selectedFloor);
     const base = ui.input.dataset.base || (ui.input.dataset.base = ui.input.placeholder);
-    const hints = {
-      build: '（比如：加一个导出按钮并补上自动测试）',
-      survey: '（比如：对比两种登录方案并标明出处）',
-      writing: '（比如：整理结构清晰的产品说明文档）',
-      ops: '（比如：每天早上检查接口报错与日志）',
-      research: '（比如：让刹车距离小于 0.5 米）',
-    };
-    ui.input.placeholder = f ? '直接和「' + f.name + '」说：要做什么、问进度都行' + (hints[f.template] || '') : base;
+    ui.input.placeholder = f ? '直接和「' + f.name + '」说：要做什么、问进度都行' : base;   // short enough to fit; examples live in the empty page
     $('chat').classList.toggle('on-floor', Boolean(f));
     renderFloorSteps();
     renderProjectHub();
@@ -1699,7 +1723,9 @@
         lastItems = items;
         items = floorItems(items);
         renderMessages(items);
-        ui.note.textContent = (await api.status()).plain;
+        // how work goes, said once: only while the project has its first request (2026-12-01: the line sat there forever)
+        ui.note.textContent = !lastItems.some(i => i.outline?.approved || i.work) ? (await api.status()).plain : '';   // gone once a plan is approved
+        show(ui.note, Boolean(ui.note.textContent));
         ui.note.title = ui.note.textContent;
       } catch (error) {
         ui.error.textContent = plainError(error);
@@ -3550,6 +3576,16 @@
     refreshRings();
   });
 
+  // ---- 设置: 派活和花钱, notes and papers, 高级 (2026-12-01: moved out of the AI 助手 drawer, where nobody looked for them) ------------
+  async function openSettings() {
+    glide(ui.settings, true);
+    try { state = await api.state(); } catch {}
+    renderCost();
+    renderRoles();
+  }
+  ui.settingsButton.addEventListener('click', () => { closeOver(); openSettings(); });
+  ui.settingsClose.addEventListener('click', () => glide(ui.settings, false));
+
   // ---- 授权记录: what the user approved, the habits learned from them, the red lines and the quota throttle --------------------------
   // The page can only take things back (or ask the app to widen a habit, which the app confirms in its own dialog); it never grants.
   const DECISION_WORDS = { approved: '同意', denied: '拒绝', auto: '自动放行', revoked: '撤销' };
@@ -3733,10 +3769,10 @@
   // A soft veil behind an open drawer: clicking beside the drawer closes it, and so does Esc (also for the code view & palette).
   // Esc inside the AI's own terminal stays with the terminal.
   const scrim = $('scrim');
-  const openDrawer = () => [ui.helpers, ui.permits, ui.phone].find(d => !d.hidden);
-  const closerOf = d => (d === ui.helpers ? ui.helpersClose : d === ui.phone ? ui.phoneClose : ui.permitsClose);
+  const openDrawer = () => [ui.helpers, ui.settings, ui.permits, ui.phone].find(d => !d.hidden);
+  const closerOf = d => (d === ui.helpers ? ui.helpersClose : d === ui.settings ? ui.settingsClose : d === ui.phone ? ui.phoneClose : ui.permitsClose);
   const syncScrim = () => glide(scrim, Boolean(openDrawer()));
-  for (const d of [ui.helpers, ui.permits, ui.phone]) new MutationObserver(syncScrim).observe(d, { attributes: true, attributeFilter: ['hidden'] });
+  for (const d of [ui.helpers, ui.settings, ui.permits, ui.phone]) new MutationObserver(syncScrim).observe(d, { attributes: true, attributeFilter: ['hidden'] });
   scrim.addEventListener('click', () => { const d = openDrawer(); if (d) closerOf(d).click(); });
 
   // ---- Global Quick Switcher (Cmd/Ctrl + K) & keyboard shortcuts ---------------------------------------------------------------
@@ -3795,7 +3831,8 @@
     }
     items.push(
       { cat: '操作', label: leftShown() ? '收起项目栏' : '展开项目栏', hint: '⌘B', keywords: 'sidebar left projects', run: () => toggleLeft() },
-      { cat: '操作', label: '打开 AI 助手', hint: '⌘,', keywords: 'ai helpers providers roles', run: () => openHelpers() },
+      { cat: '操作', label: '打开 AI 助手', hint: '', keywords: 'ai helpers providers roles', run: () => openHelpers() },
+      { cat: '操作', label: '打开设置', hint: '⌘,', keywords: 'settings preferences budget dispatch 设置 花钱 派活 预算 专业模式', run: () => openSettings() },
       { cat: '操作', label: '打开专家公寓', hint: '', keywords: 'expert office apartment 专家 公寓 规范', run: () => openExperts('all') },
       { cat: '操作', label: '浏览器小窗', hint: '', keywords: 'browser preview window 浏览器 小窗 网页', run: () => { closeOver(); window.superAgent.openBrowser(); } },
       { cat: '操作', label: '打开授权记录', hint: '', keywords: 'permits rules throttle', run: () => openPermits() },
@@ -3915,7 +3952,7 @@
     if (mod && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'b') { event.preventDefault(); toggleLeft(); return; }
     if (mod && !event.altKey && !event.shiftKey && event.key === ',') {
       event.preventDefault();
-      if (ui.helpers.hidden) openHelpers(); else ui.helpersClose.click();
+      if (ui.settings.hidden) openSettings(); else ui.settingsClose.click();
       return;
     }
     if (event.altKey && !mod && current && workState && workState.modules.length && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
@@ -6437,7 +6474,7 @@
     const prefs = state.preferences || [];
     const gotchas = state.gotchas || [];
     // the project brief (goal, what to check before handing over) is one click from here
-    const briefLink = state.project ? link('项目简报', () => { hubOpen = true; hubTab = 'brief'; renderProjectHub(); }) : null;
+    const briefLink = null;   // (2026-12-01) the brief is a tab of the project 总管's box already; not repeated under the input
     if (briefLink) briefLink.classList.add('memory-brief');
     show(ui.memoryLine, prefs.length > 0 || gotchas.length > 0 || Boolean(briefLink));
     if (!prefs.length && !gotchas.length) { ui.memoryLine.replaceChildren(...(briefLink ? [briefLink] : [])); return; }

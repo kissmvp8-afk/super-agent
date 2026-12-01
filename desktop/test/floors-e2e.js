@@ -383,7 +383,7 @@ async function main() {
     const topic=(await page.evaluate(()=>window.superAgent.listFloors())).floors;
     assert.deepEqual(topic.map(f=>[f.template,f.requests.length]),[['survey',1],['research',1],['writing',1]]);
     await waitState(id=>window.superAgent.researchView(id),topic[1].seed,v=>v.ask?.kind==='roadmap');
-    await page.getByRole('button',{name:'查看大堂专家'}).click();
+    await page.locator('.fl-lobby-strip').click();
     const lobby=page.getByRole('dialog',{name:'专家公寓'});
     await lobby.locator('summary',{hasText:'强化学习奖励设计'}).waitFor();
     await lobby.getByRole('button',{name:'关闭'}).click();

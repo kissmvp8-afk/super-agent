@@ -847,9 +847,7 @@
       }
 
       // the lobby (experts and gatekeeper) sits in the roof link + shared ground glass strip under 1F
-      const experts = el('button', 'link fl-lobby-link', '查看大堂专家'); experts.type = 'button'; experts.onclick = onExperts;
-      experts.title = '大堂：请来的专家和门卫，全楼共用';
-      roof.prepend(experts);
+      // (2026-12-01) no 「查看大堂专家」 link on the roof any more: the lobby strip below already opens the same place
 
       const lobbyResidents = [...new Set([...(data.lobby || []), ...floors.flatMap(f => f.experts || [])].filter(Boolean))];
       const gateProvider = data.gate || floors.find(f => f.gate?.provider)?.gate?.provider || data.defaultAi?.default || 'claude';

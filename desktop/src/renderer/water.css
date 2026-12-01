@@ -60,6 +60,14 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
 .team-box textarea, .model-pick select, .model-pick input, .decide input, .extra-pick select, .outline-bar textarea {
   border-radius: var(--r-s); border-color: var(--line); background: color-mix(in srgb, var(--panel) 80%, transparent); }
 input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
+/* every other text box and drop-down gets the same soft well (2026-12-01: settings, the research roadmap and other places still showed the
+   system's own grey controls). :where() keeps this at zero weight, so any rule written for a particular box still wins. */
+:where(select, input[type="text"], input[type="number"], input[type="url"], input[type="password"], input:not([type])) {
+  font: inherit; color: var(--text); border: 1px solid var(--line); border-radius: var(--r-s); padding: 6px 10px;
+  background-color: color-mix(in srgb, var(--panel) 80%, transparent); }
+:where(select) { appearance: none; padding-right: 28px; background-repeat: no-repeat; background-position: right 10px center; background-size: 10px 6px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23948b7f' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
+:where(input[type="number"])::-webkit-inner-spin-button { opacity: .35; }
 
 /* ---- the three columns ---- */
 .shell > main { position: relative; }     /* the page that leaves floats here while the next one arrives */
@@ -303,83 +311,27 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 @media (prefers-color-scheme: dark) { .tok-keyword { color: #d4a0c8; } .tok-string { color: #9cc4a4; } .tok-number { color: #e0a878; } }
 
 /* ===================================================================================================================
-   The AI 助手 drawer, pixel-comic style (2026-11-24): like an old game screen. Square ink outlines with notched pixel
-   corners, hard offset shadows, caption boxes for the steps, pixel speech bubbles for the status, and each AI's own pixel
-   figure in a little frame on its card (it plays its routine while the pointer rests on the card). Same warm colours.
+   The AI 助手 drawer (2026-12-01): the same quiet paper cards as the rest of the app. The pixel figures stay, each in a soft
+   frame on its card; the drawer itself has no inked outlines, grid paper or monospace (the old pixel-comic look read as a
+   different app). Settings (派活/花钱/笔记/论文/专业模式) moved to their own 设置 drawer.
    =================================================================================================================== */
-#helpers { --ink: #2b2926; --paper: #fffdf8; --caption: #fbe7a6; --px: 3px;
-  --notch: polygon(0 var(--px), var(--px) var(--px), var(--px) 0, calc(100% - var(--px)) 0, calc(100% - var(--px)) var(--px), 100% var(--px),
-    100% calc(100% - var(--px)), calc(100% - var(--px)) calc(100% - var(--px)), calc(100% - var(--px)) 100%, var(--px) 100%, var(--px) calc(100% - var(--px)), 0 calc(100% - var(--px)));
-  --pixel-font: ui-monospace, "SF Mono", Menlo, Consolas, "PingFang SC", monospace;
-  background-color: var(--paper);
-  background-image: linear-gradient(color-mix(in srgb, var(--ink) 5%, transparent) 1px, transparent 1px),
-    linear-gradient(90deg, color-mix(in srgb, var(--ink) 5%, transparent) 1px, transparent 1px);
-  background-size: 12px 12px; border-left: 4px solid var(--ink); border-radius: 0; }
-@media (prefers-color-scheme: dark) { #helpers { --ink: #ece7de; --paper: #23211e; --caption: #5a4a1e; } }
-
-/* a pixel panel: square inked edge + hard offset shadow (using box-shadow instead of filter: drop-shadow avoids 20+ offscreen surfaces during drawer glide) */
-#helpers .helper, #helpers .choice, #helpers .custom-role, #helpers .public-role, #helpers .team-draft, #helpers .primary, #helpers .secondary,
-#helpers .step h3, #helpers .drawer-head h2 {
-  border: 0; border-radius: 0; clip-path: var(--notch); box-shadow: inset 0 0 0 var(--px) var(--ink); }
-#helpers .helper, #helpers .choice, #helpers .primary, #helpers .secondary, #helpers .step h3, #helpers .drawer-head h2 {
-  filter: none; clip-path: none; border-image: none;
-  box-shadow: inset 0 0 0 var(--px) var(--ink), var(--px) var(--px) 0 var(--ink); }
-
-/* the title: a pixel speech bubble */
-#helpers .drawer-head h2 { position: relative; display: inline-block; padding: 7px 16px 8px; font: 800 19px/1.3 var(--pixel-font); letter-spacing: 2px;
-  background: var(--panel); }
-#helpers .drawer-head h2::after { content: ''; position: absolute; left: 18px; bottom: -9px; width: 12px; height: 9px; background: var(--ink);
-  clip-path: polygon(0 0, 100% 0, 0 100%); }
-#helpers .drawer-head .link { font: 700 var(--fs-s) var(--pixel-font); color: var(--ink); }
-
-/* each step: a caption box */
-#helpers .step { border-bottom: 0; padding: 18px 0 8px; }
-#helpers .step h3 { align-self: flex-start; padding: 4px 12px; font: 800 14px/1.4 var(--pixel-font); letter-spacing: 1px; color: #2b2926; background: var(--caption); }
-@media (prefers-color-scheme: dark) { #helpers .step h3 { color: var(--ink); } }
-#helpers .step > .muted { font-size: var(--fs-s); }
-
-/* buttons: pressed in steps, like a game */
-#helpers .primary, #helpers .secondary { padding: 7px 14px; font: 700 13px/1.3 var(--pixel-font); letter-spacing: .5px;
-  transition: transform 80ms steps(2), box-shadow 80ms steps(2); }
-#helpers .secondary { background: var(--panel); color: var(--ink); }
-#helpers .primary { background: var(--accent); }
-#helpers .primary:hover:not(:disabled), #helpers .secondary:hover:not(:disabled) { transform: translate(-1px, -1px); box-shadow: inset 0 0 0 var(--px) var(--ink), 4px 4px 0 var(--ink); }
-#helpers .primary:active:not(:disabled), #helpers .secondary:active:not(:disabled) { transform: translate(var(--px), var(--px)); box-shadow: inset 0 0 0 var(--px) var(--ink); }
-#helpers .primary:disabled, #helpers .secondary:disabled { box-shadow: inset 0 0 0 var(--px) var(--ink); opacity: .45; }
-
-/* ① the AIs you have: game cartridges */
-#helpers .choice { background: var(--panel); padding: 10px 12px; }
-#helpers .choice .name { font-family: var(--pixel-font); }
-#helpers .choice:hover { transform: translateY(-2px); }
-#helpers .choice.on { background: color-mix(in srgb, var(--caption) 75%, var(--panel)); }
-
-/* ② each AI: a panel with its pixel figure in a little frame */
-#helpers .helper-list { gap: 18px; margin-top: 14px; }
-#helpers .helper { position: relative; padding: 16px 18px 16px 86px; background: var(--panel); transition: transform var(--motion-base) steps(3); }
-#helpers .helper:hover { transform: translateY(-2px); }
-#helpers .helper .name { font: 800 16px/1.4 var(--pixel-font); letter-spacing: .5px; }
-#helpers .helper-face { position: absolute; left: 14px; top: 16px; width: 60px; height: 52px; display: grid; place-items: center;
-  background: color-mix(in srgb, var(--bird) 14%, var(--paper)); box-shadow: inset 0 0 0 var(--px) var(--ink); clip-path: var(--notch); }
-#helpers .helper-face .bird-pic { width: 48px; height: 36px; }
+#helpers .helper-list { gap: 12px; margin-top: 12px; }
+#helpers .helper { position: relative; padding: 16px 18px 16px 84px; background: var(--panel); border: 1px solid var(--line);
+  border-radius: var(--r-l); box-shadow: var(--shadow-1); }
+#helpers .helper .name { font-weight: 600; font-size: var(--fs-l, 16px); }
+#helpers .helper-face { position: absolute; left: 16px; top: 16px; width: 54px; height: 48px; display: grid; place-items: center;
+  border-radius: var(--r-m); background: color-mix(in srgb, var(--bird) 12%, var(--panel)); }
+#helpers .helper-face .bird-pic { width: 44px; height: 33px; }
 #helpers .helper-face:not(.active) { opacity: 1; }
 #helpers .helper:not(.ready) .helper-face .bird-pic { filter: grayscale(.6); opacity: .75; }
 #helpers .helper .actions button { white-space: nowrap; }      /* a button keeps its words on one line, whatever else is in the card */
 .helper-facts { border-top: 0; padding-top: 2px; }
 .helper-facts .fact { font-size: var(--fs-xs); color: var(--muted); line-height: 1.6; margin-top: 4px; }
-
-/* the status: a pixel speech bubble */
-#helpers .pill { position: relative; font: 800 12px/1.4 var(--pixel-font); border: 0; border-radius: 0; padding: 3px 10px;
-  background: var(--panel); box-shadow: inset 0 0 0 2px currentColor; clip-path: polygon(0 2px, 2px 2px, 2px 0, calc(100% - 2px) 0, calc(100% - 2px) 2px, 100% 2px,
-    100% calc(100% - 2px), calc(100% - 2px) calc(100% - 2px), calc(100% - 2px) 100%, 2px 100%, 2px calc(100% - 2px), 0 calc(100% - 2px)); }
-#helpers .pill.ok { background: color-mix(in srgb, var(--ok) 14%, var(--panel)); }
+#helpers .step { border-bottom: 1px solid var(--line); padding: 18px 0 14px; }
+#helpers .step:last-of-type { border-bottom: 0; }
+#helpers .step h3 { font-size: var(--fs-m, 15px); font-weight: 600; color: var(--text); }
+#helpers .step > .muted { font-size: var(--fs-s); }
 #helpers .pill.ok::before { content: '✓ '; }
-
-/* the quota meters, the terminal and the inputs, inked */
-#helpers .meter-bar { height: 9px; border: 0; border-radius: 0; box-shadow: inset 0 0 0 2px var(--ink); background: var(--paper); padding: 2px; }
-#helpers .meter-fill { border-radius: 0; background-image: repeating-linear-gradient(90deg, transparent 0 5px, color-mix(in srgb, var(--paper) 55%, transparent) 5px 6px); }
-#helpers .terminal { border-radius: 0; box-shadow: inset 0 0 0 var(--px) var(--ink), 5px 5px 0 var(--ink); }
-#helpers .role-list select, #helpers .plan-role select, #helpers .key-row input, #helpers textarea { border: 2px solid var(--ink); border-radius: 0; }
-#helpers .custom-role, #helpers .public-role, #helpers .team-draft { background: var(--panel); }
 
 /* ===================================================================================================================
    ④ Your team (2026-11-24): one picture of how a module goes, the user's roles as chips on their jobs; one row of job chips
@@ -420,16 +372,6 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 @keyframes rise-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .role-detail, .role-chip, .step-chip, .team-draft { animation: none; transition: none; } }
 
-/* in the pixel-comic drawer: the jobs are little inked panels, the chips pixel tags */
-#helpers .station-body { box-shadow: inset 0 0 0 2px var(--ink); clip-path: var(--notch); }
-#helpers .station.extra .station-body { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 70%, var(--ink)); }
-#helpers .station-name { font-family: var(--pixel-font); }
-#helpers .flow-arrow { font-family: var(--pixel-font); color: var(--ink); font-weight: 800; }
-#helpers .role-chip { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent); }
-#helpers .role-chip.open { box-shadow: inset 0 0 0 2px var(--accent); }
-#helpers .role-chip.idle { box-shadow: inset 0 0 0 2px var(--line); }
-#helpers .step-chip { border-radius: 0; font-family: var(--pixel-font); font-weight: 700; font-size: 12px; }
-#helpers .custom-role-actions .link { font: 700 var(--fs-s) var(--pixel-font); }
 
 /* ===================================================================================================================
    The team as a picture (2026-11-24). In the main conversation: the way a module goes, and each member's duty on its job.
@@ -932,7 +874,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .overview-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 8px;
   border-radius: var(--r-s); background: var(--panel); border: 1px solid var(--line); font-size: var(--fs-xs); }
 .overview-row-btn { all: unset; cursor: pointer; flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; }
-.overview-row-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); font-weight: 500; }
+.overview-row-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-weight: 500; }
 .overview-row-badge { color: var(--muted); white-space: nowrap; }
 
 .project-hub { flex-shrink: 0; display: flex; flex-direction: column; gap: 12px; padding: 2px 0 0;
@@ -972,11 +914,11 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .hub-suggest-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
 .hub-compose { display: flex; gap: 8px; align-items: center; }
 .hub-compose input { flex: 1; min-width: 0; padding: 6px 10px; border-radius: var(--r-s); border: 1px solid var(--line);
-  background: var(--panel); color: var(--ink); font-size: var(--fs-s); }
+  background: var(--panel); color: var(--text); font-size: var(--fs-s); }
 .hub-form { display: flex; flex-direction: column; gap: 10px; padding-top: 2px; }
 .hub-field { display: flex; flex-direction: column; gap: 3px; font-size: var(--fs-xs); color: var(--ink-soft); }
 .hub-field input, .hub-field textarea, .hub-field select { width: 100%; padding: 6px 8px; border-radius: var(--r-xs);
-  border: 1px solid var(--line); background: var(--panel); color: var(--ink); font-size: var(--fs-xs); font-family: inherit; }
+  border: 1px solid var(--line); background: var(--panel); color: var(--text); font-size: var(--fs-xs); font-family: inherit; }
 .hub-meter { display: flex; justify-content: space-between; align-items: center; font-size: 11px; color: var(--muted); }
 .hub-meter.warn { color: var(--wait); font-weight: 500; }
 .hub-topics { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }
@@ -1150,7 +1092,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .dial .dial-option:hover { color: var(--text); }
 .dial .dial-option input { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
 .dial .dial-option:has(:checked) { background: var(--panel); color: var(--text); box-shadow: var(--shadow-1); font-weight: 600; }
-.dial .dial-option:has(:focus-visible) { outline: 2px solid var(--ink); outline-offset: 2px; }
+.dial .dial-option:has(:focus-visible) { outline: 2px solid var(--text); outline-offset: 2px; }
 .bill { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border-radius: var(--r-m); background: var(--panel); border: 1px solid var(--line); }
 .bill-head { font-size: var(--fs-xs); color: var(--off); letter-spacing: .08em; }
 .bill-row { display: grid; grid-template-columns: 2.5em auto 1fr; align-items: baseline; gap: 10px; }
@@ -1159,13 +1101,6 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .bill-value.ok { color: var(--ok); }
 .bill-note { color: var(--off); font-size: var(--fs-xs); }
 .bill-empty { font-size: var(--fs-s); }
-/* in the pixel drawer: the dial is a row of pixel keys, the bill a pixel panel */
-#helpers .dial { padding: 0; gap: 0; border-radius: 0; background: var(--panel); box-shadow: inset 0 0 0 var(--px) var(--ink), var(--px) var(--px) 0 var(--ink); }
-#helpers .dial .dial-option { border-radius: 0; padding: 8px 16px; font: 700 13px/1.3 var(--pixel-font); color: var(--ink); opacity: .6; transition: background-color 80ms steps(2), opacity 80ms steps(2); }
-#helpers .dial .dial-option + .dial-option { box-shadow: inset var(--px) 0 0 var(--ink); }
-#helpers .dial .dial-option:has(:checked) { opacity: 1; background: var(--caption); box-shadow: inset 0 0 0 var(--px) var(--ink); }
-#helpers .bill { border: 0; border-radius: 0; box-shadow: inset 0 0 0 var(--px) var(--ink), var(--px) var(--px) 0 var(--ink); padding: 14px 16px; }
-#helpers .bill-head, #helpers .bill-label, #helpers .bill-value { font-family: var(--pixel-font); }
 
 /* ---- Editorial serif titles, tactile paper rim & ambient composer focus (matching mobile's refined aesthetic) ---- */
 .welcome h1, .home-hero h1, .page-title, .drawer-head h2, .side-head h2, .goal, .detail.decision > h3, .card.delivery h3, .seed-name, .seed-head b, .start-say {
@@ -1253,3 +1188,68 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
   #helpers .helper > .actions { grid-column: 1 / -1; justify-content: flex-start; }
   #helpers .helper > .pill { align-self: start; margin-top: 2px; }
 }
+
+/* ===================================================================================================================
+   设置 drawer (2026-12-01): rows read label left, control right; 高级 folded.
+   =================================================================================================================== */
+#settings .step { display: flex; flex-direction: column; gap: 10px; border-bottom: 1px solid var(--line); padding: 18px 0 16px; }
+#settings .step:last-of-type { border-bottom: 0; }
+#settings .step h3 { margin: 0; font-size: var(--fs-m); font-weight: 600; }
+#settings .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+#settings .setting-row input[type="number"] { width: 9em; }
+#settings details > summary { cursor: pointer; color: var(--ink-soft); }
+#settings .settings-advanced > summary { color: var(--muted); font-size: var(--fs-s); }
+#settings .settings-advanced[open] > summary { margin-bottom: 10px; }
+#settings .settings-advanced > * + * { margin-top: 10px; }
+#settings label { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+/* ===================================================================================================================
+   The input bar (2026-12-01): one rounded bar, ＋ | words | round send, the same as the first page's box. Habits and quotas
+   are one faint line above it, not rows inside it.
+   =================================================================================================================== */
+.composer { padding: 6px 6px 6px 8px; border-radius: var(--r-xl); }
+.composer .composer-row { display: flex; flex-wrap: nowrap; align-items: flex-end; gap: 8px; justify-content: stretch; }
+.composer .composer-row textarea { flex: 1; min-width: 0; padding: 7px 2px; }
+.composer .composer-row textarea:focus-visible { box-shadow: none; }
+.composer-plus { flex: none; width: 34px; height: 34px; padding: 0; border-radius: 50%; border: 0; background: var(--soft); color: var(--ink-soft);
+  font-size: 18px; line-height: 1; display: inline-grid; place-items: center; cursor: pointer; }
+.composer-plus:hover { background: color-mix(in srgb, var(--accent) 10%, var(--soft)); color: var(--text); }
+.composer-send { font-size: 16px; }
+.composer .ref-strip:not([hidden]), .composer .composer-doing:not([hidden]) { display: flex; padding: 4px 6px 6px; }
+.composer .error:empty { display: none; }
+.composer .error { display: block; padding: 2px 8px 4px; font-size: var(--fs-xs); }
+.composer-aux { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 0; padding: 0 10px 6px; }
+.composer-aux:not(:has(> :not([hidden]))) { display: none; }
+.composer-aux .memory-line { flex: 1; min-width: 0; padding: 0; opacity: .85; }
+.composer-aux .quota-rings { margin-left: auto; flex: none; }
+
+/* Project sections in the left panel (2026-12-01): small quiet headings, as in a Mac sidebar; a click folds the section */
+.project-group { list-style: none; margin-top: 10px; }
+.project-group:first-child { margin-top: 2px; }
+.project-group-head { display: flex; align-items: center; gap: 6px; width: 100%; padding: 4px 10px; border: 0; background: none; cursor: pointer;
+  font: inherit; font-size: var(--fs-xs); font-weight: 600; color: var(--off); text-align: left; border-radius: var(--r-xs); }
+.project-group-head:hover { color: var(--muted); }
+.project-group-chev { display: inline-block; transform: rotate(90deg); transition: transform var(--motion-base) var(--ease); opacity: .7; }
+.project-group-head[aria-expanded="false"] .project-group-chev { transform: none; }
+
+/* The header (2026-12-01): the window already says Super Agent; the page's name is enough, in the same type as the rest */
+.bar .brand { display: none; }
+.bar .page-title { font-family: var(--font-sans); letter-spacing: 0; border-left: 0; padding-left: 0; margin-left: 4px; }
+
+/* The building panel (2026-12-01): in the normal width the pictures carry no captions, which were too small to read and covered
+   the figures; the names show on hover and in the wide view */
+.side-building:not(.wide) .fl-win-sub { display: none; }
+.fl-win-cap, .side-building.wide .fl-win-sub { font-size: 11px; }
+.fl-win-sub { font-size: 11px; }
+
+/* Smaller, quieter input boxes (user, 2026-12-01: 「不要喧宾夺主」): one line high, a faint edge, no lifted shadow until focused */
+.composer, .assistant-form { box-shadow: var(--rim), var(--shadow-1); }
+.composer { padding: 4px 4px 4px 6px; }
+.composer .composer-row textarea { padding: 5px 2px; font-size: var(--fs-s); min-height: 22px; }
+.composer-plus, .composer .composer-send { width: 28px; height: 28px; font-size: 15px; }
+.assistant-form { padding: 8px 8px 8px 16px; align-items: center; }
+.assistant-form textarea { min-height: 24px; font-size: var(--fs-s); }
+.assistant-send { width: 30px; height: 30px; }
+/* the quota rings now sit at the right end of the line above the input: their tips open leftwards, inside the window */
+.composer-aux .ring-tip { left: auto; right: -6px; }
+.composer-aux .ring-tip::after { left: auto; right: 14px; }

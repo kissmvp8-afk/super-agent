@@ -347,6 +347,11 @@ read answer
     assert.equal(await page.locator('.role').count(), 2);
     assert.equal(await page.locator('#models-step').count(), 0);
     await page.getByText('你有：Claude、ChatGPT（Codex）、Antigravity（Gemini）、DeepSeek').waitFor();   // ① collapses to one line once saved
+    // 派活和花钱 live in their own 设置 drawer (2026-12-01), not at the bottom of AI 助手
+    assert.equal(await page.locator('#helpers #cost-step').count(), 0);
+    await page.locator('#helpers-close').click();
+    await page.locator('#helpers').waitFor({ state: 'hidden' });
+    await fromSide(page.locator('#settings-button'));
     await page.locator('#weekly-bill', { hasText: '近 7 天还没有派过活' }).waitFor();
     await page.locator('#dispatch-history summary').click();
     await page.locator('#dispatch-scores p', { hasText: 'Claude（sonnet） · 执行 · 文档 · 较难。证据不足。首次执行通过复核 1 次' }).waitFor();
@@ -374,9 +379,13 @@ read answer
     await page.locator('#budget-form button').click();
     await page.waitForFunction(() => !document.querySelector('#budget-total').textContent.includes('已到上限'));
     await shot('3-helpers.png');
+    await page.locator('.settings-advanced > summary').click();
     await page.locator('#roles-step summary').click();
     await page.locator('#role-list').scrollIntoViewIfNeeded();
     await shot('3b-jobs.png');
+    await page.locator('#settings-close').click();
+    await page.locator('#settings').waitFor({ state: 'hidden' });
+    await fromSide(page.locator('#helpers-button'));
 
     // ④ Your team: without any role the picture shows the two built-in jobs; one role written in the form, one for planning (through
     // the same call the form makes), used for planning without being asked because it is the first planning role.

@@ -280,36 +280,41 @@
         }));
         card.append(extra);
       }
-      card.append(el('div', 'rs-label', '指标门槛（软件按数字判过没过）'));
+      // (2026-12-01) plain words for everyone; the metric's code name and the raw commands only in 专业模式 (or when a command is
+      // missing and somebody has to write it)
+      const pro = Boolean(rm.professional);
+      card.append(el('div', 'rs-label', '要达到的数字（软件自动判断过没过）'));
       const table = el('div', 'rs-thresholds');
       draft.thresholds.forEach((t, i) => {
-        const row = el('div', 'rs-th');
+        const row = el('div', 'rs-th' + (pro ? '' : ' plain'));
         const label = el('input', 'rs-th-label'); label.value = t.label; label.setAttribute('aria-label', '指标名称');
         label.addEventListener('input', () => { t.label = label.value; });
-        const sel = el('select'); for (const o of ['<=', '>=']) { const x = el('option', '', op(o)); x.value = o; x.selected = t.op === o; sel.append(x); }
+        const sel = el('select'); for (const o of ['<=', '>=']) { const x = el('option', '', o === '<=' ? '不超过' : '不低于'); x.value = o; x.selected = t.op === o; sel.append(x); }
         sel.addEventListener('change', () => { t.op = sel.value; });
         const target = el('input', 'rs-th-num'); target.value = String(t.target); target.inputMode = 'decimal'; target.setAttribute('aria-label', '门槛数字');
         target.addEventListener('input', () => { t.target = target.value; });
         const unit = el('span', 'muted', t.unit || '');
         const del = button('×', 'link', () => { draft.thresholds.splice(i, 1); render(); }); del.title = '去掉这条';
-        row.append(label, el('code', 'rs-key-name', t.key), sel, target, unit, draft.thresholds.length > 1 ? del : el('span'));
+        row.append(label, ...(pro ? [el('code', 'rs-key-name', t.key)] : []), sel, target, unit, draft.thresholds.length > 1 ? del : el('span'));
         table.append(row);
       });
       card.append(table);
       const cmds = el('details', 'rs-cmds');
-      cmds.append(el('summary', '', '训练和评估命令（之后每轮照这两条原样跑，AI 改不了）'));
+      cmds.hidden = !pro && Boolean(String(draft.train || '').trim() && String(draft.eval || '').trim());
+      cmds.append(el('summary', '', pro ? '训练和评估命令（之后每轮照这两条原样跑，AI 改不了）' : '还缺训练或评估的命令，补上才能开跑'));
+      if (!pro && cmds.hidden === false) cmds.open = true;
       for (const [k, label] of [['train', '训练'], ['eval', '评估']]) {
         const l = el('label', 'rs-field'); const ta = el('textarea', 'mono'); ta.rows = 2; ta.value = draft[k];
         ta.addEventListener('input', () => { draft[k] = ta.value; });
         l.append(el('span', '', label), ta); cmds.append(l);
       }
       card.append(cmds);
-      card.append(el('div', 'rs-label', '在哪台训练机上跑'));
+      card.append(el('div', 'rs-label', '在哪台电脑上训练'));
       const machines = el('div', 'rs-machines');
       for (const m of v.machines) {
         const b = el('button', 'rs-machine' + (draft.machine === m.id ? ' on' : ''));
         b.type = 'button';
-        b.append(el('b', '', m.name), el('span', 'muted', m.kind === 'local' ? (m.folder || '本机 · 在工作副本里跑') : m.host + (m.paid ? ' · 租的' + (m.price !== null && m.price !== undefined ? ' · ¥' + m.price + '/小时' : '') : '')));
+        b.append(el('b', '', m.name), el('span', 'muted', m.kind === 'local' ? (m.folder || '本机') : m.host + (m.paid ? ' · 租的' + (m.price !== null && m.price !== undefined ? ' · ¥' + m.price + '/小时' : '') : '')));
         b.addEventListener('click', () => { draft.machine = m.id; render(); });
         machines.append(b);
       }
