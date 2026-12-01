@@ -47,6 +47,13 @@ function reportOf(output) {
 // Who can do it now, in order. usable(provider): connected, installed and not failing just now.
 function chainFor(usable) { return CHAIN.filter(job => usable(job.provider)); }
 
+const TOOL_HINT = [
+  '操作说明：',
+  '- 你已经连上了用户的浏览器小窗（MCP 服务 browser），可用的浏览器工具是以 browser_ 开头的工具（如 mcp__browser__browser_open 或 browser_open、browser_read、browser_click、browser_fill、browser_press_key、browser_screenshot、browser_ask_user）。',
+  '- 每次操作前先用 browser_read 读页面，用读到的 [编号] 指定控件；页面变了就重新读。',
+].join('\n');
+const TOOL_MISSING = /(?:浏览器.{0,12}(?:服务|工具|窗口).{0,10}(?:不可用|没连上|未连接|找不到|没有)|(?:mcp__browser|browser_open).{0,24}(?:不可用|找不到|没有|not available|unavailable|not found))/i;
+
 // Runs the task. run(provider, prompt, options): main.js runAI. onSwitch({ from, to, error }): one AI could not, the next takes over.
 // prompt: a whole prompt of the app's own (deep-research.js) in place of the person's task.
 async function runTask({ task, prompt = null, folder, usable, run, browser, secretOf = () => null, signal = null, onSwitch = () => {} }) {
@@ -54,14 +61,17 @@ async function runTask({ task, prompt = null, folder, usable, run, browser, secr
   if (!jobs.length) throw new Error('要操作浏览器，需要先在「AI 助手」里连上 Codex 或 Claude');
   fs.mkdirSync(folder, { recursive: true });
   let last = null;
+  const fullPrompt = prompt ? prompt + '\n\n' + TOOL_HINT : promptFor(task, folder);
   try {
     for (let i = 0; i < jobs.length; i++) {
       const job = jobs[i];
       try {
-        const result = await run(job.provider, prompt || promptFor(task, folder), {
+        const result = await run(job.provider, fullPrompt, {
           mode: 'write', cwd: folder, model: job.model, secret: secretOf(job.provider), browser, signal, timeout: TIMEOUT_MS, purpose: '浏览器小窗',
         });
-        return { report: reportOf(result.output), job };
+        const report = reportOf(result.output);
+        if (TOOL_MISSING.test(report) && jobs[i + 1]) throw new Error(report);
+        return { report, job };
       } catch (error) {
         if (signal?.aborted || error?.aborted) throw error;
         last = error;

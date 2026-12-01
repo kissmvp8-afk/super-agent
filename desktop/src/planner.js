@@ -345,7 +345,10 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
   // The 浏览器小窗 (browser-bridge.js): one more MCP server for this run, only in write mode and only for a program that takes it.
   const browserArgs = mode === 'write' ? mcpArgs(id, browser) : null;
   if (browser && mode === 'write' && !browserArgs) throw new PlannerError(providers.provider(id).name + ' 暂时不能操作浏览器小窗');
-  if (browserArgs) args = id === 'codex' ? [args[0], ...browserArgs, ...args.slice(1)] : [...browserArgs, ...args];
+  if (browserArgs) {
+    const expanded = id === 'claude' ? browserArgs.flatMap(a => (a === 'mcp__browser' ? ['mcp__browser', 'mcp__browser__*'] : [a])) : browserArgs;
+    args = id === 'codex' ? [args[0], ...expanded, ...args.slice(1)] : [...expanded, ...args];
+  }
   if (typeof prompt !== 'string' || !prompt) throw new PlannerError('没有要发给 AI 的内容');
   const isolated = mode === 'plan' || mode === 'text';
   if (!isolated && (typeof cwd !== 'string' || !path.isAbsolute(cwd) || !fs.existsSync(cwd) || !fs.statSync(cwd).isDirectory())) throw new PlannerError('工作文件夹不对');
@@ -354,7 +357,7 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
   const where = await resolveProgram(providers.commandOf(id), { platform, env });
   checkCancelled();
   if (!where) throw new PlannerError('没有找到 ' + providers.provider(id).name + ' 的程序，请先在“AI 助手”里安装');
-  if (id === 'claude' && mode === 'write' && !where.shell) args = [...args, '--allowedTools', ...CLAUDE_TEST_COMMANDS];   // last: the option takes several values
+  if (id === 'claude' && mode === 'write' && !where.shell && !browserArgs) args = [...args, '--allowedTools', ...CLAUDE_TEST_COMMANDS];   // last: the option takes several values
   const childEnv = { ...providers.childEnv(id, secret, env), PATH: where.path || env.PATH || '', ...(browserArgs && id === 'claude' ? { MCP_TOOL_TIMEOUT: '1000000' } : {}) };
   const dir = isolated ? fs.mkdtempSync(path.join(os.tmpdir(), 'super-agent-plan-')) : cwd;
   const file = path.join(dir, mode === 'plan' ? PROMPT_FILE : TASK_FILE);

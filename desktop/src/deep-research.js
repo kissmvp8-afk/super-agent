@@ -11,6 +11,10 @@
 //   3. When neither works, the floor goes on as before (the comparison is written without the report).
 // The report is material for the floor's AIs, not the floor's answer: only its checkable sources may be quoted.
 
+const fs = require('node:fs');
+const path = require('node:path');
+const { writeStateJson } = require('./state-json');
+
 const POLL_MS = 45 * 1000;
 const FIRST_LOOK_MS = 4 * 60 * 1000;       // Deep Research never finishes sooner; reading earlier only sees the plan
 const LONGEST_MS = 65 * 60 * 1000;         // Google stops a research at 60 minutes
@@ -19,7 +23,64 @@ const MIN_REPORT = 1500;                   // fewer new characters than this is 
 const REPORT_LIMIT = 30000;                // what goes into the floor's prompt
 const STARTED = /【汇报】\s*已开始/;
 // Gemini's page while it is still working (Chinese and English interface).
-const WORKING = /正在研究|研究中…|正在浏览|正在分析|正在思考|Researching|Browsing|Analy[sz]ing results|Thinking…/i;
+const WORKING = /正在研究|研究中…|正在浏览|正在分析|正在思考|Researching|Browsing|Analy[sz]ing results|Thinking…|Searching the web/i;
+const DEPTH_TIERS = Object.freeze({
+  quick: Object.freeze({ id: 'quick', label: '快速摸底（约 2 分钟）', useDeepResearch: false, paperLimit: 12, snowball: false }),
+  standard: Object.freeze({ id: 'standard', label: '标准多平台调研（约 5 分钟）', useDeepResearch: true, paperLimit: 30, snowball: true }),
+  deep: Object.freeze({ id: 'deep', label: '深度课题调研（Deep Research + 引文追踪 + 反证）', useDeepResearch: true, paperLimit: 45, snowball: true }),
+});
+const ENGINES = Object.freeze({
+  gemini: Object.freeze({ id: 'gemini', name: 'Gemini Deep Research', url: 'https://gemini.google.com/app', host: /(^|\.)gemini\.google\.com$/ }),
+  chatgpt: Object.freeze({ id: 'chatgpt', name: 'ChatGPT Deep Research', url: 'https://chatgpt.com/', host: /(^|\.)chatgpt\.com$/ }),
+  perplexity: Object.freeze({ id: 'perplexity', name: 'Perplexity Deep Research', url: 'https://www.perplexity.ai/', host: /(^|\.)perplexity\.ai$/ }),
+});
+
+function decomposeQuestion(question) {
+  const base = String(question || '').trim();
+  if (!base) return '';
+  return [
+    base,
+    '',
+    '请从以下三个互补维度深入调研并附上可核验的一手网址（论文、GitHub 仓库、官方文档、基准榜单）：',
+    '1. 核心进展与实测指标：近 3 年最新方法及经典奠基 baseline，尽量给出可比对的具体数值和实验条件。',
+    '2. 开源工程实现与生态：活跃的 GitHub/GitLab 仓库、Hugging Face 模型/数据集、许可证限制与工程复现门槛。',
+    '3. 反例、局限与失败案例：已知的失效边界、社区/审稿指出的缺陷、算力/硬件瓶颈与替代路线。',
+  ].join('\n');
+}
+
+function startPromptFor(engineId, question) {
+  const engine = ENGINES[engineId] || ENGINES.gemini;
+  if (engine.id === 'chatgpt') {
+    return [
+      '请在浏览器小窗里用 ChatGPT 的 Deep Research 功能帮用户研究一个问题。',
+      '',
+      '要研究的问题：',
+      question,
+      '',
+      '步骤：',
+      '1. 直接用 browser_open 打开 https://chatgpt.com/ 。如未登录，用 browser_ask_user 请用户在小窗登录。',
+      '2. 用 browser_read 找到 Deep Research 开关并开启（不要用普通对话代替）。',
+      '3. 用 browser_fill 填入问题并用 browser_click 发送；若 ChatGPT 追问澄清问题，结合目标简短回复确认后启动研究。',
+      '4. 看到开始研究进度条后停下，不要等写完。',
+      '最后汇报：开始了就写【汇报】已开始【/汇报】；没开始就写【汇报】没开始：原因【/汇报】。',
+    ].join('\n');
+  }
+  if (engine.id === 'perplexity') {
+    return [
+      '请在浏览器小窗里用 Perplexity 的 Deep Research 功能帮用户研究一个问题。',
+      '',
+      '要研究的问题：',
+      question,
+      '',
+      '步骤：',
+      '1. 直接用 browser_open 打开 https://www.perplexity.ai/ 。如未登录，用 browser_ask_user 请用户在小窗登录。',
+      '2. 用 browser_read 找到模式切换并选中 Deep Research / Research。',
+      '3. 用 browser_fill 填入问题并发送；看到开始多步检索研究后停下。',
+      '最后汇报：开始了就写【汇报】已开始【/汇报】；没开始就写【汇报】没开始：原因【/汇报】。',
+    ].join('\n');
+  }
+  return startPrompt(question);
+}
 
 function startPrompt(question) {
   return [
@@ -29,14 +90,14 @@ function startPrompt(question) {
     question,
     '',
     '步骤：',
-    '1. browser_open 打开 https://gemini.google.com/app 。要登录 Google 的话，用 browser_ask_user 请用户自己在小窗里登录，好了再继续。',
-    '2. 开一个新对话。在输入框旁边的「工具」或「+」里选「Deep Research」（深度研究）。找不到就读一遍页面再找，不要用普通对话代替。',
-    '3. 把上面的问题原样填进输入框，点「发送」。',
-    '4. Gemini 会先给出一份研究计划。读页面直到看到「开始研究」（Start research）按钮，点它。不要修改计划。',
+    '1. 直接用 browser_open 打开 https://gemini.google.com/app 。要登录 Google 或发现当前登录的是非会员账号（看不到 Deep Research / 提示升级），用 browser_ask_user 请用户自己在小窗里登录或切换会员账号，好了再继续。',
+    '2. 用 browser_read 读页面，找到新对话入口和输入框旁边的「工具」或「+」，用 browser_click 选中「Deep Research」（深度研究）。找不到就重新 browser_read 再找，不要用普通对话代替。',
+    '3. 用 browser_fill 把上面的问题原样填进输入框，再用 browser_click 点「发送」。',
+    '4. Gemini 会先给出一份研究计划（或偶尔先问 1 个简短澄清问题）。如果是澄清问题，结合上面的研究目标简短回复确认；看到「开始研究」（Start research）按钮后直接用 browser_click 点它，不要修改计划。',
     '5. 看到它开始研究（页面出现正在研究、正在浏览网站之类的字样）就停下，不要等它写完。',
     '',
     '如果页面说今天的 Deep Research 次数用完了、这个账号用不了 Deep Research，或者你找不到它，就停下说明原因。',
-    '只做这些事：不要点「分享」「导出」，不要改设置，不要开别的网站。',
+    '只用 browser_ 开头的浏览器工具操作；不要跑命令、不要读本地文件，不要点「分享」「导出」，不要改设置，不要开别的网站。',
     '',
     '最后汇报：开始了就写【汇报】已开始【/汇报】；没开始就写【汇报】没开始：原因【/汇报】。',
   ].join('\n');
@@ -44,16 +105,16 @@ function startPrompt(question) {
 
 function agyPrompt(question) {
   return [
-    '请用联网搜索调研下面的问题，写一份给后续 AI 参考的调研简报。',
+    '请用联网搜索对下面的问题做多角度深度调研，写一份结构化的调研简报供后续 AI 核对。',
     '',
     '问题：',
     question,
     '',
     '要求：',
-    '- 多搜几个角度（现有做法、代表性论文或项目、各自优缺点、最新进展、反例）。',
-    '- 每条要点后面写出处网址。只写你真的打开过的网页，没查到就说缺口，不要编。',
+    '- 必须覆盖 4 个板块：1) 主流学术与技术路线（含代表性论文/年份/关键数值）；2) 开源代码实现与工具生态（GitHub 仓库、Hugging Face 模型/数据集、许可证）；3) 工程/社区实测反馈与基准对比；4) 反例、局限性、失败案例与风险缺口。',
+    '- 每条要点后面写可核验的出处网址。只写你真的打开过的网页，没查到就说缺口，不要编。',
     '- 不要运行命令，不要改任何文件。',
-    '- 用中文，2000 字以内。',
+    '- 用中文，3500 字以内。',
     '',
     '简报放在 <<<BRIEF 和 BRIEF>>> 两行之间。',
   ].join('\n');
@@ -82,7 +143,13 @@ function reportFrom(page) {
 }
 
 function asMarkdown(question, result, now = Date.now()) {
-  const by = result.by === 'gemini' ? 'Gemini Deep Research（你的 Gemini 会员，经浏览器小窗）' : 'Antigravity 联网搜索（Deep Research 用不了时的替代）';
+  const by = result.by === 'gemini'
+    ? 'Gemini Deep Research（你的 Gemini 会员，经浏览器小窗）'
+    : result.by === 'chatgpt'
+      ? 'ChatGPT Deep Research（经浏览器小窗）'
+      : result.by === 'perplexity'
+        ? 'Perplexity Deep Research（经浏览器小窗）'
+        : 'Antigravity 联网搜索（多角度检索，浏览器 Deep Research 不可用时的替代）';
   return ['# 深度研究：' + String(question).split('\n')[0].slice(0, 80), '',
     '- 来源：' + by, '- 时间：' + new Date(now).toISOString().slice(0, 16).replace('T', ' '), ...(result.url ? ['- 原对话：' + result.url] : []), '',
     result.text, '', ...(result.links?.length ? ['## 报告里引用的网页', '', ...result.links.map(u => '- ' + u), ''] : [])].join('\n');
@@ -103,36 +170,73 @@ const wait = (ms, signal) => new Promise((resolve, reject) => {
   signal?.addEventListener('abort', () => { clearTimeout(timer); reject(signal.reason || new Error('已停止')); }, { once: true });
 });
 
-// 1. Gemini Deep Research in the 浏览器小窗.
+function readSession(sessionFile, now = Date.now) {
+  if (!sessionFile) return null;
+  try {
+    const s = JSON.parse(fs.readFileSync(sessionFile, 'utf8'));
+    if (s && s.url && Number.isFinite(s.began) && now() - s.began < LONGEST_MS) return s;
+  } catch { /* no active session */ }
+  return null;
+}
+function saveSession(sessionFile, data) {
+  if (!sessionFile) return;
+  try { fs.mkdirSync(path.dirname(sessionFile), { recursive: true, mode: 0o700 }); writeStateJson(sessionFile, data); } catch { /* ignore */ }
+}
+function clearSession(sessionFile) {
+  if (!sessionFile) return;
+  try { fs.rmSync(sessionFile, { force: true }); } catch { /* ignore */ }
+}
+
+// 1. Gemini Deep Research in the 浏览器小窗 (supports resuming an in-flight conversation URL across app restarts/sleep).
 //    drive(prompt, signal) -> { report }: one run of the browser chain (main.js); read() -> { text, url } | { error };
 //    take() -> { text, links, url }: the whole page with its links; say(words): the line on the window's bar.
-async function viaGemini({ question, drive, read, take, say = () => {}, signal = null, now = Date.now, sleep = wait }) {
-  const { report } = await drive(startPrompt(question), signal);
-  if (!STARTED.test('【汇报】' + String(report || '').replace(/^【汇报】/, ''))) throw new Error(String(report || '没能开始 Deep Research').replace(/^没开始[:：]?\s*/, '').slice(0, 200) || '没能开始 Deep Research');
-  say('Gemini 在深度研究，一般要 10 到 20 分钟，好了会自动取回报告');
-  const began = now();
-  const first = await read();
-  const startedText = String(first?.text || '');
+async function viaGemini({ question, drive, read, take, resumeUrl = null, sessionFile = null, engine = 'gemini', decompose = false, say = () => {}, signal = null, now = Date.now, sleep = wait }) {
+  let began = now();
+  let startedText = '';
+  const saved = readSession(sessionFile, now);
+  if (saved && saved.url && typeof resumeUrl === 'function' && saved.question === question) {
+    say('恢复上次正在进行的深度研究轮询…');
+    await resumeUrl(saved.url);
+    began = saved.began;
+    startedText = String(saved.startedText || '');
+  } else {
+    const promptQuestion = decompose ? decomposeQuestion(question) : question;
+    const { report } = await drive(startPromptFor(engine, promptQuestion), signal);
+    if (!STARTED.test('【汇报】' + String(report || '').replace(/^【汇报】/, ''))) throw new Error(String(report || '没能开始 Deep Research').replace(/^没开始[:：]?\s*/, '').slice(0, 200) || '没能开始 Deep Research');
+    say('Gemini 在深度研究，一般要 10 到 20 分钟，好了会自动取回报告');
+    began = now();
+    const first = await read();
+    startedText = String(first?.text || '');
+    if (first?.url) saveSession(sessionFile, { engine, question, url: first.url, startedText: startedText.slice(0, 4000), began });
+  }
   const readings = [];
   let misses = 0;
-  await sleep(FIRST_LOOK_MS, signal);
-  while (now() - began < LONGEST_MS) {
-    const page = await read().catch(error => ({ error: error.message }));
-    if (page?.error || typeof page?.text !== 'string') {
-      if (++misses >= 3) throw new Error('读不到 Gemini 的页面（小窗可能被关掉了）');
-    } else {
-      misses = 0;
-      readings.push(page.text);
-      if (readings.length > STILL) readings.shift();
-      if (settled(readings, startedText)) break;
+  const elapsed = now() - began;
+  if (elapsed < FIRST_LOOK_MS) await sleep(FIRST_LOOK_MS - elapsed, signal);
+  try {
+    while (now() - began < LONGEST_MS) {
+      const page = await read().catch(error => ({ error: error.message }));
+      if (page?.error || typeof page?.text !== 'string') {
+        if (++misses >= 3) throw new Error('读不到 Gemini 的页面（小窗可能被关掉了）');
+      } else {
+        misses = 0;
+        if (page.url && sessionFile) saveSession(sessionFile, { engine, question, url: page.url, startedText: startedText.slice(0, 4000), began });
+        readings.push(page.text);
+        if (readings.length > STILL) readings.shift();
+        if (settled(readings, startedText)) break;
+      }
+      await sleep(POLL_MS, signal);
     }
-    await sleep(POLL_MS, signal);
+    if (!settled(readings, startedText)) throw new Error('Deep Research 一个小时还没写完');
+    const page = await take();
+    const out = reportFrom(page);
+    if (out.text.length < MIN_REPORT) throw new Error('没有取到报告内容');
+    clearSession(sessionFile);
+    return { by: engine, text: out.text, links: out.links, url: page?.url || '' };
+  } catch (error) {
+    if (!signal?.aborted) clearSession(sessionFile);
+    throw error;
   }
-  if (!settled(readings, startedText)) throw new Error('Deep Research 一个小时还没写完');
-  const page = await take();
-  const out = reportFrom(page);
-  if (out.text.length < MIN_REPORT) throw new Error('没有取到报告内容');
-  return { by: 'gemini', text: out.text, links: out.links, url: page?.url || '' };
 }
 
 // 2. Antigravity searches the web. run(prompt, signal) -> { output }.
@@ -145,11 +249,11 @@ async function viaAgy({ question, run, signal = null }) {
   return { by: 'antigravity', text, links, url: '' };
 }
 
-// One research, with the fallbacks. gemini / agy: the two ways (null when that way cannot be tried at all).
-// Returns { by, text, links, url, tried: [{ by, error }] } or { by: null, tried } when neither worked.
-async function research({ question, gemini, agy, signal = null, onStage = () => {} }) {
+// One research, with the fallbacks. gemini / chatgpt / perplexity / agy: each null when unavailable.
+// Returns { by, text, links, url, tried: [{ by, error }] } or { by: null, tried } when none worked.
+async function research({ question, gemini, chatgpt = null, perplexity = null, agy, signal = null, onStage = () => {} }) {
   const tried = [];
-  for (const [by, fn] of [['gemini', gemini], ['antigravity', agy]]) {
+  for (const [by, fn] of [['gemini', gemini], ['chatgpt', chatgpt], ['perplexity', perplexity], ['antigravity', agy]]) {
     if (!fn) continue;
     onStage(by);
     try { return { ...(await fn(question, signal)), tried }; }
@@ -161,5 +265,8 @@ async function research({ question, gemini, agy, signal = null, onStage = () => 
   return { by: null, text: '', links: [], url: '', tried };
 }
 
-module.exports = { research, viaGemini, viaAgy, questionFor, settled, reportFrom, asMarkdown, forPrompt, startPrompt, agyPrompt,
-  POLL_MS, FIRST_LOOK_MS, LONGEST_MS, MIN_REPORT, WORKING };
+module.exports = {
+  research, viaGemini, viaAgy, questionFor, decomposeQuestion, settled, reportFrom, asMarkdown, forPrompt,
+  startPrompt, startPromptFor, agyPrompt, readSession, saveSession, clearSession,
+  ENGINES, DEPTH_TIERS, POLL_MS, FIRST_LOOK_MS, LONGEST_MS, MIN_REPORT, WORKING,
+};

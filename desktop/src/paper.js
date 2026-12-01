@@ -9,13 +9,25 @@ const protocol = require('./research-protocol');
 const { figures, draw } = require('./paper-figures');
 const notes = require('./obsidian');
 const vaultFiles = require('./vault-files');
+const bib = require('./paper-bib');
 const run = promisify(execFile);
 const DEFAULTS = ['摘要', '引言', '相关工作', '方法', '实验', '结论'];
-const CLASSES = { article: 'article', ieee: 'IEEEtran', acm: 'acmart', markdown: null };
+const DELIVERABLE_DEFAULTS = Object.freeze({
+  prd: ['背景与目标', '用户与场景', '核心功能设计', '非功能与合规要求', '里程碑与验收标准'],
+  adr: ['背景与问题', '候选方案对比', '最终决策与理由', '取舍与风险', '实施与回滚计划'],
+  'tech-selection': ['选型目标与约束', '候选技术与开源生态对比', '实测基准与许可证/安全审查', '推荐方案与迁移路径'],
+  competitor: ['市场格局与定位', '核心竞品功能矩阵', '用户痛点与差评分析', '定价与商业模式', '差异化切入建议'],
+  weekly: ['本周目标与结论', '关键进展与实测指标', '卡点与风险', '下周计划'],
+});
+const CLASSES = {
+  article: 'article', ieee: 'IEEEtran', acm: 'acmart',
+  neurips: 'article', icml: 'article', iclr: 'article', cvpr: 'article', lncs: 'llncs',
+  markdown: null, prd: null, adr: null, 'tech-selection': null, competitor: null, weekly: null,
+};
 function options(input = {}) {
   input ??= {};
   const format = input.format || 'article',
-    chapters = input.chapters || DEFAULTS;
+    chapters = input.chapters || DELIVERABLE_DEFAULTS[format] || DEFAULTS;
   if (
     !Object.hasOwn(CLASSES, format) ||
     !Array.isArray(chapters) ||
@@ -26,7 +38,7 @@ function options(input = {}) {
     throw new Error('请填写一到十六个章节名并选择论文模板');
   const names = chapters.map((t) => t.trim());
   if (new Set(names).size !== names.length) throw new Error('章节名称不能重复');
-  return { format, chapters: names };
+  return { format, chapters: names, ...(input.anonymous ? { anonymous: true } : {}) };
 }
 function evidence(floors, folder, id, research) {
   const sources = [],
@@ -328,18 +340,30 @@ function filesFor(s) {
   if (citations.length) markdown.push('## 参考文献', citations.map(({ id, text }) => '[' + id + '] ' + text).join('\n\n'));
   const style = s.paper.format,
     cls = CLASSES[style] || 'article';
-  files.set('paper.md', markdown.join('\n\n') + '\n');
-  files.set('references.bib', bibliography + '\n');
-  if (citations.length) files.set('main.bbl', bbl);
+  const bibMap = s.paper.bibtex && typeof s.paper.bibtex === 'object' ? s.paper.bibtex : null;
+  const enrichedBib = bibMap
+    ? citations.map(({ id, text }) => bibMap[id] || ('@misc{' + id + ',\n  title = {' + tex(text) + '}\n}')).join('\n\n')
+    : bibliography;
+  const anonOpts = s.paper.anonymous ? { authorNames: s.paper.authorNames || [], institutions: s.paper.institutions || [] } : null;
+  const maybeAnon = str => (anonOpts ? bib.anonymizeDoubleBlind(str, anonOpts) : str);
+  files.set('paper.md', maybeAnon(markdown.join('\n\n') + '\n'));
+  files.set('references.bib', maybeAnon(enrichedBib + '\n'));
+  if (citations.length) files.set('main.bbl', maybeAnon(bbl));
+  const venuePreamble = style === 'neurips' ? ['% NeurIPS-ready layout (two-sided margins)', '\\usepackage[margin=1in]{geometry}']
+    : style === 'icml' || style === 'iclr' ? ['% ' + style.toUpperCase() + '-ready layout', '\\usepackage[margin=1in]{geometry}']
+    : style === 'cvpr' ? ['% CVPR-ready two-column layout', '\\usepackage[margin=0.75in]{geometry}']
+    : [];
+  const docOpt = style === 'ieee' ? '[conference]' : style === 'acm' ? '[sigconf]' : style === 'cvpr' ? '[twocolumn]' : '';
   const main = [
-    '\\documentclass' + (style === 'ieee' ? '[conference]' : style === 'acm' ? '[sigconf]' : '') + '{' + cls + '}',
+    '\\documentclass' + docOpt + '{' + cls + '}',
     '\\usepackage{graphicx}',
+    ...venuePreamble,
     '\\usepackage{fontspec}',
     '\\IfFontExistsTF{Noto Serif CJK SC}{\\setmainfont{Noto Serif CJK SC}}{\\IfFontExistsTF{Songti SC}{\\setmainfont{Songti SC}}{\\IfFontExistsTF{SimSun}{\\setmainfont{SimSun}}{}}}',
     '\\XeTeXlinebreaklocale "zh"',
     '\\XeTeXlinebreakskip=0pt plus 1pt',
-    '\\title{' + tex(title) + '}',
-    '\\author{}',
+    '\\title{' + tex(maybeAnon(title)) + '}',
+    '\\author{' + (anonOpts ? 'Anonymous Authors' : '') + '}',
     '\\date{}',
     '\\begin{document}',
     '\\maketitle',
@@ -347,9 +371,12 @@ function filesFor(s) {
     ...(citations.length ? ['\\bibliographystyle{plain}', '\\bibliography{references}'] : []),
     '\\end{document}',
   ];
-  files.set('main.tex', main.join('\n'));
-  if (style === 'markdown')
+  files.set('main.tex', maybeAnon(main.join('\n')));
+  if (CLASSES[style] === null)
     for (const name of [...files.keys()]) if (!name.endsWith('.md') && !name.endsWith('.svg')) files.delete(name);
+  if (s.paper.includeManifest) {
+    files.set('evidence-manifest.json', JSON.stringify(bib.evidenceBundleManifest(files, { format: style, anonymous: Boolean(anonOpts) }), null, 2) + '\n');
+  }
   return files;
 }
 async function build(root, s, compile = run, retryPdf = false) {
@@ -459,4 +486,4 @@ function exportZip(root, s) {
   fs.renameSync(target + '.tmp', target);
   return { file: target, name: zipName, files: included };
 }
-module.exports = { DEFAULTS, CLASSES, options, evidence, refs, citedSources, checkBody, checkReview, readable, filesFor, build, sync, exportZip };
+module.exports = { DEFAULTS, DELIVERABLE_DEFAULTS, CLASSES, options, evidence, refs, citedSources, checkBody, checkReview, readable, filesFor, build, sync, exportZip, bib };

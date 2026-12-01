@@ -63,7 +63,7 @@ function mcpArgs(id, spec) {
   if (id === 'codex') {
     const env = '{' + Object.entries(spec.env).map(([k, v]) => k + '=' + tomlString(v)).join(',') + '}';
     return ['-c', 'mcp_servers.browser.command=' + tomlString(spec.node), '-c', 'mcp_servers.browser.args=[' + tomlString(spec.script) + ']',
-      '-c', 'mcp_servers.browser.env=' + env, '-c', 'mcp_servers.browser.tool_timeout_sec=1000'];
+      '-c', 'mcp_servers.browser.env=' + env, '-c', 'mcp_servers.browser.startup_timeout_sec=30', '-c', 'mcp_servers.browser.tool_timeout_sec=1000'];
   }
   return null;
 }

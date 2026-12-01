@@ -942,7 +942,7 @@ function registerActions() {
       if (settings.roles.plan && ready(settings.roles.plan)) runOutline(request, 'draft', null, null, folder)
         .then(() => send('floors:changed', { folder, request })).catch(e => calmNotify(folder, 'wait_person', '补充需求已登记，大纲待拟定', e.message));
     },
-    briefFor: (folder, f) => [projectStore.get(folder).brief?.goal, ...f.requests.map(id => {
+    briefFor: (folder, f) => [projectStore.get(folder).brief?.goal, ...(f?.requests || []).map(id => {
       const r = building?.research.get(id); return r?.ask?.words || r?.rounds?.at(-1)?.conclusion?.text;
     })].filter(Boolean).join('\n'),
     notify: (folder, title, body) => calmNotify(folder, 'wait_person', title, body), onBusy: () => stayAwake(),
@@ -4032,7 +4032,7 @@ async function searchScholar(query, n, from) {
       await pane.load('https://scholar.google.com/scholar?hl=en&as_ylo=' + from + '&q=' + encodeURIComponent(query) + (start ? '&start=' + start : ''));
       await pane.settle(2000 + Math.floor(Math.random() * 2000));
       const page = await pane.run(fp.scholarPage);
-      if (page?.blocked) throw new Error('Google Scholar 要人机验证，这次先跳过');
+      if (page?.blocked) throw Object.assign(new Error('Google Scholar 要人机验证，这次先跳过'), { stopIndex: true });
       items.push(...(page?.items || []));
       if ((page?.items || []).length < 10) break;
     }
@@ -4051,17 +4051,21 @@ async function researchInDepth(question, signal, onStage = () => {}) {
     if (browserRun) throw new Error('浏览器小窗正在做别的事');
     const pane = browserPane();
     const folder = path.join(app.getPath('userData'), 'browser', 'deep-research');
+    pane.downloads = folder;
     browserBridge ||= new BrowserBridge({ act: (tool, args) => pane.act(tool, args), dir: path.join(app.getPath('userData'), 'browser') });
     const spec = await browserBridge.start();
     const controller = new AbortController();
     const stop = () => controller.abort();
     signal?.addEventListener('abort', stop, { once: true });
     browserRun = { controller, folder, deep: true };
+    await pane.show({ focus: false });
     pane.begin('深度研究：' + q.split('\n')[0].slice(0, 60));
     pane.trust({ host: /(^|\.)gemini\.google\.com$/, words: /发送|send|开始研究|start research/i });
+    const sessionFile = path.join(app.getPath('userData'), 'browser', 'deep-research-session.json');
     try {
       const out = await deepResearch.viaGemini({
-        question: q, signal: controller.signal,
+        question: q, signal: controller.signal, sessionFile, decompose: true,
+        resumeUrl: url => pane.load(url),
         drive: (prompt, sig) => browserAgent.runTask({ task: '深度研究', prompt, folder, browser: spec, signal: sig, secretOf, usable,
           run: (id, text, options) => runAI(id, text, options),
           onSwitch: ({ from, to }) => pane.set({ doing: providers.provider(from.provider).name + ' 没做成，换 ' + providers.provider(to.provider).name + ' 接着做' }) }),
@@ -4070,7 +4074,8 @@ async function researchInDepth(question, signal, onStage = () => {}) {
       pane.end('Deep Research 写完了，报告已经交给调研层。');
       return out;
     } catch (error) {
-      pane.end(controller.signal.aborted ? '已停止。' : 'Deep Research 没做成：' + String(error?.message || error).slice(0, 200) + '。调研层改用别的办法。');
+      const reason = String(error?.message || error).slice(0, 200).replace(/[。．.\s]+$/, '');
+      pane.end(controller.signal.aborted ? '已停止。' : 'Deep Research 没做成：' + reason + '。调研层改用别的办法。');
       throw error;
     } finally {
       pane.trust(null);
