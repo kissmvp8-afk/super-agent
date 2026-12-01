@@ -1,4 +1,5 @@
 'use strict';
+const { checkedOptions } = require('./survey-fixture');
 // End-to-end, in the real app window (Linux: xvfb-run): a research topic's three floors. With a floor picked, its conversation shows
 // the floor's step checklist (done ticked and struck through, the step being done turning, the rest dashed) and what is typed goes
 // to that floor's own AI, whose answer stays in the floor's conversation (never in the project 总管's). Fake `claude` and `codex`
@@ -30,7 +31,7 @@ function fakeCli(bin, name, log, slow) {
     *OFFICE_ORDER_JSON*) echo '{"steps":[{"action":"按已批准的路线图完成本次任务并核对记录","result":"本轮评估或本章节"}],"files":["rewards.py"]}' ;;
     *"只做科研方向设计"*) echo '{"directions":[{"direction":"刹车","goal":"研究刹车控制","shared":[]}]}' ;;
     *DOCUMENT_JSON*) case "$input" in
-        *独立检查*|*核对引用*) while [ -e '${slow}' ]; do sleep 0.3; done; ${say(['<<<DOCUMENT_JSON', 'DOCUMENT_JSON>>>'], { pass: true, note: '已核对制动周报中的实测数据。' })} ;;
+        *独立检查*|*核对引用*) while [ -e '${slow}' ]; do sleep 0.3; done; ${say(['<<<DOCUMENT_JSON', 'DOCUMENT_JSON>>>'], { pass: true, note: '已核对制动周报中的实测数据。', checks:checkedOptions(['控制初速度','提高力矩'],'固定初速度可以比较制动效果。提高力矩受设备限制',['固定初速度','提高力矩']) })} ;;
         *) ${say(['<<<DOCUMENT_JSON', 'DOCUMENT_JSON>>>'], SURVEY)} ;; esac ;;
     *ROADMAP_JSON*) ${say(['<<<ROADMAP_JSON', 'ROADMAP_JSON>>>'], ROADMAP)} ;;
     *) echo "好的" ;;`;
@@ -48,7 +49,7 @@ async function main() {
   const bin = path.join(work, 'bin'); fs.mkdirSync(bin);
   const project = path.join(work, 'tita-论文'); fs.mkdirSync(project);
   fs.writeFileSync(path.join(project, 'rewards.py'), 'BRAKE = 1.0\n');
-  fs.writeFileSync(path.join(project, '制动周报.md'), '固定初速度可以比较制动效果。\n');
+  fs.writeFileSync(path.join(project, '制动周报.md'), '固定初速度可以比较制动效果。提高力矩受设备限制。\n');
   const userData = path.join(work, 'user-data'); fs.mkdirSync(userData);
   const log = path.join(work, 'ai.log'), slow = path.join(work, 'slow');
   fs.writeFileSync(slow, '');   // the survey's review waits until this file is gone: a step being done, for the picture

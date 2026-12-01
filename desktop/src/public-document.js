@@ -39,7 +39,10 @@ function readOfficial(address, redirects = 0, full = false) {
     const req = https.get(
       url,
       {
-        headers: { Accept: 'text/html,text/plain,application/pdf', 'User-Agent': 'Super-Agent-Documentation' },
+        headers: {
+          Accept: /\/fullTextXML$/i.test(url.pathname) ? 'application/xml' : 'text/html,text/plain,application/pdf,application/xml,text/xml',
+          'User-Agent': 'Super-Agent-Documentation',
+        },
         family: 4,
         lookup: (host, opts, cb) =>
           dns.lookup(host, { family: 4 }).then(({ address, family }) => {
@@ -74,7 +77,7 @@ function readOfficial(address, redirects = 0, full = false) {
         const pdf = /application\/pdf/i.test(type);
         if (res.statusCode !== 200 || (!pdf && !/(?:text\/(?:plain|html|xml)|application\/xml)/i.test(type))) {
           res.resume();
-          reject(new Error('官方文档暂时读不到'));
+          reject(Object.assign(new Error('官方文档暂时读不到'), { retryable: res.statusCode === 429 || res.statusCode >= 500 }));
           return;
         }
         let bytes = 0;
@@ -98,7 +101,7 @@ function readOfficial(address, redirects = 0, full = false) {
         }catch(error){reject(error);}});
       },
     );
-    const timer = setTimeout(() => req.destroy(new Error('读取文档超时')), 8000);
+    const timer = setTimeout(() => req.destroy(new Error('读取文档超时')), full ? 30000 : 8000);
     req.on('close', () => clearTimeout(timer));
     req.on('error', reject);
   });

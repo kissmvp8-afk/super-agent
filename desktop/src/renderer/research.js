@@ -32,6 +32,7 @@
       const r = v.rounds[v.rounds.length - 1];
       let words;
       if (v.status === 'done') words = '这一层做完了' + (v.best !== null ? '，最好的是第 ' + v.best + ' 轮' : '');
+      else if (v.evidenceReview && !v.ask && v.status !== 'stopped') words = '正在补查会影响训练方向的资料：' + v.evidenceReview.questions[0].text;
       else if (v.running && !v.roadmap) words = (nameOf(v.who && v.who.maker) || 'AI') + ' 正在看你的训练项目，拟实验路线图……';
       else if (v.running && r) {
         words = '第 ' + r.n + ' 轮「' + r.title + '」· ' + (v.stepWords[r.step] || r.step);
@@ -42,7 +43,7 @@
       else words = '停着';
       line.append(el('span', 'rs-dot-live' + (v.running ? ' on' : v.ask ? ' ask' : '')), el('span', '', words));
       if (v.running) line.append(button('停下', 'link', () => act(() => api.researchStop(request))));
-      else if (v.status !== 'done' && !v.ask) line.append(button('接着做', 'link', () => act(() => api.researchStart(request))));
+      else if (v.status !== 'done' && !v.ask && (!v.evidenceReview || v.status === 'stopped')) line.append(button('接着做', 'link', () => act(() => api.researchStart(request))));
       return line;
     }
 
@@ -101,6 +102,57 @@
         windows,
       };
     }
+    let supplyDraft = { note: '', files: [] };
+    function supplyBox({ placeholder, submitLabel, submitCls = 'secondary small', onSend }) {
+      const box = el('div', 'material-supply');
+      const ta = el('textarea');
+      ta.rows = 2;
+      ta.maxLength = 2000;
+      ta.value = supplyDraft.note;
+      ta.placeholder = placeholder;
+      ta.setAttribute('aria-label', '补充资料或说明');
+      const filesRow = el('div', 'material-files');
+      const go = button(submitLabel, submitCls, async () => {
+        const note = supplyDraft.note.trim();
+        const files = [...supplyDraft.files];
+        if (!note && !files.length) return;
+        const sent = await onSend({ note, files });
+        if (sent !== false) supplyDraft = { note: '', files: [] };
+      });
+      const syncSubmit = () => {
+        go.disabled = busy || (!supplyDraft.note.trim() && !supplyDraft.files.length);
+      };
+      const drawChips = () => {
+        filesRow.replaceChildren(...supplyDraft.files.map((rel, idx) => {
+          const chip = el('span', 'material-chip', rel);
+          const del = button('×', '', () => { supplyDraft.files.splice(idx, 1); drawChips(); syncSubmit(); });
+          del.setAttribute('aria-label', '移除 ' + rel);
+          chip.append(del);
+          return chip;
+        }));
+      };
+      drawChips();
+      ta.addEventListener('input', () => { supplyDraft.note = ta.value; syncSubmit(); });
+      const bar = el('div', 'rs-actions');
+      if (api.importFloorMaterial) {
+        const pick = button('导入本地资料（PDF/文档/数据）', 'link', async () => {
+          try {
+            const res = await api.importFloorMaterial();
+            if (res && !res.canceled && res.relPath && !supplyDraft.files.includes(res.relPath)) {
+              supplyDraft.files.push(res.relPath);
+              drawChips();
+              syncSubmit();
+            }
+          } catch (e) { error = plainError(e); render(); }
+        });
+        bar.append(pick);
+      }
+      syncSubmit();
+      bar.append(go);
+      box.append(ta, filesRow, bar);
+      return box;
+    }
+
     function roadmapCard() {
       const rm = v.roadmap;
       if (!draft) draft = { thresholds: rm.thresholds.map(t => ({ ...t })), train: rm.train, eval: rm.eval, machine: v.machine || (v.machines[0] && v.machines[0].id) || null, autoRounds: v.autoRounds };
@@ -218,6 +270,16 @@
         card.append(paths);
       }
       if (rm.notes) card.append(el('p', 'rs-notes', (nameOf(rm.by) || 'AI') + '：' + rm.notes));
+      if (!v.confirmed) {
+        const extra = el('details', 'rs-cmds');
+        extra.append(el('summary', '', '补充背景资料或重拟路线图（可选）'));
+        extra.append(supplyBox({
+          placeholder: '如果 AI 看漏了脚本、数据集位置、论文文献或环境约束，写在这里再重拟一遍路线图……',
+          submitLabel: '带补充重拟路线图',
+          onSend: async payload => { await act(() => api.researchRetry(request, { ...payload, regenRoadmap: true })); draft = null; },
+        }));
+        card.append(extra);
+      }
       card.append(el('div', 'rs-label', '指标门槛（软件按数字判过没过）'));
       const table = el('div', 'rs-thresholds');
       draft.thresholds.forEach((t, i) => {
@@ -311,6 +373,13 @@
       }
       bar.firstChild.addEventListener('click', () => act(() => (v.ask.kind === 'paid' ? api.researchApproveRun(request, v.quote?.version) : api.researchRetry(request))));
       card.append(bar);
+      if (v.ask.kind === 'stuck') {
+        card.append(supplyBox({
+          placeholder: '如果因为缺资料、数据集路径、依赖说明或文献而卡住，可直接补在这里或导入文件……',
+          submitLabel: '带着补充再试',
+          onSend: payload => act(() => api.researchRetry(request, payload)),
+        }));
+      }
       return card;
     }
 
@@ -426,6 +495,15 @@
         log.append(el('summary', '', '训练机上最后的输出'), el('pre', 'log', r.run.tail));
         parts.push(log);
       }
+      if (v.userNotes?.length) {
+        const supplied = el('details', 'rs-cmds');
+        supplied.append(el('summary', '', '已补充的资料与说明（' + v.userNotes.length + ' 条）'));
+        for (const entry of [...v.userNotes].reverse()) {
+          const text = [entry.note, entry.files?.length ? '资料：' + entry.files.join('、') : ''].filter(Boolean).join(' · ');
+          if (text) supplied.append(el('p', 'note', text));
+        }
+        parts.push(supplied);
+      }
       if (v.roadmap && !v.ask) {
         const more = el('details', 'rs-cmds');
         more.append(el('summary', '', '路线图'), el('p', '', v.roadmap.goal),
@@ -446,7 +524,7 @@
     }
 
     return {
-      async open(it) { item = it; request = it.id; v = null; draft = null; error = ''; openRounds = new Set(); addingMachine = false; render(); await refresh(); },
+      async open(it) { item = it; request = it.id; v = null; draft = null; supplyDraft = { note: '', files: [] }; error = ''; openRounds = new Set(); addingMachine = false; render(); await refresh(); },
       output(chunk, live) {
         const r = v?.rounds?.[v.rounds.length - 1];
         if (!r?.run) return;

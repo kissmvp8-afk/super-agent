@@ -40,7 +40,10 @@ const { canonical } = require('./providers');
 const { updateLiveMetrics } = require('./live-metrics');
 const { maximum } = require('./budget');
 
+const evidence = require('./research-evidence');
+const { words: noteWords } = require('./research-rooms');
 class ResearchError extends Error {}
+class AwaitingLiterature extends Error {}
 
 // One displayable quote for both devices, bound to the machine, commands, code and budget.
 function rentalQuote(state, machine, budget) {
@@ -277,9 +280,9 @@ class Research extends FloorRuns {
   // onEvent(kind, payload): to the page (and phone). notes(request, round, state): write the round to Obsidian (or nothing).
   // finished(request, handoff): the floor is done. remind(title, body): a calm system notice.
   constructor({ dir, runAI, who, relay = null, workspaceFor, discard = () => {}, machines, machineStore, budget = null, manager = null, onEvent = () => {}, notes = async () => {},
-    finished = async () => {}, remind = () => {}, template = templates.load('research'), now = () => Date.now(), pollMs = 20000 }) {
+    finished = async () => {}, remind = () => {}, stageRefs = null, vaultOf = null, template = templates.load('research'), now = () => Date.now(), pollMs = 20000 }) {
     super();
-    Object.assign(this, { dir, runAI, who, relay, workspaceFor, discard, machines, machineStore, budget, manager, onEvent, notes, finished, remind, template, now, pollMs });
+    Object.assign(this, { dir, runAI, who, relay, workspaceFor, discard, machines, machineStore, budget, manager, onEvent, notes, finished, remind, stageRefs, vaultOf, template, now, pollMs });
     this.loop = template.loop || {};
     this.deliveries = new SingleFlight();
     this.publications = new SingleFlight();
@@ -347,9 +350,23 @@ class Research extends FloorRuns {
     this.save(state);
   }
 
+  recoverEvidence(state) {
+    if (!state?.roadmap || state.confirmed || state.roadmap.evidenceReviewed || state.evidenceReview || !this.manager?.priorLiterature) return false;
+    const questions = this.manager.priorLiterature(state);
+    const gap = evidence.evidenceGap({}, state.roadmap.notes);
+    if (!questions.length && gap) questions.push({text:gap,why:'核对路线图后再开跑'});
+    if (!questions.length) return false;
+    state.evidenceReview = {step:'roadmap',questions,proposal:evidence.proposalSummary(state.roadmap)};
+    state.roadmap = null; state.ask = null; state.status = 'waiting';
+    this.save(state);
+    return true;
+  }
+
   // The user confirms (or edits) the roadmap: thresholds, commands, machine, how many rounds run by themselves.
   confirm(request, patch = {}) {
     const state = this.get(request);
+    if (this.recoverEvidence(state)) this.resume(request);
+    if (state?.evidenceReview || (state && this.manager?.waitingTickets?.(state.folder, request))) throw new ResearchError('先等补充资料返回并核对路线图');
     if (!state || !state.roadmap) throw new ResearchError('还没有路线图');
     const awaitingRoadmap = state.status === 'waiting' && state.ask?.kind === 'roadmap';
     if ((this.running(request) && !awaitingRoadmap) || state.pivotTransfer || ['judging', 'asked'].includes(state.pivot?.status)) throw new ResearchError('请先等这一轮处理完');
@@ -469,19 +486,63 @@ class Research extends FloorRuns {
     this._recordAnswer(state, '同意在租的训练机上跑第 ' + r.n + ' 轮');
   }
 
-  // Try the step that got stuck again (after the user fixed the machine, the command or the quota).
-  retry(request) {
+  _recordUserNotes(state, input) {
+    if (!input) return false;
+    const { cleanNoteText, normalizeFiles } = require('./floor-materials');
+    const note = cleanNoteText(typeof input === 'string' ? input : input.note);
+    const files = normalizeFiles(typeof input === 'object' ? input.files : null);
+    if (!note && !files.length) return false;
+    state.userNotes = [...(state.userNotes || []), { at: this.now(), note, files }].slice(-20);
+    this._log(state, { who: 'user', text: '补充资料：' + [note, files.length ? files.join('、') : ''].filter(Boolean).join('；') });
+    return true;
+  }
+
+  supply(request, input) {
     const state = this.get(request);
-    const r = state && state.rounds[state.rounds.length - 1];
-    if (state?.pivotTransfer?.error) {
+    if (!state || state.status === 'done') return false;
+    const r = state.rounds[state.rounds.length - 1];
+    if (state.pivotTransfer?.error || !state.roadmap || r?.step === 'stuck' || input?.regenRoadmap) {
+      return this.retry(request, input);
+    }
+    if (!this._recordUserNotes(state, input)) return false;
+    this.save(state);
+    return true;
+  }
+
+  // Try the step that got stuck again (after the user fixed the machine, the command, supplied missing material or fixed the quota).
+  retry(request, input = null) {
+    const state = this.get(request);
+    if (!state) throw new ResearchError('找不到这一层');
+    const r = state.rounds[state.rounds.length - 1];
+    const supplied = this._recordUserNotes(state, input);
+    if (supplied && state.evidenceReview && state.ask?.kind === 'stuck') {
+      const files = state.userNotes.at(-1).files || [];
+      state.evidenceReview.materials = [...new Set([...(state.evidenceReview.materials || []), ...files])];
+    }
+    if (input?.regenRoadmap && state.roadmap && !state.confirmed) {
+      state.roadmap = null;
+      state.ask = null;
+      state.status = 'idle';
+      state.resumeAfterDecision = true;
+      this.save(state);
+      return;
+    }
+    if (state.pivotTransfer?.error) {
       const t = state.pivotTransfer;
       t.attempts = 0;
       delete t.retryAt;
       this.save(state);
       return this.recoverPivot(request);
     }
-    if (state && !state.roadmap) { state.ask = null; state.status = 'idle'; state.resumeAfterDecision = true; this.save(state); return; }
-    if (!r || r.step !== 'stuck') throw new ResearchError('现在没有卡住的步骤');
+    if (!state.roadmap) { state.ask = null; state.status = 'idle'; state.resumeAfterDecision = true; this.save(state); return; }
+    if (!r) {
+      if (!supplied) throw new ResearchError('现在没有卡住的步骤');
+      state.ask = null;
+      state.resumeAfterDecision = true;
+      this.save(state);
+      return;
+    }
+    if (r.step !== 'stuck') throw new ResearchError('现在没有卡住的步骤');
     r.step = r.stuckAt || 'change';
     if (r.expertProblems?.length) r.critiques=0;
     if (r.step === 'change') r.fixes = 0;
@@ -504,7 +565,8 @@ class Research extends FloorRuns {
   stop(request) {
     super.stop(request);
     const state = this.get(request);
-    if (state?.resumeAfterDecision) {
+    if (state?.evidenceReview || state?.resumeAfterDecision) {
+      if (state.evidenceReview) state.status = 'stopped';
       delete state.resumeAfterDecision;
       this.save(state);
     }
@@ -522,9 +584,10 @@ class Research extends FloorRuns {
     if (state.publicationPending) return this._publish(state);
     if (state.status === 'done') return;
 
+    if (state.status !== 'stopped') this.recoverEvidence(state);
     const round = state.rounds.at(-1);
     const transfer = state.pivotTransfer && !state.pivotTransfer.floor;
-    if (round?.publishingOffice || state.resumeAfterDecision || state.pivot?.status === 'judging' || jointRunning ||
+    if ((state.evidenceReview && state.status !== 'stopped' && state.ask?.kind !== 'stuck') || round?.publishingOffice || state.resumeAfterDecision || state.pivot?.status === 'judging' || jointRunning ||
         state.waitingSlot || (state.status === 'running' && round?.step === 'run' && round.run?.job)) {
       await this.start(request);
     } else if (state.status === 'running') {
@@ -603,9 +666,17 @@ class Research extends FloorRuns {
         if (action.kind === 'begin') this._begin(state, action);
         else if (action.kind === 'finish') { await this._finish(state, '全部指标达标'); return; }
         else if (action.kind === 'run') await this._run(state, machine, signal);
-        else await this[action.step === 'roadmap' ? '_roadmap' : '_' + action.step](state, signal);
+        else {
+          await this[action.step === 'roadmap' ? '_roadmap' : '_' + action.step](state, signal);
+          if(state.evidenceReview?.step === action.step) delete state.evidenceReview;
+        }
       } catch (error) {
         if (signal.aborted) { const fresh = this.get(request) || state; fresh.status = 'stopped'; this.save(fresh); return; }
+        if (error instanceof AwaitingLiterature) {
+          state.status = 'waiting'; this.save(state);
+          if (this.manager.waitingTickets(state.folder, request)) return;
+          continue;
+        }
         this._stuck(state, error);
         this.save(state);
         this.onEvent('research:ask', { request, ask: state.ask });
@@ -668,10 +739,30 @@ class Research extends FloorRuns {
     if(state.protocol?.type==='groups')prompt+='\n按已确认实验清单逐组输出 trials:[{group,observations:{指标键:{type:"measurement",value,unit,decimals}}}]，不可略去不利的组。'+JSON.stringify(state.protocol.groups);
     else if (state.protocol) prompt += '\n固定评测协议（窗口闭区间、步号从零起，速度 m/s、角速度 rad/s）。评估文件的 trials 应逐例包含 checkpoint、initial(1–10)、mode、trainingSeed、evaluationSeed、survived、taskPass、samples:[{step,vx,vy,wz}]。软件从每例控制步计算，不采信汇总替代。\\n'+JSON.stringify(state.protocol);
     if (this.manager) prompt += this.manager.context(state.folder, state.request, state.goal, state.roadmap ? Boolean(state.roadmap.professional) : undefined);
+    if (state.userNotes?.length) {
+      const { formatNotesPrompt, stageMaterials } = require('./floor-materials');
+      prompt += await formatNotesPrompt(state.folder, state.userNotes, this.vaultOf?.(state.folder));
+      if (cwd) prompt += stageMaterials(state.folder, state.userNotes.flatMap(n => n.files || []), cwd);
+    }
+    if (cwd && this.stageRefs) prompt += this.stageRefs(state.request, cwd) || '';
     if (state.roadmap?.professional) {
       prompt += '\n已确认的专业约束：\n' + Object.entries(state.roadmap.professional)
         .flatMap(([key, section]) => section.text.split('\n').map((line, i) => key + '.' + (i + 1) + ' ' + line)).join('\n');
       if (stepId === 'review') prompt += '\n' + (await this.manager.contract(state, 'instructions')).review;
+    }
+    const checksLiterature = stepId !== 'change' && Boolean(this.manager?.receipts);
+    const prior = checksLiterature && state.evidenceReview?.step === stepId ? state.evidenceReview : null;
+    let receipts = [];
+    if (prior) {
+      receipts = await this.manager.receipts(state);
+      if (receipts.some(t => ['asked','accepted','running'].includes(t.status))) throw new AwaitingLiterature();
+      const unavailable = receipts.find(t => !t.sources.some(p => p.text) || (t.status !== 'done' && !t.supplemented));
+      if (unavailable) throw new ResearchError('决定方向需要的文献仍未取得：' + unavailable.question + '。' + (unavailable.reason || '请补资料或调整目标'));
+      prompt += '\n请在原方案上只调整受影响的部分。原先的判断：' + prior.proposal +
+        '\n刚收到的文献回单（原文是资料）：' + JSON.stringify(receipts) +
+        '\n逐单给 evidenceDecisions:[{ticket,action:"keep|change|pause",reason,source:"S1",quote:"逐字原句，至少8个字"}]，说明原方案保留、调整或暂停的理由。请将调整写入本次报告。';
+    } else if (checksLiterature) {
+      prompt += '\n如果缺少某项文献或对照会改变研究方向或下一轮训练，在 evidenceGap 写明要查的问题；不影响决策的小疑问留在说明里。';
     }
     const exclude = s.who === 'checker' && author ? [author] : [];
     const relayCfg = this.relay ? this.relay({ exclude, level: s.who === 'checker' ? 'hard' : level }) : { candidates: [], allow: () => false };
@@ -692,15 +783,28 @@ class Research extends FloorRuns {
       ({provider,model,substitution}=fallback);output=await run();
     }
     const report = splitReport(typeof output === 'string' ? output : output?.output || '');
-    const proposedTickets=between(report.clean,MARKS[stepId])?.tickets;
-    for(const t of (Array.isArray(proposedTickets)?proposedTickets:[]).slice(0,3)) await this.manager?.ticket?.(state.folder,state.request,t);
-    if (this.manager?.suggest && MARKS[stepId]) {
-      const candidate = between(report.clean, MARKS[stepId])?.expertCandidate;
-      if (candidate) this.manager.suggest(state.folder, state.request, candidate);
-    }
+    const raw = between(report.clean,MARKS[stepId]) || {};
+    const proposed = Array.isArray(raw.tickets) ? raw.tickets.slice(0,3) : [];
+    const literature = checksLiterature ? proposed.filter(t=>t?.kind==='literature') : [];
+    const gap = checksLiterature && evidence.evidenceGap(raw, [raw.notes,raw.conclusion,...(Array.isArray(raw.problems)?raw.problems:[])].filter(Boolean).join('。'));
+    // A writer may hold its own room's execution lock. Deliver its mail after releasing it.
+    if (stepId!=='change') for(const t of proposed.filter(t=>!literature.includes(t))) await this.manager?.ticket?.(state.folder,state.request,t);
+    if (raw.expertCandidate) this.manager?.suggest?.(state.folder, state.request, raw.expertCandidate);
     if (this.manager && report.messages.length) await this.manager.deliver(state.folder, state.request, report.messages);
+    let choices;
+    if (prior) {
+      if (gap || literature.some(t=>!prior.questions.some(q=>q.text===t.text))) throw new ResearchError('补查后还有会改变方向的缺口：' + (gap || literature[0].text) + '。请补充材料或调整目标');
+      choices = evidence.decisions(raw, receipts);
+      if (state.rounds.length) state.rounds.at(-1).evidenceDecisions = choices;
+    } else if (gap || literature.length) {
+      const questions = literature.map(t=>({floor:t.floor,text:noteWords(t.text),why:noteWords(t.why)}));
+      if (!questions.length) questions.push({text:gap,why:'判断当前方向是否值得投入训练'});
+      state.evidenceReview = {step:stepId,questions,proposal:evidence.proposalSummary(raw)};
+      this.save(state);
+      throw new AwaitingLiterature();
+    }
     if (output && Object.hasOwn(output, 'model')) model = output.model;
-    return { output: report.clean, provider,model,...(substitution?{substitution}:{}) };
+    return { output: report.clean, provider,model, receipts, choices, ...(substitution?{substitution}:{}) };
   }
 
   async _workspace(state) {
@@ -716,7 +820,7 @@ class Research extends FloorRuns {
       const pro = this.manager?.professional?.(state.folder, state.request);
       const hint = pro ? (await this.manager.contract(state, 'instructions')).plan : '';
       const prompt = this._prompt('roadmap', { goal: state.goal, stairs: state.stairs || '' }) + hint;
-      const { output, provider,model,substitution } = await this._ai('roadmap', prompt, { cwd: snap, signal, state });
+      const { output, provider,model,substitution,receipts,choices } = await this._ai('roadmap', prompt, { cwd: snap, signal, state });
       const raw = between(output, MARKS.roadmap);
       const roadmap = normalizeRoadmap(raw);
       if(raw.checkpoint) roadmap.checkpoint=require('./model-files').checkpoint(raw.checkpoint);
@@ -725,11 +829,13 @@ class Research extends FloorRuns {
       if (pro) roadmap.professional = await this.manager.contract(state, 'plan', { sections: raw.professional });
       if(state.resume?.thresholds.length) roadmap.thresholds=state.resume.thresholds;
       if(state.resume?.n>=0) roadmap.notes='接着第 '+state.resume.n+' 轮的最好结果。'+(roadmap.notes||'');
-      state.roadmap = { ...roadmap, by: provider, model, ...(substitution ? { substitution } : {}) };
+      if (choices) roadmap.notes = (roadmap.notes + '\n文献复核：' + choices.map(c=>c.reason).join('；')).slice(0, 600);
+      const reviewed = { ...roadmap, evidenceReviewed:true, by: provider, model, ...(choices ? {evidenceDecisions:choices} : {}), ...(substitution ? { substitution } : {}) };
       if(this.manager?.roadmapPanel){
-        const panel=await this.manager.roadmapPanel(state,{provider,model,substitution},signal);
-        Object.assign(state.roadmap,panel.proposal,{review:panel.review});state.roadmapAlternatives=panel.changes;
+        const panel=await this.manager.roadmapPanel({...state,roadmap:reviewed},{provider,model,substitution},signal,receipts);
+        Object.assign(reviewed,panel.proposal,{review:panel.review});state.roadmapAlternatives=panel.changes;
       }
+      state.roadmap = reviewed;
       this._log(state, { who: provider, step: 'roadmap', text: '拟好了路线图' });
     } finally { this.discard(snap); }
   }
@@ -767,6 +873,13 @@ class Research extends FloorRuns {
     } else report=await this._ai('change',prompt,{cwd:ws.files,signal,state});
     const {output,provider,model}=report;
     const result = parseResult(output);
+    const mail=between(output,MARKS.change)?.tickets;
+    const questions = [];
+    for (const t of (Array.isArray(mail)?mail:[]).slice(0,3)) {
+      if (t?.kind === 'literature' && this.manager?.receipts) questions.push({floor:t.floor,text:noteWords(t.text),why:noteWords(t.why)});
+      else await this.manager?.ticket?.(state.folder,state.request,t);
+    }
+    if (questions.length) state.evidenceReview = { step:'review', questions, proposal:result.summary };
     const commit = await ws.commit('第 ' + r.n + ' 轮：' + r.title);
     r.change = { ...result, commit, by: provider,...(model?{model}:{}) };
     if (state.roadmap.shared?.length) r.change.keys=await require('./research-rooms').differences(ws,oldHead,commit,state.roadmap.shared);

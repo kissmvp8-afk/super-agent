@@ -23,7 +23,7 @@ async function main() {
     SUPER_AGENT_USER_DATA: path.join(work, 'user-data'), SUPER_AGENT_OFFLINE: '1' } });
   try {
     const page = await app.firstWindow();
-    await page.getByText('你好，想做点什么？').waitFor();
+    await page.locator('#home #assistant-input').waitFor();
     // the bundled runtimes, as the app's main process sees them
     const seen = await app.evaluate(({ app: electronApp }) => {
       const { execFileSync } = process.mainModule.require('node:child_process');
@@ -43,9 +43,12 @@ async function main() {
     assert.ok(seen.prefix.startsWith(path.join(work, 'user-data')), 'AI programs install into the app\'s own folder');
     // the Python backend works: a request goes in and comes back
     await app.evaluate(({ dialog }, folder) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] }); }, project);
-    await page.getByRole('button', { name: '选择文件夹' }).click();
-    await page.locator('#guide-input').fill('做一个记账小工具');   // the first request goes in from the first-use guide
-    await page.locator('#guide-send').click();
+    const choose = page.locator('#projects-choose');
+    if (!await choose.isVisible()) await page.locator('#left-toggle').click();
+    await choose.click();
+    await page.locator('#home').waitFor({state:'hidden'});
+    await page.locator('#input').fill('做一个记账小工具');
+    await page.locator('#send').click();
     await page.locator('.message .state', { hasText: '已记下' }).waitFor();
     // npm is there for installing the AI programs ("安装" in the AI drawer)
     await page.evaluate(() => window.superAgent.chooseProviders(['claude']));

@@ -1,4 +1,5 @@
 'use strict';
+const { checkedOptions } = require('./survey-fixture');
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -247,11 +248,12 @@ test('3. Rate-limit auto-relay switches seamlessly while preserving independent 
       if (pid === 'codex') throw new Error('429 usage limit reached');
       const obj = pid === 'claude'
         ? { options: [{ title: '甲', tradeoff: '快' }, { title: '乙', tradeoff: '稳' }], chosen: '甲', reason: '合适', sources: ['资料A'] }
-        : { pass: true, note: '两方案有出处' };
+        : { pass: true, note: '两方案有出处', checks: checkedOptions(['甲','乙'],'方法甲偏重速度，方法乙偏重稳定性') };
       return { tail: '<<<DOCUMENT_JSON\n' + JSON.stringify(obj) + '\nDOCUMENT_JSON>>>' };
     },
   });
-  docs.create('/tmp/demo', 's1', 'survey', '调研制动方案');
+  fs.writeFileSync(path.join(root,'资料A.md'),'方法甲偏重速度，方法乙偏重稳定性。');
+  docs.create(root, 's1', 'survey', '调研制动方案');
   await docs.start('s1');
   const final = docs.get('s1');
   assert.equal(final.status, 'done');
@@ -389,12 +391,13 @@ test('a reviewer that ends without its report hands the step to another AI inste
       if (pid === 'antigravity') return { output: '我先用命令查一下版本号', tail: '我先用命令查一下版本号' };   // stopped before answering
       const obj = pid === 'claude'
         ? { options: [{ title: '甲', tradeoff: '快' }, { title: '乙', tradeoff: '稳' }], chosen: '甲', reason: '合适', sources: ['资料A'] }
-        : { pass: true, note: '两方案有出处' };
+        : { pass: true, note: '两方案有出处', checks: checkedOptions(['甲','乙'],'方法甲偏重速度，方法乙偏重稳定性') };
       return { tail: '<<<DOCUMENT_JSON\n' + JSON.stringify(obj) + '\nDOCUMENT_JSON>>>' };
     },
   });
   try {
-    docs.create('/tmp/demo', 's1', 'survey', '调研制动方案');
+    fs.writeFileSync(path.join(root,'资料A.md'),'方法甲偏重速度，方法乙偏重稳定性。');
+    docs.create(root, 's1', 'survey', '调研制动方案');
     await docs.start('s1');
     const final = docs.get('s1');
     assert.equal(final.status, 'done');

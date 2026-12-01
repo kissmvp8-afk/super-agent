@@ -1,4 +1,5 @@
 'use strict';
+const { checkedOptions } = require('./survey-fixture');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -131,10 +132,12 @@ test('manager mail leaves the original module messages in the report', () => {
 });
 
 test('the reviewer must be independent and the next floor receives the reviewed sources', async t => {
-  const root = temp(t), floors = new FloorStore(path.join(root, 'floors.json')), folder = '/tita';
+  const root = temp(t), floors = new FloorStore(path.join(root, 'floors.json')), folder = path.join(root, 'tita');
+  fs.mkdirSync(folder);
   const [survey, research] = floors.add(folder, [{ template: 'survey' }, { template: 'research' }]);
   floors.assign(folder, survey, 'r');
-  const sources = ['测试资料：制动周报'];
+  const sources = ['制动周报'];
+  fs.writeFileSync(path.join(folder,'制动周报.md'),'调摩擦和调奖励均可在现有仿真下验证。');
   const draft = { options: [{ title: '调摩擦', tradeoff: '可能降低稳定性' }, { title: '调奖励', tradeoff: '可快速验证' }],
     chosen: '调奖励', reason: '能在现有仿真条件下验证', sources };
   const calls = [];
@@ -144,7 +147,7 @@ test('the reviewer must be independent and the next floor receives the reviewed 
     manager: { context: () => '', deliver() {} }, changed() {},
     runAI: async id => {
       calls.push(id);
-      const obj = id === 'claude' ? draft : { pass: true, note: '两种方案均有依据' };
+      const obj = id === 'claude' ? draft : { pass: true, note: '两种方案均有依据', checks: checkedOptions(['调摩擦','调奖励'],'调摩擦和调奖励均可在现有仿真下验证') };
       return { tail: '<<<DOCUMENT_JSON\n' + JSON.stringify(obj) + '\nDOCUMENT_JSON>>>' };
     },
     publish: s => floors.finish(folder, survey, s.draft, s.handoff),

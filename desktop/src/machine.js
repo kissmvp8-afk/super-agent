@@ -452,12 +452,15 @@ class Machines {
   async reference(machine, original, rel, signal) {
     if(typeof rel!=='string')throw new MachineError('请确认权重和配置的位置');
     const remote=rel.replace(/\\/g,'/');
-    if(!safeInventoryPath(machine.kind==='local'?rel:remote.replace(/^(?:[A-Za-z]:)?\//,'')))throw new MachineError('请确认权重和配置的位置');
+    if(!safeInventoryPath(machine.kind==='local'?remote:remote.replace(/^(?:[A-Za-z]:)?\//,'')))throw new MachineError('请确认权重和配置的位置');
     if(machine.kind==='local') {
-      const root=fs.realpathSync(original), file=path.join(root,...rel.split('/'));
-      const actual=await fs.promises.realpath(file).catch(()=>null);
-      if(actual!==file || !(await fs.promises.stat(file)).isFile()) throw new MachineError('在原位置找不到文件：'+rel);
-      if(assetPath(rel) && fs.statSync(file).size<1024 && fs.readFileSync(file,'utf8').startsWith('version https://git-lfs.github.com/spec/')) throw new MachineError('原位置只有 Git LFS 指针，请选择已有实际权重的文件夹');
+      // Check each component under the selected root. Windows can spell the same real path two different ways.
+      let file;
+      try { file = require('./vault-files').locate(path.resolve(original), remote.split('/')); }
+      catch { throw new MachineError('在原位置找不到普通文件：' + rel); }
+      const stat = fs.lstatSync(file, { throwIfNoEntry:false });
+      if (!stat?.isFile()) throw new MachineError('在原位置找不到文件：' + rel);
+      if(assetPath(remote) && stat.size<1024 && fs.readFileSync(file,'utf8').startsWith('version https://git-lfs.github.com/spec/')) throw new MachineError('原位置只有 Git LFS 指针，请选择已有实际权重的文件夹');
       if(/[\x00-\x1f]/.test(file) || /[\x24\x60%!"^&|<>();{}]/.test(file)) throw new MachineError('本机命令不能安全引用此位置');
       return process.platform==='win32'?'"'+file+'"':"'"+file.replace(/'/g,"'\\''")+"'";
     }
