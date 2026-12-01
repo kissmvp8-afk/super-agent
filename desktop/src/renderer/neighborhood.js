@@ -33,7 +33,25 @@ window.Neighborhood = (() => {
     } else if (it.kind === 'expert-draft') row.append(pick('留下', true, true), pick('放弃草稿', false));
     else if (it.kind === 'patrol' && it.patrol === 'train') row.append(pick('停下本轮止损', 'stop', false));
     else if (it.kind === 'ticket') {
-      if (it.needsDetail) {   // the order has no steps yet: one line of what to do and where the result goes, then it is planned
+      if (it.needsMaterial) {
+        const say = node('input', 'city-decide-input');
+        say.placeholder = '输入开放全文链接，或补充检索词'; say.maxLength = 400; say.setAttribute('aria-label', '补充文献链接或说明');
+        const submit = pick('补充后继续', () => ({ approve: true, detail: say.value }), true);
+        submit.disabled = true; say.addEventListener('input', () => { submit.disabled = !say.value.trim(); });
+        row.append(say);
+        if (typeof window !== 'undefined' && window.superAgent?.importFloorMaterial) {
+          const uploadBtn = button('city-decide-btn main', '导入本地文献并继续', async () => {
+            busy(true);
+            try {
+              const res = await window.superAgent.importFloorMaterial();
+              if (!res || res.canceled || !res.relPath) { busy(false); return; }
+              await onDecide(it, { approve: true, files: [res.relPath], detail: say.value });
+            } catch { busy(false); }
+          });
+          row.append(uploadBtn);
+        }
+        row.append(submit, pick('不做', { approve: false }));
+      } else if (it.needsDetail) {   // the order has no steps yet: one line of what to do and where the result goes, then it is planned
         const say = node('input', 'city-decide-input');
         say.placeholder = '补一句：做到什么程度、结果放哪'; say.maxLength = 400; say.setAttribute('aria-label', '补充这张递单');
         const go = pick('补充后去做', () => ({ approve: true, detail: say.value }), true);

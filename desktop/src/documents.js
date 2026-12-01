@@ -29,9 +29,9 @@ function handoff(template, data) {
 }
 
 class Documents extends FloorRuns {
-  constructor({ dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, paperSources, paperRoot, paperDrafts }) {
+  constructor({ dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, paperSources, paperRoot, paperDrafts, vaultOf = null }) {
     super();
-    Object.assign(this, { dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, paperSources, paperRoot, paperDrafts });
+    Object.assign(this, { dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, paperSources, paperRoot, paperDrafts, vaultOf });
   }
   file(id) {
     if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(id)) throw new Error('需求编号不对');
@@ -90,6 +90,34 @@ class Documents extends FloorRuns {
     this.resume(id);
   }
 
+  supply(folder, id, input = {}) {
+    const s = this._document(folder, id);
+    if (s.status === 'running') throw new Error('正在整理中，请等这一步停下后再补充资料');
+    const { cleanNoteText, normalizeFiles, formatNotesPrompt } = require('./floor-materials');
+    const note = cleanNoteText(typeof input === 'string' ? input : input.note);
+    const files = normalizeFiles(typeof input === 'object' ? input.files : null);
+    if (!note && !files.length) throw new Error('请先填写补充说明或导入本地资料');
+    s.userNotes = [...(s.userNotes || []), { at: Date.now(), note, files }].slice(-20);
+    const line = [note, files.length ? '附带资料：' + files.map(f => '[[' + f + ']]').join('、') : ''].filter(Boolean).join('；');
+    if (s.paper) {
+      if (s.status === 'setup') {
+        this.save(s);
+        return s;
+      }
+      const c = s.paper.sections[s.paper.index];
+      if (c) c.feedback = [c.feedback, '用户补充：' + line].filter(Boolean).join('\n');
+    } else {
+      s.feedback = [s.feedback, '用户补充：' + line].filter(Boolean).join('\n');
+      s.step = 'draft';
+      s.drafts = 0;
+    }
+    s.error = null;
+    s.status = 'idle';
+    this.save(s);
+    this.resume(id);
+    return s;
+  }
+
   async rebuildPaper(folder, id, options = {}) {
     const s = this._document(folder, id);
     const original = JSON.stringify(s);
@@ -131,8 +159,11 @@ class Documents extends FloorRuns {
         const stepModel = s.step === 'draft' ? model : checkerModel;
         if (!provider || (s.step === 'review' && provider === s.author)) throw new Error('需要另一家已连接的 AI 独立复核，请在「AI 助手」中连接后继续');
         const stepName = templates.step(t, s.step).name;
+        const extraNotes = s.userNotes?.length
+          ? await require('./floor-materials').formatNotesPrompt(s.folder, s.userNotes, this.vaultOf?.(s.folder))
+          : '';
         const prompt = templates.say(t, s.step, { goal: s.goal, stairs: this.context(s.folder, id),
-          feedback: s.feedback, draft: JSON.stringify(s.draft || {}) }) + this.manager.context(s.folder, id)
+          feedback: s.feedback, draft: JSON.stringify(s.draft || {}) }) + extraNotes + this.manager.context(s.folder, id)
           + '\n用 <<<DOCUMENT_JSON 和 DOCUMENT_JSON>>> 两行包住返回的 JSON。';
         const exclude = s.step === 'review' ? [s.author] : [];
         const run=async(job,extra='')=>{

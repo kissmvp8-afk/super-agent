@@ -277,9 +277,9 @@ class Research extends FloorRuns {
   // onEvent(kind, payload): to the page (and phone). notes(request, round, state): write the round to Obsidian (or nothing).
   // finished(request, handoff): the floor is done. remind(title, body): a calm system notice.
   constructor({ dir, runAI, who, relay = null, workspaceFor, discard = () => {}, machines, machineStore, budget = null, manager = null, onEvent = () => {}, notes = async () => {},
-    finished = async () => {}, remind = () => {}, template = templates.load('research'), now = () => Date.now(), pollMs = 20000 }) {
+    finished = async () => {}, remind = () => {}, stageRefs = null, vaultOf = null, template = templates.load('research'), now = () => Date.now(), pollMs = 20000 }) {
     super();
-    Object.assign(this, { dir, runAI, who, relay, workspaceFor, discard, machines, machineStore, budget, manager, onEvent, notes, finished, remind, template, now, pollMs });
+    Object.assign(this, { dir, runAI, who, relay, workspaceFor, discard, machines, machineStore, budget, manager, onEvent, notes, finished, remind, stageRefs, vaultOf, template, now, pollMs });
     this.loop = template.loop || {};
     this.deliveries = new SingleFlight();
     this.publications = new SingleFlight();
@@ -469,19 +469,59 @@ class Research extends FloorRuns {
     this._recordAnswer(state, '同意在租的训练机上跑第 ' + r.n + ' 轮');
   }
 
-  // Try the step that got stuck again (after the user fixed the machine, the command or the quota).
-  retry(request) {
+  _recordUserNotes(state, input) {
+    if (!input) return false;
+    const { cleanNoteText, normalizeFiles } = require('./floor-materials');
+    const note = cleanNoteText(typeof input === 'string' ? input : input.note);
+    const files = normalizeFiles(typeof input === 'object' ? input.files : null);
+    if (!note && !files.length) return false;
+    state.userNotes = [...(state.userNotes || []), { at: this.now(), note, files }].slice(-20);
+    this._log(state, { who: 'user', text: '补充资料：' + [note, files.length ? files.join('、') : ''].filter(Boolean).join('；') });
+    return true;
+  }
+
+  supply(request, input) {
     const state = this.get(request);
-    const r = state && state.rounds[state.rounds.length - 1];
-    if (state?.pivotTransfer?.error) {
+    if (!state || state.status === 'done') return false;
+    const r = state.rounds[state.rounds.length - 1];
+    if (state.pivotTransfer?.error || !state.roadmap || r?.step === 'stuck' || input?.regenRoadmap) {
+      return this.retry(request, input);
+    }
+    if (!this._recordUserNotes(state, input)) return false;
+    this.save(state);
+    return true;
+  }
+
+  // Try the step that got stuck again (after the user fixed the machine, the command, supplied missing material or fixed the quota).
+  retry(request, input = null) {
+    const state = this.get(request);
+    if (!state) throw new ResearchError('找不到这一层');
+    const r = state.rounds[state.rounds.length - 1];
+    const supplied = this._recordUserNotes(state, input);
+    if (input?.regenRoadmap && state.roadmap && !state.confirmed) {
+      state.roadmap = null;
+      state.ask = null;
+      state.status = 'idle';
+      state.resumeAfterDecision = true;
+      this.save(state);
+      return;
+    }
+    if (state.pivotTransfer?.error) {
       const t = state.pivotTransfer;
       t.attempts = 0;
       delete t.retryAt;
       this.save(state);
       return this.recoverPivot(request);
     }
-    if (state && !state.roadmap) { state.ask = null; state.status = 'idle'; state.resumeAfterDecision = true; this.save(state); return; }
-    if (!r || r.step !== 'stuck') throw new ResearchError('现在没有卡住的步骤');
+    if (!state.roadmap) { state.ask = null; state.status = 'idle'; state.resumeAfterDecision = true; this.save(state); return; }
+    if (!r) {
+      if (!supplied) throw new ResearchError('现在没有卡住的步骤');
+      state.ask = null;
+      state.resumeAfterDecision = true;
+      this.save(state);
+      return;
+    }
+    if (r.step !== 'stuck') throw new ResearchError('现在没有卡住的步骤');
     r.step = r.stuckAt || 'change';
     if (r.expertProblems?.length) r.critiques=0;
     if (r.step === 'change') r.fixes = 0;
@@ -668,6 +708,12 @@ class Research extends FloorRuns {
     if(state.protocol?.type==='groups')prompt+='\n按已确认实验清单逐组输出 trials:[{group,observations:{指标键:{type:"measurement",value,unit,decimals}}}]，不可略去不利的组。'+JSON.stringify(state.protocol.groups);
     else if (state.protocol) prompt += '\n固定评测协议（窗口闭区间、步号从零起，速度 m/s、角速度 rad/s）。评估文件的 trials 应逐例包含 checkpoint、initial(1–10)、mode、trainingSeed、evaluationSeed、survived、taskPass、samples:[{step,vx,vy,wz}]。软件从每例控制步计算，不采信汇总替代。\\n'+JSON.stringify(state.protocol);
     if (this.manager) prompt += this.manager.context(state.folder, state.request, state.goal, state.roadmap ? Boolean(state.roadmap.professional) : undefined);
+    if (state.userNotes?.length) {
+      const { formatNotesPrompt, stageMaterials } = require('./floor-materials');
+      prompt += await formatNotesPrompt(state.folder, state.userNotes, this.vaultOf?.(state.folder));
+      if (cwd) prompt += stageMaterials(state.folder, state.userNotes.flatMap(n => n.files || []), cwd);
+    }
+    if (cwd && this.stageRefs) prompt += this.stageRefs(state.request, cwd) || '';
     if (state.roadmap?.professional) {
       prompt += '\n已确认的专业约束：\n' + Object.entries(state.roadmap.professional)
         .flatMap(([key, section]) => section.text.split('\n').map((line, i) => key + '.' + (i + 1) + ' ' + line)).join('\n');

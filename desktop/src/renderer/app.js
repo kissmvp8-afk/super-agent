@@ -967,7 +967,7 @@
     const talkFloor = state.project && !atHome ? pickedFloor() : null;
     const turns = floorTurns(talkFloor);
     const sig = JSON.stringify([items.map(i => [i.id, i.text, i.plain, i.outline, i.work, (floorOf.get(i.id) || {}).research ? floorOf.get(i.id).research[i.id] : null]),
-      talkFloor ? talkFloor.id : null, turns.map(t => [t.key, t.ticket && t.ticket.needsDetail])]);
+      talkFloor ? talkFloor.id : null, turns.map(t => [t.key, t.ticket && t.ticket.needsDetail, t.ticket && t.ticket.needsMaterial, t.ticket && t.ticket.decision])]);
     if (sig === messagesSig) return;
     messagesSig = sig;
     const firstDraw = seenMessages.size === 0;
@@ -1271,10 +1271,11 @@
     const li = el('li', 'floor-said ask');
     li.dataset.id = turn.key;
     const it = turn.ticket
-      ? { kind: 'ticket', ...place, ticket: turn.ticket.id, needsDetail: Boolean(turn.ticket.needsDetail) }
+      ? { kind: 'ticket', ...place, ticket: turn.ticket.id, needsDetail: Boolean(turn.ticket.needsDetail), needsMaterial: Boolean(turn.ticket.needsMaterial) }
       : { kind: 'joint-plan', ...place, joint: turn.joint.id };
-    li.append(el('div', 'floor-said-who', turn.ticket ? '递单等你确认' : '联合训练方案等你确认'),
+    li.append(el('div', 'floor-said-who', turn.ticket ? (turn.ticket.needsMaterial ? '文献递单等你补资料' : '递单等你确认') : '联合训练方案等你确认'),
       el('div', 'text', turn.ticket ? turn.ticket.text : turn.joint.why || ''));
+    if (turn.ticket?.needsMaterial && turn.ticket.decision) li.append(el('p', 'note', turn.ticket.decision));
     if (window.Neighborhood?.decisionRow) li.append(window.Neighborhood.decisionRow(it, decideOnBoard));
     return li;
   }
@@ -1321,6 +1322,7 @@
       const statusText = d.status === 'setup' ? '确认目录后开始分章写作'
         : d.status === 'queued' ? '等下层交付后自动开工'
         : d.status === 'done' ? '已完成独立复核'
+        : d.waitingForTicket ? '正在等待其他楼层交付所需资料或实验'
         : d.error || (d.step === 'review' ? '另一家 AI 正在复核' : '正在整理资料');
       const hero = el('section', 'card doc-hero');
       const trouble = d.error && !['setup', 'queued', 'done'].includes(d.status)
@@ -1344,6 +1346,26 @@
         hero.append(prog);
       }
       shell.append(head, hero);
+
+      if (Array.isArray(d.waitingTickets) && d.waitingTickets.length) {
+        const tCard = el('section', 'card doc-tickets');
+        tCard.append(el('div', 'tag', '跨层待办 · 等这一步所需资料'));
+        const curCity = projectsCache.find(p => p.folder === state.project?.folder)?.cityId;
+        for (const t of d.waitingTickets) {
+          const row = el('div', 'doc-ticket-row');
+          row.append(el('p', 'text', (t.toName ? '交给「' + t.toName + '」：' : '') + t.text));
+          if (t.decision) row.append(el('p', 'note', t.decision));
+          if (t.needsUser && window.Neighborhood?.decisionRow) {
+            const item = { kind: 'ticket', project: curCity, floor: t.to, ticket: t.id, needsDetail: Boolean(t.needsDetail), needsMaterial: Boolean(t.needsMaterial) };
+            row.append(window.Neighborhood.decisionRow(item, async (it, value) => {
+              await decideOnBoard(it, value);
+              await renderDocument('view');
+            }));
+          }
+          tCard.append(row);
+        }
+        shell.append(tCard);
+      }
 
       const docAct = (label, cls, actName, getInput) => {
         const b = button(label, cls, async () => {
@@ -1491,8 +1513,62 @@
         for (const advice of d.advice) adv.append(el('p', 'note', '交付建议 · ' + advice));
         shell.append(adv);
       }
+      if (d.userNotes?.length) {
+        const supplied = el('details', 'rs-cmds');
+        supplied.append(el('summary', '', '已补充的资料与说明（' + d.userNotes.length + ' 条）'));
+        for (const entry of [...d.userNotes].reverse()) {
+          const text = [entry.note, entry.files?.length ? '资料：' + entry.files.join('、') : ''].filter(Boolean).join(' · ');
+          if (text) supplied.append(el('p', 'note', text));
+        }
+        shell.append(supplied);
+      }
+      const canSupplyDoc = (d.error && !['setup', 'queued', 'done'].includes(d.status))
+        || (!d.paper && ['waiting', 'idle', 'done'].includes(d.status) && !d.waitingForTicket);
+      if (canSupplyDoc) {
+        const files = [];
+        const wrap = d.error ? el('section', 'card') : el('details', 'doc-revise');
+        if (d.error) wrap.append(el('div', 'tag', '补充资料后重跑'));
+        else wrap.append(el('summary', '', '补充资料或提意见重做这一版'));
+        const bodyBox = el('div', 'material-supply');
+        const noteTa = el('textarea');
+        noteTa.rows = 2;
+        noteTa.maxLength = 2000;
+        noteTa.placeholder = '输入需要参考的出处链接、补充背景或修改要求……';
+        noteTa.setAttribute('aria-label', '给当前文档补充资料或要求');
+        const chipsRow = el('div', 'material-files');
+        const submitBtn = docAct(d.status === 'done' ? '带着新资料重做' : '带着补充继续这一步', 'secondary', 'supply', () => ({ note: noteTa.value, files: [...files] }));
+        submitBtn.disabled = true;
+        const syncDocSupply = () => { submitBtn.disabled = docBusy || (!noteTa.value.trim() && !files.length); };
+        const drawDocChips = () => {
+          chipsRow.replaceChildren(...files.map((rel, i) => {
+            const chip = el('span', 'material-chip', rel);
+            const del = button('×', '', () => { files.splice(i, 1); drawDocChips(); syncDocSupply(); });
+            del.setAttribute('aria-label', '移除 ' + rel);
+            chip.append(del);
+            return chip;
+          }));
+        };
+        noteTa.addEventListener('input', syncDocSupply);
+        const sActs = el('div', 'doc-actions');
+        if (api.importFloorMaterial) {
+          sActs.append(button('导入本地资料（PDF/文档/数据）', 'link', async () => {
+            try {
+              const res = await api.importFloorMaterial();
+              if (res && !res.canceled && res.relPath && !files.includes(res.relPath)) {
+                files.push(res.relPath);
+                drawDocChips();
+                syncDocSupply();
+              }
+            } catch (e) { showToast(plainError(e)); }
+          }));
+        }
+        sActs.append(submitBtn);
+        bodyBox.append(noteTa, chipsRow, sActs);
+        wrap.append(bodyBox);
+        shell.append(wrap);
+      }
       const foot = el('div', 'doc-actions');
-      if (['waiting', 'idle'].includes(d.status)) foot.append(docAct('继续这一步', 'primary', 'start'));
+      if (['waiting', 'idle'].includes(d.status) && !d.waitingForTicket) foot.append(docAct('继续这一步', 'primary', 'start'));
       if (d.status === 'done') foot.append(docAct(d.vault ? '同步到 Obsidian' : '存到我的 Obsidian', 'link', 'sync'));
       if (foot.childElementCount) shell.append(foot);
 

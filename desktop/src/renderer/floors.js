@@ -769,7 +769,9 @@
           const r = f.routine, box = el('div', 'fl-banner'), body = el('div', 'fl-banner-text');
           const words = { scheduled: '已排好时间', skipped: '检查过，没有新变化', checking: '正在查有没有变化', working: '正在整理简报',
             paused: '已暂停', done: '报告已更新', waiting: '等待重试' };
-          body.append(el('div', '', window.RoutineSchedule.words(r.schedule)), el('p', 'note',
+          body.append(el('div', '', window.RoutineSchedule.words(r.schedule)),
+            ...(r.note ? [el('p', 'note', '补充关注：' + r.note)] : []),
+            el('p', 'note',
             (words[r.status] || '') + (r.checked ? ' · ' + new Date(r.checked).toLocaleString() : '') + (r.error ? ' · ' + r.error : '')));
           const action = (label, kind) => {
             const button = el('button', 'link', label); button.type = 'button';

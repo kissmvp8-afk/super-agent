@@ -8,7 +8,10 @@ const KINDS = ['experiment', 'literature', 'data', 'check'];
 const active = (t) => ['asked', 'accepted', 'running'].includes(t.status);
 function publicTicket(t) {
   const { id, from, to, kind, text, why, status, decision, result, at } = t;
-  return { id, from, to, kind, text, why, status, decision, result, at, ...(t.needsUser ? { needsUser: true, ...(t.order ? {} : { needsDetail: true }) } : {}) };
+  return {
+    id, from, to, kind, text, why, status, decision, result, at,
+    ...(t.needsUser ? { needsUser: true, ...(t.needsMaterial ? { needsMaterial: true } : !t.order ? { needsDetail: true } : {}) } : {}),
+  };
 }
 function measurement(s, r, request) {
   if (
@@ -236,20 +239,54 @@ class FloorTickets {
     t.needsUser = true;
     this.change(folder);
   }
-  async decide(folder, { floor, ticket, approve, detail }) {
+  async decide(folder, { floor, ticket, approve, detail, files }) {
     const t = this.all(folder).find((t) => t.id === ticket && t.to === floor);
     if (!t) throw Object.assign(Error('找不到这张单子'), { status: 404 });
     if (!t.needsUser || t.chosen) throw conflict();
     if (typeof approve !== 'boolean') throw Object.assign(Error('请求格式不对'), { status: 400 });
-    if (approve && !t.order) {
-      if (!words(detail) || t.clarification) throw Error('单子还缺执行步骤，请补充所需范围和结果位置，或选择不执行');
-      t.clarification = words(detail);
+    const attached = approve ? require('./floor-materials').normalizeFiles(files) : [];
+    const detailWords = words(detail);
+    let openLink = null;
+    if (approve && detailWords) {
+      try {
+        openLink = require('./literature-order').openSource(detailWords).url;
+      } catch { /* treat as clarification text */ }
+    }
+    if (approve && (t.needsMaterial || (!t.order && attached.length))) {
+      const refs = [...attached.map((p) => '[[' + p + ']]'), ...(openLink ? [openLink] : [])].slice(0, 10);
+      if (refs.length) {
+        t.order = {
+          steps: t.order?.steps?.length ? t.order.steps : [{ text: '读取并摘录用户提供的本地文献', done: false }],
+          sources: refs,
+        };
+        delete t.needsMaterial;
+        t.chosen = true;
+        t.needsUser = false;
+        t.status = 'accepted';
+        this.change(folder);
+        await this.execute(folder, t);
+        return { ok: true };
+      }
+      if (!detailWords) throw Error('请先导入本地文献，或写一句补充检索说明');
+      delete t.needsMaterial;
+      t.order = null;
+      t.clarification = detailWords;
       t.needsUser = false;
       this.change(folder);
       await this.prepare(folder, t, this.floors.floor(folder, floor), 1);
       if (t.status === 'declined') return { ok: true };
       return { ok: true, needsConfirmation: true, decision: t.decision };
     }
+    if (approve && !t.order) {
+      if (!detailWords || t.clarification) throw Error('单子还缺执行步骤，请补充所需范围和结果位置，或选择不执行');
+      t.clarification = detailWords;
+      t.needsUser = false;
+      this.change(folder);
+      await this.prepare(folder, t, this.floors.floor(folder, floor), 1);
+      if (t.status === 'declined') return { ok: true };
+      return { ok: true, needsConfirmation: true, decision: t.decision };
+    }
+    delete t.needsMaterial;
     t.chosen = true;
     t.needsUser = false;
     t.status = approve ? 'accepted' : 'declined';
@@ -272,7 +309,13 @@ class FloorTickets {
         if (result) this.delivered(folder, t.id, result);
       } catch (e) {
         t.decision = words(e.message);
-        if (!t.chosen && !e.aborted && !/取消|拒绝/.test(t.decision) && /预算|超支|批准|付费|租机/.test(t.decision)) {
+        if (t.kind === 'literature' && !e.aborted &&
+            /开放许可|开放全文|离线时无法下载|未能从开放原文|没有找到符合单子范围的开放全文|文献单需要/.test(t.decision)) {
+          t.status = 'asked';
+          t.needsUser = true;
+          t.needsMaterial = true;
+          t.chosen = false;
+        } else if (!t.chosen && !e.aborted && !/取消|拒绝/.test(t.decision) && /预算|超支|批准|付费|租机/.test(t.decision)) {
           t.status = 'asked';
           t.needsUser = true;
         } else {

@@ -829,6 +829,8 @@ function registerActions() {
   building = floorActions.register({
     reviewAvailable, grades:()=>scorecard?.cells, quotas:()=>liveQuota.forRouting(quota.LIVE), shadow:(...a)=>dispatchShadow(...a), credentials:secrets,openBrowser:url=>shell.openExternal(url),
     pickFolder:async()=>{const pick=await dialog.showOpenDialog(window,{title:'选择 Google Drive 同步文件夹',properties:['openDirectory']});return pick.canceled?null:pick.filePaths[0];},
+    pickMaterial:async()=>{const pick=await dialog.showOpenDialog(window,{title:'导入资料到项目资料室',properties:['openFile'],filters:[{name:'研究与文档资料',extensions:['pdf','md','txt','csv','json','yaml','yml','toml','bib','tex','png','jpg','jpeg','webp']}]});return pick.canceled?null:pick.filePaths[0];},
+    stageRefs:(request,dir)=>(attachments?attachments.stageInto(request,dir):''),
     officesFor: (folder, items) => projectBrief(folder, items.map(item => ({ ...item, pr: prState(item.id) })), false, true).floors,
     inventoryAssets: folder=>github?.link(folder)?.assets || [],
     inventoryGithub: async folder=>{
@@ -3408,6 +3410,48 @@ function registerActions() {
     const before = await callIn(folder, 'request.list', { all: true });
     const open = openForRouting(folder, before).filter(r => floorFor(folder, r.id) === f.id);
     const changed = () => { send('floors:changed', { folder }); tellPhone('requests', null); };
+    if (f.template === 'ops') {
+      const mine = building.floors.say(folder, f.id, { role: 'user', text: cleanText });
+      let reply = '';
+      if (/^(?:请|帮我)?(?:现在|立即|马上)?(?:检查|巡检|跑一次|更新简报)/.test(cleanText) || /(?:立即|现在|马上)(?:检查|巡检)/.test(cleanText)) {
+        if (f.routine && !f.routine.enabled) {
+          f.routine.enabled = true;
+          f.routine.status = 'scheduled';
+          building.floors.save();
+        }
+        building.recurring.run(folder, f, true).catch(() => {});
+        reply = '已开始按这一层的规则立刻巡检，稍等片刻就能在下面看到新简报。';
+      } else {
+        const isQuestion = /[？?]$/.test(cleanText) || /^(?:怎么|为什么|最近|上次|什么|多少|看下|汇报|状态)/.test(cleanText);
+        if (!isQuestion && f.routine) {
+          const noteText = require('./floor-materials').cleanNoteText(cleanText, 600);
+          if (noteText) {
+            f.routine.note = noteText;
+            building.floors.save();
+          }
+        }
+        let job = null, decision = null;
+        try { job = building.offices.job(floorTalk.leadKind(f.template)); } catch { job = null; }
+        if (job) {
+          try {
+            doing.say('正在请这一层的 AI 回你');
+            const prompt = floorTalk.floorPrompt({ projectName: project.name, floor: f, view: null, open: [], userMessage: cleanText });
+            const result = await runAI(job.provider, prompt, { folder, purpose: project.name + ' · ' + f.name + ' · 例行对话',
+              mode: lightMode(job.provider), model: job.model, secret: secretOf(job.provider), timeout: 90000 });
+            decision = floorTalk.parseFloorOutput(result.tail, [], f);
+          } catch (error) {
+            if (error.aborted || /付费|预算|取消/.test(error.message)) throw error;
+          }
+        }
+        const last = f.routine?.reports?.at(-1);
+        reply = decision?.reply || (!isQuestion && f.routine?.note
+          ? '记住了，之后的例行巡检简报会重点关注：' + f.routine.note
+          : last ? [last.body, last.note].filter(Boolean).join('\n').slice(0, 600) : '这一层正在按计划值守，还没有新的变化简报。点「现在检查」可立刻跑一次。');
+      }
+      const floorReply = building.floors.say(folder, f.id, { role: 'floor', text: reply, request: null });
+      changed();
+      return { created: null, reply: null, floorReply, state: appState(), fromMessage: mine };
+    }
     if (!open.length && coordinator.plainNewRequest(cleanText, { tuning: quickTuning, openCount: 0 })) {
       const item = await submitRequest(folder, cleanText, images, f.id, cleanText, null, 'auto');
       changed();
@@ -3423,7 +3467,7 @@ function registerActions() {
         const prompt = floorTalk.floorPrompt({ projectName: project.name, floor: f, view, open, userMessage: cleanText });
         const result = await runAI(job.provider, prompt, { folder, purpose: project.name + ' · ' + f.name + ' · 层内对话',
           mode: lightMode(job.provider), model: job.model, secret: secretOf(job.provider), timeout: 90000 });
-        decision = floorTalk.parseFloorOutput(result.tail, open);
+        decision = floorTalk.parseFloorOutput(result.tail, open, f);
       } catch (error) {
         if (error.aborted || /付费|预算|取消/.test(error.message)) throw error;
       }
@@ -3436,8 +3480,26 @@ function registerActions() {
       request = created.id;
     } else if (decision?.action === 'route_existing') {
       const target = open.find(r => r.id === decision.targetRequestId);
+      const supplementText = decision.instruction || cleanText;
       if (images) attachments?.save(target.id, images);
-      projectStore.attachSupplement(folder, target.id, { id: mine.id, text: decision.instruction || cleanText });
+      projectStore.attachSupplement(folder, target.id, { id: mine.id, text: supplementText });
+      if (f.template === 'research') {
+        const rs = building.research.get(target.id);
+        if (rs && !building.research.running(target.id)) {
+          if (rs.ask?.kind === 'stuck' || !rs.roadmap || rs.pivotTransfer?.error) {
+            await building.research.retry(target.id, { note: supplementText });
+            building.research.resume(target.id);
+          } else {
+            building.research.supply(target.id, { note: supplementText });
+            if (!rs.ask && rs.status !== 'done') building.research.resume(target.id);
+          }
+        }
+      } else if (f.template === 'survey' || f.template === 'writing') {
+        const ds = building.documents.get(target.id);
+        if (ds && !building.documents.running(target.id) && ds.status !== 'done' && !ds.waitingForTicket) {
+          building.documents.supply(folder, target.id, { note: supplementText });
+        }
+      }
       request = target.id;
       reply = reply || '已补进「' + Array.from(target.text.split('\n')[0]).slice(0, 30).join('') + '」。';
     }

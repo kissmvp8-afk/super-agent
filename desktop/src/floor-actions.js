@@ -62,7 +62,7 @@ function plain(error) {
   return error;
 }
 
-function register({ handle, dataDir, grades, quotas = () => ({}), credentials, pickFolder, openBrowser, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, backend, settings, runAI, quickAnswer = null, secretOf, agents, critic, reviewAvailable = () => true, send, notify, budget, planRequest = () => {}, briefFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {}, shadow = () => null }) {
+function register({ handle, dataDir, grades, quotas = () => ({}), credentials, pickFolder, pickMaterial = null, stageRefs = null, openBrowser, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, backend, settings, runAI, quickAnswer = null, secretOf, agents, critic, reviewAvailable = () => true, send, notify, budget, planRequest = () => {}, briefFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {}, shadow = () => null }) {
   const floors = new FloorStore(path.join(dataDir, 'floors.json'));
   const takeover=new (require('./takeover').Takeover)(path.join(dataDir,'takeovers'),{github:inventoryGithub,assets:inventoryAssets,tests:require('./inventory-tests').inspect});
   const machineStore = new MachineStore(path.join(dataDir, 'machines.json'));
@@ -80,7 +80,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     write:async (folder,floor,body,signal)=>{
       const job=offices.job('execution');
       if (!job?.provider) throw new Error('请连接一位 AI，再点现在检查');
-      const reply=await runAI(job.provider,'按用户的例行任务写一段中文简报，仅使用下面的本地变化记录。\n任务：'+floor.goal+'\n记录：\n'+body.slice(0,12000),
+      const reply=await runAI(job.provider,'按用户的例行任务写一段中文简报，仅使用下面的本地变化记录。\n任务：'+floor.goal+(floor.routine?.note?'\n补充关注：'+floor.routine.note:'')+'\n记录：\n'+body.slice(0,12000),
         {mode:'plan',model:job.model,signal,secret:secretOf(job.provider),activity:{folder,step:'routine',name:floor.name},purpose:'例行运营'});
       return require('./redaction').scrubText(String(reply.tail || reply.output || ''))?.text.slice(0,2000) || '';
     },
@@ -447,7 +447,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     },
   });
   const documents = new Documents({
-    dir: path.join(dataDir, 'documents'), manager, paperRoot, relay,
+    dir: path.join(dataDir, 'documents'), manager, paperRoot, relay, vaultOf,
     paperDrafts:folder=>{const s=takeover.get(folder);return s?.layers.includes('writing')?s.info.writing.chapters:[];},
     paperSources:(folder,data)=>require('./paper-sources').resolveSources(data,[folder,vaultOf(folder)],expertServices.offline?.()?null:undefined),
     paperEvidence:(folder,id)=>{
@@ -476,7 +476,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       if (s.status === 'waiting' && !s.waitingForTicket) notify(s.folder, '楼层需要你看一下', s.error); },
   });
   const research = new Research({
-    manager, relay,
+    manager, relay, stageRefs, vaultOf,
     dir: path.join(dataDir, 'research'),
     pollMs: Number(process.env.SUPER_AGENT_RESEARCH_POLL_MS) > 0 ? Number(process.env.SUPER_AGENT_RESEARCH_POLL_MS) : 20000,
     runAI: (id, prompt, options) => runAI(id, prompt, { ...options, secret: secretOf(id) }),
@@ -681,7 +681,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
         const office = officeViews.get(f.id);
         const {samples,published,talkNo,talk,joint,roomMeta,jointHistory,startedRooms,deliveries,orders,runnerOrder,...visible}=f;
         return { ...visible, ...(f.routine ? {routine:{enabled:f.routine.enabled,schedule:f.routine.schedule,status:f.routine.status,
-          checked:f.routine.checked,error:f.routine.error,reports:f.routine.reports, vault:Boolean(vaultOf(p.folder))}} : {}), ...offices.view(f), ...office, rooms: office?.rooms || [], experts: office?.experts || [], ...(office?.gate ? { gate: office.gate } : {}),
+          checked:f.routine.checked,error:f.routine.error,reports:f.routine.reports,...(f.routine.note?{note:f.routine.note}:{}), vault:Boolean(vaultOf(p.folder))}} : {}), ...offices.view(f), ...office, rooms: office?.rooms || [], experts: office?.experts || [], ...(office?.gate ? { gate: office.gate } : {}),
           research: f.template === 'research' ? Object.fromEntries(f.requests.map(r => [r, summary(r)])) : null };
       }),
     };
@@ -919,6 +919,8 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     let exportedZip = null;
     if (['configure', 'revise-section', 'correct-evidence', 'confirm-evidence'].includes(action)) {
       documents.editPaper(p.folder, request, action, input || {});
+    } else if (action === 'supply') {
+      documents.supply(p.folder, request, input || {});
     } else if (action === 'reformat' || action === 'retry-pdf') {
       const options = action === 'reformat' ? { format: input?.format } : {};
       const state = await documents.rebuildPaper(p.folder, request, options);
@@ -941,7 +943,20 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       if (!s.paper) syncDocument(s);
       await syncDelivery(s,true); documents.save(s);
     } else if (action !== 'view') throw new Error('操作不对');
-    return { ...documents.get(request), vault: Boolean(vaultOf(p.folder)), ...(exportedZip ? { exportedZip } : {}) };
+    const waitingTickets = tickets.all(p.folder)
+      .filter(t => t.source === request && ['asked', 'accepted', 'running'].includes(t.status))
+      .map(t => ({ ...require('./floor-tickets').publicTicket(t), to: t.to, toName: floors.floor(p.folder, t.to)?.name || '' }));
+    return { ...documents.get(request), vault: Boolean(vaultOf(p.folder)), waitingTickets, ...(exportedZip ? { exportedZip } : {}) };
+  }));
+  handle('floors:import-material', guard(async (input = {}) => {
+    const { folder } = project();
+    const chosenPath = typeof input?.filePath === 'string' && input.filePath
+      ? input.filePath
+      : (pickMaterial ? await pickMaterial(folder) : null);
+    if (!chosenPath) return { canceled: true };
+    const saved = require('./floor-materials').importMaterial(folder, chosenPath);
+    send('floors:changed', { folder });
+    return { canceled: false, ...saved };
   }));
   const req = request => { id(request); return request; };
   function pivotRequest(folder, request) {
@@ -967,7 +982,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
   handle('research:stop', guard(async request => { research.stop(req(request)); return research.view(request); }));
   handle('research:choose', guard(async (request, pick) => { research.choose(req(request), pick); research.resume(request); return research.view(request); }));
   handle('research:approve-run', guard(async (request, version) => { research.approveRun(req(request), version); research.resume(request); return research.view(request); }));
-  handle('research:retry', guard(async request => { await research.retry(req(request)); research.resume(request); return research.view(request); }));
+  handle('research:retry', guard(async (request, input = null) => { await research.retry(req(request), input); research.resume(request); return research.view(request); }));
   handle('research:end', guard(async request => { await research.end(req(request)); return research.view(request); }));
 
   const actions={
