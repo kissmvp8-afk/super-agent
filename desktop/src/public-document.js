@@ -2,20 +2,81 @@
 const https = require('node:https');
 const dns = require('node:dns').promises;
 const { execFile } = require('node:child_process');
-const MAX_PDF = 8 * 1024 * 1024;
+const zlib = require('node:zlib');
+const MAX_PDF = 24 * 1024 * 1024;
 
-// Poppler reads stdin and writes stdout. No cited file name becomes a command argument.
-function pdfText(bytes) {
+// Keeps the beginning (abstract/intro/method) PLUS Experiments/Results and Limitations/Conclusion sections
+// instead of blindly cutting off the second half of long papers.
+function smartSliceDocument(rawText, limit = 18000) {
+  const cleanText = String(rawText || '').replace(/\s+/g, ' ').trim();
+  if (cleanText.length <= limit) return cleanText;
+  const headBudget = Math.floor(limit * 0.44);
+  const expBudget = Math.floor(limit * 0.30);
+  const tailBudget = limit - headBudget - expBudget;
+  const head = cleanText.slice(0, headBudget);
+  const rest = cleanText.slice(headBudget);
+  const expMatch = rest.match(/(?:\b(?:experiments?|experimental\s+results?|evaluation|ablation|empirical\s+results?)\b|实验结果|消融实验|性能评估)/i);
+  const limMatch = rest.match(/(?:\b(?:limitations?|discussion|failure\s+cases?|threats\s+to\s+validity|conclusions?|future\s+work)\b|局限性|失败案例|结论与展望)/i);
+  const expSlice = expMatch ? rest.slice(expMatch.index, expMatch.index + expBudget) : rest.slice(0, expBudget);
+  const limSlice = limMatch
+    ? rest.slice(limMatch.index, limMatch.index + tailBudget)
+    : cleanText.slice(-tailBudget);
+  const parts = [head];
+  if (expSlice && !head.includes(expSlice.slice(0, 60))) parts.push('\n[...实验与评测节选...]\n' + expSlice);
+  if (limSlice && !expSlice.includes(limSlice.slice(0, 60))) parts.push('\n[...局限与结论节选...]\n' + limSlice);
+  return parts.join('').slice(0, limit);
+}
+
+// Pure-Node fallback when Poppler's pdftotext is unavailable (common on fresh macOS/Windows installs).
+function extractPdfFallback(bytes) {
+  const latin = bytes.toString('latin1');
+  const pieces = [];
+  const collectOps = streamText => {
+    for (const m of streamText.matchAll(/\(([^()\\]*(?:\\.[^()\\]*)*)\)\s*Tj/g)) {
+      pieces.push(m[1].replace(/\\([()\\])/g, '$1').replace(/\\n/g, ' '));
+    }
+    for (const m of streamText.matchAll(/\[([\s\S]{1,12000}?)\]\s*TJ/g)) {
+      for (const s of m[1].matchAll(/\(([^()\\]*(?:\\.[^()\\]*)*)\)/g)) {
+        pieces.push(s[1].replace(/\\([()\\])/g, '$1').replace(/\\n/g, ' '));
+      }
+    }
+  };
+  collectOps(latin);
+  let idx = 0;
+  let streams = 0;
+  while (streams < 120 && (idx = latin.indexOf('stream', idx)) >= 0) {
+    streams++;
+    let start = idx + 6;
+    if (latin[start] === '\r' && latin[start + 1] === '\n') start += 2;
+    else if (latin[start] === '\n') start += 1;
+    const end = latin.indexOf('endstream', start);
+    if (end < 0) break;
+    const raw = bytes.subarray(start, end);
+    idx = end + 9;
+    try {
+      const inflated = zlib.inflateSync(raw).toString('latin1');
+      collectOps(inflated);
+    } catch { /* non-Flate or encrypted stream */ }
+    if (pieces.join(' ').length > 80000) break;
+  }
+  return pieces.join(' ').replace(/[^\x20-\x7E\u4e00-\u9fff]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+// Poppler reads stdin and writes stdout. Falls back to pure-Node PDF text extraction if pdftotext is absent.
+function pdfText(bytes, limit = 18000) {
   if (bytes.length > MAX_PDF || bytes.subarray(0, 5).toString() !== '%PDF-') return Promise.resolve('');
   return new Promise((resolve, reject) => {
     const child = execFile(
       'pdftotext',
-      ['-f', '1', '-l', '20', '-enc', 'UTF-8', '-', '-'],
-      { timeout: 8000, maxBuffer: 1024 * 1024, windowsHide: true },
-      (err, out) =>
-        err
-          ? reject(new Error('读取 PDF 原文需要 Poppler 的 pdftotext'))
-          : resolve(out.replace(/\s+/g, ' ').trim().slice(0, 18000)),
+      ['-f', '1', '-l', '30', '-enc', 'UTF-8', '-', '-'],
+      { timeout: 10000, maxBuffer: 2 * 1024 * 1024, windowsHide: true },
+      (err, out) => {
+        if (!err && out && out.trim()) return resolve(smartSliceDocument(out, limit));
+        const fallback = extractPdfFallback(bytes);
+        if (fallback.length >= 80) return resolve(smartSliceDocument(fallback, limit));
+        if (err) return reject(new Error('读取 PDF 原文需要 Poppler 的 pdftotext'));
+        return resolve('');
+      },
     );
     child.stdin.on('error', () => {});
     child.stdin.end(bytes);
@@ -90,13 +151,15 @@ function readOfficial(address, redirects = 0, full = false) {
         res.on('error', reject);
         res.on('end', async () => {try {
           const body=Buffer.concat(chunks);
-          const text=pdf ? await pdfText(body) : body
+          const text = pdf
+            ? await pdfText(body)
+            : smartSliceDocument(
+                body
                   .toString()
-                  .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
-                  .replace(/<[^>]+>/g, ' ')
-                  .replace(/\s+/g, ' ')
-                  .trim()
-                  .slice(0, 18000);
+                  .replace(/<(script|style|nav|footer)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
+                  .replace(/<[^>]+>/g, ' '),
+                18000,
+              );
           resolve(full?{text,body,extension:pdf?'pdf':/xml/.test(type)?'xml':'html'}:text);
         }catch(error){reject(error);}});
       },
@@ -106,4 +169,4 @@ function readOfficial(address, redirects = 0, full = false) {
     req.on('error', reject);
   });
 }
-module.exports = { readOfficial, pdfText, MAX_PDF };
+module.exports = { readOfficial, pdfText, extractPdfFallback, smartSliceDocument, MAX_PDF };

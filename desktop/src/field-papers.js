@@ -10,15 +10,18 @@
 // Nothing here decides: the floor's research lead writes the field's state and the verdict from these notes (floor-actions.js).
 // No account, key or e-mail address is sent to any index.
 
+const surveySources = require('./survey-sources');
+
 const YEARS = 3;
+const CLASSIC_MIN_CITES = 200;
 const BATCH = 3;
 const PARALLEL = 2;
-const TEXT_PER_PAPER = 12000;
+const TEXT_PER_PAPER = 16000;
 const TIMEOUT = 15000;
 
 const clean = (v, max = 400) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, max);
 const titleKey = t => clean(t, 300).toLowerCase().replace(/[^a-z0-9一-鿿]+/g, '');
-function arxivId(url) { const m = String(url || '').match(/arxiv\.org\/(?:abs|pdf)\/([\w.-]+?\d)(?:v\d+)?(?:\.pdf)?(?:[?#]|$)/i); return m ? m[1] : null; }
+function arxivId(url) { const m = String(url || '').match(/arxiv\.org\/(?:abs|pdf|html)\/([\w.-]+?\d)(?:v\d+)?(?:\.pdf)?(?:[?#]|$)/i); return m ? m[1] : null; }
 function doiOf(value) { const m = String(value || '').match(/10\.\d{4,9}\/[^\s"'<>]+/); return m ? m[0].replace(/[.,;)]+$/, '').toLowerCase() : null; }
 
 // OpenAlex keeps abstracts as word -> positions.
@@ -173,6 +176,9 @@ Object.assign(INDEXES, {
         doi: doiOf(m.doi || h.doi), link: h.links?.self_html || h.links?.html || '', pdf: pdf?.links?.self || null, venue: 'Zenodo' };
     });
   },
+  // Crossref & bioRxiv/medRxiv: broad DOI coverage (journals/proceedings/books/retractions) & life-science preprints.
+  crossref(q, n, from, fetcher) { return surveySources.CONNECTORS.crossref(q, n, from, fetcher); },
+  biorxiv(q, n, from, fetcher) { return surveySources.CONNECTORS.biorxiv(q, n, from, fetcher); },
 });
 // The ones that need the person's own key (settings → 论文库): skipped without one. The key goes only to that library.
 const KEYED = {
@@ -214,8 +220,8 @@ const KEYED = {
   },
 };
 const INDEX_NAMES = { openalex: 'OpenAlex', semanticscholar: 'Semantic Scholar', dblp: 'DBLP', arxiv: 'arXiv', europepmc: 'Europe PMC', pubmed: 'PubMed',
-  doaj: 'DOAJ', openreview: 'OpenReview', huggingface: 'Hugging Face Papers', hal: 'HAL', zenodo: 'Zenodo', core: 'CORE', ieee: 'IEEE Xplore',
-  springer: 'Springer Nature', scholar: 'Google Scholar' };
+  doaj: 'DOAJ', openreview: 'OpenReview', huggingface: 'Hugging Face Papers', hal: 'HAL', zenodo: 'Zenodo', crossref: 'Crossref', biorxiv: 'bioRxiv/medRxiv',
+  core: 'CORE', ieee: 'IEEE Xplore', springer: 'Springer Nature', scholar: 'Google Scholar' };
 const KEY_IDS = Object.freeze(['core', 'ieee', 'springer']);
 
 // Every library this run can search: the free ones, the keyed ones the person gave a key for, and Google Scholar (through the
@@ -259,7 +265,7 @@ function fromScholar(items, from) {
   }).filter(p => p.title && (!p.year || p.year >= from));
 }
 
-// The papers a report cites: arXiv and DOI links (other web pages stay as the report's sources, not papers).
+// The papers a report cites: arXiv and DOI links.
 function fromReport(links) {
   const out = [];
   for (const link of links || []) {
@@ -270,6 +276,52 @@ function fromReport(links) {
   return out;
 }
 
+// Non-paper high-value sources cited by Deep Research (GitHub repos, Hugging Face, official docs, engineering blogs, benchmarks).
+function webSourcesFromReport(links) {
+  const out = [];
+  const seen = new Set();
+  for (const raw of links || []) {
+    if (typeof raw !== 'string' || !/^https?:\/\//i.test(raw)) continue;
+    if (arxivId(raw) || /doi\.org\//i.test(raw)) continue;
+    const key = raw.split('#')[0];
+    if (seen.has(key)) continue;
+    seen.add(key);
+    let host = '';
+    try { host = new URL(raw).host.toLowerCase(); } catch { continue; }
+    if (/(^|\.)(google|gstatic|googleusercontent)\.com$/.test(host)) continue;
+    const kind = /github\.com|gitlab\.com/i.test(host) ? 'code'
+      : /huggingface\.co/i.test(host) ? 'model'
+      : /docs\.|readthedocs|developer\.|w3\.org|ietf\.org|rfc-editor|mdn/i.test(host + raw) ? 'official_doc'
+      : /patents\./i.test(host) ? 'patent'
+      : 'community';
+    const item = { kind, source: 'Deep Research 引用网页', title: clean(host + new URL(raw).pathname, 200), link: raw, venue: host, report: true };
+    out.push({ ...item, evidence: surveySources.gradeEvidence(item) });
+  }
+  return out.slice(0, 30);
+}
+
+// Verifies external URLs cited by Deep Research to flag dead/404/hallucinated links.
+async function verifyReportLinks(links, fetcher = fetch) {
+  const unique = [...new Set((links || []).filter(u => typeof u === 'string' && /^https?:\/\//i.test(u)))].slice(0, 20);
+  const checked = [];
+  await Promise.all(unique.map(async url => {
+    try {
+      let res = await fetcher(url, { method: 'HEAD', headers: { 'User-Agent': 'Super-Agent/1.0' }, signal: AbortSignal.timeout(5000) });
+      if (res.status === 405 || res.status === 403) {
+        res = await fetcher(url, { method: 'GET', headers: { 'User-Agent': 'Super-Agent/1.0' }, signal: AbortSignal.timeout(5000) });
+      }
+      checked.push({ url, ok: res.ok || res.status < 400, status: res.status });
+    } catch {
+      checked.push({ url, ok: false, status: null });
+    }
+  }));
+  return {
+    checked,
+    live: checked.filter(c => c.ok).map(c => c.url),
+    dead: checked.filter(c => !c.ok).map(c => c.url),
+  };
+}
+
 // One list: the same paper found in several places is one entry that remembers every place.
 function merge(groups) {
   const all = [], byKey = new Map();
@@ -278,12 +330,14 @@ function merge(groups) {
     items.forEach((p, rank) => {
       const keys = keysOf(p);
       let hit = keys.map(k => byKey.get(k)).find(Boolean);
-      if (!hit) { hit = { ...p, found: [], rank: rank, report: Boolean(p.report) }; all.push(hit); }
+      if (!hit) { hit = { ...p, found: [], rank: rank, report: Boolean(p.report), foundational: Boolean(p.foundational), retracted: Boolean(p.retracted) }; all.push(hit); }
       else {
         for (const f of ['title', 'authors', 'abstract', 'doi', 'arxiv', 'pdf', 'venue', 'year']) if (!hit[f] && p[f]) hit[f] = p[f];
         hit.cites = Math.max(hit.cites || 0, p.cites || 0);
         hit.rank = Math.min(hit.rank, rank);
         hit.report = hit.report || Boolean(p.report);
+        hit.foundational = hit.foundational || Boolean(p.foundational);
+        hit.retracted = hit.retracted || Boolean(p.retracted);
       }
       if (from && !hit.found.includes(from)) hit.found.push(from);
       for (const k of keysOf(hit)) byKey.set(k, hit);
@@ -293,51 +347,85 @@ function merge(groups) {
 }
 
 function rank(papers, nowYear) {
-  const score = p => (p.report ? 100 : 0) + 8 * p.found.length - p.rank + 3 * Math.max(0, (p.year || nowYear - YEARS) - (nowYear - YEARS))
+  const score = p => (p.retracted ? -200 : 0)
+    + (p.report ? 100 : 0)
+    + (surveySources.TOP_VENUES.test(String(p.venue || '')) ? 12 : 0)
+    + (p.foundational ? 10 : 0)
+    + 8 * p.found.length - p.rank
+    + 3 * Math.max(0, (p.year || nowYear - YEARS) - (nowYear - YEARS))
     + 2 * Math.log10((p.cites || 0) + 1);
   return [...papers].sort((a, b) => score(b) - score(a));
 }
 
-// Search every index with every query. A down index is noted, not fatal; all of them down is.
-async function find({ queries, reportLinks = [], limit = 30, fetcher = fetch, now = new Date(), indexes = INDEXES }) {
+// Search every index with every query. A down index is noted with structured diagnostics, not fatal; all of them down is.
+async function find({ queries, reportLinks = [], limit = 30, fetcher = fetch, now = new Date(), indexes = INDEXES, snowball = false, cache = null }) {
   const nowYear = now.getFullYear(), from = nowYear - YEARS;
   const per = Math.min(50, Math.max(10, Math.ceil(limit * 1.5 / Math.max(1, queries.length))));
   const groups = [{ from: 'Gemini 报告', items: fromReport(reportLinks) }];
   const down = [];
+  const downDetails = [];
   for (const [id, search] of Object.entries(indexes)) {
     const items = [];
     for (const q of queries) {
-      try { items.push(...await search(q, per, from, fetcher)); }
-      catch (error) {
-        if (!down.includes(id)) down.push(id);
+      const cacheKey = 'paper:' + id + ':' + from + ':' + String(q).toLowerCase();
+      const cached = cache?.get(cacheKey);
+      if (cached) { items.push(...cached); continue; }
+      try {
+        const res = await search(q, per, from, fetcher);
+        if (cache && res.length) cache.set(cacheKey, res);
+        items.push(...res);
+      } catch (error) {
+        if (!down.includes(id)) {
+          down.push(id);
+          downDetails.push({ id, name: INDEX_NAMES[id] || id, ...(error?.diagnosis || surveySources.classifyFetchError(error)) });
+        }
         if (error?.stopIndex) break;
       }
     }
     groups.push({ from: INDEX_NAMES[id] || id, items: items.filter(p => p.title) });
   }
   if (down.length === Object.keys(indexes).length && !groups[0].items.length) throw new Error('论文检索都连不上，请检查网络后重试');
-  const merged = merge(groups).filter(p => p.report || !p.year || p.year >= from);
-  return { papers: rank(merged, nowYear).slice(0, limit), found: merged.length, down: down.map(id => INDEX_NAMES[id] || id) };
+  let merged = merge(groups).filter(p => p.report || p.foundational || !p.year || p.year >= from || (p.cites || 0) >= CLASSIC_MIN_CITES);
+  if (snowball && merged.length) {
+    const seeds = rank(merged, nowYear).slice(0, 3);
+    const snow = await surveySources.snowballCitations(seeds, fetcher).catch(() => []);
+    if (snow.length) {
+      merged = merge([...groups, { from: '引文追踪', items: snow }])
+        .filter(p => p.report || p.foundational || !p.year || p.year >= from || (p.cites || 0) >= CLASSIC_MIN_CITES);
+    }
+  }
+  return {
+    papers: rank(merged, nowYear).slice(0, limit),
+    found: merged.length,
+    down: down.map(id => INDEX_NAMES[id] || id),
+    downDetails,
+    webSources: webSourcesFromReport(reportLinks),
+  };
 }
 
-// What can be read of one paper: free full text (PDF, first pages), else the abstract.
+// What can be read of one paper: arXiv HTML (intact tables/sections) first when available, else free full text PDF, else abstract.
 async function readOne(p, read) {
-  const urls = [p.pdf, p.arxiv && 'https://arxiv.org/pdf/' + p.arxiv].filter(Boolean);
+  const urls = [
+    p.arxiv && 'https://arxiv.org/html/' + p.arxiv,
+    p.pdf,
+    p.arxiv && 'https://arxiv.org/pdf/' + p.arxiv,
+  ].filter(Boolean);
   for (const url of [...new Set(urls)]) {
     try {
       const doc = await read(url);
-      const text = clean(typeof doc === 'string' ? doc : doc?.text, TEXT_PER_PAPER);
+      const raw = typeof doc === 'string' ? doc : doc?.text;
+      const text = clean(surveySources.sanitizeUntrustedText(raw, TEXT_PER_PAPER).text, TEXT_PER_PAPER);
       if (text.length > 1500) return { text, depth: '全文' };
     } catch { /* try the next place, then the abstract */ }
   }
-  if (p.abstract) return { text: p.abstract, depth: '摘要' };
+  if (p.abstract) return { text: surveySources.sanitizeUntrustedText(p.abstract, 3000).text, depth: '摘要' };
   return { text: '', depth: '未读到' };
 }
 
 function notePrompt(goal, batch) {
-  return ['下面是几篇论文的内容（全文前几页或摘要）。只按原文摘录，不作科研决策，不要编。',
+  return ['下面是几篇论文的内容（含开头、实验/消融与局限/结论节选，或摘要）。只按原文摘录，不作科研决策，不要编。',
     '调研目标：' + goal,
-    '对每篇返回 JSON 数组的一项 {n,title,year,method,data,result,limits,relevance}：方法、数据或实验、主要结果（带数字）、局限、和目标的关系。原文没写就写「未知」。',
+    '对每篇返回 JSON 数组的一项 {n,title,year,method,data,result,limits,relevance,compute,assumptions}：方法、数据或实验、主要结果（带数字）、局限与失效边界、和目标的关系、算力/硬件消耗、前提假设。原文没写就写「未知」。',
     '用 <<<PAPERS_JSON 和 PAPERS_JSON>>> 两行包住数组。', '',
     ...batch.map(b => '【第 ' + b.n + ' 篇】' + (b.p.title || b.p.link) + '（' + (b.p.year || '年份未知') + '，读的是' + b.read.depth + '）\n' + b.read.text)].join('\n');
 }
@@ -358,7 +446,10 @@ async function study({ goal, papers, read, ai, onRead = () => {}, signal = null 
       for (const it of batch) {
         const r = await readOne(it.p, read);
         if (r.text) readable.push({ ...it, n: readable.length + 1, read: r });
-        else notes[it.i] = { ...summary(it.p), depth: '未读到' };
+        else {
+          const s = { ...summary(it.p), depth: '未读到' };
+          notes[it.i] = { ...s, evidence: surveySources.gradeEvidence(s) };
+        }
       }
       if (readable.length) {
         let parsed = [];
@@ -369,9 +460,12 @@ async function study({ goal, papers, read, ai, onRead = () => {}, signal = null 
         } catch (error) { if (signal?.aborted) throw error; }
         for (const it of readable) {
           const v = (Array.isArray(parsed) ? parsed : []).find(x => Number(x?.n) === it.n) || {};
-          notes[it.i] = { ...summary(it.p), depth: it.read.depth,
-            ...Object.fromEntries(['method', 'data', 'result', 'limits', 'relevance'].map(k => [k, clean(v[k], 600) || '未知'])),
-            title: summary(it.p).title || clean(v.title, 300), year: it.p.year || Number(v.year) || null };
+          const entry = {
+            ...summary(it.p), depth: it.read.depth,
+            ...Object.fromEntries(['method', 'data', 'result', 'limits', 'relevance', 'compute', 'assumptions'].map(k => [k, clean(v[k], 600) || '未知'])),
+            title: summary(it.p).title || clean(v.title, 300), year: it.p.year || Number(v.year) || null,
+          };
+          notes[it.i] = { ...entry, evidence: surveySources.gradeEvidence(entry) };
         }
       }
       done += batch.length;
@@ -383,34 +477,46 @@ async function study({ goal, papers, read, ai, onRead = () => {}, signal = null 
 }
 function summary(p) {
   return { title: clean(p.title, 300), authors: p.authors || '', year: p.year || null, venue: p.venue || '', cites: p.cites || 0,
+    retracted: Boolean(p.retracted), foundational: Boolean(p.foundational),
     link: p.doi ? 'https://doi.org/' + p.doi : p.link || (p.arxiv ? 'https://arxiv.org/abs/' + p.arxiv : ''), found: p.found || [], report: Boolean(p.report) };
 }
 
 // The notes as a Markdown table (the reading room) and as compact lines (for the AI that judges).
 function table(notes) {
   const cell = v => String(v == null || v === '' ? '未知' : v).replace(/\|/g, '\\|').replace(/\n/g, ' ');
-  return ['| # | 标题 | 年份 | 出处 | 读了 | 方法 | 结果 | 局限 | 和目标的关系 | 链接 |', '|---|---|---|---|---|---|---|---|---|---|',
-    ...notes.map((n, i) => '| ' + [i + 1, n.title, n.year, n.venue || n.found.join('、'), n.depth, n.method, n.result, n.limits, n.relevance, n.link].map(cell).join(' | ') + ' |')].join('\n');
+  return ['| # | 标题 | 年份 | 证据级 | 出处 | 读了 | 方法 | 结果 | 局限 | 和目标的关系 | 链接 |', '|---|---|---|---|---|---|---|---|---|---|---|',
+    ...notes.map((n, i) => '| ' + [i + 1, n.title, n.year, (n.evidence || surveySources.gradeEvidence(n)).tier, n.venue || n.found.join('、'), n.depth, n.method, n.result, n.limits, n.relevance, n.link].map(cell).join(' | ') + ' |')].join('\n');
 }
 function lines(notes) {
-  return notes.map((n, i) => '[' + (i + 1) + '] ' + n.title + '（' + (n.year || '?') + '，' + (n.venue || n.found.join('/')) + '，读了' + n.depth + '）' + n.link
-    + (n.depth === '未读到' ? '' : '\n  方法：' + n.method + '\n  结果：' + n.result + '\n  局限：' + n.limits + '\n  关系：' + n.relevance)).join('\n');
+  return notes.map((n, i) => '[' + (i + 1) + '] (' + (n.evidence || surveySources.gradeEvidence(n)).tier + ') ' + n.title + '（' + (n.year || '?') + '，' + (n.venue || n.found.join('/')) + '，读了' + n.depth + (n.retracted ? '，⚠已撤稿' : '') + '）' + n.link
+    + (n.depth === '未读到' ? '' : '\n  方法：' + n.method + '\n  结果：' + n.result + '\n  局限：' + n.limits
+      + (n.compute && n.compute !== '未知' ? '\n  算力/硬件：' + n.compute : '')
+      + (n.assumptions && n.assumptions !== '未知' ? '\n  前提假设：' + n.assumptions : '')
+      + '\n  关系：' + n.relevance)).join('\n');
 }
 
 // ---- the research lead's verdict and the critic's check -------------------------------------------------------------------
 const VERDICTS = Object.freeze({ worth: '值得做', pivot: '换个角度再做', drop: '不值得做' });
-function verdictPrompt(goal, notes, report = '') {
-  return ['你是这个课题的研究负责人。开工前先摸清这个方向上人类研究者已经做到哪一步，判断还值不值得做。',
+function verdictPrompt(goal, notes, report = '', extra = {}) {
+  const platformBlock = extra.platformResult ? surveySources.formatPlatformFindings(extra.platformResult).slice(0, 8000) : '';
+  const critiques = Array.isArray(extra.openReviewCritiques) && extra.openReviewCritiques.length
+    ? 'OpenReview 真实审稿意见与缺点摘录：\n' + extra.openReviewCritiques.slice(0, 6).map(c => '- [' + (c.rating || '审稿') + '] ' + c.weaknesses + ' ' + c.link).join('\n')
+    : '';
+  const localEnv = extra.projectContext ? '用户本地项目与硬件约束（可行性必须满足）：\n' + String(extra.projectContext).slice(0, 2000) : '';
+  return ['你是这个课题的研究负责人。开工前先摸清学术、开源实现与真实工程社区的现状，判断还值不值得做。',
     '调研目标：' + goal, '',
-    '下面是刚读过的最新相关论文的摘录（编号即出处，读了全文、摘要或没读到都标出来了）：', lines(notes), '',
-    ...(report ? ['另有一份深度研究报告（只作参考，结论以论文为准）：', String(report).slice(0, 12000), ''] : []),
+    ...(localEnv ? [localEnv, ''] : []),
+    '下面是刚读过的相关论文摘录（已标出证据等级 L1–L4、读了全文还是摘要）：', lines(notes), '',
+    ...(platformBlock ? [platformBlock, ''] : []),
+    ...(critiques ? [critiques, ''] : []),
+    ...(report ? ['另有一份深度研究报告（只作参考，结论以可复核的一手论文和源码为准）：', String(report).slice(0, 12000), ''] : []),
     '请写：',
-    '1. landscape：领域现状，800 字以内。谁用什么方法做到了什么程度（带数字），主流路线和最新进展。每句话后面用 [编号] 标出处。',
-    '2. done：这个目标里已经被别人做过、做好了的部分（每条带 [编号]）。',
-    '3. gaps：还空着、没人做好或结论相互矛盾的地方（每条带 [编号] 或说明为什么判断是空白）。',
+    '1. landscape：领域与工程现状，900 字以内。主流学术路线、活跃开源实现/模型/数据集、评测口径差异与最新进展（带数字和 [编号]）。',
+    '2. done：这个目标里已经被别人做过、做好了或已有成熟开源轮子的部分（每条带 [编号] 或仓库名）。',
+    '3. gaps：还空着、现有方案失效边界/反例、或结论相互矛盾的地方（每条带 [编号] 或说明判断依据）。',
     '4. verdict：worth（值得做，有明确空白或能明显做得更好）、pivot（原样做意义不大，但换个角度值得，写清楚换成什么）、drop（已经被做透了或做不成）。',
     '5. reason：一两句理由；suggestion：pivot 时写新的角度，其余可空。',
-    '没读到的论文不能当证据。证据不够就直说，不要凑。',
+    '没读到的论文和已撤稿文献不能当正向证据；如果存在 GPL/AGPL 等许可证或硬件算力瓶颈请明确指出。证据不够就直说，不要凑。',
     '用 <<<FIELD_JSON 和 FIELD_JSON>>> 两行包住 JSON {landscape,done:[],gaps:[],verdict,reason,suggestion}。'].join('\n');
 }
 function parseVerdict(text) {
@@ -421,45 +527,76 @@ function parseVerdict(text) {
   const list = a => (Array.isArray(a) ? a : []).map(x => clean(x, 400)).filter(Boolean).slice(0, 12);
   return { landscape: clean(v.landscape, 4000), done: list(v.done), gaps: list(v.gaps), verdict: v.verdict, reason: clean(v.reason, 600), suggestion: clean(v.suggestion, 600) };
 }
-function critiquePrompt(goal, notes, judged) {
-  return ['请独立核对研究负责人对这个方向的判断。逐条看引用的 [编号] 是否真的支持那句话，有没有漏掉反例或更新的工作，「值不值得做」的结论是否站得住。',
-    '调研目标：' + goal, '', '论文摘录：', lines(notes), '', '研究负责人的判断：', JSON.stringify(judged), '',
-    '用 <<<CRITIQUE_JSON 和 CRITIQUE_JSON>>> 两行包住 JSON {agree:true或false,note:"具体意见，不同意时说清楚哪条有问题、你会怎么判断"}。'].join('\n');
+function critiquePrompt(goal, notes, judged, extra = {}) {
+  const extraCounter = extra.counterFindings ? '\n独立反证检索补充结果（请重点对照是否推翻主判断）：\n' + String(extra.counterFindings).slice(0, 4000) : '';
+  return ['请独立核对研究负责人对这个方向的判断。逐条看引用的 [编号] 是否真的支持那句话，有没有断章取义、评测口径不可比、漏掉反例/开源替代品或更新的工作，「值不值得做」的结论是否站得住。',
+    '调研目标：' + goal, '', '论文摘录：', lines(notes), extraCounter, '', '研究负责人的判断：', JSON.stringify(judged), '',
+    '用 <<<CRITIQUE_JSON 和 CRITIQUE_JSON>>> 两行包住 JSON {agree:true或false,note:"具体意见，不同意时说清楚哪条有问题、漏了哪些流派或反例、你会怎么判断",missingQueries:["可选：建议补搜的检索词"]}。'].join('\n');
 }
 function parseCritique(text) {
   const m = String(text || '').match(/<<<CRITIQUE_JSON\s*([\s\S]+?)\s*CRITIQUE_JSON>>>/);
-  try { const v = m ? JSON.parse(m[1]) : null; if (v && typeof v.agree === 'boolean') return { agree: v.agree, note: clean(v.note, 800) }; } catch { /* below */ }
+  try {
+    const v = m ? JSON.parse(m[1]) : null;
+    if (v && typeof v.agree === 'boolean') {
+      const missingQueries = Array.isArray(v.missingQueries) ? v.missingQueries.map(x => clean(x, 100)).filter(Boolean).slice(0, 4) : [];
+      return { agree: v.agree, note: clean(v.note, 800), ...(missingQueries.length ? { missingQueries } : {}) };
+    }
+  } catch { /* below */ }
   return { agree: null, note: '点评没有给出明确结论' };
 }
-function landscapeMarkdown(goal, j, critic, notes, { found = 0, down = [], queries = [] } = {}) {
+function landscapeMarkdown(goal, j, critic, notes, { found = 0, down = [], downDetails = [], queries = [], platformResult = null, quality = null, deadLinks = [] } = {}) {
   const read = notes.filter(n => n.depth === '全文').length, abs = notes.filter(n => n.depth === '摘要').length;
+  const downText = downDetails.length
+    ? downDetails.map(d => d.name + '（' + d.label + '）').join('、')
+    : down.join('、');
+  const qualityBlock = quality
+    ? ['## 调研质量自检', '',
+      '- 综合覆盖评分：**' + quality.score + ' / 100**；覆盖维度：' + (quality.kinds.join('、') || '无') + '；论文全文阅读率：' + quality.fullTextRatio + '%',
+      '- 证据分级分布：L1=' + quality.tiers.L1 + '，L2=' + quality.tiers.L2 + '，L3=' + quality.tiers.L3 + '，L4=' + quality.tiers.L4,
+      ...(quality.warnings.length ? quality.warnings.map(w => '- ⚠ ' + w) : ['- 覆盖面与反证核查达标。']),
+      ...(deadLinks.length ? ['- ⚠ 深度研究报告中有 ' + deadLinks.length + ' 条链接不可达（已过滤）：' + deadLinks.slice(0, 5).join('、')] : []),
+      '']
+    : [];
+  const platformMd = platformResult ? surveySources.formatPlatformFindings(platformResult) : '';
   return ['# 领域现状：' + clean(goal, 80), '',
     '**结论：' + VERDICTS[j.verdict] + '**。' + j.reason + (j.suggestion ? '\n\n建议的新角度：' + j.suggestion : ''), '',
     ...(critic ? ['点评（' + critic.by + '）：' + (critic.agree === true ? '同意' : critic.agree === false ? '不同意' : '没有明确结论') + '。' + critic.note, ''] : []),
+    ...qualityBlock,
     '## 现在做到哪一步', '', j.landscape, '',
     '## 已经被做过的', '', ...(j.done.length ? j.done.map(x => '- ' + x) : ['- （没有列出）']), '',
     '## 还空着的', '', ...(j.gaps.length ? j.gaps.map(x => '- ' + x) : ['- （没有列出）']), '',
+    ...(platformMd ? [platformMd] : []),
     '## 读过的论文', '', '检索词：' + queries.join('；') + '。各库共找到 ' + found + ' 篇，读了最相关、最新的 ' + notes.length + ' 篇：全文 ' + read + ' 篇，只有摘要 ' + abs + ' 篇，没读到 ' + (notes.length - read - abs) + ' 篇。'
-      + (down.length ? '这次连不上：' + down.join('、') + '。' : ''), '', table(notes), ''].join('\n');
+      + (downText ? '这次连不上：' + downText + '。' : ''), '', table(notes), ''].join('\n');
 }
-// What the comparison step reads: the field in short, so its options build on what is known.
+// What the comparison step reads: the field in short, including verified repos/benchmarks/warnings so options build on real evidence.
 function forPrompt(field) {
   if (!field?.landscape) return '';
+  const repos = Array.isArray(field.repos) && field.repos.length
+    ? '\n已查到的开源仓库/模型：' + field.repos.slice(0, 6).map(r => r.title + ' (' + r.link + (r.license ? ', ' + r.license : '') + ')').join('；')
+    : '';
+  const warns = Array.isArray(field.quality?.warnings) && field.quality.warnings.length
+    ? '\n调研预警：' + field.quality.warnings.join('；')
+    : '';
   return '\n\n【开工前的领域现状（已读 ' + (field.papers || 0) + ' 篇最新论文）】\n结论：' + VERDICTS[field.verdict] + '。' + field.reason
     + (field.suggestion ? '\n新角度：' + field.suggestion : '') + '\n现状：' + field.landscape + '\n已被做过：' + field.done.join('；')
-    + '\n空白：' + field.gaps.join('；') + '\n比较方案时围绕空白，不要重复别人已经做好的部分。【领域现状完】';
+    + '\n空白：' + field.gaps.join('；') + repos + warns + '\n比较方案时围绕空白与真实开源/工程条件，不要重复别人已经做好的部分。【领域现状完】';
 }
 
 function queryPrompt(goal) {
-  return ['为下面的调研目标写 3 个英文学术检索词组，用来在 OpenAlex、Semantic Scholar、arXiv 里找最近几年的相关论文。每个 3 到 8 个词，覆盖不同角度（核心问题、主要方法、应用场景）。',
+  return ['为下面的调研目标写 5 个互补的英文学术与工程检索词组，用来在论文库、GitHub、Hugging Face 和技术社区找相关资料。每个 3 到 8 个词，分别覆盖：1) 核心问题与指标 2) 主流算法/经典方法 3) 开源实现/基准测试 4) 局限/失败案例/反例（如 limitations / failure / critique） 5) 应用场景或替代路线。',
+    '目标：' + goal, '只返回 JSON 数组，用 <<<QUERIES_JSON 和 QUERIES_JSON>>> 两行包住。'].join('\n');
+}
+function counterQueryPrompt(goal) {
+  return ['为下面的调研目标写 2 个专门用于找“反例、失败案例、局限性、无法复现或更强替代方案”的英文检索词组（包含 limitations / failure / critique / benchmark 等角度）。',
     '目标：' + goal, '只返回 JSON 数组，用 <<<QUERIES_JSON 和 QUERIES_JSON>>> 两行包住。'].join('\n');
 }
 function queriesFrom(text) {
   const m = String(text || '').match(/<<<QUERIES_JSON\s*([\s\S]+?)\s*QUERIES_JSON>>>/);
   let list = [];
   try { list = m ? JSON.parse(m[1]) : []; } catch { list = []; }
-  return [...new Set((Array.isArray(list) ? list : []).map(q => clean(q, 120)).filter(q => /[a-z]/i.test(q)))].slice(0, 4);
+  return [...new Set((Array.isArray(list) ? list : []).map(q => clean(q, 120)).filter(q => /[a-z]/i.test(q)))].slice(0, 6);
 }
 
-module.exports = { VERDICTS, verdictPrompt, parseVerdict, critiquePrompt, parseCritique, landscapeMarkdown, forPrompt, scholarPage, fromScholar, indexesFor, KEY_IDS, KEYED, find, study, readOne, merge, rank, fromReport, table, lines, queryPrompt, queriesFrom, abstractFrom, arxivId, doiOf,
-  INDEXES, INDEX_NAMES, YEARS };
+module.exports = { VERDICTS, verdictPrompt, parseVerdict, critiquePrompt, parseCritique, landscapeMarkdown, forPrompt, scholarPage, fromScholar, indexesFor, KEY_IDS, KEYED, find, study, readOne, merge, rank, fromReport, webSourcesFromReport, verifyReportLinks, table, lines, queryPrompt, counterQueryPrompt, queriesFrom, abstractFrom, arxivId, doiOf,
+  INDEXES, INDEX_NAMES, YEARS, CLASSIC_MIN_CITES };

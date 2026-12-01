@@ -942,7 +942,7 @@ function registerActions() {
       if (settings.roles.plan && ready(settings.roles.plan)) runOutline(request, 'draft', null, null, folder)
         .then(() => send('floors:changed', { folder, request })).catch(e => calmNotify(folder, 'wait_person', '补充需求已登记，大纲待拟定', e.message));
     },
-    briefFor: (folder, f) => [projectStore.get(folder).brief?.goal, ...f.requests.map(id => {
+    briefFor: (folder, f) => [projectStore.get(folder).brief?.goal, ...(f?.requests || []).map(id => {
       const r = building?.research.get(id); return r?.ask?.words || r?.rounds?.at(-1)?.conclusion?.text;
     })].filter(Boolean).join('\n'),
     notify: (folder, title, body) => calmNotify(folder, 'wait_person', title, body), onBusy: () => stayAwake(),
@@ -4037,9 +4037,11 @@ async function researchInDepth(question, signal, onStage = () => {}) {
     await pane.show({ focus: false });
     pane.begin('深度研究：' + q.split('\n')[0].slice(0, 60));
     pane.trust({ host: /(^|\.)gemini\.google\.com$/, words: /发送|send|开始研究|start research/i });
+    const sessionFile = path.join(app.getPath('userData'), 'browser', 'deep-research-session.json');
     try {
       const out = await deepResearch.viaGemini({
-        question: q, signal: controller.signal,
+        question: q, signal: controller.signal, sessionFile, decompose: true,
+        resumeUrl: url => pane.load(url),
         drive: (prompt, sig) => browserAgent.runTask({ task: '深度研究', prompt, folder, browser: spec, signal: sig, secretOf, usable,
           run: (id, text, options) => runAI(id, text, options),
           onSwitch: ({ from, to }) => pane.set({ doing: providers.provider(from.provider).name + ' 没做成，换 ' + providers.provider(to.provider).name + ' 接着做' }) }),

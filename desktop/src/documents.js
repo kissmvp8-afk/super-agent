@@ -143,7 +143,7 @@ class Documents extends FloorRuns {
   // did it and where the report is, not the report itself (it can be long).
   async researchFirst(s, signal) {
     if (s.template !== 'survey' || !this.deepResearch || s.step !== 'draft' || s.deep?.status === 'done' || s.deep?.status === 'none') return;
-    if (this.followup?.(s)) return;
+    if (!s.reResearch && this.followup?.(s)) return;
     s.deep = { status: 'running', by: null, at: Date.now() };
     this.save(s);
     let result;
@@ -166,9 +166,8 @@ class Documents extends FloorRuns {
   async fieldFirst(s, signal) {
     if (s.template !== 'survey' || !this.fieldReview || s.step !== 'draft' || s.paper) return true;
     if (s.field?.status === 'done') return true;
-    // A follow-up the floor took after its first delivery (a 补充 from upstairs, a pivot's question) answers one narrow question:
-    // the direction was judged with the floor's first request.
-    if (this.followup?.(s)) { s.field = { status: 'done', followup: true, at: Date.now() }; this.save(s); return true; }
+    // A minor follow-up skips re-judging, unless s.reResearch requests a fresh multi-platform survey (e.g. research pivot to a new direction).
+    if (!s.reResearch && this.followup?.(s)) { s.field = { status: 'done', followup: true, at: Date.now() }; this.save(s); return true; }
     if (s.field?.status === 'asked' || s.field?.status === 'stopped') { s.status = 'waiting'; s.error = null; this.save(s); return false; }
     s.field = { status: 'running', stage: 'find', at: Date.now() };
     this.save(s);
@@ -186,8 +185,9 @@ class Documents extends FloorRuns {
     if (r?.offline) { s.field = { status: 'done', offline: true, at: Date.now() }; this.save(s); return true; }
     const worthy = r.verdict === 'worth' && r.critic?.agree !== false;
     s.field = { status: worthy ? 'done' : 'asked', verdict: r.verdict, reason: r.reason, suggestion: r.suggestion, landscape: r.landscape,
-      done: r.done, gaps: r.gaps, critic: r.critic || null, by: r.by, file: r.file || null, note: r.note || null,
-      papers: r.papers, read: r.read, fulltext: r.fulltext, found: r.found, down: r.down || [], at: Date.now() };
+      done: r.done, gaps: r.gaps, critic: r.critic || null, by: r.by, file: r.file || null, snapshotFile: r.snapshotFile || null, note: r.note || null,
+      papers: r.papers, read: r.read, fulltext: r.fulltext, found: r.found, down: r.down || [], downDetails: r.downDetails || [],
+      repos: r.repos || [], quality: r.quality || null, at: Date.now() };
     if (!worthy) { s.status = 'waiting'; s.error = null; }
     this.save(s);
     return worthy;

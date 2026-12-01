@@ -28,6 +28,23 @@ const SEARCHY = /搜索|查找|搜一下|search|find|query|\bq\b/i;
 
 // ---- scripts run inside the page (isolated world): plain functions turned into source with their argument -------------------
 function pageRead(limits) {
+  const walkRoots = root => {
+    const roots = [root];
+    const seen = new Set([root]);
+    const queue = [root];
+    while (queue.length && roots.length < 80) {
+      const cur = queue.shift();
+      let els = [];
+      try { els = cur.querySelectorAll('*'); } catch { els = []; }
+      for (const el of els) {
+        if (el.shadowRoot && !seen.has(el.shadowRoot)) { seen.add(el.shadowRoot); roots.push(el.shadowRoot); queue.push(el.shadowRoot); }
+        if (el.tagName === 'IFRAME') {
+          try { if (el.contentDocument && !seen.has(el.contentDocument)) { seen.add(el.contentDocument); roots.push(el.contentDocument); queue.push(el.contentDocument); } } catch { /* cross-origin iframe */ }
+        }
+      }
+    }
+    return roots;
+  };
   const visible = el => {
     if (!el.getClientRects().length) return false;
     const s = getComputedStyle(el);
@@ -36,40 +53,60 @@ function pageRead(limits) {
   const clean = t => String(t || '').replace(/\s+/g, ' ').trim();
   const labelOf = el => clean(el.getAttribute('aria-label') || Array.from(el.labels || [], l => l.innerText).join(' ')
     || el.placeholder || el.innerText || el.value || el.title || el.getAttribute('alt') || el.name || '').slice(0, 80);
-  for (const old of document.querySelectorAll('[data-sa-n]')) old.removeAttribute('data-sa-n');
+  const roots = walkRoots(document);
+  for (const r of roots) for (const old of r.querySelectorAll('[data-sa-n]')) old.removeAttribute('data-sa-n');
   const picked = [];
-  const all = document.querySelectorAll('a[href],button,input,textarea,select,[role=button],[role=link],[role=tab],[role=menuitem],[role=checkbox],[contenteditable=""],[contenteditable=true],summary');
-  for (const el of all) {
+  let hasPassword = false;
+  const selector = 'a[href],button,input,textarea,select,[role=button],[role=link],[role=tab],[role=menuitem],[role=checkbox],[contenteditable=""],[contenteditable=true],summary';
+  for (const r of roots) {
+    if (r.querySelector('input[type=password]')) hasPassword = true;
+    const all = r.querySelectorAll(selector);
+    for (const el of all) {
+      if (picked.length >= limits.controls) break;
+      if (!visible(el) || el.disabled || (el.tagName === 'INPUT' && el.type === 'hidden')) continue;
+      const n = picked.length + 1;
+      el.setAttribute('data-sa-n', String(n));
+      const tag = el.tagName.toLowerCase();
+      const type = (el.getAttribute('type') || '').toLowerCase();
+      let kind = '按钮';
+      if (tag === 'a' || el.getAttribute('role') === 'link') kind = '链接';
+      else if (tag === 'select') kind = '下拉框';
+      else if (tag === 'textarea' || el.isContentEditable) kind = '输入框';
+      else if (tag === 'input' && ['checkbox', 'radio'].includes(type)) kind = el.checked ? '已勾选' : '勾选框';
+      else if (tag === 'input' && type === 'password') kind = '密码框（AI 不填，请让用户自己填）';
+      else if (tag === 'input' && type === 'file') kind = '选文件（AI 不选）';
+      else if (tag === 'input' && !['button', 'submit', 'reset', 'image'].includes(type)) kind = '输入框';
+      let line = '[' + n + '] ' + kind + '「' + labelOf(el) + '」';
+      if (kind === '输入框' && tag !== 'textarea' && !el.isContentEditable && el.value) line += ' 现在是「' + clean(el.value).slice(0, 60) + '」';
+      if (tag === 'select') line += ' 选项：' + Array.from(el.options).slice(0, 12).map(o => clean(o.text)).join(' / ');
+      picked.push(line);
+    }
     if (picked.length >= limits.controls) break;
-    if (!visible(el) || el.disabled || (el.tagName === 'INPUT' && el.type === 'hidden')) continue;
-    const n = picked.length + 1;
-    el.setAttribute('data-sa-n', String(n));
-    const tag = el.tagName.toLowerCase();
-    const type = (el.getAttribute('type') || '').toLowerCase();
-    let kind = '按钮';
-    if (tag === 'a' || el.getAttribute('role') === 'link') kind = '链接';
-    else if (tag === 'select') kind = '下拉框';
-    else if (tag === 'textarea' || el.isContentEditable) kind = '输入框';
-    else if (tag === 'input' && ['checkbox', 'radio'].includes(type)) kind = el.checked ? '已勾选' : '勾选框';
-    else if (tag === 'input' && type === 'password') kind = '密码框（AI 不填，请让用户自己填）';
-    else if (tag === 'input' && type === 'file') kind = '选文件（AI 不选）';
-    else if (tag === 'input' && !['button', 'submit', 'reset', 'image'].includes(type)) kind = '输入框';
-    let line = '[' + n + '] ' + kind + '「' + labelOf(el) + '」';
-    if (kind === '输入框' && tag !== 'textarea' && !el.isContentEditable && el.value) line += ' 现在是「' + clean(el.value).slice(0, 60) + '」';
-    if (tag === 'select') line += ' 选项：' + Array.from(el.options).slice(0, 12).map(o => clean(o.text)).join(' / ');
-    picked.push(line);
   }
   return {
     title: document.title, url: location.href,
     text: clean(document.body ? document.body.innerText : '').slice(0, limits.text),
     controls: picked,
-    login: Boolean(document.querySelector('input[type=password]')),
+    login: hasPassword,
   };
 }
 
-// Finds control n (from the last read) and says what it is; for a click it also scrolls it into view and gives its centre.
+// Finds control n (from the last read, including inside Shadow DOM / same-origin iframes) and scrolls it into view.
 function pageFind(n) {
-  const el = document.querySelector('[data-sa-n="' + n + '"]');
+  const findDeep = sel => {
+    const queue = [document], seen = new Set([document]);
+    while (queue.length) {
+      const cur = queue.shift();
+      const hit = cur.querySelector(sel);
+      if (hit) return hit;
+      for (const el of cur.querySelectorAll('*')) {
+        if (el.shadowRoot && !seen.has(el.shadowRoot)) { seen.add(el.shadowRoot); queue.push(el.shadowRoot); }
+        if (el.tagName === 'IFRAME') { try { if (el.contentDocument && !seen.has(el.contentDocument)) { seen.add(el.contentDocument); queue.push(el.contentDocument); } } catch {} }
+      }
+    }
+    return null;
+  };
+  const el = findDeep('[data-sa-n="' + n + '"]');
   if (!el) return { error: '找不到第 ' + n + ' 个控件，页面可能变了，请先重新读一遍页面' };
   el.scrollIntoView({ block: 'center', inline: 'center' });
   const r = el.getBoundingClientRect();
@@ -89,7 +126,13 @@ function pageFind(n) {
 }
 
 function pageFocus(n) {
-  const el = document.querySelector('[data-sa-n="' + n + '"]');
+  const queue = [document], seen = new Set([document]);
+  let el = null;
+  while (queue.length && !el) {
+    const cur = queue.shift();
+    el = cur.querySelector('[data-sa-n="' + n + '"]');
+    if (!el) for (const node of cur.querySelectorAll('*')) if (node.shadowRoot && !seen.has(node.shadowRoot)) { seen.add(node.shadowRoot); queue.push(node.shadowRoot); }
+  }
   if (!el) return false;
   el.focus();
   if (el.select) el.select();
@@ -98,7 +141,13 @@ function pageFocus(n) {
 }
 
 function pageChoose(arg) {
-  const el = document.querySelector('[data-sa-n="' + arg.n + '"]');
+  const queue = [document], seen = new Set([document]);
+  let el = null;
+  while (queue.length && !el) {
+    const cur = queue.shift();
+    el = cur.querySelector('[data-sa-n="' + arg.n + '"]');
+    if (!el) for (const node of cur.querySelectorAll('*')) if (node.shadowRoot && !seen.has(node.shadowRoot)) { seen.add(node.shadowRoot); queue.push(node.shadowRoot); }
+  }
   if (!el || el.tagName !== 'SELECT') return '这不是下拉框';
   const option = Array.from(el.options).find(o => o.text.trim() === arg.value || o.value === arg.value);
   if (!option) return '下拉框里没有「' + arg.value + '」';
@@ -110,7 +159,8 @@ function pageChoose(arg) {
 
 // What has focus now (for Enter): is it a search box, part of a sign-in form, and what would its form's submit button say.
 function pageFocused() {
-  const el = document.activeElement;
+  let el = document.activeElement;
+  while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
   if (!el || el === document.body) return { none: true };
   const form = el.form || el.closest('form');
   const submit = form && form.querySelector('button[type=submit],button:not([type]),input[type=submit]');
@@ -124,10 +174,18 @@ function pageFocused() {
   };
 }
 
-// The whole page for a finished report (deep-research.js): all its text and the outside links in it.
+// The whole page for a finished report (deep-research.js): all its text (including shadow roots) and outside links.
 function pageReport(limit) {
+  const roots = [document], seen = new Set([document]), queue = [document];
+  while (queue.length && roots.length < 80) {
+    const cur = queue.shift();
+    for (const el of cur.querySelectorAll('*')) {
+      if (el.shadowRoot && !seen.has(el.shadowRoot)) { seen.add(el.shadowRoot); roots.push(el.shadowRoot); queue.push(el.shadowRoot); }
+    }
+  }
+  const links = [];
+  for (const r of roots) for (const a of r.querySelectorAll('a[href]')) if (/^https?:/.test(a.href)) links.push(a.href);
   const text = String(document.body ? document.body.innerText : '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, limit);
-  const links = Array.from(document.querySelectorAll('a[href]'), a => a.href).filter(h => /^https?:/.test(h));
   return { text, links: Array.from(new Set(links)).slice(0, 300), url: location.href, title: document.title };
 }
 
@@ -394,6 +452,29 @@ class BrowserPane {
     return this.run(pageReport, limit);
   }
 
+  // Saves the currently open page (title, URL, extracted text, outside links) as a Markdown note for the survey floor.
+  async saveSnapshot(targetDir) {
+    const page = await this.report(120000);
+    if (!page || !page.text) throw new Error('当前页面没有可保存的内容');
+    fs.mkdirSync(targetDir, { recursive: true });
+    const slug = String(page.title || hostOf(page.url) || 'snapshot')
+      .replace(/[\\/:*?"<>|\r\n]+/g, ' ').replace(/\s+/g, '-').slice(0, 60).replace(/^-|-$/g, '') || 'snapshot';
+    const stamp = new Date().toISOString().slice(0, 16).replace('T', '-').replace(':', '');
+    const file = path.join(targetDir, stamp + '-' + slug + '.md');
+    const md = [
+      '# ' + (page.title || page.url),
+      '',
+      '- 来源网址：' + page.url,
+      '- 保存时间：' + new Date().toISOString().slice(0, 16).replace('T', ' '),
+      '',
+      page.text,
+      '',
+      ...(page.links?.length ? ['## 页面链接', '', ...page.links.slice(0, 60).map(u => '- ' + u), ''] : []),
+    ].join('\n');
+    fs.writeFileSync(file, md, 'utf8');
+    return { file, title: page.title || page.url, url: page.url, chars: page.text.length };
+  }
+
   async readNow() {
     const page = await this.run(pageRead, { text: TEXT_LIMIT, controls: CONTROLS_LIMIT }).catch(() => null);
     if (!page) return { url: this.view.webContents.getURL(), error: '页面还没加载好，稍等再读一次' };
@@ -401,4 +482,4 @@ class BrowserPane {
   }
 }
 
-module.exports = { pageReport, BrowserPane, PARTITION, riskOf, enterRisk, webAddress, RISKY };
+module.exports = { pageReport, pageRead, BrowserPane, PARTITION, riskOf, enterRisk, webAddress, RISKY };

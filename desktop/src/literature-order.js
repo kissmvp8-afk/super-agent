@@ -54,21 +54,73 @@ async function searchArxiv(query, limit, fetcher) {
     ];
   });
 }
+async function searchOpenAlex(query, limit, fetcher) {
+  const url = new URL('https://api.openalex.org/works');
+  url.search = new URLSearchParams({ search: query, filter: 'is_oa:true', 'per-page': String(limit) }).toString();
+  const response = await fetcher(url, { redirect: 'error', signal: AbortSignal.timeout(12000) });
+  if (!response.ok) throw Error('OpenAlex 检索暂时不可用');
+  return ((await response.json()).results || [])
+    .map(w => {
+      const pdf = w.best_oa_location?.pdf_url || (/\.pdf($|\?)/i.test(w.open_access?.oa_url || '') ? w.open_access.oa_url : null);
+      const link = w.doi || w.id || '';
+      if (!pdf || !/^https:\/\//i.test(pdf)) return null;
+      return {
+        title: words(w.display_name || w.title),
+        authors: words((w.authorships || []).slice(0, 6).map(a => a.author?.display_name).filter(Boolean).join('、')),
+        year: words(String(w.publication_year || ''), 10),
+        url: link,
+        download: pdf,
+      };
+    })
+    .filter(Boolean)
+    .slice(0, limit);
+}
+async function searchOpenReview(query, limit, fetcher) {
+  const url = new URL('https://api2.openreview.net/notes/search');
+  url.search = new URLSearchParams({ term: query, limit: String(limit), type: 'terms', content: 'all', source: 'forum' }).toString();
+  const response = await fetcher(url, { redirect: 'error', signal: AbortSignal.timeout(12000) });
+  if (!response.ok) throw Error('OpenReview 检索暂时不可用');
+  const val = v => (v && typeof v === 'object' && 'value' in v ? v.value : v);
+  return ((await response.json()).notes || [])
+    .filter(note => note.content?.pdf && (note.forum || note.id))
+    .map(note => {
+      const c = note.content || {};
+      const fid = note.forum || note.id;
+      const yr = new Date(note.pdate || note.cdate || 0).getFullYear();
+      return {
+        title: words(val(c.title)),
+        authors: words([].concat(val(c.authors) || []).slice(0, 6).join('、')),
+        year: yr > 1990 ? String(yr) : '',
+        url: 'https://openreview.net/forum?id=' + fid,
+        download: 'https://openreview.net/pdf?id=' + fid,
+      };
+    })
+    .filter(p => p.title)
+    .slice(0, limit);
+}
 function catalogues(query) {
-  return /药|临床|细胞|medic|health|clinical|biolog/i.test(query) ? [searchPMC, searchArxiv] : [searchArxiv, searchPMC];
+  return /药|临床|细胞|medic|health|clinical|biolog/i.test(query)
+    ? [searchPMC, searchArxiv, searchOpenAlex, searchOpenReview]
+    : [searchArxiv, searchPMC, searchOpenAlex, searchOpenReview];
 }
 async function search(query, limit, fetcher = fetch) {
   const databases = catalogues(query);
   const papers = [];
+  const seen = new Set();
   for (const lookup of databases) {
     try {
-      papers.push(...(await lookup(query, limit - papers.length, fetcher)));
+      for (const item of await lookup(query, limit - papers.length, fetcher)) {
+        const key = String(item.url || item.title || '').toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        papers.push(item);
+      }
     } catch (error) {
       if (lookup === databases.at(-1) && !papers.length) throw error;
     }
     if (papers.length >= limit) break;
   }
-  return papers;
+  return papers.slice(0, limit);
 }
 // Crossref's registered license and the full-text link must describe the same published version.
 async function openDoi(source, fetcher = fetch) {
