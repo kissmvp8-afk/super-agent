@@ -3428,6 +3428,12 @@ function registerActions() {
     if (!decision) {
       decision = coordinator.heuristicTriage({ text: cleanText, overview, proposeFirst: pState.pacing.proposeFirst });
     }
+    // A question or a bare 「继续」 is answered, never written down as a new task (same rule as the floors and the routing above).
+    if (decision.action === 'create_request' && (coordinator.isQuestion(cleanText) || coordinator.bareGoOn(cleanText))) {
+      decision = /已(?:经)?(?:记下|记进|新建|新开|创建|加进|另起)/.test(decision.reply || '')
+        ? { ...decision, action: 'answer', reply: '这句我当成提问，没有记成新任务。想让我做什么，直接说要做的事就行。' }
+        : { ...decision, action: 'answer' };
+    }
     // What the AI thinks is worth remembering goes into every later prompt of this project, so it is never saved on its own:
     // the person sees it and keeps it with one line.
     const memoryAsk = decision.memoryNote ? '\n\n要我记住这条吗？「' + decision.memoryNote + '」需要的话回我一句：记住：' + decision.memoryNote : '';
@@ -3558,6 +3564,13 @@ function registerActions() {
     }
     const who = job ? (providers.PROVIDERS.find(x => x.id === job.provider) || { name: job.provider }).name : '';
     const mine = building.floors.say(folder, f.id, { role: 'user', text: cleanText });
+    // A question or a bare 「继续」 said on a floor is only answered: even when the AI picks a new request or an open one for it, nothing
+    // is written down or added as a supplement (the same rule as the project chat, coordinator.isQuestion / bareGoOn).
+    if (decision && (decision.action === 'create_request' || decision.action === 'route_existing')
+        && (coordinator.isQuestion(cleanText) || coordinator.bareGoOn(cleanText))) {
+      const claims = /已(?:经)?(?:补进|补充|记下|记进|新建|新开|创建|加进|另起)/.test(decision.reply || '');
+      decision = { ...decision, action: 'answer', reply: decision.reply && !claims ? decision.reply : floorTalk.plainStatus(view) };
+    }
     let created = null, request = null, reply = decision ? decision.reply : floorTalk.plainStatus(view);
     if (decision?.action === 'create_request') {
       created = await submitRequest(folder, decision.requestText || cleanText, images, f.id, cleanText, null, decision.mode === 'fast' ? 'fast' : 'plan');
