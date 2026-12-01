@@ -14,7 +14,7 @@ window.Neighborhood = (() => {
   // a lost training run, a 递单 for this floor, a joint training plan, reopening a floor (computer). The rest open where they are
   // dealt with (attention.js says where).
   function decidable(it, phone = false) {
-    return it.kind === 'pivot' || it.kind === 'review-split' || it.kind === 'expert-draft' || it.kind === 'ticket' || it.kind === 'joint-plan'
+    return it.kind === 'pivot' || it.kind === 'field-verdict' || it.kind === 'review-split' || it.kind === 'expert-draft' || it.kind === 'ticket' || it.kind === 'joint-plan'
       || (phone && it.kind === 'paper-proof') || (!phone && it.kind === 'reopen')
       || (it.kind === 'patrol' && it.patrol === 'train' && Boolean(it.request));
   }
@@ -30,7 +30,8 @@ window.Neighborhood = (() => {
     else if (it.kind === 'paper-proof') {
       for (const issue of (it.issues || []).slice(0, 3)) row.append(node('p', '', issue));
       row.append(pick('这几句我看过，没问题', true, true));
-    } else if (it.kind === 'expert-draft') row.append(pick('留下', true, true), pick('放弃草稿', false));
+    } else if (it.kind === 'field-verdict') row.append(pick(it.verdict === 'pivot' ? '按新角度继续' : '还是继续做', true, true), pick('先不做了', false));
+    else if (it.kind === 'expert-draft') row.append(pick('留下', true, true), pick('放弃草稿', false));
     else if (it.kind === 'patrol' && it.patrol === 'train') row.append(pick('停下本轮止损', 'stop', false));
     else if (it.kind === 'ticket') {
       if (it.needsMaterial) {

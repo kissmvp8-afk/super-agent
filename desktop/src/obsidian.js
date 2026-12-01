@@ -352,6 +352,15 @@ function writePackage(root, { project, floor, text, pkg }) {
   return file;
 }
 
+// 深度研究: the report the 调研层 read before comparing options (deep-research.js), one note per question, overwritten.
+function writeResearch(root, { project, title, text }) {
+  if (typeof root !== 'string' || !path.isAbsolute(root)) throw new Error('同步的位置不对');
+  const projectDir = path.join(root, 'Super Agent', noteName(project, '项目'));
+  const file = path.join(projectDir, '资料室', '深度研究', noteName(String(title || '').split('\n')[0].slice(0, 60), '调研') + '.md');
+  writeSafe(projectDir, file, merged(file, String(text || ''), '---\nsuper-agent: deep-research\ntags: [super-agent, 资料室, 深度研究]\n---'));
+  return file;
+}
+
 // 看板: where the floor stands now (which round, which step, the training's last lines), overwritten as it goes.
 function writeBoard(root, { project, title, state, running = false, now = Date.now() }) {
   if (typeof root !== 'string' || !path.isAbsolute(root) || !state) throw new Error('同步的位置不对');
@@ -423,4 +432,4 @@ function knownVaults({ home = require('node:os').homedir(), platform = process.p
   } catch { return []; }
 }
 
-module.exports = { knownVaults, merged, lessonDir, writeLesson, readLessons, writeNotes, writeExperiment, writePackage, writeBoard, noteName, START, END };
+module.exports = { knownVaults, merged, lessonDir, writeLesson, readLessons, writeNotes, writeExperiment, writePackage, writeResearch, writeBoard, noteName, START, END };

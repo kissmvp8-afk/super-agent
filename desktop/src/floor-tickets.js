@@ -238,17 +238,21 @@ class FloorTickets {
         )
           continue;
         if (t.kind === 'experiment' && !countedRun(v.steps.join(' '))) continue;
+        // Links that cannot be opened as open full text are left out (the executor searches instead), not a reason to stop the
+        // order and ask the person (2026-12-01: one source written with words after its link stopped the whole order).
+        const sources = [];
+        for (const s of Array.isArray(v.sources) ? v.sources.slice(0, 10) : []) {
+          try { sources.push(require('./literature-order').openSource(s).url); } catch { /* not openable: searched for instead */ }
+        }
         if (
           t.kind === 'literature' &&
-          !(v.sources?.length || (words(v.search) && Number.isInteger(v.limit) && v.limit >= 1 && v.limit <= 10))
+          !(sources.length || (words(v.search) && Number.isInteger(v.limit) && v.limit >= 1 && v.limit <= 10))
         )
           continue;
         if (to.requests.includes(v.room)) t.room = v.room;
         t.order = {
           steps: v.steps.map((s) => ({ text: words(s), done: false })),
-          sources: Array.isArray(v.sources)
-            ? v.sources.slice(0, 10).map((s) => require('./literature-order').openSource(s).url)
-            : [],
+          sources,
           search: words(v.search), alternative: words(v.alternative),
           limit: v.limit,
           ...(Number.isInteger(v.minimum) && v.minimum >= 1 && v.minimum <= v.limit ? { minimum: v.minimum } : {}),

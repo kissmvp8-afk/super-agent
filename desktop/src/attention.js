@@ -96,7 +96,8 @@ function districtView(projects, state) {
         add([project, room.id, need.kind, need.item ?? need.pivot ?? need.module ?? need.round ?? ''].join(':'), need.kind, need.words, at, {
           text: need.text || (need.issues?.length ? need.issues.join('；') : String(room.text || '').slice(0, 180)),
           module: need.module ?? null,
-          mobile: ['choose', 'paid', 'accepting', 'failed', 'outline', 'merge', 'pivot', 'review-split', 'paper-proof'].includes(need.kind),
+          mobile: ['choose', 'paid', 'accepting', 'failed', 'outline', 'merge', 'pivot', 'review-split', 'paper-proof', 'field-verdict'].includes(need.kind),
+          ...(need.verdict ? { verdict: need.verdict } : {}),
           ...(need.pivot ? { pivot: need.pivot } : {}),
           ...(need.identity ? { chapter: need.chapter, identity: need.identity, issues: need.issues || [] } : {}),
           // No complete recommendation yet: the only valid answer is to carry on as planned.

@@ -124,6 +124,13 @@ function pageFocused() {
   };
 }
 
+// The whole page for a finished report (deep-research.js): all its text and the outside links in it.
+function pageReport(limit) {
+  const text = String(document.body ? document.body.innerText : '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, limit);
+  const links = Array.from(document.querySelectorAll('a[href]'), a => a.href).filter(h => /^https?:/.test(h));
+  return { text, links: Array.from(new Set(links)).slice(0, 300), url: location.href, title: document.title };
+}
+
 const call = (fn, arg) => '(' + fn.toString() + ')(' + JSON.stringify(arg === undefined ? null : arg) + ')';
 
 // Is a click (or Enter) on this something the person must say yes to? Returns the words to ask with, or null.
@@ -165,6 +172,16 @@ class BrowserPane {
     this.waiters = [];      // actions waiting for the person to hand back
     this.answer = null;     // { resolve } while asking the person on the bar
     this.saved = [];        // files downloaded during the current task
+    this.trusted = null;    // { host: RegExp, words: RegExp } while the app itself sends a known page's own button (deep research)
+  }
+
+  // While deep-research.js has Gemini research the person's question, sending it and starting the research on gemini.google.com
+  // are what the person asked for: those buttons (and Enter in its message box) are not asked every time. null ends it.
+  trust(rule) { this.trusted = rule || null; }
+  trustedHere(label) {
+    const t = this.trusted;
+    if (!t || !this.view) return false;
+    return t.host.test(hostOf(this.view.webContents.getURL())) && (label == null || t.words.test(String(label)));
   }
 
   session() { return this.electron.session.fromPartition(PARTITION); }
@@ -304,7 +321,7 @@ class BrowserPane {
         if (found.error) return found;
         const risk = riskOf(found);
         say('点「' + (found.label || '第 ' + n + ' 个') + '」');
-        if (risk && !(await this.confirm(risk))) return { refused: true, note: '用户没有同意' + risk + '。不要再试这一步，换别的办法或在汇报里说明。' };
+        if (risk && !this.trustedHere(found.label) && !(await this.confirm(risk))) return { refused: true, note: '用户没有同意' + risk + '。不要再试这一步，换别的办法或在汇报里说明。' };
         if (found.w > 0 && found.h > 0) {
           await this.settle(150);
           for (const type of ['mouseDown', 'mouseUp']) wc.sendInputEvent({ type, x: found.x, y: found.y, button: 'left', clickCount: 1 });
@@ -333,7 +350,7 @@ class BrowserPane {
         say('按 ' + key);
         if (key === 'Enter') {
           const risk = enterRisk(await this.run(pageFocused));
-          if (risk && !(await this.confirm(risk))) return { refused: true, note: '用户没有同意' + risk + '。' };
+          if (risk && !this.trustedHere(null) && !(await this.confirm(risk))) return { refused: true, note: '用户没有同意' + risk + '。' };
         }
         wc.sendInputEvent({ type: 'keyDown', keyCode: key });
         if (key === 'Enter') wc.sendInputEvent({ type: 'char', keyCode: '\r' });
@@ -371,6 +388,12 @@ class BrowserPane {
     }
   }
 
+  // The finished page, whole (not cut to TEXT_LIMIT like a read for an AI).
+  async report(limit = 200000) {
+    if (!this.isOpen()) throw new Error('浏览器小窗已关掉');
+    return this.run(pageReport, limit);
+  }
+
   async readNow() {
     const page = await this.run(pageRead, { text: TEXT_LIMIT, controls: CONTROLS_LIMIT }).catch(() => null);
     if (!page) return { url: this.view.webContents.getURL(), error: '页面还没加载好，稍等再读一次' };
@@ -378,4 +401,4 @@ class BrowserPane {
   }
 }
 
-module.exports = { BrowserPane, PARTITION, riskOf, enterRisk, webAddress, RISKY };
+module.exports = { pageReport, BrowserPane, PARTITION, riskOf, enterRisk, webAddress, RISKY };

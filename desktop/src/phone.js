@@ -947,6 +947,13 @@ class PhoneLink {
         }
         return a.researchRoom(folder, id);
       }
+      case 'field-verdict': {
+        if (typeof b.request !== 'string' || !/^[\w-]{1,120}$/.test(b.request) || typeof b.go !== 'boolean') throw new PhoneLinkError(400, '请求格式不对');
+        if (b.go && !this.allowStart) throw new PhoneLinkError(403, '需要开工权限');
+        const folder = await folderOf() || (await a.appState()).project?.folder;
+        if (!folder || !a.officeAction) throw new PhoneLinkError(404, '找不到这个项目');
+        return a.officeAction(name, b, folder);
+      }
       case 'research-joint': case 'stop-joint': case 'ticket-decide': case 'machine-power': case 'fetch-model': {
         const fields={'research-joint':['floor','joint'],'stop-joint':['floor','joint'],'ticket-decide':['floor','ticket'],'machine-power':['machine'],'fetch-model':['request']}[name];
         if(fields.some(k=>typeof b[k]!=='string' || !/^[\w-]{1,120}$/.test(b[k])) ||

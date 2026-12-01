@@ -62,7 +62,7 @@ function plain(error) {
   return error;
 }
 
-function register({ handle, dataDir, grades, quotas = () => ({}), credentials, pickFolder, pickMaterial = null, folderForProject, stageRefs = null, openBrowser, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, backend, settings, runAI, quickAnswer = null, secretOf, agents, critic, reviewAvailable = () => true, send, notify, budget, planRequest = () => {}, briefFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {}, shadow = () => null }) {
+function register({ handle, dataDir, grades, quotas = () => ({}), credentials, pickFolder, pickMaterial = null, folderForProject, stageRefs = null, openBrowser, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, backend, settings, runAI, quickAnswer = null, secretOf, agents, critic, reviewAvailable = () => true, researchInDepth = null, searchScholar = null, send, notify, budget, planRequest = () => {}, briefFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {}, shadow = () => null }) {
   const floors = new FloorStore(path.join(dataDir, 'floors.json'));
   const takeover=new (require('./takeover').Takeover)(path.join(dataDir,'takeovers'),{github:inventoryGithub,assets:inventoryAssets,tests:require('./inventory-tests').inspect});
   const machineStore = new MachineStore(path.join(dataDir, 'machines.json'));
@@ -506,6 +506,63 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       return {...w,model,checker,checkerModel};
     },
     runAI: (id, prompt, options) => runAI(id, prompt, { ...options, secret: secretOf(id) }),
+    // 深度研究 before a survey's first comparison (deep-research.js): kept beside the floor's state and in the reading room.
+    deepResearch: researchInDepth ? async (s, signal, onStage) => {
+      if (expertServices.offline?.()) return { by: null, offline: true, tried: [] };   // 离线模式: nothing goes out
+      const dr = require('./deep-research');
+      const question = dr.questionFor(s.goal, (floors.stairs(s.folder, floors.floorOf(s.folder, s.request)?.id) || ''));
+      const result = await researchInDepth(question, signal, onStage);
+      if (!result?.text) return result;
+      const text = dr.asMarkdown(s.goal, result);
+      const file = path.join(dataDir, 'documents', s.request + '-深度研究.md');
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, text);
+      const vault = vaultOf(s.folder);
+      let note = null;
+      if (vault) try { note = obsidian.writeResearch(vault, { project: path.basename(s.folder), title: s.goal, text }); } catch { /* the vault went offline */ }
+      return { ...result, file, note };
+    } : null,
+    followup: s => Boolean(floors.floorOf(s.folder, s.request)?.followups?.some(t => t.request === s.request)),
+    // 领域现状 before a survey's comparison (field-papers.js): find and read the newest related papers, then the research lead
+    // writes where the field stands and whether the direction is still worth doing; the critic (Gemini by default) checks it.
+    fieldReview: async (s, deep, signal, onStage) => {
+      if (expertServices.offline?.()) return { offline: true };   // 离线模式: no library can be searched; the floor says so
+      const fp = require('./field-papers');
+      const runner = offices.job('runner');
+      const light = prompt => offices.call(runner, prompt, s.folder, s.request, '读论文', signal, 'draft');
+      onStage({ stage: 'find' });
+      const queries = fp.queriesFrom(await light(fp.queryPrompt(s.goal)));
+      if (!queries.length) throw new Error('没能写出论文检索词，请重试');
+      const keyOf = id => { try { return credentials?.get('papers-' + id) || null; } catch { return null; } };
+      const found = await fp.find({ queries, reportLinks: deep?.links || [], limit: settings.surveyPapers, fetcher: externalFetch,
+        indexes: fp.indexesFor({ keyOf, scholar: settings.scholarSearch && searchScholar ? searchScholar : null }) });
+      if (!found.papers.length) throw new Error('几个论文库都没找到相关论文，请换个说法描述目标后重试');
+      onStage({ stage: 'read', found: found.found, total: found.papers.length, read: 0, down: found.down });
+      const notes = await fp.study({ goal: s.goal, papers: found.papers, signal, ai: light,
+        read: url => require('./public-document').readOfficial(url, 0, true),
+        onRead: (read, total) => onStage({ stage: 'read', found: found.found, total, read, down: found.down }) });
+      onStage({ stage: 'judge', total: notes.length });
+      const lead = offices.job('research');
+      const judged = fp.parseVerdict(await offices.call(lead, fp.verdictPrompt(s.goal, notes, deep?.text || ''), s.folder, s.request, '判断值不值得做', signal, 'plan'));
+      const criticId = researchCritic(lead.provider);
+      let critic = null;
+      if (criticId) {
+        const levels = costs.fastLevels(settings.dispatchMode);
+        const out = await runAI(criticId, fp.critiquePrompt(s.goal, notes, judged), { mode: 'plan', model: providers.modelFor(criticId, levels.review),
+          secret: secretOf(criticId), signal, purpose: path.basename(s.folder) + ' · 点评领域现状' }).catch(error => { if (signal.aborted) throw error; return null; });
+        critic = out ? { by: criticId, ...fp.parseCritique(out.output || out.tail || '') } : null;
+      }
+      const text = fp.landscapeMarkdown(s.goal, judged, critic && { ...critic, by: providers.provider(critic.by).name }, notes, { found: found.found, down: found.down, queries });
+      const file = path.join(dataDir, 'documents', s.request + '-领域现状.md');
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, text);
+      const vault = vaultOf(s.folder);
+      let note = null;
+      if (vault && await allowWrite(s.folder, vault).catch(() => false))
+        try { note = require('./vault-files').write(vault, ['Super Agent', obsidian.noteName(path.basename(s.folder)), '资料室', '领域现状-' + obsidian.noteName(s.goal.slice(0, 40)) + '.md'], text, { managed: true }); } catch { /* offline vault */ }
+      return { ...judged, by: lead.provider, critic, file, note, papers: notes.length, read: notes.filter(n => n.depth !== '未读到').length,
+        fulltext: notes.filter(n => n.depth === '全文').length, found: found.found, down: found.down };
+    },
     context: (folder, id) => (floors.stairs(folder, floors.floorOf(folder, id)?.id)||'')+takeover.context(folder,floors.floorOf(folder,id)?.template),
     publish: async s => { if (!s.paper) syncDocument(s); await syncDelivery(s); await finishFloor(s.folder, floors.floorOf(s.folder, s.request).id, s.draft, s.handoff, s.request); },
     changed: s => { send('floors:changed', { folder: s.folder, request: s.request });
@@ -588,6 +645,19 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       step: last ? last.step : v.roadmap ? null : 'roadmap', passed: Boolean(last && last.passed) };
   }
 
+  // 调研层读论文的设置: how many papers, Google Scholar (browser window) on/off, the optional keys of CORE / IEEE / Springer.
+  // A key goes to the system keychain (secrets.js) and never back to the page.
+  const papersView = () => ({ count: settings.surveyPapers, counts: require('./settings').SURVEY_PAPERS, scholar: settings.scholarSearch,
+    keys: Object.fromEntries(require('./field-papers').KEY_IDS.map(id => [id, credentials?.has('papers-' + id) === true])), keychain: credentials?.available?.() !== false });
+  handle('papers:settings', guard(async (action, value, key) => {
+    const ids = require('./field-papers').KEY_IDS;
+    if (action === 'count') settings.setSurveyPapers(Number(value));
+    else if (action === 'scholar') settings.setScholarSearch(value === true);
+    else if (action === 'key-save') { if (!ids.includes(value)) throw new Error('refused'); credentials.set('papers-' + value, key); }
+    else if (action === 'key-remove') { if (!ids.includes(value)) throw new Error('refused'); credentials.remove('papers-' + value); }
+    else if (action !== 'view') throw new Error('refused');
+    return papersView();
+  }));
   handle('experts:office',guard(async(action,input={})=>{
     migratePlanners();
     const folder = projectInfo()?.folder || '';
@@ -1024,6 +1094,8 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     'research-joint':(folder,input)=>offices.decide(folder,input),
     'stop-joint':(folder,input)=>offices.stop(folder,input),
     'ticket-decide':(folder,input)=>tickets.decide(folder,input),
+    // 领域现状 said 「换个角度」 or 「不值得做」 (or the critic disagreed): the person decides (documents.js answerField)
+    'field-verdict':(folder,input)=>{documents.answerField(folder,input.request,input.go===true);return {ok:true};},
     'fetch-model':(folder,input)=>{
       const s=research.get(pivotRequest(folder,input.request));
       if(!Number.isSafeInteger(input.round) || input.round<0)throw Error('轮次不对');

@@ -1,0 +1,465 @@
+'use strict';
+// 领域现状 (2026-11-30, the person's rule): before a 调研层 compares options, it reads the newest related papers to learn how far
+// researchers have got, and judges whether the direction is still worth doing.
+//   find:  the papers the deep research report cites, and five free scholarly indexes searched with a few English queries:
+//          OpenAlex (widest, marks free full text), Semantic Scholar (strong in AI and robotics), DBLP (computer science venues),
+//          arXiv and Europe PMC. Merged by DOI / arXiv id / title, ranked (cited by the report, found in several indexes, relevance,
+//          recent, cited often), the newest years only (the report's own picks are kept whatever their year).
+//   read:  the free full text where there is one (first pages of the PDF), otherwise the abstract, marked as such.
+//   note:  the light-tier AI notes each paper (method, data, result, limits, relevance), a few papers per run.
+// Nothing here decides: the floor's research lead writes the field's state and the verdict from these notes (floor-actions.js).
+// No account, key or e-mail address is sent to any index.
+
+const YEARS = 3;
+const BATCH = 3;
+const PARALLEL = 2;
+const TEXT_PER_PAPER = 12000;
+const TIMEOUT = 15000;
+
+const clean = (v, max = 400) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, max);
+const titleKey = t => clean(t, 300).toLowerCase().replace(/[^a-z0-9一-鿿]+/g, '');
+function arxivId(url) { const m = String(url || '').match(/arxiv\.org\/(?:abs|pdf)\/([\w.-]+?\d)(?:v\d+)?(?:\.pdf)?(?:[?#]|$)/i); return m ? m[1] : null; }
+function doiOf(value) { const m = String(value || '').match(/10\.\d{4,9}\/[^\s"'<>]+/); return m ? m[0].replace(/[.,;)]+$/, '').toLowerCase() : null; }
+
+// OpenAlex keeps abstracts as word -> positions.
+function abstractFrom(index) {
+  if (!index || typeof index !== 'object') return '';
+  const words = [];
+  for (const [w, at] of Object.entries(index)) for (const i of at || []) if (Number.isInteger(i) && i < 2000) words[i] = w;
+  return clean(words.filter(Boolean).join(' '), 3000);
+}
+
+async function getJson(fetcher, url) {
+  const res = await fetcher(url, { headers: { Accept: 'application/json', 'User-Agent': 'Super-Agent' }, signal: AbortSignal.timeout(TIMEOUT) });
+  if (!res.ok) throw new Error(new URL(url).host + ' 暂时不可用（' + res.status + '）');
+  return res.json();
+}
+
+const INDEXES = {
+  async openalex(q, n, from, fetcher) {
+    const url = new URL('https://api.openalex.org/works');
+    url.search = new URLSearchParams({ search: q, filter: 'from_publication_date:' + from + '-01-01', 'per-page': String(n) }).toString();
+    return ((await getJson(fetcher, url.href)).results || []).map(w => ({
+      title: clean(w.display_name || w.title, 300), year: w.publication_year, cites: w.cited_by_count || 0,
+      authors: clean((w.authorships || []).slice(0, 6).map(a => a.author?.display_name).filter(Boolean).join('、'), 200),
+      abstract: abstractFrom(w.abstract_inverted_index), doi: doiOf(w.doi), link: w.doi || w.id,
+      pdf: w.best_oa_location?.pdf_url || (/\.pdf($|\?)/i.test(w.open_access?.oa_url || '') ? w.open_access.oa_url : null),
+      venue: clean(w.primary_location?.source?.display_name, 120),
+    }));
+  },
+  async semanticscholar(q, n, from, fetcher) {
+    const url = new URL('https://api.semanticscholar.org/graph/v1/paper/search');
+    url.search = new URLSearchParams({ query: q, limit: String(n), year: from + '-', fields: 'title,year,authors,abstract,citationCount,openAccessPdf,externalIds,url,venue' }).toString();
+    return ((await getJson(fetcher, url.href)).data || []).map(p => ({
+      title: clean(p.title, 300), year: p.year, cites: p.citationCount || 0,
+      authors: clean((p.authors || []).slice(0, 6).map(a => a.name).join('、'), 200), abstract: clean(p.abstract, 3000),
+      doi: doiOf(p.externalIds?.DOI), arxiv: p.externalIds?.ArXiv || null, link: p.url, pdf: p.openAccessPdf?.url || null, venue: clean(p.venue, 120),
+    }));
+  },
+  async dblp(q, n, from, fetcher) {
+    const url = new URL('https://dblp.org/search/publ/api');
+    url.search = new URLSearchParams({ q, format: 'json', h: String(n) }).toString();
+    const hits = (await getJson(fetcher, url.href)).result?.hits?.hit || [];
+    return hits.map(h => h.info || {}).filter(i => Number(i.year) >= from).map(i => {
+      const ee = [].concat(i.ee || []).map(String);
+      const authors = [].concat(i.authors?.author || []).map(a => (typeof a === 'string' ? a : a.text)).filter(Boolean);
+      const arxiv = ee.map(arxivId).find(Boolean) || null;
+      return { title: clean(String(i.title || '').replace(/\.$/, ''), 300), year: Number(i.year), cites: 0, authors: clean(authors.slice(0, 6).join('、'), 200),
+        abstract: '', doi: doiOf(i.doi || ee.join(' ')), arxiv, link: ee[0] || i.url, pdf: arxiv ? 'https://arxiv.org/pdf/' + arxiv : null, venue: clean(i.venue, 120) };
+    });
+  },
+  async arxiv(q, n, from, fetcher) {
+    const url = new URL('https://export.arxiv.org/api/query');
+    url.search = new URLSearchParams({ search_query: 'all:' + q, start: '0', max_results: String(n), sortBy: 'relevance' }).toString();
+    const res = await fetcher(url.href, { signal: AbortSignal.timeout(TIMEOUT) });
+    if (!res.ok) throw new Error('arXiv 暂时不可用');
+    const atom = (await res.text()).slice(0, 2 * 1024 * 1024);
+    return [...atom.matchAll(/<entry>([\s\S]*?)<\/entry>/gi)].map(([, e]) => {
+      const id = e.match(/<id>https?:\/\/arxiv\.org\/abs\/([\w./-]+?)(?:v\d+)?<\/id>/i)?.[1];
+      const year = Number(e.match(/<published>(\d{4})/)?.[1]);
+      if (!id || year < from) return null;
+      return { title: clean(e.match(/<title>([\s\S]*?)<\/title>/i)?.[1], 300), year, cites: 0, arxiv: id,
+        authors: clean([...e.matchAll(/<name>([^<]+)<\/name>/gi)].slice(0, 6).map(m => m[1]).join('、'), 200),
+        abstract: clean(e.match(/<summary>([\s\S]*?)<\/summary>/i)?.[1], 3000), doi: doiOf(e.match(/<arxiv:doi[^>]*>([^<]+)/i)?.[1]),
+        link: 'https://arxiv.org/abs/' + id, pdf: 'https://arxiv.org/pdf/' + id, venue: 'arXiv' };
+    }).filter(Boolean);
+  },
+  async europepmc(q, n, from, fetcher) {
+    const url = new URL('https://www.ebi.ac.uk/europepmc/webservices/rest/search');
+    url.search = new URLSearchParams({ query: '(' + q + ') AND PUB_YEAR:[' + from + ' TO 3000]', format: 'json', pageSize: String(n), resultType: 'core' }).toString();
+    return ((await getJson(fetcher, url.href)).resultList?.result || []).map(p => ({
+      title: clean(p.title, 300), year: Number(p.pubYear), cites: p.citedByCount || 0, authors: clean(p.authorString, 200),
+      abstract: clean(String(p.abstractText || '').replace(/<[^>]+>/g, ' '), 3000), doi: doiOf(p.doi),
+      link: p.pmcid ? 'https://europepmc.org/articles/' + p.pmcid : p.doi ? 'https://doi.org/' + p.doi : 'https://europepmc.org/article/' + p.source + '/' + p.id,
+      pdf: null, venue: clean(p.journalTitle, 120),
+    }));
+  },
+};
+const strip = v => String(Array.isArray(v) ? v[0] || '' : v || '').replace(/<[^>]+>/g, ' ');
+Object.assign(INDEXES, {
+  // PubMed (NCBI E-utilities): ids first, then their summaries. Abstracts are not in the summary; a PMC copy is free full text.
+  async pubmed(q, n, from, fetcher) {
+    const base = 'https://eutils.ncbi.nlm.nih.gov/entrez/eutils/';
+    const find = new URL(base + 'esearch.fcgi');
+    find.search = new URLSearchParams({ db: 'pubmed', term: q, retmode: 'json', retmax: String(n), datetype: 'pdat', mindate: String(from), maxdate: '3000', sort: 'relevance' }).toString();
+    const ids = ((await getJson(fetcher, find.href)).esearchresult?.idlist || []).slice(0, n);
+    if (!ids.length) return [];
+    const sum = new URL(base + 'esummary.fcgi');
+    sum.search = new URLSearchParams({ db: 'pubmed', id: ids.join(','), retmode: 'json' }).toString();
+    const result = (await getJson(fetcher, sum.href)).result || {};
+    return ids.map(id => result[id]).filter(Boolean).map(r => {
+      const idOf = type => (r.articleids || []).find(a => a.idtype === type)?.value;
+      const pmc = idOf('pmc');
+      return { title: clean(r.title, 300), year: Number(String(r.pubdate || '').slice(0, 4)) || null, cites: 0,
+        authors: clean((r.authors || []).slice(0, 6).map(a => a.name).join('、'), 200), abstract: '', doi: doiOf(idOf('doi')),
+        link: 'https://pubmed.ncbi.nlm.nih.gov/' + r.uid + '/', pdf: pmc ? 'https://www.ebi.ac.uk/europepmc/webservices/rest/' + pmc + '/fullTextXML' : null,
+        venue: clean(r.fulljournalname || r.source, 120) };
+    });
+  },
+  // DOAJ: open-access journals only, so every hit has free full text somewhere.
+  async doaj(q, n, from, fetcher) {
+    const url = 'https://doaj.org/api/search/articles/' + encodeURIComponent(q + ' AND bibjson.year:>=' + from) + '?pageSize=' + n;
+    return ((await getJson(fetcher, url)).results || []).map(r => r.bibjson || {}).map(b => {
+      const full = (b.link || []).find(l => l.type === 'fulltext')?.url;
+      return { title: clean(b.title, 300), year: Number(b.year) || null, cites: 0, authors: clean((b.author || []).slice(0, 6).map(a => a.name).join('、'), 200),
+        abstract: clean(b.abstract, 3000), doi: doiOf((b.identifier || []).find(i => String(i.type).toLowerCase() === 'doi')?.id),
+        link: full || '', pdf: /\.pdf($|\?)/i.test(full || '') ? full : null, venue: clean(b.journal?.title, 120) };
+    });
+  },
+  // OpenReview: ICLR, NeurIPS, ICML ... submissions with their reviews; every paper there has its PDF.
+  async openreview(q, n, from, fetcher) {
+    const url = new URL('https://api2.openreview.net/notes/search');
+    url.search = new URLSearchParams({ term: q, limit: String(n), type: 'terms', content: 'all', source: 'forum' }).toString();
+    const value = v => (v && typeof v === 'object' && 'value' in v ? v.value : v);
+    return ((await getJson(fetcher, url.href)).notes || []).map(note => {
+      const c = note.content || {};
+      const year = new Date(note.pdate || note.cdate || note.tcdate || 0).getFullYear();
+      return { title: clean(value(c.title), 300), year: year > 1990 ? year : null, cites: 0, authors: clean([].concat(value(c.authors) || []).slice(0, 6).join('、'), 200),
+        abstract: clean(value(c.abstract), 3000), doi: null, link: 'https://openreview.net/forum?id=' + (note.forum || note.id),
+        pdf: value(c.pdf) ? 'https://openreview.net/pdf?id=' + (note.forum || note.id) : null, venue: clean(value(c.venue) || 'OpenReview', 120) };
+    }).filter(p => !p.year || p.year >= from);
+  },
+  // Hugging Face papers: arXiv papers people in machine learning are reading. Its search is what huggingface.co/papers itself
+  // calls, not a documented API (2026-11-30): when it changes it is only noted as down, like any index.
+  async huggingface(q, n, from, fetcher) {
+    const url = 'https://huggingface.co/api/papers/search?q=' + encodeURIComponent(q);
+    const list = await getJson(fetcher, url);
+    return (Array.isArray(list) ? list : []).slice(0, n).map(item => item.paper || item).map(p => {
+      const year = new Date(p.publishedAt || 0).getFullYear();
+      return { title: clean(p.title, 300), year: year > 1990 ? year : null, cites: 0, authors: clean((p.authors || []).slice(0, 6).map(a => a.name).join('、'), 200),
+        abstract: clean(p.summary, 3000), arxiv: p.id || null, doi: null, link: p.id ? 'https://arxiv.org/abs/' + p.id : '', pdf: p.id ? 'https://arxiv.org/pdf/' + p.id : null,
+        venue: 'Hugging Face Papers' };
+    }).filter(p => p.title && (!p.year || p.year >= from));
+  },
+  // HAL: the French open archive (many European engineering and robotics papers, with their PDFs).
+  async hal(q, n, from, fetcher) {
+    const url = new URL('https://api.archives-ouvertes.fr/search/');
+    url.search = new URLSearchParams({ q, wt: 'json', rows: String(n), fq: 'producedDateY_i:[' + from + ' TO *]',
+      fl: 'title_s,authFullName_s,producedDateY_i,uri_s,fileMain_s,doiId_s,abstract_s,journalTitle_s,conferenceTitle_s' }).toString();
+    return ((await getJson(fetcher, url.href)).response?.docs || []).map(d => ({
+      title: clean(strip(d.title_s), 300), year: d.producedDateY_i || null, cites: 0, authors: clean((d.authFullName_s || []).slice(0, 6).join('、'), 200),
+      abstract: clean(strip(d.abstract_s), 3000), doi: doiOf(d.doiId_s), link: d.uri_s || '', pdf: d.fileMain_s || null,
+      venue: clean(d.journalTitle_s || d.conferenceTitle_s || 'HAL', 120) }));
+  },
+  // Zenodo: papers, reports and preprints deposited with their files.
+  async zenodo(q, n, from, fetcher) {
+    const url = new URL('https://zenodo.org/api/records');
+    url.search = new URLSearchParams({ q: q + ' AND publication_date:[' + from + '-01-01 TO *]', size: String(Math.min(n, 25)), type: 'publication', sort: 'bestmatch' }).toString();
+    return ((await getJson(fetcher, url.href)).hits?.hits || []).map(h => {
+      const m = h.metadata || {};
+      const pdf = (h.files || []).find(f => /\.pdf$/i.test(f.key || ''));
+      return { title: clean(m.title, 300), year: Number(String(m.publication_date || '').slice(0, 4)) || null, cites: 0,
+        authors: clean((m.creators || []).slice(0, 6).map(a => a.name).join('、'), 200), abstract: clean(strip(m.description), 3000),
+        doi: doiOf(m.doi || h.doi), link: h.links?.self_html || h.links?.html || '', pdf: pdf?.links?.self || null, venue: 'Zenodo' };
+    });
+  },
+});
+// The ones that need the person's own key (settings → 论文库): skipped without one. The key goes only to that library.
+const KEYED = {
+  core(key) {
+    return async (q, n, from, fetcher) => {
+      const url = new URL('https://api.core.ac.uk/v3/search/works');
+      url.search = new URLSearchParams({ q: '(' + q + ') AND yearPublished>=' + from, limit: String(n) }).toString();
+      const res = await fetcher(url.href, { headers: { Accept: 'application/json', Authorization: 'Bearer ' + key }, signal: AbortSignal.timeout(TIMEOUT) });
+      if (!res.ok) throw new Error('CORE 暂时不可用（' + res.status + '）');
+      return ((await res.json()).results || []).map(w => ({
+        title: clean(w.title, 300), year: w.yearPublished || null, cites: w.citationCount || 0, authors: clean((w.authors || []).slice(0, 6).map(a => a.name).join('、'), 200),
+        abstract: clean(w.abstract, 3000), doi: doiOf(w.doi), link: (w.links || []).find(l => l.type === 'display')?.url || (w.id ? 'https://core.ac.uk/works/' + w.id : ''),
+        pdf: w.downloadUrl || null, venue: clean(w.publisher || 'CORE', 120) }));
+    };
+  },
+  ieee(key) {
+    return async (q, n, from, fetcher) => {
+      const url = new URL('https://ieeexploreapi.ieee.org/api/v1/search/articles');
+      url.search = new URLSearchParams({ querytext: q, max_records: String(Math.min(n, 200)), start_year: String(from), sort_field: 'article_title', apikey: key }).toString();
+      url.searchParams.delete('sort_field');
+      return ((await getJson(fetcher, url.href)).articles || []).map(a => ({
+        title: clean(a.title, 300), year: Number(a.publication_year) || null, cites: a.citing_paper_count || 0,
+        authors: clean((a.authors?.authors || []).slice(0, 6).map(x => x.full_name).join('、'), 200), abstract: clean(a.abstract, 3000), doi: doiOf(a.doi),
+        link: a.html_url || (a.doi ? 'https://doi.org/' + a.doi : ''), pdf: /open/i.test(a.accessType || a.access_type || '') ? a.pdf_url || null : null, venue: clean(a.publication_title, 120) }));
+    };
+  },
+  springer(key) {
+    return async (q, n, from, fetcher) => {
+      const url = new URL('https://api.springernature.com/meta/v2/json');
+      url.search = new URLSearchParams({ q: '(' + q + ') AND onlinedatefrom:' + from + '-01-01', p: String(Math.min(n, 50)), api_key: key }).toString();
+      return ((await getJson(fetcher, url.href)).records || []).map(r => {
+        const urls = [].concat(r.url || []);
+        return { title: clean(r.title, 300), year: Number(String(r.publicationDate || r.onlineDate || '').slice(0, 4)) || null, cites: 0,
+          authors: clean((r.creators || []).slice(0, 6).map(c => c.creator).join('、'), 200), abstract: clean(strip(typeof r.abstract === 'object' ? JSON.stringify(r.abstract) : r.abstract), 3000),
+          doi: doiOf(r.doi), link: urls.find(u => u.format === 'html')?.value || (r.doi ? 'https://doi.org/' + r.doi : ''),
+          pdf: String(r.openaccess) === 'true' ? urls.find(u => u.format === 'pdf')?.value || null : null, venue: clean(r.publicationName, 120) };
+      });
+    };
+  },
+};
+const INDEX_NAMES = { openalex: 'OpenAlex', semanticscholar: 'Semantic Scholar', dblp: 'DBLP', arxiv: 'arXiv', europepmc: 'Europe PMC', pubmed: 'PubMed',
+  doaj: 'DOAJ', openreview: 'OpenReview', huggingface: 'Hugging Face Papers', hal: 'HAL', zenodo: 'Zenodo', core: 'CORE', ieee: 'IEEE Xplore',
+  springer: 'Springer Nature', scholar: 'Google Scholar' };
+const KEY_IDS = Object.freeze(['core', 'ieee', 'springer']);
+
+// Every library this run can search: the free ones, the keyed ones the person gave a key for, and Google Scholar (through the
+// 浏览器小窗) only when they turned it on. keyOf(id) -> key | null; scholar(q, n, from) or null.
+function indexesFor({ keyOf = () => null, scholar = null } = {}) {
+  const out = { ...INDEXES };
+  for (const id of KEY_IDS) { const key = keyOf(id); if (key) out[id] = KEYED[id](key); }
+  if (scholar) out.scholar = (q, n, from) => scholar(q, n, from);
+  return out;
+}
+
+// Google Scholar has no API: its result page is read in the 浏览器小窗 (main.js searchScholar). This runs inside that page.
+function scholarPage() {
+  const text = el => (el ? el.innerText.replace(/\s+/g, ' ').trim() : '');
+  const body = document.body ? document.body.innerText.slice(0, 3000) : '';
+  const pathName = typeof location !== 'undefined' && location.pathname ? location.pathname : '';
+  const title = typeof document !== 'undefined' && document.title ? document.title : '';
+  if (
+    document.querySelector('#gs_captcha_ccl, form#captcha-form, #recaptcha, .g-recaptcha')
+    || /\/sorry(?:\/|$)/i.test(pathName)
+    || /^Sorry\b/i.test(title)
+    || /unusual traffic|异常流量|not a robot|we're sorry|automated queries|can't process your request right now|请进行人机身份验证/i.test(body)
+  ) {
+    return { blocked: true, items: [] };
+  }
+  const items = Array.from(document.querySelectorAll('.gs_r.gs_or')).map(r => {
+    const a = r.querySelector('.gs_rt a');
+    const cited = Array.from(r.querySelectorAll('.gs_fl a')).map(x => x.innerText).find(t => /Cited by|被引用次数/.test(t)) || '';
+    return { title: text(r.querySelector('.gs_rt')).replace(/^\[[^\]]+\]\s*/, ''), link: a ? a.href : '', meta: text(r.querySelector('.gs_a')),
+      snippet: text(r.querySelector('.gs_rs')), pdf: (r.querySelector('.gs_or_ggsm a') || {}).href || '', cites: Number((cited.match(/\d+/) || [0])[0]) };
+  });
+  return { blocked: false, items };
+}
+function fromScholar(items, from) {
+  return (items || []).map(i => {
+    const year = Number((String(i.meta).match(/\b(19|20)\d{2}\b/) || [])[0]) || null;
+    const ax = arxivId(i.link) || arxivId(i.pdf);
+    return { title: clean(String(i.title || '').replace(/^\[[^\]]+\]\s*/, ''), 300), year, cites: Number(i.cites) || 0, authors: clean(String(i.meta).split(' - ')[0], 200), abstract: clean(i.snippet, 600),
+      doi: doiOf(i.link), arxiv: ax, link: i.link || '', pdf: /^https:\/\//.test(i.pdf || '') ? i.pdf : ax ? 'https://arxiv.org/pdf/' + ax : null,
+      venue: clean(String(i.meta).split(' - ')[1], 120) };
+  }).filter(p => p.title && (!p.year || p.year >= from));
+}
+
+// The papers a report cites: arXiv and DOI links (other web pages stay as the report's sources, not papers).
+function fromReport(links) {
+  const out = [];
+  for (const link of links || []) {
+    const ax = arxivId(link), doi = ax ? null : /doi\.org\//i.test(link) ? doiOf(link) : null;
+    if (ax) out.push({ title: '', year: null, cites: 0, authors: '', abstract: '', arxiv: ax, link: 'https://arxiv.org/abs/' + ax, pdf: 'https://arxiv.org/pdf/' + ax, report: true });
+    else if (doi) out.push({ title: '', year: null, cites: 0, authors: '', abstract: '', doi, link: 'https://doi.org/' + doi, pdf: null, report: true });
+  }
+  return out;
+}
+
+// One list: the same paper found in several places is one entry that remembers every place.
+function merge(groups) {
+  const all = [], byKey = new Map();
+  const keysOf = p => [p.doi && 'doi:' + p.doi, p.arxiv && 'arxiv:' + String(p.arxiv).toLowerCase(), titleKey(p.title).length > 12 && 't:' + titleKey(p.title)].filter(Boolean);
+  for (const { from, items } of groups) {
+    items.forEach((p, rank) => {
+      const keys = keysOf(p);
+      let hit = keys.map(k => byKey.get(k)).find(Boolean);
+      if (!hit) { hit = { ...p, found: [], rank: rank, report: Boolean(p.report) }; all.push(hit); }
+      else {
+        for (const f of ['title', 'authors', 'abstract', 'doi', 'arxiv', 'pdf', 'venue', 'year']) if (!hit[f] && p[f]) hit[f] = p[f];
+        hit.cites = Math.max(hit.cites || 0, p.cites || 0);
+        hit.rank = Math.min(hit.rank, rank);
+        hit.report = hit.report || Boolean(p.report);
+      }
+      if (from && !hit.found.includes(from)) hit.found.push(from);
+      for (const k of keysOf(hit)) byKey.set(k, hit);
+    });
+  }
+  return all;
+}
+
+function rank(papers, nowYear) {
+  const score = p => (p.report ? 100 : 0) + 8 * p.found.length - p.rank + 3 * Math.max(0, (p.year || nowYear - YEARS) - (nowYear - YEARS))
+    + 2 * Math.log10((p.cites || 0) + 1);
+  return [...papers].sort((a, b) => score(b) - score(a));
+}
+
+// Search every index with every query. A down index is noted, not fatal; all of them down is.
+async function find({ queries, reportLinks = [], limit = 30, fetcher = fetch, now = new Date(), indexes = INDEXES }) {
+  const nowYear = now.getFullYear(), from = nowYear - YEARS;
+  const per = Math.min(50, Math.max(10, Math.ceil(limit * 1.5 / Math.max(1, queries.length))));
+  const groups = [{ from: 'Gemini 报告', items: fromReport(reportLinks) }];
+  const down = [];
+  for (const [id, search] of Object.entries(indexes)) {
+    const items = [];
+    for (const q of queries) {
+      try { items.push(...await search(q, per, from, fetcher)); }
+      catch (error) {
+        if (!down.includes(id)) down.push(id);
+        if (error?.stopIndex) break;
+      }
+    }
+    groups.push({ from: INDEX_NAMES[id] || id, items: items.filter(p => p.title) });
+  }
+  if (down.length === Object.keys(indexes).length && !groups[0].items.length) throw new Error('论文检索都连不上，请检查网络后重试');
+  const merged = merge(groups).filter(p => p.report || !p.year || p.year >= from);
+  return { papers: rank(merged, nowYear).slice(0, limit), found: merged.length, down: down.map(id => INDEX_NAMES[id] || id) };
+}
+
+// What can be read of one paper: free full text (PDF, first pages), else the abstract.
+async function readOne(p, read) {
+  const urls = [p.pdf, p.arxiv && 'https://arxiv.org/pdf/' + p.arxiv].filter(Boolean);
+  for (const url of [...new Set(urls)]) {
+    try {
+      const doc = await read(url);
+      const text = clean(typeof doc === 'string' ? doc : doc?.text, TEXT_PER_PAPER);
+      if (text.length > 1500) return { text, depth: '全文' };
+    } catch { /* try the next place, then the abstract */ }
+  }
+  if (p.abstract) return { text: p.abstract, depth: '摘要' };
+  return { text: '', depth: '未读到' };
+}
+
+function notePrompt(goal, batch) {
+  return ['下面是几篇论文的内容（全文前几页或摘要）。只按原文摘录，不作科研决策，不要编。',
+    '调研目标：' + goal,
+    '对每篇返回 JSON 数组的一项 {n,title,year,method,data,result,limits,relevance}：方法、数据或实验、主要结果（带数字）、局限、和目标的关系。原文没写就写「未知」。',
+    '用 <<<PAPERS_JSON 和 PAPERS_JSON>>> 两行包住数组。', '',
+    ...batch.map(b => '【第 ' + b.n + ' 篇】' + (b.p.title || b.p.link) + '（' + (b.p.year || '年份未知') + '，读的是' + b.read.depth + '）\n' + b.read.text)].join('\n');
+}
+
+// Reads and notes the papers, a few per AI run. ai(prompt) -> text. onRead(done, total) as it goes.
+async function study({ goal, papers, read, ai, onRead = () => {}, signal = null }) {
+  const notes = new Array(papers.length);
+  let done = 0;
+  const items = papers.map((p, i) => ({ p, i }));
+  const batches = [];
+  for (let i = 0; i < items.length; i += BATCH) batches.push(items.slice(i, i + BATCH));
+  let next = 0;
+  async function worker() {
+    while (next < batches.length) {
+      signal?.throwIfAborted();
+      const batch = batches[next++];
+      const readable = [];
+      for (const it of batch) {
+        const r = await readOne(it.p, read);
+        if (r.text) readable.push({ ...it, n: readable.length + 1, read: r });
+        else notes[it.i] = { ...summary(it.p), depth: '未读到' };
+      }
+      if (readable.length) {
+        let parsed = [];
+        try {
+          const out = String(await ai(notePrompt(goal, readable)) || '');
+          const m = out.match(/<<<PAPERS_JSON\s*([\s\S]+?)\s*PAPERS_JSON>>>/);
+          parsed = m ? JSON.parse(m[1]) : [];
+        } catch (error) { if (signal?.aborted) throw error; }
+        for (const it of readable) {
+          const v = (Array.isArray(parsed) ? parsed : []).find(x => Number(x?.n) === it.n) || {};
+          notes[it.i] = { ...summary(it.p), depth: it.read.depth,
+            ...Object.fromEntries(['method', 'data', 'result', 'limits', 'relevance'].map(k => [k, clean(v[k], 600) || '未知'])),
+            title: summary(it.p).title || clean(v.title, 300), year: it.p.year || Number(v.year) || null };
+        }
+      }
+      done += batch.length;
+      onRead(done, papers.length);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(PARALLEL, batches.length) }, worker));
+  return notes;
+}
+function summary(p) {
+  return { title: clean(p.title, 300), authors: p.authors || '', year: p.year || null, venue: p.venue || '', cites: p.cites || 0,
+    link: p.doi ? 'https://doi.org/' + p.doi : p.link || (p.arxiv ? 'https://arxiv.org/abs/' + p.arxiv : ''), found: p.found || [], report: Boolean(p.report) };
+}
+
+// The notes as a Markdown table (the reading room) and as compact lines (for the AI that judges).
+function table(notes) {
+  const cell = v => String(v == null || v === '' ? '未知' : v).replace(/\|/g, '\\|').replace(/\n/g, ' ');
+  return ['| # | 标题 | 年份 | 出处 | 读了 | 方法 | 结果 | 局限 | 和目标的关系 | 链接 |', '|---|---|---|---|---|---|---|---|---|---|',
+    ...notes.map((n, i) => '| ' + [i + 1, n.title, n.year, n.venue || n.found.join('、'), n.depth, n.method, n.result, n.limits, n.relevance, n.link].map(cell).join(' | ') + ' |')].join('\n');
+}
+function lines(notes) {
+  return notes.map((n, i) => '[' + (i + 1) + '] ' + n.title + '（' + (n.year || '?') + '，' + (n.venue || n.found.join('/')) + '，读了' + n.depth + '）' + n.link
+    + (n.depth === '未读到' ? '' : '\n  方法：' + n.method + '\n  结果：' + n.result + '\n  局限：' + n.limits + '\n  关系：' + n.relevance)).join('\n');
+}
+
+// ---- the research lead's verdict and the critic's check -------------------------------------------------------------------
+const VERDICTS = Object.freeze({ worth: '值得做', pivot: '换个角度再做', drop: '不值得做' });
+function verdictPrompt(goal, notes, report = '') {
+  return ['你是这个课题的研究负责人。开工前先摸清这个方向上人类研究者已经做到哪一步，判断还值不值得做。',
+    '调研目标：' + goal, '',
+    '下面是刚读过的最新相关论文的摘录（编号即出处，读了全文、摘要或没读到都标出来了）：', lines(notes), '',
+    ...(report ? ['另有一份深度研究报告（只作参考，结论以论文为准）：', String(report).slice(0, 12000), ''] : []),
+    '请写：',
+    '1. landscape：领域现状，800 字以内。谁用什么方法做到了什么程度（带数字），主流路线和最新进展。每句话后面用 [编号] 标出处。',
+    '2. done：这个目标里已经被别人做过、做好了的部分（每条带 [编号]）。',
+    '3. gaps：还空着、没人做好或结论相互矛盾的地方（每条带 [编号] 或说明为什么判断是空白）。',
+    '4. verdict：worth（值得做，有明确空白或能明显做得更好）、pivot（原样做意义不大，但换个角度值得，写清楚换成什么）、drop（已经被做透了或做不成）。',
+    '5. reason：一两句理由；suggestion：pivot 时写新的角度，其余可空。',
+    '没读到的论文不能当证据。证据不够就直说，不要凑。',
+    '用 <<<FIELD_JSON 和 FIELD_JSON>>> 两行包住 JSON {landscape,done:[],gaps:[],verdict,reason,suggestion}。'].join('\n');
+}
+function parseVerdict(text) {
+  const m = String(text || '').match(/<<<FIELD_JSON\s*([\s\S]+?)\s*FIELD_JSON>>>/);
+  if (!m) throw new Error('研究负责人没有交回领域现状，可从这一步重试');
+  const v = JSON.parse(m[1]);
+  if (!VERDICTS[v.verdict] || !clean(v.landscape) || !clean(v.reason)) throw new Error('领域现状不完整，可从这一步重试');
+  const list = a => (Array.isArray(a) ? a : []).map(x => clean(x, 400)).filter(Boolean).slice(0, 12);
+  return { landscape: clean(v.landscape, 4000), done: list(v.done), gaps: list(v.gaps), verdict: v.verdict, reason: clean(v.reason, 600), suggestion: clean(v.suggestion, 600) };
+}
+function critiquePrompt(goal, notes, judged) {
+  return ['请独立核对研究负责人对这个方向的判断。逐条看引用的 [编号] 是否真的支持那句话，有没有漏掉反例或更新的工作，「值不值得做」的结论是否站得住。',
+    '调研目标：' + goal, '', '论文摘录：', lines(notes), '', '研究负责人的判断：', JSON.stringify(judged), '',
+    '用 <<<CRITIQUE_JSON 和 CRITIQUE_JSON>>> 两行包住 JSON {agree:true或false,note:"具体意见，不同意时说清楚哪条有问题、你会怎么判断"}。'].join('\n');
+}
+function parseCritique(text) {
+  const m = String(text || '').match(/<<<CRITIQUE_JSON\s*([\s\S]+?)\s*CRITIQUE_JSON>>>/);
+  try { const v = m ? JSON.parse(m[1]) : null; if (v && typeof v.agree === 'boolean') return { agree: v.agree, note: clean(v.note, 800) }; } catch { /* below */ }
+  return { agree: null, note: '点评没有给出明确结论' };
+}
+function landscapeMarkdown(goal, j, critic, notes, { found = 0, down = [], queries = [] } = {}) {
+  const read = notes.filter(n => n.depth === '全文').length, abs = notes.filter(n => n.depth === '摘要').length;
+  return ['# 领域现状：' + clean(goal, 80), '',
+    '**结论：' + VERDICTS[j.verdict] + '**。' + j.reason + (j.suggestion ? '\n\n建议的新角度：' + j.suggestion : ''), '',
+    ...(critic ? ['点评（' + critic.by + '）：' + (critic.agree === true ? '同意' : critic.agree === false ? '不同意' : '没有明确结论') + '。' + critic.note, ''] : []),
+    '## 现在做到哪一步', '', j.landscape, '',
+    '## 已经被做过的', '', ...(j.done.length ? j.done.map(x => '- ' + x) : ['- （没有列出）']), '',
+    '## 还空着的', '', ...(j.gaps.length ? j.gaps.map(x => '- ' + x) : ['- （没有列出）']), '',
+    '## 读过的论文', '', '检索词：' + queries.join('；') + '。各库共找到 ' + found + ' 篇，读了最相关、最新的 ' + notes.length + ' 篇：全文 ' + read + ' 篇，只有摘要 ' + abs + ' 篇，没读到 ' + (notes.length - read - abs) + ' 篇。'
+      + (down.length ? '这次连不上：' + down.join('、') + '。' : ''), '', table(notes), ''].join('\n');
+}
+// What the comparison step reads: the field in short, so its options build on what is known.
+function forPrompt(field) {
+  if (!field?.landscape) return '';
+  return '\n\n【开工前的领域现状（已读 ' + (field.papers || 0) + ' 篇最新论文）】\n结论：' + VERDICTS[field.verdict] + '。' + field.reason
+    + (field.suggestion ? '\n新角度：' + field.suggestion : '') + '\n现状：' + field.landscape + '\n已被做过：' + field.done.join('；')
+    + '\n空白：' + field.gaps.join('；') + '\n比较方案时围绕空白，不要重复别人已经做好的部分。【领域现状完】';
+}
+
+function queryPrompt(goal) {
+  return ['为下面的调研目标写 3 个英文学术检索词组，用来在 OpenAlex、Semantic Scholar、arXiv 里找最近几年的相关论文。每个 3 到 8 个词，覆盖不同角度（核心问题、主要方法、应用场景）。',
+    '目标：' + goal, '只返回 JSON 数组，用 <<<QUERIES_JSON 和 QUERIES_JSON>>> 两行包住。'].join('\n');
+}
+function queriesFrom(text) {
+  const m = String(text || '').match(/<<<QUERIES_JSON\s*([\s\S]+?)\s*QUERIES_JSON>>>/);
+  let list = [];
+  try { list = m ? JSON.parse(m[1]) : []; } catch { list = []; }
+  return [...new Set((Array.isArray(list) ? list : []).map(q => clean(q, 120)).filter(q => /[a-z]/i.test(q)))].slice(0, 4);
+}
+
+module.exports = { VERDICTS, verdictPrompt, parseVerdict, critiquePrompt, parseCritique, landscapeMarkdown, forPrompt, scholarPage, fromScholar, indexesFor, KEY_IDS, KEYED, find, study, readOne, merge, rank, fromReport, table, lines, queryPrompt, queriesFrom, abstractFrom, arxivId, doiOf,
+  INDEXES, INDEX_NAMES, YEARS };

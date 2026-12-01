@@ -101,6 +101,7 @@
   async function decideOnBoard(it, value) {
       try {
         if (it.kind === 'pivot') await api.researchPivot({ project: it.project, request: it.request, pivot: it.pivot, approve: value });
+        else if (it.kind === 'field-verdict') await api.fieldVerdict({ project: it.project, request: it.request, go: value });
         else if (it.kind === 'expert-draft') await api.experts(value ? 'keep' : 'discard', { id: it.draft });
         else if (it.kind === 'patrol' && value === 'stop' && it.request) await api.researchStop(it.request);
         else if (it.kind === 'ticket') {
@@ -2233,6 +2234,31 @@
     try { state.cleaner = await api.cleaning('frequency',e.target.value); } catch(error) { showToast(plainError(error)); }
     renderCleaning();
   };
+  // 调研层读论文的设置（floor-actions.js papers:settings）
+  const PAPER_KEYS = { core: ['CORE', '开放全文最多'], ieee: ['IEEE Xplore', '电子、机器人方向'], springer: ['Springer Nature', 'Springer 旗下期刊'] };
+  function renderPapers(v) {
+    if (!v) return;
+    const count = $('papers-count');
+    count.replaceChildren(...v.counts.map(n => new Option(String(n), String(n))));
+    count.value = String(v.count);
+    $('papers-scholar').checked = v.scholar;
+    $('papers-keys').replaceChildren(...Object.entries(PAPER_KEYS).map(([id, [name, note]]) => {
+      const row = el('div', 'row');
+      if (v.keys[id]) row.append(el('span', '', name + '：已填钥匙'), button('删除钥匙', 'link', () => papersDo('key-remove', id)));
+      else {
+        const input = el('input'); input.type = 'password'; input.placeholder = name + ' 的钥匙（' + note + '）'; input.autocomplete = 'off';
+        input.setAttribute('aria-label', name + ' 的钥匙');
+        row.append(input, button('保存', 'link', () => { if (input.value.trim()) papersDo('key-save', id, input.value); }, !v.keychain));
+      }
+      return row;
+    }));
+  }
+  async function papersDo(action, value, key) {
+    try { renderPapers(await api.papers(action, value, key)); } catch (error) { showToast(plainError(error)); }
+  }
+  $('papers-settings').addEventListener('toggle', () => { if ($('papers-settings').open) papersDo('view'); });
+  $('papers-count').onchange = e => papersDo('count', Number(e.target.value));
+  $('papers-scholar').onchange = e => papersDo('scholar', e.target.checked);
   api.onCleaningChanged(v => { state.cleaner = v; renderCleaning(); loadProjects(); });
   function professionalOffer(id, pending) {
     const box = $(id);

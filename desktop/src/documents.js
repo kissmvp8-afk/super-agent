@@ -9,6 +9,8 @@ const evidence = require('./research-evidence');
 const templates = require('./templates');
 const { splitReport } = require('./floor-mail');
 const { runWithRelay, requireReport } = require('./provider-relay');
+const deepResearch = require('./deep-research');
+const fieldPapers = require('./field-papers');
 
 const isDocument = id => id === 'survey' || id === 'writing';
 function words(value, max = 1800) {
@@ -31,9 +33,9 @@ function handoff(template, data) {
 }
 
 class Documents extends FloorRuns {
-  constructor({ dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, paperSources, surveyTexts, paperRoot, paperDrafts, vaultOf = null }) {
+  constructor({ dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, paperSources, surveyTexts, paperRoot, paperDrafts, vaultOf = null, deepResearch = null, fieldReview = null, followup = null }) {
     super();
-    Object.assign(this, { dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, paperSources, surveyTexts, paperRoot, paperDrafts, vaultOf });
+    Object.assign(this, { dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, paperSources, surveyTexts, paperRoot, paperDrafts, vaultOf, deepResearch, fieldReview, followup });
   }
   file(id) {
     if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(id)) throw new Error('需求编号不对');
@@ -137,6 +139,83 @@ class Documents extends FloorRuns {
     return s;
   }
 
+  // 深度研究 (deep-research.js): once per survey, before its first comparison; a redraft reads the same report. s.deep keeps who
+  // did it and where the report is, not the report itself (it can be long).
+  async researchFirst(s, signal) {
+    if (s.template !== 'survey' || !this.deepResearch || s.step !== 'draft' || s.deep?.status === 'done' || s.deep?.status === 'none') return;
+    if (this.followup?.(s)) return;
+    s.deep = { status: 'running', by: null, at: Date.now() };
+    this.save(s);
+    let result;
+    try {
+      result = await this.deepResearch(s, signal, by => { s.deep.by = by; this.save(s); });
+    } catch (error) {
+      if (signal.aborted) { delete s.deep; this.save(s); throw error; }
+      result = { by: null, tried: [{ by: s.deep.by, error: String(error?.message || error).slice(0, 200) }] };
+    }
+    signal.throwIfAborted();
+    s.deep = result?.text
+      ? { status: 'done', by: result.by, file: result.file || null, note: result.note || null, url: result.url || '', links: (result.links || []).slice(0, 80),
+        tried: result.tried || [], at: Date.now() }
+      : { status: 'none', by: null, tried: result?.tried || [], ...(result?.offline ? { offline: true } : {}), at: Date.now() };
+    this.save(s);
+  }
+  // 领域现状 (field-papers.js): after the deep research, before the first comparison. The newest related papers are read and the
+  // research lead judges whether the direction is still worth doing. 「值得做」 that the critic does not dispute goes straight on;
+  // anything else waits for the person on the board (answerField). Returns false while the floor waits.
+  async fieldFirst(s, signal) {
+    if (s.template !== 'survey' || !this.fieldReview || s.step !== 'draft' || s.paper) return true;
+    if (s.field?.status === 'done') return true;
+    // A follow-up the floor took after its first delivery (a 补充 from upstairs, a pivot's question) answers one narrow question:
+    // the direction was judged with the floor's first request.
+    if (this.followup?.(s)) { s.field = { status: 'done', followup: true, at: Date.now() }; this.save(s); return true; }
+    if (s.field?.status === 'asked' || s.field?.status === 'stopped') { s.status = 'waiting'; s.error = null; this.save(s); return false; }
+    s.field = { status: 'running', stage: 'find', at: Date.now() };
+    this.save(s);
+    let deep = null;
+    if (s.deep?.status === 'done' && s.deep.file) try { deep = { text: fs.readFileSync(s.deep.file, 'utf8'), links: s.deep.links || [] }; } catch { deep = null; }
+    let r;
+    try {
+      r = await this.fieldReview(s, deep, signal, stage => { Object.assign(s.field, stage); this.save(s); });
+    } catch (error) {
+      if (signal.aborted) { delete s.field; this.save(s); throw error; }
+      s.field = { status: 'failed', error: String(error?.message || error).slice(0, 200), at: Date.now() };
+      throw new Error('开工前读论文没做成：' + s.field.error);
+    }
+    signal.throwIfAborted();
+    if (r?.offline) { s.field = { status: 'done', offline: true, at: Date.now() }; this.save(s); return true; }
+    const worthy = r.verdict === 'worth' && r.critic?.agree !== false;
+    s.field = { status: worthy ? 'done' : 'asked', verdict: r.verdict, reason: r.reason, suggestion: r.suggestion, landscape: r.landscape,
+      done: r.done, gaps: r.gaps, critic: r.critic || null, by: r.by, file: r.file || null, note: r.note || null,
+      papers: r.papers, read: r.read, fulltext: r.fulltext, found: r.found, down: r.down || [], at: Date.now() };
+    if (!worthy) { s.status = 'waiting'; s.error = null; }
+    this.save(s);
+    return worthy;
+  }
+  // The person's answer on the board: go on with the direction (as it is, or the suggested angle), or stop here.
+  answerField(folder, id, go) {
+    const s = this._document(folder, id);
+    if (s.field?.status !== 'asked' && s.field?.status !== 'stopped') throw new Error('这一层现在不需要你决定');
+    if (go) {
+      s.field.status = 'done'; s.field.answer = 'go';
+      if (s.field.suggestion && s.field.verdict === 'pivot') s.feedback = '用户同意换角度：' + s.field.suggestion;
+      s.status = 'running'; s.error = null;
+      this.save(s);
+      this.resume(id);
+    } else {
+      s.field.status = 'stopped'; s.field.answer = 'stop';
+      s.status = 'idle'; s.error = null;
+      this.save(s);
+    }
+    return s;
+  }
+  researchText(s) {
+    if (s.deep?.status !== 'done' || !s.deep.file) return '';
+    let text = '';
+    try { text = fs.readFileSync(s.deep.file, 'utf8'); } catch { return ''; }
+    return deepResearch.forPrompt({ by: s.deep.by, text, links: [] });
+  }
+
   async restore(folder, id, template) {
     const state = this.get(id);
     if (state?.folder === folder && state.request === id && state.template === template &&
@@ -177,6 +256,8 @@ class Documents extends FloorRuns {
       const t = templates.load(s.template);
       const survey = s.template === 'survey';
       if (survey && s.step === 'publish' && !s.draft?.checks) s.step = 'review';
+      await this.researchFirst(s, signal);
+      if (!(await this.fieldFirst(s, signal))) return;
       while (s.step !== 'publish') {
         if(this.manager.waitingTickets?.(s.folder,id)){s.waitingForTicket=true;s.status='waiting';this.save(s);return;}
         delete s.waitingForTicket;
@@ -204,6 +285,7 @@ class Documents extends FloorRuns {
         const prompt = templates.say(t, s.step, { goal: s.goal, stairs: this.context(s.folder, id),
           feedback: s.feedback, draft: JSON.stringify(s.draft || {}) }) + extraNotes + this.manager.context(s.folder, id)
           + (records.length ? '\n实际读到的原文，按 S 编号核对：' + JSON.stringify(records) : '')
+          + (s.step === 'draft' ? fieldPapers.forPrompt(s.field) + this.researchText(s) : '')
           + '\n用 <<<DOCUMENT_JSON 和 DOCUMENT_JSON>>> 两行包住返回的 JSON。';
         const exclude = s.step === 'review' ? [s.author] : [];
         const run=async(job,extra='')=>{

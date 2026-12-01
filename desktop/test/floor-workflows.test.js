@@ -334,3 +334,54 @@ test('a temporary literature outage has one automatic retry after reconnect, inc
   await tickets.retryDue(project,false,Number.MAX_SAFE_INTEGER);
   assert.equal(attempts,2); assert.equal(row.status,'done');
 });
+
+test('a literature order whose sources carry words after the link still goes to the executor, and an unopenable link is searched for instead', async (t) => {
+  const { sourceKey } = require('../src/research-evidence');
+  const { openSource } = require('../src/literature-order');
+  const written = 'https://arxiv.org/abs/1801.01290 （Haarnoja 等，SAC，ICML 2018。§5.2 只核对了摘要）';
+  assert.equal(sourceKey(written), sourceKey('https://arxiv.org/abs/1801.01290'));   // the read paper now counts for this source
+  assert.equal(openSource(written).url, 'https://arxiv.org/abs/1801.01290');
+
+  const dir = tmpDir(t, 'ticket-src-');
+  const project = path.join(dir, 'proj');
+  fs.mkdirSync(project, { recursive: true });
+  const floors = new FloorStore(path.join(dir, 'floors.json'));
+  const [surveyId] = floors.add(project, [{ template: 'survey', name: '调研层', goal: '调研方法' }]);
+  floors.assign(project, surveyId, 'svy-1');
+  const dispatched = [];
+  const tickets = new FloorTickets({
+    floors, research: () => ({ get: () => null }), changed: () => {},
+    offices: {
+      job: () => ({ provider: 'antigravity', model: 'gemini-4-hydrogen-low', level: 'light' }),
+      draft: async () => ({ job: { provider: 'codex', model: 'gpt-6.2-astra' }, text: JSON.stringify({
+        status: 'accept', reason: '读这两篇原文', steps: ['下载并摘录两篇原文'],
+        sources: [written, 'https://proceedings.mlr.press/v80/haarnoja18b.html'], search: 'soft actor critic temperature', limit: 3 }) }),
+    },
+    dispatch: async (folder, ticket) => { dispatched.push(ticket); return '读到了'; },
+  });
+  tickets.receipt = () => {};
+  const created = await tickets.request(project, 'svy-1', { floor: surveyId, kind: 'literature', text: '需补可打开的对照依据：' + written, why: '核对调研方向' });
+  assert.notEqual(created.needsUser, true, 'the person is not asked while the executor can still fetch the papers');
+  assert.equal(dispatched.length, 1);
+  assert.deepEqual(dispatched[0].order.sources, ['https://arxiv.org/abs/1801.01290']);
+  assert.equal(dispatched[0].runner.level, 'light');   // collecting goes to the fast, cheap seat
+});
+
+test('the survey reads an arXiv source written with words after its link', async () => {
+  const { readSurveySource } = require('../src/literature-order');
+  const seen = [];
+  const pd = require('../src/public-document');
+  const original = pd.readOfficial;
+  pd.readOfficial = async url => { seen.push(url); return { text: '原文' }; };
+  try {
+    delete require.cache[require.resolve('../src/literature-order')];
+    const fresh = require('../src/literature-order');
+    assert.equal(await fresh.readSurveySource('https://arxiv.org/abs/1812.05905 （Soft Actor-Critic Algorithms and Applications。§5）'), '原文');
+    assert.deepEqual(seen, ['https://arxiv.org/pdf/1812.05905']);
+  } finally {
+    pd.readOfficial = original;
+    delete require.cache[require.resolve('../src/literature-order')];
+    require('../src/literature-order');
+  }
+  void readSurveySource;
+});

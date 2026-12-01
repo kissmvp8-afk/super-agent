@@ -76,10 +76,48 @@ test('一家失败按顺序换下一家，任务文件不留在下载文件夹',
   assert.equal(result.report, '晴，25 度。');
   assert.equal(fs.existsSync(path.join(folder, 'task')), false);   // nothing saved: the empty folder is removed
   await assert.rejects(agent.runTask({ task: 'x', folder, usable: () => false, run: async () => ({}) }), /Codex 或 Claude/);
+
+  const seenPrompts = [];
+  const switched = await agent.runTask({
+    task: '深度研究', prompt: '请用 browser_open 打开 Gemini', folder: path.join(folder, 'deep'),
+    usable: () => true, browser: { node: 'n', script: 's', env: {} },
+    run: async (id, prompt) => {
+      seenPrompts.push([id, prompt]);
+      if (id === 'codex') return { output: '【汇报】没开始：浏览器访问服务不可用，无法打开 Gemini。【/汇报】' };
+      return { output: '【汇报】已开始【/汇报】' };
+    },
+  });
+  assert.match(seenPrompts[0][1], /browser_read/);
+  assert.equal(switched.job.provider, 'claude');
+  assert.equal(switched.report, '已开始');
 });
 
 test('不能接浏览器的程序拿到浏览器任务会说清楚', async () => {
   await assert.rejects(planner.run('kimi', 'hi', { mode: 'write', cwd: os.tmpdir(), browser: { node: 'n', script: 's', env: {} } }), /暂时不能操作浏览器小窗/);
+});
+
+test('Claude 接浏览器时只带一组 --allowedTools 且放行 mcp__browser__*，不被测试命令覆盖', async t => {
+  if (process.platform === 'win32') return;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-claude-browser-'));
+  const bin = path.join(dir, 'bin'); fs.mkdirSync(bin);
+  const log = path.join(dir, 'argv.txt');
+  fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "2.1.0"; exit 0; fi
+printf '%s\n' "$@" > '${log}'
+echo "【汇报】已开始【/汇报】"
+`, { mode: 0o755 });
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const res = await planner.run('claude', 'hi', {
+    mode: 'write', cwd: dir, model: 'haiku',
+    env: { PATH: bin + path.delimiter + process.env.PATH },
+    browser: { node: 'n', script: 's', env: { ELECTRON_RUN_AS_NODE: '1' } },
+  });
+  assert.match(res.output, /已开始/);
+  const argv = fs.readFileSync(log, 'utf8').trim().split('\n');
+  assert.equal(argv.filter(a => a === '--allowedTools').length, 1);
+  assert.ok(argv.includes('mcp__browser'));
+  assert.ok(argv.includes('mcp__browser__*'));
+  assert.ok(!argv.includes('Bash(npm test)'));
 });
 
 test('MCP 服务器经本机端口把动作转给小窗，令牌不对就拒绝', async () => {
