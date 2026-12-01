@@ -2,6 +2,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const dr = require('../src/deep-research');
+const { checkedOptions } = require('./survey-fixture');
+const QUOTE = '方法甲偏重速度，方法乙偏重稳定性';
 const { floorSteps } = require('../src/floor-steps');
 
 const noSleep = async () => {};
@@ -128,7 +130,7 @@ test('a survey floor reads the deep research once, before its first comparison, 
     let researched = 0, reviews = 0;
     const prompts = [];
     const docs = new Documents({
-      dir: path.join(root, 'docs'),
+      dir: path.join(root, 'docs'), surveyTexts: async () => ({ S1: QUOTE + '。' }),
       who: () => ({ maker: 'codex', checker: 'antigravity' }),
       relay: () => ({ candidates: [], allow: () => true }),
       context: () => '', manager: { context: () => '', deliver() {} }, changed() {}, publish: async () => {},
@@ -137,7 +139,7 @@ test('a survey floor reads the deep research once, before its first comparison, 
         prompts.push({ pid, prompt });
         const obj = pid === 'codex'
           ? { options: [{ title: '甲', tradeoff: '快' }, { title: '乙', tradeoff: '稳' }], chosen: '乙', reason: '报告支持', sources: ['https://arxiv.org/abs/9'] }
-          : { pass: ++reviews > 1, note: reviews > 1 ? '可以' : '再查一下反例' };
+          : { pass: ++reviews > 1, note: reviews > 1 ? '可以' : '再查一下反例', ...(reviews > 1 ? { checks: checkedOptions(['甲', '乙'], QUOTE) } : {}) };
         const out = '<<<DOCUMENT_JSON\n' + JSON.stringify(obj) + '\nDOCUMENT_JSON>>>';
         return { output: out, tail: out };
       },

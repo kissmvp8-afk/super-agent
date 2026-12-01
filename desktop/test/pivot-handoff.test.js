@@ -1,4 +1,5 @@
 'use strict';
+const { checkedOptions } = require('./survey-fixture');
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -86,6 +87,7 @@ test('a real research drive pauses for one independent review, then resumes only
   t.after(() => fs.rmSync(dir,{ recursive:true, force:true }));
   const folder = path.join(dir,'tita'), other = path.join(dir,'other');
   fs.mkdirSync(folder); fs.mkdirSync(other);
+  fs.writeFileSync(path.join(folder,'实验室报告 A.md'),'低附着地面需要先做摩擦补偿，再评估缩短步长。');
   const items = new Map(), calls = [], contacts = [];
   let lower, releaseReview;
   const approved = new Promise(resolve => { releaseReview = resolve; });
@@ -130,7 +132,7 @@ test('a real research drive pauses for one independent review, then resumes only
         if (activity.step === 'draft') return tagged('DOCUMENT_JSON',draft);
         assert.equal(activity.step,'review');
         await approved;
-        return tagged('DOCUMENT_JSON',{pass:true,note:'两种路线与资料对应。'});
+        return tagged('DOCUMENT_JSON',{pass:true,note:'两种路线与资料对应。',checks:checkedOptions(['摩擦补偿','缩短步长'],'低附着地面需要先做摩擦补偿，再评估缩短步长')});
       }
       assert.fail('unexpected call ' + activity.step);
     },

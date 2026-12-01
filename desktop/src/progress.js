@@ -157,9 +157,10 @@ function watchDownload({ dirs = downloadDirs(), onUpdate, intervalMs = 3000, now
 // download is most of the wait. npm writes it into its cache folder (<cache>/_cacache/tmp/<random name>) as it arrives, so the same
 // watcher as Antigravity's can follow it; its size is read from the npm registry.
 function npmCacheDirs({ env = process.env, platform = process.platform, home = os.homedir() } = {}) {
+  const join = platform === 'win32' ? path.win32.join : path.posix.join;
   const cache = env.npm_config_cache || env.NPM_CONFIG_CACHE ||
-    (platform === 'win32' ? path.join(env.LOCALAPPDATA || path.join(home, 'AppData', 'Local'), 'npm-cache') : path.join(home, '.npm'));
-  return [path.join(cache, '_cacache', 'tmp')];
+    (platform === 'win32' ? join(env.LOCALAPPDATA || join(home, 'AppData', 'Local'), 'npm-cache') : join(home, '.npm'));
+  return [join(cache, '_cacache', 'tmp')];
 }
 const NPM_TMP_NAME = /^[^.]/;
 const NPM_MIN_BYTES = 1024 * 1024;

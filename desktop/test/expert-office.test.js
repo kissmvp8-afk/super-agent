@@ -1,4 +1,5 @@
 'use strict';
+const { checkedOptions } = require('./survey-fixture');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -96,7 +97,7 @@ test('a mandatory custom criterion consumes the existing three reviews; advice p
           ? draft
           : {
               pass: true,
-              note: '已独立核对',
+              note: '已独立核对', checks: checkedOptions(['甲','乙'],'方法甲同步采样偏稳定，方法乙离线方案成本较低'),
               expertChecks: [{ id: id + '.' + hash('给出数据采样方式'), pass: ready, note: '先核实采样时钟' }],
             };
       return { output: '<<<DOCUMENT_JSON\n' + JSON.stringify(value) + '\nDOCUMENT_JSON>>>' };
@@ -112,6 +113,7 @@ test('a mandatory custom criterion consumes the existing three reviews; advice p
         experts.inspect({ folder, request, scope, attempt, evidence, checks, template: 'survey', goal: '测试' }),
     },
   });
+  fs.writeFileSync(path.join(dir,'实验日志.md'),'方法甲同步采样偏稳定，方法乙离线方案成本较低。');
   docs.create(dir, 'one', 'survey', '比较采样方式');
   await docs.start('one');
   assert.equal(count, 3);

@@ -8,7 +8,10 @@ const KINDS = ['experiment', 'literature', 'data', 'check'];
 const active = (t) => ['asked', 'accepted', 'running'].includes(t.status);
 function publicTicket(t) {
   const { id, from, to, kind, text, why, status, decision, result, at } = t;
-  return { id, from, to, kind, text, why, status, decision, result, at, ...(t.needsUser ? { needsUser: true, ...(t.order ? {} : { needsDetail: true }) } : {}) };
+  return {
+    id, from, to, kind, text, why, status, decision, result, at,
+    ...(t.needsUser ? { needsUser: true, ...(t.needsMaterial ? { needsMaterial: true } : !t.order ? { needsDetail: true } : {}) } : {}),
+  };
 }
 function measurement(s, r, request) {
   if (
@@ -76,14 +79,20 @@ class FloorTickets {
     };
   }
   async request(folder, source, raw) {
-    const from = this.floors.floorOf(folder, source),
-      to = this.floors.floor(folder, raw.floor);
-    const kind = raw.ticketKind || raw.kind,
-      text = words(raw.text),
+    const from = this.floors.floorOf(folder, source);
+    const kind = raw.ticketKind || raw.kind;
+    let to;
+    if (from && kind === 'literature' && (!raw.floor || raw.floor === from.id)) {
+      const layers = this.floors.data.projects[folder].floors;
+      // Prefer the nearest survey downstairs. A lone research room can ask its own runner.
+      to = from.template === 'survey' ? from : layers.slice(0, layers.indexOf(from)).reverse().find(f => f.template === 'survey')
+        || layers.find(f => f.template === 'survey') || from;
+    } else to = this.floors.floor(folder, raw.floor);
+    const text = words(raw.text),
       why = words(raw.why);
     if (
       !from ||
-      from.id === to.id ||
+      (from.id === to.id && !(kind === 'literature' && ['research','survey'].includes(from.template))) ||
       !KINDS.includes(kind) ||
       !text ||
       !why ||
@@ -156,7 +165,7 @@ class FloorTickets {
   }
   async prepare(folder, t, to, attempts = 2) {
     const prompt =
-      '你是收单层的拍板方。需要的实验写清配置、步数、评测和精度；文献列出检索词、范围、篇数或确切的开放全文链接。已有合法资料也可用 [[项目或笔记库内的相对文献路径]]。执行员只做列出的步骤。用 JSON {"status":"accept|decline|unsure","reason":"理由","steps":["具体动作"],"room":"使用哪间研究办公室的已批准命令和协议，无法复用时留空","sources":["公开链接"],"search":"检索词","limit":2,"paid":false}。现有交接和申请：' +
+      '你是收单层的拍板方。需要的实验写清配置、步数、评测和精度；文献优先复用已有原文，否则给出两组不同的公开检索词（可换同义词、上位主题、英文术语）。limit 是最多读几篇，minimum 是为回答问题至少需要的独立来源数。用户指定篇数时照办，没有指定时按证据需要决定，单篇直接对照也可以。已有合法资料也可用 [[项目或笔记库内的相对文献路径]]。执行员只做列出的步骤。用 JSON {"status":"accept|decline|unsure","reason":"理由","steps":["具体动作"],"room":"使用哪间研究办公室的已批准命令和协议，无法复用时留空","sources":["公开链接"],"search":"首选检索词","alternative":"换个角度的检索词","limit":6,"minimum":1,"paid":false}。现有交接和申请：' +
       JSON.stringify({
         text: t.text,
         why: t.why,
@@ -214,8 +223,9 @@ class FloorTickets {
           sources: Array.isArray(v.sources)
             ? v.sources.slice(0, 10).map((s) => require('./literature-order').openSource(s).url)
             : [],
-          search: words(v.search),
+          search: words(v.search), alternative: words(v.alternative),
           limit: v.limit,
+          ...(Number.isInteger(v.minimum) && v.minimum >= 1 && v.minimum <= v.limit ? { minimum: v.minimum } : {}),
         };
         if (
           t.clarification ||
@@ -236,20 +246,58 @@ class FloorTickets {
     t.needsUser = true;
     this.change(folder);
   }
-  async decide(folder, { floor, ticket, approve, detail }) {
+  async decide(folder, { floor, ticket, approve, detail, files }) {
     const t = this.all(folder).find((t) => t.id === ticket && t.to === floor);
     if (!t) throw Object.assign(Error('找不到这张单子'), { status: 404 });
     if (!t.needsUser || t.chosen) throw conflict();
     if (typeof approve !== 'boolean') throw Object.assign(Error('请求格式不对'), { status: 400 });
-    if (approve && !t.order) {
-      if (!words(detail) || t.clarification) throw Error('单子还缺执行步骤，请补充所需范围和结果位置，或选择不执行');
-      t.clarification = words(detail);
+    const attached = approve ? require('./floor-materials').normalizeFiles(files) : [];
+    const detailWords = words(detail);
+    let openLink = null;
+    if (approve && detailWords) {
+      try {
+        openLink = require('./literature-order').openSource(detailWords).url;
+      } catch { /* treat as clarification text */ }
+    }
+    if (approve && (t.needsMaterial || (!t.order && attached.length))) {
+      const refs = [...attached.map((p) => '[[' + p + ']]'), ...(openLink ? [openLink] : [])].slice(0, 10);
+      if (refs.length) {
+        delete t.retryAt;
+        t.order = {
+          steps: t.order?.steps?.length ? t.order.steps : [{ text: '读取并摘录用户提供的本地文献', done: false }],
+          sources: refs,
+          minimum: require('./literature-order').requiredSources(t.order,t),
+        };
+        delete t.needsMaterial;
+        t.chosen = true;
+        t.needsUser = false;
+        t.status = 'accepted';
+        this.change(folder);
+        await this.execute(folder, t);
+        return { ok: true };
+      }
+      if (!detailWords) throw Error('请先导入本地文献，或写一句补充检索说明');
+      delete t.retryAt;
+      delete t.needsMaterial;
+      t.order = null;
+      t.clarification = detailWords;
       t.needsUser = false;
       this.change(folder);
       await this.prepare(folder, t, this.floors.floor(folder, floor), 1);
       if (t.status === 'declined') return { ok: true };
       return { ok: true, needsConfirmation: true, decision: t.decision };
     }
+    if (approve && !t.order) {
+      if (!detailWords || t.clarification) throw Error('单子还缺执行步骤，请补充所需范围和结果位置，或选择不执行');
+      t.clarification = detailWords;
+      t.needsUser = false;
+      this.change(folder);
+      await this.prepare(folder, t, this.floors.floor(folder, floor), 1);
+      if (t.status === 'declined') return { ok: true };
+      return { ok: true, needsConfirmation: true, decision: t.decision };
+    }
+    delete t.needsMaterial;
+    delete t.retryAt;
     t.chosen = true;
     t.needsUser = false;
     t.status = approve ? 'accepted' : 'declined';
@@ -272,7 +320,17 @@ class FloorTickets {
         if (result) this.delivered(folder, t.id, result);
       } catch (e) {
         t.decision = words(e.message);
-        if (!t.chosen && !e.aborted && !/取消|拒绝/.test(t.decision) && /预算|超支|批准|付费|租机/.test(t.decision)) {
+        if (t.kind === 'literature' && !e.aborted && (e.needsMaterial ||
+            /开放许可|开放全文|离线时无法下载|未能从开放原文|没有找到符合单子范围的开放全文|文献单需要/.test(t.decision))) {
+          t.status = 'asked';
+          t.needsUser = true;
+          t.needsMaterial = true;
+          t.chosen = false;
+          if (e.retryable && !t.autoRetried) {
+            t.retryAt = Date.now() + 60000;
+            t.needsUser = /离线/.test(t.decision);
+          }
+        } else if (!t.chosen && !e.aborted && !/取消|拒绝/.test(t.decision) && /预算|超支|批准|付费|租机/.test(t.decision)) {
           t.status = 'asked';
           t.needsUser = true;
         } else {
@@ -283,6 +341,17 @@ class FloorTickets {
         this.change(folder);
       }
     });
+  }
+  async retryDue(folder, offline, now = Date.now()) {
+    if (offline) return;
+    for (const t of this.all(folder)) {
+      if (t.status !== 'asked' || !t.retryAt || t.retryAt > now) continue;
+      delete t.retryAt;
+      t.autoRetried = true;
+      t.status = 'accepted';
+      this.change(folder);
+      await this.execute(folder, t);
+    }
   }
   delivered(folder, id, result) {
     const t = this.all(folder).find((t) => t.id === id || (!t.inRoom && t.work === id));

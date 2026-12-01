@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const { locate } = require('./vault-files');
 const { readOfficial, pdfText, MAX_PDF } = require('./public-document');
 const { scrubText, blockingKinds } = require('./redaction');
+const LOCAL_TEXT = /\.(?:md|txt|csv|json|ya?ml|toml|bib|tex|pdf)$/i;
 const clean = (text) =>
   String(text || '')
     .replace(/\s+/g, ' ')
@@ -15,7 +16,7 @@ async function localNote(label, roots) {
   if (parts.some((p) => !p || p.startsWith('.') || /[\\:\x00-\x1f]/.test(p) || /password|credential|secret|密钥|密码/i.test(p)))
     return '';
   const leaf = parts.pop();
-  const names = /\.(md|txt|pdf)$/i.test(leaf) ? [leaf] : [leaf + '.md', leaf + '.txt', leaf + '.pdf'];
+  const names = LOCAL_TEXT.test(leaf) ? [leaf] : [leaf + '.md', leaf + '.txt', leaf + '.pdf'];
   for (const root of roots.filter(Boolean))
     for (const basename of names) {
       try {
@@ -54,4 +55,4 @@ async function resolveSources(data, roots, remote = readOfficial) {
   await Promise.all([readNext(), readNext(), readNext()]);
   return texts;
 }
-module.exports = { resolveSources, clean };
+module.exports = { resolveSources, clean, LOCAL_TEXT };

@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const paperWork = require('./paper-work');
 const paper = require('./paper');
+const evidence = require('./research-evidence');
 const templates = require('./templates');
 const { splitReport } = require('./floor-mail');
 const { runWithRelay, requireReport } = require('./provider-relay');
@@ -23,17 +24,18 @@ function packageOf(template, draft) {
   if (!Array.isArray(draft.options) || draft.options.length < 2 || draft.options.length > 3) throw new Error('请列出两到三个方案');
   const options = draft.options.map(o => ({ title: words(o.title, 120), tradeoff: words(o.tradeoff) }));
   if (new Set(options.map(o => o.title)).size !== options.length || !options.some(o => o.title === draft.chosen)) throw new Error('推荐方向需要对应一个候选方案');
-  return { options, chosen: draft.chosen, reason: words(draft.reason), discarded: options.filter(o => o.title !== draft.chosen), sources };
+  return { options, chosen: draft.chosen, reason: words(draft.reason), discarded: options.filter(o => o.title !== draft.chosen), sources: [...new Set(sources)] };
 }
 function handoff(template, data) {
+  const comparison = (data.checks || []).map(c => c.option + '：' + c.reason + '（' + c.source + '：「' + c.quote + '」）');
   return (template === 'writing' ? data.title + '\n\n' + data.document : '推荐「' + data.chosen + '」。' + data.reason + '\n'
-    + data.discarded.map(o => '暂不选「' + o.title + '」：' + o.tradeoff).join('\n')) + '\n出处：' + data.sources.join('、');
+    + data.discarded.map(o => '暂不选「' + o.title + '」：' + o.tradeoff).join('\n')) + (comparison.length ? '\n核对依据：\n' + comparison.join('\n') : '') + '\n出处：' + data.sources.join('、');
 }
 
 class Documents extends FloorRuns {
-  constructor({ dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, paperSources, paperRoot, paperDrafts, deepResearch = null, fieldReview = null, followup = null }) {
+  constructor({ dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, paperSources, surveyTexts, paperRoot, paperDrafts, vaultOf = null, deepResearch = null, fieldReview = null, followup = null }) {
     super();
-    Object.assign(this, { dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, paperSources, paperRoot, paperDrafts, deepResearch, fieldReview, followup });
+    Object.assign(this, { dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, paperSources, surveyTexts, paperRoot, paperDrafts, vaultOf, deepResearch, fieldReview, followup });
   }
   file(id) {
     if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(id)) throw new Error('需求编号不对');
@@ -90,6 +92,37 @@ class Documents extends FloorRuns {
     s.error = null;
     this.save(s);
     this.resume(id);
+  }
+
+  supply(folder, id, input = {}) {
+    const s = this._document(folder, id);
+    if (s.status === 'running') throw new Error('正在整理中，请等这一步停下后再补充资料');
+    const { cleanNoteText, normalizeFiles } = require('./floor-materials');
+    const note = cleanNoteText(typeof input === 'string' ? input : input.note);
+    const files = normalizeFiles(typeof input === 'object' ? input.files : null);
+    if (!note && !files.length) throw new Error('请先填写补充说明或导入本地资料');
+    s.userNotes = [...(s.userNotes || []), { at: Date.now(), note, files }].slice(-20);
+    const line = [note, files.length ? '附带资料：' + files.map(f => '[[' + f + ']]').join('、') : ''].filter(Boolean).join('；');
+    if (s.paper) {
+      if (s.status === 'setup') {
+        this.save(s);
+        return s;
+      }
+      const c = s.paper.sections[s.paper.index];
+      if (s.status === 'done') throw new Error('请在要修改的章节上补充意见');
+      if (c?.body && s.error) paperWork.reviseSection(s, s.paper.index, line.slice(0, 1200));
+      else if (c) c.feedback = [c.feedback, '用户补充：' + line].filter(Boolean).join('\n');
+    } else {
+      s.feedback = [s.feedback, '用户补充：' + line].filter(Boolean).join('\n');
+      s.step = 'draft';
+      s.drafts = 0;
+      delete s.surveySearch;
+    }
+    s.error = null;
+    s.status = 'idle';
+    this.save(s);
+    this.resume(id);
+    return s;
   }
 
   async rebuildPaper(folder, id, options = {}) {
@@ -185,7 +218,8 @@ class Documents extends FloorRuns {
 
   async restore(folder, id, template) {
     const state = this.get(id);
-    if (state?.folder === folder && state.request === id && state.template === template && state.status === 'running') {
+    if (state?.folder === folder && state.request === id && state.template === template &&
+        (state.status === 'running' || (state.waitingForTicket && !this.manager.waitingTickets?.(folder, id)))) {
       await this.start(id);
     }
   }
@@ -195,6 +229,24 @@ class Documents extends FloorRuns {
       if (!signal.aborted) return this.advance(id, signal);
     });
   }
+  async supplementSurvey(s, question) {
+    if (!this.manager.literature || s.surveySearch?.used) throw Error(question + '。请补充可核对的资料或调整要比较的问题');
+    s.surveySearch ??= { question };
+    this.save(s);
+    const ticket = await this.manager.literature(s, { text: s.surveySearch.question, why: '核对调研方向后再交给下一层' });
+    s.step = 'draft';
+    if (ticket.status !== 'done') {
+      if (ticket.status === 'declined') throw Error('调研还缺资料：' + ticket.decision);
+      s.status = 'waiting'; s.waitingForTicket = true;
+      this.save(s);
+      return false;
+    }
+    s.surveySearch.used = true;
+    s.feedback = s.surveySearch.question + '。请根据已经送达的原文重新比较，并引用回单里的出处。';
+    this.save(s);
+    return true;
+  }
+
   async advance(id, signal) {
     const s = this.get(id);
     if (!s || s.status === 'done' || s.status === 'setup') return;
@@ -202,18 +254,37 @@ class Documents extends FloorRuns {
       s.status = 'running'; s.error = null; s.runStartedAt = Date.now(); this.save(s);   // the page shows only this run's hand-overs
       if (s.paper) return await paperWork.advance(this,s,signal);
       const t = templates.load(s.template);
+      const survey = s.template === 'survey';
+      if (survey && s.step === 'publish' && !s.draft?.checks) s.step = 'review';
       await this.researchFirst(s, signal);
       if (!(await this.fieldFirst(s, signal))) return;
       while (s.step !== 'publish') {
         if(this.manager.waitingTickets?.(s.folder,id)){s.waitingForTicket=true;s.status='waiting';this.save(s);return;}
         delete s.waitingForTicket;
+        if (survey && s.surveySearch && !s.surveySearch.used && !await this.supplementSurvey(s, s.surveySearch.question)) return;
+        let records = [];
+        if (survey && s.step === 'review') {
+          const resolve = data => this.surveyTexts ? this.surveyTexts(s.folder, data)
+            : require('./paper-sources').resolveSources(data, [s.folder, this.vaultOf?.(s.folder)], null);
+          const checked = await evidence.surveySources(s.draft.sources, this.manager.papers?.(s) || [], resolve);
+          if (!checked.records.length || checked.missing.length) {
+            if (!await this.supplementSurvey(s, '要判断「' + s.goal.slice(0, 160) + '」，需补可打开的对照依据。当前未读到：' + checked.missing.slice(0, 3).join('、'))) return;
+            continue;
+          }
+          records = checked.records;
+          s.draft.sources = records.map(r => r.source);
+        }
         const { maker, checker, model, checkerModel } = this.who(s.author,s.template,s.step);
         let provider = s.step === 'draft' ? maker : checker;
         const stepModel = s.step === 'draft' ? model : checkerModel;
         if (!provider || (s.step === 'review' && provider === s.author)) throw new Error('需要另一家已连接的 AI 独立复核，请在「AI 助手」中连接后继续');
         const stepName = templates.step(t, s.step).name;
+        const extraNotes = s.userNotes?.length
+          ? await require('./floor-materials').formatNotesPrompt(s.folder, s.userNotes, this.vaultOf?.(s.folder))
+          : '';
         const prompt = templates.say(t, s.step, { goal: s.goal, stairs: this.context(s.folder, id),
-          feedback: s.feedback, draft: JSON.stringify(s.draft || {}) }) + this.manager.context(s.folder, id)
+          feedback: s.feedback, draft: JSON.stringify(s.draft || {}) }) + extraNotes + this.manager.context(s.folder, id)
+          + (records.length ? '\n实际读到的原文，按 S 编号核对：' + JSON.stringify(records) : '')
           + (s.step === 'draft' ? fieldPapers.forPrompt(s.field) + this.researchText(s) : '')
           + '\n用 <<<DOCUMENT_JSON 和 DOCUMENT_JSON>>> 两行包住返回的 JSON。';
         const exclude = s.step === 'review' ? [s.author] : [];
@@ -234,12 +305,28 @@ class Documents extends FloorRuns {
         if (!match) throw new Error('没有收到完整报告，可从这一步重试');
         const parsed = JSON.parse(match[1]);
         for(const ticket of (parsed.tickets || []).slice(0,3)) await this.manager.ticket?.(s.folder,id,ticket);
+        const gap = survey && (evidence.evidenceGap(parsed, parsed.note || parsed.reason) ||
+          (parsed.pass === false && /(?:缺少|缺乏|尚无|还缺).*(?:原文|资料|文献|对照|证据)/.test(parsed.note) && parsed.note));
+        if (survey && (gap || (s.step === 'draft' && (!Array.isArray(parsed.sources) || !parsed.sources.length)))) {
+          if (!await this.supplementSurvey(s, gap || '为「' + s.goal.slice(0, 200) + '」查清现有方法、可比较的条件和反例')) return;
+          continue;
+        }
         if (s.step === 'draft') {
           s.draft = packageOf(s.template, parsed); s.author = provider; s.drafts++; s.step = 'review';
         } else {
           if (typeof parsed.pass !== 'boolean') throw new Error('复核缺少明确结论');
           const gate=this.manager.inspect?.(s.folder,id,'document',s.drafts,{sources:s.draft.sources,options:s.draft.options?.length,independent:provider!==s.author},parsed.expertChecks);
           if (gate) { s.advice=gate.advice; if (gate.problems.length) { parsed.pass=false; parsed.note=gate.problems.join('；'); } }
+          if (survey && parsed.pass) {
+            const checks = evidence.surveyChecks(s.draft, parsed, records);
+            const missingComparison = checks && evidence.comparisonGap(checks);
+            if (missingComparison) {
+              if (!await this.supplementSurvey(s, missingComparison)) return;
+              continue;
+            }
+            if (checks) s.draft.checks = checks;
+            else { parsed.pass = false; parsed.note = '请逐个方案给出可核对的原句和适用范围，再判断是否值得投入'; }
+          }
           s.feedback = words(parsed.note); s.reviewer = provider;
           s.step = parsed.pass ? 'publish' : 'draft';
           if (!parsed.pass && s.drafts >= 3) { s.drafts = 0; throw new Error('三稿仍未通过复核：' + s.feedback); }

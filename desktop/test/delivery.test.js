@@ -38,7 +38,10 @@ test('launch: what the project is and the file to double-click', () => {
     assert.match(sh.text, /exec npm run dev/);
     // written once; a file of the same name that the app did not write is left alone
     assert.equal(launch.writeLauncher(folder, node, 'linux'), '打开记账本.sh');
-    assert.equal(fs.statSync(path.join(folder, '打开记账本.sh')).mode & 0o111, 0o111);
+    if (process.platform === 'win32') {
+      const bat = launch.writeLauncher(folder, node, 'win32');
+      assert.match(fs.readFileSync(path.join(folder, bat), 'utf8'), /call npm run dev/);
+    } else assert.equal(fs.statSync(path.join(folder, '打开记账本.sh')).mode & 0o111, 0o111);
     fs.writeFileSync(path.join(folder, '打开记账本.sh'), 'mine');
     assert.equal(launch.writeLauncher(folder, node, 'linux'), null);
     assert.equal(fs.readFileSync(path.join(folder, '打开记账本.sh'), 'utf8'), 'mine');

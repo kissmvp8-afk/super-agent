@@ -233,3 +233,33 @@ test('real source text is required for every citation; only reviewed measured ro
     [],
   );
 });
+
+test('supplying an original to a blocked chapter makes it citable and sends the revised chapter back through independent review',async t=>{
+  const folder=fs.mkdtempSync(path.join(os.tmpdir(),'paper-supply-'));
+  t.after(()=>fs.rmSync(folder,{recursive:true,force:true}));
+  const material='资料室/低附着.md', sentence='在低附着条件下对两种制动方法进行了对照';
+  fs.mkdirSync(path.join(folder,'资料室'));fs.writeFileSync(path.join(folder,material),sentence+'。');
+  const { Documents }=require('../src/documents');
+  const work=require('../src/paper-work');
+  const engine=new Documents({dir:path.join(folder,'state'),changed(){},
+    paperEvidence:()=>({sources:['已有来源'],facts:{},texts:{S1:'原先已核对的资料提供了一个基线'}}),
+    paperSources:(_folder,evidence)=>resolveSources(evidence,[folder],null)});
+  const state={folder,request:'test-paper',template:'writing',goal:'写论文',status:'waiting',error:'这一句缺少原文',
+    paper:{index:0,sections:[{title:'方法',body:'未经核对的原稿',proof:{decision:'REVIEW'},reviewer:'审核方',signoff:{}}]}};
+  engine.save(state);
+  // Inspect the handoff immediately before the resumed writer receives its turn.
+  let resumed=0;engine.resume=()=>{resumed++;};
+  engine.supply(folder,state.request,{files:[material],note:'按原文修订这句'});
+  const next=engine.get(state.request), chapter=next.paper.sections[0];
+  assert.equal(resumed,1);assert.equal(chapter.body,null);assert.equal(chapter.previousBody,'未经核对的原稿');
+  assert.equal(chapter.reviewer,undefined);assert.equal(chapter.signoff,undefined);
+  const data=await work.evidenceFor(engine,next);
+  assert.deepEqual(data.sources,['已有来源','[['+material+']]']);
+  assert.equal(data.texts.S2,sentence+'。');
+  assert.equal(paper.checkReview({pass:true,note:'核对通过',sourceChecks:[{id:'S2',supported:true,evidence:sentence}]},sentence+'。[[S2]]',data),'');
+  next.paper.evidence=data;next.userNotes=[];
+  engine.paperEvidence=()=>({sources:['已有来源','第二份调研资料'],facts:{},texts:{S2:'稍后交付的新来源'}});
+  const updated=await work.evidenceFor(engine,next);
+  assert.equal(updated.sources[1],data.sources[1]);assert.equal(updated.texts.S2,data.texts.S2);
+  assert.equal(updated.texts.S3,'稍后交付的新来源');
+});

@@ -5,6 +5,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const fp = require('../src/field-papers');
+const { checkedOptions } = require('./survey-fixture');
+const QUOTE = '方法甲偏重速度，方法乙偏重稳定性';
 const { Documents } = require('../src/documents');
 const { floorSteps } = require('../src/floor-steps');
 const { districtView } = require('../src/attention');
@@ -101,11 +103,11 @@ function surveyDocs(root, review) {
   const prompts = [];
   const docs = new Documents({
     dir: path.join(root, 'docs'), who: () => ({ maker: 'codex', checker: 'antigravity' }), relay: () => ({ candidates: [], allow: () => true }),
-    context: () => '', manager: { context: () => '', deliver() {} }, changed() {}, publish: async () => {},
+    context: () => '', manager: { context: () => '', deliver() {} }, changed() {}, publish: async () => {}, surveyTexts: async () => ({ S1: QUOTE + '。' }),
     fieldReview: review,
     runAI: async (pid, prompt) => {
       prompts.push({ pid, prompt });
-      const obj = pid === 'codex' ? { options: [{ title: '甲', tradeoff: '快' }, { title: '乙', tradeoff: '稳' }], chosen: '乙', reason: '围绕空白', sources: ['https://x'] } : { pass: true, note: '可以' };
+      const obj = pid === 'codex' ? { options: [{ title: '甲', tradeoff: '快' }, { title: '乙', tradeoff: '稳' }], chosen: '乙', reason: '围绕空白', sources: ['https://x'] } : { pass: true, note: '可以', checks: checkedOptions(['甲', '乙'], QUOTE) };
       const out = '<<<DOCUMENT_JSON\n' + JSON.stringify(obj) + '\nDOCUMENT_JSON>>>';
       return { output: out, tail: out };
     },

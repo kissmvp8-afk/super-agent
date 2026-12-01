@@ -62,7 +62,7 @@ function plain(error) {
   return error;
 }
 
-function register({ handle, dataDir, grades, quotas = () => ({}), credentials, pickFolder, openBrowser, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, backend, settings, runAI, quickAnswer = null, secretOf, agents, critic, reviewAvailable = () => true, researchInDepth = null, searchScholar = null, send, notify, budget, planRequest = () => {}, briefFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {}, shadow = () => null }) {
+function register({ handle, dataDir, grades, quotas = () => ({}), credentials, pickFolder, pickMaterial = null, folderForProject, stageRefs = null, openBrowser, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, backend, settings, runAI, quickAnswer = null, secretOf, agents, critic, reviewAvailable = () => true, researchInDepth = null, searchScholar = null, send, notify, budget, planRequest = () => {}, briefFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {}, shadow = () => null }) {
   const floors = new FloorStore(path.join(dataDir, 'floors.json'));
   const takeover=new (require('./takeover').Takeover)(path.join(dataDir,'takeovers'),{github:inventoryGithub,assets:inventoryAssets,tests:require('./inventory-tests').inspect});
   const machineStore = new MachineStore(path.join(dataDir, 'machines.json'));
@@ -80,7 +80,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     write:async (folder,floor,body,signal)=>{
       const job=offices.job('execution');
       if (!job?.provider) throw new Error('请连接一位 AI，再点现在检查');
-      const reply=await runAI(job.provider,'按用户的例行任务写一段中文简报，仅使用下面的本地变化记录。\n任务：'+floor.goal+'\n记录：\n'+body.slice(0,12000),
+      const reply=await runAI(job.provider,'按用户的例行任务写一段中文简报，仅使用下面的本地变化记录。\n任务：'+floor.goal+(floor.routine?.note?'\n补充关注：'+floor.routine.note:'')+'\n记录：\n'+body.slice(0,12000),
         {mode:'plan',model:job.model,signal,secret:secretOf(job.provider),activity:{folder,step:'routine',name:floor.name},purpose:'例行运营'});
       return require('./redaction').scrubText(String(reply.tail || reply.output || ''))?.text.slice(0,2000) || '';
     },
@@ -200,7 +200,11 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     rental:(folder,t,to)=>{const rooms=t.room?[t.room]:to.requests;
       return to.template==='research' && rooms.some(id=>{const s=research.get(id);return s?.machine && machineStore.get(s.machine)?.paid;});},
     resume:(folder,id)=>{if(!id)return;
-      if(research.get(id)?.folder===folder)offices.wake([id]);
+      const state=research.get(id);
+      if(state?.folder===folder) {
+        if(state.evidenceReview) research.resume(id,()=>{const current=research.get(id);return current?.evidenceReview && current.status!=='stopped' && current.ask?.kind!=='stuck';});
+        else offices.wake([id]);
+      }
       const d=documents.get(id);if(d?.folder===folder && d.waitingForTicket) {
         documents.resume(id);
       }
@@ -234,12 +238,38 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     orders,
     powerForRound:(m,s,signal)=>platform.start(m,signal),
     ticket:(folder,req,raw)=>tickets.request(folder,req,raw),
+    literature:(s,raw)=>tickets.request(s.folder,s.request,{...raw,kind:'literature'}),
+    papers:s=>tickets.all(s.folder).filter(t=>t.source===s.request && t.kind==='literature' && t.status==='done').flatMap(t=>t.papers || []),
+    priorLiterature:s=>tickets.all(s.folder).filter(t=>t.source===s.request && t.kind==='literature')
+      .slice(-3).map(t=>({id:t.id,floor:t.to,text:t.text,why:t.why})),
+    async receipts(s) {
+      const result = [];
+      const supplements = (s.evidenceReview.materials || []).map(f => '[[' + f + ']]');
+      for (const q of s.evidenceReview.questions) {
+        const id = q.id || (await manager.literature(s,q)).id;
+        const ticket = tickets.all(s.folder).find(t => t.id === id && t.source === s.request && t.kind === 'literature');
+        if (!ticket) throw Error('原来的文献单暂时找不到，请核对这条需求的资料');
+        const receipt = require('./research-evidence').ticketEvidence(ticket);
+        if (ticket.status === 'done' || supplements.length) {
+          for (const source of supplements) if (!receipt.sources.some(p => p.source === source))
+            receipt.sources.push({id:'S' + (receipt.sources.length + 1),source,text:''});
+          if (receipt.sources.some(p => !p.text)) {
+            const data = {sources:receipt.sources.map(p=>p.source), texts:Object.fromEntries(receipt.sources.filter(p=>p.text).map(p=>[p.id,p.text]))};
+            const texts = await surveyTexts(s.folder,data);
+            for (const p of receipt.sources) if (!p.text) p.text = texts[p.id]?.slice(0,1200) || '';
+          }
+          receipt.supplemented = receipt.sources.some(p => p.text && supplements.includes(p.source));
+        }
+        result.push(receipt);
+      }
+      return result;
+    },
     grade: (...args) => offices.grade(...args),
     fallbackResearch:provider=>offices.job('research',[provider]),
-    async roadmapPanel(s,job,signal){
+    async roadmapPanel(s,job,signal,receipts=[]){
       const {goal,thresholds,train,eval:evaluate,notes}=s.roadmap,proposal={goal,thresholds,train,eval:evaluate,notes};
       return require('./planning-review').convene({planner:job.provider,...offices.panel(job,s.folder),proposal,
-        context:[s.goal,s.stairs,rooms.context(floors.floorOf(s.folder,s.request),s.request)].filter(Boolean).join('\n'),
+        context:[s.goal,s.stairs,rooms.context(floors.floorOf(s.folder,s.request),s.request),receipts.length ? '刚收到的文献原文和取舍：'+JSON.stringify(receipts) : ''].filter(Boolean).join('\n'),
         run:(provider,prompt,step)=>offices.call(provider===job.provider?job:{provider,model:providers.modelFor(provider,'hard')},prompt,s.folder,s.request,'实验路线图会审',signal,step),
         apply: (_, p) => normalizeRoadmap(p),
         validate: p => { try { normalizeRoadmap(p); return true; } catch { return false; } } });
@@ -330,6 +360,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       const supplement = expertServices.supplements?.(folder, req);
       return (supplement ? supplement + '\n执行以已批准的大纲和授权为限；补充超出范围时，先报告需要变更的内容。' : '')
         + '\n如果需要其他层的实测数据或文献，将 tickets:[{floor,kind:"experiment|literature|data|check",text,why,metric?,round?,precision?}] 放进汇报。已经收到的递单结果：'+JSON.stringify(tickets.view(folder,floors.floorOf(folder,req)||{}).filter(t=>t.from===floors.floorOf(folder,req)?.id && ['done','declined'].includes(t.status)).slice(-5))
+        + (type.template==='survey' ? '\n本次文献单读到的材料：'+JSON.stringify(manager.papers({folder,request:req}).slice(-10).map(p=>({source:p.link,result:p.result,excerpt:p.excerpt}))) : '')
         + rooms.context(floors.floorOf(folder,req),req)
         + floorMail.instructions(floors, folder, req) + experts.prompt(folder, req, type.template, type.goal)
         +(pro ? '\n请用专业术语说明判断。专家清单每条给出证据，指出违反的标准、具体接口或文件及原因。' : '')
@@ -446,8 +477,9 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       return true;
     },
   });
+  const surveyTexts=(folder,data)=>require('./paper-sources').resolveSources(data,[folder,vaultOf(folder)],expertServices.offline?.() ? null : require('./literature-order').readSurveySource);
   const documents = new Documents({
-    dir: path.join(dataDir, 'documents'), manager, paperRoot, relay,
+    dir: path.join(dataDir, 'documents'), surveyTexts, manager, paperRoot, relay, vaultOf,
     paperDrafts:folder=>{const s=takeover.get(folder);return s?.layers.includes('writing')?s.info.writing.chapters:[];},
     paperSources:(folder,data)=>require('./paper-sources').resolveSources(data,[folder,vaultOf(folder)],expertServices.offline?.()?null:undefined),
     paperEvidence:(folder,id)=>{
@@ -533,7 +565,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       if (s.status === 'waiting' && !s.waitingForTicket) notify(s.folder, '楼层需要你看一下', s.error); },
   });
   const research = new Research({
-    manager, relay,
+    manager, relay, stageRefs, vaultOf,
     dir: path.join(dataDir, 'research'),
     pollMs: Number(process.env.SUPER_AGENT_RESEARCH_POLL_MS) > 0 ? Number(process.env.SUPER_AGENT_RESEARCH_POLL_MS) : 20000,
     runAI: (id, prompt, options) => runAI(id, prompt, { ...options, secret: secretOf(id) }),
@@ -751,7 +783,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
         const office = officeViews.get(f.id);
         const {samples,published,talkNo,talk,joint,roomMeta,jointHistory,startedRooms,deliveries,orders,runnerOrder,...visible}=f;
         return { ...visible, ...(f.routine ? {routine:{enabled:f.routine.enabled,schedule:f.routine.schedule,status:f.routine.status,
-          checked:f.routine.checked,error:f.routine.error,reports:f.routine.reports, vault:Boolean(vaultOf(p.folder))}} : {}), ...offices.view(f), ...office, rooms: office?.rooms || [], experts: office?.experts || [], ...(office?.gate ? { gate: office.gate } : {}),
+          checked:f.routine.checked,error:f.routine.error,reports:f.routine.reports,...(f.routine.note?{note:f.routine.note}:{}), vault:Boolean(vaultOf(p.folder))}} : {}), ...offices.view(f), ...office, rooms: office?.rooms || [], experts: office?.experts || [], ...(office?.gate ? { gate: office.gate } : {}),
           research: f.template === 'research' ? Object.fromEntries(f.requests.map(r => [r, summary(r)])) : null };
       }),
     };
@@ -989,6 +1021,8 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     let exportedZip = null;
     if (['configure', 'revise-section', 'correct-evidence', 'confirm-evidence'].includes(action)) {
       documents.editPaper(p.folder, request, action, input || {});
+    } else if (action === 'supply') {
+      documents.supply(p.folder, request, input || {});
     } else if (action === 'reformat' || action === 'retry-pdf') {
       const options = action === 'reformat' ? { format: input?.format } : {};
       const state = await documents.rebuildPaper(p.folder, request, options);
@@ -1011,7 +1045,19 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       if (!s.paper) syncDocument(s);
       await syncDelivery(s,true); documents.save(s);
     } else if (action !== 'view') throw new Error('操作不对');
-    return { ...documents.get(request), vault: Boolean(vaultOf(p.folder)), ...(exportedZip ? { exportedZip } : {}) };
+    const waitingTickets = tickets.all(p.folder)
+      .filter(t => t.source === request && ['asked', 'accepted', 'running'].includes(t.status))
+      .map(t => ({ ...require('./floor-tickets').publicTicket(t), to: t.to, toName: floors.floor(p.folder, t.to)?.name || '' }));
+    return { ...documents.get(request), vault: Boolean(vaultOf(p.folder)), waitingTickets, ...(exportedZip ? { exportedZip } : {}) };
+  }));
+  handle('floors:import-material', guard(async (input = {}) => {
+    const folder = input.project === undefined ? project().folder : folderForProject?.(input.project);
+    if (!folder) throw Error('找不到接收这份资料的项目');
+    const chosenPath = await pickMaterial?.(folder);
+    if (!chosenPath) return { canceled: true };
+    const saved = require('./floor-materials').importMaterial(folder, chosenPath);
+    send('floors:changed', { folder });
+    return { canceled: false, ...saved };
   }));
   const req = request => { id(request); return request; };
   function pivotRequest(folder, request) {
@@ -1037,7 +1083,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
   handle('research:stop', guard(async request => { research.stop(req(request)); return research.view(request); }));
   handle('research:choose', guard(async (request, pick) => { research.choose(req(request), pick); research.resume(request); return research.view(request); }));
   handle('research:approve-run', guard(async (request, version) => { research.approveRun(req(request), version); research.resume(request); return research.view(request); }));
-  handle('research:retry', guard(async request => { await research.retry(req(request)); research.resume(request); return research.view(request); }));
+  handle('research:retry', guard(async (request, input = null) => { await research.retry(req(request), input); research.resume(request); return research.view(request); }));
   handle('research:end', guard(async request => { await research.end(req(request)); return research.view(request); }));
 
   const actions={
@@ -1198,6 +1244,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
           if (r.path && !r.listed) await models.fetch(folder,r.request,r.round);
           else await models.verify(folder,r);
         }
+        await tickets.retryDue(folder,expertServices.offline?.());
         for(const t of (p.tickets||[]).filter(t=>t.status==='accepted' || t.status==='running' && !t.work && !t.reopen)) await tickets.execute(folder,t);
       }
       await platform.tick();

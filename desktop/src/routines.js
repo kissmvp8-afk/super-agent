@@ -175,17 +175,20 @@ class Routines {
   }
   async check(folder, floor, manual, signal) {
     const r = floor.routine;
-    if (!r || !r.enabled || floor.state === 'done') return;
+    if (!r || floor.state === 'done') return;
+    const onceWhilePaused = !r.enabled && manual === 'once';
+    const stopped = () => signal.aborted || (!r.enabled && !onceWhilePaused);
+    if (stopped()) return;
     const now = this.now(),
       slot = dueSlot(r.schedule, now);
     if (!manual && (slot < floor.createdAt || slot <= (r.slot || 0))) return;
-    r.slot = Math.max(slot, r.slot || 0);
+    if (!onceWhilePaused) r.slot = Math.max(slot, r.slot || 0);
     r.status = 'checking';
     this.store.save();
     try {
       const view = await this.read(folder, r.schedule.source);
       const result = compare(r.schedule.source, view, r.known || []);
-      if (!r.enabled || signal.aborted) return;
+      if (stopped()) return;
       r.checked = now;
       if (!result.body) {
         r.known = result.ids;
@@ -196,7 +199,7 @@ class Routines {
       r.status = 'working';
       this.store.save();
       const note = r.schedule.ai ? await this.write(folder, floor, result.body, signal) : '';
-      if (!r.enabled || signal.aborted) return;
+      if (stopped()) return;
       const report = { at: now, body: result.body, note, alert: result.alert };
       r.reports = [...(r.reports || []), report].slice(-8);
       r.known = result.ids;
@@ -205,7 +208,7 @@ class Routines {
       this.store.save();
       if (result.alert) this.notify(folder, '例行检查发现变化', result.alert);
     } catch (error) {
-      if (!r.enabled) return;
+      if (stopped()) return;
       r.error = String(error.message || '这次没有完成').slice(0, 200);
       r.status = 'waiting';
     } finally {

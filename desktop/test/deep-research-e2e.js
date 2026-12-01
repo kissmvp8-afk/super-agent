@@ -1,4 +1,5 @@
 'use strict';
+const { checkedOptions } = require('./survey-fixture');
 // End-to-end, in the real app window (Linux: xvfb-run): the 调研层 reads the newest papers before comparing options (2026-11-30).
 // Gemini Deep Research is used up for the day (the fake browser AI says so), the paper libraries answer from a fake fetch, the
 // research lead says 「换个角度」, the floor waits; 「按新角度继续」 in 待你处理 sends it on to compare options around the new angle.
@@ -41,7 +42,7 @@ function fakeCli(bin, name, log, slow) {
     *FIELD_JSON*) ${say(['<<<FIELD_JSON', 'FIELD_JSON>>>'], FIELD)} ;;
     *CRITIQUE_JSON*) ${say(['<<<CRITIQUE_JSON', 'CRITIQUE_JSON>>>'], { agree: true, note: '引用和结论对得上，[3] 确实只做了平地。' })} ;;
     *DOCUMENT_JSON*) case "$input" in
-        *独立检查*|*核对引用*) while [ -e '${slow}' ]; do sleep 0.3; done; ${say(['<<<DOCUMENT_JSON', 'DOCUMENT_JSON>>>'], { pass: true, note: '已核对制动周报中的实测数据。' })} ;;
+        *独立检查*|*核对引用*) while [ -e '${slow}' ]; do sleep 0.3; done; ${say(['<<<DOCUMENT_JSON', 'DOCUMENT_JSON>>>'], { pass: true, note: '已核对制动周报中的实测数据。', checks:checkedOptions(['控制初速度','提高力矩'],'固定初速度可以比较制动效果。提高力矩受设备限制',['固定初速度','提高力矩']) })} ;;
         *) ${say(['<<<DOCUMENT_JSON', 'DOCUMENT_JSON>>>'], SURVEY)} ;; esac ;;
     *ROADMAP_JSON*) ${say(['<<<ROADMAP_JSON', 'ROADMAP_JSON>>>'], ROADMAP)} ;;
     *) echo "好的" ;;`;
@@ -59,6 +60,7 @@ async function main() {
   const bin = path.join(work, 'bin'); fs.mkdirSync(bin);
   const project = path.join(work, 'tita-论文'); fs.mkdirSync(project);
   fs.writeFileSync(path.join(project, 'rewards.py'), 'BRAKE = 1.0\n');
+  fs.writeFileSync(path.join(project, '制动周报.md'), '固定初速度可以比较制动效果。提高力矩受设备限制。\n');
   const userData = path.join(work, 'user-data'); fs.mkdirSync(userData);
   const log = path.join(work, 'ai.log'), slow = path.join(work, 'slow');
   fs.writeFileSync(path.join(home, '.profile'), `export PATH='${bin}':"$PATH"\n`);

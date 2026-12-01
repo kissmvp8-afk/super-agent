@@ -19,14 +19,14 @@ function checkpoint(p) {
 }
 function detectFolders({ platform = process.platform, home = os.homedir(), fsImpl = fs } = {}) {
   const candidates = [];
+  const join = platform === 'win32' ? path.win32.join : path.posix.join;
   if (platform === 'darwin') {
-    const root = path.join(home, 'Library', 'CloudStorage');
+    const root = join(home, 'Library', 'CloudStorage');
     try {
       for (const entry of fsImpl.readdirSync(root))
-        if (entry.startsWith('GoogleDrive-')) candidates.push(path.join(root, entry));
+        if (entry.startsWith('GoogleDrive-')) candidates.push(join(root, entry));
     } catch {}
   } else if (platform === 'win32') for (let i = 65; i <= 90; i++) candidates.push(String.fromCharCode(i) + ':\\');
-  const join = platform === 'win32' ? path.win32.join : path.join;
   return candidates
     .flatMap((p) => ['My Drive', '我的云端硬盘'].map((s) => join(p, s)))
     .filter((p) => {

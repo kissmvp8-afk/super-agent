@@ -1,4 +1,5 @@
 'use strict';
+const { checkedOptions } = require('./survey-fixture');
 // End-to-end walk through a building with a research floor, in the real app window (Linux: run under xvfb-run). Fake `claude` and
 // `codex` programs stand in for the vendors' CLIs; the "training machine" is this computer, the training a short shell command and
 // the evaluation a Python one-liner that writes super_agent_metrics.json. No account, credential or network is used.
@@ -84,8 +85,8 @@ if [ "$1" = "exec" ]; then input=$(cat); echo "codex $*" >> '${log}'
     *DOCUMENT_JSON*) case "$input" in
       *"目标：写一份制动试验报告"*)
         floor=$(printf '%s\\n' "$input" | sed -nE 's/.*(f-[0-9a-f]{12}) 调研层.*/\\1/p' | head -1)
-        ${say(M.document, { pass: true, note: '已核对制动周报中的实测数据。', messages: [{ to: '楼总管', floor: 'TARGET_FLOOR', kind: 'reopen', text: '补充制动数据的采样条件' }] })} | sed "s/TARGET_FLOOR/$floor/g" ;;
-      *) ${say(M.document, { pass: true, note: '已核对制动周报中的实测数据。' })} ;;
+        ${say(M.document, { pass: true, note: '已核对制动周报中的实测数据。', checks:checkedOptions(['控制初速度','提高力矩'],'固定初速度可以比较制动效果。提高力矩受设备限制',['固定初速度','提高力矩']), messages: [{ to: '楼总管', floor: 'TARGET_FLOOR', kind: 'reopen', text: '补充制动数据的采样条件' }] })} | sed "s/TARGET_FLOOR/$floor/g" ;;
+      *) ${say(M.document, { pass: true, note: '已核对制动周报中的实测数据。', checks:checkedOptions(['控制初速度','提高力矩'],'固定初速度可以比较制动效果。提高力矩受设备限制',['固定初速度','提高力矩']) })} ;;
       esac ;;
     *CHAPTER_JSON*) ${say(M.chapter,{pass:true,note:'出处原文与论断相符',sourceChecks:[{id:'S1',supported:true,evidence:'固定初速度可以比较制动效果'}]})} ;;
     *CRITIQUE_JSON*) ${say(M.critique, { verdict: 'ok', problems: ['只跑了一个随机种子，提升可能有运气成分'] })} ;;
@@ -102,9 +103,10 @@ async function main() {
   const bin = path.join(work, 'bin'); fs.mkdirSync(bin);
   const project = path.join(work, 'tita-刹车'); fs.mkdirSync(project);
   fs.writeFileSync(path.join(project, 'rewards.py'), 'BRAKE = 1.0\n');
+  fs.writeFileSync(path.join(project,'制动周报.md'),'固定初速度可以比较制动效果。提高力矩受设备限制。');
   const topicProject = path.join(work, 'tita-论文'); fs.mkdirSync(topicProject);
   fs.writeFileSync(path.join(topicProject,'rewards.py'),'BRAKE = 1.0\n');
-  fs.writeFileSync(path.join(topicProject,'制动周报.md'),'固定初速度可以比较制动效果。\n');
+  fs.writeFileSync(path.join(topicProject,'制动周报.md'),'固定初速度可以比较制动效果。提高力矩受设备限制。\n');
   const proProject = path.join(work, '专业开发'); fs.mkdirSync(proProject);
   const vault = path.join(work, 'vault'); fs.mkdirSync(vault);
   const userData = path.join(work, 'user-data'); fs.mkdirSync(userData);
@@ -481,19 +483,30 @@ async function main() {
     await waitState(id=>window.superAgent.researchView(id),req.id,v=>v.rounds[2]?.data?.metrics?.distance===0.45);
     const routine = await page.evaluate(async () => {
       const api=window.superAgent, [id]=await api.addFloors([{template:'ops',goal:'每周五上午9点更新实验对比表，退步再叫我'}]);
-      const read=async()=>(await api.listFloors()).floors.find(f=>f.id===id).routine;
-      await api.routine(id,'run'); const first=await read();
-      await api.routine(id,'run'); const second=await read();
-      await api.routine(id,'pause');return {first, second, paused:(await read()).enabled};
+      const read=async()=>(await api.listFloors()).floors.find(f=>f.id===id);
+      await api.routine(id,'run'); const first=(await read()).routine;
+      await api.routine(id,'run'); const second=(await read()).routine;
+      await api.sendCoordinator('重点关注刹车距离退步', null, id);
+      const afterTalk = await read();
+      await api.routine(id,'pause');return {first, second, afterTalk, paused:(await read()).routine.enabled};
     });
     assert.equal(routine.first.schedule.day,5);
     assert.equal(routine.first.status,'done');
     assert.match(routine.first.reports[0].body,/距离/);
     assert.equal(routine.second.status,'skipped');
     assert.equal(routine.second.reports.length,1);
+    assert.equal(routine.afterTalk.requests.length,0,'ops floor never creates stray requests');
+    assert.match(routine.afterTalk.routine.note,/刹车距离退步/);
     assert.equal(routine.paused,false);
+    const localNote = path.join(work, 'extra_research_note.md');
+    fs.writeFileSync(localNote, '# 额外资料\n实测补充说明\n');
+    await app.evaluate(({dialog}, selected) => { dialog.showOpenDialog = async () => ({ canceled:false, filePaths:[selected] }); }, localNote);
+    const imported = await page.evaluate(() => window.superAgent.importFloorMaterial());
+    assert.equal(imported.canceled, false);
+    assert.equal(imported.relPath, '资料室/extra_research_note.md');
     await page.locator('#research-page button', { hasText: '返回项目' }).click();
     await page.locator('.fl-floor.t-ops .fl-scene').waitFor();
+    await page.locator('.fl-banner', { hasText: '补充关注：重点关注刹车距离退步' }).waitFor();
     await page.locator('.fl-floor.t-ops .fl-win-agent .mascot-role-ops').waitFor();
     const normalW = await page.locator('#side-building').evaluate(el => el.getBoundingClientRect().width);
     await page.locator('#building-expand').click();

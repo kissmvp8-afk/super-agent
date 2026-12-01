@@ -70,6 +70,23 @@ function confirmEvidence(s, input) {
 
 async function evidenceFor(engine, s) {
   const evidence = await engine.paperEvidence(s.folder, s.request);
+  const { normalizeFiles } = require('./floor-materials');
+  const { LOCAL_TEXT } = require('./paper-sources');
+  const attachments = (s.userNotes || []).flatMap(n => normalizeFiles(n.files)).filter(file => LOCAL_TEXT.test(file));
+  if (attachments.length || s.paper?.supplementSources?.length) {
+    const additions = [...new Set([...(s.paper.supplementSources || []), ...attachments.map(file => '[[' + file + ']]')])];
+    s.paper.supplementSources = additions;
+    // Preserve citation numbers in existing chapters when a later floor delivers another source.
+    const current = [...new Set([...evidence.sources, ...additions])];
+    const sources = (s.paper.evidence?.sources || []).map(label => current.includes(label) ? label : '');
+    for (const label of current) if (!sources.includes(label)) sources.push(label);
+    const texts = {};
+    for (const [i, label] of evidence.sources.entries()) {
+      const text = evidence.texts?.['S' + (i + 1)];
+      if (text) texts['S' + (sources.indexOf(label) + 1)] = text;
+    }
+    Object.assign(evidence, { sources, texts });
+  }
   if (!engine.paperSources) return evidence;
   const resolved = await engine.paperSources(s.folder, evidence);
   return { ...evidence, texts: { ...evidence.texts, ...resolved } };
@@ -130,6 +147,9 @@ async function advance(engine, s, signal) {
       ? '按正文顺序逐处核对引用。同一出处提到两次也要分别核对所支持的论断，给出原文依据。证据不足或数据陈述不成立须退回。返回 {pass,note,sourceChecks:[{id:"S1",supported:true,evidence:"逐字引用能支持该论断的一段原文"}],expertChecks:[]}。\n待审正文：' +
         [c.body,...(c.captions||[])].join('\n')
       : '写这一章的完整正文。引用用 [[S编号]]，实验数字只能用 {{F编号}}，每个 F 会展开成含轮次、指标和单位的完整实测短句。不要手写数字。软件会插入实测图表。材料不足时说明局限。返回 {body:"正文"}。';
+    const userNotesText = s.userNotes?.length
+      ? await require('./floor-materials').formatNotesPrompt(s.folder, s.userNotes, engine.vaultOf?.(s.folder))
+      : '';
     const prompt =
       '论文分章写作 · ' +
       (reviewing ? '独立复核' : '起草') +
@@ -145,6 +165,7 @@ async function advance(engine, s, signal) {
       JSON.stringify(p.evidence.facts) +
       '\n上次意见：' +
       feedback + (c.previousBody ? '\n保留已经核实的部分，只修订指出的问题：'+c.previousBody : '') +
+      userNotesText +
       '\n' +
       instructions +
       engine.manager.context(s.folder, s.request) +

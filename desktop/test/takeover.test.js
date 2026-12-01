@@ -87,7 +87,10 @@ test('two earlier tita runs: inventory is read only, one confirmation imports hi
   await ws.create(root);
   assert.equal(fs.existsSync(path.join(ws.files, state.resume.checkpoint)), false);
   const machine = new Machines();
-  assert.match(await machine.reference({ kind: 'local' }, root, state.resume.checkpoint), /runs\/second\/weights.pt/);
+  const reference = await machine.reference({ kind: 'local' }, root, state.resume.checkpoint);
+  assert.ok(reference.includes(path.join('runs','second','weights.pt')));
+  assert.equal(await machine.reference({kind:'local'},root,'runs\\second\\weights.pt'),reference);
+  await assert.rejects(machine.reference({kind:'local'},root,'external/weights.pt'),/找不到/);
   machine.exec = async () => ({ code: 1, tail: '' });
   await assert.rejects(
     machine.reference({ kind: 'ssh', os: 'linux', folder: '/project', host: 'example' }, root, state.resume.checkpoint),
