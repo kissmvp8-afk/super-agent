@@ -436,8 +436,16 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     if(roomFloor.template==='research' && roomFloor.requests.length>1 && deliveredRequest) {
       (roomFloor.deliveries??={})[deliveredRequest]={pkg,text}; floors.save();
       if(roomFloor.requests.some(id=>!roomFloor.deliveries[id])) return;
-      text=roomFloor.requests.map(id=>roomFloor.deliveries[id].text).join('\n');
-      pkg={...pkg,directions:roomFloor.requests.map(id=>roomFloor.deliveries[id].pkg)};
+      // 综合室: one cross-direction conclusion from the offices' short handoffs; every direction keeps an equal share of the text.
+      const key=JSON.stringify(roomFloor.requests.map(id=>roomFloor.deliveries[id].text));
+      let synthesis=roomFloor.synthesis?.key===key ? roomFloor.synthesis.result : null;
+      if(!synthesis) try {
+        synthesis=await offices.synthesize(folder,roomFloor,roomFloor.deliveries,researchCritic);
+        roomFloor.synthesis={key,result:synthesis,at:Date.now()}; floors.save();
+      } catch(e) { notify(folder,'跨方向综合没写成',(e.message || '')+'。各方向的结论照常往上交，可以之后在这一层重做综合。'); }
+      const {synthesisText}=require('./research-offices');
+      text=synthesisText(synthesis,roomFloor.requests.map(id=>'【'+(roomFloor.roomMeta?.[id]?.direction || '方向')+'】'+roomFloor.deliveries[id].text));
+      pkg={...pkg,directions:roomFloor.requests.map(id=>roomFloor.deliveries[id].pkg),...(synthesis?{synthesis}:{})};
     }
     const ticket = pivotTicket(folder, deliveredRequest);
     // Persist the named handoff with the floor package. Other deliveries on this floor must not wake the researcher.

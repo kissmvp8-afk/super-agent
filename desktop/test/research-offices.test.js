@@ -389,3 +389,34 @@ test('an experiment order cannot spend time from a previous run or a zero allowa
   for (const description of ['按 2 小时上限训练','跑 1M 步','按对照条件训练 6,000 步'])
     assert.equal(countedRun(description), true, description);
 });
+
+test('综合室: the lead writes one cross-direction conclusion from short handoffs, the critic checks it, no direction is cut off', async (t) => {
+  const { folder, lab, floors } = building(t);
+  const prompts = [];
+  const offices = new ResearchOffices({
+    ...deps,
+    floors,
+    runAI: async (p, prompt) => {
+      prompts.push([p, prompt]);
+      if (prompt.includes('CRITIQUE_JSON')) return '<<<CRITIQUE_JSON {"agree":false,"issues":["温度×Actor 的交互只有一轮数据"]} CRITIQUE_JSON>>>';
+      return '<<<SYNTHESIS_JSON {"summary":"温度调低后 Actor 学得更稳","combination":"温度 0.01，Actor 两层 256","interactions":[{"rooms":["温度","Actor"],"effect":"温度低时 Actor 收敛更快"}],"conflicts":[],"untested":["温度和经验回放"]} SYNTHESIS_JSON>>>';
+    },
+  });
+  const long = 'x'.repeat(5000);
+  const deliveries = { a: { text: '温度房结论' + long, pkg: { best: { title: '第 3 轮', metrics: { reward: 1 } } } }, b: { text: 'Actor 房结论', pkg: {} } };
+  const s = await offices.synthesize(folder, lab, deliveries, () => 'claude');
+  assert.equal(s.by, 'codex');
+  assert.equal(s.combination, '温度 0.01，Actor 两层 256');
+  assert.deepEqual(s.review, { by: 'claude', agree: false, issues: ['温度×Actor 的交互只有一轮数据'] });
+  // the lead reads each office's handoff in short form, never the whole of it
+  assert.ok(prompts[0][1].length < 4000);
+  const { synthesisText } = require('../src/research-offices');
+  const text = synthesisText(s, ['【温度】' + deliveries.a.text, '【Actor】' + deliveries.b.text]);
+  assert.ok(text.length <= 4000);
+  assert.ok(text.startsWith('跨方向综合：温度调低后 Actor 学得更稳'));
+  assert.ok(text.includes('【Actor】Actor 房结论'), 'the short direction is kept whole');
+  assert.ok(text.includes('点评提醒：温度×Actor 的交互只有一轮数据'));
+  // without a synthesis every direction still gets its share
+  const plain = synthesisText(null, ['【A】' + long, '【B】' + long, '【C】' + long]);
+  assert.ok(plain.length <= 4000 && plain.includes('【C】'));
+});
