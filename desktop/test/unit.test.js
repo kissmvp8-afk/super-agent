@@ -154,6 +154,7 @@ test('npm downloads of a big program are followed in npm\'s cache folder, one fi
     assert.equal(claimed.size, 0);
     assert.deepEqual(progress.npmCacheDirs({ env: {}, platform: 'darwin', home: '/Users/u' }), ['/Users/u/.npm/_cacache/tmp']);
     assert.deepEqual(progress.npmCacheDirs({ env: { npm_config_cache: '/c' }, platform: 'linux', home: '/h' }), ['/c/_cacache/tmp']);
+    assert.deepEqual(progress.npmCacheDirs({ env: {}, platform: 'win32', home: 'C:\\Users\\u' }), ['C:\\Users\\u\\AppData\\Local\\npm-cache\\_cacache\\tmp']);
     // the size: the package for this computer named in optionalDependencies (an alias, as Codex does), then a HEAD of its tarball
     const asked = [];
     const fetch = async (url, init = {}) => {
