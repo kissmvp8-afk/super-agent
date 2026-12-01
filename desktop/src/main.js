@@ -3557,11 +3557,10 @@ function registerActions() {
     const who = job ? (providers.PROVIDERS.find(x => x.id === job.provider) || { name: job.provider }).name : '';
     const mine = building.floors.say(folder, f.id, { role: 'user', text: cleanText });
     let created = null, request = null, reply = decision ? decision.reply : floorTalk.plainStatus(view);
-    const routeAsExisting = decision?.action === 'route_existing' && !coordinator.isPureInquiry(cleanText);
-    if (decision?.action === 'create_request' && !coordinator.isPureInquiry(cleanText)) {
+    if (decision?.action === 'create_request') {
       created = await submitRequest(folder, decision.requestText || cleanText, images, f.id, cleanText, null, decision.mode === 'fast' ? 'fast' : 'plan');
       request = created.id;
-    } else if (routeAsExisting) {
+    } else if (decision?.action === 'route_existing') {
       const target = open.find(r => r.id === decision.targetRequestId);
       const supplementText = decision.instruction || cleanText;
       if (images) attachments?.save(target.id, images);
