@@ -3419,7 +3419,11 @@ function registerActions() {
         reply = '已开始按这一层的规则立刻巡检，稍等片刻就能在下面看到新简报。';
       } else {
         const isQuestion = /[？?]$/.test(cleanText) || /^(?:怎么|为什么|最近|上次|什么|多少|看下|汇报|状态)/.test(cleanText);
-        if (!isQuestion && f.routine) {
+        // 「好的」「谢谢」这类应答不是新的关注点，不要拿它替换掉用户之前说的重点
+        const ack = /^(?:好|好的|嗯|嗯嗯|收到|谢谢|多谢|ok|okay|行|可以|知道了|明白)[。！!~～]*$/iu.test(cleanText.trim());
+        // 「暂停巡检」「改成每天 9 点」是在改开关和时间，不是关注点：不记成重点，由这一层的 AI 回答怎么改
+        const setting = /暂停|停止|停一下|别再|恢复巡检|重新开始|开启巡检|关闭巡检|改成每|改到.{0,6}点|几点/.test(cleanText);
+        if (!isQuestion && !ack && !setting && f.routine) {
           const noteText = require('./floor-materials').cleanNoteText(cleanText, 600);
           if (noteText) {
             f.routine.note = noteText;
@@ -3440,7 +3444,7 @@ function registerActions() {
           }
         }
         const last = f.routine?.reports?.at(-1);
-        reply = decision?.reply || (!isQuestion && f.routine?.note
+        reply = decision?.reply || (!isQuestion && !ack && !setting && f.routine?.note
           ? '记住了，之后的例行巡检简报会重点关注：' + f.routine.note
           : last ? [last.body, last.note].filter(Boolean).join('\n').slice(0, 600) : '这一层正在按计划值守，还没有新的变化简报。点「现在检查」可立刻跑一次。');
       }
