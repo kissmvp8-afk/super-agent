@@ -356,3 +356,24 @@ test('an order Claude answers with a chat line and Codex cannot take for its lim
   assert.equal(out.job.provider, 'antigravity');
   assert.equal(out.relayedFrom, 'claude');
 });
+test('an experiment order without a real amount goes back to the lead; "600 步" goes to the runner', async (t) => {
+  const { countedRun } = require('../src/floor-tickets');
+  assert.equal(countedRun('不知道多少步，之后再说'), false);
+  assert.equal(countedRun('按已批准协议跑 600 步'), true);
+  const { folder, floors, lab } = building(t);
+  const answers = ['不知道多少步，之后再说', '按已批准协议跑 600 步'], prompts = [], reports = [];
+  const offices = {
+    job: () => ({ provider: 'glm' }),
+    draft: async (kind, prompt) => {
+      prompts.push(prompt);
+      return { job: { provider: 'codex' }, text: JSON.stringify({ status: 'accept', reason: '补对照', steps: [answers[prompts.length - 1]], room: 'a', paid: false }) };
+    },
+  };
+  const tickets = new FloorTickets({ floors, offices, research: () => ({ get: () => null }), changed() {},
+    dispatch: async (_, tk) => { reports.push(tk.order.steps[0].text); return '已登记'; } });
+  const out = await tickets.request(folder, 'w', { floor: lab.id, kind: 'experiment', text: '补对照', why: '实验章节', metric: 'm' });
+  assert.equal(prompts.length, 2);
+  assert.match(prompts[1], /请补全/);
+  assert.deepEqual(reports, ['按已批准协议跑 600 步']);
+  assert.equal(out.status, 'done');
+});

@@ -16,7 +16,7 @@ const quote = '低附着工况下传统控制器比改奖励的制动距离更�
 const answer = text => ({ output:text, tail:text });
 const tagged = (tag, data) => answer('<<<' + tag + '\n' + JSON.stringify(data) + '\n' + tag + '>>>');
 
-function setup(t, { pause = false, decline = false, lone = false, blind = false } = {}) {
+function setup(t, { pause = false, decline = false, lone = false, blind = false, widen = false, pushy = false, limited = false, stubborn = false } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'research-evidence-'));
   t.after(() => fs.rmSync(dir, { recursive:true, force:true }));
   const folder = path.join(dir, 'tita'), vault = path.join(dir, 'vault');
@@ -37,7 +37,14 @@ function setup(t, { pause = false, decline = false, lone = false, blind = false 
       if (prompt.includes('PANEL_REPLY_JSON')) return tagged('PANEL_REPLY_JSON',{replies:[{n:1,reply:'adopt',replyReason:'先复测传统控制'}]});
       if (prompt.includes('你是收单层的拍板方')) { call('ticket'); return answer(JSON.stringify({
         status:decline?'decline':pause?'unsure':'accept',reason:'核对直接对照',steps:['读低附着对照'],sources:[source],paid:false })); }
-      if (activity.name==='核对文献结论') return JSON.stringify({supported:true,kept:quote,unsupported:''});
+      if (activity.name==='核对文献结论') {
+        if (limited) throw Error('Error: 429 rate limit reached');
+        return JSON.stringify(widen?{supported:false,kept:'低附着工况下传统控制器制动距离更短',unsupported:'任何初态受外力扰动时都能稳定停车'}:{supported:true,kept:quote,unsupported:''});
+      }
+      if (activity.name==='核对文献依据') {
+        call('claim-check');
+        return JSON.stringify(/任何初态|外力扰动时都能/.test(prompt.split('方案：')[1]||'')?{ok:false,restated:['任何初态受外力扰动时都能稳定停车']}:{ok:true,restated:[]});
+      }
       if (activity.name==='整理开放文献') { call('extract'); assert.match(prompt,new RegExp(quote)); return answer(JSON.stringify({
         title:'低附着对照',method:'同初速试验',data:'台架',result:quote,relevance:'用于选择基线',trust:'限于台架',quote })); }
       if (prompt.includes('OFFICE_ORDER_JSON')) return tagged('OFFICE_ORDER_JSON',{steps:[{action:'比较两个控制方案',result:'调研报告'}],files:[]});
@@ -56,8 +63,9 @@ function setup(t, { pause = false, decline = false, lone = false, blind = false 
         if (!prompt.includes('刚收到的文献回单')) return tagged('ROADMAP_JSON',proposal);
         assert.match(prompt,new RegExp(quote));
         const id=b.tickets.all(folder).find(row=>row.source==='research').id;
+        const restate = pushy && (stubborn || !prompt.includes('上一版方案把这些没有证据'));
         return tagged('ROADMAP_JSON',{...proposal,notes:'低附着工况先复测传统控制基线',evidenceDecisions:[
-          {ticket:id,action:'change',source:'S1',quote:blind?'从未出现在原文的句子':quote,reason:'新增同初速的传统控制基线'}]});
+          {ticket:id,action:'change',source:'S1',quote:blind?'从未出现在原文的句子':quote,reason:restate?'文献表明任何初态受外力扰动时都能稳定停车，保留原方案':'新增同初速的传统控制基线'}]});
       }
       throw Error('unexpected '+activity.step);
     }});
@@ -292,7 +300,17 @@ test('an invented quote is a failed excerpt and a widened conclusion is cut back
   await perform({t:t4,folder:os.tmpdir(),read:async()=>({text:'The “brake con- troller” stops within 2 s, under controlled starts.'}),offices:{...offices,call:async(job,prompt,f,s,purpose)=>purpose==='核对文献结论'
     ? JSON.stringify({supported:true,kept:'x',unsupported:''})
     : JSON.stringify({method:'a',data:'b',result:'stops within 2 s',relevance:'c',trust:'d',quote:'The "brake controller" stops within 2 s'})}});
-  assert.equal(t4.papers.length,1);assert.equal(t4.papers[0].excerpt,'The "brake controller" stops within 2 s');
+  // what is kept is the original's own passage, not the reader's copy
+  assert.equal(t4.papers.length,1);assert.equal(t4.papers[0].excerpt,'The “brake con- troller” stops within 2 s');
+  // a number changed in the copy never matches: "2- 5 m" is not "25 m", "10³ N" is not "103 N"
+  for (const [text, quote] of [['Stopping distance was 2- 5 m on dry ground.','Stopping distance was 25 m on dry ground'],
+    ['The peak brake force reached 10³ N in all trials.','The peak brake force reached 103 N in all trials']]) {
+    const tn={order:{sources:['https://arxiv.org/abs/2411.00013'],limit:1},source:'r',why:'刹车',runner:{provider:'deepseek'}};
+    await assert.rejects(perform({t:tn,folder:os.tmpdir(),read:async()=>({text}),offices:{...offices,call:async(job,prompt,f,s,purpose)=>purpose==='核对文献结论'
+      ? JSON.stringify({supported:true,kept:'x',unsupported:''})
+      : JSON.stringify({method:'a',data:'b',result:'r',relevance:'c',trust:'d',quote})}}),/跳过|原文/, quote);
+    assert.equal((tn.papers||[]).length,0, quote);
+  }
 });
 // one paper whose excerpt cannot be checked against its text is left out; the other papers of the order are still read
 test('a paper with no checkable excerpt is skipped, not the whole order',async()=>{
@@ -304,4 +322,41 @@ test('a paper with no checkable excerpt is skipped, not the whole order',async()
   const t={order:{sources:Object.keys(texts),limit:2},source:'r',why:'刹车',runner:{provider:'deepseek'}};
   await assert.rejects(perform({t,folder:os.tmpdir(),read:async(url)=>{reading=texts[url.replace('/pdf/','/abs/').replace(/\.pdf$/,'')]||Object.values(texts)[Object.keys(texts).indexOf(url)]||'';return {text:reading};},offices}),/跳过/);
   assert.equal(t.papers.length,1);assert.match(t.papers[0].excerpt,/低附着/);
+});
+
+test('a claim the literature did not support never reaches the roadmap as evidence, and an unchecked one is not evidence either',async t=>{
+  // the lead restates the rejected claim: told once, it rewrites; the claim stays only as a question still to test
+  {
+    const {b,calls,start}=setup(t,{widen:true,pushy:true});
+    await start();
+    const s=b.research.get('research');
+    assert.equal(calls.filter(c=>c.kind==='claim-check').length,2);
+    assert.equal(s.ask.kind,'roadmap');assert.equal(s.rounds.length,0);
+    assert.doesNotMatch(s.roadmap.evidenceDecisions[0].reason,/任何初态/);
+    assert.deepEqual(s.roadmap.untested,['任何初态受外力扰动时都能稳定停车']);
+    assert.match(s.roadmap.notes,/待测（文献未证实）：任何初态/);
+  }
+  // still restated after being told: the room stops before the person's confirmation, no training
+  {
+    const {b,start}=setup(t,{widen:true,pushy:true,stubborn:true});
+    await start();
+    const s=b.research.get('research');
+    assert.equal(s.ask.kind,'stuck');assert.equal(s.roadmap,null);assert.equal(s.rounds.length,0);
+  }
+  // both literature checkers rate-limited: the result goes into the receipt as unchecked, not as evidence
+  {
+    const {b,folder,calls,start}=setup(t,{limited:true});
+    await start();
+    const [p]=b.tickets.all(folder)[0].papers;
+    assert.equal(p.unchecked,true);
+    const { ticketEvidence }=require('../src/research-evidence');
+    const s1=ticketEvidence(b.tickets.all(folder)[0]).sources[0];
+    assert.equal(s1.result,undefined);assert.match(s1.unverified,/^未经核对：/);
+    assert.ok(calls.some(c=>c.kind==='claim-check'));
+    assert.deepEqual(b.research.get('research').roadmap.untested,[quote]);
+  }
+  // a note saved before the check existed (an order half read before this version) counts as unchecked too
+  const { paperClaim }=require('../src/research-evidence');
+  assert.deepEqual(paperClaim({result:'旧结论'}),{unverified:'未经核对：旧结论',checked:false});
+  assert.deepEqual(paperClaim({result:'新结论',checkedBy:'claude'}),{result:'新结论'});
 });

@@ -147,6 +147,30 @@ function requiredSources(order, ticket = {}) {
   const counts = [...withoutCaps.matchAll(chinese), ...withoutCaps.matchAll(english)].map(m => numbers[m[1].toLowerCase()] || Number(m[1]));
   return Math.max(order.minimum || fallback || 0, ...counts);
 }
+// Text for matching a quote, with where each character came from in the original. Only typesetting is folded: quote marks,
+// full-width ASCII forms, runs of white space, and a hyphen at a line break inside an English word. Digits, superscripts and the
+// characters around a number stay as they are.
+function fold(text) {
+  const out = [], from = [];
+  const quotes = { '“': '"', '”': '"', '„': '"', '「': '"', '」': '"', '『': '"', '』': '"', '‘': "'", '’': "'" };
+  for (let i = 0; i < text.length; i++) {
+    let c = text[i];
+    if (/\s/.test(c)) { if (out.length && out[out.length - 1] !== ' ') { out.push(' '); from.push(i); } continue; }
+    if (c === '-' && /[A-Za-z]/.test(text[i - 1] || '')) {
+      const m = text.slice(i + 1).match(/^\s*\n\s*|^\s+/);
+      if (m && /[a-z]/.test(text[i + 1 + m[0].length] || '')) { i += m[0].length; continue; }
+    }
+    const code = c.charCodeAt(0);
+    if (code >= 0xff01 && code <= 0xff5e) c = String.fromCharCode(code - 0xfee0);
+    else if (code === 0x3000) c = ' ';
+    c = quotes[c] || c;
+    if (c === ' ' && out[out.length - 1] === ' ') continue;
+    out.push(c); from.push(i);
+  }
+  while (out[0] === ' ') { out.shift(); from.shift(); }
+  while (out[out.length - 1] === ' ') { out.pop(); from.pop(); }
+  return { text: out.join(''), from };
+}
 async function perform({
   folder,
   t,
@@ -207,11 +231,11 @@ async function perform({
       t.why +
       '\n' +
       original;
-    // compared as text, not as typesetting: curly or corner quotes, full-width punctuation and a word broken across a line in the PDF
-    // ("con- trol") still match the quote copied from it
-    const flat = (x) => String(x || '').normalize('NFKC').replace(/[“”„「」『』]/g, '"').replace(/[‘’]/g, "'")
-      .replace(/(\w)-\s+(\w)/g, '$1$2').replace(/\s+/g, ' ').trim();
-    const flatOriginal = flat(original);
+    // compared as text, not as typesetting: curly or corner quotes, full-width letters and punctuation, and an English word broken
+    // across a line in the PDF ("con- trol") still match the quote copied from it. Numbers are never touched: "2- 5 m" is not "25 m",
+    // "10³ N" is not "103 N" (2026-12-01 review: a full NFKC fold and joining any hyphen let changed numbers through).
+    const flat = (x) => fold(String(x || '')).text;
+    const folded = fold(original), flatOriginal = folded.text;
     const json = (raw) => {
       try { return JSON.parse(String(raw).trim()); } catch {
         const m = String(raw).match(/\{[\s\S]*\}/);
@@ -224,8 +248,11 @@ async function perform({
       const v = json(raw);
       if (!v || typeof v !== 'object' || !['method', 'data', 'result', 'relevance', 'trust'].every((k) => words(v[k]))) throw Error('文献摘录不完整');
       const quote = flat(v.quote);
-      if (quote.length < 8 || !flatOriginal.includes(quote)) throw Error('摘录的原句在原文里找不到');
-      return { ...v, quote: String(v.quote).replace(/\s+/g, ' ').trim() };   // kept as written; only the match ignores typesetting
+      const at = quote.length >= 8 ? flatOriginal.indexOf(quote) : -1;
+      if (at < 0) throw Error('摘录的原句在原文里找不到');
+      // what is kept is the passage of the original itself, not the reader's copy of it
+      const passage = original.slice(folded.from[at], folded.from[at + quote.length - 1] + 1).replace(/\s+/g, ' ').trim();
+      return { ...v, quote: passage };
     };
     const ask = (job) => offices.call(job, prompt, folder, t.source, '整理开放文献', undefined, 'draft');
     const others = (skip) => { try { return typeof offices.job === 'function' ? offices.job('runner', skip) : null; } catch { return null; } };
@@ -255,7 +282,7 @@ async function perform({
     const scope = await (async () => {
       const verify = '你只核对，不补充，不作科研决策。下面是一篇文献的原文和别人写下的结论。逐句判断结论是否被原文直接支持：'
         + '比原文更宽的适用范围、原文没测的条件或情形、更强的说法，都算不支持。只给 JSON {"supported":true 或 false,"kept":"只保留原文直接支持的说法，没有就空","unsupported":"超出原文的部分，没有就空"}。\n结论：'
-        + words(v.result) + '\n原文：\n' + original;
+        + words(v.result) + '\n执行员引用的原句：' + v.quote + '\n原文：\n' + original;
       const skip = [author?.provider].filter(Boolean);
       for (let i = 0; i < 2; i++) {
         const checker = others(skip);
@@ -307,7 +334,7 @@ async function perform({
                 p.method,
                 p.data,
                 p.result,
-                p.gap || (p.unchecked ? '结论范围未经第二家核对' : '无'),
+                p.gap || (p.checkedBy ? '无' : '结论未经第二家核对'),
                 p.relevance,
                 p.trust,
                 p.fullText || p.link,
@@ -353,7 +380,7 @@ async function perform({
   const required = requiredSources(order, t);
   if (required && notes.length < required) throw missing('本单已读 ' + notes.length + ' 篇，尚缺 ' + (required - notes.length) + ' 篇可核对的原文。已保留摘录，可换检索词或补本地资料', retryable);
   return '已读 ' + notes.length + ' 篇' + (order.limit ? '（检索上限 ' + order.limit + ' 篇）' : '') + '。\n'
-    + notes.map(p => p.title + ' ' + p.link + ' ' + p.result + (p.gap ? '（缺证据：' + p.gap + '）' : '')).join('\n');
+    + notes.map(p => p.title + ' ' + p.link + ' ' + p.result + (p.gap ? '（缺证据：' + p.gap + '）' : p.checkedBy ? '' : '（未经核对，只能按原句理解）')).join('\n');
 }
 async function readSurveySource(link) {
   let source;

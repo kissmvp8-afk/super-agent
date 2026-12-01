@@ -82,7 +82,20 @@ function comparisonGap(checks) {
 
 function ticketEvidence(ticket) {
   return { id: ticket.id, question: ticket.text, status: ticket.status, reason: ticket.decision,
-    sources: (ticket.papers || []).map((p, i) => ({ id: 'S' + (i + 1), source: p.link, text: p.excerpt || '', result: p.result, ...(p.gap ? { gap: '缺证据：' + p.gap } : {}), ...(p.unchecked ? { checked: false } : {}), relevance: p.relevance, trust: p.trust })) };
+    sources: (ticket.papers || []).map((p, i) => ({ id: 'S' + (i + 1), source: p.link, text: p.excerpt || '', ...paperClaim(p), relevance: p.relevance, trust: p.trust })) };
+}
+// What a paper's note may be used for. A result another AI checked against the original is evidence; the part it did not find there
+// is 缺证据; a result nobody checked (both checkers out, or a note from before the check existed) is not evidence at all, only the
+// quoted sentence is (2026-12-01 review).
+function paperClaim(p) {
+  if (p.gap) return { result: p.result, gap: '缺证据：' + p.gap };
+  if (p.checkedBy) return { result: p.result };
+  return p.result ? { unverified: '未经核对：' + p.result, checked: false } : { checked: false };
+}
+// The claims a plan must not rest on: each one marked 缺证据 or never checked, with its ticket and source.
+function unsupportedClaims(receipts) {
+  return receipts.flatMap(t => t.sources.flatMap(s => [s.gap, s.unverified].filter(Boolean)
+    .map(claim => ({ ticket: t.id, source: s.id, claim: claim.replace(/^(缺证据|未经核对)：/, '') }))));
 }
 
 function decisions(raw, receipts) {
@@ -96,4 +109,4 @@ function decisions(raw, receipts) {
   });
 }
 
-module.exports = { sourceKey, proposalSummary, evidenceGap, surveySources, surveyChecks, comparisonGap, ticketEvidence, decisions };
+module.exports = { sourceKey, proposalSummary, evidenceGap, surveySources, surveyChecks, comparisonGap, ticketEvidence, paperClaim, unsupportedClaims, decisions };

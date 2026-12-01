@@ -64,6 +64,12 @@ function ticketJson(text) {
   if (!words(v.reason)) throw Error('审批结果没写理由');
   return v;
 }
+// An experiment order says how much to run with a number: "跑 600 步", "3 次", "1e5 steps", "六百步". A unit word alone
+// ("不知道多少步，之后再说") is not an amount, and the order goes back to the lead instead of to the 执行员 (2026-12-01 review).
+const AMOUNT = /(?:\d[\d,_.]*(?:e\d+)?|[零一二两三四五六七八九十百千万]+)\s*(?:k|K|千|万)?\s*(?:个|组)?\s*(?:步|轮|个?样本|次|回合|steps?|trials?|episodes?|iterations?|epochs?|samples?|rounds?)/i;
+function countedRun(text) {
+  return AMOUNT.test(String(text || '').replace(/多少|若干|几(?=[步轮次个组回])/g, '?'));
+}
 class FloorTickets {
   constructor(deps) {
     Object.assign(this, deps);
@@ -230,7 +236,7 @@ class FloorTickets {
           v.steps.some((s) => !words(s))
         )
           continue;
-        if (t.kind === 'experiment' && !/步|轮|样本|次|steps?|trials?|episodes?/i.test(v.steps.join(' '))) continue;
+        if (t.kind === 'experiment' && !countedRun(v.steps.join(' '))) continue;
         if (
           t.kind === 'literature' &&
           !(v.sources?.length || (words(v.search) && Number.isInteger(v.limit) && v.limit >= 1 && v.limit <= 10))
@@ -382,4 +388,4 @@ class FloorTickets {
     this.receipt(folder, this.floors.floor(folder, t.from), t);
   }
 }
-module.exports = { FloorTickets, publicTicket, sharedData, measurement };
+module.exports = { countedRun, FloorTickets, publicTicket, sharedData, measurement };
