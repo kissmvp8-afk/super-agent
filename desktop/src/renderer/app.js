@@ -33,7 +33,7 @@
     projectsChoose: $('projects-choose'), projectsList: $('projects-list'), projectsEmpty: $('projects-empty'), projectsError: $('projects-error'),
     projectsSearch: $('projects-search'),
     sideLeft: $('side-left'), leftToggle: $('left-toggle'), leftClose: $('left-close'),
-    sideBuilding: $('side-building'), buildingClose: $('building-close'),
+    sideBuilding: $('side-building'), buildingClose: $('building-close'), buildingExpand: $('building-expand'), buildingResizer: $('building-resizer'),
     floorNote: $('floor-note'), emptyQuick: $('empty-quick'),
     decisions: $('decisions'), officeSlot: $('office-slot'),
     permitsButton: $('permits-button'), permits: $('permits'), permitsClose: $('permits-close'), permitsError: $('permits-error'),
@@ -45,7 +45,7 @@
     phoneButton: $('phone-button'), phone: $('phone'), phoneClose: $('phone-close'), phoneQr: $('phone-qr'), phoneQrNote: $('phone-qr-note'),
     phoneRemote: $('phone-remote'), phoneRemoteNote: $('phone-remote-note'), phoneRemoteGo: $('phone-remote-go'),
     phoneQrAgain: $('phone-qr-again'), phoneError: $('phone-error'), phoneList: $('phone-list'), phoneNone: $('phone-none'),
-    projectOverview: $('project-overview'), projectHub: $('project-hub'), floorNav: $('floor-nav'), chatScroll: $('chat-scroll'),
+    projectOverview: $('project-overview'), projectHub: $('project-hub'), floorNav: $('floor-nav'), chatScroll: $('chat-scroll'), scrollBottom: $('scroll-bottom'),
     attentionButton: $('attention-button'), attentionPop: $('attention-pop'), attentionSub: $('attention-sub'), attentionList: $('attention-list'),
     autopilotButton: $('autopilot-button'), handsMenu: $('hands-menu'), handsLabel: $('hands-label'),
     paletteButton: $('palette-button'), palette: $('palette'), paletteInput: $('palette-input'), paletteClose: $('palette-close'), paletteList: $('palette-list'),
@@ -58,6 +58,8 @@
   const rememberText = (key, value) => { try { localStorage.setItem(key, value); } catch { /* only a convenience */ } };
   let leftOpen = remembered('side.left', true);
   let buildingOpen = remembered('side.building', false);
+  let buildingWide = remembered('side.building.wide', false);
+  let buildingWidth = Math.max(0, Number(rememberedText('side.building.w', '0')) || 0);
   // Second opinions: which AIs to ask (several at once), and the suggestions the user adopted (sent with the next revision).
   let pickingCritics = false;
   let criticChoice = null;   // Set of AI ids, or null for "the suggested one"
@@ -288,6 +290,19 @@
   const leftShown = () => (narrow.matches ? leftOver : leftOpen);
   const buildingAllowed = () => !atHome && Boolean(state.project) && !current && (floorsData.floors || []).length > 0;
   const buildingShown = () => buildingAllowed() && (narrow.matches ? buildingOver : (buildingOpen || buildingPeek));
+  function applyBuildingSize() {
+    if (!ui.sideBuilding) return;
+    const wide = buildingWidth >= 520 ? true : buildingWidth > 0 ? false : buildingWide;
+    ui.sideBuilding.classList.toggle('wide', wide);
+    ui.sideBuilding.classList.toggle('is-resized', buildingWidth >= 380);
+    if (buildingWidth >= 380) ui.sideBuilding.style.setProperty('--side-building-custom', Math.round(buildingWidth) + 'px');
+    else ui.sideBuilding.style.removeProperty('--side-building-custom');
+    if (ui.buildingExpand) {
+      ui.buildingExpand.setAttribute('aria-pressed', String(wide));
+      ui.buildingExpand.textContent = wide ? '还原' : '加宽';
+      ui.buildingExpand.title = wide ? '恢复整栋楼默认宽度' : '把整栋楼侧栏展开得更宽';
+    }
+  }
   function renderSides() {
     const left = leftShown();
     glide(ui.sideLeft, left);
@@ -295,6 +310,7 @@
     ui.leftToggle.setAttribute('aria-expanded', String(left));
     if (ui.sideBuilding) {
       const building = buildingShown();
+      applyBuildingSize();
       glide(ui.sideBuilding, building);
       ui.sideBuilding.classList.toggle('over', narrow.matches);
       const navBtn = ui.floorNav && ui.floorNav.querySelector('.floor-nav-top');
@@ -360,6 +376,49 @@
   ui.leftToggle.addEventListener('click', toggleLeft);
   ui.leftClose.addEventListener('click', toggleLeft);
   if (ui.buildingClose) ui.buildingClose.addEventListener('click', () => toggleBuilding(false));
+  function toggleBuildingWide() {
+    const currentlyWide = buildingWidth >= 520 ? true : buildingWidth > 0 ? false : buildingWide;
+    buildingWide = !currentlyWide;
+    buildingWidth = 0;
+    remember('side.building.wide', buildingWide);
+    rememberText('side.building.w', '');
+    applyBuildingSize();
+  }
+  if (ui.buildingExpand) ui.buildingExpand.addEventListener('click', toggleBuildingWide);
+  if (ui.buildingResizer && ui.sideBuilding) {
+    ui.buildingResizer.addEventListener('dblclick', () => {
+      buildingWidth = 0;
+      buildingWide = false;
+      remember('side.building.wide', false);
+      rememberText('side.building.w', '');
+      applyBuildingSize();
+    });
+    ui.buildingResizer.addEventListener('pointerdown', e => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      ui.sideBuilding.classList.add('is-resizing');
+      const maxW = () => (narrow.matches ? Math.round(window.innerWidth * 0.94) : Math.min(780, Math.max(460, window.innerWidth - 260)));
+      const onMove = ev => {
+        const w = Math.max(380, Math.min(maxW(), Math.round(window.innerWidth - ev.clientX)));
+        buildingWidth = w;
+        buildingWide = w >= 520;
+        applyBuildingSize();
+      };
+      const onUp = () => {
+        ui.sideBuilding.classList.remove('is-resizing');
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
+        if (buildingWidth >= 380) {
+          remember('side.building.wide', buildingWide);
+          rememberText('side.building.w', String(Math.round(buildingWidth)));
+        }
+      };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
+    });
+  }
 
   // ---- cross-project attention queue: everything waiting for user acceptance, blocked, or ready to apply ----------------------
   let district = { items: [] };
@@ -949,6 +1008,14 @@
       projectQuery = ui.projectsSearch.value;
       renderProjects(projectsCache, true);
     });
+    ui.projectsSearch.addEventListener('keydown', event => {
+      if (event.key !== 'Escape' || !ui.projectsSearch.value) return;
+      event.preventDefault();
+      event.stopPropagation();
+      ui.projectsSearch.value = '';
+      projectQuery = '';
+      renderProjects(projectsCache, true);
+    });
   }
   let projectRead = 0;
   async function loadProjects() {
@@ -1055,6 +1122,7 @@
       bar.append(title, close);
       const host = el('div', 'floor-office-host');
       floorOfficeDialog.append(bar, host, el('p', 'note', '一间房是这一层的一条需求。点房间放大，再点一下打开那条需求。'));
+      floorOfficeDialog.addEventListener('click', e => { if (e.target === floorOfficeDialog) floorOfficeDialog.close(); });
       document.body.append(floorOfficeDialog);
       floorOfficeView = window.Building.mount(host, { zoomable: true, onRoom: index => {
         const f = floorsData.floors.find(x => x.id === floorOfficeId), m = f && floorOfficeModules(f)[index];
@@ -1084,9 +1152,26 @@
     if (f.state === 'shell') return 'shell';
     return 'active';
   }
+  function selectFloor(id) {
+    selectedFloor = id;
+    if (!id) { hubOpen = true; hubTab = 'chat'; }
+    renderFloors();
+    messagesSig = null;
+    if (lastItems) renderMessages(floorItems(lastItems));
+  }
   function renderFloorNav() {
     const nav = ui.floorNav;
     if (!nav) return;
+    if (!nav.dataset.wheelBound) {
+      nav.dataset.wheelBound = '1';
+      nav.addEventListener('wheel', event => {
+        if (nav.scrollWidth <= nav.clientWidth + 1) return;
+        if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
+          nav.scrollLeft += event.deltaY;
+          event.preventDefault();
+        }
+      }, { passive: false });
+    }
     const floors = floorsData.floors || [];
     if (!state.project || !floors.length) {
       show(nav, false);
@@ -1094,18 +1179,11 @@
       return;
     }
     show(nav, true);
-    const pick = id => {
-      selectedFloor = id;
-      if (!id) { hubOpen = true; hubTab = 'chat'; }
-      renderFloors();
-      messagesSig = null;
-      if (lastItems) renderMessages(floorItems(lastItems));
-    };
     const nodes = [];
     const chief = el('button', 'floor-nav-pill' + (!selectedFloor ? ' on' : ''), '项目助手');
     chief.type = 'button';
     chief.setAttribute('aria-pressed', String(!selectedFloor));
-    chief.addEventListener('click', () => pick(null));
+    chief.addEventListener('click', () => selectFloor(null));
     nodes.push(chief, el('span', 'floor-nav-sep'));
     for (const f of floors) {
       const tone = floorNavTone(f);
@@ -1115,7 +1193,7 @@
       b.setAttribute('aria-pressed', String(selectedFloor === f.id));
       b.title = f.goal ? f.level + ' 楼 · ' + f.name + '：' + f.goal : f.level + ' 楼 · ' + f.name;
       b.append(el('span', 'floor-nav-dot ' + tone), el('span', null, f.level + 'F ' + f.name));
-      b.addEventListener('click', () => pick(selectedFloor === f.id ? null : f.id));
+      b.addEventListener('click', () => selectFloor(selectedFloor === f.id ? null : f.id));
       nodes.push(b);
     }
     const isShown = buildingShown();
@@ -1128,6 +1206,12 @@
     topBtn.addEventListener('click', () => toggleBuilding());
     nodes.push(topBtn);
     nav.replaceChildren(...nodes);
+    requestAnimationFrame(() => {
+      const active = nav.querySelector('.floor-nav-pill.on');
+      if (active && typeof active.scrollIntoView === 'function') {
+        active.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      }
+    });
   }
   function renderEmptyQuick() {
     if (!ui.emptyQuick) return;
@@ -1442,7 +1526,7 @@
             proof.append(pActs);
             body.append(proof);
           }
-          if (c.reviewer) body.append(el('small', 'note', nameOf(c.author) + ' 起草 · ' + nameOf(c.reviewer) + ' 复核' + (c.relayed ? '（含限流接力）' : '')));
+          if (c.reviewer) body.append(el('small', 'note', nameOf(c.author) + ' 起草 · ' + nameOf(c.reviewer) + ' 复核' + (c.relayed ? '（中途自动换过人）' : '')));
           if (c.sourceChecks?.length) {
             const checks = el('div', 'doc-checks');
             for (const check of c.sourceChecks) checks.append(el('p', 'note', check.id + ' · ' + check.evidence));
@@ -1501,11 +1585,12 @@
       } else if (d.reviewer) {
         shell.append(el('p', 'note', nameOf(d.author) + ' 起草 · ' + nameOf(d.reviewer) + ' 复核 · ' + d.feedback));
       }
-      if (d.relays?.length) {
-        const lastRelay = d.relays.at(-1);
+      const relays = (d.relays || []).filter(r => !d.runStartedAt || r.at >= d.runStartedAt);   // older runs' hand-overs are history
+      if (relays.length) {
+        const lastRelay = relays.at(-1);
         const who = id => nameOf(id) || '另一家 AI';
         shell.append(el('p', 'note', '自动换人 · ' + lastRelay.step + '：' + who(lastRelay.from) + ' 这次用不了' +
-          (lastRelay.reason ? '（' + lastRelay.reason + '）' : '') + '，已改由 ' + who(lastRelay.to) + ' 接着做（共换了 ' + d.relays.length + ' 次）'));
+          (lastRelay.reason ? '（' + lastRelay.reason + '）' : '') + '，已改由 ' + who(lastRelay.to) + ' 接着做（共换了 ' + relays.length + ' 次）'));
         if (lastRelay.detail) shell.append(el('p', 'note relay-detail', who(lastRelay.from) + ' 自己报的错：' + lastRelay.detail));
       }
       if (d.advice?.length) {
@@ -3643,9 +3728,26 @@
       if (seenReq.has(it.id) || !state.project) continue;
       items.push({ cat: '需求', label: it.text, hint: state.project.name, keywords: it.text, run: () => openOutline(it) });
     }
+    if (buildingAllowed()) {
+      const currentlyWide = buildingWidth >= 520 ? true : buildingWidth > 0 ? false : buildingWide;
+      items.push(
+        { cat: '楼层', label: buildingShown() ? '收起整栋楼' : '展开整栋楼', hint: buildingShown() ? '已展开' : '', keywords: 'building tower floor architecture 整栋楼 楼层', run: () => toggleBuilding() },
+        { cat: '楼层', label: currentlyWide ? '还原整栋楼宽度' : '加宽整栋楼', hint: '', keywords: 'building wide width 侧栏 加宽 还原 整栋楼', run: () => { if (!buildingShown()) toggleBuilding(true); toggleBuildingWide(); } },
+        { cat: '楼层', label: '切回项目助手', hint: !selectedFloor ? '现在' : '', keywords: 'project chief assistant floor 项目助手 切回', run: () => selectFloor(null) },
+        ...(floorsData.floors || []).map(f => ({
+          cat: '楼层',
+          label: '切到 ' + f.level + 'F ' + f.name,
+          hint: selectedFloor === f.id ? '现在' : '',
+          keywords: 'floor ' + f.level + 'f ' + (f.name || '') + ' ' + (f.goal || '') + ' 楼层 切到',
+          run: () => selectFloor(f.id),
+        })),
+      );
+    }
     items.push(
       { cat: '操作', label: leftShown() ? '收起项目栏' : '展开项目栏', hint: '⌘B', keywords: 'sidebar left projects', run: () => toggleLeft() },
       { cat: '操作', label: '打开 AI 助手', hint: '⌘,', keywords: 'ai helpers providers roles', run: () => openHelpers() },
+      { cat: '操作', label: '打开专家公寓', hint: '', keywords: 'expert office apartment 专家 公寓 规范', run: () => openExperts('all') },
+      { cat: '操作', label: '浏览器小窗', hint: '', keywords: 'browser preview window 浏览器 小窗 网页', run: () => { closeOver(); window.superAgent.openBrowser(); } },
       { cat: '操作', label: '打开授权记录', hint: '', keywords: 'permits rules throttle', run: () => openPermits() },
       { cat: '操作', label: '用手机连接', hint: '', keywords: 'phone qr mobile', run: () => openPhone() },
       ...HANDS.map(h => ({ cat: '托管', label: '切到「' + h.name + '」', hint: h.id === handsOf().id ? '现在' : '',
@@ -3664,8 +3766,10 @@
       ui.paletteList.replaceChildren(el('li', 'palette-empty', '没有找到匹配的项目、需求或操作'));
       return;
     }
+    const visible = paletteItems.slice(0, 60);
+    paletteIndex = Math.max(0, Math.min(paletteIndex, visible.length - 1));
     const frag = document.createDocumentFragment();
-    paletteItems.slice(0, 30).forEach((it, idx) => {
+    visible.forEach((it, idx) => {
       const li = el('li');
       const b = el('button', 'palette-item' + (idx === paletteIndex ? ' on' : ''));
       b.type = 'button';
@@ -3713,11 +3817,20 @@
       if (event.isComposing) return;
       if (event.key === 'ArrowDown') {
         event.preventDefault();
-        if (paletteItems.length) { paletteIndex = (paletteIndex + 1) % Math.min(paletteItems.length, 30); renderPalette(); }
+        const count = Math.min(paletteItems.length, 60);
+        if (count) {
+          paletteIndex = (paletteIndex + 1) % count;
+          renderPalette();
+          ui.paletteList?.querySelector('.palette-item.on')?.scrollIntoView({ block: 'nearest' });
+        }
       } else if (event.key === 'ArrowUp') {
         event.preventDefault();
-        const count = Math.min(paletteItems.length, 30);
-        if (count) { paletteIndex = (paletteIndex - 1 + count) % count; renderPalette(); }
+        const count = Math.min(paletteItems.length, 60);
+        if (count) {
+          paletteIndex = (paletteIndex - 1 + count) % count;
+          renderPalette();
+          ui.paletteList?.querySelector('.palette-item.on')?.scrollIntoView({ block: 'nearest' });
+        }
       } else if (event.key === 'Enter') {
         event.preventDefault();
         const pickedItem = paletteItems[paletteIndex];
@@ -4872,13 +4985,23 @@
   code.tabCode.addEventListener('click', () => { if (codeOpen) renderCode('code'); });
   code.tabDiff.addEventListener('click', () => { if (codeOpen) renderCode('diff'); });
   code.close.addEventListener('click', () => { glide(code.view, false); codeOpen = null; });
+  code.view.addEventListener('click', event => {
+    if (event.target !== code.view) return;
+    glide(code.view, false);
+    codeOpen = null;
+  });
   if (code.copy) {
+    let copyTimer = 0;
+    const baseCopyLabel = code.copy.textContent || '复制';
     code.copy.addEventListener('click', async () => {
       if (!codeOpen) return;
       const payload = codeMode === 'diff' ? (codeOpen.diff || '') : (codeOpen.text || '');
       try {
         await navigator.clipboard.writeText(payload);
         showToast(codeMode === 'diff' ? '已复制这次改动的内容' : '已复制代码到剪贴板');
+        code.copy.textContent = '已复制 ✓';
+        clearTimeout(copyTimer);
+        copyTimer = setTimeout(() => { code.copy.textContent = baseCopyLabel; }, 1600);
       } catch {
         showToast('没能复制到剪贴板');
       }
@@ -6495,11 +6618,32 @@
   const uncheckedSuggestions = new Set();   // preserve the person's choices when a background report redraws the hub
   const submittingSuggestions = new Set();
 
+  function syncScrollBottom() {
+    const btn = ui.scrollBottom;
+    const scroller = ui.chatScroll || $('chat-scroll') || ui.messages;
+    if (!btn || !scroller) return;
+    const gap = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
+    const overflowing = scroller.scrollHeight - scroller.clientHeight > 80;
+    show(btn, overflowing && gap > 140 && !atHome && Boolean(state.project));
+  }
+  {
+    const scroller = ui.chatScroll || $('chat-scroll') || ui.messages;
+    if (scroller) scroller.addEventListener('scroll', syncScrollBottom, { passive: true });
+    window.addEventListener('resize', syncScrollBottom, { passive: true });
+    if (ui.scrollBottom) {
+      ui.scrollBottom.addEventListener('click', () => {
+        scrollChatScroll(false);
+        if (!narrow.matches && ui.input) ui.input.focus();
+      });
+    }
+  }
+
   function scrollChatScroll(instant = false) {
     const scroller = ui.chatScroll || $('chat-scroll') || ui.messages;
     if (!scroller) return;
     if (instant || reducedMotion()) scroller.scrollTop = scroller.scrollHeight;
     else scroller.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' });
+    requestAnimationFrame(syncScrollBottom);
   }
 
   function syncChatEmpty() {
@@ -6509,6 +6653,7 @@
     const msgs = (projectHub && projectHub.messages) || [];
     const hasHub = Boolean(state.project && projectHub && !talkFloor && (msgs.length || (hubOpen && hubTab === 'brief')));
     show(ui.empty, items.length === 0 && !turns.length && !talkFloor && !hasHub);
+    requestAnimationFrame(syncScrollBottom);
   }
 
   function openById(requestId) {

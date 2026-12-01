@@ -38,6 +38,25 @@ test('quota relay excludes a past analyst saved under its old provider name and 
   assert.deepEqual([result.provider, result.model], ['deepseek', null]);
 });
 
+test('a reviewer that ends without its marked report is replaced by the next AI', async t => {
+  const calls = [];
+  const dir = temp('sa-review-noreport-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const engine = new research.Research({ dir, who: () => ({ checker: 'antigravity', model: 'neon' }),
+    relay: () => ({ candidates: ['antigravity', 'deepseek'], modelFor: () => 'deepseek/deepseek-v4-flash' }),
+    runAI: async id => {
+      calls.push(id);
+      if (id === 'antigravity') return { output: '我先运行一条命令看看文件。', model: null };
+      return { output: research.MARKS.critique.join('\n{"verdict":"ok","problems":[]}\n'), model: null };
+    } });
+  const state = engine.create('q', dir, '复核刹车实验');
+  state.rounds.push({ n: 1, conclusion: { by: 'codex' } });
+  const result = await engine._ai('critique', '', { state });
+  assert.deepEqual(calls, ['antigravity', 'deepseek']);
+  assert.equal(result.provider, 'deepseek');
+  assert.match(state.log.at(-1).text, /我先运行一条命令/);
+});
+
 test('training polls release their abort listeners and cancel only the recorded job', async t => {
   const dir = temp('training-poll-');
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));

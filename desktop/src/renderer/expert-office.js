@@ -248,11 +248,14 @@
       foot.append(back());
       body.append(foot);
     }
+    let filter = 'all';
+    const FILTER_LABELS = { all: '全部', build: '开发', survey: '调研', writing: '写作', ops: '运营', research: '研究', guide: '指引' };
+    const filterKeyOf = p => (p.templates || []).map(t => (['district', 'project', 'planning'].includes(t) ? 'guide' : t));
     async function home(tab) {
       const view = await api('view');
       page(tab === 'lobby' ? '本项目的大堂' : '专家公寓');
       const toolbar = el('div', undefined, 'eo-toolbar');
-      toolbar.append(button(tab === 'lobby' ? '查看专家公寓' : '查看项目大堂', () => home(tab === 'lobby' ? 'all' : 'lobby'), 'eo-btn'));
+      toolbar.append(button(tab === 'lobby' ? '查看专家公寓' : '查看项目大堂', () => { filter = 'all'; return home(tab === 'lobby' ? 'all' : 'lobby'); }, 'eo-btn'));
       if (tab === 'all') {
         toolbar.append(
           button('培养专家', () => add(view), 'eo-btn-main'),
@@ -282,7 +285,7 @@
       }
       body.append(toolbar);
 
-      const cards = el('div', undefined, 'eo-list');
+      const drafts = el('div', undefined, 'eo-list');
       for (const p of view.drafts) {
         const d = el('details', undefined, 'eo-card draft');
         d.open = true;
@@ -312,46 +315,73 @@
         );
         inner.append(actions);
         d.append(inner);
-        cards.append(d);
+        drafts.append(d);
       }
+      if (drafts.childElementCount) body.append(drafts);
+
       const list = tab === 'lobby' ? view.cards.filter((p) => p.present || p.dismissed) : view.cards;
+      const filters = el('div', undefined, 'eo-filters');
+      const cards = el('div', undefined, 'eo-list');
+      function drawCards() {
+        const visible = filter === 'all' ? list : list.filter((p) => filterKeyOf(p).includes(filter));
+        const rows = [];
+        for (const p of visible) {
+          const card = el('details', undefined, 'eo-card' + (p.dismissed ? ' muted' : '')),
+            summary = el('summary');
+          summary.append(
+            el('span', p.name, 'eo-card-name'),
+            el('small', '请过 ' + p.used + ' 次 · 挡下 ' + p.blocked + ' 个问题', 'eo-card-stat'),
+          );
+          card.append(summary);
+          const inner = el('div', undefined, 'eo-card-body');
+          standards(inner, p);
+          for (const note of p.advice || []) inner.append(el('p', '本楼交付建议 · ' + note, 'eo-advice'));
+          if (p.origin) inner.append(el('small', '来自公共库 · @' + p.origin.author + ' · v' + p.origin.version, 'eo-stat'));
+          for (const k of p.knowledge) inner.append(el('p', k.source + ' · ' + k.text, 'eo-item'));
+          for (const t of p.tastes) inner.append(el('p', '偏好 · ' + t, 'eo-item'));
+          const actions = el('div', undefined, 'eo-actions');
+          if (p.present || p.dismissed) {
+            actions.append(
+              button(
+                p.dismissed ? '请回本楼' : '请出本楼',
+                async () => {
+                  await api(p.dismissed ? 'restore' : 'dismiss', { id: p.id });
+                  await home(tab);
+                },
+                'eo-btn',
+              ),
+            );
+          }
+          if (view.vault) actions.append(button('打开 Obsidian 卡片', () => api('open', { id: p.id }), 'eo-btn'));
+          actions.append(button('分享', () => share(p.id), 'eo-btn-quiet'));
+          inner.append(actions);
+          card.append(inner);
+          rows.push(card);
+        }
+        cards.replaceChildren(...rows);
+      }
       if (!list.length && !view.drafts.length) {
         body.append(el('p', '开工时，层主管会按这项工作的需要请专家到大堂。', 'eo-empty'));
+      } else if (list.length > 4) {
+        const presentKeys = ['all', ...['build', 'survey', 'writing', 'ops', 'research', 'guide'].filter((k) => list.some((p) => filterKeyOf(p).includes(k)))];
+        if (!presentKeys.includes(filter)) filter = 'all';
+        const rebuildFilters = () => {
+          filters.replaceChildren(...presentKeys.map((k) => {
+            const count = k === 'all' ? list.length : list.filter((p) => filterKeyOf(p).includes(k)).length;
+            const chip = el('button', FILTER_LABELS[k] + ' (' + count + ')', 'eo-filter' + (filter === k ? ' on' : ''));
+            chip.type = 'button';
+            chip.setAttribute('aria-pressed', String(filter === k));
+            chip.onclick = () => { filter = k; rebuildFilters(); drawCards(); };
+            return chip;
+          }));
+        };
+        rebuildFilters();
+        body.append(filters);
       }
-      for (const p of list) {
-        const card = el('details', undefined, 'eo-card' + (p.dismissed ? ' muted' : '')),
-          summary = el('summary');
-        summary.append(
-          el('span', p.name, 'eo-card-name'),
-          el('small', '请过 ' + p.used + ' 次 · 挡下 ' + p.blocked + ' 个问题', 'eo-card-stat'),
-        );
-        card.append(summary);
-        const inner = el('div', undefined, 'eo-card-body');
-        standards(inner, p);
-        for (const note of p.advice || []) inner.append(el('p', '本楼交付建议 · ' + note, 'eo-advice'));
-        if (p.origin) inner.append(el('small', '来自公共库 · @' + p.origin.author + ' · v' + p.origin.version, 'eo-stat'));
-        for (const k of p.knowledge) inner.append(el('p', k.source + ' · ' + k.text, 'eo-item'));
-        for (const t of p.tastes) inner.append(el('p', '偏好 · ' + t, 'eo-item'));
-        const actions = el('div', undefined, 'eo-actions');
-        if (p.present || p.dismissed) {
-          actions.append(
-            button(
-              p.dismissed ? '请回本楼' : '请出本楼',
-              async () => {
-                await api(p.dismissed ? 'restore' : 'dismiss', { id: p.id });
-                await home(tab);
-              },
-              'eo-btn',
-            ),
-          );
-        }
-        if (view.vault) actions.append(button('打开 Obsidian 卡片', () => api('open', { id: p.id }), 'eo-btn'));
-        actions.append(button('分享', () => share(p.id), 'eo-btn-quiet'));
-        inner.append(actions);
-        card.append(inner);
-        cards.append(card);
+      if (list.length) {
+        drawCards();
+        body.append(cards);
       }
-      if (cards.childElementCount) body.append(cards);
     }
     try {
       await home(start);

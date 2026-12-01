@@ -123,3 +123,11 @@
 #chat > .chat-scroll > .messages { flex: 0 0 auto; overflow: visible; padding: 0; }
 #chat > .chat-scroll > .messages:empty { display: none; }
 #chat > .chat-scroll > .empty { margin: auto 0; padding: 28px 12px; }
+
+.scroll-bottom { align-self: flex-end; margin: -2px 4px 6px; padding: 4px 12px; border-radius: var(--r-pill, 999px);
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--line)); background: var(--glass-strong, var(--panel));
+  color: var(--ink-soft, var(--text)); font: inherit; font-size: var(--fs-xs, 12px); font-weight: 500; cursor: pointer;
+  box-shadow: var(--shadow-1, 0 2px 8px rgba(0, 0, 0, .08));
+  transition: border-color var(--motion-fast, .15s) var(--ease, ease), color var(--motion-fast, .15s) var(--ease, ease), transform var(--motion-fast, .15s) var(--ease, ease); }
+.scroll-bottom:hover { border-color: var(--accent); color: var(--accent); transform: translateY(-1px); }
+.scroll-bottom[hidden] { display: none; }
