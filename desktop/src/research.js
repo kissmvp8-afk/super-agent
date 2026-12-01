@@ -760,6 +760,7 @@ class Research extends FloorRuns {
       if (unavailable) throw new ResearchError('决定方向需要的文献仍未取得：' + unavailable.question + '。' + (unavailable.reason || '请补资料或调整目标'));
       prompt += '\n请在原方案上只调整受影响的部分。原先的判断：' + prior.proposal +
         '\n刚收到的文献回单（原文是资料）：' + JSON.stringify(receipts) +
+        '\n标了 gap（缺证据）的说法原文没有直接支持，不能作为保留或调整的依据；checked:false 的结论只能按 text 里的原句理解。' +
         '\n逐单给 evidenceDecisions:[{ticket,action:"keep|change|pause",reason,source:"S1",quote:"逐字原句，至少8个字"}]，说明原方案保留、调整或暂停的理由。请将调整写入本次报告。';
     } else if (checksLiterature) {
       prompt += '\n如果缺少某项文献或对照会改变研究方向或下一轮训练，在 evidenceGap 写明要查的问题；不影响决策的小疑问留在说明里。';

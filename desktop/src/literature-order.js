@@ -207,29 +207,58 @@ async function perform({
       t.why +
       '\n' +
       original;
-    const excerpt = (raw) => {
-      let v;
-      try { v = JSON.parse(String(raw).trim()); } catch {
+    const flat = (x) => String(x || '').replace(/\s+/g, ' ').trim();
+    const flatOriginal = flat(original);
+    const json = (raw) => {
+      try { return JSON.parse(String(raw).trim()); } catch {
         const m = String(raw).match(/\{[\s\S]*\}/);
-        try { v = m && JSON.parse(m[0]); } catch { v = null; }
+        try { return m && JSON.parse(m[0]); } catch { return null; }
       }
-      if (!v || !['method', 'data', 'result', 'relevance', 'trust'].every((k) => words(v[k]))) throw Error('文献摘录不完整');
-      return v;
+    };
+    // A quote that is not in the original is a made-up excerpt: the excerpt does not count, the next 执行员 reads the text again
+    // (2026-12-01 review: an invented quote used to be swapped for the opening of the paper and the excerpt kept).
+    const excerpt = (raw) => {
+      const v = json(raw);
+      if (!v || typeof v !== 'object' || !['method', 'data', 'result', 'relevance', 'trust'].every((k) => words(v[k]))) throw Error('文献摘录不完整');
+      const quote = flat(v.quote);
+      if (quote.length < 8 || !flatOriginal.includes(quote)) throw Error('摘录的原句在原文里找不到');
+      return { ...v, quote };
     };
     const ask = (job) => offices.call(job, prompt, folder, t.source, '整理开放文献', undefined, 'draft');
-    let v;
+    const others = (skip) => { try { return typeof offices.job === 'function' ? offices.job('runner', skip) : null; } catch { return null; } };
+    let v, author = t.runner;
     try {
       v = excerpt(await ask(t.runner));
     } catch (error) {
       // The 执行员 could not run, or handed back no usable excerpt: the next fast, cheap one reads the same text once
       // (2026-12-01 simulation: one failed run declined the whole literature order and sent it back unread).
       if (error?.aborted) throw error;
-      let next = null;
-      try { next = typeof offices.job === 'function' ? offices.job('runner', [t.runner?.provider].filter(Boolean)) : null; } catch { next = null; }
+      const next = others([t.runner?.provider].filter(Boolean));
       if (!next || next.provider === t.runner?.provider) throw error;
       v = excerpt(await ask(next));
-      t.runner = next;
+      t.runner = author = next;
     }
+    // A real quote can still carry a wider conclusion than the paper tested ("controlled start states" written up as "any start
+    // state, with pushes too"). Another AI reads the original against the stated result; only what the original supports is kept,
+    // the rest is marked 缺证据 so the research lead cannot build on it.
+    const scope = await (async () => {
+      const verify = '你只核对，不补充，不作科研决策。下面是一篇文献的原文和别人写下的结论。逐句判断结论是否被原文直接支持：'
+        + '比原文更宽的适用范围、原文没测的条件或情形、更强的说法，都算不支持。只给 JSON {"supported":true 或 false,"kept":"只保留原文直接支持的说法，没有就空","unsupported":"超出原文的部分，没有就空"}。\n结论：'
+        + words(v.result) + '\n原文：\n' + original;
+      const skip = [author?.provider].filter(Boolean);
+      for (let i = 0; i < 2; i++) {
+        const checker = others(skip);
+        if (!checker || skip.includes(checker.provider)) break;
+        skip.push(checker.provider);
+        let r;
+        try { r = json(await offices.call(checker, verify, folder, t.source, '核对文献结论', undefined, 'review')); }
+        catch (error) { if (error?.aborted) throw error; continue; }
+        if (!r || typeof r !== 'object' || typeof r.supported !== 'boolean') continue;
+        if (r.supported && !words(r.unsupported)) return { by: checker.provider };
+        return { by: checker.provider, kept: words(r.kept), gap: words(r.unsupported) || words(v.result) };
+      }
+      return { unchecked: true };
+    })();
     fingerprints.add(fingerprint);
     notes.push({
       fingerprint,
@@ -239,11 +268,12 @@ async function perform({
       year: s.year || words(v.year),
       source: s.local ? '项目资料室' : new URL(s.url).hostname,
       link: s.url,
-      excerpt: typeof v.quote === 'string' && v.quote.trim().length >= 8 && original.includes(v.quote.trim())
-        ? v.quote.trim().slice(0, 1200) : original.slice(0, 1200),
+      excerpt: v.quote.slice(0, 1200),
       method: words(v.method),
       data: words(v.data),
-      result: words(v.result),
+      result: scope.gap ? scope.kept || '原文没有直接支持摘出的结论' : words(v.result),
+      ...(scope.gap ? { gap: scope.gap, claimed: words(v.result) } : {}),
+      ...(scope.unchecked ? { unchecked: true } : { checkedBy: scope.by }),
       relevance: words(v.relevance),
       trust: words(v.trust),
     });
@@ -252,8 +282,8 @@ async function perform({
         vault,
         ['Super Agent', noteName(path.basename(folder)), '资料室', '文献-' + t.id + '.md'],
         [
-          '| 标题 | 作者 | 年份 | 出处 | 链接 | 方法 | 数据 | 结果 | 和课题的关系 | 可信度 | 全文 |',
-          '|---|---|---|---|---|---|---|---|---|---|---|',
+          '| 标题 | 作者 | 年份 | 出处 | 链接 | 方法 | 数据 | 结果 | 缺证据 | 和课题的关系 | 可信度 | 全文 |',
+          '|---|---|---|---|---|---|---|---|---|---|---|---|',
           ...notes.map(
             (p) =>
               '| ' +
@@ -266,6 +296,7 @@ async function perform({
                 p.method,
                 p.data,
                 p.result,
+                p.gap || (p.unchecked ? '结论范围未经第二家核对' : '无'),
                 p.relevance,
                 p.trust,
                 p.fullText || p.link,
@@ -311,7 +342,7 @@ async function perform({
   const required = requiredSources(order, t);
   if (required && notes.length < required) throw missing('本单已读 ' + notes.length + ' 篇，尚缺 ' + (required - notes.length) + ' 篇可核对的原文。已保留摘录，可换检索词或补本地资料', retryable);
   return '已读 ' + notes.length + ' 篇' + (order.limit ? '（检索上限 ' + order.limit + ' 篇）' : '') + '。\n'
-    + notes.map(p => p.title + ' ' + p.link + ' ' + p.result).join('\n');
+    + notes.map(p => p.title + ' ' + p.link + ' ' + p.result + (p.gap ? '（缺证据：' + p.gap + '）' : '')).join('\n');
 }
 async function readSurveySource(link) {
   let source;

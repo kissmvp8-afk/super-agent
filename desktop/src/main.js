@@ -499,10 +499,10 @@ function nearlyOut(id) {
   return Boolean(low) && low.left <= NEARLY_OUT && !(permits && permits.lifted(id));
 }
 // The AIs work is handed to now; connectedAgents() is every connected one (what the page lists, what the person may pick by name).
+// An AI nearly out of quota is left out only while two others can really work now: one resting after two failures in a row
+// (coolingDown) does not count as spare (2026-12-01 review: Codex resting and Gemini at 5% left the writing review with Codex alone).
 function agents() {
-  const all = connectedAgents();
-  const spare = all.filter(a => !nearlyOut(a.id));
-  return spare.length >= 2 || spare.length === all.length ? spare : [...spare, ...all.filter(a => nearlyOut(a.id))];
+  return workPool(connectedAgents(), { nearlyOut, coolingDown }).agents;
 }
 function connectedAgents() {
   const connected = providers.PROVIDERS.filter(p => settings.available.includes(p.id) && usable(p.id));
@@ -708,7 +708,6 @@ function programSiblings(id) {
   const p = providers.provider(id);
   return p.method === 'apikey' ? providers.PROVIDERS.filter(x => x.method === 'apikey' && x.id !== p.id).map(x => x.id) : [];
 }
-const PROGRAM_FAULT = /File not found|Cannot find module|command not found|ENOENT|unknown (?:command|option|argument)|程序没装完整|没能启动|没有找到 .+ 的程序/i;
 
 // Every AI run the app starts goes through here, so it is counted (provider, model, purpose, time; never content).
 const activeOfficeSteps = new Set();
@@ -754,7 +753,7 @@ async function runAI(id, prompt, options = {}) {
     // task file), the other one is no better off, so it rests with it (2026-12-01 simulation: after 智谱 failed twice, DeepSeek was
     // still tried once on the same broken program before Gemini Hydrogen took over).
     const sharing = programSiblings(id).filter(x => settings.available.includes(x));
-    const programAtFault = error && !error.aborted && (error.broken || PROGRAM_FAULT.test(String(error.message || '') + ' ' + String(error.detail || '')));
+    const programAtFault = error && !error.aborted && (error.broken || isProgramFault(String(error.message || '') + ' ' + String(error.detail || '')));
     for (const x of error && error.broken ? [id, ...sharing] : []) if (!brokenAI.has(x)) { brokenAI.set(x, 'run'); send('providers:broken', { id: x }); }
     if (error && !error.aborted) noteFailure(id);
     if (programAtFault) for (const x of sharing) noteFailure(x);
@@ -829,7 +828,7 @@ async function quickAnswer(prompt, { folder = null, purpose, timeout = 30000, fa
   }
 }
 
-const { replyWithRelay } = require('./provider-relay');
+const { replyWithRelay, isProgramFault, workPool } = require('./provider-relay');
 // The project coordinator for this folder, skipping an AI resting after two failures in a row (coolingDown) and any listed in exclude.
 function coordinatorJobFor(folder, exclude = []) {
   const p = folder && projectStore ? projectStore.get(folder) : null;
@@ -892,7 +891,7 @@ function registerActions() {
     type: 'question', message, detail, buttons: ['确认', '取消'], defaultId: 1, cancelId: 1, noLink: true,
   })).response === 0;
   // research and survey offices skip an AI with nothing left, and one nearly out while two others can do the work (agents() above)
-  const reviewAvailable = id => (liveQuota.low(id)?.left ?? 100) > 0 && (!nearlyOut(id) || agents().filter(a => !nearlyOut(a.id)).length < 2)
+  const reviewAvailable = id => (liveQuota.low(id)?.left ?? 100) > 0 && (!nearlyOut(id) || workPool(connectedAgents(), { nearlyOut, coolingDown }).healthy < 2)
     && (!coolingDown(id) || agents().every(a => a.id === id || coolingDown(a.id)));
   building = floorActions.register({
     reviewAvailable, grades:()=>scorecard?.cells, quotas:()=>liveQuota.forRouting(quota.LIVE), shadow:(...a)=>dispatchShadow(...a), credentials:secrets,openBrowser:url=>shell.openExternal(url),
@@ -2080,12 +2079,15 @@ function registerActions() {
       return confirmExternal('允许这一次将灵感卡和总管笔记写入 Obsidian？',
         (card.status === 'archived' ? '把原卡移入归档：' : '同步：') + card.title + '\n' + roots.join('\n'));
     },
-    model:async (prompt,scope) => {
+    model:async (prompt,scope,readable = () => true) => {
       const folder = scope && folderForIdea(scope);
       const job = coordinatorJobFor(folder);
       if (!job) return null;
-      const ask = async j => (await runAI(j.provider,prompt,{folder,mode:lightMode(j.provider),model:j.model,secret:secretOf(j.provider),timeout:90000,purpose:scope ? '项目总管讨论想法' : '小区总管讨论想法'})).tail
-        || null;
+      // a reply that is there but cannot be read counts as no answer, so the next coordinator is asked instead of the same one again
+      const ask = async j => {
+        const out = (await runAI(j.provider,prompt,{folder,mode:lightMode(j.provider),model:j.model,secret:secretOf(j.provider),timeout:90000,purpose:scope ? '项目总管讨论想法' : '小区总管讨论想法'})).tail;
+        return out && readable(out) ? out : null;
+      };
       const got = await replyWithRelay(job, failed => coordinatorJobFor(folder, [failed]), ask);
       return got ? {output:got.value,by:providers.provider(got.job.provider).name} : null;
     },

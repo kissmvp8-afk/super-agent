@@ -118,6 +118,7 @@ test('literature runner reads the ordered open full text and delivers a sourced 
     result: 'qualified',
     relevance: 'braking',
     trust: 'preprint',
+    quote: 'measured braking distance',
   };
   const result = await perform({
     folder,
@@ -126,7 +127,7 @@ test('literature runner reads the ordered open full text and delivers a sourced 
     allow: async () => true,
     read: async (url) => {
       assert.equal(url, 'https://arxiv.org/pdf/2311.12345');
-      return { text: 'measured', body: Buffer.from('%PDF-example'), extension: 'pdf' };
+      return { text: 'measured braking distance in 20 trials', body: Buffer.from('%PDF-example'), extension: 'pdf' };
     },
     offices: {
       call: async (job, prompt) => {
@@ -168,6 +169,7 @@ test('a robotics literature order uses an arXiv search and can read an explicitl
           result: '摘录',
           relevance: '相关',
           trust: '待复核',
+          quote: 'approved local material',
         });
       },
     },

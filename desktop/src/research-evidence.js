@@ -82,7 +82,7 @@ function comparisonGap(checks) {
 
 function ticketEvidence(ticket) {
   return { id: ticket.id, question: ticket.text, status: ticket.status, reason: ticket.decision,
-    sources: (ticket.papers || []).map((p, i) => ({ id: 'S' + (i + 1), source: p.link, text: p.excerpt || '', result: p.result, relevance: p.relevance, trust: p.trust })) };
+    sources: (ticket.papers || []).map((p, i) => ({ id: 'S' + (i + 1), source: p.link, text: p.excerpt || '', result: p.result, ...(p.gap ? { gap: '缺证据：' + p.gap } : {}), ...(p.unchecked ? { checked: false } : {}), relevance: p.relevance, trust: p.trust })) };
 }
 
 function decisions(raw, receipts) {

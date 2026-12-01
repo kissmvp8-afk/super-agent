@@ -585,7 +585,17 @@ async function main() {
       const calls = fs.readFileSync(simLog, 'utf8').trim().split('\n').map(l => JSON.parse(l));
       assert.deepEqual(calls.filter(c => c.error).map(c => c.provider + ': ' + c.error), []);
       const failing = new Set(['fail', 'garbage'].flatMap(k => fs.readdirSync(work).filter(n => n.startsWith(k + '-')).map(n => n.slice(k.length + 1))));
+      // Kimi and Grok take work only when the person picks them (no seat or ranking chooses them first), so the plain walk checks the
+      // four programs the routing really uses.
       for (const p of ['claude', 'codex', 'agy', 'opencode'].filter(p => !failing.has(p))) assert.ok(calls.some(c => c.provider === p && c.ok), p + ' did no work');
+      // Each failure this run asked for: that program was asked first and failed (or answered with a chat line), and the same task was
+      // then done by another program. A fault that nobody took over would leave the floor stopped or a canned reply.
+      const faults = calls.map((c, i) => ({ c, i })).filter(({ c }) => failing.has(c.provider) && (c.forcedFail || c.garbage));
+      if (failing.size) assert.ok(faults.length > 0, 'the failure asked for never happened: ' + [...failing].join(','));
+      const handed = faults.filter(({ c, i }) => calls.slice(i + 1).some(d => d.provider !== c.provider && d.ok && !d.garbage && d.head === c.head));
+      const left = faults.filter(f => !handed.includes(f)).map(({ c }) => c.provider + ' ' + (c.marker || '') + ' ' + c.head.slice(0, 60));
+      assert.deepEqual(left, [], 'failed and not taken over by another AI');
+      if (failing.size) console.log('  ' + faults.length + ' injected failures, each taken over by another AI');
     }
     console.log('floors e2e' + (ALL_AI ? ' (all AIs' + (process.env.FLOORS_E2E_FAIL ? ', failing ' + process.env.FLOORS_E2E_FAIL : '') + ')' : '') + ': ok');
   } catch (error) {

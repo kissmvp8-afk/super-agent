@@ -37,6 +37,7 @@ function setup(t, { pause = false, decline = false, lone = false, blind = false 
       if (prompt.includes('PANEL_REPLY_JSON')) return tagged('PANEL_REPLY_JSON',{replies:[{n:1,reply:'adopt',replyReason:'先复测传统控制'}]});
       if (prompt.includes('你是收单层的拍板方')) { call('ticket'); return answer(JSON.stringify({
         status:decline?'decline':pause?'unsure':'accept',reason:'核对直接对照',steps:['读低附着对照'],sources:[source],paid:false })); }
+      if (activity.name==='核对文献结论') return JSON.stringify({supported:true,kept:quote,unsupported:''});
       if (activity.name==='整理开放文献') { call('extract'); assert.match(prompt,new RegExp(quote)); return answer(JSON.stringify({
         title:'低附着对照',method:'同初速试验',data:'台架',result:quote,relevance:'用于选择基线',trust:'限于台架',quote })); }
       if (prompt.includes('OFFICE_ORDER_JSON')) return tagged('OFFICE_ORDER_JSON',{steps:[{action:'比较两个控制方案',result:'调研报告'}],files:[]});
@@ -161,7 +162,7 @@ test('two different catalogue records with identical original text count as one 
   let extractions=0;
   const t={order:{sources:[],search:'braking',limit:2},why:'比较方法'};
   await assert.rejects(perform({t,folder:os.tmpdir(),lookup:async()=>[1,2].map(n=>({url:'https://arxiv.org/abs/0000.0000'+n,download:'paper'+n})),
-    read:async()=>({text:quote}),offices:{call:async()=>{extractions++; return JSON.stringify({method:'对照',data:'实测',result:quote,relevance:'选方向',trust:'台架'});}}}),
+    read:async()=>({text:quote}),offices:{call:async()=>{extractions++; return JSON.stringify({method:'对照',data:'实测',result:quote,relevance:'选方向',trust:'台架',quote});}}}),
     e=>e.needsMaterial && /已读 1 篇，尚缺 1 篇/.test(e.message));
   assert.equal(extractions,1);
 });
@@ -241,8 +242,49 @@ test('a full page of unavailable arXiv hits still falls through to readable Euro
     read.push(url);
     if(url.startsWith('https://arxiv.org/')) throw Error('这份全文不可读');
     return {text:quote};
-  },offices:{call:async()=>JSON.stringify({method:'对照',data:'低附着',result:quote,relevance:'比较',trust:'台架'})}});
+  },offices:{call:async()=>JSON.stringify({method:'对照',data:'低附着',result:quote,relevance:'比较',trust:'台架',quote})}});
   assert.deepEqual(queries,['export.arxiv.org','www.ebi.ac.uk']);
   assert.equal(read.length,2);
   assert.equal(t.papers.length,1); assert.match(t.papers[0].link,/PMC123$/);
+});
+
+test('an invented quote is a failed excerpt and a widened conclusion is cut back to what the original tested',async()=>{
+  const original='本文只研究了受控初态下的制动，没有测试外力扰动。实验在平地上重复 20 次，全部在两秒内停稳。';
+  const widened='任何初态均能稳定停车，包括外力扰动';
+  const calls=[];
+  const offices={
+    job:(kind,skip=[])=>{const id=['deepseek','antigravity','claude'].find(p=>!skip.includes(p)); if(!id) throw Error('没有可用的 AI'); return {provider:id};},
+    call:async(job,prompt,folder,source,purpose)=>{
+      calls.push([job.provider,purpose]);
+      if(purpose==='核对文献结论'){
+        assert.match(prompt,new RegExp(widened));assert.match(prompt,/受控初态/);
+        return JSON.stringify({supported:false,kept:'受控初态下能在两秒内停稳',unsupported:'任何初态、外力扰动下也能停车'});
+      }
+      // the first 执行员 quotes a sentence the paper never wrote; the next one quotes the real limitation
+      return JSON.stringify({method:'台架对照',data:'20 次',result:widened,relevance:'刹车方向',trust:'台架',
+        quote: job.provider==='glm' ? '任何初态下都能稳定停车' : '本文只研究了受控初态下的制动，没有测试外力扰动。'});
+    }};
+  const t={order:{sources:['https://arxiv.org/abs/2411.00009'],limit:1},source:'r',why:'刹车',runner:{provider:'glm'}};
+  const receipt=await perform({t,folder:os.tmpdir(),read:async()=>({text:original}),offices});
+  assert.deepEqual(calls,[['glm','整理开放文献'],['deepseek','整理开放文献'],['antigravity','核对文献结论']]);
+  const [p]=t.papers;
+  assert.equal(p.excerpt,'本文只研究了受控初态下的制动，没有测试外力扰动。');
+  assert.equal(p.result,'受控初态下能在两秒内停稳');
+  assert.equal(p.gap,'任何初态、外力扰动下也能停车');
+  assert.equal(p.checkedBy,'antigravity');
+  assert.match(receipt,/缺证据：任何初态/);
+  assert.doesNotMatch(receipt.split('（缺证据')[0],/任何初态/);
+  const { ticketEvidence }=require('../src/research-evidence');
+  const s1=ticketEvidence({id:'x',text:'q',papers:t.papers}).sources[0];
+  assert.equal(s1.result,'受控初态下能在两秒内停稳');assert.match(s1.gap,/^缺证据：/);
+  // a conclusion the original supports stays as it is
+  const t2={order:{sources:['https://arxiv.org/abs/2411.00010'],limit:1},source:'r',why:'刹车',runner:{provider:'deepseek'}};
+  await perform({t:t2,folder:os.tmpdir(),read:async()=>({text:original}),offices:{...offices,call:async(job,prompt,f,s,purpose)=>purpose==='核对文献结论'
+    ? JSON.stringify({supported:true,kept:'受控初态下两秒内停稳',unsupported:''})
+    : JSON.stringify({method:'台架',data:'20 次',result:'受控初态下两秒内停稳',relevance:'刹车',trust:'台架',quote:'全部在两秒内停稳'})}});
+  assert.equal(t2.papers[0].result,'受控初态下两秒内停稳');assert.equal(t2.papers[0].gap,undefined);
+  // both 执行员 invent the quote: nothing is kept
+  const t3={order:{sources:['https://arxiv.org/abs/2411.00011'],limit:1},source:'r',why:'刹车',runner:{provider:'glm'}};
+  await assert.rejects(perform({t:t3,folder:os.tmpdir(),read:async()=>({text:original}),offices:{...offices,call:async()=>JSON.stringify({method:'a',data:'b',result:widened,relevance:'c',trust:'d',quote:'任何初态下都能稳定停车'})}}),/原文|文献/);
+  assert.equal((t3.papers||[]).length,0);
 });

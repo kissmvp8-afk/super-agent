@@ -141,45 +141,53 @@ class ResearchOffices {
   async call(...args) {
     return (await this.runJob(...args)).text;
   }
-  async withLead(kind, invoke, first = this.job(kind)) {
+  // skip: leads already out for this question. failed: the leads whose service could not answer (out of quota, broken, no answer), as
+  // against one that answered with something unusable (draft below): only the first kind is kept out of the review panel.
+  async withLead(kind, invoke, first = this.job(kind), skip = []) {
     try {
-      return { job: first, result: await invoke(first) };
+      return { job: first, result: await invoke(first), failed: [] };
     } catch (e) {
       if (!canSubstitute(e)) throw e;
-      const next = this.job(kind, [first.provider]);
-      return { job: next, result: await invoke(next) };
+      const next = this.job(kind, [...new Set([...skip, first.provider])]);
+      return { job: next, result: await invoke(next), failed: [first.provider] };
     }
   }
   // check(text) throws when the answer cannot be used (no marked JSON, a chat reply instead of the order, missing fields). Then the
   // next lead who can take this seat gets the same question once, with what was wrong (2026-12-01: Claude twice answered the 执行单
   // with a chat line and the whole floor stopped on "Unexpected token … is not valid JSON"). Only when that one cannot either does the
-  // person hear about it, in plain words. exclude: leads not to ask first (a retry after an unusable answer); with no one else, the
-  // usual lead is asked again.
+  // person hear about it, in plain words. Every lead already out (an unusable answer or a service that could not answer) stays out, so
+  // the question never goes back to one that failed while another is free. exclude: leads not to ask first.
+  // A lead that only answered badly is still a good reviewer: the job handed on carries answerRelay, not a substitution, so the panel
+  // keeps the first lead as an independent critic.
   async draft(kind, prompt, folder, request, purpose, signal, { exclude = [], check = null } = {}) {
     // Algorithm and code orders are the 算法 seat (Claude by default), apart from the research plan.
     const step = kind === 'algorithm' ? 'algorithm' : 'plan';
+    const down = new Set();   // services that could not answer
     const lead = (skip) => {
-      try { return this.job(kind, skip); } catch (e) { if (!skip.length) throw e; return this.job(kind); }
+      try { return this.job(kind, skip); } catch (e) { if (!skip.length) throw e; return this.job(kind, [...down]); }
     };
-    const ask = async (first, extra = '') => {
-      const { job, result } = await this.withLead(kind, j => this.runJob(j, prompt + extra, folder, request, purpose, signal, step), first);
+    const ask = async (skip, extra = '') => {
+      const { job, result, failed } = await this.withLead(kind, j => this.runJob(j, prompt + extra, folder, request, purpose, signal, step), lead(skip), skip);
+      for (const id of failed) down.add(id);
       return { job: { ...job, model: result.model }, text: result.text };
     };
-    const out = await ask(lead(exclude));
+    const out = await ask([...exclude]);
     if (!check) return out;
     try {
       check(out.text);
       return out;
     } catch (e) {
       signal?.throwIfAborted?.();
-      const again = await ask(lead([...exclude, out.job.provider]),
-        '\n上一位的回答没法用（' + room.words(e.message).slice(0, 120) + '）。请严格按上面要求的格式，只交回结果。');
+      const why = room.words(e.message).slice(0, 120);
+      const again = await ask([...new Set([...exclude, ...down, out.job.provider])], '\n上一位的回答没法用（' + why + '）。请严格按上面要求的格式，只交回结果。');
       try {
         check(again.text);
-        return { ...again, relayedFrom: out.job.provider };
       } catch {
         throw Object.assign(Error(unusableWords([out.job.provider, again.job.provider], purpose)), { unusableAnswer: true });
       }
+      const { substitution, ...job } = again.job;
+      const serviceDown = substitution && down.has(substitution.expected);
+      return { job: { ...job, ...(serviceDown ? { substitution } : {}), answerRelay: { from: out.job.provider, why } }, text: again.text, relayedFrom: out.job.provider };
     }
   }
   panel(job, folder) {

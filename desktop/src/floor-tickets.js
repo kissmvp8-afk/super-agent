@@ -49,12 +49,20 @@ function sharedData(f, request, research) {
   }
   return hits.length === 1 ? hits[0] : null;
 }
+// The approval must be a decision the floor can act on: a status it knows and a reason. {} or null is no answer at all and goes on to
+// the next lead (offices.draft check) instead of leaving the person an empty to-do (2026-12-01 review).
 function ticketJson(text) {
   const raw = String(text || '').trim();
-  try { return JSON.parse(raw); } catch { /* a reply around the JSON */ }
-  const m = raw.match(/\{[\s\S]*\}/);
-  try { if (m) return JSON.parse(m[0]); } catch { /* fall through */ }
-  throw Error('没有交回审批结果，只回了一段话');
+  let v;
+  try { v = JSON.parse(raw); } catch {
+    const m = raw.match(/\{[\s\S]*\}/);
+    try { v = m ? JSON.parse(m[0]) : undefined; } catch { v = undefined; }
+  }
+  if (v === undefined) throw Error('没有交回审批结果，只回了一段话');
+  if (!v || typeof v !== 'object' || Array.isArray(v)) throw Error('审批结果是空的');
+  if (!['accept', 'decline', 'unsure'].includes(v.status)) throw Error('审批结果没写接不接这张单');
+  if (!words(v.reason)) throw Error('审批结果没写理由');
+  return v;
 }
 class FloorTickets {
   constructor(deps) {

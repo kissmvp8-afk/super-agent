@@ -287,3 +287,72 @@ test('tickets read an existing measurement first, restrict new steps, return res
   await assert.rejects(tickets.decide(folder, { floor: lab.id, ticket: wait.id, approve: true }), { status: 409 });
   assert.equal(reports.length, 1);
 });
+test('a joint plan whose first lead answered with a chat line is drafted by the next and still reviewed by another AI', async (t) => {
+  const { folder, floors, lab } = building(t),
+    calls = [];
+  let lonely = 0;
+  const metric = { key: 'reward', op: '>=', target: 100 };
+  const engine = { get: () => ({ rounds: [], roadmap: { thresholds: [metric] } }), resume() {}, stop() {} };
+  const offices = new ResearchOffices({
+    ...deps,
+    agents: () => [{ id: 'codex' }, { id: 'claude' }],
+    single: () => lonely++,
+    floors,
+    research: () => engine,
+    runAI: async (p, prompt) => {
+      calls.push([p, prompt.includes('PANEL_CRITIC_JSON') ? 'critic' : prompt.includes('PANEL_REPLY_JSON') ? 'reply' : 'draft']);
+      if (prompt.includes('PANEL_CRITIC_JSON'))
+        return '{"items":[{"point":"顺序","stance":"agree","reason":"两项可对比","topic":"detail"}]}';
+      if (prompt.includes('PANEL_REPLY_JSON')) return '{"replies":[{"n":1,"reply":"adopt","replyReason":"采用顺序"}]}';
+      if (p === 'codex') return '好的，我先看一下两个房间的结果，再给你方案。';
+      return JSON.stringify({ title: '先温度', stages: [{ room: 'a', fix: 'Actor', train: '温度', gate: '奖励 100', thresholds: [metric] }] });
+    },
+  });
+  await offices.propose(folder, lab, ['a', 'b'], '温度有影响');
+  assert.deepEqual(calls.filter((c) => c[1] === 'draft').map((c) => c[0]), ['codex', 'claude']);
+  const critics = calls.filter((c) => c[1] === 'critic').map((c) => c[0]);
+  assert.deepEqual(critics, ['codex']);
+  assert.equal(lonely, 0, 'two AIs are connected: never the "only one AI" warning');
+  assert.equal(lab.joint.lead.provider, 'claude');
+  assert.equal(lab.joint.lead.substitution, undefined);
+  assert.equal(lab.joint.lead.answerRelay.from, 'codex');
+});
+test('a cross-floor ticket answered with {} or null goes to the next lead, who decides it without the person', async (t) => {
+  for (const empty of ['{}', 'null', '{"status":"accept"}']) {
+    const { folder, floors, lab } = building(t);
+    const asked = [], reports = [];
+    const offices = new ResearchOffices({
+      ...deps,
+      floors,
+      research: () => ({ get: () => null }),
+      runAI: async (p) => {
+        asked.push(p);
+        if (p === 'codex') return empty;
+        return JSON.stringify({ status: 'accept', reason: '补一组对照', steps: ['跑 3 次 1000 步对照'], room: 'a', paid: false });
+      },
+    });
+    const tickets = new FloorTickets({ floors, offices, research: () => ({ get: () => null }), changed() {},
+      dispatch: async (_, tk) => { reports.push(tk.order.steps[0].text); return '对照已登记'; } });
+    const out = await tickets.request(folder, 'w', { floor: lab.id, kind: 'experiment', text: '补对照', why: '实验章节', metric: 'm' + empty.length });
+    assert.deepEqual(asked, ['codex', 'claude'], empty);
+    assert.equal(out.needsUser, undefined, empty);
+    assert.equal(out.status, 'done', empty);
+    assert.deepEqual(reports, ['跑 3 次 1000 步对照']);
+  }
+});
+test('an order Claude answers with a chat line and Codex cannot take for its limit goes on to Gemini, never back to Claude', async () => {
+  const asked = [];
+  const offices = new ResearchOffices({
+    ...deps,
+    runAI: async (p) => {
+      asked.push(p);
+      if (p === 'claude') return '好的，我先看一下项目结构。';
+      if (p === 'codex') throw Object.assign(Error('Error: 429 rate limit reached'), { status: 429 });
+      return '{"steps":[1]}';
+    },
+  });
+  const out = await offices.draft('algorithm', '写执行单', '/tmp', 'r', '执行单', undefined, { check: (t) => JSON.parse(t) });
+  assert.deepEqual(asked, ['claude', 'codex', 'antigravity']);
+  assert.equal(out.job.provider, 'antigravity');
+  assert.equal(out.relayedFrom, 'claude');
+});
