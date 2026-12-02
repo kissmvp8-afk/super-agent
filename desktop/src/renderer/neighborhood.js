@@ -11,11 +11,11 @@ window.Neighborhood = (() => {
   };
   const blockSize = 6;
   // What can be decided right on the board (and in 待你处理): a pivot, a review split, a paper's sentences (phone), an expert draft,
-  // a lost training run, a 递单 for this floor, a joint training plan, reopening a floor (computer). The rest open where they are
+  // a lost training run, a 递单 for this floor, a joint training plan, redoing a floor's synthesis, reopening a floor (computer). The rest open where they are
   // dealt with (attention.js says where).
   function decidable(it, phone = false) {
     return it.kind === 'pivot' || it.kind === 'field-verdict' || it.kind === 'review-split' || it.kind === 'expert-draft' || it.kind === 'ticket' || it.kind === 'joint-plan'
-      || (!phone && it.kind === 'synthesis')
+      || it.kind === 'synthesis'
       || (phone && it.kind === 'paper-proof') || (!phone && it.kind === 'reopen')
       || (it.kind === 'patrol' && it.patrol === 'train' && Boolean(it.request));
   }

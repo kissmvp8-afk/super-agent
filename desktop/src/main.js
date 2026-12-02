@@ -2064,7 +2064,7 @@ function registerActions() {
   }
   if (phone.devices().length) phoneOn().catch(() => {});
 
-  const phoneView = () => ({ on: phone.running(), devices: phone.devices(), remote: { wanted: settings.remote, ...tailnet.state() } });
+  const phoneView = () => ({ on: phone.running(), devices: phone.devices(), remote: { wanted: settings.remote, chosen: settings.remoteChosen, ...tailnet.state() } });
   const folderForIdea = id => phoneActions.folderFor(id);
   const ideas = new IdeaInbox(path.join(app.getPath('userData'),'ideas.json'), {
     experts:building.experts, folderFor:folderForIdea,
@@ -2111,6 +2111,8 @@ function registerActions() {
     ...phoneActions, foundProject: (seed, options) => phoneActions.foundProject(seed,{...options,topic}),
   },seed,{repo:typeof repo==='string'?repo:null}));
   handle('phone:pair', async () => {
+    // the first time: 在外面也能用 comes on by itself, so the first QR code can already carry the address that works everywhere
+    if (!settings.remoteChosen && tailnet.state().state !== 'missing') settings.setRemote(true);
     await phoneOn();
     return { ...phone.pairing(), ...phoneView() };
   });

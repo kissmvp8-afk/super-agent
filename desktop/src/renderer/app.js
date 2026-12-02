@@ -3672,12 +3672,13 @@
   }
   // 在外面也能用 (tailnet.js): the switch, and the one thing to do next when there is one
   let shownVia = null;
+  const remoteOpened = new Set();   // the Tailscale pages opened by themselves this session (each at most once)
   const REMOTE_WORDS = {
     off: '现在只能在同一个 Wi‑Fi 下用。打开后，手机在哪都能连这台电脑，手机不用装任何东西。',
     starting: '正在准备……',
     login: '第一次打开需要登录 Tailscale（免费），用来给这台电脑一个固定的网址。登录一次就行。',
     'no-funnel': '还差一步：在 Tailscale 里允许这台电脑使用「公开地址」。点下面的按钮，在打开的页面里点同意。',
-    public: '已打开。二维码已经换成固定网址，在家在外都能用；之前连过的手机需要重新扫一次。',
+    public: '已打开。二维码已经换成固定网址，在家在外都能用；之前连过的手机会自己换过去，不用重扫。',
     missing: '这个版本还没有带上需要的小程序，请更新软件。',
     error: '没能打开，稍后再试一次（关掉再打开这个开关）。',
   };
@@ -3700,6 +3701,11 @@
     if (ui.phone.hidden) return;
     const view = await api.phoneDevices().catch(() => null);
     if (view) renderRemote(view.remote);
+    // the one step only the person can do (sign in to Tailscale, then allow the public address): its page opens by itself, once
+    if (view?.remote?.wanted && (st.state === 'login' || st.state === 'no-funnel') && !remoteOpened.has(st.state)) {
+      remoteOpened.add(st.state);
+      api.phoneRemoteOpen().catch(() => {});
+    }
     // the public address came (or went): the QR code on screen must carry the address that works now
     if ((st.state === 'public') !== (shownVia === 'public')) await newPhoneCode();
   });

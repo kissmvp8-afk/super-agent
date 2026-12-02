@@ -99,6 +99,24 @@ test('a synthesis that failed is redone from the delivered handoffs, without new
   assert.ok(again.package.synthesis);
 });
 
+test('the phone report page: only look, retry a step that stopped on an error, add a line, rewrite one chapter; another project cannot be read', async (t) => {
+  const env = lab(t, async () => SYN('x'));
+  const [survey] = env.b.floors.add(env.folder, [{ template: 'survey' }]);
+  env.b.floors.assign(env.folder, survey, 's1');
+  env.b.documents.create(env.folder, 's1', 'survey', '调研温度');
+  const act = (action, input = null, folder = env.folder) => env.b.actions['floor-document'](folder, { request: 's1', action, input });
+  assert.equal((await act('view')).goal, '调研温度');
+  for (const action of ['configure', 'pdf', 'files', 'export-zip', 'sync', 'confirm-evidence'])
+    await assert.rejects(act(action), /电脑上/);
+  await assert.rejects(act('start'), /没有出错/);
+  await assert.rejects(act('view', null, path.join(path.dirname(env.folder), 'other')), /没有这份报告/);
+  const s = env.b.documents.get('s1');
+  s.status = 'waiting'; s.error = '复核超时'; env.b.documents.save(s);
+  const supplied = await act('supply', { note: '补上 2025 年的论文', files: ['../../etc/passwd'] });
+  assert.deepEqual(supplied.userNotes.at(-1).files, []);
+  assert.equal(supplied.userNotes.at(-1).note, '补上 2025 年的论文');
+});
+
 test('重做综合 updates the writing floor’s unused start draft and runs once for the same version', async (t) => {
   let fail = true, calls = 0;
   const env = lab(t, async (p, prompt) => {
