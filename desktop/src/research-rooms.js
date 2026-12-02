@@ -216,13 +216,14 @@ function scalarValue(raw) {
   if (q) return words(q[1], 60);
   return /^[\w.-]{1,60}$/.test(v) ? v : undefined;
 }
-// {public: Map(path -> value), private: number of private leaves seen}
+// {values: Map(path -> value), dynamic: Set(path) whose value is computed (schedule(...), a call), hidden: private leaves seen}
 function flatten(path, src) {
-  const out = new Map();
+  const out = new Map(), dynamic = new Set();
   let hidden = 0;
   const put = (key, value) => {
     if (key.split('.').some((k) => PRIVATE.test(k))) { hidden++; return; }
-    if (value !== undefined && out.size < 400) out.set(key, value);
+    if (value === undefined) { if (dynamic.size < 400) dynamic.add(key); return; }
+    if (out.size < 400) out.set(key, value);
   };
   if (/\.json$/i.test(path)) {
     const walk = (o, at) => {
@@ -235,15 +236,16 @@ function flatten(path, src) {
       }
     };
     try { const o = JSON.parse(src); if (o && typeof o === 'object' && !Array.isArray(o)) walk(o, ''); } catch { /* unreadable */ }
-    return { values: out, hidden };
+    return { values: out, dynamic, hidden };
   }
   const stack = [];   // [{indent, key}]
   let section = '';
   for (const line of src.split(/\r?\n/)) {
     if (!line.trim() || /^\s*(#|\/\/|;)/.test(line)) continue;
-    const head = line.match(/^\s*\[([\w.-]{1,80})\]\s*$/);
+    const head = line.match(/^\s*\[([^\]\s]{1,80})\]\s*$/);
     if (head) { section = head[1]; stack.length = 0; continue; }
-    const m = line.match(/^(\s*)["']?([A-Za-z_][\w-]{0,79})["']?\s*[:=](.*)$/);
+    // any name, Chinese included (备注:), so that a private parent is recognised and its children are not read as a sibling's
+    const m = line.match(/^(\s*)["']?([^\s:=#"'\[\]{}(),]{1,80})["']?\s*[:=](?![=])(.*)$/);
     if (!m) continue;
     const indent = m[1].length, rest = m[3].trim();
     while (stack.length && stack.at(-1).indent >= indent) stack.pop();
@@ -251,7 +253,7 @@ function flatten(path, src) {
     if (!rest || /^[{(\[]?$/.test(rest) || /^\|/.test(rest) || /^>/.test(rest)) { stack.push({ indent, key: m[2] }); continue; }
     put(key, scalarValue(rest));
   }
-  return { values: out, hidden };
+  return { values: out, dynamic, hidden };
 }
 async function configChanges(ws, before, after) {
   if (!before || before === after) return { changes: [], unreadable: [] };
@@ -262,20 +264,32 @@ async function configChanges(ws, before, after) {
     if (blobs.some((b) => b.length > 256000)) { unreadable.push(words(file.path.split('/').pop(), 60)); continue; }
     const [old, now] = blobs.map((b) => flatten(file.path, b.toString('utf8')));
     let found = 0;
-    for (const key of new Set([...old.values.keys(), ...now.values.keys()])) {
+    for (const key of new Set([...old.values.keys(), ...now.values.keys(), ...old.dynamic, ...now.dynamic])) {
       const a = old.values.has(key) ? old.values.get(key) : undefined, b = now.values.has(key) ? now.values.get(key) : undefined;
-      if (a === b) continue;
+      const computed = old.dynamic.has(key) || now.dynamic.has(key);
+      if (!computed && a === b) continue;
+      if (computed && a === undefined && b === undefined && old.dynamic.has(key) && now.dynamic.has(key)) continue;   // unknown both times
       found++;
-      if (changes.length < 40) changes.push({ key, old: a ?? null, value: b ?? null });
+      // a value computed at run time (lr = schedule(...)) is not a number the app can vouch for: kept, marked to check
+      if (changes.length < 40) changes.push({ key, old: a ?? null, value: b ?? null, ...(computed ? { unverified: true } : {}) });
     }
     const privateOnly = !found && old.hidden + now.hidden > 0;
     if (!found && !privateOnly && blobs[0].toString('utf8') !== blobs[1].toString('utf8')) unreadable.push(words(file.path.split('/').pop(), 60));
   }
   return { changes, unreadable };
 }
-async function ownDifferences(ws, before, after, skip = []) {
+// One reading for both kinds: a shared key (as the roadmap names it, actor.learning_rate or learning_rate) matches the full path
+// that ends with it; it keeps its shared name for the offices' bookkeeping and the full path for the synthesis.
+const sharedName = (path, shared) => shared.find((k) => path === k || path.endsWith('.' + k));
+async function ownDifferences(ws, before, after, shared = []) {
   const { changes, unreadable } = await configChanges(ws, before, after);
-  return { own: changes.filter((c) => !skip.includes(c.key) && !skip.includes(c.key.split('.').pop())).slice(0, 20), unreadable };
+  const keys = [], own = [];
+  for (const c of changes) {
+    const name = sharedName(c.key, shared);
+    if (name) keys.push({ ...c, key: name, path: c.key });
+    else own.push(c);
+  }
+  return { keys, own: own.slice(0, 20), unreadable };
 }
 function record(f, state, r, bestRound) {
   const id = state.request;

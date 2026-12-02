@@ -203,3 +203,23 @@ test('a reopened floor that delivers again refreshes the unused start draft abov
   const draft = env.b.floors.floor(env.folder, env.writing).relayDraft;
   assert.ok(draft.prompt.includes('三个方向') && draft.prompt.includes('经验回放'));
 });
+
+test('two offices upstairs each asked this floor for a supplement: both get their answer, once', async (t) => {
+  const env = lab(t, async (p, prompt) => prompt.includes('CRITIQUE_JSON') ? AGREE : SYN('补测综合'));
+  const resumed = [];
+  const get = env.b.research.get.bind(env.b.research);
+  env.b.research.get = (id) => ({ up1: { folder: env.folder, pivotTransfer: { id: 'p1' } }, up2: { folder: env.folder, pivotTransfer: { id: 'p2' } } })[id] || get(id);
+  env.b.research.resumePivot = (...a) => resumed.push(a[0]);
+  const [upstairs] = env.b.floors.add(env.folder, [{ template: 'research' }]);
+  env.b.floors.assign(env.folder, upstairs, 'up1');
+  env.b.floors.assign(env.folder, upstairs, 'up2');
+  env.b.floors.floor(env.folder, env.research).followups = [
+    { id: 't1', request: 'temp', originPivot: { request: 'up1', id: 'p1' } },
+    { id: 't2', request: 'actor', originPivot: { request: 'up2', id: 'p2' } }];
+  env.b.floors.save();
+  await env.deliver('temp');
+  await env.deliver('actor');
+  assert.deepEqual(resumed.sort(), ['up1', 'up2']);
+  await env.b.actions['redo-synthesis'](env.folder, { floor: env.research });
+  assert.equal(resumed.length, 2, 'no second resume');
+});

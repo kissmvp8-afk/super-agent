@@ -149,8 +149,10 @@ function verdictOf(r, thresholds, protocol) {
   const n = numbers(r, thresholds);
   const complete = !protocol || require('./research-cycles').comparable(r, protocol);
   const returned = Boolean(r.expertProblems?.length);
-  const accepted = returned ? 'returned' : !complete ? 'incomplete' : n;
-  return { numbers: n, accepted, ...(protocol ? { protocol: complete ? 'complete' : 'incomplete' } : {}),
+  // the engine's own rule (research.js _analyze): with a protocol, every planned case has to pass, not only the summary number
+  const caseMissed = protocol && complete && r.coverage?.planned > 0 && r.coverage.counts?.passed < r.coverage.planned;
+  const accepted = returned ? 'returned' : !complete ? 'incomplete' : caseMissed && n !== 'unclear' ? 'missed' : n;
+  return { numbers: n, accepted, ...(protocol ? { protocol: complete ? 'complete' : 'incomplete', ...(r.coverage?.planned ? { cases: r.coverage.counts?.passed + '/' + r.coverage.planned } : {}) } : {}),
     ...(returned ? { expert: r.expertProblems.slice(0, 3).map((x) => words(typeof x === 'string' ? x : x?.text || x?.problem || JSON.stringify(x), 160)) } : {}) };
 }
 // The evidence one synthesis reads: each office's short handoff, its best and latest rounds with the settings they changed (ledger
@@ -160,8 +162,8 @@ function synthesisInput(f, deliveries, get = () => null) {
   const ids = f.requests.filter((id) => deliveries[id]);
   const roundRow = (id, r, thresholds, protocol) => {
     const read = [...(r.change?.keys || []).map((c) => ({ ...c, shared: true })), ...(r.change?.own || [])].slice(0, 12)
-      .map(({ key, old, value, shared }) => ({ key, old, value, ...(shared ? { shared: true } : {}) }));
-    const unread = r.change?.unreadable?.length || (!read.length && !r.imported);
+      .map(({ key, path, old, value, shared, unverified }) => ({ key: path || key, old, value, ...(shared ? { shared: true } : {}), ...(unverified ? { unverified: true } : {}) }));
+    const unread = r.change?.unreadable?.length || read.some((c) => c.unverified) || (!read.length && !r.imported);
     return {
       ledger: id + '#' + r.n, n: r.n, title: words(r.title, 60),
       ...(r.imported ? { source: 'takeover', files: (r.sources || []).slice(0, 4).map((x) => words(String(x), 80)) } : {}),

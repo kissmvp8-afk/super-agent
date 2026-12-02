@@ -490,7 +490,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
   async function redoOnce(folder, floorId) {
     const f = floors.floor(folder, floorId);
     if (f?.template !== 'research' || f.requests.length < 2 || f.requests.some(r => !f.deliveries?.[r])) throw Error('这一层的方向还没有全部交付');
-    if (!f.synthesisPending && f.synthesis && f.state === 'done') return { ok: true };   // this version is already handed over
+    if (!f.synthesisPending && f.synthesis && f.state === 'done' && !openTickets(folder, f.requests).length) return { ok: true };   // this version is already handed over
     const out = await synthesizeRooms(folder, f.id);
     if (!out) return { ok: false };
     await handOver(folder, f.id, out.pkg, out.text, f.requests);
@@ -514,13 +514,17 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
   // The one place a floor's handoff goes up (first delivery, a reopened floor's new delivery, 「重做综合」): the floor package and
   // text, the named 补单 back to the research office that asked for it, unused 开工 drafts above (floors.finish), the next floor.
   async function handOver(folder, floor, pkg, text, requests) {
-    const many = requests.length > 1;
-    const ticket = requests.map(r => pivotTicket(folder, r)).filter(Boolean).find(t => !many || !t.handoff);
+    // Every named 补单 this delivery answers goes back, each once (a ticket that already carries its handoff was returned).
+    const returning = openTickets(folder, requests);
     // Persist the named handoff with the floor package. Other deliveries on this floor must not wake the researcher.
-    if (ticket && text) ticket.handoff = text.slice(0, 4000);
+    if (text) for (const t of returning) t.handoff = text.slice(0, 4000);
     floors.finish(folder, floor, pkg, text);
-    if (ticket) returnHandoff(folder, ticket);
+    for (const t of returning) returnHandoff(folder, t);
     await topics.advance(folder);
+  }
+  function openTickets(folder, requests) {
+    const all = floors.data.projects[folder]?.floors.flatMap(f => f.followups || []) || [];
+    return all.filter(t => t.originPivot && requests.includes(t.request) && !t.handoff);
   }
   function pivotTicket(folder, deliveredRequest) {
     if (!deliveredRequest) return null;

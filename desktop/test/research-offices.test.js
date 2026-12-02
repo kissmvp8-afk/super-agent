@@ -528,3 +528,46 @@ test('lessonText hides Chinese absolute paths, keeps unit and list slashes, and 
   const { uploadLesson } = require('../src/share');
   await assert.rejects(uploadLesson('曲线在 /实验记录/曲线.csv', { submit: () => { throw Error('must not upload'); } }), /私人信息/);
 });
+
+test('综合输入: with the D/S protocol, 19 of 20 cases passing is missed, 20 of 20 met, a partial list incomplete', () => {
+  const { synthesisInput } = require('../src/research-offices');
+  const protocol = { id: 'tita-ds', type: 'cases', checkpoints: ['ck'] };
+  const rows = (passed, total = 20) => Array.from({ length: total }, (_, i) => ({ checkpoint: 'ck', initial: Math.floor(i / 2) + 1,
+    mode: i % 2 ? 'S' : 'D', chosen: 'a', status: i < passed ? 'passed' : 'below' }));
+  const coverage = (passed, total = 20) => ({ protocol: 'tita-ds', planned: 20, rows: rows(passed, total),
+    counts: { passed, below: total - passed, unrun: 20 - total, missing: 0, error: 0 } });
+  const round = (n, cov) => ({ n, step: 'decided', run: { ok: true }, title: 'r' + n, data: { metrics: { brake: 0.4 } }, coverage: cov, change: { summary: 's' } });
+  const state = { protocol, roadmap: { goal: 'g', thresholds: [{ key: 'brake', op: '<=', target: 0.5 }] },
+    rounds: [round(1, coverage(19)), round(2, coverage(20)), round(3, coverage(15, 15))] };
+  const v = JSON.parse(synthesisInput({ requests: ['a'], roomMeta: {} }, { a: { text: 't', pkg: {} } }, () => state)).offices[0];
+  assert.deepEqual(v.rounds.map((r) => [r.numbers, r.accepted]), [['met', 'missed'], ['met', 'met'], ['met', 'incomplete']]);
+  assert.deepEqual(v.rounds.map((r) => r.metrics.brake), [0.4, 0.4, 0.4]);
+  assert.equal(v.rounds[0].cases, '19/20');
+  assert.deepEqual([v.acceptedMet, v.acceptedMissed, v.notAccepted], [1, 1, 1]);
+});
+
+test('ownDifferences: a Chinese private section stays out, nested shared keys keep their full path, computed values are marked', async () => {
+  const files = {
+    'a.yaml': ['training:\n  lr: 0.01\n备注:\n  label: 甲\nactor:\n  learning_rate: 0.01\nbatch_size: 64\n',
+      'training:\n  lr: 0.02\n备注:\n  label: 乙\nactor:\n  learning_rate: 0.02\nbatch_size: 128\n'],
+    't.py': ['lr = 0.01\n', 'lr = schedule(0.01)\n'],
+  };
+  const ws = { changesBetween: async () => ({ files: Object.keys(files).map((path) => ({ path, status: 'M' })) }),
+    blob: async (rev, f) => Buffer.from(files[f][rev === 'old' ? 0 : 1]) };
+  const out = await rooms.ownDifferences(ws, 'old', 'new', ['actor.learning_rate']);
+  assert.deepEqual(out.keys, [{ key: 'actor.learning_rate', path: 'actor.learning_rate', old: 0.01, value: 0.02 }]);
+  assert.deepEqual(out.own, [{ key: 'training.lr', old: 0.01, value: 0.02 }, { key: 'batch_size', old: 64, value: 128 },
+    { key: 'lr', old: 0.01, value: null, unverified: true }]);
+  assert.ok(!/label|甲|乙|备注/.test(JSON.stringify(out)));
+  const { synthesisInput } = require('../src/research-offices');
+  const state = { roadmap: { goal: 'g', thresholds: [] }, rounds: [{ n: 1, step: 'decided', run: { ok: true }, title: 't', data: { metrics: { x: 1 } }, change: { summary: 's', keys: out.keys, own: out.own } }] };
+  const row = JSON.parse(synthesisInput({ requests: ['a'], roomMeta: {} }, { a: { text: 't', pkg: {} } }, () => state)).offices[0].rounds[0];
+  assert.equal(row.valuesUnverified, true);
+  assert.ok(row.changes.some((c) => c.key === 'actor.learning_rate' && c.shared) && row.changes.some((c) => c.key === 'batch_size'));
+});
+
+test('lessonText hides a quoted path with spaces up to its quote and keeps what follows', () => {
+  const { lessonText } = require('../src/redaction');
+  assert.equal(lessonText('见 "/Users/Example/Research Data/Brake Trial 1.csv" 刹车 0.45 米'), '见 "[本地路径]" 刹车 0.45 米');
+  assert.equal(lessonText('说"速度/角速度"'), '说"速度/角速度"');
+});
