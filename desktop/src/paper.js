@@ -147,19 +147,38 @@ function citedSources(sections, data) {
   return data.sources.map((text, i) => ({ id: 'S' + (i + 1), text })).filter((s) => ids.has(s.id));
 }
 const MATH_SPAN = /(\$\$[\s\S]{1,1200}?\$\$|\$(?!\s)[^$\n]{1,400}?(?<!\s)\$)/g;
-const UNSAFE_TEX_CMD = /\\(?:write\d*|immediate|openout|openin|input|include|catcode|def|edef|gdef|xdef|csname|let|special|directlua|ShellEscape)\b/i;
+// Formulas pass through to LaTeX, so they are held to a list of plain math commands (anything else, such as \input,
+// \makeatletter or ^^5c tricks, could read files or rewrite the paper), and they cannot carry measurements: a measured
+// number belongs in {{F…}} so the reader sees where it came from. Small symbolic integers (x_0, i=1, x^2, \frac{1}{2}) are fine.
+const MATH_COMMANDS = new Set(('alpha beta gamma delta epsilon varepsilon zeta eta theta vartheta iota kappa lambda mu nu xi pi varpi rho varrho '
+  + 'sigma varsigma tau upsilon phi varphi chi psi omega Gamma Delta Theta Lambda Xi Pi Sigma Upsilon Phi Psi Omega '
+  + 'frac dfrac tfrac sqrt sum prod int iint oint lim limsup liminf sup inf max min arg argmax argmin log ln exp sin cos tan sinh cosh tanh det '
+  + 'Pr mathbb mathcal mathbf mathrm mathit mathsf boldsymbol bm text operatorname left right big Big bigg Bigg bigl bigr Bigl Bigr '
+  + 'cdot cdots ldots dots vdots ddots times div pm mp ast star circ bullet leq geq le ge neq ne approx sim simeq equiv propto ll gg '
+  + 'in notin ni subset subseteq supset supseteq cup cap setminus emptyset varnothing forall exists neg land lor wedge vee '
+  + 'to rightarrow leftarrow Rightarrow Leftarrow leftrightarrow Leftrightarrow mapsto implies iff gets '
+  + 'infty partial nabla prime top intercal perp parallel mid nmid langle rangle lVert rVert Vert lvert rvert vert lfloor rfloor lceil rceil '
+  + 'hat bar tilde vec dot ddot widehat widetilde overline underline overbrace underbrace quad qquad displaystyle textstyle '
+  + 'begin end aligned cases matrix pmatrix bmatrix vmatrix nonumber notag mathop limits nolimits ell hbar Re Im odot oplus otimes').split(' '));
+const MATH_ENVS = /^(?:aligned|cases|matrix|pmatrix|bmatrix|vmatrix)$/;
 
 function safeMathSpan(span) {
-  if (UNSAFE_TEX_CMD.test(span)) return false;
-  // Allow symbolic equations (indices/exponents like i=1, L_2, x_0) but block fabricated decimal measurements or percentages.
-  if (/\b\d+\.\d+\b|\d+\s*(?:\\?%|％)/.test(span)) return false;
+  if (/\^\^|[@#&]|\{\{|\[\[|\\(?:%|\$)/.test(span.replace(/\\\\|&/g, (m) => (m === '&' && /\\begin\{(?:aligned|cases|[pbv]?matrix)\}/.test(span) ? ' ' : m)))) return false;
+  for (const m of span.matchAll(/\\([A-Za-z]+)/g)) if (!MATH_COMMANDS.has(m[1])) return false;
+  for (const m of span.matchAll(/\\(?:begin|end)\s*\{([^}]*)\}/g)) if (!MATH_ENVS.test(m[1])) return false;
+  const inner = span.replace(/^\$+|\$+$/g, '');
+  if (/\d\s*[.,，]\s*\d|\d{2,}|\d\s*(?:\\?%|％)/.test(inner)) return false;
+  // A formula has to say something symbolic: "$5$" alone is a bare number.
+  if (!/[A-Za-z\\]/.test(inner.replace(/\\(?:,|;|!|quad|qquad)/g, ''))) return false;
   return true;
 }
 
 function checkBody(body, data) {
   if (typeof body !== 'string' || !body.trim() || body.length > 14000) throw new Error('本章正文缺失或过长');
-  const withoutMath = body.replace(MATH_SPAN, (span) => {
-    if (!safeMathSpan(span)) throw new Error('公式中不能包含实验小数或危险 TeX 命令；实验数值请用 {{F编号}} 引用');
+  const withoutMath = body.replace(MATH_SPAN, (span, _m, at) => {
+    if (!safeMathSpan(span)) throw new Error('公式里只能写符号和小整数（不能有实测数值、百分比或少见的 TeX 命令）；实验数值请用 {{F编号}} 引用');
+    // "$x$%" or "$n$ 倍" would put a measurement just outside the formula.
+    if (/^\s*(?:\\?%|％|倍|个百分点|[毫厘千微]?[米秒克瓦安伏帕赫]\b)/u.test(body.slice(at + span.length))) throw new Error('公式后面不能直接跟百分号或单位；实验数值请用 {{F编号}} 引用');
     return ' ';
   });
   const plain = withoutMath.replace(/\bL\d+\b/g, id=>Object.values(data.factInfo || {}).some(f=>f.scope?.includes(id)) ? '检查点' : id)
@@ -255,7 +274,9 @@ function tables(exp, escape) {
       const t = exp.thresholds.find((t) => t.key === key),
         label = t?.label || key;
       const num = r.metrics[key];
-      const std = Number.isFinite(r.statistics?.std) && keys[0] === key && (r.statistics?.n || 0) > 1 ? r.statistics.std : null;
+      // The spread belongs to the metric it was measured on (statistics cover the first threshold), never to another column.
+      const stat = r.statisticsByMetric?.[key] || (key === exp.thresholds[0]?.key ? r.statistics : null);
+      const std = Number.isFinite(stat?.std) && (stat?.n || 0) > 1 ? stat.std : null;
       const rawVal = Number.isFinite(num)
         ? String(num) + (std != null ? ' ± ' + Number(std.toFixed(4)) : '') + (t?.unit ? ' ' + t.unit : '')
         : '—';
@@ -416,7 +437,7 @@ function filesFor(s) {
     files.set(rel, lines.join('\n\n'));
     insert.push('\\input{' + rel + '}');
   }
-  const hasCJK = /[\u4e00-\u9fff]/.test([title, ...sections.map((c) => c.title + ' ' + readable(c.body, data))].join('\n'));
+  const hasCJK = /[\u4e00-\u9fff]/.test([title, ...sections.map((c) => c.title + ' ' + readable(c.body, data) + ' ' + (c.captions || []).join(' ')), ...citations.map((c) => c.text + ' ' + (c.entry || '')), ...results.map((r) => r.tex || '')].join('\n'));
   if (citations.length) markdown.push(hasCJK ? '## 参考文献' : '## References', citations.map(({ id, text }) => '[' + id + '] ' + text).join('\n\n'));
   const style = s.paper.format,
     cls = CLASSES[style] || 'article';
