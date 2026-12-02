@@ -10,6 +10,7 @@ const path = require('node:path');
 
 const MAX_BODY = 64 * 1024;
 const TOOLS = new Set(['open', 'read', 'click', 'fill', 'press_key', 'scroll', 'back', 'screenshot', 'ask_user']);
+const BROWSER_TOOL_NAMES = Object.freeze([...TOOLS].map(name => 'browser_' + name));
 const PROVIDERS = Object.freeze(['codex', 'claude']);
 
 class BrowserBridge {
@@ -62,10 +63,23 @@ function mcpArgs(id, spec) {
   }
   if (id === 'codex') {
     const env = '{' + Object.entries(spec.env).map(([k, v]) => k + '=' + tomlString(v)).join(',') + '}';
-    return ['-c', 'mcp_servers.browser.command=' + tomlString(spec.node), '-c', 'mcp_servers.browser.args=[' + tomlString(spec.script) + ']',
-      '-c', 'mcp_servers.browser.env=' + env, '-c', 'mcp_servers.browser.startup_timeout_sec=30', '-c', 'mcp_servers.browser.tool_timeout_sec=1000'];
+    const enabledTools = '[' + BROWSER_TOOL_NAMES.map(tomlString).join(',') + ']';
+    // Non-interactive `codex exec` runs with approval_policy="never" and refuses unapproved MCP tools before they reach
+    // browser-mcp.js. Pre-approving only our loopback browser tool allowlist mirrors Claude's --allowedTools mcp__browser;
+    // BrowserPane.act still enforces all real safety gates (blocking password entry and confirming irreversible clicks).
+    // required=true makes Codex wait up to startup_timeout_sec instead of dropping the server after the 1s optional grace window.
+    return [
+      '-c', 'mcp_servers.browser.command=' + tomlString(spec.node),
+      '-c', 'mcp_servers.browser.args=[' + tomlString(spec.script) + ']',
+      '-c', 'mcp_servers.browser.env=' + env,
+      '-c', 'mcp_servers.browser.required=true',
+      '-c', 'mcp_servers.browser.enabled_tools=' + enabledTools,
+      '-c', 'mcp_servers.browser.default_tools_approval_mode="approve"',
+      '-c', 'mcp_servers.browser.startup_timeout_sec=30',
+      '-c', 'mcp_servers.browser.tool_timeout_sec=1000',
+    ];
   }
   return null;
 }
 
-module.exports = { BrowserBridge, mcpArgs, PROVIDERS, TOOLS };
+module.exports = { BrowserBridge, mcpArgs, PROVIDERS, TOOLS, BROWSER_TOOL_NAMES };
