@@ -1063,6 +1063,22 @@ class Research extends FloorRuns {
         r.run.tail = tail;
         r.run.phase = phase;
         r.run.live = updateLiveMetrics(r.run.live, st.tail, { now: this.now() });
+        if ((machine.autoEarlyStop || state.roadmap?.autoEarlyStop) && r.run.live?.alert) {
+          const alert = r.run.live.alert;
+          r.run.collapseStreak = alert.kind === 'collapse' ? (r.run.collapseStreak || 0) + 1 : 0;
+          if (alert.kind === 'fatal' || r.run.collapseStreak >= 3) {
+            await this.machines.cancel(machine, r.run.job).catch(() => {});
+            r.run.endedAt = this.now();
+            r.run.elapsedMs = st.elapsedMs ?? (this.now() - r.run.startedAt);
+            r.run.job = null;
+            r.run.earlyStopped = alert.words;
+            this.save(state);
+            this._log(state, { who: 'app', step: 'run', text: '触发自动早停止损：' + alert.words });
+            throw new ResearchError('触发自动早停止损，已取消训练以节省算力：' + alert.words);
+          }
+        } else if (r.run.collapseStreak) {
+          r.run.collapseStreak = 0;
+        }
         if (st.leaseError) {
           r.run.elapsedMs = 0;
           r.run.job = null;
@@ -1165,12 +1181,41 @@ class Research extends FloorRuns {
     const c = r.conclusion;
     const trials = (r.expertTrials || []).filter(t => t.commit && t.commit === r.trace?.commit);
     trials.push({ seed: r.trace?.seed, metrics: r.data?.metrics });
-    const metric = state.roadmap?.thresholds?.[0]?.key;
-    if (metric) r.statistics = protocol.checkStatisticalSoundness(trials.map(t => ({ seed: t.seed, score: t.metrics?.[metric] })));
+    const thresholds = state.roadmap?.thresholds || [];
+    const metric = thresholds[0]?.key;
+    const byMetric = {};
+    for (const t of thresholds) {
+      const k = t.key;
+      byMetric[k] = protocol.checkStatisticalSoundness(trials.map(tr => ({
+        seed: tr.seed,
+        [k]: tr.metrics?.[k],
+        train: tr.metrics?.['train_' + k] ?? tr.metrics?.train_acc ?? tr.metrics?.train_loss,
+        eval: tr.metrics?.['val_' + k] ?? tr.metrics?.['eval_' + k] ?? tr.metrics?.[k],
+      })), { metric: k });
+    }
+    if (metric) {
+      r.statistics = byMetric[metric];
+      r.statisticsByMetric = byMetric;
+    }
+    // Compare against Round 0 baseline for statistical significance when available.
+    const baseRound = r.n > 0 ? state.rounds.find(x => x.n === 0 && x.data?.metrics) : null;
+    if (baseRound && thresholds.length) {
+      r.baselineComparison = {};
+      for (const t of thresholds) {
+        const bVals = [...(baseRound.expertTrials || []).map(x => x.metrics?.[t.key]), baseRound.data?.metrics?.[t.key]].filter(Number.isFinite);
+        const tVals = trials.map(x => x.metrics?.[t.key]).filter(Number.isFinite);
+        if (bVals.length && tVals.length) {
+          r.baselineComparison[t.key] = protocol.compareAgainstBaseline(bVals, tVals, { lowerIsBetter: t.op === '<=' });
+        }
+      }
+    }
     const prompt = this._prompt('critique', this._vars(state, r, { verdict: verdictLines(r.verdict), curves: curveLines(r.data.curves),
       conclusion: c.text + '\n下一轮方案：\n' + c.options.map((o, i) => (i + 1) + '. ' + o.title + '：' + o.what + (i === c.recommended ? '（推荐）' : '')).join('\n') }));
-    const statistics = r.statistics ? '\n这一轮同代码版本的实测统计（指标 ' + metric + '）：' + JSON.stringify(r.statistics) : '';
-    const { output, provider, model } = await this._ai('critique', prompt + statistics, { signal, state });
+    const statistics = r.statisticsByMetric ? '\n这一轮同代码版本的全指标实测统计：' + JSON.stringify(r.statisticsByMetric) : '';
+    const baseCmp = r.baselineComparison && Object.keys(r.baselineComparison).length
+      ? '\n相对第 0 轮基线的统计显著性检验：' + JSON.stringify(r.baselineComparison)
+      : '';
+    const { output, provider, model } = await this._ai('critique', prompt + statistics + baseCmp, { signal, state });
     const v = parseVerdict(output, MARKS.critique);
     this.manager?.grade?.(state.folder, state.request + '-round-' + r.n, 'result-review', { provider, model });
     if (this.manager?.inspect) {

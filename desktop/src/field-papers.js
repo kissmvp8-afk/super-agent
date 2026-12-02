@@ -358,10 +358,13 @@ function rank(papers, nowYear) {
 }
 
 // Search every index with every query. A down index is noted with structured diagnostics, not fatal; all of them down is.
-async function find({ queries, reportLinks = [], limit = 30, fetcher = fetch, now = new Date(), indexes = INDEXES, snowball = false, cache = null, signal, allowUnavailable = false }) {
+async function find({ queries, reportLinks = [], seedPapers = [], limit = 30, fetcher = fetch, now = new Date(), indexes = INDEXES, snowball = false, cache = null, signal, allowUnavailable = false }) {
   const nowYear = now.getFullYear(), from = nowYear - YEARS;
   const per = Math.min(50, Math.max(10, Math.ceil(limit * 1.5 / Math.max(1, queries.length))));
-  const groups = [{ from: 'Gemini 报告', items: fromReport(reportLinks) }];
+  const groups = [
+    { from: 'Gemini 报告', items: fromReport(reportLinks) },
+    ...(Array.isArray(seedPapers) && seedPapers.length ? [{ from: '个人文献库', items: seedPapers.map(p => ({ ...p, foundational: true, seed: true })) }] : []),
+  ];
   const down = [];
   const downDetails = [];
   let answered = false;
@@ -388,14 +391,14 @@ async function find({ queries, reportLinks = [], limit = 30, fetcher = fetch, no
     }
     groups.push({ from: INDEX_NAMES[id] || id, items: items.filter(p => p.title) });
   }
-  if (!allowUnavailable && !answered && !groups[0].items.length) throw new Error('论文检索都连不上，请检查网络后重试');
-  let merged = merge(groups).filter(p => p.report || p.foundational || !p.year || p.year >= from || (p.cites || 0) >= CLASSIC_MIN_CITES);
+  if (!allowUnavailable && !answered && !groups[0].items.length && !seedPapers.length) throw new Error('论文检索都连不上，请检查网络后重试');
+  let merged = merge(groups).filter(p => p.report || p.foundational || p.seed || !p.year || p.year >= from || (p.cites || 0) >= CLASSIC_MIN_CITES);
   if (snowball && merged.length) {
     const seeds = rank(merged, nowYear).slice(0, 3);
     const snow = await surveySources.snowballCitations(seeds, fetcher).catch(() => []);
     if (snow.length) {
       merged = merge([...groups, { from: '引文追踪', items: snow }])
-        .filter(p => p.report || p.foundational || !p.year || p.year >= from || (p.cites || 0) >= CLASSIC_MIN_CITES);
+        .filter(p => p.report || p.foundational || p.seed || !p.year || p.year >= from || (p.cites || 0) >= CLASSIC_MIN_CITES);
     }
   }
   return {

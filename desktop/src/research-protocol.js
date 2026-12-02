@@ -293,4 +293,119 @@ function checkStatisticalSoundness(runs = [], { metric = 'score', minSeeds = 3, 
   };
 }
 
-module.exports = { confirm, compare, measure, manifest, expected, digest, checkStatisticalSoundness, LIMITS };
+// Complementary error function approximation (Abramowitz & Stegun 7.1.26, max error < 1.5e-7) for pure-Node p-values.
+function erfcApprox(x) {
+  const z = Math.abs(x);
+  const t = 1 / (1 + 0.5 * z);
+  const r = t * Math.exp(
+    -z * z - 1.26551223 + t * (1.00002368 + t * (0.37409196 + t * (0.09678418 +
+    t * (-0.18628806 + t * (0.27886807 + t * (-1.13520398 + t * (1.48851587 +
+    t * (-0.82215223 + t * 0.17087277)))))))),
+  );
+  return x >= 0 ? r : 2 - r;
+}
+
+// Welch's two-sample comparison against baseline: returns mean delta, % gain, Cohen's d, Welch t, two-sided p-value, and verdict.
+function compareAgainstBaseline(baselineValues = [], treatmentValues = [], { lowerIsBetter = false } = {}) {
+  const b = (Array.isArray(baselineValues) ? baselineValues : []).map(Number).filter(Number.isFinite);
+  const t = (Array.isArray(treatmentValues) ? treatmentValues : []).map(Number).filter(Number.isFinite);
+  if (!b.length || !t.length) return { ok: false, verdict: '缺少基线或实验组样本，无法检验显著性', significant: false };
+  const mean = (arr) => arr.reduce((a, v) => a + v, 0) / arr.length;
+  const variance = (arr, m) => arr.length > 1 ? arr.reduce((a, v) => a + (v - m) ** 2, 0) / (arr.length - 1) : 0;
+  const mb = mean(b), mt = mean(t);
+  const vb = variance(b, mb), vt = variance(t, mt);
+  const delta = mt - mb;
+  const improvement = lowerIsBetter ? -delta : delta;
+  const relPct = Math.abs(mb) > 1e-12 ? (improvement / Math.abs(mb)) * 100 : null;
+  const pooledSd = Math.sqrt(((b.length - 1) * vb + (t.length - 1) * vt) / Math.max(1, b.length + t.length - 2));
+  const cohenD = pooledSd > 1e-12 ? improvement / pooledSd : null;
+  const se = Math.sqrt(vb / b.length + vt / t.length);
+  let tStat = null, pValue = null;
+  if (b.length >= 2 && t.length >= 2 && se > 1e-12) {
+    tStat = delta / se;
+    // Conservative df correction factor for small samples before normal-tail approximation
+    const dfNum = (vb / b.length + vt / t.length) ** 2;
+    const dfDen = (vb / b.length) ** 2 / (b.length - 1) + (vt / t.length) ** 2 / (t.length - 1);
+    const df = dfDen > 0 ? dfNum / dfDen : (b.length + t.length - 2);
+    const adj = Math.abs(tStat) * Math.sqrt(df / (df + 2));
+    pValue = Math.min(1, Math.max(0, erfcApprox(adj / Math.SQRT2)));
+  }
+  const significant = pValue != null ? pValue < 0.05 : false;
+  const direction = improvement > 0 ? '提升' : improvement < 0 ? '退步' : '持平';
+  const verdict = pValue == null
+    ? '单次样本对比（' + direction + ' ' + Number(Math.abs(delta).toFixed(4)) + '），至少各需 2 个随机种子才能检验统计显著性'
+    : significant
+      ? '统计显著' + direction + '（p=' + Number(pValue.toFixed(4)) + (cohenD != null ? '，Cohen\'s d=' + Number(cohenD.toFixed(2)) : '') + '）'
+      : '差异未达到统计显著（p=' + Number(pValue.toFixed(4)) + '，可能属于随机波动）';
+  return {
+    ok: true,
+    nBaseline: b.length,
+    nTreatment: t.length,
+    baselineMean: Number(mb.toFixed(6)),
+    treatmentMean: Number(mt.toFixed(6)),
+    delta: Number(delta.toFixed(6)),
+    improvement: Number(improvement.toFixed(6)),
+    relPct: relPct == null ? null : Number(relPct.toFixed(2)),
+    cohenD: cohenD == null ? null : Number(cohenD.toFixed(4)),
+    tStat: tStat == null ? null : Number(tStat.toFixed(4)),
+    pValue: pValue == null ? null : Number(pValue.toFixed(6)),
+    significant,
+    verdict,
+  };
+}
+
+// Generates deterministic per-seed commands so a single code commit can be replicated across N random seeds.
+function planMultiSeedBatch(baseCommand, seeds = [0, 1, 2], { envVar = 'SUPER_AGENT_SEED', placeholder = '{seed}' } = {}) {
+  const cmd = String(baseCommand || '').trim();
+  if (!cmd || /[\r\n]/.test(cmd)) throw new Error('训练或评估命令不能为空或包含换行');
+  const uniqueSeeds = [...new Set((Array.isArray(seeds) ? seeds : [0, 1, 2]).map(Number).filter(Number.isInteger))].slice(0, 10);
+  if (!uniqueSeeds.length) throw new Error('请至少提供一个整数随机种子');
+  if (!/^[A-Za-z_][A-Za-z0-9_]{0,40}$/.test(envVar)) throw new Error('种子环境变量名无效');
+  return uniqueSeeds.map((seed) => ({
+    seed,
+    command: cmd.includes(placeholder) ? cmd.replaceAll(placeholder, String(seed)) : envVar + '=' + seed + ' ' + cmd,
+  }));
+}
+
+// Structured leave-one-out ablation matrix generator for rigorous mechanism attribution.
+function planAblationMatrix(fullName = 'Full Method', components = [], { controlVars = [] } = {}) {
+  const cleanComps = [...new Set((Array.isArray(components) ? components : []).map((c) => String(c || '').trim()).filter(Boolean))].slice(0, 12);
+  const controls = (Array.isArray(controlVars) ? controlVars : []).map((c) => String(c || '').trim()).filter(Boolean);
+  return [
+    { id: 'A0', variant: String(fullName || 'Full Method').trim(), disabled: [], controls, role: 'full' },
+    ...cleanComps.map((comp, i) => ({
+      id: 'A' + (i + 1),
+      variant: 'w/o ' + comp,
+      disabled: [comp],
+      controls,
+      role: 'ablation',
+      expectation: '移除「' + comp + '」后核心指标应出现可测回落，以证明该组件贡献',
+    })),
+  ];
+}
+
+// Explicit falsifiable scientific hypothesis ledger entry linking survey gaps to controlled experiments.
+function registerHypothesis({ claim, mechanism = '', controlVars = [], expectedOutcome = '', falsificationRule = '', gapRef = '' } = {}) {
+  const c = String(claim || '').trim();
+  const f = String(falsificationRule || '').trim();
+  if (!c) throw new Error('科学假设必须写明核心主张（claim）');
+  if (!f) throw new Error('科学假设必须写明可证伪判据（falsificationRule）');
+  const id = 'H-' + digest([c, mechanism, f]).slice(0, 8);
+  return {
+    id,
+    claim: c.slice(0, 400),
+    mechanism: String(mechanism || '').trim().slice(0, 400),
+    controlVars: (Array.isArray(controlVars) ? controlVars : []).map((v) => String(v || '').trim()).filter(Boolean).slice(0, 12),
+    expectedOutcome: String(expectedOutcome || '').trim().slice(0, 300),
+    falsificationRule: f.slice(0, 300),
+    gapRef: String(gapRef || '').trim().slice(0, 200),
+    status: 'registered',
+    createdAt: Date.now(),
+  };
+}
+
+module.exports = {
+  confirm, compare, measure, manifest, expected, digest,
+  checkStatisticalSoundness, compareAgainstBaseline, planMultiSeedBatch, planAblationMatrix, registerHypothesis,
+  LIMITS,
+};

@@ -570,9 +570,20 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       };
       const linkCheck = await fp.verifyReportLinks(deep?.links || [], fetcher);
       signal.throwIfAborted();
+      // Auto-load any personal Zotero/BibTeX seed files placed in <project>/资料室/
+      const seedPapers = [];
+      try {
+        const roomDir = path.join(s.folder, '资料室');
+        if (fs.existsSync(roomDir)) {
+          for (const entry of fs.readdirSync(roomDir).filter(n => /\.bib$/i.test(n)).slice(0, 5)) {
+            const bibText = fs.readFileSync(path.join(roomDir, entry), 'utf8').slice(0, 200000);
+            seedPapers.push(...surveySources.parseSeedBibtex(bibText));
+          }
+        }
+      } catch { /* optional seed folder */ }
       const [found, platformResult] = await Promise.all([
         fp.find({
-          queries: [...new Set([...queries, ...counterQueries])], reportLinks: linkCheck.live, limit: settings.surveyPapers, fetcher, snowball: require('./deep-research').DEPTH_TIERS[settings.surveyDepth]?.snowball !== false, allowUnavailable: true, cache, signal,
+          queries: [...new Set([...queries, ...counterQueries])], reportLinks: linkCheck.live, seedPapers, limit: settings.surveyPapers, fetcher, snowball: require('./deep-research').DEPTH_TIERS[settings.surveyDepth]?.snowball !== false, allowUnavailable: true, cache, signal,
           indexes: fp.indexesFor({ keyOf, scholar: settings.scholarSearch && searchScholar ? (q, n, from) => searchScholar(q, n, from, signal, () => documents.stop(s.request)) : null }),
         }),
         surveySources.searchMultiPlatform({
@@ -583,6 +594,12 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       // Merge verified non-paper links from Deep Research into platform findings so GitHub/HF/docs links are never discarded.
       const extraWeb = (found.webSources || []).filter(w => !platformResult.items.some(i => i.link === w.link));
       if (extraWeb.length) platformResult.items.push(...extraWeb);
+      // Read actual README excerpts for top 3 GitHub repos so engineering/CUDA/benchmark hurdles are visible to the research lead.
+      const topRepos = platformResult.items.filter(i => i.kind === 'code' && /github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+/i.test(i.link || '')).slice(0, 3);
+      await Promise.all(topRepos.map(async repoItem => {
+        const readme = await surveySources.fetchRepoReadme(repoItem.repo || repoItem.link, { fetcher }).catch(() => null);
+        if (readme?.excerpt) repoItem.abstract = [repoItem.abstract, 'README 节选：' + readme.excerpt].filter(Boolean).join('\n').slice(0, 2400);
+      }));
       if (!found.papers.length && !platformResult.items.length) throw new Error('没有找到可核对的论文或平台资料，请补充线索后重试');
       onStage({ stage: 'read', found: found.found, total: found.papers.length, read: 0, down: found.down });
       const notes = await fp.study({ goal: s.goal, papers: found.papers, signal, ai: light,

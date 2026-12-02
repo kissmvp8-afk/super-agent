@@ -65,7 +65,25 @@ function evidence(floors, folder, id, research) {
         if (typeof source === 'string' && !sources.includes(source)) sources.push(source);
     }
     if (item.template !== 'research') continue;
-    for (const req of floors.floor(folder, item.floor).requests) {
+    const researchFloor = floors.floor(folder, item.floor);
+    const synthesis = item.package?.synthesis || null;
+    if (synthesis && synthesis.review?.agree !== false) {
+      if (synthesis.summary) addFact('跨方向综合结论：' + synthesis.summary, { type: 'synthesis', floor: item.floor, scope: '跨方向综合' });
+      if (synthesis.combination) addFact('跨方向推荐组合：' + synthesis.combination, { type: 'synthesis', floor: item.floor, scope: '跨方向综合' });
+      for (const inter of synthesis.interactions || []) {
+        if (inter?.effect) addFact('跨方向共同影响（' + (inter.rooms || []).join('×') + '）：' + inter.effect, { type: 'synthesis', floor: item.floor, scope: '跨方向交互' });
+      }
+    }
+    for (const j of [...(researchFloor?.jointHistory || []), researchFloor?.joint].filter(Boolean)) {
+      for (const jr of j.results || []) {
+        for (const [k, v] of Object.entries(jr.metrics || {})) {
+          if (!Number.isFinite(v)) continue;
+          addFact('联合实验 ' + (j.id || '') + '（' + (jr.stage || '联合') + '）的 ' + k + ' 实测为 ' + v,
+            { type: 'joint_measurement', joint: j.id, room: jr.room, round: jr.round, key: k, scope: '联合实验' });
+        }
+      }
+    }
+    for (const req of researchFloor.requests) {
       const state = research.get(req);
       if (!state) continue;
       for (const r of state.rounds || []) {
