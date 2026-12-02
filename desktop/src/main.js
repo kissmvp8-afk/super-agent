@@ -2081,13 +2081,17 @@ function registerActions() {
       return confirmExternal('允许这一次将灵感卡和总管笔记写入 Obsidian？',
         (card.status === 'archived' ? '把原卡移入归档：' : '同步：') + card.title + '\n' + roots.join('\n'));
     },
-    model:async (prompt,scope,readable = () => true) => {
+    model:async (prompt,scope,readable = () => true,{light = false} = {}) => {
       const folder = scope && folderForIdea(scope);
       const job = coordinatorJobFor(folder);
       if (!job) return null;
+      // An answer on a card is filed into it, not thought about anew: the light model of the same AI, unless the person picked this
+      // project's coordinator model themselves (2026-12-02, user: the 小区总管 answers too slowly).
+      const chosen = folder && projectStore.get(folder)?.coordinatorModel;
+      const modelOf = j => (light && !chosen ? providers.modelFor(j.provider,'light') || j.model : j.model);
       // a reply that is there but cannot be read counts as no answer, so the next coordinator is asked instead of the same one again
       const ask = async j => {
-        const out = (await runAI(j.provider,prompt,{folder,mode:lightMode(j.provider),model:j.model,secret:secretOf(j.provider),timeout:90000,purpose:scope ? '项目总管讨论想法' : '小区总管讨论想法'})).tail;
+        const out = (await runAI(j.provider,prompt,{folder,mode:lightMode(j.provider),model:modelOf(j),secret:secretOf(j.provider),timeout:light ? 60000 : 90000,purpose:scope ? '项目总管讨论想法' : '小区总管讨论想法'})).tail;
         return out && readable(out) ? out : null;
       };
       const got = await replyWithRelay(job, failed => coordinatorJobFor(folder, [failed]), ask);

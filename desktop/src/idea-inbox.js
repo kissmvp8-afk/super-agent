@@ -291,7 +291,16 @@ class IdeaInbox {
       };
       let model = null,
         by = null;
-      for (let attempt = 0; attempt < 2; attempt++) {
+      const everyone = () => experts.ids().map((id) => experts.get(id));
+      // An answer that leaves nothing to ask needs no AI: the card is ready and the next step is the person's 「建」 (2026-12-02,
+      // user: the 小区总管 was slow and kept asking). Follow-up answers on a card are read at the light level (main.js model).
+      let settled = false;
+      if (active && !fresh) {
+        const trial = structuredClone(active);
+        guide.apply(trial, text, {}, standards, projects, scope, everyone());
+        settled = !trial.missing.length;
+      }
+      for (let attempt = 0; attempt < 2 && !settled; attempt++) {
         doing.say(attempt ? '换个问法，再想一次' : active ? '正在把你的回答补进灵感卡' : '正在理解这个想法');
         const result = await this.s.model(
           guide.prompt({
@@ -301,6 +310,7 @@ class IdeaInbox {
           scope,
           // an answer that cannot be read goes on to the next coordinator at once (main.js model), not back to the same one
           (output) => guide.parse(output, !active),
+          { light: Boolean(active) },
         );
         if (!result) break;
         model = guide.parse(result.output, !active);
@@ -349,7 +359,7 @@ class IdeaInbox {
         standards,
         projects,
         scope,
-        experts.ids().map((id) => experts.get(id)),
+        everyone(),
       );
       c.file ||= noteName(c.title).slice(0, 38) + '-' + key + '.md';
       c.targetName = projects.find((p) => p.id === c.target)?.name || '';

@@ -29,6 +29,21 @@ const short = (s, max = 160) =>
         .trim()
         .slice(0, max)
     : '';
+// Quotes are compared without spaces and line breaks: a model re-flows a long answer, and that must not lose it (2026-12-02).
+const squeeze = (s) => String(s || '').replace(/\s+/g, '');
+const quoted = (text, quote) => typeof quote === 'string' && squeeze(quote) !== '' && squeeze(text).includes(squeeze(quote));
+// An answer to the question just asked: anything that is not small talk, a bare yes, 「你定吧」, a pointer back or a question alone.
+const answers = (text) =>
+  squeeze(text).length >= 4 &&
+  !casual(text) &&
+  !delegated(text) &&
+  !/^(?:继续|接着|上次|之前|刚才)/.test(text) &&
+  !(/[?？]\s*$/.test(text) && text.length < 40);
+// A first message this long already says what is wanted: who it is for and the first version's scope are guessed (and shown as
+// 「总管定的，可改」) instead of asked one by one. After two answers everything still missing is guessed the same way, so a card
+// never keeps asking (2026-12-02, user: a detailed survey ask was asked 「你试用时看到什么结果…」 again after answering it).
+const DETAILED = 80,
+  MAX_ANSWERS = 2;
 const qCount = (s) => (s.match(/[?？]/g) || []).length;
 // A reply that asks more than `max` questions keeps its other sentences and only the first `max` questions, so a talkative answer
 // is cut here instead of asking the AI again with the whole prompt.
@@ -88,7 +103,8 @@ function question(card, key, rules) {
     {
       who: '我猜是给你自己用的，对吗？',
       problem: '它最想帮你解决哪一件事？',
-      success: '你试用时，看到什么结果就觉得做成了？',
+      // 「试用」 fits a tool. A survey or an experiment is judged by what it hands back.
+      success: card.research ? '交回什么结果，你就觉得这次做成了？' : '你试用时，看到什么结果就觉得做成了？',
       first: '第一版只做哪一件事就够了？',
       skip: '还有什么可以留到以后再做？',
     }[key || first] || '关于「' + missing(card, rules)[0] + '」，你希望怎么定？'
@@ -150,14 +166,14 @@ function guidesLabel(key, prior, text) {
 }
 function fact(key, v) {
   if (key === 'success') {
-    const a = (Array.isArray(v) ? v : [v]).map((t) => short(t, 175)).filter(Boolean);
-    return a.length && a.length <= 2 ? a : null;
+    const a = (Array.isArray(v) ? v : [v]).map((t) => short(t, 400)).filter(Boolean);
+    return a.length && a.length <= 3 ? a : null;
   }
   return short(v) || null;
 }
 function apply(card, text, model, guide, projects, scope, available) {
   const usedGuesses = delegated(text),
-    yes = /^(对|是的|对的|没错|就这样|可以)[。！!\s]*$/.test(text);
+    yes = /^(对|是的|对的|没错|就这样|可以|可以的|合适|行|好的?|没问题)[。！!\s]*$/.test(text);
   const firstTurn = !card.originals.length;
   const oldKey = card.asked,
     prior = { ...card.guesses };
@@ -171,14 +187,12 @@ function apply(card, text, model, guide, projects, scope, available) {
       val = fact(key, item?.value);
     if (
       val &&
-      typeof item.quote === 'string' &&
-      item.quote.trim() &&
-      text.includes(item.quote) &&
+      quoted(text, item.quote) &&
       [val].flat().every((s) => (s.match(/\d+(?:\.\d+)?/g) || []).every((n) => item.quote.includes(n)))
     ) {
       // A paraphrase can inform our understanding. A hard requirement must be traceable to the person's words.
-      const quoted = [val].flat().every((s) => item.quote.includes(s)) ? val : fact(key, item.quote);
-      card.facts[key] = { value: quoted, source: '用户说的', quote: item.quote };
+      const inQuote = [val].flat().every((s) => quoted(item.quote, s)) ? val : fact(key, item.quote);
+      card.facts[key] = { value: inQuote, source: '用户说的', quote: item.quote };
     }
     const g = fact(key, model.guesses?.[key]);
     if (g) card.guesses[key] = g;
@@ -198,17 +212,11 @@ function apply(card, text, model, guide, projects, scope, available) {
       if (match) card.facts[key] = { value: fact(key, match[1]), source: '用户说的', quote: match[0] };
     }
   }
-  if (
-    !model.kind &&
-    !firstTurn &&
-    oldKey &&
-    !card.facts[oldKey] &&
-    !usedGuesses &&
-    !yes &&
-    !/^(继续|接着|上次|之前|刚才)/.test(text) &&
-    !intent(text)
-  ) {
-    card.facts[oldKey] = { value: fact(oldKey, text), source: '用户说的', quote: text };
+  // What the person wrote in answer to the question just asked is that answer, whether or not the model managed to quote it
+  // word for word (2026-12-02: a long, re-flowed success answer was dropped and the same question came back).
+  if (!firstTurn && oldKey && !card.facts[oldKey] && !yes && answers(text)) {
+    const value = fact(oldKey, text);
+    if (value) card.facts[oldKey] = { value, source: '用户说的', quote: text };
   }
   if (!firstTurn && oldKey && card.offered === oldKey && !correction && /^(不是|不对|其实)/.test(text)) {
     card.corrections.push(guidesLabel(oldKey, prior[oldKey], text));
@@ -264,6 +272,11 @@ function apply(card, text, model, guide, projects, scope, available) {
           (Array.isArray(model.experts) && model.experts.includes(p.id))),
     )
     .map((p) => ({ id: p.id, name: p.name }));
+  const answered = card.originals.length - 1;
+  const guessNow =
+    answered >= MAX_ANSWERS ? Object.keys(fields) : squeeze(card.originals[0]).length >= DETAILED ? ['who', 'first', 'skip'] : [];
+  for (const key of guessNow)
+    if (!card.facts[key]) card.facts[key] = { value: card.guesses[key] || guess(card, key), source: '总管定的，可改' };
   card.missing = missing(card, guide.checks);
   card.asked = Object.keys(fields).find((k) => !card.facts[k]) || null;
   let reply = short(model.reply, 700);
