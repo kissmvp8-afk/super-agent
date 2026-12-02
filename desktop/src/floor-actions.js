@@ -497,10 +497,13 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     paperDrafts:folder=>{const s=takeover.get(folder);return s?.layers.includes('writing')?s.info.writing.chapters:[];},
     paperReference: async (id, label) => {
       const url = require('./source-link').linkIn(label);
-      if (!url || !/^https:\/\/(?:doi\.org|arxiv\.org|github\.com)\//i.test(url)) return null;
+      if (!url || !/^https:\/\/(?:doi\.org|arxiv\.org|github\.com|openreview\.net|aclanthology\.org|pmc\.ncbi\.nlm\.nih\.gov|europepmc\.org|pubmed\.ncbi\.nlm\.nih\.gov|huggingface\.co)\//i.test(url)) return null;
       const source = new URL(url);
-      const meta = await paper.bib.resolveMetadata(source.origin + source.pathname, expertServices.offline?.() ? null : externalFetch);
-      return meta.doi || meta.arxiv || meta.note ? meta : null;
+      const cleanUrl = source.hostname === 'openreview.net' && source.searchParams.get('id')
+        ? source.origin + source.pathname + '?id=' + encodeURIComponent(source.searchParams.get('id'))
+        : source.origin + source.pathname;
+      const meta = await paper.bib.resolveMetadata(cleanUrl, expertServices.offline?.() ? null : externalFetch);
+      return meta.doi || meta.arxiv || meta.booktitle || meta.journal || meta.note ? meta : null;
     },
     paperSources:(folder,data)=>require('./paper-sources').resolveSources(data,[folder,vaultOf(folder)],expertServices.offline?.()?null:undefined),
     paperEvidence:(folder,id)=>{
