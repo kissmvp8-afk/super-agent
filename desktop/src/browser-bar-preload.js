@@ -11,5 +11,6 @@ contextBridge.exposeInMainWorld('browserBar', Object.freeze({
   hold: on => ipcRenderer.invoke('browserbar:hold', Boolean(on)),
   reply: text => ipcRenderer.invoke('browserbar:reply', String(text || '')),
   openFolder: () => ipcRenderer.invoke('browserbar:folder'),
+  saveSnapshot: () => ipcRenderer.invoke('browserbar:snapshot'),
   onState: fn => ipcRenderer.on('browser:state', (_event, state) => fn(state)),
 }));

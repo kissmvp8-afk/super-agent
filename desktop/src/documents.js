@@ -125,14 +125,28 @@ class Documents extends FloorRuns {
     return s;
   }
 
+  planRebuttal(folder, id, text) {
+    const s = this._document(folder, id);
+    paperWork.planRebuttal(s, text);
+    this.save(s);
+    return s;
+  }
+
+  updateRebuttalItem(folder, id, itemId, patch = {}) {
+    const s = this._document(folder, id);
+    paperWork.updateRebuttalItem(s, itemId, patch);
+    this.save(s);
+    return s;
+  }
+
   async rebuildPaper(folder, id, options = {}) {
     const s = this._document(folder, id);
     const original = JSON.stringify(s);
     if (Object.hasOwn(options, 'format')) {
       paperWork.reformat(s, options.format);
-      if (Object.hasOwn(options, 'anonymous')) {
+      if (Object.hasOwn(options, 'anonymous') || Object.hasOwn(options, 'includeManifest')) {
         const opts = paper.options({ ...s.paper, ...options });
-        Object.assign(s.paper, { anonymous: false, authorNames: [], institutions: [] }, opts);
+        Object.assign(s.paper, { anonymous: false, authorNames: [], institutions: [], includeManifest: false }, opts);
       }
     }
     else if (s.status !== 'done' || !s.paper?.bundle) throw new Error('请等论文交付后再生成 PDF');

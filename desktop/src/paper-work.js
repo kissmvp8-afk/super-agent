@@ -92,6 +92,26 @@ async function evidenceFor(engine, s) {
   return { ...evidence, texts: { ...evidence.texts, ...resolved } };
 }
 
+function planRebuttal(s, text) {
+  if (!s?.paper?.bundle) throw new Error('请等论文成品生成后再拆解审稿意见');
+  const raw = typeof text === 'string' ? text.trim() : '';
+  if (!raw || raw.length > 20000) throw new Error('请粘贴 1～20000 字的审稿意见');
+  const items = paper.bib.buildRebuttalPlan(raw);
+  if (!items.length) throw new Error('未能从输入中拆出具体的审稿意见条款');
+  s.paper.rebuttal = { at: Date.now(), items };
+  return s.paper.rebuttal;
+}
+
+function updateRebuttalItem(s, itemId, patch = {}) {
+  const list = s?.paper?.rebuttal?.items;
+  if (!Array.isArray(list)) throw new Error('还没有拆解审稿意见');
+  const item = list.find(x => x.id === itemId);
+  if (!item) throw new Error('找不到这条审稿意见');
+  if (patch.status && ['pending', 'in_progress', 'done'].includes(patch.status)) item.status = patch.status;
+  if (typeof patch.response === 'string') item.response = patch.response.trim().slice(0, 2000);
+  return item;
+}
+
 async function buildBundle(engine, s, retryPdf = false) {
   const refs = {};
   for (const { id, text } of paper.citedSources(s.paper.sections, s.paper.evidence)) {
@@ -103,6 +123,8 @@ async function buildBundle(engine, s, retryPdf = false) {
     }
   }
   s.paper.references = refs;
+  const secMap = Object.fromEntries((s.paper.sections || []).map(c => [c.title, c]));
+  s.paper.numericAudit = paper.bib.auditNumericConsistency(secMap, s.paper.evidence);
   return paper.build(engine.paperRoot, s, undefined, retryPdf);
 }
 
@@ -275,4 +297,4 @@ async function advance(engine, s, signal) {
   s.status = 'done';
   engine.save(s);
 }
-module.exports = { configure, reviseSection, reformat, correctEvidence, confirmEvidence, evidenceFor, buildBundle, advance };
+module.exports = { configure, reviseSection, reformat, correctEvidence, confirmEvidence, planRebuttal, updateRebuttalItem, evidenceFor, buildBundle, advance };

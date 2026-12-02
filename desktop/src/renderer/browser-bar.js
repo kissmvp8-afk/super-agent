@@ -23,6 +23,20 @@
   $('stop').addEventListener('click', () => api.stop());
   $('done').addEventListener('click', () => api.reply('好了'));
   $('folder').addEventListener('click', () => api.openFolder());
+  $('snapshot').addEventListener('click', async () => {
+    const btn = $('snapshot');
+    btn.disabled = true;
+    try {
+      const res = await api.saveSnapshot();
+      btn.textContent = res?.ok ? '已存' : '存笔记';
+      setTimeout(() => { btn.textContent = '存笔记'; }, 2200);
+    } catch {
+      btn.textContent = '存失败';
+      setTimeout(() => { btn.textContent = '存笔记'; }, 2200);
+    } finally {
+      btn.disabled = false;
+    }
+  });
   $('again').addEventListener('click', () => { state = { ...state, result: '' }; render(); $('task').focus(); });
 
   function render() {

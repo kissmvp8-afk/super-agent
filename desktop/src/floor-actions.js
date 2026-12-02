@@ -75,8 +75,18 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
   const routines = require('./routines');
   const recurring = new routines.Routines({
     store:floors, changed:folder=>send('floors:changed',{folder}), notify,
-    read:(folder, source)=>source==='rounds' ? {rows:routines.researchRows(floors.data.projects[folder],id=>research.get(id))}
-      : routines.projectRows(folder,where=>backend().request('request.list',{folder:where,all:true})),
+    read:(folder, source, floor)=>{
+      if (source === 'external') {
+        if (expertServices.offline?.()) return { findings: [], ids: floor?.routine?.known || [], alert: '' };
+        const proj = floors.data.projects[folder];
+        const surveyDocs = (proj?.floors || []).filter(f => f.template === 'survey').flatMap(f => f.requests.map(r => documents.get(r)).filter(Boolean));
+        const keywords = [...new Set([floor?.goal, ...surveyDocs.map(d => d.goal)].filter(Boolean))].slice(0, 3);
+        const repos = [...new Set(surveyDocs.flatMap(d => (d.field?.repos || []).filter(r => r.kind === 'code').map(r => r.title)))].slice(0, 5);
+        return routines.externalWatch({ keywords, repos, knownIds: floor?.routine?.known || [], fetcher: externalFetch });
+      }
+      return source==='rounds' ? {rows:routines.researchRows(floors.data.projects[folder],id=>research.get(id))}
+        : routines.projectRows(folder,where=>backend().request('request.list',{folder:where,all:true}));
+    },
     write:async (folder,floor,body,signal)=>{
       const job=offices.job('execution');
       if (!job?.provider) throw new Error('请连接一位 AI，再点现在检查');
@@ -699,6 +709,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       send('floors:changed', { folder: state.folder });
     },
     remind: (title, body) => notify(null, title, body),
+    lookupFailure: errorText => expertServices.offline?.() ? null : require('./survey-sources').lookupFailureSolutions(errorText, { fetcher: externalFetch }),
   });
 
   // An app that was closed (or a computer that slept) while a floor ran: a training still running on its machine is picked up
@@ -747,6 +758,11 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     else if (action === 'scholar') settings.setScholarSearch(value === true);
     else if (action === 'key-save') { if (!ids.includes(value)) throw new Error('refused'); credentials.set('papers-' + value, key); }
     else if (action === 'key-remove') { if (!ids.includes(value)) throw new Error('refused'); credentials.remove('papers-' + value); }
+    else if (action === 'diagnose') {
+      if (expertServices.offline?.()) throw new Error('当前处于离线模式，无法检测外部连通性');
+      const connectivity = await require('./survey-sources').diagnoseConnectivity(externalFetch);
+      return { ...papersView(), connectivity };
+    }
     else if (action !== 'view') throw new Error('refused');
     return papersView();
   }));
@@ -1122,10 +1138,24 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     }
     if (['configure', 'revise-section', 'correct-evidence', 'confirm-evidence'].includes(action)) {
       documents.editPaper(p.folder, request, action, input || {});
+    } else if (action === 'plan-rebuttal') {
+      documents.planRebuttal(p.folder, request, input?.text || '');
+    } else if (action === 'rebuttal-status') {
+      documents.updateRebuttalItem(p.folder, request, input?.id, { status: input?.status, response: input?.response });
+    } else if (action === 'rebuttal-revise') {
+      const s = documents.get(request);
+      const item = s?.paper?.rebuttal?.items?.find(x => x.id === input?.id);
+      if (!item) throw new Error('找不到这条审稿意见');
+      documents.updateRebuttalItem(p.folder, request, item.id, { status: 'in_progress' });
+      documents.editPaper(p.folder, request, 'revise-section', { index: Number(input?.index), note: '回应审稿意见 ' + item.id + '：' + item.comment });
     } else if (action === 'supply') {
       documents.supply(p.folder, request, input || {});
     } else if (action === 'reformat' || action === 'retry-pdf') {
-      const options = action === 'reformat' ? { format: input?.format, ...(typeof input?.anonymous === 'boolean' ? { anonymous: input.anonymous, authorNames: input.authorNames, institutions: input.institutions } : {}) } : {};
+      const options = action === 'reformat' ? {
+        format: input?.format,
+        ...(typeof input?.anonymous === 'boolean' ? { anonymous: input.anonymous, authorNames: input.authorNames, institutions: input.institutions } : {}),
+        ...(typeof input?.includeManifest === 'boolean' ? { includeManifest: input.includeManifest } : {}),
+      } : {};
       const state = await documents.rebuildPaper(p.folder, request, options);
       if (action === 'reformat' && vaultOf(p.folder)) await syncDelivery(state, true);
     } else if (action === 'export-zip') {
