@@ -280,9 +280,9 @@ class Research extends FloorRuns {
   // onEvent(kind, payload): to the page (and phone). notes(request, round, state): write the round to Obsidian (or nothing).
   // finished(request, handoff): the floor is done. remind(title, body): a calm system notice.
   constructor({ dir, runAI, who, relay = null, workspaceFor, discard = () => {}, machines, machineStore, budget = null, manager = null, onEvent = () => {}, notes = async () => {},
-    finished = async () => {}, remind = () => {}, stageRefs = null, vaultOf = null, template = templates.load('research'), now = () => Date.now(), pollMs = 20000 }) {
+    finished = async () => {}, remind = () => {}, lookupFailure = null, stageRefs = null, vaultOf = null, template = templates.load('research'), now = () => Date.now(), pollMs = 20000 }) {
     super();
-    Object.assign(this, { dir, runAI, who, relay, workspaceFor, discard, machines, machineStore, budget, manager, onEvent, notes, finished, remind, stageRefs, vaultOf, template, now, pollMs });
+    Object.assign(this, { dir, runAI, who, relay, workspaceFor, discard, machines, machineStore, budget, manager, onEvent, notes, finished, remind, lookupFailure, stageRefs, vaultOf, template, now, pollMs });
     this.loop = template.loop || {};
     this.deliveries = new SingleFlight();
     this.publications = new SingleFlight();
@@ -1108,9 +1108,22 @@ class Research extends FloorRuns {
         if(machine.assigned?.gpu!=null)throw new ResearchError(why+'。请核对本槽位日志；如显存不够，可换整卡槽位或调小 batch');
         if (r.fixes < (this.loop.crash_fixes || 1)) {
           r.fixes += 1;
-          r.problems = [why + '，最后的输出是：\n' + st.tail.slice(-1500)];
+          let hintText = '';
+          if (typeof this.lookupFailure === 'function') {
+            try {
+              const found = await Promise.race([
+                this.lookupFailure(st.tail.slice(-800)),
+                new Promise(resolve => setTimeout(() => resolve(null), 4500)),
+              ]);
+              if (found?.items?.length) {
+                r.failureHints = found.items.slice(0, 4).map(it => ({ source: it.source, title: it.title, link: it.link }));
+                hintText = '\n开源社区同类报错线索（供排查参考）：\n' + r.failureHints.map(h => '- [' + h.source + '] ' + h.title + ' ' + h.link).join('\n');
+              }
+            } catch { /* troubleshooting lookup is best-effort */ }
+          }
+          r.problems = [why + '，最后的输出是：\n' + st.tail.slice(-1500) + hintText];
           r.step = 'change';
-          this._log(state, { who: 'machine', step: 'run', text: why + '，交给 AI 改一次再试' });
+          this._log(state, { who: 'machine', step: 'run', text: why + (hintText ? '（已检索同类报错线索），交给 AI 改一次再试' : '，交给 AI 改一次再试') });
           return;
         }
         throw new ResearchError(why + '：' + st.tail.trim().split('\n').slice(-3).join(' ').slice(0, 300));

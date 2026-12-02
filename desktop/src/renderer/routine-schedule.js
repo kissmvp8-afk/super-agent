@@ -26,14 +26,14 @@
     const period =
       input.period ?? (/工作日/.test(goal) ? 'weekdays' : /每天|每日|每晚|每早/.test(goal) ? 'daily' : 'weekly');
     const day = input.day ?? (weekly ? DAYS.indexOf(weekly[1].replace('天', '日')) : 5);
-    const source = input.source ?? (/训练|实验|指标|研究轮次|奖励/.test(goal) ? 'rounds' : 'project');
+    const source = input.source ?? (/新论文|论文更新|外部巡检|仓库更新|依赖漏洞|CVE|arxiv|github\s*监控/i.test(goal) ? 'external' : /训练|实验|指标|研究轮次|奖励/.test(goal) ? 'rounds' : 'project');
     if (
       !['daily', 'weekdays', 'weekly'].includes(period) ||
       !Number.isInteger(day) ||
       day < 0 ||
       day > 6 ||
       !/^([01]\d|2[0-3]):[0-5]\d$/.test(time) ||
-      !['rounds', 'project'].includes(source)
+      !['rounds', 'project', 'external'].includes(source)
     )
       throw new Error('请确认检查日期、时间和要看的变化');
     if (input.ai !== undefined && typeof input.ai !== 'boolean') throw new Error('请确认是否要 AI 写简报');
@@ -51,7 +51,7 @@
     ' ' +
     s.time +
     ' · ' +
-    (s.source === 'rounds' ? '有新实验才更新' : '项目有新进度才更新') +
+    (s.source === 'external' ? '有新论文/仓库或漏洞才更新' : s.source === 'rounds' ? '有新实验才更新' : '项目有新进度才更新') +
     (s.ai ? '并请 AI 写简报' : '');
   const api = { schedule, words };
   if (typeof module === 'object' && module.exports) module.exports = api;

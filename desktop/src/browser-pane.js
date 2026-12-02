@@ -479,9 +479,16 @@ class BrowserPane {
   }
 
   // Saves the currently open page (title, URL, extracted text, outside links) as a Markdown note for the survey floor.
+  // targetDir is { root, parts } (a project folder and the 资料室 inside it, checked for links) or a plain folder.
   async saveSnapshot(targetDir) {
     const page = await this.report(120000);
     if (!page || !page.text) throw new Error('当前页面没有可保存的内容');
+    // A signed-in page can show keys or tokens: they are masked before the note reaches disk (and, later, any AI).
+    const { scrubText, blockingKinds } = require('./redaction');
+    const scrubbed = scrubText(page.text);
+    if (!scrubbed || blockingKinds(scrubbed.text).length) throw new Error('这一页含有账号密钥之类的内容，没有存');
+    page.text = scrubbed.text;
+    if (targetDir && typeof targetDir === 'object') targetDir = require('./vault-files').locate(targetDir.root, targetDir.parts);
     fs.mkdirSync(targetDir, { recursive: true });
     const slug = String(page.title || hostOf(page.url) || 'snapshot')
       .replace(/[\\/:*?"<>|\r\n]+/g, ' ').replace(/\s+/g, '-').slice(0, 60).replace(/^-|-$/g, '') || 'snapshot';
@@ -497,7 +504,7 @@ class BrowserPane {
       '',
       ...(page.links?.length ? ['## 页面链接', '', ...page.links.slice(0, 60).map(u => '- ' + u), ''] : []),
     ].join('\n');
-    fs.writeFileSync(file, md, 'utf8');
+    fs.writeFileSync(file, md, { encoding: 'utf8', flag: 'wx' });
     return { file, title: page.title || page.url, url: page.url, chars: page.text.length };
   }
 

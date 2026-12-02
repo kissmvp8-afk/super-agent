@@ -94,6 +94,14 @@ function compare(source, snapshot, known) {
     ids = [],
     lines = [],
     alerts = [];
+  if (source === 'external') {
+    const nextIds = Array.isArray(snapshot?.ids) ? snapshot.ids : [...known];
+    for (const f of snapshot?.findings || []) {
+      lines.push('- **' + cell(f.title) + '**' + (f.link ? ' ' + f.link : '') + (f.suggestion ? ' — 建议：' + cell(f.suggestion) : ''));
+      if (f.actionable) alerts.push(cell(f.title));
+    }
+    return { ids: nextIds, body: lines.join('\n'), alert: snapshot?.alert || alerts[0] || '' };
+  }
   if (source === 'rounds') {
     const last = new Map();
     for (const r of snapshot.rows) {
@@ -186,7 +194,7 @@ class Routines {
     r.status = 'checking';
     this.store.save();
     try {
-      const view = await this.read(folder, r.schedule.source);
+      const view = await this.read(folder, r.schedule.source, floor);
       const result = compare(r.schedule.source, view, r.known || []);
       if (stopped()) return;
       r.checked = now;

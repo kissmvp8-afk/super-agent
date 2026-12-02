@@ -1561,13 +1561,22 @@
         fmtLabel.append(format);
         const bar = el('div', 'doc-actions');
         const identity = { anonymous: Boolean(d.paper.anonymous), authorNames: d.paper.authorNames, institutions: d.paper.institutions };
-        bar.append(docAct('按这个目录写作', 'primary', 'configure', () => ({ chapters: chapters.value.split(/\n/), format: format.value, ...identity })));
-        setup.append(chLabel, fmtLabel, window.FloorsView.identityOptions(identity), bar);
+        const manLabel = el('label', 'fl-check');
+        const manCheck = el('input'); manCheck.type = 'checkbox'; manCheck.checked = Boolean(d.paper.includeManifest);
+        manLabel.append(manCheck, el('span', '', '导出时附带 SHA-256 证据复现清单（evidence-manifest.json）'));
+        bar.append(docAct('按这个目录写作', 'primary', 'configure', () => ({ chapters: chapters.value.split(/\n/), format: format.value, includeManifest: manCheck.checked, ...identity })));
+        setup.append(chLabel, fmtLabel, window.FloorsView.identityOptions(identity), manLabel, bar);
         shell.append(setup);
       }
 
       if (d.exportedZip) showToast('已打包 Overleaf 压缩包：' + d.exportedZip);
       if (d.paper) {
+        if (d.paper.numericAudit && d.paper.numericAudit.ok === false && d.paper.numericAudit.issues?.length) {
+          const warnCard = el('section', 'card doc-audit-warn');
+          warnCard.append(el('div', 'tag', '数值一致性核查提醒（' + d.paper.numericAudit.issues.length + ' 处）'));
+          for (const it of d.paper.numericAudit.issues.slice(0, 6)) warnCard.append(el('p', 'note', '⚠ ' + it.message));
+          shell.append(warnCard);
+        }
         const secWrap = el('div', 'doc-sections');
         for (const [idx, c] of d.paper.sections.entries()) {
           const needsReview = Boolean(c.proof?.decision && c.proof.decision !== 'ALLOW');
@@ -1653,8 +1662,37 @@
             for (const [value, label] of Object.entries(window.FloorsView.paperFormats)) fmtSel.add(new Option(label, value));
             fmtSel.value = d.paper.format || 'article';
             const identity = { anonymous: Boolean(d.paper.anonymous), authorNames: d.paper.authorNames, institutions: d.paper.institutions };
-            fmtRow.append(el('span', 'note', '免重跑切换模板：'), fmtSel, window.FloorsView.identityOptions(identity), docAct('切换模板重编', 'link', 'reformat', () => ({ format: fmtSel.value, ...identity })));
+            const manToggle = el('label', 'fl-check');
+            const manBox = el('input'); manBox.type = 'checkbox'; manBox.checked = Boolean(d.paper.includeManifest);
+            manToggle.append(manBox, el('span', '', '附 SHA-256 证据清单'));
+            fmtRow.append(el('span', 'note', '免重跑切换模板：'), fmtSel, window.FloorsView.identityOptions(identity), manToggle, docAct('切换模板重编', 'link', 'reformat', () => ({ format: fmtSel.value, includeManifest: manBox.checked, ...identity })));
             bCard.append(fmtRow);
+
+            const reb = el('details', 'doc-rebuttal');
+            if (d.paper.rebuttal?.items?.length) reb.open = true;
+            reb.append(el('summary', '', '审稿意见 / Rebuttal 拆解' + (d.paper.rebuttal?.items?.length ? '（' + d.paper.rebuttal.items.filter(x => x.status === 'done').length + '/' + d.paper.rebuttal.items.length + ' 已处理）' : '')));
+            const rebInput = el('textarea');
+            rebInput.rows = 3;
+            rebInput.placeholder = '粘贴审稿人的 Weaknesses / Comments（支持编号、要点或 R1/Q1 格式），自动拆成补实验、补文献和改正文清单';
+            rebInput.setAttribute('aria-label', '粘贴审稿意见');
+            reb.append(rebInput, el('div', 'doc-actions', docAct('拆解审稿意见', 'secondary', 'plan-rebuttal', () => ({ text: rebInput.value }))));
+            for (const item of d.paper.rebuttal?.items || []) {
+              const rRow = el('div', 'doc-rebuttal-item');
+              const statusLabel = item.status === 'done' ? '已处理' : item.status === 'in_progress' ? '处理中' : '待处理';
+              rRow.append(el('p', 'note', '[' + item.id + ' · ' + statusLabel + '] ' + (item.actions || []).join(' / ') + ' — ' + item.comment));
+              const rActs = el('div', 'doc-actions');
+              if (item.status !== 'done') rActs.append(docAct('标为已处理', 'link', 'rebuttal-status', () => ({ id: item.id, status: 'done' })));
+              else rActs.append(docAct('重新打开', 'link', 'rebuttal-status', () => ({ id: item.id, status: 'pending' })));
+              if (d.paper.sections?.length) {
+                const secSel = el('select');
+                secSel.setAttribute('aria-label', '选择要修订的章节');
+                d.paper.sections.forEach((sec, si) => secSel.add(new Option(sec.title, String(si))));
+                rActs.append(secSel, docAct('按此意见重写所选章节', 'link', 'rebuttal-revise', () => ({ id: item.id, index: Number(secSel.value) })));
+              }
+              rRow.append(rActs);
+              reb.append(rRow);
+            }
+            bCard.append(reb);
           }
           if (bundle.reason) bCard.append(el('p', 'note', bundle.reason));
           shell.append(bCard);
@@ -2334,6 +2372,9 @@
       }
       return row;
     }));
+    if (Array.isArray(v.connectivity)) {
+      $('papers-connectivity').replaceChildren(...v.connectivity.map(c => el('div', '', (c.ok ? '✓ ' : '✗ ') + c.name + ' · ' + (c.ok ? c.ms + 'ms' : (c.diagnosis?.label || '不可达')))));
+    }
   }
   async function papersDo(action, value, key) {
     try { renderPapers(await api.papers(action, value, key)); } catch (error) { showToast(plainError(error)); }
@@ -2343,6 +2384,10 @@
   $('papers-engine').onchange = e => papersDo('engine', e.target.value);
   $('papers-count').onchange = e => papersDo('count', Number(e.target.value));
   $('papers-scholar').onchange = e => papersDo('scholar', e.target.checked);
+  if ($('papers-diagnose')) $('papers-diagnose').onclick = async () => {
+    $('papers-connectivity').textContent = '正在检测各调研数据源连通性…';
+    await papersDo('diagnose');
+  };
   api.onCleaningChanged(v => { state.cleaner = v; renderCleaning(); loadProjects(); });
   function professionalOffer(id, pending) {
     const box = $(id);
