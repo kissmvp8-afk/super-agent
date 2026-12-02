@@ -37,9 +37,9 @@
       </div>
     </div>
     <div id="hands-wrap" class="hands-wrap" hidden>
-      <button id="autopilot-button" class="chip compact autopilot" aria-pressed="false" aria-expanded="false" aria-controls="hands-menu"
-        title="要你管多少：三档任选。删文件、写到项目外、花钱联网、碰账号密钥，任何一档都会先问你"><span class="auto-dot" aria-hidden="true">●</span> <span id="hands-label">我盯着</span></button>
-      <div id="hands-menu" class="hands-menu" hidden role="menu" aria-label="要你管多少"></div>
+      <!-- (2026-12-02) a status, not a menu: say 「全交给 AI」「省心托管」「我盯着」 to the project assistant (raising it asks for one tap) -->
+      <span id="autopilot-button" class="chip compact autopilot status-chip" role="status"
+        title="托管档位。要改就跟项目助手说「全交给 AI」「省心托管」或「我盯着」；删文件、写到项目外、花钱联网、碰账号密钥，任何一档都会先问你"><span class="auto-dot" aria-hidden="true">●</span> <span class="hands-prefix">托管 · </span><span id="hands-label">我盯着</span></span>
     </div>
   </header>
 
@@ -60,10 +60,7 @@
     <p id="projects-empty" class="muted projects-empty" hidden>还没有项目。在首页说说你的想法，聊清楚了我帮你建一个。</p>
     <span id="projects-error" class="error" role="alert"></span>
     <div class="side-foot">
-      <button id="helpers-button" class="nav-item" type="button"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="9" r="3"/><circle cx="16.5" cy="10" r="2.3"/><path d="M3.5 19c.8-3 3-4.5 5.5-4.5s4.7 1.5 5.5 4.5M14 15.4c2.6-.6 5 .6 6 3.6"/></svg>AI 助手 <span id="helpers-dots" class="dots"></span></button>
-      <button id="phone-button" class="nav-item" type="button" title="用手机扫一下，就能在手机上发需求、看进度、做决定"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="3" width="10" height="18" rx="2.5"/><path d="M11 18h2"/></svg>用手机连接</button>
-      <button id="browser-button" class="nav-item" type="button" title="一个看得见的浏览器：你登录一次网站，AI 就能帮你在网页上点、填、查、导出"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.4 2.3 3.6 5.1 3.6 8.5s-1.2 6.2-3.6 8.5c-2.4-2.3-3.6-5.1-3.6-8.5s1.2-6.2 3.6-8.5z"/></svg>浏览器</button>
-      <button id="permits-button" class="nav-item" type="button" title="你批准过什么、软件学到了哪些习惯、哪些操作始终问你"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg>授权记录</button>
+      <button id="settings-button" class="nav-item" type="button" title="派活和花钱、笔记和论文、专业模式（⌘,）"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8"/></svg>设置</button>
     </div>
   </aside>
   <main>
@@ -81,7 +78,7 @@
       <div class="home-bottom">
         <div id="repo-picker" class="repo-picker" hidden></div>
         <form id="assistant-form" class="assistant-form">
-          <textarea id="assistant-input" rows="2" maxlength="4000" placeholder="说个灵感，或者问问项目进度…"></textarea>
+          <textarea id="assistant-input" rows="1" maxlength="4000" placeholder="说个灵感，或者问问项目进度…"></textarea>
           <button id="assistant-send" class="assistant-send" type="submit" aria-label="问小区总管" disabled>↑</button>
         </form>
         <div id="assistant-hints" class="assistant-hints">
@@ -123,18 +120,23 @@
         <div id="floor-steps-slot" class="floor-steps-slot"></div>
       </div>
       <button id="scroll-bottom" class="scroll-bottom" type="button" hidden title="回到底部最新消息" aria-label="回到底部最新消息">↓ 回到底部</button>
-      <form id="composer" class="composer">
-        <textarea id="input" rows="1" maxlength="20000" aria-keyshortcuts="Meta+Enter Control+Enter" placeholder="直接和项目助手说：提需求、问进度、讨论方案都行……（可直接粘贴或拖入参考截图）"></textarea>
-        <div id="composer-refs" class="ref-strip" hidden aria-label="附带的参考图"></div>
+      <!-- (2026-12-01) one rounded bar, like a message box on a phone: ＋ (a picture), the words, the round send. The habits the app
+           keeps and each AI's remaining quota sit on one faint line above it instead of inside it. -->
+      <!-- (2026-12-02) the assistant speaks first: one or two things you could say now, from what the project is waiting for -->
+      <div id="say-ideas" class="say-ideas" hidden aria-label="可以这样说"></div>
+      <div class="composer-aux">
         <div id="memory-line" class="memory-line" hidden aria-label="记得你的习惯"></div>
+        <div id="quota-rings" class="quota-rings" aria-label="各家 AI 的剩余额度" hidden></div>
+      </div>
+      <form id="composer" class="composer">
+        <div id="composer-refs" class="ref-strip" hidden aria-label="附带的参考图"></div>
+        <span id="composer-doing" class="composer-doing" hidden></span>
         <div class="composer-row">
-          <div id="quota-rings" class="quota-rings" aria-label="各家 AI 的剩余额度" hidden></div>
           <input id="ref-picker" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
-          <button id="ref-add" class="link ref-add" type="button" title="附带参考图或报错截图（最多 4 张，也可直接粘贴）">＋ 贴图</button>
-          <span id="composer-doing" class="composer-doing" hidden></span>
-          <span id="error" class="error" role="alert"></span>
-          <button id="send" class="primary" type="submit" title="发送（快捷键 Ctrl/⌘ + Enter）" disabled>发送</button>
+          <textarea id="input" rows="1" maxlength="20000" aria-keyshortcuts="Meta+Enter Control+Enter" placeholder="想做什么、问进度，直接说就行（图片可以直接粘贴）"></textarea>
+          <button id="send" class="assistant-send composer-send" type="submit" title="发送（快捷键 Ctrl/⌘ + Enter）" aria-label="发送" disabled>↑</button>
         </div>
+        <span id="error" class="error" role="alert"></span>
       </form>
     </section>
     <section id="outline" class="outline" hidden>
@@ -185,7 +187,7 @@
       </div>
       <div id="outline-bar" class="outline-bar" hidden>
         <div id="critic-picker" class="critic-picker" hidden></div>
-        <textarea id="outline-note" rows="2" maxlength="2000" placeholder="还想补充什么？（可以不填）"></textarea>
+        <textarea id="outline-note" rows="2" maxlength="2000" placeholder="想改哪里直接说：「模块 2 改成……」「加个模块：……」，或「请 Gemini 挑毛病」"></textarea>
         <div class="outline-buttons">
           <button id="outline-critique" class="secondary"></button>
           <button id="critic-change" class="link">换几家</button>
@@ -202,10 +204,6 @@
     <div id="building-resizer" class="side-resizer" aria-hidden="true" title="左右拖动调整整栋楼宽度"></div>
     <div class="side-head building-side-head">
       <span class="building-side-title">整栋楼</span>
-      <div class="building-side-actions">
-        <button id="building-expand" class="icon-btn building-expand" type="button" title="展开更宽的整栋楼视图" aria-label="加宽整栋楼" aria-pressed="false">加宽</button>
-        <button id="building-close" class="icon-btn" type="button" title="收起整栋楼" aria-label="收起整栋楼">»</button>
-      </div>
     </div>
     <div id="side-building-scroll" class="side-building-scroll">
       <!-- the project's building: its floors, drawn by floors.js; a floor picked here switches conversation below -->
@@ -253,6 +251,81 @@
     <p class="muted small">提示：扫码后在手机浏览器里选「添加到主屏幕」，以后点图标就能打开。把结果放进项目文件夹、登录 AI 这类操作只能在电脑上做。</p>
   </aside>
 
+  <!-- 设置 (2026-12-01): what used to sit at the bottom of the AI 助手 drawer. 派活和花钱 first, notes and papers next, the rest folded
+       under 高级. The ids are the same as before, so the code that fills them did not change. ⌘, opens it, as on a Mac. -->
+  <aside id="settings" class="drawer" hidden aria-label="设置">
+    <div class="drawer-head">
+      <h2>设置</h2>
+      <button id="settings-close" class="link">关闭</button>
+    </div>
+    <!-- (2026-12-01) used now and then, so not in the left panel any more -->
+    <div class="settings-more">
+        <button id="helpers-button" class="nav-item" type="button"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="9" r="3"/><circle cx="16.5" cy="10" r="2.3"/><path d="M3.5 19c.8-3 3-4.5 5.5-4.5s4.7 1.5 5.5 4.5M14 15.4c2.6-.6 5 .6 6 3.6"/></svg>AI 助手<span id="helpers-dots" class="dots"></span></button>
+        <button id="phone-button" class="nav-item" type="button" title="用手机扫一下，就能在手机上发需求、看进度、做决定"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="3" width="10" height="18" rx="2.5"/><path d="M11 18h2"/></svg>用手机连接</button>
+        <button id="browser-button" class="nav-item" type="button" title="一个看得见的浏览器：你登录一次网站，AI 就能帮你在网页上点、填、查、导出"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.4 2.3 3.6 5.1 3.6 8.5s-1.2 6.2-3.6 8.5c-2.4-2.3-3.6-5.1-3.6-8.5s1.2-6.2 3.6-8.5z"/></svg>浏览器</button>
+        <button id="permits-button" class="nav-item" type="button" title="你批准过什么、软件学到了哪些习惯、哪些操作始终问你"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg>授权记录</button>
+    </div>
+    <section id="cost-step" class="step" hidden aria-label="派活和花钱">
+      <h3>派活和花钱</h3>
+      <div id="dispatch-dial" class="dial" role="radiogroup" aria-label="派活偏好" aria-describedby="dispatch-words">
+        <label class="dial-option"><input type="radio" name="dispatch-mode" value="save">省钱</label>
+        <label class="dial-option"><input type="radio" name="dispatch-mode" value="balanced" checked>均衡</label>
+        <label class="dial-option"><input type="radio" name="dispatch-mode" value="quality">质量优先</label>
+      </div>
+      <p id="dispatch-words" class="muted"></p>
+      <form id="budget-form" class="row setting-row">
+        <label for="budget-limit">每月花钱上限（元）</label>
+        <input id="budget-limit" type="number" min="0" step="0.01" placeholder="不设上限">
+        <button type="submit" class="link">保存</button>
+      </form>
+      <p class="muted">按量 AI 和租机按估算计入，订阅额度单列；用到八成提醒一次，超支须逐次批准。</p>
+      <p id="budget-total" role="status"></p>
+      <div id="budget-pending"></div>
+      <div id="weekly-bill" class="bill" role="status"></div>
+      <details id="dispatch-history" class="bill-details" hidden>
+        <summary>近 90 天的同类工作成绩</summary>
+        <div id="dispatch-scores"></div>
+      </details>
+    </section>
+    <section class="step" aria-label="笔记和论文">
+      <h3>笔记和论文</h3>
+      <label for="cleaner-frequency" class="setting-row">电脑空闲时整理笔记
+        <select id="cleaner-frequency"><option value="weekly">每周一次</option><option value="daily">每天一次</option><option value="monthly">每 30 天一次</option><option value="off">关闭</option></select>
+      </label>
+      <div id="cleaner-audits"></div>
+      <p class="muted">笔记都是普通的 Markdown 文件，没装 Obsidian 也照样存、照样用；装了可以用它打开同一个文件夹，看起来更顺手。</p>
+      <details id="papers-settings">
+        <summary>调研层读论文</summary>
+        <p class="muted">调研开工前会先读这个方向最新的相关论文，判断还值不值得做。会从 OpenAlex、Semantic Scholar、DBLP、arXiv、Europe PMC、PubMed、DOAJ、OpenReview、Hugging Face 论文、HAL、Zenodo 里找，也会核对深度研究报告引用的来源。</p>
+        <label>调研深度 <select id="papers-depth"><option value="quick">快速摸底</option><option value="standard">标准</option><option value="deep">深入调研</option></select></label>
+        <label id="papers-engine-label">用哪个服务做深度研究 <select id="papers-engine"><option value="gemini">Gemini</option><option value="chatgpt">ChatGPT</option><option value="perplexity">Perplexity</option></select></label>
+        <label for="papers-count">最多读
+          <select id="papers-count"></select> 篇
+        </label>
+        <label><input type="checkbox" id="papers-scholar"> 也在浏览器小窗里搜 Google Scholar（没有官方接口，搜得太频繁可能要做人机验证）</label>
+        <p class="muted">下面三个库要你自己的钥匙，不填就跳过。钥匙存在系统钥匙串里，只发给对应的论文库。</p>
+        <div id="papers-keys"></div>
+        <div class="row"><button type="button" id="papers-diagnose" class="link">检测调研网络与代理连通性</button></div>
+        <div id="papers-connectivity" class="muted" aria-live="polite"></div>
+      </details>
+    </section>
+    <section class="step" aria-label="高级">
+      <details class="settings-advanced">
+        <summary>高级（一般不用改）</summary>
+      <details id="roles-step" class="plan-defaults" hidden>
+        <summary>规划由谁做</summary>
+        <p class="muted">按项目类型自动选：软件开发由 Claude 规划，研究课题由 GPT-6.2-Astra 拍板。哪家没连上或没额度，就自动换成已连上里最合适的。这里只改默认。</p>
+        <ul id="role-list" class="role-list"></ul>
+      </details>
+      <section id="professional-settings" hidden aria-label="专业模式设置">
+        <label><input type="checkbox" id="professional-enabled"> 专业模式</label>
+        <p class="muted">在这个项目里自己定架构和接口，查看每个模块的测试和代码改动。</p>
+        <details><summary>按楼层设置</summary><div id="professional-floors"></div></details>
+      </section>
+      </details>
+    </section>
+  </aside>
+
   <aside id="helpers" class="drawer" hidden aria-label="AI 助手">
     <div class="drawer-head">
       <h2>AI 助手</h2>
@@ -275,58 +348,6 @@
       <p id="npm-missing" class="warning" hidden>安装需要先装好 Node.js（在 nodejs.org 下载“LTS”版本，装完重新打开本软件）。</p>
       <div id="update-all" class="update-all" role="status" hidden></div>
       <ul id="helper-list" class="helper-list"></ul>
-    </section>
-
-    <section id="cost-step" class="step" hidden aria-label="派活和预算">
-      <h3>派活</h3>
-      <div id="dispatch-dial" class="dial" role="radiogroup" aria-label="派活偏好" aria-describedby="dispatch-words">
-        <label class="dial-option"><input type="radio" name="dispatch-mode" value="save">省钱</label>
-        <label class="dial-option"><input type="radio" name="dispatch-mode" value="balanced" checked>均衡</label>
-        <label class="dial-option"><input type="radio" name="dispatch-mode" value="quality">质量优先</label>
-      </div>
-      <p id="dispatch-words" class="muted"></p>
-      <form id="budget-form" class="row">
-        <label for="budget-limit">每月花钱上限（元）</label>
-        <input id="budget-limit" type="number" min="0" step="0.01" placeholder="不设上限">
-        <button type="submit" class="link">保存</button>
-      </form>
-      <p class="muted">按量 AI 和租机按估算计入，订阅额度单列；用到八成提醒一次，超支须逐次批准。</p>
-      <p id="budget-total" role="status"></p>
-      <div id="budget-pending"></div>
-      <div id="weekly-bill" class="bill" role="status"></div>
-      <details id="dispatch-history" class="bill-details" hidden>
-        <summary>近 90 天的同类工作成绩</summary>
-        <div id="dispatch-scores"></div>
-      </details>
-      <details id="roles-step" class="plan-defaults" hidden>
-        <summary>规划由谁做（一般不用改）</summary>
-        <p class="muted">按项目类型自动选：软件开发由 Claude 规划，研究课题由 GPT-6.2-Astra 拍板。哪家没连上或没额度，就自动换成已连上里最合适的。这里只改默认。</p>
-        <ul id="role-list" class="role-list"></ul>
-      </details>
-      <label for="cleaner-frequency">电脑空闲时整理 Obsidian 笔记
-        <select id="cleaner-frequency"><option value="weekly">每周一次</option><option value="daily">每天一次</option><option value="monthly">每 30 天一次</option><option value="off">关闭</option></select>
-      </label>
-      <div id="cleaner-audits"></div>
-      <details id="papers-settings">
-        <summary>调研层读论文</summary>
-        <p class="muted">调研开工前会先读这个方向最新的相关论文，判断还值不值得做。会从 OpenAlex、Semantic Scholar、DBLP、arXiv、Europe PMC、PubMed、DOAJ、OpenReview、Hugging Face 论文、HAL、Zenodo 里找，也会核对深度研究报告引用的来源。</p>
-        <label>调研深度 <select id="papers-depth"><option value="quick">快速摸底</option><option value="standard">标准</option><option value="deep">深入调研</option></select></label>
-        <label id="papers-engine-label">用哪个服务做深度研究 <select id="papers-engine"><option value="gemini">Gemini</option><option value="chatgpt">ChatGPT</option><option value="perplexity">Perplexity</option></select></label>
-        <label for="papers-count">最多读
-          <select id="papers-count"></select> 篇
-        </label>
-        <label><input type="checkbox" id="papers-scholar"> 也在浏览器小窗里搜 Google Scholar（没有官方接口，搜得太频繁可能要做人机验证）</label>
-        <p class="muted">下面三个库要你自己的钥匙，不填就跳过。钥匙存在系统钥匙串里，只发给对应的论文库。</p>
-        <div id="papers-keys"></div>
-        <div class="row"><button type="button" id="papers-diagnose" class="link">检测调研网络与代理连通性</button></div>
-        <div id="papers-connectivity" class="muted" aria-live="polite"></div>
-      </details>
-      <p class="muted">笔记都是普通的 Markdown 文件，没装 Obsidian 也照样存、照样用；装了可以用它打开同一个文件夹，看起来更顺手。</p>
-      <section id="professional-settings" hidden aria-label="专业模式设置">
-        <label><input type="checkbox" id="professional-enabled"> 专业模式</label>
-        <p class="muted">在这个项目里自己定架构和接口，查看每个模块的测试和代码改动。</p>
-        <details><summary>按楼层设置</summary><div id="professional-floors"></div></details>
-      </section>
     </section>
 
     <section id="custom-roles-step" class="step" hidden>

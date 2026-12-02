@@ -69,7 +69,7 @@ function buildingBrief({ floors, views, goal, research, document, running, offic
           words: '读完 ' + (d.field.read ?? d.field.papers ?? 0) + ' 篇最新论文，' + ({ worth: (d.field.critic?.agree === false ? '点评对方向有不同意见' : '还缺独立点评'), pivot: '建议换个角度再做', drop: '觉得这个方向不值得做' }[d.field.verdict] || '需要你决定') + '，要继续吗',
           text: [d.field.reason, d.field.suggestion && '新角度：' + d.field.suggestion, d.field.critic?.agree === false && '点评：' + d.field.critic.note].filter(Boolean).join(' ').slice(0, 400),
           verdict: d.field.verdict,
-        } : d?.status === 'waiting' ? { kind: 'stuck', words: '报告需要你在电脑上看一下' } : null;
+        } : d?.status === 'waiting' ? { kind: 'stuck', words: '报告这一步停下了，等你看一下' } : null;
         const summary = done ? lessonText(d.handoff).slice(0, 240) : '';
         return office({ id, text: v.text.slice(0, 120), words: need?.words || (done ? '已交付' : d?.step === 'review' ? '正在独立复核' : d ? '正在准备报告' : '等待开始'),
           need, running: d?.status === 'running', done, summary }, v, d);
@@ -83,7 +83,7 @@ function buildingBrief({ floors, views, goal, research, document, running, offic
     const steps = f.state === 'shell' ? null : floorSteps({ template: f.template, routine: f.routine, rooms: raw });
     return { id: f.id, level: f.level, name: f.name, template: f.template, ready: f.ready, goal: f.goal, handoff: (f.handoff || '').slice(0, 200),
       ...(officeExperts ? { experts: officeExperts(f.requests).slice(0, 12), ...(gate ? { gate } : {}) } : {}),
-      ...(f.pendingReopen ? { reopenTickets: [f.pendingReopen,...(f.reopenQueue || [])].map(t => ({ id:t.id, note:String(t.note).slice(0,160) })) } : {}), ...(steps ? { steps } : {}), ...(f.chat?.length ? { chat: f.chat.slice(-20) } : {}), state, rooms };
+      ...(f.pendingReopen ? { reopenTickets: [f.pendingReopen,...(f.reopenQueue || [])].map(t => ({ id:t.id, note:String(t.note).slice(0,160) })) } : {}), ...(steps ? { steps } : {}), ...(f.chat?.length ? { chat: f.chat.slice(-20) } : {}), ...(f.synthesisPending ? { synthesisPending: f.synthesisPending } : {}), state, rooms };
   });
   const rooms = levels.flatMap(f => f.rooms);
   const waiting = rooms.filter(r => r.need).length;
@@ -159,7 +159,9 @@ function experimentCard(state, machine, budget) {
   const options = kind === 'choose' ? (round?.conclusion?.options || []).map(o => ({ title: o.title, what: o.what })) : [];
   const rental = kind === 'paid' ? rentalQuote(state, machine, budget) : null;
   const quote = rental?.words || '';
-  const card = { round: round?.n ?? null, title: round?.title || '', goal: state.goal,
+  // why a round is stuck, in the computer's words, with any file path cut to its last name (the phone never sees a path)
+  const stuck = kind === 'stuck' ? String(state.ask?.words || '').replace(/(?:[A-Za-z]:)?[\\/](?:[^\s\\/]+[\\/])+([^\s\\/]+)/g, '$1').slice(0, 300) : '';
+  const card = { round: round?.n ?? null, title: round?.title || '', goal: state.goal, ...(stuck ? { stuck } : {}),
     conclusion: round?.conclusion?.text || '', kind, status: state.status, options, quote,
     recommended: round?.conclusion?.recommended ?? null };
   // Bind the person's answer to exactly the options or rental terms displayed, including which machine will run them.
@@ -182,6 +184,13 @@ function answerExperiment(engine, folder, request, version, option) {
   if (version !== card.version) throw new Error('实验已更新，请看一下最新的一轮');
   if (option === 'pay' && card.kind === 'paid' && card.quote) engine.approveRun(request, rentalQuote(state, engine.machineStore.get(state.machine), engine.budget).version);
   else if (card.kind === 'choose' && Number.isInteger(option) && card.options[option]) engine.choose(request, option);
+  // the person's own idea for the next round, as the computer's 「按我说的试」
+  else if (card.kind === 'choose' && typeof option?.own === 'string' && option.own.trim()) engine.choose(request, { title: '你的方案', what: option.own.trim() });
+  // stuck: run the step again, with what the person added (the computer's 「再试一次」/「带着补充再试」; no files from a phone)
+  else if (card.kind === 'stuck' && typeof option?.retry === 'string') {
+    const pending = engine.retry(request, option.retry.trim() ? { note: option.retry.trim() } : null);
+    if (pending?.then) return pending.then(() => engine.resume(request));
+  }
   else throw new Error('这轮实验现在没有这个选项');
   engine.resume(request);
 }

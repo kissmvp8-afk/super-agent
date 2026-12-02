@@ -1,5 +1,5 @@
 .point-feedback {
-  color: var(--ink);
+  color: var(--text);
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: var(--r-l);
