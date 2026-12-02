@@ -7,7 +7,7 @@
   const ui = {
     home: $('home'), homeHero: $('home-hero'), homeNudge: $('home-nudge'), chat: $('chat'), pageTitle: $('page-title'), navHome: $('nav-home'),
     handsWrap: $('hands-wrap'),
-    helpersButton: $('helpers-button'), dots: $('helpers-dots'), helpers: $('helpers'), helpersClose: $('helpers-close'),
+    helpersButton: $('helpers-button'), settings: $('settings'), settingsButton: $('settings-button'), settingsClose: $('settings-close'), dots: $('helpers-dots'), helpers: $('helpers'), helpersClose: $('helpers-close'),
     connectHint: $('connect-hint'), connectNow: $('connect-now'), note: $('status-note'), messages: $('messages'), empty: $('empty'),
     composer: $('composer'), rings: $('quota-rings'), input: $('input'), send: $('send'), error: $('error'),
     choices: $('provider-choices'), saveChoices: $('providers-save'), summary: $('choices-summary'), summaryText: $('choices-text'),
@@ -57,7 +57,7 @@
   const rememberedText = (key, fallback) => { try { const v = localStorage.getItem(key); return v === null ? fallback : v; } catch { return fallback; } };
   const rememberText = (key, value) => { try { localStorage.setItem(key, value); } catch { /* only a convenience */ } };
   let leftOpen = remembered('side.left', true);
-  let buildingOpen = remembered('side.building', false);
+  let buildingOpen = remembered('side.building.v2', true);   // (2026-12-02) the building is the way into a floor now: shown by default
   let buildingWide = remembered('side.building.wide', false);
   let buildingWidth = Math.max(0, Number(rememberedText('side.building.w', '0')) || 0);
   // Second opinions: which AIs to ask (several at once), and the suggestions the user adopted (sent with the next revision).
@@ -108,6 +108,7 @@
           const res = await api.ticketDecide({ project: it.project, floor: it.floor, ticket: it.ticket, ...value });
           showToast(!value.approve ? '好，这张递单不做了' : res?.needsConfirmation ? '补充好了，执行员拟好步骤后再请你确认一次' : '好，交给这一层去做');
         } else if (it.kind === 'joint-plan') await api.researchJoint({ project: it.project, floor: it.floor, joint: it.joint, approve: value });
+        else if (it.kind === 'synthesis') { const r = await api.redoSynthesis({ project: it.project, floor: it.floor }); showToast(r?.ok ? '综合写好了，已交给上一层' : '综合还没写成，稍后可以再试'); }
         else if (it.kind === 'reopen') {
           const p = projectsCache.find(x => x.cityId === it.project);
           if (p && p.folder !== state.project?.folder) await goTo(p.folder, null, it.floor);
@@ -191,7 +192,6 @@
     if (!ui.autopilotButton) return;
     const level = handsOf();
     ui.autopilotButton.classList.toggle('on', level.id !== 'watch');
-    ui.autopilotButton.setAttribute('aria-pressed', String(level.id !== 'watch'));
     if (ui.handsLabel) ui.handsLabel.textContent = level.name;
   }
   function closeHands() {
@@ -356,7 +356,7 @@
         if (buildingOver) leftOver = false;
       } else {
         buildingOpen = next;
-        remember('side.building', buildingOpen);
+        remember('side.building.v2', buildingOpen);
       }
     }
     renderSides();
@@ -431,11 +431,15 @@
     if (it.patrol === 'disk') {
       try { await api.openPatrolDisk(it.id); } catch(error) { showToast(plainError(error)); }
     } else if (it.kind === 'audit') {
-      await openHelpers();
+      await openSettings();
       const row = [...$('cleaner-audits').children].find(el => el.dataset.id === it.audit);
       (row || $('cleaner-frequency')).scrollIntoView({ block: 'center' });
       row?.querySelector('button')?.focus({ preventScroll: true });
-    } else if (it.kind === 'budget' || !p) {
+    } else if (it.kind === 'budget') {
+      await openSettings();
+      const row = [...$('budget-pending').children].find(el => el.dataset.id === it.payment);
+      (row || $('budget-form')).scrollIntoView({ block: 'center' });
+    } else if (!p) {
       await openHelpers();
       const row = [...$('budget-pending').children].find(el => el.dataset.id === it.payment);
       const helper = [...document.querySelectorAll('.helper[data-id]')].find(b => b.dataset.id === it.provider);
@@ -779,7 +783,6 @@
   // On the first page, 「接手 GitHub 上已有的仓库」 lists the user's repositories; one picked is downloaded and opened as a project.
   const repoUi = { strip: $('repo-strip'), take: $('repo-take'), picker: $('repo-picker') };
   let ghProject = null;
-  let repoForm = null;
   let githubLoginWatch = false;
   async function loadRepoStrip() {
     try { ghProject = state.project ? await api.githubProject() : null; } catch { ghProject = null; }
@@ -798,39 +801,9 @@
       pill.addEventListener('click', () => api.githubOpen(null).catch(() => {}));
       pill.title = '做好的改动会开成合并请求，你点「合并」才放进去';
       nodes.push(pill);
-    } else if (!repoForm) {
-      nodes.push(link('放到 GitHub 上', () => { repoForm = { name: ghProject.suggested || '', busy: false, error: '' }; renderRepoStrip(); }));
-    } else if (!ghProject.login) {
-      nodes.push(el('span', 'repo-words', '先登录 GitHub，再建仓库。'), button('登录 GitHub', 'secondary small', () => openGithub(true)),
-        link('先不了', () => { repoForm = null; renderRepoStrip(); }));
-    } else {
-      const name = document.createElement('input');
-      name.className = 'seed-repo-name';
-      name.value = repoForm.name;
-      name.maxLength = 40;
-      name.spellcheck = false;
-      name.setAttribute('aria-label', '仓库名');
-      name.addEventListener('input', () => { repoForm.name = name.value.toLowerCase().replace(/[^a-z0-9-]/g, '-'); });
-      const make = button(repoForm.busy ? '正在建…' : '建私有仓库', 'primary small', async () => {
-        repoForm.busy = true;
-        repoForm.error = '';
-        renderRepoStrip();
-        try {
-          const made = await api.githubPublish(repoForm.name.replace(/^-+|-+$/g, '') || ghProject.suggested);
-          repoForm = null;
-          await loadRepoStrip();
-          if (made.left && made.left.length) ui.note.textContent = '已放到 GitHub 上。有 ' + made.left.length + ' 个像密钥的文件留在电脑上没上传。';
-          refresh();
-        } catch (error) {
-          repoForm.busy = false;
-          repoForm.error = plainError(error);
-          renderRepoStrip();
-        }
-      });
-      make.disabled = repoForm.busy;
-      nodes.push(el('span', 'repo-words', '在 GitHub 上建个私有仓库：'), el('span', 'seed-repo-owner', ghProject.login + ' /'), name, make,
-        link('先不了', () => { repoForm = null; renderRepoStrip(); }));
-      if (repoForm.error) nodes.push(el('span', 'error', repoForm.error));
+    } else {   // (2026-12-01) no 「放到 GitHub 上」 button: say it to the project assistant, its reply carries the button
+      show(box, false);
+      return;
     }
     box.replaceChildren(...nodes);
     show(box, true);
@@ -887,7 +860,8 @@
     await loadGithub();
     drawTalk();
     if (!repoUi.picker.hidden) { show(repoUi.picker, false); openRepoPicker(); }
-    loadRepoStrip();
+    await loadRepoStrip();
+    renderProjectHub();
   }
 
   // Under the question, one quiet line: an AI to connect first, else what waits for the person, else what is being made.
@@ -955,6 +929,7 @@
     const words = { ask: waits + ' 件等你处理', work: '正在做', done: '都做完了', todo: items.filter(i => !i.finished).length + ' 条还没做完', idle: '还没有需求' }[kind];
     return { kind, waits, words };
   }
+  const folded = new Set((rememberedText('projects.folded', '') || '').split(',').filter(Boolean));
   function renderProjects(projects, force = false) {
     projectsCache = projects || [];
     neighborhood.update(projectsCache, district);
@@ -973,8 +948,34 @@
     if (!force && sig === projectsSig) return;
     projectsSig = sig;
     const rows = [];
-    for (const p of projectsCache) {
-      if (q && !p.name.toLowerCase().includes(q) && !p.folder.toLowerCase().includes(q)) continue;
+    // (2026-12-01) like a Mac sidebar: the projects fall into 等你处理 / 在做 / 其他, each a section that folds; headings only show when
+    // there is more than one kind, so a short list stays one plain list
+    const GROUPS = [['ask', '等你处理'], ['work', '在做'], ['rest', '其他']];
+    const groupOf = p => { const k = projectStanding(p).kind; return k === 'ask' ? 'ask' : k === 'work' ? 'work' : 'rest'; };
+    const shown = projectsCache.filter(p => !q || p.name.toLowerCase().includes(q) || p.folder.toLowerCase().includes(q));
+    const grouped = new Set(shown.map(groupOf)).size > 1;
+    const ordered = grouped ? GROUPS.flatMap(([g]) => shown.filter(p => groupOf(p) === g)) : shown;
+    let lastGroup = null;
+    for (const p of ordered) {
+      const g = groupOf(p);
+      if (grouped && g !== lastGroup) {
+        lastGroup = g;
+        const n = ordered.filter(x => groupOf(x) === g).length;
+        const head = el('li', 'project-group');
+        const fold = el('button', 'project-group-head');
+        fold.type = 'button';
+        const closed = folded.has(g);
+        fold.setAttribute('aria-expanded', String(!closed));
+        fold.append(el('span', null, GROUPS.find(x => x[0] === g)[1] + ' · ' + n), el('span', 'project-group-chev', '›'));
+        fold.addEventListener('click', () => {
+          if (folded.has(g)) folded.delete(g); else folded.add(g);
+          rememberText('projects.folded', [...folded].join(','));
+          renderProjects(projectsCache, true);
+        });
+        head.append(fold);
+        rows.push(head);
+      }
+      if (grouped && folded.has(g) && !(p.current && !atHome)) continue;
       const st = projectStanding(p);
       const li = el('li', 'project-row' + (p.current && !atHome ? ' on' : ''));
       li.dataset.folder = p.folder;
@@ -1180,65 +1181,55 @@
       nav.replaceChildren();
       return;
     }
-    show(nav, true);
-    const nodes = [];
-    const chief = el('button', 'floor-nav-pill' + (!selectedFloor ? ' on' : ''), '项目助手');
-    chief.type = 'button';
-    chief.setAttribute('aria-pressed', String(!selectedFloor));
-    chief.addEventListener('click', () => selectFloor(null));
-    nodes.push(chief, el('span', 'floor-nav-sep'));
-    for (const f of floors) {
-      const tone = floorNavTone(f);
-      const b = el('button', 'floor-nav-pill' + (selectedFloor === f.id ? ' on' : '') + (f.state === 'shell' ? ' shell' : ''));
-      b.type = 'button';
-      b.dataset.floor = f.id;
-      b.setAttribute('aria-pressed', String(selectedFloor === f.id));
-      b.title = f.goal ? f.level + ' 楼 · ' + f.name + '：' + f.goal : f.level + ' 楼 · ' + f.name;
-      b.append(el('span', 'floor-nav-dot ' + tone), el('span', null, f.level + 'F ' + f.name));
-      b.addEventListener('click', () => selectFloor(selectedFloor === f.id ? null : f.id));
-      nodes.push(b);
-    }
-    const isShown = buildingShown();
-    const topBtn = el('button', 'floor-nav-top', isShown ? '整栋楼 ▾' : '整栋楼');
-    topBtn.type = 'button';
-    topBtn.setAttribute('aria-controls', 'side-building');
-    topBtn.setAttribute('aria-expanded', String(isShown));
-    topBtn.setAttribute('aria-pressed', String(isShown));
-    topBtn.title = isShown ? '收起右侧整栋楼架构' : '展开右侧整栋楼架构，透过每层窗户直接看 AI 在做什么';
-    topBtn.addEventListener('click', () => toggleBuilding());
-    nodes.push(topBtn);
-    nav.replaceChildren(...nodes);
-    requestAnimationFrame(() => {
-      const active = nav.querySelector('.floor-nav-pill.on');
-      if (active && typeof active.scrollIntoView === 'function') {
-        active.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-      }
-    });
+    // (2026-12-02) no floor strip: a floor is entered from the building on the right or by saying 「去研究层」. While talking to a
+    // floor one quiet chip says so; its × (or 「回到项目助手」) comes back to the project assistant.
+    const here = selectedFloor && floors.find(f => f.id === selectedFloor);
+    show(nav, Boolean(here));
+    if (!here) { nav.replaceChildren(); return; }
+    const back = el('button', 'floor-nav-pill on floor-nav-here');
+    back.type = 'button';
+    back.title = '回到项目助手';
+    back.setAttribute('aria-label', '正在跟 ' + here.level + ' 楼' + here.name + '说，点一下回到项目助手');
+    back.append(el('span', 'floor-nav-dot ' + floorNavTone(here)), el('span', null, '在跟 ' + here.level + 'F ' + here.name + ' 说'), el('span', 'floor-nav-x', '×'));
+    back.addEventListener('click', () => selectFloor(null));
+    nav.replaceChildren(back);
+  }
+  // (2026-12-02) no quick buttons under the empty page: the assistant offers one or two things worth saying now, above the box.
+  // A chip ending in 「：」 only starts the sentence; any other is sent as if typed.
+  function sayIdeas() {
+    if (!state.project || atHome || current || selectedFloor) return [];
+    const floors = floorsData.floors || [];
+    const ideas = [];
+    if (!state.providers.some(p => p.chosen && p.ready)) ideas.push('连接 AI');
+    if (floorsData.inventory && !floorsData.inventory.confirmed) ideas.push('接手已有进度');
+    const asking = floors.find(f => f.template === 'research' && f.research && Object.values(f.research).some(x => x && x.ask));
+    if (asking) ideas.push(asking.name + '在等我决定什么？');
+    if ((state.working || []).length) ideas.push('现在做到哪了？');
+    const next = floors.find(f => !f.virtual && f.state === 'active' && !f.requests.length);
+    if (next) ideas.push('去' + next.name);
+    if (floors.length === 1 && floors[0].virtual && !floors[0].requests.length) ideas.push('研究课题：');
+    return [...new Set(ideas)].slice(0, 2);
   }
   function renderEmptyQuick() {
-    if (!ui.emptyQuick) return;
-    const floors = floorsData.floors || [];
-    const hidden = !state.project || atHome || Boolean(selectedFloor) || buildingShown() || !floors.length;
-    show(ui.emptyQuick, !hidden);
-    if (hidden) { ui.emptyQuick.replaceChildren(); return; }
-    const btns = [];
-    const openB = el('button', 'secondary small', '打开整栋楼');
-    openB.type = 'button';
-    openB.addEventListener('click', () => toggleBuilding(true));
-    btns.push(openB);
-    if (floors.length === 1 && floors[0].virtual && !floors[0].requests.length) {
-      const study = el('button', 'secondary small', '研究课题');
-      study.type = 'button';
-      study.addEventListener('click', () => { toggleBuilding(true); floorsView?.openTopic(); });
-      btns.push(study);
-    }
-    if (floorsData.inventory) {
-      const take = el('button', 'secondary small', floorsData.inventory.confirmed ? '查看接手进度' : '接手已有进度');
-      take.type = 'button';
-      take.addEventListener('click', () => { toggleBuilding(true); floorsView?.openInventory(); });
-      btns.push(take);
-    }
-    ui.emptyQuick.replaceChildren(...btns);
+    if (ui.emptyQuick) { ui.emptyQuick.replaceChildren(); show(ui.emptyQuick, false); }
+    const box = $('say-ideas');
+    if (!box) return;
+    const ideas = ui.input && ui.input.value.trim() ? [] : sayIdeas();
+    show(box, ideas.length > 0);
+    if (box.dataset.sig === ideas.join('|')) return;
+    box.dataset.sig = ideas.join('|');
+    box.replaceChildren(...ideas.map(words => {
+      const b = el('button', 'say-idea', words);
+      b.type = 'button';
+      b.title = /：$/.test(words) ? '接着说完这句话' : '直接这样说';
+      b.addEventListener('click', () => {
+        ui.input.value = words;
+        ui.send.disabled = false;
+        if (/：$/.test(words)) { ui.input.focus(); renderEmptyQuick(); }
+        else ui.composer.requestSubmit();
+      });
+      return b;
+    }));
   }
   function renderFloors() {
     const slot = $('floors-slot');
@@ -1307,14 +1298,7 @@
     renderSides();
     const f = selectedFloor && floorsData.floors.find(x => x.id === selectedFloor);
     const base = ui.input.dataset.base || (ui.input.dataset.base = ui.input.placeholder);
-    const hints = {
-      build: '（比如：加一个导出按钮并补上自动测试）',
-      survey: '（比如：对比两种登录方案并标明出处）',
-      writing: '（比如：整理结构清晰的产品说明文档）',
-      ops: '（比如：每天早上检查接口报错与日志）',
-      research: '（比如：让刹车距离小于 0.5 米）',
-    };
-    ui.input.placeholder = f ? '直接和「' + f.name + '」说：要做什么、问进度都行' + (hints[f.template] || '') : base;
+    ui.input.placeholder = f ? '直接和「' + f.name + '」说：要做什么、问进度都行' : base;   // short enough to fit; examples live in the empty page
     $('chat').classList.toggle('on-floor', Boolean(f));
     renderFloorSteps();
     renderProjectHub();
@@ -1376,12 +1360,103 @@
     return f ? items.filter(i => f.requests.includes(i.id)) : items;
   };
   // A request that read like an experiment went to a research floor by itself: say so, with a way back.
+  // What the assistant said it would open (2026-12-02: these used to be buttons on the page).
+  async function runAssistantAction(a, reply) {
+    try {
+      if (a.do === 'floor') { selectFloor(a.floor || null); if (reply?.text) showToast(reply.text); }
+      else if (a.do === 'building') toggleBuilding(a.show !== false);
+      else if (a.do === 'inventory') { toggleBuilding(true); await floorsView?.openInventory(); }
+      else if (a.do === 'topic') { toggleBuilding(true); floorsView?.openTopic(a.goal || ''); }
+      else if (a.do === 'experts') await openExperts();
+      else if (a.do === 'office' && a.floor) openFloorOffice(a.floor);
+      else if (a.do === 'settings') await openSettings();
+      else if (a.do === 'team') { teamFolded = false; remember('team.folded', false); renderTeamCard(); ui.teamCard.scrollIntoView?.({ block: 'nearest' }); }
+      else if (a.do === 'helpers') await openHelpers();
+      else if (a.do === 'export-brief') {
+        const all = floorsData.floors || [];
+        const f = all.find(x => x.template === 'research' && x.requests.length) || all.find(x => /^(?:survey|writing)$/.test(x.template) && x.requests.length);
+        if (!f) { showToast('还没有研究层的进展可以导出'); return; }
+        await api.floorDocument(f.requests[0], 'export-brief');
+        showToast('研究进展页已导出');
+      }
+    } catch (error) { showToast(plainError(error)); }
+  }
+
+  const prepDrafts = new Map();   // message id -> the choices on the card, kept while background updates redraw it
+  function prepCard(m) {
+    const p = m.prep;
+    const pick = prepDrafts.get(m.id) || { floors: new Set(p.floors.filter(f => f.on).map(f => f.template)), hands: p.hands, dispatch: p.dispatch,
+      budget: p.budget === null ? '' : String(p.budget), github: Boolean(p.github), paper: p.paper || 'none' };
+    prepDrafts.set(m.id, pick);
+    const card = el('div', 'prep-card');
+    const row = (label, ...control) => { const r = el('div', 'prep-row'); r.append(el('span', 'prep-label', label), ...control); return r; };
+    if (p.floors.length) {
+      const list = el('div', 'prep-floors');
+      for (const f of p.floors) {
+        const l = el('label', 'prep-check'), cb = document.createElement('input');
+        cb.type = 'checkbox'; cb.checked = pick.floors.has(f.template);
+        cb.addEventListener('change', () => { if (cb.checked) pick.floors.add(f.template); else pick.floors.delete(f.template); });
+        l.append(cb, el('b', null, f.name), el('span', 'note', f.why));
+        list.append(l);
+      }
+      card.append(row('要盖的楼层', list));
+    }
+    const select = (options, value, onChange) => {
+      const s = document.createElement('select');
+      for (const [v, t] of options) s.append(new Option(t, v, false, v === value));
+      s.addEventListener('change', () => onChange(s.value));
+      return s;
+    };
+    if (p.paper) {
+      const formats = window.FloorsView?.paperFormats || {};
+      const opts = [['none', '先不写'], ...['article', 'ieee', 'acm', 'neurips', 'icml', 'iclr', 'cvpr', 'lncs', 'markdown'].map(v => [v, '写，' + (formats[v] || v)])];
+      card.append(row('写成论文', select(opts, pick.paper, v => { pick.paper = v; }), el('span', 'note', '要写的话加一层写作层，用研究层的实验证据按章节写')));
+    }
+    card.append(row('托管', select(HANDS.map(h => [h.id, h.name]), pick.hands, v => { pick.hands = v; })));
+    card.append(row('派活', select([['save', '省钱'], ['balanced', '均衡'], ['quality', '质量优先']], pick.dispatch, v => { pick.dispatch = v; })));
+    const money = document.createElement('input');
+    money.type = 'number'; money.min = '0'; money.step = '1'; money.placeholder = '不设上限'; money.value = pick.budget;
+    money.setAttribute('aria-label', '每月最多花多少元');
+    money.addEventListener('input', () => { pick.budget = money.value; });
+    card.append(row('每月花钱上限', money, el('span', 'note', '元，按量付费的 AI 和租机器才算')));
+    if (typeof p.github === 'boolean') {
+      const l = el('label', 'prep-check'), cb = document.createElement('input');
+      cb.type = 'checkbox'; cb.checked = pick.github;
+      cb.addEventListener('change', () => { pick.github = cb.checked; });
+      l.append(cb, el('span', null, '在我的 GitHub 上建私有仓库并上传' + (ghProject?.login ? '' : '（要先登录 GitHub）')));
+      card.append(row('GitHub', l));
+    }
+    const busy = actingOn.has(m.id);
+    const go = button(busy ? '正在准备…' : '就这样', 'primary', async () => {
+      if (actingOn.has(m.id)) return;
+      const amount = String(pick.budget).trim();
+      if (amount && !(Number(amount) >= 0)) { hubError = '花钱上限请填数字，或者留空'; renderProjectHub(); return; }
+      actingOn.add(m.id); hubError = ''; renderProjectHub();
+      try {
+        const r = await api.assistantPrep(m.id, { paper: pick.paper, floors: [...pick.floors], hands: pick.hands, dispatch: pick.dispatch, budget: amount ? Number(amount) : null, github: pick.github && Boolean(ghProject?.login) });
+        if (r?.state) state = r.state;
+        prepDrafts.delete(m.id);
+        renderAutopilot(); await loadFloors(); await loadRepoStrip?.(); await refresh();
+      } catch (error) { hubError = plainError(error); }
+      finally { actingOn.delete(m.id); renderProjectHub(); }
+    }, busy);
+    const bar = el('div', 'hub-suggest-actions');
+    bar.append(go, el('span', 'note', '删文件、花钱联网、碰密钥：哪一档都会先问你。'));
+    card.append(bar);
+    return card;
+  }
+
   function tellPlaced(item) {
     const place = item && item.place;
     if (!floorNote || !place || !place.auto) return;
     const f = floorsData.floors.find(x => x.id === place.floor);
     const home = floorsData.floors.find(x => x.template === 'build');
-    floorNote.replaceChildren(el('span', '', '这句话像是要做实验，放进了「' + (f ? f.name : '研究层') + '」，会先拟一张实验路线图。'));
+    // (2026-12-02) the building adds the floor itself when the ask needs it, and says why in one sentence
+    const what = { research: '像是要做实验', survey: '像是要先调研', writing: '像是要写成文' }[place.template] || '更适合这一层';
+    const name = f ? f.name : '那一层';
+    floorNote.replaceChildren(el('span', '', place.added
+      ? '我加了一层「' + place.added.name + '」：' + place.added.why + '。'
+      : '这句话' + what + '，放进了「' + name + '」。'));
     if (home) floorNote.append(link('放回「' + home.name + '」', async () => {
       try { await api.moveToFloor(item.id, home.id); } catch (error) { ui.error.textContent = plainError(error); }
       floorNote.hidden = true;
@@ -1737,7 +1812,9 @@
         lastItems = items;
         items = floorItems(items);
         renderMessages(items);
-        ui.note.textContent = (await api.status()).plain;
+        // how work goes, said once: only while the project has its first request (2026-12-01: the line sat there forever)
+        ui.note.textContent = !lastItems.some(i => i.outline?.approved || i.work) ? (await api.status()).plain : '';   // gone once a plan is approved
+        show(ui.note, Boolean(ui.note.textContent));
         ui.note.title = ui.note.textContent;
       } catch (error) {
         ui.error.textContent = plainError(error);
@@ -2586,7 +2663,7 @@
   // ---- the team as a picture, outside the drawer --------------------------------------------------------------------------------
   // What each job does when no role is given (the app's built-in requirements), in the user's words.
   const BUILT_IN = { plan: '把需求拆成模块，写清每个模块怎么算做好', write: '按大纲写这个模块', review: '逐条对照验收标准检查，有问题就退回重写' };
-  let teamFolded = remembered('team.folded', true);   // one line until the person opens it (2026-11-26: the page was crowded)
+  let teamFolded = remembered('team.folded', true);   // one line; 「看看团队」 said to the assistant opens it (2026-12-02: no 看看 button)
 
   // The main conversation: who is on the team and what each one is for, along the way a module goes. Shown once the user has a role.
   let teamCardSig = '';
@@ -2637,9 +2714,10 @@
     teamCardSig = sig;
     const head = el('div', 'team-card-head');
     const openFold = () => { teamFolded = !teamFolded; remember('team.folded', teamFolded); renderTeamCard(); };
-    if (teamFolded) {   // one line: who does what; 「看看」 opens the office
+    // (2026-12-02) the one quiet line has no 「看看」 button: say 「看看团队」 to the assistant to open it
+    if (teamFolded) {
       ui.teamCard.classList.add('folded');
-      head.append(el('span', 'team-card-title', '你的团队'), el('span', 'note', teamLine(roles)), link('看看', openFold));
+      head.append(el('span', 'team-card-title', '你的团队'), el('span', 'note', teamLine(roles)));
       ui.teamCard.replaceChildren(head);
       return;
     }
@@ -3595,6 +3673,17 @@
     refreshRings();
   });
 
+  // ---- 设置: 派活和花钱, notes and papers, 高级 (2026-12-01: moved out of the AI 助手 drawer, where nobody looked for them) ------------
+  async function openSettings() {
+    glide(ui.settings, true);
+    try { state = await api.state(); } catch {}
+    renderCost();
+    renderRoles();
+  }
+  ui.settingsButton.addEventListener('click', () => { closeOver(); openSettings(); });
+  ui.settingsClose.addEventListener('click', () => glide(ui.settings, false));
+  for (const b of ui.settings.querySelectorAll('.settings-more button')) b.addEventListener('click', () => glide(ui.settings, false));
+
   // ---- 授权记录: what the user approved, the habits learned from them, the red lines and the quota throttle --------------------------
   // The page can only take things back (or ask the app to widen a habit, which the app confirms in its own dialog); it never grants.
   const DECISION_WORDS = { approved: '同意', denied: '拒绝', auto: '自动放行', revoked: '撤销' };
@@ -3716,12 +3805,13 @@
   }
   // 在外面也能用 (tailnet.js): the switch, and the one thing to do next when there is one
   let shownVia = null;
+  const remoteOpened = new Set();   // the Tailscale pages opened by themselves this session (each at most once)
   const REMOTE_WORDS = {
     off: '现在只能在同一个 Wi‑Fi 下用。打开后，手机在哪都能连这台电脑，手机不用装任何东西。',
     starting: '正在准备……',
     login: '第一次打开需要登录 Tailscale（免费），用来给这台电脑一个固定的网址。登录一次就行。',
     'no-funnel': '还差一步：在 Tailscale 里允许这台电脑使用「公开地址」。点下面的按钮，在打开的页面里点同意。',
-    public: '已打开。二维码已经换成固定网址，在家在外都能用；之前连过的手机需要重新扫一次。',
+    public: '已打开。二维码已经换成固定网址，在家在外都能用；之前连过的手机会自己换过去，不用重扫。',
     missing: '这个版本还没有带上需要的小程序，请更新软件。',
     error: '没能打开，稍后再试一次（关掉再打开这个开关）。',
   };
@@ -3744,6 +3834,11 @@
     if (ui.phone.hidden) return;
     const view = await api.phoneDevices().catch(() => null);
     if (view) renderRemote(view.remote);
+    // the one step only the person can do (sign in to Tailscale, then allow the public address): its page opens by itself, once
+    if (view?.remote?.wanted && (st.state === 'login' || st.state === 'no-funnel') && !remoteOpened.has(st.state)) {
+      remoteOpened.add(st.state);
+      api.phoneRemoteOpen().catch(() => {});
+    }
     // the public address came (or went): the QR code on screen must carry the address that works now
     if ((st.state === 'public') !== (shownVia === 'public')) await newPhoneCode();
   });
@@ -3778,10 +3873,10 @@
   // A soft veil behind an open drawer: clicking beside the drawer closes it, and so does Esc (also for the code view & palette).
   // Esc inside the AI's own terminal stays with the terminal.
   const scrim = $('scrim');
-  const openDrawer = () => [ui.helpers, ui.permits, ui.phone].find(d => !d.hidden);
-  const closerOf = d => (d === ui.helpers ? ui.helpersClose : d === ui.phone ? ui.phoneClose : ui.permitsClose);
+  const openDrawer = () => [ui.helpers, ui.settings, ui.permits, ui.phone].find(d => !d.hidden);
+  const closerOf = d => (d === ui.helpers ? ui.helpersClose : d === ui.settings ? ui.settingsClose : d === ui.phone ? ui.phoneClose : ui.permitsClose);
   const syncScrim = () => glide(scrim, Boolean(openDrawer()));
-  for (const d of [ui.helpers, ui.permits, ui.phone]) new MutationObserver(syncScrim).observe(d, { attributes: true, attributeFilter: ['hidden'] });
+  for (const d of [ui.helpers, ui.settings, ui.permits, ui.phone]) new MutationObserver(syncScrim).observe(d, { attributes: true, attributeFilter: ['hidden'] });
   scrim.addEventListener('click', () => { const d = openDrawer(); if (d) closerOf(d).click(); });
 
   // ---- Global Quick Switcher (Cmd/Ctrl + K) & keyboard shortcuts ---------------------------------------------------------------
@@ -3840,7 +3935,8 @@
     }
     items.push(
       { cat: '操作', label: leftShown() ? '收起项目栏' : '展开项目栏', hint: '⌘B', keywords: 'sidebar left projects', run: () => toggleLeft() },
-      { cat: '操作', label: '打开 AI 助手', hint: '⌘,', keywords: 'ai helpers providers roles', run: () => openHelpers() },
+      { cat: '操作', label: '打开 AI 助手', hint: '', keywords: 'ai helpers providers roles', run: () => openHelpers() },
+      { cat: '操作', label: '打开设置', hint: '⌘,', keywords: 'settings preferences budget dispatch 设置 花钱 派活 预算 专业模式', run: () => openSettings() },
       { cat: '操作', label: '打开专家公寓', hint: '', keywords: 'expert office apartment 专家 公寓 规范', run: () => openExperts('all') },
       { cat: '操作', label: '浏览器小窗', hint: '', keywords: 'browser preview window 浏览器 小窗 网页', run: () => { closeOver(); window.superAgent.openBrowser(); } },
       { cat: '操作', label: '打开授权记录', hint: '', keywords: 'permits rules throttle', run: () => openPermits() },
@@ -3960,7 +4056,7 @@
     if (mod && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'b') { event.preventDefault(); toggleLeft(); return; }
     if (mod && !event.altKey && !event.shiftKey && event.key === ',') {
       event.preventDefault();
-      if (ui.helpers.hidden) openHelpers(); else ui.helpersClose.click();
+      if (ui.settings.hidden) openSettings(); else ui.settingsClose.click();
       return;
     }
     if (event.altKey && !mod && current && workState && workState.modules.length && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
@@ -4112,9 +4208,11 @@
     if (approved) ui.outlineApproved.textContent = '✓ 第 ' + s.approval.version + ' 版大纲已确认。之后的开发和验收都按这一版来。';
     show(ui.outlineBar, Boolean(latest) && !approved && !s.running);
     if (latest && adoptedVersion !== latest.version) { adopted.clear(); adoptedVersion = latest.version; }
-    show(ui.outlineCritique, Boolean(s.reviewer) && !pickingCritics);
-    show(ui.criticChange, Boolean(s.reviewer) && !pickingCritics && agentList.length > 1);
-    ui.outlineCritique.textContent = '请 ' + defaultCritics().map(id => nameOf(id).replace(/（.*）/, '')).join('、') + ' 挑毛病（可选）';
+    // (2026-12-02) no 挑毛病 button: say it in the box below (「请 Gemini 挑毛病」), the one button under it does what the words say
+    show(ui.outlineCritique, false);
+    show(ui.criticChange, false);   // (2026-12-01) one button: with several AIs it opens the picker, defaults ticked
+    ui.outlineCritique.textContent = agentList.length > 1 ? '请 AI 挑毛病（可选）'
+      : '请 ' + defaultCritics().map(id => nameOf(id).replace(/（.*）/, '')).join('、') + ' 挑毛病（可选）';
     renderCriticPicker();
     renderAdopted();
     show(ui.work, Boolean(workState));
@@ -5622,8 +5720,8 @@
     card.dataset.index = String(index);
     const head = el('div', 'module-top');
     head.append(el('h3', 'module-head', '模块 ' + (index + 1) + '：' + m.name));
+    // (2026-12-02) no 收起 here (click the module on the board again); 改 stays: it edits the card's own words, no AI involved
     if (!approved) head.append(editLink(() => { editingCard = index; renderOutline(); }));
-    head.append(button('收起', 'link module-close', () => { boardPick = null; renderOutline(); }));
     const body = el('div', 'module-body');
     body.append(el('div', 'text', m.what));
     const list = el('ul', 'crit');
@@ -5672,7 +5770,7 @@
     const wrap = el('div', 'card board-card');
     const top = el('div', 'board-top');
     top.append(el('div', 'tag', o.modules.length + ' 个模块' + (columns.length > 1 ? '，顺着箭头做，同一列的同时做' : '，同时做') + '。点一个看详细'));
-    if (!approved) top.append(button('＋ 加模块', 'link board-add', () => { editingCard = 'new'; boardPick = null; renderOutline(); }));
+    // (2026-12-02) no 「＋ 加模块」: say 「加个模块：……」 in the box below and the planner rewrites the outline with it
     wrap.append(top);
     const unclear = new Map();
     for (const [name] of latest.vague || []) unclear.set(name, (unclear.get(name) || 0) + 1);
@@ -5797,7 +5895,11 @@
 
   // What the "整理" button says: how many suggestions go with the note.
   function renderAdopted() {
-    ui.outlineRevise.textContent = adopted.size ? '让 AI 按采纳的 ' + adopted.size + ' 条建议' + '和我的补充整理一遍' : '让 AI 按我的修改再整理一遍';
+    // (2026-12-01) only there when there is something to rewrite with: an adopted suggestion or words in the box
+    const critics = noteCritics();
+    ui.outlineRevise.textContent = critics ? '请 ' + critics.map(id => nameOf(id).replace(/（.*）/, '')).join('、') + ' 挑毛病'
+      : adopted.size ? '按采纳的 ' + adopted.size + ' 条建议重写' : '按这个改';
+    show(ui.outlineRevise, adopted.size > 0 || Boolean(ui.outlineNote.value.trim()));
   }
 
   function revisionNote() {
@@ -6161,8 +6263,28 @@
     const res = await api.fastStart(current.id);
     if (res && res.approved) ui.outlineError.textContent = '';
   }));
-  ui.outlineRevise.addEventListener('click', () => runPlanner('revise'));
-  ui.outlineCritique.addEventListener('click', () => runCritics(defaultCritics()));
+  // 「请 Gemini 挑毛病」「找几家 AI 审一下」 in the outline box: the critics it names (or the usual ones), not a rewrite
+  const CRITIQUE_WORDS = /挑毛病|挑挑毛病|找毛病|点评|审一下|审一审|看看有什么问题|提提意见|评审/;
+  function noteCritics() {
+    const words = ui.outlineNote ? ui.outlineNote.value.trim() : '';
+    if (!words || words.length > 40 || !CRITIQUE_WORDS.test(words) || !outlineState?.reviewer) return null;
+    const ids = agentList.map(a => a.id);
+    const named = ids.filter(id => { const n = nameOf(id).replace(/（.*）/, ''); return words.toLowerCase().includes(id.toLowerCase()) || (n && words.includes(n)); });
+    if (named.length) return named;
+    return /几家|多家|大家|都/.test(words) && ids.length > 1 ? ids.slice(0, 3) : defaultCritics();
+  }
+  function outlineGo() {
+    const critics = noteCritics();
+    if (critics) { ui.outlineNote.value = ''; renderAdopted(); runCritics(critics); }
+    else runPlanner('revise');
+  }
+  ui.outlineRevise.addEventListener('click', outlineGo);
+  ui.outlineNote.addEventListener('keydown', event => {
+    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !ui.outlineRevise.hidden) { event.preventDefault(); outlineGo(); }
+  });
+  ui.outlineCritique.addEventListener('click', () => {
+    if (agentList.length > 1) { pickingCritics = true; renderOutline(); } else runCritics(defaultCritics());
+  });
   ui.criticChange.addEventListener('click', () => { pickingCritics = true; renderOutline(); });
   ui.outlineCancel.addEventListener('click', () => api.cancelPlanner(current.id));
   ui.outlineLogToggle.addEventListener('click', () => {
@@ -6170,7 +6292,7 @@
     if (!ui.outlineLog.hidden) flushOutlineLog();
     ui.outlineLogToggle.textContent = ui.outlineLog.hidden ? '查看过程' : '收起过程';
   });
-  ui.outlineNote.addEventListener('input', () => autoGrow(ui.outlineNote, 160));
+  ui.outlineNote.addEventListener('input', () => { autoGrow(ui.outlineNote, 160); renderAdopted(); });
   ui.outlineApprove.addEventListener('click', async () => {
     ui.outlineError.textContent = '';
     try {
@@ -6482,7 +6604,7 @@
     const prefs = state.preferences || [];
     const gotchas = state.gotchas || [];
     // the project brief (goal, what to check before handing over) is one click from here
-    const briefLink = state.project ? link('项目简报', () => { hubOpen = true; hubTab = 'brief'; renderProjectHub(); }) : null;
+    const briefLink = null;   // (2026-12-01) the brief is a tab of the project 总管's box already; not repeated under the input
     if (briefLink) briefLink.classList.add('memory-brief');
     show(ui.memoryLine, prefs.length > 0 || gotchas.length > 0 || Boolean(briefLink));
     if (!prefs.length && !gotchas.length) { ui.memoryLine.replaceChildren(...(briefLink ? [briefLink] : [])); return; }
@@ -6648,7 +6770,7 @@
   const composerPlaceholder = ui.input.placeholder;
   let projectDoing = null;
   api.onCoordinatorDoing?.(now => { if (projectDoing && now && now.folder === state.project?.folder) projectDoing.set(now); });
-  ui.input.addEventListener('input', () => { ui.send.disabled = !ui.input.value.trim(); ui.error.textContent = ''; autoGrow(ui.input, 160); });
+  ui.input.addEventListener('input', () => { ui.send.disabled = !ui.input.value.trim(); ui.error.textContent = ''; autoGrow(ui.input, 160); renderEmptyQuick(); });
   ui.input.addEventListener('keydown', event => {
     if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) { event.preventDefault(); ui.composer.requestSubmit(); }
   });
@@ -6677,10 +6799,13 @@
       pendingRefs = [];
       renderComposerRefs();
       if (!sent && !res.floorReply) { hubOpen = true; hubTab = 'chat'; }
-      if (res.floorReply || (sent && selectedFloor)) await loadFloors();
+      // the assistant's answer to a sentence that used to be a button sits in the project conversation: show that one
+      if (res.action && selectedFloor) { selectedFloor = null; messagesSig = null; }
+      if (res.floorReply || (sent && selectedFloor) || res.action) await loadFloors();
       await refresh();
       renderProjectHub();
       if (sent) tellPlaced(sent);
+      if (res.action?.auto) runAssistantAction(res.action, res.reply);
     } catch (error) {
       ui.error.textContent = plainError(error);
       ui.send.disabled = false;
@@ -6815,6 +6940,8 @@
   }
 
   const routingChoices = new Set();   // route-ask cards being answered
+  let githubPublishing = false;
+  const actingOn = new Set();
   function renderCoordinatorMessage(m) {
     const box = el('div', 'hub-msg ' + m.role);
     box.dataset.id = m.id;
@@ -6841,6 +6968,46 @@
         row.append(button('补进「' + title + '」', 'primary', choose('add'), busy), button('另起新需求', 'secondary', choose('new'), busy));
         box.append(row);
       }
+    }
+    // 「放到 GitHub 上」 said to the assistant: the yes is this button (it builds a private repository and uploads the folder)
+    if (m.kind === 'github-offer' && m.githubOffer) {
+      if (ghProject?.link) box.append(el('div', 'note route-done', '已放到 GitHub 上：' + ghProject.link.owner + '/' + ghProject.link.repo));
+      else if (api.githubPublish) {
+        const row = el('div', 'hub-suggest-actions');
+        if (!ghProject?.login) row.append(button('先登录 GitHub', 'secondary', () => openGithub(true)));
+        row.append(button(githubPublishing ? '正在建…' : '建私有仓库并上传', 'primary', async () => {
+          githubPublishing = true; hubError = ''; renderProjectHub();
+          try {
+            const made = await api.githubPublish(m.githubOffer.name);
+            await loadRepoStrip();
+            showToast('已放到 GitHub 上' + (made.left && made.left.length ? '，有 ' + made.left.length + ' 个像密钥的文件留在电脑上没上传' : ''));
+          } catch (error) { hubError = plainError(error); }
+          finally { githubPublishing = false; renderProjectHub(); }
+        }, githubPublishing || !ghProject?.login));
+        box.append(row);
+      }
+    }
+    // The assistant's offer (拆楼, 托管调高, which floor to add): its button is the user's yes; once done only the words stay.
+    if (m.action && (m.action.confirm || m.action.do === 'choose')) {
+      if (m.action.done) box.append(el('div', 'note route-done', m.action.done));
+      else if (api.assistantAct) {
+        const row = el('div', 'hub-suggest-actions'), busy = actingOn.has(m.id);
+        const go = pick => async () => {
+          if (actingOn.has(m.id)) return;
+          actingOn.add(m.id); hubError = ''; renderProjectHub();
+          try { const r = await api.assistantAct(m.id, pick); if (r?.state) state = r.state; renderAutopilot(); await loadFloors(); await refresh(); }
+          catch (error) { hubError = plainError(error); }
+          finally { actingOn.delete(m.id); renderProjectHub(); }
+        };
+        if (m.action.do === 'choose') (m.action.choices || []).forEach((c, i) => row.append(button(c.label || '这个', i ? 'secondary' : 'primary', go(i), busy)));
+        else row.append(button(m.action.label || '确认', 'primary', go(null), busy));
+        box.append(row);
+      }
+    }
+    // 开工前准备: one card, every choice guessed and filled in, one button (2026-12-02)
+    if (m.kind === 'prep' && m.prep) {
+      if (m.prep.done) box.append(el('div', 'note route-done', m.prep.done));
+      else if (api.assistantPrep) box.append(prepCard(m));
     }
     if (m.route && m.route.requestId) {
       const row = el('div', 'hub-suggest-actions');

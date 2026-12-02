@@ -704,7 +704,7 @@ class Research extends FloorRuns {
   }
 
   _begin(state, action) {
-    state.rounds.push({ n: action.n, cycle: state.cycleStarts?.at(-1)?.n || 1, ...(action.joint?{joint:action.joint}:{}), ...(action.ticket?{ticket:action.ticket}:{}), title: action.plan.title, plan: action.plan, step: 'change', returns: 0, critiques: 0, fixes: 0, problems: [],
+    state.rounds.push({ n: action.n, cycle: state.cycleStarts?.at(-1)?.n || 1, ...(action.joint?{joint:action.joint}:{}), ...(action.ticket?{ticket:action.ticket,...(action.ticketGen?{ticketGen:action.ticketGen}:{})}:{}), title: action.plan.title, plan: action.plan, step: 'change', returns: 0, critiques: 0, fixes: 0, problems: [],
       startedAt: this.now(), auto: action.auto });
     if (action.auto) state.sinceUser += 1;
     this._log(state, { who: 'app', text: '开始第 ' + action.n + ' 轮：' + action.plan.title + (action.auto ? '（按推荐方案自动接着跑）' : '') });
@@ -903,7 +903,7 @@ class Research extends FloorRuns {
       await ws.git(['restore', '--worktree', '--overlay', '--source=' + commit, '--', ':/']);
       base.prepared = true;
     }
-    const oldHead=state.roadmap.shared?.length ? (r.baseCommit??=await ws.head()) : null;
+    const oldHead=(r.baseCommit??=await ws.head());
     await this.manager?.planMail?.(state,r,signal);
     const step = templates.step(this.template, 'change');
     const problems = r.problems.length ? '上一次发现了下面的问题，请先改好：\n' + r.problems.map(p => '- ' + p).join('\n') : '';
@@ -934,7 +934,15 @@ class Research extends FloorRuns {
     if (questions.length) state.evidenceReview = { step:'review', questions, proposal:result.summary };
     const commit = await ws.commit('第 ' + r.n + ' 轮：' + r.title);
     r.change = { ...result, commit, by: provider,...(model?{model}:{}) };
-    if (state.roadmap.shared?.length) r.change.keys=await require('./research-rooms').differences(ws,oldHead,commit,state.roadmap.shared);
+    const rooms=require('./research-rooms'), shared=state.roadmap.shared || [];
+    try {
+      // one reading for shared and own settings: the old line reader would bring back a field a private section hides
+      const {keys,own,unreadable,more}=await rooms.ownDifferences(ws,oldHead,commit,shared);
+      if(shared.length) r.change.keys=keys;
+      if(own.length) r.change.own=own;
+      if(more) r.change.more=more;
+      if(unreadable.length) r.change.unreadable=unreadable;
+    } catch { r.change.unreadable=['?']; }
     r.problems = [];
     r.step = 'review';
     this._log(state, { who: provider, step: 'change', text: result.summary.slice(0, 200) });
@@ -981,6 +989,8 @@ class Research extends FloorRuns {
   async _run(state, machine, signal) {
     const r = state.rounds[state.rounds.length - 1];
     if (!machine) throw new ResearchError('这一层的训练机不见了，请重新选一台');
+    if (r.ticket && this.manager?.ticketCurrent && !this.manager.ticketCurrent(state, r))
+      throw new ResearchError('这张递单已经改派给别的办公室，本轮不再开训练机');
     while (!this.machines.claim(machine,state.request,state.roadmap.direction || state.goal.slice(0,12),state.folder)) {
       if (!this.machines.store) throw new ResearchError('「' + machine.name + '」正在跑别的训练，一台训练机同时只跑一个');
       if(!state.waitingSlot){state.waitingSlot=true;this.save(state);}

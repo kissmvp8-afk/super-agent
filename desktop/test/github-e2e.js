@@ -198,6 +198,13 @@ async function main() {
     const taken = (await page.evaluate(() => window.superAgent.state())).project.folder;
     assert.match(taken, /[\\/]Super Agent 项目[\\/]pocket-ledger$/);
     assert.ok(fs.existsSync(path.join(taken, 'README.md')));
+
+    // 4. 「放到 GitHub 上」 is said to the project assistant (there is no button on the page for it any more): a project already
+    // there gets told where it is.
+    assert.equal(await page.getByText('放到 GitHub 上', { exact: true }).count(), 0);
+    await page.locator('#input').fill('放到 GitHub 上');
+    await page.locator('#send').click();
+    await page.locator('.hub-msg-text', { hasText: '这个项目已经在 GitHub 上了：mvp/pocket-ledger' }).waitFor();
   } catch (error) {
     const page = app.windows()[0];
     if (shots && page) await page.screenshot({ path: path.join(shots, 'gh-failure.png') }).catch(() => {});

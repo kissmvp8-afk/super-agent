@@ -33,11 +33,11 @@ button, .chip, .icon-btn, .link, .tab, .ring, .choice, .permit, .helper, .part, 
 .hub-tab, .overview-pill, .hands-item, .repo-pill, .repo-row, .dial-option, input, select, textarea {
   transition: var(--t-feedback), opacity var(--motion-base) var(--ease);
 }
-/* a press sinks at once and springs back when let go (the AI 助手 drawer presses its pixel buttons in steps, its own way) */
-:is(button, .chip, .ring, .choice, .critic-choice, .role-chip, .step-chip):not(:disabled):not(#helpers *):active {
+/* a press sinks at once and springs back when let go */
+:is(button, .chip, .ring, .choice, .critic-choice, .role-chip, .step-chip):not(:disabled):active {
   scale: .97; transition-duration: var(--motion-press); transition-timing-function: var(--ease-out); }
 /* wide row buttons sink subtly so full-width list items feel crisp instead of squishy */
-:is(.nav-item, .project-open, .hands-item, .repo-row, .assistant-link, .fl-floor-main, .rs-round-head):not(:disabled):not(#helpers *):active {
+:is(.nav-item, .project-open, .hands-item, .repo-row, .assistant-link, .fl-floor-main, .rs-round-head):not(:disabled):active {
   scale: .988; }
 .chevron, .more > summary::after, .trouble-raw summary::after { display: inline-block; transition: transform var(--motion-base) var(--ease); }
 .ring-tip { transition: opacity var(--motion-fast) var(--ease-in), transform var(--motion-fast) var(--ease-in), visibility 0s linear var(--motion-fast); }

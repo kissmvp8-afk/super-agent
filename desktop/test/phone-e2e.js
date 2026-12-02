@@ -223,10 +223,9 @@ async function main() {
         await page.click('.city-preview');
         const city = page.getByRole('dialog', { name: '我的小区' });
         await city.waitFor();
-        await city.locator('.city-guard').click();
-        await city.getByRole('heading',{name:'保安'}).waitFor();
-        await city.locator('.city-cleaner').click();
-        await city.getByRole('heading',{name:'清洁工'}).waitFor();
+        // (2026-12-02) the guard and the cleaner only walk the street: pictures, not buttons
+        await city.locator('.city-guard').waitFor();
+        assert.deepEqual(await city.locator('.city-guard, .city-cleaner').evaluateAll(ns => ns.map(n => n.tagName)), ['SPAN', 'SPAN']);
         await city.locator('.city-flag[title^="番茄钟"]').click();
         assert.match(await page.locator(':focus').innerText(), /番茄钟/);
         await snap('小区公告栏');
@@ -329,11 +328,21 @@ async function main() {
       await page.click('#menu');
       await page.locator('#drawer:not([hidden])').waitFor();
       await page.locator('#link-p.on').waitFor();
-      await page.locator('#project-list .card', { hasText: '番茄钟' }).waitFor();
-      assert.match(await page.locator('#project-list .card').first().textContent(), /记账小工具电脑上打开的/);
+      await page.locator('#project-list .prow', { hasText: '番茄钟' }).waitFor();
+      // projects fall into sections (等你处理 first) once there is more than one kind; a section folds and opens again
+      const groupHeads = page.locator('#project-list .pgroup-head');
+      if (await groupHeads.count()) {
+        const firstGroup = await groupHeads.first().textContent();
+        assert.match(firstGroup, /^(等你处理|在做) · \d+/);
+        await groupHeads.first().click();
+        await page.locator('#project-list .pgroup.closed').waitFor();
+        await page.locator('#project-list .pgroup-head', { hasText: firstGroup }).click();
+        await page.locator('#project-list .pgroup.closed').waitFor({ state: 'detached' });
+      }
+      assert.match(await page.locator('#project-list .prow', { hasText: '记账小工具' }).textContent(), /电脑上打开的/);
       assert.match(await page.locator('#now').textContent(), /有 \d+ 件事等你看一眼/);
       await snap('0-projects');
-      await page.locator('#project-list .card', { hasText: '记账小工具' }).click();
+      await page.locator('#project-list .prow', { hasText: '记账小工具' }).click();
       await page.locator('#home').waitFor();
       await page.locator('#link.on').waitFor();
       // each request: your words, and under them a thin receipt of where it stands (the request is not said twice)
@@ -502,7 +511,7 @@ async function main() {
         await page.click('#to-projects');   // back to the first page, and through the drawer into the project again
         await page.locator('#start:not([hidden])').waitFor();
         await page.click('#menu');
-        await page.locator('#project-list .card', { hasText: '记账小工具' }).click();
+        await page.locator('#project-list .prow', { hasText: '记账小工具' }).click();
         await page.locator('#drawer').waitFor({ state: 'hidden' });
         await page.locator('#home:not([hidden])').waitFor();
         // the project's overview: every request by where it stands; one opens in the overview's place
