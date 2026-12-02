@@ -1253,3 +1253,9 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 /* the quota rings now sit at the right end of the line above the input: their tips open leftwards, inside the window */
 .composer-aux .ring-tip { left: auto; right: -6px; }
 .composer-aux .ring-tip::after { left: auto; right: 14px; }
+
+/* 设置's first row: the things used now and then (手机, 浏览器, 授权记录), as three quiet tiles */
+#settings .settings-more { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; padding: 14px 0 4px; }
+#settings .settings-more .nav-item { flex-direction: column; justify-content: center; gap: 6px; padding: 12px 6px; border: 1px solid var(--line);
+  border-radius: var(--r-m); background: var(--panel); font-size: var(--fs-s); text-align: center; }
+#settings .settings-more .nav-icon { margin: 0; }

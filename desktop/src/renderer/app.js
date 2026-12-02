@@ -3552,6 +3552,7 @@
   }
   ui.settingsButton.addEventListener('click', () => { closeOver(); openSettings(); });
   ui.settingsClose.addEventListener('click', () => glide(ui.settings, false));
+  for (const b of ui.settings.querySelectorAll('.settings-more button')) b.addEventListener('click', () => glide(ui.settings, false));
 
   // ---- 授权记录: what the user approved, the habits learned from them, the red lines and the quota throttle --------------------------
   // The page can only take things back (or ask the app to widen a habit, which the app confirms in its own dialog); it never grants.
@@ -4072,8 +4073,9 @@
     show(ui.outlineBar, Boolean(latest) && !approved && !s.running);
     if (latest && adoptedVersion !== latest.version) { adopted.clear(); adoptedVersion = latest.version; }
     show(ui.outlineCritique, Boolean(s.reviewer) && !pickingCritics);
-    show(ui.criticChange, Boolean(s.reviewer) && !pickingCritics && agentList.length > 1);
-    ui.outlineCritique.textContent = '请 ' + defaultCritics().map(id => nameOf(id).replace(/（.*）/, '')).join('、') + ' 挑毛病（可选）';
+    show(ui.criticChange, false);   // (2026-12-01) one button: with several AIs it opens the picker, defaults ticked
+    ui.outlineCritique.textContent = agentList.length > 1 ? '请 AI 挑毛病（可选）'
+      : '请 ' + defaultCritics().map(id => nameOf(id).replace(/（.*）/, '')).join('、') + ' 挑毛病（可选）';
     renderCriticPicker();
     renderAdopted();
     show(ui.work, Boolean(workState));
@@ -5756,7 +5758,9 @@
 
   // What the "整理" button says: how many suggestions go with the note.
   function renderAdopted() {
-    ui.outlineRevise.textContent = adopted.size ? '让 AI 按采纳的 ' + adopted.size + ' 条建议' + '和我的补充整理一遍' : '让 AI 按我的修改再整理一遍';
+    // (2026-12-01) only there when there is something to rewrite with: an adopted suggestion or words in the box
+    ui.outlineRevise.textContent = adopted.size ? '按采纳的 ' + adopted.size + ' 条建议重写' : '按补充重写';
+    show(ui.outlineRevise, adopted.size > 0 || Boolean(ui.outlineNote.value.trim()));
   }
 
   function revisionNote() {
@@ -6121,7 +6125,9 @@
     if (res && res.approved) ui.outlineError.textContent = '';
   }));
   ui.outlineRevise.addEventListener('click', () => runPlanner('revise'));
-  ui.outlineCritique.addEventListener('click', () => runCritics(defaultCritics()));
+  ui.outlineCritique.addEventListener('click', () => {
+    if (agentList.length > 1) { pickingCritics = true; renderOutline(); } else runCritics(defaultCritics());
+  });
   ui.criticChange.addEventListener('click', () => { pickingCritics = true; renderOutline(); });
   ui.outlineCancel.addEventListener('click', () => api.cancelPlanner(current.id));
   ui.outlineLogToggle.addEventListener('click', () => {
@@ -6129,7 +6135,7 @@
     if (!ui.outlineLog.hidden) flushOutlineLog();
     ui.outlineLogToggle.textContent = ui.outlineLog.hidden ? '查看过程' : '收起过程';
   });
-  ui.outlineNote.addEventListener('input', () => autoGrow(ui.outlineNote, 160));
+  ui.outlineNote.addEventListener('input', () => { autoGrow(ui.outlineNote, 160); renderAdopted(); });
   ui.outlineApprove.addEventListener('click', async () => {
     ui.outlineError.textContent = '';
     try {

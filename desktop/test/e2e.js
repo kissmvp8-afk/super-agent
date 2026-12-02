@@ -557,8 +557,9 @@ read answer
 
     // Optional second opinions: by default every connected AI but the one that wrote the outline (here ChatGPT); "换几家" picks
     // several, asked at the same time, each listing its suggestions.
-    assert.equal(await page.getByRole('button', { name: '请 ChatGPT 挑毛病（可选）' }).isVisible(), true);
-    await page.getByRole('button', { name: '换几家' }).click();
+    // one button: it opens the picker with the default (ChatGPT) ticked
+    await page.getByRole('button', { name: '请 AI 挑毛病（可选）' }).click();
+    assert.ok(await page.locator('.critic-choice[data-id="codex"] input').isChecked());
     await page.locator('.critic-choice[data-id="claude"] input').check();
     await page.getByRole('button', { name: '开始挑毛病（2 家）' }).click();
     await page.locator('#outline-running').waitFor();
@@ -573,15 +574,15 @@ read answer
     // Adopt with one tap each, no copying; they go to the AI with the note.
     await codexSays.first().getByRole('button', { name: '采纳', exact: true }).click();
     for (let i = 0; i < 2; i++) await claudeSays.nth(i).getByRole('button', { name: '采纳', exact: true }).click();
-    await page.getByRole('button', { name: '让 AI 按采纳的 3 条建议和我的补充整理一遍' }).waitFor();
+    await page.getByRole('button', { name: '按采纳的 3 条建议重写' }).waitFor();
     await claudeSays.first().getByRole('button', { name: '已采纳', exact: true }).click();   // changed their mind about one
-    await page.getByRole('button', { name: '让 AI 按采纳的 2 条建议和我的补充整理一遍' }).waitFor();
+    await page.getByRole('button', { name: '按采纳的 2 条建议重写' }).waitFor();
     await page.locator('.critique').scrollIntoViewIfNeeded();
     await shot('5b-critique.png');
 
     // Let the AI tidy it up with the adopted suggestions and a note.
     await page.locator('#outline-note').fill('再加一个导出 Excel');
-    await page.getByRole('button', { name: '让 AI 按采纳的 2 条建议和我的补充整理一遍' }).click();
+    await page.getByRole('button', { name: '按采纳的 2 条建议重写' }).click();
     await page.getByText('大纲 · 第 4 版 · 由 Claude 整理').waitFor();
     await page.locator('.board-node', { hasText: '导出 Excel' }).waitFor();
     const revised = fs.readFileSync(plannerLog, 'utf8');
@@ -987,7 +988,8 @@ read answer
     const projectRow = page.locator('.project-row.on', { hasText: '记账小工具' });
     await projectRow.locator('.project-dot').waitFor();
     assert.equal(await projectRow.locator('.project-open').getAttribute('aria-current'), 'page');
-    for (const name of [/AI 助手/, '用手机连接', '授权记录']) await page.locator('#side-left .side-foot').getByRole('button', { name }).waitFor();
+    for (const name of [/AI 助手/, '设置']) await page.locator('#side-left .side-foot').getByRole('button', { name }).waitFor();
+    assert.equal(await page.locator('#side-left #phone-button').count(), 0, '用手机连接 sits in 设置 now');
     if (width < 1000) await page.keyboard.press('Escape');
     // What was made, from its request in the conversation: the project folder and the work copy.
     const finishedItem = page.locator('.message', { hasText: words });
