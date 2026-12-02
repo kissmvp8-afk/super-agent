@@ -74,13 +74,25 @@ async function deliver({ floors, folder, request, messages, reopen, brief }) {
       leave(floors, from, key, '「' + target.name + '」' + (result.needsApproval ? '的补充已交给用户确认。' : '已收到补充需求。'));
       continue;
     }
-    // A question naming a 补单 (its number, or the research record it was answered in) is answered from that ticket's own
-    // delivery, whole and redacted: two tickets asking the same metric must not both get whichever line matches best.
-    const named = id => id && new RegExp('(?<![\\w-])' + String(id).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\w-])').test(m.text);
-    const ticket = (target.followups || []).find(t => t.request && (named(t.id) || named(t.request)));
-    const own = ticket && (target.deliveries?.[ticket.request]?.text || ticket.handoff);
-    if (own) {
-      leave(floors, from, key, '「' + target.name + '」补单 ' + (ticket.id || ticket.request) + '（研究记录 ' + ticket.request + '）的完整交付：' + lessonText(own, 3900), { limit: 4000 });
+    // A question naming a 补单 (its number, or the research record it was answered in) is answered from that ticket alone: its
+    // own delivery, whole and redacted, or that it is not back yet; never a line from another direction that happens to match.
+    // Several named: each its own answer, in the order the question names them (the new one first when it is named first).
+    const position = id => {
+      if (!id) return -1;
+      const hit = new RegExp('(?<![\\w-])' + String(id).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\w-])').exec(m.text);
+      return hit ? hit.index : -1;
+    };
+    const named = (target.followups || []).filter(t => t.request || t.id)
+      .map(t => ({ t, at: [position(t.id), position(t.request)].filter(i => i >= 0).sort((a, b) => a - b)[0] ?? -1 }))
+      .filter(x => x.at >= 0).sort((a, b) => a.at - b.at).map(x => x.t);
+    if (named.length) {
+      for (const t of named.slice(0, 3)) {
+        const own = t.request && (target.deliveries?.[t.request]?.text || t.handoff);
+        const label = '「' + target.name + '」补单 ' + (t.id || t.request) + (t.request ? '（研究记录 ' + t.request + '）' : '');
+        if (own) leave(floors, from, key + ':' + (t.id || t.request), label + '的完整交付：' + lessonText(own, 3900), { limit: 4000 });
+        // not back yet: said so, under a key of its own, so that the same question asked after the delivery is answered
+        else leave(floors, from, 'pending:' + key + ':' + (t.id || t.request) + ':' + (t.request || ''), label + '还没有交回，交回后再问即可拿到它自己的结果。');
+      }
       continue;
     }
     const tokens = tokenize(m.text);

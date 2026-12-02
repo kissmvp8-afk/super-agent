@@ -1,5 +1,6 @@
 'use strict';
 
+const { createHash } = require('node:crypto');
 const { lessonText } = require('./redaction');
 
 const words = (s, n = 400) => (typeof s === 'string' ? [...lessonText(s)].slice(0, n).join('').trim() : '');
@@ -248,16 +249,29 @@ function flatten(path, src) {
   }
   const stack = [];   // [{indent, key, item?}]
   const items = new Map();   // parent path -> list items seen, so each YAML list item gets its own index (experiments.0.lr)
-  const py = /\.py$/i.test(path);
+  const py = /\.py$/i.test(path), sections = /\.(?:toml|ini|cfg)$/i.test(path);
   let section = '', skip = -1;   // skip: indent of a line that could not be read; the lines nested under it are not attributed
+  let fn = null;   // a Python function: {indent, owner (its class path, or null)}; only self.x = ... in a method is read, as to check
+  let quote = null;   // inside a multi-line string (""" or ''' in Python and TOML): text, never settings
   const pop = (indent) => { while (stack.length && stack.at(-1).indent >= indent) stack.pop(); };
   for (let line of src.split(/\r?\n/)) {
+    if (quote) { if ((line.split(quote).length - 1) % 2) quote = null; continue; }
+    const opens = (py || sections) && ['"""', "'''"].find((q) => (line.split(q).length - 1) % 2);
     if (!line.trim() || /^\s*(#|\/\/|;)/.test(line)) continue;
     const at = line.match(/^\s*/)[0].length;
+    if (fn && at > fn.indent) {
+      if (opens) quote = opens;
+      const self = fn.owner && line.match(/^\s*self\.([A-Za-z_]\w{0,79})\s*(?::[^=]*)?=(?!=)(.*)$/);
+      // set when the object is built (__post_init__): a real value, but one the app cannot vouch for without running it
+      if (self) put(fn.owner + '.' + self[1], undefined, self[2].replace(/(^|\s)#.*$/, '').trim());
+      continue;
+    }
+    fn = null;
+    if (opens) { quote = opens; continue; }   // notes = """ ... : the whole string is text
     if (skip >= 0 && at > skip) continue;
     skip = -1;
-    // [section] and [[table]], a trailing comment allowed ([private_notes] # 实验员随记)
-    const head = line.match(/^\s*\[\[?\s*([^\]\s]{1,80})\s*\]\]?\s*(?:[#;].*)?$/);
+    // [section] and [[table]] in TOML/INI, a trailing comment allowed ([private_notes] # 实验员随记); in YAML [a] is a list
+    const head = sections && line.match(/^\s*\[\[?\s*([^\]\s]{1,80})\s*\]\]?\s*(?:[#;].*)?$/);
     if (head) { section = head[1]; stack.length = 0; continue; }
     // a Python class is a parent too (class ActorConfig: learning_rate = ...)
     const cls = py && line.match(/^(\s*)class\s+([A-Za-z_]\w{0,79})\b.*:\s*(?:#.*)?$/);
@@ -267,7 +281,13 @@ function flatten(path, src) {
       continue;
     }
     // a function (or a control block) is its own scope: it ends the class above it, and its locals are nobody's setting
-    if (py && /^\s*(?:async\s+def|def|if|elif|else|for|while|with|try|except|finally)\b/.test(line)) { pop(at); skip = at; continue; }
+    if (py && /^\s*(?:async\s+def|def)\b/.test(line)) {
+      pop(at);
+      const owner = stack.length ? stack.map((x) => x.key).join('.') : null;
+      fn = { indent: at, owner: owner && !owner.split('.').some((k) => PRIVATE.test(k)) ? owner : null };
+      continue;
+    }
+    if (py && /^\s*(?:if|elif|else|for|while|with|try|except|finally)\b/.test(line)) { pop(at); skip = at; continue; }
     // a YAML list item: its fields are children of their own item (experiments.0.private_notes), never of the list's parent
     const dash = !py && line.match(/^(\s*)-(?:\s+|$)/);
     if (dash) {
@@ -292,7 +312,9 @@ function flatten(path, src) {
     if (py && /^[\w.\[\], ]+=(?!=)/.test(rest) && line.slice(m[1].length + m[2].length).trimStart().startsWith(':')) rest = rest.replace(/^[^=]+=/, '').trim();
     pop(indent);
     const key = [section, ...stack.map((x) => x.key), m[2]].filter(Boolean).join('.');
-    if (!rest || /^[{(\[]?$/.test(rest) || /^\|/.test(rest) || /^>/.test(rest)) { stack.push({ indent, key: m[2] }); continue; }
+    // a YAML block of text (notes: | or >): every line under it is that text, whatever it looks like
+    if (!py && /^[|>][-+0-9]*$/.test(rest)) { skip = indent; continue; }
+    if (!rest || /^[{(\[]?$/.test(rest)) { stack.push({ indent, key: m[2] }); continue; }
     put(key, scalarValue(rest), rest);
   }
   return { values: out, dynamic, hidden };
@@ -316,7 +338,9 @@ async function configChanges(ws, before, after, shared = []) {
       if (old.dynamic.has(key) && now.dynamic.has(key) && old.dynamic.get(key) === now.dynamic.get(key)) continue;
       found++;
       // a value computed at run time (lr = schedule(...)) is not a number the app can vouch for: kept, marked to check
-      const row = { key, file: words(file.path, 120), old: a ?? null, value: b ?? null, ...(computed ? { unverified: true } : {}) };
+      // file: shown (its name); fileId: the project-relative path, hashed, so two configs in different folders stay apart
+      const row = { key, file: words(file.path.split('/').pop(), 80), fileId: createHash('sha256').update(file.path).digest('hex').slice(0, 12),
+        old: a ?? null, value: b ?? null, ...(computed ? { unverified: true } : {}) };
       if (sharedName(key, shared) || changes.length < 40) changes.push(row);
       else more++;
     }
@@ -421,7 +445,7 @@ function record(f, state, r, bestRound) {
     for (const k of (meta.shared || []).filter((k) => f.roomMeta?.[peer]?.shared.includes(k))) {
       // the same full setting in all four changes, not two settings under one short shared name (actor/critic learning_rate)
       // and in the same file: actor.json and critic.json may each have optimizer.learning_rate, read by different trainings
-      const where = (d) => (d.file || '') + ':' + (d.path || k);
+      const where = (d) => (d.fileId || d.file || '') + ':' + (d.path || k);
       const paths = (row) => new Set(row.changes.filter((d) => d.key === k).map(where));
       const sign = (row, p) => {
         const d = row.changes.find((d) => d.key === k && where(d) === p);
