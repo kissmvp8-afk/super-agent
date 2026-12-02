@@ -348,7 +348,7 @@ function record(f, state, r, bestRound) {
         peer,
         r.n,
         'heads-up',
-        '第 ' + r.n + ' 轮 ' + ch.key + ' 从 ' + JSON.stringify(ch.old) + ' 改为 ' + JSON.stringify(ch.value),
+        '第 ' + r.n + ' 轮 ' + (ch.path || ch.key) + ' 从 ' + JSON.stringify(ch.old) + ' 改为 ' + JSON.stringify(ch.value),
         { key: ch.key },
       );
     if (!other) continue;
