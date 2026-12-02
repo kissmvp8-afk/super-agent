@@ -37,13 +37,13 @@ function instructions(floors, folder, request) {
     + (from.mail?.length ? '\n楼总管转交：\n' + from.mail.slice(-6).map(m => m.text).join('\n') : '');
 }
 
-function leave(floors, floor, key, text, details = {}) {
+function leave(floors, floor, key, text, { limit = 600, ...details } = {}) {
   if ((floor.mail || []).some(m => m.key === key)) return;
-  floor.mail = [...(floor.mail || []), { key, text: text.slice(0, 600), ...details }].slice(-32);
+  floor.mail = [...(floor.mail || []), { key, text: text.slice(0, limit), ...details }].slice(-32);
   floors.save();
 }
 
-async function deliver({ floors, folder, request, messages, reopen, brief }) {
+async function deliver({ floors, folder, request, messages, reopen, brief, delivered = async () => null }) {
   const from = floors.floorOf(folder, request);
   for (const m of messages) {
     if (m.kind === 'answer' && m.floor === '小区总管') {
@@ -62,6 +62,43 @@ async function deliver({ floors, folder, request, messages, reopen, brief }) {
     if (!to) continue;
     const target = floors.floor(folder, to.id);
     const key = createHash('sha256').update(JSON.stringify([request, m.kind, m.floor, m.text, to.doneAt || null])).digest('hex');
+    // A question naming a 补单 (its number, or the research record it was answered in) is answered from that ticket alone, by
+    // its state: waiting for the user's approval, at work, or its own delivery, whole and redacted; never a line from another
+    // direction or an old measurement that happens to match. Several named: each its own answer, in the order the question names
+    // them. Checked before the duplicate check: the same question asked again after the ticket moved on gets the new state.
+    if (m.kind === 'question') {
+      const position = id => {
+        if (!id) return -1;
+        const hit = new RegExp('(?<![\\w-])' + String(id).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\w-])').exec(m.text);
+        return hit ? hit.index : -1;
+      };
+      const waiting = [target.pendingReopen, ...(target.reopenQueue || [])].filter(Boolean).map(t => ({ ...t, waiting: true }));
+      const declined = (target.declinedTickets || []).map(t => ({ ...t, declined: true }));
+      const named = [...(target.followups || []), ...waiting, ...declined].filter(t => t.request || t.id)
+        .map(t => ({ t, at: [position(t.id), position(t.request)].filter(i => i >= 0).sort((a, b) => a - b)[0] ?? -1 }))
+        .filter(x => x.at >= 0).sort((a, b) => a.at - b.at).map(x => x.t);
+      // a 补单 number this floor has no record of (declined before such records were kept, or not this floor's): still ends here
+      const known = new Set(named.flatMap(t => [t.id, t.request]));
+      const unknown = [...new Set(m.text.match(/(?<![\w-])re-[0-9a-f]{10}(?![\w-])/g) || [])].filter(id => !known.has(id));
+      if (named.length || unknown.length) {
+        for (const t of named.slice(0, 3)) {
+          const id = t.id || t.request;
+          const here = floors.floorOf?.(folder, t.request)?.id === target.id;
+          const own = !t.waiting && !t.declined && t.request && (target.deliveries?.[t.request]?.text || t.handoff || t.delivered
+            || await delivered(folder, target.id, t.request));
+          const label = '「' + target.name + '」补单 ' + id + (t.request ? '（研究记录 ' + t.request + '）' : '');
+          if (own) leave(floors, from, key + ':' + id + ':done', label + '的完整交付：' + lessonText(own, 3900), { limit: 4000 });
+          else if (t.declined) leave(floors, from, key + ':' + id + ':declined', label + '没有被用户批准，没有开工，也没有本单的结果。');
+          else if (t.waiting) leave(floors, from, key + ':' + id + ':approval', label + '还在等用户批准，尚未开工，没有本单的结果。');
+          else if (t.request && here && target.state !== 'done')
+            leave(floors, from, key + ':' + id + ':working:' + t.request, label + '已开工、还没有交回，交回后再问即可拿到它自己的结果。');
+          else leave(floors, from, key + ':' + id + ':missing:' + (target.doneAt || ''), label + '查不到本单的交付记录，没有可用的结果。');
+        }
+        for (const id of unknown.slice(0, 3))
+          leave(floors, from, key + ':' + id + ':unknown', '「' + target.name + '」查不到补单 ' + id + ' 的结果（可能未获批准或不是这一层的单），请勿把其他实验的数值当作它的结果。');
+        continue;
+      }
+    }
     if ((from.mail || []).some(entry => entry.key === key)) continue;
     if (m.kind === 'answer') {
       const question = from.mail?.find(entry => entry.key === m.replyTo && entry.askedBy === to.id);

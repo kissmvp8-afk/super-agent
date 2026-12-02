@@ -20,7 +20,11 @@ function measured(r) {
 // Only compare complete measurements of the same frozen population. Partial measurements remain in the individual round.
 function comparable(r, protocol) {
   if (!measured(r)) return false;
-  if (!protocol) return true;
+  return !protocol || covered(r, protocol);
+}
+// Every planned case of the confirmed protocol measured (passed or below), read from the per-case list alone: a run that only
+// returned trials is complete even without a summary number.
+function covered(r, protocol) {
   const batch = r.coverage;
   if (!batch || batch.protocol !== protocol.id) return false;
   const planned = protocol.type === 'groups' ? protocol.groups?.length : protocol.checkpoints?.length * 20;
@@ -110,4 +114,4 @@ function signal(state) {
     words: '最好一次的' + (t.label || t.key) + '离门槛还差 ' + Number(gap.toPrecision(4)) + (t.unit || '') };
   return null;
 }
-module.exports = { settings, cycles, signal, winner };
+module.exports = { settings, cycles, signal, winner, comparable, covered };

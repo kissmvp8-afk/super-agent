@@ -392,7 +392,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     },
     suggest: (folder,id,candidate) => office.suggest(folder,id,candidate).catch(()=>{}),
     deliver: (folder, req, messages) => floorMail.deliver({ floors, folder, request: req, messages, reopen,
-      brief: (folder, f) => [f.goal, briefFor(folder, f)].filter(Boolean).join('\n') }),
+      brief: (folder, f) => [f.goal, briefFor(folder, f)].filter(Boolean).join('\n'), delivered: publishedOn }),
   };
   function syncDocument(s) {
     const vault = vaultOf(s.folder);
@@ -443,7 +443,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
   }
   async function synthesizeRooms(folder, floorId) {
     const ro = require('./research-offices');
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (let attempt = 0; ; attempt++) {
       const f = floors.floor(folder, floorId);
       if (!f || f.requests.some(id => !f.deliveries?.[id])) return null;
       const input = ro.synthesisInput(f, f.deliveries, id => research.get(id));
@@ -460,52 +460,120 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       if (synthRuns.get(f.id) !== run || run.ctl.signal.aborted) return null;   // overtaken by a newer run, or stopped
       const now = floors.floor(folder, floorId);
       if (!now || now.requests.some(id => !now.deliveries?.[id])) { synthRuns.delete(f.id); return null; }
-      if (evidenceKey(ro.synthesisInput(now, now.deliveries, id => research.get(id))) !== key) continue;   // new evidence came in meanwhile
+      const moved = evidenceKey(ro.synthesisInput(now, now.deliveries, id => research.get(id))) !== key;
+      if (moved && attempt < 2) continue;   // new evidence came in meanwhile: read it again
       synthRuns.delete(f.id);
-      if (synthesis) { now.synthesis = { key, result: synthesis, at: Date.now() }; delete now.synthesisPending; }
+      if (moved) {
+        // The evidence kept changing: hand over the directions' own conclusions, without a synthesis that may be out of date.
+        synthesis = null;
+        now.synthesisPending = 'stale';
+        notify(folder, '跨方向综合先没写', '综合时一直有新结果或来信进来。各方向的结论先往上交；稍后在公告栏或「待你处理」里点「重做综合」补上，不用重跑实验。');
+      } else if (synthesis) { now.synthesis = { key, result: synthesis, at: Date.now() }; delete now.synthesisPending; }
       else {
         now.synthesisPending = 'failed';
         notify(folder, '跨方向综合没写成', (failure?.message || '') + '。各方向的结论照常往上交；可以在公告栏或「待你处理」里点「重做综合」补上，不用重跑实验。');
       }
       floors.save();
       const text = ro.synthesisText(synthesis, now.requests.map(id => '【' + (now.roomMeta?.[id]?.direction || '方向') + '】' + now.deliveries[id].text));
-      const pkg = ro.fitPackage({ template: 'research', directions: now.requests.map(id => ({ request: id, ...now.deliveries[id].pkg })), ...(synthesis ? { synthesis } : {}) }, 59000);
+      const pkg = ro.fitPackage({ template: 'research', directions: now.requests.map(id => ({ request: id, ...now.deliveries[id].pkg })), ...(synthesis ? { synthesis } : {}) }, require('./floors').LIMITS.package - 1000);
       return { text, pkg };
     }
-    return null;
   }
   // 「重做综合」: the floor's offices all delivered but the synthesis failed or was stopped. Runs it again from the delivered
   // handoffs (no new experiment); a finished floor gets its handoff and package replaced, an unfinished one hands over now.
-  async function redoSynthesis(folder, input = {}) {
+  const redoFlights = new (require('./single-flight').SingleFlight)();
+  // Two 重做 presses for the same floor share one run (and one model call).
+  function redoSynthesis(folder, input = {}) {
     const f = floors.floor(folder, id(input.floor));
+    return redoFlights.run(folder + '\0' + f.id, () => redoOnce(folder, f.id));
+  }
+  async function redoOnce(folder, floorId) {
+    const f = floors.floor(folder, floorId);
+    if (f?.template === 'research') { backfillRooms(f); floors.save(); }
     if (f?.template !== 'research' || f.requests.length < 2 || f.requests.some(r => !f.deliveries?.[r])) throw Error('这一层的方向还没有全部交付');
-    delete f.synthesis;
+    if (!f.synthesisPending && f.synthesis && f.state === 'done' && !openTickets(folder, f.requests).length) return { ok: true };   // this version is already handed over
     const out = await synthesizeRooms(folder, f.id);
     if (!out) return { ok: false };
-    const wasDone = f.state === 'done';
-    floors.finish(folder, f.id, out.pkg, out.text);
-    if (!wasDone) await topics.advance(folder);
+    await handOver(folder, f.id, out.pkg, out.text, f.requests);
     const vault = vaultOf(folder);
     if (vault) try { obsidian.writePackage(vault, { project: path.basename(folder), floor: f.name, text: out.text, pkg: out.pkg }); } catch { /* the vault went offline */ }
     send('floors:changed', { folder });
     return { ok: !f.synthesisPending };
   }
+  function backfillRooms(f) {
+    for (const id of f.requests) {
+      if (f.deliveries?.[id]) continue;
+      let s = null;
+      try { s = research.get(id); } catch { /* an unreadable record is not backfilled */ }
+      if (s?.status === 'done' && s.handoff) (f.deliveries ??= {})[id] = { pkg: s.handoff, text: require('./research').handoffText(s.handoff) };
+    }
+  }
+  // What a finished request handed over on the floor it was done on, for a 补单 asked by number that has no receipt of its own
+  // (one published before receipts were kept): the research handoff, the document's (its archived copy when the request moved
+  // to another kind of floor since), or the applied work's summary.
+  async function publishedOn(folder, floorId, request) {
+    try { return await readPublished(folder, floorId, request); } catch { return null; }   // an unreadable record answers nothing
+  }
+  async function readPublished(folder, floorId, request) {
+    const f = floors.floor(folder, floorId);
+    if (!f || !request) return null;
+    if (f.template === 'research') {
+      const s = floors.floorOf(folder, request)?.id === f.id ? research.get(request) : null;
+      return s?.status === 'done' && s.handoff ? require('./research').handoffText(s.handoff) : null;
+    }
+    if (isDocument(f.template)) return documents.delivered(request, f.template);
+    if (f.template === 'build' && floors.floorOf(folder, request)?.id === f.id) return appliedText(folder, request, null);
+    return null;
+  }
+  async function appliedText(folder, request, note) {
+    const work = await backend().request('work.state', { folder, request }).catch(() => null);
+    if (!work?.applied) return null;
+    const summaries = (work.modules || []).flatMap(m => m.steps || []).filter(s => s.kind === 'write' && s.outcome === 'ok' && s.summary);
+    return (summaries.map(s => s.summary).join('\n') || (note ? '已交付补充需求「' + note + '」。' : '已交付并应用到项目。')).slice(0, 4000);
+  }
   async function finishFloor(folder, floor, pkg, text, deliveredRequest) {
     tickets.delivered(folder,deliveredRequest,text);
     const roomFloor=floors.floor(folder,floor);
+    // A research floor records every office's delivery, a single office's too: a second office opened later (a reopened
+    // supplement) must find the first one's, and an office finished before that record existed is read back from its own state.
+    if(roomFloor.template==='research' && deliveredRequest) {
+      (roomFloor.deliveries??={})[deliveredRequest]={pkg,text}; backfillRooms(roomFloor); floors.save();
+    }
     if(roomFloor.template==='research' && roomFloor.requests.length>1 && deliveredRequest) {
-      (roomFloor.deliveries??={})[deliveredRequest]={pkg,text}; floors.save();
       if(roomFloor.requests.some(id=>!roomFloor.deliveries[id])) return;
       const out=await synthesizeRooms(folder,roomFloor.id);
       if(!out) return;
-      ({text,pkg}=out);
+      return handOver(folder, roomFloor.id, out.pkg, out.text, roomFloor.requests);
     }
-    const ticket = pivotTicket(folder, deliveredRequest);
+    return handOver(folder, floor, pkg, text, [deliveredRequest]);
+  }
+  // The one place a floor's handoff goes up (first delivery, a reopened floor's new delivery, 「重做综合」): the floor package and
+  // text, the named 补单 back to the research office that asked for it, unused 开工 drafts above (floors.finish), the next floor.
+  async function handOver(folder, floor, pkg, text, requests) {
+    // Every named 补单 this delivery answers goes back, each once (a ticket that already carries its handoff was returned).
+    const returning = openTickets(folder, requests);
     // Persist the named handoff with the floor package. Other deliveries on this floor must not wake the researcher.
-    if (ticket && text) ticket.handoff = text.slice(0, 4000);
+    // Each 补单 gets the answer of the direction it asked first (its own delivery), then the floor's summary.
+    const own = floors.floor(folder, floor)?.deliveries || {};
+    if (text) for (const t of returning) {
+      const answer = requests.length > 1 && own[t.request]?.text;
+      // the whole answer first; when it alone is too long, its record (the request) is named so the asking office can read it
+      const head = !answer ? '' : answer.length <= 3600 ? '本方向的交付：' + answer
+        : '本方向的交付（前 3400 字，完整内容在研究记录 ' + t.request + '）：' + answer.slice(0, 3400);
+      t.handoff = (head ? head + '\n\n整层结论：' + text : text).slice(0, 4000);
+    }
+    // Every named 补单 this delivery answers (a pivot's or an ordinary one) keeps its own answer, so that asking by its number
+    // reads that answer; waking the asker stays with the pivot tickets above.
+    // Only the tickets this floor took (a request later moved to another floor keeps the answer it gave here).
+    if (text) for (const t of floors.floor(folder, floor)?.followups || [])
+      if (t.request && requests.includes(t.request)) t.delivered = ((requests.length > 1 && own[t.request]?.text) || text).slice(0, 4000);
     floors.finish(folder, floor, pkg, text);
-    if (ticket) returnHandoff(folder, ticket);
+    for (const t of returning) returnHandoff(folder, t);
     await topics.advance(folder);
+  }
+  function openTickets(folder, requests) {
+    const all = floors.data.projects[folder]?.floors.flatMap(f => f.followups || []) || [];
+    return all.filter(t => t.originPivot && requests.includes(t.request) && !t.handoff);
   }
   function pivotTicket(folder, deliveredRequest) {
     if (!deliveredRequest) return null;
@@ -1328,12 +1396,9 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
   }));
 
   async function deliverAppliedSupplement(folder, ticket) {
-    const work = await backend().request('work.state', {folder, request:ticket.request});
-    if (!work?.applied) return;
-    const summaries = (work.modules || []).flatMap(m => m.steps || [])
-      .filter(s => s.kind === 'write' && s.outcome === 'ok' && s.summary);
-    const text = summaries.map(s => s.summary).join('\n') || '已交付补充需求「' + ticket.note + '」。';
-    ticket.handoff = text.slice(0,4000);
+    const text = await appliedText(folder, ticket.request, ticket.note);
+    if (!text) return;
+    ticket.handoff = text;
     floors.save();
     returnHandoff(folder,ticket);
   }
@@ -1354,6 +1419,9 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     const items = await backend().request('request.list', { folder, all: true });
     if (f.requests.every(id => items.find(r => r.id === id)?.work?.applied)) {
       const text = items.filter(r => f.requests.includes(r.id)).map(r => r.text).join('\n');
+      // each ordinary 补单 on this floor keeps what its own applied work did, readable by its number
+      for (const t of f.followups || []) if (t.request && f.requests.includes(t.request) && !t.delivered)
+        t.delivered = await appliedText(folder, t.request, t.note) || undefined;
       await finishFloor(folder, f.id, { template: 'build', work: text }, text);
       send('floors:changed', { folder });
     }

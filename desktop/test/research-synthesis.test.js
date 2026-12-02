@@ -116,3 +116,212 @@ test('the phone report page: only look, retry a step that stopped on an error, a
   assert.deepEqual(supplied.userNotes.at(-1).files, []);
   assert.equal(supplied.userNotes.at(-1).note, '补上 2025 年的论文');
 });
+
+test('重做综合 updates the writing floor’s unused start draft and runs once for the same version', async (t) => {
+  let fail = true, calls = 0;
+  const env = lab(t, async (p, prompt) => {
+    calls++;
+    if (prompt.includes('CRITIQUE_JSON')) return AGREE;
+    if (fail) throw new Error('预算已用完');
+    return SYN('新的综合');
+  });
+  await env.deliver('temp');
+  await env.deliver('actor');
+  const before = env.b.floors.floor(env.folder, env.writing).relayDraft;
+  assert.ok(before && !before.prompt.includes('新的综合'));
+  fail = false;
+  await env.b.actions['redo-synthesis'](env.folder, { floor: env.research });
+  const after = env.b.floors.floor(env.folder, env.writing).relayDraft;
+  assert.ok(after.summary.startsWith('跨方向综合（点评已核对）：新的综合'));
+  assert.ok(after.prompt.includes('新的综合'));
+  const n = calls;
+  assert.deepEqual(await env.b.actions['redo-synthesis'](env.folder, { floor: env.research }), { ok: true });
+  assert.equal(calls, n, 'the same version is not synthesized again');
+});
+
+test('evidence that keeps changing: after three tries the directions hand over and 重做综合 is offered', async (t) => {
+  let drafts = 0, env;
+  env = lab(t, async (p, prompt) => {
+    if (prompt.includes('CRITIQUE_JSON')) return AGREE;
+    drafts++;
+    const f = env.b.floors.floor(env.folder, env.research);
+    (f.talk ??= []).push({ id: 'm' + drafts, n: drafts, from: 'temp', to: 'actor', kind: 'question', text: '第 ' + drafts + ' 封信', at: drafts });
+    return SYN('综合' + drafts);
+  });
+  await env.deliver('temp');
+  await env.deliver('actor');
+  const f = env.b.floors.floor(env.folder, env.research);
+  assert.equal(drafts, 3);
+  assert.equal(f.state, 'done');
+  assert.equal(f.synthesisPending, 'stale');
+  assert.ok(!f.handoff.includes('跨方向综合') && f.handoff.includes('【温度】'));
+  assert.ok(env.notes.includes('跨方向综合先没写'));
+});
+
+test('two 重做 presses at once share one synthesis call', async (t) => {
+  let fail = true, drafts = 0, release;
+  const gate = new Promise((r) => { release = r; });
+  const env = lab(t, async (p, prompt) => {
+    if (prompt.includes('CRITIQUE_JSON')) return AGREE;
+    if (fail) throw new Error('预算已用完');
+    drafts++;
+    await gate;
+    return SYN('一次');
+  });
+  await env.deliver('temp');
+  await env.deliver('actor');
+  fail = false;
+  const both = [env.b.actions['redo-synthesis'](env.folder, { floor: env.research }), env.b.actions['redo-synthesis'](env.folder, { floor: env.research })];
+  await new Promise((r) => setImmediate(r));
+  release();
+  const [a, b] = await Promise.all(both);
+  assert.equal(drafts, 1);
+  assert.deepEqual([a.ok, b.ok], [true, true]);
+});
+
+test('stop, then 重做: the named 补单 goes back to the office that asked for it', async (t) => {
+  let release, drafts = 0;
+  const gate = new Promise((r) => { release = r; });
+  const env = lab(t, async (p, prompt) => {
+    if (prompt.includes('CRITIQUE_JSON')) return AGREE;
+    drafts++;
+    if (drafts === 1) await gate;
+    return SYN('补测后的综合');
+  });
+  const resumed = [];
+  env.b.research.get = ((get) => (id) => id === 'upper' ? { folder: env.folder, pivotTransfer: { id: 'pv1' } } : get(id))(env.b.research.get.bind(env.b.research));
+  env.b.research.resumePivot = (...a) => resumed.push(a);
+  const [upstairs] = env.b.floors.add(env.folder, [{ template: 'research' }]);
+  env.b.floors.assign(env.folder, upstairs, 'upper');
+  const f = env.b.floors.floor(env.folder, env.research);
+  f.followups = [{ id: 't1', request: 'temp', originPivot: { request: 'upper', id: 'pv1' } }];
+  env.b.floors.save();
+  await env.deliver('temp');
+  const pending = env.deliver('actor');
+  await new Promise((r) => setImmediate(r));
+  env.b.stopResearch(env.folder, 'actor');
+  release();
+  await pending;
+  assert.equal(resumed.length, 0);
+  await env.b.actions['redo-synthesis'](env.folder, { floor: env.research });
+  assert.equal(resumed.length, 1);
+  assert.equal(resumed[0][0], 'upper');
+  assert.ok(resumed[0][2].includes('补测后的综合'));
+});
+
+test('a reopened floor that delivers again refreshes the unused start draft above', async (t) => {
+  const env = lab(t, async (p, prompt) => prompt.includes('CRITIQUE_JSON') ? AGREE : SYN(prompt.includes('经验回放') ? '三个方向' : '两个方向'));
+  await env.deliver('temp');
+  await env.deliver('actor');
+  assert.ok(env.b.floors.floor(env.folder, env.writing).relayDraft.prompt.includes('两个方向'));
+  env.b.floors.assign(env.folder, env.research, 'replay');
+  env.b.research.create('replay', env.folder, 'replay');
+  env.b.floors.floor(env.folder, env.research).roomMeta.replay = { direction: '经验回放', shared: [], affects: [] };
+  await env.deliver('replay');
+  const draft = env.b.floors.floor(env.folder, env.writing).relayDraft;
+  assert.ok(draft.prompt.includes('三个方向') && draft.prompt.includes('经验回放'));
+});
+
+test('two offices upstairs each asked this floor for a supplement: both get their answer, once', async (t) => {
+  const env = lab(t, async (p, prompt) => prompt.includes('CRITIQUE_JSON') ? AGREE : SYN('补测综合'));
+  const resumed = [];
+  const get = env.b.research.get.bind(env.b.research);
+  env.b.research.get = (id) => ({ up1: { folder: env.folder, pivotTransfer: { id: 'p1' } }, up2: { folder: env.folder, pivotTransfer: { id: 'p2' } } })[id] || get(id);
+  env.b.research.resumePivot = (...a) => resumed.push(a[0]);
+  const [upstairs] = env.b.floors.add(env.folder, [{ template: 'research' }]);
+  env.b.floors.assign(env.folder, upstairs, 'up1');
+  env.b.floors.assign(env.folder, upstairs, 'up2');
+  env.b.floors.floor(env.folder, env.research).followups = [
+    { id: 't1', request: 'temp', originPivot: { request: 'up1', id: 'p1' } },
+    { id: 't2', request: 'actor', originPivot: { request: 'up2', id: 'p2' } }];
+  env.b.floors.save();
+  await env.deliver('temp');
+  await env.deliver('actor');
+  assert.deepEqual(resumed.sort(), ['up1', 'up2']);
+  await env.b.actions['redo-synthesis'](env.folder, { floor: env.research });
+  assert.equal(resumed.length, 2, 'no second resume');
+});
+
+test('each 补单 gets back the answer its direction delivered, even when the floor summary is long', async (t) => {
+  const env = lab(t, async (p, prompt) => prompt.includes('CRITIQUE_JSON') ? AGREE : '<<<SYNTHESIS_JSON {"summary":"' + '综'.repeat(600) + '","combination":"' + '组'.repeat(400) + '"} SYNTHESIS_JSON>>>');
+  const plans = {};
+  const get = env.b.research.get.bind(env.b.research);
+  env.b.research.get = (id) => ({ up1: { folder: env.folder, pivotTransfer: { id: 'p1' } }, up2: { folder: env.folder, pivotTransfer: { id: 'p2' } } })[id] || get(id);
+  env.b.research.resumePivot = (request, pivot, handoff) => { plans[request] = handoff; };
+  const [upstairs] = env.b.floors.add(env.folder, [{ template: 'research' }]);
+  env.b.floors.assign(env.folder, upstairs, 'up1');
+  env.b.floors.assign(env.folder, upstairs, 'up2');
+  env.b.floors.floor(env.folder, env.research).followups = [
+    { id: 't1', request: 'temp', originPivot: { request: 'up1', id: 'p1' } },
+    { id: 't2', request: 'actor', originPivot: { request: 'up2', id: 'p2' } }];
+  env.b.floors.save();
+  const pad = '实验过程记录。'.repeat(130);
+  await env.b.research.finished('temp', { template: 'research', goal: 'temp', deadEnds: [] }, pad + '答案：温度系数 0.023');
+  await env.b.research.finished('actor', { template: 'research', goal: 'actor', deadEnds: [] }, pad + '答案：初始速度 0.87 米/秒');
+  assert.ok(env.b.floors.floor(env.folder, env.research).handoff.length <= 4000);
+  assert.ok(plans.up1.startsWith('本方向的交付：') && plans.up1.slice(0, 2500).includes('温度系数 0.023'));
+  assert.ok(plans.up2.startsWith('本方向的交付：') && plans.up2.slice(0, 2500).includes('初始速度 0.87 米/秒'));
+});
+
+test('第六轮: an answer that fits the receipt comes back whole, even past 2400 characters', async (t) => {
+  const env = lab(t, async (p, prompt) => prompt.includes('CRITIQUE_JSON') ? AGREE : SYN('综合'));
+  const plans = {};
+  const get = env.b.research.get.bind(env.b.research);
+  env.b.research.get = (id) => (id === 'up1' ? { folder: env.folder, pivotTransfer: { id: 'p1' } } : get(id));
+  env.b.research.resumePivot = (request, pivot, handoff) => { plans[request] = handoff; };
+  const [upstairs] = env.b.floors.add(env.folder, [{ template: 'research' }]);
+  env.b.floors.assign(env.folder, upstairs, 'up1');
+  env.b.floors.floor(env.folder, env.research).followups = [{ id: 't1', request: 'temp', originPivot: { request: 'up1', id: 'p1' } }];
+  env.b.floors.save();
+  const answer = '指标记录。'.repeat(510) + '答案：温度系数 0.023';
+  assert.ok(answer.length > 2550 && answer.length < 3600);
+  await env.b.research.finished('temp', { template: 'research', goal: 'temp', deadEnds: [] }, answer);
+  await env.deliver('actor');
+  assert.ok(plans.up1.includes('温度系数 0.023'));
+});
+
+test('第九轮: an ordinary 补单 (not a pivot) keeps its own direction\'s delivery, readable by its number', async (t) => {
+  const env = lab(t, async (p, prompt) => (prompt.includes('CRITIQUE_JSON') ? AGREE : SYN('综合')));
+  const f = env.b.floors.floor(env.folder, env.research);
+  f.followups = [{ id: 'plain1', request: 'temp' }];
+  env.b.floors.save();
+  await env.deliver('temp');
+  await env.deliver('actor');
+  const t1 = env.b.floors.floor(env.folder, env.research).followups[0];
+  assert.equal(t1.delivered, 'temp 的结论');
+  assert.equal(t1.handoff, undefined, 'waking the asker stays with pivot tickets');
+});
+
+test('第十轮: a single office delivers, a second opens later: both deliveries are there and the floor hands over', async (t) => {
+  const env = lab(t, async (p, prompt) => (prompt.includes('CRITIQUE_JSON') ? AGREE : SYN('综合')));
+  const f = env.b.floors.floor(env.folder, env.research);
+  f.requests = ['temp'];
+  env.b.floors.save();
+  await env.deliver('temp');
+  assert.equal(env.b.floors.floor(env.folder, env.research).deliveries.temp.text, 'temp 的结论');
+  env.b.floors.floor(env.folder, env.research).requests.push('actor');
+  env.b.floors.save();
+  await env.deliver('actor');
+  const now = env.b.floors.floor(env.folder, env.research);
+  assert.ok(now.handoff.includes('【温度】temp 的结论') && now.handoff.includes('【Actor】actor 的结论'));
+});
+
+test('第十轮: an office finished before deliveries were recorded is read back from its own record', async (t) => {
+  const env = lab(t, async (p, prompt) => (prompt.includes('CRITIQUE_JSON') ? AGREE : SYN('综合')));
+  const s = env.b.research.get('temp');
+  s.status = 'done'; s.handoff = { template: 'research', goal: 'temp', best: null, deadEnds: [] };
+  env.b.research.save(s);
+  await env.deliver('actor');
+  const now = env.b.floors.floor(env.folder, env.research);
+  assert.ok(now.deliveries.temp && now.state === 'done');
+});
+
+test('第十轮: a floor delivering never writes into another floor\'s 补单 that carries the same request id', async (t) => {
+  const env = lab(t, async (p, prompt) => (prompt.includes('CRITIQUE_JSON') ? AGREE : SYN('综合')));
+  const w = env.b.floors.floor(env.folder, env.writing);
+  w.followups = [{ id: 'elsewhere', request: 'temp', delivered: '原来的调研结论' }];
+  env.b.floors.save();
+  await env.deliver('temp');
+  await env.deliver('actor');
+  assert.equal(env.b.floors.floor(env.folder, env.writing).followups[0].delivered, '原来的调研结论');
+});
