@@ -64,6 +64,7 @@ const obsidian = require('./obsidian');
 const { Memory, PreferenceError } = require('./memory');
 const { ProjectStore, ProjectStoreError } = require('./project-store');
 const coordinator = require('./coordinator');
+const intents = require('./assistant-intents');
 const ideaGuide = require('./idea-guide');
 const contextRules = require('./context-rules');
 const riskClassifier = require('./risk-classifier');
@@ -3248,13 +3249,191 @@ function registerActions() {
     routing.add(project.folder);
     try {
       projectStore.skipRouteQuestions(project.folder);
-      return await processTurn(project, cleanText, images, floor, ref);
+      const res = await processTurn(project, cleanText, images, floor, ref);
+      if (res?.created) await offerPrep(project, cleanText, res.created).catch(() => {});
+      return res;
     } finally { routing.delete(project.folder); }
   }
+
+  // ---- the project assistant doing what buttons used to do ---------------------------------------------------------------
+  // Words → assistant-intents.parse → done here (adding a floor, lowering 托管), offered with a button when it cannot be taken back
+  // (拆楼, raising 托管), or handed to the page (opening a floor, the experts, the take-over form) as `action.auto`.
+  async function intentFloors(folder) {
+    const ids = (await callIn(folder, 'request.list', { all: true }).catch(() => [])).map(r => r.id);
+    return building.floors.list(folder, ids);
+  }
+  async function assistantIntent(project, cleanText, here) {
+    const folder = project.folder;
+    const floors = await intentFloors(folder);
+    const a = intents.parse(cleanText, { floors, here, hands: settings.handsOff });
+    if (!a) return null;
+    const name = id => { const f = floors.find(x => x.id === id); return f ? f.level + ' 楼「' + f.name + '」' : '这一层'; };
+    let text = '', action = null;
+    if (a.do === 'add-floor') {
+      if (!a.template) {
+        text = '加哪一种？我先列出来，点一个就加上；也可以直接说「加一层写作层」。';
+        action = { do: 'choose', choices: Object.keys(intents.FLOOR_WORD).map(t => ({ do: 'add-floor', template: t, goal: a.goal, label: intents.FLOOR_WORD[t] })) };
+      } else if (a.template === 'ops' && !a.goal) {
+        text = '运营层要知道定期做什么、多久一次。说一句就行，比如「加一层运营层：每周五更新实验对比表」。';
+      } else {
+        const done = await assistantAct(folder, { do: 'add-floor', template: a.template, goal: a.goal });
+        text = done + (a.goal ? '' : '它现在是毛坯，轮到它时再细化；想先定目标，就说「去' + intents.FLOOR_WORD[a.template] + '」跟它说。') + '不想要了说「拆掉' + intents.FLOOR_WORD[a.template] + '」。';
+      }
+    } else if (a.do === 'remove-floor') {
+      const f = floors.find(x => x.id === a.floor);
+      const can = floors.filter(intents.removable);
+      if (!f) {
+        text = can.length ? '拆哪一层？还没开工的有：' + can.map(x => name(x.id)).join('、') + '。' : '现在没有能拆的楼层：只有还没开工的毛坯层能拆。';
+        if (can.length) action = { do: 'choose', choices: can.map(x => ({ do: 'remove-floor', floor: x.id, label: '拆掉' + x.name, confirm: true })) };
+      } else if (!intents.removable(f)) {
+        text = name(f.id) + (f.virtual ? '是这栋楼的底层，不能拆。' : '已经开工了，拆掉会丢掉做过的东西，所以不能拆。想停下这一层的活，可以去这一层说「先停一下」。');
+      } else {
+        text = '要拆掉' + name(f.id) + '吗？它还没开工，拆掉后能再加回来。点下面的按钮确认。';
+        action = { do: 'remove-floor', floor: f.id, label: '拆掉' + f.name, confirm: true };
+      }
+    } else if (a.do === 'hands') {
+      const now = settings.handsOff || 'watch';
+      if (now === a.level) text = '现在就是「' + intents.HANDS_NAME[now] + '」，不用改。';
+      else if (intents.raises(now, a.level)) {
+        text = '改成「' + intents.HANDS_NAME[a.level] + '」后，' + (a.level === 'full' ? '打磨好的大纲在 7 天授权内会直接开工，' : 'AI 会自己打磨大纲、自己验收，做完停一次给你看，') + '删文件、花钱、碰密钥这些仍然每次问你。点下面的按钮确认。';
+        action = { do: 'hands', level: a.level, label: '改成「' + intents.HANDS_NAME[a.level] + '」', confirm: true };
+      } else text = await assistantAct(folder, { do: 'hands', level: a.level });
+    } else {
+      const words = {
+        floor: a.floor ? '好，接下来你说的话直接交给' + name(a.floor) + '。说「回到项目助手」就回来。' : '回来了，接下来跟项目助手说。',
+        building: a.show ? '整栋楼在右边，点哪一层就进哪一层。' : '收起来了。',
+        inventory: '我先把项目里已有的进度盘点一遍，结果在右边，你看对不对。',
+        experts: '专家席打开了：可以看谁在席、调整或请新专家。',
+        office: a.floor ? '这是' + name(a.floor) + '的办公室。' : '哪一层的办公室？说「看看研究层办公室」。',
+        topic: '研究课题会一键盖调研、研究、写作三层，确认后从调研开工。' + (a.goal ? '' : '先说一句课题目标。'),
+        'export-brief': '正在导出研究进展页。',
+        settings: '设置打开了：派活和花钱、笔记和论文、手机、浏览器都在里面。',
+        helpers: '这是连接各家 AI 的地方。',
+        team: '团队展开了：谁在哪一层做什么都在上面。',
+      };
+      if (a.do === 'office' && !a.floor) text = words.office;
+      else { text = words[a.do]; action = { ...a, auto: true }; }
+    }
+    projectStore.appendMessage(folder, { role: 'user', text: cleanText });
+    const reply = projectStore.appendMessage(folder, { role: 'coordinator', kind: 'answer', text, ...(action ? { action } : {}) });
+    send('coordinator:changed', { folder });
+    return { hub: await projectHubView(folder), reply, created: null, state: appState(), action: reply?.action || null };
+  }
+  // The yes behind an offer button (and the steps that need none). Says in words what was done.
+  async function assistantAct(folder, a) {
+    if (a.do === 'add-floor') {
+      await building.takeover.preview(folder, true).catch(() => {});
+      const ids = (await callIn(folder, 'request.list', { all: true }).catch(() => [])).map(r => r.id);
+      const [made] = building.floors.add(folder, [{ template: a.template, goal: a.goal || '' }], { requestIds: ids });
+      send('floors:changed', { folder });
+      const f = building.floors.list(folder, ids).find(x => x.id === made);
+      return '加好了：' + (f ? f.level + ' 楼「' + f.name + '」' : intents.FLOOR_WORD[a.template]) + '。';
+    }
+    if (a.do === 'remove-floor') {
+      const f = (await intentFloors(folder)).find(x => x.id === a.floor);
+      if (!intents.removable(f)) throw new Error('这一层已经开工或不在了，不能拆');
+      building.floors.remove(folder, f.id);
+      send('floors:changed', { folder });
+      return '已拆掉「' + f.name + '」。';
+    }
+    if (a.do === 'hands') {
+      if (!HANDS_OFF.includes(a.level)) throw new Error('refused');
+      settings.setHandsOff(a.level);
+      tellPhone('settings', null);
+      return '已改成「' + intents.HANDS_NAME[a.level] + '」。删文件、花钱、碰密钥这些哪一档都会先问你。';
+    }
+    throw new Error('refused');
+  }
+  // The first request of a project brings one card with every choice the start needs, guessed and filled in (assistant-intents.prepFor).
+  async function offerPrep(project, cleanText, created = null) {
+    const folder = project.folder;
+    const earlier = projectStore.get(folder).messages.filter(m => m.prep);
+    const all = await callIn(folder, 'request.list', { all: true }).catch(() => []);
+    const floorsNow = await intentFloors(folder);
+    // the project's first request; or a research ask in a building with no 写作层 that was never asked whether it ends in a paper
+    const research = created?.place?.template === 'research' && !floorsNow.some(f => f.template === 'writing') && !earlier.some(m => m.prep.paper);
+    if (!research && (earlier.length || all.length > 1)) return;
+    const link = await github.detect(folder).catch(() => null);
+    const prep = intents.prepFor(cleanText, { floors: floorsNow, hands: settings.handsOff, dispatch: settings.dispatchMode,
+      budget: budget.view().limit, githubLinked: Boolean(link) });
+    projectStore.appendMessage(folder, { role: 'coordinator', kind: 'prep', prep,
+      text: (prep.paper ? '这是一项研究。做完以后要不要写成论文？要的话我加一层写作层，用研究层的实验证据按章节写。' : '')
+        + '开工前，这几件事一次选好就不再零散地问你。我按你说的先猜好了，不对的改一下再点「就这样」。' });
+    send('coordinator:changed', { folder });
+  }
+  handle('assistant:prep', async (messageId, pick) => {
+    const project = projectInfo();
+    if (!project || typeof messageId !== 'string' || !pick || typeof pick !== 'object') throw new Error('refused');
+    const folder = project.folder;
+    const msg = projectStore.get(folder).messages.find(m => m.id === messageId && m.prep);
+    if (!msg || msg.prep.done) throw new Error('这张卡已经选过了');
+    const offered = new Set(msg.prep.floors.map(f => f.template));
+    const floorsWanted = (Array.isArray(pick.floors) ? pick.floors : []).filter(t => offered.has(t));
+    const done = [];
+    if (HANDS_OFF.includes(pick.hands) && pick.hands !== settings.handsOff) { settings.setHandsOff(pick.hands); tellPhone('settings', null); done.push('托管：' + intents.HANDS_NAME[pick.hands]); }
+    if (['save', 'balanced', 'quality'].includes(pick.dispatch) && pick.dispatch !== settings.dispatchMode) { settings.setDispatchMode(pick.dispatch); done.push('派活：' + { save: '省钱', balanced: '均衡', quality: '质量优先' }[pick.dispatch]); }
+    if (pick.budget === null || (Number.isFinite(pick.budget) && pick.budget >= 0)) {
+      if (pick.budget !== budget.view().limit) { budget.setLimit(pick.budget); done.push(pick.budget === null ? '不设花钱上限' : '每月最多花 ' + pick.budget + ' 元'); }
+    }
+    if (floorsWanted.length) {
+      await building.takeover.preview(folder, true).catch(() => {});
+      const ids = (await callIn(folder, 'request.list', { all: true }).catch(() => [])).map(r => r.id);
+      const made = building.floors.add(folder, floorsWanted.map(t => ({ template: t, goal: '' })), { requestIds: ids });
+      // a 调研层 goes under the research it feeds (调研层 → 研究层 → 写作层), even when the research floor is already at work
+      const p = building.floors.data.projects[folder], survey = p?.floors.find(f => made.includes(f.id) && f.template === 'survey');
+      const research = survey && p.floors.findIndex(f => f.template === 'research');
+      if (survey && research >= 0 && p.floors.indexOf(survey) > research) {
+        p.floors.splice(p.floors.indexOf(survey), 1);
+        p.floors.splice(research, 0, survey);
+        building.floors.save();
+      }
+      send('floors:changed', { folder });
+      done.push('加了' + floorsWanted.map(t => intents.FLOOR_WORD[t]).join('、'));
+    }
+    if (msg.prep.paper) {
+      const format = intents.PAPER_FORMATS.includes(pick.paper) ? pick.paper : 'none';
+      if (format === 'none') done.push('先不写论文，以后想写就说「加一层写作层」');
+      else {
+        await building.takeover.preview(folder, true).catch(() => {});
+        const ids = (await callIn(folder, 'request.list', { all: true }).catch(() => [])).map(r => r.id);
+        const [made] = building.floors.add(folder, [{ template: 'writing', goal: '把研究结果写成论文' }], { requestIds: ids });
+        building.floors.floor(folder, made).paper = require('./paper').options({ format });
+        building.floors.save();
+        send('floors:changed', { folder });
+        done.push('加了写作层：研究做完后，按章节写成论文，每句话都对上研究层的实验证据');
+      }
+    }
+    if (pick.github === true && msg.prep.github === false) {
+      const made = await github.publish(folder, { name: require('./github').repoName(path.basename(folder)), readme: '# ' + project.name + '\n\n由 Super Agent 放到 GitHub 上。\n' });
+      settings.setGithubRepo(true);
+      done.push('建好了私有仓库' + (made?.left?.length ? '（' + made.left.length + ' 个像密钥的文件留在电脑上）' : ''));
+    }
+    const words = done.length ? '准备好了：' + done.join('；') + '。' : '准备好了，都按原来的设置。';
+    projectStore.markPrep(folder, messageId, words);
+    send('coordinator:changed', { folder });
+    return { done: words, state: appState() };
+  });
+  handle('assistant:act', async (messageId, pick = null) => {
+    const project = projectInfo();
+    if (!project || typeof messageId !== 'string') throw new Error('refused');
+    const msg = projectStore.get(project.folder).messages.find(m => m.id === messageId && m.action);
+    if (!msg || msg.action.done) throw new Error('这一步已经办过了');
+    const a = msg.action.do === 'choose' ? msg.action.choices?.[Number(pick)] : msg.action;
+    if (!a || !['add-floor', 'remove-floor', 'hands'].includes(a.do)) throw new Error('refused');
+    const done = await assistantAct(project.folder, a);
+    projectStore.markAction(project.folder, messageId, done);
+    send('coordinator:changed', { folder: project.folder });
+    return { done, state: appState() };
+  });
 
   async function processTurn(project, cleanText, images, floor, ref) {
     doing.say('正在理解你的意思');
     projectStore.upgrade(project.folder);
+    // What used to be buttons on the project page is said to the assistant now (2026-12-02, the user cut ~80% of the buttons).
+    if (!images?.length) {
+      const acted = await assistantIntent(project, cleanText, floor);
+      if (acted) return acted;
+    }
     // 「放到 GitHub 上」 is said to the project assistant, not a button on the page (user, 2026-12-01). Creating the repository is
     // still the user's own yes: the reply carries the button that does it (github:publish), with the name it will use.
     if (!images?.length && coordinator.githubAsk(cleanText)) {
@@ -3519,6 +3698,13 @@ function registerActions() {
       if (/^(?:请)?(?:帮我)?(?:现在|立即|马上)?(?:检查|巡检|跑一次|更新简报)(?:一下|一次)?[吧。！!]?$/u.test(cleanText.trim())) {
         building.recurring.run(folder, f, 'once').catch(() => {});
         reply = '已开始按这一层的规则立刻巡检，稍等片刻就能在下面看到新简报。';
+      } else if (f.routine && /^(?:请)?(?:先)?(?:暂停|停一下|停下|停止|先别查了?)(?:巡检|检查|例行)?(?:吧|一下)?[。！!]?$/u.test(cleanText.trim())) {
+        // (2026-12-02) 暂停 / 恢复 were buttons under the floor; said here they are done, not just answered
+        f.routine.enabled = false; building.recurring.cancel(folder, f); f.routine.status = 'paused'; building.floors.save();
+        reply = '已暂停定期检查。想接着查，说「恢复」。';
+      } else if (f.routine && /^(?:请)?(?:恢复|重新开始|继续|接着查|开启)(?:巡检|检查|例行)?(?:吧|一下)?[。！!]?$/u.test(cleanText.trim())) {
+        f.routine.enabled = true; f.routine.status = 'scheduled'; building.floors.save();
+        reply = '已恢复定期检查，按原来的时间接着查。';
       } else {
         const isQuestion = /[？?]$/.test(cleanText) || /^(?:怎么|为什么|最近|上次|什么|多少|看下|汇报|状态)/.test(cleanText);
         // 「好的」「谢谢」这类应答不是新的关注点，不要拿它替换掉用户之前说的重点
@@ -3548,7 +3734,7 @@ function registerActions() {
         const last = f.routine?.reports?.at(-1);
         reply = decision?.reply || (!isQuestion && !ack && !setting && f.routine?.note
           ? '记住了，之后的例行巡检简报会重点关注：' + f.routine.note
-          : last ? [last.body, last.note].filter(Boolean).join('\n').slice(0, 600) : '这一层正在按计划值守，还没有新的变化简报。点「现在检查」可立刻跑一次。');
+          : last ? [last.body, last.note].filter(Boolean).join('\n').slice(0, 600) : '这一层正在按计划值守，还没有新的变化简报。说「现在检查」可立刻跑一次。');
       }
       const floorReply = building.floors.say(folder, f.id, { role: 'floor', text: reply, request: null });
       changed();

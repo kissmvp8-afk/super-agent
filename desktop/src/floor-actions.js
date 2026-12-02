@@ -57,6 +57,15 @@ function floorForWords(all, text) {
   return real.find(f => f.state === 'active') || real[0];
 }
 
+// Which kind of floor an ask needs when it is not plain building work, and why in one sentence (shown to the user). null = build.
+function neededFloor(text) {
+  const words = String(text || '');
+  if (WRITINGISH.test(words)) return { template: 'writing', why: '这件事是写成文，放在写作层会按章节写、每句话都对上证据' };
+  if (SURVEYISH.test(words)) return { template: 'survey', why: '这件事要先查资料、比较方案再下结论，放在调研层会带出处交一份结论，而不是当成代码去写' };
+  if (looksLikeResearch(words)) return { template: 'research', why: '这件事要靠反复做实验、看数字来判断，放在研究层会先拟一张实验路线图，按门槛自动判断过没过' };
+  return null;
+}
+
 function plain(error) {
   if (error instanceof FloorError || error instanceof ResearchError || error instanceof MachineError) return new Error(error.message);
   return error;
@@ -1045,14 +1054,25 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       floor = floorForWords(floors.data.projects[folder]?.floors || [], item.text);
       if (floor) auto = true;
     }
-    if (!floor && looksLikeResearch(item.text)) {
-      const all = floors.list(folder, ids);
-      floor = all.find(f => f.template === 'research' && f.state !== 'done' && !f.virtual) || null;
-      if (!floor) {
-        const [made] = floors.add(folder, [{ template: 'research', goal: String(item.text).slice(0, 120) }], { requestIds: ids.filter(r => r !== item.id) });
-        floor = floors.floor(folder, made);
+    // The building grows a floor by itself when the ask needs another way of working than any floor here offers (2026-12-02, user:
+    // whether to add a floor is the model's call, and the test is whether that floor serves the ask better). Each floor works its own
+    // way: 调研层 reads sources and ends in a conclusion with references, 研究层 runs experiments against numbers (astra decides
+    // the direction), 写作层 writes chapters from the evidence, 运营层 repeats on a schedule (that one is set up by its own words, not grown from an ask). An ask of that kind done on a build
+    // floor would be planned and checked as code, so it gets its own floor; the reply says why in one sentence and it can be undone.
+    let added = null;
+    if (!floor && !floorId) {
+      const need = neededFloor(item.text);
+      if (need) {
+        const all = floors.list(folder, ids);
+        floor = all.find(f => f.template === need.template && f.state !== 'done' && !f.virtual) || null;
+        if (!floor) {
+          const goal = String(item.text).slice(0, 120);
+          const [made] = floors.add(folder, [{ template: need.template, goal }], { requestIds: ids.filter(r => r !== item.id) });
+          floor = floors.floor(folder, made);
+          added = need;
+        }
+        auto = true;
       }
-      auto = true;
     }
     if (!floor) {
       await prepareTaste(folder, item, null, words);
@@ -1061,7 +1081,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     floors.assign(folder, floor.id, item.id, { requestIds: ids.filter(r => r !== item.id) });
     await startFloor(folder, floor, item, words);
     send('floors:changed', { folder });
-    return { floor: floor.id, template: floor.template, auto };
+    return { floor: floor.id, template: floor.template, auto, ...(added ? { added: { why: added.why, name: floor.name } } : {}) };
   }
 
   async function startFloor(folder, floor, item, words = item.text) {
@@ -1356,4 +1376,4 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
   return { machineViews,maintain,recurring,actions,platform,models, tickets,enrich,takeover, offices, floors, research, documents, machines, manager, experts, topics, reopen, researchPivot, pivotReviewChoice, confirmPaperEvidence, decideExpertDraft, stopResearch, checkFloor, placed, buildApplied, checkExpertUpdates: office.updates, busy: () => research.running() || documents.running(), looksLikeResearch };
 }
 
-module.exports = { register, looksLikeResearch, floorForWords, relayOrder };
+module.exports = { register, looksLikeResearch, floorForWords, relayOrder, neededFloor };

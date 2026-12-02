@@ -164,6 +164,12 @@ async function main() {
     if (process.env.SUPER_AGENT_E2E_DARK) await page.emulateMedia({ colorScheme: 'dark' });
     await page.setViewportSize({ width: 1120, height: 820 });
     const shot = async name => { if (!shots) return; await page.waitForTimeout(500); await page.screenshot({ path: path.join(shots, name) }); };
+    // what used to be a button is said to the project assistant (2026-12-02)
+    const say = async words => {
+      await page.locator('#input').fill(words);
+      await page.locator('#send').click();
+      await page.waitForFunction(() => document.querySelector('#input').value === '' && !document.querySelector('#composer-doing:not([hidden])'));
+    };
 
     // 1. The project page: a building with one floor (everything as before), 「加高一层」 on the roof.
     await page.getByText('有什么新想法？').waitFor();
@@ -216,27 +222,33 @@ async function main() {
     await page.waitForTimeout(800);
     if (!(await item.isVisible())) { await page.locator('#left-toggle').click(); await page.waitForTimeout(800); }
     await item.click();
-    await page.locator('#floor-nav .floor-nav-top').waitFor();
-    assert.equal(await page.locator('#side-building').isHidden(), true, 'building sidebar starts collapsed so chat stays clear');
-    await page.locator('#floor-nav .floor-nav-top').click();
+    // (2026-12-02) no floor strip and no buttons on the building: it is shown beside the chat, a picture; floors are added by the
+    // building itself or by a sentence to the project assistant
     await page.locator('#side-building .fl-floor').first().waitFor();
-    assert.equal(await page.locator('#floor-nav .floor-nav-top').getAttribute('aria-expanded'), 'true');
+    assert.equal(await page.locator('#floor-nav').isHidden(), true, 'no floor strip');
+    assert.equal(await page.locator('#side-building button:not(.fl-floor-main)').count(), 0, 'the building has no buttons but its floors');
     assert.equal(await page.locator('.fl-floor').count(), 1);
-    // 2. A research floor (with nothing built yet, it takes the place of the empty ground floor; templates that are not ready yet
-    //    cannot be picked). Then a build floor on top of it, a shell for later (the tool that uses the results).
-    await page.locator('.fl-up').click();
-    await page.locator('.fl-template', { hasText: '研究实验' }).click();
-    await page.locator('.fl-goal').fill('找出 1 米/秒下刹车最稳的奖励设置');
-    await page.locator('.fl-add button[type=submit]').click();
+    // 2. A research floor (with nothing built yet, it takes the place of the empty ground floor). Then a build floor on top of it, a
+    //    shell for later (the tool that uses the results). Each in one sentence; the assistant guesses the kind from the words.
+    await say('加一层研究层：找出 1 米/秒下刹车最稳的奖励设置');
     await page.locator('.fl-floor.t-research').waitFor();
-    assert.ok(await page.locator('.fl-template:disabled', { hasText: '写作' }).count() === 0);   // the form closed
-    await page.locator('.fl-up').click();
-    assert.equal(await page.locator('.fl-template', { hasText: '写作' }).isEnabled(), true);
-    await page.locator('.fl-template', { hasText: '造东西' }).click();
-    await page.locator('.fl-goal').fill('把调好的刹车做成遥控器上的一个按钮');
-    await page.locator('.fl-add button[type=submit]').click();
+    await page.locator('.hub-msg', { hasText: '加好了' }).last().waitFor();
+    await say('再加一层开发层：把调好的刹车做成遥控器上的一个按钮');
     await page.locator('.fl-floor.shell.t-build').waitFor();
     assert.deepEqual(await page.locator('.fl-level').allTextContents(), ['2F', '1F']);
+    // 「再加一层」 with nothing to guess from: the assistant asks which kind, one tap each
+    await say('再加一层');
+    const which = page.locator('.hub-msg', { hasText: '加哪一种' }).last();
+    assert.deepEqual((await which.locator('button').allTextContents()).sort(), ['写作层', '开发层', '研究层', '调研层', '运营层'].sort());
+    // 拆楼 cannot be taken back once work starts, so the assistant offers it and the button is the yes
+    await say('拆掉开发层');
+    const offer = page.locator('.hub-msg', { hasText: '要拆掉' }).last();
+    assert.equal(await page.locator('.fl-floor.shell.t-build').count(), 1, 'nothing happens before the tap');
+    await offer.getByRole('button', { name: '拆掉开发层' }).click();
+    await page.locator('.fl-floor.shell.t-build').waitFor({ state: 'detached' });
+    await offer.locator('.route-done', { hasText: '已拆掉「开发层」' }).waitFor();
+    await say('加一层开发层：把调好的刹车做成遥控器上的一个按钮');
+    await page.locator('.fl-floor.shell.t-build').waitFor();
     await page.locator('.fl-floor.shell.t-build .fl-win-agent.is-worker .mascot-worker').waitFor();
     await page.locator('.fl-floor.t-research .fl-win-agent .mascot').first().waitFor();
     await page.locator('.fl-lobby-strip .fl-lobby-glass .mascot').waitFor();
@@ -268,7 +280,9 @@ async function main() {
     await page.locator('.rs-ask .tag', { hasText: '实验路线图' }).waitFor({ timeout: 30000 });
     assert.equal(await page.locator('.rs-th').count(), 2);
     // 4. A training machine: this computer (the commands run in the floor's own work copy).
-    await page.locator('.rs-machines button', { hasText: '添加训练机' }).click();
+    // (2026-12-02) said in the roadmap's box, not a button
+    await page.locator('.rs-ask .material-supply textarea').fill('加一台训练机');
+    await page.locator('.rs-ask .material-supply button', { hasText: '发送' }).click();
     await page.locator('.rs-machine-form input[name=name]').fill('这台电脑');
     await page.locator('.rs-machine-form select[name=kind]').selectOption('local');
     await page.locator('.rs-machine-form button[type=submit]').click();
@@ -326,12 +340,10 @@ async function main() {
     assert.ok(fs.existsSync(path.join(notes, '资料室', '研究层.md')));
     assert.equal(fs.readFileSync(path.join(project, 'rewards.py'), 'utf8'), 'BRAKE = 1.0\n');   // the user's folder is untouched
     // The same composer runs survey and writing floors. Their independent reviews and sources arrive on the next floor.
-    async function addFloor(name, goal) {
-      await page.locator('.fl-up').click();
-      await page.locator('.fl-template', { hasText: name }).click();
-      await page.locator('.fl-goal').fill(goal);
-      await page.locator('.fl-add button[type=submit]').click();
-      await page.locator('.fl-add').waitFor({ state: 'hidden' });
+    async function addFloor(name, goal) {   // said to the project assistant (2026-12-02)
+      const before = await page.locator('.fl-floor').count();
+      await say('加一层' + name + '：' + goal);
+      await page.waitForFunction(n => document.querySelectorAll('.fl-floor').length > n, before);
     }
     async function submitOn(template, goal) {
       await page.locator('.fl-floor.t-' + template + ' .fl-floor-main').first().click();
@@ -339,8 +351,8 @@ async function main() {
       await page.locator('#send').click();
       await page.locator('.message').filter({ has: page.getByText(goal, { exact: true }) }).getByRole('button').first().click();
     }
-    await addFloor('调研决策', '比较刹车方案');
-    await addFloor('研究实验', '交叉验证调研结果');
+    await addFloor('调研层', '比较刹车方案');
+    await addFloor('研究层', '交叉验证调研结果');
     await submitOn('survey', '比较两种制动试验设计');
     const doc = page.locator('#document-page');
     await doc.getByText('已完成独立复核').waitFor();
@@ -354,7 +366,7 @@ async function main() {
     await page.locator('.rs-ask').getByText('接口 · AI 定的，等你确认').waitFor();
     assert.ok(fs.readFileSync(log, 'utf8').includes('read survey handoff'));
     await page.locator('#research-page button', { hasText: '返回项目' }).click();
-    await addFloor('写作', '给设备使用者整理结论');
+    await addFloor('写作层', '给设备使用者整理结论');
     await submitOn('writing', '写一份制动试验报告');
     await doc.getByText('已完成独立复核').waitFor();
     assert.match(await doc.innerText(), /试验控制初速度后测量制动距离/);
@@ -363,8 +375,8 @@ async function main() {
     assert.equal(supplements.length, 1, 'a report to the manager became one real downstairs request');
     await doc.getByRole('button',{name:'返回项目'}).click();
     await page.locator('#projects-list').getByText('tita-论文',{exact:true}).click();
-    await page.getByRole('button',{name:'研究课题',exact:true}).click();
-    await page.locator('.fl-add input').first().fill('让 tita 在 1 米/秒下刹车距离小于 0.5 米，并写成论文');
+    await say('研究课题：让 tita 在 1 米/秒下刹车距离小于 0.5 米，并写成论文');
+    assert.equal(await page.locator('.fl-add input').first().inputValue(), '让 tita 在 1 米/秒下刹车距离小于 0.5 米，并写成论文');
     await page.getByRole('button',{name:'查看三层安排'}).click();
     await page.getByRole('button',{name:'确认并从调研开始'}).waitFor();
     assert.equal((await page.evaluate(()=>window.superAgent.listRequests())).length,0,'preview does not start work');
@@ -383,7 +395,7 @@ async function main() {
     const topic=(await page.evaluate(()=>window.superAgent.listFloors())).floors;
     assert.deepEqual(topic.map(f=>[f.template,f.requests.length]),[['survey',1],['research',1],['writing',1]]);
     await waitState(id=>window.superAgent.researchView(id),topic[1].seed,v=>v.ask?.kind==='roadmap');
-    await page.locator('.fl-lobby-strip').click();
+    await say('看看专家席');
     const lobby=page.getByRole('dialog',{name:'专家公寓'});
     await lobby.locator('summary',{hasText:'强化学习奖励设计'}).waitFor();
     await lobby.getByRole('button',{name:'关闭'}).click();
@@ -479,9 +491,9 @@ async function main() {
     await app.evaluate(({dialog},folder)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[folder]});},takeoverProject);
     await page.evaluate(()=>window.superAgent.chooseProject());await page.reload();
     await page.locator('#projects-list').getByText('接手训练',{exact:true}).click();
-    await page.getByRole('button',{name:'接手已有进度',exact:true}).click();
+    await say('接手已有进度');
     await page.getByRole('button',{name:'对，就是这样'}).click();
-    await page.getByRole('button',{name:'查看接手进度'}).waitFor();
+    await page.locator('.fl-intake').waitFor({ state: 'detached' });
     const intakeFloors=(await page.evaluate(()=>window.superAgent.listFloors())).floors;
     assert.deepEqual(intakeFloors.map(f=>f.template),['survey','research','writing']);
     await page.locator('.fl-floor.t-research .fl-floor-main').click();
@@ -529,13 +541,9 @@ async function main() {
     await page.locator('.fl-floor.t-ops .fl-scene').waitFor();
     await page.locator('.fl-banner', { hasText: '补充关注：重点关注刹车距离退步' }).waitFor();
     await page.locator('.fl-floor.t-ops .fl-win-agent .mascot-role-ops').waitFor();
-    const normalW = await page.locator('#side-building').evaluate(el => el.getBoundingClientRect().width);
-    await page.locator('#building-expand').click();
-    await page.locator('#side-building.wide').waitFor();
-    await page.waitForFunction((prev) => document.querySelector('#side-building').getBoundingClientRect().width > prev + 40, normalW);
-    await page.locator('#building-expand').click();
-    await page.waitForFunction(() => !document.querySelector('#side-building').classList.contains('wide'));
-    await page.locator('.fl-floor.t-research .fl-win-agent').first().click();
+    // the figures in the windows are pictures: the floor itself is the way in, and its request opens the research page
+    await page.locator('.fl-floor.t-research .fl-floor-main').first().click();
+    await page.locator('.message button').first().click();
     await page.locator('#research-page .rs-round').first().waitFor();
     await page.locator('#research-page button', { hasText: '返回项目' }).click();
     // Interaction polish: command palette exposes floor/building actions & Expert Office, arrow nav stays visible
@@ -574,7 +582,7 @@ async function main() {
     await page.locator('#scroll-bottom').waitFor({ state: 'hidden' });
     await page.evaluate(() => document.querySelector('#__e2e_scroll_spacer')?.remove());
     await page.setViewportSize({ width: 900, height: 720 });
-    if (await page.locator('#side-building').isHidden()) await page.locator('#floor-nav .floor-nav-top').click();
+    if (await page.locator('#side-building').isHidden()) await say('打开整栋楼');
     await page.locator('#side-building.over').waitFor();
     await page.keyboard.press('Escape');
     await page.locator('#side-building').waitFor({ state: 'hidden' });

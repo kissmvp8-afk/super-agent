@@ -223,10 +223,9 @@ async function main() {
         await page.click('.city-preview');
         const city = page.getByRole('dialog', { name: '我的小区' });
         await city.waitFor();
-        await city.locator('.city-guard').click();
-        await city.getByRole('heading',{name:'保安'}).waitFor();
-        await city.locator('.city-cleaner').click();
-        await city.getByRole('heading',{name:'清洁工'}).waitFor();
+        // (2026-12-02) the guard and the cleaner only walk the street: pictures, not buttons
+        await city.locator('.city-guard').waitFor();
+        assert.deepEqual(await city.locator('.city-guard, .city-cleaner').evaluateAll(ns => ns.map(n => n.tagName)), ['SPAN', 'SPAN']);
         await city.locator('.city-flag[title^="番茄钟"]').click();
         assert.match(await page.locator(':focus').innerText(), /番茄钟/);
         await snap('小区公告栏');

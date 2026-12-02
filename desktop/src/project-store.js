@@ -321,6 +321,8 @@ class ProjectStore {
       ...(entry.requestId ? { requestId: clean(entry.requestId, 80) } : {}),
       ...(entry.route ? { route: entry.route } : {}),
       ...(entry.routeAsk ? { routeAsk: entry.routeAsk, routeFloor: entry.routeFloor || null } : {}),
+      ...(entry.action ? (a => a ? { action: a } : {})(require('./assistant-intents').cleanAction(entry.action)) : {}),
+      ...(entry.prep ? (x => x ? { prep: x } : {})(require('./assistant-intents').cleanPrep(entry.prep)) : {}),
       ...(entry.githubOffer && /^[A-Za-z0-9._-]{1,100}$/.test(String(entry.githubOffer.name || '')) ? { githubOffer: { name: String(entry.githubOffer.name) } } : {}),
       ...(Array.isArray(entry.suggestions) && entry.suggestions.length ? { suggestions: entry.suggestions } : {}),
       ...(Array.isArray(entry.tuningApplied) && entry.tuningApplied.length ? { tuningApplied: entry.tuningApplied } : {}),
@@ -353,6 +355,23 @@ class ProjectStore {
     const question = p.messages.find(m => m.kind === 'route-ask' && m.routeAsk?.message === message);
     if (question) return question;
     return Object.hasOwn(p.pastRouteChoices, message) ? { routeAnswered: p.pastRouteChoices[message] } : null;
+  }
+
+  // An offer the assistant made (拆楼, 托管调高, which floor to add) was answered by its button: the button goes, the words stay.
+  markAction(folder, messageId, done) {
+    const msg = this._ensure(folder).messages.find(m => m.id === messageId && m.action);
+    if (!msg) return null;
+    msg.action = { ...msg.action, done: clean(String(done || '已办好'), 80) };
+    this.save();
+    return msg;
+  }
+
+  markPrep(folder, messageId, done) {
+    const msg = this._ensure(folder).messages.find(m => m.id === messageId && m.prep);
+    if (!msg) return null;
+    msg.prep = { ...msg.prep, done: clean(String(done || '准备好了'), 200) };
+    this.save();
+    return msg;
   }
 
   skipRouteQuestions(folder) {

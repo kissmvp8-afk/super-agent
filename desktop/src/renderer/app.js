@@ -57,7 +57,7 @@
   const rememberedText = (key, fallback) => { try { const v = localStorage.getItem(key); return v === null ? fallback : v; } catch { return fallback; } };
   const rememberText = (key, value) => { try { localStorage.setItem(key, value); } catch { /* only a convenience */ } };
   let leftOpen = remembered('side.left', true);
-  let buildingOpen = remembered('side.building', false);
+  let buildingOpen = remembered('side.building.v2', true);   // (2026-12-02) the building is the way into a floor now: shown by default
   let buildingWide = remembered('side.building.wide', false);
   let buildingWidth = Math.max(0, Number(rememberedText('side.building.w', '0')) || 0);
   // Second opinions: which AIs to ask (several at once), and the suggestions the user adopted (sent with the next revision).
@@ -191,7 +191,6 @@
     if (!ui.autopilotButton) return;
     const level = handsOf();
     ui.autopilotButton.classList.toggle('on', level.id !== 'watch');
-    ui.autopilotButton.setAttribute('aria-pressed', String(level.id !== 'watch'));
     if (ui.handsLabel) ui.handsLabel.textContent = level.name;
   }
   function closeHands() {
@@ -356,7 +355,7 @@
         if (buildingOver) leftOver = false;
       } else {
         buildingOpen = next;
-        remember('side.building', buildingOpen);
+        remember('side.building.v2', buildingOpen);
       }
     }
     renderSides();
@@ -1181,62 +1180,55 @@
       nav.replaceChildren();
       return;
     }
-    show(nav, true);
-    const nodes = [];
-    const chief = el('button', 'floor-nav-pill' + (!selectedFloor ? ' on' : ''), '项目助手');
-    chief.type = 'button';
-    chief.setAttribute('aria-pressed', String(!selectedFloor));
-    chief.addEventListener('click', () => selectFloor(null));
-    nodes.push(chief, el('span', 'floor-nav-sep'));
-    for (const f of floors) {
-      const tone = floorNavTone(f);
-      const b = el('button', 'floor-nav-pill' + (selectedFloor === f.id ? ' on' : '') + (f.state === 'shell' ? ' shell' : ''));
-      b.type = 'button';
-      b.dataset.floor = f.id;
-      b.setAttribute('aria-pressed', String(selectedFloor === f.id));
-      b.title = f.goal ? f.level + ' 楼 · ' + f.name + '：' + f.goal : f.level + ' 楼 · ' + f.name;
-      b.append(el('span', 'floor-nav-dot ' + tone), el('span', null, f.level + 'F ' + f.name));
-      b.addEventListener('click', () => selectFloor(selectedFloor === f.id ? null : f.id));
-      nodes.push(b);
-    }
-    const isShown = buildingShown();
-    const topBtn = el('button', 'floor-nav-top', isShown ? '整栋楼 ▾' : '整栋楼');
-    topBtn.type = 'button';
-    topBtn.setAttribute('aria-controls', 'side-building');
-    topBtn.setAttribute('aria-expanded', String(isShown));
-    topBtn.setAttribute('aria-pressed', String(isShown));
-    topBtn.title = isShown ? '收起右侧整栋楼架构' : '展开右侧整栋楼架构，透过每层窗户直接看 AI 在做什么';
-    topBtn.addEventListener('click', () => toggleBuilding());
-    nodes.push(topBtn);
-    nav.replaceChildren(...nodes);
-    requestAnimationFrame(() => {
-      const active = nav.querySelector('.floor-nav-pill.on');
-      if (active && typeof active.scrollIntoView === 'function') {
-        active.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-      }
-    });
+    // (2026-12-02) no floor strip: a floor is entered from the building on the right or by saying 「去研究层」. While talking to a
+    // floor one quiet chip says so; its × (or 「回到项目助手」) comes back to the project assistant.
+    const here = selectedFloor && floors.find(f => f.id === selectedFloor);
+    show(nav, Boolean(here));
+    if (!here) { nav.replaceChildren(); return; }
+    const back = el('button', 'floor-nav-pill on floor-nav-here');
+    back.type = 'button';
+    back.title = '回到项目助手';
+    back.setAttribute('aria-label', '正在跟 ' + here.level + ' 楼' + here.name + '说，点一下回到项目助手');
+    back.append(el('span', 'floor-nav-dot ' + floorNavTone(here)), el('span', null, '在跟 ' + here.level + 'F ' + here.name + ' 说'), el('span', 'floor-nav-x', '×'));
+    back.addEventListener('click', () => selectFloor(null));
+    nav.replaceChildren(back);
+  }
+  // (2026-12-02) no quick buttons under the empty page: the assistant offers one or two things worth saying now, above the box.
+  // A chip ending in 「：」 only starts the sentence; any other is sent as if typed.
+  function sayIdeas() {
+    if (!state.project || atHome || current || selectedFloor) return [];
+    const floors = floorsData.floors || [];
+    const ideas = [];
+    if (!state.providers.some(p => p.chosen && p.ready)) ideas.push('连接 AI');
+    if (floorsData.inventory && !floorsData.inventory.confirmed) ideas.push('接手已有进度');
+    const asking = floors.find(f => f.template === 'research' && f.research && Object.values(f.research).some(x => x && x.ask));
+    if (asking) ideas.push(asking.name + '在等我决定什么？');
+    if ((state.working || []).length) ideas.push('现在做到哪了？');
+    const next = floors.find(f => !f.virtual && f.state === 'active' && !f.requests.length);
+    if (next) ideas.push('去' + next.name);
+    if (floors.length === 1 && floors[0].virtual && !floors[0].requests.length) ideas.push('研究课题：');
+    return [...new Set(ideas)].slice(0, 2);
   }
   function renderEmptyQuick() {
-    if (!ui.emptyQuick) return;
-    const floors = floorsData.floors || [];
-    const hidden = !state.project || atHome || Boolean(selectedFloor) || buildingShown() || !floors.length;
-    show(ui.emptyQuick, !hidden);
-    if (hidden) { ui.emptyQuick.replaceChildren(); return; }
-    const btns = [];   // (2026-12-01) no 「打开整栋楼」 here: the 整栋楼 button on the floor bar above does the same
-    if (floors.length === 1 && floors[0].virtual && !floors[0].requests.length) {
-      const study = el('button', 'secondary small', '研究课题');
-      study.type = 'button';
-      study.addEventListener('click', () => { toggleBuilding(true); floorsView?.openTopic(); });
-      btns.push(study);
-    }
-    if (floorsData.inventory) {
-      const take = el('button', 'secondary small', floorsData.inventory.confirmed ? '查看接手进度' : '接手已有进度');
-      take.type = 'button';
-      take.addEventListener('click', () => { toggleBuilding(true); floorsView?.openInventory(); });
-      btns.push(take);
-    }
-    ui.emptyQuick.replaceChildren(...btns);
-    show(ui.emptyQuick, btns.length > 0);
+    if (ui.emptyQuick) { ui.emptyQuick.replaceChildren(); show(ui.emptyQuick, false); }
+    const box = $('say-ideas');
+    if (!box) return;
+    const ideas = ui.input && ui.input.value.trim() ? [] : sayIdeas();
+    show(box, ideas.length > 0);
+    if (box.dataset.sig === ideas.join('|')) return;
+    box.dataset.sig = ideas.join('|');
+    box.replaceChildren(...ideas.map(words => {
+      const b = el('button', 'say-idea', words);
+      b.type = 'button';
+      b.title = /：$/.test(words) ? '接着说完这句话' : '直接这样说';
+      b.addEventListener('click', () => {
+        ui.input.value = words;
+        ui.send.disabled = false;
+        if (/：$/.test(words)) { ui.input.focus(); renderEmptyQuick(); }
+        else ui.composer.requestSubmit();
+      });
+      return b;
+    }));
   }
   function renderFloors() {
     const slot = $('floors-slot');
@@ -1367,12 +1359,103 @@
     return f ? items.filter(i => f.requests.includes(i.id)) : items;
   };
   // A request that read like an experiment went to a research floor by itself: say so, with a way back.
+  // What the assistant said it would open (2026-12-02: these used to be buttons on the page).
+  async function runAssistantAction(a, reply) {
+    try {
+      if (a.do === 'floor') { selectFloor(a.floor || null); if (reply?.text) showToast(reply.text); }
+      else if (a.do === 'building') toggleBuilding(a.show !== false);
+      else if (a.do === 'inventory') { toggleBuilding(true); await floorsView?.openInventory(); }
+      else if (a.do === 'topic') { toggleBuilding(true); floorsView?.openTopic(a.goal || ''); }
+      else if (a.do === 'experts') await openExperts();
+      else if (a.do === 'office' && a.floor) openFloorOffice(a.floor);
+      else if (a.do === 'settings') await openSettings();
+      else if (a.do === 'team') { teamFolded = false; remember('team.folded', false); renderTeamCard(); ui.teamCard.scrollIntoView?.({ block: 'nearest' }); }
+      else if (a.do === 'helpers') await openHelpers();
+      else if (a.do === 'export-brief') {
+        const all = floorsData.floors || [];
+        const f = all.find(x => x.template === 'research' && x.requests.length) || all.find(x => /^(?:survey|writing)$/.test(x.template) && x.requests.length);
+        if (!f) { showToast('还没有研究层的进展可以导出'); return; }
+        await api.floorDocument(f.requests[0], 'export-brief');
+        showToast('研究进展页已导出');
+      }
+    } catch (error) { showToast(plainError(error)); }
+  }
+
+  const prepDrafts = new Map();   // message id -> the choices on the card, kept while background updates redraw it
+  function prepCard(m) {
+    const p = m.prep;
+    const pick = prepDrafts.get(m.id) || { floors: new Set(p.floors.filter(f => f.on).map(f => f.template)), hands: p.hands, dispatch: p.dispatch,
+      budget: p.budget === null ? '' : String(p.budget), github: Boolean(p.github), paper: p.paper || 'none' };
+    prepDrafts.set(m.id, pick);
+    const card = el('div', 'prep-card');
+    const row = (label, ...control) => { const r = el('div', 'prep-row'); r.append(el('span', 'prep-label', label), ...control); return r; };
+    if (p.floors.length) {
+      const list = el('div', 'prep-floors');
+      for (const f of p.floors) {
+        const l = el('label', 'prep-check'), cb = document.createElement('input');
+        cb.type = 'checkbox'; cb.checked = pick.floors.has(f.template);
+        cb.addEventListener('change', () => { if (cb.checked) pick.floors.add(f.template); else pick.floors.delete(f.template); });
+        l.append(cb, el('b', null, f.name), el('span', 'note', f.why));
+        list.append(l);
+      }
+      card.append(row('要盖的楼层', list));
+    }
+    const select = (options, value, onChange) => {
+      const s = document.createElement('select');
+      for (const [v, t] of options) s.append(new Option(t, v, false, v === value));
+      s.addEventListener('change', () => onChange(s.value));
+      return s;
+    };
+    if (p.paper) {
+      const formats = window.FloorsView?.paperFormats || {};
+      const opts = [['none', '先不写'], ...['article', 'ieee', 'acm', 'neurips', 'icml', 'iclr', 'cvpr', 'lncs', 'markdown'].map(v => [v, '写，' + (formats[v] || v)])];
+      card.append(row('写成论文', select(opts, pick.paper, v => { pick.paper = v; }), el('span', 'note', '要写的话加一层写作层，用研究层的实验证据按章节写')));
+    }
+    card.append(row('托管', select(HANDS.map(h => [h.id, h.name]), pick.hands, v => { pick.hands = v; })));
+    card.append(row('派活', select([['save', '省钱'], ['balanced', '均衡'], ['quality', '质量优先']], pick.dispatch, v => { pick.dispatch = v; })));
+    const money = document.createElement('input');
+    money.type = 'number'; money.min = '0'; money.step = '1'; money.placeholder = '不设上限'; money.value = pick.budget;
+    money.setAttribute('aria-label', '每月最多花多少元');
+    money.addEventListener('input', () => { pick.budget = money.value; });
+    card.append(row('每月花钱上限', money, el('span', 'note', '元，按量付费的 AI 和租机器才算')));
+    if (typeof p.github === 'boolean') {
+      const l = el('label', 'prep-check'), cb = document.createElement('input');
+      cb.type = 'checkbox'; cb.checked = pick.github;
+      cb.addEventListener('change', () => { pick.github = cb.checked; });
+      l.append(cb, el('span', null, '在我的 GitHub 上建私有仓库并上传' + (ghProject?.login ? '' : '（要先登录 GitHub）')));
+      card.append(row('GitHub', l));
+    }
+    const busy = actingOn.has(m.id);
+    const go = button(busy ? '正在准备…' : '就这样', 'primary', async () => {
+      if (actingOn.has(m.id)) return;
+      const amount = String(pick.budget).trim();
+      if (amount && !(Number(amount) >= 0)) { hubError = '花钱上限请填数字，或者留空'; renderProjectHub(); return; }
+      actingOn.add(m.id); hubError = ''; renderProjectHub();
+      try {
+        const r = await api.assistantPrep(m.id, { paper: pick.paper, floors: [...pick.floors], hands: pick.hands, dispatch: pick.dispatch, budget: amount ? Number(amount) : null, github: pick.github && Boolean(ghProject?.login) });
+        if (r?.state) state = r.state;
+        prepDrafts.delete(m.id);
+        renderAutopilot(); await loadFloors(); await loadRepoStrip?.(); await refresh();
+      } catch (error) { hubError = plainError(error); }
+      finally { actingOn.delete(m.id); renderProjectHub(); }
+    }, busy);
+    const bar = el('div', 'hub-suggest-actions');
+    bar.append(go, el('span', 'note', '删文件、花钱联网、碰密钥：哪一档都会先问你。'));
+    card.append(bar);
+    return card;
+  }
+
   function tellPlaced(item) {
     const place = item && item.place;
     if (!floorNote || !place || !place.auto) return;
     const f = floorsData.floors.find(x => x.id === place.floor);
     const home = floorsData.floors.find(x => x.template === 'build');
-    floorNote.replaceChildren(el('span', '', '这句话像是要做实验，放进了「' + (f ? f.name : '研究层') + '」，会先拟一张实验路线图。'));
+    // (2026-12-02) the building adds the floor itself when the ask needs it, and says why in one sentence
+    const what = { research: '像是要做实验', survey: '像是要先调研', writing: '像是要写成文' }[place.template] || '更适合这一层';
+    const name = f ? f.name : '那一层';
+    floorNote.replaceChildren(el('span', '', place.added
+      ? '我加了一层「' + place.added.name + '」：' + place.added.why + '。'
+      : '这句话' + what + '，放进了「' + name + '」。'));
     if (home) floorNote.append(link('放回「' + home.name + '」', async () => {
       try { await api.moveToFloor(item.id, home.id); } catch (error) { ui.error.textContent = plainError(error); }
       floorNote.hidden = true;
@@ -2534,7 +2617,7 @@
   // ---- the team as a picture, outside the drawer --------------------------------------------------------------------------------
   // What each job does when no role is given (the app's built-in requirements), in the user's words.
   const BUILT_IN = { plan: '把需求拆成模块，写清每个模块怎么算做好', write: '按大纲写这个模块', review: '逐条对照验收标准检查，有问题就退回重写' };
-  let teamFolded = remembered('team.folded', true);   // one line until the person opens it (2026-11-26: the page was crowded)
+  let teamFolded = remembered('team.folded', true);   // one line; 「看看团队」 said to the assistant opens it (2026-12-02: no 看看 button)
 
   // The main conversation: who is on the team and what each one is for, along the way a module goes. Shown once the user has a role.
   let teamCardSig = '';
@@ -2585,9 +2668,10 @@
     teamCardSig = sig;
     const head = el('div', 'team-card-head');
     const openFold = () => { teamFolded = !teamFolded; remember('team.folded', teamFolded); renderTeamCard(); };
-    if (teamFolded) {   // one line: who does what; 「看看」 opens the office
+    // (2026-12-02) the one quiet line has no 「看看」 button: say 「看看团队」 to the assistant to open it
+    if (teamFolded) {
       ui.teamCard.classList.add('folded');
-      head.append(el('span', 'team-card-title', '你的团队'), el('span', 'note', teamLine(roles)), link('看看', openFold));
+      head.append(el('span', 'team-card-title', '你的团队'), el('span', 'note', teamLine(roles)));
       ui.teamCard.replaceChildren(head);
       return;
     }
@@ -4072,7 +4156,8 @@
     if (approved) ui.outlineApproved.textContent = '✓ 第 ' + s.approval.version + ' 版大纲已确认。之后的开发和验收都按这一版来。';
     show(ui.outlineBar, Boolean(latest) && !approved && !s.running);
     if (latest && adoptedVersion !== latest.version) { adopted.clear(); adoptedVersion = latest.version; }
-    show(ui.outlineCritique, Boolean(s.reviewer) && !pickingCritics);
+    // (2026-12-02) no 挑毛病 button: say it in the box below (「请 Gemini 挑毛病」), the one button under it does what the words say
+    show(ui.outlineCritique, false);
     show(ui.criticChange, false);   // (2026-12-01) one button: with several AIs it opens the picker, defaults ticked
     ui.outlineCritique.textContent = agentList.length > 1 ? '请 AI 挑毛病（可选）'
       : '请 ' + defaultCritics().map(id => nameOf(id).replace(/（.*）/, '')).join('、') + ' 挑毛病（可选）';
@@ -5583,8 +5668,8 @@
     card.dataset.index = String(index);
     const head = el('div', 'module-top');
     head.append(el('h3', 'module-head', '模块 ' + (index + 1) + '：' + m.name));
+    // (2026-12-02) no 收起 here (click the module on the board again); 改 stays: it edits the card's own words, no AI involved
     if (!approved) head.append(editLink(() => { editingCard = index; renderOutline(); }));
-    head.append(button('收起', 'link module-close', () => { boardPick = null; renderOutline(); }));
     const body = el('div', 'module-body');
     body.append(el('div', 'text', m.what));
     const list = el('ul', 'crit');
@@ -5633,7 +5718,7 @@
     const wrap = el('div', 'card board-card');
     const top = el('div', 'board-top');
     top.append(el('div', 'tag', o.modules.length + ' 个模块' + (columns.length > 1 ? '，顺着箭头做，同一列的同时做' : '，同时做') + '。点一个看详细'));
-    if (!approved) top.append(button('＋ 加模块', 'link board-add', () => { editingCard = 'new'; boardPick = null; renderOutline(); }));
+    // (2026-12-02) no 「＋ 加模块」: say 「加个模块：……」 in the box below and the planner rewrites the outline with it
     wrap.append(top);
     const unclear = new Map();
     for (const [name] of latest.vague || []) unclear.set(name, (unclear.get(name) || 0) + 1);
@@ -5759,7 +5844,9 @@
   // What the "整理" button says: how many suggestions go with the note.
   function renderAdopted() {
     // (2026-12-01) only there when there is something to rewrite with: an adopted suggestion or words in the box
-    ui.outlineRevise.textContent = adopted.size ? '按采纳的 ' + adopted.size + ' 条建议重写' : '按补充重写';
+    const critics = noteCritics();
+    ui.outlineRevise.textContent = critics ? '请 ' + critics.map(id => nameOf(id).replace(/（.*）/, '')).join('、') + ' 挑毛病'
+      : adopted.size ? '按采纳的 ' + adopted.size + ' 条建议重写' : '按这个改';
     show(ui.outlineRevise, adopted.size > 0 || Boolean(ui.outlineNote.value.trim()));
   }
 
@@ -6124,7 +6211,25 @@
     const res = await api.fastStart(current.id);
     if (res && res.approved) ui.outlineError.textContent = '';
   }));
-  ui.outlineRevise.addEventListener('click', () => runPlanner('revise'));
+  // 「请 Gemini 挑毛病」「找几家 AI 审一下」 in the outline box: the critics it names (or the usual ones), not a rewrite
+  const CRITIQUE_WORDS = /挑毛病|挑挑毛病|找毛病|点评|审一下|审一审|看看有什么问题|提提意见|评审/;
+  function noteCritics() {
+    const words = ui.outlineNote ? ui.outlineNote.value.trim() : '';
+    if (!words || words.length > 40 || !CRITIQUE_WORDS.test(words) || !outlineState?.reviewer) return null;
+    const ids = agentList.map(a => a.id);
+    const named = ids.filter(id => { const n = nameOf(id).replace(/（.*）/, ''); return words.toLowerCase().includes(id.toLowerCase()) || (n && words.includes(n)); });
+    if (named.length) return named;
+    return /几家|多家|大家|都/.test(words) && ids.length > 1 ? ids.slice(0, 3) : defaultCritics();
+  }
+  function outlineGo() {
+    const critics = noteCritics();
+    if (critics) { ui.outlineNote.value = ''; renderAdopted(); runCritics(critics); }
+    else runPlanner('revise');
+  }
+  ui.outlineRevise.addEventListener('click', outlineGo);
+  ui.outlineNote.addEventListener('keydown', event => {
+    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !ui.outlineRevise.hidden) { event.preventDefault(); outlineGo(); }
+  });
   ui.outlineCritique.addEventListener('click', () => {
     if (agentList.length > 1) { pickingCritics = true; renderOutline(); } else runCritics(defaultCritics());
   });
@@ -6613,7 +6718,7 @@
   const composerPlaceholder = ui.input.placeholder;
   let projectDoing = null;
   api.onCoordinatorDoing?.(now => { if (projectDoing && now && now.folder === state.project?.folder) projectDoing.set(now); });
-  ui.input.addEventListener('input', () => { ui.send.disabled = !ui.input.value.trim(); ui.error.textContent = ''; autoGrow(ui.input, 160); });
+  ui.input.addEventListener('input', () => { ui.send.disabled = !ui.input.value.trim(); ui.error.textContent = ''; autoGrow(ui.input, 160); renderEmptyQuick(); });
   ui.input.addEventListener('keydown', event => {
     if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) { event.preventDefault(); ui.composer.requestSubmit(); }
   });
@@ -6642,10 +6747,13 @@
       pendingRefs = [];
       renderComposerRefs();
       if (!sent && !res.floorReply) { hubOpen = true; hubTab = 'chat'; }
-      if (res.floorReply || (sent && selectedFloor)) await loadFloors();
+      // the assistant's answer to a sentence that used to be a button sits in the project conversation: show that one
+      if (res.action && selectedFloor) { selectedFloor = null; messagesSig = null; }
+      if (res.floorReply || (sent && selectedFloor) || res.action) await loadFloors();
       await refresh();
       renderProjectHub();
       if (sent) tellPlaced(sent);
+      if (res.action?.auto) runAssistantAction(res.action, res.reply);
     } catch (error) {
       ui.error.textContent = plainError(error);
       ui.send.disabled = false;
@@ -6781,6 +6889,7 @@
 
   const routingChoices = new Set();   // route-ask cards being answered
   let githubPublishing = false;
+  const actingOn = new Set();
   function renderCoordinatorMessage(m) {
     const box = el('div', 'hub-msg ' + m.role);
     box.dataset.id = m.id;
@@ -6825,6 +6934,28 @@
         }, githubPublishing || !ghProject?.login));
         box.append(row);
       }
+    }
+    // The assistant's offer (拆楼, 托管调高, which floor to add): its button is the user's yes; once done only the words stay.
+    if (m.action && (m.action.confirm || m.action.do === 'choose')) {
+      if (m.action.done) box.append(el('div', 'note route-done', m.action.done));
+      else if (api.assistantAct) {
+        const row = el('div', 'hub-suggest-actions'), busy = actingOn.has(m.id);
+        const go = pick => async () => {
+          if (actingOn.has(m.id)) return;
+          actingOn.add(m.id); hubError = ''; renderProjectHub();
+          try { const r = await api.assistantAct(m.id, pick); if (r?.state) state = r.state; renderAutopilot(); await loadFloors(); await refresh(); }
+          catch (error) { hubError = plainError(error); }
+          finally { actingOn.delete(m.id); renderProjectHub(); }
+        };
+        if (m.action.do === 'choose') (m.action.choices || []).forEach((c, i) => row.append(button(c.label || '这个', i ? 'secondary' : 'primary', go(i), busy)));
+        else row.append(button(m.action.label || '确认', 'primary', go(null), busy));
+        box.append(row);
+      }
+    }
+    // 开工前准备: one card, every choice guessed and filled in, one button (2026-12-02)
+    if (m.kind === 'prep' && m.prep) {
+      if (m.prep.done) box.append(el('div', 'note route-done', m.prep.done));
+      else if (api.assistantPrep) box.append(prepCard(m));
     }
     if (m.route && m.route.requestId) {
       const row = el('div', 'hub-suggest-actions');

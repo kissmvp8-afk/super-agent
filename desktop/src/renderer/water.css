@@ -1255,7 +1255,29 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .composer-aux .ring-tip::after { left: auto; right: 14px; }
 
 /* 设置's first row: the things used now and then (手机, 浏览器, 授权记录), as three quiet tiles */
-#settings .settings-more { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; padding: 14px 0 4px; }
+#settings .settings-more { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; padding: 14px 0 4px; }
 #settings .settings-more .nav-item { flex-direction: column; justify-content: center; gap: 6px; padding: 12px 6px; border: 1px solid var(--line);
   border-radius: var(--r-m); background: var(--panel); font-size: var(--fs-s); text-align: center; }
 #settings .settings-more .nav-icon { margin: 0; }
+
+/* 开工前准备: one card, every choice of the start at once (2026-12-02) */
+.prep-card { margin-top: 10px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r-l); background: var(--panel); display: grid; gap: 10px; }
+.prep-row { display: grid; grid-template-columns: 96px 1fr; align-items: center; gap: 10px; font-size: var(--fs-s, 13px); }
+.prep-row > .note { grid-column: 2; margin-top: -6px; }
+.prep-label { color: var(--muted); }
+.prep-floors { display: grid; gap: 6px; }
+.prep-check { display: flex; align-items: baseline; gap: 8px; }
+.prep-check .note { font-size: 12px; }
+.prep-row select, .prep-row input[type="number"] { max-width: 180px; }
+.prep-card .hub-suggest-actions { align-items: center; gap: 10px; }
+
+/* the assistant speaks first: one or two things you could say now (2026-12-02) */
+.say-ideas { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 2px 6px; }
+.say-idea { font: inherit; font-size: 12px; color: var(--ink-soft, var(--muted)); background: transparent; border: 1px solid var(--line);
+  border-radius: 999px; padding: 3px 10px; cursor: pointer; transition: background-color .18s ease, color .18s ease; }
+.say-idea:hover { background: var(--soft); color: var(--text); }
+.floor-nav-here { gap: 6px; }
+.floor-nav-x { margin-left: 4px; color: var(--muted); }
+.fl-win-agent { pointer-events: none; }
+.fl-lobby-strip { cursor: default; }
+.fl-roof:empty { display: none; }

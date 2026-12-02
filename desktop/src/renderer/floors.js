@@ -704,8 +704,8 @@
       return form;
     }
 
-    function openTopicFlow() {
-      topic = { goal: '', chapters: '摘要、引言、相关工作、方法、实验、结论', format: 'article' };
+    function openTopicFlow(goal = '') {
+      topic = { goal: typeof goal === 'string' ? goal : '', chapters: '摘要、引言、相关工作、方法、实验、结论', format: 'article' };
       error = '';
       render();
       root.querySelector('input')?.focus({ preventScroll: true });
@@ -722,22 +722,9 @@
     function render() {
       const floors = data.floors;
       const building = el('div', 'fl-building');
+      // (2026-12-02) the building is a picture now: no buttons on the roof. 加一层、研究课题、接手已有进度 are said to the project
+      // assistant (assistant-intents.js), which opens the same forms below (openAdd / openTopic / openInventory).
       const roof = el('div', 'fl-roof');
-      const up = el('button', 'fl-up', '＋ 加高一层');
-      up.type = 'button';
-      up.hidden = adding;
-      up.addEventListener('click', () => { adding = true; render(); });
-      roof.append(up);
-      if (floors.length === 1 && floors[0].virtual && !floors[0].requests.length && !topic && !adding) {
-        const study = el('button', 'secondary small', '研究课题'); study.type = 'button';
-        study.onclick = openTopicFlow; roof.append(study);
-      }
-      if (data.inventory) {
-        const open = el('button', 'secondary small', data.inventory.confirmed ? '查看接手进度' : '接手已有进度');
-        open.type = 'button';
-        open.onclick = openInventoryFlow;
-        roof.append(open);
-      }
       building.append(roof);
       if (intake) building.append(intakeForm(intake, data, onInventory, () => { intake = null; render(); }));
       for (const f of [...floors].reverse()) {
@@ -757,22 +744,7 @@
         b.addEventListener('click', () => onSelect(data.selected === f.id ? null : f.id));
         head.append(b);
 
-        const acts = el('span', 'fl-acts');
-        if (onOffice && f.state !== 'shell' && f.requests.length) {
-          const office = el('button', 'link fl-office', '办公室');
-          office.type = 'button';
-          office.title = '查看这一层的平面办公室';
-          office.addEventListener('click', e => { e.stopPropagation(); onOffice(f.id); });
-          acts.append(office);
-        }
-        if (f.state === 'shell' && (!f.requests.length || (f.seed && !f.dispatched && f.requests.length === 1)) && !f.virtual) {
-          const x = el('button', 'link fl-remove', '拆掉');
-          x.type = 'button';
-          x.title = '还没开工的毛坯层可以拆掉';
-          x.addEventListener('click', e => { e.stopPropagation(); onRemove(f.id); });
-          acts.append(x);
-        }
-        if (acts.childElementCount) head.append(acts);
+        // 办公室 and 拆掉 are said to the assistant now (「看看研究层办公室」「拆掉写作层」)
         row.append(head);
 
         // Wide cutaway glass facade: look through the panes at the themed room & live pixel role characters
@@ -788,11 +760,12 @@
         const agentsLayer = el('div', 'fl-agents' + (agents.length > 3 ? ' four' : ''));
         const slots = agents.length === 1 ? [36] : agents.length === 2 ? [27, 68] : agents.length === 3 ? [18, 49, 80] : [13, 38, 62, 87];
         agents.forEach((a, idx) => {
-          const btn = el('button', 'fl-win-agent' + (a.kind === 'worker' ? ' is-worker' : ' is-role') + (a.working ? ' is-working' : ''));
-          btn.type = 'button';
+          // a figure in the window, not a button: a click anywhere on the floor enters that floor
+          const btn = el('span', 'fl-win-agent' + (a.kind === 'worker' ? ' is-worker' : ' is-role') + (a.working ? ' is-working' : ''));
           btn.style.left = slots[idx] + '%';
           btn.dataset.roleKind = a.roleKind || a.kind || 'ai';
           btn.title = a.tip;
+          btn.setAttribute('role', 'img');
           btn.setAttribute('aria-label', a.tip);
           if (a.provider) btn.style.setProperty('--bird', AI_COLOURS[a.provider] || 'var(--muted)');
           const bird = el('span', 'bird' + (a.working ? ' active' : ''));
@@ -809,13 +782,6 @@
           cap.append(el('span', 'fl-win-cap-txt', a.cap));
           btn.append(cap);
           if (a.sub) btn.append(el('span', 'fl-win-sub', a.sub));
-          btn.addEventListener('click', e => {
-            e.stopPropagation();
-            if (a.kind === 'worker') onSelect(data.selected === f.id ? null : f.id);
-            else if (onAgentClick) onAgentClick(f, a);
-            else if (onOffice && f.requests.length) onOffice(f.id);
-            else onSelect(f.id);
-          });
           agentsLayer.append(btn);
         });
         facade.append(agentsLayer, el('div', 'fl-panes'));
@@ -832,17 +798,13 @@
             ...(r.note ? [el('p', 'note', '补充关注：' + r.note)] : []),
             el('p', 'note',
             (words[r.status] || '') + (r.checked ? ' · ' + new Date(r.checked).toLocaleString() : '') + (r.error ? ' · ' + r.error : '')));
-          const action = (label, kind) => {
-            const button = el('button', 'link', label); button.type = 'button';
-            button.onclick = async () => { button.disabled = true; try { await onRoutine(f.id, kind); } catch (e) { error = e.message; render(); } finally { button.disabled = false; } };
-            return button;
-          };
           if (r.reports?.length) {
             const last = r.reports.at(-1), details = el('details'); details.append(el('summary', '', '查看最近报告'), el('pre', 'tech-text', last.body + (last.note ? '\n\n' + last.note : '')));
-            if (r.vault) details.append(action('存进我的笔记', 'note')); body.append(details);
+            body.append(details);
           }
-          if (r.enabled) body.append(action('现在检查', 'run'));
-          body.append(action(r.enabled ? '暂停' : '恢复', r.enabled ? 'pause' : 'resume')); box.append(body); building.append(box);
+          // 现在检查、暂停、恢复、存进笔记: said to this floor (floor-talk in main.js)
+          body.append(el('p', 'note', r.enabled ? '想马上查一次、暂停或存进笔记，进这一层说一句就行。' : '已暂停，进这一层说「恢复」就接着查。'));
+          box.append(body); building.append(box);
         }
       }
 
@@ -851,12 +813,11 @@
 
       const lobbyResidents = [...new Set([...(data.lobby || []), ...floors.flatMap(f => f.experts || [])].filter(Boolean))];
       const gateProvider = data.gate || floors.find(f => f.gate?.provider)?.gate?.provider || data.defaultAi?.default || 'claude';
-      const lobbyStrip = el('button', 'fl-lobby-strip');
-      lobbyStrip.type = 'button';
-      lobbyStrip.title = '点此进入大堂专家席，查看或调整全楼共用专家';
-      lobbyStrip.addEventListener('click', () => onExperts());
+      // (2026-12-02) a picture too: 「叫个专家来」「看看专家席」 said to the assistant opens the experts
+      const lobbyStrip = el('div', 'fl-lobby-strip');
+      lobbyStrip.title = '想调整专家，跟项目助手说「叫个专家来」或「看看专家席」';
       const lHead = el('div', 'fl-lobby-head');
-      lHead.append(el('b', '', '1F 大堂 · 项目助手与专家席'), el('span', '', '管理专家 ›'));
+      lHead.append(el('b', '', '1F 大堂 · 项目助手与专家席'));
       const lGlass = el('div', 'fl-lobby-glass');
       const gateBird = el('span', 'bird');
       gateBird.style.setProperty('--bird', AI_COLOURS[gateProvider] || 'var(--muted)');
