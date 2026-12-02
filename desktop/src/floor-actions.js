@@ -512,6 +512,9 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
   // (one published before receipts were kept): the research handoff, the document's (its archived copy when the request moved
   // to another kind of floor since), or the applied work's summary.
   async function publishedOn(folder, floorId, request) {
+    try { return await readPublished(folder, floorId, request); } catch { return null; }   // an unreadable record answers nothing
+  }
+  async function readPublished(folder, floorId, request) {
     const f = floors.floor(folder, floorId);
     if (!f || !request) return null;
     if (f.template === 'research') {
