@@ -53,7 +53,9 @@ const TOOL_HINT = [
   '- 每次操作前先用 browser_read 读页面，用读到的 [编号] 指定控件；页面变了就重新读。',
 ].join('\n');
 const TOOL_MISSING = /(?:浏览器.{0,12}(?:服务|工具|窗口).{0,10}(?:不可用|没连上|未连接|找不到|没有)|(?:mcp__browser|browser_open).{0,24}(?:不可用|找不到|没有|not available|unavailable|not found))/i;
-const TOOL_BLOCKED = /(?:需要审批|审批策略|审批模式|requires approval|approval policy|approval_mode|mcp.{0,20}(?:denied|rejected|blocked|not approved)|(?:浏览器|browser_).{0,16}工具.{0,16}(?:被拒绝|被拦截|被禁止|未获(?:得)?(?:批准|授权|审批)))/i;
+// Only the tool call itself being refused counts: a page or form saying "需要审批" (a leave request, an expense claim) is the task's
+// own content and must not hand the task to another AI to do again.
+const TOOL_BLOCKED = /(?:approval[_ ]policy|approval_mode|(?:mcp__browser|browser_[a-z_]+|浏览器.{0,6}工具|MCP.{0,12}工具|\btools?\b).{0,30}(?:需要审批|审批策略|审批模式|被拒绝|被拦截|被禁止|未获(?:得)?(?:批准|授权|审批)|requires approval|not approved|denied|rejected|blocked))/i;
 
 // Runs the task. run(provider, prompt, options): main.js runAI. onSwitch({ from, to, error }): one AI could not, the next takes over.
 // prompt: a whole prompt of the app's own (deep-research.js) in place of the person's task.

@@ -118,6 +118,16 @@ test('一家失败按顺序换下一家，任务文件不留在下载文件夹',
     },
   });
   assert.deepEqual(userDeclinedCalls, ['codex']);
+
+  // A page that itself says "需要审批" is the task's content, not a refused tool: the same AI's report stands.
+  const formCalls = [];
+  const form = await agent.runTask({
+    task: '填请假单', folder: path.join(folder, 'form'),
+    usable: () => true, browser: { node: 'n', script: 's', env: {} },
+    run: async (id) => { formCalls.push(id); return { output: '【汇报】请假单已填好，页面提示提交后需要审批，提交前请你确认。【/汇报】' }; },
+  });
+  assert.deepEqual(formCalls, ['codex']);
+  assert.match(form.report, /需要审批/);
   assert.match(declined.report, /用户没有同意/);
 });
 
