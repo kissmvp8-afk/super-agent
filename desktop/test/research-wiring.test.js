@@ -22,10 +22,13 @@ test('routine-schedule and Routines support external paper/repo/CVE watch end-to
     ids: ['paper:10.1/a'],
     findings: [{ id: 'paper:10.1/a', kind: 'new_paper', actionable: true, title: '发现相关新论文：Sparse RL', link: 'https://doi.org/10.1/a', suggestion: '交由调研层评估' }],
     alert: '外部巡检发现 1 项新动态',
-  }, []);
+  }, ['paper:10.1/old']);
   assert.deepEqual(cmp.ids, ['paper:10.1/a']);
   assert.ok(cmp.body.includes('Sparse RL'));
   assert.equal(cmp.alert, '外部巡检发现 1 项新动态');
+  // The very first check only records the papers that already exist (no flood of "new" papers)
+  const first = routines.compare('external', { ids: ['paper:10.1/a'], findings: [{ id: 'paper:10.1/a', kind: 'new_paper', actionable: true, title: '论文' }], alert: 'x' }, []);
+  assert.deepEqual(first, { ids: ['paper:10.1/a'], body: '', alert: '' });
 
   const floor = {
     id: 'f-ops', name: '外部巡检', goal: '每周监控新论文', state: 'active', createdAt: 0,
@@ -39,7 +42,7 @@ test('routine-schedule and Routines support external paper/repo/CVE watch end-to
     read: async (_folder, source, f) => {
       seenFloor = f;
       assert.equal(source, 'external');
-      return { ids: ['vuln:npm:pkg:CVE-1'], findings: [{ id: 'vuln:npm:pkg:CVE-1', actionable: true, title: 'CVE-1', suggestion: '升级依赖' }], alert: '发现漏洞 CVE-1' };
+      return { ids: ['vuln:npm:pkg:CVE-1'], findings: [{ id: 'vuln:npm:pkg:CVE-1', kind: 'security_vuln', actionable: true, title: 'CVE-1', suggestion: '升级依赖' }], alert: '发现漏洞 CVE-1' };
     },
     write: async () => 'AI 摘要',
     changed: () => {},
@@ -51,7 +54,7 @@ test('routine-schedule and Routines support external paper/repo/CVE watch end-to
   assert.equal(floor.routine.status, 'done');
   assert.equal(floor.routine.reports.length, 1);
   assert.ok(floor.routine.reports[0].body.includes('CVE-1'));
-  assert.equal(alerted, '发现漏洞 CVE-1');
+  assert.equal(alerted, 'CVE-1');
 });
 
 test('paper-work & Documents wire numeric consistency audit, rebuttal plan/update, and includeManifest rebuild', async () => {

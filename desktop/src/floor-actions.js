@@ -1408,6 +1408,35 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       documents.planRebuttal(p.folder, request, input?.text || '');
     } else if (action === 'rebuttal-status') {
       documents.updateRebuttalItem(p.folder, request, input?.id, { status: input?.status, response: input?.response });
+    } else if (action === 'rebuttal-response') {
+      documents.updateRebuttalItem(p.folder, request, input?.id, { response: String(input?.response || '') });
+    } else if (action === 'rebuttal-letter') {
+      documents.rebuttalLetter(p.folder, request);
+    } else if (action === 'rebuttal-route') {
+      // "补实验" goes to the research floor and "补文献" to the survey floor as ordinary tickets: the receiving floor's lead
+      // still decides, and a run on a rented machine is still asked round by round.
+      const s = documents.get(request);
+      const layers = floors.data.projects[p.folder]?.floors || [];
+      const lab = layers.find(x => x.template === 'research');
+      let sent = 0;
+      const skipped = [];
+      for (const item of (s?.paper?.rebuttal?.items || []).filter(x => x.status !== 'done' && !x.tickets?.length)) {
+        const ids = [];
+        for (const a of item.actions || []) {
+          const kind = a.startsWith('research:') ? 'experiment' : a.startsWith('survey:') ? 'literature' : null;
+          if (!kind) continue;
+          if (kind === 'experiment' && !lab) { skipped.push(item.id + '：项目里还没有研究层'); continue; }
+          try {
+            const t = await tickets.request(p.folder, request, { kind, ...(kind === 'experiment' ? { floor: lab.id } : {}),
+              text: '审稿意见 ' + item.id + (kind === 'experiment' ? ' 要求补实验：' : ' 要求补文献对比：') + item.comment.slice(0, 300),
+              why: '回应审稿人，结果写进修改稿和回复信' });
+            if (t?.id) ids.push(t.id);
+            sent += 1;
+          } catch (error) { skipped.push(item.id + '：' + String(error.message || '没递出去').slice(0, 80)); }
+        }
+        if (ids.length) documents.updateRebuttalItem(p.folder, request, item.id, { status: 'in_progress', tickets: ids });
+      }
+      documents.rebuttalRouted(p.folder, request, { sent, skipped });
     } else if (action === 'rebuttal-revise') {
       const s = documents.get(request);
       const item = s?.paper?.rebuttal?.items?.find(x => x.id === input?.id);
@@ -1482,6 +1511,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
   handle('research:choose', guard(async (request, pick) => { research.choose(req(request), pick); research.resume(request); return research.view(request); }));
   handle('research:approve-run', guard(async (request, version) => { research.approveRun(req(request), version); research.resume(request); return research.view(request); }));
   handle('research:retry', guard(async (request, input = null) => { await research.retry(req(request), input); research.resume(request); return research.view(request); }));
+  handle('research:supply', guard(async (request, input = null) => { research.supply(req(request), input); return research.view(request); }));
   handle('research:end', guard(async request => { await research.end(req(request)); return research.view(request); }));
 
   const actions={

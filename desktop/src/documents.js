@@ -147,6 +147,20 @@ class Documents extends FloorRuns {
     return s;
   }
 
+  rebuttalLetter(folder, id) {
+    const s = this._document(folder, id);
+    paperWork.rebuttalLetter(s);
+    this.save(s);
+    return s;
+  }
+
+  rebuttalRouted(folder, id, routed) {
+    const s = this._document(folder, id);
+    if (s.paper?.rebuttal) s.paper.rebuttal.routed = { at: Date.now(), ...routed };
+    this.save(s);
+    return s;
+  }
+
   async rebuildPaper(folder, id, options = {}) {
     const s = this._document(folder, id);
     const original = JSON.stringify(s);

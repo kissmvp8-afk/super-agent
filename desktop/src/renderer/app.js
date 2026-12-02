@@ -1571,6 +1571,15 @@
 
       if (d.exportedZip) showToast('已打包 Overleaf 压缩包：' + d.exportedZip);
       if (d.paper) {
+        if (d.paper.preflight?.checklist?.length) {
+          const pf = d.paper.preflight;
+          const pfCard = el('section', 'card doc-preflight');
+          pfCard.append(el('div', 'tag', '投稿前体检' + (pf.ok ? ' · 都过了' : ' · 有 ' + pf.checklist.filter(x => !x.ok).length + ' 项要看')));
+          pfCard.append(el('p', 'note', '估计正文约 ' + pf.estimatedPages + ' 页' + (pf.pageLimit ? '（这个会议一般限 ' + pf.pageLimit + ' 页）' : '')));
+          for (const it of pf.checklist) pfCard.append(el('p', 'note', (it.ok ? '✓ ' : '✗ ') + it.item));
+          for (const w of pf.warnings || []) pfCard.append(el('p', 'note', '提醒：' + w));
+          shell.append(pfCard);
+        }
         if (d.paper.numericAudit && d.paper.numericAudit.ok === false && d.paper.numericAudit.issues?.length) {
           const warnCard = el('section', 'card doc-audit-warn');
           warnCard.append(el('div', 'tag', '数值一致性核查提醒（' + d.paper.numericAudit.issues.length + ' 处）'));
@@ -1676,11 +1685,30 @@
             rebInput.placeholder = '粘贴审稿人的 Weaknesses / Comments（支持编号、要点或 R1/Q1 格式），自动拆成补实验、补文献和改正文清单';
             rebInput.setAttribute('aria-label', '粘贴审稿意见');
             reb.append(rebInput, el('div', 'doc-actions', docAct('拆解审稿意见', 'secondary', 'plan-rebuttal', () => ({ text: rebInput.value }))));
+            if (d.paper.rebuttal?.items?.length) {
+              const routeBar = el('div', 'doc-actions');
+              const open = d.paper.rebuttal.items.filter(x => x.status !== 'done' && !x.tickets?.length && (x.actions || []).some(a => /^(research|survey):/.test(a)));
+              if (open.length) routeBar.append(docAct('把 ' + open.length + ' 条补实验/补文献交给研究层和调研层', 'secondary', 'rebuttal-route', {}));
+              routeBar.append(docAct('起草回复信', 'link', 'rebuttal-letter', {}));
+              reb.append(routeBar);
+              const routed = d.paper.rebuttal.routed;
+              if (routed) reb.append(el('p', 'note', '已递出 ' + routed.sent + ' 张单子，结果回来会出现在本层收件里' + (routed.skipped?.length ? '；没递出去：' + routed.skipped.join('；') : '')));
+              const letter = d.paper.rebuttal.letter;
+              if (letter?.text) {
+                const box = el('textarea'); box.rows = 8; box.readOnly = true; box.value = letter.text; box.setAttribute('aria-label', '回复信草稿');
+                reb.append(el('p', 'note', letter.missing?.length ? '还有 ' + letter.missing.join('、') + ' 没写回复，信里标了【待补】' : '每条都写了回复'), box,
+                  el('div', 'doc-actions', button('复制回复信', 'link', () => { navigator.clipboard?.writeText(letter.text); showToast('已复制'); })));
+              }
+            }
             for (const item of d.paper.rebuttal?.items || []) {
               const rRow = el('div', 'doc-rebuttal-item');
               const statusLabel = item.status === 'done' ? '已处理' : item.status === 'in_progress' ? '处理中' : '待处理';
               rRow.append(el('p', 'note', '[' + item.id + ' · ' + statusLabel + '] ' + (item.actions || []).join(' / ') + ' — ' + item.comment));
+              if (item.tickets?.length) rRow.append(el('p', 'note', '已递单，等研究层/调研层回单'));
+              const resp = el('textarea'); resp.rows = 2; resp.value = item.response || ''; resp.placeholder = '你怎么回应这一条（会写进回复信）'; resp.setAttribute('aria-label', item.id + ' 的回复');
+              rRow.append(resp);
               const rActs = el('div', 'doc-actions');
+              rActs.append(docAct('保存回复', 'link', 'rebuttal-response', () => ({ id: item.id, response: resp.value })));
               if (item.status !== 'done') rActs.append(docAct('标为已处理', 'link', 'rebuttal-status', () => ({ id: item.id, status: 'done' })));
               else rActs.append(docAct('重新打开', 'link', 'rebuttal-status', () => ({ id: item.id, status: 'pending' })));
               if (d.paper.sections?.length) {

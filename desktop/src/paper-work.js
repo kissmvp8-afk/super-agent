@@ -109,7 +109,26 @@ function updateRebuttalItem(s, itemId, patch = {}) {
   if (!item) throw new Error('找不到这条审稿意见');
   if (patch.status && ['pending', 'in_progress', 'done'].includes(patch.status)) item.status = patch.status;
   if (typeof patch.response === 'string') item.response = patch.response.trim().slice(0, 2000);
+  if (Array.isArray(patch.tickets)) item.tickets = patch.tickets.filter(t => typeof t === 'string').slice(0, 4);
   return item;
+}
+
+// The reply to the reviewers, point by point, from what the user wrote for each comment. Nothing is invented:
+// a comment without an answer yet says so, so the letter is never sent with a silent gap.
+function rebuttalLetter(s) {
+  const items = s?.paper?.rebuttal?.items;
+  if (!Array.isArray(items) || !items.length) throw new Error('还没有拆解审稿意见');
+  const english = !/[\u4e00-\u9fff]/.test(items.map(x => x.comment).join(''));
+  const lines = english
+    ? ['Dear Reviewers,', '', 'We thank the reviewers for their careful reading and constructive comments. Below we respond to each point.', '']
+    : ['尊敬的审稿人：', '', '感谢各位审稿人的仔细审阅和宝贵意见。以下逐条回复。', ''];
+  for (const item of items) {
+    lines.push((english ? '**' + item.id + ' (Reviewer comment).** ' : '**' + item.id + '（审稿意见）** ') + item.comment, '');
+    lines.push((english ? '**Response.** ' : '**回复：** ') + (item.response || (english ? '[TODO: response not written yet]' : '【待补：这一条还没写回复】')), '');
+  }
+  lines.push(english ? 'Sincerely,' : '此致', english ? 'The Authors' : '作者');
+  s.paper.rebuttal.letter = { at: Date.now(), text: lines.join('\n'), missing: items.filter(x => !x.response).map(x => x.id) };
+  return s.paper.rebuttal.letter;
 }
 
 async function buildBundle(engine, s, retryPdf = false) {
@@ -125,6 +144,8 @@ async function buildBundle(engine, s, retryPdf = false) {
   s.paper.references = refs;
   const secMap = Object.fromEntries((s.paper.sections || []).map(c => [c.title, c]));
   s.paper.numericAudit = paper.bib.auditNumericConsistency(secMap, s.paper.evidence);
+  // Before submission: page budget, double-blind, formula delimiters, a limitations section (shown on the paper page).
+  s.paper.preflight = Object.hasOwn(paper.VENUE_PAGE_LIMITS, s.paper.format) ? paper.preflightManuscript(s) : null;
   return paper.build(engine.paperRoot, s, undefined, retryPdf);
 }
 
@@ -297,4 +318,4 @@ async function advance(engine, s, signal) {
   s.status = 'done';
   engine.save(s);
 }
-module.exports = { configure, reviseSection, reformat, correctEvidence, confirmEvidence, planRebuttal, updateRebuttalItem, evidenceFor, buildBundle, advance };
+module.exports = { configure, reviseSection, reformat, correctEvidence, confirmEvidence, planRebuttal, updateRebuttalItem, rebuttalLetter, evidenceFor, buildBundle, advance };
