@@ -18,6 +18,7 @@ function measurement(s, r, request) {
     r.sharedResult ||
     r.step !== 'decided' ||
     !r.run?.ok ||
+    (request.room && s.request !== request.room) ||
     (request.checkpoint && r.checkpoint !== request.checkpoint) ||
     (request.protocol && r.protocol?.id !== request.protocol) ||
     (request.mode && r.data?.mode !== request.mode) ||

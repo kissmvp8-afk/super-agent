@@ -307,10 +307,15 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       const r=s.rounds.at(-1);
       // a 递单 taken by this office belongs to the floor it was sent to: an office moved elsewhere does not run it there
       const here=floors.floorOf(s.folder,s.request)?.id;
-      const t=tickets.all(s.folder).find(t=>t.inRoom && t.work===s.request && t.to===here && t.status==='running' && !s.rounds.some(x=>x.ticket===t.id));
+      const t=tickets.all(s.folder).find(t=>t.inRoom && t.work===s.request && t.to===here && t.status==='running' && !s.rounds.some(x=>x.ticket===t.id && (x.ticketGen||0)===(t.gen||0)));
       if(t && s.confirmed && (!r || ['decided','joint-stopped'].includes(r.step)))return {kind:'begin',n:(r?.n??-1)+1,auto:false,ticket:t.id,ticketGen:t.gen||0,
         plan:{title:'递单 · '+t.text.slice(0,24),what:t.order.steps.map(x=>x.text).join('。')}};
       return next;
+    },
+    // before a 递单's round starts its machine: the 递单 is still this office's, on this floor, at the generation the round took
+    ticketCurrent:(s,r)=>{
+      const t=r.ticket && tickets.all(s.folder).find(t=>t.id===r.ticket);
+      return !t || (t.inRoom && t.work===s.request && t.to===floors.floorOf(s.folder,s.request)?.id && (r.ticketGen||0)===(t.gen||0));
     },
     async roundDecided(s,r,best){
       if(r.ticket){
@@ -555,7 +560,9 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       return s?.status === 'done' && s.handoff ? require('./research').handoffText(s.handoff) : null;
     }
     if (isDocument(f.template)) return documents.delivered(request, f.template);
-    if (f.template === 'build') return appliedText(folder, request, null);   // the request's own applied work, wherever it moved since
+    // the applied work answers only for the development floor that holds the request: moved to another before it was delivered
+    // here, its work there is not this floor's delivery (one delivered here first keeps its checked receipt)
+    if (f.template === 'build' && floors.floorOf(folder, request)?.id === f.id) return appliedText(folder, request, null);
     return null;
   }
   async function appliedText(folder, request, note) {
@@ -587,9 +594,11 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       // only for the same evidence: new evidence (a third office) still replaces a run reading the older one
       const current=evidenceKey(require('./research-offices').synthesisInput(roomFloor,roomFloor.deliveries,id=>research.get(id)));
       const before=synthRuns.get(roomFloor.id)?.key===current ? floorRuns.get(roomFloor.id) : null;
+      const stops=roomFloor.synthesisStops||0;
       const job=(async()=>{
         if(before){
           await before.catch(()=>{});
+          if((floors.floor(folder,roomFloor.id)?.synthesisStops||0)!==stops) return;   // stopped meanwhile: only 重做 resumes it
           const g=floors.floor(folder,roomFloor.id);
           if(g?.state==='done' && !g.synthesisPending && g.synthesis?.key===evidenceKey(require('./research-offices').synthesisInput(g,g.deliveries,id=>research.get(id)))) return;
         }
@@ -1156,6 +1165,11 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     send('floors:changed', { folder });
     return res;
   }));
+  const startupChecks = new Map();   // research request -> the check of the development receipt it is about to read
+  const UNCHECKED = '【未能和已应用的记录核对，下面的数值待核】';
+  function markUnchecked(t) {
+    if (!t.verified && t.handoff && !t.handoff.startsWith(UNCHECKED)) { t.handoff = (UNCHECKED + t.handoff).slice(0, 4000); floors.save(); }
+  }
   // The ticket precedes the backend insert. Its stable identifier recovers either side of a restart.
   for (const [folder, project] of Object.entries(floors.data.projects)) {
     if (!fs.existsSync(folder)) continue;
@@ -1164,12 +1178,16 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
         if (!t.officeTicket && (!t.request || t.preparing)) materialize(folder, f.id, t).catch(e => notify(folder, '补充需求等待恢复', e.message));
         // an applied development 补单's receipt is read again from the applied ledger (a receipt written by an older version may
         // carry drafts the reviewer sent back); the stored one goes back only when the ledger has nothing
+        // the research office this answers is restored only after this check (startupChecks), so its next round never starts
+        // from the unchecked receipt
         if (t.originPivot && t.handoff && f.template === 'build' && t.request && floors.floorOf(folder, t.request)?.id === f.id
             && research.get(t.originPivot.request)?.pivotTransfer?.id === t.originPivot.id)
-          deliverAppliedSupplement(folder,t).then(done => { if (!done) returnHandoff(folder,t); }).catch(() => returnHandoff(folder,t));
+          startupChecks.set(t.originPivot.request, deliverAppliedSupplement(folder,t)
+            .then(done => { if (!done) { markUnchecked(t); returnHandoff(folder,t); } })
+            .catch(() => { markUnchecked(t); returnHandoff(folder,t); }));
         else if (t.originPivot && t.handoff) {
           returnHandoff(folder,t);
-          if (f.template === 'build' && t.request && !t.verified) correctPlanned(folder,t).catch(() => {});
+          if (f.template === 'build' && t.request && !t.verified) startupChecks.set(t.originPivot.request, correctPlanned(folder,t).catch(() => {}));
         }
         if (f.template === 'build' && t.originPivot && t.request && !t.preparing && !t.handoff && floors.floorOf(folder, t.request)?.id === f.id &&
             research.get(t.originPivot.request)?.pivotTransfer?.id === t.originPivot.id)
@@ -1223,7 +1241,8 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       for (const request of f.requests) {
         if (f.template === 'research') {
           const jointRunning = f.joint?.status === 'running' && f.joint.rooms?.includes(request);
-          research.restore(folder, request, { jointRunning, projectAvailable })
+          Promise.resolve(startupChecks.get(request)).catch(() => {})
+            .then(() => research.restore(folder, request, { jointRunning, projectAvailable }))
             .catch(error => notify(folder, '研究层等待恢复', error.message));
         } else if (isDocument(f.template)) {
           documents.restore(folder, request, f.template)
@@ -1469,8 +1488,14 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
   // A development 补单 answered by an older version (its receipt may list drafts the reviewer sent back) that the research office
   // already took: the receipt is read again from the applied ledger, and the next round's plan, not begun yet, gets the checked one.
   async function correctPlanned(folder, ticket) {
-    const fresh = await appliedText(folder, ticket.request, ticket.note);
-    if (!fresh) return;
+    const fresh = await appliedText(folder, ticket.request, ticket.note).catch(() => null);
+    const st0 = research.get(ticket.originPivot.request), r0 = st0?.rounds.at(-1);
+    const planned = r0 && r0.step === 'decided' && st0.cycleStarts?.at(-1)?.pivot === ticket.originPivot.id && r0.next?.what?.startsWith('本次补单结论：');
+    if (!fresh) {
+      // not readable now: the plan not begun yet says, at its start, that its numbers are to be checked
+      if (planned && !r0.next.what.includes(UNCHECKED)) { r0.next.what = '本次补单结论：' + UNCHECKED + r0.next.what.slice('本次补单结论：'.length); research.save(st0); }
+      return;
+    }
     const old = ticket.handoff;
     ticket.handoff = fresh; ticket.verified = true; floors.save();
     if (old === fresh) return;

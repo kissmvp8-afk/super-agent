@@ -34,9 +34,15 @@ function instructions(floors, folder, request) {
     + '。如确有需要，在汇报 JSON 的 messages 中给楼总管留一条：'
     + '{"to":"楼总管","floor":"目标层编号","kind":"question 或 reopen","text":"一个具体问题或补充说明","large":false}。'
     + '重开只用于已完成的下层。改动大要填 large:true。答复楼总管转来的问题时，用 kind:answer，floor 填提问楼层编号，replyTo 填问题编号。'
-    + (from.mail?.length ? '\n楼总管转交：\n' + from.mail.slice(-6).map(m => m.text).join('\n') : '');
+    + (from.mail?.length ? '\n楼总管转交：\n' + latestMail(from.mail).slice(-6).map(m => m.text).join('\n') : '');
 }
 
+// A 补单's answer sent again (corrected after a check) replaces its earlier one in what the next run reads.
+function latestMail(mail) {
+  const last = new Map();
+  mail.forEach((m, i) => { if (m.ticketRef) last.set(m.ticketRef, i); });
+  return mail.filter((m, i) => !m.ticketRef || last.get(m.ticketRef) === i);
+}
 function leave(floors, floor, key, text, { limit = 600, ...details } = {}) {
   if ((floor.mail || []).some(m => m.key === key)) return;
   floor.mail = [...(floor.mail || []), { key, text: text.slice(0, limit), ...details }].slice(-32);
@@ -86,15 +92,17 @@ async function deliver({ floors, folder, request, messages, reopen, brief, deliv
           const here = floors.floorOf?.(folder, t.request)?.id === target.id;
           // a development floor reads its applied ledger first: a receipt written by an older version may carry rejected drafts;
           // the checked answer replaces the stored receipt, and one that could not be checked says so
-          const fresh = !t.waiting && !t.declined && t.request && target.template === 'build' ? await delivered(folder, target.id, t.request) : null;
+          const fresh = !t.waiting && !t.declined && t.request && target.template === 'build'
+            && floors.floorOf?.(folder, t.request)?.id === target.id ? await delivered(folder, target.id, t.request) : null;
           if (fresh && t.handoff && t.handoff !== fresh) { t.handoff = fresh; t.verified = true; floors.save(); }
           let own = !t.waiting && !t.declined && t.request && (target.deliveries?.[t.request]?.text || fresh
             || t.handoff || t.delivered || await delivered(folder, target.id, t.request));
-          if (own && target.template === 'build' && !fresh && !t.verified) own += '（未能和已应用的记录核对，数值待核）';
+          // said first, so that a long receipt cut at its limit still says it
+          if (own && target.template === 'build' && !fresh && !t.verified && !own.startsWith('【未能')) own = '【未能和已应用的记录核对，下面的数值待核】' + own;
           const label = '「' + target.name + '」补单 ' + id + (t.request ? '（研究记录 ' + t.request + '）' : '');
           // the answer's own text is in its key: a corrected answer to the same question is sent, not kept out as a repeat
           if (own) leave(floors, from, key + ':' + id + ':done:' + createHash('sha256').update(own).digest('hex').slice(0, 12),
-            label + '的完整交付：' + lessonText(own, 3900), { limit: 4000 });
+            label + '的完整交付：' + lessonText(own, 3900), { limit: 4000, ticketRef: target.id + ':' + id });
           else if (t.declined) leave(floors, from, key + ':' + id + ':declined', label + '没有被用户批准，没有开工，也没有本单的结果。');
           else if (t.waiting) leave(floors, from, key + ':' + id + ':approval', label + '还在等用户批准，尚未开工，没有本单的结果。');
           else if (t.request && here && target.state !== 'done')

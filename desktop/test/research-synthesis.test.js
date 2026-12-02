@@ -476,3 +476,42 @@ test('第十三轮: the same evidence delivered twice at once is drafted and rev
   assert.deepEqual(calls, ['draft', 'critique']);
   assert.equal(env.b.floors.floor(env.folder, env.research).state, 'done');
 });
+
+test('第十四轮: a 递单 handed back to an office that once had it runs again at the new generation', async (t) => {
+  const env = lab(t, async (p, prompt) => (prompt.includes('CRITIQUE_JSON') ? AGREE : SYN('综合')));
+  const project = env.b.floors.data.projects[env.folder];
+  const ticket = { id: 'tk5', from: env.writing, to: env.research, text: '测', inRoom: true, work: 'temp', gen: 2, status: 'running', order: { steps: [{ text: '测' }] } };
+  project.tickets = [ticket];
+  env.b.floors.save();
+  const s = env.b.research.get('temp');
+  s.confirmed = true;
+  s.rounds = [{ n: 0, step: 'decided', ticket: 'tk5', run: { ok: true }, data: { metrics: {} } }];   // its generation-0 round
+  const next = env.b.research.manager.officeNext(s, { kind: 'begin', n: 1 });
+  assert.equal(next.ticket, 'tk5');
+  assert.equal(next.ticketGen, 2);
+  assert.equal(env.b.research.manager.ticketCurrent(s, { ticket: 'tk5', ticketGen: 2 }), true);
+  assert.equal(env.b.research.manager.ticketCurrent(s, { ticket: 'tk5' }), false);
+});
+
+test('第十四轮: two offices finishing together, then 停下: the waiting delivery does not undo the stop', async (t) => {
+  let release, calls = [];
+  const gate = new Promise((r) => { release = r; });
+  const env = lab(t, async (p, prompt) => {
+    if (prompt.includes('CRITIQUE_JSON')) { calls.push('critique'); return AGREE; }
+    calls.push('draft');
+    await gate;
+    return SYN('综合');
+  });
+  await env.deliver('temp');
+  const first = env.deliver('actor');
+  await new Promise((r) => setImmediate(r));
+  const second = env.deliver('actor');
+  await new Promise((r) => setImmediate(r));
+  env.b.stopResearch(env.folder, 'actor');
+  release();
+  await Promise.all([first, second]);
+  const f = env.b.floors.floor(env.folder, env.research);
+  assert.notEqual(f.state, 'done');
+  assert.equal(f.synthesisPending, 'stopped');
+  assert.deepEqual(calls, ['draft']);
+});

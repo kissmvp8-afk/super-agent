@@ -873,7 +873,7 @@ test('第十三轮: a development receipt that could not be checked says so; onc
   const build = { id: 'dev', name: '开发层', template: 'build', level: 1, state: 'done', requests: ['req-d'], mail: [],
     followups: [{ id: 're-d', request: 'req-d', originPivot: { request: 'x', id: 'p' }, handoff: '步长 48 毫秒\n步长 24 毫秒' }] };
   const floors = { data: { projects: { P: { floors: [build, research] } } }, list: () => [build, research], floor: (_, id) => (id === 'dev' ? build : research),
-    floorOf: () => research, room: () => [], save() {} };
+    floorOf: (_, req) => (build.requests.includes(req) ? build : research), room: () => [], save() {} };
   let ledger = null;
   const ask = () => floorMail.deliver({ floors, folder: 'P', request: 'x', messages: [{ kind: 'question', floor: 'dev', text: '补单 re-d 的步长？' }],
     reopen: async () => ({}), brief: () => '', delivered: async () => ledger });
@@ -886,7 +886,34 @@ test('第十三轮: a development receipt that could not be checked says so; onc
   assert.equal(build.followups[0].handoff, '步长 24 毫秒');
   // the request moved off the development floor since: the checked receipt still answers
   ledger = null;
+  build.requests = [];   // moved to another floor
   research.mail.length = 0;
   await floorMail.deliver({ floors, folder: 'P', request: 'x', messages: [{ kind: 'question', floor: 'dev', text: '再问补单 re-d' }], reopen: async () => ({}), brief: () => '', delivered: async () => null });
   assert.ok(!research.mail.at(-1).text.includes('48'));
+});
+
+test('第十四轮: a long unchecked receipt says so first; a corrected answer replaces the earlier one in what the next run reads', async () => {
+  const floorMail = require('../src/floor-mail');
+  const research = { id: 'res', name: '研究层', level: 2, mail: [] };
+  const long = '说明。'.repeat(1300) + '步长 48 毫秒\n步长 24 毫秒';
+  const build = { id: 'dev', name: '开发层', template: 'build', level: 1, state: 'done', requests: ['req-d'], mail: [],
+    followups: [{ id: 're-d', request: 'req-d', originPivot: { request: 'x', id: 'p' }, handoff: long }] };
+  const floors = { data: { projects: { P: { floors: [build, research] } } }, list: () => [build, research], floor: (_, id) => (id === 'dev' ? build : research),
+    floorOf: (_, req) => (req === 'x' ? research : build.requests.includes(req) ? build : research), room: () => [], save() {} };
+  let ledger = null;
+  const ask = () => floorMail.deliver({ floors, folder: 'P', request: 'x', messages: [{ kind: 'question', floor: 'dev', text: '补单 re-d 的步长？' }],
+    reopen: async () => ({}), brief: () => '', delivered: async () => ledger });
+  await ask();
+  assert.match(research.mail.at(-1).text, /^「开发层」补单 re-d.*完整交付：【未能和已应用的记录核对/);
+  ledger = '步长 24 毫秒';
+  await ask();
+  const seen = floorMail.instructions(floors, 'P', 'x');
+  assert.ok(seen.includes('步长 24 毫秒') && !seen.includes('48'), seen.slice(-200));
+});
+
+test('第十四轮: a measurement for a named office is not taken from another office', () => {
+  const { measurement } = require('../src/floor-tickets');
+  const r = { n: 1, step: 'decided', run: { ok: true }, data: { metrics: { calibration: 11 } } };
+  assert.ok(measurement({ request: 'roomA' }, r, { metric: 'calibration', room: 'roomA' }));
+  assert.equal(measurement({ request: 'roomB' }, r, { metric: 'calibration', room: 'roomA' }), null);
 });

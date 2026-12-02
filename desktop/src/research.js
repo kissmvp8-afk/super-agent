@@ -989,6 +989,8 @@ class Research extends FloorRuns {
   async _run(state, machine, signal) {
     const r = state.rounds[state.rounds.length - 1];
     if (!machine) throw new ResearchError('这一层的训练机不见了，请重新选一台');
+    if (r.ticket && this.manager?.ticketCurrent && !this.manager.ticketCurrent(state, r))
+      throw new ResearchError('这张递单已经改派给别的办公室，本轮不再开训练机');
     while (!this.machines.claim(machine,state.request,state.roadmap.direction || state.goal.slice(0,12),state.folder)) {
       if (!this.machines.store) throw new ResearchError('「' + machine.name + '」正在跑别的训练，一台训练机同时只跑一个');
       if(!state.waitingSlot){state.waitingSlot=true;this.save(state);}
