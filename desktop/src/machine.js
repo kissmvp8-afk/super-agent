@@ -243,14 +243,16 @@ class Machines {
   // ---- background jobs (断点续跑) ------------------------------------------------------------------------------------------
   // The scripts of one job: train, then (only if it ended well) eval; each writes its exit code; at the end a "done" mark. The last
   // round's metrics file is removed first, so a run that writes none is noticed.
-  scripts(machine, token, commands, folder) {
+  scripts(machine, token, commands, folder, { seed = null } = {}) {
     if (!/^[a-z0-9-]{6,60}$/.test(token)) throw new MachineError('任务编号不对');
     const dir = JOB_DIR + '/' + token;
+    const validSeed = Number.isInteger(seed) && seed >= 0 && seed <= 2147483647 ? seed : null;
     if (machine.os === 'windows') {
       const win = folder.replace(/\//g, '\\');
       const d = '.super-agent-run\\' + token;
       const lines = ['@echo off', 'cd /d "' + win + '" || exit /b 1', 'if exist "' + d + '\\cancelled" exit /b', 'mkdir "' + d + '\\running" 2>nul || exit /b 0', 'if exist ' + METRICS_FILE + ' del /q ' + METRICS_FILE];
       if(machine.sourceFolder)lines.push('set "SUPER_AGENT_PROJECT_ROOT='+machine.sourceFolder+'"');
+      if (validSeed !== null) lines.push('set "SUPER_AGENT_SEED=' + validSeed + '"');
       for(const [key,value] of Object.entries(require('./training-slots').environment(machine.assigned,machine.gpus || []))) lines.push('set "'+key+'='+value+'"');
       for (const c of commands) {
         lines.push('call ' + c.command + ' > "' + d + '\\' + c.name + '.log" 2>&1', 'set c=%errorlevel%', '> "' + d + '\\' + c.name + '.exit" echo %c%',
@@ -290,6 +292,7 @@ class Machines {
     const q = v => "'" + v.replace(/'/g, "'\\''") + "'";
     const lines = ['#!/bin/sh', 'cd ' + q(folder) + ' || exit 1', 'echo $$ > ' + dir + '/pid', '[ ! -f ' + dir + '/cancelled ] || exit 0', 'rm -f ' + METRICS_FILE];
     if(machine.sourceFolder)lines.push('export SUPER_AGENT_PROJECT_ROOT='+q(machine.sourceFolder));
+    if (validSeed !== null) lines.push('export SUPER_AGENT_SEED=' + q(String(validSeed)));
     for(const [key,value] of Object.entries(require('./training-slots').environment(machine.assigned,machine.gpus || []))) lines.push('export '+key+'='+q(value));
     for (const c of commands) {
       lines.push('( ' + c.command + ' ) > ' + dir + '/' + c.name + '.log 2>&1', 'c=$?', 'echo $c > ' + dir + '/' + c.name + '.exit',
@@ -312,13 +315,13 @@ class Machines {
   }
 
   // Start a job: commands [{name: 'train'|'eval', command}] as the user confirmed them. Returns the job {token, folder}.
-  async start(machine, { token, commands, workCopy, signal } = {}) {
+  async start(machine, { token, commands, workCopy, signal, seed = null } = {}) {
     signal?.throwIfAborted();
     for (const c of commands) if (typeof c.command !== 'string' || !c.command.trim() || /[\r\n]/.test(c.command)) throw new MachineError('还没有确认要跑的命令，或命令里有换行');
     if (machine.kind === 'local') {
       const folder = machine.folder || workCopy;
       if (!folder || !fs.existsSync(folder)) throw new MachineError('训练文件夹不存在：' + folder);
-      const { dir, files } = this.scripts(machine, token, commands, folder);
+      const { dir, files } = this.scripts(machine, token, commands, folder, { seed });
       for (const f of files) { const t = path.join(folder, ...f.path.split('/')); fs.mkdirSync(path.dirname(t), { recursive: true }); fs.writeFileSync(t, f.data, { mode: 0o700 }); }
       const script = path.join(folder, ...dir.split('/'), machine.os === 'windows' ? (machine.paid ? 'lease.ps1' : 'run.cmd') : (machine.paid ? 'lease.sh' : 'run.sh'));
       const child = machine.os === 'windows'
@@ -328,7 +331,7 @@ class Machines {
       if (child && child.on) child.on('error', () => {});
       return { token, folder, dir, pid: child && child.pid ? child.pid : null };
     }
-    const { dir, files } = this.scripts(machine, token, commands, machine.folder);
+    const { dir, files } = this.scripts(machine, token, commands, machine.folder, { seed });
     if (machine.platform === 'slurm') {
       const innerScript = dir + (machine.paid ? '/lease.sh' : '/run.sh');
       files.push({ path: dir + '/submit.slurm', data: Buffer.from(buildSlurmScript(machine, dir, innerScript, token)) });

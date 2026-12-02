@@ -197,7 +197,7 @@
 
     function roadmapCard() {
       const rm = v.roadmap;
-      if (!draft) draft = { thresholds: rm.thresholds.map(t => ({ ...t })), train: rm.train, eval: rm.eval, machine: v.machine || (v.machines[0] && v.machines[0].id) || null, autoRounds: v.autoRounds };
+      if (!draft) draft = { thresholds: rm.thresholds.map(t => ({ ...t })), train: rm.train, eval: rm.eval, machine: v.machine || (v.machines[0] && v.machines[0].id) || null, autoRounds: v.autoRounds, targetSeeds: rm.targetSeeds || 1 };
       const card = el('section', 'card rs-ask');
       card.append(el('div', 'tag', '实验路线图 · 等你确认'), el('h3', 'rs-goal', rm.goal || v.goal));
       if (rm.professional) {
@@ -389,13 +389,18 @@
       const autoRow = el('label', 'rs-auto');
       const auto = el('input'); auto.type = 'number'; auto.min = '0'; auto.max = '10'; auto.value = String(draft.autoRounds);
       auto.addEventListener('input', () => { draft.autoRounds = auto.value; });
-      autoRow.append(document.createTextNode('没达标时，在自己的训练机上按推荐方案自动连跑 '), auto, document.createTextNode(' 轮再停下问你（租的机器每轮都先问）'));
+      autoRow.append(document.createTextNode('没达标时，在自己的训练机上按推荐方案自动连跑 '), auto, document.createTextNode(' 轮再停下问你（租的机器每轮都先问，或在开跑时批一次预算包）'));
       card.append(autoRow);
+      const seedRow = el('label', 'rs-auto');
+      const seedBox = el('input'); seedBox.type = 'checkbox'; seedBox.checked = Number(draft.targetSeeds) >= 3;
+      seedBox.addEventListener('change', () => { draft.targetSeeds = seedBox.checked ? 3 : 1; });
+      seedRow.append(seedBox, document.createTextNode(' 达标后自动换随机种子复现至 3 次（自动算均值与显著性，免手动点复跑）'));
+      card.append(seedRow);
       const go = el('button', 'primary', '路线图没问题，开跑');
       go.type = 'button';
       go.disabled = !draft.machine || busy;
       go.addEventListener('click', () => act(() => api.researchConfirm(request, { thresholds: draft.thresholds, train: draft.train, eval: draft.eval,
-        machine: draft.machine, autoRounds: Number(draft.autoRounds), professional: draft.professional, reproduce:draft.reproduce===true, remoteResume:draft.remoteResume,
+        machine: draft.machine, autoRounds: Number(draft.autoRounds), targetSeeds: Number(draft.targetSeeds) || 1, professional: draft.professional, reproduce:draft.reproduce===true, remoteResume:draft.remoteResume,
         hypothesis: draft.hypothesis, components: String(draft.components || '').split(/[,，、]/),
         ...(draft.braking?{protocol:brakingProtocol(draft.brakingValues)}:draft.groups?.trim()?{protocol:{type:'groups',groups:draft.groups.split(/[,，]/).map(g=>g.trim())}}:{}) })));
       const bar = el('div', 'rs-actions'); bar.append(go);
@@ -434,15 +439,30 @@
       const card = el('section', 'card rs-ask' + (v.ask.kind === 'stuck' ? ' stuck' : ''));
       card.append(el('div', 'tag', v.ask.kind === 'paid' ? '要花钱，先问你' : '卡住了'), el('p', '', v.ask.words));
       const bar = el('div', 'rs-actions');
-      if (v.ask.kind === 'paid') bar.append(el('button', 'primary', '开跑这一轮'), button('先不跑', 'link', () => act(() => api.researchStop(request))));
-      else bar.append(el('button', 'primary', '再试一次'));
-      bar.firstChild.type = 'button';
+      if (v.ask.kind === 'paid') {
+        const one = el('button', 'primary', '开跑这一轮');
+        one.type = 'button';
+        one.addEventListener('click', () => act(() => api.researchApproveRun(request, v.quote?.version)));
+        bar.append(one);
+        if (v.quote && v.envelopeRoundMax > 0) {
+          const cap3 = Math.ceil(v.envelopeRoundMax * 3 * 100) / 100;
+          const pack = el('button', 'secondary', '连批 3 轮（最多 ¥' + cap3.toFixed(2) + '，限额内免逐轮确认）');
+          pack.type = 'button';
+          pack.addEventListener('click', () => act(() => api.researchApproveRun(request, v.quote?.version, { rounds: 3, maxCost: cap3 })));
+          bar.append(pack);
+        }
+        bar.append(button('先不跑', 'link', () => act(() => api.researchStop(request))));
+      } else {
+        const again = el('button', 'primary', '再试一次');
+        again.type = 'button';
+        again.addEventListener('click', () => act(() => api.researchRetry(request)));
+        bar.append(again);
+      }
       if (v.ask.kind === 'paid' && !v.quote) {
         bar.firstChild.disabled = true;
         const price = el('input'); price.type = 'number'; price.min = '0.01'; price.step = '0.01'; price.placeholder = '每小时多少元'; price.setAttribute('aria-label', '租机每小时单价');
         bar.append(price, button('保存单价', 'link', () => act(() => api.saveMachine({ ...v.machineInfo, price: price.value }))));
       }
-      bar.firstChild.addEventListener('click', () => act(() => (v.ask.kind === 'paid' ? api.researchApproveRun(request, v.quote?.version) : api.researchRetry(request))));
       card.append(bar);
       if (v.ask.kind === 'stuck') {
         card.append(supplyBox({
@@ -568,6 +588,15 @@
       echo.append(el('div', 'tag', '你的目标'), el('div', 'text', item ? item.text : v.goal));
       parts.push(head, echo, status());
       if (error) parts.push(el('div', 'error', error));
+      if (v.envelopeActive && v.budgetEnvelope) {
+        const env = v.budgetEnvelope;
+        const bar = el('div', 'note');
+        bar.append(
+          document.createTextNode('已授权租机连跑预算包：还剩 ' + env.remainingRounds + ' 轮 · 已计约 ¥' + Number(env.spentCost || 0).toFixed(2) + ' / 上限 ¥' + Number(env.maxCost).toFixed(2) + '　'),
+          button('撤销自动连跑', 'link small', () => act(() => api.researchApproveRun(request, null, { cancelEnvelope: true })))
+        );
+        parts.push(bar);
+      }
       if (v.ask) parts.push(askCard());
       const r = v.rounds[v.rounds.length - 1];
       const live = liveCard(r);

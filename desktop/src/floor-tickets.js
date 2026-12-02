@@ -265,8 +265,9 @@ class FloorTickets {
           limit: Number.isInteger(v.limit) && v.limit >= 1 && v.limit <= 10 ? v.limit : undefined,
           ...(Number.isInteger(v.minimum) && v.minimum >= 1 && v.minimum <= v.limit ? { minimum: v.minimum } : {}),
         };
+        const hands = typeof this.handsOff === 'function' ? this.handsOff() : (this.handsOff || 'watch');
         if (
-          t.clarification ||
+          (t.clarification && hands === 'watch') ||
           v.status === 'unsure' ||
           v.paid === true ||
           this.rental?.(folder, t, to) ||
