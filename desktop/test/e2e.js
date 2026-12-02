@@ -1224,7 +1224,7 @@ read answer
       'stopWork', 'submitFeedback', 'submitRequest', 'switchProject', 'syncNotes', 'takeover', 'tryFinished', 'tweak', 'viewCode', 'widenRule',
       'workState', 'fieldVerdict', 'papers', 'ideaCard', 'researchTopic', 'setProfessional', 'reportDiff', 'expertOffice', 'cleaning', 'onCleaningChanged', 'openPatrolDisk',
       'districtName', 'setDistrictName', 'onDistrictName', 'routeChoice', 'researchPivot', 'reviewChoice',
-      'researchJoint','stopJoint','ticketDecide','machineSlots','machinePower','fetchModel','pickModelFolder','authorizeModelDrive','setMachineToken','machineReleaseCheck','importFloorMaterial',
+      'researchJoint','stopJoint','redoSynthesis','ticketDecide','machineSlots','machinePower','fetchModel','pickModelFolder','authorizeModelDrive','setMachineToken','machineReleaseCheck','importFloorMaterial',
     ].sort());
     // Module 1 was sent back once for 保存以后没有任何提示 and then passed: a one-off problem is not learned as a project gotcha
     // (only one that came back in two rounds is).

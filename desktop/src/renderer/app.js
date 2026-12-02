@@ -108,6 +108,7 @@
           const res = await api.ticketDecide({ project: it.project, floor: it.floor, ticket: it.ticket, ...value });
           showToast(!value.approve ? '好，这张递单不做了' : res?.needsConfirmation ? '补充好了，执行员拟好步骤后再请你确认一次' : '好，交给这一层去做');
         } else if (it.kind === 'joint-plan') await api.researchJoint({ project: it.project, floor: it.floor, joint: it.joint, approve: value });
+        else if (it.kind === 'synthesis') { const r = await api.redoSynthesis({ project: it.project, floor: it.floor }); showToast(r?.ok ? '综合写好了，已交给上一层' : '综合还没写成，稍后可以再试'); }
         else if (it.kind === 'reopen') {
           const p = projectsCache.find(x => x.cityId === it.project);
           if (p && p.folder !== state.project?.folder) await goTo(p.folder, null, it.floor);

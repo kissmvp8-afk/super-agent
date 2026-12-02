@@ -1829,7 +1829,7 @@ function registerActions() {
     if (!folder) throw new Error('找不到这个项目');
     return action(input, folder);
   }
-  for(const [channel,name] of Object.entries({'research:joint':'research-joint','research:stop-joint':'stop-joint','floor:ticket-decide':'ticket-decide','floor:field-verdict':'field-verdict','machines:power':'machine-power','models:fetch':'fetch-model'}))
+  for(const [channel,name] of Object.entries({'research:joint':'research-joint','research:stop-joint':'stop-joint','research:redo-synthesis':'redo-synthesis','floor:ticket-decide':'ticket-decide','floor:field-verdict':'field-verdict','machines:power':'machine-power','models:fetch':'fetch-model'}))
     handle(channel,input=>desktopDecision((body,folder)=>building.actions[name](folder,body),input));
   handle('research:pivot', input => desktopDecision(researchPivot, input));
   handle('outline:review-choice', input => desktopDecision(reviewChoice, input));

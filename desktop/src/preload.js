@@ -77,6 +77,7 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   papers: (action, value, key) => ipcRenderer.invoke('papers:settings', String(action), value, key),
   fieldVerdict: input => ipcRenderer.invoke('floor:field-verdict', input),
   stopJoint: input => ipcRenderer.invoke('research:stop-joint', input),
+  redoSynthesis: input => ipcRenderer.invoke('research:redo-synthesis', input),
   ticketDecide: input => ipcRenderer.invoke('floor:ticket-decide', input),
   machineSlots: input => ipcRenderer.invoke('machines:slots', input),
   machinePower: input => ipcRenderer.invoke('machines:power', input),
