@@ -68,18 +68,20 @@ function assess(
     const refs = [...text.matchAll(/\[\[(S\d+)\]\]/g)].map((m) => m[1]);
     const facts = [...text.matchAll(/\{\{(F\d+)\}\}/g)].map((m) => m[1]);
     const words = text.replace(/\[\[S\d+\]\]|\{\{F\d+\}\}/g, '').trim();
+    const { fold } = require('./paper-sources');
     const quotes = refs.map((id) => {
       const check = sourceChecks[offset++];
       if (draft) return data.texts?.[id] || '';
+      const rawSrc = data.texts?.[id] || '';
+      const ev = typeof check?.evidence === 'string' ? check.evidence.trim() : '';
       if (
         check?.id !== id ||
         check.supported !== true ||
-        typeof check.evidence !== 'string' ||
-        check.evidence.trim().length < 8 ||
-        !data.texts?.[id]?.includes(check.evidence.trim())
+        ev.length < 8 ||
+        !(rawSrc.includes(ev) || fold(rawSrc).text.includes(fold(ev).text))
       )
         return '';
-      return check.evidence.trim();
+      return ev;
     });
     if (!draft && quotes.some((q) => !q)) return add(text, 'insufficient', 'BLOCK', 'BAD_QUOTE');
     if (facts.some((id) => !Object.hasOwn(data.facts, id))) return add(text, 'insufficient', 'BLOCK', 'FORMAT');
@@ -159,23 +161,38 @@ function assess(
         /^(?:按同样的条件评估|评估记录显示|实测记录显示|实验记录显示|结果为|结果|实测|记录|其中|本轮|，|,|\s)*$/.test(words))
     )
       return add(text, 'supported', 'ALLOW', '');
-    if (evidence.some((q) => q.split(/[。！？\n]/).some((sentence) => normalize(sentence) === normalize(words))))
+    if (evidence.some((q) => fold(q).text.split(/[。！？]/).some((sentence) => normalize(sentence) === normalize(fold(words).text))))
       return add(text, 'supported', 'ALLOW', '');
     if (
       !facts.length &&
       !refs.length &&
-      /^(?:下文介绍|详见下文|本章小结|材料不足|尚待验证|有待进一步验证)[。！]?$/.test(words)
+      /^(?:下文介绍|详见下文|本章小结|材料不足|尚待验证|有待进一步验证|本文结构如下|本章安排如下|接下来介绍|如下所示|如图所示|如表所示|详见附录|具体设置如下|综上|总而言之|下面分析|下面讨论|下面给出|以下说明|据此)[。！：:]?$/.test(words)
     )
       return;
     return add(text, 'insufficient', 'REVIEW', 'UNCHECKED');
   }
   function scan(value, location) {
     // The existing editor permits a citation immediately after the full stop.
+    const { fold } = require('./paper-sources');
     const text = String(value).replace(/([。！？])\s*((?:\[\[S\d+\]\])+)/g, '$2$1');
-    for (const line of text
-      .split(/(?:[。！？；;\n]+|(?<!\d)\.(?=\s|$)|并且|而且|因此|所以|从而|\band\b|\btherefore\b)/i)
-      .filter((x) => x.trim()))
-      clause(line.trim(), location);
+    for (const sentence of text
+      .split(/(?:[。！？；;\n]+|(?<!\d)\.(?=\s|$))/)
+      .filter((x) => x.trim())) {
+      const s = sentence.trim();
+      const sRefs = [...s.matchAll(/\[\[(S\d+)\]\]/g)].map((m) => m[1]);
+      const sWords = s.replace(/\[\[S\d+\]\]|\{\{F\d+\}\}/g, '').trim();
+      // Do not break a cited compound sentence on "并且/and/therefore" when the whole sentence already matches a cited source sentence.
+      const wholeMatched = sRefs.length > 0 && !universal.test(sWords) && sRefs.some((id) => {
+        const folded = fold(data.texts?.[id] || '').text;
+        return folded.split(/[。！？]/).some((orig) => normalize(orig) === normalize(fold(sWords).text));
+      });
+      if (wholeMatched) {
+        clause(s, location);
+        continue;
+      }
+      for (const line of s.split(/(?:并且|而且|因此|所以|从而|\band\b|\btherefore\b)/i).filter((x) => x.trim()))
+        clause(line.trim(), location);
+    }
   }
   scan(body, 'body');
   scan(title, 'title');

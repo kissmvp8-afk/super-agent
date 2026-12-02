@@ -1,6 +1,6 @@
 'use strict';
 
-const { clean } = require('./paper-sources');
+const { clean, fold } = require('./paper-sources');
 const { words } = require('./research-rooms');
 
 // Treat the abstract/PDF/catalogue URLs for a paper as one source. Local names are case sensitive.
@@ -23,10 +23,13 @@ function proposalSummary({ goal, notes, thresholds, conclusion, options, verdict
   return (scrubText(JSON.stringify({ goal, notes, thresholds, conclusion, options, verdict, problems }))?.text || '').slice(0,3000);
 }
 
+const NO_GAP = /^(?:无|没有|暂无|无缺口|没有缺口|资料充足|none|n\/a|null)[。.!]?$/i;
+
 function evidenceGap(report, prose) {
-  const gap = words(report.evidenceGap);
-  if (gap && !/^(?:无|没有|暂无|无缺口|没有缺口|资料充足|none|n\/a|null)[。.!]?$/i.test(gap)) return gap;
-  // Older model responses put decision-critical missing evidence in their notes.
+  const gap = words(report?.evidenceGap);
+  if (gap && !NO_GAP.test(gap)) return gap;
+  // A model can write evidenceGap "无" and still say in its notes that missing evidence decides the direction; that sentence wins.
+  // Only sentences that name both the missing evidence and the decision it blocks count, so ordinary caveats are not caught.
   const line = String(prose || '').split(/[\n。！？!?]/).find(s =>
     /(?:缺少|缺乏|尚无|还缺|缺失|仍缺|lack(?:s|ing)?|missing).*(?:资料|文献|原文|依据|对照|反例|证据|evidence|baseline|sources?)/i.test(s) &&
     /(?:无法|难以|不能|不足以|影响|决定|cannot|unable|decide).*(?:方向|选择|价值|训练|判断|选型|投入|direction|train|choice|worth)/i.test(s));
@@ -57,7 +60,10 @@ async function surveySources(labels, papers, resolve) {
 
 function quoted(record, raw) {
   const quote = typeof raw === 'string' && clean(raw);
-  return record && quote && quote.length >= 8 && quote.length <= 600 && !quote.includes('[已隐藏') && clean(record.text).includes(quote);
+  if (!record || !quote || quote.length < 8 || quote.length > 600 || quote.includes('[已隐藏')) return false;
+  if (clean(record.text).includes(quote)) return true;
+  const fq = fold(raw).text;
+  return fq.length >= 8 && fold(record.text).text.includes(fq);
 }
 
 function surveyChecks(draft, review, records) {
