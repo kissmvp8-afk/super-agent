@@ -44,6 +44,14 @@ class Documents extends FloorRuns {
   get(id) {
     try { return JSON.parse(fs.readFileSync(this.file(id), 'utf8')); } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
   }
+  // The handoff a request published on a floor of this kind: its state, or the copy archived when it moved to another kind.
+  delivered(id, template) {
+    let s = this.get(id);
+    if (s && s.template !== template) {
+      try { s = JSON.parse(fs.readFileSync(this.file(id) + '.' + template, 'utf8')); } catch { s = null; }
+    }
+    return s?.template === template && s.status === 'done' && s.handoff ? s.handoff : null;
+  }
   save(s) {
     s.updatedAt = Date.now();
     fs.mkdirSync(this.dir, { recursive: true });

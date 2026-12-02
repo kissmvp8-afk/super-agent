@@ -768,7 +768,7 @@ test('第八轮: a named 补单 not back yet says so; several named answer each 
     followups: [{ id: 're-aaa', request: 'req-a' }, { id: 're-bbb', request: 'req-b' }, { id: 're-ccc', request: 'req-c' }],
     deliveries: { 'req-a': { text: '测得的初始速度是 0.87 米每秒。' }, 'req-c': { text: '重开后测得初始速度 0.72 米每秒。' } } };
   const floors = { data: { projects: { P: { floors: [lower, research] } } }, list: () => [lower, research], floor: (_, id) => (id === 'low' ? lower : research),
-    floorOf: () => research, room: () => [{ floor: 'low', text: '测得的初始速度是 0.87 米每秒。' }], save() {} };
+    floorOf: (_, req) => (lower.requests.includes(req) ? lower : research), room: () => [{ floor: 'low', text: '测得的初始速度是 0.87 米每秒。' }], save() {} };
   const ask = (text) => floorMail.deliver({ floors, folder: 'P', request: 'x', messages: [{ kind: 'question', floor: 'low', text }], reopen: async () => ({}), brief: () => '' });
   await ask('补单 re-bbb 测得的初始速度是多少？');
   assert.match(research.mail.at(-1).text, /re-bbb.*还没有交回/);
@@ -790,7 +790,7 @@ test('第九轮: a named 补单 waiting for approval, declined, or ordinary and 
     followups: [{ id: 're-old', request: 'req-old', delivered: '补充资料选择先做摩擦补偿。' }],
     pendingReopen: { id: 're-p1', note: '补测初始速度' }, reopenQueue: [{ id: 're-p2', note: '再补测一次' }], declinedTickets: [{ id: 're-no' }] };
   const floors = { data: { projects: { P: { floors: [lower, research] } } }, list: () => [lower, research], floor: (_, id) => (id === 'low' ? lower : research),
-    floorOf: () => research, room: () => [{ floor: 'low', text: '基线测得的初始速度是 0.87 米每秒。' }], save() {} };
+    floorOf: (_, req) => (lower.requests.includes(req) ? lower : research), room: () => [{ floor: 'low', text: '基线测得的初始速度是 0.87 米每秒。' }], save() {} };
   const ask = (text) => floorMail.deliver({ floors, folder: 'P', request: 'x', messages: [{ kind: 'question', floor: 'low', text }], reopen: async () => ({}), brief: () => '' });
   await ask('补单 re-old 的结论是什么？');
   assert.match(research.mail.at(-1).text, /re-old.*摩擦补偿/);
@@ -804,6 +804,8 @@ test('第九轮: a named 补单 waiting for approval, declined, or ordinary and 
   // approved: the same sentence asked again gets the new state, not the old answer kept by the duplicate check
   lower.pendingReopen = lower.reopenQueue.shift();
   lower.followups.push({ id: 're-p1', request: 'req-p1' });
+  lower.requests.push('req-p1');
+  lower.state = 'active';
   await ask('补单 re-p1 测得的初始速度是多少？');
   assert.match(research.mail.at(-1).text, /re-p1.*已开工/);
 });
@@ -818,4 +820,36 @@ test('第九轮: a nested attribute set in a method (self.sim.dt) is kept as its
   const state = { roadmap: { goal: 'g', thresholds: [] }, rounds: [{ n: 1, step: 'decided', run: { ok: true }, title: 't', data: { metrics: { x: 1 } }, change: { summary: 's', keys: out.keys, own: out.own } }] };
   const row = JSON.parse(synthesisInput({ requests: ['a'], roomMeta: {} }, { a: { text: 't', pkg: {} } }, () => state)).offices[0].rounds[0];
   assert.ok(row.changes.every((c) => c.fileId && c.file === 'env.py'));
+});
+
+test('第十轮: a 补单 number with no record still ends at that number; an old one is read from what was published', async () => {
+  const floorMail = require('../src/floor-mail');
+  const research = { id: 'res', name: '研究层', level: 2, mail: [] };
+  const lower = { id: 'low', name: '调研层', level: 1, state: 'done', requests: ['req-a'], mail: [], followups: [{ id: 're-a', request: 'req-a' }] };
+  const floors = { data: { projects: { P: { floors: [lower, research] } } }, list: () => [lower, research], floor: (_, id) => (id === 'low' ? lower : research),
+    floorOf: (_, req) => (lower.requests.includes(req) ? lower : research), room: () => [{ floor: 'low', text: '基线测得的初始速度是 0.87 米每秒。' }], save() {} };
+  const ask = (text, delivered) => floorMail.deliver({ floors, folder: 'P', request: 'x', messages: [{ kind: 'question', floor: 'low', text }],
+    reopen: async () => ({}), brief: () => '', delivered });
+  await ask('补单 re-0123456789 测得的初始速度是多少？');
+  assert.match(research.mail.at(-1).text, /查不到补单 re-0123456789/);
+  await ask('补单 re-a 的结论？', async (folder, floor, req) => (floor === 'low' && req === 'req-a' ? '推荐先做摩擦补偿。' : null));
+  assert.match(research.mail.at(-1).text, /re-a.*摩擦补偿/);
+  await ask('补单 re-a 的结论是什么呢？');
+  assert.match(research.mail.at(-1).text, /re-a.*查不到本单的交付记录/);
+  assert.ok(!research.mail.some((m) => m.text.includes('0.87')));
+});
+
+test('第十轮: a document moved to another kind of floor still answers for the floor it was published on', () => {
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const { Documents } = require('../src/documents');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'docs-'));
+  try {
+    const docs = new Documents({ dir, changed() {} });
+    docs.save({ folder: 'P', request: 'r1', template: 'survey', status: 'done', handoff: '推荐「摩擦补偿」。' });
+    assert.equal(docs.delivered('r1', 'survey'), '推荐「摩擦补偿」。');
+    docs.create('P', 'r1', 'writing', '写报告');
+    assert.equal(docs.get('r1').template, 'writing');
+    assert.equal(docs.delivered('r1', 'survey'), '推荐「摩擦补偿」。');
+    assert.equal(docs.delivered('r1', 'writing'), null);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

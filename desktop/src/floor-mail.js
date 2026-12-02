@@ -43,7 +43,7 @@ function leave(floors, floor, key, text, { limit = 600, ...details } = {}) {
   floors.save();
 }
 
-async function deliver({ floors, folder, request, messages, reopen, brief }) {
+async function deliver({ floors, folder, request, messages, reopen, brief, delivered = async () => null }) {
   const from = floors.floorOf(folder, request);
   for (const m of messages) {
     if (m.kind === 'answer' && m.floor === '小区总管') {
@@ -77,16 +77,25 @@ async function deliver({ floors, folder, request, messages, reopen, brief }) {
       const named = [...(target.followups || []), ...waiting, ...declined].filter(t => t.request || t.id)
         .map(t => ({ t, at: [position(t.id), position(t.request)].filter(i => i >= 0).sort((a, b) => a - b)[0] ?? -1 }))
         .filter(x => x.at >= 0).sort((a, b) => a.at - b.at).map(x => x.t);
-      if (named.length) {
+      // a 补单 number this floor has no record of (declined before such records were kept, or not this floor's): still ends here
+      const known = new Set(named.flatMap(t => [t.id, t.request]));
+      const unknown = [...new Set(m.text.match(/(?<![\w-])re-[0-9a-f]{10}(?![\w-])/g) || [])].filter(id => !known.has(id));
+      if (named.length || unknown.length) {
         for (const t of named.slice(0, 3)) {
           const id = t.id || t.request;
-          const own = !t.waiting && !t.declined && t.request && (target.deliveries?.[t.request]?.text || t.handoff || t.delivered);
+          const here = floors.floorOf?.(folder, t.request)?.id === target.id;
+          const own = !t.waiting && !t.declined && t.request && (target.deliveries?.[t.request]?.text || t.handoff || t.delivered
+            || await delivered(folder, target.id, t.request));
           const label = '「' + target.name + '」补单 ' + id + (t.request ? '（研究记录 ' + t.request + '）' : '');
           if (own) leave(floors, from, key + ':' + id + ':done', label + '的完整交付：' + lessonText(own, 3900), { limit: 4000 });
           else if (t.declined) leave(floors, from, key + ':' + id + ':declined', label + '没有被用户批准，没有开工，也没有本单的结果。');
           else if (t.waiting) leave(floors, from, key + ':' + id + ':approval', label + '还在等用户批准，尚未开工，没有本单的结果。');
-          else leave(floors, from, key + ':' + id + ':working:' + (t.request || ''), label + '已开工、还没有交回，交回后再问即可拿到它自己的结果。');
+          else if (t.request && here && target.state !== 'done')
+            leave(floors, from, key + ':' + id + ':working:' + t.request, label + '已开工、还没有交回，交回后再问即可拿到它自己的结果。');
+          else leave(floors, from, key + ':' + id + ':missing:' + (target.doneAt || ''), label + '查不到本单的交付记录，没有可用的结果。');
         }
+        for (const id of unknown.slice(0, 3))
+          leave(floors, from, key + ':' + id + ':unknown', '「' + target.name + '」查不到补单 ' + id + ' 的结果（可能未获批准或不是这一层的单），请勿把其他实验的数值当作它的结果。');
         continue;
       }
     }

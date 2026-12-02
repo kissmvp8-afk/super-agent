@@ -273,3 +273,37 @@ test('第九轮: an ordinary 补单 (not a pivot) keeps its own direction\'s del
   assert.equal(t1.delivered, 'temp 的结论');
   assert.equal(t1.handoff, undefined, 'waking the asker stays with pivot tickets');
 });
+
+test('第十轮: a single office delivers, a second opens later: both deliveries are there and the floor hands over', async (t) => {
+  const env = lab(t, async (p, prompt) => (prompt.includes('CRITIQUE_JSON') ? AGREE : SYN('综合')));
+  const f = env.b.floors.floor(env.folder, env.research);
+  f.requests = ['temp'];
+  env.b.floors.save();
+  await env.deliver('temp');
+  assert.equal(env.b.floors.floor(env.folder, env.research).deliveries.temp.text, 'temp 的结论');
+  env.b.floors.floor(env.folder, env.research).requests.push('actor');
+  env.b.floors.save();
+  await env.deliver('actor');
+  const now = env.b.floors.floor(env.folder, env.research);
+  assert.ok(now.handoff.includes('【温度】temp 的结论') && now.handoff.includes('【Actor】actor 的结论'));
+});
+
+test('第十轮: an office finished before deliveries were recorded is read back from its own record', async (t) => {
+  const env = lab(t, async (p, prompt) => (prompt.includes('CRITIQUE_JSON') ? AGREE : SYN('综合')));
+  const s = env.b.research.get('temp');
+  s.status = 'done'; s.handoff = { template: 'research', goal: 'temp', best: null, deadEnds: [] };
+  env.b.research.save(s);
+  await env.deliver('actor');
+  const now = env.b.floors.floor(env.folder, env.research);
+  assert.ok(now.deliveries.temp && now.state === 'done');
+});
+
+test('第十轮: a floor delivering never writes into another floor\'s 补单 that carries the same request id', async (t) => {
+  const env = lab(t, async (p, prompt) => (prompt.includes('CRITIQUE_JSON') ? AGREE : SYN('综合')));
+  const w = env.b.floors.floor(env.folder, env.writing);
+  w.followups = [{ id: 'elsewhere', request: 'temp', delivered: '原来的调研结论' }];
+  env.b.floors.save();
+  await env.deliver('temp');
+  await env.deliver('actor');
+  assert.equal(env.b.floors.floor(env.folder, env.writing).followups[0].delivered, '原来的调研结论');
+});
