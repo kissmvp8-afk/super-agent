@@ -1254,7 +1254,7 @@ read answer
       'pointFeedback', 'phoneDevices', 'phoneForget', 'phonePair', 'phoneRemote', 'phoneRemoteOpen', 'previewCapture', 'previewLaunch', 'previewStop',
       'projectHub', 'publicRoles', 'removeAttachment', 'removeFloor', 'removeKey', 'removeMachine', 'removeOldCopy', 'removeRole',
       'removeRule', 'renameFloor', 'reopenFloor', 'researchApproveRun', 'researchChoose', 'researchConfirm', 'researchEnd', 'researchRetry',
-      'researchStart', 'researchStop', 'researchView', 'resize', 'resolveFloorReopen', 'restoreThrottle', 'retryModule', 'revokePermit', 'revokeRule',
+      'researchStart', 'researchStop', 'researchSupply', 'researchView', 'resize', 'resolveFloorReopen', 'restoreThrottle', 'retryModule', 'revokePermit', 'revokeRule',
       'rollbackWork', 'runPlanner', 'saveKey', 'saveMachine', 'saveProjectBrief', 'saveProjectMemory', 'saveProjectPacing', 'saveRole',
       'sendCoordinator', 'sendModuleMessage', 'setBudget', 'setConnected', 'setCritics', 'setDeferPerson', 'setDispatchMode', 'setHandsOff', 'setPlanRole', 'setRole',
       'shareLesson', 'sharePrepare', 'shareRolePrepare', 'shareRoleUpload', 'shareUpload', 'startUpdates', 'state', 'status', 'stopAllWork', 'stopLaunch',

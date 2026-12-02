@@ -33,9 +33,13 @@ function handoff(template, data) {
 }
 
 class Documents extends FloorRuns {
-  constructor({ dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, paperSources, paperReference, surveyTexts, paperRoot, paperDrafts, vaultOf = null, deepResearch = null, fieldReview = null, followup = null }) {
+  constructor({ dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, paperSources, paperReference, surveyTexts, paperRoot, paperDrafts, vaultOf = null, deepResearch = null, fieldReview = null, followup = null, handsOff = () => 'watch' }) {
     super();
-    Object.assign(this, { dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, paperSources, paperReference, surveyTexts, paperRoot, paperDrafts, vaultOf, deepResearch, fieldReview, followup });
+    Object.assign(this, { dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, paperSources, paperReference, surveyTexts, paperRoot, paperDrafts, vaultOf, deepResearch, fieldReview, followup, handsOff });
+  }
+  _handsOff() {
+    const level = typeof this.handsOff === 'function' ? this.handsOff() : this.handsOff;
+    return ['watch', 'easy', 'full'].includes(level) ? level : 'watch';
   }
   file(id) {
     if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(id)) throw new Error('需求编号不对');
@@ -67,7 +71,10 @@ class Documents extends FloorRuns {
     const archived = file + '.' + template;
     const fresh = fs.existsSync(archived) ? JSON.parse(fs.readFileSync(archived, 'utf8')) :
       { folder, request, template, goal, step: 'draft', drafts: 0, feedback: '', status: 'idle' };
-    if (template === 'writing' && !fresh.paper && (options || /论文|research paper/i.test(goal))) { paperWork.configure(fresh,options); if (!options) fresh.status='setup'; }
+    if (template === 'writing' && !fresh.paper && (options || /论文|research paper/i.test(goal))) {
+      paperWork.configure(fresh, options);
+      if (!options && this._handsOff() === 'watch') fresh.status = 'setup';
+    }
     if(fresh.paper) this.attachDrafts(fresh);
     this.save(fresh);
   }
@@ -225,7 +232,9 @@ class Documents extends FloorRuns {
     }
     signal.throwIfAborted();
     if (r?.offline) { s.field = { status: 'done', offline: true, at: Date.now() }; this.save(s); return true; }
-    const worthy = r.verdict === 'worth' && !r.measurementIssue && r.critic?.agree === true && r.critic.by !== r.by && Boolean(r.critic.note?.trim());
+    const criticOk = r.critic?.agree === true && r.critic.by !== r.by && Boolean(r.critic.note?.trim());
+    const singleOk = this._handsOff() === 'full' && r.singleAI === true && !r.critic;
+    const worthy = r.verdict === 'worth' && !r.measurementIssue && (criticOk || singleOk);
     s.field = { status: worthy ? 'done' : 'asked', verdict: r.verdict, reason: r.reason, suggestion: r.suggestion, landscape: r.landscape,
       done: r.done, gaps: r.gaps, critic: r.critic || null, by: r.by, file: r.file || null, snapshotFile: r.snapshotFile || null, note: r.note || null,
       papers: r.papers, read: r.read, fulltext: r.fulltext, found: r.found, down: r.down || [], downDetails: r.downDetails || [],

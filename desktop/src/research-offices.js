@@ -470,6 +470,16 @@ class ResearchOffices {
       for (const [id, alternative] of Object.entries(res.changes)) {
         j.amendments[id] = await this.designStages(folder, jointPlan(alternative, rooms), plan);
       }
+      const noDisputes = !(j.review?.items || []).some(pending);
+      const hasPaid = Boolean(this.paidRooms?.(folder, j.rooms));
+      if (this.settings?.handsOff === 'full' && noDisputes && !hasPaid) {
+        j.status = 'running';
+        j.stage = 1;
+        j.autoApproved = true;
+        this.change(folder, f);
+        this.wake(j.rooms);
+        return publicJoint(j);
+      }
       j.status = 'asked';
     } catch (e) {
       j.status = 'stopped';

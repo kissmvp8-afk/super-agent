@@ -299,6 +299,17 @@ async function advance(engine, s, signal) {
         throw new Error('「' + c.title + '」三稿未通过：' + issue);
       }
     }
+    const hands = typeof engine.handsOff === 'function' ? engine.handsOff() : (engine.handsOff || 'watch');
+    if (!reviewing && !issue && c.proof?.decision === 'REVIEW' && hands !== 'watch' && (c.proofRetries || 0) < 2) {
+      c.proofRetries = (c.proofRetries || 0) + 1;
+      c.feedback = '以下句子缺少原文或实测支持，请改写为严格忠于 [[S编号]] 原文或 {{F编号}} 实测记录的表述，或删去无依据断言后重写本章：\n' + proof.feedback(c.proof);
+      c.previousBody = c.body;
+      c.body = null;
+      delete c.proof;
+      s.step = 'draft';
+      engine.save(s);
+      continue;
+    }
     engine.save(s);
     if(c.proof && !proof.accepted(c,c.proof,p.title||s.goal)) throw new Error(proof.feedback(c.proof));
     if (report.messages.length) await engine.manager.deliver(s.folder, s.request, report.messages);

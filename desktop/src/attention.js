@@ -63,6 +63,14 @@ function requestNeeds(item, planning = false) {
 
 // Kinds that only tell the person something: seen once is enough. Everything else waits for an answer.
 const NOTICE_KINDS = new Set(['patrol', 'audit']);
+const REDLINE_KINDS = new Set(['paid', 'budget', 'machine-release']);
+const DIRECTION_KINDS = new Set(['roadmap', 'pivot', 'field-verdict', 'choose', 'joint-plan', 'review-split', 'outline']);
+function decisionTier(kind, notice) {
+  if (notice || kind === 'finished' || kind === 'merge') return 'notice';
+  if (REDLINE_KINDS.has(kind)) return 'redline';
+  if (DIRECTION_KINDS.has(kind)) return 'direction';
+  return 'review';
+}
 
 function districtView(projects, state) {
   const items = [],
@@ -184,6 +192,7 @@ function districtView(projects, state) {
   for (const it of items) {
     // a lost training machine keeps its 「停下本轮」 button until it is answered
     it.notice = NOTICE_KINDS.has(it.kind) && !(it.kind === 'patrol' && it.patrol === 'train' && it.request);
+    it.decisionTier = decisionTier(it.kind, it.notice);
     it.seen = Boolean(seen[it.id]);
   }
   const shown = items.filter(it => !(it.notice && it.seen));
@@ -222,4 +231,4 @@ function districtReport(projects, state, spentFor, named = null) {
   }
   return {reply:lines.join('\n'),links,choices:[]};
 }
-module.exports = { NOTICE_KINDS, districtView, districtReport, requestNeeds, pivotNeeds, splitNeeds, projectId, patrolId };
+module.exports = { NOTICE_KINDS, decisionTier, districtView, districtReport, requestNeeds, pivotNeeds, splitNeeds, projectId, patrolId };

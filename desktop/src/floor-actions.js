@@ -89,7 +89,9 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
   const machines = new Machines({store:machineStore});
   const rooms = require('./research-rooms');
   const offices = new (require('./research-offices').ResearchOffices)({floors,settings,agents,available:reviewAvailable,grades,quotas,critic,runAI,secretOf,shadow,
-    research:()=>research, changed:(folder,f)=>{send('floors:changed',{folder}); scheduleOfficeNote(folder,f);},
+    research:()=>research,
+    paidRooms:(_folder,ids)=>(ids || []).some(rid=>{const s=research.get(rid);return Boolean(s?.machine && machineStore.get(s.machine)?.paid);}),
+    changed:(folder,f)=>{send('floors:changed',{folder}); scheduleOfficeNote(folder,f);},
     single:folder=>{if(settings.noteSingleAI?.()) notify(folder,'研究会审','现在只连了一家 AI，没有别家帮着挑毛病，建议再连一家。');}});
   const routines = require('./routines');
   const recurring = new routines.Routines({
@@ -228,7 +230,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       (p.models||[]).some(r=>r.machine===mid && !r.archived && !r.superseded && ['best','latest'].includes(r.kind) && !r.path) ||
       p.floors.some(f=>f.template==='research' && f.requests.some(id=>{const s=research.get(id),r=s?.rounds.at(-1);
         return s?.machine===mid && r?.run?.ok && (r.checkpoint || s.roadmap?.checkpoint) && r.step!=='decided';})))});
-  const tickets=new (require('./floor-tickets').FloorTickets)({floors,offices,research:()=>research,changed,
+  const tickets=new (require('./floor-tickets').FloorTickets)({floors,offices,research:()=>research,changed,handsOff:()=>settings.handsOff,
     rental:(folder,t,to)=>{const rooms=t.room?[t.room]:to.requests;
       return to.template==='research' && rooms.some(id=>{const s=research.get(id);return s?.machine && machineStore.get(s.machine)?.paid;});},
     resume:(folder,id)=>{if(!id)return;
@@ -698,7 +700,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
   });
   const surveyTexts=(folder,data)=>require('./paper-sources').resolveSources(data,[folder,vaultOf(folder)],expertServices.offline?.() ? null : require('./literature-order').readSurveySource);
   const documents = new Documents({
-    dir: path.join(dataDir, 'documents'), surveyTexts, manager, paperRoot, relay, vaultOf,
+    dir: path.join(dataDir, 'documents'), surveyTexts, manager, paperRoot, relay, vaultOf, handsOff: () => settings.handsOff,
     paperDrafts:folder=>{const s=takeover.get(folder);return s?.layers.includes('writing')?s.info.writing.chapters:[];},
     paperReference: async (id, label) => {
       const url = require('./source-link').linkIn(label);
@@ -904,7 +906,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
         .slice(0, 12)
         .map(r => ({ title: r.title, link: r.link, kind: r.kind, source: r.source, license: r.license?.spdx || null, health: r.health?.status || null }));
       return {
-        ...judged, by: lead.provider, critic, file, snapshotFile, note,
+        ...judged, by: lead.provider, critic, singleAI: !criticId, file, snapshotFile, note,
         papers: notes.length, read,
         fulltext: notes.filter(n => n.depth === '全文').length, found: found.found,
         down: found.down, downDetails: found.downDetails || [], repos, quality,
@@ -916,7 +918,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       if (s.status === 'waiting' && !s.waitingForTicket) notify(s.folder, '楼层需要你看一下', s.error); },
   });
   const research = new Research({
-    manager, relay, stageRefs, vaultOf,
+    manager, relay, stageRefs, vaultOf, handsOff: () => settings.handsOff,
     dir: path.join(dataDir, 'research'),
     pollMs: Number(process.env.SUPER_AGENT_RESEARCH_POLL_MS) > 0 ? Number(process.env.SUPER_AGENT_RESEARCH_POLL_MS) : 20000,
     runAI: (id, prompt, options) => runAI(id, prompt, { ...options, secret: secretOf(id) }),
@@ -1531,7 +1533,11 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
   handle('research:start', guard(async request => { research.start(req(request)); return research.view(request); }));
   handle('research:stop', guard(async request => { const st=research.get(req(request)); if(st) stopSynthesis(st.folder,request); research.stop(request); return research.view(request); }));
   handle('research:choose', guard(async (request, pick) => { research.choose(req(request), pick); research.resume(request); return research.view(request); }));
-  handle('research:approve-run', guard(async (request, version) => { research.approveRun(req(request), version); research.resume(request); return research.view(request); }));
+  handle('research:approve-run', guard(async (request, version, options = null) => {
+    research.approveRun(req(request), version, options);
+    if (!options?.cancelEnvelope) research.resume(request);
+    return research.view(request);
+  }));
   handle('research:retry', guard(async (request, input = null) => { await research.retry(req(request), input); research.resume(request); return research.view(request); }));
   handle('research:supply', guard(async (request, input = null) => { research.supply(req(request), input); return research.view(request); }));
   handle('research:end', guard(async request => { await research.end(req(request)); return research.view(request); }));
