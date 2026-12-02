@@ -6,7 +6,7 @@ const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const proof = require('./paper-proof');
 const protocol = require('./research-protocol');
-const { figures, draw } = require('./paper-figures');
+const { figures, draw, drawBarComparison } = require('./paper-figures');
 const notes = require('./obsidian');
 const vaultFiles = require('./vault-files');
 const bib = require('./paper-bib');
@@ -24,6 +24,7 @@ const CLASSES = {
   neurips: 'article', icml: 'article', iclr: 'article', cvpr: 'article', lncs: 'llncs',
   markdown: null, prd: null, adr: null, 'tech-selection': null, competitor: null, weekly: null,
 };
+const VENUE_PAGE_LIMITS = Object.freeze({ neurips: 9, icml: 8, iclr: 10, cvpr: 8, ieee: 8, acm: 8, lncs: 14 });
 function options(input = {}) {
   input ??= {};
   const format = input.format || 'article',
@@ -85,6 +86,7 @@ function evidence(floors, folder, id, research) {
           metrics: Object.fromEntries(Object.entries(r.data.metrics).filter(([, v]) => Number.isFinite(v))),
           curves: r.data.curves || {},
           seed: r.trace?.seed ?? null,
+          ...(r.statistics ? { statistics: r.statistics } : {}),
         }));
       if (!rounds.length) continue;
       const name = item.name + ' · ' + state.goal;
@@ -144,9 +146,42 @@ function citedSources(sections, data) {
   const ids = new Set(sections.flatMap((c) => refs([c.body,...(c.captions||[])].join('\n'))));
   return data.sources.map((text, i) => ({ id: 'S' + (i + 1), text })).filter((s) => ids.has(s.id));
 }
+const MATH_SPAN = /(\$\$[\s\S]{1,1200}?\$\$|\$(?!\s)[^$\n]{1,400}?(?<!\s)\$)/g;
+// Formulas pass through to LaTeX, so they are held to a list of plain math commands (anything else, such as \input,
+// \makeatletter or ^^5c tricks, could read files or rewrite the paper), and they cannot carry measurements: a measured
+// number belongs in {{F…}} so the reader sees where it came from. Small symbolic integers (x_0, i=1, x^2, \frac{1}{2}) are fine.
+const MATH_COMMANDS = new Set(('alpha beta gamma delta epsilon varepsilon zeta eta theta vartheta iota kappa lambda mu nu xi pi varpi rho varrho '
+  + 'sigma varsigma tau upsilon phi varphi chi psi omega Gamma Delta Theta Lambda Xi Pi Sigma Upsilon Phi Psi Omega '
+  + 'frac dfrac tfrac sqrt sum prod int iint oint lim limsup liminf sup inf max min arg argmax argmin log ln exp sin cos tan sinh cosh tanh det '
+  + 'Pr mathbb mathcal mathbf mathrm mathit mathsf boldsymbol bm text operatorname left right big Big bigg Bigg bigl bigr Bigl Bigr '
+  + 'cdot cdots ldots dots vdots ddots times div pm mp ast star circ bullet leq geq le ge neq ne approx sim simeq equiv propto ll gg '
+  + 'in notin ni subset subseteq supset supseteq cup cap setminus emptyset varnothing forall exists neg land lor wedge vee '
+  + 'to rightarrow leftarrow Rightarrow Leftarrow leftrightarrow Leftrightarrow mapsto implies iff gets '
+  + 'infty partial nabla prime top intercal perp parallel mid nmid langle rangle lVert rVert Vert lvert rvert vert lfloor rfloor lceil rceil '
+  + 'hat bar tilde vec dot ddot widehat widetilde overline underline overbrace underbrace quad qquad displaystyle textstyle '
+  + 'begin end aligned cases matrix pmatrix bmatrix vmatrix nonumber notag mathop limits nolimits ell hbar Re Im odot oplus otimes').split(' '));
+const MATH_ENVS = /^(?:aligned|cases|matrix|pmatrix|bmatrix|vmatrix)$/;
+
+function safeMathSpan(span) {
+  if (/\^\^|[@#&]|\{\{|\[\[|\\(?:%|\$)/.test(span.replace(/\\\\|&/g, (m) => (m === '&' && /\\begin\{(?:aligned|cases|[pbv]?matrix)\}/.test(span) ? ' ' : m)))) return false;
+  for (const m of span.matchAll(/\\([A-Za-z]+)/g)) if (!MATH_COMMANDS.has(m[1])) return false;
+  for (const m of span.matchAll(/\\(?:begin|end)\s*\{([^}]*)\}/g)) if (!MATH_ENVS.test(m[1])) return false;
+  const inner = span.replace(/^\$+|\$+$/g, '');
+  if (/\d\s*[.,，]\s*\d|\d{2,}|\d\s*(?:\\?%|％)/.test(inner)) return false;
+  // A formula has to say something symbolic: "$5$" alone is a bare number.
+  if (!/[A-Za-z\\]/.test(inner.replace(/\\(?:,|;|!|quad|qquad)/g, ''))) return false;
+  return true;
+}
+
 function checkBody(body, data) {
   if (typeof body !== 'string' || !body.trim() || body.length > 14000) throw new Error('本章正文缺失或过长');
-  const plain = body.replace(/\bL\d+\b/g, id=>Object.values(data.factInfo || {}).some(f=>f.scope?.includes(id)) ? '检查点' : id)
+  const withoutMath = body.replace(MATH_SPAN, (span, _m, at) => {
+    if (!safeMathSpan(span)) throw new Error('公式里只能写符号和小整数（不能有实测数值、百分比或少见的 TeX 命令）；实验数值请用 {{F编号}} 引用');
+    // "$x$%" or "$n$ 倍" would put a measurement just outside the formula.
+    if (/^\s*(?:\\?%|％|倍|个百分点|[毫厘千微]?[米秒克瓦安伏帕赫]\b)/u.test(body.slice(at + span.length))) throw new Error('公式后面不能直接跟百分号或单位；实验数值请用 {{F编号}} 引用');
+    return ' ';
+  });
+  const plain = withoutMath.replace(/\bL\d+\b/g, id=>Object.values(data.factInfo || {}).some(f=>f.scope?.includes(id)) ? '检查点' : id)
     .replace(/\{\{(F[1-9]\d*)\}\}/g, (_, id) => {
       if (!Object.hasOwn(data.facts, id)) throw new Error('实验记录没有 ' + id);
       return '';
@@ -187,7 +222,7 @@ function checkReview(review, body, data) {
 function readable(body, data) {
   return body.replace(/\{\{(F\d+)\}\}/g, (_, id) => data.facts[id]).replace(/\[\[(S\d+)\]\]/g, (_, id) => '[' + id + ']');
 }
-const token = /(\{\{F\d+\}\}|\[\[S\d+\]\])/g;
+const token = /(\$\$[\s\S]{1,1200}?\$\$|\$(?!\s)[^$\n]{1,400}?(?<!\s)\$|\{\{F\d+\}\}|\[\[S\d+\]\])/g;
 const texChars = {
   '\\': '\\textbackslash{}',
   '{': '\\{',
@@ -209,11 +244,14 @@ const tex = (value) =>
 function texBody(body, data, escape = tex) {
   return body
     .split(token)
-    .map((part) =>
-      part.startsWith('[[')
-        ? '\\cite{' + part.slice(2, -2) + '}'
-        : escape(part.startsWith('{{') ? data.facts[part.slice(2, -2)] : part),
-    )
+    .map((part) => {
+      if (part.startsWith('[[')) return '\\cite{' + part.slice(2, -2) + '}';
+      if (part.startsWith('{{')) return escape(data.facts[part.slice(2, -2)]);
+      if (part.startsWith('$') && part.endsWith('$') && safeMathSpan(part)) {
+        return part.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '');
+      }
+      return escape(part);
+    })
     .join('');
 }
 function tables(exp, escape) {
@@ -221,18 +259,33 @@ function tables(exp, escape) {
     keys = [...new Set(exp.rounds.flatMap((r) => Object.keys(r.metrics)))];
   const md = [],
     latex = [];
-  // Long form also fits a two-column conference template.
+  // Find best value per metric according to threshold direction (<= lower is better, >= higher is better)
+  const bestByKey = {};
+  for (const key of keys) {
+    const t = exp.thresholds.find((x) => x.key === key);
+    const vals = exp.rounds.map((r) => r.metrics[key]).filter(Number.isFinite);
+    if (vals.length >= 2) bestByKey[key] = t?.op === '<=' ? Math.min(...vals) : Math.max(...vals);
+  }
+  // Booktabs three-line table (fits both single-column and two-column conference templates).
   md.push('### ' + title, '', '| 轮次 | 指标 | 实测值 |', '| --- | --- | --- |');
-  latex.push('\\paragraph{' + escape(title) + '}', '\\begin{tabular}{lll}', '轮次 & 指标 & 实测值 \\\\', '\\hline');
+  latex.push('\\begin{table}[ht]\\centering\\caption{' + escape(title) + '}', '\\begin{tabular}{llr}', '\\toprule', '轮次 & 指标 & 实测值 \\\\', '\\midrule');
   for (const r of exp.rounds)
     for (const key of keys) {
       const t = exp.thresholds.find((t) => t.key === key),
         label = t?.label || key;
-      const value = Number.isFinite(r.metrics[key]) ? String(r.metrics[key]) + (t?.unit ? ' ' + t.unit : '') : '—';
-      md.push('| ' + r.n + ' | ' + label.replace(/\|/g, '\\|') + ' | ' + value + ' |');
-      latex.push([r.n, label, value].map(escape).join(' & ') + ' \\\\');
+      const num = r.metrics[key];
+      // The spread belongs to the metric it was measured on (statistics cover the first threshold), never to another column.
+      const stat = r.statisticsByMetric?.[key] || (key === exp.thresholds[0]?.key ? r.statistics : null);
+      const std = Number.isFinite(stat?.std) && (stat?.n || 0) > 1 ? stat.std : null;
+      const rawVal = Number.isFinite(num)
+        ? String(num) + (std != null ? ' ± ' + Number(std.toFixed(4)) : '') + (t?.unit ? ' ' + t.unit : '')
+        : '—';
+      const isBest = Number.isFinite(num) && bestByKey[key] === num;
+      md.push('| ' + r.n + ' | ' + label.replace(/\|/g, '\\|') + ' | ' + (isBest ? '**' + rawVal + '**' : rawVal) + ' |');
+      const texVal = isBest ? '\\textbf{' + escape(rawVal) + '}' : escape(rawVal);
+      latex.push([escape(r.n), escape(label), texVal].join(' & ') + ' \\\\');
     }
-  latex.push('\\end{tabular}');
+  latex.push('\\bottomrule', '\\end{tabular}', '\\end{table}');
   return { md: md.join('\n'), tex: latex.join('\n') };
 }
 function filesFor(s) {
@@ -258,7 +311,7 @@ function filesFor(s) {
   ].join('\n');
   const technical = figures(data.experiments).map((chart, i) => {
     const stem = 'figures/figure-' + (i + 1),
-      image = draw(chart.series, chart.target);
+      image = draw(chart.series, chart.target, { xLabel: chart.xLabel, yLabel: chart.yLabel });
     files.set(stem + '.svg', image.svg);
     files.set(stem + '.pdf', image.pdf);
     return {
@@ -271,6 +324,32 @@ function filesFor(s) {
         '}\\end{figure}',
     };
   });
+  let figIdx = technical.length;
+  for (const barChart of data.barComparisons || []) {
+    if (!Array.isArray(barChart?.bars) || !barChart.bars.length) continue;
+    const stem = 'figures/figure-' + (++figIdx);
+    const image = drawBarComparison(barChart.bars, { yLabel: barChart.yLabel, target: barChart.target });
+    files.set(stem + '.svg', image.svg);
+    files.set(stem + '.pdf', image.pdf);
+    const cap = barChart.title || '方案对比';
+    technical.push({
+      md: '![' + cap.replace(/[[\]]/g, '') + '](' + stem + '.svg)',
+      tex: '\\begin{figure}[ht]\\centering\\includegraphics[width=\\linewidth]{' + stem + '.pdf}\\caption{' + escape(cap) + '}\\end{figure}',
+    });
+  }
+  for (const fig of data.customFigures || []) {
+    const ext = String(fig?.ext || path.extname(fig?.name || fig?.path || '')).toLowerCase().replace(/^\./, '');
+    if (!['png', 'pdf', 'svg', 'jpg', 'jpeg'].includes(ext)) continue;
+    const raw = Buffer.isBuffer(fig.data) ? fig.data : (fig.path && fs.existsSync(fig.path) ? fs.readFileSync(fig.path) : null);
+    if (!raw || raw.length > 10 * 1024 * 1024) continue;
+    const file = 'figures/custom-' + (++figIdx) + '.' + ext;
+    files.set(file, raw);
+    const cap = fig.caption || path.basename(fig.name || fig.path || file);
+    technical.push({
+      md: '![' + cap.replace(/[[\]]/g, '') + '](' + file + ')',
+      tex: ext === 'svg' ? '' : '\\begin{figure}[ht]\\centering\\includegraphics[width=\\linewidth]{' + file + '}\\caption{' + escape(cap) + '}\\end{figure}',
+    });
+  }
   const results = [...data.experiments.map(exp => tables(exp, escape)), ...technical];
   const statusNames = {
     passed: '已测通过',
@@ -327,6 +406,7 @@ function filesFor(s) {
     results.push({ md: note, tex: escape(note) });
   }
   const experiment = sections.findIndex((c) => /实验|结果|评估|experiment|results|evaluation/i.test(c.title));
+  let appendixStarted = false;
   for (const [i, c] of sections.entries()) {
     checkBody(c.body, data);
     if (!c.author || !c.reviewer || c.author === c.reviewer) throw new Error('「' + c.title + '」还没有完成独立复核');
@@ -335,8 +415,13 @@ function filesFor(s) {
     const gate=proof.assess({...c,reviewPass:c.reviewPass ?? c.pass,captions:[...(c.captions||[]),...(s.paper.captions||[])]},data,{heading:title});
     if (!proof.accepted(c,gate,title)) throw new Error(proof.feedback(gate));
     if (c.proofIdentity && c.proofIdentity!==gate.identity) throw new Error('材料有变动，请按当前证据重新核查这一章');
-    const rel = 'chapters/' + String(i + 1).padStart(2, '0') + '.tex',
-      lines = ['\\section{' + escape(c.title) + '}', texBody(c.body, data, escape)];
+    const isAbstract = /^(?:摘要|abstract)$/i.test(c.title.trim()) && i === 0;
+    const isAppendix = /^(?:附录|appendix)/i.test(c.title.trim());
+    const rel = 'chapters/' + String(i + 1).padStart(2, '0') + '.tex';
+    const lines = isAbstract
+      ? ['\\begin{abstract}', texBody(c.body, data, escape), '\\end{abstract}']
+      : [...(isAppendix && !appendixStarted ? ['\\appendix'] : []), '\\section{' + escape(c.title) + '}', texBody(c.body, data, escape)];
+    if (isAppendix) appendixStarted = true;
     markdown.push('## ' + c.title, readable(c.body, data));
     for (const caption of c.captions || []) { markdown.push(readable(caption,data)); lines.push(texBody(caption, data, escape)); }
     if (i === (experiment < 0 ? sections.length - 1 : experiment)) {
@@ -345,32 +430,43 @@ function filesFor(s) {
         markdown.push('### 实验记录');
       }
       for (const r of results) {
-        lines.push(r.tex);
+        if (r.tex) lines.push(r.tex);
         markdown.push(r.md);
       }
     }
     files.set(rel, lines.join('\n\n'));
     insert.push('\\input{' + rel + '}');
   }
-  if (citations.length) markdown.push('## 参考文献', citations.map(({ id, text }) => '[' + id + '] ' + text).join('\n\n'));
+  const hasCJK = /[\u4e00-\u9fff]/.test([title, ...sections.map((c) => c.title + ' ' + readable(c.body, data) + ' ' + (c.captions || []).join(' ')), ...citations.map((c) => c.text + ' ' + (c.entry || '')), ...results.map((r) => r.tex || '')].join('\n'));
+  if (citations.length) markdown.push(hasCJK ? '## 参考文献' : '## References', citations.map(({ id, text }) => '[' + id + '] ' + text).join('\n\n'));
   const style = s.paper.format,
     cls = CLASSES[style] || 'article';
-  files.set('paper.md', redact(markdown.join('\n\n') + '\n'));
+  const mdFull = redact(markdown.join('\n\n') + '\n');
+  files.set('paper.md', mdFull);
   files.set('references.bib', citations.map(c => c.entry).join('\n\n') + '\n');
   if (citations.length) files.set('main.bbl', bbl);
-  const venuePreamble = style === 'neurips' ? ['% NeurIPS-ready layout (two-sided margins)', '\\usepackage[margin=1in]{geometry}']
-    : style === 'icml' || style === 'iclr' ? ['% ' + style.toUpperCase() + '-ready layout', '\\usepackage[margin=1in]{geometry}']
-    : style === 'cvpr' ? ['% CVPR-ready two-column layout', '\\usepackage[margin=0.75in]{geometry}']
+  const venuePreamble = style === 'neurips' ? ['% NeurIPS-ready single-column layout (5.5in text width)', '\\usepackage[margin=1in,textwidth=5.5in]{geometry}']
+    : style === 'iclr' ? ['% ICLR-ready single-column layout (5.5in text width)', '\\usepackage[margin=1in,textwidth=5.5in]{geometry}']
+    : style === 'icml' ? ['% ICML-ready two-column layout', '\\usepackage[margin=0.75in,columnsep=0.25in]{geometry}']
+    : style === 'cvpr' ? ['% CVPR-ready two-column layout', '\\usepackage[margin=0.75in,columnsep=0.3125in]{geometry}']
     : [];
-  const docOpt = style === 'ieee' ? '[conference]' : style === 'acm' ? '[sigconf]' : style === 'cvpr' ? '[twocolumn]' : '';
+  const docOpt = style === 'ieee' ? '[conference]' : style === 'acm' ? '[sigconf]' : (style === 'cvpr' || style === 'icml') ? '[twocolumn]' : '';
+  const fontBlock = hasCJK
+    ? [
+      '\\usepackage{fontspec}',
+      '\\IfFontExistsTF{Noto Serif CJK SC}{\\setmainfont{Noto Serif CJK SC}}{\\IfFontExistsTF{Songti SC}{\\setmainfont{Songti SC}}{\\IfFontExistsTF{SimSun}{\\setmainfont{SimSun}}{}}}',
+      '\\XeTeXlinebreaklocale "zh"',
+      '\\XeTeXlinebreakskip=0pt plus 1pt',
+    ]
+    : ['\\usepackage[T1]{fontenc}'];
   const main = [
     '\\documentclass' + docOpt + '{' + cls + '}',
     '\\usepackage{graphicx}',
+    '\\usepackage{amsmath,amssymb}',
+    '\\usepackage{booktabs}',
+    '\\usepackage[hidelinks]{hyperref}',
     ...venuePreamble,
-    '\\usepackage{fontspec}',
-    '\\IfFontExistsTF{Noto Serif CJK SC}{\\setmainfont{Noto Serif CJK SC}}{\\IfFontExistsTF{Songti SC}{\\setmainfont{Songti SC}}{\\IfFontExistsTF{SimSun}{\\setmainfont{SimSun}}{}}}',
-    '\\XeTeXlinebreaklocale "zh"',
-    '\\XeTeXlinebreakskip=0pt plus 1pt',
+    ...fontBlock,
     '\\title{' + escape(title) + '}',
     '\\author{' + (s.paper.anonymous ? 'Anonymous Authors' : '') + '}',
     '\\date{}',
@@ -382,7 +478,7 @@ function filesFor(s) {
   ];
   files.set('main.tex', main.join('\n'));
   if (CLASSES[style] === null)
-    for (const name of [...files.keys()]) if (!name.endsWith('.md') && !name.endsWith('.svg')) files.delete(name);
+    for (const name of [...files.keys()]) if (!name.endsWith('.md') && !name.endsWith('.svg') && !name.endsWith('.png')) files.delete(name);
   if (s.paper.includeManifest) {
     files.set('evidence-manifest.json', JSON.stringify(bib.evidenceBundleManifest(files, { format: style, anonymous: Boolean(s.paper.anonymous) }), null, 2) + '\n');
   }
@@ -520,4 +616,41 @@ function exportZip(root, s) {
   fs.renameSync(target + '.tmp', target);
   return { file: target, name: zipName, files: included };
 }
-module.exports = { DEFAULTS, DELIVERABLE_DEFAULTS, CLASSES, options, evidence, refs, citedSources, checkBody, checkReview, readable, filesFor, build, sync, exportZip, bib };
+// Submission-readiness preflight check: page budget, math delimiter balance, missing citations, and venue checklist.
+function preflightManuscript(s, files = null) {
+  const format = s?.paper?.format || 'article';
+  const sections = s?.paper?.sections || [];
+  const mainBody = sections
+    .filter((c) => !/^(?:附录|appendix)/i.test(String(c?.title || '').trim()))
+    .map((c) => String(c?.body || ''))
+    .join('\n');
+  const cjkCount = (mainBody.match(/[\u4e00-\u9fff]/g) || []).length;
+  const latinWords = (mainBody.replace(/[\u4e00-\u9fff]/g, ' ').match(/[A-Za-z0-9]+/g) || []).length;
+  const wordCount = cjkCount + latinWords;
+  const wordsPerPage = ['cvpr', 'icml', 'ieee', 'acm'].includes(format) ? 850 : 620;
+  const figCount = files ? [...files.keys()].filter((k) => k.startsWith('figures/') && (k.endsWith('.pdf') || k.endsWith('.png'))).length : 0;
+  const estimatedPages = Math.max(1, Number((wordCount / wordsPerPage + figCount * 0.35 + 0.5).toFixed(1)));
+  const pageLimit = VENUE_PAGE_LIMITS[format] || null;
+  const warnings = [];
+  if (pageLimit && estimatedPages > pageLimit) {
+    warnings.push('估算正文约 ' + estimatedPages + ' 页，可能超出 ' + format.toUpperCase() + ' 常见的 ' + pageLimit + ' 页上限，建议把补充细节移至附录');
+  }
+  for (const c of sections) {
+    const stripped = String(c?.body || '').replace(/\$\$[\s\S]*?\$\$/g, '');
+    const singles = (stripped.match(/(?<!\\)\$/g) || []).length;
+    if (singles % 2 !== 0) warnings.push('章节「' + c.title + '」存在未配对的 $ 数学公式分隔符');
+  }
+  const hasLimitations = sections.some((c) => /局限|limitation|讨论|discussion|结论|conclusion/i.test(c?.title || ''));
+  if (['neurips', 'iclr', 'icml', 'cvpr'].includes(format) && !hasLimitations) {
+    warnings.push(format.toUpperCase() + ' 投稿要求包含明确的局限性（Limitations）讨论');
+  }
+  const checklist = [
+    { item: '双盲匿名设置', ok: !['neurips', 'iclr', 'icml', 'cvpr'].includes(format) || Boolean(s?.paper?.anonymous) },
+    { item: '正文页数预算检查', ok: !pageLimit || estimatedPages <= pageLimit },
+    { item: '数学公式分隔符配对', ok: !warnings.some((w) => w.includes('分隔符')) },
+    { item: '局限性/伦理与可复现说明', ok: hasLimitations },
+  ];
+  return { ok: warnings.length === 0, format, wordCount, estimatedPages, pageLimit, warnings, checklist };
+}
+
+module.exports = { DEFAULTS, DELIVERABLE_DEFAULTS, CLASSES, VENUE_PAGE_LIMITS, options, evidence, refs, citedSources, checkBody, checkReview, readable, filesFor, build, sync, exportZip, preflightManuscript, bib };

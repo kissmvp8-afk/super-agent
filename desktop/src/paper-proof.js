@@ -27,6 +27,12 @@ const scopes = [
   /任务通过|任务达标|task.pass/gi,
   /[Ll]\d+\b/g,
   /(?:模式\s*([DS])\b|\b([DS])\s*模式)/g,
+  /zero.?shot|零样本/gi,
+  /few.?shot|少样本/gi,
+  /out.of.distribution|\bood\b|分布外/gi,
+  /in.vivo|体内实验/gi,
+  /in.vitro|体外实验/gi,
+  /临床|clinical/gi,
 ];
 const universal = /任意|任何|总是|所有|全部|均达标|无论|always|every|all\b/i;
 const restricted = /这些|上述|受控|所测|已测|协议内|本次|本组|该组|这组/;
@@ -79,11 +85,18 @@ function assess(
     if (facts.some((id) => !Object.hasOwn(data.facts, id))) return add(text, 'insufficient', 'BLOCK', 'FORMAT');
     if (location !== 'body' && !refs.length && !facts.length) {
       const label =
-        /^(?:摘要|引言|相关工作|方法|实验|实验结果|讨论|结论|局限|背景|参考文献|abstract|introduction|related work|methods?|results?|discussion|conclusions?)$/i;
+        /^(?:摘要|引言|相关工作|方法|方法设计|实验|实验设置|实验结果|消融实验|分析|讨论|结论|局限|局限性|背景|附录|致谢|参考文献|abstract|introduction|related work|background|methods?|methodology|experiments?|experimental setup|results?|ablation(?:\s+study)?|analysis|discussion|limitations?|conclusions?|appendix|acknowledgments?|references?)$/i;
       const goal =
         /^(?:根据调研出处和实测结果分章撰写论文，回答「[^」]+」|(?:请|目标是|旨在|如何|能否|探索|研究能否|写一篇|撰写).+)$/;
       const topic = /^(?:(?:tita|sac|机器人)\s*)?(?:制动|刹车|停车|仿真|控制)(?:研究|评估|实验|协议|方法|分析)?$/i;
-      if (label.test(words) || goal.test(words) || topic.test(words)) return;
+      // Domain-agnostic descriptive academic title (no universal claims, no fabricated numbers, no outcome assertions)
+      // Only for the paper and chapter titles: a figure caption describes results, so it still needs its evidence.
+      const genericAcademicTitle = (location === 'title' || location === 'heading') && words.length >= 2 && words.length <= 100
+        && !universal.test(words)
+        && !/\p{Number}/u.test(words)
+        && !/(?:优于|超越|提高|提升|降低|减少|达到|实现|证明|解决|稳定|鲁棒|安全|可靠|有效|高效|精确|准确|显著|更快|更好|最优|领先|outperform|achiev|improv|reduc|beat|sota|best|stable|robust|safe|reliabl|effective|efficient|accurate|significant|faster|better|superior|optimal)/i.test(words)
+        && /(?:研究|分析|评估|方法|架构|框架|模型|算法|系统|设计|综述|调查|对比|基准|协议|study|analysis|method|framework|model|architecture|algorithm|survey|benchmark|evaluation|protocol|towards|for|on)\b|(?:研究|分析|评估|方法|架构|框架|模型|算法|系统|设计|综述|调查|对比|基准|协议)$/i.test(words);
+      if (label.test(words) || goal.test(words) || topic.test(words) || genericAcademicTitle) return;
     }
     const evidence = [...quotes, ...facts.map((id) => data.facts[id] + ' ' + (data.factInfo?.[id]?.scope || ''))];
     let registers = (data.registers || []).filter(Boolean);

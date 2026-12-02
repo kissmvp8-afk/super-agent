@@ -18,6 +18,31 @@ function githubRepoOf(text) {
   return m ? m[1].replace(/\.git$/i, '') : null;
 }
 
+function openReviewIdOf(text) {
+  const m = String(text || '').match(/openreview\.net\/(?:forum|pdf)\?[^#\s]*\bid=([A-Za-z0-9_-]{4,60})/i);
+  return m ? m[1] : null;
+}
+
+function pmcIdOf(text) {
+  const m = String(text || '').match(/(?:pmc\.ncbi\.nlm\.nih\.gov|europepmc\.org)\/articles\/(PMC\d+)/i);
+  return m ? m[1].toUpperCase() : null;
+}
+
+function pmidOf(text) {
+  const m = String(text || '').match(/pubmed\.ncbi\.nlm\.nih\.gov\/(\d{4,12})\/?/i);
+  return m ? m[1] : null;
+}
+
+function aclIdOf(text) {
+  const m = String(text || '').match(/aclanthology\.org\/([A-Za-z0-9._-]+?)(?:\.pdf)?\/?(?:[?#]|$)/i);
+  return m ? m[1] : null;
+}
+
+function hfRepoOf(text) {
+  const m = String(text || '').match(/https?:\/\/huggingface\.co\/((?:datasets\/)?[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)/i);
+  return m ? m[1] : null;
+}
+
 function escBib(v) {
   return clean(v, 1400).replace(/[{}\\]/g, '').replace(/([#$%&_])/g, '\\$1').replace(/[~^]/g, ' ');
 }
@@ -39,10 +64,11 @@ function formatBibEntry(id, meta) {
   return '@' + type + '{' + id + ',\n' + fields.join(',\n') + '\n}';
 }
 
-// Fetch real BibTeX metadata for a citation text/URL using Crossref or arXiv; never invents authors/venues.
+// Fetch real BibTeX metadata for a citation text/URL using Crossref, arXiv, OpenReview, PMC/PubMed, ACL Anthology, GitHub, or HF; never invents authors/venues.
 async function resolveMetadata(text, fetcher) {
   const raw = String(text || '').trim();
-  const doi = doiOf(raw);
+  const acl = aclIdOf(raw);
+  const doi = doiOf(raw) || (acl ? ('10.18653/v1/' + acl).toLowerCase() : null);
   if (doi && fetcher) {
     try {
       const res = await fetcher('https://api.crossref.org/works/' + encodeURIComponent(doi), {
@@ -64,10 +90,10 @@ async function resolveMetadata(text, fetcher) {
           journal: !isProc ? venue : null,
           booktitle: isProc ? venue : null,
           doi,
-          url: w.URL || ('https://doi.org/' + doi),
+          url: w.URL || (acl ? 'https://aclanthology.org/' + acl : 'https://doi.org/' + doi),
         };
       }
-    } catch { /* fall through to arXiv / safe @misc */ }
+    } catch { /* fall through to next resolver */ }
   }
   const ax = arxivOf(raw);
   if (ax && fetcher) {
@@ -94,6 +120,57 @@ async function resolveMetadata(text, fetcher) {
       }
     } catch { /* fall through */ }
   }
+  const orId = openReviewIdOf(raw);
+  if (orId && fetcher) {
+    try {
+      const res = await fetcher('https://api2.openreview.net/notes?id=' + encodeURIComponent(orId), {
+        headers: { Accept: 'application/json', 'User-Agent': 'Super-Agent/1.0' },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (res.ok) {
+        const note = (await res.json()).notes?.[0];
+        const val = v => (v && typeof v === 'object' && 'value' in v ? v.value : v);
+        if (note && (note.id === orId || note.forum === orId)) {
+          const c = note.content || {};
+          const yr = new Date(note.pdate || note.cdate || 0).getFullYear();
+          const venue = clean(val(c.venue) || val(c.venueid) || 'OpenReview', 140);
+          return {
+            entryType: /iclr|neurips|icml|corl|aaai|acl|cvpr|conference/i.test(venue) ? 'inproceedings' : 'misc',
+            title: clean(val(c.title), 300) || raw,
+            author: [].concat(val(c.authors) || []).filter(Boolean).join(' and ') || null,
+            year: yr > 1990 ? String(yr) : null,
+            booktitle: venue || null,
+            url: 'https://openreview.net/forum?id=' + orId,
+          };
+        }
+      }
+    } catch { /* fall through */ }
+  }
+  const pmc = pmcIdOf(raw);
+  const pmid = pmidOf(raw);
+  if ((pmc || pmid) && fetcher) {
+    try {
+      const q = pmc ? 'PMCID:' + pmc : 'EXT_ID:' + pmid;
+      const res = await fetcher('https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=' + encodeURIComponent(q) + '&format=json&pageSize=1', {
+        headers: { Accept: 'application/json', 'User-Agent': 'Super-Agent/1.0' },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (res.ok) {
+        const hit = (await res.json()).resultList?.result?.[0];
+        if (hit && hit.title) {
+          return {
+            entryType: 'article',
+            title: clean(hit.title, 300),
+            author: clean(String(hit.authorString || '').replace(/,\s*/g, ' and '), 300) || null,
+            year: hit.pubYear ? String(hit.pubYear) : null,
+            journal: clean(hit.journalTitle, 140) || null,
+            doi: doiOf(hit.doi) || null,
+            url: pmc ? 'https://europepmc.org/articles/' + pmc : 'https://pubmed.ncbi.nlm.nih.gov/' + pmid + '/',
+          };
+        }
+      }
+    } catch { /* fall through */ }
+  }
   const repo = githubRepoOf(raw);
   if (repo) {
     return {
@@ -101,6 +178,15 @@ async function resolveMetadata(text, fetcher) {
       title: clean(raw, 240),
       url: 'https://github.com/' + repo,
       note: 'Open-source repository / software attribution',
+    };
+  }
+  const hf = hfRepoOf(raw);
+  if (hf) {
+    return {
+      entryType: 'misc',
+      title: clean(raw, 240),
+      url: 'https://huggingface.co/' + hf,
+      note: hf.startsWith('datasets/') ? 'Hugging Face dataset attribution' : 'Hugging Face model attribution',
     };
   }
   return { entryType: 'misc', title: clean(raw, 240) };
@@ -210,6 +296,11 @@ module.exports = {
   doiOf,
   arxivOf,
   githubRepoOf,
+  openReviewIdOf,
+  pmcIdOf,
+  pmidOf,
+  aclIdOf,
+  hfRepoOf,
   formatBibEntry, resolveMetadata, legacyMetadata,
   resolveBibtex,
   anonymizeDoubleBlind,
