@@ -282,6 +282,8 @@ class FloorStore {
       return { reopened: true, floor: target.id, followup: ticket };
     }
     if (ticket.originPivot) (target.declinedPivots ??= []).push({ originPivot: ticket.originPivot });
+    // its number stays known, so that asking by it is told it was declined rather than answered from something else
+    target.declinedTickets = [...(target.declinedTickets || []), { id: ticket.id }].slice(-40);
     this.save();
     return { reopened: false, floor: target.id, ...(ticket.originPivot ? { originPivot: ticket.originPivot } : {}) };
   }

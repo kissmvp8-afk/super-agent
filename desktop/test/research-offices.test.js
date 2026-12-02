@@ -782,3 +782,40 @@ test('第八轮: a named 补单 not back yet says so; several named answer each 
   assert.match(first, /re-ccc.*0\.72/);
   assert.match(second, /re-aaa.*0\.87/);
 });
+
+test('第九轮: a named 补单 waiting for approval, declined, or ordinary and delivered is answered by its own state', async () => {
+  const floorMail = require('../src/floor-mail');
+  const research = { id: 'res', name: '研究层', level: 2, mail: [] };
+  const lower = { id: 'low', name: '调研层', level: 1, state: 'done', requests: ['s1'], mail: [],
+    followups: [{ id: 're-old', request: 'req-old', delivered: '补充资料选择先做摩擦补偿。' }],
+    pendingReopen: { id: 're-p1', note: '补测初始速度' }, reopenQueue: [{ id: 're-p2', note: '再补测一次' }], declinedTickets: [{ id: 're-no' }] };
+  const floors = { data: { projects: { P: { floors: [lower, research] } } }, list: () => [lower, research], floor: (_, id) => (id === 'low' ? lower : research),
+    floorOf: () => research, room: () => [{ floor: 'low', text: '基线测得的初始速度是 0.87 米每秒。' }], save() {} };
+  const ask = (text) => floorMail.deliver({ floors, folder: 'P', request: 'x', messages: [{ kind: 'question', floor: 'low', text }], reopen: async () => ({}), brief: () => '' });
+  await ask('补单 re-old 的结论是什么？');
+  assert.match(research.mail.at(-1).text, /re-old.*摩擦补偿/);
+  await ask('补单 re-p1 测得的初始速度是多少？');
+  assert.match(research.mail.at(-1).text, /re-p1.*等用户批准/);
+  await ask('补单 re-p2 测得的初始速度是多少？');
+  assert.match(research.mail.at(-1).text, /re-p2.*等用户批准/);
+  await ask('补单 re-no 测得的初始速度是多少？');
+  assert.match(research.mail.at(-1).text, /re-no.*没有被用户批准/);
+  assert.ok(!research.mail.some((m) => m.text.includes('0.87')));
+  // approved: the same sentence asked again gets the new state, not the old answer kept by the duplicate check
+  lower.pendingReopen = lower.reopenQueue.shift();
+  lower.followups.push({ id: 're-p1', request: 'req-p1' });
+  await ask('补单 re-p1 测得的初始速度是多少？');
+  assert.match(research.mail.at(-1).text, /re-p1.*已开工/);
+});
+
+test('第九轮: a nested attribute set in a method (self.sim.dt) is kept as its full path, to check', async () => {
+  const cfg = (dt, n) => 'class EnvCfg:\n    num_envs = ' + n + '\n    def __post_init__(self):\n        self.sim.dt = ' + dt + '\n';
+  const files = { 'env.py': [cfg(0.005, 1024), cfg(0.01, 2048)] };
+  const ws = { changesBetween: async () => ({ files: [{ path: 'env.py', status: 'M' }] }), blob: async (rev, f) => Buffer.from(files[f][rev === 'old' ? 0 : 1]) };
+  const out = await rooms.ownDifferences(ws, 'old', 'new', ['sim.dt']);
+  assert.deepEqual(out.keys.map((c) => [c.key, c.path, c.unverified]), [['sim.dt', 'EnvCfg.sim.dt', true]]);
+  const { synthesisInput } = require('../src/research-offices');
+  const state = { roadmap: { goal: 'g', thresholds: [] }, rounds: [{ n: 1, step: 'decided', run: { ok: true }, title: 't', data: { metrics: { x: 1 } }, change: { summary: 's', keys: out.keys, own: out.own } }] };
+  const row = JSON.parse(synthesisInput({ requests: ['a'], roomMeta: {} }, { a: { text: 't', pkg: {} } }, () => state)).offices[0].rounds[0];
+  assert.ok(row.changes.every((c) => c.fileId && c.file === 'env.py'));
+});

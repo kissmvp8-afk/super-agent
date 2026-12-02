@@ -261,7 +261,7 @@ function flatten(path, src) {
     const at = line.match(/^\s*/)[0].length;
     if (fn && at > fn.indent) {
       if (opens) quote = opens;
-      const self = fn.owner && line.match(/^\s*self\.([A-Za-z_]\w{0,79})\s*(?::[^=]*)?=(?!=)(.*)$/);
+      const self = fn.owner && line.match(/^\s*self\.([A-Za-z_]\w*(?:\.[A-Za-z_]\w*){0,5})\s*(?::[^=]*)?=(?!=)(.*)$/);
       // set when the object is built (__post_init__): a real value, but one the app cannot vouch for without running it
       if (self) put(fn.owner + '.' + self[1], undefined, self[2].replace(/(^|\s)#.*$/, '').trim());
       continue;

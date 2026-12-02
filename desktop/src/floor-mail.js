@@ -62,6 +62,34 @@ async function deliver({ floors, folder, request, messages, reopen, brief }) {
     if (!to) continue;
     const target = floors.floor(folder, to.id);
     const key = createHash('sha256').update(JSON.stringify([request, m.kind, m.floor, m.text, to.doneAt || null])).digest('hex');
+    // A question naming a 补单 (its number, or the research record it was answered in) is answered from that ticket alone, by
+    // its state: waiting for the user's approval, at work, or its own delivery, whole and redacted; never a line from another
+    // direction or an old measurement that happens to match. Several named: each its own answer, in the order the question names
+    // them. Checked before the duplicate check: the same question asked again after the ticket moved on gets the new state.
+    if (m.kind === 'question') {
+      const position = id => {
+        if (!id) return -1;
+        const hit = new RegExp('(?<![\\w-])' + String(id).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\w-])').exec(m.text);
+        return hit ? hit.index : -1;
+      };
+      const waiting = [target.pendingReopen, ...(target.reopenQueue || [])].filter(Boolean).map(t => ({ ...t, waiting: true }));
+      const declined = (target.declinedTickets || []).map(t => ({ ...t, declined: true }));
+      const named = [...(target.followups || []), ...waiting, ...declined].filter(t => t.request || t.id)
+        .map(t => ({ t, at: [position(t.id), position(t.request)].filter(i => i >= 0).sort((a, b) => a - b)[0] ?? -1 }))
+        .filter(x => x.at >= 0).sort((a, b) => a.at - b.at).map(x => x.t);
+      if (named.length) {
+        for (const t of named.slice(0, 3)) {
+          const id = t.id || t.request;
+          const own = !t.waiting && !t.declined && t.request && (target.deliveries?.[t.request]?.text || t.handoff || t.delivered);
+          const label = '「' + target.name + '」补单 ' + id + (t.request ? '（研究记录 ' + t.request + '）' : '');
+          if (own) leave(floors, from, key + ':' + id + ':done', label + '的完整交付：' + lessonText(own, 3900), { limit: 4000 });
+          else if (t.declined) leave(floors, from, key + ':' + id + ':declined', label + '没有被用户批准，没有开工，也没有本单的结果。');
+          else if (t.waiting) leave(floors, from, key + ':' + id + ':approval', label + '还在等用户批准，尚未开工，没有本单的结果。');
+          else leave(floors, from, key + ':' + id + ':working:' + (t.request || ''), label + '已开工、还没有交回，交回后再问即可拿到它自己的结果。');
+        }
+        continue;
+      }
+    }
     if ((from.mail || []).some(entry => entry.key === key)) continue;
     if (m.kind === 'answer') {
       const question = from.mail?.find(entry => entry.key === m.replyTo && entry.askedBy === to.id);
@@ -72,27 +100,6 @@ async function deliver({ floors, folder, request, messages, reopen, brief }) {
       if (to.level >= floors.list(folder).find(f => f.id === from.id).level || (target.state !== 'done' && !target.followups?.length)) continue;
       const result = await reopen(folder, target.id, { fromFloor: from.id, note: m.text, large: m.large === true, paid: m.paid === true });
       leave(floors, from, key, '「' + target.name + '」' + (result.needsApproval ? '的补充已交给用户确认。' : '已收到补充需求。'));
-      continue;
-    }
-    // A question naming a 补单 (its number, or the research record it was answered in) is answered from that ticket alone: its
-    // own delivery, whole and redacted, or that it is not back yet; never a line from another direction that happens to match.
-    // Several named: each its own answer, in the order the question names them (the new one first when it is named first).
-    const position = id => {
-      if (!id) return -1;
-      const hit = new RegExp('(?<![\\w-])' + String(id).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\w-])').exec(m.text);
-      return hit ? hit.index : -1;
-    };
-    const named = (target.followups || []).filter(t => t.request || t.id)
-      .map(t => ({ t, at: [position(t.id), position(t.request)].filter(i => i >= 0).sort((a, b) => a - b)[0] ?? -1 }))
-      .filter(x => x.at >= 0).sort((a, b) => a.at - b.at).map(x => x.t);
-    if (named.length) {
-      for (const t of named.slice(0, 3)) {
-        const own = t.request && (target.deliveries?.[t.request]?.text || t.handoff);
-        const label = '「' + target.name + '」补单 ' + (t.id || t.request) + (t.request ? '（研究记录 ' + t.request + '）' : '');
-        if (own) leave(floors, from, key + ':' + (t.id || t.request), label + '的完整交付：' + lessonText(own, 3900), { limit: 4000 });
-        // not back yet: said so, under a key of its own, so that the same question asked after the delivery is answered
-        else leave(floors, from, 'pending:' + key + ':' + (t.id || t.request) + ':' + (t.request || ''), label + '还没有交回，交回后再问即可拿到它自己的结果。');
-      }
       continue;
     }
     const tokens = tokenize(m.text);

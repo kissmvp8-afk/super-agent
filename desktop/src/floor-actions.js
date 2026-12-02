@@ -526,6 +526,10 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
         : '本方向的交付（前 3400 字，完整内容在研究记录 ' + t.request + '）：' + answer.slice(0, 3400);
       t.handoff = (head ? head + '\n\n整层结论：' + text : text).slice(0, 4000);
     }
+    // Every named 补单 this delivery answers (a pivot's or an ordinary one) keeps its own answer, so that asking by its number
+    // reads that answer; waking the asker stays with the pivot tickets above.
+    if (text) for (const t of floors.data.projects[folder]?.floors.flatMap(f => f.followups || []) || [])
+      if (t.request && requests.includes(t.request)) t.delivered = ((requests.length > 1 && own[t.request]?.text) || text).slice(0, 4000);
     floors.finish(folder, floor, pkg, text);
     for (const t of returning) returnHandoff(folder, t);
     await topics.advance(folder);

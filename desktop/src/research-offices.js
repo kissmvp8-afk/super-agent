@@ -166,7 +166,7 @@ function synthesisInput(f, deliveries, get = () => null) {
     const shared = (r.change?.keys || []).map((c) => ({ ...c, shared: true })), own = r.change?.own || [];
     const room = Math.max(0, 12 - shared.length), trimmed = Math.max(0, own.length - room);
     const read = [...shared, ...own.slice(0, room)]
-      .map(({ key, path, file, old, value, shared, unverified }) => ({ key: path || key, ...(file ? { file } : {}), old, value, ...(shared ? { shared: true } : {}), ...(unverified ? { unverified: true } : {}) }));
+      .map(({ key, path, file, fileId, old, value, shared, unverified }) => ({ key: path || key, ...(file ? { file } : {}), ...(fileId ? { fileId } : {}), old, value, ...(shared ? { shared: true } : {}), ...(unverified ? { unverified: true } : {}) }));
     const more = (r.change?.more || 0) + trimmed;
     const unread = r.change?.unreadable?.length || read.some((c) => c.unverified) || (!read.length && !r.imported);
     return {
@@ -686,7 +686,7 @@ class ResearchOffices {
   // the floor, so no further call starts. The critic's view is kept as advice next to the text, never scored as a user's acceptance.
   async synthesize(folder, f, input, critic = () => null, signal) {
     const first = f.requests[0];
-    const prompt = '你是研究层的综合室。下面是各研究方向办公室的交接结论、各轮改过的配置（changes 是从配置文件读出的值；valuesUnverified 表示只有改动说明、数值待核）、指标和判定（numbers 只看数值是否过线；accepted 是研究层认可的结论：met 达标、missed 未达标、incomplete 协议没测全、returned 专家退回（expert 写了原因）、unclear 缺数；summaryMissing 表示汇总指标没交回、需待核；moreChanges 是没列出的其他配置改动条数；只有 accepted 为 met 的轮次能当达标证据；source:takeover 是接手前的实测）、ledger 指向完整记录、联合实验的条件和结果、办公室之间的往来信件。请写跨方向的综合结论：'
+    const prompt = '你是研究层的综合室。下面是各研究方向办公室的交接结论、各轮改过的配置（changes 是从配置文件读出的值；valuesUnverified 表示只有改动说明、数值待核）、指标和判定（numbers 只看数值是否过线；accepted 是研究层认可的结论：met 达标、missed 未达标、incomplete 协议没测全、returned 专家退回（expert 写了原因）、unclear 缺数；summaryMissing 表示汇总指标没交回、需待核；moreChanges 是没列出的其他配置改动条数；file 是配置文件名，fileId 标识具体是哪个文件：同名参数 fileId 不同就是两个文件里各自独立的参数，不是共同因素；unverified 是运行时才定的值、需待核；只有 accepted 为 met 的轮次能当达标证据；source:takeover 是接手前的实测）、ledger 指向完整记录、联合实验的条件和结果、办公室之间的往来信件。请写跨方向的综合结论：'
       + '各因素放在一起的共同影响、推荐的组合（每个方向取什么设置）、方向之间的冲突或取舍、还没验证的交互。只依据给出的数据；没有联合实验或同期对照支持的组合效果写进 untested，不要写成已实测。'
       + '只给 JSON，放在 <<<SYNTHESIS_JSON 和 SYNTHESIS_JSON>>> 之间：{"summary":"三五句总结","interactions":[{"rooms":["方向名"],"effect":"共同影响及证据(ledger)"}],'
       + '"combination":"推荐组合","conflicts":["冲突或取舍"],"untested":["还没验证的交互"]}\n' + input;
@@ -707,7 +707,7 @@ class ResearchOffices {
     if (checker) {
       try {
         const reply = await this.call({ provider: checker, model: modelFor(checker, 'hard') },
-          '核对这份跨方向综合结论是否都有下面数据支持，尤其是推荐组合有没有联合实验或同期对照。只给 JSON，放在 <<<CRITIQUE_JSON 和 CRITIQUE_JSON>>> 之间：{"agree":true或false,"issues":["没有证据或说过头的地方"]}\n结论：'
+          '核对这份跨方向综合结论是否都有下面数据支持，尤其是推荐组合有没有联合实验或同期对照；数据里同名参数 fileId 不同表示不同文件里的独立参数，不能当成共同因素。只给 JSON，放在 <<<CRITIQUE_JSON 和 CRITIQUE_JSON>>> 之间：{"agree":true或false,"issues":["没有证据或说过头的地方"]}\n结论：'
             + JSON.stringify(result) + '\n数据：' + input, folder, first, '跨方向综合点评', signal, 'review');
         const c = parsed(reply, 'CRITIQUE_JSON');
         const issues = list(c?.issues, 6).map((x) => words(String(x), 200)).filter(Boolean);

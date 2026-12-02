@@ -261,3 +261,15 @@ test('第六轮: an answer that fits the receipt comes back whole, even past 240
   await env.deliver('actor');
   assert.ok(plans.up1.includes('温度系数 0.023'));
 });
+
+test('第九轮: an ordinary 补单 (not a pivot) keeps its own direction\'s delivery, readable by its number', async (t) => {
+  const env = lab(t, async (p, prompt) => (prompt.includes('CRITIQUE_JSON') ? AGREE : SYN('综合')));
+  const f = env.b.floors.floor(env.folder, env.research);
+  f.followups = [{ id: 'plain1', request: 'temp' }];
+  env.b.floors.save();
+  await env.deliver('temp');
+  await env.deliver('actor');
+  const t1 = env.b.floors.floor(env.folder, env.research).followups[0];
+  assert.equal(t1.delivered, 'temp 的结论');
+  assert.equal(t1.handoff, undefined, 'waking the asker stays with pivot tickets');
+});
