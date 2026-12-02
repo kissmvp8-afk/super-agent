@@ -84,8 +84,10 @@ async function deliver({ floors, folder, request, messages, reopen, brief, deliv
         for (const t of named.slice(0, 3)) {
           const id = t.id || t.request;
           const here = floors.floorOf?.(folder, t.request)?.id === target.id;
-          const own = !t.waiting && !t.declined && t.request && (target.deliveries?.[t.request]?.text || t.handoff || t.delivered
-            || await delivered(folder, target.id, t.request));
+          // a development floor reads its applied ledger first: a receipt written by an older version may carry rejected drafts
+          const own = !t.waiting && !t.declined && t.request && (target.deliveries?.[t.request]?.text
+            || (target.template === 'build' && await delivered(folder, target.id, t.request))
+            || t.handoff || t.delivered || await delivered(folder, target.id, t.request));
           const label = '「' + target.name + '」补单 ' + id + (t.request ? '（研究记录 ' + t.request + '）' : '');
           if (own) leave(floors, from, key + ':' + id + ':done', label + '的完整交付：' + lessonText(own, 3900), { limit: 4000 });
           else if (t.declined) leave(floors, from, key + ':' + id + ':declined', label + '没有被用户批准，没有开工，也没有本单的结果。');

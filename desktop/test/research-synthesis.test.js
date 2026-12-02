@@ -350,5 +350,55 @@ test('第十一轮: a development 补单 reports only the reviewed, applied vers
     { steps: [{ kind: 'write', outcome: 'ok', summary: '步长 48 毫秒' }, { kind: 'review', outcome: 'changes', summary: '太长' },
       { kind: 'write', outcome: 'ok', summary: '步长 24 毫秒' }, { kind: 'review', outcome: 'ok', summary: '通过' }] },
     { steps: [{ kind: 'write', outcome: 'ok', summary: '加日志' }, { kind: 'write', outcome: 'ok', role: '检查员', summary: '检查脚本' }] }] };
-  assert.deepEqual(finalSummaries(work), ['步长 24 毫秒', '加日志']);
+  assert.deepEqual(finalSummaries(work), ['步长 24 毫秒', '加日志', '检查脚本']);
+  // an extra job that acted after the final main write keeps its result; the rejected first draft stays out
+  const extra = { modules: [{ steps: [{ kind: 'write', outcome: 'ok', summary: '步长 48 毫秒' }, { kind: 'review', outcome: 'changes' },
+    { kind: 'write', outcome: 'ok', summary: '步长 24 毫秒' }, { kind: 'write', outcome: 'ok', role: '采样标定员', summary: '实测 17 帧' },
+    { kind: 'review', outcome: 'ok' }] }] };
+  assert.deepEqual(finalSummaries(extra), ['步长 24 毫秒', '实测 17 帧']);
+});
+
+test('第十二轮: a 递单 taken by an office is not run nor answered once the office moved to another floor', async (t) => {
+  const env = lab(t, async (p, prompt) => (prompt.includes('CRITIQUE_JSON') ? AGREE : SYN('综合')));
+  const project = env.b.floors.data.projects[env.folder];
+  const ticket = { id: 'tk1', from: env.writing, to: env.research, text: '请 A 层测量校准值', inRoom: true, work: 'temp', status: 'running', order: { steps: [{ text: '测校准值' }] } };
+  project.tickets = [ticket];
+  env.b.floors.save();
+  const s = env.b.research.get('temp');
+  s.confirmed = true;
+  const normal = { kind: 'begin', n: 0 };
+  assert.equal(env.b.research.manager.officeNext(s, normal).ticket, 'tk1');
+  // the office moves to another research floor before (or while) it runs
+  const [other] = env.b.floors.add(env.folder, [{ template: 'research' }]);
+  const rf = env.b.floors.floor(env.folder, env.research);
+  rf.requests = rf.requests.filter((id) => id !== 'temp');
+  env.b.floors.floor(env.folder, other).requests.push('temp');
+  env.b.floors.save();
+  assert.equal(env.b.research.manager.officeNext(s, normal), normal);
+  await env.b.research.manager.roundDecided(s, { n: 0, ticket: 'tk1', run: { ok: true }, data: { metrics: { calibration: 37 } } }, null).catch(() => {});
+  assert.notEqual(ticket.status, 'done');
+  assert.ok(!JSON.stringify(project.tickets).includes('37'));
+});
+
+test('第十二轮: 重做综合 pressed while a delivery is resuming joins it: one draft, one critique', async (t) => {
+  let release, calls = [];
+  const gate = new Promise((r) => { release = r; });
+  const env = lab(t, async (p, prompt) => {
+    if (prompt.includes('CRITIQUE_JSON')) { calls.push('critique'); return AGREE; }
+    calls.push('draft');
+    await gate;
+    return SYN('综合');
+  });
+  await env.deliver('temp');
+  const pending = env.deliver('actor');
+  await new Promise((r) => setImmediate(r));
+  const f = env.b.floors.floor(env.folder, env.research);
+  f.synthesisPending = 'unfinished';   // as marked on start before the resumed publish got to it
+  const redo = env.b.actions['redo-synthesis'](env.folder, { floor: env.research });
+  release();
+  await pending;
+  const out = await redo;
+  assert.equal(out.ok, true);
+  assert.deepEqual(calls, ['draft', 'critique']);
+  assert.equal(env.b.floors.floor(env.folder, env.research).state, 'done');
 });

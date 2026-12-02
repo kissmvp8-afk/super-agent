@@ -62,13 +62,15 @@ function plain(error) {
   return error;
 }
 
-// Per module of an applied build, only the version that passed review and was applied: the last good write of the module's own
-// writer (steps oldest first). Earlier drafts the reviewer sent back stay in the work ledger, not in the answer.
+// Per module of an applied build, only the round that passed review and was applied (steps oldest first). Earlier drafts the
+// reviewer sent back stay in the work ledger, not in the answer.
+// Like the work ledger's own round (_round_work): the module's last main write and the extra jobs that acted after it.
 function finalSummaries(work) {
-  return (work?.modules || []).map(m => {
-    const good = (m.steps || []).filter(s => s.kind === 'write' && s.outcome === 'ok' && s.summary);
-    return (good.filter(s => !s.role).at(-1) || good.at(-1))?.summary;
-  }).filter(Boolean);
+  return (work?.modules || []).flatMap(m => {
+    const good = (m.steps || []).filter(s => s.kind === 'write' && s.outcome === 'ok');
+    const start = good.map(s => !s.role).lastIndexOf(true);
+    return (start < 0 ? good : good.slice(start)).map(s => s.summary).filter(Boolean);
+  });
 }
 function register({ handle, dataDir, grades, quotas = () => ({}), credentials, pickFolder, pickMaterial = null, folderForProject, stageRefs = null, openBrowser, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, backend, settings, runAI, quickAnswer = null, secretOf, agents, critic, reviewAvailable = () => true, researchInDepth = null, searchScholar = null, send, notify, budget, planRequest = () => {}, briefFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {}, shadow = () => null }) {
   const floors = new FloorStore(path.join(dataDir, 'floors.json'));
@@ -303,7 +305,9 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       const joint=offices.next(s,next);
       if(joint!==next || s.pivotTransfer || s.pivotStop || ['asked','judging'].includes(s.pivot?.status))return joint;
       const r=s.rounds.at(-1);
-      const t=tickets.all(s.folder).find(t=>t.inRoom && t.work===s.request && t.status==='running' && !s.rounds.some(x=>x.ticket===t.id));
+      // a 递单 taken by this office belongs to the floor it was sent to: an office moved elsewhere does not run it there
+      const here=floors.floorOf(s.folder,s.request)?.id;
+      const t=tickets.all(s.folder).find(t=>t.inRoom && t.work===s.request && t.to===here && t.status==='running' && !s.rounds.some(x=>x.ticket===t.id));
       if(t && s.confirmed && (!r || ['decided','joint-stopped'].includes(r.step)))return {kind:'begin',n:(r?.n??-1)+1,auto:false,ticket:t.id,
         plan:{title:'递单 · '+t.text.slice(0,24),what:t.order.steps.map(x=>x.text).join('。')}};
       return next;
@@ -311,7 +315,8 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     async roundDecided(s,r,best){
       if(r.ticket){
         const t=tickets.all(s.folder).find(t=>t.id===r.ticket);
-        if(t && r.run?.ok){
+        // measured on another floor than the one the 递单 asked (the office moved while it ran): not this 递单's answer
+        if(t && r.run?.ok && t.to===floors.floorOf(s.folder,s.request)?.id){
           const values=r.data?.metrics || {};
           const result=t.metric && require('./floor-tickets').measurement(s,r,{...t.scope,metric:t.metric});
           if(t.metric && !result){t.status='declined';t.decision='第 '+r.n+' 轮没有符合递单范围和精度的指标 '+t.metric;tickets.receipt(s.folder,floors.floor(s.folder,t.from),t);}
@@ -495,7 +500,10 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     const f = floors.floor(folder, id(input.floor));
     return redoFlights.run(folder + '\0' + f.id, () => redoOnce(folder, f.id));
   }
+  const floorRuns = new Map();   // floor id -> the delivery (synthesis, then handover) running for it
   async function redoOnce(folder, floorId) {
+    const running = floorRuns.get(floorId);
+    if (running) { await running.catch(() => {}); }
     const f = floors.floor(folder, floorId);
     if (f?.template === 'research') { backfillRooms(f); floors.save(); }
     if (f?.template !== 'research' || f.requests.length < 2 || f.requests.some(r => !f.deliveries?.[r])) throw Error('这一层的方向还没有全部交付');
@@ -548,9 +556,14 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     }
     if(roomFloor.template==='research' && roomFloor.requests.length>1 && deliveredRequest) {
       if(roomFloor.requests.some(id=>!roomFloor.deliveries[id])) return;
-      const out=await synthesizeRooms(folder,roomFloor.id);
-      if(!out) return;
-      return handOver(folder, roomFloor.id, out.pkg, out.text, roomFloor.requests);
+      // recorded while it runs, so that 「重做综合」 pressed meanwhile (a publish resumed after a restart) joins it
+      const job=(async()=>{
+        const out=await synthesizeRooms(folder,roomFloor.id);
+        if(!out) return;
+        return handOver(folder, roomFloor.id, out.pkg, out.text, roomFloor.requests);
+      })();
+      floorRuns.set(roomFloor.id,job);
+      try { return await job; } finally { if(floorRuns.get(roomFloor.id)===job) floorRuns.delete(roomFloor.id); }
     }
     return handOver(folder, floor, pkg, text, [deliveredRequest]);
   }
@@ -1114,7 +1127,12 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     for (const f of project.floors) {
       for (const t of f.followups || []) {
         if (!t.officeTicket && (!t.request || t.preparing)) materialize(folder, f.id, t).catch(e => notify(folder, '补充需求等待恢复', e.message));
-        if (t.originPivot && t.handoff) returnHandoff(folder,t);
+        // an applied development 补单's receipt is read again from the applied ledger (a receipt written by an older version may
+        // carry drafts the reviewer sent back); the stored one goes back only when the ledger has nothing
+        if (t.originPivot && t.handoff && f.template === 'build' && t.request && floors.floorOf(folder, t.request)?.id === f.id
+            && research.get(t.originPivot.request)?.pivotTransfer?.id === t.originPivot.id)
+          deliverAppliedSupplement(folder,t).then(done => { if (!done) returnHandoff(folder,t); }).catch(() => returnHandoff(folder,t));
+        else if (t.originPivot && t.handoff) returnHandoff(folder,t);
         if (f.template === 'build' && t.originPivot && t.request && !t.preparing && !t.handoff && floors.floorOf(folder, t.request)?.id === f.id &&
             research.get(t.originPivot.request)?.pivotTransfer?.id === t.originPivot.id)
           deliverAppliedSupplement(folder,t).catch(e => notify(folder,'开发补单等待交接',e.message));
@@ -1138,6 +1156,11 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     if (isDocument(source?.template) && source.template !== dest.template) await documents.pause(request);
     if (source?.template === 'research' && dest.template !== 'research') await research.pause(request);
     floors.assign(p.folder, dest.id, request, { requestIds: await requestIds(p.folder) });
+    // a 递单 this office took on its old floor goes back to that floor to be handed out again (another office there, or new work)
+    for (const t of tickets.all(p.folder).filter(t => t.inRoom && t.work === request && t.to !== dest.id && ['running', 'accepted'].includes(t.status))) {
+      delete t.inRoom; delete t.work; t.status = 'running'; floors.save();
+      tickets.execute(p.folder, t).catch(e => notify(p.folder, '递单等待重新分派', e.message));
+    }
     const f = dest;
     if (isDocument(f.template)) {
       documents.create(p.folder, request, f.template, item.text);
@@ -1400,10 +1423,11 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
 
   async function deliverAppliedSupplement(folder, ticket) {
     const text = await appliedText(folder, ticket.request, ticket.note);
-    if (!text) return;
+    if (!text) return false;
     ticket.handoff = text;
     floors.save();
     returnHandoff(folder,ticket);
+    return true;
   }
   async function buildApplied(folder, request) {
     const f = floors.floorOf(folder, request);

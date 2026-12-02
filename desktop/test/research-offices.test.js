@@ -853,3 +853,16 @@ test('第十轮: a document moved to another kind of floor still answers for the
     assert.equal(docs.delivered('r1', 'writing'), null);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('第十二轮: an old development receipt is read again from the applied ledger', async () => {
+  const floorMail = require('../src/floor-mail');
+  const research = { id: 'res', name: '研究层', level: 2, mail: [] };
+  const build = { id: 'dev', name: '开发层', template: 'build', level: 1, state: 'done', requests: ['req-d'], mail: [],
+    followups: [{ id: 're-d', request: 'req-d', originPivot: { request: 'x', id: 'p' }, handoff: '步长 48 毫秒\n步长 24 毫秒' }] };
+  const floors = { data: { projects: { P: { floors: [build, research] } } }, list: () => [build, research], floor: (_, id) => (id === 'dev' ? build : research),
+    floorOf: (_, req) => (build.requests.includes(req) ? build : research), room: () => [], save() {} };
+  await floorMail.deliver({ floors, folder: 'P', request: 'x', messages: [{ kind: 'question', floor: 'dev', text: '补单 re-d 的步长？' }],
+    reopen: async () => ({}), brief: () => '', delivered: async (f, floor, req) => (floor === 'dev' && req === 'req-d' ? '步长 24 毫秒' : null) });
+  const text = research.mail.at(-1).text;
+  assert.ok(text.includes('24') && !text.includes('48'), text);
+});
